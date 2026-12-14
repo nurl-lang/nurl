@@ -94,6 +94,17 @@ def Val.simple : Val → Bool
   | .view _ _ _ => true
   | v => Val.flat v
 
+/-- AGORA-1253: a view, which owns nothing: a borrowed binding holding one is
+    copied as A2's `EvalR.copy` copies any lent value (a view binding given
+    another's value, `: s c b`). -/
+def Val.isView : Val → Bool
+  | .view _ _ _ => true
+  | _ => false
+
+theorem Val.simple_of_flat_or_view {v : Val} (h : (Val.flat v || Val.isView v) = true) :
+    Val.simple v = true := by
+  cases v <;> simp_all [Val.simple, Val.flat, Val.isView]
+
 /-- AGORA-1117: a text's node holds numbers only, so every element is flat
     (what `dropAlloc` asks of a `Vec` at its scope's end). -/
 theorem Val.all_flat_map_int (l : List Nat) : (l.map Val.int).all Val.flat = true := by
@@ -311,7 +322,7 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
     | none => none
   | .var y => match m.st y with
     | some ⟨true, some v⟩ => if Val.simple v then some (.ok v true (m.set y ⟨true, none⟩)) else none
-    | some ⟨false, some v⟩ => if Val.flat v then some (.ok v false m) else none
+    | some ⟨false, some v⟩ => if Val.flat v || Val.isView v then some (.ok v false m) else none
     | _ => none
   | .pair y z => match takeVal m y with
     | some (v, m1) => match takeVal m1 z with
@@ -410,7 +421,7 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       · rename_i hf; cases h; exact ⟨.moveOwn hy, hf, rfl⟩
       · cases h
     · rename_i v' hy; split at h
-      · rename_i hf; cases h; exact ⟨.copy hy, Val.simple_of_flat hf, rfl⟩
+      · rename_i hf; cases h; exact ⟨.copy hy, Val.simple_of_flat_or_view hf, rfl⟩
       · cases h
     · cases h
   | pair y z =>

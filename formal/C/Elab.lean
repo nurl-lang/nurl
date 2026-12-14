@@ -2009,6 +2009,18 @@ def litViewB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : N
   | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0 && !litCapturedB body k
   | none => false
 
+/-- AGORA-1253 (the translator's `__raw_alias`): is `let j use vY` an alias
+    nurlc binds as a view of Y's raw text: `j` a named immutable `i8*`
+    binding codegen gave no copy of its own, no closure captures (as
+    `litViewB` asks), `Y` a named binding or a parameter of `i8*`, not
+    `inout` (bit 1)? A temporary's value moves into its binding instead. -/
+def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y : Nat) : Bool :=
+  match rvs.find? (·.1 == j), rvs.find? (·.1 == y) with
+  | some (_, kj, fj, tj), some (_, ky, fy, ty) =>
+    kj == 1 && tj == kI8p && fj % 2 == 0 && fj / 2 ^ 9 % 2 == 0 && !litCapturedB body j &&
+      ty == kI8p && (ky == 0 || ky == 1) && fy / 2 % 2 == 0
+  | _, _ => false
+
 /-- One pass of `__view_vars`: raw text that holds a view, not its own text.
     A `let j call string_data …` or `let j call vec_at__str …` adds `j`; so
     does a `let j use vK` of such a `k`, and (AGORA-1243) a `let j use c`
@@ -2029,7 +2041,7 @@ def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (ou
         | none => acc
       else if w2 == kUse then
         match idOf j, varOf op with
-        | some jj, some q => if !acc.contains jj && acc.contains q then jj :: acc else acc
+        | some jj, some q => if !acc.contains jj && (acc.contains q || rawAliasB rvs body jj q) then jj :: acc else acc
         | some jj, none => if op == kC && !acc.contains jj && litViewB rvs body jj then jj :: acc else acc
         | _, _ => acc
       else acc
@@ -3020,7 +3032,10 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         let fy6 := !bitB fy 1 && !bitB fy 2
         -- (AGORA-1103) an `inout` parameter: no drop flag to hand over from
         let yio := ky == some 0 && bitB fy 1 && !bitB fy 2
-        if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) then
+        -- (AGORA-1253: a cursor over a binding that holds a view is a copy
+        -- of the view: there is no buffer of the binding's own to borrow)
+        if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) &&
+            !c.views.contains y then
           pure ([], .borrow (c.var y))
         -- (bound by `:`, a borrow of the parameter, as codegen builds it)
         else if !asg && dest.isSome && kd == some 1 && yio then
@@ -3040,6 +3055,9 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
             pure ([(x, .expr (.len (c.var y)))], .new el)
           | _ => M.fail
         else if asg && ys then M.fail
+        -- (AGORA-1253) a view binding of an owner's raw text: a view of it
+        else if !asg && ys && (match dest with | some d => c.views.contains d | none => false) &&
+            !c.views.contains y then pure ([], .view (c.var y))
         else pure ([], .var (c.var y))
 
 /-- `scalar n ops…` (`rhsS`). -/

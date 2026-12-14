@@ -111318,6 +111318,9 @@ unsafe @ __alloca_struct_params i syms i cg → v {
             : s vslot ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print vslot ) ( nurl_print ` = alloca i8*\n` )
             ( nurl_print `  store i8* %` ) ( nurl_print name ) ( nurl_print `, i8** ` ) ( nurl_print vslot ) ( nurl_print `\n` )
+            // (AGORA-1206: the slot named for nurl-cert's slot map, as every
+            // other parameter's copy is: the `sink` parameter's own variable)
+            ( slot_param_note name vslot )
             ( nurl_sym_def syms ( nurl_str_cat name `__ptr` ) vslot )
             ( mem_own_add_str syms vslot )
             ( mem_journal_push_str syms cg vslot )

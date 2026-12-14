@@ -183,10 +183,10 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     struct_raw_text_field_viewing_a_string struct_raw_text_field_handed_to_a_reader \
     struct_raw_text_field_given_owned_text literal_copied_to_a_sink_then_read view_copied_to_a_sink \
     literal_captured_by_a_closure literal_printed_and_measured \
-    literal_alias_captured_by_a_closure \
+    literal_alias_captured_by_a_closure literal_aliased_twice_then_read runtime_text_aliased_then_read \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 54 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 54 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 56 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 56 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -2296,13 +2296,16 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 54, f"expected 54 accepted certify programs, got {acc}"
+assert acc == 56, f"expected 56 accepted certify programs, got {acc}"
 assert own_proved >= 54, f"expected >= 54 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
 # main releases a raw text vec_at_loc hands over at run time via select on
-# nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209)
-assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
+# nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209.
+# runtime_text_aliased_then_read's main reads `b`, a slot holding a copy of
+# `a`'s pointer, which tv does not follow: raw text borrowed from memory the
+# model does not track, AGORA-1253)
+assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
 s1126 = json.load(open(os.path.join(root, "string_lent_back_by_a_forwarder", "string_lent_back_by_a_forwarder.cert", "manifest.json"), encoding="utf-8"))
 m1126 = [f for f in s1126["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1126) == 1 and m1126[0]["binary"] == "proved-path-model", f"string_lent_back_by_a_forwarder main is not proved-path-model: {m1126}"
@@ -2310,7 +2313,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 54 accepted certify programs verified (>=54 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 56 accepted certify programs verified (>=54 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -2536,21 +2539,24 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest
     && ! grep -q "drops_lowered" "$RD"; then
     ok "Phase D: a graph with no slot map is listed with its reason, the others still embed (AGORA-1127)"
 else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $rc, verify rc $vrc)"; fi
-# The break AGORA-1199 made: `eat` takes a `sink` raw string, and a record
-# saying the parameter owns nothing would be one A2's call never makes true
-# (D.Tie.startB). tv writes no record for it and names why; the bundle keeps
-# drops_safe. (Since AGORA-1206 the parameter's release is read - it goes
-# through `__nurl_rawstr_release` - so the search gets further and stops at the
-# body's end; still no record.)
+# `eat` takes a `sink` raw string. A record saying the parameter owns
+# nothing would be one A2's call never makes true (D.Tie.startB, the break
+# AGORA-1199 made), so tv wrote none. Since AGORA-1206 the parameter's slot is
+# named (`slot_param_note`) and its arrival read as an owning parameter's of
+# any other type: its value made in a register and moved into the slot
+# (`new r; copy p r; off r`, D.Tie.FnEmb.k0), so the record's start is the
+# call's. `eat` is placed in its graph, its release through
+# `__nurl_rawstr_release` the scope end of its parameter.
 cp tools/ncore/certify/raw_string_given_to_a_sink.nu "$SM/"
 "$C" certify "$SM/raw_string_given_to_a_sink.nu" "${CA[@]}" > "$SM/eat.out" 2>&1; rc=$?
 "$C" verify "$SM/raw_string_given_to_a_sink.cert" --formal "$ROOT/formal" > "$SM/eat_verify.out" 2>&1; vrc=$?
 ED="$SM/raw_string_given_to_a_sink.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^theorem drops_safe :$" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.eat: the body does not end where the function returns$" "$ED" \
-    && ! grep -q "^-- embedded: __nurl_fn.eat " "$ED"; then
-    ok "Phase D: a sink parameter whose hand-over the graph does not read gets no record, drops_safe stays (AGORA-1199)"
-else bad "Phase D: raw_string_given_to_a_sink's eat (certify rc $rc, verify rc $vrc)"; fi
+    && grep -q "^-- embedded: __nurl_fn.eat (fn0, graph 0)$" "$ED" \
+    && grep -q "k0 := 3 }" "$ED" && ! grep -q "not embedded" "$ED" \
+    && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/eat.out"; then
+    ok "Phase D: a raw sink parameter arrives as an owning parameter does (new r; copy p r; off r); eat is placed (AGORA-1199, AGORA-1206)"
+else bad "Phase D: raw_string_given_to_a_sink's eat (certify rc $rc, verify rc $vrc)"; grep -h "embedded" "$ED" "$SM/eat.out" 2>/dev/null | sed 's/^/        /'; fi
 
 # (b3) AGORA-1127: each validated function's body placed in its graph.
 # while_loop_summing's main (a loop, a branch and an exit) embeds: Drops.lean
@@ -2780,7 +2786,8 @@ else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | h
 # is placed. klen's literal, handed to a `sink`, is a buffer of the call's
 # own, which nurlc copies into a register no slot is: bound to a new value
 # no slot makes, no emitted `new` can shadow its ideal one, so the pass
-# before the body is read rules it out. tlen's raw text
+# before the body is read rules it out. keep, its raw `sink` parameter
+# arriving as an owning parameter does (AGORA-1206), is placed. tlen's raw text
 # (`nurl_str_int`) is released through `__nurl_rawstr_release`, and tlen is
 # placed (AGORA-1206).
 # main's `vec_new` is bound where its value is made (AGORA-1190), and main
@@ -2818,12 +2825,13 @@ EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 4/6 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 5/6 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- embedded: __nurl_fn.vlen (fn1, graph 0)$" "$ED" \
     && grep -q "R := \[\], k0 := 1 }" "$ED" \
     && grep -q "^-- embedded: __nurl_fn.llen (fn2, graph 1)$" "$ED" \
     && grep -q "^-- embedded: __nurl_fn.tlen (fn3, graph 2)$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.keep (fn4, graph 3)$" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.klen: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
     && grep -q "^-- embedded: _nurl_main (fn6, graph 5)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
@@ -3556,6 +3564,35 @@ else bad "an integer program's bundle states F.model, proved"; sed 's/^/        
 if "$C" verify "$FM/fm.cert" --formal "$ROOT/formal" --root "$FM" > "$FM/v" 2>&1 && grep -q "ok    Lean proves pv_cert, vp_erase and Prog.model_main_eq" "$FM/v"; then
     ok "verify proves F.model's theorems again"
 else bad "verify proves F.model's theorems again"; grep FAIL "$FM/v" | head -5; fi
+# (AGORA-1253) A mutable cursor (`: ~ s c b`) over an immutable alias of an
+# owned raw text (`: s b a`, a view of it) is a copy of that view in the
+# term: `.borrow` takes a buffer of the binding's own, which a view is not.
+# Certified, its term built by the kernel. (Not a corpus program: tv does not
+# know the null nurlc stores into the cursor's owner slot through a load.)
+mkdir -p "$FM/cursor"; cp packages/nurl-cert/tests/raw_alias_read_through_a_cursor.nu "$FM/cursor/"
+( cd "$FM/cursor" && "$C" certify raw_alias_read_through_a_cursor.nu "${CA[@]}" ) > "$FM/cursor/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^accepted" "$FM/cursor/out" && grep -q "term: Cert.elab" "$FM/cursor/out" \
+    && "$C" verify "$FM/cursor/raw_alias_read_through_a_cursor.cert" --formal "$ROOT/formal" --root "$FM/cursor" > "$FM/cursor/v" 2>&1; then
+    ok "a mutable cursor over a raw alias (a view) is a copy of the view: certified, Cert.elab (AGORA-1253)"
+else bad "a mutable cursor over a raw alias certifies (AGORA-1253, rc $rc)"; sed 's/^/        /' "$FM/cursor/out" | head -6; fi
+# (AGORA-1253) A literal aliased twice (`: s b a`, `: s c b`): each alias a
+# view of the literal's text, and the copy of a lent view (`c`) runs in F's
+# value layer as A2's `EvalR.copy`, so F.model is proved. With F copying only
+# a flat lent value, as before, its run got stuck and the model was refuted.
+mkdir -p "$FM/alias"; cp tools/ncore/certify/literal_aliased_twice_then_read.nu "$FM/alias/"
+( cd "$FM/alias" && "$C" certify literal_aliased_twice_then_read.nu --model "${CA[@]}" ) > "$FM/alias/out" 2>&1
+if python3 - "$FM/alias/literal_aliased_twice_then_read.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+f = [c for c in m["claims"] if c["id"] == "F.model"]
+sys.exit(0 if len(f) == 1 and f[0]["status"] == "proved" else 1)
+EOF
+then
+    if "$C" verify "$FM/alias/literal_aliased_twice_then_read.cert" --formal "$ROOT/formal" --root "$FM/alias" > "$FM/alias/v" 2>&1 \
+        && grep -q "ok    Lean proves pv_cert, vp_erase and Prog.model_main_eq" "$FM/alias/v"; then
+        ok "a literal aliased twice: F.model proved, the copy of a lent view run by F (AGORA-1253)"
+    else bad "a literal aliased twice: its F.model bundle verifies (AGORA-1253)"; grep FAIL "$FM/alias/v" | head -5; fi
+else bad "a literal aliased twice: F.model proved (AGORA-1253)"; sed 's/^/        /' "$FM/alias/out" | head -12; fi
 fm_fail() {  # NAME CHECK-TEXT: verify of $FM/w fails and names the check
     out="$("$C" verify "$FM/w" --formal "$ROOT/formal" --root "$FM" 2>&1)"; rc=$?
     if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  .*$2"; then ok "$1"

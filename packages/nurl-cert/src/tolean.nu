@@ -561,6 +561,20 @@ $ `coreir.nu`
     ^ al
 }
 
+// AGORA-1253: is `let j use vY` an alias nurlc binds as a view of Y's raw
+// text: `j` a named immutable `i8*` binding codegen gave no copy of its own
+// (as __lit_view asks, closures included), `Y` a named binding or a
+// parameter of `i8*`, not `inout`? (gen_let copies only a mutable binding's
+// value; `Y` stays the owner and frees it.) A temporary's value moves into
+// its binding instead. (C.Elab's rawAliasB.)
+@ __raw_alias TlMod m i p i j i y → b {
+    ? | ! ( __vhas m p j ) ! ( __vhas m p y ) { ^ F } {}
+    : i fj ( __vflags_raw m p j )
+    : i ky ( __vkind m p y )
+    ^ & & & & & & == ( __vkind m p j ) 1 ( __eq ( __vtyd m p j `` ) `i8*` ) == 0 & fj 1 == 0 & fj 512 ! ( __lit_captured m p j )
+    & ( __eq ( __vtyd m p y `` ) `i8*` ) | == ky 0 == ky 1 == 0 & ( __vflags_raw m p y ) 2
+}
+
 // Does a closure literal of function `p` (`let k closure f n v…`) capture
 // variable `id`, or a binding a `let … use` chain gives `id`'s value (which
 // shares its classification as a view, __view_vars)? (C.Elab's
@@ -1615,8 +1629,13 @@ $ `coreir.nu`
                 ? & >= nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
                     : s op ( __wd m p l 3 )
                     ? ( __vref op ) {
-                        ? ( __in . t views ( __pint_from op 1 ) ) {
-                            = v ( __pint ( __wd m p l 1 ) )
+                        : i va ( __pint ( __wd m p l 1 ) )
+                        : i vy ( __pint_from op 1 )
+                        // (AGORA-1253: an immutable binding of another
+                        // binding's raw text, or a parameter's, is a view of
+                        // it: nurlc copies it for no one and moves nothing)
+                        ? | ( __in . t views vy ) ( __raw_alias m p va vy ) {
+                            = v va
                             = hit T
                         } {}
                     } {
@@ -2377,7 +2396,10 @@ $ `coreir.nu`
             // (A `: ~` binding of another binding or of a parameter is a
             // cursor, a borrow of it, MEMORY.md §2.3; a temporary's value
             // moves into its holder.)
-            ? & & ! assign != dest ( __nil ) & & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 {
+            // (AGORA-1253: a cursor over a binding that holds a view is a
+            // copy of the view, as a view's binding is: there is no buffer
+            // of the binding's own to borrow)
+            ? & & & ! assign != dest ( __nil ) & & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 ! ( __in . t views y ) {
                 ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             // (AGORA-1103) an `inout` parameter has no drop flag to hand its
@@ -2414,6 +2436,10 @@ $ `coreir.nu`
             ? & assign & y_has y_s {
                 // `= dst src` of raw text copies it, which a move would not be
                 ^ @ !String String { F ( __u m p `raw text assigned from another binding` ) }
+            } {}
+            // (AGORA-1253) a view binding of an owner's raw text: a view of it
+            ? & & & & ! assign != dest ( __nil ) y_s ( __in . t views dest ) ! ( __in . t views y ) {
+                ^ @ !String String { T ( __f1 `.view %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns ( __var t y ) ) ) ) }
         } {}
