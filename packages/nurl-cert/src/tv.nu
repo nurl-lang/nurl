@@ -1810,6 +1810,55 @@ $ `tv_core.nu`
     }
 }
 
+// (AGORA-1250 review) The module's `__nurl_sinkstr` is nurlc's own: its
+// parameters and body exactly what nurlc defines (copy `v` with the
+// runtime's `nurl_strdup` when the flag is set and `v` is not the owner),
+// and `nurl_strdup` the runtime's, declared and not defined here. A module
+// that defines either otherwise gets no fresh text from it.
+@ __tv_sinkstr_text LlFn f → String {
+    : String o ( string_new )
+    : i np ( vec_len [String] . f params )
+    : ~ i k 0
+    ~ < k np {
+        ( string_push_str o ( string_data ( vec_at [String] . f params k ) ) )
+        ( string_push_char o 32 )
+        ( string_push_str o ( string_data ( vec_at [String] . f ptypes k ) ) )
+        ( string_push_char o 10 )
+        = k + k 1
+    }
+    : i nb ( vec_len [LlBlock] . f blocks )
+    = k 0
+    ~ < k nb {
+        : LlBlock b ( vec_at [LlBlock] . f blocks k )
+        ( string_push_str o ( string_data . b label ) )
+        ( string_push_str o `:\n` )
+        : i nl ( vec_len [String] . b lines )
+        : ~ i u 0
+        ~ < u nl {
+            ( string_push_str o ( string_data ( vec_at [String] . b lines u ) ) )
+            ( string_push_char o 10 )
+            = u + u 1
+        }
+        = k + k 1
+    }
+    ^ o
+}
+
+@ __tv_sinkstr_canonical LlMod m → b {
+    ? | ! ( ll_map_has . m decl_fns `nurl_strdup` ) ( ll_map_has . m def_fns `nurl_strdup` ) { ^ F } {}
+    : i nf ( vec_len [LlFn] . m fns )
+    : ~ i k 0
+    ~ < k nf {
+        : LlFn f ( vec_at [LlFn] . m fns k )
+        ? | ( nc_is . f name `__nurl_sinkstr` ) ( nc_is . f name `@__nurl_sinkstr` ) {
+            : String t ( __tv_sinkstr_text f )
+            ^ != 0 ( nurl_str_eq ( string_data t ) `%f ptr\n%o i8*\n%v i8*\nentry:\n  %c = load i1, ptr %f\n  br i1 %c, label %t, label %x\nt:\n  %e = icmp eq i8* %v, %o\n  br i1 %e, label %x, label %d\nd:\n  %n = call i8* @nurl_strdup(i8* %v)\n  br label %x\nx:\n  %r = phi i8* [ %v, %entry ], [ %v, %t ], [ %n, %d ]\n  ret i8* %r\n` )
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // (AGORA-1250) Is register `reg` the result of nurlc's `__nurl_sinkstr`?
 @ __tv_is_sinkstr TvPtrInfo pi s reg → b {
     : i di ( ll_map_get . pi def_idx reg )
@@ -1831,6 +1880,11 @@ $ `tv_core.nu`
     // call's own. A false flag hands `v` itself on, and an owner may be `v`:
     // neither is fresh.
     ? & ( nc_is . dc callee `@__nurl_sinkstr` ) & . dc has_args == ( vec_len [String] . dc raw_args ) 3 {
+        // (the module's helper must be nurlc's, `__tv_sinkstr_canonical`)
+        : i sc ( ll_map_get cache `@__nurl_sinkstr` )
+        : b canon ? >= sc 0 == sc 1 ( __tv_sinkstr_canonical m )
+        ? < sc 0 { ( ll_map_set cache `@__nurl_sinkstr` ? canon 1 0 ) } {}
+        ? ! canon { ( ll_map_set cache reg 0 ) ^ F } {}
         : String sf ( ll_last_word ( string_data ( vec_at [String] . dc raw_args 0 ) ) )
         : String so ( ll_last_word ( string_data ( vec_at [String] . dc raw_args 1 ) ) )
         : b fresh & & ( ll_map_has . m consts ( string_data sf ) ) == 1 ( ll_map_get . m consts ( string_data sf ) ) != 0 ( nurl_str_eq ( string_data so ) `null` )

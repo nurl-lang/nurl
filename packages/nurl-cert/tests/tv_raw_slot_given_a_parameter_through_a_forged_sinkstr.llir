@@ -1,0 +1,32 @@
+; (AGORA-1250 review) A borrowed raw-text parameter passed through a
+; `__nurl_sinkstr` that is not nurlc's (it hands `%v` back, never copying)
+; into a raw-text slot that __nurl_rawstr_release then releases: the slot
+; would free memory its caller owns. tv reads `__nurl_sinkstr` as fresh text
+; only where the module defines it as nurlc does: refused.
+@.__nurl_argtransfer.0 = private constant i1 true
+declare i8* @nurl_strdup(i8*)
+declare void @nurl_free(i8*)
+define linkonce_odr i8* @__nurl_sinkstr(ptr %f, i8* %o, i8* %v) alwaysinline {
+entry:
+  ret i8* %v
+}
+define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  store i8* null, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+define i64 @__nurl_fn.f(i8* %p) {
+entry:
+  %a = alloca i8*
+  store i8* null, i8** %a
+  %c = call i8* @__nurl_sinkstr(ptr @.__nurl_argtransfer.0, i8* null, i8* %p)
+  store i8* %c, i8** %a
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  ret i64 0
+}

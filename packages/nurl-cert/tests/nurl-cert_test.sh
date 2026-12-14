@@ -2454,6 +2454,8 @@ else bad "tv: a raw alias's slot names its owner's value (AGORA-1254)"; fi
 if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
     && tv_rc "$TP/tv_raw_slot_released_again_empty.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_slot_given_a_parameter.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
+    && tv_rc "$TP/tv_raw_slot_given_a_parameter_through_a_forged_sinkstr.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %c into %a" \
+    && tv_rc "$TP/tv_raw_slot_given_a_parameter_through_nurlc_sinkstr.llir" 0 "validated 3, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_slot_nulled_after_release.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_fresh_stored_in_two_slots.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
     && tv_rc "$TP/tv_raw_slot_given_a_global.llir" 0 "a raw text slot given a value not known to be fresh: @byte into %a" \
