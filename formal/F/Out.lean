@@ -72,7 +72,7 @@ def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List N
     | none, some (.panic p) => (.panic m p, o)
     | none, some (.ok v ow m1) =>
       if x < m1.nv then
-        let q := runO VP k (sweepS (m1.set x ⟨ow, some v⟩)) o b
+        let q := runO VP k (m1.set x ⟨ow, some v⟩) o b
         (closeScope x q.1, q.2)
       else (.stuck, o)
     | _, _ => (.stuck, o)
@@ -100,8 +100,8 @@ def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List N
           decide (fn.params.length < fn.nvars) then
         match bindParams m fn.params args m.nv 0 with
         | some m' =>
-          runO VP k (sweepS { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
-                       with nv := m.nv + fn.nvars }) o
+          runO VP k { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
+                       with nv := m.nv + fn.nvars } o
             (callStmtV fn args m.nv x b)
         | none => (.stuck, o)
       else (.stuck, o)
