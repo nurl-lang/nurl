@@ -103,6 +103,24 @@ nor moved away from its mount: YES
 a rename onto itself is still a no-op: YES
 a file onto it is EISDIR: YES
 unmounted: YES
+the root volume alone: YES
+a six-byte file /srv: YES
+unmounted: YES
+and a volume at /srv/data: YES
+/srv is a directory: YES
+with none of the hidden file's identity: YES
+opening it to write is EISDIR: YES
+truncating it is EISDIR: YES
+unlinking it is EISDIR: YES
+it keeps no times: YES
+nor is it writable: YES
+opened to read, it is a directory handle: YES
+listing the mount point below it: YES
+unmounted: YES
+the root volume alone again: YES
+the hidden file is still a file: YES
+with its bytes: YES
+unmounted: YES
 one device twice is EBUSY: YES
 vfs.fstab: one device mounted twice, at /b
 and the first is unmounted: YES

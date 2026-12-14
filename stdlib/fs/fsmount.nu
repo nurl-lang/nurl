@@ -470,6 +470,12 @@ $ `stdlib/fs/ext4fmt.nu`
         ? && != 0 & flags 65536 ( fsm_is_mount_parent path ) { ^ ( fsm_opendir path ) } {}
         ^ ( fs_enoent )
     } {}
+    // A mount point's ancestor is a directory, whatever the volume holds
+    // under its name: it opens as one, and is never written as a file.
+    ? ( fsm_is_mount_parent path ) {
+        ? != 0 & flags 579 { ^ ( fs_eisdir ) } {}  // O_WRONLY|O_RDWR|O_CREAT|O_TRUNC
+        ^ ( fsm_opendir path )
+    } {}
     : ~ i fh 0
     ? ( __fsm_is_fat m ) {
         = fh ( fatfs_open ( string_data rel ) & flags ^^ 65536 4294967295 )
@@ -705,6 +711,9 @@ $ `stdlib/fs/ext4fmt.nu`
 
 // Stat `path` (following symlinks); its kind, 0 when absent, or -errno.
 @ __fsm_st_synthetic → i {
+    // Nothing of a hidden backing entry (its inode, size, times) is kept:
+    // a synthetic directory has no identity of its own (inode 0).
+    ( __fsm_st_clear )
     ( __fsm_st_set 0 2 )
     ( __fsm_st_set 4 16877 )
     ( __fsm_st_set 6 2 )
@@ -778,6 +787,7 @@ $ `stdlib/fs/ext4fmt.nu`
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
     ? < m 0 { ^ F } {}
+    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ F } {}
     ? ( __fsm_is_fat m ) { ^ ( fat_writable ) } {}
     ^ ( e4_writable ( __fsm_vol m ) )
 }
@@ -790,7 +800,23 @@ $ `stdlib/fs/ext4fmt.nu`
     ^ m
 }
 
+// Is the mount point's ancestor `path` a real directory of the volume
+// above it (not a synthetic one standing over a missing name or a file)?
+@ __fsm_backing_dir s path → b {
+    ? != ( fsm_stat path ) 2 { ^ F } {}
+    ^ != ( fsm_stat_field ( fsm_st_ino ) ) 0
+}
+
+// A file operation on a mount point's ancestor: it is a directory (EISDIR)
+// — the volume's own file hidden under its name is not touched.
+@ __fsm_file_op_guard s path → i {
+    ? ( fsm_is_mount_parent path ) { ^ ( fs_eisdir ) } {}
+    ^ 0
+}
+
 @ fsm_unlink s path → i {
+    : i g ( __fsm_file_op_guard path )
+    ? < g 0 { ^ g } {}
     : String rel ( string_new )
     : i m ( __fsm_rel_call path rel )
     ? < m 0 { ^ m } {}
@@ -820,6 +846,8 @@ $ `stdlib/fs/ext4fmt.nu`
 }
 
 @ fsm_truncate s path i len → i {
+    : i g ( __fsm_file_op_guard path )
+    ? < g 0 { ^ g } {}
     : String rel ( string_new )
     : i m ( __fsm_rel_call path rel )
     ? < m 0 { ^ m } {}
@@ -830,6 +858,8 @@ $ `stdlib/fs/ext4fmt.nu`
 // Set the modification time (and the change time, to the volume's
 // clock). ext4 only: FAT keeps local times this layer does not write.
 @ fsm_utime s path i mtime i mtime_ns → i {
+    // A synthetic directory keeps no times: only a real one is changed.
+    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ ( fs_erofs ) } {}
     : String rel ( string_new )
     : i m ( __fsm_rel_call path rel )
     ? < m 0 { ^ m } {}
