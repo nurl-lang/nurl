@@ -200,8 +200,8 @@ def RunInv (P : Prog) (S : List Var) (m : Mem) (s : SK) : Prop :=
 /-- What `stepsK_low` reads of each state. -/
 theorem RunInv.facts {P : Prog} {S : List Var} {m : Mem} {s : SK} (h : RunInv P S m s) :
     (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ InvAt P m s.stmt ∧ CatchOK m s.stmt := by
-  obtain ⟨ξ, Γ, F, Δ, ht, hi, -, hcd, -, -, hS⟩ := h
-  exact ⟨hS, hcd, ⟨ξ, Γ, F, Δ, ht, hi⟩, hi.catchOK⟩
+  obtain ⟨ξ, Γ, F, Δ, ht, hi, -, hcd, -, hz, hS⟩ := h
+  exact ⟨hS, hcd, ⟨ξ, Γ, F, Δ, ht, hi, hz⟩, hi.catchOK⟩
 
 /-- What `stepsK_low` reads of each step: `nv` kept or grown, the heap in
     order after it (`A2.preserve`). -/

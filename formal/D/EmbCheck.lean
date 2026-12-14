@@ -1210,7 +1210,7 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       exact .letVar hw hs (ih h.2)
     case letcall x f args rs k =>
       have h : (match P[f]? with
-        | some fn => chunkB J cfg n A KA.toM (callOps rv fn x args rs) q B KB &&
+        | some fn => chunkB J cfg n A KA.toM (callOps rv fn (own x) x args rs) q B KB &&
             embBX J P cfg own rv n (Γ.map XT.toM) (.scope x (.seq .skip k)) e B KB C KC.toM
         | none => false) = true := h
       cases hf : P[f]? with

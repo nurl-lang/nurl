@@ -182,7 +182,10 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
   | .while _ s => s.CallsHl P S R own hl ∧ ∀ v ∈ s.hlVars, v ∉ s.vars
   | .letcall x f args rs k =>
       x ∉ hl ∧
-      (∃ fn, P[f]? = some fn ∧ own x = fn.resOwn ∧
+      (∃ fn, P[f]? = some fn ∧
+        -- a heapless result may go unflagged, whatever the callee gives it
+        -- (AGORA-1255)
+        (own x = fn.resOwn ∨ (own x = false ∧ fn.resTy.isHeapless = true)) ∧
         (∀ a ∈ sinkArgs fn.params args, own a = true) ∧
         (∀ a ∈ inoutArgsK fn.params args, (a ∈ S → own a = true) ∧ a ∉ hl)) ∧
       rs.length = args.length ∧ rs.Nodup ∧ (∀ r ∈ rs, r ∈ R) ∧ k.CallsHl P S R own hl
@@ -192,7 +195,9 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
         (∀ a ∈ sinkArgs sig.params.tail zs, own a = true) ∧
         (∀ a ∈ inoutArgsK sig.params.tail zs, (a ∈ S → own a = true) ∧ a ∉ hl)) ∧
       rs.length = zs.length ∧ rs.Nodup ∧ (∀ r ∈ rs, r ∈ R) ∧ k.CallsHl P S R own hl
-  | .mid x fn _ w _ k => own x = fn.resOwn ∧ x ∉ hl ∧ k.CallsHl P S R own hl ∧
+  | .mid x fn _ w _ k =>
+      (own x = fn.resOwn ∨ (own x = false ∧ fn.resTy.isHeapless = true)) ∧ x ∉ hl ∧
+      k.CallsHl P S R own hl ∧
       -- a closure call's receiver binding is the call's own fresh slot
       (∀ hd q, w = some (hd, q) → q ∉ S)
   -- a closure call's receiver binding is the call's own fresh slot
@@ -308,7 +313,8 @@ theorem SK.callsHlB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
       · exact ho
   | mid x fn _ w _ k ih =>
     intro hl h
-    simp only [SK.callsHlB, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', contains_eq_false_iff] at h
+    simp only [SK.callsHlB, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true',
+      contains_eq_false_iff] at h
     refine ⟨h.1.1.1, h.1.1.2, ih h.1.2, fun hd q hw => ?_⟩
     subst hw
     simp only [Bool.and_eq_true, Bool.not_eq_true', contains_eq_false_iff] at h
@@ -734,7 +740,7 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       P[f]? = some fn → LowK P own rv (.scope x (.seq .skip k)) o q →
       LowK P own rv (.letcall x f args rs k) o
         (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-          .panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q))))
+          .panicPt :: (resOpsO rv (own x) x ++ (resJ (own x) x ++ q))))
   /-- a call through a closure package (AGORA-1248), keyed on its
       interface `P[σ]`: the `sink` arguments among `zs` are loaded and
       handed over as a direct call's are (the receiver is `inp`, a capture
@@ -750,7 +756,7 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       LowK P own rv b o q → LowK P own rv (.wrapEnd hd rb b) o q
   | mid {x : Var} {fn : Fn} {M : Mem} {w : Option (List Var × Var)} {c : Stmt} {k : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv (.scope x (.seq .skip k)) o q →
-      LowK P own rv (.mid x fn M w c k) o (.panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q)))
+      LowK P own rv (.mid x fn M w c k) o (.panicPt :: (resOpsO rv (own x) x ++ (resJ (own x) x ++ q)))
   | dtor {M : Mem} {c : Stmt} {k : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv k o q → LowK P own rv (.dtor M c k) o q
   /-- a block ends where its body does ... -/
@@ -1711,6 +1717,22 @@ theorem DtorS.step {P : Prog} {m m' : Mem} {d d' : Stmt}
       · exact .inl (.seq hd1' hd2)
       · exact .inr (.seqL _ dead1)
 
+theorem _root_.A2.WFv.ids_nil_of_isHeapless {t : Ty} {v : Val} (h : WFv t v)
+    (hl : t.isHeapless = true) : v.ids = [] := by
+  induction h with
+  | int | view | arc | lk | cell | rguard => rfl
+  | pair _ _ iha ihb =>
+    simp only [Ty.isHeapless, Bool.and_eq_true] at hl
+    simp [Val.ids, iha hl.1, ihb hl.2]
+  | inl _ ih =>
+    simp only [Ty.isHeapless, Bool.and_eq_true] at hl
+    exact ih hl.1
+  | inr _ ih =>
+    simp only [Ty.isHeapless, Bool.and_eq_true] at hl
+    exact ih hl.2
+  | dtor _ _ ih => exact ih hl
+  | _ => simp [Ty.isHeapless] at hl
+
 /-- AGORA-1274: the callee frame `c` of a call whose result binding `x` is
     typed: a derivation of `c` with `Inv` and `HZ`, `x` on none of its
     scopes and typed by the callee's result type. `Keep` keeps `x`'s type
@@ -1745,6 +1767,45 @@ theorem CBund.wfv {P : Prog} {m : Mem} {x : Var} {fn : Fn} {c : Stmt} (h : CBund
   obtain ⟨sl, hsl, _, hok⟩ := hi.slot x E hE
   rw [hx] at hsl; cases hsl
   rw [← hty]; exact (hok.2.1 rfl).2.1 v rfl
+
+/-- The callee frame's bundle from a derivation of `.seq c k` in which `x`,
+    off `c`'s scopes, has the callee's result type: the first part's
+    derivation, its context `x`'s type kept through weakening. -/
+theorem CBund.of_seq {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx} {m : Mem}
+    {x : Var} {fn : Fn} {c k : Stmt} {E : Entry}
+    (ht : StmtT P ξ Γ F (.seq c k) Δ) (hi : A2.Inv m Γ F (.seq c k)) (hz : A2.HZ m Γ (.seq c k))
+    (hx : Γ x = some E) (hty : E.ty = fn.resTy) (hxs : x ∉ c.spine) : CBund P m x fn c := by
+  obtain ⟨Z, hz⟩ := hz
+  generalize hs : Stmt.seq c k = s0 at ht hi hz
+  induction ht generalizing E with
+  | seq _ ha _ _ _ => cases hs; exact ⟨_, _, _, _, ha, hi.seqIn, ⟨Z, hz.seqIn⟩, hxs, E, hx, hty⟩
+  | sub hw _ _ ih =>
+    obtain ⟨E0, h0, hw0⟩ := hw.get hx
+    exact ih h0 (hw0.1.trans hty) hs (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+  | _ => cases hs
+
+/-- …and from one of a call's start, `.scope x (.seq c k)`, `x` typed by the
+    callee's result type (`A2.CallTy`): `x` is off `c`'s scopes, as the
+    scope's own binding (`Inv.spineNd`). -/
+theorem CBund.of_scope {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx} {m : Mem}
+    {x : Var} {fn : Fn} {c k : Stmt} {E : Entry}
+    (ht : StmtT P ξ Γ F (.scope x (.seq c k)) Δ) (hi : A2.Inv m Γ F (.scope x (.seq c k)))
+    (hz : A2.HZ m Γ (.scope x (.seq c k))) (hx : Γ x = some E) (hty : E.ty = fn.resTy) :
+    CBund P m x fn c := by
+  have hxs : x ∉ c.spine := by
+    have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
+  obtain ⟨Z, hz⟩ := hz
+  generalize hs : Stmt.scope x (.seq c k) = s0 at ht hi hz
+  induction ht generalizing E with
+  | scope hE _ hb _ _ =>
+    cases hs
+    obtain ⟨E1, hx1, hnrb⟩ := hE
+    rw [hx] at hx1; cases hx1
+    exact CBund.of_seq hb (hi.scopeIn hx hnrb) ⟨Z, hz.scopeIn⟩ hx hty hxs
+  | sub hw _ _ ih =>
+    obtain ⟨E0, h0, hw0⟩ := hw.get hx
+    exact ih h0 (hw0.1.trans hty) hs (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+  | _ => cases hs
 
 /-- Every caller slot other than `x` stays covered while `c` runs `x`'s
     destructor cleanup (AGORA-1245). -/
@@ -3032,7 +3093,7 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
     (hP : ProgOK P) (h : Step P m (SK.letcall x f args rs k).stmt (.ok m' s'))
     (hwf : (SK.letcall x f args rs k).WF) (hcl : (SK.letcall x f args rs k).CallsHl P S R own hl)
     (hS : ∀ z ∈ (SK.letcall x f args rs k).ovars P, z ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
-    (ht : TypedAt P m (SK.letcall x f args rs k).stmt)
+    (hcd : MemCodes P m) (hiv : InvAt P m (SK.letcall x f args rs k).stmt)
     (hr : RelK P own S R (SK.letcall x f args rs k) m st ownMap) :
     DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.CallsHl P S R own hl ∧ (∀ z ∈ s2.ovars P, z ∈ S) ∧
       (∀ fn, P[f]? = some fn → s2.stmt = callStmt fn args m.nv x k.stmt →
@@ -3040,6 +3101,11 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
         LowK P own rv (SK.letcall x f args rs k) o (ops ++ p2)) ∧
         runJOps ops st = some st' ∧ RelK P own S R s2 m' st' ownMap' := by
+  have ht := hiv.typedAt
+  -- (AGORA-1274) the call's start, typed: its result binding has the
+  -- callee's result type (`CallTy`)
+  obtain ⟨ξ0, Γ0, F0, Δ0, ht0, hi0, hz0⟩ := hiv
+  obtain ⟨Γ', ht', hi', -, hz', hct⟩ := preservationC hP ht0 hcd hi0 h hz0
   have hcl0 := hcl
   have hx : x ∈ S := hS x List.mem_cons_self
   obtain ⟨hxhl, ⟨fn0, hf0, hown0, hsinkOwn, hioOwn⟩, hlen, hnd, hrR, hclk⟩ := hcl
@@ -3055,6 +3121,10 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
   | letcall hf hxn hb =>
     rename_i m1 fn
     obtain rfl := Option.some.inj (hf.symm.trans hf0)
+    have hcb : CBund P (callStart m m1 fn x) x fn (callIn fn args m.nv x) := by
+      simp only [SK.stmt, callStmt, CallTy] at hct
+      obtain ⟨E, hE, hty⟩ := hct trivial fn hf
+      exact CBund.of_scope ht' hi' hz' hE hty
     have hflg : ∀ p ∈ fn.params.zip args, p.1.1 = .sink → st.fr.flg p.2 = true := by
       intro p hp hps
       have hmS := mem_sinkArgs hp hps
@@ -3100,12 +3170,15 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
       refine ⟨hr', hjM, by rw [hjr]; exact hj.fresh hr hxn, midCall_start hP ht hf hxn hb hlt hioS,
         hnx, hx, InCall.callIn _ _ _ _, by simp [callStart, Mem.set, upd_ne _ _ hxr],
         XInv.start (body_src hP hf) (hlt x hx) hio, ⟨fun y hy sl hsl => ?_,
-          fun h0 h1 => by rw [hown0, h1] at h0; cases h0⟩⟩
+          fun _ _ => hcb⟩⟩
       by_cases hyx : y = x
       · subst hyx
         simp [callStart, Mem.set, upd_ne _ _ hxr] at hsl
         subst hsl
-        exact ⟨fun ht => by rw [← hown0]; exact ht, fun _ _ _ hv => by cases hv⟩
+        refine ⟨fun ht => ?_, fun _ _ _ hv => by cases hv⟩
+        rcases hown0 with h0 | h0
+        · rw [← h0]; exact ht
+        · rw [h0.1] at ht; cases ht
       · rw [callStart_st hyx (hlt y hy)] at hsl
         obtain ⟨sl0, h0, hso, hval⟩ := bindParams_own hb (hlt y hy) hsl
         obtain ⟨h1, h2⟩ := ho y hy sl0 h0
@@ -3249,34 +3322,56 @@ theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var �
       cases hoy : own y
       · rfl
       · have := (hjM y hy hyx).2.mpr ⟨hownM, hoy⟩; rw [hfy] at this; cases this
-    obtain ⟨st1, hrun1, -, hjr1, ow2, hr1⟩ :=
-      midCall_end_res hrM hxS hnx hmc' hownF hh hxi'.end_owns
-    obtain ⟨st2, hrun2, hjr2', -, hr2⟩ := resOpsO_run (rv := rv)
-      (fun v hv => ⟨hrv x v hv, fun e => hrM.disj v (hrv x v hv) (e ▸ hxS)⟩) hrun1 hr1
-    have hjr2 : st2.jr = st.jr := hjr2'.trans hjr1
     have hfx0 : st.fr.flg x = false := by
       have hxR : x ∉ R := fun h => hrM.disj x h hxS
       have h0 := (ownIff_of (hrM.rel.ownIff x hxS)).2 hnx
       simpa [scrub, hxR] using h0
-    obtain ⟨st3, hrun3, hjr3, hflg3, hr3⟩ : ∃ st3, runJOps (resJ fn.resOwn x) st2 = some st3 ∧
+    -- (AGORA-1255) the binding's own bit is the callee's, or off for an owned
+    -- heapless result, whose value then owns no block (AGORA-1274)
+    have hcase : own x = fn.resOwn ∨
+        (own x = false ∧ fn.resOwn = true ∧ fn.resTy.isHeapless = true) := by
+      rcases hcl.1 with h0 | ⟨h0, hhl0⟩
+      · exact .inl h0
+      · cases hro : fn.resOwn
+        · exact .inl h0
+        · exact .inr ⟨h0, rfl, hhl0⟩
+    have hxids : own x = false → fn.resOwn = true → fn.resTy.isHeapless = true →
+        ∀ v, m'.st x = some ⟨true, some v⟩ → v.ids = [] := fun h0 h1 hhl0 v hv =>
+      (((hcb h0 h1).step hP hcd hstc).wfv hv).ids_nil_of_isHeapless hhl0
+    have hro1 : own x = true → fn.resOwn = true := fun hox => by
+      rcases hcase with h | ⟨h0, -⟩
+      · rw [← h, hox]
+      · rw [hox] at h0; cases h0
+    obtain ⟨st1, hrun1, hjr1, ow2, hr1⟩ : ∃ st1, runJOps (resOps (own x) x) st = some st1 ∧
+        st1.jr = st.jr ∧ ∃ ow2, FrameRelR S R m' st1 ow2 := by
+      rcases hcase with hoe | ⟨h0, h1, hhl0⟩
+      · obtain ⟨st1, hrun1, -, hjr1, ow2, hr1⟩ :=
+          midCall_end_res (resOwn := own x) hrM hxS hnx hmc' hownF hh (hxi'.end_owns.trans (by rw [hoe]))
+        exact ⟨st1, hrun1, hjr1, ow2, hr1⟩
+      · obtain ⟨ow2, hr1⟩ := midCall_end_unflagged hrM hxS hnx hmc' hownF hh (hxids h0 h1 hhl0)
+        exact ⟨st, by rw [h0]; rfl, rfl, ow2, hr1⟩
+    obtain ⟨st2, hrun2, hjr2', -, hr2⟩ := resOpsO_run (rv := rv)
+      (fun v hv => ⟨hrv x v hv, fun e => hrM.disj v (hrv x v hv) (e ▸ hxS)⟩) hrun1 hr1
+    have hjr2 : st2.jr = st.jr := hjr2'.trans hjr1
+    obtain ⟨st3, hrun3, hjr3, hflg3, hr3⟩ : ∃ st3, runJOps (resJ (own x) x) st2 = some st3 ∧
         ((st3.jr = (x, x) :: st.jr ∧ (m'.st x).isSome ∧ own x = true) ∨
          (st3.jr = st.jr ∧ own x = false)) ∧
         (st3.fr.flg = st2.fr.flg) ∧
         FrameRelR S R m' st3 ow2 := by
-      cases hro : fn.resOwn
-      · refine ⟨st2, by simp [resJ, runJOps], .inr ⟨hjr2, hcl.1.trans hro⟩, rfl, hr2⟩
+      cases hox : own x
+      · exact ⟨st2, by simp [resJ, runJOps], .inr ⟨hjr2, rfl⟩, rfl, hr2⟩
       · obtain ⟨st3, hrun3, -, hj3, hr3⟩ := tie_jpush hr2 hxS (by rw [hjr2]; exact hxj)
-        exact ⟨st3, hrun3, .inl ⟨by rw [hj3, hjr2], hxi'.end_isSome, hcl.1.trans hro⟩,
+        exact ⟨st3, hrun3, .inl ⟨by rw [hj3, hjr2], hxi'.end_isSome, rfl⟩,
           run_jpush_flg hrun3, hr3⟩
     refine .inr ⟨.scope x (.seq (SK.retOf w) k), SK.retOf_stmt w, ⟨SK.retOf_wf w, hwf.2⟩,
       ⟨SK.retOf_calls (fun hd q hw => hcl.2.2.2 hd q hw), hcl.2.2.1, fun v hv => by
         rw [SK.retOf_hlVars] at hv; cases hv⟩,
       fun y hy => hS y (SK.retOf_ovars hy), .inl rfl,
-      .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x), st3, ow2,
+      .panicPt :: (resOpsO rv (own x) x ++ resJ (own x) x), st3, ow2,
       (fun _ p2 h2 => by simp only [List.cons_append, List.append_assoc]; exact .mid (SK.retOf_lowK h2)), ?_, ?_⟩
-    · show runJOps ([.panicPt] ++ (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x)) st = some st3
+    · show runJOps ([.panicPt] ++ (resOpsO rv (own x) x ++ resJ (own x) x)) st = some st3
       rw [runJOps_append, hpp]
-      show runJOps (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x) st = some st3
+      show runJOps (resOpsO rv (own x) x ++ resJ (own x) x) st = some st3
       rw [runJOps_append, hrun2]; exact hrun3
     · rw [RelK.retOf hwf.2]
       refine ⟨hr3, hjM.bind hxj (fun z hz hzx => (isSome_iff_of_koa (hmc' z hz hzx).1).symm) hjr3
@@ -3284,21 +3379,24 @@ theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var �
       · rw [hflg3, resOpsO_flg hrv (fun r hrR hS => hrM.disj r hrR hS) hrun2 hz]
         by_cases hzx : z = x
         · subst hzx
-          cases hro : fn.resOwn
-          · simp [hfx0, hcl.1.trans hro]
-          · simp [hcl.1.trans hro, hxi'.end_owns.mpr hro]
+          cases hox : own z
+          · simp [hfx0]
+          · simp [hxi'.end_owns.mpr (hro1 hox)]
         · have hne : (z == x) = false := beq_eq_false_iff_ne.mpr hzx
           simp only [hne, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
           rw [(hjM z hz hzx).2, owns_iff_of_koa (hmc' z hz hzx).1]
       · by_cases hyx : y = x
         · subst hyx
           have hb := XInv.end_bit hxi'
-          refine ⟨fun ht => ?_, fun hf hown => ?_⟩
-          · obtain ⟨w, hw⟩ := hb.mpr (hcl.1.symm.trans ht)
+          refine ⟨fun ht => ?_, fun hf hown v hv => ?_⟩
+          · obtain ⟨w, hw⟩ := hb.mpr (hro1 ht)
             rw [hsl] at hw; cases hw; rfl
-          · have h1 : OwnBit m' y := ⟨sl.val, by cases sl; simp at hown; subst hown; exact hsl⟩
-            have h2 := hb.mp h1
-            rw [← hcl.1, hf] at h2; cases h2
+          · have hsv : m'.st y = some ⟨true, some v⟩ := by
+              cases sl; simp only at hown hv; subst hown hv; exact hsl
+            rcases hcase with hoe | ⟨h0, h1, hhl0⟩
+            · have h2 := hb.mp ⟨some v, hsv⟩
+              rw [← hoe, hf] at h2; cases h2
+            · exact hxids h0 h1 hhl0 v hsv
         · exact hoM.koa_at hy (hmc' y hy hyx).1 hsl
   · cases w with
     | none => exact .inl (DeadX.ctx hu.deadX .hole)
@@ -3440,22 +3538,6 @@ theorem blockExit_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv :
     exact (RelK.of_noMid hn).mpr hr
 
 /-! ## Channel operations (AGORA-1242) -/
-
-theorem _root_.A2.WFv.ids_nil_of_isHeapless {t : Ty} {v : Val} (h : WFv t v)
-    (hl : t.isHeapless = true) : v.ids = [] := by
-  induction h with
-  | int | view | arc | lk | cell | rguard => rfl
-  | pair _ _ iha ihb =>
-    simp only [Ty.isHeapless, Bool.and_eq_true] at hl
-    simp [Val.ids, iha hl.1, ihb hl.2]
-  | inl _ ih =>
-    simp only [Ty.isHeapless, Bool.and_eq_true] at hl
-    exact ih hl.1
-  | inr _ ih =>
-    simp only [Ty.isHeapless, Bool.and_eq_true] at hl
-    exact ih hl.2
-  | dtor _ _ ih => exact ih hl
-  | _ => simp [Ty.isHeapless] at hl
 
 /-- **AGORA-1274: a call's result at its end.** While a call runs whose
     owned result the binding `x` takes unflagged (`own x = false`), its
@@ -5074,7 +5156,7 @@ theorem callc_open {P : Prog} (hP : ProgOK P) {m : Mem} (hcd : MemCodes P m)
       fn.resOwn = sig.resOwn ∧ zs.length = sig.params.tail.length ∧
       ∃ Γe F' E' Γ', MInv (envMem m env) Γe ∧
         CallT P Γe F' f (m.nv :: zs ++ cs.map (·.1)) E' Γ' := by
-  obtain ⟨ξ, Γ, F, Δ, ht, hi⟩ := hiv
+  obtain ⟨ξ, Γ, F, Δ, ht, hi, -⟩ := hiv
   generalize hs : Stmt.callc x c j σ zs k = s0 at ht
   induction ht with
   | callc _ hx _ hcΓ htc hj hσ hhd _ hcT hnz =>
@@ -5322,13 +5404,13 @@ theorem callc_lowK {P : Prog} (hP : ProgOK P) {S R hl : List Var} {own : Var →
     obtain ⟨_, T, hT, hk⟩ := hstart y (hlt y hy) hv
     exact ⟨T, hT, hk.imp_left (fun h => (hioOwn y h).1 hy)⟩
   refine ⟨⟨exitFree_callIn _ _ _ _, hwf⟩,
-    ⟨hown0.trans hro.symm, hxhl, hclk, fun hd q h => by cases h; exact fun hq => Nat.lt_irrefl _ (hlt _ hq)⟩,
+    ⟨.inl (hown0.trans hro.symm), hxhl, hclk, fun hd q h => by cases h; exact fun hq => Nat.lt_irrefl _ (hlt _ hq)⟩,
     fun y hy => (List.mem_cons.mp hy).elim (fun e => e ▸ hx)
       (fun h => hS y (List.mem_cons_of_mem _ (List.mem_append_right _ h))),
     loadsR sig.params.tail zs rs ++ sinksR sig.params.tail zs rs, st', ?_, hrun, ?_⟩
   · intro _ p2 h2
     cases h2 with
-    | mid hq => rw [List.append_assoc, hro]; exact .callc hσ hq
+    | mid hq => rw [List.append_assoc, hown0]; exact .callc hσ hq
   · have hxr : x ≠ m.nv + 1 + fn.params.length := fun e =>
       Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hxlt (e ▸ Nat.le_add_right_of_le (Nat.le_succ _)))
     have hio : x ∉ inoutArgs fn.params (m.nv :: zs ++ cs.map (·.1)) := fun hm =>
@@ -5653,13 +5735,13 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
           | seqX hp => exact .whileX hp
         | iteF _ h2 => cases h2; exact .whileExit
   | letcall x f args rs k =>
-    intro hl m m' s' st ownMap h hwf hcl hS hlt _ hiv _ _ _ hr hch hhlS
+    intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv _ _ _ hr hch hhlS
     have ht := hiv.typedAt
     have hch0 : ChanHl hl m := hch
     cases h with
     | reap hs hk _ => exact reap_lowK_hl hwf hs hcl hS hlt hr hch hhlS hk
     | letcall hf hxn hb =>
-      rcases letcall_lowK (rv := rv) hP (.letcall hf hxn hb) hwf hcl hS hlt ht hr with
+      rcases letcall_lowK (rv := rv) hP (.letcall hf hxn hb) hwf hcl hS hlt hcd hiv hr with
         hd | ⟨s2, hs2, hwf2, hcl2, hS2, hmid_eq, ops, st', ow', hlow, hrun, hr'⟩
       · exact .inl hd
       obtain ⟨hxhl, ⟨fn0, hf0, _, _, hio_hl⟩, _, _, _, _⟩ := hcl

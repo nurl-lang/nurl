@@ -161,7 +161,7 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
   | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {A B C : Nat × Nat} :
       P[f]? = some fn →
       Walk cfg A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-        .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))) B →
+        .panicPt :: (resOpsO rv (own x) x ++ resJ (own x) x))) B →
       Emb P cfg own rv (.scope x (.seq .skip k)) B C → Emb P cfg own rv (.letcall x f args rs k) A C
   /-- a call through a closure package (AGORA-1248), keyed on its
       interface `P[σ]`: as a call's, over the interface's parameters after
@@ -323,7 +323,7 @@ def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
     match P[f]? with
     | some fn =>
       wk cfg n A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-        .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))) B &&
+        .panicPt :: (resOpsO rv (own x) x ++ resJ (own x) x))) B &&
         embB P cfg own rv n (.scope x (.seq .skip k)) e B C
     | none => false
   | _, _, _, _ => false
@@ -402,7 +402,7 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
       have h : (match P[f]? with
         | some fn =>
           wk cfg n A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-            .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))) B &&
+            .panicPt :: (resOpsO rv (own x) x ++ resJ (own x) x))) B &&
             embB P cfg own rv n (.scope x (.seq .skip k)) e B C
         | none => false) = true := h
       cases hf : P[f]? with

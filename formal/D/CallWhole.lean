@@ -513,6 +513,20 @@ theorem frameRelR_reown {S R : List Var} {m m' : Mem} {st : D.JState}
     hhl x hx (by have hxR : x ∉ R := fun hr => h.disj x hr hx; simpa [scrub, hxR] using hfx)) hh
   exact ⟨ownMap', h.disj, h.regFlg, h.regMade, h.lentMade, h.jrIn, h.jrNodup, hr'⟩
 
+/-- `frameRelR_reown`, the ownership kept only where the flag is set
+    (`frameRel_reown'`, AGORA-1255). -/
+theorem frameRelR_reown' {S R : List Var} {m m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (h : FrameRelR S R m st ownMap)
+    (hown : ∀ x ∈ S, st.fr.flg x = true → (Owns m x ↔ Owns m' x))
+    (hhl : ∀ x ∈ S, st.fr.flg x = false → ∀ v, m'.st x = some ⟨true, some v⟩ → v.ids = [])
+    (hh : HeapOK m') :
+    ∃ ownMap', FrameRelR S R m' st ownMap' := by
+  have hxR : ∀ x ∈ S, x ∉ R := fun x hx hr => h.disj x hr hx
+  obtain ⟨ownMap', hr'⟩ := frameRel_reown' h.rel
+    (fun x hx hfx => hown x hx (by simpa [scrub, hxR x hx] using hfx))
+    (fun x hx hfx => hhl x hx (by simpa [scrub, hxR x hx] using hfx)) hh
+  exact ⟨ownMap', h.disj, h.regFlg, h.regMade, h.lentMade, h.jrIn, h.jrNodup, hr'⟩
+
 /-- `new x` on a variable commutes with wiping the registers. -/
 theorem scrub_new {R : List Var} {st st' : D.JState} {x : Var} (hxR : x ∉ R)
     (h : D.stepJC st (.new x) = some st') :
@@ -1011,6 +1025,32 @@ theorem midCall_end_res {own : Var → Bool} {S R : List Var} {M m' : Mem} {st :
     obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hhl hh
     refine ⟨st2, ?_, hl, hj, hr2⟩
     simp only [resOps, ite_true, runJOps, hnew, Option.bind_some]
+
+/-- **A call's end whose owned result its binding takes unflagged**
+    (AGORA-1255): no operation for the binding, its flag stays off, and the
+    value it owns has no block (`hxhl`, a heapless result:
+    `mid_end_ids_nil`), so the frame relates as it did, every other slot
+    kept (`frameRelR_reown'`). -/
+theorem midCall_end_unflagged {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S)
+    (hnx : ¬ Owns M x) (hmc : MidCall own S x M m' .skip)
+    (hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false)
+    (hh : HeapOK m') (hxhl : ∀ v, m'.st x = some ⟨true, some v⟩ → v.ids = []) :
+    ∃ ownMap', FrameRelR S R m' st ownMap' := by
+  have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
+    owns_iff_of_koa (hmc y hy hyx).1
+  have hhl := midCall_end_heapless hr hmc hownF
+  have hfx : st.fr.flg x = false := by
+    have hxR : x ∉ R := fun h => hr.disj x h hxS
+    have h0 := (ownIff_of (hr.rel.ownIff x hxS)).2 hnx
+    simpa [scrub, hxR] using h0
+  refine frameRelR_reown' hr (fun y hy hfy => ?_) (fun y hy hfy v hv => ?_) hh
+  · by_cases hyx : y = x
+    · subst hyx; rw [hfx] at hfy; cases hfy
+    · exact hiff y hy hyx
+  · by_cases hyx : y = x
+    · subst hyx; exact hxhl v hv
+    · exact hhl y hy hyx hfy v hv
 
 /-! ## A call that may panic, from the checker's verdict (Option B)
 

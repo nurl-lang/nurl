@@ -1859,6 +1859,8 @@ $ `tv_core.nu`
     ( Vec ( Vec b ) ) fsink
     ( Vec ( Vec b ) ) finp
     ( Vec b ) fres
+    // (AGORA-1255) whether each function's result type is heapless
+    ( Vec b ) fhl
     // per call: its result binding, its registers, its result's register
     ( Vec i ) call_x
     ( Vec ( Vec i ) ) call_rs
@@ -2406,7 +2408,11 @@ $ `tv_core.nu`
         ? ( __te_has hl x ) { ^ F } {}
         : i f ( vec_at [i] . sk f n )
         ? | < f 0 >= f ( vec_len [b] . c fres ) { ^ F } {}
-        ? != ( __te_has . c own x ) ( vec_at [b] . c fres f ) { ^ F } {}
+        // (`SK.CallsHl`: `own x = fn.resOwn`, or - a direct call, AGORA-1255 -
+        // an unflagged result of a heapless type, which the binary gives no
+        // slot: `own x = false ∧ fn.resTy.isHeapless`)
+        : b hlres & & == k SKN_LETCALL ! ( __te_has . c own x ) & < f ( vec_len [b] . c fhl ) ( vec_at [b] . c fhl f )
+        ? & != ( __te_has . c own x ) ( vec_at [b] . c fres f ) ! hlres { ^ F } {}
         : ( Vec i ) cargs ( vec_at [( Vec i )] . sk args n )
         : ( Vec b ) csink ( __te_psig . c fsink k f )
         : ( Vec b ) cinp ( __te_psig . c finp k f )
@@ -2533,7 +2539,10 @@ $ `tv_core.nu`
     // a call
     : i f ( vec_at [i] . sk f n )
     : ( Vec b ) sink ( __te_psig . c fsink kind f )
-    : b res_own ( vec_at [b] . c fres f )
+    // (AGORA-1255) the result's operations follow the binding's own bit
+    // (`LowK.letcall`: `resOpsO rv (own x) x ++ resJ (own x) x`), which is
+    // the callee's `resOwn` but for an unflagged heapless result
+    : b res_own ? == ( vec_at [i] . sk kind n ) SKN_LETCALL ( __te_has . c own x ) ( vec_at [b] . c fres f )
     : ( Vec i ) args ( vec_at [( Vec i )] . sk args n )
     : ~ i ci ( __te_call_ix c x )
     ? < ci 0 {
@@ -3300,10 +3309,14 @@ $ `tv_core.nu`
     ( Vec b ) res
     // per parameter, whether it is an `in` one (the others are `sink` or `inout`)
     ( Vec ( Vec b ) ) inp
+    // (AGORA-1255) per function, whether its result's type is heapless
+    // (`A2.Ty.isHeapless` of `resTy`): a call's result binding of such a
+    // type may be unflagged (`own x = false`, `SK.CallsHl`)
+    ( Vec b ) hl
 }
 
 @ te_prog String ptext ( Vec i ) offs → TeProg {
-    : TeProg o @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) ( vec_new [( Vec b )] ) }
+    : TeProg o @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) ( vec_new [( Vec b )] ) ( vec_new [b] ) }
     : i nf - ( vec_len [i] offs ) 1
     : ~ i k 0
     ~ < k nf {
@@ -3337,6 +3350,15 @@ $ `tv_core.nu`
         ( vec_push [( Vec b )] . o sink sink )
         ( vec_push [( Vec b )] . o inp inp )
         ( vec_push [b] . o res & >= ro 0 == ( __te_find ptext ro z `resOwn := true` ) ro )
+        // (AGORA-1255) the result type's heaplessness, from `resTy := …, resOwn`
+        : ~ b rhl F
+        ? & >= pz 0 > ro pz {
+            ?? ( __te_parse ptext + pz 11 - ro 2 ) {
+                T rtm → { = rhl ( __te_ty_heapless rtm ( __te_kid rtm 0 0 ) ) }
+                F → {}
+            }
+        } {}
+        ( vec_push [b] . o hl rhl )
         = k + k 1
     }
     ^ o
@@ -3646,7 +3668,7 @@ $ `tv_core.nu`
             = t - t 1
         }
     }
-    : TeCtx c @ TeCtx { cfg preds live j own_s nv . pr sink . pr inp . pr res ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+    : TeCtx c @ TeCtx { cfg preds live j own_s nv . pr sink . pr inp . pr res . pr hl ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec TvOp )] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ctr ( vec_new [String] ) }
@@ -3872,7 +3894,7 @@ $ `tv_core.nu`
     : String ptext ( string_from ptext0 )
     : ( Vec i ) offs . tm offs
     // (the signatures are read once a function is past the scan)
-    : ~ TeProg pr @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) ( vec_new [( Vec b )] ) }
+    : ~ TeProg pr @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) ( vec_new [( Vec b )] ) ( vec_new [b] ) }
     : ~ b have_pr F
     : String claim ( string_new )
     : String proof ( string_new )

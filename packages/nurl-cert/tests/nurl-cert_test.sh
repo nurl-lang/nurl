@@ -2745,6 +2745,45 @@ if grep -q "^-- embedded: __nurl_fn.mk_add (fn1, graph 0)$" "$MK" && grep -q "dr
     && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$FB" && grep -q "drops_embedded :" "$FB"; then
     ok "Phase D: heapless .pack (mk_add), .inl/.inr (pick) and .pair (string_grown_by_a_field_byte) placed (AGORA-1194)"
 else bad "Phase D: heapless .pack/.inl/.inr/.pair placed (AGORA-1194)"; grep "embedded" "$MK" "$PK" "$FB" | head -8; fi
+# (AGORA-1255) A call's owned result of a heapless type (an option or a
+# struct of numbers) has no drop flag in the binary: its binding is lowered
+# unflagged (`own x = false`, `SK.CallsHl`), and `mid_lowK` gives the value
+# it owns at the call's end no block (`mid_end_ids_nil`, AGORA-1274).
+# option_built_and_matched's main, which binds pick's `?i`, is placed. A
+# record that takes an owned String result unflagged (its `own` without the
+# call's result) is refused by the kernel.
+if grep -q "^-- embedded: _nurl_main (fn1, graph 1)$" "$PK" && grep -q "drops_embedded :" "$PK"; then
+    ok "Phase D: a heapless call result its binding takes unflagged is placed (option_built_and_matched's main, AGORA-1255)"
+else bad "Phase D: a heapless call result taken unflagged (AGORA-1255)"; grep "embedded" "$PK" | head -4; fi
+HU="$TMP/unflagged"; mkdir -p "$HU/mut"
+cat > "$HU/s.nu" <<'EOF'
+$ `stdlib/core/string.nu`
+
+@ mk i k → String { ^ ( string_from `hello` ) }
+
+@ main → i {
+    : String s ( mk 1 )
+    ^ ( string_len s )
+}
+EOF
+"$C" certify "$HU/s.nu" "${CA[@]}" > "$HU/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^-- embedded: _nurl_main (fn1, graph 1)$" "$HU/s.cert/Drops.lean" \
+    && python3 - "$HU/s.cert/Drops.lean" "$HU/mut/Drops.lean" <<'EOF'
+import re, sys
+s = open(sys.argv[1]).read()
+i = s.index("def emb1 : D.Tie.FnEmb :=")
+m = re.compile(r"own := \[1, 2\]").search(s, i)
+assert m and m.start() - i < 200
+open(sys.argv[2], "w").write(s[:m.start()] + "own := [2]" + s[m.end():])
+EOF
+then
+    ( cd "$ROOT/formal" && lake env lean --root="$HU/s.cert" -o "$HU/mut/Program.olean" "$HU/s.cert/Program.lean" > "$HU/mp.log" 2>&1 )
+    if ( cd "$ROOT/formal" && LEAN_PATH="$HU/mut" lake env lean "$HU/mut/Drops.lean" > "$HU/md.log" 2>&1 ); then
+        bad "Phase D: an owned String result taken unflagged is accepted"
+    elif grep -q "Tactic \`decide\` proved that the proposition" "$HU/md.log"; then
+        ok "Phase D: an owned String result taken unflagged is refused by the kernel (SK.CallsHl, AGORA-1255)"
+    else bad "Phase D: an owned String result taken unflagged: not refused by the check"; head -5 "$HU/md.log"; fi
+else bad "Phase D: the unflagged String mutant could not be made (certify rc $rc)"; grep "embedded" "$HU/out" | head -3; fi
 # (AGORA-1130) A change of a `Vec`'s elements through a borrow (`SK.edit`:
 # a push, a truncation or a set) revalues the owner's slot in place and runs
 # no operation of the ideal lowering: string_grown_by_chars' main is placed
