@@ -189,6 +189,8 @@ def kRetAlias : List Nat := [114, 101, 116, 95, 97, 108, 105, 97, 115]
 def kVholds : List Nat := [118, 104, 111, 108, 100, 115]
 def kRetclo : List Nat := [114, 101, 116, 99, 108, 111]
 def kRetlend : List Nat := [114, 101, 116, 108, 101, 110, 100]
+/-- AGORA-1197: `retost`, an owned answer of a per-call result may hand over storage. -/
+def kRetost : List Nat := [114, 101, 116, 111, 115, 116]
 def kLkind : List Nat := [108, 107, 105, 110, 100]
 def kRetptr : List Nat := [114, 101, 116, 112, 116, 114]
 example : [kRetlend, kLkind, kRetptr] = ["retlend", "lkind", "retptr"].map bytesOf := by decide +kernel
@@ -5214,17 +5216,20 @@ def wordsBelow (v : Option (List Nat)) (n : Nat) : Bool :=
     stays owned, which no checked body has. -/
 def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
     Option (Bool × List (Nat × Kind)) := do
+  -- (AGORA-1197) a result answered per call (`retdyn`) whose owned answers
+  -- hand over no storage (no `retost`) lends as `lkind` says
+  let rdyn := sm.val kRetdyn == some [49]
   let rp := sm.val kRetptr
   -- (every `retptr` word of a slice handed back names a parameter: one
   -- past them is refused, whatever the other words name, as the translator
   -- refuses it)
   if slice && rp.isSome && !wordsBelow rp fn.np then none
   let rpAny := slice && (List.range fn.np).any (numIn rp)
-  let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome)
+  let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome) || rdyn
   let lentRes := own && (viaLk || rpAny)
   let lk := (sm.val kLkind).getD []
   if lentRes && startsB fn.name closureB then none
-  if lentRes && viaLk && ((sm.val kRetlend).isNone || lk.isEmpty) then none
+  if lentRes && viaLk && (((sm.val kRetlend).isNone && !rdyn) || lk.isEmpty) then none
   let lends : List (Nat × Kind) :=
     if lentRes then
       ((List.range fn.np).filter fun j =>
@@ -5307,7 +5312,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | .slice _ => true
     | _ => false
   let sm := sumOf tops fn.name
-  if sm.val kRetdyn == some [49] then none
+  -- (AGORA-1197) per call, an owned answer handing over storage: not translated
+  if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome then none
   if borrowedB sm then none
   let (own, lends) ← lentSig sm fn own slice
   if slice && own then none
@@ -5527,7 +5533,8 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     | .slice _ => true
     | _ => false
   let sm := sumOf tops fn.name
-  if sm.val kRetdyn == some [49] then none
+  -- (AGORA-1197) per call, an owned answer handing over storage: not translated
+  if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome then none
   -- (AGORA-1270) raw text that views nothing the function was handed
   -- (`ret_unowned=1`, no `rviews`): static or global text, a view that
   -- depends on no binding (`__static_view`), lending nothing

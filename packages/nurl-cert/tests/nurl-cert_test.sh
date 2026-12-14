@@ -1623,6 +1623,26 @@ sys.exit(0 if all(st.get(n) == "conditional" for n in ("show", "both", "main")) 
 EOF3
 then ok "a library function handing back static text is a stub returning a view that lends nothing; its callers translate, Cert.elab (AGORA-1270)"
 else bad "a library function handing back static text: callers translate (AGORA-1270, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/stat.out"; fi
+# (AGORA-1197) vec_get answers per call (`retdyn`): its element lent, or a
+# `None` it makes, which holds nothing (no `retost`). Its stub is the lend it
+# is on the other calls, and its callers translate. pick's owned answer is a
+# fresh String (`retost=1`): still refused.
+cp packages/nurl-cert/tests/option_lent_per_call.nu packages/nurl-cert/tests/owned_or_lent_per_call.nu "$NC/"
+"$C" certify "$NC/option_lent_per_call.nu" "${CA[@]}" > "$NC/olpc.out" 2>&1; crc=$?
+"$C" verify "$NC/option_lent_per_call.cert" --formal "$ROOT/formal" > "$NC/olpc.vout" 2>&1; vrc=$?
+"$C" certify "$NC/owned_or_lent_per_call.nu" "${CA[@]}" > "$NC/oolpc.out" 2>&1; nrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$nrc" != 0 ] && grep -q "M.safe assumed" "$NC/olpc.out" \
+    && grep -q "retdyn=1" "$NC/option_lent_per_call.cert/Program.core" && ! grep -q "retost=" "$NC/option_lent_per_call.cert/Program.core" \
+    && grep -q "resTy := (.sum .int (.vec .int)), resOwn := false, lends := \[(0, .view), (0, .self)\]" "$NC/option_lent_per_call.cert/Program.lean" \
+    && grep -q "unsupported: pick: a result owned or lent per call" "$NC/oolpc.out" \
+    && python3 - "$NC/option_lent_per_call.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+sys.exit(0 if all(st.get(n) == "conditional" for n in ("first_len", "main")) else 1)
+EOF3
+then ok "a result answered per call whose owned answer holds nothing is the lend it is; its callers translate, one handing over storage stays refused (AGORA-1197)"
+else bad "a result answered per call (AGORA-1197, certify rc $crc, verify rc $vrc, refused rc $nrc)"; tail -4 "$NC/olpc.out" "$NC/oolpc.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
