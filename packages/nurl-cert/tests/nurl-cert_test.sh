@@ -3610,11 +3610,11 @@ then
     else bad "tv: slots with no drop flag: the bundle verifies (AGORA-1258)"; grep FAIL "$FM/unflagged/v" | head -5; fi
 else bad "tv: slots with no drop flag whose value is always moved out are in the graph (AGORA-1258, rc $rc)"; sed 's/^/        /' "$FM/unflagged/out" | tail -4; fi
 # (AGORA-1258, review of github#2824) The payload view's slot names its
-# owner: main's binary with the result released before the view is read (a
-# use after free, made from the certified program's own LLVM) is refused,
-# not validated.
+# owner's block: main's binary with the result released before the view is
+# read, or released and given a new value before it (each a use after free,
+# made from the certified program's own LLVM), is refused, not validated.
 UL="$FM/unflagged/unflagged_slots_moved_out.cert"
-if [ -s "$UL/Program.ll" ] && python3 - "$UL/Program.ll" "$FM/unflagged/uaf.ll" <<'EOF2'
+if [ -s "$UL/Program.ll" ] && python3 - "$UL/Program.ll" "$FM/unflagged/uaf.ll" "$FM/unflagged/uaf2.ll" <<'EOF2'
 import re, sys
 src = open(sys.argv[1]).read()
 i = src.index("define i64 @_nurl_main()")
@@ -3625,12 +3625,20 @@ arm2 = arm.replace(d, "")
 loads = [m.start() for m in re.finditer(r"  %r\d+ = load %String, %String\* %r\d+\n", arm2)]
 arm2 = arm2[:loads[1]] + d + arm2[loads[1]:]
 open(sys.argv[2], "w").write(src[:j] + arm2 + src[k:])
+# (the owner released and given a new value right after the view's store)
+own = re.search(r"ptr (%r\d+)\)", d).group(1)
+st = re.search(r"  store %String %r\d+, %String\* %r\d+\n", arm).group(0)
+ty = "{ i1, %String, %Fault }"
+again = d + "  %rre = call " + ty + " @__nurl_fn.greet(i64 3)\n  store " + ty + " %rre, " + ty + "* " + own + "\n"
+open(sys.argv[3], "w").write(src[:j] + arm.replace(st, st + again, 1) + src[k:])
 EOF2
 then
     out=$("$C" tv "$FM/unflagged/uaf.ll" --sums "$UL/Program.core" --verbose 2>&1)
-    if grep -q "unsupported: _nurl_main: an owning slot %r[0-9]* with no drop flag" <<< "$out" && grep -q "mismatch 0$" <<< "$out"; then
-        ok "tv: a payload view read after its owner's release is refused, not validated (AGORA-1258)"
-    else bad "tv: a payload view read after its owner's release is refused (AGORA-1258)"; grep -E "_nurl_main|^validated" <<< "$out" | head -3; fi
+    out2=$("$C" tv "$FM/unflagged/uaf2.ll" --sums "$UL/Program.core" --verbose 2>&1)
+    if grep -q "unsupported: _nurl_main: an owning slot %r[0-9]* with no drop flag" <<< "$out" && grep -q "mismatch 0$" <<< "$out" \
+        && grep -q "unsupported: _nurl_main: an owning slot %r[0-9]* with no drop flag" <<< "$out2" && grep -q "mismatch 0$" <<< "$out2"; then
+        ok "tv: a payload view read after its owner's release, or after the owner is given a new value, is refused, not validated (AGORA-1258)"
+    else bad "tv: a payload view read after its owner's release or replacement is refused (AGORA-1258)"; grep -E "_nurl_main|^validated" <<< "$out$out2" | head -4; fi
 else bad "tv: the payload-view mutant is made (AGORA-1258)"; fi
 mkdir -p "$FM/unflagged_json"
 printf '$ `stdlib/ext/json.nu`\n@ main → i {\n    : Json a ( json_int 3 )\n    ^ 0\n}\n' > "$FM/unflagged_json/j.nu"

@@ -1938,6 +1938,20 @@ $ `tv_core.nu`
     }
 }
 
+// (AGORA-1258) The aggregate register `r` is read out of (`extractvalue`
+// of it), or ``.
+@ __tv_member_agg s r ( HashMap String i ) def_idx ( Vec String ) def_rhs → String {
+    : i di ( ll_map_get def_idx r )
+    ? < di 0 { ^ ( string_new ) } {}
+    : s rhs ( string_data ( vec_at [String] def_rhs di ) )
+    ? ! ( nc_is ( ll_first_word rhs ) `extractvalue` ) { ^ ( string_new ) } {}
+    : ( Vec String ) regs ( vec_new [String] )
+    ( ll_find_regs rhs regs )
+    : i nr ( vec_len [String] regs )
+    ? == nr 0 { ^ ( string_new ) } {}
+    ^ ( string_clone ( vec_at [String] regs - nr 1 ) )
+}
+
 // (AGORA-1258) The slot of the graph (`slot_idx`: released under a drop
 // flag or unconditionally) whose value register `r` is a member read out of
 // (`extractvalue` of a load of it): that slot keeps the whole, and a slot
@@ -5299,8 +5313,17 @@ $ `tv_core.nu`
                                     // (AGORA-1258, the second walk) a member of a value a
                                     // slot of the graph keeps whole: a view of that slot.
                                     // A view whose owner cannot be named is refused.
+                                    // (the link is the loaded value's own virtual slot,
+                                    // which shares the owner's block: the owner's
+                                    // release ends it, and the owner given a new value
+                                    // later leaves it ended, so a read through the view
+                                    // fails either way - not the owner's slot, which a
+                                    // new value would make readable again)
                                     ? g_tv_flagless {
-                                        : i mo ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr slot_idx )
+                                        : ~ i mo -1
+                                        ? >= ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr slot_idx ) 0 {
+                                            = mo ( ll_map_get . meta reg_slot ( string_data ( __tv_member_agg sv . pinfo def_idx . pinfo def_rhs ) ) )
+                                        } {}
                                         ? >= mo 0 { ( ll_map_set . meta bor_val dst mo ) } {
                                             ? ( ll_map_has fl_view dst ) {
                                                 ^ ( __tv_res_unsup fname `a view held in a slot with no drop flag whose owner is not known` )
