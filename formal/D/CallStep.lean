@@ -194,9 +194,9 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
       rs.length = zs.length ∧ rs.Nodup ∧ (∀ r ∈ rs, r ∈ R) ∧ k.CallsHl P S R own hl
   | .mid x fn _ w _ k => own x = fn.resOwn ∧ x ∉ hl ∧ k.CallsHl P S R own hl ∧
       -- a closure call's receiver binding is the call's own fresh slot
-      (∀ hd q, w = some (hd, q) → q ∉ S ∧ q ∉ R)
+      (∀ hd q, w = some (hd, q) → q ∉ S)
   -- a closure call's receiver binding is the call's own fresh slot
-  | .wrapEnd _ rb b => (∀ q, rb = some q → q ∉ S ∧ q ∉ R) ∧ b.CallsHl P S R own hl
+  | .wrapEnd _ rb b => (∀ q, rb = some q → q ∉ S) ∧ b.CallsHl P S R own hl
   | .dtor _ _ k => k.CallsHl P S R own hl
   | .block s => s.CallsHl P S R own hl
   | .exit _ => True
@@ -3091,7 +3091,7 @@ theorem SK.retOf_wf (w : Option (List Var × Var)) : (SK.retOf w).WF := by
   rcases w with _ | ⟨hd, p⟩ <;> exact trivial
 
 theorem SK.retOf_calls {P : Prog} {S R hl : List Var} {own : Var → Bool} {w : Option (List Var × Var)}
-    (h : ∀ hd q, w = some (hd, q) → q ∉ S ∧ q ∉ R) : (SK.retOf w).CallsHl P S R own hl := by
+    (h : ∀ hd q, w = some (hd, q) → q ∉ S) : (SK.retOf w).CallsHl P S R own hl := by
   rcases w with _ | ⟨hd, p⟩
   · exact trivial
   · exact ⟨fun q hq => by cases hq; exact h hd _ rfl, trivial⟩
@@ -4911,6 +4911,341 @@ theorem ChanHl.remove {hl : List Var} {m : Mem} (h : ChanHl hl m) {p : Var} (hp 
     have hap : a ≠ p := fun e => hp (e ▸ ha)
     simp [Mem.remove, upd_ne _ _ hap]))
 
+/-! ## A closure call's start (AGORA-1248) -/
+
+theorem mem_inoutArgsK : ∀ {ps : List (PMode × Ty)} {as : List Var} {p : (PMode × Ty) × Var},
+    p ∈ ps.zip as → (∃ b, p.1.1 = .inout b) → p.2 ∈ inoutArgsK ps as
+  | [], _, _, hp, _ => by simp at hp
+  | _, [], _, hp, _ => by simp at hp
+  | (pm, t) :: ps, a :: as, p, hp, hps => by
+    simp only [List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · obtain ⟨b, hb⟩ := hps; simp only at hb; subst hb; simp [inoutArgsK]
+    · cases pm <;> simp [inoutArgsK, mem_inoutArgsK hp hps]
+
+/-- A call typed by `CallT` passes no `inout` argument as a `sink` argument
+    too (`letcall_inout_not_sink`'s argument, for any `CallT`). -/
+theorem callT_inout_not_sink {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat}
+    {args : List Var} {E : Entry} {fn : Fn} (hcT : CallT P Γ F f args E Γ1)
+    (hf : P[f]? = some fn) :
+    ∀ v ∈ inoutArgs fn.params args, ∀ p ∈ fn.params.zip args, p.1.1 = .sink → p.2 ≠ v := by
+  obtain ⟨fn', hf', hlen, harg, -⟩ := hcT
+  rw [hf] at hf'; cases hf'
+  intro v hv p hp hps hpv
+  obtain ⟨i, b, t, hpi, rfl⟩ := inoutArgs_mem_iff hv
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hp
+  rw [List.getElem?_zip_eq_some] at hj
+  obtain ⟨hpj, haj⟩ := hj
+  have hil : i < fn.params.length := (List.getElem?_eq_some_iff.mp hpi).1
+  have hjl : j < fn.params.length := (List.getElem?_eq_some_iff.mp hpj).1
+  have hij : j ≠ i := fun e => by
+    subst e; have h1 := Option.some.inj (hpi.symm.trans hpj); rw [← h1] at hps; cases hps
+  obtain ⟨Ea, -, -, -, hmv, -⟩ := harg i hil
+  have hmi : fn.params[i].1 = .inout b := by
+    rw [List.getElem?_eq_some_iff.mp hpi |>.2]
+  have hm : fn.params[i].1.moves = true := by rw [hmi]; rfl
+  have hd := ((hmv hm).2.2.2.2 j hjl hij).1
+  have hgj : args.getD j 0 = p.2 := by
+    rw [List.getD_eq_getElem?_getD, haj]; rfl
+  exact hd (hgj.trans hpv)
+
+theorem len_tail_of_head {ps : List (PMode × Ty)} {t : PMode × Ty} {c : Var} {zs : List Var}
+    (hhd : ps.head? = some t) (hlen : (c :: zs).length = ps.length) :
+    zs.length = ps.tail.length := by
+  cases ps with
+  | nil => cases hhd
+  | cons p0 rest => simp only [List.length_cons, List.tail_cons] at hlen ⊢; omega
+
+/-- **Opening a typed closure call** (AGORA-1248): the code the package
+    runs implements the interface `P[σ]` (`pkg_code`), and the call of the
+    code on the environment's slot, the arguments and the captures is typed
+    in a context the store with the environment bound holds (`A2.open_pkg`,
+    as `A2.cloProgress` opens it). -/
+theorem callc_open {P : Prog} (hP : ProgOK P) {m : Mem} (hcd : MemCodes P m)
+    {x c : Var} {j σ : Nat} {zs : List Var} {k : Stmt} (hiv : InvAt P m (.callc x c j σ zs k))
+    {o : Bool} {fs : List Nat} {te : Ty} {ms : List Nat} {env : Val} {cs : List (Var × PMode × Ty)}
+    {f : Nat} {fn : Fn} (hc : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩)
+    (hfs : fs[j]? = some f) (hf : P[f]? = some fn) :
+    ∃ sig, P[σ]? = some sig ∧ fn.params = (.inp, te) :: sig.params.tail ++ cs.map (·.2) ∧
+      fn.resOwn = sig.resOwn ∧ zs.length = sig.params.tail.length ∧
+      ∃ Γe F' E' Γ', MInv (envMem m env) Γe ∧
+        CallT P Γe F' f (m.nv :: zs ++ cs.map (·.1)) E' Γ' := by
+  obtain ⟨ξ, Γ, F, Δ, ht, hi⟩ := hiv
+  generalize hs : Stmt.callc x c j σ zs k = s0 at ht
+  induction ht with
+  | callc _ hx _ hcΓ htc hj hσ hhd _ hcT hnz =>
+    cases hs
+    have hlc := callT_recv_live hcT hcΓ
+    obtain ⟨o0, fs0, te0, env0, cs0, hslot⟩ := pkg_slot hi.toMInv hcΓ hlc htc
+    rw [hc] at hslot; cases hslot
+    obtain ⟨f', fn', hfs', hf', hps, _, hro, _, _, _, hnt⟩ := pkg_code hcd hc hj hσ hhd
+    rw [hfs] at hfs'; cases hfs'; rw [hf] at hf'; cases hf'
+    have hcc := (cleanC_of hcΓ).trans (congrArg some (clean_id (Or.inl (fun h => by rw [h] at htc; cases htc)) hlc))
+    obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd
+      (hcT.clean hσ ⟨c, List.mem_cons_self, _, _, by unfold argE; rw [hcΓ]; exact htc⟩) hnz
+      hi.clean cleanC_clean hc hf hps hnt
+    refine ⟨_, hσ, hps, hro, ?_, _, _, _, _, hie, hcT'⟩
+    obtain ⟨sig', hσ', hlen, -⟩ := hcT
+    obtain rfl := Option.some.inj (hσ.symm.trans hσ')
+    exact len_tail_of_head hhd hlen
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
+/-- `callc_inout_owns` with an argument's own `inout` position named:
+    one of the call's own arguments is passed to an `inout` parameter of
+    the interface (`inoutArgsK`). -/
+theorem callc_inout_K {P : Prog} {m : Mem} (hcd : MemCodes P m) {x c : Var} {j σ : Nat}
+    {zs : List Var} {k : Stmt} (ht : TypedAt P m (.callc x c j σ zs k)) {o : Bool} {fs : List Nat}
+    {te : Ty} {ms : List Nat} {env : Val} {cs : List (Var × PMode × Ty)} {f : Nat} {fn : Fn}
+    (hc : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩) (hfs : fs[j]? = some f)
+    (hf : P[f]? = some fn) {sig : Fn} (hσ : P[σ]? = some sig) :
+    ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), (∃ b, p.1.1 = .inout b) →
+      p.2 = m.nv ∨ p.2 ∈ inoutArgsK sig.params.tail zs ∨
+        ∃ T, m.st p.2 = some ⟨true, some T⟩ ∧ T.ids ≠ [] := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := ht
+  generalize hs : Stmt.callc x c j σ zs k = s0 at ht
+  induction ht with
+  | callc _ _ _ h4 h5 h6 h7 h8 _ h10 =>
+    cases hs
+    intro p hp hpi
+    have hlc := callT_recv_live h10 h4
+    obtain ⟨o0, fs0, te0, env0, cs0, hslot0⟩ := pkg_slot hi h4 hlc h5
+    rw [hc] at hslot0; cases hslot0
+    obtain ⟨f', fn', hfs', hf', hps, _⟩ := pkg_code hcd hc h6 h7 h8
+    rw [hfs] at hfs'; cases hfs'; rw [hf] at hf'; cases hf'
+    obtain ⟨sig', hσ', hlen, _, _⟩ := h10
+    have heq : sig' = _ := Option.some.inj (hσ'.symm.trans h7)
+    subst heq
+    have hzl : ((PMode.inp, te) :: sig'.params.tail).length = (m.nv :: zs).length := by
+      cases h : sig'.params with
+      | nil => rw [h] at h8; cases h8
+      | cons p0 rest => rw [h] at hlen; simp only [List.length_cons] at hlen; simp [hlen]
+    rw [hps, List.zip_append hzl] at hp
+    rcases List.mem_append.mp hp with hp | hp
+    · simp only [List.zip_cons_cons, List.mem_cons] at hp
+      rcases hp with rfl | hp
+      · exact .inl rfl
+      · obtain rfl : sig' = sig := Option.some.inj (h7.symm.trans hσ)
+        exact .inr (.inl (mem_inoutArgsK hp hpi))
+    · obtain ⟨ci, hci, rfl⟩ := mem_zip_map hp
+      right; right
+      obtain ⟨b, hb⟩ := hpi
+      have hpk := (hi.pkgs c _ _ hc rfl fs te ms env cs (Sub.refl _)).2.1 ci hci
+      rcases hpk with h | ⟨_, _, _, s, hty⟩
+      · rw [hb] at h; cases h
+      · obtain ⟨Ev, hEv, hlv, -, hEvty, hown, -⟩ := (pkg_caps hi h4 hlc h5 hc).2.2 ci hci
+        obtain ⟨sl, hsl, -, hok⟩ := hi.slotS ci.1 Ev hEv (Mode.ne_dyn_of_ownSlot hown)
+        have hsl_own : sl.own = true := hok.1.trans hown
+        obtain ⟨T, hT, -⟩ := (hok.2.1 hown).2.2 hlv
+        have hwf : WFv Ev.ty T := (hok.2.1 hown).2.1 T hT
+        rw [hEvty, hty] at hwf
+        cases hwf with
+        | @node _ c' d' es' _ =>
+          refine ⟨Val.node s c' d' es', ?_, by simp [Val.ids]⟩
+          rcases sl with ⟨o', v'⟩
+          simp only at hsl_own hT
+          rw [hsl, hsl_own, hT]
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
+theorem envMem_st_lt {m : Mem} {env : Val} {y : Var} (hy : y < m.nv) :
+    (envMem m env).st y = m.st y := by
+  have hne : y ≠ m.nv := Nat.ne_of_lt hy
+  show (m.set m.nv _).st y = _
+  rw [Mem.set_st, upd_ne _ _ hne]
+
+theorem owns_envMem {m : Mem} {env : Val} {y : Var} (hy : y < m.nv) :
+    Owns (envMem m env) y ↔ Owns m y := by
+  simp only [Owns, envMem_st_lt hy]
+
+/-- A `sink` position of the code's registers, padded at the receiver and
+    the captures (never `sink`), is one of the interface's. -/
+theorem zip_sink_reg {te : Ty} {ps cs : List (PMode × Ty)} {r0 : Var} {rs rcs : List Var}
+    (hr : rs.length = ps.length) (hcs : ∀ c ∈ cs, c.1 ≠ .sink)
+    {q : (PMode × Ty) × Var} (hq : q ∈ ((.inp, te) :: (ps ++ cs)).zip (r0 :: (rs ++ rcs)))
+    (hs : q.1.1 = .sink) : q ∈ ps.zip rs := by
+  simp only [List.zip_cons_cons, List.mem_cons] at hq
+  rcases hq with rfl | hq
+  · cases hs
+  · rw [List.zip_append hr.symm] at hq
+    rcases List.mem_append.mp hq with hq | hq
+    · exact hq
+    · exact absurd hs (hcs _ (List.of_mem_zip hq).1)
+
+/-- **A closure call's inside starts covered**, as `midCall_start` for an
+    ordinary call: every slot of `S` older than the call but `x` is covered
+    by the inside `callIn` (`covA_callIn`), named by it nowhere (`callIn`
+    names `x` and slots from `base + 1`), and older than the fresh ones. -/
+theorem callc_midCall_start {own : Var → Bool} {S : List Var} {M : Mem} {x : Var} {fn : Fn}
+    {args : List Var} {base : Nat} (hb : fn.body.src = true) (hlt : ∀ y ∈ S, y < base)
+    (hnv : base + 1 ≤ M.nv)
+    (hio : ∀ y ∈ S, y ≠ x → y ∈ inoutArgs fn.params args →
+      ∃ T, M.st y = some ⟨true, some T⟩ ∧ (own y = true ∨ T.ids ≠ [])) :
+    MidCall own S x M M (callIn fn args (base + 1) x) := by
+  intro y hy hyx
+  refine ⟨covA_callIn hb args (base + 1) x (hio y hy hyx) (.inl rfl), fun h => ?_, ?_⟩
+  · rcases nmx_callIn h with h | h
+    · exact absurd (hlt y hy) (Nat.not_lt.mpr (Nat.le_of_succ_le h))
+    · exact hyx h
+  · exact Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_of_succ_le hnv)
+
+/-- **A closure call's `inout` arguments at its inside's start**: an
+    `inout` argument older than the environment's slot is not the result
+    binding, and owns a value there — one of the call's own arguments
+    passed `inout` by the interface, or a capture whose value carries heap
+    addresses (`callc_inout_K`). -/
+theorem callc_inout_start {P : Prog} (hP : ProgOK P) {m : Mem} (hcd : MemCodes P m)
+    {x c : Var} {j σ : Nat} {zs : List Var} {k : Stmt} (hiv : InvAt P m (.callc x c j σ zs k))
+    {o : Bool} {fs : List Nat} {te : Ty} {ms : List Nat} {env : Val} {cs : List (Var × PMode × Ty)}
+    {f : Nat} {fn : Fn} {sig : Fn} {m1 : Mem} (hc : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩)
+    (hfs : fs[j]? = some f) (hf : P[f]? = some fn) (hσ : P[σ]? = some sig) (hxn : m.st x = none)
+    (hb : BindParams (envMem m env) fn.params (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) 0 m1) :
+    ∀ y, y < m.nv → y ∈ inoutArgs fn.params (m.nv :: zs ++ cs.map (·.1)) →
+      y ≠ x ∧ ∃ T, (callStart (envMem m env) m1 fn x).st y = some ⟨true, some T⟩ ∧
+        (y ∈ inoutArgsK sig.params.tail zs ∨ T.ids ≠ []) := by
+  intro y hy hv
+  obtain ⟨_, _, _, _, _, Γe, F', E', Γ', hie, hcT'⟩ := callc_open hP hcd hiv hc hfs hf
+  obtain ⟨w, hw⟩ := callT_inout_owns hie hcT' hf y hv
+  rw [envMem_st_lt hy] at hw
+  have hyx : y ≠ x := fun e => by rw [e, hxn] at hw; cases hw
+  have hkeep := bindParams_keep hb (Nat.lt_succ_of_lt hy) (callT_inout_not_sink hcT' hf y hv)
+  have hst : (callStart (envMem m env) m1 fn x).st y = m.st y := by
+    rw [callStart_st hyx (Nat.lt_succ_of_lt hy), hkeep, envMem_st_lt hy]
+  refine ⟨hyx, w, hst.trans hw, ?_⟩
+  obtain ⟨i, b, t, hpi, hge⟩ := inoutArgs_mem_iff hv
+  have hz := mem_zip_of_getElem? (BindParams.length_eq hb).symm hpi
+  rw [hge] at hz
+  rcases callc_inout_K hcd hiv.typedAt hc hfs hf hσ _ hz ⟨b, rfl⟩ with h | h | ⟨T, hT, hne⟩
+  · exact absurd h (Nat.ne_of_lt hy)
+  · exact .inl h
+  · rw [hw] at hT; cases hT; exact .inr hne
+
+/-- A closure call in flight (AGORA-1248): A2's `Step.callc` runs the code's
+    inside under the environment's binding `m.nv`, in a frozen node holding
+    `heldFor`, from the store `callStart (envMem m env) m1 fn x`. -/
+abbrev SK.callcMid (m m1 : Mem) (env : Val) (fn : Fn) (x : Var) (args : List Var) (k : SK) : SK :=
+  .mid x fn (callStart (envMem m env) m1 fn x) (some (heldFor fn.params (m.nv :: args) m.nv x, m.nv))
+    (callIn fn (m.nv :: args) (m.nv + 1) x) k
+
+/-- **A closure call's start, lowered** (AGORA-1248), as `letcall_lowK`'s
+    call case: the `sink` arguments the interface `P[σ]` names among `zs`
+    are loaded and handed over through `rs`, and the call in flight is
+    related to the journal state after. -/
+theorem callc_lowK {P : Prog} (hP : ProgOK P) {S R hl : List Var} {own : Var → Bool}
+    {rv : Var → Option Var} {x c : Var} {j σ : Nat} {zs rs : List Var} {k : SK}
+    {m : Mem} {st : D.JState} {ownMap : Nat → List Nat} (hcd : MemCodes P m)
+    (hiv : InvAt P m (SK.callc x c j σ zs rs k).stmt)
+    (hwf : (SK.callc x c j σ zs rs k).WF) (hcl : (SK.callc x c j σ zs rs k).CallsHl P S R own hl)
+    (hS : ∀ z ∈ (SK.callc x c j σ zs rs k).ovars P, z ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
+    (hrel : RelK own S R (SK.callc x c j σ zs rs k) m st ownMap)
+    {o : Bool} {fs : List Nat} {te : Ty} {ms : List Nat} {env : Val} {cs : List (Var × PMode × Ty)}
+    {f : Nat} {fn : Fn} {m1 : Mem} (hc : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩)
+    (hfs : fs[j]? = some f) (hf : P[f]? = some fn) (hxn : m.st x = none)
+    (hb : BindParams (envMem m env) fn.params (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) 0 m1) :
+    (SK.callcMid m m1 env fn x (zs ++ cs.map (·.1)) k).WF ∧
+      (SK.callcMid m m1 env fn x (zs ++ cs.map (·.1)) k).CallsHl P S R own hl ∧
+      (∀ z ∈ (SK.callcMid m m1 env fn x (zs ++ cs.map (·.1)) k).ovars P, z ∈ S) ∧
+      ∃ ops st', (∀ o p2, LowK P own rv (SK.callcMid m m1 env fn x (zs ++ cs.map (·.1)) k) o p2 →
+          LowK P own rv (SK.callc x c j σ zs rs k) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧
+        RelK own S R (SK.callcMid m m1 env fn x (zs ++ cs.map (·.1)) k)
+          (callStart (envMem m env) m1 fn x) st' ownMap := by
+  obtain ⟨hxhl, ⟨sig, hσ, hown0, hsinkOwn, hioOwn⟩, hlen, hnd, hrR, hclk⟩ := hcl
+  obtain ⟨sig', hσ', hps, hro, hzl, -⟩ := callc_open hP hcd hiv hc hfs hf
+  obtain rfl := Option.some.inj (hσ.symm.trans hσ')
+  have hx : x ∈ S := hS x List.mem_cons_self
+  have hargs : ∀ a ∈ sinkArgs sig.params.tail zs, a ∈ S := fun a ha =>
+    hS a (List.mem_cons_of_mem _ (List.mem_append_left _ (by simp only [hσ]; exact ha)))
+  have hxlt := hlt x hx
+  have hxv : x ≠ m.nv := Nat.ne_of_lt hxlt
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m := hrel
+  obtain ⟨_, _, _, _, _, hmi⟩ := hiv.typedAt
+  have hcsn := pkgsOK_noSink (hmi.pkgs c _ _ hc rfl)
+  obtain ⟨_, _, hSA, hSO⟩ := callc_hand (te := te) (n := m.nv) (r := 0) (ys := cs.map (·.1))
+    (rcs := List.replicate cs.length 0) hzl (hlen.trans hzl) hcsn
+  have hps' : fn.params = (.inp, te) :: (sig.params.tail ++ cs.map (·.2)) := by rw [hps]; rfl
+  rw [← hps'] at hSA hSO
+  have hflg : ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), p.1.1 = .sink →
+      st.fr.flg p.2 = true := by
+    intro p hp hps'
+    have hmS : p.2 ∈ sinkArgs sig.params.tail zs := hSA ▸ mem_sinkArgs hp hps'
+    have hpS := hargs p.2 hmS
+    have hpl := hlt p.2 hpS
+    have hownP : Owns m p.2 :=
+      (owns_envMem hpl).mp (bindParams_sink_owns hb p hp hps' (Nat.lt_succ_of_lt hpl))
+    exact (hj p.2 hpS).2.mpr ⟨hownP, hsinkOwn p.2 hmS⟩
+  have hlenP : (0 :: (rs ++ List.replicate cs.length 0)).length =
+      (m.nv :: (zs ++ cs.map (·.1))).length := by simp [hlen]
+  have hrR' : ∀ q ∈ fn.params.zip (0 :: (rs ++ List.replicate cs.length 0)), q.1.1 = .sink →
+      q.2 ∈ R := by
+    intro q hq hqs
+    rw [hps'] at hq
+    exact hrR q.2 (List.of_mem_zip (zip_sink_reg (hlen.trans hzl) hcsn hq hqs)).2
+  obtain ⟨st', hrun0, hr'⟩ := callc_frameR' hxn hxv hb hlenP hrR' (hSA ▸ hargs) hlt hr hflg
+  replace hrun0 : runJOps (sinkOpsR fn.params (m.nv :: (zs ++ cs.map (·.1)))
+      (0 :: (rs ++ List.replicate cs.length 0))) st = some st' := hrun0
+  rw [hSO] at hrun0
+  have hrun := sinkOpsR_split hnd (fun r hrs ha => hr.disj r (hrR r hrs) (hargs r ha)) hrun0
+  have hjr : st'.jr = st.jr := runJOps_jr (fun _ ho => sinkOpsR_jfree ho) hrun0
+  have hnx := callStart_x_not_owns (m := envMem m env) (m1 := m1) (fn := fn)
+    (Nat.lt_succ_of_lt hxlt)
+  have hjM : JRegX own S x (callStart (envMem m env) m1 fn x) st' := fun y hy hyx => by
+    have hyR : y ∉ R := fun h => hr.disj y h hy
+    have hyl := hlt y hy
+    refine ⟨?_, ?_⟩
+    · rw [hjr, callStart_st hyx (Nat.lt_succ_of_lt hyl), bindParams_isSome hb (Nat.lt_succ_of_lt hyl),
+        envMem_st_lt hyl]
+      exact (hj y hy).1
+    · rw [sinkOpsR_flg hlen hrR hrun0 hyR]
+      by_cases hys : y ∈ sinkArgs sig.params.tail zs
+      · simp only [hys, ite_true, Bool.false_eq_true, false_iff, not_and]
+        intro hownM _
+        have hown1 : Owns m1 y := by
+          obtain ⟨w, hw⟩ := hownM; rw [callStart_st hyx (Nat.lt_succ_of_lt hyl)] at hw; exact ⟨w, hw⟩
+        exact bindParams_sink_not_owns hb (Nat.lt_succ_of_lt hyl) (hSA ▸ hys) hown1
+      · simp only [hys, ite_false]
+        rw [(hj y hy).2]
+        have hst_eq : (callStart (envMem m env) m1 fn x).st y = m.st y := by
+          rw [callStart_st hyx (Nat.lt_succ_of_lt hyl),
+            bindParams_keep hb (Nat.lt_succ_of_lt hyl)
+              (fun p hp hps he => hys (hSA ▸ (he ▸ mem_sinkArgs hp hps))),
+            envMem_st_lt hyl]
+        simp [Owns, hst_eq]
+  have hstart := callc_inout_start hP hcd hiv hc hfs hf hσ hxn hb
+  have hioS : ∀ y ∈ S, y ≠ x → y ∈ inoutArgs fn.params (m.nv :: zs ++ cs.map (·.1)) →
+      ∃ T, (callStart (envMem m env) m1 fn x).st y = some ⟨true, some T⟩ ∧
+        (own y = true ∨ T.ids ≠ []) := fun y hy _ hv => by
+    obtain ⟨_, T, hT, hk⟩ := hstart y (hlt y hy) hv
+    exact ⟨T, hT, hk.imp_left (fun h => (hioOwn y h).1 hy)⟩
+  refine ⟨⟨exitFree_callIn _ _ _ _, hwf⟩,
+    ⟨hown0.trans hro.symm, hxhl, hclk, fun hd q h => by cases h; exact fun hq => Nat.lt_irrefl _ (hlt _ hq)⟩,
+    fun y hy => (List.mem_cons.mp hy).elim (fun e => e ▸ hx)
+      (fun h => hS y (List.mem_cons_of_mem _ (List.mem_append_right _ h))),
+    loadsR sig.params.tail zs rs ++ sinksR sig.params.tail zs rs, st', ?_, hrun, ?_⟩
+  · intro _ p2 h2
+    cases h2 with
+    | mid hq => rw [List.append_assoc, hro]; exact .callc hσ hq
+  · have hxr : x ≠ m.nv + 1 + fn.params.length := fun e =>
+      Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hxlt (e ▸ Nat.le_add_right_of_le (Nat.le_succ _)))
+    have hio : x ∉ inoutArgs fn.params (m.nv :: zs ++ cs.map (·.1)) := fun hm =>
+      (hstart x hxlt hm).1 rfl
+    refine ⟨hr', hjM, by rw [hjr]; exact hj.fresh hr hxn,
+      callc_midCall_start (body_src hP hf) hlt (by show m.nv + 1 ≤ m.nv + 1 + fn.nvars; omega) hioS,
+      hnx, hx, InCall.callIn _ _ _ _, by simp [callStart, envMem, Mem.set, upd_ne _ _ hxr],
+      XInv.start (body_src hP hf) (Nat.lt_succ_of_lt hxlt) hio, fun y hy sl hsl => ?_⟩
+    by_cases hyx : y = x
+    · subst hyx
+      simp [callStart, envMem, Mem.set, upd_ne _ _ hxr] at hsl
+      subst hsl
+      exact ⟨fun ht => by rw [hro, ← hown0]; exact ht, fun _ _ _ hv => by cases hv⟩
+    · have hyl := hlt y hy
+      rw [callStart_st hyx (Nat.lt_succ_of_lt hyl)] at hsl
+      obtain ⟨sl0, h0, hso, hval⟩ := bindParams_own hb (Nat.lt_succ_of_lt hyl) hsl
+      rw [envMem_st_lt hyl] at h0
+      obtain ⟨h1, h2⟩ := ho y hy sl0 h0
+      exact ⟨fun ht => hso ▸ h1 ht, fun hf hown v hv => h2 hf (hso.symm ▸ hown) v (hval v hv)⟩
+
+
 /-- **One step of a body with calls, with registers and heapless-channel tracking.** -/
 theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) :
@@ -5258,6 +5593,53 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
       exact .inr ⟨_, hl, rfl, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
         fun _ hv => hv, hhlS, ops, st', ow', hlow, hrun, hr',
         ⟨hch', fun _ => BlkTyLe.refl _, hmc_hl⟩⟩
+  | callc x c j σ zs rs k _ =>
+    intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv _ _ _ hr hch hhlS
+    have hch0 : ChanHl hl m := hch
+    cases h with
+    | reap hs hk _ => exact reap_lowK_hl hwf hs hcl hS hlt hr hch hhlS hk
+    | @callc m1 _ _ _ _ _ _ _ fs te ms env cs f fn hc hfs hf hxn hb =>
+      obtain ⟨hwf2, hcl2, hS2, ops, st', hlow, hrun, hr'⟩ :=
+        callc_lowK (rv := rv) hP hcd hiv hwf hcl hS hlt hr hc hfs hf hxn hb
+      obtain ⟨hxhl, ⟨sig, hσ, -, -, hioOwn⟩, -⟩ := hcl
+      have hstart := callc_inout_start hP hcd hiv hc hfs hf hσ hxn hb
+      have hch' : ChanHl hl (callStart (envMem m env) m1 fn x) :=
+        hch0.mono_ty (BlkTyLe.of_eq (by simp [callStart, envMem, BindParams.nid hb])
+          (by simp [callStart, envMem, BindParams.blk hb])) (fun a ha => by
+          have hax : a ≠ x := fun e => hxhl (by subst e; exact ha)
+          have hal : a < m.nv := hlt a (hhlS a ha)
+          rw [callStart_st hax (Nat.lt_succ_of_lt hal)]
+          by_cases has : a ∈ sinkArgs fn.params (m.nv :: zs ++ cs.map (·.1))
+          · have hown1 : ¬ Owns m1 a := bindParams_sink_not_owns hb (Nat.lt_succ_of_lt hal) has
+            cases hsa : m1.st a with
+            | none => exact .inr (.inl rfl)
+            | some sl =>
+              cases sl with
+              | mk o ov =>
+                cases ov with
+                | none => exact .inr (.inr ⟨o, rfl⟩)
+                | some w =>
+                  cases o with
+                  | true => exact (hown1 ⟨w, hsa⟩).elim
+                  | false =>
+                    obtain ⟨sl0, h0, hso, hval⟩ := bindParams_own hb (Nat.lt_succ_of_lt hal) hsa
+                    rw [envMem_st_lt hal] at h0
+                    exact .inl (by
+                      cases sl0 with | mk o0 ov0 =>
+                      simp at hso; subst hso
+                      have := hval w rfl; subst this; exact h0.symm)
+          · exact .inl ((bindParams_keep hb (Nat.lt_succ_of_lt hal)
+              (fun p hp hps he => has (he ▸ mem_sinkArgs hp hps))).trans (envMem_st_lt hal)))
+      have hmc : MidCall (fun _ => false) hl x (callStart (envMem m env) m1 fn x)
+          (callStart (envMem m env) m1 fn x) (callIn fn (m.nv :: (zs ++ cs.map (·.1))) (m.nv + 1) x) :=
+        callc_midCall_start (body_src hP hf) (fun y hy => hlt y (hhlS y hy))
+          (by show m.nv + 1 ≤ m.nv + 1 + fn.nvars; omega)
+          (fun y hy _ hv => by
+            obtain ⟨_, T, hT, hk⟩ := hstart y (hlt y (hhlS y hy)) hv
+            exact ⟨T, hT, .inr (hk.resolve_left (fun h => (hioOwn y h).2 hy))⟩)
+      exact .inr ⟨SK.callcMid m m1 env fn x (zs ++ cs.map (·.1)) k, hl, rfl, hwf2, hcl2, hS2,
+        fun _ ha => ha, fun _ ha => .inl ha, fun _ hv => hv, hhlS, ops, st', ownMap, hlow, hrun, hr',
+        ⟨hch', fun _ => BlkTyLe.refl _, hmc⟩⟩
   | wrapEnd hd rb b ih =>
     intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
     have hr0 : RelK own S R b m st ownMap := hr
@@ -5289,7 +5671,7 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
         | rbindSkip hp =>
           obtain rfl := SK.stmt_skip hB
           obtain ⟨hrM, hjM, hoM, hcM⟩ := plain rfl
-          have hpS : p ∉ S := (hcl.1 p rfl).1
+          have hpS : p ∉ S := hcl.1 p rfl
           have hphl : p ∉ hl := fun h => hpS (hhlS p h)
           refine .inr ⟨.wrapEnd hd none .skip, hl, rfl, trivial, ⟨(fun _ h => nomatch h), trivial⟩,
             (fun _ h => nomatch h), fun _ ha => ha, fun _ ha => .inl ha, (fun _ h => nomatch h), hhlS,
