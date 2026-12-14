@@ -2439,6 +2439,25 @@ TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
 tv_rc() { local out rc; out=$("$C" tv "$1" --sums "$TS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
 # (the same sums with CRLF line ends, made here: git would store them as LF)
 TSCR=$(mktemp); sed 's/$/\r/' "$TS" > "$TSCR"
+# (AGORA-1261) A closure binding's environment: nurlc keeps it with an owner
+# slot beside the binding's (`<name>__envown`), which holds the env of the
+# binding's value while the binding owns it, and releases the env of the
+# value the binding holds under that slot. tv reads the owner slot as the
+# binding's drop flag (`__tv_clo_norm`), so the walk follows the env: its
+# release validates; a second closure stored over an owned one (its env
+# leaked), or one handed to a sink with the owner slot left set (released
+# again), is refused, where tv saw no env before and validated both. A
+# callee that keeps the closure keeps a view of its env (nurlc leaves the
+# owner slot set), and one handed to a sink with the slot cleared validates.
+TCS="$TP/tv_clo_probes.sums"
+tvc_rc() { local out rc; out=$("$C" tv "$1" --sums "$TCS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
+if tvc_rc "$TP/tv_clo_env_released_by_its_binding.llir" 0 "validated 1, unsupported 0, mismatch 0" \
+    && tvc_rc "$TP/tv_clo_env_overwritten_while_owned.llir" 3 "mismatch: _nurl_main slot overwritten while it owns a value" \
+    && tvc_rc "$TP/tv_clo_env_handed_to_a_sink_and_released.llir" 3 "mismatch: _nurl_main slot released twice, after sink, or while borrowed" \
+    && tvc_rc "$TP/tv_clo_env_kept_by_a_callee.llir" 0 "validated 1, unsupported 0, mismatch 0" \
+    && tvc_rc "$TP/tv_clo_env_handed_to_a_sink.llir" 0 "validated 1, unsupported 0, mismatch 0"; then
+    ok "tv: a closure binding's env is followed under its owner slot: released, refused when leaked or released after a sink, a keeper's a view (AGORA-1261)"
+else bad "tv: a closure binding's env under its owner slot (AGORA-1261)"; fi
 # (AGORA-1254) An immutable raw alias's slot (`: s b a`, a non-escaping
 # local given a value loaded from a raw slot) names that value, in the
 # loaded copy's group: read while the owner holds it, it is validated; read
@@ -2949,6 +2968,16 @@ if [ "$rc" = 0 ] && grep -q "embedded: 5/6 validated LLVM graphs" "$EV/un/certif
     && grep -q "^-- not embedded: __nurl_fn.klen: variable 1 is bound to a new value no slot of the graph makes$" "$EV/un/view_len.cert/Drops.lean"; then
     ok "Phase D: a sink copy nurlc does not name is a new value no slot makes, ruled out before the body is read (AGORA-1250)"
 else bad "Phase D: unnamed sink copy (certify rc $rc)"; grep "embedded" "$EV/un/certify.out" "$EV/un/view_len.cert/Drops.lean" 2>/dev/null; fi
+# The certify programs that bind a closure a function returns: the
+# binding's env is an owned value of the graph, made by the call and
+# released under the owner slot, and every graph embeds (AGORA-1261).
+for n in clo_returned_with_a_number_capture clo_returned_owning_a_vec_capture; do
+    if grep -q "embedded: \([0-9]*\)/\1 validated LLVM graphs" "$TMP/progs/$n/certify.out" \
+        && ! grep -q "not embedded" "$TMP/progs/$n/$n.cert/Drops.lean" \
+        && grep -q "^  ⟨[0-9]*, \[⟨\[.off 0, .new 1, .copy 0 1, .off 1, " "$TMP/progs/$n/$n.cert/Drops.lean"; then
+        ok "Phase D: $n, its closure's env released under the owner slot, embeds every graph (AGORA-1261)"
+    else bad "Phase D: $n embeds every graph"; grep "embedded" "$TMP/progs/$n/certify.out" "$TMP/progs/$n/$n.cert/Drops.lean" 2>/dev/null; fi
+done
 # The certify programs whose literal or view is copied for a sink: every
 # graph embeds (AGORA-1250).
 for n in view_copied_to_a_sink literal_copied_to_a_sink_then_read; do

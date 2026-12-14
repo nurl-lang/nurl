@@ -1,0 +1,28 @@
+; (AGORA-1261) A second closure stored into the binding while it owns the first
+; one's env, with no release between: the first env leaks - refused.
+declare void @nurl_closure_drop(i8*)
+declare { i64 (i8*, i64)*, i8* } @__nurl_fn.mk(i64)
+declare i64 @__nurl_fn.kp({ i64 (i8*, i64)*, i8* })
+declare i64 @__nurl_fn.snk({ i64 (i8*, i64)*, i8* })
+define i64 @_nurl_main() {
+entry:
+  %v = alloca { i64 (i8*, i64)*, i8* }
+  %o = alloca i8*
+  store i8* null, i8** %o
+  %r0 = call { i64 (i8*, i64)*, i8* } @__nurl_fn.mk(i64 3)
+  %r1 = extractvalue { i64 (i8*, i64)*, i8* } %r0, 1
+  store { i64 (i8*, i64)*, i8* } %r0, { i64 (i8*, i64)*, i8* }* %v
+  store i8* %r1, i8** %o
+  %s0 = call { i64 (i8*, i64)*, i8* } @__nurl_fn.mk(i64 4)
+  %s1 = extractvalue { i64 (i8*, i64)*, i8* } %s0, 1
+  store { i64 (i8*, i64)*, i8* } %s0, { i64 (i8*, i64)*, i8* }* %v
+  store i8* %s1, i8** %o
+  %q0 = load i8*, i8** %o
+  %q1 = load { i64 (i8*, i64)*, i8* }, { i64 (i8*, i64)*, i8* }* %v
+  %q2 = extractvalue { i64 (i8*, i64)*, i8* } %q1, 1
+  %q3 = icmp ne i8* %q0, null
+  %q4 = select i1 %q3, i8* %q2, i8* null
+  store i8* null, i8** %o
+  call void @nurl_closure_drop(i8* %q4)
+  ret i64 0
+}
