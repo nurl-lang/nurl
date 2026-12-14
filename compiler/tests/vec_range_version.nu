@@ -10,7 +10,14 @@
 // A row-major column — the counter times a stride, plus an offset — is
 // copied too, its guard testing the column's first and last index
 // (AGORA-1198).
-// Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4 and -1.
+// A loop nest is copied whole, one guard for all of it: each index has a
+// range over every counter of the nest (AGORA-1267). Not a nest that
+// calls a function of the program's: its inner loop is copied alone. A
+// `~ <=` loop is copied too, and so is a loop whose index is bounded by
+// what the branches on the way to its access say, or by a range the loop
+// keeps.
+// Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4, -1, 1017, 36, 8, -1, 6, 360,
+// 0, 105 and 27.
 
 $ `stdlib/core/vec.nu`
 
@@ -81,6 +88,104 @@ $ `stdlib/core/vec.nu`
     ^ -1
 }
 
+// a block of n × n cells at (x0, y0) in a grid of width w: the nest is
+// copied whole, the guard testing the least and the greatest index
+@ paint ( Vec i ) fb i w i x0 i y0 i n i c → v {
+    : ~ i y 0
+    ~ < y n {
+        : i row * + y0 y w
+        : ~ i x 0
+        ~ < x n {
+            ( vec_put [i] fb + + row x0 x c )
+            = x + x 1
+        }
+        = y + y 1
+    }
+}
+
+// the same block searched: it may run past the end, then the copy is not
+// entered and the nest as it was returns before its index leaves the Vec
+@ block_find ( Vec i ) v i w i x0 i y0 i n i t → i {
+    : ~ i y 0
+    ~ < y n {
+        : ~ i x 0
+        ~ < x n {
+            : i k + * + y0 y w + x0 x
+            ? >= ( vec_at [i] v k ) t { ^ k } {}
+            = x + x 1
+        }
+        = y + y 1
+    }
+    ^ -1
+}
+
+@ cell_weight i c → i { ^ + c 1 }
+
+// a nest that calls a function of the program's: not copied whole, its
+// inner loop alone is
+@ paint_weighted ( Vec i ) fb i w i n → i {
+    : ~ i s 0
+    : ~ i y 0
+    ~ < y n {
+        : i wt ( cell_weight y )
+        : ~ i x 0
+        ~ < x n {
+            = s + s * wt ( vec_at [i] fb + * y w x )
+            = x + x 1
+        }
+        = y + y 1
+    }
+    ^ s
+}
+
+// a `~ <=` loop: copied
+@ sum_to ( Vec i ) v i n → i {
+    : ~ i s 0
+    : ~ i x 0
+    ~ <= x n {
+        = s + s ( vec_at [i] v x )
+        = x + x 1
+    }
+    ^ s
+}
+
+// an index narrowed by the branches on the way to it (doomfire's spread):
+// dst = src - w - r + 1 with r = s % 3, within [-2, 2], is read only when
+// 0 ≤ x - r + 1 < w, which bounds r by x and so dst by 0 from below. The
+// loop is copied, its guard testing the range those facts leave
+@ spread ( Vec i ) v i w i h i x i seed → i {
+    : ~ i s seed
+    : ~ i t 0
+    : ~ i y 1
+    ~ < y h {
+        : i src + * y w x
+        = s + * s 7 3
+        : i r % s 3
+        : i dx + - x r 1
+        : i dst + - - src w r 1
+        ? & >= dx 0 < dx w { = t + t ( vec_at [i] v dst ) } {}
+        = y + y 1
+    }
+    ^ t
+}
+
+// an index the loop keeps in a range (pixels_demo's table walk): i steps
+// by 7 and wraps at 10, so it stays in [0, 9] each round if it starts
+// there. Copied, the guard testing where it starts: from 12 the test fails
+// and the loop as it was runs
+@ wrap_sum ( Vec i ) lut i start i steps → i {
+    : ~ i i0 start
+    : ~ i s 0
+    : ~ i x 0
+    ~ < x steps {
+        = s + s ( vec_at [i] lut i0 )
+        = i0 + i0 7
+        ? >= i0 10 { = i0 - i0 10 } {}
+        = x + x 1
+    }
+    ^ s
+}
+
 // a counter that steps by 2: not copied
 @ every_other ( Vec i ) v → i {
     : ~ i s 0
@@ -117,5 +222,20 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int ( col_sum g 10 10 3 ) ) )
     ( nurl_println ( nurl_str_int ( col_find g 10 1000 3 43 ) ) )
     ( nurl_println ( nurl_str_int ( col_find g 10 10 3 1000 ) ) )
+    : ( Vec i ) fb ( vec_zeroed [i] 64 )
+    ( paint fb 8 2 3 3 1 )
+    ( paint fb 8 6 6 2 3 )
+    = t 0
+    = r 0
+    ~ < r 64 { = t + t * ( vec_at [i] fb r ) r = r + r 1 }
+    ( nurl_println ( nurl_str_int t ) )
+    ( nurl_println ( nurl_str_int ( block_find g 10 6 3 9 36 ) ) )
+    ( nurl_println ( nurl_str_int ( paint_weighted fb 8 4 ) ) )
+    ( nurl_println ( nurl_str_int ( block_find g 10 1 1 2 99 ) ) )
+    ( nurl_println ( nurl_str_int ( sum_to v 3 ) ) )
+    ( nurl_println ( nurl_str_int ( spread g 10 10 0 1 ) ) )
+    ( nurl_println ( nurl_str_int ( spread g 10 10 9 -5 ) ) )
+    ( nurl_println ( nurl_str_int ( wrap_sum g 3 25 ) ) )
+    ( nurl_println ( nurl_str_int ( wrap_sum g 12 3 ) ) )
     ^ 0
 }

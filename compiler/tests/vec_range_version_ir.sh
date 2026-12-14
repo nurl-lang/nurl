@@ -30,6 +30,15 @@
 #  copied too (AGORA-1198): its guard bounds the counter, the stride and
 #  the offsets by 2^30 and tests the column's first and last index.
 #
+#  A loop nest is copied whole, its one guard ahead of the outer head,
+#  each index tested by its range over every counter (AGORA-1267: paint,
+#  block_find); a nest that calls a function of the program's has its
+#  inner loop copied alone (paint_weighted); a `~ <=` loop is copied
+#  (sum_to); and an index bounded by what the branches on the way to its
+#  access say, a remainder and an `&&` of compares (spread); and an
+#  index the loop keeps in a range, the guard testing where it starts
+#  (wrap_sum).
+#
 #  Exit 0 iff every assertion holds.
 # ============================================================
 set -u
@@ -65,10 +74,11 @@ fn() {
 }
 cnt() { grep -cE -- "$2" "$1"; }
 
-for f in fill sum_prev first_at_least gather col_sum col_find; do
+for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum; do
     fn "$WORK/a.ll" "$f" > "$WORK/$f.ll"
     eq "$f: one guard" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rvg:$')" 1
-    eq "$f: one copy" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rv:$')" 1
+    case "$f" in paint|block_find) heads=2 ;; *) heads=1 ;; esac
+    eq "$f: one copy ($heads loop head(s))" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rv:$')" "$heads"
     eq "$f: the entry branches to the guard" "$(cnt "$WORK/$f.ll" '^  br label %loop_check_[0-9]+\.rvg$')" 1
     eq "$f: the guard reads the length" "$(cnt "$WORK/$f.ll" '= call i64 @nurl_vctl_get\(i8\* %r[0-9]+, i64 1\)$')" 1
     eq "$f: the guard picks the copy or the loop" "$(cnt "$WORK/$f.ll" '^  br i1 %r[0-9]+, label %(loop_check_[0-9]+)\.rv, label %loop_check_[0-9]+$')" 1
@@ -82,6 +92,17 @@ for f in col_sum col_find; do
     eq "$f: the guard bounds the stride's values by 2^30" "$(cnt "$WORK/$f.ll" ' = icmp slt i64 [^,]+, 1073741824$')" 4
     eq "$f: the guard multiplies the stride" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = mul i64 /{n++} END{print n+0}' "$WORK/$f.ll")" 2
 done
+for f in paint block_find; do
+    eq "$f: the nest's guard is ahead of its outer head" "$(cnt "$WORK/$f.ll" '^loop_check_1\.rvg:$')" 1
+    eq "$f: its one access is stated" "$(cnt "$WORK/$f.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+done
+eq "paint_weighted (calls cell_weight): the guard is the inner loop's" "$(cnt "$WORK/paint_weighted.ll" '^loop_check_1\.rvg:$')" 0
+eq "paint_weighted: its one access is stated" "$(cnt "$WORK/paint_weighted.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "sum_to (a ~ <= loop): its one access is stated" "$(cnt "$WORK/sum_to.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "spread (an index the branches bound): its one access is stated" "$(cnt "$WORK/spread.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "wrap_sum (an index the loop keeps in [0, 9]): its one access is stated" "$(cnt "$WORK/wrap_sum.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "wrap_sum: the guard tests where the index starts" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = icmp slt i64 %r[0-9]+, 10$/{n++} END{print n+0}' "$WORK/wrap_sum.ll")" 1
+eq "spread: the guard narrows by the facts (select)" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = select i1 /{n++} END{print (n>0)}' "$WORK/spread.ll")" 1
 fn "$WORK/a.ll" every_other > "$WORK/eo.ll"
 eq "every_other (a step of 2): no copy" "$(cnt "$WORK/eo.ll" '\.rvg?:$')" 0
 # each copy's labels and registers are defined once in the module's function
@@ -126,7 +147,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi
@@ -138,7 +159,7 @@ fi
 # copy's: 2, 2, 2 and 4.)
 # shellcheck disable=SC2086  # (a flag list)
 if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
-    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1; do
+    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1 paint:1 block_find:1 paint_weighted:1 sum_to:1 spread:1 wrap_sum:1; do
         fn "$WORK/a.opt.ll" "${e%%:*}" > "$WORK/opt_${e%%:*}.ll"
         eq "${e%%:*} at -O2: the copy keeps no index check" \
             "$(cnt "$WORK/opt_${e%%:*}.ll" 'call .*@__nurl_fn\.__vec_index_panic_at__')" "${e#*:}"

@@ -1421,10 +1421,29 @@ the LLVM / C11 memory model rather than redefining it.
   offset `c1` in `[-2^62, 2^62)`, the column's first index `>= 0` and its
   last `< len`), and
   `D.RangeVersion.stride_index_below_length` proves its statement true the
-  same way. That the counter changes only at that step, and
+  same way. A loop nest is copied whole under one guard (AGORA-1267), its
+  indices tested by a range the guard computes, `lo ≤ idx ≤ hi`, from
+  numbers, fixed values and counters' ranges by sums, differences and
+  products by a fixed `m >= 0`: `D.RangeVersion.iv_counter` and
+  `iv_counter_le` give a counter's range in its loop's body,
+  `iv_add`, `iv_sub` and `iv_mul` a sum's, difference's and product's
+  (each end a sum reads in `[-2^62, 2^62)`, each factor and end of a
+  product in `[-2^30, 2^30)`, so no end and no value wraps), and
+  `iv_index_below_length` the statement from `lo >= 0` and `hi < len`.
+  What the branches on the way to an access say narrows the range
+  (`fact_slt`, `fact_sgt`, carried back through sums and differences with a
+  fixed value by `fact_add`, `fact_sub`, `fact_rsub`, met by `iv_meet`), a
+  remainder by a number `k > 0` lies in `[-(k - 1), k - 1]` (`iv_srem`), and
+  a slot the loop steps and wraps keeps a range each round (`iv_hull` where
+  ways meet, `iv_inductive`), the guard testing its value where the loop
+  starts.
+  That the counter changes only at that step, and
   that the bound and the offsets are fixed in the loop (nurlc's
   `__rv_loop`: slots that never escape, stored nowhere else in the loop),
-  is nurlc's reading of its own IR, trusted like the rest of the code
+  and that an inner loop's counter is stored only by its first value and
+  its step (`__rv_inner`), and which branches lie on the way to an access
+  and which stores a round makes of a slot (`__rv_facts`, `__rv_ind`), is
+  nurlc's reading of its own IR, trusted like the rest of the code
   generator. The access keeps its own check against the length it reads.
   **`M.safe`'s premise chain, the binary link.** A certificate's
   `coverage.functions[].binary` says, per own function, which link holds:

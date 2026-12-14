@@ -73,14 +73,16 @@ A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %x.ctl, i64 24), \"
 # (how many of blend.ctl's loop entries the statement precedes, and how
 # many times it is made; under --g a line carries `, !dbg !N`, read without;
 # a loop versioned by its range checks is entered at its guard,
-# `loop_check_N.rvg`, AGORA-1182)
-entries() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && prev == a && l ~ /^  br label %(loop|foreach)_check_[0-9]+(\.rvg)?$/ { lab = l; sub(/^  br label %/, "", lab); want = lab ":" } on && want != "" && l == want { n++; want = "" } on { prev = l } on && /^}/ { print n + 0; exit }' "$1"; }
+# `loop_check_N.rvg`, AGORA-1182; blend's two loops are one nest, copied
+# whole with one guard, AGORA-1267, and the copy's inner loop,
+# `loop_check_N.rv`, is entered with the statement too)
+entries() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && prev == a && l ~ /^  br label %(loop|foreach)_check_[0-9]+(\.rvg?)?$/ { lab = l; sub(/^  br label %/, "", lab); want = lab ":" } on && want != "" && l == want { n++; want = "" } on { prev = l } on && /^}/ { print n + 0; exit }' "$1"; }
 made() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && l == a { n++ } on && /^}/ { print n + 0; exit }' "$1"; }
 nas=$(entries "$WORK/a.ll")
-if [ "$nas" = 2 ]; then note "states its blocks where each of its two loops is entered" ok
-else bad "states its blocks where each of its two loops is entered" "${nas:-no function}"; fi
+if [ "$nas" = 3 ]; then note "states its blocks where each of its loops is entered (the nest's copy's inner one too)" ok
+else bad "states its blocks where each of its loops is entered (the nest's copy's inner one too)" "${nas:-no function}"; fi
 nall=$(made "$WORK/a.ll")
-if [ "$nall" = 2 ]; then note "and nowhere else (no back edge)" ok
+if [ "$nall" = 3 ]; then note "and nowhere else (no back edge)" ok
 else bad "and nowhere else (no back edge)" "${nall:-no function} assumptions"; fi
 # an iteration (`~ x a`), not a `~ <` loop: split the same, its blocks
 # stated where it is entered (`foreach_check_N`)

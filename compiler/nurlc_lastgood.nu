@@ -393,6 +393,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_et -1  // the types the engine has met, ET_W words each (et_of)
 : ~ i g_et_w -1  // …their lists: fields (name, type), variants (name, payload count, types), each word an interned string
 : ~ i g_et_ix -1  // a type (interned) → its number + 1
+: ~ i g_et_fx -1  // a struct's field by name: (type number, field name) → its index + 1 (et_field)
 : ~ i g_et_seen -1  // the named types a question about a type is inside of (a type that holds itself)
 : ~ i g_et_seen_base 0  // …where the question being answered began in it
 : ~ i g_et_low 0  // …the lowest place on it a type met again was at (__et_low_open)
@@ -4881,7 +4882,6 @@ unsafe @ note_unsafe_item s pos s what → v {
 // (__drops_close, built when one first asks: __thr_unsync_drop).
 : ~ i g_fn_tdrops 0
 : ~ i g_fn_safe 0
-: ~ s g_fn_safe_list ``
 : ~ s g_cur_params ``
 // The handle bindings of the safe function compiling now that were read
 // out of a parameter — an element (`( vec_at p 0 )`), a field, a copy of
@@ -13695,7 +13695,7 @@ unsafe @ eng_keep_fn → v {
     = g_etn_Locked ( __core_in `Locked` ) = g_etn_RwLocked ( __core_in `RwLocked` )
     = g_etn_Deque ( __core_in `Deque` ) = g_etn_Set ( __core_in `Set` )
     = g_etn_star ( __core_in `*` ) = g_etn_T ( __core_in `T` ) = g_etn_F ( __core_in `F` )
-    = g_et ( wv_new ) = g_et_w ( wv_new ) = g_et_ix ( im_new ) = g_et_seen ( wv_new )
+    = g_et ( wv_new ) = g_et_w ( wv_new ) = g_et_ix ( im_new ) = g_et_seen ( wv_new ) = g_et_fx ( im_new )
 }
 
 @ __et_scalar_name i n → b {
@@ -13764,8 +13764,12 @@ unsafe @ eng_keep_fn → v {
     ~ < fi nf {
         : s fname ? >= fc 0 ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__name` ) ) ) ``
         : s ft ? >= fc 0 ( nurl_llty ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) ) ( compound_field_type ty fi )
-        ( wv_push g_et_w ( __core_in fname ) )
+        : i fnm ( __core_in fname )
+        ( wv_push g_et_w fnm )
         ( wv_push g_et_w ( __core_in ft ) )
+        // (the first field of a name answers for it, as a walk in order did)
+        : i fkey | << t 32 fnm
+        ? == 0 ( im_get g_et_fx fkey 0 ) { ( im_put g_et_fx fkey + fi 1 ) } {}
         = fi + fi 1
     }
     // variants
@@ -13849,15 +13853,14 @@ unsafe @ eng_keep_fn → v {
 @ et_field_ty i t i k → i { ^ ( et_of ( wv_at g_et_w + + ( et_at t ET_F ) * k 2 1 ) ) }
 
 // The type of the field named `name`, ET_NONE if `t` is no struct or has none.
+// (Found by name in g_et_fx, which et_of fills as it records the fields: a
+// walk over them in order was a quarter of a compile whose state struct has
+// three hundred fields, AGORA-1272.)
 @ et_field i t i name → i {
     ? | < t 0 ! ( et_flag t ETF_STRUCT ) { ^ ET_NONE } {}
-    : i n ( et_at t ET_F_N )
-    : ~ i k 0
-    ~ < k n {
-        ? == ( et_field_name t k ) name { ^ ( et_field_ty t k ) } {}
-        = k + k 1
-    }
-    ^ ET_NONE
+    : i k1 ( im_get g_et_fx | << t 32 name 0 )
+    ? == k1 0 { ^ ET_NONE } {}
+    ^ ( et_field_ty t - k1 1 )
 }
 
 // Where variant number `v` of an enum sits in g_et_w.
@@ -39313,7 +39316,26 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ F } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ >= ( __str_word_at . types idx word ) 0 } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) {
+            // (A long value is asked about its last 128 bytes first, from
+            // the first word that starts there, and only then searched
+            // whole: a list that grows at its tail — a scope's drop list,
+            // mem_own_add_user_drop — is asked most about what was just
+            // added to it, which a search from the head reaches last: the
+            // whole list once per binding a function registers, AGORA-1265.
+            // A word found in the window is a whole word of the value, which
+            // begins after a space and ends where the value does. Not found
+            // there, the answer is the whole search's, as before. The cached
+            // length is exact, 0 where it was not taken.)
+            : *i32 lens # *i32 # s ( nurl_peek t 11 )
+            : i vn # i . lens idx
+            ? > vn 2048 {
+                : s from # s + # i . types idx - vn 128
+                : i sp ( nurl_str_find from ` ` )
+                ? & >= sp 0 >= ( __str_word_at # s + # i from + sp 1 word ) 0 { ^ T } {}
+            } {}
+            ^ >= ( __str_word_at . types idx word ) 0
+        } {}
         = cur # i . prev idx
     }
     F
@@ -39366,7 +39388,15 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
         ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
         && == 0 # i ( memcmp cand base bl )
         == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
-        { ^ >= ( __str_word_at . types idx word ) 0 }
+        {  // (The last 128 bytes first, as nurl_sym_has_word: AGORA-1265.)
+            : *i32 lens # *i32 # s ( nurl_peek t 11 )
+            : i vn # i . lens idx
+            ? > vn 2048 {
+                : s from # s + # i . types idx - vn 128
+                : i sp ( nurl_str_find from ` ` )
+                ? & >= sp 0 >= ( __str_word_at # s + # i from + sp 1 word ) 0 { ^ T } {}
+            } {}
+            ^ >= ( __str_word_at . types idx word ) 0 }
         { = cur # i . prev idx }
     }
     F
@@ -48355,10 +48385,21 @@ unsafe @ gen_call_body i lex i syms i cg → s {
 @ mem_arm_exit_open i syms i cg s old_user s old_structs s old_slices s ty s hown00 s xhown i tt0 b lends → s {
     : s usnap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
     : ~ s udelta ``
-    : ~ s urest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len urest ) {
-        : s ptr ( str_first_word urest ) = urest ( str_skip_word urest )
-        : s vt ( str_first_word urest ) = urest ( str_skip_word urest )
+    // (Newest first, a cursor back over the tail the arm added: the list
+    // grows at its tail, so where it still begins with the parent's
+    // snapshot that head is old entries only, which the test below passes
+    // over. Walked whole by first/skip_word, every arm copied the rest of
+    // the function's list at each word: O(L²) per arm, AGORA-1265.)
+    : s urest ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) urestv ( slice_of_str urest )
+    : i urest_n ( nurl_str_len urest )
+    : i urest_first ( __old_words_end urest urest_n old_user )
+    : ~ i urest_e urest_n
+    ~ > urest_e urest_first {
+        : i urest_v ( __word_start_back urestv urest_e ) : s vt ( __span_dup urest urest_v urest_e )
+        : i urest_pe ? > urest_v 0 - urest_v 1 0
+        : i urest_pb ( __word_start_back urestv urest_pe ) : s ptr ( __span_dup urest urest_pb urest_pe )
+        = urest_e ? > urest_pb 0 - urest_pb 1 0
         ? | | ( str_contains_word old_user ptr ) ( str_contains_word usnap ptr )
         == 0 ( nurl_sym_len2 g_impl_name_syms `drop##` vt )
         { ? ( str_contains_word old_user ptr ) {} { ( mem_dkeep_mark ptr ) } }
@@ -53539,9 +53580,10 @@ unsafe @ gen_match i lex i syms i cg → s {
             : s nb ( __lc_new syms cu user 2 T )
             ? != 0 ( nurl_str_len nb ) {
                 : s nt ( __lc_new syms cu user 2 F )
-                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join nb user ) )
+                // (Oldest first: the round's records after the outer list.)
+                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join user nb ) )
                 ( mem_drop_new_user_drops syms cg user )
-                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join nt user ) )
+                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join user nt ) )
             } {}
         } {}
         ? & != 0 g_fn_slice_decls ! ( seq slices ( nurl_sym_get syms `__slice_decls__` ) ) {
@@ -56624,7 +56666,12 @@ unsafe @ mem_path_to_indices s path → s {
 // statement at a time, are released in the reverse of their order, as
 // one `;` below them all would have had them (agora #655).
 @ __dsnap_union i syms s src_key s dst_key i recsz → v {
-    : ~ s rest ( nurl_sym_get syms src_key )
+    ( __dsnap_union_list syms ( nurl_sym_get syms src_key ) dst_key recsz )
+}
+
+// …of the records of `list`, in its order.
+@ __dsnap_union_list i syms s list s dst_key i recsz → v {
+    : ~ s rest ( nurl_str_cat list `` )
     : ~ s chunk ``
     ~ != 0 ( nurl_str_len rest ) {
         : s key ( str_first_word rest )
@@ -56688,18 +56735,24 @@ unsafe @ mem_path_to_indices s path → s {
 @ __defer_snap_take i syms i cg → v {
     ( __dsnap_union syms `__owned_strings__` `__dsnap_str__` 1 )
     ( __dsnap_union syms `__owned_struct_fields__` `__dsnap_sfield__` 6 )
-    ( __dsnap_union syms `__user_drops__` `__dsnap_udrop__` 2 )
+    // (The drop list newest first, the order the snapshot keeps.)
+    : s __du ( __udrops_newest_first syms )
+    ( __dsnap_union_list syms __du `__dsnap_udrop__` 2 )
     // (…each with its "left to the cleanup" flag, above: a value with a
     // destructor, a raw string, a struct's owned fields — and a slice,
     // below. Without one, a raw string or a struct of slices released at a
     // `^` between its binding and the `;` was released again by the
     // cleanup: agora #653.)
-    : ~ s __dk_rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len __dk_rest ) {
-        ( __dkeep_new cg ( str_first_word __dk_rest ) )
-        = __dk_rest ( str_skip_word ( str_skip_word __dk_rest ) )
+    // (Cursor walks of the drop list, newest first, its entries two words
+    // each: AGORA-1265.)
+    : i __du_n ( nurl_str_len __du )
+    : ~ i __du_p 0
+    ~ < __du_p __du_n {
+        : i __du_e ( __word_end __du __du_n __du_p )
+        ( __dkeep_new cg ( __span_dup __du __du_p __du_e ) )
+        = __du_p + ( __word_end __du __du_n + __du_e 1 ) 1
     }
-    = __dk_rest ( nurl_sym_get syms `__owned_strings__` )
+    : ~ s __dk_rest ( nurl_sym_get syms `__owned_strings__` )
     ~ != 0 ( nurl_str_len __dk_rest ) {
         ( __dkeep_new cg ( str_first_word __dk_rest ) )
         = __dk_rest ( str_skip_word __dk_rest )
@@ -56714,10 +56767,12 @@ unsafe @ mem_path_to_indices s path → s {
     // the scope that named the flag — an arm the defer sat in — is gone,
     // and a defer body's owner that never ran keeps its flag clear, agora
     // #432.)
-    : ~ s __dl_rest ( nurl_sym_get syms `__user_drops__` )
     : ~ s __dl_acc ( nurl_sym_get g_fn_escapes `__dsnap_live__` )
-    ~ != 0 ( nurl_str_len __dl_rest ) {
-        : s __dl_p ( str_first_word __dl_rest ) = __dl_rest ( str_skip_word ( str_skip_word __dl_rest ) )
+    = __du_p 0
+    ~ < __du_p __du_n {
+        : i __dl_e ( __word_end __du __du_n __du_p )
+        : s __dl_p ( __span_dup __du __du_p __dl_e )
+        = __du_p + ( __word_end __du __du_n + __dl_e 1 ) 1
         : s __dl_f ( nurl_sym_get2 syms __dl_p `__live` )
         ? & != 0 ( nurl_str_len __dl_f ) ! ( str_contains_word __dl_acc ( nurl_str_cat3 __dl_p `=` __dl_f ) ) {
             = __dl_acc ? == 0 ( nurl_str_len __dl_acc ) ( nurl_str_cat3 __dl_p `=` __dl_f ) ( nurl_str_cat4 __dl_acc ` ` __dl_p ( nurl_str_cat `=` __dl_f ) )
@@ -60526,16 +60581,20 @@ unsafe @ mem_own_add_user_drop i syms i cg s ptr s vt → v {
     ( nurl_sym_def syms ( nurl_str_cat ptr `__depth` ) ( nurl_str_int ( nurl_peek # s syms 1 ) ) )
     // …and the innermost loop it was made in (__clo_detach_moves).
     ( nurl_sym_def syms ( nurl_str_cat ptr `__lserial` ) ( nurl_sym_get syms `__loop_depth__` ) )
-    // Newest first: every scope end walks the list from its head, so the
-    // values with a destructor are dropped in the reverse of the order they
-    // were made, as a stack — one made from a view of another is dropped
-    // before it (bck_scope_end walks the scope the same way).
-    : s cur ( nurl_sym_get syms `__user_drops__` )
+    // Oldest first, as the values were made: every scope end walks the
+    // list back from its tail, so the values with a destructor are dropped
+    // in the reverse of the order they were made, as a stack — one made
+    // from a view of another is dropped before it (bck_scope_end walks the
+    // scope the same way). The scope's own entry grows in place; only its
+    // first registration copies the enclosing scope's list into it. Kept
+    // newest first, every registration rebuilt the whole list and interned
+    // that copy for the rest of the compile: O(n²) time and memory in a
+    // function's owned bindings, 2.3 GB at 16 000 (AGORA-1265).
     : s entry ( nurl_str_cat3 ptr ` ` vt )
-    : s new ? == 0 ( nurl_str_len cur )
-    ( nurl_str_cat entry `` )
-    ( nurl_str_cat3 entry ` ` cur )
-    ( nurl_sym_def syms `__user_drops__` new )
+    ? >= ( __sym_find_here syms `__user_drops__` ) 0
+    { ( nurl_sym_append_word syms `__user_drops__` entry ) }
+    { : s cur ( nurl_sym_get syms `__user_drops__` )
+        ( nurl_sym_def syms `__user_drops__` ? == 0 ( nurl_str_len cur ) entry ( nurl_str_cat3 cur ` ` entry ) ) }
     ? != 0 g_udrop_tmpown { = g_udrop_tmpown 0 ^ v } {}
     ( mem_journal_push_handle syms cg ptr vt )
 }
@@ -62791,10 +62850,17 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // stack pops in the reverse of its pushes.
     : b hold & != 0 ( nurl_str_len skip_ptr ) ( mem_exit_drops_run_code syms skip_ptr )
     : ~ s held_vt ``
-    : ~ s rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    // (Newest first: the list walked back from its tail, in place. A walk
+    // by first/skip_word copied the rest of the list at every word, O(L²)
+    // bytes at each `^` of a function with L bytes of drops — AGORA-1265.)
+    : s rest ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) restv ( slice_of_str rest )
+    : ~ i rest_e ( nurl_str_len rest )
+    ~ > rest_e 0 {
+        : i rest_v ( __word_start_back restv rest_e ) : s vt ( __span_dup rest rest_v rest_e )
+        : i rest_pe ? > rest_v 0 - rest_v 1 0
+        : i rest_pb ( __word_start_back restv rest_pe ) : s ptr ( __span_dup rest rest_pb rest_pe )
+        = rest_e ? > rest_pb 0 - rest_pb 1 0
         // A snapshot entry is dropped (and journal-forgotten) by
         // fn_cleanup after the defer chain runs — skip it entirely here,
         // and say so (mem_dkeep_mark; the returned binding is the caller's).
@@ -62929,16 +62995,37 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ^ ! | | | != 0 ( nurl_sym_len2 syms p `__pname` ) != 0 ( nurl_sym_len2 syms p `__outer_owned` ) != 0 ( nurl_sym_len2 syms p `__alias` ) ( seq ( nurl_sym_get2 syms p `__sborrow` ) `1` )
 }
 
+// The drop list's entries (`ptr vt`, two words each) newest first, as a
+// fresh string: the order the walks that are not a scope's end read it in
+// (the defer snapshot, a returned slice field's takes). The list itself
+// is kept oldest first and grown in place (mem_own_add_user_drop).
+@ __udrops_newest_first i syms → s {
+    : s l ( nurl_sym_get syms `__user_drops__` )
+    ( nurl_sym_set g_fn_escapes `__udrops_nf__` `` )
+    : ( Slice u ) lv ( slice_of_str l )
+    : ~ i e ( nurl_str_len l )
+    ~ > e 0 {
+        : i v ( __word_start_back lv e )
+        : i pe ? > v 0 - v 1 0
+        : i pb ( __word_start_back lv pe )
+        ( nurl_sym_append_word g_fn_escapes `__udrops_nf__` ( __span_dup l pb e ) )
+        = e ? > pb 0 - pb 1 0
+    }
+    ^ ( nurl_sym_get g_fn_escapes `__udrops_nf__` )
+}
+
 // Does a binding this exit drops — any in `__user_drops__` but the one
 // handed back, `skip_ptr` — run code of the program's own when it is
 // dropped (__drop_runs_code)? Then a panic can start between the result's
 // evaluation and the `ret`.
 @ mem_exit_drops_run_code i syms s skip_ptr → b {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
-    : ~ s rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get syms `__user_drops__` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : i rest_e0 ( __word_end rest rest_n rest_p ) : s ptr ( __span_dup rest rest_p rest_e0 ) = rest_p + rest_e0 1
+        : i rest_e1 ( __word_end rest rest_n rest_p ) : s vt ( __span_dup rest rest_p rest_e1 ) = rest_p + rest_e1 1
         ? & & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr ) ( __drop_runs_code vt ) { ^ T } {}
     }
     ^ F
@@ -63265,21 +63352,22 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 
 @ mem_drop_new_user_drops i syms i cg s old_list → v {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
-    : ~ s rest ( nurl_sym_get syms `__user_drops__` )
-    // (The list grows at its head, newest first: where it still ends with
-    // the scope's old list, that tail is old entries only, each of which
-    // the walk below skips. Only the head is walked, in the same order.
-    // Walked whole, each scope's end searched the old list once per entry
-    // of the function's: 0.5 G instructions of nurl-cert's compile.)
-    : i __ol ( nurl_str_len old_list )
-    : i __rl ( nurl_str_len rest )
-    ? & > __ol 0 != 0 ( nurl_str_ends rest old_list ) {
-        ? == __rl __ol { ^ v } {}
-        ? == ( nurl_str_get rest - - __rl __ol 1 ) 32 { = rest ( nurl_str_slice rest 0 - - __rl __ol 1 ) } {}
-    } {}
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    // (The list grows at its tail, oldest first: where it still begins with
+    // the scope's old list, that head is old entries only, each of which
+    // the walk below skips. Only the tail is walked, newest first, back to
+    // the old head — in place, a cursor (AGORA-1265). Walked whole, each
+    // scope's end searched the old list once per entry of the function's:
+    // 0.5 G instructions of nurl-cert's compile.)
+    : s rest ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) restv ( slice_of_str rest )
+    : i rest_n ( nurl_str_len rest )
+    : i rest_first ( __old_words_end rest rest_n old_list )
+    : ~ i rest_e rest_n
+    ~ > rest_e rest_first {
+        : i rest_v ( __word_start_back restv rest_e ) : s vt ( __span_dup rest rest_v rest_e )
+        : i rest_pe ? > rest_v 0 - rest_v 1 0
+        : i rest_pb ( __word_start_back restv rest_pe ) : s ptr ( __span_dup rest rest_pb rest_pe )
+        = rest_e ? > rest_pb 0 - rest_pb 1 0
         ? ( str_contains_word old_list ptr ) {} {
             ? ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) } {
                 ? == 0 ( nurl_sym_len2 g_impl_name_syms `drop##` vt ) {} {
@@ -79975,6 +80063,14 @@ unsafe @ resolve_drop_summaries → v {
     ( __drops_close F )
 }
 
+// `f` joins the safe functions' list, in the order they were marked: the
+// words __drops_close seeds and closes over. The list is g_fn_safe's
+// `#list` entry (no function is named with a `#`), grown in place. As a
+// global string rebuilt by `str_cat3` on every safe function it copied
+// the whole list each time: O(n²) bytes in the function count, 22 KB per
+// function at 8 000 functions (AGORA-1266).
+@ __fn_safe_list_add s f → v { ( nurl_sym_append_word g_fn_safe `#list` f ) }
+
 // A `dyn` call may run any impl of its method: the virtual callee drops
 // what one of them drops of the same argument — an edge `k:impl:k` for each
 // parameter, as its mutation and replacement summaries have them
@@ -80006,7 +80102,7 @@ unsafe @ __dyn_virtual_drop_edges → v {
             ( nurl_sym_def g_drop_edges vn ( __word_union ( nurl_sym_get g_drop_edges vn ) add ) )
             ? == 0 ( nurl_sym_len g_fn_safe vn ) {
                 ( nurl_sym_def g_fn_safe vn `1` )
-                = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat vn `` ) ( nurl_str_cat3 g_fn_safe_list ` ` vn )
+                ( __fn_safe_list_add vn )
             } {}
         } {}
     }
@@ -80031,7 +80127,7 @@ unsafe @ __dyn_virtual_drop_edges → v {
     // Seeded with the witnessed drops.
     // (Cursor walks: a first/skip_word step copied the whole rest of the
     // list, quadratic in its length.)
-    : s fns ( nurl_str_cat g_fn_safe_list `` )
+    : s fns ( nurl_sym_get g_fn_safe `#list` )
     : i fns_n ( nurl_str_len fns )
     : ~ i r0_p 0
     ~ < r0_p fns_n {
@@ -100126,7 +100222,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
         ( __clo_arity_at_least closure_fn_name ( count_words g_clo_params ) )
         ? & != 0 g_srcx_on == 0 ( nurl_sym_len g_fn_safe closure_fn_name ) {
             ( nurl_sym_def g_fn_safe closure_fn_name `1` )
-            = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat closure_fn_name `` ) ( nurl_str_cat3 g_fn_safe_list ` ` closure_fn_name )
+            ( __fn_safe_list_add closure_fn_name )
         } {}
     } {}
     = g_clo_cur __cl_cur_saved
@@ -104759,9 +104855,16 @@ unsafe @ resolve_replaces → v {
     : ~ b changed T
     ~ changed {
         = changed F
-        : ~ s rest ( nurl_str_cat g_repl_edges `` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s e ( str_first_word rest ) = rest ( str_skip_word rest )
+        // (A cursor walk: a first/skip_word step copied the whole rest of
+        // the edge list, quadratic in its length — on nurllama 230 K copies
+        // of 7.6 KB, 5 % of the compile.)
+        : s edges ( nurl_str_cat g_repl_edges `` )
+        : i edges_n ( nurl_str_len edges )
+        : ~ i ep 0
+        ~ < ep edges_n {
+            : i ee ( __word_end edges edges_n ep )
+            : s e ( __span_dup edges ep ee )
+            = ep + ee 1
             : i b1 ( nurl_str_find e `|` )
             : s fn ( nurl_str_slice e 0 b1 )
             : s r1 ( nurl_str_slice e + b1 1 - - ( nurl_str_len e ) b1 1 )
@@ -107547,10 +107650,11 @@ unsafe @ emit_vabi s ir → v {
 // leaf) and instruction selection takes it apart again. nurllama's model
 // state, 300 fields, made one function of its loader 27 s of a 72 s
 // link (25 calls passing it: 22 400 insertvalues). Clang passes such a
-// struct through memory; so does this pass, over the module before it is
-// written (main, before dce_emit_module), as `byval` — the callee still gets its
-// own copy, made at the call, so nothing about the value semantics
-// changes:
+// struct through memory; so does this pass, as `byval`, each function as
+// the module is written (__ir_write_function; the large types and the
+// functions that keep their aggregates are read first, __bsv_prepare) —
+// the callee still gets its own copy, made at the call, so nothing about
+// the value semantics changes:
 //   * a parameter of a large struct type is `ptr byval(%T) align A
 //     %m.bv`, A the type's own alignment (__ty_align). Its prologue's
 //     copy into a stack slot becomes that memory itself (the slot is the
@@ -107583,6 +107687,8 @@ unsafe @ emit_vabi s ir → v {
 : ~ i g_bsv_nbig 0
 : ~ i g_bsv_hash 0  // the large types' name hashes (as text) → `1`
 : ~ b g_tf_done F  // main put the types first
+: ~ b g_bsv_on F  // the module has a large type: each function is rewritten as it is written (__ir_write_function)
+: ~ b g_bsv_in F  // a rewritten function is being written
 
 // Scalar leaves of the LLVM type `t` (an aggregate's, all the way down).
 @ __bsv_leaves s t i depth → i {
@@ -107737,7 +107843,9 @@ unsafe @ emit_vabi s ir → v {
                 ? & == ( slice_byte v j ) 64 & < + j 1 e ( __bsv_idb ( slice_byte v + j 1 ) ) {
                     : ~ i r + j 1
                     ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
-                    ? | >= r e != ( slice_byte v r ) 40 { ( nurl_sym_def g_bsv_ext ( __bsv_text + j 1 r ) `1` ) } {}
+                    // (`@.…` is a private global, `@.str.N` and the like: no
+                    // function's name starts with a dot, nurlc's nor C's)
+                    ? & | >= r e != ( slice_byte v r ) 40 != ( slice_byte v + j 1 ) 46 { ( nurl_sym_def g_bsv_ext ( __bsv_text + j 1 r ) `1` ) } {}
                     = j r
                 } { = j + j 1 }
             }
@@ -107874,29 +107982,74 @@ unsafe @ emit_vabi s ir → v {
 // The count of `nm` in a table of __bsv_counts.
 @ __bsv_count i t s nm → i { ^ ( nurl_str_to_int ( nurl_sym_get t nm ) ) }
 
+// One function's lines are read in place: line k is the module bytes from
+// `. ls k` to one before `. ls + k 1` (its newline left out) until the pass
+// rewrites it, and then its text is the one under k in `rw` (`. rwd k` is
+// 1). Only a rewritten line has text of its own: the pass copied every line
+// of every function it visited into a table, whose text the interner then
+// kept for the whole compile — 37 MB of nurlc's peak on nurllama
+// (AGORA-1161).
+// The text of line k, a copy.
+@ __bsv_ln ( Vec i ) ls ( Vec i ) rwd i rw i k → s {
+    ? != 0 ( vec_at [i] rwd k ) { ^ ( nurl_str_cat ( nurl_sym_get rw ( nurl_str_int k ) ) `` ) } {}
+    ^ ( __bsv_text ( vec_at [i] ls k ) - ( vec_at [i] ls + k 1 ) 1 )
+}
+
+// Whether line k starts with `w` (`whole`: whether it is `w`).
+@ __bsv_lpre ( Slice u ) v ( Vec i ) ls ( Vec i ) rwd i rw i k s w b whole → b {
+    ? != 0 ( vec_at [i] rwd k ) {
+        : s t ( nurl_sym_get rw ( nurl_str_int k ) )
+        ? whole { ^ ( seq t w ) } {}
+        ^ != 0 ( nurl_str_starts t w )
+    } {}
+    : i a ( vec_at [i] ls k )
+    : i e - ( vec_at [i] ls + k 1 ) 1
+    : i m ( nurl_str_len w )
+    ? > + a m e { ^ F } {}
+    ? & whole != + a m e { ^ F } {}
+    ^ ( __bsv_at v a w )
+}
+
+// Whether line k holds `w` anywhere.
+@ __bsv_lhas ( Slice u ) v ( Vec i ) ls ( Vec i ) rwd i rw i k s w → b {
+    ? != 0 ( vec_at [i] rwd k ) { ^ >= ( nurl_str_find ( nurl_sym_get rw ( nurl_str_int k ) ) w ) 0 } {}
+    : i e - - ( vec_at [i] ls + k 1 ) 1 ( nurl_str_len w )
+    : i c0 ( nurl_str_get w 0 )
+    : ~ i j ( vec_at [i] ls k )
+    ~ <= j e {
+        ? & == ( slice_byte v j ) c0 ( __bsv_at v j w ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 @ __bsv_fn ( Slice u ) v i a i b → s {
-    : i lines ( nurl_sym_new )
-    : ~ i nl 0
-    : ~ i st a
+    // the lines: where each starts, and one past the last one's end
+    : ( Vec i ) ls ( vec_new [i] )
+    ( vec_push [i] ls a )
     : ~ i k a
     ~ < k b {
-        ? == ( slice_byte v k ) 10 { ( nurl_sym_def lines ( nurl_str_int nl ) ( __bsv_text st k ) ) = nl + nl 1 = st + k 1 } {}
+        ? == ( slice_byte v k ) 10 { ( vec_push [i] ls + k 1 ) } {}
         = k + k 1
     }
-    ? < st b { ( nurl_sym_def lines ( nurl_str_int nl ) ( __bsv_text st b ) ) = nl + nl 1 } {}
+    // (a last line with no newline after it ends at b)
+    ? < ( vec_at [i] ls - ( vec_len [i] ls ) 1 ) b { ( vec_push [i] ls + b 1 ) } {}
+    : i nl - ( vec_len [i] ls ) 1
+    : ( Vec i ) rwd ( vec_zeroed [i] + nl 1 )
+    : i rw ( nurl_sym_new )
     : ~ b changed F
     // entry: the line after which this pass's slots and loads go
     : ~ i entry -1
     = k 0
-    ~ & < k nl < entry 0 { ? ( seq ( nurl_sym_get lines ( nurl_str_int k ) ) `entry:` ) { = entry k } {} = k + k 1 }
-    ? < entry 0 { ( nurl_sym_free lines ) ^ `` } {}
+    ~ & < k nl < entry 0 { ? ( __bsv_lpre v ls rwd rw k `entry:` T ) { = entry k } {} = k + k 1 }
+    ? < entry 0 { ( nurl_sym_free rw ) ^ `` } {}
     // the uses of every register, counted once over the body
     : ~ i hb a
     ~ & < hb b != ( slice_byte v hb ) 10 { = hb + hb 1 }
     : i cnt ( __bsv_counts v + hb 1 b )
     : ~ s atentry ``
     // ── the parameters ──
-    : s hdr ( nurl_sym_get lines `0` )
+    : s hdr ( __bsv_ln ls rwd rw 0 )
     : s nm ( __ir_fn_name hdr )
     : i at ( nurl_str_find hdr ( nurl_str_cat3 `@` nm `(` ) )
     : i lp + + at ( nurl_str_len nm ) 1
@@ -107920,22 +108073,25 @@ unsafe @ emit_vabi s ir → v {
                 : s spre ( nurl_str_cat4 `  store ` pty ` ` ( nurl_str_cat pnm `, ` ) )
                 : ~ i si -1
                 : ~ i q + entry 1
-                ~ & < q nl < si 0 { ? == 1 ( nurl_str_starts ( nurl_sym_get lines ( nurl_str_int q ) ) spre ) { = si q } {} = q + q 1 }
+                ~ & < q nl < si 0 { ? ( __bsv_lpre v ls rwd rw q spre F ) { = si q } {} = q + q 1 }
                 : ~ i ai -1
                 : ~ s slot ``
+                : ~ s sl ``
                 ? >= si 0 {
-                    : s sl ( nurl_sym_get lines ( nurl_str_int si ) )
+                    = sl ( __bsv_ln ls rwd rw si )
                     : i pc ( __str_rfind_char sl 37 )
                     = slot ( nurl_str_slice sl pc - ( nurl_str_len sl ) pc )
                     : s apre ( nurl_str_cat4 `  ` slot ` = alloca ` pty )
                     = q 1
-                    ~ & < q nl < ai 0 { ? ( seq ( nurl_sym_get lines ( nurl_str_int q ) ) apre ) { = ai q } {} = q + q 1 }
+                    ~ & < q nl < ai 0 { ? ( __bsv_lpre v ls rwd rw q apre T ) { = ai q } {} = q + q 1 }
                 } {}
                 // other uses of %m than that store
-                : i uses - ( __bsv_count cnt pnm ) ? >= si 0 ( __bsv_uses ( nurl_sym_get lines ( nurl_str_int si ) ) pnm ) 0
+                : i uses - ( __bsv_count cnt pnm ) ? >= si 0 ( __bsv_uses sl pnm ) 0
                 ? & & & >= si 0 >= ai 0 == uses 0 == g_dbg_enabled 0 {
-                    ( nurl_sym_def lines ( nurl_str_int si ) `` )
-                    ( nurl_sym_def lines ( nurl_str_int ai ) ( nurl_str_cat4 `  ` slot ` = getelementptr inbounds i8, ptr ` ( nurl_str_cat bv `, i64 0` ) ) )
+                    ( vec_put [i] rwd si 1 )
+                    ( nurl_sym_def rw ( nurl_str_int si ) `` )
+                    ( vec_put [i] rwd ai 1 )
+                    ( nurl_sym_def rw ( nurl_str_int ai ) ( nurl_str_cat4 `  ` slot ` = getelementptr inbounds i8, ptr ` ( nurl_str_cat bv `, i64 0` ) ) )
                 } {
                     = atentry ( nurl_str_cat4 atentry `  ` pnm ( nurl_str_cat4 ` = load ` pty `, ptr ` ( nurl_str_cat bv `\n` ) ) )
                 }
@@ -107944,102 +108100,118 @@ unsafe @ emit_vabi s ir → v {
             = j + j 1
         }
         ( nurl_sym_free ps )
-        ? changed { ( nurl_sym_def lines `0` ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_slice hdr 0 + at 1 ) ( __bsv_rn nm ) `(` `` ) plist ( nurl_str_slice hdr rp - ( nurl_str_len hdr ) rp ) ) ) } {}
+        ? changed {
+            ( vec_put [i] rwd 0 1 )
+            ( nurl_sym_def rw `0` ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_slice hdr 0 + at 1 ) ( __bsv_rn nm ) `(` `` ) plist ( nurl_str_slice hdr rp - ( nurl_str_len hdr ) rp ) ) )
+        } {}
     } {}
     // ── the calls ──
     : ~ i nspill 0
     : i pre ( nurl_sym_new )  // the stores a line takes before it: index → text
+    : ( Vec i ) hpre ( vec_zeroed [i] + nl 1 )  // 1 where `pre` has some
     = k + entry 1
     ~ < k nl {
-        : s ln ( nurl_sym_get lines ( nurl_str_int k ) )
-        : i ci ( nurl_str_find ln `call ` )
-        : i ap ? & >= ci 0 < ( nurl_str_find ln ` asm ` ) 0 ( __bsv_callee ln ci ) -1
-        : i ac ? >= ap 0 ( __bsv_close ln ap ) -1
-        : s cal ? >= ap 0 ( __bsv_callee_name ln ap ) ``
-        // (a direct call: an indirect one keeps the aggregate, __bsv_keeps)
-        ? & & & >= ac 0 > ( nurl_str_len cal ) 0 == ( nurl_str_get cal 0 ) 64 & == 0 ( nurl_str_starts cal `@llvm.` ) == 0 ( nurl_str_len ( nurl_sym_get g_bsv_ext ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) ) {
-            : i as ( nurl_sym_new )
-            : i na ( __bsv_split ( nurl_str_slice ln + ap 1 - - ac ap 1 ) as )
-            : ~ s alist ``
-            : ~ b lchg F
-            : ~ s stores ``
-            : ~ i j 0
-            ~ < j na {
-                : s ag ( nurl_sym_get as ( nurl_str_int j ) )
-                : i sp ( __str_rfind_char ag 32 )
-                : s aty ? > sp 0 ( nurl_str_slice ag 0 sp ) ``
-                : s av ? > sp 0 ( nurl_str_slice ag + sp 1 - - ( nurl_str_len ag ) sp 1 ) ``
-                : ~ s na2 ag
-                ? ( __bsv_is aty ) {
-                    = lchg T
-                    // loaded just before, used only here, nothing written between
-                    : ~ i di -1
-                    : s lpre ( nurl_str_cat4 `  ` av ` = load ` ( nurl_str_cat aty `, ` ) )
-                    ? == ( nurl_str_get av 0 ) 37 {
-                        : ~ i q - k 1
-                        : ~ b stop F
-                        ~ & & >= q entry < di 0 ! stop {
-                            : s lq ( nurl_sym_get lines ( nurl_str_int q ) )
-                            ? == 1 ( nurl_str_starts lq lpre ) { = di q } {
-                                ? | | | >= ( nurl_str_find lq `store ` ) 0 >= ( nurl_str_find lq `call ` ) 0 >= ( nurl_str_find lq `:` ) 0 >= ( nurl_str_find lq `atomicrmw ` ) 0 { = stop T } {}
+        // (a line with no call is not read as text)
+        ? ( __bsv_lhas v ls rwd rw k `call ` ) {
+            : s ln ( __bsv_ln ls rwd rw k )
+            : i ci ( nurl_str_find ln `call ` )
+            : i ap ? & >= ci 0 < ( nurl_str_find ln ` asm ` ) 0 ( __bsv_callee ln ci ) -1
+            : i ac ? >= ap 0 ( __bsv_close ln ap ) -1
+            : s cal ? >= ap 0 ( __bsv_callee_name ln ap ) ``
+            // (a direct call: an indirect one keeps the aggregate, __bsv_keeps)
+            ? & & & >= ac 0 > ( nurl_str_len cal ) 0 == ( nurl_str_get cal 0 ) 64 & == 0 ( nurl_str_starts cal `@llvm.` ) == 0 ( nurl_str_len ( nurl_sym_get g_bsv_ext ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) ) {
+                : i as ( nurl_sym_new )
+                : i na ( __bsv_split ( nurl_str_slice ln + ap 1 - - ac ap 1 ) as )
+                : ~ s alist ``
+                : ~ b lchg F
+                : ~ s stores ``
+                : ~ i j 0
+                ~ < j na {
+                    : s ag ( nurl_sym_get as ( nurl_str_int j ) )
+                    : i sp ( __str_rfind_char ag 32 )
+                    : s aty ? > sp 0 ( nurl_str_slice ag 0 sp ) ``
+                    : s av ? > sp 0 ( nurl_str_slice ag + sp 1 - - ( nurl_str_len ag ) sp 1 ) ``
+                    : ~ s na2 ag
+                    ? ( __bsv_is aty ) {
+                        = lchg T
+                        // loaded just before, used only here, nothing written between
+                        : ~ i di -1
+                        : s lpre ( nurl_str_cat4 `  ` av ` = load ` ( nurl_str_cat aty `, ` ) )
+                        ? == ( nurl_str_get av 0 ) 37 {
+                            : ~ i q - k 1
+                            : ~ b stop F
+                            ~ & & >= q entry < di 0 ! stop {
+                                ? ( __bsv_lpre v ls rwd rw q lpre F ) { = di q } {
+                                    ? | | | ( __bsv_lhas v ls rwd rw q `store ` ) ( __bsv_lhas v ls rwd rw q `call ` ) ( __bsv_lhas v ls rwd rw q `:` ) ( __bsv_lhas v ls rwd rw q `atomicrmw ` ) { = stop T } {}
+                                }
+                                = q - q 1
                             }
-                            = q - q 1
+                        } {}
+                        // (the counts are the function as written: a line an
+                        // earlier call's rewrite changed lies between that call's
+                        // load and it, so di < 0 there and the count is not read)
+                        : i uses ? >= di 0 ( __bsv_count cnt av ) 0
+                        // A byval pointer promises the type's alignment: the
+                        // load's pointer stands in only when the load promises
+                        // as much (a struct inside another one may sit at 8).
+                        : i aal ( __ty_align aty )
+                        : s ld ? >= di 0 ( __bsv_ln ls rwd rw di ) ``
+                        ? & & >= di 0 == uses 2 >= ( __bsv_load_align ld aal ) aal {
+                            // `… = load %T, <ptr type> %p[, align N][, !dbg !N]`
+                            : s rest ( nurl_str_slice ld ( nurl_str_len lpre ) - ( nurl_str_len ld ) ( nurl_str_len lpre ) )
+                            : i s1 ( nurl_str_find rest ` ` )
+                            : s r2 ( nurl_str_slice rest + s1 1 - - ( nurl_str_len rest ) s1 1 )
+                            : i c1 ( nurl_str_find r2 `,` )
+                            : s pv ? >= c1 0 ( nurl_str_slice r2 0 c1 ) r2
+                            ( vec_put [i] rwd di 1 )
+                            ( nurl_sym_def rw ( nurl_str_int di ) `` )
+                            = na2 ( nurl_str_cat4 `ptr byval(` aty ( nurl_str_cat3 `) align ` ( nurl_str_int aal ) ` ` ) pv )
+                        } {
+                            : s slot ( nurl_str_cat `%bsv.` ( nurl_str_int nspill ) )
+                            = nspill + nspill 1
+                            = atentry ( nurl_str_cat4 atentry `  ` slot ( nurl_str_cat3 ` = alloca ` aty `, align 16\n` ) )
+                            = stores ( nurl_str_cat4 stores `  store ` aty ( nurl_str_cat4 ` ` av `, ptr ` ( nurl_str_cat slot `, align 16\n` ) ) )
+                            = na2 ( nurl_str_cat4 `ptr byval(` aty ( nurl_str_cat3 `) align ` ( nurl_str_int aal ) ` ` ) slot )
                         }
                     } {}
-                    // (the counts are the function as written: a line an
-                    // earlier call's rewrite changed lies between that call's
-                    // load and it, so di < 0 there and the count is not read)
-                    : i uses ? >= di 0 ( __bsv_count cnt av ) 0
-                    // A byval pointer promises the type's alignment: the
-                    // load's pointer stands in only when the load promises
-                    // as much (a struct inside another one may sit at 8).
-                    : i aal ( __ty_align aty )
-                    ? & & >= di 0 == uses 2 >= ( __bsv_load_align ( nurl_sym_get lines ( nurl_str_int di ) ) aal ) aal {
-                        : s ld ( nurl_sym_get lines ( nurl_str_int di ) )
-                        // `… = load %T, <ptr type> %p[, align N][, !dbg !N]`
-                        : s rest ( nurl_str_slice ld ( nurl_str_len lpre ) - ( nurl_str_len ld ) ( nurl_str_len lpre ) )
-                        : i s1 ( nurl_str_find rest ` ` )
-                        : s r2 ( nurl_str_slice rest + s1 1 - - ( nurl_str_len rest ) s1 1 )
-                        : i c1 ( nurl_str_find r2 `,` )
-                        : s pv ? >= c1 0 ( nurl_str_slice r2 0 c1 ) r2
-                        ( nurl_sym_def lines ( nurl_str_int di ) `` )
-                        = na2 ( nurl_str_cat4 `ptr byval(` aty ( nurl_str_cat3 `) align ` ( nurl_str_int aal ) ` ` ) pv )
-                    } {
-                        : s slot ( nurl_str_cat `%bsv.` ( nurl_str_int nspill ) )
-                        = nspill + nspill 1
-                        = atentry ( nurl_str_cat4 atentry `  ` slot ( nurl_str_cat3 ` = alloca ` aty `, align 16\n` ) )
-                        = stores ( nurl_str_cat4 stores `  store ` aty ( nurl_str_cat4 ` ` av `, ptr ` ( nurl_str_cat slot `, align 16\n` ) ) )
-                        = na2 ( nurl_str_cat4 `ptr byval(` aty ( nurl_str_cat3 `) align ` ( nurl_str_int aal ) ` ` ) slot )
-                    }
+                    = alist ? == j 0 na2 ( nurl_str_cat3 alist `, ` na2 )
+                    = j + j 1
+                }
+                ( nurl_sym_free as )
+                ? lchg {
+                    = changed T
+                    : i cs - ap ( nurl_str_len cal )
+                    : ~ s nl2 ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_slice ln 0 + cs 1 ) ( __bsv_rn ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) `(` `` ) alist ( nurl_str_slice ln ac - ( nurl_str_len ln ) ac ) )
+                    // (a tail call may not read the caller's stack, which a
+                    // byval argument's copy does)
+                    = nl2 ( __ir_subst_all ( __ir_subst_all nl2 `musttail call ` `call ` ) ` tail call ` ` call ` )
+                    ( vec_put [i] rwd k 1 )
+                    ( nurl_sym_def rw ( nurl_str_int k ) nl2 )
+                    ? > ( nurl_str_len stores ) 0 { ( nurl_sym_def pre ( nurl_str_int k ) stores ) ( vec_put [i] hpre k 1 ) } {}
                 } {}
-                = alist ? == j 0 na2 ( nurl_str_cat3 alist `, ` na2 )
-                = j + j 1
-            }
-            ( nurl_sym_free as )
-            ? lchg {
-                = changed T
-                : i cs - ap ( nurl_str_len cal )
-                : ~ s nl2 ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_slice ln 0 + cs 1 ) ( __bsv_rn ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) `(` `` ) alist ( nurl_str_slice ln ac - ( nurl_str_len ln ) ac ) )
-                // (a tail call may not read the caller's stack, which a
-                // byval argument's copy does)
-                = nl2 ( __ir_subst_all ( __ir_subst_all nl2 `musttail call ` `call ` ) ` tail call ` ` call ` )
-                ( nurl_sym_def lines ( nurl_str_int k ) nl2 )
-                ? > ( nurl_str_len stores ) 0 { ( nurl_sym_def pre ( nurl_str_int k ) stores ) } {}
             } {}
         } {}
         = k + k 1
     }
-    ? ! changed { ( nurl_sym_free lines ) ( nurl_sym_free pre ) ( nurl_sym_free cnt ) ^ `` } {}
+    ? ! changed { ( nurl_sym_free rw ) ( nurl_sym_free pre ) ( nurl_sym_free cnt ) ^ `` } {}
     ( nurl_print_buf_start )
     = k 0
     ~ < k nl {
-        : s ln ( nurl_sym_get lines ( nurl_str_int k ) )
-        ( nurl_print ( nurl_sym_get pre ( nurl_str_int k ) ) )
-        ? > ( nurl_str_len ln ) 0 { ( nurl_print ln ) ( nurl_print `\n` ) } {}
+        ? != 0 ( vec_at [i] hpre k ) { ( nurl_print ( nurl_sym_get pre ( nurl_str_int k ) ) ) } {}
+        // (a line as written is printed from the module; an empty one, as
+        // written or rewritten, is left out)
+        ? != 0 ( vec_at [i] rwd k ) {
+            : s t ( nurl_sym_get rw ( nurl_str_int k ) )
+            ? > ( nurl_str_len t ) 0 { ( nurl_print t ) ( nurl_print `\n` ) } {}
+        } {
+            : i la ( vec_at [i] ls k )
+            : i le - ( vec_at [i] ls + k 1 ) 1
+            ? > le la { ( __dce_print_range la le ) ( nurl_print `\n` ) } {}
+        }
         ? == k entry { ( nurl_print atentry ) } {}
         = k + k 1
     }
-    ( nurl_sym_free lines ) ( nurl_sym_free pre ) ( nurl_sym_free cnt )
+    ( nurl_sym_free rw ) ( nurl_sym_free pre ) ( nurl_sym_free cnt )
     ^ ( nurl_print_buf_stop )
 }
 
@@ -108071,53 +108243,23 @@ unsafe @ emit_vabi s ir → v {
     ^ ( nurl_str_slice t q - ap q )
 }
 
-// The module `mod` (`n` bytes) with its large structs through memory, or
-// `` when it passes none.
-@ __bsv_module s mod i n → s {
+// The large types of module `mod` (`n` bytes) and the functions that keep
+// their aggregates (__bsv_types), read before it is written; g_bsv_on when
+// it has a large type. Each function that names one is then rewritten as
+// the writer comes to it (__ir_write_function, __bsv_fn): the module is
+// not rewritten whole beside itself, which held a second copy of it at the
+// compile's peak (nurllama: 42 MB, AGORA-1264).
+@ __bsv_prepare s mod i n → v {
+    = g_bsv_on F
     // (a library: every function an export)
-    ? ! g_fn_link_program { ^ `` } {}
+    ? ! g_fn_link_program { ^ v } {}
     = g_bsv_leaf ( nurl_sym_new )
     = g_bsv_ext ( nurl_sym_new )
     = g_bsv_big ( nurl_sym_new )
     = g_bsv_hash ( nurl_sym_new )
     = g_bsv_nbig 0
     ( __bsv_types mod n )
-    ? == g_bsv_nbig 0 { ^ `` } {}
-    : ( Slice u ) v ( slice_of_str mod )
-    ( nurl_print_buf_start )
-    : ~ b any F
-    : ~ i done 0
-    : ~ i k 0
-    ~ < k n {
-        // a `define` line starts a function; `}` alone on a line ends it
-        : ~ i e k
-        ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
-        ? & < + k 7 e ( __bsv_at v k `define ` ) {
-            : ~ i fe e
-            : ~ b fin F
-            ~ & < fe n ! fin {
-                : ~ i le + fe 1
-                ~ & < le n != ( slice_byte v le ) 10 { = le + le 1 }
-                ? & == le + fe 2 == ( slice_byte v + fe 1 ) 125 { = fin T } {}
-                = fe le
-            }
-            // [k, fe): the function, `}` included; the newline after it is the module's
-            ? ( __bsv_names v k fe ) {
-                : s g ( __bsv_fn v k fe )
-                ? > ( nurl_str_len g ) 0 {
-                    ( __dce_print_range done k )
-                    ( nurl_print g )
-                    = done fe
-                    = any T
-                } {}
-            } {}
-            = k fe
-        } { = k + e 1 }
-    }
-    ( __dce_print_range done n )
-    : s out ( nurl_print_buf_stop )
-    ? ! any { ^ `` } {}
-    ^ out
+    = g_bsv_on > g_bsv_nbig 0
 }
 
 // ── A recursion through wide signatures (AGORA-1092) ────────────────
@@ -109988,7 +110130,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_mplx ``
     ? & != 0 g_srcx_on == 0 ( nurl_sym_len g_fn_safe fname ) {
         ( nurl_sym_def g_fn_safe fname `1` )
-        = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat fname `` ) ( nurl_str_cat3 g_fn_safe_list ` ` fname )
+        ( __fn_safe_list_add fname )
     } {}
     ? & != 0 g_rpg_on ! ( __rprov_any_param syms ) { = g_rpg_on 0 } {}
     ? != 0 g_rpg_on { ( __rpg_enter fname ) } {}
@@ -117000,7 +117142,7 @@ unsafe @ __clo_nodes_close → v {
         : i n ( __clo_arity nd )
         ? > n 0 {
             ( nurl_sym_def g_fn_safe nd `1` )
-            = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat nd `` ) ( nurl_str_cat3 g_fn_safe_list ` ` nd )
+            ( __fn_safe_list_add nd )
             : i nf ( __rpg_fn_id nd )
             : ~ s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes nd ) `` )
             ~ != 0 ( nurl_str_len ms ) {
@@ -118904,15 +119046,27 @@ unsafe @ __sk_walk_calc s ty i syms → b {
 // A store flag that resolved true: was a borrowed value that cannot be
 // copied handed to that callee (mem_emit_cloneif_k)?
 @ __nc_store_check s number → v {
-    : ~ s rest ( nurl_sym_get g_pending_impl `ncstores` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s n ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ty ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s pf ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s pl ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s pc ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? ( seq n number ) { ( __nc_copy_die_rec ( nurl_str_cat4 pf ` ` pl ( nurl_str_cat ` ` pc ) ) ty ) } {}
+    // (A cursor walk, the words of an entry copied only when it is the
+    // store asked about: a first/skip_word step copied the whole rest of
+    // the list, for every store flag that holds — on nurllama 300 K
+    // copies of 2.3 KB.)
+    : s list ( nurl_sym_get g_pending_impl `ncstores` )
+    : i ln ( nurl_str_len list )
+    : ~ i p 0
+    ~ < p ln {
+        : i e0 ( __word_end list ln p ) : s n ( __span_dup list p e0 ) = p + e0 1
+        : i e1 ( __word_end list ln p ) = p + e1 1
+        : i s2 p : i e2 ( __word_end list ln p ) = p + e2 1
+        : i s3 p : i e3 ( __word_end list ln p ) = p + e3 1
+        : i s4 p : i e4 ( __word_end list ln p ) = p + e4 1
+        : i s5 p : i e5 ( __word_end list ln p ) = p + e5 1
+        ? ( seq n number ) {
+            : s ty ( __span_dup list s2 e2 )
+            : s pf ( __span_dup list s3 e3 )
+            : s pl ( __span_dup list s4 e4 )
+            : s pc ( __span_dup list s5 e5 )
+            ( __nc_copy_die_rec ( nurl_str_cat4 pf ` ` pl ( nurl_str_cat ` ` pc ) ) ty )
+        } {}
     }
 }
 
@@ -121068,10 +121222,16 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
             } {}
         } {}
     }
-    = rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    // (The drop list newest first: walked back from its tail, in place —
+    // AGORA-1265.)
+    : s ud ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) udv ( slice_of_str ud )
+    : ~ i ud_e ( nurl_str_len ud )
+    ~ > ud_e 0 {
+        : i ud_v ( __word_start_back udv ud_e ) : s vt ( __span_dup ud ud_v ud_e )
+        : i ud_pe ? > ud_v 0 - ud_v 1 0
+        : i ud_pb ( __word_start_back udv ud_pe ) : s p ( __span_dup ud ud_pb ud_pe )
+        = ud_e ? > ud_pb 0 - ud_pb 1 0
         : i vn ( nurl_str_len vt )
         ? & & & & > vn 1 == 37 ( nurl_str_get vt 0 ) != 42 ( nurl_str_get vt - vn 1 ) == 37 ( nurl_str_get p 0 ) == 0 ( nurl_sym_len2 syms p `__pname` ) {
             : s sname ( nurl_str_slice vt 1 - vn 1 )
@@ -131487,7 +131647,7 @@ unsafe @ __dce_print_range i from i to → v {
 //
 // So each function, as the module is written (__ir_write_function: its
 // flags folded, its looping body split, AGORA-1165), gets a second copy of
-// each such innermost loop, entered when one test ahead of it holds:
+// each such loop, entered when one test ahead of it holds:
 //
 //   br label %loop_check_N.rvg            (the loop's entry, as it was)
 //   loop_check_N.rvg:
@@ -131512,6 +131672,26 @@ unsafe @ __dce_print_range i from i to → v {
 // that length is not below the one at entry. A body that shrinks the Vec
 // keeps its checks; one that keeps or grows it loses them.
 //
+// An index that is the counter times a stride, m * (IV + c0) + c — a
+// row-major column, `+ * y w x` with y the counter (AGORA-1198) — is one
+// too, m and c0 fixed like c: its guard keeps lo, B, c0 and m in
+// [-2^30, 2^30) and m >= 0, so nothing wraps and the index grows with the
+// counter, and tests the column's first index, at lo, >= 0 and its last,
+// at B - 1, < the length (stride_index_below_length).
+//
+// A loop with loops inside it is copied whole, one guard ahead of the
+// nest (AGORA-1267): an inner `~ <` / `~ <=` loop whose counter starts
+// from a value stored just ahead of its head and steps by +1 has that
+// counter in [its least first value, its greatest bound - 1] in its body,
+// and an index that is no counter plus an offset has a range the guard
+// computes from such ranges, numbers and fixed values by sums,
+// differences and products by a fixed m ≥ 0 (__rv_iv): its least value
+// >= 0 and its greatest < the length (iv_index_below_length). gameoflife's
+// cell painting (an 8 × 8 block a cell) had its guard run on every row,
+// which kept LLVM from unrolling the block. A nest that calls a function of
+// the program's is not copied whole: the copy would call it a second time,
+// and a function called twice may no longer be inlined.
+//
 // Only what copies cleanly as text is copied: the loop's blocks, with
 // fresh registers (`%rN` past the function's last) and labels (`.rv`).
 // Not a loop with an alloca, a line with a comment after it, a call that
@@ -131530,6 +131710,9 @@ unsafe @ __dce_print_range i from i to → v {
 : ~ i g_rv_rst 0  // symtab: a slot → its stores in the loop (the step's not counted)
 : ~ i g_rv_rsl 0  // symtab: a slot → the loop line storing it (its last)
 : ~ i g_rv_ic 0  // symtab: an invariant → its value ahead of the loop
+: ~ i g_rv_fc 0  // symtab: an access's facts, `#l` / `#h` + a key → a bound (AGORA-1267)
+: ~ b g_rv_fon F  // __rv_iv narrows by g_rv_fc
+: ~ b g_rv_inner F  // the loop has loops inside it
 : ~ i g_rv_lc 0  // symtab: a Vec → its length ahead of the loop
 : ~ i g_rv_rn 0  // symtab: a loop register or label → its copy's name
 : ~ i g_rv_tyn 0  // symtab: the module's named types (`%T = type`), by name without `%` (__types_first)
@@ -131579,9 +131762,9 @@ unsafe @ __dce_print_range i from i to → v {
     : i q2 ( __fold_next + q1 1 e 10 )
     ? >= q2 e { ^ F } {}
     : ~ i qc q2
-    ? < ( __rv_mfind + q1 1 q2 ` = icmp slt i64 ` 3 ) 0 {
+    ? < ( __rv_mfind + q1 1 q2 ` = icmp sl` 3 ) 0 {
         = qc ( __fold_next + q2 1 e 10 )
-        ? | >= qc e < ( __rv_mfind + q2 1 qc ` = icmp slt i64 ` 3 ) 0 { ^ F } {}
+        ? | >= qc e < ( __rv_mfind + q2 1 qc ` = icmp sl` 3 ) 0 { ^ F } {}
     } {}
     // the branch, `  br i1 %c, label %body, label %exit`: the body runs to
     // the exit's label
@@ -132005,6 +132188,19 @@ unsafe @ __dce_print_range i from i to → v {
     ( __rv_conj q )
 }
 
+// A condition of the guard's test: `x` in [-2^30, 2^30), for the values a
+// strided index multiplies: then no product or sum of them wraps
+// (formal/D/RangeVersion.lean, stride_index_below_length).
+@ __rv_inrange30 s x → v {
+    : i p g_rv_nr
+    : i q + g_rv_nr 1
+    = g_rv_nr + g_rv_nr 2
+    ( __rv_pre ( nurl_str_cat3 ( __rv_reg p ) ` = icmp sge i64 ` ( nurl_str_cat x `, -1073741824` ) ) )
+    ( __rv_conj p )
+    ( __rv_pre ( nurl_str_cat3 ( __rv_reg q ) ` = icmp slt i64 ` ( nurl_str_cat x `, 1073741824` ) ) )
+    ( __rv_conj q )
+}
+
 // A condition of the guard's test: `%rN = icmp <pred> i64 x, y`.
 @ __rv_cmp s pred s x s y → v {
     : i r g_rv_nr
@@ -132081,6 +132277,10 @@ unsafe @ __dce_print_range i from i to → v {
 // __rv_inv gives: the counter's read, a slot the loop stores once on
 // every path to the read with such a value, or such a value plus or minus
 // an invariant. Its lines go to the guard; `` when x is not such.
+// …or when x is m * (the counter + c0) + c, a row of a 2-D index (`* y W`
+// with y the counter, AGORA-1198): one multiply by an invariant m on the
+// way, its m and c0 left in g_rv_ic under `#am` and `#ac0` (the caller
+// clears them; `` under `#am` is no multiply, m = 1).
 @ __rv_aff s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x i dep → s {
     ? > dep 12 { ^ `` } {}
     ? ! ( __rv_is_reg x ) { ^ `` } {}
@@ -132097,6 +132297,23 @@ unsafe @ __dce_print_range i from i to → v {
         ^ ( __rv_aff fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls si ) ) + dep 1 )
     } {}
     : s op ( __rv_arith rhs )
+    ? ( seq op `mul` ) {
+        // (one multiply: below it the counter plus c0, beside it m)
+        ? > ( nurl_sym_len g_rv_ic `#am` ) 0 { ^ `` } {}
+        : s pa ( __rv_opnd rhs 0 )
+        : s pb ( __rv_opnd rhs 1 )
+        : ~ s c0 ( __rv_aff fd ls nx fv bst pa + dep 1 )
+        : ~ s mv ``
+        ? & > ( strlen c0 ) 0 == 0 ( nurl_sym_len g_rv_ic `#am` ) { = mv ( __rv_inv fd ls nx fv bst pb + dep 1 ) } {
+            ( nurl_sym_set g_rv_ic `#am` `` )
+            = c0 ( __rv_aff fd ls nx fv bst pb + dep 1 )
+            ? & > ( strlen c0 ) 0 == 0 ( nurl_sym_len g_rv_ic `#am` ) { = mv ( __rv_inv fd ls nx fv bst pa + dep 1 ) } {}
+        }
+        ? | == 0 ( strlen c0 ) == 0 ( strlen mv ) { ( nurl_sym_set g_rv_ic `#am` `` ) ^ `` } {}
+        ( nurl_sym_set g_rv_ic `#am` mv )
+        ( nurl_sym_set g_rv_ic `#ac0` c0 )
+        ^ `0`
+    } {}
     ? | ( seq op `add` ) ( seq op `sub` ) {
         : s pa ( __rv_opnd rhs 0 )
         : s pb ( __rv_opnd rhs 1 )
@@ -132109,6 +132326,8 @@ unsafe @ __dce_print_range i from i to → v {
             ^ r
         } {}
         ? ( seq op `add` ) {
+            // (what the try of the other operand left is no answer)
+            ( nurl_sym_set g_rv_ic `#am` `` )
             : s cb ( __rv_aff fd ls nx fv bst pb + dep 1 )
             ? > ( strlen cb ) 0 {
                 : s ia ( __rv_inv fd ls nx fv bst pa + dep 1 )
@@ -132122,13 +132341,792 @@ unsafe @ __dce_print_range i from i to → v {
     ^ ``
 }
 
+// ── Ranges (AGORA-1267) ──
+// An index that is no counter plus an offset (__rv_aff) may still have a
+// range the guard can compute: lo ≤ x ≤ hi at every read of it in the
+// body, lo and hi values ahead of the loop. A number or an invariant is
+// its own range; the loop's counter lies in [its first value, B - 1]; an
+// inner `~ <` / `~ <=` loop's counter, read in that loop's body, in
+// [the least first value, the greatest bound - 1] (__rv_inner); a slot
+// the loop stores once on every path to the read has the stored value's
+// range; a sum or difference the sum or difference of the ends; a product
+// by a value m ≥ 0 fixed for the loop, the ends times m. Each end a sum or
+// difference reads is checked in [-2^62, 2^62), and each factor and end of
+// a product in [-2^30, 2^30), so no end the guard computes wraps
+// (formal/D/RangeVersion.lean, iv_add / iv_sub / iv_mul).
+
+// The ends of a range `lo hi`.
+@ __rv_iv_lo s r → s { ^ ( nurl_str_slice r 0 ( nurl_str_find r ` ` ) ) }
+
+@ __rv_iv_hi s r → s {
+    : i sp ( nurl_str_find r ` ` )
+    ^ ( nurl_str_slice r + sp 1 - - ( strlen r ) sp 1 )
+}
+
+// `x` in [-2^62, 2^62), once per value and loop.
+@ __rv_inr s x → v {
+    : s key ( nurl_str_cat `#r` x )
+    ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
+    ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_inrange x )
+}
+
+// `x` in [-2^30, 2^30), once per value and loop.
+@ __rv_inr30 s x → v {
+    : s key ( nurl_str_cat `#q` x )
+    ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
+    ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_inrange30 x )
+}
+
+// A guard line `%r = op i64 x, y`; its register.
+@ __rv_bin s op s x s y → s {
+    : s r ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat4 r ` = ` op ( nurl_str_cat4 ` i64 ` x `, ` y ) ) )
+    ^ r
+}
+
+// The range of x where the body reads it (see above), `` when it has none
+// the section reads; narrowed by what the branches on the way to the access
+// say of it (g_rv_fc, __rv_fapply). Its lines go to the guard.
+@ __rv_iv s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x i dep → s {
+    : s r ( __rv_iv0 fd ls nx fv bst x dep )
+    ? | ! g_rv_fon == 0 ( strlen r ) { ^ r } {}
+    ^ ( __rv_fapply fd ls nx fv bst x r )
+}
+
+@ __rv_iv0 s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x i dep → s {
+    ? > dep 16 { ^ `` } {}
+    ? ( __rv_is_int x ) { ^ ( nurl_str_cat3 x ` ` x ) } {}
+    ? ! ( __rv_is_reg x ) { ^ `` } {}
+    : i d ( __rv_nx_def fv nx x )
+    ? < d 0 { ^ `` } {}
+    ? | < d g_rv_bs >= d g_rv_be {
+        : s v ( __rv_inv fd ls nx fv bst x 0 )
+        ? == 0 ( strlen v ) { ^ `` } {}
+        ^ ( nurl_str_cat3 v ` ` v )
+    } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
+    : s sl ( __rv_load_slot rhs `i64` )
+    ? > ( strlen sl ) 0 {
+        ? == ( __rv_nx_def fv nx sl ) g_rv_ivd { ^ ( nurl_sym_get g_rv_ic `#civ` ) } {}
+        : i ih ( nurl_sym_int g_rv_ic ( nurl_str_cat `#ih` sl ) )
+        ? >= ih 0 {
+            // (an inner loop's counter, read in that loop's body only)
+            ? | <= d ( nurl_sym_int g_rv_ic ( nurl_str_cat `#ib` sl ) ) >= d ( nurl_sym_int g_rv_ic ( nurl_str_cat `#ie` sl ) ) { ^ `` } {}
+            ^ ( __rv_iv_ctr fd ls nx fv bst sl + dep 1 )
+        } {}
+        : s v ( __rv_inv fd ls nx fv bst x 0 )
+        ? > ( strlen v ) 0 { ^ ( nurl_str_cat3 v ` ` v ) } {}
+        // a slot the loop keeps in a range of its own (__rv_ind)
+        ? ( __rv_ind fd ls nx fv bst sl ) {
+            : s r ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ivl` x ) )
+            ? == 0 ( strlen r ) { ^ `` } {}
+            ( __rv_ind_entry sl rhs )
+            ^ r
+        } {}
+        ? | != ( nurl_sym_int g_rv_rst sl ) 1 != ( __rv_nx_nst fv nx sl ) 1 { ^ `` } {}
+        ? ! ( __rv_slot_ok fd ls nx fv sl ) { ^ `` } {}
+        : i si ( nurl_sym_int g_rv_rsl sl )
+        ? ! ( __rv_dom fd ls bst si d ) { ^ `` } {}
+        ^ ( __rv_iv fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls si ) ) + dep 1 )
+    } {}
+    // a remainder by a number k > 0, `x % k` (srem, x's sign): within
+    // [-(k - 1), k - 1] whatever x is (iv_srem)
+    ? != 0 ( nurl_str_starts rhs `srem i64 ` ) {
+        : s ops ( nurl_str_slice rhs 9 - ( strlen rhs ) 9 )
+        : i cm ( nurl_str_find ops `, ` )
+        ? < cm 0 { ^ `` } {}
+        : s k ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+        ? | ! ( __rv_is_int k ) != 0 ( nurl_str_starts k `-` ) { ^ `` } {}
+        : i kv ( nurl_str_to_int k )
+        ? | < kv 1 > kv 1073741824 { ^ `` } {}
+        ^ ( nurl_str_cat3 ( nurl_str_int - 1 kv ) ` ` ( nurl_str_int - kv 1 ) )
+    } {}
+    : s op ( __rv_arith rhs )
+    ? == 0 ( strlen op ) { ^ `` } {}
+    : s ra ( __rv_iv fd ls nx fv bst ( __rv_opnd rhs 0 ) + dep 1 )
+    ? == 0 ( strlen ra ) { ^ `` } {}
+    : s rb ( __rv_iv fd ls nx fv bst ( __rv_opnd rhs 1 ) + dep 1 )
+    ? == 0 ( strlen rb ) { ^ `` } {}
+    : s alo ( __rv_iv_lo ra )
+    : s ahi ( __rv_iv_hi ra )
+    : s blo ( __rv_iv_lo rb )
+    : s bhi ( __rv_iv_hi rb )
+    : b pa ( seq alo ahi )
+    : b pb ( seq blo bhi )
+    ? ( seq op `mul` ) {
+        // (a factor fixed for the loop, m ≥ 0, times a range)
+        : ~ s m ``
+        : ~ s lo ``
+        : ~ s hi ``
+        ? pa { = m alo = lo blo = hi bhi } {
+            ? pb { = m blo = lo alo = hi ahi } { ^ `` }
+        }
+        ( __rv_inr30 m )
+        ( __rv_cmp `sge` m `0` )
+        ( __rv_inr30 lo )
+        ? ! ( seq lo hi ) { ( __rv_inr30 hi ) } {}
+        : s plo ( __rv_bin `mul` m lo )
+        ? ( seq lo hi ) { ^ ( nurl_str_cat3 plo ` ` plo ) } {}
+        ^ ( nurl_str_cat3 plo ` ` ( __rv_bin `mul` m hi ) )
+    } {}
+    ( __rv_inr alo )
+    ( __rv_inr blo )
+    ? ! pa { ( __rv_inr ahi ) } {}
+    ? ! pb { ( __rv_inr bhi ) } {}
+    ? ( seq op `add` ) {
+        : s slo ( __rv_bin `add` alo blo )
+        ? & pa pb { ^ ( nurl_str_cat3 slo ` ` slo ) } {}
+        ^ ( nurl_str_cat3 slo ` ` ( __rv_bin `add` ahi bhi ) )
+    } {}
+    : s dlo ( __rv_bin `sub` alo bhi )
+    ? & pa pb { ^ ( nurl_str_cat3 dlo ` ` dlo ) } {}
+    ^ ( nurl_str_cat3 dlo ` ` ( __rv_bin `sub` ahi blo ) )
+}
+
+// ── Ranges a loop keeps (AGORA-1267) ──
+// A slot the loop stores more than once may still stay in a range: an index
+// that steps and wraps, `= i + i 40  ? >= i L { = i - i L } {}`, is in
+// [0, L - 1] at the top of every round if it is there at the first. Read
+// over one round of the body, block by block in order, with the slot in
+// [0, C - 1] where the body starts: a read gives the slot's range there; a
+// store, the range of the value it stores (a number, a read, a sum or a
+// difference of such and a number); a branch on a compare of a read made
+// since the last store with a number narrows it on each way out (iv_meet);
+// where ways meet, their ranges' hull (iv_hull). If every way back to the
+// head leaves it in [0, C - 1], each round keeps it there (iv_inductive),
+// and the guard tests only its value where the loop starts. C is the
+// number of a compare of a read of the slot in the body; the body has no
+// loop inside it, and no edge goes back but to the head. Each read's range
+// is kept in g_rv_ic under `#ivl` + its register.
+
+// Keep the slot's range in [0, C - 1]: does each round of the body?
+@ __rv_ind s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s sl → b {
+    : s key ( nurl_str_cat `#ind` sl )
+    : s got ( nurl_sym_get g_rv_ic key )
+    ? > ( strlen got ) 0 { ^ ! ( seq got `0` ) } {}
+    ( nurl_sym_set g_rv_ic key `0` )
+    ? g_rv_inner { ^ F } {}
+    ? | == ( __rv_nx_def fv nx sl ) g_rv_ivd ! ( __rv_slot_ok fd ls nx fv sl ) { ^ F } {}
+    : ~ i j g_rv_bs
+    ~ < j g_rv_be {
+        : s rhs ( __rv_rhs ( __rv_ln fd ls j ) )
+        ? != 0 ( nurl_str_starts rhs `icmp s` ) {
+            : s tl ( nurl_str_slice rhs 5 - ( strlen rhs ) 5 )
+            : i sp ( nurl_str_find tl ` i64 ` )
+            : s ops ? < sp 0 `` ( nurl_str_slice tl + sp 5 - - ( strlen tl ) sp 5 )
+            : i cm ( nurl_str_find ops `, ` )
+            ? >= cm 0 {
+                : s a ( nurl_str_slice ops 0 cm )
+                : s k ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+                ? & & ( __rv_is_reg a ) ( __rv_is_int k ) == 0 ( nurl_str_starts k `-` ) {
+                    : i ad ( __rv_nx_def fv nx a )
+                    : i kv ( nurl_str_to_int k )
+                    ? & & & >= ad g_rv_bs < ad g_rv_be > kv 0 < kv 1099511627776 {
+                        ? ( seq ( __rv_load_slot ( __rv_rhs ( __rv_ln fd ls ad ) ) `i64` ) sl ) {
+                            ? ( __rv_ind_try fd ls bst sl kv F ) {
+                                ( __rv_ind_try fd ls bst sl kv T )
+                                ( nurl_sym_set g_rv_ic key ( nurl_str_int kv ) )
+                                ^ T
+                            } {}
+                        } {}
+                    } {}
+                } {}
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// The guard's test of the slot's value where the loop starts: in [0, C - 1].
+// rd: a read of the slot as the body spells it.
+@ __rv_ind_entry s sl s rd → v {
+    : s key ( nurl_str_cat `#ine` sl )
+    ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
+    ( nurl_sym_set g_rv_ic key `1` )
+    : s c ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ind` sl ) )
+    : s e ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat3 e ` = ` rd ) )
+    ( __rv_cmp `sge` e `0` )
+    ( __rv_cmp `slt` e c )
+}
+
+// The range [lo, hi] of a value in a round (a number, or a register tv
+// holds), as two numbers in vs; F when it has none.
+@ __rv_ind_val i tv s x ( Vec i ) vs → b {
+    ? ( __rv_is_int x ) {
+        : i k ( nurl_str_to_int x )
+        ( vec_put [i] vs 0 k ) ( vec_put [i] vs 1 k )
+        ^ T
+    } {}
+    : s r ( nurl_sym_get tv x )
+    ? == 0 ( strlen r ) { ^ F } {}
+    ( vec_put [i] vs 0 ( nurl_str_to_int ( __rv_iv_lo r ) ) )
+    ( vec_put [i] vs 1 ( nurl_str_to_int ( __rv_iv_hi r ) ) )
+    ^ T
+}
+
+// Does every round of the body keep the slot in [0, c - 1] (see above)?
+// rec: keep each read's range.
+@ __rv_ind_try s fd ( Vec i ) ls ( Vec i ) bst s sl i c b rec → b {
+    : i big 1099511627776  // 2^40: no number the reading adds wraps
+    : i nb ( vec_len [i] bst )
+    : ( Vec i ) elo ( vec_zeroed [i] nb )
+    : ( Vec i ) ehi ( vec_zeroed [i] nb )
+    : ( Vec i ) eset ( vec_zeroed [i] nb )
+    ( vec_put [i] ehi 0 - c 1 )
+    ( vec_put [i] eset 0 1 )
+    : s hd ( __rv_ln fd ls g_rv_k )
+    : s head ( nurl_str_slice hd 0 - ( strlen hd ) 1 )
+    : i tv ( nurl_sym_new )
+    : ( Vec i ) va ( vec_zeroed [i] 2 )
+    : ( Vec i ) vb ( vec_zeroed [i] 2 )
+    : ~ b ok T
+    : ~ i b 0
+    ~ & ok < b nb {
+        ? != 0 ( vec_at [i] eset b ) {
+            : ~ i lo ( vec_at [i] elo b )
+            : ~ i hi ( vec_at [i] ehi b )
+            : ~ s cur ``  // a read of the slot since its last store
+            : i to ? < + b 1 nb ( vec_at [i] bst + b 1 ) + g_rv_be 1
+            : ~ i j + ( vec_at [i] bst b ) 1
+            ~ & ok < j to {
+                : s ln ( __rv_ln fd ls j )
+                : s dv ( __rv_def ln )
+                : s rhs ( __rv_rhs ln )
+                ? > ( strlen dv ) 0 {
+                    ? ( seq ( __rv_load_slot rhs `i64` ) sl ) {
+                        : s rr ( nurl_str_cat3 ( nurl_str_int lo ) ` ` ( nurl_str_int hi ) )
+                        ( nurl_sym_set tv dv rr )
+                        ? rec { ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ivl` dv ) rr ) } {}
+                        = cur dv
+                    } {
+                        : s op ( __rv_arith rhs )
+                        ? | ( seq op `add` ) ( seq op `sub` ) {
+                            ? & ( __rv_ind_val tv ( __rv_opnd rhs 0 ) va ) ( __rv_ind_val tv ( __rv_opnd rhs 1 ) vb ) {
+                                : i l1 ( vec_at [i] va 0 )
+                                : i h1 ( vec_at [i] va 1 )
+                                : i l2 ( vec_at [i] vb 0 )
+                                : i h2 ( vec_at [i] vb 1 )
+                                ? & & & > l1 - 0 big < h1 big > l2 - 0 big < h2 big {
+                                    : i nl ? ( seq op `add` ) + l1 l2 - l1 h2
+                                    : i nh ? ( seq op `add` ) + h1 h2 - h1 l2
+                                    ( nurl_sym_set tv dv ( nurl_str_cat3 ( nurl_str_int nl ) ` ` ( nurl_str_int nh ) ) )
+                                } {}
+                            } {}
+                        } {}
+                    }
+                } {
+                    ? ( seq ( __rv_store_ptr ln ) sl ) {
+                        ? ( __rv_ind_val tv ( __rv_store_val ln ) va ) {
+                            = lo ( vec_at [i] va 0 )
+                            = hi ( vec_at [i] va 1 )
+                            = cur ``
+                        } { = ok F }
+                    } {
+                        ? != 0 ( nurl_str_starts ln `  br label %` ) {
+                            : s t ( nurl_str_slice ln 12 - ( strlen ln ) 12 )
+                            = ok ( __rv_ind_edge bst t head b lo hi c elo ehi eset )
+                        } {
+                            ? != 0 ( nurl_str_starts ln `  br i1 %` ) {
+                                // `  br i1 %cn, label %T, label %F`
+                                : ( Slice u ) lv ( slice_of_str ln )
+                                : i n ( strlen ln )
+                                : i q ( __rv_name_end lv n 9 )
+                                : s cn ( nurl_str_slice ln 8 - q 8 )
+                                : s r1 ( nurl_str_slice ln q - n q )
+                                : ( Slice u ) rv ( slice_of_str r1 )
+                                : i n1 ( strlen r1 )
+                                : i t1 ( __rv_name_end rv n1 9 )
+                                : s tl ( nurl_str_slice r1 9 - t1 9 )
+                                : s r2 ( nurl_str_slice r1 t1 - n1 t1 )
+                                : s fl ( nurl_str_slice r2 9 - ( strlen r2 ) 9 )
+                                // (the compare, when it reads the slot since its last store)
+                                ( vec_put [i] va 0 lo ) ( vec_put [i] va 1 hi )
+                                ( vec_put [i] vb 0 lo ) ( vec_put [i] vb 1 hi )
+                                ? > ( strlen cur ) 0 { ( __rv_ind_split fd ls cn cur va vb ) } {}
+                                = ok & ( __rv_ind_edge bst tl head b ( vec_at [i] va 0 ) ( vec_at [i] va 1 ) c elo ehi eset ) ( __rv_ind_edge bst fl head b ( vec_at [i] vb 0 ) ( vec_at [i] vb 1 ) c elo ehi eset )
+                            } {
+                                // (anything else that ends a block: a return, a panic, leaves the loop)
+                            }
+                        }
+                    }
+                }
+                = j + j 1
+            }
+        } {}
+        = b + b 1
+    }
+    ( nurl_sym_free tv )
+    ^ ok
+}
+
+// A way out of block b to label t with the slot in [lo, hi]: back to the
+// head, within [0, c - 1]; to a later block of the body, met there; out of
+// the body, nothing; an empty range, no way.
+@ __rv_ind_edge ( Vec i ) bst s t s head i b i lo i hi i c ( Vec i ) elo ( Vec i ) ehi ( Vec i ) eset → b {
+    ? > lo hi { ^ T } {}
+    ? ( seq t head ) { ^ & >= lo 0 < hi c } {}
+    : i tb ( nurl_sym_int g_rv_blk t )
+    ? < tb 0 { ^ T } {}
+    ? <= tb b { ^ F } {}
+    ? == 0 ( vec_at [i] eset tb ) {
+        ( vec_put [i] elo tb lo ) ( vec_put [i] ehi tb hi ) ( vec_put [i] eset tb 1 )
+    } {
+        ? < lo ( vec_at [i] elo tb ) { ( vec_put [i] elo tb lo ) } {}
+        ? > hi ( vec_at [i] ehi tb ) { ( vec_put [i] ehi tb hi ) } {}
+    }
+    ^ T
+}
+
+// The slot's range on each way out of a branch on cn, a compare of cur (the
+// slot, read since its last store) with a number: va (true) and vb
+// (false), narrowed.
+@ __rv_ind_split s fd ( Vec i ) ls s cn s cur ( Vec i ) va ( Vec i ) vb → v {
+    : i dl ( __rv_ind_defl fd ls cn )
+    ? < dl 0 { ^ v } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls dl ) )
+    ? == 0 ( nurl_str_starts rhs `icmp ` ) { ^ v } {}
+    : s tl ( nurl_str_slice rhs 5 - ( strlen rhs ) 5 )
+    : i sp ( nurl_str_find tl ` i64 ` )
+    ? < sp 0 { ^ v } {}
+    : s pr ( nurl_str_slice tl 0 sp )
+    : s ops ( nurl_str_slice tl + sp 5 - - ( strlen tl ) sp 5 )
+    : i cm ( nurl_str_find ops `, ` )
+    ? < cm 0 { ^ v } {}
+    ? ! ( seq ( nurl_str_slice ops 0 cm ) cur ) { ^ v } {}
+    : s k ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+    ? ! ( __rv_is_int k ) { ^ v } {}
+    : i kv ( nurl_str_to_int k )
+    ( __rv_ind_narrow pr kv va )
+    ( __rv_ind_narrow ( __rv_pneg pr ) kv vb )
+}
+
+// [v0, v1] narrowed by `x p k`.
+@ __rv_ind_narrow s p i k ( Vec i ) v → v {
+    : i lo ( vec_at [i] v 0 )
+    : i hi ( vec_at [i] v 1 )
+    ? & ( seq p `slt` ) > hi - k 1 { ( vec_put [i] v 1 - k 1 ) } {}
+    ? & ( seq p `sle` ) > hi k { ( vec_put [i] v 1 k ) } {}
+    ? & ( seq p `sgt` ) < lo + k 1 { ( vec_put [i] v 0 + k 1 ) } {}
+    ? & ( seq p `sge` ) < lo k { ( vec_put [i] v 0 k ) } {}
+    ? ( seq p `eq` ) {
+        ? < lo k { ( vec_put [i] v 0 k ) } {}
+        ? > hi k { ( vec_put [i] v 1 k ) } {}
+    } {}
+}
+
+// The line defining register x in the function, -1 if none (a linear
+// look back over the body, which defines it ahead of its use).
+@ __rv_ind_defl s fd ( Vec i ) ls s x → i {
+    : s pre ( nurl_str_cat3 `  ` x ` = ` )
+    : ~ i j g_rv_be
+    ~ >= j g_rv_bs {
+        ? != 0 ( nurl_str_starts ( __rv_ln fd ls j ) pre ) { ^ j } {}
+        = j - j 1
+    }
+    ^ -1
+}
+
+// ── Facts (AGORA-1267) ──
+// What the branches on the way to an access say: `? & >= dst_x 0 < dst_x W
+// { ( vec_put v dst … ) }` reaches the access only with dst_x in [0, W - 1].
+// From the access's block back, one block at a time while a block has one
+// predecessor in the body (the one line that branches to it), a branch on
+// a compare of a value with a number or an invariant is a fact on that
+// value (`a < b`: a ≤ b - 1, fact_slt; `a > b`: a ≥ b + 1, fact_sgt); a
+// branch on an `&&`'s or `||`'s join (a phi whose other incomings are all
+// the constant the branch rules out) follows the one way in that holds. A
+// fact on a sum or difference with an invariant is one on its other
+// operand (fact_add, fact_sub, fact_rsub), and one on a slot the loop
+// stores once ahead of every read is one on its stored value and on every
+// read of it so stored. __rv_iv narrows a range by them (iv_meet). They
+// hold where the access is, so they are an access's own: a counter's range,
+// kept for every access, is read without them.
+
+// The greater (`sgt`) or the lesser (`slt`) of a and b, in the guard.
+@ __rv_pick s pred s a s b → s {
+    ? ( seq a b ) { ^ a } {}
+    : s c ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat4 c ` = icmp ` pred ( nurl_str_cat4 ` i64 ` a `, ` b ) ) )
+    : s r ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat4 r ` = select i1 ` c ( nurl_str_cat4 `, i64 ` a `, i64 ` b ) ) )
+    ^ r
+}
+
+// A fact: the value under key lies in [lo, hi] (`` for no bound).
+@ __rv_fput s key s lo s hi → v {
+    ? > ( strlen lo ) 0 {
+        : s k ( nurl_str_cat `#l` key )
+        : s o ( nurl_sym_get g_rv_fc k )
+        ( nurl_sym_set g_rv_fc k ? == 0 ( strlen o ) lo ( __rv_pick `sgt` o lo ) )
+    } {}
+    ? > ( strlen hi ) 0 {
+        : s k ( nurl_str_cat `#h` key )
+        : s o ( nurl_sym_get g_rv_fc k )
+        ( nurl_sym_set g_rv_fc k ? == 0 ( strlen o ) hi ( __rv_pick `slt` o hi ) )
+    } {}
+}
+
+// r, the range of x, narrowed by the facts on x and, for a read of a slot
+// the loop stores once ahead of the read, on that slot.
+@ __rv_fapply s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x s r → s {
+    : ~ s lo ( __rv_iv_lo r )
+    : ~ s hi ( __rv_iv_hi r )
+    : ~ s fl ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l` x ) )
+    : ~ s fh ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h` x ) )
+    : s sl ( __rv_fslot fd ls nx fv bst x )
+    ? > ( strlen sl ) 0 {
+        : s gl ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l@` sl ) )
+        : s gh ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h@` sl ) )
+        ? > ( strlen gl ) 0 { = fl ? == 0 ( strlen fl ) gl ( __rv_pick `sgt` fl gl ) } {}
+        ? > ( strlen gh ) 0 { = fh ? == 0 ( strlen fh ) gh ( __rv_pick `slt` fh gh ) } {}
+    } {}
+    ? & == 0 ( strlen fl ) == 0 ( strlen fh ) { ^ r } {}
+    ? > ( strlen fl ) 0 { = lo ( __rv_pick `sgt` lo fl ) } {}
+    ? > ( strlen fh ) 0 { = hi ( __rv_pick `slt` hi fh ) } {}
+    ^ ( nurl_str_cat3 lo ` ` hi )
+}
+
+// The slot x reads, when x is a read of a slot the loop stores once ahead
+// of it (its value is the store's in that round); `` for anything else.
+@ __rv_fslot s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x → s {
+    ? ! ( __rv_is_reg x ) { ^ `` } {}
+    : i d ( __rv_nx_def fv nx x )
+    ? | < d g_rv_bs >= d g_rv_be { ^ `` } {}
+    : s sl ( __rv_load_slot ( __rv_rhs ( __rv_ln fd ls d ) ) `i64` )
+    ? == 0 ( strlen sl ) { ^ `` } {}
+    ? | != ( nurl_sym_int g_rv_rst sl ) 1 != ( __rv_nx_nst fv nx sl ) 1 { ^ `` } {}
+    ? ! ( __rv_slot_ok fd ls nx fv sl ) { ^ `` } {}
+    ? ! ( __rv_dom fd ls bst ( nurl_sym_int g_rv_rsl sl ) d ) { ^ `` } {}
+    ^ sl
+}
+
+// x's value, when it is fixed where the guard reads it (a number, an
+// invariant); `` for anything else.
+@ __rv_ivpoint s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x → s {
+    ? ( __rv_is_int x ) { ^ x } {}
+    : b fon g_rv_fon
+    = g_rv_fon F
+    : s r ( __rv_iv fd ls nx fv bst x 0 )
+    = g_rv_fon fon
+    ? == 0 ( strlen r ) { ^ `` } {}
+    : s lo ( __rv_iv_lo r )
+    ? ( seq lo ( __rv_iv_hi r ) ) { ^ lo } {}
+    ^ ``
+}
+
+// e op p for a fact's end, `` for no bound.
+@ __rv_fend s op s e s p → s {
+    ? == 0 ( strlen e ) { ^ `` } {}
+    ( __rv_inr e )
+    ^ ( __rv_bin op e p )
+}
+
+// p - e for a fact's end, `` for no bound.
+@ __rv_frsub s p s e → s {
+    ? == 0 ( strlen e ) { ^ `` } {}
+    ( __rv_inr e )
+    ^ ( __rv_bin `sub` p e )
+}
+
+// The fact x ∈ [lo, hi], and what it says of the values x is made of.
+@ __rv_fadd s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x s lo s hi i dep → v {
+    ? > dep 12 { ^ v } {}
+    ? ! ( __rv_is_reg x ) { ^ v } {}
+    ( __rv_fput x lo hi )
+    : i d ( __rv_nx_def fv nx x )
+    ? | < d g_rv_bs >= d g_rv_be { ^ v } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
+    : s sl ( __rv_fslot fd ls nx fv bst x )
+    ? > ( strlen sl ) 0 {
+        ( __rv_fput ( nurl_str_cat `@` sl ) lo hi )
+        ( __rv_fadd fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls ( nurl_sym_int g_rv_rsl sl ) ) ) lo hi + dep 1 )
+        ^ v
+    } {}
+    : s op ( __rv_arith rhs )
+    ? | ( seq op `add` ) ( seq op `sub` ) {} { ^ v }
+    : s a ( __rv_opnd rhs 0 )
+    : s b ( __rv_opnd rhs 1 )
+    : s pb ( __rv_ivpoint fd ls nx fv bst b )
+    ? > ( strlen pb ) 0 {
+        // a + b ∈ [lo, hi]: a ∈ [lo - b, hi - b]; a - b: a ∈ [lo + b, hi + b]
+        ( __rv_inr pb )
+        : s nop ? ( seq op `add` ) `sub` `add`
+        ( __rv_fadd fd ls nx fv bst a ( __rv_fend nop lo pb ) ( __rv_fend nop hi pb ) + dep 1 )
+        ^ v
+    } {}
+    : s pa ( __rv_ivpoint fd ls nx fv bst a )
+    ? == 0 ( strlen pa ) { ^ v } {}
+    ( __rv_inr pa )
+    ? ( seq op `add` ) {
+        ( __rv_fadd fd ls nx fv bst b ( __rv_fend `sub` lo pa ) ( __rv_fend `sub` hi pa ) + dep 1 )
+    } {
+        // a - b ∈ [lo, hi], a fixed: b ∈ [a - hi, a - lo]
+        ( __rv_fadd fd ls nx fv bst b ( __rv_frsub pa hi ) ( __rv_frsub pa lo ) + dep 1 )
+    }
+}
+
+// The compare's negation: what the branch's other way says.
+@ __rv_pneg s p → s {
+    ? ( seq p `slt` ) { ^ `sge` } {}
+    ? ( seq p `sge` ) { ^ `slt` } {}
+    ? ( seq p `sle` ) { ^ `sgt` } {}
+    ? ( seq p `sgt` ) { ^ `sle` } {}
+    ? ( seq p `eq` ) { ^ `ne` } {}
+    ? ( seq p `ne` ) { ^ `eq` } {}
+    ^ ``
+}
+
+// a p b with its sides swapped: b p' a.
+@ __rv_pswap s p → s {
+    ? ( seq p `slt` ) { ^ `sgt` } {}
+    ? ( seq p `sgt` ) { ^ `slt` } {}
+    ? ( seq p `sle` ) { ^ `sge` } {}
+    ? ( seq p `sge` ) { ^ `sle` } {}
+    ^ p
+}
+
+// The fact `a p b` (signed), b fixed: on a.
+@ __rv_fcmp1 s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s p s a s pb i dep → v {
+    ( __rv_inr pb )
+    ? ( seq p `slt` ) { ( __rv_fadd fd ls nx fv bst a `` ( __rv_bin `sub` pb `1` ) dep ) ^ v } {}
+    ? ( seq p `sle` ) { ( __rv_fadd fd ls nx fv bst a `` pb dep ) ^ v } {}
+    ? ( seq p `sgt` ) { ( __rv_fadd fd ls nx fv bst a ( __rv_bin `add` pb `1` ) `` dep ) ^ v } {}
+    ? ( seq p `sge` ) { ( __rv_fadd fd ls nx fv bst a pb `` dep ) ^ v } {}
+    ? ( seq p `eq` ) { ( __rv_fadd fd ls nx fv bst a pb pb dep ) ^ v } {}
+}
+
+// What the branch on c says, taken its true way (pol) or its false one.
+@ __rv_fcond s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s c b pol i dep → v {
+    ? > dep 24 { ^ v } {}
+    ? ! ( __rv_is_reg c ) { ^ v } {}
+    : i d ( __rv_nx_def fv nx c )
+    ? | < d g_rv_bs >= d g_rv_be { ^ v } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
+    : i rn ( strlen rhs )
+    ? != 0 ( nurl_str_starts rhs `icmp ` ) {
+        // `icmp p i64 a, b`
+        : s tl ( nurl_str_slice rhs 5 - rn 5 )
+        : i sp ( nurl_str_find tl ` i64 ` )
+        ? < sp 0 { ^ v } {}
+        : s pr0 ( nurl_str_slice tl 0 sp )
+        : s ops ( nurl_str_slice tl + sp 5 - - ( strlen tl ) sp 5 )
+        : i cm ( nurl_str_find ops `, ` )
+        ? < cm 0 { ^ v } {}
+        : s a ( nurl_str_slice ops 0 cm )
+        : s bb ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+        : s pr ? pol pr0 ( __rv_pneg pr0 )
+        ? | == 0 ( strlen pr ) ( seq pr `ne` ) { ^ v } {}
+        : s pb ( __rv_ivpoint fd ls nx fv bst bb )
+        ? > ( strlen pb ) 0 { ( __rv_fcmp1 fd ls nx fv bst pr a pb + dep 1 ) ^ v } {}
+        : s pa ( __rv_ivpoint fd ls nx fv bst a )
+        ? > ( strlen pa ) 0 { ( __rv_fcmp1 fd ls nx fv bst ( __rv_pswap pr ) bb pa + dep 1 ) } {}
+        ^ v
+    } {}
+    ? == 0 ( nurl_str_starts rhs `phi i1 ` ) { ^ v } {}
+    // `phi i1 [ v, %B ], …`: the one incoming the branch's way allows
+    : s ruled ? pol `0` `1`
+    : ~ s rest ( nurl_str_slice rhs 7 - rn 7 )
+    : ~ s wv ``
+    : ~ s wb ``
+    : ~ i nw 0
+    : ~ i at ( nurl_str_find rest `[ ` )
+    ~ >= at 0 {
+        : s r1 ( nurl_str_slice rest + at 2 - - ( strlen rest ) at 2 )
+        : i cm ( nurl_str_find r1 `, %` )
+        : i en ( nurl_str_find r1 ` ]` )
+        ? | | < cm 0 < en 0 < en cm { ^ v } {}
+        : s iv ( nurl_str_slice r1 0 cm )
+        ? ! ( seq iv ruled ) {
+            = nw + nw 1
+            = wv iv
+            = wb ( nurl_str_slice r1 + cm 3 - - en cm 3 )
+        } {}
+        = rest ( nurl_str_slice r1 en - ( strlen r1 ) en )
+        = at ( nurl_str_find rest `[ ` )
+    }
+    ? != nw 1 { ^ v } {}
+    : i bi ( nurl_sym_int g_rv_blk wb )
+    ? < bi 0 { ^ v } {}
+    ( __rv_fcond fd ls nx fv bst wv pol + dep 1 )
+    ( __rv_facts fd ls nx fv bst bi + dep 1 )
+}
+
+// Does line l branch to the label nm (`label %nm`, the whole name)?
+@ __rv_names_label s l s nm → b {
+    : ( Slice u ) lv ( slice_of_str l )
+    : i n ( strlen l )
+    : s pat ( nurl_str_cat `label %` nm )
+    : ~ i base 0
+    : ~ i at ( nurl_str_find l pat )
+    ~ >= at 0 {
+        : i p + + base at 7
+        ? == ( __rv_name_end lv n p ) + p ( strlen nm ) { ^ T } {}
+        = base + p 1
+        = at ? >= base n -1 ( nurl_str_find ( nurl_str_slice l base - n base ) pat )
+    }
+    ^ F
+}
+
+// The facts on every way into the body's block b (see above), into g_rv_fc.
+@ __rv_facts s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst i b i dep → v {
+    ? | > dep 24 <= b 0 { ^ v } {}
+    : s ll ( __rv_ln fd ls ( vec_at [i] bst b ) )
+    : s nm ( nurl_str_slice ll 0 - ( strlen ll ) 1 )
+    : ~ i p -1
+    : ~ i j g_rv_bs
+    ~ < j g_rv_be {
+        : s l ( __rv_ln fd ls j )
+        ? & != 0 ( nurl_str_starts l `  br ` ) ( __rv_names_label l nm ) {
+            ? >= p 0 { ^ v } {}
+            = p j
+        } {}
+        = j + j 1
+    }
+    ? < p 0 { ^ v } {}
+    : s pl ( __rv_ln fd ls p )
+    ? != 0 ( nurl_str_starts pl `  br i1 %` ) {
+        // `  br i1 %c, label %T, label %F`
+        : ( Slice u ) lv ( slice_of_str pl )
+        : i n ( strlen pl )
+        : i q ( __rv_name_end lv n 9 )
+        : s c ( nurl_str_slice pl 8 - q 8 )
+        : s r1 ( nurl_str_slice pl q - n q )
+        ? == 0 ( nurl_str_starts r1 `, label %` ) { ^ v } {}
+        : ( Slice u ) rv ( slice_of_str r1 )
+        : i n1 ( strlen r1 )
+        : i t1 ( __rv_name_end rv n1 9 )
+        : s tl ( nurl_str_slice r1 9 - t1 9 )
+        : s r2 ( nurl_str_slice r1 t1 - n1 t1 )
+        ? == 0 ( nurl_str_starts r2 `, label %` ) { ^ v } {}
+        : s fl ( nurl_str_slice r2 9 - ( strlen r2 ) 9 )
+        ? ! ( seq tl fl ) { ( __rv_fcond fd ls nx fv bst c ( seq tl nm ) + dep 1 ) } {}
+    } {
+        ? == 0 ( nurl_str_starts pl `  br label %` ) { ^ v } {}
+    }
+    ( __rv_facts fd ls nx fv bst ( __rv_blk bst p ) + dep 1 )
+}
+
+// The range of an inner loop's counter (slot sl) in that loop's body:
+// [the least first value, the greatest bound - 1] (`<=`: the greatest
+// bound). Kept in g_rv_ic under `#iv` + sl.
+@ __rv_iv_ctr s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s sl i dep → s {
+    : s key ( nurl_str_cat `#iv` sl )
+    : s got ( nurl_sym_get g_rv_ic key )
+    ? > ( strlen got ) 0 { ^ got } {}
+    : i il ( nurl_sym_int g_rv_ic ( nurl_str_cat `#il` sl ) )
+    // (read where the inner loop starts, not where an access is: no fact
+    // of an access's way holds there, and the range is kept for others)
+    : b fon g_rv_fon
+    = g_rv_fon F
+    : s st ( __rv_iv fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls il ) ) dep )
+    = g_rv_fon fon
+    ? == 0 ( strlen st ) { ^ `` } {}
+    = g_rv_fon F
+    : s bb ( __rv_iv fd ls nx fv bst ( nurl_sym_get g_rv_ic ( nurl_str_cat `#iB` sl ) ) dep )
+    = g_rv_fon fon
+    ? == 0 ( strlen bb ) { ^ `` } {}
+    : s slo ( __rv_iv_lo st )
+    : ~ s hi ( __rv_iv_hi bb )
+    ( __rv_inr slo )
+    ( __rv_inr hi )
+    ? ( seq ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ik` sl ) ) `0` ) { = hi ( __rv_bin `sub` hi `1` ) } {}
+    : s r ( nurl_str_cat3 slo ` ` hi )
+    ( nurl_sym_set g_rv_ic key r )
+    ^ r
+}
+
+// An inner loop of the body, its head `loop_check_N:` at line h, read as
+// __rv_loop reads the loop's own: the counter's read, [the bound's,] an
+// `slt` or `sle` compare, the branch; the body to the exit's label, its
+// last three lines the counter's +1; and the counter's first value, the
+// last store of its slot in the block that enters the head. Its slot
+// is stored there and by the step only. Kept in g_rv_ic under `#ih` + the
+// slot (h), `#ib` / `#ie` (the body's label and back edge), `#il` (the
+// first value's store), `#iB` (the bound), `#ik` (`1` for `sle`). F when
+// the loop is no such loop: its counter then has no range.
+@ __rv_inner s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv i h → b {
+    : s hl ( __rv_ln fd ls h )
+    : s chk ( nurl_str_slice hl 0 - ( strlen hl ) 1 )
+    ? ! ( seq ( __rv_ln fd ls - h 1 ) ( nurl_str_cat `  br label %` chk ) ) { ^ F } {}
+    : s l1 ( __rv_ln fd ls + h 1 )
+    : s ra ( __rv_def l1 )
+    : s sl ( __rv_load_slot ( __rv_rhs l1 ) `i64` )
+    ? | == 0 ( strlen ra ) == 0 ( strlen sl ) { ^ F } {}
+    : ~ i o 0
+    : ~ s bnd ``
+    : s l2 ( __rv_ln fd ls + h 2 )
+    ? > ( strlen ( __rv_load_slot ( __rv_rhs l2 ) `i64` ) ) 0 { = o 1 = bnd ( __rv_def l2 ) } {}
+    : s lc ( __rv_ln fd ls + + h 2 o )
+    : s rc ( __rv_def lc )
+    : s crhs ( __rv_rhs lc )
+    : ~ s kind `0`
+    : ~ s cpre ( nurl_str_cat3 `icmp slt i64 ` ra `, ` )
+    ? == 0 ( nurl_str_starts crhs cpre ) {
+        = cpre ( nurl_str_cat3 `icmp sle i64 ` ra `, ` )
+        = kind `1`
+    } {}
+    ? | == 0 ( strlen rc ) == 0 ( nurl_str_starts crhs cpre ) { ^ F } {}
+    : s bv ( nurl_str_slice crhs ( strlen cpre ) - ( strlen crhs ) ( strlen cpre ) )
+    ? == o 1 { ? ! ( seq bv bnd ) { ^ F } {} } { = bnd bv }
+    ? ! | ( __rv_is_int bnd ) ( __rv_is_reg bnd ) { ^ F } {}
+    : s lb ( __rv_ln fd ls + + h 3 o )
+    : s bpre ( nurl_str_cat3 `  br i1 ` rc `, label %` )
+    ? == 0 ( nurl_str_starts lb bpre ) { ^ F } {}
+    : i lbn ( strlen lb )
+    : i p1 ( strlen bpre )
+    : i q1 ( __rv_name_end ( slice_of_str lb ) lbn p1 )
+    : s body ( nurl_str_slice lb p1 - q1 p1 )
+    : s mid ( nurl_str_slice lb q1 - lbn q1 )
+    ? == 0 ( nurl_str_starts mid `, label %` ) { ^ F } {}
+    : s exlab ( nurl_str_cat ( nurl_str_slice mid 9 - ( strlen mid ) 9 ) `:` )
+    : i ib + + h 4 o
+    ? ! ( seq ( __rv_ln fd ls ib ) ( nurl_str_cat body `:` ) ) { ^ F } {}
+    : ~ i e + ib 1
+    ~ ! ( seq ( __rv_ln fd ls e ) exlab ) {
+        ? >= e g_rv_be { ^ F } {}
+        = e + e 1
+    }
+    : i ie - e 1
+    ? | ! ( seq ( __rv_ln fd ls ie ) ( nurl_str_cat `  br label %` chk ) ) < - ie ib 4 { ^ F } {}
+    : s st1 ( __rv_ln fd ls - ie 3 )
+    : s st2 ( __rv_ln fd ls - ie 2 )
+    : s st3 ( __rv_ln fd ls - ie 1 )
+    : s r1 ( __rv_def st1 )
+    : s r2 ( __rv_def st2 )
+    ? | | == 0 ( strlen r1 ) ! ( seq ( __rv_load_slot ( __rv_rhs st1 ) `i64` ) sl ) == 0 ( strlen r2 ) { ^ F } {}
+    ? ! ( seq ( __rv_rhs st2 ) ( nurl_str_cat3 `add i64 ` r1 `, 1` ) ) { ^ F } {}
+    ? | | == 0 ( nurl_str_starts st3 `  store i64 ` ) ! ( seq ( __rv_store_ptr st3 ) sl ) ! ( seq ( __rv_store_val st3 ) r2 ) { ^ F } {}
+    // (the first value: the last store of the slot in the entering block)
+    : ~ i il - h 2
+    : ~ i found -1
+    ~ & < found 0 > il g_rv_bs {
+        : s ln ( __rv_ln fd ls il )
+        ? ( __rv_is_label ln ) { = il g_rv_bs } {
+            ? ( seq ( __rv_store_ptr ln ) sl ) { = found il } { = il - il 1 }
+        }
+    }
+    ? < found 0 { ^ F } {}
+    ? | != ( nurl_sym_int g_rv_rst sl ) 2 ! ( __rv_slot_ok fd ls nx fv sl ) { ^ F } {}
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ih` sl ) ( nurl_str_int h ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ib` sl ) ( nurl_str_int ib ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ie` sl ) ( nurl_str_int ie ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#il` sl ) ( nurl_str_int found ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#iB` sl ) bnd )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ik` sl ) kind )
+    ^ T
+}
+
 // May line ln of a loop be copied as text (see the section's head)?
 @ __rv_copies s ln → b {
     ? == 0 ( strlen ln ) { ^ F } {}
     : ( Slice u ) lv ( slice_of_str ln )
-    ? ( __rv_is_label ln ) {
-        ^ & == 0 ( nurl_str_starts ln `loop_check_` ) == 0 ( nurl_str_starts ln `foreach_check_` )
-    } {}
+    // (an inner `~` loop is copied with the rest, AGORA-1267; a `foreach`
+    // is not)
+    ? ( __rv_is_label ln ) { ^ == 0 ( nurl_str_starts ln `foreach_check_` ) } {}
     // (a comment: the late fold blanks a line it folds away to `;`)
     ? == ( slice_byte lv 0 ) 59 { ^ T } {}
     ? != ( slice_byte lv 0 ) 32 { ^ F } {}
@@ -132246,7 +133244,12 @@ unsafe @ __dce_print_range i from i to → v {
     : s lc ( __rv_ln fd ls + + k 2 o )
     : s rc ( __rv_def lc )
     : s crhs ( __rv_rhs lc )
-    : s cpre ( nurl_str_cat3 `icmp slt i64 ` ra `, ` )
+    : ~ s cpre ( nurl_str_cat3 `icmp slt i64 ` ra `, ` )
+    : ~ b sle F  // `~ <=`: the bound is B - 1
+    ? == 0 ( nurl_str_starts crhs cpre ) {
+        = cpre ( nurl_str_cat3 `icmp sle i64 ` ra `, ` )
+        = sle T
+    } {}
     ? | == 0 ( strlen rc ) == 0 ( nurl_str_starts crhs cpre ) { ^ F } {}
     : s bv ( nurl_str_slice crhs ( strlen cpre ) - ( strlen crhs ) ( strlen cpre ) )
     ? == o 1 { ? ! ( seq bv bnd ) { ^ F } {} } { = bnd bv }
@@ -132268,14 +133271,25 @@ unsafe @ __dce_print_range i from i to → v {
     : s exlab ( nurl_str_cat exl `:` )
     : ~ i e + g_rv_bs 1
     : ~ b go T
+    : ~ b inner F  // a loop inside it (AGORA-1267)
+    : ~ b ucall F  // a call of a function of the program's
     ~ go {
         ? | >= e n > - e k 400 { ^ F } {}
         : s ln ( __rv_ln fd ls e )
         ? ( seq ln exlab ) { = go F } {
             ? ! ( __rv_copies ln ) { ^ F } {}
+            ? != 0 ( nurl_str_starts ln `loop_check_` ) { = inner T } {}
+            : i cf ( nurl_str_find ln `@__nurl_fn.` )
+            ? & >= cf 0 == 0 ( nurl_str_starts ( nurl_str_slice ln + cf 11 4 ) `vec_` ) { = ucall T } {}
             = e + e 1
         }
     }
+    // A loop with loops inside it is copied whole: not one that calls a
+    // function of the program's, which the copy would call twice over (a
+    // function called once is inlined where one called twice may not be,
+    // and the call then keeps the copy's checks: gameoflife's `neighbours`).
+    ? & inner ucall { ^ F } {}
+    = g_rv_inner inner
     = g_rv_be - e 1
     ? ! ( seq ( __rv_ln fd ls g_rv_be ) ( nurl_str_cat `  br label %` chk ) ) { ^ F } {}
     ? < - g_rv_be g_rv_bs 4 { ^ F } {}
@@ -132336,6 +133350,13 @@ unsafe @ __dce_print_range i from i to → v {
             ? | < bd 0 >= bd k { ^ F } {}
         } {}
     }
+    // The inner loops whose counters have a range (__rv_inner).
+    = j g_rv_bs
+    ~ < j g_rv_be {
+        : s ln ( __rv_ln fd ls j )
+        ? & ( __rv_is_label ln ) != 0 ( nurl_str_starts ln `loop_check_` ) { ( __rv_inner fd ls nx fv j ) } {}
+        = j + j 1
+    }
     // The guard: the counter's first value, the bound, each access's offset.
     : s lo ( __rv_fresh )
     ( __rv_pre ( nurl_str_cat3 lo ` = ` ( __rv_rhs l1 ) ) )
@@ -132346,7 +133367,17 @@ unsafe @ __dce_print_range i from i to → v {
     } {}
     ( __rv_inrange lo )
     ( __rv_inrange bval )
+    ? sle {
+        // (`<= x`, the bound x + 1, checked again: B < 2^62)
+        = bval ( __rv_bin `add` bval `1` )
+        ( __rv_inrange bval )
+    } {}
+    // (the counter's range in the body, for __rv_iv)
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#r` lo ) `1` )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#r` bval ) `1` )
+    ( nurl_sym_set g_rv_ic `#civ` ( nurl_str_cat3 lo ` ` ( __rv_bin `sub` bval `1` ) ) )
     : ~ i nacc 0
+    : ~ b s30 F  // lo and B checked against 2^30 (a strided access)
     = j g_rv_bs
     ~ < j g_rv_be {
         : s ln ( __rv_ln fd ls j )
@@ -132354,11 +133385,26 @@ unsafe @ __dce_print_range i from i to → v {
         ? > ( strlen ix ) 0 {
             : s vty ( __rv_acc ln 0 )
             : s vr ( __rv_acc ln 1 )
+            ( nurl_sym_set g_rv_ic `#am` `` )
+            ( nurl_sym_set g_rv_ic `#ac0` `` )
             : s c ( __rv_aff fd ls nx fv bst ix 0 )
+            : s am ( nurl_sym_get g_rv_ic `#am` )
+            : s ac0 ( nurl_sym_get g_rv_ic `#ac0` )
+            // (no counter plus an offset: a range, AGORA-1267)
+            : ~ s ivr ``
+            ? == 0 ( strlen c ) {
+                // (with what the branches on the way to it say)
+                = g_rv_fc ( nurl_sym_new )
+                ( __rv_facts fd ls nx fv bst ( __rv_blk bst j ) 0 )
+                = g_rv_fon T
+                = ivr ( __rv_iv fd ls nx fv bst ix 0 )
+                = g_rv_fon F
+                ( nurl_sym_free g_rv_fc ) = g_rv_fc 0
+            } {}
             : i vd ( __rv_nx_def fv nx vr )
             : ~ s key ``
             : ~ s vrhs ``
-            ? & > ( strlen c ) 0 >= vd 0 {
+            ? & | > ( strlen c ) 0 > ( strlen ivr ) 0 >= vd 0 {
                 ? < vd k { = key vr } {
                     ? & >= vd g_rv_bs < vd g_rv_be {
                         : s vl ( __rv_ln fd ls vd )
@@ -132385,13 +133431,44 @@ unsafe @ __dce_print_range i from i to → v {
                     ( __rv_pre ( nurl_str_cat3 lnv ` = call i64 @nurl_vctl_get(i8* ` ( nurl_str_cat cp `, i64 1)` ) ) )
                     ( nurl_sym_def g_rv_lc key lnv )
                 } {}
-                ( __rv_inrange c )
-                : s sa ( __rv_fresh )
-                ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
-                ( __rv_cmp `sge` sa `0` )
-                : s sb ( __rv_fresh )
-                ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
-                ( __rv_cmp `sle` sb lnv )
+                ? > ( strlen ivr ) 0 {
+                    // lo ≥ 0 and hi < the length (iv_index_below_length)
+                    ( __rv_cmp `sge` ( __rv_iv_lo ivr ) `0` )
+                    ( __rv_cmp `slt` ( __rv_iv_hi ivr ) lnv )
+                } {
+                    ( __rv_inrange c )
+                    ? == 0 ( strlen am ) {
+                        : s sa ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `sge` sa `0` )
+                        : s sb ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `sle` sb lnv )
+                    } {
+                        // m * (counter + c0) + c, m >= 0: its least value is
+                        // at lo, its greatest at B - 1 (stride_index_below_length).
+                        ? ! s30 { ( __rv_inrange30 lo ) ( __rv_inrange30 bval ) = s30 T } {}
+                        ( __rv_inrange30 ac0 )
+                        ( __rv_inrange30 am )
+                        ( __rv_cmp `sge` am `0` )
+                        : s t1 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 t1 ` = add i64 ` lo ( nurl_str_cat `, ` ac0 ) ) )
+                        : s t2 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 t2 ` = mul i64 ` am ( nurl_str_cat `, ` t1 ) ) )
+                        : s t3 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 t3 ` = add i64 ` t2 ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `sge` t3 `0` )
+                        : s u1 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat3 u1 ` = sub i64 ` ( nurl_str_cat bval `, 1` ) ) )
+                        : s u2 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 u2 ` = add i64 ` u1 ( nurl_str_cat `, ` ac0 ) ) )
+                        : s u3 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 u3 ` = mul i64 ` am ( nurl_str_cat `, ` u2 ) ) )
+                        : s u4 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 u4 ` = add i64 ` u3 ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `slt` u4 lnv )
+                    }
+                }
                 ( nurl_sym_def g_rv_ax ( nurl_str_int j ) ix )
                 ( nurl_sym_def g_rv_al ( nurl_str_int j ) lnv )
                 = nacc + nacc 1
@@ -132610,6 +133687,10 @@ unsafe @ __dce_print_range i from i to → v {
                     = m + m 1
                 }
                 = pos ( vec_at [i] ls j )
+                // (the loops inside it are copied with it; in the original,
+                // the guard's fallback, they stay as they are: a copy of
+                // one would take the names of its copy in this one)
+                = j g_rv_be
             } {}
             ( __rv_tabs_free )
         } {}
@@ -135276,6 +136357,32 @@ unsafe @ __ir_fold_range i st i en i part → v {
 }
 
 unsafe @ __ir_write_function i st i en i part → v {
+    // A function that names a large type, its large structs through
+    // memory (__bsv_fn): the writer goes on with its text in place of the
+    // module's, the module's offsets read from the function's start.
+    ? & g_bsv_on ! g_bsv_in {
+        : i fl - en st
+        : ( Slice u ) fv @ ( Slice u ) { # *u # s + g_dce_mod st fl }
+        ? ( __bsv_names fv 0 fl ) {
+            : i m0 g_dce_mod
+            : i ml0 g_dce_mod_len
+            = g_dce_mod + g_dce_mod st
+            = g_dce_mod_len fl
+            : s g ( __bsv_fn fv 0 fl )
+            = g_dce_mod m0
+            = g_dce_mod_len ml0
+            ? > ( nurl_str_len g ) 0 {
+                = g_dce_mod # i g
+                = g_dce_mod_len ( nurl_str_len g )
+                = g_bsv_in T
+                ( __ir_write_function 0 g_dce_mod_len part )
+                = g_bsv_in F
+                = g_dce_mod m0
+                = g_dce_mod_len ml0
+                ^ v
+            } {}
+        } {}
+    } {}
     : s ms # s + g_dce_mod st
     // A function with a `~` loop over a checked Vec access is written into
     // a buffer, as it would be written to the module, and from there with
@@ -135587,7 +136694,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     } {}
     = g_split_n 0
     // Neither pass wants the index — hand the module straight to stdout.
-    ? & & & == 0 g_dce == 0 g_split_max == 0 g_sanitize_address ! g_dce_unw_pass { ( __dce_print_range 0 mlen ) ^ v } {}
+    // (…nor a byval rewrite, which goes function by function: __ir_write_function)
+    ? & & & & == 0 g_dce == 0 g_split_max == 0 g_sanitize_address ! g_dce_unw_pass ! g_bsv_on { ( __dce_print_range 0 mlen ) ^ v } {}
     : i n ( __dce_index mlen )
     ? & == 0 n g_dce_unw_pass { ( resolve_unw_refills ) ^ v } {}
     ? == 0 n { ( __sp_whole mlen ) ^ v } {}
@@ -137321,27 +138429,22 @@ unsafe @ main → i {
         ? ! __unw_ask { ( flush_simd_deferred ) = __mod ( nurl_print_buf_stop ) } {}
         // Ready the module to be written: every type definition first
         // (__types_first), in place — dce_emit_module does not do it
-        // again (g_tf_done) — then the large structs through memory
-        // (__bsv_module, which prints from it by range): a module of its
-        // own, or `` where no struct is large. That one is written in
-        // this one's place, and this one goes first: the two are each
-        // tens of megabytes for a large program, and only one is held
-        // while it is written.
+        // again (g_tf_done) — then the large structs and the functions
+        // that keep their aggregates read (__bsv_prepare): each function
+        // naming one is rewritten through memory as it is written.
         : i __ml ( strlen __mod )
         ( __types_first __mod __ml )
         = g_tf_done T
         = g_dce_mod # i __mod
         = g_dce_mod_len __ml
-        : s __bm ( __bsv_module __mod __ml )
+        ( __bsv_prepare __mod __ml )
         = g_dce_mod 0
         = g_dce_mod_len 0
-        : b __own_bm > ( nurl_str_len __bm ) 0
-        ? __own_bm { = __mod `` } {}
         ? != g_dbg_enabled 0 { ( nurl_print_buf_start ) } {}
         ? != 0 ( nurl_str_len g_coverage_prefix ) {
-            : b __cov ? __own_bm ( emit_coverage_modules __bm ) ( emit_coverage_modules __mod )
+            : b __cov ( emit_coverage_modules __mod )
             ? ! __cov { = compile_error 2 } {}
-        } { ? __own_bm { ( dce_emit_module __bm ) } { ( dce_emit_module __mod ) } }
+        } { ( dce_emit_module __mod ) }
         ? != g_dbg_enabled 0 {
             : s __out ( nurl_print_buf_stop )
             ( dbg_fix_module_locations __out )
