@@ -393,6 +393,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_et -1  // the types the engine has met, ET_W words each (et_of)
 : ~ i g_et_w -1  // …their lists: fields (name, type), variants (name, payload count, types), each word an interned string
 : ~ i g_et_ix -1  // a type (interned) → its number + 1
+: ~ i g_et_fx -1  // a struct's field by name: (type number, field name) → its index + 1 (et_field)
 : ~ i g_et_seen -1  // the named types a question about a type is inside of (a type that holds itself)
 : ~ i g_et_seen_base 0  // …where the question being answered began in it
 : ~ i g_et_low 0  // …the lowest place on it a type met again was at (__et_low_open)
@@ -13694,7 +13695,7 @@ unsafe @ eng_keep_fn → v {
     = g_etn_Locked ( __core_in `Locked` ) = g_etn_RwLocked ( __core_in `RwLocked` )
     = g_etn_Deque ( __core_in `Deque` ) = g_etn_Set ( __core_in `Set` )
     = g_etn_star ( __core_in `*` ) = g_etn_T ( __core_in `T` ) = g_etn_F ( __core_in `F` )
-    = g_et ( wv_new ) = g_et_w ( wv_new ) = g_et_ix ( im_new ) = g_et_seen ( wv_new )
+    = g_et ( wv_new ) = g_et_w ( wv_new ) = g_et_ix ( im_new ) = g_et_seen ( wv_new ) = g_et_fx ( im_new )
 }
 
 @ __et_scalar_name i n → b {
@@ -13763,8 +13764,12 @@ unsafe @ eng_keep_fn → v {
     ~ < fi nf {
         : s fname ? >= fc 0 ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__name` ) ) ) ``
         : s ft ? >= fc 0 ( nurl_llty ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) ) ( compound_field_type ty fi )
-        ( wv_push g_et_w ( __core_in fname ) )
+        : i fnm ( __core_in fname )
+        ( wv_push g_et_w fnm )
         ( wv_push g_et_w ( __core_in ft ) )
+        // (the first field of a name answers for it, as a walk in order did)
+        : i fkey | << t 32 fnm
+        ? == 0 ( im_get g_et_fx fkey 0 ) { ( im_put g_et_fx fkey + fi 1 ) } {}
         = fi + fi 1
     }
     // variants
@@ -13848,15 +13853,14 @@ unsafe @ eng_keep_fn → v {
 @ et_field_ty i t i k → i { ^ ( et_of ( wv_at g_et_w + + ( et_at t ET_F ) * k 2 1 ) ) }
 
 // The type of the field named `name`, ET_NONE if `t` is no struct or has none.
+// (Found by name in g_et_fx, which et_of fills as it records the fields: a
+// walk over them in order was a quarter of a compile whose state struct has
+// three hundred fields, AGORA-1272.)
 @ et_field i t i name → i {
     ? | < t 0 ! ( et_flag t ETF_STRUCT ) { ^ ET_NONE } {}
-    : i n ( et_at t ET_F_N )
-    : ~ i k 0
-    ~ < k n {
-        ? == ( et_field_name t k ) name { ^ ( et_field_ty t k ) } {}
-        = k + k 1
-    }
-    ^ ET_NONE
+    : i k1 ( im_get g_et_fx | << t 32 name 0 )
+    ? == k1 0 { ^ ET_NONE } {}
+    ^ ( et_field_ty t - k1 1 )
 }
 
 // Where variant number `v` of an enum sits in g_et_w.
