@@ -33,7 +33,8 @@
 #  A loop nest is copied whole, its one guard ahead of the outer head,
 #  each index tested by its range over every counter (AGORA-1267: paint,
 #  block_find); a nest that calls a function of the program's has its
-#  inner loop copied alone (paint_weighted); a `~ <=` loop is copied
+#  inner loop copied alone (paint_weighted, and a function the program
+#  keeps under a `stdlib/` of its own); a `~ <=` loop is copied
 #  (sum_to); and an index bounded by what the branches on the way to its
 #  access say, a remainder and an `&&` of compares (spread); and an
 #  index the loop keeps in a range, the guard testing where it starts
@@ -296,6 +297,40 @@ NU
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/uvec.nu") > "$WORK/u.ll" 2> "$WORK/u.err" \
     || bad "a program's own generic Vec compiles" "$(head -3 "$WORK/u.err")"
 eq "a program's own Vec__i64: its loop is not copied" "$(cnt "$WORK/u.ll" '^loop_check_[0-9]+\.rvg:$')" 0
+
+# A function the program keeps under a `stdlib/` directory of its own is
+# the program's, not the library's: a nest that calls it has its inner
+# loop copied alone, as paint_weighted's.
+mkdir -p "$WORK/app/vendor/stdlib"
+printf '@ lib_weight i c → i { ^ + c 1 }\n' > "$WORK/app/vendor/stdlib/weighted.nu"
+cat > "$WORK/app/main.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `vendor/stdlib/weighted.nu`
+
+@ paint_lib ( Vec i ) fb i w i n → i {
+    : ~ i s 0
+    : ~ i y 0
+    ~ < y n {
+        : i wt ( lib_weight y )
+        : ~ i x 0
+        ~ < x n {
+            = s + s * wt ( vec_at [i] fb + * y w x )
+            = x + x 1
+        }
+        = y + y 1
+    }
+    ^ s
+}
+
+@ main → i {
+    : ( Vec i ) fb ( vec_zeroed [i] 4 )
+    ^ ( paint_lib fb 2 2 )
+}
+NU
+(cd "$WORK/app" && NURL_STDLIB="$ROOT" "$NURLC" main.nu) > "$WORK/app.ll" 2> "$WORK/app.err" \
+    || bad "a program's own vendor/stdlib/ file compiles" "$(head -3 "$WORK/app.err")"
+eq "a program's own stdlib/ function: the nest is not copied whole" "$(cnt "$WORK/app.ll" '^loop_check_1\.rvg:$')" 0
+eq "a program's own stdlib/ function: the inner loop is copied" "$(cnt "$WORK/app.ll" '^loop_check_4\.rvg:$')" 1
 
 # A struct of the program's own named like one of the loop's labels,
 # `loop_body_N`, read in that loop: the copy renames the loop's labels

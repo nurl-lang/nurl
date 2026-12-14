@@ -133169,8 +133169,9 @@ unsafe @ __dce_print_range i from i to → v {
     ^ T
 }
 
-// Does line ln call a function of the program's own (one not defined
-// under the library's stdlib/), as far as the module's names tell? A
+// Does line ln call a function of the program's own (one not defined in
+// the selected library's tree, bck_trusted_file: a program's own
+// `…/stdlib/x.nu` is the program's), as far as the module's names tell? A
 // generic instance, `vec_len__i64`, is read by its name up to the first
 // `__` past its start; a callee whose source is unknown counts as the
 // program's (a nest that calls one is versioned loop by loop: no more).
@@ -133190,7 +133191,7 @@ unsafe @ __dce_print_range i from i to → v {
         ? >= us 0 { = sf ( nurl_sym_get g_vis_syms ( nurl_str_cat ( nurl_str_slice nm 0 + k us ) `__src_file` ) ) } {}
     } {}
     ? == 0 ( strlen sf ) { ^ T } {}
-    ^ < ( nurl_str_find sf `stdlib/` ) 0
+    ^ ! ( bck_trusted_file sf )
 }
 
 // May line ln of a loop be copied as text (see the section's head)?
