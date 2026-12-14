@@ -6966,7 +6966,11 @@ $ `tv_core.nu`
                         }
                     }
                 } {
-                    ? mchg { ( vec_push [i] work tgt ) } {}
+                    // (AGORA-1269) a changed parameter's mark the
+                    // successor's state lacks: kept, and the block walked again
+                    : b cadd ( tv_abs_mark_chg old_inv post_c )
+                    ? cadd { ( vec_set [TvAbs] invs tgt old_inv ) } {}
+                    ? | mchg cadd { ( vec_push [i] work tgt ) } {}
                 }
             }
             = si + si 1

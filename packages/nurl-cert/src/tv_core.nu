@@ -2110,6 +2110,27 @@ $ `shape.nu`
     ^ & < ( vec_at [i] . a sk s ) SS_LIVE & != ( vec_at [i] . a sk s ) SS_LENT == ( vec_at [i] . a sg s ) SG_CHG
 }
 
+// (AGORA-1269, review of github#2844) Carry `from`'s changed-parameter
+// marks into `into` where `into`'s slot is inactive and unmarked: a join
+// keeps the mark where either side has it, also when `tv_sub_abs` (which
+// reads no mark) finds the incoming state covered. T when a mark was added.
+@ tv_abs_mark_chg TvAbs into TvAbs from → b {
+    : i n ( vec_len [i] . from sk )
+    : ~ b added F
+    : ~ i s 0
+    ~ < s n {
+        ? & & < s ( vec_len [i] . into sk ) ( tv_chg from s ) ! ( tv_chg into s ) {
+            : i k ( vec_at [i] . into sk s )
+            ? & < k SS_LIVE != k SS_LENT {
+                ( vec_set [i] . into sg s SG_CHG )
+                = added T
+            } {}
+        } {}
+        = s + s 1
+    }
+    ^ added
+}
+
 @ tv_ss_grp TvAbs a i s → i {
     : i k ( vec_at [i] . a sk s )
     ? >= k SS_LIVE { ^ ( vec_at [i] . a sg s ) } {}

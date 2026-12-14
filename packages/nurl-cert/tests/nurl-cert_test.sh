@@ -3690,6 +3690,17 @@ dr = re.search(r"  call void @__dropif_Vec__i64\(i1 true, ptr (%r\d+)\)\n  ret %
 b = body.replace(dr.group(0), dr.group(0).split("\n")[0] + "\n  store %Vec__i64 " + par + ", %Vec__i64* " + dr.group(1) + "\n  %rq = load %Vec__i64, %Vec__i64* " + dr.group(1) + "\n  ret %Vec__i64 %rq")
 assert b != body
 open(d + "/m_uncond.ll", "w").write(src[:i] + b + src[j:])
+# (review of github#2844) a join of the parameter's value with the local's
+# unwritten slot, in both orders of its arms: the state the walk keeps at
+# the join holds the changed parameter's mark either way
+head = body[:body.index("\n", body.index("vec_put_loc__i64"))]
+sl = dr.group(1)
+for name, (x, y) in (("m_ej1", ("ja", "jb")), ("m_ej2", ("jb", "ja"))):
+    b = head + ("\n  %jc = icmp eq i64 1, 1\n  br i1 %jc, label %" + x + ", label %" + y + "\n"
+        "ja:\n  store %Vec__i64 " + par + ", %Vec__i64* " + sl + "\n  br label %jj\njb:\n  br label %jj\n"
+        "jj:\n  %rq = load %Vec__i64, %Vec__i64* " + sl + "\n  ret %Vec__i64 %rq\n"
+        "dead:\n  call void @__dropif_Vec__i64(i1 true, ptr " + sl + ")\n  ret %Vec__i64 %rq")
+    open(d + "/" + name + ".ll", "w").write(src[:i] + b + src[j:])
 EOF2
 then
     o1=$("$C" tv "$FM/inoutmut/m_sink.ll" --sums "$FM/inoutmut/p.core" --verbose 2>&1)
@@ -3697,12 +3708,16 @@ then
     o3=$("$C" tv "$FM/inoutmut/m_local.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
     o4=$("$C" tv "$FM/inoutmut/u.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
     o5=$("$C" tv "$FM/inoutmut/m_uncond.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
+    o6=$("$C" tv "$FM/inoutmut/m_ej1.ll" --sums "$FM/inoutmut/u.core" --fn __nurl_fn.touch2 --verbose 2>&1)
+    o7=$("$C" tv "$FM/inoutmut/m_ej2.ll" --sums "$FM/inoutmut/u.core" --fn __nurl_fn.touch2 --verbose 2>&1)
     if grep -q "^mismatch: __nurl_fn.halve_all.ctl value handed to sink" <<< "$o1" \
         && grep -q "^mismatch: __nurl_fn.touch returns a parameter it only borrows as its own" <<< "$o2" \
         && grep -q "^mismatch: __nurl_fn.touch " <<< "$o3" && ! grep -q "value handed to sink" <<< "$o3" && ! grep -q "touch" <<< "$o4" \
-        && grep -q "^mismatch: __nurl_fn.touch2 returns a parameter it only borrows as its own" <<< "$o5"; then
-        ok "tv: a parameter changed through its handle handed to a sink, back as the callee's own, or back through a local's slot (flagged or not), is refused (AGORA-1269)"
-    else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2$o3$o4$o5" | head -8; fi
+        && grep -q "^mismatch: __nurl_fn.touch2 returns a parameter it only borrows as its own" <<< "$o5" \
+        && grep -q "^mismatch: __nurl_fn.touch2 returns a parameter it only borrows as its own" <<< "$o6" \
+        && grep -q "^mismatch: __nurl_fn.touch2 returns a parameter it only borrows as its own" <<< "$o7"; then
+        ok "tv: a parameter changed through its handle handed to a sink, back as the callee's own, or back through a local's slot (flagged or not, or joined with an unwritten one in either order), is refused (AGORA-1269)"
+    else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2$o3$o4$o5$o6$o7" | head -10; fi
 else bad "tv: the changed-parameter mutants are made (AGORA-1269)"; fi
 # (AGORA-1258) Slots nurlc gives no drop flag, because it always moves
 # their value out (a local returned on one path, an option's and a result's
