@@ -163,6 +163,14 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
       Walk cfg A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
         .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))) B →
       Emb P cfg own rv (.scope x (.seq .skip k)) B C → Emb P cfg own rv (.letcall x f args rs k) A C
+  /-- a call through a closure package (AGORA-1248), keyed on its
+      interface `P[σ]`: as a call's, over the interface's parameters after
+      the receiver -/
+  | callc {x c : Var} {j σ : Nat} {zs rs : List Var} {k : SK} {sig : Fn} {A B C : Nat × Nat} :
+      P[σ]? = some sig →
+      Walk cfg A (loadsR sig.params.tail zs rs ++ (sinksR sig.params.tail zs rs ++
+        .panicPt :: (resOpsO rv sig.resOwn x ++ resJ sig.resOwn x))) B →
+      Emb P cfg own rv (.scope x (.seq .skip k)) B C → Emb P cfg own rv (.callc x c j σ zs rs k) A C
 
 /-- **The embedding is sound**: every way through the body in the graph's
     order, with the bindings' own bits `own` gives, is a walk of the graph
@@ -242,9 +250,15 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
       rw [hf] at hf'; cases hf'
       have := hw.trans (ih hn h2)
       simpa [List.append_assoc] using this
+  | callc hσ _ ih =>
+    intro A C he; cases he with
+    | callc hσ' hw h2 =>
+      rw [hσ] at hσ'; cases hσ'
+      have := hw.trans (ih hn h2)
+      simpa [List.append_assoc] using this
   | seqX _ _ | whileX _ _ | blockX _ _ | exit | loopX _ _ => cases hn
   | mid _ _ | dtor _ _ | chanNewMid _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push | free _ | edit
-  | loopRound _ _ _ _ | rbind _ _ => intro A C he; cases he
+  | loopRound _ _ _ _ | rbind _ _ | wrapEnd _ => intro A C he; cases he
 
 /-- **A run's lowering is an execution of the graph**: a way through a body
     placed in the graph from a block's start (`stepsK_low` gives the run's) is
