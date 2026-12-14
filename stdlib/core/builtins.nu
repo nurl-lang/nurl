@@ -287,6 +287,13 @@
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_closure_drop *u env → v
 
+// The release nurl_closure_drop makes past its NULL test, for an env
+// known not to be null: each module defines nurl_closure_drop itself as
+// that test inline in front of this call (AGORA-1277), so a binding lent
+// its closure, released empty at its scope's end, costs no call.
+// (Raw memory: only an `unsafe` function may call it.)
+& `c` @ nurl_closure_drop_nonnull *u env → v
+
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_closure_clone in *u env → *u
 
