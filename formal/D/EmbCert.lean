@@ -14,9 +14,12 @@ nurl-cert's `Drops.lean` states, for each validated function whose body
 read through its slot map (`EmbE`, decided by `embBE`), every slot that may
 differ at the end is a register or off on the ideal side (`endB`), and the
 journal is compared or no block registers anything (`J || noJpushB`). It also
-states that the body ends at the end of a returning block (`retAtB`: one with
-no successor, as `D.PathIn.ret` ends a path), so the walk it embeds in is a
-whole run of the graph, not a prefix of one.
+states where the record ends (`finB`): with no hand-over, the body ends at the
+end of a returning block (`retAtB`: one with no successor, as `D.PathIn.ret`
+ends a path); with one (`fin = some (q, C')`, an owned result handed to the
+caller, AGORA-1271), the body ends at `C` and the hand-over `q` walks on from
+there to `C'`, the end of a returning block (`FinAt`). Either way the walk it
+embeds in is a whole run of the graph, not a prefix of one.
 
 A function's record (`FnEmb`) carries what the extractor decides and the term
 does not say: the drop flag per variable (`own`), the register an owned call

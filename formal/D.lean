@@ -318,9 +318,12 @@ public import D.ResHand
   the branch starts (`EmbE.iteL` for `k ≠ 0`, `EmbE.iteL0` for `0`; record `EAE.iteL`).
   `LowK.iteT` and `iteF` carry `Expr.mayT` / `Expr.mayF` (`Expr.mayT_of_eval`): the ideal
   lowering takes no arm a literal rules out, so the arm not placed needs no way of its own.
-  `D.Tie.FnEmb.ok_sound` gives the body, that start, its embedding (`EmbE`) to the end of a
-  returning block (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret`
-  ends a path, decided by `D.Tie.retAtB`) and the booleans `D.Tie.stepsK_lowered_at` takes:
+  `D.Tie.FnEmb.ok_sound` gives the body, that start, its embedding (`EmbE`) to its end `C`,
+  the record's end (`D.Tie.FinAt`, decided by `D.Tie.finB`): with no hand-over `C` is the end
+  of a returning block (`D.Tie.RetAt`: a block with no successor that returns, as
+  `D.PathIn.ret` ends a path, decided by `D.Tie.retAtB`); with one (`fin = some (q, C')`, an
+  owned result's, AGORA-1271) the body ends at `C` and the hand-over `q` walks on to `C'`,
+  the end of a returning block. It gives the booleans `D.Tie.stepsK_lowered_at` takes:
   `stepsK_lowered` from that start, the frame related to the state the arrival leaves, the
   execution found the arrival and then the body's (`D.Tie.stepsK_emb_at`). A function whose body `SK.ofStmt`
   does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
