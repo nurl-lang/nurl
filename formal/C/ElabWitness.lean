@@ -89,6 +89,49 @@ def pLit : Prog := [
 theorem elab_lit : elabIR (encIR irLit) = some (pLit, .letcall 0 1 [] .skip) :=
   elabIs_sound _ _ _ (by decide +kernel)
 
+/-- AGORA-1256: a result's literals, as nurlc compiles them. A result
+    `{ i1, T, E }` is `.sum E T`: its value (`T x`) the second variant,
+    `.inr E x`, its error (`F e`) the first, `.inl e T`, each with its
+    payload, not an option's None of none. The error here is a variant of
+    an enum of numbers (`Odd`), A2's `.int`, its tag no part of the memory
+    model (`.expr .any`). -/
+def irRes : SIR := [
+  ["fn", "ok_of", "{ i1, i64, %Fault }", "1", "2", "resw.nu", "0", ""],
+  ["v", "0", "0", "0", "0", "2", "-1", "x", "i64"],
+  ["v", "1", "2", "1", "0", "2", "-1", "", "{ i1, i64, %Fault }"],
+  ["scope"], ["line", "2"], ["let", "1", "agg", "T", "1", "v0", "{", "i1,", "i64,", "%Fault", "}"], ["ret", "v1"],
+  ["drop", "1"], ["end"], ["endfn"],
+  ["fn", "err_of", "{ i1, i64, %Fault }", "0", "3", "resw.nu", "0", ""],
+  ["v", "0", "2", "1", "0", "3", "-1", "", "%Fault"],
+  ["v", "1", "2", "1", "0", "3", "-1", "", "{ i1, i64, %Fault }"],
+  ["scope"], ["line", "3"], ["let", "0", "agg", "Odd", "0", "%Fault"],
+  ["let", "1", "agg", "F", "1", "v0", "{", "i1,", "i64,", "%Fault", "}"], ["ret", "v1"],
+  ["drop", "1"], ["drop", "0"], ["end"], ["endfn"],
+  ["fn", "main", "i64", "0", "4", "resw.nu", "0", ""],
+  ["v", "0", "2", "1", "0", "5", "-1", "", "{ i1, i64, %Fault }"],
+  ["v", "1", "1", "1", "0", "5", "-1", "a", "{ i1, i64, %Fault }"],
+  ["v", "2", "2", "1", "0", "6", "-1", "", "{ i1, i64, %Fault }"],
+  ["v", "3", "1", "1", "0", "6", "-1", "b", "{ i1, i64, %Fault }"],
+  ["scope"], ["line", "5"], ["let", "0", "call", "ok_of", "1", "c"], ["let", "1", "use", "v0"], ["drop", "0"],
+  ["line", "6"], ["let", "2", "call", "err_of", "0"], ["let", "3", "use", "v2"], ["drop", "2"],
+  ["line", "7"], ["ret", "c"], ["line", "8"], ["end"], ["endfn"],
+  ["ty", "%Fault", "1", "0-------", "Fault", "A", "0", "F", "0", "V", "2", "Odd", "0", "Huge", "0"],
+  ["sum", "ok_of", "1", "safe=1", "vkeeps=:", "vholds=:", "rviews=:", "body_done=1"],
+  ["sum", "err_of", "0", "safe=1", "vkeeps=:", "vholds=:", "rviews=:", "body_done=1"],
+  ["sum", "main", "0", "safe=1", "vkeeps=:", "vholds=:", "rviews=:", "body_done=1"]]
+/-- The term `nurl-cert translate` prints for it. -/
+def pRes : Prog := [
+  { params := [(.inp, .int)], resTy := (.sum .int .int), resOwn := true, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.letv 2 (.inr .int 0) (.assign 1 (.var 2))) (.exit 0))), nvars := 4 },
+  { params := [], resTy := (.sum .int .int), resOwn := true, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.letv 1 (.expr .any) (.letv 2 (.inl 1 .int) (.assign 0 (.var 2)))) (.exit 0))),
+    nvars := 4 },
+  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.letv 5 (.expr .any) (.letcall 1 0 [5] (.letv 2 (.var 1) (.letcall 3 1 []
+      (.letv 4 (.var 3) (.assign 0 (.expr .any))))))) (.exit 0))), nvars := 7 }]
+theorem elab_res : elabIR (encIR irRes) = some (pRes, .letcall 0 2 [] .skip) :=
+  elabIs_sound _ _ _ (by decide +kernel)
+
 /-- Outside the subset, `none`: a `Vec` of strings; a call of a library
     function outside it; a statement block left open. -/
 example : (elabS [["fn", "main", "i64", "0", "1", "a.nu", "0", ""],
@@ -1083,16 +1126,17 @@ def elabS3 (l : SIR) : Option (Prog × List Nat × Stmt) := elabL3 (strs l)
 
 /-- Refused as the translator refuses them: a spawned closure used again
     after its spawn (here spawned twice), a `%ThreadErr` whose variants
-    carry more than numbers, a result's literal; stricter: a function's
-    spawned closures of two closure types. Their neighbours are in the
-    subset. -/
+    carry more than numbers; stricter: a function's spawned closures of
+    two closure types. Their neighbours are in the subset, and so is a
+    result's literal (AGORA-1256: `.inl` of its error payload, not an
+    option's None of none). -/
 example : (elabS3 irThr).isSome := by decide +kernel
 example : (elabS3 (irThrW thrVs (thrSpawn ++ [["eval", "call", "thread_spawn_owned", "1", "v2"]] ++ thrMatch)
     thrErrTy)).isNone := by decide +kernel
 example : (elabS3 (irThrW thrVs (thrSpawn ++ thrMatch) [["ty", "%ThreadErr", "1", "0-----", "ThreadErr", "A", "0",
     "F", "0", "V", "2", "ThreadCreate", "1", "%String", "ThreadOther", "0"]])).isNone := by decide +kernel
 example : (elabS3 (irThrW (thrVs ++ [["v", "8", "1", "1", "0", "7", "-1", "e", "{ i1, %Thread, %ThreadErr }"]])
-    (thrSpawn ++ [["let", "8", "agg", "F", "1", "c"]] ++ thrMatch) thrErrTy)).isNone := by decide +kernel
+    (thrSpawn ++ [["let", "8", "agg", "F", "1", "c"]] ++ thrMatch) thrErrTy)).isSome := by decide +kernel
 example : (elabS3 (irThrW (thrVs ++ [["v", "8", "1", "1", "0", "7", "-1", "e", "{ i1, i64 }"]])
     (thrSpawn ++ [["let", "8", "agg", "F", "1", "c"]] ++ thrMatch) thrErrTy)).isSome := by decide +kernel
 /-- …and a result type where the program spawns no thread is read as one

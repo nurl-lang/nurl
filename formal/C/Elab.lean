@@ -3228,9 +3228,19 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
         | _, _, _ => M.fail
       | _, _ => M.fail
     else
-      -- (step 10) a result's literal is refused, in any program (as the
-      -- translator refuses it: `a result literal`)
-      if (w1 == kT || w1 == kF) && isResultB (wordOf (tyD c.rvars d kEmpty)) then M.fail
+      -- (AGORA-1187) a result's literal: `sum E T`, its error (`F`) the
+      -- first variant and its value (`T`) the second, each with its payload
+      -- (read by the type first: with an integer E it would read like an
+      -- option's, whose None has no payload)
+      if (w1 == kT || w1 == kF) && isResultB (wordOf (tyD c.rvars d kEmpty)) then
+        match c.ty d, rest with
+        | some (.sum le la), _ :: op :: _ => do
+          let (x, cp) ← (if op == kC then do
+              let lt ← M.litTemp
+              pure (lt, [])
+            else fieldVarS c d op)
+          pure ([], (if w1 == kF then .inl x la else .inr le x), cp)
+        | _, _ => M.fail
       else if w1 == kT || w1 == kF then
         match c.ty d with
         | some (.sum .int pay) =>
@@ -3312,6 +3322,12 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
             | _, _ => M.fail
           | none => M.fail
         | [] => M.fail
+      -- (AGORA-1187) a variant of an enum whose variants carry only numbers:
+      -- A2's `.int`, its tag no part of the memory model
+      else if scalarEnumB c.cl.tyls (tyD c.rvars d kEmpty) then
+        match c.ty d, rest with
+        | some .int, n :: _ => if n == kZero then pure ([], .expr .any, []) else M.fail
+        | _, _ => M.fail
       else M.fail
 
 /-- `rhsS`, a literal by `aggS`: the bindings first (`pre`), the right-hand
