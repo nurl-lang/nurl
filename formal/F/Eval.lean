@@ -3,6 +3,7 @@ module
 public import A2.Semantics
 public import F.Expr
 public import F.Rhs
+public import F.Static
 
 @[expose] public section
 
@@ -256,13 +257,13 @@ def dropAt (m : Mem) (x : Var) : Option (Nat → Bool) :=
     goes, whichever way the run ended. -/
 def closeScope (x : Var) : Outcome → Outcome
   | .ok m1 => match dropAt m1 x with
-    | some a' => .ok ({ m1 with alloc := a' }.remove x)
+    | some a' => .ok (sweepS ({ m1 with alloc := a' }.remove x))
     | none => .stuck
   | .panic m1 p => match dropAt m1 x with
     | some a' => .panic ({ m1 with alloc := a' }.remove x) p
     | none => .stuck
   | .exit m1 n => match dropAt m1 x with
-    | some a' => .exit ({ m1 with alloc := a' }.remove x) n
+    | some a' => .exit (sweepS ({ m1 with alloc := a' }.remove x)) n
     | none => .stuck
   | o => o
 
@@ -277,7 +278,7 @@ def closeBlock : Outcome → Outcome
     owns nothing, and an exit does not cross a call. -/
 def closeRbind (p : Var) : Outcome → Outcome
   | .ok m1 => match m1.st p with
-    | some ⟨false, _⟩ => .ok (m1.remove p)
+    | some ⟨false, _⟩ => .ok (sweepS (m1.remove p))
     | _ => .stuck
   | .panic m1 q => match m1.st p with
     | some ⟨false, _⟩ => .panic (m1.remove p) q
@@ -366,7 +367,8 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
   | k + 1, m, .letv x r b =>
     match m.st x, r.eval m with
     | none, some (.panic p) => .panic m p
-    | none, some (.ok v o m1) => closeScope x (run VP k (m1.set x ⟨o, some v⟩) b)
+    | none, some (.ok v o m1) =>
+      if x < m1.nv then closeScope x (run VP k (sweepS (m1.set x ⟨o, some v⟩)) b) else .stuck
     | _, _ => .stuck
   | _ + 1, m, .assign x r =>
     match r.eval m with
@@ -374,7 +376,7 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
     | some (.ok v o m1) =>
       if (m.st x).isSome then
         match dropAt m1 x with
-        | some a' => .ok ({ m1 with alloc := a' }.set x ⟨o, some v⟩)
+        | some a' => .ok (sweepS ({ m1 with alloc := a' }.set x ⟨o, some v⟩))
         | none => .stuck
       else .stuck
     | none => .stuck
@@ -382,7 +384,7 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
     match takeVal m y with
     | some (v, m1) =>
       match ownVec m1 x with
-      | some (t, c, d, es) => .ok (m1.set x ⟨true, some (.node t c d (es ++ [v]))⟩)
+      | some (t, c, d, es) => .ok (sweepS (m1.set x ⟨true, some (.node t c d (es ++ [v]))⟩))
       | none => .stuck
     | none => .stuck
   | k + 1, m, .ite c a b =>
@@ -402,11 +404,12 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
   | k + 1, m, .letcall x f args b =>
     match VP[f]? with
     | some fn =>
-      if (m.st x).isNone && (!fn.resOwn || fn.resTy.dhead.isNone) then
+      if (m.st x).isNone && (!fn.resOwn || fn.resTy.dhead.isNone) && decide (x < m.nv) &&
+          decide (fn.params.length < fn.nvars) then
         match bindParams m fn.params args m.nv 0 with
         | some m' =>
-          run VP k { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
-                       with nv := m.nv + fn.nvars }
+          run VP k (sweepS { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
+                       with nv := m.nv + fn.nvars })
             (callStmtV fn args m.nv x b)
         | none => .stuck
       else .stuck
@@ -415,51 +418,65 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
   | k + 1, m, .rbind p s => closeRbind p (run VP k m s)
   | k + 1, m, .frozen _ _ s => closeFrozen (run VP k m s)
 
-/-! ### Runs of A2 over stores with no shared block -/
+/-! ### Runs of A2 over the stores of this cut
 
-/-- No shared block: an `Arc`'s, a lock's, a static text's. -/
-def NoBlk (m : Mem) : Prop := ∀ k, m.blk k = none
+The stores a run of this cut passes through hold no block but literals'
+static texts (`F.SInv`), and each is swept: every block in it is reached
+(`F.Good`). A2 sweeps after every step (`A2.Steps`); on these stores its
+sweep is `F.sweepS` (`F.sweepS_eq_sweepD`), and a step that leaves a swept
+store as it was needs none (`F.sweepS_idem`). -/
 
-theorem NoBlk.set {m : Mem} (h : NoBlk m) (x : Var) (s : Slot) : NoBlk (m.set x s) := h
-theorem NoBlk.remove {m : Mem} (h : NoBlk m) (x : Var) : NoBlk (m.remove x) := h
+/-- A store of this cut that the sweep leaves as it is. -/
+def Good (m : Mem) : Prop := SInv m ∧ sweepS m = m
 
-/-- With no block, the sweeps free nothing and remove nothing. -/
-theorem NoBlk.sweep {m : Mem} (h : NoBlk m) : m.sweep = m := by
-  have ha : sweepAlloc m.vals m.blk m.alloc = m.alloc := by
-    funext i
-    have : ¬ Unreached m.vals m.blk i := fun ⟨k, bl, hk, _⟩ => by rw [h k] at hk; cases hk
-    simp [sweepAlloc, this]
-  have hb : sweepBlk m.vals m.blk = m.blk := by
-    funext k; simp [sweepBlk, h k]
-  simp only [Mem.sweep, ha, hb]
+theorem SInv.set {m : Mem} (h : SInv m) {x : Var} (hx : x < m.nv) (sl : Slot) : SInv (m.set x sl) := by
+  refine { blk := h.blk, nid := h.nid, nv := fun z hz => ?_ }
+  have hz' : m.nv ≤ z := hz
+  have : z ≠ x := fun hc => by subst hc; exact absurd hx (Nat.not_lt.mpr hz')
+  simp [Mem.set, upd, this, h.nv z hz']
 
-theorem NoBlk.sweepD {m : Mem} (h : NoBlk m) : m.sweepD = m := by
-  have ha : sweepAllocD m.vals m.blk m.alloc = m.alloc := by
-    funext i
-    have : ¬ UnreachedD m.vals m.blk i := fun ⟨k, bl, hk, _⟩ => by rw [h k] at hk; cases hk
-    simp [sweepAllocD, this]
-  have hb : sweepBlkD m.vals m.blk = m.blk := by
-    funext k; simp [sweepBlkD, h k]
-  simp only [Mem.sweepD, ha, hb]
+theorem SInv.remove {m : Mem} (h : SInv m) (x : Var) : SInv (m.remove x) where
+  blk := h.blk
+  nid := h.nid
+  nv z hz := by
+    simp only [Mem.remove, upd]; split
+    · rfl
+    · exact h.nv z hz
 
-theorem NoBlk.noOrphan {m : Mem} (h : NoBlk m) : ¬ Orphan m := fun ⟨k, _, _, _, _, hk⟩ => by
-  rw [h k] at hk; cases hk
+theorem SInv.alloc {m : Mem} (h : SInv m) (a : Nat → Bool) : SInv { m with alloc := a } where
+  blk := h.blk
+  nid := h.nid
+  nv := h.nv
 
-/-- Runs whose every store has no block: each is a run of `A2.Steps`
-    (`NRun.steps`), whose sweeps and reaps do nothing on such a store. -/
+/-- A binding below `nv` is one of this cut's stores' (`SInv.nv`). -/
+theorem SInv.lt_of_some {m : Mem} (h : SInv m) {x : Var} {sl : Slot} (hx : m.st x = some sl) : x < m.nv :=
+  Nat.lt_of_not_le fun hc => by rw [h.nv x hc] at hx; cases hx
+
+theorem Good.swept {m : Mem} (h : SInv m) : Good (sweepS m) := ⟨h.sweepS, sweepS_idem h⟩
+
+/-- Runs whose every store is one of this cut: each is a run of `A2.Steps`
+    (`NRun.steps`), whose sweep after a step is `sweepS`, and whose
+    marking finds no orphan. A panic ends in the store its step left; A2's
+    sweep of it is `sweepS` of it. -/
 inductive NRun (P : Prog) : Mem → Stmt → Res → Prop
   | refl {m : Mem} {s : Stmt} : NRun P m s (.ok m s)
   | step {m m' : Mem} {s s' : Stmt} {r : Res} :
-      Step P m s (.ok m' s') → NoBlk m' → NRun P m' s' r → NRun P m s r
-  | panic {m m' : Mem} {s : Stmt} : Step P m s (.panic m') → NoBlk m' → NRun P m s (.panic m')
+      Step P m s (.ok m' s') → SInv m' → NRun P (sweepS m') s' r → NRun P m s r
+  | panic {m m' : Mem} {s : Stmt} : Step P m s (.panic m') → SInv m' → NRun P m s (.panic m')
 
-theorem NRun.steps {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : NRun P m s r) : Steps P m s r := by
+/-- A2's result of a run that ends as `r`: a panic's store swept. -/
+def resSwept : Res → Res
+  | .ok m s => .ok m s
+  | .panic m => .panic (sweepS m)
+
+theorem NRun.steps {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : NRun P m s r) : Steps P m s (resSwept r) := by
   induction h with
   | refl => exact .refl
-  | step hs hb _ ih => exact Steps.step hs (by rw [hb.sweepD]; exact .done hb.noOrphan) ih
+  | step hs hb _ ih =>
+    exact Steps.step hs (by rw [sweepS_eq_sweepD hb]; exact .done hb.sweepS.noOrphan) ih
   | panic hs hb =>
     have := Steps.panic hs
-    rwa [hb.sweep] at this
+    rwa [sweepS_eq_sweep hb] at this
 
 theorem NRun.trans {P : Prog} {m m1 : Mem} {s s1 : Stmt} {r : Res} (h1 : NRun P m s (.ok m1 s1))
     (h2 : NRun P m1 s1 r) : NRun P m s r := by
@@ -469,15 +486,22 @@ theorem NRun.trans {P : Prog} {m m1 : Mem} {s s1 : Stmt} {r : Res} (h1 : NRun P 
   | step hs hb _ ih => exact .step hs hb (ih hr)
   | panic => cases hr
 
+/-- A step whose store the sweep then makes the next. -/
 theorem NRun.single {P : Prog} {m m' : Mem} {s s' : Stmt} (hs : Step P m s (.ok m' s'))
-    (hb : NoBlk m') : NRun P m s (.ok m' s') := .step hs hb .refl
+    (hb : SInv m') : NRun P m s (.ok (sweepS m') s') := .step hs hb .refl
 
-theorem NRun.noBlk {P : Prog} {m m' : Mem} {s s' : Stmt} (h : NRun P m s (.ok m' s')) (hb : NoBlk m) :
-    NoBlk m' := by
+/-- A step that leaves a swept store as it was. -/
+theorem NRun.single0 {P : Prog} {m : Mem} {s s' : Stmt} (hs : Step P m s (.ok m s'))
+    (hg : Good m) : NRun P m s (.ok m s') := by
+  have := NRun.single hs hg.1
+  rwa [hg.2] at this
+
+theorem NRun.good {P : Prog} {m m' : Mem} {s s' : Stmt} (h : NRun P m s (.ok m' s')) (hb : Good m) :
+    Good m' := by
   generalize hr : Res.ok m' s' = r at h
   induction h with
   | refl => cases hr; exact hb
-  | step _ hb' _ ih => exact ih hb' hr
+  | step _ hb' _ ih => exact ih (Good.swept hb') hr
   | panic => cases hr
 
 /-- An ok run inside a context whose steps are the statement's own. -/
@@ -525,7 +549,7 @@ theorem NRun.scopeP {P : Prog} {m m' : Mem} {s : Stmt} {x : Var} {sl : Slot} {a'
   | step hs hb _ ih => exact .step (Step.scopeIn hs) hb (ih hr)
   | panic hs hb =>
     cases hr
-    exact .panic (Step.scopeP hs hx hd) (fun k => hb k)
+    exact .panic (Step.scopeP hs hx hd) ((hb.alloc a').remove x)
 
 /-! ### Agreement: the evaluator's runs are A2's -/
 
@@ -552,26 +576,27 @@ def Agrees (P : Prog) (m : Mem) (s : Stmt) : Outcome → Prop
   | .fuel => True
   | .stuck => True
 
-/-- The stores an agreeing run ends in have no block. -/
-def Outcome.NoBlk : Outcome → Prop
-  | .ok m' => F.NoBlk m'
-  | .panic m' _ => F.NoBlk m'
-  | .exit m' _ => F.NoBlk m'
+/-- The stores an agreeing run ends in are of this cut: swept, but a
+    panic's, which A2 sweeps when the run ends (`NRun.steps`). -/
+def Outcome.Inv : Outcome → Prop
+  | .ok m' => Good m'
+  | .panic m' _ => SInv m'
+  | .exit m' _ => Good m'
   | _ => True
 
-theorem NRun.noBlkP {P : Prog} {m m' : Mem} {s : Stmt} (h : NRun P m s (.panic m')) : NoBlk m' := by
+theorem NRun.sinvP {P : Prog} {m m' : Mem} {s : Stmt} (h : NRun P m s (.panic m')) : SInv m' := by
   generalize hr : Res.panic m' = r at h
   induction h with
   | refl => cases hr
   | step _ _ _ ih => exact ih hr
   | panic _ hb => cases hr; exact hb
 
-theorem Agrees.noBlk {P : Prog} {m : Mem} {s : Stmt} {o : Outcome} (h : Agrees P m s o) (hb : NoBlk m) :
-    o.NoBlk := by
+theorem Agrees.inv {P : Prog} {m : Mem} {s : Stmt} {o : Outcome} (h : Agrees P m s o) (hg : Good m) :
+    o.Inv := by
   cases o with
-  | ok => exact NRun.noBlk h hb
-  | panic => exact NRun.noBlkP h
-  | exit => obtain ⟨_, _, _, h1, _, h2⟩ := h; exact NRun.noBlk h2 (NRun.noBlk h1 hb)
+  | ok => exact NRun.good h hg
+  | panic => exact NRun.sinvP h
+  | exit => obtain ⟨_, _, _, h1, _, h2⟩ := h; exact NRun.good h2 (NRun.good h1 hg)
   | fuel => trivial
   | stuck => trivial
 
@@ -601,16 +626,16 @@ theorem NRun.block {P : Prog} {m m' : Mem} {s s' : Stmt} (h : NRun P m s (.ok m'
   NRun.liftOk (C := .block) Step.blockIn h
 
 /-- A block around a run that agrees, agrees as `closeBlock` says. -/
-theorem Agrees.block {P : Prog} {m : Mem} {s : Stmt} {o : Outcome} (h : Agrees P m s o) (hb : NoBlk m) :
+theorem Agrees.block {P : Prog} {m : Mem} {s : Stmt} {o : Outcome} (h : Agrees P m s o) (hg : Good m) :
     Agrees P m (.block s) (closeBlock o) := by
   cases o with
-  | ok m' => exact (NRun.block h).trans (.single Step.blockSkip (NRun.noBlk h hb))
+  | ok m' => exact (NRun.block h).trans (.single0 Step.blockSkip (NRun.good h hg))
   | panic => exact NRun.liftP (C := .block) Step.blockIn Step.blockP h
   | exit m' n =>
     obtain ⟨m1, s1, e, h1, hx, he⟩ := h
-    have hb1 := h1.noBlk hb
+    have hg1 := h1.good hg
     cases n with
-    | zero => exact h1.block.trans (.step (Step.blockExit hx) hb1 he)
+    | zero => exact h1.block.trans (.step (Step.blockExit hx) hg1.1 (by rw [hg1.2]; exact he))
     | succ n => exact ⟨m1, .block s1, e, h1.block, .block hx, he⟩
   | fuel => trivial
   | stuck => trivial
@@ -619,7 +644,7 @@ theorem Agrees.block {P : Prog} {m : Mem} {s : Stmt} {o : Outcome} (h : Agrees P
     the end of the scope, the unwinding through it, and an exit through it
     each drop the binding. -/
 theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h : Agrees P m s o)
-    (hb : NoBlk m) : Agrees P m (.scope x s) (closeScope x o) := by
+    (hg : Good m) : Agrees P m (.scope x s) (closeScope x o) := by
   cases o with
   | ok m1 =>
     simp only [closeScope]
@@ -627,8 +652,8 @@ theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h 
     | none => trivial
     | some a' =>
       obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
-      have hb1 := NRun.noBlk h hb
-      exact (NRun.scope x h).trans (.single (Step.scopeSkip hsl hd') (fun k => hb1 k))
+      have hb1 := (NRun.good h hg).1
+      exact (NRun.scope x h).trans (.single (Step.scopeSkip hsl hd') ((hb1.alloc a').remove x))
   | panic m1 p =>
     simp only [closeScope]
     cases hd : dropAt m1 x with
@@ -643,27 +668,22 @@ theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h 
     | some a' =>
       obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
       obtain ⟨m2, s2, e, h2, hx, he⟩ := h
-      have hb1 := NRun.noBlk he (NRun.noBlk h2 hb)
+      have hb1 := (NRun.good he (NRun.good h2 hg)).1
       exact ⟨m2, .scope x s2, .scope x e, NRun.scope x h2, .scope hx,
-        (NRun.scope x he).trans (.single (Step.scopeSkip hsl hd') (fun k => hb1 k))⟩
+        (NRun.scope x he).trans (.single (Step.scopeSkip hsl hd') ((hb1.alloc a').remove x))⟩
   | fuel => trivial
   | stuck => trivial
-
-theorem NRun.liftE {P : Prog} {C : Stmt → Stmt}
-    (hC : ∀ {m m' : Mem} {s s' : Stmt}, Step P m s (.ok m' s') → Step P m (C s) (.ok m' (C s')))
-    {m m' : Mem} {s s' : Stmt} (h : NRun P m s (.ok m' s')) : NRun P m (C s) (.ok m' (C s')) :=
-  NRun.liftOk hC h
 
 /-- An `in` parameter's binding around a run that agrees, agrees as
     `closeRbind` says. -/
 theorem Agrees.rbind {P : Prog} {m : Mem} {s : Stmt} (p : Var) {o : Outcome} (h : Agrees P m s o)
-    (hb : NoBlk m) : Agrees P m (.rbind p s) (closeRbind p o) := by
+    (hg : Good m) : Agrees P m (.rbind p s) (closeRbind p o) := by
   cases o with
   | ok m1 =>
     simp only [closeRbind]
     split
     · rename_i w hp
-      have hb1 : NoBlk m1 := NRun.noBlk h hb
+      have hb1 := (NRun.good h hg).1
       exact (NRun.liftOk (C := .rbind p) Step.rbindIn h).trans (.single (Step.rbindSkip hp) (hb1.remove p))
     · trivial
   | panic m1 q =>
@@ -671,7 +691,7 @@ theorem Agrees.rbind {P : Prog} {m : Mem} {s : Stmt} (p : Var) {o : Outcome} (h 
     split
     · rename_i w hp
       change NRun P m s (.panic m1) at h
-      clear hb
+      clear hg
       generalize hr : Res.panic m1 = r at h
       induction h with
       | refl => cases hr
@@ -685,11 +705,10 @@ theorem Agrees.rbind {P : Prog} {m : Mem} {s : Stmt} (p : Var) {o : Outcome} (h 
 /-- A lend of the caller's bindings around a run that agrees, agrees as
     `closeFrozen` says. -/
 theorem Agrees.frozen {P : Prog} {m : Mem} {s : Stmt} (z io : List Var) {o : Outcome} (h : Agrees P m s o)
-    (hb : NoBlk m) : Agrees P m (.frozen z io s) (closeFrozen o) := by
+    (hg : Good m) : Agrees P m (.frozen z io s) (closeFrozen o) := by
   cases o with
   | ok m1 =>
-    have hb1 : NoBlk m1 := NRun.noBlk h hb
-    exact (NRun.liftOk (C := .frozen z io) Step.frozenIn h).trans (.single Step.frozenSkip hb1)
+    exact (NRun.liftOk (C := .frozen z io) Step.frozenIn h).trans (.single0 Step.frozenSkip (NRun.good h hg))
   | panic m1 q => exact NRun.liftP (C := .frozen z io) Step.frozenIn Step.frozenP h
   | exit => trivial
   | fuel => trivial
@@ -697,17 +716,18 @@ theorem Agrees.frozen {P : Prog} {m : Mem} {s : Stmt} (z io : List Var) {o : Out
 
 /-- The panic point a guard puts before a statement: a run that does not
     panic there runs the statement. -/
-theorem guard_pre {P : Prog} {m : Mem} {s : Stmt} (c : Bool) (hb : NoBlk m) :
+theorem guard_pre {P : Prog} {m : Mem} {s : Stmt} (c : Bool) (hg : Good m) :
     NRun P m (guard c s) (.ok m s) := by
   unfold guard; split
-  · exact .step (Step.seqL (Step.iteF (Eval.any (n := 0)))) hb (.single Step.seqSkip hb)
+  · exact .step (Step.seqL (Step.iteF (Eval.any (n := 0)))) hg.1 (by rw [hg.2]; exact .single0 Step.seqSkip hg)
   · exact .refl
 
 /-- ... and a run that panics there ends with the store it had. -/
-theorem guard_panic {P : Prog} {m : Mem} {s : Stmt} {c : Bool} (he : c = true) (hb : NoBlk m) :
+theorem guard_panic {P : Prog} {m : Mem} {s : Stmt} {c : Bool} (he : c = true) (hg : Good m) :
     NRun P m (guard c s) (.panic m) := by
   simp only [guard, he, ite_true]
-  exact .step (Step.seqL (Step.iteT (Eval.any (n := 1)) (by decide))) hb (.panic (Step.seqP Step.panic) hb)
+  exact .step (Step.seqL (Step.iteT (Eval.any (n := 1)) (by decide))) hg.1
+    (by rw [hg.2]; exact .panic (Step.seqP Step.panic) hg.1)
 
 /-- An expression that panics holds a checked operator. -/
 theorem checks_of_panic {m : Mem} {e : VExpr} {p : Panic} (h : e.eval m = some (.error p)) :
@@ -716,15 +736,198 @@ theorem checks_of_panic {m : Mem} {e : VExpr} {p : Panic} (h : e.eval m = some (
   · exact absurd h (VExpr.eval_no_panic hc)
   · rfl
 
-/-- **Agreement.** Every run the evaluator computes, from a store with no
-    shared block, agrees with A2's steps of the erased statement: the same
+/-! ### The stores a step of the evaluator makes are of this cut -/
+
+theorem SInv.grow {m : Mem} (h : SInv m) (a : Nat → Bool) (j : Nat) :
+    SInv { m with alloc := a, nid := m.nid + j } where
+  blk := h.blk
+  nid k hk := h.nid k (by simp at hk; omega)
+  nv := h.nv
+
+theorem SInv.slit {m : Mem} (h : SInv m) (bs : List Nat) : SInv (slitStore m bs) where
+  blk k bl hk := by
+    simp only [slitStore, upd] at hk
+    split at hk
+    · cases hk; exact ⟨rfl, _, _, bs, rfl⟩
+    · exact h.blk _ _ hk
+  nid k hk := by
+    simp only [slitStore, upd] at hk ⊢
+    rw [if_neg (by omega)]
+    exact h.nid k (by omega)
+  nv := h.nv
+
+theorem takeVal_inv {m m1 : Mem} {y : Var} {v : Val} (h : SInv m) (ht : takeVal m y = some (v, m1)) :
+    SInv m1 ∧ m1.nv = m.nv := by
+  unfold takeVal at ht
+  split at ht
+  · rename_i v' hy; split at ht
+    · cases ht; exact ⟨h.set (h.lt_of_some hy) _, rfl⟩
+    · cases ht
+  · split at ht
+    · cases ht; exact ⟨h, rfl⟩
+    · cases ht
+  · cases ht
+
+theorem flatAt_some {m : Mem} {y : Var} {o : Bool} {v : Val} (hf : flatAt m y = some (o, v)) :
+    ∃ sl, m.st y = some sl := by
+  unfold flatAt at hf
+  split at hf
+  · exact ⟨_, by assumption⟩
+  · cases hf
+
+/-- **A right-hand side's store is of this cut** when the store it read is. -/
+theorem VRhs.eval_inv {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (h : SInv m)
+    (he : r.eval m = some (.ok v o m1)) : SInv m1 ∧ m1.nv = m.nv := by
+  cases r with
+  | expr e =>
+    simp only [VRhs.eval] at he; split at he
+    · cases he; exact ⟨h, rfl⟩
+    · cases he
+    · cases he
+  | var y =>
+    simp only [VRhs.eval] at he; split at he
+    · rename_i v' hy; split at he
+      · cases he; exact ⟨h.set (h.lt_of_some hy) _, rfl⟩
+      · cases he
+    · split at he
+      · cases he; exact ⟨h, rfl⟩
+      · cases he
+    · cases he
+  | pair y z =>
+    simp only [VRhs.eval] at he; split at he
+    · rename_i v1 m2 h1; split at he
+      · rename_i w m3 h2; cases he
+        obtain ⟨i1, n1⟩ := takeVal_inv h h1
+        obtain ⟨i2, n2⟩ := takeVal_inv i1 h2
+        exact ⟨i2, n2.trans n1⟩
+      · cases he
+    · cases he
+  | fst y => simp only [VRhs.eval] at he; split at he <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
+  | snd y => simp only [VRhs.eval] at he; split at he <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
+  | inl y b =>
+    simp only [VRhs.eval] at he; split at he
+    · rename_i v1 m2 h1; cases he; exact takeVal_inv h h1
+    · cases he
+  | inr a y =>
+    simp only [VRhs.eval] at he; split at he
+    · rename_i v1 m2 h1; cases he; exact takeVal_inv h h1
+    · cases he
+  | takel y =>
+    simp only [VRhs.eval] at he; split at he
+    · rename_i v1 hf; cases he
+      obtain ⟨sl, hy⟩ := flatAt_some hf
+      exact ⟨h.set (h.lt_of_some hy) _, rfl⟩
+    · cases he
+    · cases he
+  | taker y =>
+    simp only [VRhs.eval] at he; split at he
+    · rename_i v1 hf; cases he
+      obtain ⟨sl, hy⟩ := flatAt_some hf
+      exact ⟨h.set (h.lt_of_some hy) _, rfl⟩
+    · cases he
+    · cases he
+  | getl y => simp only [VRhs.eval] at he; split at he <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
+  | getr y => simp only [VRhs.eval] at he; split at he <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
+  | new t => simp only [VRhs.eval] at he; cases he; exact ⟨h.grow _ 2, rfl⟩
+  | «at» y i =>
+    simp only [VRhs.eval] at he; split at he
+    · cases he
+    · split at he
+      · split at he
+        · split at he
+          · cases he; exact ⟨h, rfl⟩
+          · cases he
+        · cases he
+      · cases he
+    · cases he
+  | pop y =>
+    simp only [VRhs.eval] at he; split at he
+    · rename_i t c d es hv
+      obtain ⟨hy, -, -⟩ := ownVec_sound hv
+      split at he
+      · split at he
+        · cases he; exact ⟨h.set (h.lt_of_some hy) _, rfl⟩
+        · cases he
+      · cases he
+    · cases he
+  | text ps =>
+    simp only [VRhs.eval] at he; split at he
+    · cases he; exact ⟨h.grow _ 2, rfl⟩
+    · cases he
+  | view y => simp only [VRhs.eval] at he; split at he <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
+  | slit bs =>
+    simp only [VRhs.eval] at he; split at he
+    · cases he; exact ⟨h.slit bs, rfl⟩
+    · cases he
+
+/-- What binding a call's parameters changes: no block, no fresh address
+    or variable, and no binding outside the parameters' that was not there. -/
+theorem bindParams_shape : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
+    bindParams m ps as base i = some m' →
+    m'.blk = m.blk ∧ m'.nid = m.nid ∧ m'.nv = m.nv ∧
+      ∀ z, m.st z = none → (z < base + i ∨ base + i + ps.length ≤ z) → m'.st z = none
+  | m, m', [], [], base, i, h => by
+    simp [bindParams] at h; subst h; exact ⟨rfl, rfl, rfl, fun _ hz _ => hz⟩
+  | m, m', (.inp, _) :: ps, a :: as, base, i, h => by
+    simp only [bindParams] at h
+    split at h
+    · split at h
+      · obtain ⟨hb, hn, hv, hs⟩ := bindParams_shape h
+        refine ⟨hb, hn, hv, fun z hz hr => hs z ?_ ?_⟩
+        · have hne : z ≠ base + i := by rcases hr with hr | hr <;> (try simp only [List.length_cons] at hr) <;> (try dsimp only [Var] at *) <;> omega
+          simp only [Mem.set, upd]; rw [if_neg hne]; exact hz
+        · rcases hr with hr | hr
+          · exact .inl (by dsimp only [Var] at *; omega)
+          · exact .inr (by (try simp only [List.length_cons] at hr); dsimp only [Var] at *; omega)
+      · cases h
+    · cases h
+  | m, m', (.sink, _) :: ps, a :: as, base, i, h => by
+    simp only [bindParams] at h
+    split at h
+    · rename_i v ha
+      obtain ⟨hb, hn, hv, hs⟩ := bindParams_shape h
+      refine ⟨hb, hn, hv, fun z hz hr => hs z ?_ ?_⟩
+      · have hza : z ≠ a := fun hc => by subst hc; rw [ha] at hz; cases hz
+        have hne : z ≠ base + i := by rcases hr with hr | hr <;> (try simp only [List.length_cons] at hr) <;> (try dsimp only [Var] at *) <;> omega
+        simp only [Mem.set, upd]; rw [if_neg hne, if_neg hza]; exact hz
+      · rcases hr with hr | hr
+        · exact .inl (by dsimp only [Var] at *; omega)
+        · exact .inr (by (try simp only [List.length_cons] at hr); dsimp only [Var] at *; omega)
+    · cases h
+  | m, m', (.inout _, _) :: ps, a :: as, base, i, h => by
+    simp only [bindParams] at h
+    obtain ⟨hb, hn, hv, hs⟩ := bindParams_shape h
+    refine ⟨hb, hn, hv, fun z hz hr => hs z hz ?_⟩
+    rcases hr with hr | hr
+    · exact .inl (by dsimp only [Var] at *; omega)
+    · exact .inr (by (try simp only [List.length_cons] at hr); dsimp only [Var] at *; omega)
+  | m, m', [], _ :: _, _, _, h => by simp [bindParams] at h
+  | m, m', _ :: _, [], _, _, h => by simp [bindParams] at h
+
+/-- The store a call starts its body in is of this cut. -/
+theorem SInv.call {m m' : Mem} (h : SInv m) {fn : VFn} {args : List Var} {x : Var}
+    (hb : bindParams m fn.params args m.nv 0 = some m') (hx : x < m.nv) (hn : fn.params.length < fn.nvars) :
+    SInv { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
+             with nv := m.nv + fn.nvars } := by
+  obtain ⟨hbl, hnid, -, hs⟩ := bindParams_shape hb
+  refine ⟨fun k bl hk => h.blk k bl (by simpa [Mem.set, hbl] using hk),
+    fun k hk => by simp only [Mem.set] at hk ⊢; rw [hbl]; exact h.nid k (by rw [← hnid]; exact hk), ?_⟩
+  intro z hz
+  have hz' : m.nv + fn.nvars ≤ z := hz
+  simp only [Mem.set, upd]
+  have hzx : z ≠ x := fun hc => by subst hc; exact absurd hx (Nat.not_lt.mpr (by omega))
+  rw [if_neg (by omega), if_neg hzx]
+  exact hs z (h.nv z (by omega)) (.inr (by omega))
+
+/-- **Agreement.** Every run the evaluator computes, from a swept store of
+    this cut, agrees with A2's steps of the erased statement: the same
     store when it ends normally, the same panic and store when it panics,
     the same exit when it leaves blocks. -/
-theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m →
+theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
     Agrees VP.erase m s.erase (run VP k m s)
   | 0, m, s, _ => trivial
   | k + 1, m, .skip, _ => .refl
-  | k + 1, m, .panic, hb => .panic Step.panic hb
+  | k + 1, m, .panic, hg => .panic Step.panic hg.1
   | k + 1, m, .exit n, _ => ⟨m, .exit n, .skip, .refl, .exit, .refl⟩
   | k + 1, m, .out e nl, _ => by
     simp only [run, VStmt.erase]
@@ -732,49 +935,49 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
     · exact .refl
     · trivial
   | k + 1, m, .text _, _ => .refl
-  | k + 1, m, .outs e nl s, hb => by
+  | k + 1, m, .outs e nl s, hg => by
     simp only [run, VStmt.erase]
     split
-    · exact run_agree VP k m s hb
+    · exact run_agree VP k m s hg
     · trivial
-  | k + 1, m, .texts _ s, hb => by
+  | k + 1, m, .texts _ s, hg => by
     simp only [run, VStmt.erase]
-    exact run_agree VP k m s hb
-  | k + 1, m, .outv y nl s, hb => by
+    exact run_agree VP k m s hg
+  | k + 1, m, .outv y nl s, hg => by
     simp only [run, VStmt.erase]
     split
-    · exact run_agree VP k m s hb
+    · exact run_agree VP k m s hg
     · trivial
-  | k + 1, m, .seq a b, hb => by
-    have iha := run_agree VP k m a hb
+  | k + 1, m, .seq a b, hg => by
+    have iha := run_agree VP k m a hg
     simp only [run, VStmt.erase]
     cases ha : run VP k m a with
     | ok m1 =>
       rw [ha] at iha
-      have hb1 := NRun.noBlk iha hb
-      exact Agrees.pre ((NRun.seq b.erase iha).trans (.single Step.seqSkip hb1)) (run_agree VP k m1 b hb1)
+      have hg1 := NRun.good iha hg
+      exact Agrees.pre ((NRun.seq b.erase iha).trans (.single0 Step.seqSkip hg1)) (run_agree VP k m1 b hg1)
     | panic m1 p => rw [ha] at iha; exact iha.seq _ (by simp)
     | exit m1 n => rw [ha] at iha; exact iha.seq _ (by simp)
     | fuel => trivial
     | stuck => trivial
-  | k + 1, m, .block s, hb => by
+  | k + 1, m, .block s, hg => by
     simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hb).block hb
-  | k + 1, m, .loop s, hb => by
-    have ihs := run_agree VP k m s hb
+    exact (run_agree VP k m s hg).block hg
+  | k + 1, m, .loop s, hg => by
+    have ihs := run_agree VP k m s hg
     simp only [run, VStmt.erase]
-    have hl : NRun VP.erase m (.loop s.erase) (.ok m (.seq s.erase (.loop s.erase))) := .single Step.loop hb
+    have hl : NRun VP.erase m (.loop s.erase) (.ok m (.seq s.erase (.loop s.erase))) := .single0 Step.loop hg
     cases hs : run VP k m s with
     | ok m1 =>
       rw [hs] at ihs
-      have hb1 := NRun.noBlk ihs hb
-      exact Agrees.pre (hl.trans ((NRun.seq _ ihs).trans (.single Step.seqSkip hb1)))
-        (run_agree VP k m1 (.loop s) hb1)
+      have hg1 := NRun.good ihs hg
+      exact Agrees.pre (hl.trans ((NRun.seq _ ihs).trans (.single0 Step.seqSkip hg1)))
+        (run_agree VP k m1 (.loop s) hg1)
     | panic m1 p => rw [hs] at ihs; exact Agrees.pre hl (ihs.seq _ (by simp))
     | exit m1 n => rw [hs] at ihs; exact Agrees.pre hl (ihs.seq _ (by simp))
     | fuel => trivial
     | stuck => trivial
-  | k + 1, m, .letv x r b, hb => by
+  | k + 1, m, .letv x r b, hg => by
     simp only [run, VStmt.erase]
     cases hx : m.st x with
     | some _ => trivial
@@ -785,16 +988,21 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
     cases rv with
     | panic p =>
       rcases VRhs.eval_panic he with hc | hE
-      · exact guard_panic hc hb
-      · exact (guard_pre r.checks hb).trans (.panic (Step.letvP hE) hb)
+      · exact guard_panic hc hg
+      · exact (guard_pre r.checks hg).trans (.panic (Step.letvP hE) hg.1)
     | ok v o m1 =>
-      obtain ⟨hE, _, hbl⟩ := VRhs.eval_sound he
-      have hb1 : NoBlk m1 := fun k => by rw [hbl]; exact hb k
-      have hb0 : NoBlk (m1.set x ⟨o, some v⟩) := hb1.set _ _
-      have hl : NRun VP.erase m (.letv x r.erase b.erase) (.ok (m1.set x ⟨o, some v⟩) (.scope x b.erase)) :=
-        .single (Step.letv hx hE) hb0
-      exact Agrees.pre ((guard_pre r.checks hb).trans hl) ((run_agree VP k _ b hb0).scope x hb0)
-  | k + 1, m, .assign x r, hb => by
+      simp only
+      split
+      · rename_i hlt
+        obtain ⟨hE, _⟩ := VRhs.eval_sound he
+        obtain ⟨hi1, -⟩ := VRhs.eval_inv hg.1 he
+        have hi0 : SInv (m1.set x ⟨o, some v⟩) := hi1.set hlt _
+        have hl : NRun VP.erase m (.letv x r.erase b.erase)
+            (.ok (sweepS (m1.set x ⟨o, some v⟩)) (.scope x b.erase)) := .single (Step.letv hx hE) hi0
+        exact Agrees.pre ((guard_pre r.checks hg).trans hl)
+          ((run_agree VP k _ b (Good.swept hi0)).scope x (Good.swept hi0))
+      · trivial
+  | k + 1, m, .assign x r, hg => by
     simp only [run, VStmt.erase]
     cases he : r.eval m with
     | none => trivial
@@ -802,11 +1010,11 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
     cases rv with
     | panic p =>
       rcases VRhs.eval_panic he with hc | hE
-      · exact guard_panic hc hb
-      · exact (guard_pre r.checks hb).trans (.panic (Step.assignP hE) hb)
+      · exact guard_panic hc hg
+      · exact (guard_pre r.checks hg).trans (.panic (Step.assignP hE) hg.1)
     | ok v o m1 =>
-      obtain ⟨hE, _, hbl⟩ := VRhs.eval_sound he
-      have hb1 : NoBlk m1 := fun k => by rw [hbl]; exact hb k
+      obtain ⟨hE, _⟩ := VRhs.eval_sound he
+      obtain ⟨hi1, hnv⟩ := VRhs.eval_inv hg.1 he
       by_cases hx : (m.st x).isSome = true
       · simp only [hx, ite_true]
         cases hd : dropAt m1 x with
@@ -815,20 +1023,24 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
           obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
           have hs : Step VP.erase m (.assign x r.erase) (.ok ({ m1 with alloc := a' }.set x ⟨o, some v⟩) .skip) :=
             Step.assign hx hE hsl hd'
-          exact (guard_pre r.checks hb).trans (.single hs (fun k => hb1 k))
+          have hlt : x < m.nv := by
+            obtain ⟨sl', hsl'⟩ := Option.isSome_iff_exists.mp hx
+            exact hg.1.lt_of_some hsl'
+          exact (guard_pre r.checks hg).trans (.single hs ((hi1.alloc a').set (show x < m1.nv by rw [hnv]; exact hlt) _))
       · simp [hx, Agrees]
-  | k + 1, m, .push x y, hb => by
+  | k + 1, m, .push x y, hg => by
     simp only [run, VStmt.erase]
     split
     · rename_i v m1 ht
-      obtain ⟨hT, _, hbl⟩ := takeVal_sound ht
+      obtain ⟨hT, _, _⟩ := takeVal_sound ht
+      obtain ⟨hi1, -⟩ := takeVal_inv hg.1 ht
       split
       · rename_i t c d es hv
         obtain ⟨hx, hc, hd⟩ := ownVec_sound hv
-        exact NRun.single (Step.push hT hx hc hd) (fun k => by simp [Mem.set]; rw [hbl]; exact hb k)
+        exact NRun.single (Step.push hT hx hc hd) (hi1.set (hi1.lt_of_some hx) _)
       · trivial
     · trivial
-  | k + 1, m, .ite c a b, hb => by
+  | k + 1, m, .ite c a b, hg => by
     simp only [run, VStmt.erase]
     by_cases hck : c.checks = true
     · simp [hck, Agrees]
@@ -842,13 +1054,13 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
       by_cases hn : n = 0
       · subst hn
         simp only [ite_true]
-        exact Agrees.pre (.single (Step.iteF (VExpr.eval_sound hc)) hb) (run_agree VP k m b hb)
+        exact Agrees.pre (.single0 (Step.iteF (VExpr.eval_sound hc)) hg) (run_agree VP k m b hg)
       · simp only [hn, ite_false]
-        exact Agrees.pre (.single (Step.iteT (VExpr.eval_sound hc) hn) hb) (run_agree VP k m a hb)
-  | k + 1, m, .while c b, hb => by
+        exact Agrees.pre (.single0 (Step.iteT (VExpr.eval_sound hc) hn) hg) (run_agree VP k m a hg)
+  | k + 1, m, .while c b, hg => by
     simp only [run, VStmt.erase]
     have hw : NRun VP.erase m (.while c.erase b.erase)
-        (.ok m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)) := .single Step.while hb
+        (.ok m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)) := .single0 Step.while hg
     by_cases hck : c.checks = true
     · simp [hck, Agrees]
     simp only [hck]
@@ -859,73 +1071,86 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), NoBlk m �
     | error _ => trivial
     | ok n =>
     cases n with
-    | zero => exact hw.trans (.single (Step.iteF (VExpr.eval_sound hc)) hb)
+    | zero => exact hw.trans (.single0 (Step.iteF (VExpr.eval_sound hc)) hg)
     | succ n =>
       have hT : NRun VP.erase m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)
           (.ok m (.seq b.erase (.while c.erase b.erase))) :=
-        .single (Step.iteT (VExpr.eval_sound hc) (Nat.succ_ne_zero n)) hb
-      have ihb := run_agree VP k m b hb
+        .single0 (Step.iteT (VExpr.eval_sound hc) (Nat.succ_ne_zero n)) hg
+      have ihb := run_agree VP k m b hg
       simp only
       cases hr : run VP k m b with
       | ok m1 =>
         rw [hr] at ihb
-        have hb1 := NRun.noBlk ihb hb
-        exact Agrees.pre (hw.trans (hT.trans ((NRun.seq _ ihb).trans (.single Step.seqSkip hb1))))
-          (run_agree VP k m1 (.while c b) hb1)
+        have hg1 := NRun.good ihb hg
+        exact Agrees.pre (hw.trans (hT.trans ((NRun.seq _ ihb).trans (.single0 Step.seqSkip hg1))))
+          (run_agree VP k m1 (.while c b) hg1)
       | panic m1 p => rw [hr] at ihb; exact Agrees.pre (hw.trans hT) (ihb.seq _ (by simp))
       | exit m1 n => rw [hr] at ihb; exact Agrees.pre (hw.trans hT) (ihb.seq _ (by simp))
       | fuel => trivial
       | stuck => trivial
-  | k + 1, m, .scope x s, hb => by
+  | k + 1, m, .scope x s, hg => by
     simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hb).scope x hb
-  | k + 1, m, .rbind p s, hb => by
+    exact (run_agree VP k m s hg).scope x hg
+  | k + 1, m, .rbind p s, hg => by
     simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hb).rbind p hb
-  | k + 1, m, .frozen z io s, hb => by
+    exact (run_agree VP k m s hg).rbind p hg
+  | k + 1, m, .frozen z io s, hg => by
     simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hb).frozen z io hb
-  | k + 1, m, .letcall x f args b, hb => by
+    exact (run_agree VP k m s hg).frozen z io hg
+  | k + 1, m, .letcall x f args b, hg => by
     simp only [run, VStmt.erase]
     split
     · rename_i fn hfn
       split
       · rename_i hc
         simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.or_eq_true, Bool.not_eq_true',
-          Option.isNone_iff_eq_none] at hc
-        obtain ⟨hx, hr⟩ := hc
+          Option.isNone_iff_eq_none, decide_eq_true_eq] at hc
+        obtain ⟨⟨⟨hx, hr⟩, hlt⟩, hnv⟩ := hc
         split
         · rename_i m' hbp
-          obtain ⟨hB, hbl⟩ := bindParams_sound hbp
+          obtain ⟨hB, -⟩ := bindParams_sound hbp
           have hP : VP.erase[f]? = some fn.erase := by simp [VProg.erase, hfn]
           have hs := Step.letcall (s := b.erase) hP hx hB
-          have hb2 : NoBlk { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
-              with nv := m.nv + fn.nvars } := fun k => by simp [Mem.set]; rw [hbl]; exact hb k
-          have ih := run_agree VP k _ (callStmtV fn args m.nv x b) hb2
+          have hi2 := SInv.call hg.1 hbp hlt hnv
+          have ih := run_agree VP k _ (callStmtV fn args m.nv x b) (Good.swept hi2)
           have hr' : fn.resOwn = false ∨ fn.resTy.dhead = none := by
             rcases hr with h | h
             · left; simpa using h
             · right; simpa using h
           rw [callStmtV_erase fn args m.nv x b hr'] at ih
-          exact Agrees.pre (.single hs hb2) ih
+          exact Agrees.pre (.single hs hi2) ih
         · trivial
       · trivial
     · trivial
 
 /-- **The evaluator agrees with A2** (normal end): a run it computes is a run
     of `A2.Steps` of the erased statement, to the same store. -/
-theorem run_ok_steps {VP : VProg} {k : Nat} {m m' : Mem} {s : VStmt} (hb : NoBlk m)
+theorem run_ok_steps {VP : VProg} {k : Nat} {m m' : Mem} {s : VStmt} (hg : Good m)
     (h : run VP k m s = .ok m') : Steps VP.erase m s.erase (.ok m' .skip) := by
-  have := run_agree VP k m s hb
+  have := run_agree VP k m s hg
   rw [h] at this
   exact NRun.steps this
 
 /-- **The evaluator agrees with A2** (panic): a panic it computes is a panic
-    of `A2.Steps` of the erased statement, with the same store. -/
-theorem run_panic_steps {VP : VProg} {k : Nat} {m m' : Mem} {s : VStmt} {p : Panic} (hb : NoBlk m)
-    (h : run VP k m s = .panic m' p) : Steps VP.erase m s.erase (.panic m') := by
-  have := run_agree VP k m s hb
+    of `A2.Steps` of the erased statement, with the store A2's last sweep
+    leaves of the one the unwinding ends in. -/
+theorem run_panic_steps {VP : VProg} {k : Nat} {m m' : Mem} {s : VStmt} {p : Panic} (hg : Good m)
+    (h : run VP k m s = .panic m' p) : Steps VP.erase m s.erase (.panic (sweepS m')) := by
+  have := run_agree VP k m s hg
   rw [h] at this
   exact NRun.steps this
+
+/-- A store with no block, and no binding at or above `nv`, is a swept one of
+    this cut (the empty store a run starts from). -/
+theorem Good.of_noBlk {m : Mem} (hb : ∀ k, m.blk k = none) (hv : ∀ x, m.nv ≤ x → m.st x = none) : Good m := by
+  have hs : SInv m := { blk := fun k bl hk => (by rw [hb k] at hk; cases hk), nid := fun k _ => hb k, nv := hv }
+  refine ⟨hs, ?_⟩
+  unfold F.sweepS
+  have : anyBlk m = false := by
+    unfold anyBlk; rw [List.any_eq_false]; intro k _; simp [hb k]
+  simp [this]
+
+theorem Good.empty (nv : Nat) : Good (emptyMem nv) :=
+  Good.of_noBlk (fun _ => rfl) (fun _ _ => rfl)
 
 end F

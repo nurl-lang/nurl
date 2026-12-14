@@ -318,9 +318,9 @@ $ `coreir.nu`
 : ~ b g_tl_vals F
 // AGORA-1243: a literal's raw text bound by an immutable binding, or handed
 // to a view parameter, is its static text (`Rhs.slit`), as nurlc compiles
-// it. Off for the plain translation of a values IR (`tolean_translate_vir`),
-// whose value layer has no static block yet (F.NoBlk): there, and in the
-// values mode, a literal keeps a buffer of its own, as before.
+// it. AGORA-1252: in the values mode too, with the bytes a values IR
+// carries (`.slit [bytes]`, F's value layer holds static blocks, F.SInv); a
+// plain core IR carries none (`.slit []`, C.Elab's term).
 : ~ b g_tl_static T
 // (AGORA-1111) the rvalue just translated is a checked operator of the
 // values IR (`div`, `rem`, `shl`, `shr`): a point where the run may panic,
@@ -535,7 +535,7 @@ $ `coreir.nu`
 @ __lit_view TlMod m i p i id → b {
     ? ! ( __vhas m p id ) { ^ F } {}
     : i fl ( __vflags_raw m p id )
-    ? | ! g_tl_static g_tl_vals { ^ F } {}
+    ? ! g_tl_static { ^ F } {}
     ^ & & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512 ! ( __lit_captured m p id )
 }
 
@@ -2431,17 +2431,20 @@ $ `coreir.nu`
         ^ @ !String String { T ( string_from `.expr .any` ) }
     } {}
     ? & & ( __eq k `use` ) ( __eq w1 `c` ) & != dest ( __nil ) & ( __vhas m p dest ) ( __eq ( __vtyd m p dest `` ) `i8*` ) {
-        // a literal: its own copy of the text (values, AGORA-1117: of its
-        // bytes; a literal whose bytes the IR does not carry is refused)
-        ? g_tl_vals {
-            : String bs ( __vbytes_at m p ? < r 0 - -1 r r 0 )
-            ? == 0 ( string_len bs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
-            ^ @ !String String { T ( __f1 `.text [.lit %]` ( string_data bs ) ) }
-        } {}
+        // (the literal's bytes, which a values IR carries; a plain core IR
+        // carries none)
+        : String bs ( __vbytes_at m p ? < r 0 - -1 r r 0 )
+        ? & g_tl_vals == 0 ( string_len bs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
         // AGORA-1243: the `let` of an immutable binding, the literal's
         // static text, lent (`Rhs.slit`, AGORA-980: a block no frame owns
-        // and no step frees), as nurlc binds the constant (__lit_view)
-        ? & ! assign ( __in . t views dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
+        // and no step frees), as nurlc binds the constant (__lit_view);
+        // AGORA-1252: with its bytes, in both modes, where the IR has them
+        ? & ! assign ( __in . t views dest ) {
+            ^ @ !String String { T ( __f1 `.slit %` ? == 0 ( string_len bs ) `[]` ( string_data bs ) ) }
+        } {}
+        // a literal: its own copy of the text (values, AGORA-1117: of its
+        // bytes)
+        ? g_tl_vals { ^ @ !String String { T ( __f1 `.text [.lit %]` ( string_data bs ) ) } } {}
         ^ @ !String String { T ( string_from `.new .int` ) }
     } {}
     ? & ( __eq k `use` ) ( __has w1 `/` ) {
@@ -4587,6 +4590,8 @@ $ `coreir.nu`
     : String args ( string_new )
     : ( Vec i ) texts ( vec_new [i] )
     : ( Vec i ) slits ( vec_new [i] )
+    // (each one's bytes, `[]` from a plain core IR)
+    : ( Vec String ) slitb ( vec_new [String] )
     : ( Vec i ) rsrc ( vec_new [i] )
     : ( Vec i ) rdst ( vec_new [i] )
     : ( Vec i ) tcsrc ( vec_new [i] )
@@ -4618,7 +4623,12 @@ $ `coreir.nu`
             // parameter, nurlc hands the constant, the literal's static text
             // (`Rhs.slit`), and copies it only for a `sink` (`__nurl_sinkstr`)
             = a ( __fresh t )
-            ? & & vp g_tl_static ! g_tl_vals { ( vec_push [i] slits a ) } {
+            : String lbs ( __vbytes_at m p r j )
+            ? & & vp g_tl_vals == 0 ( string_len lbs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
+            ? & vp g_tl_static {
+                ( vec_push [i] slits a )
+                ( vec_push [String] slitb ? == 0 ( string_len lbs ) ( string_from `[]` ) lbs )
+            } {
                 ( vec_push [i] texts a )
                 // (a `sink` parameter's: nurlc's `__nurl_sinkstr` copy, AGORA-1250)
                 ? != 0 & ( __vflags m fi j ) 4 { ( __sink_copy_note m t r j a ) } {}
@@ -4694,7 +4704,7 @@ $ `coreir.nu`
     }
     : ~ i qs - ( vec_len [i] slits ) 1
     ~ >= qs 0 {
-        = st ( __f2 `(.letv % (.slit []) %)` ( string_data ( __ns ( vec_at [i] slits qs ) ) ) ( string_data st ) )
+        = st ( __f3 `(.letv % (.slit %) %)` ( string_data ( __ns ( vec_at [i] slits qs ) ) ) ( string_data ( vec_at [String] slitb qs ) ) ( string_data st ) )
         = qs - qs 1
     }
     : ~ i qr - ( vec_len [i] rdst ) 1
@@ -4744,8 +4754,10 @@ $ `coreir.nu`
             // a literal: its static text (AGORA-1243), or in the values mode
             // a buffer of the call's own and a view of it (as `__call`)
             = a ( __fresh t )
-            ? & g_tl_static ! g_tl_vals {
-                ( vec_push [String] pre ( __f1 `(.letv % (.slit [])` ( string_data ( __ns a ) ) ) )
+            : String lbs ( __vbytes_at m p r j )
+            ? & g_tl_vals == 0 ( string_len lbs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
+            ? g_tl_static {
+                ( vec_push [String] pre ( __f2 `(.letv % (.slit %)` ( string_data ( __ns a ) ) ? == 0 ( string_len lbs ) `[]` ( string_data lbs ) ) )
             } {
                 : i tv ( __fresh t )
                 ( vec_push [String] pre ( __f1 `(.letv % (.new .int)` ( string_data ( __ns a ) ) ) )
@@ -8146,18 +8158,6 @@ $ `coreir.nu`
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
     : !String String r ( __translate text miss stubs F )
     = g_tl_vals F
-    ^ r
-}
-
-// AGORA-1243: the plain translation of a values IR, for the value layer
-// (fmodel's P, whose erasure VP must be): a literal keeps a buffer of its
-// own, as the values mode's `.text` erases to (g_tl_static).
-@ tolean_translate_vir s text → !String String {
-    = g_tl_static F
-    : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
-    : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    : !String String r ( __translate text miss stubs F )
-    = g_tl_static T
     ^ r
 }
 

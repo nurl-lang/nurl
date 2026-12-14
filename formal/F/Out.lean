@@ -71,8 +71,10 @@ def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List N
     match m.st x, r.eval m with
     | none, some (.panic p) => (.panic m p, o)
     | none, some (.ok v ow m1) =>
-      let q := runO VP k (m1.set x ⟨ow, some v⟩) o b
-      (closeScope x q.1, q.2)
+      if x < m1.nv then
+        let q := runO VP k (sweepS (m1.set x ⟨ow, some v⟩)) o b
+        (closeScope x q.1, q.2)
+      else (.stuck, o)
     | _, _ => (.stuck, o)
   | k + 1, m, o, .assign x r => (run VP (k + 1) m (.assign x r), o)
   | k + 1, m, o, .push x y => (run VP (k + 1) m (.push x y), o)
@@ -94,11 +96,12 @@ def runO (VP : VProg) : Nat → Mem → List Nat → VStmt → Outcome × List N
   | k + 1, m, o, .letcall x f args b =>
     match VP[f]? with
     | some fn =>
-      if (m.st x).isNone && (!fn.resOwn || fn.resTy.dhead.isNone) then
+      if (m.st x).isNone && (!fn.resOwn || fn.resTy.dhead.isNone) && decide (x < m.nv) &&
+          decide (fn.params.length < fn.nvars) then
         match bindParams m fn.params args m.nv 0 with
         | some m' =>
-          runO VP k { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
-                       with nv := m.nv + fn.nvars } o
+          runO VP k (sweepS { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
+                       with nv := m.nv + fn.nvars }) o
             (callStmtV fn args m.nv x b)
         | none => (.stuck, o)
       else (.stuck, o)
@@ -117,7 +120,34 @@ theorem runO_fst (VP : VProg) : ∀ (k : Nat) (m : Mem) (o : List Nat) (s : VStm
   | 0, _, _, _ => rfl
   | k + 1, m, o, s => by
     have ih := runO_fst VP k
-    cases s <;> simp only [runO, run] <;> (repeat' split) <;> simp_all
+    cases s with
+    | letv x r b =>
+      simp only [runO, run]
+      cases hx : m.st x with
+      | some _ => rfl
+      | none =>
+        cases he : r.eval m with
+        | none => rfl
+        | some rv =>
+          cases rv with
+          | panic p => rfl
+          | ok v ow m1 =>
+            simp only
+            split
+            · simp only [ih]
+            · rfl
+    | letcall x f args b =>
+      simp only [runO, run]
+      cases hf : VP[f]? with
+      | none => rfl
+      | some fn =>
+        simp only
+        split
+        · cases hb : bindParams m fn.params args m.nv 0 with
+          | none => rfl
+          | some m' => simp only [ih]
+        · rfl
+    | _ => simp only [runO, run] <;> (repeat' split) <;> simp_all
 
 /-- How a run with output ended, as a model's result: the number binding
     `x` holds and the output at a normal end, the panic and the output
