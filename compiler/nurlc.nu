@@ -104855,9 +104855,16 @@ unsafe @ resolve_replaces → v {
     : ~ b changed T
     ~ changed {
         = changed F
-        : ~ s rest ( nurl_str_cat g_repl_edges `` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s e ( str_first_word rest ) = rest ( str_skip_word rest )
+        // (A cursor walk: a first/skip_word step copied the whole rest of
+        // the edge list, quadratic in its length — on nurllama 230 K copies
+        // of 7.6 KB, 5 % of the compile.)
+        : s edges ( nurl_str_cat g_repl_edges `` )
+        : i edges_n ( nurl_str_len edges )
+        : ~ i ep 0
+        ~ < ep edges_n {
+            : i ee ( __word_end edges edges_n ep )
+            : s e ( __span_dup edges ep ee )
+            = ep + ee 1
             : i b1 ( nurl_str_find e `|` )
             : s fn ( nurl_str_slice e 0 b1 )
             : s r1 ( nurl_str_slice e + b1 1 - - ( nurl_str_len e ) b1 1 )
@@ -119039,15 +119046,27 @@ unsafe @ __sk_walk_calc s ty i syms → b {
 // A store flag that resolved true: was a borrowed value that cannot be
 // copied handed to that callee (mem_emit_cloneif_k)?
 @ __nc_store_check s number → v {
-    : ~ s rest ( nurl_sym_get g_pending_impl `ncstores` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s n ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ty ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s pf ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s pl ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s pc ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? ( seq n number ) { ( __nc_copy_die_rec ( nurl_str_cat4 pf ` ` pl ( nurl_str_cat ` ` pc ) ) ty ) } {}
+    // (A cursor walk, the words of an entry copied only when it is the
+    // store asked about: a first/skip_word step copied the whole rest of
+    // the list, for every store flag that holds — on nurllama 300 K
+    // copies of 2.3 KB.)
+    : s list ( nurl_sym_get g_pending_impl `ncstores` )
+    : i ln ( nurl_str_len list )
+    : ~ i p 0
+    ~ < p ln {
+        : i e0 ( __word_end list ln p ) : s n ( __span_dup list p e0 ) = p + e0 1
+        : i e1 ( __word_end list ln p ) = p + e1 1
+        : i s2 p : i e2 ( __word_end list ln p ) = p + e2 1
+        : i s3 p : i e3 ( __word_end list ln p ) = p + e3 1
+        : i s4 p : i e4 ( __word_end list ln p ) = p + e4 1
+        : i s5 p : i e5 ( __word_end list ln p ) = p + e5 1
+        ? ( seq n number ) {
+            : s ty ( __span_dup list s2 e2 )
+            : s pf ( __span_dup list s3 e3 )
+            : s pl ( __span_dup list s4 e4 )
+            : s pc ( __span_dup list s5 e5 )
+            ( __nc_copy_die_rec ( nurl_str_cat4 pf ` ` pl ( nurl_str_cat ` ` pc ) ) ty )
+        } {}
     }
 }
 
