@@ -90,6 +90,7 @@ $ `stdlib/fs/ext4fs.nu`
         ( nurl_print `DONE ` ) ( nurl_print_int n ) ( nurl_print ` (crashed, not unmounted)\n` )
         ^ 0
     } {}
+    ( nurl_print `WRITES ` ) ( nurl_print_int ( blkfile_write_count ) ) ( nurl_print `\n` )
     : i u ( e4_unmount vol )
     ? < u 0 { ( nurl_print `ERR unmount ` ) ( nurl_print_int u ) ( nurl_print `\n` ) } {}
     ( nurl_print `DONE ` ) ( nurl_print_int n ) ( nurl_print `\n` )

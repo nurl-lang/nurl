@@ -319,7 +319,9 @@ $ `stdlib/fs/ext4core.nu`
                 = at ( __jbd_next v at )
                 ? == pass 2 {
                     ? ! ( __jbd_read v at data ) { ^ ( fs_eio ) } {}
-                    : b skip | ( __jbd_revoked rv target tid ) ! ( e4_blk_ok v target )
+                    // Block 0 is a legitimate target: at block sizes over
+                    // 1 KiB it holds the superblock.
+                    : b skip | ( __jbd_revoked rv target tid ) | < target 0 >= target . v nblocks
                     : ~ b good T
                     ? . v jcsum {
                         : i c ( __jbd_data_csum v data tid )

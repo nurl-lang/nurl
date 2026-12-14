@@ -47,6 +47,12 @@ $ `stdlib/hal/blockdev.nu`
 
 @ blkfile_cut_after i n → v { = g_blk_cut_left n }
 
+// How many sector-run writes reached (or, after a cut, would have
+// reached) any device so far: where a crash test can place its cuts.
+: ~ i g_blk_writes 0
+
+@ blkfile_write_count → i { ^ g_blk_writes }
+
 @ __blkf_cut → b {
     ? < g_blk_cut_left 0 { ^ F } {}
     ? == g_blk_cut_left 0 { ^ T } {}
@@ -171,6 +177,7 @@ $ `stdlib/hal/blockdev.nu`
     : i fd ( __blkf_fd dev )
     ? < fd 0 { ^ - 0 1 } {}
     ? == ( __blkf_get g_blkro dev ) 1 { ^ - 0 1 } {}
+    = g_blk_writes + g_blk_writes 1
     ? ( __blkf_cut ) { ^ nsec } {}
     : i want * nsec ( blk_sector_size )
     : i put ( nurl_pwrite # i32 fd # *u buf want * lba ( blk_sector_size ) )
