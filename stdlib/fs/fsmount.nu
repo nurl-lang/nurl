@@ -521,7 +521,11 @@ $ `stdlib/fs/ext4fmt.nu`
         ? ! ( fsm_is_mount_parent path ) { ^ ( fs_enoent ) } {}
         ^ ( __fsm_synthetic_dir path )
     } {}
-    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ ( __fsm_synthetic_dir path ) } {}
+    ? ( fsm_is_mount_parent path ) {
+        : i bd ( __fsm_backing_dir path )
+        ? < bd 0 { ^ bd } {}
+        ? == bd 0 { ^ ( __fsm_synthetic_dir path ) } {}
+    } {}
     ? ( __fsm_is_fat m ) {
         : i fh ( fatfs_open ( string_data rel ) 0 )
         ? < fh 0 { ^ fh } {}
@@ -725,7 +729,11 @@ $ `stdlib/fs/ext4fmt.nu`
 @ __fsm_stat s path b follow → i {
     // A mount point's ancestor is a directory: the volume's own directory
     // when it has one under that name, a synthetic one otherwise.
-    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ ( __fsm_st_synthetic ) } {}
+    ? ( fsm_is_mount_parent path ) {
+        : i bd ( __fsm_backing_dir path )
+        ? < bd 0 { ^ bd } {}
+        ? == bd 0 { ^ ( __fsm_st_synthetic ) } {}
+    } {}
     ( __fsm_st_clear )
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
@@ -782,7 +790,7 @@ $ `stdlib/fs/ext4fmt.nu`
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
     ? < m 0 { ^ F } {}
-    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ F } {}
+    ? && ( fsm_is_mount_parent path ) != ( __fsm_backing_dir path ) 1 { ^ F } {}
     ? ( __fsm_is_fat m ) { ^ ( fat_writable ) } {}
     ^ ( e4_writable ( __fsm_vol m ) )
 }
@@ -799,14 +807,17 @@ $ `stdlib/fs/ext4fmt.nu`
 // above it — not a synthetic one standing over a missing name, a file or
 // a symlink? Asked of the volume itself, the last name not followed (a
 // symlink there is hidden like a file, its target never opened).
-@ __fsm_backing_dir s path → b {
+// 1 when it is, 0 when it is not (missing, a file, a symlink), or the
+// volume's error (EIO, ECORRUPT…) — which is not taken for "missing".
+@ __fsm_backing_dir s path → i {
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
-    ? < m 0 { ^ F } {}
-    ? ( __fsm_is_fat m ) { ^ ( fatfs_is_dir ( string_data rel ) ) } {}
+    ? < m 0 { ^ 0 } {}
+    ? ( __fsm_is_fat m ) { ^ ? ( fatfs_is_dir ( string_data rel ) ) 1 0 } {}
     : E4Stat st ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) F )
-    ? < . st err 0 { ^ F } {}
-    ^ == & . st mode ( e4_s_ifmt ) ( e4_s_ifdir )
+    ? | == . st err ( fs_enoent ) == . st err ( fs_enotdir ) { ^ 0 } {}
+    ? < . st err 0 { ^ . st err } {}
+    ^ ? == & . st mode ( e4_s_ifmt ) ( e4_s_ifdir ) 1 0
 }
 
 // A file operation on a mount point's ancestor: it is a directory (EISDIR)
@@ -861,7 +872,11 @@ $ `stdlib/fs/ext4fmt.nu`
 // clock). ext4 only: FAT keeps local times this layer does not write.
 @ fsm_utime s path i mtime i mtime_ns → i {
     // A synthetic directory keeps no times: only a real one is changed.
-    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ ( fs_erofs ) } {}
+    ? ( fsm_is_mount_parent path ) {
+        : i bd ( __fsm_backing_dir path )
+        ? < bd 0 { ^ bd } {}
+        ? == bd 0 { ^ ( fs_erofs ) } {}
+    } {}
     : String rel ( string_new )
     : i m ( __fsm_rel_call path rel )
     ? < m 0 { ^ m } {}
