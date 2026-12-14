@@ -3641,11 +3641,14 @@ else bad "Phase D: a Vec parameter changed in place embeds (AGORA-1269, rc $rc)"
 # is no value of the callee's: handed to a sink, or handed back as its own,
 # in a mutant of the compiled code, tv refuses it (as when it was lent).
 mkdir -p "$FM/inoutmut"
-cp packages/nurl-cert/tests/inout_param_handed_to_a_sink.nu packages/nurl-cert/tests/inout_param_handed_back.nu "$FM/inoutmut/"
+cp packages/nurl-cert/tests/inout_param_handed_to_a_sink.nu packages/nurl-cert/tests/inout_param_handed_back.nu \
+    packages/nurl-cert/tests/inout_param_stored_then_handed_back.nu "$FM/inoutmut/"
 if "$NURLC" "$FM/inoutmut/inout_param_handed_to_a_sink.nu" > "$FM/inoutmut/p.ll" 2> /dev/null \
     && "$NURLC" --emit-core "$FM/inoutmut/inout_param_handed_to_a_sink.nu" > "$FM/inoutmut/p.core" 2> /dev/null \
     && "$NURLC" "$FM/inoutmut/inout_param_handed_back.nu" > "$FM/inoutmut/q.ll" 2> /dev/null \
     && "$NURLC" --emit-core "$FM/inoutmut/inout_param_handed_back.nu" > "$FM/inoutmut/q.core" 2> /dev/null \
+    && "$NURLC" "$FM/inoutmut/inout_param_stored_then_handed_back.nu" > "$FM/inoutmut/u.ll" 2> /dev/null \
+    && "$NURLC" --emit-core "$FM/inoutmut/inout_param_stored_then_handed_back.nu" > "$FM/inoutmut/u.core" 2> /dev/null \
     && python3 - "$FM/inoutmut" <<'EOF2'
 import sys
 d = sys.argv[1]
@@ -3661,14 +3664,29 @@ import re
 r = re.search(r"  ret %Vec__i64 (%r\d+)", body)
 slot = re.search(r"store %Vec__i64 %v, %Vec__i64\* (%r\d+)", body).group(1)
 open(d + "/m_back.ll", "w").write(src[:i] + body.replace(r.group(0), "  %rpar = load %Vec__i64, %Vec__i64* " + slot + "\n  ret %Vec__i64 %rpar") + src[j:])
+# (review of github#2844) the parameter's value stored into the local's
+# flagged slot in its place, the flag set, the slot loaded and returned
+src = open(d + "/u.ll").read()
+i = src.index("define %Vec__i64 @__nurl_fn.touch("); j = src.index("\n}\n", i)
+body = "\n".join(l for l in src[i:j].split("\n") if not l.startswith(";"))
+par = re.search(r"(%r\d+) = load %Vec__i64, %Vec__i64\* %r\d+\n  %r\d+ = getelementptr", body).group(1)
+st = re.search(r"  store %Vec__i64 (%r\d+), %Vec__i64\* (%r\d+)\n  store i1 true, i1\* (%r\d+)", body)
+dr = re.search(r"  (%r\d+) = load i1, i1\* " + re.escape(st.group(3)) + r"\n  call void @__dropif_Vec__i64\(i1 (%r\d+), ptr " + re.escape(st.group(2)) + r"\)\n  ret %Vec__i64 (%r\d+)", body)
+b = body.replace(st.group(0), st.group(0).replace("store %Vec__i64 " + st.group(1) + ",", "store %Vec__i64 " + par + ","))
+b = b.replace(dr.group(0), "  %rq = load %Vec__i64, %Vec__i64* " + st.group(2) + "\n  store i1 0, i1* " + st.group(3) + "\n" + dr.group(0).replace("ret %Vec__i64 " + dr.group(3), "ret %Vec__i64 %rq"))
+assert b != body
+open(d + "/m_local.ll", "w").write(src[:i] + b + src[j:])
 EOF2
 then
     o1=$("$C" tv "$FM/inoutmut/m_sink.ll" --sums "$FM/inoutmut/p.core" --verbose 2>&1)
     o2=$("$C" tv "$FM/inoutmut/m_back.ll" --sums "$FM/inoutmut/q.core" --verbose 2>&1)
+    o3=$("$C" tv "$FM/inoutmut/m_local.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
+    o4=$("$C" tv "$FM/inoutmut/u.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
     if grep -q "^mismatch: __nurl_fn.halve_all.ctl value handed to sink" <<< "$o1" \
-        && grep -q "^mismatch: __nurl_fn.touch returns a parameter it only borrows as its own" <<< "$o2"; then
-        ok "tv: a parameter changed through its handle handed to a sink, or back as the callee's own, is refused (AGORA-1269)"
-    else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2" | head -4; fi
+        && grep -q "^mismatch: __nurl_fn.touch returns a parameter it only borrows as its own" <<< "$o2" \
+        && grep -q "^mismatch: __nurl_fn.touch " <<< "$o3" && ! grep -q "touch" <<< "$o4"; then
+        ok "tv: a parameter changed through its handle handed to a sink, back as the callee's own, or back through a local's flagged slot, is refused (AGORA-1269)"
+    else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2$o3$o4" | head -6; fi
 else bad "tv: the changed-parameter mutants are made (AGORA-1269)"; fi
 # (AGORA-1258) Slots nurlc gives no drop flag, because it always moves
 # their value out (a local returned on one path, an option's and a result's
