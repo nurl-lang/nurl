@@ -184,9 +184,10 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     struct_raw_text_field_given_owned_text literal_copied_to_a_sink_then_read view_copied_to_a_sink \
     literal_captured_by_a_closure literal_printed_and_measured \
     literal_alias_captured_by_a_closure literal_aliased_twice_then_read runtime_text_aliased_then_read \
+    result_built_and_matched result_with_an_enum_error \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 56 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 56 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 58 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 58 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -2296,8 +2297,8 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 56, f"expected 56 accepted certify programs, got {acc}"
-assert own_proved >= 54, f"expected >= 54 proved-path-model own functions, got {own_proved}"
+assert acc == 58, f"expected 58 accepted certify programs, got {acc}"
+assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
 # main releases a raw text vec_at_loc hands over at run time via select on
@@ -2311,7 +2312,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 56 accepted certify programs verified (>=54 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 58 accepted certify programs verified (>=58 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -3585,6 +3586,18 @@ if [ "$rc" = 0 ] && grep -q "^accepted" "$FM/cursor/out" && grep -q "term: Cert.
     && "$C" verify "$FM/cursor/raw_alias_read_through_a_cursor.cert" --formal "$ROOT/formal" --root "$FM/cursor" > "$FM/cursor/v" 2>&1; then
     ok "a mutable cursor over a raw alias (a view) is a copy of the view: certified, Cert.elab (AGORA-1253)"
 else bad "a mutable cursor over a raw alias certifies (AGORA-1253, rc $rc)"; sed 's/^/        /' "$FM/cursor/out" | head -6; fi
+# (AGORA-1256) Result literals with owned payloads, an ok of a String and an
+# error of a struct holding one (`.inr`/`.inl` of the payload, `sum E T`):
+# certified, every function proved, the term built by the kernel. (Not a
+# corpus program: tv does not yet place a result's return slot or a match
+# arm's payload slot, owning slots with no drop flag.)
+mkdir -p "$FM/result"; cp packages/nurl-cert/tests/result_carrying_owned_text.nu "$FM/result/"
+( cd "$FM/result" && "$C" certify result_carrying_owned_text.nu "${CA[@]}" ) > "$FM/result/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^accepted" "$FM/result/out" && grep -q "M.safe proved" "$FM/result/out" \
+    && grep -q "term: Cert.elab" "$FM/result/out" \
+    && "$C" verify "$FM/result/result_carrying_owned_text.cert" --formal "$ROOT/formal" --root "$FM/result" > "$FM/result/v" 2>&1; then
+    ok "result literals of owned payloads (an ok String, an error struct holding one): M.safe proved, Cert.elab (AGORA-1256)"
+else bad "result literals of owned payloads certify (AGORA-1256, rc $rc)"; sed 's/^/        /' "$FM/result/out" | head -6; fi
 # (AGORA-1253) A literal aliased twice (`: s b a`, `: s c b`): each alias a
 # view of the literal's text, and the copy of a lent view (`c`) runs in F's
 # value layer as A2's `EvalR.copy`, so F.model is proved. With F copying only

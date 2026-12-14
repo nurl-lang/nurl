@@ -2162,9 +2162,28 @@ $ `coreir.nu`
     // (AGORA-1187: by the destination's type first: a data enum's variant
     // named `T` or `F` is its own, not an option's)
     ? & & & ( __eq k `agg` ) | ( __eq w1 `T` ) ( __eq w1 `F` ) != dest ( __nil ) < ( __denum m ( __vty m p dest ) ) 0 {
-        // (a result's literal: not translated; its type `sum E T` with an
-        // integer E reads like an option's, whose None has no payload)
-        ? ( __is_result ( __vty m p dest ) ) { ^ @ !String String { F ( __u m p `a result literal` ) } } {}
+        // (AGORA-1187) a result's literal: `sum E T`, its error (`F`) the
+        // first variant and its value (`T`) the second, each with its
+        // payload (read by the type first: with an integer E it would read
+        // like an option's, whose None has no payload)
+        ? ( __is_result ( __vty m p dest ) ) {
+            : s rty ( __vty m p dest )
+            : String _whole \ ( __lean_ty m t rty )
+            : String inner ( __sl rty 6 -2 )
+            : i cm ( __result_split ( string_data inner ) )
+            : String sa ( __sl ( string_data inner ) 0 cm )
+            : String se ( __from ( string_data inner ) + cm 2 )
+            : String le \ ( __lean_ty m t ( string_data se ) )
+            : String la \ ( __lean_ty m t ( string_data sa ) )
+            : s rop ( __rw m t r off 3 )
+            : ~ i rx 0
+            ? ( __eq rop `c` ) { = rx ( __lit_temp t ) } {
+                : i fx \ ( __field_var m t rop dest )
+                = rx fx
+            }
+            ? ( __eq w1 `F` ) { ^ @ !String String { T ( __f2 `.inl % %` ( string_data ( __ns rx ) ) ( string_data la ) ) } } {}
+            ^ @ !String String { T ( __f2 `.inr % %` ( string_data le ) ( string_data ( __ns rx ) ) ) }
+        } {}
         : String ty \ ( __lean_ty m t ( __vty m p dest ) )
         ? ! ( __sw ( string_data ty ) `(.sum .int ` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `aggregate of type %` ( string_data ty ) ) ) ) } } {}
         : String pay ( __sl ( string_data ty ) 11 -1 )
@@ -2445,6 +2464,16 @@ $ `coreir.nu`
         } {}
         : String o \ ( __operand0 m t op )
         ^ @ !String String { T ( __f1 `.expr %` ( string_data o ) ) }
+    } {}
+    // (AGORA-1187) a variant of an enum whose variants carry only numbers
+    // (`@ ClusterErr { ClSerialize }`): A2's `.int`, its tag no part of the
+    // memory model (not translated in the values mode: its tag's value)
+    ? & & & ( __eq k `agg` ) ! ( __eq w1 `-` ) != dest ( __nil ) ( __scalar_enum m ( __vty m p dest ) ) {
+        : String st \ ( __lean_ty m t ( __vty m p dest ) )
+        ? | | ! ( __eq ( string_data st ) `.int` ) ! ( __eq ( __rw m t r off 2 ) `0` ) g_tl_vals {
+            ^ @ !String String { F ( __u m p `a variant literal of an enum of numbers` ) }
+        } {}
+        ^ @ !String String { T ( string_from `.expr .any` ) }
     } {}
     : b agg_ & & ( __eq k `agg` ) ( __eq w1 `-` ) != dest ( __nil )
     ? agg_ {
