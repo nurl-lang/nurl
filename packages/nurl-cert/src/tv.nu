@@ -1938,20 +1938,23 @@ $ `tv_core.nu`
     }
 }
 
-// (AGORA-1258) Is register `r` a member read out of (`extractvalue`) a
-// value loaded from a slot released under a drop flag or unconditionally
-// (`slot_idx`), or from a borrowed one: the slot keeps the whole?
-@ __tv_member_of_kept s r ( HashMap String i ) def_idx ( Vec String ) def_op ( Vec String ) def_rhs ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr ( HashMap String i ) slot_idx ( HashMap String i ) borrowed → b {
+// (AGORA-1258) The slot of the graph (`slot_idx`: released under a drop
+// flag or unconditionally) whose value register `r` is a member read out of
+// (`extractvalue` of a load of it): that slot keeps the whole, and a slot
+// given `r` holds a view of it. -1 for any other register.
+@ __tv_member_owner s r ( HashMap String i ) def_idx ( Vec String ) def_rhs ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr ( HashMap String i ) slot_idx → i {
     : i di ( ll_map_get def_idx r )
-    ? | < di 0 ! ( nc_is ( vec_at [String] def_op di ) `extractvalue` ) { ^ F } {}
+    ? < di 0 { ^ -1 } {}
+    : s rhs ( string_data ( vec_at [String] def_rhs di ) )
+    : String fw ( ll_first_word rhs )
+    ? ! ( nc_is fw `extractvalue` ) { ^ -1 } {}
     : ( Vec String ) regs ( vec_new [String] )
-    ( ll_find_regs ( string_data ( vec_at [String] def_rhs di ) ) regs )
+    ( ll_find_regs rhs regs )
     : i nr ( vec_len [String] regs )
-    ? == nr 0 { ^ F } {}
+    ? == nr 0 { ^ -1 } {}
     : i lsi ( ll_map_get load_src_idx ( string_data ( vec_at [String] regs - nr 1 ) ) )
-    ? < lsi 0 { ^ F } {}
-    : s p ( string_data ( vec_at [String] load_src_ptr lsi ) )
-    ^ | ( ll_map_has slot_idx p ) ( ll_map_has borrowed p )
+    ? < lsi 0 { ^ -1 } {}
+    ^ ( ll_map_get slot_idx ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
 }
 
 // (AGORA-1258) Is slot `sl` used only as itself: its alloca, whole loads
@@ -3212,6 +3215,9 @@ $ `tv_core.nu`
     // Borrowed parameters & borrowed-only slots (from D0c `--sums`)
     : ( HashMap String i ) lent_params ( map_new [String i] )
     : ( HashMap String i ) borrowed ( map_new [String i] )
+    // (AGORA-1258) the borrowed slots given a member of a value a slot of the
+    // graph keeps whole (the second walk)
+    : ( HashMap String i ) fl_view ( map_new [String i] )
     : i fn_si ( ll_map_get . ctx sink_of fkey )
     // (AGORA-1258) a closure's code takes its environment first (`%__env`),
     // which the core IR's parameters leave out: its summary's positions are
@@ -3259,12 +3265,15 @@ $ `tv_core.nu`
                                     : i lsi ( ll_map_get load_src_idx sv )
                                     ? | < lsi 0 ! ( ll_map_has borrowed ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
                                         // (AGORA-1258, the second walk) a member read out of
-                                        // a value a released or borrowed slot holds whole
+                                        // a value a slot of the graph holds whole
                                         // (`extractvalue` of its load: a match's payload): a
-                                        // view of what that slot keeps
-                                        ? ! & g_tv_flagless ( __tv_member_of_kept sv . pinfo def_idx def_op . pinfo def_rhs load_src_idx load_src_ptr slot_idx borrowed ) {
+                                        // view of what that slot keeps, linked to it where
+                                        // stored (bor_val), so a read after its release fails
+                                        ? & g_tv_flagless >= ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr slot_idx ) 0 {
+                                            ( ll_map_set fl_view sl 1 )
+                                        } {
                                             = all_bor F
-                                        } {}
+                                        }
                                     } {}
                                 } {}
                             }
@@ -5286,7 +5295,19 @@ $ `tv_core.nu`
                                     ~ < sq smn { ( vec_push [i] scs ( __tv_mv_slot pinfo sv sq ) ) = sq + sq 1 }
                                     ( ll_map_set . meta bor_val dst -2 )
                                     : b _sj ( __tv_bor_join meta dst scs )
-                                } {}
+                                } {
+                                    // (AGORA-1258, the second walk) a member of a value a
+                                    // slot of the graph keeps whole: a view of that slot.
+                                    // A view whose owner cannot be named is refused.
+                                    ? g_tv_flagless {
+                                        : i mo ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr slot_idx )
+                                        ? >= mo 0 { ( ll_map_set . meta bor_val dst mo ) } {
+                                            ? ( ll_map_has fl_view dst ) {
+                                                ^ ( __tv_res_unsup fname `a view held in a slot with no drop flag whose owner is not known` )
+                                            } {}
+                                        }
+                                    } {}
+                                }
                             }
                         } {}
                     } {
