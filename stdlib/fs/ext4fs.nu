@@ -23,9 +23,9 @@ $ `stdlib/core/string.nu`
 $ `stdlib/hal/blockdev.nu`
 $ `stdlib/fs/fserr.nu`
 $ `stdlib/fs/ext4core.nu`
+$ `stdlib/fs/ext4alloc.nu`
 $ `stdlib/fs/ext4dir.nu`
 $ `stdlib/fs/ext4.nu`
-$ `stdlib/fs/ext4alloc.nu`
 
 @ e4fs_max_open → i { ^ 64 }
 
@@ -319,7 +319,7 @@ $ `stdlib/fs/ext4alloc.nu`
         : ( Vec u ) leaf ( vec_new [u] )
         ? ! ( __e4_leaf path leaf ) { ^ ( fs_einval ) } {}
         : i made ( e4fs_create_in v . r parent leaf ( e4_s_ifreg ) 420 )
-        ? < made 0 { ^ made } {}
+        ? < made 0 { ( e4_rollback v ) ^ made } {}
         ^ ( __e4f_attach vol made flags F )
     } {}
     ? && != 0 & flags ( e4fs_o_creat ) != 0 & flags ( e4fs_o_excl ) { ^ ( fs_eexist ) } {}
@@ -335,7 +335,7 @@ $ `stdlib/fs/ext4alloc.nu`
     ? ! ( e4_inode_readable . g n ) { ^ ( fs_eopnotsupp ) } {}
     ? && wr != 0 & flags ( e4fs_o_trunc ) {
         : i tr ( e4fs_truncate_ino v . r ino 0 )
-        ? < tr 0 { ^ tr } {}
+        ? < tr 0 { ( e4_rollback v ) ^ tr } {}
     } {}
     ^ ( __e4f_attach vol . r ino flags isdir )
 }
@@ -503,4 +503,544 @@ $ `stdlib/fs/ext4alloc.nu`
         } {}
     }
     ^ 0
+}
+
+// ── writing ─────────────────────────────────────────────────────────
+
+@ __e4w_ok * Ext4Vol v → i {
+    ? . v dead { ^ ( fs_eio ) } {}
+    ? ! . v rw { ^ ( fs_erofs ) } {}
+    ^ 0
+}
+
+// Commit when the open transaction has grown to half the cache — called
+// only at points where the volume is consistent (between operations, or
+// between the steps of a long write).
+@ __e4w_maybe_commit * Ext4Vol v → i {
+    ? < . v ndirty ( e4_dirty_high ) { ^ 0 } {}
+    ^ ( e4_commit v )
+}
+
+@ __e4_ft_of_mode i mode → i {
+    : i f & mode ( e4_s_ifmt )
+    ? == f ( e4_s_ifdir ) { ^ ( e4_ft_dir ) } {}
+    ? == f ( e4_s_iflnk ) { ^ ( e4_ft_symlink ) } {}
+    ? == f ( e4_s_ifreg ) { ^ ( e4_ft_reg ) } {}
+    ^ ( e4_ft_unknown )
+}
+
+// dir_nlink: a directory with more subdirectories than a 16-bit count
+// holds says 1 ("not counted"), and stays 1.
+@ __e4_link_more Ext4Ino n → v {
+    : i l ( e4_ilinks n )
+    ? == l 1 { ? ( e4_iis_dir n ) { ^ } {} } {}
+    ? >= + l 1 65000 { ( e4_iput16 n 26 1 ) ^ } {}
+    ( e4_iput16 n 26 + l 1 )
+}
+
+@ __e4_link_less Ext4Ino n → v {
+    : i l ( e4_ilinks n )
+    ? && == l 1 ( e4_iis_dir n ) { ^ } {}
+    ? > l 0 { ( e4_iput16 n 26 - l 1 ) } {}
+}
+
+// Create `leaf` (bytes) in directory `parent`: a regular file, or a
+// directory with its `.` and `..`. Returns the new inode number.
+@ e4fs_create_in * Ext4Vol v i parent ( Vec u ) leaf i kind i perm → i {
+    : i ok ( __e4fs_begin v )
+    ? < ok 0 { ^ ok } {}
+    : i len ( vec_len [u] leaf )
+    ? > len ( e4_name_max ) { ^ ( fs_enametoolong ) } {}
+    : Ext4Get pg ( e4_inode_get v parent )
+    ? < . pg err 0 { ^ . pg err } {}
+    : Ext4Ino pd . pg n
+    ? ! ( e4_iis_dir pd ) { ^ ( fs_enotdir ) } {}
+    : b dir == kind ( e4_s_ifdir )
+    : i ino ( e4_ialloc v parent dir )
+    ? < ino 0 { ^ ino } {}
+    : Ext4Ino n ( e4_inode_fresh v ino | kind & perm 4095 )
+    ? dir {
+        // One block: `.` (12 bytes) and `..` (the rest), and two links.
+        : i iseed ( e4_iseed v ino ( e4_igen n ) )
+        : i lb ( __e4_dir_grow v n iseed )
+        ? < lb 0 { ^ lb } {}
+        : i slot ( e4_dir_block v n 0 )
+        ? < slot 0 { ^ slot } {}
+        : i limit ? . v csum - . v bs 12 . v bs
+        : ( Vec u ) dots ( vec_zeroed [u] 2 )
+        : b _a ( vec_set [u] dots 0 # u 46 )
+        : b _b ( vec_set [u] dots 1 # u 46 )
+        ( __e4_dent_write v slot 0 ino 12 dots 0 1 ( e4_ft_dir ) )
+        ( __e4_dent_write v slot 12 parent - limit 12 dots 0 2 ( e4_ft_dir ) )
+        ( __e4_leaf_seal v slot iseed )
+        ( e4_iput16 n 26 2 )
+        ( __e4_link_more pd )
+    } {}
+    ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+    : i rc ( e4_dir_add v pd leaf 0 len ino ( __e4_ft_of_mode kind ) )
+    ? < rc 0 { ^ rc } {}
+    ( e4_touch v pd )
+    ? ! ( e4_inode_put v pd ) { ^ ( fs_eio ) } {}
+    : i c ( e4_commit v )
+    ? < c 0 { ^ c } {}
+    ^ ino
+}
+
+// Zero bytes [from, end of its block) of the block holding byte `from`
+// in inode `n` (the tail past a new, shorter end of file), so a later
+// extension does not uncover them.
+@ __e4_zero_tail * Ext4Vol v Ext4Ino n i from → i {
+    : i boff & from - . v bs 1
+    ? == boff 0 { ^ 0 } {}
+    : E4Map m ( e4_bmap v n >> from . v bs_log )
+    ? < . m err 0 { ^ . m err } {}
+    ? | == . m pblk 0 . m unwritten { ^ 0 } {}
+    ? ! ( __e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
+    ( __e4_zero . v scratch boff - . v bs boff )
+    ? ! ( __e4_dev_write v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
+    ^ 0
+}
+
+// Set the size of inode `ino` to `len`: blocks past the new end are
+// freed (and the tail of the last kept block zeroed); a longer size
+// leaves a hole. Committed: freed blocks must reach the medium as free
+// before anything may reuse them for data.
+@ e4fs_truncate_ino * Ext4Vol v i ino i len → i {
+    : i ok ( __e4fs_begin v )
+    ? < ok 0 { ^ ok } {}
+    ? < len 0 { ^ ( fs_einval ) } {}
+    : Ext4Get g ( e4_inode_get v ino )
+    ? < . g err 0 { ^ . g err } {}
+    : Ext4Ino n . g n
+    ? ( e4_iis_dir n ) { ^ ( fs_eisdir ) } {}
+    ? ! ( e4_inode_readable n ) { ^ ( fs_eopnotsupp ) } {}
+    : i size ( e4_isize n )
+    ? < len size {
+        : i keep >> + len - . v bs 1 . v bs_log
+        : i rc ( e4_ext_truncate v n keep )
+        ? < rc 0 { ^ rc } {}
+        : i z ( __e4_zero_tail v n len )
+        ? < z 0 { ^ z } {}
+    } {
+        // (Converted or not, this operation ends in a commit.)
+        : i rc2 ( e4_ensure_extents v n )
+        ? < rc2 0 { ^ rc2 } {}
+    }
+    ( e4_iset_size n len )
+    ( e4_touch v n )
+    ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+    ^ ( e4_commit v )
+}
+
+@ __e4fs_truncate i vol s path i len → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    : *Ext4Vol v ( e4_vol vol )
+    : E4Res r ( e4_lookup v path T )
+    ? < . r err 0 { ^ . r err } {}
+    ? == . r ino 0 { ^ ( fs_enoent ) } {}
+    ^ ( e4fs_truncate_ino v . r ino len )
+}
+
+@ e4fs_ftruncate i h i len → i {
+    : *E4File f ( __e4f h )
+    ? == # i f 0 { ^ ( fs_ebadf ) } {}
+    ? == 0 & . f flags 3 { ^ ( fs_einval ) } {}  // not open for writing
+    ^ ( __e4fs_atomic . f vol ( e4fs_truncate_ino ( e4_vol . f vol ) . f ino len ) )
+}
+
+// Write `src` at byte `pos` of inode `n`. Blocks are allocated as runs;
+// data goes to the device at once (ordered mode: it is on the medium
+// before the commit that makes it reachable). Returns bytes written.
+@ __e4_write_at * Ext4Vol v Ext4Ino n i pos ( Slice u ) src → i {
+    : i want ( slice_len [u] src )
+    ? > + pos want * 4294967296 . v bs { ^ ( fs_efbig ) } {}
+    : i er ( e4_ensure_extents v n )
+    ? < er 0 { ^ er } {}
+    ? == er 1 {
+        ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+        : i ec ( e4_commit v )
+        ? < ec 0 { ^ ec } {}
+    } {}
+    : ~ i done 0
+    : ~ i goal 0
+    ~ < done want {
+        : i at + pos done
+        : i lblk >> at . v bs_log
+        : i boff & at - . v bs 1
+        : E4Map m ( e4_bmap v n lblk )
+        ? < . m err 0 { ^ ? > done 0 done . m err } {}
+        : i left - want done
+        : ~ i pblk . m pblk
+        : ~ i run . m len
+        : b fresh == pblk 0
+        ? fresh {
+            // A hole: allocate as much of it as this write covers.
+            : i need >> + + boff left - . v bs 1 . v bs_log
+            : i cap ? < run need run need
+            : i g ? > goal 0 goal ( e4_gd_inode_table v / - . n ino 1 . v ipg )
+            : E4Run r ( e4_balloc v g ? > cap 32768 32768 cap )
+            ? < . r err 0 { ^ ? > done 0 done . r err } {}
+            = pblk . r start
+            = run . r n
+        } {}
+        : i span - << run . v bs_log boff
+        : i chunk ? < span left span left
+        : i nblk >> + + boff chunk - . v bs 1 . v bs_log
+        // Partial first and last blocks are read, patched and written;
+        // a fresh or unwritten block starts from zeros, not from
+        // whatever the medium held.
+        : b zeroed | fresh . m unwritten
+        : ~ i w 0
+        : ~ i k 0
+        ~ < k nblk {
+            : i bstart ? == k 0 boff 0
+            : i room - . v bs bstart
+            : i take ? < - chunk w room - chunk w room
+            ? && == bstart 0 == take . v bs {
+                : ( Slice u ) whole ( slice_window [u] src + done w . v bs )
+                ? ! ( blk_write_raw . v dev ( slice_data [u] whole ) * + pblk k . v spb . v spb ) { ^ ? > done 0 done ( fs_eio ) } {}
+            } {
+                ? zeroed {
+                    ( __e4_zero . v scratch 0 . v bs )
+                } {
+                    ? ! ( __e4_dev_read v . v scratch 0 + pblk k 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
+                }
+                : i _c ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] . v scratch ) bstart take ) ( slice_window [u] src + done w take ) )
+                ? ! ( __e4_dev_write v . v scratch 0 + pblk k 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
+            }
+            = w + w take
+            = k + k 1
+        }
+        ? fresh {
+            : i rc ( e4_ext_insert v n lblk pblk nblk F )
+            ? < rc 0 { ^ ? > done 0 done rc } {}
+            ( e4_iset_blocks v n + ( e4_iblocks v n ) * nblk . v spb )
+            // The run may have been longer than this chunk needed.
+            ? > run nblk {
+                : i rf ( e4_bfree v + pblk nblk - run nblk )
+                ? < rf 0 { ^ rf } {}
+            } {}
+        } {
+            ? . m unwritten {
+                : i rc2 ( e4_ext_mark_written v n lblk nblk )
+                ? < rc2 0 { ^ ? > done 0 done rc2 } {}
+            } {}
+        }
+        = goal + pblk nblk
+        = done + done chunk
+        ? > + pos done ( e4_isize n ) { ( e4_iset_size n + pos done ) } {}
+        // A long write commits as it goes, each time at a consistent
+        // point: the size covers exactly the blocks written so far.
+        ? >= . v ndirty ( e4_dirty_high ) {
+            ( e4_touch v n )
+            ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+            : i cr ( e4_commit v )
+            ? < cr 0 { ^ cr } {}
+        } {}
+    }
+    ( e4_touch v n )
+    ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+    ^ done
+}
+
+@ e4fs_write_raw i h * u buf i n → i {
+    : *E4File f ( __e4f h )
+    ? == # i f 0 { ^ ( fs_ebadf ) } {}
+    ? . f dir { ^ ( fs_eisdir ) } {}
+    ? == 0 & . f flags 3 { ^ ( fs_ebadf ) } {}  // O_RDONLY
+    ? < n 0 { ^ ( fs_einval ) } {}
+    : *Ext4Vol v ( e4_vol . f vol )
+    : i ok ( __e4w_ok v )
+    ? < ok 0 { ^ ok } {}
+    ? == n 0 { ^ 0 } {}
+    : Ext4Get g ( e4_inode_get v . f ino )
+    ? < . g err 0 { ^ . g err } {}
+    ? ! ( e4_inode_readable . g n ) { ^ ( fs_eopnotsupp ) } {}
+    ? != 0 & . f flags ( e4fs_o_append ) { = . f pos ( e4_isize . g n ) } {}
+    : i got ( __e4_write_at v . g n . f pos ( slice_from_raw [u] buf n ) )
+    ? > got 0 { = . f pos + . f pos got } {}
+    // A write stops between chunks, each a consistent state, so running
+    // out of room needs no undo. Corruption met, or a device that
+    // refused, does: the volume stops taking writes, and what is on the
+    // medium stays the last commit.
+    ? | == got ( fs_ecorrupt ) == got ( fs_eio ) { = . v dead T } {}
+    ^ got
+}
+
+@ e4fs_write i h ( Vec u ) src i off i n → i {
+    ? | | < off 0 < n 0 > n - ( vec_len [u] src ) off { ^ ( fs_einval ) } {}
+    : ( Slice u ) w ( slice_window [u] ( slice_from_vec [u] src ) off n )
+    ^ ( e4fs_write_raw h ( slice_data [u] w ) n )
+}
+
+@ e4fs_fsync i h → i {
+    : *E4File f ( __e4f h )
+    ? == # i f 0 { ^ ( fs_ebadf ) } {}
+    ^ ( e4_commit ( e4_vol . f vol ) )
+}
+
+// Drop one link of inode `ino`; at zero links its blocks, xattr block
+// and the inode itself are freed.
+@ __e4_unlink_ino * Ext4Vol v i ino → i {
+    : Ext4Get g ( e4_inode_get v ino )
+    ? < . g err 0 { ^ . g err } {}
+    : Ext4Ino n . g n
+    : b dir ( e4_iis_dir n )
+    ? dir { ( e4_iput16 n 26 0 ) } { ( __e4_link_less n ) }
+    ? > ( e4_ilinks n ) 0 {
+        ( e4_touch v n )
+        ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+        ^ 0
+    } {}
+    // A fast symlink keeps its target in i_block: nothing to free there.
+    : b fast_link && ( e4_iis_lnk n ) && < ( e4_isize n ) 60 == 0 & ( e4_iflags n ) ( e4_fl_extents )
+    ? ! fast_link {
+        : i rc ( e4_ext_truncate v n 0 )
+        ? < rc 0 { ^ rc } {}
+    } {}
+    : i xr ( e4_xattr_release v n )
+    ? < xr 0 { ^ xr } {}
+    ( e4_iset_size n 0 )
+    ( e4_iput32 n 20 & . v now 4294967295 )  // dtime
+    ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+    ^ ( e4_ifree v ino dir )
+}
+
+// Parent directory and the found record of `path` (not followed).
+: E4Where {
+    i parent
+    E4Dent de
+    i err
+}
+
+@ __e4_where * Ext4Vol v s path → E4Where {
+    : E4Dent none @ E4Dent { 0 0 0 0 0 }
+    : E4Res r ( e4_lookup v path F )
+    ? < . r err 0 { ^ @ E4Where { 0 none . r err } } {}
+    ? == . r ino 0 { ^ @ E4Where { . r parent none ( fs_enoent ) } } {}
+    : ( Vec u ) leaf ( vec_new [u] )
+    ? ! ( __e4_leaf path leaf ) { ^ @ E4Where { 0 none ( fs_ebusy ) } } {}  // the root
+    : Ext4Get pg ( e4_inode_get v . r parent )
+    ? < . pg err 0 { ^ @ E4Where { 0 none . pg err } } {}
+    : E4Dent de ( e4_dir_find v . pg n leaf 0 ( vec_len [u] leaf ) )
+    ? < . de err 0 { ^ @ E4Where { 0 none . de err } } {}
+    ? == . de ino 0 { ^ @ E4Where { 0 none ( fs_enoent ) } } {}
+    ^ @ E4Where { . r parent de 0 }
+}
+
+@ __e4fs_unlink i vol s path → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    : *Ext4Vol v ( e4_vol vol )
+    : i ok ( __e4fs_begin v )
+    ? < ok 0 { ^ ok } {}
+    : E4Where w ( __e4_where v path )
+    ? < . w err 0 { ^ . w err } {}
+    : Ext4Get tg ( e4_inode_get v . . w de ino )
+    ? < . tg err 0 { ^ . tg err } {}
+    ? ( e4_iis_dir . tg n ) { ^ ( fs_eisdir ) } {}
+    : Ext4Get pg ( e4_inode_get v . w parent )
+    ? < . pg err 0 { ^ . pg err } {}
+    : i rc ( e4_dir_remove v . pg n . w de )
+    ? < rc 0 { ^ rc } {}
+    ( e4_touch v . pg n )
+    ? ! ( e4_inode_put v . pg n ) { ^ ( fs_eio ) } {}
+    : i rc2 ( __e4_unlink_ino v . . w de ino )
+    ? < rc2 0 { ^ rc2 } {}
+    ^ ( e4_commit v )
+}
+
+@ __e4fs_mkdir i vol s path → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    : *Ext4Vol v ( e4_vol vol )
+    : i ok ( __e4fs_begin v )
+    ? < ok 0 { ^ ok } {}
+    : E4Res r ( e4_lookup v path F )
+    ? < . r err 0 { ^ . r err } {}
+    ? != . r ino 0 { ^ ( fs_eexist ) } {}
+    : ( Vec u ) leaf ( vec_new [u] )
+    ? ! ( __e4_leaf path leaf ) { ^ ( fs_eexist ) } {}
+    : i made ( e4fs_create_in v . r parent leaf ( e4_s_ifdir ) 493 )
+    ^ ? < made 0 made 0
+}
+
+@ __e4fs_rmdir i vol s path → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    : *Ext4Vol v ( e4_vol vol )
+    : i ok ( __e4fs_begin v )
+    ? < ok 0 { ^ ok } {}
+    : E4Where w ( __e4_where v path )
+    ? < . w err 0 { ^ . w err } {}
+    : Ext4Get tg ( e4_inode_get v . . w de ino )
+    ? < . tg err 0 { ^ . tg err } {}
+    ? ! ( e4_iis_dir . tg n ) { ^ ( fs_enotdir ) } {}
+    : i em ( e4_dir_empty v . tg n )
+    ? < em 0 { ^ em } {}
+    ? == em 0 { ^ ( fs_enotempty ) } {}
+    : Ext4Get pg ( e4_inode_get v . w parent )
+    ? < . pg err 0 { ^ . pg err } {}
+    : i rc ( e4_dir_remove v . pg n . w de )
+    ? < rc 0 { ^ rc } {}
+    ( __e4_link_less . pg n )
+    ( e4_touch v . pg n )
+    ? ! ( e4_inode_put v . pg n ) { ^ ( fs_eio ) } {}
+    : i rc2 ( __e4_unlink_ino v . . w de ino )
+    ? < rc2 0 { ^ rc2 } {}
+    ^ ( e4_commit v )
+}
+
+// Is `anc` (a directory) `ino` or one of its ancestors? Walks `..` up
+// from `ino` to the root; bounded by the inode count.
+@ __e4_is_ancestor * Ext4Vol v i anc i ino → i {
+    : ~ i cur ino
+    : ~ i steps 0
+    : ( Vec u ) dd ( vec_zeroed [u] 2 )
+    : b _a ( vec_set [u] dd 0 # u 46 )
+    : b _b ( vec_set [u] dd 1 # u 46 )
+    ~ T {
+        ? == cur anc { ^ 1 } {}
+        ? == cur ( e4_root_ino ) { ^ 0 } {}
+        = steps + steps 1
+        ? > steps . v ninodes { ^ ( fs_ecorrupt ) } {}
+        : Ext4Get g ( e4_inode_get v cur )
+        ? < . g err 0 { ^ . g err } {}
+        : E4Dent de ( e4_dir_find v . g n dd 0 2 )
+        ? < . de err 0 { ^ . de err } {}
+        ? == . de ino 0 { ^ ( fs_ecorrupt ) } {}
+        = cur . de ino
+    }
+    ^ 0
+}
+
+@ __e4fs_rename i vol s oldp s newp → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    : *Ext4Vol v ( e4_vol vol )
+    : i ok ( __e4fs_begin v )
+    ? < ok 0 { ^ ok } {}
+    : E4Where wo ( __e4_where v oldp )
+    ? < . wo err 0 { ^ . wo err } {}
+    : i ino . . wo de ino
+    : Ext4Get og ( e4_inode_get v ino )
+    ? < . og err 0 { ^ . og err } {}
+    : b isdir ( e4_iis_dir . og n )
+    : i ft ( __e4_ft_of_mode ( e4_imode . og n ) )
+    : E4Res rn ( e4_lookup v newp F )
+    ? < . rn err 0 { ^ . rn err } {}
+    : ( Vec u ) leaf ( vec_new [u] )
+    ? ! ( __e4_leaf newp leaf ) { ^ ( fs_ebusy ) } {}
+    : i np . rn parent
+    // A directory may not move under itself.
+    ? isdir {
+        : i an ( __e4_is_ancestor v ino np )
+        ? < an 0 { ^ an } {}
+        ? == an 1 { ^ ( fs_einval ) } {}
+    } {}
+    ? != . rn ino 0 {
+        ? == . rn ino ino { ^ 0 } {}  // the same file under both names
+        : Ext4Get tg ( e4_inode_get v . rn ino )
+        ? < . tg err 0 { ^ . tg err } {}
+        : b tdir ( e4_iis_dir . tg n )
+        ? && isdir ! tdir { ^ ( fs_enotdir ) } {}
+        ? && ! isdir tdir { ^ ( fs_eisdir ) } {}
+        ? tdir {
+            : i em ( e4_dir_empty v . tg n )
+            ? < em 0 { ^ em } {}
+            ? == em 0 { ^ ( fs_enotempty ) } {}
+        } {}
+        // Point the new name at the moved inode, then drop the old target.
+        : Ext4Get ng ( e4_inode_get v np )
+        ? < . ng err 0 { ^ . ng err } {}
+        : E4Dent nde ( e4_dir_find v . ng n leaf 0 ( vec_len [u] leaf ) )
+        ? | < . nde err 0 == . nde ino 0 { ^ ( fs_ecorrupt ) } {}
+        : i rt ( e4_dir_retarget v . ng n nde ino ft )
+        ? < rt 0 { ^ rt } {}
+        ? tdir { ( __e4_link_less . ng n ) } {}
+        ( e4_touch v . ng n )
+        ? ! ( e4_inode_put v . ng n ) { ^ ( fs_eio ) } {}
+        : i ul ( __e4_unlink_ino v . rn ino )
+        ? < ul 0 { ^ ul } {}
+    } {
+        : Ext4Get ng2 ( e4_inode_get v np )
+        ? < . ng2 err 0 { ^ . ng2 err } {}
+        ? ! ( e4_iis_dir . ng2 n ) { ^ ( fs_enotdir ) } {}
+        : i ad ( e4_dir_add v . ng2 n leaf 0 ( vec_len [u] leaf ) ino ft )
+        ? < ad 0 { ^ ad } {}
+        ? && isdir != np . wo parent { ( __e4_link_more . ng2 n ) } {}
+        ( e4_touch v . ng2 n )
+        ? ! ( e4_inode_put v . ng2 n ) { ^ ( fs_eio ) } {}
+    }
+    // The old name goes (re-read: the directory may be the one just
+    // changed).
+    : Ext4Get opg ( e4_inode_get v . wo parent )
+    ? < . opg err 0 { ^ . opg err } {}
+    : ( Vec u ) oleaf ( vec_new [u] )
+    ? ! ( __e4_leaf oldp oleaf ) { ^ ( fs_ebusy ) } {}
+    : E4Dent ode ( e4_dir_find v . opg n oleaf 0 ( vec_len [u] oleaf ) )
+    ? | < . ode err 0 != . ode ino ino { ^ ( fs_ecorrupt ) } {}
+    : i rm ( e4_dir_remove v . opg n ode )
+    ? < rm 0 { ^ rm } {}
+    ? && isdir != np . wo parent { ( __e4_link_less . opg n ) } {}
+    ( e4_touch v . opg n )
+    ? ! ( e4_inode_put v . opg n ) { ^ ( fs_eio ) } {}
+    // A directory that changed parents has its `..` repointed.
+    ? && isdir != np . wo parent {
+        : Ext4Get mg ( e4_inode_get v ino )
+        ? < . mg err 0 { ^ . mg err } {}
+        : ( Vec u ) dd ( vec_zeroed [u] 2 )
+        : b _a ( vec_set [u] dd 0 # u 46 )
+        : b _b ( vec_set [u] dd 1 # u 46 )
+        : E4Dent dde ( e4_dir_find v . mg n dd 0 2 )
+        ? | < . dde err 0 == . dde ino 0 { ^ ( fs_ecorrupt ) } {}
+        : i rr ( e4_dir_retarget v . mg n dde np ( e4_ft_dir ) )
+        ? < rr 0 { ^ rr } {}
+    } {}
+    : Ext4Get cg ( e4_inode_get v ino )
+    ? < . cg err 0 { ^ . cg err } {}
+    ( e4_touch v . cg n )
+    ? ! ( e4_inode_put v . cg n ) { ^ ( fs_eio ) } {}
+    ^ ( e4_commit v )
+}
+
+// Run a metadata operation fail-atomically: it started from a committed
+// state (__e4fs_begin, called by the operation before it changes
+// anything) and, when it fails, everything it changed is thrown away.
+@ __e4fs_atomic i vol i rc → i {
+    ? < rc 0 { ( e4_rollback ( e4_vol vol ) ) } {}
+    ^ rc
+}
+
+@ __e4fs_begin * Ext4Vol v → i {
+    : i ok ( __e4w_ok v )
+    ? < ok 0 { ^ ok } {}
+    ^ ( e4_savepoint v )
+}
+
+// Commit everything on volume `vol`.
+@ e4fs_sync i vol → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( e4_commit ( e4_vol vol ) )
+}
+
+@ e4fs_unlink i vol s path → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( __e4fs_atomic vol ( __e4fs_unlink vol path ) )
+}
+
+@ e4fs_mkdir i vol s path → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( __e4fs_atomic vol ( __e4fs_mkdir vol path ) )
+}
+
+@ e4fs_rmdir i vol s path → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( __e4fs_atomic vol ( __e4fs_rmdir vol path ) )
+}
+
+@ e4fs_rename i vol s oldp s newp → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( __e4fs_atomic vol ( __e4fs_rename vol oldp newp ) )
+}
+
+@ e4fs_truncate i vol s path i len → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( __e4fs_atomic vol ( __e4fs_truncate vol path len ) )
 }

@@ -583,3 +583,45 @@ $ `stdlib/fs/ext4core.nu`
     ? ! ( __e4_flush v ) { ^ ( fs_eio ) } {}
     ^ 0
 }
+
+// ── fail-atomic operations ──────────────────────────────────────────
+//
+// An operation that fails half-way (a directory full at the wrong
+// moment, a corrupt block met mid-rename) must not leave its first half
+// to be committed by whatever runs next. Every metadata operation starts
+// from a committed state (e4_savepoint) and, on failure, throws away
+// everything it changed (e4_rollback): the dirty cache blocks are
+// dropped and the superblock and descriptors are read back from the
+// medium, which holds exactly the last commit.
+
+@ e4_savepoint * Ext4Vol v → i {
+    ? | | . v sb_dirty > . v ndirty 0 ( __e4_gdt_any_dirty v ) { ^ ( e4_commit v ) } {}
+    ^ 0
+}
+
+@ __e4_gdt_any_dirty * Ext4Vol v → b {
+    : ~ i k 0
+    ~ < k . v gdt_nblk {
+        ? != ( __e4_vi . v gdt_dirty k ) 0 { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ e4_rollback * Ext4Vol v → v {
+    : ~ i k 0
+    ~ < k ( e4_cache_slots ) {
+        ? != ( __e4_vi . v cdirty k ) 0 {
+            : b _a ( vec_set [i] . v cblk k - 0 1 )
+            : b _b ( vec_set [i] . v cdirty k 0 )
+            : b _c ( vec_set [i] . v cage k 0 )
+        } {}
+        = k + k 1
+    }
+    = . v ndirty 0
+    ? ! ( blk_read . v dev . v sbblk 0 * . v sb_blkno . v spb . v spb ) { = . v dead T } {}
+    ? ! ( __e4_dev_read v . v gdt 0 . v gdt_blk . v gdt_nblk ) { = . v dead T } {}
+    = . v sb_dirty F
+    = k 0
+    ~ < k . v gdt_nblk { : b _g ( vec_set [i] . v gdt_dirty k 0 ) = k + k 1 }
+}

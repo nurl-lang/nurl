@@ -16,6 +16,7 @@ $ `stdlib/hal/blockdev.nu`
 $ `stdlib/fs/fserr.nu`
 $ `stdlib/fs/ext4core.nu`
 $ `stdlib/fs/ext4jbd.nu`
+$ `stdlib/fs/ext4alloc.nu`
 
 @ e4_max_vols → i { ^ 8 }
 
@@ -206,7 +207,8 @@ $ `stdlib/fs/ext4jbd.nu`
 
     : b ro_feats != 0 & . v fro ^^ ( __e4_ro_known ) 4294967295
     = . v rw && writable ! ro_feats
-    ? && writable ro_feats { ^ ( __e4_fail `ext4: the volume has a read-only-compatible feature this driver cannot keep up to date (quota, project, verity, …); mount it read-only` ( fs_erofs ) ) } {}
+    ? && writable ro_feats { ^ ( __e4_fail `ext4: the volume has a read-only-compatible feature this driver cannot keep up to date (quota, project, verity, orphan_file, …); mount it read-only` ( fs_erofs ) ) } {}
+    ? && writable == 0 & . v finc ( e4_inc_extents ) { ^ ( __e4_fail `ext4: the volume has no extents feature (ext2/ext3); this driver writes extent-mapped files only — mount it read-only` ( fs_erofs ) ) } {}
     ? . v rw {
         // Like Linux: a journalled volume mounted for writing says so in
         // its superblock until it is unmounted cleanly; with the journal
@@ -216,6 +218,10 @@ $ `stdlib/fs/ext4jbd.nu`
             = . v finc | . v finc ( e4_inc_recover )
             ( __e4_sbput32 v 96 . v finc )
         } {}
+        // Inodes a crashed writer left on the orphan list are finished
+        // off: unlinked ones freed, truncated ones cut to their size.
+        : i orc ( e4_orphans v )
+        ? < orc 0 { ^ ( __e4_fail `ext4: the orphan list is damaged` orc ) } {}
         : i mc ( __e4_sb16 v 52 )
         ( __e4_sbput16 v 52 & + mc 1 65535 )
         : i rc ( e4_commit v )
@@ -261,4 +267,50 @@ $ `stdlib/fs/ext4jbd.nu`
 @ e4_writable i id → b {
     ? ! ( e4_vol_live id ) { ^ F } {}
     ^ . ( e4_vol id ) rw
+}
+
+// Process the orphan list (s_last_orphan, linked through i_dtime): an
+// inode with no links is freed whole; one with links is truncated to its
+// size (it was mid-truncate when the writer stopped).
+@ e4_orphans * Ext4Vol v → i {
+    : ~ i ino ( __e4_sb32 v 232 )
+    : ~ i steps 0
+    ~ != ino 0 {
+        = steps + steps 1
+        ? > steps . v ninodes { ^ ( fs_ecorrupt ) } {}
+        : Ext4Get g ( e4_inode_get v ino )
+        ? < . g err 0 { ^ . g err } {}
+        : Ext4Ino n . g n
+        : i next ( e4_i32 n 20 )
+        : b dir ( e4_iis_dir n )
+        ? == ( e4_ilinks n ) 0 {
+            : b fast_link && ( e4_iis_lnk n ) && < ( e4_isize n ) 60 == 0 & ( e4_iflags n ) ( e4_fl_extents )
+            ? ! fast_link {
+                : i rc ( e4_ext_truncate v n 0 )
+                ? < rc 0 { ^ rc } {}
+            } {}
+            : i xr ( e4_xattr_release v n )
+            ? < xr 0 { ^ xr } {}
+            ( e4_iset_size n 0 )
+            ( e4_iput32 n 20 & . v now 4294967295 )
+            ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+            : i fr ( e4_ifree v ino dir )
+            ? < fr 0 { ^ fr } {}
+        } {
+            : i keep >> + ( e4_isize n ) - . v bs 1 . v bs_log
+            ? ! dir {
+                : i rc2 ( e4_ext_truncate v n keep )
+                ? < rc2 0 { ^ rc2 } {}
+            } {}
+            ( e4_iput32 n 20 0 )
+            ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+        }
+        // The list now starts at the next one: a crash from here on
+        // leaves the rest still listed.
+        ( __e4_sbput32 v 232 next )
+        : i c ( e4_commit v )
+        ? < c 0 { ^ c } {}
+        = ino next
+    }
+    ^ 0
 }

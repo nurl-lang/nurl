@@ -24,6 +24,7 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/fs/fserr.nu`
 $ `stdlib/fs/ext4core.nu`
+$ `stdlib/fs/ext4alloc.nu`
 
 @ e4_ft_unknown → i { ^ 0 }
 
@@ -163,7 +164,9 @@ $ `stdlib/fs/ext4core.nu`
     : i toff + coff * limit 8
     : ~ i c ( __e4_crc_range iseed . v cbuf ( e4_slot_off v slot ) + coff * count 8 )
     = c ( __e4_crc_range c . v cbuf + ( e4_slot_off v slot ) toff 4 )
-    ^ c
+    // … and four zero bytes standing in for the checksum field itself
+    // (Linux's ext4_dx_csum hashes a dummy word there).
+    ^ ( __e4_crc_le32 c 0 )
 }
 
 // Validate an index node; its count, or -1.
@@ -316,6 +319,14 @@ $ `stdlib/fs/ext4core.nu`
     ? ! ( e4_iis_dir d ) { ^ ( __e4_dent_none ( fs_enotdir ) ) } {}
     ? | <= len 0 > len ( e4_name_max ) { ^ ( __e4_dent_none ( fs_enoent ) ) } {}
     : i iseed ( e4_iseed v . d ino ( e4_igen d ) )
+    // `.` and `..` are always the first two records of block 0 — in an
+    // indexed directory too, where they sit in front of the index root
+    // and are in no leaf the index names.
+    ? && <= len 2 == # i ( vec_at [u] name noff ) 46 {
+        ? | == len 1 == # i ( vec_at [u] name + noff 1 ) 46 {
+            ^ ( __e4_leaf_find v d 0 name noff len iseed ( e4_dir_indexed d ) )
+        } {}
+    } {}
     ? && ( e4_dir_indexed d ) != 0 & . v fcompat ( e4_compat_dir_index ) {
         ^ ( __e4_dx_find v d name noff len iseed )
     } {}
@@ -364,4 +375,466 @@ $ `stdlib/fs/ext4core.nu`
         = . c off 0
     }
     ^ 0
+}
+
+// ── writing ─────────────────────────────────────────────────────────
+
+// The room a record for a `len`-byte name takes.
+@ e4_rec_size i len → i { ^ & + 11 len ^^ 3 4294967295 }
+
+// Reseal a leaf block's checksum tail (metadata_csum) and mark it dirty.
+@ __e4_leaf_seal * Ext4Vol v i slot i iseed → v {
+    ? && . v csum ( __e4_has_dtail v slot ) {
+        ( e4_cput32 v slot - . v bs 4 ( __e4_dtail_csum v slot iseed ) )
+    } {}
+    ( e4_cache_dirty v slot )
+}
+
+// Write a record at `off`: inode, record length, name, file type.
+@ __e4_dent_write * Ext4Vol v i slot i off i ino i rl ( Vec u ) name i noff i len i ft → v {
+    ( e4_cput32 v slot off ino )
+    ( e4_cput16 v slot + off 4 rl )
+    ( e4_cput8 v slot + off 6 len )
+    ( e4_cput8 v slot + off 7 ft )
+    ( __e4_copy . v cbuf + + ( e4_slot_off v slot ) off 8 name noff len )
+}
+
+// Put a record into leaf `lblk` if it has room: 1 = done, 0 = no room.
+@ __e4_leaf_insert * Ext4Vol v Ext4Ino d i lblk ( Vec u ) name i noff i len i ino i ft i iseed → i {
+    : i slot ( e4_dir_block v d lblk )
+    ? < slot 0 { ^ slot } {}
+    : i limit ( e4_dir_limit v slot iseed ( e4_dir_indexed d ) )
+    ? < limit 0 { ^ ( fs_ecorrupt ) } {}
+    : i need ( e4_rec_size len )
+    : ~ i off 0
+    ~ < off limit {
+        : i rl ( e4_dent_check v slot off limit )
+        ? < rl 0 { ^ ( fs_ecorrupt ) } {}
+        : i cur ( e4_c32 v slot off )
+        ? && == cur 0 >= rl need {
+            ( __e4_dent_write v slot off ino rl name noff len ft )
+            ( __e4_leaf_seal v slot iseed )
+            ^ 1
+        } {}
+        ? != cur 0 {
+            : i used ( e4_rec_size ( e4_c8 v slot + off 6 ) )
+            ? >= - rl used need {
+                ( e4_cput16 v slot + off 4 used )
+                ( __e4_dent_write v slot + off used ino - rl used name noff len ft )
+                ( __e4_leaf_seal v slot iseed )
+                ^ 1
+            } {}
+        } {}
+        = off + off rl
+    }
+    ^ 0
+}
+
+// Lay out an empty leaf in `slot`: one unused record spanning the block,
+// and the checksum tail.
+@ __e4_leaf_init * Ext4Vol v i slot i iseed → v {
+    ( __e4_zero . v cbuf ( e4_slot_off v slot ) . v bs )
+    : i limit ? . v csum - . v bs 12 . v bs
+    ( e4_cput32 v slot 0 0 )
+    ( e4_cput16 v slot 4 limit )
+    ? . v csum {
+        : i t - . v bs 12
+        ( e4_cput16 v slot + t 4 12 )
+        ( e4_cput8 v slot + t 7 222 )
+    } {}
+    ( __e4_leaf_seal v slot iseed )
+}
+
+// Give directory `d` one more block, at its end; its logical number, or
+// -errno. The inode (size, blocks, tree) changes; the caller writes it.
+@ __e4_dir_grow * Ext4Vol v Ext4Ino d i iseed → i {
+    : i lb ( e4_dir_nblocks v d )
+    : ~ i goal 0
+    ? > lb 0 {
+        : E4Map m ( e4_bmap v d - lb 1 )
+        ? && >= . m err 0 > . m pblk 0 { = goal + . m pblk 1 } {}
+    } {}
+    : E4Run r ( e4_balloc v goal 1 )
+    ? < . r err 0 { ^ . r err } {}
+    : i rc ( e4_ext_insert v d lb . r start 1 F )
+    ? < rc 0 { ^ rc } {}
+    ( e4_iset_blocks v d + ( e4_iblocks v d ) . v spb )
+    ( e4_iset_size d * + lb 1 . v bs )
+    : i slot ( e4_cache_new v . r start )
+    ? < slot 0 { ^ ( fs_eio ) } {}
+    ( __e4_leaf_init v slot iseed )
+    ^ lb
+}
+
+// Add `name` → `ino` to directory `d` (which must not hold the name).
+// The caller writes the directory inode back.
+@ e4_dir_add * Ext4Vol v Ext4Ino d ( Vec u ) name i noff i len i ino i ft → i {
+    ? | <= len 0 > len ( e4_name_max ) { ^ ( fs_enametoolong ) } {}
+    : i iseed ( e4_iseed v . d ino ( e4_igen d ) )
+    ? && ( e4_dir_indexed d ) != 0 & . v fcompat ( e4_compat_dir_index ) {
+        ^ ( __e4_dx_add v d name noff len ino ft iseed )
+    } {}
+    ? ( e4_dir_indexed d ) {
+        // An index this volume does not claim to keep (no dir_index
+        // feature) is dropped, as Linux does: the directory is read and
+        // written linearly from here on.
+        ( e4_iput32 d 32 & ( e4_iflags d ) ^^ ( e4_fl_index ) 4294967295 )
+    } {}
+    : i nb ( e4_dir_nblocks v d )
+    : ~ i lb 0
+    ~ < lb nb {
+        : i r ( __e4_leaf_insert v d lb name noff len ino ft iseed )
+        ? != r 0 { ^ ? < r 0 r 0 } {}
+        = lb + lb 1
+    }
+    : i nl ( __e4_dir_grow v d iseed )
+    ? < nl 0 { ^ nl } {}
+    : i r2 ( __e4_leaf_insert v d nl name noff len ino ft iseed )
+    ? < r2 0 { ^ r2 } {}
+    ? == r2 0 { ^ ( fs_ecorrupt ) } {}
+    ^ 0
+}
+
+// Remove the record `de` names (found by e4_dir_find): merged into the
+// record before it, or marked unused when it is the first in its block.
+@ e4_dir_remove * Ext4Vol v Ext4Ino d E4Dent de → i {
+    : i iseed ( e4_iseed v . d ino ( e4_igen d ) )
+    : i slot ( e4_dir_block v d . de lblk )
+    ? < slot 0 { ^ slot } {}
+    : i limit ( e4_dir_limit v slot iseed ( e4_dir_indexed d ) )
+    ? < limit 0 { ^ ( fs_ecorrupt ) } {}
+    : ~ i off 0
+    : ~ i prev - 0 1
+    ~ < off . de off {
+        : i rl ( e4_dent_check v slot off limit )
+        ? < rl 0 { ^ ( fs_ecorrupt ) } {}
+        = prev off
+        = off + off rl
+    }
+    ? != off . de off { ^ ( fs_ecorrupt ) } {}
+    : i rl ( e4_dent_check v slot off limit )
+    ? < rl 0 { ^ ( fs_ecorrupt ) } {}
+    ? >= prev 0 {
+        ( e4_cput16 v slot + prev 4 + ( e4_c16 v slot + prev 4 ) rl )
+    } {
+        ( e4_cput32 v slot off 0 )
+    }
+    ( __e4_leaf_seal v slot iseed )
+    ^ 0
+}
+
+// Point the record `de` names at another inode (rename over an existing
+// name; a moved directory's `..`).
+@ e4_dir_retarget * Ext4Vol v Ext4Ino d E4Dent de i ino i ft → i {
+    : i iseed ( e4_iseed v . d ino ( e4_igen d ) )
+    : i slot ( e4_dir_block v d . de lblk )
+    ? < slot 0 { ^ slot } {}
+    ( e4_cput32 v slot . de off ino )
+    ( e4_cput8 v slot + . de off 7 ft )
+    // Block 0 of an indexed directory is the index root, whose checksum
+    // covers the `..` record too.
+    ? && == . de lblk 0 && ( e4_dir_indexed d ) ! ( __e4_has_dtail v slot ) {
+        ( __e4_dx_seal v slot T iseed )
+        ^ 0
+    } {}
+    ( __e4_leaf_seal v slot iseed )
+    ^ 0
+}
+
+// Does directory `d` hold anything besides `.` and `..`?
+@ e4_dir_empty * Ext4Vol v Ext4Ino d → i {
+    : ~ E4Cursor c @ E4Cursor { 0 0 }
+    : String nm ( string_new )
+    : ( Vec i ) ft ( vec_new [i] )
+    ~ T {
+        : i ino ( e4_dir_next v d c nm ft )
+        ? < ino 0 { ^ ino } {}
+        ? == ino 0 { ^ 1 } {}
+        : ( Slice u ) b ( string_bytes nm )
+        : i n ( slice_len [u] b )
+        : b dots | && == n 1 == # i ( slice_at [u] b 0 ) 46 && == n 2 && == # i ( slice_at [u] b 0 ) 46 == # i ( slice_at [u] b 1 ) 46
+        ? ! dots { ^ 0 } {}
+    }
+    ^ 1
+}
+
+// ── keeping an htree index valid ────────────────────────────────────
+//
+// Inserting into an indexed directory: find the leaf the name's hash
+// belongs to (as a lookup does) and put it there. A full leaf is split —
+// its records sorted by hash, the upper half moved to a new block, and
+// an index entry for that block added to the node above; a full index
+// node is split the same way into its parent; a full root grows the tree
+// a level (up to the format's limit: two levels, three with largedir).
+// Then the insert starts over, which now finds room.
+
+@ __e4_dx_seal * Ext4Vol v i slot b root i iseed → v {
+    ? . v csum {
+        : i coff ( __e4_dx_count_off v slot root )
+        : i limit ( e4_c16 v slot coff )
+        : i toff + coff * limit 8
+        ( e4_cput32 v slot toff 0 )
+        ( e4_cput32 v slot + toff 4 ( __e4_dx_csum v slot coff iseed ) )
+    } {}
+    ( e4_cache_dirty v slot )
+}
+
+// The index path for `hash`: per level, the node's logical block and the
+// entry chosen; the leaf's logical block last in `node`.
+@ __e4_dx_path * Ext4Vol v Ext4Ino d i hash i levels i iseed ( Vec i ) node ( Vec i ) pos → i {
+    ( vec_clear [i] node )
+    ( vec_clear [i] pos )
+    : i nb ( e4_dir_nblocks v d )
+    : ~ i lblk 0
+    : ~ i lv 0
+    ~ <= lv levels {
+        : i slot ( e4_dir_block v d lblk )
+        ? < slot 0 { ^ slot } {}
+        : i count ( __e4_dx_check v slot == lv 0 iseed )
+        ? < count 0 { ^ ( fs_ecorrupt ) } {}
+        : i coff ( __e4_dx_count_off v slot == lv 0 )
+        : i k ( __e4_dx_pick v slot coff count hash )
+        ? < k 0 { ^ ( fs_ecorrupt ) } {}
+        ( vec_push [i] node lblk )
+        ( vec_push [i] pos k )
+        = lblk ( __e4_dx_entry_blk v slot coff k )
+        ? | <= lblk 0 >= lblk nb { ^ ( fs_ecorrupt ) } {}
+        = lv + lv 1
+    }
+    ( vec_push [i] node lblk )
+    ^ 0
+}
+
+@ __e4_dx_full * Ext4Vol v Ext4Ino d i lblk b root → i {
+    : i slot ( e4_dir_block v d lblk )
+    ? < slot 0 { ^ slot } {}
+    : i coff ( __e4_dx_count_off v slot root )
+    ^ ? >= ( e4_c16 v slot + coff 2 ) ( e4_c16 v slot coff ) 1 0
+}
+
+// Insert (hash, block) into index node `lblk` after entry `at`.
+@ __e4_dx_insert_entry * Ext4Vol v Ext4Ino d i lblk b root i at i hash i child i iseed → i {
+    : i slot ( e4_dir_block v d lblk )
+    ? < slot 0 { ^ slot } {}
+    : i coff ( __e4_dx_count_off v slot root )
+    : i count ( e4_c16 v slot + coff 2 )
+    ? >= count ( e4_c16 v slot coff ) { ^ ( fs_ecorrupt ) } {}
+    : ~ i k - count 1
+    ~ > k at {
+        ( e4_cput32 v slot + coff * + k 1 8 ( e4_c32 v slot + coff * k 8 ) )
+        ( e4_cput32 v slot + + coff * + k 1 8 4 ( e4_c32 v slot + + coff * k 8 4 ) )
+        = k - k 1
+    }
+    ( e4_cput32 v slot + coff * + at 1 8 hash )
+    ( e4_cput32 v slot + + coff * + at 1 8 4 child )
+    ( e4_cput16 v slot + coff 2 + count 1 )
+    ( __e4_dx_seal v slot root iseed )
+    ^ 0
+}
+
+// A fresh index node (not the root) in a new block at the directory's
+// end: its logical block, or -errno.
+@ __e4_dx_new_node * Ext4Vol v Ext4Ino d i iseed → i {
+    : i lb ( __e4_dir_grow v d iseed )
+    ? < lb 0 { ^ lb } {}
+    : i slot ( e4_dir_block v d lb )
+    ? < slot 0 { ^ slot } {}
+    ( __e4_zero . v cbuf ( e4_slot_off v slot ) . v bs )
+    ( e4_cput32 v slot 0 0 )
+    ( e4_cput16 v slot 4 . v bs )
+    ( e4_cput16 v slot 8 ( __e4_dx_limit v 8 ) )
+    ( e4_cput16 v slot 10 0 )
+    ( e4_cache_dirty v slot )
+    ^ lb
+}
+
+// Move entries [from, count) of index node `src` into the empty node
+// `dst`.
+@ __e4_dx_move * Ext4Vol v Ext4Ino d i src b sroot i from i dst i iseed → i {
+    : i ss ( e4_dir_block v d src )
+    ? < ss 0 { ^ ss } {}
+    : i scoff ( __e4_dx_count_off v ss sroot )
+    : i count ( e4_c16 v ss + scoff 2 )
+    : ( Vec i ) moved ( vec_new [i] )
+    : ~ i k from
+    ~ < k count {
+        ( vec_push [i] moved ( e4_c32 v ss + scoff * k 8 ) )
+        ( vec_push [i] moved ( e4_c32 v ss + + scoff * k 8 4 ) )
+        = k + k 1
+    }
+    ( e4_cput16 v ss + scoff 2 from )
+    ( __e4_dx_seal v ss sroot iseed )
+    : i ds ( e4_dir_block v d dst )
+    ? < ds 0 { ^ ds } {}
+    : i m / ( vec_len [i] moved ) 2
+    = k 0
+    ~ < k m {
+        // Entry 0's hash field is the (limit, count) pair: skipped.
+        ? > k 0 { ( e4_cput32 v ds + 8 * k 8 ( __e4_vi moved * k 2 ) ) } {}
+        ( e4_cput32 v ds + + 8 * k 8 4 ( __e4_vi moved + * k 2 1 ) )
+        = k + k 1
+    }
+    ( e4_cput16 v ds 10 m )
+    ( __e4_dx_seal v ds F iseed )
+    ^ 0
+}
+
+// Add a level under the root: the root's entries move to a new node and
+// the root points at it alone.
+@ __e4_dx_add_level * Ext4Vol v Ext4Ino d i iseed → i {
+    : i nn ( __e4_dx_new_node v d iseed )
+    ? < nn 0 { ^ nn } {}
+    : i first_hash 0
+    : i r ( __e4_dx_move v d 0 T 0 nn iseed )
+    ? < r 0 { ^ r } {}
+    // __e4_dx_move left the root with 0 entries; give it the one.
+    : i rs ( e4_dir_block v d 0 )
+    ? < rs 0 { ^ rs } {}
+    : i coff ( __e4_dx_count_off v rs T )
+    ( e4_cput32 v rs + coff 4 nn )
+    ( e4_cput16 v rs + coff 2 1 )
+    ( e4_cput8 v rs 30 + ( e4_c8 v rs 30 ) 1 )
+    ( __e4_dx_seal v rs T iseed )
+    ^ first_hash
+}
+
+// Split a full leaf: records sorted by hash, the upper half to a new
+// block, and its (hash, block) entry into the index node above.
+@ __e4_dx_split_leaf * Ext4Vol v Ext4Ino d i leaf i parent b proot i ppos i hv i iseed → i {
+    // Gather the leaf's live records.
+    : ( Vec i ) hs ( vec_new [i] )  // (hash, ino, ft, name offset, name len) per record
+    : ( Vec u ) names ( vec_new [u] )
+    : i slot ( e4_dir_block v d leaf )
+    ? < slot 0 { ^ slot } {}
+    : i limit ( e4_dir_limit v slot iseed T )
+    ? < limit 0 { ^ ( fs_ecorrupt ) } {}
+    : ~ i off 0
+    ~ < off limit {
+        : i rl ( e4_dent_check v slot off limit )
+        ? < rl 0 { ^ ( fs_ecorrupt ) } {}
+        : i ino ( e4_c32 v slot off )
+        ? != ino 0 {
+            : i nl ( e4_c8 v slot + off 6 )
+            : i at ( vec_len [u] names )
+            : i base + + ( e4_slot_off v slot ) off 8
+            : ~ i q 0
+            ~ < q nl { ( vec_push [u] names ( vec_at [u] . v cbuf + base q ) ) = q + q 1 }
+            ( vec_push [i] hs ( e4_dirhash v names at nl hv ) )
+            ( vec_push [i] hs ino )
+            ( vec_push [i] hs ( e4_c8 v slot + off 7 ) )
+            ( vec_push [i] hs at )
+            ( vec_push [i] hs nl )
+        } {}
+        = off + off rl
+    }
+    : i cnt / ( vec_len [i] hs ) 5
+    ? < cnt 2 { ^ ( fs_ecorrupt ) } {}
+    // Sort record indices by hash (insertion sort: a block holds at most
+    // a few hundred records).
+    : ( Vec i ) ord ( vec_new [i] )
+    : ~ i k 0
+    ~ < k cnt { ( vec_push [i] ord k ) = k + k 1 }
+    = k 1
+    ~ < k cnt {
+        : i cur ( __e4_vi ord k )
+        : i ch ( __e4_vi hs * cur 5 )
+        : ~ i j - k 1
+        ~ & >= j 0 > ( __e4_vi hs * ( __e4_vi ord j ) 5 ) ch {
+            : b _s ( vec_set [i] ord + j 1 ( __e4_vi ord j ) )
+            = j - j 1
+        }
+        : b _t ( vec_set [i] ord + j 1 cur )
+        = k + k 1
+    }
+    : i m / cnt 2
+    : i h2 ( __e4_vi hs * ( __e4_vi ord m ) 5 )
+    : i hprev ( __e4_vi hs * ( __e4_vi ord - m 1 ) 5 )
+    // A run of equal hashes split across the two blocks is marked by bit
+    // 0 of the new block's key, so a lookup knows to look in both.
+    : i key ? == h2 hprev | h2 1 h2
+    : i nl ( __e4_dir_grow v d iseed )
+    ? < nl 0 { ^ nl } {}
+    // Rewrite both blocks.
+    : i r1 ( __e4_leaf_fill v d leaf hs names ord 0 m iseed )
+    ? < r1 0 { ^ r1 } {}
+    : i r2 ( __e4_leaf_fill v d nl hs names ord m cnt iseed )
+    ? < r2 0 { ^ r2 } {}
+    ^ ( __e4_dx_insert_entry v d parent proot ppos key nl iseed )
+}
+
+// Lay out records ord[from, to) into leaf `lblk`, packed.
+@ __e4_leaf_fill * Ext4Vol v Ext4Ino d i lblk ( Vec i ) hs ( Vec u ) names ( Vec i ) ord i from i to i iseed → i {
+    : i slot ( e4_dir_block v d lblk )
+    ? < slot 0 { ^ slot } {}
+    ( __e4_leaf_init v slot iseed )
+    : i limit ? . v csum - . v bs 12 . v bs
+    : ~ i off 0
+    : ~ i k from
+    ~ < k to {
+        : i r ( __e4_vi ord k )
+        : i nl ( __e4_vi hs + * r 5 4 )
+        : i rl ? == k - to 1 - limit off ( e4_rec_size nl )
+        ? > + off rl limit { ^ ( fs_ecorrupt ) } {}
+        ( __e4_dent_write v slot off ( __e4_vi hs + * r 5 1 ) rl names ( __e4_vi hs + * r 5 3 ) nl ( __e4_vi hs + * r 5 2 ) )
+        = off + off rl
+        = k + k 1
+    }
+    ( __e4_leaf_seal v slot iseed )
+    ^ 0
+}
+
+@ __e4_dx_add * Ext4Vol v Ext4Ino d ( Vec u ) name i noff i len i ino i ft i iseed → i {
+    : i s0 ( e4_dir_block v d 0 )
+    ? < s0 0 { ^ s0 } {}
+    : ( Vec i ) info ( vec_new [i] )
+    ? ! ( __e4_dx_root v s0 info ) { ^ ( fs_ecorrupt ) } {}
+    : i hv ( __e4_vi info 0 )
+    : i hash ( e4_dirhash v name noff len hv )
+    ? < hash 0 { ^ ( fs_eopnotsupp ) } {}
+    : ( Vec i ) node ( vec_new [i] )
+    : ( Vec i ) pos ( vec_new [i] )
+    : ~ i tries 0
+    ~ < tries 8 {
+        = tries + tries 1
+        : i rs ( e4_dir_block v d 0 )
+        ? < rs 0 { ^ rs } {}
+        : i levels ( e4_c8 v rs 30 )
+        : i rc ( __e4_dx_path v d hash levels iseed node pos )
+        ? < rc 0 { ^ rc } {}
+        : i leaf ( __e4_vi node + levels 1 )
+        : i r ( __e4_leaf_insert v d leaf name noff len ino ft iseed )
+        ? < r 0 { ^ r } {}
+        ? > r 0 { ^ 0 } {}
+        // The leaf is full. The deepest index level with room takes the
+        // split from the level below it.
+        : ~ i lv levels
+        ~ & >= lv 0 == ( __e4_dx_full v d ( __e4_vi node lv ) == lv 0 ) 1 { = lv - lv 1 }
+        ? == lv levels {
+            : i sp ( __e4_dx_split_leaf v d leaf ( __e4_vi node levels ) == levels 0 ( __e4_vi pos levels ) hv iseed )
+            ? < sp 0 { ^ sp } {}
+        } {
+            ? < lv 0 {
+                // Every index level is full, the root too: a level more.
+                : i maxlv ? != 0 & . v finc ( e4_inc_largedir ) 2 1
+                ? >= levels maxlv { ^ ( fs_enospc ) } {}
+                : i al ( __e4_dx_add_level v d iseed )
+                ? < al 0 { ^ al } {}
+            } {
+                // Split index node lv + 1 (full) into node lv (has room).
+                : i full ( __e4_vi node + lv 1 )
+                : i fs ( e4_dir_block v d full )
+                ? < fs 0 { ^ fs } {}
+                : i fc ( e4_c16 v fs 10 )
+                : i half / fc 2
+                : i hkey ( e4_c32 v fs + 8 * half 8 )
+                : i nn ( __e4_dx_new_node v d iseed )
+                ? < nn 0 { ^ nn } {}
+                : i mv ( __e4_dx_move v d full F half nn iseed )
+                ? < mv 0 { ^ mv } {}
+                : i ie ( __e4_dx_insert_entry v d ( __e4_vi node lv ) == lv 0 ( __e4_vi pos lv ) hkey nn iseed )
+                ? < ie 0 { ^ ie } {}
+            }
+        }
+    }
+    ^ ( fs_ecorrupt )
 }

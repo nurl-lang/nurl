@@ -39,6 +39,21 @@ $ `stdlib/hal/blockdev.nu`
 // silently closing one somebody else is using.
 @ blkfile_max → i { ^ 8 }
 
+// A power cut, for crash tests: after `n` more sector-run writes (to any
+// device) every write and flush is DROPPED while reporting success —
+// what a machine that loses power mid-transaction looks like to the
+// filesystem above. -1 (the default) never cuts.
+: ~ i g_blk_cut_left - 0 1
+
+@ blkfile_cut_after i n → v { = g_blk_cut_left n }
+
+@ __blkf_cut → b {
+    ? < g_blk_cut_left 0 { ^ F } {}
+    ? == g_blk_cut_left 0 { ^ T } {}
+    = g_blk_cut_left - g_blk_cut_left 1
+    ^ F
+}
+
 : ~ ( Vec i ) g_blkfd 0  // -1 = slot free
 : ~ ( Vec i ) g_blksectors 0
 : ~ ( Vec i ) g_blkro 0
@@ -156,6 +171,7 @@ $ `stdlib/hal/blockdev.nu`
     : i fd ( __blkf_fd dev )
     ? < fd 0 { ^ - 0 1 } {}
     ? == ( __blkf_get g_blkro dev ) 1 { ^ - 0 1 } {}
+    ? ( __blkf_cut ) { ^ nsec } {}
     : i want * nsec ( blk_sector_size )
     : i put ( nurl_pwrite # i32 fd # *u buf want * lba ( blk_sector_size ) )
     ? != put want { ^ - 0 1 } {}
@@ -166,5 +182,6 @@ $ `stdlib/hal/blockdev.nu`
     : i fd ( __blkf_fd dev )
     ? < fd 0 { ^ - 0 1 } {}
     ? == ( __blkf_get g_blkro dev ) 1 { ^ 0 } {}
+    ? == g_blk_cut_left 0 { ^ 0 } {}
     ^ ( nurl_fd_sync # i32 fd )
 }

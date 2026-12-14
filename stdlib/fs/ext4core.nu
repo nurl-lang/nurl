@@ -564,7 +564,12 @@ $ `stdlib/fs/fserr.nu`
         } {}
         = k + k 1
     }
-    ? < victim 0 { ^ - 0 1 } {}
+    // Every slot belongs to the open transaction. Callers keep far below
+    // that (they commit at e4_dirty_high); reaching it means an operation
+    // grew past what one transaction may hold, and carrying on would
+    // answer reads with stale bytes. The volume stops taking writes: the
+    // medium still holds the last commit, which is consistent.
+    ? < victim 0 { = . v dead T ^ - 0 1 } {}
     ? ! ( __e4_dev_read v . v cbuf * victim . v bs blk 1 ) {
         : b _e ( vec_set [i] . v cblk victim - 0 1 )
         : b _g ( vec_set [i] . v cage victim 0 )
@@ -596,7 +601,7 @@ $ `stdlib/fs/fserr.nu`
             = k + k 1
         }
     } {}
-    ? < slot 0 { ^ - 0 1 } {}
+    ? < slot 0 { = . v dead T ^ - 0 1 } {}
     ( __e4_zero . v cbuf * slot . v bs . v bs )
     = . v clock + . v clock 1
     : b _l ( vec_set [i] . v cblk slot blk )
@@ -605,6 +610,11 @@ $ `stdlib/fs/fserr.nu`
 }
 
 @ e4_slot_off * Ext4Vol v i slot → i { ^ * slot . v bs }
+
+// How many dirty blocks an operation may leave before the next operation
+// boundary commits them: half the cache, so one more operation (which
+// dirties far fewer than that) always fits.
+@ e4_dirty_high → i { ^ / ( e4_cache_slots ) 2 }
 
 // Mark a slot changed: it now belongs to the open transaction.
 @ e4_cache_dirty * Ext4Vol v i slot → v {
