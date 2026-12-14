@@ -134,7 +134,10 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
           FrameRelR ((s.ovars P).map (callRen fn.params args base)) (E.R.map β) m'
-            (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
+            (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' ∧
+          (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
+            HandRun f.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (callRen fn.params args base))
+              (E.R.map β) (callRen fn.params args base fn.params.length) m') := by
   let σ := callRen fn.params args base
   obtain ⟨L, hL⟩ := swps_ext σ (fnRun fn).vars hσ
   have hβ := swps_bij L
@@ -180,8 +183,15 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
       have e := hsv y hy; simp only [σ] at e; rw [← e]; exact hsl))
     (hJ.imp id fun h y hy hny hs => h y hy hny (by
       have e := hsv y hy; simp only [σ] at e; rw [← e]; exact hs))
-  refine ⟨o, b', ow, Dd, h1, h2, h3, ?_⟩
-  rwa [List.map_congr_left hsv] at h4
+  obtain ⟨h4, h5⟩ := h4
+  refine ⟨o, b', ow, Dd, h1, h2, h3, by rwa [List.map_congr_left hsv] at h4, ?_⟩
+  intro q C' hf
+  obtain ⟨hm, hh⟩ := h5 q C' hf
+  refine ⟨hm, ?_⟩
+  have e := hsv _ hm
+  simp only [σ] at e
+  rw [e, List.map_congr_left hsv] at hh
+  exact hh
 
 /-! ## The record at a call (AGORA-1199)
 
@@ -677,7 +687,10 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
       runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ E.R.map β) ∧
       FrameRelR ((s.ovars P).map (callRen fn.params args m.nv)) (E.R.map β) m'
-        (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
+        (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' ∧
+      (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
+        HandRun fc.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (callRen fn.params args m.nv))
+          (E.R.map β) (callRen fn.params args m.nv fn.params.length) m') := by
   obtain ⟨ξ0, Γ0, F0, Δ0, ht0, hi0⟩ := hR.typed ξ Γ F Δ ht hi
   have hT : TypedAt P m (.letcall x f args k) := ⟨ξ0, Γ0, F0, Δ0, ht0, hi0.toMInv⟩
   have hxl : x < m.nv := hi0.nvS x (by simp [Stmt.vars])
@@ -719,7 +732,7 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
           · have hyr := (hfr y hy hys sl (by simpa using hmy)).2.2 ho
             have hro := (startB_sound hstB).2.2.2.2.2 hJ
             rw [hyr, hro] at ho; cases ho)
-  exact ⟨s, fc, sm, as, β, o, b', ow, Dd, hs, hfc, hsm, hb0, hβ, hβv, h1, h2, h3, h4⟩
+  exact ⟨s, fc, sm, as, β, o, b', ow, Dd, hs, hfc, hsm, hb0, hβ, hβv, h1, h2, h3, h4.1, h4.2⟩
 
 /-- A typed call's result is a name the context does not bind yet. -/
 theorem letcall_ctx_none {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx} {x : Var}
@@ -773,7 +786,10 @@ theorem FnEmb.ok_program {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
           FrameRelR ((s.ovars P).map (callRen fn.params args m1.nv)) (E.R.map β) m'
-            (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
+            (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' ∧
+          (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
+            HandRun fc.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (callRen fn.params args m1.nv))
+              (E.R.map β) (callRen fn.params args m1.nv fn.params.length) m') := by
   obtain ⟨fn, hf, hok⟩ := hemb _ he
   refine ⟨fn, hf, fun mb hb => ?_⟩
   obtain ⟨Γ1, ht1, hi1, hc1, hcd1, hsc1, hz1⟩ := reach_ok hP hPc ht hcd hsc hi hc hz hs

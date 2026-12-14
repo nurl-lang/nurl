@@ -128,7 +128,53 @@ structure FnEmb where
   k0 : Nat := 0
   /-- each free's register, per slot it frees; none by default -/
   fregs : List (Var × Var) := []
+  /-- an owned result's hand-over (AGORA-1271): the operations after the
+      body's end `C`, `sink` of the result then `off`s, and the end of the
+      returning block they reach; none by default, the body ending there -/
+  fin : Option (List D.JOp × (Nat × Nat)) := none
 deriving Repr
+
+/-- The emitted hand-over of an owned result `res` to the caller (AGORA-1271):
+    `sink res`, then `off`s (of `res` and of registers). -/
+def handOps (res : D.Slot) (offs : List D.Slot) : List D.JOp := .sink res :: offs.map .off
+
+/-- An `off` of `res` or of a register of `R`. -/
+def offOfB (res : D.Slot) (R : List D.Slot) : D.JOp → Bool
+  | .off x => x == res || R.contains x
+  | _ => false
+
+/-- `q` is a hand-over of `res`, checked: `sink res`, then `off`s each of
+    `res` or a register of `R`. -/
+def handB (res : D.Slot) (R : List D.Slot) : List D.JOp → Bool
+  | .sink r :: os => r == res && os.all (offOfB res R)
+  | _ => false
+
+theorem offs_sound {res : D.Slot} {R : List D.Slot} :
+    ∀ {os : List D.JOp}, os.all (offOfB res R) = true →
+      ∃ offs : List D.Slot, os = offs.map .off ∧ ∀ r ∈ offs, r = res ∨ r ∈ R
+  | [], _ => ⟨[], rfl, by simp⟩
+  | o :: os, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨offs, rfl, ho⟩ := offs_sound h.2
+    cases o with
+    | off x =>
+      have hx : x = res ∨ x ∈ R := by simpa [offOfB] using h.1
+      refine ⟨x :: offs, rfl, fun r hr => ?_⟩
+      rcases List.mem_cons.mp hr with rfl | hr
+      · exact hx
+      · exact ho r hr
+    | _ => simp [offOfB] at h
+
+theorem handB_sound {res : D.Slot} {R : List D.Slot} {q : List D.JOp}
+    (h : handB res R q = true) : ∃ offs : List D.Slot, q = handOps res offs ∧ ∀ r ∈ offs, r = res ∨ r ∈ R := by
+  unfold handB at h
+  split at h
+  · rename_i r os
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    obtain ⟨offs, rfl, ho⟩ := offs_sound h
+    exact ⟨offs, rfl, ho⟩
+  · cases h
 
 /-- What a call of `fn` runs of it, in its own variables: its body inside its
     parameters' scopes (`wrapParams`), so that a `sink` parameter's drop at
@@ -288,6 +334,54 @@ theorem arrB_sound {cfg : D.CFG} {k0 : Nat} {J : Bool} {vs R : List Var} {fn : F
         rw [hr] at this
         simpa using this
 
+/-- The record's end, checked (AGORA-1271). With no hand-over, the body's end
+    `C` is the end of a returning block. With one, `fin = (q, C')`: the
+    function's result `res` (its slot `fn.params.length`) owns its value
+    (`fn.resOwn`, its drop flag set, the journal not compared), `q` hands it
+    over (`handB`: `sink res`, then `off`s of `res` and registers), a walk
+    runs `q` from `C` to `C'`, the end of a returning block, `res` is a slot
+    of the body's frame, and each other one is promised off at `C` (`KC.2`):
+    the block `sink res` takes is then `res`'s, the only flagged slot. -/
+def finB (E : FnEmb) (P : Prog) (cfg : D.CFG) (fn : Fn) (s : SK) : Bool :=
+  match E.fin with
+  | none => retAtB cfg E.C
+  | some (q, C') =>
+    fn.resOwn && ownOf E.own fn.params.length && !E.J && handB fn.params.length E.R q &&
+      wk cfg E.n E.C q C' && retAtB cfg C' && (s.ovars P).contains fn.params.length &&
+      (s.ovars P).all (fun x => x == fn.params.length || E.KC.2.contains x)
+
+/-- What `finB` states. -/
+def FinAt (E : FnEmb) (P : Prog) (cfg : D.CFG) (fn : Fn) (s : SK) : Prop :=
+  match E.fin with
+  | none => RetAt cfg E.C
+  | some (q, C') =>
+    fn.resOwn = true ∧ ownOf E.own fn.params.length = true ∧ E.J = false ∧
+      (∃ offs, q = handOps fn.params.length offs ∧
+        ∀ r ∈ offs, r = fn.params.length ∨ r ∈ E.R) ∧
+      Walk cfg E.C q C' ∧ RetAt cfg C' ∧ fn.params.length ∈ s.ovars P ∧
+      ∀ x ∈ s.ovars P, x ≠ fn.params.length → x ∈ E.KC.2
+
+theorem finB_sound {E : FnEmb} {P : Prog} {cfg : D.CFG} {fn : Fn} {s : SK}
+    (h : finB E P cfg fn s = true) : FinAt E P cfg fn s := by
+  unfold finB at h
+  unfold FinAt
+  split at h
+  · exact retAtB_sound h
+  · rename_i q C' hf
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, Bool.or_eq_true,
+      beq_iff_eq, List.contains_iff_mem] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
+    exact ⟨h1, h2, h3, handB_sound h4, wk_sound h5, retAtB_sound h6, h7,
+      fun x hx hne => (h8 x hx).resolve_left hne⟩
+
+/-- Either way the record ends at the end of a returning block. -/
+theorem FinAt.retAt {E : FnEmb} {P : Prog} {cfg : D.CFG} {fn : Fn} {s : SK}
+    (h : FinAt E P cfg fn s) : ∃ C, RetAt cfg C := by
+  unfold FinAt at h
+  split at h
+  · exact ⟨_, h⟩
+  · exact ⟨_, h.2.2.2.2.2.1⟩
+
 /-- The checks of one function, against its term `fn` and graph `ix`: what a
     call runs of it (`fnRun`) is read (`SK.ofStmt`), embedded from where its
     parameters have arrived (`preB`, `embBE`) to a returning block's end
@@ -302,7 +396,7 @@ def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap
     preB (embCfg cfgs maps ix) E.n E.k0 E.z0 &&
       embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
         E.C E.KC &&
-      retAtB (embCfg cfgs maps ix) E.C && endB E.R E.KC &&
+      finB E P (embCfg cfgs maps ix) fn s && endB E.R E.KC &&
         (E.J || noJpushB (embCfg cfgs maps ix)) &&
       s.callsB P (s.ovars P) E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
       s.vars.all (fun v => !E.R.contains v) &&
@@ -343,7 +437,7 @@ def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.Slot
     embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
       E.C E.KC = true ∧
     EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, E.k0) ([], E.z0) E.C E.KC ∧
-    RetAt (embCfg cfgs maps ix) E.C ∧ endB E.R E.KC = true ∧
+    FinAt E P (embCfg cfgs maps ix) fn s ∧ endB E.R E.KC = true ∧
     (E.J || noJpushB (embCfg cfgs maps ix)) = true ∧
     s.callsB P (s.ovars P) E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R) ∧
     (∀ r ∈ E.R, r ∉ s.vars) ∧
@@ -362,7 +456,7 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
     simp only [Bool.and_eq_true] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩, hR⟩, ha⟩ := h
     obtain ⟨hst, hmid⟩ := SK.ofStmt_sound hs
-    refine ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, retAtB_sound hret, hend, hJ, hc,
+    refine ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, finB_sound hret, hend, hJ, hc,
       fun x v hx => ?_, fun r hr hv => ?_, arrB_sound ha⟩
     rotate_left
     · have := List.all_eq_true.mp hR r hv
@@ -670,6 +764,53 @@ example : FnEmb.ok
       outHolds := [], nvars := 3,
       body := .block (.letv 2 (.pack [] .int [] 1 []) (.seq (.assign 0 (.var 2)) (.exit 0))) } =
       true := by
+  decide
+
+/-! ### An owned result handed over (AGORA-1271) -/
+
+/-- A function returning an owned vector it makes, `{ w = new; r = w; ^ }`
+    (`res` is `0`, `w` is `1`). -/
+private def newRetFn (resOwn : Bool) : Fn :=
+  { params := [], resTy := .vec .int, resOwn := resOwn, lends := [], rholds := [],
+    outHolds := [], nvars := 2,
+    body := .block (.seq (.letv 1 (.new .int) (.assign 0 (.var 1))) (.exit 0)) }
+
+/-- Its graph as tv emits it: one returning block, `w`'s block made in slot
+    `0` and moved to `RES` (slot `1`) where nurlc clears `w`'s flag, then the
+    `ret`'s hand-over `sink RES; off RES`. The map ties slot `0` to `w` and
+    `RES` to the result. -/
+private def newRetCfg : List D.FnCFG :=
+  [⟨2, [⟨[.new 0, .copy 1 0, .off 0, .sink 1, .off 1], [], true⟩], [⟨[.empty, .empty], [], 0⟩]⟩]
+
+/-- Its record: the body from the entry to `(0, 3)`, where `w` may differ and
+    is off (the ideal's scope end drops and clears it, which the binary need
+    not), then the hand-over `[.sink 0, .off 0]` to the block's end. -/
+private def newRetEmb (fin : Option (List D.JOp × (Nat × Nat))) : FnEmb :=
+  { J := false, own := [0, 1], rv := [], regs := [], n := 6,
+    e := .block (.seq (0, 3) (nat_lit 2, nat_lit 2) (.bind [.new 1] (0, 1) (nat_lit 0, nat_lit 1)
+      (.scope (0, 3) (nat_lit 0, nat_lit 2) [] (.assign [.copy 0 1, .off 1]))) (.exit [])),
+    z0 := ofMask 1, C := (0, 3), KC := (ofMask 2, ofMask 2), R := [], fin := fin }
+
+/-- The record with its hand-over is accepted. -/
+example : (newRetEmb (some ([.sink 0, .off 0], (0, 5)))).ok [] newRetCfg [⟨2, [1, 0]⟩] 0
+    (newRetFn true) = true := by
+  decide
+
+/-- Without it the body does not end where the function returns: refused. -/
+example : (newRetEmb none).ok [] newRetCfg [⟨2, [1, 0]⟩] 0 (newRetFn true) = false := by
+  decide
+
+/-- A graph whose `ret` sinks `w`'s slot instead of `RES` (`sink 0`): the
+    walk runs `[.sink 1, .off 0]`, a `sink` of `w`, not of the result, and
+    the record is refused (`handB`). -/
+example : (newRetEmb (some ([.sink 1, .off 0], (0, 5)))).ok []
+    [⟨2, [⟨[.new 0, .copy 1 0, .off 0, .sink 0, .off 1], [], true⟩], [⟨[.empty, .empty], [], 0⟩]⟩]
+    [⟨2, [1, 0]⟩] 0 (newRetFn true) = false := by
+  decide
+
+/-- A hand-over in a function whose result is not owned is refused. -/
+example : (newRetEmb (some ([.sink 0, .off 0], (0, 5)))).ok [] newRetCfg [⟨2, [1, 0]⟩] 0
+    (newRetFn false) = false := by
   decide
 
 end D.Tie

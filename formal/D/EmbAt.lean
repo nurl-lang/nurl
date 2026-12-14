@@ -1,6 +1,7 @@
 module
 
 public import D.EmbRun
+public import D.ResHand
 
 @[expose] public section
 
@@ -731,10 +732,13 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
           FrameRelR ((s.ovars P).map β) (E.R.map β) m' (regsOff (E.R.map β) (wipeSt Dd b'))
-            ownMap' := by
+            ownMap' ∧
+          (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
+            HandRun f.cfg (fun x => β (sm.φ x)) ((s.ovars P).map β) (E.R.map β)
+              (β fn.params.length) m') := by
   obtain ⟨s, hs, hst, hmid, ⟨b, st0, hb, hpre, hst0, hoff⟩, -, he, hret, hend, hJ, hc, hrv, hd,
     ⟨b1, as, hb1, hpre1, hn, has, har, hJa, hstB⟩⟩ := hH
-  obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret
+  obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret.retAt.choose_spec
   rw [hcfg] at hb hpre he hJ hb1
   rw [hb] at hb1
   have e1 : b1 = b := (Option.some.inj hb1).symm
@@ -838,7 +842,39 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
       hIs hwf hcl (fun x hx => by rw [hS'] at hx; exact hx) hag hr'
   rw [hcfg'] at hq
   obtain ⟨o, ho, ho'⟩ := D.PathPre_ren hq
-  exact ⟨o, b', ow', Dd, ho, ho' ▸ hqb, hD, hrel⟩
+  refine ⟨o, b', ow', Dd, ho, ho' ▸ hqb, hD, hrel, ?_⟩
+  -- an owned result handed over (AGORA-1271)
+  intro qf C' hfin
+  have hF : FinAt E P (f.cfg.ren sm.φ) fn s := hcfg ▸ hret
+  unfold FinAt at hF
+  rw [hfin] at hF
+  obtain ⟨-, -, hJf, ⟨offs, rfl, hoffs⟩, hwf', -, hresS, hothS⟩ := hF
+  refine ⟨hresS, ?_⟩
+  have hwh := hwf'.ren (φ := β)
+  have ehand : (handOps fn.params.length offs).map (D.JOp.ren β) =
+      handOps (β fn.params.length) (offs.map β) := by
+    simp [handOps, D.JOp.ren]
+  rw [ehand] at hwh
+  rw [hJf] at he' hag
+  have hJ'' : ∀ ops, D.PathPre ((f.cfg.ren sm.φ).ren β) 0 ops →
+      ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f := hJ'.resolve_left (by simp [hJf])
+  obtain ⟨q2, bb, blk, v, ow2, Dd2, hq2, hqb2, hv2, hl2, hst2, hmap2, hrun2, hnot2, hD2, hrel2⟩ :=
+    stepsK_emb_hand hP hrvR I hI hstep hpres hb0' hflags hpre.ren hst0' hoff' he' hKC hJ'' hrun'
+      hIs hwf hcl (fun x hx => by rw [hS'] at hx; exact hx) hag hr' hwh
+      (fun r hr => by
+        obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr
+        rcases hoffs r0 h0 with rfl | h
+        · exact .inl rfl
+        · exact .inr (List.mem_map_of_mem h))
+      (List.mem_map_of_mem hresS)
+      (fun x hx hne => by
+        obtain ⟨x0, h0, rfl⟩ := List.mem_map.mp hx
+        exact List.mem_map_of_mem (hothS x0 h0 (fun e => hne (by rw [e]))))
+  rw [hcfg'] at hq2
+  obtain ⟨o', ho1, ho2⟩ := D.PathPre_ren hq2
+  obtain ⟨o1, o2, rfl, e1, e2⟩ := List.map_eq_append_iff.mp ho2.symm
+  exact ⟨o1, o2, bb, blk, v, ow2, Dd2, offs.map β, ho1, by rw [e1]; exact hqb2, e2, hv2, hl2,
+    hst2, hmap2, hrun2, hnot2, hD2, hrel2⟩
 
 /-- **The record, run renamed, on a typed store.** `FnEmb.ok_run` for the body
     with its variables renamed by a bijection: A2's run invariant, renamed. -/
@@ -866,7 +902,10 @@ theorem FnEmb.ok_run_at {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
           FrameRelR ((s.ovars P).map β) (E.R.map β) m' (regsOff (E.R.map β) (wipeSt Dd b'))
-            ownMap' := by
+            ownMap' ∧
+          (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
+            HandRun f.cfg (fun x => β (sm.φ x)) ((s.ovars P).map β) (E.R.map β)
+              (β fn.params.length) m') := by
   obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hstB, hrun⟩ :=
     (FnEmb.ok_sound hok).sim_ren hchk hl hβ
   refine ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hstB, ?_⟩
@@ -1045,7 +1084,10 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
           FrameRelR ((s.ovars P).map (callRen fn.params args base)) (E.R.map β) m'
-            (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
+            (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' ∧
+          (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
+            HandRun f.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (callRen fn.params args base))
+              (E.R.map β) (callRen fn.params args base fn.params.length) m') := by
   let σ := callRen fn.params args base
   obtain ⟨L, hL⟩ := swps_ext σ (fnRun fn).vars hσ
   have hβ := swps_bij L
@@ -1067,7 +1109,14 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
     (fun p hp q hq hpq => by rw [hsink p hp, hsink q hq]; exact hdj p hp q hq hpq)
     (fun y hy hny sl hsl => hm y hy hny sl (by have e := hsv y hy; simp only [σ] at e; rw [← e]; exact hsl))
     (hJ.imp id fun h y hy hny => by have e := hsv y hy; simp only [σ] at e; rw [e]; exact h y hy hny)
-  refine ⟨o, b', ow, Dd, h1, h2, h3, ?_⟩
-  rwa [List.map_congr_left hsv] at h4
+  obtain ⟨h4, h5⟩ := h4
+  refine ⟨o, b', ow, Dd, h1, h2, h3, by rwa [List.map_congr_left hsv] at h4, ?_⟩
+  intro q C' hf
+  obtain ⟨hm, hh⟩ := h5 q C' hf
+  refine ⟨hm, ?_⟩
+  have e := hsv _ hm
+  simp only [σ] at e
+  rw [e, List.map_congr_left hsv] at hh
+  exact hh
 
 end D.Tie
