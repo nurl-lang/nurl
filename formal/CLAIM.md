@@ -1417,8 +1417,9 @@ the LLVM / C11 memory model rather than redefining it.
   `[lo, B)`, and `D.RangeVersion.step_keeps_start` that its `+1` step keeps
   it at or above `lo`. An access whose index is the counter times a stride,
   `m * (iv + c0) + c1` (AGORA-1198: a row-major column), has a guard of its
-  own (`lo`, `B`, `c0` and `m` in `[-2^30, 2^30)`, `m >= 0`, the column's
-  first index `>= 0` and its last `< len`), and
+  own (`lo`, `B`, `c0` and `m` in `[-2^30, 2^30)`, `m >= 0`, the outer
+  offset `c1` in `[-2^62, 2^62)`, the column's first index `>= 0` and its
+  last `< len`), and
   `D.RangeVersion.stride_index_below_length` proves its statement true the
   same way. That the counter changes only at that step, and
   that the bound and the offsets are fixed in the loop (nurlc's
