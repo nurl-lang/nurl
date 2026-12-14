@@ -12,3 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - First version (AGORA-1247): `push`, `deploy` (`--port`, `--env`,
   `--memory`, guest arguments after `--`, `--wait` / `--timeout`),
   `logs`, `ls`, `rm`, `rmi`.
+- Volumes (AGORA-1275): `volume create NAME --size MB`, `volume ls`,
+  `volume rm NAME`, `volume import NAME DIR` (a one-off guest with the
+  volume attached copies DIR in; the guest formats a blank volume ext4),
+  and `deploy --volume NAME:/PATH[:ro]`.

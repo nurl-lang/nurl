@@ -36,8 +36,19 @@ ukcloud deploy IMAGE.elf NAME [-- ARG…]  push, then start it as instance NAME
         --timeout S        how long to wait (30 to start, 300 with --wait)
 ukcloud logs   NAME                      the instance's console
 ukcloud ls                               instances and their state
+        --volume NAME:/PATH[:ro]
+                           attach a volume, mounted in the guest at
+                           PATH (repeatable)
 ukcloud rm     NAME                      delete an instance
 ukcloud rmi    NAME[:TAG]                delete an image
+ukcloud volume create NAME --size MB     a new volume (blank: the first
+                                         guest to mount it formats it)
+ukcloud volume ls                        volumes, sizes and states
+ukcloud volume rm NAME                   delete a volume
+ukcloud volume import NAME DIR           fill a volume with DIR
+        --toolchain DIR    the NURL checkout that builds the import
+                           guest (default: $NURL_HOME, else the first
+                           directory upward from here that has one)
 ```
 
 `UKC_TOKEN` (or `UNIKRAFT_API_TOKEN`) holds the API token, and
@@ -56,6 +67,32 @@ host                              PQ?  group
 web.internal                      PQ   X25519MLKEM768   (certificate UNTRUSTED here)
 [nurl-exit] 0
 ```
+
+## Volumes
+
+A volume is a virtio-blk disk the platform attaches to an instance and
+names on the guest's command line (`vfs.fstab="bd0:/www:ext4:…"`). The
+guest mounts it there with its ext4 driver (stdlib/fs/ext4*.nu) and
+formats it when it is still blank. Unikraft Cloud has no upload API, so
+`volume import` does what Unikraft's own tooling does: it starts a
+one-off guest with the volume attached. The directory travels INSIDE that
+guest's image (`build_unikernel.sh --fs DIR`), so no port is opened and
+nothing listens. The guest copies the tree in, keeping each file's
+modification time, exits with its own status, and is deleted with its
+image:
+
+```console
+$ ukcloud volume create www --size 64
+uninitialized
+$ ukcloud volume import www ./site
+building the import guest…
+import: 412 files, 37 directories, 18342776 bytes, 0 failed
+[nurl-exit] 0
+$ ukcloud deploy nproxy.elf web --port 443:8080 --env NPROXY_CONFIG=/nproxy.toml --volume www:/www:ro
+```
+
+The import needs the NURL toolchain (it builds a guest); everything else
+needs only the API token.
 
 ## What the platform does with a port
 
