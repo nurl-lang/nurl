@@ -623,6 +623,7 @@ theorem _root_.A2.Step.cellKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : S
   | seqP _ ih => exact ih
   | letv _ he => exact he.cellKeep _
   | letvP _ => exact CellKeep.refl _
+  | letvU _ => exact CellKeep.slots (Nat.le_refl _) (fun _ hc => .inl (CellAt.set_none (CellAt.of_st rfl hc))) rfl
   | letcall _ _ hbp =>
     exact CellKeep.shrink (BindParams.grows hbp).nid
       (fun _ hc => .inl (hbp.cellSt (CellAt.set_none (CellAt.set_none (CellAt.of_st rfl hc)))))

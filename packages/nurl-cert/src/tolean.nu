@@ -2386,10 +2386,17 @@ $ `coreir.nu`
         } {}
     } {}
     ? ( __eq k `none` ) {
-        // a slot not yet given a value: only a scalar's is translated
+        // a slot not yet given a value: a scalar's, or (AGORA-1257) an owner
+        // declared before its value, `.undef` of its type (A2's
+        // `StmtT.letu`, which asks the type to own, hold no view and no
+        // destructor value: the checker refuses any other); the values
+        // layer has no such binding yet
         ? != dest ( __nil ) {
             : String lt \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
-            ? ! ( __eq ( string_data lt ) `.int` ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
+            ? ! ( __eq ( string_data lt ) `.int` ) {
+                ? g_tl_vals { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
+                ^ @ !String String { T ( __f1 `.undef %` ( string_data lt ) ) }
+            } {}
         } {}
         // (values: the join's declaration holds a 0 of its type until an arm
         // gives it its value, an `i64` 0 when it has none - a `void` join,

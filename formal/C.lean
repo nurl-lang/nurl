@@ -33,6 +33,7 @@ public import C.ResultWitness
 public import C.TailWitness
 public import C.GiveWitness
 public import C.TakeSWitness
+public import C.UndefWitness
 public import C.Caps3
 
 @[expose] public section

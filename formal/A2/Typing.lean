@@ -4599,6 +4599,7 @@ def Rhs.vars : Rhs → List Var
   | .expr e => e.vars
   | .new _ => []
   | .slit _ => []
+  | .undef _ => []
   | .var y => [y]
   | .borrow y => [y]
   | .at y i => y :: i.vars

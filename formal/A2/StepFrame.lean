@@ -263,6 +263,11 @@ theorem step_new {P : Prog} {m m' : Mem} {s s' : Stmt} (hst : Step P m s (.ok m'
     by_cases hvx : v = x
     · subst hvx; simp [Stmt.spine]
     · simp [upd_ne _ _ hvx, evalR_none he h] at h'
+  | @letvU x _ _ _ =>
+    cases hr; intro v h h'
+    by_cases hvx : v = x
+    · subst hvx; simp [Stmt.spine]
+    · simp [Mem.set, upd_ne _ _ hvx, h] at h'
   | @letcall _ x _ _ _ fn _ _ hb =>
     cases hr; intro v h h'
     rw [callStmt, Stmt.spine, Stmt.spine, callIn_spine]

@@ -80,6 +80,9 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @letak _ Γ Δ F x y k Ey t hks hx _ _ _ _ _ _ _ _ _ ih =>
     intro _ h
     exact FreshOK.exitScope (ih hks (h.arcKeep hx)) x
+  | @letu _ Γ Δ F x t k hks hx _ _ _ _ _ _ ih =>
+    intro _ h
+    exact FreshOK.exitScope (ih hks (h.bind hx (FreshE.of_ownSlot (by simp [Mode.ownSlot])))) x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hr.freshOK h

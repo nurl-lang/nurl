@@ -502,6 +502,9 @@ theorem fns_step {P : Prog} (hP : ProgFns A P) {m : Mem} {s : Stmt} {r : Res} (h
     intro hm hs; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     obtain ⟨hv, hm1⟩ := he.fns hm hs.1
     exact ⟨hm1.set (fun V e => by cases e; exact hv), hs.2⟩
+  | letvU _ =>
+    intro hm hs; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
+    exact ⟨hm.set (fun V e => by cases e), hs.2⟩
   | letvP _ =>
     intro hm _; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     exact hm
@@ -797,6 +800,7 @@ theorem step_agree {P P' : Prog} (hag : Agree A P P') {m : Mem} {s : Stmt} {r : 
   | seqP _ ih => intro hm hs; exact .seqP (ih hm hs.1)
   | letv h1 h2 => intro _ _; exact .letv h1 h2
   | letvP h1 => intro _ _; exact .letvP h1
+  | letvU h1 => intro _ _; exact .letvU h1
   | letcall hf h1 h2 => intro _ hs; exact .letcall ((hag _ hs.1).trans hf) h1 h2
   | scopeSkip h1 h2 => intro _ _; exact .scopeSkip h1 h2
   | scopeIn _ ih => intro hm hs; exact .scopeIn (ih hm hs)

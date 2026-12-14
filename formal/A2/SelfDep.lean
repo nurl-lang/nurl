@@ -353,6 +353,9 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
   | @letak _ Γ Δ F x y k Ey t hks hx _ hy _ _ _ _ _ _ _ ih =>
     intro _ hw h
     exact (ih hks (hw.arcKeep hx) (h.arcKeep ⟨Ey, hy⟩)).exitScope x
+  | @letu _ Γ Δ F x t k hks hx _ _ _ _ _ _ ih =>
+    intro _ hw h
+    exact (ih hks (hw.add hx (fun hl => by simp at hl)) (h.add hx (fun hl => by simp at hl))).exitScope x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ hw h
     obtain ⟨hw1, hdom, _, hEr⟩ := hr.wf hw

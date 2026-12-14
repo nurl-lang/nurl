@@ -155,6 +155,7 @@ theorem Step.borFree {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     have := EvalR.borFree he hb
     exact this.1.set _ (SlotFree.ids this.2)
   | letvP _ => exact hb
+  | letvU _ => exact hb.set _ (SlotFree.none _)
   | letcall _ _ hbp =>
     exact (((BindParams.borFree hbp hb).set _ (SlotFree.none _)).set _ (SlotFree.none _)).of_st rfl
   | scopeSkip _ _ => exact (hb.of_st rfl).remove _

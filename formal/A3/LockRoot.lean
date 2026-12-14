@@ -316,6 +316,12 @@ theorem Step.keepSlot {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     show (m'.set x _).st y = _
     rw [Mem.set_st, upd_ne _ _ hyn.1, EvalR.st_ne he hyn.2.1]
   | letvP _ => intro _ _ _ _ _ _ _ _; exact ⟨rfl, fun _ _ he => by cases he⟩
+  | @letvU x t s hx =>
+    intro _ y o w hy _ hyn _
+    simp only [Stmt.nm, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    refine ⟨?_, fun _ _ he' => by cases he'; nm_close⟩
+    show (Mem.set _ x _).st y = _
+    rw [Mem.set_st, upd_ne _ _ hyn.1]
   | @letcall m' x f args s fn hf hx hb =>
     intro _ y o w hy _ hyn hlt
     simp only [Stmt.nm, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
@@ -1058,6 +1064,8 @@ theorem Step.lkRoots {P : Prog} (hP : ProgOK P) {m m' : Mem} {s s' : Stmt} (h : 
   | seqSkip =>
     cases hr; rintro ⟨_, _, _, _, ht⟩ _ _ _ _; exact lkRoots_nil _ _ (lfr_src ht.seq_src)
   | letv _ _ =>
+    cases hr; rintro ⟨_, _, _, _, ht⟩ _ _ _ _; exact lkRoots_nil _ _ (by simp [Stmt.lfr, lfr_src ht.letv_src])
+  | letvU _ =>
     cases hr; rintro ⟨_, _, _, _, ht⟩ _ _ _ _; exact lkRoots_nil _ _ (by simp [Stmt.lfr, lfr_src ht.letv_src])
   | iteT _ _ =>
     cases hr; rintro ⟨_, _, _, _, ht⟩ _ _ _ _; exact lkRoots_nil _ _ (lfr_src ht.ite_src.1)

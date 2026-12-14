@@ -10929,6 +10929,32 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
         · exact Or.inr (hXm d hd)⟩
       ⟨by rw [hzt', hyt']; exact hdf.1, fun g hg _ => by cases sw <;> cases hg⟩ tb (EndOK.lift h abk hbx he)
       (not_mem_assigns_rename h.inj hna)
+  | @letu _ Γ Δ F x t k hks hx hxF hok how hnd hk hpe ih =>
+    -- AGORA-1257: an owner declared before its value; of a type that holds
+    -- no view, its entry is placed as it is
+    intro _ hab hw hn hfo hsd hT hvs
+    have hwx := hw.add hx (E := ⟨t, .own, false, [], [], false, false, false, false⟩) (fun hl => by simp at hl)
+    have hnx := NameWF.setE (E := ⟨t, .own, false, [], [], false, false, false, false⟩) hn
+      (fun Ex h => by rw [hx] at h; cases h) (fun Ex h => by rw [hx] at h; cases h)
+      (fun _ _ d hd _ _ _ => by simp [Entry.vdeps] at hd)
+    have habx := hab.add hab hx (E := ⟨t, .own, false, [], [], false, false, false, false⟩) (Or.inl rfl)
+    have hsdx := hsd.add hx (E := ⟨t, .own, false, [], [], false, false, false, false⟩) (fun hl => by simp at hl)
+    obtain ⟨tk, abk⟩ := ih hks habx hwx hnx (hfo.bind hx (FreshE.of_ownSlot (by simp [Mode.ownSlot]))) hsdx
+      (fun ht => (hT ht.letv).sub (fun g hg => by simp [Stmt.calls, hg]))
+      (fun v hv => hvs v (by simp [Stmt.vars, hv]))
+    have hnpx := hab.notPiFresh hx
+    have hnrx := hab.notRegFresh hx
+    have tk := tk.mono (S.liftX_under h (hab.fresh hx) hnrx)
+    have hbx := hab.fresh hx
+    refine ⟨?_, abk.exitScope hbx hnrx⟩
+    rw [canon_exitScopes h abk (Or.inl hbx) (hab.notRegFresh hx)]
+    rw [canon_setEs h _ hnpx] at tk
+    have hE0 : S.subE (S.liftE x ⟨t, .own, false, [], [], false, false, false, false⟩) =
+        ⟨t, .own, false, [], [], false, false, false, false⟩ := by
+      simp [liftE, subE, ownHeld, how.2, liftMode, rds, Mode.ownSlot]
+    rw [hE0] at tk
+    exact StmtT.letu (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
+      hok how hnd tk (EndOK.lift h abk hbx hpe)
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr hk hpe hnd ih =>
     intro _ hab hw hn hfo hsd hT hvs
     obtain ⟨E', hr', hE'⟩ := RhsT.ren h hab hfo hr (fun v hv => (hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv]))))

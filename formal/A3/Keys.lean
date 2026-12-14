@@ -378,6 +378,7 @@ theorem Step.keys {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) (
     obtain ⟨h1, h2⟩ := EvalR.keys he hk
     exact h1.set _ (fun w hw => by cases hw; exact h2)
   | letvP _ => exact hk
+  | letvU _ => exact hk.set _ (fun _ h => by cases h)
   | letcall _ _ hb =>
     have h1 := BindParams.keys hb hk
     exact ((h1.set _ (fun _ h => by cases h)).set _ (fun _ h => by cases h)).of_eq rfl rfl rfl (Nat.le_refl _)

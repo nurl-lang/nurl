@@ -2775,6 +2775,19 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- destructor, a struct's glue), wherever it came from
       (hnd : E.mode = .own → E.ty.holdsDtor = false := by no_dtor) :
       StmtT P ξ Γ F (.letv x r s) (exitScope x Δ)
+  /-- AGORA-1257: an owner declared before its value (`Rhs.undef`, nurlc's
+      `let x none` of an owned type at the join of a value-producing `?` or
+      `??`): its entry is dead and holds nothing, its slot owns nothing
+      (`Step.letvU`), and the first `assign` gives it a value (`assign`
+      revives a dead owner). No `RhsT` types it: every right-hand side makes
+      a live entry (`RhsT.out`). Of a type that holds no view: a call that
+      places it keeps its entry as it is (`S.liftE`). -/
+  | letu {Γ Δ : Ctx} {F : List Var} {x : Var} {t : Ty} {s : Stmt}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hok : t.ok = true) (how : t.owning = true ∧ t.holdsView = false) (hnd : t.holdsDtor = false)
+      (hb : StmtT P (ξ.under x) (setE Γ x ⟨t, .own, false, [], [], false, false, false, false⟩) F s Δ)
+      (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (.undef t) s) (exitScope x Δ)
   /-- AGORA-1173 (Agora #799): a literal of an owner `y`, moved into its
       first field, keeps what viewed `y`: it views it in `x`, which owns
       `y`'s value now (`keepCtx`), as nurlc keeps it. The second field `z`

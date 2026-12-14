@@ -403,6 +403,7 @@ theorem Step.cells {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) 
     obtain ⟨hv, hm⟩ := EvalR.cells he hb
     exact (hm.mono fun _ h => .letv h).set fun ho _ hw => by cases hw; exact (hv ho).mono fun _ h => .letv h
   | letvP _ => exact StoreGood.self
+  | letvU _ => exact StoreGood.self.set_none
   | letcall _ _ hbp => exact ((BindParams.storeGood hbp StoreGood.self).set_none.set_none).congr rfl rfl
   | scopeSkip _ _ => exact (StoreGood.self.congr rfl rfl).remove
   | scopeIn _ ih => exact ih.mono fun _ h => .scope h

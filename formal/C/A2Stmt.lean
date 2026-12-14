@@ -2437,6 +2437,15 @@ theorem chkSrc {chk b : Bool} (h : (!chk || b) = true) (hc : chk = true ∨ b = 
 theorem chkSrc' {chk b : Bool} (h : chk = false ∨ b = true) (hc : chk = true ∨ b = true) : b = true := by
   cases chk <;> simp_all
 
+/-- AGORA-1257: the type of an owner declared before its value
+    (`Rhs.undef`), for any other right-hand side none. -/
+def _root_.A2.Rhs.undefTy : Rhs → Option Ty
+  | .undef t => some t
+  | _ => none
+
+theorem _root_.A2.Rhs.undefTy_some {r : Rhs} {t : Ty} (h : r.undefTy = some t) : r = .undef t := by
+  cases r <;> simp_all [Rhs.undefTy]
+
 def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var) : CtxT Entry → List Var → Stmt → Option (CtxT Entry)
   | T, _, .skip => some T
   | T, F, .seq a b =>
@@ -2445,6 +2454,15 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | none => none) else none
   | T, F, .letv x r s =>
     if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F then
+      match r.undefTy with
+      | some t =>
+        -- AGORA-1257: an owner declared before its value (`StmtT.letu`)
+        if decide (t.ok = true ∧ (t.owning = true ∧ t.holdsView = false) ∧ t.holdsDtor = false) then
+          match checkStmt2Tc chk P RT C D (T.set x (some ⟨t, .own, false, [], [], false, false, false, false⟩)) F s with
+          | some TΔ => exitScopeTree TΔ x
+          | none => none
+        else none
+      | none =>
       match RT T F r with
       | some (E, T1) =>
         if decide (E.mode = .own → E.ty.holdsDtor = false) then
@@ -2768,6 +2786,26 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
     · rename_i hc
       obtain ⟨hsrc, hx, hF⟩ := hc
       have hsrc := chkSrc hsrc (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
+      split at h
+      · -- AGORA-1257: an owner declared before its value
+        rename_i t hu
+        obtain rfl := Rhs.undefTy_some hu
+        split at h
+        · rename_i ht
+          obtain ⟨hok, ⟨how, hnv⟩, hnd⟩ := of_decide_eq_true ht
+          split at h
+          · rename_i T0 h0
+            have hset : (T.set x (some ⟨t, .own, false, [], [], false, false, false, false⟩)).get =
+                setE T.get x ⟨t, .own, false, [], [], false, false, false, false⟩ := set_get_eq_upd
+            have hs2 : Supported2 (T.set x (some ⟨t, .own, false, [], [], false, false, false, false⟩)).get D := by
+              rw [hset]; exact supported2_setE hs (hD x (by simp [Stmt.vars])) _
+            obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs2 (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
+            rw [hset] at t0
+            obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
+            rw [hΔ]
+            exact ⟨.letu hsrc hx hF hok ⟨how, hnv⟩ hnd t0 he, supported2_exitScope s0 x⟩
+          · cases h
+        · cases h
       split at h
       · rename_i E T1 hr
         split at h

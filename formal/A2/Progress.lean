@@ -627,6 +627,10 @@ theorem progress_takeB {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv
     exact ⟨_, Step.takeB hn hev hno hmy hr⟩
   · exact ⟨_, Step.takeBOOB hev hno (by omega)⟩
 
+/-- A binding the context does not have holds no slot. -/
+theorem MInv.st_none {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x = none) : m.st x = none := by
+  have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
+
 /-- Progress for every statement but a call, given the call case: it has
     finished, waits, is about to take an exit (Agora #871: inside a block,
     which takes it), or steps. -/
@@ -698,6 +702,8 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     cases res with
     | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
+  | @letu _ Γ Δ F x t k _ hx _ _ _ _ _ _ =>
+    exact fun _ hi => Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvU (hi.toMInv.st_none hx)⟩
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ hx _ hy hys hzz hzl hzk hH hsw _ _ _ =>
     intro m hcd hi
     obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH hsw

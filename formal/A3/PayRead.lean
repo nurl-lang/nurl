@@ -1535,6 +1535,9 @@ theorem Step.rep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) {k
     refine ⟨_, .letv (by simp [mrep, hx]) (EvalR.rep_ok he hf hq fun h => hB (.letv h)), ?_, .refl _⟩
     rw [mrep_set]; rfl
   | letvP he => exact ⟨_, .letvP (EvalR.rep_panic he hf hq fun h => hB (.letv h)), rfl⟩
+  | letvU hx =>
+    refine ⟨_, .letvU (by simp [mrep, hx]), ?_, .refl _⟩
+    rw [mrep_set]; rfl
   | @letcall m' x f args s fn hP hx hbp =>
     refine ⟨_, .letcall hP (by simp [mrep, hx]) (BindParams.rep hbp), ?_, .refl _⟩
     change _ = { mrep k q ((m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩) with

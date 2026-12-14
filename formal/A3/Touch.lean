@@ -387,6 +387,7 @@ theorem TypedAt.letv_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
     obtain ⟨_, hr, _⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
     exact ⟨_, hi, rhsT_rLive hr⟩
   | letks => cases hs; exact ⟨_, hi, by cases ‹Bool› <;> exact True.intro⟩
+  | letu => cases hs; exact ⟨_, hi, True.intro⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 

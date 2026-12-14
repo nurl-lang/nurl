@@ -141,6 +141,8 @@ theorem Step.st_frame {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     List.not_mem_nil, or_false] at hw
   case letv _ hr | letd _ hr =>
     simp only [Mem.set, upd, hw.1.1, ↓reduceIte]; exact hr.st_frame w hw.1.2
+  case letvU =>
+    simp_all [Mem.set, upd]
   case assign _ hr _ _ =>
     simp only [Mem.set, upd, hw.1, ↓reduceIte]; exact hr.st_frame w hw.2
   case letcall _ _ hb =>

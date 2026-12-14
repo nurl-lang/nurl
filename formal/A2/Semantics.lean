@@ -1135,6 +1135,7 @@ def Rhs.rename (ρ : Var → Var) : Rhs → Rhs
   | .expr e => .expr (e.rename ρ)
   | .new t => .new t
   | .slit bs => .slit bs
+  | .undef t => .undef t
   | .var y => .var (ρ y)
   | .borrow y => .borrow (ρ y)
   | .at y i => .at (ρ y) (i.rename ρ)
@@ -1455,6 +1456,10 @@ inductive Step (P : Prog) : Mem → Stmt → Res → Prop
       Step P m (.letv x r s) (.ok (m'.set x ⟨o, some v⟩) (.scope x s))
   | letvP {m : Mem} {x : Var} {r : Rhs} {s : Stmt} :
       EvalR m r .panic → Step P m (.letv x r s) (.panic m)
+  /-- AGORA-1257: an owner declared before its value: its slot owns and
+      holds nothing, as a moved-out owner's, until an `assign` fills it. -/
+  | letvU {m : Mem} {x : Var} {t : Ty} {s : Stmt} :
+      m.st x = none → Step P m (.letv x (.undef t) s) (.ok (m.set x ⟨true, none⟩) (.scope x s))
   | letcall {m m' : Mem} {x : Var} {f : Nat} {args : List Var} {s : Stmt} {fn : Fn} :
       P[f]? = some fn → m.st x = none →
       BindParams m fn.params args m.nv 0 m' →

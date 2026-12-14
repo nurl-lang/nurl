@@ -261,6 +261,7 @@ theorem Step.lifts {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) 
   | letv hx he =>
     exact ⟨_, GhostRel.refl _, Step.letv (m := liftMem a2 m) hx (EvalR.lift he a2 hd)⟩
   | letvP he => exact Step.letvP (EvalR.liftP he a2)
+  | letvU hx => exact ⟨_, GhostRel.refl _, Step.letvU (m := liftMem a2 m) hx⟩
   | letcall hfn hx hb =>
     exact ⟨_, GhostRel.refl _, Step.letcall (m := liftMem a2 m) hfn hx (BindParams.lift hb a2)⟩
   | scopeSkip hx hdr =>

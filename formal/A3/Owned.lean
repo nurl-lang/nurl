@@ -241,6 +241,7 @@ theorem Step.ownedId {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     · exact (EvalR.ownedId he hb).1 ho i hiv
     · exact ((EvalR.ownedId he hb).2 i hi).imp_right .inl
   | letvP _ => exact fun i hi => .inl hi
+  | letvU _ => exact fun i hi => .inl (OwnedId.set_none hi)
   | letcall _ _ hbp =>
     exact fun i hi =>
       .inl (BindParams.ownedId hbp hb i (OwnedId.set_none (OwnedId.set_none (OwnedId.of_nv hi))))

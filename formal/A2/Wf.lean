@@ -1242,6 +1242,12 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E1, h1, hm1⟩ := iha r hr E h
     obtain ⟨E2, h2, hm2⟩ := ihb r hr E1 h1
     exact ⟨E2, h2, hm2.trans hm1⟩
+  | @letu _ Γ Δ F x t k _ hx hxF _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E (by simp [A2.setE, upd_ne _ _ hrx, h])
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2]⟩
   | @letv _ Γ Γ1 Δ F x r0 k E0 _ hx hxF hrh _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1488,6 +1494,12 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
       simp only [Stmt.killVars, List.mem_cons, List.not_mem_nil, or_false] at h'
       rcases h' with rfl | rfl <;> simp [Stmt.killVars])) E1 h1
     exact ⟨E2, h2, hm2.trans hm1⟩
+  | @letu _ Γ Δ F x t k _ hx hxF _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E (by simp [A2.setE, upd_ne _ _ hrx, h])
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2]⟩
   | @letv _ Γ Γ1 Δ F x r0 k E0 _ hx hxF hrh _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
@@ -1817,6 +1829,9 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
   | skip => exact id
   | seq _ _ _ iha ihb => exact fun h => ihb (iha h)
   | give _ _ _ _ iha ihb => exact fun h => ihb (iha h)
+  | @letu _ Γ Δ F x t k _ hx _ _ _ _ _ hpx ih =>
+    intro h
+    exact (ih (h.add hx (fun hl => by simp at hl))).exitScope x hpx.2.2
   | @letv _ Γ Γ1 Δ F x r k E _ hx _ hr _ hpx _ ih =>
     intro h
     obtain ⟨hw1, hdom, _, hE⟩ := hr.wf h
