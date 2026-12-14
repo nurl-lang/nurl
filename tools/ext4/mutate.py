@@ -30,8 +30,21 @@ def meta_blocks(img, src):
             if os.path.islink(fp):
                 continue
             rel = '/' + os.path.relpath(fp, src)
-            r = subprocess.run(['debugfs', '-R', 'blocks "%s"' % rel, img], capture_output=True, text=True).stdout
-            data.update(int(x) for x in r.split())
+            # Only the file's DATA blocks: `debugfs blocks` lists its
+            # extent-tree (and indirect) blocks too, and those are
+            # metadata this tool must be able to mutate. `ex -l` prints
+            # the leaf extents (logical, physical start-end).
+            r = subprocess.run(['debugfs', '-R', 'ex -l "%s"' % rel, img], capture_output=True, text=True).stdout
+            for line in r.splitlines():
+                w = line.replace('/', ' ').replace('-', ' ').split()
+                # level/levels entry/entries lstart - lend pstart - pend len
+                if len(w) >= 9 and w[0].isdigit() and w[2].isdigit():
+                    try:
+                        ps, pe = int(w[6]), int(w[7])
+                    except ValueError:
+                        continue
+                    if pe >= ps and pe - ps < 1 << 20:
+                        data.update(range(ps, pe + 1))
     return bs, [b for b in range(nblk) if b not in free and b not in data]
 
 def main():

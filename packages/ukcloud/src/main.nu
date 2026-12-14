@@ -39,6 +39,7 @@ $ `stdlib/ext/http.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/tar.nu`
 $ `stdlib/std/process.nu`
+$ `stdlib/std/random.nu`
 
 @ __die s msg → v {
     ( nurl_eprint `ukcloud: ` )
@@ -1111,21 +1112,41 @@ $ `stdlib/std/process.nu`
 @ __cmd_volume_import s name s dir String tc_given → i {
     ? ! ( __name_ok name ) { ( __die `a volume name is 1-63 of a-z 0-9 - _ .` ) ^ 2 } {}
     ? ! ( file_exists dir ) { ( __die `import: no such directory` ) ^ 2 } {}
+    // The guest mounts the volume at /.ukcloud-import/volume, beside the
+    // tree it copies: a tree with an entry of that name at its top would
+    // be mistaken for the mount, so it is refused up front.
+    : String clash ( string_from dir )
+    ( string_push_str clash `/.ukcloud-import` )
+    ? ( file_exists ( string_data clash ) ) { ( __die `import: the directory has a top-level .ukcloud-import, the name the import guest mounts the volume under` ) ^ 2 } {}
     : String tc ( __toolchain tc_given )
     ? == ( string_len tc ) 0 { ( __die `import builds a guest with the NURL toolchain: run it inside a checkout, set NURL_HOME, or pass --toolchain DIR` ) ^ 2 } {}
     ?? ( __volume_uuid name ) {
         F e → { ( __die ( string_data e ) ) ^ 1 }
         T u → { ? == ( string_len u ) 0 { ( __die `no such volume (create it first: ukcloud volume create NAME --size MB)` ) ^ 1 } {} }
     }
-    : String elf ( string_from `/tmp/ukcloud-import-` )
-    ( string_push_str elf name )
-    ( string_push_str elf `.elf` )
+    // The build happens in a private directory (mktemp -d: 0700): its
+    // archive holds the whole tree, private files included. It goes
+    // afterwards, whatever happened.
+    : ~ String work ( string_new )
+    ?? ( process_run1 `mktemp` `-d` ) {
+        F _e → { ( __die `import: could not make a private build directory` ) ^ 1 }
+        T o → { = work ( string_trim ( string_from ( output_stdout o ) ) ) }
+    }
+    ? == ( string_len work ) 0 { ( __die `import: could not make a private build directory` ) ^ 1 } {}
+    : i rc ( __import_in work name dir tc )
+    : i _rm ?? ( process_run2 `rm` `-rf` ( string_data work ) ) { T _o → 0 F _e → 1 }
+    ^ rc
+}
+
+@ __import_in String work s name s dir String tc → i {
+    : String elf ( string_clone work )
+    ( string_push_str elf `/import.elf` )
+    : String odir ( string_clone work )
+    ( string_push_str odir `/build` )
     : String script ( string_clone tc )
     ( string_push_str script `/unikernel/build_unikernel.sh` )
     : String guest ( string_clone tc )
     ( string_push_str guest `/packages/ukcloud/guest/import.nu` )
-    : String odir ( string_clone elf )
-    ( string_push_str odir `.d` )
     : ( Vec String ) bargs ( vec_new [String] )
     ( vec_push [String] bargs ( string_clone guest ) )
     ( vec_push [String] bargs ( string_from `--disk` ) )
@@ -1152,15 +1173,29 @@ $ `stdlib/std/process.nu`
     : i mem_mb + 128 / * esz 3 1048576
     : String mem ( string_new )
     ( string_push_int mem ? > mem_mb 4096 4096 mem_mb )
-    : String iname ( string_from `import-` )
-    ( string_push_str iname name )
+    // A name of this invocation's own (8 random hex digits): never an
+    // instance or image somebody else made, and short whatever the
+    // volume's name is.
+    : String iname ( string_from `imp-` )
+    : String hex ( bytes_to_hex ( rand_bytes 4 ) )
+    ( string_push_str iname ( string_data hex ) )
     : ( Vec String ) vols ( vec_new [String] )
     : String vspec ( string_from name )
-    ( string_push_str vspec `:/volume` )
+    ( string_push_str vspec `:/.ukcloud-import/volume` )
     ( vec_push [String] vols vspec )
     : i rc ( __deploy ( string_data elf ) ( string_data iname ) mem T ( string_from `900` ) ( vec_new [String] ) ( vec_new [String] ) vols ( vec_new [String] ) )
-    : i _r ( __cmd_rm ( string_data iname ) )
-    : i _i ( __cmd_rmi ( string_data iname ) )
+    // Both go, and a leftover is reported: an instance left behind keeps
+    // the volume attached.
+    : i rr ( __cmd_rm ( string_data iname ) )
+    : i ri ( __cmd_rmi ( string_data iname ) )
+    ? && == rc 0 | != rr 0 != ri 0 {
+        : String m ( string_from `import: the copy succeeded but the helper ` )
+        ( string_push_str m ? != rr 0 `instance ` `image ` )
+        ( string_push_str m ( string_data iname ) )
+        ( string_push_str m ` could not be deleted` )
+        ( __die ( string_data m ) )
+        ^ 1
+    } {}
     ^ rc
 }
 

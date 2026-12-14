@@ -59,11 +59,12 @@ int                  ifs_exists(const char *path);
 int                  ifs_kind(const char *path, vfs_size_t *size_out);
 int                  ifs_dirent(const char *path, int index, char *out, int cap, int *is_dir);
 long long            ifs_last_mtime(void);
+long long            ifs_fd_mtime(int fd);
 
 /* ── the disk, when one is linked ────────────────────────────────── */
 
 __attribute__((weak)) long long nurl_disk_ready(void);
-__attribute__((weak)) long long nurl_disk_writable(void);
+__attribute__((weak)) long long nurl_disk_writable(const char *path);
 __attribute__((weak)) long long nurl_disk_open(const char *path, long long flags);
 __attribute__((weak)) long long nurl_disk_read(long long h, void *buf, long long n);
 __attribute__((weak)) long long nurl_disk_write(long long h, const void *buf, long long n);
@@ -83,6 +84,7 @@ __attribute__((weak)) long long nurl_disk_truncate(const char *path, long long l
 __attribute__((weak)) long long nurl_disk_ftruncate(long long h, long long len);
 __attribute__((weak)) long long nurl_disk_opendir(const char *path);
 __attribute__((weak)) long long nurl_disk_readdir_name(long long h, char *buf, long long cap);
+__attribute__((weak)) long long nurl_disk_dir_errno(void);
 __attribute__((weak)) long long nurl_disk_dirent_is_dir(void);
 __attribute__((weak)) long long nurl_disk_closedir(long long h);
 /* The volume layer's half of this file, in boot/vfs_disk.c — linked
@@ -728,7 +730,7 @@ int access(const char *p, int mode) {
     int in_image = !(vfs_disk_owns && vfs_disk_owns(p)) && ifs_exists(p);
     if (!on_disk && !in_image) { nl_errno_slot = 2 /* ENOENT */; return -1; }
     if ((mode & 2) && !on_disk) { nl_errno_slot = 13; return -1; }
-    if ((mode & 2) && (!nurl_disk_writable || nurl_disk_writable() != 1)) {
+    if ((mode & 2) && (!nurl_disk_writable || nurl_disk_writable(p) != 1)) {
         nl_errno_slot = 30 /* EROFS */;
         return -1;
     }
@@ -781,10 +783,22 @@ long vfs_getdents64(int fd, void *buf, unsigned long len) {
 
         long long n = nurl_disk_readdir_name(h, name, (long long)room + 1);
         if (n == 0) break;                       /* end of directory */
+        if (n == -2) {
+            /* The directory could not be read — not its end. With
+             * records already in the buffer they go out now, and the
+             * next call meets the error again (the cursor did not move). */
+            if (used == 0) {
+                long long e = nurl_disk_dir_errno ? nurl_disk_dir_errno() : 5;
+                nl_errno_slot = (int)e;
+                return -(long)e;
+            }
+            break;
+        }
         if (n < 0) {
-            /* The name did not fit. With nothing written yet that is a
-             * buffer too small to make progress in; with records
-             * already in it, the caller comes back with an empty one. */
+            /* The name did not fit (it stays pending for the next call).
+             * With nothing written yet that is a buffer too small to make
+             * progress in; with records already in it, the caller comes
+             * back with an empty one. */
             if (used == 0) { nl_errno_slot = 22; return -22; }
             break;
         }
@@ -928,6 +942,12 @@ static long vfs_fstat_fd(int fd, void *st) {
         long long end = ifs_lseek(fd, 0, 2);
         (void)ifs_lseek(fd, cur, 0);
         vfs_fill_stat(st, 0, end < 0 ? 0 : end);
+        {
+            long long mt = ifs_fd_mtime(fd);   /* as stat(path) reports it */
+            vfs_put_u64((char *)st + 72, (unsigned long long)mt);
+            vfs_put_u64((char *)st + 88, (unsigned long long)mt);
+            vfs_put_u64((char *)st + 104, (unsigned long long)mt);
+        }
         return 0;
     }
     if (disk_is_fd(fd) && vfs_disk_fstat) return vfs_disk_fstat(fd - VFS_DISK_FD_BASE, st);
@@ -981,6 +1001,14 @@ static long vfs_ifs_getdents(int fd, void *buf, unsigned long len) {
             if (room > sizeof name - 1) room = sizeof name - 1;
             got = nurl_disk_readdir_name(d->disk_h, name, (long long)room + 1);
             if (got == 0) break;
+            if (got == -2) {
+                if (used == 0) {
+                    long long e = nurl_disk_dir_errno ? nurl_disk_dir_errno() : 5;
+                    nl_errno_slot = (int)e;
+                    return -(long)e;
+                }
+                break;
+            }
             if (got < 0) {
                 if (used == 0) { nl_errno_slot = 22; return -22; }
                 break;

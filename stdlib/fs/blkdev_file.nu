@@ -53,9 +53,14 @@ $ `stdlib/hal/blockdev.nu`
 
 @ blkfile_write_count → i { ^ g_blk_writes }
 
+// How many writes a cut has dropped (a test proves its cut happened).
+: ~ i g_blk_dropped 0
+
+@ blkfile_cut_dropped → i { ^ g_blk_dropped }
+
 @ __blkf_cut → b {
     ? < g_blk_cut_left 0 { ^ F } {}
-    ? == g_blk_cut_left 0 { ^ T } {}
+    ? == g_blk_cut_left 0 { = g_blk_dropped + g_blk_dropped 1 ^ T } {}
     = g_blk_cut_left - g_blk_cut_left 1
     ^ F
 }

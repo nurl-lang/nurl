@@ -262,8 +262,12 @@ for k in range(200):
         # shellcheck disable=SC2086
         mkfs.ext4 -q -F $variant -d "$H/src" "$H/img" > /dev/null 2>&1; e2fsck -fyD "$H/img" > /dev/null 2>&1
         for i in $(seq 1 "$nmut"); do
-            python3 -I "$ROOT/tools/ext4/mutate.py" "$H/img" "$H/src" "$H/m.img" "$i"
-            cp "$H/m.img" "$H/m2.img"
+            rm -f "$H/m.img" "$H/m2.img"
+            # A mutation that was not made is a failure of this pass, not a
+            # refusal by the driver (which a missing image would look like).
+            if ! python3 -I "$ROOT/tools/ext4/mutate.py" "$H/img" "$H/src" "$H/m.img" "$i" || ! cp "$H/m.img" "$H/m2.img"; then
+                hbad=$((hbad + 1)); echo "       mutation $i [$variant]: the image was not made"; continue
+            fi
             for prog in "$W/e4ls_san $H/m.img" "$W/e4ops_san $H/m2.img $H/ops.txt"; do
                 # shellcheck disable=SC2086
                 ASAN_OPTIONS=symbolize=0 timeout 60 $prog > /dev/null 2> "$H/err.txt"; rc=$?

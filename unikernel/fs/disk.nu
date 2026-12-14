@@ -110,9 +110,10 @@ unsafe @ __env s name → String {
 
 @ nurl_disk_ready → i { ^ ? ( __mount_once ) 1 0 }
 
-@ nurl_disk_writable → i {
+// May `path` be written: is its volume mounted read-write?
+@ nurl_disk_writable s path → i {
     ? ! ( __mount_once ) { ^ 0 } {}
-    ^ 1
+    ^ ? ( fsm_writable path ) 1 0
 }
 
 // Does a volume own `path` ahead of the image's archive (it is under a
@@ -226,14 +227,25 @@ unsafe @ nurl_disk_write i h * u buf i n → i { ^ ( fsm_write_raw h buf n ) }
 
 // The next entry's name into `buf` (at most `cap` bytes including the
 // terminator). Returns the name's length, 0 at the end of the
-// directory, and -1 when the name did not fit — which is a refusal, not
-// a truncated name a caller would then look up and fail to find.
+// directory, -1 when the name did not fit — which is a refusal, not a
+// truncated name a caller would then look up and fail to find; the
+// entry stays pending for the next call — and -2 when the directory
+// could not be read (nurl_disk_dir_errno says why), which is not its
+// end.
+: ~ i g_dir_errno 0
+
+@ nurl_disk_dir_errno → i { ^ g_dir_errno }
+
 unsafe @ nurl_disk_readdir_name i h s buf i cap → i {
     : String nm ( string_new )
     : i r ( fsm_readdir h nm )
-    ? <= r 0 { ^ 0 } {}
+    ? < r 0 { = g_dir_errno - 0 r ^ - 0 2 } {}
+    ? == r 0 { ^ 0 } {}
     : i n ( string_len nm )
-    ? >= n cap { ^ - 0 1 } {}
+    ? >= n cap {
+        ( fsm_unread h nm ( fsm_dirent_is_dir ) )
+        ^ - 0 1
+    } {}
     ( nurl_memcpy buf ( string_data nm ) n )
     ( nurl_memset # s + # i buf n 0 1 )
     ^ n

@@ -318,6 +318,16 @@ static long long ifs_mtime_found;
 
 long long ifs_last_mtime(void) { return ifs_mtime_found; }
 
+static FsFile *fs_file(int fd);
+
+/* The modification time of an open archive file: its header sits right
+ * before its bytes. 0 for a descriptor that is not one. */
+long long ifs_fd_mtime(int fd) {
+    FsFile *f = fs_file(fd);
+    if (!f) return 0;
+    return (long long)tar_octal((const char *)(f->data - 512) + 136, 12);
+}
+
 int ifs_kind(const char *path, fs_size_t *size_out) {
     char dir[256];
     char name[256];

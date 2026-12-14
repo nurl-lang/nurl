@@ -34,6 +34,7 @@ long long nurl_disk_stat_field(long long k);
 long long nurl_disk_utime(const char *path, long long mtime, long long mtime_ns);
 int       ifs_kind(const char *path, vfs_size_t *size_out);
 int       ifs_exists(const char *path);
+long long nurl_initfs_size(void);
 void      vfs_fill_stat(void *st, int is_dir, long long size);
 int       clock_gettime(int clk, void *tsp);
 
@@ -74,8 +75,11 @@ static void vd_fill(void *st, long long kind) {
     vd_put_u64(p + 80, (unsigned long long)ns);
     vd_put_u64(p + 88, (unsigned long long)mt);    /* mtime */
     vd_put_u64(p + 96, (unsigned long long)ns);
-    vd_put_u64(p + 104, (unsigned long long)mt);   /* ctime */
-    vd_put_u64(p + 112, (unsigned long long)ns);
+    {
+        long long ct = nurl_disk_stat_field(8);     /* ctime: its own, when the volume has one */
+        vd_put_u64(p + 104, (unsigned long long)(ct ? ct : mt));
+        vd_put_u64(p + 112, (unsigned long long)(ct ? 0 : ns));
+    }
 }
 
 /* stat/lstat of a resolved path. `owned_only`: answer only for a path a
@@ -106,11 +110,25 @@ long vfs_disk_fstat(long long h, void *st) {
 #define VD_UTIME_NOW  ((1L << 30) - 1)
 #define VD_UTIME_OMIT ((1L << 30) - 2)
 
+/* Does the image's archive answer for `path`, by the same rule path stat
+ * uses: an EMPTY archive's root is not a directory of its own (it must
+ * not shadow a disk's `/`). */
+static int vd_in_archive(const char *path) {
+    int k = ifs_kind(path, 0);
+    if (k == 2 && nurl_initfs_size() == 0) return 0;
+    return k != 0;
+}
+
 long vfs_disk_utimensat(const char *path, const long long *times) {
-    long long sec, ns;
-    if (nurl_disk_ready() != 1) return ifs_exists(path) ? -30 /* EROFS */ : -2;
-    if (nurl_disk_owns(path) != 1 && ifs_kind(path, 0) != 0) return -30;
-    if (times && times[3] == VD_UTIME_OMIT) return 0;
+    long long sec, ns, k;
+    if (nurl_disk_ready() != 1) return vd_in_archive(path) ? -30 /* EROFS */ : -2;
+    if (nurl_disk_owns(path) != 1 && vd_in_archive(path)) return -30;
+    if (times && times[3] == VD_UTIME_OMIT) {
+        /* Nothing to change — but only for something that is there. */
+        k = nurl_disk_stat(path);
+        if (k < 0) return (long)k;
+        return k == 0 ? -2 /* ENOENT */ : 0;
+    }
     if (!times || times[3] == VD_UTIME_NOW) {
         long long ts[2];
         clock_gettime(0, ts);

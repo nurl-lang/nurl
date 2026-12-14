@@ -367,6 +367,9 @@ $ `stdlib/fs/ext4.nu`
     : *Ext4Vol v ( e4_vol vol )
     : b wr ( __e4f_wants_write flags )
     ? && | wr != 0 & flags ( e4fs_o_creat ) ! . v rw { ^ ( fs_erofs ) } {}
+    // A handle first: an open refused for want of one must not have
+    // created or truncated anything.
+    ? < ( __e4f_free ) 0 { ^ ( fs_emfile ) } {}
     : E4Res r ( e4_lookup v path == 0 & flags ( e4fs_o_nofollow ) )
     ? < . r err 0 { ^ . r err } {}
     ? == . r ino 0 {
@@ -1067,7 +1070,10 @@ $ `stdlib/fs/ext4.nu`
         ? | < . nde err 0 == . nde ino 0 { ^ ( fs_ecorrupt ) } {}
         : i rt ( e4_dir_retarget v . ng n nde ino ft )
         ? < rt 0 { ^ rt } {}
-        ? tdir { ( __e4_link_less . ng n ) } {}
+        // The new parent loses the replaced directory's `..`; when the
+        // moved directory comes from another parent, it gains that one's
+        // back — net nothing.
+        ? && tdir == np . wo parent { ( __e4_link_less . ng n ) } {}
         ( e4_touch v . ng n )
         ? ! ( e4_inode_put v . ng n ) { ^ ( fs_eio ) } {}
         : i ul ( __e4_unlink_ino v . rn ino )

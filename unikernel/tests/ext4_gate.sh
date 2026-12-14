@@ -21,7 +21,8 @@
 # ============================================================
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-QEMU="${NURL_QEMU:-qemu-system-x86_64}"
+QEMU="${QEMU:-${NURL_QEMU:-qemu-system-x86_64}}"
+export QEMU   # run_qemu.sh reads it too
 command -v "$QEMU" >/dev/null 2>&1 || { echo "SKIP ext4 volumes: no $QEMU"; exit 0; }
 command -v mkfs.ext4 >/dev/null 2>&1 || { echo "SKIP ext4 volumes: no mkfs.ext4"; exit 0; }
 command -v debugfs >/dev/null 2>&1 || { echo "SKIP ext4 volumes: no debugfs"; exit 0; }
@@ -54,7 +55,10 @@ boot() {
 }
 
 for n in 0 1 2; do
-    out=$(boot)
+    out=$(boot); brc=$?
+    # A guest that printed everything and then did not stop is a failure
+    # too (run_qemu.sh says 124 for a timeout).
+    [ "$brc" -eq 0 ] || fail "boot $((n + 1)): run_qemu.sh exit status $brc"
     for want in "root: www" "root: data" "www index: hello from the www volume" \
                 "www index mtime: $want_mtime" "www sub file: yes" "www is read-only: yes" \
                 "boots_before=$n" "counter written: yes" "dir made: yes" "big written: yes" \

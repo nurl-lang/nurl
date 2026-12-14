@@ -64,6 +64,11 @@ $ `stdlib/fs/ext4fmt.nu`
 // Per handle: (kind, mount, the volume's own handle) — see "handles".
 : ~ ( Vec i ) g_fsm_h 0
 : ~ ( Vec String ) g_fsm_dirpath 0
+// Per handle: a directory entry given back (fsm_unread) because the
+// caller had no room for it — 0 none, 1 a file, 2 a directory — and its
+// name.
+: ~ ( Vec i ) g_fsm_pendk 0
+: ~ ( Vec String ) g_fsm_pend 0
 
 @ __fsm_init → v {
     ? g_fsm_made { ^ } {}
@@ -75,8 +80,14 @@ $ `stdlib/fs/ext4fmt.nu`
     = g_fsm_why ( string_new )
     = g_fsm_h ( vec_zeroed [i] * ( fsm_max_open ) 3 )
     = g_fsm_dirpath ( vec_new [String] )
+    = g_fsm_pendk ( vec_zeroed [i] ( fsm_max_open ) )
+    = g_fsm_pend ( vec_new [String] )
     : ~ i k 0
-    ~ < k ( fsm_max_open ) { ( vec_push [String] g_fsm_dirpath ( string_new ) ) = k + k 1 }
+    ~ < k ( fsm_max_open ) {
+        ( vec_push [String] g_fsm_dirpath ( string_new ) )
+        ( vec_push [String] g_fsm_pend ( string_new ) )
+        = k + k 1
+    }
 }
 
 @ fsm_count → i { ( __fsm_init ) ^ ( vec_len [String] g_fsm_path ) }
@@ -378,6 +389,7 @@ $ `stdlib/fs/ext4fmt.nu`
 @ __fsm_hf i h → i { ^ ( __fsm_vi g_fsm_h + * h 3 2 ) }
 
 @ __fsm_hset i h i k i m i f → v {
+    ? == ( __fsm_vi g_fsm_h * h 3 ) 0 { : b _p ( vec_set [i] g_fsm_pendk h 0 ) } {}
     : b _a ( vec_set [i] g_fsm_h * h 3 k )
     : b _b ( vec_set [i] g_fsm_h + * h 3 1 m )
     : b _c ( vec_set [i] g_fsm_h + * h 3 2 f )
@@ -405,6 +417,12 @@ $ `stdlib/fs/ext4fmt.nu`
 // ── the calls ───────────────────────────────────────────────────────
 
 @ fsm_open s path i flags → i {
+    ( __fsm_init )
+    // A handle of ours first: refusing for want of one after the volume
+    // created or truncated the file would leave the change behind.
+    : ~ i hfree 0
+    ~ & < hfree ( fsm_max_open ) != ( __fsm_hk hfree ) 0 { = hfree + hfree 1 }
+    ? >= hfree ( fsm_max_open ) { ^ ( fs_emfile ) } {}
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
     ? < m 0 {
@@ -430,17 +448,21 @@ $ `stdlib/fs/ext4fmt.nu`
     ^ h
 }
 
+@ __fsm_synthetic_dir s path → i {
+    : i h ( __fsm_hnew 3 - 0 1 0 )
+    ? < h 0 { ^ ( fs_emfile ) } {}
+    : String dp ( vec_at [String] g_fsm_dirpath h )
+    ( string_clear dp )
+    ( string_push_str dp path )
+    ^ h
+}
+
 @ fsm_opendir s path → i {
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
     ? < m 0 {
         ? ! ( fsm_is_mount_parent path ) { ^ ( fs_enoent ) } {}
-        : i h ( __fsm_hnew 3 - 0 1 0 )
-        ? < h 0 { ^ ( fs_emfile ) } {}
-        : String dp ( vec_at [String] g_fsm_dirpath h )
-        ( string_clear dp )
-        ( string_push_str dp path )
-        ^ h
+        ^ ( __fsm_synthetic_dir path )
     } {}
     ? ( __fsm_is_fat m ) {
         : i fh ( fatfs_open ( string_data rel ) 0 )
@@ -451,6 +473,7 @@ $ `stdlib/fs/ext4fmt.nu`
         ^ h1
     } {}
     : i eh ( e4fs_open ( __fsm_vol m ) ( string_data rel ) ( e4fs_o_directory ) )
+    ? && == eh ( fs_enoent ) ( fsm_is_mount_parent path ) { ^ ( __fsm_synthetic_dir path ) } {}
     ? < eh 0 { ^ eh } {}
     : i h2 ( __fsm_hnew 2 m eh )
     ? < h2 0 { : i _c3 ( e4fs_close eh ) ^ ( fs_emfile ) } {}
@@ -589,8 +612,12 @@ $ `stdlib/fs/ext4fmt.nu`
 // 2 — are told apart.
 @ fsm_st_dev → i { ^ 7 }
 
+// The change time (seconds): a utime sets the modification time back
+// without touching it.
+@ fsm_st_ctime → i { ^ 8 }
+
 @ __fsm_st_set i k i x → v {
-    ? ! g_fsm_st_made { = g_fsm_st ( vec_zeroed [i] 8 ) = g_fsm_st_made T } {}
+    ? ! g_fsm_st_made { = g_fsm_st ( vec_zeroed [i] 9 ) = g_fsm_st_made T } {}
     : b _s ( vec_set [i] g_fsm_st k x )
 }
 
@@ -609,16 +636,24 @@ $ `stdlib/fs/ext4fmt.nu`
     ( __fsm_st_set 4 . st mode )
     ( __fsm_st_set 5 . st ino )
     ( __fsm_st_set 6 . st nlink )
+    ( __fsm_st_set 8 . st ctime )
     ^ kind
 }
 
 @ __fsm_st_clear → v {
-    ? ! g_fsm_st_made { = g_fsm_st ( vec_zeroed [i] 8 ) = g_fsm_st_made T ^ } {}
+    ? ! g_fsm_st_made { = g_fsm_st ( vec_zeroed [i] 9 ) = g_fsm_st_made T ^ } {}
     : ~ i k 0
-    ~ < k 8 { : b _s ( vec_set [i] g_fsm_st k 0 ) = k + k 1 }
+    ~ < k 9 { : b _s ( vec_set [i] g_fsm_st k 0 ) = k + k 1 }
 }
 
 // Stat `path` (following symlinks); its kind, 0 when absent, or -errno.
+@ __fsm_st_synthetic → i {
+    ( __fsm_st_set 0 2 )
+    ( __fsm_st_set 4 16877 )
+    ( __fsm_st_set 6 2 )
+    ^ 2
+}
+
 @ fsm_stat s path → i { ^ ( __fsm_stat path T ) }
 
 // The same, but a symlink in the last place answers for itself.
@@ -629,12 +664,7 @@ $ `stdlib/fs/ext4fmt.nu`
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
     ? < m 0 {
-        ? ( fsm_is_mount_parent path ) {
-            ( __fsm_st_set 0 2 )
-            ( __fsm_st_set 4 16877 )
-            ( __fsm_st_set 6 2 )
-            ^ 2
-        } {}
+        ? ( fsm_is_mount_parent path ) { ^ ( __fsm_st_synthetic ) } {}
         ^ 0
     } {}
     ? ( __fsm_is_fat m ) {
@@ -649,7 +679,12 @@ $ `stdlib/fs/ext4fmt.nu`
         ^ ? d 2 1
     } {}
     : E4Stat st ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) follow )
-    ? == . st err ( fs_enoent ) { ^ 0 } {}
+    ? == . st err ( fs_enoent ) {
+        // A mount point's ancestor the volume above it lacks (a volume at
+        // `/` without `srv`, another at `/srv/data`) is still there.
+        ? ( fsm_is_mount_parent path ) { ^ ( __fsm_st_synthetic ) } {}
+        ^ 0
+    } {}
     ? < . st err 0 { ^ . st err } {}
     ( __fsm_st_set 7 + m 2 )
     ^ ( __fsm_st_e4 st )
@@ -672,6 +707,16 @@ $ `stdlib/fs/ext4fmt.nu`
     ? < . st err 0 { ^ . st err } {}
     ( __fsm_st_set 7 + ( __fsm_hm h ) 2 )
     ^ ( __fsm_st_e4 st )
+}
+
+// May `path` be written: its volume mounted read-write (a FAT volume,
+// as fat_writable says)? Synthetic directories are not writable.
+@ fsm_writable s path → b {
+    : String rel ( string_new )
+    : i m ( fsm_resolve path rel )
+    ? < m 0 { ^ F } {}
+    ? ( __fsm_is_fat m ) { ^ ( fat_writable ) } {}
+    ^ ( e4_writable ( __fsm_vol m ) )
 }
 
 // ── names ───────────────────────────────────────────────────────────
@@ -746,9 +791,27 @@ $ `stdlib/fs/ext4fmt.nu`
 // The next name of directory handle `h` into `out` (without `.`/`..`):
 // 1, 0 at the end, or -errno. fsm_dirent_is_dir says whether it named a
 // directory.
+// Give the entry fsm_readdir just returned back to handle `h`: the next
+// fsm_readdir returns it again. For a caller whose buffer had no room
+// for it — skipping it would lose a name from the listing.
+@ fsm_unread i h String name b is_dir → v {
+    ? ! ( __fsm_hok h ) { ^ } {}
+    : String pd ( vec_at [String] g_fsm_pend h )
+    ( string_clear pd )
+    ( string_push_str pd ( string_data name ) )
+    : b _k ( vec_set [i] g_fsm_pendk h ? is_dir 2 1 )
+}
+
 @ fsm_readdir i h String out → i {
     ( string_clear out )
     ? ! ( __fsm_hok h ) { ^ ( fs_ebadf ) } {}
+    : i pk ( __fsm_vi g_fsm_pendk h )
+    ? != pk 0 {
+        ( string_push_str out ( string_data ( vec_at [String] g_fsm_pend h ) ) )
+        : b _k ( vec_set [i] g_fsm_pendk h 0 )
+        = g_fsm_last_dir ? == pk 2 1 0
+        ^ 1
+    } {}
     : i k ( __fsm_hk h )
     ? == k 1 {
         ~ T {

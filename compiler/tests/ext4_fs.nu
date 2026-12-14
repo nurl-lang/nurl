@@ -16,16 +16,25 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/fs/blkdev_file.nu`
 $ `stdlib/fs/fsmount.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/std/random.nu`
+$ `stdlib/std/bytes.nu`
+
+// Every NO counts: main exits 1 when there was one, so a run that only
+// checks the exit status (the sanitizer runner) fails too.
+: ~ i g_failed 0
 
 @ ck b ok s name → v {
     ( nurl_print name )
     ( nurl_print ? ok `: YES\n` `: NO\n` )
+    ? ! ok { = g_failed + g_failed 1 } {}
 }
 
 @ ckn i got i want s name → v {
     ( nurl_print name )
     ( nurl_print ? == got want `: YES\n` `: NO (` )
     ? != got want {
+        = g_failed + g_failed 1
         ( nurl_print_int got )
         ( nurl_print ` want ` )
         ( nurl_print_int want )
@@ -33,9 +42,20 @@ $ `stdlib/fs/fsmount.nu`
     } {}
 }
 
-@ img s tag → String {
-    : String p ( env_temp_dir )
-    ( string_push_str p `/nurl_ext4_` )
+// This run's own directory for its images: two runs at once (the
+// sanitizer runner's) must not truncate each other's mounted devices.
+@ make_run_dir → String {
+    : String d ( env_temp_dir )
+    ( string_push_str d `/nurl_ext4_` )
+    : String hex ( bytes_to_hex ( rand_bytes 8 ) )
+    ( string_push_str d ( string_data hex ) )
+    : b _m ?? ( dir_create ( string_data d ) ) { T _ → T F _ → F }
+    ^ d
+}
+
+@ img String rd s tag → String {
+    : String p ( string_from ( string_data rd ) )
+    ( string_push_str p `/` )
     ( string_push_str p tag )
     ( string_push_str p `.img` )
     ^ p
@@ -73,6 +93,23 @@ $ `stdlib/fs/fsmount.nu`
     ^ T
 }
 
+// Do bytes [off, off + n) of `path` hold seed `seed`'s pattern?
+@ range_is i vol s path i off i n i seed → b {
+    : i h ( e4fs_open vol path 0 )
+    ? < h 0 { ^ F } {}
+    : i _s ( e4fs_seek h off 0 )
+    : ( Vec u ) b ( vec_new [u] )
+    : i got ( e4fs_read h b n )
+    : i _c ( e4fs_close h )
+    ? != got n { ^ F } {}
+    : ~ i k 0
+    ~ < k n { ? != ( vec_at [u] b k ) ( pat seed + off k ) { ^ F } {} = k + k 1 }
+    ^ T
+}
+
+// Is `path` absent — ENOENT, not some other failure to look?
+@ absent i vol s path → b { ^ == . ( e4fs_stat vol path T ) err ( fs_enoent ) }
+
 @ text i vol s path s want → b {
     : i h ( e4fs_open vol path 0 )
     ? < h 0 { ^ F } {}
@@ -105,8 +142,12 @@ $ `stdlib/fs/fsmount.nu`
     ( ck ( check vol `/hello.txt` 0 5 1 ) `small file read back` )
     ( ckn ( put vol `/big.bin` 0 300000 2 ) 0 `300 kB file written` )
     ( ck ( check vol `/big.bin` 0 300000 2 ) `300 kB file read back` )
-    ( ckn ( put vol `/big.bin` 4000 9000 2 ) 0 `overwrite across blocks` )
-    ( ck ( check vol `/big.bin` 0 300000 2 ) `overwrite kept the pattern` )
+    ( ckn ( put vol `/big.bin` 4000 9000 11 ) 0 `overwrite across blocks` )
+    ( ck ( range_is vol `/big.bin` 4000 9000 11 ) `the overwritten range has the new bytes` )
+    ( ck ( range_is vol `/big.bin` 0 4000 2 ) `the bytes before it are the old ones` )
+    ( ck ( range_is vol `/big.bin` 13000 287000 2 ) `and so are the bytes after it` )
+    ( ckn ( put vol `/big.bin` 4000 9000 2 ) 0 `overwritten back` )
+    ( ck ( check vol `/big.bin` 0 300000 2 ) `the whole file is the first pattern again` )
     ( ckn ( put vol `/sparse.bin` 5000000 10 3 ) 0 `write far past the end` )
     ( ckn ( size_of vol `/sparse.bin` ) 5000010 `sparse size` )
     ( ck ( check vol `/sparse.bin` 5000000 10 3 ) `the hole reads as zeros` )
@@ -142,7 +183,7 @@ $ `stdlib/fs/fsmount.nu`
     ( ckn ( put vol `/b.txt` 0 9 6 ) 0 `b.txt` )
     ( ckn ( e4fs_rename vol `/a.txt` `/b.txt` ) 0 `rename over an existing file` )
     ( ck ( check vol `/b.txt` 0 7 5 ) `the target now has the moved bytes` )
-    ( ck ! ( e4fs_exists vol `/a.txt` ) `the old name is gone` )
+    ( ck ( absent vol `/a.txt` ) `the old name is gone` )
     // ── truncation ──
     ( ckn ( e4fs_truncate vol `/big.bin` 70001 ) 0 `truncate down` )
     ( ck ( check vol `/big.bin` 0 70001 2 ) `what is kept reads the same` )
@@ -165,7 +206,7 @@ $ `stdlib/fs/fsmount.nu`
     ( ckn ( put vol `/tmp.bin` 0 200000 9 ) 0 `a scratch file` )
     : i th ( e4fs_open vol `/tmp.bin` ( e4fs_o_rdwr ) )
     ( ckn ( e4fs_unlink vol `/tmp.bin` ) 0 `unlinked while open` )
-    ( ck ! ( e4fs_exists vol `/tmp.bin` ) `its name is gone` )
+    ( ck ( absent vol `/tmp.bin` ) `its name is gone` )
     : ( Vec u ) tb ( vec_new [u] )
     ( ckn ( e4fs_read th tb 100 ) 100 `the open handle still reads it` )
     ( ck == ( vec_at [u] tb 7 ) ( pat 9 7 ) `with its bytes` )
@@ -180,7 +221,8 @@ $ `stdlib/fs/fsmount.nu`
 
 @ main → i {
     ( e4_format_set_time 1765000000 )
-    : String p1 ( img `one` )
+    : String rd ( make_run_dir )
+    : String p1 ( img rd `one` )
     : i dev ( blkfile_create ( string_data p1 ) 65536 )  // 32 MiB
     ( ck >= dev 0 `device created` )
     ( ckn ( e4_format dev `NURLTEST` ) 0 `formatted` )
@@ -208,6 +250,7 @@ $ `stdlib/fs/fsmount.nu`
     ( ckn ( put vc `/before.txt` 0 4000 7 ) 0 `written before the cut` )
     ( blkfile_cut_after 3 )
     : i _p ( put vc `/during.txt` 0 50000 8 )
+    ( ck > ( blkfile_cut_dropped ) 0 `the cut dropped writes` )
     ( e4fs_forget_vol vc )
     ( e4_abandon vc )
     ( blkfile_close dev )
@@ -216,13 +259,13 @@ $ `stdlib/fs/fsmount.nu`
     : i vr ( e4_mount dev2 T )
     ( ck >= vr 0 `mounted after the cut (journal replayed)` )
     ( ck ( check vr `/before.txt` 0 4000 7 ) `what was committed is intact` )
-    ( ck | ! ( e4fs_exists vr `/during.txt` ) ( check vr `/during.txt` 0 50000 8 ) `what was not is absent or whole` )
+    ( ck | ( absent vr `/during.txt` ) ( check vr `/during.txt` 0 50000 8 ) `what was not is absent or whole` )
     ( ckn ( e4_unmount vr ) 0 `clean unmount after recovery` )
     ( blkfile_close dev2 )
 
     // ── vfs.fstab: two volumes, one of them blank ──
-    : String pa ( img `www` )
-    : String pb ( img `data` )
+    : String pa ( img rd `www` )
+    : String pb ( img rd `data` )
     : i da ( blkfile_create ( string_data pa ) 32768 )
     : i db ( blkfile_create ( string_data pb ) 32768 )
     ( ckn da 0 `bd0 is device 0` )
@@ -265,5 +308,7 @@ $ `stdlib/fs/fsmount.nu`
     ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
     ( blkfile_close da )
     ( blkfile_close db )
-    ^ 0
+    // The images go with the run.
+    : b _r ?? ( dir_remove_all ( string_data rd ) ) { T _ → T F _ → F }
+    ^ ? == g_failed 0 0 1
 }

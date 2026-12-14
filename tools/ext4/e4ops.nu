@@ -58,7 +58,12 @@ $ `stdlib/fs/ext4fs.nu`
     : i vol ( e4_mount dev T )
     ? < vol 0 { ( nurl_print `mount failed: ` ) ( nurl_print_int vol ) ( nurl_print ` ` ) ( nurl_print ( e4_mount_why ) ) ( nurl_print `\n` ) ^ 1 } {}
     ( e4_set_time vol 1765000000 )
-    : String text ?? ( read_file script ) { T t → t F → ( string_new ) }
+    // An unreadable script is an error, not an empty one (an empty one is
+    // how the crash gate asks for a replay alone).
+    : ~ String text ( string_new )
+    : ~ b got F
+    ?? ( read_file script ) { T t → { = text t = got T } F → {} }
+    ? ! got { ( nurl_print `cannot read the script\n` ) ^ 1 } {}
     : ( Vec String ) lines ( string_split text `\n` )
     : ~ i n 0
     : ~ i k 0

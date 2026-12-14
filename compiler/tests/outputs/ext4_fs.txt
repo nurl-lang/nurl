@@ -11,7 +11,11 @@ small file read back: YES
 300 kB file written: YES
 300 kB file read back: YES
 overwrite across blocks: YES
-overwrite kept the pattern: YES
+the overwritten range has the new bytes: YES
+the bytes before it are the old ones: YES
+and so are the bytes after it: YES
+overwritten back: YES
+the whole file is the first pattern again: YES
 write far past the end: YES
 sparse size: YES
 the hole reads as zeros: YES
@@ -63,6 +67,7 @@ read-only refuses a create: YES
 read-only refuses an unlink: YES
 unmounted again: YES
 written before the cut: YES
+the cut dropped writes: YES
 mounted after the cut (journal replayed): YES
 what was committed is intact: YES
 what was not is absent or whole: YES

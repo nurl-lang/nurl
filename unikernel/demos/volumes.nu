@@ -1,9 +1,10 @@
 // unikernel/demos/volumes.nu — two ext4 volumes, mounted where the
 // command line's `vfs.fstab` says, as Unikraft Cloud states them:
 //
-//   vfs.fstab="bd0:/www:ext4:0:discard:mkmp bd1:/data:ext4:0:discard:mkmp"
+//   vfs.fstab="bd0:/www:ext4:1:discard:mkmp bd1:/data:ext4:0:discard:mkmp"
 //
-// `/www` holds files the host put there (mkfs.ext4 -d); `/data` starts
+// `/www` (flags 1: read-only) holds files the host put there (mkfs.ext4
+// -d); `/data` starts
 // blank and the guest formats it on the first boot. Nothing below is
 // volume-aware: `read_file`, `write_file`, `dir_list`, `fs_stat` are the
 // calls a hosted program makes. Run by unikernel/tests/ext4_gate.sh,

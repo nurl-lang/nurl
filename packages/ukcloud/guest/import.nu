@@ -1,7 +1,7 @@
 // packages/ukcloud/guest/import.nu — the guest `ukcloud volume import`
 // runs: it copies the tree baked into its own image (the directory
 // being imported, `build_unikernel.sh --fs DIR`) into the volume mounted
-// at /volume, keeping each file's modification time, and exits 0 when
+// at /.ukcloud-import/volume, keeping each file's modification time, and exits 0 when
 // every file arrived.
 //
 // Unikraft Cloud has no upload API for volumes; Unikraft's own tooling
@@ -40,8 +40,9 @@ $ `stdlib/std/fs.nu`
     ~ < k ( vec_len [String] names ) {
         : s nm ( string_data ( vec_at [String] names k ) )
         : String sp ( __join src nm )
-        // The volume's own mount point is not part of the tree.
-        ? && != 0 ( nurl_str_eq src `/` ) != 0 ( nurl_str_eq nm `volume` ) {} {
+        // The volume's own mount point is not part of the tree (ukcloud
+        // refuses a tree with an entry of this name at its top).
+        ? && != 0 ( nurl_str_eq src `/` ) != 0 ( nurl_str_eq nm `.ukcloud-import` ) {} {
             : String dp ( __join dst nm )
             ?? ( fs_stat ( string_data sp ) ) {
                 T st → {
@@ -76,8 +77,8 @@ $ `stdlib/std/fs.nu`
 }
 
 @ main → i {
-    ? ! ( file_exists `/volume` ) { ( nurl_print `import: no volume at /volume\n` ) ^ 2 } {}
-    ( copy_tree `/` `/volume` )
+    ? ! ( file_exists `/.ukcloud-import/volume` ) { ( nurl_print `import: no volume at /.ukcloud-import/volume\n` ) ^ 2 } {}
+    ( copy_tree `/` `/.ukcloud-import/volume` )
     ( nurl_print `import: ` ) ( nurl_print_int g_files ) ( nurl_print ` files, ` )
     ( nurl_print_int g_dirs ) ( nurl_print ` directories, ` )
     ( nurl_print_int g_bytes ) ( nurl_print ` bytes, ` )
