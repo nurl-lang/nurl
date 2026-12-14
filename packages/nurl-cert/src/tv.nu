@@ -1914,6 +1914,86 @@ $ `tv_core.nu`
 // function is then a mismatch whose graph has a run that ends with the block
 // still live (AGORA-1056). A walk that then stops as unsupported stays a
 // mismatch, with no graph.
+// (AGORA-1258) the walk registers a slot with no drop flag (tv_check_fn's
+// second walk only)
+: ~ b g_tv_flagless F
+
+// (AGORA-1258) The value of slot `si` moved there out of slots with no
+// drop flag (registered in `fl`) that hold its group: each of them is
+// cleared (`off`: another slot, `si`, holds the group).
+@ __tv_fl_moved inout TvAbs abs ( Vec TvOp ) ops ( HashMap String i ) fl ( Vec String ) slot_names i n_alloca i si inout String lax_mis → v {
+    ? == ( map_len [String i] fl ) 0 { ^ } {}
+    : i g ( tv_ss_grp abs si )
+    ? < g 0 { ^ } {}
+    : ~ i j 0
+    ~ < j n_alloca {
+        ? & & != j si == ( tv_ss_grp abs j ) g ( ll_map_has fl ( string_data ( vec_at [String] slot_names j ) ) ) {
+            : TvOp op @ TvOp { OP_OFF j 0 }
+            ( vec_push [TvOp] ops op )
+            ? ! ( tv_step_abs abs op ) {
+                ( __tv_soft_last abs ops lax_mis `a slot with no drop flag cleared while it owned its value` )
+            } {}
+        } {}
+        = j + j 1
+    }
+}
+
+// (AGORA-1258) The aggregate register `r` is read out of (`extractvalue`
+// of it), or ``.
+@ __tv_member_agg s r ( HashMap String i ) def_idx ( Vec String ) def_rhs → String {
+    : i di ( ll_map_get def_idx r )
+    ? < di 0 { ^ ( string_new ) } {}
+    : s rhs ( string_data ( vec_at [String] def_rhs di ) )
+    ? ! ( nc_is ( ll_first_word rhs ) `extractvalue` ) { ^ ( string_new ) } {}
+    : ( Vec String ) regs ( vec_new [String] )
+    ( ll_find_regs rhs regs )
+    : i nr ( vec_len [String] regs )
+    ? == nr 0 { ^ ( string_new ) } {}
+    ^ ( string_clone ( vec_at [String] regs - nr 1 ) )
+}
+
+// (AGORA-1258) The slot of the graph (`slot_idx`: released under a drop
+// flag or unconditionally) whose value register `r` is a member read out of
+// (`extractvalue` of a load of it): that slot keeps the whole, and a slot
+// given `r` holds a view of it. -1 for any other register.
+@ __tv_member_owner s r ( HashMap String i ) def_idx ( Vec String ) def_rhs ( HashMap String i ) load_src_idx ( Vec String ) load_src_ptr ( HashMap String i ) slot_idx → i {
+    : i di ( ll_map_get def_idx r )
+    ? < di 0 { ^ -1 } {}
+    : s rhs ( string_data ( vec_at [String] def_rhs di ) )
+    : String fw ( ll_first_word rhs )
+    ? ! ( nc_is fw `extractvalue` ) { ^ -1 } {}
+    : ( Vec String ) regs ( vec_new [String] )
+    ( ll_find_regs rhs regs )
+    : i nr ( vec_len [String] regs )
+    ? == nr 0 { ^ -1 } {}
+    : i lsi ( ll_map_get load_src_idx ( string_data ( vec_at [String] regs - nr 1 ) ) )
+    ? < lsi 0 { ^ -1 } {}
+    ^ ( ll_map_get slot_idx ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
+}
+
+// (AGORA-1258) Is slot `sl` used only as itself: its alloca, whole loads
+// from it and whole stores into it (not of its own address)? Comments are
+// no use.
+@ __tv_whole_only s sl ( Vec String ) lines → b {
+    : i n ( vec_len [String] lines )
+    : ~ i k 0
+    ~ < k n {
+        : s ls ( string_data ( vec_at [String] lines k ) )
+        : String tr ( string_trim ( string_from ls ) )
+        ? & ! ( string_starts_with tr `;` ) ( ll_has_reg_tok ls sl ) {
+            : LlAlloca pa ( ll_parse_alloca ls )
+            : LlLoad pl ( ll_parse_load ls )
+            : LlStore ps ( ll_parse_store ls )
+            : b ok | | & == . pa status 1 ( nc_is . pa reg sl )
+            & == . pl status 1 ( nc_is . pl ptr sl )
+            & & == . ps status 1 ( nc_is . ps ptr sl ) ! ( nc_is . ps val sl )
+            ? ! ok { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 @ tv_check_fn LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
     : ~ String lax ( string_new )
     : TvFnRes r ( __tv_check_fn_lax f m ctx journal lax )
@@ -1942,6 +2022,17 @@ $ `tv_core.nu`
             }
             F → {}
         }
+    } {}
+    // (AGORA-1258) refused for a slot with no drop flag alone: walked again
+    // with such slots in the graph, and that graph is the one certified where
+    // it validates; any other answer leaves the first (an unflagged slot the
+    // model cannot follow is no mismatch of the binary)
+    ? & & == . r status 1 == 0 ( string_len lax ) ( string_contains . r reason ` with no drop flag` ) {
+        = g_tv_flagless T
+        : ~ String laxf ( string_new )
+        : TvFnRes rf ( __tv_check_fn_lax f m ctx journal laxf )
+        = g_tv_flagless F
+        ? & == . rf status 0 == 0 ( string_len laxf ) { ^ rf } {}
     } {}
     // a recorded refusal is a refusal, whatever the walk ended in
     ? & != . r status 2 > ( string_len lax ) 0 {
@@ -3014,6 +3105,8 @@ $ `tv_core.nu`
     : ~ ( HashMap String i ) ret_own_cond_pol ( map_new [String i] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
     : ( HashMap String i ) flag_idx ( map_new [String i] )
+    // (AGORA-1258) the slots registered with no drop flag
+    : ( HashMap String i ) fl_slots ( map_new [String i] )
 
     = li 0
     ~ < li nall {
@@ -3136,16 +3229,24 @@ $ `tv_core.nu`
     // Borrowed parameters & borrowed-only slots (from D0c `--sums`)
     : ( HashMap String i ) lent_params ( map_new [String i] )
     : ( HashMap String i ) borrowed ( map_new [String i] )
+    // (AGORA-1258) the borrowed slots given a member of a value a slot of the
+    // graph keeps whole (the second walk)
+    : ( HashMap String i ) fl_view ( map_new [String i] )
     : i fn_si ( ll_map_get . ctx sink_of fkey )
-    ? & >= fn_si 0 == ( vec_at [i] . ctx sink_arity fn_si ) np {
+    // (AGORA-1258) a closure's code takes its environment first (`%__env`),
+    // which the core IR's parameters leave out: its summary's positions are
+    // those of the parameters after it
+    : i env_off ? & & & >= fn_si 0 > np 0 ( string_starts_with fkey_s `__closure_` ) ( nc_is ( vec_at [String] . f params 0 ) `%__env` ) 1 0
+    ? & >= fn_si 0 == + ( vec_at [i] . ctx sink_arity fn_si ) env_off np {
         : ( Vec i ) fn_sidxs ( vec_at [( Vec i )] . ctx sink_idxs fn_si )
-        : ~ i pi 0
+        : ~ i pi env_off
         ~ < pi np {
-            ? ! ( tv_vec_has_i fn_sidxs pi ) {
+            : i cpi - pi env_off
+            ? ! ( tv_vec_has_i fn_sidxs cpi ) {
                 ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
             } {
                 // (a `keeps=` position is a view kept, not raw text handed over)
-                ? & != 0 ( nurl_str_eq ( string_data ( vec_at [String] . f ptypes pi ) ) `i8*` ) ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs fn_si ) pi ) {
+                ? & != 0 ( nurl_str_eq ( string_data ( vec_at [String] . f ptypes pi ) ) `i8*` ) ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs fn_si ) cpi ) {
                     ( ll_map_set raw_sink_p ( string_data ( vec_at [String] . f params pi ) ) 1 )
                 } {}
             }
@@ -3177,7 +3278,16 @@ $ `tv_core.nu`
                                 ? & & ! ( ll_map_has lent_params sv ) ! ( __tv_lent_call_view ctx pinfo lent_params load_src_idx load_src_ptr sv ) ! ( __tv_lent_call_bind ctx pinfo lent_params load_src_idx load_src_ptr sv T ) {
                                     : i lsi ( ll_map_get load_src_idx sv )
                                     ? | < lsi 0 ! ( ll_map_has borrowed ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
-                                        = all_bor F
+                                        // (AGORA-1258, the second walk) a member read out of
+                                        // a value a slot of the graph holds whole
+                                        // (`extractvalue` of its load: a match's payload): a
+                                        // view of what that slot keeps, linked to it where
+                                        // stored (bor_val), so a read after its release fails
+                                        ? & g_tv_flagless >= ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr slot_idx ) 0 {
+                                            ( ll_map_set fl_view sl 1 )
+                                        } {
+                                            = all_bor F
+                                        }
                                     } {}
                                 } {}
                             }
@@ -3200,10 +3310,30 @@ $ `tv_core.nu`
     ~ < oi nos {
         : s sl ( string_data ( vec_at [String] own_slot_list oi ) )
         ? & & ( ll_map_has stored sl ) ! ( ll_map_has borrowed sl ) ! ( ll_map_has slot_idx sl ) {
-            : String why ( string_from `an owning slot ` )
-            ( string_push_str why sl )
-            ( string_push_str why ` with no drop flag` )
-            ^ ( __tv_res_unsup fname ( string_data why ) )
+            // (AGORA-1258) a slot nurlc gives no drop flag: one whose value
+            // it always moves out (a returned local, a result's join slot).
+            // On the second walk (tv_check_fn: only where this one refused
+            // it), one read and written only whole, its address going nowhere
+            // else, is a slot of the graph released by no operation: D's
+            // checker then asks that every path hands its value on (no live
+            // block at a return, none at a call that may panic unjournaled).
+            // An unflagged slot used any other way stays refused.
+            ? | | ! g_tv_flagless ( ll_map_has esc sl ) ! ( __tv_whole_only sl . pinfo all_lines ) {
+                : String why ( string_from `an owning slot ` )
+                ( string_push_str why sl )
+                ( string_push_str why ` with no drop flag` )
+                ^ ( __tv_res_unsup fname ( string_data why ) )
+            } {}
+            : String uf ( string_from `!` )
+            ( string_push_str uf sl )
+            : i idx ( vec_len [String] slot_names )
+            ( ll_map_set slot_idx sl idx )
+            ( ll_map_set flag_idx ( string_data uf ) idx )
+            ( ll_map_set fl_slots sl idx )
+            ( vec_push [String] slot_names ( string_from sl ) )
+            ( vec_push [String] flag_names uf )
+            ( vec_push [b] slot_uncond T )
+            ( vec_push [b] slot_jonly F )
         } {}
         = oi + oi 1
     }
@@ -5179,7 +5309,28 @@ $ `tv_core.nu`
                                     ~ < sq smn { ( vec_push [i] scs ( __tv_mv_slot pinfo sv sq ) ) = sq + sq 1 }
                                     ( ll_map_set . meta bor_val dst -2 )
                                     : b _sj ( __tv_bor_join meta dst scs )
-                                } {}
+                                } {
+                                    // (AGORA-1258, the second walk) a member of a value a
+                                    // slot of the graph keeps whole: a view of that slot.
+                                    // A view whose owner cannot be named is refused.
+                                    // (the link is the loaded value's own virtual slot,
+                                    // which shares the owner's block: the owner's
+                                    // release ends it, and the owner given a new value
+                                    // later leaves it ended, so a read through the view
+                                    // fails either way - not the owner's slot, which a
+                                    // new value would make readable again)
+                                    ? g_tv_flagless {
+                                        : ~ i mo -1
+                                        ? >= ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr slot_idx ) 0 {
+                                            = mo ( ll_map_get . meta reg_slot ( string_data ( __tv_member_agg sv . pinfo def_idx . pinfo def_rhs ) ) )
+                                        } {}
+                                        ? >= mo 0 { ( ll_map_set . meta bor_val dst mo ) } {
+                                            ? ( ll_map_has fl_view dst ) {
+                                                ^ ( __tv_res_unsup fname `a view held in a slot with no drop flag whose owner is not known` )
+                                            } {}
+                                        }
+                                    } {}
+                                }
                             }
                         } {}
                     } {
@@ -5396,6 +5547,10 @@ $ `tv_core.nu`
                                         }
                                     }
                                     ? ! st_null { ( vec_set [i] . meta flag_v si 1 ) } {}
+                                    // (AGORA-1258) a value moved here out of a slot with no
+                                    // drop flag is this slot's: that one's flag goes off, as
+                                    // nurlc clears a flagged slot's when it moves the value
+                                    ( __tv_fl_moved abs ops fl_slots slot_names n_alloca si lax_mis )
                                 } {
                                     // Flagged slot (or jonly): record pending store until `store i1 ...`
                                     // (AGORA-1206) owned raw text with no tracked owner taken
@@ -6615,6 +6770,27 @@ $ `tv_core.nu`
                     } {}
                 } {}
                 = ri + ri 1
+            }
+        } {}
+
+        // (AGORA-1258) a slot with no drop flag whose value was handed on
+        // (released by its hand-over) owns it no more: its flag goes off, as
+        // nurlc clears a flagged slot's, so the paths into a join agree on it
+        // (nothing releases such a slot: its flag only shapes the abstract
+        // state)
+        ? & > ( vec_len [i] out_succs ) 0 > ( map_len [String i] fl_slots ) 0 {
+            : ~ i fj 0
+            ~ < fj n_alloca {
+                ? ( ll_map_has fl_slots ( string_data ( vec_at [String] slot_names fj ) ) ) {
+                    ? == ( vec_at [i] . abs sk fj ) SS_REL {
+                        : TvOp foop @ TvOp { OP_OFF fj 0 }
+                        ( vec_push [TvOp] ops foop )
+                        ? ! ( tv_step_abs abs foop ) {
+                            ( __tv_soft_last abs ops lax_mis `a slot with no drop flag cleared while it owned its value` )
+                        } {}
+                    } {}
+                } {}
+                = fj + fj 1
             }
         } {}
 
