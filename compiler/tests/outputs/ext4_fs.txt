@@ -100,6 +100,8 @@ rmdir of a mount point's parent is ENOTEMPTY: YES
 an empty directory: YES
 nor is it replaced by a rename: YES
 nor moved away from its mount: YES
+a rename onto itself is still a no-op: YES
+a file onto it is EISDIR: YES
 unmounted: YES
 one device twice is EBUSY: YES
 vfs.fstab: one device mounted twice, at /b

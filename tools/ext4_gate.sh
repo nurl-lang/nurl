@@ -146,6 +146,7 @@ write_case() {  # name seed nops mkfs-args...
     if ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1; then fail "write $name: e2fsck calls the image damaged"; head -12 "$d/fsck.log" | sed 's/^/       /'; return; fi
     python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"
     { "$W/e4ls" "$d/img" || echo "ERR e4ls exit $?" >> "$d/run.log"; } | sort > "$d/got.txt"
+    if grep -q '^ERR e4ls' "$d/run.log"; then fail "write $name: e4ls failed"; grep '^ERR e4ls' "$d/run.log" | sed 's/^/       /'; return; fi
     if diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
         echo "  ok write $name ($(grep -c . "$d/ops.txt") operations, e2fsck clean, tree equal)"
     else

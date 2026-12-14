@@ -518,14 +518,18 @@ $ `stdlib/fs/ext4fmt.nu`
     ? ( __fsm_is_fat m ) {
         : i fh ( fatfs_open ( string_data rel ) 0 )
         ? < fh 0 { ^ fh } {}
-        ? ! ( fatfs_is_dir_handle fh ) { : i _c ( fatfs_close fh ) ^ ( fs_enotdir ) } {}
+        ? ! ( fatfs_is_dir_handle fh ) {
+            : i _c ( fatfs_close fh )
+            ? ( fsm_is_mount_parent path ) { ^ ( __fsm_synthetic_dir path ) } {}
+            ^ ( fs_enotdir )
+        } {}
         : i h1 ( __fsm_hnew 1 m fh )
         ? < h1 0 { : i _c2 ( fatfs_close fh ) ^ ( fs_emfile ) } {}
         ( __fsm_set_dirpath h1 path )
         ^ h1
     } {}
     : i eh ( e4fs_open ( __fsm_vol m ) ( string_data rel ) ( e4fs_o_directory ) )
-    ? && == eh ( fs_enoent ) ( fsm_is_mount_parent path ) { ^ ( __fsm_synthetic_dir path ) } {}
+    ? && | == eh ( fs_enoent ) == eh ( fs_enotdir ) ( fsm_is_mount_parent path ) { ^ ( __fsm_synthetic_dir path ) } {}
     ? < eh 0 { ^ eh } {}
     : i h2 ( __fsm_hnew 2 m eh )
     ? < h2 0 { : i _c3 ( e4fs_close eh ) ^ ( fs_emfile ) } {}
@@ -724,6 +728,9 @@ $ `stdlib/fs/ext4fmt.nu`
         : s rp ( string_data rel )
         ? ! ( fatfs_exists rp ) { ^ 0 } {}
         : b d ( fatfs_is_dir rp )
+        // A mount point's ancestor is a directory, whatever the volume
+        // holds under its name — as its listing and its opendir say.
+        ? && ! d ( fsm_is_mount_parent path ) { ^ ( __fsm_st_synthetic ) } {}
         ( __fsm_st_set 0 ? d 2 1 )
         ( __fsm_st_set 1 ? d 0 ( fatfs_stat_size rp ) )
         ( __fsm_st_set 4 ? d 16749 33060 )  // 040555 / 0100444: FAT has no permissions
@@ -740,7 +747,9 @@ $ `stdlib/fs/ext4fmt.nu`
     } {}
     ? < . st err 0 { ^ . st err } {}
     ( __fsm_st_set 7 + m 2 )
-    ^ ( __fsm_st_e4 st )
+    : i kind ( __fsm_st_e4 st )
+    ? && != kind 2 ( fsm_is_mount_parent path ) { ^ ( __fsm_st_synthetic ) } {}
+    ^ kind
 }
 
 @ fsm_fstat i h → i {
@@ -838,11 +847,26 @@ $ `stdlib/fs/ext4fmt.nu`
     ? < mb 0 { ^ mb } {}
     ? != ma mb { ^ ( fs_exdev ) } {}
     // A directory with mount points below it neither moves (they would
-    // be left behind) nor is replaced (it is not empty).
-    ? ( fsm_is_mount_parent a ) { ^ ( fs_ebusy ) } {}
-    ? ( fsm_is_mount_parent b ) {
-        ? <= ( fsm_stat a ) 0 { ^ ( fs_enoent ) } {}
-        ^ ? == ( fsm_stat_field ( fsm_st_kind ) ) 2 ( fs_enotempty ) ( fs_eisdir )
+    // be left behind) nor is replaced (it is not empty). The source is
+    // classified as itself (a symlink is not followed); a rename of an
+    // object onto itself stays the no-op it is.
+    : b pa ( fsm_is_mount_parent a )
+    : b pb ( fsm_is_mount_parent b )
+    ? | pa pb {
+        : i sa ( fsm_lstat a )
+        ? < sa 0 { ^ sa } {}
+        ? == sa 0 { ^ ( fs_enoent ) } {}
+        : i ka ( fsm_stat_field ( fsm_st_kind ) )
+        : i da ( fsm_stat_field ( fsm_st_dev ) )
+        : i ia ( fsm_stat_field ( fsm_st_ino ) )
+        : String na ( __fsm_norm a )
+        : String nb ( __fsm_norm b )
+        ? != 0 ( nurl_str_eq ( string_data na ) ( string_data nb ) ) { ^ 0 } {}
+        : i sb ( fsm_lstat b )
+        ? < sb 0 { ^ sb } {}
+        ? && > sb 0 && != ia 0 && == ia ( fsm_stat_field ( fsm_st_ino ) ) == da ( fsm_stat_field ( fsm_st_dev ) ) { ^ 0 } {}
+        ? pa { ^ ( fs_ebusy ) } {}
+        ^ ? == ka 2 ( fs_enotempty ) ( fs_eisdir )
     } {}
     ? ( __fsm_is_fat ma ) { ^ ( fatfs_rename ( string_data ra ) ( string_data rb ) ) } {}
     ^ ( e4fs_rename ( __fsm_vol ma ) ( string_data ra ) ( string_data rb ) )
