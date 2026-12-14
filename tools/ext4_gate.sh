@@ -41,6 +41,10 @@ fails=0
 fail() { echo "  ext4: FAIL $*"; fails=$((fails + 1)); }
 export LC_ALL=C
 
+# The tools are linked against the runtime this checkout has: in the
+# sanitizer job that runtime is built with ASan (./build.sh --san), and a
+# program not built the same way does not link against it.
+if nm "$ROOT/stdlib/runtime.o" 2>/dev/null | grep -q __asan_; then export NURL_SAN=1; fi
 "$ROOT/nurl.sh" "$ROOT/tools/ext4/e4ls.nu" "$W/e4ls" > "$W/build.log" 2>&1 || { tail -20 "$W/build.log"; echo "  ext4: e4ls build failed"; exit 1; }
 
 # ── the source tree ──────────────────────────────────────────────
