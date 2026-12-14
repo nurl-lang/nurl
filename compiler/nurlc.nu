@@ -1753,16 +1753,21 @@ unsafe @ nurl_llty s t → s {
 // comparison below must be whitespace-blind.
 unsafe @ __strip_spaces s t → s {
     : i n ( nurl_str_len t )
+    // (nurl_strdup_n hands the empty string out shared: not written.)
+    ? == n 0 { ^ # s ( nurl_strdup `` ) } {}
     : *u t_p # *u t
-    : ~ s out ``
+    // (One copy, the spaces left out: building it a byte at a time copied
+    // the result once per byte kept.)
+    : s out ( nurl_strdup_n t n )
+    : *u o_p # *u out
+    : ~ i k 0
     : ~ i p 0
     ~ < p n {
-        : i c ( nurl_str_at t_p n p )
-        ? != c 32
-        { = out ( nurl_str_cat out ( nurl_str_slice t p 1 ) ) }
-        {}
+        : u c . t_p p
+        ? != # i c 32 { = . o_p k c = k + k 1 } {}
         = p + p 1
     }
+    = . o_p k # u 0
     ^ out
 }
 
@@ -126496,7 +126501,17 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( __emit_rt_decl syms `declare void @nurl_closure_handover(i8*) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_closure_slice_drop(i8*, i64) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_init(i32, i8**) "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare void @nurl_print(i8* nocapture nofree)` )
+    // nurl_print is DEFINED here, like nurl_free below: its null test and
+    // strlen in front of the runtime's write (nurl_print_n). Inlined, a
+    // literal's length is folded where it is printed — nurlc alone prints
+    // an IR line as ~8 literal fragments, each one a strlen in the
+    // runtime (AGORA-1225).
+    // (Registered like any runtime function, so a program's own
+    // `&`-declaration of it is not a second one. It takes the length on
+    // trust, so only `unsafe` code may call it, as nurl_strdup_n.)
+    ( __emit_rt_decl syms `declare void @nurl_print_n(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
+    ( __emit_rt_decl_as syms `declare void @nurl_print(i8* nocapture nofree)`
+    `define linkonce_odr void @nurl_print(i8* nocapture nofree %s) alwaysinline {\nentry:\n  %pr.z = icmp eq i8* %s, null\n  br i1 %pr.z, label %pr.done, label %pr.go\npr.go:\n  %pr.n = call i64 @strlen(i8* %s)\n  call void @nurl_print_n(i8* %s, i64 %pr.n)\n  br label %pr.done\npr.done:\n  ret void\n}` )
     ( __emit_rt_decl syms `declare void @nurl_println(i8* nocapture nofree)` )
     ( __emit_rt_decl syms `declare void @nurl_eprint(i8* nocapture nofree)` )
     ( __emit_rt_decl syms `declare void @nurl_eprintln(i8* nocapture nofree)` )
@@ -127312,6 +127327,8 @@ unsafe @ __canon_import_key s path → s {
         ( nurl_sym_def syms `nurl_lex_val__ret_owned` `str` )
         ( nurl_sym_def syms `nurl_lex_filename__ret_owned` `str` )
         ( nurl_sym_def syms `nurl_llty__ret_owned` `str` )
+        // (a copy of its argument, spaces left out, on every path)
+        ( nurl_sym_def syms `__strip_spaces__ret_owned` `str` )
         ( nurl_sym_def syms `ty_to_unsigned__ret_owned` `str` )
         // Forward-called fresh-returning helpers. Return ownership is
         // otherwise inferred when a BODY is compiled, so a caller that

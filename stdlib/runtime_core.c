@@ -1231,6 +1231,28 @@ void nurl_print_bytes(const char *p, long long n) {
     NURL_IO_UNLOCK();
 }
 
+/* nurl_print with the length already measured: what the inline nurl_print
+ * every module defines calls (emit_header in compiler/nurlc.nu), so that
+ * a literal's length is a constant at its call site rather than a strlen
+ * at every print (AGORA-1225). `s` is not null and `n` is strlen(s): the
+ * body is nurl__print_locked's without the strlen, the NUL copied too. */
+void nurl_print_n(const char *s, long long n) {
+    NURL_IO_LOCK();
+    if (g_outbuf_mode) {
+        outbuf_reserve((size_t)n);
+        memcpy(g_outbuf + g_outbuf_len, s, (size_t)n + 1);
+        g_outbuf_len += (size_t)n;
+    } else {
+#ifdef _WIN32
+        if (nurl__console_put(1, s, (size_t)n)) { NURL_IO_UNLOCK(); return; }
+#endif
+        if (g_stdout_tty < 0) g_stdout_tty = nurl_stdout_isatty() ? 1 : 0;
+        fwrite(s, 1, (size_t)n, stdout);
+        if (g_stdout_tty) fflush(stdout);
+    }
+    NURL_IO_UNLOCK();
+}
+
 /* stdout and stderr untranslated from here on: a byte written is the byte
  * that goes out. Windows' C runtime opens both in text mode and writes
  * each '\n' as "\r\n", so output that a program reads byte for byte (a
