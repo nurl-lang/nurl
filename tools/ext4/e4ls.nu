@@ -54,6 +54,9 @@ $ `stdlib/fs/ext4fs.nu`
         ( vec_clear [u] buf )
         : ~ i got ( e4fs_read h buf 65536 )
         ? < got 0 { ( nurl_print `ERR read ` ) ( nurl_print_int got ) ( nurl_print `\n` ) = got 0 } {}
+        // A crafted size can describe exabytes of hole; the trees this
+        // lists hold nothing near 64 MiB.
+        ? >= total 67108864 { = got 0 } {}
         ? == got 0 { : i _c ( e4fs_close h ) ( nurl_print `f ` ) ( nurl_print p ) ( nurl_print ` ` ) ( nurl_print_int total ) ( nurl_print ` ` ) ( nurl_print_int crc ) ( nurl_print `\n` ) ^ } {}
         = crc ( crc32_update crc buf )
         = total + total got
