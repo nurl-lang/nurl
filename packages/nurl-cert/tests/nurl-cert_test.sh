@@ -2528,7 +2528,9 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/2" "$SM/stub
 else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vrc)"; fi
 "$C" certify "$SM/slot_map_none_for_a_split_cursor.nu" "${CA[@]}" > "$SM/split.out" 2>&1; rc=$?
 "$C" verify "$SM/slot_map_none_for_a_split_cursor.cert" --formal "$ROOT/formal" > "$SM/split_verify.out" 2>&1; vrc=$?
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/3" "$SM/split.out" \
+# (AGORA-1258: `mk`'s local returned on one path, a slot with no drop flag,
+# validated too)
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/3" "$SM/split.out" \
     && grep -q "^theorem drops_safe" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
     && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
     && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
@@ -2541,10 +2543,10 @@ cp packages/nurl-cert/tests/slot_map_none_the_rest_embedded.nu "$SM/"
 "$C" certify "$SM/slot_map_none_the_rest_embedded.nu" "${CA[@]}" > "$SM/rest.out" 2>&1; rc=$?
 "$C" verify "$SM/slot_map_none_the_rest_embedded.cert" --formal "$ROOT/formal" > "$SM/rest_verify.out" 2>&1; vrc=$?
 RD="$SM/slot_map_none_the_rest_embedded.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest.out" \
-    && grep -q "embedded: 1/3 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (4/4" "$SM/rest.out" \
+    && grep -q "embedded: 1/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
     && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$RD" \
-    && grep -q "^-- embedded: __nurl_fn.sum (fn2, graph 1)$" "$RD" \
+    && grep -q "^-- embedded: __nurl_fn.sum (fn2, graph 2)$" "$RD" \
     && grep -q "^  ⟨0, \[\]⟩,$" "$RD" \
     && grep -q "^theorem drops_embedded :$" "$RD" \
     && ! grep -q "drops_lowered" "$RD"; then
@@ -3586,11 +3588,41 @@ if [ "$rc" = 0 ] && grep -q "^accepted" "$FM/cursor/out" && grep -q "term: Cert.
     && "$C" verify "$FM/cursor/raw_alias_read_through_a_cursor.cert" --formal "$ROOT/formal" --root "$FM/cursor" > "$FM/cursor/v" 2>&1; then
     ok "a mutable cursor over a raw alias (a view) is a copy of the view: certified, Cert.elab (AGORA-1253)"
 else bad "a mutable cursor over a raw alias certifies (AGORA-1253, rc $rc)"; sed 's/^/        /' "$FM/cursor/out" | head -6; fi
+# (AGORA-1258) Slots nurlc gives no drop flag, because it always moves
+# their value out (a local returned on one path, an option's and a result's
+# join slot, a local moved into one, a match arm's payload slot): tv walks
+# a function refused for such a slot again with each one in the graph,
+# released by no operation, and keeps that graph where D's checker proves
+# every path hands its value on. Before, every such function was
+# unsupported. One the model cannot follow stays refused, never a mismatch:
+# json_int, whose String goes into its enum through `ptrtoint`.
+mkdir -p "$FM/unflagged"; cp packages/nurl-cert/tests/unflagged_slots_moved_out.nu "$FM/unflagged/"
+( cd "$FM/unflagged" && "$C" certify unflagged_slots_moved_out.nu "${CA[@]}" ) > "$FM/unflagged/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "drops: Drops.lean (4/4 own functions proved-path-model)" "$FM/unflagged/out" \
+    && python3 - "$FM/unflagged/unflagged_slots_moved_out.cert/manifest.json" <<'EOF2'
+import json, sys
+fs = json.load(open(sys.argv[1]))["coverage"]["functions"]
+sys.exit(0 if sorted(f["name"] for f in fs if f.get("binary") == "proved-path-model") == ["greet", "main", "mk", "pick"] else 1)
+EOF2
+then
+    if "$C" verify "$FM/unflagged/unflagged_slots_moved_out.cert" --formal "$ROOT/formal" --root "$FM/unflagged" > "$FM/unflagged/v" 2>&1; then
+        ok "tv: slots with no drop flag whose value is always moved out are in the graph: 4/4 functions proved-path-model, the bundle verifies (AGORA-1258)"
+    else bad "tv: slots with no drop flag: the bundle verifies (AGORA-1258)"; grep FAIL "$FM/unflagged/v" | head -5; fi
+else bad "tv: slots with no drop flag whose value is always moved out are in the graph (AGORA-1258, rc $rc)"; sed 's/^/        /' "$FM/unflagged/out" | tail -4; fi
+mkdir -p "$FM/unflagged_json"
+printf '$ `stdlib/ext/json.nu`\n@ main → i {\n    : Json a ( json_int 3 )\n    ^ 0\n}\n' > "$FM/unflagged_json/j.nu"
+if "$NURLC" "$FM/unflagged_json/j.nu" > "$FM/unflagged_json/j.ll" 2> /dev/null \
+    && "$NURLC" --emit-core "$FM/unflagged_json/j.nu" > "$FM/unflagged_json/j.core" 2> /dev/null; then
+    out=$("$C" tv "$FM/unflagged_json/j.ll" --sums "$FM/unflagged_json/j.core" --verbose 2>&1)
+    if grep -q "unsupported: __nurl_fn.json_int: an owning slot %r[0-9]* with no drop flag" <<< "$out" && grep -q "mismatch 0$" <<< "$out"; then
+        ok "tv: a slot with no drop flag the model cannot follow (json_int's ptrtoint) stays refused, no mismatch (AGORA-1258)"
+    else bad "tv: a slot with no drop flag the model cannot follow stays refused (AGORA-1258)"; grep -E "json_int|^validated" <<< "$out" | head -3; fi
+else bad "tv: the json_int program compiles (AGORA-1258)"; fi
 # (AGORA-1256) Result literals with owned payloads, an ok of a String and an
 # error of a struct holding one (`.inr`/`.inl` of the payload, `sum E T`):
-# certified, every function proved, the term built by the kernel. (Not a
-# corpus program: tv does not yet place a result's return slot or a match
-# arm's payload slot, owning slots with no drop flag.)
+# certified, every function proved, the term built by the kernel. (A test
+# of the translation: its slots with no drop flag are AGORA-1258's,
+# unflagged_slots_moved_out below.)
 mkdir -p "$FM/result"; cp packages/nurl-cert/tests/result_carrying_owned_text.nu "$FM/result/"
 ( cd "$FM/result" && "$C" certify result_carrying_owned_text.nu "${CA[@]}" ) > "$FM/result/out" 2>&1; rc=$?
 if [ "$rc" = 0 ] && grep -q "^accepted" "$FM/result/out" && grep -q "M.safe proved" "$FM/result/out" \
