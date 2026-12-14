@@ -3676,17 +3676,28 @@ b = body.replace(st.group(0), st.group(0).replace("store %Vec__i64 " + st.group(
 b = b.replace(dr.group(0), "  %rq = load %Vec__i64, %Vec__i64* " + st.group(2) + "\n  store i1 0, i1* " + st.group(3) + "\n" + dr.group(0).replace("ret %Vec__i64 " + dr.group(3), "ret %Vec__i64 %rq"))
 assert b != body
 open(d + "/m_local.ll", "w").write(src[:i] + b + src[j:])
+# …and into touch2's unconditional slot after its release
+src = open(d + "/u.ll").read()
+i = src.index("define %Vec__i64 @__nurl_fn.touch2("); j = src.index("\n}\n", i)
+body = "\n".join(l for l in src[i:j].split("\n") if not l.startswith(";"))
+par = re.search(r"(%r\d+) = load %Vec__i64, %Vec__i64\* %r\d+\n  %r\d+ = getelementptr", body).group(1)
+dr = re.search(r"  call void @__dropif_Vec__i64\(i1 true, ptr (%r\d+)\)\n  ret %Vec__i64 (%r\d+)", body)
+b = body.replace(dr.group(0), dr.group(0).split("\n")[0] + "\n  store %Vec__i64 " + par + ", %Vec__i64* " + dr.group(1) + "\n  %rq = load %Vec__i64, %Vec__i64* " + dr.group(1) + "\n  ret %Vec__i64 %rq")
+assert b != body
+open(d + "/m_uncond.ll", "w").write(src[:i] + b + src[j:])
 EOF2
 then
     o1=$("$C" tv "$FM/inoutmut/m_sink.ll" --sums "$FM/inoutmut/p.core" --verbose 2>&1)
     o2=$("$C" tv "$FM/inoutmut/m_back.ll" --sums "$FM/inoutmut/q.core" --verbose 2>&1)
     o3=$("$C" tv "$FM/inoutmut/m_local.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
     o4=$("$C" tv "$FM/inoutmut/u.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
+    o5=$("$C" tv "$FM/inoutmut/m_uncond.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
     if grep -q "^mismatch: __nurl_fn.halve_all.ctl value handed to sink" <<< "$o1" \
         && grep -q "^mismatch: __nurl_fn.touch returns a parameter it only borrows as its own" <<< "$o2" \
-        && grep -q "^mismatch: __nurl_fn.touch " <<< "$o3" && ! grep -q "touch" <<< "$o4"; then
-        ok "tv: a parameter changed through its handle handed to a sink, back as the callee's own, or back through a local's flagged slot, is refused (AGORA-1269)"
-    else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2$o3$o4" | head -6; fi
+        && grep -q "^mismatch: __nurl_fn.touch " <<< "$o3" && ! grep -q "touch" <<< "$o4" \
+        && grep -q "^mismatch: __nurl_fn.touch2 returns a parameter it only borrows as its own" <<< "$o5"; then
+        ok "tv: a parameter changed through its handle handed to a sink, back as the callee's own, or back through a local's slot (flagged or not), is refused (AGORA-1269)"
+    else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2$o3$o4$o5" | head -8; fi
 else bad "tv: the changed-parameter mutants are made (AGORA-1269)"; fi
 # (AGORA-1258) Slots nurlc gives no drop flag, because it always moves
 # their value out (a local returned on one path, an option's and a result's

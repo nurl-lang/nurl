@@ -2004,6 +2004,15 @@ $ `shape.nu`
 : i SS_LIVE 4
 : i SS_MAYBE_F 5
 : i SS_MAYBE_T 6
+// (AGORA-1269) the group of an inactive slot (no group: `tv_ss_grp` is -1)
+// whose value is a parameter changed through its handle, A2's `inout`
+// one: the caller's block, which the frame does not hold. The graph has
+// no op for it (D.Tie's arrival of an `inout` parameter has none), so
+// the walk carries the mark: `copy` hands it on with the group, a join
+// keeps it where either side has it, and it is never rendered (an
+// inactive state has no group in Lean). tv refuses a return, a hand-over
+// or a release of such a value, as of a borrowed parameter's (`tv_chg`).
+: i SG_CHG -2
 
 : i OP_NEW 0
 : i OP_PUT 1
@@ -2093,6 +2102,12 @@ $ `shape.nu`
         ( vec_push [i] . a sk SS_EMPTY )
         ( vec_push [i] . a sg -1 )
     }
+}
+
+// (AGORA-1269) Does inactive slot `s` hold a parameter changed through
+// its handle (`SG_CHG`), the caller's block?
+@ tv_chg TvAbs a i s → b {
+    ^ & < ( vec_at [i] . a sk s ) SS_LIVE & != ( vec_at [i] . a sk s ) SS_LENT == ( vec_at [i] . a sg s ) SG_CHG
 }
 
 @ tv_ss_grp TvAbs a i s → i {
@@ -2512,17 +2527,20 @@ $ `shape.nu`
                     ( vec_push [i] jsg fg )
                 } {
                     // Neither active
+                    // (AGORA-1269: a changed parameter's mark kept where
+                    // either side has it, `SG_CHG`)
+                    : i cg ? | == ( vec_at [i] . a sg s ) SG_CHG == ( vec_at [i] . b sg s ) SG_CHG SG_CHG -1
                     ? == ka kb {
                         ( vec_push [i] jsk ka )
-                        ( vec_push [i] jsg -1 )
+                        ( vec_push [i] jsg cg )
                     } {
                         ? | == ka SS_REL == kb SS_REL {
                             ? | == ka SS_LENT == kb SS_LENT { ^ @ ?TvAbs { F } } {}
                             ( vec_push [i] jsk SS_REL )
-                            ( vec_push [i] jsg -1 )
+                            ( vec_push [i] jsg cg )
                         } {
                             ( vec_push [i] jsk SS_CLEARED )
-                            ( vec_push [i] jsg -1 )
+                            ( vec_push [i] jsg cg )
                         }
                     }
                 }

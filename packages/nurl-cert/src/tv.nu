@@ -3718,8 +3718,8 @@ $ `tv_core.nu`
     : ( Vec i ) param_slots ( vec_new [i] )
     : ( Vec b ) param_is_lent ( vec_new [b] )
     // (AGORA-1269) the slots of the parameters changed through their handle
-    // (A2's `inout`): the caller's, neither lent nor owned here; none is an
-    // unsummarized owning parameter a hand-over may make a value for
+    // (A2's `inout`): the caller's, neither lent nor owned here; marked
+    // `SG_CHG` at entry, a mark the walk carries with the value (`tv_chg`)
     : ( Vec i ) chg_slots ( vec_new [i] )
     // (AGORA-1104) each owning parameter slot's parameter index
     : ( Vec i ) param_index ( vec_new [i] )
@@ -4119,6 +4119,9 @@ $ `tv_core.nu`
                     ( vec_push [TvOp] ops lop )
                     : b _ok ( tv_step_abs abs lop )
                 } {}
+                // (AGORA-1269) a parameter changed through its handle: no op,
+                // its value marked the caller's
+                ? ( tv_vec_has_i chg_slots ( vec_at [i] param_slots j ) ) { ( vec_set [i] . abs sg ( vec_at [i] param_slots j ) SG_CHG ) } {}
                 = j + j 1
             }
         } {}
@@ -4905,7 +4908,7 @@ $ `tv_core.nu`
                                         ? >= psrc 0 {
                                             // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
                                             : i psk ( vec_at [i] . abs sk psrc )
-                                            ? & & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed ! ( tv_vec_has_i chg_slots psrc ) {
+                                            ? & & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed ! ( tv_chg abs psrc ) {
                                                 // Owning (non-lent) parameter materialized into local slot `si`
                                                 : TvOp nop @ TvOp { OP_NEW psrc 0 }
                                                 ( vec_push [TvOp] ops nop )
@@ -4920,7 +4923,11 @@ $ `tv_core.nu`
                                                 : b _o2 ( tv_step_abs abs oop )
                                                 ( __tv_moved_to meta psrc si )
                                             } {
-                                                ? != psk SS_LENT {
+                                                // (AGORA-1269, review of github#2844: a parameter
+                                                // changed through its handle is the caller's, as a
+                                                // view is: its flag set on this slot is refused
+                                                // as for a view)
+                                                ? & != psk SS_LENT ! ( tv_chg abs psrc ) {
                                                     : TvOp cop @ TvOp { OP_COPY si psrc }
                                                     ( vec_push [TvOp] ops cop )
                                                     ? ! ( tv_step_abs abs cop ) {
@@ -4956,7 +4963,9 @@ $ `tv_core.nu`
                                             // drop or the panic drain release what the slot
                                             // does not own, and the walk keeps the flag false;
                                             // refused, review of github#2534)
-                                            ? == cur_sk SS_LENT {
+                                            // (…or a parameter changed through its handle,
+                                            // the caller's, AGORA-1269)
+                                            ? | == cur_sk SS_LENT ( tv_chg abs si ) {
                                                 ^ ( __tv_res_unsup fname `a drop flag set on a slot that holds a view of a value it does not own` )
                                             } {}
                                             ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
@@ -5561,7 +5570,7 @@ $ `tv_core.nu`
                                         } {
                                             ? >= vs 0 {
                                                 : i vsk ( vec_at [i] . abs sk vs )
-                                                ? & & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed ! ( tv_vec_has_i chg_slots vs ) {
+                                                ? & & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed ! ( tv_chg abs vs ) {
                                                     : TvOp nop @ TvOp { OP_NEW vs 0 }
                                                     ( vec_push [TvOp] ops nop )
                                                     : b _o1 ( tv_step_abs abs nop )
@@ -6227,7 +6236,7 @@ $ `tv_core.nu`
                                     } {}
                                     : i sk ( vec_at [i] . abs sk vs )
                                     // Unsummarized param (SS_EMPTY) handed to sink: allocate & sink once so a second sink fails!
-                                    ? & & == sk SS_EMPTY & >= vs n_alloca < vs n_fixed ! ( tv_vec_has_i chg_slots vs ) {
+                                    ? & & == sk SS_EMPTY & >= vs n_alloca < vs n_fixed ! ( tv_chg abs vs ) {
                                         : TvOp nop @ TvOp { OP_NEW vs 0 }
                                         ( vec_push [TvOp] ops nop )
                                         : b _ok ( tv_step_abs abs nop )
@@ -6537,8 +6546,9 @@ $ `tv_core.nu`
                                 ? >= vs 0 {
                                     : i sk ( vec_at [i] . abs sk vs )
                                     // (AGORA-1269: a parameter changed through its handle,
-                                    // the caller's, is handed back as a borrowed one is)
-                                    ? | == sk SS_LENT & == sk SS_EMPTY ( tv_vec_has_i chg_slots vs ) {
+                                    // the caller's, is handed back as a borrowed one is,
+                                    // from its own slot or any its value went to)
+                                    ? | == sk SS_LENT & == sk SS_EMPTY ( tv_chg abs vs ) {
                                         // (AGORA-1104) a borrowed parameter handed back where the
                                         // function's summary says its result lends that parameter
                                         // (`lkind`, on every call): a view, which the callers bind
