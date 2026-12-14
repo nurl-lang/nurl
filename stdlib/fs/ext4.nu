@@ -33,12 +33,12 @@ $ `stdlib/fs/ext4alloc.nu`
 @ e4_vol_live i id → b {
     ? | < id 0 >= id ( e4_max_vols ) { ^ F } {}
     ( __e4_tab_init )
-    ^ != ( __e4_vi g_e4_vols id ) 0
+    ^ != ( _e4_vi g_e4_vols id ) 0
 }
 
 // The volume in slot `id`; only valid while it is mounted (callers check
 // e4_vol_live first).
-@ e4_vol i id → *Ext4Vol { ^ ( rcbox_ptr [Ext4Vol] ( __e4_vi g_e4_vols id ) ) }
+@ e4_vol i id → *Ext4Vol { ^ ( rcbox_ptr [Ext4Vol] ( _e4_vi g_e4_vols id ) ) }
 
 // Why the last mount failed, as a sentence for the console: a refused
 // mount must say what it refused.
@@ -70,8 +70,8 @@ $ `stdlib/fs/ext4alloc.nu`
     // sectors 2 and 3 first to learn it.
     : ( Vec u ) raw ( vec_zeroed [u] 1024 )
     ? ! ( blk_read . v dev raw 0 2 2 ) { ^ ( __e4_fail `ext4: the superblock would not read` ( fs_eio ) ) } {}
-    ? != ( __e4_u16 raw 56 ) 61267 { ^ ( __e4_fail `ext4: no ext2/3/4 superblock (magic 0xEF53 missing)` ( fs_einval ) ) } {}
-    : i logbs ( __e4_u32 raw 24 )
+    ? != ( _e4_u16 raw 56 ) 61267 { ^ ( __e4_fail `ext4: no ext2/3/4 superblock (magic 0xEF53 missing)` ( fs_einval ) ) } {}
+    : i logbs ( _e4_u32 raw 24 )
     ? > logbs 6 { ^ ( __e4_fail `ext4: block size out of range` ( fs_ecorrupt ) ) } {}
     : i bs << 1024 logbs
     = . v bs bs
@@ -82,51 +82,51 @@ $ `stdlib/fs/ext4alloc.nu`
     = . v sbblk ( vec_zeroed [u] bs )
     ? ! ( blk_read . v dev . v sbblk 0 * . v sb_blkno . v spb . v spb ) { ^ ( __e4_fail `ext4: the superblock block would not read` ( fs_eio ) ) } {}
 
-    : i rev ( __e4_sb32 v 76 )
-    = . v fcompat ? >= rev 1 ( __e4_sb32 v 92 ) 0
-    = . v finc ? >= rev 1 ( __e4_sb32 v 96 ) 0
-    = . v fro ? >= rev 1 ( __e4_sb32 v 100 ) 0
-    = . v isz ? >= rev 1 ( __e4_sb16 v 88 ) 128
-    = . v first_ino ? >= rev 1 ( __e4_sb32 v 84 ) 11
-    : i unknown_inc & . v finc ^^ ( __e4_inc_known ) 4294967295
+    : i rev ( _e4_sb32 v 76 )
+    = . v fcompat ? >= rev 1 ( _e4_sb32 v 92 ) 0
+    = . v finc ? >= rev 1 ( _e4_sb32 v 96 ) 0
+    = . v fro ? >= rev 1 ( _e4_sb32 v 100 ) 0
+    = . v isz ? >= rev 1 ( _e4_sb16 v 88 ) 128
+    = . v first_ino ? >= rev 1 ( _e4_sb32 v 84 ) 11
+    : i unknown_inc & . v finc ^^ ( _e4_inc_known ) 4294967295
     ? != unknown_inc 0 { ^ ( __e4_fail `ext4: the volume uses an incompatible feature this driver does not implement (inline_data, encrypt, casefold, meta_bg, mmp, journal_dev, …)` ( fs_eopnotsupp ) ) } {}
 
-    : i lo ( __e4_sb32 v 4 )
-    : i hi ? != 0 & . v finc ( e4_inc_64bit ) ( __e4_sb32 v 336 ) 0
+    : i lo ( _e4_sb32 v 4 )
+    : i hi ? != 0 & . v finc ( e4_inc_64bit ) ( _e4_sb32 v 336 ) 0
     = . v nblocks | lo << hi 32
-    = . v first_data ( __e4_sb32 v 20 )
-    = . v bpg ( __e4_sb32 v 32 )
-    = . v ipg ( __e4_sb32 v 40 )
-    = . v ninodes ( __e4_sb32 v 0 )
+    = . v first_data ( _e4_sb32 v 20 )
+    = . v bpg ( _e4_sb32 v 32 )
+    = . v ipg ( _e4_sb32 v 40 )
+    = . v ninodes ( _e4_sb32 v 0 )
     ? != . v first_data ? == bs 1024 1 0 { ^ ( __e4_fail `ext4: first data block does not match the block size` ( fs_ecorrupt ) ) } {}
-    ? | < . v isz 128 | > . v isz bs ! ( __e4_pow2 . v isz ) { ^ ( __e4_fail `ext4: inode size out of range` ( fs_ecorrupt ) ) } {}
+    ? | < . v isz 128 | > . v isz bs ! ( _e4_pow2 . v isz ) { ^ ( __e4_fail `ext4: inode size out of range` ( fs_ecorrupt ) ) } {}
     ? | == . v bpg 0 > . v bpg * 8 bs { ^ ( __e4_fail `ext4: blocks per group out of range` ( fs_ecorrupt ) ) } {}
-    ? != ( __e4_sb32 v 36 ) . v bpg { ^ ( __e4_fail `ext4: bigalloc (clusters bigger than blocks) is not supported` ( fs_eopnotsupp ) ) } {}
+    ? != ( _e4_sb32 v 36 ) . v bpg { ^ ( __e4_fail `ext4: bigalloc (clusters bigger than blocks) is not supported` ( fs_eopnotsupp ) ) } {}
     ? | == . v ipg 0 > . v ipg * 8 bs { ^ ( __e4_fail `ext4: inodes per group out of range` ( fs_ecorrupt ) ) } {}
     ? | <= . v nblocks . v first_data > * . v nblocks . v spb secs { ^ ( __e4_fail `ext4: the volume is bigger than its device` ( fs_einval ) ) } {}
     = . v ngroups / + - . v nblocks . v first_data - . v bpg 1 . v bpg
     ? != . v ninodes * . v ngroups . v ipg { ^ ( __e4_fail `ext4: inode count does not match the group count` ( fs_ecorrupt ) ) } {}
     ? | < . v first_ino 11 > . v first_ino . v ninodes { ^ ( __e4_fail `ext4: first inode out of range` ( fs_ecorrupt ) ) } {}
-    = . v desc_size ? != 0 & . v finc ( e4_inc_64bit ) ( __e4_sb16 v 254 ) 32
-    ? | < . v desc_size 32 | > . v desc_size 1024 ! ( __e4_pow2 . v desc_size ) { ^ ( __e4_fail `ext4: group descriptor size out of range` ( fs_ecorrupt ) ) } {}
+    = . v desc_size ? != 0 & . v finc ( e4_inc_64bit ) ( _e4_sb16 v 254 ) 32
+    ? | < . v desc_size 32 | > . v desc_size 1024 ! ( _e4_pow2 . v desc_size ) { ^ ( __e4_fail `ext4: group descriptor size out of range` ( fs_ecorrupt ) ) } {}
     ? && != 0 & . v finc ( e4_inc_64bit ) < . v desc_size 64 { ^ ( __e4_fail `ext4: 64bit needs 64-byte descriptors` ( fs_ecorrupt ) ) } {}
     = . v gdt_blk + . v first_data 1
     = . v gdt_nblk / + * . v ngroups . v desc_size - bs 1 bs
-    = . v rgdt ? != 0 & . v fcompat 16 ( __e4_sb16 v 206 ) 0
-    = . v log_flex ( __e4_u8 . v sbblk + . v sb_off 372 )
+    = . v rgdt ? != 0 & . v fcompat 16 ( _e4_sb16 v 206 ) 0
+    = . v log_flex ( _e4_u8 . v sbblk + . v sb_off 372 )
 
     = . v csum != 0 & . v fro ( e4_ro_metadata_csum )
     = . v gdtcsum && ! . v csum != 0 & . v fro ( e4_ro_gdt_csum )
     ? . v csum {
-        ? != ( __e4_u8 . v sbblk + . v sb_off 373 ) 1 { ^ ( __e4_fail `ext4: unknown checksum type` ( fs_ecorrupt ) ) } {}
-        ? != ( __e4_sb32 v 1020 ) ( __e4_sb_csum_calc . v sbblk . v sb_off ) { ^ ( __e4_fail `ext4: superblock checksum does not match` ( fs_ecorrupt ) ) } {}
-        = . v seed ? != 0 & . v finc ( e4_inc_csum_seed ) ( __e4_sb32 v 624 ) ( __e4_crc_range 4294967295 . v sbblk + . v sb_off 104 16 )
+        ? != ( _e4_u8 . v sbblk + . v sb_off 373 ) 1 { ^ ( __e4_fail `ext4: unknown checksum type` ( fs_ecorrupt ) ) } {}
+        ? != ( _e4_sb32 v 1020 ) ( _e4_sb_csum_calc . v sbblk . v sb_off ) { ^ ( __e4_fail `ext4: superblock checksum does not match` ( fs_ecorrupt ) ) } {}
+        = . v seed ? != 0 & . v finc ( e4_inc_csum_seed ) ( _e4_sb32 v 624 ) ( _e4_crc_range 4294967295 . v sbblk + . v sb_off 104 16 )
     } {}
-    = . v hashv ( __e4_u8 . v sbblk + . v sb_off 252 )
+    = . v hashv ( _e4_u8 . v sbblk + . v sb_off 252 )
     = . v hseed ( vec_new [i] )
     : ~ i k 0
-    ~ < k 4 { ( vec_push [i] . v hseed ( __e4_sb32 v + 236 * k 4 ) ) = k + k 1 }
-    = . v want_extra ? != 0 & . v fro ( e4_ro_extra_isize ) ( __e4_sb16 v 350 ) 0
+    ~ < k 4 { ( vec_push [i] . v hseed ( _e4_sb32 v + 236 * k 4 ) ) = k + k 1 }
+    = . v want_extra ? != 0 & . v fro ( e4_ro_extra_isize ) ( _e4_sb16 v 350 ) 0
     ? > . v isz 128 {
         ? | > . v want_extra - . v isz 128 != 0 & . v want_extra 3 { = . v want_extra 0 } {}
         ? < . v want_extra 32 { = . v want_extra ? >= - . v isz 128 32 32 - . v isz 128 } {}
@@ -139,12 +139,12 @@ $ `stdlib/fs/ext4alloc.nu`
 @ __e4_read_gdt * Ext4Vol v → i {
     = . v gdt ( vec_zeroed [u] * . v gdt_nblk . v bs )
     ? ! ( e4_run_ok v . v gdt_blk . v gdt_nblk ) { ^ ( __e4_fail `ext4: descriptor table outside the volume` ( fs_ecorrupt ) ) } {}
-    ? ! ( __e4_dev_read v . v gdt 0 . v gdt_blk . v gdt_nblk ) { ^ ( __e4_fail `ext4: descriptor table would not read` ( fs_eio ) ) } {}
+    ? ! ( _e4_dev_read v . v gdt 0 . v gdt_blk . v gdt_nblk ) { ^ ( __e4_fail `ext4: descriptor table would not read` ( fs_eio ) ) } {}
     = . v gdt_dirty ( vec_zeroed [i] . v gdt_nblk )
     : i itb / * . v ipg . v isz . v bs
     : ~ i g 0
     ~ < g . v ngroups {
-        ? ! ( __e4_gd_csum_ok v g ) { ^ ( __e4_fail `ext4: a group descriptor checksum does not match` ( fs_ecorrupt ) ) } {}
+        ? ! ( _e4_gd_csum_ok v g ) { ^ ( __e4_fail `ext4: a group descriptor checksum does not match` ( fs_ecorrupt ) ) } {}
         ? ! ( e4_blk_ok v ( e4_gd_block_bitmap v g ) ) { ^ ( __e4_fail `ext4: a block bitmap is outside the volume` ( fs_ecorrupt ) ) } {}
         ? ! ( e4_blk_ok v ( e4_gd_inode_bitmap v g ) ) { ^ ( __e4_fail `ext4: an inode bitmap is outside the volume` ( fs_ecorrupt ) ) } {}
         ? ! ( e4_run_ok v ( e4_gd_inode_table v g ) itb ) { ^ ( __e4_fail `ext4: an inode table is outside the volume` ( fs_ecorrupt ) ) } {}
@@ -160,7 +160,7 @@ $ `stdlib/fs/ext4alloc.nu`
     ? < r 0 { ^ r } {}
     : i r2 ( __e4_read_gdt v )
     ? < r2 0 { ^ r2 } {}
-    ( __e4_cache_init v )
+    ( _e4_cache_init v )
     ^ 0
 }
 
@@ -173,7 +173,7 @@ $ `stdlib/fs/ext4alloc.nu`
 @ e4_mount i dev b writable → i {
     ( __e4_tab_init )
     : ~ i id 0
-    ~ & < id ( e4_max_vols ) != ( __e4_vi g_e4_vols id ) 0 { = id + id 1 }
+    ~ & < id ( e4_max_vols ) != ( _e4_vi g_e4_vols id ) 0 { = id + id 1 }
     ? >= id ( e4_max_vols ) { ^ ( __e4_fail `ext4: too many volumes mounted` ( fs_emfile ) ) } {}
 
     : ( Shared Ext4Vol ) vbox ( shared_zero [Ext4Vol] )
@@ -205,7 +205,7 @@ $ `stdlib/fs/ext4alloc.nu`
         ? < jr2 0 { ^ ( __e4_fail `ext4: the journal is damaged` jr2 ) } {}
     } {}
 
-    : b ro_feats != 0 & . v fro ^^ ( __e4_ro_known ) 4294967295
+    : b ro_feats != 0 & . v fro ^^ ( _e4_ro_known ) 4294967295
     = . v rw && writable ! ro_feats
     ? && writable ro_feats { ^ ( __e4_fail `ext4: the volume has a read-only-compatible feature this driver cannot keep up to date (quota, project, verity, orphan_file, …); mount it read-only` ( fs_erofs ) ) } {}
     ? && writable == 0 & . v finc ( e4_inc_extents ) { ^ ( __e4_fail `ext4: the volume has no extents feature (ext2/ext3); this driver writes extent-mapped files only — mount it read-only` ( fs_erofs ) ) } {}
@@ -216,14 +216,14 @@ $ `stdlib/fs/ext4alloc.nu`
         // the flag tells every reader to look.
         ? . v jrnl {
             = . v finc | . v finc ( e4_inc_recover )
-            ( __e4_sbput32 v 96 . v finc )
+            ( _e4_sbput32 v 96 . v finc )
         } {}
         // Inodes a crashed writer left on the orphan list are finished
         // off: unlinked ones freed, truncated ones cut to their size.
         : i orc ( e4_orphans v )
         ? < orc 0 { ^ ( __e4_fail `ext4: the orphan list is damaged` orc ) } {}
-        : i mc ( __e4_sb16 v 52 )
-        ( __e4_sbput16 v 52 & + mc 1 65535 )
+        : i mc ( _e4_sb16 v 52 )
+        ( _e4_sbput16 v 52 & + mc 1 65535 )
         : i rc ( e4_commit v )
         ? < rc 0 { ^ ( __e4_fail `ext4: could not write the superblock` rc ) } {}
     } {}
@@ -249,11 +249,11 @@ $ `stdlib/fs/ext4alloc.nu`
     ? && . v rw . v jrnl {
         ? == rc 0 {
             = . v finc & . v finc ^^ ( e4_inc_recover ) 4294967295
-            ( __e4_sbput32 v 96 . v finc )
+            ( _e4_sbput32 v 96 . v finc )
             = rc ( e4_commit v )
         } {}
     } {}
-    : ( Shared Ext4Vol ) h ( shared_from_word [Ext4Vol] ( __e4_vi g_e4_vols id ) )
+    : ( Shared Ext4Vol ) h ( shared_from_word [Ext4Vol] ( _e4_vi g_e4_vols id ) )
     : b _s ( vec_set [i] g_e4_vols id 0 )
     ( Shared_drop [Ext4Vol] h )
     ^ rc
@@ -273,7 +273,7 @@ $ `stdlib/fs/ext4alloc.nu`
 // inode with no links is freed whole; one with links is truncated to its
 // size (it was mid-truncate when the writer stopped).
 @ e4_orphans * Ext4Vol v → i {
-    : ~ i ino ( __e4_sb32 v 232 )
+    : ~ i ino ( _e4_sb32 v 232 )
     : ~ i steps 0
     ~ != ino 0 {
         = steps + steps 1
@@ -307,7 +307,7 @@ $ `stdlib/fs/ext4alloc.nu`
         }
         // The list now starts at the next one: a crash from here on
         // leaves the rest still listed.
-        ( __e4_sbput32 v 232 next )
+        ( _e4_sbput32 v 232 next )
         : i c ( e4_commit v )
         ? < c 0 { ^ c } {}
         = ino next

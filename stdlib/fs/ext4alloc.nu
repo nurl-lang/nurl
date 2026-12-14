@@ -52,7 +52,7 @@ $ `stdlib/fs/ext4core.nu`
 @ __e4_cached * Ext4Vol v i blk → b {
     : ~ i k 0
     ~ < k ( e4_cache_slots ) {
-        ? == ( __e4_vi . v cblk k ) blk { ^ T } {}
+        ? == ( _e4_vi . v cblk k ) blk { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -94,8 +94,8 @@ $ `stdlib/fs/ext4core.nu`
         ? < slot 0 { ^ ( fs_eio ) } {}
         ( __e4_bb_build v g slot )
         ( e4_cache_dirty v slot )
-        ( __e4_gd_set_flags v g & fl ^^ ( e4_bg_block_uninit ) 65535 )
-        ( __e4_gd_set_bb_csum v g ( __e4_bitmap_csum v . v cbuf / . v bpg 8 ) )
+        ( _e4_gd_set_flags v g & fl ^^ ( e4_bg_block_uninit ) 65535 )
+        ( _e4_gd_set_bb_csum v g ( _e4_bitmap_csum v . v cbuf / . v bpg 8 ) )
         ( __e4_bb_reseal v g slot )
         ^ slot
     } {}
@@ -109,35 +109,35 @@ $ `stdlib/fs/ext4core.nu`
 }
 
 @ __e4_slot_crc * Ext4Vol v i slot i nbytes → i {
-    ^ ( __e4_crc_range . v seed . v cbuf ( e4_slot_off v slot ) nbytes )
+    ^ ( _e4_crc_range . v seed . v cbuf ( e4_slot_off v slot ) nbytes )
 }
 
 @ __e4_bb_csum_slot_ok * Ext4Vol v i g i slot → b {
     ? ! . v csum { ^ T } {}
-    : i base ( __e4_gd_off v g )
+    : i base ( _e4_gd_off v g )
     : i c ( __e4_slot_crc v slot / . v bpg 8 )
-    ? != ( __e4_u16 . v gdt + base 24 ) & c 65535 { ^ F } {}
-    ? >= . v desc_size 64 { ^ == ( __e4_u16 . v gdt + base 56 ) & >> c 16 65535 } {}
+    ? != ( _e4_u16 . v gdt + base 24 ) & c 65535 { ^ F } {}
+    ? >= . v desc_size 64 { ^ == ( _e4_u16 . v gdt + base 56 ) & >> c 16 65535 } {}
     ^ T
 }
 
 @ __e4_ib_csum_slot_ok * Ext4Vol v i g i slot → b {
     ? ! . v csum { ^ T } {}
-    : i base ( __e4_gd_off v g )
+    : i base ( _e4_gd_off v g )
     : i c ( __e4_slot_crc v slot / . v ipg 8 )
-    ? != ( __e4_u16 . v gdt + base 26 ) & c 65535 { ^ F } {}
-    ? >= . v desc_size 64 { ^ == ( __e4_u16 . v gdt + base 58 ) & >> c 16 65535 } {}
+    ? != ( _e4_u16 . v gdt + base 26 ) & c 65535 { ^ F } {}
+    ? >= . v desc_size 64 { ^ == ( _e4_u16 . v gdt + base 58 ) & >> c 16 65535 } {}
     ^ T
 }
 
 @ __e4_bb_reseal * Ext4Vol v i g i slot → v {
     ? ! . v csum { ^ } {}
-    ( __e4_gd_set_bb_csum v g ( __e4_slot_crc v slot / . v bpg 8 ) )
+    ( _e4_gd_set_bb_csum v g ( __e4_slot_crc v slot / . v bpg 8 ) )
 }
 
 @ __e4_ib_reseal * Ext4Vol v i g i slot → v {
     ? ! . v csum { ^ } {}
-    ( __e4_gd_set_ib_csum v g ( __e4_slot_crc v slot / . v ipg 8 ) )
+    ( _e4_gd_set_ib_csum v g ( __e4_slot_crc v slot / . v ipg 8 ) )
 }
 
 @ __e4_ib_slot * Ext4Vol v i g → i {
@@ -148,7 +148,7 @@ $ `stdlib/fs/ext4core.nu`
         ? < slot 0 { ^ ( fs_eio ) } {}
         ( __e4_bits_pad v slot . v ipg )
         ( e4_cache_dirty v slot )
-        ( __e4_gd_set_flags v g & fl ^^ ( e4_bg_inode_uninit ) 65535 )
+        ( _e4_gd_set_flags v g & fl ^^ ( e4_bg_inode_uninit ) 65535 )
         ( __e4_ib_reseal v g slot )
         ^ slot
     } {}
@@ -211,8 +211,8 @@ $ `stdlib/fs/ext4core.nu`
                 ~ < k . r n { ( __e4_bit_set v slot + base k T ) = k + k 1 }
                 ( e4_cache_dirty v slot )
                 ( __e4_bb_reseal v g slot )
-                ( __e4_gd_set_free_blocks v g - ( e4_gd_free_blocks v g ) . r n )
-                ( __e4_set_free_blocks v - ( e4_free_blocks v ) . r n )
+                ( _e4_gd_set_free_blocks v g - ( e4_gd_free_blocks v g ) . r n )
+                ( _e4_set_free_blocks v - ( e4_free_blocks v ) . r n )
                 = . v bgoal g
                 // A block that was metadata before (and is still cached)
                 // is somebody's data now.
@@ -249,8 +249,8 @@ $ `stdlib/fs/ext4core.nu`
         ( e4_cache_dirty v slot )
         ( __e4_bb_reseal v g slot )
         : i cnt - stop b
-        ( __e4_gd_set_free_blocks v g + ( e4_gd_free_blocks v g ) cnt )
-        ( __e4_set_free_blocks v + ( e4_free_blocks v ) cnt )
+        ( _e4_gd_set_free_blocks v g + ( e4_gd_free_blocks v g ) cnt )
+        ( _e4_set_free_blocks v + ( e4_free_blocks v ) cnt )
         = b stop
     }
     ^ 0
@@ -291,15 +291,15 @@ $ `stdlib/fs/ext4core.nu`
                 ( __e4_bit_set v slot k T )
                 ( e4_cache_dirty v slot )
                 ( __e4_ib_reseal v g slot )
-                ( __e4_gd_set_free_inodes v g - ( e4_gd_free_inodes v g ) 1 )
-                ( __e4_set_free_inodes v - ( e4_free_inodes v ) 1 )
+                ( _e4_gd_set_free_inodes v g - ( e4_gd_free_inodes v g ) 1 )
+                ( _e4_set_free_inodes v - ( e4_free_inodes v ) 1 )
                 ? dir {
-                    ( __e4_gd_set_used_dirs v g + ( e4_gd_used_dirs v g ) 1 )
+                    ( _e4_gd_set_used_dirs v g + ( e4_gd_used_dirs v g ) 1 )
                     = . v igoal g
                 } {}
                 ? ( __e4_has_itable_unused v ) {
                     : i unused ( e4_gd_itable_unused v g )
-                    ? >= k - . v ipg unused { ( __e4_gd_set_itable_unused v g - - . v ipg k 1 ) } {}
+                    ? >= k - . v ipg unused { ( _e4_gd_set_itable_unused v g - - . v ipg k 1 ) } {}
                 } {}
                 ^ ino
             } {}
@@ -319,11 +319,11 @@ $ `stdlib/fs/ext4core.nu`
     ( __e4_bit_set v slot k F )
     ( e4_cache_dirty v slot )
     ( __e4_ib_reseal v g slot )
-    ( __e4_gd_set_free_inodes v g + ( e4_gd_free_inodes v g ) 1 )
-    ( __e4_set_free_inodes v + ( e4_free_inodes v ) 1 )
+    ( _e4_gd_set_free_inodes v g + ( e4_gd_free_inodes v g ) 1 )
+    ( _e4_set_free_inodes v + ( e4_free_inodes v ) 1 )
     ? dir {
         : i ud ( e4_gd_used_dirs v g )
-        ? > ud 0 { ( __e4_gd_set_used_dirs v g - ud 1 ) } {}
+        ? > ud 0 { ( _e4_gd_set_used_dirs v g - ud 1 ) } {}
     } {}
     ^ 0
 }
@@ -353,7 +353,7 @@ $ `stdlib/fs/ext4core.nu`
 }
 
 @ __e4_root_init Ext4Ino n → v {
-    ( __e4_zero . n raw 40 60 )
+    ( _e4_zero . n raw 40 60 )
     ( e4_iput16 n 40 ( e4_ext_magic ) )
     ( e4_iput16 n 42 0 )
     ( e4_iput16 n 44 4 )
@@ -386,21 +386,21 @@ $ `stdlib/fs/ext4core.nu`
 }
 
 @ __e4_n16 * Ext4Vol v Ext4Ino n i nb i off → i {
-    ? == nb 0 { ^ ( __e4_u16 . n raw + 40 off ) } {}
+    ? == nb 0 { ^ ( _e4_u16 . n raw + 40 off ) } {}
     : i s ( __e4_nslot v nb )
     ? < s 0 { ^ 0 } {}
     ^ ( e4_c16 v s off )
 }
 
 @ __e4_n32 * Ext4Vol v Ext4Ino n i nb i off → i {
-    ? == nb 0 { ^ ( __e4_u32 . n raw + 40 off ) } {}
+    ? == nb 0 { ^ ( _e4_u32 . n raw + 40 off ) } {}
     : i s ( __e4_nslot v nb )
     ? < s 0 { ^ 0 } {}
     ^ ( e4_c32 v s off )
 }
 
 @ __e4_np16 * Ext4Vol v Ext4Ino n i nb i off i x → v {
-    ? == nb 0 { ( __e4_put16 . n raw + 40 off x ) ^ } {}
+    ? == nb 0 { ( _e4_put16 . n raw + 40 off x ) ^ } {}
     : i s ( __e4_nslot v nb )
     ? < s 0 { ^ } {}
     ( e4_cput16 v s off x )
@@ -408,7 +408,7 @@ $ `stdlib/fs/ext4core.nu`
 }
 
 @ __e4_np32 * Ext4Vol v Ext4Ino n i nb i off i x → v {
-    ? == nb 0 { ( __e4_put32 . n raw + 40 off x ) ^ } {}
+    ? == nb 0 { ( _e4_put32 . n raw + 40 off x ) ^ } {}
     : i s ( __e4_nslot v nb )
     ? < s 0 { ^ } {}
     ( e4_cput32 v s off x )
@@ -465,10 +465,10 @@ $ `stdlib/fs/ext4core.nu`
     ? == nb 0 {
         ? > dir 0 {
             : ~ i k - count 1
-            ~ >= k from { ( __e4_copy . n raw + 52 * + k 1 12 . n raw + 52 * k 12 12 ) = k - k 1 }
+            ~ >= k from { ( _e4_copy . n raw + 52 * + k 1 12 . n raw + 52 * k 12 12 ) = k - k 1 }
         } {
             : ~ i k from
-            ~ < k count { ( __e4_copy . n raw + 52 * - k 1 12 . n raw + 52 * k 12 12 ) = k + k 1 }
+            ~ < k count { ( _e4_copy . n raw + 52 * - k 1 12 . n raw + 52 * k 12 12 ) = k + k 1 }
         }
         ^
     } {}
@@ -477,10 +477,10 @@ $ `stdlib/fs/ext4core.nu`
     : i base ( e4_slot_off v slot )
     ? > dir 0 {
         : ~ i k - count 1
-        ~ >= k from { ( __e4_copy . v cbuf + base + 12 * + k 1 12 . v cbuf + base + 12 * k 12 12 ) = k - k 1 }
+        ~ >= k from { ( _e4_copy . v cbuf + base + 12 * + k 1 12 . v cbuf + base + 12 * k 12 12 ) = k - k 1 }
     } {
         : ~ i k from
-        ~ < k count { ( __e4_copy . v cbuf + base + 12 * - k 1 12 . v cbuf + base + 12 * k 12 12 ) = k + k 1 }
+        ~ < k count { ( _e4_copy . v cbuf + base + 12 * - k 1 12 . v cbuf + base + 12 * k 12 12 ) = k + k 1 }
     }
     ( e4_cache_dirty v slot )
 }
@@ -492,7 +492,7 @@ $ `stdlib/fs/ext4core.nu`
     ? < slot 0 { ^ } {}
     ? . v csum {
         : i at + 12 * ( e4_c16 v slot 4 ) 12
-        : i c ( __e4_crc_range ( e4_iseed v . n ino ( e4_igen n ) ) . v cbuf ( e4_slot_off v slot ) at )
+        : i c ( _e4_crc_range ( e4_iseed v . n ino ( e4_igen n ) ) . v cbuf ( e4_slot_off v slot ) at )
         ( e4_cput32 v slot at c )
     } {}
     ( e4_cache_dirty v slot )
@@ -511,7 +511,7 @@ $ `stdlib/fs/ext4core.nu`
 @ __e4_descend * Ext4Vol v Ext4Ino n i lblk → E4Path {
     : E4Path p @ E4Path { ( vec_new [i] ) ( vec_new [i] ) 0 }
     : ~ i nb 0
-    ? < ( __e4_eh_check . n raw 40 48 - 0 1 ) 0 { ^ ( __e4_path_err p ( fs_ecorrupt ) ) } {}
+    ? < ( _e4_eh_check . n raw 40 48 - 0 1 ) 0 { ^ ( __e4_path_err p ( fs_ecorrupt ) ) } {}
     : ~ i depth ( __e4_ndepth v n 0 )
     : ~ i guard 0
     ~ > depth 0 {
@@ -530,7 +530,7 @@ $ `stdlib/fs/ext4core.nu`
         : i slot ( e4_cache_get v child )
         ? < slot 0 { ^ ( __e4_path_err p ( fs_eio ) ) } {}
         = depth - depth 1
-        ? < ( __e4_eh_check . v cbuf ( e4_slot_off v slot ) - . v bs 12 depth ) 0 { ^ ( __e4_path_err p ( fs_ecorrupt ) ) } {}
+        ? < ( _e4_eh_check . v cbuf ( e4_slot_off v slot ) - . v bs 12 depth ) 0 { ^ ( __e4_path_err p ( fs_ecorrupt ) ) } {}
         = nb child
         = guard + guard 1
         ? > guard ( e4_max_depth ) { ^ ( __e4_path_err p ( fs_ecorrupt ) ) } {}
@@ -545,8 +545,8 @@ $ `stdlib/fs/ext4core.nu`
 @ __e4_fix_keys * Ext4Vol v Ext4Ino n E4Path p i lv i key → v {
     : ~ i l - lv 1
     ~ >= l 0 {
-        : i nb ( __e4_vi . p node l )
-        : i k ( __e4_vi . p pos l )
+        : i nb ( _e4_vi . p node l )
+        : i k ( _e4_vi . p pos l )
         ( __e4_np32 v n nb + 12 * k 12 key )
         ( __e4_node_seal v n nb )
         ? != k 0 { ^ } {}
@@ -596,7 +596,7 @@ $ `stdlib/fs/ext4core.nu`
     ( __e4_np16 v n nb 2 cnt )
     ( __e4_node_seal v n nb )
     : i key ? > cnt 0 ( __e4_ekey v n 0 0 ) 0
-    ( __e4_zero . n raw 52 48 )
+    ( _e4_zero . n raw 52 48 )
     ( e4_iput16 n 42 1 )
     ( e4_iput16 n 46 + depth 1 )
     ( __e4_eput_index v n 0 0 key nb )
@@ -609,7 +609,7 @@ $ `stdlib/fs/ext4core.nu`
 // instead of taking half — files grow at the end, and half-empty leaves
 // behind every append would double the tree.
 @ __e4_split * Ext4Vol v Ext4Ino n E4Path p i lv i lblk i goal → i {
-    : i nb ( __e4_vi . p node lv )
+    : i nb ( _e4_vi . p node lv )
     : i cnt ( __e4_nent v n nb )
     : i depth ( __e4_ndepth v n nb )
     : b append && == depth 0 > lblk ( __e4_ekey v n nb - cnt 1 )
@@ -624,8 +624,8 @@ $ `stdlib/fs/ext4core.nu`
     ( __e4_node_seal v n nn )
     : i key ? append lblk ( __e4_ekey v n nn 0 )
     // The parent gets an entry for the new node right after the old one.
-    : i pn ( __e4_vi . p node - lv 1 )
-    : i pp ( __e4_vi . p pos - lv 1 )
+    : i pn ( _e4_vi . p node - lv 1 )
+    : i pp ( _e4_vi . p pos - lv 1 )
     : i pc ( __e4_nent v n pn )
     ( __e4_eshift v n pn + pp 1 pc 1 )
     ( __e4_eput_index v n pn + pp 1 key nn )
@@ -647,7 +647,7 @@ $ `stdlib/fs/ext4core.nu`
         : E4Path p ( __e4_descend v n lblk )
         ? < . p err 0 { ^ . p err } {}
         : i lv - ( vec_len [i] . p node ) 1
-        : i nb ( __e4_vi . p node lv )
+        : i nb ( _e4_vi . p node lv )
         : i cnt ( __e4_nent v n nb )
         // Where it goes: before the first extent that starts after it.
         : ~ i at 0
@@ -689,7 +689,7 @@ $ `stdlib/fs/ext4core.nu`
         // Full. Split at the deepest level whose parent has room, or grow
         // the tree when every level up to the root is full.
         : ~ i up lv
-        ~ & > up 0 >= ( __e4_nent v n ( __e4_vi . p node up ) ) ( __e4_nmax v n ( __e4_vi . p node up ) ) { = up - up 1 }
+        ~ & > up 0 >= ( __e4_nent v n ( _e4_vi . p node up ) ) ( __e4_nmax v n ( _e4_vi . p node up ) ) { = up - up 1 }
         ? & == up 0 >= ( __e4_nent v n 0 ) ( __e4_nmax v n 0 ) {
             : i rc ( __e4_grow v n pblk )
             ? < rc 0 { ^ rc } {}
@@ -711,7 +711,7 @@ $ `stdlib/fs/ext4core.nu`
     ( vec_clear [i] out )
     ( vec_clear [i] tree )
     ? == 0 & ( e4_iflags n ) ( e4_fl_extents ) { ^ ( __e4_ind_all v n out tree ) } {}
-    ? < ( __e4_eh_check . n raw 40 48 - 0 1 ) 0 { ^ ( fs_ecorrupt ) } {}
+    ? < ( _e4_eh_check . n raw 40 48 - 0 1 ) 0 { ^ ( fs_ecorrupt ) } {}
     ^ ( __e4_ext_walk v n 0 ( __e4_ndepth v n 0 ) out tree )
 }
 
@@ -726,8 +726,8 @@ $ `stdlib/fs/ext4core.nu`
             ? | == ln 0 ! ( e4_run_ok v pb ln ) { ^ ( fs_ecorrupt ) } {}
             : i nq / ( vec_len [i] out ) 4
             ? > nq 0 {
-                : i pl ( __e4_vi out * - nq 1 4 )
-                : i pn ( __e4_vi out + * - nq 1 4 2 )
+                : i pl ( _e4_vi out * - nq 1 4 )
+                : i pn ( _e4_vi out + * - nq 1 4 2 )
                 ? < l + pl pn { ^ ( fs_ecorrupt ) } {}
             } {}
             ( vec_push [i] out l )
@@ -744,8 +744,8 @@ $ `stdlib/fs/ext4core.nu`
             ( vec_push [i] tree child )
             : i cs ( e4_cache_get v child )
             ? < cs 0 { ^ ( fs_eio ) } {}
-            ? < ( __e4_eh_check . v cbuf ( e4_slot_off v cs ) - . v bs 12 - depth 1 ) 0 { ^ ( fs_ecorrupt ) } {}
-            ? ! ( __e4_ext_tail_ok v cs ( e4_iseed v . n ino ( e4_igen n ) ) ) { ^ ( fs_ecorrupt ) } {}
+            ? < ( _e4_eh_check . v cbuf ( e4_slot_off v cs ) - . v bs 12 - depth 1 ) 0 { ^ ( fs_ecorrupt ) } {}
+            ? ! ( _e4_ext_tail_ok v cs ( e4_iseed v . n ino ( e4_igen n ) ) ) { ^ ( fs_ecorrupt ) } {}
             : i rc ( __e4_ext_walk v n child - depth 1 out tree )
             ? < rc 0 { ^ rc } {}
         }
@@ -758,7 +758,7 @@ $ `stdlib/fs/ext4core.nu`
 @ __e4_ind_all * Ext4Vol v Ext4Ino n ( Vec i ) out ( Vec i ) tree → i {
     : ~ i k 0
     ~ < k 12 {
-        : i p ( __e4_u32 . n raw + 40 * k 4 )
+        : i p ( _e4_u32 . n raw + 40 * k 4 )
         ? != p 0 {
             ? ! ( e4_blk_ok v p ) { ^ ( fs_ecorrupt ) } {}
             ( vec_push [i] out k ) ( vec_push [i] out p ) ( vec_push [i] out 1 ) ( vec_push [i] out 0 )
@@ -770,7 +770,7 @@ $ `stdlib/fs/ext4core.nu`
     : ~ i span per
     : ~ i lv 1
     ~ <= lv 3 {
-        : i p ( __e4_u32 . n raw + 40 * + 11 lv 4 )
+        : i p ( _e4_u32 . n raw + 40 * + 11 lv 4 )
         ? != p 0 {
             : i rc ( __e4_ind_walk v p lv base out tree )
             ? < rc 0 { ^ rc } {}
@@ -788,13 +788,13 @@ $ `stdlib/fs/ext4core.nu`
     ( vec_push [i] tree blk )
     : i per / . v bs 4
     : ( Vec u ) b ( vec_zeroed [u] . v bs )
-    ? ! ( __e4_dev_read v b 0 blk 1 ) { ^ ( fs_eio ) } {}
+    ? ! ( _e4_dev_read v b 0 blk 1 ) { ^ ( fs_eio ) } {}
     : ~ i span 1
     : ~ i j 1
     ~ < j lv { = span * span per = j + j 1 }
     : ~ i k 0
     ~ < k per {
-        : i p ( __e4_u32 b * k 4 )
+        : i p ( _e4_u32 b * k 4 )
         ? != p 0 {
             ? == lv 1 {
                 ? ! ( e4_blk_ok v p ) { ^ ( fs_ecorrupt ) } {}
@@ -829,10 +829,10 @@ $ `stdlib/fs/ext4core.nu`
     : i nq / ( vec_len [i] ex ) 4
     : ~ i k 0
     ~ < k nq {
-        : i l ( __e4_vi ex * k 4 )
-        : i pb ( __e4_vi ex + * k 4 1 )
-        : i ln ( __e4_vi ex + * k 4 2 )
-        : i uw ( __e4_vi ex + * k 4 3 )
+        : i l ( _e4_vi ex * k 4 )
+        : i pb ( _e4_vi ex + * k 4 1 )
+        : i ln ( _e4_vi ex + * k 4 2 )
+        : i uw ( _e4_vi ex + * k 4 3 )
         ? >= l keep {
             : i f ( e4_bfree v pb ln )
             ? < f 0 { ^ f } {}
@@ -853,7 +853,7 @@ $ `stdlib/fs/ext4core.nu`
     : i nt ( vec_len [i] tree )
     = k 0
     ~ < k nt {
-        : i f3 ( e4_bfree v ( __e4_vi tree k ) 1 )
+        : i f3 ( e4_bfree v ( _e4_vi tree k ) 1 )
         ? < f3 0 { ^ f3 } {}
         = blocks - blocks . v spb
         = k + k 1
@@ -868,7 +868,7 @@ $ `stdlib/fs/ext4core.nu`
     : i nk / ( vec_len [i] keepv ) 4
     = k 0
     ~ < k nk {
-        : i r2 ( e4_ext_insert v n ( __e4_vi keepv * k 4 ) ( __e4_vi keepv + * k 4 1 ) ( __e4_vi keepv + * k 4 2 ) == ( __e4_vi keepv + * k 4 3 ) 1 )
+        : i r2 ( e4_ext_insert v n ( _e4_vi keepv * k 4 ) ( _e4_vi keepv + * k 4 1 ) ( _e4_vi keepv + * k 4 2 ) == ( _e4_vi keepv + * k 4 3 ) 1 )
         ? < r2 0 { ^ r2 } {}
         = k + k 1
     }
@@ -895,7 +895,7 @@ $ `stdlib/fs/ext4core.nu`
     : E4Path p ( __e4_descend v n lblk )
     ? < . p err 0 { ^ . p err } {}
     : i lv - ( vec_len [i] . p node ) 1
-    : i s ( __e4_vi . p node lv )
+    : i s ( _e4_vi . p node lv )
     : i ecnt ( __e4_nent v n s )
     : ~ i at 0
     ~ & < at ecnt ! && <= ( __e4_ekey v n s at ) lblk < lblk + ( __e4_ekey v n s at ) ( __e4_elen v n s at ) { = at + at 1 }
@@ -946,7 +946,7 @@ $ `stdlib/fs/ext4core.nu`
             // h_checksum (at 0x10): crc32c(seed, block number, block with
             // the field zeroed).
             ( e4_cput32 v slot 16 0 )
-            : i c ( __e4_crc_range ( __e4_crc_le64 . v seed b ) . v cbuf ( e4_slot_off v slot ) . v bs )
+            : i c ( _e4_crc_range ( _e4_crc_le64 . v seed b ) . v cbuf ( e4_slot_off v slot ) . v bs )
             ( e4_cput32 v slot 16 c )
         } {}
         ( e4_cache_dirty v slot )

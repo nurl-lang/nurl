@@ -86,14 +86,14 @@ $ `stdlib/fs/fserr.nu`
 // host may have it mounted), ea_inode, dirdata, inline_data, encrypt,
 // casefold — each changes how bytes are found or named, and reading
 // them as if it did not would answer with the wrong file.
-@ __e4_inc_known → i { ^ | | | | | | 2 4 64 128 512 8192 16384 }
+@ _e4_inc_known → i { ^ | | | | | | 2 4 64 128 512 8192 16384 }
 
 // ro_compat features a read-WRITE mount accepts: sparse_super,
 // large_file, huge_file, gdt_csum, dir_nlink, extra_isize,
 // metadata_csum. Anything else (quota, project, bigalloc, verity,
 // orphan_present, shared_blocks, …) is readable but not writable here:
 // writing without keeping it up to date would corrupt it.
-@ __e4_ro_known → i { ^ | | | | | | 1 2 8 16 32 64 1024 }
+@ _e4_ro_known → i { ^ | | | | | | 1 2 8 16 32 64 1024 }
 
 // ── inode flags and modes ───────────────────────────────────────────
 
@@ -201,65 +201,65 @@ $ `stdlib/fs/fserr.nu`
 
 // ── words in a buffer ───────────────────────────────────────────────
 
-@ __e4_u8 ( Vec u ) b i off → i { ^ # i ( vec_at [u] b off ) }
+@ _e4_u8 ( Vec u ) b i off → i { ^ # i ( vec_at [u] b off ) }
 
-@ __e4_u16 ( Vec u ) b i off → i { ^ ( slice_u16_le ( slice_from_vec [u] b ) off ) }
+@ _e4_u16 ( Vec u ) b i off → i { ^ ( slice_u16_le ( slice_from_vec [u] b ) off ) }
 
-@ __e4_u32 ( Vec u ) b i off → i { ^ ( slice_u32_le ( slice_from_vec [u] b ) off ) }
+@ _e4_u32 ( Vec u ) b i off → i { ^ ( slice_u32_le ( slice_from_vec [u] b ) off ) }
 
 @ __e4_u64 ( Vec u ) b i off → i { ^ ( slice_u64_le ( slice_from_vec [u] b ) off ) }
 
-@ __e4_put8 ( Vec u ) b i off i x → v { : b _s ( vec_set [u] b off # u & x 255 ) }
+@ _e4_put8 ( Vec u ) b i off i x → v { : b _s ( vec_set [u] b off # u & x 255 ) }
 
-@ __e4_put16 ( Vec u ) b i off i x → v { ( slice_put_u16_le ( slice_from_vec [u] b ) off x ) }
+@ _e4_put16 ( Vec u ) b i off i x → v { ( slice_put_u16_le ( slice_from_vec [u] b ) off x ) }
 
-@ __e4_put32 ( Vec u ) b i off i x → v { ( slice_put_u32_le ( slice_from_vec [u] b ) off x ) }
+@ _e4_put32 ( Vec u ) b i off i x → v { ( slice_put_u32_le ( slice_from_vec [u] b ) off x ) }
 
 // Big-endian, for jbd2, whose structures are all big-endian.
-@ __e4_be32 ( Vec u ) b i off → i {
-    ^ | | << ( __e4_u8 b off ) 24 << ( __e4_u8 b + off 1 ) 16 | << ( __e4_u8 b + off 2 ) 8 ( __e4_u8 b + off 3 )
+@ _e4_be32 ( Vec u ) b i off → i {
+    ^ | | << ( _e4_u8 b off ) 24 << ( _e4_u8 b + off 1 ) 16 | << ( _e4_u8 b + off 2 ) 8 ( _e4_u8 b + off 3 )
 }
 
-@ __e4_putbe32 ( Vec u ) b i off i x → v {
-    ( __e4_put8 b off >> x 24 )
-    ( __e4_put8 b + off 1 >> x 16 )
-    ( __e4_put8 b + off 2 >> x 8 )
-    ( __e4_put8 b + off 3 x )
+@ _e4_putbe32 ( Vec u ) b i off i x → v {
+    ( _e4_put8 b off >> x 24 )
+    ( _e4_put8 b + off 1 >> x 16 )
+    ( _e4_put8 b + off 2 >> x 8 )
+    ( _e4_put8 b + off 3 x )
 }
 
-@ __e4_zero ( Vec u ) b i off i n → v {
+@ _e4_zero ( Vec u ) b i off i n → v {
     : ( Slice u ) w ( slice_window [u] ( slice_from_vec [u] b ) off n )
     : ~ i k 0
     ~ < k n { ( slice_put [u] w k # u 0 ) = k + k 1 }
 }
 
 // `n` bytes from `src` at `soff` to `dst` at `doff`.
-@ __e4_copy ( Vec u ) dst i doff ( Vec u ) src i soff i n → v {
+@ _e4_copy ( Vec u ) dst i doff ( Vec u ) src i soff i n → v {
     ? <= n 0 { ^ } {}
     : i _n ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] dst ) doff n ) ( slice_window [u] ( slice_from_vec [u] src ) soff n ) )
 }
 
-@ __e4_vi ( Vec i ) v i k → i { ^ ?? ( vec_get [i] v k ) { T x → x F → 0 } }
+@ _e4_vi ( Vec i ) v i k → i { ^ ?? ( vec_get [i] v k ) { T x → x F → 0 } }
 
-@ __e4_pow2 i n → b { ? <= n 0 { ^ F } {} ^ == & n - n 1 0 }
+@ _e4_pow2 i n → b { ? <= n 0 { ^ F } {} ^ == & n - n 1 0 }
 
 // ── checksums ───────────────────────────────────────────────────────
 
-@ __e4_crc_range i crc ( Vec u ) b i off i n → i {
+@ _e4_crc_range i crc ( Vec u ) b i off i n → i {
     ? <= n 0 { ^ crc } {}
     ^ ( crc32c_raw crc ( slice_window [u] ( slice_from_vec [u] b ) off n ) )
 }
 
-@ __e4_crc_le32 i crc i x → i {
+@ _e4_crc_le32 i crc i x → i {
     : ( Vec u ) w ( vec_zeroed [u] 4 )
-    ( __e4_put32 w 0 x )
+    ( _e4_put32 w 0 x )
     ^ ( crc32c_raw crc ( slice_from_vec [u] w ) )
 }
 
-@ __e4_crc_le64 i crc i x → i {
+@ _e4_crc_le64 i crc i x → i {
     : ( Vec u ) w ( vec_zeroed [u] 8 )
-    ( __e4_put32 w 0 & x 4294967295 )
-    ( __e4_put32 w 4 & >> x 32 4294967295 )
+    ( _e4_put32 w 0 & x 4294967295 )
+    ( _e4_put32 w 4 & >> x 32 4294967295 )
     ^ ( crc32c_raw crc ( slice_from_vec [u] w ) )
 }
 
@@ -270,7 +270,7 @@ $ `stdlib/fs/fserr.nu`
     : ~ i crc & crc0 65535
     : ~ i k 0
     ~ < k n {
-        = crc ^^ crc ( __e4_u8 b + off k )
+        = crc ^^ crc ( _e4_u8 b + off k )
         : ~ i j 0
         ~ < j 8 {
             = crc ? != 0 & crc 1 ^^ >> crc 1 40961 >> crc 1
@@ -283,65 +283,65 @@ $ `stdlib/fs/fserr.nu`
 
 // ── the superblock ──────────────────────────────────────────────────
 
-@ __e4_sb32 * Ext4Vol v i off → i { ^ ( __e4_u32 . v sbblk + . v sb_off off ) }
+@ _e4_sb32 * Ext4Vol v i off → i { ^ ( _e4_u32 . v sbblk + . v sb_off off ) }
 
-@ __e4_sb16 * Ext4Vol v i off → i { ^ ( __e4_u16 . v sbblk + . v sb_off off ) }
+@ _e4_sb16 * Ext4Vol v i off → i { ^ ( _e4_u16 . v sbblk + . v sb_off off ) }
 
-@ __e4_sbput32 * Ext4Vol v i off i x → v {
-    ( __e4_put32 . v sbblk + . v sb_off off x )
+@ _e4_sbput32 * Ext4Vol v i off i x → v {
+    ( _e4_put32 . v sbblk + . v sb_off off x )
     = . v sb_dirty T
 }
 
-@ __e4_sbput16 * Ext4Vol v i off i x → v {
-    ( __e4_put16 . v sbblk + . v sb_off off x )
+@ _e4_sbput16 * Ext4Vol v i off i x → v {
+    ( _e4_put16 . v sbblk + . v sb_off off x )
     = . v sb_dirty T
 }
 
-@ __e4_sb_csum_calc ( Vec u ) blk i off → i {
-    ^ ( __e4_crc_range 4294967295 blk off 1020 )
+@ _e4_sb_csum_calc ( Vec u ) blk i off → i {
+    ^ ( _e4_crc_range 4294967295 blk off 1020 )
 }
 
 // Recompute the superblock checksum in place (metadata_csum only).
-@ __e4_sb_seal * Ext4Vol v → v {
+@ _e4_sb_seal * Ext4Vol v → v {
     ? ! . v csum { ^ } {}
-    ( __e4_put32 . v sbblk + . v sb_off 1020 ( __e4_sb_csum_calc . v sbblk . v sb_off ) )
+    ( _e4_put32 . v sbblk + . v sb_off 1020 ( _e4_sb_csum_calc . v sbblk . v sb_off ) )
 }
 
 @ e4_free_blocks * Ext4Vol v → i {
-    : i lo ( __e4_sb32 v 12 )
-    : i hi ? != 0 & . v finc ( e4_inc_64bit ) ( __e4_sb32 v 344 ) 0
+    : i lo ( _e4_sb32 v 12 )
+    : i hi ? != 0 & . v finc ( e4_inc_64bit ) ( _e4_sb32 v 344 ) 0
     ^ | lo << hi 32
 }
 
-@ __e4_set_free_blocks * Ext4Vol v i n → v {
-    ( __e4_sbput32 v 12 & n 4294967295 )
-    ? != 0 & . v finc ( e4_inc_64bit ) { ( __e4_sbput32 v 344 & >> n 32 4294967295 ) } {}
+@ _e4_set_free_blocks * Ext4Vol v i n → v {
+    ( _e4_sbput32 v 12 & n 4294967295 )
+    ? != 0 & . v finc ( e4_inc_64bit ) { ( _e4_sbput32 v 344 & >> n 32 4294967295 ) } {}
 }
 
-@ e4_free_inodes * Ext4Vol v → i { ^ ( __e4_sb32 v 16 ) }
+@ e4_free_inodes * Ext4Vol v → i { ^ ( _e4_sb32 v 16 ) }
 
-@ __e4_set_free_inodes * Ext4Vol v i n → v { ( __e4_sbput32 v 16 n ) }
+@ _e4_set_free_inodes * Ext4Vol v i n → v { ( _e4_sbput32 v 16 n ) }
 
 // ── group descriptors ───────────────────────────────────────────────
 
-@ __e4_gd_off * Ext4Vol v i g → i { ^ * g . v desc_size }
+@ _e4_gd_off * Ext4Vol v i g → i { ^ * g . v desc_size }
 
 @ __e4_gd_lohi * Ext4Vol v i g i lo_off i hi_off i width → i {
-    : i base ( __e4_gd_off v g )
-    : i lo ? == width 4 ( __e4_u32 . v gdt + base lo_off ) ( __e4_u16 . v gdt + base lo_off )
+    : i base ( _e4_gd_off v g )
+    : i lo ? == width 4 ( _e4_u32 . v gdt + base lo_off ) ( _e4_u16 . v gdt + base lo_off )
     ? < . v desc_size 64 { ^ lo } {}
-    : i hi ? == width 4 ( __e4_u32 . v gdt + base hi_off ) ( __e4_u16 . v gdt + base hi_off )
+    : i hi ? == width 4 ( _e4_u32 . v gdt + base hi_off ) ( _e4_u16 . v gdt + base hi_off )
     ^ | lo << hi * width 8
 }
 
-@ __e4_gd_setlohi * Ext4Vol v i g i lo_off i hi_off i width i x → v {
-    : i base ( __e4_gd_off v g )
+@ _e4_gd_setlohi * Ext4Vol v i g i lo_off i hi_off i width i x → v {
+    : i base ( _e4_gd_off v g )
     ? == width 4 {
-        ( __e4_put32 . v gdt + base lo_off & x 4294967295 )
-        ? >= . v desc_size 64 { ( __e4_put32 . v gdt + base hi_off & >> x 32 4294967295 ) } {}
+        ( _e4_put32 . v gdt + base lo_off & x 4294967295 )
+        ? >= . v desc_size 64 { ( _e4_put32 . v gdt + base hi_off & >> x 32 4294967295 ) } {}
     } {
-        ( __e4_put16 . v gdt + base lo_off & x 65535 )
-        ? >= . v desc_size 64 { ( __e4_put16 . v gdt + base hi_off & >> x 16 65535 ) } {}
+        ( _e4_put16 . v gdt + base lo_off & x 65535 )
+        ? >= . v desc_size 64 { ( _e4_put16 . v gdt + base hi_off & >> x 16 65535 ) } {}
     }
     : i gblk / base . v bs
     : b _d ( vec_set [i] . v gdt_dirty gblk 1 )
@@ -361,19 +361,19 @@ $ `stdlib/fs/fserr.nu`
 
 @ e4_gd_itable_unused * Ext4Vol v i g → i { ^ ( __e4_gd_lohi v g 28 50 2 ) }
 
-@ e4_gd_flags * Ext4Vol v i g → i { ^ ( __e4_u16 . v gdt + ( __e4_gd_off v g ) 18 ) }
+@ e4_gd_flags * Ext4Vol v i g → i { ^ ( _e4_u16 . v gdt + ( _e4_gd_off v g ) 18 ) }
 
-@ __e4_gd_set_free_blocks * Ext4Vol v i g i n → v { ( __e4_gd_setlohi v g 12 44 2 n ) }
+@ _e4_gd_set_free_blocks * Ext4Vol v i g i n → v { ( _e4_gd_setlohi v g 12 44 2 n ) }
 
-@ __e4_gd_set_free_inodes * Ext4Vol v i g i n → v { ( __e4_gd_setlohi v g 14 46 2 n ) }
+@ _e4_gd_set_free_inodes * Ext4Vol v i g i n → v { ( _e4_gd_setlohi v g 14 46 2 n ) }
 
-@ __e4_gd_set_used_dirs * Ext4Vol v i g i n → v { ( __e4_gd_setlohi v g 16 48 2 n ) }
+@ _e4_gd_set_used_dirs * Ext4Vol v i g i n → v { ( _e4_gd_setlohi v g 16 48 2 n ) }
 
-@ __e4_gd_set_itable_unused * Ext4Vol v i g i n → v { ( __e4_gd_setlohi v g 28 50 2 n ) }
+@ _e4_gd_set_itable_unused * Ext4Vol v i g i n → v { ( _e4_gd_setlohi v g 28 50 2 n ) }
 
-@ __e4_gd_set_flags * Ext4Vol v i g i f → v {
-    : i base ( __e4_gd_off v g )
-    ( __e4_put16 . v gdt + base 18 f )
+@ _e4_gd_set_flags * Ext4Vol v i g i f → v {
+    : i base ( _e4_gd_off v g )
+    ( _e4_put16 . v gdt + base 18 f )
     : b _d ( vec_set [i] . v gdt_dirty / base . v bs 1 )
 }
 
@@ -387,20 +387,20 @@ $ `stdlib/fs/fserr.nu`
 // crc32c (low 16 bits) for metadata_csum, crc16 for gdt_csum, nothing
 // otherwise.
 @ __e4_gd_csum_calc * Ext4Vol v i g → i {
-    : i base ( __e4_gd_off v g )
+    : i base ( _e4_gd_off v g )
     : i ds . v desc_size
     ? . v csum {
-        : ~ i c ( __e4_crc_le32 . v seed g )
-        = c ( __e4_crc_range c . v gdt base 30 )
+        : ~ i c ( _e4_crc_le32 . v seed g )
+        = c ( _e4_crc_range c . v gdt base 30 )
         : ( Vec u ) z ( vec_zeroed [u] 2 )
-        = c ( __e4_crc_range c z 0 2 )
-        ? > ds 32 { = c ( __e4_crc_range c . v gdt + base 32 - ds 32 ) } {}
+        = c ( _e4_crc_range c z 0 2 )
+        ? > ds 32 { = c ( _e4_crc_range c . v gdt + base 32 - ds 32 ) } {}
         ^ & c 65535
     } {}
     ? . v gdtcsum {
         : ~ i c ( __e4_crc16 65535 . v sbblk + . v sb_off 104 16 )
         : ( Vec u ) gw ( vec_zeroed [u] 4 )
-        ( __e4_put32 gw 0 g )
+        ( _e4_put32 gw 0 g )
         = c ( __e4_crc16 c gw 0 4 )
         = c ( __e4_crc16 c . v gdt base 30 )
         ? > ds 32 { = c ( __e4_crc16 c . v gdt + base 32 - ds 32 ) } {}
@@ -409,53 +409,53 @@ $ `stdlib/fs/fserr.nu`
     ^ 0
 }
 
-@ __e4_gd_csum_ok * Ext4Vol v i g → b {
+@ _e4_gd_csum_ok * Ext4Vol v i g → b {
     ? ! | . v csum . v gdtcsum { ^ T } {}
-    ^ == ( __e4_u16 . v gdt + ( __e4_gd_off v g ) 30 ) ( __e4_gd_csum_calc v g )
+    ^ == ( _e4_u16 . v gdt + ( _e4_gd_off v g ) 30 ) ( __e4_gd_csum_calc v g )
 }
 
-@ __e4_gd_seal * Ext4Vol v i g → v {
+@ _e4_gd_seal * Ext4Vol v i g → v {
     ? ! | . v csum . v gdtcsum { ^ } {}
-    ( __e4_put16 . v gdt + ( __e4_gd_off v g ) 30 ( __e4_gd_csum_calc v g ) )
+    ( _e4_put16 . v gdt + ( _e4_gd_off v g ) 30 ( __e4_gd_csum_calc v g ) )
 }
 
 // Bitmap checksums live in the descriptor (metadata_csum only): the low
 // 16 bits always, the high 16 when the descriptor is big enough.
-@ __e4_bitmap_csum * Ext4Vol v ( Vec u ) blk i nbytes → i {
-    ^ ( __e4_crc_range . v seed blk 0 nbytes )
+@ _e4_bitmap_csum * Ext4Vol v ( Vec u ) blk i nbytes → i {
+    ^ ( _e4_crc_range . v seed blk 0 nbytes )
 }
 
-@ __e4_gd_set_bb_csum * Ext4Vol v i g i c → v {
+@ _e4_gd_set_bb_csum * Ext4Vol v i g i c → v {
     ? ! . v csum { ^ } {}
-    : i base ( __e4_gd_off v g )
-    ( __e4_put16 . v gdt + base 24 & c 65535 )
-    ? >= . v desc_size 64 { ( __e4_put16 . v gdt + base 56 & >> c 16 65535 ) } {}
+    : i base ( _e4_gd_off v g )
+    ( _e4_put16 . v gdt + base 24 & c 65535 )
+    ? >= . v desc_size 64 { ( _e4_put16 . v gdt + base 56 & >> c 16 65535 ) } {}
     : b _d ( vec_set [i] . v gdt_dirty / base . v bs 1 )
 }
 
-@ __e4_gd_set_ib_csum * Ext4Vol v i g i c → v {
+@ _e4_gd_set_ib_csum * Ext4Vol v i g i c → v {
     ? ! . v csum { ^ } {}
-    : i base ( __e4_gd_off v g )
-    ( __e4_put16 . v gdt + base 26 & c 65535 )
-    ? >= . v desc_size 64 { ( __e4_put16 . v gdt + base 58 & >> c 16 65535 ) } {}
+    : i base ( _e4_gd_off v g )
+    ( _e4_put16 . v gdt + base 26 & c 65535 )
+    ? >= . v desc_size 64 { ( _e4_put16 . v gdt + base 58 & >> c 16 65535 ) } {}
     : b _d ( vec_set [i] . v gdt_dirty / base . v bs 1 )
 }
 
 @ __e4_gd_bb_csum_ok * Ext4Vol v i g ( Vec u ) blk → b {
     ? ! . v csum { ^ T } {}
-    : i base ( __e4_gd_off v g )
-    : i c ( __e4_bitmap_csum v blk / . v bpg 8 )
-    ? != ( __e4_u16 . v gdt + base 24 ) & c 65535 { ^ F } {}
-    ? >= . v desc_size 64 { ^ == ( __e4_u16 . v gdt + base 56 ) & >> c 16 65535 } {}
+    : i base ( _e4_gd_off v g )
+    : i c ( _e4_bitmap_csum v blk / . v bpg 8 )
+    ? != ( _e4_u16 . v gdt + base 24 ) & c 65535 { ^ F } {}
+    ? >= . v desc_size 64 { ^ == ( _e4_u16 . v gdt + base 56 ) & >> c 16 65535 } {}
     ^ T
 }
 
 @ __e4_gd_ib_csum_ok * Ext4Vol v i g ( Vec u ) blk → b {
     ? ! . v csum { ^ T } {}
-    : i base ( __e4_gd_off v g )
-    : i c ( __e4_bitmap_csum v blk / . v ipg 8 )
-    ? != ( __e4_u16 . v gdt + base 26 ) & c 65535 { ^ F } {}
-    ? >= . v desc_size 64 { ^ == ( __e4_u16 . v gdt + base 58 ) & >> c 16 65535 } {}
+    : i base ( _e4_gd_off v g )
+    : i c ( _e4_bitmap_csum v blk / . v ipg 8 )
+    ? != ( _e4_u16 . v gdt + base 26 ) & c 65535 { ^ F } {}
+    ? >= . v desc_size 64 { ^ == ( _e4_u16 . v gdt + base 58 ) & >> c 16 65535 } {}
     ^ T
 }
 
@@ -505,7 +505,7 @@ $ `stdlib/fs/fserr.nu`
 // in the journal, then in place. Data blocks never come through here;
 // they go to the device directly (ordered mode).
 
-@ __e4_cache_init * Ext4Vol v → v {
+@ _e4_cache_init * Ext4Vol v → v {
     : i n ( e4_cache_slots )
     = . v cbuf ( vec_zeroed [u] * n . v bs )
     = . v cblk ( vec_new [i] )
@@ -522,7 +522,7 @@ $ `stdlib/fs/fserr.nu`
     = . v ndirty 0
 }
 
-@ __e4_dev_read * Ext4Vol v ( Vec u ) buf i off i blk i nblk → b {
+@ _e4_dev_read * Ext4Vol v ( Vec u ) buf i off i blk i nblk → b {
     ? ! ( e4_run_ok v blk nblk ) {
         // Block 0 is legitimate only for the superblock's own block.
         ? | != blk 0 != nblk 1 { ^ F } {}
@@ -530,7 +530,7 @@ $ `stdlib/fs/fserr.nu`
     ^ ( blk_read . v dev buf off * blk . v spb * nblk . v spb )
 }
 
-@ __e4_dev_write * Ext4Vol v ( Vec u ) buf i off i blk i nblk → b {
+@ _e4_dev_write * Ext4Vol v ( Vec u ) buf i off i blk i nblk → b {
     ? ! . v rw { ^ F } {}
     ? ! ( e4_run_ok v blk nblk ) {
         ? | != blk 0 != nblk 1 { ^ F } {}
@@ -538,7 +538,7 @@ $ `stdlib/fs/fserr.nu`
     ^ ( blk_write . v dev buf off * blk . v spb * nblk . v spb )
 }
 
-@ __e4_flush * Ext4Vol v → b { ^ ( blk_flush . v dev ) }
+@ _e4_flush * Ext4Vol v → b { ^ ( blk_flush . v dev ) }
 
 // The slot holding block `b`, loading it if it is not there; -1 when the
 // device refused or every slot is held by the open transaction.
@@ -548,7 +548,7 @@ $ `stdlib/fs/fserr.nu`
     = . v clock + . v clock 1
     : ~ i k 0
     ~ < k n {
-        ? == ( __e4_vi . v cblk k ) blk {
+        ? == ( _e4_vi . v cblk k ) blk {
             : b _a ( vec_set [i] . v cage k . v clock )
             ^ k
         } {}
@@ -558,8 +558,8 @@ $ `stdlib/fs/fserr.nu`
     : ~ i best 0
     = k 0
     ~ < k n {
-        ? == ( __e4_vi . v cdirty k ) 0 {
-            : i a ( __e4_vi . v cage k )
+        ? == ( _e4_vi . v cdirty k ) 0 {
+            : i a ( _e4_vi . v cage k )
             ? | < victim 0 < a best { = best a = victim k } {}
         } {}
         = k + k 1
@@ -570,7 +570,7 @@ $ `stdlib/fs/fserr.nu`
     // answer reads with stale bytes. The volume stops taking writes: the
     // medium still holds the last commit, which is consistent.
     ? < victim 0 { = . v dead T ^ - 0 1 } {}
-    ? ! ( __e4_dev_read v . v cbuf * victim . v bs blk 1 ) {
+    ? ! ( _e4_dev_read v . v cbuf * victim . v bs blk 1 ) {
         : b _e ( vec_set [i] . v cblk victim - 0 1 )
         : b _g ( vec_set [i] . v cage victim 0 )
         ^ - 0 1
@@ -587,22 +587,22 @@ $ `stdlib/fs/fserr.nu`
     : ~ i k 0
     : ~ i slot - 0 1
     ~ < k n {
-        ? == ( __e4_vi . v cblk k ) blk { = slot k } {}
+        ? == ( _e4_vi . v cblk k ) blk { = slot k } {}
         = k + k 1
     }
     ? < slot 0 {
         = k 0
         : ~ i best 0
         ~ < k n {
-            ? == ( __e4_vi . v cdirty k ) 0 {
-                : i a ( __e4_vi . v cage k )
+            ? == ( _e4_vi . v cdirty k ) 0 {
+                : i a ( _e4_vi . v cage k )
                 ? | < slot 0 < a best { = best a = slot k } {}
             } {}
             = k + k 1
         }
     } {}
     ? < slot 0 { = . v dead T ^ - 0 1 } {}
-    ( __e4_zero . v cbuf * slot . v bs . v bs )
+    ( _e4_zero . v cbuf * slot . v bs . v bs )
     = . v clock + . v clock 1
     : b _l ( vec_set [i] . v cblk slot blk )
     : b _g ( vec_set [i] . v cage slot . v clock )
@@ -618,7 +618,7 @@ $ `stdlib/fs/fserr.nu`
 
 // Mark a slot changed: it now belongs to the open transaction.
 @ e4_cache_dirty * Ext4Vol v i slot → v {
-    ? == ( __e4_vi . v cdirty slot ) 0 {
+    ? == ( _e4_vi . v cdirty slot ) 0 {
         : b _d ( vec_set [i] . v cdirty slot 1 )
         = . v ndirty + . v ndirty 1
     } {}
@@ -632,8 +632,8 @@ $ `stdlib/fs/fserr.nu`
     : i n ( e4_cache_slots )
     : ~ i k 0
     ~ < k n {
-        ? == ( __e4_vi . v cblk k ) blk {
-            ? != ( __e4_vi . v cdirty k ) 0 { = . v ndirty - . v ndirty 1 } {}
+        ? == ( _e4_vi . v cblk k ) blk {
+            ? != ( _e4_vi . v cdirty k ) 0 { = . v ndirty - . v ndirty 1 } {}
             : b _a ( vec_set [i] . v cblk k - 0 1 )
             : b _b ( vec_set [i] . v cdirty k 0 )
             : b _c ( vec_set [i] . v cage k 0 )
@@ -642,17 +642,17 @@ $ `stdlib/fs/fserr.nu`
     }
 }
 
-@ e4_c32 * Ext4Vol v i slot i off → i { ^ ( __e4_u32 . v cbuf + * slot . v bs off ) }
+@ e4_c32 * Ext4Vol v i slot i off → i { ^ ( _e4_u32 . v cbuf + * slot . v bs off ) }
 
-@ e4_c16 * Ext4Vol v i slot i off → i { ^ ( __e4_u16 . v cbuf + * slot . v bs off ) }
+@ e4_c16 * Ext4Vol v i slot i off → i { ^ ( _e4_u16 . v cbuf + * slot . v bs off ) }
 
-@ e4_c8 * Ext4Vol v i slot i off → i { ^ ( __e4_u8 . v cbuf + * slot . v bs off ) }
+@ e4_c8 * Ext4Vol v i slot i off → i { ^ ( _e4_u8 . v cbuf + * slot . v bs off ) }
 
-@ e4_cput32 * Ext4Vol v i slot i off i x → v { ( __e4_put32 . v cbuf + * slot . v bs off x ) }
+@ e4_cput32 * Ext4Vol v i slot i off i x → v { ( _e4_put32 . v cbuf + * slot . v bs off x ) }
 
-@ e4_cput16 * Ext4Vol v i slot i off i x → v { ( __e4_put16 . v cbuf + * slot . v bs off x ) }
+@ e4_cput16 * Ext4Vol v i slot i off i x → v { ( _e4_put16 . v cbuf + * slot . v bs off x ) }
 
-@ e4_cput8 * Ext4Vol v i slot i off i x → v { ( __e4_put8 . v cbuf + * slot . v bs off x ) }
+@ e4_cput8 * Ext4Vol v i slot i off i x → v { ( _e4_put8 . v cbuf + * slot . v bs off x ) }
 
 // ── inodes ──────────────────────────────────────────────────────────
 //
@@ -682,13 +682,13 @@ $ `stdlib/fs/fserr.nu`
     ^ T
 }
 
-@ e4_i16 Ext4Ino n i off → i { ^ ( __e4_u16 . n raw off ) }
+@ e4_i16 Ext4Ino n i off → i { ^ ( _e4_u16 . n raw off ) }
 
-@ e4_i32 Ext4Ino n i off → i { ^ ( __e4_u32 . n raw off ) }
+@ e4_i32 Ext4Ino n i off → i { ^ ( _e4_u32 . n raw off ) }
 
-@ e4_iput16 Ext4Ino n i off i x → v { ( __e4_put16 . n raw off x ) }
+@ e4_iput16 Ext4Ino n i off i x → v { ( _e4_put16 . n raw off x ) }
 
-@ e4_iput32 Ext4Ino n i off i x → v { ( __e4_put32 . n raw off x ) }
+@ e4_iput32 Ext4Ino n i off i x → v { ( _e4_put32 . n raw off x ) }
 
 @ e4_imode Ext4Ino n → i { ^ ( e4_i16 n 0 ) }
 
@@ -752,7 +752,7 @@ $ `stdlib/fs/fserr.nu`
 
 // The per-inode checksum seed: crc32c(seed, ino, generation).
 @ e4_iseed * Ext4Vol v i ino i gen → i {
-    ^ ( __e4_crc_le32 ( __e4_crc_le32 . v seed ino ) gen )
+    ^ ( _e4_crc_le32 ( _e4_crc_le32 . v seed ino ) gen )
 }
 
 @ __e4_inode_csum_calc * Ext4Vol v Ext4Ino n → i {
@@ -762,7 +762,7 @@ $ `stdlib/fs/fserr.nu`
     : i saved_hi ? != hi 0 ( e4_i16 n 130 ) 0
     ( e4_iput16 n 124 0 )
     ? != hi 0 { ( e4_iput16 n 130 0 ) } {}
-    : i c ( __e4_crc_range ( e4_iseed v . n ino ( e4_igen n ) ) . n raw 0 sz )
+    : i c ( _e4_crc_range ( e4_iseed v . n ino ( e4_igen n ) ) . n raw 0 sz )
     ( e4_iput16 n 124 saved_lo )
     ? != hi 0 { ( e4_iput16 n 130 saved_hi ) } {}
     ^ c
@@ -795,10 +795,10 @@ $ `stdlib/fs/fserr.nu`
     : ( Vec i ) loc ( vec_new [i] )
     : Ext4Ino none @ Ext4Ino { 0 ( vec_new [u] ) }
     ? ! ( __e4_ino_loc v ino loc ) { ^ @ Ext4Get { none ( fs_ecorrupt ) } } {}
-    : i slot ( e4_cache_get v ( __e4_vi loc 0 ) )
+    : i slot ( e4_cache_get v ( _e4_vi loc 0 ) )
     ? < slot 0 { ^ @ Ext4Get { none ( fs_eio ) } } {}
     : ( Vec u ) raw ( vec_zeroed [u] . v isz )
-    ( __e4_copy raw 0 . v cbuf + ( e4_slot_off v slot ) ( __e4_vi loc 1 ) . v isz )
+    ( _e4_copy raw 0 . v cbuf + ( e4_slot_off v slot ) ( _e4_vi loc 1 ) . v isz )
     : Ext4Ino n @ Ext4Ino { ino raw }
     // The extra fields must fit in the inode they claim to extend.
     ? > . v isz 128 {
@@ -813,10 +813,10 @@ $ `stdlib/fs/fserr.nu`
 @ e4_inode_put * Ext4Vol v Ext4Ino n → b {
     : ( Vec i ) loc ( vec_new [i] )
     ? ! ( __e4_ino_loc v . n ino loc ) { ^ F } {}
-    : i slot ( e4_cache_get v ( __e4_vi loc 0 ) )
+    : i slot ( e4_cache_get v ( _e4_vi loc 0 ) )
     ? < slot 0 { ^ F } {}
     ( e4_inode_seal v n )
-    ( __e4_copy . v cbuf + ( e4_slot_off v slot ) ( __e4_vi loc 1 ) . n raw 0 . v isz )
+    ( _e4_copy . v cbuf + ( e4_slot_off v slot ) ( _e4_vi loc 1 ) . n raw 0 . v isz )
     ( e4_cache_dirty v slot )
     ^ T
 }
@@ -841,11 +841,11 @@ $ `stdlib/fs/fserr.nu`
 
 // Check a node header in `buf` at `off`, `room` bytes of entries after
 // it. Returns the entry count, or -1.
-@ __e4_eh_check ( Vec u ) buf i off i room i want_depth → i {
-    ? != ( __e4_u16 buf off ) ( e4_ext_magic ) { ^ - 0 1 } {}
-    : i ent ( __e4_u16 buf + off 2 )
-    : i max ( __e4_u16 buf + off 4 )
-    : i dep ( __e4_u16 buf + off 6 )
+@ _e4_eh_check ( Vec u ) buf i off i room i want_depth → i {
+    ? != ( _e4_u16 buf off ) ( e4_ext_magic ) { ^ - 0 1 } {}
+    : i ent ( _e4_u16 buf + off 2 )
+    : i max ( _e4_u16 buf + off 4 )
+    : i dep ( _e4_u16 buf + off 6 )
     ? > * max 12 room { ^ - 0 1 } {}
     ? > ent max { ^ - 0 1 } {}
     ? >= want_depth 0 { ? != dep want_depth { ^ - 0 1 } {} } {}
@@ -853,12 +853,12 @@ $ `stdlib/fs/fserr.nu`
     ^ ent
 }
 
-@ __e4_ext_tail_ok * Ext4Vol v i slot i iseed → b {
+@ _e4_ext_tail_ok * Ext4Vol v i slot i iseed → b {
     ? ! . v csum { ^ T } {}
     : i max ( e4_c16 v slot 4 )
     : i at + 12 * max 12
     ? > + at 4 . v bs { ^ F } {}
-    : i c ( __e4_crc_range iseed . v cbuf ( e4_slot_off v slot ) at )
+    : i c ( _e4_crc_range iseed . v cbuf ( e4_slot_off v slot ) at )
     ^ == ( e4_c32 v slot at ) c
 }
 
@@ -868,9 +868,9 @@ $ `stdlib/fs/fserr.nu`
     ? == 0 & fl ( e4_fl_extents ) { ^ ( __e4_bmap_indirect v n lblk ) } {}
     : i iseed ( e4_iseed v . n ino ( e4_igen n ) )
     // The root, inside the inode.
-    : i rent ( __e4_eh_check . n raw 40 48 - 0 1 )
+    : i rent ( _e4_eh_check . n raw 40 48 - 0 1 )
     ? < rent 0 { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
-    : ~ i depth ( __e4_u16 . n raw 46 )
+    : ~ i depth ( _e4_u16 . n raw 46 )
     : ~ b in_inode T
     : ~ i slot - 0 1
     : ~ i ent rent
@@ -882,7 +882,7 @@ $ `stdlib/fs/fserr.nu`
         : ~ i prev - 0 1
         ~ < k ent {
             : i eoff + 12 * k 12
-            : i first ? in_inode ( __e4_u32 . n raw + 40 eoff ) ( e4_c32 v slot eoff )
+            : i first ? in_inode ( _e4_u32 . n raw + 40 eoff ) ( e4_c32 v slot eoff )
             // Index entries must be in strictly increasing order: a
             // crafted node that is not could send two lookups for one
             // block to different children.
@@ -894,21 +894,21 @@ $ `stdlib/fs/fserr.nu`
         ? < pick 0 {
             // Before the first index: a hole up to where it starts.
             ? == ent 0 { ^ @ E4Map { 0 4294967296 F 0 } } {}
-            : i first0 ? in_inode ( __e4_u32 . n raw 52 ) ( e4_c32 v slot 12 )
+            : i first0 ? in_inode ( _e4_u32 . n raw 52 ) ( e4_c32 v slot 12 )
             ^ @ E4Map { 0 - first0 lblk F 0 }
         } {}
         : i poff + 12 * pick 12
-        : i lo ? in_inode ( __e4_u32 . n raw + 40 + poff 4 ) ( e4_c32 v slot + poff 4 )
-        : i hi ? in_inode ( __e4_u16 . n raw + 40 + poff 8 ) ( e4_c16 v slot + poff 8 )
+        : i lo ? in_inode ( _e4_u32 . n raw + 40 + poff 4 ) ( e4_c32 v slot + poff 4 )
+        : i hi ? in_inode ( _e4_u16 . n raw + 40 + poff 8 ) ( e4_c16 v slot + poff 8 )
         : i child | lo << hi 32
         ? ! ( e4_blk_ok v child ) { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
         = slot ( e4_cache_get v child )
         ? < slot 0 { ^ ( __e4_map_err ( fs_eio ) ) } {}
         = in_inode F
         = depth - depth 1
-        = ent ( __e4_eh_check . v cbuf ( e4_slot_off v slot ) - . v bs 12 depth )
+        = ent ( _e4_eh_check . v cbuf ( e4_slot_off v slot ) - . v bs 12 depth )
         ? < ent 0 { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
-        ? ! ( __e4_ext_tail_ok v slot iseed ) { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
+        ? ! ( _e4_ext_tail_ok v slot iseed ) { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
     }
     // A leaf: find the extent holding lblk, or the gap it falls in.
     : ~ i k 0
@@ -916,10 +916,10 @@ $ `stdlib/fs/fserr.nu`
     : ~ i gap_end next_start
     ~ < k ent {
         : i eoff + 12 * k 12
-        : i first ? in_inode ( __e4_u32 . n raw + 40 eoff ) ( e4_c32 v slot eoff )
-        : i rawlen ? in_inode ( __e4_u16 . n raw + 40 + eoff 4 ) ( e4_c16 v slot + eoff 4 )
-        : i shi ? in_inode ( __e4_u16 . n raw + 40 + eoff 6 ) ( e4_c16 v slot + eoff 6 )
-        : i slo ? in_inode ( __e4_u32 . n raw + 40 + eoff 8 ) ( e4_c32 v slot + eoff 8 )
+        : i first ? in_inode ( _e4_u32 . n raw + 40 eoff ) ( e4_c32 v slot eoff )
+        : i rawlen ? in_inode ( _e4_u16 . n raw + 40 + eoff 4 ) ( e4_c16 v slot + eoff 4 )
+        : i shi ? in_inode ( _e4_u16 . n raw + 40 + eoff 6 ) ( e4_c16 v slot + eoff 6 )
+        : i slo ? in_inode ( _e4_u32 . n raw + 40 + eoff 8 ) ( e4_c32 v slot + eoff 8 )
         : b unw > rawlen 32768
         : i len ? unw - rawlen 32768 rawlen
         ? == len 0 { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
@@ -947,7 +947,7 @@ $ `stdlib/fs/fserr.nu`
     ? < lblk 0 { ^ ( __e4_map_err ( fs_einval ) ) } {}
     : i per / . v bs 4
     ? < lblk 12 {
-        : i p ( __e4_u32 . n raw + 40 * lblk 4 )
+        : i p ( _e4_u32 . n raw + 40 * lblk 4 )
         ? == p 0 { ^ @ E4Map { 0 1 F 0 } } {}
         ? ! ( e4_blk_ok v p ) { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
         ^ @ E4Map { p 1 F 0 }
@@ -961,7 +961,7 @@ $ `stdlib/fs/fserr.nu`
         = span * span per
     }
     ? > level 3 { ^ @ E4Map { 0 1 F 0 } } {}
-    : ~ i blk ( __e4_u32 . n raw + 40 * + 11 level 4 )
+    : ~ i blk ( _e4_u32 . n raw + 40 * + 11 level 4 )
     : ~ i lv level
     ~ > lv 0 {
         ? == blk 0 { ^ @ E4Map { 0 1 F 0 } } {}
@@ -1003,7 +1003,7 @@ $ `stdlib/fs/fserr.nu`
 @ __e4_rol i x i s → i { ^ ( __e4_m32 | << x s >> ( __e4_m32 x ) - 32 s ) }
 
 @ __e4_hbyte ( Vec u ) name i k b signed_ → i {
-    : i c ( __e4_u8 name k )
+    : i c ( _e4_u8 name k )
     ? && signed_ >= c 128 { ^ - c 256 } {}
     ^ c
 }
@@ -1039,53 +1039,53 @@ $ `stdlib/fs/fserr.nu`
 @ __e4_hmd4_h i x i y i z → i { ^ ^^ ^^ x y z }
 
 @ __e4_half_md4 ( Vec i ) st ( Vec i ) in → v {
-    : ~ i a ( __e4_vi st 0 )
-    : ~ i b ( __e4_vi st 1 )
-    : ~ i c ( __e4_vi st 2 )
-    : ~ i d ( __e4_vi st 3 )
+    : ~ i a ( _e4_vi st 0 )
+    : ~ i b ( _e4_vi st 1 )
+    : ~ i c ( _e4_vi st 2 )
+    : ~ i d ( _e4_vi st 3 )
     : i k2 1518500249  // 013240474631
     : i k3 1859775393  // 015666365641
     // Round 1
-    = a ( __e4_rol + + a ( __e4_hmd4_f b c d ) ( __e4_vi in 0 ) 3 )
-    = d ( __e4_rol + + d ( __e4_hmd4_f a b c ) ( __e4_vi in 1 ) 7 )
-    = c ( __e4_rol + + c ( __e4_hmd4_f d a b ) ( __e4_vi in 2 ) 11 )
-    = b ( __e4_rol + + b ( __e4_hmd4_f c d a ) ( __e4_vi in 3 ) 19 )
-    = a ( __e4_rol + + a ( __e4_hmd4_f b c d ) ( __e4_vi in 4 ) 3 )
-    = d ( __e4_rol + + d ( __e4_hmd4_f a b c ) ( __e4_vi in 5 ) 7 )
-    = c ( __e4_rol + + c ( __e4_hmd4_f d a b ) ( __e4_vi in 6 ) 11 )
-    = b ( __e4_rol + + b ( __e4_hmd4_f c d a ) ( __e4_vi in 7 ) 19 )
+    = a ( __e4_rol + + a ( __e4_hmd4_f b c d ) ( _e4_vi in 0 ) 3 )
+    = d ( __e4_rol + + d ( __e4_hmd4_f a b c ) ( _e4_vi in 1 ) 7 )
+    = c ( __e4_rol + + c ( __e4_hmd4_f d a b ) ( _e4_vi in 2 ) 11 )
+    = b ( __e4_rol + + b ( __e4_hmd4_f c d a ) ( _e4_vi in 3 ) 19 )
+    = a ( __e4_rol + + a ( __e4_hmd4_f b c d ) ( _e4_vi in 4 ) 3 )
+    = d ( __e4_rol + + d ( __e4_hmd4_f a b c ) ( _e4_vi in 5 ) 7 )
+    = c ( __e4_rol + + c ( __e4_hmd4_f d a b ) ( _e4_vi in 6 ) 11 )
+    = b ( __e4_rol + + b ( __e4_hmd4_f c d a ) ( _e4_vi in 7 ) 19 )
     // Round 2
-    = a ( __e4_rol + + a ( __e4_hmd4_g b c d ) + ( __e4_vi in 1 ) k2 3 )
-    = d ( __e4_rol + + d ( __e4_hmd4_g a b c ) + ( __e4_vi in 3 ) k2 5 )
-    = c ( __e4_rol + + c ( __e4_hmd4_g d a b ) + ( __e4_vi in 5 ) k2 9 )
-    = b ( __e4_rol + + b ( __e4_hmd4_g c d a ) + ( __e4_vi in 7 ) k2 13 )
-    = a ( __e4_rol + + a ( __e4_hmd4_g b c d ) + ( __e4_vi in 0 ) k2 3 )
-    = d ( __e4_rol + + d ( __e4_hmd4_g a b c ) + ( __e4_vi in 2 ) k2 5 )
-    = c ( __e4_rol + + c ( __e4_hmd4_g d a b ) + ( __e4_vi in 4 ) k2 9 )
-    = b ( __e4_rol + + b ( __e4_hmd4_g c d a ) + ( __e4_vi in 6 ) k2 13 )
+    = a ( __e4_rol + + a ( __e4_hmd4_g b c d ) + ( _e4_vi in 1 ) k2 3 )
+    = d ( __e4_rol + + d ( __e4_hmd4_g a b c ) + ( _e4_vi in 3 ) k2 5 )
+    = c ( __e4_rol + + c ( __e4_hmd4_g d a b ) + ( _e4_vi in 5 ) k2 9 )
+    = b ( __e4_rol + + b ( __e4_hmd4_g c d a ) + ( _e4_vi in 7 ) k2 13 )
+    = a ( __e4_rol + + a ( __e4_hmd4_g b c d ) + ( _e4_vi in 0 ) k2 3 )
+    = d ( __e4_rol + + d ( __e4_hmd4_g a b c ) + ( _e4_vi in 2 ) k2 5 )
+    = c ( __e4_rol + + c ( __e4_hmd4_g d a b ) + ( _e4_vi in 4 ) k2 9 )
+    = b ( __e4_rol + + b ( __e4_hmd4_g c d a ) + ( _e4_vi in 6 ) k2 13 )
     // Round 3
-    = a ( __e4_rol + + a ( __e4_hmd4_h b c d ) + ( __e4_vi in 3 ) k3 3 )
-    = d ( __e4_rol + + d ( __e4_hmd4_h a b c ) + ( __e4_vi in 7 ) k3 9 )
-    = c ( __e4_rol + + c ( __e4_hmd4_h d a b ) + ( __e4_vi in 2 ) k3 11 )
-    = b ( __e4_rol + + b ( __e4_hmd4_h c d a ) + ( __e4_vi in 6 ) k3 15 )
-    = a ( __e4_rol + + a ( __e4_hmd4_h b c d ) + ( __e4_vi in 1 ) k3 3 )
-    = d ( __e4_rol + + d ( __e4_hmd4_h a b c ) + ( __e4_vi in 5 ) k3 9 )
-    = c ( __e4_rol + + c ( __e4_hmd4_h d a b ) + ( __e4_vi in 0 ) k3 11 )
-    = b ( __e4_rol + + b ( __e4_hmd4_h c d a ) + ( __e4_vi in 4 ) k3 15 )
-    : b _a ( vec_set [i] st 0 ( __e4_m32 + ( __e4_vi st 0 ) a ) )
-    : b _b ( vec_set [i] st 1 ( __e4_m32 + ( __e4_vi st 1 ) b ) )
-    : b _c ( vec_set [i] st 2 ( __e4_m32 + ( __e4_vi st 2 ) c ) )
-    : b _d ( vec_set [i] st 3 ( __e4_m32 + ( __e4_vi st 3 ) d ) )
+    = a ( __e4_rol + + a ( __e4_hmd4_h b c d ) + ( _e4_vi in 3 ) k3 3 )
+    = d ( __e4_rol + + d ( __e4_hmd4_h a b c ) + ( _e4_vi in 7 ) k3 9 )
+    = c ( __e4_rol + + c ( __e4_hmd4_h d a b ) + ( _e4_vi in 2 ) k3 11 )
+    = b ( __e4_rol + + b ( __e4_hmd4_h c d a ) + ( _e4_vi in 6 ) k3 15 )
+    = a ( __e4_rol + + a ( __e4_hmd4_h b c d ) + ( _e4_vi in 1 ) k3 3 )
+    = d ( __e4_rol + + d ( __e4_hmd4_h a b c ) + ( _e4_vi in 5 ) k3 9 )
+    = c ( __e4_rol + + c ( __e4_hmd4_h d a b ) + ( _e4_vi in 0 ) k3 11 )
+    = b ( __e4_rol + + b ( __e4_hmd4_h c d a ) + ( _e4_vi in 4 ) k3 15 )
+    : b _a ( vec_set [i] st 0 ( __e4_m32 + ( _e4_vi st 0 ) a ) )
+    : b _b ( vec_set [i] st 1 ( __e4_m32 + ( _e4_vi st 1 ) b ) )
+    : b _c ( vec_set [i] st 2 ( __e4_m32 + ( _e4_vi st 2 ) c ) )
+    : b _d ( vec_set [i] st 3 ( __e4_m32 + ( _e4_vi st 3 ) d ) )
 }
 
 @ __e4_tea ( Vec i ) st ( Vec i ) in → v {
     : ~ i sum 0
-    : ~ i b0 ( __e4_vi st 0 )
-    : ~ i b1 ( __e4_vi st 1 )
-    : i a ( __e4_vi in 0 )
-    : i b ( __e4_vi in 1 )
-    : i c ( __e4_vi in 2 )
-    : i d ( __e4_vi in 3 )
+    : ~ i b0 ( _e4_vi st 0 )
+    : ~ i b1 ( _e4_vi st 1 )
+    : i a ( _e4_vi in 0 )
+    : i b ( _e4_vi in 1 )
+    : i c ( _e4_vi in 2 )
+    : i d ( _e4_vi in 3 )
     : ~ i n 16
     ~ > n 0 {
         = sum ( __e4_m32 + sum 2654435769 )  // 0x9E3779B9
@@ -1093,8 +1093,8 @@ $ `stdlib/fs/fserr.nu`
         = b1 ( __e4_m32 + b1 ^^ ^^ + << b0 4 c + b0 sum + >> b0 5 d )
         = n - n 1
     }
-    : b _a ( vec_set [i] st 0 ( __e4_m32 + ( __e4_vi st 0 ) b0 ) )
-    : b _b ( vec_set [i] st 1 ( __e4_m32 + ( __e4_vi st 1 ) b1 ) )
+    : b _a ( vec_set [i] st 0 ( __e4_m32 + ( _e4_vi st 0 ) b0 ) )
+    : b _b ( vec_set [i] st 1 ( __e4_m32 + ( _e4_vi st 1 ) b1 ) )
 }
 
 @ __e4_dx_hack ( Vec u ) name i off i len b signed_ → i {
@@ -1122,10 +1122,10 @@ $ `stdlib/fs/fserr.nu`
     ( vec_push [i] st 4023233417 )  // 0xefcdab89
     ( vec_push [i] st 2562383102 )  // 0x98badcfe
     ( vec_push [i] st 271733878 )  // 0x10325476
-    : b seeded | | | != ( __e4_vi . v hseed 0 ) 0 != ( __e4_vi . v hseed 1 ) 0 != ( __e4_vi . v hseed 2 ) 0 != ( __e4_vi . v hseed 3 ) 0
+    : b seeded | | | != ( _e4_vi . v hseed 0 ) 0 != ( _e4_vi . v hseed 1 ) 0 != ( _e4_vi . v hseed 2 ) 0 != ( _e4_vi . v hseed 3 ) 0
     ? seeded {
         : ~ i k 0
-        ~ < k 4 { : b _s ( vec_set [i] st k ( __e4_vi . v hseed k ) ) = k + k 1 }
+        ~ < k 4 { : b _s ( vec_set [i] st k ( _e4_vi . v hseed k ) ) = k + k 1 }
     } {}
     : ~ i h 0
     ? | == hv 0 == hv 3 {
@@ -1141,7 +1141,7 @@ $ `stdlib/fs/fserr.nu`
                 = left - left 32
                 = p + p 32
             }
-            = h ( __e4_vi st 1 )
+            = h ( _e4_vi st 1 )
         } {
             ? | == hv 2 == hv 5 {
                 : ( Vec i ) in ( vec_new [i] )
@@ -1153,7 +1153,7 @@ $ `stdlib/fs/fserr.nu`
                     = left - left 16
                     = p + p 16
                 }
-                = h ( __e4_vi st 0 )
+                = h ( _e4_vi st 0 )
             } { ^ - 0 1 }
         }
     }

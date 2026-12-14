@@ -78,9 +78,9 @@ $ `stdlib/fs/ext4core.nu`
     : i n / ( vec_len [i] . v jmap ) 3
     : ~ i k 0
     ~ < k n {
-        : i lb ( __e4_vi . v jmap * k 3 )
-        : i pb ( __e4_vi . v jmap + * k 3 1 )
-        : i ln ( __e4_vi . v jmap + * k 3 2 )
+        : i lb ( _e4_vi . v jmap * k 3 )
+        : i pb ( _e4_vi . v jmap + * k 3 1 )
+        : i ln ( _e4_vi . v jmap + * k 3 2 )
         ? && >= j lb < j + lb ln { ^ + pb - j lb } {}
         = k + k 1
     }
@@ -90,13 +90,13 @@ $ `stdlib/fs/ext4core.nu`
 @ __jbd_read * Ext4Vol v i j ( Vec u ) buf → b {
     : i p ( __jbd_phys v j )
     ? == p 0 { ^ F } {}
-    ^ ( __e4_dev_read v buf 0 p 1 )
+    ^ ( _e4_dev_read v buf 0 p 1 )
 }
 
 @ __jbd_write * Ext4Vol v i j ( Vec u ) buf → b {
     : i p ( __jbd_phys v j )
     ? == p 0 { ^ F } {}
-    ^ ( __e4_dev_write v buf 0 p 1 )
+    ^ ( _e4_dev_write v buf 0 p 1 )
 }
 
 // The journal block after `j`, wrapping from the end of the log back to
@@ -108,9 +108,9 @@ $ `stdlib/fs/ext4core.nu`
 }
 
 @ __jbd_hdr_ok ( Vec u ) b i seq → i {
-    ? != ( __e4_be32 b 0 ) ( jbd_magic ) { ^ - 0 1 } {}
-    ? != ( __e4_be32 b 8 ) & seq 4294967295 { ^ - 0 1 } {}
-    ^ ( __e4_be32 b 4 )
+    ? != ( _e4_be32 b 0 ) ( jbd_magic ) { ^ - 0 1 } {}
+    ? != ( _e4_be32 b 8 ) & seq 4294967295 { ^ - 0 1 } {}
+    ^ ( _e4_be32 b 4 )
 }
 
 // A descriptor's or revoke block's checksum tail: crc32c over the whole
@@ -118,53 +118,53 @@ $ `stdlib/fs/ext4core.nu`
 @ __jbd_tail_ok * Ext4Vol v ( Vec u ) b → b {
     ? ! . v jcsum { ^ T } {}
     : i at - . v bs 4
-    : i want ( __e4_be32 b at )
-    ( __e4_putbe32 b at 0 )
-    : i c ( __e4_crc_range . v jseed b 0 . v bs )
-    ( __e4_putbe32 b at want )
+    : i want ( _e4_be32 b at )
+    ( _e4_putbe32 b at 0 )
+    : i c ( _e4_crc_range . v jseed b 0 . v bs )
+    ( _e4_putbe32 b at want )
     ^ == c want
 }
 
 @ __jbd_tail_seal * Ext4Vol v ( Vec u ) b → v {
     ? ! . v jcsum { ^ } {}
     : i at - . v bs 4
-    ( __e4_putbe32 b at 0 )
-    ( __e4_putbe32 b at ( __e4_crc_range . v jseed b 0 . v bs ) )
+    ( _e4_putbe32 b at 0 )
+    ( _e4_putbe32 b at ( _e4_crc_range . v jseed b 0 . v bs ) )
 }
 
 @ __jbd_commit_ok * Ext4Vol v ( Vec u ) b → b {
     ? ! . v jcsum { ^ T } {}
-    : i want ( __e4_be32 b 16 )
-    ( __e4_putbe32 b 16 0 )
-    : i c ( __e4_crc_range . v jseed b 0 . v bs )
-    ( __e4_putbe32 b 16 want )
+    : i want ( _e4_be32 b 16 )
+    ( _e4_putbe32 b 16 0 )
+    : i c ( _e4_crc_range . v jseed b 0 . v bs )
+    ( _e4_putbe32 b 16 want )
     ^ == c want
 }
 
 // The checksum a tag carries for the journal copy of a block.
 @ __jbd_data_csum * Ext4Vol v ( Vec u ) b i seq → i {
     : ( Vec u ) sw ( vec_zeroed [u] 4 )
-    ( __e4_putbe32 sw 0 seq )
-    : i c ( __e4_crc_range . v jseed sw 0 4 )
-    ^ ( __e4_crc_range c b 0 . v bs )
+    ( _e4_putbe32 sw 0 seq )
+    : i c ( _e4_crc_range . v jseed sw 0 4 )
+    ^ ( _e4_crc_range c b 0 . v bs )
 }
 
 // ── tags ────────────────────────────────────────────────────────────
 
 @ __jbd_tag_flags * Ext4Vol v ( Vec u ) b i at → i {
-    ? . v jcsum3 { ^ ( __e4_be32 b + at 4 ) } {}
-    ^ | << ( __e4_u8 b + at 6 ) 8 ( __e4_u8 b + at 7 )
+    ? . v jcsum3 { ^ ( _e4_be32 b + at 4 ) } {}
+    ^ | << ( _e4_u8 b + at 6 ) 8 ( _e4_u8 b + at 7 )
 }
 
 @ __jbd_tag_blk * Ext4Vol v ( Vec u ) b i at → i {
-    : i lo ( __e4_be32 b at )
+    : i lo ( _e4_be32 b at )
     ? ! . v j64 { ^ lo } {}
-    ^ | lo << ( __e4_be32 b + at 8 ) 32
+    ^ | lo << ( _e4_be32 b + at 8 ) 32
 }
 
 @ __jbd_tag_csum * Ext4Vol v ( Vec u ) b i at → i {
-    ? . v jcsum3 { ^ ( __e4_be32 b + at 12 ) } {}
-    ^ | << ( __e4_u8 b + at 4 ) 8 ( __e4_u8 b + at 5 )
+    ? . v jcsum3 { ^ ( _e4_be32 b + at 12 ) } {}
+    ^ | << ( _e4_u8 b + at 4 ) 8 ( _e4_u8 b + at 5 )
 }
 
 // Where a descriptor's tags end: before the checksum tail.
@@ -179,7 +179,7 @@ $ `stdlib/fs/ext4core.nu`
     = . v jrnl F
     ? == 0 & . v fcompat ( e4_compat_has_journal ) { ^ 0 } {}
     ? != 0 & . v finc ( e4_inc_journal_dev ) { ^ ( fs_eopnotsupp ) } {}
-    : i jino ( __e4_sb32 v 224 )
+    : i jino ( _e4_sb32 v 224 )
     ? ! ( e4_ino_ok v jino ) { ^ ( fs_ecorrupt ) } {}
     : Ext4Get g ( e4_inode_get v jino )
     ? < . g err 0 { ^ . g err } {}
@@ -202,15 +202,15 @@ $ `stdlib/fs/ext4core.nu`
     // The superblock, journal block 0.
     : ( Vec u ) b . v scratch
     ? ! ( __jbd_read v 0 b ) { ^ ( fs_eio ) } {}
-    ? != ( __e4_be32 b 0 ) ( jbd_magic ) { ^ ( fs_ecorrupt ) } {}
-    : i bt ( __e4_be32 b 4 )
+    ? != ( _e4_be32 b 0 ) ( jbd_magic ) { ^ ( fs_ecorrupt ) } {}
+    : i bt ( _e4_be32 b 4 )
     ? & != bt ( jbd_sb_v1 ) != bt ( jbd_sb_v2 ) { ^ ( fs_ecorrupt ) } {}
-    ? != ( __e4_be32 b 12 ) . v bs { ^ ( fs_ecorrupt ) } {}
-    : i maxlen ( __e4_be32 b 16 )
-    : i first ( __e4_be32 b 20 )
+    ? != ( _e4_be32 b 12 ) . v bs { ^ ( fs_ecorrupt ) } {}
+    : i maxlen ( _e4_be32 b 16 )
+    : i first ( _e4_be32 b 20 )
     ? | > maxlen nblk < maxlen 1024 { ^ ( fs_ecorrupt ) } {}
     ? | < first 1 >= first maxlen { ^ ( fs_ecorrupt ) } {}
-    : i inc ? == bt ( jbd_sb_v2 ) ( __e4_be32 b 40 ) 0
+    : i inc ? == bt ( jbd_sb_v2 ) ( _e4_be32 b 40 ) 0
     : i known | | | | | ( jbd_inc_revoke ) ( jbd_inc_64bit ) ( jbd_inc_async_commit ) ( jbd_inc_csum_v2 ) ( jbd_inc_csum_v3 ) ( jbd_inc_fast_commit )
     ? != 0 & inc ^^ known 4294967295 { ^ ( fs_eopnotsupp ) } {}
     = . v jinc inc
@@ -219,22 +219,22 @@ $ `stdlib/fs/ext4core.nu`
     = . v j64 != 0 & inc ( jbd_inc_64bit )
     ? . v jcsum {
         // checksum type 4 = crc32c
-        ? != ( __e4_u8 b 80 ) 4 { ^ ( fs_ecorrupt ) } {}
-        : i want ( __e4_be32 b 252 )
-        ( __e4_putbe32 b 252 0 )
-        : i c ( __e4_crc_range 4294967295 b 0 1024 )
-        ( __e4_putbe32 b 252 want )
+        ? != ( _e4_u8 b 80 ) 4 { ^ ( fs_ecorrupt ) } {}
+        : i want ( _e4_be32 b 252 )
+        ( _e4_putbe32 b 252 0 )
+        : i c ( _e4_crc_range 4294967295 b 0 1024 )
+        ( _e4_putbe32 b 252 want )
         ? != c want { ^ ( fs_ecorrupt ) } {}
     } {}
-    = . v jseed ( __e4_crc_range 4294967295 b 48 16 )
+    = . v jseed ( _e4_crc_range 4294967295 b 48 16 )
     // Fast-commit blocks sit at the end of the log; the log proper stops
     // before them.
-    : i nfc ? != 0 & inc ( jbd_inc_fast_commit ) ( __e4_be32 b 84 ) 0
+    : i nfc ? != 0 & inc ( jbd_inc_fast_commit ) ( _e4_be32 b 84 ) 0
     : i fc ? && != 0 & inc ( jbd_inc_fast_commit ) == nfc 0 256 nfc
     = . v jlen ? != 0 & inc ( jbd_inc_fast_commit ) - maxlen fc maxlen
     ? <= . v jlen + first 16 { ^ ( fs_ecorrupt ) } {}
     = . v jfirst first
-    = . v jseq ( __e4_be32 b 24 )
+    = . v jseq ( _e4_be32 b 24 )
     = . v jtag ? . v jcsum3 16 - + 12 ? . v jcsum 2 0 ? . v j64 0 4
     = . v jrnl T
     ^ 0
@@ -245,7 +245,7 @@ $ `stdlib/fs/ext4core.nu`
     ? ! . v jrnl { ^ F } {}
     : ( Vec u ) b . v scratch
     ? ! ( __jbd_read v 0 b ) { ^ F } {}
-    ^ != ( __e4_be32 b 28 ) 0
+    ^ != ( _e4_be32 b 28 ) 0
 }
 
 // ── replay ──────────────────────────────────────────────────────────
@@ -256,8 +256,8 @@ $ `stdlib/fs/ext4core.nu`
     : i n / ( vec_len [i] rv ) 2
     : ~ i k 0
     ~ < k n {
-        ? == ( __e4_vi rv * k 2 ) blk {
-            ? <= ( __jbd_tid_cmp tid ( __e4_vi rv + * k 2 1 ) ) 0 { ^ T } {}
+        ? == ( _e4_vi rv * k 2 ) blk {
+            ? <= ( __jbd_tid_cmp tid ( _e4_vi rv + * k 2 1 ) ) 0 { ^ T } {}
         } {}
         = k + k 1
     }
@@ -277,8 +277,8 @@ $ `stdlib/fs/ext4core.nu`
     : i n / ( vec_len [i] rv ) 2
     : ~ i k 0
     ~ < k n {
-        ? == ( __e4_vi rv * k 2 ) blk {
-            ? > ( __jbd_tid_cmp tid ( __e4_vi rv + * k 2 1 ) ) 0 { : b _s ( vec_set [i] rv + * k 2 1 tid ) } {}
+        ? == ( _e4_vi rv * k 2 ) blk {
+            ? > ( __jbd_tid_cmp tid ( _e4_vi rv + * k 2 1 ) ) 0 { : b _s ( vec_set [i] rv + * k 2 1 tid ) } {}
             ^
         } {}
         = k + k 1
@@ -293,8 +293,8 @@ $ `stdlib/fs/ext4core.nu`
 @ __jbd_pass * Ext4Vol v i pass i end_tid ( Vec i ) rv → i {
     : ( Vec u ) jsb . v scratch2
     ? ! ( __jbd_read v 0 jsb ) { ^ ( fs_eio ) } {}
-    : ~ i tid ( __e4_be32 jsb 24 )
-    : ~ i at ( __e4_be32 jsb 28 )
+    : ~ i tid ( _e4_be32 jsb 24 )
+    : ~ i at ( _e4_be32 jsb 28 )
     ? | < at . v jfirst >= at . v jlen { ^ ( fs_ecorrupt ) } {}
     : ( Vec u ) b ( vec_zeroed [u] . v bs )
     : ( Vec u ) data ( vec_zeroed [u] . v bs )
@@ -328,8 +328,8 @@ $ `stdlib/fs/ext4core.nu`
                         = good ? . v jcsum3 == c tcs == & c 65535 tcs
                     } {}
                     ? & ! skip good {
-                        ? != 0 & fl ( jbd_flag_escape ) { ( __e4_putbe32 data 0 ( jbd_magic ) ) } {}
-                        ? ! ( __e4_dev_write v data 0 target 1 ) { ^ ( fs_eio ) } {}
+                        ? != 0 & fl ( jbd_flag_escape ) { ( _e4_putbe32 data 0 ( jbd_magic ) ) } {}
+                        ? ! ( _e4_dev_write v data 0 target 1 ) { ^ ( fs_eio ) } {}
                     } {}
                 } {}
                 = off + off . v jtag
@@ -346,13 +346,13 @@ $ `stdlib/fs/ext4core.nu`
                 ? == bt ( jbd_revoke ) {
                     ? ! ( __jbd_tail_ok v b ) { ^ tid } {}
                     ? == pass 1 {
-                        : i used ( __e4_be32 b 12 )
+                        : i used ( _e4_be32 b 12 )
                         : i rsz ? . v j64 8 4
                         : i lim - . v bs ? . v jcsum 4 0
                         ? | < used 16 > used lim { ^ ( fs_ecorrupt ) } {}
                         : ~ i o 16
                         ~ <= + o rsz used {
-                            : i blk ? . v j64 | << ( __e4_be32 b o ) 32 ( __e4_be32 b + o 4 ) ( __e4_be32 b o )
+                            : i blk ? . v j64 | << ( _e4_be32 b o ) 32 ( _e4_be32 b + o 4 ) ( _e4_be32 b o )
                             ( __jbd_add_revoke rv blk tid )
                             = o + o rsz
                         }
@@ -376,7 +376,7 @@ $ `stdlib/fs/ext4core.nu`
     ? < r1 0 { ^ r1 } {}
     : i r2 ( __jbd_pass v 2 end rv )
     ? < r2 0 { ^ r2 } {}
-    ? ! ( __e4_flush v ) { ^ ( fs_eio ) } {}
+    ? ! ( _e4_flush v ) { ^ ( fs_eio ) } {}
     = . v jseq end
     ^ ( __jbd_mark_empty v )
 }
@@ -385,18 +385,18 @@ $ `stdlib/fs/ext4core.nu`
 @ __jbd_mark_empty * Ext4Vol v → i {
     : ( Vec u ) b . v scratch2
     ? ! ( __jbd_read v 0 b ) { ^ ( fs_eio ) } {}
-    ( __e4_putbe32 b 24 . v jseq )
-    ( __e4_putbe32 b 28 0 )
+    ( _e4_putbe32 b 24 . v jseq )
+    ( _e4_putbe32 b 28 0 )
     ( __jbd_sb_seal v b )
     ? ! ( __jbd_write v 0 b ) { ^ ( fs_eio ) } {}
-    ? ! ( __e4_flush v ) { ^ ( fs_eio ) } {}
+    ? ! ( _e4_flush v ) { ^ ( fs_eio ) } {}
     ^ 0
 }
 
 @ __jbd_sb_seal * Ext4Vol v ( Vec u ) b → v {
     ? ! . v jcsum { ^ } {}
-    ( __e4_putbe32 b 252 0 )
-    ( __e4_putbe32 b 252 ( __e4_crc_range 4294967295 b 0 1024 ) )
+    ( _e4_putbe32 b 252 0 )
+    ( _e4_putbe32 b 252 ( _e4_crc_range 4294967295 b 0 1024 ) )
 }
 
 // ── commit ──────────────────────────────────────────────────────────
@@ -412,7 +412,7 @@ $ `stdlib/fs/ext4core.nu`
     } {}
     : ~ i k 0
     ~ < k . v gdt_nblk {
-        ? != ( __e4_vi . v gdt_dirty k ) 0 {
+        ? != ( _e4_vi . v gdt_dirty k ) 0 {
             ( vec_push [i] out + . v gdt_blk k )
             ( vec_push [i] out - - 0 2 k )
         } {}
@@ -420,8 +420,8 @@ $ `stdlib/fs/ext4core.nu`
     }
     = k 0
     ~ < k ( e4_cache_slots ) {
-        ? != ( __e4_vi . v cdirty k ) 0 {
-            ( vec_push [i] out ( __e4_vi . v cblk k ) )
+        ? != ( _e4_vi . v cdirty k ) 0 {
+            ( vec_push [i] out ( _e4_vi . v cblk k ) )
             ( vec_push [i] out k )
         } {}
         = k + k 1
@@ -430,19 +430,19 @@ $ `stdlib/fs/ext4core.nu`
 
 // Copy the current bytes of a collected block into `dst`.
 @ __jbd_source * Ext4Vol v i src ( Vec u ) dst → v {
-    ? == src - 0 1 { ( __e4_copy dst 0 . v sbblk 0 . v bs ) ^ } {}
+    ? == src - 0 1 { ( _e4_copy dst 0 . v sbblk 0 . v bs ) ^ } {}
     ? < src - 0 1 {
         : i k - - 0 2 src
-        ( __e4_copy dst 0 . v gdt * k . v bs . v bs )
+        ( _e4_copy dst 0 . v gdt * k . v bs . v bs )
         ^
     } {}
-    ( __e4_copy dst 0 . v cbuf ( e4_slot_off v src ) . v bs )
+    ( _e4_copy dst 0 . v cbuf ( e4_slot_off v src ) . v bs )
 }
 
 @ __jbd_hdr ( Vec u ) b i type i seq → v {
-    ( __e4_putbe32 b 0 ( jbd_magic ) )
-    ( __e4_putbe32 b 4 type )
-    ( __e4_putbe32 b 8 seq )
+    ( _e4_putbe32 b 0 ( jbd_magic ) )
+    ( _e4_putbe32 b 4 type )
+    ( _e4_putbe32 b 8 seq )
 }
 
 // Put the open transaction on the medium. Superblock and descriptor
@@ -454,13 +454,13 @@ $ `stdlib/fs/ext4core.nu`
     // Seal what changed: descriptors (their checksums) and the superblock.
     : ~ i g 0
     ~ < g . v ngroups {
-        : i gb / ( __e4_gd_off v g ) . v bs
-        ? != ( __e4_vi . v gdt_dirty gb ) 0 { ( __e4_gd_seal v g ) } {}
+        : i gb / ( _e4_gd_off v g ) . v bs
+        ? != ( _e4_vi . v gdt_dirty gb ) 0 { ( _e4_gd_seal v g ) } {}
         = g + g 1
     }
     ? . v sb_dirty {
-        ? != . v now 0 { ( __e4_put32 . v sbblk + . v sb_off 48 & . v now 4294967295 ) } {}
-        ( __e4_sb_seal v )
+        ? != . v now 0 { ( _e4_put32 . v sbblk + . v sb_off 48 & . v now 4294967295 ) } {}
+        ( _e4_sb_seal v )
     } {}
     ( __jbd_collect v set )
     : i n / ( vec_len [i] set ) 2
@@ -473,11 +473,11 @@ $ `stdlib/fs/ext4core.nu`
     : ( Vec u ) blk . v scratch
     : ~ i k 0
     ~ < k n {
-        ( __jbd_source v ( __e4_vi set + * k 2 1 ) blk )
-        ? ! ( __e4_dev_write v blk 0 ( __e4_vi set * k 2 ) 1 ) { = . v dead T ^ ( fs_eio ) } {}
+        ( __jbd_source v ( _e4_vi set + * k 2 1 ) blk )
+        ? ! ( _e4_dev_write v blk 0 ( _e4_vi set * k 2 ) 1 ) { = . v dead T ^ ( fs_eio ) } {}
         = k + k 1
     }
-    ? ! ( __e4_flush v ) { = . v dead T ^ ( fs_eio ) } {}
+    ? ! ( _e4_flush v ) { = . v dead T ^ ( fs_eio ) } {}
     ? . v jrnl {
         = . v jseq & + . v jseq 1 4294967295
         : i rc2 ( __jbd_mark_empty v )
@@ -507,8 +507,8 @@ $ `stdlib/fs/ext4core.nu`
     // The journal superblock first: the log starts at jfirst with tid.
     : ( Vec u ) jsb . v scratch2
     ? ! ( __jbd_read v 0 jsb ) { ^ ( fs_eio ) } {}
-    ( __e4_putbe32 jsb 24 tid )
-    ( __e4_putbe32 jsb 28 . v jfirst )
+    ( _e4_putbe32 jsb 24 tid )
+    ( _e4_putbe32 jsb 28 . v jfirst )
     ( __jbd_sb_seal v jsb )
     ? ! ( __jbd_write v 0 jsb ) { ^ ( fs_eio ) } {}
     : ( Vec u ) desc ( vec_zeroed [u] . v bs )
@@ -518,7 +518,7 @@ $ `stdlib/fs/ext4core.nu`
     : ~ i k 0
     ~ < k n {
         // One descriptor and the blocks it names.
-        ( __e4_zero desc 0 . v bs )
+        ( _e4_zero desc 0 . v bs )
         ( __jbd_hdr desc ( jbd_desc ) tid )
         : i dat at
         = at ( __jbd_next v at )
@@ -526,31 +526,31 @@ $ `stdlib/fs/ext4core.nu`
         : ~ b first T
         : ~ i lasttag 0
         ~ & < k n <= + + off . v jtag ? first 16 0 room {
-            : i target ( __e4_vi set * k 2 )
-            ( __jbd_source v ( __e4_vi set + * k 2 1 ) data )
+            : i target ( _e4_vi set * k 2 )
+            ( __jbd_source v ( _e4_vi set + * k 2 1 ) data )
             : ~ i fl ? first 0 ( jbd_flag_same_uuid )
-            ? == ( __e4_be32 data 0 ) ( jbd_magic ) {
-                ( __e4_putbe32 data 0 0 )
+            ? == ( _e4_be32 data 0 ) ( jbd_magic ) {
+                ( _e4_putbe32 data 0 0 )
                 = fl | fl ( jbd_flag_escape )
             } {}
             : i c ( __jbd_data_csum v data tid )
-            ( __e4_putbe32 desc off & target 4294967295 )
+            ( _e4_putbe32 desc off & target 4294967295 )
             ? . v jcsum3 {
-                ( __e4_putbe32 desc + off 4 fl )
-                ( __e4_putbe32 desc + off 8 & >> target 32 4294967295 )
-                ( __e4_putbe32 desc + off 12 c )
+                ( _e4_putbe32 desc + off 4 fl )
+                ( _e4_putbe32 desc + off 8 & >> target 32 4294967295 )
+                ( _e4_putbe32 desc + off 12 c )
             } {
-                ( __e4_put8 desc + off 4 ? . v jcsum >> & c 65535 8 0 )
-                ( __e4_put8 desc + off 5 ? . v jcsum & c 255 0 )
-                ( __e4_put8 desc + off 6 >> fl 8 )
-                ( __e4_put8 desc + off 7 & fl 255 )
-                ? . v j64 { ( __e4_putbe32 desc + off 8 & >> target 32 4294967295 ) } {}
+                ( _e4_put8 desc + off 4 ? . v jcsum >> & c 65535 8 0 )
+                ( _e4_put8 desc + off 5 ? . v jcsum & c 255 0 )
+                ( _e4_put8 desc + off 6 >> fl 8 )
+                ( _e4_put8 desc + off 7 & fl 255 )
+                ? . v j64 { ( _e4_putbe32 desc + off 8 & >> target 32 4294967295 ) } {}
             }
             = lasttag off
             = off + off . v jtag
             ? first {
                 // The volume's journal UUID follows the first tag.
-                ( __e4_copy desc off jsb 48 16 )
+                ( _e4_copy desc off jsb 48 16 )
                 = off + off 16
             } {}
             = first F
@@ -560,29 +560,29 @@ $ `stdlib/fs/ext4core.nu`
         }
         // Mark the last tag of this descriptor.
         ? . v jcsum3 {
-            ( __e4_putbe32 desc + lasttag 4 | ( __e4_be32 desc + lasttag 4 ) ( jbd_flag_last ) )
+            ( _e4_putbe32 desc + lasttag 4 | ( _e4_be32 desc + lasttag 4 ) ( jbd_flag_last ) )
         } {
-            ( __e4_put8 desc + lasttag 7 | ( __e4_u8 desc + lasttag 7 ) ( jbd_flag_last ) )
+            ( _e4_put8 desc + lasttag 7 | ( _e4_u8 desc + lasttag 7 ) ( jbd_flag_last ) )
         }
         ( __jbd_tail_seal v desc )
         ? ! ( __jbd_write v dat desc ) { ^ ( fs_eio ) } {}
     }
-    ? ! ( __e4_flush v ) { ^ ( fs_eio ) } {}
+    ? ! ( _e4_flush v ) { ^ ( fs_eio ) } {}
     // The commit block.
-    ( __e4_zero desc 0 . v bs )
+    ( _e4_zero desc 0 . v bs )
     ( __jbd_hdr desc ( jbd_commit ) tid )
     ? . v jcsum {
-        ( __e4_put8 desc 12 4 )  // JBD2_CRC32C_CHKSUM
-        ( __e4_put8 desc 13 4 )  // JBD2_CRC32_CHKSUM_SIZE
+        ( _e4_put8 desc 12 4 )  // JBD2_CRC32C_CHKSUM
+        ( _e4_put8 desc 13 4 )  // JBD2_CRC32_CHKSUM_SIZE
     } {}
-    ( __e4_putbe32 desc 48 0 )
-    ( __e4_putbe32 desc 52 & . v now 4294967295 )
+    ( _e4_putbe32 desc 48 0 )
+    ( _e4_putbe32 desc 52 & . v now 4294967295 )
     ? . v jcsum {
-        ( __e4_putbe32 desc 16 0 )
-        ( __e4_putbe32 desc 16 ( __e4_crc_range . v jseed desc 0 . v bs ) )
+        ( _e4_putbe32 desc 16 0 )
+        ( _e4_putbe32 desc 16 ( _e4_crc_range . v jseed desc 0 . v bs ) )
     } {}
     ? ! ( __jbd_write v at desc ) { ^ ( fs_eio ) } {}
-    ? ! ( __e4_flush v ) { ^ ( fs_eio ) } {}
+    ? ! ( _e4_flush v ) { ^ ( fs_eio ) } {}
     ^ 0
 }
 
@@ -604,7 +604,7 @@ $ `stdlib/fs/ext4core.nu`
 @ __e4_gdt_any_dirty * Ext4Vol v → b {
     : ~ i k 0
     ~ < k . v gdt_nblk {
-        ? != ( __e4_vi . v gdt_dirty k ) 0 { ^ T } {}
+        ? != ( _e4_vi . v gdt_dirty k ) 0 { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -613,7 +613,7 @@ $ `stdlib/fs/ext4core.nu`
 @ e4_rollback * Ext4Vol v → v {
     : ~ i k 0
     ~ < k ( e4_cache_slots ) {
-        ? != ( __e4_vi . v cdirty k ) 0 {
+        ? != ( _e4_vi . v cdirty k ) 0 {
             : b _a ( vec_set [i] . v cblk k - 0 1 )
             : b _b ( vec_set [i] . v cdirty k 0 )
             : b _c ( vec_set [i] . v cage k 0 )
@@ -622,7 +622,7 @@ $ `stdlib/fs/ext4core.nu`
     }
     = . v ndirty 0
     ? ! ( blk_read . v dev . v sbblk 0 * . v sb_blkno . v spb . v spb ) { = . v dead T } {}
-    ? ! ( __e4_dev_read v . v gdt 0 . v gdt_blk . v gdt_nblk ) { = . v dead T } {}
+    ? ! ( _e4_dev_read v . v gdt 0 . v gdt_blk . v gdt_nblk ) { = . v dead T } {}
     = . v sb_dirty F
     = k 0
     ~ < k . v gdt_nblk { : b _g ( vec_set [i] . v gdt_dirty k 0 ) = k + k 1 }

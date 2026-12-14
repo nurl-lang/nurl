@@ -59,7 +59,7 @@ $ `stdlib/fs/ext4jbd.nu`
 
 @ __e4f_data0 * Ext4Vol v i g → i { ^ + + ( __e4f_bb v g ) 2 ( __e4f_itb v ) }
 
-@ __e4f_write * Ext4Vol v ( Vec u ) b i blk → b { ^ ( __e4_dev_write v b 0 blk 1 ) }
+@ __e4f_write * Ext4Vol v ( Vec u ) b i blk → b { ^ ( _e4_dev_write v b 0 blk 1 ) }
 
 // Write `n` zero blocks from `blk`, 64 at a time.
 @ __e4f_zero_run * Ext4Vol v i blk i n → b {
@@ -67,7 +67,7 @@ $ `stdlib/fs/ext4jbd.nu`
     : ~ i k 0
     ~ < k n {
         : i c ? < - n k 64 - n k 64
-        ? ! ( __e4_dev_write v z 0 + blk k c ) { ^ F } {}
+        ? ! ( _e4_dev_write v z 0 + blk k c ) { ^ F } {}
         = k + k c
     }
     ^ T
@@ -127,7 +127,7 @@ $ `stdlib/fs/ext4jbd.nu`
     : ( Vec u ) uuid ( rand_bytes 16 )
     : ( Vec u ) hseed ( rand_bytes 16 )
     : ( Vec u ) jseqb ( rand_bytes 4 )
-    = . v seed ( __e4_crc_range 4294967295 uuid 0 16 )
+    = . v seed ( _e4_crc_range 4294967295 uuid 0 16 )
     = . v gdt ( vec_zeroed [u] * . v gdt_nblk . v bs )
     = . v gdt_dirty ( vec_zeroed [i] . v gdt_nblk )
     = . v sb_off ? == . v bs 1024 0 1024
@@ -137,7 +137,7 @@ $ `stdlib/fs/ext4jbd.nu`
     = . v scratch2 ( vec_zeroed [u] . v bs )
     = . v jmap ( vec_new [i] )
     = . v hseed ( vec_new [i] )
-    ( __e4_cache_init v )
+    ( _e4_cache_init v )
     : i itb ( __e4f_itb v )
     : i now & ( __e4f_now ) 4294967295
 
@@ -176,7 +176,7 @@ $ `stdlib/fs/ext4jbd.nu`
     ~ < g ngroups {
         : i gfirst ( e4_group_first v g )
         : i gn ( e4_group_nblocks v g )
-        ( __e4_zero bm 0 . v bs )
+        ( _e4_zero bm 0 . v bs )
         : i used0 + + ( __e4f_meta v g ) 2 itb
         : ~ i k 0
         ~ < k used0 { ( __e4f_setbit bm k ) = k + k 1 }
@@ -188,8 +188,8 @@ $ `stdlib/fs/ext4jbd.nu`
         : i nr / ( vec_len [i] jruns ) 2
         : ~ i r 0
         ~ < r nr {
-            : i rs ( __e4_vi jruns * r 2 )
-            : i rl ( __e4_vi jruns + * r 2 1 )
+            : i rs ( _e4_vi jruns * r 2 )
+            : i rl ( _e4_vi jruns + * r 2 1 )
             ? && >= rs gfirst < rs + gfirst gn {
                 = k - rs gfirst
                 ~ < k - + rs rl gfirst { ( __e4f_setbit bm k ) = k + k 1 }
@@ -204,24 +204,24 @@ $ `stdlib/fs/ext4jbd.nu`
         = free_total + free_total free
         : i bbb ( __e4f_bb v g )
         ? ! ( __e4f_write v bm bbb ) { ^ ( fs_eio ) } {}
-        ( __e4_gd_setlohi v g 0 32 4 bbb )
-        ( __e4_gd_setlohi v g 4 36 4 + bbb 1 )
-        ( __e4_gd_setlohi v g 8 40 4 + bbb 2 )
-        ( __e4_gd_set_free_blocks v g free )
-        ( __e4_gd_set_bb_csum v g ( __e4_bitmap_csum v bm / . v bpg 8 ) )
+        ( _e4_gd_setlohi v g 0 32 4 bbb )
+        ( _e4_gd_setlohi v g 4 36 4 + bbb 1 )
+        ( _e4_gd_setlohi v g 8 40 4 + bbb 2 )
+        ( _e4_gd_set_free_blocks v g free )
+        ( _e4_gd_set_bb_csum v g ( _e4_bitmap_csum v bm / . v bpg 8 ) )
         // Inode bitmap: group 0 has the reserved inodes and lost+found.
-        ( __e4_zero bm 0 . v bs )
+        ( _e4_zero bm 0 . v bs )
         : i iused ? == g 0 11 0
         = k 0
         ~ < k iused { ( __e4f_setbit bm k ) = k + k 1 }
         = k ipg
         ~ < k * . v bs 8 { ( __e4f_setbit bm k ) = k + k 1 }
         ? ! ( __e4f_write v bm + bbb 1 ) { ^ ( fs_eio ) } {}
-        ( __e4_gd_set_ib_csum v g ( __e4_bitmap_csum v bm / ipg 8 ) )
-        ( __e4_gd_set_free_inodes v g - ipg iused )
-        ( __e4_gd_set_used_dirs v g ? == g 0 2 0 )
-        ( __e4_gd_set_itable_unused v g - ipg iused )
-        ( __e4_gd_set_flags v g ? == g 0 ( e4_bg_inode_zeroed ) ( e4_bg_inode_uninit ) )
+        ( _e4_gd_set_ib_csum v g ( _e4_bitmap_csum v bm / ipg 8 ) )
+        ( _e4_gd_set_free_inodes v g - ipg iused )
+        ( _e4_gd_set_used_dirs v g ? == g 0 2 0 )
+        ( _e4_gd_set_itable_unused v g - ipg iused )
+        ( _e4_gd_set_flags v g ? == g 0 ( e4_bg_inode_zeroed ) ( e4_bg_inode_uninit ) )
         = g + g 1
     }
     // Group 0's inode table is zeroed whole: the reserved inodes live in
@@ -231,93 +231,93 @@ $ `stdlib/fs/ext4jbd.nu`
     // ── the superblock ──
     : i so . v sb_off
     : ( Vec u ) sb . v sbblk
-    ( __e4_put32 sb so . v ninodes )
-    ( __e4_put32 sb + so 4 & nblocks 4294967295 )
-    ( __e4_put32 sb + so 336 >> nblocks 32 )
-    ( __e4_put32 sb + so 12 & free_total 4294967295 )
-    ( __e4_put32 sb + so 344 >> free_total 32 )
-    ( __e4_put32 sb + so 16 - . v ninodes 11 )
-    ( __e4_put32 sb + so 20 . v first_data )
-    ( __e4_put32 sb + so 24 - . v bs_log 10 )
-    ( __e4_put32 sb + so 28 - . v bs_log 10 )
-    ( __e4_put32 sb + so 32 . v bpg )
-    ( __e4_put32 sb + so 36 . v bpg )
-    ( __e4_put32 sb + so 40 ipg )
-    ( __e4_put32 sb + so 44 0 )  // mtime
-    ( __e4_put32 sb + so 48 now )  // wtime
-    ( __e4_put16 sb + so 52 0 )
-    ( __e4_put16 sb + so 54 65535 )  // max mount count: never forced
-    ( __e4_put16 sb + so 56 61267 )
-    ( __e4_put16 sb + so 58 1 )  // clean
-    ( __e4_put16 sb + so 60 1 )  // errors: continue
-    ( __e4_put32 sb + so 64 now )  // lastcheck
-    ( __e4_put32 sb + so 76 1 )  // dynamic revision
-    ( __e4_put32 sb + so 84 11 )
-    ( __e4_put16 sb + so 88 . v isz )
-    ( __e4_put32 sb + so 92 . v fcompat )
-    ( __e4_put32 sb + so 96 . v finc )
-    ( __e4_put32 sb + so 100 . v fro )
-    ( __e4_copy sb + so 104 uuid 0 16 )
+    ( _e4_put32 sb so . v ninodes )
+    ( _e4_put32 sb + so 4 & nblocks 4294967295 )
+    ( _e4_put32 sb + so 336 >> nblocks 32 )
+    ( _e4_put32 sb + so 12 & free_total 4294967295 )
+    ( _e4_put32 sb + so 344 >> free_total 32 )
+    ( _e4_put32 sb + so 16 - . v ninodes 11 )
+    ( _e4_put32 sb + so 20 . v first_data )
+    ( _e4_put32 sb + so 24 - . v bs_log 10 )
+    ( _e4_put32 sb + so 28 - . v bs_log 10 )
+    ( _e4_put32 sb + so 32 . v bpg )
+    ( _e4_put32 sb + so 36 . v bpg )
+    ( _e4_put32 sb + so 40 ipg )
+    ( _e4_put32 sb + so 44 0 )  // mtime
+    ( _e4_put32 sb + so 48 now )  // wtime
+    ( _e4_put16 sb + so 52 0 )
+    ( _e4_put16 sb + so 54 65535 )  // max mount count: never forced
+    ( _e4_put16 sb + so 56 61267 )
+    ( _e4_put16 sb + so 58 1 )  // clean
+    ( _e4_put16 sb + so 60 1 )  // errors: continue
+    ( _e4_put32 sb + so 64 now )  // lastcheck
+    ( _e4_put32 sb + so 76 1 )  // dynamic revision
+    ( _e4_put32 sb + so 84 11 )
+    ( _e4_put16 sb + so 88 . v isz )
+    ( _e4_put32 sb + so 92 . v fcompat )
+    ( _e4_put32 sb + so 96 . v finc )
+    ( _e4_put32 sb + so 100 . v fro )
+    ( _e4_copy sb + so 104 uuid 0 16 )
     : ( Slice u ) lv ( slice_of_str label )
     : i ll ? < ( slice_len [u] lv ) 16 ( slice_len [u] lv ) 16
     : ~ i k 0
-    ~ < k ll { ( __e4_put8 sb + + so 120 k # i ( slice_at [u] lv k ) ) = k + k 1 }
-    ( __e4_put32 sb + so 224 ? > jblocks 0 8 0 )
-    ( __e4_copy sb + so 236 hseed 0 16 )
-    ( __e4_put8 sb + so 252 1 )  // half_md4
-    ( __e4_put8 sb + so 253 ? > jblocks 0 1 0 )  // journal backup: in s_jnl_blocks
-    ( __e4_put16 sb + so 254 64 )
-    ( __e4_put32 sb + so 264 now )  // mkfs time
-    ( __e4_put16 sb + so 348 32 )  // min extra isize
-    ( __e4_put16 sb + so 350 32 )  // want extra isize
-    ( __e4_put32 sb + so 352 2 )  // unsigned directory hash
-    ( __e4_put8 sb + so 373 1 )  // crc32c
+    ~ < k ll { ( _e4_put8 sb + + so 120 k # i ( slice_at [u] lv k ) ) = k + k 1 }
+    ( _e4_put32 sb + so 224 ? > jblocks 0 8 0 )
+    ( _e4_copy sb + so 236 hseed 0 16 )
+    ( _e4_put8 sb + so 252 1 )  // half_md4
+    ( _e4_put8 sb + so 253 ? > jblocks 0 1 0 )  // journal backup: in s_jnl_blocks
+    ( _e4_put16 sb + so 254 64 )
+    ( _e4_put32 sb + so 264 now )  // mkfs time
+    ( _e4_put16 sb + so 348 32 )  // min extra isize
+    ( _e4_put16 sb + so 350 32 )  // want extra isize
+    ( _e4_put32 sb + so 352 2 )  // unsigned directory hash
+    ( _e4_put8 sb + so 373 1 )  // crc32c
     = . v want_extra 32
     = . v now now
     = . v hashv 1
     : ~ i q 0
-    ~ < q 4 { ( vec_push [i] . v hseed ( __e4_u32 hseed * q 4 ) ) = q + q 1 }
+    ~ < q 4 { ( vec_push [i] . v hseed ( _e4_u32 hseed * q 4 ) ) = q + q 1 }
 
     // ── the root directory, lost+found and the journal inode ──
     : i rc1 ( __e4f_dirs v root_blk lf_blk lf_n now )
     ? < rc1 0 { ^ rc1 } {}
     ? > jblocks 0 {
-        : i rc2 ( __e4f_journal v jruns jblocks uuid ( __e4_u32 jseqb 0 ) now )
+        : i rc2 ( __e4f_journal v jruns jblocks uuid ( _e4_u32 jseqb 0 ) now )
         ? < rc2 0 { ^ rc2 } {}
     } {}
     // The inode tables were written through the cache: put them out.
     : ~ i c 0
     ~ < c ( e4_cache_slots ) {
-        ? != ( __e4_vi . v cdirty c ) 0 {
-            ? ! ( __e4_dev_write v . v cbuf ( e4_slot_off v c ) ( __e4_vi . v cblk c ) 1 ) { ^ ( fs_eio ) } {}
+        ? != ( _e4_vi . v cdirty c ) 0 {
+            ? ! ( _e4_dev_write v . v cbuf ( e4_slot_off v c ) ( _e4_vi . v cblk c ) 1 ) { ^ ( fs_eio ) } {}
         } {}
         = c + c 1
     }
 
     // ── descriptors and superblock, primary and backups ──
     = g 0
-    ~ < g ngroups { ( __e4_gd_seal v g ) = g + g 1 }
+    ~ < g ngroups { ( _e4_gd_seal v g ) = g + g 1 }
     = g 0
     ~ < g ngroups {
         ? ( e4_group_has_super v g ) {
             : i gb ( e4_group_first v g )
-            ( __e4_put16 sb + so 90 g )  // s_block_group_nr
-            ( __e4_sb_seal v )
+            ( _e4_put16 sb + so 90 g )  // s_block_group_nr
+            ( _e4_sb_seal v )
             ? == g 0 {
-                ? ! ( __e4_dev_write v sb 0 . v sb_blkno 1 ) { ^ ( fs_eio ) } {}
+                ? ! ( _e4_dev_write v sb 0 . v sb_blkno 1 ) { ^ ( fs_eio ) } {}
             } {
                 // A backup's block holds just the superblock, at offset 0
                 // (at 1 KiB blocks the primary's block does too).
-                ( __e4_zero . v scratch 0 . v bs )
-                ( __e4_copy . v scratch 0 sb so 1024 )
-                ? ! ( __e4_dev_write v . v scratch 0 gb 1 ) { ^ ( fs_eio ) } {}
+                ( _e4_zero . v scratch 0 . v bs )
+                ( _e4_copy . v scratch 0 sb so 1024 )
+                ? ! ( _e4_dev_write v . v scratch 0 gb 1 ) { ^ ( fs_eio ) } {}
             }
-            ? ! ( __e4_dev_write v . v gdt 0 + gb 1 . v gdt_nblk ) { ^ ( fs_eio ) } {}
+            ? ! ( _e4_dev_write v . v gdt 0 + gb 1 . v gdt_nblk ) { ^ ( fs_eio ) } {}
         } {}
         = g + g 1
     }
-    ( __e4_put16 sb + so 90 0 )
-    ? ! ( __e4_flush v ) { ^ ( fs_eio ) } {}
+    ( _e4_put16 sb + so 90 0 )
+    ? ! ( _e4_flush v ) { ^ ( fs_eio ) } {}
     ^ 0
 }
 
@@ -330,10 +330,10 @@ $ `stdlib/fs/ext4jbd.nu`
 @ __e4f_now → i { ^ g_e4f_now }
 
 @ __e4f_setbit ( Vec u ) b i k → v {
-    ( __e4_put8 b >> k 3 | ( __e4_u8 b >> k 3 ) << 1 & k 7 )
+    ( _e4_put8 b >> k 3 | ( _e4_u8 b >> k 3 ) << 1 & k 7 )
 }
 
-@ __e4f_bit ( Vec u ) b i k → b { ^ != 0 & ( __e4_u8 b >> k 3 ) << 1 & k 7 }
+@ __e4f_bit ( Vec u ) b i k → b { ^ != 0 & ( _e4_u8 b >> k 3 ) << 1 & k 7 }
 
 // `/` (inode 2) and `/lost+found` (inode 11), each a directory written
 // whole: their blocks, their inodes.
@@ -357,15 +357,15 @@ $ `stdlib/fs/ext4jbd.nu`
     // `/lost+found`: `.`, `..`, then empty blocks for e2fsck to link into.
     : Ext4Ino lf ( e4_inode_fresh v 11 16832 )  // 040700
     : i lseed ( e4_iseed v 11 ( e4_igen lf ) )
-    ( __e4_zero b 0 . v bs )
+    ( _e4_zero b 0 . v bs )
     ( __e4f_dent b 0 11 12 `.` 2 )
     ( __e4f_dent b 12 2 - limit 12 `..` 2 )
     ( __e4f_dtail v b lseed )
     ? ! ( __e4f_write v b lf_blk ) { ^ ( fs_eio ) } {}
     : ~ i k 1
     ~ < k lf_n {
-        ( __e4_zero b 0 . v bs )
-        ( __e4_put16 b 4 limit )
+        ( _e4_zero b 0 . v bs )
+        ( _e4_put16 b 4 limit )
         ( __e4f_dtail v b lseed )
         ? ! ( __e4f_write v b + lf_blk k ) { ^ ( fs_eio ) } {}
         = k + k 1
@@ -382,21 +382,21 @@ $ `stdlib/fs/ext4jbd.nu`
 @ __e4f_dent ( Vec u ) b i off i ino i rl s name i ft → v {
     : ( Slice u ) nv ( slice_of_str name )
     : i nl ( slice_len [u] nv )
-    ( __e4_put32 b off ino )
-    ( __e4_put16 b + off 4 rl )
-    ( __e4_put8 b + off 6 nl )
-    ( __e4_put8 b + off 7 ft )
+    ( _e4_put32 b off ino )
+    ( _e4_put16 b + off 4 rl )
+    ( _e4_put8 b + off 6 nl )
+    ( _e4_put8 b + off 7 ft )
     : ~ i k 0
-    ~ < k nl { ( __e4_put8 b + + off 8 k # i ( slice_at [u] nv k ) ) = k + k 1 }
+    ~ < k nl { ( _e4_put8 b + + off 8 k # i ( slice_at [u] nv k ) ) = k + k 1 }
 }
 
 @ __e4f_dtail * Ext4Vol v ( Vec u ) b i iseed → v {
     : i t - . v bs 12
-    ( __e4_put32 b t 0 )
-    ( __e4_put16 b + t 4 12 )
-    ( __e4_put8 b + t 6 0 )
-    ( __e4_put8 b + t 7 222 )
-    ( __e4_put32 b + t 8 ( __e4_crc_range iseed b 0 t ) )
+    ( _e4_put32 b t 0 )
+    ( _e4_put16 b + t 4 12 )
+    ( _e4_put8 b + t 6 0 )
+    ( _e4_put8 b + t 7 222 )
+    ( _e4_put32 b + t 8 ( _e4_crc_range iseed b 0 t ) )
 }
 
 // The journal: inode 8 over `jruns`, every block zeroed, then its
@@ -408,8 +408,8 @@ $ `stdlib/fs/ext4jbd.nu`
     : ~ i lb 0
     : ~ i r 0
     ~ < r nr {
-        : i rs ( __e4_vi jruns * r 2 )
-        : i rl ( __e4_vi jruns + * r 2 1 )
+        : i rs ( _e4_vi jruns * r 2 )
+        : i rl ( _e4_vi jruns + * r 2 1 )
         ? ! ( __e4f_zero_run v rs rl ) { ^ ( fs_eio ) } {}
         : i rc ( e4_ext_insert v j lb rs rl F )
         ? < rc 0 { ^ rc } {}
@@ -421,21 +421,21 @@ $ `stdlib/fs/ext4jbd.nu`
     ? ! ( e4_inode_put v j ) { ^ ( fs_eio ) } {}
     // The superblock keeps a copy of the journal inode's block map.
     : ~ i k 0
-    ~ < k 15 { ( __e4_put32 . v sbblk + + . v sb_off 268 * k 4 ( e4_i32 j + 40 * k 4 ) ) = k + k 1 }
-    ( __e4_put32 . v sbblk + . v sb_off 328 0 )
-    ( __e4_put32 . v sbblk + . v sb_off 332 ( e4_i32 j 4 ) )
+    ~ < k 15 { ( _e4_put32 . v sbblk + + . v sb_off 268 * k 4 ( e4_i32 j + 40 * k 4 ) ) = k + k 1 }
+    ( _e4_put32 . v sbblk + . v sb_off 328 0 )
+    ( _e4_put32 . v sbblk + . v sb_off 332 ( e4_i32 j 4 ) )
     // The journal superblock.
     : ( Vec u ) b ( vec_zeroed [u] . v bs )
-    ( __e4_putbe32 b 0 ( jbd_magic ) )
-    ( __e4_putbe32 b 4 ( jbd_sb_v2 ) )
-    ( __e4_putbe32 b 12 . v bs )
-    ( __e4_putbe32 b 16 jblocks )
-    ( __e4_putbe32 b 20 1 )
-    ( __e4_putbe32 b 24 ? == seq 0 1 seq )
-    ( __e4_putbe32 b 28 0 )
-    ( __e4_copy b 48 uuid 0 16 )
-    ( __e4_putbe32 b 64 1 )  // one user: this filesystem
-    ( __e4_copy b 256 uuid 0 16 )
-    ? ! ( __e4f_write v b ( __e4_vi jruns 0 ) ) { ^ ( fs_eio ) } {}
+    ( _e4_putbe32 b 0 ( jbd_magic ) )
+    ( _e4_putbe32 b 4 ( jbd_sb_v2 ) )
+    ( _e4_putbe32 b 12 . v bs )
+    ( _e4_putbe32 b 16 jblocks )
+    ( _e4_putbe32 b 20 1 )
+    ( _e4_putbe32 b 24 ? == seq 0 1 seq )
+    ( _e4_putbe32 b 28 0 )
+    ( _e4_copy b 48 uuid 0 16 )
+    ( _e4_putbe32 b 64 1 )  // one user: this filesystem
+    ( _e4_copy b 256 uuid 0 16 )
+    ? ! ( __e4f_write v b ( _e4_vi jruns 0 ) ) { ^ ( fs_eio ) } {}
     ^ 0
 }

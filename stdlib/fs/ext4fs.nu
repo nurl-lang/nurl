@@ -112,7 +112,7 @@ $ `stdlib/fs/ext4.nu`
     ? | == . m pblk 0 . m unwritten { ^ ( fs_ecorrupt ) } {}
     ? > sz . v bs { ^ ( fs_ecorrupt ) } {}
     : ( Vec u ) b ( vec_zeroed [u] . v bs )
-    ? ! ( __e4_dev_read v b 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
+    ? ! ( _e4_dev_read v b 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
     : ~ i k 0
     ~ < k sz { ( vec_push [u] out ( vec_at [u] b k ) ) = k + k 1 }
     ^ sz
@@ -163,7 +163,7 @@ $ `stdlib/fs/ext4.nu`
                 = is_link ( e4_iis_lnk . lg n )
             } {}
             ? && is_link | ! last follow {
-                : i dn + ( __e4_vi depth 0 ) 1
+                : i dn + ( _e4_vi depth 0 ) 1
                 : b _d ( vec_set [i] depth 0 dn )
                 ? > dn ( e4fs_symlink_max ) { ^ @ E4Res { 0 cur ( fs_eloop ) } } {}
                 : Ext4Get lg2 ( e4_inode_get v found )
@@ -395,7 +395,7 @@ $ `stdlib/fs/ext4.nu`
             } {
                 : i room - . v bs boff
                 : i got ? < chunk room chunk room
-                ? ! ( __e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
+                ? ! ( _e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
                 : i _c ( slice_copy [u] ( slice_window [u] dst done got ) ( slice_window [u] ( slice_from_vec [u] . v scratch ) boff got ) )
                 = done + done got
                 = chunk - 0 1
@@ -493,7 +493,7 @@ $ `stdlib/fs/ext4.nu`
         : b is_dot && == n 1 == # i ( slice_at [u] nb 0 ) 46
         : b is_dotdot && == n 2 && == # i ( slice_at [u] nb 0 ) 46 == # i ( slice_at [u] nb 1 ) 46
         ? | ! skip_dots ! | is_dot is_dotdot {
-            : ~ i t ( __e4_vi ft 0 )
+            : ~ i t ( _e4_vi ft 0 )
             ? == t 0 {
                 : Ext4Get eg ( e4_inode_get v ino )
                 ? < . eg err 0 { ^ . eg err } {}
@@ -562,7 +562,7 @@ $ `stdlib/fs/ext4.nu`
     ? dir {
         // One block: `.` (12 bytes) and `..` (the rest), and two links.
         : i iseed ( e4_iseed v ino ( e4_igen n ) )
-        : i lb ( __e4_dir_grow v n iseed )
+        : i lb ( _e4_dir_grow v n iseed )
         ? < lb 0 { ^ lb } {}
         : i slot ( e4_dir_block v n 0 )
         ? < slot 0 { ^ slot } {}
@@ -570,9 +570,9 @@ $ `stdlib/fs/ext4.nu`
         : ( Vec u ) dots ( vec_zeroed [u] 2 )
         : b _a ( vec_set [u] dots 0 # u 46 )
         : b _b ( vec_set [u] dots 1 # u 46 )
-        ( __e4_dent_write v slot 0 ino 12 dots 0 1 ( e4_ft_dir ) )
-        ( __e4_dent_write v slot 12 parent - limit 12 dots 0 2 ( e4_ft_dir ) )
-        ( __e4_leaf_seal v slot iseed )
+        ( _e4_dent_write v slot 0 ino 12 dots 0 1 ( e4_ft_dir ) )
+        ( _e4_dent_write v slot 12 parent - limit 12 dots 0 2 ( e4_ft_dir ) )
+        ( _e4_leaf_seal v slot iseed )
         ( e4_iput16 n 26 2 )
         ( __e4_link_more pd )
     } {}
@@ -595,9 +595,9 @@ $ `stdlib/fs/ext4.nu`
     : E4Map m ( e4_bmap v n >> from . v bs_log )
     ? < . m err 0 { ^ . m err } {}
     ? | == . m pblk 0 . m unwritten { ^ 0 } {}
-    ? ! ( __e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
-    ( __e4_zero . v scratch boff - . v bs boff )
-    ? ! ( __e4_dev_write v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
+    ? ! ( _e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
+    ( _e4_zero . v scratch boff - . v bs boff )
+    ? ! ( _e4_dev_write v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
     ^ 0
 }
 
@@ -701,12 +701,12 @@ $ `stdlib/fs/ext4.nu`
                 ? ! ( blk_write_raw . v dev ( slice_data [u] whole ) * + pblk k . v spb . v spb ) { ^ ? > done 0 done ( fs_eio ) } {}
             } {
                 ? zeroed {
-                    ( __e4_zero . v scratch 0 . v bs )
+                    ( _e4_zero . v scratch 0 . v bs )
                 } {
-                    ? ! ( __e4_dev_read v . v scratch 0 + pblk k 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
+                    ? ! ( _e4_dev_read v . v scratch 0 + pblk k 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
                 }
                 : i _c ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] . v scratch ) bstart take ) ( slice_window [u] src + done w take ) )
-                ? ! ( __e4_dev_write v . v scratch 0 + pblk k 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
+                ? ! ( _e4_dev_write v . v scratch 0 + pblk k 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
             }
             = w + w take
             = k + k 1

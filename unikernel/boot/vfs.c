@@ -84,6 +84,15 @@ __attribute__((weak)) long long nurl_disk_opendir(const char *path);
 __attribute__((weak)) long long nurl_disk_readdir_name(long long h, char *buf, long long cap);
 __attribute__((weak)) long long nurl_disk_dirent_is_dir(void);
 __attribute__((weak)) long long nurl_disk_closedir(long long h);
+__attribute__((weak)) long long nurl_disk_owns(const char *path);
+__attribute__((weak)) long long nurl_disk_stat(const char *path);
+__attribute__((weak)) long long nurl_disk_fstat(long long h);
+__attribute__((weak)) long long nurl_disk_stat_field(long long k);
+
+/* Is `path` under a volume's mount point (other than `/`)? Such a path
+ * is the volume's, ahead of the archive: a mount hides what is beneath
+ * it. See stdlib/fs/fsmount.nu. */
+static int disk_owns(const char *path);
 
 /* Is a disk layer linked in AND did it find a filesystem? Both, in that
  * order: the null check must come first or an image without the layer
@@ -91,6 +100,11 @@ __attribute__((weak)) long long nurl_disk_closedir(long long h);
 static int disk_live(void) {
     if (!nurl_disk_ready) return 0;
     return nurl_disk_ready() == 1;
+}
+
+static int disk_owns(const char *path) {
+    if (!disk_live() || !nurl_disk_owns) return 0;
+    return nurl_disk_owns(path) == 1;
 }
 
 /* Descriptors. The archive owns 64..79 (initfs.c's own base and
@@ -426,10 +440,12 @@ int nl_open(const char *path0, int flags, int mode) {
     path = vfs_resolve(path0, rbuf, sizeof rbuf);
 
     int wants_write = (flags & VFS_O_ACCMODE) != 0 || (flags & VFS_O_CREAT) != 0;
+    int owned = disk_owns(path);
 
     /* A read of something the image holds is served from the image,
-     * before the disk is even asked. See the header. */
-    if (!wants_write && !(flags & VFS_O_DIRECTORY)) {
+     * before the disk is even asked — unless a volume is mounted over
+     * the path. See the header. */
+    if (!owned && !wants_write && !(flags & VFS_O_DIRECTORY)) {
         int fd = ifs_open(path, flags, mode);
         if (fd >= 0) return fd;
     }
@@ -442,7 +458,7 @@ int nl_open(const char *path0, int flags, int mode) {
     if (flags & VFS_O_DIRECTORY) {
         /* An EMPTY archive has no root to speak of — it must not
          * shadow the disk's. */
-        int have_arch = ifs_kind(path, 0) == 2 && nurl_initfs_size() > 0;
+        int have_arch = !owned && ifs_kind(path, 0) == 2 && nurl_initfs_size() > 0;
         int fd = ifsdir_open(path, have_arch);
         if (fd >= 0) return fd;
         if (!disk_live()) { nl_errno_slot = 2 /* ENOENT */; return -1; }
@@ -868,6 +884,30 @@ static void vfs_fill_stat(void *st, int is_dir, long long size) {
     vfs_put_u64(p + 64, (unsigned long long)((size + 511) / 512)); /* st_blocks */
 }
 
+/* A volume's own answer (stdlib/fs/fsmount.nu): kind from
+ * nurl_disk_stat / nurl_disk_fstat, the rest read field by field. A
+ * volume knows modes, modification times (to the nanosecond), inode
+ * numbers and link counts, and says so. */
+static void vfs_fill_stat_disk(void *st, long long kind) {
+    char *p = (char *)st;
+    long long size = nurl_disk_stat_field(1);
+    long long mode = nurl_disk_stat_field(4);
+    long long ino = nurl_disk_stat_field(5);
+    long long nlink = nurl_disk_stat_field(6);
+    vfs_fill_stat(st, kind == 2, kind == 2 ? 0 : size);
+    if (mode) vfs_put_u32(p + 24, (unsigned int)mode);
+    if (ino) vfs_put_u64(p + 8, (unsigned long long)ino);
+    if (nlink) vfs_put_u64(p + 16, (unsigned long long)nlink);
+    vfs_put_u64(p + 72, (unsigned long long)nurl_disk_stat_field(2));    /* atime: the mtime */
+    vfs_put_u64(p + 80, (unsigned long long)nurl_disk_stat_field(3));
+    vfs_put_u64(p + 88, (unsigned long long)nurl_disk_stat_field(2));    /* mtime */
+    vfs_put_u64(p + 96, (unsigned long long)nurl_disk_stat_field(3));
+    vfs_put_u64(p + 104, (unsigned long long)nurl_disk_stat_field(2));   /* ctime */
+    vfs_put_u64(p + 112, (unsigned long long)nurl_disk_stat_field(3));
+}
+
+static int disk_stat_ok(void) { return nurl_disk_stat && nurl_disk_stat_field; }
+
 static long vfs_stat_path(const char *path0, void *st) {
     char rbuf[VFS_CWD_MAX];
     const char *path;
@@ -875,6 +915,13 @@ static long vfs_stat_path(const char *path0, void *st) {
     int kind;
     if (!path0 || !st) return -14 /* EFAULT */;
     path = vfs_resolve(path0, rbuf, sizeof rbuf);
+    if (disk_owns(path) && disk_stat_ok()) {
+        long long k = nurl_disk_stat(path);
+        if (k < 0) return (long)k;
+        if (k == 0) return -2 /* ENOENT */;
+        vfs_fill_stat_disk(st, k);
+        return 0;
+    }
     kind = ifs_kind(path, &size);
     /* The archive's ROOT is a directory only when the archive has
      * something in it; an empty image must not shadow the disk's `/`. */
@@ -882,6 +929,11 @@ static long vfs_stat_path(const char *path0, void *st) {
     if (kind != 0) {
         vfs_fill_stat(st, kind == 2, (long long)size);
         return 0;
+    }
+    if (disk_live() && disk_stat_ok()) {
+        long long k = nurl_disk_stat(path);
+        if (k > 0) { vfs_fill_stat_disk(st, k); return 0; }
+        return k < 0 ? (long)k : -2 /* ENOENT */;
     }
     if (disk_live() && nurl_disk_exists && nurl_disk_exists(path) == 1) {
         int is_dir = nurl_disk_is_dir && nurl_disk_is_dir(path) == 1;
@@ -902,6 +954,12 @@ static long vfs_fstat_fd(int fd, void *st) {
         long long end = ifs_lseek(fd, 0, 2);
         (void)ifs_lseek(fd, cur, 0);
         vfs_fill_stat(st, 0, end < 0 ? 0 : end);
+        return 0;
+    }
+    if (disk_is_fd(fd) && nurl_disk_fstat && nurl_disk_stat_field) {
+        long long k = nurl_disk_fstat(fd - VFS_DISK_FD_BASE);
+        if (k < 0) return (long)k;
+        vfs_fill_stat_disk(st, k ? k : 1);
         return 0;
     }
     if (disk_is_fd(fd) && nurl_disk_size) {
