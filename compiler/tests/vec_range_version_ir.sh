@@ -26,6 +26,10 @@
 #  instance spelled `%Vec__i64` like the library's); nor is a loop with a
 #  label that a struct of the program's own is named like (`loop_body_2`).
 #
+#  A row-major column, the counter times a stride plus an offset, is
+#  copied too (AGORA-1198): its guard bounds the counter, the stride and
+#  the offsets by 2^30 and tests the column's first and last index.
+#
 #  Exit 0 iff every assertion holds.
 # ============================================================
 set -u
@@ -61,7 +65,7 @@ fn() {
 }
 cnt() { grep -cE -- "$2" "$1"; }
 
-for f in fill sum_prev first_at_least gather; do
+for f in fill sum_prev first_at_least gather col_sum col_find; do
     fn "$WORK/a.ll" "$f" > "$WORK/$f.ll"
     eq "$f: one guard" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rvg:$')" 1
     eq "$f: one copy" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rv:$')" 1
@@ -73,6 +77,11 @@ eq "fill: its one access is stated" "$(cnt "$WORK/fill.ll" '^  call void @llvm.a
 eq "sum_prev: its one access is stated" "$(cnt "$WORK/sum_prev.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
 eq "gather: the index list's access is stated, the lookup not" "$(cnt "$WORK/gather.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
 eq "gather: both accesses are in the copy" "$(awk '/^loop_check_[0-9]+\.rv:$/{on=1} on && /^loop_check_[0-9]+:$/{on=0} on && /@__nurl_fn\.vec_at_loc__i64\(/{n++} END{print n+0}' "$WORK/gather.ll")" 2
+for f in col_sum col_find; do
+    eq "$f: its one access is stated" "$(cnt "$WORK/$f.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+    eq "$f: the guard bounds the stride's values by 2^30" "$(cnt "$WORK/$f.ll" ' = icmp slt i64 [^,]+, 1073741824$')" 4
+    eq "$f: the guard multiplies the stride" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = mul i64 /{n++} END{print n+0}' "$WORK/$f.ll")" 2
+done
 fn "$WORK/a.ll" every_other > "$WORK/eo.ll"
 eq "every_other (a step of 2): no copy" "$(cnt "$WORK/eo.ll" '\.rvg?:$')" 0
 # each copy's labels and registers are defined once in the module's function
@@ -117,7 +126,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi
@@ -129,7 +138,7 @@ fi
 # copy's: 2, 2, 2 and 4.)
 # shellcheck disable=SC2086  # (a flag list)
 if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
-    for e in fill:1 sum_prev:1 first_at_least:1 gather:3; do
+    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1; do
         fn "$WORK/a.opt.ll" "${e%%:*}" > "$WORK/opt_${e%%:*}.ll"
         eq "${e%%:*} at -O2: the copy keeps no index check" \
             "$(cnt "$WORK/opt_${e%%:*}.ll" 'call .*@__nurl_fn\.__vec_index_panic_at__')" "${e#*:}"

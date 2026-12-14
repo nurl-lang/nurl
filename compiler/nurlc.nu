@@ -107639,10 +107639,11 @@ unsafe @ emit_vabi s ir → v {
 // leaf) and instruction selection takes it apart again. nurllama's model
 // state, 300 fields, made one function of its loader 27 s of a 72 s
 // link (25 calls passing it: 22 400 insertvalues). Clang passes such a
-// struct through memory; so does this pass, over the module before it is
-// written (main, before dce_emit_module), as `byval` — the callee still gets its
-// own copy, made at the call, so nothing about the value semantics
-// changes:
+// struct through memory; so does this pass, as `byval`, each function as
+// the module is written (__ir_write_function; the large types and the
+// functions that keep their aggregates are read first, __bsv_prepare) —
+// the callee still gets its own copy, made at the call, so nothing about
+// the value semantics changes:
 //   * a parameter of a large struct type is `ptr byval(%T) align A
 //     %m.bv`, A the type's own alignment (__ty_align). Its prologue's
 //     copy into a stack slot becomes that memory itself (the slot is the
@@ -107675,6 +107676,8 @@ unsafe @ emit_vabi s ir → v {
 : ~ i g_bsv_nbig 0
 : ~ i g_bsv_hash 0  // the large types' name hashes (as text) → `1`
 : ~ b g_tf_done F  // main put the types first
+: ~ b g_bsv_on F  // the module has a large type: each function is rewritten as it is written (__ir_write_function)
+: ~ b g_bsv_in F  // a rewritten function is being written
 
 // Scalar leaves of the LLVM type `t` (an aggregate's, all the way down).
 @ __bsv_leaves s t i depth → i {
@@ -107829,7 +107832,9 @@ unsafe @ emit_vabi s ir → v {
                 ? & == ( slice_byte v j ) 64 & < + j 1 e ( __bsv_idb ( slice_byte v + j 1 ) ) {
                     : ~ i r + j 1
                     ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
-                    ? | >= r e != ( slice_byte v r ) 40 { ( nurl_sym_def g_bsv_ext ( __bsv_text + j 1 r ) `1` ) } {}
+                    // (`@.…` is a private global, `@.str.N` and the like: no
+                    // function's name starts with a dot, nurlc's nor C's)
+                    ? & | >= r e != ( slice_byte v r ) 40 != ( slice_byte v + j 1 ) 46 { ( nurl_sym_def g_bsv_ext ( __bsv_text + j 1 r ) `1` ) } {}
                     = j r
                 } { = j + j 1 }
             }
@@ -108227,53 +108232,23 @@ unsafe @ emit_vabi s ir → v {
     ^ ( nurl_str_slice t q - ap q )
 }
 
-// The module `mod` (`n` bytes) with its large structs through memory, or
-// `` when it passes none.
-@ __bsv_module s mod i n → s {
+// The large types of module `mod` (`n` bytes) and the functions that keep
+// their aggregates (__bsv_types), read before it is written; g_bsv_on when
+// it has a large type. Each function that names one is then rewritten as
+// the writer comes to it (__ir_write_function, __bsv_fn): the module is
+// not rewritten whole beside itself, which held a second copy of it at the
+// compile's peak (nurllama: 42 MB, AGORA-1264).
+@ __bsv_prepare s mod i n → v {
+    = g_bsv_on F
     // (a library: every function an export)
-    ? ! g_fn_link_program { ^ `` } {}
+    ? ! g_fn_link_program { ^ v } {}
     = g_bsv_leaf ( nurl_sym_new )
     = g_bsv_ext ( nurl_sym_new )
     = g_bsv_big ( nurl_sym_new )
     = g_bsv_hash ( nurl_sym_new )
     = g_bsv_nbig 0
     ( __bsv_types mod n )
-    ? == g_bsv_nbig 0 { ^ `` } {}
-    : ( Slice u ) v ( slice_of_str mod )
-    ( nurl_print_buf_start )
-    : ~ b any F
-    : ~ i done 0
-    : ~ i k 0
-    ~ < k n {
-        // a `define` line starts a function; `}` alone on a line ends it
-        : ~ i e k
-        ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
-        ? & < + k 7 e ( __bsv_at v k `define ` ) {
-            : ~ i fe e
-            : ~ b fin F
-            ~ & < fe n ! fin {
-                : ~ i le + fe 1
-                ~ & < le n != ( slice_byte v le ) 10 { = le + le 1 }
-                ? & == le + fe 2 == ( slice_byte v + fe 1 ) 125 { = fin T } {}
-                = fe le
-            }
-            // [k, fe): the function, `}` included; the newline after it is the module's
-            ? ( __bsv_names v k fe ) {
-                : s g ( __bsv_fn v k fe )
-                ? > ( nurl_str_len g ) 0 {
-                    ( __dce_print_range done k )
-                    ( nurl_print g )
-                    = done fe
-                    = any T
-                } {}
-            } {}
-            = k fe
-        } { = k + e 1 }
-    }
-    ( __dce_print_range done n )
-    : s out ( nurl_print_buf_stop )
-    ? ! any { ^ `` } {}
-    ^ out
+    = g_bsv_on > g_bsv_nbig 0
 }
 
 // ── A recursion through wide signatures (AGORA-1092) ────────────────
@@ -131674,6 +131649,13 @@ unsafe @ __dce_print_range i from i to → v {
 // that length is not below the one at entry. A body that shrinks the Vec
 // keeps its checks; one that keeps or grows it loses them.
 //
+// An index that is the counter times a stride, m * (IV + c0) + c — a
+// row-major column, `+ * y w x` with y the counter (AGORA-1198) — is one
+// too, m and c0 fixed like c: its guard keeps lo, B, c0 and m in
+// [-2^30, 2^30) and m >= 0, so nothing wraps and the index grows with the
+// counter, and tests the column's first index, at lo, >= 0 and its last,
+// at B - 1, < the length (stride_index_below_length).
+//
 // Only what copies cleanly as text is copied: the loop's blocks, with
 // fresh registers (`%rN` past the function's last) and labels (`.rv`).
 // Not a loop with an alloca, a line with a comment after it, a call that
@@ -132167,6 +132149,19 @@ unsafe @ __dce_print_range i from i to → v {
     ( __rv_conj q )
 }
 
+// A condition of the guard's test: `x` in [-2^30, 2^30), for the values a
+// strided index multiplies: then no product or sum of them wraps
+// (formal/D/RangeVersion.lean, stride_index_below_length).
+@ __rv_inrange30 s x → v {
+    : i p g_rv_nr
+    : i q + g_rv_nr 1
+    = g_rv_nr + g_rv_nr 2
+    ( __rv_pre ( nurl_str_cat3 ( __rv_reg p ) ` = icmp sge i64 ` ( nurl_str_cat x `, -1073741824` ) ) )
+    ( __rv_conj p )
+    ( __rv_pre ( nurl_str_cat3 ( __rv_reg q ) ` = icmp slt i64 ` ( nurl_str_cat x `, 1073741824` ) ) )
+    ( __rv_conj q )
+}
+
 // A condition of the guard's test: `%rN = icmp <pred> i64 x, y`.
 @ __rv_cmp s pred s x s y → v {
     : i r g_rv_nr
@@ -132243,6 +132238,10 @@ unsafe @ __dce_print_range i from i to → v {
 // __rv_inv gives: the counter's read, a slot the loop stores once on
 // every path to the read with such a value, or such a value plus or minus
 // an invariant. Its lines go to the guard; `` when x is not such.
+// …or when x is m * (the counter + c0) + c, a row of a 2-D index (`* y W`
+// with y the counter, AGORA-1198): one multiply by an invariant m on the
+// way, its m and c0 left in g_rv_ic under `#am` and `#ac0` (the caller
+// clears them; `` under `#am` is no multiply, m = 1).
 @ __rv_aff s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x i dep → s {
     ? > dep 12 { ^ `` } {}
     ? ! ( __rv_is_reg x ) { ^ `` } {}
@@ -132259,6 +132258,23 @@ unsafe @ __dce_print_range i from i to → v {
         ^ ( __rv_aff fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls si ) ) + dep 1 )
     } {}
     : s op ( __rv_arith rhs )
+    ? ( seq op `mul` ) {
+        // (one multiply: below it the counter plus c0, beside it m)
+        ? > ( nurl_sym_len g_rv_ic `#am` ) 0 { ^ `` } {}
+        : s pa ( __rv_opnd rhs 0 )
+        : s pb ( __rv_opnd rhs 1 )
+        : ~ s c0 ( __rv_aff fd ls nx fv bst pa + dep 1 )
+        : ~ s mv ``
+        ? & > ( strlen c0 ) 0 == 0 ( nurl_sym_len g_rv_ic `#am` ) { = mv ( __rv_inv fd ls nx fv bst pb + dep 1 ) } {
+            ( nurl_sym_set g_rv_ic `#am` `` )
+            = c0 ( __rv_aff fd ls nx fv bst pb + dep 1 )
+            ? & > ( strlen c0 ) 0 == 0 ( nurl_sym_len g_rv_ic `#am` ) { = mv ( __rv_inv fd ls nx fv bst pa + dep 1 ) } {}
+        }
+        ? | == 0 ( strlen c0 ) == 0 ( strlen mv ) { ( nurl_sym_set g_rv_ic `#am` `` ) ^ `` } {}
+        ( nurl_sym_set g_rv_ic `#am` mv )
+        ( nurl_sym_set g_rv_ic `#ac0` c0 )
+        ^ `0`
+    } {}
     ? | ( seq op `add` ) ( seq op `sub` ) {
         : s pa ( __rv_opnd rhs 0 )
         : s pb ( __rv_opnd rhs 1 )
@@ -132271,6 +132287,8 @@ unsafe @ __dce_print_range i from i to → v {
             ^ r
         } {}
         ? ( seq op `add` ) {
+            // (what the try of the other operand left is no answer)
+            ( nurl_sym_set g_rv_ic `#am` `` )
             : s cb ( __rv_aff fd ls nx fv bst pb + dep 1 )
             ? > ( strlen cb ) 0 {
                 : s ia ( __rv_inv fd ls nx fv bst pa + dep 1 )
@@ -132509,6 +132527,7 @@ unsafe @ __dce_print_range i from i to → v {
     ( __rv_inrange lo )
     ( __rv_inrange bval )
     : ~ i nacc 0
+    : ~ b s30 F  // lo and B checked against 2^30 (a strided access)
     = j g_rv_bs
     ~ < j g_rv_be {
         : s ln ( __rv_ln fd ls j )
@@ -132516,7 +132535,11 @@ unsafe @ __dce_print_range i from i to → v {
         ? > ( strlen ix ) 0 {
             : s vty ( __rv_acc ln 0 )
             : s vr ( __rv_acc ln 1 )
+            ( nurl_sym_set g_rv_ic `#am` `` )
+            ( nurl_sym_set g_rv_ic `#ac0` `` )
             : s c ( __rv_aff fd ls nx fv bst ix 0 )
+            : s am ( nurl_sym_get g_rv_ic `#am` )
+            : s ac0 ( nurl_sym_get g_rv_ic `#ac0` )
             : i vd ( __rv_nx_def fv nx vr )
             : ~ s key ``
             : ~ s vrhs ``
@@ -132548,12 +132571,37 @@ unsafe @ __dce_print_range i from i to → v {
                     ( nurl_sym_def g_rv_lc key lnv )
                 } {}
                 ( __rv_inrange c )
-                : s sa ( __rv_fresh )
-                ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
-                ( __rv_cmp `sge` sa `0` )
-                : s sb ( __rv_fresh )
-                ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
-                ( __rv_cmp `sle` sb lnv )
+                ? == 0 ( strlen am ) {
+                    : s sa ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `sge` sa `0` )
+                    : s sb ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `sle` sb lnv )
+                } {
+                    // m * (counter + c0) + c, m >= 0: its least value is
+                    // at lo, its greatest at B - 1 (stride_index_below_length).
+                    ? ! s30 { ( __rv_inrange30 lo ) ( __rv_inrange30 bval ) = s30 T } {}
+                    ( __rv_inrange30 ac0 )
+                    ( __rv_inrange30 am )
+                    ( __rv_cmp `sge` am `0` )
+                    : s t1 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 t1 ` = add i64 ` lo ( nurl_str_cat `, ` ac0 ) ) )
+                    : s t2 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 t2 ` = mul i64 ` am ( nurl_str_cat `, ` t1 ) ) )
+                    : s t3 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 t3 ` = add i64 ` t2 ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `sge` t3 `0` )
+                    : s u1 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat3 u1 ` = sub i64 ` ( nurl_str_cat bval `, 1` ) ) )
+                    : s u2 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 u2 ` = add i64 ` u1 ( nurl_str_cat `, ` ac0 ) ) )
+                    : s u3 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 u3 ` = mul i64 ` am ( nurl_str_cat `, ` u2 ) ) )
+                    : s u4 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 u4 ` = add i64 ` u3 ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `slt` u4 lnv )
+                }
                 ( nurl_sym_def g_rv_ax ( nurl_str_int j ) ix )
                 ( nurl_sym_def g_rv_al ( nurl_str_int j ) lnv )
                 = nacc + nacc 1
@@ -135438,6 +135486,32 @@ unsafe @ __ir_fold_range i st i en i part → v {
 }
 
 unsafe @ __ir_write_function i st i en i part → v {
+    // A function that names a large type, its large structs through
+    // memory (__bsv_fn): the writer goes on with its text in place of the
+    // module's, the module's offsets read from the function's start.
+    ? & g_bsv_on ! g_bsv_in {
+        : i fl - en st
+        : ( Slice u ) fv @ ( Slice u ) { # *u # s + g_dce_mod st fl }
+        ? ( __bsv_names fv 0 fl ) {
+            : i m0 g_dce_mod
+            : i ml0 g_dce_mod_len
+            = g_dce_mod + g_dce_mod st
+            = g_dce_mod_len fl
+            : s g ( __bsv_fn fv 0 fl )
+            = g_dce_mod m0
+            = g_dce_mod_len ml0
+            ? > ( nurl_str_len g ) 0 {
+                = g_dce_mod # i g
+                = g_dce_mod_len ( nurl_str_len g )
+                = g_bsv_in T
+                ( __ir_write_function 0 g_dce_mod_len part )
+                = g_bsv_in F
+                = g_dce_mod m0
+                = g_dce_mod_len ml0
+                ^ v
+            } {}
+        } {}
+    } {}
     : s ms # s + g_dce_mod st
     // A function with a `~` loop over a checked Vec access is written into
     // a buffer, as it would be written to the module, and from there with
@@ -135749,7 +135823,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     } {}
     = g_split_n 0
     // Neither pass wants the index — hand the module straight to stdout.
-    ? & & & == 0 g_dce == 0 g_split_max == 0 g_sanitize_address ! g_dce_unw_pass { ( __dce_print_range 0 mlen ) ^ v } {}
+    // (…nor a byval rewrite, which goes function by function: __ir_write_function)
+    ? & & & & == 0 g_dce == 0 g_split_max == 0 g_sanitize_address ! g_dce_unw_pass ! g_bsv_on { ( __dce_print_range 0 mlen ) ^ v } {}
     : i n ( __dce_index mlen )
     ? & == 0 n g_dce_unw_pass { ( resolve_unw_refills ) ^ v } {}
     ? == 0 n { ( __sp_whole mlen ) ^ v } {}
@@ -137483,27 +137558,22 @@ unsafe @ main → i {
         ? ! __unw_ask { ( flush_simd_deferred ) = __mod ( nurl_print_buf_stop ) } {}
         // Ready the module to be written: every type definition first
         // (__types_first), in place — dce_emit_module does not do it
-        // again (g_tf_done) — then the large structs through memory
-        // (__bsv_module, which prints from it by range): a module of its
-        // own, or `` where no struct is large. That one is written in
-        // this one's place, and this one goes first: the two are each
-        // tens of megabytes for a large program, and only one is held
-        // while it is written.
+        // again (g_tf_done) — then the large structs and the functions
+        // that keep their aggregates read (__bsv_prepare): each function
+        // naming one is rewritten through memory as it is written.
         : i __ml ( strlen __mod )
         ( __types_first __mod __ml )
         = g_tf_done T
         = g_dce_mod # i __mod
         = g_dce_mod_len __ml
-        : s __bm ( __bsv_module __mod __ml )
+        ( __bsv_prepare __mod __ml )
         = g_dce_mod 0
         = g_dce_mod_len 0
-        : b __own_bm > ( nurl_str_len __bm ) 0
-        ? __own_bm { = __mod `` } {}
         ? != g_dbg_enabled 0 { ( nurl_print_buf_start ) } {}
         ? != 0 ( nurl_str_len g_coverage_prefix ) {
-            : b __cov ? __own_bm ( emit_coverage_modules __bm ) ( emit_coverage_modules __mod )
+            : b __cov ( emit_coverage_modules __mod )
             ? ! __cov { = compile_error 2 } {}
-        } { ? __own_bm { ( dce_emit_module __bm ) } { ( dce_emit_module __mod ) } }
+        } { ( dce_emit_module __mod ) }
         ? != g_dbg_enabled 0 {
             : s __out ( nurl_print_buf_stop )
             ( dbg_fix_module_locations __out )

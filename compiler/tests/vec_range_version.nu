@@ -7,7 +7,10 @@
 // bound is past the end) and the loop as it was runs. vec_range_version_ir.sh
 // checks which loops are copied, and that a loop that shrinks its Vec
 // still stops at the first index past the new end.
-// Prints 1000, 45, 3, -1, 190, 20 and 21.
+// A row-major column — the counter times a stride, plus an offset — is
+// copied too, its guard testing the column's first and last index
+// (AGORA-1198).
+// Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4 and -1.
 
 $ `stdlib/core/vec.nu`
 
@@ -55,6 +58,29 @@ $ `stdlib/core/vec.nu`
     ^ s
 }
 
+// the counter times a stride plus an offset (y * w + x): copied, the
+// guard testing the first and the last index of the column
+@ col_sum ( Vec i ) v i w i h i x → i {
+    : ~ i s 0
+    : ~ i y 0
+    ~ < y h {
+        = s + s ( vec_at [i] v + * y w x )
+        = y + y 1
+    }
+    ^ s
+}
+
+// the column may run past the end: then the copy is not entered, and the
+// loop as it was returns before its index leaves the Vec
+@ col_find ( Vec i ) v i w i h i x i t → i {
+    : ~ i y 0
+    ~ < y h {
+        ? >= ( vec_at [i] v + x * w y ) t { ^ y } {}
+        = y + y 1
+    }
+    ^ -1
+}
+
 // a counter that steps by 2: not copied
 @ every_other ( Vec i ) v → i {
     : ~ i s 0
@@ -85,5 +111,11 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int * 10 ( gather v idx 3 ) ) )
     ( nurl_println ( nurl_str_int ( every_other v ) ) )
     ( nurl_println ( nurl_str_int + ( vec_at [i] px 99 ) 2 ) )
+    : ( Vec i ) g ( vec_new [i] )
+    = r 0
+    ~ < r 100 { ( vec_push [i] g r ) = r + r 1 }
+    ( nurl_println ( nurl_str_int ( col_sum g 10 10 3 ) ) )
+    ( nurl_println ( nurl_str_int ( col_find g 10 1000 3 43 ) ) )
+    ( nurl_println ( nurl_str_int ( col_find g 10 10 3 1000 ) ) )
     ^ 0
 }
