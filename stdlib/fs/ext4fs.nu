@@ -1045,6 +1045,18 @@ $ `stdlib/fs/ext4.nu`
     ^ ( __e4fs_atomic vol ( __e4fs_utime vol path mtime mtime_ns ) )
 }
 
+// Free blocks / free inodes on volume `vol` (as its superblock counts
+// them), or -errno.
+@ e4fs_free_blocks i vol → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( e4_free_blocks ( e4_vol vol ) )
+}
+
+@ e4fs_free_inodes i vol → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( e4_free_inodes ( e4_vol vol ) )
+}
+
 // Commit everything on volume `vol`.
 @ e4fs_sync i vol → i {
     ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}

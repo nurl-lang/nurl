@@ -1,0 +1,86 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+device created: YES
+formatted: YES
+mounted: YES
+writable: YES
+small file written: YES
+small file read back: YES
+300 kB file written: YES
+300 kB file read back: YES
+overwrite across blocks: YES
+overwrite kept the pattern: YES
+write far past the end: YES
+sparse size: YES
+the hole reads as zeros: YES
+mkdir: YES
+mkdir nested: YES
+mkdir twice is EEXIST: YES
+nested file: YES
+300 files in one directory: YES
+readdir sees all of them: YES
+one of them by name: YES
+open of a missing file is ENOENT: YES
+O_EXCL on an existing file is EEXIST: YES
+a file as a directory is ENOTDIR: YES
+rmdir of a full directory is ENOTEMPTY: YES
+unlink of a directory is EISDIR: YES
+rename into a directory: YES
+the renamed file reads: YES
+rename a directory to a new parent: YES
+its entries came along: YES
+its .. is a directory: YES
+a directory under itself is EINVAL: YES
+a.txt: YES
+b.txt: YES
+rename over an existing file: YES
+the target now has the moved bytes: YES
+the old name is gone: YES
+truncate down: YES
+what is kept reads the same: YES
+truncate up: YES
+the regrown tail reads as zeros: YES
+unlink: YES
+its blocks are free again: YES
+unmounted: YES
+mounted read-only: YES
+content survived the remount: YES
+the directory survived: YES
+read-only refuses a create: YES
+read-only refuses an unlink: YES
+unmounted again: YES
+written before the cut: YES
+mounted after the cut (journal replayed): YES
+what was committed is intact: YES
+what was not is absent or whole: YES
+clean unmount after recovery: YES
+bd0 is device 0: YES
+bd1 is device 1: YES
+bd0 formatted: YES
+bd0 at /www: YES
+a file made through the mount table: YES
+closed: YES
+unmounted all: YES
+fstab mounted both: YES
+/www/index.html is a file: YES
+the blank volume was formatted: YES
+/ is a synthetic directory: YES
+/www/x belongs to the volume: YES
+/etc/x does not: YES
+flags bit 0 is read-only: YES
+the other volume is writable: YES
+a rename across volumes is EXDEV: YES
+ls / shows the two mount points: YES
+unmounted all again: YES
+a relative mount point: YES
+vfs.fstab: the mount point must be an absolute path without . or ..: www
+a device that is not bdN: YES
+vfs.fstab: the device must be bdN: sda:/www:ext4
+an unknown filesystem: YES
+vfs.fstab: no driver for this filesystem type (ext4 and vfat are known): bd0:/www:btrfs
+a device that is not there: YES
+vfs.fstab: no block device for the volume at /www
+flags that are not a number: YES
+vfs.fstab: the flags are not a number: bd0:/www:ext4:zz

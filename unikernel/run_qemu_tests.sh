@@ -482,5 +482,18 @@ if [ $# -eq 0 ]; then
     fi
 fi
 
+# ── ext4 volumes ────────────────────────────────────────────────
+# Two volumes where `vfs.fstab` puts them (one read-only, one blank and
+# formatted by the guest), three boots, then e2fsck and debugfs judge
+# what the guest wrote.
+if [ $# -eq 0 ]; then
+    demos=$((demos + 1))
+    if "$ROOT/unikernel/tests/ext4_gate.sh"; then
+        echo "PASS ext4 volumes (vfs.fstab, two disks, across three boots)"
+    else
+        echo "FAIL ext4 volumes"; fails=$((fails + 1))
+    fi
+fi
+
 echo "── QEMU guest run: $((${#names[@]} + demos - fails))/$((${#names[@]} + demos)) ──"
 [ "$fails" -eq 0 ]

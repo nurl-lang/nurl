@@ -1,0 +1,248 @@
+// Test: ext4 — stdlib/fs/ext4fmt.nu (making one), ext4*.nu (the format,
+// directories, the journal) and ext4fs.nu (files and directories), and
+// the mount table in fsmount.nu with its `vfs.fstab` parser — all over
+// stdlib/fs/blkdev_file.nu.
+//
+// What lives here is the behaviour a golden can pin: sizes, contents,
+// error numbers, what survives a remount and what a power cut leaves.
+// The on-disk format itself is judged by programs that share no code
+// with this one: tools/ext4_gate.sh reads mkfs.ext4's images in every
+// layout the driver claims and hands everything the driver writes to
+// e2fsck and debugfs; unikernel/tests/ext4_gate.sh does it in a guest.
+
+$ `stdlib/core/io.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/ext/env.nu`
+$ `stdlib/fs/blkdev_file.nu`
+$ `stdlib/fs/fsmount.nu`
+
+@ ck b ok s name → v {
+    ( nurl_print name )
+    ( nurl_print ? ok `: YES\n` `: NO\n` )
+}
+
+@ ckn i got i want s name → v {
+    ( nurl_print name )
+    ( nurl_print ? == got want `: YES\n` `: NO (` )
+    ? != got want {
+        ( nurl_print_int got )
+        ( nurl_print ` want ` )
+        ( nurl_print_int want )
+        ( nurl_print `)\n` )
+    } {}
+}
+
+@ img s tag → String {
+    : String p ( env_temp_dir )
+    ( string_push_str p `/nurl_ext4_` )
+    ( string_push_str p tag )
+    ( string_push_str p `.img` )
+    ^ p
+}
+
+@ pat i seed i k → u { ^ # u & + * seed 131 * k 7 255 }
+
+// Write `n` pattern bytes at `off` of `path` on volume `vol`.
+@ put i vol s path i off i n i seed → i {
+    : i h ( e4fs_open vol path | ( e4fs_o_wronly ) ( e4fs_o_creat ) )
+    ? < h 0 { ^ h } {}
+    : i s ( e4fs_seek h off 0 )
+    ? < s 0 { ^ s } {}
+    : ( Vec u ) b ( vec_with_cap [u] n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] b ( pat seed + off k ) ) = k + k 1 }
+    : i w ( e4fs_write h b 0 n )
+    : i c ( e4fs_close h )
+    ? < w 0 { ^ w } {}
+    ^ c
+}
+
+// Does `path` hold exactly `n` bytes of the pattern (with `hole` zero
+// bytes before `off`)?
+@ check i vol s path i off i n i seed → b {
+    : i h ( e4fs_open vol path 0 )
+    ? < h 0 { ^ F } {}
+    : ( Vec u ) b ( vec_new [u] )
+    : i got ( e4fs_read h b + off n )
+    : i _c ( e4fs_close h )
+    ? != got + off n { ^ F } {}
+    : ~ i k 0
+    ~ < k off { ? != # i ( vec_at [u] b k ) 0 { ^ F } {} = k + k 1 }
+    ~ < k + off n { ? != ( vec_at [u] b k ) ( pat seed k ) { ^ F } {} = k + k 1 }
+    ^ T
+}
+
+@ text i vol s path s want → b {
+    : i h ( e4fs_open vol path 0 )
+    ? < h 0 { ^ F } {}
+    : ( Vec u ) b ( vec_new [u] )
+    : i got ( e4fs_read h b 4096 )
+    : i _c ( e4fs_close h )
+    : String s ( string_from_vec b )
+    ^ != 0 ( nurl_str_eq ( string_data s ) want )
+}
+
+@ size_of i vol s path → i {
+    : E4Stat st ( e4fs_stat vol path T )
+    ? < . st err 0 { ^ . st err } {}
+    ^ . st size
+}
+
+@ count_dir i vol s path → i {
+    : i h ( e4fs_open vol path ( e4fs_o_directory ) )
+    ? < h 0 { ^ h } {}
+    : String nm ( string_new )
+    : ~ i n 0
+    ~ > ( e4fs_readdir h nm T ) 0 { = n + n 1 }
+    : i _c ( e4fs_close h )
+    ^ n
+}
+
+@ files i vol → v {
+    // ── names and bytes ──
+    ( ckn ( put vol `/hello.txt` 0 5 1 ) 0 `small file written` )
+    ( ck ( check vol `/hello.txt` 0 5 1 ) `small file read back` )
+    ( ckn ( put vol `/big.bin` 0 300000 2 ) 0 `300 kB file written` )
+    ( ck ( check vol `/big.bin` 0 300000 2 ) `300 kB file read back` )
+    ( ckn ( put vol `/big.bin` 4000 9000 2 ) 0 `overwrite across blocks` )
+    ( ck ( check vol `/big.bin` 0 300000 2 ) `overwrite kept the pattern` )
+    ( ckn ( put vol `/sparse.bin` 5000000 10 3 ) 0 `write far past the end` )
+    ( ckn ( size_of vol `/sparse.bin` ) 5000010 `sparse size` )
+    ( ck ( check vol `/sparse.bin` 5000000 10 3 ) `the hole reads as zeros` )
+    ( ckn ( e4fs_mkdir vol `/var` ) 0 `mkdir` )
+    ( ckn ( e4fs_mkdir vol `/var/log` ) 0 `mkdir nested` )
+    ( ckn ( e4fs_mkdir vol `/var` ) ( fs_eexist ) `mkdir twice is EEXIST` )
+    ( ckn ( put vol `/var/log/boot.log` 0 100 4 ) 0 `nested file` )
+    : ~ i k 0
+    : ~ i made 0
+    ~ < k 300 {
+        : String nm ( string_from `/var/log/entry-` )
+        ( string_push_int nm k )
+        ? == ( put vol ( string_data nm ) 0 + 1 % k 50 k ) 0 { = made + made 1 } {}
+        = k + k 1
+    }
+    ( ckn made 300 `300 files in one directory` )
+    ( ckn ( count_dir vol `/var/log` ) 301 `readdir sees all of them` )
+    ( ckn ( size_of vol `/var/log/entry-77` ) 28 `one of them by name` )
+    // ── errors ──
+    ( ckn ( e4fs_open vol `/nope` 0 ) ( fs_enoent ) `open of a missing file is ENOENT` )
+    ( ckn ( e4fs_open vol `/hello.txt` | | ( e4fs_o_wronly ) ( e4fs_o_creat ) ( e4fs_o_excl ) ) ( fs_eexist ) `O_EXCL on an existing file is EEXIST` )
+    ( ckn ( e4fs_open vol `/hello.txt/x` 0 ) ( fs_enotdir ) `a file as a directory is ENOTDIR` )
+    ( ckn ( e4fs_rmdir vol `/var` ) ( fs_enotempty ) `rmdir of a full directory is ENOTEMPTY` )
+    ( ckn ( e4fs_unlink vol `/var` ) ( fs_eisdir ) `unlink of a directory is EISDIR` )
+    // ── renames ──
+    ( ckn ( e4fs_rename vol `/hello.txt` `/var/hi.txt` ) 0 `rename into a directory` )
+    ( ck ( check vol `/var/hi.txt` 0 5 1 ) `the renamed file reads` )
+    ( ckn ( e4fs_rename vol `/var/log` `/logs` ) 0 `rename a directory to a new parent` )
+    ( ckn ( count_dir vol `/logs` ) 301 `its entries came along` )
+    ( ck ( e4fs_is_dir vol `/logs/..` ) `its .. is a directory` )
+    ( ckn ( e4fs_rename vol `/var` `/var/sub` ) ( fs_einval ) `a directory under itself is EINVAL` )
+    ( ckn ( put vol `/a.txt` 0 7 5 ) 0 `a.txt` )
+    ( ckn ( put vol `/b.txt` 0 9 6 ) 0 `b.txt` )
+    ( ckn ( e4fs_rename vol `/a.txt` `/b.txt` ) 0 `rename over an existing file` )
+    ( ck ( check vol `/b.txt` 0 7 5 ) `the target now has the moved bytes` )
+    ( ck ! ( e4fs_exists vol `/a.txt` ) `the old name is gone` )
+    // ── truncation ──
+    ( ckn ( e4fs_truncate vol `/big.bin` 70001 ) 0 `truncate down` )
+    ( ck ( check vol `/big.bin` 0 70001 2 ) `what is kept reads the same` )
+    ( ckn ( e4fs_truncate vol `/big.bin` 80000 ) 0 `truncate up` )
+    : i h ( e4fs_open vol `/big.bin` 0 )
+    : ( Vec u ) tail ( vec_new [u] )
+    : i _s ( e4fs_seek h 70001 0 )
+    : i got ( e4fs_read h tail 10000 )
+    : i _c ( e4fs_close h )
+    : ~ b zero T
+    = k 0
+    ~ < k got { ? != # i ( vec_at [u] tail k ) 0 { = zero F } {} = k + k 1 }
+    ( ck && == got 9999 zero `the regrown tail reads as zeros` )
+    // ── unlink gives the blocks back ──
+    : i free0 ( e4fs_free_blocks vol )
+    ( ckn ( e4fs_unlink vol `/sparse.bin` ) 0 `unlink` )
+    ( ck > ( e4fs_free_blocks vol ) free0 `its blocks are free again` )
+}
+
+@ main → i {
+    ( e4_format_set_time 1765000000 )
+    : String p1 ( img `one` )
+    : i dev ( blkfile_create ( string_data p1 ) 65536 )  // 32 MiB
+    ( ck >= dev 0 `device created` )
+    ( ckn ( e4_format dev `NURLTEST` ) 0 `formatted` )
+    : i vol ( e4_mount dev T )
+    ( ck >= vol 0 `mounted` )
+    ( e4_set_time vol 1765000000 )
+    ( ck ( e4_writable vol ) `writable` )
+    ( files vol )
+    ( ckn ( e4_unmount vol ) 0 `unmounted` )
+
+    // ── it survives a remount, read-only ──
+    : i vro ( e4_mount dev F )
+    ( ck >= vro 0 `mounted read-only` )
+    ( ck ( check vro `/var/hi.txt` 0 5 1 ) `content survived the remount` )
+    ( ckn ( count_dir vro `/logs` ) 301 `the directory survived` )
+    ( ckn ( put vro `/nope.txt` 0 1 1 ) ( fs_erofs ) `read-only refuses a create` )
+    ( ckn ( e4fs_unlink vro `/b.txt` ) ( fs_erofs ) `read-only refuses an unlink` )
+    ( ckn ( e4_unmount vro ) 0 `unmounted again` )
+
+    // ── a power cut ──
+    // A file written and closed is committed. Then the device stops
+    // writing mid-way through a second one and the volume is abandoned
+    // without an unmount; the next mount replays the journal.
+    : i vc ( e4_mount dev T )
+    ( ckn ( put vc `/before.txt` 0 4000 7 ) 0 `written before the cut` )
+    ( blkfile_cut_after 3 )
+    : i _p ( put vc `/during.txt` 0 50000 8 )
+    ( blkfile_close dev )
+    ( blkfile_cut_after - 0 1 )
+    : i dev2 ( blkfile_open ( string_data p1 ) T )
+    : i vr ( e4_mount dev2 T )
+    ( ck >= vr 0 `mounted after the cut (journal replayed)` )
+    ( ck ( check vr `/before.txt` 0 4000 7 ) `what was committed is intact` )
+    ( ck | ! ( e4fs_exists vr `/during.txt` ) ( check vr `/during.txt` 0 50000 8 ) `what was not is absent or whole` )
+    ( ckn ( e4_unmount vr ) 0 `clean unmount after recovery` )
+    ( blkfile_close dev2 )
+
+    // ── vfs.fstab: two volumes, one of them blank ──
+    : String pa ( img `www` )
+    : String pb ( img `data` )
+    : i da ( blkfile_create ( string_data pa ) 32768 )
+    : i db ( blkfile_create ( string_data pb ) 32768 )
+    ( ckn da 0 `bd0 is device 0` )
+    ( ckn db 1 `bd1 is device 1` )
+    ( ckn ( e4_format da `` ) 0 `bd0 formatted` )
+    : i m0 ( fsm_mount da `/www` 0 T F )
+    ( ck >= m0 0 `bd0 at /www` )
+    ( ckn ( fsm_open `/www/index.html` 65 ) 0 `a file made through the mount table` )
+    ( ckn ( fsm_close 0 ) 0 `closed` )
+    ( ckn ( fsm_unmount_all ) 0 `unmounted all` )
+    ( ckn ( fsm_fstab `bd0:/www:ext4:1:discard:mkmp bd1:/data:ext4:0:discard:mkmp` ) 2 `fstab mounted both` )
+    ( ckn ( fsm_stat `/www/index.html` ) 1 `/www/index.html is a file` )
+    ( ckn ( fsm_stat `/data/lost+found` ) 2 `the blank volume was formatted` )
+    ( ckn ( fsm_stat `/` ) 2 `/ is a synthetic directory` )
+    ( ck ( fsm_owns `/www/x` ) `/www/x belongs to the volume` )
+    ( ck ! ( fsm_owns `/etc/x` ) `/etc/x does not` )
+    ( ckn ( fsm_mkdir `/www/new` ) ( fs_erofs ) `flags bit 0 is read-only` )
+    ( ckn ( fsm_mkdir `/data/new` ) 0 `the other volume is writable` )
+    ( ckn ( fsm_rename `/data/new` `/www/new` ) ( fs_exdev ) `a rename across volumes is EXDEV` )
+    : i dh ( fsm_opendir `/` )
+    : String nm ( string_new )
+    : ~ i seen 0
+    ~ > ( fsm_readdir dh nm ) 0 { = seen + seen 1 }
+    : i _cd ( fsm_close dh )
+    ( ckn seen 2 `ls / shows the two mount points` )
+    ( ckn ( fsm_unmount_all ) 0 `unmounted all again` )
+    // Refusals, each with its reason.
+    ( ckn ( fsm_fstab `bd0:www:ext4` ) ( fs_einval ) `a relative mount point` )
+    ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
+    ( ckn ( fsm_fstab `sda:/www:ext4` ) ( fs_einval ) `a device that is not bdN` )
+    ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
+    ( ckn ( fsm_fstab `bd0:/www:btrfs` ) ( fs_eopnotsupp ) `an unknown filesystem` )
+    ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
+    ( ckn ( fsm_fstab `bd7:/www:ext4` ) ( fs_enodev ) `a device that is not there` )
+    ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
+    ( ckn ( fsm_fstab `bd0:/www:ext4:zz` ) ( fs_einval ) `flags that are not a number` )
+    ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
+    ( blkfile_close da )
+    ( blkfile_close db )
+    ^ 0
+}

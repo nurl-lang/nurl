@@ -1630,6 +1630,17 @@ jobs:
           python3 -m pip install --target /tmp/grpc-oracle -r packages/gRPC/tests/requirements.txt
           PYTHONPATH=/tmp/grpc-oracle NURL_SAN=1 python3 tools/tests/test_grpc.py
 
+      - name: ext4 against mkfs.ext4, e2fsck and debugfs (reads, writes, power cuts, mutated images under ASan)
+        # stdlib/fs/ext4*.nu: images mkfs.ext4 builds in every layout the
+        # driver claims are read back against their source tree; random
+        # operation sequences are written and judged by e2fsck and a host
+        # model; power cuts are replayed by the driver and by e2fsck and
+        # must agree; images with mutated metadata run under ASan. Plus
+        # the host test's own sanitizer run (no leak, no error).
+        run: |
+          E4_QUICK=1 ./tools/ext4_gate.sh
+          LSAN_DETECT_LEAKS=1 ./compiler/tests/run_san_tests.sh ext4_fs fat_fs
+
       - name: Instrumented registry identity and trust controls
         run: |
           ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 LSAN_OPTIONS=use_stacks=0 NURL_SAN=1 python3 tools/tests/test_registry_identity.py
