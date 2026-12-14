@@ -203,6 +203,42 @@ else
     bad "the shrinking loop builds" "$(tail -3 "$WORK/build.log")"
 fi
 
+# A fact one-sided on a sum says nothing of its operand: the words wrap,
+# so `a + 1 < 0` holds for a = 2^63 - 1 too. The loop below reaches its
+# access with that a, and the access must keep its check and stop the
+# program (a range read off the one-sided fact let the copy assume the
+# index in range: CodeRabbit on github#2858).
+cat > "$WORK/wrap.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+@ probe ( Vec i ) v i a i n → i {
+    : ~ i s 0
+    : ~ i k 0
+    ~ < k n {
+        ? < + a 1 0 { = s + s ( vec_at [i] v a ) } {}
+        = k + k 1
+    }
+    ^ s
+}
+
+@ main → i {
+    : ( Vec i ) v ( vec_zeroed [i] 8 )
+    ( nurl_println ( nurl_str_int ( probe v 9223372036854775807 2 ) ) )
+    ^ 0
+}
+NU
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/wrap.nu") > "$WORK/w.ll" 2> "$WORK/w.err" \
+    || bad "the wrapping sum's loop compiles" "$(head -3 "$WORK/w.err")"
+if [ -z "$RUNTIME_O" ]; then :
+elif build "$WORK/w.ll" "$WORK/wrap"; then
+    rc=$( { "$WORK/wrap" > "$WORK/w.out" 2>&1; echo $?; } 2> /dev/null )
+    if [ "$rc" -ne 0 ] && grep -q 'the index is 9223372036854775807' "$WORK/w.out"; then
+        note "a one-sided fact on a wrapping sum: the access keeps its check" ok
+    else bad "a one-sided fact on a wrapping sum: the access keeps its check" "exit $rc: $(head -2 "$WORK/w.out" | tr '\n' ' ')"; fi
+else
+    bad "the wrapping sum's loop builds" "$(tail -3 "$WORK/build.log")"
+fi
+
 # A function of the program's own named like the Vec's access,
 # `vec_at_loc__w`, taking a struct: its calls are no Vec access, and the
 # loop over them is not copied (the guard would read the struct as a Vec's

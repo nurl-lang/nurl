@@ -132848,6 +132848,12 @@ unsafe @ __dce_print_range i from i to → v {
     } {}
     : s op ( __rv_arith rhs )
     ? | ( seq op `add` ) ( seq op `sub` ) {} { ^ v }
+    // Through a sum or difference only with both ends known (each fact so
+    // far on x met): the words wrap, so `a + 1 ≤ -1` alone says nothing of
+    // a (a = 2^63 - 1); a two-sided range within 2^62 does (fact_add).
+    : s fl ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l` x ) )
+    : s fh ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h` x ) )
+    ? | == 0 ( strlen fl ) == 0 ( strlen fh ) { ^ v } {}
     : s a ( __rv_opnd rhs 0 )
     : s b ( __rv_opnd rhs 1 )
     : s pb ( __rv_ivpoint fd ls nx fv bst b )
@@ -132855,17 +132861,17 @@ unsafe @ __dce_print_range i from i to → v {
         // a + b ∈ [lo, hi]: a ∈ [lo - b, hi - b]; a - b: a ∈ [lo + b, hi + b]
         ( __rv_inr pb )
         : s nop ? ( seq op `add` ) `sub` `add`
-        ( __rv_fadd fd ls nx fv bst a ( __rv_fend nop lo pb ) ( __rv_fend nop hi pb ) + dep 1 )
+        ( __rv_fadd fd ls nx fv bst a ( __rv_fend nop fl pb ) ( __rv_fend nop fh pb ) + dep 1 )
         ^ v
     } {}
     : s pa ( __rv_ivpoint fd ls nx fv bst a )
     ? == 0 ( strlen pa ) { ^ v } {}
     ( __rv_inr pa )
     ? ( seq op `add` ) {
-        ( __rv_fadd fd ls nx fv bst b ( __rv_fend `sub` lo pa ) ( __rv_fend `sub` hi pa ) + dep 1 )
+        ( __rv_fadd fd ls nx fv bst b ( __rv_fend `sub` fl pa ) ( __rv_fend `sub` fh pa ) + dep 1 )
     } {
         // a - b ∈ [lo, hi], a fixed: b ∈ [a - hi, a - lo]
-        ( __rv_fadd fd ls nx fv bst b ( __rv_frsub pa hi ) ( __rv_frsub pa lo ) + dep 1 )
+        ( __rv_fadd fd ls nx fv bst b ( __rv_frsub pa fh ) ( __rv_frsub pa fl ) + dep 1 )
     }
 }
 
@@ -133432,9 +133438,12 @@ unsafe @ __dce_print_range i from i to → v {
                     ( nurl_sym_def g_rv_lc key lnv )
                 } {}
                 ? > ( strlen ivr ) 0 {
-                    // lo ≥ 0 and hi < the length (iv_index_below_length)
+                    // lo ≥ 0 and hi < the length (iv_index_below_length);
+                    // and lo ≤ hi: an empty range, which only a way no
+                    // round takes can have, enters the loop as it was
                     ( __rv_cmp `sge` ( __rv_iv_lo ivr ) `0` )
                     ( __rv_cmp `slt` ( __rv_iv_hi ivr ) lnv )
+                    ( __rv_cmp `sle` ( __rv_iv_lo ivr ) ( __rv_iv_hi ivr ) )
                 } {
                     ( __rv_inrange c )
                     ? == 0 ( strlen am ) {
