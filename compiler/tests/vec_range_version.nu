@@ -18,7 +18,7 @@
 // keeps. A scalar element is read or written in the copy as it is; any
 // other stays a call (AGORA-1276).
 // Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4, -1, 1017, 36, 8, -1, 6, 360,
-// 0, 105, 27, 19, 630, 8, 2, 43 and 19.
+// 0, 105, 27, 19, 630, 8, 2, 43, 19, 30780, 30, 552 and 300.
 
 $ `stdlib/core/vec.nu`
 
@@ -265,6 +265,115 @@ $ `stdlib/core/vec.nu`
     ^ t
 }
 
+// A leaf — its only calls are its Vec accesses — called in a nest is
+// inlined where it is called, and the nest is versioned whole: the guard
+// bounds the leaf's wrapped indices, a phi of three ways, by the caller's
+// counters (AGORA-1276). `around` is gameoflife's `neighbours`.
+: i LW 6
+: i LH 4
+
+@ around ( Vec i ) g i x i y → i {
+    : ~ i s 0
+    : ~ i dy -1
+    ~ <= dy 1 {
+        : ~ i dx -1
+        ~ <= dx 1 {
+            : i yy0 + y dy
+            : i xx0 + x dx
+            : i yy ? < yy0 0 + yy0 LH ? >= yy0 LH - yy0 LH yy0
+            : i xx ? < xx0 0 + xx0 LW ? >= xx0 LW - xx0 LW xx0
+            = s + s ( vec_at [i] g + * yy LW xx )
+            = dx + dx 1
+        }
+        = dy + dy 1
+    }
+    ^ s
+}
+
+@ blur ( Vec i ) g ( Vec i ) o → v {
+    : ~ i y 0
+    ~ < y LH {
+        : ~ i x 0
+        ~ < x LW {
+            ( vec_put [i] o + * y LW x ( around g x y ) )
+            = x + x 1
+        }
+        = y + y 1
+    }
+}
+
+// a leaf with no loop (no `.ctl`: it takes the Vec itself) is inlined
+// as well into a loop with an access of its own, and both reads are in
+// place (CodeRabbit)
+@ cell ( Vec i ) g i k → i { ^ ( vec_at [i] g k ) }
+
+@ sum_cells ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        = t + + t ( cell g k ) ( vec_at [i] g k )
+        = k + k 1
+    }
+    ^ t
+}
+
+// a leaf that writes through the Vec it takes keeps the write, inlined
+// or not (CodeRabbit): each cell is bumped, then read
+@ set_cell ( Vec i ) g i k i x → v { ( vec_put [i] g k x ) }
+
+@ bump_all ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        ( set_cell g k + ( vec_at [i] g k ) 1 )
+        = t + t ( vec_at [i] g k )
+        = k + k 1
+    }
+    ^ t
+}
+
+// a parameter spelled like a type (`%Vec__i64`): renaming it by spelling
+// would rename the type too, so the leaf stays a call (CodeRabbit)
+@ cell_named ( Vec i ) g i Vec__i64 → i { ^ ( vec_at [i] g Vec__i64 ) }
+
+@ sum_named ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        = t + + t ( cell_named g k ) ( vec_at [i] g k )
+        = k + k 1
+    }
+    ^ t
+}
+
+// a call the leaf cannot be inlined into stays, and the search goes on:
+// the call of cell after it is inlined (CodeRabbit); the loop reads g
+// itself, so it is versioned
+@ sum_mixed ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        = t + + + t ( cell_named g k ) ( cell g k ) ( vec_at [i] g k )
+        = k + k 1
+    }
+    ^ t
+}
+
+// not a leaf: it calls a function of the program's, and stays a call
+@ twice i v → i { ^ * v 2 }
+
+@ doubled ( Vec i ) g i x → i { ^ ( twice ( vec_at [i] g x ) ) }
+
+@ sum_doubled ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i x 0
+    ~ < x n {
+        = t + t ( doubled g x )
+        = x + x 1
+    }
+    ^ t
+}
+
 @ every_other ( Vec i ) v → i {
     : ~ i s 0
     : ~ i x 0
@@ -337,5 +446,23 @@ $ `stdlib/core/vec.nu`
     }
     ( nurl_println ( nurl_str_int # i st ) )
     ( nurl_println ( nurl_str_int ( first_plus v idx 3 ) ) )
+    : ( Vec i ) bg ( vec_new [i] )
+    = r 0
+    ~ < r * LW LH { ( vec_push [i] bg r ) = r + r 1 }
+    : ( Vec i ) bo ( vec_zeroed [i] * LW LH )
+    ( blur bg bo )
+    = t 0
+    = r 0
+    // (weighted by the index: a cell written to the wrong place shows)
+    ~ < r * LW LH { = t + t * r ( vec_at [i] bo r ) = r + r 1 }
+    ( nurl_println ( nurl_str_int t ) )
+    ( nurl_println ( nurl_str_int ( sum_doubled bg LW ) ) )
+    ( nurl_println ( nurl_str_int ( sum_cells bg * LW LH ) ) )
+    ( nurl_println ( nurl_str_int ( sum_named bg * LW LH ) ) )
+    ( nurl_println ( nurl_str_int ( sum_mixed bg * LW LH ) ) )
+    : ( Vec i ) bz ( vec_new [i] )
+    = r 0
+    ~ < r * LW LH { ( vec_push [i] bz r ) = r + r 1 }
+    ( nurl_println ( nurl_str_int ( bump_all bz * LW LH ) ) )
     ^ 0
 }

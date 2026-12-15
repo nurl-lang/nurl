@@ -367,4 +367,35 @@ theorem iv_inductive (lo hi : BitVec 64) (f : Nat → BitVec 64) (h0 : InR lo hi
   | zero => exact h0
   | succ n ih => exact hs n ih
 
+/-! ## A value that comes in by one of several ways (AGORA-1276)
+
+A `phi` is the value of the way control came in by. nurlc gives each way
+the range of its incoming value under the facts on the way into its block
+(`iv_meet`), and takes the hull of the ways' ranges (`iv_hull`, folded one
+way at a time, as the guard's `select`s fold them). A way whose range holds
+no value — `lo > hi`, as `? < x 0 …` gives the way `x < 0` when `x ≥ 0` —
+cannot be the one taken: the guard puts the empty `[2^63 - 1, -2^63]` in
+its place (`wayLo`, `wayHi`), which every hull leaves as it is, and
+`iv_way` shows a way that was taken keeps its range. A wrapped index,
+`? < x 0 + x W ? >= x W - x W x`, so lies in `[0, W - 1]` for any `x` in
+`[-W, 2W - 1]`. -/
+
+/-- The guard's low end for one way: its range's, or `2^63 - 1` when the
+range is empty. -/
+def wayLo (lo hi : BitVec 64) : BitVec 64 :=
+  if lo.toInt ≤ hi.toInt then lo else BitVec.ofInt 64 (2 ^ 63 - 1)
+
+/-- The guard's high end for one way: its range's, or `-2^63` when the
+range is empty. -/
+def wayHi (lo hi : BitVec 64) : BitVec 64 :=
+  if lo.toInt ≤ hi.toInt then hi else BitVec.ofInt 64 (-2 ^ 63)
+
+/-- **A way taken keeps its range**: a value in `[lo, hi]` makes the range
+non-empty, so the guard's ends for that way are `lo` and `hi`. -/
+theorem iv_way (lo hi x : BitVec 64) (h : InR lo hi x) :
+    InR (wayLo lo hi) (wayHi lo hi) x := by
+  have hle : lo.toInt ≤ hi.toInt := Int.le_trans h.1 h.2
+  simp only [wayLo, wayHi, hle, ite_true]
+  exact h
+
 end D.RangeVersion
