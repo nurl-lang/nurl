@@ -135303,7 +135303,7 @@ unsafe @ __mp_compute i n → v {
             : i en ( nurl_peek # s g_dce_end fi )
             : ~ i p ( nurl_peek # s g_dce_start fi )
             ~ < p en {
-                : i rel ( nurl_memmem_range # s + g_dce_mod p - en p ` call ` 6 )
+                : i rel ( __fold_find p en ` call ` 6 1 )
                 ? < rel 0 { = p en } {
                     : i cp + + p rel 6
                     : i le ( __mp_eol cp en )
@@ -135397,7 +135397,9 @@ unsafe @ __jrnl_push_elidable i le i en i rs i re → b {
             : i a + p ? fr 27 37
             ? & & == - e a + rn 1 ( __fold_at a # s + g_dce_mod rs rn ) == ( __fold_byte + a rn ) 41 { ^ T } {}
         } {}
-        : i cr ( nurl_memmem_range # s + g_dce_mod p - e p ` call ` 6 )
+        // (A line is short: a memchr for its `c`s, not memmem's setup on
+        // every line after every journal push.)
+        : i cr ( __fold_find p e ` call ` 6 1 )
         ? >= cr 0 {
             : i c ( __mp_callee + + p cr 6 e )
             ? == c -2 { ^ F } {}
