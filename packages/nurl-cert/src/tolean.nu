@@ -4741,6 +4741,10 @@ $ `coreir.nu`
     : ( Vec i ) rdst ( vec_new [i] )
     : ( Vec i ) tcsrc ( vec_new [i] )
     : ( Vec i ) tcdst ( vec_new [i] )
+    // (AGORA-1285: a literal's own copy, in the values mode its bytes:
+    // `texts` entries made from a literal, and those bytes)
+    : ( Vec i ) tldst ( vec_new [i] )
+    : ( Vec String ) tlb ( vec_new [String] )
     : ( Vec i ) vsrc ( vec_new [i] )
     : ( Vec i ) vdst ( vec_new [i] )
     : i nw ( __lnw m p r )
@@ -4769,12 +4773,15 @@ $ `coreir.nu`
             // (`Rhs.slit`), and copies it only for a `sink` (`__nurl_sinkstr`)
             = a ( __fresh t )
             : String lbs ( __vbytes_at m p r j )
-            ? & & vp g_tl_vals == 0 ( string_len lbs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
+            // (AGORA-1285: and its own copy, in the values mode, carries them)
+            ? & g_tl_vals == 0 ( string_len lbs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
             ? & vp g_tl_static {
                 ( vec_push [i] slits a )
                 ( vec_push [String] slitb ? == 0 ( string_len lbs ) ( string_from `[]` ) lbs )
             } {
                 ( vec_push [i] texts a )
+                ( vec_push [i] tldst a )
+                ( vec_push [String] tlb ( string_clone lbs ) )
                 // (a `sink` parameter's: nurlc's `__nurl_sinkstr` copy, AGORA-1250)
                 ? != 0 & ( __vflags m fi j ) 4 { ( __sink_copy_note m t r j a ) } {}
                 ? vp {
@@ -4863,10 +4870,20 @@ $ `coreir.nu`
         : ~ i tsrc -1
         : ~ i tk 0
         ~ < tk ( vec_len [i] tcdst ) { ? == ( vec_at [i] tcdst tk ) tq { = tsrc ( vec_at [i] tcsrc tk ) } {} = tk + tk 1 }
+        // (AGORA-1285) a literal's copy: in the values mode a fresh string
+        // of its bytes (`F.VRhs.text`, which erases to the same buffer),
+        // the text nurlc's copy (`__nurl_sinkstr`) holds
+        : ~ i tl -1
+        = tk 0
+        ~ < tk ( vec_len [i] tldst ) { ? == ( vec_at [i] tldst tk ) tq { = tl tk } {} = tk + tk 1 }
         ? >= tsrc 0 {
             = st ( __f3 `(.letv % (.text [.str %]) %)` ( string_data ( __ns tq ) ) ( string_data ( __ns tsrc ) ) ( string_data st ) )
         } {
-            = st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns tq ) ) ( string_data st ) )
+            ? & & g_tl_vals >= tl 0 > ( string_len ( vec_at [String] tlb tl ) ) 0 {
+                = st ( __f3 `(.letv % (.text [.lit %]) %)` ( string_data ( __ns tq ) ) ( string_data ( vec_at [String] tlb tl ) ) ( string_data st ) )
+            } {
+                = st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns tq ) ) ( string_data st ) )
+            }
         }
         = q - q 1
     }

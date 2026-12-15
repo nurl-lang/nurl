@@ -3119,7 +3119,11 @@ literal handed to a view parameter, is a static text in F as in A2
 (`VRhs.slit`, AGORA-1252; a mutable binding gets a copy, as in A2;
 F's
 stores carry static blocks, `F.SInv`, and are swept as A2's are,
-`F.sweepS`). Not yet: a per-function equation for a body that binds a
+`F.sweepS`). A literal handed straight to a raw-text `sink` parameter is
+handed nurlc's copy (`__nurl_sinkstr`), which F's term makes a fresh text
+of the literal's bytes (`VRhs.text`, AGORA-1285); F.model does not yet
+model a function with a `sink` or `inout` parameter, so no model of such a
+program is claimed. Not yet: a per-function equation for a body that binds a
 view (AGORA-1283), a view of part of a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
