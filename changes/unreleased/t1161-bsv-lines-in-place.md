@@ -1,3 +1,0 @@
-### Performance
-
-- **nurlc's byval pass reads a function's lines in place** (AGORA-1161). It copied every line of every function it visited into a symbol table, whose text the interner then kept for the whole compile. A line is now a range of the module's bytes: text is stored only for a line the pass rewrites, and an untouched line is written straight from the module. On nurllama: −0.31 % instructions and −1.3 MB peak RSS in nurlc's front end, emitted IR byte-identical. Most of what the pass still costs (about 42 MB at nurllama's peak) is the rewritten copy of the whole module it builds before writing it. That needs the code generator to emit `byval` itself, filed as its own task.

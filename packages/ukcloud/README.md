@@ -34,11 +34,11 @@ ukcloud deploy IMAGE.elf NAME [-- ARG…]  push, then start it as instance NAME
         --wait             a job, not a server: wait for it to stop and
                            exit with the guest's own status
         --timeout S        how long to wait (30 to start, 300 with --wait)
-ukcloud logs   NAME                      the instance's console
-ukcloud ls                               instances and their state
         --volume NAME:/PATH[:ro]
                            attach a volume, mounted in the guest at
                            PATH (repeatable)
+ukcloud logs   NAME                      the instance's console
+ukcloud ls                               instances and their state
 ukcloud rm     NAME                      delete an instance
 ukcloud rmi    NAME[:TAG]                delete an image
 ukcloud volume create NAME --size MB     a new volume (blank: the first

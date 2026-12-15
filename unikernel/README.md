@@ -289,7 +289,8 @@ one the only filesystem is the archive baked into the ELF, read-only,
 and every write is refused rather than silently dropped. With one —
 `-drive` plus `virtio-blk-device`, and an image built with `--disk` —
 the same program's ordinary `write_file` / `read_file` / `dir_list`
-calls reach a FAT volume any host can read.
+calls reach the volumes it mounts — ext4 or FAT, up to eight, at most
+one of them FAT (`vfs.fstab`), each one any host can read.
 
 **The kernel command line** is a contract, and every key is stated
 rather than guessed:
@@ -348,8 +349,8 @@ on somebody's Firecracker host.
 | MTU | 1500. Frames are refused above 2036 bytes rather than truncated |
 | IP fragments | dropped, counted, never reassembled. A datagram over the MTU does not arrive — and the direct leg no longer needs one to: `net/securedgram` chunks its messages under the MTU itself (reassembled above the AEAD), which is what lifted plan B10's "worker pins relay mode" restriction. Chunking removes the MTU limit, not packet loss: with no ARQ one lost chunk loses the message, so the direct leg caps a message at 256 KiB and `net/transport` routes anything larger over the relay leg, where TCP owns segmentation and retransmission |
 | volumes | ext4, read AND write, as many as the machine has disks (`vfs.fstab`): extents, indexed (htree) directories kept valid as they grow (leaf splits, an index level more), metadata_csum, 64bit, flex_bg, symlinks followed, sparse files and unwritten extents, ext2/ext3 block maps read. **Journalled**: every operation commits through jbd2 in ordered mode (data first, then the metadata into the journal, the commit, the checkpoint), a journal a crashed writer left is replayed at mount, and the orphan list is finished off — a power cut at any write leaves a volume e2fsck calls clean, which tools/ext4_gate.sh checks at random cut points against e2fsck's own replay. A blank volume is formatted by the guest. Files read through a 64-block cache; checksums are verified when a block comes off the device, not on every lookup. Volumes are noatime. Refused at mount, with the reason: inline_data, encrypt, casefold, verity, meta_bg, mmp, bigalloc, an external journal, a fast-commit journal that needs replaying; quota, project, orphan_file and a volume without the extents feature (ext2/ext3) mount read-only only — such a volume needs flags bit 0 in its entry (`bd0:/data:ext4:1`); asked for read-write it is refused and the guest stops with the reason. Block sizes up to 32 KiB. Opt-in at build time (`--disk`, which links ext4 and FAT both): **+200 KiB** of image for ext4 over FAT alone. The oracles: mkfs.ext4 images in 18 layouts read back against their source, random operation sequences judged by e2fsck and a host model, power cuts, and mutated images under ASan (tools/ext4_gate.sh); two volumes in a guest across three boots (unikernel/tests/ext4_gate.sh) |
-| storage | a virtio-blk disk, FAT12/16/32, read AND write — long names, subdirectories, rename, truncate, `readdir`, `fsync`. Opt-in at build time (`--disk`), measured at **+72 KiB** of image over the same program without it. The guest can `mkfs` a blank disk itself (`disk=format`); the volume it makes and the volumes it writes are both called clean by `fsck.vfat`. **No journal**: `fsync` orders data and its FAT chain before the directory entry, so a crash loses the newest bytes rather than the file, but a crash between two writes can still leave clusters no directory names — which `fsck.vfat` reclaims. Sectors are 512 bytes and a volume that says otherwise is refused at mount rather than read at the wrong offsets |
-| open files | 16 from the baked-in archive (read-only); 64 through the volume layer (stdlib/fs/fsmount.nu), within each filesystem's own limit (64 ext4 handles, 32 FAT). Which answers a path: a path under a mount point other than `/` is the VOLUME's, archive or not (a mount hides what is beneath it); any other path the IMAGE holds is served from the image even when a disk mounted at `/` has the same name — the archive is part of the program, and a guest whose behaviour depended on what an attached disk happened to contain would be one nobody can reason about |
+| storage | a virtio-blk disk, FAT12/16/32, read AND write — long names, subdirectories, rename, truncate, `readdir`, `fsync`. Opt-in at build time (`--disk`, which links FAT and ext4 both): FAT alone measured at **+72 KiB** of image over the same program without it, ext4 adds the +200 KiB above. The guest can `mkfs` a blank disk itself (`disk=format`); the volume it makes and the volumes it writes are both called clean by `fsck.vfat`. **No journal**: `fsync` orders data and its FAT chain before the directory entry, so a crash loses the newest bytes rather than the file, but a crash between two writes can still leave clusters no directory names — which `fsck.vfat` reclaims. Sectors are 512 bytes and a volume that says otherwise is refused at mount rather than read at the wrong offsets |
+| open files | 16 from the baked-in archive (read-only); 64 through the volume layer (stdlib/fs/fsmount.nu), within each filesystem's own limit (64 ext4 handles, 32 FAT). Which answers a path: a path under a mount point other than `/` is the VOLUME's, archive or not (a mount hides what is beneath it); any other path the IMAGE holds is served from the image, for a read-only open without `O_CREAT`, even when a disk mounted at `/` has the same name (an open with write access or `O_CREAT` gets the disk's file) — the archive is part of the program, and a guest whose behaviour depended on what an attached disk happened to contain would be one nobody can reason about |
 | stat on a disk file | `stat`, `lstat` and `fstat` answer from the volume: on ext4 the mode, inode, link count, device (one per volume), modification time to the nanosecond and change time; on FAT the type and size, with zero times (FAT keeps local times this layer does not convert). Archive files report their tar modification time. `utimensat` sets an ext4 file's modification time (a relative name against a directory descriptor other than AT_FDCWD is refused). `..` is resolved by the guest's VFS lexically, before the volume sees the path: `link/..` under a volume names the link's parent, not its target's |
 | TCP | immediate ACKs, no Nagle, fixed 64 KB window (the peer's window scaling is honored), slow start + fast retransmit; **no SACK, no delayed ACK, no cwnd beyond slow start** — and that list is now MEASURED as a non-limit, not assumed: a 4 MiB bulk transfer over virtio moves 1.56 MiB/s under TCG with the guest CPU at 93 % of a core — the interpreter is the ceiling, while the 64 KB window at sub-millisecond RTT allows two orders of magnitude more. SACK pays only on lossy paths, which neither virtio nor this gate's topology has; it returns when a real deployment on one measures a need |
 | sockets | 1024 open at once (`sock_set_max_fds` to change it); past that `accept` refuses and leaves the connection in the backlog rather than the machine running out. Ephemeral ports are per-protocol; TCP and UDP have separate spaces |
@@ -443,12 +444,24 @@ halfway through a directory is a bug class rather than a feature.
 `stdlib/hal/blockdev.nu` is the seam: four `nurl_blk_*` symbols,
 declared there and answered by a virtio device, by nothing, or by a
 file on a host — which is how the layers above are developed and
-fuzzed where `mkfs.vfat` is. `stdlib/fs/fat.nu` and `fatfs.nu` are the
-filesystem, and `boot/vfs.c` is what makes it invisible: `nl_open`,
-`read`, `write`, `lseek`, `unlink`, `rename`, `mkdir`, `truncate`,
-`ftruncate`, `fsync`, `access` and `getdents64` ask the baked-in archive first and
-the disk second, so a program that already reads and writes files keeps
-working with nothing added to it. `demos/disk.nu` contains no
+fuzzed where `mkfs.vfat` is. `stdlib/fs/fsmount.nu` is the mount
+table over the filesystems (`ext4*.nu`; `fat.nu` and `fatfs.nu`), and
+`boot/vfs.c` is what makes it invisible: `nl_open`, `read`, `write`,
+`lseek`, `unlink`, `rename`, `mkdir`, `truncate`, `ftruncate`, `fsync`,
+`access` and `getdents64` go to the volume for a path under a mount
+point, and otherwise ask the baked-in archive first and a volume at `/`
+second (the open-files row above) — for an `nl_open` that is read-only
+and without `O_CREAT`. An open with write access or `O_CREAT`, and a
+change (`unlink`, `truncate`, `rename`), go to the volume at `/`
+directly: the archive is
+read-only, so an archive file shadowing a volume file is still read
+from the archive after the volume's copy changes or goes. So a program
+that already reads and writes files keeps working with nothing added to
+it, as long as it writes under a mount point or to paths the archive
+does not hold (a write a later read should see needs a path the archive
+does not shadow), and the archive files it reads lie outside the mount
+points other than `/` (a mount hides the archive beneath it) or are on
+the volume too. `demos/disk.nu` contains no
 disk-aware call at all.
 
 **Why FAT.** Because the alternative is a format only its own author can
