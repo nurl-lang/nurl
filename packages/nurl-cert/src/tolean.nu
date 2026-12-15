@@ -8178,6 +8178,46 @@ $ `coreir.nu`
 // (AGORA-1049).
 @ __mod_base CoreIR ir → TlMod { ^ ( __mod_base_x ir ( map_new [String i] ) F ) }
 
+// (AGORA-1187) A library function taken in as a stub, its statements left
+// out but the calls its body makes of the program's functions (`names`):
+// one `eval call g 0` line for each such callee `g`, in the order its body
+// first names it. Its stub names them (`__fn_stub`), so a real body, which
+// makes those calls, completes it (`C.Completes`: the same calls); before,
+// such a function was left out of the program and a call of it refused.
+// (C.Elab's `libCallsBody`.)
+@ __lib_calls CoreFn fn ( HashMap String i ) names → CoreFn {
+    : ~ CoreFn h ( __fn_header fn )
+    : ( Vec String ) seen ( vec_new [String] )
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( core_nwords fn l )
+        : ~ i j 0
+        ~ < + j 1 nw {
+            ? ( __eq ( core_word fn l j ) `call` ) {
+                : s cn ( core_word fn l + j 1 )
+                ? >= ( __mget names cn ) 0 {
+                    : ~ b dup F
+                    : ~ i q 0
+                    ~ & ! dup < q ( vec_len [String] seen ) { ? ( __eq ( string_data ( vec_at [String] seen q ) ) cn ) { = dup T } {} = q + q 1 }
+                    ? ! dup {
+                        ( vec_push [String] seen ( string_from cn ) )
+                        ( vec_push [String] . h words ( string_from `eval` ) )
+                        ( vec_push [String] . h words ( string_from `call` ) )
+                        ( vec_push [String] . h words ( string_from cn ) )
+                        ( vec_push [String] . h words ( string_from `0` ) )
+                        ( vec_push [i] . h wstart ( vec_len [String] . h words ) )
+                        ( vec_push [i] . h vstart 0 )
+                    } {}
+                } {}
+                = j + j 2
+            } { = j + j 1 }
+        }
+        = l + l 1
+    }
+    ^ h
+}
+
 // Function `fn` with its statements left out: its header and variables.
 @ __fn_header CoreFn fn → CoreFn {
     ^ @ CoreFn { ( string_clone . fn name ) ( string_clone . fn ret ) . fn np . fn line ( string_clone . fn file ) . fn flags ( string_clone . fn template )
@@ -8232,40 +8272,10 @@ $ `coreir.nu`
         } {}
         = k + k 1
     }
-    // (AGORA-1187) a taken function whose own body calls a function of the
-    // program (one of its own, or a library function taken here, itself
-    // included): its stub, its statements left out, names no callee, so no
-    // real body would complete it (`C.Completes` asks the same calls). Left
-    // out, as C.Elab's `progOfS` leaves it out; a call of it is refused as
-    // before. Decided against the set taken above, then applied.
-    : ( Vec i ) drop ( vec_new [i] )
-    = k 0
-    ~ < k nall {
-        ? ( vec_at [b] take k ) {
-            : CoreFn fn ( vec_at [CoreFn] . ir fns k )
-            : i nl - ( vec_len [i] . fn wstart ) 1
-            : ~ i l 0
-            : ~ b hit F
-            ~ & < l nl ! hit {
-                : i nw ( core_nwords fn l )
-                : ~ i j 0
-                ~ & < + j 1 nw ! hit {
-                    ? ( __eq ( core_word fn l j ) `call` ) {
-                        : s cn ( core_word fn l + j 1 )
-                        : i g ( __mget lib cn )
-                        ? | >= ( __mget own cn ) 0 & >= g 0 ( vec_at [b] take g ) { = hit T } {}
-                        = j + j 2
-                    } { = j + j 1 }
-                }
-                = l + l 1
-            }
-            ? hit { ( vec_push [i] drop k ) } {}
-        } {}
-        = k + k 1
-    }
-    : i nd ( vec_len [i] drop )
-    = k 0
-    ~ < k nd { : b _d ( vec_set [b] take ( vec_at [i] drop k ) F ) = k + k 1 }
+    // (A taken function whose own body calls a function of the program,
+    // its own or one taken here, itself included, stays: its stub names
+    // those callees, `__lib_calls`, so a real body completes it
+    // (`C.Completes` asks the same calls).)
     ^ take
 }
 
@@ -8303,7 +8313,7 @@ $ `coreir.nu`
         = k 0
         ~ < k nall {
             ? ( vec_at [b] take k ) {
-                : CoreFn sf ( __fn_header ( vec_at [CoreFn] . ir fns k ) )
+                : CoreFn sf ( __lib_calls ( vec_at [CoreFn] . ir fns k ) names )
                 : b _s ( vec_set [CoreFn] . ir fns k sf )
             } {}
             = k + k 1

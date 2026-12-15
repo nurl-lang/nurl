@@ -480,8 +480,8 @@ $ `util.nu`
 // lines (the ones the reader reads as records), so that `elabIR` refuses
 // it as it would on every line. With `calls`, a function a stub may stand
 // for, each statement with a `call` word too: `C.Elab.progOfS` reads its
-// callees, and leaves out one that calls a function of the program, as it
-// does on every line (AGORA-1187). A statement is any line but those
+// callees, and its stub names the ones of the program (`libCallsBody`), as
+// it does on every line (AGORA-1187). A statement is any line but those
 // records, a header-shaped one (`sum\tcall\tf`) too, split as the reader
 // splits it.
 @ __wd_records ( Slice u ) t i a i b b calls ( Vec i ) kept → v {

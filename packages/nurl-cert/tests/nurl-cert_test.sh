@@ -1624,6 +1624,24 @@ sys.exit(0 if all(st.get(n) == "conditional" for n in ("show", "both", "main")) 
 EOF3
 then ok "a library function handing back static text is a stub returning a view that lends nothing; its callers translate, Cert.elab (AGORA-1270)"
 else bad "a library function handing back static text: callers translate (AGORA-1270, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/stat.out"; fi
+# (AGORA-1187) A library function whose own body calls another function the
+# program takes in (elapsed_ms_since calls monotonic_ns, which main calls
+# too) is a stub that names that callee, so its callers translate: before,
+# it was left out of the program and a call of it refused.
+cp packages/nurl-cert/tests/library_function_calling_another_taken_in.nu "$NC/"
+"$C" certify "$NC/library_function_calling_another_taken_in.nu" "${CA[@]}" > "$NC/lcall.out" 2>&1; crc=$?
+"$C" verify "$NC/library_function_calling_another_taken_in.cert" --formal "$ROOT/formal" > "$NC/lcall.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/lcall.out" && grep -q "term: Cert.elab" "$NC/lcall.out" \
+    && grep -q "assumed-fn:elapsed_ms_since" "$NC/library_function_calling_another_taken_in.cert/manifest.json" \
+    && grep -q "body := (.seq (.letcall 0 0 \[\] .skip) .panic)" "$NC/library_function_calling_another_taken_in.cert/Program.lean" \
+    && python3 - "$NC/library_function_calling_another_taken_in.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+sys.exit(0 if st.get("waited") == "conditional" and st.get("main") == "conditional" else 1)
+EOF3
+then ok "a library function calling another the program takes in is a stub naming it; its callers translate, Cert.elab (AGORA-1187)"
+else bad "a library function calling another taken in: callers translate (AGORA-1187, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/lcall.out"; fi
 # (AGORA-1197) vec_get answers per call (`retdyn`): its element lent, or a
 # `None` it makes, which holds nothing (no `retost`). Its stub is the lend it
 # is on the other calls, and its callers translate. pick's owned answer is a
