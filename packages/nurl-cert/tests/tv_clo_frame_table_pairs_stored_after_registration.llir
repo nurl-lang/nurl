@@ -1,0 +1,41 @@
+; (AGORA-1281, review of github#2878) A frame table whose pairs are stored
+; after its registration: a panic between reads them unset - read as it
+; stands, refused.
+; (a module that recovers: the journal is checked)
+declare i64 @nurl_recover(i8*)
+define i64 @__nurl_fn.rec() {
+entry:
+  %r = call i64 @nurl_recover(i8* null)
+  ret i64 %r
+}
+declare void @nurl_closure_drop(i8*)
+declare void @nurl_journal_push_drop2(ptr, ptr, ptr)
+declare void @nurl_journal_forget_slot(ptr)
+declare void @nurl_jframe_clo_drop(ptr)
+declare { i64 (i8*, i64)*, i8* } @__nurl_fn.mk(i64)
+define i64 @_nurl_main() {
+entry:
+  %v = alloca { i64 (i8*, i64)*, i8* }
+  %o = alloca i8*
+  store i8* null, i8** %o
+  %__jc = alloca [3 x ptr]
+  store ptr inttoptr (i64 1 to ptr), ptr %__jc
+  call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)
+  %r0 = call { i64 (i8*, i64)*, i8* } @__nurl_fn.mk(i64 3)
+  %__jc1 = getelementptr inbounds [3 x ptr], ptr %__jc, i64 0, i64 1
+  store ptr %v, ptr %__jc1
+  %__jc2 = getelementptr inbounds [3 x ptr], ptr %__jc, i64 0, i64 2
+  store ptr %o, ptr %__jc2
+  %r1 = extractvalue { i64 (i8*, i64)*, i8* } %r0, 1
+  store { i64 (i8*, i64)*, i8* } %r0, { i64 (i8*, i64)*, i8* }* %v
+  store i8* %r1, i8** %o
+  %q0 = load i8*, i8** %o
+  %q1 = load { i64 (i8*, i64)*, i8* }, { i64 (i8*, i64)*, i8* }* %v
+  %q2 = extractvalue { i64 (i8*, i64)*, i8* } %q1, 1
+  %q3 = icmp ne i8* %q0, null
+  %q4 = select i1 %q3, i8* %q2, i8* null
+  store i8* null, i8** %o
+  call void @nurl_closure_drop(i8* %q4)
+  call void @nurl_journal_forget_slot(ptr %__jc)
+  ret i64 0
+}

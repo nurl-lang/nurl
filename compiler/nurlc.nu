@@ -56087,6 +56087,38 @@ unsafe @ __slice_len_comma s t → b {
     ^ v
 }
 
+// (AGORA-1251) A release's place in its function's binding order: a
+// parameter's, its position among the parameters (`pptr`, their slots in
+// declaration order) - they are bound first, the first outermost; any other
+// slot's, after every parameter's, by the number of its `%rN` register,
+// which the body's bindings are given in order. (Parameter homes are made
+// kind by kind, so their registers are not their order - review of
+// github#2878.) -1 for a slot of neither.
+@ __drop_key ( Slice u ) pv ( Slice u ) lv i a i z → i {
+    // (the parameters' slots, one space apart: the word that is [a, z))
+    : i n ( slice_len [u] pv )
+    : i m - z a
+    : ~ i p 0
+    : ~ i ix 0
+    ~ < p n {
+        : i e ( __drop_word_end pv n p )
+        ? == - e p m {
+            : ~ i k 0
+            : ~ b eq T
+            ~ & eq < k m {
+                ? != ( slice_byte pv + p k ) ( slice_byte lv + a k ) { = eq F } {}
+                = k + k 1
+            }
+            ? eq { ^ ix } {}
+        } {}
+        = ix + ix 1
+        = p + e 1
+    }
+    : i r ( __drop_reg lv a z )
+    ? < r 0 { ^ -1 } {}
+    ^ + r 1048576
+}
+
 // (AGORA-1251) The first of the releases `en` (four words each, `ne` of
 // them) from `b` on that is not of kind `kd`; `ne` if none.
 @ __drop_kind_end ( Vec i ) en i ne i b i kd → i {
@@ -56168,9 +56200,19 @@ unsafe @ __slice_len_comma s t → b {
         ( mem_drop_user_drops syms cg skip_user )
         ^ v
     } {}
-    // (each release: its register, kind, and span in its kind's list)
+    // (each release: its place in the binding order, kind, and span in its
+    // kind's list)
     : ( Vec i ) en ( vec_new [i] )
     : ~ b unk F
+    // (the parameters' slots, in declaration order, one space apart)
+    : ~ s pps ``
+    : ~ s pns ( nurl_sym_get syms `__fn_param_names__` )
+    ~ != 0 ( nurl_str_len pns ) {
+        : s pn ( str_first_word pns ) = pns ( str_skip_word pns )
+        : s pp ( nurl_sym_get2 syms pn `__ptr` )
+        = pps ? == 0 ( nurl_str_len pps ) ( nurl_str_cat pp `` ) ( nurl_str_cat3 pps ` ` pp )
+    }
+    : ( Slice u ) ppv ( slice_of_str pps )
     // (slices, in binding order)
     : s ssnap ( nurl_sym_get g_fn_escapes `__dsnap_slice__` )
     : ~ s skipk ``
@@ -56186,7 +56228,7 @@ unsafe @ __slice_len_comma s t → b {
         : i e ( __drop_word_end slv sln p )
         ? & > e p ! ( __drop_span_is slv p e skipkv ) {
             ? ( __drop_span_in ssnapv slv p e ) { ( mem_dkeep_mark ( __span_dup sl p e ) ) } {
-                : i r ( __drop_reg slv p e )
+                : i r ( __drop_key ppv slv p e )
                 ? < r 0 { = unk T } {}
                 ( vec_push [i] en r ) ( vec_push [i] en 0 ) ( vec_push [i] en p ) ( vec_push [i] en e )
             }
@@ -56215,7 +56257,7 @@ unsafe @ __slice_len_comma s t → b {
         : i tz te
         = te ? > tb 0 - tb 1 0
         ? & & > tz tb ! ( __drop_span_is tlv tb tz skip_strv ) ! ( __drop_span_in tsnapv tlv tb tz ) {
-            : i r ( __drop_reg tlv tb tz )
+            : i r ( __drop_key ppv tlv tb tz )
             ? < r 0 { = unk T } {}
             ( vec_push [i] en r ) ( vec_push [i] en 1 ) ( vec_push [i] en tb ) ( vec_push [i] en tz )
         } {}
@@ -56241,7 +56283,7 @@ unsafe @ __slice_len_comma s t → b {
         ? | isskip ( __drop_span_in fsnapv flv p e0 ) {
             ? isskip {} { ( mem_dkeep_mark ( __span_dup fl p e0 ) ) }
         } {
-            : i r ( __drop_reg flv p e0 )
+            : i r ( __drop_key ppv flv p e0 )
             ? < r 0 { = unk T } {}
             ( vec_push [i] en r ) ( vec_push [i] en 2 ) ( vec_push [i] en p ) ( vec_push [i] en e )
         }
@@ -56271,7 +56313,7 @@ unsafe @ __slice_len_comma s t → b {
             // its registration forgotten after the loop, as the kinds' own
             // order did, user drops last - review of github#2878)
             ? isskip { = held_vt ( __span_dup ul uv uz ) } {
-                : i r ( __drop_reg ulv upb upe )
+                : i r ( __drop_key ppv ulv upb upe )
                 ? < r 0 { = unk T } {}
                 ( vec_push [i] en r ) ( vec_push [i] en 3 ) ( vec_push [i] en upb ) ( vec_push [i] en uz )
             }

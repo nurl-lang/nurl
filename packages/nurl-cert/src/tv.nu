@@ -2753,6 +2753,16 @@ $ `tv_core.nu`
         ? | != jc_n / jc_max 2 != jc_len + jc_max 1 { ^ @ ?LlFn { F } } {}
         ? | | == jc_max 0 != jc_nreg 1 != jc_nsize 1 { ^ @ ?LlFn { F } } {}
         ? | > jc_last_w jc_reg_k != ( vec_at [i] bl jc_last_w ) ( vec_at [i] bl jc_reg_k ) { ^ @ ?LlFn { F } } {}
+        // (the one registration in the entry block, before any release there:
+        // so it runs before every release on every path, and a binding is
+        // registered again after its release only while the table is -
+        // review of github#2878)
+        ? != ( vec_at [i] bl jc_reg_k ) 0 { ^ @ ?LlFn { F } } {}
+        : ~ i rk 0
+        ~ < rk jc_reg_k {
+            ? == ( vec_at [i] act rk ) 3 { ^ @ ?LlFn { F } } {}
+            = rk + rk 1
+        }
         // (each forgetting of the table ends its function: nothing of its
         // block follows it but its `ret`, so no release comes after it and
         // a binding registered again after its release is forgotten with

@@ -2524,7 +2524,9 @@ if tcj_rc "$TP/tv_clo_frame_table_registered.llir" 0 "validated 2, unsupported 0
     && tcj_rc "$TP/tv_clo_frame_table_owner_never_live.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
     && tcj_rc "$TP/tv_clo_frame_table_size_stored_twice.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
     && tcj_rc "$TP/tv_clo_frame_table_empty.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
-    && tcj_rc "$TP/tv_clo_frame_table_forgotten_before_the_release.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track"; then
+    && tcj_rc "$TP/tv_clo_frame_table_forgotten_before_the_release.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
+    && tcj_rc "$TP/tv_clo_frame_table_pairs_stored_after_registration.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
+    && tcj_rc "$TP/tv_clo_frame_table_registered_after_the_release.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track"; then
     ok "tv: a closure frame table registered with the panic journal is read as each binding's registration under its owner slot (AGORA-1281)"
 else bad "tv: a registered closure frame table (AGORA-1281)"; fi
 TCS="$TP/tv_clo_probes.sums"
