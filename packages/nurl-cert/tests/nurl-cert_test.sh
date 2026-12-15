@@ -1682,6 +1682,29 @@ if [ "$crc" = 0 ] && head -1 "$NC/cct.out" | grep -q "^accepted" \
     && grep -A1 '(.inp, (.fn \[[0-9]*\] .any)), (.inp, (.vec .int))\], resTy := (.vec .int)' "$NC/closure_code_changes_through_a_borrow.cert/Program.lean" | grep -q '(.edit true '
 then ok "a closure whose code changes a buffer through a borrow: its interface may too, accepted (AGORA-1187)"
 else bad "a closure whose code changes a buffer through a borrow (AGORA-1187, certify rc $crc)"; head -3 "$NC/cct.out"; fi
+# The standard library's Shared T is A3.5's cell share: a handle keeping
+# its state in an rcbox (dist/ring's Ring) is translated, the program
+# accepted with every own function conditional; one whose payload holds a
+# view is left out with its reason, not refused (AGORA-1187)
+for n in shared_handle_is_a_cell shared_handle_of_a_view_left_out; do
+    cp packages/nurl-cert/tests/$n.nu "$NC/"
+    "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; echo $? > "$NC/$n.rc"
+done
+if [ "$(cat "$NC/shared_handle_is_a_cell.rc")" = 0 ] && head -1 "$NC/shared_handle_is_a_cell.out" | grep -q "^accepted" \
+    && grep -q '(.cell ' "$NC/shared_handle_is_a_cell.cert/Program.lean" \
+    && python3 - "$NC/shared_handle_is_a_cell.cert/manifest.json" "$NC/shared_handle_of_a_view_left_out.cert/manifest.json" <<'EOF3'
+import json, sys
+a = json.load(open(sys.argv[1]))
+b = json.load(open(sys.argv[2]))
+ok_a = all(f["status"] == "conditional" for f in a["coverage"]["functions"])
+fb = {f["name"]: f for f in b["coverage"]["functions"]}
+why = {"hold": "a payload a cell may not hold", "hold_raw": "raw text in a cell's payload", "hold_node": "recursive"}
+ok_b = b["program"]["verdict"] != "refused" and all(n in fb and fb[n]["status"] == "unsupported"
+    and w in fb[n].get("reason", "") for n, w in why.items())
+sys.exit(0 if ok_a and ok_b else 1)
+EOF3
+then ok "Shared T is a cell share: a Ring handle's program accepted; a payload holding a view, raw text, or itself left out with its reason (AGORA-1187)"
+else bad "Shared T as a cell share (AGORA-1187)"; head -3 "$NC/shared_handle_is_a_cell.out" "$NC/shared_handle_of_a_view_left_out.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
@@ -1693,13 +1716,15 @@ ch = {w["class"]: [x.split(" (")[0] for x in w["chain"]] for w in m["capabilitie
 fns = {f["name"] for f in m["capabilities"]["functions"]}
 # (AGORA-1187: `write_file` is taken into the term, assumed by a stub, so
 # a run enters it and its chains start there)
-ok = m["program"]["verdict"] == "accepted" and nc["status"] == "assumed" and fns == ({"main", "save", "write_file"} if n == "fwrite" else {"main", "ping"})
+# (AGORA-1187: so are `tcp_connect` and `tcp_close_conn`, whose `TcpConn`
+# is a cell share)
+ok = m["program"]["verdict"] == "accepted" and nc["status"] == "assumed" and fns == ({"main", "save", "write_file"} if n == "fwrite" else {"main", "ping", "tcp_connect", "tcp_close_conn"})
 if n == "fwrite":
     ok = ok and ch.get("fs.write", [])[:1] == ["write_file"] and ch["fs.write"][-1] == "fopen" \
         and not any(c.startswith("net.") for c in ch) and "create, write or remove files" in nc["sentence"]["en"].split("It never:")[0]
 else:
-    ok = ok and ch.get("net.connect", [])[:2] == ["ping", "tcp_connect"] and ch["net.connect"][-1] == "nurl_tcp_connect_ms" \
-        and ch.get("net.io", [])[:2] == ["ping", "tcp_close_conn"] and ch["net.io"][-1] == "nurl_tcp_close" \
+    ok = ok and ch.get("net.connect", [])[:1] == ["tcp_connect"] and ch["net.connect"][-1] == "nurl_tcp_connect_ms" \
+        and ch.get("net.io", [])[:1] == ["tcp_close_conn"] and ch["net.io"][-1] == "nurl_tcp_close" \
         and "fs.write" not in ch and "open network connections" in nc["sentence"]["en"].split("It never:")[0]
 sys.exit(0 if ok else 1)
 EOF3
@@ -1708,12 +1733,29 @@ EOF3
 done
 # The words keep the records of the library functions the term takes in
 # (`write_file`, a stub) and leave out whole one the translation leaves out
-# (`tcp_connect`, whose stub cannot be built): its `fn` line is not in
-# netc's Elab.lean, as of a library function no function calls.
+# (`vec_each`, handed a closure: its stub cannot be built): its `fn` line is
+# not in vmap's Elab.lean, as of a library function no function calls.
+# (Until AGORA-1187 netc's `tcp_connect` was the one left out; its `TcpConn`
+# is a cell share now, and its stub is built.)
+cat > "$NC/vmap.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+@ total ( Vec i ) v → i {
+    ( vec_each [i] v \ i x → v { ( nurl_print_int x ) } )
+    ^ 0
+}
+
+@ main → i {
+    : ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v 3 )
+    ^ ( total v )
+}
+EOF3
+"$C" certify "$NC/vmap.nu" "${CA[@]}" > "$NC/vmap.out" 2>&1
 fnline() { python3 -c 'import sys; print("[nat_lit 0x16e66, nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ",")' "$1"; }
 if [ -f "$NC/fwrite.cert/Elab.lean" ] && grep -qF "$(fnline write_file)" "$NC/fwrite.cert/Elab.lean" \
-    && grep -q "^fn	tcp_connect	" "$NC/netc.cert/Program.core" \
-    && [ -f "$NC/netc.cert/Elab.lean" ] && ! grep -qF "$(fnline tcp_connect)" "$NC/netc.cert/Elab.lean"; then
+    && grep -q "^fn	vec_each__i64	" "$NC/vmap.cert/Program.core" \
+    && [ -f "$NC/vmap.cert/Elab.lean" ] && ! grep -qF "$(fnline vec_each__i64)" "$NC/vmap.cert/Elab.lean"; then
     ok "the words keep a library function the term takes in and leave out one the translation leaves out"
 else bad "the words keep a library function the term takes in and leave out one the translation leaves out"; fi
 

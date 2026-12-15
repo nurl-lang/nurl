@@ -1303,6 +1303,37 @@ $ `coreir.nu`
         : String el \ ( __chan_elem m t ( string_data ( __from t2 10 ) ) )
         ^ @ !String String { T ( __f1 `(.lk (.prod (.vec %) .int))` ( string_data el ) ) }
     } {}
+    ? ( __sw t2 `%Shared__` ) {
+        // (AGORA-1187) the standard library's `Shared T` (stdlib/core/rcbox.nu:
+        // a counted handle to one state that the library changes in place
+        // through any share, Send and not Sync): A3.5's cell share, `cell T`.
+        // Its `ctl` field is a pointer the library manages, not a view. A
+        // payload a cell may not hold (`Ty.ok`: a view, a closure, a
+        // destructor value) is left untranslated (`__cell_pay_ok`), and so
+        // is raw text anywhere in its name (its lowering, a buffer's, could
+        // not tell a view from owned text: as a field's and a variant's,
+        // it is refused) and a payload met inside itself.
+        : i sk ( core_ty_index . m ir t2 )
+        ? >= sk 0 {
+            : CoreTy sct ( vec_at [CoreTy] . . m ir tys sk )
+            ? & & ( __eq ( string_data . sct base ) `Shared` ) == ( vec_len [String] . sct targs ) 1 ( __has ( string_data . sct drops ) `l` ) {
+                : s pay ( string_data ( vec_at [String] . sct targs 0 ) )
+                ? | | ( __has pay `i8*` ) ( __eq pay `s` ) | ( __eq pay `str` ) ( __eq pay `%str` ) {
+                    ^ @ !String String { F ( __f1 `type %: raw text in a cell's payload` t2 ) }
+                } {}
+                ? ( __expanding t t2 ) { ^ @ !String String { F ( __f1 `type %, recursive` t2 ) } } {}
+                : i nexp ( vec_len [String] . t expanding )
+                ( vec_push [String] . t expanding ( string_from t2 ) )
+                : !String String xr ( __lean_ty m t pay )
+                : b _t ( vec_truncate [String] . t expanding nexp )
+                : String x \ xr
+                ? ! ( __cell_pay_ok ( string_data x ) ) {
+                    ^ @ !String String { F ( __f1 `type %: a payload a cell may not hold` t2 ) }
+                } {}
+                ^ @ !String String { T ( __f1 `(.cell %)` ( string_data x ) ) }
+            } {}
+        } {}
+    } {}
     ? | ( __eq t2 `%str` ) ( __eq t2 `str` ) {
         // a raw string held in a value is a view of a buffer someone else owns
         ^ @ !String String { T ( string_from `(.slice .int)` ) }
@@ -7296,6 +7327,35 @@ $ `coreir.nu`
     String callees
     b has_thru
     String why
+}
+
+// (AGORA-1187) Is A2 type `x` (its text) built only of numbers, buffers,
+// pairs, sums, lock shares and cell shares? Such a payload is a cell's
+// (`Ty.ok` of `.cell x`: no view, no closure, no guard, no destructor value).
+@ __cell_pay_ok s x → b {
+    : ( Slice u ) t ( slice_of_str x )
+    : ( Slice u ) w_int ( slice_of_str `.int` )
+    : ( Slice u ) w_vec ( slice_of_str `.vec ` )
+    : ( Slice u ) w_prod ( slice_of_str `.prod ` )
+    : ( Slice u ) w_sum ( slice_of_str `.sum ` )
+    : ( Slice u ) w_lk ( slice_of_str `.lk ` )
+    : ( Slice u ) w_cell ( slice_of_str `.cell ` )
+    : i n ( slice_len [u] t )
+    : ~ i i 0
+    ~ < i n {
+        : i c ( slice_byte t i )
+        ? == c 46 {
+            ? ! | | | | | ( __thr_at t i w_int ) ( __thr_at t i w_vec ) ( __thr_at t i w_prod ) ( __thr_at t i w_sum ) ( __thr_at t i w_lk ) ( __thr_at t i w_cell ) { ^ F } {}
+            // (`.int` closes a word: what follows is a space, `)` or the end)
+            ? ( __thr_at t i w_int ) {
+                ? & < + i 4 n & != ( slice_byte t + i 4 ) 32 != ( slice_byte t + i 4 ) 41 { ^ F } {}
+            } {}
+        } {
+            ? ! | | == c 40 == c 41 | == c 32 & >= c 97 <= c 122 { ^ F } {}
+        }
+        = i + i 1
+    }
+    ^ T
 }
 
 // (AGORA-1187) Does the text `t` hold the word `w` at byte `k`?
