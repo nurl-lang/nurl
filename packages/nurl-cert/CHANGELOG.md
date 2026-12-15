@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-15
+
 ### Changed
 
 - **Carry raw-text nullness across edges, joins, and loop back-edges** (AGORA-1212, AGORA-1213): `TvMeta` now carries `raw_null` (intersected on CFG join), `raw_unk` (unioned on CFG join), and `reg_null` (intersected on CFG join), replacing the function-wide `raw_init`/`raw_init_used`/`raw_ld_null` approximations. Pre-store `__nurl_rawstr_release` calls in loops validate when entry and back-edge both prove the slot null; loads right after a slot's own release get a proven-null register identity (`reg_null`) rather than failing as a read of a released slot; and storing a proven-null register into a raw slot propagates the null fact (while refusing overwrites of live owners).
