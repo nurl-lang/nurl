@@ -1590,19 +1590,22 @@ $ `tv_core.nu`
         : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
         : ( Vec String ) ls . blk lines
         : i nl ( vec_len [String] ls )
-        ? > nl 0 {
-            : String last ( string_trim ( vec_at [String] ls - nl 1 ) )
-            ? ( string_starts_with last `ret ` ) {
+        // (every line the reader takes for a `ret`, however spaced: review
+        // of github#2874)
+        : ~ i ri 0
+        ~ < ri nl {
+            : LlRet pr ( ll_parse_ret ( string_data ( vec_at [String] ls ri ) ) )
+            ? . pr is_ret {
                 = nret + nret 1
-                // (the block's last call, past comments)
-                : ~ i k - nl 2
+                // (the last call before it, past comments)
+                : ~ i k - ri 1
                 : ~ i ci -1
                 ~ & >= k 0 < ci 0 {
-                    ? >= ( nurl_str_find ( string_data ( vec_at [String] ls k ) ) `call ` ) 0 { = ci k } {}
+                    ? >= ( nurl_str_find ( string_data ( __tv_sp_line ( vec_at [String] ls k ) ) ) `call ` ) 0 { = ci k } {}
                     = k - k 1
                 }
                 ? < ci 0 { ^ F } {}
-                : String cl ( string_trim ( vec_at [String] ls ci ) )
+                : String cl ( __tv_sp_line ( vec_at [String] ls ci ) )
                 : ~ String x ( string_new )
                 ? ( string_starts_with cl `call void @__nurl_ret_owned_pub(i1 true, i64 ` ) {
                     = x ( string_substr cl 45 - - ( string_len cl ) 45 1 )
@@ -1614,10 +1617,27 @@ $ `tv_core.nu`
                 ? ! ( string_ends_with cl `)` ) { ^ F } {}
                 ? ! ( __tv_is_zero_i64 f ( string_data x ) ) { ^ F } {}
             } {}
-        } {}
+            = ri + ri 1
+        }
         = bi + bi 1
     }
     ^ > nret 0
+}
+
+// (AGORA-1251) Line `l` trimmed, each tab a space: the reader keeps a line's
+// tabs, and a word it reads may end at one (review of github#2874).
+@ __tv_sp_line String l → String {
+    : String t ( string_trim l )
+    : ( Slice u ) b ( string_bytes t )
+    : i n ( slice_len [u] b )
+    : String o ( string_new )
+    : ~ i k 0
+    ~ < k n {
+        : u c ( slice_at [u] b k )
+        ? == c 9 { ( string_push_char o 32 ) } { ( string_push_char o c ) }
+        = k + k 1
+    }
+    ^ o
 }
 
 // (AGORA-1251) Is `x` the number 0 in function `f`: `0`, or a register that
@@ -1639,7 +1659,7 @@ $ `tv_core.nu`
         : ( Vec String ) ls . blk lines
         : ~ i k 0
         ~ < k ( vec_len [String] ls ) {
-            : String l ( string_trim ( vec_at [String] ls k ) )
+            : String l ( __tv_sp_line ( vec_at [String] ls k ) )
             ? ( string_starts_with l ( string_data def ) ) {
                 ? > ( string_len slot ) 0 { ^ F } {}
                 = slot ( string_substr l ( string_len def ) - ( string_len l ) ( string_len def ) )
@@ -1669,7 +1689,7 @@ $ `tv_core.nu`
         : ~ b zero F
         : ~ i k 0
         ~ < k ( vec_len [String] ls ) {
-            : String l ( string_trim ( vec_at [String] ls k ) )
+            : String l ( __tv_sp_line ( vec_at [String] ls k ) )
             ? ( string_eq l adef ) { = own T } {
                 ? ( string_eq l zst ) { = zero T } {
                     ? ( string_starts_with l ( string_data def ) ) {
