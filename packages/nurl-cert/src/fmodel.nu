@@ -395,20 +395,38 @@ $ `tolean.nu`
     ^ >= ( nurl_str_find ( string_data vt ) ( string_data pat ) ) 0
 }
 
-// Does function `ci`'s equation take its store's blocks as premises: its
-// body binds a literal, or it calls a function whose equation does
-// (AGORA-1296)? `d` bounds the walk (a recursive one is refused anyway).
-@ __fm_needs_blk CoreIR ir s head i ci i d → b {
-    ? > d 64 { ^ F } {}
-    ? ( __fm_binds_lit head ( __fm_vpix ir ci ) ) { ^ T } {}
-    : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns ci ) )
-    : ~ i q 0
-    ~ < q ( vec_len [String] cs ) {
-        : i cj ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
-        ? & & >= cj 0 != cj ci ( __fm_needs_blk ir head cj + d 1 ) { ^ T } {}
-        = q + q 1
+// Which functions' equations take their store's blocks as premises: those
+// whose body binds a literal, and those that call one that does, however
+// deep (AGORA-1296). A fixpoint over the call graph: each round marks a
+// function any of whose callees is marked, until a round marks none.
+@ __fm_blkset CoreIR ir s head → ( Vec b ) {
+    : i nf ( vec_len [CoreFn] . ir fns )
+    : ( Vec b ) mk ( vec_new [b] )
+    : ~ i k 0
+    ~ < k nf {
+        ( vec_push [b] mk ( __fm_binds_lit head ( __fm_vpix ir k ) ) )
+        = k + k 1
     }
-    ^ F
+    : ~ b more T
+    ~ more {
+        = more F
+        = k 0
+        ~ < k nf {
+            ? ! ( vec_at [b] mk k ) {
+                : ( Vec String ) cs ( __fm_calls ( vec_at [CoreFn] . ir fns k ) )
+                : ~ i q 0
+                : ~ b hit F
+                ~ & < q ( vec_len [String] cs ) ! hit {
+                    : i cj ( __fm_fidx ir ( string_data ( vec_at [String] cs q ) ) )
+                    ? & >= cj 0 ( vec_at [b] mk cj ) { = hit T } {}
+                    = q + q 1
+                }
+                ? hit { ( vec_put [b] mk k T ) = more T } {}
+            } {}
+            = k + k 1
+        }
+    }
+    ^ mk
 }
 
 // Does values term `vt` bind more than one literal?
@@ -1223,7 +1241,7 @@ $ `tolean.nu`
 // a base, its body's run is its model's, F.FnRel), and `«model_f_eq»`, its
 // run from a store of its arguments ends, if it ends, as its model says.
 // `slack`: each function's fuel margin, -1 for one with no equation.
-@ __fm_fneq CoreIR ir i fi s head s ss inout ( Vec i ) slack → !String String {
+@ __fm_fneq CoreIR ir i fi s head s ss inout ( Vec i ) slack ( Vec b ) blks → !String String {
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
     : String name ( string_clone . fn name )
     : i np . fn np
@@ -1246,8 +1264,9 @@ $ `tolean.nu`
     // (`hsb`, `hids`). The sweep then frees nothing the store had before
     // (F.sweepL_slit_alloc), as F.Frame says.
     : b slitp ( __fm_binds_lit head vi )
-    : b blkp ( __fm_needs_blk ir head fi 0 )
+    : b blkp ( vec_at [b] blks fi )
     : ~ b nblkc F
+    : ~ b ncall F
     : String vn ( string_from `vfn` ) ( string_push_int vn vi )
     : ( Vec String ) bodies ( __fm_loopbodies ( string_data vt ) )
     // the IR's loops and calls, in the order they run: a loop (no loop, call
@@ -1289,10 +1308,14 @@ $ `tolean.nu`
                     // caller's take them too and hand them on, AGORA-1296 -
                     // for one such call: the store after it is the callee's
                     // frame, which says nothing of its blocks)
-                    ? ( __fm_needs_blk ir head ci 0 ) {
+                    // (and none after another call: the store that call leaves
+                    // is its frame, which says nothing of its blocks either)
+                    ? ( vec_at [b] blks ci ) {
                         ? nblkc { ^ @ !String String { F ( string_from `a second call of a function whose equation takes its store's blocks` ) } } {}
+                        ? ncall { ^ @ !String String { F ( string_from `a call before the call of a function whose equation takes its store's blocks` ) } } {}
                         = nblkc T
                     } {}
+                    = ncall T
                     ( vec_push [i] ev ci )
                     ? > ( vec_at [i] slack ci ) dmax { = dmax ( vec_at [i] slack ci ) } {}
                 } {} }
@@ -1607,7 +1630,7 @@ $ `tolean.nu`
             ( string_push_str r ( string_data ( vec_at [String] lsteps lj ) ) )
             = lj + lj 1
         } {
-            : b cblk & >= ci 0 ( __fm_needs_blk ir head ci 0 )
+            : b cblk & >= ci 0 ( vec_at [b] blks ci )
             ( string_push_str r ? cblk `  all_goals (try (call_step_s ` `  all_goals (try (call_step ` ) ( string_push_str r ( string_data cstep ) ) ( string_push_str r `))\n  all_goals (try (clear hL hML))\n` )
             ( string_push_str r `  all_goals (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | v, o2⟩ <;> simp [F.FnRel, F.Frame] at hrel))\n` )
         }
@@ -1920,6 +1943,7 @@ $ `tolean.nu`
     // each function main reaches has its equation for every argument, when
     // the generator covers it (__fm_fneq), its callees' first
     : String ss ( __fm_simpset ir reach F )
+    : ( Vec b ) blks ( __fm_blkset ir head )
     : ~ ( Vec i ) slack ( vec_new [i] )
     : ~ ( Vec b ) tried ( vec_new [b] )
     = k 0
@@ -1941,7 +1965,7 @@ $ `tolean.nu`
                 ? ready {
                     ( vec_put [b] tried k T )
                     = more T
-                    ?? ( __fm_fneq ir k head ( string_data ss ) slack ) {
+                    ?? ( __fm_fneq ir k head ( string_data ss ) slack blks ) {
                         T eq → { ( string_push_str out ( string_data eq ) ) }
                         F _ → {}
                     }
