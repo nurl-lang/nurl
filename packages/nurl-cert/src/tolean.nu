@@ -2418,6 +2418,10 @@ $ `coreir.nu`
             : String lt \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
             ? ! ( __eq ( string_data lt ) `.int` ) {
                 ? | g_tl_vals ! ( __undef_ty ( string_data lt ) ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
+                // (raw text joined before its value - a `?` of literals: the
+                // core IR shows no arm's value, which may be static text, not
+                // an owner's; C.Elab's `rhsNone` is the same rule)
+                ? ( __eq ( __vtyd m p dest `` ) `i8*` ) { ^ @ !String String { F ( __u m p `raw text bound before its value` ) } } {}
                 ^ @ !String String { T ( __f1 `.undef %` ( string_data lt ) ) }
             } {}
         } {}

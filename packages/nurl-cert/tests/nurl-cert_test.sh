@@ -1655,6 +1655,21 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/opch.out" &
     && grep -q "resTy := (.sum .int (.vec .int)), resOwn := true, lends := \[\]" "$NC/owned_per_call_or_holding_nothing.cert/Program.lean"; then
     ok "a result answered per call whose other answers hold nothing and lend nothing is the owned one it is; its callers translate (AGORA-1284)"
 else bad "a result answered per call, owned or holding nothing (AGORA-1284, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/opch.out"; fi
+# (AGORA-1187) a `?` of two literals for raw text: nurlc's core IR declares
+# the join and shows no arm's value; it is no owner declared before its value
+# (AGORA-1257), so the program is accepted, the function left to a stub,
+# where the checker refused it for reading a join never given a value
+cp packages/nurl-cert/tests/raw_text_join_of_literals.nu "$NC/"
+"$C" certify "$NC/raw_text_join_of_literals.nu" "${CA[@]}" > "$NC/rtj.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/rtj.out" | grep -q "^accepted" \
+    && python3 - "$NC/raw_text_join_of_literals.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+pb = [f for f in m["coverage"]["functions"] if f["name"] == "pb"]
+sys.exit(0 if len(pb) == 1 and pb[0]["status"] == "unsupported" and "raw text bound before its value" in pb[0].get("reason", "") else 1)
+EOF3
+then ok "raw text joined from two literals is no owner declared before its value: accepted, the function left to a stub (AGORA-1187)"
+else bad "raw text joined from two literals (AGORA-1187, certify rc $crc)"; head -3 "$NC/rtj.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

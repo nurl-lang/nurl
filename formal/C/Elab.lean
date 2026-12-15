@@ -3053,6 +3053,9 @@ def rhsNone (c : Ctx) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
   | some d =>
     -- (a number's slot, `__lean_ty`: a struct of one number field too)
     if intTy (tyD c.rvars d kI64) || c.ty d == some .int then pure ([], .expr .any) else
+    -- (raw text joined before its value: the core IR shows no arm's value,
+    -- which may be static text, not an owner's)
+    if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then M.fail else
     match c.ty d with
     | some t => if undefTy t then pure ([], .undef t) else M.fail
     | none => M.fail
