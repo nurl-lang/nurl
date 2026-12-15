@@ -1626,23 +1626,30 @@ else bad "a library function handing back static text: callers translate (AGORA-
 # (AGORA-1197) vec_get answers per call (`retdyn`): its element lent, or a
 # `None` it makes, which holds nothing (no `retost`). Its stub is the lend it
 # is on the other calls, and its callers translate. pick's owned answer is a
-# fresh String (`retost=1`): still refused.
+# fresh String (`retost=1`): read through an owner cell main hands it
+# (A2/DynCell.lean, AGORA-1286); keep hands pick's result back, a borrow
+# moved: left out.
 cp packages/nurl-cert/tests/option_lent_per_call.nu packages/nurl-cert/tests/owned_or_lent_per_call.nu "$NC/"
 "$C" certify "$NC/option_lent_per_call.nu" "${CA[@]}" > "$NC/olpc.out" 2>&1; crc=$?
 "$C" verify "$NC/option_lent_per_call.cert" --formal "$ROOT/formal" > "$NC/olpc.vout" 2>&1; vrc=$?
 "$C" certify "$NC/owned_or_lent_per_call.nu" "${CA[@]}" > "$NC/oolpc.out" 2>&1; nrc=$?
-if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$nrc" != 0 ] && grep -q "M.safe assumed" "$NC/olpc.out" \
+"$C" verify "$NC/owned_or_lent_per_call.cert" --formal "$ROOT/formal" > "$NC/oolpc.vout" 2>&1; nvrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$nrc" = 0 ] && [ "$nvrc" = 0 ] && grep -q "M.safe assumed" "$NC/olpc.out" \
     && grep -q "retdyn=1" "$NC/option_lent_per_call.cert/Program.core" && ! grep -q "retost=" "$NC/option_lent_per_call.cert/Program.core" \
     && grep -q "resTy := (.sum .int (.vec .int)), resOwn := false, lends := \[(0, .view), (0, .self)\]" "$NC/option_lent_per_call.cert/Program.lean" \
-    && grep -q "unsupported: pick: a result owned or lent per call" "$NC/oolpc.out" \
-    && python3 - "$NC/option_lent_per_call.cert/manifest.json" <<'EOF3'
+    && head -1 "$NC/oolpc.out" | grep -q "^accepted" \
+    && grep -q "((.inout .replace), (.sum .int (.vec .int)))\], resTy := (.vec .int), resOwn := false, lends := \[(0, .view), (0, .self), (2, .inner)\]" "$NC/owned_or_lent_per_call.cert/Program.lean" \
+    && python3 - "$NC/option_lent_per_call.cert/manifest.json" "$NC/owned_or_lent_per_call.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1]))
 st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
-sys.exit(0 if all(st.get(n) == "conditional" for n in ("first_len", "main")) else 1)
+o = {f["name"]: f for f in json.load(open(sys.argv[2]))["coverage"]["functions"]}
+ok = all(st.get(n) == "conditional" for n in ("first_len", "main"))
+ok = ok and all(o[n]["status"] == "conditional" for n in ("pick", "main")) and o["keep"]["status"] == "unsupported"
+sys.exit(0 if ok else 1)
 EOF3
-then ok "a result answered per call whose owned answer holds nothing is the lend it is; its callers translate, one handing over storage stays refused (AGORA-1197)"
-else bad "a result answered per call (AGORA-1197, certify rc $crc, verify rc $vrc, refused rc $nrc)"; tail -4 "$NC/olpc.out" "$NC/oolpc.out"; fi
+then ok "a result answered per call whose owned answer holds nothing is the lend it is; one handing over storage is read through an owner cell its caller hands it, a caller moving it, or handing back another's, left out (AGORA-1197, AGORA-1286)"
+else bad "a result answered per call (AGORA-1197, AGORA-1286, certify rc $crc, verify rc $vrc, owner cell rc $nrc/$nvrc)"; tail -4 "$NC/olpc.out" "$NC/oolpc.out"; fi
 # (AGORA-1284) read_file_bytes answers per call: a fresh Vec it hands over
 # (`retost`), or an error literal that holds nothing and lends no parameter
 # (no lend key): its result is the owned one it is, and callers translate,

@@ -464,6 +464,10 @@ $ `coreir.nu`
     // source line, its argument position and its variable, three by three
     // (`tolean_sink_copies`, for Drops.lean's slot maps)
     ( Vec i ) scopy
+    // (AGORA-1286) the function answers per call, owned on some calls
+    // and lent on others (__dyncell_fn): its owner cell is parameter `np`,
+    // the result slot np + 1, and its own variables one further on
+    b dcell
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -1723,7 +1727,7 @@ $ `coreir.nu`
         ? < v 0 { ( panic `internal: a closure's variable the function does not declare` ) } {}
         ^ v
     } {}
-    ^ ? < k . t np k + k 1
+    ^ ? < k . t np k + k ? . t dcell 2 1
 }
 
 @ __pvar TlMod m TlSt t s op → !i String {
@@ -4847,6 +4851,26 @@ $ `coreir.nu`
         ( string_push_int args a )
         = j + j 1
     }
+    // (AGORA-1286) a callee answering per call through an owner cell: the
+    // call hands it a cell of its own, `none` (`.inl`), bound around the
+    // call and what follows it; the result is a borrow of the cell's
+    // payload or of an argument, and the cell's scope end is nurlc's
+    // release under the bit. A caller that moves the result (hands it
+    // back, binds or gives it to another, hands it to a `sink` or `inout`
+    // parameter) is left untranslated: a borrow does not move.
+    : b dcc ( __dyncell_fn m fi f )
+    : ~ i dcz -1
+    : ~ i dcv -1
+    : ~ String dct ( string_new )
+    ? dcc {
+        : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
+        ? & >= cx 0 ( __dc_moved m p cx ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a result of % owned or lent per call, moved by its caller` f ) ) ) } } {}
+        = dct \ ( __lean_ty m t ( __ret m fi ) )
+        = dcz ( __fresh t )
+        = dcv ( __fresh t )
+        ? > ( string_len args ) 0 { ( string_push_str args `, ` ) } {}
+        ( string_push_int args dcv )
+    } {}
     : i x ( __xf t x0 )
     : ~ String st ( __f4 `(.letcall % % [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns fi ) ) ( string_data args ) rest )
     : ~ i qv - ( vec_len [i] vdst ) 1
@@ -4887,6 +4911,9 @@ $ `coreir.nu`
         }
         = q - q 1
     }
+    ? dcc {
+        = st ( __f5 `(.letv % (.expr (.lit 0)) (.letv % (.inl % %) %))` ( string_data ( __ns dcz ) ) ( string_data ( __ns dcv ) ) ( string_data ( __ns dcz ) ) ( string_data dct ) ( string_data st ) )
+    } {}
     ^ @ !String String { T st }
 }
 
@@ -5587,6 +5614,15 @@ $ `coreir.nu`
             ? & & ! ( __eq h1 `-` ) ! ( __eq h1 `c` ) ! int_ {
                 : i v \ ( __pvar m t h1 )
                 = asg ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns v ) ) )
+                // (AGORA-1286) a fresh answer goes into the owner cell, and
+                // the result lends its payload; a parameter's is lent as it is
+                ? & . t dcell ! ( __dc_lent m p . t np ( __pint_from h1 1 ) ) {
+                    ? ! ( __dc_fresh m p ( __pint_from h1 1 ) ) {
+                        ^ @ !b String { F ( __u m p `an answer per call neither fresh nor a parameter's` ) }
+                    } {}
+                    : String cs ( __ns . t np )
+                    = asg ( __f5 `(.seq (.assign % (.inr .int %)) (.assign % (.getr %)))` ( string_data cs ) ( string_data ( __ns v ) ) ( string_data rs ) ( string_data cs ) `` )
+                } {}
             } {
                 : ~ String v ( string_from `(.lit 0)` )
                 ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
@@ -5610,7 +5646,7 @@ $ `coreir.nu`
         ? < q b {
             : i rq ( vec_at [i] ls q )
             : String want ( __f1 `v%` h1 )
-            ? & & == ( __lnw m p rq ) 2 ( __eq ( __lw m p rq 0 ) `ret` ) & ( __eq ( __lw m p rq 1 ) ( string_data want ) ) ! ( __is_dtor m ( __vtyd m p ( __pint h1 ) `` ) ) {
+            ? & & & == ( __lnw m p rq ) 2 ( __eq ( __lw m p rq 0 ) `ret` ) & ( __eq ( __lw m p rq 1 ) ( string_data want ) ) ! ( __is_dtor m ( __vtyd m p ( __pint h1 ) `` ) ) ! . t dcell {
                 : Pre pre ( __pre_new )
                 : String rv \ ( __rhs m t r0 2 ( __pint h1 ) T pre F )
                 : String inner ( __f2 `(.seq % (.exit %))` ( string_data ( __guarded ( string_data ( __f2 `(.assign % (%))` ( string_data ( __ns . t rslot ) ) ( string_data rv ) ) ) ) ) ( string_data ( __ns . t depth ) ) )
@@ -6275,6 +6311,7 @@ $ `coreir.nu`
     = . t p p
     = . t np np
     = . t has_vmap F
+    = . t dcell F
     = . t vmap_ids ( __ids_sorted m p )
     = . t vmap ( vec_new [i] )
     = . t caps ( vec_new [i] )
@@ -6306,6 +6343,13 @@ $ `coreir.nu`
     // past every core variable and the result slot
     = . t next + top 2
     = . t rslot np
+    // (AGORA-1286) an answer per call, owned or lent: the owner cell is
+    // parameter np, the result slot after it
+    = . t dcell ( __dyncell_fn m p name )
+    ? . t dcell {
+        = . t rslot + np 1
+        = . t next + . t next 1
+    } {}
     = . t closure ( __sw name `__closure_` )
     ? . t closure {
         // (a closure's code: its environment first, then its parameters,
@@ -6451,11 +6495,15 @@ $ `coreir.nu`
     : b rdyn0 ( __eq ( __sval m name `retdyn` `` ) `1` )
     : b rost & rdyn0 ( __shas m name `retost` )
     : b bor ( __borrowed m name )
-    ? & rost | bor ( __lends_any m name ) {
+    // (AGORA-1286) …unless it is read through an owner cell its caller
+    // hands it (A2/DynCell.lean): the fresh answer goes into the cell, and
+    // the result lends the cell's payload or the parameters `lkind` names
+    ? & & rost | bor ( __lends_any m name ) ! . t dcell {
         ^ @ !v String { F ( __u m p `a result owned or lent per call` ) }
     } {}
-    // (the lend of stage 2a: per call, no answer handing over storage)
-    : b rdyn & rdyn0 ! rost
+    // (the lend of stage 2a: per call, no answer handing over storage;
+    // AGORA-1286: or one an owner cell holds)
+    : b rdyn & rdyn0 | ! rost . t dcell
     // (AGORA-1193) a slice handed back that nurlc marks lent (`retlend`,
     // `lkind`: slice_of_str's view of its text) or pointing into
     // parameters (`retptr`, each a parameter's index: string_bytes's view
@@ -6511,7 +6559,10 @@ $ `coreir.nu`
             } {}
             = j + j 1
         }
+        // (AGORA-1286) and the payload of the owner cell
+        ? . t dcell { ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data ( __ns np ) ) ) ) } {}
     } {}
+    ? & . t dcell . t res_own { ^ @ !v String { F ( __u m p `a result owned or lent per call, lent from no parameter` ) } } {}
     : ~ b any_ret F
     : ~ b lit_only T
     : i nl ( __nl m p )
@@ -6706,6 +6757,12 @@ $ `coreir.nu`
             ( string_push_str params ( string_data ( __f2 `(%, %)` ( string_data md ) ( string_data vl ) ) ) )
             = j + j 1
         }
+        // (AGORA-1286) the owner cell: an option of the result's type, the
+        // callee's to fill (`inout .replace`)
+        ? . t dcell {
+            ? > np 0 { ( string_push_str params `, ` ) } {}
+            ( string_push_str params ( string_data ( __f1 `((.inout .replace), (.sum .int %))` ( string_data . t res_ty ) ) ) )
+        } {}
     }
     ^ ( __ok params )
 }
@@ -7493,6 +7550,115 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1286) Is core variable `k` of function `p` a fresh owned value,
+// the one an owner cell takes: bound once, by a call whose result is owned
+// on every call (no lend key, not borrowed, not answered per call), or by
+// a literal of its own (`agg`)?
+@ __dc_fresh TlMod m i p i k → b {
+    : String ks ( __ns k )
+    : i nl ( __nl m p )
+    : ~ i nb 0
+    : ~ b ok F
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 1 ) ( string_data ks ) ) {
+            = nb + nb 1
+            : s rv ( __wd m p l 2 )
+            ? ( __eq rv `agg` ) { = ok T } {}
+            ? & ( __eq rv `call` ) >= nw 4 {
+                : s g ( __wd m p l 3 )
+                ? ! | | ( __lends_any m g ) ( __borrowed m g ) ( __eq ( __sval m g `retdyn` `` ) `1` ) { = ok T } {}
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ & ok == nb 1
+}
+
+// (AGORA-1286) Does function `p` move its variable `x` (the result of a
+// call answering per call)? Handing it back (`ret`), binding or giving it
+// to another (`use`), or handing it to a parameter of the program's own
+// that takes it over or may replace it (`sink`, `inout`).
+@ __dc_moved TlMod m i p i x → b {
+    : String xs ( __f1 `v%` ( string_data ( __ns x ) ) )
+    : s xw ( string_data xs )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : ~ i q 0
+        ~ < q nw {
+            ? ( __eq ( __wd m p l q ) xw ) {
+                : s w0 ( __wd m p l 0 )
+                ? | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) { ^ T } {}
+                // (a binding of it, `let K use vX`, is it under another name:
+                // moved where that one is; any other `use` moves it)
+                ? & > q 0 ( __eq ( __wd m p l - q 1 ) `use` ) {
+                    ? & & == q 3 ( __eq w0 `let` ) != ( __pint ( __wd m p l 1 ) ) x {
+                        ? ( __dc_moved m p ( __pint ( __wd m p l 1 ) ) ) { ^ T } {}
+                    } { ^ T }
+                } {}
+                ? & ( __eq w0 `assign` ) == q 1 { ^ T } {}
+                // (an argument: the callee's parameter flags)
+                : ~ i c 0
+                ~ & < c q ! ( __eq ( __wd m p l c ) `call` ) { = c + c 1 }
+                ? & < c q > q + c 2 {
+                    : i gi ( __mget . m names ( __wd m p l + c 1 ) )
+                    ? >= gi 0 {
+                        ? != 0 & ( __vflags m gi - - q c 3 ) 6 { ^ T } {}
+                    } {}
+                } {}
+            } {}
+            = q + q 1
+        }
+        = l + l 1
+    }
+    ^ F
+}
+
+// (AGORA-1286) Is core variable `k` of function `p` (np parameters) a
+// parameter, or a binding a `let … use` chain gives one's value: an answer
+// the function lends, not a fresh one for its owner cell?
+@ __dc_lent TlMod m i p i np i k → b {
+    : i nl ( __nl m p )
+    : ~ i x k
+    : ~ i hops 0
+    ~ < hops nl {
+        ? < x np { ^ T } {}
+        : ~ i y -1
+        : String xs ( __ns x )
+        : ~ i l 0
+        ~ < l nl {
+            ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
+                ? & ( __eq ( __wd m p l 1 ) ( string_data xs ) ) ( __vref ( __wd m p l 3 ) ) { = y ( __pint_from ( __wd m p l 3 ) 1 ) } {}
+            } {}
+            = l + l 1
+        }
+        ? < y 0 { ^ F } {}
+        = x y
+        = hops + hops 1
+    }
+    ^ F
+}
+
+// (AGORA-1286) Does function `p` (named `name`) answer per call, a fresh
+// owned value on some calls and a lend of its parameters on others
+// (`retdyn`, `retost` and a lend key), with a result of a String or a Vec?
+// Such a result is read through an owner cell its caller hands it, A2's
+// encoding of the ownership bit (A2/DynCell.lean): parameter np, an
+// option the callee fills with its fresh answer (`inout .replace`), the
+// result a borrow of its payload or of the parameters `lkind` names. The
+// cell's drop in the caller is nurlc's release under the bit.
+@ __dyncell_fn TlMod m i p s name → b {
+    ? ( __sw name `__closure_` ) { ^ F } {}
+    ? ! ( __eq ( __sval m name `retdyn` `` ) `1` ) { ^ F } {}
+    ? | ! ( __shas m name `retost` ) ! ( __shas m name `lkind` ) { ^ F } {}
+    ? | ( __borrowed m name ) ! ( __lends_any m name ) { ^ F } {}
+    : s r ( __ret m p )
+    ^ | ( __eq r `%String` ) ( __sw r `%Vec__` )
+}
+
 // (AGORA-1187) Does the text `t` hold the word `w` at byte `k`?
 @ __thr_at ( Slice u ) t i k ( Slice u ) w → b {
     : i m ( slice_len [u] w )
@@ -8066,7 +8232,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
