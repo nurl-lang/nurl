@@ -1263,6 +1263,13 @@ $ `tolean.nu`
     ? & slitp > nl 0 { ^ @ !String String { F ( string_from `a loop in a body that binds a literal` ) } } {}
     ? & slitp ( __fm_has_i ev FM_SELF ) { ^ @ !String String { F ( string_from `its own call in a body that binds a literal` ) } } {}
     ? & slitp ( __fm_two_lits vt ) { ^ @ !String String { F ( string_from `a second literal in a body that binds one` ) } } {}
+    // (the literal's block is the one at the store's next fresh address only
+    // when nothing before it allocated: a `Vec`, a fresh text, a push or a
+    // call's own allocations move it; F.sweepL_slit_alloc is stated for the
+    // entry store's)
+    ? & slitp | | | >= ( nurl_str_find ( string_data vt ) `(.new ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.text ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.push ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.letcall ` ) 0 {
+        ^ @ !String String { F ( string_from `another allocation or a call beside a literal` ) }
+    } {}
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
     : String ssl ( string_from ss )
     ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
