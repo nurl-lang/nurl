@@ -1670,6 +1670,18 @@ sys.exit(0 if len(pb) == 1 and pb[0]["status"] == "unsupported" and "raw text bo
 EOF3
 then ok "raw text joined from two literals is no owner declared before its value: accepted, the function left to a stub (AGORA-1187)"
 else bad "raw text joined from two literals (AGORA-1187, certify rc $crc)"; head -3 "$NC/rtj.out"; fi
+# A closure whose code hands a Vec of its own to a function that changes it
+# through a borrow (bytes_push_u32_be) is through-changing code (A2's
+# ThruFn); its type's interface says it may too (a body, never run, that
+# changes a buffer of its own through a borrow), as Implements asks, where
+# the checker refused every such closure (AGORA-1187)
+cp packages/nurl-cert/tests/closure_code_changes_through_a_borrow.nu "$NC/"
+"$C" certify "$NC/closure_code_changes_through_a_borrow.nu" "${CA[@]}" > "$NC/cct.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/cct.out" | grep -q "^accepted" \
+    && grep -q '(.inp, (.fn \[[0-9]*\] .any)), (.inp, (.vec .int))\], resTy := (.vec .int)' "$NC/closure_code_changes_through_a_borrow.cert/Program.lean" \
+    && grep -A1 '(.inp, (.fn \[[0-9]*\] .any)), (.inp, (.vec .int))\], resTy := (.vec .int)' "$NC/closure_code_changes_through_a_borrow.cert/Program.lean" | grep -q '(.edit true '
+then ok "a closure whose code changes a buffer through a borrow: its interface may too, accepted (AGORA-1187)"
+else bad "a closure whose code changes a buffer through a borrow (AGORA-1187, certify rc $crc)"; head -3 "$NC/cct.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

@@ -7297,6 +7297,99 @@ $ `coreir.nu`
     String why
 }
 
+// (AGORA-1187) Does the text `t` hold the word `w` at byte `k`?
+@ __thr_at ( Slice u ) t i k ( Slice u ) w → b {
+    : i m ( slice_len [u] w )
+    ? > + k m ( slice_len [u] t ) { ^ F } {}
+    : ~ i j 0
+    ~ < j m {
+        ? != ( slice_byte t + k j ) ( slice_byte w j ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
+}
+
+// (AGORA-1187) The number at byte `k` of `t` (after spaces), `k` left past
+// it; -1 if none.
+@ __thr_num ( Slice u ) t inout i k → i {
+    : i n ( slice_len [u] t )
+    ~ & < k n == ( slice_byte t k ) 32 { = k + k 1 }
+    ? | >= k n | < ( slice_byte t k ) 48 > ( slice_byte t k ) 57 { ^ -1 } {}
+    : ~ i v 0
+    ~ & < k n & >= ( slice_byte t k ) 48 <= ( slice_byte t k ) 57 {
+        = v + * v 10 - ( slice_byte t k ) 48
+        = k + k 1
+    }
+    ^ v
+}
+
+// (AGORA-1187) What a function's A2 text `s` (its `def fn<p>`'s record)
+// says of A2's `ThruFn`: whether its body changes elements through a borrow
+// itself (`Stmt.hasThru`: `.edit true`, `.takeB`), the result; the
+// functions it calls (`Stmt.calls`: `.letcall`, `.letrec`, `.letd`, and the
+// interface a `.callc` calls through), pushed to `calls`; and the code and
+// the interface of each closure package it makes (`.pack`), pushed to
+// `packs` as pairs. (C.Elab's `thruOf`, on the terms.)
+@ __thr_scan s s ( Vec i ) calls ( Vec i ) packs → b {
+    : ( Slice u ) t ( slice_of_str s )
+    : ( Slice u ) k_ed ( slice_of_str `(.edit true ` )
+    : ( Slice u ) k_tb ( slice_of_str `(.takeB ` )
+    : ( Slice u ) k_lc ( slice_of_str `(.letcall ` )
+    : ( Slice u ) k_lr ( slice_of_str `(.letrec ` )
+    : ( Slice u ) k_ld ( slice_of_str `(.letd ` )
+    : ( Slice u ) k_cc ( slice_of_str `(.callc ` )
+    : ( Slice u ) k_pk ( slice_of_str `(.pack [` )
+    : i n ( slice_len [u] t )
+    : ~ b thru F
+    : ~ i i 0
+    ~ < i n {
+        ? == ( slice_byte t i ) 40 {
+            ? | ( __thr_at t i k_ed ) ( __thr_at t i k_tb ) { = thru T } {}
+            : ~ i k -1
+            ? ( __thr_at t i k_lc ) { = k + i ( slice_len [u] k_lc ) } {}
+            ? ( __thr_at t i k_lr ) { = k + i ( slice_len [u] k_lr ) } {}
+            ? ( __thr_at t i k_ld ) { = k + i ( slice_len [u] k_ld ) } {}
+            ? >= k 0 {
+                : i _x ( __thr_num t k )
+                : i f ( __thr_num t k )
+                ? >= f 0 { ( vec_push [i] calls f ) } {}
+            } {}
+            ? ( __thr_at t i k_cc ) {
+                : ~ i kc + i ( slice_len [u] k_cc )
+                : i _x ( __thr_num t kc )
+                : i _c ( __thr_num t kc )
+                : i _j ( __thr_num t kc )
+                : i sg ( __thr_num t kc )
+                ? >= sg 0 { ( vec_push [i] calls sg ) } {}
+            } {}
+            // `(.pack [q] env [σ] …`: the environment's type a word or a
+            // parenthesised term
+            ? ( __thr_at t i k_pk ) {
+                : ~ i kp + i ( slice_len [u] k_pk )
+                : i q ( __thr_num t kp )
+                = kp + kp 2
+                ? & < kp n == ( slice_byte t kp ) 40 {
+                    : ~ i d 0
+                    : ~ b go T
+                    ~ & go < kp n {
+                        : i c ( slice_byte t kp )
+                        ? == c 40 { = d + d 1 } {}
+                        ? == c 41 { = d - d 1 ? == d 0 { = go F } {} } {}
+                        = kp + kp 1
+                    }
+                } {
+                    ~ & < kp n != ( slice_byte t kp ) 32 { = kp + kp 1 }
+                }
+                = kp + kp 2
+                : i sg ( __thr_num t kp )
+                ? & >= q 0 >= sg 0 { ( vec_push [i] packs q ) ( vec_push [i] packs sg ) } {}
+            } {}
+        } {}
+        = i + i 1
+    }
+    ^ thru
+}
+
 // Is `f` a known non-own intrinsic that changes elements through a borrow
 // (`.edit true` in `__intrinsic_`)?
 @ __stub_is_thru_intr s f → b {
@@ -7993,6 +8086,13 @@ $ `coreir.nu`
     : ~ b failed F
     : ~ b stub_ok all
     : ( Vec i ) assumed ( vec_new [i] )
+    // (AGORA-1187) each function's `ThruFn` facts (`__thr_scan`): its own
+    // change through a borrow, its calls, and the packages it makes
+    : ( Vec b ) thr_own ( vec_new [b] )
+    : ( Vec ( Vec i ) ) thr_calls ( vec_new [( Vec i )] )
+    : ( Vec i ) thr_packs ( vec_new [i] )
+    : ~ i tq 0
+    ~ < tq nfn { ( vec_push [b] thr_own F ) ( vec_push [( Vec i )] thr_calls ( vec_new [i] ) ) = tq + tq 1 }
     ~ & < p nfn | all ! failed {
         : i nclo0 ( vec_len [String] . t clo_list )
         : i nexp0 ( vec_len [String] . t expanding )
@@ -8006,6 +8106,9 @@ $ `coreir.nu`
                 ( string_push_str out ` : Fn :=\n  ` )
                 ( string_push_str out ( string_data l ) )
                 ( string_push_char out 10 )
+                : ( Vec i ) tc ( vec_new [i] )
+                ( vec_put [b] thr_own p ( __thr_scan ( string_data l ) tc thr_packs ) )
+                ( vec_set [( Vec i )] thr_calls p tc )
             }
             F e → {
                 : b _a ( vec_truncate [String] . t clo_list nclo0 )
@@ -8030,6 +8133,9 @@ $ `coreir.nu`
                             ( string_push_str out ( string_data sl ) )
                             ( string_push_char out 10 )
                             ( vec_push [i] assumed p )
+                            : ( Vec i ) tc ( vec_new [i] )
+                            ( vec_put [b] thr_own p ( __thr_scan ( string_data sl ) tc thr_packs ) )
+                            ( vec_set [( Vec i )] thr_calls p tc )
                         }
                         F _se → {
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
@@ -8056,10 +8162,57 @@ $ `coreir.nu`
         ? > ( string_len first_own ) 0 { ^ @ !String String { F first_own } } {}
         ^ @ !String String { F first }
     } {}
+    // (AGORA-1187) A2's `ThruFn` over the functions and the interfaces: a
+    // function changes elements through a borrow itself or calls one that
+    // may (`Stmt.calls`, a call through a closure naming its interface);
+    // an interface may where a code packed with it may. A call through
+    // one runs a code (`Implements`: a through-changing code needs a
+    // through-changing interface), so the interface says so for its codes.
+    // Grown round by round until a round adds nothing. (C.Elab's
+    // `thruIfaces`.)
+    : i nif ( vec_len [String] . t clo_list )
+    : ( Vec b ) thr ( vec_clone [b] thr_own )
+    = tq 0
+    ~ < tq nif { ( vec_push [b] thr F ) = tq + tq 1 }
+    : ~ b grew T
+    ~ grew {
+        = grew F
+        = tq 0
+        ~ < tq nfn {
+            ? ! ( vec_at [b] thr tq ) {
+                : ( Vec i ) cq ( vec_clone [i] ( vec_at [( Vec i )] thr_calls tq ) )
+                : ~ i cj 0
+                ~ < cj ( vec_len [i] cq ) {
+                    : i g ( vec_at [i] cq cj )
+                    ? & & >= g 0 < g ( vec_len [b] thr ) ( vec_at [b] thr g ) {
+                        ( vec_put [b] thr tq T )
+                        = grew T
+                    } {}
+                    = cj + cj 1
+                }
+            } {}
+            = tq + tq 1
+        }
+        = tq 0
+        ~ < tq - ( vec_len [i] thr_packs ) 1 {
+            : i q ( vec_at [i] thr_packs tq )
+            : i sg ( vec_at [i] thr_packs + tq 1 )
+            ? & & & >= q 0 < q ( vec_len [b] thr ) >= sg nfn < sg ( vec_len [b] thr ) {
+                ? & ( vec_at [b] thr q ) ! ( vec_at [b] thr sg ) {
+                    ( vec_put [b] thr sg T )
+                    = grew T
+                } {}
+            } {}
+            = tq + tq 2
+        }
+    }
     // one interface per closure type: the receiver (the closure, lent),
     // then its parameters; its body is never run (a call runs the
     // package's code), so it is one that type-checks: a result of the
-    // type, made fresh (a number, or an empty buffer)
+    // type, made fresh (a number, or an empty buffer). (AGORA-1187) One a
+    // code changes elements through a borrow in says so in its body as
+    // that code does, through a borrow of a buffer of its own:
+    // `.letv b (.borrow l) (.edit true b …)` of an empty one, `l`.
     : ~ i kc 0
     ~ < kc ( vec_len [String] . t clo_list ) {
         : String key ( string_clone ( vec_at [String] . t clo_list kc ) )
@@ -8114,7 +8267,11 @@ $ `coreir.nu`
         }
         : String sg ( __ns sigma )
         : String a ( __f5 `def fn% : Fn :=\n  { params := [%], resTy := %, resOwn := %, lends := [], rholds := [],\n` ( string_data sg ) ( string_data ps ) rt own `` )
-        ( string_push_str out ( string_data ( __f5 `%    outHolds := [%], body := (.block (.seq (.assign % %) (.exit 0))), nvars := % }\n` ( string_data a ) ( string_data ioh ) ( string_data ( __ns rs ) ) ( string_data made ) ( string_data ( __ns + rs 1 ) ) ) ) )
+        : String fin ( __f2 `(.seq (.assign % %) (.exit 0))` ( string_data ( __ns rs ) ) ( string_data made ) )
+        : b ithr ( vec_at [b] thr sigma )
+        : i nx ? ithr 3 1
+        : String bod ? ithr ( __f5 `(.seq (.letv % (.new .int) (.letv % (.borrow %) (.edit true % (.trunc (.lit 0))))) %)` ( string_data ( __ns + rs 1 ) ) ( string_data ( __ns + rs 2 ) ) ( string_data ( __ns + rs 1 ) ) ( string_data ( __ns + rs 2 ) ) ( string_data fin ) ) ( string_clone fin )
+        ( string_push_str out ( string_data ( __f4 `%    outHolds := [%], body := (.block %), nvars := % }\n` ( string_data a ) ( string_data ioh ) ( string_data bod ) ( string_data ( __ns + rs nx ) ) ) ) )
         = kc + kc 1
     }
     // A3: one spawn wrapper per closure code spawned: it takes the closure

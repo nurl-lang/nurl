@@ -5874,6 +5874,60 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
            resOwn := (match rt with | .int => false | _ => true), lends := [], rholds := [],
            outHolds := holdsOf prs ms 1, body := .block (.seq (.assign ns made) (.exit 0)), nvars := ns + 1 }
 
+/-- (AGORA-1187) The closure packages a right-hand side makes: each code
+    with the interface it implements. -/
+def rhsPacks : Rhs → List (Nat × Nat)
+  | .pack fs _ ms _ _ => fs.zip ms
+  | _ => []
+
+/-- (AGORA-1187) The closure packages a statement makes (`rhsPacks`). -/
+def stmtPacks : Stmt → List (Nat × Nat)
+  | .seq a b | .ite _ a b => stmtPacks a ++ stmtPacks b
+  | .letv _ r s | .letd _ _ r s => rhsPacks r ++ stmtPacks s
+  | .assign _ r => rhsPacks r
+  | .letcall _ _ _ s | .while _ s | .scope _ s | .rbind _ s | .frozen _ _ s | .letrec _ _ s
+  | .catchR _ _ s | .unpair _ _ _ s | .callc _ _ _ _ _ s | .scopeD _ _ s | .withLock _ _ s
+  | .scopeL _ _ _ s | .withElem _ _ _ s | .callcE _ _ _ _ s | .block s | .give _ _ _ s | .loop s
+  | .takeB _ _ _ s => stmtPacks s
+  | .skip | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ | .exit _ => []
+
+/-- (AGORA-1187) One round of A2's `ThruFn` over the program's functions
+    `fs` (the first `nf`) and its interfaces (the rest, from `nf`): a
+    function changes elements through a borrow itself (as `S` starts) or
+    calls one that may (`Stmt.calls`, a call through a closure naming its
+    interface); an interface may where a code packed with it (`pk`) may. -/
+def thruRound (fs : List Fn) (pk : List (Nat × Nat)) (nf : Nat) (S : List Bool) : List Bool :=
+  (idxFrom 0 S).map fun e => e.2 ||
+    if e.1 < nf then (match fs[e.1]? with
+      | some fn => fn.body.calls.any fun g => S.getD g false
+      | none => false)
+    else pk.any fun q => q.2 == e.1 && S.getD q.1 false
+
+/-- (AGORA-1187) `thruRound`, round by round until a round adds nothing
+    (`__emit`'s, which grows it in place: the same least set). -/
+def thruFix (fs : List Fn) (pk : List (Nat × Nat)) (nf : Nat) : Nat → List Bool → List Bool
+  | 0, S => S
+  | n + 1, S => let S' := thruRound fs pk nf S; if S' == S then S else thruFix fs pk nf n S'
+
+/-- (AGORA-1187) The interfaces `I` of the program's functions `fs`, each a
+    code packed with changes elements through a borrow in (`thruFix`) made
+    to say so as that code does (A2's `Implements`: a call through it runs
+    the code): its body, never run, first changes an empty buffer of its
+    own through a borrow, `.letv b (.borrow l) (.edit true b …)`. -/
+def thruIfaces (fs I : List Fn) : List Fn :=
+  let nf := fs.length
+  let pk := (fs.map fun fn => stmtPacks fn.body).flatten
+  let S := thruFix fs pk nf (nf + I.length + 1) (fs.map (·.body.hasThru) ++ I.map fun _ => false)
+  (idxFrom nf I).map fun e =>
+    if S.getD e.1 false then
+      match e.2.body with
+      | .block s =>
+        let l := e.2.nvars
+        { e.2 with body := .block (.seq (.letv l (.new .int) (.letv (l + 1) (.borrow l)
+            (.edit true (l + 1) (.trunc (.lit 0))))) s), nvars := l + 2 }
+      | _ => e.2
+    else e.2
+
 /-- (AGORA-1260) A closure type's raw string argument is lent text: its
     interface is refused where the codes' union says a code changes it
     (mask `[8]`), read as for owned text, and taken with a zero mask. -/
@@ -6241,8 +6295,10 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
       (if excl.isEmpty && startsB e.2.1.file stdlibB then st0.getD e.1 none
        else fnStubElab tops prog cl e.2.1 e.2.2.2)
     else fnElab tops prog cl e.2.1 e.2.2.1 e.2.2.2
-  let I ← (idxFrom cl.base cl.tys).mapM fun e =>
+  let I0 ← (idxFrom cl.base cl.tys).mapM fun e =>
     ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filter fun x => wordOf x.1 == (if prefixN sendB e.2 || prefixN takeB e.2 then e.2.drop 5 else e.2))
+  -- (AGORA-1187) an interface a through-changing code is packed with says so
+  let I := thruIfaces (PW.map (·.1)) I0
   -- (step 10) one spawn wrapper per spawned code, after the interfaces
   let recs := (PW.map (·.2)).flatten
   let W ← (List.range spawned.length).mapM fun j => (wsigOf recs j).map wrapperFn
