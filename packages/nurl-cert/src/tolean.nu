@@ -2525,14 +2525,16 @@ $ `coreir.nu`
         ? != dest ( __nil ) {
             : String lt \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
             ? ! ( __eq ( string_data lt ) `.int` ) {
-                ? | g_tl_vals ! ( __undef_ty ( string_data lt ) ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
-                // (raw text joined before its value - a `?` of literals: the
-                // core IR shows no arm's value, which may be static text, not
-                // an owner's; C.Elab's `rhsNone` is the same rule)
-                // (AGORA-1187: unless every arm is a literal, whose static
-                // text the join views: an empty static block's until an arm
-                // gives it its own, `Rhs.slit`)
+                // (AGORA-1187) a join of raw text whose every arm is a
+                // literal (__lit_join): a view of static text, in both
+                // modes - nurlc's slot holds null until an arm stores its
+                // literal's address, which no reader sees (the join is read
+                // after its arms), so an empty static block stands for it
+                // until an arm gives it its own, `Rhs.slit`
                 ? & ( __in . t views dest ) ( __lit_join m p dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
+                ? | g_tl_vals ! ( __undef_ty ( string_data lt ) ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
+                // (raw text joined before its value otherwise: not an
+                // owner's; C.Elab's `rhsNone` is the same rule)
                 ? ( __eq ( __vtyd m p dest `` ) `i8*` ) { ^ @ !String String { F ( __u m p `raw text bound before its value` ) } } {}
                 ^ @ !String String { T ( __f1 `.undef %` ( string_data lt ) ) }
             } {}
@@ -2548,8 +2550,10 @@ $ `coreir.nu`
     } {}
     ? & & ( __eq k `use` ) ( __eq w1 `c` ) & != dest ( __nil ) & ( __vhas m p dest ) ( __eq ( __vtyd m p dest `` ) `i8*` ) {
         // (the literal's bytes, which a values IR carries; a plain core IR
-        // carries none)
-        : String bs ( __vbytes_at m p ? < r 0 - -1 r r 0 )
+        // carries none. An `assign`'s operands count its target first: the
+        // literal is its second, AGORA-1187)
+        : i lix ? assign 1 0
+        : String bs ( __vbytes_at m p ? < r 0 - -1 r r lix )
         ? & g_tl_vals == 0 ( string_len bs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
         // AGORA-1243: the `let` of an immutable binding, the literal's
         // static text, lent (`Rhs.slit`, AGORA-980: a block no frame owns
