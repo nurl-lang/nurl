@@ -56073,13 +56073,13 @@ unsafe @ __slice_len_comma s t → b {
 // (AGORA-1251) A slot's place in the function's binding order: the number
 // of its `%rN` register (the bytes [a, z) of `list`), which the bindings are
 // given in order; -1 for any other name.
-@ __drop_reg s list i a i z → i {
+@ __drop_reg ( Slice u ) lv i a i z → i {
     ? < - z a 3 { ^ -1 } {}
-    ? | != 37 ( nurl_str_get list a ) != 114 ( nurl_str_get list + a 1 ) { ^ -1 } {}
+    ? | != 37 ( slice_byte lv a ) != 114 ( slice_byte lv + a 1 ) { ^ -1 } {}
     : ~ i k + a 2
     : ~ i v 0
     ~ < k z {
-        : i c ( nurl_str_get list k )
+        : i c ( slice_byte lv k )
         ? | < c 48 > c 57 { ^ -1 } {}
         = v + * v 10 - c 48
         = k + k 1
@@ -56087,37 +56087,37 @@ unsafe @ __slice_len_comma s t → b {
     ^ v
 }
 
-// Where the word of `list` (length `n`) that starts at `p` ends.
-@ __drop_word_end s list i n i p → i {
+// Where the word of `lv` (length `n`) that starts at `p` ends.
+@ __drop_word_end ( Slice u ) lv i n i p → i {
     : ~ i k p
-    ~ & < k n != 32 ( nurl_str_get list k ) { = k + k 1 }
+    ~ & < k n != 32 ( slice_byte lv k ) { = k + k 1 }
     ^ k
 }
 
-// Are the bytes [a, z) of `list` the word `w`?
-@ __drop_span_is s list i a i z s w → b {
-    ? != - z a ( nurl_str_len w ) { ^ F } {}
+// Are the bytes [a, z) of `lv` the word `wv`?
+@ __drop_span_is ( Slice u ) lv i a i z ( Slice u ) wv → b {
+    ? != - z a ( slice_len [u] wv ) { ^ F } {}
     : ~ i k 0
     ~ < k - z a {
-        ? != ( nurl_str_get list + a k ) ( nurl_str_get w k ) { ^ F } {}
+        ? != ( slice_byte lv + a k ) ( slice_byte wv k ) { ^ F } {}
         = k + k 1
     }
     ^ T
 }
 
-// Are the bytes [a, z) of `list` one of the space-separated `words`?
-@ __drop_span_in s words s list i a i z → b {
-    : i n ( nurl_str_len words )
+// Are the bytes [a, z) of `lv` one of the space-separated words of `wsv`?
+@ __drop_span_in ( Slice u ) wsv ( Slice u ) lv i a i z → b {
+    : i n ( slice_len [u] wsv )
     ? == 0 n { ^ F } {}
     : i m - z a
     : ~ i p 0
     ~ < p n {
-        : i e ( __drop_word_end words n p )
+        : i e ( __drop_word_end wsv n p )
         ? == - e p m {
             : ~ i k 0
             : ~ b eq T
             ~ & eq < k m {
-                ? != ( nurl_str_get words + p k ) ( nurl_str_get list + a k ) { = eq F } {}
+                ? != ( slice_byte wsv + p k ) ( slice_byte lv + a k ) { = eq F } {}
                 = k + k 1
             }
             ? eq { ^ T } {}
@@ -56165,13 +56165,17 @@ unsafe @ __slice_len_comma s t → b {
     : ~ s skipk ``
     ? != 0 ( nurl_str_len skip ) { = skipk ( __slice_key syms skip ) } {}
     : s sl ( nurl_sym_get syms `__owned_slices__` )
-    : i sln ( nurl_str_len sl )
+    // (each list measured once: its bytes read through a slice)
+    : ( Slice u ) slv ( slice_of_str sl )
+    : ( Slice u ) skipkv ( slice_of_str skipk )
+    : ( Slice u ) ssnapv ( slice_of_str ssnap )
+    : i sln ( slice_len [u] slv )
     : ~ i p 0
     ~ < p sln {
-        : i e ( __drop_word_end sl sln p )
-        ? & > e p ! ( __drop_span_is sl p e skipk ) {
-            ? ( __drop_span_in ssnap sl p e ) { ( mem_dkeep_mark ( __span_dup sl p e ) ) } {
-                : i r ( __drop_reg sl p e )
+        : i e ( __drop_word_end slv sln p )
+        ? & > e p ! ( __drop_span_is slv p e skipkv ) {
+            ? ( __drop_span_in ssnapv slv p e ) { ( mem_dkeep_mark ( __span_dup sl p e ) ) } {
+                : i r ( __drop_reg slv p e )
                 ? < r 0 { = unk T } {}
                 ( vec_push [i] en r ) ( vec_push [i] en 0 ) ( vec_push [i] en p ) ( vec_push [i] en e )
             }
@@ -56182,23 +56186,25 @@ unsafe @ __slice_len_comma s t → b {
     // last bound first)
     : s tsnap ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
     : s tl ( nurl_sym_get syms `__owned_strings__` )
-    : i tln ( nurl_str_len tl )
-    ? != 0 ( nurl_str_len tsnap ) {
+    : ( Slice u ) tlv ( slice_of_str tl )
+    : ( Slice u ) tsnapv ( slice_of_str tsnap )
+    : ( Slice u ) skip_strv ( slice_of_str skip_str )
+    : i tln ( slice_len [u] tlv )
+    ? != 0 ( slice_len [u] tsnapv ) {
         = p 0
         ~ < p tln {
-            : i e ( __drop_word_end tl tln p )
-            ? & & > e p ! ( __drop_span_is tl p e skip_str ) ( __drop_span_in tsnap tl p e ) { ( mem_dkeep_mark ( __span_dup tl p e ) ) } {}
+            : i e ( __drop_word_end tlv tln p )
+            ? & & > e p ! ( __drop_span_is tlv p e skip_strv ) ( __drop_span_in tsnapv tlv p e ) { ( mem_dkeep_mark ( __span_dup tl p e ) ) } {}
             = p + e 1
         }
     } {}
-    : ( Slice u ) tlv ( slice_of_str tl )
     : ~ i te tln
     ~ > te 0 {
         : i tb ( __word_start_back tlv te )
         : i tz te
         = te ? > tb 0 - tb 1 0
-        ? & & > tz tb ! ( __drop_span_is tl tb tz skip_str ) ! ( __drop_span_in tsnap tl tb tz ) {
-            : i r ( __drop_reg tl tb tz )
+        ? & & > tz tb ! ( __drop_span_is tlv tb tz skip_strv ) ! ( __drop_span_in tsnapv tlv tb tz ) {
+            : i r ( __drop_reg tlv tb tz )
             ? < r 0 { = unk T } {}
             ( vec_push [i] en r ) ( vec_push [i] en 1 ) ( vec_push [i] en tb ) ( vec_push [i] en tz )
         } {}
@@ -56206,22 +56212,25 @@ unsafe @ __slice_len_comma s t → b {
     // (structs' owned fields, six words each, in binding order)
     : s fsnap ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
     : s fl ( nurl_sym_get syms `__owned_struct_fields__` )
-    : i fln ( nurl_str_len fl )
-    : b fskip != 0 ( nurl_str_len skip_struct )
+    : ( Slice u ) flv ( slice_of_str fl )
+    : ( Slice u ) fsnapv ( slice_of_str fsnap )
+    : ( Slice u ) skip_structv ( slice_of_str skip_struct )
+    : i fln ( slice_len [u] flv )
+    : b fskip != 0 ( slice_len [u] skip_structv )
     = p 0
     ~ < p fln {
-        : i e0 ( __drop_word_end fl fln p )
+        : i e0 ( __drop_word_end flv fln p )
         : ~ i e e0
         : ~ i w 1
         ~ & < w 6 < e fln {
-            = e ( __drop_word_end fl fln + e 1 )
+            = e ( __drop_word_end flv fln + e 1 )
             = w + w 1
         }
-        : b isskip & fskip ( __drop_span_is fl p e0 skip_struct )
-        ? | isskip ( __drop_span_in fsnap fl p e0 ) {
+        : b isskip & fskip ( __drop_span_is flv p e0 skip_structv )
+        ? | isskip ( __drop_span_in fsnapv flv p e0 ) {
             ? isskip {} { ( mem_dkeep_mark ( __span_dup fl p e0 ) ) }
         } {
-            : i r ( __drop_reg fl p e0 )
+            : i r ( __drop_reg flv p e0 )
             ? < r 0 { = unk T } {}
             ( vec_push [i] en r ) ( vec_push [i] en 2 ) ( vec_push [i] en p ) ( vec_push [i] en e )
         }
@@ -56233,19 +56242,21 @@ unsafe @ __slice_len_comma s t → b {
     : ~ s held_vt ``
     : s ul ( nurl_sym_get syms `__user_drops__` )
     : ( Slice u ) ulv ( slice_of_str ul )
-    : ~ i ue ( nurl_str_len ul )
+    : ( Slice u ) usnapv ( slice_of_str usnap )
+    : ( Slice u ) skip_userv ( slice_of_str skip_user )
+    : ~ i ue ( slice_len [u] ulv )
     ~ > ue 0 {
         : i uv ( __word_start_back ulv ue )
         : i uz ue
         : i upe ? > uv 0 - uv 1 0
         : i upb ( __word_start_back ulv upe )
         = ue ? > upb 0 - upb 1 0
-        : b isskip ( __drop_span_is ul upb upe skip_user )
-        ? ( __drop_span_in usnap ul upb upe )
+        : b isskip ( __drop_span_is ulv upb upe skip_userv )
+        ? ( __drop_span_in usnapv ulv upb upe )
         { ? isskip {} { ( mem_dkeep_mark ( __span_dup ul upb upe ) ) } }
         {
             ? & hold isskip { = held_vt ( __span_dup ul uv uz ) } {
-                : i r ( __drop_reg ul upb upe )
+                : i r ( __drop_reg ulv upb upe )
                 ? < r 0 { = unk T } {}
                 ( vec_push [i] en r ) ( vec_push [i] en 3 ) ( vec_push [i] en upb ) ( vec_push [i] en uz )
             }
