@@ -1164,6 +1164,17 @@ $ `coreir.nu`
     ^ k
 }
 
+// (AGORA-1187) An enum of two variants or more none of which carries a
+// value (no fields, no payloads): its index in the IR, -1 for any other
+// type. A number, its tag (`__scalar_enum`); a match on it chooses an arm.
+@ __plain_enum TlMod m s ty → i {
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ -1 } {}
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    ? | | > ( vec_len [String] . ct ftys ) 0 > ( vec_len [String] . ct vtys ) 0 < ( vec_len [String] . ct vnames ) 2 { ^ -1 } {}
+    ^ k
+}
+
 // (AGORA-1187) Variant `v`'s payload types of data enum `k`: [a, b) of vtys.
 @ __dv_a TlMod m i k i v → i { ^ ( vec_at [i] . ( vec_at [CoreTy] . . m ir tys k ) vstart v ) }
 
@@ -5413,7 +5424,14 @@ $ `coreir.nu`
         // (AGORA-1187) a data enum's match: a test of the tag down the chain
         // of its sums (`__dmatch`, frame 18)
         : i mcv ? ( __vref h1 ) ( __pint_from h1 1 ) -1
-        : i mdk ? >= mcv 0 ( __denum m ( __vtyd m p mcv `` ) ) -1
+        : i mdk0 ? >= mcv 0 ( __denum m ( __vtyd m p mcv `` ) ) -1
+        // (AGORA-1187) or an enum of variants that carry nothing, a number
+        // (its tag, `__scalar_enum`): its arms nest in a chain of choices
+        // the translation does not tell apart (`.ite .any`), marked by a
+        // negative `mv` in the frame
+        : i msk ? & < mdk0 0 >= mcv 0 ( __plain_enum m ( __vtyd m p mcv `` ) ) -1
+        : i mdk ? >= mdk0 0 mdk0 msk
+        : b scal >= msk 0
         ? >= mdk 0 {
             : i nv ( __dv_n m mdk )
             // each variant's arm (its index in `arms`, -1 for none); the default
@@ -5472,7 +5490,7 @@ $ `coreir.nu`
             ( vec_push [( Vec i )] . t mch ent )
             : i ei - ( vec_len [( Vec i )] . t mch ) 1
             ( vec_push [i] . r fr li ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti )
-            ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr 0 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr mv ) ( vec_push [i] . r fr 18 )
+            ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr 0 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr ? scal - -1 mv mv ) ( vec_push [i] . r fr 18 )
             ( __rcall r li ea eb 1 )
             ^ @ !b String { T T }
         } {}
@@ -5961,13 +5979,25 @@ $ `coreir.nu`
             ? >= vq 0 { ( vec_put [String] lv vq ( string_clone ( vec_at [String] got q ) ) ) } {}
             = q + q 1
         }
-        : ~ String tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns ? == nv 2 mv ( vec_at [i] ent - nv 2 ) ) ) ( string_data ( vec_at [String] lv - nv 2 ) ) ( string_data ( vec_at [String] lv - nv 1 ) ) )
-        = q - nv 3
-        ~ >= q 0 {
-            : i vq ? == q 0 mv ( vec_at [i] ent q )
-            : String inner ( __f3 `(.letv % (.getr %) %)` ( string_data ( __ns ( vec_at [i] ent + q 1 ) ) ) ( string_data ( __ns vq ) ) ( string_data tm ) )
-            = tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns vq ) ) ( string_data ( vec_at [String] lv q ) ) ( string_data inner ) )
-            = q - q 1
+        : ~ String tm ( string_new )
+        ? < mv 0 {
+            // (an enum of variants that carry nothing: each arm one of the
+            // choices, in variant order)
+            = tm ( string_clone ( vec_at [String] lv - nv 1 ) )
+            = q - nv 2
+            ~ >= q 0 {
+                = tm ( __f2 `(.ite .any % %)` ( string_data ( vec_at [String] lv q ) ) ( string_data tm ) )
+                = q - q 1
+            }
+        } {
+            = tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns ? == nv 2 mv ( vec_at [i] ent - nv 2 ) ) ) ( string_data ( vec_at [String] lv - nv 2 ) ) ( string_data ( vec_at [String] lv - nv 1 ) ) )
+            = q - nv 3
+            ~ >= q 0 {
+                : i vq ? == q 0 mv ( vec_at [i] ent q )
+                : String inner ( __f3 `(.letv % (.getr %) %)` ( string_data ( __ns ( vec_at [i] ent + q 1 ) ) ) ( string_data ( __ns vq ) ) ( string_data tm ) )
+                = tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns vq ) ) ( string_data ( vec_at [String] lv q ) ) ( string_data inner ) )
+                = q - q 1
+            }
         }
         ? >= fl 0 {
             = tm ( __f4 `(.letv % (.expr (.lit 0)) (.seq % (.ite (.var %) % .skip)))` ( string_data ( __ns fl ) ) ( string_data tm ) ( string_data ( __ns fl ) ) ( string_data ( vec_at [String] got - no 1 ) ) )

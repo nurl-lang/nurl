@@ -1706,6 +1706,20 @@ sys.exit(0 if ok_a and ok_b else 1)
 EOF3
 then ok "Shared T is a cell share: a Ring handle's program accepted; a payload holding a view, raw text, or itself left out with its reason (AGORA-1187)"
 else bad "Shared T as a cell share (AGORA-1187)"; head -3 "$NC/shared_handle_is_a_cell.out" "$NC/shared_handle_of_a_view_left_out.out"; fi
+# A match on an enum whose variants carry nothing: its arms a chain of
+# choices (`.ite .any`), a default run where a variant has none; every
+# function proved (AGORA-1187)
+cp packages/nurl-cert/tests/plain_enum_matched.nu "$NC/"
+"$C" certify "$NC/plain_enum_matched.nu" "${CA[@]}" > "$NC/pem.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/pem.out" | grep -q "^accepted" \
+    && python3 - "$NC/plain_enum_matched.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+fs = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+sys.exit(0 if all(fs.get(n) == "proved" for n in ("name", "code", "main")) else 1)
+EOF3
+then ok "a match on an enum whose variants carry nothing: a chain of choices, every function proved (AGORA-1187)"
+else bad "a match on an enum whose variants carry nothing (AGORA-1187, certify rc $crc)"; head -3 "$NC/pem.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
