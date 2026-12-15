@@ -134625,6 +134625,13 @@ unsafe @ __dce_print_range i from i to → v {
     ^ T
 }
 
+// Is ln a `--slot-names` note (`; nurl.slot %rN name line`)? A leaf's
+// notes name the leaf's own bindings and lines: inlined, its slots become
+// the caller's (or new ones), so its notes go, and those slots are left
+// unnamed rather than tied to a caller's binding by name and line
+// (CodeRabbit).
+@ __rv_slot_note s ln → b { ^ != 0 ( nurl_str_starts ln `  ; nurl.slot ` ) }
+
 // t with a call of a leaf inlined — the first after the `skip` calls of
 // leaves before it, which stay — the leaf's names suffixed `.ik`; `-` when
 // there is no such call, `` when the call is not one this takes.
@@ -134655,7 +134662,7 @@ unsafe @ __dce_print_range i from i to → v {
         : ~ i op + f 11
         ~ & < op n != ( slice_byte tv op ) 40 { = op + op 1 }
         ? & > op f < op q {
-            ? & >= ( nurl_str_find ( __span_dup t ls f ) `call ` ) 0 > ( strlen ( nurl_sym_get g_rv_leaf ( __span_dup t + f 11 op ) ) ) 0 {
+            ? & >= ( nurl_str_find ( __span_dup t ls f ) `call ` ) 0 > ( nurl_sym_len g_rv_leaf ( __span_dup t + f 11 op ) ) 0 {
                 ? == seen skip {
                     = cs ls
                     = ce q
@@ -134761,7 +134768,7 @@ unsafe @ __dce_print_range i from i to → v {
                     } {}
                 } {}
             } {}
-            ? ( __rv_names_in ln d ) {
+            ? & ! ( __rv_slot_note ln ) ( __rv_names_in ln d ) {
                 : b isas != 0 ( nurl_str_starts ln `  call void @llvm.assume(i1 true) [` )
                 : b rebuild & & entry > ( strlen ldv ) 0 | | >= ( nurl_str_find ln ` = icmp ` ) 0 >= ( nurl_str_find ln ` = select ` ) 0 >= ( nurl_str_find ln ` = insertvalue ` ) 0
                 ? ! | | isas rebuild vst { = ok F } {}
@@ -134801,7 +134808,7 @@ unsafe @ __dce_print_range i from i to → v {
             ? != 0 ( nurl_str_starts ln `  store %Vec__` ) {
                 = vst >= ( nurl_sym_int sq ( __rv_lastw ln ) ) 0
             } {}
-            ? & ! vst ! ( __rv_names_in ln d ) {
+            ? & & ! vst ! ( __rv_names_in ln d ) ! ( __rv_slot_note ln ) {
                 : s ldv ( __rv_def ln )
                 : b mapped & > ( strlen ldv ) 0 ! ( seq ( nurl_sym_get m ldv ) ( nurl_str_cat ldv sfx ) )
                 ? >= ( nurl_str_find ln ` = alloca ` ) 0 {

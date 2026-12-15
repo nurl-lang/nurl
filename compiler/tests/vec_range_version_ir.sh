@@ -140,6 +140,12 @@ fn "$WORK/a.ll" sum_cells > "$WORK/sc.ll"
 eq "sum_cells: the loop-free leaf cell is inlined" "$(cnt "$WORK/sc.ll" '@__nurl_fn\.cell\(')" 0
 eq "sum_cells: one guard" "$(cnt "$WORK/sc.ll" '^loop_check_[0-9]+\.rvg:$')" 1
 eq "sum_cells: the leaf's read and its own, in place" "$(cnt "$WORK/sc.ll" "$DIRECT")" 2
+# (--slot-names: the inlined leaf's own notes go with it — its slot is the
+# caller's, and a note would tie it to the leaf's binding by name and line)
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --slot-names "$SRC") > "$WORK/notes.ll" 2> /dev/null
+fn "$WORK/notes.ll" sum_cells > "$WORK/scn.ll"
+eq "--slot-names: sum_cells has only its own three notes" "$(cnt "$WORK/scn.ll" '; nurl\.slot ')" 3
+eq "--slot-names: the leaf cell is inlined there too" "$(cnt "$WORK/scn.ll" '@__nurl_fn\.cell\(')" 0
 fn "$WORK/a.ll" sum_named > "$WORK/sn.ll"
 eq "sum_named: a leaf parameter spelled like a type keeps the leaf a call" "$([ "$(cnt "$WORK/sn.ll" '@__nurl_fn\.cell_named\(')" -gt 0 ] && echo called)" called
 fn "$WORK/a.ll" sum_mixed > "$WORK/sm.ll"
