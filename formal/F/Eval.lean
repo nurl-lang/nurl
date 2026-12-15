@@ -257,13 +257,13 @@ def dropAt (m : Mem) (x : Var) : Option (Nat → Bool) :=
     goes, whichever way the run ended. -/
 def closeScope (x : Var) : Outcome → Outcome
   | .ok m1 => match dropAt m1 x with
-    | some a' => .ok (sweepIf (m1.st x) ({ m1 with alloc := a' }.remove x))
+    | some a' => .ok (sweepL (m1.st x) ({ m1 with alloc := a' }.remove x))
     | none => .stuck
   | .panic m1 p => match dropAt m1 x with
     | some a' => .panic ({ m1 with alloc := a' }.remove x) p
     | none => .stuck
   | .exit m1 n => match dropAt m1 x with
-    | some a' => .exit (sweepIf (m1.st x) ({ m1 with alloc := a' }.remove x)) n
+    | some a' => .exit (sweepL (m1.st x) ({ m1 with alloc := a' }.remove x)) n
     | none => .stuck
   | o => o
 
@@ -278,7 +278,7 @@ def closeBlock : Outcome → Outcome
     owns nothing, and an exit does not cross a call. -/
 def closeRbind (p : Var) : Outcome → Outcome
   | .ok m1 => match m1.st p with
-    | some ⟨false, _⟩ => .ok (sweepIf (m1.st p) (m1.remove p))
+    | some ⟨false, _⟩ => .ok (sweepL (m1.st p) (m1.remove p))
     | _ => .stuck
   | .panic m1 q => match m1.st p with
     | some ⟨false, _⟩ => .panic (m1.remove p) q
@@ -376,7 +376,7 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
     | some (.ok v o m1) =>
       if (m.st x).isSome then
         match dropAt m1 x with
-        | some a' => .ok (sweepIf (m1.st x) ({ m1 with alloc := a' }.set x ⟨o, some v⟩))
+        | some a' => .ok (sweepL (m1.st x) ({ m1 with alloc := a' }.set x ⟨o, some v⟩))
         | none => .stuck
       else .stuck
     | none => .stuck
@@ -908,50 +908,91 @@ theorem VRhs.eval_blk {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (he : r.eval 
     have := VRhs.eval_sound_blk (fun _ hc => by cases hc) he
     exact this.2.2
 
-/-- **A binding of a right-hand side's value keeps every block reached**,
-    where the slot it overwrites referred to nothing (a fresh binding's, or
-    an assignment whose old value held no reference). -/
-theorem Good.bind {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (hg : Good m)
+/-- **A binding of a right-hand side's value keeps every block reached**
+    but those only the slot it overwrites referred to. -/
+theorem Good.bindH {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (hg : Good m)
     (he : r.eval m = some (.ok v o m1)) {x : Var} (a : Nat → Bool)
-    (hx : slotHasRef (m.st x) = false ∨ slotHasRef (m1.st x) = false)
     (hT : SInv ({ m1 with alloc := a }.set x ⟨o, some v⟩)) :
-    Swept ({ m1 with alloc := a }.set x ⟨o, some v⟩) := by
+    ∀ k bl, ({ m1 with alloc := a }.set x ⟨o, some v⟩).blk k = some bl →
+      (slotHasRef (m.st x) = false ∨ slotRefers m1.blk k (m1.st x) = false) →
+      reachedS ({ m1 with alloc := a }.set x ⟨o, some v⟩) k = true := by
+  intro k bl hk hx
   have hT0 : ({ m1 with alloc := a }.set x ⟨o, some v⟩).blk = m1.blk := rfl
   have hTst : ∀ y, ({ m1 with alloc := a }.set x ⟨o, some v⟩).st y = if y = x then some ⟨o, some v⟩ else m1.st y := by
     intro y; simp [Mem.set, upd]
-  refine Swept.transfer hg.toSwept hT (fun k bl hk => ?_) (fun k bl y hk hk0 hy hsr => ?_)
-  · rw [hT0] at hk
-    rcases VRhs.eval_blk he with hb | ⟨bs, rfl, hfr, rfl, rfl⟩
-    · exact .inl (by rw [← hb]; exact hk)
-    · by_cases hkn : k = m.nid + 2
-      · subst hkn
-        refine .inr ⟨x, ?_⟩
-        rw [hTst, if_pos rfl]
-        simp [slotRefers, Val.anyS, refersB, partRefers, staticIds, hT0, slitStore, upd,
-          Blk.rd, Blk.tree, Val.ids]
-      · exact .inl (by simpa [slitStore, upd, hkn] using hk)
-  · have hkk : m1.blk k = m.blk k := by
-      rw [hT0] at hk; rw [hk, hk0]
+  have hreach : (∃ y, slotRefers ({ m1 with alloc := a }.set x ⟨o, some v⟩).blk k
+      (({ m1 with alloc := a }.set x ⟨o, some v⟩).st y) = true) →
+      reachedS ({ m1 with alloc := a }.set x ⟨o, some v⟩) k = true := by
+    rintro ⟨y, hy⟩
+    have hy' : y < ({ m1 with alloc := a }.set x ⟨o, some v⟩).nv := by
+      cases hst : ({ m1 with alloc := a }.set x ⟨o, some v⟩).st y with
+      | none => rw [hst] at hy; simp [slotRefers] at hy
+      | some sl => exact Nat.lt_of_not_le fun hc => by rw [hT.nv y hc] at hst; cases hst
+    exact List.any_eq_true.mpr ⟨y, List.mem_range.mpr hy', hy⟩
+  rw [hT0] at hk
+  rcases VRhs.eval_blk he with hb | ⟨bs, rfl, hfr, rfl, rfl⟩
+  · -- an old block: reached before by a slot that still refers to it
+    have hk0 : m.blk k = some bl := by rw [← hb]; exact hk
+    have hr := hg.toSwept k bl hk0
+    unfold reachedS at hr
+    obtain ⟨y, -, hsr⟩ := List.any_eq_true.mp hr
     have hcongr : ∀ sl, slotRefers ({ m1 with alloc := a }.set x ⟨o, some v⟩).blk k sl = slotRefers m.blk k sl :=
-      fun sl => by rw [slotRefers_congr (B := m.blk) (by rw [hT0, hkk])]
+      fun sl => slotRefers_congr (by rw [hT0, hk, hk0]) sl
+    apply hreach
     rcases VRhs.eval_refs he y with hl | ⟨hmy, rfl⟩
     · have h1 := hl m.blk k hsr
       by_cases hyx : y = x
       · subst hyx
         rcases hx with hx | hx
         · rw [slotRefers_of_noRef hx] at hsr; cases hsr
-        · rw [slotRefers_of_noRef hx] at h1; cases h1
+        · rw [slotRefers_congr (B := m.blk) (by rw [hk, hk0])] at hx; rw [hx] at h1; cases h1
       · exact ⟨y, by rw [hTst, if_neg hyx, hcongr]; exact h1⟩
     · exact ⟨x, by rw [hTst, if_pos rfl, hcongr, ← hmy]; exact hsr⟩
+  · by_cases hkn : k = m.nid + 2
+    · -- the literal's new block: the binding views it
+      subst hkn
+      apply hreach
+      refine ⟨x, ?_⟩
+      rw [hTst, if_pos rfl]
+      simp [slotRefers, Val.anyS, refersB, partRefers, staticIds, hT0, slitStore, upd,
+        Blk.rd, Blk.tree, Val.ids]
+    · have hk0 : m.blk k = some bl := by simpa [slitStore, upd, hkn] using hk
+      have hr := hg.toSwept k bl hk0
+      unfold reachedS at hr
+      obtain ⟨y, -, hsr⟩ := List.any_eq_true.mp hr
+      have hkk : (slitStore m bs).blk k = m.blk k := by simp [slitStore, upd, hkn]
+      have hcongr : ∀ sl, slotRefers ({ slitStore m bs with alloc := a }.set x ⟨false, some (.view (m.nid + 1) 0 bs.length)⟩).blk k sl
+          = slotRefers m.blk k sl := fun sl => slotRefers_congr (by rw [hT0, hkk]) sl
+      apply hreach
+      by_cases hyx : y = x
+      · subst hyx
+        rcases hx with hx | hx
+        · rw [slotRefers_of_noRef hx] at hsr; cases hsr
+        · rw [slotRefers_congr (B := m.blk) hkk] at hx
+          exact absurd hsr (by simpa [slitStore] using hx)
+      · exact ⟨y, by rw [hTst, if_neg hyx, hcongr]; simpa [slitStore] using hsr⟩
 
-/-- A binding's end keeps every block reached, where it referred to nothing. -/
-theorem Good.remove {m : Mem} (hg : Good m) {x : Var} (a : Nat → Bool) (hx : slotHasRef (m.st x) = false) :
-    Swept ({ m with alloc := a }.remove x) := by
-  have hT : SInv ({ m with alloc := a }.remove x) := (hg.1.alloc a).remove x
-  refine Swept.transfer hg.toSwept hT (fun k bl hk => .inl hk) (fun k bl y hk hk0 hy hsr => ?_)
+/-- A binding over a slot that referred to nothing keeps every block reached. -/
+theorem Good.bind {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (hg : Good m)
+    (he : r.eval m = some (.ok v o m1)) {x : Var} (a : Nat → Bool)
+    (hx : slotHasRef (m.st x) = false ∨ slotHasRef (m1.st x) = false)
+    (hT : SInv ({ m1 with alloc := a }.set x ⟨o, some v⟩)) :
+    Swept ({ m1 with alloc := a }.set x ⟨o, some v⟩) := fun k bl hk =>
+  Good.bindH hg he a hT k bl hk (hx.imp id fun h => slotRefers_of_noRef h)
+
+/-- A binding's end keeps every block reached but those it referred to. -/
+theorem Good.removeH {m : Mem} (hg : Good m) {x : Var} (a : Nat → Bool) :
+    ∀ k bl, ({ m with alloc := a }.remove x).blk k = some bl →
+      slotRefers ({ m with alloc := a }.remove x).blk k (m.st x) = false →
+      reachedS ({ m with alloc := a }.remove x) k = true := by
+  intro k bl hk hnr
+  have hr := hg.toSwept k bl hk
+  unfold reachedS at hr ⊢
+  obtain ⟨y, hy, hsr⟩ := List.any_eq_true.mp hr
+  refine List.any_eq_true.mpr ⟨y, hy, ?_⟩
   by_cases hyx : y = x
-  · subst hyx; rw [slotRefers_of_noRef hx] at hsr; cases hsr
-  · exact ⟨y, by simpa [Mem.remove, upd, hyx] using hsr⟩
+  · subst hyx; exact absurd hsr (by simpa using hnr)
+  · simpa [Mem.remove, upd, hyx] using hsr
 
 /-- A push keeps every block reached: the pushed value is flat, and the
     `Vec` keeps its elements. -/
@@ -1166,7 +1207,7 @@ theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h 
       obtain ⟨sl, hsl, hd'⟩ := dropAt_sound hd
       have hg1 := NRun.good h hg
       dsimp only
-      rw [sweepIf_eq ((hg1.1.alloc a').remove x) (fun hn => hg1.remove a' hn)]
+      rw [sweepL_eq ((hg1.1.alloc a').remove x) (hg1.removeH a')]
       exact (NRun.scope x h).trans (.single (Step.scopeSkip hsl hd') ((hg1.1.alloc a').remove x))
   | panic m1 p =>
     simp only [closeScope]
@@ -1184,7 +1225,7 @@ theorem Agrees.scope {P : Prog} {m : Mem} {s : Stmt} (x : Var) {o : Outcome} (h 
       obtain ⟨m2, s2, e, h2, hx, he⟩ := h
       have hg1 := NRun.good he (NRun.good h2 hg)
       dsimp only
-      rw [sweepIf_eq ((hg1.1.alloc a').remove x) (fun hn => hg1.remove a' hn)]
+      rw [sweepL_eq ((hg1.1.alloc a').remove x) (hg1.removeH a')]
       exact ⟨m2, .scope x s2, .scope x e, NRun.scope x h2, .scope hx,
         (NRun.scope x he).trans (.single (Step.scopeSkip hsl hd') ((hg1.1.alloc a').remove x))⟩
   | fuel => trivial
@@ -1200,7 +1241,7 @@ theorem Agrees.rbind {P : Prog} {m : Mem} {s : Stmt} (p : Var) {o : Outcome} (h 
     split
     · rename_i w hp
       have hg1 := NRun.good h hg
-      rw [sweepIf_eq (hg1.1.remove p) (fun hn => hg1.remove m1.alloc hn)]
+      rw [sweepL_eq (hg1.1.remove p) (hg1.removeH m1.alloc)]
       exact (NRun.liftOk (C := .rbind p) Step.rbindIn h).trans (.single (Step.rbindSkip hp) (hg1.1.remove p))
     · trivial
   | panic m1 q =>
@@ -1366,7 +1407,7 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
           have hT : SInv ({ m1 with alloc := a' }.set x ⟨o, some v⟩) :=
             (hi1.alloc a').set (show x < m1.nv by rw [hnv]; exact hlt) _
           dsimp only
-          rw [sweepIf_eq hT (fun hn => Good.bind hg he a' (.inr hn) hT)]
+          rw [sweepL_eq hT (fun k bl hk hnr => Good.bindH hg he a' hT k bl hk (.inr hnr))]
           exact (guard_pre r.checks hg).trans (.single hs hT)
       · simp [hx, Agrees]
   | k + 1, m, .push x y, hg => by

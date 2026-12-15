@@ -526,8 +526,9 @@ theorem sweepS_idem {m : Mem} (h : SInv m) : sweepS (sweepS m) = sweepS m := by
 A2 sweeps after every step, but a step whose store lost no slot that
 referred to a block (a share, or a view of a literal's text) leaves every
 block reached: the sweep finds nothing. The evaluator sweeps only after the
-steps that drop such a slot (`F.sweepIf`), so a run that binds and drops
-numbers, structs or `Vec`s of them never computes a sweep. -/
+steps that drop such a slot, and only what it referred to (`F.sweepL`), so a
+run that binds and drops numbers, structs or `Vec`s of them never computes
+a sweep. -/
 
 /-- A part of a value that may refer to a block. -/
 def isRefPart : Val → Bool
@@ -541,18 +542,6 @@ def isRefPart : Val → Bool
 def slotHasRef : Option Slot → Bool
   | some ⟨_, some v⟩ => Val.anyS isRefPart v
   | _ => false
-
-/-- The evaluator's sweep after a step that dropped (or overwrote) the slot
-    `old`: the sweep when `old` may have referred to a block, nothing else. -/
-def sweepIf (old : Option Slot) (m : Mem) : Mem := if slotHasRef old then sweepS m else m
-
-/-- A dropped slot that held nothing, or a number, sweeps nothing (the
-    generated equations' `simp` reads a numeric function's run past it). -/
-@[simp] theorem sweepIf_none (m : Mem) : sweepIf none m = m := rfl
-
-@[simp] theorem sweepIf_empty (o : Bool) (m : Mem) : sweepIf (some ⟨o, none⟩) m = m := rfl
-
-@[simp] theorem sweepIf_int (o : Bool) (n : Nat) (m : Mem) : sweepIf (some ⟨o, some (.int n)⟩) m = m := rfl
 
 theorem partRefers_ref {k : Nat} {ids : List Nat} {u : Val} (h : partRefers k ids u = true) :
     isRefPart u = true := by
@@ -609,15 +598,6 @@ theorem Swept.of_sweepS {m : Mem} (hs : SInv m) (h : sweepS m = m) : Swept m := 
   have := sweepF_blk_reached hk'
   rwa [h] at this
 
-/-- `sweepIf` is the sweep where the dropped slot referred to nothing and
-    the store kept every block reached. -/
-theorem sweepIf_eq {old : Option Slot} {m : Mem} (hs : SInv m)
-    (h : slotHasRef old = false → Swept m) : sweepIf old m = sweepS m := by
-  unfold sweepIf
-  cases hr : slotHasRef old
-  · simp only [Bool.false_eq_true, ite_false]; exact (sweepS_self hs (h hr)).symm
-  · rfl
-
 /-- Reachability depends on the blocks only through the block itself. -/
 theorem slotRefers_congr {B B' : Nat → Option Blk} {k : Nat} (h : B' k = B k) (sl : Option Slot) :
     slotRefers B' k sl = slotRefers B k sl := by
@@ -647,5 +627,77 @@ theorem Swept.transfer {m m' : Mem} (h : Swept m) (hs' : SInv m')
     obtain ⟨y, hy, hsr⟩ := List.any_eq_true.mp hr
     exact hreach k (hkeep k bl y hk hk0 (List.mem_range.mp hy) hsr)
   · exact hreach k hnew
+
+/-! ### The sweep of what a dropped slot referred to
+
+A2's sweep after a step frees every block nothing reaches. On a store whose
+every block was reached before the step, the only blocks the step can leave
+unreached are those the slot it dropped referred to. The evaluator sweeps
+just those (`F.sweepL`): on such a store it is A2's sweep
+(`F.sweepL_eq`), and on any other store it frees nothing the dropped slot
+did not refer to, so a function's run leaves the blocks of the store it
+was given as they were (`F.Frame`). -/
+
+/-- Does the sweep after dropping `old` remove block `k`: one it referred to
+    that nothing reaches now. -/
+def dropK (old : Option Slot) (m : Mem) (k : Nat) : Bool :=
+  (m.blk k).isSome && slotRefers m.blk k old && !reachedS m k
+
+/-- ... and does it free address `i`: owned by such a block. -/
+def dropI (old : Option Slot) (m : Mem) (i : Nat) : Bool :=
+  (List.range m.nid).any (fun k => dropK old m k && match m.blk k with
+    | some bl => bl.tree.ids.contains i
+    | none => false)
+
+/-- **The evaluator's sweep after a step that dropped `old`**: nothing when
+    `old` held no part that may refer to a block, else the blocks it referred
+    to that nothing reaches, and the addresses they own. -/
+def sweepL (old : Option Slot) (m : Mem) : Mem :=
+  if slotHasRef old then
+    { m with alloc := fun i => m.alloc i && !dropI old m i,
+             blk := fun k => if dropK old m k then none else m.blk k }
+  else m
+
+@[simp] theorem sweepL_none (m : Mem) : sweepL none m = m := rfl
+
+@[simp] theorem sweepL_empty (o : Bool) (m : Mem) : sweepL (some ⟨o, none⟩) m = m := rfl
+
+@[simp] theorem sweepL_int (o : Bool) (n : Nat) (m : Mem) : sweepL (some ⟨o, some (.int n)⟩) m = m := rfl
+
+/-- **`sweepL` is A2's sweep** on a store whose every block but those `old`
+    referred to is reached. -/
+theorem sweepL_eq {old : Option Slot} {m : Mem} (hs : SInv m)
+    (h : ∀ k bl, m.blk k = some bl → slotRefers m.blk k old = false → reachedS m k = true) :
+    sweepL old m = sweepS m := by
+  unfold sweepL
+  cases hr : slotHasRef old
+  · simp only [Bool.false_eq_true, ite_false]
+    refine (sweepS_self hs fun k bl hk => h k bl hk (slotRefers_of_noRef hr)).symm
+  · simp only [ite_true]
+    rw [sweepS_eq_sweepF hs]
+    have hd : ∀ k, dropK old m k = ((m.blk k).isSome && !reachedS m k) := by
+      intro k
+      unfold dropK
+      cases hk : m.blk k with
+      | none => rfl
+      | some bl =>
+        cases hre : reachedS m k
+        · cases hsr : slotRefers m.blk k old
+          · rw [h k bl hk hsr] at hre; cases hre
+          · rfl
+        · simp
+    have hb : (fun k => if dropK old m k then none else m.blk k) = (fun k => if reachedS m k then m.blk k else none) := by
+      funext k
+      rw [hd k]
+      cases hk : m.blk k <;> cases reachedS m k <;> rfl
+    have ha : (fun i => m.alloc i && !dropI old m i) = (fun i => m.alloc i && !unreachedS m i) := by
+      funext i
+      congr 2
+      unfold dropI unreachedS
+      congr 1
+      funext k
+      rw [hd k]
+      cases hk : m.blk k <;> cases reachedS m k <;> simp
+    simp only [sweepF, hb, ha]
 
 end F
