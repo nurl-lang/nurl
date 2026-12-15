@@ -1971,6 +1971,7 @@ unsafe @ __strip_spaces s t → s {
             ( nurl_lex_advance lex )
             : ~ s mangle_sfx ``
             : ~ b has_tparam_arg F
+            : ~ b unbound_arg F
             // How many type arguments this application supplies. The
             // generic FUNCTION call path has counted them for years
             // ("declares 1 type parameter(s) (T) but this call supplies
@@ -2013,7 +2014,13 @@ unsafe @ __strip_spaces s t → s {
                     ( lint_note_used ta )
                     ? ( is_ident_tok ta_tt ) { ( __vis_check_targ lex ta ) } {}
                     ( nurl_lex_advance lex )
-                    ? ( is_tparam_like ta ) { = has_tparam_arg T } {}
+                    ? ( is_tparam_like ta ) {
+                        = has_tparam_arg T
+                        // (still a type parameter, or a declared type
+                        // spelled like one — `: P { … }`: the names in scope
+                        // tell, as ensure_struct_instantiated asks them)
+                        ? ( __ta_unbound ta ) { = unbound_arg T } {}
+                    } {}
                     = ta_count + ta_count 1
                     = mangle_sfx ( nurl_str_cat mangle_sfx
                     ( nurl_str_cat `__` ( mangle_src_word ta ) ) ) }
@@ -2040,7 +2047,9 @@ unsafe @ __strip_spaces s t → s {
             // instance it alone names is made here, the first time the
             // body's code names it.
             : s __pt_mg ( nurl_str_cat sname mangle_sfx )
-            ? ! has_tparam_arg { ( __inst_on_demand lex __pt_at sname __pt_mg ) } {}
+            // (not over a type parameter no name in scope binds; a declared
+            // struct spelled like one, `( Box P )`, is concrete)
+            ? ! unbound_arg { ( __inst_on_demand lex __pt_at sname __pt_mg ) } {}
             ^ ( nurl_str_cat `%` __pt_mg )
         }
         { ( die lex ( nurl_str_cat3 `a parenthesised type must open with '@' or a type name, found ` ( tok_here lex ) `. There are exactly two parenthesised forms: a closure type '( @ ret params )' — the RETURN type first, as in '( @ i i )' for a closure taking an i and returning one — and a generic instantiation '( Name T )', as in '( Vec i )' or '( Channel String )'. Parentheses are not grouping here; a plain type needs none.` ) ) ^ ( nurl_str_cat `i64` `` ) }
@@ -106897,11 +106906,17 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
     } {}
 }
 
+// Is the bare type argument `ta` a type parameter no name in scope binds
+// (a template's `A`), not a declared type spelled like one (`: P { … }`)?
+@ __ta_unbound s ta → b { ^ ( is_abstract_tparam g_root_syms ta ) }
+
 // Make the instance the type application at `at` (up to the lexer's place)
 // names, as the pre-scan would have, from where a function's code names it
 // (AGORA-1282): the pre-scan reads declarations and headers, not bodies.
 @ __inst_on_demand i lex i at s sname s mangled → v {
     ? != 0 ( nurl_sym_len2 g_struct_inst_syms mangled `__done` ) { ^ } {}
+    // (an application already found abstract: a template's own `( Box A )`)
+    ? != 0 ( nurl_sym_len2 g_struct_inst_syms mangled `__abstract` ) { ^ } {}
     ? == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` ) { ^ } {}
     // (only a file's own text: a `<…>` text — a signature probe, an
     // instance's rescan or field list — is the pre-scan's, or names no
@@ -107037,6 +107052,8 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
                 ? __in_fn {
                     : s __def ( nurl_print_buf_stop )
                     ( nurl_print_buf_insert 1 __def )
+                    // (`__def`, the frame's copy, is released where its scope
+                    // ends: an owned return bound to a name)
                 } {}
                 ( nurl_lex_free lex2 )
                 = g_vis_inst_targs __saved_vta
