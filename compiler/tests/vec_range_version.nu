@@ -18,7 +18,7 @@
 // keeps. A scalar element is read or written in the copy as it is; any
 // other stays a call (AGORA-1276).
 // Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4, -1, 1017, 36, 8, -1, 6, 360,
-// 0, 105, 27, 19, 630, 8, 2, 43, 19, 30780, 30 and 552.
+// 0, 105, 27, 19, 630, 8, 2, 43, 19, 30780, 30, 552 and 300.
 
 $ `stdlib/core/vec.nu`
 
@@ -317,6 +317,21 @@ $ `stdlib/core/vec.nu`
     ^ t
 }
 
+// a leaf that writes through the Vec it takes keeps the write, inlined
+// or not (CodeRabbit): each cell is bumped, then read
+@ set_cell ( Vec i ) g i k i x → v { ( vec_put [i] g k x ) }
+
+@ bump_all ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        ( set_cell g k + ( vec_at [i] g k ) 1 )
+        = t + t ( vec_at [i] g k )
+        = k + k 1
+    }
+    ^ t
+}
+
 // not a leaf: it calls a function of the program's, and stays a call
 @ twice i v → i { ^ * v 2 }
 
@@ -416,5 +431,9 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int t ) )
     ( nurl_println ( nurl_str_int ( sum_doubled bg LW ) ) )
     ( nurl_println ( nurl_str_int ( sum_cells bg * LW LH ) ) )
+    : ( Vec i ) bz ( vec_new [i] )
+    = r 0
+    ~ < r * LW LH { ( vec_push [i] bz r ) = r + r 1 }
+    ( nurl_println ( nurl_str_int ( bump_all bz * LW LH ) ) )
     ^ 0
 }

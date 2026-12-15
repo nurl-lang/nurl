@@ -134528,8 +134528,20 @@ unsafe @ __dce_print_range i from i to → v {
 // or writes a Vec's element? Short, and it names the library's accessors.
 @ __rv_leafish i st i en → b {
     ? | | != 0 g_dbg_enabled != 0 g_split_n > - en st 16384 { ^ F } {}
-    ? >= ( __rv_mfind st en `@__nurl_fn.vec_at_loc__` 11 ) 0 { ^ T } {}
-    ^ >= ( __rv_mfind st en `@__nurl_fn.vec_put_loc__` 11 ) 0
+    // (a leaf takes a Vec: its header, one line, is read first, and the
+    // body only when the header names one — most functions take none)
+    : i he ( __rv_mfind st en `\n` 0 )
+    ? | < he 0 < ( __rv_mfind st he `%Vec__` 1 ) 0 { ^ F } {}
+    // (one pass over the body for the accessors' common prefix, not one
+    // per accessor: a body that names neither is read once)
+    : ~ i p he
+    ~ < p en {
+        : i r ( __rv_mfind p en `@__nurl_fn.vec_` 0 )
+        ? < r 0 { ^ F } {}
+        ? | ( __fold_at + r 15 `at_loc__` 8 ) ( __fold_at + r 15 `put_loc__` 9 ) { ^ T } {}
+        = p + r 15
+    }
+    ^ F
 }
 
 // The function [a, b) of fd with its leaf calls inlined (__rv_inline1,
@@ -134580,6 +134592,20 @@ unsafe @ __dce_print_range i from i to → v {
         = e b
     }
     ^ ``
+}
+
+// Do the lines of t in [a, b) leave the caller's slot `sl` as it is: no
+// store to it, and no call but an assumption that could reach it?
+@ __rv_still_between s t i a i b s sl → b {
+    : ~ i p a
+    ~ < p b {
+        : i q ( __ha_line_end t p b )
+        : s ln ( __span_dup t p q )
+        ? & >= ( nurl_str_find ln `call ` ) 0 == 0 ( nurl_str_starts ln `  call void @llvm.assume(` ) { ^ F } {}
+        ? & != 0 ( nurl_str_starts ln `  store ` ) ( seq ( __rv_lastw ln ) sl ) { ^ F } {}
+        = p + q 1
+    }
+    ^ T
 }
 
 // t with its first call of a leaf inlined, the leaf's names suffixed
@@ -134651,23 +134677,35 @@ unsafe @ __dce_print_range i from i to → v {
         : s av ( __rv_lastw aa )
         : b byctl != 0 ( nurl_str_ends pn `.ctl` )
         ? | byctl != 0 ( nurl_str_starts pp `%Vec__` ) {
-            // (the caller's slot the Vec was read from)
+            // (the caller's slot the Vec was read from — and nothing on the
+            // way from that read to the call may change the slot: a later
+            // argument's `inout` would hand the call the Vec read before
+            // it and the inlined body the one after — CodeRabbit)
             ? == 0 ( nurl_str_starts aa `%Vec__` ) { = ok F } {}
             : s ld ( nurl_str_cat3 `\n  ` av ` = load %Vec__` )
             : i li ( nurl_str_find t ld )
             ? < li 0 { = ok F } {
                 : i le ( __ha_line_end t + li 1 n )
                 : s sl ( __rv_lastw ( __span_dup t + li 1 le ) )
-                ( nurl_sym_set d pn `1` )
-                // (the Vec the leaf stores: rebuilt from `%v.ctl`, or `%v`)
+                ? ! ( __rv_still_between t + le 1 cs sl ) { = ok F } {}
+                // (a `.ctl` goes, with the lines rebuilding the Vec from
+                // it; a Vec taken itself is, where it is used, the value
+                // the call was handed)
+                ? byctl { ( nurl_sym_set d pn `1` ) } { ( nurl_sym_set m pn av ) }
+                // (the Vec the leaf stores to its slot: rebuilt from
+                // `%v.ctl`, or `%v`)
                 ( nurl_sym_set vs ? byctl ( nurl_str_slice pn 0 - ( strlen pn ) 4 ) pn sl )
             }
         } { ( nurl_sym_set m pn av ) }
         = j + j 1
     }
-    // The leaf's lines: those naming what goes go too, and only in its
-    // entry block or as an assumption; its store of a rebuilt Vec names
-    // the slot that becomes the caller's.
+    // The leaf's lines: those naming what goes go too — only the lines
+    // that rebuild the Vec in its entry block (an `icmp`, a `select`, an
+    // `insertvalue`), its store to its slot, and assumptions; any other
+    // use (an access handed the Vec itself) leaves the leaf a call
+    // (CodeRabbit). Its store of the Vec names the slot that becomes the
+    // caller's, and the leaf may store to that slot nothing else.
+    : i sq ( nurl_sym_new )
     : ~ b entry T
     : ~ i lp + h 1
     : i lend ( __rv_last_close lf )
@@ -134679,15 +134717,28 @@ unsafe @ __dce_print_range i from i to → v {
             ( nurl_sym_set m ( nurl_str_cat `%` lb ) ( nurl_str_cat3 `%` lb sfx ) )
         } {
             : s ldv ( __rv_def ln )
-            ? ( __rv_names_in ln d ) {
-                ? & ! entry == 0 ( nurl_str_starts ln `  call void @llvm.assume(i1 true) [` ) { = ok F } {}
-                ? > ( strlen ldv ) 0 { ( nurl_sym_set d ldv `1` ) } {}
+            : b isst != 0 ( nurl_str_starts ln `  store ` )
+            : ~ b vst F
+            ? isst {
+                : s tgt ( __rv_lastw ln )
+                // (a store to the Vec's slot: the one that fills it, else none)
+                ? >= ( nurl_sym_int sq tgt ) 0 { = ok F } {}
                 ? != 0 ( nurl_str_starts ln `  store %Vec__` ) {
                     : i sc ( nurl_str_find ln `, ` )
-                    : s sv ( __rv_lastw ( nurl_str_slice ln 0 sc ) )
-                    : s sv2 ( nurl_sym_get vs sv )
-                    ? > ( strlen sv2 ) 0 { ( nurl_sym_set m ( __rv_lastw ln ) sv2 ) } {}
+                    : s sv2 ( nurl_sym_get vs ( __rv_lastw ( __span_dup ln 0 sc ) ) )
+                    ? > ( strlen sv2 ) 0 {
+                        ? ! entry { = ok F } {}
+                        ( nurl_sym_set m tgt sv2 )
+                        ( nurl_sym_set sq tgt `1` )
+                        = vst T
+                    } {}
                 } {}
+            } {}
+            ? ( __rv_names_in ln d ) {
+                : b isas != 0 ( nurl_str_starts ln `  call void @llvm.assume(i1 true) [` )
+                : b rebuild & & entry > ( strlen ldv ) 0 | | >= ( nurl_str_find ln ` = icmp ` ) 0 >= ( nurl_str_find ln ` = select ` ) 0 >= ( nurl_str_find ln ` = insertvalue ` ) 0
+                ? ! | | isas rebuild vst { = ok F } {}
+                ? > ( strlen ldv ) 0 { ( nurl_sym_set d ldv `1` ) } {}
             } {
                 ? > ( strlen ldv ) 0 {
                     ? < ( nurl_sym_int m ldv ) 0 { ( nurl_sym_set m ldv ( nurl_str_cat ldv sfx ) ) } {}
@@ -134697,7 +134748,13 @@ unsafe @ __dce_print_range i from i to → v {
         }
         = lp + q 1
     }
-    ? ! ok { ^ `` } {}
+    ? ! ok {
+        ( nurl_sym_free d )
+        ( nurl_sym_free vs )
+        ( nurl_sym_free sq )
+        ( nurl_sym_free m )
+        ^ ``
+    } {}
     // The leaf's body, renamed; its allocas, for the caller's entry.
     : ~ s body ``
     : ~ s allocs ``
@@ -134712,7 +134769,11 @@ unsafe @ __dce_print_range i from i to → v {
             = cur ( nurl_str_cat ( nurl_str_slice ln 0 - ( strlen ln ) 1 ) sfx )
             = body ( nurl_str_cat3 body cur `:\n` )
         } {
-            ? ! ( __rv_names_in ln d ) {
+            : ~ b vst F
+            ? != 0 ( nurl_str_starts ln `  store %Vec__` ) {
+                = vst >= ( nurl_sym_int sq ( __rv_lastw ln ) ) 0
+            } {}
+            ? & ! vst ! ( __rv_names_in ln d ) {
                 : s ldv ( __rv_def ln )
                 : b mapped & > ( strlen ldv ) 0 ! ( seq ( nurl_sym_get m ldv ) ( nurl_str_cat ldv sfx ) )
                 ? >= ( nurl_str_find ln ` = alloca ` ) 0 {
@@ -134732,6 +134793,7 @@ unsafe @ __dce_print_range i from i to → v {
     }
     ( nurl_sym_free d )
     ( nurl_sym_free vs )
+    ( nurl_sym_free sq )
     ( nurl_sym_free m )
     ? | ! ok == 0 ( strlen rb ) { ^ `` } {}
     // The caller: allocas after `entry:`, the call replaced, phis that
