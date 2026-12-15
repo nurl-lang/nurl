@@ -1779,8 +1779,8 @@ else bad "a Shared handle as a cell share in C.Elab (AGORA-1187, certify rc $crc
 cp packages/nurl-cert/tests/number_field_handed_on.nu "$NC/"
 "$C" certify "$NC/number_field_handed_on.nu" "${CA[@]}" > "$NC/nfh.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/nfh.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/nfh.out" \
-    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("weight","show","main")) else 1)' "$NC/number_field_handed_on.cert/manifest.json"
-then ok "a field holding a number handed to a call: its projection, every function proved (AGORA-1187)"
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("weight","show","report","main")) else 1)' "$NC/number_field_handed_on.cert/manifest.json"
+then ok "a field holding a number handed to a call or written out: its projection, every function proved (AGORA-1187)"
 else bad "a field holding a number handed to a call (AGORA-1187, certify rc $crc)"; head -3 "$NC/nfh.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?

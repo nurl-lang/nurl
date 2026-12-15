@@ -3784,14 +3784,15 @@ def textOutP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     `nurl_print_int`, `nurl_eprint_int`, `nurl_eprintln_int`): it reads a
     number, nothing of memory past the read (a literal: nothing); a `let x`
     of it is refused (stricter: the translator falls through to a call,
-    which drops `x`). -/
+    which drops `x`). A field's number (AGORA-1187) is read through the
+    struct's pairs into a temporary first (`operandP`). -/
 def numOutP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
   match ops, x0 with
   | [o0], none => if o0 == kC then pure ([], rest) else do
       let y ← M.fresh
-      let e ← M.lift (operandE c o0)
-      pure ([], .letv y (.expr e) rest)
+      let (pre, e) ← operandP c o0
+      pure (pre, .letv y (.expr e) rest)
   | _, _ => M.fail
 
 /-- A fresh buffer copied from the text it reads (`string_from`;
