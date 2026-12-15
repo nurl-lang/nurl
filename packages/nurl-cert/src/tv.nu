@@ -1559,6 +1559,181 @@ $ `tv_core.nu`
     ^ | == b 37 == b 123
 }
 
+// (AGORA-1251) What a shuttle holds when a proven null was stored in it
+// (`shuttle_val`): no slot's index (`ll_map_has` reads a negative value as
+// none)
+: i TV_SH_NULL 1073741823
+
+// (AGORA-1251) Does function `callee` (`@name`) of module `m` publish "not
+// owned" as its last act on every return: a `ret` whose block's last call
+// is `__nurl_ret_owned_pub(i1 true, i64 X)` or `nurl_ret_owned_set(i64 X)`,
+// `X` the number 0 or a load of a slot of its own every store to which
+// stores 0? A caller's `nurl_ret_owned_get()` right after its call reads 0.
+@ __tv_pub0 LlMod m s callee → b {
+    ? | == 0 ( nurl_str_len callee ) != ( nurl_str_get callee 0 ) 64 { ^ F } {}
+    ? ! ( __tv_ret_pub_canonical m ) { ^ F } {}
+    : s nm ( nurl_str_slice callee 1 - ( nurl_str_len callee ) 1 )
+    : i nf ( vec_len [LlFn] . m fns )
+    : ~ i fi 0
+    : ~ i hit -1
+    ~ & < fi nf < hit 0 {
+        : LlFn cf ( vec_at [LlFn] . m fns fi )
+        ? != 0 ( nurl_str_eq ( string_data . cf name ) nm ) { = hit fi } {}
+        = fi + fi 1
+    }
+    ? < hit 0 { ^ F } {}
+    : LlFn f ( vec_at [LlFn] . m fns hit )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ i nret 0
+    : ~ i bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ( Vec String ) ls . blk lines
+        : i nl ( vec_len [String] ls )
+        // (every line the reader takes for a `ret`, however spaced: review
+        // of github#2874)
+        : ~ i ri 0
+        ~ < ri nl {
+            : LlRet pr ( ll_parse_ret ( string_data ( vec_at [String] ls ri ) ) )
+            ? . pr is_ret {
+                = nret + nret 1
+                // (the last call before it, as the reader takes calls, past
+                // comments)
+                : ~ i k - ri 1
+                : ~ i ci -1
+                ~ & >= k 0 < ci 0 {
+                    : LlCall kc ( ll_parse_call ( string_data ( vec_at [String] ls k ) ) )
+                    ? . kc is_call { = ci k } {}
+                    = k - k 1
+                }
+                ? < ci 0 { ^ F } {}
+                : String cl ( __tv_sp_line ( vec_at [String] ls ci ) )
+                : ~ String x ( string_new )
+                ? ( string_starts_with cl `call void @__nurl_ret_owned_pub(i1 true, i64 ` ) {
+                    = x ( string_substr cl 45 - - ( string_len cl ) 45 1 )
+                } {
+                    ? ( string_starts_with cl `call void @nurl_ret_owned_set(i64 ` ) {
+                        = x ( string_substr cl 34 - - ( string_len cl ) 34 1 )
+                    } { ^ F }
+                }
+                ? ! ( string_ends_with cl `)` ) { ^ F } {}
+                ? ! ( __tv_is_zero_i64 f ( string_data x ) ) { ^ F } {}
+            } {}
+            = ri + ri 1
+        }
+        = bi + bi 1
+    }
+    ^ > nret 0
+}
+
+// (AGORA-1251) Line `l` trimmed, each byte the reader takes for blank space
+// (`ll_is_ws`: tab, carriage return, line feed) a space: the reader keeps
+// them in a line, and a word it reads may end at any (review of github#2874).
+@ __tv_sp_line String l → String {
+    : String t ( string_trim l )
+    : ( Slice u ) b ( string_bytes t )
+    : i n ( slice_len [u] b )
+    : String o ( string_new )
+    : ~ i k 0
+    ~ < k n {
+        : u c ( slice_at [u] b k )
+        ? ( ll_is_ws c ) { ( string_push_char o 32 ) } { ( string_push_char o c ) }
+        = k + k 1
+    }
+    ^ o
+}
+
+// (AGORA-1251) Is `x` the number 0 in function `f`: `0`, or a register that
+// loads an `alloca i64` of the function's own, in a block where `0` was
+// stored to it before the load (no load before a store: undefined), the
+// slot named nowhere else (no other store to it, its address stored or
+// handed nowhere: review of github#2874)?
+@ __tv_is_zero_i64 LlFn f s x → b {
+    ? != 0 ( nurl_str_eq x `0` ) { ^ T } {}
+    ? | == 0 ( nurl_str_len x ) != ( nurl_str_get x 0 ) 37 { ^ F } {}
+    : String def ( string_from x )
+    ( string_push_str def ` = load i64, i64* ` )
+    // (the slot the load reads)
+    : ~ String slot ( string_new )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ i bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ( Vec String ) ls . blk lines
+        : ~ i k 0
+        ~ < k ( vec_len [String] ls ) {
+            : String l ( __tv_sp_line ( vec_at [String] ls k ) )
+            ? ( string_starts_with l ( string_data def ) ) {
+                ? > ( string_len slot ) 0 { ^ F } {}
+                = slot ( string_substr l ( string_len def ) - ( string_len l ) ( string_len def ) )
+            } {}
+            = k + k 1
+        }
+        = bi + bi 1
+    }
+    ? | == 0 ( string_len slot ) != ( nurl_str_get ( string_data slot ) 0 ) 37 { ^ F } {}
+    : String adef ( string_clone slot )
+    ( string_push_str adef ` = alloca i64` )
+    : String zst ( string_from `store i64 0, i64* ` )
+    ( string_push_str zst ( string_data slot ) )
+    : String sp ( string_clone slot )
+    ( string_push_str sp ` ` )
+    : String sc ( string_clone slot )
+    ( string_push_str sc `,` )
+    : String srp ( string_clone slot )
+    ( string_push_str srp `)` )
+    : ~ b own F
+    : ~ b loaded F
+    = bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ( Vec String ) ls . blk lines
+        // (0 stored to the slot earlier in this block)
+        : ~ b zero F
+        : ~ i k 0
+        ~ < k ( vec_len [String] ls ) {
+            : String l ( __tv_sp_line ( vec_at [String] ls k ) )
+            ? ( string_eq l adef ) { = own T } {
+                ? ( string_eq l zst ) { = zero T } {
+                    ? ( string_starts_with l ( string_data def ) ) {
+                        ? ! zero { ^ F } {}
+                        = loaded T
+                    } {
+                        // (named anywhere else: a store of another number, its
+                        // address stored or handed on - not followed)
+                        : String l2 ( string_from ( string_data l ) )
+                        ( string_push_str l2 ` ` )
+                        ? | | >= ( nurl_str_find ( string_data l2 ) ( string_data sp ) ) 0 >= ( nurl_str_find ( string_data l2 ) ( string_data sc ) ) 0 >= ( nurl_str_find ( string_data l2 ) ( string_data srp ) ) 0 { ^ F } {}
+                    }
+                }
+            }
+            = k + k 1
+        }
+        = bi + bi 1
+    }
+    ^ & own loaded
+}
+
+// (AGORA-1251) Does module `m` publish the run-time ownership bit as nurlc's
+// runtime does: `nurl_ret_owned_set` / `nurl_ret_owned_get` the runtime's
+// (declared, not defined here) and `__nurl_ret_owned_pub` nurlc's, handing
+// its argument to `nurl_ret_owned_set` when asked (review of github#2874)?
+@ __tv_ret_pub_canonical LlMod m → b {
+    ? | ! ( ll_map_has . m decl_fns `nurl_ret_owned_set` ) ( ll_map_has . m def_fns `nurl_ret_owned_set` ) { ^ F } {}
+    ? | ! ( ll_map_has . m decl_fns `nurl_ret_owned_get` ) ( ll_map_has . m def_fns `nurl_ret_owned_get` ) { ^ F } {}
+    : i nf ( vec_len [LlFn] . m fns )
+    : ~ i k 0
+    ~ < k nf {
+        : LlFn f ( vec_at [LlFn] . m fns k )
+        ? | ( nc_is . f name `__nurl_ret_owned_pub` ) ( nc_is . f name `@__nurl_ret_owned_pub` ) {
+            : String t ( __tv_sinkstr_text f )
+            ^ != 0 ( nurl_str_eq ( string_data t ) `%need i1\n%p i64\nentry:\n  br i1 %need, label %pub, label %done\npub:\n  call void @nurl_ret_owned_set(i64 %p)\n  br label %done\ndone:\n  ret void\n` )
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Does register `reg` point into memory a tracked value or slot owns? It is
 // followed back through `extractvalue`, `getelementptr`, casts, `load`,
 // `phi` and `select` (not through calls: a call's result is its own).
@@ -3767,6 +3942,10 @@ $ `tv_core.nu`
     : ~ String last_raw_call ( string_new )
     : ~ ( Vec String ) ret_own_names ( vec_new [String] )
     : ~ ( HashMap String i ) ret_own_get ( map_new [String i] )
+    // (AGORA-1251) the `nurl_ret_owned_get()` registers whose call's callee
+    // publishes "not owned" on every return (__tv_pub0): known 0
+    : ~ ( HashMap String i ) ret_own_zero ( map_new [String i] )
+    : ~ b last_raw_zero F
     : ~ ( HashMap String i ) ret_own_cond_v ( map_new [String i] )
     : ~ ( HashMap String i ) ret_own_cond_pol ( map_new [String i] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
@@ -4724,6 +4903,7 @@ $ `tv_core.nu`
             ? > ( string_len last_raw_call ) 0 { = last_raw_call ( string_new ) } {}
             ? > ( vec_len [String] ret_own_names ) 0 { = ret_own_names ( vec_new [String] ) } {}
             ? > ( map_len [String i] ret_own_get ) 0 { = ret_own_get ( map_new [String i] ) } {}
+            ? > ( map_len [String i] ret_own_zero ) 0 { = ret_own_zero ( map_new [String i] ) } {}
             ? > ( map_len [String i] ret_own_cond_v ) 0 { = ret_own_cond_v ( map_new [String i] ) } {}
             ? > ( map_len [String i] ret_own_cond_pol ) 0 { = ret_own_cond_pol ( map_new [String i] ) } {}
         } {}
@@ -4975,10 +5155,12 @@ $ `tv_core.nu`
                     ? & & & . gc has_callee ( nc_is . gc callee `@nurl_ret_owned_get` ) > ( string_len . gc res ) 0 == ( vec_len [String] . gc raw_args ) 0 {
                         = is_rog T
                         : s gres ( string_data . gc res )
+                        ( ll_map_del ret_own_zero gres )
                         ? > ( string_len last_raw_call ) 0 {
                             : i rni ( vec_len [String] ret_own_names )
                             ( vec_push [String] ret_own_names ( string_clone last_raw_call ) )
                             ( ll_map_set ret_own_get gres rni )
+                            ? last_raw_zero { ( ll_map_set ret_own_zero gres 1 ) } {}
                         } {
                             ( ll_map_del ret_own_get gres )
                         }
@@ -5011,8 +5193,11 @@ $ `tv_core.nu`
                             } {}
                         } {}
                         = last_raw_call cres_raw
+                        : LlCall rcl ( ll_parse_call ls )
+                        = last_raw_zero & . rcl has_callee ( __tv_pub0 m ( string_data . rcl callee ) )
                     } {
                         ? > ( string_len last_raw_call ) 0 { = last_raw_call ( string_new ) } {}
+                        = last_raw_zero F
                     }
                 } {}
             } {}
@@ -5243,7 +5428,7 @@ $ `tv_core.nu`
                             // owner (never a fresh value)
                             ? & | ( nc_is . pl ty `i8*` ) ( nc_is . pl ty `ptr` ) ( ll_map_has . meta shuttle_val ptr ) {
                                 : i sh_vs ( ll_map_get . meta shuttle_val ptr )
-                                ( ll_map_set . meta reg_slot r sh_vs )
+                                ? == sh_vs TV_SH_NULL { ( ll_map_set . meta reg_null r 1 ) } { ( ll_map_set . meta reg_slot r sh_vs ) }
                                 = handled T
                             } {}
                         }
@@ -6431,11 +6616,19 @@ $ `tv_core.nu`
                                         ? >= ( nurl_str_find sdr `load` ) 0 { = sh_rawld ( __tv_rhs_names_raw_slot raw_slots raw_alias sdr ) } {}
                                     } {}
                                 } {}
-                                ? & & sv_reg >= sh_vs 0 | sh_rawld & < sh_vs ( vec_len [b] is_ret_own_slot ) ( vec_at [b] is_ret_own_slot sh_vs ) {
-                                    ( ll_map_set . meta shuttle_val dst sh_vs )
+                                // (AGORA-1251) a proven null (`reg_null`, `null`): the
+                                // shuttle holds nothing (TV_SH_NULL), and a load of it is null
+                                : b sh_null | & sv_reg ( ll_map_has . meta reg_null sv ) & ! sv_reg != 0 ( nurl_str_eq sv `null` )
+                                ? sh_null {
+                                    ( ll_map_set . meta shuttle_val dst TV_SH_NULL )
                                     = sh_stored T
                                 } {
-                                    ( ll_map_del . meta shuttle_val dst )
+                                    ? & & sv_reg >= sh_vs 0 | sh_rawld & < sh_vs ( vec_len [b] is_ret_own_slot ) ( vec_at [b] is_ret_own_slot sh_vs ) {
+                                        ( ll_map_set . meta shuttle_val dst sh_vs )
+                                        = sh_stored T
+                                    } {
+                                        ( ll_map_del . meta shuttle_val dst )
+                                    }
                                 }
                             } {
                                 ( ll_map_del . meta shuttle_val dst )
@@ -7086,6 +7279,12 @@ $ `tv_core.nu`
                                     ( ll_map_set . meta reg_slot ( string_data sreg ) pvs )
                                     = handled T
                                 } {}
+                                // (AGORA-1251) the null chosen: a proven-null value,
+                                // which owns nothing (`reg_null`)
+                                ? != 0 ( nurl_str_eq pk `null` ) {
+                                    ( ll_map_set . meta reg_null ( string_data sreg ) 1 )
+                                    = handled T
+                                } {}
                             } {
                                 // (AGORA-1209) a `select` on `icmp ne/eq (nurl_ret_owned_get()), 0`
                                 // tying the selected `%v` to the immediately preceding call:
@@ -7203,7 +7402,14 @@ $ `tv_core.nu`
                                         = rgi ( ll_map_get ret_own_get q6bs )
                                     } {}
                                 }
-                                ? >= rgi 0 {
+                                // (AGORA-1251) a bit known 0, its callee's on every
+                                // return: the test is a known bool
+                                : b q6z | ( ll_map_has ret_own_zero q6as ) ( ll_map_has ret_own_zero q6bs )
+                                ? & >= rgi 0 q6z {
+                                    ( ll_map_set . meta reg_bool ( string_data breg ) ? eq64 1 0 )
+                                    = handled T
+                                } {}
+                                ? & >= rgi 0 ! q6z {
                                     ( ll_map_set ret_own_cond_v ( string_data breg ) rgi )
                                     ( ll_map_set ret_own_cond_pol ( string_data breg ) ? eq64 0 1 )
                                     = handled T
@@ -7670,7 +7876,7 @@ $ `tv_core.nu`
                 : ~ i shi 0
                 ~ < shi ( vec_len [String] shks ) {
                     : i shvs ( ll_map_get . meta shuttle_val ( string_data ( vec_at [String] shks shi ) ) )
-                    ? >= shvs 0 { ( vec_push [i] live_vs shvs ) } {}
+                    ? & >= shvs 0 != shvs TV_SH_NULL { ( vec_push [i] live_vs shvs ) } {}
                     = shi + shi 1
                 }
             } {}

@@ -32447,6 +32447,15 @@ unsafe @ __ws_syncd s f i np → s {
     ^ ( __hown_dyn syms f )
 }
 
+// (AGORA-1197) May a call of `f`, which answers per call, hand over
+// storage where it answers "owned" (mem_ret_ost)? Without it, each answer
+// is a lend or a value that holds nothing: dropping it frees nothing.
+@ __core_ret_ost i syms s f → b {
+    // (asked at module end, mem_emit_arg_flags; not asked: unknown, so
+    // it may)
+    ^ ! ( seq ( nurl_sym_get2 g_pending_impl `ostmemo##` f ) `0` )
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_tab g_fn_sink f ) )
@@ -32482,7 +32491,9 @@ unsafe @ __ws_syncd s f i np → s {
     // back a lending call's result on one path and its own value on
     // another, __hown_mixed - not only where its body marked itself:
     // what its callers ask at run time, `@.__nurl_retdyn`; AGORA-1191.)
-    ( __core_sum_kv `retdyn` ? ( __core_ret_dyn syms f ) ( nurl_str_cat `1` `` ) ( nurl_str_cat `` `` ) )
+    : b __crd ( __core_ret_dyn syms f )
+    ( __core_sum_kv `retdyn` ? __crd ( nurl_str_cat `1` `` ) ( nurl_str_cat `` `` ) )
+    ( __core_sum_kv `retost` ? & __crd ( __core_ret_ost syms f ) ( nurl_str_cat `1` `` ) ( nurl_str_cat `` `` ) )
     ( __core_sum_kv `retclo` ( __core_tab g_pending_impl ( nurl_str_cat `retclo##` f ) ) )
     ( __core_sum_kv `retcap` ( __core_tab g_pending_impl ( nurl_str_cat `retcap##` f ) ) )
     ( __core_sum_kv `retcloeff` ( __core_tab g_pending_impl ( nurl_str_cat `retcloeff##` f ) ) )
@@ -37127,6 +37138,9 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         { ( nurl_sym_def g_lint_fpend ( nurl_str_cat `owned @.__nurl_retown.` number ) `1` ) } {}
         ( nurl_print `@.__nurl_retdyn.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` ) ( nurl_print ? dyn `true` `false` ) ( nurl_print `\n` )
+        // (AGORA-1197) the core IR's `retost`, asked while the walk's
+        // tables are live: memoized as `ostmemo##<callee>` (mem_ret_ost)
+        ? & dyn != 0 g_core_on { : b _ost ( mem_ret_ost syms callee generic ) } {}
         ? != 0 ( nurl_sym_len2 g_pending_impl `retslc##` number ) {
             // (…or a slice taken out of a temporary by the callee's read, where
             // the callee lends nothing: `rettf##`, gen_ret - agora #936.)

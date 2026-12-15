@@ -1,0 +1,35 @@
+; (AGORA-1251, review of github#2874) A module whose __nurl_ret_owned_pub
+; publishes 1 whatever it is handed: not the runtime's publisher, so the
+; callee's 0 is not the bit read - a hand-over, a leak, as before.
+declare i64 @nurl_ret_owned_get()
+declare void @nurl_ret_owned_set(i64)
+define linkonce_odr void @__nurl_ret_owned_pub(i1 %need, i64 %p) alwaysinline {
+entry:
+  br i1 %need, label %pub, label %done
+pub:
+  call void @nurl_ret_owned_set(i64 1)
+  br label %done
+done:
+  ret void
+}
+declare i8* @nurl_alloc(i64)
+define i8* @__nurl_fn.mk(i64 %n) {
+entry:
+  %r0 = alloca i64
+  %r1 = call i8* @nurl_alloc(i64 %n)
+  store i64 0, i64* %r0
+  %r2 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r2)
+  ret i8* %r1
+}
+define i64 @_nurl_main() {
+entry:
+  %s = alloca i8*
+  store i8* null, i8** %s
+  %r1 = call i8* @__nurl_fn.mk(i64 8)
+  %r2 = call i64 @nurl_ret_owned_get()
+  %r3 = icmp ne i64 %r2, 0
+  %r4 = select i1 %r3, i8* %r1, i8* null
+  store i8* %r4, i8** %s
+  ret i64 0
+}

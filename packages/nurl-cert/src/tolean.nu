@@ -6253,9 +6253,15 @@ $ `coreir.nu`
         }
     }
     ( __view_vars m t )
-    ? ( __eq ( __sval m name `retdyn` `` ) `1` ) {
-        // owned on some paths and lent on others, answered per call: A2's
-        // results are one or the other
+    // (AGORA-1197) a result answered per call (`retdyn`): owned on some
+    // calls, lent on others. Where an owned answer may hand over storage
+    // (`retost`), A2's results are one or the other: not translated. Where
+    // none can, each owned answer holds nothing (vec_get's `None`): dropping
+    // it frees nothing, and it is a value a lend may hold, so the result is
+    // the lend it is on the other calls (`lkind`, below). C.Elab's
+    // `lentSig` is the same rule.
+    : b rdyn ( __eq ( __sval m name `retdyn` `` ) `1` )
+    ? & rdyn ( __shas m name `retost` ) {
         ^ @ !v String { F ( __u m p `a result owned or lent per call` ) }
     } {}
     : b bor ( __borrowed m name )
@@ -6282,17 +6288,18 @@ $ `coreir.nu`
         ^ @ !v String { F ( __u m p `a slice handed back pointing into no parameter` ) }
     } {}
     : b lslice & sres ( __shas m name `retlend` )
-    : b vialk | ( __shas m name `ret_alias` ) lslice
+    : b vialk | | ( __shas m name `ret_alias` ) lslice rdyn
     ? & & | vialk rp ! bor . t res_own {
         // (AGORA-1105) a result that hands back a parameter, or a part of
         // one, on every call (`lkind`, a digit per parameter: 0 never, 1
-        // the argument itself, 2 possibly a part of it; `retdyn` refused
-        // above): a borrow of the parameters it names, of the result's own
-        // type, as nurlc's callers bind it (a view, never dropped)
+        // the argument itself, 2 possibly a part of it; a `retdyn` one with
+        // no `retost` lends the same way, above): a borrow of the parameters
+        // it names, of the result's own type, as nurlc's callers bind it (a
+        // view, never dropped)
         : s lk ( __sval m name `lkind` `` )
         // (closure code: its interface's result is owned, and `lkind` counts
         // the code's parameters, environment included or not: not translated)
-        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) {
+        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! | ( __shas m name `retlend` ) rdyn {
             ? | lslice rp { ^ @ !v String { F ( __u m p `a lent slice handed back` ) } } {}
             ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
         } {}

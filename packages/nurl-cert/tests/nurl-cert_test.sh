@@ -1623,6 +1623,26 @@ sys.exit(0 if all(st.get(n) == "conditional" for n in ("show", "both", "main")) 
 EOF3
 then ok "a library function handing back static text is a stub returning a view that lends nothing; its callers translate, Cert.elab (AGORA-1270)"
 else bad "a library function handing back static text: callers translate (AGORA-1270, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/stat.out"; fi
+# (AGORA-1197) vec_get answers per call (`retdyn`): its element lent, or a
+# `None` it makes, which holds nothing (no `retost`). Its stub is the lend it
+# is on the other calls, and its callers translate. pick's owned answer is a
+# fresh String (`retost=1`): still refused.
+cp packages/nurl-cert/tests/option_lent_per_call.nu packages/nurl-cert/tests/owned_or_lent_per_call.nu "$NC/"
+"$C" certify "$NC/option_lent_per_call.nu" "${CA[@]}" > "$NC/olpc.out" 2>&1; crc=$?
+"$C" verify "$NC/option_lent_per_call.cert" --formal "$ROOT/formal" > "$NC/olpc.vout" 2>&1; vrc=$?
+"$C" certify "$NC/owned_or_lent_per_call.nu" "${CA[@]}" > "$NC/oolpc.out" 2>&1; nrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$nrc" != 0 ] && grep -q "M.safe assumed" "$NC/olpc.out" \
+    && grep -q "retdyn=1" "$NC/option_lent_per_call.cert/Program.core" && ! grep -q "retost=" "$NC/option_lent_per_call.cert/Program.core" \
+    && grep -q "resTy := (.sum .int (.vec .int)), resOwn := false, lends := \[(0, .view), (0, .self)\]" "$NC/option_lent_per_call.cert/Program.lean" \
+    && grep -q "unsupported: pick: a result owned or lent per call" "$NC/oolpc.out" \
+    && python3 - "$NC/option_lent_per_call.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+sys.exit(0 if all(st.get(n) == "conditional" for n in ("first_len", "main")) else 1)
+EOF3
+then ok "a result answered per call whose owned answer holds nothing is the lend it is; its callers translate, one handing over storage stays refused (AGORA-1197)"
+else bad "a result answered per call (AGORA-1197, certify rc $crc, verify rc $vrc, refused rc $nrc)"; tail -4 "$NC/olpc.out" "$NC/oolpc.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
@@ -2471,6 +2491,26 @@ if tvj_rc "$TP/tv_join_of_fresh_values_returned.llir" 0 "validated 1, unsupporte
     && tvj_rc "$TP/tv_scalar_call_result_as_a_length.llir" 0 "validated 1, unsupported 0, mismatch 0"; then
     ok "tv: a value join's phi takes its arms' fresh values on their edges; over a conditional branch, or of a value freed raw, refused; a number a call hands back is no tracked memory (AGORA-1280)"
 else bad "tv: a value join's phi (AGORA-1280)"; fi
+# (AGORA-1251) a callee that publishes "not owned" as its last act on every
+# return: the caller's select on the bit right after the call picks null, no
+# run-time hand-over owner; one that may publish "owned" stays a hand-over
+TRS="$TP/tv_ret_owned_bit_probes.sums"
+# (after its 0, the callee publishes 1 in a call spelled with a carriage
+# return, made here: the last call, as the reader takes calls, is that one)
+awk '{ print } /call void @__nurl_ret_owned_pub\(i1 true, i64 %r2\)/ { printf "  call\rvoid @nurl_ret_owned_set(i64 1)\n" }' \
+    "$TP/tv_ret_owned_bit_published_zero.llir" > "$TMP/tv_ret_owned_bit_carriage_return.llir"
+tvr_rc() { local out rc; out=$("$C" tv "$1" --sums "$TRS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
+if tvr_rc "$TP/tv_ret_owned_bit_published_zero.llir" 0 "validated 3, unsupported 0, mismatch 0" \
+    && tvr_rc "$TP/tv_ret_owned_bit_published_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TP/tv_ret_owned_bit_publisher_not_the_runtimes.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TP/tv_ret_owned_bit_slot_address_stored.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TP/tv_ret_owned_bit_loaded_before_its_store.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TP/tv_ret_owned_bit_second_return_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TP/tv_ret_owned_bit_slot_stored_one_tab_spaced.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TMP/tv_ret_owned_bit_carriage_return.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TP/tv_ret_owned_bit_cast_callee_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
+    ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, a second return or a last call (a carriage return in it, a cast callee) that publishes 1, does (AGORA-1251)"
+else bad "tv: the run-time ownership bit a callee publishes (AGORA-1251)"; fi
 TCS="$TP/tv_clo_probes.sums"
 tvc_rc() { local out rc; out=$("$C" tv "$1" --sums "$TCS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
 if tvc_rc "$TP/tv_clo_env_released_by_its_binding.llir" 0 "validated 1, unsupported 0, mismatch 0" \
