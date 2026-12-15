@@ -1409,9 +1409,15 @@ the LLVM / C11 memory model rather than redefining it.
   (`loop_check_N.rvg`) and a copy (`loop_check_N.rv`), and copies no
   loop with a drop, a flag helper, or a call that returns more than a
   number, so the copy adds paths but no release, and no call whose result
-  a D0d protection finds by its ordinal. Ahead of each such access the
-  copy states `llvm.assume(icmp ult idx, len)`, `len` the length the guard
-  read. `D.RangeVersion.index_below_length` proves the statement true in
+  a D0d protection finds by its ordinal. In a copy whose only calls are
+  its accesses (so no length changes in it), the copy reads or writes a
+  scalar element of such an access in place, its address the data
+  pointer (`nurl_vctl_data`) plus the index, with no call and no check
+  (AGORA-1276); ahead of any other access it states
+  `llvm.assume(icmp ult idx, len)`, and the access keeps its own check
+  against the length it reads. Either claims `idx < len`, `len` the
+  length the guard read. `D.RangeVersion.index_below_length` proves the
+  claim true in
   LLVM's 64-bit arithmetic whenever the guard holds (`lo`, `B`, the offset
   in `[-2^62, 2^62)`, `lo + c >= 0`, `B + c <= len`) and the counter is in
   `[lo, B)`, and `D.RangeVersion.step_keeps_start` that its `+1` step keeps

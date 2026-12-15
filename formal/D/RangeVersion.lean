@@ -7,10 +7,13 @@ module
 
 nurlc gives an innermost `~ <` loop whose Vec accesses index the counter
 plus an offset fixed for the loop a second copy, entered when a guard ahead
-of the loop holds, in which each such access is preceded by
-`llvm.assume(icmp ult idx, len)`, `len` the Vec's length read by the guard
-(compiler/nurlc.nu, `__rv_loop`). An assumption that is false is undefined
-behaviour, so this file proves it true, in the arithmetic LLVM runs: 64-bit
+of the loop holds, in which each such access reads or writes a scalar
+element in place, with no check (`__rv_direct`, when the loop makes no
+call but its accesses, so no length changes in it), and any other is
+preceded by `llvm.assume(icmp ult idx, len)`, `len` the Vec's length read
+by the guard (compiler/nurlc.nu, `__rv_loop`). Either one claims
+`idx < len`: an element read past the end, or an assumption that is false,
+is undefined behaviour, so this file proves the claim true, in the arithmetic LLVM runs: 64-bit
 words, adds that wrap, `slt`/`sle`/`sge` reading a word as signed and `ult`
 as unsigned.
 
@@ -51,8 +54,8 @@ theorem step_keeps_start (lo B iv : BitVec 64)
     by_cases e : 2 * ((iv.toNat + 1) % 2 ^ 64) < 2 ^ 64 <;>
     simp only [a, b, d, e, ite_true, ite_false] at hB h1 h2 ⊢ <;> omega
 
-/-- Every index the copy forms is below the length the guard read: the
-`llvm.assume` ahead of each access states what holds. -/
+/-- Every index the copy forms is below the length the guard read: what the
+copy's unchecked access, or the `llvm.assume` ahead of it, claims holds. -/
 theorem index_below_length (lo B c iv len : BitVec 64)
     (hlo : -lim ≤ lo.toInt ∧ lo.toInt < lim)
     (hB : -lim ≤ B.toInt ∧ B.toInt < lim)
@@ -186,7 +189,7 @@ reads checked within `[-2^62, 2^62)` and each factor and end of a product
 within `[-2^30, 2^30)`, so no end the guard computes wraps, nor does the
 value the loop computes. An index whose range has `lo ≥ 0` and
 `hi < len` (signed) is below `len` (`iv_index_below_length`): the copy's
-`llvm.assume(icmp ult idx, len)` holds. -/
+unchecked access, or its `llvm.assume(icmp ult idx, len)`, is sound. -/
 
 /-- `x` lies in `[lo, hi]`, words read as signed. -/
 def InR (lo hi x : BitVec 64) : Prop := lo.toInt ≤ x.toInt ∧ x.toInt ≤ hi.toInt

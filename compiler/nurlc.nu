@@ -133744,6 +133744,10 @@ unsafe @ __dce_print_range i from i to → v {
     // its own `Vec__T`; __vctl_ty asks the template's trusted file and the
     // one `i8*` field)
     ? ! ( __vctl_ty ( nurl_str_slice ln p0 - q0 p0 ) ) { ^ `` } {}
+    // (and the library's accessor: a function of the program's spelled
+    // `vec_at_loc__T` over the library's Vec is code of its own, which the
+    // copy would replace by an element read — CodeRabbit, github#2896)
+    ? ( __rv_user_call ln ) { ^ `` } {}
     ? == k 0 { ^ ( nurl_str_slice ln p0 - q0 p0 ) } {}
     : i p1 + q0 1
     : i q1 ( __rv_name_end lv n + p1 1 )
@@ -133755,6 +133759,138 @@ unsafe @ __dce_print_range i from i to → v {
     : i q2 ( __rv_name_end lv n + p2 1 )
     ? | == q2 + p2 1 != ( slice_byte lv q2 ) 44 { ^ `` } {}
     ^ ( nurl_str_slice ln p2 - q2 p2 )
+}
+
+// An access of the copy, its line `ln` (named as in the copy), as the
+// element's own load or store, or `` to leave it a call. The guard has
+// shown its index below the length (D.RangeVersion), which is all
+// vec_at_loc / vec_put_loc check before they read or write the element;
+// as a call told so by an `llvm.assume`, the comparison stays in the copy
+// for LLVM to weigh, and a loop of eight stores was eight compares
+// heavier than its raw twin and no longer unrolled (gameoflife's painting
+// nest, AGORA-1276). Only a scalar element: a put of any other drops the
+// element it replaces.
+@ __rv_direct s ln → s {
+    : s vty ( __rv_acc ln 0 )
+    : s vr ( __rv_acc ln 1 )
+    : s ix ( __rv_acc ln 2 )
+    ? | | == 0 ( strlen vty ) == 0 ( strlen vr ) == 0 ( strlen ix ) { ^ `` } {}
+    : b put != 0 ( nurl_str_starts ln `  call void @__nurl_fn.vec_put_loc__` )
+    : s dv ( __rv_def ln )
+    : ~ s ety ``
+    : ~ s val ``
+    ? put {
+        = ety ( __rv_put_part ln ix 0 )
+        = val ( __rv_put_part ln ix 1 )
+    } {
+        // `%x = call T @__nurl_fn.vec_at_loc__…(`
+        ? == 0 ( strlen dv ) { ^ `` } {}
+        : s pre ( nurl_str_cat3 `  ` dv ` = call ` )
+        ? == 0 ( nurl_str_starts ln pre ) { ^ `` } {}
+        : i k0 ( strlen pre )
+        : s rest ( nurl_str_slice ln k0 - ( strlen ln ) k0 )
+        : i sp ( nurl_str_find rest ` ` )
+        ? < sp 0 { ^ `` } {}
+        = ety ( nurl_str_slice rest 0 sp )
+        : s callee ( nurl_str_slice rest + sp 1 - - ( strlen rest ) sp 1 )
+        ? == 0 ( nurl_str_starts callee `@__nurl_fn.vec_at_loc__` ) { ^ `` } {}
+    }
+    ? ! ( __rv_scalar_ty ety ) { ^ `` } {}
+    : s a ( __rv_fresh )
+    : s b ( __rv_fresh )
+    : s c ( __rv_fresh )
+    : s d ( __rv_fresh )
+    : ~ s out ( nurl_str_cat4 `  ` a ` = extractvalue ` ( nurl_str_cat4 vty ` ` vr `, 0\n` ) )
+    = out ( nurl_str_cat4 out `  ` b ( nurl_str_cat3 ` = call i8* @nurl_vctl_data(i8* ` a `)\n` ) )
+    = out ( nurl_str_cat4 out `  ` c ( nurl_str_cat4 ` = bitcast i8* ` b ` to ` ( nurl_str_cat ety `*\n` ) ) )
+    = out ( nurl_str_cat4 out `  ` d ( nurl_str_cat4 ` = getelementptr inbounds ` ety `, ` ( nurl_str_cat4 ety `* ` c ( nurl_str_cat3 `, i64 ` ix `\n` ) ) ) )
+    ? put { ^ ( nurl_str_cat4 out `  store ` ety ( nurl_str_cat4 ` ` val ( nurl_str_cat3 `, ` ety `* ` ) ( nurl_str_cat d `, !tbaa !94` ) ) ) } {}
+    ^ ( nurl_str_cat4 out `  ` dv ( nurl_str_cat4 ` = load ` ety `, ` ( nurl_str_cat4 ety `* ` d `, !tbaa !94` ) ) )
+}
+
+// A put's element type (k 0) or value (k 1), the access `ln` with index
+// `ix`: `…(%Vec__T %v, i64 %ix, T x, i8* %at)`; `` when it is no such call.
+@ __rv_put_part s ln s ix i k → s {
+    : s key ( nurl_str_cat3 `, i64 ` ix `, ` )
+    : i p ( nurl_str_find ln key )
+    ? < p 0 { ^ `` } {}
+    : i k0 + p ( strlen key )
+    : s rest ( nurl_str_slice ln k0 - ( strlen ln ) k0 )
+    : i sp ( nurl_str_find rest ` ` )
+    : i cm ( nurl_str_find rest `, i8* ` )
+    ? | < sp 0 < cm sp { ^ `` } {}
+    ? == k 0 { ^ ( nurl_str_slice rest 0 sp ) } {}
+    ^ ( nurl_str_slice rest + sp 1 - - cm sp 1 )
+}
+
+// A put's element type, its third argument's: `…(%Vec__T %v, i64 i,
+// T x, i8* %at)`, whatever the index is; `` when ln is no such call.
+@ __rv_put_ty s ln → s {
+    : i op ( nurl_str_find ln `(` )
+    : i cp ( nurl_str_find ln `, i8* ` )
+    ? | < op 0 < cp op { ^ `` } {}
+    : s args ( nurl_str_slice ln + op 1 - - cp op 1 )
+    : s a2 ( __rv_nth_arg args 2 )
+    : ~ i p - ( strlen a2 ) 1
+    ~ & >= p 0 != ( slice_byte ( slice_of_str a2 ) p ) 32 { = p - p 1 }
+    ? < p 0 { ^ `` } {}
+    ^ ( nurl_str_slice a2 0 p )
+}
+
+// Argument k (from 0) of a list separated by `, `; `` past the last.
+@ __rv_nth_arg s x i k → s {
+    : ~ s rest x
+    : ~ i j 0
+    ~ < j k {
+        : i c ( nurl_str_find rest `, ` )
+        ? < c 0 { ^ `` } {}
+        = rest ( nurl_str_slice rest + c 2 - - ( strlen rest ) c 2 )
+        = j + j 1
+    }
+    : i c ( nurl_str_find rest `, ` )
+    ? < c 0 { ^ rest } {}
+    ^ ( nurl_str_slice rest 0 c )
+}
+
+// Is the element type `t` a scalar, one a put replaces without a drop?
+@ __rv_scalar_ty s t → b {
+    ? == 0 ( strlen t ) { ^ F } {}
+    ^ ( str_contains_word `i8 i16 i32 i64 float double` t )
+}
+
+// May the copy of lines [a, b] read and write its elements in place
+// (__rv_direct)? Only when nothing in the loop can change a Vec's
+// length. The guard tested each index against the length on the way in;
+// an access read in place keeps no check of its own, so a loop that
+// shrinks its Vec as it goes (vec_truncate, or a call of the program's
+// that pops) would read past the new end. A loop whose calls are its
+// accesses (a read, or a put of a scalar, which drops nothing) and
+// LLVM's own assumptions changes no length. In any other the copy keeps
+// each access a call that checks against the length it reads, told only
+// that its index was in range on the way in.
+@ __rv_still s fd ( Vec i ) ls i a i b → b {
+    : ~ i m a
+    ~ <= m b {
+        : s ln ( __rv_ln fd ls m )
+        : i c ( nurl_str_find ln ` call ` )
+        ? >= c 0 {
+            : s rest ( nurl_str_slice ln c - ( strlen ln ) c )
+            : i at ( nurl_str_find rest `@` )
+            ? < at 0 { ^ F } {}
+            : s callee ( nurl_str_slice rest at - ( strlen rest ) at )
+            : ~ b ok != 0 ( nurl_str_starts callee `@llvm.assume(` )
+            // (a library access, whatever its index — a register or a
+            // number, `lut[0]`: __rv_acc's Vec part checks the type and
+            // where the callee comes from, not the index — CodeRabbit)
+            ? & ! ok > ( strlen ( __rv_acc ln 1 ) ) 0 {
+                ? != 0 ( nurl_str_starts callee `@__nurl_fn.vec_at_loc__` ) { = ok T } {}
+                ? != 0 ( nurl_str_starts callee `@__nurl_fn.vec_put_loc__` ) { = ok ( __rv_scalar_ty ( __rv_put_ty ln ) ) } {}
+            } {}
+            ? ! ok { ^ F } {}
+        } {}
+        = m + m 1
+    }
+    ^ T
 }
 
 // A guard and a copy for the loop whose head, `loop_check_N:`, is line k:
@@ -134227,15 +134363,23 @@ unsafe @ __dce_print_range i from i to → v {
                 ( __ir_puts guard part )
                 ( __ir_puts ( nurl_str_cat4 `  br i1 ` ( __rv_reg g_rv_acc ) `, label %` ( nurl_str_cat4 chk `.rv, label %` chk `\n` ) ) part )
                 : ~ i m j
+                : b still ( __rv_still fd ls j g_rv_be )
                 ~ <= m g_rv_be {
                     : s ln ( __rv_ln fd ls m )
                     : s ix ( nurl_sym_get g_rv_ax ( nurl_str_int m ) )
+                    : ~ s cl ( __rv_ren ln )
                     ? > ( strlen ix ) 0 {
-                        : s qa ( __rv_fresh )
-                        ( __ir_puts ( nurl_str_cat4 `  ` qa ` = icmp ult i64 ` ( nurl_str_cat4 ( __rv_ren ix ) `, ` ( nurl_sym_get g_rv_al ( nurl_str_int m ) ) `\n` ) ) part )
-                        ( __ir_puts ( nurl_str_cat3 `  call void @llvm.assume(i1 ` qa `)\n` ) part )
+                        // (a scalar element is read or written as it is
+                        // when nothing in the loop changes a length; any
+                        // other access is told its index is in range)
+                        : s dr ? still ( __rv_direct cl ) ``
+                        ? > ( strlen dr ) 0 { = cl dr } {
+                            : s qa ( __rv_fresh )
+                            ( __ir_puts ( nurl_str_cat4 `  ` qa ` = icmp ult i64 ` ( nurl_str_cat4 ( __rv_ren ix ) `, ` ( nurl_sym_get g_rv_al ( nurl_str_int m ) ) `\n` ) ) part )
+                            ( __ir_puts ( nurl_str_cat3 `  call void @llvm.assume(i1 ` qa `)\n` ) part )
+                        }
                     } {}
-                    ( __ir_puts ( __rv_ren ln ) part )
+                    ( __ir_puts cl part )
                     ( __ir_puts `\n` part )
                     = m + m 1
                 }
