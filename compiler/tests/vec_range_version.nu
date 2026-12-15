@@ -346,6 +346,19 @@ $ `stdlib/core/vec.nu`
     ^ t
 }
 
+// a call the leaf cannot be inlined into stays, and the search goes on:
+// the call of cell after it is inlined (CodeRabbit); the loop reads g
+// itself, so it is versioned
+@ sum_mixed ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        = t + + + t ( cell_named g k ) ( cell g k ) ( vec_at [i] g k )
+        = k + k 1
+    }
+    ^ t
+}
+
 // not a leaf: it calls a function of the program's, and stays a call
 @ twice i v → i { ^ * v 2 }
 
@@ -446,6 +459,7 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int ( sum_doubled bg LW ) ) )
     ( nurl_println ( nurl_str_int ( sum_cells bg * LW LH ) ) )
     ( nurl_println ( nurl_str_int ( sum_named bg * LW LH ) ) )
+    ( nurl_println ( nurl_str_int ( sum_mixed bg * LW LH ) ) )
     : ( Vec i ) bz ( vec_new [i] )
     = r 0
     ~ < r * LW LH { ( vec_push [i] bz r ) = r + r 1 }

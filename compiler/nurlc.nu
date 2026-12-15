@@ -134363,31 +134363,32 @@ unsafe @ __dce_print_range i from i to → v {
 
 // The fields of a list separated by `, ` — a call's arguments or a
 // header's parameters (no type in them holds `, `: __rv_leaf_note and
-// __rv_inline1 refuse `{` and `<`), read once by offset (CodeRabbit): a
-// table from each field's number (from 0) to its text, and `#` to how
-// many there are.
-@ __rv_split s x → i {
-    : i t ( nurl_sym_new )
+// __rv_inline1 refuse `{` and `<`), read once by offset (CodeRabbit): each
+// field's byte range in x, as `[start, end)` pairs. Nothing is copied
+// until a caller cuts a field out (__rv_nth).
+@ __rv_split s x → ( Vec i ) {
+    : ( Vec i ) r ( vec_new [i] )
     : ( Slice u ) xv ( slice_of_str x )
     : i n ( strlen x )
-    : ~ i k 0
     ? > n 0 {
         : ~ i st 0
         : ~ i p 0
         ~ < p - n 1 {
             ? & == ( slice_byte xv p ) 44 == ( slice_byte xv + p 1 ) 32 {
-                ( nurl_sym_set t ( nurl_str_int k ) ( __span_dup x st p ) )
-                = k + k 1
+                ( vec_push [i] r st )
+                ( vec_push [i] r p )
                 = p + p 2
                 = st p
             } { = p + p 1 }
         }
-        ( nurl_sym_set t ( nurl_str_int k ) ( __span_dup x st n ) )
-        = k + k 1
+        ( vec_push [i] r st )
+        ( vec_push [i] r n )
     } {}
-    ( nurl_sym_set t `#` ( nurl_str_int k ) )
-    ^ t
+    ^ r
 }
+
+// Field j of x, split by __rv_split into r.
+@ __rv_nth s x ( Vec i ) r i j → s { ^ ( __span_dup x ( vec_at [i] r * 2 j ) ( vec_at [i] r + * 2 j 1 ) ) }
 
 // May the leaf's name nm become a name of the caller's? Not when it is
 // spelled like a type (`%Vec__i64`, or any `%T = type` of the module): a
@@ -134499,16 +134500,13 @@ unsafe @ __dce_print_range i from i to → v {
     ? == 0 ( nurl_str_ends hdr `) {` ) { ^ } {}
     : s ps ( nurl_str_slice tail + op 1 - - ( strlen tail ) op 4 )
     ? | >= ( nurl_str_find ps `{` ) 0 >= ( nurl_str_find ps `<` ) 0 { ^ } {}
-    : i pt ( __rv_split ps )
-    : i np ( nurl_sym_int pt `#` )
-    : ~ b pok T
+    : ( Vec i ) pt ( __rv_split ps )
+    : i np / ( vec_len [i] pt ) 2
     : ~ i j 0
-    ~ & pok < j np {
-        = pok ( __rv_leaf_param ( nurl_sym_get pt ( nurl_str_int j ) ) )
+    ~ < j np {
+        ? ! ( __rv_leaf_param ( __rv_nth ps pt j ) ) { ^ } {}
         = j + j 1
     }
-    ( nurl_sym_free pt )
-    ? ! pok { ^ } {}
     : ~ i lines 0
     : ~ i rets 0
     : ~ i accs 0
@@ -134562,13 +134560,21 @@ unsafe @ __dce_print_range i from i to → v {
     ? | | == 0 g_rv_leaf != 0 g_split_n >= - b a 65536 { ^ `` } {}
     : ~ s cur ( nurl_str_slice fd a - b a )
     : ~ b any F
+    // (a call the leaf cannot be inlined into stays, and the search goes
+    // on past it — CodeRabbit: `skip` counts those, which stay ahead of
+    // the next one; at most 16 tries)
     : ~ i k 0
-    ~ < k 8 {
-        : s nx ( __rv_inline1 cur k )
-        ? == 0 ( strlen nx ) { = k 8 } {
-            = cur nx
-            = any T
-            = k + k 1
+    : ~ i skip 0
+    : ~ i tries 0
+    ~ & < k 8 < tries 16 {
+        : s nx ( __rv_inline1 cur k skip )
+        = tries + tries 1
+        ? ( seq nx `-` ) { = tries 16 } {
+            ? == 0 ( strlen nx ) { = skip + skip 1 } {
+                = cur nx
+                = any T
+                = k + k 1
+            }
         }
     }
     ? any { ^ cur } {}
@@ -134619,8 +134625,9 @@ unsafe @ __dce_print_range i from i to → v {
     ^ T
 }
 
-// t with its first call of a leaf inlined, the leaf's names suffixed
-// `.ik`; `` when it has no such call, or the call is not one this takes.
+// t with a call of a leaf inlined — the first after the `skip` calls of
+// leaves before it, which stay — the leaf's names suffixed `.ik`; `-` when
+// there is no such call, `` when the call is not one this takes.
 //  - each Vec the leaf borrows is its caller's, read from a slot of the
 //    caller's (`%a = load %Vec__T, %Vec__T* %s`): the leaf's own slot for
 //    it becomes that slot, and the lines that rebuild the Vec from its
@@ -134630,7 +134637,7 @@ unsafe @ __dce_print_range i from i to → v {
 //  - its one `ret` branches to `ret.ik`, where a phi takes its value as
 //    the call's; the caller's phis that named the call's block now name
 //    `ret.ik`, which ends as that block did.
-@ __rv_inline1 s t i k → s {
+@ __rv_inline1 s t i k i skip → s {
     : i n ( strlen t )
     : s sfx ( nurl_str_cat `.i` ( nurl_str_int k ) )
     : ( Slice u ) tv ( slice_of_str t )
@@ -134639,6 +134646,7 @@ unsafe @ __dce_print_range i from i to → v {
     : ~ i ce -1
     : ~ s cblk ``
     : ~ s key ``
+    : ~ i seen 0
     : ~ i f ( __rv_find_fn tv n 0 )
     ~ & >= f 0 < cs 0 {
         : ~ i ls f
@@ -134648,15 +134656,19 @@ unsafe @ __dce_print_range i from i to → v {
         ~ & < op n != ( slice_byte tv op ) 40 { = op + op 1 }
         ? & > op f < op q {
             ? & >= ( nurl_str_find ( __span_dup t ls f ) `call ` ) 0 > ( strlen ( nurl_sym_get g_rv_leaf ( __span_dup t + f 11 op ) ) ) 0 {
-                = cs ls
-                = ce q
-                = cblk ( __rv_block_of t ls )
-                = key ( __span_dup t + f 11 op )
+                ? == seen skip {
+                    = cs ls
+                    = ce q
+                    = cblk ( __rv_block_of t ls )
+                    = key ( __span_dup t + f 11 op )
+                } {}
+                = seen + seen 1
             } {}
         } {}
         = f ( __rv_find_fn tv n + f 11 )
     }
-    ? | < cs 0 == 0 ( strlen cblk ) { ^ `` } {}
+    ? < cs 0 { ^ `-` } {}
+    ? == 0 ( strlen cblk ) { ^ `` } {}
     : s cl ( __span_dup t cs ce )
     ? == 0 ( nurl_str_ends cl `)` ) { ^ `` } {}
     : s dv ( __rv_def cl )
@@ -134672,14 +134684,10 @@ unsafe @ __dce_print_range i from i to → v {
     : s hdr ( nurl_str_slice lf 0 h )
     : i hp ( nurl_str_find hdr `(` )
     : s ps ( nurl_str_slice hdr + hp 1 - - ( strlen hdr ) hp 4 )
-    : i pt ( __rv_split ps )
-    : i at ( __rv_split args )
-    : i np ( nurl_sym_int pt `#` )
-    ? != np ( nurl_sym_int at `#` ) {
-        ( nurl_sym_free pt )
-        ( nurl_sym_free at )
-        ^ ``
-    } {}
+    : ( Vec i ) pt ( __rv_split ps )
+    : ( Vec i ) at ( __rv_split args )
+    : i np / ( vec_len [i] pt ) 2
+    ? != np / ( vec_len [i] at ) 2 { ^ `` } {}
     // m: a leaf name → its name here; d: names that go; vs: a Vec the
     // leaf rebuilds → its caller's slot
     : i m ( nurl_sym_new )
@@ -134688,9 +134696,9 @@ unsafe @ __dce_print_range i from i to → v {
     : ~ b ok T
     : ~ i j 0
     ~ & ok < j np {
-        : s pp ( nurl_sym_get pt ( nurl_str_int j ) )
+        : s pp ( __rv_nth ps pt j )
         : s pn ( __rv_lastw pp )
-        : s aa ( nurl_sym_get at ( nurl_str_int j ) )
+        : s aa ( __rv_nth args at j )
         : s av ( __rv_lastw aa )
         ? ! ( __rv_ren_ok pn ) { = ok F } {}
         : b byctl != 0 ( nurl_str_ends pn `.ctl` )
@@ -134717,8 +134725,6 @@ unsafe @ __dce_print_range i from i to → v {
         } { ( nurl_sym_set m pn av ) }
         = j + j 1
     }
-    ( nurl_sym_free pt )
-    ( nurl_sym_free at )
     // The leaf's lines: those naming what goes go too — only the lines
     // that rebuild the Vec in its entry block (an `icmp`, a `select`, an
     // `insertvalue`), its store to its slot, and assumptions; any other

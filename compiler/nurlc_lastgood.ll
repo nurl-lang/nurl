@@ -918073,114 +918073,118 @@ loop_exit_3:
 
 @g_rv_leaf = global i64 0
 
-define i64 @__nurl_fn.__rv_split__fp3(i8* %x) sanitize_address {
+define %Vec__i64 @__nurl_fn.__rv_split__fp3(i8* %x) sanitize_address {
 entry:
-  %r1 = alloca i64
-  %r4 = alloca %Slice__u8
-  %r8 = alloca i64
-  %r9 = alloca i64
-  %r12 = alloca i64
+  %r3 = alloca %Vec__i64
+  %r9 = alloca %Slice__u8
   %r13 = alloca i64
-  %r0 = call i64 @__nurl_fn.nurl_sym_new()
-  store i64 %r0, i64* %r1
-  %r3 = call %Slice__u8 @__nurl_fn.slice_of_str(i8* %x)
-  store %Slice__u8 %r3, %Slice__u8* %r4
-  %r5 = icmp eq i8* %x, null
-  %r6 = select i1 %r5, i8* @.nurl.cstr.empty, i8* %x
-  %r7 = call i64 @strlen(i8* %r6)
-  store i64 %r7, i64* %r8
-  store i64 0, i64* %r9
-  %r10 = load i64, i64* %r8
-  %r11 = icmp sgt i64 %r10, 0
-  br i1 %r11, label %then_1, label %else_2
+  %r16 = alloca i64
+  %r17 = alloca i64
+  %r1 = call %Vec__i64 @__nurl_fn.vec_new__i64()
+  store %Vec__i64 %r1, %Vec__i64* %r3
+;                                                                            
+  %r8 = call %Slice__u8 @__nurl_fn.slice_of_str(i8* %x)
+  store %Slice__u8 %r8, %Slice__u8* %r9
+  %r10 = icmp eq i8* %x, null
+  %r11 = select i1 %r10, i8* @.nurl.cstr.empty, i8* %x
+  %r12 = call i64 @strlen(i8* %r11)
+  store i64 %r12, i64* %r13
+  %r14 = load i64, i64* %r13
+  %r15 = icmp sgt i64 %r14, 0
+  br i1 %r15, label %then_1, label %else_2
 then_1:
-  store i64 0, i64* %r12
-  store i64 0, i64* %r13
+  store i64 0, i64* %r16
+  store i64 0, i64* %r17
   br label %loop_check_4
 loop_check_4:
-  %r14 = load i64, i64* %r13
-  %r15 = load i64, i64* %r8
-  %r16 = sub i64 %r15, 1
-  %r17 = icmp slt i64 %r14, %r16
-  br i1 %r17, label %loop_body_5, label %loop_exit_6
-loop_body_5:
-  %r18 = load %Slice__u8, %Slice__u8* %r4
+  %r18 = load i64, i64* %r17
   %r19 = load i64, i64* %r13
-  %r20 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r18, i64 %r19)
-  %r21 = icmp eq i64 %r20, 44
-  br i1 %r21, label %and_right_7, label %and_end_8
+  %r20 = sub i64 %r19, 1
+  %r21 = icmp slt i64 %r18, %r20
+  br i1 %r21, label %loop_body_5, label %loop_exit_6
+loop_body_5:
+  %r22 = load %Slice__u8, %Slice__u8* %r9
+  %r23 = load i64, i64* %r17
+  %r24 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r22, i64 %r23)
+  %r25 = icmp eq i64 %r24, 44
+  br i1 %r25, label %and_right_7, label %and_end_8
 and_right_7:
-  %r22 = load %Slice__u8, %Slice__u8* %r4
-  %r23 = load i64, i64* %r13
-  %r24 = add i64 %r23, 1
-  %r25 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r22, i64 %r24)
-  %r26 = icmp eq i64 %r25, 32
+  %r26 = load %Slice__u8, %Slice__u8* %r9
+  %r27 = load i64, i64* %r17
+  %r28 = add i64 %r27, 1
+  %r29 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r26, i64 %r28)
+  %r30 = icmp eq i64 %r29, 32
   br label %and_end_8
 and_end_8:
-  %r27 = phi i1 [ 0, %loop_body_5 ], [ %r26, %and_right_7 ]
-  br i1 %r27, label %then_9, label %else_10
+  %r31 = phi i1 [ 0, %loop_body_5 ], [ %r30, %and_right_7 ]
+  br i1 %r31, label %then_9, label %else_10
 then_9:
-  %r28 = load i64, i64* %r1
-  %r29 = load i64, i64* %r9
-  %r30 = call i8* @nurl_str_int(i64 %r29)
-;                                       
-  %r34 = load i64, i64* %r12
-  %r35 = load i64, i64* %r13
-  %r36 = call i8* @__nurl_fn.__span_dup__fp3(i8* %x, i64 %r34, i64 %r35)
-;                                       
-  call void @__nurl_fn.nurl_sym_set(i64 %r28, i8* %r30, i8* %r36)
-  call void @nurl_free(i8* %r30)
-  call void @nurl_free(i8* %r36)
-  %r39 = load i64, i64* %r9
-  %r40 = add i64 %r39, 1
-  store i64 %r40, i64* %r9
-  %r41 = load i64, i64* %r13
-  %r42 = add i64 %r41, 2
-  store i64 %r42, i64* %r13
-  %r43 = load i64, i64* %r13
-  store i64 %r43, i64* %r12
+  %r32 = load %Vec__i64, %Vec__i64* %r3
+  %r35 = load i64, i64* %r16
+  call void @__nurl_fn.vec_push__i64(%Vec__i64 %r32, i64 %r35)
+  %r36 = load %Vec__i64, %Vec__i64* %r3
+  %r39 = load i64, i64* %r17
+  call void @__nurl_fn.vec_push__i64(%Vec__i64 %r36, i64 %r39)
+  %r40 = load i64, i64* %r17
+  %r41 = add i64 %r40, 2
+  store i64 %r41, i64* %r17
+  %r42 = load i64, i64* %r17
+  store i64 %r42, i64* %r16
   br label %end_11
 else_10:
-  %r44 = load i64, i64* %r13
-  %r45 = add i64 %r44, 1
-  store i64 %r45, i64* %r13
+  %r43 = load i64, i64* %r17
+  %r44 = add i64 %r43, 1
+  store i64 %r44, i64* %r17
   br label %end_11
 end_11:
   br label %loop_check_4
 loop_exit_6:
-  %r46 = load i64, i64* %r1
-  %r47 = load i64, i64* %r9
-  %r48 = call i8* @nurl_str_int(i64 %r47)
-;                                       
-  %r52 = load i64, i64* %r12
-  %r53 = load i64, i64* %r8
-  %r54 = call i8* @__nurl_fn.__span_dup__fp3(i8* %x, i64 %r52, i64 %r53)
-;                                       
-  call void @__nurl_fn.nurl_sym_set(i64 %r46, i8* %r48, i8* %r54)
-  call void @nurl_free(i8* %r48)
-  call void @nurl_free(i8* %r54)
-  %r57 = load i64, i64* %r9
-  %r58 = add i64 %r57, 1
-  store i64 %r58, i64* %r9
+  %r45 = load %Vec__i64, %Vec__i64* %r3
+  %r48 = load i64, i64* %r16
+  call void @__nurl_fn.vec_push__i64(%Vec__i64 %r45, i64 %r48)
+  %r49 = load %Vec__i64, %Vec__i64* %r3
+  %r52 = load i64, i64* %r13
+  call void @__nurl_fn.vec_push__i64(%Vec__i64 %r49, i64 %r52)
   br label %end_3
 else_2:
   br label %end_3
 end_3:
-  %r59 = load i64, i64* %r1
-  %r60 = getelementptr [2 x i8], [2 x i8]* @.str.41510, i64 0, i64 0
-  %r62 = load i64, i64* %r9
-  %r63 = call i8* @nurl_str_int(i64 %r62)
-;                                       
-  call void @__nurl_fn.nurl_sym_set(i64 %r59, i8* %r60, i8* %r63)
-  call void @nurl_free(i8* %r63)
-  %r66 = load i64, i64* %r1
-  ret i64 %r66
+  %r53 = load %Vec__i64, %Vec__i64* %r3
+;                                             
+  ret %Vec__i64 %r53
 }
 
-@.str.41510 = private unnamed_addr constant [2 x i8] c"#\00"
+define i8* @__nurl_fn.__rv_nth__fp3(i8* %x, %Vec__i64 %r, i64 %j) sanitize_address {
+entry:
+  %r0 = alloca i64
+  %r1 = alloca i8*
+  store i8* null, i8** %r1
+  %r2 = alloca %Vec__i64
+  store %Vec__i64 %r, %Vec__i64* %r2
+;                                                                            
+  %r9 = load %Vec__i64, %Vec__i64* %r2
+  %r10 = mul i64 2, %j
+  %r11 = getelementptr [37 x i8], [37 x i8]* @.str.41510, i64 0, i64 0
+  %r12 = call i64 @__nurl_fn.vec_at_loc__i64(%Vec__i64 %r9, i64 %r10, i8* %r11)
+  %r13 = load %Vec__i64, %Vec__i64* %r2
+  %r14 = mul i64 2, %j
+  %r15 = add i64 %r14, 1
+  %r16 = getelementptr [37 x i8], [37 x i8]* @.str.41511, i64 0, i64 0
+  %r17 = call i64 @__nurl_fn.vec_at_loc__i64(%Vec__i64 %r13, i64 %r15, i8* %r16)
+  %r18 = call i8* @__nurl_fn.__span_dup__fp3(i8* %x, i64 %r12, i64 %r17)
+  store i8* null, i8** %r1
+  store i64 1, i64* %r0
+;                                             
+  %r21 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 false, i64 %r21)
+  ret i8* %r18
+}
+
+@.str.41510 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134391:57\00"
+@.str.41511 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134391:80\00"
 define i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %nm) sanitize_address {
 entry:
-  %r1 = getelementptr [7 x i8], [7 x i8]* @.str.41511, i64 0, i64 0
+  %r1 = getelementptr [7 x i8], [7 x i8]* @.str.41512, i64 0, i64 0
   %r3 = call i64 @__nurl_fn.nurl_str_starts(i8* %nm, i8* %r1)
   %r4 = icmp ne i64 0, %r3
   br i1 %r4, label %then_1, label %else_2
@@ -918201,7 +918205,7 @@ end_3:
   ret i1 %r14
 }
 
-@.str.41511 = private unnamed_addr constant [7 x i8] c"%Vec__\00"
+@.str.41512 = private unnamed_addr constant [7 x i8] c"%Vec__\00"
 define i64 @__nurl_fn.__rv_last_close__fp3(i8* %t) sanitize_address {
 entry:
   %r4 = alloca i64
@@ -918271,7 +918275,7 @@ entry:
   store ptr inttoptr (i64 1 to ptr), ptr %__jf
   %__jf1 = getelementptr inbounds [2 x ptr], ptr %__jf, i64 0, i64 1
 ;                                                                               
-  %r2 = getelementptr [1 x i8], [1 x i8]* @.str.41512, i64 0, i64 0
+  %r2 = getelementptr [1 x i8], [1 x i8]* @.str.41513, i64 0, i64 0
   %r3 = call i8* @nurl_strdup(i8* %r2)
   call void @__nurl_rawstr_release(i1 true, ptr %r4)
   store i8* %r3, i8** %r4
@@ -918371,7 +918375,7 @@ loop_exit_3:
   ret i8* %r89
 }
 
-@.str.41512 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41513 = private unnamed_addr constant [1 x i8] c"\00"
 define i8* @__nurl_fn.__rv_lastw__fp3(i8* %x) sanitize_address {
 entry:
   %r0 = alloca i64
@@ -918454,7 +918458,7 @@ loop_exit_3:
   %r18 = icmp slt i64 %r17, 0
   br i1 %r18, label %then_6, label %else_7
 then_6:
-  %r19 = getelementptr [1 x i8], [1 x i8]* @.str.41513, i64 0, i64 0
+  %r19 = getelementptr [1 x i8], [1 x i8]* @.str.41514, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
   %r20 = load i64, i64* %r0
@@ -918472,7 +918476,7 @@ end_8:
   ret i8* %r24
 }
 
-@.str.41513 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41514 = private unnamed_addr constant [1 x i8] c"\00"
 define i8* @__nurl_fn.__rv_ren_by__fp3(i8* %ln, i64 %m) sanitize_address {
 entry:
   %r0 = alloca i64
@@ -918512,7 +918516,7 @@ entry:
   %r6 = select i1 %r5, i8* @.nurl.cstr.empty, i8* %ln
   %r7 = call i64 @strlen(i8* %r6)
   store i64 %r7, i64* %r8
-  %r9 = getelementptr [1 x i8], [1 x i8]* @.str.41514, i64 0, i64 0
+  %r9 = getelementptr [1 x i8], [1 x i8]* @.str.41515, i64 0, i64 0
   %r10 = call i8* @nurl_strdup(i8* %r9)
   call void @__nurl_rawstr_release(i1 true, ptr %r11)
   store i8* %r10, i8** %r11
@@ -918647,7 +918651,7 @@ loop_exit_3:
   ret i8* %r120
 }
 
-@.str.41514 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41515 = private unnamed_addr constant [1 x i8] c"\00"
 define i1 @__nurl_fn.__rv_names_in__fp3(i8* %ln, i64 %d) sanitize_address {
 entry:
   %r2 = alloca %Slice__u8
@@ -918741,13 +918745,13 @@ entry:
   %r13 = load i8*, i8** %r12
   %r14 = load i8*, i8** %r4
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r8, i8* %r13)
-  %r16 = getelementptr [5 x i8], [5 x i8]* @.str.41515, i64 0, i64 0
+  %r16 = getelementptr [5 x i8], [5 x i8]* @.str.41516, i64 0, i64 0
   %r18 = call i64 @__nurl_fn.nurl_str_starts(i8* %r13, i8* %r16)
   %r19 = icmp ne i64 0, %r18
   br i1 %r19, label %and_right_1, label %and_end_2
 and_right_1:
   %r20 = load i8*, i8** %r1
-  %r21 = getelementptr [5 x i8], [5 x i8]* @.str.41516, i64 0, i64 0
+  %r21 = getelementptr [5 x i8], [5 x i8]* @.str.41517, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r1, i8* %r20)
   %r23 = call i64 @__nurl_fn.nurl_str_ends(i8* %r20, i8* %r21)
   %r24 = icmp ne i64 0, %r23
@@ -918766,7 +918770,7 @@ end_5:
   %r26 = load i8*, i8** %r12
   %r27 = load i8*, i8** %r4
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r8, i8* %r26)
-  %r29 = getelementptr [7 x i8], [7 x i8]* @.str.41517, i64 0, i64 0
+  %r29 = getelementptr [7 x i8], [7 x i8]* @.str.41518, i64 0, i64 0
   %r31 = call i64 @__nurl_fn.nurl_str_starts(i8* %r26, i8* %r29)
   %r32 = icmp ne i64 0, %r31
   br i1 %r32, label %then_6, label %else_7
@@ -918780,7 +918784,7 @@ then_6:
 else_7:
   br label %end_8
 end_8:
-  %r36 = getelementptr [31 x i8], [31 x i8]* @.str.41518, i64 0, i64 0
+  %r36 = getelementptr [31 x i8], [31 x i8]* @.str.41519, i64 0, i64 0
   %r37 = load i8*, i8** %r12
   %r38 = call i1 @__nurl_fn.str_contains_word(i8* %r36, i8* %r37)
   call void @__nurl_rawstr_release(i1 true, ptr %r8)
@@ -918789,10 +918793,10 @@ end_8:
   ret i1 %r38
 }
 
-@.str.41515 = private unnamed_addr constant [5 x i8] c"i8* \00"
-@.str.41516 = private unnamed_addr constant [5 x i8] c".ctl\00"
-@.str.41517 = private unnamed_addr constant [7 x i8] c"%Vec__\00"
-@.str.41518 = private unnamed_addr constant [31 x i8] c"i1 i8 i16 i32 i64 float double\00"
+@.str.41516 = private unnamed_addr constant [5 x i8] c"i8* \00"
+@.str.41517 = private unnamed_addr constant [5 x i8] c".ctl\00"
+@.str.41518 = private unnamed_addr constant [7 x i8] c"%Vec__\00"
+@.str.41519 = private unnamed_addr constant [31 x i8] c"i1 i8 i16 i32 i64 float double\00"
 define void @__nurl_fn.__rv_leaf_note__fp3(i8* %fd, i64 %a, i64 %b) sanitize_address {
 entry:
   %r2 = alloca i64
@@ -918807,25 +918811,20 @@ entry:
   store i8* null, i8** %r40
   %r57 = alloca i8*
   store i8* null, i8** %r57
-  %r71 = alloca i64
-  %r76 = alloca i64
-  %r77 = alloca i1
-  %r78 = alloca i64
-  %r90 = alloca i8*
-  store i8* null, i8** %r90
-  %r111 = alloca i8*
-  store i8* null, i8** %r111
-  %r123 = alloca i64
-  %r124 = alloca i64
-  %r125 = alloca i64
-  %r128 = alloca i64
-  %r136 = alloca i64
-  %r141 = alloca i8*
-  store i8* null, i8** %r141
-  %r178 = alloca i8*
-  store i8* null, i8** %r178
-  %r219 = alloca i8*
-  store i8* null, i8** %r219
+  %r72 = alloca %Vec__i64
+  %r82 = alloca i64
+  %r83 = alloca i64
+  %r100 = alloca i64
+  %r101 = alloca i64
+  %r102 = alloca i64
+  %r105 = alloca i64
+  %r113 = alloca i64
+  %r118 = alloca i8*
+  store i8* null, i8** %r118
+  %r157 = alloca i8*
+  store i8* null, i8** %r157
+  %r200 = alloca i8*
+  store i8* null, i8** %r200
   %__jf = alloca [7 x ptr]
   store [7 x ptr] zeroinitializer, ptr %__jf
   store ptr inttoptr (i64 6 to ptr), ptr %__jf
@@ -918855,7 +918854,7 @@ end_3:
   store i8* %r9, i8** %r10
   store ptr %r10, ptr %__jf1
   %r11 = load i8*, i8** %r10
-  %r12 = getelementptr [12 x i8], [12 x i8]* @.str.41519, i64 0, i64 0
+  %r12 = getelementptr [12 x i8], [12 x i8]* @.str.41520, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r10, i8* %r11)
   %r14 = call i64 @__nurl_fn.nurl_str_find(i8* %r11, i8* %r12)
   store i64 %r14, i64* %r15
@@ -918886,7 +918885,7 @@ end_6:
   store i8* %r28, i8** %r29
   store ptr %r29, ptr %__jf2
   %r30 = load i8*, i8** %r29
-  %r31 = getelementptr [2 x i8], [2 x i8]* @.str.41520, i64 0, i64 0
+  %r31 = getelementptr [2 x i8], [2 x i8]* @.str.41521, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r29, i8* %r30)
   %r33 = call i64 @__nurl_fn.nurl_str_find(i8* %r30, i8* %r31)
   store i64 %r33, i64* %r34
@@ -918909,7 +918908,7 @@ end_9:
   store i8* %r39, i8** %r40
   store ptr %r40, ptr %__jf3
   %r41 = load i8*, i8** %r10
-  %r42 = getelementptr [4 x i8], [4 x i8]* @.str.41521, i64 0, i64 0
+  %r42 = getelementptr [4 x i8], [4 x i8]* @.str.41522, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r10, i8* %r41)
   %r44 = call i64 @__nurl_fn.nurl_str_ends(i8* %r41, i8* %r42)
   %r45 = icmp eq i64 0, %r44
@@ -918940,14 +918939,14 @@ end_12:
   store i8* %r56, i8** %r57
   store ptr %r57, ptr %__jf4
   %r58 = load i8*, i8** %r57
-  %r59 = getelementptr [2 x i8], [2 x i8]* @.str.41522, i64 0, i64 0
+  %r59 = getelementptr [2 x i8], [2 x i8]* @.str.41523, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r57, i8* %r58)
   %r61 = call i64 @__nurl_fn.nurl_str_find(i8* %r58, i8* %r59)
   %r62 = icmp sge i64 %r61, 0
   br i1 %r62, label %or_end_14, label %or_right_13
 or_right_13:
   %r63 = load i8*, i8** %r57
-  %r64 = getelementptr [2 x i8], [2 x i8]* @.str.41523, i64 0, i64 0
+  %r64 = getelementptr [2 x i8], [2 x i8]* @.str.41524, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r57, i8* %r63)
   %r66 = call i64 @__nurl_fn.nurl_str_find(i8* %r63, i8* %r64)
   %r67 = icmp sge i64 %r66, 0
@@ -918967,301 +918966,288 @@ else_16:
 end_17:
   %r69 = load i8*, i8** %r57
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2856, ptr %r57, i8* %r69)
-  %r70 = call i64 @__nurl_fn.__rv_split__fp3(i8* %r69)
-  store i64 %r70, i64* %r71
-  %r72 = load i64, i64* %r71
-  %r73 = getelementptr [2 x i8], [2 x i8]* @.str.41524, i64 0, i64 0
-  %r75 = call i64 @__nurl_fn.nurl_sym_int(i64 %r72, i8* %r73)
-  store i64 %r75, i64* %r76
-  store i1 1, i1* %r77
-  store i64 0, i64* %r78
+  %r70 = call %Vec__i64 @__nurl_fn.__rv_split__fp3(i8* %r69)
+  store %Vec__i64 %r70, %Vec__i64* %r72
+;                                                                              
+  %r76 = load %Vec__i64, %Vec__i64* %r72
+  %r79 = call i64 @__nurl_fn.vec_len__i64(%Vec__i64 %r76)
+  %r81 = icmp eq i64 2, 0
+  %r80 = sdiv i64 %r79, 2
+  store i64 %r80, i64* %r82
+  store i64 0, i64* %r83
   br label %loop_check_18
 loop_check_18:
-  %r79 = load i1, i1* %r77
-  br i1 %r79, label %and_right_21, label %and_end_22
-and_right_21:
-  %r80 = load i64, i64* %r78
-  %r81 = load i64, i64* %r76
-  %r82 = icmp slt i64 %r80, %r81
-  br label %and_end_22
-and_end_22:
-  %r83 = phi i1 [ 0, %loop_check_18 ], [ %r82, %and_right_21 ]
-  br i1 %r83, label %loop_body_19, label %loop_exit_20
+  %r84 = load i64, i64* %r83
+  %r85 = load i64, i64* %r82
+  %r86 = icmp slt i64 %r84, %r85
+  br i1 %r86, label %loop_body_19, label %loop_exit_20
 loop_body_19:
-  %r84 = load i64, i64* %r71
-  %r85 = load i64, i64* %r78
-  %r86 = call i8* @nurl_str_int(i64 %r85)
+  %r87 = load i8*, i8** %r57
+  %r88 = load %Vec__i64, %Vec__i64* %r72
+  %r91 = load i64, i64* %r83
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2857, ptr %r57, i8* %r87)
+  %r92 = call i8* @__nurl_fn.__rv_nth__fp3(i8* %r87, %Vec__i64 %r88, i64 %r91)
 ;                                       
-  %r89 = call i8* @__nurl_fn.nurl_sym_get(i64 %r84, i8* %r86)
-  store i8* null, i8** %r90
-  %r97 = load i8*, i8** %r90
-  %r98 = icmp eq i8* %r97, null
-  %r99 = icmp eq i8* %r89, %r86
-  %r100 = icmp ne i8* %r86, null
-  %r102 = and i1 %r99, %r100
-  %r105 = xor i1 %r99, 1
-  store i8* %r97, i8** %r90
-  call void @__nurl_rawstr_release(i1 true, ptr %r111)
-  store i8* null, i8** %r111
-  call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r86)
-  %r114 = load i8*, i8** %r90
-;                                        
-  %r117 = call i1 @__nurl_fn.__rv_leaf_param__fp3(i8* %r89)
-  call void @nurl_free(i8* %r114)
-  store i1 %r117, i1* %r77
-  %r118 = load i64, i64* %r78
-  %r119 = add i64 %r118, 1
-  store i64 %r119, i64* %r78
+  %r95 = call i1 @__nurl_fn.__rv_leaf_param__fp3(i8* %r92)
+  call void @nurl_free(i8* %r92)
+  %r96 = xor i1 %r95, 1
+  br i1 %r96, label %then_21, label %else_22
+then_21:
+;                                              
+  ;ffx %r72 true
+  call void @__dropif_Vec__i64(i1 true, ptr %r72)
+  call void @__nurl_rawstr_release(i1 true, ptr %r57)
+  call void @__nurl_rawstr_release(i1 true, ptr %r40)
+  call void @__nurl_rawstr_release(i1 true, ptr %r29)
+  call void @__nurl_rawstr_release(i1 true, ptr %r10)
+;                                               
+  ret void
+else_22:
+  br label %end_23
+end_23:
+  %r98 = load i64, i64* %r83
+  %r99 = add i64 %r98, 1
+  store i64 %r99, i64* %r83
   br label %loop_check_18
 loop_exit_20:
-  %r120 = load i64, i64* %r71
-  call void @__nurl_fn.nurl_sym_free(i64 %r120)
-  %r121 = load i1, i1* %r77
-  %r122 = xor i1 %r121, 1
-  br i1 %r122, label %then_23, label %else_24
-then_23:
+  store i64 0, i64* %r100
+  store i64 0, i64* %r101
+  store i64 0, i64* %r102
+  %r103 = load i64, i64* %r6
+  %r104 = add i64 %r103, 1
+  store i64 %r104, i64* %r105
+  br label %loop_check_24
+loop_check_24:
+  %r106 = load i64, i64* %r105
+  %r107 = load i64, i64* %r2
+  %r108 = icmp slt i64 %r106, %r107
+  br i1 %r108, label %loop_body_25, label %loop_exit_26
+loop_body_25:
+  %r110 = load i64, i64* %r105
+  %r111 = load i64, i64* %r2
+  %r112 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %fd, i64 %r110, i64 %r111)
+  store i64 %r112, i64* %r113
+  %r115 = load i64, i64* %r105
+  %r116 = load i64, i64* %r113
+  %r117 = call i8* @__nurl_fn.__span_dup__fp3(i8* %fd, i64 %r115, i64 %r116)
+  call void @__nurl_rawstr_release(i1 true, ptr %r118)
+  store i8* %r117, i8** %r118
+  store ptr %r118, ptr %__jf5
+  %r119 = load i64, i64* %r100
+  %r120 = add i64 %r119, 1
+  store i64 %r120, i64* %r100
+  %r121 = load i64, i64* %r100
+  %r122 = icmp sgt i64 %r121, 200
+  br i1 %r122, label %then_27, label %else_28
+then_27:
+  call void @__nurl_rawstr_release(i1 true, ptr %r118)
+;                                              
+  ;ffx %r72 true
+  call void @__dropif_Vec__i64(i1 true, ptr %r72)
   call void @__nurl_rawstr_release(i1 true, ptr %r57)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r29)
   call void @__nurl_rawstr_release(i1 true, ptr %r10)
-  call void @__nurl_rawstr_release(i1 true, ptr %r111)
 ;                                               
   ret void
-else_24:
-  br label %end_25
-end_25:
-  store i64 0, i64* %r123
-  store i64 0, i64* %r124
-  store i64 0, i64* %r125
-  %r126 = load i64, i64* %r6
-  %r127 = add i64 %r126, 1
-  store i64 %r127, i64* %r128
-  br label %loop_check_26
-loop_check_26:
-  %r129 = load i64, i64* %r128
-  %r130 = load i64, i64* %r2
-  %r131 = icmp slt i64 %r129, %r130
-  br i1 %r131, label %loop_body_27, label %loop_exit_28
-loop_body_27:
-  %r133 = load i64, i64* %r128
-  %r134 = load i64, i64* %r2
-  %r135 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %fd, i64 %r133, i64 %r134)
-  store i64 %r135, i64* %r136
-  %r138 = load i64, i64* %r128
-  %r139 = load i64, i64* %r136
-  %r140 = call i8* @__nurl_fn.__span_dup__fp3(i8* %fd, i64 %r138, i64 %r139)
-  call void @__nurl_rawstr_release(i1 true, ptr %r141)
-  store i8* %r140, i8** %r141
-  store ptr %r141, ptr %__jf5
-  %r142 = load i64, i64* %r123
-  %r143 = add i64 %r142, 1
-  store i64 %r143, i64* %r123
-  %r144 = load i64, i64* %r123
-  %r145 = icmp sgt i64 %r144, 200
-  br i1 %r145, label %then_29, label %else_30
-then_29:
-  call void @__nurl_rawstr_release(i1 true, ptr %r141)
-  call void @__nurl_rawstr_release(i1 true, ptr %r57)
-  call void @__nurl_rawstr_release(i1 true, ptr %r40)
-  call void @__nurl_rawstr_release(i1 true, ptr %r29)
-  call void @__nurl_rawstr_release(i1 true, ptr %r10)
-  call void @__nurl_rawstr_release(i1 true, ptr %r111)
-;                                               
-  ret void
-else_30:
-  br label %end_31
-end_31:
-  %r146 = load i8*, i8** %r141
-  %r147 = getelementptr [7 x i8], [7 x i8]* @.str.41525, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r141, i8* %r146)
-  %r149 = call i64 @__nurl_fn.nurl_str_starts(i8* %r146, i8* %r147)
-  %r150 = icmp ne i64 0, %r149
-  br i1 %r150, label %then_32, label %else_33
-then_32:
-  %r151 = load i64, i64* %r124
-  %r152 = add i64 %r151, 1
-  store i64 %r152, i64* %r124
-  br label %end_34
-else_33:
-  br label %end_34
-end_34:
-  %r153 = load i8*, i8** %r141
-  %r154 = getelementptr [8 x i8], [8 x i8]* @.str.41526, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r141, i8* %r153)
-  %r156 = call i64 @__nurl_fn.nurl_str_find(i8* %r153, i8* %r154)
-  %r157 = icmp sge i64 %r156, 0
-  br i1 %r157, label %or_end_36, label %or_right_35
+else_28:
+  br label %end_29
+end_29:
+  %r124 = load i8*, i8** %r118
+  %r125 = getelementptr [7 x i8], [7 x i8]* @.str.41525, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r118, i8* %r124)
+  %r127 = call i64 @__nurl_fn.nurl_str_starts(i8* %r124, i8* %r125)
+  %r128 = icmp ne i64 0, %r127
+  br i1 %r128, label %then_30, label %else_31
+then_30:
+  %r129 = load i64, i64* %r101
+  %r130 = add i64 %r129, 1
+  store i64 %r130, i64* %r101
+  br label %end_32
+else_31:
+  br label %end_32
+end_32:
+  %r131 = load i8*, i8** %r118
+  %r132 = getelementptr [8 x i8], [8 x i8]* @.str.41526, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r118, i8* %r131)
+  %r134 = call i64 @__nurl_fn.nurl_str_find(i8* %r131, i8* %r132)
+  %r135 = icmp sge i64 %r134, 0
+  br i1 %r135, label %or_end_34, label %or_right_33
+or_right_33:
+  %r136 = load i8*, i8** %r118
+  %r137 = getelementptr [11 x i8], [11 x i8]* @.str.41527, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r118, i8* %r136)
+  %r139 = call i64 @__nurl_fn.nurl_str_find(i8* %r136, i8* %r137)
+  %r140 = icmp sge i64 %r139, 0
+  br label %or_end_34
+or_end_34:
+  %r141 = phi i1 [ 1, %end_32 ], [ %r140, %or_right_33 ]
+  br i1 %r141, label %or_end_36, label %or_right_35
 or_right_35:
-  %r158 = load i8*, i8** %r141
-  %r159 = getelementptr [11 x i8], [11 x i8]* @.str.41527, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r141, i8* %r158)
-  %r161 = call i64 @__nurl_fn.nurl_str_find(i8* %r158, i8* %r159)
-  %r162 = icmp sge i64 %r161, 0
+  %r142 = load i8*, i8** %r118
+  %r143 = getelementptr [7 x i8], [7 x i8]* @.str.41528, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r118, i8* %r142)
+  %r145 = call i64 @__nurl_fn.nurl_str_find(i8* %r142, i8* %r143)
+  %r146 = icmp sge i64 %r145, 0
   br label %or_end_36
 or_end_36:
-  %r163 = phi i1 [ 1, %end_34 ], [ %r162, %or_right_35 ]
-  br i1 %r163, label %or_end_38, label %or_right_37
-or_right_37:
-  %r164 = load i8*, i8** %r141
-  %r165 = getelementptr [7 x i8], [7 x i8]* @.str.41528, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r141, i8* %r164)
-  %r167 = call i64 @__nurl_fn.nurl_str_find(i8* %r164, i8* %r165)
-  %r168 = icmp sge i64 %r167, 0
-  br label %or_end_38
-or_end_38:
-  %r169 = phi i1 [ 1, %or_end_36 ], [ %r168, %or_right_37 ]
-  br i1 %r169, label %then_39, label %else_40
-then_39:
-  call void @__nurl_rawstr_release(i1 true, ptr %r141)
+  %r147 = phi i1 [ 1, %or_end_34 ], [ %r146, %or_right_35 ]
+  br i1 %r147, label %then_37, label %else_38
+then_37:
+  call void @__nurl_rawstr_release(i1 true, ptr %r118)
+;                                              
+  ;ffx %r72 true
+  call void @__dropif_Vec__i64(i1 true, ptr %r72)
   call void @__nurl_rawstr_release(i1 true, ptr %r57)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r29)
   call void @__nurl_rawstr_release(i1 true, ptr %r10)
-  call void @__nurl_rawstr_release(i1 true, ptr %r111)
 ;                                               
   ret void
-else_40:
-  br label %end_41
-end_41:
-  %r170 = load i8*, i8** %r141
-  %r171 = getelementptr [6 x i8], [6 x i8]* @.str.41529, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r141, i8* %r170)
-  %r173 = call i64 @__nurl_fn.nurl_str_find(i8* %r170, i8* %r171)
-  %r174 = icmp sge i64 %r173, 0
-  br i1 %r174, label %then_42, label %else_43
-then_42:
-  %r175 = load i8*, i8** %r141
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2845, ptr %r141, i8* %r175)
-  %r176 = call i8* @__nurl_fn.__rv_acc__fp3(i8* %r175, i64 2)
-  %r179 = call i64 @__nurl_ret_owned_ask(i1 true)
-  %r180 = icmp ne i64 %r179, 0
-  %r181 = select i1 %r180, i8* %r176, i8* null
-  store i8* %r181, i8** %r178
-  %r182 = icmp eq i8* %r176, null
-  %r183 = select i1 %r182, i8* @.nurl.cstr.empty, i8* %r176
-  %r184 = load i8*, i8** %r178
+else_38:
+  br label %end_39
+end_39:
+  %r149 = load i8*, i8** %r118
+  %r150 = getelementptr [6 x i8], [6 x i8]* @.str.41529, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r118, i8* %r149)
+  %r152 = call i64 @__nurl_fn.nurl_str_find(i8* %r149, i8* %r150)
+  %r153 = icmp sge i64 %r152, 0
+  br i1 %r153, label %then_40, label %else_41
+then_40:
+  %r154 = load i8*, i8** %r118
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2845, ptr %r118, i8* %r154)
+  %r155 = call i8* @__nurl_fn.__rv_acc__fp3(i8* %r154, i64 2)
+  %r158 = call i64 @__nurl_ret_owned_ask(i1 true)
+  %r159 = icmp ne i64 %r158, 0
+  %r160 = select i1 %r159, i8* %r155, i8* null
+  store i8* %r160, i8** %r157
+  %r161 = icmp eq i8* %r155, null
+  %r162 = select i1 %r161, i8* @.nurl.cstr.empty, i8* %r155
+  %r163 = load i8*, i8** %r157
 ;                                        
-  %r185 = call i64 @strlen(i8* %r183)
-  call void @nurl_free(i8* %r184)
-  %r186 = icmp sgt i64 %r185, 0
-  br i1 %r186, label %then_45, label %else_46
-then_45:
-  %r187 = load i64, i64* %r125
-  %r188 = add i64 %r187, 1
-  store i64 %r188, i64* %r125
-  br label %end_47
-else_46:
-  %r189 = load i8*, i8** %r141
-  %r190 = getelementptr [26 x i8], [26 x i8]* @.str.41530, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r141, i8* %r189)
-  %r192 = call i64 @__nurl_fn.nurl_str_starts(i8* %r189, i8* %r190)
-  %r193 = icmp eq i64 0, %r192
-  br i1 %r193, label %then_48, label %else_49
-then_48:
-  call void @__nurl_rawstr_release(i1 true, ptr %r141)
+  %r164 = call i64 @strlen(i8* %r162)
+  call void @nurl_free(i8* %r163)
+  %r165 = icmp sgt i64 %r164, 0
+  br i1 %r165, label %then_43, label %else_44
+then_43:
+  %r166 = load i64, i64* %r102
+  %r167 = add i64 %r166, 1
+  store i64 %r167, i64* %r102
+  br label %end_45
+else_44:
+  %r168 = load i8*, i8** %r118
+  %r169 = getelementptr [26 x i8], [26 x i8]* @.str.41530, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r118, i8* %r168)
+  %r171 = call i64 @__nurl_fn.nurl_str_starts(i8* %r168, i8* %r169)
+  %r172 = icmp eq i64 0, %r171
+  br i1 %r172, label %then_46, label %else_47
+then_46:
+  call void @__nurl_rawstr_release(i1 true, ptr %r118)
+;                                              
+  ;ffx %r72 true
+  call void @__dropif_Vec__i64(i1 true, ptr %r72)
   call void @__nurl_rawstr_release(i1 true, ptr %r57)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r29)
   call void @__nurl_rawstr_release(i1 true, ptr %r10)
-  call void @__nurl_rawstr_release(i1 true, ptr %r111)
 ;                                               
   ret void
-else_49:
-  br label %end_50
-end_50:
-  br label %end_47
-end_47:
-  br label %end_44
-else_43:
-  br label %end_44
-end_44:
-  %r194 = load i64, i64* %r136
-  %r195 = add i64 %r194, 1
-  store i64 %r195, i64* %r128
-  call void @__nurl_rawstr_release(i1 true, ptr %r141)
-  br label %loop_check_26
-loop_exit_28:
-  %r196 = load i64, i64* %r124
-  %r197 = icmp ne i64 %r196, 1
-  br i1 %r197, label %or_end_52, label %or_right_51
-or_right_51:
-  %r198 = load i64, i64* %r125
-  %r199 = icmp eq i64 %r198, 0
-  br label %or_end_52
-or_end_52:
-  %r200 = phi i1 [ 1, %loop_exit_28 ], [ %r199, %or_right_51 ]
-  br i1 %r200, label %then_53, label %else_54
-then_53:
+else_47:
+  br label %end_48
+end_48:
+  br label %end_45
+end_45:
+  br label %end_42
+else_41:
+  br label %end_42
+end_42:
+  %r174 = load i64, i64* %r113
+  %r175 = add i64 %r174, 1
+  store i64 %r175, i64* %r105
+  call void @__nurl_rawstr_release(i1 true, ptr %r118)
+  br label %loop_check_24
+loop_exit_26:
+  %r176 = load i64, i64* %r101
+  %r177 = icmp ne i64 %r176, 1
+  br i1 %r177, label %or_end_50, label %or_right_49
+or_right_49:
+  %r178 = load i64, i64* %r102
+  %r179 = icmp eq i64 %r178, 0
+  br label %or_end_50
+or_end_50:
+  %r180 = phi i1 [ 1, %loop_exit_26 ], [ %r179, %or_right_49 ]
+  br i1 %r180, label %then_51, label %else_52
+then_51:
+;                                              
+  call void @__dropif_Vec__i64(i1 true, ptr %r72)
   call void @__nurl_rawstr_release(i1 true, ptr %r57)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r29)
   call void @__nurl_rawstr_release(i1 true, ptr %r10)
-  call void @__nurl_rawstr_release(i1 true, ptr %r111)
 ;                                               
   ret void
-else_54:
-  br label %end_55
-end_55:
+else_52:
+  br label %end_53
+end_53:
+  %r182 = load atomic i64, i64* @g_rv_leaf monotonic, align 8
+  %r183 = icmp eq i64 0, %r182
+  br i1 %r183, label %then_54, label %else_55
+then_54:
+  %r184 = call i64 @__nurl_fn.nurl_sym_new()
+  store atomic i64 %r184, i64* @g_rv_leaf monotonic, align 8
+  br label %end_56
+else_55:
+  br label %end_56
+end_56:
+  %r185 = load i8*, i8** %r40
+  %r186 = getelementptr [5 x i8], [5 x i8]* @.str.41531, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r40, i8* %r185)
+  %r188 = call i64 @__nurl_fn.nurl_str_ends(i8* %r185, i8* %r186)
+  %r189 = icmp ne i64 0, %r188
+  br i1 %r189, label %then_57, label %else_58
+then_57:
+  %r190 = load i8*, i8** %r40
+  %r191 = load i8*, i8** %r40
+  %r192 = icmp eq i8* %r191, null
+  %r193 = select i1 %r192, i8* @.nurl.cstr.empty, i8* %r191
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r40, i8* %r191)
+  %r194 = call i64 @strlen(i8* %r193)
+  %r195 = sub i64 %r194, 4
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r40, i8* %r190)
+  %r196 = call i8* @__nurl_fn.nurl_str_slice(i8* %r190, i64 0, i64 %r195)
+  br label %end_59
+else_58:
+  %r197 = load i8*, i8** %r40
+  %r198 = call i8* @nurl_strdup(i8* %r197)
+  br label %end_59
+end_59:
+  %r199 = phi i8* [ %r196, %then_57 ], [ %r198, %else_58 ]
+  call void @__nurl_rawstr_release(i1 true, ptr %r200)
+  store i8* %r199, i8** %r200
+  store ptr %r200, ptr %__jf6
   %r201 = load atomic i64, i64* @g_rv_leaf monotonic, align 8
-  %r202 = icmp eq i64 0, %r201
-  br i1 %r202, label %then_56, label %else_57
-then_56:
-  %r203 = call i64 @__nurl_fn.nurl_sym_new()
-  store atomic i64 %r203, i64* @g_rv_leaf monotonic, align 8
-  br label %end_58
-else_57:
-  br label %end_58
-end_58:
-  %r204 = load i8*, i8** %r40
-  %r205 = getelementptr [5 x i8], [5 x i8]* @.str.41531, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r40, i8* %r204)
-  %r207 = call i64 @__nurl_fn.nurl_str_ends(i8* %r204, i8* %r205)
-  %r208 = icmp ne i64 0, %r207
-  br i1 %r208, label %then_59, label %else_60
-then_59:
-  %r209 = load i8*, i8** %r40
-  %r210 = load i8*, i8** %r40
-  %r211 = icmp eq i8* %r210, null
-  %r212 = select i1 %r211, i8* @.nurl.cstr.empty, i8* %r210
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r40, i8* %r210)
-  %r213 = call i64 @strlen(i8* %r212)
-  %r214 = sub i64 %r213, 4
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r40, i8* %r209)
-  %r215 = call i8* @__nurl_fn.nurl_str_slice(i8* %r209, i64 0, i64 %r214)
-  br label %end_61
-else_60:
-  %r216 = load i8*, i8** %r40
-  %r217 = call i8* @nurl_strdup(i8* %r216)
-  br label %end_61
-end_61:
-  %r218 = phi i8* [ %r215, %then_59 ], [ %r217, %else_60 ]
-  call void @__nurl_rawstr_release(i1 true, ptr %r219)
-  store i8* %r218, i8** %r219
-  store ptr %r219, ptr %__jf6
-  %r220 = load atomic i64, i64* @g_rv_leaf monotonic, align 8
-  %r221 = load i8*, i8** %r219
-  %r223 = call i8* @__nurl_fn.__span_dup__fp3(i8* %fd, i64 %a, i64 %b)
+  %r202 = load i8*, i8** %r200
+  %r204 = call i8* @__nurl_fn.__span_dup__fp3(i8* %fd, i64 %a, i64 %b)
 ;                                        
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r219, i8* %r221)
-  call void @__nurl_fn.nurl_sym_set(i64 %r220, i8* %r221, i8* %r223)
-  call void @nurl_free(i8* %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r219)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r200, i8* %r202)
+  call void @__nurl_fn.nurl_sym_set(i64 %r201, i8* %r202, i8* %r204)
+  call void @nurl_free(i8* %r204)
+  call void @__nurl_rawstr_release(i1 true, ptr %r200)
+;                                              
+  call void @__dropif_Vec__i64(i1 true, ptr %r72)
   call void @__nurl_rawstr_release(i1 true, ptr %r57)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r29)
   call void @__nurl_rawstr_release(i1 true, ptr %r10)
-  call void @__nurl_rawstr_release(i1 true, ptr %r111)
 ;                                               
   ret void
 }
 
-@.str.41519 = private unnamed_addr constant [12 x i8] c"@__nurl_fn.\00"
-@.str.41520 = private unnamed_addr constant [2 x i8] c"(\00"
-@.str.41521 = private unnamed_addr constant [4 x i8] c") {\00"
-@.str.41522 = private unnamed_addr constant [2 x i8] c"{\00"
-@.str.41523 = private unnamed_addr constant [2 x i8] c"<\00"
-@.str.41524 = private unnamed_addr constant [2 x i8] c"#\00"
+@.str.41520 = private unnamed_addr constant [12 x i8] c"@__nurl_fn.\00"
+@.str.41521 = private unnamed_addr constant [2 x i8] c"(\00"
+@.str.41522 = private unnamed_addr constant [4 x i8] c") {\00"
+@.str.41523 = private unnamed_addr constant [2 x i8] c"{\00"
+@.str.41524 = private unnamed_addr constant [2 x i8] c"<\00"
 @.str.41525 = private unnamed_addr constant [7 x i8] c"  ret \00"
 @.str.41526 = private unnamed_addr constant [8 x i8] c"invoke \00"
 @.str.41527 = private unnamed_addr constant [11 x i8] c"landingpad\00"
@@ -919377,12 +919363,14 @@ entry:
   store i8* null, i8** %r16
   %r17 = alloca i1
   %r18 = alloca i64
-  %r25 = alloca i8*
-  store i8* null, i8** %r25
-  %r29 = alloca i8*
-  store i8* null, i8** %r29
-  %r33 = alloca i8*
-  store i8* null, i8** %r33
+  %r19 = alloca i64
+  %r20 = alloca i64
+  %r31 = alloca i8*
+  store i8* null, i8** %r31
+  %r35 = alloca i8*
+  store i8* null, i8** %r35
+  %r39 = alloca i8*
+  store i8* null, i8** %r39
   %__jf = alloca [2 x ptr]
   store [2 x ptr] zeroinitializer, ptr %__jf
   store ptr inttoptr (i64 1 to ptr), ptr %__jf
@@ -919423,79 +919411,105 @@ end_7:
   store ptr %r16, ptr %__jf1
   store i1 0, i1* %r17
   store i64 0, i64* %r18
+  store i64 0, i64* %r19
+  store i64 0, i64* %r20
   br label %loop_check_8
 loop_check_8:
-  %r19 = load i64, i64* %r18
-  %r20 = icmp slt i64 %r19, 8
-  br i1 %r20, label %loop_body_9, label %loop_exit_10
+  %r21 = load i64, i64* %r18
+  %r22 = icmp slt i64 %r21, 8
+  br i1 %r22, label %and_right_11, label %and_end_12
+and_right_11:
+  %r23 = load i64, i64* %r20
+  %r24 = icmp slt i64 %r23, 16
+  br label %and_end_12
+and_end_12:
+  %r25 = phi i1 [ 0, %loop_check_8 ], [ %r24, %and_right_11 ]
+  br i1 %r25, label %loop_body_9, label %loop_exit_10
 loop_body_9:
-  %r21 = load i8*, i8** %r16
-  %r22 = load i64, i64* %r18
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2857, ptr %r16, i8* %r21)
-  %r23 = call i8* @__nurl_fn.__rv_inline1__fp3(i8* %r21, i64 %r22)
-  %r26 = call i64 @__nurl_ret_owned_ask(i1 true)
-  %r27 = icmp ne i64 %r26, 0
-  %r28 = select i1 %r27, i8* %r23, i8* null
-  store i8* %r28, i8** %r25
-  call void @__nurl_rawstr_release(i1 true, ptr %r29)
-  %r31 = load i8*, i8** %r25
-  store i8* %r31, i8** %r29
+  %r26 = load i8*, i8** %r16
+  %r27 = load i64, i64* %r18
+  %r28 = load i64, i64* %r19
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2858, ptr %r16, i8* %r26)
+  %r29 = call i8* @__nurl_fn.__rv_inline1__fp3(i8* %r26, i64 %r27, i64 %r28)
+  %r32 = call i64 @__nurl_ret_owned_ask(i1 true)
+  %r33 = icmp ne i64 %r32, 0
+  %r34 = select i1 %r33, i8* %r29, i8* null
+  store i8* %r34, i8** %r31
+  call void @__nurl_rawstr_release(i1 true, ptr %r35)
+  %r37 = load i8*, i8** %r31
+  store i8* %r37, i8** %r35
 ;                                       
-  store i8* %r23, i8** %r33
-  %r34 = load i8*, i8** %r33
-  %r35 = icmp eq i8* %r34, null
-  %r36 = select i1 %r35, i8* @.nurl.cstr.empty, i8* %r34
-  %r37 = call i64 @strlen(i8* %r36)
-  %r38 = icmp eq i64 0, %r37
-  br i1 %r38, label %then_11, label %else_12
-then_11:
-  store i64 8, i64* %r18
-  br label %end_13
-else_12:
-  %r39 = load i8*, i8** %r33
-  %r40 = call i8* @nurl_strdup(i8* %r39)
+  store i8* %r29, i8** %r39
+  %r40 = load i64, i64* %r20
+  %r41 = add i64 %r40, 1
+  store i64 %r41, i64* %r20
+  %r42 = load i8*, i8** %r39
+  %r43 = getelementptr [2 x i8], [2 x i8]* @.str.41538, i64 0, i64 0
+  %r44 = call i1 @__nurl_fn.seq(i8* %r42, i8* %r43)
+  br i1 %r44, label %then_13, label %else_14
+then_13:
+  store i64 16, i64* %r20
+  br label %end_15
+else_14:
+  %r45 = load i8*, i8** %r39
+  %r46 = icmp eq i8* %r45, null
+  %r47 = select i1 %r46, i8* @.nurl.cstr.empty, i8* %r45
+  %r48 = call i64 @strlen(i8* %r47)
+  %r49 = icmp eq i64 0, %r48
+  br i1 %r49, label %then_16, label %else_17
+then_16:
+  %r50 = load i64, i64* %r19
+  %r51 = add i64 %r50, 1
+  store i64 %r51, i64* %r19
+  br label %end_18
+else_17:
+  %r52 = load i8*, i8** %r39
+  %r53 = call i8* @nurl_strdup(i8* %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r16)
-  store i8* %r40, i8** %r16
+  store i8* %r53, i8** %r16
   store ptr %r16, ptr %__jf1
   store i1 1, i1* %r17
-  %r41 = load i64, i64* %r18
-  %r42 = add i64 %r41, 1
-  store i64 %r42, i64* %r18
-  br label %end_13
-end_13:
-  call void @__nurl_rawstr_release(i1 true, ptr %r29)
+  %r54 = load i64, i64* %r18
+  %r55 = add i64 %r54, 1
+  store i64 %r55, i64* %r18
+  br label %end_18
+end_18:
+  br label %end_15
+end_15:
+  call void @__nurl_rawstr_release(i1 true, ptr %r35)
   br label %loop_check_8
 loop_exit_10:
-  %r43 = load i1, i1* %r17
-  br i1 %r43, label %then_14, label %else_15
-then_14:
-  %r44 = load i8*, i8** %r16
-  %r45 = load i8*, i8** %r16
-  store i8* %r45, i8** %r1
+  %r56 = load i1, i1* %r17
+  br i1 %r56, label %then_19, label %else_20
+then_19:
+  %r57 = load i8*, i8** %r16
+  %r58 = load i8*, i8** %r16
+  store i8* %r58, i8** %r1
   store i64 1, i64* %r0
-  %r46 = load i8*, i8** %r1
+  %r59 = load i8*, i8** %r1
 ;                                         
-  %r47 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r47)
+  %r60 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r60)
 ;                                               
-  ret i8* %r44
-else_15:
-  br label %end_16
-end_16:
-  %r49 = getelementptr [1 x i8], [1 x i8]* @.str.41538, i64 0, i64 0
+  ret i8* %r57
+else_20:
+  br label %end_21
+end_21:
+  %r62 = getelementptr [1 x i8], [1 x i8]* @.str.41539, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
   call void @__nurl_rawstr_release(i1 true, ptr %r16)
-  %r50 = load i8*, i8** %r1
+  %r63 = load i8*, i8** %r1
 ;                                         
-  %r51 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r51)
+  %r64 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r64)
 ;                                               
-  ret i8* %r49
+  ret i8* %r62
 }
 
 @.str.41537 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.41538 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41538 = private unnamed_addr constant [2 x i8] c"-\00"
+@.str.41539 = private unnamed_addr constant [1 x i8] c"\00"
 define i64 @__nurl_fn.__rv_find_fn__fp3(%Slice__u8 %tv, i64 %n, i64 %p) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -919517,7 +919531,7 @@ loop_body_2:
 then_4:
   %r9 = load %Slice__u8, %Slice__u8* %r0
   %r10 = load i64, i64* %r1
-  %r11 = getelementptr [12 x i8], [12 x i8]* @.str.41539, i64 0, i64 0
+  %r11 = getelementptr [12 x i8], [12 x i8]* @.str.41540, i64 0, i64 0
   %r12 = call i1 @__nurl_fn.__rv_at__fp3(%Slice__u8 %r9, i64 %r10, i8* %r11)
   br i1 %r12, label %then_7, label %else_8
 then_7:
@@ -919538,7 +919552,7 @@ loop_exit_3:
   ret i64 -1
 }
 
-@.str.41539 = private unnamed_addr constant [12 x i8] c"@__nurl_fn.\00"
+@.str.41540 = private unnamed_addr constant [12 x i8] c"@__nurl_fn.\00"
 define i8* @__nurl_fn.__rv_block_of__fp3(i8* %t, i64 %ls) sanitize_address {
 entry:
   %r0 = alloca i64
@@ -919637,7 +919651,7 @@ end_11:
   store i64 %r52, i64* %r6
   br label %loop_check_1
 loop_exit_3:
-  %r53 = getelementptr [1 x i8], [1 x i8]* @.str.41540, i64 0, i64 0
+  %r53 = getelementptr [1 x i8], [1 x i8]* @.str.41541, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
   %r54 = load i64, i64* %r0
@@ -919645,7 +919659,7 @@ loop_exit_3:
   ret i8* %r53
 }
 
-@.str.41540 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41541 = private unnamed_addr constant [1 x i8] c"\00"
 define i1 @__nurl_fn.__rv_still_between__fp3(i8* %t, i64 %a, i64 %b, i8* %sl) sanitize_address {
 entry:
   %r0 = alloca i64
@@ -919674,14 +919688,14 @@ loop_body_2:
   store i8* %r10, i8** %r11
   store ptr %r11, ptr %__jf1
   %r12 = load i8*, i8** %r11
-  %r13 = getelementptr [6 x i8], [6 x i8]* @.str.41541, i64 0, i64 0
+  %r13 = getelementptr [6 x i8], [6 x i8]* @.str.41542, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r11, i8* %r12)
   %r15 = call i64 @__nurl_fn.nurl_str_find(i8* %r12, i8* %r13)
   %r16 = icmp sge i64 %r15, 0
   br i1 %r16, label %and_right_4, label %and_end_5
 and_right_4:
   %r17 = load i8*, i8** %r11
-  %r18 = getelementptr [26 x i8], [26 x i8]* @.str.41542, i64 0, i64 0
+  %r18 = getelementptr [26 x i8], [26 x i8]* @.str.41543, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r11, i8* %r17)
   %r20 = call i64 @__nurl_fn.nurl_str_starts(i8* %r17, i8* %r18)
   %r21 = icmp eq i64 0, %r20
@@ -919697,14 +919711,14 @@ else_7:
   br label %end_8
 end_8:
   %r23 = load i8*, i8** %r11
-  %r24 = getelementptr [9 x i8], [9 x i8]* @.str.41543, i64 0, i64 0
+  %r24 = getelementptr [9 x i8], [9 x i8]* @.str.41544, i64 0, i64 0
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r11, i8* %r23)
   %r26 = call i64 @__nurl_fn.nurl_str_starts(i8* %r23, i8* %r24)
   %r27 = icmp ne i64 0, %r26
   br i1 %r27, label %and_right_9, label %and_end_10
 and_right_9:
   %r28 = load i8*, i8** %r11
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2858, ptr %r11, i8* %r28)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r11, i8* %r28)
   %r29 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r28)
 ;                                       
   %r32 = call i1 @__nurl_fn.seq(i8* %r29, i8* %sl)
@@ -919730,10 +919744,10 @@ loop_exit_3:
   ret i1 1
 }
 
-@.str.41541 = private unnamed_addr constant [6 x i8] c"call \00"
-@.str.41542 = private unnamed_addr constant [26 x i8] c"  call void @llvm.assume(\00"
-@.str.41543 = private unnamed_addr constant [9 x i8] c"  store \00"
-define i8* @__nurl_fn.__rv_inline1__fp3(i8* %t, i64 %k) sanitize_address {
+@.str.41542 = private unnamed_addr constant [6 x i8] c"call \00"
+@.str.41543 = private unnamed_addr constant [26 x i8] c"  call void @llvm.assume(\00"
+@.str.41544 = private unnamed_addr constant [9 x i8] c"  store \00"
+define i8* @__nurl_fn.__rv_inline1__fp3(i8* %t, i64 %k, i64 %skip) sanitize_address {
 entry:
   %r0 = alloca i64
   %r1 = alloca i8*
@@ -919755,203 +919769,194 @@ entry:
   store i8* null, i8** %r49
   %r52 = alloca i8*
   store i8* null, i8** %r52
-  %r56 = alloca i64
-  %r63 = alloca i64
-  %r78 = alloca i64
-  %r81 = alloca i64
-  %r118 = alloca i8*
-  store i8* null, i8** %r118
-  %r139 = alloca i8*
-  store i8* null, i8** %r139
-  %r153 = alloca i8*
-  store i8* null, i8** %r153
-  %r184 = alloca i8*
-  store i8* null, i8** %r184
-  %r196 = alloca i8*
-  store i8* null, i8** %r196
-  %r200 = alloca i8*
-  store i8* null, i8** %r200
-  %r204 = alloca i8*
-  store i8* null, i8** %r204
-  %r209 = alloca i64
-  %r214 = alloca i64
-  %r223 = alloca i8*
-  store i8* null, i8** %r223
-  %r231 = alloca i64
-  %r243 = alloca i8*
-  store i8* null, i8** %r243
-  %r261 = alloca i8*
-  store i8* null, i8** %r261
-  %r266 = alloca i64
-  %r271 = alloca i64
-  %r276 = alloca i8*
-  store i8* null, i8** %r276
-  %r281 = alloca i64
-  %r293 = alloca i8*
-  store i8* null, i8** %r293
-  %r296 = alloca i64
-  %r299 = alloca i64
-  %r304 = alloca i64
-  %r317 = alloca i64
-  %r319 = alloca i64
+  %r53 = alloca i64
+  %r57 = alloca i64
+  %r64 = alloca i64
+  %r79 = alloca i64
+  %r82 = alloca i64
+  %r119 = alloca i8*
+  store i8* null, i8** %r119
+  %r140 = alloca i8*
+  store i8* null, i8** %r140
+  %r156 = alloca i8*
+  store i8* null, i8** %r156
+  %r191 = alloca i8*
+  store i8* null, i8** %r191
+  %r203 = alloca i8*
+  store i8* null, i8** %r203
+  %r207 = alloca i8*
+  store i8* null, i8** %r207
+  %r211 = alloca i8*
+  store i8* null, i8** %r211
+  %r216 = alloca i64
+  %r221 = alloca i64
+  %r230 = alloca i8*
+  store i8* null, i8** %r230
+  %r238 = alloca i64
+  %r250 = alloca i8*
+  store i8* null, i8** %r250
+  %r268 = alloca i8*
+  store i8* null, i8** %r268
+  %r273 = alloca i64
+  %r278 = alloca i64
+  %r283 = alloca i8*
+  store i8* null, i8** %r283
+  %r288 = alloca i64
+  %r300 = alloca i8*
+  store i8* null, i8** %r300
+  %r304 = alloca %Vec__i64
+  %r311 = alloca %Vec__i64
   %r321 = alloca i64
-  %r322 = alloca i1
-  %r323 = alloca i64
-  %r335 = alloca i8*
-  store i8* null, i8** %r335
-  %r356 = alloca i8*
-  store i8* null, i8** %r356
-  %r359 = alloca i8*
-  store i8* null, i8** %r359
-  %r363 = alloca i8*
-  store i8* null, i8** %r363
-  %r366 = alloca i8*
-  store i8* null, i8** %r366
-  %r373 = alloca i8*
-  store i8* null, i8** %r373
-  %r394 = alloca i8*
-  store i8* null, i8** %r394
-  %r397 = alloca i8*
-  store i8* null, i8** %r397
-  %r401 = alloca i8*
-  store i8* null, i8** %r401
-  %r404 = alloca i8*
-  store i8* null, i8** %r404
-  %r413 = alloca i1
+  %r336 = alloca i64
+  %r338 = alloca i64
+  %r340 = alloca i64
+  %r341 = alloca i1
+  %r342 = alloca i64
+  %r354 = alloca i8*
+  store i8* null, i8** %r354
+  %r357 = alloca i8*
+  store i8* null, i8** %r357
+  %r364 = alloca i8*
+  store i8* null, i8** %r364
+  %r367 = alloca i8*
+  store i8* null, i8** %r367
+  %r376 = alloca i1
+  %r395 = alloca i8*
+  store i8* null, i8** %r395
+  %r399 = alloca i64
+  %r407 = alloca i64
+  %r433 = alloca i8*
+  store i8* null, i8** %r433
   %r436 = alloca i8*
   store i8* null, i8** %r436
-  %r440 = alloca i64
-  %r448 = alloca i64
-  %r474 = alloca i8*
-  store i8* null, i8** %r474
-  %r477 = alloca i8*
-  store i8* null, i8** %r477
-  %r515 = alloca i64
-  %r516 = alloca i1
-  %r519 = alloca i64
-  %r522 = alloca i64
-  %r533 = alloca i64
-  %r539 = alloca i8*
-  store i8* null, i8** %r539
-  %r549 = alloca i8*
-  store i8* null, i8** %r549
-  %r577 = alloca i8*
-  store i8* null, i8** %r577
-  %r581 = alloca i8*
-  store i8* null, i8** %r581
-  %r585 = alloca i8*
-  store i8* null, i8** %r585
-  %r591 = alloca i1
-  %r592 = alloca i1
-  %r596 = alloca i8*
-  store i8* null, i8** %r596
-  %r610 = alloca i64
-  %r635 = alloca i8*
-  store i8* null, i8** %r635
-  %r641 = alloca i8*
-  store i8* null, i8** %r641
-  %r662 = alloca i8*
-  store i8* null, i8** %r662
-  %r665 = alloca i8*
-  store i8* null, i8** %r665
-  %r669 = alloca i8*
-  store i8* null, i8** %r669
-  %r698 = alloca i1
-  %r724 = alloca i1
-  %r793 = alloca i8*
-  store i8* null, i8** %r793
-  %r796 = alloca i8*
-  store i8* null, i8** %r796
+  %r472 = alloca i64
+  %r473 = alloca i1
+  %r476 = alloca i64
+  %r479 = alloca i64
+  %r490 = alloca i64
+  %r496 = alloca i8*
+  store i8* null, i8** %r496
+  %r506 = alloca i8*
+  store i8* null, i8** %r506
+  %r534 = alloca i8*
+  store i8* null, i8** %r534
+  %r538 = alloca i8*
+  store i8* null, i8** %r538
+  %r542 = alloca i8*
+  store i8* null, i8** %r542
+  %r548 = alloca i1
+  %r549 = alloca i1
+  %r553 = alloca i8*
+  store i8* null, i8** %r553
+  %r567 = alloca i64
+  %r592 = alloca i8*
+  store i8* null, i8** %r592
+  %r598 = alloca i8*
+  store i8* null, i8** %r598
+  %r619 = alloca i8*
+  store i8* null, i8** %r619
+  %r622 = alloca i8*
+  store i8* null, i8** %r622
+  %r626 = alloca i8*
+  store i8* null, i8** %r626
+  %r655 = alloca i1
+  %r681 = alloca i1
+  %r752 = alloca i8*
+  store i8* null, i8** %r752
+  %r755 = alloca i8*
+  store i8* null, i8** %r755
+  %r758 = alloca i8*
+  store i8* null, i8** %r758
+  %r761 = alloca i8*
+  store i8* null, i8** %r761
+  %r764 = alloca i8*
+  store i8* null, i8** %r764
+  %r777 = alloca i64
+  %r783 = alloca i8*
+  store i8* null, i8** %r783
   %r799 = alloca i8*
   store i8* null, i8** %r799
-  %r802 = alloca i8*
-  store i8* null, i8** %r802
-  %r805 = alloca i8*
-  store i8* null, i8** %r805
-  %r818 = alloca i64
-  %r824 = alloca i8*
-  store i8* null, i8** %r824
-  %r840 = alloca i8*
-  store i8* null, i8** %r840
-  %r861 = alloca i8*
-  store i8* null, i8** %r861
-  %r869 = alloca i1
-  %r892 = alloca i8*
-  store i8* null, i8** %r892
-  %r896 = alloca i8*
-  store i8* null, i8** %r896
-  %r900 = alloca i8*
-  store i8* null, i8** %r900
-  %r921 = alloca i1
-  %r938 = alloca i8*
-  store i8* null, i8** %r938
-  %r959 = alloca i8*
-  store i8* null, i8** %r959
-  %r995 = alloca i8*
-  store i8* null, i8** %r995
-  %r1014 = alloca i8*
-  store i8* null, i8** %r1014
-  %r1035 = alloca i8*
-  store i8* null, i8** %r1035
-  %r1047 = alloca i8*
-  store i8* null, i8** %r1047
-  %r1068 = alloca i8*
-  store i8* null, i8** %r1068
-  %r1110 = alloca i8*
-  store i8* null, i8** %r1110
-  %r1117 = alloca i8*
-  store i8* null, i8** %r1117
-  %r1120 = alloca %Slice__u8
-  %r1121 = alloca i1
-  %r1129 = alloca i64
-  %r1175 = alloca i8*
-  store i8* null, i8** %r1175
-  %r1196 = alloca i8*
-  store i8* null, i8** %r1196
-  %r1204 = alloca i8*
-  store i8* null, i8** %r1204
-  %r1225 = alloca i8*
-  store i8* null, i8** %r1225
+  %r820 = alloca i8*
+  store i8* null, i8** %r820
+  %r828 = alloca i1
+  %r851 = alloca i8*
+  store i8* null, i8** %r851
+  %r855 = alloca i8*
+  store i8* null, i8** %r855
+  %r859 = alloca i8*
+  store i8* null, i8** %r859
+  %r880 = alloca i1
+  %r897 = alloca i8*
+  store i8* null, i8** %r897
+  %r918 = alloca i8*
+  store i8* null, i8** %r918
+  %r954 = alloca i8*
+  store i8* null, i8** %r954
+  %r973 = alloca i8*
+  store i8* null, i8** %r973
+  %r994 = alloca i8*
+  store i8* null, i8** %r994
+  %r1006 = alloca i8*
+  store i8* null, i8** %r1006
+  %r1027 = alloca i8*
+  store i8* null, i8** %r1027
+  %r1073 = alloca i8*
+  store i8* null, i8** %r1073
+  %r1080 = alloca i8*
+  store i8* null, i8** %r1080
+  %r1083 = alloca %Slice__u8
+  %r1084 = alloca i1
+  %r1092 = alloca i64
+  %r1138 = alloca i8*
+  store i8* null, i8** %r1138
+  %r1159 = alloca i8*
+  store i8* null, i8** %r1159
+  %r1167 = alloca i8*
+  store i8* null, i8** %r1167
+  %r1188 = alloca i8*
+  store i8* null, i8** %r1188
+  %r1195 = alloca i8*
+  store i8* null, i8** %r1195
   %r1232 = alloca i8*
   store i8* null, i8** %r1232
-  %r1269 = alloca i8*
-  store i8* null, i8** %r1269
-  %r1290 = alloca i8*
-  store i8* null, i8** %r1290
-  %__jf = alloca [26 x ptr]
-  store [26 x ptr] zeroinitializer, ptr %__jf
-  store ptr inttoptr (i64 25 to ptr), ptr %__jf
-  %__jf1 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 1
-  %__jf2 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 2
-  %__jf3 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 3
-  %__jf4 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 4
-  %__jf5 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 5
-  %__jf6 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 6
-  %__jf7 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 7
-  %__jf8 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 8
-  %__jf9 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 9
-  %__jf10 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 10
-  %__jf11 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 11
-  %__jf12 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 12
-  %__jf13 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 13
-  %__jf14 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 14
-  %__jf15 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 15
-  %__jf16 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 16
-  %__jf17 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 17
-  %__jf18 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 18
-  %__jf19 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 19
-  %__jf20 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 20
-  %__jf21 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 21
-  %__jf22 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 22
-  %__jf23 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 23
-  %__jf24 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 24
-  %__jf25 = getelementptr inbounds [26 x ptr], ptr %__jf, i64 0, i64 25
+  %r1253 = alloca i8*
+  store i8* null, i8** %r1253
+  %__jf = alloca [28 x ptr]
+  store [28 x ptr] zeroinitializer, ptr %__jf
+  store ptr inttoptr (i64 27 to ptr), ptr %__jf
+  %__jf1 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 1
+  %__jf2 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 2
+  %__jf3 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 3
+  %__jf4 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 4
+  %__jf5 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 5
+  %__jf6 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 6
+  %__jf7 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 7
+  %__jf8 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 8
+  %__jf9 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 9
+  %__jf10 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 10
+  %__jf11 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 11
+  %__jf12 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 12
+  %__jf13 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 13
+  %__jf14 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 14
+  %__jf15 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 15
+  %__jf16 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 16
+  %__jf17 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 17
+  %__jf18 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 18
+  %__jf19 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 19
+  %__jf20 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 20
+  %__jf21 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 21
+  %__jf22 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 22
+  %__jf23 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 23
+  %__jf24 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 24
+  %__jf25 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 25
+  %__jf26 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 26
+  %__jf27 = getelementptr inbounds [28 x ptr], ptr %__jf, i64 0, i64 27
 ;                                                                               
   %r2 = icmp eq i8* %t, null
   %r3 = select i1 %r2, i8* @.nurl.cstr.empty, i8* %t
   %r4 = call i64 @strlen(i8* %r3)
   store i64 %r4, i64* %r5
-  %r6 = getelementptr [3 x i8], [3 x i8]* @.str.41544, i64 0, i64 0
+  %r6 = getelementptr [3 x i8], [3 x i8]* @.str.41545, i64 0, i64 0
   %r8 = call i8* @nurl_str_int(i64 %k)
 ;                                       
   %r11 = call i8* @__nurl_fn.nurl_str_cat(i8* %r6, i8* %r8)
@@ -919979,162 +919984,174 @@ entry:
   store i64 0, i64* %r44
   store i64 -1, i64* %r45
   store i64 -1, i64* %r46
-  %r47 = getelementptr [1 x i8], [1 x i8]* @.str.41545, i64 0, i64 0
+  %r47 = getelementptr [1 x i8], [1 x i8]* @.str.41546, i64 0, i64 0
   %r48 = call i8* @nurl_strdup(i8* %r47)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   store i8* %r48, i8** %r49
   store ptr %r49, ptr %__jf2
-  %r50 = getelementptr [1 x i8], [1 x i8]* @.str.41546, i64 0, i64 0
+  %r50 = getelementptr [1 x i8], [1 x i8]* @.str.41547, i64 0, i64 0
   %r51 = call i8* @nurl_strdup(i8* %r50)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   store i8* %r51, i8** %r52
   store ptr %r52, ptr %__jf3
-  %r53 = load %Slice__u8, %Slice__u8* %r43
-  %r54 = load i64, i64* %r5
-  %r55 = call i64 @__nurl_fn.__rv_find_fn__fp3(%Slice__u8 %r53, i64 %r54, i64 0)
-  store i64 %r55, i64* %r56
+  store i64 0, i64* %r53
+  %r54 = load %Slice__u8, %Slice__u8* %r43
+  %r55 = load i64, i64* %r5
+  %r56 = call i64 @__nurl_fn.__rv_find_fn__fp3(%Slice__u8 %r54, i64 %r55, i64 0)
+  store i64 %r56, i64* %r57
   br label %loop_check_1
 loop_check_1:
-  %r57 = load i64, i64* %r56
-  %r58 = icmp sge i64 %r57, 0
-  br i1 %r58, label %and_right_4, label %and_end_5
+  %r58 = load i64, i64* %r57
+  %r59 = icmp sge i64 %r58, 0
+  br i1 %r59, label %and_right_4, label %and_end_5
 and_right_4:
-  %r59 = load i64, i64* %r45
-  %r60 = icmp slt i64 %r59, 0
+  %r60 = load i64, i64* %r45
+  %r61 = icmp slt i64 %r60, 0
   br label %and_end_5
 and_end_5:
-  %r61 = phi i1 [ 0, %loop_check_1 ], [ %r60, %and_right_4 ]
-  br i1 %r61, label %loop_body_2, label %loop_exit_3
+  %r62 = phi i1 [ 0, %loop_check_1 ], [ %r61, %and_right_4 ]
+  br i1 %r62, label %loop_body_2, label %loop_exit_3
 loop_body_2:
-  %r62 = load i64, i64* %r56
-  store i64 %r62, i64* %r63
+  %r63 = load i64, i64* %r57
+  store i64 %r63, i64* %r64
   br label %loop_check_6
 loop_check_6:
-  %r64 = load i64, i64* %r63
-  %r65 = icmp sgt i64 %r64, 0
-  br i1 %r65, label %and_right_9, label %and_end_10
+  %r65 = load i64, i64* %r64
+  %r66 = icmp sgt i64 %r65, 0
+  br i1 %r66, label %and_right_9, label %and_end_10
 and_right_9:
-  %r66 = load %Slice__u8, %Slice__u8* %r43
-  %r67 = load i64, i64* %r63
-  %r68 = sub i64 %r67, 1
-  %r69 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r66, i64 %r68)
-  %r70 = icmp ne i64 %r69, 10
+  %r67 = load %Slice__u8, %Slice__u8* %r43
+  %r68 = load i64, i64* %r64
+  %r69 = sub i64 %r68, 1
+  %r70 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r67, i64 %r69)
+  %r71 = icmp ne i64 %r70, 10
   br label %and_end_10
 and_end_10:
-  %r71 = phi i1 [ 0, %loop_check_6 ], [ %r70, %and_right_9 ]
-  br i1 %r71, label %loop_body_7, label %loop_exit_8
+  %r72 = phi i1 [ 0, %loop_check_6 ], [ %r71, %and_right_9 ]
+  br i1 %r72, label %loop_body_7, label %loop_exit_8
 loop_body_7:
-  %r72 = load i64, i64* %r63
-  %r73 = sub i64 %r72, 1
-  store i64 %r73, i64* %r63
+  %r73 = load i64, i64* %r64
+  %r74 = sub i64 %r73, 1
+  store i64 %r74, i64* %r64
   br label %loop_check_6
 loop_exit_8:
-  %r75 = load i64, i64* %r56
-  %r76 = load i64, i64* %r5
-  %r77 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %t, i64 %r75, i64 %r76)
-  store i64 %r77, i64* %r78
-  %r79 = load i64, i64* %r56
-  %r80 = add i64 %r79, 11
-  store i64 %r80, i64* %r81
+  %r76 = load i64, i64* %r57
+  %r77 = load i64, i64* %r5
+  %r78 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %t, i64 %r76, i64 %r77)
+  store i64 %r78, i64* %r79
+  %r80 = load i64, i64* %r57
+  %r81 = add i64 %r80, 11
+  store i64 %r81, i64* %r82
   br label %loop_check_11
 loop_check_11:
-  %r82 = load i64, i64* %r81
-  %r83 = load i64, i64* %r5
-  %r84 = icmp slt i64 %r82, %r83
-  br i1 %r84, label %and_right_14, label %and_end_15
+  %r83 = load i64, i64* %r82
+  %r84 = load i64, i64* %r5
+  %r85 = icmp slt i64 %r83, %r84
+  br i1 %r85, label %and_right_14, label %and_end_15
 and_right_14:
-  %r85 = load %Slice__u8, %Slice__u8* %r43
-  %r86 = load i64, i64* %r81
-  %r87 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r85, i64 %r86)
-  %r88 = icmp ne i64 %r87, 40
+  %r86 = load %Slice__u8, %Slice__u8* %r43
+  %r87 = load i64, i64* %r82
+  %r88 = call i64 @__nurl_fn.slice_byte(%Slice__u8 %r86, i64 %r87)
+  %r89 = icmp ne i64 %r88, 40
   br label %and_end_15
 and_end_15:
-  %r89 = phi i1 [ 0, %loop_check_11 ], [ %r88, %and_right_14 ]
-  br i1 %r89, label %loop_body_12, label %loop_exit_13
+  %r90 = phi i1 [ 0, %loop_check_11 ], [ %r89, %and_right_14 ]
+  br i1 %r90, label %loop_body_12, label %loop_exit_13
 loop_body_12:
-  %r90 = load i64, i64* %r81
-  %r91 = add i64 %r90, 1
-  store i64 %r91, i64* %r81
+  %r91 = load i64, i64* %r82
+  %r92 = add i64 %r91, 1
+  store i64 %r92, i64* %r82
   br label %loop_check_11
 loop_exit_13:
-  %r92 = load i64, i64* %r81
-  %r93 = load i64, i64* %r56
-  %r94 = icmp sgt i64 %r92, %r93
-  br i1 %r94, label %and_right_16, label %and_end_17
+  %r93 = load i64, i64* %r82
+  %r94 = load i64, i64* %r57
+  %r95 = icmp sgt i64 %r93, %r94
+  br i1 %r95, label %and_right_16, label %and_end_17
 and_right_16:
-  %r95 = load i64, i64* %r81
-  %r96 = load i64, i64* %r78
-  %r97 = icmp slt i64 %r95, %r96
+  %r96 = load i64, i64* %r82
+  %r97 = load i64, i64* %r79
+  %r98 = icmp slt i64 %r96, %r97
   br label %and_end_17
 and_end_17:
-  %r98 = phi i1 [ 0, %loop_exit_13 ], [ %r97, %and_right_16 ]
-  br i1 %r98, label %then_18, label %else_19
+  %r99 = phi i1 [ 0, %loop_exit_13 ], [ %r98, %and_right_16 ]
+  br i1 %r99, label %then_18, label %else_19
 then_18:
-  %r100 = load i64, i64* %r63
-  %r101 = load i64, i64* %r56
-  %r102 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r100, i64 %r101)
+  %r101 = load i64, i64* %r64
+  %r102 = load i64, i64* %r57
+  %r103 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r101, i64 %r102)
 ;                                        
-  %r105 = getelementptr [6 x i8], [6 x i8]* @.str.41547, i64 0, i64 0
-  %r107 = call i64 @__nurl_fn.nurl_str_find(i8* %r102, i8* %r105)
-  call void @nurl_free(i8* %r102)
-  %r108 = icmp sge i64 %r107, 0
-  br i1 %r108, label %and_right_21, label %and_end_22
+  %r106 = getelementptr [6 x i8], [6 x i8]* @.str.41548, i64 0, i64 0
+  %r108 = call i64 @__nurl_fn.nurl_str_find(i8* %r103, i8* %r106)
+  call void @nurl_free(i8* %r103)
+  %r109 = icmp sge i64 %r108, 0
+  br i1 %r109, label %and_right_21, label %and_end_22
 and_right_21:
-  %r109 = load atomic i64, i64* @g_rv_leaf monotonic, align 8
-  %r111 = load i64, i64* %r56
-  %r112 = add i64 %r111, 11
-  %r113 = load i64, i64* %r81
-  %r114 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r112, i64 %r113)
+  %r110 = load atomic i64, i64* @g_rv_leaf monotonic, align 8
+  %r112 = load i64, i64* %r57
+  %r113 = add i64 %r112, 11
+  %r114 = load i64, i64* %r82
+  %r115 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r113, i64 %r114)
 ;                                        
-  %r117 = call i8* @__nurl_fn.nurl_sym_get(i64 %r109, i8* %r114)
-  store i8* null, i8** %r118
-  %r125 = load i8*, i8** %r118
-  %r126 = icmp eq i8* %r125, null
-  %r127 = icmp eq i8* %r117, %r114
-  %r128 = icmp ne i8* %r114, null
-  %r130 = and i1 %r127, %r128
-  %r133 = xor i1 %r127, 1
-  store i8* %r125, i8** %r118
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
-  store i8* null, i8** %r139
+  %r118 = call i8* @__nurl_fn.nurl_sym_get(i64 %r110, i8* %r115)
+  store i8* null, i8** %r119
+  %r126 = load i8*, i8** %r119
+  %r127 = icmp eq i8* %r126, null
+  %r128 = icmp eq i8* %r118, %r115
+  %r129 = icmp ne i8* %r115, null
+  %r131 = and i1 %r128, %r129
+  %r134 = xor i1 %r128, 1
+  store i8* %r126, i8** %r119
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
+  store i8* null, i8** %r140
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r114)
-  %r142 = icmp eq i8* %r117, null
-  %r143 = select i1 %r142, i8* @.nurl.cstr.empty, i8* %r117
-  %r144 = load i8*, i8** %r118
+  call void @nurl_free(i8* %r115)
+  %r143 = icmp eq i8* %r118, null
+  %r144 = select i1 %r143, i8* @.nurl.cstr.empty, i8* %r118
+  %r145 = load i8*, i8** %r119
 ;                                        
-  %r145 = call i64 @strlen(i8* %r143)
-  call void @nurl_free(i8* %r144)
-  %r146 = icmp sgt i64 %r145, 0
+  %r146 = call i64 @strlen(i8* %r144)
+  call void @nurl_free(i8* %r145)
+  %r147 = icmp sgt i64 %r146, 0
   br label %and_end_22
 and_end_22:
-  %r147 = phi i1 [ 0, %then_18 ], [ %r146, %and_right_21 ]
-  br i1 %r147, label %then_23, label %else_24
+  %r148 = phi i1 [ 0, %then_18 ], [ %r147, %and_right_21 ]
+  br i1 %r148, label %then_23, label %else_24
 then_23:
-  %r148 = load i64, i64* %r63
-  store i64 %r148, i64* %r45
-  %r149 = load i64, i64* %r78
-  store i64 %r149, i64* %r46
-  %r150 = load i64, i64* %r63
-  %r151 = call i8* @__nurl_fn.__rv_block_of__fp3(i8* %t, i64 %r150)
-  %r154 = call i64 @__nurl_ret_owned_ask(i1 true)
-  %r155 = icmp ne i64 %r154, 0
-  %r156 = select i1 %r155, i8* %r151, i8* null
-  store i8* %r156, i8** %r153
-  %r157 = call i8* @nurl_strdup(i8* %r151)
-  %r158 = load i8*, i8** %r153
-  call void @nurl_free(i8* %r158)
-  store i8* null, i8** %r153
+  %r149 = load i64, i64* %r53
+  %r150 = icmp eq i64 %r149, %skip
+  br i1 %r150, label %then_26, label %else_27
+then_26:
+  %r151 = load i64, i64* %r64
+  store i64 %r151, i64* %r45
+  %r152 = load i64, i64* %r79
+  store i64 %r152, i64* %r46
+  %r153 = load i64, i64* %r64
+  %r154 = call i8* @__nurl_fn.__rv_block_of__fp3(i8* %t, i64 %r153)
+  %r157 = call i64 @__nurl_ret_owned_ask(i1 true)
+  %r158 = icmp ne i64 %r157, 0
+  %r159 = select i1 %r158, i8* %r154, i8* null
+  store i8* %r159, i8** %r156
+  %r160 = call i8* @nurl_strdup(i8* %r154)
+  %r161 = load i8*, i8** %r156
+  call void @nurl_free(i8* %r161)
+  store i8* null, i8** %r156
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
-  store i8* %r157, i8** %r49
+  store i8* %r160, i8** %r49
   store ptr %r49, ptr %__jf2
-  %r160 = load i64, i64* %r56
-  %r161 = add i64 %r160, 11
-  %r162 = load i64, i64* %r81
-  %r163 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r161, i64 %r162)
+  %r163 = load i64, i64* %r57
+  %r164 = add i64 %r163, 11
+  %r165 = load i64, i64* %r82
+  %r166 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r164, i64 %r165)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
-  store i8* %r163, i8** %r52
+  store i8* %r166, i8** %r52
   store ptr %r52, ptr %__jf3
+  br label %end_28
+else_27:
+  br label %end_28
+end_28:
+  %r167 = load i64, i64* %r53
+  %r168 = add i64 %r167, 1
+  store i64 %r168, i64* %r53
   br label %end_25
 else_24:
   br label %end_25
@@ -920143,1706 +920160,1700 @@ end_25:
 else_19:
   br label %end_20
 end_20:
-  %r164 = load %Slice__u8, %Slice__u8* %r43
-  %r165 = load i64, i64* %r5
-  %r166 = load i64, i64* %r56
-  %r167 = add i64 %r166, 11
-  %r168 = call i64 @__nurl_fn.__rv_find_fn__fp3(%Slice__u8 %r164, i64 %r165, i64 %r167)
-  store i64 %r168, i64* %r56
+  %r169 = load %Slice__u8, %Slice__u8* %r43
+  %r170 = load i64, i64* %r5
+  %r171 = load i64, i64* %r57
+  %r172 = add i64 %r171, 11
+  %r173 = call i64 @__nurl_fn.__rv_find_fn__fp3(%Slice__u8 %r169, i64 %r170, i64 %r172)
+  store i64 %r173, i64* %r57
   br label %loop_check_1
 loop_exit_3:
-  %r169 = load i64, i64* %r45
-  %r170 = icmp slt i64 %r169, 0
-  br i1 %r170, label %or_end_27, label %or_right_26
-or_right_26:
-  %r171 = load i8*, i8** %r49
-  %r172 = icmp eq i8* %r171, null
-  %r173 = select i1 %r172, i8* @.nurl.cstr.empty, i8* %r171
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r49, i8* %r171)
-  %r174 = call i64 @strlen(i8* %r173)
-  %r175 = icmp eq i64 0, %r174
-  br label %or_end_27
-or_end_27:
-  %r176 = phi i1 [ 1, %loop_exit_3 ], [ %r175, %or_right_26 ]
-  br i1 %r176, label %then_28, label %else_29
-then_28:
-  %r177 = getelementptr [1 x i8], [1 x i8]* @.str.41548, i64 0, i64 0
+  %r174 = load i64, i64* %r45
+  %r175 = icmp slt i64 %r174, 0
+  br i1 %r175, label %then_29, label %else_30
+then_29:
+  %r176 = getelementptr [2 x i8], [2 x i8]* @.str.41549, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r178 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r178)
+  %r177 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r177)
 ;                                               
-  ret i8* %r177
-else_29:
-  br label %end_30
-end_30:
-  %r181 = load i64, i64* %r45
-  %r182 = load i64, i64* %r46
-  %r183 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r181, i64 %r182)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
-  store i8* %r183, i8** %r184
-  store ptr %r184, ptr %__jf4
-  %r185 = load i8*, i8** %r184
-  %r186 = getelementptr [2 x i8], [2 x i8]* @.str.41549, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r184, i8* %r185)
-  %r188 = call i64 @__nurl_fn.nurl_str_ends(i8* %r185, i8* %r186)
-  %r189 = icmp eq i64 0, %r188
-  br i1 %r189, label %then_31, label %else_32
-then_31:
-  %r190 = getelementptr [1 x i8], [1 x i8]* @.str.41550, i64 0, i64 0
+  ret i8* %r176
+else_30:
+  br label %end_31
+end_31:
+  %r179 = load i8*, i8** %r49
+  %r180 = icmp eq i8* %r179, null
+  %r181 = select i1 %r180, i8* @.nurl.cstr.empty, i8* %r179
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r49, i8* %r179)
+  %r182 = call i64 @strlen(i8* %r181)
+  %r183 = icmp eq i64 0, %r182
+  br i1 %r183, label %then_32, label %else_33
+then_32:
+  %r184 = getelementptr [1 x i8], [1 x i8]* @.str.41550, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r191 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r191)
+  %r185 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r185)
 ;                                               
-  ret i8* %r190
-else_32:
-  br label %end_33
-end_33:
-  %r193 = load i8*, i8** %r184
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2825, ptr %r184, i8* %r193)
-  %r194 = call i8* @__nurl_fn.__rv_def__fp3(i8* %r193)
-  %r197 = call i64 @__nurl_ret_owned_ask(i1 true)
-  %r198 = icmp ne i64 %r197, 0
-  %r199 = select i1 %r198, i8* %r194, i8* null
-  store i8* %r199, i8** %r196
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  %r202 = load i8*, i8** %r196
-  store i8* %r202, i8** %r200
+  ret i8* %r184
+else_33:
+  br label %end_34
+end_34:
+  %r188 = load i64, i64* %r45
+  %r189 = load i64, i64* %r46
+  %r190 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r188, i64 %r189)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
+  store i8* %r190, i8** %r191
+  store ptr %r191, ptr %__jf4
+  %r192 = load i8*, i8** %r191
+  %r193 = getelementptr [2 x i8], [2 x i8]* @.str.41551, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r191, i8* %r192)
+  %r195 = call i64 @__nurl_fn.nurl_str_ends(i8* %r192, i8* %r193)
+  %r196 = icmp eq i64 0, %r195
+  br i1 %r196, label %then_35, label %else_36
+then_35:
+  %r197 = getelementptr [1 x i8], [1 x i8]* @.str.41552, i64 0, i64 0
+  store i8* null, i8** %r1
+  store i64 0, i64* %r0
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
+  call void @__nurl_rawstr_release(i1 true, ptr %r52)
+  call void @__nurl_rawstr_release(i1 true, ptr %r49)
+  call void @__nurl_rawstr_release(i1 true, ptr %r40)
+  call void @__nurl_rawstr_release(i1 true, ptr %r36)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
+  call void @__nurl_rawstr_release(i1 true, ptr %r33)
+  %r198 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r198)
+;                                               
+  ret i8* %r197
+else_36:
+  br label %end_37
+end_37:
+  %r200 = load i8*, i8** %r191
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2825, ptr %r191, i8* %r200)
+  %r201 = call i8* @__nurl_fn.__rv_def__fp3(i8* %r200)
+  %r204 = call i64 @__nurl_ret_owned_ask(i1 true)
+  %r205 = icmp ne i64 %r204, 0
+  %r206 = select i1 %r205, i8* %r201, i8* null
+  store i8* %r206, i8** %r203
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  %r209 = load i8*, i8** %r203
+  store i8* %r209, i8** %r207
 ;                                        
-  store i8* %r194, i8** %r204
-  %r205 = load i8*, i8** %r184
-  %r206 = getelementptr [6 x i8], [6 x i8]* @.str.41551, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r184, i8* %r205)
-  %r208 = call i64 @__nurl_fn.nurl_str_find(i8* %r205, i8* %r206)
-  store i64 %r208, i64* %r209
-  %r210 = load i8*, i8** %r184
-  %r211 = getelementptr [13 x i8], [13 x i8]* @.str.41552, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r184, i8* %r210)
-  %r213 = call i64 @__nurl_fn.nurl_str_find(i8* %r210, i8* %r211)
-  store i64 %r213, i64* %r214
-  %r215 = load i8*, i8** %r184
-  %r216 = load i64, i64* %r209
-  %r217 = add i64 %r216, 5
-  %r218 = load i64, i64* %r214
-  %r219 = load i64, i64* %r209
-  %r220 = sub i64 %r218, %r219
-  %r221 = sub i64 %r220, 5
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r184, i8* %r215)
-  %r222 = call i8* @__nurl_fn.nurl_str_slice(i8* %r215, i64 %r217, i64 %r221)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  store i8* %r222, i8** %r223
-  store ptr %r223, ptr %__jf5
-  %r224 = load i64, i64* %r214
-  %r225 = add i64 %r224, 12
-  %r226 = load i8*, i8** %r52
-  %r227 = icmp eq i8* %r226, null
-  %r228 = select i1 %r227, i8* @.nurl.cstr.empty, i8* %r226
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r52, i8* %r226)
-  %r229 = call i64 @strlen(i8* %r228)
-  %r230 = add i64 %r225, %r229
-  store i64 %r230, i64* %r231
-  %r232 = load i8*, i8** %r184
-  %r233 = load i64, i64* %r231
-  %r234 = add i64 %r233, 1
-  %r235 = load i8*, i8** %r184
-  %r236 = icmp eq i8* %r235, null
-  %r237 = select i1 %r236, i8* @.nurl.cstr.empty, i8* %r235
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r184, i8* %r235)
-  %r238 = call i64 @strlen(i8* %r237)
-  %r239 = load i64, i64* %r231
-  %r240 = sub i64 %r238, %r239
-  %r241 = sub i64 %r240, 2
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r184, i8* %r232)
-  %r242 = call i8* @__nurl_fn.nurl_str_slice(i8* %r232, i64 %r234, i64 %r241)
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  store i8* %r242, i8** %r243
-  store ptr %r243, ptr %__jf6
-  %r244 = load i8*, i8** %r243
-  %r245 = getelementptr [2 x i8], [2 x i8]* @.str.41553, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r243, i8* %r244)
-  %r247 = call i64 @__nurl_fn.nurl_str_find(i8* %r244, i8* %r245)
-  %r248 = icmp sge i64 %r247, 0
-  br i1 %r248, label %or_end_35, label %or_right_34
-or_right_34:
-  %r249 = load i8*, i8** %r243
-  %r250 = getelementptr [2 x i8], [2 x i8]* @.str.41554, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r243, i8* %r249)
-  %r252 = call i64 @__nurl_fn.nurl_str_find(i8* %r249, i8* %r250)
-  %r253 = icmp sge i64 %r252, 0
-  br label %or_end_35
-or_end_35:
-  %r254 = phi i1 [ 1, %end_33 ], [ %r253, %or_right_34 ]
-  br i1 %r254, label %then_36, label %else_37
-then_36:
-  %r255 = getelementptr [1 x i8], [1 x i8]* @.str.41555, i64 0, i64 0
+  store i8* %r201, i8** %r211
+  %r212 = load i8*, i8** %r191
+  %r213 = getelementptr [6 x i8], [6 x i8]* @.str.41553, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r191, i8* %r212)
+  %r215 = call i64 @__nurl_fn.nurl_str_find(i8* %r212, i8* %r213)
+  store i64 %r215, i64* %r216
+  %r217 = load i8*, i8** %r191
+  %r218 = getelementptr [13 x i8], [13 x i8]* @.str.41554, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r191, i8* %r217)
+  %r220 = call i64 @__nurl_fn.nurl_str_find(i8* %r217, i8* %r218)
+  store i64 %r220, i64* %r221
+  %r222 = load i8*, i8** %r191
+  %r223 = load i64, i64* %r216
+  %r224 = add i64 %r223, 5
+  %r225 = load i64, i64* %r221
+  %r226 = load i64, i64* %r216
+  %r227 = sub i64 %r225, %r226
+  %r228 = sub i64 %r227, 5
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r191, i8* %r222)
+  %r229 = call i8* @__nurl_fn.nurl_str_slice(i8* %r222, i64 %r224, i64 %r228)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  store i8* %r229, i8** %r230
+  store ptr %r230, ptr %__jf5
+  %r231 = load i64, i64* %r221
+  %r232 = add i64 %r231, 12
+  %r233 = load i8*, i8** %r52
+  %r234 = icmp eq i8* %r233, null
+  %r235 = select i1 %r234, i8* @.nurl.cstr.empty, i8* %r233
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r52, i8* %r233)
+  %r236 = call i64 @strlen(i8* %r235)
+  %r237 = add i64 %r232, %r236
+  store i64 %r237, i64* %r238
+  %r239 = load i8*, i8** %r191
+  %r240 = load i64, i64* %r238
+  %r241 = add i64 %r240, 1
+  %r242 = load i8*, i8** %r191
+  %r243 = icmp eq i8* %r242, null
+  %r244 = select i1 %r243, i8* @.nurl.cstr.empty, i8* %r242
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r191, i8* %r242)
+  %r245 = call i64 @strlen(i8* %r244)
+  %r246 = load i64, i64* %r238
+  %r247 = sub i64 %r245, %r246
+  %r248 = sub i64 %r247, 2
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r191, i8* %r239)
+  %r249 = call i8* @__nurl_fn.nurl_str_slice(i8* %r239, i64 %r241, i64 %r248)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  store i8* %r249, i8** %r250
+  store ptr %r250, ptr %__jf6
+  %r251 = load i8*, i8** %r250
+  %r252 = getelementptr [2 x i8], [2 x i8]* @.str.41555, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r250, i8* %r251)
+  %r254 = call i64 @__nurl_fn.nurl_str_find(i8* %r251, i8* %r252)
+  %r255 = icmp sge i64 %r254, 0
+  br i1 %r255, label %or_end_39, label %or_right_38
+or_right_38:
+  %r256 = load i8*, i8** %r250
+  %r257 = getelementptr [2 x i8], [2 x i8]* @.str.41556, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r250, i8* %r256)
+  %r259 = call i64 @__nurl_fn.nurl_str_find(i8* %r256, i8* %r257)
+  %r260 = icmp sge i64 %r259, 0
+  br label %or_end_39
+or_end_39:
+  %r261 = phi i1 [ 1, %end_37 ], [ %r260, %or_right_38 ]
+  br i1 %r261, label %then_40, label %else_41
+then_40:
+  %r262 = getelementptr [1 x i8], [1 x i8]* @.str.41557, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r256 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r256)
+  %r263 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r263)
 ;                                               
-  ret i8* %r255
-else_37:
-  br label %end_38
-end_38:
-  %r258 = load atomic i64, i64* @g_rv_leaf monotonic, align 8
-  %r259 = load i8*, i8** %r52
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.103, ptr %r52, i8* %r259)
-  %r260 = call i8* @__nurl_fn.nurl_sym_get(i64 %r258, i8* %r259)
-  store i8* %r260, i8** %r261
-  %r262 = load i8*, i8** %r261
-  %r263 = icmp eq i8* %r262, null
-  %r264 = select i1 %r263, i8* @.nurl.cstr.empty, i8* %r262
-  %r265 = call i64 @strlen(i8* %r264)
-  store i64 %r265, i64* %r266
-  %r267 = load i8*, i8** %r261
-  %r269 = load i64, i64* %r266
-  %r270 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %r267, i64 0, i64 %r269)
-  store i64 %r270, i64* %r271
-  %r272 = load i8*, i8** %r261
-  %r274 = load i64, i64* %r271
-  %r275 = call i8* @__nurl_fn.nurl_str_slice(i8* %r272, i64 0, i64 %r274)
-  call void @__nurl_rawstr_release(i1 true, ptr %r276)
-  store i8* %r275, i8** %r276
-  store ptr %r276, ptr %__jf7
-  %r277 = load i8*, i8** %r276
-  %r278 = getelementptr [2 x i8], [2 x i8]* @.str.41556, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r276, i8* %r277)
-  %r280 = call i64 @__nurl_fn.nurl_str_find(i8* %r277, i8* %r278)
-  store i64 %r280, i64* %r281
-  %r282 = load i8*, i8** %r276
-  %r283 = load i64, i64* %r281
-  %r284 = add i64 %r283, 1
-  %r285 = load i8*, i8** %r276
-  %r286 = icmp eq i8* %r285, null
-  %r287 = select i1 %r286, i8* @.nurl.cstr.empty, i8* %r285
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r276, i8* %r285)
-  %r288 = call i64 @strlen(i8* %r287)
-  %r289 = load i64, i64* %r281
-  %r290 = sub i64 %r288, %r289
-  %r291 = sub i64 %r290, 4
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r276, i8* %r282)
-  %r292 = call i8* @__nurl_fn.nurl_str_slice(i8* %r282, i64 %r284, i64 %r291)
-  call void @__nurl_rawstr_release(i1 true, ptr %r293)
-  store i8* %r292, i8** %r293
-  store ptr %r293, ptr %__jf8
-  %r294 = load i8*, i8** %r293
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2856, ptr %r293, i8* %r294)
-  %r295 = call i64 @__nurl_fn.__rv_split__fp3(i8* %r294)
-  store i64 %r295, i64* %r296
-  %r297 = load i8*, i8** %r243
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2856, ptr %r243, i8* %r297)
-  %r298 = call i64 @__nurl_fn.__rv_split__fp3(i8* %r297)
-  store i64 %r298, i64* %r299
-  %r300 = load i64, i64* %r296
-  %r301 = getelementptr [2 x i8], [2 x i8]* @.str.41557, i64 0, i64 0
-  %r303 = call i64 @__nurl_fn.nurl_sym_int(i64 %r300, i8* %r301)
-  store i64 %r303, i64* %r304
-  %r305 = load i64, i64* %r304
-  %r306 = load i64, i64* %r299
-  %r307 = getelementptr [2 x i8], [2 x i8]* @.str.41558, i64 0, i64 0
-  %r309 = call i64 @__nurl_fn.nurl_sym_int(i64 %r306, i8* %r307)
-  %r310 = icmp ne i64 %r305, %r309
-  br i1 %r310, label %then_39, label %else_40
-then_39:
-  %r311 = load i64, i64* %r296
-  call void @__nurl_fn.nurl_sym_free(i64 %r311)
-  %r312 = load i64, i64* %r299
-  call void @__nurl_fn.nurl_sym_free(i64 %r312)
-  %r313 = getelementptr [1 x i8], [1 x i8]* @.str.41559, i64 0, i64 0
+  ret i8* %r262
+else_41:
+  br label %end_42
+end_42:
+  %r265 = load atomic i64, i64* @g_rv_leaf monotonic, align 8
+  %r266 = load i8*, i8** %r52
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.103, ptr %r52, i8* %r266)
+  %r267 = call i8* @__nurl_fn.nurl_sym_get(i64 %r265, i8* %r266)
+  store i8* %r267, i8** %r268
+  %r269 = load i8*, i8** %r268
+  %r270 = icmp eq i8* %r269, null
+  %r271 = select i1 %r270, i8* @.nurl.cstr.empty, i8* %r269
+  %r272 = call i64 @strlen(i8* %r271)
+  store i64 %r272, i64* %r273
+  %r274 = load i8*, i8** %r268
+  %r276 = load i64, i64* %r273
+  %r277 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %r274, i64 0, i64 %r276)
+  store i64 %r277, i64* %r278
+  %r279 = load i8*, i8** %r268
+  %r281 = load i64, i64* %r278
+  %r282 = call i8* @__nurl_fn.nurl_str_slice(i8* %r279, i64 0, i64 %r281)
+  call void @__nurl_rawstr_release(i1 true, ptr %r283)
+  store i8* %r282, i8** %r283
+  store ptr %r283, ptr %__jf7
+  %r284 = load i8*, i8** %r283
+  %r285 = getelementptr [2 x i8], [2 x i8]* @.str.41558, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r283, i8* %r284)
+  %r287 = call i64 @__nurl_fn.nurl_str_find(i8* %r284, i8* %r285)
+  store i64 %r287, i64* %r288
+  %r289 = load i8*, i8** %r283
+  %r290 = load i64, i64* %r288
+  %r291 = add i64 %r290, 1
+  %r292 = load i8*, i8** %r283
+  %r293 = icmp eq i8* %r292, null
+  %r294 = select i1 %r293, i8* @.nurl.cstr.empty, i8* %r292
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r283, i8* %r292)
+  %r295 = call i64 @strlen(i8* %r294)
+  %r296 = load i64, i64* %r288
+  %r297 = sub i64 %r295, %r296
+  %r298 = sub i64 %r297, 4
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r283, i8* %r289)
+  %r299 = call i8* @__nurl_fn.nurl_str_slice(i8* %r289, i64 %r291, i64 %r298)
+  call void @__nurl_rawstr_release(i1 true, ptr %r300)
+  store i8* %r299, i8** %r300
+  store ptr %r300, ptr %__jf8
+  %r301 = load i8*, i8** %r300
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2856, ptr %r300, i8* %r301)
+  %r302 = call %Vec__i64 @__nurl_fn.__rv_split__fp3(i8* %r301)
+  store %Vec__i64 %r302, %Vec__i64* %r304
+;                                                                                
+  %r308 = load i8*, i8** %r250
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2856, ptr %r250, i8* %r308)
+  %r309 = call %Vec__i64 @__nurl_fn.__rv_split__fp3(i8* %r308)
+  store %Vec__i64 %r309, %Vec__i64* %r311
+;                                                                                
+  %r315 = load %Vec__i64, %Vec__i64* %r304
+  %r318 = call i64 @__nurl_fn.vec_len__i64(%Vec__i64 %r315)
+  %r320 = icmp eq i64 2, 0
+  %r319 = sdiv i64 %r318, 2
+  store i64 %r319, i64* %r321
+  %r322 = load i64, i64* %r321
+  %r323 = load %Vec__i64, %Vec__i64* %r311
+  %r326 = call i64 @__nurl_fn.vec_len__i64(%Vec__i64 %r323)
+  %r328 = icmp eq i64 2, 0
+  %r327 = sdiv i64 %r326, 2
+  %r329 = icmp ne i64 %r322, %r327
+  br i1 %r329, label %then_43, label %else_44
+then_43:
+  %r330 = getelementptr [1 x i8], [1 x i8]* @.str.41559, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r293)
-  call void @__nurl_rawstr_release(i1 true, ptr %r276)
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r311)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r304)
+  call void @__nurl_rawstr_release(i1 true, ptr %r300)
+  call void @__nurl_rawstr_release(i1 true, ptr %r283)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r314 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r314)
+  %r333 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r333)
 ;                                               
-  ret i8* %r313
-else_40:
-  br label %end_41
-end_41:
-  %r316 = call i64 @__nurl_fn.nurl_sym_new()
-  store i64 %r316, i64* %r317
-  %r318 = call i64 @__nurl_fn.nurl_sym_new()
-  store i64 %r318, i64* %r319
-  %r320 = call i64 @__nurl_fn.nurl_sym_new()
-  store i64 %r320, i64* %r321
-  store i1 1, i1* %r322
-  store i64 0, i64* %r323
-  br label %loop_check_42
-loop_check_42:
-  %r324 = load i1, i1* %r322
-  br i1 %r324, label %and_right_45, label %and_end_46
-and_right_45:
-  %r325 = load i64, i64* %r323
-  %r326 = load i64, i64* %r304
-  %r327 = icmp slt i64 %r325, %r326
-  br label %and_end_46
-and_end_46:
-  %r328 = phi i1 [ 0, %loop_check_42 ], [ %r327, %and_right_45 ]
-  br i1 %r328, label %loop_body_43, label %loop_exit_44
-loop_body_43:
-  %r329 = load i64, i64* %r296
-  %r330 = load i64, i64* %r323
-  %r331 = call i8* @nurl_str_int(i64 %r330)
+  ret i8* %r330
+else_44:
+  br label %end_45
+end_45:
+  %r335 = call i64 @__nurl_fn.nurl_sym_new()
+  store i64 %r335, i64* %r336
+  %r337 = call i64 @__nurl_fn.nurl_sym_new()
+  store i64 %r337, i64* %r338
+  %r339 = call i64 @__nurl_fn.nurl_sym_new()
+  store i64 %r339, i64* %r340
+  store i1 1, i1* %r341
+  store i64 0, i64* %r342
+  br label %loop_check_46
+loop_check_46:
+  %r343 = load i1, i1* %r341
+  br i1 %r343, label %and_right_49, label %and_end_50
+and_right_49:
+  %r344 = load i64, i64* %r342
+  %r345 = load i64, i64* %r321
+  %r346 = icmp slt i64 %r344, %r345
+  br label %and_end_50
+and_end_50:
+  %r347 = phi i1 [ 0, %loop_check_46 ], [ %r346, %and_right_49 ]
+  br i1 %r347, label %loop_body_47, label %loop_exit_48
+loop_body_47:
+  %r348 = load i8*, i8** %r300
+  %r349 = load %Vec__i64, %Vec__i64* %r304
+  %r352 = load i64, i64* %r342
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2857, ptr %r300, i8* %r348)
+  %r353 = call i8* @__nurl_fn.__rv_nth__fp3(i8* %r348, %Vec__i64 %r349, i64 %r352)
+  call void @__nurl_rawstr_release(i1 true, ptr %r354)
+  store i8* %r353, i8** %r354
+  store ptr %r354, ptr %__jf9
+  %r355 = load i8*, i8** %r354
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r354, i8* %r355)
+  %r356 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r355)
+  call void @__nurl_rawstr_release(i1 true, ptr %r357)
+  store i8* %r356, i8** %r357
+  store ptr %r357, ptr %__jf10
+  %r358 = load i8*, i8** %r250
+  %r359 = load %Vec__i64, %Vec__i64* %r311
+  %r362 = load i64, i64* %r342
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2857, ptr %r250, i8* %r358)
+  %r363 = call i8* @__nurl_fn.__rv_nth__fp3(i8* %r358, %Vec__i64 %r359, i64 %r362)
+  call void @__nurl_rawstr_release(i1 true, ptr %r364)
+  store i8* %r363, i8** %r364
+  store ptr %r364, ptr %__jf11
+  %r365 = load i8*, i8** %r364
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r364, i8* %r365)
+  %r366 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r365)
+  call void @__nurl_rawstr_release(i1 true, ptr %r367)
+  store i8* %r366, i8** %r367
+  store ptr %r367, ptr %__jf12
+  %r368 = load i8*, i8** %r357
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2860, ptr %r357, i8* %r368)
+  %r369 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r368)
+  %r370 = xor i1 %r369, 1
+  br i1 %r370, label %then_51, label %else_52
+then_51:
+  store i1 0, i1* %r341
+  br label %end_53
+else_52:
+  br label %end_53
+end_53:
+  %r371 = load i8*, i8** %r357
+  %r372 = getelementptr [5 x i8], [5 x i8]* @.str.41560, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r357, i8* %r371)
+  %r374 = call i64 @__nurl_fn.nurl_str_ends(i8* %r371, i8* %r372)
+  %r375 = icmp ne i64 0, %r374
+  store i1 %r375, i1* %r376
+  %r377 = load i1, i1* %r376
+  br i1 %r377, label %or_end_55, label %or_right_54
+or_right_54:
+  %r378 = load i8*, i8** %r354
+  %r379 = getelementptr [7 x i8], [7 x i8]* @.str.41561, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r354, i8* %r378)
+  %r381 = call i64 @__nurl_fn.nurl_str_starts(i8* %r378, i8* %r379)
+  %r382 = icmp ne i64 0, %r381
+  br label %or_end_55
+or_end_55:
+  %r383 = phi i1 [ 1, %end_53 ], [ %r382, %or_right_54 ]
+  br i1 %r383, label %then_56, label %else_57
+then_56:
+  %r384 = load i8*, i8** %r364
+  %r385 = getelementptr [7 x i8], [7 x i8]* @.str.41562, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r364, i8* %r384)
+  %r387 = call i64 @__nurl_fn.nurl_str_starts(i8* %r384, i8* %r385)
+  %r388 = icmp eq i64 0, %r387
+  br i1 %r388, label %then_59, label %else_60
+then_59:
+  store i1 0, i1* %r341
+  br label %end_61
+else_60:
+  br label %end_61
+end_61:
+  %r389 = getelementptr [4 x i8], [4 x i8]* @.str.41563, i64 0, i64 0
+  %r391 = load i8*, i8** %r367
+  %r392 = getelementptr [15 x i8], [15 x i8]* @.str.41564, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r367, i8* %r391)
+  %r394 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r389, i8* %r391, i8* %r392)
+  call void @__nurl_rawstr_release(i1 true, ptr %r395)
+  store i8* %r394, i8** %r395
+  store ptr %r395, ptr %__jf13
+  %r397 = load i8*, i8** %r395
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.35, ptr %r395, i8* %r397)
+  %r398 = call i64 @__nurl_fn.nurl_str_find(i8* %t, i8* %r397)
+  store i64 %r398, i64* %r399
+  %r400 = load i64, i64* %r399
+  %r401 = icmp slt i64 %r400, 0
+  br i1 %r401, label %then_62, label %else_63
+then_62:
+  store i1 0, i1* %r341
+  br label %end_64
+else_63:
+  %r403 = load i64, i64* %r399
+  %r404 = add i64 %r403, 1
+  %r405 = load i64, i64* %r5
+  %r406 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %t, i64 %r404, i64 %r405)
+  store i64 %r406, i64* %r407
+  %r409 = load i64, i64* %r399
+  %r410 = add i64 %r409, 1
+  %r411 = load i64, i64* %r407
+  %r412 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r410, i64 %r411)
 ;                                        
-  %r334 = call i8* @__nurl_fn.nurl_sym_get(i64 %r329, i8* %r331)
-  store i8* null, i8** %r335
-  %r342 = load i8*, i8** %r335
-  %r343 = icmp eq i8* %r342, null
-  %r344 = icmp eq i8* %r334, %r331
-  %r345 = icmp ne i8* %r331, null
-  %r347 = and i1 %r344, %r345
-  %r350 = xor i1 %r344, 1
-  store i8* %r342, i8** %r335
-  call void @__nurl_rawstr_release(i1 true, ptr %r356)
-  store i8* null, i8** %r356
+  %r415 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r412)
+  %r422 = icmp eq i8* %r415, %r412
+  %r423 = icmp ne i8* %r412, null
+  %r425 = and i1 %r422, %r423
+  %r428 = xor i1 %r422, 1
+  call void @__nurl_rawstr_release(i1 true, ptr %r433)
+  store i8* null, i8** %r433
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r331)
-  call void @__nurl_rawstr_release(i1 true, ptr %r359)
-  %r361 = load i8*, i8** %r335
-  store i8* %r361, i8** %r359
-;                                        
-  store i8* %r334, i8** %r363
-  %r364 = load i8*, i8** %r363
-  %r365 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r364)
-  call void @__nurl_rawstr_release(i1 true, ptr %r366)
-  store i8* %r365, i8** %r366
-  store ptr %r366, ptr %__jf9
-  %r367 = load i64, i64* %r299
-  %r368 = load i64, i64* %r323
-  %r369 = call i8* @nurl_str_int(i64 %r368)
-;                                        
-  %r372 = call i8* @__nurl_fn.nurl_sym_get(i64 %r367, i8* %r369)
-  store i8* null, i8** %r373
-  %r380 = load i8*, i8** %r373
-  %r381 = icmp eq i8* %r380, null
-  %r382 = icmp eq i8* %r372, %r369
-  %r383 = icmp ne i8* %r369, null
-  %r385 = and i1 %r382, %r383
-  %r388 = xor i1 %r382, 1
-  store i8* %r380, i8** %r373
-  call void @__nurl_rawstr_release(i1 true, ptr %r394)
-  store i8* null, i8** %r394
-  call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r369)
-  call void @__nurl_rawstr_release(i1 true, ptr %r397)
-  %r399 = load i8*, i8** %r373
-  store i8* %r399, i8** %r397
-;                                        
-  store i8* %r372, i8** %r401
-  %r402 = load i8*, i8** %r401
-  %r403 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r402)
-  call void @__nurl_rawstr_release(i1 true, ptr %r404)
-  store i8* %r403, i8** %r404
-  store ptr %r404, ptr %__jf10
-  %r405 = load i8*, i8** %r366
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r366, i8* %r405)
-  %r406 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r405)
-  %r407 = xor i1 %r406, 1
-  br i1 %r407, label %then_47, label %else_48
-then_47:
-  store i1 0, i1* %r322
-  br label %end_49
-else_48:
-  br label %end_49
-end_49:
-  %r408 = load i8*, i8** %r366
-  %r409 = getelementptr [5 x i8], [5 x i8]* @.str.41560, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.43, ptr %r366, i8* %r408)
-  %r411 = call i64 @__nurl_fn.nurl_str_ends(i8* %r408, i8* %r409)
-  %r412 = icmp ne i64 0, %r411
-  store i1 %r412, i1* %r413
-  %r414 = load i1, i1* %r413
-  br i1 %r414, label %or_end_51, label %or_right_50
-or_right_50:
-  %r415 = load i8*, i8** %r363
-  %r416 = load i8*, i8** %r335
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r359, i8* %r415)
-  %r418 = getelementptr [7 x i8], [7 x i8]* @.str.41561, i64 0, i64 0
-  %r420 = call i64 @__nurl_fn.nurl_str_starts(i8* %r415, i8* %r418)
-  %r421 = icmp ne i64 0, %r420
-  br label %or_end_51
-or_end_51:
-  %r422 = phi i1 [ 1, %end_49 ], [ %r421, %or_right_50 ]
-  br i1 %r422, label %then_52, label %else_53
-then_52:
-  %r423 = load i8*, i8** %r401
-  %r424 = load i8*, i8** %r373
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r397, i8* %r423)
-  %r426 = getelementptr [7 x i8], [7 x i8]* @.str.41562, i64 0, i64 0
-  %r428 = call i64 @__nurl_fn.nurl_str_starts(i8* %r423, i8* %r426)
-  %r429 = icmp eq i64 0, %r428
-  br i1 %r429, label %then_55, label %else_56
-then_55:
-  store i1 0, i1* %r322
-  br label %end_57
-else_56:
-  br label %end_57
-end_57:
-  %r430 = getelementptr [4 x i8], [4 x i8]* @.str.41563, i64 0, i64 0
-  %r432 = load i8*, i8** %r404
-  %r433 = getelementptr [15 x i8], [15 x i8]* @.str.41564, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r404, i8* %r432)
-  %r435 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r430, i8* %r432, i8* %r433)
+  call void @nurl_free(i8* %r412)
   call void @__nurl_rawstr_release(i1 true, ptr %r436)
-  store i8* %r435, i8** %r436
-  store ptr %r436, ptr %__jf11
-  %r438 = load i8*, i8** %r436
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.35, ptr %r436, i8* %r438)
-  %r439 = call i64 @__nurl_fn.nurl_str_find(i8* %t, i8* %r438)
-  store i64 %r439, i64* %r440
-  %r441 = load i64, i64* %r440
-  %r442 = icmp slt i64 %r441, 0
-  br i1 %r442, label %then_58, label %else_59
-then_58:
-  store i1 0, i1* %r322
-  br label %end_60
-else_59:
-  %r444 = load i64, i64* %r440
-  %r445 = add i64 %r444, 1
-  %r446 = load i64, i64* %r5
-  %r447 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %t, i64 %r445, i64 %r446)
-  store i64 %r447, i64* %r448
-  %r450 = load i64, i64* %r440
-  %r451 = add i64 %r450, 1
-  %r452 = load i64, i64* %r448
-  %r453 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r451, i64 %r452)
+  store i8* %r415, i8** %r436
+  store ptr %r436, ptr %__jf14
+  %r437 = load i64, i64* %r407
+  %r438 = add i64 %r437, 1
+  %r439 = load i64, i64* %r45
+  %r440 = load i8*, i8** %r436
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2861, ptr %r436, i8* %r440)
+  %r441 = call i1 @__nurl_fn.__rv_still_between__fp3(i8* %t, i64 %r438, i64 %r439, i8* %r440)
+  %r442 = xor i1 %r441, 1
+  br i1 %r442, label %then_65, label %else_66
+then_65:
+  store i1 0, i1* %r341
+  br label %end_67
+else_66:
+  br label %end_67
+end_67:
+  %r443 = load i1, i1* %r376
+  br i1 %r443, label %then_68, label %else_69
+then_68:
+  %r444 = load i64, i64* %r338
+  %r445 = load i8*, i8** %r357
+  %r446 = getelementptr [2 x i8], [2 x i8]* @.str.41565, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r357, i8* %r445)
+  call void @__nurl_fn.nurl_sym_set(i64 %r444, i8* %r445, i8* %r446)
+  br label %end_70
+else_69:
+  %r448 = load i64, i64* %r336
+  %r449 = load i8*, i8** %r357
+  %r450 = load i8*, i8** %r367
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r357, i8* %r449)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r367, i8* %r450)
+  call void @__nurl_fn.nurl_sym_set(i64 %r448, i8* %r449, i8* %r450)
+  br label %end_70
+end_70:
+  %r451 = load i64, i64* %r340
+  %r452 = load i1, i1* %r376
+  br i1 %r452, label %then_71, label %else_72
+then_71:
+  %r453 = load i8*, i8** %r357
+  %r454 = load i8*, i8** %r357
+  %r455 = icmp eq i8* %r454, null
+  %r456 = select i1 %r455, i8* @.nurl.cstr.empty, i8* %r454
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r357, i8* %r454)
+  %r457 = call i64 @strlen(i8* %r456)
+  %r458 = sub i64 %r457, 4
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r357, i8* %r453)
+  %r459 = call i8* @__nurl_fn.nurl_str_slice(i8* %r453, i64 0, i64 %r458)
+  br label %end_73
+else_72:
+  %r460 = load i8*, i8** %r357
+  %r461 = call i8* @nurl_strdup(i8* %r460)
+  br label %end_73
+end_73:
+  %r462 = phi i8* [ %r459, %then_71 ], [ %r461, %else_72 ]
 ;                                        
-  %r456 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r453)
-  %r463 = icmp eq i8* %r456, %r453
-  %r464 = icmp ne i8* %r453, null
-  %r466 = and i1 %r463, %r464
-  %r469 = xor i1 %r463, 1
-  call void @__nurl_rawstr_release(i1 true, ptr %r474)
-  store i8* null, i8** %r474
-  call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r453)
-  call void @__nurl_rawstr_release(i1 true, ptr %r477)
-  store i8* %r456, i8** %r477
-  store ptr %r477, ptr %__jf12
-  %r478 = load i64, i64* %r448
-  %r479 = add i64 %r478, 1
-  %r480 = load i64, i64* %r45
-  %r481 = load i8*, i8** %r477
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2860, ptr %r477, i8* %r481)
-  %r482 = call i1 @__nurl_fn.__rv_still_between__fp3(i8* %t, i64 %r479, i64 %r480, i8* %r481)
-  %r483 = xor i1 %r482, 1
-  br i1 %r483, label %then_61, label %else_62
-then_61:
-  store i1 0, i1* %r322
-  br label %end_63
-else_62:
-  br label %end_63
-end_63:
-  %r484 = load i1, i1* %r413
-  br i1 %r484, label %then_64, label %else_65
-then_64:
-  %r485 = load i64, i64* %r319
-  %r486 = load i8*, i8** %r366
-  %r487 = getelementptr [2 x i8], [2 x i8]* @.str.41565, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r366, i8* %r486)
-  call void @__nurl_fn.nurl_sym_set(i64 %r485, i8* %r486, i8* %r487)
-  br label %end_66
-else_65:
-  %r489 = load i64, i64* %r317
-  %r490 = load i8*, i8** %r366
-  %r491 = load i8*, i8** %r404
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r366, i8* %r490)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r404, i8* %r491)
-  call void @__nurl_fn.nurl_sym_set(i64 %r489, i8* %r490, i8* %r491)
-  br label %end_66
-end_66:
-  %r492 = load i64, i64* %r321
-  %r493 = load i1, i1* %r413
-  br i1 %r493, label %then_67, label %else_68
-then_67:
-  %r494 = load i8*, i8** %r366
-  %r495 = load i8*, i8** %r366
-  %r496 = icmp eq i8* %r495, null
-  %r497 = select i1 %r496, i8* @.nurl.cstr.empty, i8* %r495
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r366, i8* %r495)
-  %r498 = call i64 @strlen(i8* %r497)
-  %r499 = sub i64 %r498, 4
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r366, i8* %r494)
-  %r500 = call i8* @__nurl_fn.nurl_str_slice(i8* %r494, i64 0, i64 %r499)
-  br label %end_69
-else_68:
-  %r501 = load i8*, i8** %r366
-  %r502 = call i8* @nurl_strdup(i8* %r501)
-  br label %end_69
-end_69:
-  %r503 = phi i8* [ %r500, %then_67 ], [ %r502, %else_68 ]
-;                                        
-  %r506 = load i8*, i8** %r477
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r477, i8* %r506)
-  call void @__nurl_fn.nurl_sym_set(i64 %r492, i8* %r503, i8* %r506)
-  call void @nurl_free(i8* %r503)
-  call void @__nurl_rawstr_release(i1 true, ptr %r477)
-  br label %end_60
-end_60:
+  %r465 = load i8*, i8** %r436
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r436, i8* %r465)
+  call void @__nurl_fn.nurl_sym_set(i64 %r451, i8* %r462, i8* %r465)
+  call void @nurl_free(i8* %r462)
   call void @__nurl_rawstr_release(i1 true, ptr %r436)
-  br label %end_54
-else_53:
-  %r507 = load i64, i64* %r317
-  %r508 = load i8*, i8** %r366
-  %r509 = load i8*, i8** %r404
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r366, i8* %r508)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r404, i8* %r509)
-  call void @__nurl_fn.nurl_sym_set(i64 %r507, i8* %r508, i8* %r509)
-  br label %end_54
-end_54:
-  %r510 = load i64, i64* %r323
-  %r511 = add i64 %r510, 1
-  store i64 %r511, i64* %r323
-  call void @__nurl_rawstr_release(i1 true, ptr %r404)
-  call void @__nurl_rawstr_release(i1 true, ptr %r397)
-  call void @__nurl_rawstr_release(i1 true, ptr %r366)
-  call void @__nurl_rawstr_release(i1 true, ptr %r359)
-  br label %loop_check_42
-loop_exit_44:
-  %r512 = load i64, i64* %r296
-  call void @__nurl_fn.nurl_sym_free(i64 %r512)
-  %r513 = load i64, i64* %r299
-  call void @__nurl_fn.nurl_sym_free(i64 %r513)
-  %r514 = call i64 @__nurl_fn.nurl_sym_new()
-  store i64 %r514, i64* %r515
-  store i1 1, i1* %r516
-  %r517 = load i64, i64* %r271
-  %r518 = add i64 %r517, 1
-  store i64 %r518, i64* %r519
-  %r520 = load i8*, i8** %r261
-  %r521 = call i64 @__nurl_fn.__rv_last_close__fp3(i8* %r520)
-  store i64 %r521, i64* %r522
-  br label %loop_check_70
-loop_check_70:
-  %r523 = load i1, i1* %r322
-  br i1 %r523, label %and_right_73, label %and_end_74
-and_right_73:
-  %r524 = load i64, i64* %r519
-  %r525 = load i64, i64* %r522
-  %r526 = icmp slt i64 %r524, %r525
-  br label %and_end_74
-and_end_74:
-  %r527 = phi i1 [ 0, %loop_check_70 ], [ %r526, %and_right_73 ]
-  br i1 %r527, label %loop_body_71, label %loop_exit_72
-loop_body_71:
-  %r528 = load i8*, i8** %r261
-  %r530 = load i64, i64* %r519
-  %r531 = load i64, i64* %r266
-  %r532 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %r528, i64 %r530, i64 %r531)
-  store i64 %r532, i64* %r533
-  %r534 = load i8*, i8** %r261
-  %r536 = load i64, i64* %r519
-  %r537 = load i64, i64* %r533
-  %r538 = call i8* @__nurl_fn.__span_dup__fp3(i8* %r534, i64 %r536, i64 %r537)
-  call void @__nurl_rawstr_release(i1 true, ptr %r539)
-  store i8* %r538, i8** %r539
-  store ptr %r539, ptr %__jf13
-  %r540 = load i8*, i8** %r539
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2842, ptr %r539, i8* %r540)
-  %r541 = call i1 @__nurl_fn.__rv_is_label__fp3(i8* %r540)
-  br i1 %r541, label %then_75, label %else_76
-then_75:
-  %r542 = load i8*, i8** %r539
-  %r543 = load i8*, i8** %r539
-  %r544 = icmp eq i8* %r543, null
-  %r545 = select i1 %r544, i8* @.nurl.cstr.empty, i8* %r543
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r539, i8* %r543)
-  %r546 = call i64 @strlen(i8* %r545)
-  %r547 = sub i64 %r546, 1
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r539, i8* %r542)
-  %r548 = call i8* @__nurl_fn.nurl_str_slice(i8* %r542, i64 0, i64 %r547)
-  call void @__nurl_rawstr_release(i1 true, ptr %r549)
-  store i8* %r548, i8** %r549
-  store ptr %r549, ptr %__jf14
-  %r550 = getelementptr [2 x i8], [2 x i8]* @.str.41566, i64 0, i64 0
-  %r552 = load i8*, i8** %r549
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r549, i8* %r552)
-  %r553 = call i8* @__nurl_fn.nurl_str_cat(i8* %r550, i8* %r552)
+  br label %end_64
+end_64:
+  call void @__nurl_rawstr_release(i1 true, ptr %r395)
+  br label %end_58
+else_57:
+  %r466 = load i64, i64* %r336
+  %r467 = load i8*, i8** %r357
+  %r468 = load i8*, i8** %r367
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r357, i8* %r467)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r367, i8* %r468)
+  call void @__nurl_fn.nurl_sym_set(i64 %r466, i8* %r467, i8* %r468)
+  br label %end_58
+end_58:
+  %r469 = load i64, i64* %r342
+  %r470 = add i64 %r469, 1
+  store i64 %r470, i64* %r342
+  call void @__nurl_rawstr_release(i1 true, ptr %r367)
+  call void @__nurl_rawstr_release(i1 true, ptr %r364)
+  call void @__nurl_rawstr_release(i1 true, ptr %r357)
+  call void @__nurl_rawstr_release(i1 true, ptr %r354)
+  br label %loop_check_46
+loop_exit_48:
+  %r471 = call i64 @__nurl_fn.nurl_sym_new()
+  store i64 %r471, i64* %r472
+  store i1 1, i1* %r473
+  %r474 = load i64, i64* %r278
+  %r475 = add i64 %r474, 1
+  store i64 %r475, i64* %r476
+  %r477 = load i8*, i8** %r268
+  %r478 = call i64 @__nurl_fn.__rv_last_close__fp3(i8* %r477)
+  store i64 %r478, i64* %r479
+  br label %loop_check_74
+loop_check_74:
+  %r480 = load i1, i1* %r341
+  br i1 %r480, label %and_right_77, label %and_end_78
+and_right_77:
+  %r481 = load i64, i64* %r476
+  %r482 = load i64, i64* %r479
+  %r483 = icmp slt i64 %r481, %r482
+  br label %and_end_78
+and_end_78:
+  %r484 = phi i1 [ 0, %loop_check_74 ], [ %r483, %and_right_77 ]
+  br i1 %r484, label %loop_body_75, label %loop_exit_76
+loop_body_75:
+  %r485 = load i8*, i8** %r268
+  %r487 = load i64, i64* %r476
+  %r488 = load i64, i64* %r273
+  %r489 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %r485, i64 %r487, i64 %r488)
+  store i64 %r489, i64* %r490
+  %r491 = load i8*, i8** %r268
+  %r493 = load i64, i64* %r476
+  %r494 = load i64, i64* %r490
+  %r495 = call i8* @__nurl_fn.__span_dup__fp3(i8* %r491, i64 %r493, i64 %r494)
+  call void @__nurl_rawstr_release(i1 true, ptr %r496)
+  store i8* %r495, i8** %r496
+  store ptr %r496, ptr %__jf15
+  %r497 = load i8*, i8** %r496
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2842, ptr %r496, i8* %r497)
+  %r498 = call i1 @__nurl_fn.__rv_is_label__fp3(i8* %r497)
+  br i1 %r498, label %then_79, label %else_80
+then_79:
+  %r499 = load i8*, i8** %r496
+  %r500 = load i8*, i8** %r496
+  %r501 = icmp eq i8* %r500, null
+  %r502 = select i1 %r501, i8* @.nurl.cstr.empty, i8* %r500
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r496, i8* %r500)
+  %r503 = call i64 @strlen(i8* %r502)
+  %r504 = sub i64 %r503, 1
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r496, i8* %r499)
+  %r505 = call i8* @__nurl_fn.nurl_str_slice(i8* %r499, i64 0, i64 %r504)
+  call void @__nurl_rawstr_release(i1 true, ptr %r506)
+  store i8* %r505, i8** %r506
+  store ptr %r506, ptr %__jf16
+  %r507 = getelementptr [2 x i8], [2 x i8]* @.str.41566, i64 0, i64 0
+  %r509 = load i8*, i8** %r506
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r506, i8* %r509)
+  %r510 = call i8* @__nurl_fn.nurl_str_cat(i8* %r507, i8* %r509)
 ;                                        
-  %r556 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r553)
-  call void @nurl_free(i8* %r553)
-  %r557 = xor i1 %r556, 1
-  br i1 %r557, label %then_78, label %else_79
-then_78:
-  store i1 0, i1* %r322
-  br label %end_80
-else_79:
-  br label %end_80
-end_80:
-  %r558 = load i64, i64* %r317
-  %r559 = getelementptr [2 x i8], [2 x i8]* @.str.41567, i64 0, i64 0
-  %r561 = load i8*, i8** %r549
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r549, i8* %r561)
-  %r562 = call i8* @__nurl_fn.nurl_str_cat(i8* %r559, i8* %r561)
+  %r513 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r510)
+  call void @nurl_free(i8* %r510)
+  %r514 = xor i1 %r513, 1
+  br i1 %r514, label %then_82, label %else_83
+then_82:
+  store i1 0, i1* %r341
+  br label %end_84
+else_83:
+  br label %end_84
+end_84:
+  %r515 = load i64, i64* %r336
+  %r516 = getelementptr [2 x i8], [2 x i8]* @.str.41567, i64 0, i64 0
+  %r518 = load i8*, i8** %r506
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r506, i8* %r518)
+  %r519 = call i8* @__nurl_fn.nurl_str_cat(i8* %r516, i8* %r518)
 ;                                        
-  %r565 = getelementptr [2 x i8], [2 x i8]* @.str.41568, i64 0, i64 0
-  %r567 = load i8*, i8** %r549
-  %r568 = load i8*, i8** %r40
-  %r569 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.9, ptr %r36, i8* %r568)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r549, i8* %r567)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.9, ptr %r40, i8* %r568)
-  %r571 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r565, i8* %r567, i8* %r568)
+  %r522 = getelementptr [2 x i8], [2 x i8]* @.str.41568, i64 0, i64 0
+  %r524 = load i8*, i8** %r506
+  %r525 = load i8*, i8** %r40
+  %r526 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.9, ptr %r36, i8* %r525)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r506, i8* %r524)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.9, ptr %r40, i8* %r525)
+  %r528 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r522, i8* %r524, i8* %r525)
 ;                                        
-  call void @__nurl_fn.nurl_sym_set(i64 %r558, i8* %r562, i8* %r571)
-  call void @nurl_free(i8* %r562)
+  call void @__nurl_fn.nurl_sym_set(i64 %r515, i8* %r519, i8* %r528)
+  call void @nurl_free(i8* %r519)
+  call void @nurl_free(i8* %r528)
+  call void @__nurl_rawstr_release(i1 true, ptr %r506)
+  br label %end_81
+else_80:
+  %r531 = load i8*, i8** %r496
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2825, ptr %r496, i8* %r531)
+  %r532 = call i8* @__nurl_fn.__rv_def__fp3(i8* %r531)
+  %r535 = call i64 @__nurl_ret_owned_ask(i1 true)
+  %r536 = icmp ne i64 %r535, 0
+  %r537 = select i1 %r536, i8* %r532, i8* null
+  store i8* %r537, i8** %r534
+  call void @__nurl_rawstr_release(i1 true, ptr %r538)
+  %r540 = load i8*, i8** %r534
+  store i8* %r540, i8** %r538
+;                                        
+  store i8* %r532, i8** %r542
+  %r543 = load i8*, i8** %r496
+  %r544 = getelementptr [9 x i8], [9 x i8]* @.str.41569, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r496, i8* %r543)
+  %r546 = call i64 @__nurl_fn.nurl_str_starts(i8* %r543, i8* %r544)
+  %r547 = icmp ne i64 0, %r546
+  store i1 %r547, i1* %r548
+  store i1 0, i1* %r549
+  %r550 = load i1, i1* %r548
+  br i1 %r550, label %then_85, label %else_86
+then_85:
+  %r551 = load i8*, i8** %r496
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r496, i8* %r551)
+  %r552 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r551)
+  call void @__nurl_rawstr_release(i1 true, ptr %r553)
+  store i8* %r552, i8** %r553
+  store ptr %r553, ptr %__jf17
+  %r554 = load i64, i64* %r472
+  %r555 = load i8*, i8** %r553
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.516, ptr %r553, i8* %r555)
+  %r556 = call i64 @__nurl_fn.nurl_sym_int(i64 %r554, i8* %r555)
+  %r557 = icmp sge i64 %r556, 0
+  br i1 %r557, label %then_88, label %else_89
+then_88:
+  store i1 0, i1* %r341
+  br label %end_90
+else_89:
+  br label %end_90
+end_90:
+  %r558 = load i8*, i8** %r496
+  %r559 = getelementptr [15 x i8], [15 x i8]* @.str.41570, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r496, i8* %r558)
+  %r561 = call i64 @__nurl_fn.nurl_str_starts(i8* %r558, i8* %r559)
+  %r562 = icmp ne i64 0, %r561
+  br i1 %r562, label %then_91, label %else_92
+then_91:
+  %r563 = load i8*, i8** %r496
+  %r564 = getelementptr [3 x i8], [3 x i8]* @.str.41571, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r496, i8* %r563)
+  %r566 = call i64 @__nurl_fn.nurl_str_find(i8* %r563, i8* %r564)
+  store i64 %r566, i64* %r567
+  %r568 = load i64, i64* %r340
+  %r569 = load i8*, i8** %r496
+  %r570 = load i64, i64* %r567
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.378, ptr %r496, i8* %r569)
+  %r571 = call i8* @__nurl_fn.__span_dup__fp3(i8* %r569, i64 0, i64 %r570)
+;                                        
+  %r574 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r571)
+  %r581 = icmp eq i8* %r574, %r571
+  %r582 = icmp ne i8* %r571, null
+  %r584 = and i1 %r581, %r582
+  %r587 = xor i1 %r581, 1
+  call void @__nurl_rawstr_release(i1 true, ptr %r592)
+  store i8* null, i8** %r592
+  call void @nurl_free(i8* null)
   call void @nurl_free(i8* %r571)
-  call void @__nurl_rawstr_release(i1 true, ptr %r549)
-  br label %end_77
-else_76:
-  %r574 = load i8*, i8** %r539
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2825, ptr %r539, i8* %r574)
-  %r575 = call i8* @__nurl_fn.__rv_def__fp3(i8* %r574)
-  %r578 = call i64 @__nurl_ret_owned_ask(i1 true)
-  %r579 = icmp ne i64 %r578, 0
-  %r580 = select i1 %r579, i8* %r575, i8* null
-  store i8* %r580, i8** %r577
-  call void @__nurl_rawstr_release(i1 true, ptr %r581)
-  %r583 = load i8*, i8** %r577
-  store i8* %r583, i8** %r581
 ;                                        
-  store i8* %r575, i8** %r585
-  %r586 = load i8*, i8** %r539
-  %r587 = getelementptr [9 x i8], [9 x i8]* @.str.41569, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r539, i8* %r586)
-  %r589 = call i64 @__nurl_fn.nurl_str_starts(i8* %r586, i8* %r587)
-  %r590 = icmp ne i64 0, %r589
-  store i1 %r590, i1* %r591
-  store i1 0, i1* %r592
-  %r593 = load i1, i1* %r591
-  br i1 %r593, label %then_81, label %else_82
-then_81:
-  %r594 = load i8*, i8** %r539
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2858, ptr %r539, i8* %r594)
-  %r595 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r594)
-  call void @__nurl_rawstr_release(i1 true, ptr %r596)
-  store i8* %r595, i8** %r596
-  store ptr %r596, ptr %__jf15
-  %r597 = load i64, i64* %r515
-  %r598 = load i8*, i8** %r596
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.516, ptr %r596, i8* %r598)
-  %r599 = call i64 @__nurl_fn.nurl_sym_int(i64 %r597, i8* %r598)
-  %r600 = icmp sge i64 %r599, 0
-  br i1 %r600, label %then_84, label %else_85
-then_84:
-  store i1 0, i1* %r322
-  br label %end_86
-else_85:
-  br label %end_86
-end_86:
-  %r601 = load i8*, i8** %r539
-  %r602 = getelementptr [15 x i8], [15 x i8]* @.str.41570, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r539, i8* %r601)
-  %r604 = call i64 @__nurl_fn.nurl_str_starts(i8* %r601, i8* %r602)
-  %r605 = icmp ne i64 0, %r604
-  br i1 %r605, label %then_87, label %else_88
-then_87:
-  %r606 = load i8*, i8** %r539
-  %r607 = getelementptr [3 x i8], [3 x i8]* @.str.41571, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r539, i8* %r606)
-  %r609 = call i64 @__nurl_fn.nurl_str_find(i8* %r606, i8* %r607)
-  store i64 %r609, i64* %r610
-  %r611 = load i64, i64* %r321
-  %r612 = load i8*, i8** %r539
-  %r613 = load i64, i64* %r610
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.378, ptr %r539, i8* %r612)
-  %r614 = call i8* @__nurl_fn.__span_dup__fp3(i8* %r612, i64 0, i64 %r613)
-;                                        
-  %r617 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r614)
-  %r624 = icmp eq i8* %r617, %r614
-  %r625 = icmp ne i8* %r614, null
-  %r627 = and i1 %r624, %r625
-  %r630 = xor i1 %r624, 1
-  call void @__nurl_rawstr_release(i1 true, ptr %r635)
-  store i8* null, i8** %r635
+  %r597 = call i8* @__nurl_fn.nurl_sym_get(i64 %r568, i8* %r574)
+  store i8* null, i8** %r598
+  %r605 = load i8*, i8** %r598
+  %r606 = icmp eq i8* %r605, null
+  %r607 = icmp eq i8* %r597, %r574
+  %r608 = icmp ne i8* %r574, null
+  %r610 = and i1 %r607, %r608
+  %r613 = xor i1 %r607, 1
+  store i8* %r605, i8** %r598
+  call void @__nurl_rawstr_release(i1 true, ptr %r619)
+  store i8* null, i8** %r619
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r614)
+  call void @nurl_free(i8* %r574)
+  call void @__nurl_rawstr_release(i1 true, ptr %r622)
+  %r624 = load i8*, i8** %r598
+  store i8* %r624, i8** %r622
 ;                                        
-  %r640 = call i8* @__nurl_fn.nurl_sym_get(i64 %r611, i8* %r617)
-  store i8* null, i8** %r641
-  %r648 = load i8*, i8** %r641
-  %r649 = icmp eq i8* %r648, null
-  %r650 = icmp eq i8* %r640, %r617
-  %r651 = icmp ne i8* %r617, null
-  %r653 = and i1 %r650, %r651
-  %r656 = xor i1 %r650, 1
-  store i8* %r648, i8** %r641
-  call void @__nurl_rawstr_release(i1 true, ptr %r662)
-  store i8* null, i8** %r662
-  call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r617)
-  call void @__nurl_rawstr_release(i1 true, ptr %r665)
-  %r667 = load i8*, i8** %r641
-  store i8* %r667, i8** %r665
-;                                        
-  store i8* %r640, i8** %r669
-  %r670 = load i8*, i8** %r669
-  %r671 = icmp eq i8* %r670, null
-  %r672 = select i1 %r671, i8* @.nurl.cstr.empty, i8* %r670
-  %r673 = call i64 @strlen(i8* %r672)
-  %r674 = icmp sgt i64 %r673, 0
-  br i1 %r674, label %then_90, label %else_91
-then_90:
-  %r675 = load i1, i1* %r516
-  %r676 = xor i1 %r675, 1
-  br i1 %r676, label %or_end_94, label %or_right_93
-or_right_93:
-  %r677 = load i8*, i8** %r596
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r596, i8* %r677)
-  %r678 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r677)
-  %r679 = xor i1 %r678, 1
-  br label %or_end_94
-or_end_94:
-  %r680 = phi i1 [ 1, %then_90 ], [ %r679, %or_right_93 ]
-  br i1 %r680, label %then_95, label %else_96
-then_95:
-  store i1 0, i1* %r322
-  br label %end_97
-else_96:
-  br label %end_97
-end_97:
-  %r681 = load i64, i64* %r317
-  %r682 = load i8*, i8** %r596
-  %r683 = load i8*, i8** %r669
-  %r684 = load i8*, i8** %r641
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r665, i8* %r683)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r596, i8* %r682)
-  call void @__nurl_fn.nurl_sym_set(i64 %r681, i8* %r682, i8* %r683)
-  %r686 = load i64, i64* %r515
-  %r687 = load i8*, i8** %r596
-  %r688 = getelementptr [2 x i8], [2 x i8]* @.str.41572, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r596, i8* %r687)
-  call void @__nurl_fn.nurl_sym_set(i64 %r686, i8* %r687, i8* %r688)
-  store i1 1, i1* %r592
-  br label %end_92
-else_91:
-  br label %end_92
-end_92:
-  call void @__nurl_rawstr_release(i1 true, ptr %r665)
-  br label %end_89
-else_88:
-  br label %end_89
-end_89:
-  call void @__nurl_rawstr_release(i1 true, ptr %r596)
-  br label %end_83
-else_82:
-  br label %end_83
-end_83:
-  %r690 = load i8*, i8** %r539
-  %r691 = load i64, i64* %r319
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2861, ptr %r539, i8* %r690)
-  %r692 = call i1 @__nurl_fn.__rv_names_in__fp3(i8* %r690, i64 %r691)
-  br i1 %r692, label %then_98, label %else_99
-then_98:
-  %r693 = load i8*, i8** %r539
-  %r694 = getelementptr [36 x i8], [36 x i8]* @.str.41573, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r539, i8* %r693)
-  %r696 = call i64 @__nurl_fn.nurl_str_starts(i8* %r693, i8* %r694)
-  %r697 = icmp ne i64 0, %r696
-  store i1 %r697, i1* %r698
-  %r699 = load i1, i1* %r516
-  br i1 %r699, label %and_right_101, label %and_end_102
-and_right_101:
-  %r700 = load i8*, i8** %r585
-  %r701 = icmp eq i8* %r700, null
-  %r702 = select i1 %r701, i8* @.nurl.cstr.empty, i8* %r700
-  %r703 = call i64 @strlen(i8* %r702)
-  %r704 = icmp sgt i64 %r703, 0
-  br label %and_end_102
-and_end_102:
-  %r705 = phi i1 [ 0, %then_98 ], [ %r704, %and_right_101 ]
-  br i1 %r705, label %and_right_103, label %and_end_104
-and_right_103:
-  %r706 = load i8*, i8** %r539
-  %r707 = getelementptr [9 x i8], [9 x i8]* @.str.41574, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r539, i8* %r706)
-  %r709 = call i64 @__nurl_fn.nurl_str_find(i8* %r706, i8* %r707)
-  %r710 = icmp sge i64 %r709, 0
-  br i1 %r710, label %or_end_106, label %or_right_105
-or_right_105:
-  %r711 = load i8*, i8** %r539
-  %r712 = getelementptr [11 x i8], [11 x i8]* @.str.41575, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r539, i8* %r711)
-  %r714 = call i64 @__nurl_fn.nurl_str_find(i8* %r711, i8* %r712)
-  %r715 = icmp sge i64 %r714, 0
-  br label %or_end_106
-or_end_106:
-  %r716 = phi i1 [ 1, %and_right_103 ], [ %r715, %or_right_105 ]
-  br i1 %r716, label %or_end_108, label %or_right_107
-or_right_107:
-  %r717 = load i8*, i8** %r539
-  %r718 = getelementptr [16 x i8], [16 x i8]* @.str.41576, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r539, i8* %r717)
-  %r720 = call i64 @__nurl_fn.nurl_str_find(i8* %r717, i8* %r718)
-  %r721 = icmp sge i64 %r720, 0
-  br label %or_end_108
-or_end_108:
-  %r722 = phi i1 [ 1, %or_end_106 ], [ %r721, %or_right_107 ]
-  br label %and_end_104
-and_end_104:
-  %r723 = phi i1 [ 0, %and_end_102 ], [ %r722, %or_end_108 ]
-  store i1 %r723, i1* %r724
-  %r725 = load i1, i1* %r698
-  br i1 %r725, label %or_end_110, label %or_right_109
+  store i8* %r597, i8** %r626
+  %r627 = load i8*, i8** %r626
+  %r628 = icmp eq i8* %r627, null
+  %r629 = select i1 %r628, i8* @.nurl.cstr.empty, i8* %r627
+  %r630 = call i64 @strlen(i8* %r629)
+  %r631 = icmp sgt i64 %r630, 0
+  br i1 %r631, label %then_94, label %else_95
+then_94:
+  %r632 = load i1, i1* %r473
+  %r633 = xor i1 %r632, 1
+  br i1 %r633, label %or_end_98, label %or_right_97
+or_right_97:
+  %r634 = load i8*, i8** %r553
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2860, ptr %r553, i8* %r634)
+  %r635 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r634)
+  %r636 = xor i1 %r635, 1
+  br label %or_end_98
+or_end_98:
+  %r637 = phi i1 [ 1, %then_94 ], [ %r636, %or_right_97 ]
+  br i1 %r637, label %then_99, label %else_100
+then_99:
+  store i1 0, i1* %r341
+  br label %end_101
+else_100:
+  br label %end_101
+end_101:
+  %r638 = load i64, i64* %r336
+  %r639 = load i8*, i8** %r553
+  %r640 = load i8*, i8** %r626
+  %r641 = load i8*, i8** %r598
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.183, ptr %r622, i8* %r640)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r553, i8* %r639)
+  call void @__nurl_fn.nurl_sym_set(i64 %r638, i8* %r639, i8* %r640)
+  %r643 = load i64, i64* %r472
+  %r644 = load i8*, i8** %r553
+  %r645 = getelementptr [2 x i8], [2 x i8]* @.str.41572, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r553, i8* %r644)
+  call void @__nurl_fn.nurl_sym_set(i64 %r643, i8* %r644, i8* %r645)
+  store i1 1, i1* %r549
+  br label %end_96
+else_95:
+  br label %end_96
+end_96:
+  call void @__nurl_rawstr_release(i1 true, ptr %r622)
+  br label %end_93
+else_92:
+  br label %end_93
+end_93:
+  call void @__nurl_rawstr_release(i1 true, ptr %r553)
+  br label %end_87
+else_86:
+  br label %end_87
+end_87:
+  %r647 = load i8*, i8** %r496
+  %r648 = load i64, i64* %r338
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2862, ptr %r496, i8* %r647)
+  %r649 = call i1 @__nurl_fn.__rv_names_in__fp3(i8* %r647, i64 %r648)
+  br i1 %r649, label %then_102, label %else_103
+then_102:
+  %r650 = load i8*, i8** %r496
+  %r651 = getelementptr [36 x i8], [36 x i8]* @.str.41573, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r496, i8* %r650)
+  %r653 = call i64 @__nurl_fn.nurl_str_starts(i8* %r650, i8* %r651)
+  %r654 = icmp ne i64 0, %r653
+  store i1 %r654, i1* %r655
+  %r656 = load i1, i1* %r473
+  br i1 %r656, label %and_right_105, label %and_end_106
+and_right_105:
+  %r657 = load i8*, i8** %r542
+  %r658 = icmp eq i8* %r657, null
+  %r659 = select i1 %r658, i8* @.nurl.cstr.empty, i8* %r657
+  %r660 = call i64 @strlen(i8* %r659)
+  %r661 = icmp sgt i64 %r660, 0
+  br label %and_end_106
+and_end_106:
+  %r662 = phi i1 [ 0, %then_102 ], [ %r661, %and_right_105 ]
+  br i1 %r662, label %and_right_107, label %and_end_108
+and_right_107:
+  %r663 = load i8*, i8** %r496
+  %r664 = getelementptr [9 x i8], [9 x i8]* @.str.41574, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r496, i8* %r663)
+  %r666 = call i64 @__nurl_fn.nurl_str_find(i8* %r663, i8* %r664)
+  %r667 = icmp sge i64 %r666, 0
+  br i1 %r667, label %or_end_110, label %or_right_109
 or_right_109:
-  %r726 = load i1, i1* %r724
+  %r668 = load i8*, i8** %r496
+  %r669 = getelementptr [11 x i8], [11 x i8]* @.str.41575, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r496, i8* %r668)
+  %r671 = call i64 @__nurl_fn.nurl_str_find(i8* %r668, i8* %r669)
+  %r672 = icmp sge i64 %r671, 0
   br label %or_end_110
 or_end_110:
-  %r727 = phi i1 [ 1, %and_end_104 ], [ %r726, %or_right_109 ]
-  br i1 %r727, label %or_end_112, label %or_right_111
+  %r673 = phi i1 [ 1, %and_right_107 ], [ %r672, %or_right_109 ]
+  br i1 %r673, label %or_end_112, label %or_right_111
 or_right_111:
-  %r728 = load i1, i1* %r592
+  %r674 = load i8*, i8** %r496
+  %r675 = getelementptr [16 x i8], [16 x i8]* @.str.41576, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r496, i8* %r674)
+  %r677 = call i64 @__nurl_fn.nurl_str_find(i8* %r674, i8* %r675)
+  %r678 = icmp sge i64 %r677, 0
   br label %or_end_112
 or_end_112:
-  %r729 = phi i1 [ 1, %or_end_110 ], [ %r728, %or_right_111 ]
-  %r730 = xor i1 %r729, 1
-  br i1 %r730, label %then_113, label %else_114
-then_113:
-  store i1 0, i1* %r322
-  br label %end_115
-else_114:
-  br label %end_115
-end_115:
-  %r731 = load i8*, i8** %r585
-  %r732 = icmp eq i8* %r731, null
-  %r733 = select i1 %r732, i8* @.nurl.cstr.empty, i8* %r731
-  %r734 = call i64 @strlen(i8* %r733)
-  %r735 = icmp sgt i64 %r734, 0
-  br i1 %r735, label %then_116, label %else_117
-then_116:
-  %r736 = load i64, i64* %r319
-  %r737 = load i8*, i8** %r585
-  %r738 = load i8*, i8** %r577
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r581, i8* %r737)
-  %r740 = getelementptr [2 x i8], [2 x i8]* @.str.41577, i64 0, i64 0
-  call void @__nurl_fn.nurl_sym_set(i64 %r736, i8* %r737, i8* %r740)
-  br label %end_118
-else_117:
-  br label %end_118
-end_118:
-  br label %end_100
-else_99:
-  %r742 = load i8*, i8** %r585
-  %r743 = icmp eq i8* %r742, null
-  %r744 = select i1 %r743, i8* @.nurl.cstr.empty, i8* %r742
-  %r745 = call i64 @strlen(i8* %r744)
-  %r746 = icmp sgt i64 %r745, 0
-  br i1 %r746, label %then_119, label %else_120
-then_119:
-  %r747 = load i8*, i8** %r585
-  %r748 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r747)
-  %r749 = xor i1 %r748, 1
-  br i1 %r749, label %then_122, label %else_123
-then_122:
-  store i1 0, i1* %r322
-  br label %end_124
-else_123:
-  br label %end_124
-end_124:
-  %r750 = load i64, i64* %r317
-  %r751 = load i8*, i8** %r585
-  %r752 = load i8*, i8** %r577
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.516, ptr %r581, i8* %r751)
-  %r754 = call i64 @__nurl_fn.nurl_sym_int(i64 %r750, i8* %r751)
-  %r755 = icmp slt i64 %r754, 0
-  br i1 %r755, label %then_125, label %else_126
-then_125:
-  %r756 = load i64, i64* %r317
-  %r757 = load i8*, i8** %r585
-  %r758 = load i8*, i8** %r577
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r581, i8* %r757)
-  %r760 = load i8*, i8** %r585
-  %r761 = load i8*, i8** %r577
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r581, i8* %r760)
-  %r763 = load i8*, i8** %r40
-  %r764 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r36, i8* %r763)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r40, i8* %r763)
-  %r766 = call i8* @__nurl_fn.nurl_str_cat(i8* %r760, i8* %r763)
+  %r679 = phi i1 [ 1, %or_end_110 ], [ %r678, %or_right_111 ]
+  br label %and_end_108
+and_end_108:
+  %r680 = phi i1 [ 0, %and_end_106 ], [ %r679, %or_end_112 ]
+  store i1 %r680, i1* %r681
+  %r682 = load i1, i1* %r655
+  br i1 %r682, label %or_end_114, label %or_right_113
+or_right_113:
+  %r683 = load i1, i1* %r681
+  br label %or_end_114
+or_end_114:
+  %r684 = phi i1 [ 1, %and_end_108 ], [ %r683, %or_right_113 ]
+  br i1 %r684, label %or_end_116, label %or_right_115
+or_right_115:
+  %r685 = load i1, i1* %r549
+  br label %or_end_116
+or_end_116:
+  %r686 = phi i1 [ 1, %or_end_114 ], [ %r685, %or_right_115 ]
+  %r687 = xor i1 %r686, 1
+  br i1 %r687, label %then_117, label %else_118
+then_117:
+  store i1 0, i1* %r341
+  br label %end_119
+else_118:
+  br label %end_119
+end_119:
+  %r688 = load i8*, i8** %r542
+  %r689 = icmp eq i8* %r688, null
+  %r690 = select i1 %r689, i8* @.nurl.cstr.empty, i8* %r688
+  %r691 = call i64 @strlen(i8* %r690)
+  %r692 = icmp sgt i64 %r691, 0
+  br i1 %r692, label %then_120, label %else_121
+then_120:
+  %r693 = load i64, i64* %r338
+  %r694 = load i8*, i8** %r542
+  %r695 = load i8*, i8** %r534
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r538, i8* %r694)
+  %r697 = getelementptr [2 x i8], [2 x i8]* @.str.41577, i64 0, i64 0
+  call void @__nurl_fn.nurl_sym_set(i64 %r693, i8* %r694, i8* %r697)
+  br label %end_122
+else_121:
+  br label %end_122
+end_122:
+  br label %end_104
+else_103:
+  %r699 = load i8*, i8** %r542
+  %r700 = icmp eq i8* %r699, null
+  %r701 = select i1 %r700, i8* @.nurl.cstr.empty, i8* %r699
+  %r702 = call i64 @strlen(i8* %r701)
+  %r703 = icmp sgt i64 %r702, 0
+  br i1 %r703, label %then_123, label %else_124
+then_123:
+  %r704 = load i8*, i8** %r542
+  %r705 = call i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %r704)
+  %r706 = xor i1 %r705, 1
+  br i1 %r706, label %then_126, label %else_127
+then_126:
+  store i1 0, i1* %r341
+  br label %end_128
+else_127:
+  br label %end_128
+end_128:
+  %r707 = load i64, i64* %r336
+  %r708 = load i8*, i8** %r542
+  %r709 = load i8*, i8** %r534
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.516, ptr %r538, i8* %r708)
+  %r711 = call i64 @__nurl_fn.nurl_sym_int(i64 %r707, i8* %r708)
+  %r712 = icmp slt i64 %r711, 0
+  br i1 %r712, label %then_129, label %else_130
+then_129:
+  %r713 = load i64, i64* %r336
+  %r714 = load i8*, i8** %r542
+  %r715 = load i8*, i8** %r534
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.182, ptr %r538, i8* %r714)
+  %r717 = load i8*, i8** %r542
+  %r718 = load i8*, i8** %r534
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r538, i8* %r717)
+  %r720 = load i8*, i8** %r40
+  %r721 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r36, i8* %r720)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r40, i8* %r720)
+  %r723 = call i8* @__nurl_fn.nurl_str_cat(i8* %r717, i8* %r720)
 ;                                        
-  call void @__nurl_fn.nurl_sym_set(i64 %r756, i8* %r757, i8* %r766)
-  call void @nurl_free(i8* %r766)
-  br label %end_127
-else_126:
-  br label %end_127
-end_127:
-  br label %end_121
-else_120:
-  br label %end_121
-end_121:
-  br label %end_100
-end_100:
-  %r769 = load i8*, i8** %r539
-  %r770 = getelementptr [6 x i8], [6 x i8]* @.str.41578, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r539, i8* %r769)
-  %r772 = call i64 @__nurl_fn.nurl_str_starts(i8* %r769, i8* %r770)
-  %r773 = icmp ne i64 0, %r772
-  br i1 %r773, label %or_end_129, label %or_right_128
-or_right_128:
-  %r774 = load i8*, i8** %r539
-  %r775 = getelementptr [7 x i8], [7 x i8]* @.str.41579, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r539, i8* %r774)
-  %r777 = call i64 @__nurl_fn.nurl_str_starts(i8* %r774, i8* %r775)
-  %r778 = icmp ne i64 0, %r777
-  br label %or_end_129
-or_end_129:
-  %r779 = phi i1 [ 1, %end_100 ], [ %r778, %or_right_128 ]
-  br i1 %r779, label %then_130, label %else_131
-then_130:
-  store i1 0, i1* %r516
-  br label %end_132
-else_131:
-  br label %end_132
-end_132:
-  call void @__nurl_rawstr_release(i1 true, ptr %r581)
-  br label %end_77
-end_77:
-  %r780 = load i64, i64* %r533
-  %r781 = add i64 %r780, 1
-  store i64 %r781, i64* %r519
-  call void @__nurl_rawstr_release(i1 true, ptr %r539)
-  br label %loop_check_70
-loop_exit_72:
-  %r782 = load i1, i1* %r322
-  %r783 = xor i1 %r782, 1
-  br i1 %r783, label %then_133, label %else_134
-then_133:
-  %r784 = load i64, i64* %r319
-  call void @__nurl_fn.nurl_sym_free(i64 %r784)
-  %r785 = load i64, i64* %r321
-  call void @__nurl_fn.nurl_sym_free(i64 %r785)
-  %r786 = load i64, i64* %r515
-  call void @__nurl_fn.nurl_sym_free(i64 %r786)
-  %r787 = load i64, i64* %r317
-  call void @__nurl_fn.nurl_sym_free(i64 %r787)
-  %r788 = getelementptr [1 x i8], [1 x i8]* @.str.41580, i64 0, i64 0
+  call void @__nurl_fn.nurl_sym_set(i64 %r713, i8* %r714, i8* %r723)
+  call void @nurl_free(i8* %r723)
+  br label %end_131
+else_130:
+  br label %end_131
+end_131:
+  br label %end_125
+else_124:
+  br label %end_125
+end_125:
+  br label %end_104
+end_104:
+  %r726 = load i8*, i8** %r496
+  %r727 = getelementptr [6 x i8], [6 x i8]* @.str.41578, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r496, i8* %r726)
+  %r729 = call i64 @__nurl_fn.nurl_str_starts(i8* %r726, i8* %r727)
+  %r730 = icmp ne i64 0, %r729
+  br i1 %r730, label %or_end_133, label %or_right_132
+or_right_132:
+  %r731 = load i8*, i8** %r496
+  %r732 = getelementptr [7 x i8], [7 x i8]* @.str.41579, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r496, i8* %r731)
+  %r734 = call i64 @__nurl_fn.nurl_str_starts(i8* %r731, i8* %r732)
+  %r735 = icmp ne i64 0, %r734
+  br label %or_end_133
+or_end_133:
+  %r736 = phi i1 [ 1, %end_104 ], [ %r735, %or_right_132 ]
+  br i1 %r736, label %then_134, label %else_135
+then_134:
+  store i1 0, i1* %r473
+  br label %end_136
+else_135:
+  br label %end_136
+end_136:
+  call void @__nurl_rawstr_release(i1 true, ptr %r538)
+  br label %end_81
+end_81:
+  %r737 = load i64, i64* %r490
+  %r738 = add i64 %r737, 1
+  store i64 %r738, i64* %r476
+  call void @__nurl_rawstr_release(i1 true, ptr %r496)
+  br label %loop_check_74
+loop_exit_76:
+  %r739 = load i1, i1* %r341
+  %r740 = xor i1 %r739, 1
+  br i1 %r740, label %then_137, label %else_138
+then_137:
+  %r741 = load i64, i64* %r338
+  call void @__nurl_fn.nurl_sym_free(i64 %r741)
+  %r742 = load i64, i64* %r340
+  call void @__nurl_fn.nurl_sym_free(i64 %r742)
+  %r743 = load i64, i64* %r472
+  call void @__nurl_fn.nurl_sym_free(i64 %r743)
+  %r744 = load i64, i64* %r336
+  call void @__nurl_fn.nurl_sym_free(i64 %r744)
+  %r745 = getelementptr [1 x i8], [1 x i8]* @.str.41580, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r293)
-  call void @__nurl_rawstr_release(i1 true, ptr %r276)
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r311)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r304)
+  call void @__nurl_rawstr_release(i1 true, ptr %r300)
+  call void @__nurl_rawstr_release(i1 true, ptr %r283)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r662)
-  call void @__nurl_rawstr_release(i1 true, ptr %r635)
-  call void @__nurl_rawstr_release(i1 true, ptr %r474)
-  call void @__nurl_rawstr_release(i1 true, ptr %r394)
-  call void @__nurl_rawstr_release(i1 true, ptr %r356)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r619)
+  call void @__nurl_rawstr_release(i1 true, ptr %r592)
+  call void @__nurl_rawstr_release(i1 true, ptr %r433)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r789 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r789)
+  %r748 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r748)
 ;                                               
-  ret i8* %r788
-else_134:
-  br label %end_135
-end_135:
-  %r791 = getelementptr [1 x i8], [1 x i8]* @.str.41581, i64 0, i64 0
-  %r792 = call i8* @nurl_strdup(i8* %r791)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  store i8* %r792, i8** %r793
-  store ptr %r793, ptr %__jf16
-  %r794 = getelementptr [1 x i8], [1 x i8]* @.str.41582, i64 0, i64 0
-  %r795 = call i8* @nurl_strdup(i8* %r794)
-  call void @__nurl_rawstr_release(i1 true, ptr %r796)
-  store i8* %r795, i8** %r796
-  store ptr %r796, ptr %__jf17
-  %r797 = getelementptr [1 x i8], [1 x i8]* @.str.41583, i64 0, i64 0
-  %r798 = call i8* @nurl_strdup(i8* %r797)
-  call void @__nurl_rawstr_release(i1 true, ptr %r799)
-  store i8* %r798, i8** %r799
-  store ptr %r799, ptr %__jf18
-  %r800 = getelementptr [1 x i8], [1 x i8]* @.str.41584, i64 0, i64 0
-  %r801 = call i8* @nurl_strdup(i8* %r800)
-  call void @__nurl_rawstr_release(i1 true, ptr %r802)
-  store i8* %r801, i8** %r802
-  store ptr %r802, ptr %__jf19
-  %r803 = getelementptr [1 x i8], [1 x i8]* @.str.41585, i64 0, i64 0
-  %r804 = call i8* @nurl_strdup(i8* %r803)
-  call void @__nurl_rawstr_release(i1 true, ptr %r805)
-  store i8* %r804, i8** %r805
-  store ptr %r805, ptr %__jf20
-  %r806 = load i64, i64* %r271
-  %r807 = add i64 %r806, 1
-  store i64 %r807, i64* %r519
-  br label %loop_check_136
-loop_check_136:
-  %r808 = load i1, i1* %r322
-  br i1 %r808, label %and_right_139, label %and_end_140
-and_right_139:
-  %r809 = load i64, i64* %r519
-  %r810 = load i64, i64* %r522
-  %r811 = icmp slt i64 %r809, %r810
-  br label %and_end_140
-and_end_140:
-  %r812 = phi i1 [ 0, %loop_check_136 ], [ %r811, %and_right_139 ]
-  br i1 %r812, label %loop_body_137, label %loop_exit_138
-loop_body_137:
-  %r813 = load i8*, i8** %r261
-  %r815 = load i64, i64* %r519
-  %r816 = load i64, i64* %r266
-  %r817 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %r813, i64 %r815, i64 %r816)
-  store i64 %r817, i64* %r818
-  %r819 = load i8*, i8** %r261
-  %r821 = load i64, i64* %r519
-  %r822 = load i64, i64* %r818
-  %r823 = call i8* @__nurl_fn.__span_dup__fp3(i8* %r819, i64 %r821, i64 %r822)
-  call void @__nurl_rawstr_release(i1 true, ptr %r824)
-  store i8* %r823, i8** %r824
-  store ptr %r824, ptr %__jf21
-  %r825 = load i8*, i8** %r824
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2842, ptr %r824, i8* %r825)
-  %r826 = call i1 @__nurl_fn.__rv_is_label__fp3(i8* %r825)
-  br i1 %r826, label %then_141, label %else_142
-then_141:
-  %r827 = load i8*, i8** %r824
-  %r828 = load i8*, i8** %r824
-  %r829 = icmp eq i8* %r828, null
-  %r830 = select i1 %r829, i8* @.nurl.cstr.empty, i8* %r828
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r824, i8* %r828)
-  %r831 = call i64 @strlen(i8* %r830)
-  %r832 = sub i64 %r831, 1
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r824, i8* %r827)
-  %r833 = call i8* @__nurl_fn.nurl_str_slice(i8* %r827, i64 0, i64 %r832)
+  ret i8* %r745
+else_138:
+  br label %end_139
+end_139:
+  %r750 = getelementptr [1 x i8], [1 x i8]* @.str.41581, i64 0, i64 0
+  %r751 = call i8* @nurl_strdup(i8* %r750)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+  store i8* %r751, i8** %r752
+  store ptr %r752, ptr %__jf18
+  %r753 = getelementptr [1 x i8], [1 x i8]* @.str.41582, i64 0, i64 0
+  %r754 = call i8* @nurl_strdup(i8* %r753)
+  call void @__nurl_rawstr_release(i1 true, ptr %r755)
+  store i8* %r754, i8** %r755
+  store ptr %r755, ptr %__jf19
+  %r756 = getelementptr [1 x i8], [1 x i8]* @.str.41583, i64 0, i64 0
+  %r757 = call i8* @nurl_strdup(i8* %r756)
+  call void @__nurl_rawstr_release(i1 true, ptr %r758)
+  store i8* %r757, i8** %r758
+  store ptr %r758, ptr %__jf20
+  %r759 = getelementptr [1 x i8], [1 x i8]* @.str.41584, i64 0, i64 0
+  %r760 = call i8* @nurl_strdup(i8* %r759)
+  call void @__nurl_rawstr_release(i1 true, ptr %r761)
+  store i8* %r760, i8** %r761
+  store ptr %r761, ptr %__jf21
+  %r762 = getelementptr [1 x i8], [1 x i8]* @.str.41585, i64 0, i64 0
+  %r763 = call i8* @nurl_strdup(i8* %r762)
+  call void @__nurl_rawstr_release(i1 true, ptr %r764)
+  store i8* %r763, i8** %r764
+  store ptr %r764, ptr %__jf22
+  %r765 = load i64, i64* %r278
+  %r766 = add i64 %r765, 1
+  store i64 %r766, i64* %r476
+  br label %loop_check_140
+loop_check_140:
+  %r767 = load i1, i1* %r341
+  br i1 %r767, label %and_right_143, label %and_end_144
+and_right_143:
+  %r768 = load i64, i64* %r476
+  %r769 = load i64, i64* %r479
+  %r770 = icmp slt i64 %r768, %r769
+  br label %and_end_144
+and_end_144:
+  %r771 = phi i1 [ 0, %loop_check_140 ], [ %r770, %and_right_143 ]
+  br i1 %r771, label %loop_body_141, label %loop_exit_142
+loop_body_141:
+  %r772 = load i8*, i8** %r268
+  %r774 = load i64, i64* %r476
+  %r775 = load i64, i64* %r273
+  %r776 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %r772, i64 %r774, i64 %r775)
+  store i64 %r776, i64* %r777
+  %r778 = load i8*, i8** %r268
+  %r780 = load i64, i64* %r476
+  %r781 = load i64, i64* %r777
+  %r782 = call i8* @__nurl_fn.__span_dup__fp3(i8* %r778, i64 %r780, i64 %r781)
+  call void @__nurl_rawstr_release(i1 true, ptr %r783)
+  store i8* %r782, i8** %r783
+  store ptr %r783, ptr %__jf23
+  %r784 = load i8*, i8** %r783
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2842, ptr %r783, i8* %r784)
+  %r785 = call i1 @__nurl_fn.__rv_is_label__fp3(i8* %r784)
+  br i1 %r785, label %then_145, label %else_146
+then_145:
+  %r786 = load i8*, i8** %r783
+  %r787 = load i8*, i8** %r783
+  %r788 = icmp eq i8* %r787, null
+  %r789 = select i1 %r788, i8* @.nurl.cstr.empty, i8* %r787
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r783, i8* %r787)
+  %r790 = call i64 @strlen(i8* %r789)
+  %r791 = sub i64 %r790, 1
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.31, ptr %r783, i8* %r786)
+  %r792 = call i8* @__nurl_fn.nurl_str_slice(i8* %r786, i64 0, i64 %r791)
 ;                                        
-  %r836 = load i8*, i8** %r40
-  %r837 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r36, i8* %r836)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r40, i8* %r836)
-  %r839 = call i8* @__nurl_fn.nurl_str_cat(i8* %r833, i8* %r836)
-  store i8* null, i8** %r840
-  %r847 = load i8*, i8** %r840
-  %r848 = icmp eq i8* %r847, null
-  %r849 = icmp eq i8* %r839, %r833
-  %r850 = icmp ne i8* %r833, null
-  %r852 = and i1 %r849, %r850
-  %r855 = xor i1 %r849, 1
-  store i8* %r847, i8** %r840
-  call void @__nurl_rawstr_release(i1 true, ptr %r861)
-  store i8* null, i8** %r861
+  %r795 = load i8*, i8** %r40
+  %r796 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r36, i8* %r795)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r40, i8* %r795)
+  %r798 = call i8* @__nurl_fn.nurl_str_cat(i8* %r792, i8* %r795)
+  store i8* null, i8** %r799
+  %r806 = load i8*, i8** %r799
+  %r807 = icmp eq i8* %r806, null
+  %r808 = icmp eq i8* %r798, %r792
+  %r809 = icmp ne i8* %r792, null
+  %r811 = and i1 %r808, %r809
+  %r814 = xor i1 %r808, 1
+  store i8* %r806, i8** %r799
+  call void @__nurl_rawstr_release(i1 true, ptr %r820)
+  store i8* null, i8** %r820
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r833)
-  call void @__nurl_rawstr_release(i1 true, ptr %r805)
-  store i8* %r839, i8** %r805
-  store ptr %r805, ptr %__jf20
-  %r864 = load i8*, i8** %r793
-  %r865 = load i8*, i8** %r805
-  %r866 = getelementptr [3 x i8], [3 x i8]* @.str.41586, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r793, i8* %r864)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r805, i8* %r865)
-  %r868 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r864, i8* %r865, i8* %r866)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  store i8* %r868, i8** %r793
-  store ptr %r793, ptr %__jf16
-  br label %end_143
-else_142:
-  store i1 0, i1* %r869
-  %r870 = load i8*, i8** %r824
-  %r871 = getelementptr [15 x i8], [15 x i8]* @.str.41587, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r824, i8* %r870)
-  %r873 = call i64 @__nurl_fn.nurl_str_starts(i8* %r870, i8* %r871)
-  %r874 = icmp ne i64 0, %r873
-  br i1 %r874, label %then_144, label %else_145
-then_144:
-  %r875 = load i64, i64* %r515
-  %r876 = load i8*, i8** %r824
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2858, ptr %r824, i8* %r876)
-  %r877 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r876)
+  call void @nurl_free(i8* %r792)
+  call void @__nurl_rawstr_release(i1 true, ptr %r764)
+  store i8* %r798, i8** %r764
+  store ptr %r764, ptr %__jf22
+  %r823 = load i8*, i8** %r752
+  %r824 = load i8*, i8** %r764
+  %r825 = getelementptr [3 x i8], [3 x i8]* @.str.41586, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r752, i8* %r823)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r764, i8* %r824)
+  %r827 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r823, i8* %r824, i8* %r825)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+  store i8* %r827, i8** %r752
+  store ptr %r752, ptr %__jf18
+  br label %end_147
+else_146:
+  store i1 0, i1* %r828
+  %r829 = load i8*, i8** %r783
+  %r830 = getelementptr [15 x i8], [15 x i8]* @.str.41587, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r783, i8* %r829)
+  %r832 = call i64 @__nurl_fn.nurl_str_starts(i8* %r829, i8* %r830)
+  %r833 = icmp ne i64 0, %r832
+  br i1 %r833, label %then_148, label %else_149
+then_148:
+  %r834 = load i64, i64* %r472
+  %r835 = load i8*, i8** %r783
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r783, i8* %r835)
+  %r836 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r835)
 ;                                        
-  %r880 = call i64 @__nurl_fn.nurl_sym_int(i64 %r875, i8* %r877)
-  call void @nurl_free(i8* %r877)
-  %r881 = icmp sge i64 %r880, 0
-  store i1 %r881, i1* %r869
-  br label %end_146
-else_145:
-  br label %end_146
-end_146:
-  %r882 = load i1, i1* %r869
-  %r883 = xor i1 %r882, 1
-  br i1 %r883, label %and_right_147, label %and_end_148
-and_right_147:
-  %r884 = load i8*, i8** %r824
-  %r885 = load i64, i64* %r319
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2861, ptr %r824, i8* %r884)
-  %r886 = call i1 @__nurl_fn.__rv_names_in__fp3(i8* %r884, i64 %r885)
+  %r839 = call i64 @__nurl_fn.nurl_sym_int(i64 %r834, i8* %r836)
+  call void @nurl_free(i8* %r836)
+  %r840 = icmp sge i64 %r839, 0
+  store i1 %r840, i1* %r828
+  br label %end_150
+else_149:
+  br label %end_150
+end_150:
+  %r841 = load i1, i1* %r828
+  %r842 = xor i1 %r841, 1
+  br i1 %r842, label %and_right_151, label %and_end_152
+and_right_151:
+  %r843 = load i8*, i8** %r783
+  %r844 = load i64, i64* %r338
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2862, ptr %r783, i8* %r843)
+  %r845 = call i1 @__nurl_fn.__rv_names_in__fp3(i8* %r843, i64 %r844)
+  %r846 = xor i1 %r845, 1
+  br label %and_end_152
+and_end_152:
+  %r847 = phi i1 [ 0, %end_150 ], [ %r846, %and_right_151 ]
+  br i1 %r847, label %then_153, label %else_154
+then_153:
+  %r848 = load i8*, i8** %r783
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2825, ptr %r783, i8* %r848)
+  %r849 = call i8* @__nurl_fn.__rv_def__fp3(i8* %r848)
+  %r852 = call i64 @__nurl_ret_owned_ask(i1 true)
+  %r853 = icmp ne i64 %r852, 0
+  %r854 = select i1 %r853, i8* %r849, i8* null
+  store i8* %r854, i8** %r851
+  call void @__nurl_rawstr_release(i1 true, ptr %r855)
+  %r857 = load i8*, i8** %r851
+  store i8* %r857, i8** %r855
+;                                        
+  store i8* %r849, i8** %r859
+  %r860 = load i8*, i8** %r859
+  %r861 = icmp eq i8* %r860, null
+  %r862 = select i1 %r861, i8* @.nurl.cstr.empty, i8* %r860
+  %r863 = call i64 @strlen(i8* %r862)
+  %r864 = icmp sgt i64 %r863, 0
+  br i1 %r864, label %and_right_156, label %and_end_157
+and_right_156:
+  %r865 = load i64, i64* %r336
+  %r866 = load i8*, i8** %r859
+  %r867 = call i8* @__nurl_fn.nurl_sym_get(i64 %r865, i8* %r866)
+  %r868 = load i8*, i8** %r859
+  %r869 = load i8*, i8** %r851
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r855, i8* %r868)
+  %r871 = load i8*, i8** %r40
+  %r872 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r36, i8* %r871)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r40, i8* %r871)
+  %r874 = call i8* @__nurl_fn.nurl_str_cat(i8* %r868, i8* %r871)
+;                                        
+  %r877 = call i1 @__nurl_fn.seq(i8* %r867, i8* %r874)
+  call void @nurl_free(i8* %r874)
+  %r878 = xor i1 %r877, 1
+  br label %and_end_157
+and_end_157:
+  %r879 = phi i1 [ 0, %then_153 ], [ %r878, %and_right_156 ]
+  store i1 %r879, i1* %r880
+  %r881 = load i8*, i8** %r783
+  %r882 = getelementptr [11 x i8], [11 x i8]* @.str.41588, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r783, i8* %r881)
+  %r884 = call i64 @__nurl_fn.nurl_str_find(i8* %r881, i8* %r882)
+  %r885 = icmp sge i64 %r884, 0
+  br i1 %r885, label %then_158, label %else_159
+then_158:
+  %r886 = load i1, i1* %r880
   %r887 = xor i1 %r886, 1
-  br label %and_end_148
-and_end_148:
-  %r888 = phi i1 [ 0, %end_146 ], [ %r887, %and_right_147 ]
-  br i1 %r888, label %then_149, label %else_150
-then_149:
-  %r889 = load i8*, i8** %r824
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2825, ptr %r824, i8* %r889)
-  %r890 = call i8* @__nurl_fn.__rv_def__fp3(i8* %r889)
-  %r893 = call i64 @__nurl_ret_owned_ask(i1 true)
-  %r894 = icmp ne i64 %r893, 0
-  %r895 = select i1 %r894, i8* %r890, i8* null
-  store i8* %r895, i8** %r892
-  call void @__nurl_rawstr_release(i1 true, ptr %r896)
-  %r898 = load i8*, i8** %r892
-  store i8* %r898, i8** %r896
+  br i1 %r887, label %then_161, label %else_162
+then_161:
+  %r888 = load i8*, i8** %r755
+  %r889 = load i8*, i8** %r783
+  %r890 = load i64, i64* %r336
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2863, ptr %r783, i8* %r889)
+  %r891 = call i8* @__nurl_fn.__rv_ren_by__fp3(i8* %r889, i64 %r890)
 ;                                        
-  store i8* %r890, i8** %r900
-  %r901 = load i8*, i8** %r900
-  %r902 = icmp eq i8* %r901, null
-  %r903 = select i1 %r902, i8* @.nurl.cstr.empty, i8* %r901
-  %r904 = call i64 @strlen(i8* %r903)
-  %r905 = icmp sgt i64 %r904, 0
-  br i1 %r905, label %and_right_152, label %and_end_153
-and_right_152:
-  %r906 = load i64, i64* %r317
-  %r907 = load i8*, i8** %r900
-  %r908 = call i8* @__nurl_fn.nurl_sym_get(i64 %r906, i8* %r907)
-  %r909 = load i8*, i8** %r900
-  %r910 = load i8*, i8** %r892
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r896, i8* %r909)
-  %r912 = load i8*, i8** %r40
-  %r913 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r36, i8* %r912)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r40, i8* %r912)
-  %r915 = call i8* @__nurl_fn.nurl_str_cat(i8* %r909, i8* %r912)
+  %r894 = getelementptr [2 x i8], [2 x i8]* @.str.41589, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r755, i8* %r888)
+  %r896 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r888, i8* %r891, i8* %r894)
+  store i8* null, i8** %r897
+  %r904 = load i8*, i8** %r897
+  %r905 = icmp eq i8* %r904, null
+  %r906 = icmp eq i8* %r896, %r891
+  %r907 = icmp ne i8* %r891, null
+  %r909 = and i1 %r906, %r907
+  %r912 = xor i1 %r906, 1
+  store i8* %r904, i8** %r897
+  call void @__nurl_rawstr_release(i1 true, ptr %r918)
+  store i8* null, i8** %r918
+  call void @nurl_free(i8* null)
+  call void @nurl_free(i8* %r891)
+  call void @__nurl_rawstr_release(i1 true, ptr %r755)
+  store i8* %r896, i8** %r755
+  store ptr %r755, ptr %__jf19
+  br label %end_163
+else_162:
+  br label %end_163
+end_163:
+  br label %end_160
+else_159:
+  %r921 = load i8*, i8** %r783
+  %r922 = getelementptr [7 x i8], [7 x i8]* @.str.41590, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r783, i8* %r921)
+  %r924 = call i64 @__nurl_fn.nurl_str_starts(i8* %r921, i8* %r922)
+  %r925 = icmp ne i64 0, %r924
+  br i1 %r925, label %then_164, label %else_165
+then_164:
+  %r926 = load i8*, i8** %r783
+  %r927 = getelementptr [11 x i8], [11 x i8]* @.str.41591, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r783, i8* %r926)
+  %r929 = call i64 @__nurl_fn.nurl_str_starts(i8* %r926, i8* %r927)
+  %r930 = icmp eq i64 0, %r929
+  br i1 %r930, label %then_167, label %else_168
+then_167:
+  %r931 = load i8*, i8** %r783
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2859, ptr %r783, i8* %r931)
+  %r932 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r931)
 ;                                        
-  %r918 = call i1 @__nurl_fn.seq(i8* %r908, i8* %r915)
-  call void @nurl_free(i8* %r915)
-  %r919 = xor i1 %r918, 1
-  br label %and_end_153
-and_end_153:
-  %r920 = phi i1 [ 0, %then_149 ], [ %r919, %and_right_152 ]
-  store i1 %r920, i1* %r921
-  %r922 = load i8*, i8** %r824
-  %r923 = getelementptr [11 x i8], [11 x i8]* @.str.41588, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r824, i8* %r922)
-  %r925 = call i64 @__nurl_fn.nurl_str_find(i8* %r922, i8* %r923)
-  %r926 = icmp sge i64 %r925, 0
-  br i1 %r926, label %then_154, label %else_155
-then_154:
-  %r927 = load i1, i1* %r921
-  %r928 = xor i1 %r927, 1
-  br i1 %r928, label %then_157, label %else_158
-then_157:
-  %r929 = load i8*, i8** %r796
-  %r930 = load i8*, i8** %r824
-  %r931 = load i64, i64* %r317
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2862, ptr %r824, i8* %r930)
-  %r932 = call i8* @__nurl_fn.__rv_ren_by__fp3(i8* %r930, i64 %r931)
-;                                        
-  %r935 = getelementptr [2 x i8], [2 x i8]* @.str.41589, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r796, i8* %r929)
-  %r937 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r929, i8* %r932, i8* %r935)
-  store i8* null, i8** %r938
-  %r945 = load i8*, i8** %r938
-  %r946 = icmp eq i8* %r945, null
-  %r947 = icmp eq i8* %r937, %r932
-  %r948 = icmp ne i8* %r932, null
-  %r950 = and i1 %r947, %r948
-  %r953 = xor i1 %r947, 1
-  store i8* %r945, i8** %r938
-  call void @__nurl_rawstr_release(i1 true, ptr %r959)
-  store i8* null, i8** %r959
+  %r935 = load i64, i64* %r336
+  %r936 = call i8* @__nurl_fn.__rv_ren_by__fp3(i8* %r932, i64 %r935)
+  %r943 = icmp eq i8* %r936, %r932
+  %r944 = icmp ne i8* %r932, null
+  %r946 = and i1 %r943, %r944
+  %r949 = xor i1 %r943, 1
+  call void @__nurl_rawstr_release(i1 true, ptr %r954)
+  store i8* null, i8** %r954
   call void @nurl_free(i8* null)
   call void @nurl_free(i8* %r932)
-  call void @__nurl_rawstr_release(i1 true, ptr %r796)
-  store i8* %r937, i8** %r796
-  store ptr %r796, ptr %__jf17
-  br label %end_159
-else_158:
-  br label %end_159
-end_159:
-  br label %end_156
-else_155:
-  %r962 = load i8*, i8** %r824
-  %r963 = getelementptr [7 x i8], [7 x i8]* @.str.41590, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r824, i8* %r962)
-  %r965 = call i64 @__nurl_fn.nurl_str_starts(i8* %r962, i8* %r963)
-  %r966 = icmp ne i64 0, %r965
-  br i1 %r966, label %then_160, label %else_161
-then_160:
-  %r967 = load i8*, i8** %r824
-  %r968 = getelementptr [11 x i8], [11 x i8]* @.str.41591, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.56, ptr %r824, i8* %r967)
-  %r970 = call i64 @__nurl_fn.nurl_str_starts(i8* %r967, i8* %r968)
-  %r971 = icmp eq i64 0, %r970
-  br i1 %r971, label %then_163, label %else_164
-then_163:
-  %r972 = load i8*, i8** %r824
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2858, ptr %r824, i8* %r972)
-  %r973 = call i8* @__nurl_fn.__rv_lastw__fp3(i8* %r972)
+  call void @__nurl_rawstr_release(i1 true, ptr %r758)
+  store i8* %r936, i8** %r758
+  store ptr %r758, ptr %__jf20
+  %r957 = load i8*, i8** %r764
+  %r958 = call i8* @nurl_strdup(i8* %r957)
+  call void @__nurl_rawstr_release(i1 true, ptr %r761)
+  store i8* %r958, i8** %r761
+  store ptr %r761, ptr %__jf21
+  br label %end_169
+else_168:
+  %r959 = load i8*, i8** %r764
+  %r960 = call i8* @nurl_strdup(i8* %r959)
+  call void @__nurl_rawstr_release(i1 true, ptr %r761)
+  store i8* %r960, i8** %r761
+  store ptr %r761, ptr %__jf21
+  br label %end_169
+end_169:
+  %r961 = load i8*, i8** %r752
+  %r962 = getelementptr [16 x i8], [16 x i8]* @.str.41592, i64 0, i64 0
+  %r964 = load i8*, i8** %r40
+  %r965 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r36, i8* %r964)
+  %r967 = getelementptr [2 x i8], [2 x i8]* @.str.41593, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r40, i8* %r964)
+  %r969 = call i8* @__nurl_fn.nurl_str_cat(i8* %r964, i8* %r967)
 ;                                        
-  %r976 = load i64, i64* %r317
-  %r977 = call i8* @__nurl_fn.__rv_ren_by__fp3(i8* %r973, i64 %r976)
-  %r984 = icmp eq i8* %r977, %r973
-  %r985 = icmp ne i8* %r973, null
-  %r987 = and i1 %r984, %r985
-  %r990 = xor i1 %r984, 1
-  call void @__nurl_rawstr_release(i1 true, ptr %r995)
-  store i8* null, i8** %r995
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r752, i8* %r961)
+  %r972 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r961, i8* %r962, i8* %r969)
+  store i8* null, i8** %r973
+  %r980 = load i8*, i8** %r973
+  %r981 = icmp eq i8* %r980, null
+  %r982 = icmp eq i8* %r972, %r969
+  %r983 = icmp ne i8* %r969, null
+  %r985 = and i1 %r982, %r983
+  %r988 = xor i1 %r982, 1
+  store i8* %r980, i8** %r973
+  call void @__nurl_rawstr_release(i1 true, ptr %r994)
+  store i8* null, i8** %r994
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r973)
-  call void @__nurl_rawstr_release(i1 true, ptr %r799)
-  store i8* %r977, i8** %r799
-  store ptr %r799, ptr %__jf18
-  %r998 = load i8*, i8** %r805
-  %r999 = call i8* @nurl_strdup(i8* %r998)
-  call void @__nurl_rawstr_release(i1 true, ptr %r802)
-  store i8* %r999, i8** %r802
-  store ptr %r802, ptr %__jf19
-  br label %end_165
-else_164:
-  %r1000 = load i8*, i8** %r805
-  %r1001 = call i8* @nurl_strdup(i8* %r1000)
-  call void @__nurl_rawstr_release(i1 true, ptr %r802)
-  store i8* %r1001, i8** %r802
-  store ptr %r802, ptr %__jf19
-  br label %end_165
-end_165:
-  %r1002 = load i8*, i8** %r793
-  %r1003 = getelementptr [16 x i8], [16 x i8]* @.str.41592, i64 0, i64 0
-  %r1005 = load i8*, i8** %r40
-  %r1006 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r36, i8* %r1005)
-  %r1008 = getelementptr [2 x i8], [2 x i8]* @.str.41593, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.15, ptr %r40, i8* %r1005)
-  %r1010 = call i8* @__nurl_fn.nurl_str_cat(i8* %r1005, i8* %r1008)
+  call void @nurl_free(i8* %r969)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+  store i8* %r972, i8** %r752
+  store ptr %r752, ptr %__jf18
+  br label %end_166
+else_165:
+  %r997 = load i8*, i8** %r752
+  %r998 = load i8*, i8** %r783
+  %r999 = load i64, i64* %r336
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2863, ptr %r783, i8* %r998)
+  %r1000 = call i8* @__nurl_fn.__rv_ren_by__fp3(i8* %r998, i64 %r999)
 ;                                         
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r793, i8* %r1002)
-  %r1013 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1002, i8* %r1003, i8* %r1010)
-  store i8* null, i8** %r1014
-  %r1021 = load i8*, i8** %r1014
-  %r1022 = icmp eq i8* %r1021, null
-  %r1023 = icmp eq i8* %r1013, %r1010
-  %r1024 = icmp ne i8* %r1010, null
-  %r1026 = and i1 %r1023, %r1024
-  %r1029 = xor i1 %r1023, 1
-  store i8* %r1021, i8** %r1014
-  call void @__nurl_rawstr_release(i1 true, ptr %r1035)
-  store i8* null, i8** %r1035
+  %r1003 = getelementptr [2 x i8], [2 x i8]* @.str.41594, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r752, i8* %r997)
+  %r1005 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r997, i8* %r1000, i8* %r1003)
+  store i8* null, i8** %r1006
+  %r1013 = load i8*, i8** %r1006
+  %r1014 = icmp eq i8* %r1013, null
+  %r1015 = icmp eq i8* %r1005, %r1000
+  %r1016 = icmp ne i8* %r1000, null
+  %r1018 = and i1 %r1015, %r1016
+  %r1021 = xor i1 %r1015, 1
+  store i8* %r1013, i8** %r1006
+  call void @__nurl_rawstr_release(i1 true, ptr %r1027)
+  store i8* null, i8** %r1027
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r1010)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  store i8* %r1013, i8** %r793
-  store ptr %r793, ptr %__jf16
-  br label %end_162
-else_161:
-  %r1038 = load i8*, i8** %r793
-  %r1039 = load i8*, i8** %r824
-  %r1040 = load i64, i64* %r317
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2862, ptr %r824, i8* %r1039)
-  %r1041 = call i8* @__nurl_fn.__rv_ren_by__fp3(i8* %r1039, i64 %r1040)
-;                                         
-  %r1044 = getelementptr [2 x i8], [2 x i8]* @.str.41594, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.8, ptr %r793, i8* %r1038)
-  %r1046 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1038, i8* %r1041, i8* %r1044)
-  store i8* null, i8** %r1047
-  %r1054 = load i8*, i8** %r1047
+  call void @nurl_free(i8* %r1000)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+  store i8* %r1005, i8** %r752
+  store ptr %r752, ptr %__jf18
+  br label %end_166
+end_166:
+  br label %end_160
+end_160:
+  call void @__nurl_rawstr_release(i1 true, ptr %r855)
+  br label %end_155
+else_154:
+  br label %end_155
+end_155:
+  br label %end_147
+end_147:
+  %r1030 = load i64, i64* %r777
+  %r1031 = add i64 %r1030, 1
+  store i64 %r1031, i64* %r476
+  call void @__nurl_rawstr_release(i1 true, ptr %r783)
+  br label %loop_check_140
+loop_exit_142:
+  %r1032 = load i64, i64* %r338
+  call void @__nurl_fn.nurl_sym_free(i64 %r1032)
+  %r1033 = load i64, i64* %r340
+  call void @__nurl_fn.nurl_sym_free(i64 %r1033)
+  %r1034 = load i64, i64* %r472
+  call void @__nurl_fn.nurl_sym_free(i64 %r1034)
+  %r1035 = load i64, i64* %r336
+  call void @__nurl_fn.nurl_sym_free(i64 %r1035)
+  %r1036 = load i1, i1* %r341
+  %r1037 = xor i1 %r1036, 1
+  br i1 %r1037, label %or_end_171, label %or_right_170
+or_right_170:
+  %r1038 = load i8*, i8** %r761
+  %r1039 = icmp eq i8* %r1038, null
+  %r1040 = select i1 %r1039, i8* @.nurl.cstr.empty, i8* %r1038
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r761, i8* %r1038)
+  %r1041 = call i64 @strlen(i8* %r1040)
+  %r1042 = icmp eq i64 0, %r1041
+  br label %or_end_171
+or_end_171:
+  %r1043 = phi i1 [ 1, %loop_exit_142 ], [ %r1042, %or_right_170 ]
+  br i1 %r1043, label %then_172, label %else_173
+then_172:
+  %r1044 = getelementptr [1 x i8], [1 x i8]* @.str.41595, i64 0, i64 0
+  store i8* null, i8** %r1
+  store i64 0, i64* %r0
+  call void @__nurl_rawstr_release(i1 true, ptr %r764)
+  call void @__nurl_rawstr_release(i1 true, ptr %r761)
+  call void @__nurl_rawstr_release(i1 true, ptr %r758)
+  call void @__nurl_rawstr_release(i1 true, ptr %r755)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r311)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r304)
+  call void @__nurl_rawstr_release(i1 true, ptr %r300)
+  call void @__nurl_rawstr_release(i1 true, ptr %r283)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
+  call void @__nurl_rawstr_release(i1 true, ptr %r52)
+  call void @__nurl_rawstr_release(i1 true, ptr %r49)
+  call void @__nurl_rawstr_release(i1 true, ptr %r40)
+  call void @__nurl_rawstr_release(i1 true, ptr %r36)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1027)
+  call void @__nurl_rawstr_release(i1 true, ptr %r994)
+  call void @__nurl_rawstr_release(i1 true, ptr %r954)
+  call void @__nurl_rawstr_release(i1 true, ptr %r918)
+  call void @__nurl_rawstr_release(i1 true, ptr %r820)
+  call void @__nurl_rawstr_release(i1 true, ptr %r619)
+  call void @__nurl_rawstr_release(i1 true, ptr %r592)
+  call void @__nurl_rawstr_release(i1 true, ptr %r433)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
+  call void @__nurl_rawstr_release(i1 true, ptr %r33)
+  %r1047 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r1047)
+;                                               
+  ret i8* %r1044
+else_173:
+  br label %end_174
+end_174:
+  %r1049 = load i8*, i8** %r211
+  %r1050 = icmp eq i8* %r1049, null
+  %r1051 = select i1 %r1050, i8* @.nurl.cstr.empty, i8* %r1049
+  %r1052 = call i64 @strlen(i8* %r1051)
+  %r1053 = icmp sgt i64 %r1052, 0
+  br i1 %r1053, label %and_right_175, label %and_end_176
+and_right_175:
+  %r1054 = load i8*, i8** %r758
   %r1055 = icmp eq i8* %r1054, null
-  %r1056 = icmp eq i8* %r1046, %r1041
-  %r1057 = icmp ne i8* %r1041, null
-  %r1059 = and i1 %r1056, %r1057
-  %r1062 = xor i1 %r1056, 1
-  store i8* %r1054, i8** %r1047
-  call void @__nurl_rawstr_release(i1 true, ptr %r1068)
-  store i8* null, i8** %r1068
-  call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r1041)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  store i8* %r1046, i8** %r793
-  store ptr %r793, ptr %__jf16
-  br label %end_162
-end_162:
-  br label %end_156
-end_156:
-  call void @__nurl_rawstr_release(i1 true, ptr %r896)
-  br label %end_151
-else_150:
-  br label %end_151
-end_151:
-  br label %end_143
-end_143:
-  %r1071 = load i64, i64* %r818
-  %r1072 = add i64 %r1071, 1
-  store i64 %r1072, i64* %r519
-  call void @__nurl_rawstr_release(i1 true, ptr %r824)
-  br label %loop_check_136
-loop_exit_138:
-  %r1073 = load i64, i64* %r319
-  call void @__nurl_fn.nurl_sym_free(i64 %r1073)
-  %r1074 = load i64, i64* %r321
-  call void @__nurl_fn.nurl_sym_free(i64 %r1074)
-  %r1075 = load i64, i64* %r515
-  call void @__nurl_fn.nurl_sym_free(i64 %r1075)
-  %r1076 = load i64, i64* %r317
-  call void @__nurl_fn.nurl_sym_free(i64 %r1076)
-  %r1077 = load i1, i1* %r322
-  %r1078 = xor i1 %r1077, 1
-  br i1 %r1078, label %or_end_167, label %or_right_166
-or_right_166:
-  %r1079 = load i8*, i8** %r802
-  %r1080 = icmp eq i8* %r1079, null
-  %r1081 = select i1 %r1080, i8* @.nurl.cstr.empty, i8* %r1079
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r802, i8* %r1079)
-  %r1082 = call i64 @strlen(i8* %r1081)
-  %r1083 = icmp eq i64 0, %r1082
-  br label %or_end_167
-or_end_167:
-  %r1084 = phi i1 [ 1, %loop_exit_138 ], [ %r1083, %or_right_166 ]
-  br i1 %r1084, label %then_168, label %else_169
-then_168:
-  %r1085 = getelementptr [1 x i8], [1 x i8]* @.str.41595, i64 0, i64 0
+  %r1056 = select i1 %r1055, i8* @.nurl.cstr.empty, i8* %r1054
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r758, i8* %r1054)
+  %r1057 = call i64 @strlen(i8* %r1056)
+  %r1058 = icmp eq i64 0, %r1057
+  br label %and_end_176
+and_end_176:
+  %r1059 = phi i1 [ 0, %end_174 ], [ %r1058, %and_right_175 ]
+  br i1 %r1059, label %then_177, label %else_178
+then_177:
+  %r1060 = getelementptr [1 x i8], [1 x i8]* @.str.41596, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r805)
-  call void @__nurl_rawstr_release(i1 true, ptr %r802)
-  call void @__nurl_rawstr_release(i1 true, ptr %r799)
-  call void @__nurl_rawstr_release(i1 true, ptr %r796)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  call void @__nurl_rawstr_release(i1 true, ptr %r293)
-  call void @__nurl_rawstr_release(i1 true, ptr %r276)
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
+  call void @__nurl_rawstr_release(i1 true, ptr %r764)
+  call void @__nurl_rawstr_release(i1 true, ptr %r761)
+  call void @__nurl_rawstr_release(i1 true, ptr %r758)
+  call void @__nurl_rawstr_release(i1 true, ptr %r755)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r311)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r304)
+  call void @__nurl_rawstr_release(i1 true, ptr %r300)
+  call void @__nurl_rawstr_release(i1 true, ptr %r283)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1068)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1035)
-  call void @__nurl_rawstr_release(i1 true, ptr %r995)
-  call void @__nurl_rawstr_release(i1 true, ptr %r959)
-  call void @__nurl_rawstr_release(i1 true, ptr %r861)
-  call void @__nurl_rawstr_release(i1 true, ptr %r662)
-  call void @__nurl_rawstr_release(i1 true, ptr %r635)
-  call void @__nurl_rawstr_release(i1 true, ptr %r474)
-  call void @__nurl_rawstr_release(i1 true, ptr %r394)
-  call void @__nurl_rawstr_release(i1 true, ptr %r356)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1027)
+  call void @__nurl_rawstr_release(i1 true, ptr %r994)
+  call void @__nurl_rawstr_release(i1 true, ptr %r954)
+  call void @__nurl_rawstr_release(i1 true, ptr %r918)
+  call void @__nurl_rawstr_release(i1 true, ptr %r820)
+  call void @__nurl_rawstr_release(i1 true, ptr %r619)
+  call void @__nurl_rawstr_release(i1 true, ptr %r592)
+  call void @__nurl_rawstr_release(i1 true, ptr %r433)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r1086 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r1086)
+  %r1063 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r1063)
 ;                                               
-  ret i8* %r1085
-else_169:
-  br label %end_170
-end_170:
-  %r1088 = load i8*, i8** %r204
-  %r1089 = icmp eq i8* %r1088, null
-  %r1090 = select i1 %r1089, i8* @.nurl.cstr.empty, i8* %r1088
-  %r1091 = call i64 @strlen(i8* %r1090)
-  %r1092 = icmp sgt i64 %r1091, 0
-  br i1 %r1092, label %and_right_171, label %and_end_172
-and_right_171:
-  %r1093 = load i8*, i8** %r799
-  %r1094 = icmp eq i8* %r1093, null
-  %r1095 = select i1 %r1094, i8* @.nurl.cstr.empty, i8* %r1093
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r799, i8* %r1093)
-  %r1096 = call i64 @strlen(i8* %r1095)
-  %r1097 = icmp eq i64 0, %r1096
-  br label %and_end_172
-and_end_172:
-  %r1098 = phi i1 [ 0, %end_170 ], [ %r1097, %and_right_171 ]
-  br i1 %r1098, label %then_173, label %else_174
-then_173:
-  %r1099 = getelementptr [1 x i8], [1 x i8]* @.str.41596, i64 0, i64 0
-  store i8* null, i8** %r1
-  store i64 0, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r805)
-  call void @__nurl_rawstr_release(i1 true, ptr %r802)
-  call void @__nurl_rawstr_release(i1 true, ptr %r799)
-  call void @__nurl_rawstr_release(i1 true, ptr %r796)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  call void @__nurl_rawstr_release(i1 true, ptr %r293)
-  call void @__nurl_rawstr_release(i1 true, ptr %r276)
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
-  call void @__nurl_rawstr_release(i1 true, ptr %r52)
-  call void @__nurl_rawstr_release(i1 true, ptr %r49)
-  call void @__nurl_rawstr_release(i1 true, ptr %r40)
-  call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1068)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1035)
-  call void @__nurl_rawstr_release(i1 true, ptr %r995)
-  call void @__nurl_rawstr_release(i1 true, ptr %r959)
-  call void @__nurl_rawstr_release(i1 true, ptr %r861)
-  call void @__nurl_rawstr_release(i1 true, ptr %r662)
-  call void @__nurl_rawstr_release(i1 true, ptr %r635)
-  call void @__nurl_rawstr_release(i1 true, ptr %r474)
-  call void @__nurl_rawstr_release(i1 true, ptr %r394)
-  call void @__nurl_rawstr_release(i1 true, ptr %r356)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
-  call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r1100 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r1100)
-;                                               
-  ret i8* %r1099
-else_174:
-  br label %end_175
-end_175:
-  %r1102 = getelementptr [5 x i8], [5 x i8]* @.str.41597, i64 0, i64 0
-  %r1104 = load i8*, i8** %r40
-  %r1105 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r36, i8* %r1104)
-  %r1107 = getelementptr [3 x i8], [3 x i8]* @.str.41598, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r40, i8* %r1104)
-  %r1109 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1102, i8* %r1104, i8* %r1107)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1110)
-  store i8* %r1109, i8** %r1110
-  store ptr %r1110, ptr %__jf22
-  %r1111 = getelementptr [4 x i8], [4 x i8]* @.str.41599, i64 0, i64 0
-  %r1113 = load i8*, i8** %r49
-  %r1114 = getelementptr [3 x i8], [3 x i8]* @.str.41600, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r49, i8* %r1113)
-  %r1116 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1111, i8* %r1113, i8* %r1114)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1117)
-  store i8* %r1116, i8** %r1117
-  store ptr %r1117, ptr %__jf23
-  %r1119 = call %Slice__u8 @__nurl_fn.slice_of_str(i8* %t)
-  store %Slice__u8 %r1119, %Slice__u8* %r1120
-  store i1 0, i1* %r1121
+  ret i8* %r1060
+else_178:
+  br label %end_179
+end_179:
+  %r1065 = getelementptr [5 x i8], [5 x i8]* @.str.41597, i64 0, i64 0
+  %r1067 = load i8*, i8** %r40
+  %r1068 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r36, i8* %r1067)
+  %r1070 = getelementptr [3 x i8], [3 x i8]* @.str.41598, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r40, i8* %r1067)
+  %r1072 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1065, i8* %r1067, i8* %r1070)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1073)
+  store i8* %r1072, i8** %r1073
+  store ptr %r1073, ptr %__jf24
+  %r1074 = getelementptr [4 x i8], [4 x i8]* @.str.41599, i64 0, i64 0
+  %r1076 = load i8*, i8** %r49
+  %r1077 = getelementptr [3 x i8], [3 x i8]* @.str.41600, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r49, i8* %r1076)
+  %r1079 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1074, i8* %r1076, i8* %r1077)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1080)
+  store i8* %r1079, i8** %r1080
+  store ptr %r1080, ptr %__jf25
+  %r1082 = call %Slice__u8 @__nurl_fn.slice_of_str(i8* %t)
+  store %Slice__u8 %r1082, %Slice__u8* %r1083
+  store i1 0, i1* %r1084
   call void @nurl_print_buf_start()
   store i64 0, i64* %r44
-  br label %loop_check_176
-loop_check_176:
-  %r1122 = load i64, i64* %r44
-  %r1123 = load i64, i64* %r5
-  %r1124 = icmp slt i64 %r1122, %r1123
-  br i1 %r1124, label %loop_body_177, label %loop_exit_178
-loop_body_177:
-  %r1126 = load i64, i64* %r44
-  %r1127 = load i64, i64* %r5
-  %r1128 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %t, i64 %r1126, i64 %r1127)
-  store i64 %r1128, i64* %r1129
-  %r1130 = load i64, i64* %r44
-  %r1131 = load i64, i64* %r45
-  %r1132 = icmp eq i64 %r1130, %r1131
-  br i1 %r1132, label %then_179, label %else_180
-then_179:
-  %r1133 = getelementptr [18 x i8], [18 x i8]* @.str.41601, i64 0, i64 0
-  %r1135 = load i8*, i8** %r40
-  %r1136 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r36, i8* %r1135)
-  %r1138 = getelementptr [2 x i8], [2 x i8]* @.str.41602, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r40, i8* %r1135)
-  %r1140 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1133, i8* %r1135, i8* %r1138)
+  br label %loop_check_180
+loop_check_180:
+  %r1085 = load i64, i64* %r44
+  %r1086 = load i64, i64* %r5
+  %r1087 = icmp slt i64 %r1085, %r1086
+  br i1 %r1087, label %loop_body_181, label %loop_exit_182
+loop_body_181:
+  %r1089 = load i64, i64* %r44
+  %r1090 = load i64, i64* %r5
+  %r1091 = call i64 @__nurl_fn.__ha_line_end__fp3(i8* %t, i64 %r1089, i64 %r1090)
+  store i64 %r1091, i64* %r1092
+  %r1093 = load i64, i64* %r44
+  %r1094 = load i64, i64* %r45
+  %r1095 = icmp eq i64 %r1093, %r1094
+  br i1 %r1095, label %then_183, label %else_184
+then_183:
+  %r1096 = getelementptr [18 x i8], [18 x i8]* @.str.41601, i64 0, i64 0
+  %r1098 = load i8*, i8** %r40
+  %r1099 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r36, i8* %r1098)
+  %r1101 = getelementptr [2 x i8], [2 x i8]* @.str.41602, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r40, i8* %r1098)
+  %r1103 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1096, i8* %r1098, i8* %r1101)
 ;                                         
-  call void @nurl_print(i8* %r1140)
-  call void @nurl_free(i8* %r1140)
-  %r1141 = load i8*, i8** %r793
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.97, ptr %r793, i8* %r1141)
-  call void @nurl_print(i8* %r1141)
-  %r1142 = getelementptr [4 x i8], [4 x i8]* @.str.41603, i64 0, i64 0
-  %r1144 = load i8*, i8** %r40
-  %r1145 = load i8*, i8** %r12
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r36, i8* %r1144)
-  %r1147 = getelementptr [3 x i8], [3 x i8]* @.str.41604, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r40, i8* %r1144)
-  %r1149 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1142, i8* %r1144, i8* %r1147)
+  call void @nurl_print(i8* %r1103)
+  call void @nurl_free(i8* %r1103)
+  %r1104 = load i8*, i8** %r752
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.97, ptr %r752, i8* %r1104)
+  call void @nurl_print(i8* %r1104)
+  %r1105 = getelementptr [4 x i8], [4 x i8]* @.str.41603, i64 0, i64 0
+  %r1107 = load i8*, i8** %r40
+  %r1108 = load i8*, i8** %r12
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r36, i8* %r1107)
+  %r1110 = getelementptr [3 x i8], [3 x i8]* @.str.41604, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.17, ptr %r40, i8* %r1107)
+  %r1112 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r1105, i8* %r1107, i8* %r1110)
 ;                                         
-  call void @nurl_print(i8* %r1149)
-  call void @nurl_free(i8* %r1149)
-  %r1150 = load i8*, i8** %r204
-  %r1151 = icmp eq i8* %r1150, null
-  %r1152 = select i1 %r1151, i8* @.nurl.cstr.empty, i8* %r1150
-  %r1153 = call i64 @strlen(i8* %r1152)
-  %r1154 = icmp sgt i64 %r1153, 0
-  br i1 %r1154, label %then_182, label %else_183
-then_182:
-  %r1155 = getelementptr [3 x i8], [3 x i8]* @.str.41605, i64 0, i64 0
-  %r1157 = load i8*, i8** %r204
-  %r1158 = load i8*, i8** %r196
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.14, ptr %r200, i8* %r1157)
-  %r1160 = getelementptr [8 x i8], [8 x i8]* @.str.41606, i64 0, i64 0
-  %r1162 = load i8*, i8** %r223
-  %r1163 = getelementptr [4 x i8], [4 x i8]* @.str.41607, i64 0, i64 0
-  %r1165 = load i8*, i8** %r799
-  %r1166 = getelementptr [4 x i8], [4 x i8]* @.str.41608, i64 0, i64 0
-  %r1168 = load i8*, i8** %r802
-  %r1169 = getelementptr [4 x i8], [4 x i8]* @.str.41609, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.13, ptr %r799, i8* %r1165)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.16, ptr %r802, i8* %r1168)
-  %r1171 = call i8* @__nurl_fn.nurl_str_cat4(i8* %r1165, i8* %r1166, i8* %r1168, i8* %r1169)
+  call void @nurl_print(i8* %r1112)
+  call void @nurl_free(i8* %r1112)
+  %r1113 = load i8*, i8** %r211
+  %r1114 = icmp eq i8* %r1113, null
+  %r1115 = select i1 %r1114, i8* @.nurl.cstr.empty, i8* %r1113
+  %r1116 = call i64 @strlen(i8* %r1115)
+  %r1117 = icmp sgt i64 %r1116, 0
+  br i1 %r1117, label %then_186, label %else_187
+then_186:
+  %r1118 = getelementptr [3 x i8], [3 x i8]* @.str.41605, i64 0, i64 0
+  %r1120 = load i8*, i8** %r211
+  %r1121 = load i8*, i8** %r203
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.14, ptr %r207, i8* %r1120)
+  %r1123 = getelementptr [8 x i8], [8 x i8]* @.str.41606, i64 0, i64 0
+  %r1125 = load i8*, i8** %r230
+  %r1126 = getelementptr [4 x i8], [4 x i8]* @.str.41607, i64 0, i64 0
+  %r1128 = load i8*, i8** %r758
+  %r1129 = getelementptr [4 x i8], [4 x i8]* @.str.41608, i64 0, i64 0
+  %r1131 = load i8*, i8** %r761
+  %r1132 = getelementptr [4 x i8], [4 x i8]* @.str.41609, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.13, ptr %r758, i8* %r1128)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.16, ptr %r761, i8* %r1131)
+  %r1134 = call i8* @__nurl_fn.nurl_str_cat4(i8* %r1128, i8* %r1129, i8* %r1131, i8* %r1132)
 ;                                         
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.14, ptr %r223, i8* %r1162)
-  %r1174 = call i8* @__nurl_fn.nurl_str_cat4(i8* %r1160, i8* %r1162, i8* %r1163, i8* %r1171)
-  store i8* null, i8** %r1175
-  %r1182 = load i8*, i8** %r1175
-  %r1183 = icmp eq i8* %r1182, null
-  %r1184 = icmp eq i8* %r1174, %r1171
-  %r1185 = icmp ne i8* %r1171, null
-  %r1187 = and i1 %r1184, %r1185
-  %r1190 = xor i1 %r1184, 1
-  store i8* %r1182, i8** %r1175
-  call void @__nurl_rawstr_release(i1 true, ptr %r1196)
-  store i8* null, i8** %r1196
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.14, ptr %r230, i8* %r1125)
+  %r1137 = call i8* @__nurl_fn.nurl_str_cat4(i8* %r1123, i8* %r1125, i8* %r1126, i8* %r1134)
+  store i8* null, i8** %r1138
+  %r1145 = load i8*, i8** %r1138
+  %r1146 = icmp eq i8* %r1145, null
+  %r1147 = icmp eq i8* %r1137, %r1134
+  %r1148 = icmp ne i8* %r1134, null
+  %r1150 = and i1 %r1147, %r1148
+  %r1153 = xor i1 %r1147, 1
+  store i8* %r1145, i8** %r1138
+  call void @__nurl_rawstr_release(i1 true, ptr %r1159)
+  store i8* null, i8** %r1159
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r1171)
+  call void @nurl_free(i8* %r1134)
 ;                                         
-  %r1201 = getelementptr [1 x i8], [1 x i8]* @.str.41610, i64 0, i64 0
-  %r1203 = call i8* @__nurl_fn.nurl_str_cat4(i8* %r1155, i8* %r1157, i8* %r1174, i8* %r1201)
-  store i8* null, i8** %r1204
-  %r1211 = load i8*, i8** %r1204
-  %r1212 = icmp eq i8* %r1211, null
-  %r1213 = icmp eq i8* %r1203, %r1174
-  %r1214 = icmp ne i8* %r1174, null
-  %r1216 = and i1 %r1213, %r1214
-  %r1219 = xor i1 %r1213, 1
-  store i8* %r1211, i8** %r1204
-  call void @__nurl_rawstr_release(i1 true, ptr %r1225)
-  store i8* null, i8** %r1225
+  %r1164 = getelementptr [1 x i8], [1 x i8]* @.str.41610, i64 0, i64 0
+  %r1166 = call i8* @__nurl_fn.nurl_str_cat4(i8* %r1118, i8* %r1120, i8* %r1137, i8* %r1164)
+  store i8* null, i8** %r1167
+  %r1174 = load i8*, i8** %r1167
+  %r1175 = icmp eq i8* %r1174, null
+  %r1176 = icmp eq i8* %r1166, %r1137
+  %r1177 = icmp ne i8* %r1137, null
+  %r1179 = and i1 %r1176, %r1177
+  %r1182 = xor i1 %r1176, 1
+  store i8* %r1174, i8** %r1167
+  call void @__nurl_rawstr_release(i1 true, ptr %r1188)
+  store i8* null, i8** %r1188
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r1174)
+  call void @nurl_free(i8* %r1137)
 ;                                         
-  call void @nurl_print(i8* %r1203)
-  call void @nurl_free(i8* %r1203)
-  br label %end_184
-else_183:
-  br label %end_184
-end_184:
-  br label %end_181
-else_180:
-  %r1229 = load i64, i64* %r44
-  %r1230 = load i64, i64* %r1129
-  %r1231 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r1229, i64 %r1230)
+  call void @nurl_print(i8* %r1166)
+  call void @nurl_free(i8* %r1166)
+  br label %end_188
+else_187:
+  br label %end_188
+end_188:
+  br label %end_185
+else_184:
+  %r1192 = load i64, i64* %r44
+  %r1193 = load i64, i64* %r1092
+  %r1194 = call i8* @__nurl_fn.__span_dup__fp3(i8* %t, i64 %r1192, i64 %r1193)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1195)
+  store i8* %r1194, i8** %r1195
+  store ptr %r1195, ptr %__jf26
+  %r1196 = load i8*, i8** %r1195
+  %r1197 = getelementptr [8 x i8], [8 x i8]* @.str.41611, i64 0, i64 0
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r1195, i8* %r1196)
+  %r1199 = call i64 @__nurl_fn.nurl_str_find(i8* %r1196, i8* %r1197)
+  %r1200 = icmp sge i64 %r1199, 0
+  br i1 %r1200, label %and_right_189, label %and_end_190
+and_right_189:
+  %r1201 = load i8*, i8** %r1195
+  %r1202 = load i8*, i8** %r1080
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r1195, i8* %r1201)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.35, ptr %r1080, i8* %r1202)
+  %r1203 = call i64 @__nurl_fn.nurl_str_find(i8* %r1201, i8* %r1202)
+  %r1204 = icmp sge i64 %r1203, 0
+  br label %and_end_190
+and_end_190:
+  %r1205 = phi i1 [ 0, %else_184 ], [ %r1204, %and_right_189 ]
+  br i1 %r1205, label %then_191, label %else_192
+then_191:
+  %r1206 = load i8*, i8** %r1195
+  %r1207 = load i8*, i8** %r1080
+  %r1208 = getelementptr [3 x i8], [3 x i8]* @.str.41612, i64 0, i64 0
+  %r1210 = load i8*, i8** %r1073
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r1073, i8* %r1210)
+  %r1211 = call i8* @__nurl_fn.nurl_str_cat(i8* %r1208, i8* %r1210)
+;                                         
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2864, ptr %r1195, i8* %r1206)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2865, ptr %r1080, i8* %r1207)
+  %r1214 = call i8* @__nurl_fn.__rv_replace__fp3(i8* %r1206, i8* %r1207, i8* %r1211)
+  %r1221 = icmp eq i8* %r1214, %r1211
+  %r1222 = icmp ne i8* %r1211, null
+  %r1224 = and i1 %r1221, %r1222
+  %r1227 = xor i1 %r1221, 1
   call void @__nurl_rawstr_release(i1 true, ptr %r1232)
-  store i8* %r1231, i8** %r1232
-  store ptr %r1232, ptr %__jf24
-  %r1233 = load i8*, i8** %r1232
-  %r1234 = getelementptr [8 x i8], [8 x i8]* @.str.41611, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r1232, i8* %r1233)
-  %r1236 = call i64 @__nurl_fn.nurl_str_find(i8* %r1233, i8* %r1234)
-  %r1237 = icmp sge i64 %r1236, 0
-  br i1 %r1237, label %and_right_185, label %and_end_186
-and_right_185:
-  %r1238 = load i8*, i8** %r1232
-  %r1239 = load i8*, i8** %r1117
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.34, ptr %r1232, i8* %r1238)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.35, ptr %r1117, i8* %r1239)
-  %r1240 = call i64 @__nurl_fn.nurl_str_find(i8* %r1238, i8* %r1239)
-  %r1241 = icmp sge i64 %r1240, 0
-  br label %and_end_186
-and_end_186:
-  %r1242 = phi i1 [ 0, %else_180 ], [ %r1241, %and_right_185 ]
-  br i1 %r1242, label %then_187, label %else_188
-then_187:
-  %r1243 = load i8*, i8** %r1232
-  %r1244 = load i8*, i8** %r1117
-  %r1245 = getelementptr [3 x i8], [3 x i8]* @.str.41612, i64 0, i64 0
-  %r1247 = load i8*, i8** %r1110
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.18, ptr %r1110, i8* %r1247)
-  %r1248 = call i8* @__nurl_fn.nurl_str_cat(i8* %r1245, i8* %r1247)
-;                                         
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2863, ptr %r1232, i8* %r1243)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2864, ptr %r1117, i8* %r1244)
-  %r1251 = call i8* @__nurl_fn.__rv_replace__fp3(i8* %r1243, i8* %r1244, i8* %r1248)
-  %r1258 = icmp eq i8* %r1251, %r1248
-  %r1259 = icmp ne i8* %r1248, null
-  %r1261 = and i1 %r1258, %r1259
-  %r1264 = xor i1 %r1258, 1
-  call void @__nurl_rawstr_release(i1 true, ptr %r1269)
-  store i8* null, i8** %r1269
+  store i8* null, i8** %r1232
   call void @nurl_free(i8* null)
-  call void @nurl_free(i8* %r1248)
+  call void @nurl_free(i8* %r1211)
 ;                                         
-  call void @nurl_print(i8* %r1251)
-  call void @nurl_free(i8* %r1251)
-  br label %end_189
-else_188:
-  %r1272 = load i8*, i8** %r1232
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.97, ptr %r1232, i8* %r1272)
-  call void @nurl_print(i8* %r1272)
-  br label %end_189
-end_189:
-  %r1273 = getelementptr [2 x i8], [2 x i8]* @.str.41613, i64 0, i64 0
-  call void @nurl_print(i8* %r1273)
-  %r1274 = load i1, i1* %r1121
-  %r1275 = xor i1 %r1274, 1
-  br i1 %r1275, label %and_right_190, label %and_end_191
-and_right_190:
-  %r1276 = load i64, i64* %r1129
-  %r1277 = load i64, i64* %r44
-  %r1278 = sub i64 %r1276, %r1277
-  %r1279 = icmp eq i64 %r1278, 6
-  br i1 %r1279, label %and_right_192, label %and_end_193
-and_right_192:
-  %r1280 = load %Slice__u8, %Slice__u8* %r1120
-  %r1281 = load i64, i64* %r44
-  %r1282 = getelementptr [7 x i8], [7 x i8]* @.str.41614, i64 0, i64 0
-  %r1283 = call i1 @__nurl_fn.__rv_at__fp3(%Slice__u8 %r1280, i64 %r1281, i8* %r1282)
-  br label %and_end_193
-and_end_193:
-  %r1284 = phi i1 [ 0, %and_right_190 ], [ %r1283, %and_right_192 ]
-  br label %and_end_191
-and_end_191:
-  %r1285 = phi i1 [ 0, %end_189 ], [ %r1284, %and_end_193 ]
-  br i1 %r1285, label %then_194, label %else_195
-then_194:
-  %r1286 = load i8*, i8** %r796
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.97, ptr %r796, i8* %r1286)
-  call void @nurl_print(i8* %r1286)
-  store i1 1, i1* %r1121
-  br label %end_196
-else_195:
-  br label %end_196
-end_196:
-  call void @__nurl_rawstr_release(i1 true, ptr %r1232)
-  br label %end_181
-end_181:
-  %r1287 = load i64, i64* %r1129
-  %r1288 = add i64 %r1287, 1
-  store i64 %r1288, i64* %r44
-  br label %loop_check_176
-loop_exit_178:
-  %r1289 = call i8* @nurl_print_buf_stop()
-  call void @__nurl_rawstr_release(i1 true, ptr %r1290)
-  store i8* %r1289, i8** %r1290
-  store ptr %r1290, ptr %__jf25
-  %r1291 = load i1, i1* %r1121
-  %r1292 = xor i1 %r1291, 1
-  br i1 %r1292, label %then_197, label %else_198
-then_197:
-  %r1293 = getelementptr [1 x i8], [1 x i8]* @.str.41615, i64 0, i64 0
+  call void @nurl_print(i8* %r1214)
+  call void @nurl_free(i8* %r1214)
+  br label %end_193
+else_192:
+  %r1235 = load i8*, i8** %r1195
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.97, ptr %r1195, i8* %r1235)
+  call void @nurl_print(i8* %r1235)
+  br label %end_193
+end_193:
+  %r1236 = getelementptr [2 x i8], [2 x i8]* @.str.41613, i64 0, i64 0
+  call void @nurl_print(i8* %r1236)
+  %r1237 = load i1, i1* %r1084
+  %r1238 = xor i1 %r1237, 1
+  br i1 %r1238, label %and_right_194, label %and_end_195
+and_right_194:
+  %r1239 = load i64, i64* %r1092
+  %r1240 = load i64, i64* %r44
+  %r1241 = sub i64 %r1239, %r1240
+  %r1242 = icmp eq i64 %r1241, 6
+  br i1 %r1242, label %and_right_196, label %and_end_197
+and_right_196:
+  %r1243 = load %Slice__u8, %Slice__u8* %r1083
+  %r1244 = load i64, i64* %r44
+  %r1245 = getelementptr [7 x i8], [7 x i8]* @.str.41614, i64 0, i64 0
+  %r1246 = call i1 @__nurl_fn.__rv_at__fp3(%Slice__u8 %r1243, i64 %r1244, i8* %r1245)
+  br label %and_end_197
+and_end_197:
+  %r1247 = phi i1 [ 0, %and_right_194 ], [ %r1246, %and_right_196 ]
+  br label %and_end_195
+and_end_195:
+  %r1248 = phi i1 [ 0, %end_193 ], [ %r1247, %and_end_197 ]
+  br i1 %r1248, label %then_198, label %else_199
+then_198:
+  %r1249 = load i8*, i8** %r755
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.97, ptr %r755, i8* %r1249)
+  call void @nurl_print(i8* %r1249)
+  store i1 1, i1* %r1084
+  br label %end_200
+else_199:
+  br label %end_200
+end_200:
+  call void @__nurl_rawstr_release(i1 true, ptr %r1195)
+  br label %end_185
+end_185:
+  %r1250 = load i64, i64* %r1092
+  %r1251 = add i64 %r1250, 1
+  store i64 %r1251, i64* %r44
+  br label %loop_check_180
+loop_exit_182:
+  %r1252 = call i8* @nurl_print_buf_stop()
+  call void @__nurl_rawstr_release(i1 true, ptr %r1253)
+  store i8* %r1252, i8** %r1253
+  store ptr %r1253, ptr %__jf27
+  %r1254 = load i1, i1* %r1084
+  %r1255 = xor i1 %r1254, 1
+  br i1 %r1255, label %then_201, label %else_202
+then_201:
+  %r1256 = getelementptr [1 x i8], [1 x i8]* @.str.41615, i64 0, i64 0
   store i8* null, i8** %r1
   store i64 0, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r1290)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1117)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1110)
-  call void @__nurl_rawstr_release(i1 true, ptr %r805)
-  call void @__nurl_rawstr_release(i1 true, ptr %r802)
-  call void @__nurl_rawstr_release(i1 true, ptr %r799)
-  call void @__nurl_rawstr_release(i1 true, ptr %r796)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  call void @__nurl_rawstr_release(i1 true, ptr %r293)
-  call void @__nurl_rawstr_release(i1 true, ptr %r276)
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1253)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1080)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1073)
+  call void @__nurl_rawstr_release(i1 true, ptr %r764)
+  call void @__nurl_rawstr_release(i1 true, ptr %r761)
+  call void @__nurl_rawstr_release(i1 true, ptr %r758)
+  call void @__nurl_rawstr_release(i1 true, ptr %r755)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r311)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r304)
+  call void @__nurl_rawstr_release(i1 true, ptr %r300)
+  call void @__nurl_rawstr_release(i1 true, ptr %r283)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1269)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1225)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1196)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1068)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1035)
-  call void @__nurl_rawstr_release(i1 true, ptr %r995)
-  call void @__nurl_rawstr_release(i1 true, ptr %r959)
-  call void @__nurl_rawstr_release(i1 true, ptr %r861)
-  call void @__nurl_rawstr_release(i1 true, ptr %r662)
-  call void @__nurl_rawstr_release(i1 true, ptr %r635)
-  call void @__nurl_rawstr_release(i1 true, ptr %r474)
-  call void @__nurl_rawstr_release(i1 true, ptr %r394)
-  call void @__nurl_rawstr_release(i1 true, ptr %r356)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1232)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1188)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1159)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1027)
+  call void @__nurl_rawstr_release(i1 true, ptr %r994)
+  call void @__nurl_rawstr_release(i1 true, ptr %r954)
+  call void @__nurl_rawstr_release(i1 true, ptr %r918)
+  call void @__nurl_rawstr_release(i1 true, ptr %r820)
+  call void @__nurl_rawstr_release(i1 true, ptr %r619)
+  call void @__nurl_rawstr_release(i1 true, ptr %r592)
+  call void @__nurl_rawstr_release(i1 true, ptr %r433)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r1294 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r1294)
+  %r1259 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r1259)
 ;                                               
-  ret i8* %r1293
-else_198:
-  br label %end_199
-end_199:
-  %r1296 = load i8*, i8** %r1290
-  %r1297 = load i8*, i8** %r1290
-  store i8* %r1297, i8** %r1
+  ret i8* %r1256
+else_202:
+  br label %end_203
+end_203:
+  %r1261 = load i8*, i8** %r1253
+  %r1262 = load i8*, i8** %r1253
+  store i8* %r1262, i8** %r1
   store i64 1, i64* %r0
-  call void @__nurl_rawstr_release(i1 true, ptr %r1117)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1110)
-  call void @__nurl_rawstr_release(i1 true, ptr %r805)
-  call void @__nurl_rawstr_release(i1 true, ptr %r802)
-  call void @__nurl_rawstr_release(i1 true, ptr %r799)
-  call void @__nurl_rawstr_release(i1 true, ptr %r796)
-  call void @__nurl_rawstr_release(i1 true, ptr %r793)
-  call void @__nurl_rawstr_release(i1 true, ptr %r293)
-  call void @__nurl_rawstr_release(i1 true, ptr %r276)
-  call void @__nurl_rawstr_release(i1 true, ptr %r243)
-  call void @__nurl_rawstr_release(i1 true, ptr %r223)
-  call void @__nurl_rawstr_release(i1 true, ptr %r200)
-  call void @__nurl_rawstr_release(i1 true, ptr %r184)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1080)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1073)
+  call void @__nurl_rawstr_release(i1 true, ptr %r764)
+  call void @__nurl_rawstr_release(i1 true, ptr %r761)
+  call void @__nurl_rawstr_release(i1 true, ptr %r758)
+  call void @__nurl_rawstr_release(i1 true, ptr %r755)
+  call void @__nurl_rawstr_release(i1 true, ptr %r752)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r311)
+;                                               
+  call void @__dropif_Vec__i64(i1 true, ptr %r304)
+  call void @__nurl_rawstr_release(i1 true, ptr %r300)
+  call void @__nurl_rawstr_release(i1 true, ptr %r283)
+  call void @__nurl_rawstr_release(i1 true, ptr %r250)
+  call void @__nurl_rawstr_release(i1 true, ptr %r230)
+  call void @__nurl_rawstr_release(i1 true, ptr %r207)
+  call void @__nurl_rawstr_release(i1 true, ptr %r191)
   call void @__nurl_rawstr_release(i1 true, ptr %r52)
   call void @__nurl_rawstr_release(i1 true, ptr %r49)
   call void @__nurl_rawstr_release(i1 true, ptr %r40)
   call void @__nurl_rawstr_release(i1 true, ptr %r36)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1269)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1225)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1196)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1068)
-  call void @__nurl_rawstr_release(i1 true, ptr %r1035)
-  call void @__nurl_rawstr_release(i1 true, ptr %r995)
-  call void @__nurl_rawstr_release(i1 true, ptr %r959)
-  call void @__nurl_rawstr_release(i1 true, ptr %r861)
-  call void @__nurl_rawstr_release(i1 true, ptr %r662)
-  call void @__nurl_rawstr_release(i1 true, ptr %r635)
-  call void @__nurl_rawstr_release(i1 true, ptr %r474)
-  call void @__nurl_rawstr_release(i1 true, ptr %r394)
-  call void @__nurl_rawstr_release(i1 true, ptr %r356)
-  call void @__nurl_rawstr_release(i1 true, ptr %r139)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1232)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1188)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1159)
+  call void @__nurl_rawstr_release(i1 true, ptr %r1027)
+  call void @__nurl_rawstr_release(i1 true, ptr %r994)
+  call void @__nurl_rawstr_release(i1 true, ptr %r954)
+  call void @__nurl_rawstr_release(i1 true, ptr %r918)
+  call void @__nurl_rawstr_release(i1 true, ptr %r820)
+  call void @__nurl_rawstr_release(i1 true, ptr %r619)
+  call void @__nurl_rawstr_release(i1 true, ptr %r592)
+  call void @__nurl_rawstr_release(i1 true, ptr %r433)
+  call void @__nurl_rawstr_release(i1 true, ptr %r140)
   call void @__nurl_rawstr_release(i1 true, ptr %r33)
-  %r1298 = load i8*, i8** %r1
+  %r1265 = load i8*, i8** %r1
 ;                                           
-  %r1299 = load i64, i64* %r0
-  call void @__nurl_ret_owned_pub(i1 true, i64 %r1299)
+  %r1266 = load i64, i64* %r0
+  call void @__nurl_ret_owned_pub(i1 true, i64 %r1266)
 ;                                               
-  ret i8* %r1296
+  ret i8* %r1261
 }
 
-@.str.41544 = private unnamed_addr constant [3 x i8] c".i\00"
-@.str.41545 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41545 = private unnamed_addr constant [3 x i8] c".i\00"
 @.str.41546 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.41547 = private unnamed_addr constant [6 x i8] c"call \00"
-@.str.41548 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.41549 = private unnamed_addr constant [2 x i8] c")\00"
+@.str.41547 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41548 = private unnamed_addr constant [6 x i8] c"call \00"
+@.str.41549 = private unnamed_addr constant [2 x i8] c"-\00"
 @.str.41550 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.41551 = private unnamed_addr constant [6 x i8] c"call \00"
-@.str.41552 = private unnamed_addr constant [13 x i8] c" @__nurl_fn.\00"
-@.str.41553 = private unnamed_addr constant [2 x i8] c"{\00"
-@.str.41554 = private unnamed_addr constant [2 x i8] c"<\00"
-@.str.41555 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.41556 = private unnamed_addr constant [2 x i8] c"(\00"
-@.str.41557 = private unnamed_addr constant [2 x i8] c"#\00"
-@.str.41558 = private unnamed_addr constant [2 x i8] c"#\00"
+@.str.41551 = private unnamed_addr constant [2 x i8] c")\00"
+@.str.41552 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41553 = private unnamed_addr constant [6 x i8] c"call \00"
+@.str.41554 = private unnamed_addr constant [13 x i8] c" @__nurl_fn.\00"
+@.str.41555 = private unnamed_addr constant [2 x i8] c"{\00"
+@.str.41556 = private unnamed_addr constant [2 x i8] c"<\00"
+@.str.41557 = private unnamed_addr constant [1 x i8] c"\00"
+@.str.41558 = private unnamed_addr constant [2 x i8] c"(\00"
 @.str.41559 = private unnamed_addr constant [1 x i8] c"\00"
 @.str.41560 = private unnamed_addr constant [5 x i8] c".ctl\00"
 @.str.41561 = private unnamed_addr constant [7 x i8] c"%Vec__\00"
@@ -922372,7 +922383,7 @@ then_27:
   call void @__nurl_fn.__ir_puts__fp3(i8* %r156, i64 %part)
   call void @nurl_free(i8* %r156)
   %r159 = load i8*, i8** %r127
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2865, ptr %r127, i8* %r159)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2866, ptr %r127, i8* %r159)
   call void @__nurl_fn.__ir_puts__fp3(i8* %r159, i64 %part)
   %r160 = getelementptr [9 x i8], [9 x i8]* @.str.41625, i64 0, i64 0
   %r162 = load atomic i64, i64* @g_rv_acc monotonic, align 8
@@ -922457,7 +922468,7 @@ loop_body_31:
 ;                                        
   store i8* %r250, i8** %r279
   %r280 = load i8*, i8** %r244
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2866, ptr %r244, i8* %r280)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2867, ptr %r244, i8* %r280)
   %r281 = call i8* @__nurl_fn.__rv_ren__fp3(i8* %r280)
   call void @__nurl_rawstr_release(i1 true, ptr %r282)
   store i8* %r281, i8** %r282
@@ -922473,7 +922484,7 @@ then_33:
   br i1 %r288, label %then_36, label %else_37
 then_36:
   %r289 = load i8*, i8** %r282
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2867, ptr %r282, i8* %r289)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2868, ptr %r282, i8* %r289)
   %r290 = call i8* @__nurl_fn.__rv_direct__fp3(i8* %r289)
   %r293 = call i64 @__nurl_ret_owned_ask(i1 true)
   %r294 = icmp ne i64 %r293, 0
@@ -922598,7 +922609,7 @@ else_34:
   br label %end_35
 end_35:
   %r443 = load i8*, i8** %r282
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2865, ptr %r282, i8* %r443)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2866, ptr %r282, i8* %r443)
   call void @__nurl_fn.__ir_puts__fp3(i8* %r443, i64 %part)
   %r444 = getelementptr [2 x i8], [2 x i8]* @.str.41636, i64 0, i64 0
   call void @__nurl_fn.__ir_puts__fp3(i8* %r444, i64 %part)
@@ -922652,10 +922663,10 @@ loop_exit_13:
   ret void
 }
 
-@.str.41618 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134915:26\00"
+@.str.41618 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134921:26\00"
 @.str.41619 = private unnamed_addr constant [12 x i8] c"loop_check_\00"
-@.str.41620 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134915:83\00"
-@.str.41621 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134929:36\00"
+@.str.41620 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134921:83\00"
+@.str.41621 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134935:36\00"
 @.str.41622 = private unnamed_addr constant [13 x i8] c"  br label %\00"
 @.str.41623 = private unnamed_addr constant [6 x i8] c".rvg\0A\00"
 @.str.41624 = private unnamed_addr constant [7 x i8] c".rvg:\0A\00"
@@ -922671,7 +922682,7 @@ loop_exit_13:
 @.str.41634 = private unnamed_addr constant [29 x i8] c"  call void @llvm.assume(i1 \00"
 @.str.41635 = private unnamed_addr constant [3 x i8] c")\0A\00"
 @.str.41636 = private unnamed_addr constant [2 x i8] c"\0A\00"
-@.str.41637 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134955:23\00"
+@.str.41637 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:134961:23\00"
 @g_fold_flags = global i64 0
 
 @g_fold_map = global i64 0
@@ -923509,12 +923520,12 @@ end_9:
   br i1 %r41, label %then_10, label %else_11
 then_10:
   %r42 = load i8*, i8** %r23
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2869, ptr %r23, i8* %r42)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2870, ptr %r23, i8* %r42)
   %r43 = call i1 @__nurl_fn.__mp_walk_name__fp3(i8* %r42)
   br i1 %r43, label %or_end_14, label %or_right_13
 or_right_13:
   %r44 = load i8*, i8** %r23
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2870, ptr %r23, i8* %r44)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2871, ptr %r23, i8* %r44)
   %r45 = call i64 @__nurl_fn.__mp_clo_family__fp3(i8* %r44)
   %r46 = icmp ne i64 0, %r45
   br label %or_end_14
@@ -923528,7 +923539,7 @@ then_15:
   br label %end_17
 else_16:
   %r51 = load i8*, i8** %r23
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2868, ptr %r23, i8* %r51)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2869, ptr %r23, i8* %r51)
   %r52 = call i1 @__nurl_fn.__mp_runtime_panics__fp3(i8* %r51, i64 0, i64 0)
   br i1 %r52, label %then_18, label %else_19
 then_18:
@@ -926385,7 +926396,7 @@ then_27:
   store i8* %r102, i8** %r103
   store ptr %r103, ptr %__jf3
   %r104 = load i8*, i8** %r103
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2872, ptr %r103, i8* %r104)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2873, ptr %r103, i8* %r104)
   %r105 = call i8* @__nurl_fn.__ext_by_sig__fp3(i64 %n, i8* %r104)
   store i8* null, i8** %r106
   call void @__nurl_rawstr_release(i1 true, ptr %r107)
@@ -926450,7 +926461,7 @@ else_28:
   store i8* %r137, i8** %r138
   store ptr %r138, ptr %__jf5
   %r139 = load i8*, i8** %r138
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2873, ptr %r138, i8* %r139)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2874, ptr %r138, i8* %r139)
   %r140 = call i1 @__nurl_fn.__ext_calls_back__fp3(i8* %r139)
   br i1 %r140, label %then_36, label %else_37
 then_36:
@@ -926468,7 +926479,7 @@ then_39:
   br label %end_41
 else_40:
   %r145 = load i8*, i8** %r138
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2874, ptr %r138, i8* %r145)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2875, ptr %r138, i8* %r145)
   %r146 = call i1 @__nurl_fn.__ext_collects__fp3(i8* %r145)
   %r147 = zext i1 %r146 to i64
   br label %end_41
@@ -936747,7 +936758,7 @@ then_68:
   store i8* %r201, i8** %r202
   store ptr %r202, ptr %__jf1
   %r203 = load i8*, i8** %r202
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2878, ptr %r202, i8* %r203)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2879, ptr %r202, i8* %r203)
   %r204 = call i8* @__nurl_fn.__vctl_which__fp3(i8* %r203)
   %r207 = call i64 @__nurl_ret_owned_ask(i1 true)
   %r208 = icmp ne i64 %r207, 0
@@ -936798,7 +936809,7 @@ then_78:
   %r235 = load i8*, i8** %r202
   %r236 = load i8*, i8** %r214
   %r237 = icmp eq i64 %part, 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2879, ptr %r202, i8* %r235)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2880, ptr %r202, i8* %r235)
   %r238 = call i8* @__nurl_fn.__vctl_wrapper__fp3(i8* %r235, i8* %r236, i1 %r237)
 ;                                        
   call void @__nurl_fn.__ir_puts__fp3(i8* %r238, i64 %part)
@@ -936816,7 +936827,7 @@ else_82:
 end_83:
   %r245 = load i8*, i8** %r202
   %r246 = load i8*, i8** %r214
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2880, ptr %r202, i8* %r245)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2881, ptr %r202, i8* %r245)
   %r247 = call i8* @__nurl_fn.__vctl_body_head__fp3(i8* %r245, i8* %r246)
 ;                                        
   call void @__nurl_fn.__ir_puts__fp3(i8* %r247, i64 %part)
@@ -936837,14 +936848,14 @@ end_86:
   call void @__nurl_fn.__ir_write_range__fp3(i64 %r253, i64 %r255, i64 %part)
   %r256 = load i8*, i8** %r202
   %r257 = load i8*, i8** %r214
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2881, ptr %r202, i8* %r256)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2882, ptr %r202, i8* %r256)
   %r258 = call i8* @__nurl_fn.__vctl_rebuild__fp3(i8* %r256, i8* %r257)
 ;                                        
   call void @__nurl_fn.__ir_puts__fp3(i8* %r258, i64 %part)
   call void @nurl_free(i8* %r258)
   %r261 = load i8*, i8** %r202
   %r262 = load i8*, i8** %r214
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2882, ptr %r202, i8* %r261)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2883, ptr %r202, i8* %r261)
   %r263 = call i8* @__nurl_fn.__vctl_assume__fp3(i8* %r261, i8* %r262)
   %r264 = load atomic i64, i64* @g_vctl_as__nurlown monotonic, align 8
   %r265 = load atomic i8*, i8** @g_vctl_as monotonic, align 8
@@ -937857,7 +937868,7 @@ then_6:
   %r24 = load i8*, i8** %r18
   call void @__nurl_argxfen(ptr @.__nurl_argtransfer.587, ptr %r18, i8* %r24)
   %r25 = call i64 @strlen(i8* %r24)
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2885, ptr %r18, i8* %r23)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2886, ptr %r18, i8* %r23)
   call void @__nurl_fn.__dce_emit_module__fp3(i8* %r23, i64 %r25)
   call void @__nurl_rawstr_release(i1 true, ptr %r18)
 ;                                               
@@ -940329,7 +940340,7 @@ entry:
   store ptr %r38, ptr %__jf2
   %r39 = load i8*, i8** %r38
   %r40 = getelementptr [3 x i8], [3 x i8]* @.str.41992, i64 0, i64 0
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2888, ptr %r38, i8* %r39)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2889, ptr %r38, i8* %r39)
   %r41 = call i8* @fopen(i8* %r39, i8* %r40)
   %r42 = bitcast i8* %r41 to i8*
   store i8* %r42, i8** %r43
@@ -940690,7 +940701,7 @@ loop_body_2:
   store i8* %r19, i8** %r11
   store ptr %r11, ptr %__jf1
   %r20 = load i8*, i8** %r17
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2889, ptr %r17, i8* %r20)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2890, ptr %r17, i8* %r20)
   call void @__nurl_fn.__sp_pin_name__fp3(i8* %r20)
   %r21 = load i8*, i8** %r17
   %r22 = getelementptr [6 x i8], [6 x i8]* @.str.41998, i64 0, i64 0
@@ -945088,7 +945099,7 @@ end_281:
   br i1 %r591, label %then_282, label %else_283
 then_282:
   %r592 = load i8*, i8** %r3
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2893, ptr %r3, i8* %r592)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2894, ptr %r3, i8* %r592)
   call void @__nurl_fn.lint_init(i8* %r592)
   br label %end_284
 else_283:
@@ -945100,7 +945111,7 @@ then_285:
   %r594 = load i8*, i8** %r3
   %r595 = call i8* @nurl_read_stdin()
 ;                                        
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2894, ptr %r3, i8* %r594)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2895, ptr %r3, i8* %r594)
   call void @__nurl_fn.__source_overlay__fp3(i8* %r594, i8* %r595)
   call void @nurl_free(i8* %r595)
   br label %end_287
@@ -945108,7 +945119,7 @@ else_286:
   br label %end_287
 end_287:
   %r598 = load i8*, i8** %r3
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2895, ptr %r3, i8* %r598)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2896, ptr %r3, i8* %r598)
   %r599 = call i8* @__nurl_fn.compiler_read_source(i8* %r598)
   store i8* %r599, i8** %r600
   %r601 = getelementptr [15 x i8], [15 x i8]* @.str.42183, i64 0, i64 0
@@ -945412,7 +945423,7 @@ then_303:
 else_304:
   %r771 = load i8*, i8** %r3
   %r772 = load i8*, i8** %r767
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2896, ptr %r3, i8* %r771)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2897, ptr %r3, i8* %r771)
   call void @__nurl_fn.__ice_report__fp3(i8* %r771, i8* %r772)
   br label %end_305
 end_305:
@@ -945480,7 +945491,7 @@ then_316:
   store i8* %r796, i8** %r786
   store ptr %r786, ptr %__jf6
   %r797 = load i8*, i8** %r786
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2897, ptr %r786, i8* %r797)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2898, ptr %r786, i8* %r797)
   call void @__nurl_fn.dce_unw_resolve(i8* %r797)
   %r798 = load atomic i64, i64* @g_bck_errors monotonic, align 8
   %r799 = icmp sgt i64 %r798, 0
@@ -945576,7 +945587,7 @@ end_343:
   store i64 %r824, i64* %r825
   %r826 = load i8*, i8** %r786
   %r827 = load i64, i64* %r825
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2883, ptr %r786, i8* %r826)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2884, ptr %r786, i8* %r826)
   call void @__nurl_fn.__types_first__fp3(i8* %r826, i64 %r827)
   %r829 = zext i1 1 to i8
   %r828 = bitcast i1* @g_tf_done to i8*
@@ -945588,7 +945599,7 @@ end_343:
   store atomic i64 %r832, i64* @g_dce_mod_len monotonic, align 8
   %r833 = load i8*, i8** %r786
   %r834 = load i64, i64* %r825
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2898, ptr %r786, i8* %r833)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2899, ptr %r786, i8* %r833)
   call void @__nurl_fn.__bsv_prepare__fp3(i8* %r833, i64 %r834)
   store atomic i64 0, i64* @g_dce_mod monotonic, align 8
   store atomic i64 0, i64* @g_dce_mod_len monotonic, align 8
@@ -945622,7 +945633,7 @@ end_352:
   br label %end_349
 else_348:
   %r845 = load i8*, i8** %r786
-  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2884, ptr %r786, i8* %r845)
+  call void @__nurl_argxfen(ptr @.__nurl_argtransfer.2885, ptr %r786, i8* %r845)
   call void @__nurl_fn.dce_emit_module(i8* %r845)
   br label %end_349
 end_349:
@@ -947611,6 +947622,7 @@ entry:
 @.__nurl_dtor.89 = private constant i1 false
 @.__nurl_dtor.90 = private constant i1 false
 @.__nurl_dtor.91 = private constant i1 false
+@.__nurl_dtor.92 = private constant i1 false
 @.__nurl_guard.0 = private constant i1 true
 @.__nurl_guard.1 = private constant i1 true
 @.__nurl_guard.2 = private constant i1 true
@@ -950454,8 +950466,6 @@ entry:
 @.__nurl_guard.2840 = private constant i1 true
 @.__nurl_guard.2841 = private constant i1 true
 @.__nurl_guard.2842 = private constant i1 true
-@.__nurl_guard.2843 = private constant i1 true
-@.__nurl_guard.2844 = private constant i1 true
 @.__nurl_store.0 = private constant i1 false
 @.__nurl_store.1 = private constant i1 false
 @.__nurl_store.2 = private constant i1 false
@@ -950555,6 +950565,7 @@ entry:
 @.__nurl_sink.83 = private constant i1 false
 @.__nurl_sink.84 = private constant i1 false
 @.__nurl_sink.85 = private constant i1 false
+@.__nurl_sink.86 = private constant i1 false
 @.__nurl_consume.0 = private constant i1 false
 @.__nurl_consume.1 = private constant i1 false
 @.__nurl_consume.2 = private constant i1 false
@@ -950641,12 +950652,13 @@ entry:
 @.__nurl_consume.83 = private constant i1 false
 @.__nurl_consume.84 = private constant i1 false
 @.__nurl_consume.85 = private constant i1 false
-@.__nurl_consume.86 = private constant i1 true
-@.__nurl_consume.87 = private constant i1 false
+@.__nurl_consume.86 = private constant i1 false
+@.__nurl_consume.87 = private constant i1 true
 @.__nurl_consume.88 = private constant i1 false
 @.__nurl_consume.89 = private constant i1 false
 @.__nurl_consume.90 = private constant i1 false
 @.__nurl_consume.91 = private constant i1 false
+@.__nurl_consume.92 = private constant i1 false
 @.__nurl_rosneed.0 = private constant i1 false
 @.__nurl_rosneed.1 = private constant i1 true
 @.__nurl_rosneed.2 = private constant i1 true
@@ -951841,21 +951853,22 @@ entry:
 @.__nurl_rosneed.1191 = private constant i1 true
 @.__nurl_rosneed.1192 = private constant i1 false
 @.__nurl_rosneed.1193 = private constant i1 false
-@.__nurl_rosneed.1194 = private constant i1 true
-@.__nurl_rosneed.1195 = private constant i1 false
-@.__nurl_rosneed.1196 = private constant i1 true
+@.__nurl_rosneed.1194 = private constant i1 false
+@.__nurl_rosneed.1195 = private constant i1 true
+@.__nurl_rosneed.1196 = private constant i1 false
 @.__nurl_rosneed.1197 = private constant i1 true
 @.__nurl_rosneed.1198 = private constant i1 true
-@.__nurl_rosneed.1199 = private constant i1 false
+@.__nurl_rosneed.1199 = private constant i1 true
 @.__nurl_rosneed.1200 = private constant i1 false
 @.__nurl_rosneed.1201 = private constant i1 false
 @.__nurl_rosneed.1202 = private constant i1 false
 @.__nurl_rosneed.1203 = private constant i1 false
-@.__nurl_rosneed.1204 = private constant i1 true
-@.__nurl_rosneed.1205 = private constant i1 false
+@.__nurl_rosneed.1204 = private constant i1 false
+@.__nurl_rosneed.1205 = private constant i1 true
 @.__nurl_rosneed.1206 = private constant i1 false
 @.__nurl_rosneed.1207 = private constant i1 false
 @.__nurl_rosneed.1208 = private constant i1 false
+@.__nurl_rosneed.1209 = private constant i1 false
 @.__nurl_rosask.0 = private constant i1 true
 @.__nurl_rosask.1 = private constant i1 true
 @.__nurl_rosask.2 = private constant i1 true
@@ -953497,6 +953510,8 @@ entry:
 @.__nurl_retdyn.467 = private constant i1 false
 @.__nurl_retown.468 = private constant i1 true
 @.__nurl_retdyn.468 = private constant i1 false
+@.__nurl_retown.469 = private constant i1 true
+@.__nurl_retdyn.469 = private constant i1 false
 @.__nurl_retone.463 = private constant i1 true
 @.__nurl_argdrop.0 = private constant i1 true
 @.__nurl_argdrop.1 = private constant i1 true
@@ -958140,3 +958155,4 @@ entry:
 @.__nurl_argtransfer.2901 = private constant i1 false
 @.__nurl_argtransfer.2902 = private constant i1 false
 @.__nurl_argtransfer.2903 = private constant i1 false
+@.__nurl_argtransfer.2904 = private constant i1 false
