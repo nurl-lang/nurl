@@ -1643,6 +1643,18 @@ sys.exit(0 if all(st.get(n) == "conditional" for n in ("first_len", "main")) els
 EOF3
 then ok "a result answered per call whose owned answer holds nothing is the lend it is; its callers translate, one handing over storage stays refused (AGORA-1197)"
 else bad "a result answered per call (AGORA-1197, certify rc $crc, verify rc $vrc, refused rc $nrc)"; tail -4 "$NC/olpc.out" "$NC/oolpc.out"; fi
+# (AGORA-1284) read_file_bytes answers per call: a fresh Vec it hands over
+# (`retost`), or an error literal that holds nothing and lends no parameter
+# (no lend key): its result is the owned one it is, and callers translate,
+# the kernel's term the translator's (Cert.elab)
+cp packages/nurl-cert/tests/owned_per_call_or_holding_nothing.nu "$NC/"
+"$C" certify "$NC/owned_per_call_or_holding_nothing.nu" "${CA[@]}" > "$NC/opch.out" 2>&1; crc=$?
+"$C" verify "$NC/owned_per_call_or_holding_nothing.cert" --formal "$ROOT/formal" > "$NC/opch.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/opch.out" && grep -q "term: Cert.elab" "$NC/opch.out" \
+    && grep -q "retdyn=1.*retost=1" "$NC/owned_per_call_or_holding_nothing.cert/Program.core" \
+    && grep -q "resTy := (.sum .int (.vec .int)), resOwn := true, lends := \[\]" "$NC/owned_per_call_or_holding_nothing.cert/Program.lean"; then
+    ok "a result answered per call whose other answers hold nothing and lend nothing is the owned one it is; its callers translate (AGORA-1284)"
+else bad "a result answered per call, owned or holding nothing (AGORA-1284, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/opch.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

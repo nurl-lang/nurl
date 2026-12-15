@@ -4438,6 +4438,18 @@ $ `coreir.nu`
     ^ F
 }
 
+// (AGORA-1284) Does `f`'s summary record a way its result may come from a
+// parameter (C.Elab's `staticDepKeys` but `retdyn`)?
+@ __lends_any TlMod m s f → b {
+    : ( Vec String ) dk ( string_split ( string_from `ret_alias lsrc lkind retlend retpart retptr retpass retread retclo retcap retcloeff ret_borrow vcopies` ) ` ` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] dk ) {
+        ? ( __shas m f ( string_data ( vec_at [String] dk k ) ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // (AGORA-1105) lends_whole: does `f` hand back, on every call, a parameter
 // or a part of one, as a value of its own owning type (`ret_alias` with
 // `lkind`, no `retdyn`)? Such a result is a borrow in A2 (__fn_sig_init).
@@ -6260,11 +6272,21 @@ $ `coreir.nu`
     // it frees nothing, and it is a value a lend may hold, so the result is
     // the lend it is on the other calls (`lkind`, below). C.Elab's
     // `lentSig` is the same rule.
-    : b rdyn ( __eq ( __sval m name `retdyn` `` ) `1` )
-    ? & rdyn ( __shas m name `retost` ) {
+    // (AGORA-1284) Where an owned answer may hand over storage (`retost`)
+    // and no summary answer ties the result to a parameter (no lend key,
+    // no view of one: `__lends_any`, not `__borrowed`), each answer nurlc
+    // does not hand over holds nothing: dropping it frees nothing, and the
+    // result is the owned one it is on the other calls (read_file_bytes'
+    // error literals beside its fresh `Vec`). One that may both hand over
+    // storage and lend stays refused. C.Elab's `dynOwnedB` is the same rule.
+    : b rdyn0 ( __eq ( __sval m name `retdyn` `` ) `1` )
+    : b rost & rdyn0 ( __shas m name `retost` )
+    : b bor ( __borrowed m name )
+    ? & rost | bor ( __lends_any m name ) {
         ^ @ !v String { F ( __u m p `a result owned or lent per call` ) }
     } {}
-    : b bor ( __borrowed m name )
+    // (the lend of stage 2a: per call, no answer handing over storage)
+    : b rdyn & rdyn0 ! rost
     // (AGORA-1193) a slice handed back that nurlc marks lent (`retlend`,
     // `lkind`: slice_of_str's view of its text) or pointing into
     // parameters (`retptr`, each a parameter's index: string_bytes's view

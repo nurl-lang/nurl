@@ -1610,6 +1610,13 @@ def staticDepKeys : List (List Nat) :=
    [114, 101, 116, 112, 97, 115, 115], [114, 101, 116, 114, 101, 97, 100], kRetdyn, kRetclo, [114, 101, 116, 99, 97, 112],
    [114, 101, 116, 99, 108, 111, 101, 102, 102], [114, 101, 116, 95, 98, 111, 114, 114, 111, 119], [118, 99, 111, 112, 105, 101, 115]]
 
+/-- (AGORA-1284, the translator's `__lends_any`) Does the summary record no
+    way the result may come from a parameter (`staticDepKeys` but
+    `retdyn`)? A per-call result whose owned answer may hand over storage
+    (`retost`) is then the owned one it is: each other answer holds nothing. -/
+def dynOwnedB (sm : Summary) : Bool :=
+  (staticDepKeys.filter (· != kRetdyn)).all fun k => (sm.val k).isNone
+
 /-- (AGORA-1270, the translator's `__static_view`) Does the result view
     nothing the function was handed: `ret_unowned=1`, no `ret_owned`, the
     walk answered `rviews=:`, no parameter, and the summary records no way
@@ -5218,7 +5225,7 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
     Option (Bool × List (Nat × Kind)) := do
   -- (AGORA-1197) a result answered per call (`retdyn`) whose owned answers
   -- hand over no storage (no `retost`) lends as `lkind` says
-  let rdyn := sm.val kRetdyn == some [49]
+  let rdyn := sm.val kRetdyn == some [49] && (sm.val kRetost).isNone
   let rp := sm.val kRetptr
   -- (every `retptr` word of a slice handed back names a parameter: one
   -- past them is refused, whatever the other words name, as the translator
@@ -5313,7 +5320,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => false
   let sm := sumOf tops fn.name
   -- (AGORA-1197) per call, an owned answer handing over storage: not translated
-  if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome then none
+  -- (AGORA-1284) unless nothing ties the result to a parameter: owned
+  if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (!dynOwnedB sm || borrowedB sm) then none
   if borrowedB sm then none
   let (own, lends) ← lentSig sm fn own slice
   if slice && own then none
@@ -5534,7 +5542,8 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     | _ => false
   let sm := sumOf tops fn.name
   -- (AGORA-1197) per call, an owned answer handing over storage: not translated
-  if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome then none
+  -- (AGORA-1284) unless nothing ties the result to a parameter: owned
+  if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (!dynOwnedB sm || borrowedB sm) then none
   -- (AGORA-1270) raw text that views nothing the function was handed
   -- (`ret_unowned=1`, no `rviews`): static or global text, a view that
   -- depends on no binding (`__static_view`), lending nothing
