@@ -1783,6 +1783,18 @@ if [ "$crc" = 0 ] && head -1 "$NC/nfh.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("weight","show","report","main")) else 1)' "$NC/number_field_handed_on.cert/manifest.json"
 then ok "a field holding a number handed to a call or written out: its projection, every function proved (AGORA-1187)"
 else bad "a field holding a number handed to a call (AGORA-1187, certify rc $crc)"; head -3 "$NC/nfh.out"; fi
+# (AGORA-1187) A closure hands back a response a function made: nurlc's
+# value clone of the result (`nurl_strdup` of a struct) is a deep copy, the
+# headers' Vec copied element by element, each struct part by part (`.fst`,
+# `.snd`, `.pair`); the closure's interface makes a fresh struct result.
+cp packages/nurl-cert/tests/closure_hands_back_a_vec_of_structs.nu "$NC/"
+"$C" certify "$NC/closure_hands_back_a_vec_of_structs.nu" "${CA[@]}" > "$NC/cvs.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_hands_back_a_vec_of_structs.cert" --formal "$ROOT/formal" > "$NC/cvs.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/cvs.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/cvs.out" \
+    && grep -q "call nurl_strdup 1" "$NC/closure_hands_back_a_vec_of_structs.cert/Program.core" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("handle","__closure_1","main")) else 1)' "$NC/closure_hands_back_a_vec_of_structs.cert/manifest.json"
+then ok "a closure handing back a struct of a Vec of structs: its value clone a deep copy, every function proved (AGORA-1187)"
+else bad "a closure handing back a struct of a Vec of structs (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/cvs.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
