@@ -20,6 +20,7 @@ $ `stdlib/std/pfile.nu`
 $ `stdlib/ext/http_range.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http2_frame.nu`
+$ `stdlib/ext/http3_frame.nu`
 $ `stdlib/ext/http2_mux.nu`
 $ `head.nu`
 $ `chunked.nu`
