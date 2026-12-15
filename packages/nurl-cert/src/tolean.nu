@@ -549,8 +549,7 @@ $ `coreir.nu`
 // shows each arm's static text)? nurlc joins the literals' constants (a
 // phi of their addresses) and copies none: the join is a view of static
 // text, as an immutable binding of a literal is (__lit_view). Nothing else
-// gives it a value, and no closure captures it. (C.Elab leaves such a
-// join out, `rhsNone`: stricter.)
+// gives it a value, and no closure captures it. (C.Elab's litJoinB.)
 @ __lit_join TlMod m i p i id → b {
     ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
     ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
@@ -582,7 +581,7 @@ $ `coreir.nu`
 
 // (AGORA-1187) Does operand `op` name a join of literals (__lit_join), or
 // a binding that a `let … use` chain of immutable views gives one's value
-// (__raw_alias)?
+// (__raw_alias)? (C.Elab's staticJoinRefB.)
 @ __static_join_ref TlMod m i p s op → b {
     ? ! ( __vref op ) { ^ F } {}
     : ~ i k ( __pint_from op 1 )
