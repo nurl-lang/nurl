@@ -1603,7 +1603,7 @@ $ `tv_core.nu`
                 : ~ i ci -1
                 ~ & >= k 0 < ci 0 {
                     : LlCall kc ( ll_parse_call ( string_data ( vec_at [String] ls k ) ) )
-                    ? . kc has_callee { = ci k } {}
+                    ? . kc is_call { = ci k } {}
                     = k - k 1
                 }
                 ? < ci 0 { ^ F } {}

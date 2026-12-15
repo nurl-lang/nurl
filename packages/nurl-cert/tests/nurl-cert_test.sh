@@ -2507,8 +2507,9 @@ if tvr_rc "$TP/tv_ret_owned_bit_published_zero.llir" 0 "validated 3, unsupported
     && tvr_rc "$TP/tv_ret_owned_bit_loaded_before_its_store.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
     && tvr_rc "$TP/tv_ret_owned_bit_second_return_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
     && tvr_rc "$TP/tv_ret_owned_bit_slot_stored_one_tab_spaced.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
-    && tvr_rc "$TMP/tv_ret_owned_bit_carriage_return.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
-    ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, a second return or a last call (a carriage return in it) that publishes 1, does (AGORA-1251)"
+    && tvr_rc "$TMP/tv_ret_owned_bit_carriage_return.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TP/tv_ret_owned_bit_cast_callee_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
+    ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, a second return or a last call (a carriage return in it, a cast callee) that publishes 1, does (AGORA-1251)"
 else bad "tv: the run-time ownership bit a callee publishes (AGORA-1251)"; fi
 TCS="$TP/tv_clo_probes.sums"
 tvc_rc() { local out rc; out=$("$C" tv "$1" --sums "$TCS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
