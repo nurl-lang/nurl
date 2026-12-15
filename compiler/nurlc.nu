@@ -134625,6 +134625,15 @@ unsafe @ __dce_print_range i from i to → v {
     ^ T
 }
 
+// Does the leaf's line ln stay when the leaf is inlined? Not the store
+// that fills its Vec slot (sq), not a line naming what goes (d), and not
+// a slot note.
+@ __rv_kept s ln i d i sq → b {
+    ? & != 0 ( nurl_str_starts ln `  store %Vec__` ) >= ( nurl_sym_int sq ( __rv_lastw ln ) ) 0 { ^ F } {}
+    ? ( __rv_names_in ln d ) { ^ F } {}
+    ^ ! ( __rv_slot_note ln )
+}
+
 // Is ln a `--slot-names` note (`; nurl.slot %rN name line`)? A leaf's
 // notes name the leaf's own bindings and lines: inlined, its slots become
 // the caller's (or new ones), so its notes go, and those slots are left
@@ -134790,42 +134799,52 @@ unsafe @ __dce_print_range i from i to → v {
         ( nurl_sym_free m )
         ^ ``
     } {}
-    // The leaf's body, renamed; its allocas, for the caller's entry.
-    : ~ s body ``
-    : ~ s allocs ``
+    // The leaf's body, renamed, then its allocas, for the caller's entry:
+    // each written to a buffer a line at a time (CodeRabbit: appending to
+    // a growing string copied it on every line), one pass for each.
     : ~ s rv ``
     : ~ s rb ``
     : ~ s cur ``
+    ( nurl_print_buf_start )
     = lp + h 1
-    ~ & ok < lp lend {
+    ~ < lp lend {
         : i q ( __ha_line_end lf lp lfn )
         : s ln ( __span_dup lf lp q )
         ? ( __rv_is_label ln ) {
             = cur ( nurl_str_cat ( nurl_str_slice ln 0 - ( strlen ln ) 1 ) sfx )
-            = body ( nurl_str_cat3 body cur `:\n` )
+            ( nurl_print cur )
+            ( nurl_print `:\n` )
         } {
-            : ~ b vst F
-            ? != 0 ( nurl_str_starts ln `  store %Vec__` ) {
-                = vst >= ( nurl_sym_int sq ( __rv_lastw ln ) ) 0
-            } {}
-            ? & & ! vst ! ( __rv_names_in ln d ) ! ( __rv_slot_note ln ) {
-                : s ldv ( __rv_def ln )
-                : b mapped & > ( strlen ldv ) 0 ! ( seq ( nurl_sym_get m ldv ) ( nurl_str_cat ldv sfx ) )
-                ? >= ( nurl_str_find ln ` = alloca ` ) 0 {
-                    ? ! mapped { = allocs ( nurl_str_cat3 allocs ( __rv_ren_by ln m ) `\n` ) } {}
-                } {
-                    ? != 0 ( nurl_str_starts ln `  ret ` ) {
-                        ? == 0 ( nurl_str_starts ln `  ret void` ) {
-                            = rv ( __rv_ren_by ( __rv_lastw ln ) m )
-                            = rb cur
-                        } { = rb cur }
-                        = body ( nurl_str_cat3 body `  br label %ret` ( nurl_str_cat sfx `\n` ) )
-                    } { = body ( nurl_str_cat3 body ( __rv_ren_by ln m ) `\n` ) }
-                }
+            ? & ( __rv_kept ln d sq ) < ( nurl_str_find ln ` = alloca ` ) 0 {
+                ? != 0 ( nurl_str_starts ln `  ret ` ) {
+                    ? == 0 ( nurl_str_starts ln `  ret void` ) { = rv ( __rv_ren_by ( __rv_lastw ln ) m ) } {}
+                    = rb cur
+                    ( nurl_print `  br label %ret` )
+                    ( nurl_print sfx )
+                } { ( nurl_print ( __rv_ren_by ln m ) ) }
+                ( nurl_print `\n` )
             } {}
         }
         = lp + q 1
     }
+    : s body ( nurl_print_buf_stop )
+    // (an alloca stays the leaf's when its slot is not mapped to the
+    // caller's: m names it with the leaf's suffix)
+    ( nurl_print_buf_start )
+    = lp + h 1
+    ~ < lp lend {
+        : i q ( __ha_line_end lf lp lfn )
+        : s ln ( __span_dup lf lp q )
+        ? & & ! ( __rv_is_label ln ) >= ( nurl_str_find ln ` = alloca ` ) 0 ( __rv_kept ln d sq ) {
+            : s ldv ( __rv_def ln )
+            ? | == 0 ( strlen ldv ) ( seq ( nurl_sym_get m ldv ) ( nurl_str_cat ldv sfx ) ) {
+                ( nurl_print ( __rv_ren_by ln m ) )
+                ( nurl_print `\n` )
+            } {}
+        } {}
+        = lp + q 1
+    }
+    : s allocs ( nurl_print_buf_stop )
     ( nurl_sym_free d )
     ( nurl_sym_free vs )
     ( nurl_sym_free sq )
