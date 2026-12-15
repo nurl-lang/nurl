@@ -3129,8 +3129,14 @@ stores carry static blocks, `F.SInv`, and are swept as A2's are,
 handed nurlc's copy (`__nurl_sinkstr`), which F's term makes a fresh text
 of the literal's bytes (`VRhs.text`, AGORA-1285); F.model does not yet
 model a function with a `sink` or `inout` parameter, so no model of such a
-program is claimed. Not yet: a per-function equation for a body that binds a
-view (AGORA-1283), a view of part of a text, a text's bytes compared or searched, a struct that holds
+program is claimed. A function whose body binds a literal has its equation
+for every argument (AGORA-1283): it takes the store's blocks as premises,
+none at or above the next fresh address and none owning an address at or
+above it, and the sweep at the binding's end frees nothing the store had
+before (`F.sweepL_slit_alloc`), so `F.Frame` holds; its own equation runs it
+from a store with no blocks. Not yet: an equation for a function that calls
+such a function, or whose body binds a view of a buffer, a view of part of
+a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
 `pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe

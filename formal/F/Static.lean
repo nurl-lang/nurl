@@ -660,6 +660,65 @@ def sweepL (old : Option Slot) (m : Mem) : Mem :=
 
 @[simp] theorem sweepL_none (m : Mem) : sweepL none m = m := rfl
 
+/-- The sweep after a step changes blocks and the addresses they own, never a
+    binding or the next fresh address or variable (AGORA-1283: the frame of a
+    body that drops a view). -/
+@[simp] theorem sweepL_st (old : Option Slot) (m : Mem) : (sweepL old m).st = m.st := by
+  unfold sweepL; split <;> rfl
+
+@[simp] theorem sweepL_nid (old : Option Slot) (m : Mem) : (sweepL old m).nid = m.nid := by
+  unfold sweepL; split <;> rfl
+
+@[simp] theorem sweepL_nv (old : Option Slot) (m : Mem) : (sweepL old m).nv = m.nv := by
+  unfold sweepL; split <;> rfl
+
+/-- **Dropping a body's own literal frees nothing below the store it began
+    with** (AGORA-1283). A body over store `m` binds a literal: its text is
+    the block at `m.nid + 2`, owning `m.nid` and `m.nid + 1` (slitStore),
+    and the binding a view of `m.nid + 1`. When the binding ends, the sweep
+    after dropping that view frees only blocks the view refers to — the
+    literal's own, and no block of `m`, none of whose addresses reaches
+    `m.nid` — so no address below `m.nid` is freed. `M` is the store at the
+    drop: `m`'s blocks and the literal's. -/
+theorem sweepL_slit_alloc {m M : Mem} {ty : Ty} {t : Ty} {es : List Val} {o l a : Nat}
+    (hblk : M.blk = upd m.blk (m.nid + 2) (some ⟨ty, .static, some (.node t m.nid (m.nid + 1) es)⟩))
+    (hids : ∀ k bl, m.blk k = some bl → ∀ i ∈ bl.tree.ids, i < m.nid)
+    (hes : idsL es = []) (ha : a < m.nid) :
+    (sweepL (some ⟨false, some (.view (m.nid + 1) o l)⟩) M).alloc a = M.alloc a := by
+  unfold sweepL
+  split
+  · simp only
+    suffices h : dropI (some ⟨false, some (.view (m.nid + 1) o l)⟩) M a = false by simp [h]
+    unfold dropI
+    rw [List.any_eq_false]
+    intro k _
+    cases hk : M.blk k with
+    | none => simp
+    | some bl =>
+      simp only [Bool.and_eq_true, not_and, Bool.not_eq_true]
+      intro hd
+      rw [hblk] at hk
+      by_cases hkn : k = m.nid + 2
+      · subst hkn
+        simp only [upd, ite_true, Option.some.injEq] at hk
+        subst hk
+        simp [Blk.tree, hes]
+        omega
+      · simp only [upd, hkn, ite_false] at hk
+        exfalso
+        unfold dropK at hd
+        simp only [Bool.and_eq_true] at hd
+        obtain ⟨⟨_, hs⟩, _⟩ := hd
+        simp only [slotRefers, Val.anyS, refersB, partRefers, staticIds, List.contains_iff_mem] at hs
+        rw [hblk] at hs
+        simp only [upd, hkn, ite_false, hk] at hs
+        split at hs
+        · rename_i hst
+          have hlt := hids k bl hk (m.nid + 1) (by simpa [Blk.rd, hst] using hs)
+          omega
+        · simp at hs
+  · rfl
+
 @[simp] theorem sweepL_empty (o : Bool) (m : Mem) : sweepL (some ⟨o, none⟩) m = m := rfl
 
 @[simp] theorem sweepL_int (o : Bool) (n : Nat) (m : Mem) : sweepL (some ⟨o, some (.int n)⟩) m = m := rfl

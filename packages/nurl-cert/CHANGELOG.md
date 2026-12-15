@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`fmodel` proves the equation for every argument of a function whose body binds a literal** (AGORA-1283). The `«f.body»` lemma takes the store's blocks as premises (`hsb`, `hids`), and `model_f_eq` discharges them with `call_step_s`. A text's length (`nurl_str_len`, `strlen`, read in place as `.slen`) no longer counts as a call with no equation. A caller of such a function is refused with "a call of a function whose body binds a literal".
+
 ## [0.8.0] — 2026-12-15
 
 ### Changed
