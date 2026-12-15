@@ -39817,10 +39817,12 @@ unsafe @ __suggest_ident i syms s name → s {
 // over it. The first walk over a body records its end; every later lexer
 // over the same text jumps there instead of lexing the body again.
 //
-// A lexer's text identity (LX_MEMOKEY, set in nurl_lex_new) is its file
-// name, length and a hash of the whole text, so lexers over the same file
-// share ends while an alias-rewritten import or a template re-parse under
-// the same name — different text — never reads another text's offsets.
+// A lexer's text identity (LX_MEMOKEY, set in nurl_lex_new) is, for an
+// interned text (every file the compiler reads), its address: equal texts
+// are one entry, which keeps its place for the compile, so lexers over
+// the same text share ends whatever name they read it under, and an
+// alias-rewritten import — different text — is a different entry. Any
+// other text's identity is its name, length and a hash of the whole text.
 : ~ i g_body_ends 0
 
 // ── ASCII byte-class predicates ──────────────────────────────────
@@ -40731,11 +40733,17 @@ unsafe @ nurl_lex_new s src s filename → i {
         : i n ( nurl_peek lx LX_LEN )
         // An interned text is its own identity for the compile: equal
         // texts are one entry, which keeps its place until nurl_intern_free
-        // (after g_body_ends is done with). Its address stands for it; only
-        // a copied text is hashed. Every scan pass makes a lexer over each
-        // file again, and hashed the whole text each time (AGORA-1282).
-        : s h ? == 1 ( nurl_peek lx LX_SRC_BORROWED ) ( nurl_str_cat `@` ( nurl_str_int ( nurl_peek lx LX_SRC ) ) ) ( nurl_str_int ( __src_hash # *u # s ( nurl_peek lx LX_SRC ) n ) )
-        ( nurl_poke lx LX_MEMOKEY # i ( nurl_str_cat4 filename ` ` ( nurl_str_int n ) ( nurl_str_cat ` ` h ) ) )
+        // (after g_body_ends is done with). Its address alone is its key:
+        // the offsets are the text's under whatever name it is read, every
+        // scan pass made a lexer over each file and hashed the whole text,
+        // and a key per body spelling the whole path was most of what
+        // g_body_ends held (AGORA-1282). Only a copied text is hashed.
+        ? == 1 ( nurl_peek lx LX_SRC_BORROWED ) {
+            ( nurl_poke lx LX_MEMOKEY # i ( nurl_str_cat `@` ( nurl_str_int ( nurl_peek lx LX_SRC ) ) ) )
+        } {
+            : s h ( nurl_str_int ( __src_hash # *u # s ( nurl_peek lx LX_SRC ) n ) )
+            ( nurl_poke lx LX_MEMOKEY # i ( nurl_str_cat4 filename ` ` ( nurl_str_int n ) ( nurl_str_cat ` ` h ) ) )
+        }
     } {}
     // Prime cur token.
     ( __lex_one # i lx LX_CUR )
@@ -110868,7 +110876,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // holds a `;` byte at all (__dloop_open): one memchr over its text, and
     // in a comment or a string it costs a scan of that function's loops.
     : i __fs_at ( nurl_lex_cur_start lex )
-    : i __fs_end ( __body_end_known lex __fs_at )
+    : i __fs_end ( __body_end_known lex __fs_at F )
     = g_fn_semi ? ( nurl_lex_src_has lex __fs_at __fs_end `;` ) 1 0
     = g_dloop 0
     = g_dkeep_bind 0
@@ -128579,11 +128587,52 @@ unsafe @ __body_end_key i lex i at → s {
     ^ ( nurl_str_cat3 # s ( nurl_peek # s lex LX_MEMOKEY ) ` ` ( nurl_str_int at ) )
 }
 
-unsafe @ __body_end_known i lex i at → i {
-    ? | == g_body_ends 0 == 0 ( nurl_peek # s lex LX_MEMOKEY ) { ^ -1 } {}
-    : s key ( __body_end_key lex at )
-    ? == 0 ( nurl_sym_len g_body_ends key ) { ^ -1 } {}
-    ^ ( nurl_str_to_int ( nurl_sym_get g_body_ends key ) )
+// Where the body whose `{` is at `at` ends, as noted by an earlier walk,
+// or -1. With `find`, a body no walk noted yet is found from its bytes:
+// the place just past its matching `}`, for the caller to move the lexer
+// to (nurl_lex_set_pos — the token there is the one a token walk would
+// have stopped at). A brace is a token of its own, so the braces that
+// count are the ones outside the two lexemes that can hold one: a
+// backtick string (its escapes as __lex_one reads them: `\n` `\t` `\r`
+// `\\` take two bytes, any other backslash one, so a backtick after a
+// backslash still closes it) and a `//` comment to the end of its line.
+// The scan pass that first steps over a body lexed every token of it to
+// find its end; reading the bytes is a fraction of that (AGORA-1282).
+unsafe @ __body_end_known i lex i at b find → i {
+    : b memo ! | == g_body_ends 0 == 0 ( nurl_peek # s lex LX_MEMOKEY )
+    ? memo {
+        : s key ( __body_end_key lex at )
+        ? != 0 ( nurl_sym_len g_body_ends key ) { ^ ( nurl_str_to_int ( nurl_sym_get g_body_ends key ) ) } {}
+    } {}
+    ? ! find { ^ -1 } {}
+    : *u src # *u # s ( nurl_peek # s lex LX_SRC )
+    : i base ( nurl_peek # s lex LX_SRC )
+    : i len ( nurl_peek # s lex LX_LEN )
+    : ~ i p + at 1
+    : ~ i depth 1
+    ~ & > depth 0 < p len {
+        : i c & # i . src p 255
+        ? == c 96 {
+            = p + p 1
+            ~ & < p len != & # i . src p 255 96 {
+                ? & == & # i . src p 255 92 < + p 1 len {
+                    : i nx & # i . src + p 1 255
+                    = p + p ? | | | == nx 110 == nx 116 == nx 114 == nx 92 2 1
+                } { = p + p 1 }
+            }
+            = p + p 1
+        } {
+            ? & & == c 47 < + p 1 len == & # i . src + p 1 255 47 {
+                : i hit # i ( memchr # *u + base p 10 - len p )
+                = p ? == hit 0 len - hit base
+            } {
+                ? == c 123 { = depth + depth 1 } {}
+                ? == c 125 { = depth - depth 1 } {}
+                = p + p 1
+            }
+        }
+    }
+    ^ ? > p len len p
 }
 
 unsafe @ __body_end_note i lex i at i stop → v {
@@ -128599,16 +128648,11 @@ unsafe @ __body_end_note i lex i at i stop → v {
     // observe TT_EOF on its next step.
     ? == ( nurl_lex_type lex ) TT_LBRACE
     { : i at ( nurl_lex_cur_start lex )
-        : i known ( __body_end_known lex at )
+        : i known ( __body_end_known lex at F )
         ? >= known 0 { ( nurl_lex_set_pos lex known ) ^ } {}
-        ( nurl_lex_advance lex )
-        : ~ i depth 1
-        ~ & != depth 0 != ( nurl_lex_type lex ) TT_EOF {
-            : i tt2 ( nurl_lex_type lex )
-            ? == tt2 TT_LBRACE { = depth + depth 1 } {}
-            ? == tt2 TT_RBRACE { = depth - depth 1 } {}
-            ( nurl_lex_advance lex )
-        }
+        // (found from the bytes, __body_end_known; the walk's own stop —
+        // the token after the `}` — is what is noted)
+        ( nurl_lex_set_pos lex ( __body_end_known lex at T ) )
         ( __body_end_note lex at ( nurl_lex_cur_start lex ) )
     }
     {}
