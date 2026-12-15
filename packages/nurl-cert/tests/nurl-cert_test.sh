@@ -1727,6 +1727,23 @@ sys.exit(0 if all(fs.get(n) == "proved" for n in ("name", "code", "main")) else 
 EOF3
 then ok "a match on an enum whose variants carry nothing: a chain of choices, every function proved (AGORA-1187)"
 else bad "a match on an enum whose variants carry nothing (AGORA-1187, certify rc $crc)"; head -3 "$NC/pem.out"; fi
+# A value holding a closure, where the function copies no closure into or
+# out of a value (nurlc's nurl_closure_own_copy, which the core IR does not
+# show): `.fn` inside a struct, translated; one reading the closure out of
+# the struct, a copy, left out with its reason, not refused (AGORA-1293)
+cp packages/nurl-cert/tests/closure_held_in_a_value_not_copied.nu "$NC/"
+"$C" certify "$NC/closure_held_in_a_value_not_copied.nu" "${CA[@]}" > "$NC/chv.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/chv.out" | grep -q "^accepted" \
+    && python3 - "$NC/closure_held_in_a_value_not_copied.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+f = {x["name"]: x for x in m["coverage"]["functions"]}
+ok = all(f[n]["status"] == "conditional" for n in ("run", "main")) and f["peek"]["status"] == "unsupported" \
+    and "a closure inside a value" in f["peek"].get("reason", "")
+sys.exit(0 if ok else 1)
+EOF3
+then ok "a value holding a closure no function copies: translated; a read of the closure out of it left out (AGORA-1293)"
+else bad "a value holding a closure (AGORA-1293, certify rc $crc)"; head -3 "$NC/chv.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

@@ -971,11 +971,78 @@ $ `coreir.nu`
 
 // no_clo: a type inside another (an element, a payload, a field, a
 // channel's element) is no closure: nurlc copies a closure stored in a
-// value (`nurl_closure_own_copy`), which the core IR does not show.
+// value (`nurl_closure_own_copy`, `nurl_closure_adopt`), which the core IR
+// does not show. (AGORA-1293) Unless the function being translated makes
+// no such copy (`g_tl_cloval`, __clo_copy_site): a value holding closures
+// it only binds, hands on, lends or drops is A2's (`.fn` inside a struct,
+// an enum or a Vec, `Ty.ok`), each closure the one package it is.
+: ~ b g_tl_cloval F
+
 @ __no_clo s ty → !v String {
     : b c \ ( __is_clo ty )
-    ? c { ^ @ !v String { F ( __f1 `a closure inside a value (%)` ty ) } } {}
+    ? & c ! g_tl_cloval { ^ @ !v String { F ( __f1 `a closure inside a value (%)` ty ) } } {}
     ^ @ !v String { T }
+}
+
+// (AGORA-1293) Does function `p` store a closure into a value, or read one
+// out of one, where nurlc copies it (mem_clo_into_store; its engine reads
+// every such store as the value's own copy): a literal (`agg`) with a
+// closure operand, a closure stored into a field (`assign vX/… use vC`),
+// read out of a value (`let k use vX/…`, a payload), or handed to a Vec's
+// store (`vec_push`, `vec_set`, `vec_put`)?
+@ __clo_copy_site TlMod m i p → b {
+    : i nl ( __nl m p )
+    // (one pass first: each variable's `let`s, and the closure literals
+    // that capture nothing, `let y closure f 0`, bound once - read once
+    // for every store below)
+    : ( Vec i ) bare ( vec_new [i] )
+    : ( Vec i ) lets ( vec_new [i] )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) {
+            : i y ( __pint ( __wd m p l 1 ) )
+            ? ( __in lets y ) { ( vec_push [i] lets - -1 y ) } { ( vec_push [i] lets y ) }
+            ? & & == nw 5 ( __eq ( __wd m p l 2 ) `closure` ) ( __eq ( __wd m p l 4 ) `0` ) { ( vec_push [i] bare y ) } {}
+        } {}
+        = l + l 1
+    }
+    = l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? > nw 2 {
+            : s w0 ( __wd m p l 0 )
+            : s w2 ? > nw 2 ( __wd m p l 2 ) ``
+            : ~ b dclo F
+            ? & ( __eq w0 `let` ) ( __vhas m p ( __pint ( __wd m p l 1 ) ) ) {
+                = dclo ?? ( __is_clo ( __vtyd m p ( __pint ( __wd m p l 1 ) ) `` ) ) { T x → x F _ → T }
+            } {}
+            // (a closure read out of a value: a path, or a payload)
+            ? & dclo | ( __eq w2 `payload` ) & ( __eq w2 `use` ) & > nw 3 ( __has ( __wd m p l 3 ) `/` ) { ^ T } {}
+            : ~ b store | ( __eq w2 `agg` ) & ( __eq w0 `assign` ) ( __has ( __wd m p l 1 ) `/` )
+            : ~ i c 0
+            ~ < c nw { ? ( __eq ( __wd m p l c ) `call` ) { = store | | ( __sw ( __wd m p l + c 1 ) `vec_push__` ) ( __sw ( __wd m p l + c 1 ) `vec_set__` ) ( __sw ( __wd m p l + c 1 ) `vec_put__` ) } {} = c + c 1 }
+            ? store {
+                : ~ i q 2
+                ~ < q nw {
+                    : s w ( __wd m p l q )
+                    ? & ( __vref w ) ! ( __has w `/` ) {
+                        : i y ( __pint_from w 1 )
+                        ? ( __vhas m p y ) {
+                            : b yc ?? ( __is_clo ( __vtyd m p y `` ) ) { T x → x F _ → T }
+                            // (a literal that captures nothing stored as it
+                            // is made: nurlc adopts no capture, copies
+                            // nothing)
+                            ? & yc ! & ( __in bare y ) ! ( __in lets - -1 y ) { ^ T } {}
+                        } {}
+                    } {}
+                    = q + q 1
+                }
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ F
 }
 
 // struct_fields: the `ty` record of struct `ty` (the name with its `%`), or -1.
@@ -1263,7 +1330,10 @@ $ `coreir.nu`
             : s ft ( __dv_ty m k j )
             \ ( __no_clo ft )
             // (a raw string held in a value is a view, as an option's)
-            ? ( __has ft `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a variant` t2 ) } } {}
+            // (a closure's type names its environment pointer `i8*`: no
+            // raw text, AGORA-1293)
+            : b fclo \ ( __is_clo ft )
+            ? & ! fclo ( __has ft `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a variant` t2 ) } } {}
             : String x \ ( __lean_ty m t ft )
             ( vec_push [String] fs x )
             = j + j 1
@@ -1335,7 +1405,11 @@ $ `coreir.nu`
             // (a raw string held in a value is a view, MEMORY.md §2.13, not
             // translated yet, as a struct field's: also one nested in a
             // member, an option of raw text inside a result)
-            ? | ( __has ( string_data a ) `i8*` ) ( __has ( string_data e ) `i8*` ) {
+            // (a closure member names its environment pointer `i8*`: no raw
+            // text, AGORA-1293)
+            : b aclo \ ( __is_clo ( string_data a ) )
+            : b eclo \ ( __is_clo ( string_data e ) )
+            ? | & ! aclo ( __has ( string_data a ) `i8*` ) & ! eclo ( __has ( string_data e ) `i8*` ) {
                 ^ @ !String String { F ( __f1 `type %: a raw string held in a result` ty ) }
             } {}
             : String le \ ( __lean_ty m t ( string_data e ) )
@@ -6312,6 +6386,9 @@ $ `coreir.nu`
     = . t np np
     = . t has_vmap F
     = . t dcell F
+    // (AGORA-1293) a value holding closures, where the function copies none
+    // (a stub's signature: its body, not read, is the premise's)
+    = g_tl_cloval | ! check_locals ! ( __clo_copy_site m p )
     = . t vmap_ids ( __ids_sorted m p )
     = . t vmap ( vec_new [i] )
     = . t caps ( vec_new [i] )
@@ -8497,6 +8574,9 @@ $ `coreir.nu`
     : ~ i tq 0
     ~ < tq nfn { ( vec_push [b] thr_own F ) ( vec_push [( Vec i )] thr_calls ( vec_new [i] ) ) = tq + tq 1 }
     ~ & < p nfn | all ! failed {
+        // (AGORA-1293: each function says for itself whether a value may
+        // hold closures, __fn_sig_init; none past them, the interfaces')
+        = g_tl_cloval F
         : i nclo0 ( vec_len [String] . t clo_list )
         : i nexp0 ( vec_len [String] . t expanding )
         : i nrv0 ( vec_len [b] . t rvhit )
@@ -8565,6 +8645,7 @@ $ `coreir.nu`
         ? > ( string_len first_own ) 0 { ^ @ !String String { F first_own } } {}
         ^ @ !String String { F first }
     } {}
+    = g_tl_cloval F
     // (AGORA-1187) A2's `ThruFn` over the functions, the interfaces and
     // the spawn wrappers after them: a function or a wrapper changes
     // elements through a borrow itself or calls one that may (`Stmt.calls`:
