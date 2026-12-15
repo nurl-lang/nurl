@@ -5,17 +5,17 @@
 > the same way `bench.yml` commits the benchmark numbers. Do not edit by hand;
 > curate the findings log in [`tools/fuzz/FINDINGS.json`](tools/fuzz/FINDINGS.json).
 
-_Last run: **2026-12-07** · toolchain `d9bb6f8` · commit `d9bb6f8`_
+_Last run: **2026-12-15** · toolchain `f0c8f8c` · commit `f0c8f8c`_
 
-**Latest run:** ❌ **32 finding(s)** — reproducers in `tools/fuzz/failures/` (workflow artifact)
+**Latest run:** ✅ **clean** — no findings
 
 | family | configuration | executions | pass | findings | sanitized runs | wasm runs |
 |---|---|---:|---:|---:|---:|---:|
 | `differential-int` | seeds 1–1500, size=12, depth=4 | 1500 | 1500 | 0 | 0 | 150 |
 | `parser-mutational` | iters=4000 rng-seed=1 | 4000 | 4000 | 0 | 4000 | 0 |
 | `parser-mutational` | iters=4000 rng-seed=2 | 4000 | 4000 | 0 | 4000 | 0 |
-| `parser-mutational` | 4 min × 14 targets, rng-seed=25 | 2472992 | 2472992 | 0 | 2472992 | 0 |
-| `reject-inverse` | seeds 1–400, depth=3 | 400 | 368 | 32 | 0 | 0 |
+| `parser-mutational` | 4 min × 14 targets, rng-seed=26 | 3137832 | 3137832 | 0 | 3137832 | 0 |
+| `reject-inverse` | seeds 1–400, depth=3 | 400 | 400 | 0 | 0 | 0 |
 | `differential-struct` | seeds 1–600, size=14, depth=3 | 600 | 600 | 0 | 120 | 120 |
 
 Parser targets (all `parser-mutational` legs of this run):
@@ -24,24 +24,24 @@ Parser targets (all `parser-mutational` legs of this run):
 |---|---:|---:|---:|
 | `cbor` | 704 | 0.0 | 0 |
 | `csr` | 1216 | 0.0 | 0 |
-| `h2` | 65632 | 4.0 | 0 |
-| `h2frame` | 322880 | 4.0 | 0 |
-| `h3frame` | 325312 | 4.0 | 0 |
-| `hpack` | 274112 | 4.0 | 0 |
-| `http1` | 66704 | 4.0 | 0 |
-| `http1resp` | 66576 | 4.0 | 0 |
+| `h2` | 83440 | 4.0 | 0 |
+| `h2frame` | 416640 | 4.0 | 0 |
+| `h3frame` | 413376 | 4.0 | 0 |
+| `hpack` | 353344 | 4.0 | 0 |
+| `http1` | 85440 | 4.0 | 0 |
+| `http1resp` | 80432 | 4.0 | 0 |
 | `json` | 1024 | 0.0 | 0 |
-| `mqtt` | 65104 | 4.0 | 0 |
+| `mqtt` | 79472 | 4.0 | 0 |
 | `msgpack` | 1056 | 0.0 | 0 |
-| `multipart` | 429632 | 4.0 | 0 |
+| `multipart` | 536896 | 4.0 | 0 |
 | `pem` | 832 | 0.0 | 0 |
-| `qpack` | 339904 | 4.0 | 0 |
-| `tls` | 35456 | 4.0 | 0 |
-| `tlscert` | 14656 | 4.0 | 0 |
-| `tlscli` | 55152 | 4.0 | 0 |
+| `qpack` | 428416 | 4.0 | 0 |
+| `tls` | 45800 | 4.0 | 0 |
+| `tlscert` | 21376 | 4.0 | 0 |
+| `tlscli` | 70832 | 4.0 | 0 |
 | `toml` | 800 | 0.0 | 0 |
-| `urlish` | 356096 | 4.0 | 0 |
-| `ws` | 55776 | 4.0 | 0 |
+| `urlish` | 452352 | 4.0 | 0 |
+| `ws` | 70016 | 4.0 | 0 |
 | `x509` | 832 | 0.0 | 0 |
 | `xml` | 704 | 0.0 | 0 |
 | `yaml` | 832 | 0.0 | 0 |
