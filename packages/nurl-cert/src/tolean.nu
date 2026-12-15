@@ -1199,6 +1199,33 @@ $ `coreir.nu`
 }
 
 // Is `ty` a result type (`{ i1, T, E }`)?
+// (AGORA-1187) Is `ty` an option, `{ i1, T }` with one member (not a
+// result's two)?
+@ __opt_ty s ty → b {
+    ? ! & ( __sw ty `{ i1, ` ) ( __ew ty ` }` ) { ^ F } {}
+    ^ ! ( __is_result ty )
+}
+
+// (AGORA-1187) Is variable `k` of function `p` named by no statement but
+// the `let` that binds it: no word `v<k>` or `v<k>/…`, and no `drop k`?
+@ __unnamed TlMod m i p i k → b {
+    : String ks ( __ns k )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) ( __eq ( __wd m p l 1 ) ( string_data ks ) ) { ^ F } {}
+        : ~ i j 0
+        ~ < j nw {
+            : s w ( __wd m p l j )
+            ? | ( __is_var w k ) ( __is_place_under w k ) { ^ F } {}
+            = j + j 1
+        }
+        = l + l 1
+    }
+    ^ T
+}
+
 @ __is_result s ty → b {
     ? ! & ( __sw ty `{ i1, ` ) ( __ew ty ` }` ) { ^ F } {}
     : String inner ( __sl ty 6 -2 )
@@ -2600,6 +2627,14 @@ $ `coreir.nu`
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `F` ) ( __eq ( __rw m t r off 3 ) `0` ) {
         // a result's error, its first variant's payload, lent
         ? & ( __vref w1 ) ( __is_result ( __vtyd m p ( __pint_from w1 1 ) `` ) ) {
+            : i x \ ( __pvar m t w1 )
+            ^ @ !String String { T ( __f1 `.getl %` ( string_data ( __ns x ) ) ) }
+        } {}
+        // (AGORA-1187) an option's `None` arm: no value, but nurlc binds its
+        // `_` to the payload's slot, and the binding is named nowhere else
+        // (no read, no drop): it is the `None` side, a number, lent
+        // (`.getl`). (C.Elab's payloadNoneP.)
+        ? & & ( __vref w1 ) != dest ( __nil ) & ( __opt_ty ( __vtyd m p ( __pint_from w1 1 ) `` ) ) ( __unnamed m p dest ) {
             : i x \ ( __pvar m t w1 )
             ^ @ !String String { T ( __f1 `.getl %` ( string_data ( __ns x ) ) ) }
         } {}

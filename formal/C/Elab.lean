@@ -3279,10 +3279,20 @@ def rhsScalar (c : Ctx) (n : W) (ops : List W) : M (List (Nat × Rhs) × Rhs) :=
     | [] => pure (pre, .expr .any)
     | _ => pure (pre, .expr (.add .any (.lt (es.foldl .add (.lit 0)) (.lit 0))))
 
+/-- (AGORA-1187, the translator's `__unnamed`) Is variable `k` named by no
+    statement but the `let` that binds it: no word `v<k>` or `v<k>/…`, and
+    no `drop k`? -/
+def payloadNoneB (body : List (List W)) (k : Nat) : Bool :=
+  body.all fun l =>
+    (match l with
+     | w0 :: w1 :: _ => !(w0 == kDrop && idOf w1 == some k)
+     | _ => true) &&
+    l.all fun w => !(vref w == some k || startsW w (placeW k))
+
 /-- `payload w vn z …` (`rhsS`): an option's payload where its `T` arm
     matched (`vn` is `T`), a result's error (`F`), or a data enum's
     payload in the arm of its variant `vn`. -/
-def rhsPayload (c : Ctx) (w vn z : W) : M (List (Nat × Rhs) × Rhs) :=
+def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
   -- (AGORA-1187) by the variable's type first, as the translator
   -- dispatches: a data enum's variant named `T` or `F` is its own
   if (match vref w with
@@ -3325,7 +3335,16 @@ def rhsPayload (c : Ctx) (w vn z : W) : M (List (Nat × Rhs) × Rhs) :=
     -- any program since AGORA-1187, as the translator reads it)
     if z == kZero then
       match vref w with
-      | some y => if isResultB (wordOf (tyD c.rvars y kEmpty)) then pure ([], .getl (c.var y)) else M.fail
+      | some y =>
+        let cs := wordOf (tyD c.rvars y kEmpty)
+        if isResultB cs then pure ([], .getl (c.var y))
+        -- (AGORA-1187) an option's `None` arm: no value, but nurlc binds
+        -- its `_` to the payload's slot, named nowhere else (`payloadNoneB`):
+        -- the `None` side, a number, lent (the translator's same rule)
+        else if prefixN optHeadB cs && prefixN optTailRevB cs.reverse &&
+            (match dest with | some d => payloadNoneB c.body d | none => false) then
+          pure ([], .getl (c.var y))
+        else M.fail
       | none => M.fail
     else M.fail
   else M.fail
@@ -3368,7 +3387,7 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
       | [] => M.fail
     else if h == kPayload then
       match t with
-      | w :: vn :: z :: _ => rhsPayload c w vn z
+      | w :: vn :: z :: _ => rhsPayload c w vn z dest
       | _ => M.fail
     else M.fail
 
