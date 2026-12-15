@@ -56087,6 +56087,17 @@ unsafe @ __slice_len_comma s t → b {
     ^ v
 }
 
+// (AGORA-1251) The first of the releases `en` (four words each, `ne` of
+// them) from `b` on that is not of kind `kd`; `ne` if none.
+@ __drop_kind_end ( Vec i ) en i ne i b i kd → i {
+    : ~ i k b
+    ~ < k ne {
+        ? != ( vec_at [i] en + * k 4 1 ) kd { ^ k } {}
+        = k + k 1
+    }
+    ^ ne
+}
+
 // Where the word of `lv` (length `n`) that starts at `p` ends.
 @ __drop_word_end ( Slice u ) lv i n i p → i {
     : ~ i k p
@@ -56274,12 +56285,9 @@ unsafe @ __slice_len_comma s t → b {
         ~ < k ne { ( vec_push [i] ord k ) = k + k 1 }
     } {
         // (the kinds' ranges: pushed one kind after another)
-        : ~ i b1 0
-        ~ & < b1 ne == 0 ( vec_at [i] en + * b1 4 1 ) { = b1 + b1 1 }
-        : ~ i b2 b1
-        ~ & < b2 ne == 1 ( vec_at [i] en + * b2 4 1 ) { = b2 + b2 1 }
-        : ~ i b3 b2
-        ~ & < b3 ne == 2 ( vec_at [i] en + * b3 4 1 ) { = b3 + b3 1 }
+        : i b1 ( __drop_kind_end en ne 0 0 )
+        : i b2 ( __drop_kind_end en ne b1 1 )
+        : i b3 ( __drop_kind_end en ne b2 2 )
         : ~ i c0 - b1 1
         : ~ i c1 b1
         : ~ i c2 - b3 1
@@ -56287,10 +56295,21 @@ unsafe @ __slice_len_comma s t → b {
         ~ < k ne {
             : ~ i best -1
             : ~ i br -2
+            // (each list's head read only while the list has one: `&`
+            // evaluates both its operands)
             ? >= c0 0 { = best c0 = br ( vec_at [i] en * c0 4 ) } {}
-            ? & < c1 b2 > ( vec_at [i] en * c1 4 ) br { = best c1 = br ( vec_at [i] en * c1 4 ) } {}
-            ? & >= c2 b2 > ( vec_at [i] en * c2 4 ) br { = best c2 = br ( vec_at [i] en * c2 4 ) } {}
-            ? & < c3 ne > ( vec_at [i] en * c3 4 ) br { = best c3 = br ( vec_at [i] en * c3 4 ) } {}
+            ? < c1 b2 {
+                : i r1 ( vec_at [i] en * c1 4 )
+                ? > r1 br { = best c1 = br r1 } {}
+            } {}
+            ? >= c2 b2 {
+                : i r2 ( vec_at [i] en * c2 4 )
+                ? > r2 br { = best c2 = br r2 } {}
+            } {}
+            ? < c3 ne {
+                : i r3 ( vec_at [i] en * c3 4 )
+                ? > r3 br { = best c3 = br r3 } {}
+            } {}
             ( vec_push [i] ord best )
             ? == best c0 { = c0 - c0 1 } {}
             ? & < c1 b2 == best c1 { = c1 + c1 1 } {}
