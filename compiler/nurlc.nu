@@ -133736,6 +133736,10 @@ unsafe @ __dce_print_range i from i to → v {
     // its own `Vec__T`; __vctl_ty asks the template's trusted file and the
     // one `i8*` field)
     ? ! ( __vctl_ty ( nurl_str_slice ln p0 - q0 p0 ) ) { ^ `` } {}
+    // (and the library's accessor: a function of the program's spelled
+    // `vec_at_loc__T` over the library's Vec is code of its own, which the
+    // copy would replace by an element read — CodeRabbit, github#2896)
+    ? ( __rv_user_call ln ) { ^ `` } {}
     ? == k 0 { ^ ( nurl_str_slice ln p0 - q0 p0 ) } {}
     : i p1 + q0 1
     : i q1 ( __rv_name_end lv n + p1 1 )

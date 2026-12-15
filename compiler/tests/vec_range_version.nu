@@ -18,7 +18,7 @@
 // keeps. A scalar element is read or written in the copy as it is; any
 // other stays a call (AGORA-1276).
 // Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4, -1, 1017, 36, 8, -1, 6, 360,
-// 0, 105, 27, 19, 630, 8 and 2.
+// 0, 105, 27, 19, 630, 8, 2 and 43.
 
 $ `stdlib/core/vec.nu`
 
@@ -229,6 +229,18 @@ $ `stdlib/core/vec.nu`
     ^ # i s
 }
 
+// scalar puts in place: a double and a float element, each a computed
+// value, and a number as it is (AGORA-1276)
+@ scale ( Vec f ) v ( Vec f32 ) w ( Vec i ) c i n → v {
+    : ~ i k 0
+    ~ < k n {
+        ( vec_put [f] v k * 0.5 # f k )
+        ( vec_put [f32] w k # f32 * 2.0 # f k )
+        ( vec_put [i] c k 7 )
+        = k + k 1
+    }
+}
+
 // a bool element stays a call, told its index is in range: only an
 // integer or a float element is read in place
 @ bsum ( Vec b ) v i n → i {
@@ -301,5 +313,16 @@ $ `stdlib/core/vec.nu`
     : ( Vec b ) bv ( vec_new [b] )
     ( vec_push [b] bv T ) ( vec_push [b] bv F ) ( vec_push [b] bv T )
     ( nurl_println ( nurl_str_int ( bsum bv 3 ) ) )
+    : ( Vec f ) sv ( vec_zeroed [f] 4 )
+    : ( Vec f32 ) sw ( vec_zeroed [f32] 4 )
+    : ( Vec i ) sc ( vec_zeroed [i] 4 )
+    ( scale sv sw sc 4 )
+    : ~ f st 0.0
+    = r 0
+    ~ < r 4 {
+        = st + + + st ( vec_at [f] sv r ) # f ( vec_at [f32] sw r ) # f ( vec_at [i] sc r )
+        = r + r 1
+    }
+    ( nurl_println ( nurl_str_int # i st ) )
     ^ 0
 }

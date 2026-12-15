@@ -84,13 +84,14 @@ cnt() { grep -cE -- "$2" "$1"; }
 DIRECT='^  %r[0-9]+ = call i8\* @nurl_vctl_data\(i8\* %r[0-9]+\)$'
 STATED='^  call void @llvm.assume\(i1 %r[0-9]+\)$'
 
-for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum gather_guarded rows_sum fsum bsum; do
+for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum gather_guarded rows_sum fsum bsum scale; do
     fn "$WORK/a.ll" "$f" > "$WORK/$f.ll"
     eq "$f: one guard" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rvg:$')" 1
     case "$f" in paint|block_find) heads=2 ;; *) heads=1 ;; esac
     eq "$f: one copy ($heads loop head(s))" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rv:$')" "$heads"
     eq "$f: the entry branches to the guard" "$(cnt "$WORK/$f.ll" '^  br label %loop_check_[0-9]+\.rvg$')" 1
-    eq "$f: the guard reads the length" "$(cnt "$WORK/$f.ll" '= call i64 @nurl_vctl_get\(i8\* %r[0-9]+, i64 1\)$')" 1
+    case "$f" in scale) nl=3 ;; *) nl=1 ;; esac
+    eq "$f: the guard reads the length ($nl Vec(s))" "$(cnt "$WORK/$f.ll" '= call i64 @nurl_vctl_get\(i8\* %r[0-9]+, i64 1\)$')" "$nl"
     eq "$f: the guard picks the copy or the loop" "$(cnt "$WORK/$f.ll" '^  br i1 %r[0-9]+, label %(loop_check_[0-9]+)\.rv, label %loop_check_[0-9]+$')" 1
 done
 eq "fill: its one access is read in place" "$(cnt "$WORK/fill.ll" "$DIRECT")" 1
@@ -99,6 +100,10 @@ eq "gather: the index list's access is read in place, the lookup not" "$(cnt "$W
 eq "gather: both accesses are in the copy" "$(awk '/^loop_check_[0-9]+\.rv:$/{on=1} on && /^loop_check_[0-9]+:$/{on=0} on && /@__nurl_fn\.vec_at_loc__i64\(|@nurl_vctl_data\(/{n++} END{print n+0}' "$WORK/gather.ll")" 2
 eq "fsum (an f64 element): no assume" "$(cnt "$WORK/fsum.ll" "$STATED")" 0
 eq "fsum: the element is loaded as a double" "$(cnt "$WORK/fsum.ll" '= load double, double\* %r[0-9]+, !tbaa !94$')" 1
+eq "scale: a double stored in place" "$(cnt "$WORK/scale.ll" '^  store double %r[0-9]+, double\* %r[0-9]+, !tbaa !94$')" 1
+eq "scale: a float stored in place" "$(cnt "$WORK/scale.ll" '^  store float %r[0-9]+, float\* %r[0-9]+, !tbaa !94$')" 1
+eq "scale: a number stored in place as it is" "$(cnt "$WORK/scale.ll" '^  store i64 7, i64\* %r[0-9]+, !tbaa !94$')" 1
+eq "scale: no assume" "$(cnt "$WORK/scale.ll" "$STATED")" 0
 eq "bsum (a bool element): its access is stated" "$(cnt "$WORK/bsum.ll" "$STATED")" 1
 eq "bsum: and read in place nowhere" "$(cnt "$WORK/bsum.ll" "$DIRECT")" 0
 for f in col_sum col_find; do
@@ -162,7 +167,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi
@@ -174,7 +179,7 @@ fi
 # copy's: 2, 2, 2 and 4.)
 # shellcheck disable=SC2086  # (a flag list)
 if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
-    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1 paint:1 block_find:1 paint_weighted:1 sum_to:1 spread:1 wrap_sum:1 gather_guarded:3 rows_sum:2 fsum:1 bsum:1; do
+    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1 paint:1 block_find:1 paint_weighted:1 sum_to:1 spread:1 wrap_sum:1 gather_guarded:3 rows_sum:2 fsum:1 bsum:1 scale:3; do
         fn "$WORK/a.opt.ll" "${e%%:*}" > "$WORK/opt_${e%%:*}.ll"
         eq "${e%%:*} at -O2: the copy keeps no index check" \
             "$(cnt "$WORK/opt_${e%%:*}.ll" 'call .*@__nurl_fn\.__vec_index_panic_at__')" "${e#*:}"
@@ -221,6 +226,40 @@ elif build "$WORK/s.ll" "$WORK/shrink"; then
     else bad "and stops at the first index past the new end" "exit $rc: $(head -2 "$WORK/s.out" | tr '\n' ' ')"; fi
 else
     bad "the shrinking loop builds" "$(tail -3 "$WORK/build.log")"
+fi
+
+# A function of the program's own spelled like the library's accessor
+# (`vec_at_loc__i64`, over the library's Vec) is its own code: no access,
+# so no guard and no copy, and its body runs (CodeRabbit on github#2896).
+cat > "$WORK/ua.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+@ vec_at_loc__i64 ( Vec i ) v i k s at → i { ^ + k 100 }
+
+@ sum3 ( Vec i ) v → i {
+    : ~ i s 0
+    : ~ i k 0
+    ~ < k 3 {
+        = s + s ( vec_at_loc__i64 v k `` )
+        = k + k 1
+    }
+    ^ s
+}
+
+@ main → i {
+    : ( Vec i ) v ( vec_zeroed [i] 3 )
+    ( nurl_println ( nurl_str_int ( sum3 v ) ) )
+    ^ 0
+}
+NU
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/ua.nu") > "$WORK/ua.ll" 2> "$WORK/ua.err" \
+    || bad "the program's own vec_at_loc__i64 compiles" "$(head -3 "$WORK/ua.err")"
+eq "the program's own vec_at_loc__i64: no guard" "$(cnt "$WORK/ua.ll" '^loop_check_[0-9]+\.rvg:$')" 0
+if [ -z "$RUNTIME_O" ]; then :
+elif build "$WORK/ua.ll" "$WORK/ua"; then
+    eq "and its body runs" "$("$WORK/ua" 2>&1)" 303
+else
+    bad "the program's own vec_at_loc__i64 builds" "$(tail -3 "$WORK/build.log")"
 fi
 
 # A fact one-sided on a sum says nothing of its operand: the words wrap,
