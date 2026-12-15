@@ -1,0 +1,40 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_line_numbers_across_index_runs.nu:14:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ a14 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:16:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ a16 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:18:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ a18 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:30:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ b30 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:32:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ b32 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:34:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ b34 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:46:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ c46 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:48:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ c48 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:50:25: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ c50 → i { ^ + 1 `x` }
+                        ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:254:26: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ d254 → i { ^ + 1 `x` }
+                         ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:256:26: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ d256 → i { ^ + 1 `x` }
+                         ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:258:26: error: operator mixes a pointer/string and a non-pointer operand: left is 'i64', right is 'i8*' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)
+@ d258 → i { ^ + 1 `x` }
+                         ^
+error: aborting due to 12 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
