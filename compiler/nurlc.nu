@@ -11229,6 +11229,32 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // the read's flag: vetoed, `^ . ( mkb ) s` was a lend to every caller
     // and leaked; agora #936.)
     { ? & ( mem_is_slice_ty lt ) ! ret_tf_slice { ( nurl_sym_set_deep syms `__fn_ret_slice_mixed__` `1` ) } {} }
+    // (AGORA-1291) `^ x` of a `: ~` binding bound as a borrow and given a
+    // value of its own on some path (`: ~ String x p  ? c { = x ( mk ) }
+    // {}  ^ x`): its drop flag says per run whether it holds its own value
+    // - the answer, so this function answers per call. Taken for the
+    // borrow it began as, the fresh value went to the caller as a lend and
+    // no one released it.
+    // (…bound from a parameter it lends whole, `__agg_lends__`, or from a
+    // borrow, `__last_value_borrow__`: the lend is recorded below, and the
+    // answer is the flag, not the lend's "false")
+    : ~ b __mx_bit F
+    ? & & & ( is_ident_tok ret_first_tt ) ! ret_bind_bit | != 0 ( nurl_sym_len syms `__last_value_borrow__` ) != 0 ( nurl_sym_len syms `__agg_lends__` ) != 0 ( nurl_sym_len2 syms ret_first_val `__mutable` ) {
+        : s __mxp ( mem_udrop_ptr_of syms ret_first_val )
+        // (only where a value was written to it on some path so far, its
+        // flag with it (`__mostw`), that may be storage of its own (`__most`
+        // holding `!`): a cursor only changed in place stays the borrow it
+        // began as, its callers unchanged)
+        : s __mxm ( nurl_sym_get2 syms __mxp `__most` )
+        ? & & & != 0 ( nurl_str_len __mxp ) != 0 ( nurl_sym_len2 syms __mxp `__live` ) != 0 ( nurl_sym_len2 syms __mxp `__mostw` ) ( __ost_fresh ( str_skip_word __mxm ) ) {
+            = __mx_bit T
+            = hbit ( mem_udrop_flag_get syms cg __mxp )
+            = __rost_reg ( nurl_str_cat hbit `` )
+            = __rost ( __ost_of_ident syms ret_first_val )
+            = ret_bind_bit T
+            ( mem_hown_mark_dyn syms )
+        } {}
+    } {}
     // Borrow provenance: if the returned value is a borrow (derived from a
     // parameter), this function returns a borrow — callers must NOT
     // auto-drop a `:`-binding off it. (Unless it was copied on the way out.)
@@ -11290,7 +11316,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         }
     } {}
     : b __al_keep & & ! __rb_read ! __al_un | ret_bind_bit & == ret_first_tt TT_AT != 0 ( nurl_sym_len syms `__agg_take_own__` )
-    ? | | __al_un != 0 ( nurl_sym_len syms `__agg_lends_call__` ) __rb_read
+    ? & ! __mx_bit | | __al_un != 0 ( nurl_sym_len syms `__agg_lends_call__` ) __rb_read
     // (…a field of a `??` payload taken out of its slot or copied above is
     // the caller's on the runs it was, ret_pl_own: answered lent there, the
     // caller never freed it — agora #553.)
@@ -11305,7 +11331,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // are cleared, as `^ . p f` answers (ret_pfield). Answered "lent", the
     // caller dropped nothing of what it had handed in, agora AGORA-995.
     : ~ b __aw_sinkbit F
-    ? & & & & __al_un ! __al_keep ! ret_pl_copied == 0 ( nurl_sym_len syms `__agg_lends_part__` ) == 0 ( nurl_sym_len syms `__agg_lends_call__` ) {
+    ? & & & & & __al_un ! __mx_bit ! __al_keep ! ret_pl_copied == 0 ( nurl_sym_len syms `__agg_lends_part__` ) == 0 ( nurl_sym_len syms `__agg_lends_call__` ) {
         : ~ s __awo ``
         : ~ s __awr2 ( nurl_sym_get syms `__agg_whole__` )
         : s __awself ( nurl_sym_get syms `__fn_self_name__` )
