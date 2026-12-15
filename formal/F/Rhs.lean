@@ -222,6 +222,8 @@ inductive VRhs where
   | text (ps : List TPart)      -- AGORA-1117: a fresh string of the pieces' bytes, in order
   | view (y : Var)              -- AGORA-1022: `string_data` / a text lent to a call: a view of
                                 -- the whole buffer an owned `Vec` or text holds
+  | slit (bs : List Nat)        -- AGORA-1252: a literal's text, bound as its static text
+                                -- (A2's `Rhs.slit`): a view of a fresh static block
 deriving DecidableEq, Repr
 
 def VRhs.erase : VRhs → Rhs
@@ -241,6 +243,7 @@ def VRhs.erase : VRhs → Rhs
   | .pop y => .pop y
   | .text _ => .new .int
   | .view y => .view y
+  | .slit bs => .slit bs
 
 /-- Does the right-hand side hold a checked operator? -/
 def VRhs.checks : VRhs → Bool
@@ -294,12 +297,27 @@ def dataOf (m : Mem) (d : Nat) : Nat → Option (List Val)
     | some ⟨true, some (.node _ _ d' es)⟩ => if d' = d then some es else dataOf m d i
     | _ => dataOf m d i
 
+/-- AGORA-1252: the elements of the buffer `d` of a literal's static text, in
+    a block below `k` (A2's `DataAt`, its block case). -/
+def staticData (m : Mem) (d : Nat) : Nat → Option (List Val)
+  | 0 => none
+  | k + 1 => match m.blk k with
+    | some ⟨_, .static, some (.node _ _ d' es)⟩ => if d' = d then some es else staticData m d k
+    | _ => staticData m d k
+
+/-- The elements of the buffer `d` a view reads: an owned binding's, or a
+    literal's static text's. -/
+def viewData (m : Mem) (d : Nat) : Option (List Val) :=
+  match dataOf m d m.nv with
+  | some es => some es
+  | none => staticData m d m.nid
+
 /-- The bytes of a text piece in a store. -/
 def TPart.bytes (m : Mem) : TPart → Option (List Nat)
   | .lit bs => some bs
   | .str y => match m.st y with
     | some ⟨_, some (.node _ _ _ es)⟩ => intsOf es
-    | some ⟨false, some (.view d o l)⟩ => match dataOf m d m.nv with
+    | some ⟨false, some (.view d o l)⟩ => match viewData m d with
       | some es => intsOf ((es.drop o).take l)
       | none => none
     | _ => none
@@ -313,6 +331,13 @@ def textBytes (m : Mem) : List TPart → Option (List Nat)
   | p :: ps => match p.bytes m, textBytes m ps with
     | some a, some b => some (a ++ b)
     | _, _ => none
+
+/-- The store a literal's static text leaves (A2's `EvalR.slit`): its bytes
+    a node at two fresh addresses, in a fresh static block. -/
+def slitStore (m : Mem) (bs : List Nat) : Mem :=
+  { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 3,
+           blk := upd m.blk (m.nid + 2)
+             (some ⟨.vec .int, .static, some (.node .int m.nid (m.nid + 1) (bs.map .int))⟩) }
 
 /-- **The right-hand side's evaluator.** -/
 def VRhs.eval (m : Mem) : VRhs → Option RVal
@@ -382,6 +407,9 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
   | .view y => match ownVec m y with
     | some (_, _, d, es) => some (.ok (.view d 0 es.length) false m)
     | none => none
+  | .slit bs => match m.blk (m.nid + 2) with
+    | none => some (.ok (.view (m.nid + 1) 0 bs.length) false (slitStore m bs))
+    | some _ => none
 
 theorem takeVal_sound {m : Mem} {y : Var} {v : Val} {m1 : Mem} (h : takeVal m y = some (v, m1)) :
     TakeVal m y v m1 ∧ Val.flat v = true ∧ m1.blk = m.blk := by
@@ -407,9 +435,10 @@ theorem flatAt_sound {m : Mem} {y : Var} {o : Bool} {v : Val} (h : flatAt m y = 
 /-- **Soundness**: a value the evaluator gives is the one A2's `EvalR` gives
     for the erased right-hand side, of this cut's values, with the store's
     blocks as they were. -/
-theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
+theorem VRhs.eval_sound_blk {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem} (hn : ∀ bs, r ≠ .slit bs)
     (h : r.eval m = some (.ok v o m')) : EvalR m r.erase (.ok v o m') ∧ Val.simple v = true ∧ m'.blk = m.blk := by
   cases r with
+  | slit bs => exact absurd rfl (hn bs)
   | expr e =>
     simp only [VRhs.eval] at h; split at h
     · rename_i n he; cases h; exact ⟨.expr (VExpr.eval_sound he), rfl, rfl⟩
@@ -562,12 +591,30 @@ theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       · cases h
     · cases h
 
+/-- **Soundness**: a value the evaluator gives is the one A2's `EvalR` gives
+    for the erased right-hand side, of this cut's values. -/
+theorem VRhs.eval_sound {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
+    (h : r.eval m = some (.ok v o m')) : EvalR m r.erase (.ok v o m') ∧ Val.simple v = true := by
+  cases r with
+  | slit bs =>
+    simp only [VRhs.eval] at h
+    split at h
+    · rename_i hb
+      simp only [Option.some.injEq, RVal.ok.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact ⟨.slit hb, rfl⟩
+    · cases h
+  | _ =>
+    obtain ⟨h1, h2, -⟩ := VRhs.eval_sound_blk (fun _ hc => by cases hc) h
+    exact ⟨h1, h2⟩
+
 /-- A right-hand side that panics holds a checked operator (its panic point
     is the guard's, `F.guard`), or A2's `EvalR` panics there itself (a match
     on the other variant). -/
 theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.panic p)) :
     r.checks = true ∨ EvalR m r.erase .panic := by
   cases r with
+  | slit bs => simp only [VRhs.eval] at h; split at h <;> cases h
   | expr e =>
     left
     simp only [VRhs.eval] at h; split at h
@@ -660,6 +707,7 @@ def VRhs.rename (ρ : Var → Var) : VRhs → VRhs
   | .pop y => .pop (ρ y)
   | .text ps => .text (ps.map (TPart.rename ρ))
   | .view y => .view (ρ y)
+  | .slit bs => .slit bs
 
 theorem VRhs.erase_rename (ρ : Var → Var) (r : VRhs) : (r.rename ρ).erase = r.erase.rename ρ := by
   cases r <;> simp [VRhs.rename, VRhs.erase, Rhs.rename, VExpr.erase_rename]

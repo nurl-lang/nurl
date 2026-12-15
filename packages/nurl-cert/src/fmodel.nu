@@ -1160,6 +1160,14 @@ $ `tolean.nu`
     : i vi ( __fm_vpix ir fi )
     : String vt ( __fm_vfntext head vi )
     ? == 0 ( string_len vt ) { ^ @ !String String { F ( string_from `no term of the function` ) } } {}
+    // AGORA-1252: a body that binds a view (a literal's static text, or a
+    // view of a buffer it owns) sweeps, at that binding's end, the blocks
+    // the view referred to; an equation for every store of its arguments
+    // would claim that no block of the store it was given is freed
+    // (F.Frame), which holds only of a swept store, and the equation does
+    // not assume one. No equation is claimed for it.
+    ? | >= ( nurl_str_find ( string_data vt ) `(.slit ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.view ` ) 0 {
+        ^ @ !String String { F ( string_from `a view bound in the body` ) } } {}
     : String vn ( string_from `vfn` ) ( string_push_int vn vi )
     : ( Vec String ) bodies ( __fm_loopbodies ( string_data vt ) )
     // the IR's loops and calls, in the order they run: a loop (no loop, call
@@ -1599,7 +1607,7 @@ $ `tolean.nu`
 // C.certOK2B P entry 1 = true` (Cert.verdict's form: the verified checker
 // accepts P, so C.Cert's M.safe and M.leak hold of it).
 @ fm_vterm_text s text i mode → !String String {
-    : String plain \ ( tolean_translate_vir text )
+    : String plain \ ( tolean_translate text )
     : String vals \ ( tolean_translate_values text )
     : ~ String v ( string_replace vals `def fn` `def vfn` )
     = v ( string_replace v `: Fn :=` `: F.VFn :=` )
@@ -1632,7 +1640,7 @@ $ `tolean.nu`
 // `Rhs` and `Stmt` less F's `VRhs` and `VStmt`, formal/A2/Syntax.lean,
 // formal/F): a program whose term holds one has no model of F's.
 @ __fm_unrun s w → b {
-    : ( Slice u ) t ( slice_of_str `borrow sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take slit free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
+    : ( Slice u ) t ( slice_of_str `borrow sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
     : ( Slice u ) x ( slice_of_str w )
     : i n ( slice_len [u] t )
     : i nx ( slice_len [u] x )

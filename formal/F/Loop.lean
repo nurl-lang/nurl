@@ -187,7 +187,11 @@ theorem runO_mono (VP : VProg) : ∀ (k j : Nat) (m : Mem) (o : List Nat) (s : V
       · rfl
       · rename_i heq1 heq2
         rw [heq1, heq2] at h; simp only at h
-        rw [ih _ _ _ (closeScope_ne_fuel h)]
+        split
+        · rename_i hlt
+          simp only [hlt, ite_true] at h
+          rw [ih _ _ _ (closeScope_ne_fuel h)]
+        · rfl
       · rfl
     | ite c a b =>
       simp only [runO] at h ⊢
