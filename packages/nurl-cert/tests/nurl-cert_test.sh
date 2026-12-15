@@ -2495,6 +2495,10 @@ else bad "tv: a value join's phi (AGORA-1280)"; fi
 # return: the caller's select on the bit right after the call picks null, no
 # run-time hand-over owner; one that may publish "owned" stays a hand-over
 TRS="$TP/tv_ret_owned_bit_probes.sums"
+# (after its 0, the callee publishes 1 in a call spelled with a carriage
+# return, made here: the last call, as the reader takes calls, is that one)
+awk '{ print } /call void @__nurl_ret_owned_pub\(i1 true, i64 %r2\)/ { printf "  call\rvoid @nurl_ret_owned_set(i64 1)\n" }' \
+    "$TP/tv_ret_owned_bit_published_zero.llir" > "$TMP/tv_ret_owned_bit_carriage_return.llir"
 tvr_rc() { local out rc; out=$("$C" tv "$1" --sums "$TRS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
 if tvr_rc "$TP/tv_ret_owned_bit_published_zero.llir" 0 "validated 3, unsupported 0, mismatch 0" \
     && tvr_rc "$TP/tv_ret_owned_bit_published_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
@@ -2502,8 +2506,9 @@ if tvr_rc "$TP/tv_ret_owned_bit_published_zero.llir" 0 "validated 3, unsupported
     && tvr_rc "$TP/tv_ret_owned_bit_slot_address_stored.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
     && tvr_rc "$TP/tv_ret_owned_bit_loaded_before_its_store.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
     && tvr_rc "$TP/tv_ret_owned_bit_second_return_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
-    && tvr_rc "$TP/tv_ret_owned_bit_slot_stored_one_tab_spaced.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
-    ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, or a second return that publishes 1, does (AGORA-1251)"
+    && tvr_rc "$TP/tv_ret_owned_bit_slot_stored_one_tab_spaced.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tvr_rc "$TMP/tv_ret_owned_bit_carriage_return.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
+    ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, a second return or a last call (a carriage return in it) that publishes 1, does (AGORA-1251)"
 else bad "tv: the run-time ownership bit a callee publishes (AGORA-1251)"; fi
 TCS="$TP/tv_clo_probes.sums"
 tvc_rc() { local out rc; out=$("$C" tv "$1" --sums "$TCS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }

@@ -1597,11 +1597,13 @@ $ `tv_core.nu`
             : LlRet pr ( ll_parse_ret ( string_data ( vec_at [String] ls ri ) ) )
             ? . pr is_ret {
                 = nret + nret 1
-                // (the last call before it, past comments)
+                // (the last call before it, as the reader takes calls, past
+                // comments)
                 : ~ i k - ri 1
                 : ~ i ci -1
                 ~ & >= k 0 < ci 0 {
-                    ? >= ( nurl_str_find ( string_data ( __tv_sp_line ( vec_at [String] ls k ) ) ) `call ` ) 0 { = ci k } {}
+                    : LlCall kc ( ll_parse_call ( string_data ( vec_at [String] ls k ) ) )
+                    ? . kc has_callee { = ci k } {}
                     = k - k 1
                 }
                 ? < ci 0 { ^ F } {}
@@ -1624,8 +1626,9 @@ $ `tv_core.nu`
     ^ > nret 0
 }
 
-// (AGORA-1251) Line `l` trimmed, each tab a space: the reader keeps a line's
-// tabs, and a word it reads may end at one (review of github#2874).
+// (AGORA-1251) Line `l` trimmed, each byte the reader takes for blank space
+// (`ll_is_ws`: tab, carriage return, line feed) a space: the reader keeps
+// them in a line, and a word it reads may end at any (review of github#2874).
 @ __tv_sp_line String l → String {
     : String t ( string_trim l )
     : ( Slice u ) b ( string_bytes t )
@@ -1634,7 +1637,7 @@ $ `tv_core.nu`
     : ~ i k 0
     ~ < k n {
         : u c ( slice_at [u] b k )
-        ? == c 9 { ( string_push_char o 32 ) } { ( string_push_char o c ) }
+        ? ( ll_is_ws c ) { ( string_push_char o 32 ) } { ( string_push_char o c ) }
         = k + k 1
     }
     ^ o
