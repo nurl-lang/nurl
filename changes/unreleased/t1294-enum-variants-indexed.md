@@ -1,0 +1,7 @@
+### Performance
+
+- **The ownership engine reaches an enum's variant directly, by number or by name** (AGORA-1294). The engine's type layer stores an enum's variants one after another: each one's name, its payload count, then its payload types. To reach variant `v`, `__et_variant_at` stepped over the `v` variants before it. Every walk over an enum's variants calls it for each one: whether a type reaches a destructor, owns a handle, can hold a view or is all scalars, and the release of an enum value. So each of those walks was quadratic in the variant count. `et_variant_n` and `et_variant_ty` looked a variant up by name with such a walk, a quadratic walk for every lookup.
+  - `et_of` now keeps where each variant begins, in a row of its own (`g_et_vo`, which the type's new `ET_VO` word points into). Reaching a variant by number is one read.
+  - `et_of` also indexes the variants by (type, name), keeping the first one of a name as the walk from the start found it, the way AGORA-1272 indexed struct fields. A lookup by name is one map probe.
+  - `et_of` walks the variant list with a cursor, and so does `count_words`. Their `str_first_word` / `str_skip_word` walk copied the rest of the list at every step.
+  - The engine answers exactly as before: the compiler's output is byte-identical. On an enum of 32 000 variants matched arm by arm, the compile goes 16.6 s → 14.8 s. The rest of that compile's growth lies outside the type layer.

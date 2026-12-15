@@ -395,6 +395,8 @@ $ `stdlib/core/slice.nu`
 : ~ i g_et_w -1  // …their lists: fields (name, type), variants (name, payload count, types), each word an interned string
 : ~ i g_et_ix -1  // a type (interned) → its number + 1
 : ~ i g_et_fx -1  // a struct's field by name: (type number, field name) → its index + 1 (et_field)
+: ~ i g_et_vo -1  // where each enum variant's words begin in g_et_w, a type's in a row from its ET_VO (__et_variant_at)
+: ~ i g_et_vx -1  // an enum's variant by name: (type number, variant name) → its number + 1 (__et_variant_named)
 : ~ i g_et_seen -1  // the named types a question about a type is inside of (a type that holds itself)
 : ~ i g_et_seen_base 0  // …where the question being answered began in it
 : ~ i g_et_low 0  // …the lowest place on it a type met again was at (__et_low_open)
@@ -428,7 +430,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_etn_star 0
 : ~ i g_etn_T 0
 : ~ i g_etn_F 0
-: i ET_W 12
+: i ET_W 13
 : i ET_NAME 0
 : i ET_KIND 1
 : i ET_E1 2  // what it is a container of (an element, a payload, a pointee), a type number; -1 none
@@ -441,6 +443,7 @@ $ `stdlib/core/slice.nu`
 : i ET_V 9  // its variants in g_et_w: name, payload count, the payload types
 : i ET_V_N 10
 : i ET_MEMO 11  // answers kept: bit 2k "asked", bit 2k+1 the answer (ETM_*)
+: i ET_VO 12  // where its variants' places begin in g_et_vo
 : i EK_SCALAR 0
 : i EK_S 1  // a raw string
 : i EK_PTR 2
@@ -13748,6 +13751,7 @@ unsafe @ eng_keep_fn → v {
     = g_etn_Deque ( __core_in `Deque` ) = g_etn_Set ( __core_in `Set` )
     = g_etn_star ( __core_in `*` ) = g_etn_T ( __core_in `T` ) = g_etn_F ( __core_in `F` )
     = g_et ( wv_new ) = g_et_w ( wv_new ) = g_et_ix ( im_new ) = g_et_seen ( wv_new ) = g_et_fx ( im_new )
+    = g_et_vo ( wv_new ) = g_et_vx ( im_new )
 }
 
 @ __et_scalar_name i n → b {
@@ -13825,16 +13829,31 @@ unsafe @ eng_keep_fn → v {
         = fi + fi 1
     }
     // variants
+    // (Each one's place in g_et_w goes in a row of g_et_vo, and its name
+    // into g_et_vx: a variant is reached at once, by number or by name.
+    // Stepping over the ones before it made every walk over an enum
+    // quadratic in its variants and a lookup by name a quadratic walk of
+    // its own, AGORA-1294. The list is walked by a cursor, the walk
+    // count_words counts, as str_first_word / str_skip_word walked it
+    // copying the rest of the list at every step.)
     : s vl ? != 0 ( nurl_str_len ln ) ( nurl_sym_get2 syms ln `__variants` ) ``
     ( wv_put g_et + * t ET_W ET_V ( wv_len g_et_w ) )
-    ( wv_put g_et + * t ET_W ET_V_N ( count_words vl ) )
-    : ~ s rest ( nurl_str_cat vl `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vname ( str_first_word rest )
-        = rest ( str_skip_word rest )
+    ( wv_put g_et + * t ET_W ET_VO ( wv_len g_et_vo ) )
+    : i vln ( nurl_str_len vl )
+    : ~ i vp 0
+    : ~ i vi 0
+    ~ < vp vln {
+        : i ve ( __word_end vl vln vp )
+        : s vname ( __span_dup vl vp ve )
+        = vp ? < ve vln + ve 1 ve
         : i pn0 ( nurl_sym_int2 syms vname `__paycount` )
         : i pn ? < pn0 0 0 pn0
-        ( wv_push g_et_w ( __core_in vname ) )
+        : i vnm ( __core_in vname )
+        ( wv_push g_et_vo ( wv_len g_et_w ) )
+        : i vkey | << t 32 vnm
+        ? == 0 ( im_get g_et_vx vkey 0 ) { ( im_put g_et_vx vkey + vi 1 ) } {}
+        = vi + vi 1
+        ( wv_push g_et_w vnm )
         ( wv_push g_et_w pn )
         : ~ i pi 0
         ~ < pi pn {
@@ -13842,6 +13861,7 @@ unsafe @ eng_keep_fn → v {
             = pi + pi 1
         }
     }
+    ( wv_put g_et + * t ET_W ET_V_N vi )
     // what it is, in the engine's terms
     ? == c0 123 {
         : i f0 ? > nf 0 ( wv_at g_et_w + ( et_at t ET_F ) 1 ) 0
@@ -13915,12 +13935,16 @@ unsafe @ eng_keep_fn → v {
     ^ ( et_field_ty t - k1 1 )
 }
 
-// Where variant number `v` of an enum sits in g_et_w.
-@ __et_variant_at i t i v → i {
-    : ~ i at ( et_at t ET_V )
-    : ~ i k 0
-    ~ < k v { = at + + at 2 ( wv_at g_et_w + at 1 ) = k + k 1 }
-    ^ at
+// Where variant number `v` of an enum sits in g_et_w (et_of keeps each
+// one's place, AGORA-1294).
+@ __et_variant_at i t i v → i { ^ ( wv_at g_et_vo + ( et_at t ET_VO ) v ) }
+
+// Where the first variant named `name` of the enum `t` sits in g_et_w, -1
+// where it has none: the variant a walk from the first one found.
+@ __et_variant_named i t i name → i {
+    : i v1 ( im_get g_et_vx | << t 32 name 0 )
+    ? == v1 0 { ^ -1 } {}
+    ^ ( __et_variant_at t - v1 1 )
 }
 
 // The payload types of the variant named `name`: how many (-1: no such
@@ -13933,14 +13957,9 @@ unsafe @ eng_keep_fn → v {
     ? | == kind EK_OPT == kind EK_RES { ^ ? | == name g_etn_T == name g_etn_F 1 -1 } {}
     ? ( et_flag t ETF_BOOL ) { ^ ? | == name g_etn_T == name g_etn_F 0 -1 } {}
     ? ! ( et_flag t ETF_ENUM ) { ^ -1 } {}
-    : i n ( et_at t ET_V_N )
-    : ~ i v 0
-    ~ < v n {
-        : i at ( __et_variant_at t v )
-        ? == ( wv_at g_et_w at ) name { ^ ( wv_at g_et_w + at 1 ) } {}
-        = v + v 1
-    }
-    ^ -1
+    : i at ( __et_variant_named t name )
+    ? < at 0 { ^ -1 } {}
+    ^ ( wv_at g_et_w + at 1 )
 }
 
 @ et_variant_ty i t i name i k → i {
@@ -13949,17 +13968,9 @@ unsafe @ eng_keep_fn → v {
     ? == kind EK_OPT { ^ ? == k 0 ( et_at t ET_E1 ) ET_NONE } {}
     ? == kind EK_RES { ^ ? != k 0 ET_NONE ? == name g_etn_T ( et_at t ET_E1 ) ( et_at t ET_E2 ) } {}
     ? ! ( et_flag t ETF_ENUM ) { ^ ET_NONE } {}
-    : i n ( et_at t ET_V_N )
-    : ~ i v 0
-    ~ < v n {
-        : i at ( __et_variant_at t v )
-        ? == ( wv_at g_et_w at ) name {
-            ? >= k ( wv_at g_et_w + at 1 ) { ^ ET_NONE } {}
-            ^ ( et_of ( wv_at g_et_w + + at 2 k ) )
-        } {}
-        = v + v 1
-    }
-    ^ ET_NONE
+    : i at ( __et_variant_named t name )
+    ? | < at 0 >= k ( wv_at g_et_w + at 1 ) { ^ ET_NONE } {}
+    ^ ( et_of ( wv_at g_et_w + + at 2 k ) )
 }
 
 // What a value of it is a container of: an element, a boxed value, a
@@ -101241,13 +101252,15 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     ^ 0
 }
 
+// (By a cursor: the str_skip_word walk it counts copied the rest of the
+// list at every step, AGORA-1294.)
 @ count_words s word_list → i {
-    ? == 0 ( nurl_str_len word_list ) ^ 0 {}
-
+    : i n ( nurl_str_len word_list )
     : ~ i count 0
-    : ~ s remaining ( nurl_str_cat word_list `` )
-    ~ != 0 ( nurl_str_len remaining ) {
-        = remaining ( str_skip_word remaining )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __word_end word_list n p )
+        = p ? < e n + e 1 e
         = count + count 1
     }
     count
