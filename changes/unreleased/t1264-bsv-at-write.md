@@ -1,3 +1,0 @@
-### Performance
-
-- **nurlc's byval pass no longer holds a second copy of the module** (AGORA-1264). The pass (AGORA-1145) rewrote the whole module beside itself before writing it: on nurllama, 28.6 MB of IR in a doubling buffer while the original was still alive. It now reads the large types and the functions that keep their aggregates first (`__bsv_prepare`). Each function that names a large type is rewritten as the writer comes to it (`__ir_write_function`), and the writer goes on with that function's text. nurlc's peak RSS on nurllama: 278.6 MB → 236.7 MB, the same as with no byval pass at all; instructions 48.57 G → 48.13 G (−0.9 %). The emitted IR is the same, minus the blank line the old pass left after each function it rewrote.

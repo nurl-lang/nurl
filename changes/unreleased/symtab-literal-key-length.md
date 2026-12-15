@@ -1,3 +1,0 @@
-### Performance
-
-- **nurlc measures a symbol-table key where the call is inlined, so a literal key costs no `strlen`.** The five hottest table entry points (`nurl_sym_def`, `nurl_sym_get`, `nurl_sym_get2`, `nurl_sym_len`, `nurl_sym_len2`) are now thin `inline` wrappers that measure the key and call a body taking the lengths. Most of their keys are literals (`__field_count`, `__last_call_guard__`, …), and LLVM folds a literal's length to a constant at the call site. Self-compile −2.2 % instructions, a package compile (nproxy) −2.0 %, peak RSS unchanged, output byte-identical. The bodies stay `unsafe` under new names; the wrappers are safe, so the `unsafe` count does not grow.

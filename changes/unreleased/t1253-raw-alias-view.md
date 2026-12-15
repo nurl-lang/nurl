@@ -1,3 +1,0 @@
-### Fixed
-
-- **An immutable binding of another raw text (`: s b a`) is a view of it in the certificate** (AGORA-1253). nurlc gives such a binding no copy and moves nothing: `b` views `a`'s buffer, and `a` stays the owner that frees it. Both translators bound it as a move of the owner, so a program that read `a` after `: s b a` was refused as a use after move although it is safe. They now bind `b` as a view of `a`. A temporary's value still moves into its binding, and a binding a closure captures keeps the old model. F's value layer now copies a borrowed view, as A2 does, so `: s c b` runs in the functional model too. The functional model of a literal aliased twice, which the kernel refuted on main, is now proved.

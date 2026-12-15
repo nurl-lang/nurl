@@ -1,3 +1,0 @@
-### Performance
-
-- **nurlc's list of safe functions grows in place instead of being copied whole for each function** (AGORA-1266). The drop-summary fixed point (`__drops_close`) walks every safe function. They were kept in a global string that `str_cat3` rebuilt each time a function joined it, so a module of n safe functions copied O(n²) bytes: 22 KB per function at 8 000 functions. The list is now an entry of the `g_fn_safe` table grown by `nurl_sym_append_word`, the cached-length append the parked lists already use. The words and their order are unchanged. 8 000 one-line functions: −6 % instructions (the 182 M-instruction copy is gone). Self-compile and the example and bench corpus: no regression in time or peak RSS. Output byte-identical (bootstrap fixed point).

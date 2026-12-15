@@ -1,5 +1,0 @@
-### Added
-
-- **nurl-cert takes in a result answered per call whose owned answers hold nothing** (AGORA-1197). `vec_get`, `json_arr_get` and `json_obj_get` hand back a lent element, or a `None` they make. nurlc answers such a result per call (`retdyn`), and both translators (the `.nu` translator and the kernel-side `C.Elab`) refused it ("a result owned or lent per call"), along with every caller. A `None` holds nothing: dropping it frees nothing, and it is a value a lend may hold. So the result is the lend it is on the other calls. Its stub has `resOwn := false` and borrows the parameters `lkind` names, and its callers translate.
-  - nurlc's core summary gains `retost=1`: a per-call function's owned answer may hand over storage. nurlc already had this fact (`mem_ret_ost`). Only the core IR changes; the LLVM is byte-identical. Such a function (a fresh String on one path, a parameter on another) stays refused, until A2's `.dyn` binding is in the checker.
-  - New test programs: `packages/nurl-cert/tests/option_lent_per_call.nu` (a conditional certificate, `vec_get__String` a lent stub) and `owned_or_lent_per_call.nu` (refused). No rule of the model changed.
