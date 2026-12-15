@@ -605,6 +605,10 @@ open A2 C
         ^ ( mj_row id `a spawned closure is of class send with an interface of its own; a spawn is A3's call of a wrapper that takes the closure over and calls it, a join a read; a thread's handle and error are numbers, a result sum E T`
         `a spawn moves the closure to a new thread, its captures held by value; thread_spawn_owned's failure is outside the model, and the closure is moved where nurlc copies its environment (a use after the spawn is refused)` note who mc )
     } {}
+    ? != 0 ( nurl_str_eq id `enc-cells` ) {
+        ^ ( mj_row id `the standard library's Shared T (a counted handle: base Shared, one type argument, a library drop) is A3.5's cell share, cell T, of a payload of numbers, buffers, pairs, sums, lock and cell shares`
+        `every copy of the handle is one state, which the library alone changes in place and the last owner's drop releases; the library's calls on it are assumed functions, each a premise of its own (AGORA-1187)` note who mc )
+    } {}
     ? != 0 ( nurl_str_eq id `enc-channels` ) {
         ^ ( mj_row id `a channel is lk (prod (vec A) int), its queue and its closed flag; Channel_share is lockClone; a channel bound from another binding is a move`
         `A3.4's channel; one owner per handle, as nurlc moves it (Ty.ChanOf)` note who mc )

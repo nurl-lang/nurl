@@ -99,7 +99,7 @@ The claims then say "the program `elab` makes of this core IR". The
 - `core-ir-words`: the printing, checked by `verify`;
 - one row per encoding below the term uses (`enc-numbers`, `enc-raw-text`,
   `enc-shapes`, `enc-destructors`, `enc-closures`, `enc-threads`,
-  `enc-channels`, `enc-summaries`), as Lean definitions with design notes,
+  `enc-channels`, `enc-cells`, `enc-summaries`), as Lean definitions with design notes,
   until the core IR has a semantics.
 
 ## The encodings, and where each is argued
@@ -1499,7 +1499,7 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   per encoding of the table above that the term uses, each with its design
   note: `enc-numbers` (always), `enc-raw-text`, `enc-shapes`,
   `enc-destructors`, `enc-closures`, `enc-threads`, `enc-channels`,
-  `enc-summaries` (`__ct_enc_row`, packages/nurl-cert/src/certify.nu).
+  `enc-cells` (AGORA-1187), `enc-summaries` (`__ct_enc_row`, packages/nurl-cert/src/certify.nu).
   Each claim's premises name the same rows.
 - Which rows: certify and verify read them off Program.lean's constructors
   (`cert_enc_ids`, claims.nu), generously: a row may be named where its

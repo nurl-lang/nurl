@@ -606,6 +606,8 @@ $ `words.nu`
     ? ( __enc_any cs `fn pack callc` ) { ( vec_push [String] out ( string_from `enc-closures` ) ) } {}
     ? ( __enc_any cs `send` ) { ( vec_push [String] out ( string_from `enc-threads` ) ) } {}
     ? ( __enc_any cs `lk lockNew lockClone chanSend chanRecv chanClose` ) { ( vec_push [String] out ( string_from `enc-channels` ) ) } {}
+    // (AGORA-1187: the standard library's Shared T, a cell share)
+    ? ( __enc_any cs `cell` ) { ( vec_push [String] out ( string_from `enc-cells` ) ) } {}
     // (the walk's summaries read into the term: a `sink` or `inout`
     // parameter, a change through a borrow, a cursor, and a result that
     // lends a parameter whole, its `lends := [(j, .view), (j, .self)]`,
