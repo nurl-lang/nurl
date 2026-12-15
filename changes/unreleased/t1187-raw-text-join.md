@@ -1,5 +1,0 @@
-### Fixed
-
-- **A raw text joined from literals is no owner declared before its value** (AGORA-1187; regression of AGORA-1257). For `( nurl_print ? v \`T\` \`F\` )`, nurlc's core IR declares the join (`let x none`) but shows no arm's value: each arm's value is static text, not an owner's. Since AGORA-1257, both translators (the `.nu` translator and `C.Elab`'s `rhsNone`) took any join of an owning A2 type as an owner declared before its value (`.undef`). Raw text maps to the same A2 type as a `String`, so such a join became an owner that no arm ever gives a value. The verified checker then rightly refused the program: `math_basic` and `time_basic` went from unsupported to refused.
-  - Both translators now leave a raw-text (`i8*`) join untranslated ("raw text bound before its value"), so the function is left to a stub and the program is accepted. A join of an owned value (`String`, `Vec`, structs) is translated as before.
-  - New test program `packages/nurl-cert/tests/raw_text_join_of_literals.nu`.
