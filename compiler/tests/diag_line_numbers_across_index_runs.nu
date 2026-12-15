@@ -11,27 +11,11 @@
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
-@ a14 → i { ^ + 1 `x` }
+@ a14 → i { ^ nope_a14 }
 
-@ a16 → i { ^ + 1 `x` }
+@ a16 → i { ^ nope_a16 }
 
-@ a18 → i { ^ + 1 `x` }
-
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-// filler text that keeps this comment line long, so jumps are far
-@ b30 → i { ^ + 1 `x` }
-
-@ b32 → i { ^ + 1 `x` }
-
-@ b34 → i { ^ + 1 `x` }
+@ a18 → i { ^ nope_a18 }
 
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
@@ -43,11 +27,27 @@
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
-@ c46 → i { ^ + 1 `x` }
+@ b30 → i { ^ nope_b30 }
 
-@ c48 → i { ^ + 1 `x` }
+@ b32 → i { ^ nope_b32 }
 
-@ c50 → i { ^ + 1 `x` }
+@ b34 → i { ^ nope_b34 }
+
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+// filler text that keeps this comment line long, so jumps are far
+@ c46 → i { ^ nope_c46 }
+
+@ c48 → i { ^ nope_c48 }
+
+@ c50 → i { ^ nope_c50 }
 
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
@@ -251,10 +251,10 @@
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
 // filler text that keeps this comment line long, so jumps are far
-@ d254 → i { ^ + 1 `x` }
+@ d254 → i { ^ nope_d254 }
 
-@ d256 → i { ^ + 1 `x` }
+@ d256 → i { ^ nope_d256 }
 
-@ d258 → i { ^ + 1 `x` }
+@ d258 → i { ^ nope_d258 }
 
 @ main → i { ^ 0 }
