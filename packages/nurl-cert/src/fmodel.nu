@@ -363,6 +363,12 @@ $ `tolean.nu`
 // The runtime's printer a callee is: 1 nurl_print_int, 2 nurl_println_int,
 // 3 nurl_print, 4 nurl_println; 0 none. A print is an event of the
 // output (F.runO), and touches no memory.
+// Is `callee` a text's length, which the values term reads in place
+// (`.slen x`, F.VRhs) rather than calling: no equation of its own is needed.
+@ __fm_lenop s callee → b {
+    ^ | != 0 ( nurl_str_eq callee `nurl_str_len` ) != 0 ( nurl_str_eq callee `strlen` )
+}
+
 @ __fm_printop s callee → i {
     ? != 0 ( nurl_str_eq callee `nurl_print_int` ) { ^ 1 } {}
     ? != 0 ( nurl_str_eq callee `nurl_println_int` ) { ^ 2 } {}
@@ -1166,7 +1172,7 @@ $ `tolean.nu`
     // would claim that no block of the store it was given is freed
     // (F.Frame), which holds only of a swept store, and the equation does
     // not assume one. No equation is claimed for it.
-    ? | >= ( nurl_str_find ( string_data vt ) `(.slit ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.view ` ) 0 {
+    ? >= ( nurl_str_find ( string_data vt ) `(.view ` ) 0 {
         ^ @ !String String { F ( string_from `a view bound in the body` ) } } {}
     : String vn ( string_from `vfn` ) ( string_push_int vn vi )
     : ( Vec String ) bodies ( __fm_loopbodies ( string_data vt ) )
@@ -1186,7 +1192,7 @@ $ `tolean.nu`
                 : ~ s callee ``
                 ? ( _ix_is fn q 2 `call` ) { = callee ( _ix_w fn q 3 ) } {}
                 ? ( _ix_is fn q 1 `call` ) { = callee ( _ix_w fn q 2 ) } {}
-                : b fcall & >= ( __fm_fidx ir callee ) 0 & == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee )
+                : b fcall & & >= ( __fm_fidx ir callee ) 0 & == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) ! ( __fm_lenop callee )
                 ? | | ( _ix_is fn q 0 `loop` ) ( _ix_is fn q 0 `ret` ) fcall {
                     ^ @ !String String { F ( string_from `a loop with a loop, a call or a return inside` ) }
                 } {}
@@ -1203,7 +1209,7 @@ $ `tolean.nu`
             ? & & == ci fi == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) {
                 // (the function's own call: the induction's hypothesis)
                 ( vec_push [i] ev FM_SELF )
-            } { ? & & >= ci 0 == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) {
+            } { ? & & & >= ci 0 == 0 ( __fm_printop callee ) == 0 ( __fm_vecop callee ) ! ( __fm_lenop callee ) {
                     ? < ( vec_at [i] slack ci ) 0 { ^ @ !String String { F ( string_from `a call of a function with no equation` ) } } {}
                     ( vec_push [i] ev ci )
                     ? > ( vec_at [i] slack ci ) dmax { = dmax ( vec_at [i] slack ci ) } {}
