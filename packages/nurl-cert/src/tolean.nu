@@ -7327,9 +7327,10 @@ $ `coreir.nu`
 // says of A2's `ThruFn`: whether its body changes elements through a borrow
 // itself (`Stmt.hasThru`: `.edit true`, `.takeB`), the result; the
 // functions it calls (`Stmt.calls`: `.letcall`, `.letrec`, `.letd`, and the
-// interface a `.callc` calls through), pushed to `calls`; and the code and
+// interface a `.callc` calls through), pushed to `calls` (a spawn's
+// wrapper `j`, still `@Wj@` in the text, as `-1 - j`); and the code and
 // the interface of each closure package it makes (`.pack`), pushed to
-// `packs` as pairs. (C.Elab's `thruOf`, on the terms.)
+// `packs` as pairs. (C.Elab's `thruIfaces`, on the terms.)
 @ __thr_scan s s ( Vec i ) calls ( Vec i ) packs → b {
     : ( Slice u ) t ( slice_of_str s )
     : ( Slice u ) k_ed ( slice_of_str `(.edit true ` )
@@ -7351,8 +7352,16 @@ $ `coreir.nu`
             ? ( __thr_at t i k_ld ) { = k + i ( slice_len [u] k_ld ) } {}
             ? >= k 0 {
                 : i _x ( __thr_num t k )
-                : i f ( __thr_num t k )
-                ? >= f 0 { ( vec_push [i] calls f ) } {}
+                // (a spawn's call of wrapper `j`, `@Wj@` until the
+                // interfaces are counted: `-1 - j`)
+                ? & & < + k 2 n == ( slice_byte t + k 1 ) 64 == ( slice_byte t + k 2 ) 87 {
+                    = k + k 3
+                    : i wj ( __thr_num t k )
+                    ? >= wj 0 { ( vec_push [i] calls - -1 wj ) } {}
+                } {
+                    : i f ( __thr_num t k )
+                    ? >= f 0 { ( vec_push [i] calls f ) } {}
+                }
             } {}
             ? ( __thr_at t i k_cc ) {
                 : ~ i kc + i ( slice_len [u] k_cc )
@@ -8162,30 +8171,43 @@ $ `coreir.nu`
         ? > ( string_len first_own ) 0 { ^ @ !String String { F first_own } } {}
         ^ @ !String String { F first }
     } {}
-    // (AGORA-1187) A2's `ThruFn` over the functions and the interfaces: a
-    // function changes elements through a borrow itself or calls one that
-    // may (`Stmt.calls`, a call through a closure naming its interface);
-    // an interface may where a code packed with it may. A call through
-    // one runs a code (`Implements`: a through-changing code needs a
-    // through-changing interface), so the interface says so for its codes.
-    // Grown round by round until a round adds nothing. (C.Elab's
-    // `thruIfaces`.)
+    // (AGORA-1187) A2's `ThruFn` over the functions, the interfaces and
+    // the spawn wrappers after them: a function or a wrapper changes
+    // elements through a borrow itself or calls one that may (`Stmt.calls`:
+    // a call through a closure names its interface, a spawn its wrapper, a
+    // wrapper the spawned closure's interface); an interface may where a
+    // code packed with it may. A call through one runs a code
+    // (`Implements`: a through-changing code needs a through-changing
+    // interface), so the interface says so for its codes. Grown round by
+    // round until a round adds nothing. (C.Elab's `thruIfaces`.)
     : i nif ( vec_len [String] . t clo_list )
+    : i nwr ( vec_len [i] . mm spawned )
     : ( Vec b ) thr ( vec_clone [b] thr_own )
     = tq 0
-    ~ < tq nif { ( vec_push [b] thr F ) = tq + tq 1 }
+    ~ < tq + nif nwr { ( vec_push [b] thr F ) = tq + tq 1 }
+    // (a wrapper's one call: the interface of the closure it spawns)
+    = tq 0
+    ~ < tq nwr {
+        : ( Vec i ) wc ( vec_new [i] )
+        ? < tq ( vec_len [i] . t wsig ) { ( vec_push [i] wc ( vec_at [i] . t wsig tq ) ) } {}
+        ( vec_push [( Vec i )] thr_calls wc )
+        = tq + tq 1
+    }
     : ~ b grew T
     ~ grew {
         = grew F
         = tq 0
-        ~ < tq nfn {
-            ? ! ( vec_at [b] thr tq ) {
+        ~ < tq + nfn nwr {
+            // (function `tq`, or wrapper `tq - nfn`, past the interfaces)
+            : i at ? < tq nfn tq + tq nif
+            ? ! ( vec_at [b] thr at ) {
                 : ( Vec i ) cq ( vec_clone [i] ( vec_at [( Vec i )] thr_calls tq ) )
                 : ~ i cj 0
                 ~ < cj ( vec_len [i] cq ) {
-                    : i g ( vec_at [i] cq cj )
+                    : i g0 ( vec_at [i] cq cj )
+                    : i g ? < g0 0 - + + nfn nif -1 g0 g0
                     ? & & >= g 0 < g ( vec_len [b] thr ) ( vec_at [b] thr g ) {
-                        ( vec_put [b] thr tq T )
+                        ( vec_put [b] thr at T )
                         = grew T
                     } {}
                     = cj + cj 1
@@ -8197,7 +8219,7 @@ $ `coreir.nu`
         ~ < tq - ( vec_len [i] thr_packs ) 1 {
             : i q ( vec_at [i] thr_packs tq )
             : i sg ( vec_at [i] thr_packs + tq 1 )
-            ? & & & >= q 0 < q ( vec_len [b] thr ) >= sg nfn < sg ( vec_len [b] thr ) {
+            ? & & & >= q 0 < q ( vec_len [b] thr ) >= sg nfn < sg + nfn nif {
                 ? & ( vec_at [b] thr q ) ! ( vec_at [b] thr sg ) {
                     ( vec_put [b] thr sg T )
                     = grew T

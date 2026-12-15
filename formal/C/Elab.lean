@@ -5891,33 +5891,37 @@ def stmtPacks : Stmt → List (Nat × Nat)
   | .takeB _ _ _ s => stmtPacks s
   | .skip | .push _ _ | .free _ | .panic | .edit _ _ _ | .insert _ _ _ | .exit _ => []
 
-/-- (AGORA-1187) One round of A2's `ThruFn` over the program's functions
-    `fs` (the first `nf`) and its interfaces (the rest, from `nf`): a
-    function changes elements through a borrow itself (as `S` starts) or
-    calls one that may (`Stmt.calls`, a call through a closure naming its
-    interface); an interface may where a code packed with it (`pk`) may. -/
-def thruRound (fs : List Fn) (pk : List (Nat × Nat)) (nf : Nat) (S : List Bool) : List Bool :=
+/-- (AGORA-1187) One round of A2's `ThruFn` over the program `fs`: its
+    functions, its interfaces (`nf` to `nf + ni`) and its spawn wrappers
+    after them. A function or a wrapper changes elements through a borrow
+    itself (as `S` starts) or calls one that may (`Stmt.calls`: a call
+    through a closure names its interface, a spawn its wrapper, a wrapper
+    the spawned closure's interface); an interface may where a code packed
+    with it (`pk`) may. -/
+def thruRound (fs : List Fn) (pk : List (Nat × Nat)) (nf ni : Nat) (S : List Bool) : List Bool :=
   (idxFrom 0 S).map fun e => e.2 ||
-    if e.1 < nf then (match fs[e.1]? with
+    if nf ≤ e.1 && e.1 < nf + ni then pk.any fun q => q.2 == e.1 && S.getD q.1 false
+    else match fs[e.1]? with
       | some fn => fn.body.calls.any fun g => S.getD g false
-      | none => false)
-    else pk.any fun q => q.2 == e.1 && S.getD q.1 false
+      | none => false
 
 /-- (AGORA-1187) `thruRound`, round by round until a round adds nothing
     (`__emit`'s, which grows it in place: the same least set). -/
-def thruFix (fs : List Fn) (pk : List (Nat × Nat)) (nf : Nat) : Nat → List Bool → List Bool
+def thruFix (fs : List Fn) (pk : List (Nat × Nat)) (nf ni : Nat) : Nat → List Bool → List Bool
   | 0, S => S
-  | n + 1, S => let S' := thruRound fs pk nf S; if S' == S then S else thruFix fs pk nf n S'
+  | n + 1, S => let S' := thruRound fs pk nf ni S; if S' == S then S else thruFix fs pk nf ni n S'
 
-/-- (AGORA-1187) The interfaces `I` of the program's functions `fs`, each a
-    code packed with changes elements through a borrow in (`thruFix`) made
-    to say so as that code does (A2's `Implements`: a call through it runs
-    the code): its body, never run, first changes an empty buffer of its
-    own through a borrow, `.letv b (.borrow l) (.edit true b …)`. -/
-def thruIfaces (fs I : List Fn) : List Fn :=
+/-- (AGORA-1187) The interfaces `I` of the program's functions `fs` (its
+    spawn wrappers `W` after them), each a code packed with changes
+    elements through a borrow in (`thruFix`) made to say so as that code
+    does (A2's `Implements`: a call through it runs the code): its body,
+    never run, first changes an empty buffer of its own through a borrow,
+    `.letv b (.borrow l) (.edit true b …)`. -/
+def thruIfaces (fs I W : List Fn) : List Fn :=
   let nf := fs.length
+  let all := fs ++ I ++ W
   let pk := (fs.map fun fn => stmtPacks fn.body).flatten
-  let S := thruFix fs pk nf (nf + I.length + 1) (fs.map (·.body.hasThru) ++ I.map fun _ => false)
+  let S := thruFix all pk nf I.length (all.length + 1) (all.map (·.body.hasThru))
   (idxFrom nf I).map fun e =>
     if S.getD e.1 false then
       match e.2.body with
@@ -6297,11 +6301,12 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
     else fnElab tops prog cl e.2.1 e.2.2.1 e.2.2.2
   let I0 ← (idxFrom cl.base cl.tys).mapM fun e =>
     ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filter fun x => wordOf x.1 == (if prefixN sendB e.2 || prefixN takeB e.2 then e.2.drop 5 else e.2))
-  -- (AGORA-1187) an interface a through-changing code is packed with says so
-  let I := thruIfaces (PW.map (·.1)) I0
   -- (step 10) one spawn wrapper per spawned code, after the interfaces
   let recs := (PW.map (·.2)).flatten
   let W ← (List.range spawned.length).mapM fun j => (wsigOf recs j).map wrapperFn
+  -- (AGORA-1187) an interface a through-changing code is packed with says so
+  -- (a code that spawns one that does is one: its spawn calls the wrapper)
+  let I := thruIfaces (PW.map (·.1)) I0 W
   let wb := cl.base + cl.tys.length
   pure (thr, PW.map (·.1) ++ I ++ W, (List.range spawned.length).map (wb + ·), .letcall 0 mi [] .skip)
 
