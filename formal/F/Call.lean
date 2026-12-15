@@ -62,6 +62,12 @@ theorem callRen_inp (ps : List (PMode × Ty)) (args : List Var) (b : Nat)
     out of fuel, or stuck, is `none`, and claims nothing). -/
 def EndsAs {α : Type} (r : Option α) (v : α) : Prop := r = none ∨ r = some v
 
+/-- An `if` on a bound the context proves (AGORA-1296): after a call, the
+    store's `nv` is known only from below (the callee's frame), so a
+    generated proof's simp takes the branch by this rewrite, its bound
+    discharged by `omega`, where an equation for `nv` let it decide. -/
+theorem ite_lt_pos {α : Sort _} {a n : Nat} (x y : α) (h : a < n) : (if a < n then x else y) = x := if_pos h
+
 theorem Frame.refl (b np : Nat) (m : Mem) : Frame b np m m :=
   ⟨fun _ _ => rfl, fun _ _ => rfl, Nat.le_refl _, fun _ _ => rfl, Nat.le_refl _⟩
 

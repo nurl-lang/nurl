@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`fmodel`'s equation for a function that calls another is proved** (AGORA-1296). After the call the caller's next step needed `F.ite_lt_pos`, now in the simp sets. A caller of a literal-binding function takes the store's blocks as premises and hands them on (`call_step_s`).
+
 ### Added
 
 - **`fmodel` proves the equation for every argument of a function whose straight-line body binds one literal** (AGORA-1283). The `«f.body»` lemma takes the store's blocks as premises (`hsb`, `hids`), and `model_f_eq` discharges them with `call_step_s`. A text's length (`nurl_str_len`, read in place as `.slen`) no longer counts as a call with no equation. Refused with their reasons, for now: a caller of such a function, a second literal, a copy of the literal's binding, and a loop, a call or another allocation beside a literal.
