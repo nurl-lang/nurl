@@ -712,6 +712,45 @@ def fieldsOf (tyls : List (List W)) (t : W) : Option (List (W × W)) :=
     | kTy :: name :: _ :: _ :: _ :: rest => if name == t then some (tyFieldsW rest) else acc
     | _ => acc) none
 
+/-- (AGORA-1187) `Shared`, `s`, `str`, `%str`, and `%Shared__`. -/
+def kSharedW : W := 0x1646572616853
+def kSW : W := enc "s"
+def kStrW : W := enc "str"
+def kPctStrW : W := enc "%str"
+def sharedPfxB : List Nat := bytesOf "%Shared__"
+example : kSharedW = enc "Shared" := by decide +kernel
+
+/-- (AGORA-1187) The payload of the standard library's `Shared T`
+    (`__lean_ty`'s `%Shared__` case): a type named `%Shared__…` whose last
+    `ty` line has base `Shared`, one type argument, and a library drop
+    (`l`); none for any other. -/
+def sharedPay (tyls : List (List W)) (t : W) : Option W :=
+  if !prefixN sharedPfxB (wordOf t) then none else
+  tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: base :: kA :: na :: targ :: _ =>
+        if name == t then
+          (if base == kSharedW && natOf na == some 1 && (wordOf drops).contains 108 then some targ else none)
+        else acc
+    | kTy :: name :: _ => if name == t then none else acc
+    | _ => acc) none
+
+/-- (AGORA-1187) A payload a cell may hold, as `__cell_pay_ok` reads its
+    text: built of numbers, buffers, pairs, sums, lock and cell shares
+    (no view, no closure, no guard, no destructor value: `Ty.ok` of
+    `.cell`). -/
+def cellPayB : Ty → Bool
+  | .int => true
+  | .vec t => cellPayB t
+  | .prod a b => cellPayB a && cellPayB b
+  | .sum a b => cellPayB a && cellPayB b
+  | .lk t => cellPayB t
+  | .cell t => cellPayB t
+  | _ => false
+
+example : sharedPay [["ty", "%Shared__R", "0", "1c-h---l", "Shared", "A", "1", "%R", "F", "1", "ctl", "i8*", "V", "0"].map enc] (enc "%Shared__R") = some (enc "%R") ∧
+    sharedPay [["ty", "%Shared__R", "0", "1c-h----", "Shared", "A", "1", "%R", "F", "1", "ctl", "i8*", "V", "0"].map enc] (enc "%Shared__R") = none ∧
+    sharedPay [["ty", "%Shared__R", "0", "1c-h---l", "Shared", "A", "1", "%R", "F", "1", "ctl", "i8*", "V", "0"].map enc] (enc "%R") = none := by decide +kernel
+
 /-- AGORA-1101: does type `t`'s `ty` line say `l` (a type the standard
     library defines, whose raw pointers the library manages), or has `t` no
     `ty` line (fail closed)? (`__lib_ty`; its last line, as `fieldsOf` and
@@ -901,6 +940,12 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           else none
         | 37 :: _ =>
           if !structNameB cs || exp.contains t || dts.any (·.1 == t) then none
+          -- (AGORA-1187) the standard library's `Shared T`: A3.5's cell
+          -- share, `.cell T`, of a payload a cell may hold (`cellPayB`) and
+          -- whose name holds no raw text (`__lean_ty`'s `%Shared__` case)
+          else if let some pay := sharedPay tyls t then
+            if (findB i8pB (wordOf pay) 0).isSome || pay == kStrW || pay == kPctStrW || pay == kSW then none
+            else (tyR tyls dts f (t :: exp) pay).bind fun x => if cellPayB x then some (.cell x) else none
           -- (AGORA-1187) an enum whose variants carry only numbers, with no
           -- destructor: a number, its tag (`__scalar_enum`)
           else if scalarEnumB tyls t then some .int

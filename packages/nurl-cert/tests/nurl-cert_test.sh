@@ -1744,6 +1744,17 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "a value holding a closure no function copies: translated; a read of the closure out of it left out (AGORA-1293)"
 else bad "a value holding a closure (AGORA-1293, certify rc $crc)"; head -3 "$NC/chv.out"; fi
+# A Shared handle whose payload C.Elab reads too (a PNCounter: Vecs of
+# numbers): both translators read it as a cell share, and the kernel builds
+# the term (Cert.elab); the bundle verifies (AGORA-1187)
+cp packages/nurl-cert/tests/shared_counter_is_a_cell.nu "$NC/"
+"$C" certify "$NC/shared_counter_is_a_cell.nu" "${CA[@]}" > "$NC/scc.out" 2>&1; crc=$?
+"$C" verify "$NC/shared_counter_is_a_cell.cert" --formal "$ROOT/formal" > "$NC/scc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/scc.out" | grep -q "^accepted" \
+    && grep -q "term: Cert.elab" "$NC/scc.out" && grep -q "(.cell " "$NC/shared_counter_is_a_cell.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if "enc-cells" in [r["id"] for r in m["ledger"]] and all("enc-cells" in c["premises"] for c in m["claims"] if c["id"] in ("M.safe","M.leak")) else 1)' "$NC/shared_counter_is_a_cell.cert/manifest.json"; then
+    ok "a Shared handle both translators read as a cell share: Cert.elab, its ledger row enc-cells, the bundle verifies (AGORA-1187)"
+else bad "a Shared handle as a cell share in C.Elab (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -4 "$NC/scc.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
