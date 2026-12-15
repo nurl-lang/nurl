@@ -13,8 +13,10 @@
 #      `__nurl_clone_Big.bv`, and the plain name is gone from the module;
 #    - a closure's body, whose address is taken, keeps the aggregate, and
 #      so does the indirect call through the closure;
-#    - a module with no `main` (a library) is left as it is: no byval.
-#  Then the program runs and prints what it should.
+#    - a module with no `main` (a library) is left as it is: no byval;
+#    - split into parts (--split), a part declares a function another part
+#      defines as its definition takes it: `ptr byval` (AGORA-1278).
+#  Then the program runs and prints what it should, whole and split.
 #
 #  Exit 0 iff every assertion holds.
 # ============================================================
@@ -58,6 +60,19 @@ sed '/^@ main/,$d' "$SRC" > "$WORK/lib.nu"
     || { echo "large_struct_byval_ir: compiling the library failed:"; cat "$WORK/lib.err"; exit 1; }
 has   "$WORK/lib.ll" '@total(%Big '                                "a module with no main keeps the aggregate"
 hasnt "$WORK/lib.ll" 'byval(%Big)'                                 "and passes nothing byval"
+
+# the same program split into parts (--split): a part that calls a
+# function another part defines declares it with the signature its
+# definition and its calls have — large parameters `ptr byval` — and a
+# function that keeps its aggregate is declared with it (AGORA-1278)
+mkdir -p "$WORK/sp"
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --keep=kept_total --split=4 --split-out="$WORK/sp/p" --split-min=1 "$SRC") \
+    > "$WORK/sp.ll" 2> "$WORK/sp.err" \
+    || { echo "large_struct_byval_ir: compiling $SRC with --split failed:"; cat "$WORK/sp.err"; exit 1; }
+cat "$WORK"/sp/p.*.ll > "$WORK/parts.ll" 2> /dev/null
+has   "$WORK/parts.ll" 'declare i64 @__nurl_fn.total(ptr byval(%Big) align 8)' "split: another part declares it byval"
+hasnt "$WORK/parts.ll" 'declare i64 @__nurl_fn.total(%Big'                     "split: no part declares it with the aggregate"
+has   "$WORK/parts.ll" 'declare i64 @kept_total(%Big)'                         "split: a --keep function is declared with the aggregate"
 
 # the program runs, and every crossing carried the value — built from the
 # very module checked above (the same compiler: nurl.sh picks its own)
@@ -105,6 +120,19 @@ elif "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$RUNTIM
     else bad "the program's output" "$out"; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
+fi
+# shellcheck disable=SC2086  # (flag lists, split on purpose)
+if [ -z "$RUNTIME_O" ]; then :
+elif "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK"/sp/p.*.ll "$RUNTIME_O" \
+        -lm -lpthread ${DL_LIB--ldl} $FEATURE_LIBS -o "$WORK/sprog" > "$WORK/sbuild.log" 2>&1; then
+    "$WORK/sprog" > "$WORK/sout.txt" 2>&1
+    rc=$?
+    out="$(tr '\n' ' ' < "$WORK/sout.txt")"
+    if [ "$rc" -ne 0 ]; then bad "the split program exits 0" "exit $rc: $out"
+    elif [ "$out" = "63 68 1 5 2 " ]; then note "the split program exits 0 and prints 63 68 1 5 2" ok
+    else bad "the split program's output" "$out"; fi
+else
+    bad "the split program builds" "$(tail -3 "$WORK/sbuild.log")"
 fi
 
 [ "$fails" -eq 0 ] && { echo "large_struct_byval_ir: all checks hold"; exit 0; }
