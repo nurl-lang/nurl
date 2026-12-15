@@ -4810,6 +4810,9 @@ $ `coreir.nu`
         : String why ( __lent_taken m t r off f cx )
         ? > ( string_len why ) 0 { ^ @ !String String { F ( __u m p ( string_data why ) ) } } {}
     } {}
+    // (AGORA-1187) a number read out of a field and handed on: the field's
+    // projection, bound around the call (`__field_temp`)
+    : Pre fpre ( __pre_new )
     : String args ( string_new )
     : ( Vec i ) texts ( vec_new [i] )
     : ( Vec i ) slits ( vec_new [i] )
@@ -4871,53 +4874,65 @@ $ `coreir.nu`
             }
         } {
             ? ( __eq op `c` ) { = a ( __lit_temp t ) } {
-                ? ( __has op `/` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
-                = a \ ( __pvar m t op )
-                // (AGORA-1009) a `: ~` cursor over a local owner shares the
-                // owner's handle: handed to a parameter the callee does not
-                // declare `inout` (which could put another value in the
-                // cursor's own slot), it is the owner handed on (__mv_root)
-                // (the facts on its own `v` line first: a mutable binding
-                // of a `Vec` or a `String`; only then the function's tables)
-                : i ya ( __pint_from op 1 )
-                : s yty ( __vtyd m p ya `` )
-                // AGORA-1054: in the code of a closure returned where it is
-                // made, a capture its environment owns (CORE_VF_ENVOWN, 2048)
-                // handed to a declared `sink` is handed a copy: the
-                // environment keeps it for the closure's next call (RULES.md
-                // §7.5's returned-closure row)
-                ? != 0 & ( __vflags_raw m fi j ) 4 { = a \ ( __envown_copy m t a ya ) } {}
-                ? & & & == 0 & ( __vflags m fi j ) 2 == ( __vkind m p ya ) 1 != 0 & ( __vflags m p ya ) 1 | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
-                    : i root ( __mv_root m t ya )
-                    ? >= root 0 { = a ( __var t root ) } {}
+                // (AGORA-1187) a field that holds a number: its projection,
+                // read where it is handed on; any other field is not
+                // translated (a part of a value handed on whole)
+                : ~ b numf F
+                ? ( __has op `/` ) {
+                    : String fty \ ( __vty_place m t op )
+                    : b fnum | ( __int_ty ( string_data fty ) ) & ( __scalar_enum m ( string_data fty ) ) ! ( __dtor_has m ( string_data fty ) )
+                    ? ! fnum { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
+                    = numf T
                 } {}
-                // (AGORA-1074) owned text handed to a view parameter: a view of it
-                ? vp {
-                    : String avl \ ( __vlean m t ya )
-                    ? ( __eq ( string_data avl ) `(.vec .int)` ) {
-                        : i tv ( __fresh t )
-                        ( vec_push [i] vsrc a )
-                        ( vec_push [i] vdst tv )
-                        = a tv
+                ? numf { = a \ ( __field_temp m t op fpre ) } { = a \ ( __pvar m t op ) }
+                // (a number read out of a field: none of the binding's rules below)
+                ? ! numf {
+                    // (AGORA-1009) a `: ~` cursor over a local owner shares the
+                    // owner's handle: handed to a parameter the callee does not
+                    // declare `inout` (which could put another value in the
+                    // cursor's own slot), it is the owner handed on (__mv_root)
+                    // (the facts on its own `v` line first: a mutable binding
+                    // of a `Vec` or a `String`; only then the function's tables)
+                    : i ya ( __pint_from op 1 )
+                    : s yty ( __vtyd m p ya `` )
+                    // AGORA-1054: in the code of a closure returned where it is
+                    // made, a capture its environment owns (CORE_VF_ENVOWN, 2048)
+                    // handed to a declared `sink` is handed a copy: the
+                    // environment keeps it for the closure's next call (RULES.md
+                    // §7.5's returned-closure row)
+                    ? != 0 & ( __vflags_raw m fi j ) 4 { = a \ ( __envown_copy m t a ya ) } {}
+                    ? & & & == 0 & ( __vflags m fi j ) 2 == ( __vkind m p ya ) 1 != 0 & ( __vflags m p ya ) 1 | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
+                        : i root ( __mv_root m t ya )
+                        ? >= root 0 { = a ( __var t root ) } {}
                     } {}
-                } {}
-                // AGORA-1243: raw text the caller holds as a view (a
-                // literal's static text, a `string_data` view) handed to a
-                // `sink` parameter: nurlc hands the callee a copy of it
-                // (`__nurl_sinkstr` with no owner: `nurl_strdup`), read
-                // from the view at the call: a fresh buffer of the call's
-                // own, after a read of the view
-                ? & & ( __in . t views ya ) ( __eq ( __vtyd m fi j `` ) `i8*` ) != 0 & ( __vflags m fi j ) 4 {
-                    : i rd ( __fresh t )
-                    ( vec_push [i] rsrc a )
-                    ( vec_push [i] rdst rd )
-                    // (the values mode: a fresh string of the view's bytes,
-                    // which erases to the same buffer, `F.VRhs.text`)
-                    ? g_tl_vals { ( vec_push [i] tcsrc a ) } { ( vec_push [i] tcsrc -1 ) }
-                    = a ( __fresh t )
-                    ( vec_push [i] tcdst a )
-                    ( vec_push [i] texts a )
-                    ( __sink_copy_note m t r j a )
+                    // (AGORA-1074) owned text handed to a view parameter: a view of it
+                    ? vp {
+                        : String avl \ ( __vlean m t ya )
+                        ? ( __eq ( string_data avl ) `(.vec .int)` ) {
+                            : i tv ( __fresh t )
+                            ( vec_push [i] vsrc a )
+                            ( vec_push [i] vdst tv )
+                            = a tv
+                        } {}
+                    } {}
+                    // AGORA-1243: raw text the caller holds as a view (a
+                    // literal's static text, a `string_data` view) handed to a
+                    // `sink` parameter: nurlc hands the callee a copy of it
+                    // (`__nurl_sinkstr` with no owner: `nurl_strdup`), read
+                    // from the view at the call: a fresh buffer of the call's
+                    // own, after a read of the view
+                    ? & & ( __in . t views ya ) ( __eq ( __vtyd m fi j `` ) `i8*` ) != 0 & ( __vflags m fi j ) 4 {
+                        : i rd ( __fresh t )
+                        ( vec_push [i] rsrc a )
+                        ( vec_push [i] rdst rd )
+                        // (the values mode: a fresh string of the view's bytes,
+                        // which erases to the same buffer, `F.VRhs.text`)
+                        ? g_tl_vals { ( vec_push [i] tcsrc a ) } { ( vec_push [i] tcsrc -1 ) }
+                        = a ( __fresh t )
+                        ( vec_push [i] tcdst a )
+                        ( vec_push [i] texts a )
+                        ( __sink_copy_note m t r j a )
+                    } {}
                 } {}
             }
         }
@@ -4985,6 +5000,7 @@ $ `coreir.nu`
         }
         = q - q 1
     }
+    = st ( __wrap fpre ( string_data st ) )
     ? dcc {
         = st ( __f5 `(.letv % (.expr (.lit 0)) (.letv % (.inl % %) %))` ( string_data ( __ns dcz ) ) ( string_data ( __ns dcv ) ) ( string_data ( __ns dcz ) ) ( string_data dct ) ( string_data st ) )
     } {}

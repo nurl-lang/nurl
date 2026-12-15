@@ -1755,6 +1755,14 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/scc.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if "enc-cells" in [r["id"] for r in m["ledger"]] and all("enc-cells" in c["premises"] for c in m["claims"] if c["id"] in ("M.safe","M.leak")) else 1)' "$NC/shared_counter_is_a_cell.cert/manifest.json"; then
     ok "a Shared handle both translators read as a cell share: Cert.elab, its ledger row enc-cells, the bundle verifies (AGORA-1187)"
 else bad "a Shared handle as a cell share in C.Elab (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -4 "$NC/scc.out"; fi
+# A field holding a number handed to a call: its projection, read where it
+# is handed on; weight, show and main proved (AGORA-1187)
+cp packages/nurl-cert/tests/number_field_handed_on.nu "$NC/"
+"$C" certify "$NC/number_field_handed_on.nu" "${CA[@]}" > "$NC/nfh.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/nfh.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/nfh.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("weight","show","main")) else 1)' "$NC/number_field_handed_on.cert/manifest.json"
+then ok "a field holding a number handed to a call: its projection, every function proved (AGORA-1187)"
+else bad "a field holding a number handed to a call (AGORA-1187, certify rc $crc)"; head -3 "$NC/nfh.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
