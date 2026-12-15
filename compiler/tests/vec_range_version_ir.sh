@@ -9,11 +9,14 @@
 #    - the loop's entry goes to a guard, `loop_check_N.rvg`, that reads
 #      the counter's first value, the bound and each Vec's length, and
 #      branches to the copy, `loop_check_N.rv`, or to the loop as it was;
-#    - the copy states, ahead of each such access, that the index is
-#      below the length the guard read (`llvm.assume`);
+#    - the copy reads or writes a scalar element as it is, with no call
+#      and no check (fsum: an f64), and tells any other access, by
+#      `llvm.assume`, that its index is below the length the guard read
+#      (bsum: a bool), and only when nothing in the loop can change a
+#      length (shrink: its access stays a call that checks) (AGORA-1276);
 #    - an index read from another Vec keeps its check (gather: one of its
-#      two accesses is stated), and a counter that steps by 2 is not
-#      copied (every_other);
+#      two accesses is read in place), and a counter that steps by 2 is
+#      not copied (every_other);
 #    - the module verifies, and every name of a copy is its own;
 #    - at -O2 no index check is left in a copy (each function keeps its
 #      original loop's).
@@ -76,8 +79,12 @@ fn() {
     awk -v f="@__nurl_fn.$2(" 'index($0, "define ") == 1 && index($0, f) { on = 1 } on { print } on && /^}/ { exit }' "$1"
 }
 cnt() { grep -cE -- "$2" "$1"; }
+# an access the copy reads or writes in place, its element's address taken
+# from the data pointer (AGORA-1276); one the copy states, an assume
+DIRECT='^  %r[0-9]+ = call i8\* @nurl_vctl_data\(i8\* %r[0-9]+\)$'
+STATED='^  call void @llvm.assume\(i1 %r[0-9]+\)$'
 
-for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum gather_guarded rows_sum; do
+for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum gather_guarded rows_sum fsum bsum; do
     fn "$WORK/a.ll" "$f" > "$WORK/$f.ll"
     eq "$f: one guard" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rvg:$')" 1
     case "$f" in paint|block_find) heads=2 ;; *) heads=1 ;; esac
@@ -86,24 +93,28 @@ for f in fill sum_prev first_at_least gather col_sum col_find paint block_find p
     eq "$f: the guard reads the length" "$(cnt "$WORK/$f.ll" '= call i64 @nurl_vctl_get\(i8\* %r[0-9]+, i64 1\)$')" 1
     eq "$f: the guard picks the copy or the loop" "$(cnt "$WORK/$f.ll" '^  br i1 %r[0-9]+, label %(loop_check_[0-9]+)\.rv, label %loop_check_[0-9]+$')" 1
 done
-eq "fill: its one access is stated" "$(cnt "$WORK/fill.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
-eq "sum_prev: its one access is stated" "$(cnt "$WORK/sum_prev.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
-eq "gather: the index list's access is stated, the lookup not" "$(cnt "$WORK/gather.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
-eq "gather: both accesses are in the copy" "$(awk '/^loop_check_[0-9]+\.rv:$/{on=1} on && /^loop_check_[0-9]+:$/{on=0} on && /@__nurl_fn\.vec_at_loc__i64\(/{n++} END{print n+0}' "$WORK/gather.ll")" 2
+eq "fill: its one access is read in place" "$(cnt "$WORK/fill.ll" "$DIRECT")" 1
+eq "sum_prev: its one access is read in place" "$(cnt "$WORK/sum_prev.ll" "$DIRECT")" 1
+eq "gather: the index list's access is read in place, the lookup not" "$(cnt "$WORK/gather.ll" "$DIRECT")" 1
+eq "gather: both accesses are in the copy" "$(awk '/^loop_check_[0-9]+\.rv:$/{on=1} on && /^loop_check_[0-9]+:$/{on=0} on && /@__nurl_fn\.vec_at_loc__i64\(|@nurl_vctl_data\(/{n++} END{print n+0}' "$WORK/gather.ll")" 2
+eq "fsum (an f64 element): no assume" "$(cnt "$WORK/fsum.ll" "$STATED")" 0
+eq "fsum: the element is loaded as a double" "$(cnt "$WORK/fsum.ll" '= load double, double\* %r[0-9]+, !tbaa !94$')" 1
+eq "bsum (a bool element): its access is stated" "$(cnt "$WORK/bsum.ll" "$STATED")" 1
+eq "bsum: and read in place nowhere" "$(cnt "$WORK/bsum.ll" "$DIRECT")" 0
 for f in col_sum col_find; do
-    eq "$f: its one access is stated" "$(cnt "$WORK/$f.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+    eq "$f: its one access is read in place" "$(cnt "$WORK/$f.ll" "$DIRECT")" 1
     eq "$f: the guard bounds the stride's values by 2^30" "$(cnt "$WORK/$f.ll" ' = icmp slt i64 [^,]+, 1073741824$')" 4
     eq "$f: the guard multiplies the stride" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = mul i64 /{n++} END{print n+0}' "$WORK/$f.ll")" 2
 done
 for f in paint block_find; do
     eq "$f: the nest's guard is ahead of its outer head" "$(cnt "$WORK/$f.ll" '^loop_check_1\.rvg:$')" 1
-    eq "$f: its one access is stated" "$(cnt "$WORK/$f.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+    eq "$f: its one access is read in place" "$(cnt "$WORK/$f.ll" "$DIRECT")" 1
 done
 eq "paint_weighted (calls vec_weight, the program's): the guard is the inner loop's" "$(cnt "$WORK/paint_weighted.ll" '^loop_check_1\.rvg:$')" 0
-eq "paint_weighted: its one access is stated" "$(cnt "$WORK/paint_weighted.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
-eq "sum_to (a ~ <= loop): its one access is stated" "$(cnt "$WORK/sum_to.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
-eq "spread (an index the branches bound): its one access is stated" "$(cnt "$WORK/spread.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
-eq "wrap_sum (an index the loop keeps in [0, 9]): its one access is stated" "$(cnt "$WORK/wrap_sum.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "paint_weighted: its one access is read in place" "$(cnt "$WORK/paint_weighted.ll" "$DIRECT")" 1
+eq "sum_to (a ~ <= loop): its one access is read in place" "$(cnt "$WORK/sum_to.ll" "$DIRECT")" 1
+eq "spread (an index the branches bound): its one access is read in place" "$(cnt "$WORK/spread.ll" "$DIRECT")" 1
+eq "wrap_sum (an index the loop keeps in [0, 9]): its one access is read in place" "$(cnt "$WORK/wrap_sum.ll" "$DIRECT")" 1
 eq "wrap_sum: the guard tests where the index starts" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = icmp slt i64 %r[0-9]+, 10$/{n++} END{print n+0}' "$WORK/wrap_sum.ll")" 1
 eq "rows_sum (an outer offset read from a Vec): the guard is the inner loop's" "$(cnt "$WORK/rows_sum.ll" '^loop_check_1\.rvg:$')" 0
 eq "spread: the guard narrows by the facts (select)" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = select i1 /{n++} END{print (n>0)}' "$WORK/spread.ll")" 1
@@ -151,7 +162,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi
@@ -163,7 +174,7 @@ fi
 # copy's: 2, 2, 2 and 4.)
 # shellcheck disable=SC2086  # (a flag list)
 if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
-    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1 paint:1 block_find:1 paint_weighted:1 sum_to:1 spread:1 wrap_sum:1 gather_guarded:3 rows_sum:2; do
+    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1 paint:1 block_find:1 paint_weighted:1 sum_to:1 spread:1 wrap_sum:1 gather_guarded:3 rows_sum:2 fsum:1 bsum:1; do
         fn "$WORK/a.opt.ll" "${e%%:*}" > "$WORK/opt_${e%%:*}.ll"
         eq "${e%%:*} at -O2: the copy keeps no index check" \
             "$(cnt "$WORK/opt_${e%%:*}.ll" 'call .*@__nurl_fn\.__vec_index_panic_at__')" "${e#*:}"
@@ -196,6 +207,11 @@ NU
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/shrink.nu") > "$WORK/s.ll" 2> "$WORK/s.err" \
     || bad "the shrinking loop compiles" "$(head -3 "$WORK/s.err")"
 eq "the shrinking loop is copied" "$(cnt "$WORK/s.ll" '^loop_check_[0-9]+\.rvg:$')" 1
+# (a call in it may change the length: the access stays a call that checks
+# against the length it reads, AGORA-1276)
+awk 'index($0, "define ") == 1 && index($0, "@_nurl_main(") { on = 1 } on { print } on && /^}/ { exit }' "$WORK/s.ll" > "$WORK/s_main.ll"
+eq "and its access stays a call, stated" "$(cnt "$WORK/s_main.ll" "$STATED")" 1
+eq "and is read in place nowhere" "$(cnt "$WORK/s_main.ll" "$DIRECT")" 0
 if [ -z "$RUNTIME_O" ]; then :
 elif build "$WORK/s.ll" "$WORK/shrink"; then
     # (the abort's report from the shell, not the program, kept out)

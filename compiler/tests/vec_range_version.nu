@@ -15,9 +15,10 @@
 // calls a function of the program's: its inner loop is copied alone. A
 // `~ <=` loop is copied too, and so is a loop whose index is bounded by
 // what the branches on the way to its access say, or by a range the loop
-// keeps.
+// keeps. A scalar element is read or written in the copy as it is; any
+// other stays a call (AGORA-1276).
 // Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4, -1, 1017, 36, 8, -1, 6, 360,
-// 0, 105, 27, 19 and 630.
+// 0, 105, 27, 19, 630, 8 and 2.
 
 $ `stdlib/core/vec.nu`
 
@@ -216,6 +217,30 @@ $ `stdlib/core/vec.nu`
 }
 
 // a counter that steps by 2: not copied
+// a scalar element (an f64 here) is read in the copy as it is: the
+// call and its check go (AGORA-1276)
+@ fsum ( Vec f ) v i n → i {
+    : ~ f s 0.0
+    : ~ i k 0
+    ~ < k n {
+        = s + s ( vec_at [f] v k )
+        = k + k 1
+    }
+    ^ # i s
+}
+
+// a bool element stays a call, told its index is in range: only an
+// integer or a float element is read in place
+@ bsum ( Vec b ) v i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        ? ( vec_at [b] v k ) { = t + t 1 } {}
+        = k + k 1
+    }
+    ^ t
+}
+
 @ every_other ( Vec i ) v → i {
     : ~ i s 0
     : ~ i x 0
@@ -270,5 +295,11 @@ $ `stdlib/core/vec.nu`
     : ( Vec i ) offs ( vec_new [i] )
     ( vec_push [i] offs 10 ) ( vec_push [i] offs 40 ) ( vec_push [i] offs 70 )
     ( nurl_println ( nurl_str_int ( rows_sum g offs 3 5 ) ) )
+    : ( Vec f ) fv ( vec_new [f] )
+    ( vec_push [f] fv 1.5 ) ( vec_push [f] fv 2.5 ) ( vec_push [f] fv 4.0 )
+    ( nurl_println ( nurl_str_int ( fsum fv 3 ) ) )
+    : ( Vec b ) bv ( vec_new [b] )
+    ( vec_push [b] bv T ) ( vec_push [b] bv F ) ( vec_push [b] bv T )
+    ( nurl_println ( nurl_str_int ( bsum bv 3 ) ) )
     ^ 0
 }
