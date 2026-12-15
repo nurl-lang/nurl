@@ -3135,8 +3135,8 @@ none at or above the next fresh address and none owning an address at or
 above it, and the sweep at the binding's end frees nothing the store had
 before (`F.sweepL_slit_alloc`), so `F.Frame` holds; its own equation runs it
 from a store with no blocks. Not yet: an equation for a function that calls
-such a function, for a body with a second literal, a loop, a call, or another
-allocation beside a literal, or for one that binds a view of a buffer, a view of part of
+such a function, for a body with a second literal, a copy of it, a loop, a
+call, or another allocation beside a literal, or for one that binds a view of a buffer, a view of part of
 a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds

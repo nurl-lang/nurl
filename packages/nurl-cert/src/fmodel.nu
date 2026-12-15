@@ -373,6 +373,28 @@ $ `tolean.nu`
     ^ F
 }
 
+// Is the literal `vt` binds (`(.letv X (.slit …`) named anywhere else as a
+// variable (`(.var X)`: a copy, a move, an alias)? Its sweep would then run
+// at that binding's end too, over a store F.sweepL_slit_alloc does not state.
+@ __fm_lit_copied String vt → b {
+    : i a ( nurl_str_find ( string_data vt ) ` (.slit ` )
+    ? < a 0 { ^ F } {}
+    // (the binding's variable: the word before ` (.slit `, after `(.letv `)
+    : String head ( string_substr vt 0 a )
+    : ~ i l -1
+    : ~ i from 0
+    : ~ b more T
+    ~ more {
+        : String tail ( string_substr head from - ( string_len head ) from )
+        : i f ( nurl_str_find ( string_data tail ) `(.letv ` )
+        ? < f 0 { = more F } { = l + from f = from + + from f 1 }
+    }
+    ? < l 0 { ^ T } {}
+    : String x ( string_substr head + l 7 - ( string_len head ) + l 7 )
+    : String pat ( string_from `(.var ` ) ( string_push_str pat ( string_data x ) ) ( string_push_str pat `)` )
+    ^ >= ( nurl_str_find ( string_data vt ) ( string_data pat ) ) 0
+}
+
 // Does values term `vt` bind more than one literal?
 @ __fm_two_lits String vt → b {
     : i a ( nurl_str_find ( string_data vt ) `(.slit ` )
@@ -1267,6 +1289,7 @@ $ `tolean.nu`
     // when nothing before it allocated: a `Vec`, a fresh text, a push or a
     // call's own allocations move it; F.sweepL_slit_alloc is stated for the
     // entry store's)
+    ? & slitp ( __fm_lit_copied vt ) { ^ @ !String String { F ( string_from `a copy of the literal's binding` ) } } {}
     ? & slitp | | | >= ( nurl_str_find ( string_data vt ) `(.new ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.text ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.push ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.letcall ` ) 0 {
         ^ @ !String String { F ( string_from `another allocation or a call beside a literal` ) }
     } {}
