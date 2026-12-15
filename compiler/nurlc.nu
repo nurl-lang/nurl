@@ -108414,6 +108414,51 @@ unsafe @ emit_vabi s ir → v {
     ^ F
 }
 
+// A parameter `pty pnm` of a function __bsv_fn rewrites, as its header
+// takes it: `ptr byval(pty) align A pnm.bv` for a large type, `` for any
+// other (the parameter stays as written). The one place that spelling is
+// made, for the definition (__bsv_fn) and for the declaration another
+// part of a split module makes of it (__bsv_hdr).
+@ __bsv_param_ll s pty s pnm → s {
+    ? | ! ( __bsv_is pty ) != ( nurl_str_get pnm 0 ) 37 { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat4 `ptr byval(` pty ( nurl_str_cat3 `) align ` ( nurl_str_int ( __ty_align pty ) ) ` ` ) ( nurl_str_cat pnm `.bv` ) )
+}
+
+// The `define` line hdr as __bsv_fn rewrites it — its large parameters by
+// `ptr byval` (__bsv_param_ll), under the name it is called by
+// (__bsv_rn) — or `` when it rewrites none: `main`, a function that
+// keeps its aggregates (g_bsv_ext), one with no large parameter. What a
+// split module's other parts declare it as (AGORA-1278): the header its
+// definition and its calls have, not the one it was emitted with.
+@ __bsv_hdr s hdr → s {
+    : s nm ( __ir_fn_name hdr )
+    : i at ( nurl_str_find hdr ( nurl_str_cat3 `@` nm `(` ) )
+    ? | | < at 0 == 0 ( nurl_str_len nm ) ( seq nm `main` ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? > ( nurl_str_len ( nurl_sym_get g_bsv_ext nm ) ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : i lp + + at ( nurl_str_len nm ) 1
+    : i rp ( __bsv_close hdr lp )
+    ? < rp 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : i ps ( nurl_sym_new )
+    : i np ( __bsv_split ( nurl_str_slice hdr + lp 1 - - rp lp 1 ) ps )
+    : ~ s plist ``
+    : ~ b changed F
+    : ~ i j 0
+    ~ < j np {
+        : s p ( nurl_sym_get ps ( nurl_str_int j ) )
+        : i sp ( __str_rfind_char p 32 )
+        : s pty ? > sp 0 ( nurl_str_slice p 0 sp ) ``
+        : s pnm ? > sp 0 ( nurl_str_slice p + sp 1 - - ( nurl_str_len p ) sp 1 ) ``
+        : s low ( __bsv_param_ll pty pnm )
+        ? > ( nurl_str_len low ) 0 { = changed T } {}
+        : s np2 ? > ( nurl_str_len low ) 0 low p
+        = plist ? == j 0 np2 ( nurl_str_cat3 plist `, ` np2 )
+        = j + j 1
+    }
+    ( nurl_sym_free ps )
+    ? ! changed { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_slice hdr 0 + at 1 ) ( __bsv_rn nm ) `(` `` ) plist ( nurl_str_slice hdr rp - ( nurl_str_len hdr ) rp ) )
+}
+
 @ __bsv_fn ( Slice u ) v i a i b → s {
     // the lines: where each starts, and one past the last one's end
     : ( Vec i ) ls ( vec_new [i] )
@@ -108455,11 +108500,11 @@ unsafe @ emit_vabi s ir → v {
             : i sp ( __str_rfind_char p 32 )
             : s pty ? > sp 0 ( nurl_str_slice p 0 sp ) ``
             : s pnm ? > sp 0 ( nurl_str_slice p + sp 1 - - ( nurl_str_len p ) sp 1 ) ``
-            : ~ s np2 p
-            ? & ( __bsv_is pty ) == ( nurl_str_get pnm 0 ) 37 {
+            : s low ( __bsv_param_ll pty pnm )
+            : s np2 ? > ( nurl_str_len low ) 0 low p
+            ? > ( nurl_str_len low ) 0 {
                 = changed T
                 : s bv ( nurl_str_cat pnm `.bv` )
-                = np2 ( nurl_str_cat4 `ptr byval(` pty ( nurl_str_cat3 `) align ` ( nurl_str_int ( __ty_align pty ) ) ` ` ) bv )
                 // the prologue's `store %T %m, … %rA` and `%rA = alloca %T`
                 : s spre ( nurl_str_cat4 `  store ` pty ` ` ( nurl_str_cat pnm `, ` ) )
                 : ~ i si -1
@@ -137655,6 +137700,51 @@ unsafe @ __sp_declare i st i en → v {
     ( __sp_puts `)\n` )
 }
 
+: ~ i g_sp_bsvk 0  // i64[n]: 0 not yet asked, 1 declared as its `define` line, 2 from g_sp_bsvh (__sp_declare_fn)
+: ~ i g_sp_bsvh 0  // symtab: a function's index → its declaration's header as the byval pass writes it
+
+// The declaration of the function at module bytes [st, en) for a part
+// that does not define it: from its header as the byval pass writes it
+// (__bsv_hdr) when that pass rewrites it — its definition and every call
+// to it then pass its large parameters `ptr byval`, and the declaration
+// says so too (AGORA-1278) — else from its `define` line as it stands.
+unsafe @ __sp_declare_fn i st i en i ei → v {
+    ? ! g_bsv_on { ( __sp_declare st en ) ^ v } {}
+    // (Each function's answer once, in g_sp_bsvk — 0 not yet asked, 1 its
+    // `define` line as it stands, 2 a rewritten header in g_sp_bsvh — for
+    // the parts after the first that declares it: the header's scan for a
+    // large type (__bsv_names) was most of this, repeated in every part.
+    // Only a header that names one can be rewritten: the rest, nearly
+    // every function, are declared from their `define` line with no copy
+    // of it, as before.)
+    : i k0 ( nurl_peek # s g_sp_bsvk ei )
+    ? == k0 1 { ( __sp_declare st en ) ^ v } {}
+    ? == k0 0 {
+        : i le ( __sp_line_end st en )
+        : ( Slice u ) hv @ ( Slice u ) { # *u # s + g_dce_mod st - le st }
+        : ~ s low ``
+        ? ( __bsv_names hv 0 - le st ) { = low ( __bsv_hdr ( __span_dup # s g_dce_mod st le ) ) } {}
+        ? == 0 ( nurl_str_len low ) {
+            ( nurl_poke # s g_sp_bsvk ei 1 )
+            ( __sp_declare st en )
+            ^ v
+        } {}
+        ( nurl_poke # s g_sp_bsvk ei 2 )
+        ? == g_sp_bsvh 0 { = g_sp_bsvh ( nurl_sym_new ) } {}
+        ( nurl_sym_def g_sp_bsvh ( nurl_str_int ei ) low )
+    } {}
+    : s low ( nurl_str_cat ( nurl_sym_get g_sp_bsvh ( nurl_str_int ei ) ) `` )
+    // (__sp_declare reads the module's bytes: it reads the rewritten line
+    // in their place, as __ir_write_function writes a rewritten body)
+    : i m0 g_dce_mod
+    : i ml0 g_dce_mod_len
+    = g_dce_mod # i low
+    = g_dce_mod_len ( nurl_str_len low )
+    ( __sp_declare 0 g_dce_mod_len )
+    = g_dce_mod m0
+    = g_dce_mod_len ml0
+}
+
 // One global definition line, for the part currently being written.
 @ __sp_emit_global i p i le i nx i k → v {
     ? ( __sp_is_private p le ) {
@@ -137968,6 +138058,7 @@ unsafe @ split_emit_module i n i mlen → v {
     } {}
     : i simd_part - g_split_n 1
     = g_split_part # i # s ( nurl_zalloc * n 8 )
+    = g_sp_bsvk # i # s ( nurl_zalloc * n 8 )
     = g_split_rep # i # s ( nurl_zalloc * n 8 )
     = g_split_repmask # i # s ( nurl_zalloc * n 8 )
     = g_split_fill # i # s ( nurl_zalloc * g_split_n 8 )
@@ -138074,7 +138165,7 @@ unsafe @ split_emit_module i n i mlen → v {
                         // `define <ret> @f(…)` → `define linkonce_odr <ret> @f(…)`
                         ( __sp_puts `define linkonce_odr ` )
                         ( __ir_write_function + st 7 en 1 )
-                    } { ( __sp_declare st en ) }
+                    } { ( __sp_declare_fn st en ei ) }
                 } {} }
             = pos en
             = ei + ei 1
@@ -138083,6 +138174,9 @@ unsafe @ split_emit_module i n i mlen → v {
         ( __sp_close )
         = k + k 1
     }
+    ? != g_sp_bsvh 0 { ( nurl_sym_free g_sp_bsvh ) = g_sp_bsvh 0 } {}
+    ( nurl_free # s g_sp_bsvk )
+    = g_sp_bsvk 0
     ( nurl_free # s g_split_part )
     ( nurl_free # s g_split_rep )
     ( nurl_free # s g_split_repmask )

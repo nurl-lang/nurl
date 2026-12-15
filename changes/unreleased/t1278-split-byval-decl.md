@@ -1,0 +1,3 @@
+### Fixed
+
+- **A split module's parts declare a byval-lowered function as it is defined** (AGORA-1278). A function with a large by-value parameter is written with that parameter `ptr byval(%T)`, and every direct call passes it so (AGORA-1145, AGORA-1264). With `--split`, the parts that do not define it declared it from its original header, `declare … @f(%T)`. Clang and LLD accepted the mismatch and produced correct code, but declaration and definition described two ABIs. The split writer now declares such a function from the same lowered header (`__bsv_hdr`, one parameter spelling shared with the rewrite itself, `__bsv_param_ll`). A function that keeps its aggregate (`--keep`, address-taken, `main`) is declared as before. Unsplit output is unchanged.
