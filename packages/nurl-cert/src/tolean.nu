@@ -7576,6 +7576,16 @@ $ `coreir.nu`
     ^ & ok == nb 1
 }
 
+// (AGORA-1286) Is `f` a library call that only reads its arguments and
+// hands back nothing of them it owns (a length, a view, a comparison, a
+// print)? Any other one may take a result read through an owner cell over.
+@ __dc_reads s f → b {
+    ? | | | | ( __eq f `string_len` ) ( __eq f `string_data` ) ( __eq f `nurl_str_len` ) ( __eq f `nurl_print` ) ( __eq f `nurl_println` ) { ^ T } {}
+    ? | | | | ( __eq f `nurl_eprint` ) ( __eq f `nurl_eprintln` ) ( __eq f `nurl_str_eq` ) ( __eq f `nurl_str_cmp` ) ( __eq f `nurl_str_find` ) { ^ T } {}
+    ? | | ( __eq f `nurl_str_starts` ) ( __eq f `nurl_str_ends` ) ( __eq f `nurl_str_to_int` ) { ^ T } {}
+    ^ | | | ( __sw f `vec_len__` ) ( __sw f `vec_at__` ) ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` )
+}
+
 // (AGORA-1286) Does function `p` move its variable `x` (the result of a
 // call answering per call)? Handing it back (`ret`), binding or giving it
 // to another (`use`), or handing it to a parameter of the program's own
@@ -7604,10 +7614,17 @@ $ `coreir.nu`
                 : ~ i c 0
                 ~ & < c q ! ( __eq ( __wd m p l c ) `call` ) { = c + c 1 }
                 ? & < c q > q + c 2 {
-                    : i gi ( __mget . m names ( __wd m p l + c 1 ) )
+                    : s gn ( __wd m p l + c 1 )
+                    : i gi ( __mget . m names gn )
                     ? >= gi 0 {
                         ? != 0 & ( __vflags m gi - - q c 3 ) 6 { ^ T } {}
-                    } {}
+                    } {
+                        // (a library call the translation makes a construct
+                        // of: only one known to read its argument and keep
+                        // nothing of it leaves the result where it is;
+                        // `string_free`, a push, a send take it over)
+                        ? ! ( __dc_reads gn ) { ^ T } {}
+                    }
                 } {}
             } {}
             = q + q 1
@@ -7617,6 +7634,10 @@ $ `coreir.nu`
     ^ F
 }
 
+// (AGORA-1286) tv's question: is function `p` read through an owner cell
+// (its result slot then np + 1, past the cell)?
+@ tolean_dyncell TlMod m i p → b { ^ ( __dyncell_fn m p ( __name m p ) ) }
+
 // (AGORA-1286) Is core variable `k` of function `p` (np parameters) a
 // parameter, or a binding a `let … use` chain gives one's value: an answer
 // the function lends, not a fresh one for its owner cell?
@@ -7625,6 +7646,14 @@ $ `coreir.nu`
     : ~ i x k
     : ~ i hops 0
     ~ < hops nl {
+        // (a binding given another value, `assign vX` - a split cursor's
+        // fresh value - lends nothing of the parameter: not lent)
+        : String xv ( __f1 `v%` ( string_data ( __ns x ) ) )
+        : ~ i la 0
+        ~ < la nl {
+            ? & > ( __nw m p la ) 1 & ( __eq ( __wd m p la 0 ) `assign` ) ( __eq ( __wd m p la 1 ) ( string_data xv ) ) { ^ F } {}
+            = la + la 1
+        }
         ? < x np { ^ T } {}
         : ~ i y -1
         : String xs ( __ns x )
@@ -8269,6 +8298,9 @@ $ `coreir.nu`
         = . t np ( __np m p )
         = . t has_vmap F
         = . t closure F
+        // (AGORA-1286: a function read through an owner cell numbers its
+        // own variables one further on, as `__fn_sig_init` sets it)
+        = . t dcell ( __dyncell_fn m p ( __name m p ) )
         = . t ren_k ( vec_new [i] )
         = . t ren_v ( vec_new [i] )
     }

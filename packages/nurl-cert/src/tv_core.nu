@@ -2944,6 +2944,9 @@ $ `shape.nu`
                     // github#2863)
                     ? & & ! stub ( string_eq ( vec_at [String] . r slot_keys si ) ( string_from `res` ) ) ! ( string_starts_with . cf name `__closure_` ) {
                         = v . cf np
+                        // (AGORA-1286: past the owner cell of a function
+                        // read through one)
+                        ? ( tolean_dyncell m p ) { = v + . cf np 1 } {}
                     } {}
                     : String vk ( string_new )
                     ( string_push_int vk v )
