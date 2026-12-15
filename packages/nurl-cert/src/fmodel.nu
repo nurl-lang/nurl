@@ -363,16 +363,37 @@ $ `tolean.nu`
 // The runtime's printer a callee is: 1 nurl_print_int, 2 nurl_println_int,
 // 3 nurl_print, 4 nurl_println; 0 none. A print is an event of the
 // output (F.runO), and touches no memory.
+// Does `v` hold `x`?
+@ __fm_has_i ( Vec i ) v i x → b {
+    : ~ i k 0
+    ~ < k ( vec_len [i] v ) {
+        ? == ( vec_at [i] v k ) x { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does values term `vt` bind more than one literal?
+@ __fm_two_lits String vt → b {
+    : i a ( nurl_str_find ( string_data vt ) `(.slit ` )
+    ? < a 0 { ^ F } {}
+    : String rest ( string_substr vt + a 1 - ( string_len vt ) + a 1 )
+    ^ >= ( nurl_str_find ( string_data rest ) `(.slit ` ) 0
+}
+
 // Does function `vi`'s values term bind a literal (`.slit`)?
 @ __fm_binds_lit s head i vi → b {
     : String vt ( __fm_vfntext head vi )
     ^ >= ( nurl_str_find ( string_data vt ) `(.slit ` ) 0
 }
 
-// Is `callee` a text's length, which the values term reads in place
+// Is `callee` a text's length, `nurl_str_len`, which the values term reads in place
 // (`.slen x`, F.VRhs) rather than calling: no equation of its own is needed.
+// (the standard library's own: a program's function is never named
+// `nurl_str_len` beside it, while one named `strlen` would be a call of
+// the program's, which keeps its call step)
 @ __fm_lenop s callee → b {
-    ^ | != 0 ( nurl_str_eq callee `nurl_str_len` ) != 0 ( nurl_str_eq callee `strlen` )
+    ^ != 0 ( nurl_str_eq callee `nurl_str_len` )
 }
 
 @ __fm_printop s callee → i {
@@ -1235,6 +1256,13 @@ $ `tolean.nu`
         = k + k 1
     }
     : i nl ( vec_len [i] lk )
+    // (a body that binds a literal: its equation is proved for one literal,
+    // over the store it was given, in straight-line code; a loop's rounds,
+    // its own call's induction and a second literal's sweep over the first's
+    // block do not carry the store's block premises yet, AGORA-1283)
+    ? & slitp > nl 0 { ^ @ !String String { F ( string_from `a loop in a body that binds a literal` ) } } {}
+    ? & slitp ( __fm_has_i ev FM_SELF ) { ^ @ !String String { F ( string_from `its own call in a body that binds a literal` ) } } {}
+    ? & slitp ( __fm_two_lits vt ) { ^ @ !String String { F ( string_from `a second literal in a body that binds one` ) } } {}
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
     : String ssl ( string_from ss )
     ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
