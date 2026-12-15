@@ -134467,11 +134467,13 @@ unsafe @ __dce_print_range i from i to → v {
 }
 
 // A parameter a leaf may take: a borrowed Vec's control block (`i8* …
-// %v.ctl`, its caller passing the Vec) or a number.
+// %v.ctl`, its caller passing the Vec), the library's Vec itself
+// (`%Vec__T %v`, a leaf with no loop, which has no `.ctl`), or a number.
 @ __rv_leaf_param s p → b {
     : s nm ( __rv_lastw p )
     : s ty ( __rv_firstw p )
     ? & != 0 ( nurl_str_starts ty `i8* ` ) != 0 ( nurl_str_ends nm `.ctl` ) { ^ T } {}
+    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __vctl_ty ty ) } {}
     ^ ( str_contains_word `i1 i8 i16 i32 i64 float double` ty )
 }
 
@@ -134480,14 +134482,13 @@ unsafe @ __dce_print_range i from i to → v {
     ? != 0 g_split_n { ^ } {}
     : i n b
     : i h ( __ha_line_end fd a n )
-    : s hdr ( nurl_str_slice fd a - h a )
+    : s hdr ( __span_dup fd a h )
     : i at ( nurl_str_find hdr `@__nurl_fn.` )
     ? < at 0 { ^ } {}
     : s tail ( nurl_str_slice hdr + at 11 - - ( strlen hdr ) at 11 )
     : i op ( nurl_str_find tail `(` )
     ? < op 0 { ^ } {}
     : s nm ( nurl_str_slice tail 0 op )
-    ? == 0 ( nurl_str_ends nm `.ctl` ) { ^ } {}
     ? == 0 ( nurl_str_ends hdr `) {` ) { ^ } {}
     : s ps ( nurl_str_slice tail + op 1 - - ( strlen tail ) op 4 )
     ? | >= ( nurl_str_find ps `{` ) 0 >= ( nurl_str_find ps `<` ) 0 { ^ } {}
@@ -134503,7 +134504,7 @@ unsafe @ __dce_print_range i from i to → v {
     : ~ i p + h 1
     ~ < p n {
         : i q ( __ha_line_end fd p n )
-        : s ln ( nurl_str_slice fd p - q p )
+        : s ln ( __span_dup fd p q )
         = lines + lines 1
         ? > lines 200 { ^ } {}
         ? != 0 ( nurl_str_starts ln `  ret ` ) { = rets + rets 1 } {}
@@ -134517,7 +134518,18 @@ unsafe @ __dce_print_range i from i to → v {
     }
     ? | != rets 1 == accs 0 { ^ } {}
     ? == 0 g_rv_leaf { = g_rv_leaf ( nurl_sym_new ) } {}
-    ( nurl_sym_set g_rv_leaf ( nurl_str_slice nm 0 - ( strlen nm ) 4 ) ( nurl_str_slice fd a - b a ) )
+    // (callers call `NAME`: a `.ctl` is called through its wrapper)
+    : s key ? != 0 ( nurl_str_ends nm `.ctl` ) ( nurl_str_slice nm 0 - ( strlen nm ) 4 ) nm
+    ( nurl_sym_set g_rv_leaf key ( __span_dup fd a b ) )
+}
+
+// Could [st, en) of the module text be a leaf (__rv_leaf_note) with no
+// loop — so not one __rv_wanted sends through __rv_print — one that reads
+// or writes a Vec's element? Short, and it names the library's accessors.
+@ __rv_leafish i st i en → b {
+    ? | | != 0 g_dbg_enabled != 0 g_split_n > - en st 16384 { ^ F } {}
+    ? >= ( __rv_mfind st en `@__nurl_fn.vec_at_loc__` 11 ) 0 { ^ T } {}
+    ^ >= ( __rv_mfind st en `@__nurl_fn.vec_put_loc__` 11 ) 0
 }
 
 // The function [a, b) of fd with its leaf calls inlined (__rv_inline1,
@@ -134597,16 +134609,18 @@ unsafe @ __dce_print_range i from i to → v {
         : i q ( __ha_line_end t f n )
         : ~ i op + f 11
         ~ & < op n != ( slice_byte tv op ) 40 { = op + op 1 }
-        ? & & & > op f < op q >= ( nurl_str_find ( nurl_str_slice t ls - f ls ) `call ` ) 0 > ( strlen ( nurl_sym_get g_rv_leaf ( nurl_str_slice t + f 11 - - op f 11 ) ) ) 0 {
-            = cs ls
-            = ce q
-            = cblk ( __rv_block_of t ls )
-            = key ( nurl_str_slice t + f 11 - - op f 11 )
+        ? & > op f < op q {
+            ? & >= ( nurl_str_find ( __span_dup t ls f ) `call ` ) 0 > ( strlen ( nurl_sym_get g_rv_leaf ( __span_dup t + f 11 op ) ) ) 0 {
+                = cs ls
+                = ce q
+                = cblk ( __rv_block_of t ls )
+                = key ( __span_dup t + f 11 op )
+            } {}
         } {}
         = f ( __rv_find_fn tv n + f 11 )
     }
     ? | < cs 0 == 0 ( strlen cblk ) { ^ `` } {}
-    : s cl ( nurl_str_slice t cs - ce cs )
+    : s cl ( __span_dup t cs ce )
     ? == 0 ( nurl_str_ends cl `)` ) { ^ `` } {}
     : s dv ( __rv_def cl )
     : i c0 ( nurl_str_find cl `call ` )
@@ -134635,16 +134649,18 @@ unsafe @ __dce_print_range i from i to → v {
         : s pn ( __rv_lastw pp )
         : s aa ( __rv_field args j )
         : s av ( __rv_lastw aa )
-        ? != 0 ( nurl_str_ends pn `.ctl` ) {
+        : b byctl != 0 ( nurl_str_ends pn `.ctl` )
+        ? | byctl != 0 ( nurl_str_starts pp `%Vec__` ) {
             // (the caller's slot the Vec was read from)
             ? == 0 ( nurl_str_starts aa `%Vec__` ) { = ok F } {}
             : s ld ( nurl_str_cat3 `\n  ` av ` = load %Vec__` )
             : i li ( nurl_str_find t ld )
             ? < li 0 { = ok F } {
                 : i le ( __ha_line_end t + li 1 n )
-                : s sl ( __rv_lastw ( nurl_str_slice t + li 1 - - le li 1 ) )
+                : s sl ( __rv_lastw ( __span_dup t + li 1 le ) )
                 ( nurl_sym_set d pn `1` )
-                ( nurl_sym_set vs ( nurl_str_slice pn 0 - ( strlen pn ) 4 ) sl )
+                // (the Vec the leaf stores: rebuilt from `%v.ctl`, or `%v`)
+                ( nurl_sym_set vs ? byctl ( nurl_str_slice pn 0 - ( strlen pn ) 4 ) pn sl )
             }
         } { ( nurl_sym_set m pn av ) }
         = j + j 1
@@ -134657,7 +134673,7 @@ unsafe @ __dce_print_range i from i to → v {
     : i lend ( __rv_last_close lf )
     ~ & ok < lp lend {
         : i q ( __ha_line_end lf lp lfn )
-        : s ln ( nurl_str_slice lf lp - q lp )
+        : s ln ( __span_dup lf lp q )
         ? ( __rv_is_label ln ) {
             : s lb ( nurl_str_slice ln 0 - ( strlen ln ) 1 )
             ( nurl_sym_set m ( nurl_str_cat `%` lb ) ( nurl_str_cat3 `%` lb sfx ) )
@@ -134691,7 +134707,7 @@ unsafe @ __dce_print_range i from i to → v {
     = lp + h 1
     ~ & ok < lp lend {
         : i q ( __ha_line_end lf lp lfn )
-        : s ln ( nurl_str_slice lf lp - q lp )
+        : s ln ( __span_dup lf lp q )
         ? ( __rv_is_label ln ) {
             = cur ( nurl_str_cat ( nurl_str_slice ln 0 - ( strlen ln ) 1 ) sfx )
             = body ( nurl_str_cat3 body cur `:\n` )
@@ -134719,34 +134735,38 @@ unsafe @ __dce_print_range i from i to → v {
     ( nurl_sym_free m )
     ? | ! ok == 0 ( strlen rb ) { ^ `` } {}
     // The caller: allocas after `entry:`, the call replaced, phis that
-    // named the call's block naming `ret.ik`.
+    // named the call's block naming `ret.ik`. (Written to a buffer a line
+    // at a time, each copied by its offsets: slicing from the text's start,
+    // or appending to a growing string, made one inline quadratic in the
+    // caller's size — CodeRabbit, github#2899.)
+    ? & > ( strlen dv ) 0 == 0 ( strlen rv ) { ^ `` } {}
     : s rl ( nurl_str_cat3 `%ret` sfx ` ]` )
     : s cb ( nurl_str_cat3 `, %` cblk ` ]` )
-    : ~ s out ``
+    : ( Slice u ) ov ( slice_of_str t )
     : ~ b seen F
+    ( nurl_print_buf_start )
     = p 0
     ~ < p n {
         : i q ( __ha_line_end t p n )
-        : s ln ( nurl_str_slice t p - q p )
         ? == p cs {
-            = out ( nurl_str_cat4 out `  br label %entry` sfx `\n` )
-            = out ( nurl_str_cat out body )
-            = out ( nurl_str_cat4 out `ret` sfx `:\n` )
+            ( nurl_print ( nurl_str_cat3 `  br label %entry` sfx `\n` ) )
+            ( nurl_print body )
+            ( nurl_print ( nurl_str_cat3 `ret` sfx `:\n` ) )
             ? > ( strlen dv ) 0 {
-                ? == 0 ( strlen rv ) { ^ `` } {}
-                = out ( nurl_str_cat4 out `  ` dv ( nurl_str_cat4 ` = phi ` rty ` [ ` ( nurl_str_cat4 rv `, %` rb ` ]\n` ) ) )
+                ( nurl_print ( nurl_str_cat4 `  ` dv ( nurl_str_cat4 ` = phi ` rty ` [ ` ( nurl_str_cat4 rv `, %` rb ` ]\n` ) ) `` ) )
             } {}
         } {
-            : ~ s ol ln
-            ? & >= ( nurl_str_find ln ` = phi ` ) 0 >= ( nurl_str_find ln cb ) 0 { = ol ( __rv_replace ln cb ( nurl_str_cat `, ` rl ) ) } {}
-            = out ( nurl_str_cat3 out ol `\n` )
-            ? & ! seen ( seq ln `entry:` ) {
-                = out ( nurl_str_cat out allocs )
+            : s ln ( __span_dup t p q )
+            ? & >= ( nurl_str_find ln ` = phi ` ) 0 >= ( nurl_str_find ln cb ) 0 { ( nurl_print ( __rv_replace ln cb ( nurl_str_cat `, ` rl ) ) ) } { ( nurl_print ln ) }
+            ( nurl_print `\n` )
+            ? & ! seen & == - q p 6 ( __rv_at ov p `entry:` ) {
+                ( nurl_print allocs )
                 = seen T
             } {}
         }
         = p + q 1
     }
+    : s out ( nurl_print_buf_stop )
     ? ! seen { ^ `` } {}
     ^ out
 }
@@ -137552,7 +137572,9 @@ unsafe @ __ir_write_function i st i en i part → v {
     // A function with a `~` loop over a checked Vec access is written into
     // a buffer, as it would be written to the module, and from there with
     // its loops versioned (__rv_print, AGORA-1182).
-    ? & ! g_rv_cap ( __rv_wanted st en ) {
+    // (So is a function that may be a leaf a later loop inlines, AGORA-1276:
+    // it is noted as it is written, __rv_leaf_note.)
+    ? & ! g_rv_cap | ( __rv_wanted st en ) ( __rv_leafish st en ) {
         // (A split part's replica is written from past its `define `:
         // __rv_print takes its first line for the header all the same.)
         : b rep != 0 ( nurl_memmem_range ms ? < - en st 7 - en st 7 `define ` 7 )
