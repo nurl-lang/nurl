@@ -415,7 +415,9 @@ platform-specific shims.
   C906) validated on-device.
 - **Unikernel: a NURL program boots as its own kernel** — no host OS, no
   libc, no interpreter — on three architectures: x86_64 (QEMU microvm,
-  and the same PVH image boots under Firecracker and cloud-hypervisor),
+  and the same PVH image boots under Firecracker and cloud-hypervisor,
+  and on Unikraft Cloud, pushed and run without a Docker image by
+  `packages/ukcloud`),
   AArch64 and RISC-V64 (QEMU virt; on AArch64 a flat `Image` wrapper
   covers Firecracker/cloud-hypervisor). Since 0.40.0 the x86_64 image
   also carries a Multiboot2 header beside its PVH note and packages into
@@ -430,7 +432,10 @@ platform-specific shims.
   Since 0.48.0 a guest can also **keep state**: `--disk` links in a
   virtio-blk driver and a read/write FAT12/16/32 filesystem, so the
   ordinary `std/fs.nu` calls reach a volume any host can read — checked
-  by `fsck.vfat` and by an independent reader, across reboots. The same
+  by `fsck.vfat` and by an independent reader, across reboots. Since
+  0.103.0 the guest also mounts **journalled ext4**, read and write, as
+  many volumes as it has disks (`vfs.fstab`): a power cut at any write
+  leaves a volume `e2fsck` calls clean, checked at random cut points. The same
   release closed the endpoint milestone (a guest that boots straight
   into a **swarm compute appliance**, answering expression and wasm
   tasks) and ran the compiler itself inside the machine: `nurlc.wasm`
@@ -528,7 +533,8 @@ platform-specific shims.
   server and reverse proxy with X25519MLKEM768 TLS 1.3 and no OpenSSL,
   speaking HTTP/1.1, HTTP/2 and HTTP/3 with every stream on a fiber, byte
   ranges, configuration from the environment, and booting as a unikernel
-  too), PKI (`pki-server` — a private CA
+  too, on Unikraft Cloud as well — `ukcloud` deploys an image there and
+  attaches its volumes), PKI (`pki-server` — a private CA
   with a classical *or* post-quantum signing key), database clients
   (`psql`, `redis`
   — pure NURL), a relational database (`nurldb` — SQL, MVCC, a write-ahead

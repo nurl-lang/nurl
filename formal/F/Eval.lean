@@ -42,8 +42,9 @@ has no such point.
 The fragment, this cut: integer bindings, assignments, `if`, `while`,
 sequences, `panic`, and blocks, loops and exits (the translator's `break`,
 `continue` and early `^`: an exit drops the bindings of the scopes it
-leaves, as A2's `ExitAt` frames do), over the stores of a single thread with no shared
-block (`NoBlk`; every store this fragment makes is one). A binding's value
+leaves, as A2's `ExitAt` frames do), over the stores of a single thread whose only shared
+blocks are static texts (`SInv`, `F/Static.lean`: a literal's block,
+which nothing frees and which a sweep keeps while it is referred to). A binding's value
 is a number, a struct or an enum built from numbers, or a `Vec` of those
 (`F/Rhs.lean`: built, read by field or by index, matched by value, popped;
 a match on the other variant, a read past the end and a pop of an empty

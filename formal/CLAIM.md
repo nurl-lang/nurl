@@ -3114,9 +3114,11 @@ main's one run is the program's, and `main_defined` discharges every point the l
 and says the program always finishes. The harness reports both per
 program (the last full run: 7 points in 5 programs discharged, F.term
 for 17 of 17). Not done yet: a proof per point for a function's every argument
-(a program that reads input), and F.term beyond that one run. Not yet: a literal handed straight to a
-function (a static text, `Rhs.slit`: F runs stores with no block), a view
-of part of a text, a text's bytes compared or searched, a struct that holds
+(a program that reads input), and F.term beyond that one run. A literal bound or handed straight to a
+function is a static text in F as in A2 (`VRhs.slit`, AGORA-1252; F's
+stores carry static blocks, `F.SInv`, and are swept as A2's are,
+`F.sweepS`). Not yet: a per-function equation for a body that binds a
+view (AGORA-1283), a view of part of a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
 `pv_cert`, the verified checker's verdict on `P` (`C.certOK2B`), so M.safe

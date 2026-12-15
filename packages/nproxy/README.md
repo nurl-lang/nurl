@@ -323,8 +323,9 @@ at. The filling is `stdlib/ext/toml_env.nu`'s, for any TOML document.
 ### As a unikernel
 
 nproxy has no C dependency, so it also boots as a unikernel: a
-bootable x86-64 PVH image (QEMU microvm, Firecracker, cloud-hypervisor),
-about 1.9 MB, with the configuration, certificates and files baked in.
+bootable x86-64 PVH image (QEMU microvm, Firecracker, cloud-hypervisor,
+Unikraft Cloud), about 1.9 MB, with the configuration, certificates and
+files baked in — or the files served from a mounted volume (below).
 
 ```sh
 unikernel/build_unikernel.sh packages/nproxy/src/main.nu --fs ./root -o nproxy.elf
