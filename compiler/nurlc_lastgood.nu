@@ -38440,6 +38440,13 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
 : ~ i g_in_nb 0
 : ~ i g_in_nbcap 0
 : ~ i g_in_n 0
+// The line indexes of interned texts, one per text: a list of
+// [next, text, index, count] nodes. An interned text lives until
+// nurl_intern_free, so its index does too — the scan passes make a
+// lexer over the same file again and again (scan_type_names,
+// scan_generic_structs, scan_fn_sigs, every lazy body), and each built
+// the same index anew (AGORA-1282).
+: ~ i g_lt_cache 0
 : ~ i g_in_chunk 0  // the arena chunk being filled; its word 0 links the one before, word 1 is its end
 : ~ i g_in_pos 0
 : ~ i g_in_end 0
@@ -38577,6 +38584,15 @@ unsafe @ nurl_intern_n s p i n i h → s {
 
 // Exit-time release of the arena and its index.
 unsafe @ nurl_intern_free → v {
+    // (the line indexes of the interned texts, g_lt_cache, go with them)
+    : ~ i lt g_lt_cache
+    ~ != lt 0 {
+        : i lnx ( nurl_peek # s lt 0 )
+        ( nurl_free # s ( nurl_peek # s lt 2 ) )
+        ( nurl_free # s lt )
+        = lt lnx
+    }
+    = g_lt_cache 0
     : ~ i c g_in_chunk
     ~ != c 0 {
         : i nx ( nurl_peek # s c 0 )
@@ -40056,7 +40072,9 @@ unsafe @ __lex_one i lex i base → v {
                     : s ver ( __pkg_version_for # s ( nurl_peek p LX_FILENAME ) )
                     ? == 0 ( nurl_str_len ver ) {
                         // At the `(` itself: the current token is the one before.
-                        : i lstart ? == line 1 0 + 1 ( nurl_peek # s ( nurl_peek p LX_LINETAB ) - line 2 )
+                        // (its line starts after the last break before it)
+                        : ~ i lstart start
+                        ~ & > lstart 0 != 10 & 255 # i . src - lstart 1 { = lstart - lstart 1 }
                         ( die_pos lex line + - start lstart 1 ( nurl_str_cat3 `'( pkg_version )' is the version of the package this file belongs to, read from the [package] table of the nearest nurl.toml above it — and no nurl.toml above '` # s ( nurl_peek p LX_FILENAME ) `' names one. Build the file inside its package (a nurl.toml with version = "X.Y.Z" in [package]), or write the version as a literal.` ) )
                     } {}
                     = pos pv
@@ -40560,36 +40578,71 @@ unsafe @ __lex_one i lex i base → v {
 
 // Build the newline-offset index for a lexer whose SRC/LEN are set.
 // One O(n) pass at construction; nurl_lex_set_pos then resolves any
-// position to a line with a binary search. Allocated for the process
-// lifetime, like the lexer itself (which is never freed).
+// position to a line with a binary search. A lexer over an interned text
+// shares the text's index (g_lt_cache); any other owns its own.
+// The index is by bytes: entry b is the number of breaks before byte
+// b * 512. A shared index lives as long as its text — the whole compile —
+// and one entry a line kept every file's index resident at the compile's
+// peak (+0.4 % RSS self-compiling, AGORA-1288). Entries by line would
+// bound the breaks set_pos counts, not the bytes: a file of long lines
+// would have it scan a growing prefix on each backtrack (CodeRabbit,
+// github#2890). By bytes, set_pos scans at most 512 of them.
 unsafe @ __lex_build_linetab s lx → v {
     : i len ( nurl_peek lx LX_LEN )
     : i base ( nurl_peek lx LX_SRC )
+    : b shared == 1 ( nurl_peek lx LX_SRC_BORROWED )
+    ? shared {
+        : ~ i c g_lt_cache
+        ~ != c 0 {
+            ? == ( nurl_peek # s c 1 ) base {
+                ( nurl_poke lx LX_LINETAB ( nurl_peek # s c 2 ) )
+                ( nurl_poke lx LX_NLINES ( nurl_peek # s c 3 ) )
+                ^
+            } {}
+            = c ( nurl_peek # s c 0 )
+        }
+    } {}
     // memchr walks from one line break to the next: every whole-file lexer
-    // of every scan pass builds this table, and a loop over each byte —
-    // two of them, the count and the fill — was most of what making a
-    // lexer cost (Agora #723).
+    // of every scan pass built this table, and a loop over each byte was
+    // most of what making a lexer cost (Agora #723). One walk fills it:
+    // before a break at `at` is counted, each block that starts at or
+    // before it takes the count so far.
+    // (four bytes an entry: an interned text's index lives as long as the
+    // text, and no text the lexer reads reaches 2 GiB — nurl_intern_n
+    // refuses one, and so does this)
+    ? > len 2147483647 { ( nurl_eprintln `nurlc: a source of 2 GiB or more cannot be lexed` ) ( nurl_exit 1 ) } {}
+    : i ns + >> len 9 1
+    : s tab # s ( nurl_alloc * 4 ns )
+    : *i32 tp # *i32 tab
     : ~ i count 0
+    : ~ i bk 0
     : ~ i i 0
     ~ < i len {
         : i hit # i ( memchr # *u + base i 10 - len i )
         ? == hit 0 { = i len } {
+            : i at - hit base
+            ~ <= << bk 9 at {
+                = . tp bk # i32 count
+                = bk + bk 1
+            }
             = count + count 1
-            = i + - hit base 1
+            = i + at 1
         }
     }
-    : s tab # s ( nurl_alloc * 8 ? > count 0 count 1 )
-    : *i tp # *i tab
-    : ~ i k 0
-    = i 0
-    ~ < k count {
-        : i at - # i ( memchr # *u + base i 10 - len i ) base
-        = . tp k at
-        = k + k 1
-        = i + at 1
+    ~ < bk ns {
+        = . tp bk # i32 count
+        = bk + bk 1
     }
     ( nurl_poke lx LX_LINETAB # i tab )
-    ( nurl_poke lx LX_NLINES count )
+    ( nurl_poke lx LX_NLINES ns )
+    ? shared {
+        : s node # s ( nurl_alloc 32 )
+        ( nurl_poke node 0 g_lt_cache )
+        ( nurl_poke node 1 base )
+        ( nurl_poke node 2 # i tab )
+        ( nurl_poke node 3 ns )
+        = g_lt_cache # i node
+    } {}
 }
 
 unsafe @ nurl_lex_new s src s filename → i {
@@ -40660,8 +40713,9 @@ unsafe @ nurl_lex_free sink i h → v {
     ? & != 0 sp == 0 ( nurl_peek p LX_SRC_BORROWED ) { ( nurl_free # s sp ) } {}
     : i fp ( nurl_peek p LX_FILENAME )
     ? != 0 fp { ( nurl_free # s fp ) } {}
+    // (a borrowed text's index is the text's, g_lt_cache: it goes with it)
     : i tp ( nurl_peek p LX_LINETAB )
-    ? != 0 tp { ( nurl_free # s tp ) } {}
+    ? & != 0 tp == 0 ( nurl_peek p LX_SRC_BORROWED ) { ( nurl_free # s tp ) } {}
     : i mk ( nurl_peek p LX_MEMOKEY )
     ? != 0 mk { ( nurl_free # s mk ) } {}
     ( nurl_free p )
@@ -40876,20 +40930,44 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
         ( nurl_poke p + __ib TF_VALID 0 )
         = __ib + __ib 6
     }
-    // Line = 1 + the number of newlines strictly before np. Binary
-    // search the index built in nurl_lex_new: this used to rescan the
-    // source from byte 0 on EVERY call, which on a 1 MB input made the
-    // parser's backtracking quadratic — it was 89% of nurlc's own
-    // runtime when compiling itself.
-    : *i tab # *i # s ( nurl_peek p LX_LINETAB )
-    : i ntab ( nurl_peek p LX_NLINES )
-    : ~ i lo 0
-    : ~ i hi ntab
-    ~ < lo hi {
-        : i mid / + lo hi 2
-        ? < . tab mid np { = lo + mid 1 } { = hi mid }
+    // Line = 1 + the number of breaks strictly before np. The index built
+    // in nurl_lex_new gives the breaks before np's 512-byte block; those in
+    // the block before np are counted. The lexer's own place is known too —
+    // LX_POS and LX_LINE move together — and a parser's backtrack is often
+    // nearer to it than to the block's start: the breaks are counted from
+    // whichever is nearer, so no lookup scans more than 512 bytes. (The
+    // source used to be rescanned from byte 0 on every call, which on a
+    // 1 MB input made the parser's backtracking quadratic — 89% of nurlc's
+    // own runtime when compiling itself.)
+    : i src ( nurl_peek p LX_SRC )
+    : i cpos ( nurl_peek p LX_POS )
+    : i bk >> np 9
+    : i bs << bk 9
+    : i a ? < np cpos np cpos
+    : i b ? < np cpos cpos np
+    : ~ i lo bs
+    : ~ i hi np
+    ? < - b a - np bs {
+        = lo a
+        = hi b
+    } {}
+    : ~ i k 0
+    : ~ i q lo
+    ~ < q hi {
+        : i hit # i ( memchr # *u + src q 10 - hi q )
+        ? == hit 0 { = q hi } {
+            = k + k 1
+            = q + - hit src 1
+        }
     }
-    : i line + 1 lo
+    : ~ i line 0
+    ? < - b a - np bs {
+        : i cl ( nurl_peek p LX_LINE )
+        = line ? < np cpos - cl k + cl k
+    } {
+        : *i32 tab # *i32 # s ( nurl_peek p LX_LINETAB )
+        = line + + 1 # i . tab bk k
+    }
     ( nurl_poke p LX_POS np )
     ( nurl_poke p LX_LINE line )
     ( __lex_one # i p LX_CUR )

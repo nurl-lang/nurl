@@ -1,0 +1,40 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_line_numbers_across_index_runs.nu:14:17: error: use of undefined identifier 'nope_a14' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ a14 → i { ^ nope_a14 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:16:17: error: use of undefined identifier 'nope_a16' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ a16 → i { ^ nope_a16 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:18:17: error: use of undefined identifier 'nope_a18' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ a18 → i { ^ nope_a18 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:30:17: error: use of undefined identifier 'nope_b30' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ b30 → i { ^ nope_b30 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:32:17: error: use of undefined identifier 'nope_b32' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ b32 → i { ^ nope_b32 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:34:17: error: use of undefined identifier 'nope_b34' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ b34 → i { ^ nope_b34 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:46:17: error: use of undefined identifier 'nope_c46' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ c46 → i { ^ nope_c46 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:48:17: error: use of undefined identifier 'nope_c48' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ c48 → i { ^ nope_c48 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:50:17: error: use of undefined identifier 'nope_c50' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ c50 → i { ^ nope_c50 }
+                ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:254:18: error: use of undefined identifier 'nope_d254' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ d254 → i { ^ nope_d254 }
+                 ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:256:18: error: use of undefined identifier 'nope_d256' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ d256 → i { ^ nope_d256 }
+                 ^
+compiler/tests/diag_line_numbers_across_index_runs.nu:258:18: error: use of undefined identifier 'nope_d258' — no binding, parameter, constant, enum variant, or function with this name is in scope
+@ d258 → i { ^ nope_d258 }
+                 ^
+error: aborting due to 12 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
