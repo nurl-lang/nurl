@@ -1160,6 +1160,14 @@ $ `tolean.nu`
     : i vi ( __fm_vpix ir fi )
     : String vt ( __fm_vfntext head vi )
     ? == 0 ( string_len vt ) { ^ @ !String String { F ( string_from `no term of the function` ) } } {}
+    // AGORA-1252: a body that binds a view (a literal's static text, or a
+    // view of a buffer it owns) sweeps, at that binding's end, the blocks
+    // the view referred to; an equation for every store of its arguments
+    // would claim that no block of the store it was given is freed
+    // (F.Frame), which holds only of a swept store, and the equation does
+    // not assume one. No equation is claimed for it.
+    ? | >= ( nurl_str_find ( string_data vt ) `(.slit ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.view ` ) 0 {
+        ^ @ !String String { F ( string_from `a view bound in the body` ) } } {}
     : String vn ( string_from `vfn` ) ( string_push_int vn vi )
     : ( Vec String ) bodies ( __fm_loopbodies ( string_data vt ) )
     // the IR's loops and calls, in the order they run: a loop (no loop, call
