@@ -4114,10 +4114,12 @@ $ `coreir.nu`
         ^ ( __ok ( __f2 `(% %)` ( string_data ev ) ( string_data ? == 0 ( string_len inner ) ( string_from rest ) inner ) ) )
     } {}
     ? & & ( __rt_num_out f ) == n 1 == x ( __nil ) {
-        // it reads a scalar: nothing of memory to check past the read
+        // it reads a scalar: nothing of memory to check past the read (a
+        // field's, `( nurl_print_int . st n )`, read through the struct's
+        // pairs into a temporary of `fpre` first, AGORA-1187)
         ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
         : i y ( __fresh t )
-        : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
+        : String o \ ( __operand m t ( __opw m t r off 3 n 0 ) T fpre )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) rest ) )
     } {}
     ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 == x ( __nil ) {
