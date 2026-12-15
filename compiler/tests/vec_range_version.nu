@@ -18,7 +18,7 @@
 // keeps. A scalar element is read or written in the copy as it is; any
 // other stays a call (AGORA-1276).
 // Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4, -1, 1017, 36, 8, -1, 6, 360,
-// 0, 105, 27, 19, 630, 8, 2 and 43.
+// 0, 105, 27, 19, 630, 8, 2, 43 and 19.
 
 $ `stdlib/core/vec.nu`
 
@@ -241,6 +241,18 @@ $ `stdlib/core/vec.nu`
     }
 }
 
+// a read at a number's index (`lut[0]`) stays a call that checks, and
+// the read the guard takes is still in place (CodeRabbit, github#2896)
+@ first_plus ( Vec i ) lut ( Vec i ) idx i n → i {
+    : ~ i t 0
+    : ~ i x 0
+    ~ < x n {
+        = t + + t ( vec_at [i] idx x ) ( vec_at [i] lut 0 )
+        = x + x 1
+    }
+    ^ t
+}
+
 // a bool element stays a call, told its index is in range: only an
 // integer or a float element is read in place
 @ bsum ( Vec b ) v i n → i {
@@ -324,5 +336,6 @@ $ `stdlib/core/vec.nu`
         = r + r 1
     }
     ( nurl_println ( nurl_str_int # i st ) )
+    ( nurl_println ( nurl_str_int ( first_plus v idx 3 ) ) )
     ^ 0
 }

@@ -133815,6 +133815,35 @@ unsafe @ __dce_print_range i from i to → v {
     ^ ( nurl_str_slice rest + sp 1 - - cm sp 1 )
 }
 
+// A put's element type, its third argument's: `…(%Vec__T %v, i64 i,
+// T x, i8* %at)`, whatever the index is; `` when ln is no such call.
+@ __rv_put_ty s ln → s {
+    : i op ( nurl_str_find ln `(` )
+    : i cp ( nurl_str_find ln `, i8* ` )
+    ? | < op 0 < cp op { ^ `` } {}
+    : s args ( nurl_str_slice ln + op 1 - - cp op 1 )
+    : s a2 ( __rv_nth_arg args 2 )
+    : ~ i p - ( strlen a2 ) 1
+    ~ & >= p 0 != ( slice_byte ( slice_of_str a2 ) p ) 32 { = p - p 1 }
+    ? < p 0 { ^ `` } {}
+    ^ ( nurl_str_slice a2 0 p )
+}
+
+// Argument k (from 0) of a list separated by `, `; `` past the last.
+@ __rv_nth_arg s x i k → s {
+    : ~ s rest x
+    : ~ i j 0
+    ~ < j k {
+        : i c ( nurl_str_find rest `, ` )
+        ? < c 0 { ^ `` } {}
+        = rest ( nurl_str_slice rest + c 2 - - ( strlen rest ) c 2 )
+        = j + j 1
+    }
+    : i c ( nurl_str_find rest `, ` )
+    ? < c 0 { ^ rest } {}
+    ^ ( nurl_str_slice rest 0 c )
+}
+
 // Is the element type `t` a scalar, one a put replaces without a drop?
 @ __rv_scalar_ty s t → b {
     ? == 0 ( strlen t ) { ^ F } {}
@@ -133842,10 +133871,12 @@ unsafe @ __dce_print_range i from i to → v {
             ? < at 0 { ^ F } {}
             : s callee ( nurl_str_slice rest at - ( strlen rest ) at )
             : ~ b ok != 0 ( nurl_str_starts callee `@llvm.assume(` )
-            : s ix ( __rv_acc ln 2 )
-            ? & ! ok > ( strlen ix ) 0 {
+            // (a library access, whatever its index — a register or a
+            // number, `lut[0]`: __rv_acc's Vec part checks the type and
+            // where the callee comes from, not the index — CodeRabbit)
+            ? & ! ok > ( strlen ( __rv_acc ln 1 ) ) 0 {
                 ? != 0 ( nurl_str_starts callee `@__nurl_fn.vec_at_loc__` ) { = ok T } {}
-                ? != 0 ( nurl_str_starts callee `@__nurl_fn.vec_put_loc__` ) { = ok ( __rv_scalar_ty ( __rv_put_part ln ix 0 ) ) } {}
+                ? != 0 ( nurl_str_starts callee `@__nurl_fn.vec_put_loc__` ) { = ok ( __rv_scalar_ty ( __rv_put_ty ln ) ) } {}
             } {}
             ? ! ok { ^ F } {}
         } {}

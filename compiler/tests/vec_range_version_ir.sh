@@ -84,7 +84,7 @@ cnt() { grep -cE -- "$2" "$1"; }
 DIRECT='^  %r[0-9]+ = call i8\* @nurl_vctl_data\(i8\* %r[0-9]+\)$'
 STATED='^  call void @llvm.assume\(i1 %r[0-9]+\)$'
 
-for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum gather_guarded rows_sum fsum bsum scale; do
+for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum gather_guarded rows_sum fsum bsum scale first_plus; do
     fn "$WORK/a.ll" "$f" > "$WORK/$f.ll"
     eq "$f: one guard" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rvg:$')" 1
     case "$f" in paint|block_find) heads=2 ;; *) heads=1 ;; esac
@@ -104,6 +104,8 @@ eq "scale: a double stored in place" "$(cnt "$WORK/scale.ll" '^  store double %r
 eq "scale: a float stored in place" "$(cnt "$WORK/scale.ll" '^  store float %r[0-9]+, float\* %r[0-9]+, !tbaa !94$')" 1
 eq "scale: a number stored in place as it is" "$(cnt "$WORK/scale.ll" '^  store i64 7, i64\* %r[0-9]+, !tbaa !94$')" 1
 eq "scale: no assume" "$(cnt "$WORK/scale.ll" "$STATED")" 0
+eq "first_plus: the read the guard takes is in place" "$(cnt "$WORK/first_plus.ll" "$DIRECT")" 1
+eq "first_plus: lut[0] stays a call that checks" "$(awk '/^loop_check_[0-9]+\.rv:$/{on=1} on && /^loop_check_[0-9]+:$/{on=0} on && /@__nurl_fn\.vec_at_loc__i64\(/{n++} END{print n+0}' "$WORK/first_plus.ll")" 1
 eq "bsum (a bool element): its access is stated" "$(cnt "$WORK/bsum.ll" "$STATED")" 1
 eq "bsum: and read in place nowhere" "$(cnt "$WORK/bsum.ll" "$DIRECT")" 0
 for f in col_sum col_find; do
@@ -167,7 +169,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 19 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi
