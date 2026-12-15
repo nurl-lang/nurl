@@ -1443,6 +1443,19 @@ the LLVM / C11 memory model rather than redefining it.
   a slot the loop steps and wraps keeps a range each round (`iv_hull` where
   ways meet, `iv_inductive`), the guard testing its value where the loop
   starts.
+  A phi is the value of the way control came in by: each way's incoming
+  value has its range under the facts on the way into its block, a way
+  whose range is empty cannot be the one taken and is left out
+  (`D.RangeVersion.iv_way`), and the ways meet in their hull (`iv_hull`);
+  a wrapped index, `? < x 0 + x W ? >= x W - x W x`, so has a range
+  (AGORA-1276). A leaf — a function of the program's whose only calls are
+  its Vec accesses and assumptions — called in a loop is inlined there
+  before the guard is written: its scalar parameters become the call's
+  arguments, its borrowed Vec the caller's slot it was read from, its
+  locals the caller's (renamed), and its `ret` a branch to the call's
+  continuation. That is the program the leaf's call runs, written in
+  place, so the guard's ranges over it are ranges of the program's own
+  values.
   That the counter changes only at that step, and
   that the bound and the offsets are fixed in the loop (nurlc's
   `__rv_loop`: slots that never escape, stored nowhere else in the loop),

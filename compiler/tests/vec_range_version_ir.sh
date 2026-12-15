@@ -125,6 +125,19 @@ eq "wrap_sum (an index the loop keeps in [0, 9]): its one access is read in plac
 eq "wrap_sum: the guard tests where the index starts" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = icmp slt i64 %r[0-9]+, 10$/{n++} END{print n+0}' "$WORK/wrap_sum.ll")" 1
 eq "rows_sum (an outer offset read from a Vec): the guard is the inner loop's" "$(cnt "$WORK/rows_sum.ll" '^loop_check_1\.rvg:$')" 0
 eq "spread: the guard narrows by the facts (select)" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = select i1 /{n++} END{print (n>0)}' "$WORK/spread.ll")" 1
+# A leaf called in a nest is inlined there and the nest versioned whole
+# (AGORA-1276): blur calls `around` no more, its one guard is ahead of the
+# outer head, the leaf's loops are in it under their own names (`.i0`),
+# and both the leaf's wrapped read and blur's put are read in place.
+fn "$WORK/a.ll" blur > "$WORK/blur.ll"
+eq "blur: the leaf is inlined (no call of around)" "$(cnt "$WORK/blur.ll" '@__nurl_fn\.around(\.ctl)?\(')" 0
+eq "blur: its loops are there, named .i0" "$(cnt "$WORK/blur.ll" '^loop_check_[0-9]+\.i0:$')" 2
+eq "blur: one guard, ahead of the outer head" "$(cnt "$WORK/blur.ll" '^loop_check_1\.rvg:$')" 1
+eq "blur: no other guard" "$(cnt "$WORK/blur.ll" '^loop_check_[0-9.i]+\.rvg:$')" 1
+eq "blur: the wrapped read and the put, in place" "$(cnt "$WORK/blur.ll" "$DIRECT")" 2
+eq "blur: the wrap's phi ranges are in the guard (empty ways left out)" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = select i1 %r[0-9]+, i64 [^,]+, i64 9223372036854775807$/{n++} END{print (n>0)}' "$WORK/blur.ll")" 1
+fn "$WORK/a.ll" sum_doubled > "$WORK/sd.ll"
+eq "sum_doubled: doubled calls twice, a function of the program's — no leaf, still called" "$(cnt "$WORK/sd.ll" '@__nurl_fn\.doubled(\.ctl)?\(')" 1
 fn "$WORK/a.ll" every_other > "$WORK/eo.ll"
 eq "every_other (a step of 2): no copy" "$(cnt "$WORK/eo.ll" '\.rvg?:$')" 0
 # each copy's labels and registers are defined once in the module's function
@@ -169,7 +182,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 19 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 19 2484 30 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi

@@ -299,6 +299,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_lit_val 0  // …and the literal's value
 : ~ i g_core_int_lit 0  // the value of the integer literal gen_int_lit read last
 : ~ i g_core_last_agg -1  // the temporary core_agg made last
+: ~ i g_core_strlit 0  // the expression that exited last is a string literal (core_arm_end)
 : ~ i g_argtmp_inert 0  // the argument mem_arg_temps just read is an inert literal (AGORA-995)
 : ~ i g_llh_set 0  // `__last_local_hand__` holds a record (mem_local_lend_of)
 : ~ i g_coa_set 0  // `__last_call_owns_all__` holds a callee (mem_own_lendback)
@@ -12159,6 +12160,7 @@ inline @ core_pop → i {
 // numbers reads them (`scalar`), anything else is `opaque`.
 @ core_expr_exit i h0 i tt i acks0 s v → v {
     : i n - g_core_os_n h0
+    = g_core_strlit 0
     // (the binary operator this expression ran, if it is one: recorded by
     // its codegen after its operands' own exits)
     : i bin_aty g_core_bin_aty
@@ -12187,6 +12189,7 @@ inline @ core_pop → i {
             // (a string literal stays `c`, as in the plain IR - the
             // ownership translation reads a literal argument so - and its
             // bytes go with the operand: `@<i>=x<hex>` on its line)
+            = g_core_strlit ? == tt TT_STR 1 0
             ? & != 0 g_core_vals == tt TT_STR {
                 ( core_push ( __core_kop ( __core_in ( nurl_str_cat `x` ( __core_hex ( __core_str g_core_vstr ) ) ) ) ) )
                 ^
@@ -31594,6 +31597,11 @@ unsafe @ eng_print_types → v {
 @ core_arm_end i j i t0 b carry → v {
     : i op ( core_pop )
     ? & != op 0 ! ( __core_is_kop op ) { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
+    // (an arm whose value is a string literal gives the join that static
+    // text: shown, `c`, with its bytes in the values IR, so a reader of
+    // the join sees every arm's value - AGORA-1187)
+    ? & != 0 g_core_strlit | == op 0 ( __core_is_kop op ) { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
+    = g_core_strlit 0
     ? carry {
         : ~ i k t0
         ~ < k g_core_tmp_n {
@@ -132898,6 +132906,7 @@ unsafe @ __dce_print_range i from i to → v {
         ^ ( nurl_str_cat3 v ` ` v )
     } {}
     : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
+    ? != 0 ( nurl_str_starts rhs `phi i64 ` ) { ^ ( __rv_iv_phi fd ls nx fv bst rhs dep ) } {}
     : s sl ( __rv_load_slot rhs `i64` )
     ? > ( strlen sl ) 0 {
         ? == ( __rv_nx_def fv nx sl ) g_rv_ivd { ^ ( nurl_str_cat ( nurl_sym_get g_rv_ic `#civ` ) `` ) } {}
@@ -132974,6 +132983,59 @@ unsafe @ __dce_print_range i from i to → v {
     : s dlo ( __rv_bin `sub` alo bhi )
     ? & pa pb { ^ ( nurl_str_cat3 dlo ` ` dlo ) } {}
     ^ ( nurl_str_cat3 dlo ` ` ( __rv_bin `sub` ahi blo ) )
+}
+
+// A phi's range (AGORA-1276): the value is the one of the way control came
+// in by, so it lies in that incoming value's range under the facts on the
+// way into its block. A way whose range holds no value (lo > hi) is not
+// taken; its range is left out as [2^63 - 1, -2^63] (iv_nonempty), and the
+// rest meet in their hull (iv_hull). `? < x 0 + x W ? >= x W - x W x` is
+// such a phi: x wrapped into [0, W).
+@ __rv_iv_phi s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s rhs i dep → s {
+    : ~ s rest ( nurl_str_slice rhs 8 - ( strlen rhs ) 8 )
+    : ~ s lo ``
+    : ~ s hi ``
+    : ~ i at ( nurl_str_find rest `[ ` )
+    ? < at 0 { ^ `` } {}
+    ~ >= at 0 {
+        : s r1 ( nurl_str_slice rest + at 2 - - ( strlen rest ) at 2 )
+        : i cm ( nurl_str_find r1 `, %` )
+        : i en ( nurl_str_find r1 ` ]` )
+        ? | | < cm 0 < en 0 < en cm { ^ `` } {}
+        : s iv ( nurl_str_slice r1 0 cm )
+        : i bi ( nurl_sym_int g_rv_blk ( nurl_str_slice r1 + cm 3 - - en cm 3 ) )
+        ? <= bi 0 { ^ `` } {}
+        : i fc0 g_rv_fc
+        ? g_rv_fon {
+            = g_rv_fc ( nurl_sym_new )
+            ( __rv_facts fd ls nx fv bst bi 0 )
+        } {}
+        : s r ( __rv_iv fd ls nx fv bst iv + dep 1 )
+        ? g_rv_fon { ( nurl_sym_free g_rv_fc ) = g_rv_fc fc0 } {}
+        ? == 0 ( strlen r ) { ^ `` } {}
+        : ~ s ilo ( __rv_iv_lo r )
+        : ~ s ihi ( __rv_iv_hi r )
+        ? ! ( seq ilo ihi ) {
+            : s ne ( __rv_fresh )
+            ( __rv_pre ( nurl_str_cat4 ne ` = icmp sle i64 ` ilo ( nurl_str_cat `, ` ihi ) ) )
+            : s nl ( __rv_fresh )
+            ( __rv_pre ( nurl_str_cat4 nl ` = select i1 ` ne ( nurl_str_cat3 `, i64 ` ilo `, i64 9223372036854775807` ) ) )
+            : s nh ( __rv_fresh )
+            ( __rv_pre ( nurl_str_cat4 nh ` = select i1 ` ne ( nurl_str_cat3 `, i64 ` ihi `, i64 -9223372036854775808` ) ) )
+            = ilo nl
+            = ihi nh
+        } {}
+        ? == 0 ( strlen lo ) {
+            = lo ilo
+            = hi ihi
+        } {
+            = lo ( __rv_pick `slt` lo ilo )
+            = hi ( __rv_pick `sgt` hi ihi )
+        }
+        = rest ( nurl_str_slice r1 en - ( strlen r1 ) en )
+        = at ( nurl_str_find rest `[ ` )
+    }
+    ^ ( nurl_str_cat3 lo ` ` hi )
 }
 
 // ── Ranges a loop keeps (AGORA-1267) ──
@@ -134283,6 +134345,412 @@ unsafe @ __dce_print_range i from i to → v {
     }
 }
 
+// ── Leaf callees inlined into a versioned loop (AGORA-1276) ──
+// A loop that calls a function of the program's is not copied: the call
+// would keep the copy's checks, and only the caller knows its arguments'
+// ranges. gameoflife's `neighbours ( Vec i ) cur i cx i cy` reads cur at
+// a wrapped `cy ± 1, cx ± 1`: in range only for cx in [0, GW) and cy in
+// [0, GH), which `step`'s counters are. A small leaf — one whose calls
+// are its Vec accesses and assumptions, so it reads and writes nothing
+// but its Vecs' elements and its own locals — is inlined where its caller
+// calls it, and the caller's nest is then versioned whole, its guard
+// bounding the leaf's indices by the caller's counters. LLVM inlines such
+// a leaf all the same; this only does it before the guard is written.
+
+// The leaves, by the name their callers call (`@__nurl_fn.NAME(`, whose
+// `.ctl` the text is): name → the function's text.
+: ~ i g_rv_leaf 0
+
+// Field k (from 0) of a list separated by `, ` — a call's arguments or a
+// header's parameters (no type in them holds `, `: __rv_leaf_note and
+// __rv_inline1 refuse `{` and `<`); `` past the last.
+@ __rv_field s x i k → s {
+    : ~ s rest x
+    : ~ i j 0
+    ~ < j k {
+        : i c ( nurl_str_find rest `, ` )
+        ? < c 0 { ^ `` } {}
+        = rest ( nurl_str_slice rest + c 2 - - ( strlen rest ) c 2 )
+        = j + j 1
+    }
+    : i c ( nurl_str_find rest `, ` )
+    ? < c 0 { ^ rest } {}
+    ^ ( nurl_str_slice rest 0 c )
+}
+
+@ __rv_nfields s x → i {
+    ? == 0 ( strlen x ) { ^ 0 } {}
+    : ~ i n 1
+    : ~ s rest x
+    : ~ i c ( nurl_str_find rest `, ` )
+    ~ >= c 0 {
+        = n + n 1
+        = rest ( nurl_str_slice rest + c 2 - - ( strlen rest ) c 2 )
+        = c ( nurl_str_find rest `, ` )
+    }
+    ^ n
+}
+
+// Where the function text t's closing `}` line starts (its `\n`), or its
+// length.
+@ __rv_last_close s t → i {
+    : ~ i p - ( strlen t ) 2
+    ~ >= p 0 {
+        ? & == ( slice_byte ( slice_of_str t ) p ) 10 == ( slice_byte ( slice_of_str t ) + p 1 ) 125 { ^ p } {}
+        = p - p 1
+    }
+    ^ ( strlen t )
+}
+
+// `x` with each `a` in it replaced by `b`.
+@ __rv_replace s x s a s b → s {
+    : ~ s out ``
+    : ~ s rest x
+    : ~ i c ( nurl_str_find rest a )
+    ~ >= c 0 {
+        = out ( nurl_str_cat3 out ( nurl_str_slice rest 0 c ) b )
+        = rest ( nurl_str_slice rest + c ( strlen a ) - - ( strlen rest ) c ( strlen a ) )
+        = c ( nurl_str_find rest a )
+    }
+    ^ ( nurl_str_cat out rest )
+}
+
+// The last space-separated word of `x` (a typed value's value).
+@ __rv_lastw s x → s {
+    : ~ i p - ( strlen x ) 1
+    ~ & >= p 0 != ( slice_byte ( slice_of_str x ) p ) 32 { = p - p 1 }
+    ^ ( nurl_str_slice x + p 1 - - ( strlen x ) p 1 )
+}
+
+// All but the last word of `x` (a typed value's type).
+@ __rv_firstw s x → s {
+    : ~ i p - ( strlen x ) 1
+    ~ & >= p 0 != ( slice_byte ( slice_of_str x ) p ) 32 { = p - p 1 }
+    ? < p 0 { ^ `` } {}
+    ^ ( nurl_str_slice x 0 p )
+}
+
+// `ln` with each `%name` the symtab `m` holds replaced by its value.
+@ __rv_ren_by s ln i m → s {
+    : ( Slice u ) lv ( slice_of_str ln )
+    : i n ( strlen ln )
+    : ~ s out ``
+    : ~ i run 0
+    : ~ i p 0
+    ~ < p n {
+        ? == ( slice_byte lv p ) 37 {
+            : i q ( __rv_name_end lv n + p 1 )
+            : s nn ( nurl_sym_get m ( nurl_str_slice ln p - q p ) )
+            ? > ( strlen nn ) 0 {
+                = out ( nurl_str_cat3 out ( nurl_str_slice ln run - p run ) nn )
+                = run q
+            } {}
+            = p q
+        } { = p + p 1 }
+    }
+    ^ ( nurl_str_cat out ( nurl_str_slice ln run - n run ) )
+}
+
+// Does `ln` name a `%name` the symtab `d` holds?
+@ __rv_names_in s ln i d → b {
+    : ( Slice u ) lv ( slice_of_str ln )
+    : i n ( strlen ln )
+    : ~ i p 0
+    ~ < p n {
+        ? == ( slice_byte lv p ) 37 {
+            : i q ( __rv_name_end lv n + p 1 )
+            ? >= ( nurl_sym_int d ( nurl_str_slice ln p - q p ) ) 0 { ^ T } {}
+            = p q
+        } { = p + p 1 }
+    }
+    ^ F
+}
+
+// A parameter a leaf may take: a borrowed Vec's control block (`i8* …
+// %v.ctl`, its caller passing the Vec) or a number.
+@ __rv_leaf_param s p → b {
+    : s nm ( __rv_lastw p )
+    : s ty ( __rv_firstw p )
+    ? & != 0 ( nurl_str_starts ty `i8* ` ) != 0 ( nurl_str_ends nm `.ctl` ) { ^ T } {}
+    ^ ( str_contains_word `i1 i8 i16 i32 i64 float double` ty )
+}
+
+// Note the function [a, b) of fd as a leaf (above) when it is one.
+@ __rv_leaf_note s fd i a i b → v {
+    ? != 0 g_split_n { ^ } {}
+    : i n b
+    : i h ( __ha_line_end fd a n )
+    : s hdr ( nurl_str_slice fd a - h a )
+    : i at ( nurl_str_find hdr `@__nurl_fn.` )
+    ? < at 0 { ^ } {}
+    : s tail ( nurl_str_slice hdr + at 11 - - ( strlen hdr ) at 11 )
+    : i op ( nurl_str_find tail `(` )
+    ? < op 0 { ^ } {}
+    : s nm ( nurl_str_slice tail 0 op )
+    ? == 0 ( nurl_str_ends nm `.ctl` ) { ^ } {}
+    ? == 0 ( nurl_str_ends hdr `) {` ) { ^ } {}
+    : s ps ( nurl_str_slice tail + op 1 - - ( strlen tail ) op 4 )
+    ? | >= ( nurl_str_find ps `{` ) 0 >= ( nurl_str_find ps `<` ) 0 { ^ } {}
+    : i np ( __rv_nfields ps )
+    : ~ i j 0
+    ~ < j np {
+        ? ! ( __rv_leaf_param ( __rv_field ps j ) ) { ^ } {}
+        = j + j 1
+    }
+    : ~ i lines 0
+    : ~ i rets 0
+    : ~ i accs 0
+    : ~ i p + h 1
+    ~ < p n {
+        : i q ( __ha_line_end fd p n )
+        : s ln ( nurl_str_slice fd p - q p )
+        = lines + lines 1
+        ? > lines 200 { ^ } {}
+        ? != 0 ( nurl_str_starts ln `  ret ` ) { = rets + rets 1 } {}
+        ? | | >= ( nurl_str_find ln `invoke ` ) 0 >= ( nurl_str_find ln `landingpad` ) 0 >= ( nurl_str_find ln ` !dbg ` ) 0 { ^ } {}
+        ? >= ( nurl_str_find ln `call ` ) 0 {
+            ? > ( strlen ( __rv_acc ln 2 ) ) 0 { = accs + accs 1 } {
+                ? == 0 ( nurl_str_starts ln `  call void @llvm.assume(` ) { ^ } {}
+            }
+        } {}
+        = p + q 1
+    }
+    ? | != rets 1 == accs 0 { ^ } {}
+    ? == 0 g_rv_leaf { = g_rv_leaf ( nurl_sym_new ) } {}
+    ( nurl_sym_set g_rv_leaf ( nurl_str_slice nm 0 - ( strlen nm ) 4 ) ( nurl_str_slice fd a - b a ) )
+}
+
+// The function [a, b) of fd with its leaf calls inlined (__rv_inline1,
+// up to eight of them), or `` when it calls none. (A function of 64 KiB
+// or more is left as it is: the search reads it once a call.)
+@ __rv_inline s fd i a i b → s {
+    ? | | == 0 g_rv_leaf != 0 g_split_n >= - b a 65536 { ^ `` } {}
+    : ~ s cur ( nurl_str_slice fd a - b a )
+    : ~ b any F
+    : ~ i k 0
+    ~ < k 8 {
+        : s nx ( __rv_inline1 cur k )
+        ? == 0 ( strlen nx ) { = k 8 } {
+            = cur nx
+            = any T
+            = k + k 1
+        }
+    }
+    ? any { ^ cur } {}
+    ^ ``
+}
+
+// The next `@__nurl_fn.` at or after p of the text tv (n bytes), or -1.
+@ __rv_find_fn ( Slice u ) tv i n i p → i {
+    : ~ i q p
+    ~ < q - n 11 {
+        ? == ( slice_byte tv q ) 64 {
+            ? ( __rv_at tv q `@__nurl_fn.` ) { ^ q } {}
+        } {}
+        = q + q 1
+    }
+    ^ -1
+}
+
+// The label of the block the line at ls of t is in: the nearest label
+// line above it.
+@ __rv_block_of s t i ls → s {
+    : ( Slice u ) tv ( slice_of_str t )
+    : ~ i e - ls 1
+    ~ > e 0 {
+        : ~ i b - e 1
+        ~ & >= b 0 != ( slice_byte tv b ) 10 { = b - b 1 }
+        : i s0 + b 1
+        ? > e s0 {
+            : i c0 ( slice_byte tv s0 )
+            ? & & != c0 32 != c0 59 == ( slice_byte tv - e 1 ) 58 { ^ ( nurl_str_slice t s0 - - e s0 1 ) } {}
+        } {}
+        = e b
+    }
+    ^ ``
+}
+
+// t with its first call of a leaf inlined, the leaf's names suffixed
+// `.ik`; `` when it has no such call, or the call is not one this takes.
+//  - each Vec the leaf borrows is its caller's, read from a slot of the
+//    caller's (`%a = load %Vec__T, %Vec__T* %s`): the leaf's own slot for
+//    it becomes that slot, and the lines that rebuild the Vec from its
+//    control block go (they are the leaf's entry and its assumptions);
+//  - each number is the caller's argument;
+//  - the leaf's allocas go to the caller's entry block;
+//  - its one `ret` branches to `ret.ik`, where a phi takes its value as
+//    the call's; the caller's phis that named the call's block now name
+//    `ret.ik`, which ends as that block did.
+@ __rv_inline1 s t i k → s {
+    : i n ( strlen t )
+    : s sfx ( nurl_str_cat `.i` ( nurl_str_int k ) )
+    : ( Slice u ) tv ( slice_of_str t )
+    : ~ i p 0
+    : ~ i cs -1
+    : ~ i ce -1
+    : ~ s cblk ``
+    : ~ s key ``
+    : ~ i f ( __rv_find_fn tv n 0 )
+    ~ & >= f 0 < cs 0 {
+        : ~ i ls f
+        ~ & > ls 0 != ( slice_byte tv - ls 1 ) 10 { = ls - ls 1 }
+        : i q ( __ha_line_end t f n )
+        : ~ i op + f 11
+        ~ & < op n != ( slice_byte tv op ) 40 { = op + op 1 }
+        ? & & & > op f < op q >= ( nurl_str_find ( nurl_str_slice t ls - f ls ) `call ` ) 0 > ( strlen ( nurl_sym_get g_rv_leaf ( nurl_str_slice t + f 11 - - op f 11 ) ) ) 0 {
+            = cs ls
+            = ce q
+            = cblk ( __rv_block_of t ls )
+            = key ( nurl_str_slice t + f 11 - - op f 11 )
+        } {}
+        = f ( __rv_find_fn tv n + f 11 )
+    }
+    ? | < cs 0 == 0 ( strlen cblk ) { ^ `` } {}
+    : s cl ( nurl_str_slice t cs - ce cs )
+    ? == 0 ( nurl_str_ends cl `)` ) { ^ `` } {}
+    : s dv ( __rv_def cl )
+    : i c0 ( nurl_str_find cl `call ` )
+    : i f0 ( nurl_str_find cl ` @__nurl_fn.` )
+    : s rty ( nurl_str_slice cl + c0 5 - - f0 c0 5 )
+    : i a0 + + f0 12 ( strlen key )
+    : s args ( nurl_str_slice cl + a0 1 - - ( strlen cl ) a0 2 )
+    ? | >= ( nurl_str_find args `{` ) 0 >= ( nurl_str_find args `<` ) 0 { ^ `` } {}
+    : s lf ( nurl_sym_get g_rv_leaf key )
+    : i lfn ( strlen lf )
+    : i h ( __ha_line_end lf 0 lfn )
+    : s hdr ( nurl_str_slice lf 0 h )
+    : i hp ( nurl_str_find hdr `(` )
+    : s ps ( nurl_str_slice hdr + hp 1 - - ( strlen hdr ) hp 4 )
+    : i np ( __rv_nfields ps )
+    ? != np ( __rv_nfields args ) { ^ `` } {}
+    // m: a leaf name → its name here; d: names that go; vs: a Vec the
+    // leaf rebuilds → its caller's slot
+    : i m ( nurl_sym_new )
+    : i d ( nurl_sym_new )
+    : i vs ( nurl_sym_new )
+    : ~ b ok T
+    : ~ i j 0
+    ~ & ok < j np {
+        : s pp ( __rv_field ps j )
+        : s pn ( __rv_lastw pp )
+        : s aa ( __rv_field args j )
+        : s av ( __rv_lastw aa )
+        ? != 0 ( nurl_str_ends pn `.ctl` ) {
+            // (the caller's slot the Vec was read from)
+            ? == 0 ( nurl_str_starts aa `%Vec__` ) { = ok F } {}
+            : s ld ( nurl_str_cat3 `\n  ` av ` = load %Vec__` )
+            : i li ( nurl_str_find t ld )
+            ? < li 0 { = ok F } {
+                : i le ( __ha_line_end t + li 1 n )
+                : s sl ( __rv_lastw ( nurl_str_slice t + li 1 - - le li 1 ) )
+                ( nurl_sym_set d pn `1` )
+                ( nurl_sym_set vs ( nurl_str_slice pn 0 - ( strlen pn ) 4 ) sl )
+            }
+        } { ( nurl_sym_set m pn av ) }
+        = j + j 1
+    }
+    // The leaf's lines: those naming what goes go too, and only in its
+    // entry block or as an assumption; its store of a rebuilt Vec names
+    // the slot that becomes the caller's.
+    : ~ b entry T
+    : ~ i lp + h 1
+    : i lend ( __rv_last_close lf )
+    ~ & ok < lp lend {
+        : i q ( __ha_line_end lf lp lfn )
+        : s ln ( nurl_str_slice lf lp - q lp )
+        ? ( __rv_is_label ln ) {
+            : s lb ( nurl_str_slice ln 0 - ( strlen ln ) 1 )
+            ( nurl_sym_set m ( nurl_str_cat `%` lb ) ( nurl_str_cat3 `%` lb sfx ) )
+        } {
+            : s ldv ( __rv_def ln )
+            ? ( __rv_names_in ln d ) {
+                ? & ! entry == 0 ( nurl_str_starts ln `  call void @llvm.assume(i1 true) [` ) { = ok F } {}
+                ? > ( strlen ldv ) 0 { ( nurl_sym_set d ldv `1` ) } {}
+                ? != 0 ( nurl_str_starts ln `  store %Vec__` ) {
+                    : i sc ( nurl_str_find ln `, ` )
+                    : s sv ( __rv_lastw ( nurl_str_slice ln 0 sc ) )
+                    : s sv2 ( nurl_sym_get vs sv )
+                    ? > ( strlen sv2 ) 0 { ( nurl_sym_set m ( __rv_lastw ln ) sv2 ) } {}
+                } {}
+            } {
+                ? > ( strlen ldv ) 0 {
+                    ? < ( nurl_sym_int m ldv ) 0 { ( nurl_sym_set m ldv ( nurl_str_cat ldv sfx ) ) } {}
+                } {}
+            }
+            ? | != 0 ( nurl_str_starts ln `  br ` ) != 0 ( nurl_str_starts ln `  ret ` ) { = entry F } {}
+        }
+        = lp + q 1
+    }
+    ? ! ok { ^ `` } {}
+    // The leaf's body, renamed; its allocas, for the caller's entry.
+    : ~ s body ``
+    : ~ s allocs ``
+    : ~ s rv ``
+    : ~ s rb ``
+    : ~ s cur ``
+    = lp + h 1
+    ~ & ok < lp lend {
+        : i q ( __ha_line_end lf lp lfn )
+        : s ln ( nurl_str_slice lf lp - q lp )
+        ? ( __rv_is_label ln ) {
+            = cur ( nurl_str_cat ( nurl_str_slice ln 0 - ( strlen ln ) 1 ) sfx )
+            = body ( nurl_str_cat3 body cur `:\n` )
+        } {
+            ? ! ( __rv_names_in ln d ) {
+                : s ldv ( __rv_def ln )
+                : b mapped & > ( strlen ldv ) 0 ! ( seq ( nurl_sym_get m ldv ) ( nurl_str_cat ldv sfx ) )
+                ? >= ( nurl_str_find ln ` = alloca ` ) 0 {
+                    ? ! mapped { = allocs ( nurl_str_cat3 allocs ( __rv_ren_by ln m ) `\n` ) } {}
+                } {
+                    ? != 0 ( nurl_str_starts ln `  ret ` ) {
+                        ? == 0 ( nurl_str_starts ln `  ret void` ) {
+                            = rv ( __rv_ren_by ( __rv_lastw ln ) m )
+                            = rb cur
+                        } { = rb cur }
+                        = body ( nurl_str_cat3 body `  br label %ret` ( nurl_str_cat sfx `\n` ) )
+                    } { = body ( nurl_str_cat3 body ( __rv_ren_by ln m ) `\n` ) }
+                }
+            } {}
+        }
+        = lp + q 1
+    }
+    ( nurl_sym_free d )
+    ( nurl_sym_free vs )
+    ( nurl_sym_free m )
+    ? | ! ok == 0 ( strlen rb ) { ^ `` } {}
+    // The caller: allocas after `entry:`, the call replaced, phis that
+    // named the call's block naming `ret.ik`.
+    : s rl ( nurl_str_cat3 `%ret` sfx ` ]` )
+    : s cb ( nurl_str_cat3 `, %` cblk ` ]` )
+    : ~ s out ``
+    : ~ b seen F
+    = p 0
+    ~ < p n {
+        : i q ( __ha_line_end t p n )
+        : s ln ( nurl_str_slice t p - q p )
+        ? == p cs {
+            = out ( nurl_str_cat4 out `  br label %entry` sfx `\n` )
+            = out ( nurl_str_cat out body )
+            = out ( nurl_str_cat4 out `ret` sfx `:\n` )
+            ? > ( strlen dv ) 0 {
+                ? == 0 ( strlen rv ) { ^ `` } {}
+                = out ( nurl_str_cat4 out `  ` dv ( nurl_str_cat4 ` = phi ` rty ` [ ` ( nurl_str_cat4 rv `, %` rb ` ]\n` ) ) )
+            } {}
+        } {
+            : ~ s ol ln
+            ? & >= ( nurl_str_find ln ` = phi ` ) 0 >= ( nurl_str_find ln cb ) 0 { = ol ( __rv_replace ln cb ( nurl_str_cat `, ` rl ) ) } {}
+            = out ( nurl_str_cat3 out ol `\n` )
+            ? & ! seen ( seq ln `entry:` ) {
+                = out ( nurl_str_cat out allocs )
+                = seen T
+            } {}
+        }
+        = p + q 1
+    }
+    ? ! seen { ^ `` } {}
+    ^ out
+}
+
 // Write fd, the text __ir_write_function wrote for one function (a
 // `.ctl` split writes two, AGORA-1165), to the module or split part
 // `part`: each function in it with the loops the section covers versioned
@@ -134303,7 +134771,12 @@ unsafe @ __dce_print_range i from i to → v {
         ? & & >= st 0 == - q p 1 == ( slice_byte fv p ) 125 {
             : i en ? < q fl + q 1 fl
             ( __rv_puts fd pos st part )
-            ( __rv_fn fd st en part )
+            // (a call of a leaf is inlined first, so the loop around it can
+            // be versioned whole; the function is a leaf for those after it)
+            : b whole | ! rep > st 0
+            : s il ? whole ( __rv_inline fd st en ) ``
+            ? > ( strlen il ) 0 { ( __rv_fn il 0 ( strlen il ) part ) } { ( __rv_fn fd st en part ) }
+            ? whole { ( __rv_leaf_note fd st en ) } {}
             = pos en
             = st -1
         } {}
