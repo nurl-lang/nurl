@@ -457,7 +457,9 @@ from the archive after the volume's copy changes or goes. So a program
 that already reads and writes files keeps working with nothing added to
 it, as long as it writes under a mount point or to paths the archive
 does not hold (a write a later read should see needs a path the archive
-does not shadow). `demos/disk.nu` contains no
+does not shadow), and the archive files it reads lie outside the mount
+points other than `/` (a mount hides the archive beneath it) or are on
+the volume too. `demos/disk.nu` contains no
 disk-aware call at all.
 
 **Why FAT.** Because the alternative is a format only its own author can
