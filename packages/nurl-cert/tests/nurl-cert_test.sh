@@ -1697,12 +1697,13 @@ import json, sys
 a = json.load(open(sys.argv[1]))
 b = json.load(open(sys.argv[2]))
 ok_a = all(f["status"] == "conditional" for f in a["coverage"]["functions"])
-hb = [f for f in b["coverage"]["functions"] if f["name"] == "hold"]
-ok_b = b["program"]["verdict"] != "refused" and len(hb) == 1 and hb[0]["status"] == "unsupported" \
-    and "a payload a cell may not hold" in hb[0].get("reason", "")
+fb = {f["name"]: f for f in b["coverage"]["functions"]}
+why = {"hold": "a payload a cell may not hold", "hold_raw": "raw text in a cell's payload", "hold_node": "recursive"}
+ok_b = b["program"]["verdict"] != "refused" and all(n in fb and fb[n]["status"] == "unsupported"
+    and w in fb[n].get("reason", "") for n, w in why.items())
 sys.exit(0 if ok_a and ok_b else 1)
 EOF3
-then ok "Shared T is a cell share: a Ring handle's program accepted, a payload holding a view left out with its reason (AGORA-1187)"
+then ok "Shared T is a cell share: a Ring handle's program accepted; a payload holding a view, raw text, or itself left out with its reason (AGORA-1187)"
 else bad "Shared T as a cell share (AGORA-1187)"; head -3 "$NC/shared_handle_is_a_cell.out" "$NC/shared_handle_of_a_view_left_out.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?

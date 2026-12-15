@@ -1308,12 +1308,24 @@ $ `coreir.nu`
         // through any share, Send and not Sync): A3.5's cell share, `cell T`.
         // Its `ctl` field is a pointer the library manages, not a view. A
         // payload a cell may not hold (`Ty.ok`: a view, a closure, a
-        // destructor value) is left untranslated (`__cell_pay_ok`).
+        // destructor value) is left untranslated (`__cell_pay_ok`), and so
+        // is raw text anywhere in its name (its lowering, a buffer's, could
+        // not tell a view from owned text: as a field's and a variant's,
+        // it is refused) and a payload met inside itself.
         : i sk ( core_ty_index . m ir t2 )
         ? >= sk 0 {
             : CoreTy sct ( vec_at [CoreTy] . . m ir tys sk )
             ? & & ( __eq ( string_data . sct base ) `Shared` ) == ( vec_len [String] . sct targs ) 1 ( __has ( string_data . sct drops ) `l` ) {
-                : String x \ ( __lean_ty m t ( string_data ( vec_at [String] . sct targs 0 ) ) )
+                : s pay ( string_data ( vec_at [String] . sct targs 0 ) )
+                ? | | ( __has pay `i8*` ) ( __eq pay `s` ) | ( __eq pay `str` ) ( __eq pay `%str` ) {
+                    ^ @ !String String { F ( __f1 `type %: raw text in a cell's payload` t2 ) }
+                } {}
+                ? ( __expanding t t2 ) { ^ @ !String String { F ( __f1 `type %, recursive` t2 ) } } {}
+                : i nexp ( vec_len [String] . t expanding )
+                ( vec_push [String] . t expanding ( string_from t2 ) )
+                : !String String xr ( __lean_ty m t pay )
+                : b _t ( vec_truncate [String] . t expanding nexp )
+                : String x \ xr
                 ? ! ( __cell_pay_ok ( string_data x ) ) {
                     ^ @ !String String { F ( __f1 `type %: a payload a cell may not hold` t2 ) }
                 } {}
