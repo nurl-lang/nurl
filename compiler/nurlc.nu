@@ -107034,7 +107034,10 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
                     = fidx + fidx 1
                 }
                 ( nurl_print ` }\n\n` )
-                ? __in_fn { ( nurl_print_buf_insert 1 ( nurl_print_buf_stop ) ) } {}
+                ? __in_fn {
+                    : s __def ( nurl_print_buf_stop )
+                    ( nurl_print_buf_insert 1 __def )
+                } {}
                 ( nurl_lex_free lex2 )
                 = g_vis_inst_targs __saved_vta
                 ( nurl_sym_def_module syms mangled ( nurl_str_cat `%` mangled ) )
