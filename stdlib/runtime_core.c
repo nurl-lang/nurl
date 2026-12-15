@@ -1132,6 +1132,33 @@ long long nurl_print_buf_at(long long off) {
     return (long long)(intptr_t)(g_outbuf + (off < 0 ? 0 : off));
 }
 
+/* How many buffering frames are open: nurlc records the depth of the
+ * frame a top-level function's text is captured in. */
+long long nurl_print_buf_depth(void) { outbuf_init(); return (long long)g_outbuf_sp; }
+
+/* Insert `s` in front of the open frame at depth `frame` (0 = the
+ * outermost): into the frame that encloses it, at the place the frame
+ * starts, moving the frame's bytes — and its anchor and every deeper
+ * one — along. (Frame 0 has the buffer's base in front of it.) nurlc makes a generic struct's instance where a
+ * function body first names it (AGORA-1282): the instance's type
+ * definition has to precede the function whose text is still being
+ * captured, so it goes in front of that function's frame. The bytes
+ * moved are that function's text so far, not the module's. A frame
+ * index outside the stack, or no frame, appends as a print would. */
+void nurl_print_buf_insert(long long frame, const char *s) {
+    outbuf_init();
+    if (!s) return;
+    size_t n = strlen(s);
+    if (n == 0) return;
+    if (frame < 0 || frame >= g_outbuf_sp) { nurl_print(s); return; }
+    size_t at = g_outbuf_stack[frame].start;
+    outbuf_reserve(n);
+    memmove(g_outbuf + at + n, g_outbuf + at, g_outbuf_len - at + 1);
+    memcpy(g_outbuf + at, s, n);
+    g_outbuf_len += n;
+    for (int k = (int)frame; k < g_outbuf_sp; k++) g_outbuf_stack[k].start += n;
+}
+
 /* Clear ONLY when no buffering frame is active — preserves the parent
  * frame's bytes when called from inside a nested gen_closure_expr. */
 void nurl_print_buf_reset(void) {
