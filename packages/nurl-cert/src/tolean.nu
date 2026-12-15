@@ -70,6 +70,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/panic.nu`
+$ `util.nu`
 $ `coreir.nu`
 
 // ── Text ─────────────────────────────────────────────────────────────

@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here.
 
+## [0.3.10] — 2026-12-15
+
+### Fixed
+
+- Canvas and audio programs link their host objects again. Since
+  toolchain 0.100.0 the canvas and audio host functions are
+  `nurl_canvas_*` and `nurl_audio_*` (declared by `stdlib/ext/canvas.nu`
+  and `stdlib/ext/audio.nu`). wasmbuilder looked for the old names in the
+  IR, so it linked neither host object and did not asyncify a canvas
+  loop. It now matches the new names, and requires toolchain 0.100.0 or
+  later.
+
 ## [0.3.9] — 2026-11-11
 
 ### Changed
