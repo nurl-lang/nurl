@@ -332,6 +332,20 @@ $ `stdlib/core/vec.nu`
     ^ t
 }
 
+// a parameter spelled like a type (`%Vec__i64`): renaming it by spelling
+// would rename the type too, so the leaf stays a call (CodeRabbit)
+@ cell_named ( Vec i ) g i Vec__i64 → i { ^ ( vec_at [i] g Vec__i64 ) }
+
+@ sum_named ( Vec i ) g i n → i {
+    : ~ i t 0
+    : ~ i k 0
+    ~ < k n {
+        = t + + t ( cell_named g k ) ( vec_at [i] g k )
+        = k + k 1
+    }
+    ^ t
+}
+
 // not a leaf: it calls a function of the program's, and stays a call
 @ twice i v → i { ^ * v 2 }
 
@@ -431,6 +445,7 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int t ) )
     ( nurl_println ( nurl_str_int ( sum_doubled bg LW ) ) )
     ( nurl_println ( nurl_str_int ( sum_cells bg * LW LH ) ) )
+    ( nurl_println ( nurl_str_int ( sum_named bg * LW LH ) ) )
     : ( Vec i ) bz ( vec_new [i] )
     = r 0
     ~ < r * LW LH { ( vec_push [i] bz r ) = r + r 1 }

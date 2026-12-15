@@ -134361,34 +134361,41 @@ unsafe @ __dce_print_range i from i to → v {
 // `.ctl` the text is): name → the function's text.
 : ~ i g_rv_leaf 0
 
-// Field k (from 0) of a list separated by `, ` — a call's arguments or a
+// The fields of a list separated by `, ` — a call's arguments or a
 // header's parameters (no type in them holds `, `: __rv_leaf_note and
-// __rv_inline1 refuse `{` and `<`); `` past the last.
-@ __rv_field s x i k → s {
-    : ~ s rest x
-    : ~ i j 0
-    ~ < j k {
-        : i c ( nurl_str_find rest `, ` )
-        ? < c 0 { ^ `` } {}
-        = rest ( nurl_str_slice rest + c 2 - - ( strlen rest ) c 2 )
-        = j + j 1
-    }
-    : i c ( nurl_str_find rest `, ` )
-    ? < c 0 { ^ rest } {}
-    ^ ( nurl_str_slice rest 0 c )
+// __rv_inline1 refuse `{` and `<`), read once by offset (CodeRabbit): a
+// table from each field's number (from 0) to its text, and `#` to how
+// many there are.
+@ __rv_split s x → i {
+    : i t ( nurl_sym_new )
+    : ( Slice u ) xv ( slice_of_str x )
+    : i n ( strlen x )
+    : ~ i k 0
+    ? > n 0 {
+        : ~ i st 0
+        : ~ i p 0
+        ~ < p - n 1 {
+            ? & == ( slice_byte xv p ) 44 == ( slice_byte xv + p 1 ) 32 {
+                ( nurl_sym_set t ( nurl_str_int k ) ( __span_dup x st p ) )
+                = k + k 1
+                = p + p 2
+                = st p
+            } { = p + p 1 }
+        }
+        ( nurl_sym_set t ( nurl_str_int k ) ( __span_dup x st n ) )
+        = k + k 1
+    } {}
+    ( nurl_sym_set t `#` ( nurl_str_int k ) )
+    ^ t
 }
 
-@ __rv_nfields s x → i {
-    ? == 0 ( strlen x ) { ^ 0 } {}
-    : ~ i n 1
-    : ~ s rest x
-    : ~ i c ( nurl_str_find rest `, ` )
-    ~ >= c 0 {
-        = n + n 1
-        = rest ( nurl_str_slice rest + c 2 - - ( strlen rest ) c 2 )
-        = c ( nurl_str_find rest `, ` )
-    }
-    ^ n
+// May the leaf's name nm become a name of the caller's? Not when it is
+// spelled like a type (`%Vec__i64`, or any `%T = type` of the module): a
+// renaming goes by spelling, so it would rename the type where the leaf
+// names it too (CodeRabbit).
+@ __rv_ren_ok s nm → b {
+    ? != 0 ( nurl_str_starts nm `%Vec__` ) { ^ F } {}
+    ^ ! ( __rv_is_type ( nurl_str_slice nm 1 - ( strlen nm ) 1 ) )
 }
 
 // Where the function text t's closing `}` line starts (its `\n`), or its
@@ -134492,12 +134499,16 @@ unsafe @ __dce_print_range i from i to → v {
     ? == 0 ( nurl_str_ends hdr `) {` ) { ^ } {}
     : s ps ( nurl_str_slice tail + op 1 - - ( strlen tail ) op 4 )
     ? | >= ( nurl_str_find ps `{` ) 0 >= ( nurl_str_find ps `<` ) 0 { ^ } {}
-    : i np ( __rv_nfields ps )
+    : i pt ( __rv_split ps )
+    : i np ( nurl_sym_int pt `#` )
+    : ~ b pok T
     : ~ i j 0
-    ~ < j np {
-        ? ! ( __rv_leaf_param ( __rv_field ps j ) ) { ^ } {}
+    ~ & pok < j np {
+        = pok ( __rv_leaf_param ( nurl_sym_get pt ( nurl_str_int j ) ) )
         = j + j 1
     }
+    ( nurl_sym_free pt )
+    ? ! pok { ^ } {}
     : ~ i lines 0
     : ~ i rets 0
     : ~ i accs 0
@@ -134661,8 +134672,14 @@ unsafe @ __dce_print_range i from i to → v {
     : s hdr ( nurl_str_slice lf 0 h )
     : i hp ( nurl_str_find hdr `(` )
     : s ps ( nurl_str_slice hdr + hp 1 - - ( strlen hdr ) hp 4 )
-    : i np ( __rv_nfields ps )
-    ? != np ( __rv_nfields args ) { ^ `` } {}
+    : i pt ( __rv_split ps )
+    : i at ( __rv_split args )
+    : i np ( nurl_sym_int pt `#` )
+    ? != np ( nurl_sym_int at `#` ) {
+        ( nurl_sym_free pt )
+        ( nurl_sym_free at )
+        ^ ``
+    } {}
     // m: a leaf name → its name here; d: names that go; vs: a Vec the
     // leaf rebuilds → its caller's slot
     : i m ( nurl_sym_new )
@@ -134671,10 +134688,11 @@ unsafe @ __dce_print_range i from i to → v {
     : ~ b ok T
     : ~ i j 0
     ~ & ok < j np {
-        : s pp ( __rv_field ps j )
+        : s pp ( nurl_sym_get pt ( nurl_str_int j ) )
         : s pn ( __rv_lastw pp )
-        : s aa ( __rv_field args j )
+        : s aa ( nurl_sym_get at ( nurl_str_int j ) )
         : s av ( __rv_lastw aa )
+        ? ! ( __rv_ren_ok pn ) { = ok F } {}
         : b byctl != 0 ( nurl_str_ends pn `.ctl` )
         ? | byctl != 0 ( nurl_str_starts pp `%Vec__` ) {
             // (the caller's slot the Vec was read from — and nothing on the
@@ -134699,6 +134717,8 @@ unsafe @ __dce_print_range i from i to → v {
         } { ( nurl_sym_set m pn av ) }
         = j + j 1
     }
+    ( nurl_sym_free pt )
+    ( nurl_sym_free at )
     // The leaf's lines: those naming what goes go too — only the lines
     // that rebuild the Vec in its entry block (an `icmp`, a `select`, an
     // `insertvalue`), its store to its slot, and assumptions; any other
@@ -134714,6 +134734,7 @@ unsafe @ __dce_print_range i from i to → v {
         : s ln ( __span_dup lf lp q )
         ? ( __rv_is_label ln ) {
             : s lb ( nurl_str_slice ln 0 - ( strlen ln ) 1 )
+            ? ! ( __rv_ren_ok ( nurl_str_cat `%` lb ) ) { = ok F } {}
             ( nurl_sym_set m ( nurl_str_cat `%` lb ) ( nurl_str_cat3 `%` lb sfx ) )
         } {
             : s ldv ( __rv_def ln )
@@ -134727,7 +134748,7 @@ unsafe @ __dce_print_range i from i to → v {
                     : i sc ( nurl_str_find ln `, ` )
                     : s sv2 ( nurl_sym_get vs ( __rv_lastw ( __span_dup ln 0 sc ) ) )
                     ? > ( strlen sv2 ) 0 {
-                        ? ! entry { = ok F } {}
+                        ? | ! entry ! ( __rv_ren_ok tgt ) { = ok F } {}
                         ( nurl_sym_set m tgt sv2 )
                         ( nurl_sym_set sq tgt `1` )
                         = vst T
@@ -134741,6 +134762,7 @@ unsafe @ __dce_print_range i from i to → v {
                 ? > ( strlen ldv ) 0 { ( nurl_sym_set d ldv `1` ) } {}
             } {
                 ? > ( strlen ldv ) 0 {
+                    ? ! ( __rv_ren_ok ldv ) { = ok F } {}
                     ? < ( nurl_sym_int m ldv ) 0 { ( nurl_sym_set m ldv ( nurl_str_cat ldv sfx ) ) } {}
                 } {}
             }

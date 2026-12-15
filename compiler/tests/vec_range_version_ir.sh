@@ -140,6 +140,8 @@ fn "$WORK/a.ll" sum_cells > "$WORK/sc.ll"
 eq "sum_cells: the loop-free leaf cell is inlined" "$(cnt "$WORK/sc.ll" '@__nurl_fn\.cell\(')" 0
 eq "sum_cells: one guard" "$(cnt "$WORK/sc.ll" '^loop_check_[0-9]+\.rvg:$')" 1
 eq "sum_cells: the leaf's read and its own, in place" "$(cnt "$WORK/sc.ll" "$DIRECT")" 2
+fn "$WORK/a.ll" sum_named > "$WORK/sn.ll"
+eq "sum_named: a leaf parameter spelled like a type keeps the leaf a call" "$([ "$(cnt "$WORK/sn.ll" '@__nurl_fn\.cell_named\(')" -gt 0 ] && echo called)" called
 fn "$WORK/a.ll" sum_doubled > "$WORK/sd.ll"
 eq "sum_doubled: doubled calls twice, a function of the program's — no leaf, still called" "$(cnt "$WORK/sd.ll" '@__nurl_fn\.doubled(\.ctl)?\(')" 1
 fn "$WORK/a.ll" every_other > "$WORK/eo.ll"
@@ -186,7 +188,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 19 30780 30 552 300 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 19 30780 30 552 552 300 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi
