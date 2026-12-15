@@ -299,6 +299,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_lit_val 0  // …and the literal's value
 : ~ i g_core_int_lit 0  // the value of the integer literal gen_int_lit read last
 : ~ i g_core_last_agg -1  // the temporary core_agg made last
+: ~ i g_core_strlit 0  // the expression that exited last is a string literal (core_arm_end)
 : ~ i g_argtmp_inert 0  // the argument mem_arg_temps just read is an inert literal (AGORA-995)
 : ~ i g_llh_set 0  // `__last_local_hand__` holds a record (mem_local_lend_of)
 : ~ i g_coa_set 0  // `__last_call_owns_all__` holds a callee (mem_own_lendback)
@@ -12159,6 +12160,7 @@ inline @ core_pop → i {
 // numbers reads them (`scalar`), anything else is `opaque`.
 @ core_expr_exit i h0 i tt i acks0 s v → v {
     : i n - g_core_os_n h0
+    = g_core_strlit 0
     // (the binary operator this expression ran, if it is one: recorded by
     // its codegen after its operands' own exits)
     : i bin_aty g_core_bin_aty
@@ -12187,6 +12189,7 @@ inline @ core_pop → i {
             // (a string literal stays `c`, as in the plain IR - the
             // ownership translation reads a literal argument so - and its
             // bytes go with the operand: `@<i>=x<hex>` on its line)
+            = g_core_strlit ? == tt TT_STR 1 0
             ? & != 0 g_core_vals == tt TT_STR {
                 ( core_push ( __core_kop ( __core_in ( nurl_str_cat `x` ( __core_hex ( __core_str g_core_vstr ) ) ) ) ) )
                 ^
@@ -31594,6 +31597,11 @@ unsafe @ eng_print_types → v {
 @ core_arm_end i j i t0 b carry → v {
     : i op ( core_pop )
     ? & != op 0 ! ( __core_is_kop op ) { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
+    // (an arm whose value is a string literal gives the join that static
+    // text: shown, `c`, with its bytes in the values IR, so a reader of
+    // the join sees every arm's value - AGORA-1187)
+    ? & != 0 g_core_strlit | == op 0 ( __core_is_kop op ) { ( core_w CO_ASSIGN ) ( core_w ( core_op_var j ) ) ( core_w RV_USE ) ( core_w op ) } {}
+    = g_core_strlit 0
     ? carry {
         : ~ i k t0
         ~ < k g_core_tmp_n {

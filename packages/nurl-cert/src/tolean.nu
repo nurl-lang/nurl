@@ -540,6 +540,74 @@ $ `coreir.nu`
     ^ & & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512 ! ( __lit_captured m p id )
 }
 
+// (AGORA-1187) Is `id` the join of a `?` / `??` of raw text whose every
+// arm is a literal (`let id none`, each `assign vId use c`: nurlc's core IR
+// shows each arm's static text)? nurlc joins the literals' constants (a
+// phi of their addresses) and copies none: the join is a view of static
+// text, as an immutable binding of a literal is (__lit_view). Nothing else
+// gives it a value, and no closure captures it. (C.Elab leaves such a
+// join out, `rhsNone`: stricter.)
+@ __lit_join TlMod m i p i id → b {
+    ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
+    ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
+    : String vs ( __f1 `v%` ( string_data ( __ns id ) ) )
+    : s vw ( string_data vs )
+    : String ls ( __ns id )
+    : s lw ( string_data ls )
+    : i nl ( __nl m p )
+    : ~ b decl F
+    : ~ i nasg 0
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? > nw 1 {
+            : s w0 ( __wd m p l 0 )
+            ? & ( __eq w0 `let` ) ( __eq ( __wd m p l 1 ) lw ) {
+                ? | decl | < nw 3 ! ( __eq ( __wd m p l 2 ) `none` ) { ^ F } {}
+                = decl T
+            } {}
+            ? & ( __eq w0 `assign` ) ( __eq ( __wd m p l 1 ) vw ) {
+                ? | < nw 4 | ! ( __eq ( __wd m p l 2 ) `use` ) ! ( __eq ( __wd m p l 3 ) `c` ) { ^ F } {}
+                = nasg + nasg 1
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ & & decl > nasg 0 ! ( __lit_captured m p id )
+}
+
+// (AGORA-1187) Does operand `op` name a join of literals (__lit_join), or
+// a binding that a `let … use` chain of immutable views gives one's value
+// (__raw_alias)?
+@ __static_join_ref TlMod m i p s op → b {
+    ? ! ( __vref op ) { ^ F } {}
+    : ~ i k ( __pint_from op 1 )
+    : i nl ( __nl m p )
+    : ~ i hops 0
+    ~ < hops nl {
+        ? ( __lit_join m p k ) { ^ T } {}
+        // (the binding `let k use vY` gives `k` its value, if one does)
+        : ~ i y -1
+        : String ks ( __ns k )
+        : ~ i l 0
+        ~ < l nl {
+            ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
+                ? & ( __eq ( __wd m p l 1 ) ( string_data ks ) ) ( __vref ( __wd m p l 3 ) ) { = y ( __pint_from ( __wd m p l 3 ) 1 ) } {}
+            } {}
+            = l + l 1
+        }
+        ? < y 0 { ^ F } {}
+        // (`k` an immutable binding of raw text no codegen copied; its source
+        // a binding __raw_alias takes, or the join itself, a temporary)
+        : i fk ( __vflags_raw m p k )
+        : b kok & & & & == ( __vkind m p k ) 1 ( __eq ( __vtyd m p k `` ) `i8*` ) == 0 & fk 1 == 0 & fk 512 ! ( __lit_captured m p k )
+        ? ! & kok | ( __raw_alias m p k y ) ( __lit_join m p y ) { ^ F } {}
+        = k y
+        = hops + hops 1
+    }
+    ^ F
+}
+
 // `id` and the bindings a `let j use vM` chain gives its value, passes
 // until one adds nothing. (C.Elab's litAliases.)
 @ __lit_aliases TlMod m i p i id → ( Vec i ) {
@@ -1712,6 +1780,14 @@ $ `coreir.nu`
                     }
                 } {}
             }
+            // (AGORA-1187) the join of raw text whose arms are literals
+            ? & & ! hit >= nw 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `none` ) {
+                : i jv ( __pint ( __wd m p l 1 ) )
+                ? ( __lit_join m p jv ) {
+                    = v jv
+                    = hit T
+                } {}
+            } {}
             ? & hit ! ( __in . t views v ) {
                 ( vec_push [i] . t views v )
                 = changed T
@@ -2449,10 +2525,16 @@ $ `coreir.nu`
         ? != dest ( __nil ) {
             : String lt \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
             ? ! ( __eq ( string_data lt ) `.int` ) {
+                // (AGORA-1187) a join of raw text whose every arm is a
+                // literal (__lit_join): a view of static text, in both
+                // modes - nurlc's slot holds null until an arm stores its
+                // literal's address, which no reader sees (the join is read
+                // after its arms), so an empty static block stands for it
+                // until an arm gives it its own, `Rhs.slit`
+                ? & ( __in . t views dest ) ( __lit_join m p dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
                 ? | g_tl_vals ! ( __undef_ty ( string_data lt ) ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
-                // (raw text joined before its value - a `?` of literals: the
-                // core IR shows no arm's value, which may be static text, not
-                // an owner's; C.Elab's `rhsNone` is the same rule)
+                // (raw text joined before its value otherwise: not an
+                // owner's; C.Elab's `rhsNone` is the same rule)
                 ? ( __eq ( __vtyd m p dest `` ) `i8*` ) { ^ @ !String String { F ( __u m p `raw text bound before its value` ) } } {}
                 ^ @ !String String { T ( __f1 `.undef %` ( string_data lt ) ) }
             } {}
@@ -2468,14 +2550,18 @@ $ `coreir.nu`
     } {}
     ? & & ( __eq k `use` ) ( __eq w1 `c` ) & != dest ( __nil ) & ( __vhas m p dest ) ( __eq ( __vtyd m p dest `` ) `i8*` ) {
         // (the literal's bytes, which a values IR carries; a plain core IR
-        // carries none)
-        : String bs ( __vbytes_at m p ? < r 0 - -1 r r 0 )
+        // carries none. An `assign`'s operands count its target first: the
+        // literal is its second, AGORA-1187)
+        : i lix ? assign 1 0
+        : String bs ( __vbytes_at m p ? < r 0 - -1 r r lix )
         ? & g_tl_vals == 0 ( string_len bs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
         // AGORA-1243: the `let` of an immutable binding, the literal's
         // static text, lent (`Rhs.slit`, AGORA-980: a block no frame owns
         // and no step frees), as nurlc binds the constant (__lit_view);
         // AGORA-1252: with its bytes, in both modes, where the IR has them
-        ? & ! assign ( __in . t views dest ) {
+        // (AGORA-1187: and an arm's literal given to a join of literals,
+        // __lit_join)
+        ? & ( __in . t views dest ) | ! assign ( __lit_join m p dest ) {
             ^ @ !String String { T ( __f1 `.slit %` ? == 0 ( string_len bs ) `[]` ( string_data bs ) ) }
         } {}
         // a literal: its own copy of the text (values, AGORA-1117: of its
@@ -6387,7 +6473,9 @@ $ `coreir.nu`
         : s w0 ( __wd m p j 0 )
         ? | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) {
             = any_ret T
-            ? ! & > ( __nw m p j ) 1 ( __eq ( __wd m p j 1 ) `c` ) { = lit_only F } {}
+            // (AGORA-1187: or a join of literals, or an immutable binding
+            // a `let … use` chain gives one's value)
+            ? ! & > ( __nw m p j ) 1 | ( __eq ( __wd m p j 1 ) `c` ) ( __static_join_ref m p ( __wd m p j 1 ) ) { = lit_only F } {}
         } {}
         = j + j 1
     }

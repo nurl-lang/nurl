@@ -1655,21 +1655,22 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/opch.out" &
     && grep -q "resTy := (.sum .int (.vec .int)), resOwn := true, lends := \[\]" "$NC/owned_per_call_or_holding_nothing.cert/Program.lean"; then
     ok "a result answered per call whose other answers hold nothing and lend nothing is the owned one it is; its callers translate (AGORA-1284)"
 else bad "a result answered per call, owned or holding nothing (AGORA-1284, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/opch.out"; fi
-# (AGORA-1187) a `?` of two literals for raw text: nurlc's core IR declares
-# the join and shows no arm's value; it is no owner declared before its value
-# (AGORA-1257), so the program is accepted, the function left to a stub,
-# where the checker refused it for reading a join never given a value
+# A `?` / `??` of raw text whose arms are literals: nurlc's core IR shows
+# each arm's literal (`assign vJ use c`), and the join is a view of static
+# text (Rhs.slit), printed, handed back, or handed back through a binding
+# of it; every function proved, where they were left to stubs (AGORA-1187)
 cp packages/nurl-cert/tests/raw_text_join_of_literals.nu "$NC/"
 "$C" certify "$NC/raw_text_join_of_literals.nu" "${CA[@]}" > "$NC/rtj.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/rtj.out" | grep -q "^accepted" \
     && python3 - "$NC/raw_text_join_of_literals.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1]))
-pb = [f for f in m["coverage"]["functions"] if f["name"] == "pb"]
-sys.exit(0 if len(pb) == 1 and pb[0]["status"] == "unsupported" and "raw text bound before its value" in pb[0].get("reason", "") else 1)
+fs = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+ms = [c for c in m["claims"] if c["id"] == "M.safe"][0]
+sys.exit(0 if ms["status"] == "proved" and all(fs.get(n) == "proved" for n in ("pb", "name", "name2", "main")) else 1)
 EOF3
-then ok "raw text joined from two literals is no owner declared before its value: accepted, the function left to a stub (AGORA-1187)"
-else bad "raw text joined from two literals (AGORA-1187, certify rc $crc)"; head -3 "$NC/rtj.out"; fi
+then ok "raw text joined from literals is a view of static text: printed, handed back, aliased, every function proved (AGORA-1187)"
+else bad "raw text joined from literals (AGORA-1187, certify rc $crc)"; head -3 "$NC/rtj.out"; fi
 # A closure whose code hands a Vec of its own to a function that changes it
 # through a borrow (bytes_push_u32_be) is through-changing code (A2's
 # ThruFn); its type's interface says it may too (a body, never run, that
