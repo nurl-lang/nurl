@@ -2519,7 +2519,9 @@ else bad "tv: the run-time ownership bit a callee publishes (AGORA-1251)"; fi
 tcj_rc() { local out rc; out=$("$C" tv "$1" --sums "$TP/tv_clo_probes.sums" --journal --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
 if tcj_rc "$TP/tv_clo_frame_table_registered.llir" 0 "validated 2, unsupported 0, mismatch 0, journal-checked 2" \
     && tcj_rc "$TP/tv_clo_frame_table_pair_swapped.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
-    && tcj_rc "$TP/tv_clo_frame_table_never_forgotten.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
+    && tcj_rc "$TP/tv_clo_frame_table_never_forgotten.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
+    && tcj_rc "$TP/tv_clo_frame_table_size_word_wrong.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
+    && tcj_rc "$TP/tv_clo_frame_table_owner_never_live.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track"; then
     ok "tv: a closure frame table registered with the panic journal is read as each binding's registration under its owner slot (AGORA-1281)"
 else bad "tv: a registered closure frame table (AGORA-1281)"; fi
 TCS="$TP/tv_clo_probes.sums"

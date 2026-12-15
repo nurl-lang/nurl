@@ -2418,6 +2418,22 @@ $ `tv_core.nu`
     ^ F
 }
 
+// (AGORA-1281) The decimal number `t` is; -1 for anything else.
+@ __tv_cn_num String t → i {
+    : ( Slice u ) tv ( string_bytes t )
+    : i n ( slice_len [u] tv )
+    ? == n 0 { ^ -1 } {}
+    : ~ i v 0
+    : ~ i j 0
+    ~ < j n {
+        : i ch ( slice_byte tv j )
+        ? | < ch 48 > ch 57 { ^ -1 } {}
+        = v + * v 10 - ch 48
+        = j + j 1
+    }
+    ^ v
+}
+
 // The text `a b c` joined.
 @ __tv_cn_cat3 s a s b s c → String {
     : String o ( string_from a )
@@ -2669,6 +2685,10 @@ $ `tv_core.nu`
     : ( HashMap String i ) jc_ent ( map_new [String i] )
     : ~ i jc_max 0
     : ~ b jc_reg F
+    // (the size word, the pairs the runtime visits, and the alloca's length:
+    // -1 unread)
+    : ~ i jc_n -1
+    : ~ i jc_len -1
     = k 0
     ~ < k n {
         : s l ( string_data ( vec_at [String] ls k ) )
@@ -2678,6 +2698,14 @@ $ `tv_core.nu`
             ? & < e 0 ( nc_is ( string_from l ) `call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)` ) { = e 0 = jc_reg T } {}
             ? & < e 0 ( nc_is ( string_from l ) `call void @nurl_journal_forget_slot(ptr %__jc)` ) { = e 0 } {}
             ? < e 0 { ^ @ ?LlFn { F } } {}
+            ? == e 0 {
+                ? & ( string_starts_with ( string_from l ) `store ptr inttoptr (i64 ` ) ( string_ends_with ( string_from l ) ` to ptr), ptr %__jc` ) {
+                    = jc_n ( __tv_cn_num ( string_substr ( string_from l ) 24 - - ( nurl_str_len l ) 24 19 ) )
+                } {}
+                ? & ( string_starts_with ( string_from l ) `%__jc = alloca [` ) ( string_ends_with ( string_from l ) ` x ptr]` ) {
+                    = jc_len ( __tv_cn_num ( string_substr ( string_from l ) 16 - - ( nurl_str_len l ) 16 7 ) )
+                } {}
+            } {}
             ? > e 0 {
                 : String ek ( string_new )
                 ( string_push_int ek e )
@@ -2704,6 +2732,9 @@ $ `tv_core.nu`
     : ( Vec i ) jc_pairs ( vec_new [i] )
     ? jc_reg {
         ? | != 0 % jc_max 2 > / jc_max 2 no { ^ @ ?LlFn { F } } {}
+        // (the runtime visits the size word's pairs, in an alloca of that
+        // many and the word: both as the entries say - review of github#2878)
+        ? | != jc_n / jc_max 2 != jc_len + jc_max 1 { ^ @ ?LlFn { F } } {}
         : ~ i pj 1
         ~ <= pj jc_max {
             : String k1 ( string_new )
@@ -2793,6 +2824,16 @@ $ `tv_core.nu`
         = k + k 1
     }
     ? ! any_live { ^ @ ?LlFn { F } } {}
+    // (AGORA-1281) a registered table is read only where every pair's owner
+    // slot is followed: its registration and forgetting are then each of
+    // them (review of github#2878)
+    ? jc_reg {
+        : ~ i pq 0
+        ~ < pq ( vec_len [i] jc_pairs ) {
+            ? ! ( vec_at [b] live_o ( vec_at [i] jc_pairs pq ) ) { ^ @ ?LlFn { F } } {}
+            = pq + pq 1
+        }
+    } {}
     // 4. The function as read: the owner slots `i1` flags, each release a
     // drop-if of the binding's slot under its flag, cleared after; the
     // frame table, never registered, left out.
