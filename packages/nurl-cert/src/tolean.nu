@@ -984,25 +984,6 @@ $ `coreir.nu`
     ^ @ !v String { T }
 }
 
-// (AGORA-1293) Is variable `y` of function `p` a closure literal's
-// temporary that captures nothing (`let y closure f 0`, bound once)?
-@ __clo_lit_bare TlMod m i p i y → b {
-    : String ys ( __ns y )
-    : i nl ( __nl m p )
-    : ~ i nb 0
-    : ~ b bare F
-    : ~ i l 0
-    ~ < l nl {
-        : i nw ( __nw m p l )
-        ? & & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 1 ) ( string_data ys ) ) {
-            = nb + nb 1
-            ? & & == nw 5 ( __eq ( __wd m p l 2 ) `closure` ) ( __eq ( __wd m p l 4 ) `0` ) { = bare T } {}
-        } {}
-        = l + l 1
-    }
-    ^ & bare == nb 1
-}
-
 // (AGORA-1293) Does function `p` store a closure into a value, or read one
 // out of one, where nurlc copies it (mem_clo_into_store; its engine reads
 // every such store as the value's own copy): a literal (`agg`) with a
@@ -1011,7 +992,22 @@ $ `coreir.nu`
 // store (`vec_push`, `vec_set`, `vec_put`)?
 @ __clo_copy_site TlMod m i p → b {
     : i nl ( __nl m p )
+    // (one pass first: each variable's `let`s, and the closure literals
+    // that capture nothing, `let y closure f 0`, bound once - read once
+    // for every store below)
+    : ( Vec i ) bare ( vec_new [i] )
+    : ( Vec i ) lets ( vec_new [i] )
     : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) {
+            : i y ( __pint ( __wd m p l 1 ) )
+            ? ( __in lets y ) { ( vec_push [i] lets - -1 y ) } { ( vec_push [i] lets y ) }
+            ? & & == nw 5 ( __eq ( __wd m p l 2 ) `closure` ) ( __eq ( __wd m p l 4 ) `0` ) { ( vec_push [i] bare y ) } {}
+        } {}
+        = l + l 1
+    }
+    = l 0
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 2 {
@@ -1037,7 +1033,7 @@ $ `coreir.nu`
                             // (a literal that captures nothing stored as it
                             // is made: nurlc adopts no capture, copies
                             // nothing)
-                            ? & yc ! ( __clo_lit_bare m p y ) { ^ T } {}
+                            ? & yc ! & ( __in bare y ) ! ( __in lets - -1 y ) { ^ T } {}
                         } {}
                     } {}
                     = q + q 1
@@ -1334,7 +1330,10 @@ $ `coreir.nu`
             : s ft ( __dv_ty m k j )
             \ ( __no_clo ft )
             // (a raw string held in a value is a view, as an option's)
-            ? ( __has ft `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a variant` t2 ) } } {}
+            // (a closure's type names its environment pointer `i8*`: no
+            // raw text, AGORA-1293)
+            : b fclo \ ( __is_clo ft )
+            ? & ! fclo ( __has ft `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a variant` t2 ) } } {}
             : String x \ ( __lean_ty m t ft )
             ( vec_push [String] fs x )
             = j + j 1
@@ -1406,7 +1405,11 @@ $ `coreir.nu`
             // (a raw string held in a value is a view, MEMORY.md §2.13, not
             // translated yet, as a struct field's: also one nested in a
             // member, an option of raw text inside a result)
-            ? | ( __has ( string_data a ) `i8*` ) ( __has ( string_data e ) `i8*` ) {
+            // (a closure member names its environment pointer `i8*`: no raw
+            // text, AGORA-1293)
+            : b aclo \ ( __is_clo ( string_data a ) )
+            : b eclo \ ( __is_clo ( string_data e ) )
+            ? | & ! aclo ( __has ( string_data a ) `i8*` ) & ! eclo ( __has ( string_data e ) `i8*` ) {
                 ^ @ !String String { F ( __f1 `type %: a raw string held in a result` ty ) }
             } {}
             : String le \ ( __lean_ty m t ( string_data e ) )
