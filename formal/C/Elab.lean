@@ -6186,6 +6186,15 @@ def callNames : List W → List W
   | [_] => []
   | a :: f :: t => if a == kCall then f :: callNames t else callNames (f :: t)
 
+/-- (AGORA-1187) The statements a library function taken in as a stub
+    keeps (nurl-cert's `__lib_calls`): one `eval call g 0` line for each
+    function of the program (`pnames`) its body calls, in the order the
+    body first names it; the rest is left out. -/
+def libCallsBody (pnames : List W) (body : List (List W)) : List (List W) :=
+  let cs := body.foldl (fun a l => a ++ callNames l) []
+  let sel := cs.foldl (fun a g => if pnames.contains g && !a.contains g then a ++ [g] else a) []
+  sel.map fun g => [kEval, kCall, g, kZero]
+
 /-- (AGORA-1187) A library function the first record of its name, as the
     translator takes it (`__lib_take`) and `cert_prog_functions` numbers it:
     a second record of the name is not in the term, and taking it would
@@ -6211,13 +6220,12 @@ def progOfS (fns : List CoreFn) (excl : List W) : List CoreFn :=
     let called := (fns.filter own).foldr (fun f a => f.body.foldr (fun l b => callNames l ++ b) a) []
     let sel := fun (f : CoreFn) => libStubCand f && !excl.contains f.name && called.contains f.name
     -- (AGORA-1187) a library function whose own body calls a function of the
-    -- program (its own, or one selected here, itself included) is left out:
-    -- its stub names no callee, so no real body would complete it
-    -- (`Completes`: the same calls), as the translator's `__lib_stubs`
+    -- program (its own, or one selected here, itself included) keeps those
+    -- calls (`libCallsBody`): its stub names them, so a real body completes
+    -- it (`Completes`: the same calls), as the translator's `__lib_calls`
     let pnames := (fns.filter fun f => own f || sel f).map (·.name)
-    let quiet := fun (f : CoreFn) => !(f.body.any fun l => (callNames l).any pnames.contains)
-    (firstLibs own (fns.filter fun f => own f || (sel f && quiet f)) []).map
-      fun f => if own f then f else { f with body := [] }
+    (firstLibs own (fns.filter fun f => own f || sel f) []).map
+      fun f => if own f then f else { f with body := libCallsBody pnames f.body }
 
 /-- What the program's functions `prog` make of the closures and threads
     (`__mod_fill`), each step as `elabLTA` asks it: whether it spawns, each
