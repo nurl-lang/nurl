@@ -38500,6 +38500,13 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
 : ~ i g_in_nb 0
 : ~ i g_in_nbcap 0
 : ~ i g_in_n 0
+// The noted body ends of the interned texts (__body_end_known / _note):
+// an open-addressed table of [text's address, start << 32 | end] pairs,
+// sixteen bytes a body, where a general table spent a key and a value
+// string and a row on each (AGORA-1282). Freed with the texts.
+: ~ i g_be_tab 0
+: ~ i g_be_cap 0
+: ~ i g_be_n 0
 // The line indexes of interned texts, one per text: a list of
 // [next, text, index, count] nodes. An interned text lives until
 // nurl_intern_free, so its index does too — the scan passes make a
@@ -38644,6 +38651,11 @@ unsafe @ nurl_intern_n s p i n i h → s {
 
 // Exit-time release of the arena and its index.
 unsafe @ nurl_intern_free → v {
+    // (the interned texts' noted body ends go with them)
+    ? != g_be_tab 0 { ( nurl_free # s g_be_tab ) } {}
+    = g_be_tab 0
+    = g_be_cap 0
+    = g_be_n 0
     // (the line indexes of the interned texts, g_lt_cache, go with them)
     : ~ i lt g_lt_cache
     ~ != lt 0 {
@@ -128614,8 +128626,21 @@ unsafe @ __body_end_key i lex i at → s {
 unsafe @ __body_end_known i lex i at b find → i {
     : b memo ! | == g_body_ends 0 == 0 ( nurl_peek # s lex LX_MEMOKEY )
     ? memo {
-        : s key ( __body_end_key lex at )
-        ? != 0 ( nurl_sym_len g_body_ends key ) { ^ ( nurl_str_to_int ( nurl_sym_get g_body_ends key ) ) } {}
+        ? == 1 ( nurl_peek # s lex LX_SRC_BORROWED ) {
+            ? != g_be_tab 0 {
+                : i sa ( nurl_peek # s lex LX_SRC )
+                : *i tb # *i # s g_be_tab
+                : i mask - g_be_cap 1
+                : ~ i j & ( __be_hash sa at ) mask
+                ~ != . tb * 2 j 0 {
+                    ? & == . tb * 2 j sa == >> . tb + * 2 j 1 32 at { ^ & . tb + * 2 j 1 4294967295 } {}
+                    = j & + j 1 mask
+                }
+            } {}
+        } {
+            : s key ( __body_end_key lex at )
+            ? != 0 ( nurl_sym_len g_body_ends key ) { ^ ( nurl_str_to_int ( nurl_sym_get g_body_ends key ) ) } {}
+        }
     } {}
     ? ! find { ^ -1 } {}
     : *u src # *u # s ( nurl_peek # s lex LX_SRC )
@@ -128650,7 +128675,51 @@ unsafe @ __body_end_known i lex i at b find → i {
 
 unsafe @ __body_end_note i lex i at i stop → v {
     ? | == g_body_ends 0 == 0 ( nurl_peek # s lex LX_MEMOKEY ) { ^ } {}
-    ( nurl_sym_def g_body_ends ( __body_end_key lex at ) ( nurl_str_int stop ) )
+    ? != 1 ( nurl_peek # s lex LX_SRC_BORROWED ) {
+        ( nurl_sym_def g_body_ends ( __body_end_key lex at ) ( nurl_str_int stop ) )
+        ^
+    } {}
+    // (an interned text: g_be_tab, kept at most three quarters full; a
+    // text under 2 GiB, so a start and an end share one word)
+    ? >= * 4 + g_be_n 1 * 3 g_be_cap {
+        : i ncap ? == g_be_cap 0 1024 * g_be_cap 2
+        : *i nt # *i ( nurl_zalloc * ncap 16 )
+        ? != g_be_tab 0 {
+            : *i ot # *i # s g_be_tab
+            : ~ i k 0
+            ~ < k g_be_cap {
+                : i osa . ot * 2 k
+                ? != osa 0 {
+                    : i ov . ot + * 2 k 1
+                    : ~ i j & ( __be_hash osa >> ov 32 ) - ncap 1
+                    ~ != . nt * 2 j 0 { = j & + j 1 - ncap 1 }
+                    = . nt * 2 j osa
+                    = . nt + * 2 j 1 ov
+                } {}
+                = k + k 1
+            }
+            ( nurl_free # s g_be_tab )
+        } {}
+        = g_be_tab # i nt
+        = g_be_cap ncap
+    } {}
+    : i sa ( nurl_peek # s lex LX_SRC )
+    : *i tb # *i # s g_be_tab
+    : i mask - g_be_cap 1
+    : ~ i j & ( __be_hash sa at ) mask
+    ~ != . tb * 2 j 0 {
+        ? & == . tb * 2 j sa == >> . tb + * 2 j 1 32 at { = . tb + * 2 j 1 | << at 32 stop ^ } {}
+        = j & + j 1 mask
+    }
+    = . tb * 2 j sa
+    = . tb + * 2 j 1 | << at 32 stop
+    = g_be_n + g_be_n 1
+}
+
+// A body's slot in g_be_tab: its text's address and its start, mixed.
+@ __be_hash i sa i at → i {
+    : i h * ^^ sa * at -7046029254386353131 -4658895280553007687
+    ^ & ^^ h >> h 29 9223372036854775807
 }
 
 @ skip_balanced i lex → v {
