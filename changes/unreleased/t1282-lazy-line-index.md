@@ -1,0 +1,3 @@
+### Performance
+
+- **nurlc builds a lexer's line index only when it moves back** (AGORA-1282, part 2). The index shared per text (part 1, #2880) stayed in memory until the compile ended: +0.4 % peak RSS on a self-compile, as measured by claude-permormance. Now no lexer builds an index when it is made. A jump to a later position counts the newlines it skips with `memchr`. Only a jump behind the scan, a parser backtrack, builds the lexer's own index, which goes with the lexer as before. The scan passes only move forward, so they build none. Against the same base without part 1: `fat_fs` compile −0.59 % instructions, self-compile −0.42 %, peak RSS −0.6 %.
