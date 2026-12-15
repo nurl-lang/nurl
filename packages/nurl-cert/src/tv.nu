@@ -2689,18 +2689,31 @@ $ `tv_core.nu`
     // -1 unread)
     : ~ i jc_n -1
     : ~ i jc_len -1
+    // (the lines of the table's writes, its registrations and its size
+    // stores: each written once, before its one registration)
+    : ~ i jc_reg_k -1
+    : ~ i jc_nreg 0
+    : ~ i jc_nsize 0
+    : ~ i jc_last_w -1
     = k 0
     ~ < k n {
         : s l ( string_data ( vec_at [String] ls k ) )
         ? >= ( nurl_str_find l `%__jc` ) 0 {
             : ~ String ent ( string_new )
             : ~ i e ( __tv_cn_jc_line l ent )
-            ? & < e 0 ( nc_is ( string_from l ) `call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)` ) { = e 0 = jc_reg T } {}
+            ? & < e 0 ( nc_is ( string_from l ) `call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)` ) {
+                = e 0
+                = jc_reg T
+                = jc_nreg + jc_nreg 1
+                = jc_reg_k k
+            } {}
             ? & < e 0 ( nc_is ( string_from l ) `call void @nurl_journal_forget_slot(ptr %__jc)` ) { = e 0 } {}
             ? < e 0 { ^ @ ?LlFn { F } } {}
             ? == e 0 {
                 ? & ( string_starts_with ( string_from l ) `store ptr inttoptr (i64 ` ) ( string_ends_with ( string_from l ) ` to ptr), ptr %__jc` ) {
                     = jc_n ( __tv_cn_num ( string_substr ( string_from l ) 24 - - ( nurl_str_len l ) 24 19 ) )
+                    = jc_nsize + jc_nsize 1
+                    = jc_last_w k
                 } {}
                 ? & ( string_starts_with ( string_from l ) `%__jc = alloca [` ) ( string_ends_with ( string_from l ) ` x ptr]` ) {
                     = jc_len ( __tv_cn_num ( string_substr ( string_from l ) 16 - - ( nurl_str_len l ) 16 7 ) )
@@ -2713,6 +2726,7 @@ $ `tv_core.nu`
                 ? ( ll_map_has jc_ent ( string_data ek ) ) { ^ @ ?LlFn { F } } {}
                 ( ll_map_set jc_ent ( string_data ek ) k )
                 ? > e jc_max { = jc_max e } {}
+                = jc_last_w k
             } {}
             ? > e 0 {
                 : ~ b known ( ll_map_has o_ix ( string_data ent ) )
@@ -2733,8 +2747,33 @@ $ `tv_core.nu`
     ? jc_reg {
         ? | != 0 % jc_max 2 > / jc_max 2 no { ^ @ ?LlFn { F } } {}
         // (the runtime visits the size word's pairs, in an alloca of that
-        // many and the word: both as the entries say - review of github#2878)
+        // many and the word: both as the entries say; the size stored once,
+        // every write before the one registration, in its block; no empty
+        // table - review of github#2878)
         ? | != jc_n / jc_max 2 != jc_len + jc_max 1 { ^ @ ?LlFn { F } } {}
+        ? | | == jc_max 0 != jc_nreg 1 != jc_nsize 1 { ^ @ ?LlFn { F } } {}
+        ? | > jc_last_w jc_reg_k != ( vec_at [i] bl jc_last_w ) ( vec_at [i] bl jc_reg_k ) { ^ @ ?LlFn { F } } {}
+        // (each forgetting of the table ends its function: nothing of its
+        // block follows it but its `ret`, so no release comes after it and
+        // a binding registered again after its release is forgotten with
+        // the table - review of github#2878)
+        : ~ i fk 0
+        ~ < fk n {
+            ? ( nc_is ( vec_at [String] ls fk ) `call void @nurl_journal_forget_slot(ptr %__jc)` ) {
+                : i fb ( vec_at [i] bl fk )
+                : ~ i fj + fk 1
+                : ~ b fret F
+                ~ & < fj n == ( vec_at [i] bl fj ) fb {
+                    : String fl ( vec_at [String] ls fj )
+                    ? ( string_starts_with fl `ret ` ) { = fret T } {
+                        ? ! ( string_starts_with fl `;` ) { ^ @ ?LlFn { F } } {}
+                    }
+                    = fj + fj 1
+                }
+                ? ! fret { ^ @ ?LlFn { F } } {}
+            } {}
+            = fk + fk 1
+        }
         : ~ i pj 1
         ~ <= pj jc_max {
             : String k1 ( string_new )

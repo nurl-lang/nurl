@@ -56150,7 +56150,7 @@ unsafe @ __slice_len_comma s t → b {
 // order of the frees changes nothing the program computes: each frees a
 // block of its own. The defer marks run first, as before any release; the
 // binding handed back keeps its journal registration past the others'
-// drops (`hold`, agora #612). Where a slot has no numbered register, the
+// drops (agora #612). Where a slot has no numbered register, the
 // order is the kinds' own, as before. The lists are walked by position,
 // with no copy of the rest of a list per word.
 @ mem_drop_exit_all i syms i cg s skip s skip_str s skip_struct s skip_user → v {
@@ -56249,7 +56249,6 @@ unsafe @ __slice_len_comma s t → b {
     }
     // (values with a destructor, `ptr vt` pairs, newest first)
     : s usnap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
-    : b hold & != 0 ( nurl_str_len skip_user ) ( mem_exit_drops_run_code syms skip_user )
     : ~ s held_vt ``
     : s ul ( nurl_sym_get syms `__user_drops__` )
     : ( Slice u ) ulv ( slice_of_str ul )
@@ -56266,7 +56265,12 @@ unsafe @ __slice_len_comma s t → b {
         ? ( __drop_span_in usnapv ulv upb upe )
         { ? isskip {} { ( mem_dkeep_mark ( __span_dup ul upb upe ) ) } }
         {
-            ? & hold isskip { = held_vt ( __span_dup ul uv uz ) } {
+            // (the binding handed back keeps its journal registration until
+            // every release below has run, any of which may panic: an owned
+            // slice's elements' destructors among them - its drop is skipped,
+            // its registration forgotten after the loop, as the kinds' own
+            // order did, user drops last - review of github#2878)
+            ? isskip { = held_vt ( __span_dup ul uv uz ) } {
                 : i r ( __drop_reg ulv upb upe )
                 ? < r 0 { = unk T } {}
                 ( vec_push [i] en r ) ( vec_push [i] en 3 ) ( vec_push [i] en upb ) ( vec_push [i] en uz )
