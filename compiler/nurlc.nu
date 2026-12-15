@@ -1925,6 +1925,7 @@ unsafe @ __strip_spaces s t → s {
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
 @ parse_type_paren i lex → s {
+    : i __pt_at ( nurl_lex_cur_start lex )
     ( nurl_lex_advance lex )  // consume '('
     ? == ( nurl_lex_type lex ) TT_AT
     { ( nurl_lex_advance lex )  // consume '@'
@@ -1970,6 +1971,7 @@ unsafe @ __strip_spaces s t → s {
             ( nurl_lex_advance lex )
             : ~ s mangle_sfx ``
             : ~ b has_tparam_arg F
+            : ~ b unbound_arg F
             // How many type arguments this application supplies. The
             // generic FUNCTION call path has counted them for years
             // ("declares 1 type parameter(s) (T) but this call supplies
@@ -2012,7 +2014,13 @@ unsafe @ __strip_spaces s t → s {
                     ( lint_note_used ta )
                     ? ( is_ident_tok ta_tt ) { ( __vis_check_targ lex ta ) } {}
                     ( nurl_lex_advance lex )
-                    ? ( is_tparam_like ta ) { = has_tparam_arg T } {}
+                    ? ( is_tparam_like ta ) {
+                        = has_tparam_arg T
+                        // (still a type parameter, or a declared type
+                        // spelled like one — `: P { … }`: the names in scope
+                        // tell, as ensure_struct_instantiated asks them)
+                        ? ( __ta_unbound ta ) { = unbound_arg T } {}
+                    } {}
                     = ta_count + ta_count 1
                     = mangle_sfx ( nurl_str_cat mangle_sfx
                     ( nurl_str_cat `__` ( mangle_src_word ta ) ) ) }
@@ -2035,7 +2043,14 @@ unsafe @ __strip_spaces s t → s {
             ? ! has_tparam_arg
             { ( __die_if_unknown_generic lex sname mangle_sfx ) }
             {}
-            ^ ( nurl_str_cat `%` ( nurl_str_cat sname mangle_sfx ) )
+            // A function body is not pre-scanned (scan_generic_structs): an
+            // instance it alone names is made here, the first time the
+            // body's code names it.
+            : s __pt_mg ( nurl_str_cat sname mangle_sfx )
+            // (not over a type parameter no name in scope binds; a declared
+            // struct spelled like one, `( Box P )`, is concrete)
+            ? ! unbound_arg { ( __inst_on_demand lex __pt_at sname __pt_mg ) } {}
+            ^ ( nurl_str_cat `%` __pt_mg )
         }
         { ( die lex ( nurl_str_cat3 `a parenthesised type must open with '@' or a type name, found ` ( tok_here lex ) `. There are exactly two parenthesised forms: a closure type '( @ ret params )' — the RETURN type first, as in '( @ i i )' for a closure taking an i and returning one — and a generic instantiation '( Name T )', as in '( Vec i )' or '( Channel String )'. Parentheses are not grouping here; a plain type needs none.` ) ) ^ ( nurl_str_cat `i64` `` ) }
     }
@@ -39758,7 +39773,8 @@ unsafe @ __suggest_ident i syms s name → s {
 : i TF_VALID 5
 
 : i LX_SIZE 328  // 41 slots × 8 bytes; 37/38 are compilation ownership links
-// The identity of this lexer's text for g_body_ends — "path len hash",
+// The identity of this lexer's text for g_body_ends — "path len hash" (an
+// interned text: "path len @address"),
 // owned — or 0 when brace ends are not shared (see skip_balanced).
 : i LX_MEMOKEY 39
 // 1: LX_SRC is an interned text the lexer reads in place (it outlives
@@ -40687,7 +40703,12 @@ unsafe @ nurl_lex_new s src s filename → i {
     // A '<…>' name is a probe or template text: short-lived, not shared.
     ? & != g_body_ends 0 != 60 & 255 # i . # *u filename 0 {
         : i n ( nurl_peek lx LX_LEN )
-        : s h ( nurl_str_int ( __src_hash # *u # s ( nurl_peek lx LX_SRC ) n ) )
+        // An interned text is its own identity for the compile: equal
+        // texts are one entry, which keeps its place until nurl_intern_free
+        // (after g_body_ends is done with). Its address stands for it; only
+        // a copied text is hashed. Every scan pass makes a lexer over each
+        // file again, and hashed the whole text each time (AGORA-1282).
+        : s h ? == 1 ( nurl_peek lx LX_SRC_BORROWED ) ( nurl_str_cat `@` ( nurl_str_int ( nurl_peek lx LX_SRC ) ) ) ( nurl_str_int ( __src_hash # *u # s ( nurl_peek lx LX_SRC ) n ) )
         ( nurl_poke lx LX_MEMOKEY # i ( nurl_str_cat4 filename ` ` ( nurl_str_int n ) ( nurl_str_cat ` ` h ) ) )
     } {}
     // Prime cur token.
@@ -106597,9 +106618,11 @@ unsafe @ __ret_struct_identity i lex i syms → s {
 // substituting the type params, a `%Name__T1[__T2]` LLVM named type is
 // emitted, and field-lookup metadata is stored in `syms`.
 //
-// This runs during the PRE-SCAN (before any function body is emitted)
-// so the resulting type definitions appear at the top of the IR, where
-// LLVM's forward-only parser will accept them.
+// It runs during the PRE-SCAN for the applications declarations and
+// headers name, and where a function's code first names one otherwise
+// (__inst_on_demand): the definition goes in front of any function still
+// being captured, and dce_emit_module moves every type definition to the
+// top of the IR, where LLVM needs it before an instruction sizes the type.
 // Heuristic: a single uppercase letter (A–Z), optionally followed by a
 // digit, is a generic tparam-like token (the project's tparam naming
 // convention — `[A]`, `[K V]`, `[A B]`, `[E]`, `[T1 T2]` …). Returns 1
@@ -106637,6 +106660,11 @@ unsafe @ __ret_struct_identity i lex i syms → s {
     ? ! ( is_tparam_like tok ) { ^ F } {}
     : s sv ( nurl_sym_get syms tok )
     ? & != 0 ( nurl_str_len sv ) == ( nurl_str_get sv 0 ) 37 { ^ F } {}
+    // (a declared type whose name a local value shadows — `: P { … }` and,
+    // in a body, `: i P 0`: the newest entry is the value, but the type's
+    // own mark stays. An instance is made inside bodies now, where such a
+    // value can be in scope, __inst_on_demand.)
+    ? != 0 ( nurl_sym_len2 syms tok `__is_type` ) { ^ F } {}
     ^ T
 }
 
@@ -106883,6 +106911,30 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
     } {}
 }
 
+// Is the bare type argument `ta` a type parameter no name in scope binds
+// (a template's `A`), not a declared type spelled like one (`: P { … }`)?
+@ __ta_unbound s ta → b { ^ ( is_abstract_tparam g_root_syms ta ) }
+
+// Make the instance the type application at `at` (up to the lexer's place)
+// names, as the pre-scan would have, from where a function's code names it
+// (AGORA-1282): the pre-scan reads declarations and headers, not bodies.
+@ __inst_on_demand i lex i at s sname s mangled → v {
+    ? != 0 ( nurl_sym_len2 g_struct_inst_syms mangled `__done` ) { ^ } {}
+    // (an application already found abstract: a template's own `( Box A )`)
+    ? != 0 ( nurl_sym_len2 g_struct_inst_syms mangled `__abstract` ) { ^ } {}
+    ? == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` ) { ^ } {}
+    // (only a file's own text: a `<…>` text — a signature probe, an
+    // instance's rescan or field list — is the pre-scan's, or names no
+    // instance to make)
+    ? != 0 ( nurl_str_starts ( nurl_lex_filename lex ) `<` ) { ^ } {}
+    // The application is read again where it stands, as the pre-scan reads
+    // it, so a diagnostic about the instance names the program's own line.
+    : i end ( nurl_lex_cur_start lex )
+    ( nurl_lex_set_pos lex at )
+    : b _made ( __gs_inst_at lex g_root_syms )
+    ( nurl_lex_set_pos lex end )
+}
+
 unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
     : s tparams ( nurl_sym_get2 g_generic_struct_syms sname `__stparams` )
     ? != 0 ( nurl_str_len tparams ) {
@@ -106958,6 +107010,16 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
                 // Re-lex, skip outer '{', parse each field via parse_type + IDENT.
                 : i lex2 ( nurl_lex_new subst ( nurl_str_cat `<inst:` ( nurl_str_cat mangled `>` ) ) )
                 ? == ( nurl_lex_type lex2 ) TT_LBRACE { ( nurl_lex_advance lex2 ) } {}
+                // The definition is a line of the module. Made while a
+                // function's text is being captured (a frame inside the
+                // module's own), it goes in front of the outermost such
+                // capture: there it precedes every function being made
+                // (dce_emit_module moves type definitions first in any
+                // case), and LLVM sizes a type where an instruction names
+                // it, while a function's text re-emitted from its capture
+                // keeps only the function.
+                : b __in_fn >= ( nurl_print_buf_depth ) 2
+                ? __in_fn { ( nurl_print_buf_start ) } {}
                 ( nurl_print `%` ) ( nurl_print mangled ) ( nurl_print ` = type { ` )
                 : ~ i first 1
                 : ~ i fidx 0
@@ -106992,6 +107054,12 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
                     = fidx + fidx 1
                 }
                 ( nurl_print ` }\n\n` )
+                ? __in_fn {
+                    : s __def ( nurl_print_buf_stop )
+                    ( nurl_print_buf_insert 1 __def )
+                    // (`__def`, the frame's copy, is released where its scope
+                    // ends: an owned return bound to a name)
+                } {}
                 ( nurl_lex_free lex2 )
                 = g_vis_inst_targs __saved_vta
                 ( nurl_sym_def_module syms mangled ( nurl_str_cat `%` mangled ) )
@@ -109931,6 +109999,12 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 : ~ i g_lazy_trace 0  // NURL_LAZY_TRACE: report a late compile (a gap in lazy_reach)
 
 & `c` @ nurl_print_buf_len → i
+// The open buffering frames, and text put in front of one of them
+// (runtime_core.c): a generic struct's instance made where a function body
+// first names it goes before that function (__inst_on_demand).
+& `c` @ nurl_print_buf_depth → i
+
+& `c` @ nurl_print_buf_insert i frame s text → v
 // Does CPU dispatch start on (runtime_core.c)? See main.
 & `c` @ nurl_cpu_dispatch_default → i
 // The architecture a native nurlc builds for (runtime_core.c): 1
@@ -130285,10 +130359,49 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
 // the instantiated types). Nested generics in substituted field types
 // are out of scope for this iteration — keep field types scalar or
 // pointer-to-scalar.
+// The generic struct application `( Name T1 T2 ... )` at the lexer's `(`
+// (its next token an identifier): past the `(`, and when Name is a generic
+// struct past the whole application, its instance made — T when it was one.
+@ __gs_inst_at i lex i syms → b {
+    ( nurl_lex_advance lex )  // past '('
+    : s cand ( nurl_lex_val lex )
+    : s tparams ( nurl_sym_get2 g_generic_struct_syms cand `__stparams` )
+    ? == 0 ( nurl_str_len tparams ) { ^ F } {}
+    ( nurl_lex_advance lex )  // past cand ident
+    : ~ s ta_list ``
+    ~ & != ( nurl_lex_type lex ) TT_RPAREN != ( nurl_lex_type lex ) TT_EOF {
+        : s ta ( __scan_ta_word lex syms )
+        = ta_list ? == 0 ( nurl_str_len ta_list ) ( nurl_str_cat ta `` )
+        ( nurl_str_cat ta_list ( nurl_str_cat ` ` ta ) )
+    }
+    ? == ( nurl_lex_type lex ) TT_RPAREN { ( nurl_lex_advance lex ) } {}
+    ( ensure_struct_instantiated syms cand ta_list )
+    ( __byval_inst_die_any lex syms cand )
+    ^ T
+}
+
 @ scan_generic_structs i lex i syms → v {
+    // A function's or method's body in a file is stepped over: an
+    // instance only a body names is made where its code is compiled
+    // (__inst_on_demand), and a function never compiled (a lazy library
+    // function no one calls) makes none. Declarations, headers and struct
+    // bodies are read as ever, and so is a text that is not a file (`<…>`:
+    // a generic function's or struct's instance, read for the instances
+    // it names).
+    : ~ b fn_hdr F
+    : b whole_file == 0 ( nurl_str_starts ( nurl_lex_filename lex ) `<` )
     ~ != ( nurl_lex_type lex ) TT_EOF {
         : i tt ( nurl_lex_type lex )
         : ~ b handled F
+        // (a function's or a method's: `@ … {`, at any depth — a method's
+        // is inside its impl's braces)
+        ? & whole_file == tt TT_AT { = fn_hdr T } {}
+        ? | | | == tt TT_COLON == tt TT_PERCENT == tt TT_DOLLAR == tt TT_AMP { = fn_hdr F } {}
+        ? & fn_hdr == tt TT_LBRACE {
+            ( skip_balanced lex )
+            = fn_hdr F
+            = handled T
+        } {}
 
         // (a) Generic struct declaration: `: ~? IDENT [ tparams ] { body }`.
         // We advance past `:` up front; mark `handled` immediately so the
@@ -130313,24 +130426,7 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
         : i __gs_a1 ? & ! handled == tt TT_LPAREN ( nurl_lex_peek2_type lex ) TT_EOF
         : b __gs_call | | | == __gs_a1 TT_INT == __gs_a1 TT_FLOAT == __gs_a1 TT_STR == __gs_a1 TT_RPAREN
         ? & & ! handled == tt TT_LPAREN ! __gs_call {
-            ? == ( nurl_lex_peek_type lex ) TT_IDENT {
-                ( nurl_lex_advance lex )  // past '('
-                : s cand ( nurl_lex_val lex )
-                : s tparams ( nurl_sym_get2 g_generic_struct_syms cand `__stparams` )
-                ? != 0 ( nurl_str_len tparams ) {
-                    ( nurl_lex_advance lex )  // past cand ident
-                    : ~ s ta_list ``
-                    ~ & != ( nurl_lex_type lex ) TT_RPAREN != ( nurl_lex_type lex ) TT_EOF {
-                        : s ta ( __scan_ta_word lex syms )
-                        = ta_list ? == 0 ( nurl_str_len ta_list ) ( nurl_str_cat ta `` )
-                        ( nurl_str_cat ta_list ( nurl_str_cat ` ` ta ) )
-                    }
-                    ? == ( nurl_lex_type lex ) TT_RPAREN { ( nurl_lex_advance lex ) } {}
-                    ( ensure_struct_instantiated syms cand ta_list )
-                    ( __byval_inst_die_any lex syms cand )
-                    = handled T
-                } {}
-            } {}
+            ? == ( nurl_lex_peek_type lex ) TT_IDENT { = handled ( __gs_inst_at lex syms ) } {}
         } {}
 
         // Follow $ imports (same dedup list as scan_fn_sigs, kept separate
