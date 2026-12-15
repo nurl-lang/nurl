@@ -8249,13 +8249,7 @@ unsafe @ __arg_lend_root i syms → s {
                 ( nurl_sym_set g_fn_escapes `__ret_dguard__` `1` )
             } {}
         } {}
-        ( mem_drop_owned syms cg skip )
-        ? != 0 g_auto_drop_strings
-        { ( mem_drop_owned_strings syms cg skip_str_ptr )
-            ( mem_drop_owned_struct_fields syms cg skip_struct_ptr )
-            ( mem_drop_user_drops syms cg skip_user_ptr )
-        }
-        {}
+        ( mem_drop_exit_all syms cg skip skip_str_ptr skip_struct_ptr skip_user_ptr )
         ( mem_own_closure_ret_release syms ret_ident )
         ( mem_drop_closure_envs syms cg )
         // (A slice handed back is the caller's on this path only: its
@@ -8291,11 +8285,9 @@ unsafe @ __arg_lend_root i syms → s {
         // (Asked in this order: most returns are neither, and the walk of
         // the locals is the cost.)
         : s __rgx ? & __rg_ok | __rraw __rclo ? ( mem_exit_drops_run_code syms `` ) ( mem_ret_guard_raw cg lt val __rraw ) ( nurl_str_cat `` `` ) ( nurl_str_cat `` `` )
-        ( mem_drop_owned syms cg skip )
+        ( mem_drop_exit_all syms cg skip skip_str_ptr skip_struct_ptr skip_user_ptr )
         ? != 0 g_auto_drop_strings
-        { ( mem_drop_owned_strings syms cg skip_str_ptr )
-            ( mem_drop_owned_struct_fields syms cg skip_struct_ptr )
-            ( mem_drop_user_drops syms cg skip_user_ptr )
+        {
             // (In a closure body too: the list is the body's own there —
             // gen_closure_expr empties it for the body and drains it at
             // its fall-off. Skipped at an early `^`, what the body had
@@ -56078,6 +56070,258 @@ unsafe @ __slice_len_comma s t → b {
     }
 }
 
+// (AGORA-1251) A slot's place in the function's binding order: the number
+// of its `%rN` register (the bytes [a, z) of `list`), which the bindings are
+// given in order; -1 for any other name.
+@ __drop_reg s list i a i z → i {
+    ? < - z a 3 { ^ -1 } {}
+    ? | != 37 ( nurl_str_get list a ) != 114 ( nurl_str_get list + a 1 ) { ^ -1 } {}
+    : ~ i k + a 2
+    : ~ i v 0
+    ~ < k z {
+        : i c ( nurl_str_get list k )
+        ? | < c 48 > c 57 { ^ -1 } {}
+        = v + * v 10 - c 48
+        = k + k 1
+    }
+    ^ v
+}
+
+// Where the word of `list` (length `n`) that starts at `p` ends.
+@ __drop_word_end s list i n i p → i {
+    : ~ i k p
+    ~ & < k n != 32 ( nurl_str_get list k ) { = k + k 1 }
+    ^ k
+}
+
+// Are the bytes [a, z) of `list` the word `w`?
+@ __drop_span_is s list i a i z s w → b {
+    ? != - z a ( nurl_str_len w ) { ^ F } {}
+    : ~ i k 0
+    ~ < k - z a {
+        ? != ( nurl_str_get list + a k ) ( nurl_str_get w k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// Are the bytes [a, z) of `list` one of the space-separated `words`?
+@ __drop_span_in s words s list i a i z → b {
+    : i n ( nurl_str_len words )
+    ? == 0 n { ^ F } {}
+    : i m - z a
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __drop_word_end words n p )
+        ? == - e p m {
+            : ~ i k 0
+            : ~ b eq T
+            ~ & eq < k m {
+                ? != ( nurl_str_get words + p k ) ( nurl_str_get list + a k ) { = eq F } {}
+                = k + k 1
+            }
+            ? eq { ^ T } {}
+        } {}
+        = p + e 1
+    }
+    ^ F
+}
+
+// (AGORA-1251) A function exit's releases of its scope's owners, of every
+// kind, last bound first across kinds: owned slices, raw texts, structs'
+// owned fields and values with a destructor, each released by its kind's
+// own code (as `mem_drop_owned`, `mem_drop_owned_strings`,
+// `mem_drop_owned_struct_fields` and `mem_drop_user_drops` do), ordered by
+// their slots' registers. A2 ends a scope's owners last bound first whatever
+// their kind, and nurl-cert's embedding finds each release where the model
+// has it; before, the kinds ran one after the other, a raw text bound first
+// released before a `Vec` bound after it (raw_strings_held_in_a_vec). The
+// order of the frees changes nothing the program computes: each frees a
+// block of its own. The defer marks run first, as before any release; the
+// binding handed back keeps its journal registration past the others'
+// drops (`hold`, agora #612). Where a slot has no numbered register, the
+// order is the kinds' own, as before. The lists are walked by position,
+// with no copy of the rest of a list per word.
+@ mem_drop_exit_all i syms i cg s skip s skip_str s skip_struct s skip_user → v {
+    ? == 0 g_auto_drop_strings {
+        ( mem_drop_owned syms cg skip )
+        ^ v
+    } {}
+    // (no owner, or owners of one kind, the common cases: the kinds' own
+    // walks, at their cost, and their order is the order)
+    : i nk + + + ? == 0 ( nurl_sym_len syms `__owned_slices__` ) 0 1 ? == 0 ( nurl_sym_len syms `__owned_strings__` ) 0 1 ? == 0 ( nurl_sym_len syms `__owned_struct_fields__` ) 0 1 ? == 0 ( nurl_sym_len syms `__user_drops__` ) 0 1
+    ? < nk 2 {
+        ( mem_drop_owned syms cg skip )
+        ( mem_drop_owned_strings syms cg skip_str )
+        ( mem_drop_owned_struct_fields syms cg skip_struct )
+        ( mem_drop_user_drops syms cg skip_user )
+        ^ v
+    } {}
+    // (each release: its register, kind, and span in its kind's list)
+    : ( Vec i ) en ( vec_new [i] )
+    : ~ b unk F
+    // (slices, in binding order)
+    : s ssnap ( nurl_sym_get g_fn_escapes `__dsnap_slice__` )
+    : ~ s skipk ``
+    ? != 0 ( nurl_str_len skip ) { = skipk ( __slice_key syms skip ) } {}
+    : s sl ( nurl_sym_get syms `__owned_slices__` )
+    : i sln ( nurl_str_len sl )
+    : ~ i p 0
+    ~ < p sln {
+        : i e ( __drop_word_end sl sln p )
+        ? & > e p ! ( __drop_span_is sl p e skipk ) {
+            ? ( __drop_span_in ssnap sl p e ) { ( mem_dkeep_mark ( __span_dup sl p e ) ) } {
+                : i r ( __drop_reg sl p e )
+                ? < r 0 { = unk T } {}
+                ( vec_push [i] en r ) ( vec_push [i] en 0 ) ( vec_push [i] en p ) ( vec_push [i] en e )
+            }
+        } {}
+        = p + e 1
+    }
+    // (raw texts: the marks first, in binding order, then the releases,
+    // last bound first)
+    : s tsnap ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
+    : s tl ( nurl_sym_get syms `__owned_strings__` )
+    : i tln ( nurl_str_len tl )
+    ? != 0 ( nurl_str_len tsnap ) {
+        = p 0
+        ~ < p tln {
+            : i e ( __drop_word_end tl tln p )
+            ? & & > e p ! ( __drop_span_is tl p e skip_str ) ( __drop_span_in tsnap tl p e ) { ( mem_dkeep_mark ( __span_dup tl p e ) ) } {}
+            = p + e 1
+        }
+    } {}
+    : ( Slice u ) tlv ( slice_of_str tl )
+    : ~ i te tln
+    ~ > te 0 {
+        : i tb ( __word_start_back tlv te )
+        : i tz te
+        = te ? > tb 0 - tb 1 0
+        ? & & > tz tb ! ( __drop_span_is tl tb tz skip_str ) ! ( __drop_span_in tsnap tl tb tz ) {
+            : i r ( __drop_reg tl tb tz )
+            ? < r 0 { = unk T } {}
+            ( vec_push [i] en r ) ( vec_push [i] en 1 ) ( vec_push [i] en tb ) ( vec_push [i] en tz )
+        } {}
+    }
+    // (structs' owned fields, six words each, in binding order)
+    : s fsnap ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
+    : s fl ( nurl_sym_get syms `__owned_struct_fields__` )
+    : i fln ( nurl_str_len fl )
+    : b fskip != 0 ( nurl_str_len skip_struct )
+    = p 0
+    ~ < p fln {
+        : i e0 ( __drop_word_end fl fln p )
+        : ~ i e e0
+        : ~ i w 1
+        ~ & < w 6 < e fln {
+            = e ( __drop_word_end fl fln + e 1 )
+            = w + w 1
+        }
+        : b isskip & fskip ( __drop_span_is fl p e0 skip_struct )
+        ? | isskip ( __drop_span_in fsnap fl p e0 ) {
+            ? isskip {} { ( mem_dkeep_mark ( __span_dup fl p e0 ) ) }
+        } {
+            : i r ( __drop_reg fl p e0 )
+            ? < r 0 { = unk T } {}
+            ( vec_push [i] en r ) ( vec_push [i] en 2 ) ( vec_push [i] en p ) ( vec_push [i] en e )
+        }
+        = p + e 1
+    }
+    // (values with a destructor, `ptr vt` pairs, newest first)
+    : s usnap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
+    : b hold & != 0 ( nurl_str_len skip_user ) ( mem_exit_drops_run_code syms skip_user )
+    : ~ s held_vt ``
+    : s ul ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) ulv ( slice_of_str ul )
+    : ~ i ue ( nurl_str_len ul )
+    ~ > ue 0 {
+        : i uv ( __word_start_back ulv ue )
+        : i uz ue
+        : i upe ? > uv 0 - uv 1 0
+        : i upb ( __word_start_back ulv upe )
+        = ue ? > upb 0 - upb 1 0
+        : b isskip ( __drop_span_is ul upb upe skip_user )
+        ? ( __drop_span_in usnap ul upb upe )
+        { ? isskip {} { ( mem_dkeep_mark ( __span_dup ul upb upe ) ) } }
+        {
+            ? & hold isskip { = held_vt ( __span_dup ul uv uz ) } {
+                : i r ( __drop_reg ul upb upe )
+                ? < r 0 { = unk T } {}
+                ( vec_push [i] en r ) ( vec_push [i] en 3 ) ( vec_push [i] en upb ) ( vec_push [i] en uz )
+            }
+        }
+    }
+    // (the order: last bound first, the kinds' own order between equals,
+    // by a merge of the four kinds, each already in binding order: slices
+    // and struct fields first bound first, read from their end, raw texts
+    // and destructor values last bound first; with a slot of no numbered
+    // register, the kinds' own order, one after the other)
+    : i ne / ( vec_len [i] en ) 4
+    : ( Vec i ) ord ( vec_new [i] )
+    : ~ i k 0
+    ? unk {
+        ~ < k ne { ( vec_push [i] ord k ) = k + k 1 }
+    } {
+        // (the kinds' ranges: pushed one kind after another)
+        : ~ i b1 0
+        ~ & < b1 ne == 0 ( vec_at [i] en + * b1 4 1 ) { = b1 + b1 1 }
+        : ~ i b2 b1
+        ~ & < b2 ne == 1 ( vec_at [i] en + * b2 4 1 ) { = b2 + b2 1 }
+        : ~ i b3 b2
+        ~ & < b3 ne == 2 ( vec_at [i] en + * b3 4 1 ) { = b3 + b3 1 }
+        : ~ i c0 - b1 1
+        : ~ i c1 b1
+        : ~ i c2 - b3 1
+        : ~ i c3 b3
+        ~ < k ne {
+            : ~ i best -1
+            : ~ i br -2
+            ? >= c0 0 { = best c0 = br ( vec_at [i] en * c0 4 ) } {}
+            ? & < c1 b2 > ( vec_at [i] en * c1 4 ) br { = best c1 = br ( vec_at [i] en * c1 4 ) } {}
+            ? & >= c2 b2 > ( vec_at [i] en * c2 4 ) br { = best c2 = br ( vec_at [i] en * c2 4 ) } {}
+            ? & < c3 ne > ( vec_at [i] en * c3 4 ) br { = best c3 = br ( vec_at [i] en * c3 4 ) } {}
+            ( vec_push [i] ord best )
+            ? == best c0 { = c0 - c0 1 } {}
+            ? & < c1 b2 == best c1 { = c1 + c1 1 } {}
+            ? & >= c2 b2 == best c2 { = c2 - c2 1 } {}
+            ? & < c3 ne == best c3 { = c3 + c3 1 } {}
+            = k + k 1
+        }
+    }
+    = k 0
+    ~ < k ne {
+        : i x * ( vec_at [i] ord k ) 4
+        : i kd ( vec_at [i] en + x 1 )
+        : i a ( vec_at [i] en + x 2 )
+        : i z ( vec_at [i] en + x 3 )
+        ? == kd 0 {
+            : s key ( __span_dup sl a z )
+            ? & != 0 ( nurl_str_len g_ret_sl_ids ) ( str_contains_word g_ret_sl_ids key ) { ( mem_emit_slice_free_unless syms cg key g_ret_sl_val ) } { ( mem_emit_slice_free_key syms cg key ) }
+        } {}
+        ? == kd 1 { ( mem_rawstr_release_one syms ( __span_dup tl a z ) ) } {}
+        ? == kd 2 {
+            : ~ s g ( __span_dup fl a z )
+            : s ptr ( str_first_word g ) = g ( str_skip_word g )
+            : s sname ( str_first_word g ) = g ( str_skip_word g )
+            : s path ( str_first_word g ) = g ( str_skip_word g )
+            : s kind ( str_first_word g ) = g ( str_skip_word g )
+            : s leaf_sname ( str_first_word g ) = g ( str_skip_word g )
+            : s leaf_idx ( str_first_word g )
+            ( mem_emit_struct_field_drop syms cg ptr sname path kind leaf_sname leaf_idx )
+        } {}
+        ? == kd 3 {
+            : s pv ( __span_dup ul a z )
+            : s ptr ( str_first_word pv )
+            : s vt ( str_first_word ( str_skip_word pv ) )
+            ( mem_journal_forget_userdrop cg ptr vt )
+            ? ( seq ptr skip_user ) {} { ( mem_emit_gated_drop syms cg ptr vt ) }
+        } {}
+        = k + k 1
+    }
+    ? != 0 ( nurl_str_len held_vt ) { ( mem_journal_forget_userdrop cg skip_user held_vt ) } {}
+    ( mem_emit_drop_glue syms cg )
+}
+
 // (AGORA-1206) Release the raw texts of `ptrs` (bindings, in the order they
 // were bound) last first: a scope's owners end in reverse, as its other
 // owners' drops do and as A2's scope end releases them, so nurl-cert's
@@ -100352,12 +100596,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
         | | == ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) TT_LPAREN
         == ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) TT_QUEST
         == ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) TT_QUESTQUEST )
-        ( mem_drop_owned body_syms cg __cl_skip )
-        ? != 0 g_auto_drop_strings
-        { ( mem_drop_owned_strings body_syms cg __cl_skip_ptr )
-            ( mem_drop_owned_struct_fields body_syms cg __cl_skip_ptr )
-            ( mem_drop_user_drops body_syms cg __cl_skip_ptr ) }
-        {}
+        ( mem_drop_exit_all body_syms cg __cl_skip __cl_skip_ptr __cl_skip_ptr __cl_skip_ptr )
         ( mem_own_closure_remove body_syms __cl_skip )
         ( mem_drop_closure_envs body_syms cg )
         ( mem_drain_deferred cg ) }
@@ -110801,24 +111040,16 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     ? ( seq ret_ty `void` )
     { ? == g_did_ret 0
         { ? != 0 ( nurl_str_len dtop )
-            { ( mem_drop_owned syms cg skip )
-                ? != 0 g_auto_drop_strings
-                { ( mem_drop_owned_strings syms cg skip_str_ptr )
-                    ( mem_drop_owned_struct_fields syms cg skip_struct_ptr )
-                    ( mem_drop_user_drops syms cg skip_user_ptr )
-                }
-                {}
+            { ( mem_drop_exit_all syms cg skip skip_str_ptr skip_struct_ptr skip_user_ptr )
                 ( mem_drop_closure_envs syms cg )
                 ( __dret_skip_add skip )
                 ( __dret_xfer cg skip_str_ptr )
                 ( __dret_xfer cg skip_user_ptr )
                 ( __dret_xfer cg skip_struct_ptr )
                 ( nurl_print `  br label %` ) ( nurl_print dtop ) ( emit_dbg_eol ) }
-            { ( mem_drop_owned syms cg skip )
+            { ( mem_drop_exit_all syms cg skip skip_str_ptr skip_struct_ptr skip_user_ptr )
                 ? != 0 g_auto_drop_strings
-                { ( mem_drop_owned_strings syms cg skip_str_ptr )
-                    ( mem_drop_owned_struct_fields syms cg skip_struct_ptr )
-                    ( mem_drop_user_drops syms cg skip_user_ptr )
+                {
                     ? == g_bck_closure_depth 0 { ( mem_drain_deferred cg ) } {}
                 }
                 {}
@@ -110829,13 +111060,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     }
     { ? == g_did_ret 0
         { ? != 0 ( nurl_str_len dtop )
-            { ( mem_drop_owned syms cg skip )
-                ? != 0 g_auto_drop_strings
-                { ( mem_drop_owned_strings syms cg skip_str_ptr )
-                    ( mem_drop_owned_struct_fields syms cg skip_struct_ptr )
-                    ( mem_drop_user_drops syms cg skip_user_ptr )
-                }
-                {}
+            { ( mem_drop_exit_all syms cg skip skip_str_ptr skip_struct_ptr skip_user_ptr )
                 ( mem_own_closure_ret_release syms ret_ident )
                 ( mem_drop_closure_envs syms cg )
                 ( __dret_skip_add skip )
@@ -110846,11 +111071,9 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
                 ( __agg_slot_put ( __ret_slot syms cg ) ( nurl_llty ret_ty ) last )
                 ( nurl_print `  br label %` ) ( nurl_print dtop ) ( emit_dbg_eol )
             }
-            { ( mem_drop_owned syms cg skip )
+            { ( mem_drop_exit_all syms cg skip skip_str_ptr skip_struct_ptr skip_user_ptr )
                 ? != 0 g_auto_drop_strings
-                { ( mem_drop_owned_strings syms cg skip_str_ptr )
-                    ( mem_drop_owned_struct_fields syms cg skip_struct_ptr )
-                    ( mem_drop_user_drops syms cg skip_user_ptr )
+                {
                     ? == g_bck_closure_depth 0 { ( mem_drain_deferred cg ) } {}
                 }
                 {}
