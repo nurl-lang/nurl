@@ -2511,6 +2511,17 @@ if tvr_rc "$TP/tv_ret_owned_bit_published_zero.llir" 0 "validated 3, unsupported
     && tvr_rc "$TP/tv_ret_owned_bit_cast_callee_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
     ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, a second return or a last call (a carriage return in it, a cast callee) that publishes 1, does (AGORA-1251)"
 else bad "tv: the run-time ownership bit a callee publishes (AGORA-1251)"; fi
+# (AGORA-1281) nurlc's closure frame table registered with the panic journal
+# (a recover program): read as each binding registered under its owner slot,
+# forgotten before its release and registered again after, as the table's
+# entry stays with its owner slot null; a table whose pair is not a binding
+# then its owner is not nurlc's (refused); one never forgotten is caught
+tcj_rc() { local out rc; out=$("$C" tv "$1" --sums "$TP/tv_clo_probes.sums" --journal --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
+if tcj_rc "$TP/tv_clo_frame_table_registered.llir" 0 "validated 2, unsupported 0, mismatch 0, journal-checked 2" \
+    && tcj_rc "$TP/tv_clo_frame_table_pair_swapped.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
+    && tcj_rc "$TP/tv_clo_frame_table_never_forgotten.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
+    ok "tv: a closure frame table registered with the panic journal is read as each binding's registration under its owner slot (AGORA-1281)"
+else bad "tv: a registered closure frame table (AGORA-1281)"; fi
 TCS="$TP/tv_clo_probes.sums"
 tvc_rc() { local out rc; out=$("$C" tv "$1" --sums "$TCS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
 if tvc_rc "$TP/tv_clo_env_released_by_its_binding.llir" 0 "validated 1, unsupported 0, mismatch 0" \

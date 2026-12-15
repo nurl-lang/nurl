@@ -2400,8 +2400,9 @@ $ `tv_core.nu`
 // nurlc's closure frame table (`%__jc`, `;jcs`): the pairs the panic journal
 // releases on unwinding. Where the function never registers it (the
 // journal-elision pass dropped the registration: no panic reaches it), its
-// lines are dead stores and are left out; a registered table is not read
-// here (the function stays as it stands).
+// lines are dead stores and are left out. (AGORA-1281) Where it registers
+// it, the registration is read as one of each binding under its flag (its
+// owner slot), and the table's forgetting as each binding's.
 
 // `w` (a register) in `line` as a whole word.
 @ __tv_cn_has s line s w → b {
@@ -2658,14 +2659,33 @@ $ `tv_core.nu`
         ? ( ll_map_has o_ix ( string_data ( vec_at [String] vs oj ) ) ) { ^ @ ?LlFn { F } } {}
         = oj + oj 1
     }
-    // 2. The frame table: never registered, its entries the slots above.
+    // 2. The frame table: its entries the slots above. (AGORA-1281) Where it
+    // is registered with the panic journal (`nurl_journal_push_drop2` of
+    // `%__jc` with nurlc's `nurl_jframe_clo_drop`, `forget_slot` of it at
+    // the exits), its entries are pairs, each a binding's slot then its
+    // owner slot, and the registration is read as one of each binding under
+    // its flag: on a panic the journal releases each environment its owner
+    // slot holds, as the binding's drop-if does.
+    : ( HashMap String i ) jc_ent ( map_new [String i] )
+    : ~ i jc_max 0
+    : ~ b jc_reg F
     = k 0
     ~ < k n {
         : s l ( string_data ( vec_at [String] ls k ) )
         ? >= ( nurl_str_find l `%__jc` ) 0 {
             : ~ String ent ( string_new )
-            : i e ( __tv_cn_jc_line l ent )
+            : ~ i e ( __tv_cn_jc_line l ent )
+            ? & < e 0 ( nc_is ( string_from l ) `call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)` ) { = e 0 = jc_reg T } {}
+            ? & < e 0 ( nc_is ( string_from l ) `call void @nurl_journal_forget_slot(ptr %__jc)` ) { = e 0 } {}
             ? < e 0 { ^ @ ?LlFn { F } } {}
+            ? > e 0 {
+                : String ek ( string_new )
+                ( string_push_int ek e )
+                // (an entry stored twice: not nurlc's table)
+                ? ( ll_map_has jc_ent ( string_data ek ) ) { ^ @ ?LlFn { F } } {}
+                ( ll_map_set jc_ent ( string_data ek ) k )
+                ? > e jc_max { = jc_max e } {}
+            } {}
             ? > e 0 {
                 : ~ b known ( ll_map_has o_ix ( string_data ent ) )
                 : ~ i vj 0
@@ -2673,9 +2693,35 @@ $ `tv_core.nu`
                 ? ! known { ^ @ ?LlFn { F } } {}
             } {}
             ( vec_set [i] act k 1 )
+            ? ( nc_is ( string_from l ) `call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)` ) { ( vec_set [i] act k 8 ) } {}
+            ? ( nc_is ( string_from l ) `call void @nurl_journal_forget_slot(ptr %__jc)` ) { ( vec_set [i] act k 9 ) } {}
         } {}
         = k + k 1
     }
+    // (registered: entries 1 .. 2m, each pair a binding's slot then its own
+    // owner slot, a closure here in it at most once; one not in it is not
+    // journaled, as nurlc has it)
+    : ( Vec i ) jc_pairs ( vec_new [i] )
+    ? jc_reg {
+        ? | != 0 % jc_max 2 > / jc_max 2 no { ^ @ ?LlFn { F } } {}
+        : ~ i pj 1
+        ~ <= pj jc_max {
+            : String k1 ( string_new )
+            ( string_push_int k1 pj )
+            : String k2 ( string_new )
+            ( string_push_int k2 + pj 1 )
+            ? | ! ( ll_map_has jc_ent ( string_data k1 ) ) ! ( ll_map_has jc_ent ( string_data k2 ) ) { ^ @ ?LlFn { F } } {}
+            : ~ String rv ( string_new )
+            : ~ String ro ( string_new )
+            : i e1 ( __tv_cn_jc_line ( string_data ( vec_at [String] ls ( ll_map_get jc_ent ( string_data k1 ) ) ) ) rv )
+            : i e2 ( __tv_cn_jc_line ( string_data ( vec_at [String] ls ( ll_map_get jc_ent ( string_data k2 ) ) ) ) ro )
+            : i oi ( ll_map_get o_ix ( string_data ro ) )
+            ? | < oi 0 ! ( string_eq ( vec_at [String] vs oi ) rv ) { ^ @ ?LlFn { F } } {}
+            ? ( tv_vec_has_i jc_pairs oi ) { ^ @ ?LlFn { F } } {}
+            ( vec_push [i] jc_pairs oi )
+            = pj + pj 2
+        }
+    } {}
     // 3. Every other use of an owner slot, and every store into a binding's.
     = oj 0
     ~ < oj no {
@@ -2771,10 +2817,16 @@ $ `tv_core.nu`
             ( vec_push [String] . nbk lines w )
         } {}
         ? == a 3 {
-            // (the drop-if, under the flag the release's first line loaded)
+            // (the drop-if, under the flag the release's first line loaded;
+            // AGORA-1281: a binding the journal holds through the frame
+            // table is forgotten first, as nurlc forgets a slot before its
+            // drop-if: its entry, the owner slot nulled, releases nothing)
             : i k0 - k 5
             : LlLoad pl ( ll_parse_load ( string_data ( vec_at [String] ls k0 ) ) )
             : i oi ( ll_map_get o_ix ( string_data . pl ptr ) )
+            ? & jc_reg ( tv_vec_has_i jc_pairs oi ) {
+                ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  call void @nurl_journal_forget_slot(ptr ` ( string_data ( vec_at [String] vs oi ) ) `)` ) )
+            } {}
             : String w ( __tv_cn_cat3 `  call void @__dropif___nurl_cloenv(i1 ` ( string_data . pl reg ) `, ptr ` )
             ( string_push_str w ( string_data ( vec_at [String] vs oi ) ) )
             ( string_push_str w `)` )
@@ -2790,7 +2842,21 @@ $ `tv_core.nu`
             ? & < k1 n == ( vec_at [i] bl k1 ) ( vec_at [i] bl k ) {
                 = dead & ( string_starts_with ( vec_at [String] ls k1 ) `ret ` ) | >= + k1 1 n != ( vec_at [i] bl + k1 1 ) ( vec_at [i] bl k )
             } {}
-            ? ! dead { ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  store i1 false, i1* ` ( string_data . pl ptr ) `` ) ) } {}
+            // (AGORA-1281: a binding the frame table holds keeps its entry
+            // past the release, the frame not yet gone: never dead)
+            : i oi ( ll_map_get o_ix ( string_data . pl ptr ) )
+            : b jcd & jc_reg ( tv_vec_has_i jc_pairs oi )
+            ? | ! dead jcd {
+                ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  store i1 false, i1* ` ( string_data . pl ptr ) `` ) )
+                // (AGORA-1281) and registered again under its flag, now off:
+                // the frame table's entry stays, its owner slot null
+                ? jcd {
+                    : String w ( __tv_cn_cat3 `  call void @nurl_journal_push_drop2(ptr ` ( string_data ( vec_at [String] vs oi ) ) `, ptr ` )
+                    ( string_push_str w ( string_data . pl ptr ) )
+                    ( string_push_str w `, ptr @nurl_jframe_clo_drop)` )
+                    ( vec_push [String] . nbk lines w )
+                } {}
+            } {}
         } {}
         ? | == a 5 == a 6 {
             : String o ( ll_last_word l )
@@ -2798,6 +2864,29 @@ $ `tv_core.nu`
         } {}
         ? == a 7 {
             ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  ` ( string_data ( ll_first_word l ) ) ` = alloca i1` ) )
+        } {}
+        // (AGORA-1281) the table's registration and forgetting: each binding
+        // whose owner slot is followed, registered under its flag (one that
+        // never holds an environment owns nothing, and frees nothing)
+        ? | == a 8 == a 9 {
+            : i npj ( vec_len [i] jc_pairs )
+            : ~ i pk 0
+            ~ < pk npj {
+                : i oi ( vec_at [i] jc_pairs pk )
+                ? ( vec_at [b] live_o oi ) {
+                    : s v ( string_data ( vec_at [String] vs oi ) )
+                    : s o ( string_data ( vec_at [String] os oi ) )
+                    ? == a 8 {
+                        : String w ( __tv_cn_cat3 `  call void @nurl_journal_push_drop2(ptr ` v `, ptr ` )
+                        ( string_push_str w o )
+                        ( string_push_str w `, ptr @nurl_jframe_clo_drop)` )
+                        ( vec_push [String] . nbk lines w )
+                    } {
+                        ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  call void @nurl_journal_forget_slot(ptr ` v `)` ) )
+                    }
+                } {}
+                = pk + pk 1
+            }
         } {}
         = k + k 1
     }
