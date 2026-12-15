@@ -289,8 +289,8 @@ one the only filesystem is the archive baked into the ELF, read-only,
 and every write is refused rather than silently dropped. With one —
 `-drive` plus `virtio-blk-device`, and an image built with `--disk` —
 the same program's ordinary `write_file` / `read_file` / `dir_list`
-calls reach the volumes it mounts — ext4 or FAT, as many as it has
-disks (`vfs.fstab`), each one any host can read.
+calls reach the volumes it mounts — ext4 or FAT, up to eight, at most
+one of them FAT (`vfs.fstab`), each one any host can read.
 
 **The kernel command line** is a contract, and every key is stated
 rather than guessed:
@@ -450,7 +450,10 @@ table over the filesystems (`ext4*.nu`; `fat.nu` and `fatfs.nu`), and
 `lseek`, `unlink`, `rename`, `mkdir`, `truncate`, `ftruncate`, `fsync`,
 `access` and `getdents64` go to the volume for a path under a mount
 point, and otherwise ask the baked-in archive first and a volume at `/`
-second (the open-files row above), so a program that already reads and writes files keeps
+second (the open-files row above) — for reads. A change (`unlink`,
+`truncate`, `rename`) goes to the volume at `/` directly: the archive is
+read-only, so an archive file shadowing a volume file is still read
+from the archive after the volume's copy changes or goes, so a program that already reads and writes files keeps
 working with nothing added to it. `demos/disk.nu` contains no
 disk-aware call at all.
 

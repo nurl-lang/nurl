@@ -433,8 +433,8 @@ platform-specific shims.
   virtio-blk driver and a read/write FAT12/16/32 filesystem, so the
   ordinary `std/fs.nu` calls reach a volume any host can read — checked
   by `fsck.vfat` and by an independent reader, across reboots. Since
-  0.103.0 the guest also mounts **journalled ext4**, read and write, as
-  many volumes as it has disks (`vfs.fstab`): a power cut at any write
+  0.103.0 the guest also mounts **journalled ext4**, read and write, up
+  to eight volumes, at most one of them FAT (`vfs.fstab`): a power cut at any write
   leaves a volume `e2fsck` calls clean, checked at random cut points. The same
   release closed the endpoint milestone (a guest that boots straight
   into a **swarm compute appliance**, answering expression and wasm

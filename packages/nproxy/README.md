@@ -355,9 +355,16 @@ UKC_TOKEN=… ukcloud deploy nproxy.elf web --port 443:8080 \
   --env NPROXY_CONFIG=/nproxy.toml --env UPSTREAM=app.internal:8081
 ```
 
-Static files can live on a volume instead of in the image: the
-platform mounts it where `--volume` says (`ukcloud volume import www
-./site` fills one), and a `root` or `alias` under that path serves it.
+Static files can live on a volume instead of in the image. Build the
+image with `--disk` (it links the volume layer), attach the volume at
+deployment, and point a `root` or `alias` under its mount point
+(`ukcloud volume import www ./site` fills one):
+
+```sh
+unikernel/build_unikernel.sh packages/nproxy/src/main.nu --fs ./root --disk -o nproxy.elf
+UKC_TOKEN=… ukcloud deploy nproxy.elf web --port 443:8080 \
+  --env NPROXY_CONFIG=/nproxy.toml --volume www:/www
+```
 
 `tests/unikraft_cloud_test.sh` is that deployment end to end (opt-in,
 needs a token). It imports its site into a fresh volume, then covers
