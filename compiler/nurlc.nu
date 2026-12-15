@@ -106660,6 +106660,11 @@ unsafe @ __ret_struct_identity i lex i syms → s {
     ? ! ( is_tparam_like tok ) { ^ F } {}
     : s sv ( nurl_sym_get syms tok )
     ? & != 0 ( nurl_str_len sv ) == ( nurl_str_get sv 0 ) 37 { ^ F } {}
+    // (a declared type whose name a local value shadows — `: P { … }` and,
+    // in a body, `: i P 0`: the newest entry is the value, but the type's
+    // own mark stays. An instance is made inside bodies now, where such a
+    // value can be in scope, __inst_on_demand.)
+    ? != 0 ( nurl_sym_len2 syms tok `__is_type` ) { ^ F } {}
     ^ T
 }
 
