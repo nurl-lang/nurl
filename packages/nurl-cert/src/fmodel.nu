@@ -1297,7 +1297,6 @@ $ `tolean.nu`
     // over the store it was given, in straight-line code; a loop's rounds,
     // its own call's induction and a second literal's sweep over the first's
     // block do not carry the store's block premises yet, AGORA-1283)
-    ? & blkp ( __fm_has_i ev FM_SELF ) { ^ @ !String String { F ( string_from `its own call in a body whose equation takes its store's blocks` ) } } {}
     // (a call beside a literal: the store after it is the callee's frame,
     // which says nothing of its blocks; the literal's sweep needs them)
     // (a call beside a literal is proved: the callee's frame states its
@@ -1593,7 +1592,8 @@ $ `tolean.nu`
     : String nxt ( string_new )
     ? rec {
         ( string_push_str r `  induction k using Nat.strongRecOn with\n  | _ k ih =>\n  unfold «` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `.P»\n  intro d hd b` ) ( string_push_str r ( string_data args ) ) ( string_push_str r ( string_data hnm ) )
-        ( string_push_str r ` hk m o` ) ( string_push_str r ( string_data pnm ) ) ( string_push_str r ` hr hfresh hnv\n  rcases d with _ | d\n  · obtain rfl : k = 0 := by omega\n    simp [F.runO, F.FnRel]\n  simp only [` )
+        ( string_push_str r ` hk m o` ) ( string_push_str r ( string_data pnm ) ) ( string_push_str r ? blkp ` hr hfresh hnv hsb hids\n  rcases d with _ | d` ` hr hfresh hnv\n  rcases d with _ | d` )
+        ( string_push_str r `\n  · obtain rfl : k = 0 := by omega\n    simp [F.runO, F.FnRel]\n  simp only [` )
         ( string_push_str r ( string_data vn ) ) ( string_push_str r `, Model.«` ) ( string_push_str r ( string_data name ) ) ( string_push_str r `»]\n` )
         // (a call's step as soon as its body's run is in the goal: a run
         // left at a variable's fuel is copied by each step around it)
@@ -1609,8 +1609,11 @@ $ `tolean.nu`
                     ( string_push_str cs `» vfn` ) ( string_push_int cs ( __fm_vpix ir ci ) ) ( string_push_str cs ? ( __fm_isrec ir ci ) ` 1` ` 0` )
                 } {}
             }
+            // (a callee whose equation takes its store's blocks - the
+            // function itself, when it binds a literal - by call_step_s)
+            : b csb | & == ci FM_SELF blkp & >= ci 0 ( vec_at [b] blks ci )
             ? & > ( string_len cs ) 0 ! ( string_contains calts ( string_data cs ) ) {
-                ( string_push_str calts ` | (call_step ` ) ( string_push_str calts ( string_data cs ) )
+                ( string_push_str calts ? csb ` | (call_step_s ` ` | (call_step ` ) ( string_push_str calts ( string_data cs ) )
                 ( string_push_str calts `; (try (clear hL hML)); (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | v, o2⟩ <;> simp [F.FnRel, F.Frame] at hrel)); all_goals (try (obtain ⟨rfl, hrel⟩ := hrel)); all_goals (repeat' (obtain ⟨_, hrel⟩ := hrel)); all_goals (try elim_exists))` )
             } {}
             = cq + cq 1
@@ -1645,7 +1648,7 @@ $ `tolean.nu`
             ( string_push_str r ( string_data ( vec_at [String] lsteps lj ) ) )
             = lj + lj 1
         } {
-            : b cblk & >= ci 0 ( vec_at [b] blks ci )
+            : b cblk | & == ci FM_SELF blkp & >= ci 0 ( vec_at [b] blks ci )
             ( string_push_str r ? cblk `  all_goals (try (call_step_s ` `  all_goals (try (call_step ` ) ( string_push_str r ( string_data cstep ) ) ( string_push_str r `))\n  all_goals (try (clear hL hML))\n` )
             ( string_push_str r `  all_goals (try (rcases L with ⟨_ | ⟨m', p⟩ | ⟨m', e⟩ | _ | _, o1⟩ <;> rcases ML with ⟨_ | v, o2⟩ <;> simp [F.FnRel, F.Frame] at hrel))\n` )
         }
