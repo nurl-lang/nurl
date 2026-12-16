@@ -1297,10 +1297,6 @@ $ `tolean.nu`
     // over the store it was given, in straight-line code; a loop's rounds,
     // its own call's induction and a second literal's sweep over the first's
     // block do not carry the store's block premises yet, AGORA-1283)
-    // (a loop in such a body: its rounds drop slots the loop's relation
-    // states nothing of, under the literal's view; refused until the
-    // relation carries them, AGORA-1296)
-    ? & blkp > nl 0 { ^ @ !String String { F ( string_from `a loop in a body whose equation takes its store's blocks` ) } } {}
     ? & blkp ( __fm_has_i ev FM_SELF ) { ^ @ !String String { F ( string_from `its own call in a body whose equation takes its store's blocks` ) } } {}
     // (a call beside a literal: the store after it is the callee's frame,
     // which says nothing of its blocks; the literal's sweep needs them)
@@ -1320,6 +1316,15 @@ $ `tolean.nu`
         ^ @ !String String { F ( string_from `a push or a fresh text beside a literal` ) }
     } {}
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
+    // (a literal bound inside a loop: its sweep at each round's end needs
+    // the store's block premises (hsb, hids) in the rounds' theorem, which
+    // quantifies over any store the loop's relation admits and does not
+    // state them; refused until it does, AGORA-1296)
+    : ~ i lb 0
+    ~ < lb ( vec_len [String] bodies ) {
+        ? >= ( nurl_str_find ( string_data ( vec_at [String] bodies lb ) ) `(.slit ` ) 0 { ^ @ !String String { F ( string_from `a literal bound inside a loop` ) } } {}
+        = lb + lb 1
+    }
     : String ssl ( string_from ss )
     ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
     : String eqs ( string_from `F.runO.eq_1, F.runO.eq_2, F.runO.eq_3, F.runO.eq_4, F.runO.eq_5, F.runO.eq_6, F.runO.eq_7, F.runO.eq_8, F.runO.eq_9, F.runO.eq_11, F.runO.eq_12, F.runO.eq_13, F.runO.eq_14, F.runO.eq_15, F.runO.eq_16, F.runO.eq_17, F.runO.eq_18, F.runO.eq_19, F.runO.eq_20, F.runO.eq_21, ` )
@@ -1445,7 +1450,10 @@ $ `tolean.nu`
         = q 0
         ~ < q ( vec_len [i] locs ) { ( string_push_str hpat `l` ) ( string_push_int hpat q ) ( string_push_str hpat `, ` ) = q + q 1 }
         ( string_push_str hpat `hfr, hnid, hal, hnv, hbf, hnvb⟩` )
-        : String ssj ( string_clone ssl )
+        // (a round's slots are read through A2.upd_same and A2.upd_ne, not by
+        // unfolding upd: a loop that keeps a constant in a slot nests one
+        // more update a round, and the unfolded ifs grow past any budget)
+        : String ssj ( string_replace ( string_clone ssl ) `, upd, ` `, ` )
         ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data rname ) ) ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data tname ) )
         ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data lname ) )
         ( string_push_str r `set_option maxHeartbeats 10000000 in\ntheorem ` ) ( string_push_str r ( string_data iname ) ) ( string_push_str r ` (b : Nat) (m0 : Mem) : ∀ k m o x, ` ) ( string_push_str r ( string_data rname ) )
@@ -1708,6 +1716,10 @@ $ `tolean.nu`
     ( string_push_str ssc ( string_data vn ) ) ( string_push_str ssc `.ren»` )
     : String simc ( string_from `simp (config := { maxSteps := 4000000 }) (disch := omega) [` ) ( string_push_str simc ( string_data ssc ) ) ( string_push_str simc `, F.eq_false_of_lt, F.eq_false_of_gt, F.ite_lt_pos, *]` )
     : i dc + d0 20
+    // (the function's term is opaque here: call_step relates its body's run
+    // by the body lemma; unfolded, whnf would run the body itself, all of
+    // a loop whose bound and start are constants, AGORA-1296)
+    ( string_push_str r `attribute [local irreducible] ` ) ( string_push_str r ( string_data vn ) ) ( string_push_str r ` in\n` )
     ( string_push_str r `set_option maxHeartbeats 10000000 in\n/-- ` ) ( string_push_str r ( string_data name ) )
     ( string_push_str r `, for every argument of its types: a run of it that ends within 2 ^ 63 steps ends as its model says. -/\ntheorem «model_` )
     ( string_push_str r ( string_data name ) ) ( string_push_str r `_eq»` ) ( string_push_str r ( string_data binders ) ) ( string_push_str r ( string_data hyps ) )

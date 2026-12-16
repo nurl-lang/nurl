@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **`fmodel` proves the equation of a function whose loop has a constant bound, and of one that binds a literal beside a loop** (AGORA-1296). A loop's rounds read their slots through `A2.upd_same` and `A2.upd_ne` instead of unfolding `upd`, which nested one more `if` per slot each round. The wrapper from `main` keeps the function's term opaque (`attribute [local irreducible] vfnN`), so `whnf` no longer runs the function's loop itself. The "a loop in a body whose equation takes its store's blocks" refusal is gone.
+
+### Fixed
+
 - **`fmodel` proves the equation of a function whose loop is bounded by a parameter** (AGORA-1296): a loop's relation states the function's frame of variables (`b + nvars ≤ nv`), and the rounds' proof decides their bound checks (`F.ite_lt_pos`, `omega`) with the body's simp budget. Before, the rounds' proof of such a loop did not check.
 
 ### Added
