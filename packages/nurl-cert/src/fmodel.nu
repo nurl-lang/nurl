@@ -1316,6 +1316,15 @@ $ `tolean.nu`
         ^ @ !String String { F ( string_from `a push or a fresh text beside a literal` ) }
     } {}
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
+    // (a literal bound inside a loop: its sweep at each round's end needs
+    // the store's block premises (hsb, hids) in the rounds' theorem, which
+    // quantifies over any store the loop's relation admits and does not
+    // state them; refused until it does, AGORA-1296)
+    : ~ i lb 0
+    ~ < lb ( vec_len [String] bodies ) {
+        ? >= ( nurl_str_find ( string_data ( vec_at [String] bodies lb ) ) `(.slit ` ) 0 { ^ @ !String String { F ( string_from `a literal bound inside a loop` ) } } {}
+        = lb + lb 1
+    }
     : String ssl ( string_from ss )
     ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
     : String eqs ( string_from `F.runO.eq_1, F.runO.eq_2, F.runO.eq_3, F.runO.eq_4, F.runO.eq_5, F.runO.eq_6, F.runO.eq_7, F.runO.eq_8, F.runO.eq_9, F.runO.eq_11, F.runO.eq_12, F.runO.eq_13, F.runO.eq_14, F.runO.eq_15, F.runO.eq_16, F.runO.eq_17, F.runO.eq_18, F.runO.eq_19, F.runO.eq_20, F.runO.eq_21, ` )
