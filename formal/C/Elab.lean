@@ -5175,14 +5175,16 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
     M.wrapLits n0 st
 
 /-- Parameter `j`'s mode (`__mode`, `__vflags`): `sink` if the flags say so
-    or the walk inferred it taken over (and it is not `inout`), `inout`, a
+    or the walk inferred it taken over (and it is not `inout`), unless
+    (AGORA-1293) it is a number, which owns nothing and is read; `inout`, a
     buffer the function changes through as its summary says (AGORA-994),
     else read only. -/
 def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Nat) : PMode :=
   let base := match lastVar fn.rvars j with
     | some (_, _, fl, _) => fl
     | none => 0
-  if bitB base 2 || (sinkP sm j && !bitB base 1) then .sink
+  if bitB base 2 || (sinkP sm j && !bitB base 1) then
+    (match vlOf cl fn.rvars views [] j with | some .int => .inp | _ => .sink)
   else if bitB base 1 then .inout .replace
   else match vlOf cl fn.rvars views [] j with
     | some (.vec _) =>

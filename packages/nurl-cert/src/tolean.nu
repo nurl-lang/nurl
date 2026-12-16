@@ -385,6 +385,14 @@ $ `coreir.nu`
     // parameter the function does not take as `sink`, never owned or
     // copied by the environment)
     ( Vec ( Vec i ) ) lendcap
+    // AGORA-1293: per program function, its closure values a library
+    // function takes over to keep (`__cell_scan`): of class `send`, as a
+    // closure held in a cell's payload is
+    ( Vec ( Vec i ) ) cellv
+    // AGORA-1293: per function of the IR (`ir.fns`), does its own body, as
+    // nurlc wrote it, call a closure (a `callind` line)? Read before a
+    // library function taken in has its statements left out (`__lib_calls`)
+    ( Vec b ) libclo
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -468,6 +476,9 @@ $ `coreir.nu`
     // and lent on others (__dyncell_fn): its owner cell is parameter `np`,
     // the result slot np + 1, and its own variables one further on
     b dcell
+    // AGORA-1293: inside a cell's payload (its depth): a closure type there
+    // is of class `send`
+    i cellclo
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -872,7 +883,11 @@ $ `coreir.nu`
     : ~ i k 0
     ~ < k na {
         : s x ( string_data ( vec_at [String] all k ) )
-        ? | | ( __has x `{` ) ( __has x `(` ) & ( __has x `*` ) ! ( __eq x `i8*` ) {
+        // (AGORA-1187: the result, cut at the first ` (i8*`, may be a
+        // nested type with no closure in it, `{ i1, %Json, %E }`; an
+        // argument, split at each comma, may not)
+        : b nest & ( __has x `{` ) | > k 0 ( __has x `(` )
+        ? | | nest ( __has x `(` ) & ( __has x `*` ) ! ( __eq x `i8*` ) {
             ^ @ !b String { F ( __f1 `closure type %: a nested or pointer type` ty ) }
         } {}
         = k + k 1
@@ -922,6 +937,11 @@ $ `coreir.nu`
     ? & . m threaded > ( vec_len [i] sv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 1 ) } {}
     : ( Vec i ) tv ( vec_at [( Vec i )] . m takev p )
     ? > ( vec_len [i] tv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] tv 0 ) ) 2 ) } {}
+    // (AGORA-1293) the `send` interface of the closure values a library
+    // function keeps (`__cell_scan`)
+    : ( Vec i ) cv ( vec_at [( Vec i )] . m cellv p )
+    : ~ i cj 0
+    ~ < cj ( vec_len [i] cv ) { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] cv cj ) ) 1 ) = cj + cj 1 }
 }
 
 // One type of `__clo_meet`: a closure type whose arguments and result
@@ -1428,6 +1448,12 @@ $ `coreir.nu`
             : String _x \ ( __lean_ty m t ( string_data ( vec_at [String] sig k ) ) )
             = k + k 1
         }
+        // (AGORA-1293: in a cell's payload, of class `send`: what a library
+        // function keeps there, `__cell_scan`)
+        ? > . t cellclo 0 {
+            : i cs ( __clo_index_send t ty )
+            ^ @ !String String { T ( __f1 `(.fn [%] .send)` ( string_data ( __ns cs ) ) ) }
+        } {}
         : i ci ( __clo_index t ty )
         ^ @ !String String { T ( __f1 `(.fn [%] .any)` ( string_data ( __ns ci ) ) ) }
     } {}
@@ -1520,7 +1546,9 @@ $ `coreir.nu`
                 ? ( __expanding t t2 ) { ^ @ !String String { F ( __f1 `type %, recursive` t2 ) } } {}
                 : i nexp ( vec_len [String] . t expanding )
                 ( vec_push [String] . t expanding ( string_from t2 ) )
+                = . t cellclo + . t cellclo 1
                 : !String String xr ( __lean_ty m t pay )
+                = . t cellclo - . t cellclo 1
                 : b _t ( vec_truncate [String] . t expanding nexp )
                 : String x \ xr
                 ? ! ( __cell_pay_ok ( string_data x ) ) {
@@ -1669,11 +1697,15 @@ $ `coreir.nu`
 // cap_ty: a capture by value's A2 type, where the translation follows it:
 // a number, or a buffer of numbers (a String, a `Vec` of numbers).
 // A3: a spawned closure's capture may also be a channel's share
-// (`lk …`), held by value (the spawned code `q`).
+// (`lk …`), held by value (the spawned code `q`). (AGORA-1293) And a
+// library handle's share (`cell …`, a `TcpConn`, a `PNCounter`): captured
+// by name or moved into the environment, as any capture is (no copy the
+// core IR does not show), a share A2 types like any owner of it.
 @ __cap_ty TlMod m inout TlSt t i q s ty → !String String {
     : String lt \ ( __lean_ty m t ty )
     ? | ( __eq ( string_data lt ) `.int` ) ( __eq ( string_data lt ) `(.vec .int)` ) { ^ @ !String String { T lt } } {}
     ? & & . m threaded ( __in . m spawned q ) ( __sw ( string_data lt ) `(.lk ` ) { ^ @ !String String { T lt } } {}
+    ? ( __sw ( string_data lt ) `(.cell ` ) { ^ @ !String String { T lt } } {}
     ^ @ !String String { F ( __f1 `a capture of type %` ty ) }
 }
 
@@ -2149,9 +2181,11 @@ $ `coreir.nu`
         } {}
     } {}
     ? & ( __eq ty `i8*` ) ( __in . t views k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
-    ? & . m threaded ( __in ( vec_at [( Vec i )] . m sendv . t p ) k ) {
+    ? | & . m threaded ( __in ( vec_at [( Vec i )] . m sendv . t p ) k ) ( __in ( vec_at [( Vec i )] . m cellv . t p ) k ) {
         // A3: a closure value a spawn takes is of class `send` (its
-        // environment holds no view and nothing by name: `.fn ms .send`)
+        // environment holds no view and nothing by name: `.fn ms .send`);
+        // AGORA-1293: so is one a library function takes over to keep
+        // (`__cell_scan`)
         : ( Vec String ) sig ( vec_new [String] )
         : b isclo \ ( __clo_sig ty sig )
         ? isclo {
@@ -3852,6 +3886,13 @@ $ `coreir.nu`
 @ __made_n s ty → i {
     ? ( __eq ty `.int` ) { ^ 1 } {}
     ? ( __sw ty `(.vec ` ) { ^ ? ( __plain ( string_data ( __sl ty 6 -1 ) ) ) 1 -1 } {}
+    // (an enum: its first variant, of a fresh first payload; the second's
+    // type is only named, `.inl y b`: a result `{ i1, T, E }`'s error side)
+    ? ( __sw ty `(.sum ` ) {
+        : i se ( __term_end ty 6 )
+        : i ns ( __made_n ( string_data ( __sl ty 6 se ) ) )
+        ^ ? < ns 0 -1 + ns 1
+    } {}
     ? ! ( __sw ty `(.prod ` ) { ^ -1 } {}
     : i ae ( __term_end ty 7 )
     : i na ( __made_n ( string_data ( __sl ty 7 ae ) ) )
@@ -3867,6 +3908,13 @@ $ `coreir.nu`
 @ __made_let i k s st s ty → String {
     ? ( __eq ty `.int` ) { ^ ( __f2 `(.letv % (.expr (.lit 0)) %)` ( string_data ( __ns k ) ) st ) } {}
     ? ( __sw ty `(.vec ` ) { ^ ( __f3 `(.letv % (.new %) %)` ( string_data ( __ns k ) ) ( string_data ( __sl ty 6 -1 ) ) st ) } {}
+    ? ( __sw ty `(.sum ` ) {
+        : i se ( __term_end ty 6 )
+        : String a ( __sl ty 6 se )
+        : String b ( __sl ty + se 1 -1 )
+        : String il ( __f4 `(.letv % (.inl % %) %)` ( string_data ( __ns k ) ) ( string_data ( __ns + k 1 ) ) ( string_data b ) st )
+        ^ ( __made_let + k 1 ( string_data il ) ( string_data a ) )
+    } {}
     : i ae ( __term_end ty 7 )
     : String a ( __sl ty 7 ae )
     : String b ( __sl ty + ae 1 -1 )
@@ -5006,7 +5054,12 @@ $ `coreir.nu`
                 ^ @ !String String { F ( __u m p ( string_data ( __f2 `a fresh raw string handed to % (argument %), which keeps it: nothing releases it` f ( string_data ( __ns + j 1 ) ) ) ) ) }
             } {}
             : b clo \ ( __is_clo ( __vtyd m p ( __pint_from op 1 ) `` ) )
-            ? & clo != 0 & ( __vflags m fi j ) 6 {
+            // (AGORA-1293: a temporary closure literal handed to a `sink`
+            // parameter moves in, as nurlc hands it over: gen_call's
+            // `__clo_sink`, no copy, and the temporary's `drop` after the
+            // call is one of a moved owner)
+            : b tmove & & == 4 & ( __vflags m fi j ) 6 ( __clo_temp_lit m p ( __pint_from op 1 ) ) ( __vref op )
+            ? & & clo != 0 & ( __vflags m fi j ) 6 ! tmove {
                 // nurlc copies a closure it hands to a `sink` / `inout`
                 // parameter (`nurl_closure_clone`), which the IR does not show
                 ^ @ !String String { F ( __u m p ( string_data ( __f1 `a closure handed to a sink or inout parameter of %` f ) ) ) }
@@ -5882,6 +5935,13 @@ $ `coreir.nu`
                     = asg ( __f5 `(.seq (.assign % (.inr .int %)) (.assign % (.getr %)))` ( string_data cs ) ( string_data ( __ns v ) ) ( string_data rs ) ( string_data cs ) `` )
                 } {}
             } {
+                // (AGORA-1187) a closure code's constant answer where its
+                // result is a nested type (`{ i1, T, E }`): nurlc's zeroed
+                // value, no number; not translated (C.Elab takes no such
+                // closure type, `nestedOrPtrB`)
+                ? & & . t closure ( __eq h1 `c` ) ( __sw ( __ret m p ) `{` ) {
+                    ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
+                } {}
                 : ~ String v ( string_from `(.lit 0)` )
                 ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
                 = asg ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) )
@@ -6954,7 +7014,14 @@ $ `coreir.nu`
 // changes through as its summary says (AGORA-994), or read only.
 @ __mode TlMod m inout TlSt t i i → !String String {
     : i fl ( __vflags m . t p i )
-    ? != 0 & fl 4 { ^ ( __ok ( string_from `.sink` ) ) } {}
+    ? != 0 & fl 4 {
+        // (AGORA-1293: a number taken over is a copy, read: a `sink` of a
+        // type that owns nothing is no FnOK parameter, `Ty.owning`, and a
+        // call's argument at one no owner it moves; C.Elab's modeOf)
+        : String vs \ ( __vlean m t i )
+        ? ( __eq ( string_data vs ) `.int` ) { ^ ( __ok ( string_from `.inp` ) ) } {}
+        ^ ( __ok ( string_from `.sink` ) )
+    } {}
     ? != 0 & fl 2 { ^ ( __ok ( string_from `(.inout .replace)` ) ) } {}
     : String ch ( __summary_change m ( __name m . t p ) i )
     ? > ( string_len ch ) 0 {
@@ -7441,6 +7508,206 @@ $ `coreir.nu`
     ^ out
 }
 
+// AGORA-1293: is variable `id` of function `p` a temporary (kind 2) bound
+// once, by a closure literal (`let id closure code …`)?
+@ __clo_temp_lit TlMod m i p i id → b {
+    ? != ( __vkind m p id ) 2 { ^ F } {}
+    // (each binding and store by the number its word parses to: __nid,
+    // __root_id)
+    : i nl ( __nl m p )
+    : ~ i nb 0
+    : ~ b lit F
+    : ~ i l 0
+    ~ < l nl {
+        ? & >= ( __nw m p l ) 3 & ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) id {
+            = nb + nb 1
+            = lit ( __eq ( __wd m p l 2 ) `closure` )
+        } {}
+        ? & >= ( __nw m p l ) 2 & ( __eq ( __wd m p l 0 ) `assign` ) == ( __root_id ( __wd m p l 1 ) ) id { = nb + nb 2 } {}
+        = l + l 1
+    }
+    ^ & lit == nb 1
+}
+
+// Does function `fn`'s body call a closure: a `callind` line, as an
+// `eval`, a `let` or an `assign` (`callind` its second or third word)?
+@ __cf_callind CoreFn fn → b {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( core_nwords fn l )
+        ? & > nw 1 ( __eq ( core_word fn l 1 ) `callind` ) { ^ T } {}
+        ? & > nw 2 ( __eq ( core_word fn l 2 ) `callind` ) { ^ T } {}
+        = l + l 1
+    }
+    ^ F
+}
+
+// AGORA-1293: per function of the IR, may its body, as nurlc wrote it, call
+// a closure: a `callind` line of its own (`__cf_callind`), or a call of a
+// function that may (a library function that hands a closure on to one
+// that runs it, `heap_free_with` to `vec_each`)? The least such set, round
+// by round until a round adds nothing.
+@ __clo_callers CoreIR ir → ( Vec b ) {
+    : i nall ( vec_len [CoreFn] . ir fns )
+    : ( HashMap String i ) ix ( map_new [String i] )
+    : ( Vec b ) out ( vec_new [b] )
+    : ~ i k 0
+    ~ < k nall {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        ( __mset ix ( string_data . fn name ) k )
+        ( vec_push [b] out ( __cf_callind fn ) )
+        = k + k 1
+    }
+    : ~ b grew T
+    : ~ i rounds 0
+    ~ & grew <= rounds nall {
+        = grew F
+        = rounds + rounds 1
+        = k 0
+        ~ < k nall {
+            ? ! ( vec_at [b] out k ) {
+                : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+                : i nl - ( vec_len [i] . fn wstart ) 1
+                : ~ b hit F
+                : ~ i l 0
+                ~ & ! hit < l nl {
+                    : i nw ( core_nwords fn l )
+                    : ~ i j 0
+                    ~ & ! hit < + j 1 nw {
+                        ? ( __eq ( core_word fn l j ) `call` ) {
+                            : i g ( __mget ix ( core_word fn l + j 1 ) )
+                            ? & >= g 0 ( vec_at [b] out g ) { = hit T } {}
+                        } {}
+                        = j + j 1
+                    }
+                    = l + l 1
+                }
+                ? hit {
+                    : b _s ( vec_set [b] out k T )
+                    = grew T
+                } {}
+            } {}
+            = k + k 1
+        }
+    }
+    ^ out
+}
+
+// Does program function `p`'s own body, as nurlc wrote it, call a closure,
+// itself or through a function it calls (`__clo_callers`, read before a
+// library function's statements are left out: TlMod's `libclo`)?
+@ __has_callind TlMod m i p → b { ^ ( vec_at [b] . m libclo ( __cf m p ) ) }
+
+// AGORA-1293: the closure values each program function hands to a library
+// function that keeps them. A function of the standard library's whose
+// body calls no closure, itself or through a function it calls (no
+// `callind`, `__clo_callers`), takes a closure parameter over to keep it,
+// or hands it on to one that keeps it, never to one that runs it: a router's handler is stored in
+// the route's cell (`Shared RouteImpl`), whose payload holds closures of
+// class `send` (`__lean_ty`). Its closure parameters are of class `send`,
+// and so is each closure value a call hands it: the argument, through its
+// `use` copies back to its literal (`let v closure code …`), no binding of
+// the chain given another value. A pack of class `send` holds no view and
+// captures nothing by name: the checker asks it (`Cross.Fits`) where the
+// literal is made.
+@ __cell_scan TlMod m → ( Vec ( Vec i ) ) {
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        : ( Vec i ) cv ( vec_new [i] )
+        ? & ( __sw ( __file m p ) `stdlib/` ) ! ( __has_callind m p ) {
+            : i np ( __np m p )
+            : ~ i k 0
+            ~ < k np {
+                : ( Vec String ) sig ( vec_new [String] )
+                ?? ( __clo_sig ( __vty m p k ) sig ) { T isclo → { ? isclo { ( vec_push [i] cv k ) } {} } F _e → {} }
+                = k + k 1
+            }
+        } {}
+        ( vec_push [( Vec i )] out cv )
+        = p + p 1
+    }
+    // the callers: an argument at a closure parameter of class `send`
+    = p 0
+    ~ < p nf {
+        : i nl ( __nl m p )
+        : ~ i l 0
+        ~ < l nl {
+            : i nw ( __nw m p l )
+            : ~ i cw -1
+            ? & >= nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) { = cw 3 } {}
+            ? & >= nw 3 & ( __eq ( __wd m p l 0 ) `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = cw 2 } {}
+            ? >= cw 0 {
+                : i g ( __mget . m names ( __wd m p l cw ) )
+                ? & >= g 0 > ( vec_len [i] ( vec_at [( Vec i )] out g ) ) 0 {
+                    : ( Vec i ) gv ( vec_clone [i] ( vec_at [( Vec i )] out g ) )
+                    : ~ i a 0
+                    ~ < + + cw 2 a nw {
+                        : s op ( __wd m p l + + cw 2 a )
+                        ? & ( __in gv a ) ( __vref op ) {
+                            : ( Vec i ) chain ( __clo_chain m p ( __nid ( string_data ( __from op 1 ) ) ) )
+                            : ( Vec i ) mine ( vec_at [( Vec i )] out p )
+                            : ~ i q 0
+                            ~ < q ( vec_len [i] chain ) {
+                                ? ! ( __in mine ( vec_at [i] chain q ) ) { ( vec_push [i] ( vec_at [( Vec i )] out p ) ( vec_at [i] chain q ) ) } {}
+                                = q + q 1
+                            }
+                        } {}
+                        = a + a 1
+                    }
+                } {}
+            } {}
+            = l + l 1
+        }
+        = p + p 1
+    }
+    ^ out
+}
+
+// The bindings of closure value `id` in program function `p`, through its
+// `let v use w` copies back to its literal (`let v closure code …`), none
+// given another value (no `assign` names one); empty where the chain does
+// not end at a literal (a parameter, a call's answer).
+@ __clo_chain TlMod m i p i id0 → ( Vec i ) {
+    : ( Vec i ) chain ( vec_new [i] )
+    : i nl ( __nl m p )
+    : ~ i id id0
+    : ~ i steps 0
+    : ~ b lit F
+    : ~ b go T
+    ~ & go < steps nl {
+        = steps + steps 1
+        : ~ i d 0
+        ~ & < d nl ! & & >= ( __nw m p d ) 3 ( __eq ( __wd m p d 0 ) `let` ) == ( __nid ( __wd m p d 1 ) ) id { = d + d 1 }
+        ? >= d nl { = go F } {
+            ( vec_push [i] chain id )
+            : s h ( __wd m p d 2 )
+            ? & & ( __eq h `use` ) == ( __nw m p d ) 4 ( __vref ( __wd m p d 3 ) ) {
+                = id ( __nid ( string_data ( __from ( __wd m p d 3 ) 1 ) ) )
+            } {
+                = lit & ( __eq h `closure` ) >= ( __nw m p d ) 4
+                = go F
+            }
+        }
+    }
+    ? ! lit { ^ ( vec_new [i] ) } {}
+    : ~ i d2 0
+    ~ < d2 nl {
+        ? & >= ( __nw m p d2 ) 2 ( __eq ( __wd m p d2 0 ) `assign` ) {
+            : i pr ( __root_id ( __wd m p d2 1 ) )
+            : ~ i q 0
+            ~ < q ( vec_len [i] chain ) {
+                ? == pr ( vec_at [i] chain q ) { ^ ( vec_new [i] ) } {}
+                = q + q 1
+            }
+        } {}
+        = d2 + d2 1
+    }
+    ^ chain
+}
+
 // A3: the spawns of each program function: `call thread_spawn_owned 1 vC`
 // whose closure value vC is, through `let v use w` copies, a literal of
 // the function (`let v closure code …`), no binding of the chain assigned.
@@ -7783,8 +8050,9 @@ $ `coreir.nu`
 }
 
 // (AGORA-1187) Is A2 type `x` (its text) built only of numbers, buffers,
-// pairs, sums, lock shares and cell shares? Such a payload is a cell's
-// (`Ty.ok` of `.cell x`: no view, no closure, no guard, no destructor value).
+// pairs, sums, lock shares, cell shares and (AGORA-1293) closures of class
+// `send`? Such a payload is a cell's (`Ty.ok` of `.cell x`: no view, no
+// closure that may hold one, no guard, no destructor value).
 @ __cell_pay_ok s x → b {
     : ( Slice u ) t ( slice_of_str x )
     : ( Slice u ) w_int ( slice_of_str `.int` )
@@ -7793,20 +8061,31 @@ $ `coreir.nu`
     : ( Slice u ) w_sum ( slice_of_str `.sum ` )
     : ( Slice u ) w_lk ( slice_of_str `.lk ` )
     : ( Slice u ) w_cell ( slice_of_str `.cell ` )
+    : ( Slice u ) w_fn ( slice_of_str `.fn [` )
+    : ( Slice u ) w_snd ( slice_of_str `] .send` )
     : i n ( slice_len [u] t )
     : ~ i i 0
     ~ < i n {
         : i c ( slice_byte t i )
-        ? == c 46 {
-            ? ! | | | | | ( __thr_at t i w_int ) ( __thr_at t i w_vec ) ( __thr_at t i w_prod ) ( __thr_at t i w_sum ) ( __thr_at t i w_lk ) ( __thr_at t i w_cell ) { ^ F } {}
-            // (`.int` closes a word: what follows is a space, `)` or the end)
-            ? ( __thr_at t i w_int ) {
-                ? & < + i 4 n & != ( slice_byte t + i 4 ) 32 != ( slice_byte t + i 4 ) 41 { ^ F } {}
-            } {}
+        // (AGORA-1293) a closure of class `send`, `.fn [σ] .send`: its
+        // environment holds no view (`Cross.views .send = false`)
+        ? & == c 46 ( __thr_at t i w_fn ) {
+            : ~ i j + i 5
+            ~ & < j n & >= ( slice_byte t j ) 48 <= ( slice_byte t j ) 57 { = j + j 1 }
+            ? | == j + i 5 ! ( __thr_at t j w_snd ) { ^ F } {}
+            = i + j 7
         } {
-            ? ! | | == c 40 == c 41 | == c 32 & >= c 97 <= c 122 { ^ F } {}
+            ? == c 46 {
+                ? ! | | | | | ( __thr_at t i w_int ) ( __thr_at t i w_vec ) ( __thr_at t i w_prod ) ( __thr_at t i w_sum ) ( __thr_at t i w_lk ) ( __thr_at t i w_cell ) { ^ F } {}
+                // (`.int` closes a word: what follows is a space, `)` or the end)
+                ? ( __thr_at t i w_int ) {
+                    ? & < + i 4 n & != ( slice_byte t + i 4 ) 32 != ( slice_byte t + i 4 ) 41 { ^ F } {}
+                } {}
+            } {
+                ? ! | | == c 40 == c 41 | == c 32 & >= c 97 <= c 122 { ^ F } {}
+            }
+            = i + i 1
         }
-        = i + i 1
     }
     ^ T
 }
@@ -8193,8 +8472,11 @@ $ `coreir.nu`
     // out, does not name. No real body would then complete the stub
     // (`C.Completes` asks the same calls), and the conditional certificate
     // would say nothing of the callback. Left out, as C.Elab's `fnStubElab`
-    // leaves it (`tyHoldsClo`).
-    ? & ( __sw ( __file m p ) `stdlib/` ) ( __has ( string_data params ) `(.fn ` ) {
+    // leaves it (`tyHoldsClo`). (AGORA-1293: not one whose body calls no
+    // closure, which keeps or hands on what it is handed: its closure
+    // parameters are of class `send`, `__cell_scan`, and its stub names
+    // every call it makes.)
+    ? & ( __sw ( __file m p ) `stdlib/` ) ( __has ( string_data params ) `] .any)` ) {
         ^ @ !String String { F ( __u m p `stub: a library function handed a closure` ) }
     } {}
     : String lends ( __fn_lends t )
@@ -8475,6 +8757,9 @@ $ `coreir.nu`
         } {}
         = k + k 1
     }
+    // (AGORA-1293) whether each function's own body calls a closure, read
+    // before the statements of a library function taken in are left out
+    : ( Vec b ) libclo ( __clo_callers ir )
     // (AGORA-1187) a library function taken in: its statements left out,
     // what C.Elab reads of it
     ? lib {
@@ -8498,7 +8783,7 @@ $ `coreir.nu`
     }
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo }
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -8523,6 +8808,8 @@ $ `coreir.nu`
     = . mm takev takev
     : ( Vec ( Vec i ) ) lendcap ( __lend_caps mm )
     = . mm lendcap lendcap
+    : ( Vec ( Vec i ) ) cellv ( __cell_scan mm )
+    = . mm cellv cellv
     ( __clo_unions mm )
 }
 
@@ -8532,7 +8819,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
@@ -8956,7 +9243,7 @@ $ `coreir.nu`
             : ~ i z 0
             ~ < z ( slice_len [u] rv ) { ? == ( slice_byte rv z ) 40 { = np + np 1 } {} = z + z 1 }
             ? & ( __sw rt `(.vec ` ) == np 1 { = made ( __f1 `(.new %)` ( string_data ( __sl rt 6 -1 ) ) ) } {
-                : i mn ? ( __sw rt `(.prod ` ) ( __made_n rt ) -1
+                : i mn ? | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __made_n rt ) -1
                 ? < mn 0 { ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) } } {}
                 = nm + 1 mn
             }
