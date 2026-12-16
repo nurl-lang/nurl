@@ -2930,25 +2930,48 @@ def copyFrame (ix e y : Nat) (body : Stmt) : Stmt :=
     (.block (.letv e (.at y (.var ix)) (.seq (.assign ix (.expr (.add (.var ix) (.lit 1)))) body)))
     (.exit 0))))
 
+/-- (AGORA-1187) `x` bound, ahead of `rest`, to a fresh copy of `y`, a
+    value of type `t` that `y` owns or lends (`__deep_copy`): a number
+    read, a `Vec` copied element by element (`copyLoop`'s frame: a number
+    or a view pushed as it is, any other element copied in its turn), a
+    struct part by part through the lends of its pairs, the copies paired.
+    nurlc's value clone of a struct (`nurl_strdup`) is this copy. Another
+    type (a view, an enum, a recursive type): none. -/
+def deepCopy (x y : Nat) : Ty → Stmt → M Stmt
+  | .int, rest => pure (.letv x (.expr (.var y)) rest)
+  | .vec el, rest => do
+    let ix ← M.fresh
+    let e ← M.fresh
+    let body ← (match el with
+      | .int => pure (Stmt.push x e)
+      | .slice _ => pure (Stmt.push x e)
+      | _ => do
+        let x2 ← M.fresh
+        deepCopy x2 e el (.push x x2))
+    pure (.letv x (.new el) (.seq (copyFrame ix e y body) rest))
+  | .prod a b, rest => do
+    let fa ← M.fresh
+    let xa ← M.fresh
+    let fb ← M.fresh
+    let xb ← M.fresh
+    let cb ← deepCopy xb fb b (.letv x (.pair xa xb) rest)
+    let ca ← deepCopy xa fa a (.letv fb (.snd y) cb)
+    pure (.letv fa (.fst y) ca)
+  | _, _ => M.fail
+
 /-- The loop that gives `x`, a fresh `Vec` of element type `el`, a copy of
     `y`'s elements (`__copy_loop`): a number or a view pushed as it is, a
-    `Vec` copied in its turn. -/
-def copyLoop (x y : Nat) : Ty → M Stmt
-  | .int => do
-    let ix ← M.fresh
-    let e ← M.fresh
-    pure (copyFrame ix e y (.push x e))
-  | .slice _ => do
-    let ix ← M.fresh
-    let e ← M.fresh
-    pure (copyFrame ix e y (.push x e))
-  | .vec el2 => do
-    let ix ← M.fresh
-    let e ← M.fresh
-    let x2 ← M.fresh
-    let inner ← copyLoop x2 e el2
-    pure (copyFrame ix e y (.letv x2 (.new el2) (.seq inner (.push x x2))))
-  | _ => M.fail
+    `Vec` or (AGORA-1187) a struct copied in its turn (`deepCopy`). -/
+def copyLoop (x y : Nat) (el : Ty) : M Stmt := do
+  let ix ← M.fresh
+  let e ← M.fresh
+  let body ← (match el with
+    | .int => pure (Stmt.push x e)
+    | .slice _ => pure (Stmt.push x e)
+    | _ => do
+      let x2 ← M.fresh
+      deepCopy x2 e el (.push x x2))
+  pure (copyFrame ix e y body)
 
 /-! #### A cursor over a local owner, stored by value (AGORA-1009) -/
 
@@ -3923,6 +3946,24 @@ def freshCopyP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     readWrap c o0 (newS c x .int rest)
   | _ => M.fail
 
+/-- (AGORA-1187) `nurl_strdup` of a variable holding a struct, or a `Vec`
+    of other than numbers: nurlc's value clone, a deep copy (`deepCopy`);
+    of anything else, a fresh buffer (`freshCopyP`). -/
+def strdupP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  match ops with
+  | [o0] =>
+    match vref o0, rdTy c o0 with
+    | some _, some ty =>
+      if (match ty with | .prod _ _ => true | .vec .int => false | .vec _ => true | _ => false) then do
+        let x ← xfS x0
+        let y ← rdS c o0
+        let st ← deepCopy x y ty rest
+        pure ([], st)
+      else freshCopyP c ops x0 rest
+    | _, _ => freshCopyP c ops x0 rest
+  | _ => freshCopyP c ops x0 rest
+
 /-- A call's answer that is a number the model does not track (`.any`),
     bound where the call has a variable. -/
 def anyS (x0 : Option Nat) (rest : Stmt) : Stmt :=
@@ -4119,7 +4160,7 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
     else do
       let x ← xfS x0
       readsWrap c ops (newS c x .int rest)
-  else if fb == strdupB then freshCopyP c ops x0 rest
+  else if fb == strdupB then strdupP c ops x0 rest
   else if fb == freeCountB || fb == allocCountB then
     -- the runtime's counters: a number the model does not track
     match ops with
@@ -6014,11 +6055,45 @@ example : cloTysB (strs [["ty", "%W", "3", "1-d---", "W", "A", "0", "F", "2", "x
     cloTysB (strs [["ty", "%W", "1", "0-----", "W", "A", "0", "F", "2", "x", "i64", "y", "i64", "V", "0"]])
       [] (bytesOf "{ i64 (i8*, %W)*, i8* }") = some [.int, .prod .int .int] := by decide +kernel
 
+/-- (AGORA-1187) A type of numbers, buffers and structs of them, with no
+    view and no closure in it (`__plain`). -/
+def plainTy : Ty → Bool
+  | .int => true
+  | .vec el => plainTy el
+  | .prod a b => plainTy a && plainTy b
+  | _ => false
+
+/-- (AGORA-1187) How many variables `madeLet` binds for a fresh value of
+    type `t` (`__made_n`): one for a number or an empty buffer, a struct's
+    parts' and its own; none for another type. -/
+def madeN : Ty → Option Nat
+  | .int => some 1
+  | .vec el => if plainTy el then some 1 else none
+  | .prod a b => do
+    let na ← madeN a
+    let nb ← madeN b
+    pure (na + nb + 1)
+  | _ => none
+
+/-- (AGORA-1187) A fresh value of type `t` bound to `k` around `s`
+    (`__made_let`): a number, an empty buffer, a struct's parts bound to
+    the variables after `k` (its first part's, then its second's) and
+    paired. -/
+def madeLet (k : Nat) (s : Stmt) : Ty → Stmt
+  | .int => .letv k (.expr (.lit 0)) s
+  | .vec el => .letv k (.new el) s
+  | .prod a b =>
+    let kb := k + 1 + (madeN a).getD 0
+    madeLet (k + 1) (madeLet kb (.letv k (.pair (k + 1) kb) s) b) a
+  | _ => s
+
 /-- The interface of closure type `cs`, the program's function `σ`
     (`__emit`): the closure (lent), then the type's arguments; its body is
     never run (a call runs the package's code), so it is one that
-    type-checks, a result of the type made fresh: a number, or an empty
-    buffer of numbers (any other result stops the translator). -/
+    type-checks, a result of the type made fresh: a number, an empty
+    buffer of numbers, or (AGORA-1187) a struct of numbers and buffers,
+    its parts bound after the result's variable (`madeLet`; any other
+    result stops the translator). -/
 def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs0 : List Nat)
     (cu : List (W × List Nat × List Nat) := []) : Option Fn := do
   -- (step 10) a spawned closure's interface: of class `send`
@@ -6030,11 +6105,12 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
   match tys with
   | [] => none
   | rt :: args =>
-    let made ← match rt with
-      | .int => some (Rhs.expr (.lit 0))
-      | .vec .int => some (.new .int)
-      | _ => none
     let ns := tys.length
+    let (fin, nv) ← (match rt with
+      | .int => some (Stmt.assign ns (.expr (.lit 0)), ns + 1)
+      | .vec .int => some (Stmt.assign ns (.new .int), ns + 1)
+      | .prod _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | _ => none)
     -- (AGORA-1054) its parameters' modes and what they are left holding,
     -- its codes' (the type's union)
     let (mk, prs) := cuOfB cu cs
@@ -6047,7 +6123,7 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
         match cuMode mk e.1 (.vec .int) with | .inp => false | _ => true) then none
     pure { params := ((if tk then .inout .replace else .inp), .fn [σ] cls) :: ms.zip args, resTy := rt,
            resOwn := (match rt with | .int => false | _ => true), lends := [], rholds := [],
-           outHolds := holdsOf prs ms 1, body := .block (.seq (.assign ns made) (.exit 0)), nvars := ns + 1 }
+           outHolds := holdsOf prs ms 1, body := .block (.seq fin (.exit 0)), nvars := nv }
 
 /-- (AGORA-1187) The closure packages a right-hand side makes: each code
     with the interface it implements. -/

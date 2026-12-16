@@ -3782,7 +3782,8 @@ $ `coreir.nu`
 // The loop that gives `x`, a fresh `Vec` of element type `el` (A2's
 // spelling), a copy of `y`'s elements, read in order: a number or a view
 // pushed as it is, a `Vec` copied in its turn (a `String`'s text is a
-// `Vec` of numbers). Another element type: F (not translated).
+// `Vec` of numbers), a struct copied part by part (AGORA-1187,
+// __deep_copy). Another element type: F (not translated).
 @ __copy_loop TlMod m inout TlSt t i x i y s el → !String String {
     : i ix ( __fresh t )
     : i e ( __fresh t )
@@ -3790,12 +3791,18 @@ $ `coreir.nu`
     ? | ( __eq el `.int` ) ( __sw el `(.slice ` ) {
         = body ( __f2 `(.push % %)` ( string_data ( __ns x ) ) ( string_data ( __ns e ) ) )
     } {
-        ? ! ( __sw el `(.vec ` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `a copy of a Vec of %` el ) ) ) } } {}
-        : String el2 ( __sl el 6 -1 )
-        : i x2 ( __fresh t )
-        : String inner \ ( __copy_loop m t x2 e ( string_data el2 ) )
-        = body ( __f3 `(.letv % (.new %) (.seq % ` ( string_data ( __ns x2 ) ) ( string_data el2 ) ( string_data inner ) )
-        ( string_push_str body ( string_data ( __f2 `(.push % %)))` ( string_data ( __ns x ) ) ( string_data ( __ns x2 ) ) ) ) )
+        ? ( __sw el `(.prod ` ) {
+            : i x2 ( __fresh t )
+            : String ps ( __f2 `(.push % %)` ( string_data ( __ns x ) ) ( string_data ( __ns x2 ) ) )
+            = body \ ( __deep_copy m t x2 e el ( string_data ps ) )
+        } {
+            ? ! ( __sw el `(.vec ` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `a copy of a Vec of %` el ) ) ) } } {}
+            : String el2 ( __sl el 6 -1 )
+            : i x2 ( __fresh t )
+            : String inner \ ( __copy_loop m t x2 e ( string_data el2 ) )
+            = body ( __f3 `(.letv % (.new %) (.seq % ` ( string_data ( __ns x2 ) ) ( string_data el2 ) ( string_data inner ) )
+            ( string_push_str body ( string_data ( __f2 `(.push % %)))` ( string_data ( __ns x ) ) ( string_data ( __ns x2 ) ) ) ) )
+        }
     }
     : String i_ ( __ns ix )
     : String head ( __f4 `(.block (.letv % (.expr (.lit 0)) (.loop (.ite (.lt (.var %) (.len %)) (.block (.letv % ` ( string_data i_ ) ( string_data i_ ) ( string_data ( __ns y ) ) ( string_data ( __ns e ) ) )
@@ -3804,6 +3811,107 @@ $ `coreir.nu`
     ( string_push_str head ( string_data body ) )
     ( string_push_str head `))) (.exit 0)))))` )
     ^ @ !String String { T head }
+}
+
+// The end of the term of A2's spelling that starts at `k` of `str`: past
+// its closing paren, or at the space or paren that ends a word.
+@ __term_end s str i k → i {
+    : ( Slice u ) r ( slice_of_str str )
+    : i n ( slice_len [u] r )
+    : ~ i j k
+    ? & < j n == ( slice_byte r j ) 40 {
+        : ~ i d 0
+        ~ < j n {
+            : i c ( slice_byte r j )
+            ? == c 40 { = d + d 1 } {}
+            ? == c 41 {
+                = d - d 1
+                ? == d 0 { ^ + j 1 } {}
+            } {}
+            = j + j 1
+        }
+        ^ j
+    } {}
+    ~ & < j n & != ( slice_byte r j ) 32 != ( slice_byte r j ) 41 { = j + j 1 }
+    ^ j
+}
+
+// A type of numbers, buffers and structs of them, with no view and no
+// closure in it (AGORA-1187; C.Elab's plainTy).
+@ __plain s ty → b {
+    ? ( __eq ty `.int` ) { ^ T } {}
+    ? ( __sw ty `(.vec ` ) { ^ ( __plain ( string_data ( __sl ty 6 -1 ) ) ) } {}
+    ? ! ( __sw ty `(.prod ` ) { ^ F } {}
+    : i ae ( __term_end ty 7 )
+    ^ & ( __plain ( string_data ( __sl ty 7 ae ) ) ) ( __plain ( string_data ( __sl ty + ae 1 -1 ) ) )
+}
+
+// How many variables __made_let binds for a fresh value of type `ty`: one
+// for a number or an empty buffer, a struct's parts' and its own; -1 for
+// another type (AGORA-1187; C.Elab's madeN).
+@ __made_n s ty → i {
+    ? ( __eq ty `.int` ) { ^ 1 } {}
+    ? ( __sw ty `(.vec ` ) { ^ ? ( __plain ( string_data ( __sl ty 6 -1 ) ) ) 1 -1 } {}
+    ? ! ( __sw ty `(.prod ` ) { ^ -1 } {}
+    : i ae ( __term_end ty 7 )
+    : i na ( __made_n ( string_data ( __sl ty 7 ae ) ) )
+    : i nb ( __made_n ( string_data ( __sl ty + ae 1 -1 ) ) )
+    ? | < na 0 < nb 0 { ^ -1 } {}
+    ^ + + na nb 1
+}
+
+// A fresh value of type `ty` bound to `k` around `st`: a number, an empty
+// buffer, a struct's parts bound to the variables after `k` (its first
+// part's, then its second's) and paired (AGORA-1187: a closure
+// interface's result; C.Elab's madeLet).
+@ __made_let i k s st s ty → String {
+    ? ( __eq ty `.int` ) { ^ ( __f2 `(.letv % (.expr (.lit 0)) %)` ( string_data ( __ns k ) ) st ) } {}
+    ? ( __sw ty `(.vec ` ) { ^ ( __f3 `(.letv % (.new %) %)` ( string_data ( __ns k ) ) ( string_data ( __sl ty 6 -1 ) ) st ) } {}
+    : i ae ( __term_end ty 7 )
+    : String a ( __sl ty 7 ae )
+    : String b ( __sl ty + ae 1 -1 )
+    : i na ( __made_n ( string_data a ) )
+    : i kb + + k 1 ? < na 0 0 na
+    : String pr ( __f4 `(.letv % (.pair % %) %)` ( string_data ( __ns k ) ) ( string_data ( __ns + k 1 ) ) ( string_data ( __ns kb ) ) st )
+    : String sb ( __made_let kb ( string_data pr ) ( string_data b ) )
+    ^ ( __made_let + k 1 ( string_data sb ) ( string_data a ) )
+}
+
+// deep_copy (AGORA-1187): `x` bound, ahead of `rest`, to a fresh copy of
+// `y`, a value of A2 type `ty` that `y` owns or lends: a number read, a
+// `Vec` copied element by element (__copy_loop), a struct part by part
+// through the lends of its pairs (`.fst`, `.snd`), the copies paired.
+// nurlc's value clone of a struct, `nurl_strdup` (gen_ret's
+// mem_emit_cloneif), is this copy. Another type (a view, an enum, a
+// recursive type): F. (C.Elab's deepCopy, its fresh variables taken in
+// the same order.)
+@ __deep_copy TlMod m inout TlSt t i x i y s ty s rest → !String String {
+    ? ( __eq ty `.int` ) {
+        ^ @ !String String { T ( __f3 `(.letv % (.expr (.var %)) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) }
+    } {}
+    ? ( __sw ty `(.vec ` ) {
+        : String el ( __sl ty 6 -1 )
+        : String lp \ ( __copy_loop m t x y ( string_data el ) )
+        ^ @ !String String { T ( __f4 `(.letv % (.new %) (.seq % %))` ( string_data ( __ns x ) ) ( string_data el ) ( string_data lp ) rest ) }
+    } {}
+    ? ! ( __sw ty `(.prod ` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `a copy of a %` ty ) ) ) } } {}
+    : i ae ( __term_end ty 7 )
+    : String a ( __sl ty 7 ae )
+    : String b ( __sl ty + ae 1 -1 )
+    : i fa ( __fresh t )
+    : i xa ( __fresh t )
+    : i fb ( __fresh t )
+    : i xb ( __fresh t )
+    : String pr ( __f4 `(.letv % (.pair % %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns xa ) ) ( string_data ( __ns xb ) ) rest )
+    : String cb \ ( __deep_copy m t xb fb ( string_data b ) ( string_data pr ) )
+    : String sb ( __f2 `(.letv % (.snd %) ` ( string_data ( __ns fb ) ) ( string_data ( __ns y ) ) )
+    ( string_push_str sb ( string_data cb ) )
+    ( string_push_str sb `)` )
+    : String ca \ ( __deep_copy m t xa fa ( string_data a ) ( string_data sb ) )
+    : String sa ( __f2 `(.letv % (.fst %) ` ( string_data ( __ns fa ) ) ( string_data ( __ns y ) ) )
+    ( string_push_str sa ( string_data ca ) )
+    ( string_push_str sa `)` )
+    ^ @ !String String { T sa }
 }
 
 // An operand of a literal bound to `dest`: its A2 variable, or, where
@@ -4287,6 +4395,17 @@ $ `coreir.nu`
         = x ( __xf t x )
         : String e \ ( __read m t f ( __opw m t r off 3 n 0 ) fpre )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns x ) ) ( string_data e ) rest ) )
+    } {}
+    ? & & ( __eq f `nurl_strdup` ) == n 1 ( __vref ( __opw m t r off 3 n 0 ) ) {
+        // (AGORA-1187) nurlc's value clone of a struct, or of a `Vec` of
+        // other than numbers: a deep copy (__deep_copy)
+        : s sop ( __opw m t r off 3 n 0 )
+        : String sty \ ( __vlean m t ( __pint_from sop 1 ) )
+        ? | ( __sw ( string_data sty ) `(.prod ` ) & ( __sw ( string_data sty ) `(.vec ` ) ! ( __eq ( string_data sty ) `(.vec .int)` ) {
+            = x ( __xf t x )
+            : i y \ ( __pvar m t sop )
+            ^ ( __deep_copy m t x y ( string_data sty ) rest )
+        } {}
     } {}
     ? & | ( __eq f `string_from` ) ( __eq f `nurl_strdup` ) == n 1 {
         // a fresh owned String (or raw text) copied from the text it reads
@@ -8827,6 +8946,9 @@ $ `coreir.nu`
         : s own ? ( __eq rt `.int` ) `false` `true`
         : i rs ns
         : ~ String made ( string_new )
+        // (the variables after the result's: one, or (AGORA-1187) a
+        // struct's parts and the struct, __made_let)
+        : ~ i nm 1
         ? ( __eq rt `.int` ) { = made ( string_from `(.expr (.lit 0))` ) } {
             // rty.count("(") == 1
             : ( Slice u ) rv ( slice_of_str rt )
@@ -8834,15 +8956,17 @@ $ `coreir.nu`
             : ~ i z 0
             ~ < z ( slice_len [u] rv ) { ? == ( slice_byte rv z ) 40 { = np + np 1 } {} = z + z 1 }
             ? & ( __sw rt `(.vec ` ) == np 1 { = made ( __f1 `(.new %)` ( string_data ( __sl rt 6 -1 ) ) ) } {
-                ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) }
+                : i mn ? ( __sw rt `(.prod ` ) ( __made_n rt ) -1
+                ? < mn 0 { ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) } } {}
+                = nm + 1 mn
             }
         }
         : String sg ( __ns sigma )
         : String a ( __f5 `def fn% : Fn :=\n  { params := [%], resTy := %, resOwn := %, lends := [], rholds := [],\n` ( string_data sg ) ( string_data ps ) rt own `` )
-        : String fin ( __f2 `(.seq (.assign % %) (.exit 0))` ( string_data ( __ns rs ) ) ( string_data made ) )
+        : String fin ? == nm 1 ( __f2 `(.seq (.assign % %) (.exit 0))` ( string_data ( __ns rs ) ) ( string_data made ) ) ( __f1 `(.seq % (.exit 0))` ( string_data ( __made_let + rs 1 ( string_data ( __f2 `(.assign % (.var %))` ( string_data ( __ns rs ) ) ( string_data ( __ns + rs 1 ) ) ) ) rt ) ) )
         : b ithr ( vec_at [b] thr sigma )
-        : i nx ? ithr 3 1
-        : String bod ? ithr ( __f5 `(.seq (.letv % (.new .int) (.letv % (.borrow %) (.edit true % (.trunc (.lit 0))))) %)` ( string_data ( __ns + rs 1 ) ) ( string_data ( __ns + rs 2 ) ) ( string_data ( __ns + rs 1 ) ) ( string_data ( __ns + rs 2 ) ) ( string_data fin ) ) ( string_clone fin )
+        : i nx ? ithr + nm 2 nm
+        : String bod ? ithr ( __f5 `(.seq (.letv % (.new .int) (.letv % (.borrow %) (.edit true % (.trunc (.lit 0))))) %)` ( string_data ( __ns + rs nm ) ) ( string_data ( __ns + + rs nm 1 ) ) ( string_data ( __ns + rs nm ) ) ( string_data ( __ns + + rs nm 1 ) ) ( string_data fin ) ) ( string_clone fin )
         ( string_push_str out ( string_data ( __f4 `%    outHolds := [%], body := (.block %), nvars := % }\n` ( string_data a ) ( string_data ioh ) ( string_data bod ) ( string_data ( __ns + rs nx ) ) ) ) )
         = kc + kc 1
     }
