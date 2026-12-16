@@ -2185,7 +2185,10 @@ $ `coreir.nu`
     : s ty ( __vty m . t p k )
     // (AGORA-1187) a slice literal of numbers, or its binding: an owned
     // buffer (__slice_lits)
-    ? ( __in . t slo k ) { ^ @ !String String { T ( string_from `(.vec .int)` ) } } {}
+    ? ( __in . t slo k ) {
+        : String el ( __lit_slice_el m t ( __vty m . t p k ) )
+        ^ @ !String String { T ( __f1 `(.vec %)` ( string_data el ) ) }
+    } {}
     // AGORA-1054: a lending capture is a view of its literal's parameter
     ? & & . t closure == ( __vkind m . t p k ) 3 ( __lends_cap m . t p k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
     // AGORA-1054: a run-once closure's value is of its interface's type
@@ -2290,6 +2293,17 @@ $ `coreir.nu`
     } {}
     ? ( __vref op ) {
         : i x \ ( __pvar m t op )
+        // (AGORA-1187) a view or a buffer where nurlc computes with it (a
+        // slice's bounds check, `slice_byte`'s `eval scalar 1 vS`): its
+        // length, read live; any other value but a number is not
+        // translated (C.Elab's operandE)
+        : i k ( __pint_from op 1 )
+        ? ( __vhas m . t p k ) {
+            : String vt \ ( __vlean m t k )
+            ? ( __sw ( string_data vt ) `(.slice ` ) { ^ @ !String String { T ( __f1 `(.slen %)` ( string_data ( __ns x ) ) ) } } {}
+            ? ( __sw ( string_data vt ) `(.vec ` ) { ^ @ !String String { T ( __f1 `(.len %)` ( string_data ( __ns x ) ) ) } } {}
+            ? ! ( __eq ( string_data vt ) `.int` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f2 `operand % of type %` op ( string_data vt ) ) ) ) } } {}
+        } {}
         ^ @ !String String { T ( __f1 `(.var %)` ( string_data ( __ns x ) ) ) }
     } {}
     ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `operand %` op ) ) ) }
@@ -2527,7 +2541,8 @@ $ `coreir.nu`
             ? == 0 ( string_len lp ) { = lp ps } { = lp ( __seq ( string_data ps ) ( string_data lp ) ) }
             = j - j 1
         }
-        ( __cp_add t c ( string_from `.new .int` ) lp )
+        : String el ( __lit_slice_el m t ( __vty m p dest ) )
+        ( __cp_add t c ( __f1 `.new %` ( string_data el ) ) lp )
         ^ @ !String String { T ( __f1 `.var %` ( string_data cs ) ) }
     } {}
     // (AGORA-1187: by the destination's type first: a data enum's variant
@@ -4447,6 +4462,21 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
+    ? & ( __eq f `nurl_read_file` ) == n 1 {
+        // (AGORA-1187) a file's text: a fresh string, its path read first,
+        // checked live (B.nurl_read_file_refines; an error ends the
+        // process); the file's bytes the values mode does not carry
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `a file's text (values)` ) } } {}
+        = x ( __xf t x )
+        : ~ String st ( __new_s m t x `.new .int` rest )
+        : s op ( __rw m t r off 3 )
+        ? ! ( __eq op `c` ) {
+            : i tt ( __fresh t )
+            : String e \ ( __read m t f op fpre )
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+        } {}
+        ^ ( __ok st )
+    } {}
     ? | & ( __rt_text_cmp f ) == n 2 & ( __eq f `nurl_str_to_int` ) == n 1 {
         // it reads its text arguments, each read checked live, and answers
         // a number the model does not track (AGORA-1030's `.any`)
@@ -4479,8 +4509,9 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __wrap pre ( string_data st ) ) )
     } {}
-    ? & | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) == n 0 {
-        // the runtime's counters: a number the model does not track
+    ? & | | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) ( __eq f `nurl_argv_count` ) == n 0 {
+        // the runtime's counters, and (AGORA-1187) the count of the
+        // process's arguments: a number the model does not track
         ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
         ^ ( __ok ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) )
     } {}
@@ -4570,6 +4601,29 @@ $ `coreir.nu`
         = x ( __xf t x )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         ^ ( __ok ( __f3 `(.letv % (.view %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
+    } {}
+    ? & ( __eq f `slice_of_str` ) == n 1 {
+        // (AGORA-1187) the text's view, measured: a copy of a view argument;
+        // owned text is handed to it as a view first, as to any parameter
+        // that only reads it, and a literal is its static text (`Rhs.slit`,
+        // AGORA-1243), its bytes where the IR has them
+        // (B.slice_of_str_refines; C.Elab's intrSliceP)
+        = x ( __xf t x )
+        : s sop ( __opw m t r off 3 n 0 )
+        ? ( __isc sop ) {
+            : String lbs ( __vbytes_at m p ? < r 0 - -1 r r 0 )
+            ? & g_tl_vals == 0 ( string_len lbs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
+            : i lv ( __fresh t )
+            ^ ( __ok ( __f5 `(.letv % (.slit %) (.letv % (.var %) %))` ( string_data ( __ns lv ) ) ? == 0 ( string_len lbs ) `[]` ( string_data lbs ) ( string_data ( __ns x ) ) ( string_data ( __ns lv ) ) rest ) )
+        } {}
+        : i y \ ( __rd m t sop fpre )
+        : String ty \ ( __rd_ty m t sop )
+        ? ( __eq ( string_data ty ) `(.slice .int)` ) {
+            ^ ( __ok ( __f3 `(.letv % (.var %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
+        } {}
+        ? ! ( __eq ( string_data ty ) `(.vec .int)` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `slice_of_str of a %` ( string_data ty ) ) ) ) } } {}
+        : i tv ( __fresh t )
+        ^ ( __ok ( __f5 `(.letv % (.view %) (.letv % (.var %) %))` ( string_data ( __ns tv ) ) ( string_data ( __ns y ) ) ( string_data ( __ns x ) ) ( string_data ( __ns tv ) ) rest ) )
     } {}
     ? & & ( __eq f `string_len` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         = x ( __xf t x )
@@ -4896,7 +4950,36 @@ $ `coreir.nu`
     ^ ( __int_ty ( string_data el ) )
 }
 
-@ __slice_lits TlMod m i p → ( Vec i ) {
+// (AGORA-1187) The element type of a slice literal's type `{ T*, i64 }`,
+// as A2's: a number (`.int`), or a struct of numbers only (its fields
+// nested in pairs, `.prod` of `.int`s); "" for any other (C.Elab's
+// sliceElTy).
+@ __lit_slice_el TlMod m inout TlSt t s ty → String {
+    ? ! & ( __sw ty `{ ` ) ( __ew ty `*, i64 }` ) { ^ ( string_new ) } {}
+    : String el ( __sl ty 2 -8 )
+    ? ( __int_ty ( string_data el ) ) { ^ ( string_from `.int` ) } {}
+    ? | ! ( __sw ( string_data el ) `%` ) < ( __sfields m ( string_data el ) ) 0 { ^ ( string_new ) } {}
+    ?? ( __lean_ty m t ( string_data el ) ) {
+        T lt → {
+            : ( Slice u ) b ( slice_of_str ( string_data lt ) )
+            : i n ( slice_len [u] b )
+            : ~ i j 0
+            ~ < j n {
+                ? & ( __sw ( string_data ( __from ( string_data lt ) j ) ) `.prod` ) T { = j + j 5 } {
+                    ? ( __sw ( string_data ( __from ( string_data lt ) j ) ) `.int` ) { = j + j 4 } {
+                        : i c ( slice_byte b j )
+                        ? ! | | == c 40 == c 41 == c 32 { ^ ( string_new ) } {}
+                        = j + j 1
+                    }
+                }
+            }
+            ^ lt
+        }
+        F _e → { ^ ( string_new ) }
+    }
+}
+
+@ __slice_lits TlMod m inout TlSt t i p → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
     : i nl ( __nl m p )
     : ~ i l 0
@@ -4905,11 +4988,25 @@ $ `coreir.nu`
         ? & & > nw 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `agg` ) ( __eq ( __wd m p l 3 ) `-` ) {
             : s w1 ( __wd m p l 1 )
             : i a ? ( __isdig w1 ) ( __pint w1 ) -1
-            ? & & >= a 0 ( __is_id w1 a ) & ( __vhas m p a ) ( __num_slice_ty ( __vty m p a ) ) {
-                : i b ( __slice_lit_bind m p a )
-                ? >= b 0 {
-                    ( vec_push [i] out a )
-                    ( vec_push [i] out b )
+            ? & & >= a 0 ( __is_id w1 a ) ( __vhas m p a ) {
+                : String el ( __lit_slice_el m t ( __vty m p a ) )
+                : b num ( __eq ( string_data el ) `.int` )
+                // (a struct's elements are variables, each a literal's)
+                : ~ b opsok > ( string_len el ) 0
+                ? & opsok ! num {
+                    : i n ( __pcount ( __wd m p l 4 ) )
+                    : ~ i q 0
+                    ~ < q n {
+                        ? ! ( __vref ( __wd m p l + 5 q ) ) { = opsok F } {}
+                        = q + q 1
+                    }
+                } {}
+                ? opsok {
+                    : i b ( __slice_lit_bind m p a num )
+                    ? >= b 0 {
+                        ( vec_push [i] out a )
+                        ( vec_push [i] out b )
+                    } {}
                 } {}
             } {}
         } {}
@@ -4919,8 +5016,9 @@ $ `coreir.nu`
 }
 
 // The binding the slice literal's temporary `a` moves into, where it is
-// the only use of either but the binding's element reads (above); -1 else.
-@ __slice_lit_bind TlMod m i p i a → i {
+// the only use of either but the binding's reads (above): a `foreach` over
+// it, and, of numbers (`num`), an element read into a number; -1 else.
+@ __slice_lit_bind TlMod m i p i a b num → i {
     : i nl ( __nl m p )
     : ~ i b -1
     : ~ i nagg 0
@@ -4958,14 +5056,18 @@ $ `coreir.nu`
         ~ < j nw {
             : s w ( __wd m p l j )
             ? | ( __is_var w b ) ( __is_place_under w b ) {
+                // (a loop over it: `foreach x vb`)
+                : b each & & == nw 3 == j 2 & ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_var w b )
                 // (an element read into a number: `let x use vb/*`)
-                ? ! & & == nw 4 == j 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) { ^ -1 } {}
-                ? ! ( __eq w ( string_data ( __f1 `v%/*` ( string_data ( __ns b ) ) ) ) ) { ^ -1 } {}
-                : s xw ( __wd m p l 1 )
-                ? ! ( __isdig xw ) { ^ -1 } {}
-                : i x ( __pint xw )
-                ? | ! ( __is_id xw x ) ! ( __vhas m p x ) { ^ -1 } {}
-                ? ! ( __int_ty ( __vty m p x ) ) { ^ -1 } {}
+                ? & ! each ! & & & num == nw 4 == j 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) { ^ -1 } {}
+                ? ! each {
+                    ? ! ( __eq w ( string_data ( __f1 `v%/*` ( string_data ( __ns b ) ) ) ) ) { ^ -1 } {}
+                    : s xw ( __wd m p l 1 )
+                    ? ! ( __isdig xw ) { ^ -1 } {}
+                    : i x ( __pint xw )
+                    ? | ! ( __is_id xw x ) ! ( __vhas m p x ) { ^ -1 } {}
+                    ? ! ( __int_ty ( __vty m p x ) ) { ^ -1 } {}
+                } {}
             } {}
             = j + j 1
         }
@@ -5939,8 +6041,11 @@ $ `coreir.nu`
         ( __need m p r0 3 )
         : s xs h2
         : i xid ? ( __isdig_from xs 1 ) ( __pint_from xs 1 ) -1
-        ? ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
-        : String lt \ ( __lean_ty m t ( __vty m p xid ) )
+        // (AGORA-1187: or a slice literal's buffer, __slice_lits)
+        : b slit & >= xid 0 ( __in . t slo xid )
+        ? & ! slit ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
+        : ~ String lt ( string_new )
+        ? slit { = lt \ ( __vlean m t xid ) } { = lt \ ( __lean_ty m t ( __vty m p xid ) ) }
         ? ( __has ( string_data lt ) `(.slice` ) { ^ @ !b String { F ( __u m p `foreach over a Vec of views` ) } } {}
         : i v \ ( __pvar m t xs )
         : i x ( __var t ( __pint h1 ) )
@@ -6889,7 +6994,7 @@ $ `coreir.nu`
     = . t prms ( vec_new [i] )
     = . t lits ( vec_new [i] )
     = . t pads ( vec_new [i] )
-    = . t slo ( __slice_lits m p )
+    = . t slo ( __slice_lits m t p )
     // (a split's mapping a failed translation left behind is no next
     // function's)
     = . t ren_k ( vec_new [i] )
@@ -8614,7 +8719,8 @@ $ `coreir.nu`
     ( __eq f `string_len` ) ( __eq f `string_free` ) { ^ T } {}
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
-    ? | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) { ^ T } {}
+    ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
+    ? ( __eq f `nurl_read_file` ) { ^ T } {}
     ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )

@@ -205,4 +205,33 @@ theorem textStrM_ok (h : Heap Nat) (t : List Nat) (hnz : ∀ x ∈ t, x ≠ 0) :
   · rw [Nat.zero_add, hc0 i (by omega), List.getElem?_append_left hi, List.getElem?_eq_getElem hi]
   · rw [Nat.zero_add, hc0 _ (Nat.le_refl _), List.getElem?_append_right (Nat.le_refl _)]; simp
 
+/-- (AGORA-1187) A text's fresh block with more after its NUL
+    (`nurl_read_file`'s: the file's bytes up to the first NUL, that NUL,
+    then the rest of the file, its NUL, and the cells of the buffer past
+    them): `nurl_alloc` of all of it, all stored. The block. -/
+def textJunkM (h : Heap Nat) (t junk : List Nat) : Option (Heap Nat × Nat) :=
+  (putAll (h.alloc (t.length + 1 + junk.length)).1 h.nid 0 (t ++ [0] ++ junk)).map fun h2 => (h2, h.nid)
+
+/-- `textJunkM` does not go wrong on a text with no NUL: `textStrM_ok`'s
+    facts, of a block of the text, its NUL and what follows. -/
+theorem textJunkM_ok (h : Heap Nat) (t junk : List Nat) (hnz : ∀ x ∈ t, x ≠ 0) :
+    ∃ r, textJunkM h t junk = some r ∧ r.2 = h.nid ∧ r.1.live = A1.upd h.live h.nid true ∧
+      r.1.nid = h.nid + 1 ∧ r.1.size h.nid = t.length + 1 + junk.length ∧
+      (∀ c, c ≠ h.nid → r.1.cell c = h.cell c ∧ r.1.size c = h.size c) ∧
+      TextAt r.1 h.nid 0 t := by
+  let h1 := (h.alloc (t.length + 1 + junk.length)).1
+  obtain ⟨h2, he, hlv, hsz, hn2, hoth, hcell⟩ := putAll_ok (d := h.nid) (t ++ [0] ++ junk) h1 0
+    (by simp [h1, Heap.alloc, A1.upd]) (by simp [h1, Heap.alloc, A1.upd]; omega)
+  have hc0 : ∀ i, i ≤ t.length → h2.cell h.nid i = (t ++ [0])[i]? := fun i hi => by
+    rw [hcell i, ite_eq_left (by simp; omega), Nat.sub_zero,
+      List.getElem?_append_left (by simp; omega)]
+  refine ⟨(h2, h.nid), by simp only [textJunkM]; rw [show (h.alloc _).1 = h1 from rfl, he]; rfl, rfl,
+    by rw [hlv]; rfl, by rw [hn2]; rfl, by rw [hsz]; simp [h1, Heap.alloc, A1.upd],
+    fun c hc => ⟨by rw [hoth c hc]; simp [h1, Heap.alloc, A1.upd, hc],
+      by rw [hsz]; simp [h1, Heap.alloc, A1.upd, hc]⟩, ?_⟩
+  refine ⟨by rw [hlv]; simp [h1, Heap.alloc, A1.upd], by rw [hsz]; simp [h1, Heap.alloc, A1.upd]; omega,
+    fun i hi => ?_, hnz, ?_⟩
+  · rw [Nat.zero_add, hc0 i (by omega), List.getElem?_append_left hi, List.getElem?_eq_getElem hi]
+  · rw [Nat.zero_add, hc0 _ (Nat.le_refl _), List.getElem?_append_right (Nat.le_refl _)]; simp
+
 end B

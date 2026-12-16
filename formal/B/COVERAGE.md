@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 29; with none: 2.
-- **Functions in those files**: 1396; named in `formal/B/`: 272.
+- **Functions in those files**: 1396; named in `formal/B/`: 273.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -25,7 +25,7 @@ function has no model at all.
 | `stdlib/core/cell.nu` | yes | 15 | 15 | 0 |
 | `stdlib/core/mem.nu` | yes | 7 | 4 | 3 |
 | `stdlib/core/rcbox.nu` | yes | 16 | 7 | 9 |
-| `stdlib/core/slice.nu` | no | 32 | 4 | 28 |
+| `stdlib/core/slice.nu` | no | 32 | 5 | 27 |
 | `stdlib/core/string.nu` | yes | 76 | 19 | 57 |
 | `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
 | `stdlib/core/vec.nu` | yes | 81 | 38 | 43 |
@@ -84,9 +84,9 @@ Not named: `rcbox_zero`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_add
 
 ## `stdlib/core/slice.nu`
 
-Named: `slice_from_vec`, `slice_len`, `slice_at`, `slice_byte`.
+Named: `slice_from_vec`, `slice_of_str`, `slice_len`, `slice_at`, `slice_byte`.
 
-Not named: `slice_of_str`, `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_prefix`, `slice_window`, `slice_bytes_eq`, `slice_bytes_cmp`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
+Not named: `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_prefix`, `slice_window`, `slice_bytes_eq`, `slice_bytes_cmp`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
 
 ## `stdlib/core/string.nu`
 

@@ -1928,6 +1928,33 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/nfc.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("describe","main")) else 1)' "$NC/number_field_as_a_condition.cert/manifest.json"
 then ok "a number field as an if's condition and nurl_str_int's argument: read through the pairs, every function proved (AGORA-1187)"
 else bad "a number field as a condition (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/nfc.out"; fi
+# (AGORA-1187) A file's text read whole and measured: nurl_read_file,
+# slice_of_str (of a view argument, and of owned text viewed first),
+# slice_byte behind the bounds check nurlc computes on the slice, and
+# nurl_argv_count, each a proved row; every function proved, the term the
+# kernel's own (before: "call of slice_of_str, not in the program").
+cp packages/nurl-cert/tests/file_text_measured.nu "$NC/"
+"$C" certify "$NC/file_text_measured.nu" "${CA[@]}" > "$NC/ftm.out" 2>&1; crc=$?
+"$C" verify "$NC/file_text_measured.cert" --formal "$ROOT/formal" > "$NC/ftm.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ftm.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/ftm.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("lines_of","main")) else 1)' "$NC/file_text_measured.cert/manifest.json"
+then ok "a file's text read and measured (nurl_read_file, slice_of_str, nurl_argv_count): every function proved (AGORA-1187)"
+else bad "a file's text read and measured (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ftm.out"; fi
+# (AGORA-1187) A slice literal of structs of numbers, looped over (an owned
+# buffer of pairs, each element lent through a view of it), and one of
+# numbers looped over: every function proved, the term the kernel's own.
+# A slice literal of structs holding a String stays untranslated.
+cp packages/nurl-cert/tests/slice_literal_of_structs.nu "$NC/"
+"$C" certify "$NC/slice_literal_of_structs.nu" "${CA[@]}" > "$NC/sls.out" 2>&1; crc=$?
+"$C" verify "$NC/slice_literal_of_structs.cert" --formal "$ROOT/formal" > "$NC/sls.vout" 2>&1; vrc=$?
+printf '$ `stdlib/core/string.nu`\n: Named { String n i v }\n@ main → i {\n    : [Named ns [Named | @ Named { ( string_from `a` ) 1 } ]\n    : ~ i s 0\n    ~ e ns { = s + s . e v }\n    ^ s\n}\n' > "$NC/sls_owning.nu"
+"$NURLC" --emit-core "$NC/sls_owning.nu" > "$NC/sls_owning.core" 2>/dev/null
+"$C" translate "$NC/sls_owning.core" > "$NC/sls_owning.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sls.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/sls.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("norm1","first_far","total","main")) else 1)' "$NC/slice_literal_of_structs.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "type %{ %Named\*, i64 }" "$NC/sls_owning.out"
+then ok "a slice literal of structs of numbers looped over: every function proved; of a struct holding a String, not translated (AGORA-1187)"
+else bad "a slice literal of structs (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sls.out"; tail -1 "$NC/sls_owning.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
@@ -3301,11 +3328,11 @@ else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | h
 # (`SK.letLend`): vlen's body is read past it, and vlen is placed as a call
 # runs it: its `in` parameter's scope (`SK.rbind`) is entered past the
 # graph's arrival prelude (`lent 0`, so `k0 := 1`). slice_of_str is a
-# library function taken in (fn0, AGORA-1187), ahead of the program's own:
-# each graph is still paired with its own function's term, numbered as
-# Program.lean numbers it, and llen's literal, handed to slice_of_str's view
-# parameter, is its static text (`.slit`, a lent binding, AGORA-1243): llen
-# is placed. klen's literal, handed to a `sink`, is a buffer of the call's
+# proved primitive (AGORA-1187: B.slice_of_str_refines, no stub ahead of the
+# program's own): each graph is paired with its own function's term,
+# numbered as Program.lean numbers it, and llen's literal, handed to
+# slice_of_str, is its static text (`.slit`, a lent binding, AGORA-1243),
+# viewed: llen is placed. klen's literal, handed to a `sink`, is a buffer of the call's
 # own, which nurlc copies (`__nurl_sinkstr`) into a register: nurlc names it
 # (`; nurl.slot %rN ^<arg> <line>`, AGORA-1250), its `new` is the copy's
 # slot, read and copied into the argument handed over, and klen is placed.
@@ -3352,13 +3379,13 @@ EOF
 ED="$EV/view_len.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 6/6 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
-    && grep -q "^-- embedded: __nurl_fn.vlen (fn1, graph 0)$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.vlen (fn0, graph 0)$" "$ED" \
     && grep -q "R := \[\], k0 := 1 }" "$ED" \
-    && grep -q "^-- embedded: __nurl_fn.llen (fn2, graph 1)$" "$ED" \
-    && grep -q "^-- embedded: __nurl_fn.tlen (fn3, graph 2)$" "$ED" \
-    && grep -q "^-- embedded: __nurl_fn.keep (fn4, graph 3)$" "$ED" \
-    && grep -q "^-- embedded: __nurl_fn.klen (fn5, graph 4)$" "$ED" \
-    && grep -q "^-- embedded: _nurl_main (fn6, graph 5)$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.llen (fn1, graph 1)$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.tlen (fn2, graph 2)$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.keep (fn3, graph 3)$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.klen (fn4, graph 4)$" "$ED" \
+    && grep -q "^-- embedded: _nurl_main (fn5, graph 5)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
     ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; llen's literal, its static text, is placed; klen's literal, copied for its sink, is placed; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1187, AGORA-1206, AGORA-1243, AGORA-1250)"
 else bad "Phase D: view binding, stub and sink copy (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi

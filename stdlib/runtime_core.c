@@ -338,6 +338,7 @@ void *nurl_closure_clone(void *env);  /* closure envs, see below */
 void *nurl_closure_own_copy(void *env);  /* …owning what it only viewed */
 void nurl_closure_handover(void *env);  /* …which the next own_copy takes as is */
 void  nurl_free(void *ptr);  /* §9a */
+void *nurl_realloc(void *ptr, long long bytes);  /* §9a */
 void  nurl_free_nonnull(void *ptr);
 void  nurl_closure_drop(void *env);  /* closure envs, see nurl_closure_clone */
 void  nurl_closure_drop_nonnull(void *env);
@@ -2395,17 +2396,20 @@ void nurl_exit(long long code) { exit((int)code); }
 /* Read a complete stream, preserving every byte. The initial capacity is
  * a file-size hint when available; streams grow geometrically. Look ahead
  * before growing a full buffer so an exact-size regular file needs only
- * one allocation. Short reads and errors never expose uninitialised bytes. */
+ * one allocation. Short reads and errors never expose uninitialised bytes.
+ * The buffer is the runtime's (nurl_alloc / nurl_realloc), as every owned
+ * string is: the caller releases it through nurl_free, and the allocation
+ * counters see both ends (B.nurl_read_file_refines models it so). */
 static char *nurl__read_all(FILE *f, const char *name, size_t cap) {
     if (!cap) cap = 4096;
     if (cap == SIZE_MAX) nurl__oom((unsigned long long)cap);
-    char *buf = (char*)malloc(cap + 1);
+    char *buf = (char*)nurl_alloc((long long)cap + 1);
     size_t len = 0;
     for (;;) {
         len += nurl__fread_retry(buf + len, cap - len, f);
         if (ferror(f)) {
             int error = errno;
-            free(buf);
+            nurl_free(buf);
             fprintf(stderr, "nurlc: cannot read '%s' (I/O error, errno %d)\n", name, error);
             exit(1);
         }
@@ -2415,7 +2419,7 @@ static char *nurl__read_all(FILE *f, const char *name, size_t cap) {
             if (nurl__fread_retry(&next, 1, f) == 0) {
                 if (ferror(f)) {
                     int error = errno;
-                    free(buf);
+                    nurl_free(buf);
                     fprintf(stderr, "nurlc: cannot read '%s' (I/O error, errno %d)\n", name, error);
                     exit(1);
                 }
@@ -2423,7 +2427,7 @@ static char *nurl__read_all(FILE *f, const char *name, size_t cap) {
             }
             if (cap > (SIZE_MAX - 1) / 2) nurl__oom((unsigned long long)SIZE_MAX);
             cap *= 2;
-            buf = (char*)realloc(buf, cap + 1);
+            buf = (char*)nurl_realloc(buf, (long long)cap + 1);
             buf[len++] = (char)next;
         }
     }
