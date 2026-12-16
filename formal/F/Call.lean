@@ -25,10 +25,14 @@ open A2
 /-- What a function's body changes: nothing below its result's slot (the
     caller's bindings and its own parameters), nothing above it (its locals
     are gone again, and so are the frames of what it called), no address
-    of the heap it began with; `nid` and `nv` only grow. -/
+    of the heap it began with; `nid` and `nv` only grow; and each block it
+    leaves is one it began with or owns only addresses it made
+    (`F.BlkFrom`, AGORA-1296: a caller's literal, swept after the call,
+    then frees none of the caller's store). -/
 def Frame (b np : Nat) (m0 m : Mem) : Prop :=
   (∀ y, y < b + np → m.st y = m0.st y) ∧ (∀ y, b + np < y → m.st y = m0.st y) ∧
-  m0.nid ≤ m.nid ∧ (∀ a, a < m0.nid → m.alloc a = m0.alloc a) ∧ m0.nv ≤ m.nv
+  m0.nid ≤ m.nid ∧ (∀ a, a < m0.nid → m.alloc a = m0.alloc a) ∧ m0.nv ≤ m.nv ∧
+  BlkFrom m0.nid m0.blk m.blk
 
 /-- A body's run against its model's: the same output; a normal end with
     the model's number `v` (of width `w`) in the result's slot, or the
@@ -69,6 +73,6 @@ def EndsAs {α : Type} (r : Option α) (v : α) : Prop := r = none ∨ r = some 
 theorem ite_lt_pos {α : Sort _} {a n : Nat} (x y : α) (h : a < n) : (if a < n then x else y) = x := if_pos h
 
 theorem Frame.refl (b np : Nat) (m : Mem) : Frame b np m m :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl, Nat.le_refl _, fun _ _ => rfl, Nat.le_refl _⟩
+  ⟨fun _ _ => rfl, fun _ _ => rfl, Nat.le_refl _, fun _ _ => rfl, Nat.le_refl _, BlkFrom.refl _ _⟩
 
 end F

@@ -5,4 +5,4 @@
   - `F.BlkSplit`, with `.base`, `.upd`, `.sweep` and `.side`: every block owns addresses all below the store's next fresh address, or all at or above it.
   - Helpers: `F.sweepL_blk`, `F.sweepL_blk_some`, `F.upd_eq_some`, `F.ite_none_eq_some`.
 
-  `nurl-cert fmodel` proves the frame of such a body with the new `sweep_frame` tactic. Probe `tools/ncore/certify/two_literals_bound_and_measured_in_a_function.nu`: its equation is proved. A call, a push or a fresh text beside a literal is still refused with its reason.
+  `nurl-cert fmodel` proves the frame of such a body with the new `sweep_frame` tactic. Probe `tools/ncore/certify/two_literals_bound_and_measured_in_a_function.nu`: its equation is proved. A push or a fresh text beside a literal is still refused with its reason.
