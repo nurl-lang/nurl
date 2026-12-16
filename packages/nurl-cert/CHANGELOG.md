@@ -16,7 +16,7 @@
 
 ### Added
 
-- **`fmodel` proves the equation for every argument of a function whose straight-line body binds one literal** (AGORA-1283). The `«f.body»` lemma takes the store's blocks as premises (`hsb`, `hids`), and `model_f_eq` discharges them with `call_step_s`. A text's length (`nurl_str_len`, read in place as `.slen`) no longer counts as a call with no equation. Refused with their reasons, for now: a second literal, a copy of the literal's binding, and a loop, a call or another allocation beside a literal.
+- **`fmodel` proves the equation for every argument of a function whose straight-line body binds one literal** (AGORA-1283). The `«f.body»` lemma takes the store's blocks as premises (`hsb`, `hids`), and `model_f_eq` discharges them with `call_step_s`. A text's length (`nurl_str_len`, read in place as `.slen`) no longer counts as a call with no equation. Refused with their reasons, for now: a loop, a call or another allocation beside a literal (a second literal and a copy of the binding are covered by the entries above).
 
 ## [0.8.0] — 2026-12-15
 
