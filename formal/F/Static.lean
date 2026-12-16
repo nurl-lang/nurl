@@ -779,7 +779,7 @@ theorem BlkSplit.side {n : Nat} {M : Mem} {d a : Nat} (h : BlkSplit n M.blk) (hd
 def BlkFrom (n : Nat) (B0 B : Nat → Option Blk) : Prop :=
   ∀ k bl, B k = some bl → B0 k = some bl ∨ ∀ i ∈ bl.tree.ids, n ≤ i
 
-theorem BlkFrom.refl (n : Nat) (B : Nat → Option Blk) : BlkFrom n B B :=
+@[simp] theorem BlkFrom.refl (n : Nat) (B : Nat → Option Blk) : BlkFrom n B B :=
   fun _ _ h => .inl h
 
 theorem BlkFrom.upd {n : Nat} {B0 f : Nat → Option Blk} {x : Nat} {Bl : Blk}
