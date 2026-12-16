@@ -1795,6 +1795,25 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/cvs.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("handle","__closure_1","main")) else 1)' "$NC/closure_hands_back_a_vec_of_structs.cert/manifest.json"
 then ok "a closure handing back a struct of a Vec of structs: its value clone a deep copy, every function proved (AGORA-1187)"
 else bad "a closure handing back a struct of a Vec of structs (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/cvs.out"; fi
+# (AGORA-1293) A route's handler kept in the router's cell (`Shared
+# RouteImpl`): a closure in a cell's payload is of class `send`, and so is a
+# library function's closure parameter where its body calls no closure
+# (router_get keeps it); the handler literal, a temporary, moves in, packed
+# at that class. One that captures a String by name is no `send` pack: the
+# verified checker refuses it.
+cp packages/nurl-cert/tests/route_handler_kept_in_a_cell.nu packages/nurl-cert/tests/route_handler_capturing_by_name_refused.nu "$NC/"
+"$C" certify "$NC/route_handler_kept_in_a_cell.nu" "${CA[@]}" > "$NC/rhk.out" 2>&1; crc=$?
+"$C" verify "$NC/route_handler_kept_in_a_cell.cert" --formal "$ROOT/formal" > "$NC/rhk.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/rhk.out" | grep -q "^accepted" \
+    && grep -q "(.sink, (.fn \[[0-9]*\] .send))" "$NC/route_handler_kept_in_a_cell.cert/Program.lean" \
+    && grep -q "(.cell (.prod (.vec .int) (.prod (.vec .int) (.fn \[[0-9]*\] .send))))" "$NC/route_handler_kept_in_a_cell.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" and f.get("__closure_1")=="conditional" else 1)' "$NC/route_handler_kept_in_a_cell.cert/manifest.json"
+then ok "a route's handler kept in the router's cell: closures of class send there and at router_get, main translated (AGORA-1293)"
+else bad "a route's handler kept in the router's cell (AGORA-1293, certify rc $crc, verify rc $vrc)"; head -3 "$NC/rhk.out"; fi
+"$C" certify "$NC/route_handler_capturing_by_name_refused.nu" "${CA[@]}" > "$NC/rhr.out" 2>&1; crc=$?
+if [ "$crc" = 3 ] && grep -q "C.certOK2BA is false" "$NC/rhr.out"; then
+    ok "a route's handler capturing a String by name: no send pack, refused (AGORA-1293)"
+else bad "a route's handler capturing a String by name refused (AGORA-1293, certify rc $crc)"; head -3 "$NC/rhr.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
