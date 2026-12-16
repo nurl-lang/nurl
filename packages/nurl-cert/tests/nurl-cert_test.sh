@@ -1875,6 +1875,16 @@ if [ "$crc" = 0 ] && head -1 "$NC/cve.out" | grep -q "^accepted" && grep -q "ter
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("cells","__closure_1","main")) else 1)' "$NC/closure_hands_back_a_vec_of_enums.cert/manifest.json"
 then ok "a closure handing back a Vec of enums: copied element by element, each by its tag; every function proved (AGORA-1187)"
 else bad "a closure handing back a Vec of enums (AGORA-1187, certify rc $crc)"; head -3 "$NC/cve.out"; fi
+# (AGORA-1187) A String field handed to a function that only reads it: lent
+# through the pairs (`.fst`), from a parameter and from a local; every
+# function proved (before, "a field as an argument").
+cp packages/nurl-cert/tests/string_field_handed_to_a_reader.nu "$NC/"
+"$C" certify "$NC/string_field_handed_to_a_reader.nu" "${CA[@]}" > "$NC/sfr.out" 2>&1; crc=$?
+"$C" verify "$NC/string_field_handed_to_a_reader.cert" --formal "$ROOT/formal" > "$NC/sfr.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sfr.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("measure","show","main")) else 1)' "$NC/string_field_handed_to_a_reader.cert/manifest.json"
+then ok "a String field handed to a reader: lent through the pairs, every function proved (AGORA-1187)"
+else bad "a String field handed to a reader (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/sfr.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

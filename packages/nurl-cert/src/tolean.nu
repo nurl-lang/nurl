@@ -5135,12 +5135,37 @@ $ `coreir.nu`
                 ? ( __has op `/` ) {
                     : String fty \ ( __vty_place m t op )
                     : b fnum | ( __int_ty ( string_data fty ) ) & ( __scalar_enum m ( string_data fty ) ) ! ( __dtor_has m ( string_data fty ) )
-                    ? ! fnum { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
+                    // (AGORA-1187) any other field handed to a parameter the
+                    // callee only reads (no `sink`, no `inout`, no change its
+                    // summary names: `__mode`'s `.inp`): lent through the
+                    // pairs, as a read of it is; to a raw-text parameter, an
+                    // owned one viewed (below). A field the callee takes over
+                    // or changes stays left out (a part of a value moved out
+                    // or changed alone, which A2 does by `unpair`)
+                    // (not a field of a payload a match lends, `let k payload`:
+                    // the checker reads no owner out of one an answer per
+                    // call lends, `vec_get`'s, so such a field stays out)
+                    : i fbase ( __root_id op )
+                    : b fread & & == 0 & ( __vflags m fi j ) 6 == 0 ( string_len ( __summary_change m ( __name m fi ) j ) ) ! ( __payload_bound m p fbase )
+                    ? ! | fnum fread { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
                     = numf T
+                    ? & ! fnum vp {
+                        : String fl \ ( __flean m t op )
+                        ? ( __eq ( string_data fl ) `(.vec .int)` ) {
+                            = a \ ( __field_temp m t op fpre )
+                            : i ftv ( __fresh t )
+                            ( vec_push [i] vsrc a )
+                            ( vec_push [i] vdst ftv )
+                            = numf F
+                            = a ftv
+                        } {}
+                    } {}
                 } {}
-                ? numf { = a \ ( __field_temp m t op fpre ) } { = a \ ( __pvar m t op ) }
-                // (a number read out of a field: none of the binding's rules below)
-                ? ! numf {
+                ? ( __has op `/` ) {
+                    ? numf { = a \ ( __field_temp m t op fpre ) } {}
+                } { = a \ ( __pvar m t op ) }
+                // (a field read out and handed on: none of the binding's rules below)
+                ? ! ( __has op `/` ) {
                     // (AGORA-1009) a `: ~` cursor over a local owner shares the
                     // owner's handle: handed to a parameter the callee does not
                     // declare `inout` (which could put another value in the
@@ -7539,6 +7564,18 @@ $ `coreir.nu`
         = p + p 1
     }
     ^ out
+}
+
+// Is variable `k` of function `p` bound by a match's payload read (`let k
+// payload …`)?
+@ __payload_bound TlMod m i p i k → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) { ^ T } {}
+        = l + l 1
+    }
+    ^ F
 }
 
 // AGORA-1293: is variable `id` of function `p` a temporary (kind 2) bound
