@@ -3283,7 +3283,11 @@ Even when every phase is done, these remain trusted rather than proven
   `B.nurl_print_refines`, …); the four `_int` printers write the number's decimal text from a
   buffer on the C stack and read nothing of the heap; `nurl_str_int` answers one fresh block of
   the number's decimal text and its NUL, every other block as it was (`B.intStrM_ok`,
-  `B.nurl_str_int_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
+  `B.nurl_str_int_refines`); `nurl_str_float` (AGORA-1187) one fresh block of the text its
+  formatter makes of the double and its NUL, proved of any text with no NUL, so of every
+  spelling the formatter writes (`B.textStrM_ok`, `B.nurl_str_float_refines`), and
+  `nurl_argv_get` one fresh block of the argument's text, of any text the process was given
+  (`B.nurl_argv_get_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
   is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and
   every read of its scans is inside the text's block, at or before its NUL (`B.strToIntM_ok`,
   `B.nurl_str_to_int_refines`). 4 runtime primitives are `assumed`: `thread_spawn_owned`,
