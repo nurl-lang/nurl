@@ -3143,7 +3143,7 @@ handed nurlc's copy (`__nurl_sinkstr`), which F's term makes a fresh text
 of the literal's bytes (`VRhs.text`, AGORA-1285); F.model does not yet
 model a function with a `sink` or `inout` parameter, so no model of such a
 program is claimed. A function whose straight-line body (no loop, no call of
-itself) binds one literal, or several, or copies one, or makes an empty `Vec` or calls a function beside one (AGORA-1296: each literal's sweep
+itself) binds one literal, or several, or copies one, or makes an empty `Vec` or calls a function (one that binds a literal too) beside one (AGORA-1296: each literal's sweep
 frees only its own block, `F.sweepL_view_alloc`, the store's blocks split
 at its next fresh address, `F.BlkSplit`), has its equation for every argument (AGORA-1283): it takes the store's blocks as premises,
 none at or above the next fresh address and none owning an address at or
