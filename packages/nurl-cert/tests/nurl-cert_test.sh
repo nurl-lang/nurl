@@ -2183,6 +2183,33 @@ if [ "$crc" = 0 ] && head -1 "$NC/jsd.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:json_str_data" in p else 1)' "$NC/jsd.cert/manifest.json"
 then ok "raw text pointing into an argument (json_str_data): assumed by a stub (AGORA-1187)"
 else bad "raw text pointing into an argument (AGORA-1187, certify rc $crc)"; head -3 "$NC/jsd.out"; fi
+# (AGORA-1303) A library function that only runs the closure it is handed
+# (`invoke_only`: vec_each, vec_fold) is assumed by a stub naming the
+# closure's interface as a call: main and both closures translate, every
+# function conditional, the term the kernel's own (before: the stub left
+# out, main with it).
+cp packages/nurl-cert/tests/library_runs_a_closure_it_is_handed.nu "$NC/"
+"$C" certify "$NC/library_runs_a_closure_it_is_handed.nu" "${CA[@]}" > "$NC/lrc.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/lrc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/lrc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_runs_a_closure_it_is_handed.cert/manifest.json" \
+    && python3 - "$NC/library_runs_a_closure_it_is_handed.cert/Program.lean" <<'EOF3'
+import re, sys
+# each assumed function handed a closure of class `any` (vec_each, vec_fold:
+# two of them) names that closure's interface as a call in its stub
+t = open(sys.argv[1]).read()
+A = [int(x) for x in re.search(r'def assumed : List Nat := \[([^\]]*)\]', t).group(1).split(',') if x.strip()]
+defs = dict((int(k), v) for k, v in re.findall(r'^def fn(\d+) : Fn :=\n(.*?)(?=^def |\Z)', t, re.M | re.S))
+seen = 0
+for i in A:
+    d = defs.get(i, '')
+    for s in re.findall(r'\(\.fn \[(\d+)\] \.any\)', d.split('body :=')[0]):
+        seen += 1
+        if f'(.letcall 0 {s} [] ' not in d:
+            sys.exit(1)
+sys.exit(0 if seen >= 2 else 1)
+EOF3
+then ok "a library function that only runs a closure it is handed: its stub names the closure's interface (AGORA-1303)"
+else bad "a library function that only runs a closure it is handed (AGORA-1303, certify rc $crc)"; head -3 "$NC/lrc.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
 # of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
 # payload only the library sees: the program accepted (conditional: the
@@ -2256,29 +2283,30 @@ EOF3
 done
 # The words keep the records of the library functions the term takes in
 # (`write_file`, a stub) and leave out whole one the translation leaves out
-# (`vec_each`, handed a closure: its stub cannot be built): its `fn` line is
-# not in vmap's Elab.lean, as of a library function no function calls.
-# (Until AGORA-1187 netc's `tcp_connect` was the one left out; its `TcpConn`
-# is a cell share now, and its stub is built.)
+# (`heap_free_with`, handed a closure it hands on, which it may keep: its
+# stub cannot be built): its `fn` line is not in vmap's Elab.lean, as of a
+# library function no function calls. (Until AGORA-1187 netc's
+# `tcp_connect` was the one left out; its `TcpConn` is a cell share now,
+# and its stub is built. Until AGORA-1303 `vec_each` was: a closure it only
+# runs is a call its stub names now.)
 cat > "$NC/vmap.nu" <<'EOF3'
-$ `stdlib/core/vec.nu`
+$ `stdlib/std/heap.nu`
 
-@ total ( Vec i ) v → i {
-    ( vec_each [i] v \ i x → v { ( nurl_print_int x ) } )
+@ total ( Heap i ) h → i {
+    ( heap_free_with [i] h \ i x → v { ( nurl_print_int x ) } )
     ^ 0
 }
 
 @ main → i {
-    : ( Vec i ) v ( vec_new [i] )
-    ( vec_push [i] v 3 )
-    ^ ( total v )
+    : ( Heap i ) h ( heap_new [i] )
+    ^ ( total h )
 }
 EOF3
 "$C" certify "$NC/vmap.nu" "${CA[@]}" > "$NC/vmap.out" 2>&1
 fnline() { python3 -c 'import sys; print("[nat_lit 0x16e66, nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ",")' "$1"; }
 if [ -f "$NC/fwrite.cert/Elab.lean" ] && grep -qF "$(fnline write_file)" "$NC/fwrite.cert/Elab.lean" \
-    && grep -q "^fn	vec_each__i64	" "$NC/vmap.cert/Program.core" \
-    && [ -f "$NC/vmap.cert/Elab.lean" ] && ! grep -qF "$(fnline vec_each__i64)" "$NC/vmap.cert/Elab.lean"; then
+    && grep -q "^fn	heap_free_with__i64	" "$NC/vmap.cert/Program.core" \
+    && [ -f "$NC/vmap.cert/Elab.lean" ] && ! grep -qF "$(fnline heap_free_with__i64)" "$NC/vmap.cert/Elab.lean"; then
     ok "the words keep a library function the term takes in and leave out one the translation leaves out"
 else bad "the words keep a library function the term takes in and leave out one the translation leaves out"; fi
 

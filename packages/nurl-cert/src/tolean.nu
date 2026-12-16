@@ -9762,6 +9762,16 @@ $ `coreir.nu`
 // prefix)? A library call's result, its views and a spawn are told by the
 // callee's name, here and in C.Elab, so no function of the program may bear
 // one (`__emit`).
+// (AGORA-1303) The interface `σ` of a closure type's text `(.fn [σ] .any)`,
+// a closure of class `any` and nothing around it; -1 for any other text.
+@ __clo_param_sigma s ct → i {
+    ? ! & ( __sw ct `(.fn [` ) ( __ew ct `] .any)` ) { ^ -1 } {}
+    : i n ( nurl_str_len ct )
+    : String ds ( __sl ct 6 - n 7 )
+    ? | == 0 ( string_len ds ) ! ( __isdig_from ( string_data ds ) 0 ) { ^ -1 } {}
+    ^ ( __pidx ( string_data ds ) )
+}
+
 @ __lib_call_name s f → b {
     ^ | | ( __stub_is_thru_intr f ) ( __stub_is_nonthru_intr f ) ( __eq f `thread_spawn_owned` )
 }
@@ -9921,8 +9931,41 @@ $ `coreir.nu`
     // closure, which keeps or hands on what it is handed: its closure
     // parameters are of class `send`, `__cell_scan`, and its stub names
     // every call it makes.)
-    ? & ( __sw ( __file m p ) `stdlib/` ) ( __has ( string_data params ) `] .any)` ) {
-        ^ @ !String String { F ( __u m p `stub: a library function handed a closure` ) }
+    // (AGORA-1303) …but a closure handed as a parameter of its own that the
+    // function only runs (its summary's `invoke_only`: nurlc verified it
+    // keeps it nowhere and hands it to nothing that may; and no `keeps`,
+    // `stores`, `escapes` or `sink` of it): the stub names its interface `σ` as a
+    // call (`__stub_sigmas`). A real body runs it in place, inlined through
+    // the library functions it hands it to, and calls `σ` (`Stmt.calls` of
+    // `.callc`); one that never runs it completes the stub by a call on a
+    // path it never takes. A closure held inside another value, or kept,
+    // is still left out.
+    : ( Vec i ) sigmas ( vec_new [i] )
+    ? ( __sw ( __file m p ) `stdlib/` ) {
+        : i snp2 ( __np m p )
+        : ~ i cj 0
+        ~ < cj snp2 {
+            // (a closure the function keeps, of class `send`, AGORA-1293's
+            // `__cell_scan`: its stub names every call it makes, as before)
+            : !String String cr ( __lean_ty m t ( __vtyd m p cj `` ) )
+            : !String String cr2 ? ( __in ( vec_at [( Vec i )] . m cellv p ) cj ) @ !String String { F ( string_from `send` ) } cr
+            ?? cr2 {
+                T cty → {
+                    : s ct ( string_data cty )
+                    : i sg ( __clo_param_sigma ct )
+                    : b kept | ! ( __sum_has_word m snm `invoke_only` cj ) | | | ( __sum_has_word m snm `keeps` cj ) ( __sum_has_word m snm `stores` cj ) ( __sum_has_word m snm `escapes` cj ) ( __sum_has_word m snm `sink` cj )
+                    ? & >= sg 0 ! kept {
+                        ? ! ( __in sigmas sg ) { ( vec_push [i] sigmas sg ) } {}
+                    } {
+                        ? ( __has ct `] .any)` ) {
+                            ^ @ !String String { F ( __u m p `stub: a library function handed a closure` ) }
+                        } {}
+                    }
+                }
+                F _ce → {}
+            }
+            = cj + cj 1
+        }
     } {}
     // (AGORA-1304) a result lent from a parameter that holds a cell share
     // (`(.cell`): a view of the state the library changes in place through
@@ -10015,6 +10058,17 @@ $ `coreir.nu`
     // of it is classed (`__stub_rv`): through a borrow unless its body was
     // summarised whole and what it changes is its own Strings and Vecs of
     // numbers (__lib_nothru, AGORA-1298)
+    // (AGORA-1303) the interfaces of the closures it is handed, after the
+    // calls its statements make (C.Elab's fnStubElab, the same order)
+    : ~ i sq 0
+    ~ < sq ( vec_len [i] sigmas ) {
+        : i sgv ( vec_at [i] sigmas sq )
+        ? ! ( __in callees sgv ) {
+            ( vec_push [i] callees sgv )
+            ( vec_push [String] callee_names ( __f1 `fn%` ( string_data ( __ns sgv ) ) ) )
+        } {}
+        = sq + sq 1
+    }
     ? ( __sw ( __file m p ) `stdlib/` ) { = has_thru ! ( __lib_nothru m p ) } {}
     : ~ String s ? has_thru ( string_from `(.edit true 0 (.trunc (.lit 0)))` ) ( string_from `.skip` )
     : ~ i q - ( vec_len [i] callees ) 1
