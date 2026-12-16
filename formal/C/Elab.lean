@@ -1145,7 +1145,12 @@ def cloTysB (tyls : List (List W)) (dts : List (W × Option Nat)) (cs : List Nat
   | r :: args =>
     if r == i8pB then none
     if sig.any nestedOrPtrB then none
-    let rt ← cloArgTy tyls dts r
+    -- (AGORA-1187) a result that is a `Vec` of another element (`%Vec__String`,
+    -- a `Vec` of enums: `structNameB` refuses a `Vec`'s name) is `tyR`'s, as
+    -- the translator's `__lean_ty` reads it; an argument stays strict
+    let rt ← (match cloArgTy tyls dts r with
+      | some t => some t
+      | none => if prefixN vecTyB r then tyR tyls dts tyFuel [] (encB r) else none)
     -- (AGORA-1260) a raw string argument: lent text, a view
     let ats ← args.mapM (fun a => if a == i8pB then some (.slice .int) else cloArgTy tyls dts a)
     pure (rt :: ats)

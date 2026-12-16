@@ -1865,10 +1865,11 @@ else bad "a closure handing back an option a function made (AGORA-1187, certify 
 # (AGORA-1187) A closure hands back a Vec of a data enum a function made:
 # its value clone copies the Vec element by element, each element by its
 # tag (`__copy_loop`'s enum element, as C.Elab's `copyLoop`), and the
-# closure's interface makes a fresh Vec of enums; every function proved.
+# closure's interface makes a fresh Vec of enums (C.Elab reads the closure
+# type's Vec result through tyR); every function proved, its term Cert.elab.
 cp packages/nurl-cert/tests/closure_hands_back_a_vec_of_enums.nu "$NC/"
 "$C" certify "$NC/closure_hands_back_a_vec_of_enums.nu" "${CA[@]}" > "$NC/cve.out" 2>&1; crc=$?
-if [ "$crc" = 0 ] && head -1 "$NC/cve.out" | grep -q "^accepted" \
+if [ "$crc" = 0 ] && head -1 "$NC/cve.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/cve.out" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("cells","__closure_1","main")) else 1)' "$NC/closure_hands_back_a_vec_of_enums.cert/manifest.json"
 then ok "a closure handing back a Vec of enums: copied element by element, each by its tag; every function proved (AGORA-1187)"
 else bad "a closure handing back a Vec of enums (AGORA-1187, certify rc $crc)"; head -3 "$NC/cve.out"; fi
