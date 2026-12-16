@@ -113,10 +113,15 @@ for k in 1 3; do
     expect_unsupported "a Slice read after a drop of the argument its $([ $k = 1 ] && echo lkind || echo retptr) names" "$TMP/sl$k.core" "read after its drop"
 done
 
-# A statement the translation has no rule for.
-awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "end"; d=1; next} {print}' \
+# A statement the translation has no rule for: a `defer` whose block does
+# more than evaluate (a `let`; AGORA-1187: one that only evaluates, naming no
+# variable, is in place before each `ret` and the function's end).
+awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "let 900 use c"; print "end"; d=1; next} {print}' \
     "$TMP/a.core" > "$TMP/c.core"
-expect_unsupported "a statement with no rule (defer)" "$TMP/c.core" "main: statement defer"
+expect_unsupported "a statement with no rule (a defer that binds)" "$TMP/c.core" "main: statement defer"
+awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "scope"; print "eval call nurl_println 1 c"; print "end"; print "end"; d=1; next} {print}' \
+    "$TMP/a.core" > "$TMP/c2.core"
+rc=$(tl "$TMP/c2.core"); [ "$rc" = 0 ] && ok "a defer that only prints a literal translates" || bad "a defer that only prints a literal translates (exit $rc)"
 
 # A construct the walk did not lower.
 awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "eval opaque x 0"; d=1; next} {print}' \

@@ -2132,6 +2132,28 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/snc.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("v3_scale","v3_dot","v3_norm","main")) else 1)' "$NC/struct_of_numbers_in_a_computation.cert/manifest.json"
 then ok "a struct of numbers in a computation: every function proved (AGORA-1187)"
 else bad "a struct of numbers in a computation (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/snc.out"; fi
+# (AGORA-1187) A `defer` printing a literal (its block before each `ret` it
+# reaches and at the function's end), a global's text printed, a match whose
+# one arm is `_`; and a struct handed back holding a view of a raw-text
+# parameter it keeps there (the parameter a view, the result owned holding
+# it). Every function proved, the term the kernel's own (before: "statement
+# defer", "a borrowed result of type %Pair"). examples/showcase.nu, refused
+# before for both, has every function proved (the term the translator's:
+# C.Elab refuses its recursive enum).
+for n in defer_and_a_global_printed struct_holding_a_parameter_view; do
+    cp "packages/nurl-cert/tests/$n.nu" "$NC/"
+    "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
+    "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
+    if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/$n.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/$n.out" \
+        && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/$n.cert/manifest.json"
+    then ok "$n: every function proved (AGORA-1187)"
+    else bad "$n (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/$n.out"; fi
+done
+"$C" certify examples/showcase.nu --out "$NC/showcase.cert" "${CA[@]}" > "$NC/showcase.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/showcase.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/showcase.cert/manifest.json"
+then ok "examples/showcase.nu: every function proved (AGORA-1187)"
+else bad "examples/showcase.nu (AGORA-1187, certify rc $crc)"; head -3 "$NC/showcase.out"; fi
 # (AGORA-1187) A library function handing back raw text that points into
 # its argument (json_str_data: nurlc's `retptr=0`, the walk naming no view):
 # assumed by a stub whose result views the argument whole (its handle,

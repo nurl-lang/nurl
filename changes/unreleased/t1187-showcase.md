@@ -1,0 +1,7 @@
+### Added
+
+- **A top-level `defer` that only evaluates is translated** (AGORA-1187). A `defer` at a function's top level runs its block when the function returns, the last one registered first. Where that block names no variable and holds only `scope`, `end`, `line` and `eval` lines (a `puts` of a literal), the translation puts its lines in place before each `ret` it reaches and before the function's end (`__defer_expand` / `deferExpand`). Any other `defer` stays outside the subset, and so does every `defer` in the values mode, whose output order a printing destructor could tell apart.
+- **A match whose one arm is `_` is translated** (AGORA-1187) as that arm's block. No test reads the value.
+- **A global's text printed is translated** (AGORA-1187). A raw-text global is a constant from a literal, static text, so the print reads no memory, as a literal's doesn't.
+- **A struct handed back holding a view of a raw-text parameter is translated** (AGORA-1187). An example is `mk_pair s k i x → Pair { ^ @ Pair { k x } }`. nurlc's summary says `keeps` and `rviews` name the parameter, with no alias, copy, per-call answer or closure. Such a parameter is a view, not a `sink`, and the result is owned and holds a view of it (`rholds`), so callers keep the text alive while the struct lives. On both sides these are `__svr_keep` / `svrKeepB` and `__svr_ks` / `svrKs`. A caller's binding of such a result is owned, not a view (`__view_vars`, `letCallOk`).
+- `examples/showcase.nu`, refused before, now has every function proved.
