@@ -581,9 +581,54 @@ $ `coreir.nu`
 // phi of their addresses) and copies none: the join is a view of static
 // text, as an immutable binding of a literal is (__lit_view). Nothing else
 // gives it a value, and no closure captures it. (C.Elab's litJoinB.)
-@ __lit_join TlMod m i p i id → b {
+@ __lit_join TlMod m i p i id → b { ^ ( __lit_join_d m p id 4 ) }
+
+// (AGORA-1187) …whose arms may give it, besides a literal, another join of
+// literals (a nested `?` of literals: `? a `x` ? b `y` `z``), to a depth of
+// `d` (C.Elab's litJoinD)
+@ __lit_join_d TlMod m i p i id i d → b {
     ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
     ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
+    // (the joins of each depth up to `d`, a set a depth, each from the one
+    // below: a pass of the body a candidate a depth. A recursion into each
+    // arm's join checked one again for every path that reached it, a body
+    // pass each, which grows as the arms' count to the depth)
+    : ( Vec i ) cands ( __lit_join_cands m p )
+    : ~ ( Vec i ) prev ( vec_new [i] )
+    : ~ i e 0
+    ~ <= e d {
+        : ( Vec i ) cur ( vec_new [i] )
+        : ~ i q 0
+        ~ < q ( vec_len [i] cands ) {
+            : i k ( vec_at [i] cands q )
+            ? ( __lit_join_at m p k prev > e 0 ) { ( vec_push [i] cur k ) } {}
+            = q + q 1
+        }
+        = prev cur
+        = e + e 1
+    }
+    ^ ( __in prev id )
+}
+
+// (AGORA-1187) The variables of function `p` a join of literals may be:
+// named raw text (`i8*`) a `let k none` declares.
+@ __lit_join_cands TlMod m i p → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `none` ) {
+            : i k ( __nid ( __wd m p l 1 ) )
+            ? & & >= k 0 ! ( __in out k ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) { ( vec_push [i] out k ) } {}
+        } {}
+        = l + l 1
+    }
+    ^ out
+}
+
+// (AGORA-1187) Is `id` a join of literals whose arms give it a literal, or
+// (`deeper`) the value of a join of `prev`, one of the depth below?
+@ __lit_join_at TlMod m i p i id ( Vec i ) prev b deeper → b {
     // (each binding and store named by the number its word parses to, as
     // C.Elab's idOf / varOf read it: a word spelled another way names the
     // same variable)
@@ -601,7 +646,14 @@ $ `coreir.nu`
                 = decl T
             } {}
             ? & & ( __eq w0 `assign` ) ( __vref w1 ) == ( __nid ( string_data ( __from w1 1 ) ) ) id {
-                ? | < nw 4 | ! ( __eq ( __wd m p l 2 ) `use` ) ! ( __eq ( __wd m p l 3 ) `c` ) { ^ F } {}
+                ? | < nw 4 ! ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
+                : s w3 ( __wd m p l 3 )
+                : ~ b okv ( __eq w3 `c` )
+                ? & & ! okv deeper ( __vref w3 ) {
+                    : i jv ( __nid ( string_data ( __from w3 1 ) ) )
+                    = okv & != jv id ( __in prev jv )
+                } {}
+                ? ! okv { ^ F } {}
                 = nasg + nasg 1
             } {}
         } {}
@@ -2507,7 +2559,9 @@ $ `coreir.nu`
             ~ & < z n & & != ( slice_byte t z ) 40 != ( slice_byte t z ) 41 != ( slice_byte t z ) 32 { = z + z 1 }
             : String w ( string_new )
             ( string_push_window w t k - z k )
-            ? ! | | ( nc_is w `.int` ) ( nc_is w `.vec` ) | ( nc_is w `.prod` ) ( nc_is w `.sum` ) { ^ F } {}
+            // (AGORA-1187: and a recursive type's, `.mus` / `.mup` of such
+            // parts, `.rv` the type itself)
+            ? ! | | | ( nc_is w `.int` ) ( nc_is w `.vec` ) | ( nc_is w `.prod` ) ( nc_is w `.sum` ) | | ( nc_is w `.mus` ) ( nc_is w `.mup` ) ( nc_is w `.rv` ) { ^ F } {}
             = k z
         }
     }
@@ -2876,6 +2930,11 @@ $ `coreir.nu`
                 : i x ( __fresh t )
                 ( __pre_add pre x ( string_data ( __f1 `.expr (.len %)` ( string_data ( __ns ( __var t y ) ) ) ) ) )
                 ^ @ !String String { T ( __f1 `.new %` ( string_data ( __sl ( string_data ty ) 6 -1 ) ) ) }
+            } {}
+            // (AGORA-1187) a join of literals given another one's value: a
+            // copy of a view of static text (__lit_join_d)
+            ? & & & assign y_s != dest ( __nil ) & ( __lit_join m p dest ) ( __lit_join m p y ) {
+                ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             ? & assign & y_has y_s {
                 // `= dst src` of raw text copies it, which a move would not be
@@ -4138,7 +4197,8 @@ $ `coreir.nu`
 // makes, as `nurl_println` and `nurl_println_int` are.
 // A text written out: stdout or stderr, with or without the newline.
 @ __rt_text_out s f → b {
-    ^ | | | ( __eq f `nurl_println` ) ( __eq f `nurl_print` ) ( __eq f `nurl_eprint` ) ( __eq f `nurl_eprintln` )
+    // (AGORA-1187: and libc's `puts`, `nurl_println`'s write)
+    ^ | | | | ( __eq f `nurl_println` ) ( __eq f `nurl_print` ) ( __eq f `nurl_eprint` ) ( __eq f `nurl_eprintln` ) ( __eq f `puts` )
 }
 
 // A number written out.
@@ -4178,7 +4238,7 @@ $ `coreir.nu`
 // a print and a newline; 0 none (stderr is no event of the model's).
 @ __vout s f → i {
     ? | ( __eq f `nurl_print` ) ( __eq f `nurl_print_int` ) { ^ 1 } {}
-    ? | ( __eq f `nurl_println` ) ( __eq f `nurl_println_int` ) { ^ 2 } {}
+    ? | | ( __eq f `nurl_println` ) ( __eq f `nurl_println_int` ) ( __eq f `puts` ) { ^ 2 } {}
     ^ 0
 }
 
@@ -4329,6 +4389,19 @@ $ `coreir.nu`
 
 @ __ok String x → !String String { ^ @ !String String { T x } }
 
+// (AGORA-1187) Is statement `r`, a call at word `off`, `let X call …` (its
+// words from 2) whose `X` is a number (`__int_ty` of its type)? The result
+// a print gives back, untracked.
+@ __num_dest TlMod m inout TlSt t i r i off → b {
+    ? != off 2 { ^ F } {}
+    ? ! ( __eq ( __rw m t r 0 0 ) `let` ) { ^ F } {}
+    : s w1 ( __rw m t r 0 1 )
+    ? ! ( __isdig w1 ) { ^ F } {}
+    : i id ( __pint w1 )
+    ? ! ( __vhas m . t p id ) { ^ F } {}
+    ^ ( __int_ty ( __vtyd m . t p id `` ) )
+}
+
 // intrinsic: a standard-library call A2 has a construct for (the call's
 // words: statement `r` from `off`), into `x` (`__nil`: none), then `rest`; ""
 // when it is none.
@@ -4389,8 +4462,11 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __f4 `(.letv % (.expr (.var %)) (.letv % (.expr .any) %))` ( string_data ( __ns u ) ) ( string_data ( __ns y ) ) ( string_data ( __ns x ) ) rest ) )
     } {}
+    // (a result the call is bound to, a number: `__num_dest`, bound to an
+    // untracked number after the reads below; any other is no print's)
+    : b ndest | == x ( __nil ) ( __num_dest m t r off )
     : i vo ? g_tl_vals ( __vout f ) 0
-    ? & & != vo 0 == n 1 == x ( __nil ) {
+    ? & & != vo 0 == n 1 ndest {
         // (values mode, AGORA-1111: the print is an event before its reads:
         // the number, or the literal's bytes, or the number whose digits
         // `nurl_str_int` made; it erases to the reads' translation)
@@ -4419,18 +4495,23 @@ $ `coreir.nu`
         = g_tl_vals T
         ^ ( __ok ( __f2 `(% %)` ( string_data ev ) ( string_data ? == 0 ( string_len inner ) ( string_from rest ) inner ) ) )
     } {}
-    ? & & ( __rt_num_out f ) == n 1 == x ( __nil ) {
+    // (AGORA-1187: a result it is bound to, a number, `__num_dest`: an
+    // untracked number, bound after the reads; before, the call fell back to
+    // `__call`'s retry with no result, which left it unbound)
+    : ~ String brest ( string_from rest )
+    ? != x ( __nil ) { = brest ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
+    ? & & ( __rt_num_out f ) == n 1 ndest {
         // it reads a scalar: nothing of memory to check past the read (a
         // field's, `( nurl_print_int . st n )`, read through the struct's
         // pairs into a temporary of `fpre` first, AGORA-1187)
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T brest } } {}
         : i y ( __fresh t )
         : String o \ ( __operand m t ( __opw m t r off 3 n 0 ) T fpre )
-        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) rest ) )
+        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data brest ) ) )
     } {}
-    ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 == x ( __nil ) {
+    ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 ndest {
         // it reads its argument: the read checked live
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T brest } } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         : String ty \ ( __rd_ty m t ( __opw m t r off 3 n 0 ) )
         : String ys ( __ns y )
@@ -4439,7 +4520,7 @@ $ `coreir.nu`
             ? ( __sw ( string_data ty ) `(.vec` ) { = e ( __f1 `(.len %)` ( string_data ys ) ) } {}
         }
         : i tt ( __fresh t )
-        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) rest ) )
+        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data brest ) ) )
     } {}
     ? | | & ( __eq f `nurl_str_cat` ) == n 2 & ( __eq f `nurl_str_cat3` ) == n 3 & ( __eq f `nurl_str_cat4` ) == n 4 {
         // a fresh string from the ones it reads: each read checked live
@@ -4461,6 +4542,13 @@ $ `coreir.nu`
             = j + j 1
         }
         ^ ( __ok st )
+    } {}
+    ? & ( __eq f `nurl_read_line` ) == n 0 {
+        // (AGORA-1187) a line of stdin: a fresh string
+        // (B.nurl_read_line_refines); the input the values mode does not carry
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `a line of stdin (values)` ) } } {}
+        = x ( __xf t x )
+        ^ ( __ok ( __new_s m t x `.new .int` rest ) )
     } {}
     ? & ( __eq f `nurl_read_file` ) == n 1 {
         // (AGORA-1187) a file's text: a fresh string, its path read first,
@@ -8720,7 +8808,7 @@ $ `coreir.nu`
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
-    ? ( __eq f `nurl_read_file` ) { ^ T } {}
+    ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
     ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )

@@ -170,6 +170,35 @@ expect_unsupported "a struct's view of a temporary, copied, read after its drop"
 printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tf\t{ i8* (i8*, i64)*, i8* }\nret c\nendfn\nversion\t2\n' > "$TMP/h.core"
 expect_unsupported "a closure type handing back a raw string" "$TMP/h.core" "a raw string result"
 
+# (AGORA-1187) A print whose result is bound (`let 1 call puts 1 v0`, a
+# number): the text read, then the result an untracked number, bound
+# before it is read; nurlc writes `eval call puts` and drops the result,
+# so the edit makes the bound form. Before, the call fell back to a retry
+# with no result, which left `v1` unbound.
+printf '@ h s x → i32 {\n    : i32 r ( puts x )\n    ^ r\n}\n@ main → i {\n    : i32 c ( h `z` )\n    ? < c 0 { ^ 1 } {}\n    ^ 0\n}\n' > "$TMP/pk.nu"
+"$NURLC" --emit-core "$TMP/pk.nu" > "$TMP/pk.core" 2> /dev/null || bad "pk: nurlc --emit-core"
+awk '/^fn\th\t/{m=1} /^endfn/{m=0} m && /^eval call puts 1 v0$/ {print "let 1 call puts 1 v0"; s=1; next} m && s && /^let 1 use c$/ {s=0; next} {print}' "$TMP/pk.core" > "$TMP/pk2.core"
+grep -qx 'let 1 call puts 1 v0' "$TMP/pk2.core" || bad "the bound-print edit applied"
+rc=$(tl "$TMP/pk2.core")
+if [ "$rc" = 0 ] && grep -qF '(.letv 3 (.expr (.slen 0)) (.letv 2 (.expr .any) (.assign 1 (.expr (.var 2)))))' "$TMP/out"; then
+    ok "a print's bound result: an untracked number bound after the text read"
+else bad "a print's bound result (exit $rc)"; grep -A2 '^def fn0' "$TMP/out" | sed 's/^/        /' | head -3; sed 's/^/        /' "$TMP/err" | head -3; fi
+
+# (AGORA-1187) Joins of literals nested five deep, each given 64 times
+# the one below it: a set of joins a depth, a pass each (a recursion into
+# each arm checked one again per path, some 4.5e9 line visits here). Every
+# join is static text; the translation finishes at once.
+{ printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\n'
+  for k in 0 1 2 3 4; do printf 'v\t%s\t1\t1\t0\t1\t-1\tj%s\ti8*\n' "$k" "$k"; done
+  printf 'scope\n'
+  for k in 0 1 2 3 4; do printf 'let %s none\n' "$k"; done
+  printf 'assign v4 use c\n'
+  for k in 3 2 1 0; do for _ in $(seq 64); do printf 'assign v%s use v%s\n' "$k" "$((k + 1))"; done; done
+  printf 'eval call puts 1 v0\nret c\nend\nendfn\nversion\t2\n'; } > "$TMP/lj.core"
+rc=$(timeout 60 "$CERT" translate "$TMP/lj.core" > "$TMP/out" 2> "$TMP/err"; echo $?)
+if [ "$rc" = 0 ] && grep -qF '(.letv 1 (.slit []) (.letv 2 (.slit []) (.letv 3 (.slit []) (.letv 4 (.slit []) (.letv 5 (.slit [])' "$TMP/out"; then ok "joins of literals nested five deep, 64 arms each: static text, in one pass a depth"
+else bad "joins of literals nested five deep (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+
 # A core IR the reader cannot read: exit 1, no term, no `unsupported`.
 printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet x use c\nret c\nendfn\nversion\t2\n' > "$TMP/i.core"
 rc=$(tl "$TMP/i.core")

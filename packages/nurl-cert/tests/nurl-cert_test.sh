@@ -1957,6 +1957,48 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sls.out" | grep -q "^accepte
     && [ "$trc" = 2 ] && grep -q "type %{ %Named\*, i64 }" "$NC/sls_owning.out"
 then ok "a slice literal of structs of numbers looped over: every function proved; of a struct holding a String, not translated (AGORA-1187)"
 else bad "a slice literal of structs (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sls.out"; tail -1 "$NC/sls_owning.out"; fi
+# (AGORA-1187) Raw text chosen among literals by nested `?`s: a join of
+# literals given another one's value copies a view of static text; every
+# function proved, the term the kernel's own (before: "a result copying a
+# view an argument holds").
+cp packages/nurl-cert/tests/nested_literal_join.nu "$NC/"
+"$C" certify "$NC/nested_literal_join.nu" "${CA[@]}" > "$NC/nlj.out" 2>&1; crc=$?
+"$C" verify "$NC/nested_literal_join.cert" --formal "$ROOT/formal" > "$NC/nlj.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/nlj.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/nlj.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("kind_name","level","main")) else 1)' "$NC/nested_literal_join.cert/manifest.json"
+then ok "raw text chosen among literals by nested ifs: a view of static text, every function proved (AGORA-1187)"
+else bad "nested joins of literals (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/nlj.out"; fi
+# (AGORA-1187) An owner of a recursive type declared before its value, the
+# join of `??` arms: `.undef` of the recursive type; every function proved
+# (before: "an owner bound before its value"; C.Elab takes no recursive
+# type, so the term is the translator's).
+cp packages/nurl-cert/tests/recursive_owner_joined.nu "$NC/"
+"$C" certify "$NC/recursive_owner_joined.nu" "${CA[@]}" > "$NC/roj.out" 2>&1; crc=$?
+"$C" verify "$NC/recursive_owner_joined.cert" --formal "$ROOT/formal" > "$NC/roj.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/roj.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("pick","size","main")) else 1)' "$NC/recursive_owner_joined.cert/manifest.json"
+then ok "an owner of a recursive type joined before its value: .undef of it, every function proved (AGORA-1187)"
+else bad "an owner of a recursive type joined (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/roj.out"; fi
+# (AGORA-1187) Lines of stdin read until an empty one: nurl_read_line, a
+# proved row (a fresh string through nurl_alloc); every function proved, the
+# term the kernel's own (before: "call of nurl_read_line, not in the program").
+cp packages/nurl-cert/tests/stdin_lines_counted.nu "$NC/"
+"$C" certify "$NC/stdin_lines_counted.nu" "${CA[@]}" > "$NC/slc.out" 2>&1; crc=$?
+"$C" verify "$NC/stdin_lines_counted.cert" --formal "$ROOT/formal" > "$NC/slc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/slc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/slc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("count_bytes","main")) else 1)' "$NC/stdin_lines_counted.cert/manifest.json"
+then ok "lines of stdin read with nurl_read_line, a proved row: every function proved (AGORA-1187)"
+else bad "lines of stdin read (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/slc.out"; fi
+# (AGORA-1187) libc's `puts`, a proved row (nurl_println's write): every
+# function proved, the term the kernel's own (before: "call of puts, not in
+# the program").
+cp packages/nurl-cert/tests/puts_written.nu "$NC/"
+"$C" certify "$NC/puts_written.nu" "${CA[@]}" > "$NC/puts.out" 2>&1; crc=$?
+"$C" verify "$NC/puts_written.cert" --formal "$ROOT/formal" > "$NC/puts.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/puts.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/puts.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="proved" else 1)' "$NC/puts_written.cert/manifest.json"
+then ok "libc puts, a proved row: main proved (AGORA-1187)"
+else bad "libc puts (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/puts.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

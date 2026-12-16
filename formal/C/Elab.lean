@@ -1285,6 +1285,12 @@ example : argvCountB = bytesOf "nurl_argv_count" := by decide +kernel
 /-- (AGORA-1187) `nurl_read_file`. -/
 def readFileB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 102, 105, 108, 101]
 example : readFileB = bytesOf "nurl_read_file" := by decide +kernel
+/-- (AGORA-1187) `nurl_read_line`. -/
+def readLineB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 108, 105, 110, 101]
+example : readLineB = bytesOf "nurl_read_line" := by decide +kernel
+/-- (AGORA-1187) libc's `puts`: a text and a newline on stdout, as `nurl_println`. -/
+def putsB : List Nat := [112, 117, 116, 115]
+example : putsB = bytesOf "puts" := by decide +kernel
 def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
 def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
 def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
@@ -1372,7 +1378,7 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     vecReserveB, vecShrinkB, vecSetB, vecPutB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
-    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB], []),
+    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB], []),
   (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
@@ -1381,7 +1387,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x766e6163, [canvasOpenB, canvasPresentB, canvasSleepB, canvasShouldCloseB, canvasCloseB,
     canvasMouseXB, canvasMouseYB, canvasMouseBtnB], []),
   (0x69647561, [audioLevelB, audioBinB, audioBinCountB, audioPeakBinB, audioCentroidB,
-    audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], [])]
+    audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], []),
+  (0x73747570, [putsB], [])]
 
 /-- The exact names, and the prefixes, of every family. -/
 def intrinsicExact : List (List Nat) := intrinsicFam.flatMap (·.2.1)
@@ -1394,19 +1401,19 @@ def lo4 : List Nat → Nat
 
 /-- The families' keys are their names' first four bytes, and the two
     lists are the names `__intrinsic_` tests. -/
-example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi"].map
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
 example : intrinsicExact = [
     "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
     "nurl_str_eq", "nurl_str_int", "nurl_eprintln", "nurl_eprint", "nurl_print_int",
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
-    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "string_data", "string_from", "string_len",
+    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "string_data", "string_from", "string_len",
     "string_push_str", "string_push_char", "string_free", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
     "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
-    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push"].map bytesOf := by
+    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push", "puts"].map bytesOf := by
   decide +kernel
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
@@ -2155,7 +2162,8 @@ def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y 
     the literals' constants (a phi of their addresses) and copies none: the
     join is a view of static text, as an immutable binding of a literal is
     (`litViewB`). -/
-def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+def litJoinWith (ok : W → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) :
+    Bool :=
   let step := fun (acc : Option (Bool × Nat)) (l : List W) => acc.bind fun (decl, n) =>
     match l with
     | w0 :: w1 :: rest =>
@@ -2165,7 +2173,7 @@ def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : N
         | [] => none
       else if w0 == kAssign && varOf w1 == some k then
         match rest with
-        | w2 :: w3 :: _ => if w2 == kUse && w3 == kC then some (decl, n + 1) else none
+        | w2 :: w3 :: _ => if w2 == kUse && ok w3 then some (decl, n + 1) else none
         | _ => none
       else some (decl, n)
     | _ => some (decl, n)
@@ -2173,6 +2181,40 @@ def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : N
     match body.foldl step (some (false, 0)) with
     | some (true, n) => n > 0 && !litCapturedB body k
     | _ => false
+
+/-- (AGORA-1187, the translator's `__lit_join_cands`) The variables a
+    join of literals may be: named raw text a `let k none` declares. -/
+def litJoinCands (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : List Nat :=
+  body.foldl (fun acc l => match l with
+    | w0 :: j :: w2 :: _ =>
+      if w0 == kLet && w2 == kNone then
+        match idOf j with
+        | some k => if acc.contains k || (rvs.find? (·.1 == k)).map (·.2.2.2) != some kI8p then acc else acc ++ [k]
+        | none => acc
+      else acc
+    | _ => acc) []
+
+/-- (AGORA-1187, the translator's `__lit_join_d`) The joins of literals of
+    depth `e`, among `cands`: each a set from the one below, a pass of the
+    body a candidate (a recursion into each arm's join would check one
+    again for every path that reached it). -/
+def litJoinLevel (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (cands : List Nat) :
+    Nat → List Nat
+  | 0 => cands.filter (litJoinWith (· == kC) rvs body)
+  | e + 1 =>
+    let prev := litJoinLevel rvs body cands e
+    cands.filter fun k => litJoinWith (fun w => w == kC || match varOf w with
+      | some j => j != k && prev.contains j
+      | none => false) rvs body k
+
+/-- (AGORA-1187) …whose arms may give it, besides a literal, another join of
+    literals (a nested `?` of literals), to a depth of `d` (the translator's
+    `__lit_join_d`). -/
+def litJoinD (d : Nat) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  (litJoinLevel rvs body (litJoinCands rvs body) d).contains k
+
+def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  litJoinD 4 rvs body k
 
 /-- (AGORA-1187, the translator's `__static_join_ref`) Does operand `w` name
     a join of literals (`litJoinB`), or a binding that a `let … use` chain
@@ -3336,6 +3378,10 @@ def undefTy : Ty → Bool
   | .vec t => undefTy t
   | .prod a b => undefTy a && undefTy b
   | .sum a b => undefTy a && undefTy b
+  -- (AGORA-1187) a recursive type of such parts (`__undef_ty`)
+  | .mus a b => undefTy a && undefTy b
+  | .mup a b => undefTy a && undefTy b
+  | .rv => true
   | _ => false
 
 -- (a join of text, a `Vec` of numbers, is one; a join that holds a view, a
@@ -3438,6 +3484,11 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
             let x ← M.fresh
             pure ([(x, .expr (.len (c.var y)))], .new el)
           | _ => M.fail
+        -- (AGORA-1187) a join of literals given another one's value: a copy
+        -- of a view of static text (`litJoinD`)
+        else if asg && ys && (match dest with
+            | some d => litJoinB c.rvars c.body d && litJoinB c.rvars c.body y
+            | none => false) then pure ([], .var (c.var y))
         else if asg && ys then M.fail
         -- (AGORA-1253) a view binding of an owner's raw text: a view of it
         else if !asg && ys && (match dest with | some d => c.views.contains d | none => false) &&
@@ -4329,6 +4380,13 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let (p1, st') ← readWrap c o1 st
       pure (p0 ++ p1, st')
     | _ => M.fail
+  else if fb == readLineB then
+    -- (AGORA-1187) a line of stdin: a fresh string (`B.nurl_read_line_refines`)
+    match ops with
+    | [] => do
+      let x ← xfS x0
+      pure ([], newS c x .int rest)
+    | _ => M.fail
   else if fb == readFileB then
     -- (AGORA-1187) a file's text: a fresh string, its path read first,
     -- checked live (`B.nurl_read_file_refines`)
@@ -4617,6 +4675,8 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   else if k == 0x6e616843 then intrShareP c (wordOf f) ops x0 rest
   else if k == 0x65726874 then intrThreadP c f ops x0 rest
   else if k == 0x766e6163 || k == 0x69647561 then intrHostP c (wordOf f) ops x0 rest
+  -- (AGORA-1187) libc's `puts`: `nurl_println`'s write (`B.puts_refines`)
+  else if k == 0x73747570 then (if wordOf f == putsB then textOutP c ops x0 rest else M.fail)
   else M.fail
 
 def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt := do
