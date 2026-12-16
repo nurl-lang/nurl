@@ -1234,6 +1234,9 @@ def printlnB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108
 def sliceFromVecB : List Nat := [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95]
 def sliceLenB : List Nat := [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95]
 def sliceByteB : List Nat := [115, 108, 105, 99, 101, 95, 98, 121, 116, 101]
+/-- (AGORA-1187) `slice_of_str`. -/
+def sliceOfStrB : List Nat := [115, 108, 105, 99, 101, 95, 111, 102, 95, 115, 116, 114]
+example : sliceOfStrB = bytesOf "slice_of_str" := by decide +kernel
 def vecClearB : List Nat := [118, 101, 99, 95, 99, 108, 101, 97, 114, 95, 95]
 def vecTruncB : List Nat := [118, 101, 99, 95, 116, 114, 117, 110, 99, 97, 116, 101, 95, 95]
 def vecReserveB : List Nat := [118, 101, 99, 95, 114, 101, 115, 101, 114, 118, 101, 95, 95]
@@ -1275,6 +1278,12 @@ example : strFloatB = bytesOf "nurl_str_float" := by decide +kernel
 /-- (AGORA-1187) `nurl_argv_get`. -/
 def argvGetB : List Nat := [110, 117, 114, 108, 95, 97, 114, 103, 118, 95, 103, 101, 116]
 example : argvGetB = bytesOf "nurl_argv_get" := by decide +kernel
+/-- (AGORA-1187) `nurl_argv_count`. -/
+def argvCountB : List Nat := [110, 117, 114, 108, 95, 97, 114, 103, 118, 95, 99, 111, 117, 110, 116]
+example : argvCountB = bytesOf "nurl_argv_count" := by decide +kernel
+/-- (AGORA-1187) `nurl_read_file`. -/
+def readFileB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 102, 105, 108, 101]
+example : readFileB = bytesOf "nurl_read_file" := by decide +kernel
 def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
 def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
 def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
@@ -1362,9 +1371,9 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     vecReserveB, vecShrinkB, vecSetB, vecPutB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
-    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB], []),
+    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB], []),
-  (0x63696c73, [sliceByteB], [sliceFromVecB, sliceLenB]),
+  (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
   (0x6e616843, [], [chanShareB]),
   (0x65726874, [threadJoinB, threadSpawnB], []),
@@ -1391,8 +1400,8 @@ example : intrinsicExact = [
     "nurl_str_eq", "nurl_str_int", "nurl_eprintln", "nurl_eprint", "nurl_print_int",
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
-    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "string_data", "string_from", "string_len",
-    "string_push_str", "string_push_char", "string_free", "slice_byte", "thread_join", "thread_spawn_owned",
+    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "string_data", "string_from", "string_len",
+    "string_push_str", "string_push_char", "string_free", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
     "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
@@ -2611,11 +2620,25 @@ def cnumB (w : W) : Bool :=
 example : cnumB (enc "c0") = true ∧ cnumB (enc "c17") = true ∧ cnumB kC = false ∧
     cnumB (enc "call") = false ∧ cnumB (enc "v3") = false := by decide +kernel
 
+/-- (AGORA-1187) A variable as an operand (`__operand`): a number itself;
+    where nurlc computes with a view or a buffer (a slice's bounds check,
+    `slice_byte`'s `scalar 1 vS`), its length, read live; none for any other
+    value. -/
+def varOperand (c : Ctx) (k : Nat) : Option Expr :=
+  if c.int k then some (.var (c.var k))
+  else match c.vl k with
+    | some .int => some (.var (c.var k))
+    | some (.slice _) => some (.slen (c.var k))
+    | some (.vec _) => some (.len (c.var k))
+    | _ => none
+
 /-- An operand (`__operand`): an untracked number (`c`, or `c<n>`) is any
     number. -/
 def operandE (c : Ctx) (w : W) : Option Expr :=
   if w == kC || cnumB w then some .any
-  else (vref w).map fun k => .var (c.var k)
+  else (vref w).bind fun k => varOperand c k
+
+
 
 /-! #### Fields (step 7) -/
 
@@ -2707,7 +2730,7 @@ def operandP (c : Ctx) (w : W) : M (List (Nat × Rhs) × Expr) :=
   else if hasSlash w then do
     let (pre, x) ← fieldTemp c w
     pure (pre, .var x)
-  else M.lift ((vref w).map fun k => ([], .var (c.var k)))
+  else M.lift ((vref w).bind fun k => (varOperand c k).map fun e => ([], e))
 
 /-- The operands of a `scalar`, each where a field may be read, in order. -/
 def operandsP (c : Ctx) : List W → M (List (Nat × Rhs) × List Expr)
@@ -4280,6 +4303,14 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let (p1, st') ← readWrap c o1 st
       pure (p0 ++ p1, st')
     | _ => M.fail
+  else if fb == readFileB then
+    -- (AGORA-1187) a file's text: a fresh string, its path read first,
+    -- checked live (`B.nurl_read_file_refines`)
+    match ops with
+    | [o0] => do
+      let x ← xfS x0
+      readWrap c o0 (newS c x .int rest)
+    | _ => M.fail
   else if fb == strLenB then
     match ops with
     | [o0] => if o0 == kC then M.fail else do
@@ -4316,8 +4347,9 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let x ← xfS x0
       readsWrap c ops (newS c x .int rest)
   else if fb == strdupB then strdupP c ops x0 rest
-  else if fb == freeCountB || fb == allocCountB then
-    -- the runtime's counters: a number the model does not track
+  else if fb == freeCountB || fb == allocCountB || fb == argvCountB then
+    -- the runtime's counters, and (AGORA-1187) the count of the process's
+    -- arguments: a number the model does not track
     match ops with
     | [] => pure ([], anyS x0 rest)
     | _ => M.fail
@@ -4371,6 +4403,20 @@ def intrSliceP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest 
         let (pre, _) ← operandP c o1
         let (p0, st) ← readsWrap c [o0] (anyS x0 rest)
         pure (p0, wrapPre pre st)
+    | _ => M.fail
+  else if fb == sliceOfStrB then
+    -- (AGORA-1187) the text's view, measured: a copy of a view argument;
+    -- owned text is handed to it as a view first (`B.slice_of_str_refines`)
+    match ops with
+    | [o0] => if o0 == kC then M.fail else do
+        let x ← xfS x0
+        let (fp, y) ← rdF c o0
+        match rdTy c o0 with
+        | some (.slice .int) => pure (fp, .letv x (.var y) rest)
+        | some (.vec .int) => do
+          let t ← M.fresh
+          pure (fp, .letv t (.view y) (.letv x (.var t) rest))
+        | _ => M.fail
     | _ => M.fail
   else if prefixN sliceLenB fb then
     match ops with

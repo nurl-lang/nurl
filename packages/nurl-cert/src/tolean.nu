@@ -2290,6 +2290,17 @@ $ `coreir.nu`
     } {}
     ? ( __vref op ) {
         : i x \ ( __pvar m t op )
+        // (AGORA-1187) a view or a buffer where nurlc computes with it (a
+        // slice's bounds check, `slice_byte`'s `eval scalar 1 vS`): its
+        // length, read live; any other value but a number is not
+        // translated (C.Elab's operandE)
+        : i k ( __pint_from op 1 )
+        ? ( __vhas m . t p k ) {
+            : String vt \ ( __vlean m t k )
+            ? ( __sw ( string_data vt ) `(.slice ` ) { ^ @ !String String { T ( __f1 `(.slen %)` ( string_data ( __ns x ) ) ) } } {}
+            ? ( __sw ( string_data vt ) `(.vec ` ) { ^ @ !String String { T ( __f1 `(.len %)` ( string_data ( __ns x ) ) ) } } {}
+            ? ! ( __eq ( string_data vt ) `.int` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f2 `operand % of type %` op ( string_data vt ) ) ) ) } } {}
+        } {}
         ^ @ !String String { T ( __f1 `(.var %)` ( string_data ( __ns x ) ) ) }
     } {}
     ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `operand %` op ) ) ) }
@@ -4447,6 +4458,21 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
+    ? & ( __eq f `nurl_read_file` ) == n 1 {
+        // (AGORA-1187) a file's text: a fresh string, its path read first,
+        // checked live (B.nurl_read_file_refines; an error ends the
+        // process); the file's bytes the values mode does not carry
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `a file's text (values)` ) } } {}
+        = x ( __xf t x )
+        : ~ String st ( __new_s m t x `.new .int` rest )
+        : s op ( __rw m t r off 3 )
+        ? ! ( __eq op `c` ) {
+            : i tt ( __fresh t )
+            : String e \ ( __read m t f op fpre )
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+        } {}
+        ^ ( __ok st )
+    } {}
     ? | & ( __rt_text_cmp f ) == n 2 & ( __eq f `nurl_str_to_int` ) == n 1 {
         // it reads its text arguments, each read checked live, and answers
         // a number the model does not track (AGORA-1030's `.any`)
@@ -4479,8 +4505,9 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __wrap pre ( string_data st ) ) )
     } {}
-    ? & | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) == n 0 {
-        // the runtime's counters: a number the model does not track
+    ? & | | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) ( __eq f `nurl_argv_count` ) == n 0 {
+        // the runtime's counters, and (AGORA-1187) the count of the
+        // process's arguments: a number the model does not track
         ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
         ^ ( __ok ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) )
     } {}
@@ -4570,6 +4597,21 @@ $ `coreir.nu`
         = x ( __xf t x )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         ^ ( __ok ( __f3 `(.letv % (.view %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
+    } {}
+    ? & & ( __eq f `slice_of_str` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
+        // (AGORA-1187) the text's view, measured: a copy of a view argument;
+        // owned text is handed to it as a view first, as to any parameter
+        // that only reads it (B.slice_of_str_refines; C.Elab's intrSliceP)
+        = x ( __xf t x )
+        : s sop ( __opw m t r off 3 n 0 )
+        : i y \ ( __rd m t sop fpre )
+        : String ty \ ( __rd_ty m t sop )
+        ? ( __eq ( string_data ty ) `(.slice .int)` ) {
+            ^ ( __ok ( __f3 `(.letv % (.var %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
+        } {}
+        ? ! ( __eq ( string_data ty ) `(.vec .int)` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `slice_of_str of a %` ( string_data ty ) ) ) ) } } {}
+        : i tv ( __fresh t )
+        ^ ( __ok ( __f5 `(.letv % (.view %) (.letv % (.var %) %))` ( string_data ( __ns tv ) ) ( string_data ( __ns y ) ) ( string_data ( __ns x ) ) ( string_data ( __ns tv ) ) rest ) )
     } {}
     ? & & ( __eq f `string_len` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         = x ( __xf t x )
@@ -8614,7 +8656,8 @@ $ `coreir.nu`
     ( __eq f `string_len` ) ( __eq f `string_free` ) { ^ T } {}
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
-    ? | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) { ^ T } {}
+    ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
+    ? ( __eq f `nurl_read_file` ) { ^ T } {}
     ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )

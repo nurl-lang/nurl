@@ -1928,6 +1928,18 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/nfc.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("describe","main")) else 1)' "$NC/number_field_as_a_condition.cert/manifest.json"
 then ok "a number field as an if's condition and nurl_str_int's argument: read through the pairs, every function proved (AGORA-1187)"
 else bad "a number field as a condition (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/nfc.out"; fi
+# (AGORA-1187) A file's text read whole and measured: nurl_read_file,
+# slice_of_str (of a view argument, and of owned text viewed first),
+# slice_byte behind the bounds check nurlc computes on the slice, and
+# nurl_argv_count, each a proved row; every function proved, the term the
+# kernel's own (before: "call of slice_of_str, not in the program").
+cp packages/nurl-cert/tests/file_text_measured.nu "$NC/"
+"$C" certify "$NC/file_text_measured.nu" "${CA[@]}" > "$NC/ftm.out" 2>&1; crc=$?
+"$C" verify "$NC/file_text_measured.cert" --formal "$ROOT/formal" > "$NC/ftm.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ftm.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/ftm.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("lines_of","main")) else 1)' "$NC/file_text_measured.cert/manifest.json"
+then ok "a file's text read and measured (nurl_read_file, slice_of_str, nurl_argv_count): every function proved (AGORA-1187)"
+else bad "a file's text read and measured (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ftm.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

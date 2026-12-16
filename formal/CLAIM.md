@@ -3287,7 +3287,13 @@ Even when every phase is done, these remain trusted rather than proven
   formatter makes of the double and its NUL, proved of any text with no NUL, so of every
   spelling the formatter writes (`B.textStrM_ok`, `B.nurl_str_float_refines`), and
   `nurl_argv_get` one fresh block of the argument's text, of any text the process was given
-  (`B.nurl_argv_get_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
+  (`B.nurl_argv_get_refines`); `nurl_argv_count` the number of arguments, heap unchanged
+  (`B.nurl_argv_count_refines`); `nurl_read_file` one fresh block, through `nurl_alloc`, of the
+  file's bytes and a NUL, its text the bytes up to the first NUL, every other block as it was
+  (`B.textJunkM_ok`, `B.nurl_read_file_refines`; on an open or read error the runtime ends the
+  process, so a run past the call is one where it returned); and `slice_of_str`
+  (`stdlib/core/slice.nu`) the text's pointer and its length, every read inside its block,
+  heap unchanged, a copy of the view it is handed (`B.slice_of_str_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
   is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and
   every read of its scans is inside the text's block, at or before its NUL (`B.strToIntM_ok`,
   `B.nurl_str_to_int_refines`). 4 runtime primitives are `assumed`: `thread_spawn_owned`,

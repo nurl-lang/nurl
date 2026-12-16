@@ -2668,6 +2668,33 @@ theorem nurl_str_len_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) n
     nurlStrLenOp nurlStrLenPost :=
   ⟨fun _ _ _ _ ⟨hx, he, ht⟩ => ⟨_, _, strlenM_ok ht, .one (.letv hx (.expr he)), rfl, rfl⟩⟩
 
+/-- (AGORA-1187) `slice_of_str`'s state: the heap, the text it measures, and
+    the view of it the argument holds. -/
+structure SliceOfStrSt where
+  h : Heap Nat
+  q : Src
+  v : A2.Val
+
+/-- The argument is a view, of a text in a live block. (Owned text is handed
+    to it as a view first, as to any parameter that only reads it.) -/
+def sliceOfStrPre (a : Operands) (m : A2.Mem) (s : SliceOfStrSt) : Prop :=
+  m.st a.x = none ∧ m.st a.s = some ⟨false, some s.v⟩ ∧ TextAt s.h s.q.1.1 s.q.1.2 s.q.2
+
+/-- `slice_of_str` (`stdlib/core/slice.nu`): the text's pointer, and libc's
+    `strlen` of it for the length. -/
+def sliceOfStrOp (_ : Operands) (s : SliceOfStrSt) : Option Nat := strlenM s.h s.q.1.1 s.q.1.2
+
+def sliceOfStrPost (a : Operands) (m : A2.Mem) (s : SliceOfStrSt) (n : Nat) (res : A2.Res) : Prop :=
+  n = s.q.2.length ∧ res = .ok (m.set a.x ⟨false, some s.v⟩) (.scope a.x a.rest)
+
+/-- `slice_of_str`, against A2's step: the model measures the text, every
+    read inside its block, and answers the pointer it was handed with that
+    length; the A2 form binds a copy of the view. Neither side changes
+    memory. (The view's length in A2 is its own, as for `string_data`.) -/
+theorem slice_of_str_refines : Refines (fun a => .letv a.x (.var a.s) a.rest) sliceOfStrPre
+    sliceOfStrOp sliceOfStrPost :=
+  ⟨fun _ _ _ _ ⟨hx, hv, ht⟩ => ⟨_, _, strlenM_ok ht, .one (.letv hx (.copy hv)), rfl, rfl⟩⟩
+
 /-! ### The runtime's text comparisons (AGORA-1164)
 
 `nurl_str_eq`, `nurl_str_cmp`, `nurl_str_starts`, `nurl_str_ends` and
@@ -3030,6 +3057,74 @@ def nurlArgvGetOp (_ : Operands) (s : FloatSt) : Option (Heap Nat × Nat) := tex
 theorem nurl_argv_get_refines : Refines (fun a => .letv a.x (.new .int) a.rest) floatNewPre
     nurlArgvGetOp floatNewPost := nurl_str_float_refines
 
+/-- (AGORA-1187) `nurl_read_file` (`runtime_core.c` §4): the file read whole
+    into a fresh block through `nurl_alloc` (`nurl__read_all`), its bytes
+    and then a NUL. A text is its bytes up to the first NUL, so the model's
+    text is that prefix, and the block holds the rest after it (`textJunkM`;
+    the state is `nurl_str_float`'s and that rest). On an error opening or
+    reading the file the runtime ends the process (`exit(1)`): a run that
+    goes on past the call is one where the call returned. (Its path is
+    read by a statement before this one.) -/
+def readFilePre (a : Operands) (m : A2.Mem) (s : FloatSt × List Nat) : Prop := floatNewPre a m s.1
+
+def nurlReadFileOp (_ : Operands) (s : FloatSt × List Nat) : Option (Heap Nat × Nat) :=
+  textJunkM s.1.h s.1.t s.2
+
+def readFilePost (a : Operands) (m : A2.Mem) (s : FloatSt × List Nat) (r : Heap Nat × Nat)
+    (res : A2.Res) : Prop :=
+  floatNewPost a m s.1 r res
+
+/-- `nurl_read_file`, against A2's step: one fresh block holding the file's
+    text and its NUL, and what follows, which the node's buffer address
+    stands for; every other block as it was. -/
+theorem nurl_read_file_refines : Refines (fun a => .letv a.x (.new .int) a.rest) readFilePre
+    nurlReadFileOp readFilePost := by
+  refine ⟨fun P a m s ⟨hx, hs, hnz⟩ => ?_⟩
+  have hw := simS_wf hs
+  obtain ⟨r, hr, hr2, hl, hn, _, hoth, hres⟩ := textJunkM_ok s.1.h s.1.t s.2 hnz
+  have hfresh := st_fresh hs.2
+  have h1 : Sim s.1.ψ (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.1.h.mask s.1.st) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  refine ⟨r, _, hr, .one (.letv hx (.new (Or.inl rfl))), rfl, ?_⟩
+  have hne : ∀ b, s.1.h.live b = true → b ≠ s.1.h.nid := fun b hb e => by
+    rw [e, hw s.1.h.nid (Nat.le_refl _)] at hb; cases hb
+  have hkeep : ∀ b o src, TextAt s.1.h b o src → TextAt r.1 b o src := fun b o src ht => by
+    have hb := hne b ht.1
+    exact ht.at_ (by rw [hl]; simp [upd, hb]) (hoth b hb).2 (hoth b hb).1
+  have h2 := h1.allocB (d := m.nid + 1) (h' := r.1.mask s.1.st) (by simp [A2.upd])
+    (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+  refine ⟨upd s.1.ψ (m.nid + 1) (some r.2), ⟨by rw [hr2]; exact h2, fun b hb => ?_⟩, rfl,
+    by rw [hr2]; exact hres, hkeep⟩
+  show b < r.1.nid
+  have := hs.2 b hb; omega
+
+/-- (AGORA-1187) `nurl_argv_count` (`runtime_core.c` §4): the number of
+    arguments the process was given, `g_argc`, read; nothing of the heap read
+    or changed. Its state is that number. -/
+def argcPre (a : Operands) (m : A2.Mem) (_ : Nat) : Prop := m.st a.x = none
+
+def nurlArgvCountOp (_ : Operands) (n : Nat) : Option Nat := some n
+
+def argcPost (a : Operands) (m : A2.Mem) (_ : Nat) (_ : Nat) (res : A2.Res) : Prop :=
+  anyBound a m res
+
+/-- `nurl_argv_count`, against A2's step: a number A2 does not track, the
+    heap unchanged. -/
+theorem nurl_argv_count_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) argcPre
+    nurlArgvCountOp argcPost :=
+  ⟨fun P a m n hx => ⟨n, _, rfl, anyBound_run P a m hx 0, 0, rfl⟩⟩
+
 /-! ### `nurl_str_to_int` (AGORA-1170)
 
 `stdlib/core/string.nu`'s `nurl_str_to_int`, NURL code since AGORA-1170 (it
@@ -3174,7 +3269,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing", .proved (.of chan_try_recv_refines)⟩,
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .proved (.of chan_close_refines)⟩,
-  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float and nurl_argv_get proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
+  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float, nurl_argv_get and nurl_argv_count proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
@@ -3221,6 +3316,12 @@ def summaryTable : List SummaryRow := [
     "C runtime (stdlib/runtime_core.c): one fresh block of the double's shortest round-tripping decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_float_refines)⟩,
   ⟨"nurl_argv_get", false, "(.letv x (.new .int) rest)", "B.nurl_argv_get_refines", .proved,
     "C runtime (stdlib/runtime_core.c): one fresh block of the argument's text (empty out of range) and its NUL, every other block as it was (its index is read by a statement before this one)", .proved (.of nurl_argv_get_refines)⟩,
+  ⟨"slice_of_str", false, "(.letv x (.var s) rest)", "B.slice_of_str_refines", .proved,
+    "stdlib/core/slice.nu over libc strlen: the text's pointer and its length, every read inside its block, heap unchanged (owned text is handed to it as a view first)", .proved (.of slice_of_str_refines)⟩,
+  ⟨"nurl_read_file", false, "(.letv x (.new .int) rest)", "B.nurl_read_file_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): one fresh block, through nurl_alloc, of the file's bytes and a NUL, the text its bytes up to the first NUL; every other block as it was; on an open or read error the process ends (its path is read by a statement before this one)", .proved (.of nurl_read_file_refines)⟩,
+  ⟨"nurl_argv_count", false, "(.letv x (.expr .any) rest)", "B.nurl_argv_count_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): the number of arguments the process was given, heap unchanged", .proved (.of nurl_argv_count_refines)⟩,
   ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat3_refines", .proved,
     "stdlib/core/string.nu over libc strlen/memcpy: three texts read in bounds; a fresh NUL-terminated block of all three, or the shared empty string; sources intact (each argument is read by a statement before this one)", .proved (.of nurl_str_cat3_refines)⟩,
   ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat4_refines", .proved,
