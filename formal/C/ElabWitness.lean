@@ -132,11 +132,12 @@ def pRes : Prog := [
 theorem elab_res : elabIR (encIR irRes) = some (pRes, .letcall 0 2 [] .skip) :=
   elabIs_sound _ _ _ (by decide +kernel)
 
-/-- Outside the subset, `none`: a `Vec` of strings; a call of a library
-    function outside it; a statement block left open. -/
+/-- In the subset (AGORA-1187): a `Vec` of strings, `tyR`'s element by the
+    type its name names. Outside it, `none`: a call of a library function
+    outside it; a statement block left open. -/
 example : (elabS [["fn", "main", "i64", "0", "1", "a.nu", "0", ""],
     ["v", "0", "1", "1", "1", "2", "-1", "v", "%Vec__String"],
-    ["scope"], ["ret", "c"], ["end"], ["endfn"]]).isNone := by decide +kernel
+    ["scope"], ["ret", "c"], ["end"], ["endfn"]]).isSome := by decide +kernel
 example : (elabS [["fn", "main", "i64", "0", "1", "a.nu", "0", ""],
     ["scope"], ["eval", "call", "vec_pop__i64", "1", "c"], ["ret", "c"], ["end"], ["endfn"]]).isNone := by
   decide +kernel
@@ -301,10 +302,10 @@ def bodyText : SIR := [["let", "0", "use", "c"], ["let", "1", "use", "c"], ["ass
 example : (elabS (irM (vsText "i8*") bodyText [])).isNone := by decide +kernel
 example : (elabS (irM (vsText "%String") bodyText [])).isSome := by decide +kernel
 
-/-- Outside the subset: a `Vec` of `Vec`s, and a `let` of a `vec_push` (the
-    translator lowers it by falling through to a call). -/
+/-- In the subset (AGORA-1187): a `Vec` of `Vec`s. Outside it: a `let` of a
+    `vec_push` (the translator lowers it by falling through to a call). -/
 example : (elabS (irM [["v", "0", "1", "1", "1", "1", "-1", "v", "%Vec__Vec__i64"]] [["ret", "c"]]
-    [])).isNone := by decide +kernel
+    [])).isSome := by decide +kernel
 example : (elabS (irM (vsVec ++ [["v", "2", "2", "1", "0", "1", "-1", "", "void"]])
     (bodyVec ++ [["let", "2", "call", "vec_push__i64", "2", "v1", "c"], ["ret", "c"]]) [])).isNone := by
   decide +kernel

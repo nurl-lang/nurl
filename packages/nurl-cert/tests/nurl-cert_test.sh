@@ -426,7 +426,7 @@ echo "== 2. tampering"
 # the translator's, and its ledger row the one a downgraded bundle must
 # have, part 2b. Since step 9 every certify program of A2's is in the
 # subset, so it is the selftest's own: tests/outside_elab.nu, a Vec of
-# Strings)
+# Strings given an owner through a cursor)
 P="$TMP/t"; mkdir -p "$P"
 cp packages/nurl-cert/tests/outside_elab.nu "$P/prog.nu"
 build_prog "$P/prog.nu" "$P/prog" > /dev/null 2>&1 || bad "the program builds"
@@ -570,15 +570,17 @@ else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; f
 fresh
 # (another program whose one function Drops.lean cannot tell from this one's
 # but by its variable count: its main, like this one's, does not embed, and
-# for the same reason, its String's temporary handed to the push, so both
-# say so alike, AGORA-1127; one more variable, `n`)
+# for the same reason, its String's owner handed to the push through a
+# cursor, so both say so alike, AGORA-1127; one more variable, `n`)
 cat > "$P/other.nu" <<'EOF'
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
 @ main → i {
     : ( Vec String ) t ( vec_new [String] )
-    ( vec_push [String] t ( string_from `another string held in a Vec of Strings` ) )
+    : String o ( string_from `another string held in a Vec of Strings` )
+    : ~ String s o
+    ( vec_push [String] t s )
     : i n ( vec_len [String] t )
     ^ n
 }
@@ -597,12 +599,12 @@ swap_hash
 # (AGORA-1127) Drops.lean's slot maps are Program.lean's numbering of the
 # variables (each term's `nvars`): a term whose counts are not the
 # bundle's fails a plain verify there
-grep -q "nvars := 6 }" "$B/Program.lean" && grep -q "nvars := 7 }" "$P/w/Program.lean" \
-    || bad "the swapped term's variable count is not the bundle's (6 and 7)"
+grep -q "nvars := 8 }" "$B/Program.lean" && grep -q "nvars := 9 }" "$P/w/Program.lean" \
+    || bad "the swapped term's variable count is not the bundle's (8 and 9)"
 expect_fail "another program's term with other counts, every hash updated: Drops.lean's maps" "Drops.lean is what the Phase D extractor makes"
 # The same term with the bundle's own count: the maps agree, and only
 # --rebuild sees the term is not the source's
-sed -i 's/nvars := 7 }/nvars := 6 }/' "$P/w/Program.lean"; swap_hash
+sed -i 's/nvars := 9 }/nvars := 8 }/' "$P/w/Program.lean"; swap_hash
 if "$C" verify "$P/w" --formal "$ROOT/formal" > /dev/null 2>&1; then
     echo "  note  another program's term with its hash updated passes a plain verify (the translation ledger row)"
 fi

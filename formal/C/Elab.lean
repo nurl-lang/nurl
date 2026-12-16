@@ -915,7 +915,15 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
     else if t == kI8p || t == kString then some (.vec .int)
     else
       let cs := wordOf t
-      if prefixN vecTyB cs then (elemTy (cs.drop 6)).map .vec
+      if prefixN vecTyB cs then
+        match elemTy (cs.drop 6) with
+        | some e => some (.vec e)
+        | none =>
+          -- (AGORA-1187) any other element: the type its name names, `%`
+          -- before it (`__lean_ty` of the type argument: `%Vec__String`'s
+          -- `.vec (.vec .int)`, a `Vec` of structs)
+          if (cs.drop 6).isEmpty then none
+          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).map .vec
       else if prefixN sliceTyB cs && intTyB (cs.drop 8) then some (.slice .int)
       else match cs with
         | 123 :: _ =>
@@ -1081,7 +1089,7 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
 
 example : tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
     tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Vec__String") = none := by decide +kernel
+    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
@@ -3767,37 +3775,49 @@ def sinkParamB (c : Ctx) (callee : CoreFn) (j : Nat) : Bool :=
     read of the view, as nurlc copies it (`__nurl_sinkstr`); (AGORA-1054)
     an owned capture handed to a declared `sink` is
     a copy made first (its binding and loop, bound around the statement:
-    `wrapCopies`). -/
+    `wrapCopies`). (AGORA-1187) A field that holds a number is its
+    projection (`fieldTemp`, the translator's `__field_temp`), its bindings
+    in the third list, bound around the call inside the copies. -/
 def argsS (c : Ctx) (callee : CoreFn) :
-    Nat → List W → M (List ArgS × List (Nat × Rhs × Stmt))
-  | _, [] => pure ([], [])
+    Nat → List W → M (List ArgS × List (Nat × Rhs × Stmt) × List (Nat × Rhs))
+  | _, [] => pure ([], [], [])
   | j, op :: ops => do
     let vp := viewParamB (sumOf c.tops callee.name) callee j
-    let (a, cp) ← (if op == kC then
+    let (a, cp, fp) ← (if hasSlash op then
+               -- (the field's own type: a number, or an enum of numbers with
+               -- no destructor, as `__int_ty` / `__scalar_enum` read it)
+               (if (match fieldAt c.cl c.rvars op with
+                    | some (_, _, _, _, ft) => intTy ft ||
+                        (scalarEnumB c.cl.tyls ft && !(c.cl.dts.any (·.1 == ft)))
+                    | none => false) then do
+                  let (fp, y) ← fieldTemp c op
+                  pure (⟨y, none, none, false, none⟩, [], fp)
+                else M.fail)
+             else if op == kC then
                (if tyD callee.rvars j kEmpty == kI8p then do
                   let x ← M.fresh
-                  if vp then pure (⟨x, none, none, true, none⟩, [])
-                  else pure (⟨x, some x, none, false, none⟩, [])
+                  if vp then pure (⟨x, none, none, true, none⟩, [], [])
+                  else pure (⟨x, some x, none, false, none⟩, [], [])
                 else do
                   let x ← M.litTemp
-                  pure (⟨x, none, none, false, none⟩, []))
+                  pure (⟨x, none, none, false, none⟩, [], []))
              else do
                let k ← M.lift (vref op)
                if envOwnSink c callee j k then do
                  let (cc, cp) ← envOwnCopy c k
-                 pure (⟨cc, none, none, false, none⟩, cp)
+                 pure (⟨cc, none, none, false, none⟩, cp, [])
                else
                  let a := argVar c callee j k
                  if vp && c.vl k == some (.vec .int) then do
                    let tv ← M.fresh
-                   pure (⟨tv, none, some a, false, none⟩, [])
+                   pure (⟨tv, none, some a, false, none⟩, [], [])
                  else if c.views.contains k && tyD callee.rvars j kEmpty == kI8p && sinkParamB c callee j then do
                    let rd ← M.fresh
                    let cp ← M.fresh
-                   pure (⟨cp, some cp, none, false, some (rd, a)⟩, [])
-                 else pure (⟨a, none, none, false, none⟩, []))
-    let (as, cps) ← argsS c callee (j + 1) ops
-    pure (a :: as, cp ++ cps)
+                   pure (⟨cp, some cp, none, false, some (rd, a)⟩, [], [])
+                 else pure (⟨a, none, none, false, none⟩, [], []))
+    let (as, cps, fps) ← argsS c callee (j + 1) ops
+    pure (a :: as, cp ++ cps, fp ++ fps)
 
 /-- Each element with its index, from `n`. -/
 def idxFrom {α : Type} : Nat → List α → List (Nat × α)
@@ -3824,15 +3844,15 @@ def cloToSink (c : Ctx) (callee : CoreFn) (j : Nat) (op : W) : Bool :=
 
 /-- `call f n args…` of a function of the program: its index, and the
     arguments. -/
-def callS (c : Ctx) : List W → M (Nat × List ArgS × List (Nat × Rhs × Stmt))
+def callS (c : Ctx) : List W → M (Nat × List ArgS × List (Nat × Rhs × Stmt) × List (Nat × Rhs))
   | fname :: n :: args => do
     if natOf n != some args.length then M.fail
     if intrinsicName fname then M.fail
     let fi ← M.lift (indexOf (c.prog.map (·.name)) fname)
     let callee ← M.lift (nth? c.prog fi)
     if (idxFrom 0 args).any fun e => cloToSink c callee e.1 e.2 then M.fail
-    let (as, cps) ← argsS c callee 0 args
-    pure (fi, as, cps)
+    let (as, cps, fps) ← argsS c callee 0 args
+    pure (fi, as, cps, fps)
   | _ => M.fail
 
 /-- The call `x := f(args)` then `body`, the text arguments' buffers bound
@@ -4014,7 +4034,11 @@ def viewP (ok : Bool) (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
 def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
   if prefixN vecNewB fb then
-    match ops, elemTy (fb.drop 9) with
+    -- (AGORA-1187) an element of another type: the type its name names
+    -- (`__vec_elem`: a `String`, a struct)
+    match ops, (match elemTy (fb.drop 9) with
+        | some e => some e
+        | none => if (fb.drop 9).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 9))) with
     | [], some el => do
         let x ← xfS x0
         pure ([], newS c x el rest)
@@ -4024,9 +4048,21 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
     | [o0, o1], none => do
       let v ← argvarS c o0
       let y ← argvarS c o1
-      match elemTy (fb.drop 10) with
+      -- (AGORA-1187) an element of another type: the type its name names
+      -- (`__vec_elem`: a `String`, a struct), pushed as it is; where the
+      -- translator may move an owner through a cursor over it
+      -- (`__mv_operand`, which reads the push's line), refused (stricter)
+      let el := match elemTy (fb.drop 10) with
+        | some e => some e
+        | none => if (fb.drop 10).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 10))
+      let cur := match vref o1 with
+        | some k => (match lastVar c.rvars k with
+            | some (_, _, _, irty) => (startsW irty vecTyB || irty == kString) && (mvRoot c 64 k).isSome
+            | none => false)
+        | none => false
+      match el with
       | some .int => pure ([], seqS (.push v y) rest)
-      | some _ =>
+      | some (.slice _) =>
         -- raw text pushed where it is held in a value: the Vec keeps a
         -- view of it (owned text is viewed first); no literal
         if o1 == kC then M.fail
@@ -4036,6 +4072,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
             pure ([], .letv tt (.view y) (seqS (.push v tt) rest))
           | some _ => pure ([], seqS (.push v y) rest)
           | none => M.fail
+      | some _ => if cur || o1 == kC then M.fail else pure ([], seqS (.push v y) rest)
       | none => M.fail
     | _, _ => M.fail
   else if prefixN vecLenB fb then lenP c ops x0 rest
@@ -4555,9 +4592,9 @@ def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option
     else if keptFresh c fname args then M.fail
     else if lendsWholeB (sumOf c.tops fname) && !lentTakenOk c fname args xc then M.fail
     else do
-      let (fi, as, cps) ← callS c ws
+      let (fi, as, cps, fps) ← callS c ws
       let x ← xfS x0
-      pure (wrapCopies cps (letcallS x fi as rest))
+      pure (wrapCopies cps (wrapPre fps (letcallS x fi as rest)))
   | _ => M.fail
 
 /-! ### Closures (step 6) -/
