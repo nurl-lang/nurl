@@ -3707,8 +3707,9 @@ def releasesB (tyls : List (List W)) (t : W) : Bool :=
     type that has something to release (`releasesB`), named by exactly one
     statement but the `let` that binds it (a word `v<k>` or `v<k>/…`, or
     `drop k`), and does that one move it whole: into another binding
-    (`let j use vk`, `assign vj use vk`) or into an option's or a result's
-    literal (`let j agg T 1 vk`)? -/
+    (`let j use vk`, `assign vj use vk`; not a `: ~` cursor `j`, which
+    borrows it) or into an option's or a result's literal
+    (`let j agg T 1 vk`)? -/
 def payloadTakenB (tyls : List (List W)) (rvars : List (Nat × Nat × Nat × W)) (body : List (List W))
     (k : Nat) : Bool :=
   releasesB tyls (tyD rvars k kEmpty) &&
@@ -3717,7 +3718,19 @@ def payloadTakenB (tyls : List (List W)) (rvars : List (Nat × Nat × Nat × W))
      | w0 :: w1 :: _ => w0 == kDrop && idOf w1 == some k
      | _ => false) || l.any fun w => rootOf w == some k
   match named with
-  | [[w0, _, w2, w3]] => (w0 == kLet || w0 == kAssign) && w2 == kUse && vref w3 == some k
+  | [[w0, w1, w2, w3]] =>
+    -- (…but not a `: ~` cursor bound to it, `let j use vk` of a named
+    -- mutable `j`: a borrow of it, as `rhsS` binds one, the option left whole)
+    let cur := w0 == kLet &&
+      (match idOf w1 with
+       | some j => (match lastVar rvars j with
+         | some (_, kd, fd, _) => kd == 1 && bitB fd 0
+         | none => false)
+       | none => false) &&
+      (match lastVar rvars k with
+       | some (_, kk, _, _) => kk == 0 || kk == 1
+       | none => false)
+    (w0 == kLet || w0 == kAssign) && w2 == kUse && vref w3 == some k && !cur
   | [w0 :: _ :: w2 :: w3 :: w4 :: w5 :: _] =>
     w0 == kLet && w2 == kAgg && w3 == kT && w4 == kOne && vref w5 == some k
   | _ => false

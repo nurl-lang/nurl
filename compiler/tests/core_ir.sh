@@ -232,6 +232,14 @@ if grep -qE '^ty	%Rc__Tally	[0-9]+	[^	]*s	' "$WORK/ls.core"; then
 else
     note "a handle over the program's own state is not marked s" "ok"
 fi
+# …nor one whose state holds a value with a `% Drop` the program wrote for
+# a type the library declares (the impl's file decides, not the type's).
+(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/program_drop_of_a_library_type.nu) 2> /dev/null | grep -E '^ty	%Rc__Mutex	' > "$WORK/pdl.core"
+if [ -s "$WORK/pdl.core" ] && ! grep -qE '^ty	%Rc__Mutex	[0-9]+	[^	]*s	' "$WORK/pdl.core"; then
+    note "a state holding a program-written % Drop is not marked s" "ok"
+else
+    bad "a state holding a program-written % Drop is not marked s" "$(cat "$WORK/pdl.core")"
+fi
 # …nor one given raw text as its type argument (a view of the program's
 # memory): `( Shared s )`.
 (cd "$ROOT" && "$NURLC" --emit-core packages/nurl-cert/tests/shared_handle_of_a_view_left_out.nu) 2> /dev/null | grep -E '^ty	%Shared__str	' > "$WORK/lsr.core"

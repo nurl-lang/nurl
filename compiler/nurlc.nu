@@ -114779,13 +114779,13 @@ unsafe @ __hmemo_close s key i mark b r → v {
     ? | == ( nurl_str_get ty 0 ) 123 == ( nurl_str_get ty 0 ) 91 { ^ F } {}
     // (A number.)
     ? != ( nurl_str_get ty 0 ) 37 { ^ T } {}
+    // (A `% Drop` is the library's code only where the library wrote it:
+    // the file of the impl itself, `dropfile##`, not the type's - a program
+    // may write `% Drop` for a type the library declares.)
+    ? & ( __has_user_drop ty ) ! ( bck_trusted_file ( nurl_sym_get2 g_impl_name_syms `dropfile##` ty ) ) { ^ F } {}
     ? ( seq ty `%String` ) { ^ T } {}
     ? ! ( __core_lib_ty ty ) { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
-    // (A `% Drop` the library wrote for a struct of its own is the
-    // library's code, as __ty_sealed reads it; one for an instance of a
-    // generic, or of a struct the program wrote, may be the program's.)
-    ? & ( __has_user_drop ty ) ! ( bck_trusted_file ( nurl_sym_get2 g_vis_syms sname `__src_file` ) ) { ^ F } {}
     ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
         ^ ( __lib_state_closed ( __vec_elem_llvm ty ) lib )
     } {}
@@ -129432,7 +129432,12 @@ unsafe @ scan_impl_decl i lex i syms → v {
                         ( __note_sig_raw mangled ( nurl_lex_src_slice lex __sig0 - ( nurl_lex_cur_start lex ) __sig0 ) )
                         ( __coherence_register lex mname impl_llvm impl_nurl tname )
                         ( nurl_sym_def g_impl_name_syms key impl_mangle )
-                        ? & ( seq tname `Drop` ) ( seq mname `drop` ) { = g_user_drop_seen 1 = g_drop_gen + g_drop_gen 1 } {}
+                        ? & ( seq tname `Drop` ) ( seq mname `drop` ) {
+                            = g_user_drop_seen 1 = g_drop_gen + g_drop_gen 1
+                            // (AGORA-1304: the file the `% Drop` is written
+                            // in, whoever declared the type: __lsc_walk)
+                            ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `dropfile##` impl_llvm ) ( vis_current_src_file ) )
+                        } {}
                         ( nurl_sym_def g_impl_name_syms ( nurl_str_cat mname `__impl_seen` ) `1` )
                         ( nurl_sym_def syms mangled ret_ty )
                         ( nurl_sym_def syms ( nurl_str_cat mangled `__nurlfn` ) `1` )

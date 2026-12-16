@@ -1566,8 +1566,9 @@ $ `coreir.nu`
 // (AGORA-1304) Is variable `k` of function `p`, of a type that has
 // something to release (its `ty` line's drops start `1`), named by exactly
 // one statement but the `let` that binds it, and does that one move it
-// whole: into another binding (`let j use vk`, `assign vj use vk`) or into
-// an option's or a result's literal (`let j agg T 1 vk`)? No `drop k`, no
+// whole: into another binding (`let j use vk`, `assign vj use vk`; not a
+// `: ~` cursor `j`, which borrows it) or into an option's or a result's
+// literal (`let j agg T 1 vk`)? No `drop k`, no
 // other word `vk` or `vk/…`. (C.Elab's payloadTakenB.)
 @ __payload_taken TlMod m i p i k → b {
     : i ti ( core_ty_index . m ir ( __vtyd m p k `` ) )
@@ -1588,7 +1589,15 @@ $ `coreir.nu`
         }
         ? hit {
             = named + named 1
-            ? & & == nw 4 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) & ( __vref ( __wd m p l 3 ) ) == ( __pint_from ( __wd m p l 3 ) 1 ) k { = moved T } {}
+            ? & & == nw 4 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) & ( __vref ( __wd m p l 3 ) ) == ( __pint_from ( __wd m p l 3 ) 1 ) k {
+                // (…but not a `: ~` cursor bound to it, `let j use vk` of a
+                // named mutable `j`: a borrow of it, as __rhs binds one, the
+                // option left whole)
+                : i dj ( __nid ( __wd m p l 1 ) )
+                : i kk ( __vkind m p k )
+                : b cur & & & ( __eq ( __wd m p l 0 ) `let` ) == ( __vkind m p dj ) 1 != 0 & ( __vflags_raw m p dj ) 1 | == kk 0 == kk 1
+                ? ! cur { = moved T } {}
+            } {}
             ? & & >= nw 6 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) & & ( __eq ( __wd m p l 3 ) `T` ) ( __eq ( __wd m p l 4 ) `1` ) & ( __vref ( __wd m p l 5 ) ) == ( __pint_from ( __wd m p l 5 ) 1 ) k { = moved T } {}
         } {}
         = l + l 1
