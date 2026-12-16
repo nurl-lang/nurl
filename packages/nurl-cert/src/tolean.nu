@@ -3816,7 +3816,7 @@ $ `coreir.nu`
 // The loop that gives `x`, a fresh `Vec` of element type `el` (A2's
 // spelling), a copy of `y`'s elements, read in order: a number or a view
 // pushed as it is, a `Vec` copied in its turn (a `String`'s text is a
-// `Vec` of numbers), a struct copied part by part (AGORA-1187,
+// `Vec` of numbers), a struct or an enum copied in its turn (AGORA-1187,
 // __deep_copy). Another element type: F (not translated).
 @ __copy_loop TlMod m inout TlSt t i x i y s el → !String String {
     : i ix ( __fresh t )
@@ -3825,7 +3825,7 @@ $ `coreir.nu`
     ? | ( __eq el `.int` ) ( __sw el `(.slice ` ) {
         = body ( __f2 `(.push % %)` ( string_data ( __ns x ) ) ( string_data ( __ns e ) ) )
     } {
-        ? ( __sw el `(.prod ` ) {
+        ? | ( __sw el `(.prod ` ) ( __sw el `(.sum ` ) {
             : i x2 ( __fresh t )
             : String ps ( __f2 `(.push % %)` ( string_data ( __ns x ) ) ( string_data ( __ns x2 ) ) )
             = body \ ( __deep_copy m t x2 e el ( string_data ps ) )
@@ -3870,11 +3870,15 @@ $ `coreir.nu`
     ^ j
 }
 
-// A type of numbers, buffers and structs of them, with no view and no
-// closure in it (AGORA-1187; C.Elab's plainTy).
+// A type of numbers, buffers, structs and enums of them, with no view and
+// no closure in it (AGORA-1187; C.Elab's plainTy).
 @ __plain s ty → b {
     ? ( __eq ty `.int` ) { ^ T } {}
     ? ( __sw ty `(.vec ` ) { ^ ( __plain ( string_data ( __sl ty 6 -1 ) ) ) } {}
+    ? ( __sw ty `(.sum ` ) {
+        : i se ( __term_end ty 6 )
+        ^ & ( __plain ( string_data ( __sl ty 6 se ) ) ) ( __plain ( string_data ( __sl ty + se 1 -1 ) ) )
+    } {}
     ? ! ( __sw ty `(.prod ` ) { ^ F } {}
     : i ae ( __term_end ty 7 )
     ^ & ( __plain ( string_data ( __sl ty 7 ae ) ) ) ( __plain ( string_data ( __sl ty + ae 1 -1 ) ) )
@@ -3945,7 +3949,10 @@ $ `coreir.nu`
     ? ( __sw ty `(.sum ` ) {
         // (an enum: `x` declared before its value, `.undef`, as a value
         // join's; the tag tested, the payload lent (`.getl`, `.getr`),
-        // copied in its turn and put back in the same variant)
+        // copied in its turn and put back in the same variant; not in the
+        // values mode, whose `F.VRhs` has no owner bound before its value,
+        // as `__rhs` refuses one)
+        ? g_tl_vals { ^ @ !String String { F ( __u m . t p `an owner bound before its value` ) } } {}
         : i se ( __term_end ty 6 )
         : String sa ( __sl ty 6 se )
         : String sb ( __sl ty + se 1 -1 )
@@ -9269,7 +9276,7 @@ $ `coreir.nu`
             : ~ i z 0
             ~ < z ( slice_len [u] rv ) { ? == ( slice_byte rv z ) 40 { = np + np 1 } {} = z + z 1 }
             ? & ( __sw rt `(.vec ` ) == np 1 { = made ( __f1 `(.new %)` ( string_data ( __sl rt 6 -1 ) ) ) } {
-                : i mn ? | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __made_n rt ) -1
+                : i mn ? | | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __sw rt `(.vec ` ) ( __made_n rt ) -1
                 ? < mn 0 { ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) } } {}
                 = nm + 1 mn
             }

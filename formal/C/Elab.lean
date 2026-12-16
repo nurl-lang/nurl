@@ -6104,12 +6104,13 @@ example : cloTysB (strs [["ty", "%W", "3", "1-d---", "W", "A", "0", "F", "2", "x
     cloTysB (strs [["ty", "%W", "1", "0-----", "W", "A", "0", "F", "2", "x", "i64", "y", "i64", "V", "0"]])
       [] (bytesOf "{ i64 (i8*, %W)*, i8* }") = some [.int, .prod .int .int] := by decide +kernel
 
-/-- (AGORA-1187) A type of numbers, buffers and structs of them, with no
+/-- (AGORA-1187) A type of numbers, buffers, structs and enums of them, with no
     view and no closure in it (`__plain`). -/
 def plainTy : Ty → Bool
   | .int => true
   | .vec el => plainTy el
   | .prod a b => plainTy a && plainTy b
+  | .sum a b => plainTy a && plainTy b
   | _ => false
 
 /-- (AGORA-1187) How many variables `madeLet` binds for a fresh value of
@@ -6159,6 +6160,7 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
       | .int => some (Stmt.assign ns (.expr (.lit 0)), ns + 1)
       | .vec .int => some (Stmt.assign ns (.new .int), ns + 1)
       | .prod _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | .vec _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
       | _ => none)
     -- (AGORA-1054) its parameters' modes and what they are left holding,
     -- its codes' (the type's union)
