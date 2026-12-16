@@ -3088,9 +3088,11 @@ selftest's four kinds of mutation (an operator, a constant, a branch, a
 loop cut to one round), each refused somewhere. What a program prints is
 part of the claim: a print is an event (`F.runO`, `F.runO_fst`; the
 model's `F.M` keeps its output across a panic). A print is taken to write
-all of its text: the runtime's printers and libc's puts do not report a
-write the system cuts short or refuses, and the model has no such outcome,
-so the claim's sentence says each write is taken to complete. Today it covers numbers,
+all of its text. The runtime's printers discard what their writes answer;
+libc's puts answers EOF on a write error it detects, but a program that
+drops its answer, and output stdio buffers past the call, go unchecked; and
+the model has no such outcome. So the claim's sentence says each write is
+taken to complete. Today it covers numbers,
 `Vec`s of numbers at the library's interface, `if`, loops with `break` and
 `continue`, early returns, calls, a function that calls itself (its model
 takes a depth, which its callers give as `2 ^ 64`), and the runtime's
