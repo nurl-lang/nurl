@@ -1,0 +1,3 @@
+### Performance
+
+- **nurlc's ownership engine gives a vector its first room at the size it asks for** (AGORA-1297). An engine word vector grew from 8 words by doubling. The per-function summaries ask for a program's whole function list at once: 9,361 words on `compiler/tests/fat_fs.nu`. Doubling overshot that to 16,384 words, past glibc's 128 KB mmap threshold, and peak RSS rose 128 KB. A vector's first room is now what it asks for plus a quarter, at least 8 words; it doubles after that. Measured with `setarch -R`: `fat_fs` peak RSS 12,400 → 12,256 KB, below the 12,316 KB of the compiler before AGORA-1275. Self-compile 184,744 → 184,728 KB. Instructions are unchanged within 0.01 %.
