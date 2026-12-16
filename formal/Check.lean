@@ -83,6 +83,7 @@ run_cmd liftTermElabM do
     ("vec_new__", ``B.vecNewOp), ("vec_push__", ``B.vecPushOp), ("vec_len__", ``B.vecLenOp),
     ("vec_at__", ``B.vecAtOp), ("vec_free__", ``B.vecFreeOp), ("vec_clear__", ``B.vecClearOp),
     ("vec_truncate__", ``B.vecTruncOp), ("vec_reserve__", ``B.vecReserveOp), ("vec_with_cap__", ``B.vecWithCapOp),
+    ("box_new__", ``B.boxNewOp), ("box_get__", ``B.boxGetOp),
     ("vec_shrink_to_fit__", ``B.vecShrinkOp), ("vec_set__", ``B.vecSetOp),
     ("vec_put__", ``B.vecPutOp), ("slice_from_vec__", ``B.sliceFromVecOp),
     ("slice_len__", ``B.sliceLenOp), ("string_from", ``B.stringFromOp),

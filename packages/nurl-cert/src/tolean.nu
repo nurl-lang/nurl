@@ -1377,6 +1377,16 @@ $ `coreir.nu`
 // Is `ty` a type the standard library defines (its `ty` line's `l`), or
 // one with no `ty` line? Its raw pointers are the library's to manage, not
 // views of text (AGORA-1101).
+// (AGORA-1299) Is `ty` the standard library's `Box T` (`%Box__T`, its `ty`
+// line's base `Box`, one type argument, the library's drops)?
+@ __std_box TlMod m s ty → b {
+    ? ! ( __sw ty `%Box__` ) { ^ F } {}
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ F } {}
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    ^ & & ( __eq ( string_data . ct base ) `Box` ) == ( vec_len [String] . ct targs ) 1 ( __has ( string_data . ct drops ) `l` )
+}
+
 @ __lib_ty TlMod m s ty → b {
     : i k ( core_ty_index . m ir ty )
     ? < k 0 { ^ T } {}
@@ -1510,6 +1520,9 @@ $ `coreir.nu`
 // (AGORA-1187) Is variable `k` of function `p` named by no statement but
 // the `let` that binds it: no word `v<k>` or `v<k>/…`, and no `drop k`?
 // (Each by the number its word parses to: `v01` names variable 1.)
+// (AGORA-1299) …but an option's `None` made of it, `let y agg F 1 vk` of an
+// option `y` (an early return `\` of a `None`): that `None` is made of a
+// temporary, its payload not read (__rhs's `agg`; C.Elab's payloadNoneB).
 @ __unnamed TlMod m i p i k → b {
     : i nl ( __nl m p )
     : ~ i l 0
@@ -1517,6 +1530,11 @@ $ `coreir.nu`
         : i nw ( __nw m p l )
         ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { ^ F } {}
         : ~ i j 0
+        ? & & >= nw 6 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `agg` ) & ( __eq ( __wd m p l 3 ) `F` ) ( __eq ( __wd m p l 4 ) `1` ) {
+            ? & ( __vref ( __wd m p l 5 ) ) >= ( __nid ( __wd m p l 1 ) ) 0 {
+                ? & == ( __pint_from ( __wd m p l 5 ) 1 ) k ( __opt_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) ) { = j 6 } {}
+            } {}
+        } {}
         ~ < j nw {
             : s w ( __wd m p l j )
             ? == ( __root_id w ) k { ^ F } {}
@@ -1525,6 +1543,27 @@ $ `coreir.nu`
         = l + l 1
     }
     ^ T
+}
+
+// (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), an
+// option's `None` payload: bound by `let k payload vY F 0` of an option
+// `vY`, and named nowhere else but in an option's `None` made of it
+// (__unnamed)? __rhs binds it to the `None` side, a number (`.getl`), so
+// its own type is not asked. (C.Elab's nonePayB.)
+@ __none_pay TlMod m i p i k → b {
+    ? ! ( __eq ( __vtyd m p k `-` ) `` ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ b found F
+    : ~ i l 0
+    ~ & ! found < l nl {
+        ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
+            ? & & ( __eq ( __wd m p l 4 ) `F` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) {
+                ? ( __opt_ty ( __vtyd m p ( __pint_from ( __wd m p l 3 ) 1 ) `` ) ) { = found T } {}
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ & found ( __unnamed m p k )
 }
 
 @ __is_result s ty → b {
@@ -1777,7 +1816,9 @@ $ `coreir.nu`
     // %NetErr): an integer, its tag; not one with a destructor, which is
     // A2's `Ty.dtor` (below)
     ? & ( __scalar_enum m t2 ) ! ( __dtor_has m t2 ) { ^ @ !String String { T ( string_from `.int` ) } } {}
-    ? ( __sw t2 `%Vec__` ) {
+    // (AGORA-1299) the standard library's `Box T` (stdlib/core/box.nu): a
+    // block of one `T`, A2's `Vec` of one element (B.box_new_refines)
+    ? | ( __sw t2 `%Vec__` ) ( __std_box m t2 ) {
         : String inner ( __from t2 6 )
         \ ( __no_clo ( string_data inner ) )
         // (AGORA-1187: a data enum met again below holds its own type
@@ -5044,6 +5085,26 @@ $ `coreir.nu`
         : String st ( __f3 `(.ite .any (.letv % (.new %) %) .panic)` ( string_data ( __ns y ) ) ( string_data el ) ( string_data ( __seq ( string_data body ) ( string_data sr ) ) ) )
         ^ ( __ok ( __wrap pre ( string_data st ) ) )
     } {}
+    ? & & ( __sw f `box_new__` ) == n 1 ( __std_box m ( string_data ( __pct ( string_data ( __f1 `Box__%` ( string_data ( __from f 9 ) ) ) ) ) ) ) {
+        // (AGORA-1299) `box_new x`: vec_new's node with the value pushed
+        // (B.box_new_refines; C.Elab's intrBoxP). Raw text in a box is
+        // refused (a view a Box would keep), and so is a literal of
+        // anything but a number.
+        : String el \ ( __vec_elem m t f `box_new__` )
+        ? ( __sw ( string_data el ) `(.slice` ) { ^ @ !String String { F ( __u m p `raw text in a Box` ) } } {}
+        : s yop ( __opw m t r off 3 n 0 )
+        ? & ( __eq yop `c` ) ! ( __eq ( string_data el ) `.int` ) { ^ @ !String String { F ( __u m p `a literal boxed` ) } } {}
+        = x ( __xf t x )
+        : ~ i y 0
+        ? ( __vref yop ) { = y \ ( __mv_operand m t yop ? < r 0 - -1 r r ) } { = y \ ( __argvar m t yop ) }
+        ^ ( __ok ( __f4 `(.letv % (.new %) %)` ( string_data ( __ns x ) ) ( string_data el ) ( string_data ( __seq ( string_data ( __f2 `(.push % %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) ) ) rest ) ) `` ) )
+    } {}
+    ? & & & ( __sw f `box_get__` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) ( __std_box m ( string_data ( __pct ( string_data ( __f1 `Box__%` ( string_data ( __from f 9 ) ) ) ) ) ) ) {
+        // (AGORA-1299) `box_get b`: element 0 lent (B.box_get_refines)
+        = x ( __xf t x )
+        : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
+        ^ ( __ok ( __f3 `(.letv % (.at % (.lit 0)) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
+    } {}
     ? & & ( __sw f `vec_push__` ) == n 2 == x ( __nil ) {
         : i v \ ( __argvar m t ( __opw m t r off 3 n 0 ) )
         : s yop ( __opw m t r off 3 n 1 )
@@ -5782,6 +5843,8 @@ $ `coreir.nu`
     : String got \ ( __intrinsic m t r off rest ( __nil ) )
     ? > ( string_len got ) 0 { ^ @ !String String { T got } } {}
     : i fi ( __mget . m names f )
+    // (AGORA-1299: a null or zeroed Box, no stub: __box_unvalued)
+    ? & < fi 0 ( __box_unvalued f ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a null or zeroed Box (%)` f ) ) ) } } {}
     ? < fi 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `call of %, not in the program` f ) ) ) } } {}
     ? ( __lends_whole m f ) {
         : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
@@ -7683,7 +7746,9 @@ $ `coreir.nu`
         = j 0
         ~ < j no {
             : i oj ( vec_at [i] order j )
-            ? | ( __in . t slo oj ) ( __in . t slp oj ) { : String _s \ ( __vlean m t oj ) } { : String _l \ ( __lean_ty m t ( __vty m p oj ) ) }
+            // (AGORA-1299: an option's `None` payload of no type, a number:
+            // __none_pay)
+            ? | ( __in . t slo oj ) ( __in . t slp oj ) { : String _s \ ( __vlean m t oj ) } { ? ! ( __none_pay m p oj ) { : String _l \ ( __lean_ty m t ( __vty m p oj ) ) } {} }
             = j + j 1
         }
     } {}
@@ -9353,6 +9418,8 @@ $ `coreir.nu`
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}
+    // (AGORA-1299) the standard library's `Box T`: `box_new`, `box_get`
+    ? | ( __sw f `box_new__` ) ( __sw f `box_get__` ) { ^ T } {}
     ? | | >= ( __host_num f ) 0 ( __host_vec_read f ) ( __eq f `canvas_open` ) { ^ T } {}
     ^ | ( __eq f `thread_join` ) ( __eq f `slice_byte` )
 }
@@ -9435,7 +9502,15 @@ $ `coreir.nu`
 // from the core IR (`__fn_sig_init` + `__fn_params` + `__fn_lends`), and a
 // body `(.seq s .panic)` whose `Stmt.calls` and `Stmt.hasThru` match the real
 // body's. Returns F if any part of the signature or body cannot be classified.
+// (AGORA-1299) Is `f` the standard library's `box_null` or `box_zero`: a
+// null Box, or one whose value is zero bytes? No node of one value of its
+// type stands for it, which a `Box` is taken for (B.box_new_refines): it
+// gets no stub, so a call of it is refused, not assumed. (C.Elab's
+// boxUnvaluedB.)
+@ __box_unvalued s f → b { ^ | ( __sw f `box_null__` ) ( __sw f `box_zero__` ) }
+
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
+    ? ( __box_unvalued ( __name m p ) ) { ^ @ !String String { F ( __u m p `stub: a null or zeroed Box` ) } } {}
     // (AGORA-1091) a raw-text parameter the function keeps (its summary's
     // `keeps`, not taken as a `sink`): the translation reads it as a `sink`,
     // where nurlc's code keeps a view and the caller's binding releases the

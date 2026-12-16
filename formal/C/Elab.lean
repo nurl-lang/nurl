@@ -742,6 +742,25 @@ def sharedPay (tyls : List (List W)) (t : W) : Option W :=
     | kTy :: name :: _ => if name == t then none else acc
     | _ => acc) none
 
+/-- (AGORA-1299) `Box` and `%Box__`. -/
+def kBoxW : W := enc "Box"
+def boxPfxB : List Nat := bytesOf "%Box__"
+
+/-- (AGORA-1299, the translator's `__std_box`) Is `t` the standard library's
+    `Box T`: a type named `%Box__…` whose last `ty` line has base `Box`, one
+    type argument, and a library drop (`l`)? -/
+def boxStdB (tyls : List (List W)) (t : W) : Bool :=
+  prefixN boxPfxB (wordOf t) &&
+  (tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: base :: kA :: na :: _ =>
+        if name == t then base == kBoxW && natOf na == some 1 && (wordOf drops).contains 108 else acc
+    | kTy :: name :: _ => if name == t then false else acc
+    | _ => acc) false)
+
+example : boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%Box__E") = true ∧
+    boxStdB [["ty", "%Box__E", "0", "1c------", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%Box__E") = false ∧
+    boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%E") = false := by decide +kernel
+
 /-- (AGORA-1187) A payload a cell may hold, as `__cell_pay_ok` reads its
     text: built of numbers, buffers, pairs, sums, lock and cell shares
     (no view, no closure, no guard, no destructor value: `Ty.ok` of
@@ -929,6 +948,15 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           -- (AGORA-1187) any other element: the type its name names, `%`
           -- before it (`__lean_ty` of the type argument: `%Vec__String`'s
           -- `.vec (.vec .int)`, a `Vec` of structs)
+          if (cs.drop 6).isEmpty then none
+          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).map .vec
+      -- (AGORA-1299) the standard library's `Box T`: a block of one `T`,
+      -- A2's `Vec` of one element (`B.box_new_refines`), its element read
+      -- as a `Vec`'s
+      else if boxStdB tyls t then
+        match elemTy (cs.drop 6) with
+        | some e => some (.vec e)
+        | none =>
           if (cs.drop 6).isEmpty then none
           else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).map .vec
       else if prefixN sliceTyB cs && intTyB (cs.drop 8) then some (.slice .int)
@@ -1226,6 +1254,14 @@ def vecNewB : List Nat := [118, 101, 99, 95, 110, 101, 119, 95, 95]
 /-- (AGORA-1187) `vec_with_cap__`. -/
 def vecWithCapB : List Nat := [118, 101, 99, 95, 119, 105, 116, 104, 95, 99, 97, 112, 95, 95]
 def vecPushB : List Nat := [118, 101, 99, 95, 112, 117, 115, 104, 95, 95]
+/-- (AGORA-1299) `box_new__`, `box_get__`: the standard library's `Box T`. -/
+def boxNewB : List Nat := [98, 111, 120, 95, 110, 101, 119, 95, 95]
+def boxGetB : List Nat := [98, 111, 120, 95, 103, 101, 116, 95, 95]
+/-- (AGORA-1299) `box_null__`, `box_zero__`: no stub (`boxUnvaluedB`). -/
+def boxNullB : List Nat := [98, 111, 120, 95, 110, 117, 108, 108, 95, 95]
+def boxZeroB : List Nat := [98, 111, 120, 95, 122, 101, 114, 111, 95, 95]
+example : boxNewB = bytesOf "box_new__" ∧ boxGetB = bytesOf "box_get__" ∧
+    boxNullB = bytesOf "box_null__" ∧ boxZeroB = bytesOf "box_zero__" := by decide +kernel
 def vecLenB : List Nat := [118, 101, 99, 95, 108, 101, 110, 95, 95]
 def vecFreeB : List Nat := [118, 101, 99, 95, 102, 114, 101, 101, 95, 95]
 def vecAtB : List Nat := [118, 101, 99, 95, 97, 116, 95, 95]
@@ -1394,7 +1430,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     canvasMouseXB, canvasMouseYB, canvasMouseBtnB], []),
   (0x69647561, [audioLevelB, audioBinB, audioBinCountB, audioPeakBinB, audioCentroidB,
     audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], []),
-  (0x73747570, [putsB], [])]
+  (0x73747570, [putsB], []),
+  (0x5f786f62, [], [boxNewB, boxGetB])]
 
 /-- The exact names, and the prefixes, of every family. -/
 def intrinsicExact : List (List Nat) := intrinsicFam.flatMap (·.2.1)
@@ -1407,7 +1444,7 @@ def lo4 : List Nat → Nat
 
 /-- The families' keys are their names' first four bytes, and the two
     lists are the names `__intrinsic_` tests. -/
-example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts"].map
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts", "box_"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
 example : intrinsicExact = [
     "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
@@ -1426,7 +1463,7 @@ example : intrinsicPrefix = [
     "vec_truncate__", "vec_reserve__", "vec_shrink_to_fit__", "vec_set__", "vec_put__",
     "vec_with_cap__", "slice_from_vec__", "slice_len__",
     "chan_send__", "chan_recv__", "chan_new__", "chan_try_recv__", "chan_close__",
-    "Channel_share__"].map bytesOf := by decide +kernel
+    "Channel_share__", "box_new__", "box_get__"].map bytesOf := by decide +kernel
 
 /-- Is `f` a library call the translator makes a construct of, by its
     name's bytes against every name (`intrinsicName_eq`: this is the test
@@ -3576,12 +3613,42 @@ def rootOf (w : W) : Option Nat :=
     statement but the `let` that binds it: no word `v<k>` or `v<k>/…`, and
     no `drop k`? (Each by the number its word parses to: `v01` names
     variable 1.) -/
-def payloadNoneB (body : List (List W)) (k : Nat) : Bool :=
+def payloadNoneB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
   body.all fun l =>
     (match l with
      | w0 :: w1 :: _ => !(w0 == kDrop && idOf w1 == some k)
      | _ => true) &&
-    l.all fun w => rootOf w != some k
+    -- (AGORA-1299) …but an option's `None` made of it, `let y agg F 1 vk`
+    -- of an option `y` (an early return `\` of a `None`): that `None` is
+    -- made of a temporary, its payload not read (`rhsAgg`'s `F`), so the
+    -- words from the seventh on are asked
+    (match l with
+     | w0 :: w1 :: w2 :: w3 :: w4 :: w5 :: rest =>
+       if w0 == kLet && w2 == kAgg && w3 == kF && w4 == kOne && vref w5 == some k &&
+           (match idOf w1 with
+            | some y =>
+              let cs := wordOf (tyD rvars y kEmpty)
+              prefixN optHeadB cs && prefixN optTailRevB cs.reverse && !isResultB cs
+            | none => false) then
+         rest.all fun w => rootOf w != some k
+       else l.all fun w => rootOf w != some k
+     | _ => l.all fun w => rootOf w != some k)
+
+/-- (AGORA-1299, the translator's `__none_pay`) Is variable `k`, of no
+    type (`""`), an option's `None` payload: bound by `let k payload vY F 0`
+    of an option `vY`, and named nowhere else but in an option's `None`
+    made of it (`payloadNoneB`)? `rhsPayload` binds it to the `None` side,
+    a number (`.getl`), so its own type is not asked. -/
+def nonePayB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  body.any (fun l => match l with
+    | [w0, w1, w2, w3, w4, w5] =>
+      w0 == kLet && idOf w1 == some k && w2 == kPayload && w4 == kF && w5 == kZero &&
+        (match vref w3 with
+         | some y =>
+           let cs := wordOf (tyD rvars y kEmpty)
+           prefixN optHeadB cs && prefixN optTailRevB cs.reverse && !isResultB cs
+         | none => false)
+    | _ => false) && payloadNoneB rvars body k
 
 /-- `payload w vn z …` (`rhsS`): an option's payload where its `T` arm
     matched (`vn` is `T`), a result's error (`F`), or a data enum's
@@ -3636,7 +3703,7 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
         -- its `_` to the payload's slot, named nowhere else (`payloadNoneB`):
         -- the `None` side, a number, lent (the translator's same rule)
         else if prefixN optHeadB cs && prefixN optTailRevB cs.reverse &&
-            (match dest with | some d => payloadNoneB c.body d | none => false) then
+            (match dest with | some d => payloadNoneB c.rvars c.body d | none => false) then
           pure ([], .getl (c.var y))
         else M.fail
       | none => M.fail
@@ -4851,6 +4918,43 @@ def intrHostP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
   else if fb == canvasPresentB || fb == audioOutPushB then textOutP c ops x0 rest
   else M.fail
 
+/-- (AGORA-1299) The standard library's `Box T` calls (`intrP`): `box_new x`,
+    `vec_new`'s node with the value pushed (`B.box_new_refines`), and
+    `box_get b`, element 0 lent (`B.box_get_refines`), of a `Box` the
+    library defines (`boxStdB`). Raw text in a box, and an owner moved in
+    through a cursor over it, are refused (the translator's `__mv_operand`
+    takes the second: stricter). -/
+def intrBoxP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if !boxStdB c.cl.tyls (encB (boxPfxB ++ fb.drop 9)) then M.fail
+  else if prefixN boxNewB fb then
+    match ops, (match elemTy (fb.drop 9) with
+        | some e => some e
+        | none => if (fb.drop 9).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 9))) with
+    | [o], some el =>
+      let cur := match vref o with
+        | some k => (match lastVar c.rvars k with
+            | some (_, _, _, irty) => (startsW irty vecTyB || irty == kString) && (mvRoot c 64 k).isSome
+            | none => false)
+        | none => false
+      match el with
+      | .slice _ => M.fail
+      | _ =>
+        if cur || (o == kC && el != .int) then M.fail else do
+          let x ← xfS x0
+          let y ← argvarS c o
+          pure ([], .letv x (.new el) (seqS (.push x y) rest))
+    | _, _ => M.fail
+  else if prefixN boxGetB fb then
+    match ops with
+    | [o] =>
+      if o == kC then M.fail else do
+        let x ← xfS x0
+        let (fp, y) ← rdF c o
+        pure (fp, .letv x (.at y (.lit 0)) rest)
+    | _ => M.fail
+  else M.fail
+
 /-- A library call of the subset as A2's construct (`__intrinsic_`), into
     `x0` (`none`: no variable), then `rest`: `vec_new` (`.new`), `vec_push`
     (`.push`), `vec_len` and `string_len` (`.len`), `vec_free` and
@@ -4893,6 +4997,7 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   else if k == 0x766e6163 || k == 0x69647561 then intrHostP c (wordOf f) ops x0 rest
   -- (AGORA-1187) libc's `puts`: `nurl_println`'s write (`B.puts_refines`)
   else if k == 0x73747570 then (if wordOf f == putsB then textOutP c ops x0 rest else M.fail)
+  else if k == 0x5f786f62 then intrBoxP c (wordOf f) ops x0 rest
   else M.fail
 
 def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt := do
@@ -6201,7 +6306,9 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- (AGORA-1187: a slice literal's temporary and binding, an owned buffer)
   let slo := sliceLits (sliceArgOk prog tops) cl fn.rvars fn.body
   let slp := (List.range fn.np).filter (sliceParamOkB (sumOf tops fn.name) fn)
-  if !(fn.vars.all fun v => (slo.contains v.1 || slp.contains v.1 || (tyOf cl v.2.2.2).isSome) && v.1 ≤ idMax) then none
+  -- (AGORA-1299: an option's `None` payload of no type, a number: `nonePayB`)
+  if !(fn.vars.all fun v => (slo.contains v.1 || slp.contains v.1 || (tyOf cl v.2.2.2).isSome ||
+      (v.2.2.2 == kEmpty && nonePayB fn.rvars fn.body v.1)) && v.1 ≤ idMax) then none
   let rt ← tyOf cl fn.ret
   -- (a slice handed back views what it is handed: in the subset only as
   -- nurlc marks it lent, `lentSig`, AGORA-1193)
@@ -6454,12 +6561,21 @@ def tyHoldsClo : Ty → Bool
   | .int => false
   | .rv => false
 
+/-- (AGORA-1299, the translator's `__box_unvalued`) Is `f` the standard
+    library's `box_null` or `box_zero`: a null Box, or one whose value is
+    zero bytes? No node of one value of its type stands for it, which a
+    `Box` is taken for (`B.box_new_refines`): it gets no stub, so a call of
+    it is refused, not assumed. -/
+def boxUnvaluedB (f : W) : Bool := prefixN boxNullB (wordOf f) || prefixN boxZeroB (wordOf f)
+
 /-- Build a stub `Fn` for an assumed function (AGORA-1036): its signature
     from `fn`/`v`/`sum` (without requiring local variable types to be in the
     subset), and a body `.seq s .panic` whose `Stmt.calls` and `Stmt.hasThru`
     match the real body's. -/
 def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (tv : List Nat := []) :
     Option (Fn × List (Nat × Nat)) := do
+  -- (AGORA-1299) a null or zeroed Box: no stub (`boxUnvaluedB`)
+  if boxUnvaluedB fn.name then none
   -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
   -- `sink`): a stub's signature cannot say what it keeps (`__fn_stub`)
   let sk := sumOf tops fn.name

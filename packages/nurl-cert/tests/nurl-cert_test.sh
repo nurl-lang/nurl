@@ -2075,6 +2075,32 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/rjv.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("maybe","main")) else 1)' "$NC/raw_text_join_of_views.cert/manifest.json"
 then ok "a join of views: an option's String viewed in one arm, a literal in the other; every function proved (AGORA-1187)"
 else bad "a join of views (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/rjv.out"; fi
+# (AGORA-1299) The standard library's `Box T`, proved rows: `box_new` a block
+# of one value (B.box_new_refines), `box_get` its value lent
+# (B.box_get_refines); a Box of a struct and one of a number, and an option's
+# `None` handed back early by `\`: every function proved, the term the
+# kernel's own. examples/calculator.nu, a tree of Boxes of a recursive enum
+# (before: refused, its Box's pointer a raw string the library manages, and
+# its `box` a borrowed result, nurlc taking the enum to hold views): every
+# function proved too, the term the translator's (C.Elab refuses a recursive
+# enum: stricter).
+cp packages/nurl-cert/tests/box_of_values.nu "$NC/"
+"$C" certify "$NC/box_of_values.nu" "${CA[@]}" > "$NC/bxv.out" 2>&1; crc=$?
+"$C" verify "$NC/box_of_values.cert" --formal "$ROOT/formal" > "$NC/bxv.vout" 2>&1; vrc=$?
+"$C" certify examples/calculator.nu --out "$NC/calc.cert" "${CA[@]}" > "$NC/calc.out" 2>&1; ccr=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$ccr" = 0 ] && head -1 "$NC/bxv.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/bxv.out" \
+    && head -1 "$NC/calc.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("boxed","half","quarter","main")) else 1)' "$NC/box_of_values.cert/manifest.json" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("box","eval","print_result","main")) else 1)' "$NC/calc.cert/manifest.json"
+then ok "Box, proved rows: a Box of values and the calculator's tree, every function proved (AGORA-1299)"
+else bad "Box (AGORA-1299, certify rc $crc, verify rc $vrc, calculator rc $ccr)"; head -3 "$NC/bxv.out"; head -3 "$NC/calc.out"; fi
+# ...and a null Box (box_null), no node of one value: refused, not assumed.
+printf '$ `stdlib/core/box.nu`\n@ main → i {\n    : ( Box i ) b ( box_null [i] )\n    ^ 0\n}\n' > "$NC/bxn.nu"
+"$NURLC" --emit-core "$NC/bxn.nu" > "$NC/bxn.core" 2>/dev/null
+"$C" translate "$NC/bxn.core" > "$NC/bxn.out" 2>&1; trc=$?
+if [ "$trc" = 2 ] && grep -q "a null or zeroed Box (box_null__i64)" "$NC/bxn.out"
+then ok "a null Box: refused (AGORA-1299)"
+else bad "a null Box (AGORA-1299, translate rc $trc)"; tail -1 "$NC/bxn.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
