@@ -373,36 +373,6 @@ $ `tolean.nu`
     ^ F
 }
 
-// Is the literal `vt` binds (`(.letv X (.slit …`) named anywhere else as a
-// variable (`(.var X)`: a copy, a move, an alias)? Its sweep would then run
-// at that binding's end too, over a store F.sweepL_slit_alloc does not state.
-@ __fm_lit_copied String vt → b {
-    // (every literal the term binds: `(.letv X (.slit …` for each)
-    : ~ i from 0
-    ~ T {
-        : String tail ( string_substr vt from - ( string_len vt ) from )
-        : i a0 ( nurl_str_find ( string_data tail ) ` (.slit ` )
-        ? < a0 0 { ^ F } {}
-        : i a + from a0
-        // (the binding's variable: the word after the last `(.letv ` before it)
-        : String head ( string_substr vt 0 a )
-        : ~ i l -1
-        : ~ i f0 0
-        : ~ b more T
-        ~ more {
-            : String t2 ( string_substr head f0 - ( string_len head ) f0 )
-            : i f ( nurl_str_find ( string_data t2 ) `(.letv ` )
-            ? < f 0 { = more F } { = l + f0 f = f0 + + f0 f 1 }
-        }
-        ? < l 0 { ^ T } {}
-        : String x ( string_substr head + l 7 - ( string_len head ) + l 7 )
-        : String pat ( string_from `(.var ` ) ( string_push_str pat ( string_data x ) ) ( string_push_str pat `)` )
-        ? >= ( nurl_str_find ( string_data vt ) ( string_data pat ) ) 0 { ^ T } {}
-        = from + a 1
-    }
-    ^ F
-}
-
 // Which functions' equations take their store's blocks as premises: those
 // whose body binds a literal, and those that call one that does, however
 // deep (AGORA-1296). A fixpoint over the call graph: each round marks a
@@ -1332,7 +1302,10 @@ $ `tolean.nu`
     // (a copy of a literal's binding, and an allocation or a call beside a
     // literal, are not proved yet: their sweeps' frame needs more than the
     // split of the store's blocks, AGORA-1296)
-    ? & slitp ( __fm_lit_copied vt ) { ^ @ !String String { F ( string_from `a copy of the literal's binding` ) } } {}
+    // (an allocation beside a literal - a `Vec`, a fresh text, a push - is
+    // freed or checked through the literal's sweep at addresses between
+    // the store's next fresh one and the literal's, which F.BlkSplit at the
+    // store's does not cover yet; a call's frame says nothing of blocks)
     ? & slitp | | | >= ( nurl_str_find ( string_data vt ) `(.new ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.text ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.push ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.letcall ` ) 0 {
         ^ @ !String String { F ( string_from `another allocation or a call beside a literal` ) }
     } {}
@@ -1343,7 +1316,7 @@ $ `tolean.nu`
     : String ssf0 ( string_replace ( string_from ss ) `F.runO, ` ( string_data eqs ) )
     : String ssf ( string_from ( string_data ssf0 ) )
     ( string_push_str ssf `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw, F.Step.st, List.getElem?_cons_zero, List.getElem?_cons_succ` )
-    ? slitp { ( string_push_str ssf `, slitStore` ) } {}
+    ? slitp { ( string_push_str ssf `, slitStore, F.Val.isView` ) } {}
     // the callees' fields
     : ~ i q 0
     ~ < q ( vec_len [i] ev ) {

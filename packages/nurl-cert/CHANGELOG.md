@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`fmodel` proves the equation of a function that copies a literal's binding** (AGORA-1296 step 3): `F.Val.isView` is in the simp set of a literal-binding body, and the copy refusal is gone.
+
+### Added
+
 - **`fmodel` proves the equation of a function whose body binds two or more literals** (AGORA-1296 step 2). The frame of such a body is proved by the `sweep_frame` tactic, with `F.sweepL_view_alloc` and `F.BlkSplit`.
 
 ### Fixed
