@@ -1,0 +1,28 @@
+### Added
+
+- **nurl-cert translates a `vec_at` of an element that is not a number, where nurlc reads the element in place** (AGORA-1301).
+  - Before, any `vec_at` of a `String`, a `Vec`, a struct or another non-number element was left out (`vec_at of a non-scalar element`).
+  - A2's `at` already lends any element. nurlc's summary of `vec_at__T` says its result lends the Vec in part (`lkind=20`).
+  - The read is now `.at` wherever nurlc reads the element in place, by AGORA-1105's whitelist (`__lent_taken`): bound, read by a callee that neither takes nor changes it, or dropped.
+  - A `:` binding of the element is linked to no owner (`CORE_VF_UNLINKED`): codegen copies nothing into it and releases nothing through it. So for `vec_at` that flag no longer reads as "taken as owned".
+  - Still left out:
+    - an element stored, captured, handed to a `sink` or changed (nurlc copies it or changes the Vec's element);
+    - an element read out of a Vec given a new value in the function;
+    - an element handed back (`an element lent by vec_at__T handed back`): a function's lent result states a lend of its parameter's handle and buffer (`.view`, `.self`), not of an element inside the buffer.
+  - C.Elab stays stricter, so such programs carry the translator's term.
+  - Two nurl-cert selftest programs (packages/nurl-cert/tests, run by nurl-cert_test.sh; not certify programs, which all carry `Cert.elab`):
+    - `vec_string_elements_read_in_place` (accepted, every function proved);
+    - `vec_string_element_lent_to_a_call_that_clears_its_vec_refused` (refused by the verified checker, as nurlc refuses it).
+  - Coverage over holes, examples, tests and packages, against main eee9e53:
+    - unsupported 29074 → 28875 functions (576129 → 573888 lines);
+    - proved 716 → 727 (6086 → 6154 lines);
+    - conditional 3298 → 3290 (22603 → 22663 lines).
+    - 22 hole probes that nurlc rejects were accepted conditionally: the function that read the element was a stub whose summary hid the change. They are now refused by the checker, as nurlc refuses them.
+    - 20 programs go from unsupported to accepted.
+    - Six programs that run clean go from conditionally accepted to refused. Four are hole probes and two are compiler tests:
+      - `closure_pushing_into_its_parameter_beside_an_element_borrow_runs_clean`;
+      - the arena holders kept across pushes;
+      - `view_kept_in_an_inout_beside_a_lent_container_leaves_that_container_alone`;
+      - `bufio_reader_out_of_a_vec`;
+      - `udp_bind_ephemeral_distinct`.
+    - Why: A2's lend of an element depends on the Vec's buffer, so a push to the Vec, or a library handle element changed through the lend, ends it. nurlc copies a `String` element's handle and keeps it valid. The certificate is stricter there, never laxer.

@@ -2132,6 +2132,26 @@ if [ "$crc" = 0 ] && head -1 "$NC/jsd.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:json_str_data" in p else 1)' "$NC/jsd.cert/manifest.json"
 then ok "raw text pointing into an argument (json_str_data): assumed by a stub (AGORA-1187)"
 else bad "raw text pointing into an argument (AGORA-1187, certify rc $crc)"; head -3 "$NC/jsd.out"; fi
+# (AGORA-1301) A `vec_at` of an element that is not a number, read in
+# place: lent (A2's `at`), bound (a binding codegen links to no owner,
+# CORE_VF_UNLINKED, is a view) and read by callees that only read it; every
+# function proved, the term the translator's (C.Elab stays stricter). The
+# element lent to a call that clears its Vec is refused by the verified
+# checker, as nurlc refuses it: the lend still depends on the Vec.
+for n in vec_string_elements_read_in_place vec_string_element_lent_to_a_call_that_clears_its_vec_refused; do
+    cp "packages/nurl-cert/tests/$n.nu" "$NC/"
+done
+"$C" certify "$NC/vec_string_elements_read_in_place.nu" "${CA[@]}" > "$NC/vsr.out" 2>&1; crc=$?
+"$C" verify "$NC/vec_string_elements_read_in_place.cert" --formal "$ROOT/formal" > "$NC/vsr.vout" 2>&1; vrc=$?
+"$C" certify "$NC/vec_string_element_lent_to_a_call_that_clears_its_vec_refused.nu" "${CA[@]}" > "$NC/vsc.out" 2>&1; rrc=$?
+"$C" verify "$NC/vec_string_element_lent_to_a_call_that_clears_its_vec_refused.cert" --formal "$ROOT/formal" > "$NC/vsc.vout" 2>&1; rvrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/vsr.out" | grep -q "^accepted" \
+    && grep -q "M.safe proved" "$NC/vsr.out" && grep -q "M.leak proved" "$NC/vsr.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("len_at","main")) else 1)' "$NC/vec_string_elements_read_in_place.cert/manifest.json" \
+    && [ "$rrc" = 3 ] && [ "$rvrc" = 0 ] && grep -q "C.certOK2B is false" "$NC/vsc.out" \
+    && [ ! -e "$NC/vec_string_element_lent_to_a_call_that_clears_its_vec_refused.cert/Claims.lean" ]
+then ok "a vec_at of String and Vec elements read in place: lent, every function proved; lent to a call that clears its Vec, refused (AGORA-1301)"
+else bad "a vec_at of an element that is not a number (AGORA-1301, certify rc $crc / $rrc, verify rc $vrc / $rvrc)"; head -3 "$NC/vsr.out" "$NC/vsc.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

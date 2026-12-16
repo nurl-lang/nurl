@@ -5324,10 +5324,23 @@ $ `coreir.nu`
         ^ ( __ok ( __seq ( string_data ( __f1 `(.free %)` ( string_data ( __ns y ) ) ) ) rest ) )
     } {}
     ? & & ( __sw f `vec_at__` ) == n 2 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
-        // a bounds-checked element read; only a scalar element is translated
+        // a bounds-checked element read (A2's `at`, which lends the element
+        // in place). A number or a view is read out as it is. Any other
+        // element is lent (its summary's `lkind`: the Vec, in part), and
+        // read so only where nurlc reads it in place (AGORA-1301, with
+        // AGORA-1105's whitelist, `__lent_taken`): bound (a `:` binding of
+        // it is linked to no owner, CORE_VF_UNLINKED, and codegen copies
+        // nothing into it nor releases it), read by a callee that neither
+        // takes nor changes it, or dropped. Stored, captured, handed to a
+        // `sink` or changed, nurlc copies it or changes the Vec's element,
+        // and handed back it is a lend of the element, which a function's
+        // lent result does not state yet: left out. A Vec given a new value in the function is left out
+        // too, since nothing hands an unlinked binding the old one.
         : String el \ ( __vec_elem m t f `vec_at__` )
         ? ! | ( __eq ( string_data el ) `.int` ) ( __eq ( string_data el ) `(.slice .int)` ) {
-            ^ @ !String String { F ( __u m p `vec_at of a non-scalar element` ) }
+            : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
+            : String why ( __lent_taken m t r off f cx T )
+            ? > ( string_len why ) 0 { ^ @ !String String { F ( __u m p ( string_data why ) ) } } {}
         } {}
         : Pre pre ( __pre_new )
         : String i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
@@ -5763,8 +5776,10 @@ $ `coreir.nu`
 //   so (as a view: no owning flag), read by a callee that neither takes nor
 //   changes it, dropped, or handed back where the function's own result is
 //   lent. Bound as owned, assigned, stored, captured or handed to a `sink`,
-//   nurlc copies it or hands it over.
-@ __lent_taken TlMod m inout TlSt t i r i off s f i x → String {
+//   nurlc copies it or hands it over. With `unl` (`vec_at`'s element,
+//   AGORA-1301) a binding codegen linked to no owner is a view, not owned,
+//   and the element is not handed back.
+@ __lent_taken TlMod m inout TlSt t i r i off s f i x b unl → String {
     : i p . t p
     : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
     : i n ( __pcount ( __rw m t r off 2 ) )
@@ -5792,8 +5807,12 @@ $ `coreir.nu`
     }
     ? < x 0 { ^ ( string_new ) } {}
     // (…bound as a view: a destination with the owning flag takes the result
-    // as its own, which nurlc copies or hands over - AGORA-1116)
-    ? != 0 & ( __vflags_raw m p x ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
+    // as its own, which nurlc copies or hands over - AGORA-1116. With `unl`,
+    // a binding codegen linked to no owner, CORE_VF_UNLINKED, is a view:
+    // `vec_at`'s element, which codegen neither copies into it nor releases
+    // through it; a store replacing the Vec, which would hand such a binding
+    // nothing, is refused above)
+    ? & ! unl != 0 & ( __vflags_raw m p x ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
     // the variables holding the result: `x`, and what binds it by `use`
     : ( Vec i ) hold ( vec_new [i] )
     ( vec_push [i] hold x )
@@ -5806,7 +5825,7 @@ $ `coreir.nu`
                 : s op ( __wd m p l 3 )
                 ? & ( __vref op ) ( __in hold ( __pint_from op 1 ) ) {
                     : i y ( __pint ( __wd m p l 1 ) )
-                    ? != 0 & ( __vflags_raw m p y ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
+                    ? & ! unl != 0 & ( __vflags_raw m p y ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
                     ? ! ( __in hold y ) { ( vec_push [i] hold y ) = changed T } {}
                 } {}
             } {}
@@ -5829,6 +5848,11 @@ $ `coreir.nu`
                 ? & == k 1 ( __eq w0 `let` ) { = ok T } {}
                 ? & & == k 3 ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `use` ) { = ok T } {}
                 ? & == k 1 ( __eq w0 `drop` ) { = ok T } {}
+                // (`vec_at`'s element handed back, `unl`: the function's
+                // result lends its parameter's handle and buffer, `.view` and
+                // `.self` (__fn_sig_init), which an element's lend, through
+                // the buffer it lies in, is not; left out - AGORA-1301)
+                ? & & unl == k 1 ( __eq w0 `ret` ) { ^ ( __f1 `an element lent by % handed back` f ) } {}
                 ? & & == k 1 ( __eq w0 `ret` ) ! . t res_own { = ok T } {}
                 // (an argument of a call that only reads it)
                 : ~ i ci -1
@@ -5883,7 +5907,7 @@ $ `coreir.nu`
     ? < fi 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `call of %, not in the program` f ) ) ) } } {}
     ? ( __lends_whole m f ) {
         : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
-        : String why ( __lent_taken m t r off f cx )
+        : String why ( __lent_taken m t r off f cx F )
         ? > ( string_len why ) 0 { ^ @ !String String { F ( __u m p ( string_data why ) ) } } {}
     } {}
     // (AGORA-1187) a number read out of a field and handed on: the field's
