@@ -2,7 +2,7 @@
 
 - **`nurl_read_file`, `slice_of_str` and `nurl_argv_count` are proved library primitives** (AGORA-1187). Each has a row of `B.summaryTable` with its refinement theorem, and nurl-cert and C.Elab translate the calls.
   - `nurl_read_file`: one fresh block of the file's bytes and a NUL. The text is the bytes up to the first NUL, and the block may hold more after it (`B.textJunkM_ok`). On an open or read error the runtime ends the process.
-  - `slice_of_str`: the text's pointer and its `strlen`, every read inside the block. It is a copy of the view it is handed. Owned text is viewed first, as for any parameter that only reads it.
+  - `slice_of_str`: the text's pointer and its `strlen`, every read inside the block. It is a copy of the view it is handed. Owned text is viewed first, as for any parameter that only reads it, and a literal is its static text (`.slit`).
   - `nurl_argv_count`: a number, heap unchanged.
   - `examples/wordcount.nu` is now proved in full: 3 of 3 functions, where before its `main` was unsupported.
 

@@ -4602,12 +4602,20 @@ $ `coreir.nu`
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         ^ ( __ok ( __f3 `(.letv % (.view %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
     } {}
-    ? & & ( __eq f `slice_of_str` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
+    ? & ( __eq f `slice_of_str` ) == n 1 {
         // (AGORA-1187) the text's view, measured: a copy of a view argument;
         // owned text is handed to it as a view first, as to any parameter
-        // that only reads it (B.slice_of_str_refines; C.Elab's intrSliceP)
+        // that only reads it, and a literal is its static text (`Rhs.slit`,
+        // AGORA-1243), its bytes where the IR has them
+        // (B.slice_of_str_refines; C.Elab's intrSliceP)
         = x ( __xf t x )
         : s sop ( __opw m t r off 3 n 0 )
+        ? ( __isc sop ) {
+            : String lbs ( __vbytes_at m p ? < r 0 - -1 r r 0 )
+            ? & g_tl_vals == 0 ( string_len lbs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
+            : i lv ( __fresh t )
+            ^ ( __ok ( __f5 `(.letv % (.slit %) (.letv % (.var %) %))` ( string_data ( __ns lv ) ) ? == 0 ( string_len lbs ) `[]` ( string_data lbs ) ( string_data ( __ns x ) ) ( string_data ( __ns lv ) ) rest ) )
+        } {}
         : i y \ ( __rd m t sop fpre )
         : String ty \ ( __rd_ty m t sop )
         ? ( __eq ( string_data ty ) `(.slice .int)` ) {

@@ -4434,7 +4434,12 @@ def intrSliceP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest 
     -- (AGORA-1187) the text's view, measured: a copy of a view argument;
     -- owned text is handed to it as a view first (`B.slice_of_str_refines`)
     match ops with
-    | [o0] => if o0 == kC then M.fail else do
+    | [o0] => if o0 == kC then do
+        -- (a literal: its static text, `Rhs.slit`, of no bytes here)
+        let x ← xfS x0
+        let t ← M.fresh
+        pure ([], .letv t (.slit []) (.letv x (.var t) rest))
+      else do
         let x ← xfS x0
         let (fp, y) ← rdF c o0
         match rdTy c o0 with
