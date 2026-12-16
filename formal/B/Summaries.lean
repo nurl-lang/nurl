@@ -3020,6 +3020,16 @@ theorem nurl_str_float_refines : Refines (fun a => .letv a.x (.new .int) a.rest)
   show b < r.1.nid
   have := hs.2 b hb; omega
 
+/-- `nurl_argv_get` (`runtime_core.c` §4): a fresh block of `nurl_alloc`
+    holding the argument's text (C's, with no NUL) and its NUL, the empty
+    text out of range: the state's `t` (AGORA-1187). -/
+def nurlArgvGetOp (_ : Operands) (s : FloatSt) : Option (Heap Nat × Nat) := textStrM s.h s.t
+
+/-- `nurl_argv_get`, against A2's step: as `nurl_str_float`'s, of any text
+    with no NUL the process was given. -/
+theorem nurl_argv_get_refines : Refines (fun a => .letv a.x (.new .int) a.rest) floatNewPre
+    nurlArgvGetOp floatNewPost := nurl_str_float_refines
+
 /-! ### `nurl_str_to_int` (AGORA-1170)
 
 `stdlib/core/string.nu`'s `nurl_str_to_int`, NURL code since AGORA-1170 (it
@@ -3164,7 +3174,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing", .proved (.of chan_try_recv_refines)⟩,
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .proved (.of chan_close_refines)⟩,
-  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
+  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float and nurl_argv_get proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
@@ -3209,6 +3219,8 @@ def summaryTable : List SummaryRow := [
     "C runtime (stdlib/runtime_core.c): one fresh block of the number's decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_int_refines)⟩,
   ⟨"nurl_str_float", false, "(.letv x (.new .int) rest)", "B.nurl_str_float_refines", .proved,
     "C runtime (stdlib/runtime_core.c): one fresh block of the double's shortest round-tripping decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_float_refines)⟩,
+  ⟨"nurl_argv_get", false, "(.letv x (.new .int) rest)", "B.nurl_argv_get_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): one fresh block of the argument's text (empty out of range) and its NUL, every other block as it was (its index is read by a statement before this one)", .proved (.of nurl_argv_get_refines)⟩,
   ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat3_refines", .proved,
     "stdlib/core/string.nu over libc strlen/memcpy: three texts read in bounds; a fresh NUL-terminated block of all three, or the shared empty string; sources intact (each argument is read by a statement before this one)", .proved (.of nurl_str_cat3_refines)⟩,
   ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat4_refines", .proved,

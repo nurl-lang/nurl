@@ -2375,17 +2375,20 @@ static char **g_argv = NULL;
 void nurl_init(int argc, char **argv) { g_argc = argc; g_argv = argv; }
 
 /* argv accessors return heap copies — the process-owned argv pointers
- * must never be freed by NURL code's auto-drop. */
+ * must never be freed by NURL code's auto-drop. Each copy is a fresh
+ * block of nurl_alloc (the empty one too), as formal/B's model of the call
+ * allocates (B.nurl_argv_get_refines). */
+static const char *nurl__argv_copy(long long i) {
+    const char *src = (i < 0 || i >= g_argc) ? "" : g_argv[(int)i];
+    size_t n = strlen(src) + 1;
+    char *p = (char *)nurl_alloc((long long)n);
+    memcpy(p, src, n);
+    return p;
+}
 long long   nurl_argc(void)           { return (long long)g_argc; }
-const char* nurl_argv(long long i)    {
-    if (i < 0 || i >= g_argc) return strdup("");
-    return strdup(g_argv[(int)i]);
-}
+const char* nurl_argv(long long i)    { return nurl__argv_copy(i); }
 long long   nurl_argv_count(void)     { return (long long)g_argc; }
-const char* nurl_argv_get(long long i){
-    if (i < 0 || i >= g_argc) return strdup("");
-    return strdup(g_argv[(int)i]);
-}
+const char* nurl_argv_get(long long i){ return nurl__argv_copy(i); }
 
 void nurl_exit(long long code) { exit((int)code); }
 
