@@ -4946,6 +4946,57 @@ $ `coreir.nu`
         : String el \ ( __vec_elem m t f `vec_new__` )
         ^ ( __ok ( __new_s m t x ( string_data ( __f1 `.new %` ( string_data el ) ) ) rest ) )
     } {}
+    ? & & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) == n 1 {
+        // (AGORA-1187) of numbers (B.vec_with_cap_refines): the capacity
+        // read (a literal: nothing), then the size check's panic, or a fresh
+        // Vec bound as __new_s binds one (at `x`, or at its immediate move
+        // binding), grown at once through a borrow of it: vec_reserve's
+        // regrow, a push of the number `c` holds and a cut back to the
+        // length `k` read, through a borrow of a binding `.new` just made,
+        // so fresh (`edit false`). (C.Elab's withCapS.) Of another element
+        // it is a library function, assumed by a stub (C.Elab's vwcOtherB).
+        : String el \ ( __vec_elem m t f `vec_with_cap__` )
+        ? ! ( __eq ( string_data el ) `.int` ) { ^ @ !String String { F ( __u m p `vec_with_cap of a non-scalar element` ) } } {}
+        = x ( __xf t x )
+        : Pre pre ( __pre_new )
+        : String _o \ ( __operand m t ( __opw m t r off 3 n 0 ) T pre )
+        : i b ( __fresh t )
+        : i c ( __lit_temp t )
+        : i k ( __fresh t )
+        : ~ i y x
+        : ~ String sr ( string_from rest )
+        ( __ft_build m t )
+        : ~ b hit F
+        : ~ i j 0
+        ~ & ! hit < j ( vec_len [i] . t ft_mv ) { ? == ( __var t ( vec_at [i] . t ft_mv j ) ) x { = hit T } {} = j + j 1 }
+        ? & hit ( __sw rest `(.letv ` ) {
+            // (__new_s's fold: `rest` is `(.letv K (.var x) S)`)
+            : ( Slice u ) rr ( slice_of_str rest )
+            : i rn ( slice_len [u] rr )
+            : ~ i kk 7
+            : ~ b go T
+            ~ go { ? < kk rn { : i ch ( slice_byte rr kk ) ? & >= ch 48 <= ch 57 { = kk + kk 1 } { = go F } } { = go F } }
+            : String mid ( __f1 ` (.var %) ` ( string_data ( __ns x ) ) )
+            : ( Slice u ) ms ( slice_of_str ( string_data mid ) )
+            : i mn ( slice_len [u] ms )
+            ? & > kk 7 <= + + kk mn 1 rn {
+                : ~ b same T
+                : ~ i q 0
+                ~ & same < q mn { ? != ( slice_byte rr + kk q ) ( slice_byte ms q ) { = same F } {} = q + q 1 }
+                ? same {
+                    = y ( __pidx ( string_data ( __sl rest 7 kk ) ) )
+                    = sr ( __sl rest + kk mn - rn 1 )
+                } {}
+            } {}
+        } {}
+        : String body ( string_from `(.letv ` )
+        ( string_push_int body b ) ( string_push_str body ` (.borrow ` ) ( string_push_int body y ) ( string_push_str body `) (.letv ` )
+        ( string_push_int body k ) ( string_push_str body ` (.expr (.len ` ) ( string_push_int body b ) ( string_push_str body `)) (.seq (.edit false ` )
+        ( string_push_int body b ) ( string_push_str body ` (.push ` ) ( string_push_int body c ) ( string_push_str body `)) (.edit false ` )
+        ( string_push_int body b ) ( string_push_str body ` (.trunc (.var ` ) ( string_push_int body k ) ( string_push_str body `))))))` )
+        : String st ( __f3 `(.ite .any (.letv % (.new %) %) .panic)` ( string_data ( __ns y ) ) ( string_data el ) ( string_data ( __seq ( string_data body ) ( string_data sr ) ) ) )
+        ^ ( __ok ( __wrap pre ( string_data st ) ) )
+    } {}
     ? & & ( __sw f `vec_push__` ) == n 2 == x ( __nil ) {
         : i v \ ( __argvar m t ( __opw m t r off 3 n 0 ) )
         : s yop ( __opw m t r off 3 n 1 )
@@ -9250,8 +9301,8 @@ $ `coreir.nu`
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
     ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
-    ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
-    ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
+    ? | | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
+    ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}

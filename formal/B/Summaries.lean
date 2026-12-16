@@ -1203,6 +1203,130 @@ theorem vec_reserve_refines :
     obtain ⟨res, hrun, hpost⟩ := regrow_cases (P := P) hp hr' hc
     exact ⟨some (h', v'), res, by simp [vecReserveOp, heq, he], Run.iteAny hrun, hpost, hroom, hlen⟩
 
+/-- (AGORA-1187) `vec_with_cap` (`stdlib/core/vec.nu`): an empty control
+    block, `vec_new`'s node, whose buffer is grown at once to hold `n`
+    (`__vec_grow` of `n` on a block with no room: `vec_reserve`'s growth of
+    an empty `Vec`, its size check included). The A2 form: the size check's
+    panic first, else `vec_new`'s binding of `x` and `vec_reserve`'s regrow
+    of it (a push through a borrow of `x`, then a cut back), in `x`'s scope.
+    (The runtime allocates the 24-byte control block before the check, as
+    `vec_new` does: that block is not in the model.) -/
+def vecWithCapForm (a : Operands) : A2.Stmt :=
+  .ite .any (.letv a.x (.new a.T) (vecRegrowForm { a with v := a.x })) .panic
+
+/-- Before the call: `x`, `b` and `k` unbound and apart, the number `c`
+    holds bound (the push's operand), and the model's heap standing for the
+    store. `s` is the block map, the heap, the count `n` and the element's
+    size `z`. -/
+structure WithCapPre (a : Operands) (m : A2.Mem) (s : (Nat → Option Nat) × Heap A2.Val × Nat × Nat) :
+    Prop where
+  hx : m.st a.x = none
+  hs : Sim s.1 m.alloc m.nid s.2.1
+  hb : m.st a.b = none
+  hk : m.st a.k = none
+  hbk : a.b ≠ a.k
+  hxb : a.x ≠ a.b
+  hxk : a.x ≠ a.k
+  hxc : a.x ≠ a.c
+  hc : ∃ zc, m.st a.c = some ⟨false, some (.int zc)⟩
+
+/-- `vec_with_cap` as the runtime runs it: `vec_reserve`'s growth of an
+    empty control block (`reserveZ`); `none` inside is the size check's
+    panic. -/
+def vecWithCapOp (_ : Operands) (s : (Nat → Option Nat) × Heap A2.Val × Nat × Nat) :
+    Option (Option (Heap A2.Val × RVec)) :=
+  some (reserveZ s.2.2.2 s.2.1 vecNew s.2.2.1)
+
+/-- The store `vec_new`'s binding of `x` leaves (`vecNewPost`'s). -/
+def withCapMem (a : Operands) (m : A2.Mem) : A2.Mem :=
+  ({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 } : A2.Mem).set
+    a.x ⟨true, some (.node a.T m.nid (m.nid + 1) [])⟩
+
+/-- After it: the panic, from the store as it was, where a size check
+    refuses; else `vec_reserve`'s regrow of the new node, from the store
+    `vec_new` leaves, its result inside `x`'s scope. -/
+def WithCapPost (a : Operands) (m : A2.Mem) (s : (Nat → Option Nat) × Heap A2.Val × Nat × Nat)
+    (r : Option (Heap A2.Val × RVec)) (res : A2.Res) : Prop :=
+  match r with
+  | none => res = .panic m ∧ s.2.2.1 > 0 ∧
+      (countAdd 0 s.2.2.1 = none ∨ allocSize s.2.2.2 (growCap 0 (0 + s.2.2.1)) = none)
+  | some r => ∃ res2, vecRegrowPost { a with v := a.x } (withCapMem a m)
+        ⟨s.1, s.2.1, vecNew, a.T, m.nid, m.nid + 1, []⟩ r res2 ∧
+      (∀ M t, res2 = .ok M t → res = .ok M (.scope a.x t)) ∧ s.2.2.1 ≤ r.2.cap ∧ r.2.len = 0
+
+/-- `vec_with_cap__`, against A2's steps (AGORA-1187): `vec_new_refines`'s
+    binding, then `vec_reserve_refines`'s regrow of the new node, the
+    reserve's model run on `vec_new`'s empty control block. Where a size
+    check refuses, both sides panic before anything changes. -/
+theorem vec_with_cap_refines : Refines vecWithCapForm WithCapPre vecWithCapOp WithCapPost := by
+  refine ⟨fun P a m s hp => ?_⟩
+  obtain ⟨ψ, h, n, z⟩ := s
+  by_cases hpan : n > 0 ∧ (countAdd 0 n = none ∨ allocSize z (growCap 0 (0 + n)) = none)
+  · obtain ⟨hn, hck⟩ := hpan
+    have hroom : vecNew.cap - vecNew.len < n := by simp [vecNew]; omega
+    have hz : reserveZ z h vecNew n = none := by
+      rcases hck with hc | hc
+      · unfold reserveZ; rw [ite_eq_left ⟨hn, hroom⟩]; simp [vecNew, hc]
+      · exact reserveZ_size_overflow z ⟨hn, hroom⟩ (by simpa [vecNew] using hc)
+    exact ⟨none, .panic m, by simp [vecWithCapOp, hz], .more (.iteF .any) (.one .panic), rfl, hn, hck⟩
+  · -- `vec_new`'s binding
+    have hnew := vec_new_refines.run P { a with rest := vecRegrowForm { a with v := a.x } } m (ψ, h)
+      ⟨hp.hx, hp.hs⟩
+    obtain ⟨rv, res1, hop1, hrun1, hres1, hsim1, hvrel1⟩ := hnew
+    simp only [vecNewOp, Option.some.injEq] at hop1
+    subst hop1
+    have hm1 : res1 = .ok (withCapMem a m) (.scope a.x (vecRegrowForm { a with v := a.x })) := by
+      rw [hres1]; rfl
+    obtain ⟨zc, hzc⟩ := hp.hc
+    -- the regrow's precondition, on the new node
+    have hpre : vecRegrowPre { a with v := a.x } (withCapMem a m)
+        ⟨ψ, h, vecNew, a.T, m.nid, m.nid + 1, []⟩ := by
+      refine ⟨⟨a.x, .node a.T m.nid (m.nid + 1) [], zc, ?_⟩, ?_, hvrel1⟩
+      · refine ⟨?_, ?_, hp.hbk, ?_, ?_, .refl _, ?_, ?_, show m.nid ≠ m.nid + 1 by omega, ?_⟩
+        · simp [withCapMem, A2.Mem.set, A2.upd, Ne.symm hp.hxb, hp.hb]
+        · simp [withCapMem, A2.Mem.set, A2.upd, Ne.symm hp.hxk, hp.hk]
+        · exact .borrowOwn (t := a.T) (d := m.nid + 1) (es := []) (by simp [withCapMem, A2.Mem.set, A2.upd])
+        · simp [withCapMem, A2.Mem.set, A2.upd]
+        · simp [withCapMem, A2.Mem.set, A2.upd]
+        · simp [withCapMem, A2.Mem.set, A2.upd]
+        · simp [withCapMem, A2.Mem.set, A2.upd, Ne.symm hp.hxc, hzc]
+      · simpa [withCapMem, A2.Mem.set] using hsim1
+    have heq : reserveZ z h vecNew n = reserve h vecNew n := by
+      apply reserveZ_eq
+      by_cases hg : n > 0 ∧ vecNew.cap - vecNew.len < n
+      · refine .inr ⟨?_, ?_⟩
+        · cases hc : countAdd vecNew.len n
+          · exact absurd ⟨hg.1, .inl (by simpa [vecNew] using hc)⟩ hpan
+          · rfl
+        · cases hc : allocSize z (growCap vecNew.cap (vecNew.len + n))
+          · exact absurd ⟨hg.1, .inr (by simpa [vecNew] using hc)⟩ hpan
+          · rfl
+      · exact .inl hg
+    obtain ⟨h', v', he, hr', _, hroom, hlen, hcase⟩ :=
+      vec_reserve_agree (m := { (withCapMem a m) with alloc := h.live, nid := h.nid }) n ⟨rfl, rfl⟩
+        hpre.2.1.wf hpre.2.2.1
+    have hc : (v'.data = vecNew.data ∧ h'.live = h.live ∧ h'.nid = h.nid) ∨
+        (vecNew.data = none ∧ v'.data = some h.nid ∧
+          h'.live = upd h.live h.nid true ∧ h'.nid = h.nid + 1) ∨
+        (∃ b, vecNew.data = some b ∧ v'.data = none ∧
+          h'.live = upd h.live b false ∧ h'.nid = h.nid) ∨
+        (∃ b, vecNew.data = some b ∧ v'.data = some h.nid ∧
+          h'.live = upd (upd h.live b false) h.nid true ∧ h'.nid = h.nid + 1) := by
+      rcases hcase with ⟨hd, hl, hn⟩ | ⟨hnone, hd, hl, hn⟩ | ⟨d, hsome, hd, hl, hn⟩
+      · exact Or.inl ⟨hd, hl.symm, hn.symm⟩
+      · exact Or.inr (Or.inl ⟨hnone, hd, hl.symm, hn.symm⟩)
+      · exact Or.inr (Or.inr (Or.inr ⟨d, hsome, hd, hl.symm, hn.symm⟩))
+    obtain ⟨res2, hrun2, hpost2⟩ := regrow_cases (P := P) hpre hr' hc
+    obtain ⟨o, T, T', d', M, _, _, hres2, _⟩ := id hpost2
+    have hrun : Run P m (vecWithCapForm a) (.ok (M.set o ⟨true, some T'⟩) (.scope a.x a.rest)) := by
+      have h1 := hm1 ▸ hrun1
+      have h2 := (hres2 ▸ hrun2).scopeIn (x := a.x)
+      exact .more (.iteT (n := 1) .any Nat.one_ne_zero) (h1.trans h2)
+    refine ⟨some (h', v'), _, by simp [vecWithCapOp, heq, he], hrun, res2, hpost2, ?_, ?_, ?_⟩
+    · intro M0 t hres; rw [hres2] at hres; cases hres; rfl
+    · simpa [vecNew] using hroom
+    · simpa [vecNew] using hlen
+
 def vecShrinkOp (_ : Operands) (s : VecSt) : Option (Heap A2.Val × RVec) := shrinkToFit s.h s.rv
 
 /-- `vec_shrink_to_fit__`, against A2's steps (AGORA-1072).  The model
@@ -3239,7 +3363,7 @@ structure SummaryRow where
 /-- Every standard-library function that `tolean.nu` / `C.Elab` translates as
     an A2/A3 construct (the runtime's read-only calls among them, AGORA-1059). -/
 def summaryTable : List SummaryRow := [
-  -- Vec (11 proved)
+  -- Vec (12 proved)
   ⟨"vec_new__", true, "(.letv x (.new T) rest)", "B.vec_new_refines", .proved,
     "stdlib/core/vec.nu: empty RVec (data=none, len=0, cap=0)", .proved (.of vec_new_refines)⟩,
   ⟨"vec_push__", true, "(seqS (.push v e) rest)", "B.vec_push_refines", .proved,
@@ -3256,6 +3380,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/vec.nu: truncate to n, drops tail once", .proved (.of vec_truncate_refines)⟩,
   ⟨"vec_reserve__", true, "(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) .panic) rest)", "B.vec_reserve_refines", .proved,
     "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates, to hold at least len+n; or the size checks' panic, before anything changes", .proved (.of vec_reserve_refines)⟩,
+  ⟨"vec_with_cap__", true, "(.ite .any (.letv x (.new T) (seqS (.letv b (.borrow x) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) rest)) .panic)", "B.vec_with_cap_refines", .proved,
+    "stdlib/core/vec.nu: vec_new's empty control block grown at once to hold n (vec_reserve's growth of an empty Vec); or the size check's panic, before anything the model sees", .proved (.of vec_with_cap_refines)⟩,
   ⟨"vec_shrink_to_fit__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len", .proved (.of vec_shrink_to_fit_refines)⟩,
   ⟨"vec_set__", true, "(seqS (.letv b (.borrow v) (.edit thru b (.set i e))) rest)", "B.vec_set_refines", .proved,

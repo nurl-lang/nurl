@@ -1223,6 +1223,8 @@ def stringFromB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 
 def stringLenB : List Nat := [115, 116, 114, 105, 110, 103, 95, 108, 101, 110]
 def stringFreeB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 101, 101]
 def vecNewB : List Nat := [118, 101, 99, 95, 110, 101, 119, 95, 95]
+/-- (AGORA-1187) `vec_with_cap__`. -/
+def vecWithCapB : List Nat := [118, 101, 99, 95, 119, 105, 116, 104, 95, 99, 97, 112, 95, 95]
 def vecPushB : List Nat := [118, 101, 99, 95, 112, 117, 115, 104, 95, 95]
 def vecLenB : List Nat := [118, 101, 99, 95, 108, 101, 110, 95, 95]
 def vecFreeB : List Nat := [118, 101, 99, 95, 102, 114, 101, 101, 95, 95]
@@ -1379,7 +1381,7 @@ every name). -/
 
 def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x5f636576, [], [vecPushB, vecLenB, vecAtB, vecNewB, vecFreeB, vecClearB, vecTruncB,
-    vecReserveB, vecShrinkB, vecSetB, vecPutB]),
+    vecReserveB, vecShrinkB, vecSetB, vecPutB, vecWithCapB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB], []),
@@ -1422,14 +1424,14 @@ example : intrinsicExact = [
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
     "vec_truncate__", "vec_reserve__", "vec_shrink_to_fit__", "vec_set__", "vec_put__",
-    "slice_from_vec__", "slice_len__",
+    "vec_with_cap__", "slice_from_vec__", "slice_len__",
     "chan_send__", "chan_recv__", "chan_new__", "chan_try_recv__", "chan_close__",
     "Channel_share__"].map bytesOf := by decide +kernel
 
 /-- Is `f` a library call the translator makes a construct of, by its
     name's bytes against every name (`intrinsicName_eq`: this is the test
     `intrinsicName` makes)? -/
-def intrinsicNameL (f : W) : Bool :=
+def intrinsicNameL0 (f : W) : Bool :=
   intrinsicExact.any (· == wordOf f) || intrinsicPrefix.any (prefixN · (wordOf f))
 
 /-- The family of key `k`: its exact names and its prefixes. -/
@@ -1440,7 +1442,7 @@ def famOf (k : Nat) : List (Nat × List (List Nat) × List (List Nat)) →
 
 /-- Is `f` a library call the translator makes a construct of? Its family
     first, by number; then its bytes against that family's names. -/
-def intrinsicName (f : W) : Bool :=
+def intrinsicName0 (f : W) : Bool :=
   match famOf (f % 4294967296) intrinsicFam with
   | none => false
   | some x => x.1.any (· == wordOf f) || x.2.any (prefixN · (wordOf f))
@@ -1534,7 +1536,7 @@ theorem intrinsicFam_keys : intrinsicFam.all (fun e =>
 
 /-- The family test changes no answer: `intrinsicName` is the test of the
     name's bytes against every name of the two lists, for every word. -/
-theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
+theorem intrinsicName0_eq (f : W) : intrinsicName0 f = intrinsicNameL0 f := by
   have hall := intrinsicFam_keys
   rw [List.all_eq_true] at hall
   have key : ∀ e ∈ intrinsicFam, ∀ p ∈ e.2.1 ++ e.2.2, prefixN p (wordOf f) = true →
@@ -1545,11 +1547,11 @@ theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
     have hp' := h.2 p hp
     rw [prefixN_lo4 (p.take 4) hp'.1 f (prefixN_take 4 p _ hpre), hp'.2]
     exact h.1
-  cases hL : intrinsicNameL f with
+  cases hL : intrinsicNameL0 f with
   | true =>
-    simp only [intrinsicNameL, intrinsicExact, intrinsicPrefix, Bool.or_eq_true, List.any_eq_true,
+    simp only [intrinsicNameL0, intrinsicExact, intrinsicPrefix, Bool.or_eq_true, List.any_eq_true,
       List.mem_flatMap] at hL
-    unfold intrinsicName
+    unfold intrinsicName0
     rcases hL with ⟨p, ⟨e, he, hp⟩, hb⟩ | ⟨p, ⟨e, he, hp⟩, hb⟩
     · rw [key e he p (List.mem_append_left _ hp) (prefixN_of_beq p _ hb)]
       simp only [Bool.or_eq_true, List.any_eq_true]
@@ -1558,7 +1560,7 @@ theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
       simp only [Bool.or_eq_true, List.any_eq_true]
       exact Or.inr ⟨p, hp, hb⟩
   | false =>
-    unfold intrinsicName
+    unfold intrinsicName0
     cases hf : famOf (f % 4294967296) intrinsicFam with
     | none => rfl
     | some x =>
@@ -1568,15 +1570,31 @@ theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
       | false => simpa using hc
       | true =>
         exfalso
-        have : intrinsicNameL f = true := by
+        have : intrinsicNameL0 f = true := by
           simp only [Bool.or_eq_true, List.any_eq_true] at hc
-          simp only [intrinsicNameL, intrinsicExact, intrinsicPrefix, Bool.or_eq_true,
+          simp only [intrinsicNameL0, intrinsicExact, intrinsicPrefix, Bool.or_eq_true,
             List.any_eq_true, List.mem_flatMap]
           rcases hc with ⟨p, hp, hb⟩ | ⟨p, hp, hb⟩
           · exact Or.inl ⟨p, ⟨e, he, hp⟩, hb⟩
           · exact Or.inr ⟨p, ⟨e, he, hp⟩, hb⟩
         rw [hL] at this
         cases this
+
+/-- (AGORA-1187) `vec_with_cap` of an element other than a number: no
+    construct of the translation's (`withCapS` grows a `Vec` of numbers), a
+    library function like any other, assumed by a stub. -/
+def vwcOtherB (f : W) : Bool := prefixN vecWithCapB (wordOf f) && !intTyB ((wordOf f).drop 14)
+
+/-- Is `f` a library call the translator makes a construct of (by its
+    family, `intrinsicName0`), not a `vec_with_cap` of other than numbers? -/
+def intrinsicName (f : W) : Bool := intrinsicName0 f && !vwcOtherB f
+
+/-- …by its bytes against every name (`intrinsicNameL0`). -/
+def intrinsicNameL (f : W) : Bool := intrinsicNameL0 f && !vwcOtherB f
+
+/-- The family test changes no answer (`intrinsicName0_eq`). -/
+theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
+  simp only [intrinsicName, intrinsicNameL, intrinsicName0_eq]
 
 
 -- (Each name `intrP` tests is a name `intrinsicName` takes, since the two
@@ -2610,6 +2628,19 @@ def letvS (c : Ctx) (x : Nat) (r : Rhs) (rest : Stmt) : Stmt :=
     folded into its immediate move binding `y` via `letvS`. -/
 def newS (c : Ctx) (x : Nat) (el : Ty) (rest : Stmt) : Stmt :=
   letvS c x (.new el) rest
+
+/-- (AGORA-1187) `vec_with_cap` of numbers (`B.vec_with_cap_refines`): the
+    size check's panic, or a fresh `Vec` bound as `newS` binds one (at `x`,
+    or folded into its immediate move binding `y`), grown at once through a
+    borrow of it (`vec_reserve`'s regrow: a push of the number `cc` holds
+    and a cut back to the length `k` read): a borrow of a binding `.new`
+    just made, so fresh (`edit false`). -/
+def withCapS (c : Ctx) (x b k cc : Nat) (el : Ty) (rest : Stmt) : Stmt :=
+  let (y, s) : Nat × Stmt := match rest with
+    | .letv y (.var z) s => if z == x && c.mv.contains x then (y, s) else (x, rest)
+    | _ => (x, rest)
+  .ite .any (.letv y (.new el) (seqS (.letv b (.borrow y) (.letv k (.expr (.len b))
+    (.seq (.edit false b (.push cc)) (.edit false b (.trunc (.var k)))))) s)) .panic
 
 /-- Variable `k`'s flags (`__vflags`): its `v` line's, with `sink` (4) for
     a parameter the walk inferred taken over and not `inout` (2). -/
@@ -4232,7 +4263,6 @@ def readsWrap (c : Ctx) : List W → Stmt → M (List (Nat × Rhs) × Stmt)
     and `vec_new__…`: `string_new`, `string_with_cap`, `vec_with_cap__…`. -/
 def stringNewB : List Nat := [115, 116, 114, 105, 110, 103, 95, 110, 101, 119]
 def stringWithCapB : List Nat := [115, 116, 114, 105, 110, 103, 95, 119, 105, 116, 104, 95, 99, 97, 112]
-def vecWithCapB : List Nat := [118, 101, 99, 95, 119, 105, 116, 104, 95, 99, 97, 112, 95, 95]
 example : stringNewB = bytesOf "string_new" ∧ stringWithCapB = bytesOf "string_with_cap" ∧
     vecWithCapB = bytesOf "vec_with_cap__" := by decide +kernel
 
@@ -4413,6 +4443,19 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         let x ← xfS x0
         pure ([], newS c x el rest)
     | _, _ => M.fail
+  else if prefixN vecWithCapB fb then
+    -- (AGORA-1187) of numbers: the capacity read (a literal: nothing), then
+    -- `withCapS` (the translator's `vec_with_cap__` rule)
+    match ops with
+    | [o] =>
+      if !intTyB (fb.drop 14) then M.fail else do
+        let x ← xfS x0
+        let (pre, _) ← operandP c o
+        let b ← M.fresh
+        let cc ← M.litTemp
+        let k ← M.fresh
+        pure (pre, withCapS c x b k cc .int rest)
+    | _ => M.fail
   else if prefixN vecPushB fb then
     match ops, x0 with
     | [o0, o1], none => do

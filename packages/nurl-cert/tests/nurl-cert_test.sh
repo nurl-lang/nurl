@@ -2045,6 +2045,25 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/chrp.out" | grep -q "^accept
     && [ "$trc" = 2 ] && grep -q "a lending capture of type %Vec__String" "$NC/chrp_lend.out"
 then ok "a closure holding a raw parameter's view handed back, a String built through a fresh borrow, a view parameter copied back: every function proved; a lending capture of a Vec of Strings, not translated (AGORA-1187, AGORA-1298)"
 else bad "a closure holding a raw parameter's view (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/chrp.out"; tail -1 "$NC/chrp_lend.out"; fi
+# (AGORA-1187) `vec_with_cap` of numbers, a proved row (B.vec_with_cap_refines):
+# vec_new's binding grown at once (vec_reserve's regrow, through a fresh
+# borrow), or the size check's panic; every function proved, the term the
+# kernel's own (before: an assumed library function).
+cp packages/nurl-cert/tests/vec_with_cap_filled.nu "$NC/"
+"$C" certify "$NC/vec_with_cap_filled.nu" "${CA[@]}" > "$NC/vwc.out" 2>&1; crc=$?
+"$C" verify "$NC/vec_with_cap_filled.cert" --formal "$ROOT/formal" > "$NC/vwc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/vwc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/vwc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("squares","main")) else 1)' "$NC/vec_with_cap_filled.cert/manifest.json"
+then ok "vec_with_cap, a proved row: every function proved (AGORA-1187)"
+else bad "vec_with_cap (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/vwc.out"; fi
+# ...and of an element other than a number, a library function as before,
+# assumed by a stub: the program is accepted, conditionally.
+printf '$ `stdlib/core/vec.nu`\n$ `stdlib/core/string.nu`\n@ main → i {\n    : ~ ( Vec String ) v ( vec_with_cap [String] 2 )\n    ( vec_push [String] v ( string_from `a` ) )\n    ^ - ( vec_len [String] v ) 1\n}\n' > "$NC/vwc_s.nu"
+"$C" certify "$NC/vwc_s.nu" "${CA[@]}" > "$NC/vwc_s.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/vwc_s.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:vec_with_cap__String" in p else 1)' "$NC/vwc_s.cert/manifest.json"
+then ok "vec_with_cap of Strings: a library function, assumed (AGORA-1187)"
+else bad "vec_with_cap of Strings (AGORA-1187, certify rc $crc)"; head -3 "$NC/vwc_s.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
