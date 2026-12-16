@@ -499,6 +499,9 @@ $ `coreir.nu`
     // (AGORA-1187) the function's slice literals of numbers and their
     // bindings, each an owner of its buffer (__slice_lits)
     ( Vec i ) slo
+    // (AGORA-1187) the function's slice parameters of numbers it only reads
+    // an element or the length of (__slice_param_ok): views, `.slice .int`
+    ( Vec i ) slp
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -2241,6 +2244,7 @@ $ `coreir.nu`
         : String el ( __lit_slice_el m t ( __vty m . t p k ) )
         ^ @ !String String { T ( __f1 `(.vec %)` ( string_data el ) ) }
     } {}
+    ? ( __in . t slp k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
     // AGORA-1054: a lending capture is a view of its literal's parameter
     ? & & . t closure == ( __vkind m . t p k ) 3 ( __lends_cap m . t p k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
     // AGORA-1054: a run-once closure's value is of its interface's type
@@ -2855,6 +2859,19 @@ $ `coreir.nu`
         // bytes)
         ? g_tl_vals { ^ @ !String String { T ( __f1 `.text [.lit %]` ( string_data bs ) ) } } {}
         ^ @ !String String { T ( string_from `.new .int` ) }
+    } {}
+    ? & ( __eq k `use` ) ( __in . t slp ( __place_id w1 ) ) {
+        // (AGORA-1187) a slice parameter of numbers: its length, or an
+        // element read bounds-checked at an index the IR does not carry
+        // (__slice_param_ok)
+        : i y ( __var t ( __place_id w1 ) )
+        ? ( __ew w1 `/length` ) { ^ @ !String String { T ( __f1 `.expr (.slen %)` ( string_data ( __ns y ) ) ) } } {}
+        ^ @ !String String { T ( __f1 `.sat % .any` ( string_data ( __ns y ) ) ) }
+    } {}
+    ? & & ( __eq k `use` ) ( __ew w1 `/length` ) ( __in . t slo ( __place_id w1 ) ) {
+        // (AGORA-1187) a slice literal's length: its buffer's
+        : i y ( __var t ( __place_id w1 ) )
+        ^ @ !String String { T ( __f1 `.expr (.len %)` ( string_data ( __ns y ) ) ) }
     } {}
     ? & & ( __eq k `use` ) ( __ew w1 `/*` ) ( __in . t slo ( __place_id w1 ) ) {
         // (AGORA-1187) an element of a slice literal's buffer, a number:
@@ -4972,7 +4989,9 @@ $ `coreir.nu`
     : b clo ( __sw nm `__closure_` )
     ? & ! clo >= j ( __np m q ) { ^ F } {}
     ? & clo != ( __vkind m q j ) 0 { ^ F } {}
-    ? ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
+    // (AGORA-1187: or a slice parameter of numbers it only reads,
+    // __slice_param_ok)
+    ? ! | ( __eq ( __vtyd m q j `` ) `i8*` ) & ! clo ( __slice_param_ok m q j ) { ^ F } {}
     ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
     ? > ( string_len ( __summary_change m nm pos ) ) 0 { ^ F } {}
     // (one the callee keeps, stores or lets escape is no borrow: what holds
@@ -5067,6 +5086,50 @@ $ `coreir.nu`
     }
 }
 
+// (AGORA-1187) A slice parameter of numbers (`[i src`, `{ T*, i64 }`)
+// that function `q` takes lent (no `sink`, no `inout`) and only reads: its
+// length (`let x use vj/length`) or an element into a number (`let x use
+// vj/*`, bounds-checked as nurlc checks it). A view, A2's `.slice .int`.
+@ __slice_param_ok TlMod m i q i j → b {
+    ? | >= j ( __np m q ) ! ( __vhas m q j ) { ^ F } {}
+    ? | != ( __vkind m q j ) 0 ! ( __num_slice_ty ( __vty m q j ) ) { ^ F } {}
+    ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
+    : String vlen ( __f1 `v%/length` ( string_data ( __ns j ) ) )
+    : String vel ( __f1 `v%/*` ( string_data ( __ns j ) ) )
+    : i nl ( __nl m q )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m q l )
+        : ~ i k 0
+        ~ < k nw {
+            : s w ( __wd m q l k )
+            ? | ( __is_var w j ) ( __is_place_under w j ) {
+                ? ! & & == nw 4 == k 3 & ( __eq ( __wd m q l 0 ) `let` ) ( __eq ( __wd m q l 2 ) `use` ) { ^ F } {}
+                ? ! | ( __eq w ( string_data vlen ) ) ( __eq w ( string_data vel ) ) { ^ F } {}
+                : s xw ( __wd m q l 1 )
+                ? ! ( __isdig xw ) { ^ F } {}
+                : i x ( __pint xw )
+                ? | ! ( __is_id xw x ) ! ( __vhas m q x ) { ^ F } {}
+                ? ! ( __int_ty ( __vty m q x ) ) { ^ F } {}
+            } {}
+            = k + k 1
+        }
+        = l + l 1
+    }
+    ^ T
+}
+
+@ __slice_params TlMod m i p → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i np ( __np m p )
+    : ~ i j 0
+    ~ < j np {
+        ? ( __slice_param_ok m p j ) { ( vec_push [i] out j ) } {}
+        = j + j 1
+    }
+    ^ out
+}
+
 @ __slice_lits TlMod m inout TlSt t i p → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
     : i nl ( __nl m p )
@@ -5145,11 +5208,24 @@ $ `coreir.nu`
             : s w ( __wd m p l j )
             ? | ( __is_var w b ) ( __is_place_under w b ) {
                 // (a loop over it: `foreach x vb`)
-                : b each & & == nw 3 == j 2 & ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_var w b )
-                // (an element read into a number: `let x use vb/*`)
+                : ~ b each & & == nw 3 == j 2 & ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_var w b )
+                // (AGORA-1187: handed whole to a slice parameter of numbers of
+                // a function of the program's own that only reads it, a view
+                // of it: `__view_param`, __slice_param_ok)
+                ? & ! each ( __is_var w b ) {
+                    : ~ i c0 -1
+                    : ~ i fq -1
+                    ? & > nw 3 & ( __eq ( __wd m p l 0 ) `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = c0 4 = fq ( __mget . m names ( __wd m p l 2 ) ) } {}
+                    ? & > nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) { = c0 5 = fq ( __mget . m names ( __wd m p l 3 ) ) } {}
+                    ? & & >= c0 0 >= fq 0 >= j c0 {
+                        ? & ! ( __sw ( __file m fq ) `stdlib/` ) & ( __num_slice_ty ( __vtyd m fq - j c0 `` ) ) ( __view_param m fq - j c0 ) { = each T } {}
+                    } {}
+                } {}
+                // (its length, `let x use vb/length`, or an element read into
+                // a number, `let x use vb/*`)
                 ? & ! each ! & & & num == nw 4 == j 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) { ^ -1 } {}
                 ? ! each {
-                    ? ! ( __eq w ( string_data ( __f1 `v%/*` ( string_data ( __ns b ) ) ) ) ) { ^ -1 } {}
+                    ? ! | ( __eq w ( string_data ( __f1 `v%/*` ( string_data ( __ns b ) ) ) ) ) ( __eq w ( string_data ( __f1 `v%/length` ( string_data ( __ns b ) ) ) ) ) { ^ -1 } {}
                     : s xw ( __wd m p l 1 )
                     ? ! ( __isdig xw ) { ^ -1 } {}
                     : i x ( __pint xw )
@@ -7083,6 +7159,7 @@ $ `coreir.nu`
     = . t lits ( vec_new [i] )
     = . t pads ( vec_new [i] )
     = . t slo ( __slice_lits m t p )
+    = . t slp ( __slice_params m p )
     // (a split's mapping a failed translation left behind is no next
     // function's)
     = . t ren_k ( vec_new [i] )
@@ -7197,7 +7274,7 @@ $ `coreir.nu`
         = j 0
         ~ < j no {
             : i oj ( vec_at [i] order j )
-            ? ( __in . t slo oj ) { : String _s \ ( __vlean m t oj ) } { : String _l \ ( __lean_ty m t ( __vty m p oj ) ) }
+            ? | ( __in . t slo oj ) ( __in . t slp oj ) { : String _s \ ( __vlean m t oj ) } { : String _l \ ( __lean_ty m t ( __vty m p oj ) ) }
             = j + j 1
         }
     } {}
@@ -9277,7 +9354,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean

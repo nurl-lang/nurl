@@ -1999,6 +1999,21 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/puts.out" | grep -q "^accept
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="proved" else 1)' "$NC/puts_written.cert/manifest.json"
 then ok "libc puts, a proved row: main proved (AGORA-1187)"
 else bad "libc puts (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/puts.out"; fi
+# (AGORA-1187) A slice parameter of numbers the function only reads (its
+# length, its elements): a view (`.slice .int`), handed a slice literal's
+# buffer viewed; every function proved, the term the kernel's own. A slice
+# parameter handed on to another call stays untranslated.
+cp packages/nurl-cert/tests/slice_param_of_numbers.nu "$NC/"
+"$C" certify "$NC/slice_param_of_numbers.nu" "${CA[@]}" > "$NC/spn.out" 2>&1; crc=$?
+"$C" verify "$NC/slice_param_of_numbers.cert" --formal "$ROOT/formal" > "$NC/spn.vout" 2>&1; vrc=$?
+printf '@ inner [i s → i { : i n . s length ^ n }\n@ outer [i s → i { ^ ( inner s ) }\n@ main → i {\n    : [i xs [i | 1 2 ]\n    ^ ( outer xs )\n}\n' > "$NC/spn_on.nu"
+"$NURLC" --emit-core "$NC/spn_on.nu" > "$NC/spn_on.core" 2>/dev/null
+"$C" translate "$NC/spn_on.core" > "$NC/spn_on.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/spn.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/spn.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("total","last","main")) else 1)' "$NC/slice_param_of_numbers.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "type %{ i64\*, i64 }" "$NC/spn_on.out"
+then ok "a slice parameter of numbers only read: a view handed a slice literal's buffer, every function proved; handed on, not translated (AGORA-1187)"
+else bad "a slice parameter of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/spn.out"; tail -1 "$NC/spn_on.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
