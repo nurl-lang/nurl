@@ -589,6 +589,46 @@ $ `coreir.nu`
 @ __lit_join_d TlMod m i p i id i d → b {
     ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
     ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
+    // (the joins of each depth up to `d`, a set a depth, each from the one
+    // below: a pass of the body a candidate a depth. A recursion into each
+    // arm's join checked one again for every path that reached it, a body
+    // pass each, which grows as the arms' count to the depth)
+    : ( Vec i ) cands ( __lit_join_cands m p )
+    : ~ ( Vec i ) prev ( vec_new [i] )
+    : ~ i e 0
+    ~ <= e d {
+        : ( Vec i ) cur ( vec_new [i] )
+        : ~ i q 0
+        ~ < q ( vec_len [i] cands ) {
+            : i k ( vec_at [i] cands q )
+            ? ( __lit_join_at m p k prev > e 0 ) { ( vec_push [i] cur k ) } {}
+            = q + q 1
+        }
+        = prev cur
+        = e + e 1
+    }
+    ^ ( __in prev id )
+}
+
+// (AGORA-1187) The variables of function `p` a join of literals may be:
+// named raw text (`i8*`) a `let k none` declares.
+@ __lit_join_cands TlMod m i p → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `none` ) {
+            : i k ( __nid ( __wd m p l 1 ) )
+            ? & & >= k 0 ! ( __in out k ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) { ( vec_push [i] out k ) } {}
+        } {}
+        = l + l 1
+    }
+    ^ out
+}
+
+// (AGORA-1187) Is `id` a join of literals whose arms give it a literal, or
+// (`deeper`) the value of a join of `prev`, one of the depth below?
+@ __lit_join_at TlMod m i p i id ( Vec i ) prev b deeper → b {
     // (each binding and store named by the number its word parses to, as
     // C.Elab's idOf / varOf read it: a word spelled another way names the
     // same variable)
@@ -609,9 +649,9 @@ $ `coreir.nu`
                 ? | < nw 4 ! ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
                 : s w3 ( __wd m p l 3 )
                 : ~ b okv ( __eq w3 `c` )
-                ? & & ! okv > d 0 ( __vref w3 ) {
+                ? & & ! okv deeper ( __vref w3 ) {
                     : i jv ( __nid ( string_data ( __from w3 1 ) ) )
-                    = okv & != jv id ( __lit_join_d m p jv - d 1 )
+                    = okv & != jv id ( __in prev jv )
                 } {}
                 ? ! okv { ^ F } {}
                 = nasg + nasg 1

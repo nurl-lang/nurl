@@ -5,3 +5,7 @@
   - A function that hands such text back lends nothing. Before, it was "a result copying a view an argument holds".
   - C.Elab builds the same term.
   - `examples/nat.nu`'s `kind_name` and `type_name` are now translated.
+
+### Fixed
+
+- **A join of literals is checked in one pass a depth** (AGORA-1187). nurl-cert worked out each depth's joins as a set from the one below, a pass of the body for each candidate. Before, it recursed into each arm's join, so it checked a join again for every path that reached it. Five joins each given 64 times the one below took some 4.5e9 line visits; they now take one pass a depth. C.Elab's `litJoinD` works the same way (`litJoinLevel`, `litJoinCands`).

@@ -2182,14 +2182,36 @@ def litJoinWith (ok : W → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : 
     | some (true, n) => n > 0 && !litCapturedB body k
     | _ => false
 
+/-- (AGORA-1187, the translator's `__lit_join_cands`) The variables a
+    join of literals may be: named raw text a `let k none` declares. -/
+def litJoinCands (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : List Nat :=
+  body.foldl (fun acc l => match l with
+    | w0 :: j :: w2 :: _ =>
+      if w0 == kLet && w2 == kNone then
+        match idOf j with
+        | some k => if acc.contains k || (rvs.find? (·.1 == k)).map (·.2.2.2) != some kI8p then acc else acc ++ [k]
+        | none => acc
+      else acc
+    | _ => acc) []
+
+/-- (AGORA-1187, the translator's `__lit_join_d`) The joins of literals of
+    depth `e`, among `cands`: each a set from the one below, a pass of the
+    body a candidate (a recursion into each arm's join would check one
+    again for every path that reached it). -/
+def litJoinLevel (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (cands : List Nat) :
+    Nat → List Nat
+  | 0 => cands.filter (litJoinWith (· == kC) rvs body)
+  | e + 1 =>
+    let prev := litJoinLevel rvs body cands e
+    cands.filter fun k => litJoinWith (fun w => w == kC || match varOf w with
+      | some j => j != k && prev.contains j
+      | none => false) rvs body k
+
 /-- (AGORA-1187) …whose arms may give it, besides a literal, another join of
     literals (a nested `?` of literals), to a depth of `d` (the translator's
     `__lit_join_d`). -/
-def litJoinD : Nat → List (Nat × Nat × Nat × W) → List (List W) → Nat → Bool
-  | 0, rvs, body, k => litJoinWith (· == kC) rvs body k
-  | d + 1, rvs, body, k => litJoinWith (fun w => w == kC || match varOf w with
-      | some j => j != k && litJoinD d rvs body j
-      | none => false) rvs body k
+def litJoinD (d : Nat) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  (litJoinLevel rvs body (litJoinCands rvs body) d).contains k
 
 def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
   litJoinD 4 rvs body k

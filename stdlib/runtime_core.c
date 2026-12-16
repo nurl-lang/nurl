@@ -277,7 +277,14 @@ size_t strlen(const char *s) {
  * libc names for the rest of the file). A site that genuinely wants to
  * observe OOM calls the libc function parenthesised: `(realloc)(p, n)`.
  * fprintf only on the failure path — no allocation. */
+/* State to put back before an out-of-memory exit: nurl_read_password's
+ * terminal (or console) mode, registered while its echo is off. The exit
+ * takes it once, so a second failure inside the restore does not loop. */
+static void (*volatile nurl__oom_restore)(void) = NULL;
 static void nurl__oom(unsigned long long bytes) {
+    void (*restore)(void) = nurl__oom_restore;
+    nurl__oom_restore = NULL;
+    if (restore) restore();
     fprintf(stderr, "nurl: out of memory (requested %llu bytes)\n", bytes);
     fflush(stderr);
     /* abort() skips stdio cleanup — push whatever the program had
@@ -837,14 +844,10 @@ static int g_stdin_eof_flag = 0;
  * owned string is: the caller releases it through nurl_free, and the
  * allocation counters see both ends (B.nurl_read_line_refines models it
  * so). At the end of input it is a block holding only its NUL. */
-/* The line read itself: NULL where the buffer cannot be had or grown (its
- * size in *oom, the block released), so that a caller holding state to
- * put back (nurl_read_password's terminal mode) does so before the
- * process ends. */
-static char *nurl__read_line_buf(unsigned long long *oom) {
+const char* nurl_read_line(void) {
     size_t cap = 128, len = 0;
     char *buf = (char*)nurl_alloc((long long)cap);
-    if (!buf) { *oom = (unsigned long long)cap; return NULL; }
+    if (!buf) nurl__oom((unsigned long long)cap);
     int got_any = 0;
     int c;
     NURL__IN_BEGIN(con);
@@ -854,12 +857,7 @@ static char *nurl__read_line_buf(unsigned long long *oom) {
         if (len + 2 > cap) {
             cap *= 2;
             char *nb = (char*)nurl_realloc(buf, (long long)cap);
-            if (!nb) {
-                NURL__IN_END(con);
-                nurl_free(buf);
-                *oom = (unsigned long long)cap;
-                return NULL;
-            }
+            if (!nb) { NURL__IN_END(con); nurl__oom((unsigned long long)cap); }
             buf = nb;
         }
         buf[len++] = (char)c;
@@ -867,13 +865,6 @@ static char *nurl__read_line_buf(unsigned long long *oom) {
     NURL__IN_END(con);
     if (c == EOF && !got_any) g_stdin_eof_flag = 1;
     buf[len] = '\0';
-    return buf;
-}
-
-const char* nurl_read_line(void) {
-    unsigned long long oom = 0;
-    char *buf = nurl__read_line_buf(&oom);
-    if (!buf) nurl__oom(oom);
     return buf;
 }
 
@@ -982,6 +973,9 @@ void nurl_enable_vt(void) {}
 #  ifndef ENABLE_ECHO_INPUT
 #    define ENABLE_ECHO_INPUT 0x0004
 #  endif
+static HANDLE nurl__pw_h;
+static DWORD nurl__pw_mode;
+static void nurl__pw_restore(void) { SetConsoleMode(nurl__pw_h, nurl__pw_mode); }
 const char* nurl_read_password(const char *prompt) {
     if (prompt && *prompt) {
         /* Under the print lock: the console write shares stderr's
@@ -999,13 +993,11 @@ const char* nurl_read_password(const char *prompt) {
     if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
         if (SetConsoleMode(h, mode & ~(DWORD)ENABLE_ECHO_INPUT)) toggled = 1;
     }
-    /* (a line that cannot be held ends the process, as nurl_read_line's
-     * does, once the console's mode is back) */
-    unsigned long long oom = 0;
-    const char *line = nurl__read_line_buf(&oom);
-    if (toggled) SetConsoleMode(h, mode);
+    /* (an out-of-memory exit while echo is off puts the mode back first) */
+    if (toggled) { nurl__pw_h = h; nurl__pw_mode = mode; nurl__oom_restore = nurl__pw_restore; }
+    const char *line = nurl_read_line();
+    if (toggled) { nurl__oom_restore = NULL; SetConsoleMode(h, mode); }
     fputs("\n", stderr); fflush(stderr);
-    if (!line) nurl__oom(oom);
     return line;
 }
 #elif defined(__wasi__)
@@ -1019,6 +1011,9 @@ const char* nurl_read_password(const char *prompt) {
 }
 #else
 #  include <termios.h>
+static int nurl__pw_fd;
+static struct termios nurl__pw_saved;
+static void nurl__pw_restore(void) { tcsetattr(nurl__pw_fd, TCSAFLUSH, &nurl__pw_saved); }
 const char* nurl_read_password(const char *prompt) {
     if (prompt && *prompt) { fputs(prompt, stderr); fflush(stderr); }
     int fd = fileno(stdin);
@@ -1029,13 +1024,12 @@ const char* nurl_read_password(const char *prompt) {
         newt.c_lflag &= ~(tcflag_t)ECHO;
         if (tcsetattr(fd, TCSAFLUSH, &newt) == 0) toggled = 1;
     }
-    /* (a line that cannot be held ends the process, as nurl_read_line's
-     * does, once the terminal's mode is back) */
-    unsigned long long oom = 0;
-    const char *line = nurl__read_line_buf(&oom);
-    if (toggled) tcsetattr(fd, TCSAFLUSH, &oldt);
+    /* (an out-of-memory exit while echo is off puts the mode back first:
+     * nurl__oom runs the restore it finds registered) */
+    if (toggled) { nurl__pw_fd = fd; nurl__pw_saved = oldt; nurl__oom_restore = nurl__pw_restore; }
+    const char *line = nurl_read_line();
+    if (toggled) { nurl__oom_restore = NULL; tcsetattr(fd, TCSAFLUSH, &oldt); }
     fputs("\n", stderr); fflush(stderr);
-    if (!line) nurl__oom(oom);
     return line;
 }
 #endif
