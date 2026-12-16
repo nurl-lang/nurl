@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`fmodel` proves the equation of a function whose loop is bounded by a parameter** (AGORA-1296): a loop's relation states the function's frame of variables (`b + nvars ≤ nv`), and the rounds' proof decides their bound checks (`F.ite_lt_pos`, `omega`) with the body's simp budget. Before, the rounds' proof of such a loop did not check.
+
 ### Added
 
 - **`fmodel` proves the equation of a function that calls a literal-binding function beside its own literal** (AGORA-1296 step 6): `call_step_s` proves the callee's block premises over the store after the caller's literal, case by case on the literal's block.

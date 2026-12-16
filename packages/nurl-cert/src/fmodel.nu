@@ -1297,6 +1297,10 @@ $ `tolean.nu`
     // over the store it was given, in straight-line code; a loop's rounds,
     // its own call's induction and a second literal's sweep over the first's
     // block do not carry the store's block premises yet, AGORA-1283)
+    // (a loop in such a body: its rounds drop slots the loop's relation
+    // states nothing of, under the literal's view; refused until the
+    // relation carries them, AGORA-1296)
+    ? & blkp > nl 0 { ^ @ !String String { F ( string_from `a loop in a body whose equation takes its store's blocks` ) } } {}
     ? & blkp ( __fm_has_i ev FM_SELF ) { ^ @ !String String { F ( string_from `its own call in a body whose equation takes its store's blocks` ) } } {}
     // (a call beside a literal: the store after it is the callee's frame,
     // which says nothing of its blocks; the literal's sweep needs them)
@@ -1451,8 +1455,8 @@ $ `tolean.nu`
         ( string_push_str r `  intro k m o ` ) ( string_push_str r ( string_data xpat ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data hpat ) ) ( string_push_str r `\n` )
         ? > ns 0 { ( string_push_str r `  try simp at ` ) ( string_push_str r ( string_data hnames ) ) ( string_push_str r `\n` ) } {}
         ( string_push_str r `  simp only [` ) ( string_push_str r ( string_data sname ) ) ( string_push_str r `, F.VStmt.rename, F.VRhs.rename, F.VExpr.rename]\n` )
-        ( string_push_str r `  simp (disch := omega) [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, F.ite_lt_pos, *]\n` )
-        ( string_push_str r `  repeat' (first | rfl | (split_cmp <;> simp (disch := omega) [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, F.ite_lt_pos, *]))\n` )
+        ( string_push_str r `  simp (config := { maxSteps := 4000000 }) (disch := omega) [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, F.ite_lt_pos, *]\n` )
+        ( string_push_str r `  repeat' (first | rfl | (split_cmp <;> simp (config := { maxSteps := 4000000 }) (disch := omega) [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, F.ite_lt_pos, *]))\n` )
         ( string_push_str r `  all_goals (try and_intros)\n` )
         // (the heap's frame: what a round allocates is past every address
         // the loop began with)
