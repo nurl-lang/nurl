@@ -2190,7 +2190,23 @@ else bad "raw text pointing into an argument (AGORA-1187, certify rc $crc)"; hea
 cp packages/nurl-cert/tests/library_runs_a_closure_it_is_handed.nu "$NC/"
 "$C" certify "$NC/library_runs_a_closure_it_is_handed.nu" "${CA[@]}" > "$NC/lrc.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/lrc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/lrc.out" \
-    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_runs_a_closure_it_is_handed.cert/manifest.json"
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_runs_a_closure_it_is_handed.cert/manifest.json" \
+    && python3 - "$NC/library_runs_a_closure_it_is_handed.cert/Program.lean" <<'EOF3'
+import re, sys
+# each assumed function handed a closure of class `any` (vec_each, vec_fold:
+# two of them) names that closure's interface as a call in its stub
+t = open(sys.argv[1]).read()
+A = [int(x) for x in re.search(r'def assumed : List Nat := \[([^\]]*)\]', t).group(1).split(',') if x.strip()]
+defs = dict((int(k), v) for k, v in re.findall(r'^def fn(\d+) : Fn :=\n(.*?)(?=^def |\Z)', t, re.M | re.S))
+seen = 0
+for i in A:
+    d = defs.get(i, '')
+    for s in re.findall(r'\(\.fn \[(\d+)\] \.any\)', d.split('body :=')[0]):
+        seen += 1
+        if f'(.letcall 0 {s} [] ' not in d:
+            sys.exit(1)
+sys.exit(0 if seen >= 2 else 1)
+EOF3
 then ok "a library function that only runs a closure it is handed: its stub names the closure's interface (AGORA-1303)"
 else bad "a library function that only runs a closure it is handed (AGORA-1303, certify rc $crc)"; head -3 "$NC/lrc.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
