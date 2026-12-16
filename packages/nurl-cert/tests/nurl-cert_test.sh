@@ -1885,6 +1885,38 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sfr.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("measure","show","main")) else 1)' "$NC/string_field_handed_to_a_reader.cert/manifest.json"
 then ok "a String field handed to a reader: lent through the pairs, every function proved (AGORA-1187)"
 else bad "a String field handed to a reader (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/sfr.out"; fi
+# (AGORA-1187) A slice literal of numbers read an element at a time: its
+# binding an owned buffer (`.vec .int`, each element pushed, a read `.at`),
+# released where its scope ends, on an early return too, and once a pass
+# in a loop; every function proved, the term the kernel's own (Cert.elab).
+# Handed to a call, the literal's buffer is reached by more than its
+# binding's reads: not translated (`type %{ i64*, i64 }`).
+cp packages/nurl-cert/tests/slice_literal_of_numbers.nu "$NC/"
+"$C" certify "$NC/slice_literal_of_numbers.nu" "${CA[@]}" > "$NC/sln.out" 2>&1; crc=$?
+"$C" verify "$NC/slice_literal_of_numbers.cert" --formal "$ROOT/formal" > "$NC/sln.vout" 2>&1; vrc=$?
+printf '@ total [i xs → i {\n    : ~ i s 0\n    ~ x xs { = s + s x }\n    ^ s\n}\n@ main → i {\n    : [i xs [i | 1 2 3 ]\n    ^ ( total xs )\n}\n' > "$NC/sln_handed.nu"
+"$NURLC" --emit-core "$NC/sln_handed.nu" > "$NC/sln_handed.core" 2>/dev/null
+"$C" translate "$NC/sln_handed.core" > "$NC/sln_handed.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sln.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/sln.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("first_above","pair_sum","main")) else 1)' "$NC/slice_literal_of_numbers.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "type %{ i64\*, i64 }" "$NC/sln_handed.out"
+then ok "a slice literal of numbers: an owned buffer read an element at a time, every function proved; handed to a call, not translated (AGORA-1187)"
+else bad "a slice literal of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sln.out"; tail -1 "$NC/sln_handed.out"; fi
+# (AGORA-1187) A match on a number, a variable's or one computed, against
+# integer literals, then `_`: its arms a chain of choices (`.ite .any`),
+# every function proved, the term the kernel's own. With no `_` (nurlc then
+# runs on past the match), not translated (`match arms ['0', '1']`).
+cp packages/nurl-cert/tests/match_on_a_number.nu "$NC/"
+"$C" certify "$NC/match_on_a_number.nu" "${CA[@]}" > "$NC/mon.out" 2>&1; crc=$?
+"$C" verify "$NC/match_on_a_number.cert" --formal "$ROOT/formal" > "$NC/mon.vout" 2>&1; vrc=$?
+printf '@ f i n → i {\n    ?? n {\n        0 → ^ 1\n        1 → ^ 2\n    }\n    ^ 3\n}\n@ main → i { ^ ( f 1 ) }\n' > "$NC/mon_nodflt.nu"
+"$NURLC" --emit-core "$NC/mon_nodflt.nu" > "$NC/mon_nodflt.core" 2>/dev/null
+"$C" translate "$NC/mon_nodflt.core" > "$NC/mon_nodflt.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/mon.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/mon.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("tone","tally","main")) else 1)' "$NC/match_on_a_number.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "match arms \['0', '1'\]" "$NC/mon_nodflt.out"
+then ok "a match on a number: its arms a chain of choices, every function proved; with no _ arm, not translated (AGORA-1187)"
+else bad "a match on a number (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/mon.out"; tail -1 "$NC/mon_nodflt.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
