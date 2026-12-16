@@ -2064,6 +2064,17 @@ if [ "$crc" = 0 ] && head -1 "$NC/vwc_s.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:vec_with_cap__String" in p else 1)' "$NC/vwc_s.cert/manifest.json"
 then ok "vec_with_cap of Strings: a library function, assumed (AGORA-1187)"
 else bad "vec_with_cap of Strings (AGORA-1187, certify rc $crc)"; head -3 "$NC/vwc_s.out"; fi
+# (AGORA-1187) A join of views: raw text an option's arms give, a view of
+# the String in one arm and a literal in the other: every function proved,
+# the term the kernel's own (before: "raw text assigned from another
+# binding").
+cp packages/nurl-cert/tests/raw_text_join_of_views.nu "$NC/"
+"$C" certify "$NC/raw_text_join_of_views.nu" "${CA[@]}" > "$NC/rjv.out" 2>&1; crc=$?
+"$C" verify "$NC/raw_text_join_of_views.cert" --formal "$ROOT/formal" > "$NC/rjv.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/rjv.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/rjv.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("maybe","main")) else 1)' "$NC/raw_text_join_of_views.cert/manifest.json"
+then ok "a join of views: an option's String viewed in one arm, a literal in the other; every function proved (AGORA-1187)"
+else bad "a join of views (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/rjv.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

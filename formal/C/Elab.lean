@@ -2262,6 +2262,15 @@ def litJoinLevel (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (c
 def litJoinD (d : Nat) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
   (litJoinLevel rvs body (litJoinCands rvs body) d).contains k
 
+/-- (AGORA-1187, the translator's `__view_join`) A join of views: raw text
+    a `let k none` declares once, whose every arm gives it a literal or a
+    binding that is a view (`views`), and no closure captures. Not static
+    text, as a join of literals is (`litJoinB`). -/
+def viewJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (views : List Nat) (k : Nat) : Bool :=
+  litJoinWith (fun w => w == kC || match varOf w with
+    | some j => j != k && views.contains j
+    | none => false) rvs body k
+
 def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
   litJoinD 4 rvs body k
 
@@ -2323,14 +2332,14 @@ def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (st
     | w0 :: j :: w2 :: [] =>
       if w0 == kLet && w2 == kNone then
         match idOf j with
-        | some jj => if !acc.contains jj && litJoinB rvs body jj then jj :: acc else acc
+        | some jj => if !acc.contains jj && (litJoinB rvs body jj || viewJoinB rvs body acc jj) then jj :: acc else acc
         | none => acc
       else acc
     | w0 :: j :: w2 :: op :: _ =>
       if w0 != kLet then acc
       else if w2 == kNone then
         match idOf j with
-        | some jj => if !acc.contains jj && litJoinB rvs body jj then jj :: acc else acc
+        | some jj => if !acc.contains jj && (litJoinB rvs body jj || viewJoinB rvs body acc jj) then jj :: acc else acc
         | none => acc
       else if w2 == kCall then
         match idOf j with
@@ -3432,7 +3441,8 @@ def rhsNone (c : Ctx) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
     -- (AGORA-1187) a join of raw text whose every arm is a literal
     -- (`litJoinB`): a view of static text, an empty static block until an
     -- arm gives it its own (no reader sees it before)
-    if c.views.contains d && litJoinB c.rvars c.body d then pure ([], .slit []) else
+    if c.views.contains d && (litJoinB c.rvars c.body d || viewJoinB c.rvars c.body c.views d) then
+      pure ([], .slit []) else
     -- (raw text joined before its value otherwise: not an owner's)
     if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then M.fail else
     match c.ty d with
@@ -3449,7 +3459,8 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
       -- the `let` of an immutable binding, the literal's static text, lent
       if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then
         -- (AGORA-1187: and an arm's literal given to a join of literals)
-        (if (!asg || litJoinB c.rvars c.body d) && c.views.contains d then pure ([], .slit [])
+        (if (!asg || litJoinB c.rvars c.body d || viewJoinB c.rvars c.body c.views d) && c.views.contains d then
+           pure ([], .slit [])
          else pure ([], .new .int))
       else pure ([], .expr .any)
     | none => pure ([], .expr .any)
@@ -3530,6 +3541,11 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         -- of a view of static text (`litJoinD`)
         else if asg && ys && (match dest with
             | some d => litJoinB c.rvars c.body d && litJoinB c.rvars c.body y
+            | none => false) then pure ([], .var (c.var y))
+        -- (AGORA-1187) a join of views given a view's value: a copy of the
+        -- view (`viewJoinB`)
+        else if asg && ys && c.views.contains y && (match dest with
+            | some d => viewJoinB c.rvars c.body c.views d
             | none => false) then pure ([], .var (c.var y))
         else if asg && ys then M.fail
         -- (AGORA-1253) a view binding of an owner's raw text: a view of it

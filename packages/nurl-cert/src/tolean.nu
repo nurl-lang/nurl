@@ -672,6 +672,46 @@ $ `coreir.nu`
     ^ & & decl > nasg 0 ! ( __lit_captured m p id )
 }
 
+// (AGORA-1187) Is `id` a join of views: raw text a `let id none` declares
+// once, whose every arm gives it a literal or a binding that is a view
+// (`t.views`, raw text of no owner's of its own), and no closure captures?
+// nurlc's slot holds the address an arm stores, copies nothing and frees
+// nothing: a view, of static text or of what that arm's view views. (Not
+// static: a join of literals, __lit_join, is.) (C.Elab's viewJoinB.)
+@ __view_join TlMod m inout TlSt t i id → b {
+    : i p . t p
+    ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
+    ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ b decl F
+    : ~ i nasg 0
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? > nw 1 {
+            : s w0 ( __wd m p l 0 )
+            : s w1 ( __wd m p l 1 )
+            ? & ( __eq w0 `let` ) == ( __nid w1 ) id {
+                ? | decl | < nw 3 ! ( __eq ( __wd m p l 2 ) `none` ) { ^ F } {}
+                = decl T
+            } {}
+            ? & & ( __eq w0 `assign` ) ( __vref w1 ) == ( __nid ( string_data ( __from w1 1 ) ) ) id {
+                ? | < nw 4 ! ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
+                : s w3 ( __wd m p l 3 )
+                : ~ b okv ( __eq w3 `c` )
+                ? & ! okv ( __vref w3 ) {
+                    : i jv ( __nid ( string_data ( __from w3 1 ) ) )
+                    = okv & != jv id ( __in . t views jv )
+                } {}
+                ? ! okv { ^ F } {}
+                = nasg + nasg 1
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ & & decl > nasg 0 ! ( __lit_captured m p id )
+}
+
 // (AGORA-1187) Does operand `op` name a join of literals (__lit_join), or
 // a binding that a `let … use` chain of immutable views gives one's value
 // (__raw_alias)? (C.Elab's staticJoinRefB.)
@@ -2174,7 +2214,8 @@ $ `coreir.nu`
             // (AGORA-1187) the join of raw text whose arms are literals
             ? & & ! hit >= nw 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `none` ) {
                 : i jv ( __pint ( __wd m p l 1 ) )
-                ? ( __lit_join m p jv ) {
+                // (or of views: __view_join)
+                ? | ( __lit_join m p jv ) ( __view_join m t jv ) {
                     = v jv
                     = hit T
                 } {}
@@ -3025,7 +3066,8 @@ $ `coreir.nu`
                 // literal's address, which no reader sees (the join is read
                 // after its arms), so an empty static block stands for it
                 // until an arm gives it its own, `Rhs.slit`
-                ? & ( __in . t views dest ) ( __lit_join m p dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
+                // (and a join of views, __view_join: its arms copy a view in)
+                ? & ( __in . t views dest ) | ( __lit_join m p dest ) ( __view_join m t dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
                 ? | g_tl_vals ! ( __undef_ty ( string_data lt ) ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
                 // (raw text joined before its value otherwise: not an
                 // owner's; C.Elab's `rhsNone` is the same rule)
@@ -3055,7 +3097,7 @@ $ `coreir.nu`
         // AGORA-1252: with its bytes, in both modes, where the IR has them
         // (AGORA-1187: and an arm's literal given to a join of literals,
         // __lit_join)
-        ? & ( __in . t views dest ) | ! assign ( __lit_join m p dest ) {
+        ? & ( __in . t views dest ) | | ! assign ( __lit_join m p dest ) ( __view_join m t dest ) {
             ^ @ !String String { T ( __f1 `.slit %` ? == 0 ( string_len bs ) `[]` ( string_data bs ) ) }
         } {}
         // a literal: its own copy of the text (values, AGORA-1117: of its
@@ -3154,6 +3196,11 @@ $ `coreir.nu`
             // (AGORA-1187) a join of literals given another one's value: a
             // copy of a view of static text (__lit_join_d)
             ? & & & assign y_s != dest ( __nil ) & ( __lit_join m p dest ) ( __lit_join m p y ) {
+                ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns ( __var t y ) ) ) ) }
+            } {}
+            // (AGORA-1187) a join of views given a view's value: a copy of the
+            // view (__view_join)
+            ? & & & assign y_s != dest ( __nil ) & ( __view_join m t dest ) ( __in . t views y ) {
                 ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             ? & assign & y_has y_s {
