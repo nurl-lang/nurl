@@ -2180,6 +2180,31 @@ if [ "$crc" = 0 ] && head -1 "$NC/jsd.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:json_str_data" in p else 1)' "$NC/jsd.cert/manifest.json"
 then ok "raw text pointing into an argument (json_str_data): assumed by a stub (AGORA-1187)"
 else bad "raw text pointing into an argument (AGORA-1187, certify rc $crc)"; head -3 "$NC/jsd.out"; fi
+# (AGORA-1304) A handle of the standard library whose state holds nothing
+# of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
+# payload only the library sees: the program accepted (conditional: the
+# library's functions on it assumed), the handle `.cell .int`, the term the
+# kernel's own (before: its payload's library destructor refused it).
+cp packages/nurl-cert/tests/library_handle_state.nu "$NC/"
+"$C" certify "$NC/library_handle_state.nu" "${CA[@]}" > "$NC/lhs.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/lhs.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/lhs.out" \
+    && grep -q "(.cell .int)" "$NC/library_handle_state.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_handle_state.cert/manifest.json"
+then ok "a library handle's own state: a cell share the program does not see into (AGORA-1304)"
+else bad "a library handle's own state (AGORA-1304, certify rc $crc)"; head -3 "$NC/lhs.out"; fi
+# (AGORA-1304) A payload the arm moves out whole, of a result or an option
+# a local binding holds (a buffer into a binding, a struct into an option's
+# literal): A2's match by value. Every function proved, the term the
+# kernel's own (before: lent, its move a copy of a borrowed owner, refused
+# by the verified checker).
+cp packages/nurl-cert/tests/payload_moved_out_of_a_result.nu "$NC/"
+"$C" certify "$NC/payload_moved_out_of_a_result.nu" "${CA[@]}" > "$NC/pmo.out" 2>&1; crc=$?
+"$C" verify "$NC/payload_moved_out_of_a_result.cert" --formal "$ROOT/formal" > "$NC/pmo.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/pmo.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/pmo.out" \
+    && grep -q "(.taker " "$NC/payload_moved_out_of_a_result.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/payload_moved_out_of_a_result.cert/manifest.json"
+then ok "a payload moved out of its result: taken, every function proved (AGORA-1304)"
+else bad "a payload moved out of its result (AGORA-1304, certify rc $crc, verify rc $vrc)"; head -3 "$NC/pmo.out"; fi
 # (AGORA-1301) A `vec_at` of an element that is not a number, read in
 # place: lent (A2's `at`), bound (a binding codegen links to no owner,
 # CORE_VF_UNLINKED, is a view) and read by callees that only read it; every
@@ -4187,7 +4212,7 @@ EOF3
 "$C" certify "$RB/hook.nu" "${CA[@]}" --out "$RB/hook.cert" > "$RB/hook.out" 2>&1; hrc=$?
 "$NURLC" --emit-core "$RB/hook.nu" > "$RB/hook.core" 2>/dev/null
 if [ "$hrc" = 2 ] && grep -q "type %X, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call" "$RB/hook.out" \
-    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k-${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
+    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k--${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
     ok "a program's own handle with a copy hook: its ty line says so (k), the library's does not, and a function with a value of it is unsupported"
 else bad "an own handle's hook is refused (rc=$hrc)"; head -5 "$RB/hook.out"; fi
 

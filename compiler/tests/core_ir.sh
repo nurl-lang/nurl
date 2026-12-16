@@ -217,6 +217,30 @@ else
     bad "a Box of a view-free enum holds no view" "$(cat "$WORK/bx.core")"
 fi
 
+# A handle of the standard library whose state holds nothing of the
+# program's own is marked `s` (__core_lib_state), a `Mutex` and the
+# `( Shared MutexImpl )` inside it; an `Rc` of a struct the program wrote is
+# not (AGORA-1304).
+(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/library_handle_state.nu) 2> /dev/null | grep -E '^ty	' > "$WORK/ls.core"
+if grep -qE '^ty	%Mutex	[0-9]+	[^	]*s	' "$WORK/ls.core" && grep -qE '^ty	%Shared__MutexImpl	[0-9]+	[^	]*s	' "$WORK/ls.core"; then
+    note "a library handle's own state is marked s" "ok"
+else
+    bad "a library handle's own state is marked s" "$(grep -E 'Mutex' "$WORK/ls.core")"
+fi
+if grep -qE '^ty	%Rc__Tally	[0-9]+	[^	]*s	' "$WORK/ls.core"; then
+    bad "a handle over the program's own state is not marked s" "$(grep -E 'Rc__Tally' "$WORK/ls.core")"
+else
+    note "a handle over the program's own state is not marked s" "ok"
+fi
+# …nor one given raw text as its type argument (a view of the program's
+# memory): `( Shared s )`.
+(cd "$ROOT" && "$NURLC" --emit-core packages/nurl-cert/tests/shared_handle_of_a_view_left_out.nu) 2> /dev/null | grep -E '^ty	%Shared__str	' > "$WORK/lsr.core"
+if [ -s "$WORK/lsr.core" ] && ! grep -qE '^ty	%Shared__str	[0-9]+	[^	]*s	' "$WORK/lsr.core"; then
+    note "a handle given raw text as its type argument is not marked s" "ok"
+else
+    bad "a handle given raw text as its type argument is not marked s" "$(cat "$WORK/lsr.core")"
+fi
+
 # `--emit-core` prints the IR, not LLVM IR.
 if grep -qE '^define |^declare ' "$WORK/a.core"; then bad "--emit-core prints no LLVM IR" "found a define"; else note "--emit-core prints no LLVM IR" "ok"; fi
 

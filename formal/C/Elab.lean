@@ -720,6 +720,36 @@ def fieldsOf (tyls : List (List W)) (t : W) : Option (List (W × W)) :=
     | kTy :: name :: _ :: _ :: _ :: rest => if name == t then some (tyFieldsW rest) else acc
     | _ => acc) none
 
+/-- Does byte `c` occur in `cs`? (`Nat.beq` a byte, as `dkB`.) -/
+def byteInB (c : Nat) : List Nat → Bool
+  | [] => false
+  | d :: ds => Nat.beq d c || byteInB c ds
+
+/-- (AGORA-1304) Do a `ty` line's drops say `s` (nurlc's `__core_lib_state`:
+    a share of a standard library handle's state that holds and runs nothing
+    of the program's own) and `l`, and not `k` (`__lib_state_drops`)? -/
+def libStateDropsB (cs : List Nat) : Bool :=
+  byteInB 115 cs && byteInB 108 cs && !byteInB 107 cs
+
+/-- (AGORA-1304) Is `t` such a share (`__lib_state`: its last `ty` line's
+    drops; none without a line)? `%Thread` is not taken (the translator
+    reads it as a number where the program spawns, and `tyR` does not know
+    whether it does). -/
+def libStateB (tyls : List (List W)) (t : W) : Bool :=
+  t != 0x164616572685425 &&
+  match tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
+    | _ => acc) none with
+  | some d => libStateDropsB (wordOf d)
+  | none => false
+
+example : libStateB [["ty", "%T", "0", "1c-h---ls", "T", "A", "0", "F", "1", "ctl", "%Shared__I", "V", "0"].map enc] (enc "%T") = true ∧
+    libStateB [["ty", "%T", "0", "1cdh---ls", "T", "A", "0", "F", "1", "ctl", "%Shared__I", "V", "0"].map enc] (enc "%T") = true ∧
+    libStateB [["ty", "%T", "0", "1c-h---l-", "T", "A", "0", "F", "1", "ctl", "%Shared__I", "V", "0"].map enc] (enc "%T") = false ∧
+    libStateB [["ty", "%T", "0", "1c-h--k-s", "T", "A", "0", "F", "1", "ctl", "%Shared__I", "V", "0"].map enc] (enc "%T") = false ∧
+    libStateB [["ty", "%Thread", "0", "1c-h---ls", "Thread", "A", "0", "F", "1", "ctl", "%Shared__I", "V", "0"].map enc] (enc "%Thread") = false ∧
+    libStateB [] (enc "%T") = false ∧ (0x164616572685425 : W) = enc "%Thread" := by decide +kernel
+
 /-- (AGORA-1187) `Shared`, `s`, `str`, `%str`, and `%Shared__`. -/
 def kSharedW : W := 0x1646572616853
 def kSW : W := enc "s"
@@ -984,6 +1014,11 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           else none
         | 37 :: _ =>
           if !structNameB cs || exp.contains t || dts.any (·.1 == t) then none
+          -- (AGORA-1304) a share of a standard library handle's state that
+          -- holds and runs nothing of the program's own (`libStateB`): a cell
+          -- share whose payload the program does not see, `.cell .int`
+          -- (`__lean_ty`'s `__lib_state` case)
+          else if libStateB tyls t then some (.cell .int)
           -- (AGORA-1187) the standard library's `Shared T`: A3.5's cell
           -- share, `.cell T`, of a payload a cell may hold (`cellPayB`) and
           -- whose name holds no raw text (`__lean_ty`'s `%Shared__` case)
@@ -3659,6 +3694,34 @@ def rootOf (w : W) : Option Nat :=
     if ds.isEmpty then none else digitsN ds 0
   | _ => none
 
+/-- (AGORA-1304) Do type `t`'s drops start `1` (it has something to
+    release; its last `ty` line's, none without one)? -/
+def releasesB (tyls : List (List W)) (t : W) : Bool :=
+  match tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
+    | _ => acc) none with
+  | some d => (wordOf d).head? == some 49
+  | none => false
+
+/-- (AGORA-1304, the translator's `__payload_taken`) Is variable `k`, of a
+    type that has something to release (`releasesB`), named by exactly one
+    statement but the `let` that binds it (a word `v<k>` or `v<k>/…`, or
+    `drop k`), and does that one move it whole: into another binding
+    (`let j use vk`, `assign vj use vk`) or into an option's or a result's
+    literal (`let j agg T 1 vk`)? -/
+def payloadTakenB (tyls : List (List W)) (rvars : List (Nat × Nat × Nat × W)) (body : List (List W))
+    (k : Nat) : Bool :=
+  releasesB tyls (tyD rvars k kEmpty) &&
+  let named := body.filter fun l =>
+    (match l with
+     | w0 :: w1 :: _ => w0 == kDrop && idOf w1 == some k
+     | _ => false) || l.any fun w => rootOf w == some k
+  match named with
+  | [[w0, _, w2, w3]] => (w0 == kLet || w0 == kAssign) && w2 == kUse && vref w3 == some k
+  | [w0 :: _ :: w2 :: w3 :: w4 :: w5 :: _] =>
+    w0 == kLet && w2 == kAgg && w3 == kT && w4 == kOne && vref w5 == some k
+  | _ => false
+
 /-- (AGORA-1187, the translator's `__unnamed`) Is variable `k` named by no
     statement but the `let` that binds it: no word `v<k>` or `v<k>/…`, and
     no `drop k`? (Each by the number its word parses to: `v01` names
@@ -3745,8 +3808,13 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
             pure ((x, base) :: pre, if last then .snd x' else .fst x')
       | _, _, _ => M.fail
   else if vn == kT then
-    -- (step 7) an option's payload where its `T` arm matched, lent
-    if z == kZero then M.lift ((vref w).map fun y => ([], .getr (c.var y))) else M.fail
+    -- (step 7) an option's payload where its `T` arm matched, lent;
+    -- (AGORA-1304) a buffer the arm moves out whole, of an enum a local
+    -- binding holds, taken (`payloadTakenB`, the translator's
+    -- `__payload_taken`): A2's match by value
+    if z == kZero then M.lift ((vref w).map fun y =>
+      if c.np ≤ y && (match dest with | some d => payloadTakenB c.cl.tyls c.rvars c.body d | none => false)
+      then ([], .taker (c.var y)) else ([], .getr (c.var y))) else M.fail
   else if vn == kF then
     -- (step 10) a result's error, its first variant's payload, lent (in
     -- any program since AGORA-1187, as the translator reads it)
@@ -6709,6 +6777,26 @@ def tyHoldsClo : Ty → Bool
   | .int => false
   | .rv => false
 
+/-- (AGORA-1304) Does a value of this type hold a cell share anywhere (the
+    translator's `(.cell` in its text): a cell, or one inside a `Vec`, a
+    slice, a struct, an enum, a share, a lock, a destructor type or a
+    recursive type; a closure's type names none. -/
+def tyHoldsCell : Ty → Bool
+  | .cell _ => true
+  | .vec t => tyHoldsCell t
+  | .slice t => tyHoldsCell t
+  | .prod a b => tyHoldsCell a || tyHoldsCell b
+  | .sum a b => tyHoldsCell a || tyHoldsCell b
+  | .arc t => tyHoldsCell t
+  | .lk t => tyHoldsCell t
+  | .dtor _ t => tyHoldsCell t
+  | .rguard t => tyHoldsCell t
+  | .mus a b => tyHoldsCell a || tyHoldsCell b
+  | .mup a b => tyHoldsCell a || tyHoldsCell b
+  | .fn _ _ => false
+  | .int => false
+  | .rv => false
+
 /-- (AGORA-1187) A type a view may point into without a share between: built
     of numbers, buffers, views, pairs, sums and recursive types, no share,
     lock, cell, closure, destructor value or guard (whose payload another
@@ -6817,6 +6905,11 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- real body would complete it (`Completes`: the same calls). Left out,
   -- as the translator's `__fn_stub` leaves it.
   if startsB fn.file stdlibB && params.any (fun p => tyHoldsClo p.2) then none
+  -- (AGORA-1304) a result lent from a parameter that holds a cell share: a
+  -- view of the state the library changes in place through any share, or
+  -- of the share, which a stub's signature cannot tell apart. Left out, as
+  -- the translator's `__fn_stub` leaves it.
+  if lends.any (fun l => ((tyOf cl (tyD fn.rvars l.1 kEmpty)).map tyHoldsCell).getD false) then none
   let names := prog.map (·.name)
   let (callees, thru0) ← stubScan tops names cl fn views tv fn.body [] false
   -- (AGORA-1187) a library function taken in as a stub (`progOfS`): its
@@ -6956,7 +7049,9 @@ example : dkB (bytesOf "1-d----") ∧ dkB (bytesOf "1c----k") ∧ !dkB (bytesOf 
 def dName (l : List W) : Option W :=
   match l with
   | kTy :: name :: _ :: drops :: _ =>
-    match dkB (wordOf drops) with
+    -- (AGORA-1304: a library handle's state, `s`, is a cell share, its
+    -- destructor the library's alone: `__mod_base_x` marks it no destructor)
+    match dkB (wordOf drops) && !libStateDropsB (wordOf drops) with
     | true => some name
     | false => none
   | _ => none
