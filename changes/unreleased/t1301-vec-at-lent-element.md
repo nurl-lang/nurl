@@ -10,8 +10,8 @@
     - an element read out of a Vec given a new value in the function;
     - an element handed back (`an element lent by vec_at__T handed back`): a function's lent result states a lend of its parameter's handle and buffer (`.view`, `.self`), not of an element inside the buffer.
   - C.Elab stays stricter, so such programs carry the translator's term.
-  - Two certify programs:
-    - `vec_string_elements_read_in_place` (accepted);
+  - Two nurl-cert selftest programs (packages/nurl-cert/tests, run by nurl-cert_test.sh; not certify programs, which all carry `Cert.elab`):
+    - `vec_string_elements_read_in_place` (accepted, every function proved);
     - `vec_string_element_lent_to_a_call_that_clears_its_vec_refused` (refused by the verified checker, as nurlc refuses it).
   - Coverage over holes, examples, tests and packages, against main eee9e53:
     - unsupported 29074 → 28875 functions (576129 → 573888 lines);
