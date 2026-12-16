@@ -4349,6 +4349,19 @@ $ `coreir.nu`
 
 @ __ok String x → !String String { ^ @ !String String { T x } }
 
+// (AGORA-1187) Is statement `r`, a call at word `off`, `let X call …` (its
+// words from 2) whose `X` is a number (`__int_ty` of its type)? The result
+// a print gives back, untracked.
+@ __num_dest TlMod m inout TlSt t i r i off → b {
+    ? != off 2 { ^ F } {}
+    ? ! ( __eq ( __rw m t r 0 0 ) `let` ) { ^ F } {}
+    : s w1 ( __rw m t r 0 1 )
+    ? ! ( __isdig w1 ) { ^ F } {}
+    : i id ( __pint w1 )
+    ? ! ( __vhas m . t p id ) { ^ F } {}
+    ^ ( __int_ty ( __vtyd m . t p id `` ) )
+}
+
 // intrinsic: a standard-library call A2 has a construct for (the call's
 // words: statement `r` from `off`), into `x` (`__nil`: none), then `rest`; ""
 // when it is none.
@@ -4409,8 +4422,11 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __f4 `(.letv % (.expr (.var %)) (.letv % (.expr .any) %))` ( string_data ( __ns u ) ) ( string_data ( __ns y ) ) ( string_data ( __ns x ) ) rest ) )
     } {}
+    // (a result the call is bound to, a number: `__num_dest`, bound to an
+    // untracked number after the reads below; any other is no print's)
+    : b ndest | == x ( __nil ) ( __num_dest m t r off )
     : i vo ? g_tl_vals ( __vout f ) 0
-    ? & & != vo 0 == n 1 == x ( __nil ) {
+    ? & & != vo 0 == n 1 ndest {
         // (values mode, AGORA-1111: the print is an event before its reads:
         // the number, or the literal's bytes, or the number whose digits
         // `nurl_str_int` made; it erases to the reads' translation)
@@ -4439,18 +4455,23 @@ $ `coreir.nu`
         = g_tl_vals T
         ^ ( __ok ( __f2 `(% %)` ( string_data ev ) ( string_data ? == 0 ( string_len inner ) ( string_from rest ) inner ) ) )
     } {}
-    ? & & ( __rt_num_out f ) == n 1 == x ( __nil ) {
+    // (AGORA-1187: a result it is bound to, a number, `__num_dest`: an
+    // untracked number, bound after the reads; before, the call fell back to
+    // `__call`'s retry with no result, which left it unbound)
+    : ~ String brest ( string_from rest )
+    ? != x ( __nil ) { = brest ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
+    ? & & ( __rt_num_out f ) == n 1 ndest {
         // it reads a scalar: nothing of memory to check past the read (a
         // field's, `( nurl_print_int . st n )`, read through the struct's
         // pairs into a temporary of `fpre` first, AGORA-1187)
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T brest } } {}
         : i y ( __fresh t )
         : String o \ ( __operand m t ( __opw m t r off 3 n 0 ) T fpre )
-        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) rest ) )
+        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data brest ) ) )
     } {}
-    ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 == x ( __nil ) {
+    ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 ndest {
         // it reads its argument: the read checked live
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T brest } } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         : String ty \ ( __rd_ty m t ( __opw m t r off 3 n 0 ) )
         : String ys ( __ns y )
@@ -4459,7 +4480,7 @@ $ `coreir.nu`
             ? ( __sw ( string_data ty ) `(.vec` ) { = e ( __f1 `(.len %)` ( string_data ys ) ) } {}
         }
         : i tt ( __fresh t )
-        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) rest ) )
+        ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data brest ) ) )
     } {}
     ? | | & ( __eq f `nurl_str_cat` ) == n 2 & ( __eq f `nurl_str_cat3` ) == n 3 & ( __eq f `nurl_str_cat4` ) == n 4 {
         // a fresh string from the ones it reads: each read checked live
