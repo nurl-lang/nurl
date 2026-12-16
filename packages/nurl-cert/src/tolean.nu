@@ -1267,6 +1267,9 @@ $ `coreir.nu`
 // of the parameters its raw text points into (__rptr_lends): a stub's, which
 // __fn_stub takes
 : ~ b g_tl_rptr F
+// (AGORA-1187) T once __fn_sig_init has made the function's result a struct
+// holding views of the raw-text parameters it keeps there (__svr_ks)
+: ~ b g_tl_svr F
 
 @ __no_clo s ty → !v String {
     : b c \ ( __is_clo ty )
@@ -1410,7 +1413,7 @@ $ `coreir.nu`
     ? ! | dt own {
         : ~ i k 0
         ~ < k nf {
-            ? ( __eq ( __fty m fs k ) `i8*` ) { ^ @ !String String { F ( string_from `a raw string held in a field of the standard library's type` ) } } {}
+            ? ( __eq ( __fty m fs k ) `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a field of the standard library's type` ( string_data . ( vec_at [CoreTy] . . m ir tys fs ) name ) ) } } {}
             = k + k 1
         }
     } {}
@@ -2229,7 +2232,9 @@ $ `coreir.nu`
             : ~ b hit F
             ? & >= nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) {
                 : s f ( __wd m p l 3 )
-                ? | | ( __eq f `string_data` ) ( __eq f `vec_at__str` ) ( __borrowed m f ) {
+                // (AGORA-1187: not a struct handed back holding views of
+                // raw-text parameters, owned: __svr_fn; C.Elab's letCallOk)
+                ? | | ( __eq f `string_data` ) ( __eq f `vec_at__str` ) & ( __borrowed m f ) ! ( __svr_fn m f ) {
                     = v ( __pint ( __wd m p l 1 ) )
                     = hit T
                 } {}
@@ -2648,6 +2653,26 @@ $ `coreir.nu`
     ^ @ !i String { T cur }
 }
 
+// (AGORA-1187) Is A2 type text `ty` built of numbers alone: `.int`, and
+// pairs and sums of such (`(.prod a b)`, `(.sum a b)`)? (C.Elab's
+// numsOnlyB.)
+@ __nums_only s ty → b {
+    : ( Slice u ) s ( slice_of_str ty )
+    : i n ( slice_len [u] s )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte s k )
+        ? | | == c 40 == c 41 == c 32 { = k + k 1 } {
+            ? & <= + k 4 n ( __eq ( string_data ( __sl ty k + k 4 ) ) `.int` ) { = k + k 4 } {
+                ? & <= + k 4 n ( __eq ( string_data ( __sl ty k + k 4 ) ) `.sum` ) { = k + k 4 } {
+                    ? & <= + k 5 n ( __eq ( string_data ( __sl ty k + k 5 ) ) `.prod` ) { = k + k 5 } { ^ F }
+                }
+            }
+        }
+    }
+    ^ T
+}
+
 // operand: an operand as an A2 expression (`c`, a number the IR does not
 // track, read as a literal). `has_pre`: a field may be read into `pre`.
 @ __operand TlMod m inout TlSt t s op b has_pre Pre pre → !String String {
@@ -2672,6 +2697,11 @@ $ `coreir.nu`
             : String vt \ ( __vlean m t k )
             ? ( __sw ( string_data vt ) `(.slice ` ) { ^ @ !String String { T ( __f1 `(.slen %)` ( string_data ( __ns x ) ) ) } } {}
             ? ( __sw ( string_data vt ) `(.vec ` ) { ^ @ !String String { T ( __f1 `(.len %)` ( string_data ( __ns x ) ) ) } } {}
+            // (AGORA-1187) a value of numbers alone (a struct of them, an
+            // option of one: pairs and sums of numbers) that nurlc computes
+            // with: it holds no memory, and its numbers are any numbers, as
+            // an untracked one's (C.Elab's numsOnlyB)
+            ? & ! ( __eq ( string_data vt ) `.int` ) ( __nums_only ( string_data vt ) ) { ^ @ !String String { T ( string_from `.any` ) } } {}
             ? ! ( __eq ( string_data vt ) `.int` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f2 `operand % of type %` op ( string_data vt ) ) ) ) } } {}
         } {}
         ^ @ !String String { T ( __f1 `(.var %)` ( string_data ( __ns x ) ) ) }
@@ -4850,8 +4880,10 @@ $ `coreir.nu`
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data brest ) ) )
     } {}
     ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 ndest {
-        // it reads its argument: the read checked live
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T brest } } {}
+        // it reads its argument: the read checked live (a literal, or
+        // (AGORA-1187) a global's text, a constant from a literal: static
+        // text, nothing of memory to read; C.Elab's textOutP)
+        ? | ( __isc ( __opw m t r off 3 n 0 ) ) & ! g_tl_vals ( __sw ( __opw m t r off 3 n 0 ) `g:` ) { ^ @ !String String { T brest } } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         : String ty \ ( __rd_ty m t ( __opw m t r off 3 n 0 ) )
         : String ys ( __ns y )
@@ -5408,7 +5440,10 @@ $ `coreir.nu`
     ? > ( string_len ( __summary_change m nm pos ) ) 0 { ^ F } {}
     // (one the callee keeps, stores or lets escape is no borrow: what holds
     // it outlives the call)
-    ? | | ( __sum_has_word m nm `keeps` pos ) ( __sum_has_word m nm `stores` pos ) ( __sum_has_word m nm `escapes` pos ) { ^ F } {}
+    // (AGORA-1187: unless kept only in the value it hands back, a view the
+    // result holds: __svr_keep)
+    ? ( __sum_has_word m nm `escapes` pos ) { ^ F } {}
+    ? & | ( __sum_has_word m nm `keeps` pos ) ( __sum_has_word m nm `stores` pos ) ! ( __svr_keep_m m nm pos ) { ^ F } {}
     // (AGORA-1260) a closure code's parameter is a view only where its
     // type's argument is (one of the interface's); the type's interface
     // takes it lent, `.inp`
@@ -6714,6 +6749,13 @@ $ `coreir.nu`
             = j k
         }
         : i na ( vec_len [String] arms )
+        // (AGORA-1187) a match whose one arm is `_`: that arm's block,
+        // whatever the value, which no test reads (C.Elab's goMat)
+        ? & == na 1 ( __eq ( string_data ( vec_at [String] arms 0 ) ) `_` ) {
+            ( vec_push [i] . r fr li ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 4 )
+            ( __rcall r li ( vec_at [i] arm_a 0 ) ( vec_at [i] arm_b 0 ) 1 )
+            ^ @ !b String { T T }
+        } {}
         // (AGORA-1187) a data enum's match: a test of the tag down the chain
         // of its sums (`__dmatch`, frame 18)
         : i mcv ? ( __vref h1 ) ( __pint_from h1 1 ) -1
@@ -7939,6 +7981,11 @@ $ `coreir.nu`
     // one the closure holds (`retclo`): an owned closure whose result holds
     // those views (`__rholds`), not a borrowed result
     ? & & bor ( __sw ( string_data . t res_ty ) `(.fn ` ) ( __clo_ret_views m name np ) { = bor F } {}
+    // (AGORA-1187) a struct handed back holding views of raw-text
+    // parameters it keeps only there (__svr_ks): an owned result that holds
+    // those views (__rholds), not a borrowed result
+    = g_tl_svr F
+    ? & bor > ( vec_len [i] ( __svr_ks m p ) ) 0 { = bor F = g_tl_svr T } {}
     // (AGORA-1286) …unless it is read through an owner cell its caller
     // hands it (A2/DynCell.lean): the fresh answer goes into the cell, and
     // the result lends the cell's payload or the parameters `lkind` names
@@ -8457,8 +8504,19 @@ $ `coreir.nu`
 // `retclo` names (the closure's lending captures: `__lend_caps`), read
 // only or `inout`. (C.Elab's retHolds.)
 @ __rholds TlMod m inout TlSt t String lends → !String String {
-    : String out ( string_clone lends )
-    ? ! ( __sw ( string_data . t res_ty ) `(.fn ` ) { ^ @ !String String { T out } } {}
+    : ~ String out ( string_clone lends )
+    // (AGORA-1187) a struct handed back holding views of raw-text
+    // parameters (__svr_ks): a view of each
+    ? ! ( __sw ( string_data . t res_ty ) `(.fn ` ) {
+        : ( Vec i ) sk ( __svr_ks m . t p )
+        : ~ i q 0
+        ~ < q ( vec_len [i] sk ) {
+            ? > ( string_len out ) 0 { ( string_push_str out `, ` ) } {}
+            ( string_push_str out ( string_data ( __f1 `(%, .view)` ( string_data ( __ns ( vec_at [i] sk q ) ) ) ) ) )
+            = q + q 1
+        }
+        ^ @ !String String { T out }
+    } {}
     : ( Vec String ) modes \ ( __param_modes m t )
     : i np ( vec_len [String] modes )
     : s nm ( __name m . t p )
@@ -8619,6 +8677,108 @@ $ `coreir.nu`
 // The variables' flags of each program function: a parameter the walk
 // inferred consumed (`sink=`) or kept (`keeps=`) is one the callee takes
 // over, as a declared `sink` is (AGORA-994).
+// (AGORA-1187) A summary's value of `key`, "" where it has none.
+@ __cs_val CoreSum sm s key → s {
+    : i k ( core_sum_key sm key )
+    ? < k 0 { ^ `` } {}
+    ^ ( string_data ( vec_at [String] . sm vals k ) )
+}
+
+// (AGORA-1187) Does a summary's value of `key` hold the word of `j` (as
+// nurlc writes a number: no leading zero; C.Elab's sumHasWord)?
+@ __cs_word CoreSum sm s key i j → b {
+    : ( Vec String ) ws ( vec_new [String] )
+    : ( Slice u ) t ( slice_of_str ( __cs_val sm key ) )
+    ( core_split_words t 0 ( slice_len [u] t ) ws )
+    ^ ( __sin ws ( string_data ( __ns j ) ) )
+}
+
+// (AGORA-1187) The parameters a summary's `rviews` names, each its own
+// buffer (after the `:`, comma-separated, digits alone, one at least);
+// none where any word is another (`^k`, `%k`), or longer than 18 digits (a
+// number past what an index is read as, never wrapped). (C.Elab's
+// rvPlain.)
+@ __cs_rv_plain CoreSum sm → ( Vec i ) {
+    : ( Vec i ) none ( vec_new [i] )
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Slice u ) t ( slice_of_str ( __cs_val sm `rviews` ) )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    ~ & < a n == ( slice_byte t a ) 58 { = a + a 1 }
+    ? >= a n { ^ none } {}
+    : ~ b more T
+    ~ more {
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 44 { = z + z 1 }
+        ? | == z a > - z a 18 { ^ none } {}
+        : ~ i v 0
+        : ~ i x a
+        ~ < x z {
+            : i c ( slice_byte t x )
+            ? | < c 48 > c 57 { ^ none } {}
+            = v + * v 10 - c 48
+            = x + x 1
+        }
+        ( vec_push [i] out v )
+        ? < z n { = a + z 1 } { = more F }
+    }
+    ^ out
+}
+
+// (AGORA-1187) Does a function keep its parameter `j` only in the value it
+// hands back, as a view: its summary's `keeps` names it, `sink` and
+// `escapes` do not, its `rviews` (each a parameter's own buffer) names it,
+// and no answer aliases, copies, is lent or per call, owned or a closure
+// (no `ret_alias`, `retdyn`, `ret_owned`, `ret_unowned=1`, `retclo`)?
+// `mk_pair`'s `s k` stored in the struct it hands back. Such a parameter is
+// a view, not a `sink` (__flags, __view_param_at), and the result holds it
+// (__svr_ks). (C.Elab's svrKeepB.)
+@ __svr_keep CoreSum sm i j → b {
+    ? | | ! ( __cs_word sm `keeps` j ) ( __cs_word sm `sink` j ) ( __cs_word sm `escapes` j ) { ^ F } {}
+    ? | | >= ( core_sum_key sm `ret_alias` ) 0 >= ( core_sum_key sm `ret_owned` ) 0 >= ( core_sum_key sm `retclo` ) 0 { ^ F } {}
+    ? | ( __eq ( __cs_val sm `retdyn` ) `1` ) ( __eq ( __cs_val sm `ret_unowned` ) `1` ) { ^ F } {}
+    ^ ( __in ( __cs_rv_plain sm ) j )
+}
+
+// (AGORA-1187) Is `f` a function of the module handing back a struct that
+// holds views of raw-text parameters (__svr_ks): an owned result, no view.
+@ __svr_fn TlMod m s f → b {
+    : i q ( __mget . m names f )
+    ? < q 0 { ^ F } {}
+    ^ > ( vec_len [i] ( __svr_ks m q ) ) 0
+}
+
+// `__svr_keep` of function `f` of the module.
+@ __svr_keep_m TlMod m s f i j → b {
+    : i si ( core_sum_index . m ir f )
+    ? < si 0 { ^ F } {}
+    ^ ( __svr_keep ( vec_at [CoreSum] . . m ir sums si ) j )
+}
+
+// (AGORA-1187) The raw-text parameters a struct handed back holds views
+// of: a function handing back other than raw text whose `rviews` names
+// parameters, each one below `np`, of raw text (`i8*`), that it keeps only
+// there (__svr_keep). None otherwise. Its result is owned, and holds a
+// view of each (__rholds; C.Elab's svrKs).
+@ __svr_ks TlMod m i p → ( Vec i ) {
+    : ( Vec i ) none ( vec_new [i] )
+    : s nm ( __name m p )
+    ? | ( __eq ( __ret m p ) `i8*` ) ( __sw nm `__closure_` ) { ^ none } {}
+    : i si ( core_sum_index . m ir nm )
+    ? < si 0 { ^ none } {}
+    : CoreSum sm ( vec_at [CoreSum] . . m ir sums si )
+    : ( Vec i ) ks ( __cs_rv_plain sm )
+    ? == 0 ( vec_len [i] ks ) { ^ none } {}
+    : ~ i q 0
+    ~ < q ( vec_len [i] ks ) {
+        : i k ( vec_at [i] ks q )
+        ? | >= k ( __np m p ) ! ( __svr_keep sm k ) { ^ none } {}
+        ? ! ( __eq ( __vtyd m p k `` ) `i8*` ) { ^ none } {}
+        = q + q 1
+    }
+    ^ ks
+}
+
 @ __flags CoreIR ir ( Vec i ) prog ( Vec ( Vec i ) ) sinkp → ( Vec ( Vec i ) ) {
     : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
     : i nf ( vec_len [i] prog )
@@ -8654,7 +8814,9 @@ $ `coreir.nu`
                 ? ( __isdig w ) {
                     // (past 64 bits: past every parameter count)
                     : i v ( __pidx w )
-                    ? & >= v 0 & < v . fn np ! ( __in sk v ) { ( vec_push [i] sk v ) } {}
+                    // (AGORA-1187: not one kept only in the value handed
+                    // back, a view the result holds: __svr_keep)
+                    ? & & >= v 0 & < v . fn np ! ( __in sk v ) ! ( __svr_keep sm v ) { ( vec_push [i] sk v ) } {}
                 } {}
                 = k + k 1
             }
@@ -9630,7 +9792,7 @@ $ `coreir.nu`
     : i snp ( __np m p )
     : ~ i sj 0
     ~ < sj snp {
-        ? & & ( __eq ( __vtyd m p sj `` ) `i8*` ) ( __sum_has_word m snm `keeps` sj ) ! ( __sum_has_word m snm `sink` sj ) {
+        ? & & & ( __eq ( __vtyd m p sj `` ) `i8*` ) ( __sum_has_word m snm `keeps` sj ) ! ( __sum_has_word m snm `sink` sj ) ! ( __svr_keep_m m snm sj ) {
             ^ @ !String String { F ( __u m p `stub: a raw-text parameter the function keeps` ) }
         } {}
         = sj + sj 1
@@ -9652,7 +9814,7 @@ $ `coreir.nu`
     // (AGORA-1187) …and raw text pointing into the parameters nurlc names
     // (`retptr`), a view of each (__rptr_lends, g_tl_rptr; C.Elab's
     // rptrLends): what the stub states
-    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & & ( __borrowed m snm ) ! static_view ! g_tl_rptr {
+    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & & & ( __borrowed m snm ) ! static_view ! g_tl_rptr ! g_tl_svr {
         ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
     } {}
     : String params \ ( __fn_params m t )
@@ -9922,7 +10084,116 @@ $ `coreir.nu`
 // takes (`lib`) as functions of the program whose statements are left out:
 // each is assumed, by a stub made from its header, its variables and its
 // summary alone.
+// (AGORA-1187) `defer`: a `defer` at a function's top level runs its block
+// when the function returns, the last one registered first. One whose
+// block names no variable and only evaluates (`scope`, `end`, `line`,
+// `eval` lines: a `puts` of a literal) is the same function with its lines
+// in place before each `ret` it reaches and before the function's end. Any
+// other `defer` stays as it is, outside the subset. Not in the values mode,
+// whose output order a destructor's print could tell apart. (C.Elab's
+// deferExpand.)
+
+// Line k of `fn` copied onto the end of `out` (its words and its value
+// words).
+@ __dx_copy CoreFn fn i k inout CoreFn out → v {
+    : ~ i j ( vec_at [i] . fn wstart k )
+    ~ < j ( vec_at [i] . fn wstart + k 1 ) { ( vec_push [String] . out words ( string_clone ( vec_at [String] . fn words j ) ) ) = j + j 1 }
+    ( vec_push [i] . out wstart ( vec_len [String] . out words ) )
+    ? < + k 1 ( vec_len [i] . fn vstart ) {
+        = j ( vec_at [i] . fn vstart k )
+        ~ < j ( vec_at [i] . fn vstart + k 1 ) { ( vec_push [String] . out vwords ( string_clone ( vec_at [String] . fn vwords j ) ) ) = j + j 1 }
+    } {}
+    ( vec_push [i] . out vstart ( vec_len [String] . out vwords ) )
+}
+
+// The end of the block a `defer` on line `a` opens (its `end`'s line), or
+// -1 where it has none.
+@ __dx_end CoreFn fn i a → i {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i d 1
+    : ~ i l + a 1
+    ~ < l nl {
+        : s w ( core_word fn l 0 )
+        ? ( __eq w `end` ) {
+            ? == d 1 { ^ l } {}
+            = d - d 1
+        } { ? ( __opener w ) { = d + d 1 } {} }
+        = l + l 1
+    }
+    ^ -1
+}
+
+// Are lines (a, e) of `fn` a deferred block the expansion takes: `scope`,
+// `end`, `line` and `eval` lines, naming no variable?
+@ __dx_ok CoreFn fn i a i e → b {
+    : ~ i l + a 1
+    ~ < l e {
+        : i nw ( core_nwords fn l )
+        ? == nw 0 { ^ F } {}
+        : s w ( core_word fn l 0 )
+        ? ! | | | ( __eq w `scope` ) ( __eq w `end` ) ( __eq w `line` ) ( __eq w `eval` ) { ^ F } {}
+        : ~ i j 0
+        ~ < j nw { ? >= ( __root_id ( core_word fn l j ) ) 0 { ^ F } {} = j + j 1 }
+        = l + l 1
+    }
+    ^ T
+}
+
+@ __defer_expand CoreFn fn → CoreFn {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ b any F
+    : ~ i l 0
+    ~ < l nl { ? & > ( core_nwords fn l ) 0 ( __eq ( core_word fn l 0 ) `defer` ) { = any T } {} = l + l 1 }
+    ? ! any { ^ fn } {}
+    : ~ CoreFn out ( __fn_header fn )
+    = . out words ( vec_new [String] )
+    = . out wstart ( __vec1 0 )
+    = . out vwords ( vec_new [String] )
+    = . out vstart ( __vec1 0 )
+    // the deferred blocks, oldest first: each (opener, end) line pair
+    : ( Vec i ) act ( vec_new [i] )
+    : ~ i d 0
+    = l 0
+    ~ < l nl {
+        : s w ? > ( core_nwords fn l ) 0 ( core_word fn l 0 ) ``
+        : ~ b done F
+        ? & ( __eq w `defer` ) == d 1 {
+            : i e ( __dx_end fn l )
+            ? & >= e 0 ( __dx_ok fn l e ) {
+                ( vec_push [i] act l ) ( vec_push [i] act e )
+                = l + e 1
+                = done T
+            } {}
+        } {}
+        ? ! done {
+            ? | | ( __eq w `ret` ) ( __eq w `retnx` ) & ( __eq w `end` ) == d 1 {
+                // the blocks deferred so far, the newest first
+                : ~ i q - ( vec_len [i] act ) 2
+                ~ >= q 0 {
+                    : ~ i bl + ( vec_at [i] act q ) 1
+                    ~ < bl ( vec_at [i] act + q 1 ) { ( __dx_copy fn bl out ) = bl + bl 1 }
+                    = q - q 2
+                }
+            } {}
+            ( __dx_copy fn l out )
+            ? ( __opener w ) { = d + d 1 } { ? ( __eq w `end` ) { = d - d 1 } {} }
+            = l + l 1
+        } {}
+    }
+    ^ out
+}
+
 @ __mod_base_x CoreIR ir ( HashMap String i ) excl b lib → TlMod {
+    // (AGORA-1187) each function's top-level deferred blocks in place
+    // (__defer_expand), but in the values mode
+    ? ! g_tl_vals {
+        : ~ i dk 0
+        ~ < dk ( vec_len [CoreFn] . ir fns ) {
+            : CoreFn dfn ( __defer_expand ( vec_at [CoreFn] . ir fns dk ) )
+            : b _d ( vec_set [CoreFn] . ir fns dk dfn )
+            = dk + dk 1
+        }
+    } {}
     : ( Vec i ) prog ( vec_new [i] )
     : ( HashMap String i ) names ( map_new [String i] )
     : ( HashMap String i ) dtor ( map_new [String i] )

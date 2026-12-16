@@ -1,0 +1,3 @@
+### Added
+
+- **A value of numbers alone in a computation is translated** (AGORA-1187). nurlc evaluates some computations for their checks and hands them whole values (`eval scalar 1 v0` of a `Vec3`, a struct of floats, beside a division). A value built of numbers alone (a struct of them, or pairs and sums of such) holds no memory. Its numbers are read as any numbers, as an untracked number's are (`__nums_only` / `numsOnlyB`). Before, the function was refused ("operand v0 of type (.prod …)"). `examples/chaotic-showcase.nu`'s `v3_norm` now translates; that program stays refused for its unsafe functions' raw-pointer payloads.
