@@ -705,6 +705,18 @@ theorem sweepL_view_alloc {M : Mem} {d o l a : Nat}
       · simp at hs
   · rfl
 
+/-- A block found in an updated map: the update's, or the map's below it
+    (AGORA-1296: a body's blocks, case by case, for its sweeps' frame). -/
+theorem upd_eq_some {β : Type} {f : Nat → Option β} {x k : Nat} {v : Option β} {b : β} :
+    upd f x v k = some b ↔ (k = x ∧ v = some b) ∨ (k ≠ x ∧ f k = some b) := by
+  unfold upd
+  by_cases h : k = x <;> simp [h]
+
+/-- A block left by a sweep's `if`: not dropped, and the store's. -/
+theorem ite_none_eq_some {β : Type} {c : Prop} [Decidable c] {x : Option β} {b : β} :
+    (if c then none else x) = some b ↔ ¬c ∧ x = some b := by
+  by_cases h : c <;> simp [h]
+
 /-- A sweep's blocks: the store's, less those it dropped. -/
 theorem sweepL_blk (old : Option Slot) (m : Mem) (k : Nat) :
     (sweepL old m).blk k = if (slotHasRef old && dropK old m k) = true then none else m.blk k := by
