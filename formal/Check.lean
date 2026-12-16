@@ -105,7 +105,7 @@ run_cmd liftTermElabM do
     ("nurl_str_int", ``B.nurlStrIntOp), ("nurl_str_to_int", ``B.nurlStrToIntOp),
     ("nurl_str_float", ``B.nurlStrFloatOp), ("nurl_argv_get", ``B.nurlArgvGetOp),
     ("nurl_argv_count", ``B.nurlArgvCountOp), ("slice_of_str", ``B.sliceOfStrOp),
-    ("nurl_read_file", ``B.nurlReadFileOp), ("nurl_read_line", ``B.nurlReadLineOp)]
+    ("nurl_read_file", ``B.nurlReadFileOp), ("nurl_read_line", ``B.nurlReadLineOp), ("puts", ``B.putsOp)]
   let mut l ← whnf (mkConst ``B.summaryTable)
   let mut proved : Nat := 0
   let mut model : Nat := 0

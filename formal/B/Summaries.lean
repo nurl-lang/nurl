@@ -2861,6 +2861,16 @@ theorem nurl_println_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) n
   ⟨fun _ _ _ s ⟨hx, he, ht⟩ => ⟨s.q.2 ++ [10], _, by simp [nurlPrintlnOp, textOutM_ok ht],
     .one (.letv hx (.expr he)), by simp, rfl⟩⟩
 
+/-- (AGORA-1187) libc's `puts`: the text's bytes, then a newline, on stdout,
+    as `nurl_println`'s write. -/
+def putsOp (_ : Operands) (s : StrLenSt) : Option (List Nat) :=
+  (textOutM s.h s.q.1.1 s.q.1.2).map (· ++ [10])
+
+theorem puts_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) nurlStrLenPre
+    putsOp (textOutPost true) :=
+  ⟨fun _ _ _ s ⟨hx, he, ht⟩ => ⟨s.q.2 ++ [10], _, by simp [putsOp, textOutM_ok ht],
+    .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
 theorem nurl_eprint_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) nurlStrLenPre
     nurlEprintOp (textOutPost false) :=
   ⟨fun _ _ _ s ⟨hx, he, ht⟩ => ⟨s.q.2, _, textOutM_ok ht, .one (.letv hx (.expr he)), by simp, rfl⟩⟩
@@ -3288,6 +3298,8 @@ def summaryTable : List SummaryRow := [
     "C runtime / OS thread join (stdlib/runtime.c)", .assumed⟩,
   ⟨"nurl_println", false, "(.letv x (.expr i) rest)", "B.nurl_println_refines", .proved,
     "C runtime stdout write (stdlib/runtime_core.c): exactly the text's bytes and a newline, every read inside its block, heap unchanged (i: the argument's read; a literal argument is no statement)", .proved (.of nurl_println_refines)⟩,
+  ⟨"puts", false, "(.letv x (.expr i) rest)", "B.puts_refines", .proved,
+    "libc stdout write: exactly the text's bytes and a newline, as nurl_println's, every read inside its block, heap unchanged (i: the argument's read; a literal argument is no statement)", .proved (.of puts_refines)⟩,
   ⟨"nurl_println_int", false, "(.letv x (.expr i) rest)", "B.nurl_println_int_refines", .proved,
     "C runtime stdout write (stdlib/runtime_core.c): the number's decimal text and a newline from a buffer on the C stack, heap unchanged (i: the argument's read)", .proved (.of nurl_println_int_refines)⟩,
   ⟨"nurl_str_cat", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat_refines", .proved,

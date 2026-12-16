@@ -4157,7 +4157,8 @@ $ `coreir.nu`
 // makes, as `nurl_println` and `nurl_println_int` are.
 // A text written out: stdout or stderr, with or without the newline.
 @ __rt_text_out s f → b {
-    ^ | | | ( __eq f `nurl_println` ) ( __eq f `nurl_print` ) ( __eq f `nurl_eprint` ) ( __eq f `nurl_eprintln` )
+    // (AGORA-1187: and libc's `puts`, `nurl_println`'s write)
+    ^ | | | | ( __eq f `nurl_println` ) ( __eq f `nurl_print` ) ( __eq f `nurl_eprint` ) ( __eq f `nurl_eprintln` ) ( __eq f `puts` )
 }
 
 // A number written out.
@@ -4197,7 +4198,7 @@ $ `coreir.nu`
 // a print and a newline; 0 none (stderr is no event of the model's).
 @ __vout s f → i {
     ? | ( __eq f `nurl_print` ) ( __eq f `nurl_print_int` ) { ^ 1 } {}
-    ? | ( __eq f `nurl_println` ) ( __eq f `nurl_println_int` ) { ^ 2 } {}
+    ? | | ( __eq f `nurl_println` ) ( __eq f `nurl_println_int` ) ( __eq f `puts` ) { ^ 2 } {}
     ^ 0
 }
 
@@ -8746,7 +8747,7 @@ $ `coreir.nu`
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
-    ? | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) { ^ T } {}
+    ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
     ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )

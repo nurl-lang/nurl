@@ -1987,6 +1987,16 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/slc.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("count_bytes","main")) else 1)' "$NC/stdin_lines_counted.cert/manifest.json"
 then ok "lines of stdin read with nurl_read_line, a proved row: every function proved (AGORA-1187)"
 else bad "lines of stdin read (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/slc.out"; fi
+# (AGORA-1187) libc's `puts`, a proved row (nurl_println's write): every
+# function proved, the term the kernel's own (before: "call of puts, not in
+# the program").
+cp packages/nurl-cert/tests/puts_written.nu "$NC/"
+"$C" certify "$NC/puts_written.nu" "${CA[@]}" > "$NC/puts.out" 2>&1; crc=$?
+"$C" verify "$NC/puts_written.cert" --formal "$ROOT/formal" > "$NC/puts.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/puts.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/puts.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="proved" else 1)' "$NC/puts_written.cert/manifest.json"
+then ok "libc puts, a proved row: main proved (AGORA-1187)"
+else bad "libc puts (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/puts.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

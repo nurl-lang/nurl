@@ -1288,6 +1288,9 @@ example : readFileB = bytesOf "nurl_read_file" := by decide +kernel
 /-- (AGORA-1187) `nurl_read_line`. -/
 def readLineB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 108, 105, 110, 101]
 example : readLineB = bytesOf "nurl_read_line" := by decide +kernel
+/-- (AGORA-1187) libc's `puts`: a text and a newline on stdout, as `nurl_println`. -/
+def putsB : List Nat := [112, 117, 116, 115]
+example : putsB = bytesOf "puts" := by decide +kernel
 def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
 def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
 def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
@@ -1384,7 +1387,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x766e6163, [canvasOpenB, canvasPresentB, canvasSleepB, canvasShouldCloseB, canvasCloseB,
     canvasMouseXB, canvasMouseYB, canvasMouseBtnB], []),
   (0x69647561, [audioLevelB, audioBinB, audioBinCountB, audioPeakBinB, audioCentroidB,
-    audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], [])]
+    audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], []),
+  (0x73747570, [putsB], [])]
 
 /-- The exact names, and the prefixes, of every family. -/
 def intrinsicExact : List (List Nat) := intrinsicFam.flatMap (·.2.1)
@@ -1397,7 +1401,7 @@ def lo4 : List Nat → Nat
 
 /-- The families' keys are their names' first four bytes, and the two
     lists are the names `__intrinsic_` tests. -/
-example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi"].map
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
 example : intrinsicExact = [
     "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
@@ -1409,7 +1413,7 @@ example : intrinsicExact = [
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
     "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
-    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push"].map bytesOf := by
+    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push", "puts"].map bytesOf := by
   decide +kernel
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
@@ -4649,6 +4653,8 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   else if k == 0x6e616843 then intrShareP c (wordOf f) ops x0 rest
   else if k == 0x65726874 then intrThreadP c f ops x0 rest
   else if k == 0x766e6163 || k == 0x69647561 then intrHostP c (wordOf f) ops x0 rest
+  -- (AGORA-1187) libc's `puts`: `nurl_println`'s write (`B.puts_refines`)
+  else if k == 0x73747570 then (if wordOf f == putsB then textOutP c ops x0 rest else M.fail)
   else M.fail
 
 def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt := do
