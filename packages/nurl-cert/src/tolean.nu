@@ -8671,7 +8671,9 @@ $ `coreir.nu`
 
 // (AGORA-1187) The parameters a summary's `rviews` names, each its own
 // buffer (after the `:`, comma-separated, digits alone, one at least);
-// none where any word is another (`^k`, `%k`). (C.Elab's rvPlain.)
+// none where any word is another (`^k`, `%k`), or longer than 18 digits (a
+// number past what an index is read as, never wrapped). (C.Elab's
+// rvPlain.)
 @ __cs_rv_plain CoreSum sm → ( Vec i ) {
     : ( Vec i ) none ( vec_new [i] )
     : ( Vec i ) out ( vec_new [i] )
@@ -8684,7 +8686,7 @@ $ `coreir.nu`
     ~ more {
         : ~ i z a
         ~ & < z n != ( slice_byte t z ) 44 { = z + z 1 }
-        ? == z a { ^ none } {}
+        ? | == z a > - z a 18 { ^ none } {}
         : ~ i v 0
         : ~ i x a
         ~ < x z {

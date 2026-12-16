@@ -1805,7 +1805,8 @@ def sumHasWord (sm : Summary) (key : List Nat) (j : Nat) : Bool :=
 /-- (AGORA-1187, the translator's `__cs_rv_plain`) The parameters a
     summary's `rviews` names, each its own buffer (after the `:`,
     comma-separated, digits alone, one at least); none where any word is
-    another (`^k`, `%k`). -/
+    another (`^k`, `%k`), or longer than 18 digits (a number past what an
+    index is read as). -/
 def rvPlain (sm : Summary) : List Nat :=
   match sm.val kRviews with
   | none => []
@@ -1813,7 +1814,7 @@ def rvPlain (sm : Summary) : List Nat :=
     let body := v.dropWhile (· == 58)
     if body.isEmpty then [] else
     let ps := piecesAt 44 body []
-    if ps.all (fun tk => !tk.isEmpty && (digitsN tk 0).isSome) then ps.filterMap (digitsN · 0) else []
+    if ps.all (fun tk => !tk.isEmpty && tk.length ≤ 18 && (digitsN tk 0).isSome) then ps.filterMap (digitsN · 0) else []
 
 /-- (AGORA-1187, the translator's `__svr_keep`) Does a function keep its
     parameter `j` only in the value it hands back, as a view: its summary's
