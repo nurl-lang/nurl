@@ -1,0 +1,3 @@
+### Added
+
+- **F's equation for a function that calls a literal-binding function beside its own literal** (AGORA-1296, step 6). The callee's equation asks that the store hold no block at or above its next fresh address, and no block owning one. The caller's literal leaves such a store: its block, at `m.nid + 2`, owns `m.nid` and `m.nid + 1`, both below the next fresh address `m.nid + 3`. Every other block is the given store's (`hsb`, `hids`). `nurl-cert fmodel`'s `call_step_s` now proves both premises case by case on that block (`A2.upd_ne`, `F.upd_eq_some`); before, it refused such a call. Probe `tools/ncore/certify/literal_function_called_beside_a_literal.nu`: its equation is proved.

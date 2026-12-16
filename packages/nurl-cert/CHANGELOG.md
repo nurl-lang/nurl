@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`fmodel` proves the equation of a function that calls a literal-binding function beside its own literal** (AGORA-1296 step 6): `call_step_s` proves the callee's block premises over the store after the caller's literal, case by case on the literal's block.
+
+### Added
+
 - **`fmodel` proves the equation of a function that calls another beside a literal** (AGORA-1296 step 5): `F.Frame` states a run's blocks (`F.BlkFrom`), proved for every body by the new `blk_frame` tactic, and a literal's sweep after a call reads the callee's (`F.BlkSplit.of_from`).
 
 ### Added
