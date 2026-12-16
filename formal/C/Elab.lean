@@ -2965,6 +2965,16 @@ def deepCopy (x y : Nat) : Ty → Stmt → M Stmt
     let cb ← deepCopy xb fb b (.letv x (.pair xa xb) rest)
     let ca ← deepCopy xa fa a (.letv fb (.snd y) cb)
     pure (.letv fa (.fst y) ca)
+  | .sum a b, rest => do
+    -- (an enum: `x` declared before its value, its tag tested, the payload
+    -- lent, copied and put back in the same variant)
+    let ga ← M.fresh
+    let ya ← M.fresh
+    let gb ← M.fresh
+    let yb ← M.fresh
+    let ca ← deepCopy ya ga a (.assign x (.inl ya b))
+    let cb ← deepCopy yb gb b (.assign x (.inr a yb))
+    pure (.letv x (.undef (.sum a b)) (.seq (.ite (.isl y) (.letv ga (.getl y) ca) (.letv gb (.getr y) cb)) rest))
   | _, _ => M.fail
 
 /-- The loop that gives `x`, a fresh `Vec` of element type `el`, a copy of
@@ -3975,7 +3985,7 @@ def strdupP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   | [o0] =>
     match vref o0, rdTy c o0 with
     | some _, some ty =>
-      if (match ty with | .prod _ _ => true | .vec .int => false | .vec _ => true | _ => false) then do
+      if (match ty with | .prod _ _ => true | .sum _ _ => true | .vec .int => false | .vec _ => true | _ => false) then do
         let x ← xfS x0
         let y ← rdS c o0
         let st ← deepCopy x y ty rest

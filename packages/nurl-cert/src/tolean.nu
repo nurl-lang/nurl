@@ -3942,6 +3942,32 @@ $ `coreir.nu`
         : String lp \ ( __copy_loop m t x y ( string_data el ) )
         ^ @ !String String { T ( __f4 `(.letv % (.new %) (.seq % %))` ( string_data ( __ns x ) ) ( string_data el ) ( string_data lp ) rest ) }
     } {}
+    ? ( __sw ty `(.sum ` ) {
+        // (an enum: `x` declared before its value, `.undef`, as a value
+        // join's; the tag tested, the payload lent (`.getl`, `.getr`),
+        // copied in its turn and put back in the same variant)
+        : i se ( __term_end ty 6 )
+        : String sa ( __sl ty 6 se )
+        : String sb ( __sl ty + se 1 -1 )
+        : i ga ( __fresh t )
+        : i ya ( __fresh t )
+        : i gb ( __fresh t )
+        : i yb ( __fresh t )
+        : String la ( __f3 `(.assign % (.inl % %))` ( string_data ( __ns x ) ) ( string_data ( __ns ya ) ) ( string_data sb ) )
+        : String ca \ ( __deep_copy m t ya ga ( string_data sa ) ( string_data la ) )
+        : String lb ( __f3 `(.assign % (.inr % %))` ( string_data ( __ns x ) ) ( string_data sa ) ( string_data ( __ns yb ) ) )
+        : String cb \ ( __deep_copy m t yb gb ( string_data sb ) ( string_data lb ) )
+        : String ys ( __ns y )
+        : String o ( __f2 `(.letv % (.undef %) (.seq (.ite (.isl ` ( string_data ( __ns x ) ) ty )
+        ( string_push_str o ( string_data ( __f3 `%) (.letv % (.getl %) ` ( string_data ys ) ( string_data ( __ns ga ) ) ( string_data ys ) ) ) )
+        ( string_push_str o ( string_data ca ) )
+        ( string_push_str o ( string_data ( __f3 `) (.letv % (.getr %) ` ( string_data ( __ns gb ) ) ( string_data ys ) `` ) ) )
+        ( string_push_str o ( string_data cb ) )
+        ( string_push_str o `)) ` )
+        ( string_push_str o rest )
+        ( string_push_str o `))` )
+        ^ @ !String String { T o }
+    } {}
     ? ! ( __sw ty `(.prod ` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `a copy of a %` ty ) ) ) } } {}
     : i ae ( __term_end ty 7 )
     : String a ( __sl ty 7 ae )
@@ -4449,7 +4475,7 @@ $ `coreir.nu`
         // other than numbers: a deep copy (__deep_copy)
         : s sop ( __opw m t r off 3 n 0 )
         : String sty \ ( __vlean m t ( __pint_from sop 1 ) )
-        ? | ( __sw ( string_data sty ) `(.prod ` ) & ( __sw ( string_data sty ) `(.vec ` ) ! ( __eq ( string_data sty ) `(.vec .int)` ) {
+        ? | | ( __sw ( string_data sty ) `(.prod ` ) ( __sw ( string_data sty ) `(.sum ` ) & ( __sw ( string_data sty ) `(.vec ` ) ! ( __eq ( string_data sty ) `(.vec .int)` ) {
             = x ( __xf t x )
             : i y \ ( __pvar m t sop )
             ^ ( __deep_copy m t x y ( string_data sty ) rest )
