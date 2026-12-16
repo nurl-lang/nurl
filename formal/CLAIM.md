@@ -3087,7 +3087,12 @@ anything is written. `tools/ncore/fmodel.sh` runs it over the certify corpus, wi
 selftest's four kinds of mutation (an operator, a constant, a branch, a
 loop cut to one round), each refused somewhere. What a program prints is
 part of the claim: a print is an event (`F.runO`, `F.runO_fst`; the
-model's `F.M` keeps its output across a panic). Today it covers numbers,
+model's `F.M` keeps its output across a panic). A print is taken to write
+all of its text. The runtime's printers discard what their writes answer;
+libc's puts answers EOF on a write error it detects, but a program that
+drops its answer, and output stdio buffers past the call, go unchecked; and
+the model has no such outcome. So the claim's sentence says each write is
+taken to complete. Today it covers numbers,
 `Vec`s of numbers at the library's interface, `if`, loops with `break` and
 `continue`, early returns, calls, a function that calls itself (its model
 takes a depth, which its callers give as `2 ^ 64`), and the runtime's
@@ -3291,7 +3296,9 @@ Even when every phase is done, these remain trusted rather than proven
   (`B.nurl_argv_count_refines`); `nurl_read_file` one fresh block, through `nurl_alloc`, of the
   file's bytes and a NUL, its text the bytes up to the first NUL, every other block as it was
   (`B.textJunkM_ok`, `B.nurl_read_file_refines`; on an open or read error the runtime ends the
-  process, so a run past the call is one where it returned); and `slice_of_str`
+  process, so a run past the call is one where it returned); `nurl_read_line` the same of a
+  line of stdin (`B.nurl_read_line_refines`); libc's `puts` `nurl_println`'s write
+  (`B.puts_refines`); and `slice_of_str`
   (`stdlib/core/slice.nu`) the text's pointer and its length, every read inside its block,
   heap unchanged, a copy of the view it is handed (`B.slice_of_str_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
   is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and

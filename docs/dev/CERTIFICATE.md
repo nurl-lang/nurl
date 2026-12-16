@@ -288,7 +288,9 @@ the functional model's subset (`formal/F`; numbers of every width, `Vec`s
 of numbers at the library's interface, `if`, loops with `break` and
 `continue`, early returns, calls, a function that calls itself (its
 model takes a depth; mutual recursion is not modelled), the runtime's
-printers; one thread, no assumed functions). certify compiles the
+printers; one thread, no assumed functions). Each write of its output is
+taken to complete: a write the system cuts short or refuses is not
+modelled, and the claim's sentence says so. certify compiles the
 sources again with `nurlc --emit-core=values` (Model.core: the core IR
 that names every constant and operator, `docs/dev/CORE_IR.md` §8; its
 compile must read the same source bytes as the first) and writes

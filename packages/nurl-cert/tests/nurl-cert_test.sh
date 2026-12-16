@@ -193,9 +193,10 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     vec_beside_a_literal_in_a_function \
     call_beside_a_literal_in_a_function \
     literal_function_called_beside_a_literal \
+    loop_bounded_by_a_parameter_in_a_function \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 69 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 69 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 70 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 70 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -1957,6 +1958,48 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sls.out" | grep -q "^accepte
     && [ "$trc" = 2 ] && grep -q "type %{ %Named\*, i64 }" "$NC/sls_owning.out"
 then ok "a slice literal of structs of numbers looped over: every function proved; of a struct holding a String, not translated (AGORA-1187)"
 else bad "a slice literal of structs (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sls.out"; tail -1 "$NC/sls_owning.out"; fi
+# (AGORA-1187) Raw text chosen among literals by nested `?`s: a join of
+# literals given another one's value copies a view of static text; every
+# function proved, the term the kernel's own (before: "a result copying a
+# view an argument holds").
+cp packages/nurl-cert/tests/nested_literal_join.nu "$NC/"
+"$C" certify "$NC/nested_literal_join.nu" "${CA[@]}" > "$NC/nlj.out" 2>&1; crc=$?
+"$C" verify "$NC/nested_literal_join.cert" --formal "$ROOT/formal" > "$NC/nlj.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/nlj.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/nlj.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("kind_name","level","main")) else 1)' "$NC/nested_literal_join.cert/manifest.json"
+then ok "raw text chosen among literals by nested ifs: a view of static text, every function proved (AGORA-1187)"
+else bad "nested joins of literals (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/nlj.out"; fi
+# (AGORA-1187) An owner of a recursive type declared before its value, the
+# join of `??` arms: `.undef` of the recursive type; every function proved
+# (before: "an owner bound before its value"; C.Elab takes no recursive
+# type, so the term is the translator's).
+cp packages/nurl-cert/tests/recursive_owner_joined.nu "$NC/"
+"$C" certify "$NC/recursive_owner_joined.nu" "${CA[@]}" > "$NC/roj.out" 2>&1; crc=$?
+"$C" verify "$NC/recursive_owner_joined.cert" --formal "$ROOT/formal" > "$NC/roj.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/roj.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("pick","size","main")) else 1)' "$NC/recursive_owner_joined.cert/manifest.json"
+then ok "an owner of a recursive type joined before its value: .undef of it, every function proved (AGORA-1187)"
+else bad "an owner of a recursive type joined (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/roj.out"; fi
+# (AGORA-1187) Lines of stdin read until an empty one: nurl_read_line, a
+# proved row (a fresh string through nurl_alloc); every function proved, the
+# term the kernel's own (before: "call of nurl_read_line, not in the program").
+cp packages/nurl-cert/tests/stdin_lines_counted.nu "$NC/"
+"$C" certify "$NC/stdin_lines_counted.nu" "${CA[@]}" > "$NC/slc.out" 2>&1; crc=$?
+"$C" verify "$NC/stdin_lines_counted.cert" --formal "$ROOT/formal" > "$NC/slc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/slc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/slc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("count_bytes","main")) else 1)' "$NC/stdin_lines_counted.cert/manifest.json"
+then ok "lines of stdin read with nurl_read_line, a proved row: every function proved (AGORA-1187)"
+else bad "lines of stdin read (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/slc.out"; fi
+# (AGORA-1187) libc's `puts`, a proved row (nurl_println's write): every
+# function proved, the term the kernel's own (before: "call of puts, not in
+# the program").
+cp packages/nurl-cert/tests/puts_written.nu "$NC/"
+"$C" certify "$NC/puts_written.nu" "${CA[@]}" > "$NC/puts.out" 2>&1; crc=$?
+"$C" verify "$NC/puts_written.cert" --formal "$ROOT/formal" > "$NC/puts.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/puts.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/puts.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="proved" else 1)' "$NC/puts_written.cert/manifest.json"
+then ok "libc puts, a proved row: main proved (AGORA-1187)"
+else bad "libc puts (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/puts.out"; fi
 # (AGORA-1301) A `vec_at` of an element that is not a number, read in
 # place: lent (A2's `at`), bound (a binding codegen links to no owner,
 # CORE_VF_UNLINKED, is a view) and read by callees that only read it; every
@@ -2693,7 +2736,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 69, f"expected 69 accepted certify programs, got {acc}"
+assert acc == 70, f"expected 70 accepted certify programs, got {acc}"
 assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
@@ -2713,7 +2756,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 69 accepted certify programs verified (>=58 own proved-path-model, <=12 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 70 accepted certify programs verified (>=58 own proved-path-model, <=12 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean

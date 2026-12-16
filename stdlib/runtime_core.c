@@ -277,7 +277,74 @@ size_t strlen(const char *s) {
  * libc names for the rest of the file). A site that genuinely wants to
  * observe OOM calls the libc function parenthesised: `(realloc)(p, n)`.
  * fprintf only on the failure path — no allocation. */
+/* State to put back before an out-of-memory exit: nurl_read_password's
+ * terminal (or console) mode while its echo is off. The slot's state, read
+ * and written atomically: 0 empty; 4 a prompt filling it; 1 armed (the
+ * restore and its saved mode are the arming prompt's); 2 the mode being put
+ * back (by an exit, or by the prompt itself); 3 put back by an exit; 5 shut
+ * by an exit that found it empty.
+ *  - A prompt claims the slot (0 -> 4) before its echo goes off, waiting for
+ *    another prompt's to be emptied, keeps it while it turns echo off, and
+ *    only then arms it (-> 1): exits wait while it is 4, so none acts between
+ *    the claim and the arming.
+ *  - An exit takes an armed restore (1 -> 2), runs it and marks it done (3);
+ *    finding the slot empty it shuts it (0 -> 5), so no prompt claims it and
+ *    turns echo off while the exit goes on. Finding the slot being filled or
+ *    a restore running (4, 2), or losing a race, it looks again; so no exit
+ *    ends the process with echo off.
+ *  - The prompt takes its restore back (1 -> 2) before it puts the mode back
+ *    itself, and empties the slot (0) after: exits wait meanwhile, and no
+ *    exit runs the restore once the prompt has let go of the terminal. If an
+ *    exit took it first, the prompt waits for it (the process is ending).
+ * The restores make system calls and allocate nothing, so the exit that runs
+ * one cannot re-enter here. */
+static int nurl__oom_rs_state;
+static void (*nurl__oom_restore)(void);
+static int nurl__oom_rs_try_claim(void) {
+    int want = 0;
+    return __atomic_compare_exchange_n(&nurl__oom_rs_state, &want, 4, 0,
+                                       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+static void nurl__oom_rs_arm(void (*restore)(void)) {
+    nurl__oom_restore = restore;
+    __atomic_store_n(&nurl__oom_rs_state, 1, __ATOMIC_RELEASE);
+}
+static void nurl__oom_rs_release(void) {
+    __atomic_store_n(&nurl__oom_rs_state, 0, __ATOMIC_RELEASE);
+}
+/* The prompt's: 1 if it holds the restore now (state 2) and must put the
+ * mode back itself, then empty the slot; 0 if an exit put it back. */
+static int nurl__oom_rs_take(void) {
+    int want = 1;
+    if (__atomic_compare_exchange_n(&nurl__oom_rs_state, &want, 2, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return 1;
+    while (__atomic_load_n(&nurl__oom_rs_state, __ATOMIC_ACQUIRE) != 3) { }
+    return 0;
+}
 static void nurl__oom(unsigned long long bytes) {
+    for (;;) {
+        int st = __atomic_load_n(&nurl__oom_rs_state, __ATOMIC_ACQUIRE);
+        if (st == 1) {
+            int want = 1;
+            if (__atomic_compare_exchange_n(&nurl__oom_rs_state, &want, 2, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                nurl__oom_restore();
+                __atomic_store_n(&nurl__oom_rs_state, 3, __ATOMIC_RELEASE);
+                break;
+            }
+            continue;
+        }
+        if (st == 0) {
+            int want0 = 0;
+            if (__atomic_compare_exchange_n(&nurl__oom_rs_state, &want0, 5, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                break;                      /* shut: no prompt claims it now */
+            continue;
+        }
+        if (st == 4 || st == 2) continue;   /* being filled, or put back: look again */
+        break;                              /* put back, or shut, by an exit */
+    }
     fprintf(stderr, "nurl: out of memory (requested %llu bytes)\n", bytes);
     fflush(stderr);
     /* abort() skips stdio cleanup — push whatever the program had
@@ -833,10 +900,14 @@ long long nurl_read_int(void) {
 /* Read a line from stdin, strip trailing '\n'. Always returns a heap-owned
  * string. On EOF with no bytes read, returns "" and raises the EOF flag. */
 static int g_stdin_eof_flag = 0;
+/* The line's buffer is the runtime's (nurl_alloc / nurl_realloc), as every
+ * owned string is: the caller releases it through nurl_free, and the
+ * allocation counters see both ends (B.nurl_read_line_refines models it
+ * so). At the end of input it is a block holding only its NUL. */
 const char* nurl_read_line(void) {
     size_t cap = 128, len = 0;
-    char *buf = (char*)malloc(cap);
-    if (!buf) return strdup("");
+    char *buf = (char*)nurl_alloc((long long)cap);
+    if (!buf) nurl__oom((unsigned long long)cap);
     int got_any = 0;
     int c;
     NURL__IN_BEGIN(con);
@@ -845,18 +916,14 @@ const char* nurl_read_line(void) {
         if (c == '\n') break;
         if (len + 2 > cap) {
             cap *= 2;
-            char *nb = (char*)realloc(buf, cap);
-            if (!nb) { NURL__IN_END(con); free(buf); return strdup(""); }
+            char *nb = (char*)nurl_realloc(buf, (long long)cap);
+            if (!nb) { NURL__IN_END(con); nurl__oom((unsigned long long)cap); }
             buf = nb;
         }
         buf[len++] = (char)c;
     }
     NURL__IN_END(con);
-    if (c == EOF && !got_any) {
-        g_stdin_eof_flag = 1;
-        free(buf);
-        return strdup("");
-    }
+    if (c == EOF && !got_any) g_stdin_eof_flag = 1;
     buf[len] = '\0';
     return buf;
 }
@@ -966,6 +1033,9 @@ void nurl_enable_vt(void) {}
 #  ifndef ENABLE_ECHO_INPUT
 #    define ENABLE_ECHO_INPUT 0x0004
 #  endif
+static HANDLE nurl__pw_h;
+static DWORD nurl__pw_mode;
+static void nurl__pw_restore(void) { SetConsoleMode(nurl__pw_h, nurl__pw_mode); }
 const char* nurl_read_password(const char *prompt) {
     if (prompt && *prompt) {
         /* Under the print lock: the console write shares stderr's
@@ -979,12 +1049,26 @@ const char* nurl_read_password(const char *prompt) {
     }
     HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
     DWORD mode = 0;
-    int toggled = 0;
-    if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
-        if (SetConsoleMode(h, mode & ~(DWORD)ENABLE_ECHO_INPUT)) toggled = 1;
+    int toggled = 0, armed = 0;
+    /* (an out-of-memory exit while echo is off puts the mode back first: the
+     * slot is held, and armed, before echo goes off) */
+    if (h != INVALID_HANDLE_VALUE) {
+        while (!nurl__oom_rs_try_claim()) Sleep(1);
+        if (GetConsoleMode(h, &mode)) {
+            nurl__pw_h = h; nurl__pw_mode = mode;
+            if (SetConsoleMode(h, mode & ~(DWORD)ENABLE_ECHO_INPUT)) toggled = 1;
+            /* (armed once echo is off: exits waited while the slot was 4) */
+            nurl__oom_rs_arm(nurl__pw_restore);
+            armed = 1;
+        } else {
+            nurl__oom_rs_release();
+        }
     }
     const char *line = nurl_read_line();
-    if (toggled) SetConsoleMode(h, mode);
+    if (armed && nurl__oom_rs_take()) {
+        if (toggled) SetConsoleMode(h, mode);
+        nurl__oom_rs_release();
+    }
     fputs("\n", stderr); fflush(stderr);
     return line;
 }
@@ -999,18 +1083,36 @@ const char* nurl_read_password(const char *prompt) {
 }
 #else
 #  include <termios.h>
+static int nurl__pw_fd;
+static struct termios nurl__pw_saved;
+static void nurl__pw_restore(void) { tcsetattr(nurl__pw_fd, TCSAFLUSH, &nurl__pw_saved); }
 const char* nurl_read_password(const char *prompt) {
     if (prompt && *prompt) { fputs(prompt, stderr); fflush(stderr); }
     int fd = fileno(stdin);
     struct termios oldt, newt;
-    int toggled = 0;
-    if (isatty(fd) && tcgetattr(fd, &oldt) == 0) {
-        newt = oldt;
-        newt.c_lflag &= ~(tcflag_t)ECHO;
-        if (tcsetattr(fd, TCSAFLUSH, &newt) == 0) toggled = 1;
+    int toggled = 0, armed = 0;
+    /* (an out-of-memory exit while echo is off puts the mode back first: the
+     * slot is held, and armed, before echo goes off) */
+    if (isatty(fd)) {
+        struct timespec pause = { 0, 1000000 };
+        while (!nurl__oom_rs_try_claim()) nanosleep(&pause, NULL);
+        if (tcgetattr(fd, &oldt) == 0) {
+            nurl__pw_fd = fd; nurl__pw_saved = oldt;
+            newt = oldt;
+            newt.c_lflag &= ~(tcflag_t)ECHO;
+            if (tcsetattr(fd, TCSAFLUSH, &newt) == 0) toggled = 1;
+            /* (armed once echo is off: exits waited while the slot was 4) */
+            nurl__oom_rs_arm(nurl__pw_restore);
+            armed = 1;
+        } else {
+            nurl__oom_rs_release();
+        }
     }
     const char *line = nurl_read_line();
-    if (toggled) tcsetattr(fd, TCSAFLUSH, &oldt);
+    if (armed && nurl__oom_rs_take()) {
+        if (toggled) tcsetattr(fd, TCSAFLUSH, &oldt);
+        nurl__oom_rs_release();
+    }
     fputs("\n", stderr); fflush(stderr);
     return line;
 }
