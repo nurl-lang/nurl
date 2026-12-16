@@ -1266,6 +1266,9 @@ def strToIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 116, 111
 def freeCountB : List Nat := [110, 117, 114, 108, 95, 102, 114, 101, 101, 95, 99, 111, 117, 110, 116]
 def allocCountB : List Nat := [110, 117, 114, 108, 95, 97, 108, 108, 111, 99, 95, 99, 111, 117, 110, 116]
 def strIntB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 105, 110, 116]
+/-- (AGORA-1187) `nurl_str_float`. -/
+def strFloatB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 102, 108, 111, 97, 116]
+example : strFloatB = bytesOf "nurl_str_float" := by decide +kernel
 def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
 def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
 def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
@@ -1353,7 +1356,7 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     vecReserveB, vecShrinkB, vecSetB, vecPutB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
-    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB], []),
+    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB], []),
   (0x63696c73, [sliceByteB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
@@ -1382,7 +1385,7 @@ example : intrinsicExact = [
     "nurl_str_eq", "nurl_str_int", "nurl_eprintln", "nurl_eprint", "nurl_print_int",
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
-    "nurl_free_count", "nurl_alloc_count", "string_data", "string_from", "string_len",
+    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "string_data", "string_from", "string_len",
     "string_push_str", "string_push_char", "string_free", "slice_byte", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
@@ -4195,8 +4198,9 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
     -- number the model does not track
     if ops.length != (if fb == strToIntB then 1 else 2) then M.fail
     else readsWrap c ops (anyS x0 rest)
-  else if fb == strIntB then
-    -- a number's digits: a fresh string, the number read first
+  else if fb == strIntB || fb == strFloatB then
+    -- a number's digits: a fresh string, the number read first (AGORA-1187:
+    -- a double's too, `nurl_str_float`)
     match ops with
     | [o0] => do
       let x ← xfS x0

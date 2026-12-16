@@ -176,4 +176,33 @@ theorem intStrM_ok (h : Heap Nat) (z : Int) :
   · rw [Nat.zero_add, hc0 i (by omega), List.getElem?_append_left hi, List.getElem?_eq_getElem hi]
   · rw [Nat.zero_add, hc0 _ (Nat.le_refl _), List.getElem?_append_right (Nat.le_refl _)]; simp
 
+/-- (AGORA-1187) A text's fresh block (`nurl_str_float`'s, of the text its
+    formatter makes of the double): `nurl_alloc` of the text's length plus
+    one, the text and its NUL stored into it. The block. -/
+def textStrM (h : Heap Nat) (t : List Nat) : Option (Heap Nat × Nat) :=
+  (putAll (h.alloc (t.length + 1)).1 h.nid 0 (t ++ [0])).map fun h2 => (h2, h.nid)
+
+/-- `textStrM` does not go wrong on a text with no NUL. Its result is a
+    fresh block (`h.nid`) of the text's length plus one cells that holds the
+    text, then the NUL; nothing else changes but that block's coming to
+    life (`intStrM_ok`'s, of any such text). -/
+theorem textStrM_ok (h : Heap Nat) (t : List Nat) (hnz : ∀ x ∈ t, x ≠ 0) :
+    ∃ r, textStrM h t = some r ∧ r.2 = h.nid ∧ r.1.live = A1.upd h.live h.nid true ∧
+      r.1.nid = h.nid + 1 ∧ r.1.size h.nid = t.length + 1 ∧
+      (∀ c, c ≠ h.nid → r.1.cell c = h.cell c ∧ r.1.size c = h.size c) ∧
+      TextAt r.1 h.nid 0 t := by
+  let h1 := (h.alloc (t.length + 1)).1
+  obtain ⟨h2, he, hlv, hsz, hn2, hoth, hcell⟩ := putAll_ok (d := h.nid) (t ++ [0]) h1 0
+    (by simp [h1, Heap.alloc, A1.upd]) (by simp [h1, Heap.alloc, A1.upd])
+  have hc0 : ∀ i, i ≤ t.length → h2.cell h.nid i = (t ++ [0])[i]? := fun i hi => by
+    rw [hcell i, ite_eq_left (by simp; omega), Nat.sub_zero]
+  refine ⟨(h2, h.nid), by simp only [textStrM]; rw [show (h.alloc _).1 = h1 from rfl, he]; rfl, rfl,
+    by rw [hlv]; rfl, by rw [hn2]; rfl, by rw [hsz]; simp [h1, Heap.alloc, A1.upd],
+    fun c hc => ⟨by rw [hoth c hc]; simp [h1, Heap.alloc, A1.upd, hc],
+      by rw [hsz]; simp [h1, Heap.alloc, A1.upd, hc]⟩, ?_⟩
+  refine ⟨by rw [hlv]; simp [h1, Heap.alloc, A1.upd], by rw [hsz]; simp [h1, Heap.alloc, A1.upd],
+    fun i hi => ?_, hnz, ?_⟩
+  · rw [Nat.zero_add, hc0 i (by omega), List.getElem?_append_left hi, List.getElem?_eq_getElem hi]
+  · rw [Nat.zero_add, hc0 _ (Nat.le_refl _), List.getElem?_append_right (Nat.le_refl _)]; simp
+
 end B

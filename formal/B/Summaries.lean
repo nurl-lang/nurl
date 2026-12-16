@@ -2948,6 +2948,78 @@ theorem nurl_str_int_refines : Refines (fun a => .letv a.x (.new .int) a.rest) i
   show b < r.1.nid
   have := hs.2 b hb; omega
 
+/-! ### `nurl_str_float` (AGORA-1187)
+
+`stdlib/runtime_core.c`'s `nurl_str_float`: the double's shortest
+round-tripping decimal text (or `nan`, `inf`, `-inf`) in a fresh block, as
+`nurl_str_int`'s number. The text the formatter makes is the state's `t`,
+any text with no NUL (digits, a sign, `.`, `e` and the letters of the
+non-finite spellings): the refinement holds of every such text, so it does
+not depend on the formatter's digits. -/
+
+/-- `nurl_str_float`'s state: the address map, the heap, its static blocks,
+    and the text its formatter makes of the double. -/
+structure FloatSt where
+  ψ : Nat → Option Nat
+  h : Heap Nat
+  st : Nat → Bool
+  t : List Nat
+
+def floatNewPre (a : Operands) (m : A2.Mem) (s : FloatSt) : Prop :=
+  m.st a.x = none ∧ SimS s.ψ m.alloc m.nid s.h s.st ∧ ∀ x ∈ s.t, x ≠ 0
+
+/-- A2 binds an empty node with two fresh addresses (as `nurl_str_int`'s
+    form); the model's result is a fresh block, the node's buffer address
+    stands for it, and it holds the text. Every text in the heap is as it
+    was. -/
+def floatNewPost (a : Operands) (m : A2.Mem) (s : FloatSt) (r : Heap Nat × Nat) (res : A2.Res) :
+    Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
+                       nid := m.nid + 2 } : A2.Mem).set a.x
+              ⟨true, some (.node .int m.nid (m.nid + 1) [])⟩) (.scope a.x a.rest) ∧
+  ∃ ψ', SimS ψ' (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.st ∧
+    ψ' = upd s.ψ (m.nid + 1) (some r.2) ∧ TextAt r.1 r.2 0 s.t ∧
+    ∀ b o src, TextAt s.h b o src → TextAt r.1 b o src
+
+/-- `nurl_str_float` (`runtime_core.c`): `nurl_alloc` of the text's length
+    plus one, the text and the NUL stored (`textStrM`). -/
+def nurlStrFloatOp (_ : Operands) (s : FloatSt) : Option (Heap Nat × Nat) := textStrM s.h s.t
+
+/-- `nurl_str_float`, against A2's step: one fresh block holding the
+    double's text and its NUL, which the node's buffer address stands for;
+    every other block as it was. -/
+theorem nurl_str_float_refines : Refines (fun a => .letv a.x (.new .int) a.rest) floatNewPre
+    nurlStrFloatOp floatNewPost := by
+  refine ⟨fun P a m s ⟨hx, hs, hnz⟩ => ?_⟩
+  have hw := simS_wf hs
+  obtain ⟨r, hr, hr2, hl, hn, _, hoth, hres⟩ := textStrM_ok s.h s.t hnz
+  have hfresh := st_fresh hs.2
+  have h1 : Sim s.ψ (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.h.mask s.st) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  refine ⟨r, _, hr, .one (.letv hx (.new (Or.inl rfl))), rfl, ?_⟩
+  have hne : ∀ b, s.h.live b = true → b ≠ s.h.nid := fun b hb e => by
+    rw [e, hw s.h.nid (Nat.le_refl _)] at hb; cases hb
+  have hkeep : ∀ b o src, TextAt s.h b o src → TextAt r.1 b o src := fun b o src ht => by
+    have hb := hne b ht.1
+    exact ht.at_ (by rw [hl]; simp [upd, hb]) (hoth b hb).2 (hoth b hb).1
+  have h2 := h1.allocB (d := m.nid + 1) (h' := r.1.mask s.st) (by simp [A2.upd])
+    (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+  refine ⟨upd s.ψ (m.nid + 1) (some r.2), ⟨by rw [hr2]; exact h2, fun b hb => ?_⟩, rfl,
+    by rw [hr2]; exact hres, hkeep⟩
+  show b < r.1.nid
+  have := hs.2 b hb; omega
+
 /-! ### `nurl_str_to_int` (AGORA-1170)
 
 `stdlib/core/string.nu`'s `nurl_str_to_int`, NURL code since AGORA-1170 (it
@@ -3092,7 +3164,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing", .proved (.of chan_try_recv_refines)⟩,
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .proved (.of chan_close_refines)⟩,
-  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_to_int proved, AGORA-1170)
+  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
@@ -3135,6 +3207,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu (NURL since AGORA-1170, was libc atoll): white space, a sign, the digits, saturated to i64; every read inside the text's block, at or before its NUL, heap unchanged (its argument is read by a statement before this one)", .proved (.of nurl_str_to_int_refines)⟩,
   ⟨"nurl_str_int", false, "(.letv x (.new .int) rest)", "B.nurl_str_int_refines", .proved,
     "C runtime (stdlib/runtime_core.c): one fresh block of the number's decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_int_refines)⟩,
+  ⟨"nurl_str_float", false, "(.letv x (.new .int) rest)", "B.nurl_str_float_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): one fresh block of the double's shortest round-tripping decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_float_refines)⟩,
   ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat3_refines", .proved,
     "stdlib/core/string.nu over libc strlen/memcpy: three texts read in bounds; a fresh NUL-terminated block of all three, or the shared empty string; sources intact (each argument is read by a statement before this one)", .proved (.of nurl_str_cat3_refines)⟩,
   ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat4_refines", .proved,

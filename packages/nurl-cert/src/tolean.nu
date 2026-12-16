@@ -4462,8 +4462,11 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
-    ? & ( __eq f `nurl_str_int` ) == n 1 {
+    ? & | ( __eq f `nurl_str_int` ) ( __eq f `nurl_str_float` ) == n 1 {
         // a number's digits: a fresh string, the number read first
+        // (AGORA-1187: a double's too, `nurl_str_float`, whose text the
+        // values mode does not carry: refused there)
+        ? & g_tl_vals ( __eq f `nurl_str_float` ) { ^ @ !String String { F ( __u m p `the text of a double (values)` ) } } {}
         = x ( __xf t x )
         ? & g_tl_vals ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { F ( __u m p `the digits of a constant (values)` ) } } {}
         ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok ( __new_s m t x `.new .int` rest ) ) } {}
@@ -8421,6 +8424,7 @@ $ `coreir.nu`
     ( __eq f `string_len` ) ( __eq f `string_free` ) { ^ T } {}
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
+    ? ( __eq f `nurl_str_float` ) { ^ T } {}
     ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
