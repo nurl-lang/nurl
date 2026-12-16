@@ -293,6 +293,107 @@ theorem growTo_ok {h : Heap α} {v : RVec} {es : List α} {need : Nat}
   · rw [ite_eq_right hc]
     exact ⟨h, v, rfl, hr, hw, by omega, rfl, Or.inl ⟨rfl, rfl⟩⟩
 
+
+/-! ### A growth to a count the caller names (`__vec_grow`, AGORA-1187)
+
+`vec_reserve` and `vec_with_cap` grow through `__vec_grow`, which asks
+`__vec_grow_cap` for the capacity with `exact` set: a FIRST buffer (`cap =
+0`) is the count itself, at least 4, not the doubling's power of two
+(`stdlib/core/vec.nu`: a count the caller chose names the size it wants).
+Every later growth doubles, as `growTo`'s. -/
+
+/-- `__vec_grow_cap ctl need 1` on an owned buffer below `need`: the count
+    itself (at least 4) for a first buffer, else `alloc_grow_cap`'s
+    doubling. -/
+def growCapE (cap need : Nat) : Nat :=
+  if cap = 0 then (if need > 4 then need else 4) else growCap cap need
+
+theorem growCapE_ge (cap need : Nat) : need ≤ growCapE cap need := by
+  unfold growCapE
+  split
+  · split <;> omega
+  · exact growCap_ge cap need
+
+/-- `__vec_grow` with `__vec_place`: `growTo` at `growCapE`'s capacity. -/
+def growToE (h : Heap α) (v : RVec) (need : Nat) : Option (Heap α × RVec) :=
+  if v.cap < need then
+    match v.data with
+    | none =>
+      some ((h.alloc (growCapE v.cap need)).1,
+            { v with data := some (h.alloc (growCapE v.cap need)).2, cap := growCapE v.cap need })
+    | some d =>
+      (h.realloc d (growCapE v.cap need)).map fun p =>
+        (p.1, { v with data := some p.2, cap := growCapE v.cap need })
+  else some (h, v)
+
+/-- What `growToE` leaves: the same list, room for `need`, and the buffer
+    kept or moved to the heap's next fresh id, as A1's two push steps. -/
+theorem growToE_ok {h : Heap α} {v : RVec} {es : List α} {need : Nat}
+    (hw : h.WF) (hr : Rep h v es) :
+    ∃ h1 v1, growToE h v need = some (h1, v1) ∧ Rep h1 v1 es ∧ h1.WF ∧ need ≤ v1.cap ∧
+      v1.len = v.len ∧
+      ((v1 = v ∧ h1 = h) ∨
+       (v1.data = some h.nid ∧ h1.nid = h.nid + 1 ∧
+        h1.live = (match v.data with
+                   | none => upd h.live h.nid true
+                   | some d => upd (upd h.live d false) h.nid true) ∧
+        ∀ b, b < h.nid → v.data ≠ some b → h1.cell b = h.cell b ∧ h1.size b = h.size b)) := by
+  have hl := hr.1
+  have hlc := hr.2.1
+  unfold growToE
+  by_cases hc : v.cap < need
+  · rw [ite_eq_left hc]
+    have hg := growCapE_ge v.cap need
+    cases hd : v.data with
+    | none =>
+      have h0 := rep_none hr hd
+      refine ⟨_, _, rfl, ⟨hl, ?_, ?_⟩, ?_, hg, rfl, Or.inr ⟨rfl, rfl, rfl, ?_⟩⟩
+      · show v.len ≤ growCapE v.cap need; omega
+      · show (upd h.live h.nid true) h.nid = true ∧ (upd h.size h.nid (growCapE v.cap need)) h.nid =
+            growCapE v.cap need ∧ ∀ i (hi : i < es.length), (upd h.cell h.nid (fun _ => none)) h.nid i = some es[i]
+        refine ⟨by simp [upd], by simp [upd], fun i hi => ?_⟩
+        exfalso; omega
+      · intro b hb
+        show (upd h.live h.nid true) b = false
+        have hb' : h.nid + 1 ≤ b := hb
+        simp only [upd]
+        rw [ite_eq_right (by omega)]
+        exact hw b (by omega)
+      · intro b hb _
+        show (upd h.cell h.nid (fun _ => none)) b = h.cell b ∧ (upd h.size h.nid (growCapE v.cap need)) b = h.size b
+        simp only [upd]
+        rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+        exact ⟨rfl, rfl⟩
+    | some d =>
+      obtain ⟨hld, hsz, hcell⟩ := rep_some hr hd
+      have hdn : d < h.nid := by
+        rcases Nat.lt_or_ge d h.nid with h' | h'
+        · exact h'
+        · rw [hw d h'] at hld; exact absurd hld (by simp)
+      simp only [Heap.realloc, ite_eq_left hld, Option.map_some]
+      refine ⟨_, _, rfl, ⟨hl, ?_, ?_⟩, ?_, hg, rfl, Or.inr ⟨rfl, rfl, rfl, ?_⟩⟩
+      · show v.len ≤ growCapE v.cap need; omega
+      · show (upd (upd h.live d false) h.nid true) h.nid = true ∧
+            (upd h.size h.nid (growCapE v.cap need)) h.nid = growCapE v.cap need ∧
+            ∀ i (hi : i < es.length), (upd h.cell h.nid (fun i => if i < h.size d ∧ i < growCapE v.cap need then h.cell d i else none)) h.nid i = some es[i]
+        refine ⟨by simp [upd], by simp [upd], fun i hi => ?_⟩
+        have hin : i < h.size d ∧ i < growCapE v.cap need := ⟨by omega, by omega⟩
+        simp only [upd, ↓reduceIte, hin, and_self]
+        exact hcell i hi
+      · intro b hb
+        show (upd (upd h.live d false) h.nid true) b = false
+        simp at hb
+        simp only [upd]
+        rw [ite_eq_right (by omega), ite_eq_right (by omega)]; exact hw b (by omega)
+      · intro b hb hne
+        have hbd : b ≠ d := fun e => hne (by rw [e])
+        show (upd h.cell h.nid _) b = h.cell b ∧ (upd h.size h.nid (growCapE v.cap need)) b = h.size b
+        simp only [upd]
+        rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+        exact ⟨rfl, rfl⟩
+  · rw [ite_eq_right hc]
+    exact ⟨h, v, rfl, hr, hw, by omega, rfl, Or.inl ⟨rfl, rfl⟩⟩
+
 /-! ### `vec_push` -/
 
 /-- `vec_push` on a represented `Vec` succeeds and represents `es ++ [x]`.
@@ -848,6 +949,22 @@ theorem reserve_ok {h : Heap α} {v : RVec} {es : List α} (n : Nat) (hw : h.WF)
   by_cases hc : n > 0 ∧ v.cap - v.len < n
   · rw [ite_eq_left hc]
     obtain ⟨h1, v1, he, hr1, hw1, hroom, hlen, _⟩ := growTo_ok (need := v.len + n) hw hr
+    exact ⟨h1, v1, he, hr1, hw1, hroom, hlen⟩
+  · rw [ite_eq_right hc]
+    exact ⟨h, v, rfl, hr, hw, by omega, rfl⟩
+
+/-- `vec_reserve`'s growth through `__vec_grow` (`growToE`). -/
+def reserveE (h : Heap α) (v : RVec) (n : Nat) : Option (Heap α × RVec) :=
+  if n > 0 ∧ v.cap - v.len < n then growToE h v (v.len + n) else some (h, v)
+
+theorem reserveE_ok {h : Heap α} {v : RVec} {es : List α} (n : Nat) (hw : h.WF) (hr : Rep h v es) :
+    ∃ h' v', reserveE h v n = some (h', v') ∧ Rep h' v' es ∧ h'.WF ∧ v.len + n ≤ v'.cap ∧
+      v'.len = v.len := by
+  have hlc := hr.2.1
+  unfold reserveE
+  by_cases hc : n > 0 ∧ v.cap - v.len < n
+  · rw [ite_eq_left hc]
+    obtain ⟨h1, v1, he, hr1, hw1, hroom, hlen, _⟩ := growToE_ok (need := v.len + n) hw hr
     exact ⟨h1, v1, he, hr1, hw1, hroom, hlen⟩
   · rw [ite_eq_right hc]
     exact ⟨h, v, rfl, hr, hw, by omega, rfl⟩

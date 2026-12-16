@@ -443,7 +443,7 @@ def pReserve : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
     body := .block (.seq (.letv 2 (.new .int) (.letv 4 (.expr .any)
       (.seq (.ite .any (.letv 3 (.borrow 2) (.letv 5 (.expr (.len 3))
-        (.seq (.edit true 3 (.push 4)) (.edit true 3 (.trunc (.var 5)))))) .panic)
+        (.seq (.edit false 3 (.push 4)) (.edit false 3 (.trunc (.var 5)))))) .panic)
         (.assign 0 (.expr .any))))) (.exit 0)),
     nvars := 7 }]
 example : elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_reserve__i64", "2", "v1", "c"], ["ret", "c"]])

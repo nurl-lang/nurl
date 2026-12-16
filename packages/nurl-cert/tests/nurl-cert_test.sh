@@ -2000,6 +2000,138 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/puts.out" | grep -q "^accept
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="proved" else 1)' "$NC/puts_written.cert/manifest.json"
 then ok "libc puts, a proved row: main proved (AGORA-1187)"
 else bad "libc puts (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/puts.out"; fi
+# (AGORA-1187) A slice parameter of numbers the function only reads (its
+# length, its elements): a view (`.slice .int`), handed a slice literal's
+# buffer viewed; every function proved, the term the kernel's own. A slice
+# parameter handed on to another call stays untranslated.
+cp packages/nurl-cert/tests/slice_param_of_numbers.nu "$NC/"
+"$C" certify "$NC/slice_param_of_numbers.nu" "${CA[@]}" > "$NC/spn.out" 2>&1; crc=$?
+"$C" verify "$NC/slice_param_of_numbers.cert" --formal "$ROOT/formal" > "$NC/spn.vout" 2>&1; vrc=$?
+printf '@ inner [i s → i { : i n . s length ^ n }\n@ outer [i s → i { ^ ( inner s ) }\n@ main → i {\n    : [i xs [i | 1 2 ]\n    ^ ( outer xs )\n}\n' > "$NC/spn_on.nu"
+"$NURLC" --emit-core "$NC/spn_on.nu" > "$NC/spn_on.core" 2>/dev/null
+"$C" translate "$NC/spn_on.core" > "$NC/spn_on.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/spn.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/spn.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("total","last","main")) else 1)' "$NC/slice_param_of_numbers.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "type %{ i64\*, i64 }" "$NC/spn_on.out"
+then ok "a slice parameter of numbers only read: a view handed a slice literal's buffer, every function proved; handed on, not translated (AGORA-1187)"
+else bad "a slice parameter of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/spn.out"; tail -1 "$NC/spn_on.out"; fi
+# (AGORA-1187) Closures and raw text: a literal's binding captured by
+# value (a static capture, a view of static text), raw text a closure hands
+# back (its interface's view, which nurlc's caller copies), a closure handed
+# back holding static text, a closure capturing a Vec of Strings: every
+# function proved, the term the kernel's own (before: "closure type …: a
+# raw string result", and a captured literal an owned buffer by name, which
+# the checker refused once its closure was handed back).
+cp packages/nurl-cert/tests/closure_hands_back_static_text.nu "$NC/"
+"$C" certify "$NC/closure_hands_back_static_text.nu" "${CA[@]}" > "$NC/chst.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_hands_back_static_text.cert" --formal "$ROOT/formal" > "$NC/chst.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/chst.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/chst.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f=m["coverage"]["functions"]; sys.exit(0 if len(f)==5 and all(x["status"]=="proved" for x in f) else 1)' "$NC/closure_hands_back_static_text.cert/manifest.json"
+then ok "closures and raw text: a static capture, raw text handed back and copied, a returned closure, a Vec of Strings captured; every function proved (AGORA-1187)"
+else bad "closures and raw text (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/chst.out"; fi
+# (AGORA-1187, AGORA-1298) A closure holding a raw string parameter's view
+# (a view capture), handed back (`retclo`), handed to a function that builds
+# a String of its own (a change through a fresh borrow of its own buffer,
+# `edit false`: no change through a borrow its callers see), and a copy of
+# a raw string parameter handed back (a view of what it views): every
+# function proved. A lending capture of a Vec of Strings is not translated.
+cp packages/nurl-cert/tests/closure_holds_a_raw_parameter.nu "$NC/"
+"$C" certify "$NC/closure_holds_a_raw_parameter.nu" "${CA[@]}" > "$NC/chrp.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_holds_a_raw_parameter.cert" --formal "$ROOT/formal" > "$NC/chrp.vout" 2>&1; vrc=$?
+printf '$ `stdlib/core/vec.nu`\n$ `stdlib/core/string.nu`\n@ mk ( Vec String ) ws → ( @ i ) {\n    ^ \\ → i { ^ ( vec_len [String] ws ) }\n}\n@ main → i {\n    : ~ ( Vec String ) ws ( vec_new [String] )\n    : ( @ i ) f ( mk ws )\n    ^ ( f )\n}\n' > "$NC/chrp_lend.nu"
+"$NURLC" --emit-core "$NC/chrp_lend.nu" > "$NC/chrp_lend.core" 2>/dev/null
+"$C" translate "$NC/chrp_lend.core" > "$NC/chrp_lend.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/chrp.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/chrp.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f=m["coverage"]["functions"]; sys.exit(0 if len(f)==5 and all(x["status"]=="proved" for x in f) else 1)' "$NC/closure_holds_a_raw_parameter.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "a lending capture of type %Vec__String" "$NC/chrp_lend.out"
+then ok "a closure holding a raw parameter's view handed back, a String built through a fresh borrow, a view parameter copied back: every function proved; a lending capture of a Vec of Strings, not translated (AGORA-1187, AGORA-1298)"
+else bad "a closure holding a raw parameter's view (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/chrp.out"; tail -1 "$NC/chrp_lend.out"; fi
+# (AGORA-1187) `vec_with_cap` of numbers, a proved row (B.vec_with_cap_refines):
+# vec_new's binding grown at once (vec_reserve's regrow, through a fresh
+# borrow), or the size check's panic; every function proved, the term the
+# kernel's own (before: an assumed library function).
+cp packages/nurl-cert/tests/vec_with_cap_filled.nu "$NC/"
+"$C" certify "$NC/vec_with_cap_filled.nu" "${CA[@]}" > "$NC/vwc.out" 2>&1; crc=$?
+"$C" verify "$NC/vec_with_cap_filled.cert" --formal "$ROOT/formal" > "$NC/vwc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/vwc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/vwc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("squares","main")) else 1)' "$NC/vec_with_cap_filled.cert/manifest.json"
+then ok "vec_with_cap, a proved row: every function proved (AGORA-1187)"
+else bad "vec_with_cap (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/vwc.out"; fi
+# ...and of an element other than a number, a library function as before,
+# assumed by a stub: the program is accepted, conditionally.
+printf '$ `stdlib/core/vec.nu`\n$ `stdlib/core/string.nu`\n@ main → i {\n    : ~ ( Vec String ) v ( vec_with_cap [String] 2 )\n    ( vec_push [String] v ( string_from `a` ) )\n    ^ - ( vec_len [String] v ) 1\n}\n' > "$NC/vwc_s.nu"
+"$C" certify "$NC/vwc_s.nu" "${CA[@]}" > "$NC/vwc_s.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/vwc_s.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:vec_with_cap__String" in p else 1)' "$NC/vwc_s.cert/manifest.json"
+then ok "vec_with_cap of Strings: a library function, assumed (AGORA-1187)"
+else bad "vec_with_cap of Strings (AGORA-1187, certify rc $crc)"; head -3 "$NC/vwc_s.out"; fi
+# (AGORA-1187) A join of views: raw text an option's arms give, a view of
+# the String in one arm and a literal in the other: every function proved,
+# the term the kernel's own (before: "raw text assigned from another
+# binding").
+cp packages/nurl-cert/tests/raw_text_join_of_views.nu "$NC/"
+"$C" certify "$NC/raw_text_join_of_views.nu" "${CA[@]}" > "$NC/rjv.out" 2>&1; crc=$?
+"$C" verify "$NC/raw_text_join_of_views.cert" --formal "$ROOT/formal" > "$NC/rjv.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/rjv.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/rjv.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("maybe","main")) else 1)' "$NC/raw_text_join_of_views.cert/manifest.json"
+then ok "a join of views: an option's String viewed in one arm, a literal in the other; every function proved (AGORA-1187)"
+else bad "a join of views (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/rjv.out"; fi
+# ...and a join given a view of a temporary (a copy of a view parameter's
+# result), read after the temporary's drop: the join is a view of what that
+# view views (__views_of / viewEdges), so the read is not translated.
+printf '$ `stdlib/core/string.nu`\n@ first s a → s { ^ a }\n@ main → i {\n    : i n ( nurl_argv_count )\n    : s j ? > n 5 ( first ( nurl_str_cat `a ` `b` ) ) `lit`\n    ( nurl_println j )\n    ^ 0\n}\n' > "$NC/rjv_tmp.nu"
+"$NURLC" --emit-core "$NC/rjv_tmp.nu" > "$NC/rjv_tmp.core" 2>/dev/null
+"$C" translate "$NC/rjv_tmp.core" > "$NC/rjv_tmp.out" 2>&1; trc=$?
+if [ "$trc" = 2 ] && grep -q "a temporary, or a view of it, read after its drop" "$NC/rjv_tmp.out"
+then ok "a join given a view of a temporary read after its drop: not translated (AGORA-1187)"
+else bad "a join given a view of a temporary (AGORA-1187, translate rc $trc)"; tail -1 "$NC/rjv_tmp.out"; fi
+# (AGORA-1299) The standard library's `Box T`, proved rows: `box_new` a block
+# of one value (B.box_new_refines), `box_get` its value lent
+# (B.box_get_refines); a Box of a struct and one of a number, and an option's
+# `None` handed back early by `\`: every function proved, the term the
+# kernel's own. examples/calculator.nu, a tree of Boxes of a recursive enum
+# (before: refused, its Box's pointer a raw string the library manages, and
+# its `box` a borrowed result, nurlc taking the enum to hold views): every
+# function proved too, the term the translator's (C.Elab refuses a recursive
+# enum: stricter).
+cp packages/nurl-cert/tests/box_of_values.nu "$NC/"
+"$C" certify "$NC/box_of_values.nu" "${CA[@]}" > "$NC/bxv.out" 2>&1; crc=$?
+"$C" verify "$NC/box_of_values.cert" --formal "$ROOT/formal" > "$NC/bxv.vout" 2>&1; vrc=$?
+"$C" certify examples/calculator.nu --out "$NC/calc.cert" "${CA[@]}" > "$NC/calc.out" 2>&1; ccr=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$ccr" = 0 ] && head -1 "$NC/bxv.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/bxv.out" \
+    && head -1 "$NC/calc.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("boxed","half","quarter","main")) else 1)' "$NC/box_of_values.cert/manifest.json" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("box","eval","print_result","main")) else 1)' "$NC/calc.cert/manifest.json"
+then ok "Box, proved rows: a Box of values and the calculator's tree, every function proved (AGORA-1299)"
+else bad "Box (AGORA-1299, certify rc $crc, verify rc $vrc, calculator rc $ccr)"; head -3 "$NC/bxv.out"; head -3 "$NC/calc.out"; fi
+# ...and a null Box (box_null), no node of one value: refused, not assumed.
+printf '$ `stdlib/core/box.nu`\n@ main → i {\n    : ( Box i ) b ( box_null [i] )\n    ^ 0\n}\n' > "$NC/bxn.nu"
+"$NURLC" --emit-core "$NC/bxn.nu" > "$NC/bxn.core" 2>/dev/null
+"$C" translate "$NC/bxn.core" > "$NC/bxn.out" 2>&1; trc=$?
+if [ "$trc" = 2 ] && grep -q "a null or zeroed Box (box_null__i64)" "$NC/bxn.out"
+then ok "a null Box: refused (AGORA-1299)"
+else bad "a null Box (AGORA-1299, translate rc $trc)"; tail -1 "$NC/bxn.out"; fi
+# (AGORA-1299) `\` on a result: its error handed back early, a payload slot
+# nurlc gives no type (the result's to say): every function proved, the
+# term the kernel's own (before: "type %").
+cp packages/nurl-cert/tests/early_return_of_an_error.nu "$NC/"
+"$C" certify "$NC/early_return_of_an_error.nu" "${CA[@]}" > "$NC/ere.out" 2>&1; crc=$?
+"$C" verify "$NC/early_return_of_an_error.cert" --formal "$ROOT/formal" > "$NC/ere.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ere.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/ere.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("parse","twice","main")) else 1)' "$NC/early_return_of_an_error.cert/manifest.json"
+then ok "an error handed back early by \\: every function proved (AGORA-1299)"
+else bad "an error handed back early (AGORA-1299, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ere.out"; fi
+# (AGORA-1187) A library function handing back raw text that points into
+# its argument (json_str_data: nurlc's `retptr=0`, the walk naming no view):
+# assumed by a stub whose result views the argument whole (its handle,
+# buffer and insides), the program accepted, conditionally (before: the
+# stub refused, its callers with it).
+printf '$ `stdlib/ext/json.nu`\n@ main → i {\n    : Json j @ Json { JStr ( string_from `hi` ) }\n    : s d ( json_str_data j )\n    ^ - ( nurl_str_len d ) 2\n}\n' > "$NC/jsd.nu"
+"$C" certify "$NC/jsd.nu" "${CA[@]}" > "$NC/jsd.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/jsd.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:json_str_data" in p else 1)' "$NC/jsd.cert/manifest.json"
+then ok "raw text pointing into an argument (json_str_data): assumed by a stub (AGORA-1187)"
+else bad "raw text pointing into an argument (AGORA-1187, certify rc $crc)"; head -3 "$NC/jsd.out"; fi
 # (AGORA-1301) A `vec_at` of an element that is not a number, read in
 # place: lent (A2's `at`), bound (a binding codegen links to no owner,
 # CORE_VF_UNLINKED, is a view) and read by callees that only read it; every

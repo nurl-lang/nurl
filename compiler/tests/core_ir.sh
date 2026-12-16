@@ -207,6 +207,15 @@ else
 fi
 (cd "$ROOT" && "$NURLC" --engine compiler/nurlc.nu) 2> "$WORK/s.err" | grep -E '^eng	' > "$WORK/s.eng"
 if grep -qE '^eng	verdict	runs-clean$' "$WORK/s.eng"; then note "the engine: the compiler's own source runs clean" "ok"; else bad "the engine: the compiler's own source runs clean" "$(head -1 "$WORK/s.eng") $(head -1 "$WORK/s.err")"; fi
+# A Box of an enum none of whose variants holds a view holds none: a
+# function handing back a Box made of its argument views nothing of it
+# (`rviews` names no parameter, __src_tys_hold_view; AGORA-1299).
+(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/box_of_view_free_enum.nu) 2> /dev/null | grep -E '^sum	wrap	' > "$WORK/bx.core"
+if grep -qE '	rviews=:	' "$WORK/bx.core"; then
+    note "a Box of a view-free enum holds no view" "ok"
+else
+    bad "a Box of a view-free enum holds no view" "$(cat "$WORK/bx.core")"
+fi
 
 # `--emit-core` prints the IR, not LLVM IR.
 if grep -qE '^define |^declare ' "$WORK/a.core"; then bad "--emit-core prints no LLVM IR" "found a define"; else note "--emit-core prints no LLVM IR" "ok"; fi
