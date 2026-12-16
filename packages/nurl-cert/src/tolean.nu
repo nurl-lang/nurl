@@ -4827,10 +4827,10 @@ $ `coreir.nu`
         // AGORA-1105's whitelist, `__lent_taken`): bound (a `:` binding of
         // it is linked to no owner, CORE_VF_UNLINKED, and codegen copies
         // nothing into it nor releases it), read by a callee that neither
-        // takes nor changes it, dropped, or handed back where the
-        // function's own result is lent. Stored, captured, handed to a
-        // `sink` or changed, nurlc copies it or changes the Vec's element:
-        // left out. A Vec given a new value in the function is left out
+        // takes nor changes it, or dropped. Stored, captured, handed to a
+        // `sink` or changed, nurlc copies it or changes the Vec's element,
+        // and handed back it is a lend of the element, which a function's
+        // lent result does not state yet: left out. A Vec given a new value in the function is left out
         // too, since nothing hands an unlinked binding the old one.
         : String el \ ( __vec_elem m t f `vec_at__` )
         ? ! | ( __eq ( string_data el ) `.int` ) ( __eq ( string_data el ) `(.slice .int)` ) {
@@ -5214,7 +5214,8 @@ $ `coreir.nu`
 //   changes it, dropped, or handed back where the function's own result is
 //   lent. Bound as owned, assigned, stored, captured or handed to a `sink`,
 //   nurlc copies it or hands it over. With `unl` (`vec_at`'s element,
-//   AGORA-1301) a binding codegen linked to no owner is a view, not owned.
+//   AGORA-1301) a binding codegen linked to no owner is a view, not owned,
+//   and the element is not handed back.
 @ __lent_taken TlMod m inout TlSt t i r i off s f i x b unl → String {
     : i p . t p
     : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
@@ -5284,6 +5285,11 @@ $ `coreir.nu`
                 ? & == k 1 ( __eq w0 `let` ) { = ok T } {}
                 ? & & == k 3 ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `use` ) { = ok T } {}
                 ? & == k 1 ( __eq w0 `drop` ) { = ok T } {}
+                // (`vec_at`'s element handed back, `unl`: the function's
+                // result lends its parameter's handle and buffer, `.view` and
+                // `.self` (__fn_sig_init), which an element's lend, through
+                // the buffer it lies in, is not; left out - AGORA-1301)
+                ? & & unl == k 1 ( __eq w0 `ret` ) { ^ ( __f1 `an element lent by % handed back` f ) } {}
                 ? & & == k 1 ( __eq w0 `ret` ) ! . t res_own { = ok T } {}
                 // (an argument of a call that only reads it)
                 : ~ i ci -1
