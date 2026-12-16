@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`fmodel` proves the equation of a function that copies a literal's binding** (AGORA-1296 step 3): `F.Val.isView` is in the simp set of a literal-binding body, and the copy refusal is gone.
+
+### Added
+
 - **`fmodel` proves the equation of a function whose body binds two or more literals** (AGORA-1296 step 2). The frame of such a body is proved by the `sweep_frame` tactic, with `F.sweepL_view_alloc` and `F.BlkSplit`.
 
 ### Fixed
@@ -12,7 +16,7 @@
 
 ### Added
 
-- **`fmodel` proves the equation for every argument of a function whose straight-line body binds one literal** (AGORA-1283). The `«f.body»` lemma takes the store's blocks as premises (`hsb`, `hids`), and `model_f_eq` discharges them with `call_step_s`. A text's length (`nurl_str_len`, read in place as `.slen`) no longer counts as a call with no equation. Refused with their reasons, for now: a second literal, a copy of the literal's binding, and a loop, a call or another allocation beside a literal.
+- **`fmodel` proves the equation for every argument of a function whose straight-line body binds one literal** (AGORA-1283). The `«f.body»` lemma takes the store's blocks as premises (`hsb`, `hids`), and `model_f_eq` discharges them with `call_step_s`. A text's length (`nurl_str_len`, read in place as `.slen`) no longer counts as a call with no equation. Refused with their reasons, for now: a loop, a call or another allocation beside a literal (a second literal and a copy of the binding are covered by the entries above).
 
 ## [0.8.0] — 2026-12-15
 
