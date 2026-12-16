@@ -733,6 +733,37 @@ theorem sweepL_blk_some {old : Option Slot} {m : Mem} {k : Nat} {bl : Blk}
     · exact h
   · exact h
 
+/-- **A store's blocks split at `n`** (AGORA-1296): each owns addresses all
+    below `n` (a block of the store a body was given) or all at or above it
+    (a literal's, made by the body at a fresh address). -/
+def BlkSplit (n : Nat) (B : Nat → Option Blk) : Prop :=
+  ∀ k bl, B k = some bl → (∀ i ∈ bl.tree.ids, i < n) ∨ (∀ i ∈ bl.tree.ids, n ≤ i)
+
+theorem BlkSplit.base {m : Mem} (hids : ∀ j bl, m.blk j = some bl → ∀ i ∈ bl.tree.ids, i < m.nid) :
+    BlkSplit m.nid m.blk :=
+  fun k bl h => .inl (hids k bl h)
+
+theorem BlkSplit.upd {n : Nat} {f : Nat → Option Blk} {x : Nat} {B : Blk} (h : BlkSplit n f)
+    (hB : ∀ i ∈ B.tree.ids, n ≤ i) : BlkSplit n (A2.upd f x (some B)) := by
+  intro k bl hk
+  unfold A2.upd at hk
+  split at hk
+  · cases hk; exact .inr hB
+  · exact h k bl hk
+
+theorem BlkSplit.sweep {n : Nat} {old : Option Slot} {M : Mem} (h : BlkSplit n M.blk) :
+    BlkSplit n (sweepL old M).blk :=
+  fun k bl hk => h k bl (sweepL_blk_some hk)
+
+/-- The side condition of `sweepL_view_alloc` for a view of an address at or
+    above `n` and an address below it, from the split. -/
+theorem BlkSplit.side {n : Nat} {M : Mem} {d a : Nat} (h : BlkSplit n M.blk) (hd : n ≤ d) (ha : a < n) :
+    ∀ k bl, M.blk k = some bl → d ∈ bl.tree.ids → a ∉ bl.tree.ids := by
+  intro k bl hk hdi hai
+  rcases h k bl hk with hlo | hhi
+  · have := hlo d hdi; omega
+  · have := hhi a hai; omega
+
 /-- **Dropping a body's own literal frees nothing below the store it began
     with** (AGORA-1283). A body over store `m` binds a literal: its text is
     the block at `m.nid + 2`, owning `m.nid` and `m.nid + 1` (slitStore),

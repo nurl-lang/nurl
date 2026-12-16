@@ -1694,7 +1694,7 @@ $ `tolean.nu`
     // (each literal's sweep, and its copies': a view of a block made at a
     // fresh address, which no block owning an address below m.nid holds,
     // F.sweepL_view_alloc; the side condition by cases on the block)
-    ? slitp { ( string_push_str r `  all_goals (try (intro a ha; repeat (rw [F.sweepL_view_alloc]); all_goals (first | (simp (disch := omega) [upd, F.eq_false_of_lt, *]; done) | (intro k bl hk hd ha'; simp only [F.sweepL_blk, upd] at hk; repeat' (split at hk); all_goals (first | (simp at hk; done) | (simp only [Option.some.injEq] at hk; subst hk; simp [Blk.tree, idsL] at hd ha'; omega) | (have := hids k bl hk _ hd; omega)))); done))\n` ) } {}
+    ? slitp { ( string_push_str r `  all_goals (try (intro a ha; repeat (rw [F.sweepL_view_alloc]; try dsimp only); all_goals (first | (simp (disch := omega) [upd, F.eq_false_of_lt, *]; done) | (refine F.BlkSplit.side (n := m.nid) ?_ (by omega) ha; repeat (first | (refine F.BlkSplit.sweep ?_) | (refine F.BlkSplit.upd ?_ ?_) | (exact F.BlkSplit.base hids)); all_goals (intro i hi; simp [Blk.tree, idsL] at hi; omega))); done))\n` ) } {}
     ( string_push_str r `\n` )
     // the function's equation, from a store of its arguments
     : String crun ( string_from `F.runO VP k (` )
