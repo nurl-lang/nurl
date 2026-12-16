@@ -5,3 +5,4 @@
 ### Fixed
 
 - **A print's bound result is bound** (AGORA-1187). For `let X call puts …` (and `nurl_println`, `nurl_print`, `nurl_eprint`, `nurl_eprintln` and their `_int` forms) whose `X` is a number, nurl-cert now binds `X` to an untracked number after the text read. Before, the call fell back to a retry with no result, which left `X` unbound. Any other result stays unsupported. nurlc itself writes `eval call puts` and drops the result; `translate_test.sh` makes the bound form by an edit. C.Elab still refuses a bound print (stricter).
+- **F.model's sentence says each write completes** (AGORA-1187). The functional model's claim (en and fi) now says each write of the output is taken to complete. The runtime's printers and libc's `puts` do not report a write the system cuts short or refuses, and the model has no such outcome. `formal/CLAIM.md` and `docs/dev/CERTIFICATE.md` say the same.

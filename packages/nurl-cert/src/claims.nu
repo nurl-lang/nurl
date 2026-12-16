@@ -630,12 +630,12 @@ $ `words.nu`
 
 // F.model (AGORA-1022): its sentences, proved or open, and its premises.
 @ cert_model_en b proved → s {
-    ? proved { ^ `Run from main, it computes and prints what its functional model (Model.lean, Model.main) says: the same result, or the same panic.` } {}
+    ? proved { ^ `Run from main, it computes and prints what its functional model (Model.lean, Model.main) says: the same result, or the same panic. Each write of its output is taken to complete; one the system cuts short or refuses is not modelled.` } {}
     ^ `What it computes is not claimed: it has no functional model here.`
 }
 
 @ cert_model_fi b proved → s {
-    ? proved { ^ `Mainista ajettuna se laskee ja tulostaa sen, minkä sen funktionaalinen malli (Model.lean, Model.main) sanoo: saman tuloksen tai saman paniikin.` } {}
+    ? proved { ^ `Mainista ajettuna se laskee ja tulostaa sen, minkä sen funktionaalinen malli (Model.lean, Model.main) sanoo: saman tuloksen tai saman paniikin. Jokaisen tulosteen kirjoituksen oletetaan valmistuvan; järjestelmän katkaisemaa tai hylkäämää kirjoitusta ei mallinneta.` } {}
     ^ `Sitä, mitä se laskee, ei väitetä: sillä ei ole tässä funktionaalista mallia.`
 }
 

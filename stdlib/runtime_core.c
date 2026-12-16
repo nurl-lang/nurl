@@ -837,10 +837,14 @@ static int g_stdin_eof_flag = 0;
  * owned string is: the caller releases it through nurl_free, and the
  * allocation counters see both ends (B.nurl_read_line_refines models it
  * so). At the end of input it is a block holding only its NUL. */
-const char* nurl_read_line(void) {
+/* The line read itself: NULL where the buffer cannot be had or grown (its
+ * size in *oom, the block released), so that a caller holding state to
+ * put back (nurl_read_password's terminal mode) does so before the
+ * process ends. */
+static char *nurl__read_line_buf(unsigned long long *oom) {
     size_t cap = 128, len = 0;
     char *buf = (char*)nurl_alloc((long long)cap);
-    if (!buf) nurl__oom((unsigned long long)cap);
+    if (!buf) { *oom = (unsigned long long)cap; return NULL; }
     int got_any = 0;
     int c;
     NURL__IN_BEGIN(con);
@@ -850,7 +854,12 @@ const char* nurl_read_line(void) {
         if (len + 2 > cap) {
             cap *= 2;
             char *nb = (char*)nurl_realloc(buf, (long long)cap);
-            if (!nb) { NURL__IN_END(con); nurl__oom((unsigned long long)cap); }
+            if (!nb) {
+                NURL__IN_END(con);
+                nurl_free(buf);
+                *oom = (unsigned long long)cap;
+                return NULL;
+            }
             buf = nb;
         }
         buf[len++] = (char)c;
@@ -858,6 +867,13 @@ const char* nurl_read_line(void) {
     NURL__IN_END(con);
     if (c == EOF && !got_any) g_stdin_eof_flag = 1;
     buf[len] = '\0';
+    return buf;
+}
+
+const char* nurl_read_line(void) {
+    unsigned long long oom = 0;
+    char *buf = nurl__read_line_buf(&oom);
+    if (!buf) nurl__oom(oom);
     return buf;
 }
 
@@ -983,9 +999,13 @@ const char* nurl_read_password(const char *prompt) {
     if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
         if (SetConsoleMode(h, mode & ~(DWORD)ENABLE_ECHO_INPUT)) toggled = 1;
     }
-    const char *line = nurl_read_line();
+    /* (a line that cannot be held ends the process, as nurl_read_line's
+     * does, once the console's mode is back) */
+    unsigned long long oom = 0;
+    const char *line = nurl__read_line_buf(&oom);
     if (toggled) SetConsoleMode(h, mode);
     fputs("\n", stderr); fflush(stderr);
+    if (!line) nurl__oom(oom);
     return line;
 }
 #elif defined(__wasi__)
@@ -1009,9 +1029,13 @@ const char* nurl_read_password(const char *prompt) {
         newt.c_lflag &= ~(tcflag_t)ECHO;
         if (tcsetattr(fd, TCSAFLUSH, &newt) == 0) toggled = 1;
     }
-    const char *line = nurl_read_line();
+    /* (a line that cannot be held ends the process, as nurl_read_line's
+     * does, once the terminal's mode is back) */
+    unsigned long long oom = 0;
+    const char *line = nurl__read_line_buf(&oom);
     if (toggled) tcsetattr(fd, TCSAFLUSH, &oldt);
     fputs("\n", stderr); fflush(stderr);
+    if (!line) nurl__oom(oom);
     return line;
 }
 #endif

@@ -3087,7 +3087,10 @@ anything is written. `tools/ncore/fmodel.sh` runs it over the certify corpus, wi
 selftest's four kinds of mutation (an operator, a constant, a branch, a
 loop cut to one round), each refused somewhere. What a program prints is
 part of the claim: a print is an event (`F.runO`, `F.runO_fst`; the
-model's `F.M` keeps its output across a panic). Today it covers numbers,
+model's `F.M` keeps its output across a panic). A print is taken to write
+all of its text: the runtime's printers and libc's puts do not report a
+write the system cuts short or refuses, and the model has no such outcome,
+so the claim's sentence says each write is taken to complete. Today it covers numbers,
 `Vec`s of numbers at the library's interface, `if`, loops with `break` and
 `continue`, early returns, calls, a function that calls itself (its model
 takes a depth, which its callers give as `2 ^ 64`), and the runtime's
