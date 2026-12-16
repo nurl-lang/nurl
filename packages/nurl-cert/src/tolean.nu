@@ -1401,6 +1401,17 @@ $ `coreir.nu`
     ^ ( __has ( string_data . ct drops ) `l` )
 }
 
+// (AGORA-1304) Is `ty` a share of a standard library handle's state that
+// holds and runs nothing of the program's own: its `ty` line says `s`
+// (nurlc's __core_lib_state), and `l`, and not `k`? None without a line.
+@ __lib_state TlMod m s ty → b {
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ F } {}
+    ^ ( __lib_state_drops ( string_data . ( vec_at [CoreTy] . . m ir tys k ) drops ) )
+}
+
+@ __lib_state_drops s d → b { ^ & & ( __has d `s` ) ( __has d `l` ) ! ( __has d `k` ) }
+
 // _struct_ty: a struct, its fields nested in pairs to the right; `dt`:
 // a destructor struct's fields (dtor_field_ty), else lean_ty's. A raw
 // string field (`i8*`) is a view of the text it was made from in a
@@ -1550,6 +1561,48 @@ $ `coreir.nu`
         = l + l 1
     }
     ^ T
+}
+
+// (AGORA-1304) Is variable `k` of function `p`, of a type that has
+// something to release (its `ty` line's drops start `1`), named by exactly
+// one statement but the `let` that binds it, and does that one move it
+// whole: into another binding (`let j use vk`, `assign vj use vk`; not a
+// `: ~` cursor `j`, which borrows it) or into an option's or a result's
+// literal (`let j agg T 1 vk`)? No `drop k`, no
+// other word `vk` or `vk/…`. (C.Elab's payloadTakenB.)
+@ __payload_taken TlMod m i p i k → b {
+    : i ti ( core_ty_index . m ir ( __vtyd m p k `` ) )
+    ? < ti 0 { ^ F } {}
+    ? ! ( __sw ( string_data . ( vec_at [CoreTy] . . m ir tys ti ) drops ) `1` ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i named 0
+    : ~ b moved F
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : ~ b hit F
+        ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { = hit T } {}
+        : ~ i j 0
+        ~ < j nw {
+            ? == ( __root_id ( __wd m p l j ) ) k { = hit T } {}
+            = j + j 1
+        }
+        ? hit {
+            = named + named 1
+            ? & & == nw 4 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) & ( __vref ( __wd m p l 3 ) ) == ( __pint_from ( __wd m p l 3 ) 1 ) k {
+                // (…but not a `: ~` cursor bound to it, `let j use vk` of a
+                // named mutable `j`: a borrow of it, as __rhs binds one, the
+                // option left whole)
+                : i dj ( __nid ( __wd m p l 1 ) )
+                : i kk ( __vkind m p k )
+                : b cur & & & ( __eq ( __wd m p l 0 ) `let` ) == ( __vkind m p dj ) 1 != 0 & ( __vflags_raw m p dj ) 1 | == kk 0 == kk 1
+                ? ! cur { = moved T } {}
+            } {}
+            ? & & >= nw 6 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) & & ( __eq ( __wd m p l 3 ) `T` ) ( __eq ( __wd m p l 4 ) `1` ) & ( __vref ( __wd m p l 5 ) ) == ( __pint_from ( __wd m p l 5 ) 1 ) k { = moved T } {}
+        } {}
+        = l + l 1
+    }
+    ^ & == named 1 moved
 }
 
 // (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), the `F`
@@ -1845,6 +1898,17 @@ $ `coreir.nu`
         : String el \ ( __chan_elem m t ( string_data ( __from t2 10 ) ) )
         ^ @ !String String { T ( __f1 `(.lk (.prod (.vec %) .int))` ( string_data el ) ) }
     } {}
+    // (AGORA-1304) a share of a standard library handle's state that holds
+    // and runs nothing of the program's own (`__lib_state`: a `TcpConn`, a
+    // `Regex`, a `Response`, the `( Shared T )` inside each): A2's share of a
+    // cell (`Ty.cell`). Its state is the library's: the program reaches it
+    // only through the library's functions (assumed stubs, which change it
+    // in place through any share, as a cell's payload is changed), a copy is
+    // a call the IR shows (`S_share`), and dropping the last share runs the
+    // library's code alone. The payload is not the program's to see: a
+    // number. A stub's result that views it stays refused (`__fn_stub`).
+    // (`%Thread`, a number where the program spawns, is not taken.)
+    ? & ( __lib_state m t2 ) ! ( __eq t2 `%Thread` ) { ^ @ !String String { T ( string_from `(.cell .int)` ) } } {}
     ? ( __sw t2 `%Shared__` ) {
         // (AGORA-1187) the standard library's `Shared T` (stdlib/core/rcbox.nu:
         // a counted handle to one state that the library changes in place
@@ -3134,6 +3198,15 @@ $ `coreir.nu`
     } {}
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `T` ) ( __eq ( __rw m t r off 3 ) `0` ) {
         : i x \ ( __pvar m t w1 )
+        // (AGORA-1304) an owner the arm moves out whole (`: ( Vec u ) v ??
+        // ( f ) { T x → x … }`, `@ ?R { T x }`), of an option or a result
+        // held by a local binding: nurlc takes it out of its enum, A2's
+        // match by value (`.taker`, the enum consumed on that path;
+        // `__payload_taken`). Lent (`.getr`), its move was a copy of a
+        // borrowed owner, which A2 refuses. (C.Elab's payloadTakenB.)
+        ? & & ( __vref w1 ) >= ( __pint_from w1 1 ) ( __np m p ) & != dest ( __nil ) ( __payload_taken m p dest ) {
+            ^ @ !String String { T ( __f1 `.taker %` ( string_data ( __ns x ) ) ) }
+        } {}
         ^ @ !String String { T ( __f1 `.getr %` ( string_data ( __ns x ) ) ) }
     } {}
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `F` ) ( __eq ( __rw m t r off 3 ) `0` ) {
@@ -9851,6 +9924,31 @@ $ `coreir.nu`
     ? & ( __sw ( __file m p ) `stdlib/` ) ( __has ( string_data params ) `] .any)` ) {
         ^ @ !String String { F ( __u m p `stub: a library function handed a closure` ) }
     } {}
+    // (AGORA-1304) a result lent from a parameter that holds a cell share
+    // (`(.cell`): a view of the state the library changes in place through
+    // any share, or of the share, which a stub's signature cannot tell
+    // apart. Left out, as C.Elab's `fnStubElab` leaves it (`tyHoldsCell`).
+    : i cnp ( __np m p )
+    : ~ i cj 0
+    ~ < cj cnp {
+        ?? ( __lean_ty m t ( __vtyd m p cj `` ) ) {
+            T cty → {
+                ? ( __has ( string_data cty ) `(.cell` ) {
+                    : String pre ( __f1 `(%,` ( string_data ( __ns cj ) ) )
+                    : i nle ( vec_len [String] . t lends )
+                    : ~ i q 0
+                    ~ < q nle {
+                        ? ( __sw ( string_data ( vec_at [String] . t lends q ) ) ( string_data pre ) ) {
+                            ^ @ !String String { F ( __u m p `stub: a result lent from a library handle's state` ) }
+                        } {}
+                        = q + q 1
+                    }
+                } {}
+            }
+            F _ce → {}
+        }
+        = cj + cj 1
+    }
     : String lends ( __fn_lends t )
     : s own ? . t res_own `true` `false`
     : ( Vec i ) callees ( vec_new [i] )
@@ -10251,7 +10349,9 @@ $ `coreir.nu`
     = k 0
     ~ < k nty {
         : CoreTy ct ( vec_at [CoreTy] . ir tys k )
-        ? ( __has ( string_data . ct drops ) `d` ) { ( __mset dtor ( string_data . ct name ) 1 ) } {}
+        // (AGORA-1304: a library handle's state, `s`, is a cell share, its
+        // destructor the library's alone)
+        ? & ( __has ( string_data . ct drops ) `d` ) ! ( __lib_state_drops ( string_data . ct drops ) ) { ( __mset dtor ( string_data . ct name ) 1 ) } {}
         // (a hooked handle, `k`: marked 2, and refused first by __dtor_of)
         ? ( __has ( string_data . ct drops ) `k` ) { ( __mset dtor ( string_data . ct name ) 2 ) } {}
         = k + k 1

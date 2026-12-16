@@ -31983,8 +31983,9 @@ unsafe @ eng_print_types → v {
 // whether dropping it runs code of the program's own that may read the
 // views it holds (`d`),
 // (then `h`, `t`, `z`, `k`: a handle of the program's own with a copy,
-// share, trace or crossing hook, __core_own_hooked, and `l`: a type the
-// standard library defines, __core_lib_ty),
+// share, trace or crossing hook, __core_own_hooked, `l`: a type the
+// standard library defines, __core_lib_ty, and `s`: a share of a library
+// handle's state holding nothing of the program's own, __core_lib_state),
 // its base name, then `A` and its type arguments,
 // `F` and its fields (name, type), `V` and its variants (name, payload
 // types). The lists a type has none of are empty.
@@ -32015,6 +32016,9 @@ unsafe @ eng_print_types → v {
         // manage - an Rc's `ctl`, a Cell's `ptr` into its sibling block - not
         // views of text, AGORA-1101)
         ( __core_o ? ( __core_lib_ty ty ) `l` `-` )
+        // (AGORA-1304: a share of a standard library handle's state that
+        // holds and runs nothing of the program's own, __core_lib_state)
+        ( __core_o ? ( __core_lib_state ty ) `s` `-` )
         : i c0 ( nurl_str_get ty 0 )
         : b ptr == ( nurl_str_get ty - n 1 ) 42
         ( __core_o `\t` )
@@ -114713,6 +114717,125 @@ unsafe @ __hmemo_close s key i mark b r → v {
     ^ F
 }
 
+// (AGORA-1304) Is a value of `ty` a share of a standard library handle's
+// state that holds and runs nothing of the program's own — the `s` of its
+// `ty` line? A handle (`__is_libh`) the library defines, whose copy is a
+// share of one object (`S_share`), with no hook of the program's own, and
+// whose fields and type arguments reach, at any depth, only the library's
+// types, numbers and pointers the library declared (`__lib_state_closed`):
+// no closure, no trait object, no type of the program's own, no `% Drop` of
+// the program's for an instance, no raw text given as a type argument. Its state is then the library's alone: the program's code
+// reaches it only through the library's functions, and dropping its last
+// share runs the library's code and nothing else. nurl-cert reads such a
+// value as A2's share of a cell whose payload it does not see
+// (`.cell .int`).
+@ __core_lib_state s ty → b {
+    ? ! ( __core_lib_ty ty ) { ^ F } {}
+    ? ! ( __is_libh ty ) { ^ F } {}
+    ? ! ( seq ( __libh_copy_op ty ) `share` ) { ^ F } {}
+    ? | ( __core_own_hooked ty ) ( __libh_hook_own ty ) { ^ F } {}
+    ^ ( __lib_state_closed ty F )
+}
+
+// Does everything a value of `ty` holds belong to the standard library
+// (`__core_lib_state`)? `lib`: the type was written by the library, in a
+// field of a struct of its own that is no generic's instance - a pointer
+// there is the library's to manage (a `( Vec s )` of entries it does not
+// own); anywhere else a pointer is a type the program may have chosen (a
+// type argument it gave: raw text, a view of its memory), and is refused.
+// A search with an in-progress mark per type and mode, as
+// __drop_runs_code's: a type met again while it is walked answers yes for
+// that path, its ancestor on the same path decides.
+: ~ i g_lsc_memo 0
+
+@ __lib_state_closed s ty b lib → b {
+    : b top == g_lsc_memo 0
+    ? top { = g_lsc_memo ( nurl_sym_new ) } {}
+    : s key ( nurl_str_cat ? lib `L` `P` ty )
+    : i known ( nurl_sym_int g_lsc_memo key )
+    : ~ b r T
+    ? >= known 0 { = r != known 0 } {
+        ( nurl_sym_def g_lsc_memo key `2` )
+        = r ( __lsc_walk ty lib )
+        ( nurl_sym_set g_lsc_memo key ? r `1` `0` )
+    }
+    ? top { ( nurl_sym_free g_lsc_memo ) = g_lsc_memo 0 } {}
+    ^ r
+}
+
+@ __lsc_walk s ty b lib → b {
+    : i n ( nurl_str_len ty )
+    ? == n 0 { ^ F } {}
+    ? == ( nurl_str_get ty - n 1 ) 42 { ^ lib } {}
+    ? | ( __is_closure_llty ty ) != 0 ( nurl_str_starts ty `%dyn.` ) { ^ F } {}
+    // An option's payload, a result's error, as __drc_walk reads them; any
+    // other aggregate is not asked about.
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
+        ? != 0 ( nurl_str_len ( __opt_clo_payload ty ) ) { ^ F } {}
+        ? ! ( __lib_state_closed ( __opt_payload ty ) lib ) { ^ F } {}
+        : s e ( __wrap_part ty 1 )
+        ^ | == 0 ( nurl_str_len e ) ( __lib_state_closed e lib )
+    } {}
+    ? | == ( nurl_str_get ty 0 ) 123 == ( nurl_str_get ty 0 ) 91 { ^ F } {}
+    // (A number.)
+    ? != ( nurl_str_get ty 0 ) 37 { ^ T } {}
+    // (A `% Drop` is the library's code only where the library wrote it:
+    // the file of the impl itself, `dropfile##`, not the type's - a program
+    // may write `% Drop` for a type the library declares.)
+    ? & ( __has_user_drop ty ) ! ( bck_trusted_file ( nurl_sym_get2 g_impl_name_syms `dropfile##` ty ) ) { ^ F } {}
+    ? ( seq ty `%String` ) { ^ T } {}
+    ? ! ( __core_lib_ty ty ) { ^ F } {}
+    : s sname ( nurl_str_slice ty 1 - n 1 )
+    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+        ^ ( __lib_state_closed ( __vec_elem_llvm ty ) lib )
+    } {}
+    ? ( __owned_slice_ty ty ) { ^ ( __lib_state_closed ( __owned_slice_elem ty ) lib ) } {}
+    ? ( __is_libh ty ) {
+        ? ( __libh_hook_own ty ) { ^ F } {}
+        : ~ s rest ( nurl_sym_get2 g_impl_name_syms `libhta##` ty )
+        : b targs != 0 ( nurl_str_len rest )
+        : ~ i k 0
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+            ? != 0 ( nurl_str_starts w `dyn_` ) { ^ F } {}
+            ? ! ( __lib_state_closed ( __libh_targ ty k ) lib ) { ^ F } {}
+            = k + k 1
+        }
+        // (A generic handle's fields are its private layout - a `Shared`'s
+        // `ctl`, a map's table - and what it was given is its type
+        // arguments, asked above.)
+        ? targs { ^ T } {}
+    } {}
+    ? == 0 g_root_syms { ^ F } {}
+    // (The fields and payloads of a struct the library wrote are the
+    // library's types; those of a generic's instance may be a type
+    // parameter, and keep the mode they were reached in.)
+    : b inner | lib < ( nurl_str_find sname `__` ) 0
+    : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
+    ? != 0 ( nurl_str_len vlist ) {
+        : ~ s scan ( nurl_str_cat vlist `` )
+        ~ != 0 ( nurl_str_len scan ) {
+            : s vname ( str_first_word scan ) = scan ( str_skip_word scan )
+            : s pcs ( nurl_sym_get2 g_root_syms vname `__paycount` )
+            : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
+            : ~ i k 0
+            ~ < k pc {
+                ? ! ( __lib_state_closed ( nurl_sym_get g_root_syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int k ) ) ) inner ) { ^ F } {}
+                = k + k 1
+            }
+        }
+        ^ T
+    } {}
+    : s fcs ( nurl_sym_get2 g_root_syms sname `__field_count` )
+    : i fc ? != 0 ( nurl_str_len fcs ) ( nurl_str_to_int fcs ) 0
+    : ~ i j 0
+    ~ < j fc {
+        ? ! ( __lib_state_closed ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int j ) `__type` ) ) ) inner ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
+}
+
 // The runtime's release of a Vec whose elements are of type `elem`:
 // `nurl_vec_drop_dtor`, which a panic in an element's destructor can go on
 // with, where dropping one may run code of the program's own; the plain
@@ -129309,7 +129432,12 @@ unsafe @ scan_impl_decl i lex i syms → v {
                         ( __note_sig_raw mangled ( nurl_lex_src_slice lex __sig0 - ( nurl_lex_cur_start lex ) __sig0 ) )
                         ( __coherence_register lex mname impl_llvm impl_nurl tname )
                         ( nurl_sym_def g_impl_name_syms key impl_mangle )
-                        ? & ( seq tname `Drop` ) ( seq mname `drop` ) { = g_user_drop_seen 1 = g_drop_gen + g_drop_gen 1 } {}
+                        ? & ( seq tname `Drop` ) ( seq mname `drop` ) {
+                            = g_user_drop_seen 1 = g_drop_gen + g_drop_gen 1
+                            // (AGORA-1304: the file the `% Drop` is written
+                            // in, whoever declared the type: __lsc_walk)
+                            ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `dropfile##` impl_llvm ) ( vis_current_src_file ) )
+                        } {}
                         ( nurl_sym_def g_impl_name_syms ( nurl_str_cat mname `__impl_seen` ) `1` )
                         ( nurl_sym_def syms mangled ret_ty )
                         ( nurl_sym_def syms ( nurl_str_cat mangled `__nurlfn` ) `1` )
