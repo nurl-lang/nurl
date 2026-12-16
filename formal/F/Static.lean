@@ -660,6 +660,13 @@ def sweepL (old : Option Slot) (m : Mem) : Mem :=
 
 @[simp] theorem sweepL_none (m : Mem) : sweepL none m = m := rfl
 
+/-- **Dropping an empty `Vec` sweeps nothing** (AGORA-1296): its node holds
+    no part that may refer to a block, so a body's own empty `Vec`, freed
+    beside a literal, leaves every other block and address as it was. -/
+@[simp] theorem sweepL_node_nil (own : Bool) (t : Ty) (c d : Nat) (m : Mem) :
+    sweepL (some ⟨own, some (.node t c d [])⟩) m = m := by
+  simp [sweepL, slotHasRef, Val.anyS, anySL, isRefPart]
+
 /-- The sweep after a step changes blocks and the addresses they own, never a
     binding or the next fresh address or variable (AGORA-1283: the frame of a
     body that drops a view). -/
@@ -763,6 +770,21 @@ theorem BlkSplit.side {n : Nat} {M : Mem} {d a : Nat} (h : BlkSplit n M.blk) (hd
   rcases h k bl hk with hlo | hhi
   · have := hlo d hdi; omega
   · have := hhi a hai; omega
+
+/-- The split of a store's blocks at any address at or above its next fresh
+    one (each block's addresses are all below it). -/
+theorem BlkSplit.base_le {m : Mem} {n : Nat}
+    (hids : ∀ j bl, m.blk j = some bl → ∀ i ∈ bl.tree.ids, i < m.nid) (hn : m.nid ≤ n) :
+    BlkSplit n m.blk :=
+  fun k bl h => .inl (fun i hi => Nat.lt_of_lt_of_le (hids k bl h i hi) hn)
+
+/-- `sweepL_view_alloc`'s side condition for an address `a` below the view's
+    `d`, from the split just above `a`: a body's own allocation (a `Vec` at
+    or above the store's next fresh address) stays allocated through the
+    sweep of a literal made after it. -/
+theorem BlkSplit.side_succ {M : Mem} {d a : Nat} (h : BlkSplit (a + 1) M.blk) (hd : a < d) :
+    ∀ k bl, M.blk k = some bl → d ∈ bl.tree.ids → a ∉ bl.tree.ids :=
+  BlkSplit.side h hd (Nat.lt_succ_self a)
 
 /-- **Dropping a body's own literal frees nothing below the store it began
     with** (AGORA-1283). A body over store `m` binds a literal: its text is
