@@ -3635,20 +3635,26 @@ def payloadNoneB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) 
      | _ => l.all fun w => rootOf w != some k)
 
 /-- (AGORA-1299, the translator's `__none_pay`) Is variable `k`, of no
-    type (`""`), an option's `None` payload: bound by `let k payload vY F 0`
-    of an option `vY`, and named nowhere else but in an option's `None`
-    made of it (`payloadNoneB`)? `rhsPayload` binds it to the `None` side,
-    a number (`.getl`), so its own type is not asked. -/
+    type (`""`), the `F` side's payload of what `\` hands back early: bound
+    by `let k payload vY F 0` of a result `vY` (its error), or of an option
+    `vY` and named nowhere else but in an option's `None` made of it
+    (`payloadNoneB`)? `rhsPayload` binds it to that side (`.getl`), whose
+    type is `vY`'s to say, so its own is not asked. -/
 def nonePayB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
-  body.any (fun l => match l with
+  let side : List W → Option Bool := fun l => match l with
     | [w0, w1, w2, w3, w4, w5] =>
-      w0 == kLet && idOf w1 == some k && w2 == kPayload && w4 == kF && w5 == kZero &&
-        (match vref w3 with
-         | some y =>
-           let cs := wordOf (tyD rvars y kEmpty)
-           prefixN optHeadB cs && prefixN optTailRevB cs.reverse && !isResultB cs
-         | none => false)
-    | _ => false) && payloadNoneB rvars body k
+      if w0 == kLet && idOf w1 == some k && w2 == kPayload && w4 == kF && w5 == kZero then
+        match vref w3 with
+        | some y =>
+          let cs := wordOf (tyD rvars y kEmpty)
+          if isResultB cs then some true
+          else if prefixN optHeadB cs && prefixN optTailRevB cs.reverse then some false
+          else none
+        | none => none
+      else none
+    | _ => none
+  (body.any fun l => side l == some true) ||
+    ((body.any fun l => side l == some false) && payloadNoneB rvars body k)
 
 /-- `payload w vn z …` (`rhsS`): an option's payload where its `T` arm
     matched (`vn` is `T`), a result's error (`F`), or a data enum's

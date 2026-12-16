@@ -2101,6 +2101,16 @@ printf '$ `stdlib/core/box.nu`\n@ main → i {\n    : ( Box i ) b ( box_null [i]
 if [ "$trc" = 2 ] && grep -q "a null or zeroed Box (box_null__i64)" "$NC/bxn.out"
 then ok "a null Box: refused (AGORA-1299)"
 else bad "a null Box (AGORA-1299, translate rc $trc)"; tail -1 "$NC/bxn.out"; fi
+# (AGORA-1299) `\` on a result: its error handed back early, a payload slot
+# nurlc gives no type (the result's to say): every function proved, the
+# term the kernel's own (before: "type %").
+cp packages/nurl-cert/tests/early_return_of_an_error.nu "$NC/"
+"$C" certify "$NC/early_return_of_an_error.nu" "${CA[@]}" > "$NC/ere.out" 2>&1; crc=$?
+"$C" verify "$NC/early_return_of_an_error.cert" --formal "$ROOT/formal" > "$NC/ere.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ere.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/ere.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("parse","twice","main")) else 1)' "$NC/early_return_of_an_error.cert/manifest.json"
+then ok "an error handed back early by \\: every function proved (AGORA-1299)"
+else bad "an error handed back early (AGORA-1299, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ere.out"; fi
 # (AGORA-1187) A library function handing back raw text that points into
 # its argument (json_str_data: nurlc's `retptr=0`, the walk naming no view):
 # assumed by a stub whose result views the argument whole (its handle,

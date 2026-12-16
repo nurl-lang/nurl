@@ -1549,20 +1549,24 @@ $ `coreir.nu`
     ^ T
 }
 
-// (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), an
-// option's `None` payload: bound by `let k payload vY F 0` of an option
-// `vY`, and named nowhere else but in an option's `None` made of it
-// (__unnamed)? __rhs binds it to the `None` side, a number (`.getl`), so
-// its own type is not asked. (C.Elab's nonePayB.)
+// (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), the `F`
+// side's payload of what `\` hands back early: bound by
+// `let k payload vY F 0` of a result `vY` (its error), or of an option `vY`
+// and named nowhere else but in an option's `None` made of it (__unnamed)?
+// __rhs binds it to that side (`.getl`: the error, or the `None` side's
+// number), whose type is `vY`'s to say, so its own is not asked. (C.Elab's
+// nonePayB.)
 @ __none_pay TlMod m i p i k → b {
     ? ! ( __eq ( __vtyd m p k `-` ) `` ) { ^ F } {}
     : i nl ( __nl m p )
     : ~ b found F
     : ~ i l 0
-    ~ & ! found < l nl {
+    ~ < l nl {
         ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
             ? & & ( __eq ( __wd m p l 4 ) `F` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) {
-                ? ( __opt_ty ( __vtyd m p ( __pint_from ( __wd m p l 3 ) 1 ) `` ) ) { = found T } {}
+                : s yty ( __vtyd m p ( __pint_from ( __wd m p l 3 ) 1 ) `` )
+                ? ( __is_result yty ) { ^ T } {}
+                ? ( __opt_ty yty ) { = found T } {}
             } {}
         } {}
         = l + l 1
