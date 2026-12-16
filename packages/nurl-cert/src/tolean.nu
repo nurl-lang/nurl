@@ -553,10 +553,9 @@ $ `coreir.nu`
 @ __lit_join TlMod m i p i id → b {
     ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
     ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
-    : String vs ( __f1 `v%` ( string_data ( __ns id ) ) )
-    : s vw ( string_data vs )
-    : String ls ( __ns id )
-    : s lw ( string_data ls )
+    // (each binding and store named by the number its word parses to, as
+    // C.Elab's idOf / varOf read it: a word spelled another way names the
+    // same variable)
     : i nl ( __nl m p )
     : ~ b decl F
     : ~ i nasg 0
@@ -565,11 +564,12 @@ $ `coreir.nu`
         : i nw ( __nw m p l )
         ? > nw 1 {
             : s w0 ( __wd m p l 0 )
-            ? & ( __eq w0 `let` ) ( __eq ( __wd m p l 1 ) lw ) {
+            : s w1 ( __wd m p l 1 )
+            ? & ( __eq w0 `let` ) == ( __nid w1 ) id {
                 ? | decl | < nw 3 ! ( __eq ( __wd m p l 2 ) `none` ) { ^ F } {}
                 = decl T
             } {}
-            ? & ( __eq w0 `assign` ) ( __eq ( __wd m p l 1 ) vw ) {
+            ? & & ( __eq w0 `assign` ) ( __vref w1 ) == ( __nid ( string_data ( __from w1 1 ) ) ) id {
                 ? | < nw 4 | ! ( __eq ( __wd m p l 2 ) `use` ) ! ( __eq ( __wd m p l 3 ) `c` ) { ^ F } {}
                 = nasg + nasg 1
             } {}
@@ -591,11 +591,10 @@ $ `coreir.nu`
         ? ( __lit_join m p k ) { ^ T } {}
         // (the binding `let k use vY` gives `k` its value, if one does)
         : ~ i y -1
-        : String ks ( __ns k )
         : ~ i l 0
         ~ < l nl {
             ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
-                ? & ( __eq ( __wd m p l 1 ) ( string_data ks ) ) ( __vref ( __wd m p l 3 ) ) { = y ( __pint_from ( __wd m p l 3 ) 1 ) } {}
+                ? & == ( __nid ( __wd m p l 1 ) ) k ( __vref ( __wd m p l 3 ) ) { = y ( __pint_from ( __wd m p l 3 ) 1 ) } {}
             } {}
             = l + l 1
         }
@@ -1206,19 +1205,33 @@ $ `coreir.nu`
     ^ ! ( __is_result ty )
 }
 
+// The number a word of digits alone parses to (C.Elab's idOf: no sign, no
+// other byte), -1 for any other word.
+@ __nid s w → i { ^ ? ( __isdig_from w 0 ) ( __pidx w ) -1 }
+
+// The variable a word `v<k>` or `v<k>/…` names (its root's number, as it
+// parses: C.Elab's vref / rootOf), -1 for any other word.
+@ __root_id s w → i {
+    ? ! ( __sw w `v` ) { ^ -1 } {}
+    : i sl ( nurl_str_find w `/` )
+    : String ds ? < sl 0 ( __from w 1 ) ( __sl w 1 sl )
+    ? | == 0 ( string_len ds ) ! ( __isdig_from ( string_data ds ) 0 ) { ^ -1 } {}
+    ^ ( __nid ( string_data ds ) )
+}
+
 // (AGORA-1187) Is variable `k` of function `p` named by no statement but
 // the `let` that binds it: no word `v<k>` or `v<k>/…`, and no `drop k`?
+// (Each by the number its word parses to: `v01` names variable 1.)
 @ __unnamed TlMod m i p i k → b {
-    : String ks ( __ns k )
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
         : i nw ( __nw m p l )
-        ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) ( __eq ( __wd m p l 1 ) ( string_data ks ) ) { ^ F } {}
+        ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { ^ F } {}
         : ~ i j 0
         ~ < j nw {
             : s w ( __wd m p l j )
-            ? | ( __is_var w k ) ( __is_place_under w k ) { ^ F } {}
+            ? == ( __root_id w ) k { ^ F } {}
             = j + j 1
         }
         = l + l 1

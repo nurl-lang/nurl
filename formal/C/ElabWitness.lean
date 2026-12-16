@@ -821,6 +821,10 @@ example : (elabS (irM2 (armT [] ++ [["arm", "F"], ["scope"], ["let", "1", "paylo
   decide +kernel
 example : (elabS (irM2 (armT [["let", "1", "payload", "v0", "F", "0"], ["eval", "scalar", "1", "v1"]] ++ armF))).isNone := by
   decide +kernel
+-- (a read spelled `v01` names variable 1 too: refused, as `v1`)
+example : (elabS (irM2 (armT [] ++ [["arm", "F"], ["scope"], ["let", "1", "payload", "v0", "F", "0"],
+    ["eval", "scalar", "1", "v01"], ["end"]]))).isNone := by
+  decide +kernel
 /-- A match's arms are `T` and `F`, in either order; one name twice is
     refused, as the translator refuses it, and so are three arms (stricter:
     the translator takes the last block of a repeated name). -/

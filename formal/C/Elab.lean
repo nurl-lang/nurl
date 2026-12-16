@@ -3279,15 +3279,25 @@ def rhsScalar (c : Ctx) (n : W) (ops : List W) : M (List (Nat × Rhs) × Rhs) :=
     | [] => pure (pre, .expr .any)
     | _ => pure (pre, .expr (.add .any (.lt (es.foldl .add (.lit 0)) (.lit 0))))
 
+/-- The variable a word `v<k>` or `v<k>/…` names: its root's number as it
+    parses (the translator's `__root_id`); none for any other word. -/
+def rootOf (w : W) : Option Nat :=
+  match wordOf w with
+  | 118 :: cs =>
+    let ds := cs.takeWhile (· != 47)
+    if ds.isEmpty then none else digitsN ds 0
+  | _ => none
+
 /-- (AGORA-1187, the translator's `__unnamed`) Is variable `k` named by no
     statement but the `let` that binds it: no word `v<k>` or `v<k>/…`, and
-    no `drop k`? -/
+    no `drop k`? (Each by the number its word parses to: `v01` names
+    variable 1.) -/
 def payloadNoneB (body : List (List W)) (k : Nat) : Bool :=
   body.all fun l =>
     (match l with
      | w0 :: w1 :: _ => !(w0 == kDrop && idOf w1 == some k)
      | _ => true) &&
-    l.all fun w => !(vref w == some k || startsW w (placeW k))
+    l.all fun w => rootOf w != some k
 
 /-- `payload w vn z …` (`rhsS`): an option's payload where its `T` arm
     matched (`vn` is `T`), a result's error (`F`), or a data enum's
