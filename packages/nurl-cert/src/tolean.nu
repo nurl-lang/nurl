@@ -581,7 +581,12 @@ $ `coreir.nu`
 // phi of their addresses) and copies none: the join is a view of static
 // text, as an immutable binding of a literal is (__lit_view). Nothing else
 // gives it a value, and no closure captures it. (C.Elab's litJoinB.)
-@ __lit_join TlMod m i p i id → b {
+@ __lit_join TlMod m i p i id → b { ^ ( __lit_join_d m p id 4 ) }
+
+// (AGORA-1187) …whose arms may give it, besides a literal, another join of
+// literals (a nested `?` of literals: `? a `x` ? b `y` `z``), to a depth of
+// `d` (C.Elab's litJoinD)
+@ __lit_join_d TlMod m i p i id i d → b {
     ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
     ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
     // (each binding and store named by the number its word parses to, as
@@ -601,7 +606,14 @@ $ `coreir.nu`
                 = decl T
             } {}
             ? & & ( __eq w0 `assign` ) ( __vref w1 ) == ( __nid ( string_data ( __from w1 1 ) ) ) id {
-                ? | < nw 4 | ! ( __eq ( __wd m p l 2 ) `use` ) ! ( __eq ( __wd m p l 3 ) `c` ) { ^ F } {}
+                ? | < nw 4 ! ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
+                : s w3 ( __wd m p l 3 )
+                : ~ b okv ( __eq w3 `c` )
+                ? & & ! okv > d 0 ( __vref w3 ) {
+                    : i jv ( __nid ( string_data ( __from w3 1 ) ) )
+                    = okv & != jv id ( __lit_join_d m p jv - d 1 )
+                } {}
+                ? ! okv { ^ F } {}
                 = nasg + nasg 1
             } {}
         } {}
@@ -2876,6 +2888,11 @@ $ `coreir.nu`
                 : i x ( __fresh t )
                 ( __pre_add pre x ( string_data ( __f1 `.expr (.len %)` ( string_data ( __ns ( __var t y ) ) ) ) ) )
                 ^ @ !String String { T ( __f1 `.new %` ( string_data ( __sl ( string_data ty ) 6 -1 ) ) ) }
+            } {}
+            // (AGORA-1187) a join of literals given another one's value: a
+            // copy of a view of static text (__lit_join_d)
+            ? & & & assign y_s != dest ( __nil ) & ( __lit_join m p dest ) ( __lit_join m p y ) {
+                ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             ? & assign & y_has y_s {
                 // `= dst src` of raw text copies it, which a move would not be

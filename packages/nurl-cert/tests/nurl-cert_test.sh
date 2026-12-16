@@ -1955,6 +1955,17 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sls.out" | grep -q "^accepte
     && [ "$trc" = 2 ] && grep -q "type %{ %Named\*, i64 }" "$NC/sls_owning.out"
 then ok "a slice literal of structs of numbers looped over: every function proved; of a struct holding a String, not translated (AGORA-1187)"
 else bad "a slice literal of structs (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sls.out"; tail -1 "$NC/sls_owning.out"; fi
+# (AGORA-1187) Raw text chosen among literals by nested `?`s: a join of
+# literals given another one's value copies a view of static text; every
+# function proved, the term the kernel's own (before: "a result copying a
+# view an argument holds").
+cp packages/nurl-cert/tests/nested_literal_join.nu "$NC/"
+"$C" certify "$NC/nested_literal_join.nu" "${CA[@]}" > "$NC/nlj.out" 2>&1; crc=$?
+"$C" verify "$NC/nested_literal_join.cert" --formal "$ROOT/formal" > "$NC/nlj.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/nlj.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/nlj.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("kind_name","level","main")) else 1)' "$NC/nested_literal_join.cert/manifest.json"
+then ok "raw text chosen among literals by nested ifs: a view of static text, every function proved (AGORA-1187)"
+else bad "nested joins of literals (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/nlj.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

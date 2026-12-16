@@ -2155,7 +2155,8 @@ def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y 
     the literals' constants (a phi of their addresses) and copies none: the
     join is a view of static text, as an immutable binding of a literal is
     (`litViewB`). -/
-def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+def litJoinWith (ok : W → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) :
+    Bool :=
   let step := fun (acc : Option (Bool × Nat)) (l : List W) => acc.bind fun (decl, n) =>
     match l with
     | w0 :: w1 :: rest =>
@@ -2165,7 +2166,7 @@ def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : N
         | [] => none
       else if w0 == kAssign && varOf w1 == some k then
         match rest with
-        | w2 :: w3 :: _ => if w2 == kUse && w3 == kC then some (decl, n + 1) else none
+        | w2 :: w3 :: _ => if w2 == kUse && ok w3 then some (decl, n + 1) else none
         | _ => none
       else some (decl, n)
     | _ => some (decl, n)
@@ -2173,6 +2174,18 @@ def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : N
     match body.foldl step (some (false, 0)) with
     | some (true, n) => n > 0 && !litCapturedB body k
     | _ => false
+
+/-- (AGORA-1187) …whose arms may give it, besides a literal, another join of
+    literals (a nested `?` of literals), to a depth of `d` (the translator's
+    `__lit_join_d`). -/
+def litJoinD : Nat → List (Nat × Nat × Nat × W) → List (List W) → Nat → Bool
+  | 0, rvs, body, k => litJoinWith (· == kC) rvs body k
+  | d + 1, rvs, body, k => litJoinWith (fun w => w == kC || match varOf w with
+      | some j => j != k && litJoinD d rvs body j
+      | none => false) rvs body k
+
+def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  litJoinD 4 rvs body k
 
 /-- (AGORA-1187, the translator's `__static_join_ref`) Does operand `w` name
     a join of literals (`litJoinB`), or a binding that a `let … use` chain
@@ -3438,6 +3451,11 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
             let x ← M.fresh
             pure ([(x, .expr (.len (c.var y)))], .new el)
           | _ => M.fail
+        -- (AGORA-1187) a join of literals given another one's value: a copy
+        -- of a view of static text (`litJoinD`)
+        else if asg && ys && (match dest with
+            | some d => litJoinB c.rvars c.body d && litJoinB c.rvars c.body y
+            | none => false) then pure ([], .var (c.var y))
         else if asg && ys then M.fail
         -- (AGORA-1253) a view binding of an owner's raw text: a view of it
         else if !asg && ys && (match dest with | some d => c.views.contains d | none => false) &&
