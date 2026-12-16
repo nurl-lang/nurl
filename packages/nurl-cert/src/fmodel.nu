@@ -1297,7 +1297,6 @@ $ `tolean.nu`
     // over the store it was given, in straight-line code; a loop's rounds,
     // its own call's induction and a second literal's sweep over the first's
     // block do not carry the store's block premises yet, AGORA-1283)
-    ? & blkp > nl 0 { ^ @ !String String { F ( string_from `a loop in a body whose equation takes its store's blocks` ) } } {}
     ? & blkp ( __fm_has_i ev FM_SELF ) { ^ @ !String String { F ( string_from `its own call in a body whose equation takes its store's blocks` ) } } {}
     // (a call beside a literal: the store after it is the callee's frame,
     // which says nothing of its blocks; the literal's sweep needs them)
@@ -1406,7 +1405,10 @@ $ `tolean.nu`
         // began, and frees it again)
         // (and its blocks: the loop's start's, or ones owning only addresses
         // made since - a function's frame states them, F.Frame, AGORA-1296)
-        ( string_push_str r ` ∧\n  m0.nid ≤ m.nid ∧ (∀ a, a < m0.nid → m.alloc a = m0.alloc a) ∧ m0.nv ≤ m.nv ∧\n  F.BlkFrom m0.nid m0.blk m.blk\n\n` )
+        // (and the function's own frame of variables: every round's store
+        // holds them all, so a bound check on one of them, b + i < nv, is
+        // decided in the rounds' proof as in the body's, AGORA-1296)
+        ( string_push_str r ` ∧\n  m0.nid ≤ m.nid ∧ (∀ a, a < m0.nid → m.alloc a = m0.alloc a) ∧ m0.nv ≤ m.nv ∧\n  F.BlkFrom m0.nid m0.blk m.blk ∧ b + ` ) ( string_push_str r ( string_data ntx ) ) ( string_push_str r ` ≤ m.nv\n\n` )
         ( string_push_str r `/-- The loop has no return: no round leaves it further than its block. -/\ndef ` ) ( string_push_str r ( string_data tname ) )
         ( string_push_str r ` (_ : Nat) (_ : Mem) (_ : Nat) (_ : Mem) (_ : Nat) : Prop := False\n\n` )
         // iter
@@ -1438,7 +1440,7 @@ $ `tolean.nu`
         }
         = q 0
         ~ < q ( vec_len [i] locs ) { ( string_push_str hpat `l` ) ( string_push_int hpat q ) ( string_push_str hpat `, ` ) = q + q 1 }
-        ( string_push_str hpat `hfr, hnid, hal, hnv, hbf⟩` )
+        ( string_push_str hpat `hfr, hnid, hal, hnv, hbf, hnvb⟩` )
         : String ssj ( string_clone ssl )
         ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data rname ) ) ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data tname ) )
         ( string_push_str ssj `, ` ) ( string_push_str ssj ( string_data lname ) )
@@ -1449,8 +1451,8 @@ $ `tolean.nu`
         ( string_push_str r `  intro k m o ` ) ( string_push_str r ( string_data xpat ) ) ( string_push_str r ` ` ) ( string_push_str r ( string_data hpat ) ) ( string_push_str r `\n` )
         ? > ns 0 { ( string_push_str r `  try simp at ` ) ( string_push_str r ( string_data hnames ) ) ( string_push_str r `\n` ) } {}
         ( string_push_str r `  simp only [` ) ( string_push_str r ( string_data sname ) ) ( string_push_str r `, F.VStmt.rename, F.VRhs.rename, F.VExpr.rename]\n` )
-        ( string_push_str r `  simp [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, *]\n` )
-        ( string_push_str r `  repeat' (first | rfl | (split_cmp <;> simp [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, *]))\n` )
+        ( string_push_str r `  simp (disch := omega) [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, F.ite_lt_pos, *]\n` )
+        ( string_push_str r `  repeat' (first | rfl | (split_cmp <;> simp (disch := omega) [` ) ( string_push_str r ( string_data ssj ) ) ( string_push_str r `, F.ite_lt_pos, *]))\n` )
         ( string_push_str r `  all_goals (try and_intros)\n` )
         // (the heap's frame: what a round allocates is past every address
         // the loop began with)
