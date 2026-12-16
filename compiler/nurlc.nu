@@ -12991,12 +12991,13 @@ unsafe @ __wv_room i h i need → v {
     : *i r # *i # s g_wv
     : i cap . r + * h 3 2
     ? <= need cap { ^ } {}
-    // (a vector's first room is what it asks for and a quarter more, at
-    // least 8 words; then twice. The per-function summaries ask for a
-    // program's functions at once: from 8, doubling overshot them by up to
-    // half, and on a few hundred functions past glibc's 128 KB mmap
-    // threshold, AGORA-1297)
-    : i first + need / need 4
+    // (a vector's first room is what it asks for, at least 8 words; then
+    // twice. The per-function summaries ask for a program's functions at
+    // once: from 8, doubling overshot them by up to half, and on a few
+    // hundred functions past glibc's 128 KB mmap threshold, AGORA-1297. A
+    // quarter more on the first room touched more of the heap than the
+    // vectors that grow again saved: self-compile's peak 656 KB higher)
+    : i first need
     : ~ i nc ? == cap 0 ? < first 8 8 first * cap 2
     ? < nc need { = nc need } {}
     = . r * h 3 ( __eng_grown . r * h 3 . r + * h 3 1 nc )
