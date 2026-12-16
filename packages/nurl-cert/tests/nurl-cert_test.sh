@@ -1708,11 +1708,13 @@ sys.exit(0 if ms["status"] == "proved" and all(fs.get(n) == "proved" for n in ("
 EOF3
 then ok "raw text joined from literals is a view of static text: printed, handed back, aliased, every function proved (AGORA-1187)"
 else bad "raw text joined from literals (AGORA-1187, certify rc $crc)"; head -3 "$NC/rtj.out"; fi
-# A closure whose code hands a Vec of its own to a function that changes it
-# through a borrow (bytes_push_u32_be) is through-changing code (A2's
-# ThruFn); its type's interface says it may too (a body, never run, that
-# changes a buffer of its own through a borrow), as Implements asks, where
-# the checker refused every such closure (AGORA-1187)
+# A closure whose code hands a Vec of its own to a function its stub takes to
+# change it through a borrow (vec_reverse of a Vec of Strings: AGORA-1298's
+# libNoThruB takes only a String or a Vec of numbers for a buffer changed as
+# its own) is through-changing code (A2's ThruFn); its type's interface says
+# it may too (a body, never run, that changes a buffer of its own through a
+# borrow), as Implements asks, where the checker refused every such closure
+# (AGORA-1187)
 cp packages/nurl-cert/tests/closure_code_changes_through_a_borrow.nu "$NC/"
 "$C" certify "$NC/closure_code_changes_through_a_borrow.nu" "${CA[@]}" > "$NC/cct.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/cct.out" | grep -q "^accepted" \
@@ -1890,6 +1892,17 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sfr.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("measure","show","main")) else 1)' "$NC/string_field_handed_to_a_reader.cert/manifest.json"
 then ok "a String field handed to a reader: lent through the pairs, every function proved (AGORA-1187)"
 else bad "a String field handed to a reader (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/sfr.out"; fi
+# (AGORA-1298) A String field of a payload vec_get lends, handed to a
+# function that builds a String of its own with string_push_int, a library
+# function that changes only its own String (__lib_nothru / libNoThruB): no
+# change through a borrow, so the call is translated and the checker takes
+# it (before: "a field as an argument", the payload's fields left out).
+cp packages/nurl-cert/tests/payload_field_to_a_string_builder.nu "$NC/"
+"$C" certify "$NC/payload_field_to_a_string_builder.nu" "${CA[@]}" > "$NC/pfs.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/pfs.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if f.get("main")=="conditional" and f.get("endpoint")=="conditional" and "assumed-fn:main" not in p else 1)' "$NC/payload_field_to_a_string_builder.cert/manifest.json"
+then ok "a payload's String field handed to a String builder: translated, the program accepted (AGORA-1298)"
+else bad "a payload's String field handed to a String builder (AGORA-1298, certify rc $crc)"; head -3 "$NC/pfs.out"; fi
 # (AGORA-1187) A slice literal of numbers read an element at a time: its
 # binding an owned buffer (`.vec .int`, each element pushed, a read `.at`),
 # released where its scope ends, on an early return too, and once a pass

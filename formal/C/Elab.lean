@@ -6593,6 +6593,23 @@ def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat
         some (callees, thru)
       else none
 
+/-- (AGORA-1298, the translator's `__lib_nothru`) Does library function `fn`
+    change nothing through a borrow: its summary finished its body, no
+    element's buffer moves (no `ireallocs`), and every parameter it changes,
+    reallocates, drops elements of or takes `inout` (`mutates`, `reallocs`,
+    `drops`, `inout`) is a `String` or a `Vec` of numbers - a buffer whose
+    elements hold none, which a body changes as its own (`edit false` of a
+    fresh borrow of it, AGORA-1298), with no change inside an element? -/
+def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
+  sm.val kBodyDone == some [49] && (sm.val kIreallocs).isNone &&
+    [kMutates, kReallocs, kDrops, kInout].all fun key => match sm.val key with
+      | none => true
+      | some cs => (wordsOf cs []).all fun w => match digitsN w 0 with
+        | some j => decide (j < fn.np) &&
+            (let t := tyD fn.rvars j kEmpty
+             t == kString || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)))
+        | none => false
+
 def stubRv (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) (rw : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
@@ -6805,12 +6822,9 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (AGORA-1187) a library function taken in as a stub (`progOfS`): its
   -- statements are left out, so what it changes is read off its summary,
   -- as a call of it is classed (`stubRv`): through a borrow unless its body
-  -- was summarised whole and changes, reallocates, drops and takes `inout`
-  -- nothing (`__fn_stub`)
-  let thru := if startsB fn.file stdlibB then
-      !(sm.val kBodyDone == some [49] && (sm.val kMutates).isNone && (sm.val kReallocs).isNone &&
-        (sm.val kIreallocs).isNone && (sm.val kDrops).isNone && (sm.val kInout).isNone)
-    else thru0
+  -- was summarised whole and what it changes is its own `String`s and
+  -- `Vec`s of numbers (`libNoThruB`, AGORA-1298; `__fn_stub`)
+  let thru := if startsB fn.file stdlibB then !libNoThruB sm fn else thru0
   let s0 : Stmt := if thru then .edit true 0 (.trunc (.lit 0)) else .skip
   let s := callees.foldr (fun g acc =>
     match acc with

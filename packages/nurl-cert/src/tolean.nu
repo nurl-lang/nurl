@@ -6028,11 +6028,11 @@ $ `coreir.nu`
                     // owned one viewed (below). A field the callee takes over
                     // or changes stays left out (a part of a value moved out
                     // or changed alone, which A2 does by `unpair`)
-                    // (not a field of a payload a match lends, `let k payload`:
-                    // the checker reads no owner out of one an answer per
-                    // call lends, `vec_get`'s, so such a field stays out)
-                    : i fbase ( __root_id op )
-                    : b fread & & == 0 & ( __vflags m fi j ) 6 == 0 ( string_len ( __summary_change m ( __name m fi ) j ) ) ! ( __payload_bound m p fbase )
+                    // (a field of a payload a match lends, `let k payload`, is
+                    // such a field too: what the verified checker asks of the
+                    // call, `CallThruOK` where the callee changes elements
+                    // through a borrow, is its own to decide; AGORA-1298)
+                    : b fread & == 0 & ( __vflags m fi j ) 6 == 0 ( string_len ( __summary_change m ( __name m fi ) j ) )
                     ? ! | fnum fread { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
                     = numf T
                     ? & ! fnum vp {
@@ -8828,18 +8828,6 @@ $ `coreir.nu`
     ^ out
 }
 
-// Is variable `k` of function `p` bound by a match's payload read (`let k
-// payload …`)?
-@ __payload_bound TlMod m i p i k → b {
-    : i nl ( __nl m p )
-    : ~ i l 0
-    ~ < l nl {
-        ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) { ^ T } {}
-        = l + l 1
-    }
-    ^ F
-}
-
 // AGORA-1293: is variable `id` of function `p` a temporary (kind 2) bound
 // once, by a closure literal (`let id closure code …`)?
 @ __clo_temp_lit TlMod m i p i id → b {
@@ -9770,6 +9758,39 @@ $ `coreir.nu`
     ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify rvalue %` rw ) ) ) }
 }
 
+// (AGORA-1298) Does library function `p` change nothing through a borrow:
+// its summary finished its body, no element's buffer moves (no
+// `ireallocs`), and every parameter it changes, reallocates, drops elements
+// of or takes `inout` (`mutates`, `reallocs`, `drops`, `inout`) is a
+// `String` or a `Vec` of numbers: a buffer whose elements hold none, which
+// a body changes as its own (`edit false` of a fresh borrow of it), with no
+// change inside an element. (C.Elab's libNoThruB.)
+@ __lib_nothru TlMod m i p → b {
+    : s ln ( __name m p )
+    : i si ( core_sum_index . m ir ln )
+    ? | < si 0 ! ( __eq ( __sval m ln `body_done` `` ) `1` ) { ^ F } {}
+    ? ( __shas m ln `ireallocs` ) { ^ F } {}
+    : ( Vec String ) keys ( string_split ( string_from `mutates reallocs drops inout` ) ` ` )
+    : ~ i q 0
+    ~ < q ( vec_len [String] keys ) {
+        : ( Vec String ) ws ( vec_new [String] )
+        : ( Slice u ) tx ( slice_of_str ( __sval m ln ( string_data ( vec_at [String] keys q ) ) `` ) )
+        ( core_split_words tx 0 ( slice_len [u] tx ) ws )
+        : ~ i k 0
+        ~ < k ( vec_len [String] ws ) {
+            : s w ( string_data ( vec_at [String] ws k ) )
+            ? ! ( __isdig w ) { ^ F } {}
+            : i j ( __pidx w )
+            ? | < j 0 >= j ( __np m p ) { ^ F } {}
+            : s ty ( __vtyd m p j `` )
+            ? ! | ( __eq ty `%String` ) & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) ) { ^ F } {}
+            = k + k 1
+        }
+        = q + q 1
+    }
+    ^ T
+}
+
 // Build a stub `Fn` for function `p` (formal/C/Complete.lean): its signature
 // from the core IR (`__fn_sig_init` + `__fn_params` + `__fn_lends`), and a
 // body `(.seq s .panic)` whose `Stmt.calls` and `Stmt.hasThru` match the real
@@ -9894,15 +9915,9 @@ $ `coreir.nu`
     // (AGORA-1187) a library function taken in as a stub: its statements
     // are left out, so what it changes is read off its summary, as a call
     // of it is classed (`__stub_rv`): through a borrow unless its body was
-    // summarised whole and changes, reallocates, drops and takes `inout`
-    // nothing
-    ? ( __sw ( __file m p ) `stdlib/` ) {
-        : s ln ( __name m p )
-        : i si ( core_sum_index . m ir ln )
-        = has_thru ! & & >= si 0 ( __eq ( __sval m ln `body_done` `` ) `1` )
-        & ! ( __shas m ln `mutates` ) & ! ( __shas m ln `reallocs` )
-        & ! ( __shas m ln `ireallocs` ) & ! ( __shas m ln `drops` ) ! ( __shas m ln `inout` )
-    } {}
+    // summarised whole and what it changes is its own Strings and Vecs of
+    // numbers (__lib_nothru, AGORA-1298)
+    ? ( __sw ( __file m p ) `stdlib/` ) { = has_thru ! ( __lib_nothru m p ) } {}
     : ~ String s ? has_thru ( string_from `(.edit true 0 (.trunc (.lit 0)))` ) ( string_from `.skip` )
     : ~ i q - ( vec_len [i] callees ) 1
     ~ >= q 0 {

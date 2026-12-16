@@ -1,11 +1,14 @@
-// A closure whose code calls a function that changes a buffer through a borrow (`bytes_push_u32_be` on its own local) is through-changing code (ThruFn); its type's interface must say so too, or the code does not implement it.
+// A closure whose code calls a function its stub takes to change a buffer through a borrow (`vec_reverse` of a Vec of Strings on its own local: a library function changing a parameter whose elements hold buffers, `libNoThruB` false) is through-changing code (ThruFn); its type's interface must say so too, or the code does not implement it.
 $ `stdlib/core/vec.nu`
-$ `stdlib/std/bytes.nu`
+$ `stdlib/core/string.nu`
 
 @ mk → ( @ ( Vec u ) ( Vec u ) ) {
     ^ \ ( Vec u ) p → ( Vec u ) {
+        : ~ ( Vec String ) ws ( vec_new [String] )
+        ( vec_push [String] ws ( string_from `x` ) )
+        ( vec_reverse [String] ws )
         : ( Vec u ) r ( vec_new [u] )
-        ( bytes_push_u32_be r # u32 ( vec_len [u] p ) )
+        ( vec_push [u] r # u ( vec_len [u] p ) )
         ^ r
     }
 }
