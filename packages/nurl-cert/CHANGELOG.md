@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`fmodel` proves the equation of a function whose body binds two or more literals** (AGORA-1296 step 2). The frame of such a body is proved by the `sweep_frame` tactic, with `F.sweepL_view_alloc` and `F.BlkSplit`.
+
 ### Fixed
 
 - **`fmodel`'s equation for a function that calls another is proved** (AGORA-1296). After the call the caller's next step needed `F.ite_lt_pos`, now in the simp sets. A caller of a literal-binding function takes the store's blocks as premises and hands them on (`call_step_s`).

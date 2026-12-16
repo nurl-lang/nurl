@@ -672,6 +672,98 @@ def sweepL (old : Option Slot) (m : Mem) : Mem :=
 @[simp] theorem sweepL_nv (old : Option Slot) (m : Mem) : (sweepL old m).nv = m.nv := by
   unfold sweepL; split <;> rfl
 
+/-- **Dropping a view frees no address owned by a block it does not read**
+    (AGORA-1296). The sweep after dropping a view of address `d` frees only
+    blocks that hold `d` among their addresses; so an address `a` that no
+    such block owns keeps its allocation. A body's literals and their
+    copies are views of their own blocks, made at fresh addresses: no block
+    owning an address the caller gave holds one of theirs. -/
+theorem sweepL_view_alloc {M : Mem} {d o l a : Nat}
+    (h : ∀ k bl, M.blk k = some bl → d ∈ bl.tree.ids → a ∉ bl.tree.ids) :
+    (sweepL (some ⟨false, some (.view d o l)⟩) M).alloc a = M.alloc a := by
+  unfold sweepL
+  split
+  · simp only
+    suffices hd : dropI (some ⟨false, some (.view d o l)⟩) M a = false by simp [hd]
+    unfold dropI
+    rw [List.any_eq_false]
+    intro k _
+    cases hk : M.blk k with
+    | none => simp
+    | some bl =>
+      simp only [Bool.and_eq_true, not_and, Bool.not_eq_true]
+      intro hdk
+      unfold dropK at hdk
+      simp only [Bool.and_eq_true] at hdk
+      obtain ⟨⟨_, hs⟩, _⟩ := hdk
+      simp only [slotRefers, Val.anyS, refersB, partRefers, staticIds, List.contains_iff_mem, hk] at hs
+      split at hs
+      · rename_i hst
+        have hdin : d ∈ bl.tree.ids := by simpa [Blk.rd, hst] using hs
+        have := h k bl hk hdin
+        simpa using this
+      · simp at hs
+  · rfl
+
+/-- A block found in an updated map: the update's, or the map's below it
+    (AGORA-1296: a body's blocks, case by case, for its sweeps' frame). -/
+theorem upd_eq_some {β : Type} {f : Nat → Option β} {x k : Nat} {v : Option β} {b : β} :
+    upd f x v k = some b ↔ (k = x ∧ v = some b) ∨ (k ≠ x ∧ f k = some b) := by
+  unfold upd
+  by_cases h : k = x <;> simp [h]
+
+/-- A block left by a sweep's `if`: not dropped, and the store's. -/
+theorem ite_none_eq_some {β : Type} {c : Prop} [Decidable c] {x : Option β} {b : β} :
+    (if c then none else x) = some b ↔ ¬c ∧ x = some b := by
+  by_cases h : c <;> simp [h]
+
+/-- A sweep's blocks: the store's, less those it dropped. -/
+theorem sweepL_blk (old : Option Slot) (m : Mem) (k : Nat) :
+    (sweepL old m).blk k = if (slotHasRef old && dropK old m k) = true then none else m.blk k := by
+  unfold sweepL
+  cases slotHasRef old <;> simp
+
+/-- The blocks a sweep leaves are blocks the store had. -/
+theorem sweepL_blk_some {old : Option Slot} {m : Mem} {k : Nat} {bl : Blk}
+    (h : (sweepL old m).blk k = some bl) : m.blk k = some bl := by
+  unfold sweepL at h
+  split at h
+  · simp only at h; split at h
+    · cases h
+    · exact h
+  · exact h
+
+/-- **A store's blocks split at `n`** (AGORA-1296): each owns addresses all
+    below `n` (a block of the store a body was given) or all at or above it
+    (a literal's, made by the body at a fresh address). -/
+def BlkSplit (n : Nat) (B : Nat → Option Blk) : Prop :=
+  ∀ k bl, B k = some bl → (∀ i ∈ bl.tree.ids, i < n) ∨ (∀ i ∈ bl.tree.ids, n ≤ i)
+
+theorem BlkSplit.base {m : Mem} (hids : ∀ j bl, m.blk j = some bl → ∀ i ∈ bl.tree.ids, i < m.nid) :
+    BlkSplit m.nid m.blk :=
+  fun k bl h => .inl (hids k bl h)
+
+theorem BlkSplit.upd {n : Nat} {f : Nat → Option Blk} {x : Nat} {B : Blk} (h : BlkSplit n f)
+    (hB : ∀ i ∈ B.tree.ids, n ≤ i) : BlkSplit n (A2.upd f x (some B)) := by
+  intro k bl hk
+  unfold A2.upd at hk
+  split at hk
+  · cases hk; exact .inr hB
+  · exact h k bl hk
+
+theorem BlkSplit.sweep {n : Nat} {old : Option Slot} {M : Mem} (h : BlkSplit n M.blk) :
+    BlkSplit n (sweepL old M).blk :=
+  fun k bl hk => h k bl (sweepL_blk_some hk)
+
+/-- The side condition of `sweepL_view_alloc` for a view of an address at or
+    above `n` and an address below it, from the split. -/
+theorem BlkSplit.side {n : Nat} {M : Mem} {d a : Nat} (h : BlkSplit n M.blk) (hd : n ≤ d) (ha : a < n) :
+    ∀ k bl, M.blk k = some bl → d ∈ bl.tree.ids → a ∉ bl.tree.ids := by
+  intro k bl hk hdi hai
+  rcases h k bl hk with hlo | hhi
+  · have := hlo d hdi; omega
+  · have := hhi a hai; omega
+
 /-- **Dropping a body's own literal frees nothing below the store it began
     with** (AGORA-1283). A body over store `m` binds a literal: its text is
     the block at `m.nid + 2`, owning `m.nid` and `m.nid + 1` (slitStore),

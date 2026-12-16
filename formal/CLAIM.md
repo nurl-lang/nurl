@@ -3143,7 +3143,9 @@ handed nurlc's copy (`__nurl_sinkstr`), which F's term makes a fresh text
 of the literal's bytes (`VRhs.text`, AGORA-1285); F.model does not yet
 model a function with a `sink` or `inout` parameter, so no model of such a
 program is claimed. A function whose straight-line body (no loop, no call of
-itself) binds one literal has its equation for every argument (AGORA-1283): it takes the store's blocks as premises,
+itself) binds one literal, or several (AGORA-1296: each literal's sweep
+frees only its own block, `F.sweepL_view_alloc`, the store's blocks split
+at its next fresh address, `F.BlkSplit`), has its equation for every argument (AGORA-1283): it takes the store's blocks as premises,
 none at or above the next fresh address and none owning an address at or
 above it, and the sweep at the binding's end frees nothing the store had
 before (`F.sweepL_slit_alloc`), so `F.Frame` holds; its own equation runs it
@@ -3152,7 +3154,7 @@ code has its equation too (AGORA-1296): it takes the same premises and
 hands them on at the call, and after a call a bound the callee's frame
 gives of `nv` decides the caller's next step (`F.ite_lt_pos`; before it, an equation with a call was generated
 but not proved). Not yet: an
-equation for a function with a second such call, for a body with a second literal, a copy of it, a loop, a
+equation for a function with a second such call, for a body with a copy of a literal's binding, a loop, a
 call, or another allocation beside a literal, or for one that binds a view of a buffer, a view of part of
 a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
