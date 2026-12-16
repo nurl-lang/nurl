@@ -2648,6 +2648,26 @@ $ `coreir.nu`
     ^ @ !i String { T cur }
 }
 
+// (AGORA-1187) Is A2 type text `ty` built of numbers alone: `.int`, and
+// pairs and sums of such (`(.prod a b)`, `(.sum a b)`)? (C.Elab's
+// numsOnlyB.)
+@ __nums_only s ty → b {
+    : ( Slice u ) s ( slice_of_str ty )
+    : i n ( slice_len [u] s )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte s k )
+        ? | | == c 40 == c 41 == c 32 { = k + k 1 } {
+            ? & <= + k 4 n ( __eq ( string_data ( __sl ty k + k 4 ) ) `.int` ) { = k + k 4 } {
+                ? & <= + k 4 n ( __eq ( string_data ( __sl ty k + k 4 ) ) `.sum` ) { = k + k 4 } {
+                    ? & <= + k 5 n ( __eq ( string_data ( __sl ty k + k 5 ) ) `.prod` ) { = k + k 5 } { ^ F }
+                }
+            }
+        }
+    }
+    ^ T
+}
+
 // operand: an operand as an A2 expression (`c`, a number the IR does not
 // track, read as a literal). `has_pre`: a field may be read into `pre`.
 @ __operand TlMod m inout TlSt t s op b has_pre Pre pre → !String String {
@@ -2672,6 +2692,11 @@ $ `coreir.nu`
             : String vt \ ( __vlean m t k )
             ? ( __sw ( string_data vt ) `(.slice ` ) { ^ @ !String String { T ( __f1 `(.slen %)` ( string_data ( __ns x ) ) ) } } {}
             ? ( __sw ( string_data vt ) `(.vec ` ) { ^ @ !String String { T ( __f1 `(.len %)` ( string_data ( __ns x ) ) ) } } {}
+            // (AGORA-1187) a value of numbers alone (a struct of them, an
+            // option of one: pairs and sums of numbers) that nurlc computes
+            // with: it holds no memory, and its numbers are any numbers, as
+            // an untracked one's (C.Elab's numsOnlyB)
+            ? & ! ( __eq ( string_data vt ) `.int` ) ( __nums_only ( string_data vt ) ) { ^ @ !String String { T ( string_from `.any` ) } } {}
             ? ! ( __eq ( string_data vt ) `.int` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f2 `operand % of type %` op ( string_data vt ) ) ) ) } } {}
         } {}
         ^ @ !String String { T ( __f1 `(.var %)` ( string_data ( __ns x ) ) ) }

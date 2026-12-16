@@ -2121,6 +2121,17 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ere.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("parse","twice","main")) else 1)' "$NC/early_return_of_an_error.cert/manifest.json"
 then ok "an error handed back early by \\: every function proved (AGORA-1299)"
 else bad "an error handed back early (AGORA-1299, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ere.out"; fi
+# (AGORA-1187) A struct of numbers in a computation nurlc evaluates for its
+# checks (`eval scalar 1 v0`): no memory, its numbers any numbers. Every
+# function proved, the term the kernel's own (before: "operand v0 of type
+# (.prod …)").
+cp packages/nurl-cert/tests/struct_of_numbers_in_a_computation.nu "$NC/"
+"$C" certify "$NC/struct_of_numbers_in_a_computation.nu" "${CA[@]}" > "$NC/snc.out" 2>&1; crc=$?
+"$C" verify "$NC/struct_of_numbers_in_a_computation.cert" --formal "$ROOT/formal" > "$NC/snc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/snc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/snc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("v3_scale","v3_dot","v3_norm","main")) else 1)' "$NC/struct_of_numbers_in_a_computation.cert/manifest.json"
+then ok "a struct of numbers in a computation: every function proved (AGORA-1187)"
+else bad "a struct of numbers in a computation (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/snc.out"; fi
 # (AGORA-1187) A library function handing back raw text that points into
 # its argument (json_str_data: nurlc's `retptr=0`, the walk naming no view):
 # assumed by a stub whose result views the argument whole (its handle,

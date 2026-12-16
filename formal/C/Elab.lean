@@ -2814,17 +2814,29 @@ def cnumB (w : W) : Bool :=
 example : cnumB (enc "c0") = true ∧ cnumB (enc "c17") = true ∧ cnumB kC = false ∧
     cnumB (enc "call") = false ∧ cnumB (enc "v3") = false := by decide +kernel
 
+/-- (AGORA-1187, the translator's `__nums_only`) A type of numbers alone:
+    a number, and pairs and sums of such. -/
+def numsOnlyB : Ty → Bool
+  | .int => true
+  | .prod a b => numsOnlyB a && numsOnlyB b
+  | .sum a b => numsOnlyB a && numsOnlyB b
+  | _ => false
+
 /-- (AGORA-1187) A variable as an operand (`__operand`): a number itself;
     where nurlc computes with a view or a buffer (a slice's bounds check,
-    `slice_byte`'s `scalar 1 vS`), its length, read live; none for any other
-    value. -/
+    `slice_byte`'s `scalar 1 vS`), its length, read live; a value of numbers
+    alone (`numsOnlyB`), any number; none for any other value. -/
 def varOperand (c : Ctx) (k : Nat) : Option Expr :=
   if c.int k then some (.var (c.var k))
   else match c.vl k with
     | some .int => some (.var (c.var k))
     | some (.slice _) => some (.slen (c.var k))
     | some (.vec _) => some (.len (c.var k))
-    | _ => none
+    -- (AGORA-1187) a value of numbers alone that nurlc computes with: it
+    -- holds no memory, its numbers any numbers (the translator's
+    -- `__nums_only`)
+    | some t => if numsOnlyB t then some .any else none
+    | none => none
 
 /-- An operand (`__operand`): an untracked number (`c`, or `c<n>`) is any
     number. -/
