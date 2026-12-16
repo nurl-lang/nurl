@@ -278,13 +278,46 @@ size_t strlen(const char *s) {
  * observe OOM calls the libc function parenthesised: `(realloc)(p, n)`.
  * fprintf only on the failure path — no allocation. */
 /* State to put back before an out-of-memory exit: nurl_read_password's
- * terminal (or console) mode, registered while its echo is off. The exit
- * takes it once, so a second failure inside the restore does not loop. */
-static void (*volatile nurl__oom_restore)(void) = NULL;
+ * terminal (or console) mode, while its echo is off. The slot's state, read
+ * and written atomically: 0 empty; 4 a prompt filling it; 1 armed (the
+ * restore and its saved mode are the arming prompt's, and stay so until it
+ * disarms); 2 an exit putting the mode back; 3 put back. One exit wins the
+ * restore (1 -> 2); every other exit waits for 3 before it ends the
+ * process, so none ends it with echo still off. A prompt disarms (1 -> 0)
+ * before it puts the mode back itself, so no exit runs the restore after
+ * the prompt let go of the terminal; one that finds an exit restoring
+ * waits too (the process is ending). The restores make system calls and
+ * allocate nothing, so the winning exit cannot re-enter here. */
+static int nurl__oom_rs_state;
+static void (*nurl__oom_restore)(void);
+/* nurl_read_password's arming: 1 if this prompt holds the slot. */
+static int nurl__oom_rs_claim(void) {
+    int want = 0;
+    return __atomic_compare_exchange_n(&nurl__oom_rs_state, &want, 4, 0,
+                                       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+static void nurl__oom_rs_arm(void (*restore)(void)) {
+    nurl__oom_restore = restore;
+    __atomic_store_n(&nurl__oom_rs_state, 1, __ATOMIC_RELEASE);
+}
+static void nurl__oom_rs_wait(void) {
+    while (__atomic_load_n(&nurl__oom_rs_state, __ATOMIC_ACQUIRE) == 2) { }
+}
+static void nurl__oom_rs_disarm(void) {
+    int want = 1;
+    if (!__atomic_compare_exchange_n(&nurl__oom_rs_state, &want, 0, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        nurl__oom_rs_wait();
+}
 static void nurl__oom(unsigned long long bytes) {
-    void (*restore)(void) = nurl__oom_restore;
-    nurl__oom_restore = NULL;
-    if (restore) restore();
+    int want = 1;
+    if (__atomic_compare_exchange_n(&nurl__oom_rs_state, &want, 2, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        nurl__oom_restore();
+        __atomic_store_n(&nurl__oom_rs_state, 3, __ATOMIC_RELEASE);
+    } else {
+        nurl__oom_rs_wait();
+    }
     fprintf(stderr, "nurl: out of memory (requested %llu bytes)\n", bytes);
     fflush(stderr);
     /* abort() skips stdio cleanup — push whatever the program had
@@ -994,9 +1027,11 @@ const char* nurl_read_password(const char *prompt) {
         if (SetConsoleMode(h, mode & ~(DWORD)ENABLE_ECHO_INPUT)) toggled = 1;
     }
     /* (an out-of-memory exit while echo is off puts the mode back first) */
-    if (toggled) { nurl__pw_h = h; nurl__pw_mode = mode; nurl__oom_restore = nurl__pw_restore; }
+    int armed = toggled && nurl__oom_rs_claim();
+    if (armed) { nurl__pw_h = h; nurl__pw_mode = mode; nurl__oom_rs_arm(nurl__pw_restore); }
     const char *line = nurl_read_line();
-    if (toggled) { nurl__oom_restore = NULL; SetConsoleMode(h, mode); }
+    if (armed) nurl__oom_rs_disarm();
+    if (toggled) SetConsoleMode(h, mode);
     fputs("\n", stderr); fflush(stderr);
     return line;
 }
@@ -1026,9 +1061,11 @@ const char* nurl_read_password(const char *prompt) {
     }
     /* (an out-of-memory exit while echo is off puts the mode back first:
      * nurl__oom runs the restore it finds registered) */
-    if (toggled) { nurl__pw_fd = fd; nurl__pw_saved = oldt; nurl__oom_restore = nurl__pw_restore; }
+    int armed = toggled && nurl__oom_rs_claim();
+    if (armed) { nurl__pw_fd = fd; nurl__pw_saved = oldt; nurl__oom_rs_arm(nurl__pw_restore); }
     const char *line = nurl_read_line();
-    if (toggled) { nurl__oom_restore = NULL; tcsetattr(fd, TCSAFLUSH, &oldt); }
+    if (armed) nurl__oom_rs_disarm();
+    if (toggled) tcsetattr(fd, TCSAFLUSH, &oldt);
     fputs("\n", stderr); fflush(stderr);
     return line;
 }

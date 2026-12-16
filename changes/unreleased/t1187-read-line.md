@@ -8,4 +8,4 @@
 
 ### Fixed
 
-- **A password prompt puts the terminal back before an out-of-memory exit** (AGORA-1187). The runtime's single out-of-memory exit (`nurl__oom`, which every allocation that fails reaches) now first runs a restore registered with it. `nurl_read_password` registers its saved terminal (or console) mode while echo is off and clears it after. Before, an allocation that failed while echo was off ended the process with echo still off.
+- **A password prompt puts the terminal back before an out-of-memory exit** (AGORA-1187). The runtime's single out-of-memory exit (`nurl__oom`, which every failed allocation reaches) now puts back the terminal (or console) mode that `nurl_read_password` holds while its echo is off. The slot is claimed and handed over atomically. One exit wins the restore, and every other exit waits until it is done before it ends the process. The prompt disarms before it puts the mode back itself, so no exit restores after the prompt has let go of the terminal. Before, an allocation that failed while echo was off ended the process with echo still off.
