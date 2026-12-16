@@ -185,6 +185,9 @@ def kIreallocs : List Nat := [105, 114, 101, 97, 108, 108, 111, 99, 115]
 def kMutates : List Nat := [109, 117, 116, 97, 116, 101, 115]
 def kEscapes : List Nat := [101, 115, 99, 97, 112, 101, 115]
 def kStores : List Nat := [115, 116, 111, 114, 101, 115]
+/-- (AGORA-1303) `invoke_only`: a closure parameter the function only runs. -/
+def kInvokeOnly : List Nat := [105, 110, 118, 111, 107, 101, 95, 111, 110, 108, 121]
+example : kInvokeOnly = bytesOf "invoke_only" := by decide +kernel
 def kRetdyn : List Nat := [114, 101, 116, 100, 121, 110]
 def kRetAlias : List Nat := [114, 101, 116, 95, 97, 108, 105, 97, 115]
 def kVholds : List Nat := [118, 104, 111, 108, 100, 115]
@@ -6790,6 +6793,16 @@ def tyHoldsClo : Ty → Bool
   | .int => false
   | .rv => false
 
+/-- (AGORA-1303, the translator's `__clo_param_sigma`) The interfaces of
+    the parameters (`0 … np-1`) whose type is a closure of class `any` and
+    nothing around it, which the function keeps nowhere (`kept`), each once,
+    in parameter order. -/
+def stubSigmas (cl : CloTab) (rvars : List (Nat × Nat × Nat × W)) (kept : Nat → Bool) (np : Nat) : List Nat :=
+  (List.range np).foldl (fun acc j =>
+    match tyOf cl (tyD rvars j kEmpty) with
+    | some (.fn [σ] .any) => if kept j || acc.contains σ then acc else acc ++ [σ]
+    | _ => acc) []
+
 /-- (AGORA-1304) Does a value of this type hold a cell share anywhere (the
     translator's `(.cell` in its text): a cell, or one inside a `Vec`, a
     slice, a struct, an enum, a share, a lock, a destructor type or a
@@ -6917,7 +6930,22 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- calls it, which a stub, its statements left out, does not name, so no
   -- real body would complete it (`Completes`: the same calls). Left out,
   -- as the translator's `__fn_stub` leaves it.
-  if startsB fn.file stdlibB && params.any (fun p => tyHoldsClo p.2) then none
+  -- (AGORA-1303) …but a closure handed as a parameter of its own that the
+  -- function only runs (`invoke_only`: nurlc verified it keeps it nowhere;
+  -- and no `keeps`, `stores`, `escapes` or `sink` of it): the stub names its interface `σ` as a call (`stubSigmas`), as the
+  -- translator's `__fn_stub`. A real body runs it in place, inlined through
+  -- the library functions it hands it to, and calls `σ`; one that never
+  -- runs it completes the stub by a call on a path it never takes.
+  let keptB : Nat → Bool := fun j => !sumHasWord sm kInvokeOnly j || sumHasWord sm kKeeps j ||
+    sumHasWord sm kStores j || sumHasWord sm kEscapes j || sumHasWord sm kSink j
+  let sigmas := if startsB fn.file stdlibB then stubSigmas cl fn.rvars keptB fn.np else []
+  if startsB fn.file stdlibB && (List.range fn.np).any (fun j =>
+      match tyOf cl (tyD fn.rvars j kEmpty) with
+      | some (.fn [_] .any) => keptB j
+      | some t => tyHoldsClo t
+      | none => false) then none
+  if startsB fn.file stdlibB && params.any (fun p => tyHoldsClo p.2 &&
+      !(match p.2 with | .fn [_] .any => true | _ => false)) then none
   -- (AGORA-1304) a result lent from a parameter that holds a cell share: a
   -- view of the state the library changes in place through any share, or
   -- of the share, which a stub's signature cannot tell apart. Left out, as
@@ -6930,6 +6958,9 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- as a call of it is classed (`stubRv`): through a borrow unless its body
   -- was summarised whole and what it changes is its own `String`s and
   -- `Vec`s of numbers (`libNoThruB`, AGORA-1298; `__fn_stub`)
+  -- (AGORA-1303) the interfaces of the closures it is handed, after the
+  -- calls its statements make
+  let callees := sigmas.foldl (fun acc g => if acc.contains g then acc else acc ++ [g]) callees
   let thru := if startsB fn.file stdlibB then !libNoThruB sm fn else thru0
   let s0 : Stmt := if thru then .edit true 0 (.trunc (.lit 0)) else .skip
   let s := callees.foldr (fun g acc =>
