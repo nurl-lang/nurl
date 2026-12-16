@@ -1814,6 +1814,15 @@ else bad "a route's handler kept in the router's cell (AGORA-1293, certify rc $c
 if [ "$crc" = 3 ] && grep -q "C.certOK2BA is false" "$NC/rhr.out"; then
     ok "a route's handler capturing a String by name: no send pack, refused (AGORA-1293)"
 else bad "a route's handler capturing a String by name refused (AGORA-1293, certify rc $crc)"; head -3 "$NC/rhr.out"; fi
+# (AGORA-1293) A library function that hands a closure on to one that runs
+# it (heap_free_with to vec_each) calls a closure through a function it
+# calls (`__clo_callers`): its stub, which would not name that call, is left
+# out, and main, which calls it, is not translated.
+cp packages/nurl-cert/tests/library_forwarding_a_closure_left_out.nu "$NC/"
+"$C" certify "$NC/library_forwarding_a_closure_left_out.nu" "${CA[@]}" > "$NC/lfc.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: (x["status"], x.get("reason","")) for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main",("",""))[0]=="unsupported" and "heap_free_with" in f["main"][1] else 1)' "$NC/library_forwarding_a_closure_left_out.cert/manifest.json"
+then ok "a library function handing a closure on to one that runs it: its stub left out, its caller not translated (AGORA-1293)"
+else bad "a library function handing a closure on to one that runs it left out (AGORA-1293, certify rc $crc)"; head -3 "$NC/lfc.out"; fi
 # (AGORA-1187) A closure whose type's result is a nested type (an option,
 # `{ i1, i64 }`): its interface makes a fresh one, the first variant of a
 # fresh payload (`.inl`); main matches the call's answer with an early

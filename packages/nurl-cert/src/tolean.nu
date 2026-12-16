@@ -7543,15 +7543,67 @@ $ `coreir.nu`
     ^ F
 }
 
-// Does program function `p`'s own body, as nurlc wrote it, call a closure
-// (`__cf_callind`, read before a library function's statements are left
-// out: TlMod's `libclo`)?
+// AGORA-1293: per function of the IR, may its body, as nurlc wrote it, call
+// a closure: a `callind` line of its own (`__cf_callind`), or a call of a
+// function that may (a library function that hands a closure on to one
+// that runs it, `heap_free_with` to `vec_each`)? The least such set, round
+// by round until a round adds nothing.
+@ __clo_callers CoreIR ir → ( Vec b ) {
+    : i nall ( vec_len [CoreFn] . ir fns )
+    : ( HashMap String i ) ix ( map_new [String i] )
+    : ( Vec b ) out ( vec_new [b] )
+    : ~ i k 0
+    ~ < k nall {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        ( __mset ix ( string_data . fn name ) k )
+        ( vec_push [b] out ( __cf_callind fn ) )
+        = k + k 1
+    }
+    : ~ b grew T
+    : ~ i rounds 0
+    ~ & grew <= rounds nall {
+        = grew F
+        = rounds + rounds 1
+        = k 0
+        ~ < k nall {
+            ? ! ( vec_at [b] out k ) {
+                : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+                : i nl - ( vec_len [i] . fn wstart ) 1
+                : ~ b hit F
+                : ~ i l 0
+                ~ & ! hit < l nl {
+                    : i nw ( core_nwords fn l )
+                    : ~ i j 0
+                    ~ & ! hit < + j 1 nw {
+                        ? ( __eq ( core_word fn l j ) `call` ) {
+                            : i g ( __mget ix ( core_word fn l + j 1 ) )
+                            ? & >= g 0 ( vec_at [b] out g ) { = hit T } {}
+                        } {}
+                        = j + j 1
+                    }
+                    = l + l 1
+                }
+                ? hit {
+                    : b _s ( vec_set [b] out k T )
+                    = grew T
+                } {}
+            } {}
+            = k + k 1
+        }
+    }
+    ^ out
+}
+
+// Does program function `p`'s own body, as nurlc wrote it, call a closure,
+// itself or through a function it calls (`__clo_callers`, read before a
+// library function's statements are left out: TlMod's `libclo`)?
 @ __has_callind TlMod m i p → b { ^ ( vec_at [b] . m libclo ( __cf m p ) ) }
 
 // AGORA-1293: the closure values each program function hands to a library
 // function that keeps them. A function of the standard library's whose
-// body calls no closure (no `callind`) takes a closure parameter over to
-// keep it, or hands it on, not to run it: a router's handler is stored in
+// body calls no closure, itself or through a function it calls (no
+// `callind`, `__clo_callers`), takes a closure parameter over to keep it,
+// or hands it on to one that keeps it, never to one that runs it: a router's handler is stored in
 // the route's cell (`Shared RouteImpl`), whose payload holds closures of
 // class `send` (`__lean_ty`). Its closure parameters are of class `send`,
 // and so is each closure value a call hands it: the argument, through its
@@ -8707,9 +8759,7 @@ $ `coreir.nu`
     }
     // (AGORA-1293) whether each function's own body calls a closure, read
     // before the statements of a library function taken in are left out
-    : ( Vec b ) libclo ( vec_new [b] )
-    = k 0
-    ~ < k nall { ( vec_push [b] libclo ( __cf_callind ( vec_at [CoreFn] . ir fns k ) ) ) = k + k 1 }
+    : ( Vec b ) libclo ( __clo_callers ir )
     // (AGORA-1187) a library function taken in: its statements left out,
     // what C.Elab reads of it
     ? lib {
