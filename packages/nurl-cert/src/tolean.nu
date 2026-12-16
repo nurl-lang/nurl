@@ -1413,7 +1413,7 @@ $ `coreir.nu`
     ? ! | dt own {
         : ~ i k 0
         ~ < k nf {
-            ? ( __eq ( __fty m fs k ) `i8*` ) { ^ @ !String String { F ( string_from `a raw string held in a field of the standard library's type` ) } } {}
+            ? ( __eq ( __fty m fs k ) `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a field of the standard library's type` ( string_data . ( vec_at [CoreTy] . . m ir tys fs ) name ) ) } } {}
             = k + k 1
         }
     } {}
