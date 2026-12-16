@@ -807,16 +807,24 @@ example : (elabS (irM (vsO "{ i1, i64 }") [["eval", "agg", "T", "1", "c", "{", "
 example : (elabS (irS (tyS2 "i64" "i64") [["let", "2", "agg", "-", "0", "%S"]])).isNone := by decide +kernel
 
 /-- An option's payload is read where its `T` arm matched (`payload v T 0`,
-    `.getr`); any other payload is refused (the translator reads a result's
-    error, `F`, only in a program that spawns, which is outside the
-    subset). -/
+    `.getr`). Its `F` side (AGORA-1187) is the `None` arm's `_`, which
+    nurlc binds to the payload's slot: taken (`.getl`) only where no
+    statement but its `let` names the variable (`payloadNoneB`, the
+    translator's `__unnamed`), refused where one reads it. -/
 def irM2 (arms : SIR) : SIR := irM [["v", "0", "1", "1", "0", "1", "-1", "o", "{ i1, i64 }"],
   ["v", "1", "1", "2", "0", "1", "-1", "x", "i64"]]
   ([["let", "0", "agg", "T", "1", "c", "{", "i1,", "i64", "}"], ["match", "v0"]] ++ arms ++ [["end"], ["ret", "c"]]) []
 def armT (pl : SIR) : SIR := [["arm", "T"], ["scope"]] ++ pl ++ [["end"]]
 def armF : SIR := [["arm", "F"], ["scope"], ["end"]]
 example : (elabS (irM2 (armT [["let", "1", "payload", "v0", "T", "0"]] ++ armF))).isSome := by decide +kernel
-example : (elabS (irM2 (armT [["let", "1", "payload", "v0", "F", "0"]] ++ armF))).isNone := by decide +kernel
+example : (elabS (irM2 (armT [] ++ [["arm", "F"], ["scope"], ["let", "1", "payload", "v0", "F", "0"], ["end"]]))).isSome := by
+  decide +kernel
+example : (elabS (irM2 (armT [["let", "1", "payload", "v0", "F", "0"], ["eval", "scalar", "1", "v1"]] ++ armF))).isNone := by
+  decide +kernel
+-- (a read spelled `v01` names variable 1 too: refused, as `v1`)
+example : (elabS (irM2 (armT [] ++ [["arm", "F"], ["scope"], ["let", "1", "payload", "v0", "F", "0"],
+    ["eval", "scalar", "1", "v01"], ["end"]]))).isNone := by
+  decide +kernel
 /-- A match's arms are `T` and `F`, in either order; one name twice is
     refused, as the translator refuses it, and so are three arms (stricter:
     the translator takes the last block of a repeated name). -/

@@ -132,6 +132,7 @@ example : wordOf 0x16e66 = bytesOf "fn" ∧ wordOf 0x1 = [] ∧ encB (bytesOf "f
 @[match_pattern] def kBreak : W := 0x16b61657262
 @[match_pattern] def kContinue : W := 0x165756e69746e6f63
 @[match_pattern] def kRet : W := 0x1746572
+def kRetnx : W := 0x1786e746572
 @[match_pattern] def kLet : W := 0x174656c
 @[match_pattern] def kEval : W := 0x16c617665
 @[match_pattern] def kAssign : W := 0x16e6769737361
@@ -2115,6 +2116,74 @@ def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y 
       ty == kI8p && (ky == 0 || ky == 1) && fy / 2 % 2 == 0
   | _, _ => false
 
+/-- (AGORA-1187, the translator's `__lit_join`) Is variable `k` the join of
+    a `?` / `??` of raw text whose every arm is a literal: `i8*`, bound by
+    one `let k none`, given a value by `assign vK use c` lines alone (one at
+    least), and captured by no closure literal (`litCapturedB`)? nurlc joins
+    the literals' constants (a phi of their addresses) and copies none: the
+    join is a view of static text, as an immutable binding of a literal is
+    (`litViewB`). -/
+def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  let step := fun (acc : Option (Bool × Nat)) (l : List W) => acc.bind fun (decl, n) =>
+    match l with
+    | w0 :: w1 :: rest =>
+      if w0 == kLet && idOf w1 == some k then
+        match rest with
+        | w2 :: _ => if decl || w2 != kNone then none else some (true, n)
+        | [] => none
+      else if w0 == kAssign && varOf w1 == some k then
+        match rest with
+        | w2 :: w3 :: _ => if w2 == kUse && w3 == kC then some (decl, n + 1) else none
+        | _ => none
+      else some (decl, n)
+    | _ => some (decl, n)
+  (rvs.find? (·.1 == k)).map (·.2.2.2) == some kI8p &&
+    match body.foldl step (some (false, 0)) with
+    | some (true, n) => n > 0 && !litCapturedB body k
+    | _ => false
+
+/-- (AGORA-1187, the translator's `__static_join_ref`) Does operand `w` name
+    a join of literals (`litJoinB`), or a binding that a `let … use` chain
+    of immutable views (`rawAliasB`) gives one's value? The chain is
+    followed at most once a line, as the translator follows it: at each
+    binding, the last `let k use vY` line of the body gives its source. -/
+def staticJoinRefB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (w : W) : Bool :=
+  let src := fun (k : Nat) => body.foldl (fun (acc : Option Nat) l => match l with
+    | w0 :: j :: w2 :: op :: _ =>
+      if w0 == kLet && w2 == kUse && idOf j == some k then
+        match vref op with
+        | some y => some y
+        | none => acc
+      else acc
+    | _ => acc) none
+  let rec go : Nat → Nat → Bool
+    | 0, _ => false
+    | n + 1, k =>
+      if litJoinB rvs body k then true
+      else match src k with
+        | none => false
+        | some y =>
+          match rvs.find? (·.1 == k) with
+          | some (_, kd, fk, tk) =>
+            if kd == 1 && tk == kI8p && fk % 2 == 0 && fk / 2 ^ 9 % 2 == 0 && !litCapturedB body k &&
+                (rawAliasB rvs body k y || litJoinB rvs body y) then go n y
+            else false
+          | none => false
+  match vref w with
+  | some k => go body.length k
+  | none => false
+
+/-- (AGORA-980, AGORA-1187: the translator's `lit_only`) Does the body hand
+    back only static text: a `ret` or `retnx` at least, each of a literal
+    (`c`) or of a join of literals (`staticJoinRefB`)? -/
+def litOnlyB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : Bool :=
+  let rets := body.filter fun l => match l with
+    | w0 :: _ => w0 == kRet || w0 == kRetnx
+    | [] => false
+  !rets.isEmpty && rets.all fun l => match l with
+    | _ :: w1 :: _ => w1 == kC || staticJoinRefB rvs body w1
+    | _ => false
+
 /-- One pass of `__view_vars`: raw text that holds a view, not its own text.
     A `let j call string_data …` or `let j call vec_at__str …` adds `j`; so
     does a `let j use vK` of such a `k`, and (AGORA-1243) a `let j use c`
@@ -2127,8 +2196,19 @@ def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y 
 def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (stat : W → Bool)
     (out : List Nat) : List Nat :=
   body.foldl (fun acc l => match l with
+    -- (AGORA-1187) the join of raw text whose arms are literals (`litJoinB`)
+    | w0 :: j :: w2 :: [] =>
+      if w0 == kLet && w2 == kNone then
+        match idOf j with
+        | some jj => if !acc.contains jj && litJoinB rvs body jj then jj :: acc else acc
+        | none => acc
+      else acc
     | w0 :: j :: w2 :: op :: _ =>
       if w0 != kLet then acc
+      else if w2 == kNone then
+        match idOf j with
+        | some jj => if !acc.contains jj && litJoinB rvs body jj then jj :: acc else acc
+        | none => acc
       else if w2 == kCall then
         match idOf j with
         | some jj =>
@@ -2358,6 +2438,10 @@ structure Ctx where
       through (`mvOf`), as A2 numbers: nurlc's codegen makes the value in
       its binding's slot, so the term binds it there too (`newS`). -/
   mv : List Nat := []
+  /-- (AGORA-980, AGORA-1187) The function hands back only static text
+      (`litOnlyB`): its result is a view lending nothing, and a literal it
+      hands back is a static block's (`Rhs.slit`). -/
+  resSlit : Bool := false
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -3098,8 +3182,11 @@ def rhsNone (c : Ctx) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
   | some d =>
     -- (a number's slot, `__lean_ty`: a struct of one number field too)
     if intTy (tyD c.rvars d kI64) || c.ty d == some .int then pure ([], .expr .any) else
-    -- (raw text joined before its value: the core IR shows no arm's value,
-    -- which may be static text, not an owner's)
+    -- (AGORA-1187) a join of raw text whose every arm is a literal
+    -- (`litJoinB`): a view of static text, an empty static block until an
+    -- arm gives it its own (no reader sees it before)
+    if c.views.contains d && litJoinB c.rvars c.body d then pure ([], .slit []) else
+    -- (raw text joined before its value otherwise: not an owner's)
     if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then M.fail else
     match c.ty d with
     | some t => if undefTy t then pure ([], .undef t) else M.fail
@@ -3114,7 +3201,9 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
       -- a literal into raw text: its own copy of the text; (AGORA-1243)
       -- the `let` of an immutable binding, the literal's static text, lent
       if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then
-        (if !asg && c.views.contains d then pure ([], .slit []) else pure ([], .new .int))
+        -- (AGORA-1187: and an arm's literal given to a join of literals)
+        (if (!asg || litJoinB c.rvars c.body d) && c.views.contains d then pure ([], .slit [])
+         else pure ([], .new .int))
       else pure ([], .expr .any)
     | none => pure ([], .expr .any)
   else if hasSlash w then
@@ -3190,10 +3279,30 @@ def rhsScalar (c : Ctx) (n : W) (ops : List W) : M (List (Nat × Rhs) × Rhs) :=
     | [] => pure (pre, .expr .any)
     | _ => pure (pre, .expr (.add .any (.lt (es.foldl .add (.lit 0)) (.lit 0))))
 
+/-- The variable a word `v<k>` or `v<k>/…` names: its root's number as it
+    parses (the translator's `__root_id`); none for any other word. -/
+def rootOf (w : W) : Option Nat :=
+  match wordOf w with
+  | 118 :: cs =>
+    let ds := cs.takeWhile (· != 47)
+    if ds.isEmpty then none else digitsN ds 0
+  | _ => none
+
+/-- (AGORA-1187, the translator's `__unnamed`) Is variable `k` named by no
+    statement but the `let` that binds it: no word `v<k>` or `v<k>/…`, and
+    no `drop k`? (Each by the number its word parses to: `v01` names
+    variable 1.) -/
+def payloadNoneB (body : List (List W)) (k : Nat) : Bool :=
+  body.all fun l =>
+    (match l with
+     | w0 :: w1 :: _ => !(w0 == kDrop && idOf w1 == some k)
+     | _ => true) &&
+    l.all fun w => rootOf w != some k
+
 /-- `payload w vn z …` (`rhsS`): an option's payload where its `T` arm
     matched (`vn` is `T`), a result's error (`F`), or a data enum's
     payload in the arm of its variant `vn`. -/
-def rhsPayload (c : Ctx) (w vn z : W) : M (List (Nat × Rhs) × Rhs) :=
+def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
   -- (AGORA-1187) by the variable's type first, as the translator
   -- dispatches: a data enum's variant named `T` or `F` is its own
   if (match vref w with
@@ -3236,7 +3345,16 @@ def rhsPayload (c : Ctx) (w vn z : W) : M (List (Nat × Rhs) × Rhs) :=
     -- any program since AGORA-1187, as the translator reads it)
     if z == kZero then
       match vref w with
-      | some y => if isResultB (wordOf (tyD c.rvars y kEmpty)) then pure ([], .getl (c.var y)) else M.fail
+      | some y =>
+        let cs := wordOf (tyD c.rvars y kEmpty)
+        if isResultB cs then pure ([], .getl (c.var y))
+        -- (AGORA-1187) an option's `None` arm: no value, but nurlc binds
+        -- its `_` to the payload's slot, named nowhere else (`payloadNoneB`):
+        -- the `None` side, a number, lent (the translator's same rule)
+        else if prefixN optHeadB cs && prefixN optTailRevB cs.reverse &&
+            (match dest with | some d => payloadNoneB c.body d | none => false) then
+          pure ([], .getl (c.var y))
+        else M.fail
       | none => M.fail
     else M.fail
   else M.fail
@@ -3279,7 +3397,7 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
       | [] => M.fail
     else if h == kPayload then
       match t with
-      | w :: vn :: z :: _ => rhsPayload c w vn z
+      | w :: vn :: z :: _ => rhsPayload c w vn z dest
       | _ => M.fail
     else M.fail
 
@@ -4685,7 +4803,8 @@ def cloCopied (c : Ctx) (more : List W) (asg : Bool) : Bool :=
     read, a buffer moves out. -/
 def retR (c : Ctx) (h : W) : Option Rhs :=
   if h == kDash then some (.expr (.lit 0))
-  else if h == kC then some (.expr .any)
+  -- (AGORA-980) a literal handed back as a view: a static block's text
+  else if h == kC then some (if c.resSlit then .slit [] else .expr .any)
   else match vref h with
     | some k =>
       if c.int k then some (.expr (.var (c.var k)))
@@ -5371,8 +5490,19 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- (AGORA-1197) per call, an owned answer handing over storage: not translated
   -- (AGORA-1284) unless nothing ties the result to a parameter: owned
   if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (!dynOwnedB sm || borrowedB sm) then none
-  if borrowedB sm then none
-  let (own, lends) ← lentSig sm fn own slice
+  -- (AGORA-980, AGORA-1187) raw text handed back, lent from no parameter
+  -- (`rviews` names none), by a body that hands back only static text
+  -- (`litOnlyB`): a view lending nothing, `.slice .int` (the translator's
+  -- `lit_only`). Any other borrowed result is refused (stricter: the
+  -- translator takes one lent from the parameters `rviews` names). A
+  -- closure's code is left to the rule below (stricter).
+  let rvNone := match sm.val kRviews with
+    | none => true
+    | some v => v == [58] || v == []
+  let lit := fn.ret == kI8p && borrowedB sm && rvNone && !startsB fn.name closureB && litOnlyB fn.rvars fn.body
+  if borrowedB sm && !lit then none
+  let (rt, slice) := if lit then (Ty.slice .int, true) else (rt, slice)
+  let (own, lends) ← if lit then pure (false, []) else lentSig sm fn own slice
   if slice && own then none
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
@@ -5384,7 +5514,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => none
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit⟩
   let c := { c with mv := mvOf c fn.body }
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
@@ -5411,7 +5541,6 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
 def kBodyDone : List Nat := [98, 111, 100, 121, 95, 100, 111, 110, 101]
 def kInout : List Nat := [105, 110, 111, 117, 116]
 def kNop : W := 0x1706f6e
-def kRetnx : W := 0x1786e746572
 
 def stubThruB (f : W) : Bool :=
   let cs := wordOf f
@@ -5608,7 +5737,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     (viewParamsOf sm fn (cloArgsN cl fn.name))
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], false⟩
   let c := { c with mv := mvOf c fn.body }
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
