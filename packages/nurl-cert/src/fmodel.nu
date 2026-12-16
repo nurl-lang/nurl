@@ -1073,7 +1073,7 @@ $ `tolean.nu`
 // The fixed simp set of an equation: the evaluator, the model's helpers,
 // and the program's own definitions.
 @ __fm_simpset CoreIR ir ( Vec b ) reach b fns → String {
-    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.emit, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, readNat, F.vecLen, F.sliceLen, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat, textBytes, TPart.bytes, TPart.rename, intsOf, F.Val.all_flat_map_int, F.decBytes_length_lt` )
+    : String r ( string_from `Nat.mod_lt, F.runO, F.run, VP, F.M.go, F.op2, F.op1, F.retO, F.emit, F.printInt, F.printText, F.vget, F.vlast, callStmtV, wrapParamsV, VStmt.rename, VRhs.rename, VExpr.rename, bindParams, lendSlot, callRen, Mem.set, upd, emptyMem, VRhs.eval, VExpr.eval, readInt, readNat, F.vecLen, F.sliceLen, BinOp.run, UnOp.run, closeScope, closeRbind, closeFrozen, closeBlock, dropAt, dropAlloc, Mem.remove, inoutArgs, VStmt.erase, VExpr.checks, BinOp.checked, F.ofBool, VExpr.ty, BinOp.resTy, UnOp.resTy, BinOp.isCmp, VRhs.checks, F.guard, F.Val.flat, textBytes, TPart.bytes, TPart.rename, intsOf, F.Val.all_flat_map_int, F.decBytes_length_lt, F.ownVec, F.takeVal, List.all_cons, List.all_nil, -List.all_eq_true` )
     : ~ i k 0
     ~ < k ( vec_len [CoreFn] . ir fns ) {
         ? & fns ( vec_at [b] reach k ) {
@@ -1305,15 +1305,14 @@ $ `tolean.nu`
     // (and a call of a literal-binding function beside the caller's own
     // literal: call_step_s proves the callee's block premises of the store
     // after it, split at the literal's block, AGORA-1296 step 6)
-    // (a push or a fresh text beside a literal: proved by the same steps,
-    // but the push's evaluation under the literal's sweep costs Lean tens
-    // of GB; refused until its frame is a lemma, AGORA-1296)
+    // (a fresh text beside a literal: a value the model does not build yet;
+    // a push beside one is proved, AGORA-1296)
     // (a call of a function whose equation takes its store's blocks, beside
     // the caller's own literal: its premises are of the store after the
     // literal, which the caller's (hsb, hids) do not state; refused until
     // they are proved over it, AGORA-1296)
-    ? & slitp | >= ( nurl_str_find ( string_data vt ) `(.push ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.text ` ) 0 {
-        ^ @ !String String { F ( string_from `a push or a fresh text beside a literal` ) }
+    ? & slitp >= ( nurl_str_find ( string_data vt ) `(.text ` ) 0 {
+        ^ @ !String String { F ( string_from `a fresh text beside a literal` ) }
     } {}
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
     // (a loop in a body that calls a literal-binding function: the call's

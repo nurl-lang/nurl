@@ -667,6 +667,15 @@ def sweepL (old : Option Slot) (m : Mem) : Mem :=
     sweepL (some ⟨own, some (.node t c d [])⟩) m = m := by
   simp [sweepL, slotHasRef, Val.anyS, anySL, isRefPart]
 
+/-- **A number in a `Vec` refers to no block** (AGORA-1296): dropping a
+    `Vec` sweeps as dropping it without its first element, when that
+    element is a number; with `sweepL_node_nil`, a `Vec` of numbers - one a
+    body pushed to beside a literal - sweeps nothing. -/
+@[simp] theorem sweepL_node_int_cons (own : Bool) (t : Ty) (c d n : Nat) (es : List Val) (m : Mem) :
+    sweepL (some ⟨own, some (.node t c d (.int n :: es))⟩) m =
+      sweepL (some ⟨own, some (.node t c d es)⟩) m := by
+  cases own <;> simp [sweepL, slotHasRef, Val.anyS, anySL, isRefPart, dropI, dropK, slotRefers, refersB, partRefers]
+
 /-- The sweep after a step changes blocks and the addresses they own, never a
     binding or the next fresh address or variable (AGORA-1283: the frame of a
     body that drops a view). -/
