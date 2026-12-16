@@ -206,30 +206,50 @@ theorem growTo_cap {α : Type} {h h1 : Heap α} {v v1 : RVec} {need : Nat} (hc :
       rw [hr, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
       rw [← he.2]
 
+/-- `__vec_grow`'s capacity: a growth sets it to `growCapE`'s. -/
+theorem growToE_cap {α : Type} {h h1 : Heap α} {v v1 : RVec} {need : Nat} (hc : v.cap < need)
+    (he : growToE h v need = some (h1, v1)) : v1.cap = growCapE v.cap need := by
+  unfold growToE at he
+  rw [ite_eq_left hc] at he
+  cases hd : v.data with
+  | none =>
+    simp only [hd, Option.some.injEq, Prod.mk.injEq] at he
+    rw [← he.2]
+  | some d =>
+    simp only [hd] at he
+    cases hr : h.realloc d (growCapE v.cap need) with
+    | none => rw [hr] at he; exact absurd he (by simp)
+    | some q =>
+      rw [hr, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
+      rw [← he.2]
+
 /-- `vec_reserve` for elements of `z` bytes, as the runtime runs it. On the
     growth path (`n > 0`, less room than `n`): `alloc_count_add len n`
-    (the panic, `none`, past `iMax`), then `__vec_grow`: `__vec_grow_cap`
-    picks `alloc_grow_cap cap need` (the owned `cap < need` case: an
-    `RVec`'s capacity is never negative, so the view case does not arise),
-    and `alloc_size z` of that ROUNDED capacity is checked (the panic,
-    `none`) before `__vec_place` allocates; then `reserve`'s growth. Every
-    other path is `reserve`'s, with no check. The runtime computes the
-    capacity in `i64`; for a count `need ≤ iMax` the doubling stays below
-    `2^63` (`alloc_grow_cap` doubles only below `2^62`), so `growCap` in
-    `Nat` is that value. -/
+    (the panic, `none`, past `iMax`), then `__vec_grow`: `__vec_grow_cap
+    ctl need 1` picks the count itself (at least 4) for a first buffer and
+    `alloc_grow_cap cap need` for any later one (`growCapE`; the owned
+    `cap < need` case: an `RVec`'s capacity is never negative, so the view
+    case does not arise), and `alloc_size z` of that capacity is checked
+    (the panic, `none`) before `__vec_place` allocates; then `reserveE`'s
+    growth to it. Every other path is `reserveE`'s, with no check. The
+    runtime computes the capacity in `i64`; for a count `need ≤ iMax` the
+    doubling stays below `2^63` (`alloc_grow_cap` doubles only below
+    `2^62`), so `growCapE` in `Nat` is that value. (AGORA-1187: the first
+    buffer was the doubling's before, `growCap`, a panic past `2^59`
+    elements of 8 bytes the runtime does not raise.) -/
 def reserveZ {α : Type} (z : Nat) (h : Heap α) (v : RVec) (n : Nat) : Option (Heap α × RVec) :=
   if n > 0 ∧ v.cap - v.len < n then
     match countAdd v.len n with
     | none => none
     | some _ =>
-      match allocSize z (growCap v.cap (v.len + n)) with
+      match allocSize z (growCapE v.cap (v.len + n)) with
       | none => none
-      | some _ => reserve h v n
-  else reserve h v n
+      | some _ => reserveE h v n
+  else reserveE h v n
 
 /-- Off the growth path `reserveZ` is `reserve`, whatever the counts. -/
 theorem reserveZ_room {α : Type} {h : Heap α} {v : RVec} {n : Nat} (z : Nat)
-    (hg : ¬ (n > 0 ∧ v.cap - v.len < n)) : reserveZ z h v n = reserve h v n := by
+    (hg : ¬ (n > 0 ∧ v.cap - v.len < n)) : reserveZ z h v n = reserveE h v n := by
   unfold reserveZ
   rw [ite_eq_right hg]
 
@@ -247,14 +267,14 @@ theorem reserveZ_count_overflow {α : Type} {h : Heap α} {v : RVec} {n : Nat} (
 /-- On the growth path, a rounded capacity whose byte size `alloc_size`
     refuses panics, and nothing changes. -/
 theorem reserveZ_size_overflow {α : Type} {h : Heap α} {v : RVec} {n : Nat} (z : Nat)
-    (hg : n > 0 ∧ v.cap - v.len < n) (hs : allocSize z (growCap v.cap (v.len + n)) = none) :
+    (hg : n > 0 ∧ v.cap - v.len < n) (hs : allocSize z (growCapE v.cap (v.len + n)) = none) :
     reserveZ z h v n = none := by
   unfold reserveZ
   rw [ite_eq_left hg]
   cases countAdd v.len n with
   | none => rfl
   | some _ =>
-    generalize allocSize z (growCap v.cap (v.len + n)) = A at hs
+    generalize allocSize z (growCapE v.cap (v.len + n)) = A at hs
     subst hs; rfl
 
 /-- A count that fits and, on the growth path, a rounded capacity whose
@@ -263,11 +283,11 @@ theorem reserveZ_size_overflow {α : Type} {h : Heap α} {v : RVec} {n : Nat} (z
     product, at most `iMax`. -/
 theorem reserveZ_ok {α : Type} {h : Heap α} {v : RVec} {es : List α} (z n : Nat) (hw : h.WF) (hr : Rep h v es)
     (hfit : (v.len : Int) + n ≤ iMax)
-    (hsz : n > 0 ∧ v.cap - v.len < n → allocSize z (growCap v.cap (v.len + n)) ≠ none) :
+    (hsz : n > 0 ∧ v.cap - v.len < n → allocSize z (growCapE v.cap (v.len + n)) ≠ none) :
     ∃ h' v', reserveZ z h v n = some (h', v') ∧ Rep h' v' es ∧ h'.WF ∧ v.len + n ≤ v'.cap ∧
       v'.len = v.len ∧
-      (n > 0 ∧ v.cap - v.len < n → v'.cap = growCap v.cap (v.len + n) ∧ (z : Int) * v'.cap ≤ iMax) := by
-  obtain ⟨h', v', he, hr', hw', hroom, hlen⟩ := reserve_ok n hw hr
+      (n > 0 ∧ v.cap - v.len < n → v'.cap = growCapE v.cap (v.len + n) ∧ (z : Int) * v'.cap ≤ iMax) := by
+  obtain ⟨h', v', he, hr', hw', hroom, hlen⟩ := reserveE_ok n hw hr
   refine ⟨h', v', ?_, hr', hw', hroom, hlen, fun hg => ?_⟩
   · unfold reserveZ
     by_cases hg : n > 0 ∧ v.cap - v.len < n
@@ -277,35 +297,38 @@ theorem reserveZ_ok {α : Type} {h : Heap α} {v : RVec} {es : List α} (z n : N
         rw [ite_eq_right (by omega)]
       obtain ⟨b, hb⟩ := Option.ne_none_iff_exists'.mp (hsz hg)
       rw [hca]
-      generalize allocSize z (growCap v.cap (v.len + n)) = A at hb
+      generalize allocSize z (growCapE v.cap (v.len + n)) = A at hb
       subst hb; exact he
     · rw [ite_eq_right hg]; exact he
   · have hc : v.cap < v.len + n := by omega
-    have he' : growTo h v (v.len + n) = some (h', v') := by
-      unfold reserve at he; rwa [ite_eq_left hg] at he
-    have hcap := growTo_cap hc he'
+    have he' : growToE h v (v.len + n) = some (h', v') := by
+      unfold reserveE at he; rwa [ite_eq_left hg] at he
+    have hcap := growToE_cap hc he'
     refine ⟨hcap, ?_⟩
     obtain ⟨b, hb⟩ := Option.ne_none_iff_exists'.mp (hsz hg)
     obtain ⟨e, -, hle⟩ := allocSize_ok z _ b hb
     rw [hcap]; rw [← e]; exact hle
 
-/-- The gap `reserveC` leaves (github#2242's review): an empty `Vec` of
-    8-byte elements, `vec_reserve v (2^60 - 1)`. The count fits, so
-    `reserveC` grows and answers `some`. But the growth rounds the capacity
-    up to `2^60`, whose byte size `8 * 2^60 = 2^63` is past `iMax`, and the
-    runtime's `alloc_size` panics: `reserveZ` is `none`. -/
+/-- The gap `reserveC` leaves (github#2242's review): a `Vec` of 8-byte
+    elements holding 4, at capacity 4, `vec_reserve v (2^60 - 5)`. The
+    count fits (`alloc_count_add`), but the growth doubles the capacity to
+    `2^60`, whose byte size `8 * 2^60 = 2^63` is past `iMax`, and the
+    runtime's `alloc_size` panics: `reserveZ` is `none`. (AGORA-1187) An
+    empty one's first buffer is the count itself, `2^60 - 1`, whose byte
+    size fits: that reserve grows. -/
 theorem reserveC_size_gap {α : Type} (h : Heap α) :
-    (reserveC h ⟨none, 0, 0⟩ (2 ^ 60 - 1)).isSome = true ∧ growCap 0 (2 ^ 60 - 1) = 2 ^ 60 ∧
-      reserveZ 8 h ⟨none, 0, 0⟩ (2 ^ 60 - 1) = none := by
-  have hg : growCap 0 (2 ^ 60 - 1) = 2 ^ 60 := by
-    unfold growCap
-    simp only [Nat.lt_irrefl, ↓reduceIte, Nat.reducePow, Nat.reduceSub, Nat.reduceLT, gt_iff_lt]
+    (countAdd 4 (2 ^ 60 - 5)).isSome = true ∧ growCapE 4 (2 ^ 60 - 1) = 2 ^ 60 ∧
+      reserveZ 8 h ⟨some 0, 4, 4⟩ (2 ^ 60 - 5) = none ∧
+      (reserveZ 8 h ⟨none, 0, 0⟩ (2 ^ 60 - 1)).isSome = true := by
+  have hg : growCapE 4 (2 ^ 60 - 1) = 2 ^ 60 := by
+    unfold growCapE growCap
+    simp only [Nat.reduceEqDiff, ↓reduceIte, Nat.reducePow, Nat.reduceSub, Nat.reduceLT, gt_iff_lt]
     repeat (rw [doubleTo]; simp only [Nat.reduceMul, Nat.reduceLT, and_self, and_false, ↓reduceIte])
-  refine ⟨?_, hg, ?_⟩
-  · simp [reserveC, countAdd, reserve, growTo, iMax]
+  refine ⟨by simp [countAdd, iMax], hg, ?_, ?_⟩
   · apply reserveZ_size_overflow 8 (by decide)
-    simp only [Nat.zero_add]
-    rw [hg]
+    show allocSize 8 (growCapE 4 (4 + (2 ^ 60 - 5))) = none
+    rw [show 4 + (2 ^ 60 - 5) = 2 ^ 60 - 1 by decide, hg]
     simp [allocSize, iMax]
+  · simp [reserveZ, countAdd, allocSize, growCapE, reserveE, growToE, iMax]
 
 end B

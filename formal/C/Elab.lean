@@ -2426,16 +2426,19 @@ def lendsWholeB (sm : Summary) : Bool :=
     over a variable that is not a temporary nor a lent binding (`lh`,
     whose `use`s are `lentEdges`'), which borrows it (AGORA-1129).
     (The translator adds a call whose summary says it lends its result
-    too, `__borrowed`; the subset has no other, `letCallOk`. A result lent
+    too, `__borrowed`; the subset has no other but `lent`'s, `letCallOk`. A result lent
     whole is `lentEdges`'.) Read once per function: every `drop` of it runs
     the passes below over these lines only. -/
 def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat)
-    (lh : List Nat) : List (Nat × List Nat × Bool) :=
+    (lh : List Nat) (lent : W → Bool := fun _ => false) : List (Nat × List Nat × Bool) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: more =>
       match idOf j with
-      | some jj => if viewCallB.any (prefixN · (wordOf f)) then some (jj, roots (f :: more), false) else none
+      -- (AGORA-1187: or a callee whose borrowed result the subset takes,
+      -- `lent`: `vcopyCalleeB`, a view of the arguments it is handed, as the
+      -- translator's `__views_of` adds a borrowed callee's)
+      | some jj => if viewCallB.any (prefixN · (wordOf f)) || lent f then some (jj, roots (f :: more), false) else none
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
@@ -5976,27 +5979,6 @@ def opsOk (l : List W) : Bool :=
             let nops := l.length - (cp + 1)
             if h == kAgg then decide (n ≤ nops) else n == nops
 
-/-- A `let x call f …` the subset takes: `string_data`, whose result is a
-    view of the text (its summary says so, `ret_unowned=1`), and
-    `vec_at__str`, raw text held in the Vec (its summary says it views
-    its argument, `rviews=:%0`, once the library's body is walked,
-    AGORA-1114); else a call whose summary does not say it lends its
-    result (`__borrowed`), and none named like a view the translator takes
-    it for (`__views_of`'s prefixes) but `slice_from_vec__…` and
-    `vec_at__…`. So the only calls whose result `__view_vars` and
-    `__views_of` take for a view because the summary says so are
-    `string_data`'s and `vec_at__str`'s, which both take for one by name
-    too, and (AGORA-1270) one whose summary says it hands back static
-    text (`staticViewB`): `__view_vars` takes it for a view (`viewVars`'
-    `stat`), `__views_of` for a view of none of its arguments. -/
-def letCallOk (tops : List (List W)) (l : List W) : Bool :=
-  match l with
-  | kLet :: _ :: kCall :: f :: _ =>
-    let fb := wordOf f
-    fb == stringDataB || fb == vecAtStrB ||
-      (!(viewOutB.any (prefixN · fb) && !prefixN sliceFromVecB fb) &&
-        (!borrowedB (sumOf tops f) || staticViewB (sumOf tops f)))
-  | _ => true
 
 /-- Does every variable a closure's code names (a word `v<k>`, a `let`'s or
     a `foreach`'s id) have a `v` line? Where one does not, the translator
@@ -6249,6 +6231,45 @@ def vcopyLends (sm : Summary) (fn : CoreFn) (views : List Nat) : List Nat :=
     if js.all (fun j => decide (j < fn.np) && views.contains j && tyD fn.rvars j kEmpty == kI8p) then js
     else []
 
+/-- (AGORA-1187) Is `f` a function of the program whose borrowed result
+    the subset takes: a copy of view parameters handed back (`vcopyLends` of
+    its summary, its view parameters `viewParamsOf`), or a closure handed
+    back holding views of parameters (`cloRetViewsB`, of a closure type)?
+    A `let` of its result is a view (`viewVars`' `stat`), as the
+    translator's `__view_vars` takes a borrowed callee's. -/
+def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
+  match prog.find? (·.name == f) with
+  | some cf => let sm := sumOf tops f
+    !(vcopyLends sm cf (viewParamsOf sm cf none)).isEmpty ||
+      (borrowedB sm && (cloSigB (wordOf cf.ret)).isSome && cloRetViewsB sm cf.np)
+  | none => false
+
+/-- A `let x call f …` the subset takes: `string_data`, whose result is a
+    view of the text (its summary says so, `ret_unowned=1`), and
+    `vec_at__str`, raw text held in the Vec (its summary says it views
+    its argument, `rviews=:%0`, once the library's body is walked,
+    AGORA-1114); else a call whose summary does not say it lends its
+    result (`__borrowed`), and none named like a view the translator takes
+    it for (`__views_of`'s prefixes) but `slice_from_vec__…` and
+    `vec_at__…`. So the only calls whose result `__view_vars` and
+    `__views_of` take for a view because the summary says so are
+    `string_data`'s and `vec_at__str`'s, which both take for one by name
+    too, and (AGORA-1270) one whose summary says it hands back static
+    text (`staticViewB`): `__view_vars` takes it for a view (`viewVars`'
+    `stat`), `__views_of` for a view of none of its arguments. -/
+def letCallOk (tops : List (List W)) (prog : List CoreFn) (l : List W) : Bool :=
+  match l with
+  | kLet :: _ :: kCall :: f :: _ =>
+    let fb := wordOf f
+    fb == stringDataB || fb == vecAtStrB ||
+      (!(viewOutB.any (prefixN · fb) && !prefixN sliceFromVecB fb) &&
+        (!borrowedB (sumOf tops f) || staticViewB (sumOf tops f) ||
+          -- (AGORA-1187) a copy of view parameters handed back
+          -- (`vcopyCalleeB`): a view of what they view, as `__view_vars`
+          -- takes it
+          vcopyCalleeB tops prog f))
+  | _ => true
+
 /-- (AGORA-1187, the translator's `__payload_fresh`) One line of the walk:
     the blocks open, innermost first, each its kind (a `match` of `vY`:
     `y + 2`; a loop: 1; another block: 0) and whether the arm walked so far
@@ -6345,7 +6366,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | none => true
     | some v => v == [58] || v == []
   let lit := fn.ret == kI8p && borrowedB sm && rvNone && !startsB fn.name closureB && litOnlyB fn.rvars fn.body
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f) (fn.body.length + 1)
     (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   -- (AGORA-1187) or a copy of the view parameters it names (`vcopyLends`):
   -- a view of what each of them views
@@ -6366,13 +6387,13 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     else lentSig sm fn own slice
   if slice && own then none
   if !(fn.body.all opsOk) then none
-  if !(fn.body.all (letCallOk tops)) then none
+  if !(fn.body.all (letCallOk tops prog)) then none
   if !payloadFresh fn.body then none
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (vcopyCalleeB tops prog), cl,
     fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit || rawc || !vcl.isEmpty, [], []⟩
   let c := { c with mv := mvOf c fn.body, slo := slo, slp := slp }
   -- (step 8) a closure's code with a variable of a destructor type is
@@ -6649,10 +6670,10 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if stat && !lends.isEmpty then none
   let (rt, own) := if stat || !rpl.isEmpty then (Ty.slice .int, false) else (rt, own)
   if slice && own then none
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f) (fn.body.length + 1)
     (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (vcopyCalleeB tops prog), cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], false, [], []⟩
   let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.prog c.tops) c.cl fn.rvars fn.body }
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
@@ -6664,8 +6685,11 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
       let g ← cloSigElab c fn
       pure (g.params, g.outHolds)
     else do
+      -- (AGORA-1187) a slice parameter of numbers it only reads, a view
+      -- (`sliceParamOkB`), as the translator's stub takes it (`t.slp`)
+      let slp := (List.range fn.np).filter (sliceParamOkB sm fn)
       let params ← (List.range fn.np).mapM fun j =>
-        (vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
+        (if slp.contains j then some (.slice .int) else vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
       pure (params, outHoldsOf sm params 0)
   -- (AGORA-1187) a library function that can be handed a closure: its body
   -- calls it, which a stub, its statements left out, does not name, so no

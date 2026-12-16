@@ -3160,6 +3160,9 @@ $ `coreir.nu`
         // (__slice_param_ok)
         : i y ( __var t ( __place_id w1 ) )
         ? ( __ew w1 `/length` ) { ^ @ !String String { T ( __f1 `.expr (.slen %)` ( string_data ( __ns y ) ) ) } } {}
+        // (the values mode has no read of a view's element, `.sat`: not
+        // translated there)
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `an element read of a slice parameter (values)` ) } } {}
         ^ @ !String String { T ( __f1 `.sat % .any` ( string_data ( __ns y ) ) ) }
     } {}
     ? & & ( __eq k `use` ) ( __ew w1 `/length` ) ( __in . t slo ( __place_id w1 ) ) {
@@ -5051,6 +5054,9 @@ $ `coreir.nu`
         // length `k` read, through a borrow of a binding `.new` just made,
         // so fresh (`edit false`). (C.Elab's withCapS.) Of another element
         // it is a library function, assumed by a stub (C.Elab's vwcOtherB).
+        // (the values mode has no borrow and no change through one: not
+        // translated there)
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `vec_with_cap (values)` ) } } {}
         : String el \ ( __vec_elem m t f `vec_with_cap__` )
         ? ! ( __eq ( string_data el ) `.int` ) { ^ @ !String String { F ( __u m p `vec_with_cap of a non-scalar element` ) } } {}
         = x ( __xf t x )

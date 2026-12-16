@@ -2040,7 +2040,7 @@ cp packages/nurl-cert/tests/closure_holds_a_raw_parameter.nu "$NC/"
 printf '$ `stdlib/core/vec.nu`\n$ `stdlib/core/string.nu`\n@ mk ( Vec String ) ws → ( @ i ) {\n    ^ \\ → i { ^ ( vec_len [String] ws ) }\n}\n@ main → i {\n    : ~ ( Vec String ) ws ( vec_new [String] )\n    : ( @ i ) f ( mk ws )\n    ^ ( f )\n}\n' > "$NC/chrp_lend.nu"
 "$NURLC" --emit-core "$NC/chrp_lend.nu" > "$NC/chrp_lend.core" 2>/dev/null
 "$C" translate "$NC/chrp_lend.core" > "$NC/chrp_lend.out" 2>&1; trc=$?
-if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/chrp.out" | grep -q "^accepted" \
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/chrp.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/chrp.out" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f=m["coverage"]["functions"]; sys.exit(0 if len(f)==5 and all(x["status"]=="proved" for x in f) else 1)' "$NC/closure_holds_a_raw_parameter.cert/manifest.json" \
     && [ "$trc" = 2 ] && grep -q "a lending capture of type %Vec__String" "$NC/chrp_lend.out"
 then ok "a closure holding a raw parameter's view handed back, a String built through a fresh borrow, a view parameter copied back: every function proved; a lending capture of a Vec of Strings, not translated (AGORA-1187, AGORA-1298)"

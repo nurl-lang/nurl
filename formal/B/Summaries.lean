@@ -966,7 +966,7 @@ private theorem regrow_cases {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecS
     statement against A2's steps). -/
 theorem vec_reserve_agree {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} (n : Nat)
     (ha : Agree2 m h) (hw : h.WF) (hr : Rep h v es) :
-    ∃ h' v', reserve h v n = some (h', v') ∧ Rep h' v' es ∧ h'.WF ∧
+    ∃ h' v', reserveE h v n = some (h', v') ∧ Rep h' v' es ∧ h'.WF ∧
       v.len + n ≤ v'.cap ∧ v'.len = v.len ∧
       ((v'.data = v.data ∧ Agree2 m h') ∨
        (v.data = none ∧ v'.data = some m.nid ∧
@@ -974,10 +974,10 @@ theorem vec_reserve_agree {m : A2.Mem} {h : Heap α} {v : RVec} {es : List α} (
        (∃ d, v.data = some d ∧ v'.data = some m.nid ∧
         Agree2 { m with alloc := A2.upd (A2.upd m.alloc d false) m.nid true, nid := m.nid + 1 } h')) := by
   have hlc := hr.2.1
-  unfold reserve
+  unfold reserveE
   by_cases hc : n > 0 ∧ v.cap - v.len < n
   · rw [ite_eq_left hc]
-    obtain ⟨h1, v1, he, hr1, hw1, hroom, hlen, hbuf⟩ := growTo_ok (need := v.len + n) hw hr
+    obtain ⟨h1, v1, he, hr1, hw1, hroom, hlen, hbuf⟩ := growToE_ok (need := v.len + n) hw hr
     refine ⟨h1, v1, he, hr1, hw1, hroom, hlen, ?_⟩
     obtain ⟨hal, hn⟩ := ha
     rcases hbuf with ⟨rfl, rfl⟩ | ⟨hd1, hn1, hl1, _⟩
@@ -1122,11 +1122,11 @@ theorem vec_put_refines : Refines vecPutForm vecSetPre vecPutOp vecPutPost := by
   · exact ⟨none, .panic m, by simp [vecPutOp, hl, hn], Run.itePanic, by omega, rfl⟩
 
 /-- Off the growth path, or with both checks passed, `reserveZ` is
-    `reserve`. -/
+    `reserveE`. -/
 theorem reserveZ_eq {α : Type} {h : Heap α} {v : RVec} {n z : Nat}
     (hc : ¬ (n > 0 ∧ v.cap - v.len < n) ∨
-      ((countAdd v.len n).isSome ∧ (allocSize z (growCap v.cap (v.len + n))).isSome)) :
-    reserveZ z h v n = reserve h v n := by
+      ((countAdd v.len n).isSome ∧ (allocSize z (growCapE v.cap (v.len + n))).isSome)) :
+    reserveZ z h v n = reserveE h v n := by
   unfold reserveZ
   by_cases hg : n > 0 ∧ v.cap - v.len < n
   · rw [ite_eq_left hg]
@@ -1135,7 +1135,7 @@ theorem reserveZ_eq {α : Type} {h : Heap α} {v : RVec} {n z : Nat}
     obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp h1
     obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp h2
     rw [ha]
-    generalize allocSize z (growCap v.cap (v.len + n)) = A at hb
+    generalize allocSize z (growCapE v.cap (v.len + n)) = A at hb
     subst hb; rfl
   · rw [ite_eq_right hg]
 
@@ -1162,27 +1162,27 @@ theorem vec_reserve_refines :
       (fun a m s r res => match r with
         | none => res = .panic m ∧ s.2.1 > 0 ∧ s.1.rv.cap - s.1.rv.len < s.2.1 ∧
             (countAdd s.1.rv.len s.2.1 = none ∨
-              allocSize s.2.2 (growCap s.1.rv.cap (s.1.rv.len + s.2.1)) = none)
+              allocSize s.2.2 (growCapE s.1.rv.cap (s.1.rv.len + s.2.1)) = none)
         | some r => vecRegrowPost a m s.1 r res ∧ s.1.rv.len + s.2.1 ≤ r.2.cap ∧
             r.2.len = s.1.rv.len) := by
   refine ⟨fun P a m s hp => ?_⟩
   obtain ⟨vs, n, z⟩ := s
   by_cases hpan : n > 0 ∧ vs.rv.cap - vs.rv.len < n ∧
-      (countAdd vs.rv.len n = none ∨ allocSize z (growCap vs.rv.cap (vs.rv.len + n)) = none)
+      (countAdd vs.rv.len n = none ∨ allocSize z (growCapE vs.rv.cap (vs.rv.len + n)) = none)
   · obtain ⟨hn, hroom, hck⟩ := hpan
     have hz : reserveZ z vs.h vs.rv n = none := by
       rcases hck with hc | hc
       · unfold reserveZ; rw [ite_eq_left ⟨hn, hroom⟩, hc]
       · exact reserveZ_size_overflow z ⟨hn, hroom⟩ hc
     exact ⟨none, .panic m, by simp [vecReserveOp, hz], Run.itePanic, rfl, hn, hroom, hck⟩
-  · have heq : reserveZ z vs.h vs.rv n = reserve vs.h vs.rv n := by
+  · have heq : reserveZ z vs.h vs.rv n = reserveE vs.h vs.rv n := by
       apply reserveZ_eq
       by_cases hg : n > 0 ∧ vs.rv.cap - vs.rv.len < n
       · refine .inr ⟨?_, ?_⟩
         · cases hc : countAdd vs.rv.len n
           · exact absurd ⟨hg.1, hg.2, .inl hc⟩ hpan
           · rfl
-        · cases hc : allocSize z (growCap vs.rv.cap (vs.rv.len + n))
+        · cases hc : allocSize z (growCapE vs.rv.cap (vs.rv.len + n))
           · exact absurd ⟨hg.1, hg.2, .inr hc⟩ hpan
           · rfl
       · exact .inl hg
@@ -1249,7 +1249,7 @@ def WithCapPost (a : Operands) (m : A2.Mem) (s : (Nat → Option Nat) × Heap A2
     (r : Option (Heap A2.Val × RVec)) (res : A2.Res) : Prop :=
   match r with
   | none => res = .panic m ∧ s.2.2.1 > 0 ∧
-      (countAdd 0 s.2.2.1 = none ∨ allocSize s.2.2.2 (growCap 0 (0 + s.2.2.1)) = none)
+      (countAdd 0 s.2.2.1 = none ∨ allocSize s.2.2.2 (growCapE 0 (0 + s.2.2.1)) = none)
   | some r => ∃ res2, vecRegrowPost { a with v := a.x } (withCapMem a m)
         ⟨s.1, s.2.1, vecNew, a.T, m.nid, m.nid + 1, []⟩ r res2 ∧
       (∀ M t, res2 = .ok M t → res = .ok M (.scope a.x t)) ∧ s.2.2.1 ≤ r.2.cap ∧ r.2.len = 0
@@ -1261,7 +1261,7 @@ def WithCapPost (a : Operands) (m : A2.Mem) (s : (Nat → Option Nat) × Heap A2
 theorem vec_with_cap_refines : Refines vecWithCapForm WithCapPre vecWithCapOp WithCapPost := by
   refine ⟨fun P a m s hp => ?_⟩
   obtain ⟨ψ, h, n, z⟩ := s
-  by_cases hpan : n > 0 ∧ (countAdd 0 n = none ∨ allocSize z (growCap 0 (0 + n)) = none)
+  by_cases hpan : n > 0 ∧ (countAdd 0 n = none ∨ allocSize z (growCapE 0 (0 + n)) = none)
   · obtain ⟨hn, hck⟩ := hpan
     have hroom : vecNew.cap - vecNew.len < n := by simp [vecNew]; omega
     have hz : reserveZ z h vecNew n = none := by
@@ -1291,14 +1291,14 @@ theorem vec_with_cap_refines : Refines vecWithCapForm WithCapPre vecWithCapOp Wi
         · simp [withCapMem, A2.Mem.set, A2.upd]
         · simp [withCapMem, A2.Mem.set, A2.upd, Ne.symm hp.hxc, hzc]
       · simpa [withCapMem, A2.Mem.set] using hsim1
-    have heq : reserveZ z h vecNew n = reserve h vecNew n := by
+    have heq : reserveZ z h vecNew n = reserveE h vecNew n := by
       apply reserveZ_eq
       by_cases hg : n > 0 ∧ vecNew.cap - vecNew.len < n
       · refine .inr ⟨?_, ?_⟩
         · cases hc : countAdd vecNew.len n
           · exact absurd ⟨hg.1, .inl (by simpa [vecNew] using hc)⟩ hpan
           · rfl
-        · cases hc : allocSize z (growCap vecNew.cap (vecNew.len + n))
+        · cases hc : allocSize z (growCapE vecNew.cap (vecNew.len + n))
           · exact absurd ⟨hg.1, .inr (by simpa [vecNew] using hc)⟩ hpan
           · rfl
       · exact .inl hg
@@ -3497,9 +3497,9 @@ def summaryTable : List SummaryRow := [
   ⟨"vec_truncate__", true, "(seqS (.letv b (.borrow v) (.edit thru b (.trunc i))) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once", .proved (.of vec_truncate_refines)⟩,
   ⟨"vec_reserve__", true, "(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) .panic) rest)", "B.vec_reserve_refines", .proved,
-    "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates, to hold at least len+n; or the size checks' panic, before anything changes", .proved (.of vec_reserve_refines)⟩,
+    "stdlib/core/vec.nu: keeps buffer, allocates from empty (the count itself, at least 4), or reallocates (doubled), to hold at least len+n; or the size checks' panic, before anything changes", .proved (.of vec_reserve_refines)⟩,
   ⟨"vec_with_cap__", true, "(.ite .any (.letv x (.new T) (seqS (.letv b (.borrow x) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) rest)) .panic)", "B.vec_with_cap_refines", .proved,
-    "stdlib/core/vec.nu: vec_new's empty control block grown at once to hold n (vec_reserve's growth of an empty Vec); or the size check's panic, before anything the model sees", .proved (.of vec_with_cap_refines)⟩,
+    "stdlib/core/vec.nu: vec_new's empty control block grown at once to hold n, a first buffer of n itself, at least 4 (vec_reserve's growth of an empty Vec); or the size check's panic, before anything the model sees", .proved (.of vec_with_cap_refines)⟩,
   -- Box (2 proved, AGORA-1299): a one-value block, A2's `Vec` of one element
   ⟨"box_new__", true, "(.letv x (.new T) (seqS (.push x e) rest))", "B.box_new_refines", .proved,
     "stdlib/core/box.nu: nurl_alloc of one cell, then the store of the value: vec_new's node with the value pushed, its buffer the one-cell block", .proved (.of box_new_refines)⟩,
