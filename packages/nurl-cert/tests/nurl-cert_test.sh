@@ -2014,6 +2014,37 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/spn.out" | grep -q "^accepte
     && [ "$trc" = 2 ] && grep -q "type %{ i64\*, i64 }" "$NC/spn_on.out"
 then ok "a slice parameter of numbers only read: a view handed a slice literal's buffer, every function proved; handed on, not translated (AGORA-1187)"
 else bad "a slice parameter of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/spn.out"; tail -1 "$NC/spn_on.out"; fi
+# (AGORA-1187) Closures and raw text: a literal's binding captured by
+# value (a static capture, a view of static text), raw text a closure hands
+# back (its interface's view, which nurlc's caller copies), a closure handed
+# back holding static text, a closure capturing a Vec of Strings: every
+# function proved, the term the kernel's own (before: "closure type …: a
+# raw string result", and a captured literal an owned buffer by name, which
+# the checker refused once its closure was handed back).
+cp packages/nurl-cert/tests/closure_hands_back_static_text.nu "$NC/"
+"$C" certify "$NC/closure_hands_back_static_text.nu" "${CA[@]}" > "$NC/chst.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_hands_back_static_text.cert" --formal "$ROOT/formal" > "$NC/chst.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/chst.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/chst.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f=m["coverage"]["functions"]; sys.exit(0 if len(f)==5 and all(x["status"]=="proved" for x in f) else 1)' "$NC/closure_hands_back_static_text.cert/manifest.json"
+then ok "closures and raw text: a static capture, raw text handed back and copied, a returned closure, a Vec of Strings captured; every function proved (AGORA-1187)"
+else bad "closures and raw text (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/chst.out"; fi
+# (AGORA-1187, AGORA-1298) A closure holding a raw string parameter's view
+# (a view capture), handed back (`retclo`), handed to a function that builds
+# a String of its own (a change through a fresh borrow of its own buffer,
+# `edit false`: no change through a borrow its callers see), and a copy of
+# a raw string parameter handed back (a view of what it views): every
+# function proved. A lending capture of a Vec of Strings is not translated.
+cp packages/nurl-cert/tests/closure_holds_a_raw_parameter.nu "$NC/"
+"$C" certify "$NC/closure_holds_a_raw_parameter.nu" "${CA[@]}" > "$NC/chrp.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_holds_a_raw_parameter.cert" --formal "$ROOT/formal" > "$NC/chrp.vout" 2>&1; vrc=$?
+printf '$ `stdlib/core/vec.nu`\n$ `stdlib/core/string.nu`\n@ mk ( Vec String ) ws → ( @ i ) {\n    ^ \\ → i { ^ ( vec_len [String] ws ) }\n}\n@ main → i {\n    : ~ ( Vec String ) ws ( vec_new [String] )\n    : ( @ i ) f ( mk ws )\n    ^ ( f )\n}\n' > "$NC/chrp_lend.nu"
+"$NURLC" --emit-core "$NC/chrp_lend.nu" > "$NC/chrp_lend.core" 2>/dev/null
+"$C" translate "$NC/chrp_lend.core" > "$NC/chrp_lend.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/chrp.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f=m["coverage"]["functions"]; sys.exit(0 if len(f)==5 and all(x["status"]=="proved" for x in f) else 1)' "$NC/closure_holds_a_raw_parameter.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "a lending capture of type %Vec__String" "$NC/chrp_lend.out"
+then ok "a closure holding a raw parameter's view handed back, a String built through a fresh borrow, a view parameter copied back: every function proved; a lending capture of a Vec of Strings, not translated (AGORA-1187, AGORA-1298)"
+else bad "a closure holding a raw parameter's view (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/chrp.out"; tail -1 "$NC/chrp_lend.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

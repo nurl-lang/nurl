@@ -645,6 +645,9 @@ structure CloTab where
   /-- (AGORA-1054) Each closure code's lending captures (`lendCaps`):
       held by its environment as a view of the literal's parameter. -/
   lc : List (W × List Nat) := []
+  /-- (AGORA-1187) Each closure code's static captures (`statCaps`): raw
+      text held by its environment as a view of a literal's static text. -/
+  sc : List (W × List Nat) := []
 
 def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   match xs with
@@ -1091,18 +1094,18 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
       | some f => (dtorU cl.tyls cl.dts t).map (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__W") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__W") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
 
 /-- `i64` inside `n` options, as its bytes (`{ i1, ` … ` }` `n` times; built
     from the bytes, no string literal for the kernel to build). -/
@@ -1112,14 +1115,14 @@ def nestOpt : Nat → List Nat
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
-example : (tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
+example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
 
 /-- `%String` is no struct (a place `v/ctl` of a String is refused), though
     a struct may hold one. -/
 example : structNameB stringTyB = false ∧ structNameB (bytesOf "%P") = true ∧
-    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], []⟩
+    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], []⟩
       (enc "%P") = some (.prod .int (.vec .int)) := by decide +kernel
 
 /-- A closure type's result or argument as A2's type: `tyOfB`'s, or a
@@ -1147,12 +1150,13 @@ def cloTysB (tyls : List (List W)) (dts : List (W × Option Nat)) (cs : List Nat
   match sig with
   | [] => none
   | r :: args =>
-    if r == i8pB then none
     if sig.any nestedOrPtrB then none
     -- (AGORA-1187) a result that is a `Vec` of another element (`%Vec__String`,
     -- a `Vec` of enums: `structNameB` refuses a `Vec`'s name) is `tyR`'s, as
     -- the translator's `__lean_ty` reads it; an argument stays strict
-    let rt ← (match cloArgTy tyls dts r with
+    -- (AGORA-1187) raw text handed back: a view, its interface's (`ifaceFn`),
+    -- which nurlc's caller copies (`callindS`)
+    let rt ← if r == i8pB then some (.slice .int) else (match cloArgTy tyls dts r with
       | some t => some t
       | none => if prefixN vecTyB r then tyR tyls dts tyFuel [] (encB r) else none)
     -- (AGORA-1260) a raw string argument: lent text, a view
@@ -1202,12 +1206,12 @@ example : cloSigB (bytesOf "{ i64 (i8*, i64, %Vec__i64)*, i8* }") =
     cloSigB (bytesOf "{ void (i8*)*, i8* }") = some [bytesOf "void"] ∧
     cloTysB [] [] (bytesOf "{ i64 (i8*, i64, %Vec__i64)*, i8* }") = some [.int, .int, .vec .int] := by
   decide +kernel
-/-- Refused: a raw string result (the translator refuses it); an argument
-    list spelled other than nurlc prints it (stricter: the translator splits
-    it at its commas); no ` (i8*` in the head (the translator refuses it). A
-    raw string argument is lent text, a view (AGORA-1260). -/
+/-- Refused: an argument list spelled other than nurlc prints it (stricter:
+    the translator splits it at its commas); no ` (i8*` in the head (the
+    translator refuses it). A raw string argument is lent text, a view
+    (AGORA-1260); (AGORA-1187) so is a raw string result. -/
 example : cloTysB [] [] (bytesOf "{ i64 (i8*, i8*)*, i8* }") = some [.int, .slice .int] ∧
-    cloTysB [] [] (bytesOf "{ i8* (i8*, i64)*, i8* }") = none ∧
+    cloTysB [] [] (bytesOf "{ i8* (i8*, i64)*, i8* }") = some [.slice .int, .int] ∧
     cloSigB (bytesOf "{ i64 (i8*,i64)*, i8* }") = none ∧
     cloSigB (bytesOf "{ i64 (i8*, , i64)*, i8* }") = none ∧
     cloSigB (bytesOf "{ (i8*)*, i8* }") = none := by decide +kernel
@@ -2131,16 +2135,43 @@ def litCapturedB (body : List (List W)) (k : Nat) : Bool :=
         caps.any (fun w => match varOf w with | some v => al.contains v | none => false)
     | _ => false
 
+/-- Code `name`'s lending captures (`__lends_cap`). -/
+def lendCapsOf (lc : List (W × List Nat)) (name : W) : List Nat :=
+  match lc.find? (·.1 == name) with
+  | some e => e.2
+  | none => []
+
+/-- Code `name`'s static captures (`__stat_cap`). -/
+def statCapsOf (sc : List (W × List Nat)) (name : W) : List Nat :=
+  match sc.find? (·.1 == name) with
+  | some e => e.2
+  | none => []
+
+/-- (AGORA-1187, the translator's `__lit_capt_static`) Does every closure
+    literal of the body that captures `k`, or a binding a `let … use` chain
+    gives `k`'s value, capture `k` itself as a static capture of its code
+    (`scAt code a`: the code's capture at position `a` is static)? -/
+def litCaptStaticB (body : List (List W)) (k : Nat) (scAt : W → Nat → Bool) : Bool :=
+  let al := litAliases body (body.length + 1) [k]
+  body.all fun l => match l with
+    | w0 :: _ :: w2 :: code :: _ :: caps => !(w0 == kLet && w2 == kClosure) ||
+        caps.zipIdx.all (fun e => match varOf e.1 with
+          | some v => !al.contains v || (v == k && scAt code e.2)
+          | none => true)
+    | _ => true
+
 /-- AGORA-1243 (the translator's `__lit_view`): is variable `k` raw text
     nurlc binds a literal's constant to, untracked: a named binding (kind 1)
     of `i8*`, not mutable (bit 0: nurlc gives a mutable one an
     `nurl_strdup` copy of a literal) and not one codegen copied (CPCOPY,
-    bit 9), that no closure literal captures (a capture is no view,
-    `C.capOKB`: a captured one keeps its owned buffer)? -/
-def litViewB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+    bit 9), that no closure literal captures but as a static capture
+    (AGORA-1187, `litCaptStaticB`: any other capture is no view,
+    `C.capOKB`: a binding captured so keeps its owned buffer)? -/
+def litViewB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat)
+    (scAt : W → Nat → Bool := fun _ _ => false) : Bool :=
   -- (its last `v` line, `lastVar` below; bits 0 and 9, `bitB` below)
   match rvs.find? (·.1 == k) with
-  | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0 && !litCapturedB body k
+  | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0 && litCaptStaticB body k scAt
   | none => false
 
 /-- AGORA-1253 (the translator's `__raw_alias`): is `let j use vY` an alias
@@ -2268,7 +2299,7 @@ def litOnlyB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : Bool
     `vec_at__str`'s, and (AGORA-1270) one whose summary says it hands back
     static text, `stat`: `staticViewB` of the callee's summary.) -/
 def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (stat : W → Bool)
-    (out : List Nat) : List Nat :=
+    (out : List Nat) (scAt : W → Nat → Bool := fun _ _ => false) : List Nat :=
   body.foldl (fun acc l => match l with
     -- (AGORA-1187) the join of raw text whose arms are literals (`litJoinB`)
     | w0 :: j :: w2 :: [] =>
@@ -2292,18 +2323,18 @@ def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (st
       else if w2 == kUse then
         match idOf j, varOf op with
         | some jj, some q => if !acc.contains jj && (acc.contains q || rawAliasB rvs body jj q) then jj :: acc else acc
-        | some jj, none => if op == kC && !acc.contains jj && litViewB rvs body jj then jj :: acc else acc
+        | some jj, none => if op == kC && !acc.contains jj && litViewB rvs body jj scAt then jj :: acc else acc
         | _, _ => acc
       else acc
     | _ => acc) out
 
 /-- `__view_vars`: passes until one adds nothing. -/
 def viewVars (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (stat : W → Bool) :
-    Nat → List Nat → List Nat
-  | 0, out => out
-  | n + 1, out =>
-    let o' := viewVarStep rvs body stat out
-    if o'.length == out.length then out else viewVars rvs body stat n o'
+    Nat → List Nat → (scAt : W → Nat → Bool := fun _ _ => false) → List Nat
+  | 0, out, _ => out
+  | n + 1, out, scAt =>
+    let o' := viewVarStep rvs body stat out scAt
+    if o'.length == out.length then out else viewVars rvs body stat n o' scAt
 
 /-- Variable `k`'s last `v` line: the first of `rvs`, the function's
     variables last to first (`CoreFn.rvars`, gathered so by the reader:
@@ -2582,11 +2613,13 @@ def newS (c : Ctx) (x : Nat) (el : Ty) (rest : Stmt) : Stmt :=
 
 /-- Variable `k`'s flags (`__vflags`): its `v` line's, with `sink` (4) for
     a parameter the walk inferred taken over and not `inout` (2). -/
-def Ctx.flags (c : Ctx) (k : Nat) : Nat :=
-  let base := match lastVar c.rvars k with
+def flagsCore (np : Nat) (sum : Summary) (rvars : List (Nat × Nat × Nat × W)) (k : Nat) : Nat :=
+  let base := match lastVar rvars k with
     | some (_, _, fl, _) => fl
     | none => 0
-  if k < c.np && sinkP c.sum k && !bitB base 1 && !bitB base 2 then base + 4 else base
+  if k < np && sinkP sum k && !bitB base 1 && !bitB base 2 then base + 4 else base
+
+def Ctx.flags (c : Ctx) (k : Nat) : Nat := flagsCore c.np c.sum c.rvars k
 
 /-- (AGORA-1187) A type of numbers only: `.int`, or pairs of them (a struct
     of numbers, its fields nested to the right). -/
@@ -2758,9 +2791,9 @@ def fieldAt (c : CloTab) (vs : List (Nat × Nat × Nat × W)) (w : W) :
 /-- A place of a String (`v0/ctl`, its handle: the IR's `ty %String` line
     has one field) is refused; the same place of a struct of one number
     field is read. -/
-example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], []⟩
+example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], []⟩
       [(0, 0, 0, enc "%String")] (enc "v0/ctl") = none ∧
-    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], []⟩
+    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], []⟩
       [(0, 0, 0, enc "%S")] (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
@@ -4195,6 +4228,58 @@ def readsWrap (c : Ctx) : List W → Stmt → M (List (Nat × Rhs) × Stmt)
     let (p1, st1) ← readsWrap c os st0
     pure (p0 ++ p1, st1)
 
+/-- (AGORA-1298) The calls that make a fresh buffer besides `string_from`
+    and `vec_new__…`: `string_new`, `string_with_cap`, `vec_with_cap__…`. -/
+def stringNewB : List Nat := [115, 116, 114, 105, 110, 103, 95, 110, 101, 119]
+def stringWithCapB : List Nat := [115, 116, 114, 105, 110, 103, 95, 119, 105, 116, 104, 95, 99, 97, 112]
+def vecWithCapB : List Nat := [118, 101, 99, 95, 119, 105, 116, 104, 95, 99, 97, 112, 95, 95]
+example : stringNewB = bytesOf "string_new" ∧ stringWithCapB = bytesOf "string_with_cap" ∧
+    vecWithCapB = bytesOf "vec_with_cap__" := by decide +kernel
+
+/-- (AGORA-1298, the translator's `__own_fresh_d`) Is variable `k` the
+    frame's own buffer: a `sink` or `inout` parameter (bits 2 / 1 of its
+    flags), or (with `d` steps left) a local whose one `let` makes a fresh
+    buffer (`string_from`, `string_new`, `string_with_cap`, `vec_new__…`,
+    `vec_with_cap__…`) or moves in one a temporary so
+    made holds, and which nothing assigns? A borrow of it is fresh (A2's
+    `FreshSrc`). -/
+def ownFreshCore (np : Nat) (sum : Summary) (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) :
+    Nat → Nat → Bool
+  | d, k =>
+    match lastVar rvars k with
+    | none => false
+    | some (_, kd, _, _) =>
+      if kd == 0 then bitB (flagsCore np sum rvars k) 1 || bitB (flagsCore np sum rvars k) 2
+      else match d with
+        | 0 => false
+        | d' + 1 =>
+          if kd < 1 || kd > 2 then false
+          else
+            let isLet : List W → Bool := fun l => match l with
+              | w0 :: j :: _ => w0 == kLet && natOf j == some k
+              | _ => false
+            let assigns : List W → Bool := fun l => match l with
+              | w0 :: w1 :: _ => w0 == kAssign && varOf w1 == some k
+              | _ => false
+            let lets := body.filter isLet
+            lets.length == 1 && !body.any assigns && lets.any fun l => match l with
+              | _ :: _ :: w2 :: f :: _ =>
+                (w2 == kCall && (wordOf f == stringFromB || wordOf f == stringNewB || wordOf f == stringWithCapB ||
+                  prefixN vecNewB (wordOf f) || prefixN vecWithCapB (wordOf f))) ||
+                (w2 == kUse && match vref f with
+                  | some j => (lastVar rvars j).map (·.2.1) == some 2 && ownFreshCore np sum rvars body d' j
+                  | none => false)
+              | _ => false
+
+/-- `ownFreshCore` of a function's context. -/
+def ownFreshD (c : Ctx) (d k : Nat) : Bool := ownFreshCore c.np c.sum c.rvars c.body d k
+
+/-- (AGORA-1298) `ownFreshD` of the operand `op` (`v<k>`), two moves deep. -/
+def ownFreshB (c : Ctx) (op : W) : Bool :=
+  match vref op with
+  | some k => ownFreshD c 2 k
+  | none => false
+
 /-- A change of the elements of the buffer `y` (the A2 variable the
     argument `op` is read into, `rdF`) through a borrow of it
     (`__edit_through`): `(.letv b (.borrow y) (.edit true b e))`. The
@@ -4205,7 +4290,9 @@ def editS (c : Ctx) (op : W) (y : Nat) (e : Edit) : M Stmt :=
   if (match vref op with | some k => c.elems.contains k | none => false) then M.fail
   else do
     let b ← M.fresh
-    pure (.letv b (.borrow y) (.edit true b e))
+    -- (AGORA-1298) through a fresh borrow of the frame's own (`ownFreshB`):
+    -- `edit false`, no change through a borrow its callers see
+    pure (.letv b (.borrow y) (.edit (!ownFreshB c op) b e))
 
 /-- A text written out (`nurl_println`; AGORA-1059: `nurl_print`,
     `nurl_eprint`, `nurl_eprintln`): it reads its argument (a literal:
@@ -4426,8 +4513,10 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         let cc ← M.litTemp
         let k ← M.fresh
         let (fp, y) ← rdF c o0
+        -- (AGORA-1298: through a fresh borrow of the frame's own, `edit false`)
+        let eb := !ownFreshB c o0
         let body : Stmt := .letv b (.borrow y) (.letv k (.expr (.len b))
-          (.seq (.edit true b (.push cc)) (.edit true b (.trunc (.var k)))))
+          (.seq (.edit eb b (.push cc)) (.edit eb b (.trunc (.var k)))))
         -- a reserve's size checks may panic, before anything changes
         -- (`B.vec_reserve_refines`): which one runs is a number A2 does
         -- not track
@@ -4927,10 +5016,12 @@ def varTy (cl : CloTab) (vs : List (Nat × Nat × Nat × W)) (k : Nat) : Option 
   (lastVar vs k).bind fun v => tyOf cl v.2.2.2
 
 /-- A capture's A2 type where the translator follows it (`__cap_ty`): a
-    number, or a buffer of numbers; anything else stops the translation. -/
+    number, a buffer of numbers, or a buffer of such buffers (a `Vec` of
+    `String`s); anything else stops the translation. -/
 def capTy : Option Ty → Option Ty
   | some .int => some .int
   | some (.vec .int) => some (.vec .int)
+  | some (.vec (.vec .int)) => some (.vec (.vec .int))
   | _ => none
 
 /-- (step 10) A spawned closure code's capture may also be a channel's share
@@ -4979,6 +5070,8 @@ def capModeOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option PMode :=
     moves it in (`__named_cap`)? A buffer is, unless its environment owns it
     (`CORE_VF_ENVOWN`, flag 2048). -/
 def namedCapOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option Bool := do
+  -- (AGORA-1187: a static capture is held by value, `statCaps`)
+  if ((cl.sc.find? (·.1 == q.name)).map (·.2.contains k)).getD false then return false
   let t ← capTyS (cl.sp q) (varTy cl q.rvars k)
   pure ((match t with | .int => false | _ => true) && !bitB (baseFlags q.rvars k) 11)
 
@@ -5034,7 +5127,14 @@ def capSplit (c : Ctx) (q : CoreFn) : Nat → List (Nat × Nat) →
       let vl ← c.vl y
       pure (vals, (c.var y, md, vl) :: cs)
     else
-      let ct ← capTyS (c.cl.sp q) (c.ty y)
+      -- (AGORA-1187: a static capture, a view of static text)
+      let st := (statCapsOf c.cl.sc q.name).contains k
+      let ct ← if st then some (.slice .int) else capTyS (c.cl.sp q) (c.ty y)
+      -- (AGORA-1187) a capture its environment owns (bit 11) taken from a
+      -- parameter the function does not take as `sink`: nurlc lends it; only
+      -- a String's or a Vec of numbers' lend is translated (`lendCaps`)
+      if bitB (baseFlags q.rvars k) 11 && (lastVar c.rvars y).map (·.2.1) == some 0 && !bitB (c.flags y) 2 &&
+          (match ct with | .int => false | _ => true) && !(lendCapsOf c.cl.lc q.name).contains k && !st then none
       pure ((c.var y, ct) :: vals, cs)
 
 /-- The interface a closure value is of (`__fn_sigma`). -/
@@ -5083,11 +5183,77 @@ def lendCaps (tops : List (List W)) (prog : List CoreFn) : List (W × List Nat) 
     let no := (obs.filter fun o => o.1 == c && !o.2.2).map (·.2.1)
     (c, yes.filter (!no.contains ·))
 
-/-- Code `name`'s lending captures (`__lends_cap`). -/
-def lendCapsOf (lc : List (W × List Nat)) (name : W) : List Nat :=
-  match lc.find? (·.1 == name) with
-  | some e => e.2
-  | none => []
+/-- (AGORA-1187, the translator's `__lit_bound`) Is `k` a binding nurlc binds
+    to a literal's constant: named (kind 1), immutable raw text with no copy
+    of its own (`litViewB`'s flags), whose one `let` is `let k use c` and
+    which nothing assigns? -/
+def litBoundB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  let flagsOk := match rvs.find? (·.1 == k) with
+    | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0
+    | none => false
+  let isLet : List W → Bool := fun l => match l with
+    | w0 :: j :: _ => w0 == kLet && natOf j == some k
+    | _ => false
+  let litLet : List W → Bool := fun l => match l with
+    | _ :: _ :: w2 :: op :: _ => w2 == kUse && op == kC
+    | _ => false
+  let assigns : List W → Bool := fun l => match l with
+    | w0 :: w1 :: _ => w0 == kAssign && varOf w1 == some k
+    | _ => false
+  let lets := body.filter isLet
+  flagsOk && lets.length == 1 && lets.all litLet && !body.any assigns
+
+/-- (AGORA-1187, the translator's `__stat_caps`) Each closure code's static
+    captures: a capture of raw text that every literal of the code takes
+    from a binding of its function nurlc binds to a literal's constant
+    (`litBoundB`), or from a raw string parameter of it (no closure's code)
+    that it only reads (`viewParamB`), where the code is no spawned one (a `send` environment
+    holds no view) nor a run-once one, and neither takes the capture by
+    pointer (bit 3) nor changes it or gives it a new value, nor lends it
+    (`lendCaps`). nurlc's environment holds the constant's address, or the
+    parameter's: a view, by value, of static text or of what the parameter
+    views. -/
+def statCaps (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) : List (W × List Nat) :=
+  let obs : List (W × Nat × Bool) := prog.foldl (fun acc f => f.body.foldl (fun acc l =>
+    match l with
+    | kLet :: _ :: kClosure :: c :: rest =>
+      match prog.find? (·.name == c) with
+      | none => acc
+      | some q =>
+        let ck := (q.vars.filter (·.2.1 == 3)).map (·.1)
+        let caps := rest.drop 1
+        let codeOk := !cl.sp q && !cl.tk.contains q.name
+        acc ++ ((idxFrom 0 ck).filterMap fun e =>
+          let k := e.2
+          if tyD q.rvars k kEmpty == kI8p then
+            let st := codeOk && (match caps[e.1]? with
+              | some w => match vref w with
+                | some sid => litBoundB f.rvars f.body sid ||
+                    -- (or a raw string parameter its function, no closure's
+                    -- code, only reads: a view the environment holds a copy of)
+                    (!startsB f.name closureB && (lastVar f.rvars sid).map (·.2.1) == some 0 &&
+                      tyD f.rvars sid kEmpty == kI8p && viewParamB (sumOf tops f.name) f sid)
+                | none => false
+              | none => false) &&
+              !bitB (baseFlags q.rvars k) 3 && !changesB q.body k && !replacesB q.body k &&
+              !(lendCapsOf cl.lc q.name).contains k
+            some (c, k, st)
+          else none)
+    | _ => acc) acc) []
+  let codes := obs.foldl (fun a o => if a.contains o.1 then a else a ++ [o.1]) []
+  codes.map fun c =>
+    let yes := (obs.filter fun o => o.1 == c && o.2.2).map (·.2.1)
+    let no := (obs.filter fun o => o.1 == c && !o.2.2).map (·.2.1)
+    (c, yes.filter (!no.contains ·))
+
+/-- (AGORA-1187) Is the capture at position `a` of closure code `code` a
+    static one (`litCaptStaticB`'s question)? -/
+def statAt (prog : List CoreFn) (cl : CloTab) (code : W) (a : Nat) : Bool :=
+  match prog.find? (·.name == code) with
+  | some q => match ((q.vars.filter (·.2.1 == 3)).map (·.1))[a]? with
+    | some k => (statCapsOf cl.sc code).contains k
+    | none => false
+  | none => false
 
 /-- (AGORA-1054) What a function's result holds besides what it lends
     (`__rholds`): for a closure it returns, a view of each parameter its
@@ -5184,9 +5350,17 @@ def callindS (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
               else pure (acc.1, acc.2 ++ [a])
             | none => pure (acc.1, acc.2 ++ [a])) ([], [])
       let x ← xfS x0
+      -- (AGORA-1187) raw text handed back is a view (its interface's):
+      -- nurlc copies it (`__nurl_ownstr`, its code marks it not owned): the
+      -- copy reads it, then is text of its own
+      let (xr, body) ← if csig.head? == some i8pB then do
+          let xr ← M.fresh
+          let rd ← M.fresh
+          pure (xr, Stmt.letv rd (.expr (.slen xr)) (.letv x (.new .int) rest))
+        else pure (x, rest)
       -- (AGORA-1054) through a run-once closure: its environment handed over
-      let st : Stmt := if c.tv.contains k then .callcE x (c.var k) 0 zs rest
-        else .callc x (c.var k) 0 σ zs rest
+      let st : Stmt := if c.tv.contains k then .callcE xr (c.var k) 0 zs body
+        else .callc xr (c.var k) 0 σ zs body
       pure (pre.foldr (fun (b : Nat × Rhs) acc => .letv b.1 b.2 acc) st)
   | _ => M.fail
 
@@ -5770,7 +5944,8 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
   -- (step 10) a spawned closure code holds nothing by name
   if c.cl.sp fn && !named.isEmpty then none
   let envT := envTy (← caps2.mapM fun k =>
-    if c.lv.contains k then some (.slice .int) else capTyS (c.cl.sp fn) (c.ty k))
+    if c.lv.contains k || (statCapsOf c.cl.sc fn.name).contains k then some (.slice .int)
+    else capTyS (c.cl.sp fn) (c.ty k))
   -- (AGORA-1054) each parameter's mode as its type's codes' union says
   let (mk, prs) := match c.cl.cc.find? (·.1 == fn.name) with
     | some e => cuOfB c.cl.cu (wordOf e.2)
@@ -5790,7 +5965,8 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
 /-- A closure's code as A2's `Fn` (`__fn_init`, `__lean`, step 6): its
     signature (`cloSigElab`), then its body, the captures by value read
     out of the environment at its top. -/
-def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool) : Option (Fn × List (Nat × Nat)) := do
+def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool) (lends : List (Nat × Kind) := []) :
+    Option (Fn × List (Nat × Nat)) := do
   if !(namesDeclared (fn.vars.map (·.1)) fn.body) then none
   let g ← cloSigElab c0 fn
   -- (AGORA-1187) the environment is lent (`Implements`: `.inp`): a code
@@ -5803,7 +5979,7 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   let (inner, s) ← go g.c (4 * fn.body.length + 4) true items tail s0
   if !s.lits.isEmpty then none
   let (binds, s') ← if g.tk then pure (g.caps2.map (fun k => (g.c.var k, Rhs.take 0)), s) else capBinds g.c 0 g.caps2 s
-  pure ({ params := g.params, resTy := rt, resOwn := own, lends := [], rholds := [],
+  pure ({ params := g.params, resTy := rt, resOwn := own, lends := lends, rholds := lends,
           outHolds := g.outHolds, body := .block (wrapPre binds inner), nvars := s'.next + 1 }, s'.wsig)
 
 /-- Is every word of `v` a parameter index below `n` (`__sum_words_below`)? -/
@@ -5856,6 +6032,52 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
           | none => false) || (slice && numIn rp j)).flatMap fun j => [(j, .view), (j, .self)]
     else []
   pure (own && !lentRes, lends)
+
+/-- (AGORA-1187, the translator's `__clo_ret_views`) Does the summary say
+    the result views parameters (`rviews`, after its `:`, each a parameter's
+    own buffer: digits alone, comma-separated, one at least, each below
+    `np`) that its closure holds (`retclo` names each)? -/
+def cloRetViewsB (sm : Summary) (np : Nat) : Bool :=
+  match sm.val kRviews with
+  | some v =>
+    let body := v.dropWhile (· == 58)
+    !body.isEmpty && (piecesAt 44 body []).all fun tk =>
+      !tk.isEmpty && match digitsN tk 0 with
+        | some j => decide (j < np) && sumHasWord sm kRetclo j
+        | none => false
+  | none => false
+
+/-- (AGORA-1187, the translator's `__raw_res_ok`) Does every `ret` of
+    closure code `fn` hand back a literal (static text), a static capture of
+    it (`sck`) or a raw string argument it only reads (a view parameter,
+    kind 0, in `views`)? -/
+def rawResOkB (fn : CoreFn) (views sck : List Nat) : Bool :=
+  fn.body.all fun l => match l with
+    | w0 :: rest =>
+      if w0 == kRet || w0 == kRetnx then
+        match rest with
+        | [] => false
+        | w1 :: _ => w1 == kC || (match vref w1 with
+          | some v => sck.contains v || ((lastVar fn.rvars v).map (·.2.1) == some 0 && views.contains v &&
+              tyD fn.rvars v kEmpty == kI8p)
+          | none => false)
+      else true
+    | [] => true
+
+/-- (AGORA-1187, the translator's `__vcopy_lends`) The parameters raw text
+    handed back copies the view of: a function that is no closure's code, of
+    raw text, whose summary says the result aliases parameters on every call
+    (`ret_alias`, no `retdyn`) and names them (`lkind`, a digit 1-9 each),
+    every one a view parameter (`views`, raw text it only reads). None
+    otherwise. -/
+def vcopyLends (sm : Summary) (fn : CoreFn) (views : List Nat) : List Nat :=
+  if fn.ret != kI8p || startsB fn.name closureB || (sm.val kRetAlias).isNone ||
+      sm.val kRetdyn == some [49] then []
+  else
+    let js := (idxFrom 0 ((sm.val kLkind).getD [])).filterMap fun e =>
+      if 49 ≤ e.2 && e.2 ≤ 57 then some e.1 else none
+    if js.all (fun j => decide (j < fn.np) && views.contains j && tyD fn.rvars j kEmpty == kI8p) then js
+    else []
 
 /-- (AGORA-1187, the translator's `__payload_fresh`) One line of the walk:
     the blocks open, innermost first, each its kind (a `match` of `vY`:
@@ -5935,7 +6157,12 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let sm := sumOf tops fn.name
   -- (AGORA-1197) per call, an owned answer handing over storage: not translated
   -- (AGORA-1284) unless nothing ties the result to a parameter: owned
-  if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (!dynOwnedB sm || borrowedB sm) then none
+  -- (AGORA-1187) a closure's code handing back raw text: its interface's
+  -- view (`rawResLends`), where nurlc marks no answer owned (no
+  -- `ret_owned`) and every `ret` hands back static text, a static capture or
+  -- a raw string argument (`rawResOkB`): nurlc's caller copies it
+  let rawc := startsB fn.name closureB && fn.ret == kI8p
+  if !rawc && sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (!dynOwnedB sm || borrowedB sm) then none
   -- (AGORA-980, AGORA-1187) raw text handed back, lent from no parameter
   -- (`rviews` names none), by a body that hands back only static text
   -- (`litOnlyB`): a view lending nothing, `.slice .int` (the translator's
@@ -5946,27 +6173,41 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | none => true
     | some v => v == [58] || v == []
   let lit := fn.ret == kI8p && borrowedB sm && rvNone && !startsB fn.name closureB && litOnlyB fn.rvars fn.body
-  if borrowedB sm && !lit then none
-  let (rt, slice) := if lit then (Ty.slice .int, true) else (rt, slice)
-  let (own, lends) ← if lit then pure (false, []) else lentSig sm fn own slice
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
+    (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
+  -- (AGORA-1187) or a copy of the view parameters it names (`vcopyLends`):
+  -- a view of what each of them views
+  let vcl := if borrowedB sm && rvNone && !lit then vcopyLends sm fn views else []
+  -- (AGORA-1187) a closure handed back holding views of parameters it was
+  -- handed (`cloRetViewsB`): an owned closure whose result holds them
+  -- (`retHolds`), not a borrowed result
+  let clov := borrowedB sm && (match rt with | .fn _ _ => true | _ => false) && cloRetViewsB sm fn.np
+  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov then none
+  let (rt, slice) := if lit || !vcl.isEmpty || rawc then (Ty.slice .int, true) else (rt, slice)
+  let prmIds := (fn.vars.filter (·.2.1 == 0)).map (·.1)
+  let (own, lends) ← if lit then pure (false, [])
+    else if rawc then
+      (if (sm.val kRetOwned).isSome || !rawResOkB fn views (statCapsOf cl.sc fn.name) then none
+       else pure (false, (0, Kind.view) :: ((prmIds.zipIdx.filter fun e => tyD fn.rvars e.1 kEmpty == kI8p).map
+         fun e => (e.2 + 1, Kind.view))))
+    else if !vcl.isEmpty then pure (false, vcl.map fun j => (j, Kind.view))
+    else lentSig sm fn own slice
   if slice && own then none
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
   if !payloadFresh fn.body then none
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
-    (viewParamsOf sm fn (cloArgsN cl fn.name))
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit, [], []⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit || rawc || !vcl.isEmpty, [], []⟩
   let c := { c with mv := mvOf c fn.body, slo := slo, slp := slp }
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
     if fn.vars.any (fun v => (cl.dtorF v.2.2.2).isSome) then none
-    cloFnElab c fn items rt own
+    cloFnElab c fn items rt own lends
   else
     -- (step 8) a destructor parameter `sink` or `inout` (by its flags or
     -- the walk's summary), as the translator refuses it
@@ -6037,12 +6278,15 @@ def stubCallind (cl : CloTab) (fn : CoreFn) (views : List Nat) (tv : List Nat) (
 /-- A call of `f`, in a stub's body (`stubRv`): a function of the program
     is among the callees; a library call is classed as `__stub_rv` classes
     it. -/
-def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat) (thru : Bool) :
-    Option (List Nat × Bool) :=
+def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat) (thru : Bool)
+    (own : Bool := false) : Option (List Nat × Bool) :=
   match indexOf names f with
   | some fi => some (stubAdd callees fi, thru)
   | none =>
-    if stubThruB f then some (callees, true)
+    -- (AGORA-1298) a change of the frame's own buffer (`own`: `ownFreshCore`
+    -- of its first operand) is `edit false` in the body: no change through
+    -- a borrow, as the stub's `hasThru` must be the body's
+    if stubThruB f then some (callees, if own then thru else true)
     else if stubNonThruB f then some (callees, thru)
     else
       let sm := sumOf tops f
@@ -6065,7 +6309,13 @@ def stubRv (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
     else if k == kCallind then stubCallind cl fn views tv rest callees thru
     else if k == kCall then
       match rest with
-      | f :: _ => stubCall tops names f callees thru
+      | f :: rest' =>
+        let own := match rest' with
+          | _ :: o :: _ => (match vref o with
+            | some v => ownFreshCore fn.np (sumOf tops fn.name) fn.rvars fn.body 2 v
+            | none => false)
+          | _ => false
+        stubCall tops names f callees thru own
       | [] => none
     else none
 
@@ -6180,7 +6430,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let (rt, own) := if stat then (Ty.slice .int, false) else (rt, own)
   if slice && own then none
   let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
-    (viewParamsOf sm fn (cloArgsN cl fn.name))
+    (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], false, [], []⟩
@@ -6493,6 +6743,14 @@ def madeLet (k : Nat) (s : Stmt) : Ty → Stmt
     madeLet (k + 1) (madeLet kb (.letv k (.pair (k + 1) kb) s) b) a
   | _ => s
 
+/-- (AGORA-1187, the translator's `__raw_res_lends`) What raw text a
+    closure hands back lends (its interface's and each of its codes'
+    `lends`, the same, so `Implements` holds): a view of what the receiver,
+    at 0, and each raw string argument, at its place in the closure type's
+    signature `sig` (its result first), views. -/
+def rawResLends (sig : List (List Nat)) : List (Nat × Kind) :=
+  (0, .view) :: ((sig.zipIdx.drop 1).filter (·.1 == i8pB)).map fun e => (e.2, .view)
+
 /-- The interface of closure type `cs`, the program's function `σ`
     (`__emit`): the closure (lent), then the type's arguments; its body is
     never run (a call runs the package's code), so it is one that
@@ -6512,7 +6770,13 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
   | [] => none
   | rt :: args =>
     let ns := tys.length
-    let (fin, nv) ← (match rt with
+    -- (AGORA-1187) raw text handed back: a view (`rawResLends`), static
+    -- text made fresh; not a spawned closure's
+    -- (the closure type's result `i8*`, as the translator reads it: a
+    -- `%Slice__…` result, a `.slice` too, stays refused)
+    let rawr := (cloSigB cs).bind (·.head?) == some i8pB
+    if rawr && (match cls with | .send => true | _ => false) then none
+    let (fin, nv) ← if rawr then some (Stmt.assign ns (.slit []), ns + 1) else (match rt with
       | .int => some (Stmt.assign ns (.expr (.lit 0)), ns + 1)
       | .vec .int => some (Stmt.assign ns (.new .int), ns + 1)
       | .prod _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
@@ -6528,9 +6792,17 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
     let sig ← cloSigB cs
     if ((idxFrom 0 (sig.drop 1)).any fun e => e.2 == i8pB &&
         match cuMode mk e.1 (.vec .int) with | .inp => false | _ => true) then none
-    pure { params := ((if tk then .inout .replace else .inp), .fn [σ] cls) :: ms.zip args, resTy := rt,
-           resOwn := (match rt with | .int => false | _ => true), lends := [], rholds := [],
-           outHolds := holdsOf prs ms 1, body := .block (.seq fin (.exit 0)), nvars := nv }
+    -- (the two results apart, so that an interface of no raw text has its
+    -- `lends` and `rholds` as written, `[]`, which the kernel reads at every
+    -- call through it without working out the type again)
+    if rawr then
+      pure { params := ((if tk then .inout .replace else .inp), .fn [σ] cls) :: ms.zip args, resTy := rt,
+             resOwn := false, lends := rawResLends sig, rholds := rawResLends sig,
+             outHolds := holdsOf prs ms 1, body := .block (.seq fin (.exit 0)), nvars := nv }
+    else
+      pure { params := ((if tk then .inout .replace else .inp), .fn [σ] cls) :: ms.zip args, resTy := rt,
+             resOwn := (match rt with | .int => false | _ => true), lends := [], rholds := [],
+             outHolds := holdsOf prs ms 1, body := .block (.seq fin (.exit 0)), nvars := nv }
 
 /-- (AGORA-1187) The closure packages a right-hand side makes: each code
     with the interface it implements. -/
@@ -6879,8 +7151,10 @@ def setupOf (tops : List (List W)) (prog : List CoreFn) :
       | [] => true
       | k :: r => e.2.1.isEmpty && r.all fun x => (lastVar e.1.rvars x).map (·.2.2.2) == (lastVar e.1.rvars k).map (·.2.2.2)) then none
   let cc := litTys prog
-  let cl : CloTab := ⟨prog.length, cloScanT tops dts (prog.zip (svs.zip tvs)) [], tops, dts, thr, spawned, tk, cc,
-    cuTab tops prog cc, lendCaps tops prog⟩
+  let cl0 : CloTab := ⟨prog.length, cloScanT tops dts (prog.zip (svs.zip tvs)) [], tops, dts, thr, spawned, tk, cc,
+    cuTab tops prog cc, lendCaps tops prog, []⟩
+  -- (AGORA-1187) the static captures, read with the table the rest makes
+  let cl : CloTab := { cl0 with sc := statCaps tops prog cl0 }
   -- (step 6: where the program has closures, the translator reads each
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)

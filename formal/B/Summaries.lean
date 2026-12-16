@@ -134,6 +134,10 @@ structure Operands where
   i : A2.Expr
   T : A2.Ty
   rest : A2.Stmt
+  /-- (AGORA-1298) the edit's mark: `false` for a change through a fresh
+      borrow of the frame's own buffer (`edit false`), which A2's step reads
+      as it reads `true` (`Step.edit` ignores it) -/
+  thru : Bool := true
 
 /-- The model's side of a call on a `Vec`: the heap, the block map (`Sim`),
     the control block, and the A2 node the control block stands for. -/
@@ -461,7 +465,7 @@ theorem vec_free_refines : Refines vecFreeForm vecFreePre vecFreeOp vecFreePost 
     (`C.Elab.editS`): `b` is bound to a handle to the node, the edit runs
     through it, and `b`'s scope ends. -/
 def editForm (e : A2.Edit) (a : Operands) : A2.Stmt :=
-  seqS (.letv a.b (.borrow a.v) (.edit true a.b e)) a.rest
+  seqS (.letv a.b (.borrow a.v) (.edit a.thru a.b e)) a.rest
 
 /-- The run of `editForm`: the binding, the edit's step (given, from the
     store with `b` bound, to `Ma` with the slot `o` owning `T'`), the
@@ -471,7 +475,7 @@ private theorem edit_borrow_run {P : A2.Prog} {a : Operands} {m Ma : A2.Mem} {e 
     (hb : m.st a.b = none) (hob : o ≠ a.b)
     (hbor : A2.EvalR m (.borrow a.v) (.ok (.href c) false m))
     (hst : Ma.st = (m.set a.b ⟨false, some (.href c)⟩).st)
-    (hstep : A2.Step P (m.set a.b ⟨false, some (.href c)⟩) (.edit true a.b e)
+    (hstep : A2.Step P (m.set a.b ⟨false, some (.href c)⟩) (.edit a.thru a.b e)
       (.ok (Ma.set o ⟨true, some T'⟩) .skip)) :
     Run P m (editForm e a)
       (.ok { Ma with st := A2.upd m.st o (some ⟨true, some T'⟩) } a.rest) := by
@@ -588,7 +592,7 @@ private theorem edit_borrow_run' {P : A2.Prog} {a : Operands} {m M : A2.Mem} {e 
     {c : Nat} (hb : m.st a.b = none)
     (hbor : A2.EvalR m (.borrow a.v) (.ok (.href c) false m))
     (hMb : M.st a.b = some ⟨false, some (.href c)⟩)
-    (hstep : A2.Step P (m.set a.b ⟨false, some (.href c)⟩) (.edit true a.b e) (.ok M .skip)) :
+    (hstep : A2.Step P (m.set a.b ⟨false, some (.href c)⟩) (.edit a.thru a.b e) (.ok M .skip)) :
     Run P m (editForm e a) (.ok (M.remove a.b) a.rest) :=
   (Run.more (.letv hb hbor) (Run.trans (Run.scopeIn (.one hstep))
     (.one (A2.Step.scopeSkip hMb .borrowed)))).withRest
@@ -663,7 +667,7 @@ private theorem vec_set_run {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecSt
     have hdrop : setDropped s = s.1.es[s.2.1] := by
       simp [setDropped, List.getElem?_eq_getElem hn]
     have hfr' : A2.Frees m1.alloc s.1.es[s.2.1] a' := hdrop ▸ hfr
-    have hstep := A2.Step.editSet (P := P) (b := true) hn he ht hno hfr' hrp
+    have hstep := A2.Step.editSet (P := P) (b := a.thru) hn he ht hno hfr' hrp
     have hMb : ((({ m1 with alloc := a' } : A2.Mem).set o ⟨true, some T'⟩)).st a.b =
         some ⟨false, some (.href s.1.c)⟩ := by
       simp [A2.Mem.set, A2.upd, Ne.symm hob, hbb]
@@ -676,7 +680,7 @@ private theorem vec_set_run {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecSt
     have hdrop : setDropped s = s.2.2 := by
       simp [setDropped, List.getElem?_eq_none hn']
     have hfr' : A2.Frees m1.alloc s.2.2 a' := hdrop ▸ hfr
-    have hstep := A2.Step.editSetOOB (P := P) (b := true) he ht hno hn' hfr'
+    have hstep := A2.Step.editSetOOB (P := P) (b := a.thru) he ht hno hn' hfr'
     have hMb : (({ m1 with alloc := a' } : A2.Mem)).st a.b = some ⟨false, some (.href s.1.c)⟩ := hbb
     refine ⟨(false, h2), _, by simp [vecSetOp, hset, hdv], edit_borrow_run' hb hbor hMb hstep,
       by simp [hn], m1, o, T, a', ht, hno.2.2.1, hfr, hs2, Or.inr ⟨hn', rfl, fun hd => ?_⟩⟩
@@ -706,7 +710,7 @@ that follows (`Run.withRest`). -/
 
 def vecRegrowForm (a : Operands) : A2.Stmt :=
   seqS (.letv a.b (.borrow a.v) (.letv a.k (.expr (.len a.b))
-    (.seq (.edit true a.b (.push a.c)) (.edit true a.b (.trunc (.var a.k)))))) a.rest
+    (.seq (.edit a.thru a.b (.push a.c)) (.edit a.thru a.b (.trunc (.var a.k)))))) a.rest
 
 /-- What the form asks of the store: `b` and `k` are fresh, the borrow of
     `v` is a handle to the node at `c`, the slot `o` owns the tree `T` the
@@ -771,7 +775,7 @@ private theorem regrow_tail {P : A2.Prog} {a : Operands} {m Ma : A2.Mem} {t : A2
     (hst : Ma.st = ((m.set a.b ⟨false, some (.href c)⟩).set a.k ⟨false, some (.int es.length)⟩).st)
     (hac' : Ma.alloc c = true) (had' : Ma.alloc d' = true)
     (hpush : A2.Step P ((m.set a.b ⟨false, some (.href c)⟩).set a.k ⟨false, some (.int es.length)⟩)
-      (.edit true a.b (.push a.c)) (.ok (Ma.set o ⟨true, some T1⟩) .skip))
+      (.edit a.thru a.b (.push a.c)) (.ok (Ma.set o ⟨true, some T1⟩) .skip))
     (hrepl2 : A2.Repl (.node t c d' (es ++ [.int z])) (.node t c d' es) T1 T2) :
     Run P m (vecRegrowForm a)
       (.ok { Ma with st := A2.upd m.st o (some ⟨true, some T2⟩) } a.rest) := by
@@ -797,7 +801,7 @@ private theorem regrow_tail {P : A2.Prog} {a : Operands} {m Ma : A2.Mem} {t : A2
   have hrepl3 : A2.Repl (.node t c d' (es ++ [.int z]))
       (.node t c d' ((es ++ [A2.Val.int z]).take es.length)) T1 T2 := by
     rw [List.take_left]; exact hrepl2
-  have htrunc := A2.Step.editTrunc (P := P) (b := true) (.var hk3) hno3 hfr hrepl3
+  have htrunc := A2.Step.editTrunc (P := P) (b := a.thru) (.var hk3) hno3 hfr hrepl3
   -- the body of `k`'s scope: push, then truncate
   have hbody := (Run.more (.seqL hpush) (.one .seqSkip)).trans (.one htrunc)
   -- `k`'s scope ends, then `b`'s
@@ -1073,7 +1077,7 @@ theorem vec_shrink_to_fit_agree {m : A2.Mem} {h : Heap α} {v : RVec} {es : List
     the checks are on `i64` counts and byte sizes, which A2 does not have. -/
 def vecReserveForm (a : Operands) : A2.Stmt :=
   seqS (.ite .any (.letv a.b (.borrow a.v) (.letv a.k (.expr (.len a.b))
-    (.seq (.edit true a.b (.push a.c)) (.edit true a.b (.trunc (.var a.k)))))) .panic) a.rest
+    (.seq (.edit a.thru a.b (.push a.c)) (.edit a.thru a.b (.trunc (.var a.k)))))) .panic) a.rest
 
 /-- A run of a call's statement is a run of it under `.ite .any … .panic`,
     one step on. -/
@@ -1093,7 +1097,7 @@ theorem Run.itePanic {P : A2.Prog} {m : A2.Mem} {X rest : A2.Stmt} :
 /-- `vec_put`: `vec_set`'s store after the length check, whose failure is a
     panic before anything changes. -/
 def vecPutForm (a : Operands) : A2.Stmt :=
-  seqS (.ite .any (.letv a.b (.borrow a.v) (.edit true a.b (.set a.i a.e))) .panic) a.rest
+  seqS (.ite .any (.letv a.b (.borrow a.v) (.edit a.thru a.b (.set a.i a.e))) .panic) a.rest
 
 /-- `vec_put` as the runtime runs it: in range, `vec_set`'s run (`some`);
     out of range, the panic (`none`). -/
@@ -3246,17 +3250,17 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/vec.nu: live in-bounds element read, heap unchanged", .proved (.of vec_at_refines)⟩,
   ⟨"vec_free__", true, "(seqS (.free v) rest)", "B.vec_free_refines", .proved,
     "stdlib/core/vec.nu: frees buffer once; double free refused", .proved (.of vec_free_refines)⟩,
-  ⟨"vec_clear__", true, "(seqS (.letv b (.borrow v) (.edit true b (.trunc (.lit 0)))) rest)", "B.vec_clear_refines", .proved,
+  ⟨"vec_clear__", true, "(seqS (.letv b (.borrow v) (.edit thru b (.trunc (.lit 0)))) rest)", "B.vec_clear_refines", .proved,
     "stdlib/core/vec.nu: truncate to 0, drops elements once", .proved (.of vec_clear_refines)⟩,
-  ⟨"vec_truncate__", true, "(seqS (.letv b (.borrow v) (.edit true b (.trunc i))) rest)", "B.vec_truncate_refines", .proved,
+  ⟨"vec_truncate__", true, "(seqS (.letv b (.borrow v) (.edit thru b (.trunc i))) rest)", "B.vec_truncate_refines", .proved,
     "stdlib/core/vec.nu: truncate to n, drops tail once", .proved (.of vec_truncate_refines)⟩,
-  ⟨"vec_reserve__", true, "(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) .panic) rest)", "B.vec_reserve_refines", .proved,
+  ⟨"vec_reserve__", true, "(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) .panic) rest)", "B.vec_reserve_refines", .proved,
     "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates, to hold at least len+n; or the size checks' panic, before anything changes", .proved (.of vec_reserve_refines)⟩,
-  ⟨"vec_shrink_to_fit__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
+  ⟨"vec_shrink_to_fit__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len", .proved (.of vec_shrink_to_fit_refines)⟩,
-  ⟨"vec_set__", true, "(seqS (.letv b (.borrow v) (.edit true b (.set i e))) rest)", "B.vec_set_refines", .proved,
+  ⟨"vec_set__", true, "(seqS (.letv b (.borrow v) (.edit thru b (.set i e))) rest)", "B.vec_set_refines", .proved,
     "stdlib/core/vec.nu: in range stores the value and drops the element it replaces once; past the length stores nothing and drops the value", .proved (.of vec_set_refines)⟩,
-  ⟨"vec_put__", true, "(seqS (.ite .any (.letv b (.borrow v) (.edit true b (.set i e))) .panic) rest)", "B.vec_put_refines", .proved,
+  ⟨"vec_put__", true, "(seqS (.ite .any (.letv b (.borrow v) (.edit thru b (.set i e))) .panic) rest)", "B.vec_put_refines", .proved,
     "stdlib/core/vec.nu: vec_set's store in range; out of range the length check's panic, before anything changes", .proved (.of vec_put_refines)⟩,
   -- Slice (2 proved)
   ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .proved,
@@ -3270,11 +3274,11 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu: live NUL-terminated byte view, heap unchanged", .proved (.of string_data_refines)⟩,
   ⟨"string_len", false, "(.letv x (.expr (.len s)) rest)", "B.string_len_refines", .proved,
     "stdlib/core/string.nu: reads the length field, heap unchanged (the number A2 binds is its own)", .proved (.of string_len_refines)⟩,
-  ⟨"string_push_str", false, "(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)", "B.string_push_str_refines", .proved,
+  ⟨"string_push_str", false, "(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)", "B.string_push_str_refines", .proved,
     "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc (a source that is no literal is read by a statement after this one)", .proved (.of string_push_str_refines)⟩,
   ⟨"slice_byte", false, "(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))", "B.slice_byte_refines", .proved,
     "stdlib/core/slice.nu: the byte at idx inside the view, 0 outside [0, len); no panic", .proved (.of slice_byte_refines)⟩,
-  ⟨"string_push_char", false, "(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)", "B.string_push_char_refines", .proved,
+  ⟨"string_push_char", false, "(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)", "B.string_push_char_refines", .proved,
     "stdlib/core/string.nu: appends one byte (c % 256), preserves NUL, in place or with one realloc", .proved (.of string_push_char_refines)⟩,
   ⟨"string_free", false, "(seqS (.free s) rest)", "B.string_free_refines", .proved,
     "stdlib/core/string.nu: frees buffer once; double free refused", .proved (.of string_free_refines)⟩,
