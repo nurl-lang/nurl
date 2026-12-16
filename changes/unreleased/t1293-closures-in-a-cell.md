@@ -1,9 +1,11 @@
-### nurl-cert: a closure kept in a cell, and a library function that keeps one (AGORA-1293)
+### Added
 
-- A closure type in a cell's payload (`Shared T`, A3.5's `.cell`) now translates as a closure of class `send`, `.fn [σ] .send`. Its environment holds no view and nothing by name (`Cross.views .send = false`), so `Ty.ok (.cell …)` admits it, and `__cell_pay_ok` takes it. Before, such a cell was not translated at all: a router's `Shared RouteImpl` was "a payload a cell may not hold".
-- A standard-library function whose body calls no closure (no `callind`) keeps or hands on the closures it is given, and does not run them. Its closure parameters are now of class `send` (`__cell_scan`), and so is every closure value a call hands it: the argument, through its `use` copies, back to its literal. The literal is packed at class `send`, and the verified checker checks `Cross.Fits` where it is made. A handler that captures a binding by name, or holds a view, is refused.
-- The stub of such a library function no longer counts as "a library function handed a closure". Its stub names every call it makes, so a real body completes it. A library function whose body calls a closure is still left out.
-- A temporary closure literal handed to a `sink` parameter is a move, which is what nurlc does (gen_call's `__clo_sink`: no `nurl_closure_clone`). A named closure binding handed to a `sink` or `inout` parameter is still not translated, because nurlc copies it there.
-- A parameter that the flags or the walk mark `sink`, but whose type is a number (a scalar enum such as `RestartPolicy`), is now read (`.inp`) in both the translator (`__mode`) and C.Elab (`modeOf`). A `sink` of a type that owns nothing is no `FnOK` parameter, and a call cannot move a number into one. Before, every call of such a library function failed the checker. That was hidden while the supervisor examples' `main` was not translated; now it is translated and conditional.
-- C.Elab does not mirror the closure rules yet: it stays stricter, and the term is the translator's (the ledger row).
-- No language change and no migration.
+- **nurl-cert translates a closure kept in a cell, and a library function that keeps one** (AGORA-1293).
+  - **A closure in a cell.** A closure type in a cell's payload (`Shared T`, A3.5's `.cell`) is a closure of class `send`, `.fn [σ] .send`. Its environment holds no view and nothing by name, so `Ty.ok (.cell …)` admits it. Before, a router's `Shared RouteImpl` was "a payload a cell may not hold".
+  - **A library function that keeps closures.** A standard-library function whose own body calls no closure keeps or hands on the closures it is given (`__cell_scan`). Its closure parameters are of class `send`, and so is every closure value a call hands it, traced back to its literal.
+    - The literal is packed at that class. The verified checker checks `Cross.Fits` where it is made, so a handler that captures a binding by name, or holds a view, is refused.
+    - Such a function's stub is no longer counted as "a library function handed a closure". A library function whose body calls a closure (`vec_each`) is still left out.
+  - **A temporary closure literal handed to a `sink` parameter is a move**, which is what nurlc does (no `nurl_closure_clone`).
+  - **A number is read, not taken over.** A parameter the flags or the walk mark `sink`, but whose type is a number (a scalar enum such as `RestartPolicy`), is read (`.inp`): in the translator (`__mode`) and in C.Elab (`modeOf`). A call of such a library function used to fail the checker.
+  - C.Elab does not mirror the closure rules yet, so the term is the translator's (the ledger row).
+  - No language change and no migration.
