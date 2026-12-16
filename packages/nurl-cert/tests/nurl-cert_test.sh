@@ -1814,6 +1814,20 @@ else bad "a route's handler kept in the router's cell (AGORA-1293, certify rc $c
 if [ "$crc" = 3 ] && grep -q "C.certOK2BA is false" "$NC/rhr.out"; then
     ok "a route's handler capturing a String by name: no send pack, refused (AGORA-1293)"
 else bad "a route's handler capturing a String by name refused (AGORA-1293, certify rc $crc)"; head -3 "$NC/rhr.out"; fi
+# (AGORA-1187) A closure whose type's result is a nested type (an option,
+# `{ i1, i64 }`): its interface makes a fresh one, the first variant of a
+# fresh payload (`.inl`); main matches the call's answer with an early
+# return in an arm, a `callc` whose body exits (the checker's `checkXTc`
+# takes it, `callcPreXT`). The closure's code, whose fallback `ret c` is
+# nurlc's zeroed value, is left out (assumed).
+cp packages/nurl-cert/tests/closure_hands_back_an_option.nu "$NC/"
+"$C" certify "$NC/closure_hands_back_an_option.nu" "${CA[@]}" > "$NC/cho.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_hands_back_an_option.cert" --formal "$ROOT/formal" > "$NC/cho.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/cho.out" | grep -q "^accepted" \
+    && grep -q "(.inl [0-9]* .int)" "$NC/closure_hands_back_an_option.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" else 1)' "$NC/closure_hands_back_an_option.cert/manifest.json"
+then ok "a closure handing back an option, its answer matched with an early return: main translated (AGORA-1187)"
+else bad "a closure handing back an option (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/cho.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

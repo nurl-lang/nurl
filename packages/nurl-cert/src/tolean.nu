@@ -883,7 +883,11 @@ $ `coreir.nu`
     : ~ i k 0
     ~ < k na {
         : s x ( string_data ( vec_at [String] all k ) )
-        ? | | ( __has x `{` ) ( __has x `(` ) & ( __has x `*` ) ! ( __eq x `i8*` ) {
+        // (AGORA-1187: the result, cut at the first ` (i8*`, may be a
+        // nested type with no closure in it, `{ i1, %Json, %E }`; an
+        // argument, split at each comma, may not)
+        : b nest & ( __has x `{` ) | > k 0 ( __has x `(` )
+        ? | | nest ( __has x `(` ) & ( __has x `*` ) ! ( __eq x `i8*` ) {
             ^ @ !b String { F ( __f1 `closure type %: a nested or pointer type` ty ) }
         } {}
         = k + k 1
@@ -3878,6 +3882,13 @@ $ `coreir.nu`
 @ __made_n s ty → i {
     ? ( __eq ty `.int` ) { ^ 1 } {}
     ? ( __sw ty `(.vec ` ) { ^ ? ( __plain ( string_data ( __sl ty 6 -1 ) ) ) 1 -1 } {}
+    // (an enum: its first variant, of a fresh first payload; the second's
+    // type is only named, `.inl y b`: a result `{ i1, T, E }`'s error side)
+    ? ( __sw ty `(.sum ` ) {
+        : i se ( __term_end ty 6 )
+        : i ns ( __made_n ( string_data ( __sl ty 6 se ) ) )
+        ^ ? < ns 0 -1 + ns 1
+    } {}
     ? ! ( __sw ty `(.prod ` ) { ^ -1 } {}
     : i ae ( __term_end ty 7 )
     : i na ( __made_n ( string_data ( __sl ty 7 ae ) ) )
@@ -3893,6 +3904,13 @@ $ `coreir.nu`
 @ __made_let i k s st s ty → String {
     ? ( __eq ty `.int` ) { ^ ( __f2 `(.letv % (.expr (.lit 0)) %)` ( string_data ( __ns k ) ) st ) } {}
     ? ( __sw ty `(.vec ` ) { ^ ( __f3 `(.letv % (.new %) %)` ( string_data ( __ns k ) ) ( string_data ( __sl ty 6 -1 ) ) st ) } {}
+    ? ( __sw ty `(.sum ` ) {
+        : i se ( __term_end ty 6 )
+        : String a ( __sl ty 6 se )
+        : String b ( __sl ty + se 1 -1 )
+        : String il ( __f4 `(.letv % (.inl % %) %)` ( string_data ( __ns k ) ) ( string_data ( __ns + k 1 ) ) ( string_data b ) st )
+        ^ ( __made_let + k 1 ( string_data il ) ( string_data a ) )
+    } {}
     : i ae ( __term_end ty 7 )
     : String a ( __sl ty 7 ae )
     : String b ( __sl ty + ae 1 -1 )
@@ -5913,6 +5931,13 @@ $ `coreir.nu`
                     = asg ( __f5 `(.seq (.assign % (.inr .int %)) (.assign % (.getr %)))` ( string_data cs ) ( string_data ( __ns v ) ) ( string_data rs ) ( string_data cs ) `` )
                 } {}
             } {
+                // (AGORA-1187) a closure code's constant answer where its
+                // result is a nested type (`{ i1, T, E }`): nurlc's zeroed
+                // value, no number; not translated (C.Elab takes no such
+                // closure type, `nestedOrPtrB`)
+                ? & & . t closure ( __eq h1 `c` ) ( __sw ( __ret m p ) `{` ) {
+                    ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
+                } {}
                 : ~ String v ( string_from `(.lit 0)` )
                 ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
                 = asg ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) )
@@ -9164,7 +9189,7 @@ $ `coreir.nu`
             : ~ i z 0
             ~ < z ( slice_len [u] rv ) { ? == ( slice_byte rv z ) 40 { = np + np 1 } {} = z + z 1 }
             ? & ( __sw rt `(.vec ` ) == np 1 { = made ( __f1 `(.new %)` ( string_data ( __sl rt 6 -1 ) ) ) } {
-                : i mn ? ( __sw rt `(.prod ` ) ( __made_n rt ) -1
+                : i mn ? | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __made_n rt ) -1
                 ? < mn 0 { ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) } } {}
                 = nm + 1 mn
             }

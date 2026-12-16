@@ -795,6 +795,50 @@ def withElemPostXT (D : List Var) (F : List Var) (v x : Var) : Option XRT → Op
     | none => none
   | none => none
 
+/-- (AGORA-1293) `callc x c j σ zs k`'s checks before its body (`checkXTc`'s
+    case): its result where `checkStmt2Tc` checks it whole (`.inl`), else the
+    context its body is checked in (`.inr`): `StmtT.callc`'s premises on the
+    closure `c`, its interface `σ` and the call, as `checkStmt2Tc` decides
+    them, and the result's binding `x` set. A body that leaves through an
+    exit (a match on the call's answer with an early return in an arm) is
+    checked here with its exits, as `letcall`'s is. -/
+def callcPreXT (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List Var)
+    (T : CtxT Entry) (F : List Var) (x c : Var) (j σ : Nat) (zs : List Var) (k : Stmt) :
+    Option (XRT ⊕ CtxT Entry) :=
+  match checkStmt2Tc chk P RT C D T F (.callc x c j σ zs k) with
+  | some TΔ => some (.inl ⟨TΔ, [], none⟩)
+  | none =>
+    match T.get c with
+    | some Ec =>
+      match fnTysOf Ec.ty.undtor with
+      | some (ms, _) =>
+        match P[σ]? with
+        | some sig =>
+          if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ ms[j]? = some σ ∧ sig.params.head? = some (.inp, Ec.ty) ∧
+              (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
+              (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
+            if recvApartB zs Ec && noReplB T.get zs then
+              match C T F σ (c :: zs) with
+              | some (E, T1) => some (.inr (settleT (x :: c :: zs) (T1.set x (some (recvRes c Ec E)))))
+              | none => none
+            else none
+          else none
+        | none => none
+      | none => none
+    | none => none
+
+/-- ... and after it (`rs`, the body's result): `x`'s scope ended at the
+    body's end and at every exit that leaves it, as `letcall`'s is. -/
+def callcPostXT (x : Var) : Option XRT → Option XRT
+  | some rs =>
+    match oblUnderT x rs.E with
+    | some E' =>
+      match exitScopeTree rs.Δ x with
+      | some TΔ' => some ⟨TΔ', E', tailUnderT x rs.Δ TΔ' rs.tail⟩
+      | none => none
+    | none => none
+  | none => none
+
 /-- AGORA-1053: single-pass tree-backed statement + exit checker.
     `chk = false` means the whole statement has already passed `Stmt.src`, so
     sub-statements skip redundant `Stmt.src` walks (as in `checkStmt2Tc`).
@@ -930,6 +974,14 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
         | none => none
       | none => none
     else none
+  -- (AGORA-1293) a closure's call: as `checkStmt2Tc` checks it, or, where
+  -- its body holds exits, the body checked here with them (`callcPreXT`,
+  -- `callcPostXT`, out of this function as `withElem`'s are)
+  | T, F, .callc x c j σ zs k =>
+    match callcPreXT chk P RT C D T F x c j σ zs k with
+    | some (.inl r) => some r
+    | some (.inr T1) => callcPostXT x (checkXTc chk P RT C D T1 F k)
+    | none => none
   | T, F, .loop s =>
     if !chk || s.src then
       match checkXTc chk P RT C D T F s with
@@ -1410,6 +1462,90 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
           · cases h
         · cases h
       · cases h
+    · cases h
+  | callc x c j σ zs k ih =>
+    intro T F rr hck hs hD h
+    simp only [checkXTc] at h
+    split at h
+    · -- checked whole by `checkStmt2Tc`
+      rename_i r0 hpre
+      simp only [Option.some.injEq] at h; subst h
+      simp only [callcPreXT] at hpre
+      split at hpre
+      · rename_i TΔ h0
+        simp only [Option.some.injEq, Sum.inl.injEq] at hpre; subst hpre
+        exact ⟨(checkStmt2Tc_sound hRT hC (ξ := .none) hck hs hD h0).2, fun _ he => (by cases he),
+          fun ξ _ => (checkStmt2Tc_sound hRT hC hck hs hD h0).1, fun _ _ ht => (by cases ht)⟩
+      · repeat (first | (split at hpre) | (cases hpre))
+    · -- the body checked here, with its own exits
+      rename_i T1x hpre
+      simp only [callcPreXT] at hpre
+      split at hpre
+      · cases hpre
+      · split at hpre
+        · rename_i Ec hEc
+          split at hpre
+          · rename_i ms q hms
+            split at hpre
+            · rename_i sig hsig
+              split at hpre
+              · rename_i hc
+                obtain ⟨hsrc0, hx, hF, hj, hhd, hout, hdk⟩ := hc
+                have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
+                split at hpre
+                · rename_i hap0
+                  simp only [Bool.and_eq_true] at hap0
+                  obtain ⟨hap, hnrB⟩ := hap0
+                  split at hpre
+                  · rename_i E T1 hcall
+                    simp only [Option.some.injEq, Sum.inr.injEq] at hpre; subst hpre
+                    simp only [callcPostXT] at h
+                    split at h
+                    · rename_i rs hrs
+                      split at h
+                      · rename_i E' hE'
+                        split at h
+                        · rename_i TΔ' hstep
+                          simp only [Option.some.injEq] at h; subst h
+                          obtain ⟨hct, hs1⟩ := hC T F σ (c :: zs) E T1 hs
+                            (fun a ha => hD a (by simp [Stmt.vars] at ha ⊢; rcases ha with ha | ha <;> simp [ha])) hcall
+                          have hself : (T1.set x (some (recvRes c Ec E))).get = setE T1.get x (recvRes c Ec E) :=
+                            set_get_eq_upd
+                          have hs2 : Supported2 (T1.set x (some (recvRes c Ec E))).get D := by
+                            rw [hself]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) (recvRes c Ec E)
+                          have settle : ∀ {ξ : Exits} {Δ : Ctx},
+                              StmtT P ξ (settleT (x :: c :: zs) (T1.set x (some (recvRes c Ec E)))).get F k Δ →
+                              StmtT P ξ (setE T1.get x (recvRes c Ec E)) F k Δ := fun ht => by
+                            have t1 := stmtT_settleT _ ht
+                            rwa [hself] at t1
+                          obtain ⟨s0, e0, t0, tl0⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
+                            (settleT_supported hs2 _) (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+                          obtain ⟨heE', hokE'⟩ := oblUnderT_sound e0 hE'
+                          obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
+                          unfold XSoundT; simp only [hΔ]
+                          refine ⟨supported2_exitScope s0 x, heE',
+                            fun ξ hξ => .callc hsrc hx hF hEc (fnTysOf_some hms) hj hsig hhd hout hct
+                              (recvApartB_sound hap) (settle (t0 _ (hokE' ξ hξ))) hend hdk (noReplB_sound hnrB),
+                            fun n Te' ht => ?_⟩
+                          obtain ⟨⟨Te, hrt0⟩, hfx, rfl⟩ := tailUnderT_some ht
+                          obtain ⟨_, wT, eT, mT, hre⟩ := tl0 n Te hrt0
+                          rw [eT] at wT mT
+                          obtain ⟨s', w', m', hk⟩ := tail_scope hE' hfx hstep s0 wT mT
+                          refine ⟨s', w', hΔ, m', fun Δ' hp ξ hξ => ?_⟩
+                          obtain ⟨hp', hend', hex⟩ := hk Δ' hp
+                          replace hp' : PanicPrem Te.get (tailCtx rs.Δ.get Δ' x) := by rw [eT]; exact hp'
+                          have t2 := StmtT.callc (ξ := ξ) hsrc hx hF hEc (fnTysOf_some hms) hj hsig hhd hout hct
+                            (recvApartB_sound hap) (settle (hre _ hp' _ (hokE' ξ hξ))) hend' hdk (noReplB_sound hnrB)
+                          rwa [hex] at t2
+                        · cases h
+                      · cases h
+                    · cases h
+                  · cases hpre
+                · cases hpre
+              · cases hpre
+            · cases hpre
+          · cases hpre
+        · cases hpre
     · cases h
   | loop s ih =>
     intro T F r hck hs hD h
