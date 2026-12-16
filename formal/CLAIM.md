@@ -3159,8 +3159,7 @@ code has its equation too (AGORA-1296): it takes the same premises and
 hands them on at the call, and after a call a bound the callee's frame
 gives of `nv` decides the caller's next step (`F.ite_lt_pos`; before it, an equation with a call was generated
 but not proved). Not yet: an
-equation for a function with a second such call, for a body with a loop, a push or a fresh text beside a
-literal, or for one that binds a view of a buffer, a view of part of
+equation for a function with a second such call, for a body with a push or a fresh text beside a literal, or for one that binds a view of a buffer, a view of part of
 a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
