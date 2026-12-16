@@ -1940,6 +1940,21 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ftm.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("lines_of","main")) else 1)' "$NC/file_text_measured.cert/manifest.json"
 then ok "a file's text read and measured (nurl_read_file, slice_of_str, nurl_argv_count): every function proved (AGORA-1187)"
 else bad "a file's text read and measured (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ftm.out"; fi
+# (AGORA-1187) A slice literal of structs of numbers, looped over (an owned
+# buffer of pairs, each element lent through a view of it), and one of
+# numbers looped over: every function proved, the term the kernel's own.
+# A slice literal of structs holding a String stays untranslated.
+cp packages/nurl-cert/tests/slice_literal_of_structs.nu "$NC/"
+"$C" certify "$NC/slice_literal_of_structs.nu" "${CA[@]}" > "$NC/sls.out" 2>&1; crc=$?
+"$C" verify "$NC/slice_literal_of_structs.cert" --formal "$ROOT/formal" > "$NC/sls.vout" 2>&1; vrc=$?
+printf '$ `stdlib/core/string.nu`\n: Named { String n i v }\n@ main → i {\n    : [Named ns [Named | @ Named { ( string_from `a` ) 1 } ]\n    : ~ i s 0\n    ~ e ns { = s + s . e v }\n    ^ s\n}\n' > "$NC/sls_owning.nu"
+"$NURLC" --emit-core "$NC/sls_owning.nu" > "$NC/sls_owning.core" 2>/dev/null
+"$C" translate "$NC/sls_owning.core" > "$NC/sls_owning.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sls.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/sls.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("norm1","first_far","total","main")) else 1)' "$NC/slice_literal_of_structs.cert/manifest.json" \
+    && [ "$trc" = 2 ] && grep -q "type %{ %Named\*, i64 }" "$NC/sls_owning.out"
+then ok "a slice literal of structs of numbers looped over: every function proved; of a struct holding a String, not translated (AGORA-1187)"
+else bad "a slice literal of structs (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sls.out"; tail -1 "$NC/sls_owning.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
