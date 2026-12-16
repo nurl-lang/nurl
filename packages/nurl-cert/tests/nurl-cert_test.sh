@@ -428,7 +428,7 @@ echo "== 2. tampering"
 # the translator's, and its ledger row the one a downgraded bundle must
 # have, part 2b. Since step 9 every certify program of A2's is in the
 # subset, so it is the selftest's own: tests/outside_elab.nu, a Vec of
-# Strings)
+# Strings given an owner through a cursor)
 P="$TMP/t"; mkdir -p "$P"
 cp packages/nurl-cert/tests/outside_elab.nu "$P/prog.nu"
 build_prog "$P/prog.nu" "$P/prog" > /dev/null 2>&1 || bad "the program builds"
@@ -572,15 +572,17 @@ else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; f
 fresh
 # (another program whose one function Drops.lean cannot tell from this one's
 # but by its variable count: its main, like this one's, does not embed, and
-# for the same reason, its String's temporary handed to the push, so both
-# say so alike, AGORA-1127; one more variable, `n`)
+# for the same reason, its String's owner handed to the push through a
+# cursor, so both say so alike, AGORA-1127; one more variable, `n`)
 cat > "$P/other.nu" <<'EOF'
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
 @ main → i {
     : ( Vec String ) t ( vec_new [String] )
-    ( vec_push [String] t ( string_from `another string held in a Vec of Strings` ) )
+    : String o ( string_from `another string held in a Vec of Strings` )
+    : ~ String s o
+    ( vec_push [String] t s )
     : i n ( vec_len [String] t )
     ^ n
 }
@@ -599,12 +601,12 @@ swap_hash
 # (AGORA-1127) Drops.lean's slot maps are Program.lean's numbering of the
 # variables (each term's `nvars`): a term whose counts are not the
 # bundle's fails a plain verify there
-grep -q "nvars := 6 }" "$B/Program.lean" && grep -q "nvars := 7 }" "$P/w/Program.lean" \
-    || bad "the swapped term's variable count is not the bundle's (6 and 7)"
+grep -q "nvars := 8 }" "$B/Program.lean" && grep -q "nvars := 9 }" "$P/w/Program.lean" \
+    || bad "the swapped term's variable count is not the bundle's (8 and 9)"
 expect_fail "another program's term with other counts, every hash updated: Drops.lean's maps" "Drops.lean is what the Phase D extractor makes"
 # The same term with the bundle's own count: the maps agree, and only
 # --rebuild sees the term is not the source's
-sed -i 's/nvars := 7 }/nvars := 6 }/' "$P/w/Program.lean"; swap_hash
+sed -i 's/nvars := 9 }/nvars := 8 }/' "$P/w/Program.lean"; swap_hash
 if "$C" verify "$P/w" --formal "$ROOT/formal" > /dev/null 2>&1; then
     echo "  note  another program's term with its hash updated passes a plain verify (the translation ledger row)"
 fi
@@ -1850,6 +1852,29 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ccs.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" and f.get("__closure_1")=="conditional" else 1)' "$NC/closure_capturing_a_cell_share.cert/manifest.json"
 then ok "a closure capturing a library handle's cell share: translated, main and the closure conditional (AGORA-1293)"
 else bad "a closure capturing a library handle's cell share (AGORA-1293, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ccs.out"; fi
+# (AGORA-1187) A closure hands back an option a function made: nurlc's value
+# clone of the result (`nurl_strdup` of an enum) is a copy by its tag, the
+# result declared before its value (`.undef`), the payload lent and copied
+# in each arm; every function proved.
+cp packages/nurl-cert/tests/closure_hands_back_an_option_a_function_made.nu "$NC/"
+"$C" certify "$NC/closure_hands_back_an_option_a_function_made.nu" "${CA[@]}" > "$NC/cof.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_hands_back_an_option_a_function_made.cert" --formal "$ROOT/formal" > "$NC/cof.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/cof.out" | grep -q "^accepted" \
+    && grep -q "(.undef (.sum .int .int))" "$NC/closure_hands_back_an_option_a_function_made.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("first_len","__closure_1","main")) else 1)' "$NC/closure_hands_back_an_option_a_function_made.cert/manifest.json"
+then ok "a closure handing back an option a function made: its value clone a copy by the tag, every function proved (AGORA-1187)"
+else bad "a closure handing back an option a function made (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/cof.out"; fi
+# (AGORA-1187) A closure hands back a Vec of a data enum a function made:
+# its value clone copies the Vec element by element, each element by its
+# tag (`__copy_loop`'s enum element, as C.Elab's `copyLoop`), and the
+# closure's interface makes a fresh Vec of enums (C.Elab reads the closure
+# type's Vec result through tyR); every function proved, its term Cert.elab.
+cp packages/nurl-cert/tests/closure_hands_back_a_vec_of_enums.nu "$NC/"
+"$C" certify "$NC/closure_hands_back_a_vec_of_enums.nu" "${CA[@]}" > "$NC/cve.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/cve.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/cve.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("cells","__closure_1","main")) else 1)' "$NC/closure_hands_back_a_vec_of_enums.cert/manifest.json"
+then ok "a closure handing back a Vec of enums: copied element by element, each by its tag; every function proved (AGORA-1187)"
+else bad "a closure handing back a Vec of enums (AGORA-1187, certify rc $crc)"; head -3 "$NC/cve.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
