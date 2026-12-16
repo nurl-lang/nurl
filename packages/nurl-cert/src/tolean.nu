@@ -4481,6 +4481,13 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
+    ? & ( __eq f `nurl_read_line` ) == n 0 {
+        // (AGORA-1187) a line of stdin: a fresh string
+        // (B.nurl_read_line_refines); the input the values mode does not carry
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `a line of stdin (values)` ) } } {}
+        = x ( __xf t x )
+        ^ ( __ok ( __new_s m t x `.new .int` rest ) )
+    } {}
     ? & ( __eq f `nurl_read_file` ) == n 1 {
         // (AGORA-1187) a file's text: a fresh string, its path read first,
         // checked live (B.nurl_read_file_refines; an error ends the
@@ -8739,7 +8746,7 @@ $ `coreir.nu`
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
-    ? ( __eq f `nurl_read_file` ) { ^ T } {}
+    ? | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) { ^ T } {}
     ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )

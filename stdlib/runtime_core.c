@@ -833,10 +833,14 @@ long long nurl_read_int(void) {
 /* Read a line from stdin, strip trailing '\n'. Always returns a heap-owned
  * string. On EOF with no bytes read, returns "" and raises the EOF flag. */
 static int g_stdin_eof_flag = 0;
+/* The line's buffer is the runtime's (nurl_alloc / nurl_realloc), as every
+ * owned string is: the caller releases it through nurl_free, and the
+ * allocation counters see both ends (B.nurl_read_line_refines models it
+ * so). At the end of input it is a block holding only its NUL. */
 const char* nurl_read_line(void) {
     size_t cap = 128, len = 0;
-    char *buf = (char*)malloc(cap);
-    if (!buf) return strdup("");
+    char *buf = (char*)nurl_alloc((long long)cap);
+    if (!buf) nurl__oom((unsigned long long)cap);
     int got_any = 0;
     int c;
     NURL__IN_BEGIN(con);
@@ -845,18 +849,14 @@ const char* nurl_read_line(void) {
         if (c == '\n') break;
         if (len + 2 > cap) {
             cap *= 2;
-            char *nb = (char*)realloc(buf, cap);
-            if (!nb) { NURL__IN_END(con); free(buf); return strdup(""); }
+            char *nb = (char*)nurl_realloc(buf, (long long)cap);
+            if (!nb) { NURL__IN_END(con); nurl__oom((unsigned long long)cap); }
             buf = nb;
         }
         buf[len++] = (char)c;
     }
     NURL__IN_END(con);
-    if (c == EOF && !got_any) {
-        g_stdin_eof_flag = 1;
-        free(buf);
-        return strdup("");
-    }
+    if (c == EOF && !got_any) g_stdin_eof_flag = 1;
     buf[len] = '\0';
     return buf;
 }

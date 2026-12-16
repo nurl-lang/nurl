@@ -3109,6 +3109,18 @@ theorem nurl_read_file_refines : Refines (fun a => .letv a.x (.new .int) a.rest)
   show b < r.1.nid
   have := hs.2 b hb; omega
 
+/-- (AGORA-1187) `nurl_read_line` (`runtime_core.c`): a line of stdin read
+    into a fresh block through `nurl_alloc` (grown through `nurl_realloc`),
+    its bytes and then a NUL; at the end of input a block holding only its
+    NUL. The text is its bytes up to the first NUL, the block may hold more
+    after it, as `nurl_read_file`'s (`textJunkM`). -/
+def nurlReadLineOp (_ : Operands) (s : FloatSt × List Nat) : Option (Heap Nat × Nat) :=
+  textJunkM s.1.h s.1.t s.2
+
+/-- `nurl_read_line`, against A2's step: as `nurl_read_file`'s. -/
+theorem nurl_read_line_refines : Refines (fun a => .letv a.x (.new .int) a.rest) readFilePre
+    nurlReadLineOp readFilePost := nurl_read_file_refines
+
 /-- (AGORA-1187) `nurl_argv_count` (`runtime_core.c` §4): the number of
     arguments the process was given, `g_argc`, read; nothing of the heap read
     or changed. Its state is that number. -/
@@ -3269,7 +3281,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing", .proved (.of chan_try_recv_refines)⟩,
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .proved (.of chan_close_refines)⟩,
-  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float, nurl_argv_get and nurl_argv_count proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
+  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float, nurl_argv_get, nurl_argv_count, nurl_read_file and nurl_read_line proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
@@ -3320,6 +3332,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/slice.nu over libc strlen: the text's pointer and its length, every read inside its block, heap unchanged (owned text is handed to it as a view first)", .proved (.of slice_of_str_refines)⟩,
   ⟨"nurl_read_file", false, "(.letv x (.new .int) rest)", "B.nurl_read_file_refines", .proved,
     "C runtime (stdlib/runtime_core.c): one fresh block, through nurl_alloc, of the file's bytes and a NUL, the text its bytes up to the first NUL; every other block as it was; on an open or read error the process ends (its path is read by a statement before this one)", .proved (.of nurl_read_file_refines)⟩,
+  ⟨"nurl_read_line", false, "(.letv x (.new .int) rest)", "B.nurl_read_line_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): one fresh block, through nurl_alloc, of a line of stdin and a NUL (only the NUL at the end of input), the text its bytes up to the first NUL; every other block as it was", .proved (.of nurl_read_line_refines)⟩,
   ⟨"nurl_argv_count", false, "(.letv x (.expr .any) rest)", "B.nurl_argv_count_refines", .proved,
     "C runtime (stdlib/runtime_core.c): the number of arguments the process was given, heap unchanged", .proved (.of nurl_argv_count_refines)⟩,
   ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat3_refines", .proved,

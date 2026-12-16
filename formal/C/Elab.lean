@@ -1285,6 +1285,9 @@ example : argvCountB = bytesOf "nurl_argv_count" := by decide +kernel
 /-- (AGORA-1187) `nurl_read_file`. -/
 def readFileB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 102, 105, 108, 101]
 example : readFileB = bytesOf "nurl_read_file" := by decide +kernel
+/-- (AGORA-1187) `nurl_read_line`. -/
+def readLineB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 108, 105, 110, 101]
+example : readLineB = bytesOf "nurl_read_line" := by decide +kernel
 def strCat3B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 51]
 def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 116, 52]
 def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
@@ -1372,7 +1375,7 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     vecReserveB, vecShrinkB, vecSetB, vecPutB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
-    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB], []),
+    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB], []),
   (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
@@ -1401,7 +1404,7 @@ example : intrinsicExact = [
     "nurl_str_eq", "nurl_str_int", "nurl_eprintln", "nurl_eprint", "nurl_print_int",
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
-    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "string_data", "string_from", "string_len",
+    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "string_data", "string_from", "string_len",
     "string_push_str", "string_push_char", "string_free", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
@@ -4350,6 +4353,13 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let (p0, st) ← readWrap c o0 (newS c x .int rest)
       let (p1, st') ← readWrap c o1 st
       pure (p0 ++ p1, st')
+    | _ => M.fail
+  else if fb == readLineB then
+    -- (AGORA-1187) a line of stdin: a fresh string (`B.nurl_read_line_refines`)
+    match ops with
+    | [] => do
+      let x ← xfS x0
+      pure ([], newS c x .int rest)
     | _ => M.fail
   else if fb == readFileB then
     -- (AGORA-1187) a file's text: a fresh string, its path read first,

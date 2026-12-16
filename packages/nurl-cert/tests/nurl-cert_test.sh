@@ -1977,6 +1977,16 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/roj.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("pick","size","main")) else 1)' "$NC/recursive_owner_joined.cert/manifest.json"
 then ok "an owner of a recursive type joined before its value: .undef of it, every function proved (AGORA-1187)"
 else bad "an owner of a recursive type joined (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/roj.out"; fi
+# (AGORA-1187) Lines of stdin read until an empty one: nurl_read_line, a
+# proved row (a fresh string through nurl_alloc); every function proved, the
+# term the kernel's own (before: "call of nurl_read_line, not in the program").
+cp packages/nurl-cert/tests/stdin_lines_counted.nu "$NC/"
+"$C" certify "$NC/stdin_lines_counted.nu" "${CA[@]}" > "$NC/slc.out" 2>&1; crc=$?
+"$C" verify "$NC/stdin_lines_counted.cert" --formal "$ROOT/formal" > "$NC/slc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/slc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/slc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("count_bytes","main")) else 1)' "$NC/stdin_lines_counted.cert/manifest.json"
+then ok "lines of stdin read with nurl_read_line, a proved row: every function proved (AGORA-1187)"
+else bad "lines of stdin read (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/slc.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
