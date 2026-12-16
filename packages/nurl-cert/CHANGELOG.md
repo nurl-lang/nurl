@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`fmodel` proves the equation of a recursive function that binds a literal** (AGORA-1296). The induction's statement already carried the store's block premises (`hsb`, `hids`), but the proof never introduced them, and its own call went through `call_step`. It now introduces them, and a call of a function whose equation takes them is taken by `call_step_s`, the function's own included. The refusal "its own call in a body whose equation takes its store's blocks" is gone.
+
+### Added
+
 - **`fmodel` proves the equation of a function that pushes to a `Vec` beside a literal** (AGORA-1296). It took Lean 560 s and 28.6 GB, refused; now 9.2 s and 1.9 GB. The shared simp set reads a `Vec` through `F.ownVec` and `F.takeVal`, and computes a drop's element check by `List.all_cons` and `List.all_nil` instead of turning it into a `∀` (`-List.all_eq_true`). The whole `fmodel` corpus runs in 1,403 s, against 1,519 s.
 
 ### Added
