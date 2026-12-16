@@ -377,22 +377,30 @@ $ `tolean.nu`
 // variable (`(.var X)`: a copy, a move, an alias)? Its sweep would then run
 // at that binding's end too, over a store F.sweepL_slit_alloc does not state.
 @ __fm_lit_copied String vt → b {
-    : i a ( nurl_str_find ( string_data vt ) ` (.slit ` )
-    ? < a 0 { ^ F } {}
-    // (the binding's variable: the word before ` (.slit `, after `(.letv `)
-    : String head ( string_substr vt 0 a )
-    : ~ i l -1
+    // (every literal the term binds: `(.letv X (.slit …` for each)
     : ~ i from 0
-    : ~ b more T
-    ~ more {
-        : String tail ( string_substr head from - ( string_len head ) from )
-        : i f ( nurl_str_find ( string_data tail ) `(.letv ` )
-        ? < f 0 { = more F } { = l + from f = from + + from f 1 }
+    ~ T {
+        : String tail ( string_substr vt from - ( string_len vt ) from )
+        : i a0 ( nurl_str_find ( string_data tail ) ` (.slit ` )
+        ? < a0 0 { ^ F } {}
+        : i a + from a0
+        // (the binding's variable: the word after the last `(.letv ` before it)
+        : String head ( string_substr vt 0 a )
+        : ~ i l -1
+        : ~ i f0 0
+        : ~ b more T
+        ~ more {
+            : String t2 ( string_substr head f0 - ( string_len head ) f0 )
+            : i f ( nurl_str_find ( string_data t2 ) `(.letv ` )
+            ? < f 0 { = more F } { = l + f0 f = f0 + + f0 f 1 }
+        }
+        ? < l 0 { ^ T } {}
+        : String x ( string_substr head + l 7 - ( string_len head ) + l 7 )
+        : String pat ( string_from `(.var ` ) ( string_push_str pat ( string_data x ) ) ( string_push_str pat `)` )
+        ? >= ( nurl_str_find ( string_data vt ) ( string_data pat ) ) 0 { ^ T } {}
+        = from + a 1
     }
-    ? < l 0 { ^ T } {}
-    : String x ( string_substr head + l 7 - ( string_len head ) + l 7 )
-    : String pat ( string_from `(.var ` ) ( string_push_str pat ( string_data x ) ) ( string_push_str pat `)` )
-    ^ >= ( nurl_str_find ( string_data vt ) ( string_data pat ) ) 0
+    ^ F
 }
 
 // Which functions' equations take their store's blocks as premises: those
