@@ -771,6 +771,47 @@ theorem BlkSplit.side {n : Nat} {M : Mem} {d a : Nat} (h : BlkSplit n M.blk) (hd
   · have := hlo d hdi; omega
   · have := hhi a hai; omega
 
+/-- **A run's blocks, from the store it began with** (AGORA-1296): each
+    block of `B` is one of `B0`'s, as it was, or owns only addresses at or
+    above `n` (the first store's next fresh address: one the run made). A
+    function's frame (`F.Frame`) states it of its whole run, so a caller's
+    literal, swept after a call, still frees none of the caller's store. -/
+def BlkFrom (n : Nat) (B0 B : Nat → Option Blk) : Prop :=
+  ∀ k bl, B k = some bl → B0 k = some bl ∨ ∀ i ∈ bl.tree.ids, n ≤ i
+
+theorem BlkFrom.refl (n : Nat) (B : Nat → Option Blk) : BlkFrom n B B :=
+  fun _ _ h => .inl h
+
+theorem BlkFrom.upd {n : Nat} {B0 f : Nat → Option Blk} {x : Nat} {Bl : Blk}
+    (h : BlkFrom n B0 f) (hB : ∀ i ∈ Bl.tree.ids, n ≤ i) :
+    BlkFrom n B0 (A2.upd f x (some Bl)) := by
+  intro k bl hk
+  unfold A2.upd at hk
+  split at hk
+  · cases hk; exact .inr hB
+  · exact h k bl hk
+
+theorem BlkFrom.sweep {n : Nat} {B0 : Nat → Option Blk} {old : Option Slot} {M : Mem}
+    (h : BlkFrom n B0 M.blk) : BlkFrom n B0 (sweepL old M).blk :=
+  fun k bl hk => h k bl (sweepL_blk_some hk)
+
+/-- A run after a run: the second's blocks, from the first's start, as the
+    second began at or above the first's next fresh address. -/
+theorem BlkFrom.trans {n n' : Nat} {B0 B1 B2 : Nat → Option Blk}
+    (h12 : BlkFrom n' B1 B2) (h01 : BlkFrom n B0 B1) (hn : n ≤ n') : BlkFrom n B0 B2 := by
+  intro k bl hk
+  rcases h12 k bl hk with h1 | hf
+  · exact h01 k bl h1
+  · exact .inr (fun i hi => Nat.le_trans hn (hf i hi))
+
+/-- The split of a store's blocks, past a run that began at or above it. -/
+theorem BlkSplit.of_from {n n0 : Nat} {B0 B : Nat → Option Blk}
+    (hf : BlkFrom n0 B0 B) (hs : BlkSplit n B0) (hn : n ≤ n0) : BlkSplit n B := by
+  intro k bl hk
+  rcases hf k bl hk with h0 | hfr
+  · exact hs k bl h0
+  · exact .inr (fun i hi => Nat.le_trans hn (hfr i hi))
+
 /-- The split of a store's blocks at any address at or above its next fresh
     one (each block's addresses are all below it). -/
 theorem BlkSplit.base_le {m : Mem} {n : Nat}
