@@ -3349,6 +3349,10 @@ def undefTy : Ty → Bool
   | .vec t => undefTy t
   | .prod a b => undefTy a && undefTy b
   | .sum a b => undefTy a && undefTy b
+  -- (AGORA-1187) a recursive type of such parts (`__undef_ty`)
+  | .mus a b => undefTy a && undefTy b
+  | .mup a b => undefTy a && undefTy b
+  | .rv => true
   | _ => false
 
 -- (a join of text, a `Vec` of numbers, is one; a join that holds a view, a

@@ -1966,6 +1966,17 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/nlj.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("kind_name","level","main")) else 1)' "$NC/nested_literal_join.cert/manifest.json"
 then ok "raw text chosen among literals by nested ifs: a view of static text, every function proved (AGORA-1187)"
 else bad "nested joins of literals (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/nlj.out"; fi
+# (AGORA-1187) An owner of a recursive type declared before its value, the
+# join of `??` arms: `.undef` of the recursive type; every function proved
+# (before: "an owner bound before its value"; C.Elab takes no recursive
+# type, so the term is the translator's).
+cp packages/nurl-cert/tests/recursive_owner_joined.nu "$NC/"
+"$C" certify "$NC/recursive_owner_joined.nu" "${CA[@]}" > "$NC/roj.out" 2>&1; crc=$?
+"$C" verify "$NC/recursive_owner_joined.cert" --formal "$ROOT/formal" > "$NC/roj.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/roj.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("pick","size","main")) else 1)' "$NC/recursive_owner_joined.cert/manifest.json"
+then ok "an owner of a recursive type joined before its value: .undef of it, every function proved (AGORA-1187)"
+else bad "an owner of a recursive type joined (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/roj.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?

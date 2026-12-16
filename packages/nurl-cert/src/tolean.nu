@@ -2519,7 +2519,9 @@ $ `coreir.nu`
             ~ & < z n & & != ( slice_byte t z ) 40 != ( slice_byte t z ) 41 != ( slice_byte t z ) 32 { = z + z 1 }
             : String w ( string_new )
             ( string_push_window w t k - z k )
-            ? ! | | ( nc_is w `.int` ) ( nc_is w `.vec` ) | ( nc_is w `.prod` ) ( nc_is w `.sum` ) { ^ F } {}
+            // (AGORA-1187: and a recursive type's, `.mus` / `.mup` of such
+            // parts, `.rv` the type itself)
+            ? ! | | | ( nc_is w `.int` ) ( nc_is w `.vec` ) | ( nc_is w `.prod` ) ( nc_is w `.sum` ) | | ( nc_is w `.mus` ) ( nc_is w `.mup` ) ( nc_is w `.rv` ) { ^ F } {}
             = k z
         }
     }
