@@ -402,6 +402,12 @@ $ `coreir.nu`
     // parameter the function does not take as `sink`, never owned or
     // copied by the environment)
     ( Vec ( Vec i ) ) lendcap
+    // AGORA-1187: per closure code, its static captures (`__stat_caps`):
+    // raw text every literal of it takes from an immutable binding of a
+    // literal, which nurlc binds to the literal's constant and copies into
+    // the environment as that pointer: a view of static text the
+    // environment holds by value, `(.slice .int)`
+    ( Vec ( Vec i ) ) statcap
     // AGORA-1293: per program function, its closure values a library
     // function takes over to keep (`__cell_scan`): of class `send`, as a
     // closure held in a cell's payload is
@@ -499,6 +505,9 @@ $ `coreir.nu`
     // (AGORA-1187) the function's slice literals of numbers and their
     // bindings, each an owner of its buffer (__slice_lits)
     ( Vec i ) slo
+    // (AGORA-1187) the function's slice parameters of numbers it only reads
+    // an element or the length of (__slice_param_ok): views, `.slice .int`
+    ( Vec i ) slp
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -565,14 +574,15 @@ $ `coreir.nu`
 // AGORA-1243: is variable `id` raw text nurlc binds a literal's constant to,
 // untracked (nurlc.nu's gen_let: only a mutable binding, flag 1, gets an
 // `nurl_strdup` copy of a literal, and CPCOPY 512 marks one codegen copied)?
-// A named binding, `i8*`, that no closure literal of the function captures:
-// a capture is no view (C.capOKB), so a captured one keeps its owned buffer.
+// A named binding, `i8*`, that no closure literal of the function captures,
+// but as a static capture (AGORA-1187, `__stat_caps`): any other capture is
+// no view (C.capOKB), so a binding captured so keeps its owned buffer.
 // (C.Elab's litViewB.)
 @ __lit_view TlMod m i p i id → b {
     ? ! ( __vhas m p id ) { ^ F } {}
     : i fl ( __vflags_raw m p id )
     ? ! g_tl_static { ^ F } {}
-    ^ & & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512 ! ( __lit_captured m p id )
+    ^ & & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512 ( __lit_capt_static m p id )
 }
 
 // (AGORA-1187) Is `id` the join of a `?` / `??` of raw text whose every
@@ -652,6 +662,46 @@ $ `coreir.nu`
                 ? & & ! okv deeper ( __vref w3 ) {
                     : i jv ( __nid ( string_data ( __from w3 1 ) ) )
                     = okv & != jv id ( __in prev jv )
+                } {}
+                ? ! okv { ^ F } {}
+                = nasg + nasg 1
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ & & decl > nasg 0 ! ( __lit_captured m p id )
+}
+
+// (AGORA-1187) Is `id` a join of views: raw text a `let id none` declares
+// once, whose every arm gives it a literal or a binding that is a view
+// (`t.views`, raw text of no owner's of its own), and no closure captures?
+// nurlc's slot holds the address an arm stores, copies nothing and frees
+// nothing: a view, of static text or of what that arm's view views. (Not
+// static: a join of literals, __lit_join, is.) (C.Elab's viewJoinB.)
+@ __view_join TlMod m inout TlSt t i id → b {
+    : i p . t p
+    ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
+    ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ b decl F
+    : ~ i nasg 0
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? > nw 1 {
+            : s w0 ( __wd m p l 0 )
+            : s w1 ( __wd m p l 1 )
+            ? & ( __eq w0 `let` ) == ( __nid w1 ) id {
+                ? | decl | < nw 3 ! ( __eq ( __wd m p l 2 ) `none` ) { ^ F } {}
+                = decl T
+            } {}
+            ? & & ( __eq w0 `assign` ) ( __vref w1 ) == ( __nid ( string_data ( __from w1 1 ) ) ) id {
+                ? | < nw 4 ! ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
+                : s w3 ( __wd m p l 3 )
+                : ~ b okv ( __eq w3 `c` )
+                ? & ! okv ( __vref w3 ) {
+                    : i jv ( __nid ( string_data ( __from w3 1 ) ) )
+                    = okv & != jv id ( __in . t views jv )
                 } {}
                 ? ! okv { ^ F } {}
                 = nasg + nasg 1
@@ -756,6 +806,150 @@ $ `coreir.nu`
     }
     ^ F
 }
+
+// (AGORA-1187) Does every closure literal of function `p` that captures
+// `id`, or a binding a `let … use` chain gives `id`'s value, capture `id`
+// itself as a static capture of its code (`__stat_cap`)? (C.Elab's
+// litCaptStaticB.)
+@ __lit_capt_static TlMod m i p i id → b {
+    : ( Vec i ) al ( __lit_aliases m p id )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & & > nw 5 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+            : i q ( __mget . m names ( __wd m p l 3 ) )
+            : ( Vec i ) ck ? >= q 0 ( __cap_ids m q ) ( vec_new [i] )
+            : ~ i a 5
+            ~ < a nw {
+                : s w ( __wd m p l a )
+                ? ( __vref w ) {
+                    : i y ( __pint_from w 1 )
+                    ? ( __in al y ) {
+                        ? | | != y id < q 0 >= - a 5 ( vec_len [i] ck ) { ^ F } {}
+                        ? ! ( __stat_cap m q ( vec_at [i] ck - a 5 ) ) { ^ F } {}
+                    } {}
+                } {}
+                = a + a 1
+            }
+        } {}
+        = l + l 1
+    }
+    ^ T
+}
+
+// The captures of closure code `q` (its variables of kind 3), in order.
+@ __cap_ids TlMod m i q → ( Vec i ) {
+    : ( Vec i ) ids ( __ids_sorted m q )
+    : ( Vec i ) ck ( vec_new [i] )
+    : i ni ( vec_len [i] ids )
+    : ~ i j 0
+    ~ < j ni { ? == ( __vkind m q ( vec_at [i] ids j ) ) 3 { ( vec_push [i] ck ( vec_at [i] ids j ) ) } {} = j + j 1 }
+    ^ ck
+}
+
+// (AGORA-1187) Is `id` a binding of function `p` nurlc binds to a literal's
+// constant: named, immutable raw text with no copy of its own (__lit_view's
+// flags), whose one `let` is `let id use c` and which nothing assigns?
+// (C.Elab's litBoundB.)
+@ __lit_bound TlMod m i p i id → b {
+    ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
+    : i fl ( __vflags_raw m p id )
+    ? ! & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512 { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i nb 0
+    : ~ b lit F
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? > nw 1 {
+            : s w0 ( __wd m p l 0 )
+            ? & ( __eq w0 `let` ) == ( __nid ( __wd m p l 1 ) ) id {
+                = nb + nb 1
+                ? & >= nw 4 & ( __eq ( __wd m p l 2 ) `use` ) ( __eq ( __wd m p l 3 ) `c` ) { = lit T } {}
+            } {}
+            ? & ( __eq w0 `assign` ) ( __is_v ( __wd m p l 1 ) id ) { ^ F } {}
+        } {}
+        = l + l 1
+    }
+    ^ & lit == nb 1
+}
+
+// AGORA-1187: each closure code's static captures (TlMod.statcap): a
+// capture of raw text (`i8*`) that every literal of the code takes from a
+// binding of its function nurlc binds to a literal's constant
+// (`__lit_bound`), or from a raw string parameter of it (not a closure's
+// code) that it only reads (`__view_param`), where the code is no spawned one (a `send` environment
+// holds no view) and no run-once one, holds no lending capture there, and
+// neither takes the capture by pointer (flag 8) nor changes it or gives it
+// a new value. nurlc's environment holds the constant's address, or the
+// parameter's: a view, by value, of static text or of what the parameter
+// views. (C.Elab's statCaps.)
+@ __stat_caps TlMod m → ( Vec ( Vec i ) ) {
+    : i nf ( vec_len [i] . m prog )
+    : ( Vec ( Vec i ) ) yes ( vec_new [( Vec i )] )
+    : ( Vec ( Vec i ) ) no ( vec_new [( Vec i )] )
+    : ~ i p 0
+    ~ < p nf { ( vec_push [( Vec i )] yes ( vec_new [i] ) ) ( vec_push [( Vec i )] no ( vec_new [i] ) ) = p + p 1 }
+    = p 0
+    ~ < p nf {
+        : i nl ( __nl m p )
+        : ~ i l 0
+        ~ < l nl {
+            : i nw ( __nw m p l )
+            ? & & > nw 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+                : i q ( __mget . m names ( __wd m p l 3 ) )
+                ? >= q 0 {
+                    : ( Vec i ) ck ( __cap_ids m q )
+                    : i nck ( vec_len [i] ck )
+                    : b codeok & ! & . m threaded ( __in . m spawned q ) ! ( vec_at [b] . m takec q )
+                    : ~ i j 0
+                    ~ < j nck {
+                        : i k ( vec_at [i] ck j )
+                        ? ( __eq ( __vtyd m q k `` ) `i8*` ) {
+                            : s w ? < + 5 j nw ( __wd m p l + 5 j ) ``
+                            : ~ b st F
+                            ? & codeok ( __vref w ) {
+                                : i sid ( __pint_from w 1 )
+                                // (or a raw string parameter the function
+                                // only reads, a view: the environment holds
+                                // a copy of it, `retclo` where it is handed
+                                // back)
+                                : b vpar & & & ! ( __sw ( __name m p ) `__closure_` ) == ( __vkind m p sid ) 0 ( __eq ( __vtyd m p sid `` ) `i8*` ) ( __view_param m p sid )
+                                = st & & & & | ( __lit_bound m p sid ) vpar == 0 & ( __vflags m q k ) 8 ! ( __changes m q k ) ! ( __replaces m q k ) ! ( __lends_cap m q k )
+                            } {}
+                            : ( Vec i ) yq ( vec_clone [i] ( vec_at [( Vec i )] yes q ) )
+                            : ( Vec i ) nq ( vec_clone [i] ( vec_at [( Vec i )] no q ) )
+                            ? st {
+                                ? ! ( __in yq k ) { ( vec_push [i] yq k ) ( vec_set [( Vec i )] yes q yq ) } {}
+                            } {
+                                ? ! ( __in nq k ) { ( vec_push [i] nq k ) ( vec_set [( Vec i )] no q nq ) } {}
+                            }
+                        } {}
+                        = j + j 1
+                    }
+                } {}
+            } {}
+            = l + l 1
+        }
+        = p + p 1
+    }
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    = p 0
+    ~ < p nf {
+        : ( Vec i ) o ( vec_new [i] )
+        : ( Vec i ) yq ( vec_clone [i] ( vec_at [( Vec i )] yes p ) )
+        : i ny ( vec_len [i] yq )
+        : ~ i j 0
+        ~ < j ny { ? ! ( __in ( vec_at [( Vec i )] no p ) ( vec_at [i] yq j ) ) { ( vec_push [i] o ( vec_at [i] yq j ) ) } {} = j + j 1 }
+        ( vec_push [( Vec i )] out o )
+        = p + p 1
+    }
+    ^ out
+}
+
+// Is capture `k` of closure code `q` a static one (`__stat_caps`)?
+@ __stat_cap TlMod m i q i k → b { ^ & & >= q 0 < q ( vec_len [( Vec i )] . m statcap ) ( __in ( vec_at [( Vec i )] . m statcap q ) k ) }
 
 // fn["flags"].get(id, 0)
 @ __vflags TlMod m i p i id → i {
@@ -946,11 +1140,13 @@ $ `coreir.nu`
         } {}
         ? < z n { = a + z 1 } { = more F }
     }
-    // a raw string a closure hands back is a view or owned text by its use,
-    // which a closure type does not say; one it takes is lent (AGORA-1260:
-    // its interface's `.inp` view, as a function's raw parameter, where its
-    // codes' union says no code takes it over)
-    ? ( __eq ( string_data ( vec_at [String] all 0 ) ) `i8*` ) { ^ @ !b String { F ( __f1 `closure type %: a raw string result` ty ) } } {}
+    // a raw string a closure hands back is a view (AGORA-1187: its
+    // interface's result, which nurlc's caller copies, `__nurl_ownstr`;
+    // __callind) - in the values mode, which reads no such copy, not
+    // translated; one it takes is lent (AGORA-1260: its interface's `.inp`
+    // view, as a function's raw parameter, where its codes' union says no
+    // code takes it over)
+    ? & g_tl_vals ( __eq ( string_data ( vec_at [String] all 0 ) ) `i8*` ) { ^ @ !b String { F ( __f1 `closure type %: a raw string result` ty ) } } {}
     : i na ( vec_len [String] all )
     : ~ i k 0
     ~ < k na {
@@ -1067,6 +1263,10 @@ $ `coreir.nu`
 // it only binds, hands on, lends or drops is A2's (`.fn` inside a struct,
 // an enum or a Vec, `Ty.ok`), each closure the one package it is.
 : ~ b g_tl_cloval F
+// (AGORA-1187) T once __fn_sig_init has made the function's result a view
+// of the parameters its raw text points into (__rptr_lends): a stub's, which
+// __fn_stub takes
+: ~ b g_tl_rptr F
 
 @ __no_clo s ty → !v String {
     : b c \ ( __is_clo ty )
@@ -1181,6 +1381,16 @@ $ `coreir.nu`
 // Is `ty` a type the standard library defines (its `ty` line's `l`), or
 // one with no `ty` line? Its raw pointers are the library's to manage, not
 // views of text (AGORA-1101).
+// (AGORA-1299) Is `ty` the standard library's `Box T` (`%Box__T`, its `ty`
+// line's base `Box`, one type argument, the library's drops)?
+@ __std_box TlMod m s ty → b {
+    ? ! ( __sw ty `%Box__` ) { ^ F } {}
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ F } {}
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    ^ & & ( __eq ( string_data . ct base ) `Box` ) == ( vec_len [String] . ct targs ) 1 ( __has ( string_data . ct drops ) `l` )
+}
+
 @ __lib_ty TlMod m s ty → b {
     : i k ( core_ty_index . m ir ty )
     ? < k 0 { ^ T } {}
@@ -1314,6 +1524,9 @@ $ `coreir.nu`
 // (AGORA-1187) Is variable `k` of function `p` named by no statement but
 // the `let` that binds it: no word `v<k>` or `v<k>/…`, and no `drop k`?
 // (Each by the number its word parses to: `v01` names variable 1.)
+// (AGORA-1299) …but an option's `None` made of it, `let y agg F 1 vk` of an
+// option `y` (an early return `\` of a `None`): that `None` is made of a
+// temporary, its payload not read (__rhs's `agg`; C.Elab's payloadNoneB).
 @ __unnamed TlMod m i p i k → b {
     : i nl ( __nl m p )
     : ~ i l 0
@@ -1321,6 +1534,11 @@ $ `coreir.nu`
         : i nw ( __nw m p l )
         ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { ^ F } {}
         : ~ i j 0
+        ? & & >= nw 6 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `agg` ) & ( __eq ( __wd m p l 3 ) `F` ) ( __eq ( __wd m p l 4 ) `1` ) {
+            ? & ( __vref ( __wd m p l 5 ) ) >= ( __nid ( __wd m p l 1 ) ) 0 {
+                ? & == ( __pint_from ( __wd m p l 5 ) 1 ) k ( __opt_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) ) { = j 6 } {}
+            } {}
+        } {}
         ~ < j nw {
             : s w ( __wd m p l j )
             ? == ( __root_id w ) k { ^ F } {}
@@ -1329,6 +1547,31 @@ $ `coreir.nu`
         = l + l 1
     }
     ^ T
+}
+
+// (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), the `F`
+// side's payload of what `\` hands back early: bound by
+// `let k payload vY F 0` of a result `vY` (its error), or of an option `vY`
+// and named nowhere else but in an option's `None` made of it (__unnamed)?
+// __rhs binds it to that side (`.getl`: the error, or the `None` side's
+// number), whose type is `vY`'s to say, so its own is not asked. (C.Elab's
+// nonePayB.)
+@ __none_pay TlMod m i p i k → b {
+    ? ! ( __eq ( __vtyd m p k `-` ) `` ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ b found F
+    : ~ i l 0
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
+            ? & & ( __eq ( __wd m p l 4 ) `F` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) {
+                : s yty ( __vtyd m p ( __pint_from ( __wd m p l 3 ) 1 ) `` )
+                ? ( __is_result yty ) { ^ T } {}
+                ? ( __opt_ty yty ) { = found T } {}
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ & found ( __unnamed m p k )
 }
 
 @ __is_result s ty → b {
@@ -1581,7 +1824,9 @@ $ `coreir.nu`
     // %NetErr): an integer, its tag; not one with a destructor, which is
     // A2's `Ty.dtor` (below)
     ? & ( __scalar_enum m t2 ) ! ( __dtor_has m t2 ) { ^ @ !String String { T ( string_from `.int` ) } } {}
-    ? ( __sw t2 `%Vec__` ) {
+    // (AGORA-1299) the standard library's `Box T` (stdlib/core/box.nu): a
+    // block of one `T`, A2's `Vec` of one element (B.box_new_refines)
+    ? | ( __sw t2 `%Vec__` ) ( __std_box m t2 ) {
         : String inner ( __from t2 6 )
         \ ( __no_clo ( string_data inner ) )
         // (AGORA-1187: a data enum met again below holds its own type
@@ -1767,7 +2012,8 @@ $ `coreir.nu`
 @ __lends_cap TlMod m i q i k → b { ^ & & >= q 0 < q ( vec_len [( Vec i )] . m lendcap ) ( __in ( vec_at [( Vec i )] . m lendcap q ) k ) }
 
 // cap_ty: a capture by value's A2 type, where the translation follows it:
-// a number, or a buffer of numbers (a String, a `Vec` of numbers).
+// a number, a buffer of numbers (a String, a `Vec` of numbers), or a
+// buffer of such buffers (a `Vec` of Strings).
 // A3: a spawned closure's capture may also be a channel's share
 // (`lk …`), held by value (the spawned code `q`). (AGORA-1293) And a
 // library handle's share (`cell …`, a `TcpConn`, a `PNCounter`): captured
@@ -1775,7 +2021,7 @@ $ `coreir.nu`
 // core IR does not show), a share A2 types like any owner of it.
 @ __cap_ty TlMod m inout TlSt t i q s ty → !String String {
     : String lt \ ( __lean_ty m t ty )
-    ? | ( __eq ( string_data lt ) `.int` ) ( __eq ( string_data lt ) `(.vec .int)` ) { ^ @ !String String { T lt } } {}
+    ? | | ( __eq ( string_data lt ) `.int` ) ( __eq ( string_data lt ) `(.vec .int)` ) ( __eq ( string_data lt ) `(.vec (.vec .int))` ) { ^ @ !String String { T lt } } {}
     ? & & . m threaded ( __in . m spawned q ) ( __sw ( string_data lt ) `(.lk ` ) { ^ @ !String String { T lt } } {}
     ? ( __sw ( string_data lt ) `(.cell ` ) { ^ @ !String String { T lt } } {}
     ^ @ !String String { F ( __f1 `a capture of type %` ty ) }
@@ -1789,6 +2035,8 @@ $ `coreir.nu`
 // named_cap: is capture `k` of closure code `q` one by name? A buffer is,
 // unless its env owns it (CORE_VF_ENVOWN, 2048: AGORA-978).
 @ __named_cap TlMod m inout TlSt t i q i k → !b String {
+    // (AGORA-1187: a static capture is held by value, __stat_caps)
+    ? ( __stat_cap m q k ) { ^ @ !b String { T F } } {}
     : b bn \ ( __by_name m t q ( __vty m q k ) )
     ^ @ !b String { T & bn == 0 & ( __vflags m q k ) 2048 }
 }
@@ -1837,7 +2085,7 @@ $ `coreir.nu`
 @ __cap_mode TlMod m inout TlSt t i q i k → !String String {
     ? & == 0 & ( __vflags m q k ) 8 ! ( __changes m q k ) { ^ @ !String String { T ( string_from `.inp` ) } } {}
     : String c \ ( __cap_ty m t q ( __vty m q k ) )
-    ? ! ( __eq ( string_data c ) `(.vec .int)` ) { ^ @ !String String { F ( __u m q `a number capture taken by pointer` ) } } {}
+    ? ! ( __sw ( string_data c ) `(.vec ` ) { ^ @ !String String { F ( __u m q `a number capture taken by pointer` ) } } {}
     ? ( __replaces m q k ) { ^ @ !String String { T ( string_from `(.inout .replace)` ) } } {}
     ^ @ !String String { T ( string_from `(.inout .drop)` ) }
 }
@@ -2015,7 +2263,8 @@ $ `coreir.nu`
             // (AGORA-1187) the join of raw text whose arms are literals
             ? & & ! hit >= nw 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `none` ) {
                 : i jv ( __pint ( __wd m p l 1 ) )
-                ? ( __lit_join m p jv ) {
+                // (or of views: __view_join)
+                ? | ( __lit_join m p jv ) ( __view_join m t jv ) {
                     = v jv
                     = hit T
                 } {}
@@ -2226,6 +2475,27 @@ $ `coreir.nu`
                     } {}
                 } {}
             } {}
+            // (AGORA-1187) a join of views given a value (`assign vJ use …`,
+            // `J` a view, __view_vars' join): a copy, a view of what the
+            // value views (C.Elab's viewEdges)
+            ? & & >= nw 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __vref ( __wd m p l 1 ) ) ( __eq ( __wd m p l 2 ) `use` ) {
+                : i jv ( __pint_from ( __wd m p l 1 ) 1 )
+                ? & ! ( __in out jv ) ( __in . t views jv ) {
+                    : ~ b ahit F
+                    : ~ i a 3
+                    ~ & < a nw ! ahit {
+                        : i ra ( __root_id ( __wd m p l a ) )
+                        // (a copy: through a variable other than `k`, whose
+                        // own drop, a view's, releases nothing of it)
+                        ? & & >= ra 0 != ra k ( __in out ra ) { = ahit T } {}
+                        = a + a 1
+                    }
+                    ? ahit {
+                        ( vec_push [i] out jv )
+                        = changed T
+                    } {}
+                } {}
+            } {}
             = l + l 1
         }
     }
@@ -2241,6 +2511,7 @@ $ `coreir.nu`
         : String el ( __lit_slice_el m t ( __vty m . t p k ) )
         ^ @ !String String { T ( __f1 `(.vec %)` ( string_data el ) ) }
     } {}
+    ? ( __in . t slp k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
     // AGORA-1054: a lending capture is a view of its literal's parameter
     ? & & . t closure == ( __vkind m . t p k ) 3 ( __lends_cap m . t p k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
     // AGORA-1054: a run-once closure's value is of its interface's type
@@ -2281,12 +2552,59 @@ $ `coreir.nu`
 }
 
 // edit_through: a change of `y`'s elements: through `y` itself when it
-// is a loop's borrowed element, else through a borrow of `y`.
-@ __edit_through inout TlSt t i y s op → String {
+// is a loop's borrowed element, else through a borrow of `y`. (AGORA-1298)
+// A borrow of the frame's own buffer (`fr`: `__own_fresh`) is a fresh one:
+// the change is `edit false`, no change through a borrow its callers see
+// (A2's `FreshSrc`, `Stmt.hasThru`).
+@ __edit_through inout TlSt t i y s op b fr → String {
     ? ( __in . t elems y ) { ^ ( __f2 `(.edit true % %)` ( string_data ( __ns y ) ) op ) } {}
     : i b ( __fresh t )
     : String bs ( __ns b )
-    ^ ( __f4 `(.letv % (.borrow %) (.edit true % %))` ( string_data bs ) ( string_data ( __ns y ) ) ( string_data bs ) op )
+    ^ ( __f5 `(.letv % (.borrow %) (.edit % % %))` ( string_data bs ) ( string_data ( __ns y ) ) ? fr `false` `true` ( string_data bs ) op )
+}
+
+// (AGORA-1298) Is the operand `op` (`v<k>`) of the function being
+// translated its frame's own buffer: a `sink` or `inout` parameter (flags
+// 4 / 2), or a local whose one `let` makes a fresh buffer (`string_from`,
+// `string_new`, `string_with_cap`, `vec_new__…`, `vec_with_cap__…`) or
+// moves in one a temporary so made holds, and which
+// nothing assigns? A borrow of it is fresh (A2's `FreshSrc`). (C.Elab's
+// ownFreshB.)
+@ __own_fresh TlMod m i p s op → b {
+    ? ! ( __vref op ) { ^ F } {}
+    ^ ( __own_fresh_d m p ( __pint_from op 1 ) 2 )
+}
+
+@ __own_fresh_d TlMod m i p i k i d → b {
+    ? ! ( __vhas m p k ) { ^ F } {}
+    : i kd ( __vkind m p k )
+    ? == kd 0 { ^ != 0 & ( __vflags m p k ) 6 } {}
+    ? | | == d 0 < kd 1 > kd 2 { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i nb 0
+    : ~ b ok F
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? > nw 1 {
+            : s w0 ( __wd m p l 0 )
+            ? & ( __eq w0 `assign` ) ( __is_v ( __wd m p l 1 ) k ) { ^ F } {}
+            ? & ( __eq w0 `let` ) == ( __nid ( __wd m p l 1 ) ) k {
+                = nb + nb 1
+                ? >= nw 4 {
+                    : s w2 ( __wd m p l 2 )
+                    : s w3 ( __wd m p l 3 )
+                    ? & ( __eq w2 `call` ) | | | | ( __eq w3 `string_from` ) ( __eq w3 `string_new` ) ( __eq w3 `string_with_cap` ) ( __sw w3 `vec_new__` ) ( __sw w3 `vec_with_cap__` ) { = ok T } {}
+                    ? & ( __eq w2 `use` ) ( __vref w3 ) {
+                        : i j ( __pint_from w3 1 )
+                        ? & & ( __vhas m p j ) == ( __vkind m p j ) 2 ( __own_fresh_d m p j - d 1 ) { = ok T } {}
+                    } {}
+                } {}
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ & ok == nb 1
 }
 
 // field_temp: `v/f`, the field read into a temporary through the pairs;
@@ -2818,7 +3136,8 @@ $ `coreir.nu`
                 // literal's address, which no reader sees (the join is read
                 // after its arms), so an empty static block stands for it
                 // until an arm gives it its own, `Rhs.slit`
-                ? & ( __in . t views dest ) ( __lit_join m p dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
+                // (and a join of views, __view_join: its arms copy a view in)
+                ? & ( __in . t views dest ) | ( __lit_join m p dest ) ( __view_join m t dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
                 ? | g_tl_vals ! ( __undef_ty ( string_data lt ) ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
                 // (raw text joined before its value otherwise: not an
                 // owner's; C.Elab's `rhsNone` is the same rule)
@@ -2848,13 +3167,29 @@ $ `coreir.nu`
         // AGORA-1252: with its bytes, in both modes, where the IR has them
         // (AGORA-1187: and an arm's literal given to a join of literals,
         // __lit_join)
-        ? & ( __in . t views dest ) | ! assign ( __lit_join m p dest ) {
+        ? & ( __in . t views dest ) | | ! assign ( __lit_join m p dest ) ( __view_join m t dest ) {
             ^ @ !String String { T ( __f1 `.slit %` ? == 0 ( string_len bs ) `[]` ( string_data bs ) ) }
         } {}
         // a literal: its own copy of the text (values, AGORA-1117: of its
         // bytes)
         ? g_tl_vals { ^ @ !String String { T ( __f1 `.text [.lit %]` ( string_data bs ) ) } } {}
         ^ @ !String String { T ( string_from `.new .int` ) }
+    } {}
+    ? & ( __eq k `use` ) ( __in . t slp ( __place_id w1 ) ) {
+        // (AGORA-1187) a slice parameter of numbers: its length, or an
+        // element read bounds-checked at an index the IR does not carry
+        // (__slice_param_ok)
+        : i y ( __var t ( __place_id w1 ) )
+        ? ( __ew w1 `/length` ) { ^ @ !String String { T ( __f1 `.expr (.slen %)` ( string_data ( __ns y ) ) ) } } {}
+        // (the values mode has no read of a view's element, `.sat`: not
+        // translated there)
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `an element read of a slice parameter (values)` ) } } {}
+        ^ @ !String String { T ( __f1 `.sat % .any` ( string_data ( __ns y ) ) ) }
+    } {}
+    ? & & ( __eq k `use` ) ( __ew w1 `/length` ) ( __in . t slo ( __place_id w1 ) ) {
+        // (AGORA-1187) a slice literal's length: its buffer's
+        : i y ( __var t ( __place_id w1 ) )
+        ^ @ !String String { T ( __f1 `.expr (.len %)` ( string_data ( __ns y ) ) ) }
     } {}
     ? & & ( __eq k `use` ) ( __ew w1 `/*` ) ( __in . t slo ( __place_id w1 ) ) {
         // (AGORA-1187) an element of a slice literal's buffer, a number:
@@ -2934,6 +3269,11 @@ $ `coreir.nu`
             // (AGORA-1187) a join of literals given another one's value: a
             // copy of a view of static text (__lit_join_d)
             ? & & & assign y_s != dest ( __nil ) & ( __lit_join m p dest ) ( __lit_join m p y ) {
+                ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns ( __var t y ) ) ) ) }
+            } {}
+            // (AGORA-1187) a join of views given a view's value: a copy of the
+            // view (__view_join)
+            ? & & & assign y_s != dest ( __nil ) & ( __view_join m t dest ) ( __in . t views y ) {
                 ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             ? & assign & y_has y_s {
@@ -4726,6 +5066,80 @@ $ `coreir.nu`
         : String el \ ( __vec_elem m t f `vec_new__` )
         ^ ( __ok ( __new_s m t x ( string_data ( __f1 `.new %` ( string_data el ) ) ) rest ) )
     } {}
+    ? & & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) == n 1 {
+        // (AGORA-1187) of numbers (B.vec_with_cap_refines): the capacity
+        // read (a literal: nothing), then the size check's panic, or a fresh
+        // Vec bound as __new_s binds one (at `x`, or at its immediate move
+        // binding), grown at once through a borrow of it: vec_reserve's
+        // regrow, a push of the number `c` holds and a cut back to the
+        // length `k` read, through a borrow of a binding `.new` just made,
+        // so fresh (`edit false`). (C.Elab's withCapS.) Of another element
+        // it is a library function, assumed by a stub (C.Elab's vwcOtherB).
+        // (the values mode has no borrow and no change through one: not
+        // translated there)
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `vec_with_cap (values)` ) } } {}
+        : String el \ ( __vec_elem m t f `vec_with_cap__` )
+        ? ! ( __eq ( string_data el ) `.int` ) { ^ @ !String String { F ( __u m p `vec_with_cap of a non-scalar element` ) } } {}
+        = x ( __xf t x )
+        : Pre pre ( __pre_new )
+        : String _o \ ( __operand m t ( __opw m t r off 3 n 0 ) T pre )
+        : i b ( __fresh t )
+        : i c ( __lit_temp t )
+        : i k ( __fresh t )
+        : ~ i y x
+        : ~ String sr ( string_from rest )
+        ( __ft_build m t )
+        : ~ b hit F
+        : ~ i j 0
+        ~ & ! hit < j ( vec_len [i] . t ft_mv ) { ? == ( __var t ( vec_at [i] . t ft_mv j ) ) x { = hit T } {} = j + j 1 }
+        ? & hit ( __sw rest `(.letv ` ) {
+            // (__new_s's fold: `rest` is `(.letv K (.var x) S)`)
+            : ( Slice u ) rr ( slice_of_str rest )
+            : i rn ( slice_len [u] rr )
+            : ~ i kk 7
+            : ~ b go T
+            ~ go { ? < kk rn { : i ch ( slice_byte rr kk ) ? & >= ch 48 <= ch 57 { = kk + kk 1 } { = go F } } { = go F } }
+            : String mid ( __f1 ` (.var %) ` ( string_data ( __ns x ) ) )
+            : ( Slice u ) ms ( slice_of_str ( string_data mid ) )
+            : i mn ( slice_len [u] ms )
+            ? & > kk 7 <= + + kk mn 1 rn {
+                : ~ b same T
+                : ~ i q 0
+                ~ & same < q mn { ? != ( slice_byte rr + kk q ) ( slice_byte ms q ) { = same F } {} = q + q 1 }
+                ? same {
+                    = y ( __pidx ( string_data ( __sl rest 7 kk ) ) )
+                    = sr ( __sl rest + kk mn - rn 1 )
+                } {}
+            } {}
+        } {}
+        : String body ( string_from `(.letv ` )
+        ( string_push_int body b ) ( string_push_str body ` (.borrow ` ) ( string_push_int body y ) ( string_push_str body `) (.letv ` )
+        ( string_push_int body k ) ( string_push_str body ` (.expr (.len ` ) ( string_push_int body b ) ( string_push_str body `)) (.seq (.edit false ` )
+        ( string_push_int body b ) ( string_push_str body ` (.push ` ) ( string_push_int body c ) ( string_push_str body `)) (.edit false ` )
+        ( string_push_int body b ) ( string_push_str body ` (.trunc (.var ` ) ( string_push_int body k ) ( string_push_str body `))))))` )
+        : String st ( __f3 `(.ite .any (.letv % (.new %) %) .panic)` ( string_data ( __ns y ) ) ( string_data el ) ( string_data ( __seq ( string_data body ) ( string_data sr ) ) ) )
+        ^ ( __ok ( __wrap pre ( string_data st ) ) )
+    } {}
+    ? & & ( __sw f `box_new__` ) == n 1 ( __std_box m ( string_data ( __pct ( string_data ( __f1 `Box__%` ( string_data ( __from f 9 ) ) ) ) ) ) ) {
+        // (AGORA-1299) `box_new x`: vec_new's node with the value pushed
+        // (B.box_new_refines; C.Elab's intrBoxP). Raw text in a box is
+        // refused (a view a Box would keep), and so is a literal of
+        // anything but a number.
+        : String el \ ( __vec_elem m t f `box_new__` )
+        ? ( __sw ( string_data el ) `(.slice` ) { ^ @ !String String { F ( __u m p `raw text in a Box` ) } } {}
+        : s yop ( __opw m t r off 3 n 0 )
+        ? & ( __eq yop `c` ) ! ( __eq ( string_data el ) `.int` ) { ^ @ !String String { F ( __u m p `a literal boxed` ) } } {}
+        = x ( __xf t x )
+        : ~ i y 0
+        ? ( __vref yop ) { = y \ ( __mv_operand m t yop ? < r 0 - -1 r r ) } { = y \ ( __argvar m t yop ) }
+        ^ ( __ok ( __f4 `(.letv % (.new %) %)` ( string_data ( __ns x ) ) ( string_data el ) ( string_data ( __seq ( string_data ( __f2 `(.push % %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) ) ) rest ) ) `` ) )
+    } {}
+    ? & & & ( __sw f `box_get__` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) ( __std_box m ( string_data ( __pct ( string_data ( __f1 `Box__%` ( string_data ( __from f 9 ) ) ) ) ) ) ) {
+        // (AGORA-1299) `box_get b`: element 0 lent (B.box_get_refines)
+        = x ( __xf t x )
+        : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
+        ^ ( __ok ( __f3 `(.letv % (.at % (.lit 0)) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
+    } {}
     ? & & ( __sw f `vec_push__` ) == n 2 == x ( __nil ) {
         : i v \ ( __argvar m t ( __opw m t r off 3 n 0 ) )
         : s yop ( __opw m t r off 3 n 1 )
@@ -4826,7 +5240,7 @@ $ `coreir.nu`
         : String i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : i e \ ( __argvar m t ( __opw m t r off 3 n 2 ) )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : ~ String st ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) )
+        : ~ String st ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) ( __own_fresh m p ( __opw m t r off 3 n 0 ) ) )
         ? put { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
         : ~ String rs ( string_from rest )
         ? != x ( __nil ) { = rs ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
@@ -4839,7 +5253,7 @@ $ `coreir.nu`
         : ~ String i ( string_from `(.lit 0)` )
         ? != n 1 { = i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre ) } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : String st ( __edit_through t y ( string_data ( __f1 `(.trunc %)` ( string_data i ) ) ) )
+        : String st ( __edit_through t y ( string_data ( __f1 `(.trunc %)` ( string_data i ) ) ) ( __own_fresh m p ( __opw m t r off 3 n 0 ) ) )
         : ~ String rs ( string_from rest )
         ? != x ( __nil ) { = rs ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
         ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data st ) ( string_data rs ) ) ) ) )
@@ -4860,8 +5274,10 @@ $ `coreir.nu`
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         : String bs ( __ns b )
         : String ks ( __ns k )
-        : String a ( __f5 `(.letv % (.borrow %) (.letv % (.expr (.len %)) (.seq (.edit true % ` ( string_data bs ) ( string_data ( __ns y ) ) ( string_data ks ) ( string_data bs ) ( string_data bs ) )
-        : ~ String st ( __f4 `%(.push %)) (.edit true % (.trunc (.var %))))))` ( string_data a ) ( string_data ( __ns c ) ) ( string_data bs ) ( string_data ks ) )
+        // (AGORA-1298: through a fresh borrow of the frame's own, `edit false`)
+        : s eb ? ( __own_fresh m p ( __opw m t r off 3 n 0 ) ) `false` `true`
+        : String a ( __f6 `(.letv % (.borrow %) (.letv % (.expr (.len %)) (.seq (.edit % % ` ( string_data bs ) ( string_data ( __ns y ) ) ( string_data ks ) ( string_data bs ) eb ( string_data bs ) )
+        : ~ String st ( __f5 `%(.push %)) (.edit % % (.trunc (.var %))))))` ( string_data a ) ( string_data ( __ns c ) ) eb ( string_data bs ) ( string_data ks ) )
         // a reserve's size checks may panic, before anything changes
         // (B.vec_reserve_refines): which one runs is a number A2 does not track
         ? ( __sw f `vec_reserve__` ) { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
@@ -4872,7 +5288,7 @@ $ `coreir.nu`
         // are the bytes of the text copied in
         : i c ( __lit_temp t )
         : i y0 \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : ~ String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) )
+        : ~ String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) ( __own_fresh m p ( __opw m t r off 3 n 0 ) ) )
         ? ! ( __eq ( __opw m t r off 3 n 1 ) `c` ) {
             : i y \ ( __rd m t ( __opw m t r off 3 n 1 ) fpre )
             : String ty \ ( __rd_ty m t ( __opw m t r off 3 n 1 ) )
@@ -4895,7 +5311,7 @@ $ `coreir.nu`
         : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : i c ( __lit_temp t )
         : i y0 \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) )
+        : String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) ( __own_fresh m p ( __opw m t r off 3 n 0 ) ) )
         ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data st ) rest ) ) ) )
     } {}
     ? & & & | ( __sw f `vec_free__` ) ( __eq f `string_free` ) == n 1 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
@@ -4972,7 +5388,9 @@ $ `coreir.nu`
     : b clo ( __sw nm `__closure_` )
     ? & ! clo >= j ( __np m q ) { ^ F } {}
     ? & clo != ( __vkind m q j ) 0 { ^ F } {}
-    ? ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
+    // (AGORA-1187: or a slice parameter of numbers it only reads,
+    // __slice_param_ok)
+    ? ! | ( __eq ( __vtyd m q j `` ) `i8*` ) & ! clo ( __slice_param_ok m q j ) { ^ F } {}
     ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
     ? > ( string_len ( __summary_change m nm pos ) ) 0 { ^ F } {}
     // (one the callee keeps, stores or lets escape is no borrow: what holds
@@ -5067,6 +5485,50 @@ $ `coreir.nu`
     }
 }
 
+// (AGORA-1187) A slice parameter of numbers (`[i src`, `{ T*, i64 }`)
+// that function `q` takes lent (no `sink`, no `inout`) and only reads: its
+// length (`let x use vj/length`) or an element into a number (`let x use
+// vj/*`, bounds-checked as nurlc checks it). A view, A2's `.slice .int`.
+@ __slice_param_ok TlMod m i q i j → b {
+    ? | >= j ( __np m q ) ! ( __vhas m q j ) { ^ F } {}
+    ? | != ( __vkind m q j ) 0 ! ( __num_slice_ty ( __vty m q j ) ) { ^ F } {}
+    ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
+    : String vlen ( __f1 `v%/length` ( string_data ( __ns j ) ) )
+    : String vel ( __f1 `v%/*` ( string_data ( __ns j ) ) )
+    : i nl ( __nl m q )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m q l )
+        : ~ i k 0
+        ~ < k nw {
+            : s w ( __wd m q l k )
+            ? | ( __is_var w j ) ( __is_place_under w j ) {
+                ? ! & & == nw 4 == k 3 & ( __eq ( __wd m q l 0 ) `let` ) ( __eq ( __wd m q l 2 ) `use` ) { ^ F } {}
+                ? ! | ( __eq w ( string_data vlen ) ) ( __eq w ( string_data vel ) ) { ^ F } {}
+                : s xw ( __wd m q l 1 )
+                ? ! ( __isdig xw ) { ^ F } {}
+                : i x ( __pint xw )
+                ? | ! ( __is_id xw x ) ! ( __vhas m q x ) { ^ F } {}
+                ? ! ( __int_ty ( __vty m q x ) ) { ^ F } {}
+            } {}
+            = k + k 1
+        }
+        = l + l 1
+    }
+    ^ T
+}
+
+@ __slice_params TlMod m i p → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i np ( __np m p )
+    : ~ i j 0
+    ~ < j np {
+        ? ( __slice_param_ok m p j ) { ( vec_push [i] out j ) } {}
+        = j + j 1
+    }
+    ^ out
+}
+
 @ __slice_lits TlMod m inout TlSt t i p → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
     : i nl ( __nl m p )
@@ -5145,11 +5607,24 @@ $ `coreir.nu`
             : s w ( __wd m p l j )
             ? | ( __is_var w b ) ( __is_place_under w b ) {
                 // (a loop over it: `foreach x vb`)
-                : b each & & == nw 3 == j 2 & ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_var w b )
-                // (an element read into a number: `let x use vb/*`)
+                : ~ b each & & == nw 3 == j 2 & ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_var w b )
+                // (AGORA-1187: handed whole to a slice parameter of numbers of
+                // a function of the program's own that only reads it, a view
+                // of it: `__view_param`, __slice_param_ok)
+                ? & ! each ( __is_var w b ) {
+                    : ~ i c0 -1
+                    : ~ i fq -1
+                    ? & > nw 3 & ( __eq ( __wd m p l 0 ) `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = c0 4 = fq ( __mget . m names ( __wd m p l 2 ) ) } {}
+                    ? & > nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) { = c0 5 = fq ( __mget . m names ( __wd m p l 3 ) ) } {}
+                    ? & & >= c0 0 >= fq 0 >= j c0 {
+                        ? & ! ( __sw ( __file m fq ) `stdlib/` ) & ( __num_slice_ty ( __vtyd m fq - j c0 `` ) ) ( __view_param m fq - j c0 ) { = each T } {}
+                    } {}
+                } {}
+                // (its length, `let x use vb/length`, or an element read into
+                // a number, `let x use vb/*`)
                 ? & ! each ! & & & num == nw 4 == j 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) { ^ -1 } {}
                 ? ! each {
-                    ? ! ( __eq w ( string_data ( __f1 `v%/*` ( string_data ( __ns b ) ) ) ) ) { ^ -1 } {}
+                    ? ! | ( __eq w ( string_data ( __f1 `v%/*` ( string_data ( __ns b ) ) ) ) ) ( __eq w ( string_data ( __f1 `v%/length` ( string_data ( __ns b ) ) ) ) ) { ^ -1 } {}
                     : s xw ( __wd m p l 1 )
                     ? ! ( __isdig xw ) { ^ -1 } {}
                     : i x ( __pint xw )
@@ -5403,6 +5878,8 @@ $ `coreir.nu`
     : String got \ ( __intrinsic m t r off rest ( __nil ) )
     ? > ( string_len got ) 0 { ^ @ !String String { T got } } {}
     : i fi ( __mget . m names f )
+    // (AGORA-1299: a null or zeroed Box, no stub: __box_unvalued)
+    ? & < fi 0 ( __box_unvalued f ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a null or zeroed Box (%)` f ) ) ) } } {}
     ? < fi 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `call of %, not in the program` f ) ) ) } } {}
     ? ( __lends_whole m f ) {
         : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
@@ -5692,10 +6169,21 @@ $ `coreir.nu`
     // AGORA-1054: a run-once closure's environment is handed over to its
     // code (`callcE`), which takes the capture out of it
     : ~ String st ( string_new )
+    // (AGORA-1187) raw text handed back is a view (its interface's): nurlc
+    // copies it, `__nurl_ownstr` (its code marks it not owned): the copy
+    // reads it, then is text of its own
+    : b rawr & > ( vec_len [String] csig ) 0 ( __eq ( string_data ( vec_at [String] csig 0 ) ) `i8*` )
+    : ~ i xr x
+    : ~ String body ( string_from rest )
+    ? rawr {
+        = xr ( __fresh t )
+        : i rd ( __fresh t )
+        = body ( __f4 `(.letv % (.expr (.slen %)) (.letv % (.new .int) %))` ( string_data ( __ns rd ) ) ( string_data ( __ns xr ) ) ( string_data ( __ns x ) ) rest )
+    } {}
     ? ( __in ( vec_at [( Vec i )] . m takev p ) ( __pint_from c0 1 ) ) {
-        = st ( __f4 `(.callcE % % 0 [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data zs ) rest )
+        = st ( __f4 `(.callcE % % 0 [%] %)` ( string_data ( __ns xr ) ) ( string_data ( __ns c ) ) ( string_data zs ) ( string_data body ) )
     } {
-        = st ( __f5 `(.callc % % 0 % [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data ( __ns sigma ) ) ( string_data zs ) rest )
+        = st ( __f5 `(.callc % % 0 % [%] %)` ( string_data ( __ns xr ) ) ( string_data ( __ns c ) ) ( string_data ( __ns sigma ) ) ( string_data zs ) ( string_data body ) )
     }
     // (the arguments' bindings around the call, the first outermost)
     : ~ i q - ( vec_len [String] pre ) 1
@@ -5768,9 +6256,20 @@ $ `coreir.nu`
     : ( Vec String ) tys ( vec_new [String] )
     = j 0
     ~ < j nc {
-        : ~ String ct \ ( __cap_ty m t q ( __vty m p ( __pint_from ( string_data ( vec_at [String] caps j ) ) 1 ) ) )
+        : i csid ( __pint_from ( string_data ( vec_at [String] caps j ) ) 1 )
+        : i cki ( vec_at [i] ckv j )
+        : ~ String ct \ ( __cap_ty m t q ( __vty m p csid ) )
+        // (AGORA-1187) a capture its environment owns by the core IR's flag
+        // (2048) taken from a parameter the function does not take as
+        // `sink`: nurlc lends it (`__capture_lends`, no copy, no release);
+        // only a String's or a Vec of numbers' lend is translated
+        // (`__lend_caps`), and a static capture's (`__stat_caps`)
+        ? & & & & & != 0 & ( __vflags m q cki ) 2048 == ( __vkind m p csid ) 0 == 0 & ( __vflags m p csid ) 4 ! ( __eq ( string_data ct ) `.int` ) ! ( __lends_cap m q cki ) ! ( __stat_cap m q cki ) {
+            ^ @ !String String { F ( __u m p ( string_data ( __f1 `a lending capture of type %` ( __vty m p csid ) ) ) ) }
+        } {}
         // (AGORA-1054: a lending capture, a view the environment holds)
-        ? ( __lends_cap m q ( vec_at [i] ckv j ) ) { = ct ( string_from `(.slice .int)` ) } {}
+        // (AGORA-1187: or a static capture, a view of static text)
+        ? | ( __lends_cap m q ( vec_at [i] ckv j ) ) ( __stat_cap m q ( vec_at [i] ckv j ) ) { = ct ( string_from `(.slice .int)` ) } {}
         ( vec_push [String] tys ct )
         = j + j 1
     }
@@ -7059,6 +7558,122 @@ $ `coreir.nu`
     ^ @ !v String { T }
 }
 
+// (AGORA-1187) Does every `ret` of the closure code being translated hand
+// back a literal (static text), a static capture of it (`__stat_caps`) or a
+// raw string argument it only reads (a view parameter, `t.views`)? (C.Elab's
+// rawResOk.)
+@ __raw_res_ok TlMod m inout TlSt t → b {
+    : i p . t p
+    : ( Vec i ) sck ? < p ( vec_len [( Vec i )] . m statcap ) ( vec_clone [i] ( vec_at [( Vec i )] . m statcap p ) ) ( vec_new [i] )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : s w0 ( __wd m p l 0 )
+        ? | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) {
+            ? < ( __nw m p l ) 2 { ^ F } {}
+            : s w1 ( __wd m p l 1 )
+            ? ! ( __eq w1 `c` ) {
+                ? ! ( __vref w1 ) { ^ F } {}
+                : i v ( __pint_from w1 1 )
+                : b prm & & == ( __vkind m p v ) 0 ( __in . t views v ) ( __eq ( __vtyd m p v `` ) `i8*` )
+                ? ! | ( __in sck v ) prm { ^ F } {}
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ T
+}
+
+// (AGORA-1187) Does `f`'s summary say its result views parameters
+// (`rviews`, after its `:`, each a parameter's own buffer: digits alone,
+// comma-separated, one at least, each below `np`) that its closure holds
+// (`retclo` names each)? (C.Elab's cloRetViewsB.)
+@ __clo_ret_views TlMod m s f i np → b {
+    : String rv ( string_from ( __sval m f `rviews` `` ) )
+    : ( Slice u ) t ( slice_of_str ( string_data rv ) )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    ~ & < a n == ( slice_byte t a ) 58 { = a + a 1 }
+    ? >= a n { ^ F } {}
+    : ~ b more T
+    ~ more {
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 44 { = z + z 1 }
+        ? == z a { ^ F } {}
+        : ~ i v 0
+        : ~ i x a
+        ~ < x z {
+            : i c ( slice_byte t x )
+            ? | < c 48 > c 57 { ^ F } {}
+            = v + * v 10 - c 48
+            = x + x 1
+        }
+        ? | >= v np ! ( __sum_has_word m f `retclo` v ) { ^ F } {}
+        ? < z n { = a + z 1 } { = more F }
+    }
+    ^ T
+}
+
+// (AGORA-1187) The parameters raw text handed back copies the view of
+// (`vcopy`): a function that is no closure's code, of raw text, whose
+// summary says the result aliases parameters on every call (`ret_alias`,
+// no `retdyn`) and names them (`lkind`, a digit 1-9 each), every one a view
+// parameter (`t.views`, raw text it only reads). None otherwise. (C.Elab's
+// vcopyLends.)
+// (AGORA-1187) The parameters a stub's raw text points into: a library
+// function handing back raw text (`i8*`) that nurlc marks pointing into
+// parameters (`retptr`, each a parameter's index, one at least, none past
+// them: json_str_data's view of a payload's String), aliasing none on every
+// call (no `ret_alias`, no `retdyn`), each of a type holding no share, lock,
+// cell, closure, destructor value or guard (`__lean_ty`'s text: no `(.cell`,
+// `(.lk`, `(.arc`, `(.fn`, `(.dtor`, `(.rguard`), whose payload another
+// handle could change behind the view. None otherwise. (C.Elab's
+// rptrLends.)
+@ __rptr_lends TlMod m inout TlSt t i p s name i np → ( Vec i ) {
+    : ( Vec i ) none ( vec_new [i] )
+    ? ! ( __eq ( __ret m p ) `i8*` ) { ^ none } {}
+    ? | | ( __shas m name `ret_alias` ) ( __eq ( __sval m name `retdyn` `` ) `1` ) ! ( __shas m name `retptr` ) { ^ none } {}
+    ? ! ( __sum_words_below m name `retptr` np ) { ^ none } {}
+    : ( Vec i ) js ( vec_new [i] )
+    : ~ i j 0
+    ~ < j np {
+        ? ( __sum_has_word m name `retptr` j ) {
+            ?? ( __lean_ty m t ( __vtyd m p j `` ) ) {
+                T ty → {
+                    : s tx ( string_data ty )
+                    ? | | | | | ( __has tx `(.cell` ) ( __has tx `(.lk` ) ( __has tx `(.arc` ) ( __has tx `(.fn` ) ( __has tx `(.dtor` ) ( __has tx `(.rguard` ) { ^ none } {}
+                }
+                F _e → { ^ none }
+            }
+            ( vec_push [i] js j )
+        } {}
+        = j + j 1
+    }
+    ^ js
+}
+
+@ __vcopy_lends TlMod m inout TlSt t s name → ( Vec i ) {
+    : ( Vec i ) none ( vec_new [i] )
+    : ( Vec i ) out ( vec_new [i] )
+    : i p . t p
+    ? | | . t closure ! ( __eq ( __ret m p ) `i8*` ) ! ( __shas m name `ret_alias` ) { ^ none } {}
+    ? ( __eq ( __sval m name `retdyn` `` ) `1` ) { ^ none } {}
+    : s lk ( __sval m name `lkind` `` )
+    : ( Slice u ) lt ( slice_of_str lk )
+    : i nlk ( slice_len [u] lt )
+    : i np . t np
+    : ~ i j 0
+    ~ < j nlk {
+        : i c ( slice_byte lt j )
+        ? & >= c 49 <= c 57 {
+            ? | >= j np | ! ( __in . t views j ) ! ( __eq ( __vtyd m p j `` ) `i8*` ) { ^ none } {}
+            ( vec_push [i] out j )
+        } {}
+        = j + j 1
+    }
+    ^ out
+}
+
 // Fn.__init__ (signature part): the function's parameters, A2's numbering
 // of them, its result and what it lends. With `check_locals` F, skips
 // checking local variables' types so stubs can reuse the exact same
@@ -7075,6 +7690,7 @@ $ `coreir.nu`
     // (AGORA-1293) a value holding closures, where the function copies none
     // (a stub's signature: its body, not read, is the premise's)
     = g_tl_cloval | ! check_locals ! ( __clo_copy_site m p )
+    = g_tl_rptr F
     = . t vmap_ids ( __ids_sorted m p )
     = . t vmap ( vec_new [i] )
     = . t caps ( vec_new [i] )
@@ -7083,6 +7699,7 @@ $ `coreir.nu`
     = . t lits ( vec_new [i] )
     = . t pads ( vec_new [i] )
     = . t slo ( __slice_lits m t p )
+    = . t slp ( __slice_params m p )
     // (a split's mapping a failed translation left behind is no next
     // function's)
     = . t ren_k ( vec_new [i] )
@@ -7197,7 +7814,9 @@ $ `coreir.nu`
         = j 0
         ~ < j no {
             : i oj ( vec_at [i] order j )
-            ? ( __in . t slo oj ) { : String _s \ ( __vlean m t oj ) } { : String _l \ ( __lean_ty m t ( __vty m p oj ) ) }
+            // (AGORA-1299: an option's `None` payload of no type, a number:
+            // __none_pay)
+            ? | ( __in . t slo oj ) ( __in . t slp oj ) { : String _s \ ( __vlean m t oj ) } { ? ! ( __none_pay m p oj ) { : String _l \ ( __lean_ty m t ( __vty m p oj ) ) } {} }
             = j + j 1
         }
     } {}
@@ -7235,6 +7854,13 @@ $ `coreir.nu`
             ? & ( __view_param_at m p vk j ) ! ( __in . t views vk ) { ( vec_push [i] . t views vk ) } {}
             = j + j 1
         }
+        // (AGORA-1187) a static capture: a view of static text
+        : ( Vec i ) sck ? < p ( vec_len [( Vec i )] . m statcap ) ( vec_clone [i] ( vec_at [( Vec i )] . m statcap p ) ) ( vec_new [i] )
+        = j 0
+        ~ < j ( vec_len [i] sck ) {
+            ? ! ( __in . t views ( vec_at [i] sck j ) ) { ( vec_push [i] . t views ( vec_at [i] sck j ) ) } {}
+            = j + j 1
+        }
     } {
         = j 0
         ~ < j np {
@@ -7243,6 +7869,30 @@ $ `coreir.nu`
         }
     }
     ( __view_vars m t )
+    // (AGORA-1187) a closure's code handing back raw text: its interface's
+    // view (`__raw_res_lends`: of what its environment and its raw string
+    // arguments view), where nurlc marks no answer owned (no `ret_owned`:
+    // it sets the answer's flag to 0, and its caller copies the text,
+    // `__nurl_ownstr`) and every `ret` hands back static text, a static
+    // capture or a raw string argument (`__raw_res_ok`). (C.Elab's
+    // rawResOk.)
+    ? & . t closure ( __eq ( __ret m p ) `i8*` ) {
+        ? | ( __shas m name `ret_owned` ) ! ( __raw_res_ok m t ) {
+            ^ @ !v String { F ( __u m p `a closure handing back raw text other than static text or a view it was handed` ) }
+        } {}
+        = . t res_ty ( string_from `(.slice .int)` )
+        = . t res_own F
+        ( vec_push [String] . t lends ( string_from `(0, .view)` ) )
+        : ( Vec i ) rps ( vec_clone [i] . t prms )
+        = j 0
+        ~ < j ( vec_len [i] rps ) {
+            ? ( __eq ( __vtyd m p ( vec_at [i] rps j ) `` ) `i8*` ) {
+                ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns + j 1 ) ) ) )
+            } {}
+            = j + j 1
+        }
+        ^ @ !v String { T }
+    } {}
     // (AGORA-1197) a result answered per call (`retdyn`): owned on some
     // calls, lent on others. Where an owned answer may hand over storage
     // (`retost`), A2's results are one or the other: not translated. Where
@@ -7259,7 +7909,12 @@ $ `coreir.nu`
     // storage and lend stays refused. C.Elab's `dynOwnedB` is the same rule.
     : b rdyn0 ( __eq ( __sval m name `retdyn` `` ) `1` )
     : b rost & rdyn0 ( __shas m name `retost` )
-    : b bor ( __borrowed m name )
+    : ~ b bor ( __borrowed m name )
+    // (AGORA-1187) a closure handed back holding views of parameters it was
+    // handed: each parameter its result views (`rviews`, its own buffer) is
+    // one the closure holds (`retclo`): an owned closure whose result holds
+    // those views (`__rholds`), not a borrowed result
+    ? & & bor ( __sw ( string_data . t res_ty ) `(.fn ` ) ( __clo_ret_views m name np ) { = bor F } {}
     // (AGORA-1286) …unless it is read through an owner cell its caller
     // hands it (A2/DynCell.lean): the fresh answer goes into the cell, and
     // the result lends the cell's payload or the parameters `lkind` names
@@ -7348,11 +8003,46 @@ $ `coreir.nu`
     // whose summary says its text views nothing it was handed (static or
     // global text): its body is not read, the summary is the stub's
     : b stat_stub & ! check_locals ( __static_view m name )
-    ? & & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub {
-        // lent, but from no parameter's storage: a copy of a view an
-        // argument holds, not translated yet. (AGORA-980: one that hands
-        // back only literals lends nothing, `Rhs.slit`.)
+    // (AGORA-1187) lent from no parameter's storage, raw text handed back
+    // that is a copy of a view the function was handed (`ret_alias`, the
+    // view parameters `lkind` names, on every call: no `retdyn`): a view of
+    // what each of them views, `(j, .view)` (A2's copy of a view argument;
+    // __vcopy_lends, C.Elab's vcopyLends)
+    : ( Vec i ) vcl ? & & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ( __vcopy_lends m t name ) ( vec_new [i] )
+    : b vcopy > ( vec_len [i] vcl ) 0
+    // (AGORA-1187) a stub's raw text pointing into parameters nurlc names
+    // (`retptr`): a view of each one, its handle, buffer and insides alike
+    // (__rptr_lends, C.Elab's rptrLends)
+    : ( Vec i ) rpl ? & & & & & bor ! check_locals | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ! vcopy ( __rptr_lends m t p name np ) ( vec_new [i] )
+    ? > ( vec_len [i] rpl ) 0 {
+        = g_tl_rptr T
+        = . t res_ty ( string_from `(.slice .int)` )
+        = . t res_own F
+        = j 0
+        ~ < j ( vec_len [i] rpl ) {
+            : String js ( __ns ( vec_at [i] rpl j ) )
+            ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data js ) ) )
+            ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data js ) ) )
+            ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data js ) ) )
+            = j + j 1
+        }
+        ^ @ !v String { T }
+    } {}
+    ? & & & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ! vcopy {
+        // lent, but from no parameter's storage, and no copy of a view
+        // parameter: not translated. (AGORA-980: one that hands back only
+        // literals lends nothing, `Rhs.slit`.)
         ^ @ !v String { F ( __u m p `a result copying a view an argument holds` ) }
+    } {}
+    ? vcopy {
+        = . t res_ty ( string_from `(.slice .int)` )
+        = . t res_own F
+        = j 0
+        ~ < j ( vec_len [i] vcl ) {
+            ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns ( vec_at [i] vcl j ) ) ) ) )
+            = j + j 1
+        }
+        ^ @ !v String { T }
     } {}
     ? bor {
         // a result that views what it was handed: a `slice` of it, not
@@ -7488,7 +8178,7 @@ $ `coreir.nu`
         = j 0
         ~ < j nc {
             : ~ String ct \ ( __cap_ty m t p ( __vty m p ( vec_at [i] caps j ) ) )
-            ? ( __lends_cap m p ( vec_at [i] caps j ) ) { = ct ( string_from `(.slice .int)` ) } {}
+            ? | ( __lends_cap m p ( vec_at [i] caps j ) ) ( __stat_cap m p ( vec_at [i] caps j ) ) { = ct ( string_from `(.slice .int)` ) } {}
             ( vec_push [String] ets ct )
             = j + j 1
         }
@@ -8809,11 +9499,13 @@ $ `coreir.nu`
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
     ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
-    ? | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
-    ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) { ^ T } {}
+    ? | | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
+    ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}
+    // (AGORA-1299) the standard library's `Box T`: `box_new`, `box_get`
+    ? | ( __sw f `box_new__` ) ( __sw f `box_get__` ) { ^ T } {}
     ? | | >= ( __host_num f ) 0 ( __host_vec_read f ) ( __eq f `canvas_open` ) { ^ T } {}
     ^ | ( __eq f `thread_join` ) ( __eq f `slice_byte` )
 }
@@ -8868,7 +9560,11 @@ $ `coreir.nu`
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_thru_intr f ) {
-            = has_thru T
+            // (AGORA-1298) a change of the frame's own buffer (`__own_fresh`
+            // of its first operand) is `edit false` in the body: no change
+            // through a borrow, as the stub's `hasThru` must be the body's
+            : s op0 ? < + off 3 nw ( __wd m p l + off 3 ) ``
+            ? ! ( __own_fresh m p op0 ) { = has_thru T } {}
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_nonthru_intr f ) {
@@ -8892,7 +9588,15 @@ $ `coreir.nu`
 // from the core IR (`__fn_sig_init` + `__fn_params` + `__fn_lends`), and a
 // body `(.seq s .panic)` whose `Stmt.calls` and `Stmt.hasThru` match the real
 // body's. Returns F if any part of the signature or body cannot be classified.
+// (AGORA-1299) Is `f` the standard library's `box_null` or `box_zero`: a
+// null Box, or one whose value is zero bytes? No node of one value of its
+// type stands for it, which a `Box` is taken for (B.box_new_refines): it
+// gets no stub, so a call of it is refused, not assumed. (C.Elab's
+// boxUnvaluedB.)
+@ __box_unvalued s f → b { ^ | ( __sw f `box_null__` ) ( __sw f `box_zero__` ) }
+
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
+    ? ( __box_unvalued ( __name m p ) ) { ^ @ !String String { F ( __u m p `stub: a null or zeroed Box` ) } } {}
     // (AGORA-1091) a raw-text parameter the function keeps (its summary's
     // `keeps`, not taken as a `sink`): the translation reads it as a `sink`,
     // where nurlc's code keeps a view and the caller's binding releases the
@@ -8921,7 +9625,10 @@ $ `coreir.nu`
     // as a static block's (`Rhs.slit`, AGORA-1243), is the caller's to keep;
     // the stub states it (`lends := []`).
     : b static_view & & ! . t res_own ( __static_view m snm ) == 0 ( string_len ( __fn_lends t ) )
-    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & ( __borrowed m snm ) ! static_view {
+    // (AGORA-1187) …and raw text pointing into the parameters nurlc names
+    // (`retptr`), a view of each (__rptr_lends, g_tl_rptr; C.Elab's
+    // rptrLends): what the stub states
+    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & & ( __borrowed m snm ) ! static_view ! g_tl_rptr {
         ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
     } {}
     : String params \ ( __fn_params m t )
@@ -9241,7 +9948,7 @@ $ `coreir.nu`
     }
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo }
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -9266,6 +9973,8 @@ $ `coreir.nu`
     = . mm takev takev
     : ( Vec ( Vec i ) ) lendcap ( __lend_caps mm )
     = . mm lendcap lendcap
+    : ( Vec ( Vec i ) ) statcap ( __stat_caps mm )
+    = . mm statcap statcap
     : ( Vec ( Vec i ) ) cellv ( __cell_scan mm )
     = . mm cellv cellv
     ( __clo_unions mm )
@@ -9277,7 +9986,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
@@ -9430,6 +10139,25 @@ $ `coreir.nu`
     : ~ TlMod m ( __mod_base_x ir ( map_new [String i] ) T )
     = filled \ ( __mod_settle text T m )
     ^ @ !TlMod String { T m }
+}
+
+// (AGORA-1187) What raw text a closure hands back lends (its interface's
+// and each of its codes' `lends`, the same, so `Implements` holds): a view
+// of what the receiver, at 0, and each raw string argument, at its place in
+// the closure type's signature `sig` (its result first), views. Its codes
+// hand back only static text or such a view (`__raw_res_ok`). (C.Elab's
+// rawResLends.)
+@ __raw_res_lends ( Vec String ) sig → String {
+    : String o ( string_from `(0, .view)` )
+    : i ns ( vec_len [String] sig )
+    : ~ i j 1
+    ~ < j ns {
+        ? ( __eq ( string_data ( vec_at [String] sig j ) ) `i8*` ) {
+            ( string_push_str o ( string_data ( __f1 `, (%, .view)` ( string_data ( __ns j ) ) ) ) )
+        } {}
+        = j + j 1
+    }
+    ^ o
 }
 
 // The Lean file of the program in core IR `text` (the prototype's `emit`), or
@@ -9686,28 +10414,37 @@ $ `coreir.nu`
             = j + j 1
         }
         : String ioh ? >= cui 0 ( __holds_of ( vec_at [( Vec i )] . mm cu_pair cui ) ims 1 ) ( string_new )
-        : String rty \ ( __lean_ty mm t ( string_data ( vec_at [String] sig 0 ) ) )
+        // (AGORA-1187) raw text handed back: a view of what the receiver and
+        // the raw string arguments view (`__raw_res_lends`), static text
+        // made fresh; not of a spawned closure's
+        : b rawr ( __eq ( string_data ( vec_at [String] sig 0 ) ) `i8*` )
+        ? & rawr send { ^ @ !String String { F ( __f1 `closure type %: a raw string result of a spawned closure` ( string_data ty ) ) } } {}
+        : ~ String rty ( string_from `(.slice .int)` )
+        ? ! rawr { = rty \ ( __lean_ty mm t ( string_data ( vec_at [String] sig 0 ) ) ) } {}
         : s rt ( string_data rty )
-        : s own ? ( __eq rt `.int` ) `false` `true`
+        : s own ? | rawr ( __eq rt `.int` ) `false` `true`
+        : String rlends ? rawr ( __raw_res_lends sig ) ( string_new )
         : i rs ns
         : ~ String made ( string_new )
         // (the variables after the result's: one, or (AGORA-1187) a
         // struct's parts and the struct, __made_let)
         : ~ i nm 1
         ? ( __eq rt `.int` ) { = made ( string_from `(.expr (.lit 0))` ) } {
-            // rty.count("(") == 1
-            : ( Slice u ) rv ( slice_of_str rt )
-            : ~ i np 0
-            : ~ i z 0
-            ~ < z ( slice_len [u] rv ) { ? == ( slice_byte rv z ) 40 { = np + np 1 } {} = z + z 1 }
-            ? & ( __sw rt `(.vec ` ) == np 1 { = made ( __f1 `(.new %)` ( string_data ( __sl rt 6 -1 ) ) ) } {
-                : i mn ? | | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __sw rt `(.vec ` ) ( __made_n rt ) -1
-                ? < mn 0 { ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) } } {}
-                = nm + 1 mn
+            ? rawr { = made ( string_from `(.slit [])` ) } {
+                // rty.count("(") == 1
+                : ( Slice u ) rv ( slice_of_str rt )
+                : ~ i np 0
+                : ~ i z 0
+                ~ < z ( slice_len [u] rv ) { ? == ( slice_byte rv z ) 40 { = np + np 1 } {} = z + z 1 }
+                ? & ( __sw rt `(.vec ` ) == np 1 { = made ( __f1 `(.new %)` ( string_data ( __sl rt 6 -1 ) ) ) } {
+                    : i mn ? | | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __sw rt `(.vec ` ) ( __made_n rt ) -1
+                    ? < mn 0 { ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) } } {}
+                    = nm + 1 mn
+                }
             }
         }
         : String sg ( __ns sigma )
-        : String a ( __f5 `def fn% : Fn :=\n  { params := [%], resTy := %, resOwn := %, lends := [], rholds := [],\n` ( string_data sg ) ( string_data ps ) rt own `` )
+        : String a ( __f6 `def fn% : Fn :=\n  { params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data sg ) ( string_data ps ) rt own ( string_data rlends ) ( string_data rlends ) )
         : String fin ? == nm 1 ( __f2 `(.seq (.assign % %) (.exit 0))` ( string_data ( __ns rs ) ) ( string_data made ) ) ( __f1 `(.seq % (.exit 0))` ( string_data ( __made_let + rs 1 ( string_data ( __f2 `(.assign % (.var %))` ( string_data ( __ns rs ) ) ( string_data ( __ns + rs 1 ) ) ) ) rt ) ) )
         : b ithr ( vec_at [b] thr sigma )
         : i nx ? ithr + nm 2 nm

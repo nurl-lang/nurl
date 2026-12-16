@@ -1,0 +1,7 @@
+### Added
+
+- **`vec_with_cap` of numbers is a proved primitive** (AGORA-1187). nurlc's `vec_with_cap` is `vec_new`'s empty control block grown at once to hold `n`: `vec_reserve`'s growth of an empty `Vec`, with its size check. Its row (`B.vec_with_cap_refines`) composes `vec_new_refines` with `vec_reserve`'s regrow. The A2 form is the size check's panic, or `vec_new`'s binding followed by a push through a fresh borrow of it and a cut back. nurl-cert and C.Elab translate the call for `Vec`s of numbers (`withCapS`); of any other element it stays a library function, assumed by a stub (`vwcOtherB`). `test_05_closures_and_capture`, whose one assumed function it was, now has every function proved.
+
+### Fixed
+
+- **B's model of `vec_reserve` and `vec_with_cap` grows a first buffer to the count itself** (AGORA-1187). `__vec_grow` asks `__vec_grow_cap` for an exact first buffer: the count itself, at least 4, where any later growth doubles. The model (`reserveZ`) doubled it too, sized its check on that doubled capacity, and so panicked where the runtime does not, past `2^59` elements of 8 bytes. `growCapE` / `growToE` / `reserveE` (B/Vec.lean) model the exact growth, and `reserveZ`, `vec_reserve_refines` and `vec_with_cap_refines` are stated over them. `reserveC_size_gap` now shows the gap on a `Vec` that already holds elements, and an empty one's exact first buffer of `2^60 - 1` that grows.

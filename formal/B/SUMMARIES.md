@@ -7,7 +7,7 @@ and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every 
 of `C.Elab` (the runtime's read-only calls among them) has a row in `B.summaryTable`, and
 that every row names one.
 
-- **Rows**: 76 total — **53 `proved`**, **0 `model`**, **23 `assumed`**.
+- **Rows**: 79 total — **56 `proved`**, **0 `model`**, **23 `assumed`**.
 - **`proved`**: the row holds a refinement (`B.Refines`; the table does not typecheck without one): from related states, the Phase B model's run of the library code does not go wrong, the A2 form the row shows runs (`A2.Step`), and the two results are related. What is related, before and after, is each theorem's own to say (its `Pre` and `Post`). A row that changes which blocks are live (the `Vec` and `String` operations that allocate, free or move a buffer; the channel's block) relates the model's heap and A2's allocation map by a map from A2's addresses to the model's blocks (`B.Sim`), and where that relation holds A2's leak freedom is the model's (`B.Sim.no_leak`); a row that only reads (`vec_len__`, `vec_at__`, `slice_len__`, `string_len`) or works on the channel's state under its lock asks no such relation. A refinement is of one call: nothing composes it with the program's own steps, and that the row's form is the one the translation writes is the translator's, trusted. A2 does not hold a `String`'s bytes, so the number `string_len` binds in A2 and the length of `string_data`'s view there are A2's own, not the model's (`enc-numbers`). `formal/Check.lean` checks that the theorem named is the proof the row holds and that the form shown is the form refined. In a form, `seqS a rest` is the translation's sequence (`B.seqS`, equal to `C.Elab.seqS`): the statement `a` alone when nothing follows the call, `.seq a rest` otherwise.
 - **`model`**: a Phase B model of the function's code exists and its refinement to the row's A2/A3 form is not stated (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `premises` chain of `M.safe` and `M.leak`, and of `M.race` for a threaded program. No row is `model` today.
 - **`assumed`**: a C runtime, libc or OS primitive (or the library's thin wrapper over one) without a Phase B model; recorded in the ledger and the premises the same way.
@@ -24,14 +24,14 @@ that every row names one.
 | `nurl_str_int` | `(.letv x (.new .int) rest)` | `B.nurl_str_int_refines` | `proved` | 2 | 29 |
 | `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `proved` | 19 | 6 |
 | `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 6 | 16 |
-| `string_push_char` | `(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)` | `B.string_push_char_refines` | `proved` | 5 | 16 |
+| `string_push_char` | `(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)` | `B.string_push_char_refines` | `proved` | 5 | 16 |
 | `nurl_println_int` | `(.letv x (.expr i) rest)` | `B.nurl_println_int_refines` | `proved` | 7 | 12 |
 | `nurl_println` | `(.letv x (.expr i) rest)` | `B.nurl_println_refines` | `proved` | 15 | 3 |
 | `nurl_str_to_int` | `(.letv x (.expr .any) rest)` | `B.nurl_str_to_int_refines` | `proved` | 1 | 17 |
-| `vec_put__*` | `(seqS (.ite .any (.letv b (.borrow v) (.edit true b (.set i e))) .panic) rest)` | `B.vec_put_refines` | `proved` | 2 | 15 |
-| `string_push_str` | `(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)` | `B.string_push_str_refines` | `proved` | 3 | 13 |
+| `vec_put__*` | `(seqS (.ite .any (.letv b (.borrow v) (.edit thru b (.set i e))) .panic) rest)` | `B.vec_put_refines` | `proved` | 2 | 15 |
+| `string_push_str` | `(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)` | `B.string_push_str_refines` | `proved` | 3 | 13 |
 | `nurl_str_eq` | `(.letv x (.expr .any) rest)` | `B.nurl_str_eq_refines` | `proved` | 2 | 14 |
-| `vec_reserve__*` | `(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) .panic) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 11 |
+| `vec_reserve__*` | `(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) .panic) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 11 |
 | `canvas_open` | `(.seq (.ite .any .skip .panic) (.letv x (.new .int) rest)) [reads its numbers]` | — | `assumed` | 0 | 13 |
 | `canvas_present` | `(.letv _ (.expr (.len v)) rest)` | — | `assumed` | 0 | 13 |
 | `canvas_should_close` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 13 |
@@ -42,6 +42,7 @@ that every row names one.
 | `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 8 | 1 |
 | `slice_byte` | `(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))` | `B.slice_byte_refines` | `proved` | 2 | 7 |
 | `canvas_close` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 8 |
+| `vec_with_cap__*` | `(.ite .any (.letv x (.new T) (seqS (.letv b (.borrow x) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) rest)) .panic)` | `B.vec_with_cap_refines` | `proved` | 0 | 8 |
 | `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `proved` | 6 | 1 |
 | `slice_of_str` | `(.letv x (.var s) rest)` | `B.slice_of_str_refines` | `proved` | 0 | 7 |
 | `nurl_eprint` | `(.letv x (.expr i) rest)` | `B.nurl_eprint_refines` | `proved` | 1 | 5 |
@@ -52,12 +53,14 @@ that every row names one.
 | `nurl_argv_count` | `(.letv x (.expr .any) rest)` | `B.nurl_argv_count_refines` | `proved` | 0 | 5 |
 | `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `proved` | 4 | 0 |
 | `thread_spawn_owned` | `(.letcall _ @W@ [c] rest)` | — | `assumed` | 4 | 0 |
-| `vec_set__*` | `(seqS (.letv b (.borrow v) (.edit true b (.set i e))) rest)` | `B.vec_set_refines` | `proved` | 1 | 3 |
+| `vec_set__*` | `(seqS (.letv b (.borrow v) (.edit thru b (.set i e))) rest)` | `B.vec_set_refines` | `proved` | 1 | 3 |
+| `box_new__*` | `(.letv x (.new T) (seqS (.push x e) rest))` | `B.box_new_refines` | `proved` | 0 | 4 |
 | `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `proved` | 3 | 0 |
 | `vec_free__*` | `(seqS (.free v) rest)` | `B.vec_free_refines` | `proved` | 3 | 0 |
 | `nurl_str_cat3` | `(.letv x (.new .int) rest)` | `B.nurl_str_cat3_refines` | `proved` | 2 | 1 |
-| `vec_clear__*` | `(seqS (.letv b (.borrow v) (.edit true b (.trunc (.lit 0)))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
+| `vec_clear__*` | `(seqS (.letv b (.borrow v) (.edit thru b (.trunc (.lit 0)))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
 | `nurl_str_find` | `(.letv x (.expr .any) rest)` | `B.nurl_str_find_refines` | `proved` | 1 | 2 |
+| `box_get__*` | `(.letv x (.at v i) rest)` | `B.box_get_refines` | `proved` | 0 | 3 |
 | `string_free` | `(seqS (.free s) rest)` | `B.string_free_refines` | `proved` | 2 | 0 |
 | `nurl_eprintln` | `(.letv x (.expr i) rest)` | `B.nurl_eprintln_refines` | `proved` | 1 | 1 |
 | `audio_centroid` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 2 |
@@ -73,7 +76,7 @@ that every row names one.
 | `nurl_str_cmp` | `(.letv x (.expr .any) rest)` | `B.nurl_str_cmp_refines` | `proved` | 1 | 0 |
 | `nurl_str_ends` | `(.letv x (.expr .any) rest)` | `B.nurl_str_ends_refines` | `proved` | 1 | 0 |
 | `nurl_str_starts` | `(.letv x (.expr .any) rest)` | `B.nurl_str_starts_refines` | `proved` | 1 | 0 |
-| `vec_shrink_to_fit__*` | `(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `proved` | 1 | 0 |
+| `vec_shrink_to_fit__*` | `(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `proved` | 1 | 0 |
 | `audio_out_push` | `(.letv _ (.expr (.len v)) rest)` | — | `assumed` | 0 | 1 |
 | `canvas_mouse_btn` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 1 |
 | `canvas_mouse_x` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 1 |
@@ -89,4 +92,4 @@ that every row names one.
 | `chan_try_recv__*` | `(.letv x (.chanRecv false c) rest)` | `B.chan_try_recv_refines` | `proved` | 0 | 0 |
 | `nurl_alloc_count` | `(.letv x (.expr .any) rest)` | — | `assumed` | 0 | 0 |
 | `nurl_free_count` | `(.letv x (.expr .any) rest)` | — | `assumed` | 0 | 0 |
-| `vec_truncate__*` | `(seqS (.letv b (.borrow v) (.edit true b (.trunc i))) rest)` | `B.vec_truncate_refines` | `proved` | 0 | 0 |
+| `vec_truncate__*` | `(seqS (.letv b (.borrow v) (.edit thru b (.trunc i))) rest)` | `B.vec_truncate_refines` | `proved` | 0 | 0 |

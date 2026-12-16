@@ -67731,7 +67731,9 @@ unsafe @ __ty_holds_view s ty i depth → b {
 }
 
 // …and a library handle's type arguments, as written (`libhta##`): a
-// number, a String or a struct none of whose fields can holds none;
+// number, a String, a struct none of whose fields can, or an enum none of
+// whose variants can (__variants_hold_view: `Box Expr` of a tree whose
+// nodes hold numbers and the Boxes of their children) holds none;
 // anything else is taken to.
 @ __src_tys_hold_view s ta i depth → b {
     : s rest ( nurl_str_cat ta `` )
@@ -67739,7 +67741,7 @@ unsafe @ __ty_holds_view s ty i depth → b {
     : ~ i rest_p 0
     ~ < rest_p rest_n {
         : i rest_e ( __word_end rest rest_n rest_p ) : s w ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
-        ? ! | ( str_contains_word `i u f b c i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 String` w ) & & != 0 ( nurl_sym_len2 g_root_syms w `__field_count` ) == 0 ( nurl_sym_len2 g_root_syms w `__variants` ) ! ( __ty_holds_view ( nurl_str_cat `%` w ) depth ) { ^ T } {}
+        ? ! | ( str_contains_word `i u f b c i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 String` w ) & | != 0 ( nurl_sym_len2 g_root_syms w `__field_count` ) != 0 ( nurl_sym_len2 g_root_syms w `__variants` ) ! ( __ty_holds_view ( nurl_str_cat `%` w ) depth ) { ^ T } {}
     }
     ^ F
 }
