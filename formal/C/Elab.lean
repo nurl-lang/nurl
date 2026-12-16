@@ -6561,6 +6561,36 @@ def tyHoldsClo : Ty → Bool
   | .int => false
   | .rv => false
 
+/-- (AGORA-1187) A type a view may point into without a share between: built
+    of numbers, buffers, views, pairs, sums and recursive types, no share,
+    lock, cell, closure, destructor value or guard (whose payload another
+    handle could change behind the view). -/
+def ptrLendTyB : Ty → Bool
+  | .int => true
+  | .vec t => ptrLendTyB t
+  | .slice t => ptrLendTyB t
+  | .prod a b => ptrLendTyB a && ptrLendTyB b
+  | .sum a b => ptrLendTyB a && ptrLendTyB b
+  | .mus a b => ptrLendTyB a && ptrLendTyB b
+  | .mup a b => ptrLendTyB a && ptrLendTyB b
+  | .rv => true
+  | _ => false
+
+/-- (AGORA-1187, the translator's `__rptr_lends`) The parameters a stub's
+    raw text points into: a library function handing back raw text that
+    nurlc marks pointing into parameters (`retptr`, each a parameter's
+    index, one at least, none past them), aliasing none on every call (no
+    `ret_alias`, no `retdyn`), each of a type a view may point into
+    (`ptrLendTyB`). None otherwise. -/
+def rptrLends (cl : CloTab) (sm : Summary) (fn : CoreFn) : List Nat :=
+  if fn.ret != kI8p || (sm.val kRetAlias).isSome || sm.val kRetdyn == some [49] ||
+      (sm.val kRetptr).isNone || !wordsBelow (sm.val kRetptr) fn.np then []
+  else
+    let js := (List.range fn.np).filter (numIn (sm.val kRetptr))
+    if js.all (fun j => match tyOf cl (tyD fn.rvars j kEmpty) with
+        | some t => ptrLendTyB t
+        | none => false) then js else []
+
 /-- (AGORA-1299, the translator's `__box_unvalued`) Is `f` the standard
     library's `box_null` or `box_zero`: a null Box, or one whose value is
     zero bytes? No node of one value of its type stands for it, which a
@@ -6597,12 +6627,21 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (`ret_unowned=1`, no `rviews`): static or global text, a view that
   -- depends on no binding (`__static_view`), lending nothing
   let stat := fn.ret == kI8p && staticViewB sm
-  if borrowedB sm && !stat then none
+  -- (AGORA-1187) raw text pointing into the parameters nurlc names
+  -- (`retptr`): a view of each one, its handle, buffer and insides alike
+  -- (`rptrLends`), where the summary names no view and the body hands back
+  -- more than literals
+  let rvNone := match sm.val kRviews with
+    | some v => v == [58] || v.isEmpty
+    | none => true
+  let rpl := if borrowedB sm && !stat && rvNone && !litOnlyB fn.rvars fn.body then rptrLends cl sm fn else []
+  if borrowedB sm && !stat && rpl.isEmpty then none
   -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
-  let (own, lends) ← lentSig sm fn own slice
+  let (own, lends) ← if rpl.isEmpty then lentSig sm fn own slice
+    else pure (false, rpl.flatMap fun j => [(j, Kind.view), (j, .self), (j, .inner)])
   if stat && !lends.isEmpty then none
-  let (rt, own) := if stat then (Ty.slice .int, false) else (rt, own)
+  let (rt, own) := if stat || !rpl.isEmpty then (Ty.slice .int, false) else (rt, own)
   if slice && own then none
   let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
     (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)

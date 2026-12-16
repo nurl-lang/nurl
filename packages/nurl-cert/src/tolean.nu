@@ -1263,6 +1263,10 @@ $ `coreir.nu`
 // it only binds, hands on, lends or drops is A2's (`.fn` inside a struct,
 // an enum or a Vec, `Ty.ok`), each closure the one package it is.
 : ~ b g_tl_cloval F
+// (AGORA-1187) T once __fn_sig_init has made the function's result a view
+// of the parameters its raw text points into (__rptr_lends): a stub's, which
+// __fn_stub takes
+: ~ b g_tl_rptr F
 
 @ __no_clo s ty → !v String {
     : b c \ ( __is_clo ty )
@@ -7585,6 +7589,38 @@ $ `coreir.nu`
 // no `retdyn`) and names them (`lkind`, a digit 1-9 each), every one a view
 // parameter (`t.views`, raw text it only reads). None otherwise. (C.Elab's
 // vcopyLends.)
+// (AGORA-1187) The parameters a stub's raw text points into: a library
+// function handing back raw text (`i8*`) that nurlc marks pointing into
+// parameters (`retptr`, each a parameter's index, one at least, none past
+// them: json_str_data's view of a payload's String), aliasing none on every
+// call (no `ret_alias`, no `retdyn`), each of a type holding no share, lock,
+// cell, closure, destructor value or guard (`__lean_ty`'s text: no `(.cell`,
+// `(.lk`, `(.arc`, `(.fn`, `(.dtor`, `(.rguard`), whose payload another
+// handle could change behind the view. None otherwise. (C.Elab's
+// rptrLends.)
+@ __rptr_lends TlMod m inout TlSt t i p s name i np → ( Vec i ) {
+    : ( Vec i ) none ( vec_new [i] )
+    ? ! ( __eq ( __ret m p ) `i8*` ) { ^ none } {}
+    ? | | ( __shas m name `ret_alias` ) ( __eq ( __sval m name `retdyn` `` ) `1` ) ! ( __shas m name `retptr` ) { ^ none } {}
+    ? ! ( __sum_words_below m name `retptr` np ) { ^ none } {}
+    : ( Vec i ) js ( vec_new [i] )
+    : ~ i j 0
+    ~ < j np {
+        ? ( __sum_has_word m name `retptr` j ) {
+            ?? ( __lean_ty m t ( __vtyd m p j `` ) ) {
+                T ty → {
+                    : s tx ( string_data ty )
+                    ? | | | | | ( __has tx `(.cell` ) ( __has tx `(.lk` ) ( __has tx `(.arc` ) ( __has tx `(.fn` ) ( __has tx `(.dtor` ) ( __has tx `(.rguard` ) { ^ none } {}
+                }
+                F _e → { ^ none }
+            }
+            ( vec_push [i] js j )
+        } {}
+        = j + j 1
+    }
+    ^ js
+}
+
 @ __vcopy_lends TlMod m inout TlSt t s name → ( Vec i ) {
     : ( Vec i ) none ( vec_new [i] )
     : ( Vec i ) out ( vec_new [i] )
@@ -7623,6 +7659,7 @@ $ `coreir.nu`
     // (AGORA-1293) a value holding closures, where the function copies none
     // (a stub's signature: its body, not read, is the premise's)
     = g_tl_cloval | ! check_locals ! ( __clo_copy_site m p )
+    = g_tl_rptr F
     = . t vmap_ids ( __ids_sorted m p )
     = . t vmap ( vec_new [i] )
     = . t caps ( vec_new [i] )
@@ -7942,6 +7979,24 @@ $ `coreir.nu`
     // __vcopy_lends, C.Elab's vcopyLends)
     : ( Vec i ) vcl ? & & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ( __vcopy_lends m t name ) ( vec_new [i] )
     : b vcopy > ( vec_len [i] vcl ) 0
+    // (AGORA-1187) a stub's raw text pointing into parameters nurlc names
+    // (`retptr`): a view of each one, its handle, buffer and insides alike
+    // (__rptr_lends, C.Elab's rptrLends)
+    : ( Vec i ) rpl ? & & & & & bor ! check_locals | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ! vcopy ( __rptr_lends m t p name np ) ( vec_new [i] )
+    ? > ( vec_len [i] rpl ) 0 {
+        = g_tl_rptr T
+        = . t res_ty ( string_from `(.slice .int)` )
+        = . t res_own F
+        = j 0
+        ~ < j ( vec_len [i] rpl ) {
+            : String js ( __ns ( vec_at [i] rpl j ) )
+            ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data js ) ) )
+            ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data js ) ) )
+            ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data js ) ) )
+            = j + j 1
+        }
+        ^ @ !v String { T }
+    } {}
     ? & & & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ! vcopy {
         // lent, but from no parameter's storage, and no copy of a view
         // parameter: not translated. (AGORA-980: one that hands back only
@@ -9539,7 +9594,10 @@ $ `coreir.nu`
     // as a static block's (`Rhs.slit`, AGORA-1243), is the caller's to keep;
     // the stub states it (`lends := []`).
     : b static_view & & ! . t res_own ( __static_view m snm ) == 0 ( string_len ( __fn_lends t ) )
-    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & ( __borrowed m snm ) ! static_view {
+    // (AGORA-1187) …and raw text pointing into the parameters nurlc names
+    // (`retptr`), a view of each (__rptr_lends, g_tl_rptr; C.Elab's
+    // rptrLends): what the stub states
+    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & & ( __borrowed m snm ) ! static_view ! g_tl_rptr {
         ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
     } {}
     : String params \ ( __fn_params m t )

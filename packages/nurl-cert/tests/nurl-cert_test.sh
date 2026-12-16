@@ -2101,6 +2101,17 @@ printf '$ `stdlib/core/box.nu`\n@ main → i {\n    : ( Box i ) b ( box_null [i]
 if [ "$trc" = 2 ] && grep -q "a null or zeroed Box (box_null__i64)" "$NC/bxn.out"
 then ok "a null Box: refused (AGORA-1299)"
 else bad "a null Box (AGORA-1299, translate rc $trc)"; tail -1 "$NC/bxn.out"; fi
+# (AGORA-1187) A library function handing back raw text that points into
+# its argument (json_str_data: nurlc's `retptr=0`, the walk naming no view):
+# assumed by a stub whose result views the argument whole (its handle,
+# buffer and insides), the program accepted, conditionally (before: the
+# stub refused, its callers with it).
+printf '$ `stdlib/ext/json.nu`\n@ main → i {\n    : Json j @ Json { JStr ( string_from `hi` ) }\n    : s d ( json_str_data j )\n    ^ - ( nurl_str_len d ) 2\n}\n' > "$NC/jsd.nu"
+"$C" certify "$NC/jsd.nu" "${CA[@]}" > "$NC/jsd.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/jsd.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:json_str_data" in p else 1)' "$NC/jsd.cert/manifest.json"
+then ok "raw text pointing into an argument (json_str_data): assumed by a stub (AGORA-1187)"
+else bad "raw text pointing into an argument (AGORA-1187, certify rc $crc)"; head -3 "$NC/jsd.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
