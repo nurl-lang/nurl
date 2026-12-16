@@ -1697,11 +1697,15 @@ $ `coreir.nu`
 // cap_ty: a capture by value's A2 type, where the translation follows it:
 // a number, or a buffer of numbers (a String, a `Vec` of numbers).
 // A3: a spawned closure's capture may also be a channel's share
-// (`lk …`), held by value (the spawned code `q`).
+// (`lk …`), held by value (the spawned code `q`). (AGORA-1293) And a
+// library handle's share (`cell …`, a `TcpConn`, a `PNCounter`): captured
+// by name or moved into the environment, as any capture is (no copy the
+// core IR does not show), a share A2 types like any owner of it.
 @ __cap_ty TlMod m inout TlSt t i q s ty → !String String {
     : String lt \ ( __lean_ty m t ty )
     ? | ( __eq ( string_data lt ) `.int` ) ( __eq ( string_data lt ) `(.vec .int)` ) { ^ @ !String String { T lt } } {}
     ? & & . m threaded ( __in . m spawned q ) ( __sw ( string_data lt ) `(.lk ` ) { ^ @ !String String { T lt } } {}
+    ? ( __sw ( string_data lt ) `(.cell ` ) { ^ @ !String String { T lt } } {}
     ^ @ !String String { F ( __f1 `a capture of type %` ty ) }
 }
 

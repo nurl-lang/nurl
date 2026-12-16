@@ -1828,6 +1828,16 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/cho.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" else 1)' "$NC/closure_hands_back_an_option.cert/manifest.json"
 then ok "a closure handing back an option, its answer matched with an early return: main translated (AGORA-1187)"
 else bad "a closure handing back an option (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/cho.out"; fi
+# (AGORA-1293) A closure capturing a library handle's share (`PNCounter`,
+# `cell …`) by name: translated as any capture is; main and the closure
+# conditional on the library's stubs.
+cp packages/nurl-cert/tests/closure_capturing_a_cell_share.nu "$NC/"
+"$C" certify "$NC/closure_capturing_a_cell_share.nu" "${CA[@]}" > "$NC/ccs.out" 2>&1; crc=$?
+"$C" verify "$NC/closure_capturing_a_cell_share.cert" --formal "$ROOT/formal" > "$NC/ccs.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ccs.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" and f.get("__closure_1")=="conditional" else 1)' "$NC/closure_capturing_a_cell_share.cert/manifest.json"
+then ok "a closure capturing a library handle's cell share: translated, main and the closure conditional (AGORA-1293)"
+else bad "a closure capturing a library handle's cell share (AGORA-1293, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ccs.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
