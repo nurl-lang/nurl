@@ -281,14 +281,17 @@ size_t strlen(const char *s) {
  * terminal (or console) mode while its echo is off. The slot's state, read
  * and written atomically: 0 empty; 4 a prompt filling it; 1 armed (the
  * restore and its saved mode are the arming prompt's); 2 the mode being put
- * back (by an exit, or by the prompt itself); 3 put back by an exit.
+ * back (by an exit, or by the prompt itself); 3 put back by an exit; 5 shut
+ * by an exit that found it empty.
  *  - A prompt claims the slot (0 -> 4) before its echo goes off, waiting for
- *    another prompt's to be emptied, and arms it (-> 1) before it turns
- *    echo off: no moment has echo off and the slot unarmed.
- *  - An exit takes an armed restore (1 -> 2), runs it and marks it done (3).
- *    Finding the slot being filled or a restore running (4, 2), it waits for
- *    that to finish and looks again; so no exit ends the process with echo
- *    off.
+ *    another prompt's to be emptied, keeps it while it turns echo off, and
+ *    only then arms it (-> 1): exits wait while it is 4, so none acts between
+ *    the claim and the arming.
+ *  - An exit takes an armed restore (1 -> 2), runs it and marks it done (3);
+ *    finding the slot empty it shuts it (0 -> 5), so no prompt claims it and
+ *    turns echo off while the exit goes on. Finding the slot being filled or
+ *    a restore running (4, 2), or losing a race, it looks again; so no exit
+ *    ends the process with echo off.
  *  - The prompt takes its restore back (1 -> 2) before it puts the mode back
  *    itself, and empties the slot (0) after: exits wait meanwhile, and no
  *    exit runs the restore once the prompt has let go of the terminal. If an
@@ -332,8 +335,15 @@ static void nurl__oom(unsigned long long bytes) {
             }
             continue;
         }
+        if (st == 0) {
+            int want0 = 0;
+            if (__atomic_compare_exchange_n(&nurl__oom_rs_state, &want0, 5, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                break;                      /* shut: no prompt claims it now */
+            continue;
+        }
         if (st == 4 || st == 2) continue;   /* being filled, or put back: look again */
-        break;                              /* empty, or put back by an exit */
+        break;                              /* put back, or shut, by an exit */
     }
     fprintf(stderr, "nurl: out of memory (requested %llu bytes)\n", bytes);
     fflush(stderr);
@@ -1046,9 +1056,10 @@ const char* nurl_read_password(const char *prompt) {
         while (!nurl__oom_rs_try_claim()) Sleep(1);
         if (GetConsoleMode(h, &mode)) {
             nurl__pw_h = h; nurl__pw_mode = mode;
+            if (SetConsoleMode(h, mode & ~(DWORD)ENABLE_ECHO_INPUT)) toggled = 1;
+            /* (armed once echo is off: exits waited while the slot was 4) */
             nurl__oom_rs_arm(nurl__pw_restore);
             armed = 1;
-            if (SetConsoleMode(h, mode & ~(DWORD)ENABLE_ECHO_INPUT)) toggled = 1;
         } else {
             nurl__oom_rs_release();
         }
@@ -1087,11 +1098,12 @@ const char* nurl_read_password(const char *prompt) {
         while (!nurl__oom_rs_try_claim()) nanosleep(&pause, NULL);
         if (tcgetattr(fd, &oldt) == 0) {
             nurl__pw_fd = fd; nurl__pw_saved = oldt;
-            nurl__oom_rs_arm(nurl__pw_restore);
-            armed = 1;
             newt = oldt;
             newt.c_lflag &= ~(tcflag_t)ECHO;
             if (tcsetattr(fd, TCSAFLUSH, &newt) == 0) toggled = 1;
+            /* (armed once echo is off: exits waited while the slot was 4) */
+            nurl__oom_rs_arm(nurl__pw_restore);
+            armed = 1;
         } else {
             nurl__oom_rs_release();
         }
