@@ -1329,14 +1329,10 @@ $ `tolean.nu`
     // block do not carry the store's block premises yet, AGORA-1283)
     ? & blkp > nl 0 { ^ @ !String String { F ( string_from `a loop in a body whose equation takes its store's blocks` ) } } {}
     ? & blkp ( __fm_has_i ev FM_SELF ) { ^ @ !String String { F ( string_from `its own call in a body whose equation takes its store's blocks` ) } } {}
-    ? & slitp ( __fm_two_lits vt ) { ^ @ !String String { F ( string_from `a second literal in a body that binds one` ) } } {}
-    // (the literal's block is the one at the store's next fresh address only
-    // when nothing before it allocated: a `Vec`, a fresh text, a push or a
-    // call's own allocations move it; F.sweepL_slit_alloc is stated for the
-    // entry store's)
-    ? & slitp ( __fm_lit_copied vt ) { ^ @ !String String { F ( string_from `a copy of the literal's binding` ) } } {}
-    ? & slitp | | | >= ( nurl_str_find ( string_data vt ) `(.new ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.text ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.push ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.letcall ` ) 0 {
-        ^ @ !String String { F ( string_from `another allocation or a call beside a literal` ) }
+    // (a call beside a literal: the store after it is the callee's frame,
+    // which says nothing of its blocks; the literal's evaluation needs them)
+    ? & slitp >= ( nurl_str_find ( string_data vt ) `(.letcall ` ) 0 {
+        ^ @ !String String { F ( string_from `a call beside a literal` ) }
     } {}
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
     : String ssl ( string_from ss )
@@ -1695,7 +1691,10 @@ $ `tolean.nu`
     ( string_push_str r `  all_goals (try (intro y hy; frame_cases y; all_goals (have hc : ` ) ( string_push_str r ( string_data disj ) ) ( string_push_str r ` ∨ (` ) ( string_push_str r ( string_data conj ) )
     ( string_push_str r `) := (by omega); rcases hc with ` ) ( string_push_str r ( string_data pat ) ) ( string_push_str r ` | hc <;> first | (exfalso; omega) | simp (disch := omega) [upd, F.eq_false_of_lt, F.eq_false_of_gt, F.ite_lt_pos, *]; done)))\n` )
     ( string_push_str r `  all_goals (try (intro a ha; simp (disch := omega) [F.eq_false_of_lt, *]; done))\n` )
-    ? slitp { ( string_push_str r `  all_goals (try (intro a ha; rw [F.sweepL_slit_alloc rfl hids (by simp [idsL]) ha]; simp (disch := omega) [upd, F.eq_false_of_lt, *]; done))\n` ) } {}
+    // (each literal's sweep, and its copies': a view of a block made at a
+    // fresh address, which no block owning an address below m.nid holds,
+    // F.sweepL_view_alloc; the side condition by cases on the block)
+    ? slitp { ( string_push_str r `  all_goals (try (intro a ha; repeat (rw [F.sweepL_view_alloc]); all_goals (first | (simp (disch := omega) [upd, F.eq_false_of_lt, *]; done) | (intro k bl hk hd ha'; simp only [F.sweepL_blk, upd] at hk; repeat' (split at hk); all_goals (first | (simp at hk; done) | (simp only [Option.some.injEq] at hk; subst hk; simp [Blk.tree, idsL] at hd ha'; omega) | (have := hids k bl hk _ hd; omega)))); done))\n` ) } {}
     ( string_push_str r `\n` )
     // the function's equation, from a store of its arguments
     : String crun ( string_from `F.runO VP k (` )
