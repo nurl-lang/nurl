@@ -3147,8 +3147,12 @@ itself) binds one literal has its equation for every argument (AGORA-1283): it t
 none at or above the next fresh address and none owning an address at or
 above it, and the sweep at the binding's end frees nothing the store had
 before (`F.sweepL_slit_alloc`), so `F.Frame` holds; its own equation runs it
-from a store with no blocks. Not yet: an equation for a function that calls
-such a function, for a body with a second literal, a copy of it, a loop, a
+from a store with no blocks. A function that calls one such function in straight-line
+code has its equation too (AGORA-1296): it takes the same premises and
+hands them on at the call, and after a call a bound the callee's frame
+gives of `nv` decides the caller's next step (`F.ite_lt_pos`; before it, an equation with a call was generated
+but not proved). Not yet: an
+equation for a function with a second such call, for a body with a second literal, a copy of it, a loop, a
 call, or another allocation beside a literal, or for one that binds a view of a buffer, a view of part of
 a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
