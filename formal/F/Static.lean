@@ -804,6 +804,46 @@ theorem BlkFrom.trans {n n' : Nat} {B0 B1 B2 : Nat → Option Blk}
   · exact h01 k bl h1
   · exact .inr (fun i hi => Nat.le_trans hn (hf i hi))
 
+/-- A sweep adds no block: an index with none has none after it
+    (AGORA-1296: a loop's round keeps no block at or above its next fresh
+    address). -/
+theorem sweepL_blk_none {old : Option Slot} {M : Mem} {j : Nat} (h : M.blk j = none) :
+    (sweepL old M).blk j = none := by
+  rw [sweepL_blk, h]; split <;> rfl
+
+/-- **No block at or above `n`** (AGORA-1296): a store's premise, as a body's
+    equation takes it (`hsb`), kept by a loop's every round. -/
+def BlkNone (n : Nat) (B : Nat → Option Blk) : Prop := ∀ j, n ≤ j → B j = none
+
+theorem BlkNone.sweep {n : Nat} {old : Option Slot} {M : Mem} (h : BlkNone n M.blk) :
+    BlkNone n (sweepL old M).blk := fun j hj => sweepL_blk_none (h j hj)
+
+theorem BlkNone.upd {n x : Nat} {f : Nat → Option Blk} {v : Option Blk} (h : BlkNone n f)
+    (hx : x < n) : BlkNone n (A2.upd f x v) := fun j hj => by
+  rw [A2.upd_ne _ _ (by omega)]; exact h j hj
+
+theorem BlkNone.mono {n n' : Nat} {B : Nat → Option Blk} (h : BlkNone n B) (hn : n ≤ n') :
+    BlkNone n' B := fun j hj => h j (Nat.le_trans hn hj)
+
+/-- **Every block owns only addresses below `n`** (AGORA-1296): the other
+    premise (`hids`), kept likewise. -/
+def BlkBelow (n : Nat) (B : Nat → Option Blk) : Prop :=
+  ∀ j bl, B j = some bl → ∀ i ∈ bl.tree.ids, i < n
+
+theorem BlkBelow.sweep {n : Nat} {old : Option Slot} {M : Mem} (h : BlkBelow n M.blk) :
+    BlkBelow n (sweepL old M).blk := fun j bl hj => h j bl (sweepL_blk_some hj)
+
+theorem BlkBelow.upd {n x : Nat} {f : Nat → Option Blk} {Bl : Blk} (h : BlkBelow n f)
+    (hB : ∀ i ∈ Bl.tree.ids, i < n) : BlkBelow n (A2.upd f x (some Bl)) := by
+  intro j bl hj
+  unfold A2.upd at hj
+  split at hj
+  · cases hj; exact hB
+  · exact h j bl hj
+
+theorem BlkBelow.mono {n n' : Nat} {B : Nat → Option Blk} (h : BlkBelow n B) (hn : n ≤ n') :
+    BlkBelow n' B := fun j bl hj i hi => Nat.lt_of_lt_of_le (h j bl hj i hi) hn
+
 /-- The split of a store's blocks, past a run that began at or above it. -/
 theorem BlkSplit.of_from {n n0 : Nat} {B0 B : Nat → Option Blk}
     (hf : BlkFrom n0 B0 B) (hs : BlkSplit n B0) (hn : n ≤ n0) : BlkSplit n B := by
