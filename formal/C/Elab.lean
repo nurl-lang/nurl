@@ -2457,6 +2457,13 @@ def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views
           else if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none
           else some (jj, roots more, true)
       | none => none
+    -- (AGORA-1187: a join of views given a value, `assign vJ use …` of a
+    -- view `J`: a copy, a view of what the value views, through a variable
+    -- other than the root, as the translator's `__views_of` reads it)
+    | kAssign :: jw :: kUse :: more =>
+      match vref jw with
+      | some jj => if views.contains jj then some (jj, roots more, true) else none
+      | none => none
     -- (AGORA-1187: an enum's or an option's payload, lent where its arm
     -- matched, unless a number, which is copied out: a view of the matched
     -- variable, as the translator's `__views_of` reads it)

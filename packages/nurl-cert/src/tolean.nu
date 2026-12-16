@@ -2475,6 +2475,27 @@ $ `coreir.nu`
                     } {}
                 } {}
             } {}
+            // (AGORA-1187) a join of views given a value (`assign vJ use …`,
+            // `J` a view, __view_vars' join): a copy, a view of what the
+            // value views (C.Elab's viewEdges)
+            ? & & >= nw 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __vref ( __wd m p l 1 ) ) ( __eq ( __wd m p l 2 ) `use` ) {
+                : i jv ( __pint_from ( __wd m p l 1 ) 1 )
+                ? & ! ( __in out jv ) ( __in . t views jv ) {
+                    : ~ b ahit F
+                    : ~ i a 3
+                    ~ & < a nw ! ahit {
+                        : i ra ( __root_id ( __wd m p l a ) )
+                        // (a copy: through a variable other than `k`, whose
+                        // own drop, a view's, releases nothing of it)
+                        ? & & >= ra 0 != ra k ( __in out ra ) { = ahit T } {}
+                        = a + a 1
+                    }
+                    ? ahit {
+                        ( vec_push [i] out jv )
+                        = changed T
+                    } {}
+                } {}
+            } {}
             = l + l 1
         }
     }

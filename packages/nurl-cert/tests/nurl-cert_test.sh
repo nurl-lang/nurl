@@ -2075,6 +2075,15 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/rjv.out" | grep -q "^accepte
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("maybe","main")) else 1)' "$NC/raw_text_join_of_views.cert/manifest.json"
 then ok "a join of views: an option's String viewed in one arm, a literal in the other; every function proved (AGORA-1187)"
 else bad "a join of views (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/rjv.out"; fi
+# ...and a join given a view of a temporary (a copy of a view parameter's
+# result), read after the temporary's drop: the join is a view of what that
+# view views (__views_of / viewEdges), so the read is not translated.
+printf '$ `stdlib/core/string.nu`\n@ first s a → s { ^ a }\n@ main → i {\n    : i n ( nurl_argv_count )\n    : s j ? > n 5 ( first ( nurl_str_cat `a ` `b` ) ) `lit`\n    ( nurl_println j )\n    ^ 0\n}\n' > "$NC/rjv_tmp.nu"
+"$NURLC" --emit-core "$NC/rjv_tmp.nu" > "$NC/rjv_tmp.core" 2>/dev/null
+"$C" translate "$NC/rjv_tmp.core" > "$NC/rjv_tmp.out" 2>&1; trc=$?
+if [ "$trc" = 2 ] && grep -q "a temporary, or a view of it, read after its drop" "$NC/rjv_tmp.out"
+then ok "a join given a view of a temporary read after its drop: not translated (AGORA-1187)"
+else bad "a join given a view of a temporary (AGORA-1187, translate rc $trc)"; tail -1 "$NC/rjv_tmp.out"; fi
 # (AGORA-1299) The standard library's `Box T`, proved rows: `box_new` a block
 # of one value (B.box_new_refines), `box_get` its value lent
 # (B.box_get_refines); a Box of a struct and one of a number, and an option's
