@@ -1316,6 +1316,21 @@ $ `tolean.nu`
         ^ @ !String String { F ( string_from `a push or a fresh text beside a literal` ) }
     } {}
     ? != nl ( vec_len [String] bodies ) { ^ @ !String String { F ( string_from `the term's loops are not the IR's` ) } } {}
+    // (a loop in a body that calls a literal-binding function: the call's
+    // frame and the loop's rounds together exceed the proof's budget
+    // (9.4 GB, simp past its steps); refused until the call's block
+    // bounds come back with its frame, AGORA-1296)
+    ? & & blkp > nl 0 nblkc { ^ @ !String String { F ( string_from `a loop in a body that calls a literal-binding function` ) } } {}
+    // (a literal bound inside a loop, in a body that calls: the loop's
+    // relation states the store's block premises, which a call's frame
+    // (F.Frame) does not give back; refused until it does, AGORA-1296)
+    : ~ i lb 0
+    ~ < lb ( vec_len [String] bodies ) {
+        ? & >= ( nurl_str_find ( string_data ( vec_at [String] bodies lb ) ) `(.slit ` ) 0 >= ( nurl_str_find ( string_data vt ) `(.letcall ` ) 0 {
+            ^ @ !String String { F ( string_from `a literal bound inside a loop, in a body that calls` ) }
+        } {}
+        = lb + lb 1
+    }
     : String ssl ( string_from ss )
     ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
     : String eqs ( string_from `F.runO.eq_1, F.runO.eq_2, F.runO.eq_3, F.runO.eq_4, F.runO.eq_5, F.runO.eq_6, F.runO.eq_7, F.runO.eq_8, F.runO.eq_9, F.runO.eq_11, F.runO.eq_12, F.runO.eq_13, F.runO.eq_14, F.runO.eq_15, F.runO.eq_16, F.runO.eq_17, F.runO.eq_18, F.runO.eq_19, F.runO.eq_20, F.runO.eq_21, ` )
@@ -1356,6 +1371,10 @@ $ `tolean.nu`
     : ~ i j 0
     ~ < j nl {
         : String body ( string_clone ( vec_at [String] bodies j ) )
+        // (this loop binds a literal: its rounds need the store's block
+        // premises, AGORA-1296; a loop that binds none states nothing of them,
+        // as a call before it leaves no bound on the blocks, F.Frame)
+        : b lslit & blkp >= ( nurl_str_find ( string_data body ) `(.slit ` ) 0
         ? | ( string_contains body `(.letcall` ) ( string_contains body `(.loop ` ) { ^ @ !String String { F ( string_from `a loop with a call or a loop inside` ) } } {}
         : ( Vec i ) sv ( __fm_loopstate fn ( vec_at [i] lk j ) ( vec_at [i] le j ) )
         : i ns ( vec_len [i] sv )
@@ -1412,7 +1431,7 @@ $ `tolean.nu`
         // (and, in a body whose equation takes its store's blocks, those
         // premises of every round's store: a literal a round binds is made
         // at fresh addresses below the next round's, AGORA-1296)
-        ? blkp { ( string_push_str r ` ∧\n  (∀ j, m.nid ≤ j → m.blk j = none) ∧ (∀ j bl, m.blk j = some bl → ∀ i ∈ bl.tree.ids, i < m.nid)` ) } {}
+        ? lslit { ( string_push_str r ` ∧\n  (∀ j, m.nid ≤ j → m.blk j = none) ∧ (∀ j bl, m.blk j = some bl → ∀ i ∈ bl.tree.ids, i < m.nid)` ) } {}
         ( string_push_str r `\n\n` )
         ( string_push_str r `/-- The loop has no return: no round leaves it further than its block. -/\ndef ` ) ( string_push_str r ( string_data tname ) )
         ( string_push_str r ` (_ : Nat) (_ : Mem) (_ : Nat) (_ : Mem) (_ : Nat) : Prop := False\n\n` )
@@ -1445,7 +1464,7 @@ $ `tolean.nu`
         }
         = q 0
         ~ < q ( vec_len [i] locs ) { ( string_push_str hpat `l` ) ( string_push_int hpat q ) ( string_push_str hpat `, ` ) = q + q 1 }
-        ( string_push_str hpat ? blkp `hfr, hnid, hal, hnv, hbf, hnvb, hsb, hids⟩` `hfr, hnid, hal, hnv, hbf, hnvb⟩` )
+        ( string_push_str hpat ? lslit `hfr, hnid, hal, hnv, hbf, hnvb, hsb, hids⟩` `hfr, hnid, hal, hnv, hbf, hnvb⟩` )
         // (a round's slots are read through A2.upd_same and A2.upd_ne, not by
         // unfolding upd: a loop that keeps a constant in a slot nests one
         // more update a round, and the unfolded ifs grow past any budget)
@@ -1468,7 +1487,7 @@ $ `tolean.nu`
         ( string_push_str r `  all_goals (try (intro a ha; simp (disch := omega) [F.eq_false_of_lt, hal a ha]; done))\n` )
         ( string_push_str r `  all_goals (try (intros; simp [upd, *]))\n` )
         ( string_push_str r `  all_goals (try (blk_frame; done))\n` )
-        ? blkp { ( string_push_str r `  all_goals (try (sweep_frame; done))\n  all_goals (try (rnd_hsb; done))\n  all_goals (try (rnd_hids; done))\n` ) } {}
+        ? lslit { ( string_push_str r `  all_goals (try (sweep_frame; done))\n  all_goals (try (rnd_hsb; done))\n  all_goals (try (rnd_hids; done))\n` ) } {}
         ( string_push_str r `  all_goals (try omega)\n\n` )
         // the body's step through this loop, at its base b
         : String mpat ( string_new )
