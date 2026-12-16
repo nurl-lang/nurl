@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`fmodel` proves the equation of a function that pushes to a `Vec` beside a literal** (AGORA-1296). It took Lean 560 s and 28.6 GB, refused; now 9.2 s and 1.9 GB. The shared simp set reads a `Vec` through `F.ownVec` and `F.takeVal`, and computes a drop's element check by `List.all_cons` and `List.all_nil` instead of turning it into a `∀` (`-List.all_eq_true`). The whole `fmodel` corpus runs in 1,403 s, against 1,519 s.
+
+### Added
+
 - **`fmodel` proves the equation of a function that binds a literal inside a loop's body** (AGORA-1296). The loop's relation states the store's block premises, which each round keeps (`F.BlkNone`, `F.BlkBelow`; the `rnd_hsb` and `rnd_hids` tactics). The refusal "a literal bound inside a loop" is gone.
 
 ### Fixed
