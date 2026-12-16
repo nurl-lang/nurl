@@ -4530,7 +4530,9 @@ $ `coreir.nu`
         ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok ( __new_s m t x `.new .int` rest ) ) } {}
         : i y ( __fresh t )
         : String st ( __new_s m t x ? g_tl_vals ( string_data ( __f1 `.text [.num %]` ( string_data ( __ns y ) ) ) ) `.new .int` rest )
-        : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
+        // (AGORA-1187: a number field read through the pairs into a
+        // temporary of `fpre` first)
+        : String o \ ( __operand m t ( __opw m t r off 3 n 0 ) T fpre )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data st ) ) )
     } {}
     ? & & ( __eq f `nurl_str_len` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
@@ -6130,9 +6132,23 @@ $ `coreir.nu`
         // (a literal condition, `if T` / `if F`: the code branches on it
         // alone, and so does A2 on `.lit`, AGORA-1196; C.Elab reads it so)
         : ~ String c ( string_new )
+        // (AGORA-1187: a number field, read through the pairs into a
+        // temporary bound around the `if`, its bindings opened before it
+        // and closed after it: C.Elab's goIte, operandP)
+        : Pre ipre ( __pre_new )
         ? ( __eq h1 `T` ) { = c ( string_from `(.lit 1)` ) } {
-            ? ( __eq h1 `F` ) { = c ( string_from `(.lit 0)` ) } { = c \ ( __operand0 m t h1 ) }
+            ? ( __eq h1 `F` ) { = c ( string_from `(.lit 0)` ) } { = c \ ( __operand m t h1 T ipre ) }
         }
+        : String opn ( string_new )
+        : String cls ( string_new )
+        : ~ i pk 0
+        ~ < pk ( vec_len [i] . ipre t ) {
+            ( string_push_str opn ( string_data ( __f2 `(.letv % (%) ` ( string_data ( __ns ( vec_at [i] . ipre t pk ) ) ) ( string_data ( vec_at [String] . ipre r pk ) ) ) ) )
+            ( string_push_char cls 41 )
+            = pk + pk 1
+        }
+        ( vec_push [String] . r sv opn )
+        ( vec_push [String] . r sv cls )
         ( vec_push [String] . r sv c )
         ( vec_push [i] . r fr li ) ( vec_push [i] . r fr ba ) ( vec_push [i] . r fr bb ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 8 )
         ( __rcall r li + a 1 j 1 )
@@ -6515,7 +6531,10 @@ $ `coreir.nu`
         : String sb ( __rpop r )
         : String sa ( __rpop r )
         : String c ( __rpop r )
-        ( vec_push [String] . r sv ( __f3 `(.ite % % %)` ( string_data c ) ( string_data sa ) ( string_data sb ) ) )
+        : String cls ( __rpop r )
+        : String opn ( __rpop r )
+        : String ite ( __f3 `(.ite % % %)` ( string_data c ) ( string_data sa ) ( string_data sb ) )
+        ( vec_push [String] . r sv ( __f3 `%%%` ( string_data opn ) ( string_data ite ) ( string_data cls ) ) )
         ( vec_push [i] . r fr 2 )
         ( __rcall r f0 + f1 1 f2 f3 )
         ^ @ !b String { T T }

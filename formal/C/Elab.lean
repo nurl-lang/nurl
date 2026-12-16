@@ -4304,8 +4304,9 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let x ← xfS x0
       if o0 == kC then pure ([], newS c x .int rest) else do
         let y ← M.fresh
-        let e ← M.lift (operandE c o0)
-        pure ([], .letv y (.expr e) (newS c x .int rest))
+        -- (a number field read through the pairs into a temporary first)
+        let (fp, e) ← operandP c o0
+        pure (fp, .letv y (.expr e) (newS c x .int rest))
     | _ => M.fail
   else if fb == printIntB || fb == eprintIntB || fb == eprintlnIntB then numOutP c ops x0 rest
   else if fb == strCat3B || fb == strCat4B then
@@ -5174,12 +5175,14 @@ def goSt (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) : List W → M Stm
 /-- `if cw a b`. A literal condition (`if T`, `if F`: nurlc's `core_if_begin`
     prints one the code branches on alone) is that number (AGORA-1196). -/
 def goIte (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W) (a b : List Item) : M Stmt := do
-  let o ← (if cw == kT then pure (.lit 1) else if cw == kF then pure (.lit 0)
-    else M.lift (operandE c cw))
+  -- (AGORA-1187: a number field, read through the pairs into a temporary
+  -- bound around the `if`, `operandP`)
+  let (pre, o) ← (if cw == kT then pure ([], .lit 1) else if cw == kF then pure ([], .lit 0)
+    else operandP c cw)
   let sa ← g c true a .skip
   let sb ← g c true b .skip
   let r ← g c false rest tail
-  pure (seqS (.ite o sa sb) r)
+  pure (seqS (wrapPre pre (.ite o sa sb)) r)
 
 /-- A loop: the body a block of its own (`continue` leaves it), in the
     loop's block (`break` leaves both). -/

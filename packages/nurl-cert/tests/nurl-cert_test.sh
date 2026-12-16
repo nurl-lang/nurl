@@ -1917,6 +1917,17 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/mon.out" | grep -q "^accepte
     && [ "$trc" = 2 ] && grep -q "match arms \['0', '1'\]" "$NC/mon_nodflt.out"
 then ok "a match on a number: its arms a chain of choices, every function proved; with no _ arm, not translated (AGORA-1187)"
 else bad "a match on a number (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/mon.out"; tail -1 "$NC/mon_nodflt.out"; fi
+# (AGORA-1187) A number field read as an `if`'s condition, and handed to
+# `nurl_str_int`: read through the pairs into a temporary bound around the
+# statement; every function proved, the term the kernel's own (before:
+# "operand v0/ok").
+cp packages/nurl-cert/tests/number_field_as_a_condition.nu "$NC/"
+"$C" certify "$NC/number_field_as_a_condition.nu" "${CA[@]}" > "$NC/nfc.out" 2>&1; crc=$?
+"$C" verify "$NC/number_field_as_a_condition.cert" --formal "$ROOT/formal" > "$NC/nfc.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/nfc.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/nfc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("describe","main")) else 1)' "$NC/number_field_as_a_condition.cert/manifest.json"
+then ok "a number field as an if's condition and nurl_str_int's argument: read through the pairs, every function proved (AGORA-1187)"
+else bad "a number field as a condition (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/nfc.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
