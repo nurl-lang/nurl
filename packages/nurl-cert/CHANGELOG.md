@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`fmodel` proves the equation of a function that binds a literal inside a loop's body** (AGORA-1296). The loop's relation states the store's block premises, which each round keeps (`F.BlkNone`, `F.BlkBelow`; the `rnd_hsb` and `rnd_hids` tactics). The refusal "a literal bound inside a loop" is gone.
+
 ### Fixed
 
 - **`fmodel` proves the equation of a function whose loop has a constant bound, and of one that binds a literal beside a loop** (AGORA-1296). A loop's rounds read their slots through `A2.upd_same` and `A2.upd_ne` instead of unfolding `upd`, which nested one more `if` per slot each round. The wrapper from `main` keeps the function's term opaque (`attribute [local irreducible] vfnN`), so `whnf` no longer runs the function's loop itself. The "a loop in a body whose equation takes its store's blocks" refusal is gone.
