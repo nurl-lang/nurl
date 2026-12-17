@@ -589,10 +589,22 @@ def piecesAt (sep : Nat) : List Nat → List Nat → List (List Nat)
 def isWs (c : Nat) : Bool :=
   c == 32 || (9 ≤ c && c ≤ 13) || (28 ≤ c && c ≤ 31)
 
+/-- ` addrspace(0)*`, the end of an argument passed by its address. -/
+def addrSpaceB : List Nat := [32, 97, 100, 100, 114, 115, 112, 97, 99, 101, 40, 48, 41, 42]
+example : addrSpaceB = bytesOf " addrspace(0)*" := by decide +kernel
+
 /-- An argument of a closure type, after its `,`: one space, then a word
     with no whitespace. -/
 def cloArgB : List Nat → Option (List Nat)
-  | 32 :: a@(_ :: _) => if a.any isWs then none else some a
+  | 32 :: a@(_ :: _) =>
+    if !a.any isWs then some a
+    -- (AGORA-1319, the translator's same) an argument the closure takes
+    -- `inout`, passed by its address (`%P addrspace(0)*`): a value of `%P`
+    else
+      let n := a.length - 14
+      if 14 < a.length && a.drop n == addrSpaceB && a.head? == some 37 &&
+        !((a.take n).any fun b => isWs b || b == 42 || b == 123 || b == 40) then some (a.take n)
+      else none
   | _ => none
 
 /-- A closure type's result and arguments, as text (`__clo_sig`): the type
@@ -613,6 +625,25 @@ def cloSigB (cs : List Nat) : Option (List (List Nat)) :=
       else match piecesAt 44 (rest.take (rest.length - 2)) [] with
         | [] :: ps => (ps.mapM cloArgB).map (head.take k :: ·)
         | _ => none
+
+/-- (AGORA-1319, the translator's `__clo_sig2`) Which of a closure type's
+    result and arguments, in `cloSigB`'s order, are an argument passed by
+    its address (`%P addrspace(0)*`: one the closure takes `inout`); none
+    where `cloSigB` takes no argument that way. -/
+def cloAddrsB (cs : List Nat) : List Bool :=
+  if !(prefixN cloHeadB cs && prefixN cloTailRevB cs.reverse) then []
+  else
+    let head := (cs.drop 2).take (cs.length - 9)
+    match findB cloRecvB head 0 with
+    | none => []
+    | some k =>
+      let rest := head.drop (k + 5)
+      match piecesAt 44 (rest.take (rest.length - 2)) [] with
+      | [] :: ps => false :: ps.map fun p =>
+          match p with
+          | 32 :: a => (cloArgB p).isSome && a.any isWs
+          | _ => false
+      | _ => []
 
 /-- The program's closure types, in the order the translator first meets
     them, each as its bytes: closure type `k` is A2's `.fn [base + k] .any`,
@@ -6483,7 +6514,11 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
   -- every capture's type and mode as the translator reads them, the
   -- parameters neither `sink` nor `inout`
   if !(caps.all fun k => (capTyS (c0.cl.sp fn) (c0.ty k)).isSome && (capModeOf c0.cl fn k).isSome) then none
-  if prms.any fun k => bitB (c0.flags k) 1 || bitB (c0.flags k) 2 then none
+  -- (AGORA-1319) …but for an `inout` one its type passes by its address
+  let ads := match c0.cl.cc.find? (·.1 == fn.name) with
+    | some e => cloAddrsB (wordOf e.2)
+    | none => []
+  if (idxFrom 0 prms).any fun e => bitB (c0.flags e.2) 2 || (bitB (c0.flags e.2) 1 && !ads.getD (e.1 + 1) false) then none
   let ids := fn.vars.map (·.1)
   let named ← namedOf c0.cl c0.prog fn 0 caps
   let caps2 := caps.filter (!named.contains ·)
@@ -6503,7 +6538,9 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
   let (mk, prs) := match c.cl.cc.find? (·.1 == fn.name) with
     | some e => cuOfB c.cl.cu (wordOf e.2)
     | none => ([], [])
-  let ps ← (idxFrom 0 prms).mapM fun e => (c.vl e.2).map fun vl => (cuMode mk e.1 vl, vl)
+  let ps ← (idxFrom 0 prms).mapM fun e => (c.vl e.2).bind fun vl =>
+    if ads.getD (e.1 + 1) false then (if vl.owning then some (.inout .replace, vl) else none)
+    else some (cuMode mk e.1 vl, vl)
   let ns ← named.mapM fun k => do
     let md ← capModeOf c.cl fn k
     let vl ← c.vl k
@@ -7514,7 +7551,12 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
     -- (AGORA-1054) its parameters' modes and what they are left holding,
     -- its codes' (the type's union)
     let (mk, prs) := cuOfB cu cs
-    let ms := (idxFrom 0 args).map fun e => cuMode mk e.1 e.2
+    -- (AGORA-1319) an argument passed by its address, one its codes take
+    -- `inout`: as a function's `inout` parameter, `.inout .replace`
+    let ads := cloAddrsB cs
+    -- (…of a type A2 owns: a number or a view taken `inout` is left out)
+    if (idxFrom 0 args).any fun e => ads.getD (e.1 + 1) false && !e.2.owning then none
+    let ms := (idxFrom 0 args).map fun e => if ads.getD (e.1 + 1) false then .inout .replace else cuMode mk e.1 e.2
     -- (AGORA-1260) a raw string argument is lent: no code takes it over or
     -- changes it (its codes' union read as for owned text, the type it is
     -- lent from: a view's mode is `.inp` whatever the union says)

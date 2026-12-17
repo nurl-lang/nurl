@@ -1119,6 +1119,14 @@ $ `coreir.nu`
 // result, then its arguments, pushed onto `out` (each an IR type with no
 // nested aggregate); F where `ty` is not a closure type.
 @ __clo_sig s ty ( Vec String ) out → !b String {
+    : ( Vec b ) adr ( vec_new [b] )
+    ^ ( __clo_sig2 ty out adr )
+}
+
+// (AGORA-1319) __clo_sig, and in `adr`, for each of the result and the
+// arguments in order, whether it is an argument passed by its address
+// (`%P addrspace(0)*`, one the closure takes `inout`: C.Elab's cloAddrsB)
+@ __clo_sig2 s ty ( Vec String ) out ( Vec b ) adr → !b String {
     ? ! & & ( __sw ty `{ ` ) ( __ew ty `, i8* }` ) ( __has ty ` (i8*` ) { ^ @ !b String { T F } } {}
     : String head ( __sl ty 2 -7 )
     : s hd ( string_data head )
@@ -1156,6 +1164,26 @@ $ `coreir.nu`
     ? & g_tl_vals ( __eq ( string_data ( vec_at [String] all 0 ) ) `i8*` ) { ^ @ !b String { F ( __f1 `closure type %: a raw string result` ty ) } } {}
     : i na ( vec_len [String] all )
     : ~ i k 0
+    // (AGORA-1319) an argument the closure takes `inout` is passed by its
+    // address, `%P addrspace(0)*`: a value of `%P` all the same, which the
+    // interface takes at the mode its codes' union says (C.Elab's cloArgB)
+    ( vec_push [b] adr F )
+    = k 1
+    ~ < k na {
+        : s x ( string_data ( vec_at [String] all k ) )
+        : i xl ( nurl_str_len x )
+        : ~ b ad F
+        ? & & > xl 14 ( __sw x `%` ) ( __ew x ` addrspace(0)*` ) {
+            : String pt ( __sl x 0 - xl 14 )
+            ? ! | | | ( __has ( string_data pt ) `*` ) ( __has ( string_data pt ) `{` ) ( __has ( string_data pt ) `(` ) ( __has ( string_data pt ) ` ` ) {
+                ( vec_put [String] all k pt )
+                = ad T
+            } {}
+        } {}
+        ( vec_push [b] adr ad )
+        = k + k 1
+    }
+    = k 0
     ~ < k na {
         : s x ( string_data ( vec_at [String] all k ) )
         // (AGORA-1187: the result, cut at the first ` (i8*`, may be a
@@ -8061,9 +8089,14 @@ $ `coreir.nu`
             : String _m \ ( __cap_mode m t p ( vec_at [i] caps j ) )
             = j + j 1
         }
+        // (AGORA-1319: …an `inout` one but where its type passes it by its
+        // address, a function's `inout` parameter, __code_modes)
+        : ( Vec b ) cadr ( __code_addrs m p )
         = j 0
         ~ < j np {
-            ? != 0 & ( __vflags m p ( vec_at [i] prms j ) ) 6 { ^ @ !v String { F ( __u m p `a closure parameter taken sink or inout` ) } } {}
+            : i pf ( __vflags m p ( vec_at [i] prms j ) )
+            : b byad & < + j 1 ( vec_len [b] cadr ) ( vec_at [b] cadr + j 1 )
+            ? | != 0 & pf 4 & != 0 & pf 2 ! byad { ^ @ !v String { F ( __u m p `a closure parameter taken sink or inout` ) } } {}
             = j + j 1
         }
         ? ( __borrowed m name ) { ^ @ !v String { F ( __u m p `a closure whose result is lent` ) } } {}
@@ -8643,18 +8676,37 @@ $ `coreir.nu`
     ^ @ !( Vec String ) String { T ms }
 }
 
+// (AGORA-1319) Which of closure code `p`'s type's result and arguments are
+// passed by their address (__clo_sig2): none where it has no type entry.
+@ __code_addrs TlMod m i p → ( Vec b ) {
+    : ( Vec b ) adr ( vec_new [b] )
+    : i ci ( vec_at [i] . m code_cu p )
+    ? < ci 0 { ^ adr } {}
+    : ( Vec String ) sig ( vec_new [String] )
+    ?? ( __clo_sig2 ( string_data ( vec_at [String] . m cu_ty ci ) ) sig adr ) {
+        T _ok → {}
+        F _e → { ^ ( vec_new [b] ) }
+    }
+    ^ adr
+}
+
 // A closure code's parameters' modes (`__cu_mode` of its type's union),
 // in order.
 @ __code_modes TlMod m inout TlSt t → !( Vec String ) String {
     : ( Vec String ) ms ( vec_new [String] )
     : i ci ( vec_at [i] . m code_cu . t p )
     : ( Vec i ) mk ? >= ci 0 ( vec_clone [i] ( vec_at [( Vec i )] . m cu_mask ci ) ) ( vec_new [i] )
+    : ( Vec b ) adr ( __code_addrs m . t p )
     : ( Vec i ) prms ( vec_clone [i] . t prms )
     : i npr ( vec_len [i] prms )
     : ~ i j 0
     ~ < j npr {
         : String vl \ ( __vlean m t ( vec_at [i] prms j ) )
-        ( vec_push [String] ms ( __cu_mode mk j ( string_data vl ) ) )
+        // (AGORA-1319: one its type passes by its address, as a
+        // function's `inout` parameter)
+        ? & < + j 1 ( vec_len [b] adr ) ( vec_at [b] adr + j 1 ) { ( vec_push [String] ms ( string_from `(.inout .replace)` ) ) } {
+            ( vec_push [String] ms ( __cu_mode mk j ( string_data vl ) ) )
+        }
         = j + j 1
     }
     ^ @ !( Vec String ) String { T ms }
@@ -11270,7 +11322,8 @@ $ `coreir.nu`
         : b takes ( __sw ( string_data key ) `take:` )
         : String ty ? | send takes ( __from ( string_data key ) 5 ) ( string_clone key )
         : ( Vec String ) sig ( vec_new [String] )
-        : b _c \ ( __clo_sig ( string_data ty ) sig )
+        : ( Vec b ) adr ( vec_new [b] )
+        : b _c \ ( __clo_sig2 ( string_data ty ) sig adr )
         : i sigma + nfn kc
         : String ps ( __f3 `(%, (.fn [%] %))` ? takes `(.inout .replace)` `.inp` ( string_data ( __ns sigma ) ) ? send `.send` `.any` )
         : i ns ( vec_len [String] sig )
@@ -11285,7 +11338,15 @@ $ `coreir.nu`
             // (AGORA-1260) a raw string argument: lent text, a view
             : b rawa ( __eq ( string_data ( vec_at [String] sig j ) ) `i8*` )
             ? rawa { = lt ( string_from `(.slice .int)` ) } {}
-            : String md ( __cu_mode cmk - j 1 ( string_data lt ) )
+            // (AGORA-1319: an argument passed by its address, one its codes
+            // take `inout`: as a function's `inout` parameter)
+            : b byad & < j ( vec_len [b] adr ) ( vec_at [b] adr j )
+            // (…of a type A2 owns: a number or a view taken `inout` is not
+            // translated, as C.Elab's ifaceFn leaves it out)
+            ? & byad | ( __eq ( string_data lt ) `.int` ) ( __sw ( string_data lt ) `(.slice` ) {
+                ^ @ !String String { F ( __f1 `closure type %: a number or a view taken inout` ( string_data ty ) ) }
+            } {}
+            : String md ? byad ( string_from `(.inout .replace)` ) ( __cu_mode cmk - j 1 ( string_data lt ) )
             // (its codes' union read as for owned text, the type it is lent
             // from: a view's mode is `.inp` whatever the union says)
             : String rmd ( __cu_mode cmk - j 1 `(.vec .int)` )
