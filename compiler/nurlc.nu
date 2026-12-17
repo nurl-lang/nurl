@@ -980,8 +980,7 @@ $ `stdlib/core/mem.nu`
 : ~ s g_clo_all_params ``  // …and those of every closure it is nested in
 : ~ s g_outer_params ``  // the parameter names of the named function compiling now
 : ~ s g_last_closure_fn ``  // the literal just built
-: ~ i g_clo_nodes 0  // node → its members; `#name` a node's or a literal's arity
-: ~ s g_clo_node_list ``
+: ~ i g_clo_nodes 0  // node → its members; `#name` a node's or a literal's arity; `nodes#` every node __clo_node_new made, in order
 : ~ i g_clo_node_n 0
 : ~ i g_clo_hold_n 0
 : ~ i g_call_hold_set 0  // 1 while `__last_call_hold_ms__` holds the last call's holder members (what its result may hold of what its arguments hold)
@@ -33168,15 +33167,28 @@ unsafe @ core_flush i syms → v {
     // move an env out of: `= g f` then is a second name of what f was
     // lent, and the borrow walk follows it to the lender. Its `__cin` says
     // so: mem_clo_mark_lent.)
-    ? != 0 ( nurl_str_len slot ) { ^ & ( nurl_sym_has_word syms `__owned_closure_envs__` slot ) ! ( seq ( nurl_sym_get2 syms slot `__cin` ) `L` ) } {}
-    ^ ( nurl_sym_has_word syms `__owned_closure_envs__` name )
+    ? != 0 ( nurl_str_len slot ) { ^ & ( __cenv_listed syms slot ) ! ( seq ( nurl_sym_get2 syms slot `__cin` ) `L` ) } {}
+    ^ ( __cenv_listed syms name )
+}
+
+// Is `w` a word of the owned-closure list? A list is only ever given a word
+// by mem_own_closure_add; every other write of it keeps some of the words it
+// or an earlier value of it had (a drain, a removal, a block's or a
+// branch's snapshot put back, a join of two such). So a word that call
+// never saw (`cenv##w` in g_pending_impl, kept for the compile) is in no list,
+// and is answered by one lookup: a search of the list for each binding
+// made and each closure named was O(n²) in a function's closure bindings,
+// AGORA-1268. A word it saw is searched for, as before.
+@ __cenv_listed i syms s w → b {
+    ? == 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `cenv##` w ) ) { ^ F } {}
+    ^ ( nurl_sym_has_word syms `__owned_closure_envs__` w )
 }
 
 // Is the binding `name` in the owned-closure list at all — has a drain
 // anything of its to look at? (mem_clo_listed asks whether it owns.)
 @ mem_clo_in_list i syms s name → b {
     ? == 0 ( nurl_sym_len syms `__owned_closure_envs__` ) { ^ F } {}
-    ^ ( nurl_sym_has_word syms `__owned_closure_envs__` ( __cenv_key syms name ) )
+    ^ ( __cenv_listed syms ( __cenv_key syms name ) )
 }
 
 // The slot binding `name` was just assigned a closure that is not its
@@ -61473,10 +61485,13 @@ unsafe @ __jt_reg i cg → s {
 @ mem_own_closure_add i syms s bname → v {
     : s name ( __cenv_key syms bname )
     ( mem_clo_mark_lent syms bname F )
-    : s cur ( nurl_sym_get syms `__owned_closure_envs__` )
-    ? ( str_contains_word cur name ) {}
-    { ( nurl_sym_set_deep syms `__owned_closure_envs__`
-        ? == 0 ( nurl_str_len cur ) ( nurl_str_cat name `` ) ( nurl_str_cat3 cur ` ` name ) ) }
+    // (Asked by __cenv_listed and grown in place, wherever in the scopes
+    // the list is: a copy of it per closure binding, interned for the rest
+    // of the compile, was O(n²) in time and memory in a function's closure
+    // bindings, AGORA-1268.)
+    ? ( __cenv_listed syms name ) {}
+    { ( nurl_sym_def g_pending_impl ( nurl_str_cat `cenv##` name ) `1` )
+        ( nurl_sym_append_word syms `__owned_closure_envs__` name ) }
 }
 
 // Escape: drop `name` from the owned-closure set so its env is NOT freed
@@ -61851,9 +61866,13 @@ unsafe @ __jt_reg i cg → s {
 
 @ mem_drop_closure_envs i syms i cg → v {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_cenv__` )
-    : ~ s rest ( nurl_sym_get syms `__owned_closure_envs__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s name ( str_first_word rest ) = rest ( str_skip_word rest )
+    // (By a cursor: str_skip_word copied the rest at each word, O(n²)
+    // bytes at a return of a function with n closure bindings, AGORA-1268.)
+    : s rest ( nurl_sym_get syms `__owned_closure_envs__` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : i rest_e ( __word_end rest rest_n rest_p ) : s name ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
         ? ( str_contains_word snap name )
         {}
         { ( mem_emit_cenv_drop_key syms cg name F ) }
@@ -61866,12 +61885,31 @@ unsafe @ __jt_reg i cg → s {
 // predate the block. Frees a loop-local closure each iteration so a
 // named closure created in a loop does not leak unboundedly. Mirrors
 // mem_drop_new_user_drops.
+//
+// (Asked at every arm's and block's end. The set only grows at its end
+// while the block runs (mem_own_closure_add), so it is most often the
+// list it was before the block with the block's words after it: those
+// words are kept without being searched for, and only what follows them
+// is looked at. A set the block also shrank is walked whole, by a cursor.
+// A walk that copied the rest at each word and searched the old list for
+// each, at every arm's end, was O(n³) in a function's closure bindings
+// and its branches: 1 000 closures and 1 000 `?`s took 4 s, AGORA-1268.)
 @ mem_drop_new_closure_envs i syms i cg s old_list → v {
+    : s rest ( nurl_sym_get syms `__owned_closure_envs__` )
+    // (Nothing registered since: nothing to drain, the set as it was.)
+    ? ( seq rest old_list ) { ^ v } {}
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_cenv__` )
-    : ~ s rest ( nurl_sym_get syms `__owned_closure_envs__` )
-    : ~ s keep ``
-    ~ != 0 ( nurl_str_len rest ) {
-        : s name ( str_first_word rest ) = rest ( str_skip_word rest )
+    : i rest_n ( nurl_str_len rest )
+    : i old_n ( nurl_str_len old_list )
+    // (`old_list` a whole-word prefix of the set: its words are kept.)
+    : ~ b grown_only F
+    ? & > old_n 0 > rest_n old_n {
+        = grown_only & == ( nurl_str_get rest old_n ) 32 != 0 ( nurl_str_starts rest old_list )
+    } {}
+    : ~ s keep ? grown_only ( nurl_str_cat old_list `` ) ``
+    : ~ i rest_p ? grown_only + old_n 1 0
+    ~ < rest_p rest_n {
+        : i rest_e ( __word_end rest rest_n rest_p ) : s name ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
         ? | ( str_contains_word old_list name ) ( str_contains_word snap name )
         { = keep ? == 0 ( nurl_str_len keep ) ( nurl_str_cat name `` ) ( nurl_str_cat3 keep ` ` name ) }
         { ( mem_emit_cenv_drop_key syms cg name F ) }
@@ -107869,8 +107907,14 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     // pass 2 look at every line.
     : ~ s jf_slots ``
     : ~ i jf_n 0
-    : ~ s jc_pairs ``
+    // (The `;jcs` pairs are counted here and read again where the table is
+    // printed, from the first one on: a list joined by copy per closure
+    // binding, then walked by str_skip_word, was O(n²) bytes in a
+    // function's closure bindings, AGORA-1268. Nothing writes those bytes
+    // before they are printed: a `;jcs` makes pass 2 read by line, so pass
+    // 1 leaves the lines whole.)
     : ~ i jc_n 0
+    : ~ i jc_from -1
     : ~ b by_line F
     : ~ b jcs_seen F
     : ~ i sq ( nurl_str_find funcdef `;` )
@@ -107892,10 +107936,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
             = by_line T
             = jcs_seen T
             ? & mark != 0 ( nurl_str_starts tail `jcs ` ) {
-                : i cs + sq 5
-                : i ce ( __ha_line_end funcdef cs flen )
-                : s cw ( __span_dup funcdef cs ce )
-                = jc_pairs ? == 0 jc_n ( nurl_str_cat cw `` ) ( nurl_str_cat3 jc_pairs ` ` cw )
+                ? < jc_from 0 { = jc_from sq } {}
                 = jc_n + jc_n 1
             } {}
         } {}
@@ -107969,14 +108010,30 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     ? > jc_n 0 {
         ( nurl_print `  %__jc = alloca ` ) ( nurl_print jc_ty ) ( nurl_print `\n` )
         ( nurl_print `  store ptr inttoptr (i64 ` ) ( nurl_print ( nurl_str_int jc_n ) ) ( nurl_print ` to ptr), ptr %__jc\n` )
-        : ~ s cpr ( nurl_str_cat jc_pairs `` )
+        // (Each pair's words, value then slot, one entry each: the `;`
+        // walk above again, from the first pair to the last.)
         : ~ i ck 1
-        ~ != 0 ( nurl_str_len cpr ) {
-            : s cw ( str_first_word cpr ) = cpr ( str_skip_word cpr )
-            ( nurl_print `  %__jc` ) ( nurl_print ( nurl_str_int ck ) ) ( nurl_print ` = getelementptr inbounds ` )
-            ( nurl_print jc_ty ) ( nurl_print `, ptr %__jc, i64 0, i64 ` ) ( nurl_print ( nurl_str_int ck ) ) ( nurl_print `\n` )
-            ( nurl_print `  store ptr ` ) ( nurl_print cw ) ( nurl_print `, ptr %__jc` ) ( nurl_print ( nurl_str_int ck ) ) ( nurl_print `\n` )
-            = ck + ck 1
+        : ~ i cx 0
+        : ~ i cq jc_from
+        ~ & < cx jc_n < cq flen {
+            : s ctail # s + # i fp + cq 1
+            : b cmark & & >= cq 3 == # i . fp - cq 3 10 & == # i . fp - cq 2 32 == # i . fp - cq 1 32
+            : i cnr ( nurl_str_find ctail `;` )
+            ? & cmark != 0 ( nurl_str_starts ctail `jcs ` ) {
+                : i cend ( __ha_line_end funcdef + cq 5 flen )
+                : ~ i cpos + cq 5
+                ~ < cpos cend {
+                    : i we ( __word_end funcdef cend cpos )
+                    : s cw ( __span_dup funcdef cpos we )
+                    = cpos + we 1
+                    ( nurl_print `  %__jc` ) ( nurl_print ( nurl_str_int ck ) ) ( nurl_print ` = getelementptr inbounds ` )
+                    ( nurl_print jc_ty ) ( nurl_print `, ptr %__jc, i64 0, i64 ` ) ( nurl_print ( nurl_str_int ck ) ) ( nurl_print `\n` )
+                    ( nurl_print `  store ptr ` ) ( nurl_print cw ) ( nurl_print `, ptr %__jc` ) ( nurl_print ( nurl_str_int ck ) ) ( nurl_print `\n` )
+                    = ck + ck 1
+                }
+                = cx + cx 1
+            } {}
+            = cq ? < cnr 0 flen + + cq 1 cnr
         }
         ( nurl_print `  call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)\n` )
     } {}
@@ -117757,13 +117814,18 @@ unsafe @ __clo_node_of i syms s name i argc → s {
 
 // Closure literal (or node) `m` has closure type `ty`: one of what a call of
 // that type nobody follows may run (`tyl#ty`).
+// (`tym#ty#m` says `m` is in the list already: one lookup, where a search
+// of the list and a copy of it, interned for the rest of the compile, per
+// literal made n literals of one type O(n²) in time and memory,
+// AGORA-1268. A literal's name has no `#`, so the key names one pair; it
+// ends the key, which the table's hash reads the last bytes of.)
 @ __clo_ty_member s ty s m → v {
     ? == 0 ( nurl_str_len ty ) { ^ v } {}
     ? == 0 g_clo_nodes { = g_clo_nodes ( nurl_sym_new ) } {}
-    : s k ( nurl_str_cat `tyl#` ty )
-    : s cur ( nurl_sym_get g_clo_nodes k )
-    ? ( str_contains_word cur m ) { ^ v } {}
-    ( nurl_sym_def g_clo_nodes k ? == 0 ( nurl_str_len cur ) ( nurl_str_cat m `` ) ( nurl_str_cat3 cur ` ` m ) )
+    : s seen ( nurl_str_cat4 `tym#` ty `#` m )
+    ? != 0 ( nurl_sym_len g_clo_nodes seen ) { ^ v } {}
+    ( nurl_sym_def g_clo_nodes seen `1` )
+    ( nurl_sym_append_word g_clo_nodes ( nurl_str_cat `tyl#` ty ) m )
 }
 
 // Node `nd` holds a value of closure type `ty` (`ty#nd`).
@@ -117896,9 +117958,11 @@ unsafe @ __clo_val_members i syms i tt s val → s {
 }
 
 // A new node for closure binding `name`, with no member yet.
+// (The node list grows in place, `nodes#`: a global copied whole per node
+// was O(n²) bytes in a function's closure bindings, AGORA-1268.)
 unsafe @ __clo_node_new i syms s name → s {
     : s nd ( __clo_node_mint name )
-    = g_clo_node_list ? == 0 ( nurl_str_len g_clo_node_list ) ( nurl_str_cat nd `` ) ( nurl_str_cat3 g_clo_node_list ` ` nd )
+    ( nurl_sym_append_word g_clo_nodes `nodes#` nd )
     ( nurl_sym_def syms ( nurl_str_cat name `__clonode` ) nd )
     // (Known for a node from here on: __clo_is_node.)
     ( nurl_sym_def g_clo_nodes ( nurl_str_cat `#` nd ) `0` )
@@ -118204,34 +118268,46 @@ unsafe @ resolve_hold_routes → v {
 // through a node it is a member of passes.
 unsafe @ __clo_nodes_close → v {
     = g_clo_closed 1
-    ? == 0 ( nurl_str_len g_clo_node_list ) { ^ v } {}
+    ? == 0 g_clo_nodes { ^ v } {}
+    ? == 0 ( nurl_sym_len g_clo_nodes `nodes#` ) { ^ v } {}
+    // (Every walk below reads its list by a cursor: a str_skip_word walk
+    // copied the rest of the list at each word, O(L²) bytes a walk over
+    // every node of the program, AGORA-1268.)
     // A parameter's node is what its function's callers pass there — a `dyn`
     // method's, what its virtual callee's callers pass (any impl may run).
-    : ~ s pl ( nurl_str_cat g_clo_pnode_list `` )
-    ~ != 0 ( nurl_str_len pl ) {
-        : s fp ( str_first_word pl ) = pl ( str_skip_word pl )
+    : s pl ( nurl_str_cat g_clo_pnode_list `` )
+    : i pl_n ( nurl_str_len pl )
+    : ~ i pl_p 0
+    ~ < pl_p pl_n {
+        : i pl_e ( __word_end pl pl_n pl_p ) : s fp ( __span_dup pl pl_p pl_e ) = pl_p + pl_e 1
         : i hs ( nurl_str_find fp `#` )
         : s fn ( nurl_str_slice fp 0 hs )
         : s ps ( nurl_str_slice fp + hs 1 - - ( nurl_str_len fp ) hs 1 )
         : s nd ( nurl_sym_get g_clo_nodes ( nurl_str_cat `cp#` fp ) )
         : ~ s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes ( nurl_str_cat `cpm#` fp ) ) `` )
-        : ~ s dv ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
-        ~ != 0 ( nurl_str_len dv ) {
-            : s vn ( str_first_word dv ) = dv ( str_skip_word dv )
+        : s dv ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+        : i dv_n ( nurl_str_len dv )
+        : ~ i dv_p 0
+        ~ < dv_p dv_n {
+            : i dv_e ( __word_end dv dv_n dv_p ) : s vn ( __span_dup dv dv_p dv_e ) = dv_p + dv_e 1
             ? ( str_contains_word ( __dyn_impl_fns vn ) fn ) {
                 = ms ( __words_join ms ( nurl_sym_get g_clo_nodes ( nurl_str_cat4 `cpm#` vn `#` ps ) ) )
             } {}
         }
-        ~ != 0 ( nurl_str_len ms ) {
-            : s m ( str_first_word ms ) = ms ( str_skip_word ms )
+        : i ms_n ( nurl_str_len ms )
+        : ~ i ms_p 0
+        ~ < ms_p ms_n {
+            : i ms_e ( __word_end ms ms_n ms_p ) : s m ( __span_dup ms ms_p ms_e ) = ms_p + ms_e 1
             ( __clo_node_add nd m )
         }
     }
     // A binding handed to an inout closure parameter may be what the callee
     // gave the parameter (agora #433).
-    : ~ s il ( nurl_str_cat g_clo_inl_list `` )
-    ~ != 0 ( nurl_str_len il ) {
-        : s w ( str_first_word il ) = il ( str_skip_word il )
+    : s il ( nurl_str_cat g_clo_inl_list `` )
+    : i il_n ( nurl_str_len il )
+    : ~ i il_p 0
+    ~ < il_p il_n {
+        : i il_e ( __word_end il il_n il_p ) : s w ( __span_dup il il_p il_e ) = il_p + il_e 1
         : i bar ( nurl_str_find w `|` )
         : s pn ( nurl_sym_get g_clo_nodes ( nurl_str_cat `cp#` ( nurl_str_slice w + bar 1 - - ( nurl_str_len w ) bar 1 ) ) )
         ? != 0 ( nurl_str_len pn ) { ( __clo_node_add ( nurl_str_slice w 0 bar ) pn ) } {}
@@ -118241,9 +118317,11 @@ unsafe @ __clo_nodes_close → v {
     // interface (one built elsewhere, a function's), and may also be any
     // closure literal of its type this program builds: the program is
     // whole, so the value came from one of them (agora #418).
-    : ~ s sn ( nurl_str_cat g_clo_node_list `` )
-    ~ != 0 ( nurl_str_len sn ) {
-        : s nd ( str_first_word sn ) = sn ( str_skip_word sn )
+    : s sn ( nurl_str_cat ( nurl_sym_get g_clo_nodes `nodes#` ) `` )
+    : i sn_n ( nurl_str_len sn )
+    : ~ i sn_p 0
+    ~ < sn_p sn_n {
+        : i sn_e ( __word_end sn sn_n sn_p ) : s nd ( __span_dup sn sn_p sn_e ) = sn_p + sn_e 1
         ? ( str_contains_word ( nurl_sym_get g_clo_nodes nd ) `*` ) {
             : s ty ( nurl_sym_get g_clo_nodes ( nurl_str_cat `ty#` nd ) )
             ? != 0 ( nurl_str_len ty ) { ( __clo_node_add_all nd ( nurl_sym_get g_clo_nodes ( nurl_str_cat `tyl#` ty ) ) ) } {}
@@ -118255,15 +118333,19 @@ unsafe @ __clo_nodes_close → v {
     : ~ b fed != 0 ( nurl_str_len g_clo_lpnode_list )
     ~ fed {
         = fed F
-        : ~ s cl ( nurl_str_cat g_clo_cla_list `` )
-        ~ != 0 ( nurl_str_len cl ) {
-            : s cp ( str_first_word cl ) = cl ( str_skip_word cl )
+        : s cl ( nurl_str_cat g_clo_cla_list `` )
+        : i cl_n ( nurl_str_len cl )
+        : ~ i cl_p 0
+        ~ < cl_p cl_n {
+            : i cl_e ( __word_end cl cl_n cl_p ) : s cp ( __span_dup cl cl_p cl_e ) = cl_p + cl_e 1
             : i hs ( nurl_str_find cp `#` )
             : s ps ( nurl_str_slice cp + hs 1 - - ( nurl_str_len cp ) hs 1 )
             : s args ( nurl_sym_get g_clo_nodes ( nurl_str_cat `cpm#` cp ) )
-            : ~ s ls ( __clo_lits_of ( nurl_str_slice cp 0 hs ) )
-            ~ != 0 ( nurl_str_len ls ) {
-                : s l ( str_first_word ls ) = ls ( str_skip_word ls )
+            : s ls ( __clo_lits_of ( nurl_str_slice cp 0 hs ) )
+            : i ls_n ( nurl_str_len ls )
+            : ~ i ls_p 0
+            ~ < ls_p ls_n {
+                : i ls_e ( __word_end ls ls_n ls_p ) : s l ( __span_dup ls ls_p ls_e ) = ls_p + ls_e 1
                 : s pn ( nurl_sym_get g_clo_nodes ( nurl_str_cat4 `clp#` l `#` ps ) )
                 ? != 0 ( nurl_str_len pn ) { ? ( __clo_node_add_all pn args ) { = fed T } {} } {}
             }
@@ -118272,28 +118354,36 @@ unsafe @ __clo_nodes_close → v {
     : ~ b grew T
     ~ grew {
         = grew F
-        : ~ s ns ( nurl_str_cat g_clo_node_list `` )
-        ~ != 0 ( nurl_str_len ns ) {
-            : s nd ( str_first_word ns ) = ns ( str_skip_word ns )
+        : s ns ( nurl_str_cat ( nurl_sym_get g_clo_nodes `nodes#` ) `` )
+        : i ns_n ( nurl_str_len ns )
+        : ~ i ns_p 0
+        ~ < ns_p ns_n {
+            : i ns_e ( __word_end ns ns_n ns_p ) : s nd ( __span_dup ns ns_p ns_e ) = ns_p + ns_e 1
             : i n ( __clo_arity nd )
-            : ~ s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes nd ) `` )
-            ~ != 0 ( nurl_str_len ms ) {
-                : s m ( str_first_word ms ) = ms ( str_skip_word ms )
+            : s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes nd ) `` )
+            : i ms_n ( nurl_str_len ms )
+            : ~ i ms_p 0
+            ~ < ms_p ms_n {
+                : i ms_e ( __word_end ms ms_n ms_p ) : s m ( __span_dup ms ms_p ms_e ) = ms_p + ms_e 1
                 ? & ! ( seq m `*` ) ( __clo_arity_at_least m n ) { = grew T } {}
             }
         }
     }
-    : ~ s ns ( nurl_str_cat g_clo_node_list `` )
-    ~ != 0 ( nurl_str_len ns ) {
-        : s nd ( str_first_word ns ) = ns ( str_skip_word ns )
+    : s ns ( nurl_str_cat ( nurl_sym_get g_clo_nodes `nodes#` ) `` )
+    : i ns_n ( nurl_str_len ns )
+    : ~ i ns_p 0
+    ~ < ns_p ns_n {
+        : i ns_e ( __word_end ns ns_n ns_p ) : s nd ( __span_dup ns ns_p ns_e ) = ns_p + ns_e 1
         : i n ( __clo_arity nd )
         ? > n 0 {
             ( nurl_sym_def g_fn_safe nd `1` )
             ( __fn_safe_list_add nd )
             : i nf ( __rpg_fn_id nd )
-            : ~ s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes nd ) `` )
-            ~ != 0 ( nurl_str_len ms ) {
-                : s m ( str_first_word ms ) = ms ( str_skip_word ms )
+            : s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes nd ) `` )
+            : i ms_n ( nurl_str_len ms )
+            : ~ i ms_p 0
+            ~ < ms_p ms_n {
+                : i ms_e ( __word_end ms ms_n ms_p ) : s m ( __span_dup ms ms_p ms_e ) = ms_p + ms_e 1
                 : ~ i k 0
                 ? ( seq m `*` ) {} {
                     : i mf ( __rpg_fn_id m )
