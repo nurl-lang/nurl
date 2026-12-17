@@ -387,12 +387,12 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 108 | 69 | 39 | 0 | 0 |
+| 114 | 75 | 39 | 0 | 0 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (195) | 122 (62.6 %) | 0 (0.0 %) | 0 (0.0 %) | 72 (36.9 %) | 0 (0.0 %) | 1 (0.5 %) | 0 (0.0 %) |
-| by lines (970) | 626 (64.5 %) | 0 (0.0 %) | 0 (0.0 %) | 342 (35.3 %) | 0 (0.0 %) | 2 (0.2 %) | 0 (0.0 %) |
+| by count (207) | 134 (64.7 %) | 0 (0.0 %) | 0 (0.0 %) | 72 (34.8 %) | 0 (0.0 %) | 1 (0.5 %) | 0 (0.0 %) |
+| by lines (1031) | 687 (66.6 %) | 0 (0.0 %) | 0 (0.0 %) | 342 (33.2 %) | 0 (0.0 %) | 2 (0.2 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -402,41 +402,41 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 4494 | 1267 | 728 | 2489 | 10 |
+| 4494 | 1503 | 785 | 2196 | 10 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (14370) | 361 (2.5 %) | 0 (0.0 %) | 2205 (15.3 %) | 1626 (11.3 %) | 2486 (17.3 %) | 7680 (53.4 %) | 12 (0.1 %) |
-| by lines (69146) | 1971 (2.9 %) | 0 (0.0 %) | 8020 (11.6 %) | 8164 (11.8 %) | 9377 (13.6 %) | 41569 (60.1 %) | 45 (0.1 %) |
+| by count (14370) | 404 (2.8 %) | 0 (0.0 %) | 2564 (17.8 %) | 1759 (12.2 %) | 2464 (17.1 %) | 7165 (49.9 %) | 14 (0.1 %) |
+| by lines (69146) | 2139 (3.1 %) | 0 (0.0 %) | 9617 (13.9 %) | 8976 (13.0 %) | 9340 (13.5 %) | 39011 (56.4 %) | 63 (0.1 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 617 | 3372 | `type %Rc__Vec__u8: a raw string held in a field of the standard library's type` | `box_of_a_drop_value_released_after_the_last_read_of_a_view_runs_clean.cert drop__H` |
-| 368 | 1008 | `type %{ i64*, i64 }` | `copied_slice_parameter_of_a_temporary_runs_clean.cert mk` |
-| 327 | 1158 | `a destructor value handed back` | `arc_temporary_handed_back_or_replaced_runs_clean.cert mk` |
-| 249 | 2207 | `a temporary, or a view of it, read after its drop` | `adv_double_forwarder.cert main` |
+| 435 | 4141 | `a temporary, or a view of it, read after its drop` | `adv_double_forwarder.cert main` |
+| 367 | 1001 | `type %{ i64*, i64 }` | `copied_slice_parameter_of_a_temporary_runs_clean.cert mk` |
+| 341 | 1194 | `a destructor value handed back` | `arc_temporary_handed_back_or_replaced_runs_clean.cert mk` |
+| 228 | 896 | `a closure inside a value (…)` | `arc_payload_handed_to_a_function_value_read_out_of_a_struct_that_grows_it.cert with` |
 | 200 | 1556 | `type %Arc__App: a raw string held in a field of the standard library's type` | `arc_payload_changed_by_a_closure_parameter_called_on_it_is_refused.cert apply` |
-| 183 | 943 | `a destructor value a call hands back` | `binding_moved_into_a_literal_whose_later_field_panics_is_dropped_runs_clean.cert flat` |
-| 163 | 1330 | `a string literal held in a struct field` | `adv_index_panic_in_library.cert fill` |
-| 162 | 488 | `a closure inside a value (…)` | `arc_payload_handed_to_a_function_value_read_out_of_a_struct_that_grows_it.cert with` |
-| 132 | 435 | `a result owned or lent per call` | `binding_of_a_per_call_result_handed_back_in_a_literal_keeps_the_callers_argument_runs_clean.cert wb` |
+| 184 | 948 | `a destructor value a call hands back` | `binding_moved_into_a_literal_whose_later_field_panics_is_dropped_runs_clean.cert flat` |
+| 168 | 1373 | `a string literal held in a struct field` | `adv_index_panic_in_library.cert fill` |
+| 142 | 478 | `a result owned or lent per call` | `arc_temporary_handed_back_or_replaced_runs_clean.cert g` |
+| 139 | 719 | `a field as an argument (…)` | `another_value_of_the_receivers_type_taken_apart_in_its_destructor.cert drop__Holder` |
 | 131 | 547 | `a capture of type { i1, %String }` | `borrowing_slot_capture_lent_a_closure_local_runs_clean.cert __closure_1` |
 | 131 | 680 | `type %Tok: a raw string held in a variant` | `callee_handing_back_a_dup_of_a_bound_element_runs_clean.cert show` |
-| 125 | 651 | `type %` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert block_arg` |
-| 123 | 656 | `a field as an argument (…)` | `another_value_of_the_receivers_type_taken_apart_in_its_destructor.cert drop__Holder` |
+| 126 | 263 | `a destructor value as a sink or inout parameter` | `bound_closure_handed_back_reached_its_frame.cert eat` |
 | 118 | 451 | `the place vN/buf where a variable is needed` | `bound_closure_handed_back_reached_its_frame.cert drop__Res` |
-| 109 | 347 | `a closure bound from another binding` | `block_ending_in_a_call_bound_run_by_the_caller.cert mk2` |
-| 104 | 245 | `a destructor value as a sink or inout parameter` | `bound_closure_handed_back_reached_its_frame.cert eat` |
-| 91 | 184 | `the place vN/s where a variable is needed` | `arm_assign_block_call_lend.cert gets` |
-| 68 | 510 | `type %Rc__Vec__i64: a raw string held in a field of the standard library's type` | `callee_reserves_an_rc_payload_of_its_option_parameter_inline.cert g` |
-| 65 | 317 | `a borrowed result of type %Vec__str` | `clone_of_a_vec_of_views_lent_by_a_call.cert mkv` |
-| 65 | 293 | `a capture of type %Vec__String` | `borrow_beside_clearing_closure.cert __closure_1` |
-| 65 | 236 | `an owner given a borrowed parameter's value` | `arm_local_struct_field_lent_by_the_tail_call_is_copied_runs_clean.cert pick` |
+| 112 | 357 | `a closure bound from another binding` | `block_ending_in_a_call_bound_run_by_the_caller.cert mk2` |
+| 92 | 186 | `the place vN/s where a variable is needed` | `arm_assign_block_call_lend.cert gets` |
+| 90 | 358 | `type %N, recursive` | `cursor_capture_walked_through_a_nested_call_by_a_closure_runs_clean.cert nid` |
+| 88 | 406 | `type %` | `arm_slice_local_or_block_argument_tail_releases_the_arm_locals_runs_clean.cert block_arg` |
+| 73 | 4 | `a lending capture of type %Vec__u8` | `adv_double_forwarder.cert mk` |
+| 69 | 256 | `an owner given a borrowed parameter's value` | `arm_local_struct_field_lent_by_the_tail_call_is_copied_runs_clean.cert pick` |
+| 66 | 321 | `a borrowed result of type %Vec__str` | `clone_of_a_vec_of_views_lent_by_a_call.cert mkv` |
 | 65 | 285 | `type %X, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `clone_hook_deep_copy_runs_clean.cert X_drop` |
-| 63 | 513 | `statement defer` | `closure_env_not_moved_into_a_shorter_lived_or_deferred_binding.cert deferred` |
-| 62 | 111 | `a closure that changes x (…)` | `adv_double_forwarder.cert __closure_1` |
+| 64 | 115 | `a closure that changes x (…)` | `adv_double_forwarder.cert __closure_1` |
+| 63 | 529 | `statement defer` | `closure_env_not_moved_into_a_shorter_lived_or_deferred_binding.cert deferred` |
 | 61 | 250 | `a capture of type %W` | `adv_index_panic_in_library.cert __closure_1` |
-| 3833 | 22796 | 649 other reasons | |
+| 60 | 358 | `the field vN/s moved or copied` | `arm_block_local_drop_struct_field.cert part` |
+| 3552 | 21339 | 653 other reasons | |
 
 209 of the 4703 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): aliased_and_underscore_named_structs_as_type_arguments_holding_an_rc_captured_by_a_thread, arc_of_a_library_handle_on_two_threads, arc_of_an_optional_rc_dropped_by_the_receiving_thread, arc_payload_bufreader_read_through_a_by_value_helper, arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, arcweak_of_an_arcweak_of_a_share_handle_upgraded_and_changed_on_another_thread, bare_variant_with_payload, borrowed_response_body_read_after_its_vec, box_ptr_field_copied, buffered_reader_state_built_by_hand, bytes_range_cc_past_its_vector, cast_int_to_string, chacha20_scalar_kernel_given_a_range_past_its_data, closure_capturing_by_reference_handed_to_a_parameter_a_fiber_runs, closure_capturing_by_reference_spawned_from_inside_a_callback, closure_handed_on_to_par_map_index_changing_its_capture_is_refused, closure_in_a_nested_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_in_a_vec_in_an_arc_run_by_threads_is_refused, closure_in_a_struct_literal_kept_in_an_arc_grows_its_env, closure_in_an_arc_captures_a_library_handle and 189 more.
 
@@ -444,94 +444,94 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 71 | 44 | 0 | 27 | 0 |
+| 71 | 55 | 0 | 16 | 0 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (483) | 102 (21.1 %) | 0 (0.0 %) | 61 (12.6 %) | 0 (0.0 %) | 149 (30.8 %) | 171 (35.4 %) | 0 (0.0 %) |
-| by lines (7997) | 1819 (22.7 %) | 0 (0.0 %) | 1093 (13.7 %) | 0 (0.0 %) | 1959 (24.5 %) | 3126 (39.1 %) | 0 (0.0 %) |
+| by count (483) | 127 (26.3 %) | 0 (0.0 %) | 98 (20.3 %) | 0 (0.0 %) | 129 (26.7 %) | 129 (26.7 %) | 0 (0.0 %) |
+| by lines (7997) | 2154 (26.9 %) | 0 (0.0 %) | 1690 (21.1 %) | 0 (0.0 %) | 1909 (23.9 %) | 2244 (28.1 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
 | 32 | 342 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `h3_server.cert HttpApp_share` |
 | 27 | 230 | `an unsafe function, vouched for by the program and not proved` | `chaotic-showcase.cert ebox` |
-| 8 | 230 | `a raw string held in a field of the standard library's type` | `distributed_map.cert run_worker` |
-| 7 | 149 | `type %MutexImpl, with a destructor A2's translation does not see` | `dchannel.cert run_server` |
-| 5 | 248 | `call of json_str_data, not in the program` | `jira_manager.cert __jira_arr_add_unique__fp46` |
-| 4 | 43 | `a capture of type %Vec__String` | `find.cert __closure_3` |
-| 4 | 75 | `a field as an argument (…)` | `chaotic-aggressor.cert stack_pop__f64` |
 | 4 | 43 | `call of __nurl_ret_copyif, not in the program` | `dchannel.cert open_int_chan` |
+| 4 | 173 | `call of transport_open, not in the program` | `distributed_map.cert run_coordinator` |
 | 4 | 33 | `closure type { { %HttpResponse (…)*, i8* } (…)*, i8* }: a nested or pointer type` | `h3_server.cert http_app_new` |
-| 4 | 73 | `type %SwimNodeImpl, with a destructor A2's translation does not see` | `swim.cert print_view` |
-| 4 | 64 | `type %{ i64*, i64 }` | `enigma.cert x__P` |
-| 3 | 17 | `a result copying a view an argument holds` | `claude_agent.cert input_str` |
 | 3 | 140 | `call of http_body_str, not in the program` | `http_basic.cert main` |
 | 3 | 27 | `nurl_strdup of a (…)` | `dchannel.cert __closure_25` |
-| 3 | 94 | `type %Box__Ast: a raw string held in a field of the standard library's type` | `showcase.cert box_ast` |
-| 3 | 70 | `type %Box__Expr: a raw string held in a field of the standard library's type` | `calculator.cert box` |
+| 3 | 46 | `type %Fiber, with a destructor A2's translation does not see` | `h2c_server.cert accept_loop` |
 | 2 | 86 | `a capture of type %Router` | `async_http_server.cert __closure_23` |
 | 2 | 26 | `a capture of type %Vec__Regex` | `find.cert __closure_5` |
-| 2 | 73 | `an owner bound before its value` | `cluster_rpc.cert h_square` |
+| 2 | 2 | `a lending capture of type %Vec__String` | `find.cert make_literal_matcher` |
 | 2 | 43 | `call of nurl_path_type, not in the program` | `find.cert walk_dir` |
-| 2 | 41 | `call of puts, not in the program` | `showcase.cert main` |
-| 2 | 11 | `closure type { i8* (…)*, i8* }: a raw string result` | `test_05_closures_and_capture.cert make_greeting` |
-| 2 | 219 | `raw text assigned from another binding` | `claude_agent.cert main` |
+| 2 | 47 | `the field vN/head moved or copied` | `ws_deflate_echo.cert serve_one_connection` |
 | 2 | 60 | `type %Arc__HttpDispatch: a raw string held in a field of the standard library's type` | `h3_server.cert __httpapp_route_and_static__fp84` |
-| 2 | 2 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `dict_coder.cert tally_freqs` |
-| 35 | 687 | 30 other reasons | |
+| 2 | 2 | `type %MapCtl, with a destructor A2's translation does not see` | `dict_coder.cert tally_freqs` |
+| 2 | 70 | `type %ServerStream, recursive` | `h3_server.cert __closure_77` |
+| 2 | 39 | `type %{ i64*, i64 }` | `enigma.cert x__P` |
+| 2 | 101 | `type %{ i8**, i64 }` | `dict_coder.cert encode` |
+| 1 | 4 | `a borrowed result of type { %HttpResponse (…)*, i8* }` | `h3_server.cert __httpapp_with_alt_svc__fp84` |
+| 1 | 1 | `a borrowed result of type { double (…)*, i8* }` | `chaotic-aggressor.cert compose` |
+| 1 | 3 | `a capture of type %Metrics` | `static_server.cert __closure_19` |
+| 1 | 12 | `a capture of type { %HttpResponse (…)*, i8* }` | `h3_server.cert __closure_73` |
+| 1 | 5 | `a capture of type { double (…)*, i8* }` | `chaotic-aggressor.cert __closure_1` |
+| 1 | 20 | `a closure handed to a sink or inout parameter of job_register` | `distributed_map.cert run_worker` |
+| 1 | 14 | `a closure handed to a sink or inout parameter of server_new` | `static_server.cert main` |
+| 22 | 675 | 22 other reasons | |
 
 ### tests
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 1214 | 414 | 149 | 646 | 5 |
+| 1217 | 465 | 167 | 580 | 5 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (9158) | 263 (2.9 %) | 0 (0.0 %) | 1006 (11.0 %) | 911 (9.9 %) | 2101 (22.9 %) | 4458 (48.7 %) | 419 (4.6 %) |
-| by lines (109065) | 2360 (2.2 %) | 0 (0.0 %) | 12994 (11.9 %) | 13513 (12.4 %) | 16789 (15.4 %) | 59710 (54.7 %) | 3699 (3.4 %) |
+| by count (9165) | 319 (3.5 %) | 0 (0.0 %) | 1184 (12.9 %) | 1020 (11.1 %) | 2083 (22.7 %) | 4139 (45.2 %) | 420 (4.6 %) |
+| by lines (109097) | 2905 (2.7 %) | 0 (0.0 %) | 15830 (14.5 %) | 17284 (15.8 %) | 17129 (15.7 %) | 52249 (47.9 %) | 3700 (3.4 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
 | 650 | 11207 | `an unsafe function, vouched for by the program and not proved` | `allocator.cert main` |
-| 196 | 2158 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpApp_share` |
-| 110 | 1164 | `type %Db, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert Db_share` |
+| 198 | 2233 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpApp_share` |
+| 112 | 1303 | `type %Db, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert Db_share` |
 | 94 | 1556 | `type %Store, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert Store_share` |
-| 91 | 2356 | `type %MutexImpl, with a destructor A2's translation does not see` | `async_basic.cert __closure_1` |
-| 82 | 594 | `a destructor value a call hands back` | `arm_join_verdict_drop.cert mismatch` |
-| 77 | 357 | `a closure inside a value (…)` | `closure_beside_view_stored_through_borrow.cert main` |
+| 87 | 617 | `a destructor value a call hands back` | `arm_join_verdict_drop.cert mismatch` |
+| 81 | 375 | `a closure inside a value (…)` | `closure_beside_view_stored_through_borrow.cert main` |
+| 73 | 884 | `call of thread_join, not in the program` | `arc_clone_shared_payload_threads.cert main` |
 | 65 | 272 | `a destructor value handed back` | `arm_local_call_lend_ok.cert mkw` |
-| 63 | 876 | `raw text assigned from another binding` | `alias_join_nested.cert pick` |
 | 61 | 489 | `a closure parameter taken sink or inout` | `block_after_cond.cert __closure_1` |
-| 60 | 468 | `type %{ i64*, i64 }` | `alias_field_names.cert fl__len` |
-| 57 | 372 | `a result owned or lent per call` | `call_answers_per_call_ok.cert pick_opt` |
-| 54 | 518 | `type %HttpClient, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpClient_share` |
-| 48 | 428 | `statement defer` | `agg_join_return_slots.cert with_defer` |
-| 48 | 804 | `type %` | `agg_join_return_slots.cert twice` |
+| 60 | 388 | `a result owned or lent per call` | `box_arm_locals_dropped.cert f3` |
+| 58 | 443 | `type %{ i64*, i64 }` | `alias_field_names.cert fl__len` |
+| 56 | 548 | `type %HttpClient, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert HttpClient_share` |
+| 52 | 632 | `raw text assigned from another binding` | `alias_join_nested.cert pick` |
+| 50 | 560 | `call of __nurl_ret_copyif, not in the program` | `arm_assign_join_tail_lent.cert strings` |
+| 48 | 473 | `statement defer` | `agg_join_return_slots.cert with_defer` |
+| 46 | 334 | `a destructor value as a sink or inout parameter` | `box_drop_trait.cert drop__Box__i64` |
 | 46 | 718 | `type %Exprs, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert Exprs_share` |
-| 45 | 521 | `call of __nurl_ret_copyif, not in the program` | `arm_assign_join_tail_lent.cert strings` |
 | 45 | 653 | `type %Arc__Vec__PgCol: a raw string held in a field of the standard library's type` | `net_sim_clients.cert pg_result_empty` |
-| 45 | 440 | `type %ThreadImpl, with a destructor A2's translation does not see` | `atomic_basic.cert main` |
-| 40 | 194 | `a destructor value as a sink or inout parameter` | `box_drop_trait.cert drop__Box__i64` |
+| 40 | 310 | `type %Fiber, with a destructor A2's translation does not see` | `async_basic.cert main` |
 | 40 | 204 | `type %TxnMgr, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `dst_flagship.cert TxnMgr_share` |
-| 39 | 964 | `type %opt_DrainEntry` | `async_http_server_tls.cert __closure_19` |
+| 37 | 299 | `type %MapCtl, with a destructor A2's translation does not see` | `arc_payload_views_kept_in_containers_are_read.cert reads` |
 | 36 | 777 | `type %PgConn, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `net_sim_clients.cert PgConn_share` |
-| 34 | 1143 | `a field as an argument (…)` | `bck_join_owned_arms.cert main` |
-| 34 | 222 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `automated_test.cert test_hashmap` |
-| 2298 | 30255 | 559 other reasons | |
+| 34 | 579 | `a capture of type %Channel__i64` | `async_chan.cert __closure_1` |
+| 33 | 1243 | `a literal string held in a Vec (…)` | `async_http_server_tls.cert openssl_selfsigned` |
+| 33 | 638 | `a temporary, or a view of it, read after its drop` | `args_parser.cert main` |
+| 2004 | 24514 | 541 other reasons | |
 
-3 of the 1217 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
+3 of the 1220 programs have no bundle (nurl-cert stopped before the manifest: the program does not compile, or certify failed): arity_strict_nary, cast_to_binding, struct_lit_int_field_clash.
 
 ### packages
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 52 | 2 | 2 | 39 | 9 |
+| 52 | 2 | 4 | 37 | 9 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (19986) | 1 (0.0 %) | 0 (0.0 %) | 18 (0.1 %) | 61 (0.3 %) | 1721 (8.6 %) | 16566 (82.9 %) | 1619 (8.1 %) |
-| by lines (517110) | 4 (0.0 %) | 0 (0.0 %) | 556 (0.1 %) | 1067 (0.2 %) | 24292 (4.7 %) | 469483 (90.8 %) | 21708 (4.2 %) |
+| by count (20031) | 1 (0.0 %) | 0 (0.0 %) | 25 (0.1 %) | 121 (0.6 %) | 1759 (8.8 %) | 16421 (82.0 %) | 1704 (8.5 %) |
+| by lines (518734) | 4 (0.0 %) | 0 (0.0 %) | 465 (0.1 %) | 2561 (0.5 %) | 25219 (4.9 %) | 466615 (90.0 %) | 23870 (4.6 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -545,7 +545,7 @@ hand.
 | 758 | 19605 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp21, which runs before main: not translated yet` | `whisper.cert __wav_err__fp11` |
 | 704 | 67287 | `not translated: the program is refused before its functions are: the global g_graph_ids is set at start by __graph_ids_start__fp31, which runs before main: not translated yet` | `yoloe-demo.cert pb_empty` |
 | 576 | 15833 | `not translated: the program is refused before its functions are: the global g_cuda_gs is set at start by __cuda_gs0__fp87, which runs before main: not translated yet` | `embed.cert HttpApp_share` |
-| 431 | 21770 | `type %Box__MapCtl, with a destructor A2's translation does not see` | `nproxy.cert __ch_find__fp76` |
+| 460 | 23161 | `type %MapCtl, with a destructor A2's translation does not see` | `nproxy.cert ch_new` |
 | 409 | 12283 | `not translated: the program is refused before its functions are: the global g_bx_name is set at start by __bx_name_start__fp10, which runs before main: not translated yet` | `nurlbox.cert __bx_name_start__fp10` |
 | 302 | 5792 | `not translated: the program is refused before its functions are: the global g_rs is set at start by __rs0__fp52, which runs before main: not translated yet` | `ncode.cert openai_new` |
 | 207 | 4437 | `not translated: the program is refused before its functions are: the global g_reg_cfg is set at start by __reg_cfg_start__fp99, which runs before main: not translated yet` | `registry.cert HttpApp_share` |
@@ -554,13 +554,13 @@ hand.
 | 166 | 3838 | `not translated: the program is refused before its functions are: the global g_mmd_ts is set at start by __mmds_no_set__fp98, which runs before main: not translated yet` | `mermaid-server.cert HttpApp_share` |
 | 151 | 3009 | `not translated: the program is refused before its functions are: the global g_pki_cfg is set at start by __pki_cfg_start__fp90, which runs before main: not translated yet` | `pki-server.cert HttpApp_share` |
 | 136 | 2412 | `type %InterpImpl, holding a value of a destructor type (…)` | `nwasm.cert __ctx_take__fp15` |
-| 85 | 2584 | `type %MutexImpl, with a destructor A2's translation does not see` | `nproxy.cert cx_new` |
 | 75 | 2081 | `not translated: the program is refused before its functions are: the global g_hub_progress is set at start by __hub_progress0__fp51, which runs before main: not translated yet` | `hub.cert hub_store_root` |
+| 71 | 686 | `a closure parameter taken sink or inout` | `nproxy.cert __closure_29` |
 | 71 | 1602 | `not translated: the program is refused before its functions are: the global g_uc_l is set at start by __uc_l_make__fp10, which runs before main: not translated yet` | `tokenizer.cert Tok_share` |
-| 69 | 643 | `a closure parameter taken sink or inout` | `nproxy.cert __closure_29` |
 | 60 | 699 | `type %Db, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `nurldb.cert Db_share` |
-| 59 | 1066 | `type %FileImpl, with a destructor A2's translation does not see` | `gguf.cert __gws_kv_u32_in__fp17` |
-| 1985 | 48823 | 390 other reasons | |
+| 52 | 1513 | `a destructor value as a sink or inout parameter` | `lsmdb.cert __sstw_close__fp16` |
+| 52 | 1175 | `type %Cli, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `psql.cert Cli_share` |
+| 1849 | 45483 | 425 other reasons | |
 
 Certified on Linux.
 <!-- coverage:end -->
