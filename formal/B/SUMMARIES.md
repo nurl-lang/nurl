@@ -18,12 +18,12 @@ that every row names one.
 | `vec_push__*` | `(seqS (.push v e) rest)` | `B.vec_push_refines` | `proved` | 38 | 36 |
 | `nurl_print` | `(.letv x (.expr i) rest)` | `B.nurl_print_refines` | `proved` | 2 | 66 |
 | `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `proved` | 22 | 37 |
-| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 23 | 34 |
+| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 23 | 35 |
 | `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `proved` | 33 | 18 |
 | `nurl_str_len` | `(.letv x (.expr i) rest)` | `B.nurl_str_len_refines` | `proved` | 30 | 12 |
 | `nurl_str_int` | `(.letv x (.new .int) rest)` | `B.nurl_str_int_refines` | `proved` | 2 | 29 |
 | `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `proved` | 19 | 6 |
-| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 6 | 16 |
+| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 6 | 17 |
 | `string_push_char` | `(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)` | `B.string_push_char_refines` | `proved` | 5 | 16 |
 | `nurl_println_int` | `(.letv x (.expr i) rest)` | `B.nurl_println_int_refines` | `proved` | 7 | 12 |
 | `nurl_println` | `(.letv x (.expr i) rest)` | `B.nurl_println_refines` | `proved` | 15 | 3 |
@@ -37,8 +37,8 @@ that every row names one.
 | `canvas_present` | `(.letv _ (.expr (.len v)) rest)` | — | `assumed` | 0 | 13 |
 | `canvas_should_close` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 13 |
 | `canvas_sleep` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 13 |
+| `nurl_strdup` | `(.letv x (.new .int) rest)` | `B.nurl_strdup_refines` | `proved` | 1 | 11 |
 | `nurl_print_int` | `(.letv x (.expr i) rest)` | `B.nurl_print_int_refines` | `proved` | 1 | 10 |
-| `nurl_strdup` | `(.letv x (.new .int) rest)` | `B.nurl_strdup_refines` | `proved` | 1 | 10 |
 | `nurl_str_cat` | `(.letv x (.new .int) rest)` | `B.nurl_str_cat_refines` | `proved` | 8 | 2 |
 | `string_push_int` | `(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)` | `B.string_push_int_refines` | `proved` | 0 | 10 |
 | `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 8 | 1 |
@@ -56,7 +56,6 @@ that every row names one.
 | `chan_recv__*` | `(.letv x (.chanRecv true c) rest)` | `B.chan_recv_refines` | `proved` | 4 | 0 |
 | `thread_spawn_owned` | `(.letcall _ @W@ [c] rest)` | — | `assumed` | 4 | 0 |
 | `vec_set__*` | `(seqS (.letv b (.borrow v) (.edit thru b (.set i e))) rest)` | `B.vec_set_refines` | `proved` | 1 | 3 |
-| `box_new__*` | `(.letv x (.new T) (seqS (.push x e) rest))` | `B.box_new_refines` | `proved` | 0 | 4 |
 | `string_new` | `(.letv x (.new .int) rest)` | `B.string_new_refines` | `proved` | 0 | 4 |
 | `chan_close__*` | `(.letv x (.chanClose c) rest)` | `B.chan_close_refines` | `proved` | 3 | 0 |
 | `vec_free__*` | `(seqS (.free v) rest)` | `B.vec_free_refines` | `proved` | 3 | 0 |
@@ -64,6 +63,7 @@ that every row names one.
 | `vec_clear__*` | `(seqS (.letv b (.borrow v) (.edit thru b (.trunc (.lit 0)))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
 | `nurl_str_find` | `(.letv x (.expr .any) rest)` | `B.nurl_str_find_refines` | `proved` | 1 | 2 |
 | `box_get__*` | `(.letv x (.at v i) rest)` | `B.box_get_refines` | `proved` | 0 | 3 |
+| `box_new__*` | `(.letv x (.new T) (seqS (.push x e) rest))` | `B.box_new_refines` | `proved` | 0 | 3 |
 | `string_free` | `(seqS (.free s) rest)` | `B.string_free_refines` | `proved` | 2 | 0 |
 | `nurl_eprintln` | `(.letv x (.expr i) rest)` | `B.nurl_eprintln_refines` | `proved` | 1 | 1 |
 | `audio_centroid` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 2 |
