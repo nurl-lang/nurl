@@ -1380,6 +1380,11 @@ example : argvGetB = bytesOf "nurl_argv_get" := by decide +kernel
 /-- (AGORA-1187) `nurl_argv_count`. -/
 def argvCountB : List Nat := [110, 117, 114, 108, 95, 97, 114, 103, 118, 95, 99, 111, 117, 110, 116]
 example : argvCountB = bytesOf "nurl_argv_count" := by decide +kernel
+/-- (AGORA-1310) `nurl_is_nan`, `nurl_is_inf`: the runtime's class of a
+    double. -/
+def isNanB : List Nat := [110, 117, 114, 108, 95, 105, 115, 95, 110, 97, 110]
+def isInfB : List Nat := [110, 117, 114, 108, 95, 105, 115, 95, 105, 110, 102]
+example : isNanB = bytesOf "nurl_is_nan" ∧ isInfB = bytesOf "nurl_is_inf" := by decide +kernel
 /-- (AGORA-1187) `nurl_read_file`. -/
 def readFileB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 102, 105, 108, 101]
 example : readFileB = bytesOf "nurl_read_file" := by decide +kernel
@@ -1476,7 +1481,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     vecReserveB, vecShrinkB, vecSetB, vecPutB, vecWithCapB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
-    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB], []),
+    strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB,
+    isNanB, isInfB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB], []),
   (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
@@ -1507,7 +1513,7 @@ example : intrinsicExact = [
     "nurl_str_eq", "nurl_str_int", "nurl_eprintln", "nurl_eprint", "nurl_print_int",
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
-    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "string_data", "string_from", "string_len",
+    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "nurl_is_nan", "nurl_is_inf", "string_data", "string_from", "string_len",
     "string_push_str", "string_push_char", "string_free", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
@@ -4880,6 +4886,17 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let x ← xfS x0
       readsWrap c ops (newS c x .int rest)
   else if fb == strdupB then strdupP c ops x0 rest
+  else if fb == isNanB || fb == isInfB then
+    -- (AGORA-1310) the runtime's class of a double: the number read, then a
+    -- number the model does not track
+    -- (`numReadsS`'s read, of its one operand: a literal, nothing)
+    match ops with
+    | [o] =>
+      if o == kC then pure ([], anyS x0 rest) else do
+        let y ← M.fresh
+        let e ← M.lift (operandE c o)
+        pure ([], .letv y (.expr e) (anyS x0 rest))
+    | _ => M.fail
   else if fb == freeCountB || fb == allocCountB || fb == argvCountB then
     -- the runtime's counters, and (AGORA-1187) the count of the process's
     -- arguments: a number the model does not track
@@ -5117,13 +5134,23 @@ def ffiNumB : List (List Nat × Nat) :=
     ("cbrt", 1), ("log2", 1), ("log10", 1), ("erf", 1), ("erfc", 1), ("nurl_det_exp", 1),
     ("nurl_det_log", 1), ("nurl_sleep_blocking_ms", 1), ("nurl_fiber_sleep_ms", 1), ("pow", 2), ("atan2", 2), ("hypot", 2),
     ("nurl_monotonic_ns", 0), ("nurl_realtime_ns", 0), ("nurl_fiber_current", 0),
-    ("nurl_runtime_is_cooperative", 0)] : List (String × Nat)).map
+    ("nurl_runtime_is_cooperative", 0), ("nurl_float_scanned", 0)] : List (String × Nat)).map
     fun p => (bytesOf p.1, p.2)
+
+/-- (AGORA-1310) The foreign functions of a text and numbers alone and their
+    operand counts, the text first (`__ffi_text_ar`): each reads its text up
+    to its NUL and answers a number. -/
+def ffiTextB : List (List Nat × Nat) :=
+  ([("nurl_float_parse_strict", 1)] : List (String × Nat)).map fun p => (bytesOf p.1, p.2)
 
 /-- Is a call of `f` with `n` operands one of a foreign function of numbers
     alone (`__ffi_leaf`)? -/
 def ffiLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
   ffiOfB tops f && ffiNumB.contains (wordOf f, n)
+
+/-- …of one of a text and numbers alone (`__ffi_text_leaf`)? -/
+def ffiTextLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
+  ffiOfB tops f && ffiTextB.contains (wordOf f, n)
 
 /-- A number the call is handed (`__ffi_leaf`'s branch of `__intrinsic_`): a
     literal, or a variable of one of the IR's number types. -/
@@ -5149,7 +5176,7 @@ def ffiCallsOkB (tops : List (List W)) : List W → Bool
   | w :: r =>
     (w != kCall || match r with
       | g :: n :: _ => !ffiOfB tops g || match natOf n with
-        | some k => ffiNumB.contains (wordOf g, k)
+        | some k => ffiNumB.contains (wordOf g, k) || ffiTextB.contains (wordOf g, k)
         | none => false
       | _ => true) && ffiCallsOkB tops r
 
@@ -5400,6 +5427,13 @@ def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option
   | fname :: n :: args =>
     if natOf n != some args.length then M.fail
     else if intrinsicName fname then intrS c fname args x0 rest
+    -- (AGORA-1310) a foreign function of a text and numbers alone: as
+    -- `nurl_str_to_int`, its text read, checked live, then a number
+    else if ffiTextLeafB c.tops fname args.length then
+      if !(match xc with | some k => intTy (tyD c.rvars k 0) | none => true) then M.fail
+      else do
+        let (fp, st) ← readsWrap c args (anyS x0 rest)
+        pure (wrapPre fp st)
     -- (AGORA-1307) a foreign function of numbers alone
     else if ffiLeafB c.tops fname args.length then ffiLeafS c args x0 rest xc
     else if keptFresh c fname args then M.fail

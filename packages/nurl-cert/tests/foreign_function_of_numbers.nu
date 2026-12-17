@@ -8,6 +8,9 @@
 // `monotonic_ns` each assumed by a stub). (AGORA-1308) `sleep_ms` is one
 // such wrapper too: its fiber questions and its blocking sleep,
 // `nurl_sleep_blocking_ms`, are foreign functions of numbers alone.
+// (AGORA-1310) `float_parse` is one over the runtime's strict parse, a
+// foreign function of a text and numbers alone, and `float_is_nan` reads
+// the runtime's `nurl_is_nan`, a proved row.
 $ `stdlib/std/float.nu`
 $ `stdlib/std/time.nu`
 
@@ -19,6 +22,11 @@ $ `stdlib/std/time.nu`
     ( sleep_ms 1 )
     : i t1 ( monotonic_ns )
     : i up ? >= t1 t0 1 0
+    : f d ?? ( float_parse ` 2.5 ` ) {
+        T x → x
+        F _ → 0.0
+    }
+    : i nan ? ( float_is_nan d ) 1 0
     ( nurl_println_int # i c )
-    ^ - up 1
+    ^ - + up + nan # i d 3
 }

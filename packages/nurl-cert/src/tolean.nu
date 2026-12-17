@@ -5049,6 +5049,19 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __wrap pre ( string_data st ) ) )
     } {}
+    ? & | ( __eq f `nurl_is_nan` ) ( __eq f `nurl_is_inf` ) == n 1 {
+        // (AGORA-1310) the runtime's class of a double (isnan, isinf): the
+        // number read, then a number the model does not track
+        // (B.nurl_is_nan_refines, B.nurl_is_inf_refines)
+        : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        : s o ( __opw m t r off 3 n 0 )
+        ? ! ( __isc o ) {
+            : i y ( __fresh t )
+            : String e \ ( __operand0 m t o )
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data e ) ( string_data st ) )
+        } {}
+        ^ ( __ok st )
+    } {}
     ? & | | ( __eq f `nurl_free_count` ) ( __eq f `nurl_alloc_count` ) ( __eq f `nurl_argv_count` ) == n 0 {
         // the runtime's counters, and (AGORA-1187) the count of the
         // process's arguments: a number the model does not track
@@ -5088,7 +5101,30 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
-    ? ( __ffi_leaf . m ir f n ) {
+    ? ( __ffi_text_leaf . m ir f n ) {
+        // (AGORA-1310) a foreign function of a text and numbers alone
+        // (`__ffi_text_ar`): as `nurl_str_to_int`, its text read, checked
+        // live, then a number the model does not track; bound to other
+        // than a number, it is no such call
+        ? == off 2 {
+            ? ! ( __int_ty ( __vtyd m p ( __pint ( __rw m t r 0 1 ) ) `` ) ) {
+                ^ @ !String String { F ( __u m p ( string_data ( __f1 `a foreign function of a text (%) bound to other than a number` f ) ) ) }
+            } {}
+        } {}
+        : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        : ~ i j 0
+        ~ < j n {
+            : s op ( __rw m t r off + 3 j )
+            ? ! ( __eq op `c` ) {
+                : i tt ( __fresh t )
+                : String e \ ( __read m t f op fpre )
+                = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+            } {}
+            = j + j 1
+        }
+        ^ ( __ok st )
+    } {}
+    ? & ( __ffi_of . m ir f ) == n ( __ffi_num_ar f ) {
         // (AGORA-1307) a foreign function of numbers alone (`__ffi_num_ar`):
         // as a host call, the reads of its numbers, in order, then a
         // number the model does not track. Handed anything but numbers (a
@@ -9794,6 +9830,7 @@ $ `coreir.nu`
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
+    ? | ( __eq f `nurl_is_nan` ) ( __eq f `nurl_is_inf` ) { ^ T } {}
     ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
     ? | | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) { ^ T } {}
@@ -10390,13 +10427,27 @@ $ `coreir.nu`
     ? | | | | | ( __eq f `cbrt` ) ( __eq f `log2` ) ( __eq f `log10` ) ( __eq f `erf` ) ( __eq f `erfc` ) ( __eq f `nurl_det_exp` ) { ^ 1 } {}
     ? | | ( __eq f `nurl_det_log` ) ( __eq f `nurl_sleep_blocking_ms` ) ( __eq f `nurl_fiber_sleep_ms` ) { ^ 1 } {}
     ? | | ( __eq f `pow` ) ( __eq f `atan2` ) ( __eq f `hypot` ) { ^ 2 } {}
-    ? | | | ( __eq f `nurl_monotonic_ns` ) ( __eq f `nurl_realtime_ns` ) ( __eq f `nurl_fiber_current` ) ( __eq f `nurl_runtime_is_cooperative` ) { ^ 0 } {}
+    ? | | | | ( __eq f `nurl_monotonic_ns` ) ( __eq f `nurl_realtime_ns` ) ( __eq f `nurl_fiber_current` ) ( __eq f `nurl_runtime_is_cooperative` ) ( __eq f `nurl_float_scanned` ) { ^ 0 } {}
+    ^ -1
+}
+
+// (AGORA-1310) The foreign functions of a text and numbers alone: each
+// reads its text, up to its NUL and no further, and answers a number; it
+// writes no memory of the program's, keeps nothing and allocates nothing
+// (B.summaryTable's `assumed` rows of them): the C runtime's strict float
+// parse. Its operand count, the text first; -1: none of them. (C.Elab's
+// `ffiTextB`.)
+@ __ffi_text_ar s f → i {
+    ? ( __eq f `nurl_float_parse_strict` ) { ^ 1 } {}
     ^ -1
 }
 
 // (AGORA-1307) Is a call of `f` with `n` operands one of a foreign
 // function of numbers alone?
-@ __ffi_leaf CoreIR ir s f i n → b { ^ & ( __ffi_of ir f ) == n ( __ffi_num_ar f ) }
+@ __ffi_leaf CoreIR ir s f i n → b { ^ & ( __ffi_of ir f ) | == n ( __ffi_num_ar f ) == n ( __ffi_text_ar f ) }
+
+// (AGORA-1310) …and of one of a text and numbers?
+@ __ffi_text_leaf CoreIR ir s f i n → b { ^ & ( __ffi_of ir f ) == n ( __ffi_text_ar f ) }
 
 // (AGORA-1305) Library function `p`'s stub, made from its header
 // (`__lib_hdr`), its whole body put back after.
