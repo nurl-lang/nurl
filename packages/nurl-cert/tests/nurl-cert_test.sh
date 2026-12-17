@@ -2246,6 +2246,31 @@ if [ "$crc" = 0 ] && head -1 "$NC/lbca.out" | grep -q "^accepted" && grep -q "M.
     && [ ! -e "$NC/library_body_calls_another.cert.new" ]
 then ok "a library body calling another: slot maps numbered as the term, main's graph embedded; a stale work directory cleared (AGORA-1305)"
 else bad "library body calling another (AGORA-1305, certify rc $crc)"; head -3 "$NC/lbca.out"; fi
+# (AGORA-1307) A library function whose only foreign calls are of foreign
+# functions of numbers alone (libm's, the C runtime's clocks: each a row of
+# B.summaryTable, recorded `lib-summary:` in the ledger) holds its body
+# whole: a program over float_sqrt, float_pow, float_abs and monotonic_ns
+# is unconditional, every function proved, and verify --rebuild makes it
+# again (before: conditional, each wrapper assumed by a stub).
+cp packages/nurl-cert/tests/foreign_function_of_numbers.nu "$NC/"
+"$C" certify "$NC/foreign_function_of_numbers.nu" "${CA[@]}" > "$NC/ffn.out" 2>&1; crc=$?
+"$C" verify "$NC/foreign_function_of_numbers.cert" --rebuild --formal "$ROOT/formal" > "$NC/ffn.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ffn.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/ffn.out" \
+    && grep -q "term: Cert.elab" "$NC/ffn.out" && ! grep -q "^def assumed" "$NC/foreign_function_of_numbers.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) and all("lib-summary:"+f in ids for f in ["sqrt","pow","fabs","nurl_monotonic_ns"]) else 1)' "$NC/foreign_function_of_numbers.cert/manifest.json"
+then ok "a library body whose foreign calls are of functions of numbers alone is whole: every function proved (AGORA-1307)"
+else bad "foreign functions of numbers alone (AGORA-1307, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ffn.out"; fi
+# (AGORA-1307) A NURL function that defines a foreign declaration's symbol
+# (the program's own `sqrt`) is the program's function, not libm's: a call
+# of it, `float_sqrt`'s, runs its body (nurlc's summary of it has no
+# `ffi=1`), while `float_abs`'s `fabs`, declared alone, is the row's.
+cp packages/nurl-cert/tests/program_defines_a_foreign_name.nu "$NC/"
+"$C" certify "$NC/program_defines_a_foreign_name.nu" "${CA[@]}" > "$NC/pdf.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/pdf.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/pdf.out" \
+    && grep -qE "body := \(\.block \(\.seq \(\.letcall 2 [0-9]+ \[0\]" "$NC/program_defines_a_foreign_name.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if "lib-summary:fabs" in ids and "lib-summary:sqrt" not in ids else 1)' "$NC/program_defines_a_foreign_name.cert/manifest.json"
+then ok "a program function defining a foreign name is the program's: its body runs (AGORA-1307)"
+else bad "a program function defining a foreign name (AGORA-1307, certify rc $crc)"; head -3 "$NC/pdf.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
 # of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
 # payload only the library sees: the program accepted (conditional: the

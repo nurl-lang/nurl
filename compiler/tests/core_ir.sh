@@ -217,6 +217,16 @@ else
     bad "a Box of a view-free enum holds no view" "$(cat "$WORK/bx.core")"
 fi
 
+# A NURL function that defines a foreign declaration's symbol (same name and
+# signature) has a body: its summary is no foreign function's, no `ffi=1`
+# (AGORA-1307); the declaration's alone still is.
+(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/program_defines_a_foreign_name.nu) 2> /dev/null | grep -E '^sum	(sqrt|fabs)	' > "$WORK/pdf.core"
+if grep -qE '^sum	sqrt	.*body_done=1' "$WORK/pdf.core" && ! grep -qE '^sum	sqrt	.*ffi=1' "$WORK/pdf.core" \
+    && grep -qE '^sum	fabs	.*ffi=1' "$WORK/pdf.core"; then
+    note "a program function with a foreign name has no ffi=1" "ok"
+else
+    bad "a program function with a foreign name has no ffi=1" "$(cat "$WORK/pdf.core")"
+fi
 # A handle of the standard library whose state holds nothing of the
 # program's own is marked `s` (__core_lib_state), a `Mutex` and the
 # `( Shared MutexImpl )` inside it; an `Rc` of a struct the program wrote is
