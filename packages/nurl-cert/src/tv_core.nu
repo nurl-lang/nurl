@@ -2851,7 +2851,10 @@ $ `shape.nu`
     // included, and a state over it: the numbering is made from them, not
     // from the term)
     : ~ b filled F
-    : ~ TlMod m ?? ( tolean_mod_settled core_text filled ) {
+    // (AGORA-1305: as the term was made, reading library bodies where it
+    // assumes nothing)
+    : b bodies < ( nurl_str_find ptext `\ndef assumed ` ) 0
+    : ~ TlMod m ?? ( tolean_mod_settled core_text bodies filled ) {
         T x → x
         F _ → {
             : ~ i e 0

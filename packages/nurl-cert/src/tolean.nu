@@ -10679,12 +10679,30 @@ $ `coreir.nu`
 // The module of core IR `text` numbered as certify's translation numbers
 // it (`tolean_translate_fns`: the library functions the program's own call
 // taken in), so a function's index is its `def fn<p>` in Program.lean;
-// `filled` says whether it is filled (`tolean_fill`).
-@ tolean_mod_settled s text inout b filled → !TlMod String {
-    : CoreIR ir \ ( core_read_strict text )
-    : ~ TlMod m ( __mod_base_x ir ( map_new [String i] ) T )
-    = filled \ ( __mod_settle text T m )
-    ^ @ !TlMod String { T m }
+// `filled` says whether it is filled (`tolean_fill`). (AGORA-1305)
+// `bodies`: the term read library bodies (it assumes nothing: no `def
+// assumed`), so the library functions a taken one whose body is whole
+// calls are taken in too, and the stubs settled as that translation
+// settled them (`g_tl_bodies`, for this module alone).
+@ tolean_mod_settled s text b bodies inout b filled → !TlMod String {
+    = g_tl_bodies bodies
+    : !CoreIR String rir ( core_read_strict text )
+    ?? rir {
+        T ir → {
+            : ~ TlMod m ( __mod_base_x ir ( map_new [String i] ) T )
+            : !b String rf ( __mod_settle text T m )
+            = g_tl_bodies F
+            ?? rf {
+                T f → { = filled f }
+                F e → { ^ @ !TlMod String { F e } }
+            }
+            ^ @ !TlMod String { T m }
+        }
+        F e → {
+            = g_tl_bodies F
+            ^ @ !TlMod String { F e }
+        }
+    }
 }
 
 // (AGORA-1187) What raw text a closure hands back lends (its interface's

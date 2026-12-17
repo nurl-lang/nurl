@@ -1647,7 +1647,9 @@ open A2 C
     ? & . tr ok ( cert_tr_has_lib_body tr ) {
         = prebuilt ( __ct_prebuild_wait pb )
         = pb_waited T
-        : String pwork ( nc_join out `.probe` )
+        // (in `.build`, the bundle's work directory: one a run stopped in
+        // the middle of left behind is certify's own, removed on the next)
+        : String pwork ( nc_join out `.build` )
         ?? ( dir_remove_all ( string_data pwork ) ) { T _ → {} F _ → {} }
         ( nc_mkdirs ( string_data pwork ) )
         ? ( cert_probe_refused ( string_data . o lean ) ( string_data pwork ) . tr lean ) {

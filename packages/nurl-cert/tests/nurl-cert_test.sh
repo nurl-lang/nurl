@@ -2233,6 +2233,19 @@ if [ "$(cat "$NC/library_body_translated.rc")" = 0 ] && head -1 "$NC/library_bod
     && grep -q "^def assumed" "$NC/library_body_beside_a_refused_function.cert/Program.lean"
 then ok "a library body the IR holds whole is translated where nothing is assumed; beside a refused function, every library function a stub (AGORA-1305)"
 else bad "library bodies translated (AGORA-1305, verify rc $lvrc)"; head -3 "$NC/library_body_translated.out" "$NC/library_body_beside_a_refused_function.out"; fi
+# (AGORA-1305) A whole library body that calls another library function
+# the program's own code does not: Drops.lean's slot maps number the
+# functions as the term does, so main's graph is embedded. And a work
+# directory an interrupted certify left in <out>.new (the probe's, in
+# `.build`) is certify's own: the next run clears it and goes on.
+cp packages/nurl-cert/tests/library_body_calls_another.nu "$NC/"
+mkdir -p "$NC/library_body_calls_another.cert.new/.build/x"
+"$C" certify "$NC/library_body_calls_another.nu" "${CA[@]}" > "$NC/lbca.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/lbca.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/lbca.out" \
+    && grep -q "embedded: 1/1" "$NC/lbca.out" && grep -q "^theorem drops_embedded" "$NC/library_body_calls_another.cert/Drops.lean" \
+    && [ ! -e "$NC/library_body_calls_another.cert.new" ]
+then ok "a library body calling another: slot maps numbered as the term, main's graph embedded; a stale work directory cleared (AGORA-1305)"
+else bad "library body calling another (AGORA-1305, certify rc $crc)"; head -3 "$NC/lbca.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
 # of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
 # payload only the library sees: the program accepted (conditional: the
