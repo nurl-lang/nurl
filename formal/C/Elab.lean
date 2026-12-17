@@ -1745,13 +1745,21 @@ def vwcOtherB (f : W) : Bool := prefixN vecWithCapB (wordOf f) && !intTyB ((word
     library function like any other, assumed by a stub. -/
 def vgOtherB (f : W) : Bool := prefixN vecGetB (wordOf f) && !intTyB ((wordOf f).drop 9)
 
+/-- `vwcOtherB f || vgOtherB f`, the name's bytes read once (`wordOf` of
+    every `vec_…` call is the elaboration's cost). -/
+def vecOtherB (f : W) : Bool :=
+  let w := wordOf f
+  (prefixN vecWithCapB w && !intTyB (w.drop 14)) || (prefixN vecGetB w && !intTyB (w.drop 9))
+
+theorem vecOtherB_eq (f : W) : vecOtherB f = (vwcOtherB f || vgOtherB f) := rfl
+
 /-- Is `f` a library call the translator makes a construct of (by its
     family, `intrinsicName0`), not a `vec_with_cap` nor a `vec_get` of other
     than numbers? -/
-def intrinsicName (f : W) : Bool := intrinsicName0 f && !vwcOtherB f && !vgOtherB f
+def intrinsicName (f : W) : Bool := intrinsicName0 f && !vecOtherB f
 
 /-- …by its bytes against every name (`intrinsicNameL0`). -/
-def intrinsicNameL (f : W) : Bool := intrinsicNameL0 f && !vwcOtherB f && !vgOtherB f
+def intrinsicNameL (f : W) : Bool := intrinsicNameL0 f && !vecOtherB f
 
 /-- The family test changes no answer (`intrinsicName0_eq`). -/
 theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
