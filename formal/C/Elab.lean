@@ -1353,6 +1353,8 @@ def stringFromB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 
 def stringLenB : List Nat := [115, 116, 114, 105, 110, 103, 95, 108, 101, 110]
 def stringFreeB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 101, 101]
 def vecNewB : List Nat := [118, 101, 99, 95, 110, 101, 119, 95, 95]
+/-- (AGORA-1329) `vec_get__`. -/
+def vecGetB : List Nat := [118, 101, 99, 95, 103, 101, 116, 95, 95]
 /-- (AGORA-1187) `vec_with_cap__`. -/
 def vecWithCapB : List Nat := [118, 101, 99, 95, 119, 105, 116, 104, 95, 99, 97, 112, 95, 95]
 def vecPushB : List Nat := [118, 101, 99, 95, 112, 117, 115, 104, 95, 95]
@@ -1530,7 +1532,7 @@ every name). -/
 
 def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x5f636576, [], [vecPushB, vecLenB, vecAtB, vecNewB, vecFreeB, vecClearB, vecTruncB,
-    vecReserveB, vecShrinkB, vecSetB, vecPutB, vecWithCapB]),
+    vecReserveB, vecShrinkB, vecSetB, vecPutB, vecWithCapB, vecGetB]),
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB,
@@ -1577,7 +1579,7 @@ example : intrinsicExact = [
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
     "vec_truncate__", "vec_reserve__", "vec_shrink_to_fit__", "vec_set__", "vec_put__",
-    "vec_with_cap__", "slice_from_vec__", "slice_len__",
+    "vec_with_cap__", "vec_get__", "slice_from_vec__", "slice_len__",
     "chan_send__", "chan_recv__", "chan_new__", "chan_try_recv__", "chan_close__",
     "Channel_share__", "box_new__", "box_get__"].map bytesOf := by decide +kernel
 
@@ -1738,12 +1740,18 @@ theorem intrinsicName0_eq (f : W) : intrinsicName0 f = intrinsicNameL0 f := by
     library function like any other, assumed by a stub. -/
 def vwcOtherB (f : W) : Bool := prefixN vecWithCapB (wordOf f) && !intTyB ((wordOf f).drop 14)
 
+/-- (AGORA-1329) `vec_get` of an element other than a number: no construct
+    of the translation's (its row, `B.vec_get_refines`, is of numbers), a
+    library function like any other, assumed by a stub. -/
+def vgOtherB (f : W) : Bool := prefixN vecGetB (wordOf f) && !intTyB ((wordOf f).drop 9)
+
 /-- Is `f` a library call the translator makes a construct of (by its
-    family, `intrinsicName0`), not a `vec_with_cap` of other than numbers? -/
-def intrinsicName (f : W) : Bool := intrinsicName0 f && !vwcOtherB f
+    family, `intrinsicName0`), not a `vec_with_cap` nor a `vec_get` of other
+    than numbers? -/
+def intrinsicName (f : W) : Bool := intrinsicName0 f && !vwcOtherB f && !vgOtherB f
 
 /-- …by its bytes against every name (`intrinsicNameL0`). -/
-def intrinsicNameL (f : W) : Bool := intrinsicNameL0 f && !vwcOtherB f
+def intrinsicNameL (f : W) : Bool := intrinsicNameL0 f && !vwcOtherB f && !vgOtherB f
 
 /-- The family test changes no answer (`intrinsicName0_eq`). -/
 theorem intrinsicName_eq (f : W) : intrinsicName f = intrinsicNameL f := by
@@ -4819,6 +4827,22 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
     | _, _ => M.fail
   else if prefixN vecLenB fb then lenP c ops x0 rest
   else if prefixN vecFreeB fb then freeP c ops x0 rest
+  else if prefixN vecGetB fb then
+    -- (AGORA-1329) `vec_get` of numbers: the index bound, `None` made, and
+    -- in bounds the element read into `Some` (`B.vec_get_refines`; the
+    -- translator's `vec_get__` rule)
+    match ops with
+    | [o0, o1] => if o0 == kC || !intTyB (fb.drop 9) then M.fail else do
+        let x ← xfS x0
+        let (pre, i) ← operandP c o1
+        let (fp, y) ← rdF c o0
+        let k ← M.fresh
+        let z ← M.fresh
+        let e ← M.fresh
+        pure (fp, wrapPre pre (.letv k (.expr i) (.letv z (.expr (.lit 0)) (.letv x (.inl z .int)
+          (seqS (.ite (.lt (.var k) (.len y)) (.letv e (.at y (.var k)) (.assign x (.inr .int e))) .skip)
+            rest)))))
+    | _ => M.fail
   else if prefixN vecAtB fb then
     -- a bounds-checked read of an element, lent (`.at`)
     match ops with

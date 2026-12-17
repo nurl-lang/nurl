@@ -345,6 +345,108 @@ theorem vec_at_refines : Refines vecAtForm vecAtPre vecAtOp vecAtPost := by
     refine ⟨none, _, by rw [vecAtOp, hg, List.getElem?_eq_none hn'],
       .one (.letvP (.atOOB hv he hn')), (List.getElem?_eq_none hn').symm, rfl⟩
 
+/-- (AGORA-1329) `vec_get__T`'s form, `T` a number: the index bound, `None`
+    made, and, in bounds, the element read (A2's `at`) put in `Some`. -/
+def vecGetForm (a : Operands) : A2.Stmt :=
+  .letv a.k (.expr a.i) (.letv a.c (.expr (.lit 0)) (.letv a.x (.inl a.c .int)
+    (seqS (.ite (.lt (.var a.k) (.len a.v))
+      (.letv a.e (.at a.v (.var a.k)) (.assign a.x (.inr .int a.e))) .skip) a.rest)))
+
+/-- The form's four variables fresh and apart from the vector's; the
+    vector's elements numbers. -/
+def vecGetPre (a : Operands) (m : A2.Mem) (s : VecSt × Nat) : Prop :=
+  vecAtPre a m s ∧ m.st a.k = none ∧ m.st a.c = none ∧ m.st a.e = none ∧
+  a.k ≠ a.c ∧ a.k ≠ a.x ∧ a.k ≠ a.e ∧ a.c ≠ a.x ∧ a.c ≠ a.e ∧ a.x ≠ a.e ∧
+  a.v ≠ a.k ∧ a.v ≠ a.c ∧ a.v ≠ a.x ∧ a.v ≠ a.e ∧
+  ∀ e ∈ s.1.es, ∃ n, e = .int n
+
+/-- The store the form leaves before `rest`: the index, the `0`, and the
+    answer (the in-bounds store with the element's binding gone again). -/
+def vecGetMem (a : Operands) (m : A2.Mem) (n : Nat) (r : Option A2.Val) : A2.Mem :=
+  let m3 := ((m.set a.k ⟨false, some (.int n)⟩).set a.c ⟨false, some (.int 0)⟩).set a.x
+    ⟨true, some (.inl (.int 0))⟩
+  match r with
+  | some e => ((m3.set a.e ⟨false, some (A2.lendOf e)⟩).set a.x ⟨true, some (.inr (A2.lendOf e))⟩).remove a.e
+  | none => m3
+
+def vecGetPost (a : Operands) (m : A2.Mem) (s : VecSt × Nat) (r : Option A2.Val) (res : A2.Res) :
+    Prop :=
+  r = s.1.es[s.2]? ∧
+  res = .ok (vecGetMem a m s.2 r) (.scope a.k (.scope a.c (.scope a.x a.rest)))
+
+private theorem vecOf_set {m : A2.Mem} {y z : A2.Var} {sl : A2.Slot} {t : A2.Ty} {c d : Nat}
+    {es : List A2.Val} (h : A2.VecOf m y t c d es) (hz : m.st z = none) (hyz : y ≠ z) :
+    A2.VecOf (m.set z sl) y t c d es := by
+  obtain ⟨hc, hd, hv⟩ := h
+  refine ⟨hc, hd, ?_⟩
+  simp only [A2.Mem.set, A2.upd, ite_eq_right hyz]
+  rcases hv with hv | ⟨hv, hn⟩
+  · exact Or.inl hv
+  · refine Or.inr ⟨hv, ?_⟩
+    rcases hn with ⟨x, t', hx, hs, rest⟩ | ⟨k, bl, hb, hs, rest⟩
+    · have hxz : x ≠ z := fun e => by rw [e, hz] at hx; cases hx
+      exact Or.inl ⟨x, t', by simp [A2.Mem.set, A2.upd, hxz, hx], hs, rest⟩
+    · exact Or.inr ⟨k, bl, hb, hs, rest⟩
+
+/-- `vec_get__T` as the runtime runs it: the length read and, in bounds,
+    the element read (`get`, `vec_at__`'s model); out of bounds no cell is
+    read and the answer is `None`. -/
+def vecGetOp (_ : Operands) (s : VecSt × Nat) : Option (Option A2.Val) := get s.1.h s.1.rv s.2
+
+/-- `vec_get__T`, `T` a number, against A2's steps (AGORA-1329): the model
+    reads the element where the index is in bounds and answers `None`
+    otherwise, reading no cell; the A2 form binds the index and `None`, and
+    in bounds reads the element (`at`, never out of bounds there) into
+    `Some`. Neither side changes memory; the form's bindings stay in scope
+    around `rest`. -/
+theorem vec_get_refines : Refines vecGetForm vecGetPre vecGetOp vecGetPost := by
+  refine ⟨fun P a m s ⟨⟨hr, hx, hv, he⟩, hk, hc, hev, hkc, hkx, hke, hcx, hce, hxe, hvk, hvc, hvx, hve, hint⟩ => ?_⟩
+  have hg := get_ok hr s.2
+  let m1 := m.set a.k ⟨false, some (.int s.2)⟩
+  let m2 := m1.set a.c ⟨false, some (.int 0)⟩
+  let m3 := m2.set a.x ⟨true, some (.inl (.int 0))⟩
+  have hc1 : m1.st a.c = none := by simp [m1, A2.Mem.set, A2.upd, Ne.symm hkc, hc]
+  have hx2 : m2.st a.x = none := by simp [m2, m1, A2.Mem.set, A2.upd, Ne.symm hkx, Ne.symm hcx, hx]
+  have hcv2 : m2.st a.c = some ⟨false, some (.int 0)⟩ := by simp [m2, A2.Mem.set, A2.upd]
+  have hv3 : A2.VecOf m3 a.v s.1.t s.1.c s.1.d s.1.es :=
+    vecOf_set (vecOf_set (vecOf_set hv hk hvk) hc1 hvc) hx2 hvx
+  have hk3 : m3.st a.k = some ⟨false, some (.int s.2)⟩ := by
+    simp [m3, m2, m1, A2.Mem.set, A2.upd, hkc, hkx]
+  -- the three bindings
+  have r1 : Run P m (vecGetForm a) (.ok m3 (.scope a.k (.scope a.c (.scope a.x
+      (seqS (.ite (.lt (.var a.k) (.len a.v))
+        (.letv a.e (.at a.v (.var a.k)) (.assign a.x (.inr .int a.e))) .skip) a.rest))))) :=
+    .more (.letv hk (.expr he)) (.more (.scopeIn (.letv hc1 (.expr .lit)))
+      (.one (.scopeIn (.scopeIn (.letv hx2 (.inl (.bor hcv2 (fun k h => by cases h))))))))
+  by_cases hn : s.2 < s.1.es.length
+  · obtain ⟨n0, hn0⟩ := hint _ (List.getElem_mem hn)
+    let m4 := m3.set a.e ⟨false, some (A2.lendOf s.1.es[s.2])⟩
+    have he3 : m3.st a.e = none := by
+      simp [m3, m2, m1, A2.Mem.set, A2.upd, hke, hce, hxe, hev, Ne.symm hke, Ne.symm hce, Ne.symm hxe]
+    have hev4 : m4.st a.e = some ⟨false, some (A2.lendOf s.1.es[s.2])⟩ := by simp [m4, A2.Mem.set, A2.upd]
+    have hx4 : m4.st a.x = some ⟨true, some (.inl (.int 0))⟩ := by
+      simp [m4, m3, A2.Mem.set, A2.upd, hxe]
+    have hstep : A2.Step P m4 (.assign a.x (.inr .int a.e))
+        (.ok ({ m4 with alloc := m4.alloc }.set a.x ⟨true, some (.inr (A2.lendOf s.1.es[s.2]))⟩) .skip) :=
+      .assign (by rw [hx4]; rfl) (.inr (.bor hev4 (fun k h => by rw [hn0] at h; cases h)))
+        hx4 (.owned (.inl .int))
+    have hite : Run P m3 (.ite (.lt (.var a.k) (.len a.v))
+        (.letv a.e (.at a.v (.var a.k)) (.assign a.x (.inr .int a.e))) .skip)
+        (.ok ((m4.set a.x ⟨true, some (.inr (A2.lendOf s.1.es[s.2]))⟩).remove a.e) .skip) := by
+      refine .more (.iteT (.lt (.var hk3) (.len hv3)) (by simp [hn])) ?_
+      refine .more (.letv he3 (.at hn hv3 (.var hk3))) ?_
+      refine .more (.scopeIn hstep) ?_
+      refine .one (.scopeSkip (sl := ⟨false, some (A2.lendOf s.1.es[s.2])⟩) ?_ .borrowed)
+      simp [m4, A2.Mem.set, A2.upd, hxe, Ne.symm hxe]
+    refine ⟨some s.1.es[s.2], _, by simp [vecGetOp, hg, hn], r1.trans
+      (Run.scopeIn (Run.scopeIn (Run.scopeIn hite.withRest))), by simp [hn], ?_⟩
+    rfl
+  · refine ⟨none, _, by simp [vecGetOp, hg, Nat.le_of_not_lt hn], r1.trans
+      (Run.scopeIn (Run.scopeIn (Run.scopeIn (Run.withRest (.one (.iteF ?_)))))), by
+        simp [Nat.le_of_not_lt hn], rfl⟩
+    have := A2.Eval.lt (A2.Eval.var hk3) (A2.Eval.len hv3)
+    simpa [Nat.not_lt.mpr (Nat.le_of_not_lt hn)] using this
+
 mutual
 /-- The drop of a value's own addresses, on the model's heap: the block of
     each address A2's `Frees` frees is freed, where the address has one.
@@ -4005,6 +4107,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/vec.nu: reads live length, heap unchanged", .proved (.of vec_len_refines)⟩,
   ⟨"vec_at__", true, "(.letv x (.at v i) rest)", "B.vec_at_refines", .proved,
     "stdlib/core/vec.nu: live in-bounds element read, heap unchanged", .proved (.of vec_at_refines)⟩,
+  ⟨"vec_get__", true, "(.letv k (.expr i) (.letv c (.expr (.lit 0)) (.letv x (.inl c .int) (seqS (.ite (.lt (.var k) (.len v)) (.letv e (.at v (.var k)) (.assign x (.inr .int e))) .skip) rest))))", "B.vec_get_refines", .proved,
+    "stdlib/core/vec.nu, of numbers (AGORA-1329): reads live length, in-bounds element into Some, None out of bounds, heap unchanged", .proved (.of vec_get_refines)⟩,
   ⟨"vec_free__", true, "(seqS (.free v) rest)", "B.vec_free_refines", .proved,
     "stdlib/core/vec.nu: frees buffer once; double free refused", .proved (.of vec_free_refines)⟩,
   ⟨"vec_clear__", true, "(seqS (.letv b (.borrow v) (.edit thru b (.trunc (.lit 0)))) rest)", "B.vec_clear_refines", .proved,

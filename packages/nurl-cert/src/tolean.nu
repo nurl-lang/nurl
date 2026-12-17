@@ -5742,6 +5742,37 @@ $ `coreir.nu`
         ? ( __vref fop ) { = y \ ( __envown_copy m t y ( __pint_from fop 1 ) ) } {}
         ^ ( __ok ( __seq ( string_data ( __f1 `(.free %)` ( string_data ( __ns y ) ) ) ) rest ) )
     } {}
+    ? & & & ( __sw f `vec_get__` ) == n 2 ! ( __isc ( __opw m t r off 3 n 0 ) ) ( __int_ty ( string_data ( __from f 9 ) ) ) {
+        // (AGORA-1329) `vec_get` of numbers: the index bound, `None` made,
+        // and, in bounds, the element read (A2's `at`, never out of bounds
+        // there) into `Some` (B.vec_get_refines). C.Elab's `vec_get__`
+        // rule, its fresh variables in the same order.
+        = x ( __xf t x )
+        : Pre pre ( __pre_new )
+        : String i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
+        : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
+        : i k ( __fresh t )
+        : i z ( __fresh t )
+        : i e ( __fresh t )
+        : String kS ( __ns k )
+        : String yS ( __ns y )
+        : String xS ( __ns x )
+        : String eS ( __ns e )
+        : String zS ( __ns z )
+        : s ks ( string_data kS )
+        : s ys ( string_data yS )
+        : s xs ( string_data xS )
+        : s es ( string_data eS )
+        : s zs ( string_data zS )
+        : String it ( __f4 `(.ite (.lt (.var %) (.len %)) (.letv % (.at % ` ks ys es ys )
+        : String it2 ( __f3 `(.var %)) (.assign % (.inr .int %))) .skip)` ks xs es )
+        ( string_push_str it ( string_data it2 ) )
+        : String tl ( __seq ( string_data it ) rest )
+        : String body ( __f4 `(.letv % (.expr %) (.letv % (.expr (.lit 0)) (.letv % ` ks ( string_data i ) zs xs )
+        : String b2 ( __f2 `(.inl % .int) %)))` zs ( string_data tl ) )
+        ( string_push_str body ( string_data b2 ) )
+        ^ ( __ok ( __wrap pre ( string_data body ) ) )
+    } {}
     ? & & ( __sw f `vec_at__` ) == n 2 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         // a bounds-checked element read (A2's `at`, which lends the element
         // in place). A number or a view is read out as it is. Any other
@@ -10113,6 +10144,9 @@ $ `coreir.nu`
     ? | | ( __eq f `string_new` ) ( __eq f `string_with_cap` ) ( __eq f `string_eq` ) { ^ T } {}
     ? | | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) { ^ T } {}
+    // (AGORA-1329) `vec_get` of numbers (C.Elab's `vgOtherB`: of anything
+    // else, a library function assumed by a stub)
+    ? & ( __sw f `vec_get__` ) ( __int_ty ( string_data ( __from f 9 ) ) ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}
