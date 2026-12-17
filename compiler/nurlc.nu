@@ -6956,6 +6956,7 @@ unsafe @ __arg_param_lend_root i syms → s {
     } {}
     ? == 0 ( nurl_str_len ks ) { ^ v } {}
     : s rs ( __lend_pairs_of syms rhs_tt rhs_val T )
+    ? ( __pairs_add_in_place syms name ks rs ) { ^ v } {}
     : s ok ( nurl_sym_get2 syms name `__pljk` )
     : s orr ( nurl_sym_get2 syms name `__pljr` )
     : s z0 ( __pairs_zip ok orr )
@@ -6964,6 +6965,92 @@ unsafe @ __arg_param_lend_root i syms → s {
     ? == ( nurl_str_len z ) ( nurl_str_len z0 ) { ^ v } {}
     ( nurl_sym_set_deep syms ( nurl_str_cat name `__pljk` ) ( __pairs_unzip z F ) )
     ( nurl_sym_set_deep syms ( nurl_str_cat name `__pljr` ) ( __pairs_unzip z T ) )
+}
+
+// The pairs (`ks`, `rs`: keys and roots, one a line) that binding `name`'s
+// pairs (`__pljk` / `__pljr`) lack, added after them in place — wherever
+// in the scopes the binding's lists live, as nurl_sym_set_deep writes
+// them. T when done, F when the lists are not plain (__pairs_plain): the
+// zip, union and unzip below then decide, as before.
+//
+// (Plain lists are what that round trip gives back unchanged, so the two
+// ways give the same lists. The round trip copied the rest of each list
+// at every line and set both lists anew, each copy interned for the rest
+// of the compile: a binding given a call's value at every statement —
+// `= a ( f a )` in a function of n such — was O(n²) a statement, O(n³) in
+// all, and O(n²) in memory: 4 000 took 46 s, AGORA-1330.)
+@ __pairs_add_in_place i syms s name s ks s rs → b {
+    : s kk ( nurl_str_cat name `__pljk` )
+    : s rk ( nurl_str_cat name `__pljr` )
+    // (The binding's roots are appended to, so they must be there: not
+    // empty. A call's roots may be one empty line — a call with no
+    // arguments.)
+    : s orr ( __sym_peek syms rk )
+    ? | == 0 ( nurl_str_len orr ) ! ( __pairs_plain ( __sym_peek syms kk ) orr ) { ^ F } {}
+    ? ! ( __pairs_plain ks rs ) { ^ F } {}
+    : i kn ( nurl_str_len ks )
+    : i rn ( nurl_str_len rs )
+    : ~ i kp 0
+    : ~ i rp 0
+    ~ < kp kn {
+        : i ke ( __ha_line_end ks kp kn )
+        : i re ( __ha_line_end rs rp rn )
+        : s k ( __span_dup ks kp ke )
+        : s r ( __span_dup rs rp re )
+        = kp + ke 1
+        = rp + re 1
+        ? ! ( __pairs_hold ( __sym_peek syms kk ) ( __sym_peek syms rk ) k r ) {
+            ( nurl_sym_append_sep syms kk k 10 T )
+            ( nurl_sym_append_sep syms rk r 10 T )
+        } {}
+    }
+    ^ T
+}
+
+// Keys `ks` and roots `rs` that __pairs_zip / __pairs_unzip give back as
+// they are: keys not empty, with no tab and no line break at the end
+// (each key a whole line of the zip), as many lines of each (each key's
+// roots its own line; empty roots are one empty line).
+@ __pairs_plain s ks s rs → b {
+    : i kn ( nurl_str_len ks )
+    ? == 0 kn { ^ F } {}
+    ? == ( nurl_str_get ks - kn 1 ) 10 { ^ F } {}
+    ? >= ( nurl_str_find ks `\t` ) 0 { ^ F } {}
+    ^ == ( __line_count ks ) ( __line_count rs )
+}
+
+// The `\n`-separated lines of `t`, an empty one included: 1 + its breaks.
+@ __line_count s t → i {
+    : i n ( nurl_str_len t )
+    : ~ i c 1
+    : ~ i p ( __ha_line_end t 0 n )
+    ~ < p n {
+        = c + c 1
+        = p ( __ha_line_end t + p 1 n )
+    }
+    ^ c
+}
+
+// Is (`k`, `r`) one of the pairs plain lists `ks` / `rs` hold — `k` a line
+// of `ks` whose line of `rs` is `r`? (Asked of a key's line first: a
+// call's key is nearly always new.)
+@ __pairs_hold s ks s rs s k s r → b {
+    ? ! ( str_contains_line ks k ) { ^ F } {}
+    : i kn ( nurl_str_len ks )
+    : i rn ( nurl_str_len rs )
+    : i kl ( nurl_str_len k )
+    : ~ i kp 0
+    : ~ i rp 0
+    ~ < kp kn {
+        : i ke ( __ha_line_end ks kp kn )
+        : i re ( __ha_line_end rs rp rn )
+        ? == - ke kp kl {
+            ? & ( seq ( __span_dup ks kp ke ) k ) ( seq ( __span_dup rs rp re ) r ) { ^ T } {}
+        } {}
+        = kp + ke 1
+        = rp + re 1
+    }
+    ^ F
 }
 
 // Pairs held as two lists, keys `ks` and roots `rs` (one a line), as one
@@ -39389,7 +39476,12 @@ unsafe @ nurl_sym_append i h s name s suffix → v {
 // The separator is part of the contract: a list's words are joined by a
 // single space, and only a non-empty list needs one, which is a fact the
 // append already knows and the caller would have to re-derive.
-unsafe @ nurl_sym_append_word i h s name s word → v {
+inline @ nurl_sym_append_word i h s name s word → v { ( nurl_sym_append_sep h name word 32 F ) }
+
+// …the same with separator byte `sep`, put before `word` when the value is
+// not empty or `always` is T: a `\n`-separated list whose value may be
+// one empty line (mem_note_assign_lend's pairs) takes one before every word.
+unsafe @ nurl_sym_append_sep i h s name s word i sep b always → v {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -39413,12 +39505,12 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
                 // rescanned for every record added to it.
                 : i ol # i . lens idx
                 : i wl ( nurl_str_len word )
-                : i sep ? == ol 0 0 1
-                : s grown ( __sym_buf t idx + sep wl )
+                : i sn ? | always != ol 0 1 0
+                : s grown ( __sym_buf t idx + sn wl )
                 : *u gp # *u grown
-                ? == sep 1 { = . gp ol # u 32 } {}
-                ( memcpy # s + # i gp + ol sep word + wl 1 )
-                = . lens idx ( __sym_n32 + + ol sep wl )
+                ? == sn 1 { = . gp ol # u sep } {}
+                ( memcpy # s + # i gp + ol sn word + wl 1 )
+                = . lens idx ( __sym_n32 + + ol sn wl )
                 ^ v }
             { = cur # i . prev idx }
         }
@@ -107701,15 +107793,17 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
 
 // Index of the '\n' ending the line starting at `p`, or `flen` if the
 // text has no further newline.
-// Offset of the newline at or after `p`, or flen. `memmem` with a
-// one-byte needle, not a NURL byte loop: the old version called
-// nurl_str_get per byte, i.e. a strlen over the whole function body per
-// byte examined.
+// Offset of the newline at or after `p`, or flen. `memchr`, not a NURL
+// byte loop: the old version called nurl_str_get per byte, i.e. a strlen
+// over the whole function body per byte examined. (Not a one-byte
+// `memmem` either, whose setup cost more than the search on the short
+// lines a walk over a list of lines steps through, AGORA-1330.)
 unsafe @ __ha_line_end s text i p i flen → i {
+    ? >= p flen { ^ flen } {}
     : *u tp # *u text
-    : i r ( nurl_memmem_range # s + # i tp p - flen p `\n` 1 )
-    ? < r 0 { ^ flen } {}
-    ^ + p r
+    : i hit # i ( memchr # *u + # i tp p 10 - flen p )
+    ? == hit 0 { ^ flen } {}
+    ^ - hit # i tp
 }
 
 // True when `line` is an alloca INSTRUCTION (`  %reg = alloca <ty>`).
