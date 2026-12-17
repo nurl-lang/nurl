@@ -1679,7 +1679,16 @@ $ `coreir.nu`
     : i k ( core_ty_index . m ir ty )
     ? < k 0 { ^ -1 } {}
     : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
-    ? | | > ( vec_len [String] . ct ftys ) 0 > ( vec_len [String] . ct vtys ) 0 < ( vec_len [String] . ct vnames ) 2 { ^ -1 } {}
+    ? | > ( vec_len [String] . ct ftys ) 0 < ( vec_len [String] . ct vnames ) 2 { ^ -1 } {}
+    // (AGORA-1317: …or carry numbers alone, `Add i i`: a number each, which
+    // the model does not track either, read as one, __rhs's `payload`)
+    : i n ( vec_len [String] . ct vtys )
+    : ~ i j 0
+    ~ < j n {
+        : s x ( string_data ( vec_at [String] . ct vtys j ) )
+        ? ! | ( __int_ty x ) ( __sc x ) { ^ -1 } {}
+        = j + j 1
+    }
     ^ k
 }
 
@@ -2987,6 +2996,25 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1317) Is every payload operand of the variant literal on line r
+// (`agg <variant> <n> <op>…`) a constant or a variable of a number type,
+// read by no path? (C.Elab's scalarPayloadB.)
+@ __scalar_payload TlMod m TlSt t i r i off → b {
+    : i p . t p
+    : i n ( __pcount ( __rw m t r off 2 ) )
+    ? < n 0 { ^ F } {}
+    : ~ i j 0
+    ~ < j n {
+        : s o ( __rw m t r off + 3 j )
+        ? ! ( __eq o `c` ) {
+            : i y ( __root_id o )
+            ? | | | < y 0 ! ( __eq o ( string_data ( __f1 `v%` ( string_data ( __ns y ) ) ) ) ) ! ( __vhas m p y ) ! ( __int_ty ( __vtyd m p y `` ) ) { ^ F } {}
+        } {}
+        = j + j 1
+    }
+    ^ T
+}
+
 @ __rhs TlMod m inout TlSt t i r i off i dest b has_pre Pre pre b assign → !String String {
     = g_tl_chk F
     : i p . t p
@@ -3156,6 +3184,16 @@ $ `coreir.nu`
             = rhs ( __f2 `.fold % %` ( string_data ( __ns y ) ) ( string_data whole ) )
         } {}
         ^ @ !String String { T rhs }
+    } {}
+    // (AGORA-1317) a payload of an enum whose variants carry numbers alone
+    // (__plain_enum), a variant's own: a number the model does not track
+    // (not in the values mode: its value)
+    ? & & ( __eq k `payload` ) ( __vref w1 ) >= ( __plain_enum m ( __vtyd m p ( __pint_from w1 1 ) `` ) ) 0 {
+        : i pk ( __plain_enum m ( __vtyd m p ( __pint_from w1 1 ) `` ) )
+        : i v ( __dv_ix m pk ( __rw m t r off 2 ) )
+        : i fj ( __pint_from ( __rw m t r off 3 ) 0 )
+        ? | | | g_tl_vals < v 0 < fj 0 >= fj - ( __dv_b m pk v ) ( __dv_a m pk v ) { ^ @ !String String { F ( __u m p `a payload of no variant's value` ) } } {}
+        ^ @ !String String { T ( string_from `.expr .any` ) }
     } {}
     ? & & ( __eq k `payload` ) ( __vref w1 ) >= ( __denum m ( __vtyd m p ( __pint_from w1 1 ) `` ) ) 0 {
         // (AGORA-1187) a data enum's payload, in the arm of its variant:
@@ -3402,9 +3440,12 @@ $ `coreir.nu`
     // (AGORA-1187) a variant of an enum whose variants carry only numbers
     // (`@ ClusterErr { ClSerialize }`): A2's `.int`, its tag no part of the
     // memory model (not translated in the values mode: its tag's value)
+    // (AGORA-1317: …and its payload, numbers too, `@ Expr { Add a b }`:
+    // each a constant or a variable of a number type, read by no path, so
+    // the literal holds nothing the memory model tracks: __scalar_payload)
     ? & & & ( __eq k `agg` ) ! ( __eq w1 `-` ) != dest ( __nil ) ( __scalar_enum m ( __vty m p dest ) ) {
         : String st \ ( __lean_ty m t ( __vty m p dest ) )
-        ? | | ! ( __eq ( string_data st ) `.int` ) ! ( __eq ( __rw m t r off 2 ) `0` ) g_tl_vals {
+        ? | | ! ( __eq ( string_data st ) `.int` ) ! ( __scalar_payload m t r off ) g_tl_vals {
             ^ @ !String String { F ( __u m p `a variant literal of an enum of numbers` ) }
         } {}
         ^ @ !String String { T ( string_from `.expr .any` ) }
@@ -7224,6 +7265,25 @@ $ `coreir.nu`
         ( __rcall r li + a 1 b ti )
         ^ @ !b String { T T }
     } {}
+    // (AGORA-1317) a store to a number field of a binding (`assign v0/pos
+    // rhs`): a number, which A2 does not track, written into the binding's
+    // own storage. The field is read through the pairs first, as a read of
+    // it is (__field_temp, tested once, so the binding must be there), then
+    // the right-hand side is evaluated and dropped, as a store to a scalar
+    // global's is (C.Elab's goAssign)
+    ? & & ( __eq w `assign` ) ( __has h1 `/` ) > ( __lnw m p r0 ) 2 {
+        : String fty \ ( __rd_ty m t h1 )
+        ? ( __eq ( string_data fty ) `.int` ) {
+            : Pre fpre ( __pre_new )
+            : String o \ ( __operand m t h1 T fpre )
+            : String touch ( __wrap fpre ( string_data ( __f1 `(.ite % .skip .skip)` ( string_data o ) ) ) )
+            ( vec_push [String] . r sv touch )
+            ( vec_push [i] . r fr 2 )
+            ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr ? ( __eq h2 `call` ) 3 ? ( __eq h2 `callind` ) 4 5 ) ( vec_push [i] . r fr 15 )
+            ( __rcall r li + a 1 b ti )
+            ^ @ !b String { T T }
+        } {}
+    } {}
     ? ( __eq w `assign` ) {
         ( __need m p r0 2 )
         ? ! ( __vref h1 ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `store to %` h1 ) ) ) } } {}
@@ -7560,8 +7620,8 @@ $ `coreir.nu`
         }
         : ~ String tm ( string_new )
         ? < mv 0 {
-            // (an enum of variants that carry nothing: each arm one of the
-            // choices, in variant order)
+            // (an enum of variants that carry nothing, or numbers alone:
+            // each arm one of the choices, in variant order)
             = tm ( string_clone ( vec_at [String] lv - nv 1 ) )
             = q - nv 2
             ~ >= q 0 {

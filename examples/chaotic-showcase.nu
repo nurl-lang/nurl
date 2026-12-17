@@ -26,7 +26,8 @@
 // Everything here is safe NURL, raw pointers and `unsafe` nowhere: the
 // expression DAG is an arena, a `( Vec Expr )` whose nodes name their
 // children by index, so shared subtrees stay shared and the arena owns
-// every node; the parser state is a struct each parser takes `inout`.
+// every node; the parser state is a struct each parser takes `inout`,
+// the arena handed beside it.
 // Nothing is freed by hand.
 // ============================================================
 
@@ -190,11 +191,12 @@ $ `stdlib/std/float.nu`
 
 // ── Axis C: parser combinators (closures returning closures) ────────
 
-// The text, where the parse is, and the arena the trees it reads go to.
-: PState { s text i len i pos ( Vec Expr ) ar }
+// The text and where the parse is; the trees it reads go to the arena
+// each parser is handed beside it.
+: PState { s text i len i pos }
 
 @ ps_new s input → PState {
-    ^ @ PState { input ( nurl_str_len input ) 0 ( vec_new [Expr] ) }
+    ^ @ PState { input ( nurl_str_len input ) 0 }
 }
 
 @ p_peek PState ps i ch → b {
@@ -212,7 +214,7 @@ $ `stdlib/std/float.nu`
     ^ & >= c 48 <= c 57
 }
 
-@ p_number inout PState ps → ?i {
+@ p_number inout PState ps ( Vec Expr ) ar → ?i {
     : ~ f val 0.0
     : ~ i any 0
     ~ ( p_digit ps ) {
@@ -232,43 +234,43 @@ $ `stdlib/std/float.nu`
             ( p_advance ps )
         }
     } {}
-    ^ @ ?i { T ( e_num . ps ar val ) }
+    ^ @ ?i { T ( e_num ar val ) }
 }
 
 // atom := 'x' | number | '(' expr ')' | '-' atom | 's' atom | 'c' atom
-@ p_atom inout PState ps → ?i {
+@ p_atom inout PState ps ( Vec Expr ) ar → ?i {
     ( p_skip_ws ps )
-    ? ( p_peek ps 120 ) { ( p_advance ps ) ^ @ ?i { T ( e_var . ps ar ) } } {}
+    ? ( p_peek ps 120 ) { ( p_advance ps ) ^ @ ?i { T ( e_var ar ) } } {}
     ? ( p_peek ps 40 ) {
         ( p_advance ps )
-        : ?i inner ( p_expr ps )
+        : ?i inner ( p_expr ps ar )
         ( p_skip_ws ps )
         ? ( p_peek ps 41 ) { ( p_advance ps ) } {}
         ^ inner
     } {}
     ? ( p_peek ps 45 ) {
         ( p_advance ps )
-        : ?i a ( p_atom ps )
-        ^ ?? a { T e → @ ?i { T ( e_neg . ps ar e ) } F → @ ?i { F } }
+        : ?i a ( p_atom ps ar )
+        ^ ?? a { T e → @ ?i { T ( e_neg ar e ) } F → @ ?i { F } }
     } {}
     ? ( p_peek ps 115 ) {
         ( p_advance ps )
-        : ?i a ( p_atom ps )
-        ^ ?? a { T e → @ ?i { T ( e_sin . ps ar e ) } F → @ ?i { F } }
+        : ?i a ( p_atom ps ar )
+        ^ ?? a { T e → @ ?i { T ( e_sin ar e ) } F → @ ?i { F } }
     } {}
     ? ( p_peek ps 99 ) {
         ( p_advance ps )
-        : ?i a ( p_atom ps )
-        ^ ?? a { T e → @ ?i { T ( e_cos . ps ar e ) } F → @ ?i { F } }
+        : ?i a ( p_atom ps ar )
+        ^ ?? a { T e → @ ?i { T ( e_cos ar e ) } F → @ ?i { F } }
     } {}
-    ^ ( p_number ps )
+    ^ ( p_number ps ar )
 }
 
 // The combinator: left-associative chain of `sub` separated by `opch`,
 // folded with `build`. RETURNS a closure that CAPTURES sub, opch, build.
-@ p_chainl ( @ ?i inout PState ) sub i opch ( @ i ( Vec Expr ) i i ) build → ( @ ?i inout PState ) {
-    ^ \ inout PState ps → ?i {
-        : ?i first ( sub ps )
+@ p_chainl ( @ ?i inout PState ( Vec Expr ) ) sub i opch ( @ i ( Vec Expr ) i i ) build → ( @ ?i inout PState ( Vec Expr ) ) {
+    ^ \ inout PState ps ( Vec Expr ) ar → ?i {
+        : ?i first ( sub ps ar )
         ?? first {
             F → @ ?i { F }
             T lhs → {
@@ -276,8 +278,8 @@ $ `stdlib/std/float.nu`
                 ( p_skip_ws ps )
                 ~ ( p_peek ps opch ) {
                     ( p_advance ps )
-                    : ?i r ( sub ps )
-                    ?? r { T rhs → { = acc ( build . ps ar acc rhs ) } F → {} }
+                    : ?i r ( sub ps ar )
+                    ?? r { T rhs → { = acc ( build ar acc rhs ) } F → {} }
                     ( p_skip_ws ps )
                 }
                 @ ?i { T acc }
@@ -287,21 +289,21 @@ $ `stdlib/std/float.nu`
 }
 
 // term := atom (('*') atom)*   — built via the combinator.
-@ p_term inout PState ps → ?i {
-    : ( @ ?i inout PState ) mulp ( p_chainl
-    \ inout PState s → ?i { ( p_atom s ) }
+@ p_term inout PState ps ( Vec Expr ) ar → ?i {
+    : ( @ ?i inout PState ( Vec Expr ) ) mulp ( p_chainl
+    \ inout PState s ( Vec Expr ) a → ?i { ( p_atom s a ) }
     42
     \ ( Vec Expr ) ar i a i b → i { ( e_mul ar a b ) } )
-    ^ ( mulp ps )
+    ^ ( mulp ps ar )
 }
 
 // expr := term (('+') term)*   — also via the combinator.
-@ p_expr inout PState ps → ?i {
-    : ( @ ?i inout PState ) addp ( p_chainl
-    \ inout PState s → ?i { ( p_term s ) }
+@ p_expr inout PState ps ( Vec Expr ) ar → ?i {
+    : ( @ ?i inout PState ( Vec Expr ) ) addp ( p_chainl
+    \ inout PState s ( Vec Expr ) a → ?i { ( p_term s a ) }
     43
     \ ( Vec Expr ) ar i a i b → i { ( e_add ar a b ) } )
-    ^ ( addp ps )
+    ^ ( addp ps ar )
 }
 
 @ pf f x → v { ( nurl_print ( float_to_string x ) ) }
@@ -320,16 +322,17 @@ $ `stdlib/std/float.nu`
     // ── Axis C: parse a formula ───────────────────────────────
     : s formula `x*x + 3.0*x + s(x)`
     : ~ PState ps ( ps_new formula )
-    : ?i parsed ( p_expr ps )
+    : ( Vec Expr ) ar ( vec_new [Expr] )
+    : ?i parsed ( p_expr ps ar )
     ?? parsed {
         F → { ( nurl_print `parse failed\n` ) ^ 1 }
         T tree → {
             // ── Axis B: differentiate + simplify + eval ───────
-            : i deriv ( e_diff . ps ar tree )
-            : i dtree ( e_simplify . ps ar deriv )
-            ( nurl_print `f(2)=` ) ( pf ( e_eval . ps ar tree 2.0 ) ) ( nurl_print `\n` )
-            ( nurl_print `f'(2)=` ) ( pf ( e_eval . ps ar dtree 2.0 ) ) ( nurl_print `\n` )
-            ( nurl_print `f(0)=` ) ( pf ( e_eval . ps ar tree 0.0 ) ) ( nurl_print `\n` )
+            : i deriv ( e_diff ar tree )
+            : i dtree ( e_simplify ar deriv )
+            ( nurl_print `f(2)=` ) ( pf ( e_eval ar tree 2.0 ) ) ( nurl_print `\n` )
+            ( nurl_print `f'(2)=` ) ( pf ( e_eval ar dtree 2.0 ) ) ( nurl_print `\n` )
+            ( nurl_print `f(0)=` ) ( pf ( e_eval ar tree 0.0 ) ) ( nurl_print `\n` )
         }
     }
     ^ 0
