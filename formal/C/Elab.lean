@@ -6011,19 +6011,6 @@ def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more
       let r ← g c false rest tail
       evalRest c h2 more2 r
     | [] => M.fail
-  -- (AGORA-1317) a store to a number field of a binding (`assign v0/pos
-  -- rhs`), a number A2 does not track written into the binding's own
-  -- storage: the field read through the pairs first (`operandP`), tested
-  -- once, so the binding must be there; then the right-hand side
-  -- evaluated and dropped, as a scalar global's (the translator's same)
-  else if hasSlash h1 && rdTy c h1 == some .int then
-    match more with
-    | h2 :: more2 => do
-      let (pre, o) ← operandP c h1
-      let r ← g c false rest tail
-      let e ← evalRest c h2 more2 r
-      pure (seqS (wrapPre pre (.ite o .skip .skip)) e)
-    | [] => M.fail
   else
   let y ← M.lift (vref h1)
   if (lastVar c.rvars y).map (·.2.2.2) == some kVoid then g c false rest tail

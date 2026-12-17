@@ -7265,27 +7265,6 @@ $ `coreir.nu`
         ( __rcall r li + a 1 b ti )
         ^ @ !b String { T T }
     } {}
-    // (AGORA-1317) a store to a number field of a binding (`assign v0/pos
-    // rhs`): a number, which A2 does not track, written into the binding's
-    // own storage. The field is read through the pairs first, as a read of
-    // it is (__field_temp, tested once, so the binding must be there), then
-    // the right-hand side is evaluated and dropped, as a store to a scalar
-    // global's is (C.Elab's goAssign). Not in the values mode, whose term
-    // carries the numbers: a store dropped there would leave the field's
-    // old value to be read (a `store to`, as before)
-    ? & & & ( __eq w `assign` ) ( __has h1 `/` ) > ( __lnw m p r0 ) 2 ! g_tl_vals {
-        : String fty \ ( __rd_ty m t h1 )
-        ? ( __eq ( string_data fty ) `.int` ) {
-            : Pre fpre ( __pre_new )
-            : String o \ ( __operand m t h1 T fpre )
-            : String touch ( __wrap fpre ( string_data ( __f1 `(.ite % .skip .skip)` ( string_data o ) ) ) )
-            ( vec_push [String] . r sv touch )
-            ( vec_push [i] . r fr 2 )
-            ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr ? ( __eq h2 `call` ) 3 ? ( __eq h2 `callind` ) 4 5 ) ( vec_push [i] . r fr 15 )
-            ( __rcall r li + a 1 b ti )
-            ^ @ !b String { T T }
-        } {}
-    } {}
     ? ( __eq w `assign` ) {
         ( __need m p r0 2 )
         ? ! ( __vref h1 ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `store to %` h1 ) ) ) } } {}
