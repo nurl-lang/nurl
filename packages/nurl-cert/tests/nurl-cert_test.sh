@@ -2272,6 +2272,20 @@ if [ "$crc" = 0 ] && head -1 "$NC/pdf.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if "lib-summary:fabs" in ids and "lib-summary:sqrt" not in ids else 1)' "$NC/program_defines_a_foreign_name.cert/manifest.json"
 then ok "a program function defining a foreign name is the program's: its body runs (AGORA-1307)"
 else bad "a program function defining a foreign name (AGORA-1307, certify rc $crc)"; head -3 "$NC/pdf.out"; fi
+# (AGORA-1319) A closure that takes a struct `inout`, passed by its
+# address: its interface and its code take it as a function's `inout`
+# parameter (`.inout .replace`), the program translated, the term the
+# kernel's own (before: "a nested or pointer type"); one that takes a
+# number `inout`, which A2 owns no place of, stays out.
+cp packages/nurl-cert/tests/closure_takes_inout.nu "$NC/"
+"$C" certify "$NC/closure_takes_inout.nu" "${CA[@]}" > "$NC/cti.out" 2>&1; crc=$?
+sed 's/: P { i pos i n }/: P { i pos }/; s/@ P { 0 0 }/@ P { 0 }/' packages/nurl-cert/tests/closure_takes_inout.nu > "$NC/closure_takes_inout_num.nu"
+"$C" certify "$NC/closure_takes_inout_num.nu" "${CA[@]}" > "$NC/ctn.out" 2>&1
+if [ "$crc" = 0 ] && head -1 "$NC/cti.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/cti.out" \
+    && grep -q "(.inout .replace)" "$NC/closure_takes_inout.cert/Program.lean" \
+    && head -1 "$NC/ctn.out" | grep -q "a number or a view taken inout"
+then ok "a closure taking a struct inout: a function's inout parameter in its interface and code (AGORA-1319)"
+else bad "a closure taking a struct inout (AGORA-1319, certify rc $crc)"; head -3 "$NC/cti.out"; head -1 "$NC/ctn.out"; fi
 # (AGORA-1317) An enum whose variants carry numbers alone, built with its
 # payloads and matched with them bound: none of it memory the model tracks,
 # so every function is proved, the term the kernel's own (before: "match
