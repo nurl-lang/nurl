@@ -877,6 +877,11 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       block. -/
   | arcClone {a : Var} {o : Bool} {k : Nat} {p : Val} :
       m.st a = some ⟨o, some (.arc k p)⟩ → EvalR m (.arcClone a) (.ok (.arc k p) true m)
+  /-- AGORA-1319: a copy of the package the owner `y` holds, `y` left as it
+      is. The copy owns its value: of a `lent` package, which owns no address
+      (`RhsT.dup`), so no address gets a second owner. -/
+  | dup {y : Var} {fs : List Nat} {te : Ty} {ms : List Nat} {e : Val} {cs : List (Var × PMode × Ty)} :
+      m.st y = some ⟨true, some (.pkg fs te ms e cs)⟩ → EvalR m (.dup y) (.ok (.pkg fs te ms e cs) true m)
   /-- A3.1: the payload of the block the share `a` names, lent. -/
   | arcGet {a : Var} {o : Bool} {k : Nat} {p : Val} {bl : Blk} :
       m.st a = some ⟨o, some (.arc k p)⟩ → m.blk k = some bl →
@@ -1156,6 +1161,7 @@ def Rhs.rename (ρ : Var → Var) : Rhs → Rhs
   | .pack fs te ms y cs => .pack fs te ms (ρ y) (cs.map (fun c => (ρ c.1, c.2)))
   | .arcNew t y => .arcNew t (ρ y)
   | .arcClone a => .arcClone (ρ a)
+  | .dup y => .dup (ρ y)
   | .arcGet a => .arcGet (ρ a)
   | .lockNew t y => .lockNew t (ρ y)
   | .lockClone a => .lockClone (ρ a)

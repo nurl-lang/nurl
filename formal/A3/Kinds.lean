@@ -305,6 +305,7 @@ theorem EvalR.kinds_of {κ : Nat → Bool} {m m' : Mem} {r : Rhs} {v : Val} {o :
     obtain ⟨hk1, hv1, _⟩ := hk.takeVal h1
     exact ⟨(hk1.updBlk _ (fun w hw => by cases hw; exact hv1)).of_eq rfl rfl rfl, .arc⟩
   | arcClone hy => exact ⟨hk, hk.st _ _ _ hy⟩
+  | dup hy => exact ⟨hk, hk.st _ _ _ hy⟩
   | arcGet _ hb => exact ⟨hk, (hk.rd hb).lendOf⟩
   | lockNew h1 _ _ =>
     obtain ⟨hk1, hv1, hn1⟩ := hk.takeVal h1

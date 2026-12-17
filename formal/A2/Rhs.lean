@@ -96,7 +96,8 @@ theorem ViewsOK.pkg {m : Mem} {fs : List Nat} {te : Ty} {ms : List Nat} {q : Cro
     {cs : List (Var × PMode × Ty)} {H : List Dep} (h : ViewsOK m (.fn ms q) (.pkg fs te ms x cs) H)
     (hq : q.Fits te cs) : ViewsOK m te x H := by
   cases q with
-  | any => exact fun s v hin => h s v (ViewIn.pkg hin)
+  | any => exact fun s v hin => h s v (ViewIn.pkg hin rfl)
+  | lent => exact fun s v hin => h s v (ViewIn.pkg hin rfl)
   | send => exact ViewsOK.none (hq.send rfl).1 _ _
   | sync => exact ViewsOK.none (hq.send rfl).1 _ _
   | bare => exact ViewsOK.none (hq.send rfl).1 _ _
@@ -624,7 +625,7 @@ theorem RhsOut.retypeL {m1 : Mem} {Γ1 : Ctx} {E : Entry} {v : Val} {o : Bool}
 A closure taken at a class above its own (`RhsT.moveUp`, `RhsT.copyUp`) is the
 value it was: what the invariant asks of it at the new class it had at the old
 one.  The class is read only by `Cross.Fits` (monotone, `Cross.Fits.mono`) and
-by where an environment may hold views (`ViewIn.pkg`: at `any` only) or shares
+by where an environment may hold views (`ViewIn.pkg`: at `any` or, AGORA-1319, `lent` only) or shares
 (`ArcIn.pkg`: where `q.shares`), and an environment that fits a class below holds
 none of what that class excludes. -/
 
@@ -642,7 +643,8 @@ theorem ViewsOK.up {m : Mem} {ms : List Nat} {q q' : Cross} {v : Val} {H : List 
   cases hin with
   | pkg hin' =>
     cases q with
-    | any => exact h s w (.pkg hin')
+    | any => exact h s w (.pkg hin' rfl)
+    | lent => exact h s w (.pkg hin' rfl)
     | _ =>
       cases hw with
       | pkg _ hq => exact absurd hin'.holdsView (by rw [(hq.1 rfl).1]; simp)
@@ -2687,6 +2689,90 @@ theorem out_arcClone {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry}
   have hng := Ty.ok_arc_guard hok
   replace hok := Ty.ok_arc hok
   exact out_share hok.1 hvd hng hvf hwp hk
+
+/-- AGORA-1319: a value of a `lent` type (`Ty.lentEnv`: numbers, views and
+    `lent` packages, in structs and enums) holds no node: it owns no address. -/
+theorem WFv.lent_noNode {τ : Ty} {v : Val} (h : WFv τ v) (hl : τ.lentEnv = true) :
+    v.ids = [] ∧ ∀ u c d es, ¬ Sub (.node u c d es) v := by
+  induction h with
+  | int => exact ⟨rfl, fun _ _ _ _ hs => by cases hs⟩
+  | view => exact ⟨rfl, fun _ _ _ _ hs => by cases hs⟩
+  | node => simp [Ty.lentEnv] at hl
+  | pair _ _ iha ihb =>
+    simp only [Ty.lentEnv, Bool.and_eq_true] at hl
+    obtain ⟨ha1, ha2⟩ := iha hl.1
+    obtain ⟨hb1, hb2⟩ := ihb hl.2
+    refine ⟨by simp [Val.ids, ha1, hb1], fun u c d es hs => ?_⟩
+    cases hs with
+    | fst hs => exact ha2 u c d es hs
+    | snd hs => exact hb2 u c d es hs
+  | inl _ ih =>
+    simp only [Ty.lentEnv, Bool.and_eq_true] at hl
+    obtain ⟨h1, h2⟩ := ih hl.1
+    exact ⟨by simp [Val.ids, h1], fun u c d es hs => by cases hs with | inl hs => exact h2 u c d es hs⟩
+  | inr _ ih =>
+    simp only [Ty.lentEnv, Bool.and_eq_true] at hl
+    obtain ⟨h1, h2⟩ := ih hl.2
+    exact ⟨by simp [Val.ids, h1], fun u c d es hs => by cases hs with | inr hs => exact h2 u c d es hs⟩
+  | @pkg fs te ms q v cs _ hq ih =>
+    have hql : q = .lent := by simpa [Ty.lentEnv] using hl
+    subst hql
+    obtain ⟨h1, h2⟩ := ih hq.lent
+    exact ⟨by simp [Val.ids, h1], fun u c d es hs => by cases hs with | pkg hs => exact h2 u c d es hs⟩
+  | arc => simp [Ty.lentEnv] at hl
+  | lk => simp [Ty.lentEnv] at hl
+  | cell => simp [Ty.lentEnv] at hl
+  | dtor => simp [Ty.lentEnv] at hl
+  | rguard => simp [Ty.lentEnv] at hl
+  | mus => simp [Ty.lentEnv] at hl
+  | mup => simp [Ty.lentEnv] at hl
+
+/-- AGORA-1319: `dup y`, a copy of the owned `lent` package `y`: an owner of
+    the same value, which owns no address (`WFv.lent_noNode`), so no address
+    gets a second owner; it holds what `y` holds, and every fact of `y`'s
+    slot (its views, names, shares, packages) is the copy's. -/
+theorem out_dup {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {ms : List Nat} (hty : E.ty = .fn ms .lent) (hm : E.mode = .own)
+    {v : Val} (hv : m.st y = some ⟨true, some v⟩) :
+    RhsOut m Γ ⟨.fn ms .lent, .own, true, [], E.held, false, false, false, false⟩ v true := by
+  have hos : E.mode.ownSlot = true := by rw [hm]; rfl
+  obtain ⟨T, hT, hw, hvok⟩ := hi.own_val hy hl hos
+  rw [hT] at hv; cases hv
+  rw [hty] at hw hvok
+  obtain ⟨hids, hnode⟩ := hw.lent_noNode rfl
+  have hnint : E.ty ≠ .int := by rw [hty]; simp
+  have hvd : (⟨.fn ms .lent, .own, true, [], E.held, false, false, false, false⟩ : Entry).vdeps = E.vdeps := by
+    simp [Entry.vdeps, hm, Mode.ownSlot]
+  exact
+    { own := rfl
+      mode := .inl rfl
+      live := rfl
+      tyok := by have := hi.tyok hy; rwa [hty] at this
+      wf := fun _ r hr => by
+        rw [hvd] at hr; exact hi.wf y E hy hl (Or.inl hnint) r hr
+      valOwn := fun _ => by
+        refine ⟨rfl, hw, hvok, ?_, ?_, ?_, ?_, ?_⟩
+        · rw [hids]; exact List.nodup_nil
+        · intro i hi'; rw [hids] at hi'; cases hi'
+        · intro _ _ _ i hi'; rw [hids] at hi'; cases hi'
+        · intro _ _ _ _ _ _ _ hs; exact hnode _ _ _ _ hs
+        · intro i hi'; rw [hids] at hi'; cases hi'
+      valBor := fun h => by cases h
+      names := fun _ => by
+        have h := hi.names y E hy hl (Or.inl hnint)
+        unfold NameOK at h ⊢; rw [hvd]; exact h
+      held := hi.held y E _ v hy hl hT rfl
+      pkgs := hi.pkgs y _ v hT rfl
+      shares := fun _ => by
+        have h := hi.shares y E _ v hy hT rfl rfl
+        rwa [hty] at h
+      pkgFree := fun i hn => by
+        refine hi.pkgFree y E _ _ hy (Or.inl hl) hT i ?_
+        rcases hn with ⟨hmo, _⟩ | ⟨hmo, _⟩ | ⟨hmo, _⟩ | ⟨_, hc, hsv⟩
+        · rcases hmo with h | h <;> cases h
+        · rcases hmo with h | h <;> cases h
+        · rcases hmo with h | h <;> cases h
+        · exact Or.inr (Or.inr (Or.inr ⟨hos, hc, hsv⟩)) }
 
 /-- `arc_get a`: the payload, lent through a share of `a` (`getE`). Every
     handle in it lands in the block's payload through that share

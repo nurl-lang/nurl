@@ -192,6 +192,7 @@ theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w 
     refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
     cases hc with | elem he => simp at he
   | copy hv => exact ⟨h.slot hv, h⟩
+  | dup hv => exact ⟨h.slot hv, h⟩
   | borrowOwn _ => exact ⟨lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h), h⟩
   | borrowBor hv => exact ⟨h.slot hv, h⟩
   | «at» hn hv _ => exact ⟨((h.vecOf hM hv).child (Child.elem (List.getElem_mem hn))).lend, h⟩

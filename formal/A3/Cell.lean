@@ -406,6 +406,7 @@ theorem _root_.A2.EvalR.cellKeep {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h 
   | fold hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
   | take hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
   | copy _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)
+  | dup hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
   | borrowOwn _ => exact CellKeep.setVal x _ hn hst (fun _ _ hs => by cases hs) (fun _ _ h => h)
   | borrowBor _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)
   | «at» _ _ _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)

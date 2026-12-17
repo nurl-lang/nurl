@@ -258,6 +258,7 @@ theorem EvalR.mix {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {D b : Na
   | chanRecvFail hy hk hck => exact ⟨_, .chanRecvFail hy hk hck, trivial⟩
   | lockRestoreFail h1 hck => exact ⟨_, .lockRestoreFail (TakeVal.mix h1 D b) hck, trivial⟩
   | arcClone hy => exact ⟨_, .arcClone hy, rfl, rfl, rfl⟩
+  | dup hy => exact ⟨_, .dup hy, rfl, rfl, rfl⟩
   | lockClone hy => exact ⟨_, .lockClone hy, rfl, rfl, rfl⟩
   | cellClone hy ho => exact ⟨_, .cellClone hy ho, rfl, rfl, rfl⟩
   | atomic hy hk h1 h2 hnv =>

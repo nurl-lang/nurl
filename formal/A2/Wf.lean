@@ -688,6 +688,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
     exact ⟨hw1, hd1, hm1, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
   | arcClone _ _ _ =>
     exact ⟨h, fun _ => rfl, same, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
+  | @dup y Ey ms hy hl hty _ =>
+    exact ⟨h, fun _ => rfl, same, fun _ _ r hr => hheld y Ey hy hl (Or.inl (by rw [hty]; simp)) r
+      (by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr)⟩
   | lockClone _ _ _ =>
     exact ⟨h, fun _ => rfl, same, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
   | @cellNew t y Ey Γ1 D hy hly hty _ _ _ hpa =>

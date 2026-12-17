@@ -176,6 +176,7 @@ theorem RhsT.ctxRelS {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry}
         (by simp [killE_ty]) (by simp [killE_mode, hrb]) (fun h => by cases h))
   | lockTake _ _ _ => exact CtxRel.refl _
   | arcClone _ _ _ => exact CtxRel.refl _
+  | dup _ _ _ _ => exact CtxRel.refl _
   | lockClone _ _ _ => exact CtxRel.refl _
   | cellClone _ _ _ => exact CtxRel.refl _
   | glob _ _ => exact CtxRel.refl _

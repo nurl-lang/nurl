@@ -399,6 +399,7 @@ theorem WFv.node_holdsView {τ : Ty} {T : Val} (hw : WFv τ T) {u : Ty} {c d : N
       | pkg =>
         cases q with
         | any => rfl
+        | lent => rfl
         | _ => have := ih hsx; rw [(hq.send rfl).1] at this; cases this
   | dtor _ _ ih => exact ih hs
   | mus _ ih => mu_ih; exact ih hs
@@ -471,7 +472,7 @@ theorem NSE_viewIn' {n n' T T' : Val} (hr : Repl n n' T T') {Q : Ty → Val → 
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
-    | pkg ha => cases hin with | pkg hin' => exact (ih ha h hin').imp ViewIn.pkg id
+    | pkg ha => cases hin with | pkg hin' hqv => exact (ih ha h hin').imp (fun x => ViewIn.pkg x hqv) id
     | dtor => exact absurd rfl (hnd _ _)
     | mus => peel_mu
     | mup => peel_mu

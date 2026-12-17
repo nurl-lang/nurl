@@ -39,8 +39,8 @@ inductive ViewIn : Ty → Val → Ty → Val → Prop
   | inr {a b : Ty} {x : Val} {s : Ty} {v : Val} : ViewIn b x s v → ViewIn (.sum a b) (.inr x) s v
   /-- (A3.5b: only a closure whose type may hold views has one in its
       environment; another's holds none, `WFv.pkg`.) -/
-  | pkg {fs : List Nat} {te : Ty} {ms : List Nat} {x : Val} {cs : List (Var × PMode × Ty)} {s : Ty}
-      {v : Val} : ViewIn te x s v → ViewIn (.fn ms .any) (.pkg fs te ms x cs) s v
+  | pkg {fs : List Nat} {te : Ty} {ms : List Nat} {q : Cross} {x : Val} {cs : List (Var × PMode × Ty)} {s : Ty}
+      {v : Val} : ViewIn te x s v → q.views = true → ViewIn (.fn ms q) (.pkg fs te ms x cs) s v
   /-- A2-drop.3: a destructor type's values are its inner type's. -/
   | dtor {f : Nat} {t : Ty} {x : Val} {s : Ty} {v : Val} : ViewIn t x s v → ViewIn (.dtor f t) x s v
   /-- AGORA-1187: a recursive type's values are its unfolding's. -/

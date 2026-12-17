@@ -364,6 +364,7 @@ theorem EvalR.cells {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
     obtain ⟨_, _, rfl⟩ := List.mem_map.mp he
     exact .int
   | arcClone _ => exact ⟨fun _ => .arc, StoreGood.self⟩
+  | dup hy => exact ⟨fun _ => ValGood.of_slot hy, StoreGood.self⟩
   | lockClone _ => exact ⟨fun _ => .lk, StoreGood.self⟩
   | cellClone _ _ => exact ⟨fun _ => .cell, StoreGood.self⟩
   | glob _ hf =>

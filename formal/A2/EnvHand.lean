@@ -77,7 +77,8 @@ theorem hand_minv {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
     intro s v hv
     rw [← ViewIn.undtor_iff, htc]
     cases q with
-    | any => exact ViewIn.pkg hv
+    | any => exact ViewIn.pkg hv rfl
+    | lent => exact ViewIn.pkg hv rfl
     | _ => exact absurd hv.holdsView (by rw [(hq.1 rfl).1]; simp)
   have hain : ∀ u k p, ArcIn te env u k p → ArcIn Ec.ty (.pkg fs te ms env []) u k p := by
     intro u k p ha

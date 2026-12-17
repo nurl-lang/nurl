@@ -322,6 +322,7 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
     refine ⟨h.slot hv, (h.of_st rfl).set (fun V e => ?_)⟩
     cases e; exact pkgFns_node (fun e he => by simp at he)
   | copy hv => exact ⟨h.slot hv, h⟩
+  | dup hv => exact ⟨h.slot hv, h⟩
   | borrowOwn _ => exact ⟨pkgFns_href A _, h⟩
   | borrowBor hv => exact ⟨h.slot hv, h⟩
   | «at» hn hv _ => exact ⟨pkgFns_lend (pkgFns_elem (h.vecOf hv) (List.getElem_mem hn)), h⟩

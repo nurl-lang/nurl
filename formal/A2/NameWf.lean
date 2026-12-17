@@ -393,6 +393,10 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
     obtain ⟨hn1, _, hk⟩ := hpa.names hy hly hty hn
     exact ⟨hn1, fun _ _ => DepsNamed.nil _, ⟨_, hk⟩⟩
   | arcClone _ _ _ => exact ⟨hn, fun _ _ => DepsNamed.nil _, ⟨[], Keeps.refl Γ []⟩⟩
+  | dup hy hl hty hm =>
+    have hN := hn _ _ hy hl (Or.inl (by rw [hty]; simp))
+    exact ⟨hn, fun _ _ => by
+      unfold NameOK at hN ⊢; simpa [Entry.vdeps, hm, Mode.ownSlot] using hN, ⟨[], Keeps.refl Γ []⟩⟩
   | lockClone _ _ _ => exact ⟨hn, fun _ _ => DepsNamed.nil _, ⟨[], Keeps.refl Γ []⟩⟩
   | cellNew hy hly hty _ _ _ hpa =>
     obtain ⟨hn1, _, hk⟩ := hpa.names hy hly hty hn
