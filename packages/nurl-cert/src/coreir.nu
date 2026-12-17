@@ -711,6 +711,14 @@ $ `stdlib/std/hashmap.nu`
 // ANDed with g's module-end lend constants (mem_lend_const), which those
 // digits are (mem_fn_lend_kind, the summary's `lkind`): false on every
 // run, so the line hands g's answer back as it is, a `use` of it.
+// (AGORA-1324) …and `let y call nurl_strdup 1 vx` there, where x is no
+// raw text: gen_ret's copy of what g may lend at `^ ( g t )`, made on the
+// runs g's answer lent (its `@.__nurl_retown` constant false, `xor hbit
+// 1`), which nurlc's IR writes as the copy itself. Where g's summary also
+// names no `retlend` and no `retdyn`, that constant is true (g lends on
+// no run, __callee_lent), the copy is never made, and nurlc's own
+// peephole drops it: a `use` too. (Raw text's `nurl_strdup` at a return
+// is a copy made on every run, __nurl_ownstr: not this.)
 // (tolean.nu's __copyif_use; C.Elab's copyifDead.)
 @ core_copyif_dead CoreIR ir CoreFn fn i k → b {
     // (most lines are not one: their word count, then the callee's length,
@@ -718,7 +726,8 @@ $ `stdlib/std/hashmap.nu`
     : i a ( vec_at [i] . fn wstart k )
     ? | < k 1 != - ( vec_at [i] . fn wstart + k 1 ) a 6 { ^ F } {}
     : s cw ( string_data ( vec_at [String] . fn words + a 3 ) )
-    ? | != ( nurl_str_len cw ) 17 == 0 ( nurl_str_eq cw `__nurl_ret_copyif` ) { ^ F } {}
+    : b dup & == ( nurl_str_len cw ) 11 != 0 ( nurl_str_eq cw `nurl_strdup` )
+    ? & ! dup | != ( nurl_str_len cw ) 17 == 0 ( nurl_str_eq cw `__nurl_ret_copyif` ) { ^ F } {}
     ? | | == 0 ( nurl_str_eq ( core_word fn k 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn k 2 ) `call` ) == 0 ( nurl_str_eq ( core_word fn k 4 ) `1` ) { ^ F } {}
     : i q - k 1
     ? < ( core_nwords fn q ) 4 { ^ F } {}
@@ -735,6 +744,18 @@ $ `stdlib/std/hashmap.nu`
     : i bk ( core_sum_key sm `body_done` )
     ? < bk 0 { ^ F } {}
     ? == 0 ( nurl_str_eq ( string_data ( vec_at [String] . sm vals bk ) ) `1` ) { ^ F } {}
+    ? dup {
+        // (no raw text: x's own type; and g lends on no run)
+        : i xid ?? ( core_parse_int x ) { T v → v F → -1 }
+        ? < xid 0 { ^ F } {}
+        : i xr ( core_var fn xid )
+        ? < xr 0 { ^ F } {}
+        ? != 0 ( nurl_str_eq ( string_data . ( vec_at [CoreVar] . fn vars xr ) ty ) `i8*` ) { ^ F } {}
+        : i rk ( core_sum_key sm `retlend` )
+        ? >= rk 0 { ? > ( string_len ( vec_at [String] . sm vals rk ) ) 0 { ^ F } {} } {}
+        : i dk ( core_sum_key sm `retdyn` )
+        ? >= dk 0 { ? > ( string_len ( vec_at [String] . sm vals dk ) ) 0 { ^ F } {} } {}
+    } {}
     : i lk ( core_sum_key sm `lkind` )
     ? < lk 0 { ^ T } {}
     : s lv ( string_data ( vec_at [String] . sm vals lk ) )

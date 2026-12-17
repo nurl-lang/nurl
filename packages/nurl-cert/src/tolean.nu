@@ -4618,11 +4618,35 @@ $ `coreir.nu`
     ^ & ( __plain ( string_data ( __sl ty 7 ae ) ) ) ( __plain ( string_data ( __sl ty + ae 1 -1 ) ) )
 }
 
+// (AGORA-1324) A recursive enum's unfolding, `(.mus  a b)` read as
+// `(.sum a b')`, b' its second side with each `.rv` the type itself (A2's
+// `Ty.undtor`, `.inst`); "" where its first side holds an `.rv`, or its
+// second another recursive type (whose `.rv`s are its own: `.inst` does
+// not enter it). (C.Elab's muUnfold.)
+@ __mu_unfold s ty → String {
+    : String u ( __f1 `(.sum%` ( string_data ( __from ty 6 ) ) )
+    : i se ( __term_end ( string_data u ) 6 )
+    : String a ( __sl ( string_data u ) 6 se )
+    : String b ( __sl ( string_data u ) + se 1 -1 )
+    ? | | ( __has ( string_data a ) `.rv` ) ( __has ( string_data b ) `(.mus ` ) ( __has ( string_data b ) `(.mup ` ) { ^ ( string_new ) } {}
+    : String bi ( string_replace b `.rv` ty )
+    ^ ( __f2 `(.sum % %)` ( string_data a ) ( string_data bi ) )
+}
+
 // How many variables __made_let binds for a fresh value of type `ty`: one
 // for a number or an empty buffer, a struct's parts' and its own; -1 for
 // another type (AGORA-1187; C.Elab's madeN).
 @ __made_n s ty → i {
     ? ( __eq ty `.int` ) { ^ 1 } {}
+    // (AGORA-1324) a recursive enum: its unfolding's first variant, of a
+    // fresh first payload, folded (__mu_unfold); one whose second side
+    // holds another recursive type is not unfolded here
+    ? ( __sw ty `(.mus ` ) {
+        : String u ( __mu_unfold ty )
+        ? == 0 ( string_len u ) { ^ -1 } {}
+        : i ns ( __made_n ( string_data u ) )
+        ^ ? < ns 0 -1 + ns 1
+    } {}
     ? ( __sw ty `(.vec ` ) { ^ ? ( __plain ( string_data ( __sl ty 6 -1 ) ) ) 1 -1 } {}
     // (an enum: its first variant, of a fresh first payload; the second's
     // type is only named, `.inl y b`: a result `{ i1, T, E }`'s error side)
@@ -4645,6 +4669,13 @@ $ `coreir.nu`
 // interface's result; C.Elab's madeLet).
 @ __made_let i k s st s ty → String {
     ? ( __eq ty `.int` ) { ^ ( __f2 `(.letv % (.expr (.lit 0)) %)` ( string_data ( __ns k ) ) st ) } {}
+    ? ( __sw ty `(.mus ` ) {
+        // (the fresh unfolding at k + 1, folded into k: `.fold`)
+        : String fo ( __f3 `(.letv % (.fold % %) ` ( string_data ( __ns k ) ) ( string_data ( __ns + k 1 ) ) ty )
+        ( string_push_str fo st )
+        ( string_push_str fo `)` )
+        ^ ( __made_let + k 1 ( string_data fo ) ( string_data ( __mu_unfold ty ) ) )
+    } {}
     ? ( __sw ty `(.vec ` ) { ^ ( __f3 `(.letv % (.new %) %)` ( string_data ( __ns k ) ) ( string_data ( __sl ty 6 -1 ) ) st ) } {}
     ? ( __sw ty `(.sum ` ) {
         : i se ( __term_end ty 6 )
@@ -11491,7 +11522,7 @@ $ `coreir.nu`
                 : ~ i z 0
                 ~ < z ( slice_len [u] rv ) { ? == ( slice_byte rv z ) 40 { = np + np 1 } {} = z + z 1 }
                 ? & ( __sw rt `(.vec ` ) == np 1 { = made ( __f1 `(.new %)` ( string_data ( __sl rt 6 -1 ) ) ) } {
-                    : i mn ? | | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __sw rt `(.vec ` ) ( __made_n rt ) -1
+                    : i mn ? | | | ( __sw rt `(.prod ` ) ( __sw rt `(.sum ` ) ( __sw rt `(.vec ` ) ( __sw rt `(.mus ` ) ( __made_n rt ) -1
                     ? < mn 0 { ^ @ !String String { F ( __f2 `closure type %: a result of type %` ( string_data ty ) rt ) } } {}
                     = nm + 1 mn
                 }
