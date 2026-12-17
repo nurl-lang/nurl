@@ -193,11 +193,141 @@ theorem regionsB_sound {Γ : Ctx} {args : List Var} (h : regionsB Γ args = true
   | none => intro h; cases h
   | some E => intro h; exact ⟨E, rfl, of_decide_eq_true h⟩
 
+
+/-! ### Route U, decided (AGORA-1316)
+
+`CallThruOK` (A2/Typing.lean, AGORA-937 route U): a call into code that
+changes elements through a borrow, passing views of real memory that the
+callee changes only inside its elements. Each conjunct is a finite check
+over the call's arguments, the callee's parameters and the context's domain
+`D` (`Supported2`); `callThruOKB_sound` proves the decision sound. -/
+
+/-- The argument for parameter `i` holds no views of memory unless the
+    parameter's type does (CallThruOK's third conjunct). -/
+def ctoNoViewB (Γ : Ctx) (fn : Fn) (args : List Var) (i : Nat) : Bool :=
+  match fn.params[i]? with
+  | some p => p.2.holdsView || decide ((argE Γ (args.getD i 0)).ty = .int) ||
+      decide (memDeps (argE Γ (args.getD i 0)).held = [])
+  | none => true
+
+/-- A view-holding parameter's argument reaches memory at a view or its
+    handle only, at roots no other view-holding argument reaches (the
+    fourth). -/
+def ctoViewB (Γ : Ctx) (fn : Fn) (args : List Var) (i : Nat) : Bool :=
+  match fn.params[i]? with
+  | some p => !p.2.holdsView || decide ((argE Γ (args.getD i 0)).ty = .int) ||
+      (memDeps (argE Γ (args.getD i 0)).held).all fun e =>
+        decide (e.kind = .view ∨ e.kind = .self) &&
+        (List.range fn.params.length).all fun j => decide (j = i) ||
+          match fn.params[j]? with
+          | some q => !q.2.holdsView || decide ((argE Γ (args.getD j 0)).ty = .int) ||
+              (memDeps (argE Γ (args.getD j 0)).held).all fun e' => decide (e'.root ≠ e.root)
+          | none => true
+  | none => true
+
+/-- An `inout` parameter holds no view (the fifth). -/
+def ctoInoutB (fn : Fn) : Bool :=
+  fn.params.all fun p => match p.1 with
+    | .inout _ => !p.2.holdsView
+    | _ => true
+
+/-- What a root `w` the call reaches asks (the last conjunct). -/
+def ctoRootB (D : List Var) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (w : Var) : Bool :=
+  !args.contains w &&
+  args.all (fun a => (argE Γ a).vdeps.all fun d => decide (d.root = w → d.kind = .view ∨ d.kind = .self)) &&
+  args.all (fun a => (argE Γ a).path.all fun d => decide (d.root ≠ w)) &&
+  (List.range fn.params.length).all (fun i => match fn.params[i]? with
+    | some (.inp, t) => !(roots (memDeps (argE Γ (args.getD i 0)).held)).contains w ||
+        (match t with | .vec _ => true | _ => false)
+    | _ => true) &&
+  D.all (fun y => match Γ y with
+    | some E => !E.live || !hits .dropIn false w E
+    | none => true) &&
+  D.all (fun y => match Γ y with
+    | some E => !E.dtor || !E.mode.ownSlot || !hitsMem .dropIn false w E
+    | none => true) &&
+  !F.contains w &&
+  (match callPost Γ fn args w with
+    | some Er => Er.live && decide (Er.mode = .own) &&
+        (match Er.ty with | .vec t => !t.holdsView | _ => false) && ownFreeB w Er
+    | none => false)
+
+/-- `CallThruOK`, decided. -/
+def callThruOKB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Bool :=
+  fn.body.calls.all (noThruB P) &&
+  args.all (fun a => match (argE Γ a).ty.undtor with | .fn _ _ => false | _ => true) &&
+  (List.range fn.params.length).all (ctoNoViewB Γ fn args) &&
+  (List.range fn.params.length).all (ctoViewB Γ fn args) &&
+  ctoInoutB fn &&
+  (callR Γ args).all (ctoRootB D Γ F fn args)
+
+theorem callThruOKB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
+    (hs : Supported2 Γ D) (h : callThruOKB P D Γ F fn args = true) : CallThruOK P Γ F fn args := by
+  unfold callThruOKB at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨hc, hf⟩, hnv⟩, hv⟩, hio⟩, hr⟩ := h
+  refine ⟨fun g hg => noThruB_sound (hc g hg), fun a ha ms q he => ?_, fun i hi hhv => ?_,
+    fun i hi hhv hint e he => ?_, fun i b t hp => ?_, fun w hw => ?_⟩
+  · have := hf a ha; rw [he] at this; cases this
+  · have := hnv i (List.mem_range.mpr hi)
+    unfold ctoNoViewB at this; rw [List.getElem?_eq_getElem hi] at this
+    simp only [hhv, Bool.false_or, Bool.or_eq_true, decide_eq_true_eq] at this
+    exact this
+  · have := hv i (List.mem_range.mpr hi)
+    unfold ctoViewB at this; rw [List.getElem?_eq_getElem hi] at this
+    simp only [hhv, Bool.not_true, Bool.false_or, Bool.or_eq_true, decide_eq_true_eq, hint,
+      List.all_eq_true, Bool.and_eq_true, false_or] at this
+    obtain ⟨hk, hj⟩ := this e he
+    refine ⟨hk, fun j hj' hne hjv hjint e' he' => ?_⟩
+    have := hj j (List.mem_range.mpr hj')
+    rw [List.getElem?_eq_getElem hj'] at this
+    simp only [Bool.or_eq_true, decide_eq_true_eq, hne, hjv, Bool.not_true, Bool.false_or, hjint,
+      List.all_eq_true, false_or] at this
+    exact this e' he'
+  · unfold ctoInoutB at hio
+    have hm : (PMode.inout b, t) ∈ fn.params := List.mem_of_getElem? hp
+    have := List.all_eq_true.mp hio _ hm
+    simpa using this
+  · have h1 := hr w hw
+    unfold ctoRootB at h1
+    simp only [Bool.and_eq_true] at h1
+    obtain ⟨⟨⟨⟨⟨⟨⟨hwa, hvd⟩, hpa⟩, hinp⟩, hlv⟩, hdt⟩, hwF⟩, hpost⟩ := h1
+    simp only [List.all_eq_true, decide_eq_true_eq] at hvd hpa hinp hlv hdt
+    refine ⟨by simpa using hwa, fun a ha d hd hdr => hvd a ha d hd hdr, fun a ha d hd => hpa a ha d hd,
+      fun i hi hp hwr => ?_, fun y E hy hl => ?_, fun y E hy hd hos => ?_, by simpa using hwF, ?_⟩
+    · have := hinp i (List.mem_range.mpr hi)
+      rw [List.getElem?_eq_getElem hi] at this
+      revert this hp
+      obtain ⟨m, t⟩ := fn.params[i]
+      intro hp this
+      simp only at hp; subst hp
+      simp only [Bool.or_eq_true] at this
+      rcases this with h0 | h0
+      · exact absurd (List.elem_iff.mpr hwr) (by simpa using h0)
+      · cases t <;> simp_all
+    · have := hlv y (mem_of_some2 hs hy); rw [hy] at this
+      simpa [hl] using this
+    · have := hdt y (mem_of_some2 hs hy); rw [hy] at this
+      simpa [hd, hos] using this
+    · revert hpost
+      cases hc : callPost Γ fn args w with
+      | none => intro h; cases h
+      | some Er =>
+        intro h
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨⟨⟨hl, hm⟩, ht⟩, ho⟩ := h
+        revert ht
+        cases hty : Er.ty with
+        | vec t =>
+          intro ht
+          refine ⟨Er, t, rfl, hl, hm, hty, by simpa using ht, ?_⟩
+          intro d hd hk; have := List.all_eq_true.mp ho d hd; simp only [decide_eq_true_eq] at this; exact this hk
+        | _ => intro ht; cases ht
+
 /-- A2's `CallT`, decided: the result entry and the context after. Sound,
-    not complete: for a through-changing callee it checks only the
-    regions-only branch of the `ThruFn` premise, not route U's `CallThruOK`.
-    So it refuses `( f1 vv )` in `HeldViewThruWitness.K2`, which `call_ok`
-    types. The rejection is conservative on purpose. -/
+    not complete. For a through-changing callee it checks the regions-only
+    branch of the `ThruFn` premise or (AGORA-1316) route U's `CallThruOK`
+    (`callThruOKB`). -/
 def callB2 (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) : Option (Entry × Ctx) :=
   match P[f]? with
   | some fn =>
@@ -205,7 +335,8 @@ def callB2 (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (args :
         namesFreeB D Γ F fn.params args ∧ callDtorSafeB D Γ fn.params args ∧
         -- (CallT asks the region premise of a through-changing callee only:
         -- one in the thru-free set, `noThruB`, needs none)
-        (noThruB P f || regionsB Γ args) then
+        -- (AGORA-1316: or route U's CallThruOK, `callThruOKB`)
+        (noThruB P f || regionsB Γ args || callThruOKB P D Γ F fn args) then
       some (callRes Γ fn args, callPost Γ fn args)
     else none
   | none => none
@@ -224,9 +355,10 @@ theorem callB2_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f : Na
       refine ⟨⟨fn, hfn, hlen, fun i hi => ?_, namesFreeB_sound hs hnf, callDtorSafeB_sound hs hcd, rfl, rfl,
         fun ht => (by
           simp only [Bool.or_eq_true] at hrg
-          rcases hrg with h0 | h0
+          rcases hrg with (h0 | h0) | h0
           · exact absurd ht (noThruB_sound h0)
-          · exact Or.inl (regionsB_sound h0))⟩, fn, hfn, rfl⟩
+          · exact Or.inl (regionsB_sound h0)
+          · exact Or.inr (callThruOKB_sound hs h0))⟩, fn, hfn, rfl⟩
       have ha := List.all_eq_true.mp hall i (List.mem_range.mpr hi)
       unfold argOK2 at ha
       rw [List.getElem?_eq_getElem hi] at ha
