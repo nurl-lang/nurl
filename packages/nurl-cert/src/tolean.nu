@@ -1677,21 +1677,24 @@ $ `coreir.nu`
     : i nl ( __nl m p )
     : ~ i named 0
     : ~ b moved F
-    // (AGORA-1326) the statements naming it, for __payload_sunk
-    : ( Vec i ) lines ( vec_new [i] )
+    // (AGORA-1326) the last statement naming it, and whether every one
+    // before it lends it whole to a call (__args_of): no list kept
+    : ~ i last -1
+    : ~ b lent T
     : ~ i l 0
     ~ < l nl {
         : i nw ( __nw m p l )
         : ~ b hit F
         ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { = hit T } {}
         : ~ i j 0
-        ~ < j nw {
+        ~ & ! hit < j nw {
             ? == ( __root_id ( __wd m p l j ) ) k { = hit T } {}
             = j + j 1
         }
         ? hit {
             = named + named 1
-            ( vec_push [i] lines l )
+            ? & lent >= last 0 { ? < ( __args_of m p k 0 last ) 1 { = lent F } {} } {}
+            = last l
             ? & & == nw 4 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) & ( __vref ( __wd m p l 3 ) ) == ( __pint_from ( __wd m p l 3 ) 1 ) k {
                 // (…but not a `: ~` cursor bound to it, `let j use vk` of a
                 // named mutable `j`: a borrow of it, as __rhs binds one, the
@@ -1706,23 +1709,10 @@ $ `coreir.nu`
         = l + l 1
     }
     ? & == named 1 moved { ^ T } {}
-    ^ ( __payload_sunk m p k lines )
-}
-
-// (AGORA-1326) The statements naming variable `k` of function `p` (a word
-// `vk` or `vk/…`, or `drop k`): the last a call handing it whole, once, to
-// a parameter taken over, each one before it a call lending it whole.
-// (C.Elab's payloadTakenB, its `sunk`.)
-@ __payload_sunk TlMod m i p i k ( Vec i ) named → b {
-    : i nn ( vec_len [i] named )
-    ? == nn 0 { ^ F } {}
-    ? != ( __args_of m p k 1 ( vec_at [i] named - nn 1 ) ) 1 { ^ F } {}
-    : ~ i q 0
-    ~ < q - nn 1 {
-        ? < ( __args_of m p k 0 ( vec_at [i] named q ) ) 1 { ^ F } {}
-        = q + q 1
-    }
-    ^ T
+    // (AGORA-1326) the last a call handing it whole, once, to a parameter
+    // taken over (C.Elab's payloadTakenB, its `sunk`)
+    ? | < last 0 ! lent { ^ F } {}
+    ^ == ( __args_of m p k 1 last ) 1
 }
 
 // (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), the `F`

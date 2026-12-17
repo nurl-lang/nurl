@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **The core reader sizes each word once** (AGORA-1333). Reading a core IR, `core_split_words` and `__cr_split_tabs` made every word an empty `String` and grew it byte by byte. Each word is now made at its size. `translate` costs 3.46 % fewer instructions over 44 core IRs (the four transport examples and 40 programs of the certify corpus), than before AGORA-1326, and its output is identical on each. AGORA-1326's payload check in `__payload_taken` keeps no list of the statements it reads.
+
+### Changed
+
 - **A payload lent and then handed to a `sink` is taken out of its enum** (AGORA-1326). A match's payload that calls read (lent, whole) and that the last statement naming it hands whole, once, to a parameter taken over is A2's match by value (`.taker`), not a lend. The verified checker refused such a function before: the move looked like a copy of a borrowed owner. This is the shape of a relay client handed to `transport_open_relay` after `relay_register` and `relay_set_timeout`. The translator's `__payload_taken` agrees with `C.Elab`'s `payloadTakenB`, and `elab_parity` reports 0 differences. The new test, `tests/payload_to_a_sink.nu`, has every function proved.
 
 ### Added

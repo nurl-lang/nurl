@@ -177,7 +177,9 @@ $ `stdlib/std/hashmap.nu`
         ? < k z {
             : ~ i e k
             ~ & < e z ! ( core_is_ws ( slice_byte t e ) ) { = e + e 1 }
-            : String w ( string_new )
+            // (sized for the word and its NUL at once: no growth per byte;
+            // AGORA-1326)
+            : String w ( string_with_cap - e k )
             ( string_push_window w t k - e k )
             ( vec_push [String] out w )
             = k e
@@ -193,7 +195,7 @@ $ `stdlib/std/hashmap.nu`
     ~ more {
         : ~ i e k
         ~ & < e z != ( slice_byte t e ) 9 { = e + e 1 }
-        : String w ( string_new )
+        : String w ( string_with_cap - e k )
         ( string_push_window w t k - e k )
         ( vec_push [String] out w )
         ? < e z { = k + e 1 } { = more F }
