@@ -2707,6 +2707,9 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_rcfresh_okc 0
 : ~ i g_rce_n 0  // `pendrce` rows made so far: a run of a closure whose builder had no answer yet (agora #813)
 : ~ i g_clo_eff_set 0  // 1 while `__last_call_clo_effects__` holds the last call's answer
+: ~ i g_retclom_n 0  // functions with a `retclom##` record so far (gen_call skips the lookup while 0)
+: ~ i g_call_retms_set 0  // 1 while `__last_call_ret_ms__` holds the closures the last call hands back
+: ~ i g_call_retms_mine 0  // 1 once the call gen_call is compiling has reached its own `retclom` answer (gen_call drops the channel when it has not: an exit before it, a keyword call)
 : ~ i g_clo_ret_n 0  // the call results given a node member of their own so far (agora #813)
 : ~ i g_clo_cap_set 0  // …and `__last_call_clo_cap_idents__` (retcap)
 : ~ i g_bck_ownerless 0  // owner-less `store` rows pending in this statement (bck_take_owner_stores)
@@ -9009,6 +9012,22 @@ unsafe @ __arg_lend_root i syms → s {
     ^ out
 }
 
+// AGORA-1334: the closures this function hands back, as #686's node
+// members (`retclom##f`): the literal written there, a binding's node, or
+// `*` — a value nobody here follows. A call of it whose callee has
+// compiled and hands back only such closures binds its result to those
+// (__clo_val_members), so a call through the result asks what they may
+// run (__vk_of), not "anything" — a combinator's closure (AGORA-1319).
+unsafe @ __note_ret_clo_members i syms s lt i tt s tv → v {
+    ? | == 0 g_borrowck ! ( __is_closure_ty lt ) { ^ v } {}
+    : ~ s ms ( __clo_val_members syms tt tv )
+    ? == 0 ( nurl_str_len ms ) { = ms ( nurl_str_cat `*` `` ) } {}
+    : s key ( nurl_str_cat `retclom##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    : s cur ( nurl_sym_get g_pending_impl key )
+    ? == 0 ( nurl_str_len cur ) { = g_retclom_n + g_retclom_n 1 } {}
+    ( nurl_sym_def g_pending_impl key ( __word_union cur ms ) )
+}
+
 // A closure this function hands back — a literal written there, a binding
 // of one, what a call hands back: what running it does to the parameters
 // it captured (`retcloeff##f`, `%k` for parameter k, `~%k` through a value
@@ -11178,6 +11197,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     ? | != 0 g_clo_lend_set != 0 g_clolend_n { ( mem_check_ret_clo_lend lex syms lt ret_first_tt ret_first_val ) } {}
     ? & != 0 g_clo_cap_set == ret_first_tt TT_LPAREN { ( mem_note_ret_clo_cap syms lt ) } {}
     ? == 0 g_bck_closure_depth { ( mem_note_ret_clo_effs syms lt ret_first_tt ret_first_val ) } { ? != 0 g_borrowck { ( __clo_note_ret_effs syms lt ret_first_tt ret_first_val ) } {} }
+    ? == 0 g_bck_closure_depth { ( __note_ret_clo_members syms lt ret_first_tt ret_first_val ) } {}
     // Determine which owned-slice binding (if any) is escaping as the return value.
     // Ownership transfers only when the return type is itself a slice AND the
     // returned expression resolved to a simple identifier load.
@@ -43796,7 +43816,14 @@ unsafe @ gen_call i lex i syms i cg → s {
     // (This call is running until its body is done: gen_call_body's
     // `pendfield` notes name it, __unw_field_args.)
     : i __gc_d ? != 0 g_fn_unw ( __gc_open_push ) -1
+    : i __rm0 g_call_retms_mine
+    = g_call_retms_mine 0
     : s __gcr ( gen_call_body lex syms cg )
+    // (AGORA-1334: a call that left gen_call_body before its own `retclom`
+    // answer — a keyword call, an intrinsic — must not hand on the answer
+    // of a call among its arguments: its result keeps `*`.)
+    ? & == 0 g_call_retms_mine != 0 g_call_retms_set { ( nurl_sym_def syms `__last_call_ret_ms__` `` ) = g_call_retms_set 0 } {}
+    = g_call_retms_mine __rm0
     ? __unw_q { ( bck_note_unwind __unw_ln ? & == g_unw_who g_unw_want == g_unw_wlex lex g_unw_cn `` ) } {}
     ? >= __gc_d 0 { ( wv_trunc g_gc_open __gc_d ) } {}
     = g_unw_want __unw_w0
@@ -48152,6 +48179,18 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     // captured (`retcloeff`, `%k` for argument k), rewritten onto them for
     // the binding of the result (agora #656).
     ? != 0 g_clo_eff_set { ( nurl_sym_def syms `__last_call_clo_effects__` `` ) = g_clo_eff_set 0 } {}
+    // (AGORA-1334: …and the closures it hands back, `retclom`, once its
+    // body has compiled and each is one followed here: a literal's code or
+    // a node, no `*` — __clo_val_members binds the result to them.)
+    ? != 0 g_call_retms_set { ( nurl_sym_def syms `__last_call_ret_ms__` `` ) = g_call_retms_set 0 } {}
+    = g_call_retms_mine 1
+    ? & & != 0 g_retclom_n != 0 ( nurl_str_len __lend_cn ) != 0 ( nurl_sym_len2 syms __lend_cn `__body_done` ) {
+        : s __rcm ( nurl_sym_get g_pending_impl ( nurl_str_cat `retclom##` __lend_cn ) )
+        ? & != 0 ( nurl_str_len __rcm ) ! ( str_contains_word __rcm `*` ) {
+            ( nurl_sym_def syms `__last_call_ret_ms__` __rcm )
+            = g_call_retms_set 1
+        } {}
+    } {}
     : ~ s __cle_all ``
     ? != 0 g_retcloeff_n {
         ? != 0 ( nurl_sym_len2 g_pending_impl `retcloeff##` __lend_cn ) {
@@ -111586,7 +111625,8 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
             ( mem_check_ret_clo_lend lex syms __fall_ty ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) )
             ( nurl_sym_get syms `__tail_first_val__` ) ) } {}
         ? & != 0 g_clo_cap_set == ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) TT_LPAREN { ( mem_note_ret_clo_cap syms __fall_ty ) } {}
-        ( mem_note_ret_clo_effs syms __fall_ty ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ( nurl_sym_get syms `__tail_first_val__` ) ) }
+        ( mem_note_ret_clo_effs syms __fall_ty ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ( nurl_sym_get syms `__tail_first_val__` ) )
+        ? == 0 g_bck_closure_depth { ( __note_ret_clo_members syms __fall_ty ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ( nurl_sym_get syms `__tail_first_val__` ) ) } {} }
     {}
     : i __ftt ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) )
     // (A join that lent a field of a value this frame releases, which
@@ -118072,10 +118112,13 @@ unsafe @ __clo_val_members i syms i tt s val → s {
     // (…and what its holder arguments hold: the result may be a part of
     // it — `( vec_get fs 0 )`, a helper handing back one of them; agora
     // #736.)
-    ? & == tt TT_LPAREN | != 0 g_clo_eff_set != 0 g_call_hold_set {
+    // (AGORA-1334: …unless its callee hands back only closures followed
+    // here, `retclom`: the result is one of those, not `*`.)
+    ? & == tt TT_LPAREN | | != 0 g_clo_eff_set != 0 g_call_hold_set != 0 g_call_retms_set {
         : s __cm ? == 0 g_clo_eff_set `` ( nurl_sym_get syms `__last_call_clo_member__` )
         : s __hm ? == 0 g_call_hold_set `` ( nurl_sym_get syms `__last_call_hold_ms__` )
-        ^ ( __words_join ( nurl_str_cat `*` `` ) ( __words_join __cm __hm ) )
+        : s __base ? == 0 g_call_retms_set ( nurl_str_cat `*` `` ) ( nurl_sym_get syms `__last_call_ret_ms__` )
+        ^ ( __words_join __base ( __words_join __cm __hm ) )
     } {}
     ? ( is_ident_tok tt ) {
         ? ( __is_closure_ty ( nurl_sym_get syms val ) ) { ^ ( __clo_node_of syms val 0 ) } {}
