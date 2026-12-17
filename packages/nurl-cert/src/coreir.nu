@@ -713,8 +713,13 @@ $ `stdlib/std/hashmap.nu`
 // run, so the line hands g's answer back as it is, a `use` of it.
 // (tolean.nu's __copyif_use; C.Elab's copyifDead.)
 @ core_copyif_dead CoreIR ir CoreFn fn i k → b {
-    ? | < k 1 != ( core_nwords fn k ) 6 { ^ F } {}
-    ? | | | == 0 ( nurl_str_eq ( core_word fn k 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn k 2 ) `call` ) == 0 ( nurl_str_eq ( core_word fn k 3 ) `__nurl_ret_copyif` ) == 0 ( nurl_str_eq ( core_word fn k 4 ) `1` ) { ^ F } {}
+    // (most lines are not one: their word count, then the callee's length,
+    // before any text is compared)
+    : i a ( vec_at [i] . fn wstart k )
+    ? | < k 1 != - ( vec_at [i] . fn wstart + k 1 ) a 6 { ^ F } {}
+    : s cw ( string_data ( vec_at [String] . fn words + a 3 ) )
+    ? | != ( nurl_str_len cw ) 17 == 0 ( nurl_str_eq cw `__nurl_ret_copyif` ) { ^ F } {}
+    ? | | == 0 ( nurl_str_eq ( core_word fn k 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn k 2 ) `call` ) == 0 ( nurl_str_eq ( core_word fn k 4 ) `1` ) { ^ F } {}
     : i q - k 1
     ? < ( core_nwords fn q ) 4 { ^ F } {}
     ? | == 0 ( nurl_str_eq ( core_word fn q 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn q 2 ) `call` ) { ^ F } {}

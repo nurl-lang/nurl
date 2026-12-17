@@ -10528,12 +10528,16 @@ $ `coreir.nu`
     ^ T
 }
 
+@ __defer_any CoreFn fn → b {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i l 0
+    ~ < l nl { ? & > ( core_nwords fn l ) 0 ( __eq ( core_word fn l 0 ) `defer` ) { ^ T } {} = l + l 1 }
+    ^ F
+}
+
 @ __defer_expand CoreFn fn → CoreFn {
     : i nl - ( vec_len [i] . fn wstart ) 1
-    : ~ b any F
     : ~ i l 0
-    ~ < l nl { ? & > ( core_nwords fn l ) 0 ( __eq ( core_word fn l 0 ) `defer` ) { = any T } {} = l + l 1 }
-    ? ! any { ^ fn } {}
     : ~ CoreFn out ( __fn_header fn )
     = . out words ( vec_new [String] )
     = . out wstart ( __vec1 0 )
@@ -10583,12 +10587,16 @@ $ `coreir.nu`
 // copy is never made, and the line hands g's answer back as it is: a
 // `use` of it (core_copyif_dead). Any other copy stays a call, outside
 // the subset. (C.Elab's copyifUse.)
+@ __copyif_any CoreIR ir CoreFn fn → b {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i l 0
+    ~ < l nl { ? ( core_copyif_dead ir fn l ) { ^ T } {} = l + l 1 }
+    ^ F
+}
+
 @ __copyif_use CoreIR ir CoreFn fn → CoreFn {
     : i nl - ( vec_len [i] . fn wstart ) 1
-    : ~ b any F
     : ~ i l 0
-    ~ & ! any < l nl { ? ( core_copyif_dead ir fn l ) { = any T } {} = l + l 1 }
-    ? ! any { ^ fn } {}
     : ~ CoreFn out ( __fn_header fn )
     = . out words ( vec_new [String] )
     = . out wstart ( __vec1 0 )
@@ -10618,11 +10626,18 @@ $ `coreir.nu`
     // (__defer_expand), but in the values mode
     // (AGORA-1315) …and a copy nurlc never makes a `use` of the answer it
     // takes (__copyif_use), in both modes
+    // (each made again only where it has one: a function handed back as it
+    // is would be copied whole)
     : ~ i dk 0
     ~ < dk ( vec_len [CoreFn] . ir fns ) {
-        : CoreFn cfn ( __copyif_use ir ( vec_at [CoreFn] . ir fns dk ) )
-        : CoreFn dfn ? g_tl_vals cfn ( __defer_expand cfn )
-        : b _d ( vec_set [CoreFn] . ir fns dk dfn )
+        ? ( __copyif_any ir ( vec_at [CoreFn] . ir fns dk ) ) {
+            : CoreFn cfn ( __copyif_use ir ( vec_at [CoreFn] . ir fns dk ) )
+            : b _c ( vec_set [CoreFn] . ir fns dk cfn )
+        } {}
+        ? & ! g_tl_vals ( __defer_any ( vec_at [CoreFn] . ir fns dk ) ) {
+            : CoreFn dfn ( __defer_expand ( vec_at [CoreFn] . ir fns dk ) )
+            : b _d ( vec_set [CoreFn] . ir fns dk dfn )
+        } {}
         = dk + dk 1
     }
     : ( Vec i ) prog ( vec_new [i] )
