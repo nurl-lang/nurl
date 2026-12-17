@@ -5500,7 +5500,10 @@ $ `coreir.nu`
         // byte is a number the model does not track (B.string_push_char_refines),
         // its operand read first (a field's projection, checked live).
         // (AGORA-1306) A number's decimal text appended is the same push
-        // (B.string_push_int_refines): A2 does not hold the bytes
+        // (B.string_push_int_refines): A2 does not hold the bytes. The
+        // values mode has no borrow and no change through one, and does not
+        // carry the digits: not translated there
+        ? & g_tl_vals ( __eq f `string_push_int` ) { ^ @ !String String { F ( __u m p `string_push_int (values)` ) } } {}
         : Pre pre ( __pre_new )
         : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : i c ( __lit_temp t )
