@@ -11,4 +11,4 @@
 ### Changed
 
 - **`string_push_int` appends through `string_push_str`.** Before, it used the raw append and then the seal, which could grow the buffer twice: once for the digits and once more for the NUL. `string_push_str` reserves room for both at once, and takes the fast path (no view binding) when the room is there. Its proved row is of this code.
-- `packages/nurl-cert/tests/static_text_from_a_library_function.nu` now calls `string_push_float` as its raw library function: `string_push_int` is a proved row now.
+- `packages/nurl-cert/tests/static_text_from_a_library_function.nu` and `library_function_calling_another_taken_in.nu` now call `string_push_float` as their raw library function: `string_push_int` is a proved row now.
