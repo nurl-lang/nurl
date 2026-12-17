@@ -12,6 +12,7 @@ public import C.A2Data
 public import C.A2Chan
 public import C.A2Pack
 public import C.A2Call
+public import C.A2CallRouteUWitness
 public import C.A2Panic
 public import C.A2Prog
 public import C.A3Prog
