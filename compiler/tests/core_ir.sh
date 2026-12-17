@@ -259,6 +259,17 @@ else
     bad "a handle given raw text as its type argument is not marked s" "$(cat "$WORK/lsr.core")"
 fi
 
+# A call through a closure a combinator hands back (one of its own
+# literals, `retclom`) asks what that literal may run: the caller's `inout`
+# state keeps no view of the `Vec` beside it (AGORA-1334). Before, the
+# result was `*` and every argument was taken to keep a view of every other.
+(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/combinator_closure_called_on_inout_args.nu) 2> /dev/null | grep -E '^sum	run	' > "$WORK/cc.core"
+if grep -qE '	vholds=:	' "$WORK/cc.core" && grep -qE '	vkeeps=:	' "$WORK/cc.core"; then
+    note "a call through a combinator's closure keeps no view of the other arguments" "ok"
+else
+    bad "a call through a combinator's closure keeps no view of the other arguments" "$(cat "$WORK/cc.core")"
+fi
+
 # `--emit-core` prints the IR, not LLVM IR.
 if grep -qE '^define |^declare ' "$WORK/a.core"; then bad "--emit-core prints no LLVM IR" "found a define"; else note "--emit-core prints no LLVM IR" "ok"; fi
 
