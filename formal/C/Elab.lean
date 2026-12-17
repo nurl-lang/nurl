@@ -1289,17 +1289,24 @@ def cloTysB (tyls : List (List W)) (dts : List (W × Option Nat)) (cs : List Nat
   match sig with
   | [] => none
   | r :: args =>
-    if sig.any nestedOrPtrB then none
+    -- (AGORA-1338, the translator's `__clo_sig2`) the result, cut at the
+    -- first ` (i8*`, may be a nested type with no closure in it (an
+    -- option, `{ i1, i64 }`); an argument may not. Neither may be a pointer
+    -- but `i8*`.
+    if args.any nestedOrPtrB || r.contains 40 || (r.contains 42 && r != i8pB) then none
     -- (AGORA-1187) a result that is a `Vec` of another element (`%Vec__String`,
     -- a `Vec` of enums: `structNameB` refuses a `Vec`'s name) is `tyR`'s, as
-    -- the translator's `__lean_ty` reads it; an argument stays strict
-    -- (AGORA-1187) raw text handed back: a view, its interface's (`ifaceFn`),
-    -- which nurlc's caller copies (`callindS`)
+    -- the translator's `__lean_ty` reads it; (AGORA-1338) so is a nested one
+    -- (raw text handed back: a view, its interface's (`ifaceFn`),
+    -- which nurlc's caller copies (`callindS`); AGORA-1187)
     let rt ← if r == i8pB then some (.slice .int) else (match cloArgTy tyls dts r with
       | some t => some t
-      | none => if prefixN vecTyB r then tyR tyls dts tyFuel [] (encB r) else none)
-    -- (AGORA-1260) a raw string argument: lent text, a view
-    let ats ← args.mapM (fun a => if a == i8pB then some (.slice .int) else cloArgTy tyls dts a)
+      | none => if prefixN vecTyB r || r.head? == some 123 then tyR tyls dts tyFuel [] (encB r) else none)
+    -- (AGORA-1260) a raw string argument: lent text, a view; (AGORA-1338)
+    -- a `Vec` of another element, `tyR`'s, as the result's
+    let ats ← args.mapM (fun a => if a == i8pB then some (.slice .int) else match cloArgTy tyls dts a with
+      | some t => some t
+      | none => if prefixN vecTyB a then tyR tyls dts tyFuel [] (encB a) else none)
     pure (rt :: ats)
 
 /-- The closure types `t` adds, met as a variable's or a result's type: a
@@ -4949,9 +4956,20 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
             rest)))))
     | _ => M.fail
   else if prefixN vecAtB fb then
-    -- a bounds-checked read of an element, lent (`.at`)
+    -- a bounds-checked read of an element, lent (`.at`). (AGORA-1338) An
+    -- element of another type is the type its name names (`__vec_elem`),
+    -- read out as it is where that is a number (an enum of numbers alone)
+    -- or a view; any other element is lent, which the translator reads only
+    -- where nurlc reads it in place (`__lent_taken`): refused (stricter)
+    let el := match elemTy (fb.drop 8) with
+      | some e => some e
+      | none => if (fb.drop 8).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 8))
+    let plain := match el with
+      | some .int => true
+      | some (.slice .int) => true
+      | _ => false
     match ops with
-    | [o0, o1] => if o0 == kC || (elemTy (fb.drop 8)).isNone then M.fail else do
+    | [o0, o1] => if o0 == kC || !plain then M.fail else do
         let (pre, i) ← operandP c o1
         match x0 with
         | none => do
@@ -7010,6 +7028,19 @@ def lentRetCalleeB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (f 
   | some cf => cloRetLentB cl (sumOf tops f) cf
   | none => false
 
+/-- (AGORA-1338) A `vec_at__…` of an element that is a number by the
+    program's types (an enum of numbers alone, `tyOf`), whose summary says
+    it lends its result (`rviews`, `retptr`: nurlc hands back the element in
+    place): the translator reads the element out as it is (`.at`,
+    `__vec_elem`) and takes the result for a view (`__view_vars`, a borrowed
+    call's). -/
+def vecAtNumB (tops : List (List W)) (cl : CloTab) (f : W) : Bool :=
+  let fb := wordOf f
+  prefixN vecAtB fb && borrowedB (sumOf tops f) && !(fb.drop 8).isEmpty &&
+    (match elemTy (fb.drop 8) with
+      | some e => e == .int
+      | none => tyOf cl (encB (37 :: fb.drop 8)) == some .int)
+
 /-- A `let x call f …` the subset takes: `string_data`, whose result is a
     view of the text (its summary says so, `ret_unowned=1`), and
     `vec_at__str`, raw text held in the Vec (its summary says it views
@@ -7041,7 +7072,10 @@ def letCallOk (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (l : Lis
           -- (AGORA-1319) a closure handed back holding copies of closures of
           -- class `lent` it is handed (`cloRetLentB`): owned, no view of the
           -- arguments, each a copy (the translator's `__views_of` exempts it)
-          lentRetCalleeB tops prog cl f))
+          lentRetCalleeB tops prog cl f ||
+          -- (AGORA-1338) a number read out of a `Vec` in place (`vecAtNumB`):
+          -- a view, as `__view_vars` takes it (`viewVars`' `stat`)
+          vecAtNumB tops cl f))
   | _ => true
 
 /-- (AGORA-1187, the translator's `__payload_fresh`) One line of the walk:
@@ -7147,7 +7181,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | none => true
     | some v => v == [58] || v == []
   let lit := fn.ret == kI8p && borrowedB sm && rvNone && !startsB fn.name closureB && litOnlyB fn.rvars fn.body
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f) (fn.body.length + 1)
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f || vecAtNumB tops cl f) (fn.body.length + 1)
     (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   -- (AGORA-1187) or a copy of the view parameters it names (`vcopyLends`):
   -- a view of what each of them views
@@ -7504,7 +7538,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if stat && !lends.isEmpty then none
   let (rt, own) := if stat || !rpl.isEmpty then (Ty.slice .int, false) else (rt, own)
   if slice && own then none
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f) (fn.body.length + 1)
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f || vecAtNumB tops cl f) (fn.body.length + 1)
     (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog f || svrCalleeB tops prog f), cl,
@@ -7793,7 +7827,8 @@ example : cloTysB (strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x
 
 /-- A pointer to a struct is no argument of a closure type, though the IR
     has a `ty` line for it (`%P*`, one field `*` of type `%P`), nor is a
-    nested type; the struct itself is. -/
+    nested type; the struct itself is. (AGORA-1338) A nested result with no
+    closure in it is: an option of a number, `.sum .int .int`. -/
 example : cloTysB (strs [["ty", "%P*", "2", "0-----", "", "A", "0", "F", "1", "*", "%P", "V", "0"],
         ["ty", "%P", "1", "0-----", "P", "A", "0", "F", "1", "x", "i64", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %P*)*, i8* }") = none ∧
@@ -7801,7 +7836,7 @@ example : cloTysB (strs [["ty", "%P*", "2", "0-----", "", "A", "0", "F", "1", "*
         ["ty", "%P", "1", "0-----", "P", "A", "0", "F", "1", "x", "i64", "V", "0"]]) []
       (bytesOf "{ i64 (i8*, %P)*, i8* }") = some [.int, .int] ∧
     cloTysB [] [] (bytesOf "{ i64 (i8*, { i1, i64 })*, i8* }") = none ∧
-    cloTysB [] [] (bytesOf "{ { i1, i64 } (i8*, i64)*, i8* }") = none := by decide +kernel
+    cloTysB [] [] (bytesOf "{ { i1, i64 } (i8*, i64)*, i8* }") = some [.sum .int .int, .int] := by decide +kernel
 
 /-- (step 8) A closure type's argument of a destructor type is refused
     (stricter: the translator reads it as `.dtor f u`); the same struct
@@ -8591,7 +8626,9 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
        else fnStubElab tops prog cl e.2.1 e.2.2.2)
     else fnElab tops prog cl e.2.1 e.2.2.1 e.2.2.2
   let I0 ← (idxFrom cl.base cl.tys).mapM fun e =>
-    ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filter fun x => wordOf x.1 == (if prefixN sendB e.2 || prefixN takeB e.2 then e.2.drop 5 else e.2))
+    -- (AGORA-1338: an interface of class `lent`, `lent:` + the type, too:
+    -- its codes are the type's, so the union of what they change is)
+    ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filter fun x => wordOf x.1 == (if prefixN sendB e.2 || prefixN takeB e.2 || prefixN lentB e.2 then e.2.drop 5 else e.2))
   -- (step 10) one spawn wrapper per spawned code, after the interfaces
   let recs := (PW.map (·.2)).flatten
   let W ← (List.range spawned.length).mapM fun j => (wsigOf recs j).map wrapperFn

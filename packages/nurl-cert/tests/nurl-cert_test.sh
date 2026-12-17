@@ -2336,6 +2336,19 @@ if [ "$crc" = 0 ] && head -1 "$NC/bti.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/byte_of_a_text_by_index.cert/manifest.json"
 then ok "a text's byte by index: nurl_str_get's proved row, every function proved (AGORA-1337)"
 else bad "a text's byte by index (AGORA-1337, certify rc $crc)"; head -3 "$NC/bti.out"; fi
+# (AGORA-1338) Closures over an arena of enums, as chaotic-showcase's
+# combinators: a closure type with an option result, a struct taken
+# `inout` and a `Vec` of an enum; an enum with payloads read out of the
+# `Vec` in place. C.Elab reads them as the translator does, so the term is
+# the kernel's own (before: C.Elab built no term, and the certificate rested
+# on the translation ledger row).
+cp packages/nurl-cert/tests/closure_over_an_arena_of_enums.nu "$NC/"
+"$C" certify "$NC/closure_over_an_arena_of_enums.nu" "${CA[@]}" > "$NC/coa.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/coa.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/coa.out" && grep -q "term: Cert.elab" "$NC/coa.out" \
+    && ! grep -q "assumed: " "$NC/coa.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/closure_over_an_arena_of_enums.cert/manifest.json"
+then ok "closures over an arena of enums: C.Elab's own term, every function proved (AGORA-1338)"
+else bad "closures over an arena of enums (AGORA-1338, certify rc $crc)"; head -3 "$NC/coa.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a
