@@ -924,6 +924,24 @@ def enumVars (tyls : List (List W)) (t : W) : Option (List (W × List W)) :=
     | _ => none
   | _ => none
 
+/-- (AGORA-1305, the translator's `__plain_enum`) An enum whose variants
+    carry nothing, two or more of them, and no field: its variants' names. -/
+def plainVars (tyls : List (List W)) (t : W) : Option (List W) :=
+  match lastTyLine tyls t with
+  | some (kTy :: _ :: _ :: _ :: _ :: rest) =>
+    let fs := match rest with
+      | kA :: na :: more => more.drop ((natOf na).getD 0)
+      | _ => rest
+    match fs with
+    | _ :: nf :: _ :: nv :: vs =>
+      if natOf nf != some 0 then none
+      else match natOf nv with
+        | some (k + 2) => (enumVarsGo (k + 2) vs).bind fun v =>
+          if v.all (·.2.isEmpty) then some (v.map (·.1)) else none
+        | _ => none
+    | _ => none
+  | _ => none
+
 /-- Types nested in sums to the right (`__enum_ty`): the one, or
     `sum t (sumR ts)`. -/
 def sumR : List Ty → Ty
@@ -5977,12 +5995,49 @@ def goImatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
   let r ← g c false rest tail
   pure (seqS tm r)
 
-/-- `match cw arms`: a data enum's (`goDmatch`), a number's (`goImatch`),
-    else an option's. -/
+/-- (AGORA-1305) A match on an enum whose variants carry nothing (the
+    translator's plain enum, `__plain_enum`, frame 18 with a negative `mv`):
+    as `goDmatch` walks a data enum's, its arms in variant order and the
+    default after them where a variant has none, but the model does not
+    track the tag, so the arms nest in a chain of choices (`.ite .any`),
+    the chain's variables made and left unread. -/
+def goPmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (W × List Item))
+    (y : Nat) (names : List W) : M Stmt := do
+  let nv := names.length
+  if !nodupB (arms.map (·.1)) || arms.dropLast.any (·.1 == kUnder) ||
+    arms.any (fun a => a.1 != kUnder && !names.contains a.1) then M.fail
+  let va := names.map fun nm => (arms.find? (·.1 == nm)).map (·.2)
+  let dflt := (arms.find? (·.1 == kUnder)).map (·.2)
+  let missing := va.any (·.isNone)
+  if missing && dflt.isNone then M.fail
+  let mv := c.var y
+  let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
+  let fl ← (if missing then M.fresh else pure 0)
+  let vq : List Nat := mv :: chain
+  let c' := { c with mch := (y, vq, none) :: c.mch }
+  let got ← va.zipIdx.mapM fun (ob, q) => match ob with
+    | some b => do
+      let t ← g { c with mch := (y, vq, some q) :: c.mch } true b .skip
+      pure (some t)
+    | none => pure none
+  let lv : List Stmt := got.map fun o => o.getD (.assign fl (.expr (.lit 1)))
+  let tm : Stmt := match lv.reverse with
+    | last :: init => init.foldl (fun acc t => .ite .any t acc) last
+    | [] => .skip
+  let dt ← (if missing then g c' true (dflt.getD []) .skip else pure .skip)
+  let tm : Stmt := if missing then .letv fl (.expr (.lit 0)) (.seq tm (.ite (.var fl) dt .skip)) else tm
+  let r ← g c false rest tail
+  pure (seqS tm r)
+
+/-- `match cw arms`: a data enum's (`goDmatch`), (AGORA-1305) a plain
+    enum's (`goPmatch`), a number's (`goImatch`), else an option's. -/
 def goMat0 (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
     (arms : List (W × List Item)) : M Stmt :=
   match (vref cw).bind (fun y => (enumVars c.cl.tyls (tyD c.rvars y kEmpty)).map (y, ·)) with
   | some (y, vs) => goDmatch c g rest tail arms y vs
+  | none =>
+  match (vref cw).bind (fun y => (plainVars c.cl.tyls (tyD c.rvars y kEmpty)).map (y, ·)) with
+  | some (y, ns) => goPmatch c g rest tail arms y ns
   | none =>
     match vref cw with
     | some y =>
@@ -7559,6 +7614,18 @@ def wsigOf (recs : List (Nat × Nat)) : Nat → Option Nat
     | [] => none
     | (_, σ) :: r => if r.all (·.2 == σ) then some σ else none
 
+/-- (AGORA-1305, the translator's `__lib_body_whole`) Does the IR hold a
+    function's body whole: its flags a number with neither bit 1 (raw
+    memory) nor bit 2 (a foreign function), past which nurlc keeps only whom
+    the body calls? -/
+def bodyWholeB (flags : W) : Bool :=
+  match natOf flags with
+  | some n => (n / 2) % 4 == 0
+  | none => false
+
+example : bodyWholeB (enc "0") ∧ bodyWholeB (enc "1") ∧ bodyWholeB (enc "9") ∧
+    !bodyWholeB (enc "3") ∧ !bodyWholeB (enc "5") ∧ !bodyWholeB (enc "x") := by decide +kernel
+
 /-- (AGORA-1187) A library function the program may take in as an assumed
     stub (nurl-cert's `__lib_stubs`): its file is the standard library's,
     and its name is neither a library call the translation lowers to a
@@ -7593,6 +7660,20 @@ def firstLibs (own : CoreFn → Bool) : List CoreFn → List W → List CoreFn
     else if seen.contains f.name then firstLibs own fs seen
     else f :: firstLibs own fs (f.name :: seen)
 
+/-- (AGORA-1305) The names the library functions `libs` (each name's first
+    record) call, from `called` on: each one called whose body the IR holds
+    whole adds its callees, until none more is added (within `fuel` rounds,
+    one a function at most). -/
+def libClosure (libs : List CoreFn) : Nat → List W → List W
+  | 0, called => called
+  | n + 1, called =>
+    let more := libs.foldl (fun acc f =>
+      if called.contains f.name && bodyWholeB f.flags then
+        f.body.foldl (fun a l => (callNames l).foldl (fun a2 g =>
+          if called.contains g || a2.contains g then a2 else a2 ++ [g]) a) acc
+      else acc) []
+    if more.isEmpty then called else libClosure libs n (called ++ more)
+
 /-- (AGORA-1187) The program's functions, in order (`__mod_base_x`): its
     own, whose file is not the standard library's, and each `libStubCand`
     library function an own function calls, not in `excl`, with its
@@ -7600,19 +7681,35 @@ def firstLibs (own : CoreFn → Bool) : List CoreFn → List W → List CoreFn
     variables and its summary alone (`fnStubElab`). Where the IR holds no
     library function (nurl-cert's words leave out every one the program's
     own do not call), its own alone, and no body is read for a call. -/
-def progOfS (fns : List CoreFn) (excl : List W) : List CoreFn :=
+def progOfS (bw : Bool) (fns : List CoreFn) (excl : List W) : List CoreFn :=
   let own := fun (f : CoreFn) => !startsB f.file stdlibB
   if fns.all own then fns
   else
-    let called := (fns.filter own).foldr (fun f a => f.body.foldr (fun l b => callNames l ++ b) a) []
-    let sel := fun (f : CoreFn) => libStubCand f && !excl.contains f.name && called.contains f.name
+    let cand := fun (f : CoreFn) => libStubCand f && !excl.contains f.name
+    let called0 := (fns.filter own).foldr (fun f a => f.body.foldr (fun l b => callNames l ++ b) a) []
+    -- (AGORA-1305) …and, reading library bodies (`bw`), in turn what a
+    -- taken one whose body the IR holds whole calls (`bodyWholeB`; each
+    -- name's first record, as the translator's `__lib_stubs` reads it)
+    let called := if bw then libClosure (firstLibs (fun _ => false) (fns.filter cand) []) (fns.length + 1) called0 else called0
+    let sel := fun (f : CoreFn) => cand f && called.contains f.name
     -- (AGORA-1187) a library function whose own body calls a function of the
     -- program (its own, or one selected here, itself included) keeps those
     -- calls (`libCallsBody`): its stub names them, so a real body completes
-    -- it (`Completes`: the same calls), as the translator's `__lib_calls`
+    -- it (`Completes`: the same calls), as the translator's `__lib_calls`.
+    -- (AGORA-1305) One whose body the IR holds whole keeps it, for the
+    -- elaboration to read where it is not assumed (`libHdr` stands in for
+    -- its stub)
     let pnames := (fns.filter fun f => own f || sel f).map (·.name)
     (firstLibs own (fns.filter fun f => own f || sel f) []).map
-      fun f => if own f then f else { f with body := libCallsBody pnames f.body }
+      fun f => if own f || (bw && bodyWholeB f.flags) then f else { f with body := libCallsBody pnames f.body }
+
+/-- (AGORA-1305, the translator's `__lib_hdr`) Reading library bodies
+    (`bw`), a library function's header in place of the whole body
+    `progOfS` keeps: its statements left out but its calls of the program's
+    functions (`pnames`); its stub is made from it. The rest are as they
+    are (a library function's body `progOfS` made its header already). -/
+def libHdr (bw : Bool) (pnames : List W) (f : CoreFn) : CoreFn :=
+  if startsB f.file stdlibB && bw && bodyWholeB f.flags then { f with body := libCallsBody pnames f.body } else f
 
 /-- What the program's functions `prog` make of the closures and threads
     (`__mod_fill`), each step as `elabLTA` asks it: whether it spawns, each
@@ -7674,15 +7771,16 @@ def setupOf (tops : List (List W)) (prog : List CoreFn) :
     out before) is so probed over the program it joins. Each step leaves
     out a function `ex` does not name, so `fns.length + 1` steps suffice;
     none when they run out. -/
-def settleExcl (tops : List (List W)) (fns : List CoreFn) : Nat → List W → Option (List W)
+def settleExcl (bw : Bool) (tops : List (List W)) (fns : List CoreFn) : Nat → List W → Option (List W)
   | 0, _ => none
   | n + 1, ex => do
-    let prog := progOfS fns ex
+    let prog := progOfS bw fns ex
     let s ← setupOf tops prog
+    let pn := prog.map (·.name)
     let st := (prog.zip s.2.2.1).map fun e =>
-      if startsB e.1.file stdlibB then fnStubElab tops prog s.2.2.2 e.1 e.2 else none
+      if startsB e.1.file stdlibB then fnStubElab tops prog s.2.2.2 (libHdr bw pn e.1) e.2 else none
     let new := ((prog.zip st).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
-    if new.isEmpty then pure ex else settleExcl tops fns n (ex ++ new)
+    if new.isEmpty then pure ex else settleExcl bw tops fns n (ex ++ new)
 
 /-! ### `defer` (AGORA-1187)
 
@@ -7766,7 +7864,7 @@ example : deferExpand ⟨0, 0, 0, 0, [], (strs [["scope"], ["defer"], ["scope"],
     the constructors `elabIR` emits (`ELAB_CTORS`,
     packages/nurl-cert/src/claims.nu): a new constructor elabIR emits goes
     into nurl-cert's list too. -/
-def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × Stmt) := do
+def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bool × Prog × List Nat × Stmt) := do
   -- (AGORA-1187) each function's top-level deferred blocks in place
   let fns := (← fnsOfL ls).map deferExpand
   let tops := topLines ls false
@@ -7776,29 +7874,41 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
   -- made again without it (`__emit`'s first pass)
   -- (a translation with no assumed function, `all` unset, takes no
   -- library function in: `__mod_base_x`)
-  let prog0 := progOfS fns (if A.isEmpty then (fns.filter (startsB ·.file stdlibB)).map (·.name) else [])
+  -- (AGORA-1305: `cond`, a conditional reading, takes them in even with
+  -- none assumed; then, `bw`, it reads their bodies, each elaborated: the
+  -- translator reads library bodies only for a term with nothing assumed,
+  -- `__translate`)
+  let bw := cond && A.isEmpty
+  let prog0 := progOfS bw fns (if !cond then (fns.filter (startsB ·.file stdlibB)).map (·.name) else [])
   let s0 ← setupOf tops prog0
   -- (each library function's stub over `prog0`, none for the rest)
+  -- (AGORA-1305: from its header, `libHdr`)
+  let pn0 := prog0.map (·.name)
   let st0 := (prog0.zip s0.2.2.1).map fun e =>
-    if startsB e.1.file stdlibB then fnStubElab tops prog0 s0.2.2.2 e.1 e.2 else none
+    if startsB e.1.file stdlibB then fnStubElab tops prog0 s0.2.2.2 (libHdr bw pn0 e.1) e.2 else none
   let excl0 := ((prog0.zip st0).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
   -- (the program made again without them is probed in turn, until none
   -- more is left out: `settleExcl`)
-  let excl ← if excl0.isEmpty then pure [] else settleExcl tops fns (fns.length + 1) excl0
+  let excl ← if excl0.isEmpty then pure [] else settleExcl bw tops fns (fns.length + 1) excl0
   -- Where none is left out (nurl-cert's words hold no library function
   -- the translation leaves out: every certificate's), the program is
   -- `prog0`, and its setup and its library functions' stubs are the ones
   -- just made, taken as they are: the same function of the same words,
   -- made once. (Made again, they cost the kernel a sixth of a networked
   -- example's check.)
-  let prog := if excl.isEmpty then prog0 else progOfS fns excl
+  let prog := if excl.isEmpty then prog0 else progOfS bw fns excl
   if !A.isEmpty && !(A.all (· < prog.length) && nodupB A) then none
-  -- every library function taken in is assumed: its statements are left out
-  if !(idxFrom 0 prog).all (fun e => !startsB e.2.file stdlibB || A.contains e.1) then none
+  -- every library function taken in is assumed, its statements left out,
+  -- or (AGORA-1305), reading library bodies, its body the IR holds whole,
+  -- elaborated
+  if !(idxFrom 0 prog).all (fun e => !startsB e.2.file stdlibB || A.contains e.1 || (bw && bodyWholeB e.2.flags)) then none
   -- (AGORA-1068) an `unsafe` function of the program's own is never
   -- translated: its body is vouched for, not proved. It is assumed (a
-  -- stub, `A`), or the program is refused.
-  if !unsafeOk 0 prog A then none
+  -- stub, `A`), or the program is refused. (AGORA-1305: bit 0 of a
+  -- library function's flags is the library's, not an `unsafe` the program
+  -- vouches for: one whose body the IR holds whole may be elaborated.)
+  let wl := ((idxFrom 0 prog).filter fun e => startsB e.2.file stdlibB && bw && bodyWholeB e.2.flags).map (·.1)
+  if !unsafeOk 0 prog (A ++ wl) then none
   let (thr, svs, tvs, cl) ← if excl.isEmpty then pure s0 else setupOf tops prog
   let names := prog.map (·.name)
   let mi ← indexOf names kMain
@@ -7837,13 +7947,13 @@ def elabL3 (ls : Lines) : Option (Prog × List Nat × Stmt) :=
 
 /-- (AGORA-1036) Conditional elaboration: builds stubs for the assumed indices `A`. -/
 def elabLCond (ls : Lines) (A : List Nat) : Option (Prog × Stmt) :=
-  match elabLTA ls A with
+  match elabLTA ls A true with
   | some (false, P, _, e) => some (P, e)
   | _ => none
 
 /-- (AGORA-1036) Threaded conditional elaboration: stubs for `A` and spawn wrappers. -/
 def elabL3Cond (ls : Lines) (A : List Nat) : Option (Prog × List Nat × Stmt) :=
-  match elabLTA ls A with
+  match elabLTA ls A true with
   | some (true, P, sp, e) => some (P, sp, e)
   | _ => none
 

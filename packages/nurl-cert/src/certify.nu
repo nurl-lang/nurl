@@ -79,21 +79,17 @@ $ `stdlib/std/pfile.nu`
     ( Vec TlMiss ) miss
     // stubs emitted for assumed functions (AGORA-1033)
     ( Vec TlStub ) stubs
+    // (AGORA-1305) the library functions the term takes in, in its order:
+    // translated, or assumed by one of `stubs`
+    ( Vec String ) libs
 }
 
-// (AGORA-1187) The names of the functions the translation `tr` assumes by
-// a stub: N.cap counts the library functions among them as the program's
-// (`cert_caps_fns`), at the indices the term gives them.
-@ cert_lib_names Translated tr → ( Vec String ) {
-    : ( Vec String ) out ( vec_new [String] )
-    : i n ( vec_len [TlStub] . tr stubs )
-    : ~ i k 0
-    ~ < k n {
-        ( vec_push [String] out ( string_clone . ( vec_at [TlStub] . tr stubs k ) name ) )
-        = k + k 1
-    }
-    ^ out
-}
+// (AGORA-1187) The names of the library functions the translation `tr`
+// takes in, translated or assumed by a stub (AGORA-1305: `Translated.libs`):
+// certify numbers them among the program's (`cert_prog_functions`), N.cap
+// counts them as the program's (`cert_caps_fns`), at the indices the term
+// gives them, and the words C.Elab reads keep their records.
+@ cert_lib_names Translated tr → ( Vec String ) { ^ ( vec_clone [String] . tr libs ) }
 
 @ __ct_reframe s text → String {
     : ( Vec String ) ls ( nc_lines text )
@@ -140,17 +136,73 @@ open A2 C
     ^ o
 }
 
-@ cert_translate s core_path b all → Translated {
+// (AGORA-1305) Does the checker refuse a function of the term of `ptext`,
+// one of the library bodies it reads or one its own (`fnOK2B` or
+// `stmtCodesB` false)? Asked in one run of Lean over compiled code
+// (`#eval`). Its answer is untrusted: it only picks whether the term reads
+// library bodies at all (a term with a stub reads none, and its own the
+// checker may accept there); the kernel then decides the term as always.
+// T also where Lean gives no answer.
+@ cert_probe_refused s lean s work String ptext → b {
+    : String o ( string_from `import C.Complete
+` )
+    ( string_push_str o ( string_data ptext ) )
+    ( string_push_str o `
+#eval (List.range P.length).any fun f => match P[f]? with
+  | some fn => !(C.fnOK2B P f fn && C.stmtCodesB P fn.body)
+  | none => true
+` )
+    : String file ( nc_join work `Probe.lean` )
+    ? ! ( nc_write ( string_data file ) ( string_data o ) ) { ^ T } {}
+    : ( Vec String ) a ( vec_new [String] )
+    ( vec_push [String] a ( string_from LEAN_THREADS ) )
+    ( vec_push [String] a ( string_clone file ) )
+    : Run r ( nc_run lean a )
+    ? | ! . r started != . r code 0 { ^ T } {}
+    // (its answer, alone on its line)
+    : ( Vec String ) ls ( nc_lines ( string_data . r out ) )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ls ) {
+        ? ( nc_is ( string_trim ( vec_at [String] ls k ) ) `false` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// (AGORA-1305) Does translation `tr` take in a library function it does not
+// assume (one whose body it translated)?
+@ cert_tr_has_lib_body Translated tr → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . tr libs ) {
+        : String n ( vec_at [String] . tr libs k )
+        : ~ b st F
+        : ~ i q 0
+        ~ < q ( vec_len [TlStub] . tr stubs ) {
+            ? ( string_eq . ( vec_at [TlStub] . tr stubs q ) name n ) { = st T } {}
+            = q + q 1
+        }
+        ? ! st { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ cert_translate s core_path b all → Translated { ^ ( cert_translate_f core_path all T ) }
+
+// cert_translate; (AGORA-1305) with `bodies` unset, every library function
+// taken in is a stub, its body unread (`tolean_translate_fns`).
+@ cert_translate_f s core_path b all b bodies → Translated {
     : String text ?? ( nc_read core_path ) {
         T x → x
-        F → { ^ @ Translated { F ( string_new ) ( string_from `cannot read the core IR` ) ( vec_new [TlMiss] ) ( vec_new [TlStub] ) } }
+        F → { ^ @ Translated { F ( string_new ) ( string_from `cannot read the core IR` ) ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) } }
     }
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    : !String String r ? all ( tolean_translate_fns ( string_data text ) miss stubs ) ( tolean_translate ( string_data text ) )
+    : ( Vec String ) libs ( vec_new [String] )
+    : !String String r ? all ( tolean_translate_fns ( string_data text ) miss stubs libs bodies ) ( tolean_translate ( string_data text ) )
     ^ ?? r {
-        T lean → @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs }
-        F why → @ Translated { F ( string_new ) why miss stubs }
+        T lean → @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs }
+        F why → @ Translated { F ( string_new ) why miss stubs libs }
     }
 }
 
@@ -1587,7 +1639,24 @@ open A2 C
     // 3. The translation, held to the program grammar.
     : ~ String verdict ( string_from `accepted` )
     : ~ String reason ( string_new )
-    : Translated tr ( cert_translate ( string_data core_path ) T )
+    : ~ Translated tr ( cert_translate ( string_data core_path ) T )
+    // (AGORA-1305) a term that reads library bodies has nothing assumed; if
+    // the checker refuses one of its functions (probed once formal/ is
+    // built, `cert_probe_refused`), the term is made again with each library
+    // function a stub, as when one is assumed anyway
+    ? & . tr ok ( cert_tr_has_lib_body tr ) {
+        = prebuilt ( __ct_prebuild_wait pb )
+        = pb_waited T
+        // (in `.build`, the bundle's work directory: one a run stopped in
+        // the middle of left behind is certify's own, removed on the next)
+        : String pwork ( nc_join out `.build` )
+        ?? ( dir_remove_all ( string_data pwork ) ) { T _ → {} F _ → {} }
+        ( nc_mkdirs ( string_data pwork ) )
+        ? ( cert_probe_refused ( string_data . o lean ) ( string_data pwork ) . tr lean ) {
+            = tr ( cert_translate_f ( string_data core_path ) T F )
+        } {}
+        ?? ( dir_remove_all ( string_data pwork ) ) { T _ → {} F _ → {} }
+    } {}
     : String prog_path ( nc_join out `Program.lean` )
     : String claims_path ( nc_join out `Claims.lean` )
     : String elab_path ( nc_join out `Elab.lean` )
@@ -1774,8 +1843,11 @@ open A2 C
         // (`cert_lean_check3`: the bundle's modules, combined).
         ?? ( dir_remove_all ( string_data work ) ) { T _ → {} F _ → {} }
         ( nc_mkdirs ( string_data work ) )
-        = prebuilt ( __ct_prebuild_wait pb )
-        = pb_waited T
+        // (AGORA-1305: once only; the probe may have waited already)
+        ? ! pb_waited {
+            = prebuilt ( __ct_prebuild_wait pb )
+            = pb_waited T
+        } {}
         : LeanRun lr ( cert_lean_check4 ( string_data . o lean ) ( string_data formal ) out ( string_data work ) try_elab try_caps try_drops prebuilt )
         ? ( cert_lean_refused . lr log ) {
             = verdict ( string_from `refused` )
@@ -2029,7 +2101,7 @@ open A2 C
         T x → x
         F e → { ^ ( __ct_fail ( string_data e ) ) }
     }
-    : ( Vec LibSumRow ) lib_sums ?? ( cert_core_lib_summaries ( string_data . r1 out ) sum_tab assumed_names . tr ok ) {
+    : ( Vec LibSumRow ) lib_sums ?? ( cert_core_lib_summaries ( string_data . r1 out ) sum_tab assumed_names ( cert_lib_names tr ) . tr ok ) {
         T x → x
         F e → { ^ ( __ct_fail ( string_data e ) ) }
     }

@@ -129,10 +129,11 @@ $ `summaries.nu`
     : ( Vec AssumedRow ) assumed_rows ( vec_new [AssumedRow] )
     : ( Vec String ) assumed_ids ( vec_new [String] )
     : ~ b assumed_ok T
-    // (AGORA-1187) the library functions the term takes in, each assumed by
-    // a stub: their names, from the translation of the bundle's own
-    // Program.core (only a conditional term has any)
-    : ( Vec String ) libs ? cond ( cert_lib_names ( cert_translate ( string_data ( nc_join bundle `Program.core` ) ) T ) ) ( vec_new [String] )
+    // (AGORA-1187) the library functions the term takes in: their names,
+    // from the translation of the bundle's own Program.core (AGORA-1305: a
+    // term with no stub may take some in too, each translated; one with a
+    // stub reads no library body)
+    : ( Vec String ) libs ( cert_lib_names ( cert_translate_f ( string_data ( nc_join bundle `Program.core` ) ) T ! cond ) )
     ? cond {
         : String core0 ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
         : ( Vec FnRow ) fns0 ( cert_prog_functions ( string_data core0 ) libs )
@@ -216,7 +217,7 @@ $ `summaries.nu`
     ?? ( cert_load_summaries ( string_data . o formal ) ) {
         T stab → {
             : String core_ls ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
-            ?? ( cert_core_lib_summaries ( string_data core_ls ) stab assumed_names . sh0 ok ) {
+            ?? ( cert_core_lib_summaries ( string_data core_ls ) stab assumed_names libs . sh0 ok ) {
                 T ls → {
                     = lib_sums ls
                     = lib_sum_ok T
@@ -909,7 +910,10 @@ $ `summaries.nu`
         } {}
         : String plp ( nc_join bundle `Program.lean` )
         ? ( file_exists ( string_data plp ) ) {
-            : Translated tr ( cert_translate ( string_data ( nc_join bundle `Program.core` ) ) T )
+            // (AGORA-1305) a bundle with a stub reads no library body (a
+            // probe in certify may have found the checker refuses one:
+            // `cert_probe_refused`)
+            : Translated tr ( cert_translate_f ( string_data ( nc_join bundle `Program.core` ) ) T ! cond )
             : String lean_have ?? ( nc_read ( string_data plp ) ) { T x → x F → ( string_new ) }
             ( __vf_check t & . tr ok ( string_eq . tr lean lean_have )
             `--rebuild: the translation makes Program.lean from Program.core again` `` )
