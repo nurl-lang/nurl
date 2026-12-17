@@ -704,6 +704,45 @@ $ `stdlib/std/hashmap.nu`
 }
 
 // The number of words of statement k.
+// (AGORA-1315) Is line k of `fn` a copy nurlc never makes: `let y call
+// __nurl_ret_copyif 1 vx` right after `let x call g …` (the copy of g's
+// answer at `^ ( g … )`, gen_ret), where g's own summary (`body_done=1`)
+// has no `lkind` digit other than 0? Each run's condition of the copy is
+// ANDed with g's module-end lend constants (mem_lend_const), which those
+// digits are (mem_fn_lend_kind, the summary's `lkind`): false on every
+// run, so the line hands g's answer back as it is, a `use` of it.
+// (tolean.nu's __copyif_use; C.Elab's copyifDead.)
+@ core_copyif_dead CoreIR ir CoreFn fn i k → b {
+    // (most lines are not one: their word count, then the callee's length,
+    // before any text is compared)
+    : i a ( vec_at [i] . fn wstart k )
+    ? | < k 1 != - ( vec_at [i] . fn wstart + k 1 ) a 6 { ^ F } {}
+    : s cw ( string_data ( vec_at [String] . fn words + a 3 ) )
+    ? | != ( nurl_str_len cw ) 17 == 0 ( nurl_str_eq cw `__nurl_ret_copyif` ) { ^ F } {}
+    ? | | == 0 ( nurl_str_eq ( core_word fn k 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn k 2 ) `call` ) == 0 ( nurl_str_eq ( core_word fn k 4 ) `1` ) { ^ F } {}
+    : i q - k 1
+    ? < ( core_nwords fn q ) 4 { ^ F } {}
+    ? | == 0 ( nurl_str_eq ( core_word fn q 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn q 2 ) `call` ) { ^ F } {}
+    : s o ( core_word fn k 5 )
+    : s x ( core_word fn q 1 )
+    : i nx ( nurl_str_len x )
+    ? | != ( nurl_str_len o ) + nx 1 != ( nurl_str_get o 0 ) 118 { ^ F } {}
+    : ~ i j 0
+    ~ < j nx { ? != ( nurl_str_get o + j 1 ) ( nurl_str_get x j ) { ^ F } {} = j + j 1 }
+    : i si ( core_sum_index ir ( core_word fn q 3 ) )
+    ? < si 0 { ^ F } {}
+    : CoreSum sm ( vec_at [CoreSum] . ir sums si )
+    : i bk ( core_sum_key sm `body_done` )
+    ? < bk 0 { ^ F } {}
+    ? == 0 ( nurl_str_eq ( string_data ( vec_at [String] . sm vals bk ) ) `1` ) { ^ F } {}
+    : i lk ( core_sum_key sm `lkind` )
+    ? < lk 0 { ^ T } {}
+    : s lv ( string_data ( vec_at [String] . sm vals lk ) )
+    = j 0
+    ~ < j ( nurl_str_len lv ) { ? != ( nurl_str_get lv j ) 48 { ^ F } {} = j + j 1 }
+    ^ T
+}
+
 @ core_nwords CoreFn fn i k → i { ^ - ( vec_at [i] . fn wstart + k 1 ) ( vec_at [i] . fn wstart k ) }
 
 // The number of value words of statement k (`--emit-core=values`).

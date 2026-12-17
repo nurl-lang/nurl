@@ -10573,12 +10573,16 @@ $ `coreir.nu`
     ^ T
 }
 
+@ __defer_any CoreFn fn → b {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i l 0
+    ~ < l nl { ? & > ( core_nwords fn l ) 0 ( __eq ( core_word fn l 0 ) `defer` ) { ^ T } {} = l + l 1 }
+    ^ F
+}
+
 @ __defer_expand CoreFn fn → CoreFn {
     : i nl - ( vec_len [i] . fn wstart ) 1
-    : ~ b any F
     : ~ i l 0
-    ~ < l nl { ? & > ( core_nwords fn l ) 0 ( __eq ( core_word fn l 0 ) `defer` ) { = any T } {} = l + l 1 }
-    ? ! any { ^ fn } {}
     : ~ CoreFn out ( __fn_header fn )
     = . out words ( vec_new [String] )
     = . out wstart ( __vec1 0 )
@@ -10617,17 +10621,70 @@ $ `coreir.nu`
     ^ out
 }
 
+// (AGORA-1315) `__nurl_ret_copyif`: nurlc's copy, at a `^ ( g … )`, of
+// what the call g answers, made on the runs where that answer lends a
+// local of the returning frame (gen_ret). Each such run's condition is
+// ANDed with g's module-end lend constants (`@.__nurl_lend<kind>.N`,
+// mem_lend_const), whether g's result is (`one`) or may be part of
+// (`part`) an argument: mem_fn_lend_kind, the summary's `lkind` digit (1,
+// 2) for that argument. Where g's own summary (body_done: its own, not its
+// generic's) has no `lkind` other than 0, every one of them is false, the
+// copy is never made, and the line hands g's answer back as it is: a
+// `use` of it (core_copyif_dead). Any other copy stays a call, outside
+// the subset. (C.Elab's copyifUse.)
+@ __copyif_any CoreIR ir CoreFn fn → b {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i l 0
+    ~ < l nl { ? ( core_copyif_dead ir fn l ) { ^ T } {} = l + l 1 }
+    ^ F
+}
+
+@ __copyif_use CoreIR ir CoreFn fn → CoreFn {
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    : ~ i l 0
+    : ~ CoreFn out ( __fn_header fn )
+    = . out words ( vec_new [String] )
+    = . out wstart ( __vec1 0 )
+    = . out vwords ( vec_new [String] )
+    = . out vstart ( __vec1 0 )
+    = l 0
+    ~ < l nl {
+        ? ( core_copyif_dead ir fn l ) {
+            ( vec_push [String] . out words ( string_from `let` ) )
+            ( vec_push [String] . out words ( string_from ( core_word fn l 1 ) ) )
+            ( vec_push [String] . out words ( string_from `use` ) )
+            ( vec_push [String] . out words ( string_from ( core_word fn l 5 ) ) )
+            ( vec_push [i] . out wstart ( vec_len [String] . out words ) )
+            ? < + l 1 ( vec_len [i] . fn vstart ) {
+                : ~ i j ( vec_at [i] . fn vstart l )
+                ~ < j ( vec_at [i] . fn vstart + l 1 ) { ( vec_push [String] . out vwords ( string_clone ( vec_at [String] . fn vwords j ) ) ) = j + j 1 }
+            } {}
+            ( vec_push [i] . out vstart ( vec_len [String] . out vwords ) )
+        } { ( __dx_copy fn l out ) }
+        = l + l 1
+    }
+    ^ out
+}
+
 @ __mod_base_x CoreIR ir ( HashMap String i ) excl b lib → TlMod {
     // (AGORA-1187) each function's top-level deferred blocks in place
     // (__defer_expand), but in the values mode
-    ? ! g_tl_vals {
-        : ~ i dk 0
-        ~ < dk ( vec_len [CoreFn] . ir fns ) {
+    // (AGORA-1315) …and a copy nurlc never makes a `use` of the answer it
+    // takes (__copyif_use), in both modes
+    // (each made again only where it has one: a function handed back as it
+    // is would be copied whole)
+    : ~ i dk 0
+    ~ < dk ( vec_len [CoreFn] . ir fns ) {
+        ? ( __copyif_any ir ( vec_at [CoreFn] . ir fns dk ) ) {
+            : CoreFn cfn ( __copyif_use ir ( vec_at [CoreFn] . ir fns dk ) )
+            : b _c ( vec_set [CoreFn] . ir fns dk cfn )
+        } {}
+        ? & ! g_tl_vals ( __defer_any ( vec_at [CoreFn] . ir fns dk ) ) {
             : CoreFn dfn ( __defer_expand ( vec_at [CoreFn] . ir fns dk ) )
             : b _d ( vec_set [CoreFn] . ir fns dk dfn )
-            = dk + dk 1
-        }
-    } {}
+        } {}
+        = dk + dk 1
+    }
     : ( Vec i ) prog ( vec_new [i] )
     : ( HashMap String i ) names ( map_new [String i] )
     : ( HashMap String i ) dtor ( map_new [String i] )

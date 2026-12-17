@@ -7981,6 +7981,58 @@ example : deferExpand ⟨0, 0, 0, 0, [], (strs [["scope"], ["defer"], ["scope"],
     ⟨0, 0, 0, 0, [], (strs [["scope"], ["scope"], ["eval", "call", "puts", "1", "c"], ["end"], ["ret", "c"],
       ["scope"], ["eval", "call", "puts", "1", "c"], ["end"], ["end"]]), [], 0⟩ := by decide +kernel
 
+/-- `__nurl_ret_copyif`, nurlc's copy of a call's answer at a return
+    (AGORA-1315). -/
+def kCopyif : W := 0x1666979706f635f7465725f6c72756e5f5f
+example : kCopyif = enc "__nurl_ret_copyif" := by decide +kernel
+
+/-- (AGORA-1315, the translator's `__copyif_dead`) Is line `l`, after line
+    `prev`, a copy nurlc never makes: `let y call __nurl_ret_copyif 1 vx`
+    right after `let x call g …`, where g's own summary (`body_done=1`) has
+    no `lkind` digit other than 0? Each run's condition of the copy is ANDed
+    with g's module-end lend constants, which those digits are, so it is
+    false on every run, and the line hands g's answer back as it is. -/
+def copyifDead (tops : List (List W)) (prev l : List W) : Bool :=
+  match prev, l with
+  | kLet :: x :: kCall :: g :: _, [kLet, _, kCall, c, n, o] =>
+    c == kCopyif && n == kOne && (idOf x).isSome && vref o == idOf x &&
+      let sm := sumOf tops g
+      sm.val kBodyDone == some [49] && ((sm.val kLkind).getD []).all (· == 48)
+  | _, _ => false
+
+/-- The lines, each such copy a `use` of the answer it takes. -/
+def copyifGo (tops : List (List W)) : List W → List (List W) → List (List W)
+  | _, [] => []
+  | prev, l :: r =>
+    let l' := if copyifDead tops prev l then
+        (match l with
+          | [_, y, _, _, _, o] => [kLet, y, kUse, o]
+          | _ => l)
+      else l
+    l' :: copyifGo tops l r
+
+/-- A function's body with every copy nurlc never makes a `use`
+    (`__copyif_use`); the same body where it has none. -/
+def copyifUse (tops : List (List W)) (fn : CoreFn) : CoreFn :=
+  if fn.body.any (fun l => l[3]? == some kCopyif) then { fn with body := copyifGo tops [] fn.body } else fn
+
+-- g lends no argument: the copy is never made, a use of g's answer
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=0"]] []
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kUse, enc "v16"]] := by decide +kernel
+-- g may hand its argument back: the copy stays a call
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=1"]] []
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] := by decide +kernel
+-- …as does a copy of another variable than the call's answer, or after a
+-- callee without a body of its own
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] []
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v3"]] =
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v3"]] := by decide +kernel
+example : copyifGo [[kSum, enc "g", kOne]] []
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] := by decide +kernel
+
 /-- The program and its entry statement (`__emit`): the program's
     functions (`progOfS`: its own, and the library functions they call,
     each assumed by a stub), in order, and a call of `main`.
@@ -7999,8 +8051,9 @@ example : deferExpand ⟨0, 0, 0, 0, [], (strs [["scope"], ["defer"], ["scope"],
     into nurl-cert's list too. -/
 def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bool × Prog × List Nat × Stmt) := do
   -- (AGORA-1187) each function's top-level deferred blocks in place
-  let fns := (← fnsOfL ls).map deferExpand
+  -- (AGORA-1315) …and each copy nurlc never makes a `use` (`copyifUse`)
   let tops := topLines ls false
+  let fns := (← fnsOfL ls).map fun f => deferExpand (copyifUse tops f)
   -- (AGORA-1187) the library functions the program's own call, each
   -- assumed; one whose stub cannot be built over that program (its
   -- signature is outside the translation) is left out, and the program
