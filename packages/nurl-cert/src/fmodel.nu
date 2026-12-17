@@ -696,6 +696,18 @@ $ `tolean.nu`
         ( string_push_str r `⟩` )
         ^ @ !String String { T r }
     } {}
+    // (a String made around a byte Vec's control block, `agg - 1 vX/ctl`:
+    // its bytes, AGORA-1296 - the model's String is its bytes, a Vec of
+    // bytes their array)
+    : b isstr != 0 ( nurl_str_eq ( string_data dty ) `%String` )
+    ? & & ( _ix_is fn k 3 `-` ) == na 1 | isstr ( string_starts_with dty `%Vec__` ) {
+        : s a ( _ix_w fn k 5 )
+        : ~ String av ( string_from a )
+        ? ( string_ends_with av `/ctl` ) { = av ( string_substr av 0 - ( string_len av ) 4 ) } {}
+        ? ! ( __fm_isv ( string_data av ) ) { ^ @ !String String { F ( __fm_err `a String of no variable: ` a ) } } {}
+        ( string_push_str r ( string_data ( __fm_place ( string_data av ) ) ) ) ? isstr { ( string_push_str r `.toList` ) } {}
+        ^ @ !String String { T r }
+    } {}
     ^ @ !String String { F ( __fm_err `a value the model does not build: ` tag ) }
 }
 
