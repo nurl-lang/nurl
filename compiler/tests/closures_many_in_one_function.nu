@@ -6,6 +6,7 @@
 // nested ones too — reads that index; the next function starts its own.
 // Each literal's body is also built inside the function's own core IR
 // tables, set aside without a copy (__ct_push_tables).
+// requires: live
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/thread.nu`
