@@ -7000,8 +7000,8 @@ unsafe @ __arg_param_lend_root i syms → s {
         = kp + ke 1
         = rp + re 1
         ? ! ( __pairs_hold ( __sym_peek syms kk ) ( __sym_peek syms rk ) k r ) {
-            ( nurl_sym_append_sep syms kk k 10 T )
-            ( nurl_sym_append_sep syms rk r 10 T )
+            ( nurl_sym_append_line syms kk k )
+            ( nurl_sym_append_line syms rk r )
         } {}
     }
     ^ T
@@ -39476,12 +39476,7 @@ unsafe @ nurl_sym_append i h s name s suffix → v {
 // The separator is part of the contract: a list's words are joined by a
 // single space, and only a non-empty list needs one, which is a fact the
 // append already knows and the caller would have to re-derive.
-inline @ nurl_sym_append_word i h s name s word → v { ( nurl_sym_append_sep h name word 32 F ) }
-
-// …the same with separator byte `sep`, put before `word` when the value is
-// not empty or `always` is T: a `\n`-separated list whose value may be
-// one empty line (mem_note_assign_lend's pairs) takes one before every word.
-unsafe @ nurl_sym_append_sep i h s name s word i sep b always → v {
+unsafe @ nurl_sym_append_word i h s name s word → v {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -39505,17 +39500,51 @@ unsafe @ nurl_sym_append_sep i h s name s word i sep b always → v {
                 // rescanned for every record added to it.
                 : i ol # i . lens idx
                 : i wl ( nurl_str_len word )
-                : i sn ? | always != ol 0 1 0
-                : s grown ( __sym_buf t idx + sn wl )
+                : i sep ? == ol 0 0 1
+                : s grown ( __sym_buf t idx + sep wl )
                 : *u gp # *u grown
-                ? == sn 1 { = . gp ol # u sep } {}
-                ( memcpy # s + # i gp + ol sn word + wl 1 )
-                = . lens idx ( __sym_n32 + + ol sn wl )
+                ? == sep 1 { = . gp ol # u 32 } {}
+                ( memcpy # s + # i gp + ol sep word + wl 1 )
+                = . lens idx ( __sym_n32 + + ol sep wl )
                 ^ v }
             { = cur # i . prev idx }
         }
     }
     ( nurl_sym_def h name word )
+}
+
+// `\n` and `line` after the value of `name`, in place, wherever in the
+// scopes the name lives (nurl_sym_append_word's depth rule): a list of
+// lines that may be one empty line (mem_note_assign_lend's pairs, whose
+// roots are the empty line for a call with no arguments) takes a break
+// before every line. The name must be there: the caller asked for it.
+unsafe @ nurl_sym_append_line i h s name s line → v {
+    : s t # s h
+    : i count ( nurl_peek t 0 )
+    : *s names # *s # s ( nurl_peek t 3 )
+    : *i32 buckets # *i32 # s ( nurl_peek t 7 )
+    : *i32 prev # *i32 # s ( nurl_peek t 8 )
+    : i hn ( __sym_hash name )
+    : i bh & hn - ( nurl_peek t 6 ) 1
+    : *i32 hashes # *i32 # s ( nurl_peek t 12 )
+    : ~ i cur # i . buckets bh
+    ~ != cur 0 {
+        : i idx - cur 1
+        ? >= idx count { = cur 0 } {
+            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
+            { : *i32 lens # *i32 # s ( nurl_peek t 11 )
+                : i ol # i . lens idx
+                : i wl ( nurl_str_len line )
+                : s grown ( __sym_buf t idx + 1 wl )
+                : *u gp # *u grown
+                = . gp ol # u 10
+                ( memcpy # s + # i gp + ol 1 line + wl 1 )
+                = . lens idx ( __sym_n32 + + ol 1 wl )
+                ^ v }
+            { = cur # i . prev idx }
+        }
+    }
+    ( nurl_sym_def h name ( nurl_str_cat `\n` line ) )
 }
 
 // Index of the newest entry for `name` when it sits at the CURRENT
@@ -107793,17 +107822,15 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
 
 // Index of the '\n' ending the line starting at `p`, or `flen` if the
 // text has no further newline.
-// Offset of the newline at or after `p`, or flen. `memchr`, not a NURL
-// byte loop: the old version called nurl_str_get per byte, i.e. a strlen
-// over the whole function body per byte examined. (Not a one-byte
-// `memmem` either, whose setup cost more than the search on the short
-// lines a walk over a list of lines steps through, AGORA-1330.)
+// Offset of the newline at or after `p`, or flen. `memmem` with a
+// one-byte needle, not a NURL byte loop: the old version called
+// nurl_str_get per byte, i.e. a strlen over the whole function body per
+// byte examined.
 unsafe @ __ha_line_end s text i p i flen → i {
-    ? >= p flen { ^ flen } {}
     : *u tp # *u text
-    : i hit # i ( memchr # *u + # i tp p 10 - flen p )
-    ? == hit 0 { ^ flen } {}
-    ^ - hit # i tp
+    : i r ( nurl_memmem_range # s + # i tp p - flen p `\n` 1 )
+    ? < r 0 { ^ flen } {}
+    ^ + p r
 }
 
 // True when `line` is an alloca INSTRUCTION (`  %reg = alloca <ty>`).
@@ -118146,7 +118173,7 @@ unsafe @ __clo_val_members i syms i tt s val → s {
 // A new node for closure binding `name`, with no member yet.
 // (The node list grows in place, `nodes#`: a global copied whole per node
 // was O(n²) bytes in a function's closure bindings, AGORA-1268.)
-unsafe @ __clo_node_new i syms s name → s {
+@ __clo_node_new i syms s name → s {
     : s nd ( __clo_node_mint name )
     ( nurl_sym_append_word g_clo_nodes `nodes#` nd )
     ( nurl_sym_def syms ( nurl_str_cat name `__clonode` ) nd )
