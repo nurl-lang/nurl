@@ -216,6 +216,9 @@ $ `coreir.nu`
                         = cidx + a 3
                     } {}
                 }
+                // (AGORA-1315: a copy nurlc never makes is a use of the
+                // answer it takes, not a call, in the term: core_copyif_dead)
+                ? & >= cidx 0 ( core_copyif_dead ir fn li ) { = cidx -1 } {}
                 ? >= cidx 0 {
                     : String callee ( vec_at [String] . fn words cidx )
                     // (AGORA-1187: a library function the program takes in

@@ -2272,6 +2272,18 @@ if [ "$crc" = 0 ] && head -1 "$NC/pdf.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if "lib-summary:fabs" in ids and "lib-summary:sqrt" not in ids else 1)' "$NC/program_defines_a_foreign_name.cert/manifest.json"
 then ok "a program function defining a foreign name is the program's: its body runs (AGORA-1307)"
 else bad "a program function defining a foreign name (AGORA-1307, certify rc $crc)"; head -3 "$NC/pdf.out"; fi
+# (AGORA-1315) A copy nurlc records at `^ ( shout s )` (`__nurl_ret_copyif`)
+# but never makes, shout's answer its own on every call (no `lkind` digit
+# other than 0): a use of the answer, so the program translates, the term
+# the kernel's own, and no library row is asked for the copy (before:
+# "call of __nurl_ret_copyif, not in the program").
+cp packages/nurl-cert/tests/return_copy_never_made.nu "$NC/"
+"$C" certify "$NC/return_copy_never_made.nu" "${CA[@]}" > "$NC/rcn.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/rcn.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/rcn.out" \
+    && grep -q "call __nurl_ret_copyif" "$NC/return_copy_never_made.cert/Program.core" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if "lib-summary:__nurl_ret_copyif" not in ids and all(x["status"] in ("proved","conditional") for x in m["coverage"]["functions"]) else 1)' "$NC/return_copy_never_made.cert/manifest.json"
+then ok "a copy nurlc never makes at a return: a use of the call's answer (AGORA-1315)"
+else bad "a copy never made at a return (AGORA-1315, certify rc $crc)"; head -3 "$NC/rcn.out"; fi
 # (AGORA-1314) A Response holds its finished request by value (no counted
 # share of library state): http_body_str's raw text is a stub whose result
 # views its argument, so a program reading a body is accepted, every
