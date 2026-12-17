@@ -339,6 +339,11 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
   | arcClone ha hl hty =>
     obtain ⟨o, k, p, hv⟩ := hi.arc_slot ha hl hty
     exact ⟨_, EvalR.arcClone hv⟩
+  | dup hy hl hty hm =>
+    obtain ⟨T, hT, hw, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+    rw [hty] at hw
+    cases hw with
+    | pkg _ _ => exact ⟨_, EvalR.dup hT⟩
   | lockClone ha hl hty =>
     obtain ⟨o, k, hv⟩ := hi.lk_slot ha hl hty
     exact ⟨_, EvalR.lockClone hv⟩

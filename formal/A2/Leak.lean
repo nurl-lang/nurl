@@ -420,7 +420,7 @@ theorem covers_evalR {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (hc : Covers m)
         exact Or.inl (Or.inr ⟨k', ⟨t, .lock, some (.pair q (.int 1))⟩, by simp [upd],
           by simpa [Blk.tree] using hik⟩)
       · exact Or.inl (Or.inr ⟨k', bl, by simp [upd, he, hk'], hik⟩)
-  | arcClone _ | arcGet _ _ => exact Or.inl (hc i hi)
+  | arcClone _ | arcGet _ _ | dup _ => exact Or.inl (hc i hi)
 
 /-- The binding that takes the value in flight owns it. -/
 theorem covers_take {m : Mem} {v : Val} {o : Bool} (hc : CoversBut m v o) {x : Var}

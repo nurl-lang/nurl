@@ -449,6 +449,7 @@ theorem EvalR.run {m m1 : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var → Prop} (h
   | slit _ =>
     exact ⟨Good.view (hh.fresh_notOuter (Nat.le_succ _)), h.of_st rfl⟩
   | arcClone _ => exact ⟨Good.arc, h⟩
+  | dup hs => exact ⟨h _ (hy1 (by simp [Rhs.vars])) _ _ hs, h⟩
   | arcGet _ hk => exact ⟨(hi.rdGood O hk).lendOf, h⟩
   | lockNew ht _ _ =>
     exact ⟨Good.lk, (ht.run h (hy1 (by simp [Rhs.vars]))).2.of_st rfl⟩

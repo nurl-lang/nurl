@@ -133,6 +133,14 @@ theorem inferRhs2_supported {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {
       · cases h; exact supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _
       · cases h
     · cases h
+  | dup y =>
+    simp only [inferRhs2] at h; split at h
+    · split at h
+      · split at h
+        · cases h; exact hs
+        · cases h
+      · cases h
+    · cases h
   | _ => simp [inferRhs2] at h
 
 /-- `DbindSafe`, decided over the domain. -/
@@ -2380,7 +2388,7 @@ theorem letdFnB_sound {P : Prog} {f : Nat} {t a : Ty} {x : Var} {s : Stmt} (h : 
 
 /-- `Cross.send.Le q`, decided. -/
 def sendLeB (q : Cross) : Bool :=
-  decide (Cross.send.rank ≤ q.rank) && decide (Cross.send.drops = q.drops)
+  decide (Cross.send.rank ≤ q.rank) && decide (Cross.send.tag = q.tag)
 
 theorem sendLeB_sound {q : Cross} (h : sendLeB q = true) : Cross.send.Le q := by
   simp only [sendLeB, Bool.and_eq_true, decide_eq_true_eq] at h; exact h

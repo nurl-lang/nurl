@@ -1429,14 +1429,16 @@ theorem _root_.A2.RhsT.pack_fits {Γ Γ1 : Ctx} {F : List Var} {fs : List Nat} {
 
 /-- h342 (`route_handler_changes_its_capture_on_two_threads`): a closure that
     captures a binding by name, to change it each time it runs (a handler
-    pushing to a captured `Vec`), is not Send: `pack` types it `any` ... -/
+    pushing to a captured `Vec`), is not Send: `pack` types it `any` (or,
+    AGORA-1319, `lent`, which crosses nowhere either) ... -/
 theorem pack_names_any {Γ Γ1 : Ctx} {F : List Var} {fs : List Nat} {te : Ty} {ms : List Nat}
     {y : Var} {cs : List (Var × PMode × Ty)} {E : Entry} (h : RhsT Γ F (.pack fs te ms y cs) E Γ1)
-    (hcs : cs ≠ []) : E.ty = .fn ms .any := by
+    (hcs : cs ≠ []) : E.ty = .fn ms .any ∨ E.ty = .fn ms .lent := by
   obtain ⟨q, hty, hq⟩ := h.pack_fits
   rw [hty]
   cases q with
-  | any => rfl
+  | any => exact .inl rfl
+  | lent => exact .inr rfl
   | _ => exact absurd (hq.send rfl).2.2 hcs
 
 /-- ... which no `Arc` holds (it may change what it captured from every
@@ -1496,8 +1498,8 @@ theorem pack_sync_noCell {Γ Γ1 : Ctx} {F : List Var} {fs : List Nat} {te : Ty}
 theorem arcNew_fn {Γ Γ1 : Ctx} {F : List Var} {ms : List Nat} {q : Cross} {y : Var} {E : Entry}
     (h : RhsT Γ F (.arcNew (.fn ms q) y) E Γ1) : q = .sync ∨ q = .bare := by
   cases h with
-  | arcNew _ _ _ _ hc _ => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops]
-  | arcNewS _ _ _ _ _ _ _ _ hdf _ hc => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops]
+  | arcNew _ _ _ _ hc _ => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops, Ty.hasFn, Ty.holdsView]
+  | arcNewS _ _ _ _ _ _ _ _ hdf _ hc => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops, Ty.hasFn, Ty.holdsView]
 
 /-- h340 (`closure_sent_on_a_channel_captures_a_kept_handle`): a channel's
     element may hold a library handle (A3.5's second cut), so a closure sent on
@@ -1701,11 +1703,11 @@ theorem moveUp_send {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {ms : List 
     reaches, so the marker only removes typings. -/
 theorem moveUp_any {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {ms : List Nat} {q : Cross}
     (hy : Γ y = some Ey) (hl : Ey.live = true) (hm : Ey.mode = .own) (hyF : y ∉ F) (hp : NoPin Γ y)
-    (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hqd : q.drops = false)
+    (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hqd : q.drops = false) (hql : q ≠ .lent)
     (hof : OwnFree y Ey := by own_free) :
     RhsT Γ F (.var y) ⟨.fn ms .any, .own, true, [], Ey.held, false, false, false, false⟩
       (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) :=
-  RhsT.moveUp hy hl hm hyF hp hds hty (Cross.le_any q hqd) hof
+  RhsT.moveUp hy hl hm hyF hp hds hty (Cross.le_any q hqd hql) hof
 
 /-- **A call through the weaker type**: a borrowed closure of class `q`, copied
     as one of class `q'` above it, is called through an interface declared at
@@ -1766,7 +1768,8 @@ holds, which synchronises itself: an `Atomic` (or a `Locked`) moved in. -/
     block), fits `sync`: a lock share is Sync, so an `Arc` keeps the closure
     and several threads call it ... -/
 theorem accum_sync : Cross.sync.Fits (.lk .int) [] :=
-  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun h => absurd h (by decide), fun _ => rfl, fun _ => rfl⟩
+  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun h => absurd h (by decide), fun _ => rfl, fun _ => rfl,
+    fun h => absurd h (by decide)⟩
 
 /-- ... and its code counts by one atomic step on the environment it is lent
     (any live `lk int`, a borrowed parameter's too): the change synchronises
@@ -1838,18 +1841,18 @@ theorem TraitBound.fits_none (te : Ty) (cs : List (Var × PMode × Ty)) (hd : te
 theorem TraitBound.fits_send {te : Ty} {cs : List (Var × PMode × Ty)} :
     TraitBound.send.cross.Fits te cs ↔
       (te.holdsView = false ∧ cs = []) ∧ te.holdsDtor = false ∧ te.hasGuard = false :=
-  ⟨fun h => ⟨h.1 rfl, h.2.2.2.1 rfl, h.2.2.2.2 rfl⟩,
+  ⟨fun h => ⟨h.1 rfl, h.2.2.2.1 rfl, h.2.2.2.2.1 rfl⟩,
     fun h => ⟨fun _ => h.1, fun h' => absurd h' (by decide), fun h' => absurd h' (by decide), fun _ => h.2.1,
-      fun _ => h.2.2⟩⟩
+      fun _ => h.2.2, fun h' => absurd h' (by decide)⟩⟩
 
 /-- ... and with `: Send Sync`, also no library handle (a cell share, A3.5,
     is not Sync). -/
 theorem TraitBound.fits_sendSync {te : Ty} {cs : List (Var × PMode × Ty)} :
     TraitBound.sendSync.cross.Fits te cs ↔
       ((te.holdsView = false ∧ cs = []) ∧ te.hasCell = false) ∧ te.holdsDtor = false ∧ te.hasGuard = false :=
-  ⟨fun h => ⟨⟨h.1 rfl, h.2.1 rfl⟩, h.2.2.2.1 rfl, h.2.2.2.2 rfl⟩,
+  ⟨fun h => ⟨⟨h.1 rfl, h.2.1 rfl⟩, h.2.2.2.1 rfl, h.2.2.2.2.1 rfl⟩,
     fun h => ⟨fun _ => h.1.1, fun _ => h.1.2, fun h' => absurd h' (by decide), fun _ => h.2.1,
-      fun _ => h.2.2⟩⟩
+      fun _ => h.2.2, fun h' => absurd h' (by decide)⟩⟩
 
 /-- A call through a package asks its receiver to be a package, `fn ms q`
     (or, Agora #651, a destructor type over one: a closure of the dropping
@@ -2055,16 +2058,18 @@ a binding captured by name), and for one whose copies are one state, changed
 in place with no lock (an `Rc`'s count), a cell share (A3.5). -/
 
 /-- h344: a trait object whose box reaches a value that is not Send (a view)
-    is packed only at `any`: no impl of a `: Send` or `: Send Sync` trait
+    is packed only at `any` (or `lent`, AGORA-1319, which crosses nowhere
+    either): no impl of a `: Send` or `: Send Sync` trait
     boxes it, and a closure that captures an `any` object (`te = fn ms' any`,
     the thread's closure of h344) is `any` too ... -/
 theorem dyn_view_any {Γ Γ1 : Ctx} {F : List Var} {fs : List Nat} {te : Ty} {ms : List Nat} {y : Var}
     {cs : List (Var × PMode × Ty)} {E : Entry} (h : RhsT Γ F (.pack fs te ms y cs) E Γ1)
-    (hv : te.holdsView = true) : E.ty = .fn ms .any := by
+    (hv : te.holdsView = true) : E.ty = .fn ms .any ∨ E.ty = .fn ms .lent := by
   obtain ⟨q, hty, hq⟩ := h.pack_fits
   rw [hty]
   cases q with
-  | any => rfl
+  | any => exact .inl rfl
+  | lent => exact .inr rfl
   | _ => rw [(hq.1 rfl).1] at hv; cases hv
 
 /-- ... one whose box holds a library handle (a cell share: Send, not Sync) is
@@ -2168,9 +2173,9 @@ def TraitBound.Holds : TraitBound → Ty → Prop
 /-- **A bound is answered by the class**: a closure or a trait object meets a
     bound exactly when its class is at most the bound's. -/
 theorem TraitBound.holds_fn {b : TraitBound} {ms : List Nat} {q : Cross}
-    (hqd : q.drops = false) : b.Holds (.fn ms q) ↔ q.Le b.cross := by
+    (hqd : q.drops = false) (hql : q ≠ .lent) : b.Holds (.fn ms q) ↔ q.Le b.cross := by
   cases b <;> cases q <;> simp_all [TraitBound.Holds, TraitBound.cross, Ty.holdsView, Ty.hasCell, Cross.Le,
-    Cross.rank]
+    Cross.rank, Cross.tag]
 
 /-- A supertrait's bound is kept: what meets a bound meets every weaker one (a
     trait declared `: A` with `A : Send` is held to Send, and its objects meet
@@ -2521,7 +2526,7 @@ theorem accum_codes : CodeOK accP [1] accEnv [0] [] := by
     method that changes the count is called only at `send` (a `sync` one is
     moved up first, `RhsT.moveUp`, and is then no `Arc`'s payload). -/
 theorem accum_fits (q : Cross) : q.Fits accEnv [] :=
-  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
+  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 /-- **The accumulator, typed through `callcE` on the owned closure**: its owner
     calls it, the environment handed over to the code, which adds one to the

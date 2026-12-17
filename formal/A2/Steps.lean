@@ -1232,7 +1232,8 @@ theorem WFv.sub_view {τ : Ty} {T : Val} (hw : WFv τ T) {d o l : Nat} (hs : Sub
       | pkg =>
         obtain ⟨s, h⟩ := ih hs'
         cases q with
-        | any => exact ⟨s, ViewIn.pkg h⟩
+        | any => exact ⟨s, ViewIn.pkg h rfl⟩
+        | lent => exact ⟨s, ViewIn.pkg h rfl⟩
         | _ => have := h.holdsView; rw [(hq.send rfl).1] at this; cases this
   | dtor _ _ ih => obtain ⟨s, h⟩ := ih hs; exact ⟨s, ViewIn.dtor h⟩
   | mus _ ih => mu_ih; obtain ⟨s, h⟩ := ih hs; exact ⟨s, ViewIn.mus h⟩
@@ -3123,6 +3124,9 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | arcClone ha hl hty =>
     cases he with
     | arcClone hv => exact ⟨RhsPost.same hi, out_arcClone hi ha hl hty hv⟩
+  | dup hy hl hty hm =>
+    cases he with
+    | dup hv => exact ⟨RhsPost.same hi, out_dup hi hy hl hty hm hv⟩
   | lockNew hy hly hty hvd hpl hng hpa =>
     cases he with
     | lockNew htk hfr =>

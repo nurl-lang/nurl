@@ -988,7 +988,8 @@ theorem WFv.viewIn {τ : Ty} {T : Val} (hw : WFv τ T) {d o l : Nat} (hs : Sub (
     cases hs with
     | pkg h =>
       cases q with
-      | any => obtain ⟨s, h'⟩ := ih h; exact ⟨s, .pkg h'⟩
+      | any => obtain ⟨s, h'⟩ := ih h; exact ⟨s, .pkg h' rfl⟩
+      | lent => obtain ⟨s, h'⟩ := ih h; exact ⟨s, .pkg h' rfl⟩
       | _ => exact absurd h (hw'.noView (hq.1 rfl).1)
   | dtor _ _ ih => obtain ⟨s, h⟩ := ih hs; exact ⟨s, .dtor h⟩
   | mus _ ih => mu_ih; obtain ⟨s, h⟩ := ih hs; exact ⟨s, .mus h⟩

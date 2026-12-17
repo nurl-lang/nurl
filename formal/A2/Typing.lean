@@ -1741,6 +1741,16 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | arcClone {a : Var} {E : Entry} {t : Ty} :
       Γ a = some E → E.live = true → E.ty = .arc t →
       RhsT Γ F (.arcClone a) ⟨.arc t, .own, true, [], [], false, false, false, false⟩ Γ
+  /-- AGORA-1319: a copy of an owned `lent` package (nurlc's
+      `nurl_closure_clone`: a closure handed to a parameter the result keeps,
+      or captured by another closure): an owner of nothing (`Ty.lentEnv`), so a
+      second owner of no address, which holds what `y` holds, never `y`
+      itself. So the copy outlives `y`: a caller's temporary closure handed to
+      a combinator may end before the combinator's result does, as nurlc's
+      counted environment lets it. -/
+  | dup {y : Var} {E : Entry} {ms : List Nat} :
+      Γ y = some E → E.live = true → E.ty = .fn ms .lent → E.mode = .own →
+      RhsT Γ F (.dup y) ⟨.fn ms .lent, .own, true, [], E.held, false, false, false, false⟩ Γ
   /-- A3.1: the payload, lent through a share of `a` (`getE`), so it ends
       with `a` like any borrow. A handle into the payload lands through that
       share (`Landed`), so it is valid while the block lives. The payload
@@ -1963,6 +1973,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | arcNew => exact ⟨Or.inl rfl, rfl⟩
   | arcNewS => exact ⟨Or.inl rfl, rfl⟩
   | arcClone => exact ⟨Or.inl rfl, rfl⟩
+  | dup => exact ⟨Or.inl rfl, rfl⟩
   | @arcGet _ _ t => cases t <;> exact ⟨Or.inr rfl, rfl⟩
   | lockNew => exact ⟨Or.inl rfl, rfl⟩
   | lockClone => exact ⟨Or.inl rfl, rfl⟩
@@ -4420,6 +4431,7 @@ theorem Cross.Fits.holdsView {q : Cross} {te : Ty} {cs : List (Var × PMode × T
     (h : q.Fits te cs) (hv : te.holdsView = true) : (Ty.fn ms q).holdsView = true := by
   cases q with
   | any => rfl
+  | lent => rfl
   | _ => rw [(h.1 rfl).1] at hv; cases hv
 
 /-- What the environment is valid through keeps every memory dependency:
@@ -4620,6 +4632,7 @@ def Rhs.vars : Rhs → List Var
   | .pack _ _ _ y cs => y :: cs.map (·.1)
   | .arcNew _ y => [y]
   | .arcClone a => [a]
+  | .dup y => [y]
   | .arcGet a => [a]
   | .lockNew _ y => [y]
   | .lockClone a => [a]

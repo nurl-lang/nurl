@@ -101,13 +101,13 @@ theorem capsB_sound {Γ : Ctx} {F : List Var} {D : List Dep} {cs : List (Var × 
 /-- `Cross.Fits`, decided. -/
 def fitsB (q : Cross) (te : Ty) (cs : List (Var × PMode × Ty)) : Bool :=
   (q.views || (!te.holdsView && cs.isEmpty)) && (q.cells || !te.hasCell) && (q.shares || !te.hasArc) &&
-    (q.drops || !te.holdsDtor) && (q.views || !te.hasGuard)
+    (q.drops || !te.holdsDtor) && (q.views || !te.hasGuard) && (q != .lent || te.lentEnv)
 
 theorem fitsB_sound {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : fitsB q te cs = true) :
     Cross.Fits q te cs := by
   simp only [fitsB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
-  refine ⟨fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_⟩
+  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h
+  refine ⟨fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_⟩
   · rcases h1 with h1 | h1
     · rw [hq] at h1; cases h1
     · exact h1
@@ -123,6 +123,9 @@ theorem fitsB_sound {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : 
   · rcases h5 with h5 | h5
     · rw [hq] at h5; cases h5
     · exact h5
+  · rcases h6 with h6 | h6
+    · subst hq; simp at h6
+    · exact h6
 
 /-- A closure literal's class (AGORA-1020): the one its interface declares,
     where that fits the environment, else `any`. A2's `pack` takes any

@@ -54,11 +54,16 @@ inductive Cross where
   | dropd  -- Agora #609: the environment may hold destructor values; it holds no views and no
            -- cell shares (as `sync`'s), and crosses nowhere: no subsumption reaches it
            -- (`Cross.Le`), and what crosses owns no destructor value
+  | lent   -- AGORA-1319: the environment may hold views and bindings by name, as `any`'s,
+           -- but owns nothing (`Ty.lentEnv`: numbers, views and such packages only), so a
+           -- copy of the package (`Rhs.dup`, nurlc's `nurl_closure_clone`) is a second owner
+           -- of no memory; it crosses nowhere, and no subsumption reaches it or leaves it
 deriving DecidableEq, Repr
 
 /-- The environment may hold views and bindings by name. -/
 @[simp] def Cross.views : Cross → Bool
   | .any => true
+  | .lent => true
   | _ => false
 
 /-- The environment may hold a cell share (a library handle). -/
@@ -70,6 +75,7 @@ deriving DecidableEq, Repr
 /-- The environment may hold a share (an `Arc`, a lock, a cell). -/
 @[simp] def Cross.shares : Cross → Bool
   | .bare => false
+  | .lent => false
   | _ => true
 
 /-- Agora #609: the environment may hold destructor values: the closure's
@@ -168,6 +174,19 @@ def Ty.isVec : Ty → Bool
 
 theorem Ty.isVec_eq {t : Ty} (h : t.isVec = true) : ∃ u, t = .vec u := by
   cases t <;> simp [Ty.isVec] at h ⊢
+
+/-- AGORA-1319: an environment of a `lent` package (`Cross.lent`): it owns no
+    memory, holding only numbers, views (slices) and other `lent` packages,
+    in structs and enums of them; no buffer (`vec`), no share, no destructor
+    value, no read guard. A value of it has no address of its own
+    (`WFv.ids_nil_of_lentEnv`), so a copy of it owns nothing twice. -/
+def Ty.lentEnv : Ty → Bool
+  | .int => true
+  | .slice _ => true
+  | .prod a b => a.lentEnv && b.lentEnv
+  | .sum a b => a.lentEnv && b.lentEnv
+  | .fn _ q => q == .lent
+  | _ => false
 
 /-- Does a value of this type hold views (so that storing one into a
     container makes the container depend on what is viewed)? -/
@@ -1278,7 +1297,9 @@ def Cross.Fits (q : Cross) (te : Ty) (cs : List (Var × PMode × Ty)) : Prop :=
   (q.cells = false → te.hasCell = false) ∧
   (q.shares = false → te.hasArc = false) ∧
   (q.drops = false → te.holdsDtor = false) ∧
-  (q.views = false → te.hasGuard = false)
+  (q.views = false → te.hasGuard = false) ∧
+  -- AGORA-1319: a `lent` package's environment owns nothing
+  (q = .lent → te.lentEnv = true)
 
 /-- What fits reads of the captures is whether there are any, not their names. -/
 theorem Cross.Fits.map {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : q.Fits te cs)
@@ -1288,12 +1309,16 @@ theorem Cross.Fits.map {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h
 /-- Agora #837: the environment of a package of a class that crosses holds
     no read guard. -/
 theorem Cross.Fits.guard {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : q.Fits te cs)
-    (hv : q.views = false) : te.hasGuard = false := h.2.2.2.2 hv
+    (hv : q.views = false) : te.hasGuard = false := h.2.2.2.2.1 hv
+
+/-- AGORA-1319: a `lent` package's environment owns nothing. -/
+theorem Cross.Fits.lent {te : Ty} {cs : List (Var × PMode × Ty)} (h : Cross.lent.Fits te cs) :
+    te.lentEnv = true := h.2.2.2.2.2 rfl
 
 theorem Cross.fits_any (te : Ty) (cs : List (Var × PMode × Ty)) (hd : te.holdsDtor = false) :
     Cross.any.Fits te cs :=
   ⟨fun h => absurd h (by decide), fun h => absurd h (by decide), fun h => absurd h (by decide), fun _ => hd,
-    fun h => absurd h (by decide)⟩
+    fun h => absurd h (by decide), fun h => absurd h (by decide)⟩
 
 /-- A3.5b's order on classes, by what an environment may hold: `bare`, `sync`,
     `send`, `any`, each holding more than the one before.  (`dropd`'s rank is
@@ -1304,12 +1329,24 @@ def Cross.rank : Cross → Nat
   | .send => 2
   | .any => 3
   | .dropd => 4
+  | .lent => 5
+
+/-- The classes `Cross.Le` relates only among themselves: `dropd` (Agora
+    #609) and `lent` (AGORA-1319) each to itself, the four others in their
+    order. -/
+def Cross.tag : Cross → Nat
+  | .dropd => 1
+  | .lent => 2
+  | _ => 0
+
+theorem Cross.drops_eq_of_tag {q q' : Cross} (h : q.tag = q'.tag) : q.drops = q'.drops := by
+  cases q <;> cases q' <;> simp_all [Cross.tag]
 
 /-- A3.5b, subsumption: a closure of class `q` may be taken as one of class `q'`
     (`bare ≤ sync ≤ send ≤ any`; Agora #609: and of the same `drops`, so `dropd`
     is comparable to itself only).  Its environment then holds no more than `q'`
     says (`Cross.Fits.mono`), so the class only forgets where it may cross. -/
-def Cross.Le (q q' : Cross) : Prop := q.rank ≤ q'.rank ∧ q.drops = q'.drops
+def Cross.Le (q q' : Cross) : Prop := q.rank ≤ q'.rank ∧ q.tag = q'.tag
 
 instance (q q' : Cross) : Decidable (Cross.Le q q') := inferInstanceAs (Decidable (_ ∧ _))
 
@@ -1318,9 +1355,15 @@ theorem Cross.Le.refl (q : Cross) : q.Le q := ⟨Nat.le_refl _, rfl⟩
 theorem Cross.Le.trans {q q' q'' : Cross} (h : q.Le q') (h' : q'.Le q'') : q.Le q'' :=
   ⟨Nat.le_trans h.1 h'.1, h.2.trans h'.2⟩
 
-theorem Cross.le_any (q : Cross) (hd : q.drops = false) : q.Le .any := by cases q <;> first | decide | cases hd
+theorem Cross.le_any (q : Cross) (hd : q.drops = false) (hl : q ≠ .lent) : q.Le .any := by
+  cases q <;> first | decide | exact absurd rfl hl | cases hd
 
-theorem Cross.bare_le (q : Cross) (hd : q.drops = false) : Cross.bare.Le q := by cases q <;> first | decide | cases hd
+theorem Cross.bare_le (q : Cross) (hd : q.drops = false) (hl : q ≠ .lent) : Cross.bare.Le q := by
+  cases q <;> first | decide | exact absurd rfl hl | cases hd
+
+/-- AGORA-1319: only `lent` is related to `lent`, either way. -/
+theorem Cross.Le.lent_eq {q q' : Cross} (h : q.Le q') (hl : q = .lent ∨ q' = .lent) : q = q' := by
+  cases q <;> cases q' <;> first | rfl | exact absurd h (by decide) | (rcases hl with hl | hl <;> cases hl)
 
 /-- Only `any` is above `any`. -/
 theorem Cross.Le.any_eq {q : Cross} (h : Cross.any.Le q) : q = .any := by
@@ -1342,8 +1385,9 @@ theorem Cross.Le.shares {q q' : Cross} (h : q.Le q') (h' : q'.shares = false) : 
 theorem Cross.Fits.mono {q q' : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : q.Fits te cs)
     (hle : q.Le q') : q'.Fits te cs :=
   ⟨fun hv => h.1 (hle.views hv), fun hc => h.2.1 (hle.cells hc), fun hs => h.2.2.1 (hle.shares hs),
-    fun hd => h.2.2.2.1 (by rw [hle.2]; exact hd),
-    fun hv => h.2.2.2.2 (hle.views hv)⟩
+    fun hd => h.2.2.2.1 (by rw [Cross.drops_eq_of_tag hle.2]; exact hd),
+    fun hv => h.2.2.2.2.1 (hle.views hv),
+    fun hl => h.2.2.2.2.2 ((hle.lent_eq (.inr hl)).trans hl)⟩
 
 /-- A3.4: an `Atomic`'s operations (`stdlib/std/atomic.nu`), each one
     `nurl_atomic_i64_*` (`__ATOMIC_SEQ_CST`) on the word. -/
@@ -1401,6 +1445,9 @@ inductive Rhs where
                                             -- name: read (`inp`) or changed (`inout b`)
   | arcNew (t : Ty) (y : Var)  -- A3.1: `arc_new`: `y`'s value (a `t`) moves into a fresh block
   | arcClone (a : Var)         -- A3.1: `arc_clone`: a new share of the block `a` shares
+  | dup (y : Var)              -- AGORA-1319: a copy of the `lent` package `y` (nurlc's
+                               -- `nurl_closure_clone`, a captured closure): an owner of
+                               -- nothing, holding what `y` holds, `y` left as it is
   | arcGet (a : Var)           -- A3.1: `arc_get`: the payload of `a`'s block, lent
   | lockNew (t : Ty) (y : Var) -- A3.2: `locked_new`: `y`'s value (a `t`) moves into a fresh lock block
   | lockClone (a : Var)        -- A3.2: `Locked_share`: a new share of the lock block `a` shares

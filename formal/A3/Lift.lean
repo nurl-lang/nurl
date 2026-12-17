@@ -168,6 +168,7 @@ theorem EvalR.lift {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | lockNew h1 hfr hck => exact EvalR.lockNew (TakeVal.lift h1 a2) hfr hck
   | cellNew h1 hfr hck => exact EvalR.cellNew (TakeVal.lift h1 a2) hfr hck
   | arcClone hy => exact EvalR.arcClone hy
+  | dup hy => exact EvalR.dup hy
   | lockClone hy => exact EvalR.lockClone hy
   | cellClone hy ho => exact EvalR.cellClone hy ho
   | atomic hy hk h1 h2 hnv => exact EvalR.atomic hy hk (Eval.lift h1 a2) (Eval.lift h2 a2) hnv

@@ -65,6 +65,7 @@ theorem _root_.A2.Cross.Fits.fn_hasGuard {q : Cross} {te : Ty} {cs : List (Var Ã
     (hq : q.Fits te cs) (h : te.hasGuard = true) (ms : List Nat) : (Ty.fn ms q).hasGuard = true := by
   cases q with
   | any => rfl
+  | lent => rfl
   | _ => rw [hq.guard rfl] at h; cases h
 
 /-- A share of a read guard lies only in a tree of a type that holds a

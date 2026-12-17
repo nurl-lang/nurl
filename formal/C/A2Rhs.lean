@@ -213,6 +213,13 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
             setE (kill .replace false y Γ) y { E with live := false, dtor := false })
         else none
     | none => none
+  -- AGORA-1319: a copy of an owned `lent` package, holding what it holds
+  | .dup y => match liveE2 Γ y with
+    | some E => match E.ty with
+      | .fn ms .lent => if E.mode == .own then
+          some (⟨.fn ms .lent, .own, true, [], E.held, false, false, false, false⟩, Γ) else none
+      | _ => none
+    | none => none
   | _ => none
 
 theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry} {Γ1 : Ctx}
@@ -348,6 +355,18 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         cases h
         exact .fold hy hl (canDoB2_sound hcd) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd) hmu hok heq
           (ownFreeB_sound ho)
+      · cases h
+    · cases h
+  | dup y =>
+    simp only [inferRhs2] at h
+    split at h
+    · rename_i E0 hE0
+      obtain ⟨hy, hl⟩ := liveE2_some hE0
+      split at h
+      · rename_i ms hty
+        split at h
+        · rename_i hm; cases h; exact .dup hy hl hty (by simpa using hm)
+        · cases h
       · cases h
     · cases h
   | _ => simp [inferRhs2] at h

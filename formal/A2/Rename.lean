@@ -3743,6 +3743,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       rw [hty]
       cases q with
       | any => rw [hle.any_eq]; exact List.Subset.refl _
+      | lent => rw [← hle.lent_eq (.inl rfl)]; exact List.Subset.refl _
       | _ => simp [ownHeld, Ty.holdsView]
     refine EntryWeaker.mk' (by simp [liftE]) (by simp [liftE, liftMode]) (by simp) (by simp [liftE])
       (fun h' => by simp [Mode.ownSlot] at h') ?_
@@ -4280,6 +4281,24 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       fun x => S.subE_weaker (E := ⟨.arc t, .own, true, [], [], false, false, false, false⟩) ?_⟩
     exact EntryWeaker.mk' (by simp [liftE]) (by simp [liftE, liftMode]) (by simp) (by simp [liftE])
       (fun h' => by simp [Mode.ownSlot] at h') (by simp)
+  | @dup y Ey ms hy hl hty hm =>
+    have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+    have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
+    have hrb : Ey.mode ≠ .rootb := by rw [hm]; simp
+    refine ⟨_, RhsT.dup hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty y hrb]; exact hty)
+      (by rw [subE_mode, liftE_mode y hrb, hm]; rfl),
+      fun x => S.subE_weaker (E := ⟨.fn ms .lent, .own, true, [], (S.liftE y Ey).held, false, false, false, false⟩) ?_⟩
+    refine EntryWeaker.mk' (by simp [liftE]) (by simp [liftE, liftMode]) (by simp) (by simp [liftE])
+      (fun h' => by simp [Mode.ownSlot] at h') ?_
+    simp only [liftE, hm, reduceCtorEq, ↓reduceIte, Mode.ownSlot]
+    intro d hd
+    rcases List.mem_append.mp hd with hd | hd
+    · exact List.mem_append_left _ hd
+    · have hA : S.heldA ⟨.fn ms .lent, .own, true, [], Ey.held, false, false, false, false⟩ = S.A := by
+        simp [heldA]
+      rw [hty] at hd
+      refine List.mem_append_right _ ?_
+      rw [hA]; exact ownHeld_sub_mono (S.heldA_sub Ey) hd
   | @atomic op a e1 e2 Ea ha hl ht he1 he2 =>
     have hpv : S.isPi a = false := hvs a (by simp [Rhs.vars])
     have hc := canon_some h ha hpv

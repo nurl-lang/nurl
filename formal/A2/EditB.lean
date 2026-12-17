@@ -1382,7 +1382,7 @@ theorem DSH_viewIn {n n' : Val} {s : Ty} {v : Val} (hn : ∀ σ, WFv σ n → ¬
     intro τ hw hv
     peel_dtor τ τ' hnd hw
     cases hw with
-    | pkg ha => cases hv with | pkg hv' => exact ViewIn.pkg (ih ha hv')
+    | pkg ha => cases hv with | pkg hv' hqv => exact ViewIn.pkg (ih ha hv') hqv
     | dtor => exact absurd rfl (hnd _ _)
     | mus => peel_mu
     | mup => peel_mu
@@ -1798,7 +1798,7 @@ theorem NSE_viewIn {n n' T T' : Val} (hr : Repl n n' T T') :
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
-    | pkg ha => cases hin with | pkg hin' => exact ViewIn.pkg (ih ha h hin')
+    | pkg ha => cases hin with | pkg hin' hqv => exact ViewIn.pkg (ih ha h hin') hqv
     | dtor => exact absurd rfl (hnd _ _)
     | mus => peel_mu
     | mup => peel_mu

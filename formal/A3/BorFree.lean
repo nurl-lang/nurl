@@ -110,6 +110,7 @@ theorem EvalR.borFree {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
   | lockNew h1 _ => exact ⟨((TakeVal.borFree h1 hb).1).of_st rfl, fun h => by cases h⟩
   | cellNew h1 _ => exact ⟨((TakeVal.borFree h1 hb).1).of_st rfl, fun h => by cases h⟩
   | arcClone _ => exact ⟨hb, fun h => by cases h⟩
+  | dup _ => exact ⟨hb, fun h => by cases h⟩
   | lockClone _ => exact ⟨hb, fun h => by cases h⟩
   | cellClone _ => exact ⟨hb, fun h => by cases h⟩
   | glob _ _ => exact ⟨hb, fun h => by cases h⟩
