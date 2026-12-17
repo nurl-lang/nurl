@@ -7270,8 +7270,10 @@ $ `coreir.nu`
     // own storage. The field is read through the pairs first, as a read of
     // it is (__field_temp, tested once, so the binding must be there), then
     // the right-hand side is evaluated and dropped, as a store to a scalar
-    // global's is (C.Elab's goAssign)
-    ? & & ( __eq w `assign` ) ( __has h1 `/` ) > ( __lnw m p r0 ) 2 {
+    // global's is (C.Elab's goAssign). Not in the values mode, whose term
+    // carries the numbers: a store dropped there would leave the field's
+    // old value to be read (a `store to`, as before)
+    ? & & & ( __eq w `assign` ) ( __has h1 `/` ) > ( __lnw m p r0 ) 2 ! g_tl_vals {
         : String fty \ ( __rd_ty m t h1 )
         ? ( __eq ( string_data fty ) `.int` ) {
             : Pre fpre ( __pre_new )
