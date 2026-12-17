@@ -5088,6 +5088,48 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
+    ? ( __ffi_leaf . m ir f n ) {
+        // (AGORA-1307) a foreign function of numbers alone (`__ffi_num_ar`):
+        // as a host call, the reads of its numbers, in order, then a
+        // number the model does not track. Handed anything but numbers (a
+        // literal, or a variable of a number type), or bound to other than
+        // a number, it is no such call.
+        : ~ i j 0
+        ~ < j n {
+            : s o ( __opw m t r off 3 n j )
+            ? ! | ( __isc o ) ( __is_cnum o ) {
+                ? | ! ( __vref o ) ! ( __int_ty ( __vtyd m p ( __pint_from o 1 ) `` ) ) {
+                    ^ @ !String String { F ( __u m p ( string_data ( __f1 `a foreign function of numbers (%) handed other than numbers` f ) ) ) }
+                } {}
+            } {}
+            = j + j 1
+        }
+        ? == off 2 {
+            ? ! ( __int_ty ( __vtyd m p ( __pint ( __rw m t r 0 1 ) ) `` ) ) {
+                ^ @ !String String { F ( __u m p ( string_data ( __f1 `a foreign function of numbers (%) bound to other than a number` f ) ) ) }
+            } {}
+        } {}
+        : ( Vec String ) ys ( vec_new [String] )
+        : ( Vec String ) es ( vec_new [String] )
+        = j 0
+        ~ < j n {
+            : s o ( __opw m t r off 3 n j )
+            ? ! ( __isc o ) {
+                : i y ( __fresh t )
+                : String e \ ( __operand0 m t o )
+                ( vec_push [String] ys ( __ns y ) )
+                ( vec_push [String] es e )
+            } {}
+            = j + j 1
+        }
+        : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        : ~ i k - ( vec_len [String] ys ) 1
+        ~ >= k 0 {
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( vec_at [String] ys k ) ) ( string_data ( vec_at [String] es k ) ) ( string_data st ) )
+            = k - k 1
+        }
+        ^ ( __ok st )
+    } {}
     ? & | | ( __eq f `nurl_str_int` ) ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) == n 1 {
         // a number's digits: a fresh string, the number read first
         // (AGORA-1187: a double's too, `nurl_str_float`, whose text the
@@ -10129,7 +10171,7 @@ $ `coreir.nu`
         // are, and only where that fails is it assumed. Bit 0 of its flags
         // is the library's (code it may write raw), not an `unsafe` the
         // program vouches for: the term is the IR's, checked like any.
-        ? ! ( __lib_body_whole ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) ) {
+        ? ! ( __lib_body_whole . m ir ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) ) {
             ^ @ !String String { F ( __f1 `%: a library function, assumed` ( __name m p ) ) }
         } {}
         ^ ( __fn_lean m t p )
@@ -10269,7 +10311,7 @@ $ `coreir.nu`
         = k 0
         ~ < k nall {
             : CoreFn fn ( vec_at [CoreFn] . ir fns k )
-            ? & ( vec_at [b] take k ) ( __lib_body_whole fn ) {
+            ? & ( vec_at [b] take k ) ( __lib_body_whole ir fn ) {
                 : i nl - ( vec_len [i] . fn wstart ) 1
                 : ~ i l 0
                 ~ < l nl {
@@ -10301,7 +10343,57 @@ $ `coreir.nu`
 // foreign function), past which nurlc keeps only whom the body calls
 // (core_raw_use)? Bit 0 alone says only that the library may write raw
 // code there (bck_unsafe_ctx). (C.Elab's `bodyWholeB`, under `bw`.)
-@ __lib_body_whole CoreFn fn → b { ^ & g_tl_bodies == 0 & . fn flags 6 }
+// (AGORA-1307) A foreign function the body calls does not cut it short
+// when each one it calls is a foreign function of numbers alone
+// (`__ffi_leaf`): the call is that row's construct, and the body is still
+// the IR's whole.
+@ __lib_body_whole CoreIR ir CoreFn fn → b {
+    ? | ! g_tl_bodies != 0 & . fn flags 2 { ^ F } {}
+    ? == 0 & . fn flags 4 { ^ T } {}
+    : i nw ( vec_len [String] . fn words )
+    : ~ i k 0
+    ~ < + k 2 nw {
+        ? ( __eq ( string_data ( vec_at [String] . fn words k ) ) `call` ) {
+            : s cf ( string_data ( vec_at [String] . fn words + k 1 ) )
+            ? ( __ffi_of ir cf ) {
+                ? ! ( __ffi_leaf ir cf ( __pint ( string_data ( vec_at [String] . fn words + k 2 ) ) ) ) { ^ F } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// (AGORA-1307) Is `f` a foreign function the program declares (its
+// summary's `ffi=1`: nurlc holds no body of it)?
+@ __ffi_of CoreIR ir s f → b {
+    : i si ( core_sum_index ir f )
+    ? < si 0 { ^ F } {}
+    : CoreSum sm ( vec_at [CoreSum] . ir sums si )
+    : i k ( core_sum_key sm `ffi` )
+    ? < k 0 { ^ F } {}
+    ^ ( __eq ( string_data ( vec_at [String] . sm vals k ) ) `1` )
+}
+
+// (AGORA-1307) The foreign functions of numbers alone (B.summaryTable's
+// `assumed` rows of them): the C library's mathematics (libm) and the C
+// runtime's clocks and deterministic exp/log. Each reads the numbers it
+// is handed and answers a number; it reads or writes no memory of the
+// program's, keeps nothing and allocates nothing. Its operand count;
+// -1: none of them. (C.Elab's `ffiNumB`.)
+@ __ffi_num_ar s f → i {
+    ? | | | | | ( __eq f `sqrt` ) ( __eq f `fabs` ) ( __eq f `floor` ) ( __eq f `ceil` ) ( __eq f `round` ) ( __eq f `rint` ) { ^ 1 } {}
+    ? | | | | | ( __eq f `log` ) ( __eq f `exp` ) ( __eq f `sin` ) ( __eq f `cos` ) ( __eq f `tan` ) ( __eq f `trunc` ) { ^ 1 } {}
+    ? | | | | | ( __eq f `cbrt` ) ( __eq f `log2` ) ( __eq f `log10` ) ( __eq f `erf` ) ( __eq f `erfc` ) ( __eq f `nurl_det_exp` ) { ^ 1 } {}
+    ? ( __eq f `nurl_det_log` ) { ^ 1 } {}
+    ? | | ( __eq f `pow` ) ( __eq f `atan2` ) ( __eq f `hypot` ) { ^ 2 } {}
+    ? | ( __eq f `nurl_monotonic_ns` ) ( __eq f `nurl_realtime_ns` ) { ^ 0 } {}
+    ^ -1
+}
+
+// (AGORA-1307) Is a call of `f` with `n` operands one of a foreign
+// function of numbers alone?
+@ __ffi_leaf CoreIR ir s f i n → b { ^ & ( __ffi_of ir f ) == n ( __ffi_num_ar f ) }
 
 // (AGORA-1305) Library function `p`'s stub, made from its header
 // (`__lib_hdr`), its whole body put back after.
@@ -10471,7 +10563,7 @@ $ `coreir.nu`
             // (AGORA-1305: one whose body the IR holds whole keeps it, for the
             // translation to try; where that fails, or to probe its stub,
             // its header stands in, `__lib_hdr`)
-            ? & ( vec_at [b] take k ) ! ( __lib_body_whole ( vec_at [CoreFn] . ir fns k ) ) {
+            ? & ( vec_at [b] take k ) ! ( __lib_body_whole ir ( vec_at [CoreFn] . ir fns k ) ) {
                 : CoreFn sf ( __lib_calls ( vec_at [CoreFn] . ir fns k ) names )
                 : b _s ( vec_set [CoreFn] . ir fns k sf )
             } {}
@@ -10653,7 +10745,7 @@ $ `coreir.nu`
                 : i nexp0 ( vec_len [String] . ts expanding )
                 : i nrv0 ( vec_len [b] . ts rvhit )
                 // (AGORA-1305: one whose whole body it keeps, from its header)
-                : b whole ( __lib_body_whole ( vec_at [CoreFn] . . mm ir fns ( __cf mm q ) ) )
+                : b whole ( __lib_body_whole . mm ir ( vec_at [CoreFn] . . mm ir fns ( __cf mm q ) ) )
                 : !String String qr ? whole ( __lib_stub_hdr mm ts q `a library function, assumed` sstubs ) ( __fn_stub mm ts q `a library function, assumed` sstubs )
                 ?? qr {
                     T _l → {}
@@ -10770,7 +10862,7 @@ $ `coreir.nu`
         : ~ b rawlib F
         : ~ i qb 0
         ~ < qb ( vec_len [i] . mm prog ) {
-            ? & ( __sw ( __file mm qb ) `stdlib/` ) ! ( __lib_body_whole ( vec_at [CoreFn] . . mm ir fns ( __cf mm qb ) ) ) { = rawlib T } {}
+            ? & ( __sw ( __file mm qb ) `stdlib/` ) ! ( __lib_body_whole . mm ir ( vec_at [CoreFn] . . mm ir fns ( __cf mm qb ) ) ) { = rawlib T } {}
             = qb + qb 1
         }
         ? rawlib {
