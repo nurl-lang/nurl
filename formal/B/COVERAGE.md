@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 32, of which 26 hold raw code; with at least one named function: 29; with none: 3.
-- **Functions in those files**: 1424; named in `formal/B/`: 273.
+- **Files listed**: 32, of which 26 hold raw code; with at least one named function: 30; with none: 2.
+- **Functions in those files**: 1423; named in `formal/B/`: 274.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -36,7 +36,7 @@ function has no model at all.
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | yes | 23 | 18 | 5 |
-| `stdlib/std/float.nu` | no | 28 | 0 | 28 |
+| `stdlib/std/float.nu` | no | 27 | 1 | 26 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
@@ -151,9 +151,9 @@ Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`, `
 
 ## `stdlib/std/float.nu`
 
-Named: none.
+Named: `float_parse`.
 
-Not named: `float_abs`, `float_sqrt`, `float_floor`, `float_ceil`, `float_round`, `float_round_even`, `float_log`, `float_exp`, `float_sin`, `float_cos`, `float_tan`, `float_pow`, `float_atan2`, `float_trunc`, `float_cbrt`, `float_erf`, `float_erfc`, `float_hypot`, `float_log2`, `float_log10`, `float_sign`, `float_is_nan`, `float_is_inf`, `float_nan`, `float_inf`, `__atof_into`, `float_parse`, `float_to_string`.
+Not named: `float_abs`, `float_sqrt`, `float_floor`, `float_ceil`, `float_round`, `float_round_even`, `float_log`, `float_exp`, `float_sin`, `float_cos`, `float_tan`, `float_pow`, `float_atan2`, `float_trunc`, `float_cbrt`, `float_erf`, `float_erfc`, `float_hypot`, `float_log2`, `float_log10`, `float_sign`, `float_is_nan`, `float_is_inf`, `float_nan`, `float_inf`, `float_to_string`.
 
 ## `stdlib/std/fs.nu`
 

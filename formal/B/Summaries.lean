@@ -3393,6 +3393,23 @@ theorem nurl_argv_count_refines : Refines (fun a => .letv a.x (.expr .any) a.res
     nurlArgvCountOp argcPost :=
   ⟨fun P a m n hx => ⟨n, _, rfl, anyBound_run P a m hx 0, 0, rfl⟩⟩
 
+/-- (AGORA-1310) `nurl_is_nan` / `nurl_is_inf` (`runtime_core.c`): `isnan` /
+    `isinf` of the double it is handed, 1 or 0; nothing of the heap read or
+    changed. Its state is that answer. -/
+def nurlIsNanOp (_ : Operands) (n : Nat) : Option Nat := some n
+def nurlIsInfOp (_ : Operands) (n : Nat) : Option Nat := some n
+
+/-- `nurl_is_nan`, against A2's step: a number A2 does not track, the heap
+    unchanged (its operand read by a statement before this one). -/
+theorem nurl_is_nan_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) argcPre
+    nurlIsNanOp argcPost :=
+  ⟨fun P a m n hx => ⟨n, _, rfl, anyBound_run P a m hx 0, 0, rfl⟩⟩
+
+/-- `nurl_is_inf`, against A2's step: as `nurl_is_nan`'s. -/
+theorem nurl_is_inf_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) argcPre
+    nurlIsInfOp argcPost :=
+  ⟨fun P a m n hx => ⟨n, _, rfl, anyBound_run P a m hx 0, 0, rfl⟩⟩
+
 /-! ### `nurl_str_to_int` (AGORA-1170)
 
 `stdlib/core/string.nu`'s `nurl_str_to_int`, NURL code since AGORA-1170 (it
@@ -3601,6 +3618,10 @@ def summaryTable : List SummaryRow := [
     "C runtime (stdlib/runtime_core.c): one fresh block, through nurl_alloc, of a line of stdin and a NUL (only the NUL at the end of input), the text its bytes up to the first NUL; every other block as it was", .proved (.of nurl_read_line_refines)⟩,
   ⟨"nurl_argv_count", false, "(.letv x (.expr .any) rest)", "B.nurl_argv_count_refines", .proved,
     "C runtime (stdlib/runtime_core.c): the number of arguments the process was given, heap unchanged", .proved (.of nurl_argv_count_refines)⟩,
+  ⟨"nurl_is_nan", false, "(.letv x (.expr .any) rest)", "B.nurl_is_nan_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): isnan of the double it is handed, 1 or 0, heap unchanged (its operand read by a statement before this one)", .proved (.of nurl_is_nan_refines)⟩,
+  ⟨"nurl_is_inf", false, "(.letv x (.expr .any) rest)", "B.nurl_is_inf_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): isinf of the double it is handed, 1 or 0, heap unchanged (its operand read by a statement before this one)", .proved (.of nurl_is_inf_refines)⟩,
   ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat3_refines", .proved,
     "stdlib/core/string.nu over libc strlen/memcpy: three texts read in bounds; a fresh NUL-terminated block of all three, or the shared empty string; sources intact (each argument is read by a statement before this one)", .proved (.of nurl_str_cat3_refines)⟩,
   ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat4_refines", .proved,
@@ -3646,7 +3667,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/ext/canvas.nu over the C runtime's host device: reads the Vec it is lent, for the call alone (the host keeps nothing)", .assumed⟩,
   ⟨"audio_out_push", false, "(.letv _ (.expr (.len v)) rest)", "—", .assumed,
     "stdlib/ext/audio_out.nu over the C runtime's host device: reads the Vec it is lent, for the call alone (the host keeps nothing)", .assumed⟩,
-  -- Foreign functions of numbers alone (28 assumed, AGORA-1307: C.Elab.ffiNumB), each a
+  -- Foreign functions of numbers alone, and of a text and numbers (30 assumed, AGORA-1307, AGORA-1308, AGORA-1310: C.Elab.ffiNumB, C.Elab.ffiTextB), each a
   -- call of a function the program declares foreign (its summary's `ffi=1`)
   ⟨"sqrt", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "libm (stdlib/std/float.nu declares it): the square root of its double(s); numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
@@ -3702,6 +3723,10 @@ def summaryTable : List SummaryRow := [
     "C runtime (stdlib/runtime_ffi.c, unikernel/runtime_bare.c): 1 when every thread is a coroutine on one vCPU, else 0; a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
   ⟨"nurl_fiber_sleep_ms", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "C runtime (stdlib/runtime_ffi.c, unikernel/runtime_bare.c): parks the running fiber (or the cooperative main context) on the timer wheel for its number of milliseconds and answers 0; the scheduler runs other fibers meanwhile, each its own thread of the program; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
+  ⟨"nurl_float_scanned", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "C runtime (stdlib/runtime_core.c): the value the thread's last nurl_float_parse_strict read; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
+  ⟨"nurl_float_parse_strict", false, "(.letv x (.expr .any) rest) [reads its text]", "—", .assumed,
+    "C runtime (stdlib/runtime_core.c): float_parse's strict parse of its text, read up to its NUL and no further (spaces and tabs around the number allowed); answers 0, 1 (empty) or 2 (no number, garbage, out of range), the value kept in a slot of the thread's own; no memory of the program's written, nothing kept or allocated", .assumed⟩,
   ⟨"nurl_realtime_ns", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "C runtime: CLOCK_REALTIME in nanoseconds; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩
 ]

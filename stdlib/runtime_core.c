@@ -2402,6 +2402,37 @@ double nurl_fast_atof_ex(const char *p, long long len, long long *out) {
     return v;
 }
 
+/* `float_parse` (std/float.nu), strict, in one pass over a text up to its
+ * NUL: 0 when the whole text is a number, with spaces or tabs around it
+ * allowed; 1 when it is empty or only spaces and tabs; 2 when anything
+ * else is there, or nothing parses as a number, or its value is out of
+ * range (overflow to ±inf, or an underflow below the smallest normal:
+ * strtod's ERANGE). The value read waits in this thread's slot for
+ * `nurl_float_scanned`, which the caller asks next with no code of its own
+ * between: no out-pointer, so the NURL side hands C no memory to write,
+ * and nothing is read past the NUL (nurl-cert: a foreign function of a
+ * text and numbers alone, an `assumed` row of B.summaryTable). */
+static __thread double nurl__float_scanned = 0.0;
+
+long long nurl_float_parse_strict(const char *p) {
+    nurl__float_scanned = 0.0;
+    if (!p) return 1;
+    long long pre = 0;
+    while (p[pre] == ' ' || p[pre] == '\t') pre++;
+    if (!p[pre]) return 1;
+    long long n = pre + (long long)strlen(p + pre);
+    long long used = 0;
+    int range = 0;
+    double v = nurl__atof_core(p + pre, n - pre, &used, &range);
+    if (used <= 0 || range) return 2;
+    for (long long k = pre + used; k < n; k++)
+        if (p[k] != ' ' && p[k] != '\t') return 2;
+    nurl__float_scanned = v;
+    return 0;
+}
+
+double nurl_float_scanned(void) { return nurl__float_scanned; }
+
 /* First-occurrence offset of needle in hay[0..hlen), or -1 if absent.
  * Empty needle returns 0. Beats glibc memmem on short inputs by
  * skipping its Two-Way preprocessing. */
