@@ -110,36 +110,15 @@ $ `stdlib/std/async_ffi.nu`
     ^ / ( nurl_monotonic_ns ) 1000000
 }
 
-// Blocking `nanosleep` loop — retries on EINTR with the remaining
-// time the kernel wrote into the second timespec. Negative / zero ms is
-// a no-op. The remainder becomes the next request, so EINTR retries
-// preserve the unslept time.
-@ __sleep_ms_blocking i ms → v {
-    ? > ms 0 {
-        : i secs / ms 1000
-        : i ms_rem - ms * secs 1000
-        : ~ Timespec req @ Timespec { secs * ms_rem 1000000 }
-        : ~ Timespec rem @ Timespec { 0 0 }
-        : ~ b done F
-        ~ ! done {
-            : i32 rc ( nanosleep req rem )
-            ? == rc 0 {
-                = done T
-            } {
-                : i e ( nurl_errno_get )
-                ? != e ( posix_const `EINTR` ) {
-                    // Any non-EINTR failure (EINVAL, EFAULT) is a programmer
-                    // bug, not a transient — stop retrying rather than
-                    // spin-loop. The remaining sleep is lost; callers that
-                    // care should not feed in bogus durations.
-                    = done T
-                } {
-                    = req rem
-                }
-            }
-        }
-    } {}
-}
+// The runtime's sleep: `nurl_sleep_ms` (stdlib/runtime_ffi.c, and the
+// freestanding runtime's own) parks on the timer wheel on a fiber or on a
+// cooperative runtime, and on a plain OS thread runs the blocking
+// `nanosleep` loop, retried on EINTR with the remainder the kernel wrote.
+// A count <= 0 sleeps not at all there. Always 0. Answered in one call of
+// numbers, as `nurl_monotonic_ns` is: the timespecs are the runtime's
+// own, so no caller hands C memory of its own, and sleep_ms is safe code
+// (AGORA-1307's foreign functions of numbers alone).
+& `c` @ nurl_sleep_ms i ms → i
 
 // Context-aware sleep: when called from inside a fiber, parks on
 // the async runtime's timer wheel so the worker pthread keeps
@@ -156,18 +135,9 @@ $ `stdlib/std/async_ffi.nu`
 // and then connects gets its connection REFUSED, because the server
 // never ran and never bound. The runtime's own fiber sleep already
 // handles the main context correctly (it runs whatever is runnable
-// while the clock catches up); it was simply never reached from there.
+// while the clock catches up); `nurl_sleep_ms` routes there.
 @ sleep_ms i ms → v {
-    : i fcur ( nurl_fiber_current )
-    ? != fcur 0 {
-        : i unused ( nurl_fiber_sleep_ms ms )
-        ^
-    } {}
-    ? != ( nurl_runtime_is_cooperative ) 0 {
-        : i unused2 ( nurl_fiber_sleep_ms ms )
-        ^
-    } {}
-    ( __sleep_ms_blocking ms )
+    : i unused ( nurl_sleep_ms ms )
 }
 
 @ elapsed_ms_since i t0 → i {

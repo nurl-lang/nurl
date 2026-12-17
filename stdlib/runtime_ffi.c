@@ -8691,6 +8691,33 @@ long long nurl_reactor_wait_write(long long fd, long long timeout_ms);
 long long nurl_runtime_is_cooperative(void) { return 0; }
 
 long long nurl_fiber_sleep_ms(long long ms);
+long long nurl_fiber_current(void);
+
+/* `sleep_ms` (std/time.nu), answered by the runtime: on a fiber, or on a
+ * runtime that multiplexes everything onto this thread, park on the
+ * timer wheel (nurl_fiber_sleep_ms runs whatever is runnable meanwhile);
+ * on a plain OS thread, nanosleep, retried on EINTR with the remainder the
+ * kernel wrote, until the time is slept (any other failure ends it; a
+ * count <= 0 sleeps not at all). Numbers in, a number out: the timespecs
+ * are this frame's own, so the NURL side hands C no memory — the call is
+ * a foreign function of numbers alone (nurl-cert's `__ffi_num_ar`, an
+ * `assumed` row of B.summaryTable), where the loop over `nanosleep`
+ * through two `inout Timespec`s made every caller of it raw. Always 0. */
+long long nurl_sleep_ms(long long ms) {
+    if (nurl_fiber_current() != 0 || nurl_runtime_is_cooperative() != 0) {
+        (void)nurl_fiber_sleep_ms(ms);
+        return 0;
+    }
+    if (ms <= 0) return 0;
+    struct timespec req, rem;
+    req.tv_sec = (time_t)(ms / 1000);
+    req.tv_nsec = (long)(ms % 1000) * 1000000L;
+    while (nanosleep(&req, &rem) != 0) {
+        if (errno != EINTR) break;
+        req = rem;
+    }
+    return 0;
+}
 
 /* The reactor is built on the fiber primitives, so it lives or dies with
  * them — one macro, not a second copy of the platform condition. */

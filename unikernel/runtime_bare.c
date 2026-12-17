@@ -1544,6 +1544,14 @@ long long nurl_fiber_sleep_ms(long long ms) {
     }
 }
 
+/* `sleep_ms` (std/time.nu), answered by the runtime as the hosted one
+ * answers it: this runtime is cooperative, so every sleep parks on the
+ * timer wheel, `nurl_fiber_sleep_ms` above. Always 0. */
+long long nurl_sleep_ms(long long ms) {
+    (void)nurl_fiber_sleep_ms(ms);
+    return 0;
+}
+
 /* ── §12b  The socket seam's two questions ────────────────────────
  *
  * A blocking socket read has no kernel to hand the CPU to. The wait
