@@ -1461,6 +1461,9 @@ example : argvCountB = bytesOf "nurl_argv_count" := by decide +kernel
 def isNanB : List Nat := [110, 117, 114, 108, 95, 105, 115, 95, 110, 97, 110]
 def isInfB : List Nat := [110, 117, 114, 108, 95, 105, 115, 95, 105, 110, 102]
 example : isNanB = bytesOf "nurl_is_nan" ∧ isInfB = bytesOf "nurl_is_inf" := by decide +kernel
+/-- (AGORA-1337) `nurl_str_get`: the byte at an index of a text, or 0. -/
+def strGetB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 103, 101, 116]
+example : strGetB = bytesOf "nurl_str_get" := by decide +kernel
 /-- (AGORA-1187) `nurl_read_file`. -/
 def readFileB : List Nat := [110, 117, 114, 108, 95, 114, 101, 97, 100, 95, 102, 105, 108, 101]
 example : readFileB = bytesOf "nurl_read_file" := by decide +kernel
@@ -1558,7 +1561,7 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x6c72756e, [printlnB, printlnIntB, strCatB, strLenB, printB, strEqB, strIntB, eprintlnB,
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB,
-    isNanB, isInfB], []),
+    isNanB, isInfB, strGetB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB,
     stringNewB, stringWithCapB, stringEqB, stringPushIntB], []),
   (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
@@ -1590,7 +1593,7 @@ example : intrinsicExact = [
     "nurl_str_eq", "nurl_str_int", "nurl_eprintln", "nurl_eprint", "nurl_print_int",
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
-    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "nurl_is_nan", "nurl_is_inf", "string_data", "string_from", "string_len",
+    "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "nurl_is_nan", "nurl_is_inf", "nurl_str_get", "string_data", "string_from", "string_len",
     "string_push_str", "string_push_char", "string_free", "string_new", "string_with_cap", "string_eq",
     "string_push_int", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
@@ -5086,6 +5089,17 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let x ← xfS x0
       readsWrap c ops (newS c x .int rest)
   else if fb == strdupB then strdupP c ops x0 rest
+  else if fb == strGetB then
+    -- (AGORA-1337) the byte at an index of a text, or 0 (no panic): as
+    -- `slice_byte`'s, the index's operand read first (a field's
+    -- projection, checked live: `operandP`), then the text's read, checked
+    -- live, then a number the model does not track (`B.nurl_str_get_refines`)
+    match ops with
+    | [o0, o1] => do
+        let (pre, _) ← operandP c o1
+        let (p0, st) ← readsWrap c [o0] (anyS x0 rest)
+        pure (p0, wrapPre pre st)
+    | _ => M.fail
   else if fb == isNanB || fb == isInfB then
     -- (AGORA-1310) the runtime's class of a double: the number read, then a
     -- number the model does not track

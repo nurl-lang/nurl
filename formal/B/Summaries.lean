@@ -3543,6 +3543,105 @@ theorem nurl_str_to_int_refines : Refines (fun a => .letv a.x (.expr .any) a.res
   obtain ⟨r, hr⟩ := strToIntM_ok ht
   exact ⟨r, _, hr, anyBound_run P a m hx 0, 0, rfl⟩
 
+/-! ### `nurl_str_get` (AGORA-1337)
+
+`stdlib/core/string.nu`'s `nurl_str_get s str i idx → i`, against A2's step.
+It answers 0 for a negative index. Otherwise it measures the text with
+libc's `strnlen` up to `idx + 1` bytes, answers 0 when the NUL comes at or
+before `idx`, and else reads the byte at `idx` (`& … 255`). The model is that
+code read for read: a bounded scan (`scanCap`) and one load. Inside a text,
+every read stays in its block, at or before its NUL. The A2 form is
+`nurl_str_to_int`'s: its operands are read by statements of their own before
+this one, and the call binds a number A2 does not track (`.any`). -/
+
+/-- libc's `strnlen` from cell `o` of block `b`, reading at most `c` cells:
+    the cells before the first 0, at most `c` of them; `none` where a read
+    would leave the block. -/
+def scanCap (h : Heap Nat) (b : Nat) : Nat → Nat → Option Nat
+  | _, 0 => some 0
+  | o, c + 1 =>
+    match h.load b o with
+    | none => none
+    | some 0 => some 0
+    | some (_ + 1) => (scanCap h b (o + 1) c).map (· + 1)
+
+/-- `strnlen` of a text, bounded by `c`, answers the lesser of `c` and the
+    text's length, reading inside its block. -/
+theorem scanCap_ok {h : Heap Nat} {b : Nat} : ∀ (c o : Nat) (src : List Nat), TextAt h b o src →
+    scanCap h b o c = some (min c src.length) := by
+  intro c
+  induction c with
+  | zero => intro o src _; simp [scanCap]
+  | succ c ih =>
+    intro o src ht
+    have hld : h.load b o = h.cell b o := by
+      obtain ⟨hl, hlt, _⟩ := ht
+      simp only [Heap.load, hl, true_and]
+      rw [ite_eq_left (by omega)]
+    cases src with
+    | nil =>
+      have h0 : h.cell b o = some 0 := by simpa using ht.2.2.2.2
+      simp [scanCap, hld, h0]
+    | cons x s =>
+      have hx : h.cell b o = some x := by
+        have := ht.2.2.1 0 (by simp)
+        rw [Nat.add_zero, List.getElem_cons_zero] at this; exact this
+      have hne : x ≠ 0 := ht.2.2.2.1 x (by simp)
+      obtain ⟨y, rfl⟩ : ∃ y, x = y + 1 := ⟨x - 1, by omega⟩
+      have hr := ih (o + 1) s ht.tail
+      simp only [scanCap, hld, hx, hr, Option.map_some, List.length_cons]
+      congr 1; omega
+
+/-- `nurl_str_get`: 0 for a negative index, else `strnlen` up to `idx + 1`,
+    then the byte at `idx` before the NUL, else 0. -/
+def strGetM (h : Heap Nat) (b o : Nat) (i : Int) : Option Int :=
+  if i < 0 then some 0 else
+  match scanCap h b o (i.toNat + 1) with
+  | none => none
+  | some n => if i.toNat < n then (h.load b (o + i.toNat)).map fun c => ((c % 256 : Nat) : Int)
+    else some 0
+
+/-- Inside a text, `nurl_str_get` does not go wrong, whatever the index. -/
+theorem strGetM_ok {h : Heap Nat} {b o : Nat} {src : List Nat} (ht : TextAt h b o src) (i : Int) :
+    ∃ r, strGetM h b o i = some r := by
+  unfold strGetM
+  by_cases hi : i < 0
+  · exact ⟨0, by simp [hi]⟩
+  · simp only [hi, ↓reduceIte, scanCap_ok _ _ _ ht]
+    by_cases hk : i.toNat < min (i.toNat + 1) src.length
+    · simp only [hk, ↓reduceIte]
+      have hk' : i.toNat < src.length := by omega
+      have hld : h.load b (o + i.toNat) = some src[i.toNat] := by
+        obtain ⟨hl, hlt, hc, _⟩ := ht
+        simp only [Heap.load, hl, true_and]
+        rw [ite_eq_left (by omega), hc _ hk']
+      rw [hld]
+      exact ⟨_, rfl⟩
+    · simp only [hk, ↓reduceIte]; exact ⟨0, rfl⟩
+
+/-- `nurl_str_get`'s state: the heap, the text it reads, and the index. -/
+structure StrGetSt where
+  h : Heap Nat
+  q : Src
+  i : Int
+
+def strGetPre (a : Operands) (m : A2.Mem) (s : StrGetSt) : Prop :=
+  m.st a.x = none ∧ TextAt s.h s.q.1.1 s.q.1.2 s.q.2
+
+def nurlStrGetOp (_ : Operands) (s : StrGetSt) : Option Int := strGetM s.h s.q.1.1 s.q.1.2 s.i
+
+def strGetPost (a : Operands) (m : A2.Mem) (_ : StrGetSt) (_ : Int) (res : A2.Res) : Prop :=
+  anyBound a m res
+
+/-- `nurl_str_get`, against A2's step (AGORA-1337): it does not go wrong,
+    every read inside the text's block, at or before its NUL; memory
+    unchanged. -/
+theorem nurl_str_get_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) strGetPre
+    nurlStrGetOp strGetPost := by
+  refine ⟨fun P a m s ⟨hx, ht⟩ => ?_⟩
+  obtain ⟨r, hr⟩ := strGetM_ok ht s.i
+  exact ⟨r, _, hr, anyBound_run P a m hx 0, 0, rfl⟩
+
 /-! ### `string_new`, `string_with_cap` and `string_eq` (AGORA-1306)
 
 An empty string's fresh buffer
@@ -4215,6 +4314,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu over libc strstr: the first offset at which the needle starts the haystack, or -1, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_find_refines)⟩,
   ⟨"nurl_str_to_int", false, "(.letv x (.expr .any) rest)", "B.nurl_str_to_int_refines", .proved,
     "stdlib/core/string.nu (NURL since AGORA-1170, was libc atoll): white space, a sign, the digits, saturated to i64; every read inside the text's block, at or before its NUL, heap unchanged (its argument is read by a statement before this one)", .proved (.of nurl_str_to_int_refines)⟩,
+  ⟨"nurl_str_get", false, "(.letv x (.expr .any) rest)", "B.nurl_str_get_refines", .proved,
+    "stdlib/core/string.nu: 0 for a negative index, else strnlen up to idx + 1 and the byte at idx before the NUL, else 0; every read inside the text's block, at or before its NUL, heap unchanged (its operands are read by statements before this one)", .proved (.of nurl_str_get_refines)⟩,
   ⟨"nurl_str_int", false, "(.letv x (.new .int) rest)", "B.nurl_str_int_refines", .proved,
     "C runtime (stdlib/runtime_core.c): one fresh block of the number's decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_int_refines)⟩,
   ⟨"nurl_str_float", false, "(.letv x (.new .int) rest)", "B.nurl_str_float_refines", .proved,

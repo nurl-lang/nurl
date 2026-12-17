@@ -2323,6 +2323,19 @@ if [ "$crc" = 0 ] && head -1 "$NC/ckc.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/closure_kept_by_a_combinator.cert/manifest.json"
 then ok "a closure kept by a combinator: copies of class lent, every function proved (AGORA-1319)"
 else bad "a closure kept by a combinator (AGORA-1319, certify rc $crc)"; head -3 "$NC/ckc.out"; fi
+# (AGORA-1337) The byte at an index of a text, `nurl_str_get`, of a struct's
+# text field at its number field: the library's proved row
+# (B.nurl_str_get_refines), the index read, the text's read checked live.
+# Every function proved by C.Elab's term, nothing assumed (before: a library
+# function assumed, and its raw reads kept the program's library calls
+# stubs).
+cp packages/nurl-cert/tests/byte_of_a_text_by_index.nu "$NC/"
+"$C" certify "$NC/byte_of_a_text_by_index.nu" "${CA[@]}" > "$NC/bti.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/bti.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/bti.out" && grep -q "term: Cert.elab" "$NC/bti.out" \
+    && ! grep -q "assumed: " "$NC/bti.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/byte_of_a_text_by_index.cert/manifest.json"
+then ok "a text's byte by index: nurl_str_get's proved row, every function proved (AGORA-1337)"
+else bad "a text's byte by index (AGORA-1337, certify rc $crc)"; head -3 "$NC/bti.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a

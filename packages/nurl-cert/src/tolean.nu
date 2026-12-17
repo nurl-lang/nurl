@@ -5376,11 +5376,13 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
-    ? & ( __eq f `slice_byte` ) == n 2 {
+    ? & | ( __eq f `slice_byte` ) ( __eq f `nurl_str_get` ) == n 2 {
         // (AGORA-1015) the byte at an index of the view, or 0 past its end
         // (no panic): the view's read, checked live, then a number the
         // model does not track (B.slice_byte_refines); the index is a number,
-        // its operand read first (a field's projection, checked live)
+        // its operand read first (a field's projection, checked live).
+        // (AGORA-1337) nurl_str_get's the same, of a text
+        // (B.nurl_str_get_refines)
         : Pre pre ( __pre_new )
         : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
@@ -10383,7 +10385,7 @@ $ `coreir.nu`
     ? | | | | | ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` ) ( __eq f `nurl_str_int` )
     ( __eq f `nurl_str_cat3` ) ( __eq f `nurl_str_cat4` ) ( __eq f `nurl_strdup` ) { ^ T } {}
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
-    ? | ( __eq f `nurl_is_nan` ) ( __eq f `nurl_is_inf` ) { ^ T } {}
+    ? | | ( __eq f `nurl_is_nan` ) ( __eq f `nurl_is_inf` ) ( __eq f `nurl_str_get` ) { ^ T } {}
     ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
     // (AGORA-1306)
     ? | | ( __eq f `string_new` ) ( __eq f `string_with_cap` ) ( __eq f `string_eq` ) { ^ T } {}
