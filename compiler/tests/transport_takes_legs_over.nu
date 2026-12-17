@@ -45,7 +45,7 @@ $ `stdlib/net/transport.nu`
     ?? ( relay_dial `127.0.0.1` ( port ) ) {
         T rc → {
             : Transport t ( transport_open @ ?SecureNode { F } @ ?RelayClient { T rc } )
-            ?? ( thread_spawn \ → v { ( transport_add_peer t ( vec_new [u] ) ) } ) { T th → { ( thread_join th ) } F _ → {} }
+            ?? ( thread_spawn \ → v { ( transport_add_peer t ( vec_new [u] ) ) } ) { T th → { ( thread_join th ) } F _ → { ( panic `thread_spawn failed` ) } }
         }
         F _ → { ( nurl_println `dial failed` ) }
     }
