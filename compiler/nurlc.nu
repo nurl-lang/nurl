@@ -6956,6 +6956,7 @@ unsafe @ __arg_param_lend_root i syms → s {
     } {}
     ? == 0 ( nurl_str_len ks ) { ^ v } {}
     : s rs ( __lend_pairs_of syms rhs_tt rhs_val T )
+    ? ( __pairs_add_in_place syms name ks rs ) { ^ v } {}
     : s ok ( nurl_sym_get2 syms name `__pljk` )
     : s orr ( nurl_sym_get2 syms name `__pljr` )
     : s z0 ( __pairs_zip ok orr )
@@ -6964,6 +6965,92 @@ unsafe @ __arg_param_lend_root i syms → s {
     ? == ( nurl_str_len z ) ( nurl_str_len z0 ) { ^ v } {}
     ( nurl_sym_set_deep syms ( nurl_str_cat name `__pljk` ) ( __pairs_unzip z F ) )
     ( nurl_sym_set_deep syms ( nurl_str_cat name `__pljr` ) ( __pairs_unzip z T ) )
+}
+
+// The pairs (`ks`, `rs`: keys and roots, one a line) that binding `name`'s
+// pairs (`__pljk` / `__pljr`) lack, added after them in place — wherever
+// in the scopes the binding's lists live, as nurl_sym_set_deep writes
+// them. T when done, F when the lists are not plain (__pairs_plain): the
+// zip, union and unzip below then decide, as before.
+//
+// (Plain lists are what that round trip gives back unchanged, so the two
+// ways give the same lists. The round trip copied the rest of each list
+// at every line and set both lists anew, each copy interned for the rest
+// of the compile: a binding given a call's value at every statement —
+// `= a ( f a )` in a function of n such — was O(n²) a statement, O(n³) in
+// all, and O(n²) in memory: 4 000 took 46 s, AGORA-1330.)
+@ __pairs_add_in_place i syms s name s ks s rs → b {
+    : s kk ( nurl_str_cat name `__pljk` )
+    : s rk ( nurl_str_cat name `__pljr` )
+    // (The binding's roots are appended to, so they must be there: not
+    // empty. A call's roots may be one empty line — a call with no
+    // arguments.)
+    : s orr ( __sym_peek syms rk )
+    ? | == 0 ( nurl_str_len orr ) ! ( __pairs_plain ( __sym_peek syms kk ) orr ) { ^ F } {}
+    ? ! ( __pairs_plain ks rs ) { ^ F } {}
+    : i kn ( nurl_str_len ks )
+    : i rn ( nurl_str_len rs )
+    : ~ i kp 0
+    : ~ i rp 0
+    ~ < kp kn {
+        : i ke ( __ha_line_end ks kp kn )
+        : i re ( __ha_line_end rs rp rn )
+        : s k ( __span_dup ks kp ke )
+        : s r ( __span_dup rs rp re )
+        = kp + ke 1
+        = rp + re 1
+        ? ! ( __pairs_hold ( __sym_peek syms kk ) ( __sym_peek syms rk ) k r ) {
+            ( nurl_sym_append_line syms kk k )
+            ( nurl_sym_append_line syms rk r )
+        } {}
+    }
+    ^ T
+}
+
+// Keys `ks` and roots `rs` that __pairs_zip / __pairs_unzip give back as
+// they are: keys not empty, with no tab and no line break at the end
+// (each key a whole line of the zip), as many lines of each (each key's
+// roots its own line; empty roots are one empty line).
+@ __pairs_plain s ks s rs → b {
+    : i kn ( nurl_str_len ks )
+    ? == 0 kn { ^ F } {}
+    ? == ( nurl_str_get ks - kn 1 ) 10 { ^ F } {}
+    ? >= ( nurl_str_find ks `\t` ) 0 { ^ F } {}
+    ^ == ( __line_count ks ) ( __line_count rs )
+}
+
+// The `\n`-separated lines of `t`, an empty one included: 1 + its breaks.
+@ __line_count s t → i {
+    : i n ( nurl_str_len t )
+    : ~ i c 1
+    : ~ i p ( __ha_line_end t 0 n )
+    ~ < p n {
+        = c + c 1
+        = p ( __ha_line_end t + p 1 n )
+    }
+    ^ c
+}
+
+// Is (`k`, `r`) one of the pairs plain lists `ks` / `rs` hold — `k` a line
+// of `ks` whose line of `rs` is `r`? (Asked of a key's line first: a
+// call's key is nearly always new.)
+@ __pairs_hold s ks s rs s k s r → b {
+    ? ! ( str_contains_line ks k ) { ^ F } {}
+    : i kn ( nurl_str_len ks )
+    : i rn ( nurl_str_len rs )
+    : i kl ( nurl_str_len k )
+    : ~ i kp 0
+    : ~ i rp 0
+    ~ < kp kn {
+        : i ke ( __ha_line_end ks kp kn )
+        : i re ( __ha_line_end rs rp rn )
+        ? == - ke kp kl {
+            ? & ( seq ( __span_dup ks kp ke ) k ) ( seq ( __span_dup rs rp re ) r ) { ^ T } {}
+        } {}
+        = kp + ke 1
+        = rp + re 1
+    }
+    ^ F
 }
 
 // Pairs held as two lists, keys `ks` and roots `rs` (one a line), as one
@@ -39424,6 +39511,40 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
         }
     }
     ( nurl_sym_def h name word )
+}
+
+// `\n` and `line` after the value of `name`, in place, wherever in the
+// scopes the name lives (nurl_sym_append_word's depth rule): a list of
+// lines that may be one empty line (mem_note_assign_lend's pairs, whose
+// roots are the empty line for a call with no arguments) takes a break
+// before every line. The name must be there: the caller asked for it.
+unsafe @ nurl_sym_append_line i h s name s line → v {
+    : s t # s h
+    : i count ( nurl_peek t 0 )
+    : *s names # *s # s ( nurl_peek t 3 )
+    : *i32 buckets # *i32 # s ( nurl_peek t 7 )
+    : *i32 prev # *i32 # s ( nurl_peek t 8 )
+    : i hn ( __sym_hash name )
+    : i bh & hn - ( nurl_peek t 6 ) 1
+    : *i32 hashes # *i32 # s ( nurl_peek t 12 )
+    : ~ i cur # i . buckets bh
+    ~ != cur 0 {
+        : i idx - cur 1
+        ? >= idx count { = cur 0 } {
+            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
+            { : *i32 lens # *i32 # s ( nurl_peek t 11 )
+                : i ol # i . lens idx
+                : i wl ( nurl_str_len line )
+                : s grown ( __sym_buf t idx + 1 wl )
+                : *u gp # *u grown
+                = . gp ol # u 10
+                ( memcpy # s + # i gp + ol 1 line + wl 1 )
+                = . lens idx ( __sym_n32 + + ol 1 wl )
+                ^ v }
+            { = cur # i . prev idx }
+        }
+    }
+    ( nurl_sym_def h name ( nurl_str_cat `\n` line ) )
 }
 
 // Index of the newest entry for `name` when it sits at the CURRENT
@@ -118052,7 +118173,7 @@ unsafe @ __clo_val_members i syms i tt s val → s {
 // A new node for closure binding `name`, with no member yet.
 // (The node list grows in place, `nodes#`: a global copied whole per node
 // was O(n²) bytes in a function's closure bindings, AGORA-1268.)
-unsafe @ __clo_node_new i syms s name → s {
+@ __clo_node_new i syms s name → s {
     : s nd ( __clo_node_mint name )
     ( nurl_sym_append_word g_clo_nodes `nodes#` nd )
     ( nurl_sym_def syms ( nurl_str_cat name `__clonode` ) nd )
