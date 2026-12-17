@@ -912,7 +912,8 @@ $ `stdlib/core/mem.nu`
 : ~ i g_f_gone_at -1  // place -> the line of the statement that first took a part out of it in this function (st_gone_add, AGORA-1118)
 : ~ i g_f_took -1  // vid -> src + 1: a call made vid the owner of what local src held, on some path of this function (takeover_source)
 : ~ i g_f_held_at -1  // (vid, loan) -> the line of the statement that first gave parameter vid a view under that loan to hold: an exit finding about what the caller's storage holds names the store (AGORA-1118)
-: ~ i g_f_readers -1  // per variable (+ g_f_nv + 1): the set of the variables a value naming a place of it was given to (eng_handover)
+: ~ i g_f_readers -1  // per variable (+ g_f_nv + 1): the set of the variables a value naming a place of it was given to (eng_handover): a set's id, or -2 - a word vector of them past READERS_SQ_MAX (__readers_add)
+: ~ i g_f_readers_wvs -1  // the word vectors g_f_readers holds for this function, released at the next one's start
 : ~ i g_f_readers_over 0  // 1: a place's variable was out of that range - every variable may read every one
 : ~ i g_f_links -1  // (reader, variable) → the offset of the first statement codegen links the reader to the variable at: a `let`, or `=` by name (eng_handover, agora #881, #886)
 : ~ i g_f_alias_over 0  // 1: a place's variable was out of that range - every variable counts as aliased
@@ -14744,7 +14745,8 @@ unsafe @ eng_keep_fn → v {
     ? < g_f_aliased 0 { = g_f_aliased ( wv_new ) } {}
     ( wv_fill g_f_aliased + * g_f_nv 2 2 0 )
     = g_f_alias_over 0
-    ? < g_f_readers 0 { = g_f_readers ( wv_new ) } {}
+    ? < g_f_readers 0 { = g_f_readers ( wv_new ) = g_f_readers_wvs ( wv_new ) } {}
+    ( __readers_drop )
     ( wv_fill g_f_readers + * g_f_nv 2 2 0 )
     = g_f_readers_over 0
     ? >= g_f_links 0 { ( wv_drop g_f_links ) } {}
@@ -15086,15 +15088,76 @@ unsafe @ eng_keep_fn → v {
     ~ < k ( sq_len alias ) {
         : i slot + + ( pl_var ( sq_at alias k ) ) g_f_nv 1
         ? & >= slot 0 < slot n {
-            : i rs ( wv_at g_f_readers slot )
-            ? ! ( sq_has rs vid ) { ( wv_put g_f_readers slot ( sq_add rs vid ) ) } {}
+            ( __readers_add slot vid )
         } { = g_f_readers_over 1 }
         = k + k 1
     }
 }
 
+// `vid` joins the readers in `slot` of g_f_readers, a set: ascending,
+// each variable once. A small set is an interned one, grown by `sq_add`.
+// Past READERS_SQ_MAX words it is a word vector: `sq_add` copies the
+// whole set and keeps the copy in the sequence store for the rest of the
+// function, which for the views of one binding was O(n²) time and memory
+// - 2.16 GB at 8 000, AGORA-1318. A new reader is nearly always the newest
+// variable, an append to the vector; one older than the last is put in its
+// place, found by halving.
+: i READERS_SQ_MAX 16
+
+@ __readers_add i slot i vid → v {
+    : i e ( wv_at g_f_readers slot )
+    ? >= e 0 {
+        ? ( sq_has e vid ) { ^ } {}
+        ? < ( sq_len e ) READERS_SQ_MAX { ( wv_put g_f_readers slot ( sq_add e vid ) ) ^ } {}
+        : i h ( wv_new )
+        ( sq_to_wv e h )
+        ( wv_push g_f_readers_wvs h )
+        ( wv_put g_f_readers slot - -2 h )
+        ( __readers_insert h vid )
+        ^
+    } {}
+    ( __readers_insert - -2 e vid )
+}
+
+// `vid` put in its place in the ascending word vector `h` (not 0 words
+// long), unless it is there.
+@ __readers_insert i h i vid → v {
+    : i n ( wv_len h )
+    : i last ( wv_at h - n 1 )
+    ? > vid last { ( wv_push h vid ) ^ } {}
+    ? == vid last { ^ } {}
+    // (the first place whose word is not below `vid`)
+    : ~ i lo 0
+    : ~ i hi - n 1
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < ( wv_at h mid ) vid { = lo + mid 1 } { = hi mid }
+    }
+    ? == ( wv_at h lo ) vid { ^ } {}
+    ( wv_push h last )
+    : ~ i k - n 1
+    ~ > k lo {
+        ( wv_put h k ( wv_at h - k 1 ) )
+        = k - k 1
+    }
+    ( wv_put h lo vid )
+}
+
+// The readers' word vectors of the function read before are released: a
+// function's slots start empty (eng_fn_begin).
+@ __readers_drop → v {
+    : i n ( wv_len g_f_readers_wvs )
+    : ~ i k 0
+    ~ < k n {
+        ( wv_drop ( wv_at g_f_readers_wvs k ) )
+        = k + k 1
+    }
+    ( wv_trunc g_f_readers_wvs 0 )
+}
+
 // The variables a value naming a place of `vid` was given to in this
-// function, as a set; -1 when that is not known (every variable may be).
+// function: a set's id, or -2 - a word vector of them, ascending
+// (__readers_add); -1 when that is not known (every variable may be).
 @ av_var_readers i vid → i {
     ? | < g_f_readers 0 != 0 g_f_readers_over { ^ -1 } {}
     : i slot + + vid g_f_nv 1
@@ -20599,12 +20662,16 @@ unsafe @ eng_byte s w i k → i {
     // (no value names a place of the variable: no binding reads it; one
     // does only if it was given such a value in this function, in the
     // order of the variables)
+    // (The walk below adds no new reader of `pv`: the one reader it gives
+    // a value naming a place - of `first`, a reader of `pv` - is itself a
+    // reader of `pv`. So the vector it walks does not change under it.)
     : i rd ( av_var_readers pv )
-    : i nrd ? < rd 0 g_f_nv ( sq_len rd )
+    : i rv ? < rd -1 - -2 rd -1
+    : i nrd ? == rd -1 g_f_nv ? >= rv 0 ( wv_len rv ) ( sq_len rd )
     : ~ i ri ? & aliased ! iop 0 nrd
     : ~ i vid 0
     ~ < ri nrd {
-        = vid ? < rd 0 ri ( sq_at rd ri )
+        = vid ? == rd -1 ri ? >= rv 0 ( wv_at rv ri ) ( sq_at rd ri )
         : i av ( st_av st vid )
         // (most values name no place: asked first, the rest is not read)
         : i alias ? == av 0 0 ( av_alias av )
