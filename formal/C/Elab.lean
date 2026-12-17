@@ -6028,31 +6028,85 @@ def goEval (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more :
   let r ← g c false rest tail
   evalRest c h1 more r
 
+/-- (AGORA-1323) A number stored into a field of a struct binding the
+    function owns (kind 1) or takes `inout` (flag 2), the translator's
+    `__fstore_field`: the place's root, the field's index, the struct's
+    number of fields (two at least: one field is the struct itself) and the
+    right-hand side (`scalar` or `use`). The struct's type is no type with
+    a destructor, nor one of the library's, and the field's A2 type `.int`. -/
+def fstoreAt (c : Ctx) (h1 : W) (more : List W) : Option (Nat × Nat × Nat × W × List W) := do
+  let (h2, more2) ← (match more with | h2 :: m2 => some (h2, m2) | [] => none)
+  if !(h2 == kScalar || h2 == kUse) then none
+  let (b, i, n, t, _) ← fieldAt c.cl c.rvars h1
+  let kd ← c.kind b
+  if !(kd == 1 || (kd == 0 && bitB (c.flags b) 1)) then none
+  let bt := tyD c.rvars b kEmpty
+  if (c.cl.dtorF bt).isSome || libTyB c.cl.tyls bt || n < 2 then none
+  if fieldTy t i n != some .int then none
+  pure (b, i, n, h2, more2)
+
+/-- (AGORA-1323) The translator's `__fstore_chain`: the struct in A2
+    variable `y`, of `n` fields nested in pairs to the right, taken apart
+    down to field `k` (`unpair`, each piece fresh: a, then the rest), the
+    field given a number the model does not track (`.any`), the pairs made
+    again from the inside out and assigned to `y`: A2's field replaced in
+    place. Fresh in the translator's order: the pieces, the new value, then
+    the pairs innermost first. -/
+def fstoreChain (y k n : Nat) : M Stmt := do
+  let last := k + 2 ≤ n
+  let m := if last then k + 1 else n - 1
+  let ar ← (List.range m).mapM fun _ => do
+    let a ← M.fresh
+    let r ← M.fresh
+    pure (a, r)
+  let av := ar.map (·.1)
+  let rv := y :: ar.map (·.2)
+  let v ← M.fresh
+  let q0 ← M.fresh
+  let inner : Rhs := if last then .pair v (rv.getD (k + 1) 0) else .pair (av.getD (n - 2) 0) v
+  let cnt := if last then k else n - 2
+  let (qs, ql) ← (List.range cnt).reverse.foldlM (fun (acc : List (Nat × Rhs) × Nat) jj => do
+      let qn ← M.fresh
+      pure (acc.1 ++ [(qn, .pair (av.getD jj 0) acc.2)], qn)) ([(q0, inner)], q0)
+  let body := qs.foldr (fun (q, r) b => .letv q r b) (.assign y (.var ql))
+  pure ((List.range m).foldr (fun jj b => .unpair (rv.getD jj 0) (av.getD jj 0) (rv.getD (jj + 1) 0) b)
+    (.letv v (.expr .any) body))
+
 /-- `assign h1 more…`. -/
 def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more : List W) : M Stmt := do
-  -- (a closure is given no other value: the translator's check,
-  -- before a store to a `void` is passed over)
-  if (match more with | kUse :: m => cloCopied c m true | _ => false) then M.fail
-  -- (AGORA-1102) a store to a scalar global (`assign c rhs`), a
-  -- relaxed atomic A2 never tracks (CLAIM.md A3.6): the right-hand
-  -- side evaluated and dropped, as `eval`
-  if h1 == kC then
-    match more with
-    | h2 :: more2 =>
-      let r ← g c false rest tail
-      evalRest c h2 more2 r
-    | [] => M.fail
-  else
-  let y ← M.lift (vref h1)
-  if (lastVar c.rvars y).map (·.2.2.2) == some kVoid then g c false rest tail
-  -- (step 8) a destructor binding is given no other value
-  else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
-  -- (AGORA-1116) nor is an owner a value a binding holds without owning it
-  else if ownerGivenUnowned c y more then M.fail
-  else do
-    let (pre, rv, cps, x2) ← asgPre c y more
+  -- (AGORA-1323) a number stored into a struct's field: the right-hand
+  -- side evaluated first, in a scope of its own, then the field replaced
+  -- in place (`fstoreChain`), before the rest
+  match fstoreAt c h1 more with
+  | some (y, k, n, h2, more2) => do
+    let ev ← evalRest c h2 more2 .skip
+    let ch ← fstoreChain (c.var y) k n
     let r ← g c false rest tail
-    pure (asgTerm c y more pre rv cps x2 r)
+    pure (seqS (.seq ev ch) r)
+  | none => do
+    -- (a closure is given no other value: the translator's check,
+    -- before a store to a `void` is passed over)
+    if (match more with | kUse :: m => cloCopied c m true | _ => false) then M.fail
+    -- (AGORA-1102) a store to a scalar global (`assign c rhs`), a
+    -- relaxed atomic A2 never tracks (CLAIM.md A3.6): the right-hand
+    -- side evaluated and dropped, as `eval`
+    if h1 == kC then
+      match more with
+      | h2 :: more2 =>
+        let r ← g c false rest tail
+        evalRest c h2 more2 r
+      | [] => M.fail
+    else
+    let y ← M.lift (vref h1)
+    if (lastVar c.rvars y).map (·.2.2.2) == some kVoid then g c false rest tail
+    -- (step 8) a destructor binding is given no other value
+    else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
+    -- (AGORA-1116) nor is an owner a value a binding holds without owning it
+    else if ownerGivenUnowned c y more then M.fail
+    else do
+      let (pre, rv, cps, x2) ← asgPre c y more
+      let r ← g c false rest tail
+      pure (asgTerm c y more pre rv cps x2 r)
 
 /-- A statement line (`Item.st`), by its first word. -/
 def goSt (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) : List W → M Stmt
@@ -8307,6 +8361,9 @@ def stmtBeq : Stmt → Stmt → Bool
   | .panic, b => match b with
     | .panic => true
     | _ => false
+  | .unpair y x z s, b => match b with
+    | .unpair y' x' z' t => y == y' && x == x' && z == z' && stmtBeq s t
+    | _ => false
   | _, _ => false
 
 theorem stmtBeq_sound : ∀ a b : Stmt, stmtBeq a b = true → a = b := by
@@ -8365,6 +8422,9 @@ theorem stmtBeq_sound : ∀ a b : Stmt, stmtBeq a b = true → a = b := by
       decide_eq_true_eq] at h
     obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h; subst h1; subst h2; subst h3; rw [ih _ h4]
   | panic => intro b h; cases b <;> simp_all [stmtBeq]
+  | unpair y x z s ih =>
+    intro b h; cases b <;> simp only [stmtBeq, Bool.and_eq_true, Bool.false_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h; subst h1; subst h2; subst h3; rw [ih _ h4]
   | _ => intro b h; simp [stmtBeq] at h
 
 def fnBeq (f g : Fn) : Bool :=

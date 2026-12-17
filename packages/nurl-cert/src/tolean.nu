@@ -3043,6 +3043,92 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1323) The index of the field `op` (`vY/f`, one level) names where
+// a number may be stored into it in place: Y a struct of the program's
+// own of two fields or more, with no destructor, that the function owns
+// (a local, kind 1) or takes `inout` (a parameter, kind 0, flag 2), the
+// field a number (`.int`); -1 otherwise. (C.Elab's fstoreField.)
+@ __fstore_field TlMod m inout TlSt t s op → i {
+    : i p . t p
+    : i sl ( nurl_str_find op `/` )
+    ? < sl 0 { ^ -1 } {}
+    : String base ( __sl op 0 sl )
+    : String field ( __from op + sl 1 )
+    ? ( __has ( string_data field ) `/` ) { ^ -1 } {}
+    : i y ( __root_id op )
+    ? | < y 0 ! ( __vhas m p y ) { ^ -1 } {}
+    ? ! ( __eq ( string_data base ) ( string_data ( __f1 `v%` ( string_data ( __ns y ) ) ) ) ) { ^ -1 } {}
+    : i kd ( __vkind m p y )
+    : b own | == kd 1 & == kd 0 != 0 & ( __vflags m p y ) 2
+    ? ! own { ^ -1 } {}
+    : s bt ( __vty m p y )
+    ? | ( __is_dtor m bt ) ( __lib_ty m bt ) { ^ -1 } {}
+    : i fs ( __sfields m bt )
+    ? < fs 0 { ^ -1 } {}
+    : i nf ( __nf m fs )
+    ? < nf 2 { ^ -1 } {}
+    : ~ i k 0
+    : ~ i fk -1
+    ~ & < k nf < fk 0 { ? ( __eq ( __fnm m fs k ) ( string_data field ) ) { = fk k } {} = k + k 1 }
+    ? < fk 0 { ^ -1 } {}
+    ?? ( __rd_ty m t op ) {
+        T ft → { ? ! ( __eq ( string_data ft ) `.int` ) { ^ -1 } {} }
+        F _e → { ^ -1 }
+    }
+    ^ fk
+}
+
+// (AGORA-1323) The statement that stores a number into field `k` of the
+// struct in A2 variable `y`, of `n` fields nested in pairs to the right:
+// `y` taken apart down to the field (`unpair`, each piece fresh: a, then
+// the rest), the field given `.any`, the pairs made again from the inside
+// out and assigned to `y`. (C.Elab's fstoreChain.)
+@ __fstore_chain inout TlSt t i y i k i n → String {
+    : i m ? <= k - n 2 + k 1 - n 1
+    : ( Vec i ) av ( vec_new [i] )
+    : ( Vec i ) rv ( vec_new [i] )
+    ( vec_push [i] rv y )
+    : ~ i j 0
+    ~ < j m {
+        ( vec_push [i] av ( __fresh t ) )
+        ( vec_push [i] rv ( __fresh t ) )
+        = j + j 1
+    }
+    : i v ( __fresh t )
+    // the innermost pair: the new value beside the rest after it, or the
+    // last field's piece beside the new value
+    : ( Vec i ) qv ( vec_new [i] )
+    : ( Vec String ) qr ( vec_new [String] )
+    : i q0 ( __fresh t )
+    ( vec_push [i] qv q0 )
+    ? <= k - n 2 {
+        ( vec_push [String] qr ( __f2 `.pair % %` ( string_data ( __ns v ) ) ( string_data ( __ns ( vec_at [i] rv + k 1 ) ) ) ) )
+    } {
+        ( vec_push [String] qr ( __f2 `.pair % %` ( string_data ( __ns ( vec_at [i] av - n 2 ) ) ) ( string_data ( __ns v ) ) ) )
+    }
+    : ~ i jj ? <= k - n 2 - k 1 - n 3
+    ~ >= jj 0 {
+        : i qn ( __fresh t )
+        ( vec_push [String] qr ( __f2 `.pair % %` ( string_data ( __ns ( vec_at [i] av jj ) ) ) ( string_data ( __ns ( vec_at [i] qv - ( vec_len [i] qv ) 1 ) ) ) ) )
+        ( vec_push [i] qv qn )
+        = jj - jj 1
+    }
+    : i nq ( vec_len [i] qv )
+    : ~ String body ( __f2 `(.assign % (.var %))` ( string_data ( __ns y ) ) ( string_data ( __ns ( vec_at [i] qv - nq 1 ) ) ) )
+    = jj - nq 1
+    ~ >= jj 0 {
+        = body ( __f3 `(.letv % (%) %)` ( string_data ( __ns ( vec_at [i] qv jj ) ) ) ( string_data ( vec_at [String] qr jj ) ) ( string_data body ) )
+        = jj - jj 1
+    }
+    = body ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns v ) ) ( string_data body ) )
+    = jj - m 1
+    ~ >= jj 0 {
+        = body ( __f4 `(.unpair % % % %)` ( string_data ( __ns ( vec_at [i] rv jj ) ) ) ( string_data ( __ns ( vec_at [i] av jj ) ) ) ( string_data ( __ns ( vec_at [i] rv + jj 1 ) ) ) ( string_data body ) )
+        = jj - jj 1
+    }
+    ^ body
+}
+
 @ __rhs TlMod m inout TlSt t i r i off i dest b has_pre Pre pre b assign → !String String {
     = g_tl_chk F
     : i p . t p
@@ -7292,6 +7378,30 @@ $ `coreir.nu`
         ( vec_push [i] . r fr r0 ) ( vec_push [i] . r fr ? ( __eq h2 `call` ) 3 ? ( __eq h2 `callind` ) 4 5 ) ( vec_push [i] . r fr 15 )
         ( __rcall r li + a 1 b ti )
         ^ @ !b String { T T }
+    } {}
+    // (AGORA-1323) a number stored into a field of a struct binding the
+    // function owns or takes `inout` (`assign vY/f rhs`, __fstore_field):
+    // the right-hand side evaluated first, in a scope of its own (its field
+    // reads end there), then the struct taken apart down to the field, the
+    // field given a number the model does not track (`.any`), and the pairs
+    // made again and assigned to the binding: A2's `unpair`, a field replaced
+    // in place (C.Elab's goAssign). Not in the values mode, whose term
+    // carries the numbers.
+    ? & & & & ( __eq w `assign` ) ( __has h1 `/` ) > ( __lnw m p r0 ) 2 ! g_tl_vals | ( __eq h2 `scalar` ) ( __eq h2 `use` ) {
+        : i fk ( __fstore_field m t h1 )
+        ? >= fk 0 {
+            : i y ( __root_id h1 )
+            : i nfs ( __nf m ( __sfields m ( __vty m p y ) ) )
+            : i xe ( __fresh t )
+            : Pre pre ( __pre_new )
+            : String rv \ ( __rhs m t r0 2 ( __nil ) T pre F )
+            : String ev ( __wrap pre ( string_data ( __guarded ( string_data ( __f2 `(.letv % (%) .skip)` ( string_data ( __ns xe ) ) ( string_data rv ) ) ) ) ) )
+            : String ch ( __fstore_chain t ( __var t y ) fk nfs )
+            ( vec_push [String] . r sv ( __f2 `(.seq % %)` ( string_data ev ) ( string_data ch ) ) )
+            ( vec_push [i] . r fr 2 )
+            ( __rcall r li + a 1 b ti )
+            ^ @ !b String { T T }
+        } {}
     } {}
     ? ( __eq w `assign` ) {
         ( __need m p r0 2 )

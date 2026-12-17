@@ -466,6 +466,7 @@ $ `words.nu`
 // `envTy`, `ifaceFn`; step 7's `tyR`, `sndChain`; step 8's `dtorU`, `tyOf`
 // and `go`'s `.letd`), as the translator writes them:
 //   Stmt  .skip .seq .letv .letcall .assign .ite .exit .block .loop .push .free .edit .callc .letd
+//         .unpair (AGORA-1323, `fstoreChain`: a number stored into a field)
 //   Rhs   .expr .new .var .borrow .at .view .sat .pack .pair .fst .snd .inl .inr .getr
 //         .lockNew .lockClone .chanSend .chanRecv .chanClose (step 9, `intrP`)
 //         .getl (step 10, a result's error)
@@ -488,11 +489,12 @@ $ `words.nu`
 // the Kind `.self` of what a result lending a parameter lends, beside its
 // `.view`; AGORA-1243 `.slit`, a literal's static text bound to an
 // immutable raw text or handed to a view parameter; AGORA-1257 `.undef`,
-// an owner declared before its value.)
+// an owner declared before its value; AGORA-1323 `.unpair`, a number
+// stored into a struct's field, the struct taken apart and made again.)
 // Of those, the ones elabIR builds for closures alone (step 6; step 7's
 // structs build `.prod .pair .fst .snd` too).
 : s ELAB_CLO_CTORS `callc pack callcE`
-: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell`
+: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell unpair`
 
 // Can Program.lean's term be `elabIR`'s at all? F when it holds a
 // constructor outside ELAB_CTORS: `elabIs` compares the two terms
