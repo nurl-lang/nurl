@@ -2296,6 +2296,17 @@ if [ "$crc" = 0 ] && head -1 "$NC/nef.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/numbers_in_enums.cert/manifest.json"
 then ok "an enum of numbers with payloads: every function proved (AGORA-1317)"
 else bad "an enum of numbers with payloads (AGORA-1317, certify rc $crc)"; head -3 "$NC/nef.out"; fi
+# (AGORA-1329) `vec_get` of numbers is an A2 construct with a proved row
+# (`B.vec_get_refines`): no function assumed, every function proved, the
+# term the kernel's own (before: vec_get__i64 a library function assumed by
+# a stub, the program conditional).
+cp packages/nurl-cert/tests/vec_get_of_numbers.nu "$NC/"
+"$C" certify "$NC/vec_get_of_numbers.nu" "${CA[@]}" > "$NC/vgn.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/vgn.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/vgn.out" && grep -q "term: Cert.elab" "$NC/vgn.out" \
+    && ! grep -q "assumed: " "$NC/vgn.out" && grep -q '"lib-summary:vec_get__"' "$NC/vec_get_of_numbers.cert/manifest.json" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/vec_get_of_numbers.cert/manifest.json"
+then ok "vec_get of numbers: a construct with a proved row, every function proved (AGORA-1329)"
+else bad "vec_get of numbers (AGORA-1329, certify rc $crc)"; head -3 "$NC/vgn.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a
