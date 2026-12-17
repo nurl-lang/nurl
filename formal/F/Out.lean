@@ -39,7 +39,8 @@ def emit (o bs : List Nat) : List Nat := List.reverseAux bs o
 
 /-- **One step of the evaluator with output** (`F.step`, AGORA-1296): the
     bytes printed appended to `o`; a loop's or `while`'s next round and a
-    call's body by `rec`. -/
+    call's expansion - its body and the caller's continuation after it - by
+    `rec`. -/
 def stepO (VP : VProg) (rec : Mem → List Nat → VStmt → Outcome × List Nat) :
     Mem → List Nat → VStmt → Outcome × List Nat
   | m, o, .skip => (.ok m, o)

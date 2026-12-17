@@ -339,8 +339,11 @@ theorem bindParams_sound : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List
 
 /-- **One step of the evaluator**: a statement run to its end, its parts by
     itself, and only what can go on without end by `rec`, with less fuel -
-    a loop's next round, a `while`'s next round, a call's body (AGORA-1296).
-    A straight line of code is evaluated in one step, its length uncounted. -/
+    a loop's next round, a `while`'s next round, and a call: its expansion
+    (`callStmtV`), which holds the callee's body and the caller's
+    continuation after it, so that continuation runs within the call's
+    step too (AGORA-1296). A straight line of code without calls or rounds
+    is evaluated in one step, its length uncounted. -/
 def step (VP : VProg) (rec : Mem → VStmt → Outcome) : Mem → VStmt → Outcome
   | m, .skip => .ok m
   | m, .panic => .panic m .explicit
@@ -422,8 +425,10 @@ def step (VP : VProg) (rec : Mem → VStmt → Outcome) : Mem → VStmt → Outc
   | m, .rbind p s => closeRbind p (step VP rec m s)
   | m, .frozen _ _ s => closeFrozen (step VP rec m s)
 
-/-- **The evaluator**: fuel bounds only the rounds of loops and the calls
-    (each spends one unit), not a body's straight line (AGORA-1296). -/
+/-- **The evaluator**: fuel bounds the nesting of steps a run takes through
+    `rec` - loop and `while` rounds and calls, a call's continuation within
+    it (each spends one unit) - not the length of a straight line between
+    them (AGORA-1296). -/
 def run (VP : VProg) : Nat → Mem → VStmt → Outcome
   | 0, _, _ => .fuel
   | k + 1, m, s => step VP (run VP k) m s

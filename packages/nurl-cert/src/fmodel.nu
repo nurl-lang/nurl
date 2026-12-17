@@ -1347,8 +1347,8 @@ $ `tolean.nu`
     }
     : String ssl ( string_from ss )
     ( string_push_str ssl `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, Prod.exists, F.IterRel, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw` )
-    : String eqs ( string_from `F.runO.eq_1, F.runO.eq_2, F.stepO.eq_1, F.stepO.eq_2, F.stepO.eq_3, F.stepO.eq_4, F.stepO.eq_5, F.stepO.eq_6, F.stepO.eq_7, F.stepO.eq_8, F.stepO.eq_10, F.stepO.eq_11, F.stepO.eq_12, F.stepO.eq_13, F.stepO.eq_14, F.stepO.eq_15, F.stepO.eq_16, F.stepO.eq_17, F.stepO.eq_18, F.stepO.eq_19, F.stepO.eq_20, ` )
-    : String ssf0 ( string_replace ( string_from ss ) `F.runO, ` ( string_data eqs ) )
+    // (the evaluator's clauses, the loop's left to F.loop_agree: __fm_simpset)
+    : String ssf0 ( string_from ss )
     : String ssf ( string_from ( string_data ssf0 ) )
     ( string_push_str ssf `, F.Val.simple, F.pure_id, F.map_id, Except.map, F.toNat_lt_1, F.toNat_lt_8, F.toNat_lt_16, F.toNat_lt_32, F.toNat_lt_64, F.M.run_bind, F.M.run_pure, F.M.run_modify, F.M.run_throw, F.Step.st, List.getElem?_cons_zero, List.getElem?_cons_succ` )
     ? slitp { ( string_push_str ssf `, slitStore, F.Val.isView` ) } {}
