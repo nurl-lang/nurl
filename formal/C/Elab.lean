@@ -5086,7 +5086,7 @@ def intrHostP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
 
 /-! #### Foreign functions of numbers alone (AGORA-1307)
 
-The C library's mathematics (libm) and the C runtime's clocks and
+The C library's mathematics (libm) and the C runtime's clocks, sleep, fiber questions and
 deterministic `exp`/`log` (`__ffi_num_ar` in the translator; each an
 `assumed` row of `B.summaryTable`): each reads the numbers it is handed and
 answers a number, and reads or writes no memory of the program's, keeps
@@ -5100,16 +5100,24 @@ the program's may be named `log`. -/
 def kFfi : List Nat := [102, 102, 105]
 example : kFfi = bytesOf "ffi" := by decide +kernel
 
-/-- Is `f` a foreign function the program declares (`__ffi_of`)? -/
-def ffiOfB (tops : List (List W)) (f : W) : Bool := sumVal tops f kFfi == some [49]
+/-- `body_done`: the summary key of a function nurlc holds a body of. -/
+def kFfiBodyDone : List Nat := [98, 111, 100, 121, 95, 100, 111, 110, 101]
+example : kFfiBodyDone = bytesOf "body_done" := by decide +kernel
+
+/-- Is `f` a foreign function the program declares (`__ffi_of`): `ffi=1`,
+    and no body (AGORA-1308: a function nurlc holds a body of is never one,
+    whatever an older nurlc wrote beside it)? -/
+def ffiOfB (tops : List (List W)) (f : W) : Bool :=
+  sumVal tops f kFfi == some [49] && (sumVal tops f kFfiBodyDone).isNone
 
 /-- The foreign functions of numbers alone and their operand counts. -/
 def ffiNumB : List (List Nat × Nat) :=
   ([("sqrt", 1), ("fabs", 1), ("floor", 1), ("ceil", 1), ("round", 1), ("rint", 1),
     ("log", 1), ("exp", 1), ("sin", 1), ("cos", 1), ("tan", 1), ("trunc", 1),
     ("cbrt", 1), ("log2", 1), ("log10", 1), ("erf", 1), ("erfc", 1), ("nurl_det_exp", 1),
-    ("nurl_det_log", 1), ("pow", 2), ("atan2", 2), ("hypot", 2),
-    ("nurl_monotonic_ns", 0), ("nurl_realtime_ns", 0)] : List (String × Nat)).map
+    ("nurl_det_log", 1), ("nurl_sleep_blocking_ms", 1), ("nurl_fiber_sleep_ms", 1), ("pow", 2), ("atan2", 2), ("hypot", 2),
+    ("nurl_monotonic_ns", 0), ("nurl_realtime_ns", 0), ("nurl_fiber_current", 0),
+    ("nurl_runtime_is_cooperative", 0)] : List (String × Nat)).map
     fun p => (bytesOf p.1, p.2)
 
 /-- Is a call of `f` with `n` operands one of a foreign function of numbers

@@ -3646,7 +3646,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/ext/canvas.nu over the C runtime's host device: reads the Vec it is lent, for the call alone (the host keeps nothing)", .assumed⟩,
   ⟨"audio_out_push", false, "(.letv _ (.expr (.len v)) rest)", "—", .assumed,
     "stdlib/ext/audio_out.nu over the C runtime's host device: reads the Vec it is lent, for the call alone (the host keeps nothing)", .assumed⟩,
-  -- Foreign functions of numbers alone (24 assumed, AGORA-1307: C.Elab.ffiNumB), each a
+  -- Foreign functions of numbers alone (28 assumed, AGORA-1307: C.Elab.ffiNumB), each a
   -- call of a function the program declares foreign (its summary's `ffi=1`)
   ⟨"sqrt", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "libm (stdlib/std/float.nu declares it): the square root of its double(s); numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
@@ -3694,6 +3694,14 @@ def summaryTable : List SummaryRow := [
     "C runtime: a deterministic natural logarithm of its double (stdlib/runtime_core.c); numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
   ⟨"nurl_monotonic_ns", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "C runtime: CLOCK_MONOTONIC in nanoseconds, 0 if the clock is missing; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
+  ⟨"nurl_sleep_blocking_ms", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "C runtime (stdlib/runtime_ffi.c, unikernel/runtime_bare.c): sleeps its number of milliseconds on this thread — nanosleep over timespecs of its own frame, retried on EINTR — and answers 0; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
+  ⟨"nurl_fiber_current", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "C runtime (stdlib/runtime_ffi.c, unikernel/runtime_bare.c): the running fiber's handle, 0 on a plain thread; a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
+  ⟨"nurl_runtime_is_cooperative", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "C runtime (stdlib/runtime_ffi.c, unikernel/runtime_bare.c): 1 when every thread is a coroutine on one vCPU, else 0; a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
+  ⟨"nurl_fiber_sleep_ms", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "C runtime (stdlib/runtime_ffi.c, unikernel/runtime_bare.c): parks the running fiber (or the cooperative main context) on the timer wheel for its number of milliseconds and answers 0; the scheduler runs other fibers meanwhile, each its own thread of the program; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
   ⟨"nurl_realtime_ns", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "C runtime: CLOCK_REALTIME in nanoseconds; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩
 ]

@@ -350,6 +350,7 @@ nurl_signal_register	proc.signal	sends, raises, installs or reads signals
 nurl_signal_trigger_shutdown	proc.signal	sends, raises, installs or reads signals
 nurl_signal_unregister	proc.signal	sends, raises, installs or reads signals
 nurl_simd128_native	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_sleep_blocking_ms	clock	reads a clock or sleeps
 nurl_stash_pop	mem	allocates, shares or releases memory of the process
 nurl_stash_push	mem	allocates, shares or releases memory of the process
 nurl_stat_into	fs.meta	reads names and metadata of files and directories, or watches them

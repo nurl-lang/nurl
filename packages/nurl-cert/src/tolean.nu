@@ -10365,11 +10365,14 @@ $ `coreir.nu`
 }
 
 // (AGORA-1307) Is `f` a foreign function the program declares (its
-// summary's `ffi=1`: nurlc holds no body of it)?
+// summary's `ffi=1`: nurlc holds no body of it)? (AGORA-1308: a function
+// with a body, `body_done`, never is, whatever an older nurlc wrote beside
+// it: C.Elab's `ffiOfB`.)
 @ __ffi_of CoreIR ir s f → b {
     : i si ( core_sum_index ir f )
     ? < si 0 { ^ F } {}
     : CoreSum sm ( vec_at [CoreSum] . ir sums si )
+    ? >= ( core_sum_key sm `body_done` ) 0 { ^ F } {}
     : i k ( core_sum_key sm `ffi` )
     ? < k 0 { ^ F } {}
     ^ ( __eq ( string_data ( vec_at [String] . sm vals k ) ) `1` )
@@ -10377,7 +10380,7 @@ $ `coreir.nu`
 
 // (AGORA-1307) The foreign functions of numbers alone (B.summaryTable's
 // `assumed` rows of them): the C library's mathematics (libm) and the C
-// runtime's clocks and deterministic exp/log. Each reads the numbers it
+// runtime's clocks, sleep, fiber questions and deterministic exp/log. Each reads the numbers it
 // is handed and answers a number; it reads or writes no memory of the
 // program's, keeps nothing and allocates nothing. Its operand count;
 // -1: none of them. (C.Elab's `ffiNumB`.)
@@ -10385,9 +10388,9 @@ $ `coreir.nu`
     ? | | | | | ( __eq f `sqrt` ) ( __eq f `fabs` ) ( __eq f `floor` ) ( __eq f `ceil` ) ( __eq f `round` ) ( __eq f `rint` ) { ^ 1 } {}
     ? | | | | | ( __eq f `log` ) ( __eq f `exp` ) ( __eq f `sin` ) ( __eq f `cos` ) ( __eq f `tan` ) ( __eq f `trunc` ) { ^ 1 } {}
     ? | | | | | ( __eq f `cbrt` ) ( __eq f `log2` ) ( __eq f `log10` ) ( __eq f `erf` ) ( __eq f `erfc` ) ( __eq f `nurl_det_exp` ) { ^ 1 } {}
-    ? ( __eq f `nurl_det_log` ) { ^ 1 } {}
+    ? | | ( __eq f `nurl_det_log` ) ( __eq f `nurl_sleep_blocking_ms` ) ( __eq f `nurl_fiber_sleep_ms` ) { ^ 1 } {}
     ? | | ( __eq f `pow` ) ( __eq f `atan2` ) ( __eq f `hypot` ) { ^ 2 } {}
-    ? | ( __eq f `nurl_monotonic_ns` ) ( __eq f `nurl_realtime_ns` ) { ^ 0 } {}
+    ? | | | ( __eq f `nurl_monotonic_ns` ) ( __eq f `nurl_realtime_ns` ) ( __eq f `nurl_fiber_current` ) ( __eq f `nurl_runtime_is_cooperative` ) { ^ 0 } {}
     ^ -1
 }
 

@@ -8692,6 +8692,26 @@ long long nurl_runtime_is_cooperative(void) { return 0; }
 
 long long nurl_fiber_sleep_ms(long long ms);
 
+/* `sleep_ms`'s blocking path (std/time.nu), on a plain OS thread: nanosleep
+ * for `ms` milliseconds, retried on EINTR with the remainder the kernel
+ * wrote, until the time is slept (any other failure ends it; a count <= 0
+ * sleeps not at all). Numbers in, a number out: the timespecs are this
+ * frame's own, so the NURL side hands C no memory (nurl-cert: a foreign
+ * function of numbers alone, an `assumed` row of B.summaryTable), where the
+ * loop over `nanosleep` through two `inout Timespec`s made every caller of
+ * it raw. The fiber and cooperative paths stay `sleep_ms`'s own. Always 0. */
+long long nurl_sleep_blocking_ms(long long ms) {
+    if (ms <= 0) return 0;
+    struct timespec req, rem;
+    req.tv_sec = (time_t)(ms / 1000);
+    req.tv_nsec = (long)(ms % 1000) * 1000000L;
+    while (nanosleep(&req, &rem) != 0) {
+        if (errno != EINTR) break;
+        req = rem;
+    }
+    return 0;
+}
+
 /* The reactor is built on the fiber primitives, so it lives or dies with
  * them — one macro, not a second copy of the platform condition. */
 #ifdef NURL_HAVE_FIBERS
