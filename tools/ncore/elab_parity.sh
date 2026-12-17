@@ -199,6 +199,7 @@ def s : Stmt → String
   | .edit t x o => s!"(.edit {t} {x} {ed o})"
   | .callc x c j σ zs b => s!"(.callc {x} {c} {j} {σ} [{", ".intercalate (zs.map toString)}] {s b})"
   | .letd x f q b => s!"(.letd {x} {f} ({r q}) {s b})"
+  | .unpair y x z b => s!"(.unpair {y} {x} {z} {s b})"
   | _ => "?stmt"
 def fn (f : Fn) : String :=
   s!"params := {repr f.params}, resTy := {repr f.resTy}, resOwn := {f.resOwn}, body := {s f.body}, nvars := {f.nvars}"

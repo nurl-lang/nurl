@@ -2296,6 +2296,17 @@ if [ "$crc" = 0 ] && head -1 "$NC/nef.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/numbers_in_enums.cert/manifest.json"
 then ok "an enum of numbers with payloads: every function proved (AGORA-1317)"
 else bad "an enum of numbers with payloads (AGORA-1317, certify rc $crc)"; head -3 "$NC/nef.out"; fi
+# (AGORA-1323) Numbers stored into a struct's fields (one taken `inout`,
+# one of the function's own, one beside a buffer): the struct taken apart
+# down to the field and made again (`.unpair`), every function proved, the
+# term the kernel's own (before: "store to v0/b").
+cp packages/nurl-cert/tests/numbers_in_fields.nu "$NC/"
+"$C" certify "$NC/numbers_in_fields.nu" "${CA[@]}" > "$NC/nif.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/nif.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/nif.out" && grep -q "term: Cert.elab" "$NC/nif.out" \
+    && grep -q "(.unpair " "$NC/numbers_in_fields.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/numbers_in_fields.cert/manifest.json"
+then ok "numbers stored into a struct's fields: taken apart and made again, every function proved (AGORA-1323)"
+else bad "numbers stored into a struct's fields (AGORA-1323, certify rc $crc)"; head -3 "$NC/nif.out"; fi
 # (AGORA-1315) A copy nurlc records at `^ ( shout s )` (`__nurl_ret_copyif`)
 # but never makes, shout's answer its own on every call (no `lkind` digit
 # other than 0): a use of the answer, so the program translates, the term
