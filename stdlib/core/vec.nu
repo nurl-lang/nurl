@@ -482,13 +482,12 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
 
 // ── Access ──────────────────────────────────────────────────────────
 
-// The element at `idx`, or `F` past the end. Written over vec_len and
-// vec_at with no raw memory, so the body is checked code (and the
-// certificate reads it as such, AGORA-1306); vec_at's own bounds check is
-// the one just made, which the optimiser folds.
 @ vec_get [A] ( Vec A ) v i idx → ?A {
-    ? >= # u64 idx # u64 ( vec_len [A] v ) { ^ @ ?A { F } } {}
-    : A x ( vec_at [A] v idx )
+    : s ctl . v ctl
+    : i len ( __vec_len_raw ctl )
+    ? >= # u64 idx # u64 len { ^ @ ?A { F # A 0 } } {}
+    : *A data # *A ( nurl_vctl_data ctl )
+    : A x . data idx
     ^ @ ?A { T x }
 }
 

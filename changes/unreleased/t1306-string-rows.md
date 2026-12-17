@@ -10,6 +10,5 @@
 
 ### Changed
 
-- **`vec_get` is written without raw memory** (AGORA-1306). It is now `vec_len`'s bounds check, then `vec_at`'s element in an option, with a `None` that carries no payload. Its body is checked code for every element type. The certificate takes it in as a whole library body where a program's other library calls allow that (AGORA-1305), so a program reading a `Vec` of numbers with `vec_get` is no longer conditional on it. The generated code is the same: one bounds check, which the optimiser folds into `vec_at`'s, and the per-call ownership answer it had.
 - **`string_push_int` appends through `string_push_str`.** Before, it used the raw append and then the seal, which could grow the buffer twice: once for the digits and once more for the NUL. `string_push_str` reserves room for both at once, and takes the fast path (no view binding) when the room is there. Its proved row is of this code.
 - `packages/nurl-cert/tests/static_text_from_a_library_function.nu` now calls `string_push_float` as its raw library function: `string_push_int` is a proved row now.
