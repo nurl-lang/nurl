@@ -115,8 +115,8 @@ $ `stdlib/core/rcbox.nu`
 // The direct leg (a SecureNode, none for a relay-only peer), the relay leg
 // (none for a direct-only one), and each peer's path state.
 : TransportImpl {
-    ?SecureNode node
-    ?RelayClient relay
+    ? SecureNode node
+    ? RelayClient relay
     ( Vec PeerPath ) peers
 }
 
@@ -140,7 +140,7 @@ $ `stdlib/core/rcbox.nu`
 
 // Open over the legs given: a direct one (`node`), a relay one (`relay`),
 // either of them none. Each handle given is shared with the caller.
-@ transport_open ?SecureNode node ?RelayClient relay → Transport {
+@ transport_open ? SecureNode node ? RelayClient relay → Transport {
     ^ @ Transport { ( shared_new [TransportImpl] @ TransportImpl { node relay ( vec_new [PeerPath] ) } ) }
 }
 
@@ -157,7 +157,7 @@ $ `stdlib/core/rcbox.nu`
 }
 
 // 1 when the transport has a relay leg.
-@ __tp_has_relay ?RelayClient relay → i { ^ ?? relay { T _r → 1 F → 0 } }
+@ __tp_has_relay ? RelayClient relay → i { ^ ?? relay { T _r → 1 F → 0 } }
 
 // The index of the peer with public key `pk` in `peers`, -1 for none.
 @ __tp_find ( Vec PeerPath ) peers ( Vec u ) pk → i {
