@@ -2709,6 +2709,7 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_clo_eff_set 0  // 1 while `__last_call_clo_effects__` holds the last call's answer
 : ~ i g_retclom_n 0  // functions with a `retclom##` record so far (gen_call skips the lookup while 0)
 : ~ i g_call_retms_set 0  // 1 while `__last_call_ret_ms__` holds the closures the last call hands back
+: ~ i g_call_retms_mine 0  // 1 once the call gen_call is compiling has reached its own `retclom` answer (gen_call drops the channel when it has not: an exit before it, a keyword call)
 : ~ i g_clo_ret_n 0  // the call results given a node member of their own so far (agora #813)
 : ~ i g_clo_cap_set 0  // …and `__last_call_clo_cap_idents__` (retcap)
 : ~ i g_bck_ownerless 0  // owner-less `store` rows pending in this statement (bck_take_owner_stores)
@@ -43694,7 +43695,14 @@ unsafe @ gen_call i lex i syms i cg → s {
     // (This call is running until its body is done: gen_call_body's
     // `pendfield` notes name it, __unw_field_args.)
     : i __gc_d ? != 0 g_fn_unw ( __gc_open_push ) -1
+    : i __rm0 g_call_retms_mine
+    = g_call_retms_mine 0
     : s __gcr ( gen_call_body lex syms cg )
+    // (AGORA-1334: a call that left gen_call_body before its own `retclom`
+    // answer — a keyword call, an intrinsic — must not hand on the answer
+    // of a call among its arguments: its result keeps `*`.)
+    ? & == 0 g_call_retms_mine != 0 g_call_retms_set { ( nurl_sym_def syms `__last_call_ret_ms__` `` ) = g_call_retms_set 0 } {}
+    = g_call_retms_mine __rm0
     ? __unw_q { ( bck_note_unwind __unw_ln ? & == g_unw_who g_unw_want == g_unw_wlex lex g_unw_cn `` ) } {}
     ? >= __gc_d 0 { ( wv_trunc g_gc_open __gc_d ) } {}
     = g_unw_want __unw_w0
@@ -48054,6 +48062,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     // body has compiled and each is one followed here: a literal's code or
     // a node, no `*` — __clo_val_members binds the result to them.)
     ? != 0 g_call_retms_set { ( nurl_sym_def syms `__last_call_ret_ms__` `` ) = g_call_retms_set 0 } {}
+    = g_call_retms_mine 1
     ? & & != 0 g_retclom_n != 0 ( nurl_str_len __lend_cn ) != 0 ( nurl_sym_len2 syms __lend_cn `__body_done` ) {
         : s __rcm ( nurl_sym_get g_pending_impl ( nurl_str_cat `retclom##` __lend_cn ) )
         ? & != 0 ( nurl_str_len __rcm ) ! ( str_contains_word __rcm `*` ) {

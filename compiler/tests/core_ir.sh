@@ -270,6 +270,16 @@ else
     bad "a call through a combinator's closure keeps no view of the other arguments" "$(cat "$WORK/cc.core")"
 fi
 
+# A keyword call's result is a closure nobody here follows: it does not take
+# on the closures the call compiled just before it hands back (AGORA-1334),
+# so a call through it is still taken to keep a view of the other argument.
+(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/keyword_call_takes_no_earlier_calls_closure.nu) 2> /dev/null | grep -E '^sum	run	' > "$WORK/kc.core"
+if grep -qE '	vholds=:0>1	' "$WORK/kc.core"; then
+    note "a keyword call takes no closure of the call before it" "ok"
+else
+    bad "a keyword call takes no closure of the call before it" "$(cat "$WORK/kc.core")"
+fi
+
 # `--emit-core` prints the IR, not LLVM IR.
 if grep -qE '^define |^declare ' "$WORK/a.core"; then bad "--emit-core prints no LLVM IR" "found a define"; else note "--emit-core prints no LLVM IR" "ok"; fi
 
