@@ -8691,23 +8691,16 @@ long long nurl_reactor_wait_write(long long fd, long long timeout_ms);
 long long nurl_runtime_is_cooperative(void) { return 0; }
 
 long long nurl_fiber_sleep_ms(long long ms);
-long long nurl_fiber_current(void);
 
-/* `sleep_ms` (std/time.nu), answered by the runtime: on a fiber, or on a
- * runtime that multiplexes everything onto this thread, park on the
- * timer wheel (nurl_fiber_sleep_ms runs whatever is runnable meanwhile);
- * on a plain OS thread, nanosleep, retried on EINTR with the remainder the
- * kernel wrote, until the time is slept (any other failure ends it; a
- * count <= 0 sleeps not at all). Numbers in, a number out: the timespecs
- * are this frame's own, so the NURL side hands C no memory — the call is
- * a foreign function of numbers alone (nurl-cert's `__ffi_num_ar`, an
- * `assumed` row of B.summaryTable), where the loop over `nanosleep`
- * through two `inout Timespec`s made every caller of it raw. Always 0. */
-long long nurl_sleep_ms(long long ms) {
-    if (nurl_fiber_current() != 0 || nurl_runtime_is_cooperative() != 0) {
-        (void)nurl_fiber_sleep_ms(ms);
-        return 0;
-    }
+/* `sleep_ms`'s blocking path (std/time.nu), on a plain OS thread: nanosleep
+ * for `ms` milliseconds, retried on EINTR with the remainder the kernel
+ * wrote, until the time is slept (any other failure ends it; a count <= 0
+ * sleeps not at all). Numbers in, a number out: the timespecs are this
+ * frame's own, so the NURL side hands C no memory (nurl-cert: a foreign
+ * function of numbers alone, an `assumed` row of B.summaryTable), where the
+ * loop over `nanosleep` through two `inout Timespec`s made every caller of
+ * it raw. The fiber and cooperative paths stay `sleep_ms`'s own. Always 0. */
+long long nurl_sleep_blocking_ms(long long ms) {
     if (ms <= 0) return 0;
     struct timespec req, rem;
     req.tv_sec = (time_t)(ms / 1000);

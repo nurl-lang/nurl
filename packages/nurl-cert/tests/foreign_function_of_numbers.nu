@@ -6,7 +6,8 @@
 // program is unconditional, every function proved, the term the kernel's
 // own (before: conditional, `float_sqrt`, `float_pow`, `float_abs` and
 // `monotonic_ns` each assumed by a stub). (AGORA-1308) `sleep_ms` is one
-// such wrapper too: the runtime answers it, `nurl_sleep_ms`.
+// such wrapper too: its fiber questions and its blocking sleep,
+// `nurl_sleep_blocking_ms`, are foreign functions of numbers alone.
 $ `stdlib/std/float.nu`
 $ `stdlib/std/time.nu`
 

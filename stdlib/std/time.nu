@@ -110,15 +110,13 @@ $ `stdlib/std/async_ffi.nu`
     ^ / ( nurl_monotonic_ns ) 1000000
 }
 
-// The runtime's sleep: `nurl_sleep_ms` (stdlib/runtime_ffi.c, and the
-// freestanding runtime's own) parks on the timer wheel on a fiber or on a
-// cooperative runtime, and on a plain OS thread runs the blocking
-// `nanosleep` loop, retried on EINTR with the remainder the kernel wrote.
-// A count <= 0 sleeps not at all there. Always 0. Answered in one call of
-// numbers, as `nurl_monotonic_ns` is: the timespecs are the runtime's
-// own, so no caller hands C memory of its own, and sleep_ms is safe code
-// (AGORA-1307's foreign functions of numbers alone).
-& `c` @ nurl_sleep_ms i ms → i
+// The blocking path of a sleep on a plain OS thread (stdlib/runtime_ffi.c,
+// and the freestanding runtime's own): `nanosleep`, retried on EINTR with
+// the remainder the kernel wrote, a count <= 0 sleeping not at all. Always
+// 0. One call of numbers, as `nurl_monotonic_ns` is: the timespecs are the
+// runtime's own, so no caller hands C memory of its own, and sleep_ms is
+// safe code (AGORA-1307's foreign functions of numbers alone).
+& `c` @ nurl_sleep_blocking_ms i ms → i
 
 // Context-aware sleep: when called from inside a fiber, parks on
 // the async runtime's timer wheel so the worker pthread keeps
@@ -135,9 +133,18 @@ $ `stdlib/std/async_ffi.nu`
 // and then connects gets its connection REFUSED, because the server
 // never ran and never bound. The runtime's own fiber sleep already
 // handles the main context correctly (it runs whatever is runnable
-// while the clock catches up); `nurl_sleep_ms` routes there.
+// while the clock catches up); it was simply never reached from there.
 @ sleep_ms i ms → v {
-    : i unused ( nurl_sleep_ms ms )
+    : i fcur ( nurl_fiber_current )
+    ? != fcur 0 {
+        : i unused ( nurl_fiber_sleep_ms ms )
+        ^
+    } {}
+    ? != ( nurl_runtime_is_cooperative ) 0 {
+        : i unused2 ( nurl_fiber_sleep_ms ms )
+        ^
+    } {}
+    : i unused3 ( nurl_sleep_blocking_ms ms )
 }
 
 @ elapsed_ms_since i t0 → i {
