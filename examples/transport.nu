@@ -57,7 +57,6 @@ $ `stdlib/net/transport.nu`
                 F → ( nurl_print `no message this round\n` )
             }
 
-            ( relay_close rc )
         }
         F e → ( nurl_print `could not reach relay\n` )
     }

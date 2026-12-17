@@ -139,13 +139,16 @@ $ `stdlib/core/rcbox.nu`
 @ transport_msg_free sink TransportMsg m → v {}
 
 // Open over the legs given: a direct one (`node`), a relay one (`relay`),
-// either of them none. Each handle given is shared with the caller.
-@ transport_open ? SecureNode node ? RelayClient relay → Transport {
+// either of them none. The transport takes each leg over: a leg's handle
+// is one state changed in place with no lock (a TcpConn, a socket), so a
+// copy the caller kept would be a second owner the transport's thread
+// crossings refuse (docs/MEMORY.md 6.5). Its drop closes the legs.
+@ transport_open sink ? SecureNode node sink ? RelayClient relay → Transport {
     ^ @ Transport { ( shared_new [TransportImpl] @ TransportImpl { node relay ( vec_new [PeerPath] ) } ) }
 }
 
-// Open over the relay leg alone (no direct UDP path).
-@ transport_open_relay RelayClient relay → Transport {
+// Open over the relay leg alone (no direct UDP path), taking it over.
+@ transport_open_relay sink RelayClient relay → Transport {
     ^ ( transport_open @ ?SecureNode { F } @ ?RelayClient { T relay } )
 }
 

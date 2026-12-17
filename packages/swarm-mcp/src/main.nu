@@ -86,7 +86,7 @@ $ `stdlib/core/slice.nu`
 // A Swarm is one node's bundle — the transport, both rings, the roster and
 // the job node — a plain value its role's loop owns and hands `inout` to
 // whatever changes it.
-@ swarm_new RelayClient rc i id i role i caps s token → Swarm {
+@ swarm_new sink RelayClient rc i id i role i caps s token → Swarm {
     : ( Vec u ) me ( pk_from_id id )
     : Transport tr ( transport_open_relay rc )
     : Ring ring ( ring_new )
@@ -358,7 +358,6 @@ $ `stdlib/core/slice.nu`
                     ( sleep_ms 5 )
                 }
                 ? == vflag 1 { ( nurl_print `swarm-mcp worker ` ) ( nurl_print ( nurl_str_int id ) ) ( nurl_print ` lost its relay — reconnecting\n` ) } {}
-                ( relay_close rc )
             }
         }
     }
@@ -733,7 +732,7 @@ $ `stdlib/core/slice.nu`
             : i nworkers ( roster_count . sw roster )
             ? == nworkers 0 {
                 ( nurl_print `swarm-mcp: no workers found\n` )
-                ( relay_close rc ) ^ 1
+                ^ 1
             } {}
             : ( Vec u ) eb ( bytes_from_str expr )
             : i nchunks ( nchunks_for nworkers )
@@ -748,7 +747,6 @@ $ `stdlib/core/slice.nu`
             ( nurl_print ( reduce_op_name op ) ) ( nurl_print ` of (` ) ( nurl_print expr )
             ( nurl_print `) over [` ) ( nurl_print ( nurl_str_int lo ) ) ( nurl_print `,` ) ( nurl_print ( nurl_str_int hi ) )
             ( nurl_print `) = ` ) ( nurl_print ( nurl_str_int total ) ) ( nurl_print `\n` )
-            ( relay_close rc )
             ^ 0
         }
         F e → { ( nurl_print `swarm-mcp: submit could not dial relay\n` ) ^ 1 }
@@ -780,7 +778,6 @@ $ `stdlib/core/slice.nu`
                     : i nworkers ( roster_count . sw roster )
                     ? == nworkers 0 {
                         ( nurl_print `swarm-mcp: no workers found\n` ) = rc 1
-                        ( relay_close relc )
                     } {
                         : i nchunks ( nchunks_wasm nworkers )
                         ( nurl_print `swarm-mcp: ` ) ( nurl_print_int nworkers ) ( nurl_print ` worker(s), ` )
@@ -799,7 +796,6 @@ $ `stdlib/core/slice.nu`
                         ( nurl_print ( reduce_op_name op ) ) ( nurl_print ` (wasm kernel) over [` )
                         ( nurl_print ( nurl_str_int lo ) ) ( nurl_print `,` ) ( nurl_print ( nurl_str_int hi ) )
                         ( nurl_print `) = ` ) ( nurl_print ( nurl_str_int total ) ) ( nurl_print `\n` )
-                        ( relay_close relc )
                     }
                 }
                 F e → { ( nurl_print `swarm-mcp: runwasm could not dial relay\n` ) = rc 1 }

@@ -209,6 +209,11 @@ quiet). The pure functions `transport_note_direct` / `transport_tick` /
 dispatch on it. `transport_try_direct(t, pubkey, host, port)` is the hook a
 rendezvous candidate drives to begin a direct path.
 
+`transport_open` (and `transport_open_relay`) takes its legs over: the
+`RelayClient` handed to it is the transport's from then on, and the
+transport's drop closes it. A node that keeps its transport in a `Locked` or
+hands it to a thread so crosses with the only owner of the connection.
+
 ```text
 transport_open · transport_add_peer · transport_try_direct
 transport_send · transport_broadcast · transport_group_join / _leave

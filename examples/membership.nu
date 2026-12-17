@@ -89,7 +89,6 @@ $ `stdlib/net/failuredetector.nu`
             }
             ( nurl_print `membership node ran (members: ` ) ( nurl_print_int ( pktable_count tbl ) ) ( nurl_print `)\n` )
 
-            ( relay_close rc )
         }
         F e → ( nurl_print `could not reach relay\n` )
     }
