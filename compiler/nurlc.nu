@@ -914,6 +914,8 @@ $ `stdlib/core/mem.nu`
 : ~ i g_f_held_at -1  // (vid, loan) -> the line of the statement that first gave parameter vid a view under that loan to hold: an exit finding about what the caller's storage holds names the store (AGORA-1118)
 : ~ i g_f_readers -1  // per variable (+ g_f_nv + 1): the set of the variables a value naming a place of it was given to (eng_handover): a set's id, or -2 - a word vector of them past READERS_SQ_MAX (__readers_add)
 : ~ i g_f_readers_wvs -1  // the word vectors g_f_readers holds for this function, released at the next one's start
+: ~ i g_dd_new -1  // the loans an effect ended, not yet in its state's set of ended loans (__dd_add)
+: ~ i g_dd_n 0  // how many loans the batch holds
 : ~ i g_f_readers_over 0  // 1: a place's variable was out of that range - every variable may read every one
 : ~ i g_f_links -1  // (reader, variable) → the offset of the first statement codegen links the reader to the variable at: a `let`, or `=` by name (eng_handover, agora #881, #886)
 : ~ i g_f_alias_over 0  // 1: a place's variable was out of that range - every variable counts as aliased
@@ -17531,10 +17533,11 @@ unsafe @ eng_byte s w i k → i {
                 ? & & ! ( dt_anchor d ) == ( dt_ty d ) ty ( kills_paths eff tail q ( deep_ty d ) ( dt_below d ) ( el_kind l ) F ) { = hit T } {}
                 = a + a 1
             }
-            ? hit { = dead ( sq_add dead l ) ( el_end_note l g_fc_line eff 0 EN_SHARED ) } {}
+            ? hit { ( __dd_add l ) ( el_end_note l g_fc_line eff 0 EN_SHARED ) } {}
         } {}
         = x + x 1
     }
+    ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
     ( wv_put st ST_DEAD dead )
 }
 
@@ -17748,6 +17751,131 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
+// The loans one effect ends are gathered and joined to the state's set
+// of ended loans at once (__dd_flush), not one `sq_add` each: that copied
+// the whole set and kept the copy in the sequence store for every loan,
+// O(k·n) for an effect that ends k of n - one statement of nurl-cert's
+// largest function ended 280, and sq_add from eng_effect was 6 % of its
+// compile, its peak memory 455 MB (AGORA-1321). A batch is asked of no
+// loan: each loop that fills one walks loans each once (a variable's
+// chain, g_el_shared, g_fc_walking, a set), and the batch joins the set
+// before another loop asks it. It is flushed before its effect is done,
+// so the next one starts empty.
+
+// Loan `l` (not ended) ends in this batch.
+@ __dd_add i l → v {
+    ? < g_dd_new 0 { = g_dd_new ( wv_new ) } {}
+    ( wv_push g_dd_new l )
+    = g_dd_n + g_dd_n 1
+}
+
+// The set `dead` with this batch's loans in it; the batch starts again.
+// (One loan is added as it was; more are sorted and joined at once. Asked
+// only of a batch that holds some: `? != 0 g_dd_n { … } {}`.)
+@ __dd_flush i dead → i {
+    : ~ i r 0
+    ? == g_dd_n 1 { = r ( sq_add dead ( wv_at g_dd_new 0 ) ) } {
+        ( __wv_sort g_dd_new )
+        = r ( sq_union dead ( sq_set_of_sorted g_dd_new ) )
+    }
+    ( wv_trunc g_dd_new 0 )
+    = g_dd_n 0
+    ^ r
+}
+
+// The set of the words of vector `h`, ascending: each once.
+@ sq_set_of_sorted i h → i {
+    : i n ( wv_len h )
+    : ~ i m 0
+    : ~ i k 0
+    ~ < k n {
+        : i w ( wv_at h k )
+        ? | == m 0 != w ( wv_at h - m 1 ) {
+            ( wv_put h m w )
+            = m + m 1
+        } {}
+        = k + k 1
+    }
+    ^ ( sq_of_wv h 0 m )
+}
+
+// The words of vector `h` in ascending order. A batch of loans mostly
+// comes in order or newest first: those are taken as they are or turned
+// round; any other order is sorted by insertion when short, else by heap
+// sort.
+@ __wv_sort i h → v {
+    : i n ( wv_len h )
+    ? < n 2 { ^ } {}
+    : ~ b up T
+    : ~ b down T
+    : ~ i k 1
+    ~ & < k n | up down {
+        : i a ( wv_at h - k 1 )
+        : i b ( wv_at h k )
+        ? > a b { = up F } {}
+        ? < a b { = down F } {}
+        = k + k 1
+    }
+    ? up { ^ } {}
+    ? down {
+        : ~ i lo 0
+        : ~ i hi - n 1
+        ~ < lo hi {
+            : i t ( wv_at h lo )
+            ( wv_put h lo ( wv_at h hi ) )
+            ( wv_put h hi t )
+            = lo + lo 1
+            = hi - hi 1
+        }
+        ^
+    } {}
+    ? <= n 16 {
+        = k 1
+        ~ < k n {
+            : i w ( wv_at h k )
+            : ~ i j k
+            ~ & > j 0 > ( wv_at h - j 1 ) w {
+                ( wv_put h j ( wv_at h - j 1 ) )
+                = j - j 1
+            }
+            ( wv_put h j w )
+            = k + k 1
+        }
+        ^
+    } {}
+    : ~ i st / n 2
+    ~ > st 0 {
+        = st - st 1
+        ( __wv_sift h st n )
+    }
+    : ~ i end n
+    ~ > end 1 {
+        = end - end 1
+        : i top ( wv_at h 0 )
+        ( wv_put h 0 ( wv_at h end ) )
+        ( wv_put h end top )
+        ( __wv_sift h 0 end )
+    }
+}
+
+// The word at `at` sifted down the max-heap of `h`'s first `n` words.
+@ __wv_sift i h i at i n → v {
+    : ~ i r at
+    : ~ b go T
+    ~ go {
+        : i c + * r 2 1
+        ? >= c n { = go F } {
+            : i c2 ? & < + c 1 n > ( wv_at h + c 1 ) ( wv_at h c ) + c 1 c
+            ? > ( wv_at h c2 ) ( wv_at h r ) {
+                : i t ( wv_at h r )
+                ( wv_put h r ( wv_at h c2 ) )
+                ( wv_put h c2 t )
+                = r c2
+            } { = go F }
+        }
+    }
+}
+
 // eng_effect at depth 0, applied where `ctx` (EC_*) says: what it ends
 // ended there (eng_end_why), at line `eline` (0: `line`).
 @ eng_effect_as i st i place i eff i line i ctx i eline → v {
@@ -17932,7 +18060,7 @@ unsafe @ eng_byte s w i k → i {
         : ~ i k 0
         ~ < k ( sq_len g_fc_walking ) {
             : i l ( sq_at g_fc_walking k )
-            ? & & ! ( sq_has dead l ) == ( pl_var ( el_place l ) ) vid ( ep_prefix ( pl_path ( el_place l ) ) path ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
+            ? & & ! ( sq_has dead l ) == ( pl_var ( el_place l ) ) vid ( ep_prefix ( pl_path ( el_place l ) ) path ) { ( __dd_add l ) ( el_end_note l line eff place 0 ) } {}
             = k + k 1
         }
     } {
@@ -17944,20 +18072,22 @@ unsafe @ eng_byte s w i k → i {
         ? == eix 0 {
             ~ != x 0 {
                 : i l - x 1
-                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { ( __dd_add l ) ( el_end_note l line eff place 0 ) } {}
                 = x ( wv_at g_el_next l )
             }
         } {
             ~ != x 0 {
                 : i l - x 1
                 = g_kill_spared 0
-                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { ( __dd_add l ) ( el_end_note l line eff place 0 ) } {
                     ? & != 0 g_kill_spared ! ( el_rely l ) { = spared ( sq_add spared l ) } {}
                 }
                 = x ( wv_at g_el_next l )
             }
             = g_kill_spared 0
         }
+        // (the loans ended so far join the set: a swap below reads it)
+        ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
         // (a loan an effect inside another element left by its index is a
         // borrow A2 types `.innerAt n`: one a later `realloc` ends,
         // eng_ix_shift)
@@ -17978,12 +18108,13 @@ unsafe @ eng_byte s w i k → i {
             : ~ i y 0
             ~ < y n {
                 : i l ( wv_at g_el_shared y )
-                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { = dead ( sq_add dead l ) ( el_end_note l line eff place 0 ) } {}
+                ? & & ! ( sq_has dead l ) | == g_eff_keep 0 ! ( sq_has g_eff_keep l ) ( eng_kills eff place l & != 0 g_eff_scalar_pl == g_ek_top g_eff_scalar_pl ) { ( __dd_add l ) ( el_end_note l line eff place 0 ) } {}
                 = y + y 1
             }
         } {}
         = g_kill_ix 0
     }
+    ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
     ( wv_put st ST_DEAD dead )
     // (elements that may change slots: a loan inside one by its index is
     // one inside any from here - AGORA-1120)
