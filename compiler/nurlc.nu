@@ -3480,7 +3480,6 @@ unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_name
 // replayed rows skip the question, with no copy of the row's callee
 // (AGORA-996).
 : ~ i g_fn_empties_n 0
-: ~ s g_repl_edges ``
 // The calls that hand a parameter on (f's parameter k is the callee's
 // argument j) are mutation edges of the provenance store (g_rpg_edge),
 // closed into g_fn_mutates at module end (resolve_mutation_summaries).
@@ -12618,10 +12617,11 @@ inline @ core_pop → i {
         : s m ( nurl_str_slice vn 0 at )
         : s dt ( nurl_str_slice vn + at 7 - ( nurl_str_len vn ) + at 7 )
         ( __core_o `virt\t` ) ( __core_o vn )
-        : ~ s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` dt `##` m ) )
-        ~ != 0 ( nurl_str_len lls ) {
-            : s ll ( str_first_word lls )
-            = lls ( str_skip_word lls )
+        : s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` dt `##` m ) )
+        : i lls_n ( nurl_str_len lls )
+        : ~ i lls_p 0
+        ~ < lls_p lls_n {
+            : i lls_e ( __word_end lls lls_n lls_p ) : s ll ( __span_dup lls lls_p lls_e ) = lls_p + lls_e 1
             : s mk ( nurl_sym_get g_impl_name_syms ( nurl_str_cat3 m `##` ll ) )
             ? != 0 ( nurl_str_len mk ) { ( __core_o `\t` ) ( __core_o m ) ( __core_o `__` ) ( __core_o mk ) } {}
         }
@@ -29388,10 +29388,11 @@ unsafe @ eng_byte s w i k → i {
     ? < at 0 { ^ } {}
     : s m ( nurl_str_slice name 0 at )
     : s dt ( nurl_str_slice name + at 7 - ( nurl_str_len name ) + at 7 )
-    : ~ s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` dt `##` m ) )
-    ~ != 0 ( nurl_str_len lls ) {
-        : s ll ( str_first_word lls )
-        = lls ( str_skip_word lls )
+    : s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` dt `##` m ) )
+    : i lls_n ( nurl_str_len lls )
+    : ~ i lls_p 0
+    ~ < lls_p lls_n {
+        : i lls_e ( __word_end lls lls_n lls_p ) : s ll ( __span_dup lls lls_p lls_e ) = lls_p + lls_e 1
         : s mk ( nurl_sym_get g_impl_name_syms ( nurl_str_cat3 m `##` ll ) )
         ? != 0 ( nurl_str_len mk ) { ( wv_push out ( __core_in ( nurl_str_cat3 m `__` mk ) ) ) } {}
     }
@@ -40050,7 +40051,7 @@ unsafe @ __suggest_ident i syms s name → s {
 : i TF_START 4
 : i TF_VALID 5
 
-: i LX_SIZE 328  // 41 slots × 8 bytes; 37/38 are compilation ownership links
+: i LX_SIZE 336  // 42 slots × 8 bytes; 37/38 are compilation ownership links
 // The identity of this lexer's text for g_body_ends — "path len hash" (an
 // interned text: "path len @address"),
 // owned — or 0 when brace ends are not shared (see skip_balanced).
@@ -40058,6 +40059,10 @@ unsafe @ __suggest_ident i syms s name → s {
 // 1: LX_SRC is an interned text the lexer reads in place (it outlives
 // every lexer, see nurl_lex_new), so nurl_lex_free leaves it; 0: its own copy.
 : i LX_SRC_BORROWED 40
+// The line the text's first line is, less one: 0 for a file, the template's
+// own line less one for a stored body re-lexed where it was written
+// (nurl_lex_new_at). Every line the lexer reports is counted from it.
+: i LX_LINE_OFF 41
 // The aliased imports' table (see __import_eff_src): the lexer reads a
 // module's second spelling from it. 0 until the first aliased import.
 : ~ i g_alias_tab 0
@@ -40949,7 +40954,15 @@ unsafe @ __lex_build_linetab s lx → v {
     } {}
 }
 
-unsafe @ nurl_lex_new s src s filename → i {
+unsafe inline @ nurl_lex_new s src s filename → i { ^ ( nurl_lex_new_at src filename 1 ) }
+
+// A lexer over `src` whose first line is line `first` of `filename`: a
+// stored function body or template re-lexed on the lines it was written
+// on. (It was padded with `first - 1` newlines to the same end, and every
+// such lexer copied, indexed and hashed the padding: a module's late
+// bodies and instances cost O(n²) in the lines they sit on — 16 000
+// generic instances spent half the compile there, AGORA-1325.)
+unsafe @ nurl_lex_new_at s src s filename i first → i {
     : s lx # s ( nurl_zalloc LX_SIZE )
     ( nurl_poke lx 38 g_live_lexers )
     ? != g_live_lexers 0 { ( nurl_poke # s g_live_lexers 37 # i lx ) } {}
@@ -40978,7 +40991,9 @@ unsafe @ nurl_lex_new s src s filename → i {
     ( nurl_poke lx LX_FILENAME # i ( nurl_strdup filename ) )
     ( nurl_poke lx LX_POS 0 )
     ( nurl_poke lx LX_LEN srclen )
-    ( nurl_poke lx LX_LINE 1 )
+    : i first1 ? < first 1 1 first
+    ( nurl_poke lx LX_LINE first1 )
+    ( nurl_poke lx LX_LINE_OFF - first1 1 )
     ( __lex_build_linetab lx )
     // A '<…>' name is a probe or template text: short-lived, not shared.
     ? & != g_body_ends 0 != 60 & 255 # i . # *u filename 0 {
@@ -41196,9 +41211,13 @@ unsafe @ __src_line_text s src i len i line → s {
 }
 
 // __src_line_text over the lexer's own source buffer.
+// (A line before the text's first — the template's file above it — is
+// blank, as the padding that stood for it was.)
 unsafe @ nurl_lex_line_text_at i h i line → s {
     : s p # s h
-    ^ ( __src_line_text # s ( nurl_peek p LX_SRC ) ( nurl_peek p LX_LEN ) line )
+    : i l - line ( nurl_peek p LX_LINE_OFF )
+    ? < l 1 { ^ ( nurl_strdup `` ) } {}
+    ^ ( __src_line_text # s ( nurl_peek p LX_SRC ) ( nurl_peek p LX_LEN ) l )
 }
 
 unsafe @ nurl_lex_src_slice i h i start i n → s {
@@ -41281,7 +41300,7 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
         = line ? < np cpos - cl k + cl k
     } {
         : *i32 tab # *i32 # s ( nurl_peek p LX_LINETAB )
-        = line + + 1 # i . tab bk k
+        = line + + + 1 ( nurl_peek p LX_LINE_OFF ) # i . tab bk k
     }
     ( nurl_poke p LX_POS np )
     ( nurl_poke p LX_LINE line )
@@ -44556,7 +44575,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     : s __rek ( nurl_str_cat `rpe##` __re )
                     ? == 0 ( nurl_sym_len g_pending_impl __rek ) {
                         ( nurl_sym_set g_pending_impl __rek `1` )
-                        = g_repl_edges ( nurl_str_cat3 g_repl_edges ` ` __re )
+                        ( nurl_sym_append g_pending_impl `repl_edges` ( nurl_str_cat ` ` __re ) )
                     } {}
                 } {}
             } {}
@@ -69144,10 +69163,14 @@ unsafe @ bck_swap_char s str i from i to → s {
 // run, one whose walk has not answered yet is assumed to leave no view and
 // noted in g_vk_assumed.)
 unsafe @ __vk_union_of s fns s seen b dyn → s {
-    : ~ s rest ( nurl_str_cat fns `` )
+    // (By a cursor: str_skip_word copied the rest of the list at each
+    // callee, O(n²) in a trait's impls at every `dyn` call, AGORA-1325.)
+    : s rest ( nurl_str_cat fns `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     : ~ s out ``
-    ~ != 0 ( nurl_str_len rest ) {
-        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
+    ~ < rest_p rest_n {
+        : i rest_e ( __word_end rest rest_n rest_p ) : s fn ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
         ? ( seq fn `*` ) { ^ ( nurl_str_cat `` `` ) } {}
         ? ( str_contains_word seen fn ) { continue } {}
         : s a ( __vk_of_d fn seen )
@@ -81275,10 +81298,17 @@ unsafe @ __rc_reach s lty → s {
 // (`%dyn.Wiper`), `|`-separated: the impls of each of its methods
 // (`implsof##`, known from the signature scan — an impl may leave a
 // default method out, so all of them are asked).
+// (The lists are read by a cursor, and the answer is grown in place,
+// `dynitys##item` of g_pending_impl, its items a set of this call's own
+// (__seen_begin): first/skip_word walks copied the rest of each list at
+// every word, and each impl searched and copied the answer so far — O(n²)
+// in a trait's impls at every walk of a `% Trait` value, AGORA-1325.)
 @ __dyn_impl_tys s item → s {
     : s tn0 ( __dyn_trait_of ( nurl_str_slice item 1 - ( nurl_str_len item ) 1 ) )
     ? == 0 ( nurl_str_len tn0 ) { ^ ( nurl_str_cat `` `` ) } {}
-    : ~ s out ``
+    : s ok ( nurl_str_cat `dynitys##` item )
+    ( nurl_sym_def g_pending_impl ok `` )
+    : s stamp ( __seen_begin )
     // (…and its supertraits', at any depth: a trait with no methods of its
     // own, `% Tool [T] : Wiper { }`, dispatches theirs — every type
     // implementing it implements them; agora #738's review.)
@@ -81291,17 +81321,24 @@ unsafe @ __rc_reach s lty → s {
             : s sw ( str_first_word sup ) = sup ( str_skip_word sup )
             ? ! ( str_contains_word seen sw ) { = seen ( nurl_str_cat3 seen ` ` sw ) = work ( nurl_str_cat3 work ` ` sw ) } {}
         }
-        : ~ s ms ( nurl_str_cat ( nurl_sym_get2 g_trait_syms tn `__methods` ) `` )
-        ~ != 0 ( nurl_str_len ms ) {
-            : s m ( str_first_word ms ) = ms ( str_skip_word ms )
-            : ~ s lls ( nurl_str_cat ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` tn `##` m ) ) `` )
-            ~ != 0 ( nurl_str_len lls ) {
-                : s ll ( str_first_word lls ) = lls ( str_skip_word lls )
-                ? < ( nurl_str_find ( nurl_str_cat3 `|` out `|` ) ( nurl_str_cat3 `|` ll `|` ) ) 0 { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat ll `` ) ( nurl_str_cat3 out `|` ll ) } {}
+        : s ms ( nurl_str_cat ( nurl_sym_get2 g_trait_syms tn `__methods` ) `` )
+        : i ms_n ( nurl_str_len ms )
+        : ~ i ms_p 0
+        ~ < ms_p ms_n {
+            : i ms_e ( __word_end ms ms_n ms_p ) : s m ( __span_dup ms ms_p ms_e ) = ms_p + ms_e 1
+            : s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` tn `##` m ) )
+            : i lls_n ( nurl_str_len lls )
+            : ~ i lls_p 0
+            ~ < lls_p lls_n {
+                : i lls_e ( __word_end lls lls_n lls_p ) : s ll ( __span_dup lls lls_p lls_e ) = lls_p + lls_e 1
+                // (An empty word — no list here has one — is asked of the
+                // answer as it stands, as before.)
+                : b fresh ? == 0 ( nurl_str_len ll ) < ( nurl_str_find ( nurl_str_cat3 `|` ( __sym_peek g_pending_impl ok ) `|` ) `||` ) 0 ( __seen_add stamp ( nurl_str_cat `dit|` ll ) )
+                ? fresh { ( nurl_sym_append g_pending_impl ok ? == 0 ( nurl_sym_len g_pending_impl ok ) ( nurl_str_cat ll `` ) ( nurl_str_cat `|` ll ) ) } {}
             }
         }
     }
-    ^ out
+    ^ ( nurl_str_cat ( __sym_peek g_pending_impl ok ) `` )
 }
 
 // The Rc types a value of type `lty` IS or holds in its own storage: an
@@ -104580,7 +104617,7 @@ unsafe @ __dyn_virtual_repl_edges → v {
             : ~ i k 0
             ~ < k na {
                 : s ks ( nurl_str_int k )
-                = g_repl_edges ( nurl_str_cat3 g_repl_edges ` ` ( nurl_str_cat4 ( nurl_str_cat3 vn `|` ks ) `|` fn ( nurl_str_cat3 `|` ks `|` ) ) )
+                ( nurl_sym_append g_pending_impl `repl_edges` ( nurl_str_cat3 ( nurl_str_cat3 ` ` vn `|` ) ks ( nurl_str_cat4 `|` fn `|` ( nurl_str_cat ks `|` ) ) ) )
                 = k + k 1
             }
         }
@@ -104631,20 +104668,26 @@ unsafe @ __dyn_parts_arity s parts → i {
 
 // The impl functions a virtual callee `m__dyn__T` stands for: `m__<mangle>`
 // for each type implementing `T`'s method `m`.
+// (The impls are read by a cursor and the answer grown in place, in
+// `dynfns##vn` of g_pending_impl: a first/skip_word walk copied the rest of
+// the list at each impl and the answer was joined by copy per impl, O(n²)
+// in a trait's impls — asked at every `dyn` call, so O(n³) in a program's
+// impls and its calls: 1 000 impls each called once took 2.7 s,
+// AGORA-1325.)
 @ __dyn_impl_fns s vn → s {
     : s m ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvm##` vn ) )
     : s dt ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvt##` vn ) )
-    : ~ s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` dt `##` m ) )
-    : ~ s out ``
-    ~ != 0 ( nurl_str_len lls ) {
-        : s ll ( str_first_word lls ) = lls ( str_skip_word lls )
+    : s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` dt `##` m ) )
+    : i lls_n ( nurl_str_len lls )
+    : ~ i lls_p 0
+    : s ok ( nurl_str_cat `dynfns##` vn )
+    ( nurl_sym_def g_pending_impl ok `` )
+    ~ < lls_p lls_n {
+        : i lls_e ( __word_end lls lls_n lls_p ) : s ll ( __span_dup lls lls_p lls_e ) = lls_p + lls_e 1
         : s mk ( nurl_sym_get g_impl_name_syms ( nurl_str_cat3 m `##` ll ) )
-        ? != 0 ( nurl_str_len mk ) {
-            : s fn ( nurl_str_cat3 m `__` mk )
-            = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat fn `` ) ( nurl_str_cat3 out ` ` fn )
-        } {}
+        ? != 0 ( nurl_str_len mk ) { ( nurl_sym_append_word g_pending_impl ok ( nurl_str_cat3 m `__` mk ) ) } {}
     }
-    ^ out
+    ^ ( nurl_str_cat ( __sym_peek g_pending_impl ok ) `` )
 }
 
 // Add `tbl[from]`'s words to `tbl[to]`; whether any was new.
@@ -105757,18 +105800,22 @@ unsafe @ __thr_unsync_change s callee s base s k → b {
 // of `callee` — which, where it takes that position (its final `sink`
 // answer), empties the parameter's slot: a replace of the whole of it
 // (agora #776). Each edge once.
-unsafe @ __repl_s_edge i syms s name s callee i aidx → v {
+@ __repl_s_edge i syms s name s callee i aidx → v {
     : i k ( nurl_sym_word_index syms `__fn_param_names__` name )
     ? < k 0 { ^ v } {}
     : s e ( nurl_str_cat4 ( nurl_str_cat3 ( nurl_sym_get syms `__fn_self_name__` ) `|` ( nurl_str_int k ) ) `|` callee ( nurl_str_cat3 `|s` ( nurl_str_int aidx ) `|` ) )
     : s ek ( nurl_str_cat `rpe##` e )
     ? != 0 ( nurl_sym_len g_pending_impl ek ) { ^ v } {}
     ( nurl_sym_set g_pending_impl ek `1` )
-    = g_repl_edges ( nurl_str_cat3 g_repl_edges ` ` e )
+    ( nurl_sym_append g_pending_impl `repl_edges` ( nurl_str_cat ` ` e ) )
 }
 
 // The replacement summary closed over its call edges, before the walks
-// that ask it (bck_inout_borrow_check, __repl_hits).
+// that ask it (bck_inout_borrow_check, __repl_hits). The edges are
+// `repl_edges` of g_pending_impl, each after a space, grown in place by
+// nurl_sym_append: a global joined by copy per edge was O(n²) bytes in a
+// program's `inout` hand-ons (8 000 functions handing an `inout` parameter
+// on spent a fifth of the compile copying it, AGORA-1325).
 unsafe @ resolve_replaces → v {
     ( __dyn_virtual_repl_edges )
     : ~ b changed T
@@ -105777,7 +105824,7 @@ unsafe @ resolve_replaces → v {
         // (A cursor walk: a first/skip_word step copied the whole rest of
         // the edge list, quadratic in its length — on nurllama 230 K copies
         // of 7.6 KB, 5 % of the compile.)
-        : s edges ( nurl_str_cat g_repl_edges `` )
+        : s edges ( nurl_str_cat ( __sym_peek g_pending_impl `repl_edges` ) `` )
         : i edges_n ( nurl_str_len edges )
         : ~ i ep 0
         ~ < ep edges_n {
@@ -106621,19 +106668,10 @@ unsafe @ __tok_src_text i lex → s {
 // like g_nl_buf.
 : ~ s g_sp_buf ``
 
-// N newlines — the re-lex padding that maps a template buffer's line 1
-// onto the template's real source line (see collect_fn_body).
-// n newlines: the padding that puts a re-lexed template body on its own
-// source lines. Copied out of one buffer that only ever grows (doubling)
-// — built one `\n` at a time it was a copy of the whole prefix per line,
-// quadratic in the line a template sits on, paid per instantiation.
+// Newlines, copied out of one buffer that only ever grows (doubling): a
+// stored body's line breaks (collect_fn_body). A re-lexed body starts on
+// its own source line by nurl_lex_new_at, not by padding.
 : ~ s g_nl_buf ``
-
-unsafe @ __nl_pad i n → s {
-    ? <= n 0 { ^ ( nurl_str_cat `` `` ) } {}
-    ~ < ( nurl_str_len g_nl_buf ) n { = g_nl_buf ( nurl_str_cat3 g_nl_buf g_nl_buf `\n` ) }
-    ^ ( nurl_str_slice g_nl_buf 0 n )
-}
 
 // ── Template text, built in one buffer ─────────────────────────────
 // A function body kept for later (a generic template, a lazily compiled
@@ -110735,7 +110773,7 @@ unsafe @ __lazy_emit s fname i syms i cg → v {
     : i line ( nurl_str_to_int ( nurl_sym_get2 g_lazy fname `__line` ) )
     : s file ( nurl_sym_get2 g_lazy fname `__file` )
     : s lexfile ( nurl_sym_get2 g_lazy fname `__lexfile` )
-    : s full ( nurl_str_cat ( __nl_pad - line 1 ) ( nurl_str_cat4 `@ ` raw ` ` src ) )
+    : s full ( nurl_str_cat4 `@ ` raw ` ` src )
     : s saved_sf ( vis_current_src_file )
     ( vis_set_current_src_file file )
     : i saved_line g_dbg_override_line
@@ -110744,7 +110782,7 @@ unsafe @ __lazy_emit s fname i syms i cg → v {
     = g_dbg_override_file lexfile
     : i saved_force g_lazy_force
     = g_lazy_force 1
-    : i lx ( nurl_lex_new full lexfile )
+    : i lx ( nurl_lex_new_at full lexfile line )
     = g_pending_inline ? != 0 ( nurl_sym_len2 g_lazy fname `__inl` ) 1 0
     ( gen_fn_decl lx syms cg )
     ( nurl_lex_free lx )
@@ -116722,11 +116760,26 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ^ ( nurl_str_slice l + k 1 - - ( nurl_str_len l ) k 1 )
 }
 
+// Where the item of bar list `l` (`n` bytes) that starts at `pos` ends: the
+// next `|`, or `n`. The next item starts one byte past it; a walk ends
+// when that is `n` or more — the items __bar_first / __bar_rest step
+// through, without the copy of the rest of the list __bar_rest makes at
+// every item (O(L²) bytes a walk, AGORA-1325).
+unsafe @ __bar_end s l i n i pos → i {
+    : *u p # *u l
+    : ~ i k pos
+    ~ & < k n != 124 # i . p k { = k + k 1 }
+    k
+}
+
 @ __bar_has s l s w → b {
-    : ~ s r ( nurl_str_cat l `` )
-    ~ != 0 ( nurl_str_len r ) {
-        : s x ( __bar_first r ) = r ( __bar_rest r )
-        ? ( seq x w ) { ^ T } {}
+    : i n ( nurl_str_len l )
+    : i wn ( nurl_str_len w )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __bar_end l n p )
+        ? == - e p wn { ? ( seq ( __span_dup l p e ) w ) { ^ T } {} } {}
+        = p + e 1
     }
     ^ F
 }
@@ -116748,20 +116801,55 @@ unsafe @ __type_needs_drop s ty i syms → b {
 // Do bar lists `a` and `b` share an item?
 @ __bar_meets s a s b → b {
     ? | == 0 ( nurl_str_len a ) == 0 ( nurl_str_len b ) { ^ F } {}
-    : ~ s r ( nurl_str_cat a `` )
-    ~ != 0 ( nurl_str_len r ) {
-        : s x ( __bar_first r ) = r ( __bar_rest r )
-        ? ( __bar_has b x ) { ^ T } {}
+    : i n ( nurl_str_len a )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __bar_end a n p )
+        ? ( __bar_has b ( __span_dup a p e ) ) { ^ T } {}
+        = p + e 1
     }
     ^ F
 }
 
+// `a` with each item of `b` it lacks after it, once (`__bar_add` item by
+// item; an empty item is never added). Short lists — nearly every union —
+// ask the list built so far (__bar_has, in place). Long ones keep what `a`
+// and the items added hold as a set of this union's own (__seen_begin):
+// one lookup per item, where __bar_add searched the list so far for each —
+// with __bar_rest's copies, O(n³) in a `dyn` trait's impls at every walk
+// of a `% Trait` value, AGORA-1325. The two give the same list.
 @ __bar_union s a s b → s {
+    : i bn ( nurl_str_len b )
+    ? == 0 bn { ^ ( nurl_str_cat a `` ) } {}
+    : i an ( nurl_str_len a )
+    : ~ i p 0
+    ? < + an bn 1024 {
+        : ~ s small ( nurl_str_cat a `` )
+        ~ < p bn {
+            : i e ( __bar_end b bn p )
+            : s x ( __span_dup b p e )
+            = p + e 1
+            ? & != 0 ( nurl_str_len x ) ! ( __bar_has small x ) {
+                = small ? == 0 ( nurl_str_len small ) ( nurl_str_cat x `` ) ( nurl_str_cat3 small `|` x )
+            } {}
+        }
+        ^ small
+    } {}
+    : s stamp ( __seen_begin )
+    ~ < p an {
+        : i e ( __bar_end a an p )
+        : b _new ( __seen_add stamp ( nurl_str_cat `bu|` ( __span_dup a p e ) ) )
+        = p + e 1
+    }
     : ~ s out ( nurl_str_cat a `` )
-    : ~ s r ( nurl_str_cat b `` )
-    ~ != 0 ( nurl_str_len r ) {
-        : s x ( __bar_first r ) = r ( __bar_rest r )
-        = out ( __bar_add out x )
+    = p 0
+    ~ < p bn {
+        : i e ( __bar_end b bn p )
+        : s x ( __span_dup b p e )
+        = p + e 1
+        ? & != 0 ( nurl_str_len x ) ( __seen_add stamp ( nurl_str_cat `bu|` x ) ) {
+            = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat x `` ) ( nurl_str_cat3 out `|` x )
+        } {}
     }
     ^ out
 }
@@ -117138,10 +117226,12 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     // (a name that is no trait's: any node)
     : s tn ( __dyn_trait_of ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 ) )
     ? == 0 ( nurl_str_len tn ) { ^ ( nurl_str_cat `*` `` ) } {}
-    : ~ s lls ( __bar_union ( __dyn_impl_tys ty ) ( nurl_sym_get2 g_trait_syms tn `__impls` ) )
+    : s lls ( __bar_union ( __dyn_impl_tys ty ) ( nurl_sym_get2 g_trait_syms tn `__impls` ) )
+    : i lls_n ( nurl_str_len lls )
+    : ~ i lls_p 0
     : ~ s out ``
-    ~ != 0 ( nurl_str_len lls ) {
-        : s ll ( __bar_first lls ) = lls ( __bar_rest lls )
+    ~ < lls_p lls_n {
+        : i lls_e ( __bar_end lls lls_n lls_p ) : s ll ( __span_dup lls lls_p lls_e ) = lls_p + lls_e 1
         = out ( __bar_union out ( __ts_walk_r ll syms ) )
     }
     ^ out
@@ -117894,11 +117984,13 @@ unsafe @ __clo_val_members i syms i tt s val → s {
 // Each of members `ms` (words) is one of the closures node `nd` may be;
 // whether that grew it.
 @ __clo_node_add_all s nd s ms → b {
-    : ~ s r ( nurl_str_cat ms `` )
+    : s r ( nurl_str_cat ms `` )
+    : i r_n ( nurl_str_len r )
+    : ~ i r_p 0
     : ~ b grew F
-    ~ != 0 ( nurl_str_len r ) {
-        : s m ( str_first_word r ) = r ( str_skip_word r )
-        ? ! ( str_contains_word ( nurl_sym_get g_clo_nodes nd ) m ) { ( __clo_node_add nd m ) = grew T } {}
+    ~ < r_p r_n {
+        : i r_e ( __word_end r r_n r_p ) : s m ( __span_dup r r_p r_e ) = r_p + r_e 1
+        ? ! ( nurl_sym_has_word g_clo_nodes nd m ) { ( nurl_sym_append_word g_clo_nodes nd m ) = grew T } {}
     }
     ^ grew
 }
@@ -117979,10 +118071,12 @@ unsafe @ __clo_node_new i syms s name → s {
 }
 
 // `m` (a literal, a node, or `*`) is one of the closures node `nd` may be.
+// (Asked and grown in place: a copy of the list per member, interned for
+// the rest of the compile, was O(n²) in time and memory in the closures
+// handed to one parameter — 4 000 to one `sink` took 457 MB, AGORA-1325.)
 @ __clo_node_add s nd s m → v {
-    : s cur ( nurl_sym_get g_clo_nodes nd )
-    ? ( str_contains_word cur m ) { ^ v } {}
-    ( nurl_sym_def g_clo_nodes nd ? == 0 ( nurl_str_len cur ) ( nurl_str_cat m `` ) ( nurl_str_cat3 cur ` ` m ) )
+    ? ( nurl_sym_has_word g_clo_nodes nd m ) { ^ v } {}
+    ( nurl_sym_append_word g_clo_nodes nd m )
 }
 
 // A node's or a literal's arity: the arguments its answers cover.
@@ -125197,12 +125291,11 @@ unsafe @ emit_one_instantiation s fname s mangled s type_args s caller_file s ca
     // location was unparseable and pointed at line 1 of a one-line
     // buffer. The instantiation half of the story (which type args,
     // called from where) rides g_diag_ctx onto the message text.
-    : s __inst_pad ? != 0 ( nurl_str_len sl_s )
-    ( __nl_pad - ( nurl_str_to_int sl_s ) 1 )
-    ``
-    : s full_src ( nurl_str_cat __inst_pad
-    ( nurl_str_cat `@ ` ( nurl_str_cat mangled ( nurl_str_cat ` ` subst_src ) ) ) )
-    : i lex_scan ( nurl_lex_new full_src `<generic-scan>` )
+    // (It is lexed as starting on that line, not padded to it:
+    // nurl_lex_new_at.)
+    : i __inst_line ? != 0 ( nurl_str_len sl_s ) ( nurl_str_to_int sl_s ) 1
+    : s full_src ( nurl_str_cat `@ ` ( nurl_str_cat mangled ( nurl_str_cat ` ` subst_src ) ) )
+    : i lex_scan ( nurl_lex_new_at full_src `<generic-scan>` __inst_line )
     ( scan_generic_structs lex_scan syms )
     ( nurl_lex_free lex_scan )
     // The re-parse lexer speaks with the template's defining file as
@@ -125214,7 +125307,7 @@ unsafe @ emit_one_instantiation s fname s mangled s type_args s caller_file s ca
     ( nurl_str_cat3 `<generic ` mangled
     ( nurl_str_cat4 ` from ` caller_file `:` ( nurl_str_cat caller_line `>` ) ) )
     ( nurl_str_cat3 `<generic ` mangled `>` )
-    : i lex2 ( nurl_lex_new full_src synth_name )
+    : i lex2 ( nurl_lex_new_at full_src synth_name __inst_line )
     // Context suffix for every diagnostic raised inside this re-parse.
     // Saved/restored — instantiations nest.
     // (A note line after the diagnostic, the instance spelled as the
@@ -131981,8 +132074,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
         : s body ( nurl_sym_get2 g_type_layouts name `__body` )
         : s file ( nurl_sym_get2 g_type_layouts name `__file` )
         : i line ( nurl_str_to_int ( nurl_sym_get2 g_type_layouts name `__line` ) )
-        : s src ( nurl_str_cat ( __nl_pad - line 1 ) body )
-        : i lex ( nurl_lex_new src file )
+        : i lex ( nurl_lex_new_at body file line )
         ( expect lex TT_LBRACE )
         ? ( seq ( nurl_sym_get2 g_type_layouts name `__kind` ) `enum` ) {
             : ~ s variants ``
