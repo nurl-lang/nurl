@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.2] — 2026-12-17
+
+Requires NURL 0.104.0.
+
+### Changed
+
+- Opens its relay-only transport with `( transport_open_relay rc )`. NURL 0.104.0 changed `stdlib/net/transport.nu`'s `transport_open` to take its legs as options (`?SecureNode`, `?RelayClient`) and added `transport_open_relay` for the relay-only case (AGORA-1322). No change in behaviour.
+
 ## [0.32.1] — 2026-11-11
 
 ### Fixed

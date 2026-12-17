@@ -84,7 +84,7 @@ $ `work.nu`
 
 @ swarm_new RelayClient rc i id i role → Swarm {
     : ( Vec u ) me ( pk_from_id id )
-    : Transport tr ( transport_open # s 0 rc 1 )
+    : Transport tr ( transport_open_relay rc )
     : Ring ring ( ring_new )
     : Roster roster ( roster_new )
     : JobNode jn ( job_node_new tr ring me id )

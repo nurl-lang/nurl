@@ -88,7 +88,7 @@ $ `stdlib/core/slice.nu`
 // whatever changes it.
 @ swarm_new RelayClient rc i id i role i caps s token → Swarm {
     : ( Vec u ) me ( pk_from_id id )
-    : Transport tr ( transport_open # s 0 rc 1 )
+    : Transport tr ( transport_open_relay rc )
     : Ring ring ( ring_new )
     : Ring gring ( ring_new )
     : ~ Roster roster ( roster_new )

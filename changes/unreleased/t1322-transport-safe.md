@@ -1,0 +1,9 @@
+### Changed
+
+- **Breaking: `stdlib/net/transport.nu` holds its legs as options, with no type punning and no raw path state** (AGORA-1322).
+  - **What was wrong.** A Transport's direct leg was a `SecureNode` handle stored as raw text (`s node`, read back as `# SecureNode . t node`), and every caller passed `# s 0` for none. The relay leg was a `RelayClient` beside a flag (`has_relay`). The state was made with `shared_zero` and raw field writes. Peers lived in `Box`es read through `box_ptr` casts. The path-policy functions took raw `* PeerPath` pointers, and their test allocated and freed the paths by hand in `unsafe` code. nurlc's summary also said `transport_open` kept its raw-text parameter, so nurl-cert could build no stub for it: "call of transport_open, not in the program".
+  - **The state now.** `TransportImpl { ?SecureNode node  ?RelayClient relay  ( Vec PeerPath ) peers }`, made by value. A leg that is none reports `NetOther`, as before. `transport_none` is a real transport with no leg rather than a null handle.
+  - **The policy functions.** `transport_note_direct` and `transport_tick` take `inout PeerPath`; `transport_pick` reads a `PeerPath`. `peer_path_new` makes one.
+  - **API break.** `transport_open ?SecureNode node ?RelayClient relay` replaces `transport_open s node RelayClient relay i has_relay`. The new `transport_open_relay relay` is the relay-only case, the one every caller used.
+  - **Migration.** In-repo callers moved from `( transport_open # s 0 rc 1 )` to `( transport_open_relay rc )`: `examples/{transport,distributed_map,membership,replicated_counter}.nu`, `packages/swarm`, `packages/swarm-mcp`, `pttvoice/ptt.nu`. `compiler/tests/transport_policy.nu` is safe NURL now, with no `unsafe`, `nurl_alloc` or `nurl_free`, and the same output.
+  - **nurl-cert.** `examples/distributed_map.nu` drops from 2 unsupported functions to 1, and the others translate (conditional).

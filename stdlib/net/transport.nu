@@ -37,7 +37,6 @@ $ `stdlib/ext/crypto.nu`
 $ `stdlib/net/securedgram.nu`
 $ `stdlib/net/relay.nu`
 $ `stdlib/core/rcbox.nu`
-$ `stdlib/core/box.nu`
 
 // ── path modes ───────────────────────────────────────────────────
 @ mode_none → i { ^ 0 }
@@ -77,7 +76,7 @@ $ `stdlib/core/box.nu`
 // ── pure path-policy state machine (deterministically testable) ──
 
 // A direct datagram from this peer arrived → promote to direct, reset idle.
-@ transport_note_direct * PeerPath pp → v {
+@ transport_note_direct inout PeerPath pp → v {
     = . pp direct_known 1
     = . pp mode 2
     = . pp idle 0
@@ -86,7 +85,7 @@ $ `stdlib/core/box.nu`
 // One policy tick. `saw_direct` = 1 if direct traffic was seen since the last
 // tick. After `idle_limit` silent ticks on a direct path, demote to relay —
 // the direct (often mobile) path has gone quiet; relay re-establishes reach.
-@ transport_tick * PeerPath pp i saw_direct i idle_limit → v {
+@ transport_tick inout PeerPath pp i saw_direct i idle_limit → v {
     ? == . pp mode 2 {
         ? == saw_direct 1 { = . pp idle 0 } {
             = . pp idle + . pp idle 1
@@ -100,19 +99,25 @@ $ `stdlib/core/box.nu`
 }
 
 // Which leg to send on right now (given whether a relay is configured).
-@ transport_pick * PeerPath pp i has_relay → i {
+@ transport_pick PeerPath pp i has_relay → i {
     ? == . pp mode 2 { ^ 2 } {}
     ? == has_relay 1 { ^ 1 } {}
     ^ 0
 }
 
+// A peer's path state as it starts: on the relay leg when there is one.
+@ peer_path_new ( Vec u ) pubkey i mode → PeerPath {
+    ^ @ PeerPath { ( __tcpy pubkey ) mode 0 0 }
+}
+
 // ── transport handle ─────────────────────────────────────────────
 
+// The direct leg (a SecureNode, none for a relay-only peer), the relay leg
+// (none for a direct-only one), and each peer's path state.
 : TransportImpl {
-    s node  // a SecureNode (as its word) for the direct leg, or 0 if direct disabled
-    RelayClient relay  // relay client (valid only when has_relay == 1)
-    i has_relay
-    ( Vec ( Box PeerPath ) ) peers
+    ? SecureNode node
+    ? RelayClient relay
+    ( Vec PeerPath ) peers
 }
 
 // A Transport is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -133,47 +138,46 @@ $ `stdlib/core/box.nu`
 // Let go of `m` now rather than at the end of its owner's scope.
 @ transport_msg_free sink TransportMsg m → v {}
 
-// Open over both legs. `node` may be 0 (relay-only peer with no UDP path).
-@ transport_open s node RelayClient relay i has_relay → Transport {
-    : ( Shared TransportImpl ) t__box ( shared_zero [TransportImpl] )
-    : *TransportImpl t ( shared_ptr [TransportImpl] t__box )
-    = . t node node
-    = . t relay relay
-    = . t has_relay has_relay
-    = . t peers ( vec_new [( Box PeerPath )] )
-    ^ @ Transport { t__box }
+// Open over the legs given: a direct one (`node`), a relay one (`relay`),
+// either of them none. Each handle given is shared with the caller.
+@ transport_open ? SecureNode node ? RelayClient relay → Transport {
+    ^ @ Transport { ( shared_new [TransportImpl] @ TransportImpl { node relay ( vec_new [PeerPath] ) } ) }
 }
 
-@ __tp_find * TransportImpl t ( Vec u ) pk → s {
-    : i n ( vec_len [( Box PeerPath )] . t peers )
-    : ~ s found # s 0
-    : ~ i k 0
-    ~ & == # i found 0 < k n {
-        : s pp # s ( box_ptr [PeerPath] ( vec_at [( Box PeerPath )] . t peers k ) )
-        ? != # i pp 0 {
-            : *PeerPath p # *PeerPath pp
-            ? ( __tveq . p pubkey pk ) { = found pp } {}
-        } {}
-        = k + k 1
-    }
-    ^ found
+// Open over the relay leg alone (no direct UDP path).
+@ transport_open_relay RelayClient relay → Transport {
+    ^ ( transport_open @ ?SecureNode { F } @ ?RelayClient { T relay } )
 }
 
 // No transport: for a node whose messages ride another bus (dist/sim's
-// simulator, an offline test) and which never sends through this one.
-@ transport_none → Transport { ^ @ Transport { ( shared_null [TransportImpl] ) } }
+// simulator, an offline test) and which never sends through this one. It
+// has no leg: every send through it reports an error.
+@ transport_none → Transport {
+    ^ ( transport_open @ ?SecureNode { F } @ ?RelayClient { F } )
+}
+
+// 1 when the transport has a relay leg.
+@ __tp_has_relay ? RelayClient relay → i { ^ ?? relay { T _r → 1 F → 0 } }
+
+// The index of the peer with public key `pk` in `peers`, -1 for none.
+@ __tp_find ( Vec PeerPath ) peers ( Vec u ) pk → i {
+    : i n ( vec_len [PeerPath] peers )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [PeerPath] peers k ) {
+            T p → { ? ( __tveq . p pubkey pk ) { ^ k } {} }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ -1
+}
 
 // Register a peer; it starts on the relay leg (or none if no relay).
 @ transport_add_peer Transport t__h ( Vec u ) pubkey → v {
     : *TransportImpl t ( __Transport_ptr t__h )
-    ? != # i ( __tp_find t pubkey ) 0 { ^ v } {}
-    : ( Box PeerPath ) p__b ( box_zero [PeerPath] )
-    : *PeerPath p # *PeerPath ( box_ptr [PeerPath] p__b )
-    = . p pubkey ( __tcpy pubkey )
-    = . p mode ? == . t has_relay 1 1 0
-    = . p direct_known 0
-    = . p idle 0
-    ( vec_push [( Box PeerPath )] . t peers p__b )
+    ? >= ( __tp_find . t peers pubkey ) 0 { ^ v } {}
+    ( vec_push [PeerPath] . t peers ( peer_path_new pubkey ( __tp_has_relay . t relay ) ) )
 }
 
 // Begin a direct path to a peer at a known endpoint (e.g. a candidate from
@@ -181,27 +185,26 @@ $ `stdlib/core/box.nu`
 // handshake. Stays on relay until the first direct datagram promotes it.
 @ transport_try_direct Transport t__h ( Vec u ) pubkey s host i port → !v NetErr {
     : *TransportImpl t ( __Transport_ptr t__h )
-    ? == # i . t node 0 { ^ @ !v NetErr { F # NetErr NetOther } } {}
-    : SecureNode node # SecureNode . t node
-    ( securedgram_add_peer node pubkey host port )
-    ^ ( securedgram_connect node pubkey )
+    ?? . t node {
+        T node → {
+            ( securedgram_add_peer node pubkey host port )
+            ^ ( securedgram_connect node pubkey )
+        }
+        F → { ^ @ !v NetErr { F # NetErr NetOther } }
+    }
 }
 
 // Send an opaque payload to a peer over whichever leg is currently chosen.
 @ transport_send Transport t__h ( Vec u ) pubkey ( Vec u ) payload → !v NetErr {
     : *TransportImpl t ( __Transport_ptr t__h )
-    : s pp ( __tp_find t pubkey )
+    : i hr ( __tp_has_relay . t relay )
+    : i k ( __tp_find . t peers pubkey )
     // Unknown peer: no direct path is known (it was never added / no
     // candidate), so reach it over the relay if one is configured. The seam's
     // contract is "address ANY pubkey" — requiring transport_add_peer first
     // would break sending to a peer learned at runtime (e.g. a job submitter
     // replying to a result, or dispatch to a key's current owner).
-    ? == # i pp 0 {
-        ? == . t has_relay 1 { ^ ( relay_send . t relay pubkey payload ) } {}
-        ^ @ !v NetErr { F # NetErr NetOther }
-    } {}
-    : *PeerPath p # *PeerPath pp
-    : ~ i leg ( transport_pick p . t has_relay )
+    : ~ i leg ? < k 0 ? == hr 1 1 0 ?? ( vec_get [PeerPath] . t peers k ) { T p → ( transport_pick p hr ) F → 0 }
     // SIZE picks the leg too, not just liveness. The direct leg is
     // datagrams with no retransmission: it chunks under the MTU, but
     // one lost chunk loses the message, so past securedgram_max_msg a
@@ -209,34 +212,47 @@ $ `stdlib/core/box.nu`
     // retransmission included) simply does not make. Routing it there
     // is a decision, not a failure; with no relay the direct leg still
     // gets the attempt and refuses it honestly.
-    ? & & == leg 2 == . t has_relay 1
+    ? & & == leg 2 == hr 1
     > ( vec_len [u] payload ) ( securedgram_max_msg ) { = leg 1 } {}
     ? == leg 2 {
-        : SecureNode node # SecureNode . t node
-        ^ ( securedgram_send node pubkey payload )
+        ?? . t node {
+            T node → { ^ ( securedgram_send node pubkey payload ) }
+            F → {}
+        }
     } {}
-    ? == leg 1 { ^ ( relay_send . t relay pubkey payload ) } {}
+    ? == leg 1 {
+        ?? . t relay {
+            T r → { ^ ( relay_send r pubkey payload ) }
+            F → {}
+        }
+    } {}
     ^ @ !v NetErr { F # NetErr NetOther }
 }
 
 // Broadcast to a group via the relay's multicast fanout (one uplink → N).
 @ transport_broadcast Transport t__h ( Vec u ) group_id ( Vec u ) payload → !v NetErr {
     : *TransportImpl t ( __Transport_ptr t__h )
-    ? == . t has_relay 1 { ^ ( relay_broadcast . t relay group_id payload ) } {}
-    ^ @ !v NetErr { F # NetErr NetOther }
+    ?? . t relay {
+        T r → { ^ ( relay_broadcast r group_id payload ) }
+        F → { ^ @ !v NetErr { F # NetErr NetOther } }
+    }
 }
 
 // Join / leave a multicast group on the relay.
 @ transport_group_join Transport t__h ( Vec u ) group_id → !v NetErr {
     : *TransportImpl t ( __Transport_ptr t__h )
-    ? == . t has_relay 1 { ^ ( relay_group_join . t relay group_id ) } {}
-    ^ @ !v NetErr { F # NetErr NetOther }
+    ?? . t relay {
+        T r → { ^ ( relay_group_join r group_id ) }
+        F → { ^ @ !v NetErr { F # NetErr NetOther } }
+    }
 }
 
 @ transport_group_leave Transport t__h ( Vec u ) group_id → !v NetErr {
     : *TransportImpl t ( __Transport_ptr t__h )
-    ? == . t has_relay 1 { ^ ( relay_group_leave . t relay group_id ) } {}
-    ^ @ !v NetErr { F # NetErr NetOther }
+    ?? . t relay {
+        T r → { ^ ( relay_group_leave r group_id ) }
+        F → { ^ @ !v NetErr { F # NetErr NetOther } }
+    }
 }
 
 // Receive one message, polling the direct leg first (promoting the peer's
@@ -244,30 +260,29 @@ $ `stdlib/core/box.nu`
 // this round — callers loop.
 @ transport_recv Transport t__h i max → ?TransportMsg {
     : *TransportImpl t ( __Transport_ptr t__h )
-    : ~ ? TransportMsg out @ ?TransportMsg { F # TransportMsg 0 }
-    : ~ b got F
-    ? != # i . t node 0 {
-        : SecureNode node # SecureNode . t node
-        ?? ( securedgram_recv node max ) {
-            T rd → {
-                : s pp ( __tp_find t . rd peer_pubkey )
-                ? != # i pp 0 { : *PeerPath p # *PeerPath pp ( transport_note_direct p ) } {}
-                = out @ ?TransportMsg { T @ TransportMsg { ( __tcpy . rd peer_pubkey ) ( __tcpy . rd data ) } }
-                = got T
+    ?? . t node {
+        T node → {
+            ?? ( securedgram_recv node max ) {
+                T rd → {
+                    : i k ( __tp_find . t peers . rd peer_pubkey )
+                    ? >= k 0 { : b _u ( vec_update [PeerPath] . t peers k \ inout PeerPath p → v { ( transport_note_direct p ) } ) } {}
+                    ^ @ ?TransportMsg { T @ TransportMsg { ( __tcpy . rd peer_pubkey ) ( __tcpy . rd data ) } }
+                }
+                F → {}
             }
-            F → {}
         }
-    } {}
-    ? & ! got == . t has_relay 1 {
-        ?? ( relay_recv . t relay ) {
-            T rm → {
-                = out @ ?TransportMsg { T @ TransportMsg { ( __tcpy . rm src ) ( __tcpy . rm payload ) } }
-                = got T
+        F → {}
+    }
+    ?? . t relay {
+        T r → {
+            ?? ( relay_recv r ) {
+                T rm → { ^ @ ?TransportMsg { T @ TransportMsg { ( __tcpy . rm src ) ( __tcpy . rm payload ) } } }
+                F → {}
             }
-            F → {}
         }
-    } {}
-    ^ out
+        F → {}
+    }
+    ^ @ ?TransportMsg { F }
 }
 
 // Let go of `t` now rather than at the end of its owner's scope.
