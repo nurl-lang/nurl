@@ -2296,6 +2296,19 @@ if [ "$crc" = 0 ] && head -1 "$NC/nef.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/numbers_in_enums.cert/manifest.json"
 then ok "an enum of numbers with payloads: every function proved (AGORA-1317)"
 else bad "an enum of numbers with payloads (AGORA-1317, certify rc $crc)"; head -3 "$NC/nef.out"; fi
+# (AGORA-1324) A closure handing back a recursive enum its callee makes
+# fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
+# callee lends on no run), a use; the closure type's interface makes a
+# fresh value of the enum (its unfolding's first variant, `.fold`). Every
+# function proved (before: "closure type …: a result of type (.mus …)",
+# and "nurl_strdup of a (.mus …)").
+cp packages/nurl-cert/tests/closure_returns_a_recursive_enum.nu "$NC/"
+"$C" certify "$NC/closure_returns_a_recursive_enum.nu" "${CA[@]}" > "$NC/cre.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/cre.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/cre.out" \
+    && grep -q "(.fold " "$NC/closure_returns_a_recursive_enum.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/closure_returns_a_recursive_enum.cert/manifest.json"
+then ok "a closure handing back a recursive enum: the copy never made is a use, the interface makes one; every function proved (AGORA-1324)"
+else bad "a closure handing back a recursive enum (AGORA-1324, certify rc $crc)"; head -3 "$NC/cre.out"; fi
 # (AGORA-1323) Numbers stored into a struct's fields (one taken `inout`,
 # one of the function's own, one beside a buffer): the struct taken apart
 # down to the field and made again (`.unpair`), every function proved, the

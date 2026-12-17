@@ -7539,12 +7539,43 @@ def plainTy : Ty → Bool
   | .sum a b => plainTy a && plainTy b
   | _ => false
 
+/-- (AGORA-1324) Does `t` hold an `.rv` anywhere (the translator's
+    substring test `.rv`)? -/
+def rvIn : Ty → Bool
+  | .rv => true
+  | .vec t | .slice t | .arc t | .lk t | .cell t | .dtor _ t | .rguard t => rvIn t
+  | .prod a b | .sum a b | .mus a b | .mup a b => rvIn a || rvIn b
+  | _ => false
+
+/-- (AGORA-1324) Does `t` hold a recursive type anywhere (`(.mus ` or
+    `(.mup ` in its text)? -/
+def muIn : Ty → Bool
+  | .mus _ _ | .mup _ _ => true
+  | .vec t | .slice t | .arc t | .lk t | .cell t | .dtor _ t | .rguard t => muIn t
+  | .prod a b | .sum a b => muIn a || muIn b
+  | _ => false
+
+/-- (AGORA-1324, the translator's `__mu_unfold`) A recursive enum's
+    unfolding (`Ty.undtor`): none where its first side holds an `.rv`, or
+    its second another recursive type. -/
+def muUnfold : Ty → Option Ty
+  | .mus a b => if rvIn a || muIn b then none else some (.sum a (b.inst (.mus a b)))
+  | _ => none
+
+example : muUnfold (.mus .int (.vec .rv)) = some (.sum .int (.vec (.mus .int (.vec .rv)))) ∧
+    (Ty.mus .int (.vec .rv)).undtor = .sum .int (.vec (.mus .int (.vec .rv))) := by decide
+
 /-- (AGORA-1187) How many variables `madeLet` binds for a fresh value of
     type `t` (`__made_n`): one for a number or an empty buffer, a struct's
-    parts' and its own; none for another type. -/
+    parts' and its own, an enum's first payload's and its own (AGORA-1324: a
+    recursive enum's unfolding's and its own); none for another type. -/
 def madeN : Ty → Option Nat
   | .int => some 1
   | .vec el => if plainTy el then some 1 else none
+  -- (an enum: its first variant, of a fresh first payload)
+  | .sum a _ => (madeN a).map (· + 1)
+  -- (AGORA-1324) a recursive enum: its unfolding's, folded
+  | .mus a b => if rvIn a || muIn b then none else (madeN a).map (· + 2)
   | .prod a b => do
     let na ← madeN a
     let nb ← madeN b
@@ -7554,10 +7585,14 @@ def madeN : Ty → Option Nat
 /-- (AGORA-1187) A fresh value of type `t` bound to `k` around `s`
     (`__made_let`): a number, an empty buffer, a struct's parts bound to
     the variables after `k` (its first part's, then its second's) and
-    paired. -/
+    paired; an enum's first variant of its first payload, made after `k`;
+    (AGORA-1324) a recursive enum's unfolding made at `k + 1` and folded. -/
 def madeLet (k : Nat) (s : Stmt) : Ty → Stmt
   | .int => .letv k (.expr (.lit 0)) s
   | .vec el => .letv k (.new el) s
+  | .sum a b => madeLet (k + 1) (.letv k (.inl (k + 1) b) s) a
+  | .mus a b =>
+    madeLet (k + 2) (.letv (k + 1) (.inl (k + 2) (b.inst (.mus a b))) (.letv k (.fold (k + 1) (.mus a b)) s)) a
   | .prod a b =>
     let kb := k + 1 + (madeN a).getD 0
     madeLet (k + 1) (madeLet kb (.letv k (.pair (k + 1) kb) s) b) a
@@ -7601,6 +7636,8 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
       | .vec .int => some (Stmt.assign ns (.new .int), ns + 1)
       | .prod _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
       | .vec _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | .sum _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | .mus _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
       | _ => none)
     -- (AGORA-1054) its parameters' modes and what they are left holding,
     -- its codes' (the type's union)
@@ -8118,50 +8155,62 @@ example : deferExpand ⟨0, 0, 0, 0, [], (strs [["scope"], ["defer"], ["scope"],
 def kCopyif : W := 0x1666979706f635f7465725f6c72756e5f5f
 example : kCopyif = enc "__nurl_ret_copyif" := by decide +kernel
 
-/-- (AGORA-1315, the translator's `__copyif_dead`) Is line `l`, after line
-    `prev`, a copy nurlc never makes: `let y call __nurl_ret_copyif 1 vx`
-    right after `let x call g …`, where g's own summary (`body_done=1`) has
-    no `lkind` digit other than 0? Each run's condition of the copy is ANDed
-    with g's module-end lend constants, which those digits are, so it is
-    false on every run, and the line hands g's answer back as it is. -/
-def copyifDead (tops : List (List W)) (prev l : List W) : Bool :=
+/-- `nurl_strdup`, nurlc's copy of a return's value (AGORA-1324). -/
+def kStrdup : W := 0x17075647274735f6c72756e
+example : kStrdup = enc "nurl_strdup" := by decide +kernel
+
+/-- (AGORA-1315, the translator's `core_copyif_dead`) Is line `l`, after
+    line `prev`, a copy nurlc never makes: `let y call __nurl_ret_copyif 1
+    vx` right after `let x call g …`, where g's own summary (`body_done=1`)
+    has no `lkind` digit other than 0? Each run's condition of the copy is
+    ANDed with g's module-end lend constants, which those digits are, so it
+    is false on every run, and the line hands g's answer back as it is.
+    (AGORA-1324) …and `let y call nurl_strdup 1 vx` there, x no raw text
+    (its type in `rvs`, the function's variables), where g's summary also
+    names no `retlend` and no `retdyn`: gen_ret's copy of what g may lend,
+    made on the runs g lent, on none here. -/
+def copyifDead (tops : List (List W)) (rvs : List (Nat × Nat × Nat × W)) (prev l : List W) : Bool :=
   match prev, l with
   | kLet :: x :: kCall :: g :: _, [kLet, _, kCall, c, n, o] =>
-    c == kCopyif && n == kOne && (idOf x).isSome && vref o == idOf x &&
+    (c == kCopyif || c == kStrdup) && n == kOne && (idOf x).isSome && vref o == idOf x &&
       let sm := sumOf tops g
-      sm.val kBodyDone == some [49] && ((sm.val kLkind).getD []).all (· == 48)
+      sm.val kBodyDone == some [49] && ((sm.val kLkind).getD []).all (· == 48) &&
+      (c == kCopyif ||
+        ((idOf x).any (fun k => (lastVar rvs k).isSome && tyD rvs k kI8p != kI8p) &&
+          ((sm.val kRetlend).getD []).isEmpty && ((sm.val kRetdyn).getD []).isEmpty))
   | _, _ => false
 
 /-- The lines, each such copy a `use` of the answer it takes. -/
-def copyifGo (tops : List (List W)) : List W → List (List W) → List (List W)
+def copyifGo (tops : List (List W)) (rvs : List (Nat × Nat × Nat × W)) : List W → List (List W) → List (List W)
   | _, [] => []
   | prev, l :: r =>
-    let l' := if copyifDead tops prev l then
+    let l' := if copyifDead tops rvs prev l then
         (match l with
           | [_, y, _, _, _, o] => [kLet, y, kUse, o]
           | _ => l)
       else l
-    l' :: copyifGo tops l r
+    l' :: copyifGo tops rvs l r
 
 /-- A function's body with every copy nurlc never makes a `use`
     (`__copyif_use`); the same body where it has none. -/
 def copyifUse (tops : List (List W)) (fn : CoreFn) : CoreFn :=
-  if fn.body.any (fun l => l[3]? == some kCopyif) then { fn with body := copyifGo tops [] fn.body } else fn
+  if fn.body.any (fun l => l[3]? == some kCopyif || l[3]? == some kStrdup) then
+    { fn with body := copyifGo tops fn.rvars [] fn.body } else fn
 
 -- g lends no argument: the copy is never made, a use of g's answer
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=0"]] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=0"]] [] []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kUse, enc "v16"]] := by decide +kernel
 -- g may hand its argument back: the copy stays a call
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=1"]] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=1"]] [] []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] := by decide +kernel
 -- …as does a copy of another variable than the call's answer, or after a
 -- callee without a body of its own
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] [] []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v3"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v3"]] := by decide +kernel
-example : copyifGo [[kSum, enc "g", kOne]] []
+example : copyifGo [[kSum, enc "g", kOne]] [] []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] := by decide +kernel
 
@@ -8181,6 +8230,18 @@ example : copyifGo [[kSum, enc "g", kOne]] []
     the constructors `elabIR` emits (`ELAB_CTORS`,
     packages/nurl-cert/src/claims.nu): a new constructor elabIR emits goes
     into nurl-cert's list too. -/
+-- (AGORA-1324) nurl_strdup of g's answer, a struct (no raw text), g lending
+-- on no run: never made, a use; of raw text, or g with a `retlend`: a call
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] [(16, 2, 0, enc "%S")] []
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kUse, enc "v16"]] := by decide +kernel
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] [(16, 2, 0, kI8p)] []
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] := by decide +kernel
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "retlend=0"]] [(16, 2, 0, enc "%S")] []
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
+    [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] := by decide +kernel
+
 def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bool × Prog × List Nat × Stmt) := do
   -- (AGORA-1187) each function's top-level deferred blocks in place
   -- (AGORA-1315) …and each copy nurlc never makes a `use` (`copyifUse`)
