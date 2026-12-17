@@ -7961,13 +7961,20 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
   -- every library function taken in is assumed, its statements left out,
   -- or (AGORA-1305), reading library bodies, its body the IR holds whole,
   -- elaborated
-  if !(idxFrom 0 prog).all (fun e => !startsB e.2.file stdlibB || A.contains e.1 || (bw && bodyWholeB tops e.2)) then none
+  -- (AGORA-1307) whole as its body is in the IR (the name's first record in
+  -- `fns`, as `progOfS` took it), not as `progOfS` left it: the calls it
+  -- keeps of a library function it does not read leave out the foreign
+  -- calls `bodyWholeB` asks about
+  let wholeB := fun (n : W) => match fns.find? (·.name == n) with
+    | some f => bodyWholeB tops f
+    | none => false
+  if !(idxFrom 0 prog).all (fun e => !startsB e.2.file stdlibB || A.contains e.1 || (bw && wholeB e.2.name)) then none
   -- (AGORA-1068) an `unsafe` function of the program's own is never
   -- translated: its body is vouched for, not proved. It is assumed (a
   -- stub, `A`), or the program is refused. (AGORA-1305: bit 0 of a
   -- library function's flags is the library's, not an `unsafe` the program
   -- vouches for: one whose body the IR holds whole may be elaborated.)
-  let wl := ((idxFrom 0 prog).filter fun e => startsB e.2.file stdlibB && bw && bodyWholeB tops e.2).map (·.1)
+  let wl := ((idxFrom 0 prog).filter fun e => startsB e.2.file stdlibB && bw && wholeB e.2.name).map (·.1)
   if !unsafeOk 0 prog (A ++ wl) then none
   let (thr, svs, tvs, cl) ← if excl.isEmpty then pure s0 else setupOf tops prog
   let names := prog.map (·.name)

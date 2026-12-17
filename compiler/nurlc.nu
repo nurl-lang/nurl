@@ -32565,7 +32565,13 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `ret_borrow` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` ) )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
     ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
-    ( __core_sum_kv `ffi` ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi` ) `` ) )
+    // (`ffi`: a foreign function nurlc holds no body of. A NURL function
+    // that takes a foreign declaration's name, with its signature
+    // (__check_ffi_definition), defines that symbol: its body is what a
+    // call runs, so it is no foreign function here - AGORA-1307's readers
+    // take an `ffi=1` callee for the C library's.)
+    : b __has_body != 0 ( nurl_str_len ( nurl_sym_get2 syms f `__body_done` ) )
+    ( __core_sum_kv `ffi` ? __has_body ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi` ) `` ) )
     ( __core_sum_kv `ffi_writes` ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi_writes` ) `` ) )
     // (per parameter: how the result may lend it — 0 never, 1 the argument
     // itself, 2 possibly a part of it — and whether the function runs what
