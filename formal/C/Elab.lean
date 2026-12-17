@@ -1329,6 +1329,12 @@ def vecAtB : List Nat := [118, 101, 99, 95, 97, 116, 95, 95]
 def stringDataB : List Nat := [115, 116, 114, 105, 110, 103, 95, 100, 97, 116, 97]
 def stringPushStrB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 115, 116, 114]
 def stringPushCharB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 99, 104, 97, 114]
+/-- (AGORA-1306) `string_new`, `string_with_cap`, `string_eq`, `string_push_int`. -/
+def stringNewB : List Nat := [115, 116, 114, 105, 110, 103, 95, 110, 101, 119]
+def stringWithCapB : List Nat := [115, 116, 114, 105, 110, 103, 95, 119, 105, 116, 104, 95, 99, 97, 112]
+def stringEqB : List Nat := [115, 116, 114, 105, 110, 103, 95, 101, 113]
+def stringPushIntB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 105, 110, 116]
+example : stringEqB = bytesOf "string_eq" ∧ stringPushIntB = bytesOf "string_push_int" := by decide +kernel
 def printlnB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110]
 def sliceFromVecB : List Nat := [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95]
 def sliceLenB : List Nat := [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95]
@@ -1483,7 +1489,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     eprintB, printIntB, strToIntB, strCmpB, strStartsB, strEndsB, strFindB, strCat3B, strCat4B,
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB,
     isNanB, isInfB], []),
-  (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB], []),
+  (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB,
+    stringNewB, stringWithCapB, stringEqB, stringPushIntB], []),
   (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
   (0x6e616843, [], [chanShareB]),
@@ -1514,7 +1521,8 @@ example : intrinsicExact = [
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
     "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "nurl_is_nan", "nurl_is_inf", "string_data", "string_from", "string_len",
-    "string_push_str", "string_push_char", "string_free", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
+    "string_push_str", "string_push_char", "string_free", "string_new", "string_with_cap", "string_eq",
+    "string_push_int", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
     "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
@@ -4510,9 +4518,8 @@ def readsWrap (c : Ctx) : List W → Stmt → M (List (Nat × Rhs) × Stmt)
     pure (p0 ++ p1, st1)
 
 /-- (AGORA-1298) The calls that make a fresh buffer besides `string_from`
-    and `vec_new__…`: `string_new`, `string_with_cap`, `vec_with_cap__…`. -/
-def stringNewB : List Nat := [115, 116, 114, 105, 110, 103, 95, 110, 101, 119]
-def stringWithCapB : List Nat := [115, 116, 114, 105, 110, 103, 95, 119, 105, 116, 104, 95, 99, 97, 112]
+    and `vec_new__…`: `string_new`, `string_with_cap` (`stringNewB`,
+    `stringWithCapB`, with the string calls above), `vec_with_cap__…`. -/
 example : stringNewB = bytesOf "string_new" ∧ stringWithCapB = bytesOf "string_with_cap" ∧
     vecWithCapB = bytesOf "vec_with_cap__" := by decide +kernel
 
@@ -4909,6 +4916,27 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
 def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
   if fb == stringLenB then lenP c ops x0 rest
+  else if fb == stringNewB then
+    -- (AGORA-1306) an empty string: a fresh buffer (`B.string_new_refines`)
+    match ops with
+    | [] => do
+      let x ← xfS x0
+      pure ([], newS c x .int rest)
+    | _ => M.fail
+  else if fb == stringWithCapB then
+    -- (AGORA-1306) an empty string with room: the count read first (a
+    -- number: a field's projection, checked live), then the count or size
+    -- check's panic, or a fresh buffer (`B.string_with_cap_refines`)
+    match ops with
+    | [o0] => do
+      let x ← xfS x0
+      let (pre, _) ← operandP c o0
+      pure ([], wrapPre pre (.ite .any (newS c x .int rest) .panic))
+    | _ => M.fail
+  else if fb == stringEqB then
+    -- (AGORA-1306) two strings compared: each read, checked live, then a
+    -- number the model does not track (`B.string_eq_refines`)
+    if ops.length != 2 then M.fail else readsWrap c ops (anyS x0 rest)
   else if fb == stringFreeB then freeP c ops x0 rest
   else if fb == stringFromB then freshCopyP c ops x0 rest
   else if fb == stringDataB then viewP true c ops x0 rest
@@ -4925,10 +4953,12 @@ def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest
           let tt ← M.fresh
           pure (fp0 ++ fp1, seqS (.seq st (.letv tt (.expr e) .skip)) rest)
     | _, _ => M.fail
-  else if fb == stringPushCharB then
+  else if fb == stringPushCharB || fb == stringPushIntB then
     -- (AGORA-1015) the String grows by one byte through a borrow; the byte
     -- is a number the model does not track, its operand read first (a
-    -- field's projection, checked live: `operandP`)
+    -- field's projection, checked live: `operandP`). (AGORA-1306) A
+    -- number's decimal text appended is the same push
+    -- (`B.string_push_int_refines`): A2 does not hold the bytes
     match ops, x0 with
     | [o0, o1], none => if o0 == kC then M.fail else do
         let (pre, _) ← operandP c o1
@@ -5474,7 +5504,7 @@ def CloTab.sp (cl : CloTab) (q : CoreFn) : Bool := cl.thr && cl.spawned.contains
     `vec_shrink_to_fit__…`, `string_push_str…`, `vec_set__…`, `vec_put__…`
     (prefixes). -/
 def changerB : List (List Nat) := [vecPushB, vecClearB, vecTruncB, vecReserveB, vecShrinkB, stringPushStrB,
-  stringPushCharB, vecSetB, vecPutB]
+  stringPushCharB, vecSetB, vecPutB, stringPushIntB]
 
 /-- Does closure code `q`'s body change its capture `k` in place
     (`__changes`): a line whose first word `call` is followed by a changer
@@ -6775,7 +6805,8 @@ def kNop : W := 0x1706f6e
 def stubThruB (f : W) : Bool :=
   let cs := wordOf f
   cs == stringPushStrB || cs == stringPushCharB || prefixN vecClearB cs || prefixN vecTruncB cs ||
-    prefixN vecReserveB cs || prefixN vecShrinkB cs || prefixN vecSetB cs || prefixN vecPutB cs
+    prefixN vecReserveB cs || prefixN vecShrinkB cs || prefixN vecSetB cs || prefixN vecPutB cs ||
+    cs == stringPushIntB
 
 
 /-- (AGORA-1074) Is the value an `assign` gives a global a number or a

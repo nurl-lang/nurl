@@ -2129,7 +2129,7 @@ $ `coreir.nu`
             ? | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) {
                 ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
             } {
-                ? | | ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push_str` ) ( __sw f `string_push_char` ) {
+                ? | | | ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push_str` ) ( __sw f `string_push_char` ) ( __sw f `string_push_int` ) {
                     ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
                 } {}
             }
@@ -4995,6 +4995,44 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
+    ? & ( __eq f `string_new` ) == n 0 {
+        // (AGORA-1306) an empty string: a fresh buffer, its NUL in place
+        // (B.string_new_refines); not translated in the values mode yet
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `string_new (values)` ) } } {}
+        = x ( __xf t x )
+        ^ ( __ok ( __new_s m t x `.new .int` rest ) )
+    } {}
+    ? & ( __eq f `string_with_cap` ) == n 1 {
+        // (AGORA-1306) an empty string with room for a count of bytes: the
+        // count read first (a number: a field's projection, checked live),
+        // then the count or size check's panic, or a fresh buffer bound as
+        // string_new binds one (B.string_with_cap_refines; C.Elab's
+        // intrStringP); not translated in the values mode yet
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `string_with_cap (values)` ) } } {}
+        = x ( __xf t x )
+        : Pre pre ( __pre_new )
+        : String _o \ ( __operand m t ( __opw m t r off 3 n 0 ) T pre )
+        : String st ( __f1 `(.ite .any % .panic)` ( string_data ( __new_s m t x `.new .int` rest ) ) )
+        ^ ( __ok ( __wrap pre ( string_data st ) ) )
+    } {}
+    ? & ( __eq f `string_eq` ) == n 2 {
+        // (AGORA-1306) two strings compared (B.string_eq_refines): each
+        // read, checked live, then a number the model does not track, as
+        // nurl_str_eq's; not translated in the values mode yet
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `string_eq (values)` ) } } {}
+        : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        : ~ i j 0
+        ~ < j n {
+            : s op ( __rw m t r off + 3 j )
+            ? ! ( __eq op `c` ) {
+                : i tt ( __fresh t )
+                : String e \ ( __read m t f op fpre )
+                = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+            } {}
+            = j + j 1
+        }
+        ^ ( __ok st )
+    } {}
     ? & ( __eq f `nurl_read_line` ) == n 0 {
         // (AGORA-1187) a line of stdin: a fresh string
         // (B.nurl_read_line_refines); the input the values mode does not carry
@@ -5493,10 +5531,15 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __seq ( string_data st ) rest ) )
     } {}
-    ? & & & ( __eq f `string_push_char` ) == n 2 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
+    ? & & & | ( __eq f `string_push_char` ) ( __eq f `string_push_int` ) == n 2 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         // (AGORA-1015) the String grows by one byte through the borrow; the
         // byte is a number the model does not track (B.string_push_char_refines),
-        // its operand read first (a field's projection, checked live)
+        // its operand read first (a field's projection, checked live).
+        // (AGORA-1306) A number's decimal text appended is the same push
+        // (B.string_push_int_refines): A2 does not hold the bytes. The
+        // values mode has no borrow and no change through one, and does not
+        // carry the digits: not translated there
+        ? & g_tl_vals ( __eq f `string_push_int` ) { ^ @ !String String { F ( __u m p `string_push_int (values)` ) } } {}
         : Pre pre ( __pre_new )
         : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : i c ( __lit_temp t )
@@ -9811,9 +9854,9 @@ $ `coreir.nu`
 // Is `f` a known non-own intrinsic that changes elements through a borrow
 // (`.edit true` in `__intrinsic_`)?
 @ __stub_is_thru_intr s f → b {
-    ^ | | | | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
+    ^ | | | | | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
     ( __sw f `vec_shrink_to_fit__` ) ( __eq f `string_push_str` ) ( __eq f `string_push_char` )
-    ( __sw f `vec_set__` ) ( __sw f `vec_put__` )
+    ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) ( __eq f `string_push_int` )
 }
 
 // Is `f` a known non-own intrinsic or pure/IO runtime call that never
@@ -9832,6 +9875,8 @@ $ `coreir.nu`
     ? | | | ( __eq f `nurl_str_float` ) ( __eq f `nurl_argv_get` ) ( __eq f `nurl_argv_count` ) ( __eq f `slice_of_str` ) { ^ T } {}
     ? | ( __eq f `nurl_is_nan` ) ( __eq f `nurl_is_inf` ) { ^ T } {}
     ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
+    // (AGORA-1306)
+    ? | | ( __eq f `string_new` ) ( __eq f `string_with_cap` ) ( __eq f `string_eq` ) { ^ T } {}
     ? | | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) { ^ T } {}
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )

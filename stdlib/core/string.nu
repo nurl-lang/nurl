@@ -774,10 +774,12 @@ raw @ string_commit String str i n → v {
     ( string_push_bytes str ( slice_data [u] w ) n )
 }
 
+// The number's decimal text appended: string_push_str of nurl_str_int's
+// text, one reserve for the digits and the NUL (B.string_push_int_refines
+// is of this code).
 @ string_push_int String str i n → v {
     : s raw ( nurl_str_int n )
-    ( __string_append_raw str raw )
-    ( _string_seal str )
+    ( string_push_str str raw )
 }
 
 @ string_push_float String str f x → v {

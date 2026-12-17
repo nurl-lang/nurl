@@ -8,7 +8,7 @@ $ `stdlib/core/string.nu`
 // call, completes it (C.Completes asks the same calls). Before, it was left
 // out of the program, and `main`'s call of it was refused. (AGORA-1307:
 // both are whole bodies now, their foreign calls of the C runtime's clock;
-// `main` also calls `string_push_int`, which crosses the raw boundary, so
+// `main` also calls `string_push_float`, which crosses the raw boundary, so
 // the term still takes every library function in as a stub and the stub
 // naming its callee stays tested.)
 
@@ -18,7 +18,7 @@ $ `stdlib/core/string.nu`
     : i t0 ( monotonic_ns )
     : i ms ( waited t0 )
     : ~ String w ( string_from `w` )
-    ( string_push_int w 7 )
+    ( string_push_float w 7.5 )
     ? < ms 0 { ^ 1 } {}
-    ^ - ( string_len w ) 2
+    ^ - ( string_len w ) 4
 }
