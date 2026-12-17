@@ -337,42 +337,44 @@ theorem bindParams_sound : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List
   | m, m', [], _ :: _, _, _, h => by simp [bindParams] at h
   | m, m', _ :: _, [], _, _, h => by simp [bindParams] at h
 
-/-- **The evaluator**. Every call spends one unit of fuel. -/
-def run (VP : VProg) : Nat → Mem → VStmt → Outcome
-  | 0, _, _ => .fuel
-  | _ + 1, m, .skip => .ok m
-  | _ + 1, m, .panic => .panic m .explicit
-  | _ + 1, m, .exit n => .exit m n
-  | _ + 1, m, .out e _ =>
+/-- **One step of the evaluator**: a statement run to its end, its parts by
+    itself, and only what can go on without end by `rec`, with less fuel -
+    a loop's next round, a `while`'s next round, a call's body (AGORA-1296).
+    A straight line of code is evaluated in one step, its length uncounted. -/
+def step (VP : VProg) (rec : Mem → VStmt → Outcome) : Mem → VStmt → Outcome
+  | m, .skip => .ok m
+  | m, .panic => .panic m .explicit
+  | m, .exit n => .exit m n
+  | m, .out e _ =>
     match e.eval m with
     | some (.ok _) => .ok m
     | _ => .stuck
-  | _ + 1, m, .text _ => .ok m
-  | k + 1, m, .outs e _ s =>
+  | m, .text _ => .ok m
+  | m, .outs e _ s =>
     match e.eval m with
-    | some (.ok _) => run VP k m s
+    | some (.ok _) => step VP rec m s
     | _ => .stuck
-  | k + 1, m, .texts _ s => run VP k m s
-  | k + 1, m, .outv y _ s =>
+  | m, .texts _ s => step VP rec m s
+  | m, .outv y _ s =>
     match (TPart.str y).bytes m with
-    | some _ => run VP k m s
+    | some _ => step VP rec m s
     | none => .stuck
-  | k + 1, m, .block s => closeBlock (run VP k m s)
-  | k + 1, m, .loop s =>
-    match run VP k m s with
-    | .ok m1 => run VP k m1 (.loop s)
+  | m, .block s => closeBlock (step VP rec m s)
+  | m, .loop s =>
+    match step VP rec m s with
+    | .ok m1 => rec m1 (.loop s)
     | o => o
-  | k + 1, m, .seq a b =>
-    match run VP k m a with
-    | .ok m1 => run VP k m1 b
+  | m, .seq a b =>
+    match step VP rec m a with
+    | .ok m1 => step VP rec m1 b
     | o => o
-  | k + 1, m, .letv x r b =>
+  | m, .letv x r b =>
     match m.st x, r.eval m with
     | none, some (.panic p) => .panic m p
     | none, some (.ok v o m1) =>
-      if x < m1.nv then closeScope x (run VP k (m1.set x ⟨o, some v⟩) b) else .stuck
+      if x < m1.nv then closeScope x (step VP rec (m1.set x ⟨o, some v⟩) b) else .stuck
     | _, _ => .stuck
-  | _ + 1, m, .assign x r =>
+  | m, .assign x r =>
     match r.eval m with
     | some (.panic p) => .panic m p
     | some (.ok v o m1) =>
@@ -382,43 +384,49 @@ def run (VP : VProg) : Nat → Mem → VStmt → Outcome
         | none => .stuck
       else .stuck
     | none => .stuck
-  | _ + 1, m, .push x y =>
+  | m, .push x y =>
     match takeVal m y with
     | some (v, m1) =>
       match ownVec m1 x with
       | some (t, c, d, es) => .ok (m1.set x ⟨true, some (.node t c d (es ++ [v]))⟩)
       | none => .stuck
     | none => .stuck
-  | k + 1, m, .ite c a b =>
+  | m, .ite c a b =>
     if c.checks then .stuck else
     match c.eval m with
-    | some (.ok n) => if n = 0 then run VP k m b else run VP k m a
+    | some (.ok n) => if n = 0 then step VP rec m b else step VP rec m a
     | _ => .stuck
-  | k + 1, m, .while c b =>
+  | m, .while c b =>
     if c.checks then .stuck else
     match c.eval m with
     | some (.ok 0) => .ok m
     | some (.ok _) =>
-      match run VP k m b with
-      | .ok m1 => run VP k m1 (.while c b)
+      match step VP rec m b with
+      | .ok m1 => rec m1 (.while c b)
       | o => o
     | _ => .stuck
-  | k + 1, m, .letcall x f args b =>
+  | m, .letcall x f args b =>
     match VP[f]? with
     | some fn =>
       if (m.st x).isNone && (!fn.resOwn || fn.resTy.dhead.isNone) && decide (x < m.nv) &&
           decide (fn.params.length < fn.nvars) then
         match bindParams m fn.params args m.nv 0 with
         | some m' =>
-          run VP k { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
+          rec { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
                        with nv := m.nv + fn.nvars }
             (callStmtV fn args m.nv x b)
         | none => .stuck
       else .stuck
     | none => .stuck
-  | k + 1, m, .scope x s => closeScope x (run VP k m s)
-  | k + 1, m, .rbind p s => closeRbind p (run VP k m s)
-  | k + 1, m, .frozen _ _ s => closeFrozen (run VP k m s)
+  | m, .scope x s => closeScope x (step VP rec m s)
+  | m, .rbind p s => closeRbind p (step VP rec m s)
+  | m, .frozen _ _ s => closeFrozen (step VP rec m s)
+
+/-- **The evaluator**: fuel bounds only the rounds of loops and the calls
+    (each spends one unit), not a body's straight line (AGORA-1296). -/
+def run (VP : VProg) : Nat → Mem → VStmt → Outcome
+  | 0, _, _ => .fuel
+  | k + 1, m, s => step VP (run VP k) m s
 
 /-! ### Runs of A2 over the stores of this cut
 
@@ -1300,62 +1308,62 @@ theorem checks_of_panic {m : Mem} {e : VExpr} {p : Panic} (h : e.eval m = some (
     this cut, agrees with A2's steps of the erased statement: the same
     store when it ends normally, the same panic and store when it panics,
     the same exit when it leaves blocks. -/
-theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
-    Agrees VP.erase m s.erase (run VP k m s)
-  | 0, m, s, _ => trivial
-  | k + 1, m, .skip, _ => .refl
-  | k + 1, m, .panic, hg => .panic Step.panic hg.1
-  | k + 1, m, .exit n, _ => ⟨m, .exit n, .skip, .refl, .exit, .refl⟩
-  | k + 1, m, .out e nl, _ => by
-    simp only [run, VStmt.erase]
+theorem step_agree (VP : VProg) (rec : Mem → VStmt → Outcome)
+    (hrec : ∀ (m : Mem) (s : VStmt), Good m → Agrees VP.erase m s.erase (rec m s)) :
+    ∀ (m : Mem) (s : VStmt), Good m → Agrees VP.erase m s.erase (step VP rec m s)
+  | m, .skip, _ => .refl
+  | m, .panic, hg => .panic Step.panic hg.1
+  | m, .exit n, _ => ⟨m, .exit n, .skip, .refl, .exit, .refl⟩
+  | m, .out e nl, _ => by
+    simp only [step, VStmt.erase]
     split
     · exact .refl
     · trivial
-  | k + 1, m, .text _, _ => .refl
-  | k + 1, m, .outs e nl s, hg => by
-    simp only [run, VStmt.erase]
+  | m, .text _, _ => .refl
+  | m, .outs e nl s, hg => by
+    simp only [step, VStmt.erase]
     split
-    · exact run_agree VP k m s hg
+    · exact step_agree VP rec hrec m s hg
     · trivial
-  | k + 1, m, .texts _ s, hg => by
-    simp only [run, VStmt.erase]
-    exact run_agree VP k m s hg
-  | k + 1, m, .outv y nl s, hg => by
-    simp only [run, VStmt.erase]
+  | m, .texts _ s, hg => by
+    simp only [step, VStmt.erase]
+    exact step_agree VP rec hrec m s hg
+  | m, .outv y nl s, hg => by
+    simp only [step, VStmt.erase]
     split
-    · exact run_agree VP k m s hg
+    · exact step_agree VP rec hrec m s hg
     · trivial
-  | k + 1, m, .seq a b, hg => by
-    have iha := run_agree VP k m a hg
-    simp only [run, VStmt.erase]
-    cases ha : run VP k m a with
+  | m, .seq a b, hg => by
+    have iha := step_agree VP rec hrec m a hg
+    simp only [step, VStmt.erase]
+    cases ha : step VP rec m a with
     | ok m1 =>
       rw [ha] at iha
       have hg1 := NRun.good iha hg
-      exact Agrees.pre ((NRun.seq b.erase iha).trans (.single0 Step.seqSkip hg1)) (run_agree VP k m1 b hg1)
+      exact Agrees.pre ((NRun.seq b.erase iha).trans (.single0 Step.seqSkip hg1)) (step_agree VP rec hrec m1 b hg1)
     | panic m1 p => rw [ha] at iha; exact iha.seq _ (by simp)
     | exit m1 n => rw [ha] at iha; exact iha.seq _ (by simp)
     | fuel => trivial
     | stuck => trivial
-  | k + 1, m, .block s, hg => by
-    simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hg).block hg
-  | k + 1, m, .loop s, hg => by
-    have ihs := run_agree VP k m s hg
-    simp only [run, VStmt.erase]
+  | m, .block s, hg => by
+    simp only [step, VStmt.erase]
+    exact (step_agree VP rec hrec m s hg).block hg
+  | m, .loop s, hg => by
+    have ihs := step_agree VP rec hrec m s hg
+    simp only [step, VStmt.erase]
     have hl : NRun VP.erase m (.loop s.erase) (.ok m (.seq s.erase (.loop s.erase))) := .single0 Step.loop hg
-    cases hs : run VP k m s with
+    cases hs : step VP rec m s with
     | ok m1 =>
       rw [hs] at ihs
       have hg1 := NRun.good ihs hg
       exact Agrees.pre (hl.trans ((NRun.seq _ ihs).trans (.single0 Step.seqSkip hg1)))
-        (run_agree VP k m1 (.loop s) hg1)
+        (hrec m1 (.loop s) hg1)
     | panic m1 p => rw [hs] at ihs; exact Agrees.pre hl (ihs.seq _ (by simp))
     | exit m1 n => rw [hs] at ihs; exact Agrees.pre hl (ihs.seq _ (by simp))
     | fuel => trivial
     | stuck => trivial
-  | k + 1, m, .letv x r b, hg => by
-    simp only [run, VStmt.erase]
+  | m, .letv x r b, hg => by
+    simp only [step, VStmt.erase]
     cases hx : m.st x with
     | some _ => trivial
     | none =>
@@ -1380,10 +1388,10 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
         have hl : NRun VP.erase m (.letv x r.erase b.erase) (.ok (m1.set x ⟨o, some v⟩) (.scope x b.erase)) := by
           have := NRun.single (P := VP.erase) (Step.letv (s := b.erase) hx hE) hi0
           rwa [hg0.2] at this
-        exact Agrees.pre ((guard_pre r.checks hg).trans hl) ((run_agree VP k _ b hg0).scope x hg0)
+        exact Agrees.pre ((guard_pre r.checks hg).trans hl) ((step_agree VP rec hrec _ b hg0).scope x hg0)
       · trivial
-  | k + 1, m, .assign x r, hg => by
-    simp only [run, VStmt.erase]
+  | m, .assign x r, hg => by
+    simp only [step, VStmt.erase]
     cases he : r.eval m with
     | none => trivial
     | some rv =>
@@ -1412,8 +1420,8 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
           rw [sweepL_eq hT (fun k bl hk hnr => Good.bindH hg he a' hT k bl hk (.inr hnr))]
           exact (guard_pre r.checks hg).trans (.single hs hT)
       · simp [hx, Agrees]
-  | k + 1, m, .push x y, hg => by
-    simp only [run, VStmt.erase]
+  | m, .push x y, hg => by
+    simp only [step, VStmt.erase]
     split
     · rename_i v m1 ht
       obtain ⟨hT, _, _⟩ := takeVal_sound ht
@@ -1427,8 +1435,8 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
         rwa [sweepS_self hS hsw] at this
       · trivial
     · trivial
-  | k + 1, m, .ite c a b, hg => by
-    simp only [run, VStmt.erase]
+  | m, .ite c a b, hg => by
+    simp only [step, VStmt.erase]
     by_cases hck : c.checks = true
     · simp [hck, Agrees]
     simp only [hck]
@@ -1441,11 +1449,11 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
       by_cases hn : n = 0
       · subst hn
         simp only [ite_true]
-        exact Agrees.pre (.single0 (Step.iteF (VExpr.eval_sound hc)) hg) (run_agree VP k m b hg)
+        exact Agrees.pre (.single0 (Step.iteF (VExpr.eval_sound hc)) hg) (step_agree VP rec hrec m b hg)
       · simp only [hn, ite_false]
-        exact Agrees.pre (.single0 (Step.iteT (VExpr.eval_sound hc) hn) hg) (run_agree VP k m a hg)
-  | k + 1, m, .while c b, hg => by
-    simp only [run, VStmt.erase]
+        exact Agrees.pre (.single0 (Step.iteT (VExpr.eval_sound hc) hn) hg) (step_agree VP rec hrec m a hg)
+  | m, .while c b, hg => by
+    simp only [step, VStmt.erase]
     have hw : NRun VP.erase m (.while c.erase b.erase)
         (.ok m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)) := .single0 Step.while hg
     by_cases hck : c.checks = true
@@ -1463,29 +1471,29 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
       have hT : NRun VP.erase m (.ite c.erase (.seq b.erase (.while c.erase b.erase)) .skip)
           (.ok m (.seq b.erase (.while c.erase b.erase))) :=
         .single0 (Step.iteT (VExpr.eval_sound hc) (Nat.succ_ne_zero n)) hg
-      have ihb := run_agree VP k m b hg
+      have ihb := step_agree VP rec hrec m b hg
       simp only
-      cases hr : run VP k m b with
+      cases hr : step VP rec m b with
       | ok m1 =>
         rw [hr] at ihb
         have hg1 := NRun.good ihb hg
         exact Agrees.pre (hw.trans (hT.trans ((NRun.seq _ ihb).trans (.single0 Step.seqSkip hg1))))
-          (run_agree VP k m1 (.while c b) hg1)
+          (hrec m1 (.while c b) hg1)
       | panic m1 p => rw [hr] at ihb; exact Agrees.pre (hw.trans hT) (ihb.seq _ (by simp))
       | exit m1 n => rw [hr] at ihb; exact Agrees.pre (hw.trans hT) (ihb.seq _ (by simp))
       | fuel => trivial
       | stuck => trivial
-  | k + 1, m, .scope x s, hg => by
-    simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hg).scope x hg
-  | k + 1, m, .rbind p s, hg => by
-    simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hg).rbind p hg
-  | k + 1, m, .frozen z io s, hg => by
-    simp only [run, VStmt.erase]
-    exact (run_agree VP k m s hg).frozen z io hg
-  | k + 1, m, .letcall x f args b, hg => by
-    simp only [run, VStmt.erase]
+  | m, .scope x s, hg => by
+    simp only [step, VStmt.erase]
+    exact (step_agree VP rec hrec m s hg).scope x hg
+  | m, .rbind p s, hg => by
+    simp only [step, VStmt.erase]
+    exact (step_agree VP rec hrec m s hg).rbind p hg
+  | m, .frozen z io s, hg => by
+    simp only [step, VStmt.erase]
+    exact (step_agree VP rec hrec m s hg).frozen z io hg
+  | m, .letcall x f args b, hg => by
+    simp only [step, VStmt.erase]
     split
     · rename_i fn hfn
       split
@@ -1501,7 +1509,7 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
           have hi2 := SInv.call hg.1 hbp hlt hnv
           have hg2 : Good { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
               with nv := m.nv + fn.nvars } := ⟨hi2, sweepS_self hi2 (Good.call hg hbp hlt hnv hx)⟩
-          have ih := run_agree VP k _ (callStmtV fn args m.nv x b) hg2
+          have ih := hrec _ (callStmtV fn args m.nv x b) hg2
           have hr' : fn.resOwn = false ∨ fn.resTy.dhead = none := by
             rcases hr with h | h
             · left; simpa using h
@@ -1513,6 +1521,15 @@ theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
       · trivial
     · trivial
 
+
+/-- **Agreement.** Every run the evaluator computes, from a swept store of
+    this cut, agrees with A2's steps of the erased statement: the same
+    store when it ends normally, the same panic and store when it panics,
+    the same exit when it leaves blocks. -/
+theorem run_agree (VP : VProg) : ∀ (k : Nat) (m : Mem) (s : VStmt), Good m →
+    Agrees VP.erase m s.erase (run VP k m s)
+  | 0, _, _, _ => trivial
+  | k + 1, m, s, hg => step_agree VP (run VP k) (run_agree VP k) m s hg
 /-- **The evaluator agrees with A2** (normal end): a run it computes is a run
     of `A2.Steps` of the erased statement, to the same store. -/
 theorem run_ok_steps {VP : VProg} {k : Nat} {m m' : Mem} {s : VStmt} (hg : Good m)
