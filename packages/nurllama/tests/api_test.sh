@@ -354,8 +354,11 @@ PYEOF
 curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":"x"}],"n":2,"max_tokens":4}' \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if [c["index"] for c in d["choices"]] == [0, 1] else 1)' \
     && ok "n = 2 answers with two choices" || bad "n > 1"
-curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}}]}]}' \
-    | grep -q 'only text' && ok "an image part is refused, not dropped" || bad "image part"
+# (a real picture, 1×1 PNG: a model that cannot see refuses it — since
+# 0.35.0 a picture goes to the vision projector when the model has one)
+PNG1=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==
+curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,'"$PNG1"'"}}]}]}' \
+    | grep -q 'cannot see images' && ok "an image part to a model that cannot see is refused, not dropped" || bad "image part"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$B/chat/completions" -d '{"model":"nope","messages":[]}')" = 404 ] \
     && ok "unknown model → 404 model_not_found" || bad "unknown model (v1)"
 

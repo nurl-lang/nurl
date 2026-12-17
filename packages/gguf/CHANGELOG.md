@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.7.0] — 2026-12-18
+
+### Added
+
+- **Split models** (AGORA-1335): the files llama.cpp's gguf-split writes
+  a large model as, `NAME-00001-of-0000N.gguf` … `NAME-0000N-of-0000N.gguf`.
+  `gguf_open` of the first joins the others when they lie beside it under
+  those names; `gguf_open_parts paths` joins them from wherever they are (a
+  content-addressed cache names its files by digest). Each file is parsed
+  and checked on its own, is the part it says it is (`split.no`,
+  `split.count`), and the tensors of all of them are one table: as many as
+  `split.tensors.count` says, names unique across the files (a hash set,
+  linear in the table), each tensor's bytes read from its own file.
+  `gguf_split_count`, `gguf_parts_missing` (a first file opened where its
+  parts are not beside it) and `gguf_split_path path k n` (file k's name)
+  go with it. The selftest builds a two-file model and checks the join,
+  each tensor's bytes, a lone first part, parts out of order, a wrong
+  tensor count and a name in both files.
+- `gguf_tensor_willneed g t off n`: ask for a range of a tensor's bytes
+  before reading them (stdlib `mapped_willneed`: the disk reads them at
+  its queue depth instead of a page fault at a time).
+
+### Changed
+
+- **`GgufTensor` has a field `part`** — which file of a split model holds
+  its bytes (0: the first). A struct literal of it takes one more value,
+  `0` for a model in one file; nurllama's two are migrated.
+  `gguf_data_size` counts the tensor bytes of every file.
+
 ## [0.6.5] — 2026-12-08
 
 ### Added

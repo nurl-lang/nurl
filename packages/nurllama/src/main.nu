@@ -76,6 +76,7 @@ $ `deps/hub/src/hub.nu`
 $ `tokenizer.nu`
 $ `kernels.nu`
 $ `model.nu`
+$ `split.nu`
 $ `sample.nu`
 $ `spec.nu`
 $ `store.nu`
@@ -149,6 +150,15 @@ $ `stdlib/core/slice.nu`
     }
     ?? ( hub_get arg ) {
         T p → {
+            // (a split model's other files come along: its tensors)
+            ?? ( nl_fetch_parts arg \ s r → v {
+                : String m ( string_from `nurllama: fetching its other file too: ` )
+                ( string_push_str m r )
+                ( nurl_eprintln ( string_data m ) )
+            } ) {
+                T _ → {}
+                F e → { ( nurl_eprintln ( string_data e ) ) ^ @ ?String { F } }
+            }
             // (a qwen4exp model's MTP file comes along: its drafts)
             ( __nl_fetch_mtp arg p )
             ^ @ ?String { T p }

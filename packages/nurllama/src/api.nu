@@ -4585,7 +4585,17 @@ $ `deps/hub/src/hub.nu`
     ( string_push_str sm ( string_data ref ) )
     ( weblog ( string_data sm ) )
     : i t0 ( monotonic_ns )
-    ?? ( hub_get ( string_data ref ) ) {
+    : !String String got ( hub_get ( string_data ref ) )
+    // (a split model's other files: its tensors, part of the download)
+    : !String String got2 ?? got {
+        T fp0 → ?? ( nl_fetch_parts ( string_data ref ) \ s r → v {
+            : String m ( string_from `downloading its other file: ` )
+            ( string_push_str m r )
+            ( weblog ( string_data m ) )
+        } ) { T _ → @ !String String { T fp0 } F e → @ !String String { F e } }
+        F e → @ !String String { F e }
+    }
+    ?? got2 {
         T fpath → {
             // name it as the model menu does: by its hub ref
             : HubRef hr ( hub_ref_parse ( string_data ref ) )
