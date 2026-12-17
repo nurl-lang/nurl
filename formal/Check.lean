@@ -35,12 +35,13 @@ fails here until the document says so too. `rules` is the change rows
 -- and no name is listed twice, in the table or in C.Elab. The table has as many exact rows as
 -- C.Elab has exact names, and as many prefix rows as it has prefixes: so every row names a
 -- library call of the subset, and the table holds no stale row. (AGORA-1307: the exact names
--- are the intrinsics' and the foreign functions of numbers alone, `C.Elab.ffiNumB`.)
+-- are the intrinsics' and the foreign functions of numbers alone, `C.Elab.ffiNumB`, and of a
+-- text and numbers, `C.Elab.ffiTextB`.)
 example :
     (let rows := B.summaryTable.map fun r => (r.isPrefix, C.Elab.bytesOf r.name)
      let ex := (rows.filter (!·.1)).map (·.2)
      let pre := (rows.filter (·.1)).map (·.2)
-     let exact := C.Elab.intrinsicExact ++ C.Elab.ffiNumB.map (·.1)
+     let exact := C.Elab.intrinsicExact ++ C.Elab.ffiNumB.map (·.1) ++ C.Elab.ffiTextB.map (·.1)
      exact.all ex.contains && C.Elab.intrinsicPrefix.all pre.contains &&
      ex.length == exact.length && pre.length == C.Elab.intrinsicPrefix.length &&
      exact.eraseDups.length == exact.length &&
@@ -109,7 +110,7 @@ run_cmd liftTermElabM do
     ("nurl_eprint_int", ``B.nurlEprintIntOp), ("nurl_eprintln_int", ``B.nurlEprintlnIntOp),
     ("nurl_str_int", ``B.nurlStrIntOp), ("nurl_str_to_int", ``B.nurlStrToIntOp),
     ("nurl_str_float", ``B.nurlStrFloatOp), ("nurl_argv_get", ``B.nurlArgvGetOp),
-    ("nurl_argv_count", ``B.nurlArgvCountOp), ("slice_of_str", ``B.sliceOfStrOp),
+    ("nurl_argv_count", ``B.nurlArgvCountOp), ("nurl_is_nan", ``B.nurlIsNanOp), ("nurl_is_inf", ``B.nurlIsInfOp), ("slice_of_str", ``B.sliceOfStrOp),
     ("nurl_read_file", ``B.nurlReadFileOp), ("nurl_read_line", ``B.nurlReadLineOp), ("puts", ``B.putsOp)]
   let mut l ← whnf (mkConst ``B.summaryTable)
   let mut proved : Nat := 0

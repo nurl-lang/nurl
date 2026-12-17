@@ -2258,7 +2258,7 @@ cp packages/nurl-cert/tests/foreign_function_of_numbers.nu "$NC/"
 "$C" verify "$NC/foreign_function_of_numbers.cert" --rebuild --formal "$ROOT/formal" > "$NC/ffn.vout" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/ffn.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/ffn.out" \
     && grep -q "term: Cert.elab" "$NC/ffn.out" && ! grep -q "^def assumed" "$NC/foreign_function_of_numbers.cert/Program.lean" \
-    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) and all("lib-summary:"+f in ids for f in ["sqrt","pow","fabs","nurl_monotonic_ns","nurl_sleep_blocking_ms","nurl_fiber_current","nurl_runtime_is_cooperative"]) else 1)' "$NC/foreign_function_of_numbers.cert/manifest.json"
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) and all("lib-summary:"+f in ids for f in ["sqrt","pow","fabs","nurl_monotonic_ns","nurl_sleep_blocking_ms","nurl_fiber_current","nurl_runtime_is_cooperative","nurl_float_parse_strict","nurl_float_scanned","nurl_is_nan"]) else 1)' "$NC/foreign_function_of_numbers.cert/manifest.json"
 then ok "a library body whose foreign calls are of functions of numbers alone is whole: every function proved (AGORA-1307)"
 else bad "foreign functions of numbers alone (AGORA-1307, certify rc $crc, verify rc $vrc)"; head -3 "$NC/ffn.out"; fi
 # (AGORA-1307) A NURL function that defines a foreign declaration's symbol

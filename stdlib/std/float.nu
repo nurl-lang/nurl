@@ -233,45 +233,22 @@ $ `stdlib/core/errors.nu`
 // floats (`0x1p3`) and `nan(payload)` are not — libc accepts both and
 // nothing in NURL emits either.
 
-// What `nurl_fast_atof_ex` writes back: the bytes it consumed, and the
-// out-of-range flag. It lives in the caller's frame and the runtime
-// writes it through the parameter's place, so nothing is allocated.
-: __AtofOut { i used i range }
+// The runtime's strict parse (stdlib/runtime_core.c): 0 when the whole
+// text is a number (spaces and tabs around it allowed), 1 when it is
+// empty or only spaces and tabs, 2 otherwise — no number, trailing
+// garbage, or a value out of range (overflow to ±inf, or an underflow
+// below the smallest normal: what libc reports as ERANGE). The value it
+// read is `nurl_float_scanned`'s, asked next. One pass, and two calls of a
+// text and numbers: nothing of the program's memory goes to C to write.
+& `c` @ nurl_float_parse_strict s text → i
 
-@ __atof_into s p i len inout __AtofOut o → f {
-    ^ ( nurl_fast_atof_ex p len # *u ( mem_addr o ) )
-}
+& `c` @ nurl_float_scanned → f
 
 @ float_parse s str → !f ParseErr {
-    : i n ( nurl_str_len str )
-    ? == n 0 { ^ @ !f ParseErr { F @ ParseErr { Empty } } } {}
-    // Walk past leading spaces / tabs, so the caller can distinguish an
-    // all-whitespace input (Empty) from a malformed one.
-    : ~ i pre 0
-    : ~ b stopped F
-    ~ & < pre n ! stopped {
-        : i c ( nurl_str_at str n pre )
-        ? || == c 32 == c 9 { = pre + pre 1 } { = stopped T }
-    }
-    ? >= pre n { ^ @ !f ParseErr { F @ ParseErr { Empty } } } {}
-
-    : ~ __AtofOut ob @ __AtofOut { 0 0 }
-    : f v ( __atof_into # s + # i str pre - n pre ob )
-    : i used . ob used
-    : i rng . ob range
-
-    ? == used 0 { ^ @ !f ParseErr { F @ ParseErr { BadFormat } } } {}
-    ? != rng 0 { ^ @ !f ParseErr { F @ ParseErr { BadFormat } } } {}
-
-    // Trailing garbage: everything after the number must be whitespace.
-    : ~ i tk + pre used
-    ~ < tk n {
-        : i tc ( nurl_str_at str n tk )
-        ? || == tc 32 == tc 9 { = tk + tk 1 } {
-            ^ @ !f ParseErr { F @ ParseErr { BadFormat } }
-        }
-    }
-    ^ @ !f ParseErr { T v }
+    : i st ( nurl_float_parse_strict str )
+    ? == st 1 { ^ @ !f ParseErr { F @ ParseErr { Empty } } } {}
+    ? != st 0 { ^ @ !f ParseErr { F @ ParseErr { BadFormat } } } {}
+    ^ @ !f ParseErr { T ( nurl_float_scanned ) }
 }
 
 // Float → string: the shortest decimal that round-trips back to exactly
