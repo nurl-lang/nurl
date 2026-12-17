@@ -6,7 +6,7 @@ $ `stdlib/core/errors.nu`
 // is taken in as a stub whose result is a view (`.slice .int`) lending
 // nothing. The text is read after the error it was chosen by is gone,
 // and a second message is held beside the first. (AGORA-1305: main also
-// writes a number into a String, `string_push_int`, whose body crossed the
+// writes a number into a String, `string_push_float`, whose body crossed the
 // raw boundary: a stub, so the term reads no library body, and both
 // functions stay stubs; with only them called, their bodies are
 // translated instead, library_body_translated.nu.)
@@ -21,6 +21,6 @@ $ `stdlib/core/errors.nu`
 
 @ main → i {
     : ~ String w ( string_from `w` )
-    ( string_push_int w 7 )
+    ( string_push_float w 7.5 )
     ^ + + ( show @ ParseErr { Empty } ) ( both ) ( string_len w )
 }

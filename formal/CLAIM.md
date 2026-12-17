@@ -3299,7 +3299,15 @@ Even when every phase is done, these remain trusted rather than proven
   line of stdin (`B.nurl_read_line_refines`); libc's `puts` `nurl_println`'s write
   (`B.puts_refines`); and `slice_of_str`
   (`stdlib/core/slice.nu`) the text's pointer and its length, every read inside its block,
-  heap unchanged, a copy of the view it is handed (`B.slice_of_str_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
+  heap unchanged, a copy of the view it is handed (`B.slice_of_str_refines`). The standard
+  library's `string_new` and `string_with_cap` (AGORA-1306) make an empty string, a fresh buffer
+  with its NUL in the first cell (`B.strFresh`, `B.string_new_refines`), `string_with_cap` with
+  room for its count and the NUL, or the count or size check's panic before anything changes
+  (`B.string_with_cap_refines`); `string_eq` answers 1 exactly when both strings hold the same
+  bytes, NULs among them, every read inside their buffers (`B.memcmpM_cells`,
+  `B.string_eq_refines`); `string_push_int` appends `nurl_str_int`'s text by `string_push_str`'s
+  append and releases it, the model's heap one block longer that is not live
+  (`B.string_push_int_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
   is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and
   every read of its scans is inside the text's block, at or before its NUL (`B.strToIntM_ok`,
   `B.nurl_str_to_int_refines`). 4 runtime primitives are `assumed`: `thread_spawn_owned`,

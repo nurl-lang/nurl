@@ -91,6 +91,8 @@ run_cmd liftTermElabM do
     ("string_push_str", ``B.stringPushStrOp), ("string_push_char", ``B.stringPushCharOp),
     ("slice_byte", ``B.sliceByteOp),
     ("string_free", ``B.stringFreeOp),
+    ("string_new", ``B.stringNewOp), ("string_with_cap", ``B.stringWithCapOp),
+    ("string_eq", ``B.stringEqOp), ("string_push_int", ``B.stringPushIntOp),
     ("chan_new__", ``B.chanNewOp), ("Channel_share__", ``B.chanShareOp),
     ("chan_send__", ``B.chanSendOp), ("chan_recv__", ``B.chanRecvOp),
     ("chan_try_recv__", ``B.chanTryRecvOp), ("chan_close__", ``B.chanCloseOp),
