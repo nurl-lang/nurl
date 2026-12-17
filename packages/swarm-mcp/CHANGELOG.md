@@ -7,6 +7,7 @@ Requires NURL 0.104.0.
 ### Changed
 
 - Opens its relay-only transport with `( transport_open_relay rc )`. NURL 0.104.0 changed `stdlib/net/transport.nu`'s `transport_open` to take its legs as options (`?SecureNode`, `?RelayClient`) and added `transport_open_relay` for the relay-only case (AGORA-1322). No change in behaviour.
+- `swarm_new` takes the relay client over (`sink`), as the transport it opens does (AGORA-1326). The client's connection has one owner, the swarm's transport. A caller drops its `( relay_close rc )`: the swarm's drop closes the connection. Fixes the MCP node (`--mcp`), which panicked at start in `locked_new` ("a 'TcpConn' crosses between threads with another owner of the same state left on this side").
 
 ## [0.32.1] — 2026-11-11
 

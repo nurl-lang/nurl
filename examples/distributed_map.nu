@@ -76,7 +76,6 @@ $ `stdlib/dist/job.nu`
             // blocking pump (recv honours the socket timeout outside fibers)
             : ~ i ticks 0
             ~ < ticks 40 { ( job_pump jn 200 ) = ticks + ticks 1 }
-            ( relay_close rc )
         }
         F e → ( nurl_print `worker dial failed\n` )
     }
@@ -124,7 +123,6 @@ $ `stdlib/dist/job.nu`
             }
             ( nurl_print `distributed word count total = ` ) ( nurl_print_int total ) ( nurl_print ` (expected 17)\n` )
 
-            ( relay_close rc )
         }
         F e → ( nurl_print `coordinator dial failed\n` )
     }

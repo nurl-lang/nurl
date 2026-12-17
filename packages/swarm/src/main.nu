@@ -82,7 +82,7 @@ $ `work.nu`
 
 @ Swarm_drop sink Swarm h → v {}
 
-@ swarm_new RelayClient rc i id i role → Swarm {
+@ swarm_new sink RelayClient rc i id i role → Swarm {
     : ( Vec u ) me ( pk_from_id id )
     : Transport tr ( transport_open_relay rc )
     : Ring ring ( ring_new )
@@ -190,7 +190,6 @@ $ `work.nu`
             // Daemon loop. rounds<=0 means run until killed.
             : ~ i t 0
             ~ | <= rounds 0 < t rounds { ( swarm_pump sw 200 ) = t + t 1 }
-            ( relay_close rc )
             ^ 0
         }
         F e → { ( nurl_print `swarm: worker could not dial relay\n` ) ^ 1 }
@@ -220,7 +219,6 @@ $ `work.nu`
             : i nworkers ( swarm_worker_count sw )
             ? == nworkers 0 {
                 ( nurl_print `swarm: no workers found — start some with 'swarm worker'\n` )
-                ( relay_close rc )
                 ^ 1
             } {}
 
@@ -269,7 +267,6 @@ $ `work.nu`
             ( nurl_print ` chunks returned)\n` )
             ? ! done { ( nurl_print `swarm: warning — some chunks did not return in time\n` ) } {}
 
-            ( relay_close rc )
             ^ ? done 0 1
         }
         F e → { ( nurl_print `swarm: submit could not dial relay\n` ) ^ 1 }

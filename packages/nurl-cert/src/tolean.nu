@@ -1562,8 +1562,27 @@ $ `coreir.nu`
 
 // The variable a word `v<k>` or `v<k>/…` names (its root's number, as it
 // parses: C.Elab's vref / rootOf), -1 for any other word.
+// (AGORA-1326: read in place, no copy of the digits made: every statement's
+// every word is asked this where a payload is judged; an id of 18 digits
+// or more goes through core_parse_int as before)
 @ __root_id s w → i {
-    ? ! ( __sw w `v` ) { ^ -1 } {}
+    : ( Slice u ) t ( slice_of_str w )
+    : i n ( slice_len [u] t )
+    ? | < n 2 != ( slice_byte t 0 ) 118 { ^ -1 } {}
+    : ~ i j 1
+    : ~ i v 0
+    ~ & < j n != ( slice_byte t j ) 47 {
+        : i c ( slice_byte t j )
+        ? | < c 48 > c 57 { ^ -1 } {}
+        ? >= j 18 { ^ ( __root_id_long w ) } {}
+        = v + * v 10 - c 48
+        = j + j 1
+    }
+    ? == j 1 { ^ -1 } {}
+    ^ v
+}
+
+@ __root_id_long s w → i {
     : i sl ( nurl_str_find w `/` )
     : String ds ? < sl 0 ( __from w 1 ) ( __sl w 1 sl )
     ? | == 0 ( string_len ds ) ! ( __isdig_from ( string_data ds ) 0 ) { ^ -1 } {}
@@ -1598,13 +1617,59 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1326) How the program's function `f` takes its argument `j`:
+// 1 taken over (a `sink`, declared or by the walk's summary and not
+// `inout`: __vflags' bit 4), 0 lent (neither `sink` nor `inout`), -1 for an
+// `inout` one, one past its parameters, or a function not in the program.
+// (C.Elab's argTakenB.)
+@ __arg_taken TlMod m s f i j → i {
+    : i fi ( __mget . m names f )
+    ? < fi 0 { ^ -1 } {}
+    ? >= j ( __np m fi ) { ^ -1 } {}
+    : i fl ( __vflags m fi j )
+    ? != 0 & fl 4 { ^ 1 } {}
+    ? != 0 & fl 2 { ^ -1 } {}
+    ^ 0
+}
+
+// (AGORA-1326) The number of arguments of statement `l` of function `p`, a
+// call (`eval call f n …`, `let j call f n …`), that name variable `k`,
+// when each is the whole variable (`vk`, no field path) handed to a
+// parameter of the program's function taken over (`want` 1) or lent
+// (`want` 0); -1 when another word names `k` or `l` is no call. (C.Elab's
+// argsOfN.)
+@ __args_of TlMod m i p i k i want i l → i {
+    : i nw ( __nw m p l )
+    : ~ i off -1
+    ? & >= nw 4 & ( __eq ( __wd m p l 0 ) `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = off 1 } {}
+    ? & >= nw 5 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) { = off 2 } {}
+    ? < off 0 { ^ -1 } {}
+    : s f ( __wd m p l + off 1 )
+    : ~ i cnt 0
+    : ~ i j + off 3
+    ~ < j nw {
+        : s o ( __wd m p l j )
+        ? == ( __root_id o ) k {
+            ? ! & & ( __vref o ) == ( __pint_from o 1 ) k == ( __arg_taken m f - j + off 3 ) want { ^ -1 } {}
+            = cnt + cnt 1
+        } {}
+        = j + j 1
+    }
+    ^ cnt
+}
+
 // (AGORA-1304) Is variable `k` of function `p`, of a type that has
 // something to release (its `ty` line's drops start `1`), named by exactly
 // one statement but the `let` that binds it, and does that one move it
 // whole: into another binding (`let j use vk`, `assign vj use vk`; not a
 // `: ~` cursor `j`, which borrows it) or into an option's or a result's
 // literal (`let j agg T 1 vk`)? No `drop k`, no
-// other word `vk` or `vk/…`. (C.Elab's payloadTakenB.)
+// other word `vk` or `vk/…`. (AGORA-1326) Or is the last statement naming
+// it a call handing it whole, once, to a parameter taken over (a `sink`),
+// and every statement before it a call lending it whole (__args_of), with
+// no `drop k`? nurlc moves such a payload out of its enum (its own slot,
+// its drop flag set down at the call), A2's match by value. (C.Elab's
+// payloadTakenB.)
 @ __payload_taken TlMod m i p i k → b {
     : i ti ( core_ty_index . m ir ( __vtyd m p k `` ) )
     ? < ti 0 { ^ F } {}
@@ -1612,6 +1677,8 @@ $ `coreir.nu`
     : i nl ( __nl m p )
     : ~ i named 0
     : ~ b moved F
+    // (AGORA-1326) the statements naming it, for __payload_sunk
+    : ( Vec i ) lines ( vec_new [i] )
     : ~ i l 0
     ~ < l nl {
         : i nw ( __nw m p l )
@@ -1624,6 +1691,7 @@ $ `coreir.nu`
         }
         ? hit {
             = named + named 1
+            ( vec_push [i] lines l )
             ? & & == nw 4 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) & ( __vref ( __wd m p l 3 ) ) == ( __pint_from ( __wd m p l 3 ) 1 ) k {
                 // (…but not a `: ~` cursor bound to it, `let j use vk` of a
                 // named mutable `j`: a borrow of it, as __rhs binds one, the
@@ -1637,7 +1705,24 @@ $ `coreir.nu`
         } {}
         = l + l 1
     }
-    ^ & == named 1 moved
+    ? & == named 1 moved { ^ T } {}
+    ^ ( __payload_sunk m p k lines )
+}
+
+// (AGORA-1326) The statements naming variable `k` of function `p` (a word
+// `vk` or `vk/…`, or `drop k`): the last a call handing it whole, once, to
+// a parameter taken over, each one before it a call lending it whole.
+// (C.Elab's payloadTakenB, its `sunk`.)
+@ __payload_sunk TlMod m i p i k ( Vec i ) named → b {
+    : i nn ( vec_len [i] named )
+    ? == nn 0 { ^ F } {}
+    ? != ( __args_of m p k 1 ( vec_at [i] named - nn 1 ) ) 1 { ^ F } {}
+    : ~ i q 0
+    ~ < q - nn 1 {
+        ? < ( __args_of m p k 0 ( vec_at [i] named q ) ) 1 { ^ F } {}
+        = q + q 1
+    }
+    ^ T
 }
 
 // (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), the `F`

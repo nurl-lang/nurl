@@ -133,7 +133,7 @@ $ `pttvoice/proto.nu`
             ( opus_enc_free enc ) ( opus_dec_free dec )
             ( audio_close cap ) ( audio_close play )
             ( vec_free [u] self_pk ) ( vec_free [u] g ) ( vec_free [u] target )
-            ( transport_free tr ) ( relay_close rc )
+            ( transport_free tr )
         }
         F _ → { ( nurl_print `could not reach relay at ` ) ( nurl_print ( string_data host ) ) ( nurl_print `\n` ) }
     }

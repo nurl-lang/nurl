@@ -69,7 +69,6 @@ $ `stdlib/dist/identity.nu`
             ( nurl_print `replica ` ) ( nurl_print_int rid )
             ( nurl_print ` converged value = ` ) ( nurl_println_int ( pncounter_value ctr ) )
 
-            ( relay_close rc )
         }
         F e → ( nurl_print `could not reach relay\n` )
     }

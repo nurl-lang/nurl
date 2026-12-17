@@ -3792,21 +3792,72 @@ def releasesB (tyls : List (List W)) (t : W) : Bool :=
   | some d => (wordOf d).head? == some 49
   | none => false
 
+/-- (AGORA-1326) A call statement's callee and arguments:
+    `eval call f n ops…` or `let j call f n ops…`. -/
+def callOpsOf : List W → Option (W × List W)
+  | kEval :: kCall :: f :: _ :: ops => some (f, ops)
+  | kLet :: _ :: kCall :: f :: _ :: ops => some (f, ops)
+  | _ => none
+
+/-- (AGORA-1326) How the program's function `f` takes its argument `j`:
+    `some true` taken over (a `sink`, declared or by the walk's summary and
+    not `inout`: `sinkParamB`'s answer, the translator's `__vflags` bit 4),
+    `some false` lent (neither `sink` nor `inout`), none for an `inout`
+    one, one past its parameters, or a function not in the program. -/
+def argTakenB (prog : List CoreFn) (tops : List (List W)) (f : W) (j : Nat) : Option Bool :=
+  match prog.find? (·.name == f) with
+  | some cf =>
+    if j < cf.np then
+      let fl := match lastVar cf.rvars j with
+        | some (_, _, x, _) => x
+        | none => 0
+      if bitB fl 2 || (sinkP (sumOf tops cf.name) j && !bitB fl 1) then some true
+      else if bitB fl 1 then none else some false
+    else none
+  | none => none
+
+/-- (AGORA-1326) The number of arguments of call statement `l` that name
+    variable `k`, when each is the whole variable (`vk`, no field path)
+    handed to a parameter of the program's function taken over (`want`) or
+    lent (`!want`); none when another word names `k` or `l` is no call. -/
+def argsOfN (prog : List CoreFn) (tops : List (List W)) (k : Nat) (want : Bool) (l : List W) : Option Nat :=
+  match callOpsOf l with
+  | some (f, ops) =>
+    let rec go : Nat → List W → Nat → Option Nat
+      | _, [], n => some n
+      | i, o :: r, n =>
+        if rootOf o == some k then
+          if vref o == some k && argTakenB prog tops f i == some want then go (i + 1) r (n + 1)
+          else none
+        else go (i + 1) r n
+    go 0 ops 0
+  | none => none
+
 /-- (AGORA-1304, the translator's `__payload_taken`) Is variable `k`, of a
     type that has something to release (`releasesB`), named by exactly one
     statement but the `let` that binds it (a word `v<k>` or `v<k>/…`, or
     `drop k`), and does that one move it whole: into another binding
     (`let j use vk`, `assign vj use vk`; not a `: ~` cursor `j`, which
     borrows it) or into an option's or a result's literal
-    (`let j agg T 1 vk`)? -/
-def payloadTakenB (tyls : List (List W)) (rvars : List (Nat × Nat × Nat × W)) (body : List (List W))
-    (k : Nat) : Bool :=
+    (`let j agg T 1 vk`)? (AGORA-1326) Or is the last statement naming it
+    a call handing it whole, once, to a parameter taken over (a `sink`),
+    and every statement before it a call lending it whole (`argsOfN`), with
+    no `drop k`? nurlc moves such a payload out of its enum (its own slot,
+    its drop flag set down at the call), A2's match by value. -/
+def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
+    (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
   releasesB tyls (tyD rvars k kEmpty) &&
   let named := body.filter fun l =>
     (match l with
      | w0 :: w1 :: _ => w0 == kDrop && idOf w1 == some k
      | _ => false) || l.any fun w => rootOf w == some k
-  match named with
+  let sunk := match named.reverse with
+    | l :: before => argsOfN prog tops k true l == some 1 &&
+        before.all fun b => match argsOfN prog tops k false b with
+          | some n => n ≥ 1
+          | none => false
+    | [] => false
+  sunk || match named with
   | [[w0, w1, w2, w3]] =>
     -- (…but not a `: ~` cursor bound to it, `let j use vk` of a named
     -- mutable `j`: a borrow of it, as `rhsS` binds one, the option left whole)
@@ -3923,7 +3974,7 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
     -- binding holds, taken (`payloadTakenB`, the translator's
     -- `__payload_taken`): A2's match by value
     if z == kZero then M.lift ((vref w).map fun y =>
-      if c.np ≤ y && (match dest with | some d => payloadTakenB c.cl.tyls c.rvars c.body d | none => false)
+      if c.np ≤ y && (match dest with | some d => payloadTakenB c.prog c.tops c.cl.tyls c.rvars c.body d | none => false)
       then ([], .taker (c.var y)) else ([], .getr (c.var y))) else M.fail
   else if vn == kF then
     -- (step 10) a result's error, its first variant's payload, lent (in
