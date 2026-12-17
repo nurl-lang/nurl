@@ -60,7 +60,7 @@
 // Memory model — single-owner, LLM-friendly:
 //
 //   * Each call returns a fresh OWNED Response, released (with the body
-//     bytes and every header name/value pair) when its last owner goes —
+//     bytes and every header name/value pair) when its owner goes —
 //     nothing to free by hand. (HttpErr arms
 //     produced by these wrappers never carry a Response.)
 //   * `http_status`, `http_body_str`, `http_header_*` return
@@ -103,17 +103,11 @@ $ `stdlib/core/rcbox.nu`
 : Header { String name String value }
 
 // Response holds a finished request (an HpResult: status, headers, body,
-// stdlib/ext/http_pure.nu) in a counted block: every copy of a Response is
-// the same response, and the last owner drops it — nothing to free by
-// hand. The accessors read its fields, so call sites never see the layout.
-: Response { ( Shared HpResult ) raw }
-
-@ Response_share Response h → Response { ^ @ Response { ( shared_clone [HpResult] . h raw ) } }
-
-@ Response_drop sink Response h → v {}
-
-// The finished request, in place.
-@ __response_res Response r → *HpResult { ^ ( shared_ptr [HpResult] . r raw ) }
+// stdlib/ext/http_pure.nu) by value: its owner drops it, headers and body
+// with it — nothing to free by hand. The accessors read its fields, so
+// call sites never see the layout, and a view they hand back (the body,
+// a header) is a borrow of the Response it came from.
+: Response { HpResult raw }
 
 // HttpOptions bundles the per-request transport overrides that used to
 // be hardcoded inside the libcurl orchestrator. Pass one to
@@ -189,7 +183,7 @@ $ `stdlib/core/rcbox.nu`
         ? == ek 8 { ^ @ !Response HttpErr { F # HttpErr HttpInvalidHeader } } {}
         ^ @ !Response HttpErr { F # HttpErr HttpOther }
     } {}
-    ^ @ !Response HttpErr { T @ Response { ( shared_new [HpResult] res ) } }
+    ^ @ !Response HttpErr { T @ Response { res } }
 }
 
 // Core entry point: every other wrapper funnels through here.
@@ -339,21 +333,20 @@ i timeout_ms i connect_timeout_ms → !Response HttpErr {
 // ── Accessors (borrowed views) — strings returned here point into the
 // response's own storage and are valid while the Response is.
 
-@ http_status Response r → i { ^ . ( __response_res r ) status }
+@ http_status Response r → i { ^ . . r raw status }
 
-@ http_body_str Response r → s { ^ # s ( vec_data [u] . ( __response_res r ) body ) }
+@ http_body_str Response r → s { ^ # s ( vec_data [u] . . r raw body ) }
 
-@ http_body_len Response r → i { ^ . ( __response_res r ) body_len }
+@ http_body_len Response r → i { ^ . . r raw body_len }
 
 // Owned, length-accurate binary copy of the response body. Unlike
 // http_body_str (which stops at the first NUL via strlen on the carrier),
 // this preserves embedded NUL bytes — required for binary downloads
 // (package tarballs, images, compressed payloads).
 @ http_body_bytes Response r → ( Vec u ) {
-    : *HpResult p ( __response_res r )
-    : i blen . p body_len
+    : i blen . . r raw body_len
     : ( Vec u ) out ( vec_with_cap [u] ? > blen 0 blen 1 )
-    : *u src ( vec_data [u] . p body )
+    : *u src ( vec_data [u] . . r raw body )
     : ~ i k 0
     ~ < k blen {
         ( vec_push [u] out . src k )
@@ -362,17 +355,17 @@ i timeout_ms i connect_timeout_ms → !Response HttpErr {
     ^ out
 }
 
-@ http_header_count Response r → i { ^ ( vec_len [String] . ( __response_res r ) hnames ) }
+@ http_header_count Response r → i { ^ ( vec_len [String] . . r raw hnames ) }
 
 @ http_header_name Response r i idx → s {
-    ?? ( vec_get [String] . ( __response_res r ) hnames idx ) {
+    ?? ( vec_get [String] . . r raw hnames idx ) {
         T s → ^ ( string_data s )
         F _ → ^ ``
     }
 }
 
 @ http_header_value Response r i idx → s {
-    ?? ( vec_get [String] . ( __response_res r ) hvalues idx ) {
+    ?? ( vec_get [String] . . r raw hvalues idx ) {
         T s → ^ ( string_data s )
         F _ → ^ ``
     }

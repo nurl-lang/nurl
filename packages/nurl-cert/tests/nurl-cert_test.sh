@@ -2272,6 +2272,18 @@ if [ "$crc" = 0 ] && head -1 "$NC/pdf.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if "lib-summary:fabs" in ids and "lib-summary:sqrt" not in ids else 1)' "$NC/program_defines_a_foreign_name.cert/manifest.json"
 then ok "a program function defining a foreign name is the program's: its body runs (AGORA-1307)"
 else bad "a program function defining a foreign name (AGORA-1307, certify rc $crc)"; head -3 "$NC/pdf.out"; fi
+# (AGORA-1314) A Response holds its finished request by value (no counted
+# share of library state): http_body_str's raw text is a stub whose result
+# views its argument, so a program reading a body is accepted, every
+# function conditional, the Response no cell (before: refused, the result
+# lent from a library handle's state).
+cp packages/nurl-cert/tests/response_body_view.nu "$NC/"
+"$C" certify "$NC/response_body_view.nu" "${CA[@]}" > "$NC/rbv.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/rbv.out" | grep -q "^accepted" \
+    && ! grep -q "(.cell" "$NC/response_body_view.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:http_body_str" in p and all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/response_body_view.cert/manifest.json"
+then ok "a Response's body: a view of the Response it came from, assumed by a stub (AGORA-1314)"
+else bad "a Response's body (AGORA-1314, certify rc $crc)"; head -3 "$NC/rbv.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
 # of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
 # payload only the library sees: the program accepted (conditional: the
