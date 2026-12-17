@@ -9,21 +9,9 @@ $ `stdlib/net/transport.nu`
 
 @ pb s label b v → v { ( nurl_print label ) ( nurl_print ? v `YES\n` `NO\n` ) }
 
-unsafe @ new_path i mode → s {
-    : *PeerPath p # *PeerPath ( nurl_alloc Z PeerPath )
-    = . p pubkey ( vec_new [u] )
-    = . p mode mode
-    = . p direct_known 0
-    = . p idle 0
-    ^ # s p
-}
-
-unsafe @ free_path s pp → v { : *PeerPath p # *PeerPath pp ( vec_free [u] . p pubkey ) ( nurl_free # s p ) }
-
-unsafe @ main → i {
+@ main → i {
     // peer starts on the relay leg (has_relay = 1)
-    : s pp ( new_path ( mode_relay ) )
-    : *PeerPath p # *PeerPath pp
+    : ~ PeerPath p ( peer_path_new ( vec_new [u] ) ( mode_relay ) )
     ( pb `starts relayed: ` == ( transport_pick p 1 ) ( mode_relay ) )
 
     // a direct datagram arrives → promote to direct
@@ -48,11 +36,7 @@ unsafe @ main → i {
     ( pb `re-promote after demotion: ` == ( transport_pick p 1 ) ( mode_direct ) )
 
     // a peer with no relay configured and no direct path picks 'none'
-    : s qq ( new_path ( mode_none ) )
-    : *PeerPath q # *PeerPath qq
+    : PeerPath q ( peer_path_new ( vec_new [u] ) ( mode_none ) )
     ( pb `no relay + no direct → none: ` == ( transport_pick q 0 ) ( mode_none ) )
-
-    ( free_path pp )
-    ( free_path qq )
     ^ 0
 }

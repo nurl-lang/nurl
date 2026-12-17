@@ -72,7 +72,7 @@ $ `stdlib/net/failuredetector.nu`
             : ( Vec u ) self_pk ( my_pk )
             ?? ( relay_register rc self_pk ) { T _ → {} F _ → {} }
             ( relay_set_timeout rc 200 )
-            : Transport tr ( transport_open # s 0 rc 1 )
+            : Transport tr ( transport_open_relay rc )
             : PkMemberTable tbl ( pktable_new self_pk 2000000000 8000000000 3 8 )
             // ( transport_add_peer + pktable_apply for each known peer … )
             : FdState fd ( fd_new tbl 1000000000 300000000 2000000000 3 )

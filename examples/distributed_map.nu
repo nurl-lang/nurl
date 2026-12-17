@@ -68,7 +68,7 @@ $ `stdlib/dist/job.nu`
             : ( Vec u ) me ( pk_for id )
             ?? ( relay_register rc me ) { T _ → {} F _ → {} }
             ( relay_set_timeout rc 250 )
-            : Transport tr ( transport_open # s 0 rc 1 )
+            : Transport tr ( transport_open_relay rc )
             : Ring ring ( make_ring )
             : JobNode jn ( job_node_new tr ring me id )
             ( job_register jn 0 ( wordcount_handler ) )
@@ -88,7 +88,7 @@ $ `stdlib/dist/job.nu`
             : ( Vec u ) me ( pk_for 99 )
             ?? ( relay_register rc me ) { T _ → {} F _ → {} }
             ( relay_set_timeout rc 250 )
-            : Transport tr ( transport_open # s 0 rc 1 )
+            : Transport tr ( transport_open_relay rc )
             : Ring ring ( make_ring )
             : JobNode jn ( job_node_new tr ring me 99 )
 
