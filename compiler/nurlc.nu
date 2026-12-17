@@ -43969,7 +43969,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     : s __callee_caps ( nurl_sym_get2 syms fname `__closure_caps` )
     : ~ s __call_caps ``
     : ~ s __call_io_roots ``
-    ? == 0 ( nurl_str_len callee_inout ) {
+    // (Only a closure value, a binding or a parameter that shadows any
+    // function, is read by its type: a declared function's own symbol holds
+    // its result type, and a function that hands back a closure taking an
+    // `inout` parameter was read as taking one itself, AGORA-1317.)
+    ? & __callee_shadowed == 0 ( nurl_str_len callee_inout ) {
         : s __ci_ty ( nurl_sym_get syms fname )
         = callee_inout ( __clo_inout_idx __ci_ty )
         // A closure value carries no summaries: what it does to an inout
