@@ -9,10 +9,10 @@ nurlpkg install swarm           # drops the `swarm` binary on $PATH
 swarm worker <relay-host> <port>   # ← that's the join. it now takes work.
 ```
 
-> **Requires NURL ≥ v0.10.3.** `swarm` is built from source against your
-> installed stdlib at install time, and the verbose relay uses a relay-server
-> field added in v0.10.3 (`RelayServer.verbose`). On an older toolchain that
-> field does not exist, so `swarm relay` would miscompile — update with
+> **Requires NURL ≥ v0.104.0.** `swarm` is built from source against your
+> installed stdlib at install time, and it opens its transport with
+> `transport_open_relay`, added in v0.104.0. On an older toolchain that
+> function does not exist, so `swarm` would not compile — update with
 > `get-nurl.sh` (or rebuild the toolchain from source) before installing.
 
 It is built entirely on NURL's standard distributed stack (see

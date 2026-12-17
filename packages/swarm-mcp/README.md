@@ -45,8 +45,9 @@ deterministically (no coordination):
   result, so a worker only runs token-authentic jobs and a coordinator only
   accepts token-authentic results.
 
-> **Requires NURL ≥ v0.72.0** (built from source against your installed stdlib
-> at install time). **CPU wasm kernels run in-process** on the pure-NURL
+> **Requires NURL ≥ v0.104.0** (built from source against your installed stdlib
+> at install time; it opens its transport with `transport_open_relay`, added in
+> v0.104.0). **CPU wasm kernels run in-process** on the pure-NURL
 > [`nwasm`](../nwasm) runtime that is compiled into the binary (`deps/nwasm`) —
 > no runtime on `PATH`, no subprocess, no writable filesystem, which is what
 > lets a worker be a NURL **unikernel guest**. Set `$NURL_WASM_RUNTIME` to run
