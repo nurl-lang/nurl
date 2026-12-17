@@ -688,6 +688,13 @@ def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   | [] => none
   | y :: ys => if y == x then some 0 else (indexOfB ys x).map (· + 1)
 
+/-- (AGORA-1319) `lent:`: a closure type's interface at class `lent`. -/
+def lentB : List Nat := [108, 101, 110, 116, 58]
+
+/-- (AGORA-1319) Is closure type `t` of class `lent` (`__lent_ty`)? The
+    translation meets such a type at its `lent:` interface only. -/
+def CloTab.lentTy (cl : CloTab) (t : W) : Bool := (indexOfB cl.tys (lentB ++ wordOf t)).isSome
+
 /-! #### Options and structs (step 7)
 
 An option is `{ i1, T }` (`__lean_ty`): A2's `.sum .int T`, `None` the
@@ -1215,6 +1222,8 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
           | _, _ => none
         | none => none
       else if optB cs then tyR cl.tyls cl.dts tyFuel [] t
+      -- (AGORA-1319: a type of class `lent`, its own interface)
+      else if (indexOfB cl.tys (lentB ++ cs)).isSome then (indexOfB cl.tys (lentB ++ cs)).map fun k => .fn [cl.base + k] .lent
       else (indexOfB cl.tys cs).map fun k => .fn [cl.base + k] .any
     | cs =>
       if cl.thr && t == kThreadW then some .int
@@ -1302,6 +1311,19 @@ def cloAdd (tyls : List (List W)) (dts : List (W × Option Nat)) (acc : List (Li
     let cs := wordOf t
     match cs with
     | 123 :: _ => if acc.contains cs || (cloTysB tyls dts cs).isNone then acc else acc ++ [cs]
+    | _ => acc
+
+/-- (AGORA-1319) `cloAdd`, a type of class `lent` (`lt`) met at its
+    interface of that class (`lent:` + the type, `__clo_index_lent`). -/
+def cloAddL (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W) (acc : List (List Nat)) (t : W) :
+    List (List Nat) :=
+  if intTy t then acc
+  else
+    let cs := wordOf t
+    match cs with
+    | 123 :: _ =>
+      let k := if lt.contains t then lentB ++ cs else cs
+      if acc.contains k || (cloTysB tyls dts cs).isNone then acc else acc ++ [k]
     | _ => acc
 
 /-- The program's closure types, in the order the translator meets them:
@@ -2787,6 +2809,9 @@ structure Ctx where
   /-- (AGORA-1187) The function's slice parameters of numbers it only reads
       (`sliceParamOkB`): views. -/
   slp : List Nat := []
+  /-- (AGORA-1319) A closure's code whose result is an option of a number:
+      its `ret c` (nurlc's zeroed value) is `none`. -/
+  resOpt : Bool := false
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -2995,6 +3020,9 @@ def varOperand (c : Ctx) (k : Nat) : Option Expr :=
     -- (AGORA-1187) a value of numbers alone that nurlc computes with: it
     -- holds no memory, its numbers any numbers (the translator's
     -- `__nums_only`)
+    -- (AGORA-1319) a closure of class `lent` an argument's `eval scalar`
+    -- names (no operation): no memory read, any number
+    | some (.fn [_] .lent) => some .any
     | some t => if numsOnlyB t then some .any else none
     | none => none
 
@@ -4413,6 +4441,12 @@ def cloArgsN (cl : CloTab) (name : W) : Option Nat := do
   let sig ← cloSigB (wordOf ty)
   pure (sig.length - 1)
 
+/-- (AGORA-1319, the translator's `__lent_param`) Is parameter `j` of `fn` a
+    closure of class `lent` its result keeps (`retclo`)? Taken `sink`, each
+    call handing it a copy. -/
+def lentParamB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
+  decide (j < fn.np) && (lastVar fn.rvars j).isSome && cl.lentTy (tyD fn.rvars j kEmpty) && sumHasWord sm kRetclo j
+
 /-- One argument of a call (`__call`): the variable the call is handed
     (`v`), the text buffer bound for it (`buf`), the variable it views
     (`vw`), whether it is a literal's static text (`slit`), and the read of
@@ -4423,6 +4457,9 @@ structure ArgS where
   vw : Option Nat
   slit : Bool
   rd : Option (Nat × Nat)
+  /-- (AGORA-1319) a copy of a closure of class `lent` handed to a parameter
+      the callee's result keeps: the closure copied (`Rhs.dup`) -/
+  dp : Option Nat
 
 /-- (`__vflags`' bit 4) Is parameter `j` of `callee` a `sink`: declared so,
     or by the walk's summary and not `inout`? -/
@@ -4459,31 +4496,36 @@ def argsS (c : Ctx) (callee : CoreFn) :
                         (scalarEnumB c.cl.tyls ft && !(c.cl.dts.any (·.1 == ft)))
                     | none => false) then do
                   let (fp, y) ← fieldTemp c op
-                  pure (⟨y, none, none, false, none⟩, [], fp)
+                  pure (⟨y, none, none, false, none, none⟩, [], fp)
                 else M.fail)
              else if op == kC then
                (if tyD callee.rvars j kEmpty == kI8p then do
                   let x ← M.fresh
-                  if vp then pure (⟨x, none, none, true, none⟩, [], [])
-                  else pure (⟨x, some x, none, false, none⟩, [], [])
+                  if vp then pure (⟨x, none, none, true, none, none⟩, [], [])
+                  else pure (⟨x, some x, none, false, none, none⟩, [], [])
                 else do
                   let x ← M.litTemp
-                  pure (⟨x, none, none, false, none⟩, [], []))
+                  pure (⟨x, none, none, false, none, none⟩, [], []))
              else do
                let k ← M.lift (vref op)
-               if envOwnSink c callee j k then do
+               -- (AGORA-1319) a closure of class `lent` the callee's result
+               -- keeps (`lentParamB`, taken `sink`): handed a copy
+               if lentParamB c.cl (sumOf c.tops callee.name) callee j then do
+                 let dv ← M.fresh
+                 pure (⟨dv, none, none, false, none, some (c.var k)⟩, [], [])
+               else if envOwnSink c callee j k then do
                  let (cc, cp) ← envOwnCopy c k
-                 pure (⟨cc, none, none, false, none⟩, cp, [])
+                 pure (⟨cc, none, none, false, none, none⟩, cp, [])
                else
                  let a := argVar c callee j k
                  if vp && c.vl k == some (.vec .int) then do
                    let tv ← M.fresh
-                   pure (⟨tv, none, some a, false, none⟩, [], [])
+                   pure (⟨tv, none, some a, false, none, none⟩, [], [])
                  else if c.views.contains k && tyD callee.rvars j kEmpty == kI8p && sinkParamB c callee j then do
                    let rd ← M.fresh
                    let cp ← M.fresh
-                   pure (⟨cp, some cp, none, false, some (rd, a)⟩, [], [])
-                 else pure (⟨a, none, none, false, none⟩, [], []))
+                   pure (⟨cp, some cp, none, false, some (rd, a), none⟩, [], [])
+                 else pure (⟨a, none, none, false, none, none⟩, [], []))
     let (as, cps, fps) ← argsS c callee (j + 1) ops
     pure (a :: as, cp ++ cps, fp ++ fps)
 
@@ -4603,8 +4645,9 @@ def letcallS (x fi : Nat) (as : List ArgS) (body : Stmt) : Stmt :=
   as.foldr (fun a acc => match a.buf with | some b => .letv b (.new .int) acc | none => acc)
     (as.foldr (fun a acc => match a.rd with | some (r, y) => .letv r (.expr (.slen y)) acc | none => acc)
       (as.foldr (fun a acc => if a.slit then .letv a.v (.slit []) acc else acc)
-        (as.foldr (fun a acc => match a.vw with | some y => .letv a.v (.view y) acc | none => acc)
-          (.letcall x fi (as.map (·.v)) body))))
+        (as.foldr (fun a acc => match a.dp with | some y => .letv a.v (.dup y) acc | none => acc)
+          (as.foldr (fun a acc => match a.vw with | some y => .letv a.v (.view y) acc | none => acc)
+            (.letcall x fi (as.map (·.v)) body)))))
 
 /-- The call's own variable (`__xf`): `x`, or a fresh one. -/
 def xfS : Option Nat → M Nat
@@ -5637,6 +5680,8 @@ def capTy : Option Ty → Option Ty
   | some .int => some .int
   | some (.vec .int) => some (.vec .int)
   | some (.vec (.vec .int)) => some (.vec (.vec .int))
+  -- (AGORA-1319) a closure of class `lent`: the literal's copy of it
+  | some (.fn [σ] .lent) => some (.fn [σ] .lent)
   | _ => none
 
 /-- (step 10) A spawned closure code's capture may also be a channel's share
@@ -5687,6 +5732,8 @@ def capModeOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option PMode :=
 def namedCapOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option Bool := do
   -- (AGORA-1187: a static capture is held by value, `statCaps`)
   if ((cl.sc.find? (·.1 == q.name)).map (·.2.contains k)).getD false then return false
+  -- (AGORA-1319: a closure of class `lent` is held by value, its copy)
+  if cl.lentTy (tyD q.rvars k kEmpty) then return false
   let t ← capTyS (cl.sp q) (varTy cl q.rvars k)
   pure ((match t with | .int => false | _ => true) && !bitB (baseFlags q.rvars k) 11)
 
@@ -5756,6 +5803,7 @@ def capSplit (c : Ctx) (q : CoreFn) : Nat → List (Nat × Nat) →
 def sigmaOf : Option Ty → Option Nat
   | some (.fn [σ] .any) => some σ
   | some (.fn [σ] .send) => some σ
+  | some (.fn [σ] .lent) => some σ
   | _ => none
 
 /-- (AGORA-1054) Each closure code's lending captures (`__lend_caps`): a
@@ -5891,7 +5939,12 @@ def litViews (lq : List Nat) : List ((Nat × Ty) × Nat) → M (List (Nat × Ty)
     let (v', b) ← (if lq.contains k then do
         let x ← M.fresh
         pure ((x, Ty.slice .int), [(x, Rhs.view v)])
-      else pure ((v, ct), []))
+      else match ct with
+        -- (AGORA-1319) a closure of class `lent`: its copy is packed
+        | .fn [_] .lent => do
+          let x ← M.fresh
+          pure ((x, ct), [(x, Rhs.dup v)])
+        | _ => pure ((v, ct), []))
     let (vs, bs) ← litViews lq r
     pure (v' :: vs, b ++ bs)
 
@@ -6074,6 +6127,13 @@ def goRet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stmt 
 
 /-- A `ret` that exits no block (`retnx`): the result slot given `h`. -/
 def goRetnx (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stmt := do
+  -- (AGORA-1319) a closure code's constant answer of an option of a
+  -- number: nurlc's zeroed value, `none`
+  if h == kC && c.resOpt then
+    let z ← M.fresh
+    let o ← M.fresh
+    let r ← g c false rest tail
+    return seqS (.letv z (.expr (.lit 0)) (.letv o (.inl z .int) (.assign c.rslot (.var o)))) r
   let e ← M.lift (retR c h)
   let r ← g c false rest tail
   pure (seqS (.assign c.rslot e) r)
@@ -6479,7 +6539,9 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
   let base := match lastVar fn.rvars j with
     | some (_, _, fl, _) => fl
     | none => 0
-  if bitB base 2 || (sinkP sm j && !bitB base 1) then
+  -- (AGORA-1319) a closure of class `lent` the result keeps: taken over
+  if lentParamB cl sm fn j then .sink
+  else if bitB base 2 || (sinkP sm j && !bitB base 1) then
     (match vlOf cl fn.rvars views [] j with | some .int => .inp | _ => .sink)
   else if bitB base 1 then .inout .replace
   else match vlOf cl fn.rvars views [] j with
@@ -6606,6 +6668,88 @@ def litTys (prog : List CoreFn) : List (W × W) :=
         | none => acc
     | _ => acc) acc) []
 
+/-- (AGORA-1319) Is word `t` a closure type (`__is_clo`)? -/
+def isCloTyW (t : W) : Bool := (cloSigB (wordOf t)).isSome
+
+/-- (AGORA-1319) The captures of a closure literal's line (`let v closure
+    CODE n caps…`), as words. -/
+def cloLitCaps : List W → Option (W × List W)
+  | kLet :: v :: kClosure :: _ :: _ :: caps => some (v, caps)
+  | _ => none
+
+/-- (AGORA-1319, the translator's `__lent_scan`, its candidates) The closure
+    types a function's result keeps (`retclo`) that it was handed, and those
+    a closure literal captures, in the order the translator meets them. -/
+def lentCandsOf (tops : List (List W)) (prog : List CoreFn) : List W :=
+  prog.foldl (fun acc f =>
+    let sm := sumOf tops f.name
+    let a1 := (List.range f.np).foldl (fun a j =>
+      let t := tyD f.rvars j kEmpty
+      if isCloTyW t && sumHasWord sm kRetclo j && !a.contains t then a ++ [t] else a) acc
+    f.body.foldl (fun a l => match cloLitCaps l with
+      | some (_, caps) => caps.foldl (fun a w => match vref w with
+          | some c => match lastVar f.rvars c with
+            | some (_, _, _, ct) => if isCloTyW ct && !a.contains ct then a ++ [ct] else a
+            | none => a
+          | none => a) a
+      | none => a) a1) []
+
+/-- (AGORA-1319) One pass of `__lent_scan`'s fixed point: the kept types
+    every literal of which captures only numbers or kept closures. -/
+def lentPass (prog : List CoreFn) (lt : List W) : List W :=
+  lt.filter fun ty => prog.all fun f => f.body.all fun l => match cloLitCaps l with
+    | some (vw, caps) => match idOf vw with
+      | some v => match lastVar f.rvars v with
+        | some (_, _, _, t) => t != ty || caps.all fun w => match vref w with
+          | some c => match lastVar f.rvars c with
+            | some (_, _, _, ct) => intTy ct || lt.contains ct
+            | none => false
+          | none => false
+        | none => true
+      | none => true
+    | none => true
+
+def lentFix (prog : List CoreFn) : Nat → List W → List W
+  | 0, lt => lt
+  | n + 1, lt => let lt' := lentPass prog lt; if lt'.length == lt.length then lt else lentFix prog n lt'
+
+/-- (AGORA-1319, the translator's `__lent_scan`) The closure types of class
+    `lent`: copied (a capture, or a parameter the result keeps), every
+    literal of each capturing only numbers or closures of these types. -/
+def lentTysOf (tops : List (List W)) (prog : List CoreFn) : List W :=
+  let c := lentCandsOf tops prog
+  lentFix prog (c.length + 1) c
+
+/-- (AGORA-1319, the translator's `__code_call_pairs`) The hold pairs
+    closure code `q` takes from the program functions it calls (`let x call
+    f n a…`, `eval call f n a…`): a callee's pair `h>k` whose arguments `h`
+    and `k` are `q`'s own parameters `h'`, `k'` (distinct, below its
+    count), as `h' * 65536 + k'`, in order, each once. -/
+def codeCallPairs (tops : List (List W)) (prog : List CoreFn) (q : CoreFn) : List Nat :=
+  q.body.foldl (fun acc l =>
+    let cp : Option (W × W × List W) := match l with
+      | kLet :: _ :: kCall :: f :: n :: args => some (f, n, args)
+      | kEval :: kCall :: f :: n :: args => some (f, n, args)
+      | _ => none
+    match cp with
+    | some (f, n, args) => match prog.find? (·.name == f) with
+      | some cf =>
+        let na := (natOf n).getD 0
+        (holdPairsOf (sumOf tops f) cf.np).foldl (fun acc key =>
+          let h := key / 65536
+          let k := key % 65536
+          if h < na && k < na then
+            match args[h]?, args[k]? with
+            | some ah, some ak => match vref ah, vref ak with
+              | some ph, some pk =>
+                let kk := ph * 65536 + pk
+                if ph < q.np && pk < q.np && ph != pk && !acc.contains kk then acc ++ [kk] else acc
+              | _, _ => acc
+            | _, _ => acc
+          else acc) acc
+      | none => acc
+    | none => acc) []
+
 /-- Per closure type, the union over its codes (`litTys`) of their
     summaries' changes per parameter and of their `vholds` pairs. -/
 def cuTab (tops : List (List W)) (prog : List CoreFn) (cc : List (W × W)) : List (W × List Nat × List Nat) :=
@@ -6615,7 +6759,10 @@ def cuTab (tops : List (List W)) (prog : List CoreFn) (cc : List (W × W)) : Lis
     | some q =>
       let sm := sumOf tops q.name
       let bits := (List.range q.np).map (codeBits sm)
-      let prs := holdPairsOf sm q.np
+      -- (AGORA-1319) …and the pairs of the program functions the code
+      -- calls on its own parameters (`codeCallPairs`)
+      let p0 := holdPairsOf sm q.np
+      let prs := p0 ++ (codeCallPairs tops prog q).filter (!p0.contains ·)
       if acc.any (·.1 == e.2) then
         acc.map fun x => if x.1 == e.2 then (x.1, orMasks x.2.1 bits, x.2.2 ++ prs.filter (!x.2.2.contains ·)) else x
       else acc ++ [(e.2, bits, prs)]) []
@@ -6703,7 +6850,8 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   if !g.tk && g.caps2.any (fun k => changesB fn.body k || replacesB fn.body k) then none
   let tail : Stmt := if fn.ret == kVoid then .assign g.rslot (.expr (.lit 0)) else .skip
   let s0 : St := ⟨g.rslot + 1 + g.nothers + 1, [], 0, []⟩
-  let (inner, s) ← go g.c (4 * fn.body.length + 4) true items tail s0
+  -- (AGORA-1319) a result that is an option of a number: `ret c` is `none`
+  let (inner, s) ← go { g.c with resOpt := rt == .sum .int .int } (4 * fn.body.length + 4) true items tail s0
   if !s.lits.isEmpty then none
   let (binds, s') ← if g.tk then pure (g.caps2.map (fun k => (g.c.var k, Rhs.take 0)), s) else capBinds g.c 0 g.caps2 s
   pure ({ params := g.params, resTy := rt, resOwn := own, lends := lends, rholds := lends,
@@ -6759,6 +6907,27 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
           | none => false) || (slice && numIn rp j)).flatMap fun j => [(j, .view), (j, .self)]
     else []
   pure (own && !lentRes, lends)
+
+/-- (AGORA-1319, the translator's `__clo_ret_lent`) The `%j` words of
+    `rviews` after its `:`, space-separated, as parameter indices; none
+    where a word is no `%` and digits. -/
+def pctWords : List (List Nat) → Option (List Nat)
+  | [] => some []
+  | w :: r => match w with
+    | 37 :: ds => do let j ← digitsN ds 0; let js ← pctWords r; pure (j :: js)
+    | _ => none
+
+/-- (AGORA-1319, the translator's `__clo_ret_lent`) Does the summary say the
+    result views (`rviews`) only parameters that are closures of class
+    `lent` it keeps (`lentParamB`), one at least? -/
+def cloRetLentB (cl : CloTab) (sm : Summary) (fn : CoreFn) : Bool :=
+  match sm.val kRviews with
+  | some v =>
+    let body := v.dropWhile (· == 58)
+    match pctWords ((piecesAt 32 body []).filter (!·.isEmpty)) with
+    | some js => !js.isEmpty && js.all (lentParamB cl sm fn)
+    | none => false
+  | none => false
 
 /-- (AGORA-1187, the translator's `__clo_ret_views`) Does the summary say
     the result views parameters (`rviews`, after its `:`, each a parameter's
@@ -6819,6 +6988,14 @@ def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
       (borrowedB sm && (cloSigB (wordOf cf.ret)).isSome && cloRetViewsB sm cf.np)
   | none => false
 
+/-- (AGORA-1319, the translator's `__lent_ret_name`) Is `f` a function of
+    the program whose result keeps only copies of `lent` closures it is
+    handed (`cloRetLentB`)? -/
+def lentRetCalleeB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (f : W) : Bool :=
+  match prog.find? (·.name == f) with
+  | some cf => cloRetLentB cl (sumOf tops f) cf
+  | none => false
+
 /-- A `let x call f …` the subset takes: `string_data`, whose result is a
     view of the text (its summary says so, `ret_unowned=1`), and
     `vec_at__str`, raw text held in the Vec (its summary says it views
@@ -6832,7 +7009,7 @@ def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
     too, and (AGORA-1270) one whose summary says it hands back static
     text (`staticViewB`): `__view_vars` takes it for a view (`viewVars`'
     `stat`), `__views_of` for a view of none of its arguments. -/
-def letCallOk (tops : List (List W)) (prog : List CoreFn) (l : List W) : Bool :=
+def letCallOk (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (l : List W) : Bool :=
   match l with
   | kLet :: _ :: kCall :: f :: _ =>
     let fb := wordOf f
@@ -6846,7 +7023,11 @@ def letCallOk (tops : List (List W)) (prog : List CoreFn) (l : List W) : Bool :=
           -- (AGORA-1187) a struct handed back holding views of raw-text
           -- parameters (`svrKs`): owned, no view (the translator's
           -- `__view_vars` takes it for none)
-          svrCalleeB tops prog f))
+          svrCalleeB tops prog f ||
+          -- (AGORA-1319) a closure handed back holding copies of closures of
+          -- class `lent` it is handed (`cloRetLentB`): owned, no view of the
+          -- arguments, each a copy (the translator's `__views_of` exempts it)
+          lentRetCalleeB tops prog cl f))
   | _ => true
 
 /-- (AGORA-1187, the translator's `__payload_fresh`) One line of the walk:
@@ -6961,10 +7142,13 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- handed (`cloRetViewsB`): an owned closure whose result holds them
   -- (`retHolds`), not a borrowed result
   let clov := borrowedB sm && (match rt with | .fn _ _ => true | _ => false) && cloRetViewsB sm fn.np
+  -- (AGORA-1319) …or holding copies of closures of class `lent` it was
+  -- handed (`cloRetLentB`): taken `sink`, an owned closure
+  let clol := borrowedB sm && (match rt with | .fn _ _ => true | _ => false) && cloRetLentB cl sm fn
   -- (AGORA-1187) a struct handed back holding views of raw-text parameters
   -- it keeps only there (`svrKs`): an owned result that holds them
   let svr := svrKs sm fn
-  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && svr.isEmpty then none
+  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && !clol && svr.isEmpty then none
   let (rt, slice) := if lit || !vcl.isEmpty || rawc then (Ty.slice .int, true) else (rt, slice)
   let prmIds := (fn.vars.filter (·.2.1 == 0)).map (·.1)
   let (own, lends) ← if lit then pure (false, [])
@@ -6976,14 +7160,14 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     else lentSig sm fn own slice
   if slice && own then none
   if !(fn.body.all opsOk) then none
-  if !(fn.body.all (letCallOk tops prog)) then none
+  if !(fn.body.all (letCallOk tops prog cl)) then none
   if !payloadFresh fn.body then none
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog f || svrCalleeB tops prog f), cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit || rawc || !vcl.isEmpty, [], []⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit || rawc || !vcl.isEmpty, [], [], false⟩
   let c := { c with mv := mvOf c fn.body, slo := slo, slp := slp }
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
@@ -7310,7 +7494,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog f || svrCalleeB tops prog f), cl,
-    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], false, [], []⟩
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], false, [], [], false⟩
   let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.prog c.tops) c.cl fn.rvars fn.body }
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
@@ -7699,7 +7883,9 @@ def rawResLends (sig : List (List Nat)) : List (Nat × Kind) :=
 def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs0 : List Nat)
     (cu : List (W × List Nat × List Nat) := []) : Option Fn := do
   -- (step 10) a spawned closure's interface: of class `send`
-  let (cls, cs) : Cross × List Nat := if prefixN sendB cs0 then (.send, cs0.drop 5) else (.any, cs0)
+  -- (AGORA-1319) a copied closure's interface: of class `lent`
+  let (cls, cs) : Cross × List Nat :=
+    if prefixN sendB cs0 then (.send, cs0.drop 5) else if prefixN lentB cs0 then (.lent, cs0.drop 5) else (.any, cs0)
   -- (AGORA-1054) a run-once closure's: the receiver `inout .replace`
   let tk := prefixN takeB cs0
   let cs := if tk then cs.drop 5 else cs
@@ -7963,11 +8149,11 @@ def takeValsOf (tk : List W) (body : List (List W)) : List Nat :=
     (`cloScan`, `cloScan3`): each function's own, then the interface of
     class `send` of its spawned closure values (step 10), then the run-once
     one of its run-once closure values (AGORA-1054). -/
-def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) :
+def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W) :
     List (CoreFn × List (Nat × W) × List Nat) → List (List Nat) → List (List Nat)
   | [], acc => acc
   | (f, sv, tv) :: r, acc =>
-    let a := cloAdd tyls dts (f.vars.foldl (fun a v => cloAdd tyls dts a v.2.2.2) acc) f.ret
+    let a := cloAddL tyls dts lt (f.vars.foldl (fun a v => cloAddL tyls dts lt a v.2.2.2) acc) f.ret
     let add (pfx : List Nat) (a : List (List Nat)) (k : Nat) : List (List Nat) :=
       match f.rvars.find? (·.1 == k) with
       | some (_, _, _, t) =>
@@ -7980,7 +8166,7 @@ def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) :
     let a2 := match tv.head? with
       | some k => add takeB a1 k
       | none => a1
-    cloScanT tyls dts r a2
+    cloScanT tyls dts lt r a2
 
 /-- The spawned codes, in the order first met (`spawned`). -/
 def spawnedOf : List (List (Nat × W)) → List W → List W
@@ -8135,7 +8321,10 @@ def setupOf (tops : List (List W)) (prog : List CoreFn) :
       | [] => true
       | k :: r => e.2.1.isEmpty && r.all fun x => (lastVar e.1.rvars x).map (·.2.2.2) == (lastVar e.1.rvars k).map (·.2.2.2)) then none
   let cc := litTys prog
-  let cl0 : CloTab := ⟨prog.length, cloScanT tops dts (prog.zip (svs.zip tvs)) [], tops, dts, thr, spawned, tk, cc,
+  let lt := lentTysOf tops prog
+  -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
+  -- so `tys` says which are: `CloTab.lentTy`)
+  let cl0 : CloTab := ⟨prog.length, cloScanT tops dts lt (prog.zip (svs.zip tvs)) [], tops, dts, thr, spawned, tk, cc,
     cuTab tops prog cc, lendCaps tops prog, []⟩
   -- (AGORA-1187) the static captures, read with the table the rest makes
   let cl : CloTab := { cl0 with sc := statCaps tops prog cl0 }

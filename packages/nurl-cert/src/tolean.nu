@@ -297,6 +297,17 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1319) The index of `x` in `v`; -1 where it is none.
+@ __sidx ( Vec String ) v s x → i {
+    : i n ( vec_len [String] v )
+    : ~ i k 0
+    ~ < k n {
+        ? ( __eq ( string_data ( vec_at [String] v k ) ) x ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
 @ __sin ( Vec String ) v s x → b {
     : i n ( vec_len [String] v )
     : ~ i k 0
@@ -423,6 +434,9 @@ $ `coreir.nu`
     // nurlc wrote it, call a closure (a `callind` line)? Read before a
     // library function taken in has its statements left out (`__lib_calls`)
     ( Vec b ) libclo
+    // AGORA-1319: the closure types the program copies whose environments
+    // own nothing (`__lent_scan`): A2's class `lent`
+    ( Vec String ) lentty
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -1264,7 +1278,10 @@ $ `coreir.nu`
                 }
                 : b _t ( vec_truncate [String] . t expanding nexp )
                 ? ok {
-                    ? == cls 0 { : i _a ( __clo_index t ty ) } {
+                    ? == cls 0 {
+                        // (AGORA-1319: a type of class `lent` has its interface there)
+                        ? ( __lent_ty m ty ) { : i _l ( __clo_index_lent t ty ) } { : i _a ( __clo_index t ty ) }
+                    } {
                         ? == cls 1 { : i _b ( __clo_index_send t ty ) } { : i _c ( __clo_index_take t ty ) }
                     }
                 } {}
@@ -1287,6 +1304,13 @@ $ `coreir.nu`
 // .replace` (clo_list holds it as `take:` + ty).
 @ __clo_index_take inout TlSt t s ty → i {
     : String k ( __f1 `take:%` ty )
+    ^ ( __clo_index t ( string_data k ) )
+}
+
+// (AGORA-1319) The interface index of closure type `ty` at class `lent`
+// (clo_list holds it as `lent:` + ty).
+@ __clo_index_lent inout TlSt t s ty → i {
+    : String k ( __f1 `lent:%` ty )
     ^ ( __clo_index t ( string_data k ) )
 }
 
@@ -1944,6 +1968,12 @@ $ `coreir.nu`
             : i cs ( __clo_index_send t ty )
             ^ @ !String String { T ( __f1 `(.fn [%] .send)` ( string_data ( __ns cs ) ) ) }
         } {}
+        // (AGORA-1319: one the program copies, whose environments own
+        // nothing: class `lent`, an interface of its own)
+        ? ( __lent_ty m ty ) {
+            : i cl ( __clo_index_lent t ty )
+            ^ @ !String String { T ( __f1 `(.fn [%] .lent)` ( string_data ( __ns cl ) ) ) }
+        } {}
         : i ci ( __clo_index t ty )
         ^ @ !String String { T ( __f1 `(.fn [%] .any)` ( string_data ( __ns ci ) ) ) }
     } {}
@@ -2210,6 +2240,9 @@ $ `coreir.nu`
     ? | | ( __eq ( string_data lt ) `.int` ) ( __eq ( string_data lt ) `(.vec .int)` ) ( __eq ( string_data lt ) `(.vec (.vec .int))` ) { ^ @ !String String { T lt } } {}
     ? & & . m threaded ( __in . m spawned q ) ( __sw ( string_data lt ) `(.lk ` ) { ^ @ !String String { T lt } } {}
     ? ( __sw ( string_data lt ) `(.cell ` ) { ^ @ !String String { T lt } } {}
+    // (AGORA-1319) a closure of class `lent`: the literal's copy of it
+    // (`Rhs.dup`, nurlc's `nurl_closure_clone`), moved into the environment
+    ? & ( __sw ( string_data lt ) `(.fn [` ) ( __ew ( string_data lt ) `] .lent)` ) { ^ @ !String String { T lt } } {}
     ^ @ !String String { F ( __f1 `a capture of type %` ty ) }
 }
 
@@ -2223,6 +2256,9 @@ $ `coreir.nu`
 @ __named_cap TlMod m inout TlSt t i q i k → !b String {
     // (AGORA-1187: a static capture is held by value, __stat_caps)
     ? ( __stat_cap m q k ) { ^ @ !b String { T F } } {}
+    // (AGORA-1319: a closure of class `lent` is held by value: its copy,
+    // nurlc's `nurl_closure_clone`, `Rhs.dup`)
+    ? ( __lent_ty m ( __vty m q k ) ) { ^ @ !b String { T F } } {}
     : b bn \ ( __by_name m t q ( __vty m q k ) )
     ^ @ !b String { T & bn == 0 & ( __vflags m q k ) 2048 }
 }
@@ -2289,11 +2325,11 @@ $ `coreir.nu`
     ^ acc
 }
 
-// fn_sigma: `(.fn [σ] .any)` → σ.
+// fn_sigma: `(.fn [σ] .any)` → σ (also `.send`, and AGORA-1319 `.lent`).
 @ __fn_sigma s ty → !i String {
     : ( Slice u ) t ( slice_of_str ty )
     : i n ( slice_len [u] t )
-    : b tail_ok | ( __ew ty `] .any)` ) ( __ew ty `] .send)` )
+    : b tail_ok | | ( __ew ty `] .any)` ) ( __ew ty `] .send)` ) ( __ew ty `] .lent)` )
     : i tl ? ( __ew ty `] .any)` ) 7 8
     ? & ( __sw ty `(.fn [` ) tail_ok {
         : ~ i k 6
@@ -2619,7 +2655,10 @@ $ `coreir.nu`
                             : s f ( __wd m p l 3 )
                             // (AGORA-1270: static text, `__static_view`,
                             // views none of the arguments)
-                            ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) & ( __borrowed m f ) ! ( __static_view m f ) {
+                            // (AGORA-1319: a result that keeps copies of
+                            // the `lent` closures it is handed, __clo_ret_lent,
+                            // views none of the arguments: each is a copy)
+                            ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) & & ( __borrowed m f ) ! ( __static_view m f ) ! ( __lent_ret_name m f ) {
                                 ( vec_push [i] out j )
                                 = changed T
                             } {
@@ -2885,6 +2924,11 @@ $ `coreir.nu`
             // with: it holds no memory, and its numbers are any numbers, as
             // an untracked one's (C.Elab's numsOnlyB)
             ? & ! ( __eq ( string_data vt ) `.int` ) ( __nums_only ( string_data vt ) ) { ^ @ !String String { T ( string_from `.any` ) } } {}
+            // (AGORA-1319) a closure of class `lent` an argument's `eval
+            // scalar` names (nurlc's sequencing of an argument it already
+            // made, with no operation: the values IR gives it none): no
+            // memory is read, its number any number
+            ? & ( __sw ( string_data vt ) `(.fn [` ) ( __ew ( string_data vt ) `] .lent)` ) { ^ @ !String String { T ( string_from `.any` ) } } {}
             ? ! ( __eq ( string_data vt ) `.int` ) { ^ @ !String String { F ( __u m . t p ( string_data ( __f2 `operand % of type %` op ( string_data vt ) ) ) ) } } {}
         } {}
         ^ @ !String String { T ( __f1 `(.var %)` ( string_data ( __ns x ) ) ) }
@@ -6456,6 +6500,10 @@ $ `coreir.nu`
     : ( Vec String ) tlb ( vec_new [String] )
     : ( Vec i ) vsrc ( vec_new [i] )
     : ( Vec i ) vdst ( vec_new [i] )
+    // (AGORA-1319) closures of class `lent` handed to a parameter the
+    // callee's result keeps: the copy each call hands over (`Rhs.dup`)
+    : ( Vec i ) dsrc ( vec_new [i] )
+    : ( Vec i ) ddst ( vec_new [i] )
     : i nw ( __lnw m p r )
     : ~ i j 0
     ~ & < j n < + + off 3 j nw {
@@ -6553,6 +6601,16 @@ $ `coreir.nu`
                     // of a `Vec` or a `String`; only then the function's tables)
                     : i ya ( __pint_from op 1 )
                     : s yty ( __vtyd m p ya `` )
+                    // (AGORA-1319) a closure of class `lent` the callee's
+                    // result keeps (`retclo`, taken `sink`): handed a copy,
+                    // as nurlc's `nurl_closure_clone` makes; the caller's
+                    // binding stays its own
+                    ? ( __lent_param m fi j ) {
+                        : i dv ( __fresh t )
+                        ( vec_push [i] dsrc a )
+                        ( vec_push [i] ddst dv )
+                        = a dv
+                    } {}
                     // AGORA-1054: in the code of a closure returned where it is
                     // made, a capture its environment owns (CORE_VF_ENVOWN, 2048)
                     // handed to a declared `sink` is handed a copy: the
@@ -6624,6 +6682,11 @@ $ `coreir.nu`
     ~ >= qv 0 {
         = st ( __f3 `(.letv % (.view %) %)` ( string_data ( __ns ( vec_at [i] vdst qv ) ) ) ( string_data ( __ns ( vec_at [i] vsrc qv ) ) ) ( string_data st ) )
         = qv - qv 1
+    }
+    : ~ i qd - ( vec_len [i] ddst ) 1
+    ~ >= qd 0 {
+        = st ( __f3 `(.letv % (.dup %) %)` ( string_data ( __ns ( vec_at [i] ddst qd ) ) ) ( string_data ( __ns ( vec_at [i] dsrc qd ) ) ) ( string_data st ) )
+        = qd - qd 1
     }
     : ~ i qs - ( vec_len [i] slits ) 1
     ~ >= qs 0 {
@@ -6847,6 +6910,13 @@ $ `coreir.nu`
         ? ( __lends_cap m q ( vec_at [i] ckv j ) ) {
             : i x ( __fresh t )
             ( __pre_add pre x ( string_data ( __f1 `.view %` ( string_data ( __ns v ) ) ) ) )
+            = v x
+        } {}
+        // (AGORA-1319: a closure of class `lent`: its copy is packed, as
+        // nurlc's `nurl_closure_clone` copies it; the closure stays its owner's)
+        ? & ( __sw ( string_data ( vec_at [String] tys j ) ) `(.fn [` ) ( __ew ( string_data ( vec_at [String] tys j ) ) `] .lent)` ) {
+            : i x ( __fresh t )
+            ( __pre_add pre x ( string_data ( __f1 `.dup %` ( string_data ( __ns v ) ) ) ) )
             = v x
         } {}
         ( vec_push [i] vals v )
@@ -7437,11 +7507,19 @@ $ `coreir.nu`
                 // value, no number; not translated (C.Elab takes no such
                 // closure type, `nestedOrPtrB`)
                 ? & & . t closure ( __eq h1 `c` ) ( __sw ( __ret m p ) `{` ) {
-                    ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
-                } {}
-                : ~ String v ( string_from `(.lit 0)` )
-                ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
-                = asg ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) )
+                    // (AGORA-1319) …but an option of a number's zeroed value
+                    // is `none` (its tag 0): `.inl 0`
+                    ? ! ( __eq ( string_data . t res_ty ) `(.sum .int .int)` ) {
+                        ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
+                    } {}
+                    : i z0 ( __fresh t )
+                    : i o0 ( __fresh t )
+                    = asg ( __f5 `(.letv % (.expr (.lit 0)) (.letv % (.inl % .int) (.assign % (.var %))))` ( string_data ( __ns z0 ) ) ( string_data ( __ns o0 ) ) ( string_data ( __ns z0 ) ) ( string_data rs ) ( string_data ( __ns o0 ) ) )
+                } {
+                    : ~ String v ( string_from `(.lit 0)` )
+                    ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
+                    = asg ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) )
+                }
             }
         }
         : ~ String ex ( string_new )
@@ -8197,6 +8275,35 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1319) Does function `p`'s summary say its result views (`rviews`,
+// after its `:`, space-separated `%j`, one at least) only parameters that
+// are closures of class `lent` it keeps (`__lent_param`)? (C.Elab's
+// cloRetLentB.)
+@ __clo_ret_lent TlMod m i p → b {
+    : String rv ( string_from ( __sval m ( __name m p ) `rviews` `` ) )
+    : ( Slice u ) t ( slice_of_str ( string_data rv ) )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    ~ & < a n == ( slice_byte t a ) 58 { = a + a 1 }
+    ? >= a n { ^ F } {}
+    ~ < a n {
+        ? != ( slice_byte t a ) 37 { ^ F } {}
+        : ~ i z + a 1
+        : ~ i v 0
+        ~ & < z n != ( slice_byte t z ) 32 {
+            : i c ( slice_byte t z )
+            ? | < c 48 > c 57 { ^ F } {}
+            = v + * v 10 - c 48
+            = z + z 1
+        }
+        ? == z + a 1 { ^ F } {}
+        ? ! ( __lent_param m p v ) { ^ F } {}
+        = a z
+        ~ & < a n == ( slice_byte t a ) 32 { = a + a 1 }
+    }
+    ^ T
+}
+
 // (AGORA-1187) The parameters raw text handed back copies the view of
 // (`vcopy`): a function that is no closure's code, of raw text, whose
 // summary says the result aliases parameters on every call (`ret_alias`,
@@ -8503,6 +8610,11 @@ $ `coreir.nu`
     // one the closure holds (`retclo`): an owned closure whose result holds
     // those views (`__rholds`), not a borrowed result
     ? & & bor ( __sw ( string_data . t res_ty ) `(.fn ` ) ( __clo_ret_views m name np ) { = bor F } {}
+    // (AGORA-1319) …or holding copies of closures of class `lent` it was
+    // handed (`retclo`, each `%j` its result views): taken `sink`, each a
+    // copy its caller hands over, so an owned closure that holds what they
+    // hold (`heldOfArgs`), not a borrowed result
+    ? & & bor ( __sw ( string_data . t res_ty ) `(.fn ` ) ( __clo_ret_lent m p ) { = bor F } {}
     // (AGORA-1187) a struct handed back holding views of raw-text
     // parameters it keeps only there (__svr_ks): an owned result that holds
     // those views (__rholds), not a borrowed result
@@ -8741,6 +8853,10 @@ $ `coreir.nu`
 // changes through as its summary says (AGORA-994), or read only.
 @ __mode TlMod m inout TlSt t i i → !String String {
     : i fl ( __vflags m . t p i )
+    // (AGORA-1319) a closure of class `lent` the result keeps (`retclo`):
+    // taken over, `sink`; the caller hands over its copy (`Rhs.dup`), as
+    // nurlc copies it (`nurl_closure_clone`)
+    ? ( __lent_param m . t p i ) { ^ ( __ok ( string_from `.sink` ) ) } {}
     ? != 0 & fl 4 {
         // (AGORA-1293: a number taken over is a copy, read: a `sink` of a
         // type that owns nothing is no FnOK parameter, `Ty.owning`, and a
@@ -8962,7 +9078,7 @@ $ `coreir.nu`
 // The closure type `ty`'s entry in TlMod.cu_* (`send:` / `take:` taken
 // off: every interface of a type takes its codes' modes), or -1.
 @ __cu_of_ty TlMod m s ty → i {
-    : String base ? | ( __sw ty `send:` ) ( __sw ty `take:` ) ( __from ty 5 ) ( string_from ty )
+    : String base ? | | ( __sw ty `send:` ) ( __sw ty `take:` ) ( __sw ty `lent:` ) ( __from ty 5 ) ( string_from ty )
     : i nt ( vec_len [String] . m cu_ty )
     : ~ i k 0
     ~ < k nt { ? ( __eq ( string_data ( vec_at [String] . m cu_ty k ) ) ( string_data base ) ) { ^ k } {} = k + k 1 }
@@ -9020,6 +9136,15 @@ $ `coreir.nu`
                     : i nqp ( vec_len [i] qp )
                     = j 0
                     ~ < j nqp { ? ! ( __in pr ( vec_at [i] qp j ) ) { ( vec_push [i] pr ( vec_at [i] qp j ) ) } {} = j + j 1 }
+                    // (AGORA-1319) …and those of the program functions the
+                    // code calls on its own parameters: a callee's pair `h>k`
+                    // whose arguments `h` and `k` are the code's parameters
+                    // is the code's (nurlc writes no answer for a closure's
+                    // code past an indirect call, `unverified`; its A2 body
+                    // leaves the parameter holding what the callee says)
+                    : ( Vec i ) cp ( __code_call_pairs m q nq )
+                    = j 0
+                    ~ < j ( vec_len [i] cp ) { ? ! ( __in pr ( vec_at [i] cp j ) ) { ( vec_push [i] pr ( vec_at [i] cp j ) ) } {} = j + j 1 }
                     ( vec_set [( Vec i )] . m cu_pair ci pr )
                 } {}
             } {}
@@ -9027,6 +9152,51 @@ $ `coreir.nu`
         }
         = p + p 1
     }
+}
+
+// (AGORA-1319) The hold pairs (h * 65536 + k, as __hold_pairs) closure
+// code `q` takes from the program functions it calls (`call f n a…`,
+// `let` or `eval`): a callee's pair whose two arguments are `q`'s own
+// parameters `h'` and `k'` (below `nq`), as `h'>k'`. (C.Elab's codeCallPairs.)
+@ __code_call_pairs TlMod m i q i nq → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i nl ( __nl m q )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m q l )
+        : ~ i c -1
+        ? & > nw 4 & ( __eq ( __wd m q l 0 ) `let` ) ( __eq ( __wd m q l 2 ) `call` ) { = c 3 } {}
+        ? & > nw 3 & ( __eq ( __wd m q l 0 ) `eval` ) ( __eq ( __wd m q l 1 ) `call` ) { = c 2 } {}
+        ? >= c 0 {
+            : s f ( __wd m q l c )
+            : i fi ( __mget . m names f )
+            ? >= fi 0 {
+                : i na ( __pcount ( __wd m q l + c 1 ) )
+                : ( Vec i ) fp ( __hold_pairs m f ( __np m fi ) )
+                : ~ i z 0
+                ~ < z ( vec_len [i] fp ) {
+                    : i h / ( vec_at [i] fp z ) 65536
+                    : i k % ( vec_at [i] fp z ) 65536
+                    : i hk ? > h k h k
+                    ? & & < h na < k na < + + c 2 hk nw {
+                        : s ah ( __wd m q l + + c 2 h )
+                        : s ak ( __wd m q l + + c 2 k )
+                        ? & & & ( __vref ah ) ( __vref ak ) ! ( __has ah `/` ) ! ( __has ak `/` ) {
+                            : i ph ( __pint_from ah 1 )
+                            : i pk ( __pint_from ak 1 )
+                            ? & & < ph nq < pk nq != ph pk {
+                                : i key + * ph 65536 pk
+                                ? ! ( __in out key ) { ( vec_push [i] out key ) } {}
+                            } {}
+                        } {}
+                    } {}
+                    = z + z 1
+                }
+            } {}
+        } {}
+        = l + l 1
+    }
+    ^ out
 }
 
 // The mode a closure code's parameter `j` takes, of A2 type `vl`, from
@@ -11082,7 +11252,7 @@ $ `coreir.nu`
     }
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) }
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -11111,7 +11281,121 @@ $ `coreir.nu`
     = . mm statcap statcap
     : ( Vec ( Vec i ) ) cellv ( __cell_scan mm )
     = . mm cellv cellv
+    = . mm lentty ( __lent_scan mm )
     ( __clo_unions mm )
+}
+
+// (AGORA-1319) The closure types (a literal's binding's LLVM type) the
+// program copies, as nurlc does with `nurl_closure_clone`: one a closure
+// literal captures, or one a function's result keeps (`retclo`) that it
+// was handed. Kept where every literal of each such type captures only
+// numbers or closures of the kept types: an environment that owns
+// nothing, A2's class `lent` (`Cross.lent`), whose copy is `Rhs.dup`.
+// (C.Elab's lentTys.)
+@ __lent_scan TlMod m → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        : s fname ( __name m p )
+        : i np ( __np m p )
+        : ~ i j 0
+        ~ < j np {
+            : s ty ( __vty m p j )
+            : b pclo ?? ( __is_clo ty ) { T x → x F _ → F }
+            ? & pclo ( __sum_has_word m fname `retclo` j ) {
+                ? ! ( __sin out ty ) { ( vec_push [String] out ( string_from ty ) ) } {}
+            } {}
+            = j + j 1
+        }
+        : i nl ( __nl m p )
+        : ~ i l 0
+        ~ < l nl {
+            : i nw ( __nw m p l )
+            ? & > nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+                : ~ i k 5
+                ~ < k nw {
+                    : s w ( __wd m p l k )
+                    ? & ( __vref w ) ! ( __has w `/` ) {
+                        : i c ( __pint_from w 1 )
+                        ? ( __vhas m p c ) {
+                            : s ct ( __vty m p c )
+                            : b cclo ?? ( __is_clo ct ) { T x → x F _ → F }
+                            ? cclo {
+                                ? ! ( __sin out ct ) { ( vec_push [String] out ( string_from ct ) ) } {}
+                            } {}
+                        } {}
+                    } {}
+                    = k + k 1
+                }
+            } {}
+            = l + l 1
+        }
+        = p + p 1
+    }
+    // (each literal of a kept type captures numbers or kept closures only,
+    // to a fixed point: a type dropped may drop the types that capture it)
+    : ~ b changed T
+    ~ changed {
+        = changed F
+        = p 0
+        ~ < p nf {
+            : i nl ( __nl m p )
+            : ~ i l 0
+            ~ < l nl {
+                : i nw ( __nw m p l )
+                ? & > nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+                    : s vw ( __wd m p l 1 )
+                    : i v ? ( __isdig vw ) ( __pint vw ) -1
+                    ? & >= v 0 ( __vhas m p v ) {
+                        : s lt ( __vty m p v )
+                        : i at ( __sidx out lt )
+                        ? >= at 0 {
+                            : ~ b ok T
+                            : ~ i k 5
+                            ~ < k nw {
+                                : s w ( __wd m p l k )
+                                ? | ! ( __vref w ) ( __has w `/` ) { = ok F } {
+                                    : i c ( __pint_from w 1 )
+                                    ? ! ( __vhas m p c ) { = ok F } {
+                                        : s ct ( __vty m p c )
+                                        ? ! | ( __int_ty ct ) ( __sin out ct ) { = ok F } {}
+                                    }
+                                }
+                                = k + k 1
+                            }
+                            ? ! ok {
+                                ( vec_remove [String] out at )
+                                = changed T
+                            } {}
+                        } {}
+                    } {}
+                } {}
+                = l + l 1
+            }
+            = p + p 1
+        }
+    }
+    ^ out
+}
+
+// (AGORA-1319) Is `f` a program function whose result keeps only copies
+// of `lent` closures it is handed (`__clo_ret_lent`)?
+@ __lent_ret_name TlMod m s f → b {
+    : i q ( __mget . m names f )
+    ? < q 0 { ^ F } {}
+    ^ ( __clo_ret_lent m q )
+}
+
+// (AGORA-1319) Is closure type `ty` of class `lent` (`__lent_scan`)?
+@ __lent_ty TlMod m s ty → b { ^ ( __sin . m lentty ty ) }
+
+// (AGORA-1319) Is parameter `j` of function `p` a closure of class `lent`
+// its result keeps (`retclo`)? Taken `sink`; each call hands it a copy.
+@ __lent_param TlMod m i p i j → b {
+    ? | >= j ( __np m p ) ! ( __vhas m p j ) { ^ F } {}
+    ? ! ( __lent_ty m ( __vty m p j ) ) { ^ F } {}
+    ^ ( __sum_has_word m ( __name m p ) `retclo` j )
 }
 
 // A translation's state over module `mm`, before its first function.
@@ -11570,12 +11854,14 @@ $ `coreir.nu`
         // (`take:` + a type: a run-once closure's, which takes the
         // receiver `inout .replace`, AGORA-1054)
         : b takes ( __sw ( string_data key ) `take:` )
-        : String ty ? | send takes ( __from ( string_data key ) 5 ) ( string_clone key )
+        // (AGORA-1319: `lent:` + a type: its interface at class `lent`)
+        : b lents ( __sw ( string_data key ) `lent:` )
+        : String ty ? | | send takes lents ( __from ( string_data key ) 5 ) ( string_clone key )
         : ( Vec String ) sig ( vec_new [String] )
         : ( Vec b ) adr ( vec_new [b] )
         : b _c \ ( __clo_sig2 ( string_data ty ) sig adr )
         : i sigma + nfn kc
-        : String ps ( __f3 `(%, (.fn [%] %))` ? takes `(.inout .replace)` `.inp` ( string_data ( __ns sigma ) ) ? send `.send` `.any` )
+        : String ps ( __f3 `(%, (.fn [%] %))` ? takes `(.inout .replace)` `.inp` ( string_data ( __ns sigma ) ) ? send `.send` ? lents `.lent` `.any` )
         : i ns ( vec_len [String] sig )
         // (AGORA-1054: its parameters' modes and what they are left holding,
         // as its codes', the type's union)

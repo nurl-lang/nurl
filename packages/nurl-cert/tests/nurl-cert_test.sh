@@ -1844,14 +1844,15 @@ else bad "a library function handing a closure on to one that runs it left out (
 # fresh payload (`.inl`); main matches the call's answer with an early
 # return in an arm, a `callc` whose body exits (the checker's `checkXTc`
 # takes it, `callcPreXT`). The closure's code, whose fallback `ret c` is
-# nurlc's zeroed value, is left out (assumed).
+# nurlc's zeroed value, `none` (AGORA-1319: before, left out, assumed, and
+# main conditional): every function proved.
 cp packages/nurl-cert/tests/closure_hands_back_an_option.nu "$NC/"
 "$C" certify "$NC/closure_hands_back_an_option.nu" "${CA[@]}" > "$NC/cho.out" 2>&1; crc=$?
 "$C" verify "$NC/closure_hands_back_an_option.cert" --formal "$ROOT/formal" > "$NC/cho.vout" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/cho.out" | grep -q "^accepted" \
     && grep -q "(.inl [0-9]* .int)" "$NC/closure_hands_back_an_option.cert/Program.lean" \
-    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" else 1)' "$NC/closure_hands_back_an_option.cert/manifest.json"
-then ok "a closure handing back an option, its answer matched with an early return: main translated (AGORA-1187)"
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="proved" and f.get("__closure_1")=="proved" else 1)' "$NC/closure_hands_back_an_option.cert/manifest.json"
+then ok "a closure handing back an option, its answer matched with an early return: every function proved (AGORA-1187, AGORA-1319)"
 else bad "a closure handing back an option (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/cho.out"; fi
 # (AGORA-1293) A closure capturing a library handle's share (`PNCounter`,
 # `cell …`) by name: translated as any capture is; main and the closure
@@ -2307,6 +2308,21 @@ if [ "$crc" = 0 ] && head -1 "$NC/vgn.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/vec_get_of_numbers.cert/manifest.json"
 then ok "vec_get of numbers: a construct with a proved row, every function proved (AGORA-1329)"
 else bad "vec_get of numbers (AGORA-1329, certify rc $crc)"; head -3 "$NC/vgn.out"; fi
+# (AGORA-1319) A combinator handing back a closure that keeps the closure
+# it was handed: nurlc copies it (`nurl_closure_clone`), so the caller's
+# temporary may end before the combinator's result does. A2's class `lent`
+# (an environment that owns nothing) and its copy (`Rhs.dup`): the caller
+# hands the combinator a copy (its parameter taken `sink`), the combinator's
+# literal a copy of it. Every function proved, the kernel's own term (before:
+# "a capture of type …", "a borrowed result of type …", and "a temporary,
+# or a view of it, read after its drop").
+cp packages/nurl-cert/tests/closure_kept_by_a_combinator.nu "$NC/"
+"$C" certify "$NC/closure_kept_by_a_combinator.nu" "${CA[@]}" > "$NC/ckc.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/ckc.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/ckc.out" && grep -q "term: Cert.elab" "$NC/ckc.out" \
+    && ! grep -q "assumed: " "$NC/ckc.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/closure_kept_by_a_combinator.cert/manifest.json"
+then ok "a closure kept by a combinator: copies of class lent, every function proved (AGORA-1319)"
+else bad "a closure kept by a combinator (AGORA-1319, certify rc $crc)"; head -3 "$NC/ckc.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a

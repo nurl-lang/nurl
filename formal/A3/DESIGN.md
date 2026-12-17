@@ -2703,7 +2703,7 @@ the packed value that typing tracks. The flag is taken:
   - A3.0's spawn (`SpawnOK`: a parameter whose type holds no view) takes a
     `send`, `sync` or `bare` closure;
   - A3.1's `arc_new` (`RhsT.arcNew`: no view, no closure that holds names,
-    no cell share) takes a `sync` or `bare` one (`arcNew_fn`,
+    no cell share) takes a `sync` or `bare` one, or (AGORA-1319) a `lent` one viewing only itself (`arcNew_fn`,
     `arcNew_sync`), and `arc_get` (no view, no such closure) lends it
     (`arcGet_sync`);
   - A3.2's `locked_new`, A3.5's cell constructor and A3.4's `chan_send`

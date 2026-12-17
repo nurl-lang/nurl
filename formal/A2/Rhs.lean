@@ -1004,11 +1004,13 @@ theorem WFv.noFn_pkg {τ : Ty} {v : Val} (hw : WFv τ v) (hhf : τ.hasFn = false
     | snd h => exact ihb hhf.2 h
   | inl _ ih => simp only [Ty.hasFn, Bool.or_eq_false_iff] at hhf; cases hs with | inl h => exact ih hhf.1 h
   | inr _ ih => simp only [Ty.hasFn, Bool.or_eq_false_iff] at hhf; cases hs with | inr h => exact ih hhf.2 h
-  | pkg hw' hq _ =>
-    obtain ⟨hv, _, hcs⟩ := hq.send (by simpa [Ty.holdsView, Ty.hasFn] using hhf)
+  | pkg hw' hq ih =>
+    -- (a Send package, or AGORA-1319 a `lent` one: it captures nothing by
+    -- name, nor do the packages its environment holds)
+    obtain ⟨hf', hcs⟩ := hq.noFn hhf
     cases hs with
     | refl => exact hcs
-    | pkg h => exact hw'.noView_pkg hv h
+    | pkg h => exact ih hf' h
   | arc _ _ => cases hs
   | rguard _ _ => cases hs
   | lk => cases hs

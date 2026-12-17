@@ -182,7 +182,7 @@ theorem Ty.isVec_eq {t : Ty} (h : t.isVec = true) : ∃ u, t = .vec u := by
     (`WFv.ids_nil_of_lentEnv`), so a copy of it owns nothing twice. -/
 def Ty.lentEnv : Ty → Bool
   | .int => true
-  | .slice _ => true
+  | .slice t => t.lentEnv
   | .prod a b => a.lentEnv && b.lentEnv
   | .sum a b => a.lentEnv && b.lentEnv
   | .fn _ q => q == .lent
@@ -218,7 +218,8 @@ def Ty.hasFn : Ty → Bool
   | .slice t => t.hasFn
   | .prod a b => a.hasFn || b.hasFn
   | .sum a b => a.hasFn || b.hasFn
-  | .fn _ q => q.views
+  -- (AGORA-1319: a `lent` closure holds views but captures nothing by name)
+  | .fn _ q => q == .any
   | .arc _ => false  -- AGORA-1179: an `Arc`'s payload holds no such closure (`Ty.ok`)
   | .lk t => t.hasFn
   | .cell t => t.hasFn
@@ -831,7 +832,7 @@ theorem Ty.noFn_of_noView {t : Ty} (h : t.holdsView = false) : t.hasFn = false :
     simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
   | vec t ih => exact ih h
   | slice _ => cases h
-  | fn _ q => exact h
+  | fn _ q => cases q <;> simp_all [Ty.holdsView, Ty.hasFn]
   | lk t ih => exact ih h
   | cell t ih => exact ih h
   | dtor _ t ih => exact ih h
@@ -1298,13 +1299,15 @@ def Cross.Fits (q : Cross) (te : Ty) (cs : List (Var × PMode × Ty)) : Prop :=
   (q.shares = false → te.hasArc = false) ∧
   (q.drops = false → te.holdsDtor = false) ∧
   (q.views = false → te.hasGuard = false) ∧
-  -- AGORA-1319: a `lent` package's environment owns nothing
-  (q = .lent → te.lentEnv = true)
+  -- AGORA-1319: a `lent` package's environment owns nothing, and it
+  -- captures nothing by name
+  (q = .lent → te.lentEnv = true ∧ cs = [])
 
 /-- What fits reads of the captures is whether there are any, not their names. -/
 theorem Cross.Fits.map {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : q.Fits te cs)
     (f : Var × PMode × Ty → Var × PMode × Ty) : q.Fits te (cs.map f) :=
-  ⟨fun hq => ⟨(h.1 hq).1, by rw [(h.1 hq).2]; rfl⟩, h.2⟩
+  ⟨fun hq => ⟨(h.1 hq).1, by rw [(h.1 hq).2]; rfl⟩, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1,
+    fun hl => ⟨(h.2.2.2.2.2 hl).1, by rw [(h.2.2.2.2.2 hl).2]; rfl⟩⟩
 
 /-- Agora #837: the environment of a package of a class that crosses holds
     no read guard. -/
@@ -1313,7 +1316,11 @@ theorem Cross.Fits.guard {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} 
 
 /-- AGORA-1319: a `lent` package's environment owns nothing. -/
 theorem Cross.Fits.lent {te : Ty} {cs : List (Var × PMode × Ty)} (h : Cross.lent.Fits te cs) :
-    te.lentEnv = true := h.2.2.2.2.2 rfl
+    te.lentEnv = true := (h.2.2.2.2.2 rfl).1
+
+/-- AGORA-1319: ... and captures nothing by name. -/
+theorem Cross.Fits.lent_cs {te : Ty} {cs : List (Var × PMode × Ty)} (h : Cross.lent.Fits te cs) :
+    cs = [] := (h.2.2.2.2.2 rfl).2
 
 theorem Cross.fits_any (te : Ty) (cs : List (Var × PMode × Ty)) (hd : te.holdsDtor = false) :
     Cross.any.Fits te cs :=

@@ -3775,7 +3775,9 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       · rfl
     unfold heldA
     rw [hty, hm]
-    cases hc : Ey.heldFresh <;> cases hv : q.views <;> cases hv' : q'.views <;> simp_all [Ty.hasFn]
+    cases q <;> cases q' <;> first
+      | exact absurd hle (by decide)
+      | (cases hc : Ey.heldFresh <;> simp_all [Ty.hasFn])
   | @borrow y Ey t f hy hl ht hf =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
