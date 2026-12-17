@@ -103,16 +103,14 @@ theorem loopM_succ {σ ρ : Type} (body : σ → M (Step σ ρ)) (n : Nat) (s : 
   · simp; rfl
   · cases r <;> simp <;> rfl
 
-/-- The loop's clause of `runO`, by its number: a generated proof unfolds
-    every other clause (`runO.eq_1` … `eq_9`, `eq_11` … `eq_21`) and leaves
-    the loop to `F.loop_agree`; if the clauses are reordered, this stops
-    the build. -/
+/-- A loop's round (AGORA-1296): its body runs on the round's own fuel, the
+    next round on one less. -/
 theorem runO_loop (VP : VProg) (k : Nat) (m : Mem) (o : List Nat) (s : VStmt) :
     runO VP (k + 1) m o (.loop s) =
-      (let r := runO VP k m o s
+      (let r := runO VP (k + 1) m o s
        match r.1 with
        | .ok m1 => runO VP k m1 r.2 (.loop s)
-       | x => (x, r.2)) := runO.eq_10 VP m o k s
+       | x => (x, r.2)) := rfl
 
 /-! ### More fuel changes nothing in a run that ends -/
 
@@ -133,6 +131,108 @@ theorem then_ne_fuel {r : Outcome × List Nat} {g : Mem → List Nat → Outcome
           | x => (x, r.2)).1 ≠ .fuel) : r.1 ≠ .fuel := by
   intro hf; rw [hf] at h; exact h rfl
 
+/-- **More fuel changes nothing in a step that ends** (AGORA-1296): a step
+    by `recB` is the step by `recA` when `recB` agrees with `recA` on every
+    run of `recA`'s that ends. -/
+theorem stepO_mono (VP : VProg) (recA recB : Mem → List Nat → VStmt → Outcome × List Nat)
+    (hrec : ∀ m o s, (recA m o s).1 ≠ .fuel → recB m o s = recA m o s) :
+    ∀ (m : Mem) (o : List Nat) (s : VStmt),
+    (stepO VP recA m o s).1 ≠ .fuel → stepO VP recB m o s = stepO VP recA m o s := by
+  intro m o s h
+  cases s with
+  | skip | panic | exit | out | text | assign | push => simp [stepO, step]
+  | outs e nl s =>
+    simp only [stepO] at h ⊢
+    split
+    · rename_i heq; rw [heq] at h; simp only at h; exact stepO_mono VP recA recB hrec _ _ _ h
+    · rfl
+  | texts bs s => simp only [stepO] at h ⊢; exact stepO_mono VP recA recB hrec _ _ _ h
+  | outv y nl s =>
+    simp only [stepO] at h ⊢
+    split
+    · rename_i heq; rw [heq] at h; simp only at h; exact stepO_mono VP recA recB hrec _ _ _ h
+    · rfl
+  | block s =>
+    simp only [stepO] at h ⊢
+    rw [stepO_mono VP recA recB hrec _ _ _ (closeBlock_ne_fuel h)]
+  | scope x s =>
+    simp only [stepO] at h ⊢
+    rw [stepO_mono VP recA recB hrec _ _ _ (closeScope_ne_fuel h)]
+  | rbind p s =>
+    simp only [stepO] at h ⊢
+    rw [stepO_mono VP recA recB hrec _ _ _ (closeRbind_ne_fuel h)]
+  | frozen z io s =>
+    simp only [stepO] at h ⊢
+    rw [stepO_mono VP recA recB hrec _ _ _ (closeFrozen_ne_fuel h)]
+  | seq a b =>
+    simp only [stepO] at h ⊢
+    rw [stepO_mono VP recA recB hrec _ _ _ (then_ne_fuel (g := fun m1 o1 => stepO VP recA m1 o1 b) h)]
+    rcases hr : stepO VP recA m o a with ⟨oc, o1⟩
+    rw [hr] at h
+    cases oc <;> simp only at h ⊢
+    exact stepO_mono VP recA recB hrec _ _ _ h
+  | loop b =>
+    simp only [stepO] at h ⊢
+    rw [stepO_mono VP recA recB hrec _ _ _ (then_ne_fuel (g := fun m1 o1 => recA m1 o1 (.loop b)) h)]
+    rcases hr : stepO VP recA m o b with ⟨oc, o1⟩
+    rw [hr] at h
+    cases oc <;> simp only at h ⊢
+    exact hrec _ _ _ h
+  | letv x r b =>
+    simp only [stepO] at h ⊢
+    split
+    · rfl
+    · rename_i heq1 heq2
+      rw [heq1, heq2] at h; simp only at h
+      split
+      · rename_i hlt
+        simp only [hlt, ite_true] at h
+        rw [stepO_mono VP recA recB hrec _ _ _ (closeScope_ne_fuel h)]
+      · rfl
+    · rfl
+  | ite c a b =>
+    simp only [stepO] at h ⊢
+    by_cases hc : c.checks = true
+    · simp [hc]
+    · simp only [hc, Bool.false_eq_true, ite_false] at h ⊢
+      split
+      · rename_i n heq
+        rw [heq] at h; simp only at h
+        by_cases hn : n = 0
+        · simp only [hn, ite_true] at h ⊢; exact stepO_mono VP recA recB hrec _ _ _ h
+        · simp only [hn, ite_false] at h ⊢; exact stepO_mono VP recA recB hrec _ _ _ h
+      · rfl
+  | «while» c b =>
+    simp only [stepO] at h ⊢
+    by_cases hc : c.checks = true
+    · simp [hc]
+    · simp only [hc, Bool.false_eq_true, ite_false] at h ⊢
+      split
+      · rfl
+      · rename_i heq
+        rw [heq] at h; simp only at h
+        rw [stepO_mono VP recA recB hrec _ _ _ (then_ne_fuel (g := fun m1 o1 => recA m1 o1 (.while c b)) h)]
+        rcases hr : stepO VP recA m o b with ⟨oc, o1⟩
+        rw [hr] at h
+        cases oc <;> simp only at h ⊢
+        exact hrec _ _ _ h
+      · rfl
+  | letcall x f args b =>
+    simp only [stepO] at h ⊢
+    split
+    · rename_i fn hfn
+      rw [hfn] at h; simp only at h
+      split
+      · rename_i hc
+        simp only [hc, ite_true] at h
+        split
+        · rename_i m' hm
+          rw [hm] at h; simp only at h
+          exact hrec _ _ _ h
+        · rfl
+      · rfl
+    · rfl
+
 /-- **Fuel is monotone**: a run that ends within `k` ends the same with
     any more. -/
 theorem runO_mono (VP : VProg) : ∀ (k j : Nat) (m : Mem) (o : List Nat) (s : VStmt),
@@ -140,101 +240,8 @@ theorem runO_mono (VP : VProg) : ∀ (k j : Nat) (m : Mem) (o : List Nat) (s : V
   | 0, _, _, _, _, _, h => absurd (by simp [runO]) h
   | k + 1, j, m, o, s, hkj, h => by
     obtain ⟨j, rfl⟩ : ∃ j', j = j' + 1 := ⟨j - 1, by omega⟩
-    have ih : ∀ m o s, (runO VP k m o s).1 ≠ .fuel → runO VP j m o s = runO VP k m o s :=
-      fun m o s h' => runO_mono VP k j m o s (by omega) h'
-    cases s with
-    | skip | panic | exit | out | text | assign | push => simp [runO, run]
-    | outs e nl s =>
-      simp only [runO] at h ⊢
-      split
-      · rename_i heq; rw [heq] at h; simp only at h; exact ih _ _ _ h
-      · rfl
-    | texts bs s => simp only [runO] at h ⊢; exact ih _ _ _ h
-    | outv y nl s =>
-      simp only [runO] at h ⊢
-      split
-      · rename_i heq; rw [heq] at h; simp only at h; exact ih _ _ _ h
-      · rfl
-    | block s =>
-      simp only [runO] at h ⊢
-      rw [ih _ _ _ (closeBlock_ne_fuel h)]
-    | scope x s =>
-      simp only [runO] at h ⊢
-      rw [ih _ _ _ (closeScope_ne_fuel h)]
-    | rbind p s =>
-      simp only [runO] at h ⊢
-      rw [ih _ _ _ (closeRbind_ne_fuel h)]
-    | frozen z io s =>
-      simp only [runO] at h ⊢
-      rw [ih _ _ _ (closeFrozen_ne_fuel h)]
-    | seq a b =>
-      simp only [runO] at h ⊢
-      rw [ih _ _ _ (then_ne_fuel (g := fun m1 o1 => runO VP k m1 o1 b) h)]
-      rcases hr : runO VP k m o a with ⟨oc, o1⟩
-      rw [hr] at h
-      cases oc <;> simp only at h ⊢
-      exact ih _ _ _ h
-    | loop b =>
-      simp only [runO] at h ⊢
-      rw [ih _ _ _ (then_ne_fuel (g := fun m1 o1 => runO VP k m1 o1 (.loop b)) h)]
-      rcases hr : runO VP k m o b with ⟨oc, o1⟩
-      rw [hr] at h
-      cases oc <;> simp only at h ⊢
-      exact ih _ _ _ h
-    | letv x r b =>
-      simp only [runO] at h ⊢
-      split
-      · rfl
-      · rename_i heq1 heq2
-        rw [heq1, heq2] at h; simp only at h
-        split
-        · rename_i hlt
-          simp only [hlt, ite_true] at h
-          rw [ih _ _ _ (closeScope_ne_fuel h)]
-        · rfl
-      · rfl
-    | ite c a b =>
-      simp only [runO] at h ⊢
-      by_cases hc : c.checks = true
-      · simp [hc]
-      · simp only [hc, Bool.false_eq_true, ite_false] at h ⊢
-        split
-        · rename_i n heq
-          rw [heq] at h; simp only at h
-          by_cases hn : n = 0
-          · simp only [hn, ite_true] at h ⊢; exact ih _ _ _ h
-          · simp only [hn, ite_false] at h ⊢; exact ih _ _ _ h
-        · rfl
-    | «while» c b =>
-      simp only [runO] at h ⊢
-      by_cases hc : c.checks = true
-      · simp [hc]
-      · simp only [hc, Bool.false_eq_true, ite_false] at h ⊢
-        split
-        · rfl
-        · rename_i heq
-          rw [heq] at h; simp only at h
-          rw [ih _ _ _ (then_ne_fuel (g := fun m1 o1 => runO VP k m1 o1 (.while c b)) h)]
-          rcases hr : runO VP k m o b with ⟨oc, o1⟩
-          rw [hr] at h
-          cases oc <;> simp only at h ⊢
-          exact ih _ _ _ h
-        · rfl
-    | letcall x f args b =>
-      simp only [runO] at h ⊢
-      split
-      · rename_i fn hfn
-        rw [hfn] at h; simp only at h
-        split
-        · rename_i hc
-          simp only [hc, ite_true] at h
-          split
-          · rename_i m' hm
-            rw [hm] at h; simp only at h
-            exact ih _ _ _ h
-          · rfl
-        · rfl
-      · rfl
+    exact stepO_mono VP (runO VP k) (runO VP j)
+      (fun m o s h' => runO_mono VP k j m o s (by omega) h') m o s h
 
 /-- One round of the body `s` from a store, against one round of the
     model's body: the same output, and a normal end, a `break`, a `return`
@@ -297,7 +304,7 @@ theorem runO_loop_ne_ok (VP : VProg) (s : VStmt) :
   | succ k ih =>
     intro m o m'
     rw [runO_loop]
-    rcases runO VP k m o s with ⟨oc, o1⟩
+    rcases runO VP (k + 1) m o s with ⟨oc, o1⟩
     cases oc <;> simp [ih]
 
 /-- **A loop is its model's**: if every round of `s` agrees with `body`
@@ -314,10 +321,9 @@ theorem loop_agree {σ ρ : Type} (VP : VProg) (s : VStmt) (body : σ → M (Ste
   | succ k ih =>
     intro n m o x hk hR
     obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
-    have h := hb k m o x hR
-    rw [loopM_succ]
-    simp only [runO]
-    rcases hr : runO VP k m o s with ⟨oc, o1⟩
+    have h := hb (k + 1) m o x hR
+    rw [loopM_succ, runO_loop]
+    rcases hr : runO VP (k + 1) m o s with ⟨oc, o1⟩
     rw [hr] at h
     rcases hbx : (body x).run.run o with ⟨br, o2⟩
     rw [hbx] at h
