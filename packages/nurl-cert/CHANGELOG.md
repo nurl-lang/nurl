@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **A payload lent and then handed to a `sink` is taken out of its enum** (AGORA-1326). A match's payload that calls read (lent, whole) and that the last statement naming it hands whole, once, to a parameter taken over is A2's match by value (`.taker`), not a lend. The verified checker refused such a function before: the move looked like a copy of a borrowed owner. This is the shape of a relay client handed to `transport_open_relay` after `relay_register` and `relay_set_timeout`. The translator's `__payload_taken` agrees with `C.Elab`'s `payloadTakenB`, and `elab_parity` reports 0 differences. The new test, `tests/payload_to_a_sink.nu`, has every function proved.
+
 ### Added
 
 - **`fmodel` proves the equation of a recursive function that binds a literal** (AGORA-1296). The induction's statement already carried the store's block premises (`hsb`, `hids`), but the proof never introduced them, and its own call went through `call_step`. It now introduces them, and a call of a function whose equation takes them is taken by `call_step_s`, the function's own included. The refusal "its own call in a body whose equation takes its store's blocks" is gone.

@@ -21,7 +21,7 @@ $ `stdlib/net/transport.nu`
         T _ → { ( nurl_println ( nurl_str_cat what `: crossed` ) ) }
         F e → {
             : s m ( string_data . e msg )
-            ( nurl_println ( nurl_str_cat3 what `: panic, ` ? != 0 ( nurl_str_find m `'TcpConn' crosses` ) `TcpConn left behind` `other` ) )
+            ( nurl_println ( nurl_str_cat3 what `: panic, ` ? >= ( nurl_str_find m `'TcpConn' crosses` ) 0 `TcpConn left behind` `other` ) )
         }
     }
 }

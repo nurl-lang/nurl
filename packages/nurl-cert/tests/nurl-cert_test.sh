@@ -2320,6 +2320,18 @@ if [ "$crc" = 0 ] && head -1 "$NC/nif.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/numbers_in_fields.cert/manifest.json"
 then ok "numbers stored into a struct's fields: taken apart and made again, every function proved (AGORA-1323)"
 else bad "numbers stored into a struct's fields (AGORA-1323, certify rc $crc)"; head -3 "$NC/nif.out"; fi
+# (AGORA-1326) A payload a match binds, read by calls that lend it, then
+# handed whole to a `sink` (on every path, and on one branch only): nurlc
+# moves it out of its enum, A2's match by value (`.taker`). Every function
+# proved, the term the kernel's own (before: refused, the payload lent and
+# its move a copy of a borrowed owner).
+cp packages/nurl-cert/tests/payload_to_a_sink.nu "$NC/"
+"$C" certify "$NC/payload_to_a_sink.nu" "${CA[@]}" > "$NC/pts.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/pts.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/pts.out" && grep -q "term: Cert.elab" "$NC/pts.out" \
+    && grep -q "(.taker " "$NC/payload_to_a_sink.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/payload_to_a_sink.cert/manifest.json"
+then ok "a payload lent, then handed to a sink: taken out of its enum, every function proved (AGORA-1326)"
+else bad "a payload lent, then handed to a sink (AGORA-1326, certify rc $crc)"; head -3 "$NC/pts.out"; fi
 # (AGORA-1315) A copy nurlc records at `^ ( shout s )` (`__nurl_ret_copyif`)
 # but never makes, shout's answer its own on every call (no `lkind` digit
 # other than 0): a use of the answer, so the program translates, the term
