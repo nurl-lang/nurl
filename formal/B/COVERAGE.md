@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 29; with none: 2.
-- **Functions in those files**: 1396; named in `formal/B/`: 277.
+- **Files listed**: 32, of which 26 hold raw code; with at least one named function: 29; with none: 3.
+- **Functions in those files**: 1424; named in `formal/B/`: 277.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -36,6 +36,7 @@ function has no model at all.
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | yes | 23 | 18 | 5 |
+| `stdlib/std/float.nu` | no | 28 | 0 | 28 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
@@ -147,6 +148,12 @@ Not named: `chan_len`, `chan_is_closed`, `Channel_drop`, `chan_free`, `select_wa
 Named: `__dq_ensure`, `deque_new`, `deque_push_back`, `deque_push_front`, `deque_pop_front`, `deque_pop_back`, `deque_get`, `deque_front`, `deque_back`, `__dq_release`, `deque_clear`, `__dq_release_moved`, `Deque_drop`, `Deque_trace`, `Deque_sendck`, `Deque_clone`, `deque_free`, `deque_free_with`.
 
 Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`, `__dq_len_at`.
+
+## `stdlib/std/float.nu`
+
+Named: none.
+
+Not named: `float_abs`, `float_sqrt`, `float_floor`, `float_ceil`, `float_round`, `float_round_even`, `float_log`, `float_exp`, `float_sin`, `float_cos`, `float_tan`, `float_pow`, `float_atan2`, `float_trunc`, `float_cbrt`, `float_erf`, `float_erfc`, `float_hypot`, `float_log2`, `float_log10`, `float_sign`, `float_is_nan`, `float_is_inf`, `float_nan`, `float_inf`, `__atof_into`, `float_parse`, `float_to_string`.
 
 ## `stdlib/std/fs.nu`
 

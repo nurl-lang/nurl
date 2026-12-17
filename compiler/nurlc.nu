@@ -32,6 +32,8 @@
 $ `stdlib/core/vec.nu`
 // (a line's bytes read in O(1): __wide_align_at)
 $ `stdlib/core/slice.nu`
+// (a builder's tables set aside without a copy: __ct_push_tables)
+$ `stdlib/core/mem.nu`
 
 : i TT_EOF 0
 : i TT_IDENT 1
@@ -12022,18 +12024,17 @@ unsafe @ __ct_clear i t → v {
 // A closure body's or an instance's builder begins inside a function's:
 // the function's own tables (CT_CODE … CT_TMPS) go on the stack, fresh
 // ones take their place.
+// (Each table moves onto the stack, an empty one left in its place: a
+// global handed to `vec_push` as itself was a copy of the whole table, and
+// the enclosing function's tables grow with every statement, so a function
+// of n closure literals copied O(n²) words - AGORA-1309.)
 unsafe @ __ct_push_tables → v {
     ( __ct_init )
-    ( vec_push [( Vec i )] g_ct_saved g_ct_code )
-    = g_ct_code ( vec_new [i] )
-    ( vec_push [( Vec i )] g_ct_saved g_ct_vars )
-    = g_ct_vars ( vec_new [i] )
-    ( vec_push [( Vec i )] g_ct_saved g_ct_pl )
-    = g_ct_pl ( vec_new [i] )
-    ( vec_push [( Vec i )] g_ct_saved g_ct_os )
-    = g_ct_os ( vec_new [i] )
-    ( vec_push [( Vec i )] g_ct_saved g_ct_tmps )
-    = g_ct_tmps ( vec_new [i] )
+    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_code ( vec_new [i] ) ) )
+    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_vars ( vec_new [i] ) ) )
+    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_pl ( vec_new [i] ) ) )
+    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_os ( vec_new [i] ) ) )
+    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_tmps ( vec_new [i] ) ) )
 }
 
 unsafe @ __ct_pop_table → ( Vec i ) {
@@ -32565,7 +32566,13 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `ret_borrow` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` ) )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
     ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
-    ( __core_sum_kv `ffi` ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi` ) `` ) )
+    // (`ffi`: a foreign function nurlc holds no body of. A NURL function
+    // that takes a foreign declaration's name, with its signature
+    // (__check_ffi_definition), defines that symbol: its body is what a
+    // call runs, so it is no foreign function here - AGORA-1307's readers
+    // take an `ffi=1` callee for the C library's.)
+    : b __has_body != 0 ( nurl_str_len ( nurl_sym_get2 syms f `__body_done` ) )
+    ( __core_sum_kv `ffi` ? __has_body ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi` ) `` ) )
     ( __core_sum_kv `ffi_writes` ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi_writes` ) `` ) )
     // (per parameter: how the result may lend it — 0 never, 1 the argument
     // itself, 2 possibly a part of it — and whether the function runs what
@@ -66955,11 +66962,10 @@ unsafe @ __ty_lend_frozen i syms s lty → i {
     } {}
     : s vl ( nurl_sym_get2 syms ln `__variants` )
     ? != 0 ( nurl_str_len vl ) {
-        : s rest ( nurl_str_cat vl `` )
-        : i rest_n ( nurl_str_len rest )
+        : i rest_n ( nurl_str_len vl )
         : ~ i rest_p 0
         ~ < rest_p rest_n {
-            : i rest_e ( __word_end rest rest_n rest_p ) : s vname ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
+            : i rest_e ( __word_end vl rest_n rest_p ) : s vname ( __span_dup vl rest_p rest_e ) = rest_p + rest_e 1
             : s pc ( nurl_sym_get2 syms vname `__paycount` )
             ? != 0 ( nurl_str_len pc ) {
                 : i pn ( nurl_str_to_int pc )
@@ -67167,11 +67173,10 @@ unsafe @ __pay_parts i syms s nm b inp i depth → b {
     : s vl ( nurl_sym_get2 syms nm `__variants` )
     ? != 0 ( nurl_str_len vl ) {
         = known T
-        : s rest ( nurl_str_cat vl `` )
-        : i rest_n ( nurl_str_len rest )
+        : i rest_n ( nurl_str_len vl )
         : ~ i rest_p 0
         ~ < rest_p rest_n {
-            : i rest_e ( __word_end rest rest_n rest_p ) : s vname ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
+            : i rest_e ( __word_end vl rest_n rest_p ) : s vname ( __span_dup vl rest_p rest_e ) = rest_p + rest_e 1
             : s pc ( nurl_sym_get2 syms vname `__paycount` )
             ? != 0 ( nurl_str_len pc ) {
                 : i pn ( nurl_str_to_int pc )
@@ -67230,11 +67235,10 @@ unsafe @ __pay_holds i syms s tree s lty0 i depth → b {
     : s vl ( nurl_sym_get2 syms nm `__variants` )
     ? != 0 ( nurl_str_len vl ) {
         = known T
-        : s rest ( nurl_str_cat vl `` )
-        : i rest_n ( nurl_str_len rest )
+        : i rest_n ( nurl_str_len vl )
         : ~ i rest_p 0
         ~ < rest_p rest_n {
-            : i rest_e ( __word_end rest rest_n rest_p ) : s vname ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
+            : i rest_e ( __word_end vl rest_n rest_p ) : s vname ( __span_dup vl rest_p rest_e ) = rest_p + rest_e 1
             : s pc ( nurl_sym_get2 syms vname `__paycount` )
             ? != 0 ( nurl_str_len pc ) {
                 : i pn ( nurl_str_to_int pc )
@@ -99138,11 +99142,11 @@ unsafe @ __thr_peel s lty → s {
     // visible.
     : s vl ( nurl_sym_get2 syms ln `__variants` )
     ? != 0 ( nurl_str_len vl )
-    { : s rest ( nurl_str_cat vl `` )
-        : i rest_n ( nurl_str_len rest )
+    {
+        : i rest_n ( nurl_str_len vl )
         : ~ i rest_p 0
         ~ < rest_p rest_n {
-            : i rest_e ( __word_end rest rest_n rest_p ) : s vname ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
+            : i rest_e ( __word_end vl rest_n rest_p ) : s vname ( __span_dup vl rest_p rest_e ) = rest_p + rest_e 1
             : s pc ( nurl_sym_get2 syms vname `__paycount` )
             ? != 0 ( nurl_str_len pc )
             { : i pn ( nurl_str_to_int pc )
@@ -99366,6 +99370,122 @@ unsafe @ __thr_peel s lty → s {
     ( seq fname `spawn_joinable` )
 }
 
+// ── What the rest of a function names, for its closure literals ──────
+//
+// __clo_bind_escapes and __clo_detach_moves ask, for each closure literal,
+// what the rest of the function names after it. Each walked every token
+// from the literal to the function's end: a function of n literals cost
+// O(n²) tokens (4 000 literals in one function: 4.3 s, AGORA-1309). They
+// still walk while the walks of the function so far have read less than
+// twice its length - a function of a literal or two costs what it did -
+// and past that the function is walked once more, from the place asked
+// about, into three maps from a name (its interned text's address) to the
+// place of its last occurrence, + 1 (0: none):
+//   g_cfx_any    anywhere;
+//   g_cfx_esc    not right after a `(`, i.e. not as the callee of a call;
+//   g_cfx_spawn  the `(` of a `( <spawn> name …` call (__thr_is_detach).
+// "Named at or after place p" is then one lookup, and a function's walks
+// read at most about three times its length in all.
+//
+// The state is of the function whose header is at g_cfx_hp in lexer
+// g_cfx_lex, which runs to g_cfx_end (the walks' bound: the token after
+// its `}`, or the end of the text); the index covers g_cfx_from on (-1:
+// none yet). Every function's start drops it.
+: ~ i g_cfx_lex 0
+: ~ i g_cfx_hp -1
+: ~ i g_cfx_end -1
+: ~ i g_cfx_walked 0
+: ~ i g_cfx_from -1
+: ~ i g_cfx_any -1
+: ~ i g_cfx_esc -1
+: ~ i g_cfx_spawn -1
+
+@ __cfx_drop_index → v {
+    ? >= g_cfx_any 0 { ( wv_drop g_cfx_any ) ( wv_drop g_cfx_esc ) ( wv_drop g_cfx_spawn ) } {}
+    = g_cfx_any -1
+    = g_cfx_esc -1
+    = g_cfx_spawn -1
+    = g_cfx_from -1
+}
+
+@ __cfx_reset → v {
+    ( __cfx_drop_index )
+    = g_cfx_lex 0
+    = g_cfx_hp -1
+    = g_cfx_end -1
+    = g_cfx_walked 0
+}
+
+// A name's key in the maps: its interned copy, the same for every
+// spelling of the same bytes.
+@ __cfx_key s name → i { ^ # i ( nurl_intern_n name ( nurl_str_len name ) -1 ) }
+
+// Does the question about the rest from `s0` (a token's start) of the
+// function whose header is at `hp` read the index? T: it is ready, made
+// here if need be. F: walk the rest, to g_cfx_end. The lexer is left
+// anywhere; the caller puts it back.
+@ __cfx_use_index i lex i hp i s0 → b {
+    ? | != g_cfx_lex lex != g_cfx_hp hp {
+        ( __cfx_reset )
+        = g_cfx_lex lex
+        = g_cfx_hp hp
+        ( nurl_lex_set_pos lex hp )
+        ( skip_balanced lex )
+        = g_cfx_end ( nurl_lex_cur_start lex )
+    } {}
+    ? & >= g_cfx_from 0 >= s0 g_cfx_from { ^ T } {}
+    ? < g_cfx_walked * 2 - g_cfx_end hp {
+        = g_cfx_walked + g_cfx_walked - g_cfx_end s0
+        ^ F
+    } {}
+    ( __cfx_drop_index )
+    = g_cfx_any ( im_new )
+    = g_cfx_esc ( im_new )
+    = g_cfx_spawn ( im_new )
+    ( nurl_lex_set_pos lex s0 )
+    = g_cfx_from ( nurl_lex_cur_start lex )
+    // (The token before the current one, and the one before that: kind,
+    // place, and whether the earlier is a spawn's name.)
+    : ~ i p1 0
+    : ~ i p1at 0
+    : ~ b p1det F
+    : ~ i p2 0
+    : ~ i p2at 0
+    ~ & < ( nurl_lex_cur_start lex ) g_cfx_end != ( nurl_lex_type lex ) TT_EOF {
+        : i tt ( nurl_lex_type lex )
+        : i at ( nurl_lex_cur_start lex )
+        : ~ b det F
+        ? ( is_ident_tok tt ) {
+            : s tv ( nurl_lex_val lex )
+            : i k ( __cfx_key tv )
+            ( im_put g_cfx_any k + at 1 )
+            ? != p1 TT_LPAREN { ( im_put g_cfx_esc k + at 1 ) } {}
+            ? & == p2 TT_LPAREN p1det { ( im_put g_cfx_spawn k + p2at 1 ) } {}
+            = det ( __thr_is_detach tv )
+        } {}
+        = p2 p1
+        = p2at p1at
+        = p1 tt
+        = p1at at
+        = p1det det
+        ( nurl_lex_advance lex )
+    }
+    ^ T
+}
+
+// Is one of the comma-separated names in `csv` (the one or two a cursor
+// is over) named at or after `s0`? (The index is ready.)
+@ __cfx_any_csv s csv i s0 → b {
+    : ~ s rest ( nurl_str_cat csv `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i c ( nurl_str_find rest `,` )
+        : s x ? < c 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 c )
+        ? >= ( im_get g_cfx_any ( __cfx_key x ) 0 ) + s0 1 { ^ T } {}
+        = rest ? < c 0 `` ( nurl_str_slice rest + c 1 - - ( nurl_str_len rest ) c 1 )
+    }
+    ^ F
+}
+
 // Whether the closure bound to `bind` here may leave this frame: the rest
 // of the function (from `from`) names it other than as the callee of a call
 // — an argument, a value assigned or returned. Read-only: the lexer is put
@@ -99374,17 +99494,24 @@ unsafe @ __thr_peel s lty → s {
     : s hp ( nurl_sym_get syms `__fn_hdr_pos__` )
     ? | == 0 ( nurl_str_len hp ) ! ( seq ( nurl_sym_get syms `__fn_hdr_lex__` ) ( nurl_str_int lex ) ) { ^ T } {}
     : i here ( nurl_lex_cur_start lex )
-    ( nurl_lex_set_pos lex ( nurl_str_to_int hp ) )
-    ( skip_balanced lex )
-    : i fend ( nurl_lex_cur_start lex )
     ( nurl_lex_set_pos lex from )
+    : i s0 ( nurl_lex_cur_start lex )
+    // (The first token of the rest is read here: a walk from it takes it
+    // with nothing before it, so even right after a `(` it counts.)
+    : i tt0 ( nurl_lex_type lex )
+    : b first & & != tt0 TT_EOF ( is_ident_tok tt0 ) ( seq ( nurl_lex_val lex ) bind )
     : ~ b esc F
-    : ~ i p1 0
-    ~ & & ! esc < ( nurl_lex_cur_start lex ) fend != ( nurl_lex_type lex ) TT_EOF {
-        : i tt ( nurl_lex_type lex )
-        ? & & ( is_ident_tok tt ) != p1 TT_LPAREN ( seq ( nurl_lex_val lex ) bind ) { = esc T } {}
-        = p1 tt
-        ( nurl_lex_advance lex )
+    ? ( __cfx_use_index lex ( nurl_str_to_int hp ) s0 ) {
+        = esc | & first < s0 g_cfx_end > ( im_get g_cfx_esc ( __cfx_key bind ) 0 ) + s0 1
+    } {
+        ( nurl_lex_set_pos lex from )
+        : ~ i p1 0
+        ~ & & ! esc < ( nurl_lex_cur_start lex ) g_cfx_end != ( nurl_lex_type lex ) TT_EOF {
+            : i tt ( nurl_lex_type lex )
+            ? & & ( is_ident_tok tt ) != p1 TT_LPAREN ( seq ( nurl_lex_val lex ) bind ) { = esc T } {}
+            = p1 tt
+            ( nurl_lex_advance lex )
+        }
     }
     ( nurl_lex_set_pos lex here )
     ^ esc
@@ -99487,29 +99614,60 @@ unsafe @ __clo_detach_moves i lex i syms s caps b lit s bind → s {
     // or a payload whose option is named later. Left as views, they passed
     // the crossing check before the spawn copied them in, and two threads
     // held one state: agora #140.)
+    // What the rest of the function names, from the token here on: walked,
+    // or looked up in the function's index (__cfx_use_index, AGORA-1309).
     : i here ( nurl_lex_cur_start lex )
-    ( nurl_lex_set_pos lex ( nurl_str_to_int hp ) )
-    ( skip_balanced lex )
-    : i fend ( nurl_lex_cur_start lex )
-    ( nurl_lex_set_pos lex here )
     : ~ s used ``
     : ~ b spawned lit
-    : ~ i p2 0
-    : ~ i p1 0
-    : ~ s p1v ``
-    ~ & < ( nurl_lex_cur_start lex ) fend != ( nurl_lex_type lex ) TT_EOF {
-        : i tt ( nurl_lex_type lex )
-        : ~ s tv ``
-        ? ( is_ident_tok tt ) {
-            = tv ( nurl_lex_val lex )
-            ? & ( str_contains_word cand tv ) ! ( str_contains_word used tv ) { = used ( nurl_str_cat3 used ` ` tv ) } {}
-            // A binding a candidate is a cursor over, named later: the
-            // candidate stays where it is (the option still holds it).
-            ? != 0 ( nurl_str_len deps ) { = used ( __clo_dep_used deps tv used ) } {}
-            ? & & & ! spawned == p2 TT_LPAREN ( __thr_is_detach p1v ) ( seq tv bind ) { = spawned T } {}
-        } {}
-        = p2 p1 = p1 tt = p1v tv
-        ( nurl_lex_advance lex )
+    ? ( __cfx_use_index lex ( nurl_str_to_int hp ) here ) {
+        : i s1 + here 1
+        // The candidates the rest names stay where they are…
+        : i cn ( nurl_str_len cand )
+        : ~ i cp 0
+        ~ < cp cn {
+            : i ce ( __word_end cand cn cp )
+            ? > ce cp {
+                : s v ( __span_dup cand cp ce )
+                ? & >= ( im_get g_cfx_any ( __cfx_key v ) 0 ) s1 ! ( str_contains_word used v ) { = used ( nurl_str_cat3 used ` ` v ) } {}
+            } {}
+            = cp + ce 1
+        }
+        // …and so does one whose binding it is a cursor over, a or b of its
+        // `v=a,b`, is named later (the option still holds it).
+        : i dn ( nurl_str_len deps )
+        : ~ i dp 0
+        ~ < dp dn {
+            : i de ( __word_end deps dn dp )
+            : s e ( __span_dup deps dp de )
+            : i eq ( nurl_str_find e `=` )
+            ? >= eq 0 {
+                : s v ( nurl_str_slice e 0 eq )
+                : s names ( nurl_str_slice e + eq 1 - - ( nurl_str_len e ) eq 1 )
+                ? & ( __cfx_any_csv names here ) ! ( str_contains_word used v ) { = used ( nurl_str_cat3 used ` ` v ) } {}
+            } {}
+            = dp + de 1
+        }
+        // Handed to a spawn by name: `( <spawn> bind …`, its `(` here or later.
+        ? & != 0 ( nurl_str_len bind ) >= ( im_get g_cfx_spawn ( __cfx_key bind ) 0 ) s1 { = spawned T } {}
+    } {
+        ( nurl_lex_set_pos lex here )
+        : ~ i p2 0
+        : ~ i p1 0
+        : ~ s p1v ``
+        ~ & < ( nurl_lex_cur_start lex ) g_cfx_end != ( nurl_lex_type lex ) TT_EOF {
+            : i tt ( nurl_lex_type lex )
+            : ~ s tv ``
+            ? ( is_ident_tok tt ) {
+                = tv ( nurl_lex_val lex )
+                ? & ( str_contains_word cand tv ) ! ( str_contains_word used tv ) { = used ( nurl_str_cat3 used ` ` tv ) } {}
+                // A binding a candidate is a cursor over, named later: the
+                // candidate stays where it is (the option still holds it).
+                ? != 0 ( nurl_str_len deps ) { = used ( __clo_dep_used deps tv used ) } {}
+                ? & & & ! spawned == p2 TT_LPAREN ( __thr_is_detach p1v ) ( seq tv bind ) { = spawned T } {}
+            } {}
+            = p2 p1 = p1 tt = p1v tv
+            ( nurl_lex_advance lex )
+        }
     }
     ( nurl_lex_set_pos lex here )
     ? ! spawned { ^ ( nurl_str_cat `` `` ) } {}
@@ -105613,11 +105771,10 @@ unsafe @ resolve_replaces → v {
         {}
         : s all ( nurl_sym_get2 syms ename `__variants` )
         ? != 0 ( nurl_str_len all ) {
-            : s rest ( nurl_str_cat all `` )
-            : i rest_n ( nurl_str_len rest )
+            : i rest_n ( nurl_str_len all )
             : ~ i rest_p 0
             ~ < rest_p rest_n {
-                : i rest_e ( __word_end rest rest_n rest_p ) : s vname ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
+                : i rest_e ( __word_end all rest_n rest_p ) : s vname ( __span_dup all rest_p rest_e ) = rest_p + rest_e 1
                 ? ! ( str_contains_word seen vname ) {
                     ( die lex ( nurl_str_cat4 `non-exhaustive match on enum '` ename `' — no arm covers variant '` ( nurl_str_cat vname `'. Every variant must be handled, or add a wildcard arm '_ → body' to absorb the rest.` ) ) )
                 } {}
@@ -110569,6 +110726,8 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     0
     ( nurl_sym_push syms )
     ( nurl_sym_def syms `__fn_hdr_pos__` ( nurl_str_int __fn_hdr_pos ) )
+    // (What the last function's rest named is no answer here: __cfx_use_index.)
+    ? != g_cfx_lex 0 { ( __cfx_reset ) } {}
     ( nurl_sym_def syms `__fviews__` `` )
     // Registers are numbered per function: one an allocation produced in
     // the last function means nothing here.
@@ -114415,11 +114574,10 @@ unsafe @ __hmemo_close s key i mark b r → v {
     : s sname ( nurl_str_slice ty 1 - n 1 )
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
@@ -114583,11 +114741,10 @@ unsafe @ __hmemo_close s key i mark b r → v {
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : s pcs ( nurl_sym_get2 g_root_syms vname `__paycount` )
             : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
             : ~ i k 0
@@ -114692,11 +114849,10 @@ unsafe @ __hmemo_close s key i mark b r → v {
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : s pcs ( nurl_sym_get2 g_root_syms vname `__paycount` )
             : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
             : ~ i k 0
@@ -114935,11 +115091,10 @@ unsafe @ __holds_user_drop s ty i depth → b {
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : s pcs ( nurl_sym_get2 g_root_syms vname `__paycount` )
             : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
             : ~ i k 0
@@ -115460,11 +115615,10 @@ unsafe @ __type_needs_drop s ty i syms → b {
     : ~ b r F
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ & ! r < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : s pcs ( nurl_sym_get2 syms vname `__paycount` )
             : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
             : ~ i i 0
@@ -115516,11 +115670,10 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ? | < n 2 | != ( nurl_str_get ty 0 ) 37 == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
     : s vl ( nurl_sym_get2 syms ( nurl_str_slice ty 1 - n 1 ) `__variants` )
     ? == 0 ( nurl_str_len vl ) { ^ F } {}
-    : s scan ( nurl_str_cat vl `` )
-    : i scan_n ( nurl_str_len scan )
+    : i scan_n ( nurl_str_len vl )
     : ~ i scan_p 0
     ~ < scan_p scan_n {
-        : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+        : i scan_e ( __word_end vl scan_n scan_p ) : s vname ( __span_dup vl scan_p scan_e ) = scan_p + scan_e 1
         : s pcs ( nurl_sym_get2 syms vname `__paycount` )
         ? & != 0 ( nurl_str_len pcs ) != 0 ( nurl_str_to_int pcs ) { ^ F } {}
     }
@@ -116423,11 +116576,10 @@ unsafe @ __cc_walk_r s ty i syms → s {
     : ~ s out ``
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
@@ -116593,11 +116745,10 @@ unsafe @ __cc_walk_r s ty i syms → s {
     : ~ s out ``
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
@@ -116693,11 +116844,10 @@ unsafe @ __ts_walk_r s ty i syms → s {
     : ~ s out ``
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
@@ -119015,11 +119165,10 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
@@ -119223,12 +119372,11 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
   %tag = load i64, ptr %tp
   br label %v0
 ` )
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         : ~ i vk 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : s k ( nurl_str_int vk )
             : s nk ( nurl_str_int + vk 1 )
             ( nurl_print `v` ) ( nurl_print k ) ( nurl_print `:
@@ -119395,11 +119543,10 @@ unsafe @ __sk_walk_calc s ty i syms → b {
     : s sname ( nurl_str_slice ty 1 - n 1 )
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
@@ -119490,11 +119637,10 @@ unsafe @ __sk_walk_calc s ty i syms → b {
     : s sname ( nurl_str_slice ty 1 - n 1 )
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
@@ -119698,12 +119844,11 @@ unsafe @ __sk_walk_calc s ty i syms → b {
         // (emit_cc_trace_fn): a one-pointer struct in the slot itself, a
         // wider value through the box the slot points at.
         ( nurl_print `  %tp = getelementptr ` ) ( nurl_print ll ) ( nurl_print `, ptr %p, i32 0, i32 0\n  %tag = load i64, ptr %tp\n  br label %v0\n` )
-        : s scan ( nurl_str_cat vlist `` )
-        : i scan_n ( nurl_str_len scan )
+        : i scan_n ( nurl_str_len vlist )
         : ~ i scan_p 0
         : ~ i vk 0
         ~ < scan_p scan_n {
-            : i scan_e ( __word_end scan scan_n scan_p ) : s vname ( __span_dup scan scan_p scan_e ) = scan_p + scan_e 1
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
             : s k ( nurl_str_int vk )
             : s nk ( nurl_str_int + vk 1 )
             ( nurl_print `v` ) ( nurl_print k ) ( nurl_print `:\n  %c` ) ( nurl_print k ) ( nurl_print ` = icmp eq i64 %tag, ` ) ( nurl_print k )

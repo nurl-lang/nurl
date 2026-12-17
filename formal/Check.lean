@@ -34,14 +34,16 @@ fails here until the document says so too. `rules` is the change rows
 -- calls among them, AGORA-1059) has a row in B.summaryTable of its kind (exact name or prefix),
 -- and no name is listed twice, in the table or in C.Elab. The table has as many exact rows as
 -- C.Elab has exact names, and as many prefix rows as it has prefixes: so every row names a
--- library call of the subset, and the table holds no stale row.
+-- library call of the subset, and the table holds no stale row. (AGORA-1307: the exact names
+-- are the intrinsics' and the foreign functions of numbers alone, `C.Elab.ffiNumB`.)
 example :
     (let rows := B.summaryTable.map fun r => (r.isPrefix, C.Elab.bytesOf r.name)
      let ex := (rows.filter (!·.1)).map (·.2)
      let pre := (rows.filter (·.1)).map (·.2)
-     C.Elab.intrinsicExact.all ex.contains && C.Elab.intrinsicPrefix.all pre.contains &&
-     ex.length == C.Elab.intrinsicExact.length && pre.length == C.Elab.intrinsicPrefix.length &&
-     C.Elab.intrinsicExact.eraseDups.length == C.Elab.intrinsicExact.length &&
+     let exact := C.Elab.intrinsicExact ++ C.Elab.ffiNumB.map (·.1)
+     exact.all ex.contains && C.Elab.intrinsicPrefix.all pre.contains &&
+     ex.length == exact.length && pre.length == C.Elab.intrinsicPrefix.length &&
+     exact.eraseDups.length == exact.length &&
      C.Elab.intrinsicPrefix.eraseDups.length == C.Elab.intrinsicPrefix.length &&
      (ex ++ pre).eraseDups.length == rows.length) = true := by
   decide +kernel

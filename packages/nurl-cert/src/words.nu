@@ -822,16 +822,20 @@ $ `util.nu`
                         = lib_a a
                         = keep F
                         // (AGORA-1305) one the term takes in whose body the IR
-                        // holds whole (its flags say neither raw memory, 2,
-                        // nor a foreign function, 4: `__lib_body_whole`) is
-                        // printed as the program's own are, its statements
-                        // too: the term may translate it (C.Elab's
-                        // `bodyWholeB`)
+                        // holds whole (its flags do not say raw memory, 2:
+                        // `__lib_body_whole`) is printed as the program's own
+                        // are, its statements too: the term may translate it
+                        // (C.Elab's `bodyWholeB`). (AGORA-1307: one that calls
+                        // a foreign function, 4, too: whether each is one of
+                        // numbers alone is C.Elab's to read in the body, so
+                        // it is never cut where C.Elab may take it whole. The
+                        // term takes one in so only where the translator
+                        // found it whole, `__emit`.)
                         ? & & & bodies only lib_call lib_ok {
                             : ( Vec i ) w6 ( vec_new [i] )
                             ( __wd_word t a z header 6 w6 )
                             : i fl ( __wd_natv t ( vec_at [i] w6 0 ) ( vec_at [i] w6 1 ) )
-                            : i rawbits ? < fl 0 6 & fl 6
+                            : i rawbits ? < fl 0 2 & fl 2
                             ? == rawbits 0 {
                                 = in_lib F
                                 = keep T

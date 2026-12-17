@@ -5114,6 +5114,75 @@ def intrHostP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
   else if fb == canvasPresentB || fb == audioOutPushB then textOutP c ops x0 rest
   else M.fail
 
+/-! #### Foreign functions of numbers alone (AGORA-1307)
+
+The C library's mathematics (libm) and the C runtime's clocks, sleep, fiber questions and
+deterministic `exp`/`log` (`__ffi_num_ar` in the translator; each an
+`assumed` row of `B.summaryTable`): each reads the numbers it is handed and
+answers a number, and reads or writes no memory of the program's, keeps
+nothing and allocates nothing. A call of one is the reads of its numbers,
+then a number the model does not track, as a host call's (`intrHostP`). It
+is told by the callee's summary, `ffi=1` (a foreign function the program
+declares: nurlc holds no body of it), not by its name alone: a function of
+the program's may be named `log`. -/
+
+/-- `ffi`: the summary key of a foreign function. -/
+def kFfi : List Nat := [102, 102, 105]
+example : kFfi = bytesOf "ffi" := by decide +kernel
+
+/-- `body_done`: the summary key of a function nurlc holds a body of. -/
+def kFfiBodyDone : List Nat := [98, 111, 100, 121, 95, 100, 111, 110, 101]
+example : kFfiBodyDone = bytesOf "body_done" := by decide +kernel
+
+/-- Is `f` a foreign function the program declares (`__ffi_of`): `ffi=1`,
+    and no body (AGORA-1308: a function nurlc holds a body of is never one,
+    whatever an older nurlc wrote beside it)? -/
+def ffiOfB (tops : List (List W)) (f : W) : Bool :=
+  sumVal tops f kFfi == some [49] && (sumVal tops f kFfiBodyDone).isNone
+
+/-- The foreign functions of numbers alone and their operand counts. -/
+def ffiNumB : List (List Nat × Nat) :=
+  ([("sqrt", 1), ("fabs", 1), ("floor", 1), ("ceil", 1), ("round", 1), ("rint", 1),
+    ("log", 1), ("exp", 1), ("sin", 1), ("cos", 1), ("tan", 1), ("trunc", 1),
+    ("cbrt", 1), ("log2", 1), ("log10", 1), ("erf", 1), ("erfc", 1), ("nurl_det_exp", 1),
+    ("nurl_det_log", 1), ("nurl_sleep_blocking_ms", 1), ("nurl_fiber_sleep_ms", 1), ("pow", 2), ("atan2", 2), ("hypot", 2),
+    ("nurl_monotonic_ns", 0), ("nurl_realtime_ns", 0), ("nurl_fiber_current", 0),
+    ("nurl_runtime_is_cooperative", 0)] : List (String × Nat)).map
+    fun p => (bytesOf p.1, p.2)
+
+/-- Is a call of `f` with `n` operands one of a foreign function of numbers
+    alone (`__ffi_leaf`)? -/
+def ffiLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
+  ffiOfB tops f && ffiNumB.contains (wordOf f, n)
+
+/-- A number the call is handed (`__ffi_leaf`'s branch of `__intrinsic_`): a
+    literal, or a variable of one of the IR's number types. -/
+def ffiNumOpB (c : Ctx) (o : W) : Bool :=
+  o == kC || cnumB o || match vref o with
+    | some k => intTy (tyD c.rvars k 0)
+    | none => false
+
+/-- The call (`callAny`): its numbers read, then a number the model does
+    not track into `x0`; refused where it is handed other than numbers, or
+    bound (`xc`, the core variable) to other than a number. -/
+def ffiLeafS (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option Nat) :
+    M Stmt :=
+  if !ops.all (ffiNumOpB c) then M.fail
+  else if !(match xc with | some k => intTy (tyD c.rvars k 0) | none => true) then M.fail
+  else numReadsS c ops (anyS x0 rest)
+
+/-- The calls a body's statement makes of foreign functions are each one of
+    numbers alone (`__lib_body_whole`'s scan): after each `call`, its
+    callee and its operand count. -/
+def ffiCallsOkB (tops : List (List W)) : List W → Bool
+  | [] => true
+  | w :: r =>
+    (w != kCall || match r with
+      | g :: n :: _ => !ffiOfB tops g || match natOf n with
+        | some k => ffiNumB.contains (wordOf g, k)
+        | none => false
+      | _ => true) && ffiCallsOkB tops r
+
 /-- (AGORA-1299) The standard library's `Box T` calls (`intrP`): `box_new x`,
     `vec_new`'s node with the value pushed (`B.box_new_refines`), and
     `box_get b`, element 0 lent (`B.box_get_refines`), of a `Box` the
@@ -5361,6 +5430,8 @@ def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option
   | fname :: n :: args =>
     if natOf n != some args.length then M.fail
     else if intrinsicName fname then intrS c fname args x0 rest
+    -- (AGORA-1307) a foreign function of numbers alone
+    else if ffiLeafB c.tops fname args.length then ffiLeafS c args x0 rest xc
     else if keptFresh c fname args then M.fail
     else if lendsWholeB (sumOf c.tops fname) && !lentTakenOk c fname args xc then M.fail
     else do
@@ -7649,13 +7720,10 @@ def wsigOf (recs : List (Nat × Nat)) : Nat → Option Nat
     function's body whole: its flags a number with neither bit 1 (raw
     memory) nor bit 2 (a foreign function), past which nurlc keeps only whom
     the body calls? -/
-def bodyWholeB (flags : W) : Bool :=
-  match natOf flags with
-  | some n => (n / 2) % 4 == 0
+def bodyWholeB (tops : List (List W)) (f : CoreFn) : Bool :=
+  match natOf f.flags with
+  | some n => (n / 2) % 2 == 0 && ((n / 4) % 2 == 0 || f.body.all (ffiCallsOkB tops))
   | none => false
-
-example : bodyWholeB (enc "0") ∧ bodyWholeB (enc "1") ∧ bodyWholeB (enc "9") ∧
-    !bodyWholeB (enc "3") ∧ !bodyWholeB (enc "5") ∧ !bodyWholeB (enc "x") := by decide +kernel
 
 /-- (AGORA-1187) A library function the program may take in as an assumed
     stub (nurl-cert's `__lib_stubs`): its file is the standard library's,
@@ -7695,15 +7763,15 @@ def firstLibs (own : CoreFn → Bool) : List CoreFn → List W → List CoreFn
     record) call, from `called` on: each one called whose body the IR holds
     whole adds its callees, until none more is added (within `fuel` rounds,
     one a function at most). -/
-def libClosure (libs : List CoreFn) : Nat → List W → List W
+def libClosure (tops : List (List W)) (libs : List CoreFn) : Nat → List W → List W
   | 0, called => called
   | n + 1, called =>
     let more := libs.foldl (fun acc f =>
-      if called.contains f.name && bodyWholeB f.flags then
+      if called.contains f.name && bodyWholeB tops f then
         f.body.foldl (fun a l => (callNames l).foldl (fun a2 g =>
           if called.contains g || a2.contains g then a2 else a2 ++ [g]) a) acc
       else acc) []
-    if more.isEmpty then called else libClosure libs n (called ++ more)
+    if more.isEmpty then called else libClosure tops libs n (called ++ more)
 
 /-- (AGORA-1187) The program's functions, in order (`__mod_base_x`): its
     own, whose file is not the standard library's, and each `libStubCand`
@@ -7712,7 +7780,7 @@ def libClosure (libs : List CoreFn) : Nat → List W → List W
     variables and its summary alone (`fnStubElab`). Where the IR holds no
     library function (nurl-cert's words leave out every one the program's
     own do not call), its own alone, and no body is read for a call. -/
-def progOfS (bw : Bool) (fns : List CoreFn) (excl : List W) : List CoreFn :=
+def progOfS (bw : Bool) (tops : List (List W)) (fns : List CoreFn) (excl : List W) : List CoreFn :=
   let own := fun (f : CoreFn) => !startsB f.file stdlibB
   if fns.all own then fns
   else
@@ -7721,7 +7789,7 @@ def progOfS (bw : Bool) (fns : List CoreFn) (excl : List W) : List CoreFn :=
     -- (AGORA-1305) …and, reading library bodies (`bw`), in turn what a
     -- taken one whose body the IR holds whole calls (`bodyWholeB`; each
     -- name's first record, as the translator's `__lib_stubs` reads it)
-    let called := if bw then libClosure (firstLibs (fun _ => false) (fns.filter cand) []) (fns.length + 1) called0 else called0
+    let called := if bw then libClosure tops (firstLibs (fun _ => false) (fns.filter cand) []) (fns.length + 1) called0 else called0
     let sel := fun (f : CoreFn) => cand f && called.contains f.name
     -- (AGORA-1187) a library function whose own body calls a function of the
     -- program (its own, or one selected here, itself included) keeps those
@@ -7732,15 +7800,15 @@ def progOfS (bw : Bool) (fns : List CoreFn) (excl : List W) : List CoreFn :=
     -- its stub)
     let pnames := (fns.filter fun f => own f || sel f).map (·.name)
     (firstLibs own (fns.filter fun f => own f || sel f) []).map
-      fun f => if own f || (bw && bodyWholeB f.flags) then f else { f with body := libCallsBody pnames f.body }
+      fun f => if own f || (bw && bodyWholeB tops f) then f else { f with body := libCallsBody pnames f.body }
 
 /-- (AGORA-1305, the translator's `__lib_hdr`) Reading library bodies
     (`bw`), a library function's header in place of the whole body
     `progOfS` keeps: its statements left out but its calls of the program's
     functions (`pnames`); its stub is made from it. The rest are as they
     are (a library function's body `progOfS` made its header already). -/
-def libHdr (bw : Bool) (pnames : List W) (f : CoreFn) : CoreFn :=
-  if startsB f.file stdlibB && bw && bodyWholeB f.flags then { f with body := libCallsBody pnames f.body } else f
+def libHdr (bw : Bool) (tops : List (List W)) (pnames : List W) (f : CoreFn) : CoreFn :=
+  if startsB f.file stdlibB && bw && bodyWholeB tops f then { f with body := libCallsBody pnames f.body } else f
 
 /-- What the program's functions `prog` make of the closures and threads
     (`__mod_fill`), each step as `elabLTA` asks it: whether it spawns, each
@@ -7805,11 +7873,11 @@ def setupOf (tops : List (List W)) (prog : List CoreFn) :
 def settleExcl (bw : Bool) (tops : List (List W)) (fns : List CoreFn) : Nat → List W → Option (List W)
   | 0, _ => none
   | n + 1, ex => do
-    let prog := progOfS bw fns ex
+    let prog := progOfS bw tops fns ex
     let s ← setupOf tops prog
     let pn := prog.map (·.name)
     let st := (prog.zip s.2.2.1).map fun e =>
-      if startsB e.1.file stdlibB then fnStubElab tops prog s.2.2.2 (libHdr bw pn e.1) e.2 else none
+      if startsB e.1.file stdlibB then fnStubElab tops prog s.2.2.2 (libHdr bw tops pn e.1) e.2 else none
     let new := ((prog.zip st).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
     if new.isEmpty then pure ex else settleExcl bw tops fns n (ex ++ new)
 
@@ -7910,13 +7978,13 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
   -- translator reads library bodies only for a term with nothing assumed,
   -- `__translate`)
   let bw := cond && A.isEmpty
-  let prog0 := progOfS bw fns (if !cond then (fns.filter (startsB ·.file stdlibB)).map (·.name) else [])
+  let prog0 := progOfS bw tops fns (if !cond then (fns.filter (startsB ·.file stdlibB)).map (·.name) else [])
   let s0 ← setupOf tops prog0
   -- (each library function's stub over `prog0`, none for the rest)
   -- (AGORA-1305: from its header, `libHdr`)
   let pn0 := prog0.map (·.name)
   let st0 := (prog0.zip s0.2.2.1).map fun e =>
-    if startsB e.1.file stdlibB then fnStubElab tops prog0 s0.2.2.2 (libHdr bw pn0 e.1) e.2 else none
+    if startsB e.1.file stdlibB then fnStubElab tops prog0 s0.2.2.2 (libHdr bw tops pn0 e.1) e.2 else none
   let excl0 := ((prog0.zip st0).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
   -- (the program made again without them is probed in turn, until none
   -- more is left out: `settleExcl`)
@@ -7927,18 +7995,25 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
   -- just made, taken as they are: the same function of the same words,
   -- made once. (Made again, they cost the kernel a sixth of a networked
   -- example's check.)
-  let prog := if excl.isEmpty then prog0 else progOfS bw fns excl
+  let prog := if excl.isEmpty then prog0 else progOfS bw tops fns excl
   if !A.isEmpty && !(A.all (· < prog.length) && nodupB A) then none
   -- every library function taken in is assumed, its statements left out,
   -- or (AGORA-1305), reading library bodies, its body the IR holds whole,
   -- elaborated
-  if !(idxFrom 0 prog).all (fun e => !startsB e.2.file stdlibB || A.contains e.1 || (bw && bodyWholeB e.2.flags)) then none
+  -- (AGORA-1307) whole as its body is in the IR (the name's first record in
+  -- `fns`, as `progOfS` took it), not as `progOfS` left it: the calls it
+  -- keeps of a library function it does not read leave out the foreign
+  -- calls `bodyWholeB` asks about
+  let wholeB := fun (n : W) => match fns.find? (·.name == n) with
+    | some f => bodyWholeB tops f
+    | none => false
+  if !(idxFrom 0 prog).all (fun e => !startsB e.2.file stdlibB || A.contains e.1 || (bw && wholeB e.2.name)) then none
   -- (AGORA-1068) an `unsafe` function of the program's own is never
   -- translated: its body is vouched for, not proved. It is assumed (a
   -- stub, `A`), or the program is refused. (AGORA-1305: bit 0 of a
   -- library function's flags is the library's, not an `unsafe` the program
   -- vouches for: one whose body the IR holds whole may be elaborated.)
-  let wl := ((idxFrom 0 prog).filter fun e => startsB e.2.file stdlibB && bw && bodyWholeB e.2.flags).map (·.1)
+  let wl := ((idxFrom 0 prog).filter fun e => startsB e.2.file stdlibB && bw && wholeB e.2.name).map (·.1)
   if !unsafeOk 0 prog (A ++ wl) then none
   let (thr, svs, tvs, cl) ← if excl.isEmpty then pure s0 else setupOf tops prog
   let names := prog.map (·.name)
