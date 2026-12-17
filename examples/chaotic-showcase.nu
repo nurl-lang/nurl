@@ -23,18 +23,15 @@
 // The pipeline: parse a formula string into an Expr tree (C), symbolically
 // differentiate + simplify it (B), then evaluate both over Vec3 math (A).
 //
-// RAW POINTERS HERE ARE A DELIBERATE EXCEPTION, NOT HOW NURL CODE IS WRITTEN.
-// Ordinary NURL holds String, Vec, HashMap, Rc and structs of them, which
-// drop themselves when their owner goes out of scope. This file stresses
-// the raw `*T` path on purpose — the expression DAG is linked by `*Expr`
-// pointers — and even so nothing is freed by hand: every node lives in a
-// `Box` the node arena (an owned module global) keeps, and the parser
-// state is a `Box` main holds.
+// Everything here is safe NURL, raw pointers and `unsafe` nowhere: the
+// expression DAG is an arena, a `( Vec Expr )` whose nodes name their
+// children by index, so shared subtrees stay shared and the arena owns
+// every node; the parser state is a struct each parser takes `inout`,
+// the arena handed beside it.
+// Nothing is freed by hand.
 // ============================================================
 
-$ `stdlib/core/mem.nu`
 $ `stdlib/core/string.nu`
-$ `stdlib/core/box.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 
@@ -71,136 +68,153 @@ $ `stdlib/std/float.nu`
 
 // ── Axis B: a recursive symbolic-expression ADT ─────────────────────
 //
-// Children are boxed as `*Expr` (raw pointer payloads) on purpose — the
-// raw-memory exception described at the top — so the trees are freed by
-// hand at the end of main. This is the only recursive enum in the codebase.
+// A node names its children by their index in the arena that holds every
+// node of every tree (`ar`): a tree is the index of its root, and trees
+// share subtrees (they are DAGs) by naming the same index.
 
 : | Expr {
     Num f
     Var
-    Add * Expr * Expr
-    Mul * Expr * Expr
-    Neg * Expr
-    Sin * Expr
-    Cos * Expr
+    Add i i
+    Mul i i
+    Neg i
+    Sin i
+    Cos i
 }
 
-// Every node of every tree, owned here and released when the program
-// ends: the trees share subtrees (they are DAGs), so no tree owns its
-// nodes.
-: ~ ( Vec ( Box Expr ) ) g_nodes 0
-: ~ b g_nodes_made F
-
-unsafe @ ebox Expr e → *Expr {
-    ? ! g_nodes_made { = g_nodes ( vec_new [( Box Expr )] ) = g_nodes_made T } {}
-    : ( Box Expr ) b ( box_new [Expr] e )
-    : *Expr p # *Expr ( box_ptr [Expr] b )
-    ( vec_push [( Box Expr )] g_nodes b )
-    ^ p
+// A new node, its index in the arena.
+@ e_new ( Vec Expr ) ar Expr e → i {
+    : i k ( vec_len [Expr] ar )
+    ( vec_push [Expr] ar e )
+    ^ k
 }
 
-unsafe @ e_num f x → *Expr { ^ ( ebox @ Expr { Num x } ) }
+@ e_num ( Vec Expr ) ar f x → i { ^ ( e_new ar @ Expr { Num x } ) }
 
-unsafe @ e_var → *Expr { ^ ( ebox @ Expr { Var } ) }
+@ e_var ( Vec Expr ) ar → i { ^ ( e_new ar @ Expr { Var } ) }
 
-unsafe @ e_add * Expr a * Expr b → *Expr { ^ ( ebox @ Expr { Add a b } ) }
+@ e_add ( Vec Expr ) ar i a i b → i { ^ ( e_new ar @ Expr { Add a b } ) }
 
-unsafe @ e_mul * Expr a * Expr b → *Expr { ^ ( ebox @ Expr { Mul a b } ) }
+@ e_mul ( Vec Expr ) ar i a i b → i { ^ ( e_new ar @ Expr { Mul a b } ) }
 
-unsafe @ e_neg * Expr a → *Expr { ^ ( ebox @ Expr { Neg a } ) }
+@ e_neg ( Vec Expr ) ar i a → i { ^ ( e_new ar @ Expr { Neg a } ) }
 
-unsafe @ e_sin * Expr a → *Expr { ^ ( ebox @ Expr { Sin a } ) }
+@ e_sin ( Vec Expr ) ar i a → i { ^ ( e_new ar @ Expr { Sin a } ) }
 
-unsafe @ e_cos * Expr a → *Expr { ^ ( ebox @ Expr { Cos a } ) }
+@ e_cos ( Vec Expr ) ar i a → i { ^ ( e_new ar @ Expr { Cos a } ) }
 
 // Evaluate the tree at x = xv. Recursive match with 2-payload binding.
-unsafe @ e_eval * Expr p f xv → f {
-    : Expr e . p 0
+@ e_eval ( Vec Expr ) ar i p f xv → f {
+    : Expr e ( vec_at [Expr] ar p )
     ?? e {
         Num c → c
         Var → xv
-        Add a b → + ( e_eval a xv ) ( e_eval b xv )
-        Mul a b → * ( e_eval a xv ) ( e_eval b xv )
-        Neg a → - 0.0 ( e_eval a xv )
-        Sin a → ( float_sin ( e_eval a xv ) )
-        Cos a → ( float_cos ( e_eval a xv ) )
+        Add a b → + ( e_eval ar a xv ) ( e_eval ar b xv )
+        Mul a b → * ( e_eval ar a xv ) ( e_eval ar b xv )
+        Neg a → - 0.0 ( e_eval ar a xv )
+        Sin a → ( float_sin ( e_eval ar a xv ) )
+        Cos a → ( float_cos ( e_eval ar a xv ) )
     }
 }
 
 // Symbolic differentiation d/dx — the autodiff core. Each arm rebuilds a
 // fresh subtree from the recursive results.
-unsafe @ e_diff * Expr p → *Expr {
-    : Expr e . p 0
-    ?? e {
-        Num c → ( e_num 0.0 )
-        Var → ( e_num 1.0 )
-        Add a b → ( e_add ( e_diff a ) ( e_diff b ) )
-        Mul a b → ( e_add ( e_mul ( e_diff a ) b ) ( e_mul a ( e_diff b ) ) )
-        Neg a → ( e_neg ( e_diff a ) )
-        Sin a → ( e_mul ( e_cos a ) ( e_diff a ) )
-        Cos a → ( e_neg ( e_mul ( e_sin a ) ( e_diff a ) ) )
+@ e_diff ( Vec Expr ) ar i p → i {
+    : Expr e ( vec_at [Expr] ar p )
+    ^ ?? e {
+        Num c → ( e_num ar 0.0 )
+        Var → ( e_num ar 1.0 )
+        Add a b → {
+            : i da ( e_diff ar a )
+            : i db ( e_diff ar b )
+            ( e_add ar da db )
+        }
+        Mul a b → {
+            : i da ( e_diff ar a )
+            : i l ( e_mul ar da b )
+            : i db ( e_diff ar b )
+            : i r ( e_mul ar a db )
+            ( e_add ar l r )
+        }
+        Neg a → {
+            : i da ( e_diff ar a )
+            ( e_neg ar da )
+        }
+        Sin a → {
+            : i ca ( e_cos ar a )
+            : i da ( e_diff ar a )
+            ( e_mul ar ca da )
+        }
+        Cos a → {
+            : i sa ( e_sin ar a )
+            : i da ( e_diff ar a )
+            : i m ( e_mul ar sa da )
+            ( e_neg ar m )
+        }
     }
 }
 
 // Constant-folding + identity simplification. Nested `??` inside arms —
 // pattern-matching depth stress.
-unsafe @ e_simplify * Expr p → *Expr {
-    : Expr e . p 0
-    ?? e {
+@ e_simplify ( Vec Expr ) ar i p → i {
+    : Expr e ( vec_at [Expr] ar p )
+    ^ ?? e {
         Add a b → {
-            : *Expr sa ( e_simplify a )
-            : *Expr sb ( e_simplify b )
-            : Expr ea . sa 0
-            : Expr eb . sb 0
+            : i sa ( e_simplify ar a )
+            : i sb ( e_simplify ar b )
+            : Expr ea ( vec_at [Expr] ar sa )
+            : Expr eb ( vec_at [Expr] ar sb )
             ?? ea {
                 Num x → ?? eb {
-                    Num y → ( e_num + x y )
-                    _ → ( e_add sa sb )
+                    Num y → ( e_num ar + x y )
+                    _ → ( e_add ar sa sb )
                 }
-                _ → ( e_add sa sb )
+                _ → ( e_add ar sa sb )
             }
         }
         Mul a b → {
-            : *Expr sa ( e_simplify a )
-            : *Expr sb ( e_simplify b )
-            : Expr ea . sa 0
-            : Expr eb . sb 0
+            : i sa ( e_simplify ar a )
+            : i sb ( e_simplify ar b )
+            : Expr ea ( vec_at [Expr] ar sa )
+            : Expr eb ( vec_at [Expr] ar sb )
             ?? ea {
                 Num x → ?? eb {
-                    Num y → ( e_num * x y )
-                    _ → ( e_mul sa sb )
+                    Num y → ( e_num ar * x y )
+                    _ → ( e_mul ar sa sb )
                 }
-                _ → ( e_mul sa sb )
+                _ → ( e_mul ar sa sb )
             }
         }
-        _ → ( ebox e )
+        _ → ( e_new ar e )
     }
 }
 
 // ── Axis C: parser combinators (closures returning closures) ────────
 
+// The text and where the parse is; the trees it reads go to the arena
+// each parser is handed beside it.
 : PState { s text i len i pos }
 
-unsafe @ ps_new s input → ( Box PState ) {
-    ^ ( box_new [PState] @ PState { input ( nurl_str_len input ) 0 } )
+@ ps_new s input → PState {
+    ^ @ PState { input ( nurl_str_len input ) 0 }
 }
 
-unsafe @ p_peek * PState ps i ch → b {
+@ p_peek PState ps i ch → b {
     ? >= . ps pos . ps len { ^ F } {}
     ^ == ( nurl_str_get . ps text . ps pos ) ch
 }
 
-unsafe @ p_advance * PState ps → v { = . ps pos + . ps pos 1 }
+@ p_advance inout PState ps → v { = . ps pos + . ps pos 1 }
 
-unsafe @ p_skip_ws * PState ps → v { ~ ( p_peek ps 32 ) { ( p_advance ps ) } }
+@ p_skip_ws inout PState ps → v { ~ ( p_peek ps 32 ) { ( p_advance ps ) } }
 
-unsafe @ p_digit * PState ps → b {
+@ p_digit PState ps → b {
     ? >= . ps pos . ps len { ^ F } {}
     : i c ( nurl_str_get . ps text . ps pos )
     ^ & >= c 48 <= c 57
 }
 
-unsafe @ p_number * PState ps → ?*Expr {
+@ p_number inout PState ps ( Vec Expr ) ar → ?i {
     : ~ f val 0.0
     : ~ i any 0
     ~ ( p_digit ps ) {
@@ -209,7 +223,7 @@ unsafe @ p_number * PState ps → ?*Expr {
         ( p_advance ps )
         = any 1
     }
-    ? == any 0 { ^ @ ?*Expr { F } } {}
+    ? == any 0 { ^ @ ?i { F } } {}
     ? ( p_peek ps 46 ) {
         ( p_advance ps )
         : ~ f scale 0.1
@@ -220,81 +234,81 @@ unsafe @ p_number * PState ps → ?*Expr {
             ( p_advance ps )
         }
     } {}
-    ^ @ ?*Expr { T ( e_num val ) }
+    ^ @ ?i { T ( e_num ar val ) }
 }
 
 // atom := 'x' | number | '(' expr ')' | '-' atom | 's' atom | 'c' atom
-unsafe @ p_atom * PState ps → ?*Expr {
+@ p_atom inout PState ps ( Vec Expr ) ar → ?i {
     ( p_skip_ws ps )
-    ? ( p_peek ps 120 ) { ( p_advance ps ) ^ @ ?*Expr { T ( e_var ) } } {}
+    ? ( p_peek ps 120 ) { ( p_advance ps ) ^ @ ?i { T ( e_var ar ) } } {}
     ? ( p_peek ps 40 ) {
         ( p_advance ps )
-        : ?*Expr inner ( p_expr ps )
+        : ?i inner ( p_expr ps ar )
         ( p_skip_ws ps )
         ? ( p_peek ps 41 ) { ( p_advance ps ) } {}
         ^ inner
     } {}
     ? ( p_peek ps 45 ) {
         ( p_advance ps )
-        : ?*Expr a ( p_atom ps )
-        ^ ?? a { T e → @ ?*Expr { T ( e_neg e ) } F → @ ?*Expr { F } }
+        : ?i a ( p_atom ps ar )
+        ^ ?? a { T e → @ ?i { T ( e_neg ar e ) } F → @ ?i { F } }
     } {}
     ? ( p_peek ps 115 ) {
         ( p_advance ps )
-        : ?*Expr a ( p_atom ps )
-        ^ ?? a { T e → @ ?*Expr { T ( e_sin e ) } F → @ ?*Expr { F } }
+        : ?i a ( p_atom ps ar )
+        ^ ?? a { T e → @ ?i { T ( e_sin ar e ) } F → @ ?i { F } }
     } {}
     ? ( p_peek ps 99 ) {
         ( p_advance ps )
-        : ?*Expr a ( p_atom ps )
-        ^ ?? a { T e → @ ?*Expr { T ( e_cos e ) } F → @ ?*Expr { F } }
+        : ?i a ( p_atom ps ar )
+        ^ ?? a { T e → @ ?i { T ( e_cos ar e ) } F → @ ?i { F } }
     } {}
-    ^ ( p_number ps )
+    ^ ( p_number ps ar )
 }
 
 // The combinator: left-associative chain of `sub` separated by `opch`,
 // folded with `build`. RETURNS a closure that CAPTURES sub, opch, build.
-unsafe @ p_chainl ( @ ?*Expr * PState ) sub i opch ( @ *Expr * Expr * Expr ) build → ( @ ?*Expr * PState ) {
-    ^ \ * PState ps → ?*Expr {
-        : ?*Expr first ( sub ps )
+@ p_chainl ( @ ?i inout PState ( Vec Expr ) ) sub i opch ( @ i ( Vec Expr ) i i ) build → ( @ ?i inout PState ( Vec Expr ) ) {
+    ^ \ inout PState ps ( Vec Expr ) ar → ?i {
+        : ?i first ( sub ps ar )
         ?? first {
-            F → @ ?*Expr { F }
+            F → @ ?i { F }
             T lhs → {
-                : ~ * Expr acc lhs
+                : ~ i acc lhs
                 ( p_skip_ws ps )
                 ~ ( p_peek ps opch ) {
                     ( p_advance ps )
-                    : ?*Expr r ( sub ps )
-                    ?? r { T rhs → { = acc ( build acc rhs ) } F → {} }
+                    : ?i r ( sub ps ar )
+                    ?? r { T rhs → { = acc ( build ar acc rhs ) } F → {} }
                     ( p_skip_ws ps )
                 }
-                @ ?*Expr { T acc }
+                @ ?i { T acc }
             }
         }
     }
 }
 
 // term := atom (('*') atom)*   — built via the combinator.
-unsafe @ p_term * PState ps → ?*Expr {
-    : ( @ ?*Expr * PState ) mulp ( p_chainl
-    \ * PState s → ?*Expr { ( p_atom s ) }
+@ p_term inout PState ps ( Vec Expr ) ar → ?i {
+    : ( @ ?i inout PState ( Vec Expr ) ) mulp ( p_chainl
+    \ inout PState s ( Vec Expr ) a → ?i { ( p_atom s a ) }
     42
-    \ * Expr a * Expr b → *Expr { ( e_mul a b ) } )
-    ^ ( mulp ps )
+    \ ( Vec Expr ) ar i a i b → i { ( e_mul ar a b ) } )
+    ^ ( mulp ps ar )
 }
 
 // expr := term (('+') term)*   — also via the combinator.
-unsafe @ p_expr * PState ps → ?*Expr {
-    : ( @ ?*Expr * PState ) addp ( p_chainl
-    \ * PState s → ?*Expr { ( p_term s ) }
+@ p_expr inout PState ps ( Vec Expr ) ar → ?i {
+    : ( @ ?i inout PState ( Vec Expr ) ) addp ( p_chainl
+    \ inout PState s ( Vec Expr ) a → ?i { ( p_term s a ) }
     43
-    \ * Expr a * Expr b → *Expr { ( e_add a b ) } )
-    ^ ( addp ps )
+    \ ( Vec Expr ) ar i a i b → i { ( e_add ar a b ) } )
+    ^ ( addp ps ar )
 }
 
 @ pf f x → v { ( nurl_print ( float_to_string x ) ) }
 
-unsafe @ main → i {
+@ main → i {
     // ── Axis A: dense vector math ──────────────────────────────
     : Vec3 a ( v3 1.0 2.0 3.0 )
     : Vec3 b ( v3 4.0 5.0 6.0 )
@@ -307,18 +321,18 @@ unsafe @ main → i {
 
     // ── Axis C: parse a formula ───────────────────────────────
     : s formula `x*x + 3.0*x + s(x)`
-    : ( Box PState ) psb ( ps_new formula )
-    : *PState ps # *PState ( box_ptr [PState] psb )
-    : ?*Expr parsed ( p_expr ps )
+    : ~ PState ps ( ps_new formula )
+    : ( Vec Expr ) ar ( vec_new [Expr] )
+    : ?i parsed ( p_expr ps ar )
     ?? parsed {
         F → { ( nurl_print `parse failed\n` ) ^ 1 }
         T tree → {
             // ── Axis B: differentiate + simplify + eval ───────
-            : *Expr deriv ( e_diff tree )
-            : *Expr dtree ( e_simplify deriv )
-            ( nurl_print `f(2)=` ) ( pf ( e_eval tree 2.0 ) ) ( nurl_print `\n` )
-            ( nurl_print `f'(2)=` ) ( pf ( e_eval dtree 2.0 ) ) ( nurl_print `\n` )
-            ( nurl_print `f(0)=` ) ( pf ( e_eval tree 0.0 ) ) ( nurl_print `\n` )
+            : i deriv ( e_diff ar tree )
+            : i dtree ( e_simplify ar deriv )
+            ( nurl_print `f(2)=` ) ( pf ( e_eval ar tree 2.0 ) ) ( nurl_print `\n` )
+            ( nurl_print `f'(2)=` ) ( pf ( e_eval ar dtree 2.0 ) ) ( nurl_print `\n` )
+            ( nurl_print `f(0)=` ) ( pf ( e_eval ar tree 0.0 ) ) ( nurl_print `\n` )
         }
     }
     ^ 0

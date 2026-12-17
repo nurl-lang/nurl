@@ -925,7 +925,9 @@ def enumVars (tyls : List (List W)) (t : W) : Option (List (W × List W)) :=
   | _ => none
 
 /-- (AGORA-1305, the translator's `__plain_enum`) An enum whose variants
-    carry nothing, two or more of them, and no field: its variants' names. -/
+    carry nothing, two or more of them, and no field: its variants' names.
+    (AGORA-1317) …or carry numbers alone (`intTy`), which the model does not
+    track either (`rhsPayload`). -/
 def plainVars (tyls : List (List W)) (t : W) : Option (List W) :=
   match lastTyLine tyls t with
   | some (kTy :: _ :: _ :: _ :: _ :: rest) =>
@@ -937,10 +939,23 @@ def plainVars (tyls : List (List W)) (t : W) : Option (List W) :=
       if natOf nf != some 0 then none
       else match natOf nv with
         | some (k + 2) => (enumVarsGo (k + 2) vs).bind fun v =>
-          if v.all (·.2.isEmpty) then some (v.map (·.1)) else none
+          if v.all (·.2.all intTy) then some (v.map (·.1)) else none
         | _ => none
     | _ => none
   | _ => none
+
+/-- (AGORA-1317) The variants of a `plainVars` enum, each its name and its
+    payload types; none for any other type. -/
+def enumVarsOfPlain (tyls : List (List W)) (t : W) : Option (List (W × List W)) :=
+  match plainVars tyls t, lastTyLine tyls t with
+  | some _, some (kTy :: _ :: _ :: _ :: _ :: rest) =>
+    let fs := match rest with
+      | kA :: na :: more => more.drop ((natOf na).getD 0)
+      | _ => rest
+    match fs with
+    | _ :: _ :: _ :: nv :: vs => (natOf nv).bind fun k => enumVarsGo k vs
+    | _ => none
+  | _, _ => none
 
 /-- Types nested in sums to the right (`__enum_ty`): the one, or
     `sum t (sumR ts)`. -/
@@ -3821,6 +3836,14 @@ def nonePayB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k :
     matched (`vn` is `T`), a result's error (`F`), or a data enum's
     payload in the arm of its variant `vn`. -/
 def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
+  -- (AGORA-1317) a payload of an enum whose variants carry numbers alone
+  -- (`plainVars`), a variant's own: a number the model does not track
+  match (vref w).bind (fun y => enumVarsOfPlain c.cl.tyls (tyD c.rvars y kEmpty)) with
+  | some vs =>
+    match indexOfW (vs.map (·.1)) vn, natOf z with
+    | some v, some fj => if fj < ((vs.getD v (0, [])).2).length then pure ([], .expr .any) else M.fail
+    | _, _ => M.fail
+  | none =>
   -- (AGORA-1187) by the variable's type first, as the translator
   -- dispatches: a data enum's variant named `T` or `F` is its own
   if (match vref w with
@@ -3938,6 +3961,17 @@ def rawFieldAt (c : Ctx) (d : Nat) (j : Nat) : Bool :=
   | some fs => match fs[j]? with
     | some (_, ft) => ft == kI8p
     | none => false
+  | none => false
+
+/-- (AGORA-1317, the translator's `__scalar_payload`) Are the `n` payload
+    operands of a variant literal (the first `n` of `more`) each a constant
+    or a variable of a number type, read by no path? -/
+def scalarPayloadB (rvars : List (Nat × Nat × Nat × W)) (n : W) (more : List W) : Bool :=
+  match natOf n with
+  | some k => k ≤ more.length && (more.take k).all fun o =>
+      o == kC || (match vref o with
+        | some y => intTy (tyD rvars y kEmpty)
+        | none => false)
   | none => false
 
 /-- A literal given a variable (`__rhs`'s `agg`, step 7): an option's
@@ -4105,9 +4139,11 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
         | [] => M.fail
       -- (AGORA-1187) a variant of an enum whose variants carry only numbers:
       -- A2's `.int`, its tag no part of the memory model
+      -- (AGORA-1317) …and its payload, numbers too, each a constant or a
+      -- variable of a number type read by no path (`scalarPayloadB`)
       else if scalarEnumB c.cl.tyls (tyD c.rvars d kEmpty) then
         match c.ty d, rest with
-        | some .int, n :: _ => if n == kZero then pure ([], .expr .any, []) else M.fail
+        | some .int, n :: more => if scalarPayloadB c.rvars n more then pure ([], .expr .any, []) else M.fail
         | _, _ => M.fail
       else M.fail
 

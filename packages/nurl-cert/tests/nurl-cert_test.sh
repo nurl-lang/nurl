@@ -2272,6 +2272,16 @@ if [ "$crc" = 0 ] && head -1 "$NC/pdf.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[l["id"] for l in m["ledger"]]; sys.exit(0 if "lib-summary:fabs" in ids and "lib-summary:sqrt" not in ids else 1)' "$NC/program_defines_a_foreign_name.cert/manifest.json"
 then ok "a program function defining a foreign name is the program's: its body runs (AGORA-1307)"
 else bad "a program function defining a foreign name (AGORA-1307, certify rc $crc)"; head -3 "$NC/pdf.out"; fi
+# (AGORA-1317) An enum whose variants carry numbers alone, built with its
+# payloads and matched with them bound: none of it memory the model tracks,
+# so every function is proved, the term the kernel's own (before: "match
+# arms" unsupported).
+cp packages/nurl-cert/tests/numbers_in_enums.nu "$NC/"
+"$C" certify "$NC/numbers_in_enums.nu" "${CA[@]}" > "$NC/nef.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/nef.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/nef.out" && grep -q "term: Cert.elab" "$NC/nef.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/numbers_in_enums.cert/manifest.json"
+then ok "an enum of numbers with payloads: every function proved (AGORA-1317)"
+else bad "an enum of numbers with payloads (AGORA-1317, certify rc $crc)"; head -3 "$NC/nef.out"; fi
 # (AGORA-1315) A copy nurlc records at `^ ( shout s )` (`__nurl_ret_copyif`)
 # but never makes, shout's answer its own on every call (no `lkind` digit
 # other than 0): a use of the answer, so the program translates, the term
