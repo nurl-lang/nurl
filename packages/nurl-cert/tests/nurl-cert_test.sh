@@ -2210,6 +2210,29 @@ sys.exit(0 if seen >= 2 else 1)
 EOF3
 then ok "a library function that only runs a closure it is handed: its stub names the closure's interface (AGORA-1303)"
 else bad "a library function that only runs a closure it is handed (AGORA-1303, certify rc $crc)"; head -3 "$NC/lrc.out"; fi
+# (AGORA-1305) A library function whose body the IR holds whole is
+# translated as the program's own are, where that leaves nothing assumed: a
+# program whose only library calls are such (parse_err_msg, env_args_count)
+# is unconditional, every function proved, the term the kernel's own, and
+# verify --rebuild makes it again (before: conditional, both stubs). Where
+# the checker refuses a function of such a term, certify's probe finds it
+# and the term is made as before, every library function a stub: the
+# program beside it is refused, as it was.
+for n in library_body_translated library_body_beside_a_refused_function; do
+    cp "packages/nurl-cert/tests/$n.nu" "$NC/"
+    "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; echo $? > "$NC/$n.rc"
+done
+"$C" verify "$NC/library_body_translated.cert" --rebuild --formal "$ROOT/formal" > "$NC/lbt.vout" 2>&1; lvrc=$?
+if [ "$(cat "$NC/library_body_translated.rc")" = 0 ] && head -1 "$NC/library_body_translated.out" | grep -q "^accepted" \
+    && grep -q "M.safe proved" "$NC/library_body_translated.out" \
+    && grep -q "term: Cert.elab" "$NC/library_body_translated.out" && ! grep -q "^def assumed" "$NC/library_body_translated.cert/Program.lean" \
+    && grep -q "elabIRCond ir \[\]" "$NC/library_body_translated.cert/Elab.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/library_body_translated.cert/manifest.json" \
+    && [ "$lvrc" = 0 ] \
+    && [ "$(cat "$NC/library_body_beside_a_refused_function.rc")" = 3 ] && grep -q "^refused" "$NC/library_body_beside_a_refused_function.out" \
+    && grep -q "^def assumed" "$NC/library_body_beside_a_refused_function.cert/Program.lean"
+then ok "a library body the IR holds whole is translated where nothing is assumed; beside a refused function, every library function a stub (AGORA-1305)"
+else bad "library bodies translated (AGORA-1305, verify rc $lvrc)"; head -3 "$NC/library_body_translated.out" "$NC/library_body_beside_a_refused_function.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
 # of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
 # payload only the library sees: the program accepted (conditional: the

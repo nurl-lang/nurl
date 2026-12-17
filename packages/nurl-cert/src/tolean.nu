@@ -334,6 +334,13 @@ $ `coreir.nu`
 // erases to the plain mode's `Prog` (`F.VProg.erase VP = P`, by `rfl`). Set
 // only for one translation, by `tolean_translate_values`.
 : ~ b g_tl_vals F
+// (AGORA-1305) The translation takes in library bodies the IR holds whole
+// and translates them (`__lib_body_whole`), as it does only where that makes
+// the whole term one with nothing assumed (`__translate`); unset, every
+// library function taken in is a stub, its body unread.
+: ~ b g_tl_bodies F
+// (AGORA-1305) The last `__translate1`: refused, or a term with stubs.
+: ~ b g_tl_partial F
 // AGORA-1243: a literal's raw text bound by an immutable binding, or handed
 // to a view parameter, is its static text (`Rhs.slit`), as nurlc compiles
 // it. AGORA-1252: in the values mode too, with the bytes a values IR
@@ -10112,10 +10119,21 @@ $ `coreir.nu`
     ^ ( __ok ( __f3 `%    outHolds := [%], body := %, nvars := 0 }` ( string_data a ) ( string_data oh ) ( string_data body ) ) )
 }
 
-// __fn_lean_safe, but a library function taken in (AGORA-1187) is never
-// translated: it is assumed, by a stub made from its signature and summary.
+// __fn_lean_safe, but a library function taken in (AGORA-1187) whose body
+// crossed the raw boundary is never translated: it is assumed, by a stub
+// made from its signature and summary.
 @ __fn_lean_lib TlMod m inout TlSt t i p → !String String {
-    ? ( __sw ( __file m p ) `stdlib/` ) { ^ @ !String String { F ( __f1 `%: a library function, assumed` ( __name m p ) ) } } {}
+    ? ( __sw ( __file m p ) `stdlib/` ) {
+        // (AGORA-1305) …unless the IR holds its body whole
+        // (`__lib_body_whole`): then it is translated as the program's own
+        // are, and only where that fails is it assumed. Bit 0 of its flags
+        // is the library's (code it may write raw), not an `unsafe` the
+        // program vouches for: the term is the IR's, checked like any.
+        ? ! ( __lib_body_whole ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) ) {
+            ^ @ !String String { F ( __f1 `%: a library function, assumed` ( __name m p ) ) }
+        } {}
+        ^ ( __fn_lean m t p )
+    } {}
     ^ ( __fn_lean_safe m t p )
 }
 
@@ -10240,11 +10258,69 @@ $ `coreir.nu`
         } {}
         = k + k 1
     }
+    // (AGORA-1305) …and, in turn, each such function a taken one calls
+    // whose body the IR holds whole (`__lib_body_whole`): that body is
+    // translated where it can be, and its callees are then the program's
+    // too. A taken function whose body crossed the raw boundary is a stub
+    // whatever it calls.
+    : ~ b chg T
+    ~ chg {
+        = chg F
+        = k 0
+        ~ < k nall {
+            : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+            ? & ( vec_at [b] take k ) ( __lib_body_whole fn ) {
+                : i nl - ( vec_len [i] . fn wstart ) 1
+                : ~ i l 0
+                ~ < l nl {
+                    : i nw ( core_nwords fn l )
+                    : ~ i j 0
+                    ~ < + j 1 nw {
+                        ? ( __eq ( core_word fn l j ) `call` ) {
+                            : i g ( __mget lib ( core_word fn l + j 1 ) )
+                            ? & >= g 0 ! ( vec_at [b] take g ) { : b _t ( vec_set [b] take g T ) = chg T } {}
+                            = j + j 2
+                        } { = j + j 1 }
+                    }
+                    = l + l 1
+                }
+            } {}
+            = k + k 1
+        }
+    }
     // (A taken function whose own body calls a function of the program,
     // its own or one taken here, itself included, stays: its stub names
     // those callees, `__lib_calls`, so a real body completes it
     // (`C.Completes` asks the same calls).)
     ^ take
+}
+
+// (AGORA-1305) Does the translation read library function `fn`'s body
+// (`g_tl_bodies`), and does the IR hold it whole: its `fn` line's flags do
+// not say that its body crossed the raw boundary (2: raw memory, 4: a
+// foreign function), past which nurlc keeps only whom the body calls
+// (core_raw_use)? Bit 0 alone says only that the library may write raw
+// code there (bck_unsafe_ctx). (C.Elab's `bodyWholeB`, under `bw`.)
+@ __lib_body_whole CoreFn fn → b { ^ & g_tl_bodies == 0 & . fn flags 6 }
+
+// (AGORA-1305) Library function `p`'s stub, made from its header
+// (`__lib_hdr`), its whole body put back after.
+@ __lib_stub_hdr inout TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
+    : CoreFn qo ( __lib_hdr m p )
+    : !String String r ( __fn_stub m t p why stubs )
+    : b _qb ( vec_set [CoreFn] . . m ir fns ( __cf m p ) qo )
+    ^ r
+}
+
+// (AGORA-1305) Library function `p` of module `m` with its statements left
+// out but its calls of the program's functions (`__lib_calls`), in place
+// of its whole body; the body it had, handed back. Its stub is made, and
+// probed, from this header alone, as before its body was kept.
+@ __lib_hdr inout TlMod m i p → CoreFn {
+    : i cf ( __cf m p )
+    : CoreFn h ( __lib_calls ( vec_at [CoreFn] . . m ir fns cf ) . m names )
+    : ?CoreFn r ( vec_replace [CoreFn] . . m ir fns cf h )
+    ^ ?? r { T o → o F → ( __fn_header ( vec_at [CoreFn] . . m ir fns cf ) ) }
 }
 
 // The module of core IR `ir`, with the library functions `__lib_stubs`
@@ -10392,7 +10468,10 @@ $ `coreir.nu`
     ? lib {
         = k 0
         ~ < k nall {
-            ? ( vec_at [b] take k ) {
+            // (AGORA-1305: one whose body the IR holds whole keeps it, for the
+            // translation to try; where that fails, or to probe its stub,
+            // its header stands in, `__lib_hdr`)
+            ? & ( vec_at [b] take k ) ! ( __lib_body_whole ( vec_at [CoreFn] . ir fns k ) ) {
                 : CoreFn sf ( __lib_calls ( vec_at [CoreFn] . ir fns k ) names )
                 : b _s ( vec_set [CoreFn] . ir fns k sf )
             } {}
@@ -10573,7 +10652,10 @@ $ `coreir.nu`
                 : i nclo0 ( vec_len [String] . ts clo_list )
                 : i nexp0 ( vec_len [String] . ts expanding )
                 : i nrv0 ( vec_len [b] . ts rvhit )
-                ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
+                // (AGORA-1305: one whose whole body it keeps, from its header)
+                : b whole ( __lib_body_whole ( vec_at [CoreFn] . . mm ir fns ( __cf mm q ) ) )
+                : !String String qr ? whole ( __lib_stub_hdr mm ts q `a library function, assumed` sstubs ) ( __fn_stub mm ts q `a library function, assumed` sstubs )
+                ?? qr {
                     T _l → {}
                     F _e → {
                         : b _a ( vec_truncate [String] . ts clo_list nclo0 )
@@ -10633,7 +10715,7 @@ $ `coreir.nu`
 // gets a stub (`__fn_stub`, `stubs`, `def assumed`), so the rest of the
 // program can be certified conditionally (AGORA-1033). `reached` gets an
 // entry once the functions are translated at all.
-@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached → !String String {
+@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached ( Vec String ) libs → !String String {
     // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
     // function, which is never translated as a proved body), so one that is
     // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
@@ -10662,6 +10744,23 @@ $ `coreir.nu`
     // left out, so a call of it is refused as before, and the module is
     // made again without it
     : ~ TlMod mm ( __mod_base_x ir ( map_new [String i] ) all )
+    // (AGORA-1305) a library function taken in whose body crossed the raw
+    // boundary is a stub whatever else is read: the term has one assumed
+    // anyway, so no library body is read (`g_tl_bodies`), each taken in a
+    // stub, and the module is made again
+    ? g_tl_bodies {
+        : ~ b rawlib F
+        : ~ i qb 0
+        ~ < qb ( vec_len [i] . mm prog ) {
+            ? & ( __sw ( __file mm qb ) `stdlib/` ) ! ( __lib_body_whole ( vec_at [CoreFn] . . mm ir fns ( __cf mm qb ) ) ) { = rawlib T } {}
+            = qb + qb 1
+        }
+        ? rawlib {
+            = g_tl_bodies F
+            : CoreIR irb \ ( core_read_strict text )
+            = mm ( __mod_base_x irb ( map_new [String i] ) all )
+        } {}
+    } {}
     : ~ b filled \ ( __mod_settle text all mm )
     : i nfn ( vec_len [i] . mm prog )
     // A function of the program's own named like a library call (a program
@@ -10704,7 +10803,9 @@ $ `coreir.nu`
     : ( Vec i ) thr_packs ( vec_new [i] )
     : ~ i tq 0
     ~ < tq nfn { ( vec_push [b] thr_own F ) ( vec_push [( Vec i )] thr_calls ( vec_new [i] ) ) = tq + tq 1 }
-    ~ & < p nfn | all ! failed {
+    // (AGORA-1305: reading library bodies, the first function missed ends
+    // it, `__translate`)
+    ~ & < p nfn & | all ! failed ! & g_tl_bodies failed {
         // (AGORA-1293: each function says for itself whether a value may
         // hold closures, __fn_sig_init; none past them, the interfaces')
         = g_tl_cloval F
@@ -10737,7 +10838,7 @@ $ `coreir.nu`
                 // (a library function taken in is assumed by design: the
                 // reason the program is refused for is an own function's)
                 ? & == 0 ( string_len first_own ) ! ( __sw ( __file mm p ) `stdlib/` ) { = first_own ( string_clone e ) } {}
-                ? & stub_ok ! ( string_starts_with e `internal: ` ) {
+                ? & & stub_ok ! g_tl_bodies ! ( string_starts_with e `internal: ` ) {
                     ( __clo_meet mm t p )
                     ?? ( __fn_stub mm t p ( string_data e ) stubs ) {
                         T sl → {
@@ -10767,6 +10868,17 @@ $ `coreir.nu`
         = p + p 1
     }
     ( vec_clear [String] cur )
+    // (AGORA-1305) the library functions the program takes in, in its
+    // order, translated or assumed: certify's numbering and the words C.Elab
+    // reads keep these (`cert_lib_names`)
+    = p 0
+    ~ < p ( vec_len [i] . mm prog ) {
+        ? ( __sw ( __file mm p ) `stdlib/` ) { ( vec_push [String] libs ( string_from ( __name mm p ) ) ) } {}
+        = p + p 1
+    }
+    // (AGORA-1305: reading library bodies, a term that misses one is not
+    // made, `__translate`)
+    ? & g_tl_bodies failed { ^ @ !String String { F first } } {}
     // Conditional certificate only when every missed function got a stub and
     // at least one own function was actually translated (not all stubbed).
     : i na ( vec_len [i] assumed )
@@ -10988,7 +11100,7 @@ $ `coreir.nu`
     = g_tl_vals T
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    : !String String r ( __translate text miss stubs F )
+    : !String String r ( __translate text miss stubs F ( vec_new [String] ) F )
     = g_tl_vals F
     ^ r
 }
@@ -10996,7 +11108,7 @@ $ `coreir.nu`
 @ tolean_translate s text → !String String {
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    ^ ( __translate text miss stubs F )
+    ^ ( __translate text miss stubs F ( vec_new [String] ) F )
 }
 
 // tolean_translate, and each of the program's own functions it does not
@@ -11005,9 +11117,32 @@ $ `coreir.nu`
 // (with at least one own function translated), emits stubs and `def assumed`
 // and records each stub in `stubs` (AGORA-1033). Otherwise refuses with the
 // first reason, as tolean_translate does.
-@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs → !String String { ^ ( __translate text miss stubs T ) }
+// (AGORA-1305) `bodies`: the library functions taken in whose bodies the
+// IR holds whole are translated as the program's own, where that makes a
+// term with nothing assumed; else (and unset) each is a stub. `libs` gets
+// the library functions taken in.
+@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) libs b bodies → !String String { ^ ( __translate text miss stubs T libs bodies ) }
 
-@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all → !String String {
+// (AGORA-1305) Reading library bodies (`bodies`) buys a term with nothing
+// assumed, or nothing: a term with a stub anyway, or none at all, is made
+// again with every library function taken in a stub, as it was before
+// library bodies were read (C.Elab reads them only for a term with nothing
+// assumed: `bw`).
+@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs b bodies → !String String {
+    = g_tl_bodies bodies
+    : !String String r ( __translate1 text miss stubs all libs )
+    ? & g_tl_bodies g_tl_partial {
+        ( vec_clear [TlMiss] miss )
+        ( vec_clear [TlStub] stubs )
+        ( vec_clear [String] libs )
+        = g_tl_bodies F
+        ^ ( __translate1 text miss stubs all libs )
+    } {}
+    = g_tl_bodies F
+    ^ r
+}
+
+@ __translate1 s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs → !String String {
     : ~ String res ( string_new )
     : ~ String why ( string_new )
     : ~ b ok F
@@ -11015,7 +11150,7 @@ $ `coreir.nu`
     : ( Vec String ) cur ( vec_new [String] )
     : ( Vec i ) reached ( vec_new [i] )
     : !v PanicInfo r ( recover \ → v {
-        ?? ( __emit ( string_data tx ) miss stubs cur all reached ) {
+        ?? ( __emit ( string_data tx ) miss stubs cur all reached libs ) {
             T o → {
                 = res o
                 = ok T
@@ -11046,6 +11181,7 @@ $ `coreir.nu`
             }
         }
     }
+    = g_tl_partial | ! ok ( string_contains res `def assumed` )
     ? ok { ^ @ !String String { T res } } {}
     // (refused before any function was translated: an entry with an empty
     // name, and no function named before it, says that none was reached)

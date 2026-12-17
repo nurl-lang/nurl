@@ -168,9 +168,12 @@ $ `coreir.nu`
     ^ F
 }
 
-// Scan `core_text` for every library call made by a non-assumed own function.
-// Fails closed if `strict` is T and any non-own call has no row in `table`.
-@ cert_core_lib_summaries s core_text ( Vec LibSumRow ) table ( Vec String ) assumed_names b strict → !( Vec LibSumRow ) String {
+// Scan `core_text` for every library call made by a non-assumed function of
+// the program: its own, and (AGORA-1305) a library function it takes in
+// whose body is translated (`libs`, not assumed). Fails closed if `strict`
+// is T and any call of a function outside the program has no row in
+// `table`.
+@ cert_core_lib_summaries s core_text ( Vec LibSumRow ) table ( Vec String ) assumed_names ( Vec String ) libs b strict → !( Vec LibSumRow ) String {
     : CoreIR ir ?? ( core_read core_text ) {
         T x → x
         F e → { ^ @ !( Vec LibSumRow ) String { F e } }
@@ -180,7 +183,7 @@ $ `coreir.nu`
     : ~ i fi 0
     ~ < fi nf {
         : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
-        ? ! ( __sm_sw ( string_data . fn file ) `stdlib/` ) {
+        ? | ! ( __sm_sw ( string_data . fn file ) `stdlib/` ) & ( __sm_in_list libs ( string_data . fn name ) ) ! ( __sm_in_list assumed_names ( string_data . fn name ) ) {
             ( vec_push [String] own ( string_clone . fn name ) )
         } {}
         = fi + fi 1
@@ -195,7 +198,7 @@ $ `coreir.nu`
     = fi 0
     ~ < fi nf {
         : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
-        : b is_own ! ( __sm_sw ( string_data . fn file ) `stdlib/` )
+        : b is_own ( __sm_in_list own ( string_data . fn name ) )
         : b is_assumed ? is_own ( __sm_in_list assumed_names ( string_data . fn name ) ) F
         ? & is_own ! is_assumed {
             : i nl - ( vec_len [i] . fn wstart ) 1

@@ -748,7 +748,10 @@ $ `util.nu`
 // stubbable, makes the program once (AGORA-1187: the networked examples'
 // words were mostly such functions' records, and their first pass the
 // half of the kernel's time).
-@ cert_words s core b stubs b only ( Vec String ) take → String {
+// `bodies` (AGORA-1305): the term reads the bodies of the library functions
+// it takes in (one with nothing assumed, C.Elab's `bw`), so one whose body
+// the IR holds whole is printed whole.
+@ cert_words s core b stubs b only ( Vec String ) take b bodies → String {
     : ( Slice u ) t ( slice_of_str core )
     : i n ( slice_len [u] t )
     : ~ String o ( string_with_cap + n / n 2 )
@@ -812,9 +815,28 @@ $ `util.nu`
                         : ( Vec i ) w1 ( vec_new [i] )
                         ( __wd_word t a z header 1 w1 )
                         = lib_call & & stubs >= ( vec_at [i] w1 0 ) 0 ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) called )
-                        ? & lib_call only { = lib_call ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) taken ) } {}
+                        // (AGORA-1305: with `only`, exactly the ones the term
+                        // takes in; reading library bodies, also those only a
+                        // library function it takes in calls)
+                        ? & & & stubs only >= ( vec_at [i] w1 0 ) 0 | bodies lib_call { = lib_call ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) taken ) } {}
                         = lib_a a
                         = keep F
+                        // (AGORA-1305) one the term takes in whose body the IR
+                        // holds whole (its flags say neither raw memory, 2,
+                        // nor a foreign function, 4: `__lib_body_whole`) is
+                        // printed as the program's own are, its statements
+                        // too: the term may translate it (C.Elab's
+                        // `bodyWholeB`)
+                        ? & & & bodies only lib_call lib_ok {
+                            : ( Vec i ) w6 ( vec_new [i] )
+                            ( __wd_word t a z header 6 w6 )
+                            : i fl ( __wd_natv t ( vec_at [i] w6 0 ) ( vec_at [i] w6 1 ) )
+                            : i rawbits ? < fl 0 6 & fl 6
+                            ? == rawbits 0 {
+                                = in_lib F
+                                = keep T
+                            } {}
+                        } {}
                     } {}
                     = in_fn T
                 } {
