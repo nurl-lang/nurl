@@ -1496,10 +1496,10 @@ theorem pack_sync_noCell {Γ Γ1 : Ctx} {F : List Var} {fs : List Nat} {te : Ty}
 
 /-- ... and an `Arc` holds no other closure: only a Sync or a bare one. -/
 theorem arcNew_fn {Γ Γ1 : Ctx} {F : List Var} {ms : List Nat} {q : Cross} {y : Var} {E : Entry}
-    (h : RhsT Γ F (.arcNew (.fn ms q) y) E Γ1) : q = .sync ∨ q = .bare := by
+    (h : RhsT Γ F (.arcNew (.fn ms q) y) E Γ1) : q = .sync ∨ q = .bare ∨ q = .lent := by
   cases h with
   | arcNew _ _ _ _ hc _ => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops, Ty.hasFn, Ty.holdsView]
-  | arcNewS _ _ _ _ _ _ _ _ hdf _ hc => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops, Ty.hasFn, Ty.holdsView]
+  | arcNewS _ _ _ _ _ _ _ _ hdf _ hc => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Cross.drops, Ty.hasFn]
 
 /-- h340 (`closure_sent_on_a_channel_captures_a_kept_handle`): a channel's
     element may hold a library handle (A3.5's second cut), so a closure sent on
@@ -2109,7 +2109,7 @@ theorem spawn_dyn_bound {P : Prog} {spawn : Nat → Bool} (hS : SpawnOK P spawn)
     Send and Sync) ... -/
 theorem arcNew_dyn {Γ Γ1 : Ctx} {F : List Var} {ms : List Nat} {b : TraitBound} {y : Var} {E : Entry}
     (h : RhsT Γ F (.arcNew (.fn ms b.cross) y) E Γ1) : b = .sendSync := by
-  rcases arcNew_fn h with hq | hq <;> cases b <;> first | rfl | cases hq
+  rcases arcNew_fn h with hq | hq | hq <;> cases b <;> first | rfl | cases hq
 
 /-- ... and a module global holds none but in an `Arc`, of a `: Send Sync`
     trait (A3.6: `Ty.sync`). -/
@@ -2300,15 +2300,16 @@ theorem callcE_send {P : Prog} {Γ Δ : Ctx} {F : List Var} {x c : Var} {j : Nat
   · exact Or.inl hq
   · exact Or.inr hd
 
-/-- ... so a `sync` or `bare` package's environment is never handed over: what
+/-- ... so a `sync`, `bare` or (AGORA-1319) `lent` package's environment is never handed over: what
     several threads may hold at once is changed by no call through it. -/
 theorem callcE_not_sync {P : Prog} {Γ Δ : Ctx} {F : List Var} {x c : Var} {j : Nat} {zs : List Var}
     {k : Stmt} {Ec : Entry} {ms : List Nat} {q : Cross} (hc : Γ c = some Ec) (hty : Ec.ty = .fn ms q)
-    (hq : q = .sync ∨ q = .bare) : ¬ StmtT P ξ Γ F (.callcE x c j zs k) Δ := fun h => by
+    (hq : q = .sync ∨ q = .bare ∨ q = .lent) : ¬ StmtT P ξ Γ F (.callcE x c j zs k) Δ := fun h => by
   have := callcE_send h hc hty
-  rcases hq with rfl | rfl <;> rcases this with h' | h' <;> exact absurd h' (by decide)
+  rcases hq with rfl | rfl | rfl <;> rcases this with h' | h' <;> exact absurd h' (by decide)
 
-/-- ... nor an `Arc`'s payload: an `Arc` holds only a `sync` or `bare` closure
+/-- ... nor an `Arc`'s payload: an `Arc` holds only a `sync`, `bare` or
+    (AGORA-1319, one viewing only itself, `ArcSelf`) `lent` closure
     (`arcNew_fn`). -/
 theorem callcE_not_arc {P : Prog} {Γ Δ Γ' Γ1 : Ctx} {F F' : List Var} {x c y : Var} {j : Nat}
     {zs : List Var} {k : Stmt} {Ec E : Entry} {ms : List Nat} {q : Cross}
@@ -2526,7 +2527,7 @@ theorem accum_codes : CodeOK accP [1] accEnv [0] [] := by
     method that changes the count is called only at `send` (a `sync` one is
     moved up first, `RhsT.moveUp`, and is then no `Arc`'s payload). -/
 theorem accum_fits (q : Cross) : q.Fits accEnv [] :=
-  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
+  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩
 
 /-- **The accumulator, typed through `callcE` on the owned closure**: its owner
     calls it, the environment handed over to the code, which adds one to the

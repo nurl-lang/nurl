@@ -101,7 +101,7 @@ theorem capsB_sound {Γ : Ctx} {F : List Var} {D : List Dep} {cs : List (Var × 
 /-- `Cross.Fits`, decided. -/
 def fitsB (q : Cross) (te : Ty) (cs : List (Var × PMode × Ty)) : Bool :=
   (q.views || (!te.holdsView && cs.isEmpty)) && (q.cells || !te.hasCell) && (q.shares || !te.hasArc) &&
-    (q.drops || !te.holdsDtor) && (q.views || !te.hasGuard) && (q != .lent || te.lentEnv)
+    (q.drops || !te.holdsDtor) && (q.views || !te.hasGuard) && (q != .lent || (te.lentEnv && cs.isEmpty))
 
 theorem fitsB_sound {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : fitsB q te cs = true) :
     Cross.Fits q te cs := by
@@ -125,7 +125,7 @@ theorem fitsB_sound {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : 
     · exact h5
   · rcases h6 with h6 | h6
     · subst hq; simp at h6
-    · exact h6
+    · exact ⟨h6.1, by simpa using h6.2⟩
 
 /-- A closure literal's class (AGORA-1020): the one its interface declares,
     where that fits the environment, else `any`. A2's `pack` takes any

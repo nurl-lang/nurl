@@ -4398,7 +4398,7 @@ theorem hasFn_holdsView {t : Ty} (h : t.hasFn = true) : t.holdsView = true := by
     simp only [Ty.hasFn, Bool.or_eq_true] at h
     simp only [Ty.holdsView, Bool.or_eq_true]
     exact h.imp iha ihb
-  | fn _ _ => exact h
+  | fn _ q => cases q <;> simp_all [Ty.hasFn, Ty.holdsView]
   | arc t _ => cases h
   | lk t ih => exact ih h
   | cell t ih => exact ih h
@@ -4424,6 +4424,29 @@ theorem Cross.Fits.send {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (
   cases hf : te.hasFn
   · rfl
   · rw [hasFn_holdsView hf] at hv; cases hv
+
+/-- AGORA-1319: a `lent` environment holds no closure that captures by name. -/
+theorem Ty.lentEnv_noFn {t : Ty} (h : t.lentEnv = true) : t.hasFn = false := by
+  induction t with
+  | prod a b iha ihb =>
+    simp only [Ty.lentEnv, Bool.and_eq_true] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | sum a b iha ihb =>
+    simp only [Ty.lentEnv, Bool.and_eq_true] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | slice t ih => simp only [Ty.lentEnv] at h; simp only [Ty.hasFn]; exact ih h
+  | fn _ q => cases q <;> simp_all [Ty.lentEnv, Ty.hasFn]
+  | _ => simp_all [Ty.lentEnv, Ty.hasFn]
+
+/-- A3.5b, AGORA-1319: a closure whose type holds no closure that captures
+    by name (a Send one's, or a `lent` one's) captures nothing by name, and
+    its environment holds no such closure. -/
+theorem Cross.Fits.noFn {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} {ms : List Nat}
+    (h : q.Fits te cs) (hf : (Ty.fn ms q).hasFn = false) : te.hasFn = false ∧ cs = [] := by
+  cases q with
+  | any => simp [Ty.hasFn] at hf
+  | lent => exact ⟨Ty.lentEnv_noFn h.lent, h.lent_cs⟩
+  | _ => obtain ⟨_, h2, h3⟩ := h.send rfl; exact ⟨h2, h3⟩
 
 /-- A3.5b: an environment that may hold views is a closure's whose type says
     it may. -/

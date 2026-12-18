@@ -110,7 +110,7 @@ run_cmd liftTermElabM do
     ("nurl_eprint_int", ``B.nurlEprintIntOp), ("nurl_eprintln_int", ``B.nurlEprintlnIntOp),
     ("nurl_str_int", ``B.nurlStrIntOp), ("nurl_str_to_int", ``B.nurlStrToIntOp),
     ("nurl_str_float", ``B.nurlStrFloatOp), ("nurl_argv_get", ``B.nurlArgvGetOp),
-    ("nurl_argv_count", ``B.nurlArgvCountOp), ("nurl_is_nan", ``B.nurlIsNanOp), ("nurl_is_inf", ``B.nurlIsInfOp), ("slice_of_str", ``B.sliceOfStrOp),
+    ("nurl_argv_count", ``B.nurlArgvCountOp), ("nurl_is_nan", ``B.nurlIsNanOp), ("nurl_is_inf", ``B.nurlIsInfOp), ("nurl_str_get", ``B.nurlStrGetOp), ("slice_of_str", ``B.sliceOfStrOp),
     ("nurl_read_file", ``B.nurlReadFileOp), ("nurl_read_line", ``B.nurlReadLineOp), ("puts", ``B.putsOp)]
   let mut l ← whnf (mkConst ``B.summaryTable)
   let mut proved : Nat := 0
