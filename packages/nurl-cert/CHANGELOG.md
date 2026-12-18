@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-18
+
+Requires NURL 0.104.0: its `formal/` holds C.Elab's rules below.
+
+### Added
+
+- **A struct holding a slice of numbers is translated** (for AGORA-1187). A slice field (`[i`, `{ T*, i64 }`) in a struct of the program's own is A2's `.vec .int`. The struct owns its own buffer: nurlc copies a binding into a literal (`__nurl_clone_sl`) and releases the copy with the struct. A struct literal given a slice literal's binding copies it in, element by element (`__copy_loop`), and the binding keeps its own buffer. The struct is read by its slice's length (`. . p xs length`, the field lent through the pairs, `.len`), and its slice may be handed to a function that only reads it as a view. C.Elab mirrors the rule (`numSliceFldB` in `tyR` and `dtorU`, `fieldVarS`, `sliceBind`, `argsS`).
+- **A field of a field is read**: the place `v0/o/b` (`. . q o b`) is walked a field at a time, each through its own struct's pairs (`__field_temp`, C.Elab's `fieldWalk`/`fieldPathTemp`/`placeTy`). Before, any nested place was refused ("nested field …", or "the field … moved or copied").
+- **An option's or a result's match whose second arm is `_`** (`T v → v _ → 0`) takes `_` for the variant the first arm does not name, which binds no payload (C.Elab's `goOmatch`). Before, it was refused ("match arms ['T', '_']").
+
+### Changed
+
+- **enigma is proved, every function** (6 of 6; M.safe, M.leak and N.cap proved). Before, the program was unsupported ("type %{ i64*, i64 }"). Its term is the translator's: C.Elab takes no recursive enum yet (its `N` holds a `Box N`).
+- **A call of a library function the translation left out names why.** It now reads "call of X, left out of the program: <the stub's refusal>", e.g. "stub: a library function handed a closure" for `mcp_server_serve_stdio`. Before, it read only "call of X, not in the program", which hid the cause (`TlMod.exclwhy`).
+
+New tests:
+- `tests/struct_holding_a_slice_of_numbers.nu`: every function proved, the kernel's own term.
+- `tools/ncore/elab/struct_holding_a_slice_of_numbers.nu` and `tools/ncore/elab/field_of_a_field_read.nu`: each matched by `elab_parity`.
+- The suite also certifies `examples/enigma.nu`, with every function proved.
+
 ## [0.11.0] — 2026-12-18
 
 Requires NURL 0.104.0: its `formal/` (C.Elab's rules below, `B.string_get_refines`, the `rand_hex_str` row), its nurlc (a file-private helper later in its file read as safe code) and its standard library (`uuid_parse` through `slice_byte`).

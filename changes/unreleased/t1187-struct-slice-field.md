@@ -1,0 +1,4 @@
+### Added
+
+- **nurl-cert 0.12.0 certifies a struct holding a slice of numbers, a field of a field, and an option's or a result's match with a `_` arm** (for AGORA-1187). A slice field of a struct of the program's own is the struct's own buffer, A2's `.vec .int`, because nurlc copies a binding stored into a literal. A struct literal given a slice literal's binding copies it in. The field's length is read, and the field may be handed to a function that only reads it as a view. A nested place (`. . q o b`) is read a field at a time. `_` beside `T` (or `F`) is the other variant's arm. C.Elab mirrors each rule (`formal/C/Elab.lean`), and `elab_parity` reports 0 differences. `examples/enigma.nu` goes from unsupported to every function proved.
+- **nurl-cert names why a library function was left out** of a translation: "call of X, left out of the program: <its stub's refusal>". Before, the message was "call of X, not in the program".

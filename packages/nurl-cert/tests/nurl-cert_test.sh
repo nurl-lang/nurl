@@ -2409,6 +2409,28 @@ if [ "$crc" = 0 ] && head -1 "$NC/uug.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/uuidgen.cert/manifest.json"
 then ok "uuidgen: no function assumed, M.safe, M.leak and N.cap proved (AGORA-1327)"
 else bad "uuidgen fully proved (AGORA-1327, certify rc $crc)"; head -3 "$NC/uug.out"; fi
+# (AGORA-1187) A struct holding a slice of numbers: its literal given a
+# slice literal's binding, which nurlc copies in, so the struct owns a
+# buffer of its own (A2's `.vec .int` field); read by a field of a field,
+# by its slice's length, and by its slice handed to a function reading a
+# view; a result matched by `T` and `_`. Every function proved, the
+# kernel's own term (before: "type %{ i64*, i64 }").
+cp packages/nurl-cert/tests/struct_holding_a_slice_of_numbers.nu "$NC/"
+"$C" certify "$NC/struct_holding_a_slice_of_numbers.nu" "${CA[@]}" > "$NC/shs.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/shs.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/shs.out" && grep -q "M.leak proved" "$NC/shs.out" \
+    && grep -q "term: Cert.elab" "$NC/shs.out" && ! grep -q "assumed: " "$NC/shs.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/struct_holding_a_slice_of_numbers.cert/manifest.json"
+then ok "a struct holding a slice of numbers: the struct's own copy, every function proved (AGORA-1187)"
+else bad "a struct holding a slice of numbers (AGORA-1187, certify rc $crc)"; head -3 "$NC/shs.out"; fi
+# (AGORA-1187) enigma: the same struct shape, a recursive enum in a Box
+# and literal arms; every function proved (its term the translator's:
+# C.Elab takes no recursive enum yet). Before: unsupported.
+cp examples/enigma.nu "$NC/"
+"$C" certify "$NC/enigma.nu" "${CA[@]}" > "$NC/eng.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/eng.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/eng.out" && ! grep -q "assumed: " "$NC/eng.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/enigma.cert/manifest.json"
+then ok "enigma: every function proved (AGORA-1187)"
+else bad "enigma fully proved (AGORA-1187, certify rc $crc)"; head -3 "$NC/eng.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a
