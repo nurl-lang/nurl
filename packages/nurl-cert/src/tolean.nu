@@ -6464,13 +6464,56 @@ $ `coreir.nu`
 // (AGORA-1284) Does `f`'s summary record a way its result may come from a
 // parameter (C.Elab's `staticDepKeys` but `retdyn`)?
 @ __lends_any TlMod m s f → b {
-    : ( Vec String ) dk ( string_split ( string_from `ret_alias lsrc lkind retlend retpart retptr retpass retread retclo retcap retcloeff ret_borrow vcopies` ) ` ` )
-    : ~ i k 0
-    ~ < k ( vec_len [String] dk ) {
-        ? ( __shas m f ( string_data ( vec_at [String] dk k ) ) ) { ^ T } {}
-        = k + k 1
-    }
-    ^ F
+    ? ( __shas m f `ret_alias` ) { ^ T } {}
+    ? ( __shas m f `lsrc` ) { ^ T } {}
+    ? ( __shas m f `lkind` ) { ^ T } {}
+    ? ( __shas m f `retlend` ) { ^ T } {}
+    ? ( __shas m f `retpart` ) { ^ T } {}
+    ? ( __shas m f `retptr` ) { ^ T } {}
+    ? ( __shas m f `retpass` ) { ^ T } {}
+    ? ( __shas m f `retread` ) { ^ T } {}
+    ? ( __shas m f `retclo` ) { ^ T } {}
+    ? ( __shas m f `retcap` ) { ^ T } {}
+    ? ( __shas m f `retcloeff` ) { ^ T } {}
+    ? ( __shas m f `ret_borrow` ) { ^ T } {}
+    ^ ( __shas m f `vcopies` )
+}
+
+// (AGORA-1187) Are `f`'s ways to its result from a parameter (__lends_any)
+// only a parameter it takes over (`sink`): `ret_alias` or `retlend` present,
+// each one present naming one parameter of program function `p` taken
+// `sink` (its flag 4), and no other key? Handing back what it took over is
+// a move, not a lend: the answer is owned on every call, also where nurlc
+// calls it owned or lent per call (`retdyn`: truncate_for_model's `^ src`
+// beside a fresh String). A per-call answer naming neither key is not this:
+// its lend may come from elsewhere. (C.Elab, stricter, takes no such
+// function: it answers no term.)
+@ __lends_sink_only TlMod m i p s f → b {
+    : b ha ( __shas m f `ret_alias` )
+    : b hl ( __shas m f `retlend` )
+    ? ! | ha hl { ^ F } {}
+    ? ( __shas m f `lsrc` ) { ^ F } {}
+    ? ( __shas m f `lkind` ) { ^ F } {}
+    ? ( __shas m f `retpart` ) { ^ F } {}
+    ? ( __shas m f `retptr` ) { ^ F } {}
+    ? ( __shas m f `retpass` ) { ^ F } {}
+    ? ( __shas m f `retread` ) { ^ F } {}
+    ? ( __shas m f `retclo` ) { ^ F } {}
+    ? ( __shas m f `retcap` ) { ^ F } {}
+    ? ( __shas m f `retcloeff` ) { ^ F } {}
+    ? ( __shas m f `ret_borrow` ) { ^ F } {}
+    ? ( __shas m f `vcopies` ) { ^ F } {}
+    ? ha { ? ! ( __sink_param m p ( __sval m f `ret_alias` `` ) ) { ^ F } {} } {}
+    ? hl { ? ! ( __sink_param m p ( __sval m f `retlend` `` ) ) { ^ F } {} } {}
+    ^ T
+}
+
+// (AGORA-1187) Is the summary value `v` one parameter of program function
+// `p`, a digit, taken `sink` (its flag 4)? (__lends_sink_only)
+@ __sink_param TlMod m i p s v → b {
+    ? ! & == ( nurl_str_len v ) 1 ( __isdig v ) { ^ F } {}
+    : i j ( __pint v )
+    ^ & < j ( __np m p ) != 0 & ( __vflags m p j ) 4
 }
 
 // (AGORA-1105) lends_whole: does `f` hand back, on every call, a parameter
@@ -8989,7 +9032,9 @@ $ `coreir.nu`
     // (AGORA-1286) …unless it is read through an owner cell its caller
     // hands it (A2/DynCell.lean): the fresh answer goes into the cell, and
     // the result lends the cell's payload or the parameters `lkind` names
-    ? & & rost | bor ( __lends_any m name ) ! . t dcell {
+    // (AGORA-1187: a parameter taken over handed back is moved, not lent)
+    : b sinko ( __lends_sink_only m p name )
+    ? & & rost | bor & ( __lends_any m name ) ! sinko ! . t dcell {
         ^ @ !v String { F ( __u m p `a result owned or lent per call` ) }
     } {}
     // (the lend of stage 2a: per call, no answer handing over storage;
@@ -9018,7 +9063,8 @@ $ `coreir.nu`
         ^ @ !v String { F ( __u m p `a slice handed back pointing into no parameter` ) }
     } {}
     : b lslice & sres ( __shas m name `retlend` )
-    : b vialk | | ( __shas m name `ret_alias` ) lslice rdyn
+    // (AGORA-1187: …nor here, __lends_sink_only)
+    : b vialk & ! sinko | | ( __shas m name `ret_alias` ) lslice rdyn
     ? & & | vialk rp ! bor . t res_own {
         // (AGORA-1105) a result that hands back a parameter, or a part of
         // one, on every call (`lkind`, a digit per parameter: 0 never, 1
@@ -9084,7 +9130,7 @@ $ `coreir.nu`
     // (AGORA-1187) a stub's raw text pointing into parameters nurlc names
     // (`retptr`): a view of each one, its handle, buffer and insides alike
     // (__rptr_lends, C.Elab's rptrLends)
-    : ( Vec i ) rpl ? & & & & & bor ! check_locals | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ! vcopy ( __rptr_lends m t p name np ) ( vec_new [i] )
+    : ( Vec i ) rpl ? & & & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub ! vcopy ( __rptr_lends m t p name np ) ( vec_new [i] )
     ? > ( vec_len [i] rpl ) 0 {
         = g_tl_rptr T
         = . t res_ty ( string_from `(.slice .int)` )
@@ -9095,6 +9141,10 @@ $ `coreir.nu`
             ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data js ) ) )
             ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data js ) ) )
             ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data js ) ) )
+            ? check_locals {
+                ( vec_push [String] . t lends ( __f1 `(%, .share)` ( string_data js ) ) )
+                ( vec_push [String] . t lends ( __f1 `(%, .own)` ( string_data js ) ) )
+            } {}
             = j + j 1
         }
         ^ @ !v String { T }
@@ -9241,6 +9291,10 @@ $ `coreir.nu`
     ? & > ( string_len ch ) 0 ! ( __eq ( __vtyd m . t p i `` ) `i8*` ) {
         : String vl \ ( __vlean m t i )
         ? ( __sw ( string_data vl ) `(.vec` ) { ^ ( __ok ( __f1 `(.inout %)` ( string_data ch ) ) ) } {}
+        // (AGORA-1187) a recursive value changed in place (a `Json` that
+        // json_arr_push pushes into): the caller's owner, taken `inout`, as
+        // a `Vec` is (C.Elab, stricter, takes no recursive type)
+        ? ( __sw ( string_data vl ) `(.mus ` ) { ^ ( __ok ( __f1 `(.inout %)` ( string_data ch ) ) ) } {}
     } {}
     ^ ( __ok ( string_from `.inp` ) )
 }
@@ -9975,8 +10029,9 @@ $ `coreir.nu`
 // AGORA-1293: per function of the IR, may its body, as nurlc wrote it, call
 // a closure: a `callind` line of its own (`__cf_callind`), or a call of a
 // function that may (a library function that hands a closure on to one
-// that runs it, `heap_free_with` to `vec_each`)? The least such set, round
-// by round until a round adds nothing.
+// that runs it, `heap_free_with` to `vec_each`)? The least such set: each
+// call read once (callee and caller), the callers grouped by callee, and
+// each function found to call one marks its callers in turn.
 @ __clo_callers CoreIR ir → ( Vec b ) {
     : i nall ( vec_len [CoreFn] . ir fns )
     : ( HashMap String i ) ix ( map_new [String i] )
@@ -9988,37 +10043,79 @@ $ `coreir.nu`
         ( vec_push [b] out ( __cf_callind fn ) )
         = k + k 1
     }
-    : ~ b grew T
-    : ~ i rounds 0
-    ~ & grew <= rounds nall {
-        = grew F
-        = rounds + rounds 1
-        = k 0
-        ~ < k nall {
-            ? ! ( vec_at [b] out k ) {
-                : CoreFn fn ( vec_at [CoreFn] . ir fns k )
-                : i nl - ( vec_len [i] . fn wstart ) 1
-                : ~ b hit F
-                : ~ i l 0
-                ~ & ! hit < l nl {
-                    : i nw ( core_nwords fn l )
-                    : ~ i j 0
-                    ~ & ! hit < + j 1 nw {
-                        ? ( __eq ( core_word fn l j ) `call` ) {
-                            : i g ( __mget ix ( core_word fn l + j 1 ) )
-                            ? & >= g 0 ( vec_at [b] out g ) { = hit T } {}
-                        } {}
-                        = j + j 1
-                    }
-                    = l + l 1
-                }
-                ? hit {
-                    : b _s ( vec_set [b] out k T )
-                    = grew T
+    // each call of a function of the IR: its callee and its caller
+    : ( Vec i ) eg ( vec_new [i] )
+    : ( Vec i ) ek ( vec_new [i] )
+    = k 0
+    ~ < k nall {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        : i nl - ( vec_len [i] . fn wstart ) 1
+        : ~ i l 0
+        ~ < l nl {
+            : i nw ( core_nwords fn l )
+            : ~ i j 0
+            ~ < + j 1 nw {
+                ? ( __eq ( core_word fn l j ) `call` ) {
+                    : i g ( __mget ix ( core_word fn l + j 1 ) )
+                    ? >= g 0 { ( vec_push [i] eg g ) ( vec_push [i] ek k ) } {}
                 } {}
-            } {}
-            = k + k 1
+                = j + j 1
+            }
+            = l + l 1
         }
+        = k + k 1
+    }
+    // the callers grouped by callee: callee g's are at [at g, at g+1) of `by`
+    : i ne ( vec_len [i] eg )
+    : ( Vec i ) at ( vec_new [i] )
+    = k 0
+    ~ <= k nall { ( vec_push [i] at 0 ) = k + k 1 }
+    : ~ i e 0
+    ~ < e ne {
+        : i g1 + ( vec_at [i] eg e ) 1
+        : b _c ( vec_set [i] at g1 + ( vec_at [i] at g1 ) 1 )
+        = e + e 1
+    }
+    = k 0
+    ~ < k nall {
+        : b _p ( vec_set [i] at + k 1 + ( vec_at [i] at + k 1 ) ( vec_at [i] at k ) )
+        = k + k 1
+    }
+    : ( Vec i ) fill ( vec_new [i] )
+    : ( Vec i ) by ( vec_new [i] )
+    = k 0
+    ~ < k nall { ( vec_push [i] fill ( vec_at [i] at k ) ) = k + k 1 }
+    = e 0
+    ~ < e ne { ( vec_push [i] by 0 ) = e + e 1 }
+    = e 0
+    ~ < e ne {
+        : i g ( vec_at [i] eg e )
+        : i q ( vec_at [i] fill g )
+        : b _b ( vec_set [i] by q ( vec_at [i] ek e ) )
+        : b _f ( vec_set [i] fill g + q 1 )
+        = e + e 1
+    }
+    // from each function found to call a closure, its callers in turn
+    : ( Vec i ) work ( vec_new [i] )
+    = k 0
+    ~ < k nall {
+        ? ( vec_at [b] out k ) { ( vec_push [i] work k ) } {}
+        = k + k 1
+    }
+    : ~ i w 0
+    ~ < w ( vec_len [i] work ) {
+        : i g ( vec_at [i] work w )
+        : ~ i q ( vec_at [i] at g )
+        : i qe ( vec_at [i] at + g 1 )
+        ~ < q qe {
+            : i c ( vec_at [i] by q )
+            ? ! ( vec_at [b] out c ) {
+                : b _s ( vec_set [b] out c T )
+                ( vec_push [i] work c )
+            } {}
+            = q + q 1
+        }
+        = w + w 1
     }
     ^ out
 }
@@ -10883,6 +10980,28 @@ $ `coreir.nu`
     ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify rvalue %` rw ) ) ) }
 }
 
+// (AGORA-1187) Is `ty` a data enum met inside itself (a recursive one, the
+// translation's `.mus`: `Json`)? (C.Elab, stricter, takes no recursive
+// type: it answers no term.)
+@ __rec_enum TlMod m s ty → b {
+    // (a named type alone; the standard library's String and Vec are none)
+    ? | | ! ( __sw ty `%` ) ( __eq ty `%String` ) ( __sw ty `%Vec__` ) { ^ F } {}
+    : i k ( __denum m ty )
+    ? < k 0 { ^ F } {}
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    : i n ( vec_len [String] . ct vtys )
+    : String inner ( string_from `__` )
+    ( string_push_str inner ( string_data ( __from ty 1 ) ) )
+    : ~ i j 0
+    ~ < j n {
+        // (itself, or inside a type argument: `%Vec__Json`)
+        : s vt ( string_data ( vec_at [String] . ct vtys j ) )
+        ? | ( __eq vt ty ) ( __ew vt ( string_data inner ) ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 // (AGORA-1298) Does library function `p` change nothing through a borrow:
 // its summary finished its body, no element's buffer moves (no
 // `ireallocs`), and every parameter it changes, reallocates, drops elements
@@ -10906,7 +11025,8 @@ $ `coreir.nu`
             ? ! ( __isdig iw ) { ^ F } {}
             : i ij ( __pidx iw )
             ? | < ij 0 >= ij ( __np m p ) { ^ F } {}
-            ? ! ( __eq ( __vtyd m p ij `` ) `i8*` ) { ^ F } {}
+            : s ity ( __vtyd m p ij `` )
+            ? ! ( __eq ity `i8*` ) { ? ! ( __rec_enum m ity ) { ^ F } {} } {}
             = ik + ik 1
         }
     } {}
@@ -10925,7 +11045,11 @@ $ `coreir.nu`
             : s ty ( __vtyd m p j `` )
             // (AGORA-1187: or raw text, which no code changes through: what
             // the summary names changed is what holds the view, __mode)
-            ? ! | | ( __eq ty `%String` ) ( __eq ty `i8*` ) & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) ) { ^ F } {}
+            // (…or a recursive data enum, taken `inout` (__mode): changed as
+            // the caller's owner)
+            ? ! | | ( __eq ty `%String` ) ( __eq ty `i8*` ) & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) ) {
+                ? ! ( __rec_enum m ty ) { ^ F } {}
+            } {}
             = k + k 1
         }
         = q + q 1

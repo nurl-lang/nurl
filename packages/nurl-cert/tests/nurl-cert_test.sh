@@ -2178,14 +2178,15 @@ then ok "examples/showcase.nu: every function proved (AGORA-1187)"
 else bad "examples/showcase.nu (AGORA-1187, certify rc $crc)"; head -3 "$NC/showcase.out"; fi
 # (AGORA-1187) A library function handing back raw text that points into
 # its argument (json_str_data: nurlc's `retptr=0`, the walk naming no view):
-# assumed by a stub whose result views the argument whole (its handle,
-# buffer and insides), the program accepted, conditionally (before: the
-# stub refused, its callers with it).
+# its body, translated, lends a view of the argument at each kind a call's
+# result composes, so the checker accepts it and nothing is assumed: every
+# function proved (before: assumed by a stub viewing the argument whole,
+# the program accepted conditionally; before that, refused).
 printf '$ `stdlib/ext/json.nu`\n@ main → i {\n    : Json j @ Json { JStr ( string_from `hi` ) }\n    : s d ( json_str_data j )\n    ^ - ( nurl_str_len d ) 2\n}\n' > "$NC/jsd.nu"
 "$C" certify "$NC/jsd.nu" "${CA[@]}" > "$NC/jsd.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/jsd.out" | grep -q "^accepted" \
-    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if "assumed-fn:json_str_data" in p else 1)' "$NC/jsd.cert/manifest.json"
-then ok "raw text pointing into an argument (json_str_data): assumed by a stub (AGORA-1187)"
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=[x for c in m["claims"] if c["id"]=="M.safe" for x in c["premises"]]; sys.exit(0 if not any(x.startswith("assumed-fn:") for x in p) and all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/jsd.cert/manifest.json"
+then ok "raw text pointing into an argument (json_str_data): its body translated, every function proved (AGORA-1187)"
 else bad "raw text pointing into an argument (AGORA-1187, certify rc $crc)"; head -3 "$NC/jsd.out"; fi
 # (AGORA-1303) A library function that only runs the closure it is handed
 # (`invoke_only`: vec_each, vec_fold) is assumed by a stub naming the
@@ -2447,6 +2448,19 @@ if [ "$crc" = 0 ] && head -1 "$NC/fnd.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" and f.get("join_path")=="conditional" and f.get("make_literal_matcher")=="unsupported" else 1)' "$NC/find.cert/manifest.json"
 then ok "find: accepted, conditionally; a lent Regex pushed as a share of its own (AGORA-1187)"
 else bad "find accepted (AGORA-1187, certify rc $crc)"; head -3 "$NC/fnd.out"; fi
+# (AGORA-1187) claude_agent: certified, conditionally. json_arr_push and
+# json_obj_set change the Json they are handed in place: their caller's
+# owner, taken `inout`, no change through a borrow, so the message
+# builders and run_tool are no through-changing functions. input_str's
+# raw text points into its Json parameter (`retptr`: a view of it, every
+# kind a call's result composes); truncate_for_model hands back the
+# String it takes over (`sink`), a move, owned (before: unsupported).
+cp examples/claude_agent.nu "$NC/"
+"$C" certify "$NC/claude_agent.nu" "${CA[@]}" > "$NC/cag.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/cag.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="conditional" for n in ("main","input_str","truncate_for_model")) else 1)' "$NC/claude_agent.cert/manifest.json"
+then ok "claude_agent: accepted, conditionally; Json changed in place inout, input_str's view, truncate_for_model's move (AGORA-1187)"
+else bad "claude_agent accepted (AGORA-1187, certify rc $crc)"; head -3 "$NC/cag.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a
