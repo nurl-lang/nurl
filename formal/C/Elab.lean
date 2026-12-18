@@ -1027,6 +1027,25 @@ def indexOfW : List W → W → Option Nat
     32 it is refused (`nestOpt` below). -/
 def tyFuel : Nat := 32
 
+/-- (AGORA-1187) Is IR type text `cs` a slice of numbers, `{ T*, i64 }`, T
+    a number or an enum of numbers with no destructor (`__num_slice_ty`;
+    `numSliceB`'s rule, read with the types `tyR` has: an enum of numbers is
+    one of the program's structs' names, stricter)? As a struct's field it
+    is the struct's own buffer, a copy (`__dtor_field_ty`): `.vec .int`. -/
+def numSliceFldB (tyls : List (List W)) (dts : List (W × Option Nat)) (cs : List Nat) : Bool :=
+  match cs with
+  | 123 :: 32 :: r =>
+    let sfx : List Nat := [42, 44, 32, 105, 54, 52, 32, 125]
+    r.length ≥ sfx.length && r.drop (r.length - sfx.length) == sfx &&
+      (let el := r.take (r.length - sfx.length)
+       intTyB el || match el with
+         | 37 :: _ => structNameB el && scalarEnumB tyls (encB el) && !(dts.any (·.1 == encB el))
+         | _ => false)
+  | _ => false
+
+example : numSliceFldB [] [] (bytesOf "{ i64*, i64 }") = true ∧
+    numSliceFldB [] [] (bytesOf "{ i8**, i64 }") = false := by decide +kernel
+
 /-- A type of the subset as A2's (`__lean_ty`), types inside it included:
     a number; a buffer of numbers (`i8*`, `%String`, a `Vec` of numbers);
     a `Vec` of raw text; a `Slice` of numbers; an option of such a type
@@ -1125,9 +1144,13 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
             | some [(_, ft)] =>
               if ft == kI8p then (if libTyB tyls t then none else some (.slice .int))
               else tyR tyls dts f (t :: exp) ft
+            -- (AGORA-1187: a slice of numbers in a struct of the program's
+            -- own is the struct's own buffer, `.vec .int`, `numSliceFldB`)
             | some fs@(_ :: _ :: _) =>
               if (fs.any (·.2 == kI8p) && libTyB tyls t) || !nodupB (fs.map (·.1)) then none
-              else (fs.mapM fun p => if p.2 == kI8p then some (.slice .int) else tyR tyls dts f (t :: exp) p.2).map envTy
+              else (fs.mapM fun p => if p.2 == kI8p then some (.slice .int)
+                else if !libTyB tyls t && numSliceFldB tyls dts (wordOf p.2) then some (.vec .int)
+                else tyR tyls dts f (t :: exp) p.2).map envTy
             | _ => none
         | _ => none
 
@@ -1154,7 +1177,8 @@ def CloTab.dtorF (cl : CloTab) (t : W) : Option Nat := (cl.dts.find? (·.1 == t)
     Stricter: a closure in a field (the translator takes one in a struct of
     one field), a field of `%str`, fields whose names repeat. -/
 def dtorU (tyls : List (List W)) (dts : List (W × Option Nat)) (t : W) : Option Ty :=
-  let fld (ft : W) : Option Ty := if ft == kI8p then some (.slice .int) else tyR tyls dts tyFuel [t] ft
+  let fld (ft : W) : Option Ty := if ft == kI8p then some (.slice .int)
+    else if numSliceFldB tyls dts (wordOf ft) then some (.vec .int) else tyR tyls dts tyFuel [t] ft
   match fieldsOf tyls t with
   | some [(_, ft)] => (fld ft).map (.prod · .int)
   | some fs@(_ :: _ :: _) =>
@@ -3131,10 +3155,68 @@ def sndChain : Nat → Nat → M (List (Nat × Rhs) × Nat)
     let (pre, y) ← sndChain q x
     pure ((x, .snd cur) :: pre, y)
 
+/-- A word's bytes cut at each `/`. -/
+def splitSlGo : List Nat → List Nat → List (List Nat)
+  | [], acc => [acc.reverse]
+  | b :: r, acc => if b == 47 then acc.reverse :: splitSlGo r [] else splitSlGo r (b :: acc)
+
+def splitSl (cs : List Nat) : List (List Nat) := splitSlGo cs []
+
+example : splitSl [118, 48, 47, 97, 47, 98] = [[118, 48], [97], [98]] := by decide +kernel
+
+/-- (AGORA-1187) The fields of a nested place, from the struct `bt` the
+    variable `cur` holds (`__field_temp`'s walk): each read through its own
+    struct's pairs, `.snd` steps then a `.fst`, into fresh variables.
+    Stricter than the translator: every struct on the way is one of the
+    program's of two fields or more, its field read by name, of no
+    destructor type. -/
+def fieldWalk (c : Ctx) : Nat → W → List (List Nat) → M (List (Nat × Rhs) × Nat)
+  | cur, _, [] => pure ([], cur)
+  | cur, bt, f :: rest => do
+    if !structNameB (wordOf bt) || c.cl.dts.any (·.1 == bt) then M.fail
+    let fs ← M.lift (fieldsOf c.cl.tyls bt)
+    if fs.length < 2 then M.fail
+    let i ← M.lift (indexOf (fs.map (·.1)) (encB f))
+    let ft ← M.lift (nth? fs i)
+    let (pre, y) ← sndChain i cur
+    let (pre, y) ← (if i + 1 < fs.length then do
+        let x ← M.fresh
+        pure (pre ++ [(x, .fst y)], x)
+      else pure (pre, y))
+    let (pre2, z) ← fieldWalk c y ft.2 rest
+    pure (pre ++ pre2, z)
+
+/-- (AGORA-1187) A nested place `v<k>/f/g…` read into a temporary
+    (`__field_temp`, `fieldWalk`). -/
+def fieldPathTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) :=
+  match splitSl (wordOf w) with
+  | (118 :: ds@(_ :: _)) :: fs@(_ :: _ :: _) => do
+    let k ← M.lift (digitsN ds 0)
+    if idMax < k then M.fail
+    let bt ← M.lift ((lastVar c.rvars k).map (·.2.2.2))
+    fieldWalk c (c.var k) bt fs
+  | _ => M.fail
+
+/-- (AGORA-1187) The IR type of a place (`__vty_place`): a variable's, or
+    its fields', each looked up by name in its struct's `ty` line. -/
+def placeTy (c : Ctx) (w : W) : Option W :=
+  match splitSl (wordOf w) with
+  | (118 :: ds@(_ :: _)) :: fs => do
+    let k ← digitsN ds 0
+    if idMax < k then none
+    let bt ← (lastVar c.rvars k).map (·.2.2.2)
+    fs.foldlM (fun t f => do
+      let flds ← fieldsOf c.cl.tyls t
+      let i ← indexOf (flds.map (·.1)) (encB f)
+      (nth? flds i).map (·.2)) bt
+  | _ => none
+
 /-- A field read into a temporary through the pairs (`__field_temp`): the
     bindings it needs (each fresh), and the variable holding the field (a
-    struct of one field is its field: its variable). -/
+    struct of one field is its field: its variable). (AGORA-1187) A nested
+    place: `fieldPathTemp`. -/
 def fieldTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) := do
+  if ((wordOf w).filter (· == 47)).length ≥ 2 then fieldPathTemp c w else
   let (b, i, n, _, _) ← M.lift (fieldAt c.cl c.rvars w)
   if n == 1 then pure ([], c.var b)
   else do
@@ -3675,6 +3757,13 @@ def copyNeed (c : Ctx) (dest y : Nat) : Bool :=
 
 def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × Stmt)) := do
   let y ← M.lift (vref op)
+  -- (AGORA-1187) a slice literal's binding given to a struct literal's
+  -- field of a slice of numbers: copied in (`__field_var`, nurlc's
+  -- __nurl_clone_sl); the binding keeps its own buffer
+  if c.slo.contains y && numSliceB c.cl (wordOf (tyD c.rvars y kEmpty)) then do
+    let cv ← M.fresh
+    let lp ← copyLoop cv (c.var y) .int
+    return (cv, [(cv, .new .int, lp)])
   if !copyNeed c dest y then
     if mvGate c dest y then mvOperandS c dest y else pure (c.var y, [])
   else match c.ty y with
@@ -3755,11 +3844,27 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
     | none =>
     -- (step 7) a field's value: a number, read through the pairs; a
     -- field that owns would move out of its struct, which A2 does only
-    -- by `unpair` (the translator refuses it)
-    match fieldAt c.cl c.rvars w with
-    | some (_, _, _, _, ft) => if intTy ft then do
+    -- by `unpair` (the translator refuses it). (AGORA-1187) A nested
+    -- place's too (`placeTy`), and the length of a field that is a slice
+    -- of numbers, the struct's own buffer, lent through the pairs.
+    let cs := wordOf w
+    let sfx : List Nat := [47, 108, 101, 110, 103, 116, 104]
+    let isLen := cs.length ≥ sfx.length && cs.drop (cs.length - sfx.length) == sfx
+    let place := if isLen then encB (cs.take (cs.length - sfx.length)) else w
+    -- (a field of its own named `length` is that field: the whole place
+    -- first)
+    match placeTy c w with
+    | some ft =>
+      if intTy ft then do
         let (pre, x) ← fieldTemp c w
         pure (pre, .expr (.var x))
+      else M.fail
+    | none =>
+    match placeTy c place with
+    | some ft =>
+      if isLen && hasSlash place && numSliceB c.cl (wordOf ft) then do
+        let (pre, x) ← fieldTemp c place
+        pure (pre, .expr (.len x))
       else M.fail
     | none => M.fail
   else match vref w with
@@ -4362,9 +4467,8 @@ def asgTerm (c : Ctx) (y : Nat) (more : List W) (pre : List (Nat × Rhs)) (rv : 
 
 /-- `let k r` whose value is returned at once: a literal there is lent,
     never copied (`aggRet`). -/
-def retRhs (c : Ctx) (ws : List W) (k : Nat) : M (List (Nat × Rhs) × Rhs) := do
-  let (pre, rv, _) ← rhsC c ws (some k) false
-  pure (pre, rv)
+def retRhs (c : Ctx) (ws : List W) (k : Nat) : M (List (Nat × Rhs) × Rhs × List (Nat × Rhs × Stmt)) :=
+  rhsC c ws (some k) false
 
 /-- (AGORA-1009) Variable `k` handed to parameter `j` of `callee`: a `: ~`
     cursor over a local owner shares the owner's handle, so handed to a
@@ -4524,6 +4628,15 @@ def argsS (c : Ctx) (callee : CoreFn) :
                     | none => false) then do
                   let (fp, y) ← fieldTemp c op
                   pure (⟨y, none, none, false, none, none⟩, [], fp)
+                -- (AGORA-1187) a field that is a buffer of numbers, handed
+                -- to a view parameter: lent through the pairs and viewed
+                -- (`__call`'s `fl`, `(.vec .int)`)
+                else if vp && (match fieldAt c.cl c.rvars op with
+                    | some (_, i, n, t, _) => fieldTy t i n == some (.vec .int)
+                    | none => false) then do
+                  let (fp, y) ← fieldTemp c op
+                  let tv ← M.fresh
+                  pure (⟨tv, none, some y, false, none, none⟩, [], fp)
                 else M.fail)
              else if op == kC then
                (if tyD callee.rvars j kEmpty == kI8p then do
@@ -4592,6 +4705,18 @@ def sliceBind (cl : CloTab) (argOk : W → Nat → Bool) (rvs : List (Nat × Nat
                 rootOf o != some b || (o == varW b && argOk f i)
             | kLet :: _ :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
                 rootOf o != some b || (o == varW b && argOk f i)
+            -- (given to a struct literal of the program's own as a field of
+            -- a slice of numbers, which nurlc copies it into: `fieldVarS`)
+            | kLet :: wx :: kAgg :: kDash :: _ :: ops => match idOf wx with
+              | some x =>
+                let xt := tyD rvs x kEmpty
+                (lastVar rvs x).isSome && !libTyB cl.tyls xt && match fieldsOf cl.tyls xt with
+                | some fs => fs.length ≥ 2 && (idxFrom 0 ops).all fun (i, o) =>
+                    rootOf o != some b || (o == varW b && match nth? fs i with
+                      | some f => numSliceB cl (wordOf f.2)
+                      | none => false)
+                | none => false
+              | none => false
             | _ => false
       then some b else none
     | _, _ => none
@@ -6238,10 +6363,12 @@ def goLet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 h2 : W) (more
   match (if atOnce then retAt h1 (rest.dropWhile isLD) else none) with
   | some after => do
     -- `let x r` whose value is returned at once: the result takes `r`
-    let (pre, rv) ← retRhs c (h2 :: more) k
+    -- (AGORA-1187: the copies a literal makes, bound around it, as `letS`
+    -- binds them)
+    let (pre, rv, cps) ← retRhs c (h2 :: more) k
     let d ← M.depth
     let r ← g c false after tail
-    pure (seqS (wrapPre pre (.seq (.assign c.rslot rv) (.exit d))) r)
+    pure (seqS (wrapCopies cps (wrapPre pre (.seq (.assign c.rslot rv) (.exit d)))) r)
   | none => do
     let r ← g c false rest tail
     -- (a destructor value a call hands back is refused, as the
@@ -6574,13 +6701,14 @@ def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
 
 /-- (step 7) An option's match: `isl` is 1 for its first variant, `None`
     (`F`), whose arm is translated first; the arms are `T` and `F`, in
-    either order. -/
+    either order. (AGORA-1187) A second arm `_` is the arm of the variant
+    the first does not name, which binds no payload. -/
 def goOmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
     (arms : List (W × List Item)) : M Stmt := do
   let (bt, bf) ← M.lift (match arms with
     | [(a1, b1), (a2, b2)] =>
-      if a1 == kT && a2 == kF then some (b1, b2)
-      else if a1 == kF && a2 == kT then some (b2, b1) else none
+      if a1 == kT && (a2 == kF || a2 == kUnder) then some (b1, b2)
+      else if a1 == kF && (a2 == kT || a2 == kUnder) then some (b2, b1) else none
     | _ => none)
   let mv ← M.lift ((vref cw).map c.var)
   let sf ← g c true bf .skip

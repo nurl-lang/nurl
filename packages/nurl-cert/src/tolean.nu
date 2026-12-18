@@ -452,6 +452,10 @@ $ `coreir.nu`
     // AGORA-1319: the closure types the program copies whose environments
     // own nothing (`__lent_scan`): A2's class `lent`
     ( Vec String ) lentty
+    // (AGORA-1187) each library function `__mod_settle` left out, and why
+    // its stub could not be built, two by two: a call of it names the
+    // reason, not only that it is not in the program
+    ( Vec String ) exclwhy
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -1452,6 +1456,12 @@ $ `coreir.nu`
 // value is a view of the text it was made from (MEMORY.md §2.13), a slice.
 @ __dtor_field_ty TlMod m inout TlSt t s ft → !String String {
     ? ( __eq ft `i8*` ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
+    // (AGORA-1187) a slice of numbers (`[i`, `{ T*, i64 }`): the struct's
+    // own buffer, a copy of the slice its literal was given (MEMORY.md §1:
+    // a binding stored into a literal is deep-copied, nurlc's
+    // __nurl_clone_sl), released with the struct (its `__dropif_T`): A2's
+    // `.vec .int` (C.Elab's fieldTyR)
+    ? ( __num_slice_ty m ft ) { ^ @ !String String { T ( string_from `(.vec .int)` ) } } {}
     ^ ( __lean_ty m t ft )
 }
 
@@ -2850,43 +2860,57 @@ $ `coreir.nu`
 }
 
 // field_temp: `v/f`, the field read into a temporary through the pairs;
-// the bindings it needs are added to `pre`.
+// the bindings it needs are added to `pre`. (AGORA-1187) A nested place,
+// `v/f/g`, is read a field at a time, each through its own struct's pairs
+// (C.Elab's fieldTemp).
 @ __field_temp TlMod m inout TlSt t s op Pre pre → !i String {
     : i p . t p
     : i sl ( nurl_str_find op `/` )
     : String base ( __sl op 0 sl )
-    : String field ( __from op + sl 1 )
-    ? ( __has ( string_data field ) `/` ) { ^ @ !i String { F ( __u m p ( string_data ( __f1 `nested field %` op ) ) ) } } {}
+    : ~ String rest ( __from op + sl 1 )
     : i b ( __pint_from ( string_data base ) 1 )
-    : s bt ( __vty m p b )
-    : i fs ( __sfields m bt )
-    : i nf ? >= fs 0 ( __nf m fs ) 0
-    // (a destructor struct of one field is padded, `prod u int`: dtor_of)
-    : b padded & & >= fs 0 == nf 1 ( __is_dtor m bt )
-    ? & & >= fs 0 == nf 1 ! padded { ^ @ !i String { T ( __var t b ) } } {}
-    ? | < fs 0 & < nf 2 ! padded { ^ @ !i String { F ( __u m p ( string_data ( __f1 `field of %` bt ) ) ) } } {}
-    : i n ? padded + nf 1 nf
-    : ~ i i -1
-    : ~ i k 0
-    ~ & < k nf == i -1 {
-        ? ( __eq ( __fnm m fs k ) ( string_data field ) ) { = i k } {}
-        = k + k 1
-    }
-    ? & == i -1 & padded ( __eq ( string_data field ) `(padding)` ) { = i nf } {}
-    ? == i -1 { ( panic `internal: a field its struct does not have` ) } {}
+    : ~ String bt ( string_from ( __vty m p b ) )
     : ~ i cur ( __var t b )
-    : ~ i q 0
-    ~ < q i {
-        : i x ( __fresh t )
-        ( __pre_add pre x ( string_data ( __f1 `.snd %` ( string_data ( __ns cur ) ) ) ) )
-        = cur x
-        = q + q 1
+    ~ > ( string_len rest ) 0 {
+        : i k2 ( nurl_str_find ( string_data rest ) `/` )
+        : String field ? < k2 0 ( string_clone rest ) ( __sl ( string_data rest ) 0 k2 )
+        = rest ? < k2 0 ( string_new ) ( __from ( string_data rest ) + k2 1 )
+        : i fs ( __sfields m ( string_data bt ) )
+        : i nf ? >= fs 0 ( __nf m fs ) 0
+        // (a destructor struct of one field is padded, `prod u int`: dtor_of)
+        : b padded & & >= fs 0 == nf 1 ( __is_dtor m ( string_data bt ) )
+        ? & & >= fs 0 == nf 1 ! padded {
+            // (a struct of one field is its field)
+            = bt ( string_from ( __fty m fs 0 ) )
+        } {
+            ? | < fs 0 & < nf 2 ! padded { ^ @ !i String { F ( __u m p ( string_data ( __f1 `field of %` ( string_data bt ) ) ) ) } } {}
+            : i n ? padded + nf 1 nf
+            : ~ i i -1
+            : ~ i k 0
+            ~ & < k nf == i -1 {
+                ? ( __eq ( __fnm m fs k ) ( string_data field ) ) { = i k } {}
+                = k + k 1
+            }
+            ? & == i -1 & padded ( __eq ( string_data field ) `(padding)` ) { = i nf } {}
+            ? == i -1 { ( panic `internal: a field its struct does not have` ) } {}
+            // (a nested place goes on only through a field of the program's
+            // struct of two fields or more, read as its pairs: stricter)
+            ? & > ( string_len rest ) 0 | padded >= i nf { ^ @ !i String { F ( __u m p ( string_data ( __f1 `nested field %` op ) ) ) } } {}
+            : ~ i q 0
+            ~ < q i {
+                : i x ( __fresh t )
+                ( __pre_add pre x ( string_data ( __f1 `.snd %` ( string_data ( __ns cur ) ) ) ) )
+                = cur x
+                = q + q 1
+            }
+            ? < i - n 1 {
+                : i x ( __fresh t )
+                ( __pre_add pre x ( string_data ( __f1 `.fst %` ( string_data ( __ns cur ) ) ) ) )
+                = cur x
+            } {}
+            ? < i nf { = bt ( string_from ( __fty m fs i ) ) } {}
+        }
     }
-    ? < i - n 1 {
-        : i x ( __fresh t )
-        ( __pre_add pre x ( string_data ( __f1 `.fst %` ( string_data ( __ns cur ) ) ) ) )
-        = cur x
-    } {}
     ^ @ !i String { T cur }
 }
 
@@ -3597,14 +3621,23 @@ $ `coreir.nu`
     ? & ( __eq k `use` ) ( __has w1 `/` ) {
         // a field's value: an integer is read through the pairs; an owning
         // one would move out of its struct, which A2 does only by `unpair`
-        : i sl ( nurl_str_find w1 `/` )
-        : String base ( __sl w1 0 sl )
-        : String field ( __from w1 + sl 1 )
-        : i fs ( __sfields m ( __vtyd m p ( __pint_from ( string_data base ) 1 ) `` ) )
-        : i fx ? >= fs 0 ( __field_ix m fs ( string_data field ) ) -1
-        : b isint & >= fx 0 ( __int_ty ? >= fx 0 ( __fty m fs fx ) `` )
-        ? | ! isint ! has_pre { ^ @ !String String { F ( __u m p ( string_data ( __f1 `the field % moved or copied` w1 ) ) ) } } {}
-        : i x \ ( __field_temp m t w1 pre )
+        // (AGORA-1187: a nested place's too, its last field's type by
+        // __vty_place; and the length of a field that is a slice of numbers,
+        // the struct's own buffer, `__dtor_field_ty`: `.len` of the field
+        // lent through the pairs)
+        // (a field of its own named `length` is that field: the whole
+        // place first)
+        : !String String wtr ( __vty_place m t w1 )
+        : b wfield ?? wtr { T _y → T F _ → F }
+        : b islen & & ( __ew w1 `/length` ) has_pre ! wfield
+        : String place ? islen ( __sl w1 0 -7 ) ( string_from w1 )
+        : !String String ptr ( __vty_place m t ( string_data place ) )
+        : String pty ?? ptr { T y → y F _ → ( string_new ) }
+        : b isint & ! islen ( __int_ty ( string_data pty ) )
+        : b isvec & & islen ( __has ( string_data place ) `/` ) ( __num_slice_ty m ( string_data pty ) )
+        ? | ! | isint isvec ! has_pre { ^ @ !String String { F ( __u m p ( string_data ( __f1 `the field % moved or copied` w1 ) ) ) } } {}
+        : i x \ ( __field_temp m t ( string_data place ) pre )
+        ? isvec { ^ @ !String String { T ( __f1 `.expr (.len %)` ( string_data ( __ns x ) ) ) } } {}
         ^ @ !String String { T ( __f1 `.expr (.var %)` ( string_data ( __ns x ) ) ) }
     } {}
     ? ( __eq k `use` ) {
@@ -4909,6 +4942,15 @@ $ `coreir.nu`
     : i p . t p
     : i y ( __pint_from op 1 )
     : s irty ( __vtyd m p y `` )
+    // (AGORA-1187) a slice literal's binding given to a struct literal's
+    // field of a slice of numbers: nurlc copies it in (__nurl_clone_sl),
+    // and the binding keeps its own buffer (__slice_lit_bind's `agg` use)
+    ? & ( __in . t slo y ) ( __num_slice_ty m irty ) {
+        : i c ( __fresh t )
+        : String lp \ ( __copy_loop m t c x `.int` )
+        ( __cp_add t c ( string_from `.new .int` ) lp )
+        ^ @ !i String { T c }
+    } {}
     ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) { ^ @ !i String { T x } } {}
     : i ky ( __vkind m p y )
     ? ! | & == ky 0 == 0 & ( __vflags m p y ) 4 & == ky 1 != 0 & ( __vflags m p y ) 1 { ^ @ !i String { T x } } {}
@@ -6226,6 +6268,18 @@ $ `coreir.nu`
                 // (AGORA-1187: handed whole to a slice parameter of numbers of
                 // a function of the program's own that only reads it, a view
                 // of it: `__view_param`, __slice_param_ok)
+                // (AGORA-1187: given to a struct literal of the program's own
+                // as a field of a slice of numbers, which nurlc copies it into:
+                // `let x agg - n … vb …`, __field_var)
+                ? & & & ! each ( __is_var w b ) > nw 4 & & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) ( __eq ( __wd m p l 3 ) `-` ) {
+                    : s dw ( __wd m p l 1 )
+                    : i dx ? ( __isdig dw ) ( __pint dw ) -1
+                    : i dfs ? & >= dx 0 ( __vhas m p dx ) ( __sfields m ( __vty m p dx ) ) -1
+                    : i fj - j 5
+                    ? & & & >= dfs 0 >= ( __nf m dfs ) 2 & >= fj 0 < fj ( __nf m dfs ) ! ( __lib_ty m ( __vty m p dx ) ) {
+                        ? ( __num_slice_ty m ( __fty m dfs fj ) ) { = each T } {}
+                    } {}
+                } {}
                 ? & ! each ( __is_var w b ) {
                     : ~ i c0 -1
                     : ~ i fq -1
@@ -6506,7 +6560,22 @@ $ `coreir.nu`
     : i fi ( __mget . m names f )
     // (AGORA-1299: a null or zeroed Box, no stub: __box_unvalued)
     ? & < fi 0 ( __box_unvalued f ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a null or zeroed Box (%)` f ) ) ) } } {}
-    ? < fi 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `call of %, not in the program` f ) ) ) } } {}
+    ? < fi 0 {
+        // (a library function left out names why: its stub's refusal,
+        // `exclwhy`)
+        : ~ i wk 0
+        ~ < + wk 1 ( vec_len [String] . m exclwhy ) {
+            ? ( __eq ( string_data ( vec_at [String] . m exclwhy wk ) ) f ) {
+                // (the refusal names the function first, `__u`: once here)
+                : s ew ( string_data ( vec_at [String] . m exclwhy + wk 1 ) )
+                : String pfx ( __f1 `%: ` f )
+                : String ew2 ? ( __sw ew ( string_data pfx ) ) ( __from ew ( string_len pfx ) ) ( string_from ew )
+                ^ @ !String String { F ( __u m p ( string_data ( __f2 `call of %, left out of the program: %` f ( string_data ew2 ) ) ) ) }
+            } {}
+            = wk + wk 2
+        }
+        ^ @ !String String { F ( __u m p ( string_data ( __f1 `call of %, not in the program` f ) ) ) }
+    } {}
     ? ( __lends_whole m f ) {
         : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
         : String why ( __lent_taken m t r off f cx F )
@@ -7590,6 +7659,15 @@ $ `coreir.nu`
             ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr 0 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr ? scal - -1 mv mv ) ( vec_push [i] . r fr 18 )
             ( __rcall r li ea eb 1 )
             ^ @ !b String { T T }
+        } {}
+        // (AGORA-1187) an option's or a result's match whose second arm is
+        // `_`: the arm of the variant the first does not name, which binds
+        // no payload (C.Elab's goOmatch)
+        ? & & == na 2 simple ( __eq ( string_data ( vec_at [String] arms 1 ) ) `_` ) {
+            : s a0 ( string_data ( vec_at [String] arms 0 ) )
+            ? ( __eq a0 `T` ) { ( vec_put [String] arms 1 ( string_from `F` ) ) } {
+                ? ( __eq a0 `F` ) { ( vec_put [String] arms 1 ( string_from `T` ) ) } {}
+            }
         } {}
         ? | != na 2 | ! ( __sin arms `T` ) ! ( __sin arms `F` ) {
             // `sorted(arms)`, as Python prints a list of strings
@@ -11502,7 +11580,7 @@ $ `coreir.nu`
     }
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) }
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -11758,6 +11836,7 @@ $ `coreir.nu`
 @ __mod_settle s text b all inout TlMod mm → !b String {
     ? ! all { ^ @ !b String { T F } } {}
     : ( HashMap String i ) excl ( map_new [String i] )
+    : ( Vec String ) why ( vec_new [String] )
     // (each module made again is probed in turn: a library function it
     // takes in that the one before left out, as calling one this leaves
     // out, is probed over the program it joins, until none more is left
@@ -11788,6 +11867,8 @@ $ `coreir.nu`
                         : b _c ( vec_truncate [b] . ts rvhit nrv0 )
                         = . ts mch ( vec_new [( Vec i )] )
                         ( __mset excl ( __name mm q ) 1 ) = ne + ne 1
+                        ( vec_push [String] why ( string_from ( __name mm q ) ) )
+                        ( vec_push [String] why ( string_clone _e ) )
                     }
                 }
             } {}
@@ -11796,6 +11877,8 @@ $ `coreir.nu`
         ? > ne 0 {
             : CoreIR ir2 \ ( core_read_strict text )
             = mm ( __mod_base_x ir2 excl all )
+            : ~ i wk 0
+            ~ < wk ( vec_len [String] why ) { ( vec_push [String] . mm exclwhy ( string_clone ( vec_at [String] why wk ) ) ) = wk + wk 1 }
         } { = go F }
     }
     ^ @ !b String { T T }
