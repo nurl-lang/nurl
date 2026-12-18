@@ -4476,6 +4476,8 @@ unsafe @ note_unsafe_item s pos s what → v {
 // raw code (docs/MEMORY.md §6.4), not every function its files hold.
 : ~ i g_lib_safe 0
 : ~ i g_libraw_memo 0  // (AGORA-1332) a standard-library function's raw answer, by its name: `0` safe code, `1` raw memory (__priv_helper_safe)
+: ~ i g_privglob 0  // a trusted file's mutable globals, by name, as the signature scan meets them: __lib_body_raw takes one not compiled yet - whether it owns what it holds is not known - for raw, while __priv_helper_safe reads a helper ahead of its compilation (g_libraw_early; AGORA-1353)
+: ~ b g_libraw_early F  // 1 while __priv_helper_safe reads a helper's body off its source, ahead of its compilation
 : ~ i g_privsrc 0  // (AGORA-1327) a trusted file's file-private functions' sources, by mangled name, as the signature scan meets them (`__src`, `__line`, `__file`, `__lexfile`, as g_lazy keeps them): __priv_helper_safe reads one a caller earlier in its file asks about before it is compiled
 // The field names of the structs the standard library declares: field →
 // the structs that have one so named (__lib_body_raw asks whether one of
@@ -27903,7 +27905,12 @@ unsafe @ eng_byte s w i k → i {
         ~ < a ( sq_len nheld ) {
             : i he ( sq_at nheld a )
             : i l ( he_loan he )
-            ? & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) vid == ( el_kind l ) LK_HANDLE { = inside ( sq_add inside he ) } {}
+            // (a handle of the binding whole: the old value kept inside the
+            // new one, below. A handle of a part, `( string_data . p own )`
+            // in a literal `p` is given, keeps nothing - codegen releases
+            // the old value, part and all, and the view is checked against
+            // that release - AGORA-1353)
+            ? & & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) vid == ( el_kind l ) LK_HANDLE == ( pl_path ( el_place l ) ) 0 { = inside ( sq_add inside he ) } {}
             = a + a 1
         }
         ? & & & != inside 0 | == cown OW_O == cown OW_P == nown OW_O != kind VK_TEMP {
@@ -66296,6 +66303,16 @@ unsafe @ bck_core_file_name s path → s {
         // (A global that owns what it holds is reached only from raw code:
         // __ownglobal_gate.)
         ? & == tt TT_IDENT != 0 ( nurl_sym_len2 syms ( nurl_lex_val lex ) `__ownglobal` ) { = raw T } {}
+        // (…and, read ahead of its compilation (__priv_helper_safe, for a
+        // caller above it), a trusted file's mutable global not compiled yet
+        // may be one: raw, as the helper's own compilation will find it when
+        // the global does own - AGORA-1353)
+        ? g_libraw_early {
+            ? & == tt TT_IDENT != 0 g_privglob {
+                : s iv ( nurl_lex_val lex )
+                ? != 0 ( nurl_sym_len g_privglob iv ) { ? == 0 ( nurl_sym_len2 syms iv `__global` ) { = raw T } {} } {}
+            } {}
+        } {}
         ? > nf 0 {
             ? == tt TT_IDENT {
                 : ~ s ss ( nurl_sym_get g_lib_fields ( nurl_lex_val lex ) )
@@ -111215,7 +111232,12 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     : s saved_sf ( vis_current_src_file )
     ( vis_set_current_src_file sfile )
     : i lx ( nurl_lex_new_at src lfile sline )
+    // (read ahead of its compilation: a global it names may not be
+    // compiled yet - __lib_body_raw, g_privglob)
+    : b early0 g_libraw_early
+    = g_libraw_early T
     : b raw ( __lib_body_raw lx syms )
+    = g_libraw_early early0
     ( nurl_lex_free lx )
     ( vis_set_current_src_file saved_sf )
     ( nurl_sym_def g_libraw_memo mn ? raw `1` `0` )
@@ -132599,8 +132621,21 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             // the function declared below the global, agora #727.)
                             ? == tt TT_COLON {
                                 ( nurl_lex_advance lex )
-                                ? == ( nurl_lex_type lex ) TT_TILDE { ( nurl_lex_advance lex ) } {}
-                                ? & ! ( is_ident_tok ( nurl_lex_type lex ) ) != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {}
+                                : b __gmut == ( nurl_lex_type lex ) TT_TILDE
+                                ? __gmut { ( nurl_lex_advance lex ) } {}
+                                ? & __gmut ( bck_trusted_file ( vis_current_src_file ) ) {
+                                    // (a trusted file's mutable global: its name, for
+                                    // __lib_body_raw, which may read a helper that
+                                    // names it before the global is compiled -
+                                    // AGORA-1353. `: ~ T g …`: the type, then the name)
+                                    ( skip_one_type lex )
+                                    ? ( is_ident_tok ( nurl_lex_type lex ) ) {
+                                        ? == g_privglob 0 { = g_privglob ( nurl_sym_new ) } {}
+                                        ( nurl_sym_def g_privglob ( nurl_lex_val lex ) `1` )
+                                    } {}
+                                } {
+                                    ? & ! ( is_ident_tok ( nurl_lex_type lex ) ) != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {}
+                                }
                             } { ( nurl_lex_advance lex ) }
                         }
                     }
