@@ -8,4 +8,6 @@
   for the scattered rows a prompt's per-layer embeddings read (13 s of a
   cold 2700-token prefill before, under half a second now). A hint: the
   range is clamped to the mapping, and a buffer that is not a mapping or
-  a platform without the advice changes nothing.
+  a platform without the advice changes nothing. A safe function (no
+  `unsafe`, AGORA-1347): it advises only a mapping, only inside it, and
+  the mapping is read-only.

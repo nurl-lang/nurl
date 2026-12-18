@@ -113,7 +113,14 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 // clamped to the mapping, its start rounded down to 64 KiB (page-aligned on
 // every platform), and where there is no such advice (Windows, wasm) or no
 // mapping (a buffer, already in memory) nothing happens.
-unsafe @ mapped_willneed MappedFile m i off i n → v {
+//
+// Safe, both this and mapped_dontneed: the advice reaches only a mapping
+// (a buffer's heap pages are never advised), only inside it (the range is
+// clamped), and the mapping is read-only and private — never written, so
+// dropping a page loses nothing a read can tell from the file's own bytes
+// (formal/B/Mmap.lean: mfAdvise_read). No argument makes either touch memory
+// it does not own.
+@ mapped_willneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
     : i adv ( posix_const `MADV_WILLNEED` )
@@ -134,7 +141,7 @@ unsafe @ mapped_willneed MappedFile m i off i n → v {
 // mapping and narrowed to the whole 64 KiB granules inside it, so no byte
 // outside it is dropped; where there is no such advice or no mapping nothing
 // happens.
-unsafe @ mapped_dontneed MappedFile m i off i n → v {
+@ mapped_dontneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
     : i adv ( posix_const `MADV_DONTNEED` )
