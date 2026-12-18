@@ -280,6 +280,17 @@ else
     bad "a keyword call takes no closure of the call before it" "$(cat "$WORK/kc.core")"
 fi
 
+# A standard-library function that calls a file-private helper whose own
+# body is safe code is safe code itself: uuid_format and uuid_v7 call
+# __uuid_push_hex and are no longer raw (fn flags 0, AGORA-1332). Before,
+# any `__` call made the caller's body raw.
+(cd "$ROOT" && "$NURLC" --emit-core examples/uuidgen.nu) 2> /dev/null | awk -F'\t' '$1=="fn" && ($2=="uuid_format" || $2=="uuid_v7") {print $2, $7}' > "$WORK/uu.core"
+if [ "$(cat "$WORK/uu.core")" = "$(printf 'uuid_v7 0\nuuid_format 0')" ] || [ "$(sort "$WORK/uu.core")" = "$(printf 'uuid_format 0\nuuid_v7 0')" ]; then
+    note "a library function calling a safe private helper is safe code" "ok"
+else
+    bad "a library function calling a safe private helper is safe code" "$(cat "$WORK/uu.core")"
+fi
+
 # `--emit-core` prints the IR, not LLVM IR.
 if grep -qE '^define |^declare ' "$WORK/a.core"; then bad "--emit-core prints no LLVM IR" "found a define"; else note "--emit-core prints no LLVM IR" "ok"; fi
 
