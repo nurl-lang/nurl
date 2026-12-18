@@ -418,6 +418,8 @@ unsafe @ test_vmm → v {
     ? <= ( gpu_device_count ) 0 { ( nurl_print `  skip (no CUDA device)\n` ) ^ {} } {}
     : Gpu g ( gpu_open 0 )
     ? ! ( gpu_ok g ) { ( check F `open device 0` ) ^ {} } {}
+    // (CUDA's: the CPU backend — NURL_GPU=cpu, or no NVRTC — has none)
+    ? ( gpu_is_cpu ) { ( nurl_print `  skip (CPU backend)\n` ) ^ {} } {}
     ?? ( gpu_vmm_reserve g 67108864 8388608 ) {
         T v → {
             : i va ( gpu_vmm_ptr v )

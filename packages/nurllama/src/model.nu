@@ -1118,7 +1118,16 @@ $ `stdlib/core/slice.nu`
         ^ ( __lm_w_of bq gt nb )
     } {}
     ?? ( gguf_dequant gg ti ) {
-        T raw → { ^ ( __lm_up_f32 m raw ) }
+        T raw → {
+            : LkW wd ( __lm_up_f32 m raw )
+            // (read whole and dequantised: its pages leave the resident set,
+            // the host tables apart — as the native path's)
+            : b host_tab | != 0 ( nurl_str_eq name `token_embd.weight` ) != 0 ( nurl_str_eq name `per_layer_token_embd.weight` )
+            ? & ( lk_w_ok wd ) ! host_tab {
+                ?? ( gguf_tensor_at gg ti ) { T td → { ( gguf_tensor_dontneed gg td 0 nb ) } F → {} }
+            } {}
+            ^ wd
+        }
         F e → { ^ ( lk_w_none ) }
     }
 }
@@ -1199,7 +1208,9 @@ $ `stdlib/core/slice.nu`
     : ~ i p 0
     ~ < p ( vec_len [GkBuf] . . m xc pool ) {
         : GkBuf pb ( vec_at [GkBuf] . . m xc pool p )
+        : i was ( gk_vbuf_committed pb )
         ( gk_vbuf_trim pb / * slots ( vec_at [i] . . m xc stride p ) 4 )
+        = . m dev_bytes - . m dev_bytes - was ( gk_vbuf_committed pb )
         = p + p 1
     }
     : b _a ( __lm_xc_sync_at m )
@@ -1219,7 +1230,11 @@ $ `stdlib/core/slice.nu`
         : ~ b ok T
         : ~ i k 0
         ~ & ok < k ( vec_len [GkBuf] . m ctxb ) {
-            = ok ( gk_vbuf_commit ( vec_at [GkBuf] . m ctxb k ) ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap ) )
+            : GkBuf cb ( vec_at [GkBuf] . m ctxb k )
+            : i was ( gk_vbuf_committed cb )
+            = ok ( gk_vbuf_commit cb ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap ) )
+            // (what it backs now — part of it even when the commit failed)
+            = . m dev_bytes + . m dev_bytes - ( gk_vbuf_committed cb ) was
             = k + k 1
         }
         ? ok { = done T } {
@@ -1227,11 +1242,18 @@ $ `stdlib/core/slice.nu`
             // at its end; an expert of them loads again when a step wants
             // it — and the commit runs again)
             : i have ? . . m xc on . . m xc slots 0
-            ? <= have floor { ^ F } {}
-            : ~ i give / have 8
-            ? < give 32 { = give 32 } {}
-            : i keep ? < - have give floor floor - have give
-            ( __lm_xc_shrink m keep )
+            ? <= have floor {
+                // (the cache at its fewest: no doubling, but the positions
+                // asked for may still fit — tried once before giving up)
+                ? > cap need {
+                    = cap need
+                } { ^ F }
+            } {
+                : ~ i give / have 8
+                ? < give 32 { = give 32 } {}
+                : i keep ? < - have give floor floor - have give
+                ( __lm_xc_shrink m keep )
+            }
         }
     }
     = . m ctx_cap cap
@@ -4718,6 +4740,8 @@ $ `stdlib/core/slice.nu`
         ? ( gk_hbuf_upload_bytes kit ( gk_hbuf_of pool off / nbe 2 F ) bytes ) {} { ^ F }
     }
     : b _w ( vec_set [LkW] . . m xc slotw + * s 3 p ( __lm_w_at pool off gt nbe ) )
+    // (on the device: the expert's pages leave the resident set)
+    ( gguf_tensor_dontneed gg t + * e nbx ? & fz == p 1 nbe 0 nbe )
     ^ T
 }
 

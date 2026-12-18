@@ -900,6 +900,9 @@ raw : GpuVmmImpl { i va i reserved i chunk i dev i ctx ( Locked ( Vec i ) ) hand
 % Drop GpuVmmImpl {
     unsafe @ drop GpuVmmImpl x → v {
         : b _b ( cuda_ctx_bind . x ctx )
+        // (a launch still in flight may read it — an asynchronous kit's —
+        // and an unmap does not wait for it)
+        : i _s # i ( cuCtxSynchronize )
         : ( Vec i ) hs ( locked_take [( Vec i )] . x handles )
         : ~ i k ( vec_len [i] hs )
         ~ > k 0 {
@@ -986,11 +989,12 @@ unsafe @ gpu_vmm_commit GpuVmm v i bytes → b {
 }
 
 // Give back what is committed past `bytes` (whole chunks: a chunk holding
-// any of the first `bytes` stays). The device must be done with it — the
-// caller syncs first.
+// any of the first `bytes` stays), once the device has finished what it was
+// given (an unmap does not wait for a launch in flight).
 unsafe @ gpu_vmm_trim GpuVmm v i bytes → v {
     : GpuVmmImpl x ( arc_get [GpuVmmImpl] . v a )
     : b _b ( cuda_ctx_bind . x ctx )
+    : i _s # i ( cuCtxSynchronize )
     : i keep / + ? < bytes 0 0 bytes - . x chunk 1 . x chunk
     : ~ ( Vec i ) hs ( locked_take [( Vec i )] . x handles )
     ~ > ( vec_len [i] hs ) keep {
