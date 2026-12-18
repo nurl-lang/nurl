@@ -1020,16 +1020,16 @@ $ `llvm_ir.nu`
     ~ & >= a 0 < a e {
         : i nx ( vec_at [i] . bl armnx a )
         ? < nx 0 { ^ ( _ix_unsup st `an arm with no end` ) } {}
-        // (an or-pattern's variants each a word; `?` after a variant: the
-        // arm is taken only where a literal payload or a guard holds, which
-        // the IR does not show)
+        // (an or-pattern's variants each a word; `?` or `=` after them: the
+        // arm is taken only where a guard or a literal payload holds, which
+        // this interpreter does not run)
         : i nw ( core_nwords fn a )
         : ~ b hit F
         : ~ b cond F
         : ~ i j 1
         ~ < j nw {
             : s pat ( _ix_w fn a j )
-            ? != 0 ( nurl_str_eq pat `?` ) { = cond T } {
+            ? | != 0 ( nurl_str_eq pat `?` ) != 0 ( nurl_str_eq pat `=` ) { = cond T } {
                 ? != 0 ( nurl_str_eq pat `_` ) { = hit T } {
                     ? isagg {
                         ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . st htag ( _ix_obj st v ) ) ) pat ) { = hit T } {}
@@ -1049,7 +1049,7 @@ $ `llvm_ir.nu`
             }
             = j + j 1
         }
-        ? & hit cond { ^ ( _ix_unsup st `an arm taken on a literal payload or a guard, which the IR does not show` ) } {}
+        ? & hit cond { ^ ( _ix_unsup st `an arm taken on a literal payload or a guard, which the interpreter does not run` ) } {}
         ? hit { ^ ( _ix_range ir fn bl vals st + a 1 nx ) } {}
         = a nx
     }
