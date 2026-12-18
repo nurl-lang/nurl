@@ -1221,6 +1221,9 @@ $ `stdlib/core/option.nu`
                 T at → { = t ( string_substr t + at 8 - ( string_len t ) + at 8 ) }
                 F → {}
             }
+            // (a summary cut short — the model's limit, or the server
+            // stopping the request — is none: the conversation stays)
+            ? != 0 ( nurl_str_eq ( openai_finish_reason r ) `length` ) { ^ @ !String OpenAIErr { T ( string_new ) } } {}
             ^ @ !String OpenAIErr { T ( string_trim t ) }
         }
         F e → { ^ @ !String OpenAIErr { F e } }
@@ -1296,6 +1299,9 @@ $ `stdlib/core/option.nu`
             }
         }
     }
+    // (stopped from the browser while the summary was made: it is not
+    // taken — the conversation stays as it was)
+    ? ( remote_stop_asked ) { = sum @ ?String { F } } {}
     ?? sum {
         T t → {
             ? == ( string_len t ) 0 {} {
@@ -1343,6 +1349,7 @@ $ `stdlib/core/option.nu`
 // The browser's Stop came: the turn ends here, said on both sides.
 @ __stopped inout Session ss → v {
     ( remote_stop_clear )
+    ( remote_stop_ack )
     ( ui_err . ss ui )
     ( nurl_print `\n(stopped from the browser)\n` )
     ( ui_reset . ss ui )

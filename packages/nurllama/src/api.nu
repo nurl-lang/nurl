@@ -192,6 +192,8 @@ $ `deps/hub/src/hub.nu`
             = why @ ?String { T ( string_clone . pi msg ) }
         }
     }
+    // (whatever path the generation took: the engine is idle again)
+    ( llm_stage_set LM_IDLE 0 `` )
     ( mutex_unlock g_api_gen )
     ^ @ ApiGenEnd { why opened }
 }
@@ -4839,9 +4841,13 @@ $ `deps/hub/src/hub.nu`
             : i r ( rem_push ( __rem_id ps ) ( string_data ( __rem_secret req ) ) j )
             ? == r -1 { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
             ? == r -2 { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
-            // (the agent idle again: a Stop it was sent is done with — its
-            // next request is a new turn's, not one to stop)
-            ? ?? ( json_obj_get j `busy` ) { T v → & ( json_is_bool v ) ! ( json_bool_val v ) F → F } { ( __api_rem_idle ( __rem_id ps ) ) } {}
+            // (the agent acted on a Stop, or is idle again: the Stop is done
+            // with — its next request is a new turn's, not one to stop; the
+            // acknowledgement is what counts, as an idle moment can be
+            // missed between two pushes)
+            : b ack ?? ( json_obj_get j `stop_ack` ) { T v → & ( json_is_bool v ) ( json_bool_val v ) F → F }
+            : b idle ?? ( json_obj_get j `busy` ) { T v → & ( json_is_bool v ) ! ( json_bool_val v ) F → F }
+            ? | ack idle { ( __api_rem_idle ( __rem_id ps ) ) } {}
             ^ ( __rem_json ? == r 1 `{"adopted":true}` `{"adopted":false}` )
         }
         F _ → { ^ ( response_text 400 `{"error":"invalid JSON body"}\n` ) }

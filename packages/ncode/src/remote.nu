@@ -75,12 +75,13 @@ $ `stdlib/ext/json.nu`
     i taken  // the last browser message (its seq) the main thread took
     String mcp  // the MCP servers as the browser's dialog shows them (JSON; "": not said yet)
     String doing  // what the session is doing now, in a few words ("": not said)
+    b stop_ack  // a browser's Stop was acted on: the server is told (it lets the session's requests be)
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new )
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) F
     } )
 }
 
@@ -646,6 +647,14 @@ $ `stdlib/ext/json.nu`
 
 @ remote_stop_clear → v { ( locked_set [b] g_stop F ) }
 
+// The Stop was acted on: the next push says so (the server stops no more
+// of the session's requests for it).
+@ remote_stop_ack → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    ? . st on { = . st stop_ack T = . st dirty T } {}
+    ( locked_restore [RemState] g_rs st )
+}
+
 @ remote_model s model → v {
     : ~ RemState st ( locked_take [RemState] g_rs )
     = . st model ( string_from model )
@@ -681,6 +690,7 @@ $ `stdlib/ext/json.nu`
     : b _3 ( json_obj_set o `think` ( json_str_lit ( string_data . st think ) ) )
     : b _4 ( json_obj_set o `busy` ( json_bool . st busy ) )
     : b _4d ( json_obj_set o `doing` ( json_str_lit ( string_data . st doing ) ) )
+    ? . st stop_ack { : b _4s ( json_obj_set o `stop_ack` ( json_bool T ) ) } {}
     : b _5 ( json_obj_set o `model` ( json_str_lit ( string_data . st model ) ) )
     ? > ( string_len . st tokens ) 0 {
         ?? ( json_parse ( string_data . st tokens ) ) { T t → { : b _9 ( json_obj_set o `tokens` t ) } F _ → {} }
@@ -786,6 +796,7 @@ $ `stdlib/ext/json.nu`
         : b dirty . st dirty
         : String body ? dirty ( __rem_body st ) ( string_new )
         : i sent ( vec_len [String] . st out )
+        : b acked . st stop_ack
         = . st dirty F
         : String url ( __rem_url . st url ( string_data ( __rem_sid . st id `/push` ) ) )
         : String key ( string_clone . st key )
@@ -805,6 +816,8 @@ $ `stdlib/ext/json.nu`
                                 : ?String _d ( vec_remove [String] . s2 out 0 )
                                 = k + k 1
                             }
+                            // (the Stop's acknowledgement is through)
+                            ? acked { = . s2 stop_ack F } {}
                         } {}
                         ( locked_restore [RemState] g_rs s2 )
                         ( __rem_set_adopted gen ( string_contains . r body `"adopted":true` ) )
