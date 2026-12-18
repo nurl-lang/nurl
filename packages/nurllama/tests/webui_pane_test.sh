@@ -150,6 +150,21 @@ probe = """<script>
   rec("h.after", g("sppos").textContent + " " + flat(g("spbody")));
   // a reply that renders to nothing ("---") is still one
   g("chat").innerHTML = ""; cur = 17; aiMsg("first", 0); aiMsg("---", 0); paneTab("msgs"); rec("e.count", g("sppos").textContent);
+  // pending calls alike without ids, the oldest dropped: C2 stays C2
+  g("chat").innerHTML = ""; cur = 18;
+  var e1 = addMsg("assistant"); toolBox(e1, { function: { name: "run_command", arguments: JSON.stringify({ command: "ls" }) } });
+  var e2 = addMsg("assistant"); toolBox(e2, { function: { name: "run_command", arguments: JSON.stringify({ command: "ls" }) } });
+  var e3 = addMsg("assistant"); toolBox(e3, { function: { name: "run_command", arguments: JSON.stringify({ command: "ls" }) } });
+  paneTab("tools"); paneGo(-2); paneGo(1); rec("i.before", g("sppos").textContent);
+  g("chat").removeChild(e1.parentNode); paneScan(); rec("i.after", g("sppos").textContent);
+  // a call taken in order by a result without an id is not taken again by
+  // its id: A's id-less result, then A's id'd one, then B's id-less one
+  g("chat").innerHTML = ""; cur = 19;
+  var f1 = addMsg("assistant");
+  toolBox(f1, { id: "A", function: { name: "t", arguments: JSON.stringify({ k: 1 }) } });
+  toolBox(f1, { id: "B", function: { name: "t", arguments: JSON.stringify({ k: 2 }) } });
+  apiMsg({ role: "tool", content: "FIRST" }); apiMsg({ role: "tool", tool_call_id: "A", content: "AGAIN" }); apiMsg({ role: "tool", content: "FORB" });
+  paneTab("tools"); paneGo(-2); rec("f.a", flat(g("spbody"))); paneGo(1); rec("f.b", flat(g("spbody"))); paneGo(1); rec("f.c", flat(g("spbody")));
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
@@ -217,5 +232,10 @@ want "c.after=1 / 2 Command · run_commandlsOutputr2" "finished calls alike: the
 want "h.before=3 / 6" "a history: QQ browsed to …"
 want "h.after=1 / 4 YouQQ" "… stays QQ when the first turn goes (finished messages do not grow)"
 want "e.count=2 / 2" "a reply that renders to nothing is still listed"
+want "i.before=2 / 3" "pending calls alike without ids, C2 browsed to …"
+want "i.after=1 / 2" "… stays C2 when the oldest is dropped"
+want "f.a=Command · t{   \"k\": 1 }OutputFIRST" "a result in order takes A …"
+want "f.b=Command · t{   \"k\": 2 }OutputFORB" "… B gets the next one in order, not A's id'd one"
+want "f.c=Command · Tool result · 5 characters(none)OutputAGAIN" "… which, A taken, is an item of its own"
 [ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
 echo "webui_pane_test: $FAILS failure(s)"; exit 1

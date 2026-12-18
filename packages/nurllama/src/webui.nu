@@ -1595,13 +1595,15 @@
   // alike, or grown (paneGrew: a result came, a reply streamed on) — and
   // -1 when they do not line up
   function paneShift(ok, nk, oi, ni) {
-    for (var d = 0; d < ok.length; d++) {
-      var same = true;
-      for (var j = 0; j + d < ok.length && j < nk.length; j++) {
-        if (ok[j + d] !== nk[j] && !paneGrew(oi[j + d], ni[j])) { same = false; break; }
-      }
-      if (same) return d;
+    function lines(d) {
+      for (var j = 0; j + d < ok.length && j < nk.length; j++) if (ok[j + d] !== nk[j] && !paneGrew(oi[j + d], ni[j])) return false;
+      return true;
     }
+    // (a shorter list lost its oldest — an API session keeps its last
+    // ones: that shift first, as items alike line up at several)
+    var lost = ok.length - nk.length;
+    if (lost > 0 && lost < ok.length && lines(lost)) return lost;
+    for (var d = 0; d < ok.length; d++) if (lines(d)) return d;
     return -1;
   }
   function paneScan() {
@@ -1640,7 +1642,8 @@
             // (by its id; in order only when it has none — one whose id
             // names no call shown is an item of its own)
             var p = c.dataset.id ? byId[c.dataset.id] : calls[0];
-            if (p) { calls.splice(calls.indexOf(p), 1); if (c.dataset.id) delete byId[c.dataset.id]; p.out = out; p.err = err; }
+            // (taken: out of both, so no result pairs with it again)
+            if (p && calls.indexOf(p) >= 0) { calls.splice(calls.indexOf(p), 1); if (p.id) delete byId[p.id]; p.out = out; p.err = err; }
             else it.tools.push({ name: rs, cmd: "", out: out, err: err });
             return;
           }
