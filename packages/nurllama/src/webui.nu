@@ -1579,14 +1579,17 @@
   function paneView() { return remCur !== null ? "r" + remCur : apiCur !== null ? "a" + apiCur : "c" + cur; }
   // an item as itself (an index moves when items before it go)
   function paneKey(x) { return x ? JSON.stringify(x) : ""; }
-  // whether item b is item a grown — a reply or thought that streamed on
-  // (the same role, its text as written going on from a's), a call whose
-  // result came (the same call: its id, else its tool and command)
+  // whether item b is item a grown: a reply or thought still streaming
+  // that streamed on (the same role, its text as written going on from
+  // a's), or a call still waiting whose result came (the same call: its
+  // id, its tool and command). A finished item, a user's message, a call
+  // with its result: never — another one alike is another one.
   function paneGrew(a, b) {
     if (!a || !b) return false;
-    if (a.cmd !== undefined || b.cmd !== undefined) return a.id === b.id && a.name === b.name && a.cmd === b.cmd;
-    return a.role === b.role && typeof a.text === "string" && typeof b.text === "string" && b.text.indexOf(a.text) === 0;
+    if (a.cmd !== undefined || b.cmd !== undefined) return (a.out === null || a.out === undefined || a.out === "(running…)") && a.id === b.id && a.name === b.name && a.cmd === b.cmd;
+    return !!a.live && a.role === b.role && typeof a.text === "string" && typeof b.text === "string" && b.text.indexOf(a.text) === 0;
   }
+
   // how many items the old list lost from its start (the new one is its
   // rest, and perhaps more after): every item the two share is the same —
   // alike, or grown (paneGrew: a result came, a reply streamed on) — and
@@ -1617,7 +1620,10 @@
         if (c.matches(".body")) {
           // (its text as written, when the page kept it: markdown
           // rendered may lose what a reply streaming on still has)
-          if (c.textContent.trim()) it.msgs.push({ role: role, html: role === "user" ? null : c.innerHTML, text: c.dataset.raw !== undefined ? c.dataset.raw : c.textContent });
+          // (one still streaming is live: it alone may grow; one that
+          // renders to nothing — a lone "---" — is still a reply)
+          var raw = c.dataset.raw !== undefined ? c.dataset.raw : c.textContent;
+          if (c.textContent.trim() || raw.trim()) it.msgs.push({ role: role, html: role === "user" ? null : c.innerHTML, text: raw, live: c.classList.contains("cursor") });
           return;
         }
         if (c.matches(".toolcall")) {

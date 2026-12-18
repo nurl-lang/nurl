@@ -106,8 +106,9 @@ probe = """<script>
   // browsed to among alike turns stays put
   g("chat").innerHTML = ""; cur = 11;
   for (var q = 0; q < 3; q++) { userMsg("A"); aiMsg("X", 0); }
+  var zb = g("chat").querySelectorAll(".msg.assistant .body"); zb[zb.length - 1].classList.add("cursor");
   paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); paneGo(1); rec("z.before", g("sppos").textContent);
-  var bodies = g("chat").querySelectorAll(".msg.assistant .body"); bodies[bodies.length - 1].textContent = "XY"; paneScan();
+  var bodies = g("chat").querySelectorAll(".msg.assistant .body"); bodies[bodies.length - 1].textContent = "XY"; bodies[bodies.length - 1].dataset.raw = "XY"; paneScan();
   rec("z.after", g("sppos").textContent);
   // the last item changed into an unrelated one is no removal: the third
   // of [A, X, A, X, B] stays the third when the second X's result comes
@@ -119,7 +120,7 @@ probe = """<script>
   // still the reply grown: with the oldest gone too, the first X stays
   g("chat").innerHTML = ""; cur = 13;
   var o0 = aiMsg("OLD", 0); aiMsg("X", 0); aiMsg("X", 0);
-  var lc = addMsg("assistant"); var lbd = el("div", "body"); lbd.innerHTML = md("**B"); lbd.dataset.raw = "**B"; lc.appendChild(lbd);
+  var lc = addMsg("assistant"); var lbd = el("div", "body cursor"); lbd.innerHTML = md("**B"); lbd.dataset.raw = "**B"; lc.appendChild(lbd);
   paneTab("msgs"); paneGo(-2); paneGo(1); rec("m.before", g("sppos").textContent);
   g("chat").removeChild(o0.parentNode); lbd.innerHTML = md("**B**"); lbd.dataset.raw = "**B**"; paneScan();
   rec("m.after", g("sppos").textContent);
@@ -133,6 +134,22 @@ probe = """<script>
   paneTab("tools"); paneGo(-2); paneGo(1); rec("p.before", g("sppos").textContent);
   g("chat").removeChild(q0.parentNode); apiMsg({ role: "tool", tool_call_id: "p1", content: "R1" }); paneScan();
   rec("p.after", g("sppos").textContent + " " + flat(g("spbody")));
+  // finished calls alike (no ids): C1 gone, the C2 browsed to stays C2
+  g("chat").innerHTML = ""; cur = 15;
+  var c1 = addMsg("assistant"); toolDone(toolFold(c1, "run_command", JSON.stringify({ command: "ls" })), "r1", false);
+  var c2 = addMsg("assistant"); toolDone(toolFold(c2, "run_command", JSON.stringify({ command: "ls" })), "r2", false);
+  var c3 = addMsg("assistant"); toolDone(toolFold(c3, "run_command", JSON.stringify({ command: "ls" })), "r3", false);
+  paneTab("tools"); paneGo(-2); paneGo(1); rec("c.before", g("sppos").textContent);
+  g("chat").removeChild(c1.parentNode); paneScan(); rec("c.after", g("sppos").textContent + " " + flat(g("spbody")));
+  // a history replaced, its first turn gone: finished messages do not grow
+  // ([Q, A, QQ, AA, QQQ, AAA], QQ browsed to, then without Q and A: QQ)
+  g("chat").innerHTML = ""; cur = 16;
+  var h1 = userMsg("Q"), h2 = aiMsg("A", 0); userMsg("QQ"); aiMsg("AA", 0); userMsg("QQQ"); aiMsg("AAA", 0);
+  paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); rec("h.before", g("sppos").textContent);
+  g("chat").removeChild(h1.parentNode); g("chat").removeChild(h2.parentNode); paneScan();
+  rec("h.after", g("sppos").textContent + " " + flat(g("spbody")));
+  // a reply that renders to nothing ("---") is still one
+  g("chat").innerHTML = ""; cur = 17; aiMsg("first", 0); aiMsg("---", 0); paneTab("msgs"); rec("e.count", g("sppos").textContent);
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
@@ -196,5 +213,9 @@ want "m.before=2 / 4" "[OLD, X, X, **B], the first X browsed to …"
 want "m.after=1 / 3" "… stays the first X when OLD goes and **B renders as it completes"
 want "p.before=2 / 3" "two calls alike but for their ids, the first browsed to …"
 want "p.after=1 / 2 Command · read_file{   \"path\": \"q\" }OutputR1" "… stays the first (its result come) when the oldest goes"
+want "c.after=1 / 2 Command · run_commandlsOutputr2" "finished calls alike: the one browsed to stays itself when one before it goes"
+want "h.before=3 / 6" "a history: QQ browsed to …"
+want "h.after=1 / 4 YouQQ" "… stays QQ when the first turn goes (finished messages do not grow)"
+want "e.count=2 / 2" "a reply that renders to nothing is still listed"
 [ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
 echo "webui_pane_test: $FAILS failure(s)"; exit 1
