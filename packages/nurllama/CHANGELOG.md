@@ -2,6 +2,63 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.38.0] — 2026-12-18
+
+Requires NURL 0.104.0 (`mapped_willneed`) and gguf 0.7.0.
+
+### Added
+
+- **Split GGUF models** (AGORA-1335): a model in several files
+  (`NAME-00001-of-0000N.gguf` …, as llama.cpp's gguf-split writes one)
+  runs from its first file — beside the others in a directory, or in
+  hub's cache, where the manifests name each file's digest and the others
+  are found through the one that names the first's (every repository that
+  holds that file is tried, the first with all the others wins), or in
+  the local store, whose manifest of the model records its other files
+  (`parts`; `rm` and `verify` cover them) (`src/split.nu`). A pull of the
+  first file — `nurllama pull`, a model fetched on demand, or the web UI's
+  download dialog — fetches the others too. nokeepai/Qwen4-35B-A3B-Unbound-GGUF's Q8_0 is
+  two files (the second its 21.7 GB per-layer-embedding table) and did
+  not load at all: "qwen4exp model's PLE hyperparameters are missing".
+
+### Performance
+
+- **A MoE larger than the device, streamed through the expert cache**
+  (AGORA-1335) — Qwen4-35B-A3B Q8_0 (40 GB of weights, 34 GB of them
+  routed experts) on one RTX 4090 with 31 GB of RAM, half its experts on
+  the device:
+  - **Decode replays as CUDA graphs.** A layer's router and the mapping of
+    its picks to the cache's slots run on the device
+    (`lk_moe_slotmap`, the expert → slot table mirrored there); the plan
+    is cut at each layer's experts, and between the graphs the host only
+    reads how many of the step's experts are missing — none, nearly
+    always, once the cache is warm — loading them when some are. The
+    plan is kept and replayed; before, the host stepped in at every layer
+    (a sync, the picks down, the slots up) and the step was recorded
+    again launch by launch, every token.
+  - **A decode step's q8_0 expert matvec takes a warp a row** where the
+    row is 32 blocks or more: a thread a row left the GPU nearly idle at
+    eight assignments (85 µs → 18 µs a launch).
+  - **A prefill chunk's experts through the grouped GEMM**, read from
+    their slots (`lk_gemm_experts_sl`): the cache's chunks re-read every
+    expert's rows for each of its assignments (14 ms a projection on 512
+    positions).
+  - **Layer-major prefill.** A prompt longer than a chunk goes through
+    the model layer after layer — every chunk through a layer before the
+    next layer — with the chunks' residuals kept on the device: each
+    layer's experts load once for the prompt, not once a chunk (a
+    2700-token prompt read 122 GB through the PCIe bus, now its 29 GB of
+    experts). A layer that has run gives up its least-used experts first,
+    keeping its share for the decode that follows. The result is the
+    chunk-major prefill's, byte for byte (`NURLLAMA_LAYER_MAJOR=0` runs
+    that one).
+  - **Expert loads in batches**: a layer's missing experts go up through
+    the pinned staging pair in one pass and are repacked on the device,
+    with no host wait an expert; their ranges are asked for before the
+    copies read them (`gguf_tensor_willneed`), and so are the rows a
+    prompt's per-layer embeddings read from their 21.7 GB table — 13 s of
+    a cold 2700-token prefill, now under half a second.
+
 ## [0.37.0] — 2026-12-10
 
 ### Added

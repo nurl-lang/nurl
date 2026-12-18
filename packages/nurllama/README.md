@@ -72,6 +72,11 @@ resident at a time.
    `Qwen/Qwen2.5-0.5B-Instruct-GGUF/qwen2.5-0.5b-instruct-q4_k_m.gguf`,
    fetched on demand into the shared `~/.nurl/models` cache
 
+A model split into several files (`NAME-00001-of-0000N.gguf` …, as
+llama.cpp's gguf-split writes a large one) is named by its first file:
+the others are found beside it, or — fetched from Hugging Face — in the
+cache, and a pull of the first fetches them too.
+
 A bare `org/repo` is **not** a model argument for run/chat/serve: that
 names a whole safetensors checkpoint repository, so nurllama refuses it
 *before* downloading gigabytes and prints the working forms.
@@ -495,6 +500,23 @@ $ hub dir fiore-lab/GLM-5.3-EXL3-Base             # attention, shared experts, e
 $ hub dir fiore-lab/GLM-5.3-EXL3-Experts-3bit     # the routed experts, 3 bits
 $ nurllama run <Base directory> "…" --weights <Experts directory>
 ```
+
+Two things keep a streamed model fast. A **decode step replays as CUDA
+graphs**: each layer's router and the mapping of its picks to the slots
+run on the device (the expert → slot table is mirrored there), and between
+the graphs the host only reads how many of the step's experts are missing
+— none, once the cache is warm — and loads those that are before the
+layer's expert matvecs run. And a prompt longer than a prefill chunk goes
+**layer-major**: every chunk through a layer before the next layer, the
+chunks' residuals kept on the device in between, so each layer's experts
+load once for the whole prompt rather than once a chunk (a layer that has
+run gives up its least-used experts first and keeps its share for the
+decode after); the result is the chunk-by-chunk prefill's, byte for byte,
+which `NURLLAMA_LAYER_MAJOR=0` runs instead. Loads go in batches through
+pinned staging, their file ranges asked for before the copies read them.
+On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
+experts on the device — prefills a 2048-token prompt at ~1600 tok/s and
+decodes at ~65 tok/s once warm.
 
 The cache takes what is free once the rest is up (less a margin) — the
 context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s

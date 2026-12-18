@@ -14,7 +14,12 @@
 // claims. A malformed or truncated file is an error, never a crash, a
 // hang, or an unbounded allocation.
 //
-//   ( gguf_open path )                → !Gguf String     mmap + parse
+//   ( gguf_open path )                → !Gguf String     mmap + parse; a
+//                                       split model's files beside it joined
+//   ( gguf_open_parts paths )         → !Gguf String     a split model from
+//                                       its files, wherever they are
+//   ( gguf_split_count g ) ( gguf_parts_missing g )   → i
+//   ( gguf_split_path path k n )      → String  file k's gguf-split name
 //   ( gguf_parse_bytes data )         → !Gguf String     parse a buffer
 //                                       (the Gguf keeps `data`)
 //   ( gguf_close g )                  → v   early release (optional)
@@ -31,6 +36,7 @@
 //   ( gguf_find_tensor g name )       → i   index, -1 when absent
 //   ( gguf_tensor_bytes g t )         → ( Slice u )  a tensor's bytes, a
 //                                       view held to `g`
+//   ( gguf_tensor_willneed g t off n ) → v  read bytes of t ahead (a hint)
 //   ( gguf_tensor_ptr g t )           → *u  raw: their address
 //   ( gguf_type_name t ) ( gguf_type_blck t ) ( gguf_type_size t )
 //
@@ -53,6 +59,8 @@ $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/mmap.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/set.nu`
 
 // ── GGUF metadata value types (spec) ────────────────────────────────
 : i GGUF_VT_U8 0
@@ -172,6 +180,7 @@ $ `stdlib/core/slice.nu`
     i nelems
     i offset
     i nbytes
+    i part  // which file of a split model holds the bytes (0: the first)
 }
 
 : GgufImpl {
@@ -182,6 +191,10 @@ $ `stdlib/core/slice.nu`
     i data_off
     i data_size
     MappedFile file  // the bytes: a mapping, or a buffer read whole
+    // a split model's other files (gguf-split's -0000k-of-0000N.gguf),
+    // each parsed and checked on its own; their tensors are in `tensors`
+    // with `part` k reading the bytes of more[k-1]
+    ( Vec Gguf ) more
 }
 
 // A Gguf is a handle on its state in an Arc (stdlib/std/arc.nu), frozen
@@ -196,7 +209,7 @@ $ `stdlib/core/slice.nu`
 // A container with nothing in it: no metadata, no tensors, no bytes. What
 // an engine record holds before its model file is opened.
 @ gguf_empty → Gguf {
-    ^ @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { 0 0 ( vec_new [GgufKv] ) ( vec_new [GgufTensor] ) 0 0 ( mapped_of_bytes ( vec_new [u] ) ) } ) }
+    ^ @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { 0 0 ( vec_new [GgufKv] ) ( vec_new [GgufTensor] ) 0 0 ( mapped_of_bytes ( vec_new [u] ) ) ( vec_new [Gguf] ) } ) }
 }
 
 // ── bounded little-endian cursor over the mapping ───────────────────
@@ -429,7 +442,7 @@ $ `stdlib/core/slice.nu`
             = nb * / ne blk ( gguf_type_size gt )
         }
     } {}
-    ^ @ GgufTensor { name gt nd d0 d1 d2 d3 ne rel nb }
+    ^ @ GgufTensor { name gt nd d0 d1 d2 d3 ne rel nb 0 }
 }
 
 @ __g_errs s msg → !Gguf String {
@@ -626,25 +639,11 @@ $ `stdlib/core/slice.nu`
         ^ @ !Gguf String { F m }
     } {}
 
-    : Gguf h @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { ver align kvs ts doff dsize file } ) }
+    : Gguf h @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { ver align kvs ts doff dsize file ( vec_new [Gguf] ) } ) }
     ^ @ !Gguf String { T h }
 }
 
 // ── open / close ────────────────────────────────────────────────────
-
-// A mapped open (stdlib/std/mmap.nu: POSIX, Windows, the unikernel); on
-// wasm, which maps no files, the whole file is read into a buffer the Gguf
-// owns — correct everywhere, lazy where it matters.
-@ gguf_open s path → !Gguf String {
-    ?? ( file_map path ) {
-        T m → { ^ ( __gguf_parse m ) }
-        F _ → {
-            : String msg ( string_from `gguf: cannot open ` )
-            ( string_push_str msg path )
-            ^ @ !Gguf String { F msg }
-        }
-    }
-}
 
 // Parse an in-memory GGUF image. The Gguf keeps `data` (its tensors are
 // read out of it).
@@ -690,9 +689,16 @@ $ `stdlib/core/slice.nu`
     ^ ( vec_len [GgufTensor] . g tensors )
 }
 
+// The tensor bytes of every file the model's parts are in.
 @ gguf_data_size Gguf g__h → i {
     : GgufImpl g ( arc_get [GgufImpl] . g__h a )
-    ^ . g data_size
+    : ~ i n . g data_size
+    : ~ i k 0
+    ~ < k ( vec_len [Gguf] . g more ) {
+        = n + n ( gguf_data_size ( vec_at [Gguf] . g more k ) )
+        = k + k 1
+    }
+    ^ n
 }
 
 @ gguf_find_kv Gguf g__h s key → i {
@@ -788,18 +794,218 @@ $ `stdlib/core/slice.nu`
     ^ found
 }
 
-// A tensor's bytes inside the mapping — t.nbytes of them, or everything
-// to the end of the data section when its type cannot be sized — as a
-// checked view that lives no longer than `g__h`.
+// A tensor's bytes inside the mapping of the file that holds them —
+// t.nbytes of them, or everything to the end of that file's data section
+// when its type cannot be sized — as a checked view that lives no longer
+// than `g__h`.
 @ gguf_tensor_bytes Gguf g__h GgufTensor t → ( Slice u ) {
     : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ? > . t part 0 {
+        : GgufImpl gp ( arc_get [GgufImpl] . ( vec_at [Gguf] . g more - . t part 1 ) a )
+        ^ ( __gg_window gp t )
+    } {}
+    ^ ( __gg_window g t )
+}
+
+@ __gg_window GgufImpl g GgufTensor t → ( Slice u ) {
     : i rel . t offset
     : i n ? >= . t nbytes 0 . t nbytes - . g data_size rel
     ^ ( slice_window [u] ( mapped_bytes . g file ) + . g data_off rel n )
+}
+
+// Ask for bytes [off, off + n) of tensor t before they are read (a hint
+// to the file that holds them: stdlib/std/mmap.nu mapped_willneed).
+@ gguf_tensor_willneed Gguf g__h GgufTensor t i off i n → v {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ? > . t part 0 {
+        : GgufImpl gp ( arc_get [GgufImpl] . ( vec_at [Gguf] . g more - . t part 1 ) a )
+        ( mapped_willneed . gp file + + . gp data_off . t offset off n )
+        ^
+    } {}
+    ( mapped_willneed . g file + + . g data_off . t offset off n )
 }
 
 // Their address, for a device upload. raw: the caller keeps `g__h` alive
 // while it is used; the length is t.nbytes (when ≥ 0).
 raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
     ^ ( slice_data [u] ( gguf_tensor_bytes g__h t ) )
+}
+
+// ── opening a model: one file, or the files of a split one ─────────
+
+// A mapped open (stdlib/std/mmap.nu: POSIX, Windows, the unikernel); on
+// wasm, which maps no files, the whole file is read into a buffer the Gguf
+// owns — correct everywhere, lazy where it matters. The first file of a
+// split model (gguf-split's NAME-00001-of-0000N.gguf) is joined with the
+// others when they lie beside it under their own names; where they do not
+// (a content-addressed cache), gguf_parts_missing says how many are absent
+// and gguf_open_parts joins them from wherever they are.
+@ gguf_open s path → !Gguf String {
+    : ~ Gguf g ?? ( __gguf_open1 path ) { T g0 → g0 F e → { ^ @ !Gguf String { F e } } }
+    : i nsp ( gguf_split_count g )
+    ? < nsp 2 { ^ @ !Gguf String { T g } } {}
+    : ( Vec String ) paths ( vec_new [String] )
+    ( vec_push [String] paths ( string_from path ) )
+    : ~ i k 1
+    : ~ b all T
+    ~ & all < k nsp {
+        : String sib ( gguf_split_path path k nsp )
+        ? & > ( string_len sib ) 0 ( file_exists ( string_data sib ) ) { ( vec_push [String] paths sib ) } { = all F }
+        = k + k 1
+    }
+    ? all {} { ^ @ !Gguf String { T g } }
+    ^ ( gguf_open_parts paths )
+}
+
+@ __gguf_open1 s path → !Gguf String {
+    ?? ( file_map path ) {
+        T m → { ^ ( __gguf_parse m ) }
+        F _ → {
+            : String msg ( string_from `gguf: cannot open ` )
+            ( string_push_str msg path )
+            ^ @ !Gguf String { F msg }
+        }
+    }
+}
+
+// The name gguf-split gives file k (0-based) of n beside `path`, the
+// first's (…-00001-of-0000n.gguf) — "" when `path` is not named so.
+@ gguf_split_path s path i k i n → String {
+    : String tail ( __gg_split_tail 1 n )
+    : i lp ( nurl_str_len path )
+    : i lt ( string_len tail )
+    ? | < lp lt == 0 ( nurl_str_ends path ( string_data tail ) ) { ^ ( string_new ) } {}
+    : String head ( string_substr ( string_from path ) 0 - lp lt )
+    : ~ String out head
+    ( string_push_str out ( string_data ( __gg_split_tail + k 1 n ) ) )
+    ^ out
+}
+
+// "-0000k-of-0000n.gguf", both numbers five digits wide as gguf-split
+// writes them.
+@ __gg_split_tail i k i n → String {
+    : ~ String o ( string_from `-` )
+    ( __gg_push5 o k )
+    ( string_push_str o `-of-` )
+    ( __gg_push5 o n )
+    ( string_push_str o `.gguf` )
+    ^ o
+}
+
+@ __gg_push5 inout String o i v → v {
+    : ~ i d 10000
+    ~ > d 0 {
+        ( string_push_char o + 48 % / v d 10 )
+        = d / d 10
+    }
+}
+
+// The number of files the model is split into (split.count; 1 for a
+// model in one file).
+@ gguf_split_count Gguf g__h → i {
+    : i n ( gguf_kv_int_or g__h `split.count` 1 )
+    ^ ? < n 1 1 n
+}
+
+// How many of a split model's files this Gguf lacks (0: all its tensors
+// are here).
+@ gguf_parts_missing Gguf g__h → i {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ^ - - ( gguf_split_count g__h ) 1 ( vec_len [Gguf] . g more )
+}
+
+// A split model from its files, the first (the one with the metadata)
+// first: each is parsed and checked on its own, is the part it says it is
+// (split.no, split.count), and the tensors of all of them are one table —
+// names unique across the files, as many as split.tensors.count says.
+@ gguf_open_parts ( Vec String ) paths → !Gguf String {
+    : i np ( vec_len [String] paths )
+    ? < np 1 { ^ ( __g_errs `gguf: no files given` ) } {}
+    : Gguf g0 ?? ( __gguf_open1 ( string_data ( vec_at [String] paths 0 ) ) ) { T g → g F e → { ^ @ !Gguf String { F e } } }
+    : i nsp ( gguf_split_count g0 )
+    ? != np nsp {
+        : String m ( string_from `gguf: the model is split into ` )
+        ( string_push_int m nsp )
+        ( string_push_str m ` files; ` )
+        ( string_push_int m np )
+        ( string_push_str m ` given` )
+        ^ @ !Gguf String { F m }
+    } {}
+    ? != ( gguf_kv_int_or g0 `split.no` 0 ) 0 {
+        : String m ( string_from `gguf: ` )
+        ( string_push_str m ( string_data ( vec_at [String] paths 0 ) ) )
+        ( string_push_str m ` is not the first file of the model (split.no is not 0)` )
+        ^ @ !Gguf String { F m }
+    } {}
+    : GgufImpl i0 ( arc_get [GgufImpl] . g0 a )
+    : ( Vec GgufTensor ) ts ( vec_new [GgufTensor] )
+    ( __gg_take_tensors ts g0 0 )
+    : ( Vec Gguf ) more ( vec_new [Gguf] )
+    : ~ i k 1
+    ~ < k np {
+        : s pk ( string_data ( vec_at [String] paths k ) )
+        : Gguf gk ?? ( __gguf_open1 pk ) { T g → g F e → { ^ @ !Gguf String { F e } } }
+        ? | != ( gguf_kv_int_or gk `split.no` -1 ) k != ( gguf_split_count gk ) nsp {
+            : String m ( string_from `gguf: ` )
+            ( string_push_str m pk )
+            ( string_push_str m ` is not part ` )
+            ( string_push_int m + k 1 )
+            ( string_push_str m ` of ` )
+            ( string_push_int m nsp )
+            ( string_push_str m ` of this model` )
+            ^ @ !Gguf String { F m }
+        } {}
+        ( __gg_take_tensors ts gk k )
+        ( vec_push [Gguf] more gk )
+        = k + k 1
+    }
+    : i want ( gguf_kv_int_or g0 `split.tensors.count` -1 )
+    ? & >= want 0 != want ( vec_len [GgufTensor] ts ) {
+        : String m ( string_from `gguf: the split model's files hold ` )
+        ( string_push_int m ( vec_len [GgufTensor] ts ) )
+        ( string_push_str m ` tensors; split.tensors.count says ` )
+        ( string_push_int m want )
+        ^ @ !Gguf String { F m }
+    } {}
+    // (names unique across the files, as within each)
+    ?? ( __gg_dup_name ts ) {
+        T dup → {
+            : String m ( string_from `gguf: duplicate tensor name across the split files: ` )
+            ( string_push_str m ( string_data dup ) )
+            ^ @ !Gguf String { F m }
+        }
+        F → {}
+    }
+    ^ @ !Gguf String { T @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { . i0 version . i0 align ( gguf_kvs g0 ) ts . i0 data_off . i0 data_size . i0 file more } ) } }
+}
+
+// Every tensor record of part `k`'s file `g`, copied onto `ts` with its
+// part number.
+@ __gg_take_tensors ( Vec GgufTensor ) ts Gguf g i k → v {
+    : ~ i j 0
+    ~ < j ( gguf_n_tensors g ) {
+        ?? ( gguf_tensor_at g j ) {
+            T t0 → {
+                : ~ GgufTensor t t0
+                = . t part k
+                ( vec_push [GgufTensor] ts t )
+            }
+            F → {}
+        }
+        = j + j 1
+    }
+}
+
+// The first name two tensors share (none: every name once — an empty name
+// is a name too), through a set of the names seen — linear in the table,
+// which a split model makes thousands long.
+@ __gg_dup_name ( Vec GgufTensor ) ts → ?String {
+    : ( Set s ) seen ( set_new [s] )
+    : ~ i k 0
+    ~ < k ( vec_len [GgufTensor] ts ) {
+        : s nm ( string_data . ( vec_at [GgufTensor] ts k ) name )
+        ? ( set_add [s] seen nm \ s x → i { ^ ( hash_string x ) } \ s x s y → b { ^ != 0 ( nurl_str_eq x y ) } ) {} { ^ @ ?String { T ( string_from nm ) } }
+        = k + k 1
+    }
+    ^ @ ?String { F }
 }

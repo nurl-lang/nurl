@@ -134,7 +134,7 @@ $ `stdlib/std/arc.nu`
     ? >= idx 0 {} { ^ ( vec_new [f] ) }
     : GgufTensor t ?? ( gguf_tensor_at gg idx ) {
         T x → x
-        F → @ GgufTensor { ( string_new ) 0 0 0 0 0 0 0 0 0 }
+        F → @ GgufTensor { ( string_new ) 0 0 0 0 0 0 0 0 0 0 }
     }
     ?? ( gguf_dequant_f64 gg idx ) {
         T v → {

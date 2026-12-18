@@ -778,6 +778,84 @@ $ `write.nu`
     ( __st_ck cn q8_badlen_rejected `Q8_0 encode rejects a non-multiple-of-32 input` )
 }
 
+// One file of a two-file split sample: part `no` holding tensor `tn` (8
+// f32 values, base `v0`), the first carrying split.tensors.count `cnt`.
+@ __st_split_part s path i no i cnt s tn f v0 → b {
+    : GgufW w ?? ( gw_new 32 ) { T w2 → w2 F _ → { ^ F } }
+    ? == no 0 { ( gw_kv_str w `general.architecture` `selftest` ) } {}
+    ( gw_kv_u32 w `split.no` no )
+    ( gw_kv_u32 w `split.count` 2 )
+    ? == no 0 { ( gw_kv_i32 w `split.tensors.count` cnt ) } {}
+    : ( Vec u ) b ( vec_new [u] )
+    : ~ i k 0
+    ~ < k 8 { ( __st_push_f32 b + v0 # f k ) = k + k 1 }
+    : !v String _t ( gw_tensor w tn 0 1 8 1 1 1 b )
+    ?? ( gw_write w path ) { T _ → { ^ T } F _ → { ^ F } }
+}
+
+// The first value of tensor `tn` of `g` (-1 when absent).
+@ __st_first Gguf g s tn → f {
+    : i ti ( gguf_find_tensor g tn )
+    ? < ti 0 { ^ -1.0 } {}
+    ?? ( gguf_tensor_at g ti ) {
+        T t → {
+            : ( Slice u ) by ( gguf_tensor_bytes g t )
+            : i bits | | | # i ( slice_at [u] by 0 ) << # i ( slice_at [u] by 1 ) 8 << # i ( slice_at [u] by 2 ) 16 << # i ( slice_at [u] by 3 ) 24
+            ^ # f ( bits_to_f32 bits )
+        }
+        F → { ^ -1.0 }
+    }
+}
+
+// Split models: the files gguf-split names beside each other join into one
+// table, each tensor read from its own file; a missing part, parts out of
+// order, a wrong split.tensors.count and a name in two files are refused.
+@ __st_split inout STCnt cn s base → v {
+    : String p1 ( gguf_split_path_of base 0 )
+    : String p2 ( gguf_split_path_of base 1 )
+    ( __st_ck cn ( __st_split_part ( string_data p1 ) 0 2 `a` 1.0 ) `split: write part 1` )
+    // alone (part 2 not written yet): one file, one missing
+    ?? ( gguf_open ( string_data p1 ) ) {
+        T g → { ( __st_ck cn & == ( gguf_n_tensors g ) 1 == ( gguf_parts_missing g ) 1 `split: a lone first part says one is missing` ) }
+        F _ → { ( __st_ck cn F `split: a lone first part opens` ) }
+    }
+    ( __st_ck cn ( __st_split_part ( string_data p2 ) 1 2 `b` 10.0 ) `split: write part 2` )
+    ?? ( gguf_open ( string_data p1 ) ) {
+        T g → {
+            ( __st_ck cn & == ( gguf_n_tensors g ) 2 == ( gguf_parts_missing g ) 0 `split: the parts beside it join` )
+            ( __st_ck cn & == ( __st_first g `a` ) 1.0 == ( __st_first g `b` ) 10.0 `split: each tensor read from its own file` )
+        }
+        F e → { ( __st_ck cn F `split: the parts beside it join` ) }
+    }
+    : ( Vec String ) rev ( vec_new [String] )
+    ( vec_push [String] rev ( string_clone p2 ) )
+    ( vec_push [String] rev ( string_clone p1 ) )
+    ?? ( gguf_open_parts rev ) { T _ → { ( __st_ck cn F `split: parts out of order refused` ) } F _ → { ( __st_ck cn T `split: parts out of order refused` ) } }
+    // a count that does not match
+    ( __st_ck cn ( __st_split_part ( string_data p1 ) 0 3 `a` 1.0 ) `split: rewrite part 1` )
+    ?? ( gguf_open ( string_data p1 ) ) { T _ → { ( __st_ck cn F `split: a wrong tensor count refused` ) } F _ → { ( __st_ck cn T `split: a wrong tensor count refused` ) } }
+    // a name in both files
+    ( __st_ck cn ( __st_split_part ( string_data p1 ) 0 2 `b` 1.0 ) `split: rewrite part 1` )
+    ?? ( gguf_open ( string_data p1 ) ) { T _ → { ( __st_ck cn F `split: a name in two files refused` ) } F _ → { ( __st_ck cn T `split: a name in two files refused` ) } }
+    // two files that both say they are the second
+    ( __st_ck cn ( __st_split_part ( string_data p1 ) 1 2 `a` 1.0 ) `split: rewrite part 1 as part 2` )
+    ( __st_ck cn ( __st_split_part ( string_data p2 ) 1 2 `b` 10.0 ) `split: rewrite part 2` )
+    : ( Vec String ) two ( vec_new [String] )
+    ( vec_push [String] two ( string_clone p1 ) )
+    ( vec_push [String] two ( string_clone p2 ) )
+    ?? ( gguf_open_parts two ) { T _ → { ( __st_ck cn F `split: a first file that is not part 1 refused` ) } F _ → { ( __st_ck cn T `split: a first file that is not part 1 refused` ) } }
+    ( file_delete ( string_data p1 ) )
+    ( file_delete ( string_data p2 ) )
+}
+
+// base-0000k-of-00002.gguf (k = part + 1)
+@ gguf_split_path_of s base i part → String {
+    : ~ String first ( string_from base )
+    ( string_push_str first `-00001-of-00002.gguf` )
+    ? == part 0 { ^ first } {}
+    ^ ( gguf_split_path ( string_data first ) part 2 )
+}
+
 @ __st_run → i {
     : ~ STCnt cn @ STCnt { 0 0 }
     : GgufW w ?? ( __st_build ) {
@@ -1068,6 +1146,7 @@ $ `write.nu`
 
     // the streaming writer + quant encoders, against the same sample
     ? == rc 0 { ( __st_stream_quant cn ( string_data path ) ) } {}
+    ? == rc 0 { ( __st_split cn ( string_data path ) ) } {}
 
     ( file_delete ( string_data path ) )
     ? != rc 0 { ^ rc } {}
