@@ -263,6 +263,7 @@ $ `stdlib/core/option.nu`
     // the system prompt's template this conversation started with
     // (__prompt_template): a compression keeps it, /clear reads it anew
     String tmpl
+    b save_bad  // the latest save failed (save_warned: it was said)
 }
 
 @ __again0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
@@ -316,10 +317,11 @@ $ `stdlib/core/option.nu`
     // written whole beside it first, then linked in: a link never replaces
     // a file — one another ncode made meanwhile, or the user's edit, stays
     // — and a write that fails part way leaves nothing behind
-    : String tmp ( string_clone f )
-    ( string_push_str tmp `.` )
-    ( string_push_str tmp ( string_data ( saved_new_id ) ) )
-    ( string_push_str tmp `.tmp` )
+    // (the temporary file made exclusively: no other start writes it)
+    : String tmp ?? ( fs_tempfile ( string_data ( path_dirname ( string_data f ) ) ) `.system_prompt.` ) {
+        T t → t
+        F _ → { ^ ( string_new ) }
+    }
     : String t ( system_prompt_default )
     : ~ b made F
     ?? ( write_file ( string_data tmp ) ( string_data t ) ) {
@@ -443,6 +445,7 @@ $ `stdlib/core/option.nu`
         }
     }
     : String why ( saved_write ( string_data . ss sid ) meta conv )
+    = . ss save_bad > ( string_len why ) 0
     ? & > ( string_len why ) 0 ! . ss save_warned {
         = . ss save_warned T
         ( nurl_eprint `ncode: the conversation is not saved (` )
@@ -1391,10 +1394,12 @@ $ `stdlib/core/option.nu`
 
 // ── Leaving: how to take the conversation up again ─────────────────
 
-// A byte a shell word may hold unquoted: letters, digits, _ - . / : = @ % + ,
+// A byte a shell word may hold unquoted: letters, digits, _ - . / : = @ + ,
+// and % where it means nothing (POSIX sh; cmd.exe expands it)
 @ __sh_safe i c → b {
     ? | | & >= c 97 <= c 122 & >= c 65 <= c 90 & >= c 48 <= c 57 { ^ T } {}
-    ^ | | | | | | | | | == c 95 == c 45 == c 46 == c 47 == c 58 == c 61 == c 64 == c 37 == c 43 == c 44
+    ? == c 37 { ^ ! ( on_windows ) } {}
+    ^ | | | | | | | | == c 95 == c 45 == c 46 == c 47 == c 58 == c 61 == c 64 == c 43 == c 44
 }
 
 // A word for the shell as it is, or quoted (POSIX '…', Windows "…").
@@ -1409,8 +1414,18 @@ $ `stdlib/core/option.nu`
     }
     ? plain { ^ t } {}
     ? ( on_windows ) {
+        // cmd.exe: "…" around the rest, and each % outside the quotes as
+        // %^ — the caret breaks a %NAME% apart before cmd expands it (in
+        // quotes it would not), and cmd drops it after
         : String q ( string_from `"` )
-        ( string_push_str q ( string_data ( string_replace t `"` `""` ) ) )
+        : ~ i j 0
+        ~ < j ( string_len t ) {
+            : i c ( string_get t j )
+            ? == c 37 { ( string_push_str q `"%^"` ) } {
+                ? == c 34 { ( string_push_str q `""` ) } { ( string_push_char q c ) }
+            }
+            = j + j 1
+        }
         ( string_push_str q `"` )
         ^ q
     } {}
@@ -1466,7 +1481,7 @@ $ `stdlib/core/option.nu`
 // The command that takes this conversation up again with the same flags
 // — "" while it is not saved (nothing asked yet, --no-save, a failed save).
 @ __again_line Session ss → String {
-    ? | | ! . . ss cfg save_sessions == ( string_len . ss sid ) 0 . ss save_warned { ^ ( string_new ) } {}
+    ? | | ! . . ss cfg save_sessions == ( string_len . ss sid ) 0 . ss save_bad { ^ ( string_new ) } {}
     ? & <= ( vec_len [Json] . ss msgs ) 1 == ( string_len . ss summary ) 0 { ^ ( string_new ) } {}
     : String l ( string_from `ncode` )
     ( string_push_str l ( string_data . ss again ) )
@@ -1529,7 +1544,15 @@ $ `stdlib/core/option.nu`
         }
     } ) {
         T t → { ( thread_detach t ) }
-        F _ → {}
+        F _ → {
+            // (no watcher: the signals end ncode as they did, unsaid)
+            = k 0
+            ~ < k ( vec_len [s] ns ) {
+                : i c ( signal_constant ( vec_at [s] ns k ) )
+                ? >= c 0 { ( signal_clear c ) } {}
+                = k + k 1
+            }
+        }
     }
 }
 
@@ -1539,7 +1562,14 @@ $ `stdlib/core/option.nu`
     // (the turn to come counts: compressed before it, it is kept whole —
     // and its images are taken after, as a refusal there leaves them: as
     // notes for the model)
-    ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] . ss pend ) ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
+    ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] . ss pend ) ) {
+        // (what was asked saved first — a turn stopped while the
+        // summary is made keeps it — then out of what is summarised)
+        ( vec_push [Json] . ss msgs ( openai_msg `user` ( string_data text ) ) )
+        ( session_save ss )
+        : ?Json _p ( vec_pop [Json] . ss msgs )
+        : b _c ( compress ss `` `the context is nearly full` )
+    } {}
     : ( Vec Img ) ims ( __img_take ss text )
     ( vec_push [Json] . ss msgs ( img_user_msg ( string_data text ) ims ) )
     // (saved now: a turn stopped part way keeps what was asked)
@@ -2497,7 +2527,7 @@ $ `stdlib/core/option.nu`
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )
-    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 ( string_new ) ( string_new ) ( string_new ) 0 F ( string_new ) ( vec_new [Img] ) ( vec_new [Img] ) 0 ( string_new ) ( __again_flags p ) ( string_new ) }
+    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 ( string_new ) ( string_new ) ( string_new ) 0 F ( string_new ) ( vec_new [Img] ) ( vec_new [Img] ) 0 ( string_new ) ( __again_flags p ) ( string_new ) F }
     ( session_reset ss )
     : ~ ? Json rremote @ ?Json { F }
     : ~ b resumed F
