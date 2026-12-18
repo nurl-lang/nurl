@@ -40455,7 +40455,7 @@ unsafe @ __suggest_ident i syms s name → s {
 : i TF_START 4
 : i TF_VALID 5
 
-: i LX_SIZE 336  // 42 slots × 8 bytes; 37/38 are compilation ownership links
+: i LX_SIZE 352  // 44 slots × 8 bytes; 37/38 are compilation ownership links
 // The identity of this lexer's text for g_body_ends — "path len hash" (an
 // interned text: "path len @address"),
 // owned — or 0 when brace ends are not shared (see skip_balanced).
@@ -40467,6 +40467,11 @@ unsafe @ __suggest_ident i syms s name → s {
 // own line less one for a stored body re-lexed where it was written
 // (nurl_lex_new_at). Every line the lexer reports is counted from it.
 : i LX_LINE_OFF 41
+// nurl_lex_col's cache: a position it was asked about, and the start of
+// that position's line (both 0 in a new lexer: position 0 starts a line).
+// The source never changes, so the pair stays true whatever the lexer does.
+: i LX_COLPOS 42
+: i LX_COLLS 43
 // The aliased imports' table (see __import_eff_src): the lexer reads a
 // module's second spelling from it. 0 until the first aliased import.
 : ~ i g_alias_tab 0
@@ -41530,16 +41535,44 @@ unsafe @ nurl_lex_cur_start i h → i {
 // bytes. UTF-8 multibyte chars bump the column by their byte count;
 // editors that measure post-newline bytes still land on the right
 // line:col since both they and the lexer count bytes.
+// The column of the current token: its distance from the start of its
+// line, plus one. The line's start is found from the one last asked
+// (LX_COLPOS / LX_COLLS): a token at or after that position looks for a
+// break only in the bytes between the two, and one before it on the same
+// line is answered at once. Walking back to the line's start on every
+// call made a line of n tokens cost O(n²) — a struct of 16 000 fields or
+// an array literal written on one line spent most of its compile here
+// (AGORA-1355).
 unsafe @ nurl_lex_col i h → i {
     : s p # s h
     : *u src # *u # s ( nurl_peek p LX_SRC )
+    : i base ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
     : ~ i pos ( nurl_peek p + LX_CUR TF_START )
     ? < pos 0 { = pos 0 } {}
     ? > pos len { = pos len } {}
-    : ~ i col 1
-    ~ & > pos 0 != & # i . src - pos 1 255 10 { = pos - pos 1 = col + col 1 }
-    ^ col
+    : i cp ( nurl_peek p LX_COLPOS )
+    : ~ i ls ( nurl_peek p LX_COLLS )
+    ? >= pos cp {
+        // (the last break in [cp, pos), if any, ends the line before)
+        : ~ i q cp
+        ~ < q pos {
+            : i hit # i ( memchr # *u + base q 10 - pos q )
+            ? == hit 0 { = q pos } {
+                = q + - hit base 1
+                = ls q
+            }
+        }
+    } {
+        // (no break in [ls, cp): a position from ls on shares its line)
+        ? < pos ls {
+            = ls pos
+            ~ & > ls 0 != & # i . src - ls 1 255 10 { = ls - ls 1 }
+        } {}
+    }
+    ( nurl_poke p LX_COLPOS pos )
+    ( nurl_poke p LX_COLLS ls )
+    ^ + - pos ls 1
 }
 
 // Return the source text of the line containing the current token,
@@ -108044,6 +108077,7 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
                     ( __note_struct_field mangled flt )
                     = fidx + fidx 1
                 }
+                ( __struct_ll_done mangled )
                 ( nurl_print ` }\n\n` )
                 ? __in_fn {
                     : s __def ( nurl_print_buf_stop )
@@ -108739,12 +108773,29 @@ unsafe @ __ha_is_ret s line → b {
 // every feature set. The cost is a store and a load per vector per
 // call, on functions that are coarse-grained by construction.
 
+// Struct `name`'s fields are all noted: its body, grown in place by
+// __note_struct_field, is stored as an interned value again, as a body
+// written in one piece is — equal bodies (a generic's instances of one
+// layout) share one copy, and the buffer the appends grew is released.
+// (A read of the entry hands back its text interned; defining the entry
+// anew releases the buffer, as long as the value differs from what it
+// holds, hence the empty value between.) A struct with no fields has no
+// entry and gets none.
+@ __struct_ll_done s name → v {
+    : s body ( nurl_sym_get g_struct_ll name )
+    ? == 0 ( nurl_str_len body ) { ^ } {}
+    ( nurl_sym_def g_struct_ll name `` )
+    ( nurl_sym_def g_struct_ll name body )
+}
+
 // One field of struct `name` (IR name, no `%`), its internal type `ft`:
-// appended to the struct's recorded LLVM body (g_struct_ll).
+// appended to the struct's recorded LLVM body (g_struct_ll). In place:
+// rebuilding the body per field (get + cat + def) interned every prefix,
+// O(F²) bytes kept for the whole compile on a struct of F fields
+// (AGORA-1355).
 @ __note_struct_field s name s ft → v {
-    : s prev ( nurl_sym_get g_struct_ll name )
     : s ll ( nurl_llty ft )
-    ( nurl_sym_def g_struct_ll name ( nurl_str_cat3 prev ll ` ; ` ) )
+    ( nurl_sym_append g_struct_ll name ( nurl_str_cat ll ` ; ` ) )
     ? | >= ( nurl_str_find ll `<4 x i64>` ) 0 >= ( nurl_str_find ll `<8 x i64>` ) 0 { = g_wide_struct 1 } {}
     // (a wide field can turn a cached no of __ty_has_wide into a yes)
     ? != 0 g_wide_struct { ? ( __ty_has_wide_walk ll ) { = g_tyhw_gen + g_tyhw_gen 1 } {} } {}
@@ -113982,6 +114033,7 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
         ( __note_struct_field sname flt )
         = fidx + fidx 1
     }
+    ( __struct_ll_done sname )
     ( nurl_lex_advance lex )
     ( nurl_print ` }\n\n` )
     ( nurl_sym_def syms sname ( nurl_str_cat `%` sname ) )
