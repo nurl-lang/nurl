@@ -3318,7 +3318,9 @@ Even when every phase is done, these remain trusted rather than proven
   whose byte is the quote, a backslash or a control byte, or -1: the model reads the view's
   cells from there one at a time, each inside its live block, and stops at the first such byte
   or at the view's end, and A2 reads the view (live, where it is typed) and binds a number
-  (`B.unqScan_ok`, `B.slice_index_unquoted_refines`); `string_from_slice` (AGORA-1312) holds its
+  (`B.unqScan_ok`, `B.slice_index_unquoted_refines`). What is proved is the model and its answer;
+  that the library's sixteen-byte `nurl_v128_ldn` scan reads only those cells and answers as the
+  model does is its trusted SIMD contract. `string_from_slice` (AGORA-1312) holds its
   window into the view's length as `string_substr` holds one into a string's, and copies it into
   a fresh buffer of exactly its length and the NUL (the packed layout), every read inside the
   view, the view's block as it was (`B.stringFromCap`, `B.string_from_cap_agree`,

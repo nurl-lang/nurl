@@ -1739,10 +1739,12 @@ def unqScan (h : Heap A2.Val) (w : VView) (q : Nat) : Nat → Nat → Option Int
 /-- `slice_index_unquoted` (`stdlib/core/slice.nu`, AGORA-1312): the first
     index at or past `fr` whose byte is the quote, a backslash or a control
     byte, or -1 (`fr` negative or at or past the end, every byte after it
-    passing, the view of a `Vec` with no buffer). Sixteen bytes a step in
-    the library (`nurl_v128_ldn`, which reads no byte past the view and pads
-    with zeros, themselves control bytes): the model reads them one at a
-    time, the same cells and no other. -/
+    passing, the view of a `Vec` with no buffer). The model reads the cells
+    one at a time. The library reads sixteen bytes a step (`nurl_v128_ldn`,
+    which reads no byte past the view and pads with zeros, themselves
+    control bytes). That those reads are these cells and give this answer is
+    the library's SIMD contract: trusted, as the code of every row is, not
+    proved here. -/
 def sliceIndexUnquoted (h : Heap A2.Val) (vw : Option VView) (fr : Int) (q : Nat) : Option Int :=
   match vw with
   | none => some (-1)
@@ -4901,7 +4903,7 @@ def summaryTable : List SummaryRow := [
   ⟨"slice_byte", false, "(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))", "B.slice_byte_refines", .proved,
     "stdlib/core/slice.nu: the byte at idx inside the view, 0 outside [0, len); no panic", .proved (.of slice_byte_refines)⟩,
   ⟨"slice_index_unquoted", false, "(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))", "B.slice_index_unquoted_refines", .proved,
-    "stdlib/core/slice.nu: the first index at or past from holding the quote, a backslash or a control byte, or -1; every read inside the view (sixteen bytes a step, none past its end); no panic", .proved (.of slice_index_unquoted_refines)⟩,
+    "stdlib/core/slice.nu: the model: the first index at or past from holding the quote, a backslash or a control byte, or -1, read a cell at a time inside the view; no panic. The code's sixteen-byte nurl_v128_ldn reads (none past the view) are the library's SIMD contract, trusted, not proved", .proved (.of slice_index_unquoted_refines)⟩,
   ⟨"string_push_char", false, "(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)", "B.string_push_char_refines", .proved,
     "stdlib/core/string.nu: appends one byte (c % 256), preserves NUL, in place or with one realloc", .proved (.of string_push_char_refines)⟩,
   ⟨"string_free", false, "(seqS (.free s) rest)", "B.string_free_refines", .proved,
