@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.1] — 2026-12-18
+
+Requires NURL 0.104.0 (`mapped_willneed`, `mapped_dontneed`).
+
+### Added
+
+- `gguf_tensor_dontneed g t off n` (AGORA-1341): done with a range of a
+  tensor's bytes in this process — out of its resident set, still in the
+  page cache (stdlib `mapped_dontneed`).
+
 ## [0.7.0] — 2026-12-18
 
 Requires NURL 0.104.0 (`mapped_willneed`).

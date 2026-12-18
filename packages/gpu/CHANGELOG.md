@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.19.2] — 2026-12-18
+
+Requires NURL 0.91.0.
+
+### Added
+
+- **Growable device memory** (`gpu_vmm_reserve`, `gpu_vmm_commit`,
+  `gpu_vmm_trim`, `gpu_vmm_committed`, `gpu_vmm_ptr`, AGORA-1341): an
+  address range reserved once whose backing grows and shrinks at its end
+  in chunks (CUDA's virtual memory management: cuMemAddressReserve /
+  cuMemCreate / cuMemMap / cuMemSetAccess / cuMemUnmap). The address
+  never moves, so a buffer over it — and every recorded launch and CUDA
+  graph that reads it — stays valid while memory is added or given back.
+  CUDA only: elsewhere a reservation is refused and the caller allocates
+  as before. The FFI and the reservation's owner (`GpuVmmImpl`, whose drop
+  unmaps every chunk and frees the range) are the package's raw driver
+  layer, as its other CUDA bindings. `tests/gpu_test.nu` (`[vmm]`):
+  reserve, commit, the address stays, bytes survive a growth and a trim
+  of what came after, a commit past the reservation is refused.
+
 ## [0.19.1] — 2026-12-07
 
 ### Fixed

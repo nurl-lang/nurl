@@ -6,6 +6,8 @@
 //                                     bytes that lives no longer than `m`
 //   ( mapped_willneed m off n )     → v    read bytes [off, off+n) ahead
 //                                     (a hint: madvise MADV_WILLNEED)
+//   ( mapped_dontneed m off n )     → v    done with them: out of the
+//                                     resident set (MADV_DONTNEED)
 //   ( mapped_ptr MappedFile m )     → *u   raw (spec §3.3e): the address,
 //                                     for a zero-copy hand-off (a device
 //                                     upload) whose caller keeps `m` alive
@@ -120,6 +122,27 @@ unsafe @ mapped_willneed MappedFile m i off i n → v {
     : i lo - lo0 % lo0 65536
     : i hi0 + off n
     : i hi ? > hi0 . x n . x n hi0
+    ? <= hi lo { ^ } {}
+    : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
+}
+
+// Let go of bytes [off, off + n) of the mapping in this process (madvise
+// MADV_DONTNEED on the read-only private mapping): a reader done with them
+// — a loader that copied them to a device — takes them out of its resident
+// set. The file's pages stay in the page cache for whoever reads them next,
+// and a later read here faults them back in. The range is clamped to the
+// mapping and narrowed to the whole 64 KiB granules inside it, so no byte
+// outside it is dropped; where there is no such advice or no mapping nothing
+// happens.
+unsafe @ mapped_dontneed MappedFile m i off i n → v {
+    : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
+    ? . x mapped {} { ^ }
+    : i adv ( posix_const `MADV_DONTNEED` )
+    ? < adv 0 { ^ } {}
+    : i lo0 ? < off 0 0 off
+    : i lo ? == % lo0 65536 0 lo0 + - lo0 % lo0 65536 65536
+    : i hi0 ? > + off n . x n . x n + off n
+    : i hi ? == hi0 . x n hi0 - hi0 % hi0 65536
     ? <= hi lo { ^ } {}
     : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
 }
