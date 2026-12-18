@@ -7,6 +7,8 @@ public import C.A2Data
 /-!
 # C8c: A3.4's channels and A3.2's locks, decided (AGORA-975)
 
+(AGORA-1187) A library handle's share is copied too (`cellClone`, A3.5).
+
 A `Channel A` is a lock block whose payload is its queue and its closed
 flag, `lk (prod (vec A) int)` (`Ty.ChanOf`): `chan_new` is `lockNew` of a
 fresh queue and a 0, `Channel_share` is `lockClone`, and `chan_send`,
@@ -29,6 +31,14 @@ def lkOf : Ty → Option Ty
 
 theorem lkOf_some {τ t : Ty} (h : lkOf τ = some t) : τ = .lk t := by
   cases τ <;> simp [lkOf] at h; subst h; rfl
+
+/-- (AGORA-1187) A cell share's payload type. -/
+def cellOf : Ty → Option Ty
+  | .cell t => some t
+  | _ => none
+
+theorem cellOf_some {τ t : Ty} (h : cellOf τ = some t) : τ = .cell t := by
+  cases τ <;> simp [cellOf] at h; subst h; rfl
 
 /-- A channel share's element type (`Ty.ChanOf`): a lock share whose
     payload, under any destructor types, is `prod (vec s) int`. -/
@@ -62,6 +72,14 @@ def chanRhs (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry × 
   | .lockClone a => match liveE2 Γ a with
     | some E => match lkOf E.ty with
       | some t => some (⟨.lk t, .own, true, [], [], false, false, false, false⟩, Γ)
+      | none => none
+    | none => none
+  -- (AGORA-1187) A3.5: a copy of a library handle's share (`Regex_share`,
+  -- `PNCounter_share`): a new owned share of the cell a live binding holds,
+  -- an owner's or a borrow's (`RhsT.cellClone`)
+  | .cellClone a => match liveE2 Γ a with
+    | some E => match cellOf E.ty with
+      | some t => some (⟨.cell t, .own, true, [], [], false, false, false, false⟩, Γ)
       | none => none
     | none => none
   | .chanSend a y => match liveE2 Γ a with
@@ -118,6 +136,17 @@ theorem chanRhs_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry
       · rename_i t ht
         simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨.lockClone ha hal (lkOf_some ht), hs⟩
+      · cases h
+    · cases h
+  | cellClone a =>
+    simp only [chanRhs] at h
+    split at h
+    · rename_i E0 hE0
+      obtain ⟨ha, hal⟩ := liveE2_some hE0
+      split at h
+      · rename_i t ht
+        simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+        exact ⟨.cellClone ha hal (cellOf_some ht), hs⟩
       · cases h
     · cases h
   | chanSend a y =>

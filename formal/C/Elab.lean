@@ -4043,6 +4043,19 @@ def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List
     w0 == kLet && w2 == kAgg && w3 == kT && w4 == kOne && vref w5 == some k
   | _ => false
 
+/-- (AGORA-1187, the translator's `__payload_lent`) Is variable `k` an
+    option's or a result's payload a match lends: bound by `let k payload vY
+    T 0` (its first such `let`), and not taken out of its enum
+    (`payloadTakenB`)? -/
+def payloadLentB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
+    (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+  match body.find? (fun l => match l with
+      | [w0, w1, w2, _, _, _] => w0 == kLet && idOf w1 == some k && w2 == kPayload
+      | _ => false) with
+  | some [_, _, _, w3, w4, w5] =>
+    w4 == kT && w5 == kZero && (vref w3).isSome && !payloadTakenB prog tops tyls rvars body k
+  | _ => false
+
 /-- (AGORA-1187, the translator's `__unnamed`) Is variable `k` named by no
     statement but the `let` that binds it: no word `v<k>` or `v<k>/…`, and
     no `drop k`? (Each by the number its word parses to: `v01` names
@@ -4546,7 +4559,9 @@ def viewParamB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option
     -- `sliceParamOkB`)
     (tyD fn.rvars j kEmpty == kI8p || (!clo && sliceParamOkB cl sm fn j)) &&
     !bitB fl 1 && !bitB fl 2 && !sinkP sm pos &&
-    (changeOf sm pos).isNone &&
+    -- (AGORA-1187: raw text no code of the program changes through: a
+    -- change the summary names there is of what holds the view, `modeOf`)
+    ((changeOf sm pos).isNone || tyD fn.rvars j kEmpty == kI8p) &&
     -- (AGORA-1187: kept or stored only in the value it hands back, a view
     -- the result holds, `svrKeepB`)
     !sumHasWord sm kEscapes pos &&
@@ -4852,20 +4867,35 @@ def readsWrap (c : Ctx) : List W → Stmt → M (List (Nat × Rhs) × Stmt)
 example : stringNewB = bytesOf "string_new" ∧ stringWithCapB = bytesOf "string_with_cap" ∧
     vecWithCapB = bytesOf "vec_with_cap__" := by decide +kernel
 
+/-- (AGORA-1187, the translator's `__owned_call`) Does a call of `f` hand
+    back a fresh buffer of its own: a function of the program whose result
+    is a String or a Vec, lent from no parameter (`borrowedB` false, no key
+    of `staticDepKeys`, `retdyn` among them)? -/
+def ownedCallB (prog : List CoreFn) (tops : List (List W)) (f : W) : Bool :=
+  match prog.find? (·.name == f) with
+  | some cf =>
+    let sm := sumOf tops f
+    (cf.ret == kString || startsW cf.ret vecTyB) && !borrowedB sm && staticDepKeys.all fun k => (sm.val k).isNone
+  | none => false
+
 /-- (AGORA-1298, the translator's `__own_fresh_d`) Is variable `k` the
     frame's own buffer: a `sink` or `inout` parameter (bits 2 / 1 of its
-    flags), or (with `d` steps left) a local whose one `let` makes a fresh
-    buffer (`string_from`, `string_new`, `string_with_cap`, `vec_new__…`,
-    `vec_with_cap__…`) or moves in one a temporary so
-    made holds, and which nothing assigns? A borrow of it is fresh (A2's
-    `FreshSrc`). -/
-def ownFreshCore (np : Nat) (sum : Summary) (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) :
-    Nat → Nat → Bool
+    flags), or (AGORA-1187) one the translation takes `inout` (a String or a
+    Vec the summary says the function changes, `changeOf`, in a function
+    that is no closure's code, `clo` false), or (with `d` steps left) a
+    local whose one `let` makes a fresh buffer (`string_from`,
+    `string_new`, `string_with_cap`, `vec_new__…`, `vec_with_cap__…`; or a
+    call `ownedCallB` takes) or moves in one a temporary so made holds, and
+    which nothing assigns but a move of such a binding (`assign vk use vj`)?
+    A borrow of it is fresh (A2's `FreshSrc`). -/
+def ownFreshCore (prog : List CoreFn) (tops : List (List W)) (clo : Bool) (np : Nat) (sum : Summary)
+    (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) : Nat → Nat → Bool
   | d, k =>
     match lastVar rvars k with
     | none => false
-    | some (_, kd, _, _) =>
-      if kd == 0 then bitB (flagsCore np sum rvars k) 1 || bitB (flagsCore np sum rvars k) 2
+    | some (_, kd, _, ty) =>
+      if kd == 0 then bitB (flagsCore np sum rvars k) 1 || bitB (flagsCore np sum rvars k) 2 ||
+        (!clo && (ty == kString || startsW ty vecTyB) && (changeOf sum k).isSome)
       else match d with
         | 0 => false
         | d' + 1 =>
@@ -4874,26 +4904,36 @@ def ownFreshCore (np : Nat) (sum : Summary) (rvars : List (Nat × Nat × Nat × 
             let isLet : List W → Bool := fun l => match l with
               | w0 :: j :: _ => w0 == kLet && natOf j == some k
               | _ => false
-            let assigns : List W → Bool := fun l => match l with
-              | w0 :: w1 :: _ => w0 == kAssign && varOf w1 == some k
-              | _ => false
+            let assignOk : List W → Bool := fun l => match l with
+              | w0 :: w1 :: rest => if w0 == kAssign && varOf w1 == some k then
+                  (match rest with
+                   | [w2, w3] => w2 == kUse && match vref w3 with
+                     | some j => (match lastVar rvars j with
+                       | some (_, kj, _, _) => (kj == 1 || kj == 2) && ownFreshCore prog tops clo np sum rvars body d' j
+                       | none => false)
+                     | none => false
+                   | _ => false)
+                else true
+              | _ => true
             let lets := body.filter isLet
-            lets.length == 1 && !body.any assigns && lets.any fun l => match l with
+            lets.length == 1 && body.all assignOk && lets.any fun l => match l with
               | _ :: _ :: w2 :: f :: _ =>
                 (w2 == kCall && (wordOf f == stringFromB || wordOf f == stringNewB || wordOf f == stringWithCapB ||
-                  prefixN vecNewB (wordOf f) || prefixN vecWithCapB (wordOf f))) ||
+                  prefixN vecNewB (wordOf f) || prefixN vecWithCapB (wordOf f) || ownedCallB prog tops f)) ||
                 (w2 == kUse && match vref f with
-                  | some j => (lastVar rvars j).map (·.2.1) == some 2 && ownFreshCore np sum rvars body d' j
+                  | some j => (lastVar rvars j).map (·.2.1) == some 2 && ownFreshCore prog tops clo np sum rvars body d' j
                   | none => false)
               | _ => false
 
 /-- `ownFreshCore` of a function's context. -/
-def ownFreshD (c : Ctx) (d k : Nat) : Bool := ownFreshCore c.np c.sum c.rvars c.body d k
+def ownFreshD (c : Ctx) (d k : Nat) : Bool :=
+  ownFreshCore c.prog c.tops c.vmap.isSome c.np c.sum c.rvars c.body d k
 
-/-- (AGORA-1298) `ownFreshD` of the operand `op` (`v<k>`), two moves deep. -/
+/-- (AGORA-1298) `ownFreshD` of the operand `op` (`v<k>`), three moves deep
+    (AGORA-1187: a binding given a moved fresh buffer, a move further). -/
 def ownFreshB (c : Ctx) (op : W) : Bool :=
   match vref op with
-  | some k => ownFreshD c 2 k
+  | some k => ownFreshD c 3 k
   | none => false
 
 /-- A change of the elements of the buffer `y` (the A2 variable the
@@ -5076,6 +5116,16 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
             pure ([], .letv tt (.view y) (seqS (.push v tt) rest))
           | some _ => pure ([], seqS (.push v y) rest)
           | none => M.fail
+      -- (AGORA-1187) a library handle's share a match lends (`payloadLentB`),
+      -- kept by the Vec: a share of its own (the translator's rule)
+      | some (.cell .int) =>
+        if cur || o1 == kC then M.fail
+        else if (match vref o1 with
+            | some k => payloadLentB c.prog c.tops c.cl.tyls c.rvars c.body k
+            | none => false) then do
+          let cv ← M.fresh
+          pure ([], .letv cv (.cellClone y) (seqS (.push v cv) rest))
+        else pure ([], seqS (.push v y) rest)
       | some _ => if cur || o1 == kC then M.fail else pure ([], seqS (.push v y) rest)
       | none => M.fail
     | _, _ => M.fail
@@ -5550,7 +5600,8 @@ def ffiNumB : List (List Nat × Nat) :=
     operand counts, the text first (`__ffi_text_ar`): each reads its text up
     to its NUL and answers a number. -/
 def ffiTextB : List (List Nat × Nat) :=
-  ([("nurl_float_parse_strict", 1)] : List (String × Nat)).map fun p => (bytesOf p.1, p.2)
+  ([("nurl_float_parse_strict", 1), ("nurl_path_type", 1), ("nurl_path_type_follow", 1)] :
+    List (String × Nat)).map fun p => (bytesOf p.1, p.2)
 
 /-- Is a call of `f` with `n` operands one of a foreign function of numbers
     alone (`__ffi_leaf`)? -/
@@ -5880,6 +5931,9 @@ def capTy : Option Ty → Option Ty
   | some .int => some .int
   | some (.vec .int) => some (.vec .int)
   | some (.vec (.vec .int)) => some (.vec (.vec .int))
+  -- (AGORA-1187) a `Vec` of library handle shares (`__cap_ty`'s
+  -- `(.vec (.cell .int))`, a `Vec Regex`)
+  | some (.vec (.cell .int)) => some (.vec (.cell .int))
   -- (AGORA-1319) a closure of class `lent`: the literal's copy of it
   | some (.fn [σ] .lent) => some (.fn [σ] .lent)
   | _ => none
@@ -6900,6 +6954,9 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
   else if bitB base 2 || (sinkP sm j && !bitB base 1) then
     (match vlOf cl fn.rvars views [] j with | some .int => .inp | _ => .sink)
   else if bitB base 1 then .inout .replace
+  -- (AGORA-1187) raw text is a view no code of the program changes
+  -- through: a change the summary names there is read only (`__mode`)
+  else if tyD fn.rvars j kEmpty == kI8p then .inp
   else match vlOf cl fn.rvars views [] j with
     | some (.vec _) =>
       match changeOf sm j with
@@ -7649,16 +7706,24 @@ def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat
     elements hold none, which a body changes as its own (`edit false` of a
     fresh borrow of it, AGORA-1298), with no change inside an element? -/
 def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
-  sm.val kBodyDone == some [49] && (sm.val kIreallocs).isNone &&
+  sm.val kBodyDone == some [49] &&
+    -- (AGORA-1187: an inner buffer moved only of raw text is no change)
+    (match sm.val kIreallocs with
+     | none => true
+     | some cs => (wordsOf cs []).all fun w => match digitsN w 0 with
+       | some j => decide (j < fn.np) && tyD fn.rvars j kEmpty == kI8p
+       | none => false) &&
     [kMutates, kReallocs, kDrops, kInout].all fun key => match sm.val key with
       | none => true
       | some cs => (wordsOf cs []).all fun w => match digitsN w 0 with
         | some j => decide (j < fn.np) &&
             (let t := tyD fn.rvars j kEmpty
-             t == kString || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)))
+             -- (AGORA-1187: or raw text, which no code changes through: what
+             -- the summary names changed is what holds the view, `modeOf`)
+             t == kString || t == kI8p || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)))
         | none => false
 
-def stubRv (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
+def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) (rw : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
   match rw with
@@ -7674,7 +7739,7 @@ def stubRv (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
       | f :: rest' =>
         let own := match rest' with
           | _ :: o :: _ => (match vref o with
-            | some v => ownFreshCore fn.np (sumOf tops fn.name) fn.rvars fn.body 2 v
+            | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
             | none => false)
           | _ => false
         stubCall tops names f callees thru own
@@ -7690,7 +7755,7 @@ def stubSkipW (w0 : W) : Bool :=
 
 /-- A `let` line of a stub's body (`stubScan`): a value of a destructor
     type calls its destructor. -/
-def stubLet (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
+def stubLet (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) (rest : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
   match rest with
@@ -7700,11 +7765,11 @@ def stubLet (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
       | some (_, some df) => some (stubAdd callees df)
       | some (_, none) => none
       | none => some callees
-    stubRv tops names cl fn views tv rv callees' thru
+    stubRv tops prog names cl fn views tv rv callees' thru
   | _ => none
 
 /-- An `assign` line of a stub's body (`stubScan`). -/
-def stubAssign (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
+def stubAssign (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) (rest : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
   match rest with
@@ -7713,29 +7778,29 @@ def stubAssign (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreF
     -- a stub's signature cannot say what the global keeps, so the
     -- function gets none (`__fn_stub`)
     if startsB tgt globalB && !globalNumB fn rv then none
-    else stubRv tops names cl fn views tv rv callees thru
+    else stubRv tops prog names cl fn views tv rv callees thru
   | _ => none
 
 /-- One line of a stub's body: the callees and whether it changes through
     a borrow, so far (`stubScan`). -/
-def stubLine (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
+def stubLine (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) (l : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
   match l with
   | [] => some (callees, thru)
   | w0 :: rest =>
     if stubSkipW w0 then some (callees, thru)
-    else if w0 == kLet then stubLet tops names cl fn views tv rest callees thru
-    else if w0 == kAssign then stubAssign tops names cl fn views tv rest callees thru
-    else if w0 == kEval then stubRv tops names cl fn views tv rest callees thru
+    else if w0 == kLet then stubLet tops prog names cl fn views tv rest callees thru
+    else if w0 == kAssign then stubAssign tops prog names cl fn views tv rest callees thru
+    else if w0 == kEval then stubRv tops prog names cl fn views tv rest callees thru
     else none
 
-def stubScan (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
+def stubScan (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) : List (List W) → List Nat → Bool → Option (List Nat × Bool)
   | [], callees, thru => some (callees, thru)
   | l :: ls, callees, thru =>
-    match stubLine tops names cl fn views tv l callees thru with
-    | some (c2, t2) => stubScan tops names cl fn views tv ls c2 t2
+    match stubLine tops prog names cl fn views tv l callees thru with
+    | some (c2, t2) => stubScan tops prog names cl fn views tv ls c2 t2
     | none => none
 
 /-- (AGORA-1187) Does a value of this type hold a closure anywhere: a
@@ -7767,10 +7832,15 @@ def stubSigmas (cl : CloTab) (rvars : List (Nat × Nat × Nat × W)) (kept : Nat
     | some (.fn [σ] .any) => if kept j || acc.contains σ then acc else acc ++ [σ]
     | _ => acc) []
 
+/-- The standard library's `Vec` module (`stdlib/core/vec.nu`). -/
+def kVecFile : W := 0x1756e2e6365762f65726f632f62696c647473
+example : kVecFile = enc "stdlib/core/vec.nu" := by decide +kernel
+
 /-- (AGORA-1304) Does a value of this type hold a cell share anywhere (the
     translator's `(.cell` in its text): a cell, or one inside a `Vec`, a
     slice, a struct, an enum, a share, a lock, a destructor type or a
     recursive type; a closure's type names none. -/
+
 def tyHoldsCell : Ty → Bool
   | .cell _ => true
   | .vec t => tyHoldsCell t
@@ -7914,9 +7984,16 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- view of the state the library changes in place through any share, or
   -- of the share, which a stub's signature cannot tell apart. Left out, as
   -- the translator's `__fn_stub` leaves it.
-  if lends.any (fun l => ((tyOf cl (tyD fn.rvars l.1 kEmpty)).map tyHoldsCell).getD false) then none
+  -- (AGORA-1187) …but the standard library's element read of a `Vec` of
+  -- shares (`vec_get__T` of stdlib/core/vec.nu, its parameter 0 of type
+  -- `.vec (.cell .int)`; `vec_at` is an intrinsic): its result lends an
+  -- element, the share itself (the translator's `__share_elem_read`)
+  let shareElem : Bool := fn.file == kVecFile && prefixN vecGetB (wordOf fn.name) &&
+    tyOf cl (tyD fn.rvars 0 kEmpty) == some (.vec (.cell .int))
+  if lends.any (fun l => !(l.1 == 0 && shareElem) &&
+      ((tyOf cl (tyD fn.rvars l.1 kEmpty)).map tyHoldsCell).getD false) then none
   let names := prog.map (·.name)
-  let (callees, thru0) ← stubScan tops names cl fn views tv fn.body [] false
+  let (callees, thru0) ← stubScan tops prog names cl fn views tv fn.body [] false
   -- (AGORA-1187) a library function taken in as a stub (`progOfS`): its
   -- statements are left out, so what it changes is read off its summary,
   -- as a call of it is classed (`stubRv`): through a borrow unless its body
