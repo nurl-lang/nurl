@@ -27,6 +27,7 @@
 //   ( xc_pin c s )                              a device-side hit: kept
 //   ( xc_merge_last c dl )                      the device's uses, in the LRU
 //   ( xc_unbind c s )                           a failed load: s holds nothing
+//   ( xc_reset c slots nkeys )                  made anew, nothing on it
 
 $ `stdlib/core/vec.nu`
 $ `deps/gpukit/src/gpukit.nu`
@@ -256,4 +257,21 @@ $ `kernels.nu`
         : b _b ( vec_set [i] . c key s -1 )
         = . c dirty T
     } {}
+}
+
+// The cache made anew for `slots` slots and `nkeys` keys, nothing on it (a
+// growing context gave its memory away and takes what is left: model.nu,
+// __lm_ctx_ensure). The device's copy of `at` is stale until written.
+@ xc_reset inout LmExp c i slots i nkeys → v {
+    ( vec_clear [LkW] . c slotw )
+    ( vec_clear [i] . c key )
+    ( vec_clear [i] . c last )
+    ( vec_clear [i] . c pin )
+    ( vec_clear [i] . c at )
+    ( vec_clear [i] . c cnt )
+    : ~ i L 0
+    ~ < L ( vec_len [i] . c lres ) { : b _z ( vec_set [i] . c lres L 0 ) = L + L 1 }
+    = . c pass + . c pass 1
+    = . c dirty T
+    ( xc_tables c slots nkeys )
 }

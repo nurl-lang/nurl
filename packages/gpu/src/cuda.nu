@@ -20,7 +20,6 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/thread.nu`
-$ `stdlib/std/bytes.nu`
 
 // Each context's graph stream (see __cuda_gstream): two parallel columns,
 // context and stream, behind a lock.
@@ -91,24 +90,6 @@ $ `stdlib/std/bytes.nu`
 & `cuda` @ cuMemHostUnregister *u p → i32
 
 & `cuda` @ cuMemcpyHtoDAsync_v2 i dst in *u src i n i stream → i32
-
-// virtual memory management: an address range reserved once, physical
-// memory created and mapped into it, unmapped and released, in granules
-& `cuda` @ cuMemGetAllocationGranularity inout i granularity in *u prop i32 option → i32
-
-& `cuda` @ cuMemCreate inout i handle i size in *u prop i flags → i32
-
-& `cuda` @ cuMemRelease i handle → i32
-
-& `cuda` @ cuMemAddressReserve inout i ptr i size i align i addr i flags → i32
-
-& `cuda` @ cuMemAddressFree i ptr i size → i32
-
-& `cuda` @ cuMemMap i ptr i size i offset i handle i flags → i32
-
-& `cuda` @ cuMemUnmap i ptr i size → i32
-
-& `cuda` @ cuMemSetAccess i ptr i size in *u desc i count → i32
 
 & `cuda` @ cuStreamSynchronize i stream → i32
 
@@ -400,18 +381,6 @@ unsafe @ cuda_malloc i bytes → i {
 }
 
 raw @ cuda_free sink i dptr → i { ^ # i ( cuMemFree_v2 dptr ) }
-
-// ── virtual memory (cuMem*) ───────────────────────────────────────
-// CUmemAllocationProp for pinned device memory on `dev`: type PINNED (1),
-// no shareable handle, location DEVICE (1) `dev`, no win32 metadata, no
-// allocation flags — 32 bytes, as the driver lays it out.
-@ _cuda_vmm_prop i dev → ( Vec u ) {
-    : ( Vec u ) p ( vec_with_cap [u] 32 )
-    ( bytes_push_u32_le p # u32 1 ) ( bytes_push_u32_le p # u32 0 )
-    ( bytes_push_u32_le p # u32 1 ) ( bytes_push_u32_le p # u32 dev )
-    ( bytes_push_u64_le p # u64 0 ) ( bytes_push_u64_le p # u64 0 )
-    ^ p
-}
 
 raw @ cuda_htod i dptr * u host i bytes → i { ^ # i ( cuMemcpyHtoD_v2 dptr host bytes ) }
 

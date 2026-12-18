@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.13.3] — 2026-12-18
+
+Requires NURL 0.73.0 and gpu 0.19.3.
+
+### Removed
+
+- `gk_vbuf_*` (0.13.2, never published, AGORA-1344), with gpu's
+  `gpu_vmm_*`: no growable buffers, no new `unsafe`.
+
 ## [0.13.2] — 2026-12-18
 
 Requires NURL 0.73.0 and gpu 0.19.2.

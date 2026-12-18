@@ -699,12 +699,14 @@ $ `stdlib/core/slice.nu`
     i lm_L0
     i lm_L1
     GkBuf lm_store
-    // a context that grows (__lm_ctx_ensure): its buffers reserve n_ctx
-    // positions, the first ctx_cap of them backed; each buffer's bytes a
-    // position (ctxpb), or a pooled block's (ctxdiv positions a block)
+    // a context that grows (__lm_ctx_ensure): n_ctx positions the window,
+    // ctx_cap of them the buffers hold now; each buffer's owner (ctxkind:
+    // 0 kcache, 1 vcache, 2 qraw, 3 qpool; ctxidx its layer slot) and its
+    // bytes a position (ctxpb), or a pooled block's (ctxdiv positions)
     b ctx_grow
     i ctx_cap
-    ( Vec GkBuf ) ctxb
+    ( Vec i ) ctxkind
+    ( Vec i ) ctxidx
     ( Vec i ) ctxpb
     ( Vec i ) ctxdiv
 }
@@ -864,7 +866,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
-        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [i] ) } )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -983,17 +985,10 @@ $ `stdlib/core/slice.nu`
 // what a batch of expert loads sends before their repacks run.
 : i LM_XC_STAGE 48
 
-// A growing context's first positions backed (__lm_ctx_ensure doubles it
-// from there, the expert cache giving way): what a short chat needs, the
-// rest of the device the experts'.
-: i LM_CTX_GROW0 8192
-
-// The chunks a growing buffer is backed in: the expert cache's in 32 MiB
-// (a trim gives back whole ones), a context buffer's in 2 MiB (the
-// driver's granule: forty of them a model, each rounded up to a chunk).
-: i LM_VCHUNK 33554432
-
-: i LM_CCHUNK 2097152
+// A growing context's buffers hold this many positions at first (the
+// fixed context's default, so a chat that fits it never grows); past them
+// __lm_ctx_ensure doubles them, the expert cache making room.
+: i LM_CTX_GROW0 32768
 // "As large as the device holds" (--ctx max) for a MoE whose routed experts
 // do not all stay up beside LM_CTX_MIN positions: the context is sized
 // first, up to LM_XC_CTX positions (or the model's own), and the expert
@@ -1165,15 +1160,17 @@ $ `stdlib/core/slice.nu`
 }
 
 // A buffer of the context (the KV cache, QSA's keys) for `nmax` floats —
-// n_ctx positions: under a growing context a reservation of them, its
-// first ctx_cap positions backed (gk_vbuf_*: its address never moves, so a
-// recorded plan and its graphs stay valid as it grows); else scratch whole.
-@ __lm_ctx_buf inout LlmImpl m i nmax i pb i div → GkBuf {
+// n_ctx positions — owned by kind `kind`'s layer slot `idx`: under a
+// growing context one for its first ctx_cap positions (__lm_ctx_ensure
+// makes it larger), else scratch for all of them.
+@ __lm_ctx_buf inout LlmImpl m i nmax i pb i div i kind i idx → GkBuf {
     ? . m ctx_grow {
-        : GkBuf b ( gk_vbuf_new . m kit nmax GK_F32 LM_CCHUNK )
-        ? & ( gk_buf_ok b ) ( gk_vbuf_commit b ( __lm_ctx_floats pb div . m ctx_cap ) ) {
-            = . m dev_bytes + . m dev_bytes ( gk_vbuf_committed b )
-            ( vec_push [GkBuf] . m ctxb ( mem_dup b ) )
+        : i nf ( __lm_ctx_floats pb div . m ctx_cap )
+        : GkBuf b ( gk_dbuf_new . m kit ? < nf nmax nf nmax GK_F32 )
+        ? ( gk_buf_ok b ) {
+            = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len b )
+            ( vec_push [i] . m ctxkind kind )
+            ( vec_push [i] . m ctxidx idx )
             ( vec_push [i] . m ctxpb pb )
             ( vec_push [i] . m ctxdiv div )
             ^ b
@@ -1184,91 +1181,123 @@ $ `stdlib/core/slice.nu`
     ^ ( __lm_scratch m nmax )
 }
 
-// One projection's slots, `bytes` of them, as a growable buffer all backed
-// (none when the device will not).
-@ __lm_xc_vpool inout LlmImpl m i bytes → GkBuf {
-    : i nf / + bytes 3 4
-    : GkBuf b ( gk_vbuf_new . m kit nf GK_F32 LM_VCHUNK )
-    ? & ( gk_buf_ok b ) ( gk_vbuf_commit b nf ) {
-        = . m dev_bytes + . m dev_bytes ( gk_vbuf_committed b )
-        ^ b
-    } {}
-    ^ ( gk_buf_none GK_F32 )
+// Context buffer k (as __lm_ctx_buf recorded it), and putting a new one in
+// its place.
+@ __lm_ctx_get inout LlmImpl m i k → GkBuf {
+    : i kd ( vec_at [i] . m ctxkind k )
+    : i ix ( vec_at [i] . m ctxidx k )
+    ? == kd 0 { ^ ( mem_dup ( vec_at [GkBuf] . m kcache ix ) ) } {}
+    ? == kd 1 { ^ ( mem_dup ( vec_at [GkBuf] . m vcache ix ) ) } {}
+    ? == kd 2 { ^ ( mem_dup ( vec_at [GkBuf] . m qraw ix ) ) } {}
+    ^ ( mem_dup ( vec_at [GkBuf] . m qpool ix ) )
 }
 
-// The expert cache down to `slots` slots: the ones past it emptied (their
-// experts no longer on the device) and their memory given back to the
-// device (the pools are growable buffers under a growing context).
-@ __lm_xc_shrink inout LlmImpl m i slots → v {
-    ? | ! . . m xc on >= slots . . m xc slots { ^ } {}
-    : b _s ( gk_sync . m kit )
-    : ~ i s slots
-    ~ < s . . m xc slots { ( xc_unbind . m xc s ) = s + s 1 }
-    = . . m xc slots slots
+@ __lm_ctx_put inout LlmImpl m i k GkBuf b → v {
+    : i kd ( vec_at [i] . m ctxkind k )
+    : i ix ( vec_at [i] . m ctxidx k )
+    ? == kd 0 { : b _a ( vec_set [GkBuf] . m kcache ix b ) ^ } {}
+    ? == kd 1 { : b _b ( vec_set [GkBuf] . m vcache ix b ) ^ } {}
+    ? == kd 2 { : b _c ( vec_set [GkBuf] . m qraw ix b ) ^ } {}
+    : b _d ( vec_set [GkBuf] . m qpool ix b )
+}
+
+// One projection's slots, `bytes` of them, as a buffer of its own (not the
+// arena's): a growing context gives the cache's memory back and takes it
+// again (__lm_ctx_ensure).
+@ __lm_xc_vpool inout LlmImpl m i bytes → GkBuf {
+    : GkBuf b ( gk_dbuf_new . m kit / + bytes 3 4 GK_F32 )
+    ? ( gk_buf_ok b ) { = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len b ) } {}
+    ^ b
+}
+
+// The expert cache's slots given back to the device: every expert off it,
+// its pools let go (their memory to the driver).
+@ __lm_xc_release inout LlmImpl m → v {
     : ~ i p 0
     ~ < p ( vec_len [GkBuf] . . m xc pool ) {
-        : GkBuf pb ( vec_at [GkBuf] . . m xc pool p )
-        : i was ( gk_vbuf_committed pb )
-        ( gk_vbuf_trim pb / * slots ( vec_at [i] . . m xc stride p ) 4 )
-        = . m dev_bytes - . m dev_bytes - was ( gk_vbuf_committed pb )
+        = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len ( vec_at [GkBuf] . . m xc pool p ) )
         = p + p 1
     }
-    : b _a ( __lm_xc_sync_at m )
+    ( vec_clear [GkBuf] . . m xc pool )
+    ( vec_clear [LkW] . . m xc poolw )
+    ( vec_clear [LkW] . . m xc slotw )
+    ( gk_pool_release . m kit )
 }
 
-// The context backed through position `need` − 1: a growing context's
-// buffers grown (doubling, up to n_ctx), the expert cache giving up slots
-// where the device has no memory left for them (the slots at its end). F
-// when even an expert cache down to the fewest a step needs leaves no room.
+// The expert cache again, `slots` of it, nothing on it (types and strides
+// as before): F when the device will not hold them.
+@ __lm_xc_rebuild inout LlmImpl m i slots ( Vec i ) gts → b {
+    : i nl . m n_layer
+    ( xc_reset . m xc slots * nl . m n_expert )
+    : ~ i p 0
+    ~ < p 3 {
+        : i sb ( vec_at [i] . . m xc stride p )
+        : GkBuf blk ( __lm_xc_vpool m * slots sb )
+        ? ( gk_buf_ok blk ) {} { ^ F }
+        ( vec_push [LkW] . . m xc poolw ( __lm_w_at blk 0 ( vec_at [i] gts p ) * slots sb ) )
+        ( vec_push [GkBuf] . . m xc pool blk )
+        = p + p 1
+    }
+    ^ ( __lm_xc_sync_at m )
+}
+
+// The context's buffers holding positions through `need` − 1: under a
+// growing context, ctx_cap doubled (up to n_ctx) when it is short. Its
+// buffers are made anew, larger, each with the rows it held copied in;
+// the expert cache gives its memory for them and comes back in what is left
+// (its experts load again as steps ask for them), and the kept plans go —
+// they hold the old buffers' addresses. F when even the fewest slots a step
+// needs do not fit beside them.
 @ __lm_ctx_ensure inout LlmImpl m i need → b {
     ? | ! . m ctx_grow <= need . m ctx_cap { ^ T } {}
     : ~ i cap ? > * . m ctx_cap 2 need * . m ctx_cap 2 need
     ? > cap . m n_ctx { = cap . m n_ctx } {}
-    : i floor ? . . m xc on * + LM_MTP_MAX 1 . m n_expert_used 0
-    : ~ b done F
-    ~ ! done {
-        : ~ b ok T
-        : ~ i k 0
-        ~ & ok < k ( vec_len [GkBuf] . m ctxb ) {
-            : GkBuf cb ( vec_at [GkBuf] . m ctxb k )
-            : i was ( gk_vbuf_committed cb )
-            = ok ( gk_vbuf_commit cb ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap ) )
-            // (what it backs now — part of it even when the commit failed)
-            = . m dev_bytes + . m dev_bytes - ( gk_vbuf_committed cb ) was
-            = k + k 1
-        }
-        ? ok { = done T } {
-            // (no room: the cache gives up an eighth of its slots — those
-            // at its end; an expert of them loads again when a step wants
-            // it — and the commit runs again)
-            : i have ? . . m xc on . . m xc slots 0
-            ? <= have floor {
-                // (the cache at its fewest: no doubling, but the positions
-                // asked for may still fit — tried once before giving up)
-                ? > cap need {
-                    = cap need
-                } { ^ F }
-            } {
-                : ~ i give / have 8
-                ? < give 32 { = give 32 } {}
-                : i keep ? < - have give floor floor - have give
-                ( __lm_xc_shrink m keep )
-            }
-        }
+    : b _s ( gk_sync . m kit )
+    ( vec_clear [LmPlan] . m plans )
+    : b xon . . m xc on
+    : i slots0 ? xon . . m xc slots 0
+    : ( Vec i ) gts ( vec_new [i] )
+    : ~ i p 0
+    ~ & xon < p ( vec_len [LkW] . . m xc poolw ) { ( vec_push [i] gts . ( vec_at [LkW] . . m xc poolw p ) gt ) = p + p 1 }
+    ? xon { ( __lm_xc_release m ) } {}
+    : ~ b ok T
+    : ~ i k 0
+    ~ & ok < k ( vec_len [i] . m ctxkind ) {
+        : GkBuf old ( __lm_ctx_get m k )
+        : i nf ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap )
+        : GkBuf nb ( gk_dbuf_new . m kit nf GK_F32 )
+        ? ( gk_buf_ok nb ) {
+            = ok ( gk_dbuf_copy . m kit ( gk_buf_view nb 0 ( gk_buf_len old ) ) old )
+            = . m dev_bytes + . m dev_bytes * 4 - ( gk_buf_len nb ) ( gk_buf_len old )
+            ( __lm_ctx_put m k nb )
+        } { = ok F }
+        ( gk_pool_release . m kit )
+        = k + k 1
     }
-    = . m ctx_cap cap
+    ? ok { = . m ctx_cap cap } {}
+    // the cache in what is left — as many slots as before, or as fit
+    ? xon {
+        : i per + + ( vec_at [i] . . m xc stride 0 ) ( vec_at [i] . . m xc stride 1 ) ( vec_at [i] . . m xc stride 2 )
+        : i free ( __lm_mem_free m )
+        : i margin ? > / free 10 536870912 / free 10 536870912
+        : i fit ? > per 0 / - free margin per 0
+        : i slots ? < fit slots0 fit slots0
+        : i floor * + LM_MTP_MAX 1 . m n_expert_used
+        ? < slots floor { ^ F } {}
+        ? ( __lm_xc_rebuild m slots gts ) {} { ^ F }
+    } {}
     ? ( __lm_verbose ) {
-        : String gm ( string_from `[nurllama] context backed through ` )
-        ( string_push_int gm cap )
+        : String gm ( string_from `[nurllama] context grown to ` )
+        ( string_push_int gm . m ctx_cap )
         ( string_push_str gm ` positions` )
-        ? . . m xc on {
+        ? xon {
             ( string_push_str gm `, ` )
             ( string_push_int gm . . m xc slots )
             ( string_push_str gm ` routed experts on the device` )
         } {}
         ( nurl_eprintln ( string_data gm ) )
     } {}
-    ^ T
+    ^ ok
 }
 
 // The same, filled from host bytes (`bytes` holds at least nfloats*4).
@@ -3541,9 +3570,9 @@ $ `stdlib/core/slice.nu`
             } {}
             = fit c
             // a growing context (CUDA, f16 or quantised rows): the model's
-            // whole window reserved, the first LM_CTX_GROW0 positions (no
-            // more than `c`) backed now; past them the cache makes room
-            // (__lm_ctx_ensure). The experts take the rest of the device.
+            // whole window, its buffers holding the first LM_CTX_GROW0
+            // positions (no more than `c`) now; past them the cache makes
+            // room (__lm_ctx_ensure). The experts take the rest of the device.
             ? & != 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` ) . m kv16 {
                 = . m ctx_grow T
                 = . m ctx_cap ? < c LM_CTX_GROW0 c LM_CTX_GROW0
@@ -3586,14 +3615,14 @@ $ `stdlib/core/slice.nu`
             : i kvd ( __lm_l_kvd m L )
             : i kvelL ? . m kv16 / + * . m n_ctx ( lk_kv_row_bytes . m kvt kvd ) 3 4 * . m n_ctx kvd
             : i kvpbL ? . m kv16 ( lk_kv_row_bytes . m kvt kvd ) * kvd 4
-            ( vec_push [GkBuf] . m kcache ? . m mla ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 ) )
+            ( vec_push [GkBuf] . m kcache ? . m mla ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 0 ( vec_len [GkBuf] . m kcache ) ) )
             // MLA: the latent row is the key AND the value — one cache
             ? . m mla {
                 ( vec_push [GkBuf] . m vcache ( gk_buf_none GK_F32 ) )
                 : b full ( lk_w_ok . ( vec_at [LmW] . m idx_k L ) w )
                 ( vec_push [GkBuf] . m idx_kcache ? full ( __lm_scratch m * . m n_ctx . m idx_hd ) ( gk_buf_none GK_F32 ) )
             } {
-                ( vec_push [GkBuf] . m vcache ( __lm_ctx_buf m kvelL kvpbL 0 ) )
+                ( vec_push [GkBuf] . m vcache ( __lm_ctx_buf m kvelL kvpbL 0 1 ( vec_len [GkBuf] . m vcache ) ) )
             }
             ? . m hybrid {
                 ( vec_push [GkBuf] . m conv_state ( gk_buf_none GK_F32 ) )
@@ -3608,8 +3637,8 @@ $ `stdlib/core/slice.nu`
         // block — and the PLE layer's conv history and gathered rows
         ? . m q4 {
             : b qsa & ! lin ( __lm_w_ok ( vec_at [LmW] . m qidx_q L ) )
-            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 ) ( gk_buf_none GK_F32 ) )
-            ( vec_push [GkBuf] . m qpool ? qsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 2 ( vec_len [GkBuf] . m qraw ) ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qpool ? qsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
             ? == L . m ple_L {
                 : i ph * * - . m ple_ck 1 . m ple_ng . m xw
                 = . m ple_st ( __lm_scratch m ph )
@@ -3626,8 +3655,8 @@ $ `stdlib/core/slice.nu`
     // the MTP block's own KV cache, and its input / scratch rows
     ? >= . m mtp_L 0 {
         : i kvpb ? . m kv16 ( lk_kv_row_bytes . m kvt kvdim ) * kvdim 4
-        ( vec_push [GkBuf] . m kcache ( __lm_ctx_buf m kvel kvpb 0 ) )
-        ( vec_push [GkBuf] . m vcache ( __lm_ctx_buf m kvel kvpb 0 ) )
+        ( vec_push [GkBuf] . m kcache ( __lm_ctx_buf m kvel kvpb 0 0 ( vec_len [GkBuf] . m kcache ) ) )
+        ( vec_push [GkBuf] . m vcache ( __lm_ctx_buf m kvel kvpb 0 1 ( vec_len [GkBuf] . m vcache ) ) )
         ( vec_push [GkBuf] . m conv_state ( gk_buf_none GK_F32 ) )
         ( vec_push [GkBuf] . m rec_state ( gk_buf_none GK_F32 ) )
         ( vec_push [GkBuf] . m snap_conv ( gk_buf_none GK_F32 ) )
@@ -3638,8 +3667,8 @@ $ `stdlib/core/slice.nu`
         // streams, and [enorm(e) | hnorm(h)] a stream's each)
         ? . m q4 {
             : b mqsa ( __lm_w_ok ( vec_at [LmW] . m qidx_q . m mtp_L ) )
-            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 ) ( gk_buf_none GK_F32 ) )
-            ( vec_push [GkBuf] . m qpool ? mqsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 2 ( vec_len [GkBuf] . m qraw ) ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qpool ? mqsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
         } {}
         : i hw ? . m q4 . m xw . m n_embd
         = . m hn ( __lm_scratch m * LM_CHUNK hw )
@@ -7568,10 +7597,17 @@ $ `stdlib/core/slice.nu`
     : i pt0 ( monotonic_ns )
     : ~ i cap 0
     : ~ i ld0 0
+    : ~ b roomy T
     ( __lm_with h \ inout LlmImpl m → v {
+        // (a growing context grows for the whole prompt now, while the
+        // expert cache is about to be read anew anyway — not part way
+        // through, where it would be emptied and loaded again)
+        = roomy ( __lm_ctx_ensure m + pos0 count )
         = cap ( __lm_lm_cap m count )
         = ld0 . . m xc loads
+        ? roomy {} { ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` ) }
     } )
+    ? roomy {} { ^ } {}
     : ~ i off 0
     ~ < off count {
         : i take ? < - count off cap - count off cap

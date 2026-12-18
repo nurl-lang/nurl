@@ -2,6 +2,24 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.39.1] — 2026-12-18
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Changed
+
+- **The growing context grows without new `unsafe` code** (AGORA-1344):
+  its buffers are made anew, larger, with the rows they held copied in
+  (gpukit's `gk_dbuf_new`), the expert cache giving its memory for them and
+  coming back in what is left, the kept plans dropped (they held the old
+  addresses) — instead of CUDA virtual memory, whose driver bindings added
+  eight `unsafe` items to the gpu packages. A prompt longer than the
+  buffers grows them before its layer-major prefill, while the cache is
+  read anew anyway: a 47 352-token prompt prefills in 95.8 s against 94.8 s
+  with a fixed 65 536-position context, the same text. The buffers start at
+  32 768 positions (the fixed context's default), so a chat that fits it
+  never grows; the window is still the model's own, 1 048 576 positions.
+
 ## [0.39.0] — 2026-12-18
 
 Requires NURL 0.104.0, gpu 0.19.2, gpukit 0.13.2 and gguf 0.7.1.
