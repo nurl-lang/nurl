@@ -1563,7 +1563,7 @@
   // messages (gathered from the page as it is drawn, so every view gives
   // them: a chat here, an API session, an ncode /remote session), each
   // browsed one at a time; and the live log ──
-  var pane = { tab: localStorage.getItem("nl_pane") || "think", items: { think: [], tools: [], msgs: [] }, idx: { think: -1, tools: -1, msgs: -1 }, drawn: "", at: "", view: "", timer: null };
+  var pane = { tab: localStorage.getItem("nl_pane") || "think", items: { think: [], tools: [], msgs: [] }, idx: { think: -1, tools: -1, msgs: -1 }, keys: { think: [], tools: [], msgs: [] }, drawn: "", at: "", view: "", timer: null };
   if (["think", "tools", "msgs", "log"].indexOf(pane.tab) < 0) pane.tab = "think";
   function paneOpen() { return !g("log").classList.contains("hidden"); }
   function txt(n) { return n ? n.textContent : ""; }
@@ -1580,12 +1580,16 @@
   // an item as itself (an index moves when items before it go)
   function paneKey(x) { return x ? JSON.stringify(x) : ""; }
   // how many items the old list lost from its start (the new one is its
-  // rest, and perhaps more after): -1 when the lists do not line up
-  function paneShift(old, nw) {
-    for (var d = 0; d < old.length; d++) {
-      var ok = true;
-      for (var j = 0; j + d < old.length && j < nw.length && j < 64; j++) if (paneKey(old[j + d]) !== paneKey(nw[j])) { ok = false; break; }
-      if (ok) return d;
+  // rest, and perhaps more after), from their keys: every item the two
+  // share alike — the old list's last but one, which may only have grown
+  // (a reply streaming) — and -1 when they do not line up
+  function paneShift(ok, nk) {
+    for (var d = 0; d < ok.length; d++) {
+      var same = true;
+      for (var j = 0; j + d < ok.length && j < nk.length; j++) {
+        if (ok[j + d] !== nk[j] && j + d !== ok.length - 1) { same = false; break; }
+      }
+      if (same) return d;
     }
     return -1;
   }
@@ -1639,19 +1643,19 @@
     var view = paneView(), moved = view !== pane.view;
     pane.view = view;
     ["think", "tools", "msgs"].forEach(function (k) {
-      var n = it[k].length, old = pane.items[k], at = pane.idx[k];
+      var n = it[k].length, old = pane.items[k], at = pane.idx[k], nk = it[k].map(paneKey);
       if (moved || at < 0 || at >= old.length - 1) pane.idx[k] = n - 1;
       else {
         // (the items before it gone — an API session lets its oldest go —
         // shift the rest: found by lining the lists up, so a copy equal
         // to it elsewhere is not taken for it; else by its content, the
         // nearest; else where it was)
-        var key = paneKey(old[at]), d = paneShift(old, it[k]), best = -1;
-        if (d >= 0 && at - d >= 0 && at - d < n && paneKey(it[k][at - d]) === key) best = at - d;
-        else for (var j = 0; j < n; j++) if (paneKey(it[k][j]) === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
+        var ok = pane.keys[k], key = ok[at], d = paneShift(ok, nk), best = -1;
+        if (d >= 0 && at - d >= 0 && at - d < n && nk[at - d] === key) best = at - d;
+        else for (var j = 0; j < n; j++) if (nk[j] === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
         pane.idx[k] = best >= 0 ? best : Math.min(at, n - 1);
       }
-      pane.items[k] = it[k];
+      pane.items[k] = it[k]; pane.keys[k] = nk;
     });
     if (moved) pane.drawn = "";
     paneDraw();

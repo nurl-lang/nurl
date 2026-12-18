@@ -97,6 +97,18 @@ probe = """<script>
   aiMsg("XXX", 0); aiMsg("XXX", 0); aiMsg("BBB", 0);
   paneTab("msgs"); paneGo(-2); paneGo(1); rec("x.before", g("sppos").textContent);
   g("chat").removeChild(cA.parentNode); paneScan(); rec("x.after", g("sppos").textContent);
+  // a run longer than 64 alike, its oldest gone: the same copy
+  g("chat").innerHTML = ""; cur = 10;
+  var r0 = aiMsg("XXX", 0); for (var q = 0; q < 69; q++) aiMsg("XXX", 0); aiMsg("BBB", 0);
+  paneTab("msgs"); paneGo(-2); for (var q = 0; q < 10; q++) paneGo(1); rec("y.before", g("sppos").textContent);
+  g("chat").removeChild(r0.parentNode); paneScan(); rec("y.after", g("sppos").textContent);
+  // the newest growing (a reply streaming) is not a removal: a copy
+  // browsed to among alike turns stays put
+  g("chat").innerHTML = ""; cur = 11;
+  for (var q = 0; q < 3; q++) { userMsg("A"); aiMsg("X", 0); }
+  paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); paneGo(1); rec("z.before", g("sppos").textContent);
+  var bodies = g("chat").querySelectorAll(".msg.assistant .body"); bodies[bodies.length - 1].textContent = "XY"; paneScan();
+  rec("z.after", g("sppos").textContent);
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
@@ -150,5 +162,9 @@ want "r.kept=same" "an item browsed to stays itself when one before it goes"
 want "r.other=3 / 3" "another conversation opens on its newest"
 want "x.before=2 / 4" "identical items: the first X browsed to …"
 want "x.after=1 / 3" "… stays the first X when the item before it goes"
+want "y.before=11 / 71" "a run of 70 alike, the 11th browsed to …"
+want "y.after=10 / 70" "… stays that copy when the oldest goes (no cap on the lining up)"
+want "z.before=4 / 6" "alike turns, the second reply browsed to …"
+want "z.after=4 / 6" "… stays put while the newest reply grows"
 [ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
 echo "webui_pane_test: $FAILS failure(s)"; exit 1
