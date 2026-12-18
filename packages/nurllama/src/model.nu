@@ -6921,6 +6921,10 @@ $ `stdlib/core/slice.nu`
     // recurrent states' bookkeeping the prefill's own
     : b lhead == . m lm_L0 0
     : b lpart | > . m lm_L0 0 >= . m lm_L1 0
+    // (a layer-major prefill's store outlives it only between its passes —
+    // its tails and its MTP block's rows: one that failed part way left it,
+    // and any other evaluation of the main model lets it go)
+    ? & & ! lpart < logits_mode 13 ( gk_buf_ok . m lm_store ) { = . m lm_store ( gk_buf_none GK_F32 ) } {}
 
     // qwen35's DeltaNet states hold every position seen so far, and nothing
     // can take one back out: a sequence starts at 0 (the states reset — a
