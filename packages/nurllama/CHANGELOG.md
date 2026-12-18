@@ -4,6 +4,8 @@ All notable changes to the `nurllama` package.
 
 ## [0.38.0] — 2026-12-18
 
+Requires NURL 0.104.0 (`mapped_willneed`) and gguf 0.7.0.
+
 ### Added
 
 - **Split GGUF models** (AGORA-1335): a model in several files
