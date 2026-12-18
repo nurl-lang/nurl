@@ -53,6 +53,15 @@ int cuLaunchKernel()         { return CUDA_ERROR_NO_DEVICE; }
 /* ── device memory ───────────────────────────────────────────── */
 int cuMemAlloc_v2(void *d)   { if (d) *(unsigned long long *)d = 0; return CUDA_ERROR_NO_DEVICE; }
 int cuMemFree_v2()           { return CUDA_ERROR_NO_DEVICE; }
+/* virtual memory management (packages/gpu: gpu_vmm_*) */
+int cuMemGetAllocationGranularity(void *g) { if (g) *(unsigned long long *)g = 0; return CUDA_ERROR_NO_DEVICE; }
+int cuMemCreate(void *h)        { if (h) *(unsigned long long *)h = 0; return CUDA_ERROR_NO_DEVICE; }
+int cuMemRelease()              { return CUDA_ERROR_NO_DEVICE; }
+int cuMemAddressReserve(void *p){ if (p) *(unsigned long long *)p = 0; return CUDA_ERROR_NO_DEVICE; }
+int cuMemAddressFree()          { return CUDA_ERROR_NO_DEVICE; }
+int cuMemMap()                  { return CUDA_ERROR_NO_DEVICE; }
+int cuMemUnmap()                { return CUDA_ERROR_NO_DEVICE; }
+int cuMemSetAccess()            { return CUDA_ERROR_NO_DEVICE; }
 int cuMemGetInfo_v2(void *f, void *t) {
     if (f) *(unsigned long long *)f = 0;
     if (t) *(unsigned long long *)t = 0;
