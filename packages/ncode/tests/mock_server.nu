@@ -4,7 +4,7 @@
 // a fixed script of tool calls; each request's messages are appended to
 // the --log file, one JSON line per request, for the test to inspect.
 //
-//   mock_server --port N --log FILE [--plain] [--mcp] [--image] [--no-images] [--flaky] [--ctx BYTES] [--sumctx BYTES] [--window N]
+//   mock_server --port N --log FILE [--plain] [--mcp] [--image] [--no-images] [--flaky] [--ctx BYTES] [--sumctx BYTES] [--window N] [--hold MS]
 //
 // --image: the script is one read_file of pic.png, then the answer.
 // --no-images: a request with an image part in it is refused with 400, as
@@ -12,6 +12,8 @@
 //
 // GET /v1/models lists two models (for the setup wizard), and with
 // --window a third, `mock`, whose context_length is N.
+// --hold: every request is logged, then answered MS later (a turn to stop
+// part way).
 //
 // The context (ncode's compressing): a request that asks for a summary
 // ("Write a summary of this conversation…") is answered, whole, with
@@ -26,6 +28,7 @@
 // across two events (as real servers send them); --plain answers whole
 // JSON replies instead, as a server that does not stream does.
 
+$ `stdlib/std/time.nu`
 $ `stdlib/std/args.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/json.nu`
@@ -204,7 +207,7 @@ $ `stdlib/std/thread.nu`
     ^ ( json_stringify r )
 }
 
-@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky i ctx i sumctx b image b no_images → HttpResponse {
+@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky i ctx i sumctx b image b no_images i hold → HttpResponse {
     // --flaky: the first request gets a 503 (and the log a line saying so)
     ? & flaky ! ( file_exists log ) {
         ( append_file log `503\n` )
@@ -223,6 +226,7 @@ $ `stdlib/std/thread.nu`
             = size ( string_len all )
             ( append_file log ( string_data all ) )
             ( append_file log `\n` )
+            ? > hold 0 { ( sleep_ms hold ) } {}
             : ~ i k 0
             ~ < k ( json_arr_len ms ) {
                 ?? ( json_arr_get ms k ) {
@@ -315,6 +319,7 @@ $ `stdlib/std/thread.nu`
     ( args_opt ap `ctx` 0 `BYTES` `refuse requests whose messages are longer (the context is full)` )
     ( args_opt ap `sumctx` 0 `BYTES` `refuse summary requests whose messages are longer` )
     ( args_opt ap `window` 0 `N` `list a model "mock" with context_length N` )
+    ( args_opt ap `hold` 0 `MS` `answer each request MS after it came` )
     ? ( args_parse_argv ap ) {} { ^ 2 }
     : ~ i port 0
     ?? ( args_value ap `port` ) { T v → { ?? ( string_to_int v ) { T x → { = port x } F _ → {} } } F → {} }
@@ -326,6 +331,8 @@ $ `stdlib/std/thread.nu`
     : b no_images ( args_present ap `no-images` )
     : ~ i ctx 0
     ?? ( args_value ap `ctx` ) { T v → { ?? ( string_to_int v ) { T x → { = ctx x } F _ → {} } } F → {} }
+    : ~ i hold 0
+    ?? ( args_value ap `hold` ) { T v → { ?? ( string_to_int v ) { T x → { = hold x } F _ → {} } } F → {} }
     : ~ i sumctx 0
     ?? ( args_value ap `sumctx` ) { T v → { ?? ( string_to_int v ) { T x → { = sumctx x } F _ → {} } } F → {} }
     : ~ String models ( string_from `{"object":"list","data":[{"id":"mock-small","object":"model"},{"id":"mock-large","object":"model"}` )
@@ -346,6 +353,6 @@ $ `stdlib/std/thread.nu`
         ( response_set_body_str r ( string_data models ) )
         ^ r
     } )
-    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ctx sumctx image no_images ) } )
+    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ctx sumctx image no_images hold ) } )
     ^ ( http_app_listen a `127.0.0.1` port )
 }

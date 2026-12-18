@@ -15,6 +15,7 @@ $ `stdlib/std/args.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `stdlib/std/term.nu`
+$ `stdlib/std/signal.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/json.nu`
 $ `deps/openai/src/openai.nu`
@@ -30,7 +31,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.5.0` }
+@ VERSION → s { ^ `0.6.0` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -256,28 +257,87 @@ $ `stdlib/core/option.nu`
     ( Vec Img ) round
     i vision
     String req_err
+    // the flags that ran it, as `ncode … --resume ID` takes them again
+    // (__again_flags; F: they cannot be written for the shell safely)
+    ? String again
+    // the system prompt's template this conversation started with
+    // (__prompt_template): a compression keeps it, /clear reads it anew
+    String tmpl
+    b save_bad  // the latest save failed (save_warned: it was said)
 }
+
+@ __again0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
+
+// The way back as of the last save: what the signal watcher (__sig_watch)
+// says when ncode is stopped in the middle of a turn.
+: ( Locked String ) g_again ( __again0 )
 
 @ __os_name → s {
     ? ( on_windows ) { ^ `Windows` } {}
     ^ `a POSIX system (Linux or macOS)`
 }
 
-@ system_prompt s cwd → String {
-    : String p ( string_with_cap 2048 )
+// The system prompt as ncode ships it: {cwd}, {os} and {shell} stand for
+// the working directory, the operating system and run_command's shell.
+@ system_prompt_default → String {
+    : String p ( string_with_cap 1024 )
     ( string_push_str p `You are ncode, a coding agent. You work in the user's project on their own computer, through tools: you read, search, write and edit files and run commands. ` )
-    ( string_push_str p `Working directory: ` )
-    ( string_push_str p cwd )
-    ( string_push_str p `\nOperating system: ` )
-    ( string_push_str p ( __os_name ) )
-    ( string_push_str p `\nShell for run_command: ` )
-    ( string_push_str p ? ( on_windows ) `cmd.exe` `/bin/sh` )
-    ( string_push_str p `\n\nHow to work:\n` )
+    ( string_push_str p `Working directory: {cwd}\nOperating system: {os}\nShell for run_command: {shell}\n\n` )
+    ( string_push_str p `How to work:\n` )
     ( string_push_str p `- Look before you act: list, search and read the files a task is about; never guess what a file holds.\n` )
     ( string_push_str p `- To change a file, use edit_file with text copied exactly from read_file; write_file for new files.\n` )
     ( string_push_str p `- Run the project's build and tests with run_command to check your work.\n` )
     ( string_push_str p `- Call tools until the task is done, then answer briefly: what you did and what you found.\n` )
     ( string_push_str p `- If a tool fails, read its error and fix the call instead of repeating it.\n` )
+    ^ p
+}
+
+// The system prompt's text before its {cwd}, {os} and {shell} are filled
+// in: the user's own (config_prompt_file) when it holds anything, else the
+// built-in. Read as a conversation starts (session_reset), so an edit
+// counts from the next one (/clear) on.
+@ __prompt_template → String {
+    : String f ( config_prompt_file )
+    ? & > ( string_len f ) 0 ( file_exists ( string_data f ) ) {
+        ?? ( read_file ( string_data f ) ) {
+            T t → { ? > ( string_len ( string_trim t ) ) 0 { ^ t } {} }
+            F _ → {}
+        }
+    } {}
+    ^ ( system_prompt_default )
+}
+
+// The user's system prompt file, made from the built-in when there is
+// none yet — the text to tune ncode by hand (and to delete for the
+// built-in of a newer ncode). Its path when made now, else "".
+@ prompt_file_ensure → String {
+    : String f ( config_prompt_file )
+    ? | == ( string_len f ) 0 ( file_exists ( string_data f ) ) { ^ ( string_new ) } {}
+    : !v IoErr _d ( dir_create_all ( string_data ( path_dirname ( string_data f ) ) ) )
+    // written whole beside it first, then linked in: a link never replaces
+    // a file — one another ncode made meanwhile, or the user's edit, stays
+    // — and a write that fails part way leaves nothing behind
+    // (the temporary file made exclusively: no other start writes it)
+    : String tmp ?? ( fs_tempfile ( string_data ( path_dirname ( string_data f ) ) ) `.system_prompt.` ) {
+        T t → t
+        F _ → { ^ ( string_new ) }
+    }
+    : String t ( system_prompt_default )
+    : ~ b made F
+    ?? ( write_file ( string_data tmp ) ( string_data t ) ) {
+        T _ → { ?? ( fs_link ( string_data tmp ) ( string_data f ) ) { T _ → { = made T } F _ → {} } }
+        F _ → {}
+    }
+    : !v IoErr _x ( file_delete ( string_data tmp ) )
+    ^ ? made f ( string_new )
+}
+
+@ system_prompt s tmpl s cwd → String {
+    // ({cwd} last: a directory's name may hold the other two)
+    : String t ( string_from tmpl )
+    : String t1 ( string_replace t `{os}` ( __os_name ) )
+    : String t2 ( string_replace t1 `{shell}` ? ( on_windows ) `cmd.exe` `/bin/sh` )
+    : String p ( string_replace t2 `{cwd}` cwd )
     // the project's own instructions for agents
     : ~ i k 0
     : ( Vec s ) names ( vec_new [s] )
@@ -308,7 +368,8 @@ $ `stdlib/core/option.nu`
 // summary in it when there is one.
 @ __system_now Session ss → String {
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
-    : String sp ( system_prompt ( string_data cwd ) )
+    : String tm ? > ( string_len . ss tmpl ) 0 ( string_clone . ss tmpl ) ( __prompt_template )
+    : String sp ( system_prompt ( string_data tm ) ( string_data cwd ) )
     ? > ( string_len . ss summary ) 0 {
         ( string_push_str sp `\n\n## The conversation so far (compressed)\n\nThe earlier turns of this session were replaced by this summary, which you wrote:\n\n` )
         ( string_push_str sp ( string_data . ss summary ) )
@@ -324,6 +385,8 @@ $ `stdlib/core/option.nu`
     = . ss remote_keep ( string_new )
     = . ss sid ? . . ss cfg save_sessions ( saved_new_id ) ( string_new )
     = . ss msgs ( vec_new [Json] )
+    ( locked_set [String] g_again ( string_new ) )
+    = . ss tmpl ( __prompt_template )
     ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data ( __system_now ss ) ) ) )
 }
 
@@ -382,12 +445,14 @@ $ `stdlib/core/option.nu`
         }
     }
     : String why ( saved_write ( string_data . ss sid ) meta conv )
+    = . ss save_bad > ( string_len why ) 0
     ? & > ( string_len why ) 0 ! . ss save_warned {
         = . ss save_warned T
         ( nurl_eprint `ncode: the conversation is not saved (` )
         ( nurl_eprint ( string_data why ) )
         ( nurl_eprint `)\n` )
     } {}
+    ( locked_set [String] g_again ( __again_line ss ) )
 }
 
 // Take the saved conversation `id` up again: its meta, or F (said why).
@@ -1327,15 +1392,215 @@ $ `stdlib/core/option.nu`
     ^ F
 }
 
+// ── Leaving: how to take the conversation up again ─────────────────
+
+// A byte a shell word may hold unquoted: letters, digits, _ - . / : = @ + ,
+// and % where it means nothing (POSIX sh; cmd.exe expands it)
+@ __sh_safe i c → b {
+    ? | | & >= c 97 <= c 122 & >= c 65 <= c 90 & >= c 48 <= c 57 { ^ T } {}
+    ? == c 37 { ^ ! ( on_windows ) } {}
+    ^ | | | | | | | | == c 95 == c 45 == c 46 == c 47 == c 58 == c 61 == c 64 == c 43 == c 44
+}
+
+// A word for the shell as it is, or quoted (POSIX '…', Windows "…").
+@ __sh_word s w → String {
+    : String t ( string_from w )
+    : ~ b plain > ( string_len t ) 0
+    : ~ i k 0
+    ~ & plain < k ( string_len t ) {
+        : i c ( string_get t k )
+        = plain ( __sh_safe c )
+        = k + k 1
+    }
+    ? plain { ^ t } {}
+    ? ( on_windows ) {
+        // cmd.exe: "…" around the rest, and each % outside the quotes as
+        // ^% ("…"^%"…"): the caret escapes the % and the quote after it
+        // opens the next part, and two %s anywhere in the line have a "
+        // and a ^ between them — no variable has that name, nothing expands.
+        // The program's argv (CommandLineToArgvW): backslashes right before
+        // a quote ncode writes are doubled. (A value with a quote in it is
+        // not written at all: __again_flags.)
+        : String q ( string_from `"` )
+        : ~ i bs 0
+        : ~ i j 0
+        ~ < j ( string_len t ) {
+            : i c ( string_get t j )
+            ? == c 92 { = bs + bs 1 } {
+                : i nb ? == c 37 * bs 2 bs
+                : ~ i r 0
+                ~ < r nb { ( string_push_char q 92 ) = r + r 1 }
+                = bs 0
+                ? == c 37 { ( string_push_str q `"^%"` ) } {
+                    ( string_push_char q c )
+                }
+            }
+            = j + j 1
+        }
+        : ~ i r 0
+        ~ < r * bs 2 { ( string_push_char q 92 ) = r + r 1 }
+        ( string_push_str q `"` )
+        ^ q
+    } {}
+    : String q ( string_from `'` )
+    ( string_push_str q ( string_data ( string_replace t `'` `'\''` ) ) )
+    ( string_push_str q `'` )
+    ^ q
+}
+
+// The flags this run was given that `--resume` should be given again —
+// where the model is and how ncode may act — not those of this run only
+// (-p, --image, --continue, --resume, --remote).
+@ __again_flags ArgParser p → ?String {
+    : String a ( string_new )
+    : ( Vec s ) bools ( vec_new [s] )
+    ( vec_push [s] bools `dangerously-skip-permissions` )
+    ( vec_push [s] bools `yes` )
+    ( vec_push [s] bools `no-mcp` )
+    ( vec_push [s] bools `show-thinking` )
+    : ~ i k 0
+    ~ < k ( vec_len [s] bools ) {
+        : s f ( vec_at [s] bools k )
+        ? ( args_present p f ) { ( string_push_str a ` --` ) ( string_push_str a f ) } {}
+        = k + k 1
+    }
+    : ( Vec s ) vals ( vec_new [s] )
+    ( vec_push [s] vals `base-url` )
+    ( vec_push [s] vals `model` )
+    ( vec_push [s] vals `api-key-env` )
+    ( vec_push [s] vals `config` )
+    ( vec_push [s] vals `mcp-config` )
+    ( vec_push [s] vals `max-turns` )
+    ( vec_push [s] vals `max-tokens` )
+    ( vec_push [s] vals `temperature` )
+    ( vec_push [s] vals `remote-url` )
+    = k 0
+    ~ < k ( vec_len [s] vals ) {
+        : s f ( vec_at [s] vals k )
+        ?? ( args_value p f ) {
+            T v → {
+                // (cmd.exe takes every " as the start or end of a quoted
+                // part, whatever is before it: a value with one cannot be
+                // written so that what follows it is safe)
+                ? & ( on_windows ) ( string_contains v `"` ) { ^ @ ?String { F } } {}
+                ( string_push_str a ` --` )
+                ( string_push_str a f )
+                ( string_push_str a ` ` )
+                ( string_push_str a ( string_data ( __sh_word ( string_data v ) ) ) )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ @ ?String { T a }
+}
+
+// The command that takes this conversation up again with the same flags
+// — "" while it is not saved (nothing asked yet, --no-save, a failed save).
+@ __again_line Session ss → String {
+    ? | | ! . . ss cfg save_sessions == ( string_len . ss sid ) 0 . ss save_bad { ^ ( string_new ) } {}
+    ? & <= ( vec_len [Json] . ss msgs ) 1 == ( string_len . ss summary ) 0 { ^ ( string_new ) } {}
+    : String l ( string_from `ncode` )
+    ?? . ss again {
+        T a → { ( string_push_str l ( string_data a ) ) }
+        F → {}
+    }
+    ( string_push_str l ` --resume ` )
+    ( string_push_str l ( string_data . ss sid ) )
+    ?? . ss again {
+        T _ → {}
+        F → { ( string_push_str l `\n(this run's other flags left out: one of their values holds a ", which cmd.exe would not read as written)` ) }
+    }
+    ^ l
+}
+
+// The way back said, on stderr (a piped -p run's output stays the
+// answer).
+@ __say_line s line → v {
+    ? == 0 ( nurl_str_len line ) { ^ } {}
+    ( nurl_eprint `to go on with this conversation: ` )
+    ( nurl_eprint line )
+    ( nurl_eprint `\n` )
+}
+
+@ __say_again Session ss → v { ( __say_line ( string_data ( __again_line ss ) ) ) }
+
+@ __sig_hit → b {
+    : ( Vec s ) ns ( vec_new [s] )
+    ( vec_push [s] ns `SIGINT` )
+    ( vec_push [s] ns `SIGTERM` )
+    ( vec_push [s] ns `SIGHUP` )
+    : ~ i k 0
+    ~ < k ( vec_len [s] ns ) {
+        : i c ( signal_constant ( vec_at [s] ns k ) )
+        ? & >= c 0 ( signal_pending c ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// SIGINT, SIGTERM and SIGHUP caught, and a thread that watches for them:
+// one that comes — Ctrl-C in the middle of a turn, the terminal closed —
+// ends ncode as before (130, as a shell reports Ctrl-C), now saying how
+// to take the conversation up again; it was saved when the request was
+// made, so only the unfinished reply is lost. (A blocked read retries
+// across the signal: the main thread could not be the one to notice.)
+@ __sig_watch → v {
+    : ( @ v i ) h \ i sig → v {}
+    : ( Vec s ) ns ( vec_new [s] )
+    ( vec_push [s] ns `SIGINT` )
+    ( vec_push [s] ns `SIGTERM` )
+    ( vec_push [s] ns `SIGHUP` )
+    : ~ i k 0
+    ~ < k ( vec_len [s] ns ) {
+        : i c ( signal_constant ( vec_at [s] ns k ) )
+        ? >= c 0 { : i _r ( signal_install c h ) } {}
+        = k + k 1
+    }
+    ?? ( thread_spawn \ → v {
+        ~ T {
+            ( sleep_ms 100 )
+            ? ( __sig_hit ) {
+                ( nurl_eprint `\n` )
+                ( __say_line ( string_data ( locked_get [String] g_again ) ) )
+                ( env_exit 130 )
+            } {}
+        }
+    } ) {
+        T t → { ( thread_detach t ) }
+        F _ → {
+            // (no watcher: the signals end ncode as they did, unsaid)
+            = k 0
+            ~ < k ( vec_len [s] ns ) {
+                : i c ( signal_constant ( vec_at [s] ns k ) )
+                ? >= c 0 { ( signal_clear c ) } {}
+                = k + k 1
+            }
+        }
+    }
+}
+
 @ ask inout Session ss s text0 → b {
     ( remote_busy T )
     : ~ String text ( string_from text0 )
     // (the turn to come counts: compressed before it, it is kept whole —
     // and its images are taken after, as a refusal there leaves them: as
     // notes for the model)
-    ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] . ss pend ) ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
+    ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] . ss pend ) ) {
+        // (what was asked saved first — a turn stopped while the
+        // summary is made keeps it — then out of what is summarised)
+        // (with its images where the server takes them: they stay
+        // pending for the turn itself)
+        : ( Vec Img ) keep ? != . ss vision -1 ( vec_clone [Img] . ss pend ) ( vec_new [Img] )
+        ( vec_push [Json] . ss msgs ( img_user_msg ( string_data text ) keep ) )
+        ( session_save ss )
+        : ?Json _p ( vec_pop [Json] . ss msgs )
+        : b _c ( compress ss `` `the context is nearly full` )
+    } {}
     : ( Vec Img ) ims ( __img_take ss text )
     ( vec_push [Json] . ss msgs ( img_user_msg ( string_data text ) ims ) )
+    // (saved now: a turn stopped part way keeps what was asked)
+    ( session_save ss )
     : b ok ( run_turns ss )
     ( session_save ss )
     ( remote_busy F )
@@ -2171,6 +2436,14 @@ $ `stdlib/core/option.nu`
     ? ( args_present p `no-mcp` ) { = . cfg mcp_servers ( json_obj_new ) } {}
     ? ( args_present p `no-save` ) { = . cfg save_sessions F } {}
 
+    // the system prompt, as a file of the user's to tune
+    : String made ( prompt_file_ensure )
+    ? > ( string_len made ) 0 {
+        ( nurl_eprint `ncode: the system prompt is in ` )
+        ( nurl_eprint ( string_data made ) )
+        ( nurl_eprint ` — edit it to tune ncode (delete it for the built-in again)\n` )
+    } {}
+
     // the wizard: when asked for, or on a terminal while no model is set
     : b tty & ( term_is_tty 0 ) ( term_is_tty 1 )
     : ~ b wiz ( args_present p `wizard` )
@@ -2281,7 +2554,7 @@ $ `stdlib/core/option.nu`
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )
-    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 ( string_new ) ( string_new ) ( string_new ) 0 F ( string_new ) ( vec_new [Img] ) ( vec_new [Img] ) 0 ( string_new ) }
+    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 ( string_new ) ( string_new ) ( string_new ) 0 F ( string_new ) ( vec_new [Img] ) ( vec_new [Img] ) 0 ( string_new ) ( __again_flags p ) ( string_new ) F }
     ( session_reset ss )
     : ~ ? Json rremote @ ?Json { F }
     : ~ b resumed F
@@ -2309,8 +2582,11 @@ $ `stdlib/core/option.nu`
         ? ( __img_attach ss ( string_data ( vec_at [String] imgs k ) ) ) {} { ^ 2 }
         = k + k 1
     }
+    ( __sig_watch )
     ? one_shot {
-        ^ ? ( ask ss ( string_data task ) ) 0 1
+        : b done ( ask ss ( string_data task ) )
+        ( __say_again ss )
+        ^ ? done 0 1
     } {}
     ( ui_dim ui )
     ( nurl_print `ncode ` )
@@ -2331,5 +2607,6 @@ $ `stdlib/core/option.nu`
     ( repl ss )
     ( session_save ss )
     : String _rs ( remote_stop )
+    ( __say_again ss )
     ^ 0
 }

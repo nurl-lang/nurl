@@ -163,6 +163,14 @@ $ `stdlib/ext/json.nu`
     ^ ( path_join ( string_data cdir ) `ncode/config.json` )
 }
 
+// The user's own system prompt — `<config dir>/ncode/system_prompt.md`
+// (main.nu: system_prompt); "" when the system names no config directory.
+@ config_prompt_file → String {
+    : String cdir ( env_config_dir )
+    ? == ( string_len cdir ) 0 { ^ cdir } {}
+    ^ ( path_join ( string_data cdir ) `ncode/system_prompt.md` )
+}
+
 // The API key: the variable `key_env` names, else NCODE_API_KEY, else
 // OPENAI_API_KEY; "" when there is none (a local server needs none).
 @ config_api_key Config c → String {

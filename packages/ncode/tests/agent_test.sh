@@ -21,7 +21,10 @@
 #  note that it was not given them; /mcp at the prompt — a server added
 #  is saved to the user's config file and started, its tool the model's
 #  on the next turn, one that will not start is saved and said so, a
-#  removed one leaves the file, and the next session starts the saved one.
+#  removed one leaves the file, and the next session starts the saved one;
+#  the system prompt — made as the user's file on the first start, the
+#  same text as the built-in, an edit (with {cwd}, {os} and {shell} filled
+#  in) reaching the model, an emptied file falling back to the built-in.
 #
 #  Run from the package dir:  ./tests/agent_test.sh
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
@@ -46,7 +49,7 @@ trap cleanup EXIT
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
-echo "[1/12] build ncode, the mock server and the MCP server"
+echo "[1/14] build ncode, the mock server and the MCP server"
 [ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
@@ -95,7 +98,7 @@ echo "     the built-in tools on their edge cases (tests/tools_test.nu)"
 $NURL tests/tools_test.nu "$WORK/tools_test" >/dev/null 2>"$WORK/tt.err" || { echo "FAIL: build tools_test"; tail -12 "$WORK/tt.err"; exit 1; }
 mkdir -p "$WORK/tt" && (cd "$WORK/tt" && "$WORK/tools_test" >"$WORK/tt.out" 2>&1) || fail "tools: $(grep FAIL "$WORK/tt.out")"
 
-echo "[2/12] streamed replies"
+echo "[2/14] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
@@ -113,14 +116,14 @@ start_mock
 run_ncode think --yes --show-thinking
 grep -q "planning the next step" "$WORK/think.out" || fail "think: --show-thinking did not print the reasoning"
 
-echo "[3/12] the server fails the first request (503): it is sent again"
+echo "[3/14] the server fails the first request (503): it is sent again"
 start_mock --flaky
 run_ncode flaky --yes
 [ "$(head -1 "$WORK/requests.log")" = 503 ] || fail "flaky: the first request was not refused"
 sed -i '1d' "$WORK/requests.log"
 check_run flaky
 
-echo "[4/12] whole JSON replies"
+echo "[4/14] whole JSON replies"
 start_mock --plain
 run_ncode plain --yes
 check_run plain
@@ -131,7 +134,7 @@ run_ncode skip --dangerously-skip-permissions
 check_run skip
 grep -q "dangerously-skip-permissions: nothing is asked" "$WORK/skip.out" || fail "skip: no warning: $(head -3 "$WORK/skip.out")"
 
-echo "[5/12] no terminal, no --yes: writes and commands are refused"
+echo "[5/14] no terminal, no --yes: writes and commands are refused"
 start_mock
 run_ncode refused
 [ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
@@ -153,7 +156,7 @@ done
 [ ! -e "$WORK/proj/out/a.txt" ] || fail "project: auto_yes from the project's config let a write run"
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "project: the request did not reach the user's server, or the write was not refused"
 
-echo "[6/12] a tool of an MCP server"
+echo "[6/14] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
 # the echo tool comes on a second tools/list page; the server leaves a
@@ -189,7 +192,7 @@ grep -q '"tool_call_id":"m1","content":"Error: MCP call failed: it exited — wh
 # (counted by the server itself: the call reached it once, not again)
 [ "$(cat "$WORK/mcp/calls" 2>/dev/null)" = call ] || fail "mcp: the call that may have been done was sent again: $(wc -l <"$WORK/mcp/calls" 2>/dev/null) tools/call"
 
-echo "[7/12] the setup wizard (on a pseudo-terminal)"
+echo "[7/14] the setup wizard (on a pseudo-terminal)"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
     start_mock
     mkdir -p "$WORK/wiz/cfg/ncode" "$WORK/wiz/proj"
@@ -216,7 +219,7 @@ else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi
 
-echo "[8/12] the context: compressed when it overflows, when it is nearly full, and by /compress"
+echo "[8/14] the context: compressed when it overflows, when it is nearly full, and by /compress"
 # a server whose context takes 1500 bytes of messages: the run overflows
 # it, compresses (the mock's summary carries on its script) and finishes
 start_mock "--ctx 1500"
@@ -260,7 +263,7 @@ else
     echo "  SKIP /compress: no script(1)"
 fi
 
-echo "[9/12] a conversation saved, and taken up again"
+echo "[9/14] a conversation saved, and taken up again"
 # (a config dir of its own: every run before saved its conversation too)
 export XDG_CONFIG_HOME="$WORK/xdg9" APPDATA="$WORK/xdg9"
 start_mock
@@ -314,7 +317,7 @@ run_ncode nosave --yes --no-save
 [ "$(ls "$SESS"/*.meta.json | wc -l)" = 1 ] || fail "--no-save: the conversation was saved"
 export XDG_CONFIG_HOME="$WORK/xdg" APPDATA="$WORK/xdg"
 
-echo "[10/12] a server that is not there; /remote over plain http to another machine"
+echo "[10/14] a server that is not there; /remote over plain http to another machine"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"
@@ -330,7 +333,7 @@ else
     echo "  SKIP plain http /remote: no script(1)"
 fi
 
-echo "[11/12] images: read_file of a picture, --image, and a server that does not take them"
+echo "[11/14] images: read_file of a picture, --image, and a server that does not take them"
 # an 8×8 red PNG
 python3 - "$WORK/pic.png" <<'PY'
 import struct, sys, zlib
@@ -370,7 +373,7 @@ grep -q "the server did not take the image" "$WORK/imgno.out" || fail "imgno: th
 sed -n 2p "$WORK/requests.log" | grep -qF "pixels were not given to you" || fail "imgno: the model was not told: $(sed -n 2p "$WORK/requests.log" | head -c 400)"
 grep -qF 'does not take images, so its pixels cannot be shown to you' "$WORK/requests.log" || fail "imgno: read_file of the image after the refusal did not say so"
 
-echo "[12/12] /mcp: servers added and removed at the prompt, saved to the user's config"
+echo "[12/14] /mcp: servers added and removed at the prompt, saved to the user's config"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
     start_mock --mcp
     MC="$WORK/mcpcmd"
@@ -448,6 +451,59 @@ with open(f + ".lock", "a") as lk:
 else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi
+
+echo "[13/14] the system prompt: the user's own file, made on the first start"
+start_mock
+SP="$WORK/sp"; mkdir -p "$SP/proj"
+spmsg() { python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).readline()); print([m["content"] for m in d if m.get("role")=="system"][0])' "$WORK/requests.log"; }
+sprun() { rm -f "$WORK/requests.log"; (cd "$SP/proj" && XDG_CONFIG_HOME="$SP/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp --no-save -p "make out/a.txt" </dev/null >"$SP/out" 2>&1); }
+sprun
+F="$SP/cfg/ncode/system_prompt.md"
+[ -f "$F" ] || fail "system prompt: $F was not made on the first start"
+grep -q "the system prompt is in $F" "$SP/out" || fail "system prompt: the first start did not say where the file is: $(head -3 "$SP/out")"
+grep -q '{cwd}' "$F" || fail "system prompt: the file has no {cwd}: $(head -3 "$F")"
+ls -A "$SP/cfg/ncode/" | grep -q '^\.system_prompt\.' && fail "system prompt: the file's temporary copy was left behind: $(ls "$SP/cfg/ncode/")"
+spmsg | grep -q "^You are ncode, a coding agent.*Working directory: $SP/proj\$" || fail "system prompt: the built-in text did not reach the model: $(spmsg | head -2)"
+spmsg | grep -q '{cwd}\|{os}\|{shell}' && fail "system prompt: a marker reached the model unfilled"
+printf 'TUNED for {os}: work in {cwd} with {shell}.\n' >"$F"
+sprun
+grep -q "the system prompt is in" "$SP/out" && fail "system prompt: the second start made the file again"
+spmsg | grep -q "^TUNED for a POSIX system (Linux or macOS): work in $SP/proj with /bin/sh.\$" || fail "system prompt: the edited file did not reach the model: $(spmsg | head -2)"
+: >"$F"
+sprun
+spmsg | grep -q "^You are ncode, a coding agent" || fail "system prompt: an emptied file did not fall back to the built-in: $(spmsg | head -2)"
+
+echo "[14/14] leaving: the command that takes the conversation up again"
+start_mock
+LV="$WORK/leave"; mkdir -p "$LV/proj"; echo '{}' >"$LV/my cfg's.json"
+lvrun() { (cd "$LV/proj" && XDG_CONFIG_HOME="$LV/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp "$@" </dev/null >"$LV/out" 2>"$LV/err"); }
+lvrun --dangerously-skip-permissions --config "$LV/my cfg's.json" -p "make out/a.txt"
+L="$(grep '^to go on with this conversation: ' "$LV/err" | sed 's/^to go on with this conversation: //')"
+ID="$(printf '%s' "$L" | grep -o -- '--resume [0-9a-f-]*$' | cut -d' ' -f2)"
+[ -n "$ID" ] || fail "leave: no command to take the conversation up again: $(tail -3 "$LV/err")"
+case "$L" in "ncode --dangerously-skip-permissions --no-mcp --base-url http://127.0.0.1:$PORT/v1 --model mock --config '$LV/my cfg'\\''s.json' --resume $ID") ;; *) fail "leave: the command is not the run's flags, quoted: $L";; esac
+# the command, as the shell takes it, goes on with that conversation
+rm -f "$WORK/requests.log"
+(cd "$LV/proj" && XDG_CONFIG_HOME="$LV/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= eval "\"$WORK/\"$L -p 'once more'" </dev/null >"$LV/out2" 2>"$LV/err2")
+head -1 "$WORK/requests.log" | grep -q '"content":"make out/a.txt".*"content":"once more"' || fail "leave: the printed command did not take the conversation up again: $(tail -2 "$LV/err2")"
+lvrun --no-save -p "make out/a.txt"
+grep -q 'to go on' "$LV/err" && fail "leave: --no-save printed a way back to a conversation it did not keep"
+# a turn stopped part way: ncode goes at once, saying the way back, and
+# what was asked is kept
+for SIG in INT TERM; do
+    start_mock "--hold 20000"
+    # (exec: the signal goes to ncode, not to a subshell around it)
+    (cd "$LV/proj" && XDG_CONFIG_HOME="$LV/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= exec "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp -p "stop me $SIG" </dev/null >"$LV/out" 2>"$LV/err") &
+    NC=$!
+    for _ in $(seq 1 50); do [ -s "$WORK/requests.log" ] && break; sleep 0.1; done
+    kill -$SIG "$NC"; T0=$(date +%s)
+    wait "$NC"; RC=$?; T1=$(date +%s)
+    [ "$RC" = 130 ] || fail "leave: SIG$SIG in a turn: exit $RC, want 130"
+    [ $((T1 - T0)) -le 2 ] || fail "leave: SIG$SIG in a turn: ncode took $((T1 - T0)) s to go"
+    ID="$(grep -o -- '--resume [0-9a-f-]*$' "$LV/err" | cut -d' ' -f2)"
+    [ -n "$ID" ] || fail "leave: SIG$SIG in a turn said no way back: $(tail -2 "$LV/err")"
+    grep -q "stop me $SIG" "$LV/cfg/ncode/sessions/$ID.json" 2>/dev/null || fail "leave: SIG$SIG in a turn: what was asked was not kept"
+done
 
 if [ "$FAILS" = 0 ]; then echo "PASS"; exit 0; fi
 echo "$FAILS failure(s)"; exit 1
