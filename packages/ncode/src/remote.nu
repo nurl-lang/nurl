@@ -643,8 +643,8 @@ $ `stdlib/ext/json.nu`
 // The browser stopped this turn (set by the poller as the Stop comes:
 // the main thread is busy with the turn, not reading messages).
 @ remote_stop_asked → b {
-    : RemState st ( locked_get [RemState] g_rs )
-    ^ . st stopped
+    // (the flag alone, not a copy of the state: read for every chunk)
+    ^ ( locked_apply [RemState b] g_rs \ inout RemState x → b { ^ . x stopped } )
 }
 
 @ remote_stop_clear → v {
@@ -974,12 +974,14 @@ $ `stdlib/ext/json.nu`
     // (the browser's Stop: a flag the turn looks at, now)
     ? != 0 ( nurl_str_eq t `stop` ) {
         // (taken under the lock the turn advances under: a Stop of this
-        // turn — or of the one before, when the server has not heard of
-        // this one yet: the browser meant what was going on — stops it; a
-        // late one for an earlier turn, or a stranger's, is done with)
+        // turn — or of one the server may not have heard was over: the
+        // browser meant what was going on — stops it; a late one for a
+        // turn before those, or a stranger's, is done with)
         : i st0 ?? ( json_obj_get m `turn` ) { T v → ( json_as_int v ) F → -1 }
         : ~ RemState sq ( locked_take [RemState] g_rs )
-        : b mine | | < st0 0 == st0 . sq turn & == st0 . sq pushed < . sq pushed . sq turn
+        // (any turn from the last the server confirmed hearing of up to
+        // this one: a push it took may have had its answer lost)
+        : b mine | < st0 0 & >= st0 . sq pushed <= st0 . sq turn
         ? mine { = . sq stopped T } {}
         : i aid . sq ask_id
         ( locked_restore [RemState] g_rs sq )

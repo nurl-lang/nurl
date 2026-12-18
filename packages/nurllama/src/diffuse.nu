@@ -242,6 +242,9 @@ $ `model.nu`
     // collect the generation, cut BEFORE the first EOS
     : ~ i endi + np gen_len
     ? > endi total { = endi total } {}
+    // (stopped between blocks: only the blocks it settled — the ones after
+    // still hold the mask)
+    ? & ( llm_aborted ) > endi * nb bl { = endi * nb bl } {}
     = k np
     : ~ b cut F
     ~ & ! cut < k endi {

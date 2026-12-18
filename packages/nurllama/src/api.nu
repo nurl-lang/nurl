@@ -4947,10 +4947,11 @@ $ `deps/hub/src/hub.nu`
 }
 
 @ __api_rem_end → v {
-    // (a request stopped part way leaves no prefix to reuse — whatever it
-    // got to: the history's, cached before the rest was read, too)
-    ? ( llm_aborted ) { ( __api_prefix_clear ) } {}
     ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
+        // (a request stopped part way leaves no prefix to reuse — whatever
+        // it got to: the history's, cached before the rest was read, too;
+        // read under the lock a Stop sets it under)
+        ? ( llm_aborted ) { ( __api_prefix_clear ) } {}
         = . x cur -1
         = . x turn -1
         ( llm_abort_set F )

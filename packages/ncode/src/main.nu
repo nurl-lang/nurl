@@ -815,6 +815,15 @@ $ `stdlib/core/option.nu`
     ( ui_reset . ss ui )
     ( nurl_print `\n` )
     ( flush )
+    // (stopped from the browser since the turn last looked: the call is
+    // not made — the model told so, as every call is answered)
+    ? ( remote_stop_asked ) {
+        ( ui_err . ss ui )
+        ( nurl_print `  ⎿ (not run: stopped from the browser)\n` )
+        ( ui_reset . ss ui )
+        ( vec_push [Json] . ss msgs ( openai_msg_tool ( string_data id ) `Error: stopped from the browser before this call ran` ) )
+        ^
+    } {}
     // arguments the model wrote: a JSON object, or nothing
     : String src ? == ( string_len raw ) 0 ( string_from `{}` ) ( string_clone raw )
     : ToolOut out ?? ( json_parse ( string_data src ) ) {
