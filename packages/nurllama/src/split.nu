@@ -23,6 +23,7 @@ $ `deps/gguf/src/gguf.nu`
 $ `deps/hub/src/store.nu`
 $ `deps/hub/src/hf.nu`
 $ `deps/hub/src/hub.nu`
+$ `store.nu`
 
 // The split count a ref's file name gives (…-00001-of-0000N.gguf → N), 1
 // when it is not the first file of a split model.
@@ -45,6 +46,14 @@ $ `deps/hub/src/hub.nu`
     ^ ? < n 2 1 n
 }
 
+@ __sp_push5 inout String o i v → v {
+    : ~ i d 10000
+    ~ > d 0 {
+        ( string_push_char o + 48 % / v d 10 )
+        = d / d 10
+    }
+}
+
 @ nl_split_refs s ref → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : i n ( __sp_count_of ref )
@@ -64,9 +73,10 @@ $ `deps/hub/src/hub.nu`
     }
 }
 
-// The ref (repo@rev/path) of the cached file whose digest is `hex` ("" not
-// one hub's manifests name).
-@ __sp_ref_of_hex String root s hex → String {
+// The refs (repo@rev/path) of every file hub's manifests name with digest
+// `hex` — the same bytes may be in several repositories (none: not one).
+@ __sp_refs_of_hex String root s hex → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
     ?? ( dir_list ( string_data ( path_join ( string_data root ) `manifests` ) ) ) {
         T mans → {
             : ~ i k 0
@@ -80,14 +90,13 @@ $ `deps/hub/src/hub.nu`
                                 ~ more {
                                     ?? ( json_arr_get fa fi ) {
                                         T fe → {
-                                            : String sha ( __sp_str fe `sha` )
-                                            ? ( nurl_str_eq ( string_data sha ) hex ) {
+                                            ? ( nurl_str_eq ( string_data ( __sp_str fe `sha` ) ) hex ) {
                                                 : ~ String r ( __sp_str j `source` )
                                                 ( string_push_char r 64 )
                                                 ( string_push_str r ( string_data ( __sp_str j `rev` ) ) )
                                                 ( string_push_char r 47 )
                                                 ( string_push_str r ( string_data ( __sp_str fe `path` ) ) )
-                                                ^ r
+                                                ( vec_push [String] out r )
                                             } {}
                                         }
                                         F → { = more F }
@@ -105,7 +114,26 @@ $ `deps/hub/src/hub.nu`
         }
         F _ → {}
     }
-    ^ ( string_new )
+    ^ out
+}
+
+// The cached paths of the other files (1 … n−1) of the split model whose
+// first file is `ref` — none unless every one of them is cached.
+@ __sp_hub_parts s ref i n → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i k 1
+    ~ < k n {
+        : String r ( gguf_split_path ref k n )
+        ? == ( string_len r ) 0 { ^ ( vec_new [String] ) } {}
+        : ~ b got F
+        ?? ( hub_path ( string_data r ) ) {
+            T p → { ? ( file_exists ( string_data p ) ) { ( vec_push [String] out p ) = got T } {} }
+            F → {}
+        }
+        ? got {} { ^ ( vec_new [String] ) }
+        = k + k 1
+    }
+    ^ out
 }
 
 @ nl_gguf_open s path → !Gguf String {
@@ -113,41 +141,73 @@ $ `deps/hub/src/hub.nu`
     : i miss ( gguf_parts_missing g )
     ? == miss 0 { ^ @ !Gguf String { T g } } {}
     : i n ( gguf_split_count g )
-    // (a blob of hub's cache: sha256-<hex>)
-    : String base ( path_basename path )
-    : ~ String ref ( string_new )
-    ? ( nurl_str_starts ( string_data base ) `sha256-` ) {
-        : i lb ( string_len base )
-        = ref ( __sp_ref_of_hex ( hub_store_root ) ( string_data ( string_substr base 7 - lb 7 ) ) )
-    } {}
     : ( Vec String ) paths ( vec_new [String] )
     ( vec_push [String] paths ( string_from path ) )
+    // a content-addressed blob (sha256-<hex>): the store's manifest that
+    // names it with its parts (nurllama pull), else a repository of hub's
+    // cache holding every other file (the same first file may be in
+    // several: the first whose parts are all there)
+    : String base ( path_basename path )
+    : ~ String first ( string_new )
+    : ~ ( Vec String ) sth ( vec_new [String] )
+    ? ( nurl_str_starts ( string_data base ) `sha256-` ) {
+        : i lb ( string_len base )
+        : String hex ( string_substr base 7 - lb 7 )
+        = sth ( nl_store_parts_hex_of_blob ( nl_store_root ) ( string_data hex ) )
+        : ( Vec String ) sp ( nl_store_parts_of_blob ( nl_store_root ) ( string_data hex ) )
+        ? == ( vec_len [String] sp ) - n 1 {
+            : ~ i j 0
+            ~ < j ( vec_len [String] sp ) { ( vec_push [String] paths ( string_clone ( vec_at [String] sp j ) ) ) = j + j 1 }
+            ^ ( gguf_open_parts paths )
+        } {}
+        : ( Vec String ) refs ( __sp_refs_of_hex ( hub_store_root ) ( string_data hex ) )
+        : ~ i r 0
+        ~ < r ( vec_len [String] refs ) {
+            : s rf ( string_data ( vec_at [String] refs r ) )
+            ? == ( string_len first ) 0 { = first ( string_from rf ) } {}
+            : ( Vec String ) hp ( __sp_hub_parts rf n )
+            ? == ( vec_len [String] hp ) - n 1 {
+                : ~ i j 0
+                ~ < j ( vec_len [String] hp ) { ( vec_push [String] paths ( string_clone ( vec_at [String] hp j ) ) ) = j + j 1 }
+                ^ ( gguf_open_parts paths )
+            } {}
+            = r + r 1
+        }
+    } {}
+    // (not all there: which one is missing, and how to fetch it)
     : ~ i k 1
     ~ < k n {
-        : String r ? > ( string_len ref ) 0 ( gguf_split_path ( string_data ref ) k n ) ( string_new )
-        : ~ String got ( string_new )
+        : String r ? > ( string_len first ) 0 ( gguf_split_path ( string_data first ) k n ) ( string_new )
+        : ~ b have F
         ? > ( string_len r ) 0 {
-            ?? ( hub_path ( string_data r ) ) { T p → { ? ( file_exists ( string_data p ) ) { = got p } {} } F → {} }
+            ?? ( hub_path ( string_data r ) ) { T p → { = have ( file_exists ( string_data p ) ) } F → {} }
         } {}
-        ? == 0 ( string_len got ) {
+        ? < - k 1 ( vec_len [String] sth ) {
+            = have | have ( file_exists ( string_data ( nl_blob_path ( nl_store_root ) ( string_data ( vec_at [String] sth - k 1 ) ) ) ) )
+        } {}
+        ? have {} {
             : ~ String m ( string_from `nurllama: the model is split into ` )
             ( string_push_int m n )
             ( string_push_str m ` files and file ` )
             ( string_push_int m + k 1 )
+            : String sib ( gguf_split_path path k n )
             ? > ( string_len r ) 0 {
-                ( string_push_str m ` is not downloaded — nurllama pull hf.co/` )
+                ( string_push_str m ` is not downloaded — hub pull ` )
                 ( string_push_str m ( string_data r ) )
-            } {
+            } ? > ( string_len sib ) 0 {
                 ( string_push_str m ` is not beside it (` )
-                ( string_push_str m ( string_data ( gguf_split_path path k n ) ) )
+                ( string_push_str m ( string_data sib ) )
                 ( string_push_str m `)` )
+            } {
+                ( string_push_str m ` was not found: not in the store's manifest of it, nor in the cache — pull the model again by its first file (nurllama pull hf.co/ORG/REPO/NAME-00001-of-` )
+                ( __sp_push5 m n )
+                ( string_push_str m `.gguf), which fetches the others too` )
             }
             ^ @ !Gguf String { F m }
-        } {}
-        ( vec_push [String] paths got )
+        }
         = k + k 1
     }
-    ^ ( gguf_open_parts paths )
+    ^ @ !Gguf String { F ( string_from `nurllama: the split model's other files were not found` ) }
 }
 
 // Fetch the other files of the split model whose first file is `ref`

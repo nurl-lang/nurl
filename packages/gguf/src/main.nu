@@ -837,6 +837,13 @@ $ `write.nu`
     // a name in both files
     ( __st_ck cn ( __st_split_part ( string_data p1 ) 0 2 `b` 1.0 ) `split: rewrite part 1` )
     ?? ( gguf_open ( string_data p1 ) ) { T _ → { ( __st_ck cn F `split: a name in two files refused` ) } F _ → { ( __st_ck cn T `split: a name in two files refused` ) } }
+    // two files that both say they are the second
+    ( __st_ck cn ( __st_split_part ( string_data p1 ) 1 2 `a` 1.0 ) `split: rewrite part 1 as part 2` )
+    ( __st_ck cn ( __st_split_part ( string_data p2 ) 1 2 `b` 10.0 ) `split: rewrite part 2` )
+    : ( Vec String ) two ( vec_new [String] )
+    ( vec_push [String] two ( string_clone p1 ) )
+    ( vec_push [String] two ( string_clone p2 ) )
+    ?? ( gguf_open_parts two ) { T _ → { ( __st_ck cn F `split: a first file that is not part 1 refused` ) } F _ → { ( __st_ck cn T `split: a first file that is not part 1 refused` ) } }
     ( file_delete ( string_data p1 ) )
     ( file_delete ( string_data p2 ) )
 }

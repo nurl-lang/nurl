@@ -931,6 +931,12 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
         ( string_push_str m ` given` )
         ^ @ !Gguf String { F m }
     } {}
+    ? != ( gguf_kv_int_or g0 `split.no` 0 ) 0 {
+        : String m ( string_from `gguf: ` )
+        ( string_push_str m ( string_data ( vec_at [String] paths 0 ) ) )
+        ( string_push_str m ` is not the first file of the model (split.no is not 0)` )
+        ^ @ !Gguf String { F m }
+    } {}
     : GgufImpl i0 ( arc_get [GgufImpl] . g0 a )
     : ( Vec GgufTensor ) ts ( vec_new [GgufTensor] )
     ( __gg_take_tensors ts g0 0 )
@@ -962,12 +968,14 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
         ^ @ !Gguf String { F m }
     } {}
     // (names unique across the files, as within each)
-    : String dup ( __gg_dup_name ts )
-    ? > ( string_len dup ) 0 {
-        : String m ( string_from `gguf: duplicate tensor name across the split files: ` )
-        ( string_push_str m ( string_data dup ) )
-        ^ @ !Gguf String { F m }
-    } {}
+    ?? ( __gg_dup_name ts ) {
+        T dup → {
+            : String m ( string_from `gguf: duplicate tensor name across the split files: ` )
+            ( string_push_str m ( string_data dup ) )
+            ^ @ !Gguf String { F m }
+        }
+        F → {}
+    }
     ^ @ !Gguf String { T @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { . i0 version . i0 align ( gguf_kvs g0 ) ts . i0 data_off . i0 data_size . i0 file more } ) } }
 }
 
@@ -988,15 +996,16 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
     }
 }
 
-// The first name two tensors share ("" none), through a set of the names
-// seen — linear in the table, which a split model makes thousands long.
-@ __gg_dup_name ( Vec GgufTensor ) ts → String {
+// The first name two tensors share (none: every name once — an empty name
+// is a name too), through a set of the names seen — linear in the table,
+// which a split model makes thousands long.
+@ __gg_dup_name ( Vec GgufTensor ) ts → ?String {
     : ( Set s ) seen ( set_new [s] )
     : ~ i k 0
     ~ < k ( vec_len [GgufTensor] ts ) {
         : s nm ( string_data . ( vec_at [GgufTensor] ts k ) name )
-        ? ( set_add [s] seen nm \ s x → i { ^ ( hash_string x ) } \ s x s y → b { ^ != 0 ( nurl_str_eq x y ) } ) {} { ^ ( string_from nm ) }
+        ? ( set_add [s] seen nm \ s x → i { ^ ( hash_string x ) } \ s x s y → b { ^ != 0 ( nurl_str_eq x y ) } ) {} { ^ @ ?String { T ( string_from nm ) } }
         = k + k 1
     }
-    ^ ( string_new )
+    ^ @ ?String { F }
 }

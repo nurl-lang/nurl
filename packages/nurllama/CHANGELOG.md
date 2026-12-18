@@ -10,9 +10,12 @@ All notable changes to the `nurllama` package.
   (`NAME-00001-of-0000N.gguf` …, as llama.cpp's gguf-split writes one)
   runs from its first file — beside the others in a directory, or in
   hub's cache, where the manifests name each file's digest and the others
-  are found through the one that names the first's (`src/split.nu`). A
-  pull of the first file, from the CLI or the web UI's download dialog,
-  fetches the others too. nokeepai/Qwen4-35B-A3B-Unbound-GGUF's Q8_0 is
+  are found through the one that names the first's (every repository that
+  holds that file is tried, the first with all the others wins), or in
+  the local store, whose manifest of the model records its other files
+  (`parts`; `rm` and `verify` cover them) (`src/split.nu`). A pull of the
+  first file — `nurllama pull`, a model fetched on demand, or the web UI's
+  download dialog — fetches the others too. nokeepai/Qwen4-35B-A3B-Unbound-GGUF's Q8_0 is
   two files (the second its 21.7 GB per-layer-embedding table) and did
   not load at all: "qwen4exp model's PLE hyperparameters are missing".
 

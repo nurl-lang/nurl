@@ -177,7 +177,7 @@ $ `kernels.nu`
     : ~ i s 0
     ~ < s . c slots {
         : i k ( vec_at [i] . c key s )
-        ? < k 0 { ^ s } {}
+        ? & < k 0 != ( vec_at [i] . c pin s ) . c pass { ^ s } {}
         ? & & < k . c done != ( vec_at [i] . c pin s ) . c pass > ( vec_at [i] . c lres / k . c nexp ) share {
             : i u ( vec_at [i] . c cnt k )
             ? | < best 0 < u bc {
@@ -190,14 +190,15 @@ $ `kernels.nu`
     ^ best
 }
 
-// An empty slot, else the least recently used one the pass has not used.
+// An empty slot, else the least recently used one — of those the pass has
+// not used (pinned: a slot chosen for a load is pinned until it is bound).
 @ __xc_victim_lru LmExp c → i {
     : ~ i best -1
     : ~ i bl 0
     : ~ i s 0
     ~ < s . c slots {
         : i k ( vec_at [i] . c key s )
-        ? < k 0 { ^ s } {}
+        ? & < k 0 != ( vec_at [i] . c pin s ) . c pass { ^ s } {}
         ? != ( vec_at [i] . c pin s ) . c pass {
             : i l ( vec_at [i] . c last s )
             ? | < best 0 < l bl {

@@ -4596,7 +4596,7 @@ $ `stdlib/core/slice.nu`
     : i t0 ( monotonic_ns )
     : Gguf gg ( Gguf_share . m gg )
     : b fz . m xp_fused
-    : ~ b fast & == . . m xc src XC_GGUF ! fz
+    : ~ b fast & & == . . m xc src XC_GGUF ! fz ( __lm_native 8 )
     : ( Vec GgufTensor ) ts ( vec_new [GgufTensor] )
     : ~ i p 0
     ~ & fast < p 3 {
@@ -4798,11 +4798,18 @@ $ `stdlib/core/slice.nu`
         : i key + * L ne e
         : ~ i s ( vec_at [i] . . m xc at key )
         ? < s 0 {
-            = s ( xc_victim . m xc )
-            ? < s 0 { = ok F } {
-                ( xc_bind . m xc s key )
-                ( vec_push [i] les e )
-                ( vec_push [i] lss s )
+            // (an expert two assignments pick is loaded once)
+            : ~ i dup -1
+            : ~ i q 0
+            ~ < q ( vec_len [i] les ) { ? == ( vec_at [i] les q ) e { = dup ( vec_at [i] lss q ) } {} = q + q 1 }
+            ? >= dup 0 { = s dup } {
+                = s ( xc_victim . m xc )
+                ? < s 0 { = ok F } {
+                    // (pinned until bound: bound only once loaded)
+                    ( xc_pin . m xc s )
+                    ( vec_push [i] les e )
+                    ( vec_push [i] lss s )
+                }
             }
         } {}
         : b _s ( vec_set [i] sl a s )
@@ -4810,6 +4817,11 @@ $ `stdlib/core/slice.nu`
     }
     ? ok {} { ^ F }
     ? ( __lm_xp_load_many m L les lss ) {} { ^ F }
+    = a 0
+    ~ < a ( vec_len [i] les ) {
+        ( xc_bind . m xc ( vec_at [i] lss a ) + * L ne ( vec_at [i] les a ) )
+        = a + a 1
+    }
     ? ( gk_dbuf_upload_i kit ( gk_buf_view . . m xc slotd 0 nasn ) sl ) {} { ^ F }
     ^ ( __lm_xc_sync_at m )
 }
@@ -4877,7 +4889,8 @@ $ `stdlib/core/slice.nu`
                 ? & == ( vec_at [i] state e ) 1 < ( vec_at [i] esl e ) 0 {
                     : i v ( xc_victim . m xc )
                     ? < v 0 { = all F } {
-                        ( xc_bind . m xc v + * L . m n_expert e )
+                        // (pinned until bound: bound only once loaded)
+                        ( xc_pin . m xc v )
                         : b _b ( vec_set [i] esl e v )
                         ( vec_push [i] les e )
                         ( vec_push [i] lss v )
@@ -4885,7 +4898,15 @@ $ `stdlib/core/slice.nu`
                 } {}
                 = e + e 1
             }
-            ? all { ? ( __lm_xp_load_many m L les lss ) {} { = ok F = all F } } {}
+            ? all {
+                ? ( __lm_xp_load_many m L les lss ) {
+                    : ~ i bj 0
+                    ~ < bj ( vec_len [i] les ) {
+                        ( xc_bind . m xc ( vec_at [i] lss bj ) + * L . m n_expert ( vec_at [i] les bj ) )
+                        = bj + bj 1
+                    }
+                } { = ok F = all F }
+            } {}
             ? & ok all {
                 ? ( gk_dbuf_upload_i kit . . m xc esld esl ) {} { ^ F }
                 : i ne_ . m n_expert
@@ -4919,8 +4940,9 @@ $ `stdlib/core/slice.nu`
                 ? == ( vec_at [i] state e ) 1 {
                     : i v ( xc_victim . m xc )
                     ? >= v 0 {
-                        ? ( __lm_xp_load m L e v ) {} { = ok F }
-                        ( xc_bind . m xc v + * L . m n_expert e )
+                        // (bound only once loaded: a slot whose load failed
+                        // holds what it held, not this expert)
+                        ? ( __lm_xp_load m L e v ) { ( xc_bind . m xc v + * L . m n_expert e ) } { = ok F }
                         : b _a ( vec_set [i] state e 2 )
                         : b _b ( vec_set [i] slot e v )
                     } { = e . m n_expert }
@@ -7321,7 +7343,10 @@ $ `stdlib/core/slice.nu`
 // store): the logits (mode), the MTP block's rows.
 @ __lm_lm_tail inout LlmImpl m ( Vec i ) ids i first i n i pos0 i c i mode → v {
     : i xw . m xw
-    : b _c ( gk_dbuf_copy . m kit ( gk_buf_view . m xd 0 * n xw ) ( gk_buf_view . m lm_store * c xw * n xw ) )
+    ? ( gk_dbuf_copy . m kit ( gk_buf_view . m xd 0 * n xw ) ( gk_buf_view . m lm_store * c xw * n xw ) ) {} {
+        ( __lm_fail `nurllama: the device failed in a layer-major prefill` )
+        ^
+    }
     = . m lm_L0 . m n_layer
     = . m lm_L1 -1
     ( __lm_eval_core m ids first n pos0 0 T mode )

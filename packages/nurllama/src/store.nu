@@ -130,7 +130,9 @@ $ `stdlib/core/slice.nu`
     // (the same file pulled again keeps the MTP file recorded with it;
     // another file under the name does not)
     : String mp0 ( nl_manifest_path root name )
-    : String mtp0 ? ( nurl_str_eq ( string_data ( __nl_manifest_hex ( string_data mp0 ) ) ) hex ) ( __nl_manifest_key_hex ( string_data mp0 ) `mtp` ) ( string_new )
+    : b same ( nurl_str_eq ( string_data ( __nl_manifest_hex ( string_data mp0 ) ) ) hex )
+    : String mtp0 ? same ( __nl_manifest_key_hex ( string_data mp0 ) `mtp` ) ( string_new )
+    : ( Vec String ) parts0 ? same ( __nl_manifest_parts ( string_data mp0 ) ) ( vec_new [String] )
     : Json j ( json_obj_new )
     : b _s1 ( json_obj_set j `name` ( json_str_lit name ) )
     : b _s2 ( json_obj_set j `url` ( json_str_lit url ) )
@@ -144,6 +146,7 @@ $ `stdlib/core/slice.nu`
         ( string_push_str md ( string_data mtp0 ) )
         : b _s6 ( json_obj_set j `mtp` ( json_str_lit ( string_data md ) ) )
     } {}
+    ? > ( vec_len [String] parts0 ) 0 { : b _s7 ( json_obj_set j `parts` ( __nl_parts_json parts0 ) ) } {}
     : String txt ( json_stringify j )
     : String mp ( nl_manifest_path root name )
     : !v IoErr wr ( write_file ( string_data mp ) ( string_data txt ) )
@@ -187,6 +190,132 @@ $ `stdlib/core/slice.nu`
         }
         F _ → { ^ ( string_new ) }
     }
+}
+
+// A split model's other files (`parts`: their `sha256:<hex>` digests, in
+// order), bare hex; none for a model in one file.
+@ __nl_manifest_parts s mpath → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ?? ( read_file mpath ) {
+        T txt → {
+            ?? ( json_parse ( string_data txt ) ) {
+                T j → {
+                    ?? ( json_obj_get j `parts` ) {
+                        T pa → {
+                            : ~ i k 0
+                            : ~ b more T
+                            ~ more {
+                                ?? ( json_arr_get pa k ) {
+                                    T pe → {
+                                        : s d ( json_str_data pe )
+                                        ? & != ( nurl_str_starts d `sha256:` ) 0 == ( nurl_str_len d ) 71 {
+                                            ( vec_push [String] out ( string_substr ( string_from d ) 7 64 ) )
+                                        } {}
+                                    }
+                                    F → { = more F }
+                                }
+                                = k + k 1
+                            }
+                        }
+                        F → {}
+                    }
+                }
+                F _ → {}
+            }
+        }
+        F _ → {}
+    }
+    ^ out
+}
+
+@ __nl_parts_json ( Vec String ) hexes → Json {
+    : Json a ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [String] hexes ) {
+        : ~ String d ( string_from `sha256:` )
+        ( string_push_str d ( string_data ( vec_at [String] hexes k ) ) )
+        : b _p ( json_arr_push a ( json_str_lit ( string_data d ) ) )
+        = k + k 1
+    }
+    ^ a
+}
+
+// The other files of the split model `name` (their hex, in order).
+@ nl_store_parts_hex String root s name → ( Vec String ) {
+    : String mp ( nl_manifest_path root name )
+    ^ ( __nl_manifest_parts ( string_data mp ) )
+}
+
+// Record `hexes` as the other files of the split model `name`.
+@ nl_store_set_parts String root s name ( Vec String ) hexes → !v String {
+    : String mp ( nl_manifest_path root name )
+    ?? ( read_file ( string_data mp ) ) {
+        T txt → {
+            ?? ( json_parse ( string_data txt ) ) {
+                T j → {
+                    : b _s ( json_obj_set j `parts` ( __nl_parts_json hexes ) )
+                    : String out ( json_stringify j )
+                    ?? ( write_file ( string_data mp ) ( string_data out ) ) {
+                        T _ → { ^ @ !v String { T 0 } }
+                        F _ → { ^ @ !v String { F ( string_from `nurllama: cannot write the manifest` ) } }
+                    }
+                }
+                F _ → { ^ @ !v String { F ( string_from `nurllama: a malformed manifest` ) } }
+            }
+        }
+        F _ → { ^ @ !v String { F ( string_from `nurllama: no such model in the store` ) } }
+    }
+}
+
+// The parts' digests the store's manifest of blob `hex` records (none: no
+// manifest names it with parts).
+@ nl_store_parts_hex_of_blob String root s hex → ( Vec String ) {
+    : String mdir ( path_join ( string_data root ) `manifests` )
+    ?? ( dir_list ( string_data mdir ) ) {
+        T names → {
+            : ~ i k 0
+            ~ < k ( vec_len [String] names ) {
+                : String mp ( path_join ( string_data mdir ) ( string_data ( vec_at [String] names k ) ) )
+                ? ( nurl_str_eq ( string_data ( __nl_manifest_hex ( string_data mp ) ) ) hex ) {
+                    : ( Vec String ) ph ( __nl_manifest_parts ( string_data mp ) )
+                    ? > ( vec_len [String] ph ) 0 { ^ ph } {}
+                } {}
+                = k + k 1
+            }
+        }
+        F _ → {}
+    }
+    ^ ( vec_new [String] )
+}
+
+// The parts of the store model whose own blob is `hex` (a split model's
+// first file): their blob paths, in order — none when no manifest names
+// it with parts, or one of them is missing.
+@ nl_store_parts_of_blob String root s hex → ( Vec String ) {
+    : String mdir ( path_join ( string_data root ) `manifests` )
+    ?? ( dir_list ( string_data mdir ) ) {
+        T names → {
+            : ~ i k 0
+            ~ < k ( vec_len [String] names ) {
+                : String mp ( path_join ( string_data mdir ) ( string_data ( vec_at [String] names k ) ) )
+                ? ( nurl_str_eq ( string_data ( __nl_manifest_hex ( string_data mp ) ) ) hex ) {
+                    : ( Vec String ) ph ( __nl_manifest_parts ( string_data mp ) )
+                    : ( Vec String ) paths ( vec_new [String] )
+                    : ~ b all > ( vec_len [String] ph ) 0
+                    : ~ i j 0
+                    ~ & all < j ( vec_len [String] ph ) {
+                        : String bp ( nl_blob_path root ( string_data ( vec_at [String] ph j ) ) )
+                        ? ( file_exists ( string_data bp ) ) { ( vec_push [String] paths bp ) } { = all F }
+                        = j + j 1
+                    }
+                    ? all { ^ paths } {}
+                } {}
+                = k + k 1
+            }
+        }
+        F _ → {}
+    }
+    ^ ( vec_new [String] )
 }
 
 // Resolve a model argument: an existing file path wins; otherwise the
@@ -268,6 +397,12 @@ $ `stdlib/core/slice.nu`
                             ? ( nurl_str_eq ( string_data ohex ) hex ) { = shared T } {}
                             : String omtp ( __nl_manifest_key_hex ( string_data mp ) `mtp` )
                             ? ( nurl_str_eq ( string_data omtp ) hex ) { = shared T } {}
+                            : ( Vec String ) ops ( __nl_manifest_parts ( string_data mp ) )
+                            : ~ i q 0
+                            ~ < q ( vec_len [String] ops ) {
+                                ? ( nurl_str_eq ( string_data ( vec_at [String] ops q ) ) hex ) { = shared T } {}
+                                = q + q 1
+                            }
                         }
                     }
                     F → {}
@@ -287,6 +422,7 @@ $ `stdlib/core/slice.nu`
     }
     : String hex ( __nl_manifest_hex ( string_data mp ) )
     : String mhex ( __nl_manifest_key_hex ( string_data mp ) `mtp` )
+    : ( Vec String ) phex ( __nl_manifest_parts ( string_data mp ) )
     : !v IoErr dr ( file_delete ( string_data mp ) )
     ?? dr {
         T _ → {}
@@ -306,6 +442,13 @@ $ `stdlib/core/slice.nu`
         : String mbp ( nl_blob_path root ( string_data mhex ) )
         ? & ( file_exists ( string_data mbp ) ) ! ( __nl_blob_shared root ( string_data mhex ) name ) { ( file_delete ( string_data mbp ) ) } {}
     } {}
+    // (a split model's other files, as its own)
+    : ~ i pk 0
+    ~ < pk ( vec_len [String] phex ) {
+        : s ph ( string_data ( vec_at [String] phex pk ) )
+        ? ( __nl_blob_shared root ph name ) {} { ( file_delete ( string_data ( nl_blob_path root ph ) ) ) }
+        = pk + pk 1
+    }
     ^ @ !v String { T 0 }
 }
 
@@ -346,18 +489,27 @@ $ `stdlib/core/slice.nu`
     ? == ( string_len hex ) 64 {} {
         ^ @ !v String { F ( string_from `nurllama: no such model (or a malformed manifest)` ) }
     }
-    : String bp ( nl_blob_path root ( string_data hex ) )
-    : !String String hr ( nl_hash_file ( string_data bp ) )
-    ?? hr {
-        T got → {
-            : b okh ( string_eq got hex )
-            ? okh { ^ @ !v String { T 0 } } {}
-            ^ @ !v String { F ( string_from `nurllama: INTEGRITY FAILURE — blob does not hash to its manifest digest` ) }
+    // (a split model's other files too)
+    : ~ ( Vec String ) all ( vec_new [String] )
+    ( vec_push [String] all ( string_clone hex ) )
+    : ( Vec String ) ph ( __nl_manifest_parts ( string_data mp ) )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ph ) { ( vec_push [String] all ( string_clone ( vec_at [String] ph k ) ) ) = k + k 1 }
+    = k 0
+    ~ < k ( vec_len [String] all ) {
+        : s want ( string_data ( vec_at [String] all k ) )
+        : String bp ( nl_blob_path root want )
+        ?? ( nl_hash_file ( string_data bp ) ) {
+            T got → {
+                ? ( nurl_str_eq ( string_data got ) want ) {} {
+                    ^ @ !v String { F ( string_from `nurllama: INTEGRITY FAILURE — blob does not hash to its manifest digest` ) }
+                }
+            }
+            F e → { ^ @ !v String { F e } }
         }
-        F e → {
-            ^ @ !v String { F e }
-        }
+        = k + k 1
     }
+    ^ @ !v String { T 0 }
 }
 
 // A converter's companion file (mmproj-*.gguf, mtp-*.gguf): it goes with a
