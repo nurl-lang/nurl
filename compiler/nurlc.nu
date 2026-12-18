@@ -27905,7 +27905,12 @@ unsafe @ eng_byte s w i k → i {
         ~ < a ( sq_len nheld ) {
             : i he ( sq_at nheld a )
             : i l ( he_loan he )
-            ? & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) vid == ( el_kind l ) LK_HANDLE { = inside ( sq_add inside he ) } {}
+            // (a handle of the binding whole: the old value kept inside the
+            // new one, below. A handle of a part, `( string_data . p own )`
+            // in a literal `p` is given, keeps nothing - codegen releases
+            // the old value, part and all, and the view is checked against
+            // that release - AGORA-1353)
+            ? & & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) vid == ( el_kind l ) LK_HANDLE == ( pl_path ( el_place l ) ) 0 { = inside ( sq_add inside he ) } {}
             = a + a 1
         }
         ? & & & != inside 0 | == cown OW_O == cown OW_P == nown OW_O != kind VK_TEMP {
