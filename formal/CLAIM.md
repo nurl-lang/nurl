@@ -3234,7 +3234,7 @@ Even when every phase is done, these remain trusted rather than proven
   atomics*: the model's atomic operations answer any number, so the proof
   holds for every value such a load returns, and each access is atomic);
 - the standard library's summary boundary is tracked in [`B/SUMMARIES.md`](B/SUMMARIES.md)
-  (generated from `B/Summaries.lean`, AGORA-1014): 24 operations have a Phase B model (the nine
+  (generated from `B/Summaries.lean`, AGORA-1014; it holds the current counts). At the AGORA-1015 milestone 24 operations had a Phase B model (the nine
   `Vec` operations, three on a view, `slice_byte` among them, the six `String` operations,
   `string_push_char` among them, the six channel operations: AGORA-1015), and
   each row holds a refinement (`B.Refines`): from related states the model's run of the library

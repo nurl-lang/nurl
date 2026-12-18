@@ -4609,7 +4609,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/slice.nu: borrowed VView over live Vec buffer", .proved (.of slice_from_vec_refines)⟩,
   ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .proved,
     "stdlib/core/slice.nu: reads live view length, heap unchanged", .proved (.of slice_len_refines)⟩,
-  -- String (11 proved)
+  -- String (14 proved)
   ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .proved,
     "stdlib/core/string.nu: allocates fresh NUL-terminated copy; source intact (a source that is no literal is read by a statement before this one)", .proved (.of string_from_refines)⟩,
   ⟨"string_data", false, "(.letv x (.view s) rest)", "B.string_data_refines", .proved,
