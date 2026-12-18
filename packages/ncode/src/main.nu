@@ -1275,7 +1275,7 @@ $ `stdlib/core/option.nu`
     : ~ i total 1000000000
     : ~ i tries 0
     : ~ b again T
-    ~ again {
+    ~ & again ! ( remote_stop_asked ) {
         = again F
         = tries + tries 1
         ?? ( __summarize ss max total focus ) {
@@ -1376,6 +1376,8 @@ $ `stdlib/core/option.nu`
         ? & > turn 0 ( __should_compress ss 0 ) {
             ? ( compress ss `` `the context is nearly full` ) { ( __carry_on ss ) } {}
         } {}
+        // (stopped while the summary was made: no request after it)
+        ? ( remote_stop_asked ) { ( __stopped ss ) ^ F } {}
         = . ss overflow F
         : ?Json got ( ask_model ss )
         ? ( remote_stop_asked ) { ( __stopped ss ) ^ F } {}

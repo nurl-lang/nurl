@@ -124,7 +124,8 @@ $ `model.nu`
 
     : ~ b stop F
     : ~ i nb prefill
-    ~ & ! stop < nb nblocks {
+    // (a request stopped — a remote session's Stop — ends between blocks)
+    ~ & & ! stop < nb nblocks ! ( llm_aborted ) {
         : i bs * nb bl
         : i be + bs bl
         : ~ i post 0

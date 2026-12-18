@@ -4947,6 +4947,9 @@ $ `deps/hub/src/hub.nu`
 }
 
 @ __api_rem_end → v {
+    // (a request stopped part way leaves no prefix to reuse — whatever it
+    // got to: the history's, cached before the rest was read, too)
+    ? ( llm_aborted ) { ( __api_prefix_clear ) } {}
     ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
         = . x cur -1
         = . x turn -1
@@ -4971,7 +4974,12 @@ $ `deps/hub/src/hub.nu`
         : ~ b had F
         : ~ i k 0
         ~ < k ( vec_len [i] . x sids ) {
-            ? == ( vec_at [i] . x sids k ) id { : b _s ( vec_set [i] . x sturns k turn ) = had T } {}
+            // (the later Stop kept: one for an earlier turn landing late
+            // does not undo it — turns only grow)
+            ? == ( vec_at [i] . x sids k ) id {
+                ? > turn ( vec_at [i] . x sturns k ) { : b _s ( vec_set [i] . x sturns k turn ) } {}
+                = had T
+            } {}
             = k + k 1
         }
         ? had {} { ( vec_push [i] . x sids id ) ( vec_push [i] . x sturns turn ) }

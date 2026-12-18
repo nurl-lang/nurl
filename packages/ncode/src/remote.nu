@@ -77,12 +77,14 @@ $ `stdlib/ext/json.nu`
     String mcp  // the MCP servers as the browser's dialog shows them (JSON; "": not said yet)
     String doing  // what the session is doing now, in a few words ("": not said)
     i turn  // the turn ncode is on (its model requests carry it: a Stop is of one turn)
+    i pushed  // the turn the server last heard of (a push that said it went through)
+    b stopped  // the browser stopped this turn
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) 0
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) 0 0 F
     } )
 }
 
@@ -638,15 +640,18 @@ $ `stdlib/ext/json.nu`
     ^ ? . st on . st id -1
 }
 
-@ __stop0 → ( Locked b ) { ^ ( locked_new [b] F ) }
-
-// The browser asked to stop the turn (set by the poller as it comes:
+// The browser stopped this turn (set by the poller as the Stop comes:
 // the main thread is busy with the turn, not reading messages).
-: ( Locked b ) g_stop ( __stop0 )
+@ remote_stop_asked → b {
+    : RemState st ( locked_get [RemState] g_rs )
+    ^ . st stopped
+}
 
-@ remote_stop_asked → b { ^ ( locked_get [b] g_stop ) }
-
-@ remote_stop_clear → v { ( locked_set [b] g_stop F ) }
+@ remote_stop_clear → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    = . st stopped F
+    ( locked_restore [RemState] g_rs st )
+}
 
 // A new turn begins: its number (its model requests carry it, and the
 // server is told — a browser's Stop is of the turn it was pressed in).
@@ -655,6 +660,8 @@ $ `stdlib/ext/json.nu`
     // (the first from the clock: a session taken up again by another
     // ncode never numbers a turn as one before it did)
     = . st turn ? == . st turn 0 ( now_ms ) + . st turn 1
+    // (a Stop of the turn before is done with: the new one begins clear)
+    = . st stopped F
     : i t . st turn
     ? . st on { = . st dirty T } {}
     ( locked_restore [RemState] g_rs st )
@@ -807,6 +814,7 @@ $ `stdlib/ext/json.nu`
         : b dirty . st dirty
         : String body ? dirty ( __rem_body st ) ( string_new )
         : i sent ( vec_len [String] . st out )
+        : i sent_turn . st turn
         = . st dirty F
         : String url ( __rem_url . st url ( string_data ( __rem_sid . st id `/push` ) ) )
         : String key ( string_clone . st key )
@@ -826,6 +834,8 @@ $ `stdlib/ext/json.nu`
                                 : ?String _d ( vec_remove [String] . s2 out 0 )
                                 = k + k 1
                             }
+                            // (the server has heard of this turn)
+                            ? > sent_turn . s2 pushed { = . s2 pushed sent_turn } {}
                         } {}
                         ( locked_restore [RemState] g_rs s2 )
                         ( __rem_set_adopted gen ( string_contains . r body `"adopted":true` ) )
@@ -963,17 +973,22 @@ $ `stdlib/ext/json.nu`
     } {}
     // (the browser's Stop: a flag the turn looks at, now)
     ? != 0 ( nurl_str_eq t `stop` ) {
-        // (a Stop of a turn before this one — it came late — is done with)
+        // (taken under the lock the turn advances under: a Stop of this
+        // turn — or of the one before, when the server has not heard of
+        // this one yet: the browser meant what was going on — stops it; a
+        // late one for an earlier turn, or a stranger's, is done with)
         : i st0 ?? ( json_obj_get m `turn` ) { T v → ( json_as_int v ) F → -1 }
-        ? & >= st0 0 < st0 ( remote_turn ) { ^ } {}
-        ( locked_set [b] g_stop T )
+        : ~ RemState sq ( locked_take [RemState] g_rs )
+        : b mine | | < st0 0 == st0 . sq turn & == st0 . sq pushed < . sq pushed . sq turn
+        ? mine { = . sq stopped T } {}
+        : i aid . sq ask_id
+        ( locked_restore [RemState] g_rs sq )
         // (a question waiting for its answer is answered no: the turn
         // waiting on it goes on to its end)
-        : RemState sq ( locked_get [RemState] g_rs )
-        ? > . sq ask_id 0 {
+        ? & mine > aid 0 {
             : String o ( __rem_tag gen )
             ( string_push_str o `A` )
-            ( string_push_int o . sq ask_id )
+            ( string_push_int o aid )
             ( string_push_str o ` 0` )
             : b _s ( chan_send [String] g_rin o )
         } {}
