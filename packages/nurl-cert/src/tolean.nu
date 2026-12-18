@@ -1764,6 +1764,22 @@ $ `coreir.nu`
     ^ == ( __args_of m p k 1 last ) 1
 }
 
+// (AGORA-1187) Is variable `k` of function `p` an option's or a result's
+// payload a match lends: bound by `let k payload vY T 0`, and not taken out
+// of its enum (__payload_taken)? (C.Elab's payloadLentB.)
+@ __payload_lent TlMod m i p i k → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
+            ? ! & & ( __eq ( __wd m p l 4 ) `T` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
+            ^ ! ( __payload_taken m p k )
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
 // (AGORA-1299) Is variable `k` of function `p`, of no type (`""`), the `F`
 // side's payload of what `\` hands back early: bound by
 // `let k payload vY F 0` of a result `vY` (its error), or of an option `vY`
@@ -2247,6 +2263,18 @@ $ `coreir.nu`
 
 // Is variable `k` of the closure code being translated one of its
 // lending captures?
+// (AGORA-1187) Is library function `p` the standard library's element read
+// of a `Vec` of library handle shares (`vec_get__T`, `vec_at__T` of
+// stdlib/core/vec.nu), its parameter 0 of A2 type `cty`, `(.vec (.cell
+// .int))`: its result lends an element, the share itself? (C.Elab's
+// shareElemReadB.)
+@ __share_elem_read TlMod m i p s cty → b {
+    ? ! ( __eq cty `(.vec (.cell .int))` ) { ^ F } {}
+    ? ! ( __eq ( __file m p ) `stdlib/core/vec.nu` ) { ^ F } {}
+    : s nm ( __name m p )
+    ^ | ( __sw nm `vec_get__` ) ( __sw nm `vec_at__` )
+}
+
 @ __lend_var TlMod m inout TlSt t i k → b { ^ & == ( __vkind m . t p k ) 3 ( __lends_cap m . t p k ) }
 
 // Is capture `k` of closure code `q` a lending one (`__lend_caps`)?
@@ -2265,6 +2293,8 @@ $ `coreir.nu`
     ? | | ( __eq ( string_data lt ) `.int` ) ( __eq ( string_data lt ) `(.vec .int)` ) ( __eq ( string_data lt ) `(.vec (.vec .int))` ) { ^ @ !String String { T lt } } {}
     ? & & . m threaded ( __in . m spawned q ) ( __sw ( string_data lt ) `(.lk ` ) { ^ @ !String String { T lt } } {}
     ? ( __sw ( string_data lt ) `(.cell ` ) { ^ @ !String String { T lt } } {}
+    // (AGORA-1187) …or a `Vec` of them (a `Vec Regex`)
+    ? ( __eq ( string_data lt ) `(.vec (.cell .int))` ) { ^ @ !String String { T lt } } {}
     // (AGORA-1319) a closure of class `lent`: the literal's copy of it
     // (`Rhs.dup`, nurlc's `nurl_closure_clone`), moved into the environment
     ? & ( __sw ( string_data lt ) `(.fn [` ) ( __ew ( string_data lt ) `] .lent)` ) { ^ @ !String String { T lt } } {}
@@ -2824,13 +2854,32 @@ $ `coreir.nu`
 // ownFreshB.)
 @ __own_fresh TlMod m i p s op → b {
     ? ! ( __vref op ) { ^ F } {}
-    ^ ( __own_fresh_d m p ( __pint_from op 1 ) 2 )
+    ^ ( __own_fresh_d m p ( __pint_from op 1 ) 3 )
+}
+
+// (AGORA-1187) Does a call of `f` hand back a fresh buffer of its own: a
+// String or a Vec (`ret` type), lent from no parameter (`__borrowed`
+// false, no key of `__lends_any`, no `retdyn`)? (C.Elab's ownedCallB.)
+@ __owned_call TlMod m s f → b {
+    : i fi ( __mget . m names f )
+    ? < fi 0 { ^ F } {}
+    : s rt ( __ret m fi )
+    ? ! | ( __eq rt `%String` ) ( __sw rt `%Vec__` ) { ^ F } {}
+    ? | | ( __borrowed m f ) ( __lends_any m f ) ( __eq ( __sval m f `retdyn` `` ) `1` ) { ^ F } {}
+    ^ T
 }
 
 @ __own_fresh_d TlMod m i p i k i d → b {
     ? ! ( __vhas m p k ) { ^ F } {}
     : i kd ( __vkind m p k )
-    ? == kd 0 { ^ != 0 & ( __vflags m p k ) 6 } {}
+    // (a parameter taken `sink` or `inout`; AGORA-1187: or one the
+    // translation takes `inout`, a String or a Vec its summary says the
+    // function changes, `__mode`, in a function that is no closure's code)
+    ? == kd 0 {
+        ? != 0 & ( __vflags m p k ) 6 { ^ T } {}
+        : s pty ( __vtyd m p k `` )
+        ^ & & ! ( __sw ( __name m p ) `__closure_` ) | ( __eq pty `%String` ) ( __sw pty `%Vec__` ) > ( string_len ( __summary_change m ( __name m p ) k ) ) 0
+    } {}
     ? | | == d 0 < kd 1 > kd 2 { ^ F } {}
     : i nl ( __nl m p )
     : ~ i nb 0
@@ -2840,13 +2889,19 @@ $ `coreir.nu`
         : i nw ( __nw m p l )
         ? > nw 1 {
             : s w0 ( __wd m p l 0 )
-            ? & ( __eq w0 `assign` ) ( __is_v ( __wd m p l 1 ) k ) { ^ F } {}
+            // (AGORA-1187: given a new value only by a move of the frame's
+            // own fresh buffer, `assign vk use vj`)
+            ? & ( __eq w0 `assign` ) ( __is_v ( __wd m p l 1 ) k ) {
+                ? ! & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
+                : i aj ( __pint_from ( __wd m p l 3 ) 1 )
+                ? ! & & ( __vhas m p aj ) | == ( __vkind m p aj ) 1 == ( __vkind m p aj ) 2 ( __own_fresh_d m p aj - d 1 ) { ^ F } {}
+            } {}
             ? & ( __eq w0 `let` ) == ( __nid ( __wd m p l 1 ) ) k {
                 = nb + nb 1
                 ? >= nw 4 {
                     : s w2 ( __wd m p l 2 )
                     : s w3 ( __wd m p l 3 )
-                    ? & ( __eq w2 `call` ) | | | | ( __eq w3 `string_from` ) ( __eq w3 `string_new` ) ( __eq w3 `string_with_cap` ) ( __sw w3 `vec_new__` ) ( __sw w3 `vec_with_cap__` ) { = ok T } {}
+                    ? & ( __eq w2 `call` ) | | | | | ( __eq w3 `string_from` ) ( __eq w3 `string_new` ) ( __eq w3 `string_with_cap` ) ( __sw w3 `vec_new__` ) ( __sw w3 `vec_with_cap__` ) ( __owned_call m w3 ) { = ok T } {}
                     ? & ( __eq w2 `use` ) ( __vref w3 ) {
                         : i j ( __pint_from w3 1 )
                         ? & & ( __vhas m p j ) == ( __vkind m p j ) 2 ( __own_fresh_d m p j - d 1 ) { = ok T } {}
@@ -5746,6 +5801,17 @@ $ `coreir.nu`
         : String vs ( __ns v )
         : ~ String st ( __seq ( string_data ( __f2 `(.push % %)` ( string_data vs ) ( string_data ( __ns y ) ) ) ) rest )
         : String el \ ( __vec_elem m t f `vec_push__` )
+        // (AGORA-1187) a library handle's share a match lends (its payload
+        // read `.getr`, not taken), kept by the Vec: a share of its own, as
+        // nurlc's copy hook makes one where it does not move it
+        // (__nurl_cloneif_T); where it moves it, the enum's drop releases
+        // the one A2 left there, the same count (C.Elab's vec_push rule)
+        ? & & ( __eq ( string_data el ) `(.cell .int)` ) ( __vref yop ) ( __payload_lent m p ( __pint_from yop 1 ) ) {
+            : i cv ( __fresh t )
+            : String cs ( __ns cv )
+            : String inner ( __seq ( string_data ( __f2 `(.push % %)` ( string_data vs ) ( string_data cs ) ) ) rest )
+            ^ ( __ok ( __f3 `(.letv % (.cellClone %) %)` ( string_data cs ) ( string_data ( __ns y ) ) ( string_data inner ) ) )
+        } {}
         ? ( __eq ( string_data el ) `(.slice .int)` ) {
             // a raw string pushed where it is held in a value: the Vec keeps
             // a view of it (MEMORY.md §2.13)
@@ -6037,7 +6103,10 @@ $ `coreir.nu`
     // __slice_param_ok)
     ? ! | ( __eq ( __vtyd m q j `` ) `i8*` ) & ! clo ( __slice_param_ok m q j ) { ^ F } {}
     ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
-    ? > ( string_len ( __summary_change m nm pos ) ) 0 { ^ F } {}
+    // (AGORA-1187: not raw text, which no code of the program changes
+    // through: a change the summary names there is of what holds the view,
+    // __mode)
+    ? & > ( string_len ( __summary_change m nm pos ) ) 0 ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
     // (one the callee keeps, stores or lets escape is no borrow: what holds
     // it outlives the call)
     // (AGORA-1187: unless kept only in the value it hands back, a view the
@@ -9164,7 +9233,12 @@ $ `coreir.nu`
     } {}
     ? != 0 & fl 2 { ^ ( __ok ( string_from `(.inout .replace)` ) ) } {}
     : String ch ( __summary_change m ( __name m . t p ) i )
-    ? > ( string_len ch ) 0 {
+    // (AGORA-1187) raw text (`i8*`) is a view of a buffer someone else owns,
+    // which no code of the program changes through it (MEMORY.md §2.13): a
+    // change the summary names there is of something that holds the view
+    // (regex_compile's parser, whose own Vecs grow), not of the text. Read
+    // only, as the caller hands it (C.Elab's modeOf).
+    ? & > ( string_len ch ) 0 ! ( __eq ( __vtyd m . t p i `` ) `i8*` ) {
         : String vl \ ( __vlean m t i )
         ? ( __sw ( string_data vl ) `(.vec` ) { ^ ( __ok ( __f1 `(.inout %)` ( string_data ch ) ) ) } {}
     } {}
@@ -10820,7 +10894,22 @@ $ `coreir.nu`
     : s ln ( __name m p )
     : i si ( core_sum_index . m ir ln )
     ? | < si 0 ! ( __eq ( __sval m ln `body_done` `` ) `1` ) { ^ F } {}
-    ? ( __shas m ln `ireallocs` ) { ^ F } {}
+    // (AGORA-1187: an inner buffer moved only of raw text, which no code
+    // changes through, is no change: what holds the view moved its own)
+    ? ( __shas m ln `ireallocs` ) {
+        : ( Vec String ) iws ( vec_new [String] )
+        : ( Slice u ) itx ( slice_of_str ( __sval m ln `ireallocs` `` ) )
+        ( core_split_words itx 0 ( slice_len [u] itx ) iws )
+        : ~ i ik 0
+        ~ < ik ( vec_len [String] iws ) {
+            : s iw ( string_data ( vec_at [String] iws ik ) )
+            ? ! ( __isdig iw ) { ^ F } {}
+            : i ij ( __pidx iw )
+            ? | < ij 0 >= ij ( __np m p ) { ^ F } {}
+            ? ! ( __eq ( __vtyd m p ij `` ) `i8*` ) { ^ F } {}
+            = ik + ik 1
+        }
+    } {}
     : ( Vec String ) keys ( string_split ( string_from `mutates reallocs drops inout` ) ` ` )
     : ~ i q 0
     ~ < q ( vec_len [String] keys ) {
@@ -10834,7 +10923,9 @@ $ `coreir.nu`
             : i j ( __pidx w )
             ? | < j 0 >= j ( __np m p ) { ^ F } {}
             : s ty ( __vtyd m p j `` )
-            ? ! | ( __eq ty `%String` ) & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) ) { ^ F } {}
+            // (AGORA-1187: or raw text, which no code changes through: what
+            // the summary names changed is what holds the view, __mode)
+            ? ! | | ( __eq ty `%String` ) ( __eq ty `i8*` ) & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) ) { ^ F } {}
             = k + k 1
         }
         = q + q 1
@@ -10943,12 +11034,15 @@ $ `coreir.nu`
     // (`(.cell`): a view of the state the library changes in place through
     // any share, or of the share, which a stub's signature cannot tell
     // apart. Left out, as C.Elab's `fnStubElab` leaves it (`tyHoldsCell`).
+    // (AGORA-1187) The standard library's element read of a `Vec` of shares
+    // (`vec_get`, `vec_at` of a `Vec Regex`) lends the element, the share
+    // itself, which no change through a share moves (`__share_elem_read`).
     : i cnp ( __np m p )
     : ~ i cj 0
     ~ < cj cnp {
         ?? ( __lean_ty m t ( __vtyd m p cj `` ) ) {
             T cty → {
-                ? ( __has ( string_data cty ) `(.cell` ) {
+                ? & ( __has ( string_data cty ) `(.cell` ) ! & == cj 0 ( __share_elem_read m p ( string_data cty ) ) {
                     : String pre ( __f1 `(%,` ( string_data ( __ns cj ) ) )
                     : i nle ( vec_len [String] . t lends )
                     : ~ i q 0
@@ -11325,6 +11419,8 @@ $ `coreir.nu`
 // `ffiTextB`.)
 @ __ffi_text_ar s f → i {
     ? ( __eq f `nurl_float_parse_strict` ) { ^ 1 } {}
+    // (AGORA-1187) a path's type, by lstat or stat (stdlib/runtime_core.c)
+    ? | ( __eq f `nurl_path_type` ) ( __eq f `nurl_path_type_follow` ) { ^ 1 } {}
     ^ -1
 }
 

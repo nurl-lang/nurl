@@ -1043,7 +1043,9 @@ echo "== 3c. conditional certificates (AGORA-1033)"
 # `assumed` claim status; its non-assumed functions are `conditional` (a
 # status of their own, AGORA-1069: what is proved of them holds if the
 # assumed ones follow their summaries) and its assumed ones stay
-# `unsupported`.
+# `unsupported`. (AGORA-1187: relabel_and_grow clears an element it
+# borrows, a change through a borrow, `hasThru`; a change of a `Vec`
+# parameter the translation takes `inout` would be the frame's own.)
 CC="$TMP/cond"; mkdir -p "$CC"
 cat > "$CC/cond.nu" <<'EOF3'
 $ `stdlib/core/io.nu`
@@ -1051,17 +1053,17 @@ $ `stdlib/core/vec.nu`
 
 @ helper i x → i { ^ + x 1 }
 
-@ relabel_and_grow ( Vec i ) v → i {
+@ relabel_and_grow ( Vec ( Vec i ) ) v → i {
     : s a `hi`
     : ~ s x `yo`
     = x a
-    ( vec_clear [i] v )
+    ( vec_clear [i] ( vec_at [( Vec i )] v 0 ) )
     ^ ( helper 1 )
 }
 
 @ main → i {
-    : ~ ( Vec i ) v ( vec_new [i] )
-    ( vec_push [i] v 7 )
+    : ~ ( Vec ( Vec i ) ) v ( vec_new [( Vec i )] )
+    ( vec_push [( Vec i )] v ( vec_new [i] ) )
     ^ ( relabel_and_grow v )
 }
 EOF3
@@ -2431,6 +2433,20 @@ if [ "$crc" = 0 ] && head -1 "$NC/eng.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/enigma.cert/manifest.json"
 then ok "enigma: every function proved (AGORA-1187)"
 else bad "enigma fully proved (AGORA-1187, certify rc $crc)"; head -3 "$NC/eng.out"; fi
+# (AGORA-1187) find: certified, conditionally. Its helpers that push only into
+# their own Strings change nothing through a borrow (print_match,
+# join_path); regex_compile's raw-text pattern is read only; a Regex a match
+# lends is pushed as a share of its own (`.cellClone`, decided by the
+# checker's chanRhs); nurl_path_type is a foreign function of a text.
+# make_literal_matcher and make_regex_matcher (lending captures of a Vec)
+# stay assumed (before: unsupported).
+cp examples/find.nu "$NC/"
+"$C" certify "$NC/find.nu" "${CA[@]}" > "$NC/fnd.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/fnd.out" | grep -q "^accepted" \
+    && grep -q "(.cellClone " "$NC/find.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" and f.get("join_path")=="conditional" and f.get("make_literal_matcher")=="unsupported" else 1)' "$NC/find.cert/manifest.json"
+then ok "find: accepted, conditionally; a lent Regex pushed as a share of its own (AGORA-1187)"
+else bad "find accepted (AGORA-1187, certify rc $crc)"; head -3 "$NC/fnd.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a
