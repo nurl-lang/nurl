@@ -858,8 +858,14 @@ $ `stdlib/core/option.nu`
     ? >= . . ss cfg temperature 0.0 { ( json_obj_set req `temperature` ( json_float . . ss cfg temperature ) ) } {}
     // (a /remote session's request says so: the server it is sent to, if
     // it is that session's, stops it when the browser asks)
+    // (session:turn — a Stop is of one turn: a later turn's requests
+    // are not stopped by it)
     : String rid ( string_new )
-    ? ( remote_on ) { ( string_push_int rid ( remote_id ) ) } {}
+    ? ( remote_on ) {
+        ( string_push_int rid ( remote_id ) )
+        ( string_push_char rid 58 )
+        ( string_push_int rid ( remote_turn ) )
+    } {}
     : b _h ( openai_set_header . ss api `X-Ncode-Remote` ( string_data rid ) )
     ( remote_doing `waiting for the model (it reads the conversation)` )
     : ~ OpenAIStream st ?? ( openai_chat_stream . ss api req ) {
@@ -1349,7 +1355,6 @@ $ `stdlib/core/option.nu`
 // The browser's Stop came: the turn ends here, said on both sides.
 @ __stopped inout Session ss → v {
     ( remote_stop_clear )
-    ( remote_stop_ack )
     ( ui_err . ss ui )
     ( nurl_print `\n(stopped from the browser)\n` )
     ( ui_reset . ss ui )
@@ -1625,6 +1630,7 @@ $ `stdlib/core/option.nu`
 
 @ ask inout Session ss s text0 → b {
     ( remote_stop_clear )
+    : i _t ( remote_turn_next )
     ( remote_busy T )
     : ~ String text ( string_from text0 )
     // (the turn to come counts: compressed before it, it is kept whole —
@@ -2394,7 +2400,11 @@ $ `stdlib/core/option.nu`
         ? | != 0 ( nurl_str_eq l `/compress` ) != 0 ( nurl_str_starts l `/compress ` ) {
             : String focus ( string_trim ( string_substr line 9 - ( string_len line ) 9 ) )
             ( remote_busy T )
+            ( remote_stop_clear )
+            : i _t ( remote_turn_next )
             : b _c ( compress ss ( string_data focus ) `/compress` )
+            // (stopped from the browser while it ran: said, and done with)
+            ? ( remote_stop_asked ) { ( __stopped ss ) } {}
             ( session_save ss )
             ( remote_busy F )
             continue

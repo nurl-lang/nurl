@@ -123,6 +123,7 @@ $ `weblog.nu`
     // text; "": not said). Not kept: the dialog asks for them afresh
     String mcp
     String doing  // what the agent says it is doing now ("": not said)
+    i turn  // the turn the agent says it is on (a Stop is of one turn)
 }
 
 : RemList {
@@ -205,7 +206,7 @@ $ `weblog.nu`
     : i id . st next
     : ~ RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F ( vec_new [i] ) ( string_new ) ( string_new )
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F ( vec_new [i] ) ( string_new ) ( string_new ) 0
     }
     ? persist {} { = . nx evicted T }
     // (an evicted session with rows: queued for deletion whether or not
@@ -332,6 +333,7 @@ $ `weblog.nu`
             = . x live ( __rem_str body `live` )
             = . x think ( __rem_str body `think` )
             = . x doing ( __rem_str body `doing` )
+            ?? ( json_obj_get body `turn` ) { T v → { = . x turn ( json_as_int v ) } F → {} }
             = . x busy ?? ( json_obj_get body `busy` ) { T v → ? ( json_is_bool v ) ( json_bool_val v ) F F → F }
             = . x ask_id 0
             = . x ask_text ( string_new )
@@ -825,6 +827,17 @@ $ `weblog.nu`
     ^ ( __rem_send id guid o ask )
 }
 
+// The turn session `id`'s agent last said it is on (-1: no such session).
+@ rem_turn i id → i {
+    ?? ( __rem_find id ) {
+        T h → {
+            : RemSess x ( locked_get [RemSess] h )
+            ^ . x turn
+        }
+        F → { ^ -1 }
+    }
+}
+
 // The browser stops the agent's turn (it ends it, and says so).
 @ rem_stop i id s guid → i {
     : Json o ( json_obj_new )
@@ -1066,7 +1079,7 @@ $ `weblog.nu`
                         . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
                         ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
                         ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) sq ( __rem_jint o `answered` ) eb ef gap F
-                        ( __rem_state_files o inbox ) ( string_new ) ( string_new )
+                        ( __rem_state_files o inbox ) ( string_new ) ( string_new ) 0
                     } ) )
                     = loaded + loaded 1
                 }

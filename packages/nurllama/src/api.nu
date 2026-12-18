@@ -192,8 +192,10 @@ $ `deps/hub/src/hub.nu`
             = why @ ?String { T ( string_clone . pi msg ) }
         }
     }
-    // (whatever path the generation took: the engine is idle again)
+    // (whatever path the generation took — a failure recovered too: the
+    // engine idle again, no remote request on it, nothing to stop)
     ( llm_stage_set LM_IDLE 0 `` )
+    ( __api_rem_end )
     ( mutex_unlock g_api_gen )
     ^ @ ApiGenEnd { why opened }
 }
@@ -2854,10 +2856,13 @@ $ `deps/hub/src/hub.nu`
             // closes on the cut stream
             // … and the remote session its agent mirrors (ncode's /remote:
             // a browser's Stop ends this generation)
-            : i rid ?? ( header_get . req headers `X-Ncode-Remote` ) { T v → ?? ( string_to_int ( string_trim v ) ) { T x → x F _ → -1 } F → -1 }
+            : String rh ?? ( header_get . req headers `X-Ncode-Remote` ) { T v → ( string_trim v ) F → ( string_new ) }
+            : i rcolon ?? ( string_index_of rh `:` ) { T x → x F → -1 }
+            : i rid ?? ( string_to_int ? >= rcolon 0 ( string_substr rh 0 rcolon ) ( string_clone rh ) ) { T x → x F _ → -1 }
+            : i rturn ? >= rcolon 0 ?? ( string_to_int ( string_substr rh + rcolon 1 - - ( string_len rh ) rcolon 1 ) ) { T x → x F _ → -1 } -1
             : ~ b r T
             : ApiGenEnd ge ( __api_gen_locked \ → v {
-                ( __api_rem_begin rid )
+                ( __api_rem_begin rid rturn )
                 = r ( __api_hook_gen c proto j skey ua owner )
                 ( __api_rem_end )
             } )
@@ -4841,13 +4846,6 @@ $ `deps/hub/src/hub.nu`
             : i r ( rem_push ( __rem_id ps ) ( string_data ( __rem_secret req ) ) j )
             ? == r -1 { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
             ? == r -2 { ^ ( response_text 403 `{"error":"not this session's secret"}\n` ) } {}
-            // (the agent acted on a Stop, or is idle again: the Stop is done
-            // with — its next request is a new turn's, not one to stop; the
-            // acknowledgement is what counts, as an idle moment can be
-            // missed between two pushes)
-            : b ack ?? ( json_obj_get j `stop_ack` ) { T v → & ( json_is_bool v ) ( json_bool_val v ) F → F }
-            : b idle ?? ( json_obj_get j `busy` ) { T v → & ( json_is_bool v ) ! ( json_bool_val v ) F → F }
-            ? | ack idle { ( __api_rem_idle ( __rem_id ps ) ) } {}
             ^ ( __rem_json ? == r 1 `{"adopted":true}` `{"adopted":false}` )
         }
         F _ → { ^ ( response_text 400 `{"error":"invalid JSON body"}\n` ) }
@@ -4915,37 +4913,37 @@ $ `deps/hub/src/hub.nu`
 @ __api_rem0 → ( Locked i ) { ^ ( locked_new [i] -1 ) }
 
 // The remote session (ncode's /remote) whose agent made the request being
-// generated (its X-Ncode-Remote header; -1: none) — and the session a
-// browser last stopped, until when (ms): a request of its coming in just
-// after is stopped too (the agent had not heard yet) — until the agent
-// says it is idle (it has heard).
+// generated, and the turn of it (its X-Ncode-Remote header, "ID:TURN";
+// -1: none) — and the session and turn a browser last stopped: that
+// turn's requests are stopped, now or when they come; a later turn's are
+// not.
 : ( Locked i ) g_api_rem_cur ( __api_rem0 )
+: ( Locked i ) g_api_rem_turn ( __api_rem0 )
 : ( Locked i ) g_api_rem_stopped ( __api_rem0 )
-: ( Locked i ) g_api_rem_until ( __api_rem0 )
+: ( Locked i ) g_api_rem_sturn ( __api_rem0 )
 
-: i API_STOP_GRACE_MS 8000
-
-@ __api_rem_begin i rid → v {
+@ __api_rem_begin i rid i rturn → v {
     ( locked_set [i] g_api_rem_cur rid )
-    ( llm_abort_set & & >= rid 0 == rid ( locked_get [i] g_api_rem_stopped ) < ( now_ms ) ( locked_get [i] g_api_rem_until ) )
+    ( locked_set [i] g_api_rem_turn rturn )
+    ( llm_abort_set & & & >= rid 0 >= rturn 0 == rid ( locked_get [i] g_api_rem_stopped ) == rturn ( locked_get [i] g_api_rem_sturn ) )
 }
 
 @ __api_rem_end → v {
     ( locked_set [i] g_api_rem_cur -1 )
+    ( locked_set [i] g_api_rem_turn -1 )
     ( llm_abort_set F )
 }
 
-// Remote session `id`'s agent is idle: a Stop of it is over.
-@ __api_rem_idle i id → v {
-    ? == id ( locked_get [i] g_api_rem_stopped ) { ( locked_set [i] g_api_rem_until 0 ) } {}
-}
-
-// A browser stopped remote session `id`: its agent's request, when it is
-// the one being generated, stops now (and one of its for a while after).
+// A browser stopped remote session `id`: the turn it was in — the
+// request being generated, if it is the session's; else the turn the
+// agent last said — is stopped (its request now, if this server is
+// generating it).
 @ __api_rem_stop i id → v {
+    : b running == id ( locked_get [i] g_api_rem_cur )
+    : i t ? running ( locked_get [i] g_api_rem_turn ) ( rem_turn id )
     ( locked_set [i] g_api_rem_stopped id )
-    ( locked_set [i] g_api_rem_until + ( now_ms ) API_STOP_GRACE_MS )
-    ? == id ( locked_get [i] g_api_rem_cur ) {
+    ( locked_set [i] g_api_rem_sturn t )
+    ? running {
         ( llm_abort_set T )
         ( weblog `a remote session's browser stopped the generation` )
     } {}

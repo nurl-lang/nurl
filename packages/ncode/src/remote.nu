@@ -28,6 +28,7 @@
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
 //   ( remote_tokens i context b estimate i prompt i completion i n_ctx i compressed )
 //   ( remote_doing s text )   ( remote_id ) → i   ( remote_stop_asked ) → b   ( remote_stop_clear )
+//   ( remote_turn_next ) → i   ( remote_turn ) → i
 //   ( remote_tool s call s name s args s result s output b err )   ( remote_note s text )   ( remote_busy b on )
 //   ( remote_model s model )   ( remote_mcp s state )
 //   ( rin_next s prompt ( Vec String ) history )  → String  "L…" typed, "E" end of input,
@@ -75,13 +76,13 @@ $ `stdlib/ext/json.nu`
     i taken  // the last browser message (its seq) the main thread took
     String mcp  // the MCP servers as the browser's dialog shows them (JSON; "": not said yet)
     String doing  // what the session is doing now, in a few words ("": not said)
-    b stop_ack  // a browser's Stop was acted on: the server is told (it lets the session's requests be)
+    i turn  // the turn ncode is on (its model requests carry it: a Stop is of one turn)
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) F
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) 0
     } )
 }
 
@@ -647,12 +648,20 @@ $ `stdlib/ext/json.nu`
 
 @ remote_stop_clear → v { ( locked_set [b] g_stop F ) }
 
-// The Stop was acted on: the next push says so (the server stops no more
-// of the session's requests for it).
-@ remote_stop_ack → v {
+// A new turn begins: its number (its model requests carry it, and the
+// server is told — a browser's Stop is of the turn it was pressed in).
+@ remote_turn_next → i {
     : ~ RemState st ( locked_take [RemState] g_rs )
-    ? . st on { = . st stop_ack T = . st dirty T } {}
+    = . st turn + . st turn 1
+    : i t . st turn
+    ? . st on { = . st dirty T } {}
     ( locked_restore [RemState] g_rs st )
+    ^ t
+}
+
+@ remote_turn → i {
+    : RemState st ( locked_get [RemState] g_rs )
+    ^ . st turn
 }
 
 @ remote_model s model → v {
@@ -690,7 +699,7 @@ $ `stdlib/ext/json.nu`
     : b _3 ( json_obj_set o `think` ( json_str_lit ( string_data . st think ) ) )
     : b _4 ( json_obj_set o `busy` ( json_bool . st busy ) )
     : b _4d ( json_obj_set o `doing` ( json_str_lit ( string_data . st doing ) ) )
-    ? . st stop_ack { : b _4s ( json_obj_set o `stop_ack` ( json_bool T ) ) } {}
+    : b _4t ( json_obj_set o `turn` ( json_int . st turn ) )
     : b _5 ( json_obj_set o `model` ( json_str_lit ( string_data . st model ) ) )
     ? > ( string_len . st tokens ) 0 {
         ?? ( json_parse ( string_data . st tokens ) ) { T t → { : b _9 ( json_obj_set o `tokens` t ) } F _ → {} }
@@ -796,7 +805,6 @@ $ `stdlib/ext/json.nu`
         : b dirty . st dirty
         : String body ? dirty ( __rem_body st ) ( string_new )
         : i sent ( vec_len [String] . st out )
-        : b acked . st stop_ack
         = . st dirty F
         : String url ( __rem_url . st url ( string_data ( __rem_sid . st id `/push` ) ) )
         : String key ( string_clone . st key )
@@ -816,8 +824,6 @@ $ `stdlib/ext/json.nu`
                                 : ?String _d ( vec_remove [String] . s2 out 0 )
                                 = k + k 1
                             }
-                            // (the Stop's acknowledgement is through)
-                            ? acked { = . s2 stop_ack F } {}
                         } {}
                         ( locked_restore [RemState] g_rs s2 )
                         ( __rem_set_adopted gen ( string_contains . r body `"adopted":true` ) )
@@ -956,6 +962,16 @@ $ `stdlib/ext/json.nu`
     // (the browser's Stop: a flag the turn looks at, now)
     ? != 0 ( nurl_str_eq t `stop` ) {
         ( locked_set [b] g_stop T )
+        // (a question waiting for its answer is answered no: the turn
+        // waiting on it goes on to its end)
+        : RemState sq ( locked_get [RemState] g_rs )
+        ? > . sq ask_id 0 {
+            : String o ( __rem_tag gen )
+            ( string_push_str o `A` )
+            ( string_push_int o . sq ask_id )
+            ( string_push_str o ` 0` )
+            : b _s ( chan_send [String] g_rin o )
+        } {}
         ^
     } {}
     ? != 0 ( nurl_str_eq t `answer` ) {
