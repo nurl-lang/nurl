@@ -1440,6 +1440,11 @@ $ `stdlib/core/option.nu`
                 ~ < k ( vec_len [Json] calls ) {
                     : Json sc ( vec_at [Json] calls k )
                     ( vec_push [Json] . ss msgs ( openai_msg_tool ( openai_call_id sc ) `Error: stopped from the browser before this call ran` ) )
+                    // (the browser's transcript has each of them too)
+                    ? ( remote_on ) {
+                        : String scl ( __call_line ( openai_call_name sc ) ( openai_call_args sc ) )
+                        ( remote_tool ( string_data scl ) ( openai_call_name sc ) ( openai_call_args sc ) `not run: stopped from the browser` `stopped from the browser before this call ran` T )
+                    } {}
                     = k + k 1
                 }
             } {}

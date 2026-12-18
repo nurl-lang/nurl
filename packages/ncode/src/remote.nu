@@ -78,13 +78,14 @@ $ `stdlib/ext/json.nu`
     String doing  // what the session is doing now, in a few words ("": not said)
     i turn  // the turn ncode is on (its model requests carry it: a Stop is of one turn)
     i pushed  // the turn the server last heard of (a push that said it went through)
+    i pushed0  // … and the one before it: a Stop the browser sent then may come after
     b stopped  // the browser stopped this turn
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) 0 0 F
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) 0 0 0 F
     } )
 }
 
@@ -661,7 +662,7 @@ $ `stdlib/ext/json.nu`
     // ncode never numbers a turn as one before it did)
     // (this process's first: the Stops it takes start here — one left
     // for an earlier process's turns, delivered late, is not its)
-    ? == . st turn 0 { = . st turn ( now_ms ) = . st pushed . st turn } { = . st turn + . st turn 1 }
+    ? == . st turn 0 { = . st turn ( now_ms ) = . st pushed . st turn = . st pushed0 . st turn } { = . st turn + . st turn 1 }
     // (a Stop of the turn before is done with: the new one begins clear)
     = . st stopped F
     : i t . st turn
@@ -837,7 +838,7 @@ $ `stdlib/ext/json.nu`
                                 = k + k 1
                             }
                             // (the server has heard of this turn)
-                            ? > sent_turn . s2 pushed { = . s2 pushed sent_turn } {}
+                            ? > sent_turn . s2 pushed { = . s2 pushed0 . s2 pushed = . s2 pushed sent_turn } {}
                         } {}
                         ( locked_restore [RemState] g_rs s2 )
                         ( __rem_set_adopted gen ( string_contains . r body `"adopted":true` ) )
@@ -985,7 +986,9 @@ $ `stdlib/ext/json.nu`
         // this one: a push it took may have had its answer lost)
         // (and only this session's: one replaced meanwhile — /remote off,
         // /remote — takes no Stop of the one before)
-        : b mine & & . sq on == . sq gen gen | < st0 0 & >= st0 . sq pushed <= st0 . sq turn
+        // (from the turn before the last the server confirmed: a Stop sent
+        // while it still knew that one may come after the next push)
+        : b mine & & . sq on == . sq gen gen | < st0 0 & >= st0 . sq pushed0 <= st0 . sq turn
         ? mine { = . sq stopped T } {}
         : i aid . sq ask_id
         ( locked_restore [RemState] g_rs sq )
