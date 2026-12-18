@@ -494,7 +494,7 @@ $ `words.nu`
 // Of those, the ones elabIR builds for closures alone (step 6; step 7's
 // structs build `.prod .pair .fst .snd` too).
 : s ELAB_CLO_CTORS `callc pack callcE`
-: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell unpair dup lent`
+: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone cellClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell unpair dup lent`
 
 // Can Program.lean's term be `elabIR`'s at all? F when it holds a
 // constructor outside ELAB_CTORS: `elabIs` compares the two terms

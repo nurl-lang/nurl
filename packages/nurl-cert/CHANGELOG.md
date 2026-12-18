@@ -13,9 +13,9 @@ Requires NURL 0.104.0: its `formal/` (C.Elab's rules below, the checker's `cellC
   - Raw text is read only, whatever a summary says changed: what holds the view changed (`__mode`, `__view_param`, `__lib_nothru`).
   - A library handle's share that a match lends, pushed into a Vec, is pushed as a share of its own (`.cellClone`).
   - `nurl_path_type` and `nurl_path_type_follow` are foreign functions of a text.
-  - The standard library's element read of a `Vec` of shares gets a stub.
+  - The standard library's element read of a `Vec` of shares (`vec_get`) gets a stub.
   - A closure may capture a `Vec` of shares.
-  - C.Elab mirrors each rule (`ownFreshCore`/`ownedCallB`, `modeOf`, `viewParamB`, `libNoThruB`, `payloadLentB`, `kVecFile`), and `elab_parity` reports 0 differences.
+  - C.Elab mirrors each rule (`ownFreshCore`/`ownedCallB`, `modeOf`, `viewParamB`, `libNoThruB`, `payloadLentB`, `kVecFile`, `capTy`), and `elab_parity` reports 0 differences.
 - New tests: `tools/ncore/elab/helpers_change_only_their_own_buffers.nu` (matched by elab_parity), and a suite block certifying find.
 
 ### Changed

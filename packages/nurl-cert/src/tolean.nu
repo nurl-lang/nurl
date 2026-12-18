@@ -2264,15 +2264,15 @@ $ `coreir.nu`
 // Is variable `k` of the closure code being translated one of its
 // lending captures?
 // (AGORA-1187) Is library function `p` the standard library's element read
-// of a `Vec` of library handle shares (`vec_get__T`, `vec_at__T` of
-// stdlib/core/vec.nu), its parameter 0 of A2 type `cty`, `(.vec (.cell
-// .int))`: its result lends an element, the share itself? (C.Elab's
-// shareElemReadB.)
+// of a `Vec` of library handle shares (`vec_get__T` of stdlib/core/vec.nu;
+// `vec_at` is an intrinsic), its parameter 0 of A2 type `cty`, `(.vec
+// (.cell .int))`: its result lends an element, the share itself? (C.Elab's
+// fnStubElab, `shareElem`.)
 @ __share_elem_read TlMod m i p s cty → b {
     ? ! ( __eq cty `(.vec (.cell .int))` ) { ^ F } {}
     ? ! ( __eq ( __file m p ) `stdlib/core/vec.nu` ) { ^ F } {}
     : s nm ( __name m p )
-    ^ | ( __sw nm `vec_get__` ) ( __sw nm `vec_at__` )
+    ^ ( __sw nm `vec_get__` )
 }
 
 @ __lend_var TlMod m inout TlSt t i k → b { ^ & == ( __vkind m . t p k ) 3 ( __lends_cap m . t p k ) }
@@ -11035,7 +11035,7 @@ $ `coreir.nu`
     // any share, or of the share, which a stub's signature cannot tell
     // apart. Left out, as C.Elab's `fnStubElab` leaves it (`tyHoldsCell`).
     // (AGORA-1187) The standard library's element read of a `Vec` of shares
-    // (`vec_get`, `vec_at` of a `Vec Regex`) lends the element, the share
+    // (`vec_get` of a `Vec Regex`) lends the element, the share
     // itself, which no change through a share moves (`__share_elem_read`).
     : i cnp ( __np m p )
     : ~ i cj 0

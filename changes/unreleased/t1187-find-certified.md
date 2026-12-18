@@ -6,6 +6,6 @@
   - **A library handle's share that a match lends, pushed into a Vec, is pushed as a share of its own** (`.cellClone`). nurlc's `__nurl_cloneif_T` copies it or moves it; where it moves it, the enum's drop releases the share the model left there, so the count is the same.
   - The verified checker now decides `Rhs.cellClone` (`C.chanRhs`, with its soundness case), which A2's `RhsT.cellClone` already typed.
   - **`nurl_path_type` and `nurl_path_type_follow` are foreign functions of a text** (`__ffi_text_ar`, `ffiTextB`), with assumed rows: lstat/stat of a path, read up to its NUL, a number out.
-  - **The standard library's element read of a `Vec` of handle shares** (`vec_get`/`vec_at` of a `Vec Regex`) gets a stub: its result lends an element, the share itself (`__share_elem_read`/`kVecFile`).
+  - **The standard library's element read of a `Vec` of handle shares** (`vec_get` of a `Vec Regex`) gets a stub: its result lends an element, the share itself (`__share_elem_read`/`kVecFile`).
   - A closure may capture a `Vec` of such shares (`__cap_ty`'s `(.vec (.cell .int))`).
   - make_literal_matcher and make_regex_matcher stay assumed: their lending captures of a `Vec` are a separate step.

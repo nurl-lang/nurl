@@ -5931,6 +5931,9 @@ def capTy : Option Ty → Option Ty
   | some .int => some .int
   | some (.vec .int) => some (.vec .int)
   | some (.vec (.vec .int)) => some (.vec (.vec .int))
+  -- (AGORA-1187) a `Vec` of library handle shares (`__cap_ty`'s
+  -- `(.vec (.cell .int))`, a `Vec Regex`)
+  | some (.vec (.cell .int)) => some (.vec (.cell .int))
   -- (AGORA-1319) a closure of class `lent`: the literal's copy of it
   | some (.fn [σ] .lent) => some (.fn [σ] .lent)
   | _ => none
@@ -7982,11 +7985,10 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- of the share, which a stub's signature cannot tell apart. Left out, as
   -- the translator's `__fn_stub` leaves it.
   -- (AGORA-1187) …but the standard library's element read of a `Vec` of
-  -- shares (`vec_get__T`, `vec_at__T` of stdlib/core/vec.nu, its parameter 0
-  -- of type `.vec (.cell .int)`): its result lends an element, the share
-  -- itself (the translator's `__share_elem_read`)
-  let shareElem : Bool := fn.file == kVecFile &&
-    (prefixN vecGetB (wordOf fn.name) || prefixN vecAtB (wordOf fn.name)) &&
+  -- shares (`vec_get__T` of stdlib/core/vec.nu, its parameter 0 of type
+  -- `.vec (.cell .int)`; `vec_at` is an intrinsic): its result lends an
+  -- element, the share itself (the translator's `__share_elem_read`)
+  let shareElem : Bool := fn.file == kVecFile && prefixN vecGetB (wordOf fn.name) &&
     tyOf cl (tyD fn.rvars 0 kEmpty) == some (.vec (.cell .int))
   if lends.any (fun l => !(l.1 == 0 && shareElem) &&
       ((tyOf cl (tyD fn.rvars l.1 kEmpty)).map tyHoldsCell).getD false) then none
