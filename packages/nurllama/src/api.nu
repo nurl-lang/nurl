@@ -192,6 +192,10 @@ $ `deps/hub/src/hub.nu`
             = why @ ?String { T ( string_clone . pi msg ) }
         }
     }
+    // (whatever path the generation took — a failure recovered too: the
+    // engine idle again, no remote request on it, nothing to stop)
+    ( llm_stage_set LM_IDLE 0 `` )
+    ( __api_rem_end )
     ( mutex_unlock g_api_gen )
     ^ @ ApiGenEnd { why opened }
 }
@@ -412,9 +416,11 @@ $ `deps/hub/src/hub.nu`
             : ~ String mtpdisp ( string_new )
             : String mtpf ( nl_mtp_for name path ( string_data . ncf mtp ) mtpdisp )
             ( llm_set_mtp_file ( string_data mtpf ) )
+            ( llm_stage_set LM_LOADING 0 ( string_data ( __api_disp name ) ) )
             : !Llm String lr ? > ( nurl_str_len ( string_data ( __api_cfg_weights ) ) ) 0
             ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
             ( llm_open ( string_data path ) wctx )
+            ( llm_stage_set LM_IDLE 0 `` )
             ( llm_set_reserve 0 )
             ?? lr {
                 T m → {
@@ -468,8 +474,9 @@ $ `deps/hub/src/hub.nu`
 // The vision projector (mmproj) for model `name` at `path`, if there is
 // one: NURLLAMA_MMPROJ (a file, or `off`); an mmproj*.gguf beside the model
 // file; or, for a model in hub's cache, one of the same repository and
-// revision cached there (sidecar.nu). Of several, the widest: BF16, F16,
-// F32, the rest.
+// revision cached there (sidecar.nu) — fetched from it first when the
+// repository keeps one and none is cached. Of several, the widest: BF16,
+// F16, F32, the rest.
 @ __api_mmproj s name String path inout String disp → ?String {
     ?? ( env_get `NURLLAMA_MMPROJ` ) {
         T v → {
@@ -483,6 +490,24 @@ $ `deps/hub/src/hub.nu`
             ^ @ ?String { F }
         }
         F → {}
+    }
+    ?? ( nl_sidecar name path `mmproj` disp ) { T f → { ^ @ ?String { T f } } F → {} }
+    // (none at hand, and the model is a repository's: the projector it
+    // keeps for it — at its root, for a repository of several
+    // quantisations — fetched now, once; the model runs without it if not)
+    : String vref ( nl_mmproj_ref name path )
+    ? == ( string_len vref ) 0 { ^ @ ?String { F } } {}
+    : String vm ( string_from `fetching its vision projector: ` )
+    ( string_push_str vm ( string_data vref ) )
+    ( weblog ( string_data vm ) )
+    ?? ( hub_get ( string_data vref ) ) {
+        T _p → {}
+        F e → {
+            : String ve ( string_from `the vision projector did not download (the model runs, but sees no images): ` )
+            ( string_push_str ve ( string_data e ) )
+            ( weblog ( string_data ve ) )
+            ^ @ ?String { F }
+        }
     }
     ^ ( nl_sidecar name path `mmproj` disp )
 }
@@ -1558,7 +1583,10 @@ $ `deps/hub/src/hub.nu`
             } { = start c }
         } {}
     } {}
+    ( llm_stage_set LM_READING - n start `` )
     ? < start hist { ( llm_prefill_range m ids start - hist start start ) } {}
+    // (stopped part way: nothing of it is a prefix to reuse)
+    ? ( llm_aborted ) { ( __api_prefix_clear ) ^ start } {}
     // the history's end is the next conversation turn's starting point
     : b keep ? ( llm_is_recurrent m ) == ( llm_snap_save m ) hist T
     ? & keep > hist 0 {
@@ -1929,7 +1957,8 @@ $ `deps/hub/src/hub.nu`
         ? | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0 {
             ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only ? . rq think_open ( chat_think_close . rq style ) `` . rq ntop ) )
         } {}
-        ~ & & ! ended ! broken ? diffusion < produced ( vec_len [i] gen ) < produced limit {
+        ( llm_stage_set LM_WRITING limit `` )
+        ~ & & & ! ended ! broken ! ( llm_aborted ) ? diffusion < produced ( vec_len [i] gen ) < produced limit {
             : ~ i nt 0
             ? diffusion { = nt ( vec_at [i] gen produced ) } { = nt ( dec_next dc ) = drawn + drawn 1 }
             ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
@@ -1937,6 +1966,7 @@ $ `deps/hub/src/hub.nu`
                 // a chat dialect's terminator may arrive as plain text
                 ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
                     = produced + produced 1
+                    ( llm_stage_at produced 0 0 )
                     // a stop sequence ends the answer (never the reasoning)
                     : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq style . rq stops )
                     ? stopped { = ended T } {}
@@ -1970,6 +2000,7 @@ $ `deps/hub/src/hub.nu`
                 }
             }
         }
+        ( llm_stage_set LM_IDLE 0 `` )
         : i gen_ms ( elapsed_ms_since t1 )
         = gen_total + gen_total gen_ms
         = gen_ns + + gen_ns - ( monotonic_ns ) t1 dz_ns
@@ -2823,8 +2854,18 @@ $ `deps/hub/src/hub.nu`
             // one generation (and model load) at a time; a failed one
             // answers 500 if its stream had not begun, else the connection
             // closes on the cut stream
+            // … and the remote session its agent mirrors (ncode's /remote:
+            // a browser's Stop ends this generation)
+            : String rh ?? ( header_get . req headers `X-Ncode-Remote` ) { T v → ( string_trim v ) F → ( string_new ) }
+            : i rcolon ?? ( string_index_of rh `:` ) { T x → x F → -1 }
+            : i rid ?? ( string_to_int ? >= rcolon 0 ( string_substr rh 0 rcolon ) ( string_clone rh ) ) { T x → x F _ → -1 }
+            : i rturn ? >= rcolon 0 ?? ( string_to_int ( string_substr rh + rcolon 1 - - ( string_len rh ) rcolon 1 ) ) { T x → x F _ → -1 } -1
             : ~ b r T
-            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __api_hook_gen c proto j skey ua owner ) } )
+            : ApiGenEnd ge ( __api_gen_locked \ → v {
+                ( __api_rem_begin rid rturn )
+                = r ( __api_hook_gen c proto j skey ua owner )
+                ( __api_rem_end )
+            } )
             ?? . ge why {
                 T why → { ? . ge opened {} { = r ( __api_error_chunked c proto 500 ( string_data why ) `` ) } }
                 F → {}
@@ -3163,6 +3204,7 @@ $ `deps/hub/src/hub.nu`
         ^ ( __api_utf8 out )
     } {}
     // autoregressive
+    ( llm_stage_set LM_READING ( vec_len [i] ids ) `` )
     ( llm_prefill m ids )
     : Rng rng ( rng_seed seed )
     : i nprompt ( vec_len [i] ids )
@@ -4629,6 +4671,21 @@ $ `deps/hub/src/hub.nu`
                     }
                 }
             } {}
+            // … and the repository's vision projector (the images it sees)
+            : String vref ( nl_mmproj_ref ( string_data ref ) fpath )
+            ? > ( string_len vref ) 0 {
+                : String vm ( string_from `downloading its vision projector: ` )
+                ( string_push_str vm ( string_data vref ) )
+                ( weblog ( string_data vm ) )
+                ?? ( hub_get ( string_data vref ) ) {
+                    T _p → { ( weblog `vision projector downloaded` ) }
+                    F e → {
+                        : String ve ( string_from `the vision projector did not download (the model runs, but sees no images): ` )
+                        ( string_push_str ve ( string_data e ) )
+                        ( weblog ( string_data ve ) )
+                    }
+                }
+            } {}
             ( locked_set [PullJob] g_pull_job @ PullJob { F T ref path ( string_new ) } )
         }
         F e → {
@@ -4853,15 +4910,128 @@ $ `deps/hub/src/hub.nu`
     ^ ( __web_json resp ( string_data txt ) )
 }
 
+// The remote sessions' Stops, under one lock: the session (ncode's
+// /remote) whose agent made the request being generated and the turn of
+// it (its X-Ncode-Remote header, "ID:TURN"; -1: none), and for each
+// session a browser stopped, the turn it stopped — that turn's requests
+// are stopped, now or when they come, and no later turn's. A begin, an
+// end and a Stop each read and write it whole, the model's abort flag
+// with it.
+: ApiRemCtl {
+    i cur
+    i turn
+    ( Vec i ) sids
+    ( Vec i ) sturns
+}
+
+@ __api_remctl0 → ( Locked ApiRemCtl ) { ^ ( locked_new [ApiRemCtl] @ ApiRemCtl { -1 -1 ( vec_new [i] ) ( vec_new [i] ) } ) }
+
+: ( Locked ApiRemCtl ) g_api_remctl ( __api_remctl0 )
+
+// The turn session `id` has stopped (-1: none).
+@ __api_rem_stopped_turn ApiRemCtl x i id → i {
+    : ~ i k 0
+    ~ < k ( vec_len [i] . x sids ) {
+        ? == ( vec_at [i] . x sids k ) id { ^ ( vec_at [i] . x sturns k ) } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+@ __api_rem_begin i rid i rturn → v {
+    ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
+        = . x cur rid
+        = . x turn rturn
+        ( llm_abort_set & & >= rid 0 >= rturn 0 == rturn ( __api_rem_stopped_turn x rid ) )
+    } )
+}
+
+@ __api_rem_end → v {
+    ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
+        // (a request stopped part way leaves no prefix to reuse — whatever
+        // it got to: the history's, cached before the rest was read, too;
+        // read under the lock a Stop sets it under)
+        ? ( llm_aborted ) { ( __api_prefix_clear ) } {}
+        = . x cur -1
+        = . x turn -1
+        ( llm_abort_set F )
+    } )
+}
+
+// The turn a Stop of session `id` stops: the request being generated, if
+// it is the session's; else the turn the agent last said.
+@ __api_rem_target i id → i {
+    : ApiRemCtl x ( locked_get [ApiRemCtl] g_api_remctl )
+    ? == id . x cur { ^ . x turn } {}
+    ^ ( rem_turn id )
+}
+
+// A browser stopped turn `turn` of remote session `id`: kept for the
+// session (its other Stops too, and other sessions' left as they are), and
+// its request stopped now if this server is generating it.
+@ __api_rem_stop i id i turn → v {
+    : ~ b now F
+    ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
+        : ~ b had F
+        : ~ i k 0
+        ~ < k ( vec_len [i] . x sids ) {
+            // (the later Stop kept: one for an earlier turn landing late
+            // does not undo it — turns only grow)
+            ? == ( vec_at [i] . x sids k ) id {
+                ? > turn ( vec_at [i] . x sturns k ) { : b _s ( vec_set [i] . x sturns k turn ) } {}
+                = had T
+            } {}
+            = k + k 1
+        }
+        ? had {} { ( vec_push [i] . x sids id ) ( vec_push [i] . x sturns turn ) }
+        ? & & == id . x cur >= turn 0 == turn . x turn { ( llm_abort_set T ) = now T } {}
+    } )
+    ? now { ( weblog `a remote session's browser stopped the generation` ) } {}
+}
+
+// What the engine is doing now (model.nu: LmStage), as the web UI shows it
+// beside an agent's own word: {phase, done, total, ms, what, layer,
+// layers}; F when it is idle.
+@ __api_engine_json → ?Json {
+    : LmStage x ( llm_stage )
+    ? == . x phase LM_IDLE { ^ @ ?Json { F } } {}
+    : Json o ( json_obj_new )
+    : s ph ? == . x phase LM_LOADING `loading` ? == . x phase LM_READING `reading` `writing`
+    : b _1 ( json_obj_set o `phase` ( json_str_lit ph ) )
+    : b _2 ( json_obj_set o `done` ( json_int . x done ) )
+    : b _3 ( json_obj_set o `total` ( json_int . x total ) )
+    : b _4 ( json_obj_set o `ms` ( json_int - / ( monotonic_ns ) 1000000 . x t0 ) )
+    : b _5 ( json_obj_set o `what` ( json_str_lit ( string_data . x what ) ) )
+    : b _6 ( json_obj_set o `layer` ( json_int . x layer ) )
+    : b _7 ( json_obj_set o `layers` ( json_int . x layers ) )
+    ^ @ ?Json { T o }
+}
+
 // GET /web/remote/:id?v=VERSION — one of them; its events only when they
-// changed since VERSION.
+// changed since VERSION; and what the engine is doing (`engine`, when it
+// is busy).
 @ __web_remote HttpRequest req Params ps → HttpResponse {
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
     : HttpResponse resp ( response_new 200 )
     : String guid ( __web_guid req resp )
     : i ver ?? ( string_to_int ( __web_query req `v` ) ) { T n → n F _ → -1 }
-    : String txt ( rem_get_json ( __rem_id ps ) ( string_data guid ) ver )
+    : ~ String txt ( rem_get_json ( __rem_id ps ) ( string_data guid ) ver )
     ? == 0 ( string_len txt ) { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ?? ( __api_engine_json ) {
+        T e → {
+            // (the session's object, the engine's beside its fields)
+            : ~ i end - ( string_len txt ) 1
+            ~ & > end 0 != ( string_get txt end ) 125 { = end - end 1 }
+            ? > end 0 {
+                : String t2 ( string_substr txt 0 end )
+                ( string_push_str t2 `,"engine":` )
+                ( string_push_str t2 ( string_data ( json_stringify e ) ) )
+                ( string_push_str t2 `}` )
+                = txt t2
+            } {}
+        }
+        F → {}
+    }
     ^ ( __web_json resp ( string_data txt ) )
 }
 
@@ -4972,6 +5142,21 @@ $ `deps/hub/src/hub.nu`
     }
     ? < yes 0 { ^ ( response_text 400 `{"error":"yes must be true or false"}\n` ) } {}
     ^ ( __web_rem_sent resp ( rem_answer ( __rem_id ps ) ( string_data guid ) ask == yes 1 ) )
+}
+
+// POST /web/remote/:id/stop — the browser stops the agent's turn: the
+// agent is told (it ends the turn), and its request being generated here,
+// if one is, stops at once.
+@ __web_remote_stop HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i id ( __rem_id ps )
+    // (the turn it stops, taken once: for the request and the agent alike)
+    : i turn ( __api_rem_target id )
+    : i r ( rem_stop id ( string_data guid ) turn )
+    ? == r REM_SENT { ( __api_rem_stop id turn ) } {}
+    ^ ( __web_rem_sent resp r )
 }
 
 // POST /web/remote/:id/mcp {op: "list" | "add" | "remove", name, server}
@@ -5233,6 +5418,7 @@ $ `deps/hub/src/hub.nu`
     ( http_app_post a `/web/remote/pair` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_pair rq ps ) } )
     ( http_app_get a `/web/remote` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remotes rq ps ) } )
     ( http_app_get a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote rq ps ) } )
+    ( http_app_post a `/web/remote/:id/stop` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_stop rq ps ) } )
     ( http_app_post a `/web/remote/:id/say` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_say rq ps ) } )
     ( http_app_post a `/web/remote/:id/answer` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_answer rq ps ) } )
     ( http_app_post a `/web/remote/:id/close` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_close rq ps ) } )

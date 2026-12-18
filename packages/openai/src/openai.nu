@@ -100,6 +100,7 @@ $ `stdlib/std/time.nu`
     String key
     i timeout_ms
     i retries  // how many times a failed request is sent again
+    String extra  // more header lines every request carries ("Name: value\r\n" each)
 }
 
 @ openai_new s base_url s api_key → OpenAI {
@@ -107,7 +108,7 @@ $ `stdlib/std/time.nu`
     ~ & > ( string_len b ) 0 == ( string_get b - ( string_len b ) 1 ) 47 {
         = b ( string_substr b 0 - ( string_len b ) 1 )
     }
-    ^ @ OpenAI { b ( string_from api_key ) 600000 2 }
+    ^ @ OpenAI { b ( string_from api_key ) 600000 2 ( string_new ) }
 }
 
 @ openai_with_timeout sink OpenAI c i ms → OpenAI {
@@ -223,6 +224,40 @@ $ `stdlib/std/time.nu`
     ^ u
 }
 
+// One more header every request carries from now on (`value` "": none —
+// it is taken away). F, and nothing changed, for a name or value a line
+// break would split into headers of its own.
+@ openai_set_header inout OpenAI c s name s value → b {
+    : String n ( string_from name )
+    : String v ( string_from value )
+    ? | | | == ( string_len n ) 0 ( string_contains n `\r` ) ( string_contains n `\n` ) ( string_contains n `:` ) { ^ F } {}
+    ? | ( string_contains v `\r` ) ( string_contains v `\n` ) { ^ F } {}
+    // (the name's line taken out, then the new one added)
+    : String low ( string_to_lower n )
+    : String keep ( string_new )
+    : ( Vec String ) ls ( string_split . c extra `\r\n` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls k )
+        : i colon ?? ( string_index_of l `:` ) { T x → x F → -1 }
+        ? > ( string_len l ) 0 {
+            ? & >= colon 0 != 0 ( nurl_str_eq ( string_data ( string_to_lower ( string_substr l 0 colon ) ) ) ( string_data low ) ) {} {
+                ( string_push_str keep ( string_data l ) )
+                ( string_push_str keep `\r\n` )
+            }
+        } {}
+        = k + k 1
+    }
+    ? > ( string_len v ) 0 {
+        ( string_push_str keep ( string_data n ) )
+        ( string_push_str keep `: ` )
+        ( string_push_str keep ( string_data v ) )
+        ( string_push_str keep `\r\n` )
+    } {}
+    = . c extra keep
+    ^ T
+}
+
 @ __oai_headers OpenAI c b stream → String {
     : String h ( string_with_cap 128 )
     ? > ( string_len . c key ) 0 {
@@ -232,6 +267,7 @@ $ `stdlib/std/time.nu`
     } {}
     ( string_push_str h `Content-Type: application/json\r\n` )
     ? stream { ( string_push_str h `Accept: text/event-stream\r\n` ) } { ( string_push_str h `Accept: application/json\r\n` ) }
+    ( string_push_str h ( string_data . c extra ) )
     ^ h
 }
 

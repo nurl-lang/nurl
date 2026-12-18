@@ -880,6 +880,63 @@ $ `stdlib/core/slice.nu`
     ^ @ !Llm String { F ( string_from msg ) }
 }
 
+// ── What the engine is doing, for whoever watches (the web UI) ──────
+//
+// Its phase — LM_IDLE, LM_LOADING a model (`what` names it), LM_READING a
+// prompt (`done` of `total` positions; a layer-major pass also its
+// `layer` of `layers`), LM_WRITING a reply (`done` tokens) — and when it
+// began (ms, monotonic). The server sets the phase (api.nu); the prefill
+// loops move it on.
+: i LM_IDLE 0
+: i LM_LOADING 1
+: i LM_READING 2
+: i LM_WRITING 3
+
+: LmStage {
+    i phase
+    i done
+    i total
+    i t0
+    i layer
+    i layers
+    String what
+}
+
+@ __lm_stage0 → ( Locked LmStage ) { ^ ( locked_new [LmStage] @ LmStage { LM_IDLE 0 0 0 0 0 ( string_new ) } ) }
+
+: ( Locked LmStage ) g_lm_stage ( __lm_stage0 )
+
+@ llm_stage_set i phase i total s what → v {
+    ( locked_set [LmStage] g_lm_stage @ LmStage { phase 0 total / ( monotonic_ns ) 1000000 0 0 ( string_from what ) } )
+}
+
+// `done` positions or tokens of the phase (a layer-major pass: within its
+// batch, at `layer` of `layers`; 0 0 for none).
+@ llm_stage_at i done i layer i layers → v {
+    ( locked_update [LmStage] g_lm_stage \ inout LmStage x → v {
+        = . x done done
+        = . x layer layer
+        = . x layers layers
+    } )
+}
+
+@ llm_stage_done → i {
+    : LmStage x ( locked_get [LmStage] g_lm_stage )
+    ^ . x done
+}
+
+@ llm_stage → LmStage { ^ ( locked_get [LmStage] g_lm_stage ) }
+
+@ __lm_abort0 → ( Locked b ) { ^ ( locked_new [b] F ) }
+
+// The work asked to stop (the server: a remote session's Stop): a prefill
+// ends at its next chunk or layer, its positions after that unread.
+: ( Locked b ) g_lm_abort ( __lm_abort0 )
+
+@ llm_abort_set b on → v { ( locked_set [b] g_lm_abort on ) }
+
+@ llm_aborted → b { ^ ( locked_get [b] g_lm_abort ) }
+
 // Profiler clock: drain the GPU queue, then read the monotonic clock, so a
 // phase's accumulated ns reflect real device work rather than launch return.
 @ __lm_prof_now inout LlmImpl m → i {
@@ -7683,7 +7740,11 @@ $ `stdlib/core/slice.nu`
     ? & . m q4 >= . m ple_L 0 {
         ? ( __lm_ple_rows m ids first count pos0 T F ) { ( __lm_ple_prefetch m pos0 count ) } {}
     } {}
-    ~ & ok < L . m n_layer {
+    : i sbase ( llm_stage_done )
+    ~ & & ok < L . m n_layer ! ( llm_aborted ) {
+        // (the batch's positions, a layer at a time: done as far as its
+        // layers have gone)
+        ( llm_stage_at + sbase / * count L . m n_layer + L 1 . m n_layer )
         : ~ i c 0
         ~ & ok < c count {
             : i n ? < - count c LM_CHUNK - count c LM_CHUNK
@@ -7703,6 +7764,7 @@ $ `stdlib/core/slice.nu`
     = . m lm_L1 -1
     = . . m xc done -1
     ? . m hybrid { = . m ssm_pos ? ok + pos0 count -1 } {}
+    ( llm_stage_at + sbase count 0 0 )
     ^ ok
 }
 
@@ -7750,6 +7812,11 @@ $ `stdlib/core/slice.nu`
             // (released here: a failure is raised when this checkout ends)
             ? ok {} { = . m lm_store ( gk_buf_none GK_F32 ) }
         } )
+        // (asked to stop: the rest unread, the store let go)
+        ? & ok ( llm_aborted ) {
+            ( __lm_with h \ inout LlmImpl m → v { = . m lm_store ( gk_buf_none GK_F32 ) } )
+            ^ T
+        } {}
         ? ok {} {
             ( __lm_with h \ inout LlmImpl m → v {
                 = . m lm_store ( gk_buf_none GK_F32 )
@@ -7803,12 +7870,13 @@ $ `stdlib/core/slice.nu`
         ? ( __lm_prefill_lm h ids first count pos0 fill ) { ^ } {}
     } {}
     : ~ i off 0
-    ~ < off count {
+    ~ & < off count ! ( llm_aborted ) {
         : i left - count off
         : i take ? < left LM_CHUNK left LM_CHUNK
         ( llm_eval_n h ids + first off take + pos0 off )
         ? fill { ( __lm_mtp_prefill h ids + first off take + pos0 off ) } {}
         = off + off take
+        ( llm_stage_at + ( llm_stage_done ) take 0 0 )
     }
 }
 
@@ -8092,11 +8160,12 @@ $ `stdlib/core/slice.nu`
         ? ( __lm_prefill_lm h ids 0 n 0 ( __lm_mtp_filling h ) ) { ^ } {}
     } {}
     : ~ i off 0
-    ~ < off n {
+    ~ & < off n ! ( llm_aborted ) {
         : i left - n off
         : i take ? < left LM_CHUNK left LM_CHUNK
         ( llm_eval_n h ids off take off )
         ? ( __lm_mtp_filling h ) { ( __lm_mtp_prefill h ids off take off ) } {}
         = off + off take
+        ( llm_stage_at + ( llm_stage_done ) take 0 0 )
     }
 }

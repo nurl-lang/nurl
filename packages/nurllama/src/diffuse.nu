@@ -124,7 +124,8 @@ $ `model.nu`
 
     : ~ b stop F
     : ~ i nb prefill
-    ~ & ! stop < nb nblocks {
+    // (a request stopped — a remote session's Stop — ends between blocks)
+    ~ & & ! stop < nb nblocks ! ( llm_aborted ) {
         : i bs * nb bl
         : i be + bs bl
         : ~ i post 0
@@ -241,6 +242,9 @@ $ `model.nu`
     // collect the generation, cut BEFORE the first EOS
     : ~ i endi + np gen_len
     ? > endi total { = endi total } {}
+    // (stopped between blocks: only the blocks it settled — the ones after
+    // still hold the mask)
+    ? & ( llm_aborted ) > endi * nb bl { = endi * nb bl } {}
     = k np
     : ~ b cut F
     ~ & ! cut < k endi {

@@ -27,6 +27,8 @@
 //   ( remote_link )                     → String
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
 //   ( remote_tokens i context b estimate i prompt i completion i n_ctx i compressed )
+//   ( remote_doing s text )   ( remote_id ) → i   ( remote_stop_asked ) → b   ( remote_stop_clear )
+//   ( remote_turn_next ) → i   ( remote_turn ) → i
 //   ( remote_tool s call s name s args s result s output b err )   ( remote_note s text )   ( remote_busy b on )
 //   ( remote_model s model )   ( remote_mcp s state )
 //   ( rin_next s prompt ( Vec String ) history )  → String  "L…" typed, "E" end of input,
@@ -42,6 +44,7 @@ $ `stdlib/core/option.nu`
 $ `stdlib/core/io.nu`
 $ `stdlib/std/process.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
 $ `stdlib/std/term.nu`
@@ -73,12 +76,17 @@ $ `stdlib/ext/json.nu`
     i down_ms  // when an outage was last said (now_ms)
     i taken  // the last browser message (its seq) the main thread took
     String mcp  // the MCP servers as the browser's dialog shows them (JSON; "": not said yet)
+    String doing  // what the session is doing now, in a few words ("": not said)
+    i turn  // the turn ncode is on (its model requests carry it: a Stop is of one turn)
+    i pushed  // the turn the server last heard of (a push that said it went through)
+    i pushed0  // … and the one before it: a Stop the browser sent then may come after
+    b stopped  // the browser stopped this turn
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new )
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new ) 0 0 0 F
     } )
 }
 
@@ -611,9 +619,69 @@ $ `stdlib/ext/json.nu`
     : ~ RemState st ( locked_take [RemState] g_rs )
     ? . st on {
         = . st busy on
+        ? on {} { = . st doing ( string_new ) }
         = . st dirty T
     } {}
     ( locked_restore [RemState] g_rs st )
+}
+
+// What the session is doing now, in a few words, for the browser (it
+// shows it in place of "working…").
+@ remote_doing s text → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    ? & . st on == 0 ( nurl_str_eq ( string_data . st doing ) text ) {
+        = . st doing ( string_from text )
+        = . st dirty T
+    } {}
+    ( locked_restore [RemState] g_rs st )
+}
+
+// The relay's id of the session (-1: none is on).
+@ remote_id → i {
+    : RemState st ( locked_get [RemState] g_rs )
+    ^ ? . st on . st id -1
+}
+
+// The browser stopped this turn (set by the poller as the Stop comes:
+// the main thread is busy with the turn, not reading messages).
+@ remote_stop_asked → b {
+    // (the flag alone, not a copy of the state: read for every chunk)
+    ^ ( locked_apply [RemState b] g_rs \ inout RemState x → b { ^ . x stopped } )
+}
+
+@ remote_stop_clear → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    = . st stopped F
+    ( locked_restore [RemState] g_rs st )
+}
+
+// A new turn begins: its number (its model requests carry it, and the
+// server is told — a browser's Stop is of the turn it was pressed in).
+@ remote_turn_next → i {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    // (the first from the clock: a session taken up again by another
+    // ncode never numbers a turn as one before it did)
+    // (this process's first: the Stops it takes start here — one left
+    // for an earlier process's turns, delivered late, is not its)
+    // (the clock, and 10 random bits beside it: numbers that grow from
+    // one process to the next, and that one taken up again after the
+    // clock went back does not meet by chance)
+    ? == . st turn 0 {
+        = . st turn + * ( now_ms ) 1024 & ( rand_u64 ) 1023
+        = . st pushed . st turn
+        = . st pushed0 . st turn
+    } { = . st turn + . st turn 1 }
+    // (a Stop of the turn before is done with: the new one begins clear)
+    = . st stopped F
+    : i t . st turn
+    ? . st on { = . st dirty T } {}
+    ( locked_restore [RemState] g_rs st )
+    ^ t
+}
+
+@ remote_turn → i {
+    : RemState st ( locked_get [RemState] g_rs )
+    ^ . st turn
 }
 
 @ remote_model s model → v {
@@ -650,6 +718,8 @@ $ `stdlib/ext/json.nu`
     : b _2 ( json_obj_set o `live` ( json_str_lit ( string_data . st live ) ) )
     : b _3 ( json_obj_set o `think` ( json_str_lit ( string_data . st think ) ) )
     : b _4 ( json_obj_set o `busy` ( json_bool . st busy ) )
+    : b _4d ( json_obj_set o `doing` ( json_str_lit ( string_data . st doing ) ) )
+    : b _4t ( json_obj_set o `turn` ( json_int . st turn ) )
     : b _5 ( json_obj_set o `model` ( json_str_lit ( string_data . st model ) ) )
     ? > ( string_len . st tokens ) 0 {
         ?? ( json_parse ( string_data . st tokens ) ) { T t → { : b _9 ( json_obj_set o `tokens` t ) } F _ → {} }
@@ -755,6 +825,7 @@ $ `stdlib/ext/json.nu`
         : b dirty . st dirty
         : String body ? dirty ( __rem_body st ) ( string_new )
         : i sent ( vec_len [String] . st out )
+        : i sent_turn . st turn
         = . st dirty F
         : String url ( __rem_url . st url ( string_data ( __rem_sid . st id `/push` ) ) )
         : String key ( string_clone . st key )
@@ -774,6 +845,8 @@ $ `stdlib/ext/json.nu`
                                 : ?String _d ( vec_remove [String] . s2 out 0 )
                                 = k + k 1
                             }
+                            // (the server has heard of this turn)
+                            ? > sent_turn . s2 pushed { = . s2 pushed0 . s2 pushed = . s2 pushed sent_turn } {}
                         } {}
                         ( locked_restore [RemState] g_rs s2 )
                         ( __rem_set_adopted gen ( string_contains . r body `"adopted":true` ) )
@@ -907,6 +980,35 @@ $ `stdlib/ext/json.nu`
         ( string_push_str o `M` )
         ( string_push_str o ( string_data ( json_stringify m ) ) )
         : b _s ( chan_send [String] g_rin o )
+        ^
+    } {}
+    // (the browser's Stop: a flag the turn looks at, now)
+    ? != 0 ( nurl_str_eq t `stop` ) {
+        // (taken under the lock the turn advances under: a Stop of this
+        // turn — or of one the server may not have heard was over: the
+        // browser meant what was going on — stops it; a late one for a
+        // turn before those, or a stranger's, is done with)
+        : i st0 ?? ( json_obj_get m `turn` ) { T v → ( json_as_int v ) F → -1 }
+        : ~ RemState sq ( locked_take [RemState] g_rs )
+        // (any turn from the last the server confirmed hearing of up to
+        // this one: a push it took may have had its answer lost)
+        // (and only this session's: one replaced meanwhile — /remote off,
+        // /remote — takes no Stop of the one before)
+        // (from the turn before the last the server confirmed: a Stop sent
+        // while it still knew that one may come after the next push)
+        : b mine & & . sq on == . sq gen gen | < st0 0 & >= st0 . sq pushed0 <= st0 . sq turn
+        ? mine { = . sq stopped T } {}
+        : i aid . sq ask_id
+        ( locked_restore [RemState] g_rs sq )
+        // (a question waiting for its answer is answered no: the turn
+        // waiting on it goes on to its end)
+        ? & mine > aid 0 {
+            : String o ( __rem_tag gen )
+            ( string_push_str o `A` )
+            ( string_push_int o aid )
+            ( string_push_str o ` 0` )
+            : b _s ( chan_send [String] g_rin o )
+        } {}
         ^
     } {}
     ? != 0 ( nurl_str_eq t `answer` ) {
@@ -1097,7 +1199,9 @@ $ `stdlib/ext/json.nu`
     : ~ ( Vec String ) later ( vec_new [String] )
     : ~ b yes F
     : ( Vec String ) none ( vec_new [String] )
-    ~ T {
+    // (a Stop that came as the question went out — before it had an id
+    // to answer — ends the asking at once: not allowed)
+    ~ ! ( remote_stop_asked ) {
         : String m ( __rin_next `  allow? [y/N] (or answer in the browser) ` none F )
         : i k ? > ( string_len m ) 0 ( string_get m 0 ) 69
         ? == k 76 {

@@ -735,6 +735,7 @@ remembers it).
 | `GET /web/remote` | this browser's remote sessions |
 | `GET /web/remote/:id?v=N` | one: its state, the reply streaming, the question waiting, and its events when they changed since `events_version` `N` |
 | `POST /web/remote/:id/say` · `/answer` | `{text}` for the agent · `{id, yes}` to its question |
+| `POST /web/remote/:id/stop` | the agent's turn stopped: it is told, and its request, if this server is generating it (`X-Ncode-Remote`), stops at once; `GET /web/remote/:id` gives `doing` (the agent's words) and `engine` (`{phase: "loading" \| "reading" \| "writing", done, total, ms, layer, layers, what}`, while the model is busy) |
 | `POST /web/remote/:id/mcp` | `{op: "list" \| "add" \| "remove", name, server}` — the agent's MCP servers (ncode does it, and pushes its list as `mcp`) |
 | `GET /web/mcp` | the web chat's MCP servers: `{servers: [{name, type, line, status, error, tools}], model_tools}` (`model_tools`: 1 the model's template takes tools, 0 it does not, -1 no model loaded) |
 | `POST /web/mcp` | `{name, server}` (`server` as `.mcp.json` writes one) → saved to the config, started; the list |
