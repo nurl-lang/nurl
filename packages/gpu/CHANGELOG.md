@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.19.3] — 2026-12-18
+
+Requires NURL 0.91.0.
+
+### Removed
+
+- `gpu_vmm_*` (0.19.2, never published, AGORA-1344): nurllama's growing
+  context now makes its buffers anew instead (gpukit's safe `gk_dbuf_new`),
+  so the package's driver layer keeps the unsafe surface it had — the
+  cuMem* bindings and their owner are gone.
+
 ## [0.19.2] — 2026-12-18
 
 Requires NURL 0.91.0.

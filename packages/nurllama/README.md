@@ -523,13 +523,13 @@ context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s
 config) on one device, with no cache size set by
 `NURLLAMA_EXPERT_CACHE` or `NURLLAMA_EXPERT_SLOTS`, a model whose
 experts, whole, would leave less than 4096 positions gets a **context
-that grows**: on CUDA (f16 or quantised KV rows) its whole window is
-reserved — Qwen4-35B-A3B's 1 048 576 positions — the first 8192 backed,
-and the cache gets the rest; a longer sequence doubles what is backed,
-the cache giving up slots from its end where the device has no memory
-left. The KV cache and its companions are growable buffers whose
-addresses never move (gpukit's `gk_vbuf_*` over CUDA virtual memory), so
-nothing is copied and no kept plan is rebuilt as they grow. Elsewhere the
+that grows**: on CUDA (f16 or quantised KV rows) its window is the
+model's own — Qwen4-35B-A3B's 1 048 576 positions — its buffers holding
+the first 4096 at first, and the cache gets the rest; a longer sequence
+doubles them, made anew with their rows copied in, the expert cache giving
+its memory for them and coming back in what is left (a prompt grows them
+before its prefill, while the cache is read anew anyway, with room for
+2048 positions of reply). Elsewhere the
 context is reserved first, 32768 positions (or the model's own, if
 smaller), and the cache gets the rest; where that leaves too few slots,
 the context gives, down to 4096, and below that the load is refused. `nurllama serve` logs the split, for example `context 32768, experts
