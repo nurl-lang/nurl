@@ -4061,6 +4061,17 @@ if (gid < rows) {
     ^ | | | == gt 2 == gt 10 | == gt 11 == gt 12 | | == gt 13 == gt 14 | == gt 20 == gt 23
 }
 
+// The (rows × assignments) a batched q8_0 expert matvec runs a warp each
+// up to (a decode step's: 2048 rows × 8); a longer batch fills the GPU a
+// thread a row.
+: i LK_EXP_WARP_MAX 32768
+
+// The q8_0 warp body for the batched-expert matvec: x read word-wide only
+// when every position's x0 = (assignment / xk) · xs is 16-byte aligned.
+@ __lk_mv_exp_q8_0_wb → String {
+    ^ ( string_replace ( __lk_mv_q8_0_w ) `if ((nb & 1) == 0) {` `if ((nb & 1) == 0 && (xs & 3) == 0) {` )
+}
+
 // A __lk_warp matvec kernel as a batched-expert one: warp w takes row
 // w % rows of assignment w / rows — the row of its expert's matrix
 // (expid · rstride + row), the x of its position (assignment / xk) — and
@@ -4087,9 +4098,10 @@ if (ex >= 0) {
 
 // One batched matvec over all n_assign expert assignments. F when `gt` has
 // no batched kernel (caller falls back). (Two "better" shapes were measured
-// SLOWER and stay deleted: warp-per-row — the shuffle beats the coalescing
-// at these short rows — and expert-grouped tiles; the phase is not
-// weight-bandwidth-bound.)
+// SLOWER for a chunk and stay deleted there: warp-per-row — the shuffle
+// beats the coalescing at these short rows — and expert-grouped tiles; a
+// chunk is not weight-bandwidth-bound. A decode step's few assignments are:
+// q8_0 takes a warp a row there, below.)
 // `xs` / `ys` are the row strides of x and y: a MoE's activations are
 // packed (xs = cols, ys = rows), while MLA's per-head matrices read and
 // write rows of a wider per-head layout (the [nope | rope] query, the
@@ -4130,6 +4142,17 @@ if (ex >= 0) {
         ^ ( _lk_rec kit c `nl_mv_exp_iq4_xs_w` ( string_data ( __lk_warp_exp ( __lk_mv_iq4_xs_w2 F ) ) ) wg 128 plan )
     } {}
     ? == gt 0 { ^ ( _lk_rec kit c `nl_mv_exp_f32` ( string_data ( __lk_mv_exp_f32 ) ) grid 64 plan ) } {}
+    // q8_0 on CUDA, a short batch (a decode step's eight assignments): a
+    // warp a (row, assignment). A thread a row leaves the GPU nearly idle
+    // there — 4096 threads walking 2 KB rows one block after another (85 µs
+    // a launch on an RTX 4090 for 9 MB; 18 µs a warp a row) — where a long
+    // batch fills it. A row of fewer than 32 blocks (a down projection's
+    // 512 columns) would idle half of each warp: it stays a thread a row
+    // (24 µs against 34 µs).
+    ? & & == gt 8 >= cols 1024 & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= * rows n_assign LK_EXP_WARP_MAX {
+        : i wg8 ( gk_grid * * rows n_assign 32 128 )
+        ^ ( _lk_rec kit c `nl_mv_exp_q8_0_w` ( string_data ( __lk_warp_exp ( __lk_mv_exp_q8_0_wb ) ) ) wg8 128 plan )
+    } {}
     ? == gt 8 { ^ ( _lk_rec kit c `nl_mv_exp_q8_0` ( string_data ( __lk_mv_exp_q8_0 ) ) grid 64 plan ) } {}
     ? == gt 2 { ^ ( _lk_rec kit c `nl_mv_exp_q4_0` ( string_data ( __lk_mv_exp_blk `LOCAL_F(pr, 32);
 ` 32 18 ( string_from ( __lk_q4_0_blk_h ) ) ) ) grid 64 plan ) } {}
@@ -4479,6 +4502,36 @@ if (t == 0) {
     }
     ST(out, pos * dim + d, LD(out, pos * dim + d) + acc);
 }` ( gk_grid * count dim 64 ) 64 plan )
+}
+
+// ── routed experts through the expert cache, on the device ─────────
+//
+// A decode step's (a few positions') assignments mapped to the cache's
+// slots on the device, so the step replays as graphs with no host turn
+// unless an expert is missing: slot[a] = at[boff + expid[a]] — the slot
+// holding the expert, -1 when it is not on the device — and each slot
+// used marked with `tick` (the host's LRU clock: PRM[3] while PRM is on).
+// miss[L] = how many of the assignments are not on the device: the host
+// reads it between the graphs (model.nu: __lm_xc_step) and loads those
+// experts before the expert matvecs, which skip a -1. One thread: a step
+// has count · K assignments, a few dozen at most.
+@ lk_moe_slotmap GpuKit kit GkBuf expid GkBuf at i boff GkBuf slot GkBuf last GkBuf miss i L i nasn i tick inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev_in c `at` at ) ( gk_call_dev c `slot` slot )
+    ( gk_call_dev c `last` last ) ( gk_call_dev c `miss` miss )
+    ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `L` L ) ( gk_call_i64 c `nasn` nasn )
+    : String tk ( _lk_pscalar c `tick` tick 3 1 )
+    : ~ String body ( string_clone tk )
+    ( string_push_str body `if (gid == 0) {
+    long long nm = 0;
+    for (long long a = 0; a < nasn; a++) {
+        long long s = LD(at, boff + LD(expid, a));
+        ST(slot, a, s);
+        if (s < 0) { nm = nm + 1; } else { ST(last, s, tick); }
+    }
+    ST(miss, L, nm);
+}` )
+    ^ ( _lk_rec kit c `nl_moe_slotmap` ( string_data body ) 1 32 plan )
 }
 
 // ── Greedy argmax + confidence, on device ──────────────────────────
@@ -6668,7 +6721,11 @@ if (e < n_expert) {
 // (toff), and tn of its assignments (perm) — x row (assignment / xk) · gxs,
 // output row assignment · gys (the GEMM's own `xs` is its x tile). `gen` is a __lk_gemm kernel; its row, position
 // and store lines are rewritten, its weight decoding stays.
-@ __lk_gemm_grouped String gen → String {
+@ __lk_gemm_grouped String gen → String { ^ ( __lk_gemm_grouped_sl gen F ) }
+
+// … `sl`: the experts' weights are in the expert cache's slots — expert
+// gex's rows are slot XSLOT[gex]'s (model.nu: the streamed experts).
+@ __lk_gemm_grouped_sl String gen b sl → String {
     : ~ String o ( string_replace gen `long long bn = bid / nbm;
 long long row0 = bm * 128;` `long long tg = bid / nbm;
 long long glo = 0;
@@ -6679,7 +6736,7 @@ long long seg0 = gex >= 0 ? LD(XSEG, gex) : 0;
 long long segn = gex >= 0 ? LD(XSEG, gex + 1) - seg0 : 0;
 long long bn = gex >= 0 ? tg - LD(XTOFF, gex) : 0;
 long long row0 = bm * 128;` )
-    = o ( string_replace o `long long grow = row0 + drow < rows ? row0 + drow : rows - 1;` `long long grow = (gex >= 0 ? gex : 0) * rstride + (row0 + drow < rows ? row0 + drow : rows - 1);` )
+    = o ( string_replace o `long long grow = row0 + drow < rows ? row0 + drow : rows - 1;` ? sl `long long grow = (gex >= 0 ? LD(XSLOT, gex) : 0) * rstride + (row0 + drow < rows ? row0 + drow : rows - 1);` `long long grow = (gex >= 0 ? gex : 0) * rstride + (row0 + drow < rows ? row0 + drow : rows - 1);` )
     = o ( string_replace o `bool xlive = gpos < batch;
 long long xrow = xoff + (xlive ? gpos : 0) * cols;` `bool xlive = gpos < segn;
 long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
@@ -6695,6 +6752,13 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
 // (lk_moe_sort's perm / seg / toff). F when the type has no GEMM (the
 // caller keeps the warp form).
 @ lk_gemm_experts GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff i rows i rstride i cols i xk i n_assign i n_expert inout ( Vec GkLaunch ) plan → b {
+    ^ ( lk_gemm_experts_sl kit w boff x xs y ys perm seg toff ( gk_buf_none GK_I64 ) rows rstride cols xk n_assign n_expert plan )
+}
+
+// … over the expert cache's slots: `xslot` (i64, n_expert) names the slot
+// of each expert, its rows at slot · rstride of `w` (the slots' stack). No
+// slot table (gk_buf_none): the experts' own stack.
+@ lk_gemm_experts_sl GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i rstride i cols i xk i n_assign i n_expert inout ( Vec GkLaunch ) plan → b {
     ( _lk_env )
     : i gt . w gt
     ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) | | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 {} { ^ F }
@@ -6703,17 +6767,19 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     ( gk_call_bytes_in c `W` . w q )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
     ( gk_call_dev_in c `XPERM` perm ) ( gk_call_dev_in c `XSEG` seg ) ( gk_call_dev_in c `XTOFF` toff )
+    : b sl ( gk_buf_ok xslot )
+    ? sl { ( gk_call_dev_in c `XSLOT` xslot ) } {}
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `xk` xk ) ( gk_call_i64 c `n_expert` n_expert )
     ( gk_call_i64 c `gxs` xs ) ( gk_call_i64 c `gys` ys ) ( gk_call_i64 c `rstride` rstride ) ( gk_call_i64 c `woff` boff )
     : i tn ( lk_gemm_experts_tn kit )
     : i tiles + / + n_assign - tn 1 tn n_expert
     : i ggrid * / + rows 127 128 tiles
-    ? == gt 8 { ^ ( _lk_rec kit c `nl_gemm_exp_q8_0` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) ) ) ggrid 256 plan ) } {}
-    ? == gt 12 { ^ ( _lk_rec kit c `nl_gemm_exp_q4_k` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) ) ) ggrid 256 plan ) } {}
-    ? == gt 13 { ^ ( _lk_rec kit c `nl_gemm_exp_q5_k` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) ) ) ggrid 256 plan ) } {}
-    ? == gt 14 { ^ ( _lk_rec kit c `nl_gemm_exp_q6_k` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) ) ) ggrid 256 plan ) } {}
-    ? == gt 20 { ^ ( _lk_rec kit c `nl_gemm_exp_iq4_nl` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) ) ) ggrid 256 plan ) } {}
-    ^ ( _lk_rec kit c `nl_gemm_exp_iq4_xs` ( string_data ( __lk_gemm_grouped ( __lk_gemm_xfor kit 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) ) ) ggrid 256 plan )
+    ? == gt 8 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q8_0` `nl_gemm_exp_q8_0` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) sl ) ) ggrid 256 plan ) } {}
+    ? == gt 12 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q4_k` `nl_gemm_exp_q4_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) sl ) ) ggrid 256 plan ) } {}
+    ? == gt 13 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q5_k` `nl_gemm_exp_q5_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) sl ) ) ggrid 256 plan ) } {}
+    ? == gt 14 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q6_k` `nl_gemm_exp_q6_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) sl ) ) ggrid 256 plan ) } {}
+    ? == gt 20 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_iq4_nl` `nl_gemm_exp_iq4_nl` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) sl ) ) ggrid 256 plan ) } {}
+    ^ ( _lk_rec kit c ? sl `nl_gemm_exps_iq4_xs` `nl_gemm_exp_iq4_xs` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) sl ) ) ggrid 256 plan )
 }
 
 // The batch from which a matvec becomes a GEMM (NURLLAMA_GEMM_MIN).

@@ -4,6 +4,8 @@
 //   ( mapped_len MappedFile m )     → i
 //   ( mapped_bytes MappedFile m )   → ( Slice u )   a checked view of the
 //                                     bytes that lives no longer than `m`
+//   ( mapped_willneed m off n )     → v    read bytes [off, off+n) ahead
+//                                     (a hint: madvise MADV_WILLNEED)
 //   ( mapped_ptr MappedFile m )     → *u   raw (spec §3.3e): the address,
 //                                     for a zero-copy hand-off (a device
 //                                     upload) whose caller keeps `m` alive
@@ -99,6 +101,27 @@ unsafe @ __file_map s path b stream → !MappedFile IoErr {
 unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ^ ( slice_from_raw [u] . x p . x n )
+}
+
+// Ask for bytes [off, off + n) of the mapping before they are read
+// (madvise MADV_WILLNEED): the kernel starts reading them now, in the
+// background and at the device's queue depth, and the page faults of the
+// later read find them in memory — a loader that knows what it reads next
+// overlaps the disk with its work. A hint and nothing else: the range is
+// clamped to the mapping, its start rounded down to 64 KiB (page-aligned on
+// every platform), and where there is no such advice (Windows, wasm) or no
+// mapping (a buffer, already in memory) nothing happens.
+unsafe @ mapped_willneed MappedFile m i off i n → v {
+    : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
+    ? . x mapped {} { ^ }
+    : i adv ( posix_const `MADV_WILLNEED` )
+    ? < adv 0 { ^ } {}
+    : i lo0 ? < off 0 0 off
+    : i lo - lo0 % lo0 65536
+    : i hi0 + off n
+    : i hi ? > hi0 . x n . x n hi0
+    ? <= hi lo { ^ } {}
+    : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
 }
 
 // The address of the bytes, for a hand-off that takes a pointer (a device

@@ -34,6 +34,7 @@ $ `stdlib/std/pfile.nu`
 $ `stdlib/std/progress.nu`
 $ `stdlib/ext/http.nu`
 $ `store.nu`
+$ `split.nu`
 $ `deps/hub/src/hf.nu`
 $ `stdlib/core/slice.nu`
 
@@ -167,6 +168,23 @@ $ `stdlib/core/slice.nu`
                     ^ @ !v String { F e }
                 }
             }
+            // a split model's other files (NAME-0000k-of-0000N.gguf): blobs
+            // of the store too, recorded in its manifest (nl_store_parts_of_blob
+            // finds them for the loader)
+            : ( Vec String ) prefs ( nl_split_refs src )
+            ? > ( vec_len [String] prefs ) 0 {
+                : ( Vec String ) phex ( vec_new [String] )
+                : ~ i pk 0
+                ~ < pk ( vec_len [String] prefs ) {
+                    : s pr ( string_data ( vec_at [String] prefs pk ) )
+                    ?? ( nl_pull_blob root pr ( string_data name ) `` ) {
+                        T h2 → { ( vec_push [String] phex h2 ) }
+                        F e → { ^ @ !v String { F e } }
+                    }
+                    = pk + pk 1
+                }
+                ?? ( nl_store_set_parts root ( string_data name ) phex ) { T _ → {} F e → { ^ @ !v String { F e } } }
+            } {}
             : String msg ( string_from `pulled ` )
             ( string_push_str msg ( string_data name ) )
             ( string_push_str msg ` (sha256:` )
