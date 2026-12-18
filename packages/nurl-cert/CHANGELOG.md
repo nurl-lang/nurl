@@ -4,7 +4,7 @@
 
 ## [0.16.0] — 2026-12-18
 
-Requires NURL 0.104.0: its `formal/` (the B row `slice_index_unquoted` and its refinement, C.Elab's `intrSliceP`).
+Requires NURL 0.104.0: its `formal/` (the B rows `slice_index_unquoted` and `string_from_slice` and their refinements, C.Elab's `intrSliceP`, `intrStringP` and `ownFreshB`).
 
 ### Added
 
@@ -14,6 +14,7 @@ Requires NURL 0.104.0: its `formal/` (the B row `slice_index_unquoted` and its r
   - a number the model does not track is bound (`B.slice_index_unquoted_refines`; C.Elab's `intrSliceP` mirrors it).
 
   The JSON parser's scan for a string's end is this call (stdlib/ext/json.nu). It is not translated in the values mode yet.
+- **`string_from_slice` is a proved primitive** (for AGORA-1312). It is taken as `string_substr` is (`.new .int`): its two numbers' operands are read first, then the view is read, then a fresh buffer is bound (`B.string_from_slice_refines`; C.Elab's `intrStringP` mirrors it). Its copy is its caller's own buffer (`__own_fresh`). It is not translated in the values mode yet.
 
 ## [0.15.0] — 2026-12-18
 

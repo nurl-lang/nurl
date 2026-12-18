@@ -15,6 +15,8 @@
 
 - **`slice_index_unquoted` is a proved B row** (AGORA-1312, `formal/B/Summaries.lean`). It has the form `slice_byte`'s has: the view is read, checked live, then a number is bound. Its model reads the view's cells one at a time from the index it is handed, each inside the view's live block, and stops at the first quote, backslash or control byte, or at the view's end. The model never goes wrong. Its answer is -1 or an index inside the view (`B.unqScan_ok`, `B.slice_index_unquoted_refines`). nurl-cert 0.16.0 translates a call of it (C.Elab's `intrSliceP`). Parity program: `tools/ncore/elab/slice_scanned_for_a_quote.nu`.
 
+- **`string_from_slice` is a proved B row** (AGORA-1312). It has `string_substr`'s form (`.new .int`). Its model holds the window into the view's length and copies it, every read inside the view, into a fresh buffer of exactly the window and its NUL: the packed layout, modelled by `stringFromCap`, with `string_from_agree` generalised to any capacity in `string_from_cap_agree`. The view's block is left as it was (`B.string_from_slice_refines`). Parity program: `tools/ncore/elab/string_window_of_a_view_copied.nu`.
+
 ### Performance
 
 - **`bench/json_parse` got faster.** 2000 parses of `bench/data.json`: 0.282 s → 0.273 s median wall time, 149.5M → 148.9M instructions (callgrind, 50 parses), peak memory unchanged (13.9 MB).

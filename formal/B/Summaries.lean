@@ -1896,6 +1896,80 @@ theorem string_from_agree {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so : 
   · show h2.size sb = h.size sb
     rw [hsz2, h1_size_sb]
 
+
+/-- (AGORA-1312) `string_from`'s copy into a buffer of `cap` cells, `cap`
+    exact: the packed layout's (`string_from_bytes_packed`: the control
+    block and `n + 1` cells in one allocation, the model holding the cells
+    only, as it holds every buffer's). -/
+def stringFromCap (h : Heap Nat) (sb so n cap : Nat) : Option (Heap Nat × RVec) :=
+  let (h1, d) := h.alloc cap
+  match copyAt h1 sb so d 0 n with
+  | none => none
+  | some h2 => (h2.store d n 0).map fun h3 => (h3, ⟨some d, n, cap⟩)
+
+/-- `string_from_agree`, for a buffer of any capacity with room for the
+    bytes and the NUL. -/
+theorem string_from_cap_agree {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so cap : Nat}
+    (ha : Agree2 m h) (hw : h.WF) (hsb : h.live sb = true)
+    (hsz : so + src.length ≤ h.size sb)
+    (hsc : ∀ i (hi : i < src.length), h.cell sb (so + i) = some src[i])
+    (hC : src.length + 1 ≤ cap) :
+    ∃ h' v', stringFromCap h sb so src.length cap = some (h', v') ∧ SRep h' v' src ∧ h'.WF ∧
+      v'.data = some m.nid ∧
+      Agree2 { m with alloc := A2.upd m.alloc m.nid true, nid := m.nid + 1 } h' ∧
+      h'.live sb = true ∧ h'.cell sb = h.cell sb ∧ h'.size sb = h.size sb := by
+  have hsbn : sb ≠ h.nid := fun e => by
+    subst e; rw [hw h.nid (Nat.le_refl _)] at hsb; exact absurd hsb (by simp)
+  let h1 := (h.alloc (cap)).1
+  have h1_live_sb : h1.live sb = true := by simp [h1, Heap.alloc, upd, hsbn, hsb]
+  have h1_live_d : h1.live h.nid = true := by simp [h1, Heap.alloc, upd]
+  have h1_size_sb : h1.size sb = h.size sb := by simp [h1, Heap.alloc, upd, hsbn]
+  have h1_size_d : h1.size h.nid = cap := by simp [h1, Heap.alloc, upd]
+  have h1_cell_sb : h1.cell sb = h.cell sb := by simp [h1, Heap.alloc, upd, hsbn]
+  have h1_wf : h1.WF := fun b hb => by
+    simp only [h1, Heap.alloc, upd] at hb ⊢
+    rw [ite_eq_right (by omega)]
+    exact hw b (by omega)
+  obtain ⟨h2, hc2, hlv2, hsz2, hn2, hoth2, hcell2⟩ := copyAt_ok (h := h1) (o := so) (p := 0)
+    hsbn h1_live_sb h1_live_d src.length (by rw [h1_size_sb]; exact hsz) (by rw [h1_size_d]; omega)
+    (fun k hk => by rw [h1_cell_sb, hsc k hk]; rfl)
+  have hin : h2.live h.nid = true ∧ src.length < h2.size h.nid :=
+    ⟨by rw [hlv2]; exact h1_live_d, by rw [hsz2, h1_size_d]; omega⟩
+  let h3 : Heap Nat := { h2 with cell := upd h2.cell h.nid (upd (h2.cell h.nid) src.length (some 0)) }
+  refine ⟨h3, ⟨some h.nid, src.length, cap⟩, ?_, ?_, ?_, by rw [ha.2], ?_, ?_, ?_, ?_⟩
+  · unfold stringFromCap
+    show (match copyAt h1 sb so h.nid 0 src.length with
+          | none => none
+          | some h2 => (h2.store h.nid src.length 0).map fun h3 => (h3, (⟨some h.nid, src.length, cap⟩ : RVec))) = _
+    rw [hc2]
+    simp only [Heap.store, hin, and_self, ↓reduceIte, Option.map_some, h3]
+  · refine ⟨⟨rfl, by show src.length ≤ cap; omega, ?_⟩,
+      by show src.length < cap; omega, h.nid, rfl, ?_⟩
+    · refine ⟨by show h2.live h.nid = true; rw [hlv2]; exact h1_live_d,
+              by show h2.size h.nid = cap; rw [hsz2]; exact h1_size_d, fun i hi => ?_⟩
+      show (upd h2.cell h.nid _) h.nid i = some src[i]
+      simp only [upd, ↓reduceIte]
+      rw [ite_eq_right (by omega), hcell2 i]
+      rw [ite_eq_left (by omega)]
+      simp only [Nat.sub_zero, h1_cell_sb, hsc i hi]
+    · show (upd h2.cell h.nid _) h.nid src.length = some 0
+      simp [upd]
+  · intro b hb
+    show h2.live b = false
+    rw [hlv2]; exact h1_wf b (by rw [← hn2]; exact hb)
+  · refine ⟨?_, ?_⟩
+    · show A2.upd m.alloc m.nid true = h2.live
+      rw [hlv2]; show A2.upd m.alloc m.nid true = upd h.live h.nid true
+      rw [ha.1, ha.2]; rfl
+    · show m.nid + 1 = h2.nid
+      rw [hn2]; show m.nid + 1 = h.nid + 1; rw [ha.2]
+  · show h2.live sb = true; rw [hlv2]; exact h1_live_sb
+  · show (upd h2.cell h.nid _) sb = h.cell sb
+    simp only [upd, ite_eq_right hsbn]
+    rw [hoth2 sb hsbn, h1_cell_sb]
+  · show h2.size sb = h.size sb
+    rw [hsz2, h1_size_sb]
+
 /-- `string_data`, against A2's step, **for a node that holds the bytes**
     (`es = bs.map .int`): the A2 form `letv x (.view s) rest` binds a view of
     the buffer over the bytes, and the model's buffer holds them,
@@ -4406,6 +4480,108 @@ theorem string_substr_refines :
   · rw [hdd]
     exact ⟨hlsb, by rw [hssb]; exact hsize, fun i hi => by rw [hcsb]; exact hcell i hi⟩
 
+
+/-! ### `string_from_slice` (AGORA-1312) -/
+
+/-- The state of `string_from_slice`: the model's heap (with its block map
+    and static blocks), the view's bytes (`bs`, at cell `so` of block `sb`)
+    and the two numbers its caller hands it. -/
+structure SliceWinSt where
+  ψ : Nat → Option Nat
+  h : Heap Nat
+  st : Nat → Bool
+  sb : Nat
+  so : Nat
+  bs : List Nat
+  fr : Int
+  ln : Int
+
+/-- The bytes `string_from_slice` copies: `string_substr`'s window, of the
+    view. -/
+def SliceWinSt.part (s : SliceWinSt) : List Nat :=
+  (s.bs.drop (substrStart s.bs.length s.fr)).take (substrLen s.bs.length s.fr s.ln)
+
+theorem win_part_get (s : SliceWinSt) (i : Nat) (hi : i < s.part.length) :
+    s.part[i] = s.bs[substrStart s.bs.length s.fr + i]'(by
+      have := substr_fits s.bs.length s.fr s.ln
+      have : s.part.length ≤ substrLen s.bs.length s.fr s.ln := by
+        unfold SliceWinSt.part; simp only [List.length_take]; omega
+      omega) := by
+  simp only [SliceWinSt.part, List.getElem_take, List.getElem_drop]
+
+/-- The view's block is live and holds its bytes (`VRep`'s, of the byte
+    heap): what `slice_of_str` and `slice_from_vec__` hand out. -/
+def stringFromSlicePre (a : Operands) (m : A2.Mem) (s : SliceWinSt) : Prop :=
+  m.st a.x = none ∧ SimS s.ψ m.alloc m.nid s.h s.st ∧ s.h.live s.sb = true ∧
+  s.so + s.bs.length ≤ s.h.size s.sb ∧
+  ∀ i (hi : i < s.bs.length), s.h.cell s.sb (s.so + i) = some s.bs[i]
+
+/-- `string_from_slice` (`stdlib/core/string.nu`): the window held into the
+    view's length as `string_substr` holds it, then `string_from`'s copy of
+    it into a buffer of exactly its length and the NUL (the packed layout,
+    `string_from_bytes_packed`: `stringFromCap`). -/
+def stringFromSliceOp (_ : Operands) (s : SliceWinSt) : Option (Heap Nat × RVec) :=
+  stringFromCap s.h s.sb (s.so + substrStart s.bs.length s.fr) (substrLen s.bs.length s.fr s.ln)
+    (substrLen s.bs.length s.fr s.ln + 1)
+
+def stringFromSlicePost (a : Operands) (m : A2.Mem) (s : SliceWinSt) (r : Heap Nat × RVec)
+    (res : A2.Res) : Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
+                       nid := m.nid + 2 } : A2.Mem).set a.x
+              ⟨true, some (.node .int m.nid (m.nid + 1) [])⟩) (.scope a.x a.rest) ∧
+  SimS (upd s.ψ (m.nid + 1) (some s.h.nid))
+    (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.st ∧
+  SRel (upd s.ψ (m.nid + 1) (some s.h.nid)) r.1 r.2 m.nid (m.nid + 1) s.part ∧
+  r.1.live s.sb = true ∧ r.1.size s.sb = s.h.size s.sb ∧ r.1.cell s.sb = s.h.cell s.sb
+
+/-- `string_from_slice`, against A2's step (AGORA-1312).  A2 makes an empty
+    node of numbers with two fresh addresses, as for `string_from`; the
+    model copies the window's bytes out of the view's block, every read
+    inside the view (the window ends at its length at most), into a fresh
+    block of exactly the window and its NUL, sealed.  The view's block is
+    as it was. -/
+theorem string_from_slice_refines :
+    Refines stringFromForm stringFromSlicePre stringFromSliceOp stringFromSlicePost := by
+  refine ⟨fun P a m s ⟨hx, hs, hsb, hsz, hsc⟩ => ?_⟩
+  have hfit := substr_fits s.bs.length s.fr s.ln
+  have hpl : s.part.length = substrLen s.bs.length s.fr s.ln := by
+    unfold SliceWinSt.part; simp only [List.length_take, List.length_drop]; omega
+  obtain ⟨h', v', he, hr', _, hd0, ⟨hl0, hn0⟩, hlsb, hcsb, hssb⟩ :=
+    string_from_cap_agree (m := { m with alloc := s.h.live, nid := s.h.nid }) ⟨rfl, rfl⟩
+      (src := s.part) (so := s.so + substrStart s.bs.length s.fr) (cap := s.part.length + 1)
+      (simS_wf hs) hsb (by rw [hpl]; omega)
+      (fun i hi => by
+        rw [win_part_get s i hi, Nat.add_assoc]
+        exact hsc _ _)
+      (Nat.le_refl _)
+  have hop : stringFromSliceOp a s = some (h', v') := by
+    unfold stringFromSliceOp; rw [← hpl]; exact he
+  have hd : v'.data = some s.h.nid := hd0
+  have hl : h'.live = upd s.h.live s.h.nid true := hl0.symm
+  have hn : h'.nid = s.h.nid + 1 := hn0.symm
+  have hfresh := st_fresh hs.2
+  have h1 : Sim s.ψ (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.h.mask s.st) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  have h2 := h1.allocB (d := m.nid + 1) (h' := h'.mask s.st) (by simp [A2.upd])
+    (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+  refine ⟨(h', v'), _, hop, .one (.letv hx (.new (Or.inl rfl))), rfl, ⟨h2, fun b hb => ?_⟩,
+    ⟨hr', ?_, ?_, by omega⟩, hlsb, hssb, hcsb⟩
+  · show b < h'.nid
+    have := hs.2 b hb; omega
+  · rw [hd]; simp [upd]
+  · simp only [upd]; rw [ite_eq_right (by omega)]; exact hs.1.fresh (Nat.le_refl _)
+
 /-! ### `string_to_lower` and `string_to_upper` (AGORA-1187) -/
 
 /-- `copyAt` with each byte mapped by `f` as it is stored. -/
@@ -4713,7 +4889,7 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/slice.nu: borrowed VView over live Vec buffer", .proved (.of slice_from_vec_refines)⟩,
   ⟨"slice_len__", true, "(.letv x (.expr (.slen w)) rest)", "B.slice_len_refines", .proved,
     "stdlib/core/slice.nu: reads live view length, heap unchanged", .proved (.of slice_len_refines)⟩,
-  -- String (14 proved)
+  -- String (15 proved)
   ⟨"string_from", false, "(.letv x (.new .int) rest)", "B.string_from_refines", .proved,
     "stdlib/core/string.nu: allocates fresh NUL-terminated copy; source intact (a source that is no literal is read by a statement before this one)", .proved (.of string_from_refines)⟩,
   ⟨"string_data", false, "(.letv x (.view s) rest)", "B.string_data_refines", .proved,
@@ -4747,6 +4923,8 @@ def summaryTable : List SummaryRow := [
   -- (AGORA-1187) a window of a string copied into a fresh one
   ⟨"string_substr", false, "(.letv x (.new .int) rest)", "B.string_substr_refines", .proved,
     "stdlib/core/string.nu: the window held into the string's length, a fresh buffer of growCap 0 (n + 1) cells, the window's bytes copied from the string's buffer (every read inside its length) and the NUL; the string as it was (the string and its two numbers are read by statements before this one)", .proved (.of string_substr_refines)⟩,
+  ⟨"string_from_slice", false, "(.letv x (.new .int) rest)", "B.string_from_slice_refines", .proved,
+    "stdlib/core/string.nu: the window held into the view's length, a fresh buffer of exactly n + 1 cells (the packed layout), the window's bytes copied from the view's block (every read inside its length) and the NUL; the view as it was (the view and its two numbers are read by statements before this one)", .proved (.of string_from_slice_refines)⟩,
   -- Channel (6 proved)
   ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .proved,
     "stdlib/std/channel.nu + rcbox: fresh empty open channel, refcount=1 (the operand p is the empty queue and flag 0 paired by statements before this one)", .proved (.of chan_new_refines)⟩,
