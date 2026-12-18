@@ -122,8 +122,14 @@ version 2
   file nurlc does not know; the raw pointers among its fields - an `Rc`'s
   `ctl`, a `Cell`'s `ptr` into its sibling block - are the library's to
   manage, where a raw string field of a struct of the program's own is a
-  view of text, MEMORY.md §2.13; AGORA-1101), and its layout. The flags
-  are eight letters, each its own or `-`. A type argument, a field and a
+  view of text, MEMORY.md §2.13; AGORA-1101), whether it is a share of a
+  standard library handle's state that holds and runs nothing of the
+  program's own (`s`: a library handle whose copy is a share of one
+  object, with no hook of the program's own, whose fields and type
+  arguments reach only the library's types, numbers and pointers -
+  `Mutex`, `Response`, `Regex`, the `( Shared T )` inside each;
+  `__core_lib_state`, AGORA-1304), and its layout. The flags are nine
+  letters, each its own or `-`. A type argument, a field and a
   payload are LLVM types, but an unsigned number keeps nurlc's own name,
   `u8`..`u64`, as a `v` line's type does: a division, a comparison or a
   widening of a `u64` field is unsigned (AGORA-1108).
@@ -456,8 +462,9 @@ A computation the IR does not name keeps the plain form (`scalar n ops`
 with no ` :: `): a float computation, a computation on a pointer, an
 aggregate read in place for a call (`eval scalar 1 <place>`). An operand
 that is still `c` (a unit variant, a float constant, a global of numbers)
-carries no value, and neither does a join of strings (its arms' literals
-are `c`, so they assign nothing, as in the plain IR). A reader of values treats each as *not modelled*: the
+carries no value. A join of raw text gives each literal arm's value:
+`assign vJ use c`, with the literal's bytes after the target in the
+values IR (`core_arm_end`, AGORA-1187). A reader of values treats each as *not modelled*: the
 interpreter says so (`interp-unsupported: …`), and the functional model
 marks the function `unsupported`. Nothing is guessed. Whether a checked
 operator (`div`, `rem`, `shl`, `shr`) panics is the operator's own row of

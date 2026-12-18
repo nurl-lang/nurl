@@ -29,7 +29,8 @@
 //
 // A Transport is a handle: every copy (a job node's, a membership loop's) is
 // the same transport, and its last owner releases it — transport_free is an
-// early release, optional. It does not close the legs it was opened over.
+// early release, optional. It owns the legs it was opened over (taken by
+// `sink` in transport_open): its last owner's drop closes them.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

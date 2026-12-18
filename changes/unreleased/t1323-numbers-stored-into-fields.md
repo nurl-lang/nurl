@@ -1,8 +1,0 @@
-### Changed
-
-- **nurl-cert reads a number stored into a struct's field** (AGORA-1323).
-  - **Before.** `= . s f v`, a number stored into a field of a struct binding, was refused ("store to v0/f"). A function that counts into its state taken `inout` was left unsupported, and so was every function that calls it.
-  - **Now.** The right-hand side is evaluated first, in a scope of its own. Then the struct is taken apart down to the field (A2's `.unpair`, each piece fresh), the field is given a number the model does not track (`.expr .any`), and the pairs are made again from the inside out and assigned back to the binding. This is A2's own reading of a field replaced in place, so the struct's owners move through the pieces and back, and a branch on the field afterwards reads the new number, never the old one.
-  - **Which stores.** A single field of a binding the function owns, or of a parameter it takes `inout`; the struct has two fields or more, its type has no destructor and is not one of the library's, and the field's A2 type is a number. A nested place (`. . s a b`) and the values mode stay as before.
-  - **Where.** In the translator, `__fstore_field` and `__fstore_chain`. In `C.Elab`, `fstoreAt` and `fstoreChain`, in parity (same fresh variables in the same order). `stmtBeq` compares `.unpair` (its soundness proof extended), `ELAB_CTORS` lists it, and the parity printer shows it.
-  - **Test.** `packages/nurl-cert/tests/numbers_in_fields.nu`: a middle and a last field of an `inout` struct, a field of a local, and a number beside a buffer; every function proved, the term `Cert.elab`'s.

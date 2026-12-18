@@ -1,5 +1,0 @@
-### Performance
-
-- **A walk over an enum's variants reads its list in place** (AGORA-1295). The compiler's type walks ask whether a type's drop runs code of the program's own, holds a user drop, reaches a library handle, can hold a view, may be zero, or holds itself. Over an enum, each read the enum's `__variants` list one word at a time with `str_first_word` / `str_skip_word`, and `str_skip_word` returns a fresh copy of the rest of the list. One walk therefore copied O(L²) bytes of an L-byte list. Some of these walks are asked for each local at each exit of a function: `__drop_runs_code` keeps its answers for one question only.
-  - 33 such walks now read the list by the `__word_end` / `__span_dup` cursor the borrow checker's lists already use. They visit the same words in the same order and stop where they stopped, so the output is byte-identical. The same goes for the 8 walks over the module's pending drop lists in `emit_pending_drop_graphs`, the values of a slice literal, and `str_skip_words`.
-  - An enum of 4000 String-carrying variants with 1000 locals of it compiles in 0.74 s instead of 2.0 s (59 G → 5.9 G instructions).
