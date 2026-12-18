@@ -4473,6 +4473,7 @@ unsafe @ note_unsafe_item s pos s what → v {
 // raw code (docs/MEMORY.md §6.4), not every function its files hold.
 : ~ i g_lib_safe 0
 : ~ i g_libraw_memo 0  // (AGORA-1332) a standard-library function's raw answer, by its name: `0` safe code, `1` raw memory (__priv_helper_safe)
+: ~ i g_privsrc 0  // (AGORA-1327) a trusted file's file-private functions' sources, by mangled name, as the signature scan meets them (`__src`, `__line`, `__file`, `__lexfile`, as g_lazy keeps them): __priv_helper_safe reads one a caller earlier in its file asks about before it is compiled
 // The field names of the structs the standard library declares: field →
 // the structs that have one so named (__lib_body_raw asks whether one of
 // them is sealed: reading or writing such a field is raw memory).
@@ -111023,9 +111024,23 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // call of it is a safe call: the helper's body is checked as safe code
 // where it is compiled, by this same answer. Read off the helper's own
 // compilation (g_libraw_memo, gen_fn_decl_concrete), or, for one stored
-// to be compiled lazily, off its stored source, once. Anything else — a
-// helper not compiled yet and not stored, a generic instance, one whose
-// answer is being read (a helper that calls itself) — is raw, as before.
+// to be compiled lazily or not compiled yet, off its stored source
+// (g_lazy, or the signature scan's g_privsrc), once. Anything else — a
+// generic instance, one whose answer is being read (a helper that calls
+// itself) — is raw, as before.
+// (AGORA-1327) Keep the source of `fname`, a trusted file's file-private
+// function, as gen_fn_decl_or_lazy keeps a lazy one's: from `here` (past
+// its name, on `line`) to where the signature scan, which has just stepped
+// over its body, now is. Once per function.
+@ __priv_src_note s fname i lex i here i line → v {
+    ? == g_privsrc 0 { = g_privsrc ( nurl_sym_new ) } {}
+    ? != 0 ( nurl_sym_len g_privsrc fname ) { ^ v } {}
+    : i stop ( nurl_lex_cur_start lex )
+    // (one entry, `<line>:<source>`: its file is the caller's, that asks
+    // of a file-private helper only while its own file is compiled)
+    ( nurl_sym_def g_privsrc fname ( nurl_str_cat3 ( nurl_str_int line ) `:` ( nurl_lex_src_slice lex here - stop here ) ) )
+}
+
 @ __priv_helper_safe s cn i syms → b {
     ? == 0 ( nurl_str_starts cn `__` ) { ^ F } {}
     : i fp ( nurl_str_find cn `__fp` )
@@ -111044,13 +111059,33 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     ? == g_libraw_memo 0 { = g_libraw_memo ( nurl_sym_new ) } {}
     : s hit ( nurl_sym_get g_libraw_memo mn )
     ? != 0 ( nurl_str_len hit ) { ^ ( seq hit `0` ) } {}
-    ? | == g_lazy 0 == 0 ( nurl_sym_len2 g_lazy mn `__src` ) { ^ F } {}
+    // (its stored source: a lazy one's, else the signature scan's, which
+    // has every one of a trusted file, wherever it lies in the file —
+    // AGORA-1327)
+    : b inlazy & != 0 g_lazy != 0 ( nurl_sym_len2 g_lazy mn `__src` )
+    ? & ! inlazy | == g_privsrc 0 == 0 ( nurl_sym_len g_privsrc mn ) { ^ F } {}
     // (raw while it is read: a call back into it reads `1`)
     ( nurl_sym_def g_libraw_memo mn `1` )
-    : s src ( nurl_sym_get2 g_lazy mn `__src` )
+    : ~ s src ``
+    : ~ s sfile ``
+    : ~ s lfile ``
+    : ~ i sline 0
+    ? inlazy {
+        = src ( nurl_sym_get2 g_lazy mn `__src` )
+        = sfile ( nurl_sym_get2 g_lazy mn `__file` )
+        = lfile ( nurl_sym_get2 g_lazy mn `__lexfile` )
+        = sline ( nurl_str_to_int ( nurl_sym_get2 g_lazy mn `__line` ) )
+    } {
+        : s ent ( nurl_sym_get g_privsrc mn )
+        : i colon ( nurl_str_find ent `:` )
+        = sline ( nurl_str_to_int ( nurl_str_slice ent 0 colon ) )
+        = src ( nurl_str_slice ent + colon 1 - - ( nurl_str_len ent ) colon 1 )
+        = sfile ( vis_current_src_file )
+        = lfile sfile
+    }
     : s saved_sf ( vis_current_src_file )
-    ( vis_set_current_src_file ( nurl_sym_get2 g_lazy mn `__file` ) )
-    : i lx ( nurl_lex_new_at src ( nurl_sym_get2 g_lazy mn `__lexfile` ) ( nurl_str_to_int ( nurl_sym_get2 g_lazy mn `__line` ) ) )
+    ( vis_set_current_src_file sfile )
+    : i lx ( nurl_lex_new_at src lfile sline )
     : b raw ( __lib_body_raw lx syms )
     ( nurl_lex_free lx )
     ( vis_set_current_src_file saved_sf )
@@ -111330,7 +111365,14 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // memory: AGORA-1114.)
     : i __lsf_saved g_lib_safe
     = g_lib_safe 0
-    ? & == 0 g_in_unsafe ( bck_unsafe_ctx ) { = g_lib_safe ? ( __lib_body_raw lex syms ) 0 1 } {}
+    ? & == 0 g_in_unsafe ( bck_unsafe_ctx ) {
+        // (AGORA-1327: a trusted file's private helper whose answer
+        // __priv_helper_safe already read off this same source, for a caller
+        // earlier in its file: that answer, not a second scan)
+        // (the memo holds only trusted files' private names: a hit is one)
+        : s __lrm ? & != 0 g_libraw_memo != 0 ( nurl_str_starts fname `__` ) ( nurl_sym_get g_libraw_memo fname ) ``
+        ? != 0 ( nurl_str_len __lrm ) { = g_lib_safe ? ( seq __lrm `0` ) 1 0 } { = g_lib_safe ? ( __lib_body_raw lex syms ) 0 1 }
+    } {}
     // (AGORA-1332: the answer, for a call of it from safe library code,
     // __priv_helper_safe)
     ? & != 0 ( nurl_str_starts fname `__` ) ( bck_trusted_file ( vis_current_src_file ) ) {
@@ -132009,6 +132051,13 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             // seen, which gen_call later consults to enforce visibility.
                             ( vis_record_fn fname decl_pub )
                             ( nurl_sym_def g_fn_link_sources fname `1` )
+                            // (AGORA-1327) a trusted file's file-private
+                            // function: where its source starts, kept with
+                            // its end, below, where its body is stepped over
+                            // (__priv_src_note), for __priv_helper_safe
+                            : ~ i __psrc -1
+                            ? != 0 ( nurl_str_len fname_raw_scan ) { ? ( bck_trusted_file ( vis_current_src_file ) ) { = __psrc ( nurl_lex_cur_start lex ) } {} } {}
+                            : i __pline ( nurl_lex_line lex )
                             ? decl_unsafe {
                                 ? == g_unsafe_fns 0 { = g_unsafe_fns ( nurl_sym_new ) } {}
                                 ( nurl_sym_def g_unsafe_fns fname `1` )
@@ -132152,7 +132201,8 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     // (A generic hook — `Set_drop [A]` — is instantiated by
                                     // the late emitters: what it calls must be reached.)
                                     ? ( __lazy_is_root fname F ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {}
-                                    ? ! ( __lazy_collect_past lex fname ) { ( skip_balanced lex ) } {} }
+                                    ? ! ( __lazy_collect_past lex fname ) { ( skip_balanced lex ) } {}
+                                    ? >= __psrc 0 { ( __priv_src_note fname lex __psrc __pline ) } {} }
                                 { ( die_pos lex template_line template_col ( nurl_str_cat3
                                     `a generic function declaration continues with its body — '@ ` fname
                                     ` [ … ] … → <type> { … }'. This one has no '{', so the declaration after it would be read as its body.` ) ) }
@@ -132307,7 +132357,10 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                 ? | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_share` ) {
                                     ( __lazy_collect lex fname )
                                     ( scan_skip_drop_body lex syms fname )
-                                } { ? ! ( __lazy_collect_past lex fname ) { ( skip_balanced lex ) } {} }
+                                } {
+                                    ? ! ( __lazy_collect_past lex fname ) { ( skip_balanced lex ) } {}
+                                    ? >= __psrc 0 { ( __priv_src_note fname lex __psrc __pline ) } {}
+                                }
                             }
                         }
                         { ( skip_balanced lex ) }

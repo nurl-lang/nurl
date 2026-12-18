@@ -5322,7 +5322,10 @@ $ `coreir.nu`
         = x ( __xf t x )
         ^ ( __ok ( __new_s m t x `.new .int` rest ) )
     } {}
-    ? & ( __eq f `string_with_cap` ) == n 1 {
+    ? & | ( __eq f `string_with_cap` ) ( __eq f `rand_hex_str` ) == n 1 {
+        // (AGORA-1327: rand_hex_str the same, a fresh String of hex digits
+        // or the panic where the C runtime's CSPRNG fails: an assumed row of
+        // B.summaryTable, over nurl_rand_fill; C.Elab's intrP)
         // (AGORA-1306) an empty string with room for a count of bytes: the
         // count read first (a number: a field's projection, checked live),
         // then the count or size check's panic, or a fresh buffer bound as
@@ -5391,13 +5394,14 @@ $ `coreir.nu`
         }
         ^ ( __ok st )
     } {}
-    ? & | ( __eq f `slice_byte` ) ( __eq f `nurl_str_get` ) == n 2 {
+    ? & | | ( __eq f `slice_byte` ) ( __eq f `nurl_str_get` ) ( __eq f `string_get` ) == n 2 {
         // (AGORA-1015) the byte at an index of the view, or 0 past its end
         // (no panic): the view's read, checked live, then a number the
         // model does not track (B.slice_byte_refines); the index is a number,
         // its operand read first (a field's projection, checked live).
         // (AGORA-1337) nurl_str_get's the same, of a text
-        // (B.nurl_str_get_refines)
+        // (B.nurl_str_get_refines); (AGORA-1327) string_get's of a
+        // String, its length read (B.string_get_refines)
         : Pre pre ( __pre_new )
         : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
@@ -6052,10 +6056,19 @@ $ `coreir.nu`
 // and only read an element at a time (`let x use vb/*`, x a number). The
 // temporaries and bindings so taken, two by two; any other use of either
 // leaves the type untranslated (`type %{ T*, i64 }`). (C.Elab's sliceLits.)
-@ __num_slice_ty s ty → b {
+@ __num_slice_ty TlMod m s ty → b {
     ? ! & ( __sw ty `{ ` ) ( __ew ty `*, i64 }` ) { ^ F } {}
     : String el ( __sl ty 2 -8 )
-    ^ ( __int_ty ( string_data el ) )
+    ^ ( __num_el m ( string_data el ) )
+}
+
+// (AGORA-1343) An element a slice of numbers may have: a number type, or
+// an enum whose variants carry only numbers (`__scalar_enum`) and that
+// has no destructor, which A2 takes for a number, its tag (`__lean_ty`).
+// C.Elab's numElB.
+@ __num_el TlMod m s ty → b {
+    ? ( __int_ty ty ) { ^ T } {}
+    ^ & & ( __sw ty `%` ) ( __scalar_enum m ty ) ! ( __dtor_has m ty )
 }
 
 // (AGORA-1187) The element type of a slice literal's type `{ T*, i64 }`,
@@ -6065,7 +6078,7 @@ $ `coreir.nu`
 @ __lit_slice_el TlMod m inout TlSt t s ty → String {
     ? ! & ( __sw ty `{ ` ) ( __ew ty `*, i64 }` ) { ^ ( string_new ) } {}
     : String el ( __sl ty 2 -8 )
-    ? ( __int_ty ( string_data el ) ) { ^ ( string_from `.int` ) } {}
+    ? ( __num_el m ( string_data el ) ) { ^ ( string_from `.int` ) } {}
     ? | ! ( __sw ( string_data el ) `%` ) < ( __sfields m ( string_data el ) ) 0 { ^ ( string_new ) } {}
     ?? ( __lean_ty m t ( string_data el ) ) {
         T lt → {
@@ -6093,7 +6106,7 @@ $ `coreir.nu`
 // vj/*`, bounds-checked as nurlc checks it). A view, A2's `.slice .int`.
 @ __slice_param_ok TlMod m i q i j → b {
     ? | >= j ( __np m q ) ! ( __vhas m q j ) { ^ F } {}
-    ? | != ( __vkind m q j ) 0 ! ( __num_slice_ty ( __vty m q j ) ) { ^ F } {}
+    ? | != ( __vkind m q j ) 0 ! ( __num_slice_ty m ( __vty m q j ) ) { ^ F } {}
     ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
     : String vlen ( __f1 `v%/length` ( string_data ( __ns j ) ) )
     : String vel ( __f1 `v%/*` ( string_data ( __ns j ) ) )
@@ -6111,7 +6124,7 @@ $ `coreir.nu`
                 ? ! ( __isdig xw ) { ^ F } {}
                 : i x ( __pint xw )
                 ? | ! ( __is_id xw x ) ! ( __vhas m q x ) { ^ F } {}
-                ? ! ( __int_ty ( __vty m q x ) ) { ^ F } {}
+                ? ! ( __num_el m ( __vty m q x ) ) { ^ F } {}
             } {}
             = k + k 1
         }
@@ -6219,7 +6232,7 @@ $ `coreir.nu`
                     ? & > nw 3 & ( __eq ( __wd m p l 0 ) `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = c0 4 = fq ( __mget . m names ( __wd m p l 2 ) ) } {}
                     ? & > nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) { = c0 5 = fq ( __mget . m names ( __wd m p l 3 ) ) } {}
                     ? & & >= c0 0 >= fq 0 >= j c0 {
-                        ? & ! ( __sw ( __file m fq ) `stdlib/` ) & ( __num_slice_ty ( __vtyd m fq - j c0 `` ) ) ( __view_param m fq - j c0 ) { = each T } {}
+                        ? & ! ( __sw ( __file m fq ) `stdlib/` ) & ( __num_slice_ty m ( __vtyd m fq - j c0 `` ) ) ( __view_param m fq - j c0 ) { = each T } {}
                     } {}
                 } {}
                 // (its length, `let x use vb/length`, or an element read into
@@ -6231,7 +6244,7 @@ $ `coreir.nu`
                     ? ! ( __isdig xw ) { ^ -1 } {}
                     : i x ( __pint xw )
                     ? | ! ( __is_id xw x ) ! ( __vhas m p x ) { ^ -1 } {}
-                    ? ! ( __int_ty ( __vty m p x ) ) { ^ -1 } {}
+                    ? ! ( __num_el m ( __vty m p x ) ) { ^ -1 } {}
                 } {}
             } {}
             = j + j 1
@@ -10619,7 +10632,7 @@ $ `coreir.nu`
     ? | | ( __eq f `nurl_is_nan` ) ( __eq f `nurl_is_inf` ) ( __eq f `nurl_str_get` ) { ^ T } {}
     ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
     // (AGORA-1306)
-    ? | | ( __eq f `string_new` ) ( __eq f `string_with_cap` ) ( __eq f `string_eq` ) { ^ T } {}
+    ? | | | | ( __eq f `string_new` ) ( __eq f `string_with_cap` ) ( __eq f `string_eq` ) ( __eq f `string_get` ) ( __eq f `rand_hex_str` ) { ^ T } {}
     ? | | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) { ^ T } {}
     // (AGORA-1329) `vec_get` of numbers (C.Elab's `vgOtherB`: of anything

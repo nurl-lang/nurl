@@ -8,6 +8,7 @@
 //   ( uuid_format bytes )  → String   format 16 bytes to 36-char string
 
 $ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/time.nu`
 
@@ -86,14 +87,17 @@ $ `stdlib/std/time.nu`
 
 // Parse a 36-character UUID string into 16 bytes
 @ uuid_parse s input → ?( Vec u ) {
-    : i len ( nurl_str_len input )
+    // (a view of the text's bytes, measured once: slice_byte reads each
+    // in O(1), bounds-checked, with no raw pointer — AGORA-1327)
+    : ( Slice u ) t ( slice_of_str input )
+    : i len ( slice_len [u] t )
     ? != len 36 { ^ @ ?( Vec u ) { F } } {}
 
     : ( Vec u ) bytes ( vec_with_cap [u] 16 )
     : ~ i i 0
     : ~ i bi 0
     ~ < i 36 {
-        : i c ( nurl_str_at input len i )
+        : i c ( slice_byte t i )
         // Skip dashes at 8, 13, 18, 23
         ? | | | == i 8 == i 13 == i 18 == i 23 {
             ? != c 45 {
@@ -101,7 +105,7 @@ $ `stdlib/std/time.nu`
             } {}
             = i + i 1
         } {
-            : i c2 ( nurl_str_at input len + i 1 )
+            : i c2 ( slice_byte t + i 1 )
 
             : i high ( __uuid_hex_to_int c )
             : i low ( __uuid_hex_to_int c2 )
