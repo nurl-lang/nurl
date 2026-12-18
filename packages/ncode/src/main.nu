@@ -822,6 +822,8 @@ $ `stdlib/core/option.nu`
         ( nurl_print `  ⎿ (not run: stopped from the browser)\n` )
         ( ui_reset . ss ui )
         ( vec_push [Json] . ss msgs ( openai_msg_tool ( string_data id ) `Error: stopped from the browser before this call ran` ) )
+        // (and the browser's transcript has it, as it has every call)
+        ? ( remote_on ) { ( remote_tool ( string_data callln ) ( string_data name ) ( string_data raw ) `not run: stopped from the browser` `stopped from the browser before this call ran` T ) } {}
         ^
     } {}
     // arguments the model wrote: a JSON object, or nothing

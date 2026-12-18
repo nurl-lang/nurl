@@ -659,7 +659,9 @@ $ `stdlib/ext/json.nu`
     : ~ RemState st ( locked_take [RemState] g_rs )
     // (the first from the clock: a session taken up again by another
     // ncode never numbers a turn as one before it did)
-    = . st turn ? == . st turn 0 ( now_ms ) + . st turn 1
+    // (this process's first: the Stops it takes start here — one left
+    // for an earlier process's turns, delivered late, is not its)
+    ? == . st turn 0 { = . st turn ( now_ms ) = . st pushed . st turn } { = . st turn + . st turn 1 }
     // (a Stop of the turn before is done with: the new one begins clear)
     = . st stopped F
     : i t . st turn
@@ -981,7 +983,9 @@ $ `stdlib/ext/json.nu`
         : ~ RemState sq ( locked_take [RemState] g_rs )
         // (any turn from the last the server confirmed hearing of up to
         // this one: a push it took may have had its answer lost)
-        : b mine | < st0 0 & >= st0 . sq pushed <= st0 . sq turn
+        // (and only this session's: one replaced meanwhile — /remote off,
+        // /remote — takes no Stop of the one before)
+        : b mine & & . sq on == . sq gen gen | < st0 0 & >= st0 . sq pushed <= st0 . sq turn
         ? mine { = . sq stopped T } {}
         : i aid . sq ask_id
         ( locked_restore [RemState] g_rs sq )
