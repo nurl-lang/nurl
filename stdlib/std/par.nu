@@ -69,10 +69,14 @@ $ `stdlib/std/channel.nu`
         = l 0
         ~ < l ( vec_len [Thread] ts ) { ?? ( vec_get [Thread] ts l ) { T t → { : i _j ( thread_join t ) } F _ → {} } = l + l 1 }
     }
+    // Collect the results in index order. vec_replace at k takes each
+    // slot's value out in O(1), replacing it with None; vec_remove at 0
+    // would shift every remaining element down, O(n²) for n results
+    // (AGORA-1345 class: the same trap as a set copied per closure).
     : ( Vec B ) out ( vec_with_cap [B] n )
     = k 0
     ~ < k n {
-        ?? ( vec_remove [? B] slots 0 ) { T s → { ?? s { T x → { ( vec_push [B] out x ) } F → {} } } F → {} }
+        ?? ( vec_replace [? B] slots k @ ?B { F } ) { T s → { ?? s { T x → { ( vec_push [B] out x ) } F → {} } } F → {} }
         = k + k 1
     }
     ^ out
