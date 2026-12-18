@@ -1365,12 +1365,12 @@ $ `stdlib/core/slice.nu`
             // to copy), made beside the others
             : b qsa & & . m q4 > . m qkp 0 ( gk_buf_ok . . m q4s qisc )
             : i qold ? qsa * 2 ( gk_buf_len . . m q4s qisc ) 0
-            : i nblk + / cap . m qkp 1
+            : i nblk ? qsa + / cap . m qkp 1 0
             : GkBuf qa ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
             : GkBuf qb ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
             : b qok | ! qsa & ( gk_buf_ok qa ) ( gk_buf_ok qb )
             // the old buffers go when the new ones take their places
-            ? & qok | ! xon >= ( __lm_xc_fit m + ( __lm_mem_free m ) * 4 + oldf qold floor ) floor {
+            ? & qok | ! xon >= ( __lm_xc_fit m ( __lm_mem_free_after m * 4 + oldf qold ) floor ) floor {
                 ? qsa {
                     = . m dev_bytes - . m dev_bytes * 4 qold
                     = . . m q4s qisc qa
@@ -4470,6 +4470,16 @@ $ `stdlib/core/slice.nu`
     // (at least a byte: 0 is a backend that cannot say, to __lm_experts)
     : ~ i left - * cap 1048576 . m dev_bytes
     ? < left 1 { = left 1 } {}
+    ^ ? < left fr left fr
+}
+
+// The same once `gone` more bytes are let go — under NURLLAMA_DEVICE_MIB not
+// clamped: a budget already overspent stays short (negative).
+@ __lm_mem_free_after inout LlmImpl m i gone → i {
+    : i fr + ( gk_mem_free . m kit ) gone
+    : i cap ( __lm_env_int `NURLLAMA_DEVICE_MIB` 0 )
+    ? == cap 0 { ^ fr } {}
+    : i left - * cap 1048576 - . m dev_bytes gone
     ^ ? < left fr left fr
 }
 
@@ -7713,7 +7723,7 @@ $ `stdlib/core/slice.nu`
 // ids[first .. first+count) at pos0…, layer-major (the store's worth of
 // positions at a time); the logits of the last, the MTP block's rows of
 // every chunk when it drafts.
-@ __lm_prefill_lm Llm h ( Vec i ) ids i first i count i pos0 b fill → v {
+@ __lm_prefill_lm Llm h ( Vec i ) ids i first i count i pos0 b fill → b {
     : i pt0 ( monotonic_ns )
     : ~ i cap 0
     : ~ i ld0 0
@@ -7727,7 +7737,10 @@ $ `stdlib/core/slice.nu`
         = ld0 . . m xc loads
         ? roomy {} { ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` ) }
     } )
-    ? roomy {} { ^ } {}
+    ? roomy {} { ^ T } {}
+    // (growth took the room a layer-major pass needs: F, the caller goes
+    // chunk-major)
+    ? < cap 1 { ^ F } {}
     : ~ i off 0
     ~ < off count {
         : i take ? < - count off cap - count off cap
@@ -7742,7 +7755,7 @@ $ `stdlib/core/slice.nu`
                 = . m lm_store ( gk_buf_none GK_F32 )
                 ( __lm_fail `nurllama: the device failed in a layer-major prefill` )
             } )
-            ^
+            ^ T
         } {}
         : ~ i c 0
         ~ < c take {
@@ -7774,6 +7787,7 @@ $ `stdlib/core/slice.nu`
         ( string_push_str vm ` ms` )
         ( nurl_eprintln ( string_data vm ) )
     } {}
+    ^ T
 }
 
 // Prefill: run the whole prompt through the model in chunks, leaving the
@@ -7786,8 +7800,7 @@ $ `stdlib/core/slice.nu`
     : ~ b lm F
     ( __lm_with h \ inout LlmImpl m → v { = lm ( __lm_lm_on m count ) } )
     ? lm {
-        ( __lm_prefill_lm h ids first count pos0 fill )
-        ^
+        ? ( __lm_prefill_lm h ids first count pos0 fill ) { ^ } {}
     } {}
     : ~ i off 0
     ~ < off count {
@@ -8076,8 +8089,7 @@ $ `stdlib/core/slice.nu`
     : ~ b lm F
     ( __lm_with h \ inout LlmImpl m → v { = lm ( __lm_lm_on m n ) } )
     ? lm {
-        ( __lm_prefill_lm h ids 0 n 0 ( __lm_mtp_filling h ) )
-        ^
+        ? ( __lm_prefill_lm h ids 0 n 0 ( __lm_mtp_filling h ) ) { ^ } {}
     } {}
     : ~ i off 0
     ~ < off n {
