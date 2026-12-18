@@ -5511,6 +5511,27 @@ $ `coreir.nu`
         } {}
         ^ ( __ok ( __wrap pre ( string_data st ) ) )
     } {}
+    ? & ( __eq f `slice_index_unquoted` ) == n 3 {
+        // (AGORA-1312) the first index of the view at or past a number
+        // holding a quote, a backslash or a control byte, or -1: as
+        // slice_byte's, the two numbers' operands read first (a field's
+        // projection, checked live), then the view's read, checked live,
+        // then a number the model does not track
+        // (B.slice_index_unquoted_refines; C.Elab's intrSliceP); not
+        // translated in the values mode yet
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `slice_index_unquoted (values)` ) } } {}
+        : Pre pre ( __pre_new )
+        : String _o1 \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
+        : String _o2 \ ( __operand m t ( __opw m t r off 3 n 2 ) T pre )
+        : ~ String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        : s op ( __opw m t r off 3 n 0 )
+        ? ! ( __eq op `c` ) {
+            : i tt ( __fresh t )
+            : String e \ ( __read m t f op fpre )
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+        } {}
+        ^ ( __ok ( __wrap pre ( string_data st ) ) )
+    } {}
     ? & | ( __eq f `nurl_is_nan` ) ( __eq f `nurl_is_inf` ) == n 1 {
         // (AGORA-1310) the runtime's class of a double (isnan, isinf): the
         // number read, then a number the model does not track
@@ -10932,7 +10953,7 @@ $ `coreir.nu`
     // (AGORA-1299) the standard library's `Box T`: `box_new`, `box_get`
     ? | ( __sw f `box_new__` ) ( __sw f `box_get__` ) { ^ T } {}
     ? | | >= ( __host_num f ) 0 ( __host_vec_read f ) ( __eq f `canvas_open` ) { ^ T } {}
-    ^ | ( __eq f `thread_join` ) ( __eq f `slice_byte` )
+    ^ | | ( __eq f `thread_join` ) ( __eq f `slice_byte` ) ( __eq f `slice_index_unquoted` )
 }
 
 // Is `f` the name of a library call the translation makes a construct of

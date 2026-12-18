@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-18
+
+Requires NURL 0.104.0: its `formal/` (the B row `slice_index_unquoted` and its refinement, C.Elab's `intrSliceP`).
+
+### Added
+
+- **`slice_index_unquoted` is a proved primitive** (for AGORA-1312). The translator now takes a call of it as an A2 construct, the form `slice_byte`'s is:
+  - its two numbers' operands are read first;
+  - the view is read, checked live;
+  - a number the model does not track is bound (`B.slice_index_unquoted_refines`; C.Elab's `intrSliceP` mirrors it).
+
+  The JSON parser's scan for a string's end is this call (stdlib/ext/json.nu). It is not translated in the values mode yet.
+
 ## [0.15.0] — 2026-12-18
 
 Requires NURL 0.104.0: its `formal/` (the B rows `string_substr`, `string_to_lower` and `string_to_upper` and their refinements, C.Elab's `intrStringP` and `ownFreshB`).

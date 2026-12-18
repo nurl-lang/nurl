@@ -1719,6 +1719,110 @@ theorem slice_byte_refines : Refines sliceByteForm sliceBytePre sliceByteOp slic
       · rw [ite_eq_right hi]; exact ⟨0, rfl, by omega⟩
   refine ⟨n, _, hop, .more (.letv hk (.expr (.slen hs))) (.one (.scopeIn (.letv hx' (.expr .any)))), hn, rfl⟩
 
+/-- (AGORA-1312) Is byte `b` one a quoted string's body cannot hold as it
+    is: the quote `q` (its low byte), a backslash, or a control byte (below
+    32, unsigned)? -/
+def unqStop (q b : Nat) : Bool := b == q % 256 || b == 92 || b < 32
+
+/-- `slice_index_unquoted`'s scan from index `k`, `f` steps at most: the
+    first index whose byte stops it (`unqStop`), or -1 past the view's end.
+    Each read is a cell of the view's live block (`Heap.load`). -/
+def unqScan (h : Heap A2.Val) (w : VView) (q : Nat) : Nat → Nat → Option Int
+  | 0, _ => some (-1)
+  | f + 1, k =>
+    if k < w.len then
+      match h.load w.blk (w.off + k) with
+      | some (.int n) => if unqStop q (n % 256) then some k else unqScan h w q f (k + 1)
+      | _ => none
+    else some (-1)
+
+/-- `slice_index_unquoted` (`stdlib/core/slice.nu`, AGORA-1312): the first
+    index at or past `fr` whose byte is the quote, a backslash or a control
+    byte, or -1 (`fr` negative or at or past the end, every byte after it
+    passing, the view of a `Vec` with no buffer). Sixteen bytes a step in
+    the library (`nurl_v128_ldn`, which reads no byte past the view and pads
+    with zeros, themselves control bytes): the model reads them one at a
+    time, the same cells and no other. -/
+def sliceIndexUnquoted (h : Heap A2.Val) (vw : Option VView) (fr : Int) (q : Nat) : Option Int :=
+  match vw with
+  | none => some (-1)
+  | some w => if fr < 0 then some (-1) else unqScan h w q w.len fr.toNat
+
+def sliceIndexUnquotedOp (_ : Operands) (s : ViewSt × Int × Nat) : Option Int :=
+  sliceIndexUnquoted s.1.h s.1.vw s.2.1 s.2.2
+
+/-- `slice_byte`'s: the view's elements are numbers. -/
+def sliceIndexUnquotedPre (a : Operands) (m : A2.Mem) (s : ViewSt × Int × Nat) : Prop :=
+  sliceBytePre a m (s.1, 0)
+
+/-- The answer is -1 or an index inside the view at or past `fr`; A2 reads
+    the view and binds a number (`.expr .any`). -/
+def sliceIndexUnquotedPost (a : Operands) (m : A2.Mem) (s : ViewSt × Int × Nat) (r : Int)
+    (res : A2.Res) : Prop :=
+  (r = -1 ∨ (s.2.1 ≤ r ∧ r < s.1.es.length)) ∧
+  ∃ v : Nat, res = .ok ((m.set a.k ⟨false, some (.int s.1.es.length)⟩).set a.x ⟨false, some (.int v)⟩)
+    (.scope a.k (.scope a.x a.rest))
+
+/-- The scan reads only cells of the view, each a number, so it answers. -/
+theorem unqScan_ok {h : Heap A2.Val} {w : VView} {es : List A2.Val} (q : Nat)
+    (hr : VRep h w es) (hint : ∀ e ∈ es, ∃ n, e = A2.Val.int n) :
+    ∀ f k, ∃ r, unqScan h w q f k = some r ∧ (r = -1 ∨ ((k : Int) ≤ r ∧ r < w.len)) := by
+  obtain ⟨hlen, hlive, hsz, hcell⟩ := hr
+  intro f
+  induction f with
+  | zero => intro k; exact ⟨-1, rfl, Or.inl rfl⟩
+  | succ f ih =>
+    intro k
+    unfold unqScan
+    by_cases hk : k < w.len
+    · rw [if_pos hk]
+      have hk' : k < es.length := by omega
+      obtain ⟨n, hn⟩ := hint _ (List.getElem_mem hk')
+      have hld : h.load w.blk (w.off + k) = some (.int n) := by
+        simp only [Heap.load, hlive, true_and]
+        rw [if_pos (by omega), hcell k hk', hn]
+      rw [hld]
+      simp only
+      by_cases hs : unqStop q (n % 256) = true
+      · rw [if_pos hs]; exact ⟨k, rfl, Or.inr ⟨Int.le_refl _, by omega⟩⟩
+      · rw [if_neg hs]
+        obtain ⟨r, hr, hb⟩ := ih (k + 1)
+        refine ⟨r, hr, ?_⟩
+        rcases hb with hb | ⟨h1, h2⟩
+        · exact Or.inl hb
+        · exact Or.inr ⟨by omega, h2⟩
+    · rw [if_neg hk]; exact ⟨-1, rfl, Or.inl rfl⟩
+
+/-- `slice_index_unquoted`, against A2's steps (AGORA-1312). The model
+    reads cells inside the view's live block only, and does not go wrong;
+    its answer is -1 or an index of the view at or past `fr`. The A2 form
+    reads the view (live, where it is typed) and binds a number. -/
+theorem slice_index_unquoted_refines :
+    Refines sliceByteForm sliceIndexUnquotedPre sliceIndexUnquotedOp sliceIndexUnquotedPost := by
+  refine ⟨fun P a m s ⟨⟨hr, hx, hs⟩, hk, hkx, hint⟩ => ?_⟩
+  have hx' : (m.set a.k ⟨false, some (.int s.1.es.length)⟩).st a.x = none := by
+    simp [A2.Mem.set, A2.upd, Ne.symm hkx, hx]
+  obtain ⟨r, hop, hb⟩ : ∃ r, sliceIndexUnquotedOp a s = some r ∧
+      (r = -1 ∨ (s.2.1 ≤ r ∧ r < s.1.es.length)) := by
+    unfold sliceIndexUnquotedOp sliceIndexUnquoted
+    cases hvw : s.1.vw with
+    | none => exact ⟨-1, rfl, Or.inl rfl⟩
+    | some w =>
+      rw [hvw] at hr
+      have hr' : VRep s.1.h w s.1.es := hr
+      simp only
+      by_cases hf : s.2.1 < 0
+      · rw [if_pos hf]; exact ⟨-1, rfl, Or.inl rfl⟩
+      · rw [if_neg hf]
+        obtain ⟨r, hr2, hb⟩ := unqScan_ok s.2.2 hr' hint w.len s.2.1.toNat
+        refine ⟨r, hr2, ?_⟩
+        rcases hb with hb | ⟨h1, h2⟩
+        · exact Or.inl hb
+        · exact Or.inr ⟨by omega, by rw [← hr'.1]; exact h2⟩
+  exact ⟨r, _, hop,
+    .more (.letv hk (.expr (.slen hs))) (.one (.scopeIn (.letv hx' (.expr (A2.Eval.any (n := 0)))))),
+    hb, 0, rfl⟩
+
 /-! ### String refinements (5) -/
 
 /-- `string_from`: a fresh buffer with room for `n + 1` bytes by the growth
@@ -4620,6 +4724,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu: appends distinct source bytes, preserves NUL, at most one realloc (a source that is no literal is read by a statement after this one)", .proved (.of string_push_str_refines)⟩,
   ⟨"slice_byte", false, "(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))", "B.slice_byte_refines", .proved,
     "stdlib/core/slice.nu: the byte at idx inside the view, 0 outside [0, len); no panic", .proved (.of slice_byte_refines)⟩,
+  ⟨"slice_index_unquoted", false, "(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))", "B.slice_index_unquoted_refines", .proved,
+    "stdlib/core/slice.nu: the first index at or past from holding the quote, a backslash or a control byte, or -1; every read inside the view (sixteen bytes a step, none past its end); no panic", .proved (.of slice_index_unquoted_refines)⟩,
   ⟨"string_push_char", false, "(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)", "B.string_push_char_refines", .proved,
     "stdlib/core/string.nu: appends one byte (c % 256), preserves NUL, in place or with one realloc", .proved (.of string_push_char_refines)⟩,
   ⟨"string_free", false, "(seqS (.free s) rest)", "B.string_free_refines", .proved,

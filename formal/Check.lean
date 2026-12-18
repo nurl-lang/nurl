@@ -93,6 +93,7 @@ run_cmd liftTermElabM do
     ("string_data", ``B.stringDataOp), ("string_len", ``B.stringLenOp),
     ("string_push_str", ``B.stringPushStrOp), ("string_push_char", ``B.stringPushCharOp),
     ("slice_byte", ``B.sliceByteOp),
+    ("slice_index_unquoted", ``B.sliceIndexUnquotedOp),
     ("string_free", ``B.stringFreeOp),
     ("string_new", ``B.stringNewOp), ("string_with_cap", ``B.stringWithCapOp),
     ("string_eq", ``B.stringEqOp), ("string_push_int", ``B.stringPushIntOp),
