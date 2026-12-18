@@ -2399,13 +2399,14 @@ else bad "a String's bytes by index (AGORA-1327, certify rc $crc)"; head -3 "$NC
 # (AGORA-1327) uuidgen, the smallest example over library chains: its
 # library functions' bodies read whole (uuid_parse through slice_byte, its
 # private helper safe code wherever it lies in its file; string_get and
-# rand_hex_str rows), so nothing is assumed: every claim proved.
+# rand_hex_str rows), so no function is assumed: every claim proved, the
+# rand_hex_str row over the CSPRNG the one summary still trusted.
 cp examples/uuidgen.nu "$NC/"
 "$C" certify "$NC/uuidgen.nu" "${CA[@]}" > "$NC/uug.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/uug.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/uug.out" && grep -q "M.leak proved" "$NC/uug.out" \
     && grep -q "N.cap proved" "$NC/uug.out" && ! grep -q "assumed: " "$NC/uug.out" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/uuidgen.cert/manifest.json"
-then ok "uuidgen: nothing assumed, every claim proved (AGORA-1327)"
+then ok "uuidgen: no function assumed, every claim proved (AGORA-1327)"
 else bad "uuidgen fully proved (AGORA-1327, certify rc $crc)"; head -3 "$NC/uug.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the

@@ -14,7 +14,7 @@ Requires NURL 0.104.0: its `formal/` (C.Elab's rules below, `B.string_get_refine
 
 ### Changed
 
-- **uuidgen is fully proved** (AGORA-1327): M.safe, M.leak and N.cap proved, nothing assumed, the kernel's own term. Its library functions' bodies are now read whole: `uuid_parse` is safe code (see NURL's changelog), and `string_get` and `rand_hex_str` have their rows. The suite checks it.
+- **uuidgen is proved with no function assumed** (AGORA-1327): M.safe, M.leak and N.cap proved, the kernel's own term. The one premise left is a library summary, `rand_hex_str`'s assumed row over the C runtime's CSPRNG, which the M claims still trust as they trust every summary not proved. Its library functions' bodies are now read whole: `uuid_parse` is safe code (see NURL's changelog), and `string_get` and `rand_hex_str` have their rows. The suite checks it.
 
 ## [0.10.0] — 2026-12-18
 

@@ -8,4 +8,4 @@
 
 ### Added
 
-- **nurl-cert 0.11.0 certifies uuidgen with nothing assumed** (AGORA-1327, for AGORA-1187): every claim proved. `string_get` is a proved library row (`B.string_get_refines`), and `rand_hex_str` an assumed one over the C runtime's CSPRNG.
+- **nurl-cert 0.11.0 certifies uuidgen with no function assumed** (AGORA-1327, for AGORA-1187): every claim proved. `string_get` is a proved library row (`B.string_get_refines`). `rand_hex_str` is an assumed one over the C runtime's CSPRNG, the one summary its M claims still trust.
