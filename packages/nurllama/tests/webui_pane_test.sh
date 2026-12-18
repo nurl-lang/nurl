@@ -177,6 +177,12 @@ probe = """<script>
   // … and its oldest two dropped (first = 2): the same second Q, now first
   api([{ role: "user", content: "Q" }, { role: "assistant", content: "A" }], 2); paneScan();
   rec("k.dropped", g("sppos").textContent);
+  // … a client dropping an earlier turn itself (first stays 0): the
+  // numbers name others now — QQ is found by lining up
+  api([{ role: "user", content: "Q" }, { role: "assistant", content: "A" }, { role: "user", content: "QQ" }, { role: "assistant", content: "AA" }, { role: "user", content: "QQQ" }, { role: "assistant", content: "AAA" }], 0); apiCur = 6; paneScan();
+  paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); rec("d.before", g("sppos").textContent);
+  api([{ role: "user", content: "QQ" }, { role: "assistant", content: "AA" }, { role: "user", content: "QQQ" }, { role: "assistant", content: "AAA" }], 0); paneScan();
+  rec("d.after", g("sppos").textContent + " " + flat(g("spbody")));
   apiCur = null;
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
@@ -249,6 +255,8 @@ want "e.count=2 / 2" "a reply that renders to nothing is still listed"
 want "k.before=3 / 6" "an API session: the second Q browsed to …"
 want "k.after=3 / 4" "… stays the second Q when the history is replaced by a shorter one alike"
 want "k.dropped=1 / 2" "… and when the oldest two are dropped (by the server's message numbers)"
+want "d.before=3 / 6" "a client's history: QQ browsed to …"
+want "d.after=1 / 4 YouQQ" "… stays QQ when the client drops the first turn itself (numbers reused: checked)"
 want "i.before=2 / 3" "pending calls alike without ids, C2 browsed to …"
 want "i.after=1 / 2" "… stays C2 when the oldest is dropped"
 want "f.a=Command · t{   \"k\": 1 }OutputFIRST" "a result in order takes A …"

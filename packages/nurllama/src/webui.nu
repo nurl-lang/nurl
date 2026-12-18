@@ -1252,7 +1252,8 @@
       // (each message's number in the conversation: the server's count of
       // the oldest it left out, then its place — the side panel keeps to
       // an item by it as the oldest go)
-      var sysOff = d.messages.length && (d.messages[0].role === "system" || d.messages[0].role === "developer") ? 1 : 0;
+      // (a leading system message is kept apart, as the server keeps it)
+      var sysOff = d.messages.length && d.messages[0].role === "system" ? 1 : 0;
       d.messages.forEach(function (m, i) { apiMsg(m); paneSeq(i < sysOff ? "s" : "a" + ((d.first || 0) + i - sysOff)); });
       if (d.state !== "live" && d.reply) showReply(addMsg("assistant"), d.reply, d.think_open, false, d.think_tags);
       if (d.state === "no reply") { var nc = addMsg("assistant"); nc.appendChild(el("div", "stats", "(the last request got no reply: the client went away, or the request failed)")); }
@@ -1681,10 +1682,11 @@
         // to it elsewhere is not taken for it; else by its content, the
         // nearest; else where it was)
         var ok = pane.keys[k], key = ok[at], d = -1, best = -1, sq = old[at] ? old[at].seq : undefined;
-        // (by its number when the server gave one: the same message, how
-        // ever the list moved; else by lining the lists up)
-        if (sq !== undefined) for (var u = 0; u < n; u++) if (it[k][u].seq === sq) { best = u; break; }
-        if (best < 0 && sq === undefined) d = paneShift(ok, nk, old, it[k]);
+        // (by its number when the server gave one and the item there is
+        // still it — alike, or grown: a client may drop turns itself, its
+        // numbers then naming others; else by lining the lists up)
+        if (sq !== undefined) for (var u = 0; u < n; u++) if (it[k][u].seq === sq && (nk[u] === key || paneGrew(old[at], it[k][u]))) { best = u; break; }
+        if (best < 0) d = paneShift(ok, nk, old, it[k]);
         if (best >= 0) {} else if (d >= 0 && at - d >= 0 && at - d < n && (nk[at - d] === key || paneGrew(old[at], it[k][at - d]))) best = at - d;
         else for (var j = 0; j < n; j++) if (nk[j] === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
         pane.idx[k] = best >= 0 ? best : Math.min(at, n - 1);
