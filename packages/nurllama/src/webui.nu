@@ -1367,7 +1367,7 @@
       col = addMsg("tool");
       var tf = fold(col, (e.error ? "✗ " : "● ") + e.call + "   ⎿ " + e.text, e.output || e.text, false);
       // (the call whole — ncode 0.6.1 sends it — for the side panel)
-      if (e.args !== undefined) { tf.querySelector("summary").title = e.args + (e.args_more ? NL + "… (" + fmt(e.args_more) + " more characters not sent)" : ""); tf.dataset.name = e.name || ""; }
+      if (e.args !== undefined) { tf.querySelector("summary").title = e.args + (e.args_more ? NL + "… (" + fmt(e.args_more) + " more bytes not sent)" : ""); tf.dataset.name = e.name || ""; }
       return;
     }
     g("chat").appendChild(el("div", "rnote" + (e.t === "error" ? " err" : ""), (e.t === "error" ? "error: " : "") + e.text));
@@ -1580,7 +1580,9 @@
   // an item as itself (an index moves when items before it go)
   function paneKey(x) { return x ? JSON.stringify(x) : ""; }
   function paneScan() {
-    var it = { think: [], tools: [], msgs: [] }, calls = [], byId = {};
+    // (byId without a prototype: a result's id is looked up as given —
+    // "toString" names no call)
+    var it = { think: [], tools: [], msgs: [] }, calls = [], byId = Object.create(null);
     g("chat").querySelectorAll(".msg").forEach(function (m) {
       var role = m.classList.contains("user") ? "user" : m.classList.contains("assistant") ? "assistant" : m.classList.contains("tool") ? "tool" : "";
       var col = m.querySelector(".col"); if (!role || !col) return;

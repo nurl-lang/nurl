@@ -72,6 +72,7 @@ probe = """<script>
   remEv({ t: "tool", call: "run_command(echo one)", name: "run_command", args: JSON.stringify({ command: "echo one" + NL + "echo two" }), text: "one", output: "one" + NL + "two", error: false });
   // a result whose id names no call shown: its own item, not the pending C's
   apiMsg({ role: "tool", tool_call_id: "ZZ", content: "STRAY" });
+  apiMsg({ role: "tool", tool_call_id: "toString", content: "PROTO" });
   remEv({ t: "tool", call: "write_file(big)", name: "write_file", args: "{BIG", args_more: 5000, text: "ok", output: "wrote", error: false });
   var a3 = addMsg("assistant"); var rf = toolFold(a3, "run_command", JSON.stringify({ command: "true" }));
   paneTab("tools");
@@ -81,6 +82,7 @@ probe = """<script>
   paneGo(1); rec("r.C", flat(g("spbody")));
   paneGo(1); rec("r.remote", g("spbody").querySelectorAll(".stext")[0].textContent);
   paneGo(1); rec("r.stray", flat(g("spbody")));
+  paneGo(1); rec("r.proto", flat(g("spbody")));
   paneGo(1); rec("r.big", flat(g("spbody")));
   paneGo(1); rec("r.running", flat(g("spbody")));
   toolDone(rf, "(failed…)", true); paneScan(); rec("r.done", flat(g("spbody")));
@@ -131,7 +133,8 @@ want "r.A=Command · read_file{   \"path\": \"a\" }✗ Output (failed)boom" "API
 want "r.B=Command · read_file{   \"path\": \"b\" }OutputOUT-B" "… and B's output is B's"
 want "r.C=Command · deploy{   \"command\": \"make\",   \"target\": \"staging\" }Output(no result yet)" "another tool's \"command\": its arguments whole"
 want "r.stray=Command · Tool result · 5 characters(none)OutputSTRAY" "a result whose id names no call shown is its own item"
-want "r.big=Command · write_file{BIG … (5,000 more characters not sent)Outputwrote" "arguments ncode cut short say so"
+want "r.proto=Command · Tool result · 5 characters(none)OutputPROTO" "an id like \"toString\" is just an id: its own item"
+want "r.big=Command · write_file{BIG … (5,000 more bytes not sent)Outputwrote" "arguments ncode cut short say so"
 want "r.remote=echo one
 echo two" "an ncode session's command whole, all its lines"
 want "r.running=Command · run_commandtrueOutput(running…)" "a running call's output …"
