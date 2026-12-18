@@ -1,7 +1,7 @@
-ENV	now	2026-12-03T11:48:57Z
+ENV	now	2026-12-18T14:29:31Z
 ENV	host	GitHub Actions ubuntu-latest runner
-ENV	kernel	Linux 7.0.0-1020-azure x86_64
-ENV	cpu	AMD EPYC 7763 64-Core Processor
+ENV	kernel	Linux 7.0.0-1024-azure x86_64
+ENV	cpu	AMD EPYC 9V74 80-Core Processor
 ENV	cpu_vendor	AuthenticAMD
 ENV	cpu_flags	aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq
 ENV	nurl_cpu_mask	none
@@ -9,9 +9,9 @@ ENV	openssl_ia32cap	unset
 ENV	cores	4
 ENV	srv_cores	0-0
 ENV	gen_cores	1-3
-ENV	commit	c22053cb9a5d472767fe91c33a3574d88e32bc75
-ENV	run_url	https://github.com/nurl-lang/nurl/actions/runs/47098520583
-ENV	nurl	v0.97.0-18-gc22053cb9
+ENV	commit	c07add2ec119bf4828877aa124145d97c5531382
+ENV	run_url	https://github.com/nurl-lang/nurl/actions/runs/50314344022
+ENV	nurl	v0.103.0-92-gc07add2ec
 ENV	rust	rustc 1.100.1 (20ddd0171 2026-11-25)
 ENV	mode	full
 ENV	secs	hs=15 lat=5 ka=10 client=6 prim_runs=3
@@ -39,114 +39,114 @@ TIER	HKDF-Expand-Label	sha-ni
 TIER	SHA-256 16 KB	sha-ni
 TIER	AES-128-GCM seal 16 KB	vaes
 TIER	ChaCha20-Poly1305 seal 16 KB	avx2
-P	NURL	X25519 keygen	9612
-P	NURL	X25519 shared	31298
-P	NURL	P-256 ECDH keygen	12801
-P	NURL	P-256 ECDH shared	62290
-P	NURL	ML-KEM-768 encaps	17622
-P	NURL	ECDSA P-256 sign	17550
-P	NURL	ECDSA P-256 verify	67057
-P	NURL	RSA-2048 PSS sign	761207
-P	NURL	HKDF-Expand-Label	135
-P	NURL	SHA-256 16 KB	10388
-P	NURL	AES-128-GCM seal 16 KB	2165
-P	NURL	ChaCha20-Poly1305 seal 16 KB	8429
-P	RUST	X25519 keygen	8704
-P	RUST	X25519 shared	27952
-P	RUST	P-256 ECDH keygen	10406
-P	RUST	P-256 ECDH shared	51247
-P	RUST	ML-KEM-768 encaps	13369
-P	RUST	ECDSA P-256 sign	17679
-P	RUST	ECDSA P-256 verify	57779
-P	RUST	RSA-2048 PSS sign	661968
-P	RUST	HKDF-Expand-Label	294
-P	RUST	SHA-256 16 KB	10333
-P	RUST	AES-128-GCM seal 16 KB	6587
-P	RUST	ChaCha20-Poly1305 seal 16 KB	6920
-P	NURL	X25519 keygen	9608
-P	NURL	X25519 shared	31323
-P	NURL	P-256 ECDH keygen	12861
-P	NURL	P-256 ECDH shared	62242
-P	NURL	ML-KEM-768 encaps	17627
-P	NURL	ECDSA P-256 sign	17528
-P	NURL	ECDSA P-256 verify	66278
-P	NURL	RSA-2048 PSS sign	761846
-P	NURL	HKDF-Expand-Label	135
-P	NURL	SHA-256 16 KB	10387
-P	NURL	AES-128-GCM seal 16 KB	3788
-P	NURL	ChaCha20-Poly1305 seal 16 KB	9992
-P	RUST	X25519 keygen	8890
-P	RUST	X25519 shared	28455
-P	RUST	P-256 ECDH keygen	10287
-P	RUST	P-256 ECDH shared	51324
-P	RUST	ML-KEM-768 encaps	12824
-P	RUST	ECDSA P-256 sign	17547
-P	RUST	ECDSA P-256 verify	57515
-P	RUST	RSA-2048 PSS sign	658579
-P	RUST	HKDF-Expand-Label	290
-P	RUST	SHA-256 16 KB	10334
-P	RUST	AES-128-GCM seal 16 KB	3926
-P	RUST	ChaCha20-Poly1305 seal 16 KB	6926
-P	NURL	X25519 keygen	9595
-P	NURL	X25519 shared	31330
-P	NURL	P-256 ECDH keygen	12865
-P	NURL	P-256 ECDH shared	62483
-P	NURL	ML-KEM-768 encaps	17664
-P	NURL	ECDSA P-256 sign	17569
-P	NURL	ECDSA P-256 verify	67007
-P	NURL	RSA-2048 PSS sign	764230
-P	NURL	HKDF-Expand-Label	136
-P	NURL	SHA-256 16 KB	10382
-P	NURL	AES-128-GCM seal 16 KB	2148
-P	NURL	ChaCha20-Poly1305 seal 16 KB	8181
-P	RUST	X25519 keygen	8700
-P	RUST	X25519 shared	27953
-P	RUST	P-256 ECDH keygen	10326
-P	RUST	P-256 ECDH shared	51138
-P	RUST	ML-KEM-768 encaps	12578
-P	RUST	ECDSA P-256 sign	17642
-P	RUST	ECDSA P-256 verify	57342
-P	RUST	RSA-2048 PSS sign	661423
-P	RUST	HKDF-Expand-Label	299
-P	RUST	SHA-256 16 KB	10338
-P	RUST	AES-128-GCM seal 16 KB	3929
-P	RUST	ChaCha20-Poly1305 seal 16 KB	6940
-M	handshake	ec:x25519:0	NURL	ok=67787 err=0 elapsed_ns=15000000000 bytes=949018 resumed=0 hs_p50_us=7493 hs_p99_us=9057 hs_p999_us=10102 p50_us=14094 p99_us=16174 p999_us=17481 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
-M	handshake	ec:x25519:0	RUST	ok=67570 err=0 elapsed_ns=15000000000 bytes=945980 resumed=0 hs_p50_us=8190 hs_p99_us=10510 hs_p999_us=12497 p50_us=13923 p99_us=20462 p999_us=24726 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
-M	handshake	ec:x25519:1	NURL	ok=80973 err=0 elapsed_ns=15000000000 bytes=1133622 resumed=80849 hs_p50_us=6141 hs_p99_us=7384 hs_p999_us=8840 p50_us=11802 p99_us=13528 p999_us=14461 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
-M	handshake	ec:x25519:1	RUST	ok=75582 err=0 elapsed_ns=15000000000 bytes=1058148 resumed=75299 hs_p50_us=7304 hs_p99_us=9505 hs_p999_us=11769 p50_us=12323 p99_us=18443 p999_us=24156 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
-M	handshake	ec:p256:0	NURL	ok=56586 err=0 elapsed_ns=15000000000 bytes=792204 resumed=0 hs_p50_us=8992 hs_p99_us=11249 hs_p999_us=41661 p50_us=16847 p99_us=19530 p999_us=51561 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
-M	handshake	ec:p256:0	RUST	ok=58387 err=0 elapsed_ns=15000000000 bytes=817418 resumed=0 hs_p50_us=8317 hs_p99_us=10320 hs_p999_us=12128 p50_us=16155 p99_us=24052 p999_us=25067 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
-M	handshake	ec:mlkem:0	NURL	ok=59678 err=0 elapsed_ns=15000000000 bytes=835492 resumed=0 hs_p50_us=8530 hs_p99_us=10353 hs_p999_us=42235 p50_us=15961 p99_us=18262 p999_us=52224 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
-M	handshake	ec:mlkem:0	RUST	ok=60541 err=0 elapsed_ns=15000000000 bytes=847574 resumed=0 hs_p50_us=7987 hs_p99_us=10499 hs_p999_us=42873 p50_us=15460 p99_us=23291 p999_us=51417 srv_cpu_ns=14950000000 srv_cores=1 ktls_tx=0
-M	handshake	rsa:x25519:0	NURL	ok=15086 err=0 elapsed_ns=15000000000 bytes=211204 resumed=0 hs_p50_us=33019 hs_p99_us=46458 hs_p999_us=82053 p50_us=62583 p99_us=71584 p999_us=99630 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
-M	handshake	rsa:x25519:0	RUST	ok=17370 err=0 elapsed_ns=15000000000 bytes=243180 resumed=0 hs_p50_us=27591 hs_p99_us=39275 hs_p999_us=79742 p50_us=54774 p99_us=81863 p999_us=103452 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
-M	latency	ec:x25519:0	NURL	ok=11225 err=0 elapsed_ns=5000000000 bytes=157150 resumed=0 hs_p50_us=346 hs_p99_us=412 hs_p999_us=445 p50_us=428 p99_us=534 p999_us=582 srv_cpu_ns=2530000000 srv_cores=1 ktls_tx=0
-M	latency	ec:x25519:0	RUST	ok=9911 err=0 elapsed_ns=5000000000 bytes=138754 resumed=0 hs_p50_us=384 hs_p99_us=429 hs_p999_us=455 p50_us=516 p99_us=564 p999_us=609 srv_cpu_ns=2890000000 srv_cores=1 ktls_tx=0
-M	latency	ec:x25519:1	NURL	ok=14688 err=0 elapsed_ns=5000000000 bytes=205632 resumed=14687 hs_p50_us=248 hs_p99_us=315 hs_p999_us=338 p50_us=325 p99_us=430 p999_us=452 srv_cpu_ns=2910000000 srv_cores=1 ktls_tx=0
-M	latency	ec:x25519:1	RUST	ok=12682 err=0 elapsed_ns=5000000000 bytes=177548 resumed=12681 hs_p50_us=281 hs_p99_us=345 hs_p999_us=367 p50_us=370 p99_us=478 p999_us=538 srv_cpu_ns=3230000000 srv_cores=1 ktls_tx=0
-M	latency	ec:p256:0	NURL	ok=9313 err=0 elapsed_ns=5000000000 bytes=130382 resumed=0 hs_p50_us=437 hs_p99_us=480 hs_p999_us=523 p50_us=545 p99_us=599 p999_us=666 srv_cpu_ns=2630000000 srv_cores=1 ktls_tx=0
-M	latency	ec:p256:0	RUST	ok=9548 err=0 elapsed_ns=5000000000 bytes=133672 resumed=0 hs_p50_us=412 hs_p99_us=483 hs_p999_us=534 p50_us=504 p99_us=615 p999_us=665 srv_cpu_ns=2750000000 srv_cores=1 ktls_tx=0
-M	latency	ec:mlkem:0	NURL	ok=9136 err=0 elapsed_ns=5000000000 bytes=127904 resumed=0 hs_p50_us=448 hs_p99_us=498 hs_p999_us=547 p50_us=558 p99_us=616 p999_us=677 srv_cpu_ns=2560000000 srv_cores=1 ktls_tx=0
-M	latency	ec:mlkem:0	RUST	ok=9199 err=0 elapsed_ns=5000000000 bytes=128786 resumed=0 hs_p50_us=426 hs_p99_us=496 hs_p999_us=555 p50_us=515 p99_us=630 p999_us=696 srv_cpu_ns=2750000000 srv_cores=1 ktls_tx=0
-M	latency	rsa:x25519:0	NURL	ok=4230 err=0 elapsed_ns=5000000000 bytes=59220 resumed=0 hs_p50_us=1070 hs_p99_us=1138 hs_p999_us=1436 p50_us=1158 p99_us=1262 p999_us=1547 srv_cpu_ns=4200000000 srv_cores=1 ktls_tx=0
-M	latency	rsa:x25519:0	RUST	ok=4556 err=0 elapsed_ns=5000000000 bytes=63784 resumed=0 hs_p50_us=966 hs_p99_us=1307 hs_p999_us=1356 p50_us=1057 p99_us=1437 p999_us=1489 srv_cpu_ns=4220000000 srv_cores=1 ktls_tx=0
-M	records	tls:/1k	NURL	ok=619200 err=0 elapsed_ns=10000000000 bytes=634060800 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1033 p99_us=1171 p999_us=1448 srv_cpu_ns=9960000000 srv_cores=1 ktls_tx=0
-M	records	plain:/1k	NURL	ok=708876 err=0 elapsed_ns=10000000000 bytes=725889024 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=907 p99_us=978 p999_us=1013 srv_cpu_ns=10000000000 srv_cores=1 ktls_tx=0
-M	records	tls:/1k	RUST	ok=550433 err=0 elapsed_ns=10000000000 bytes=563643392 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1209 p99_us=1378 p999_us=1800 srv_cpu_ns=9940000000 srv_cores=1 ktls_tx=0
-M	records	plain:/1k	RUST	ok=717971 err=0 elapsed_ns=10000000000 bytes=735202304 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=916 p99_us=1015 p999_us=1085 srv_cpu_ns=9990000000 srv_cores=1 ktls_tx=0
-M	bulk	aes128	NURL	ok=14670 err=0 elapsed_ns=10000000000 bytes=15382609920 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=584 p99_us=879 p999_us=914 srv_cpu_ns=8270000000 srv_cores=1 ktls_tx=0
-M	bulk	chacha	NURL	ok=9197 err=0 elapsed_ns=10000000000 bytes=9643753472 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1033 p99_us=1313 p999_us=1413 srv_cpu_ns=9490000000 srv_cores=1 ktls_tx=0
-M	bulk	plain	NURL	ok=43016 err=0 elapsed_ns=10000000000 bytes=45105545216 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=211 p99_us=437 p999_us=791 srv_cpu_ns=9250000000 srv_cores=1 ktls_tx=0
-M	bulk	aes128	RUST	ok=14267 err=0 elapsed_ns=10000000000 bytes=14960033792 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=691 p99_us=1103 p999_us=1191 srv_cpu_ns=9260000000 srv_cores=1 ktls_tx=0
-M	bulk	chacha	RUST	ok=10161 err=0 elapsed_ns=10000000000 bytes=10654580736 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=932 p99_us=1443 p999_us=1497 srv_cpu_ns=9370000000 srv_cores=1 ktls_tx=0
-M	bulk	plain	RUST	ok=39222 err=0 elapsed_ns=10000000000 bytes=41127247872 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=220 p99_us=429 p999_us=820 srv_cpu_ns=9180000000 srv_cores=1 ktls_tx=0
-M	bulk	aes128+ktls	NURL	ok=8186 err=0 elapsed_ns=10000000000 bytes=8583643136 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1250 p99_us=1300 p999_us=1370 srv_cpu_ns=6980000000 srv_cores=1 ktls_tx=1
-M	client	full:/	NURL	ok=9159 err=0 elapsed_ns=6000416542 bytes=128226 p50_us=650 p99_us=717 p999_us=902 
-M	client	full:/	RUST	ok=6977 err=0 elapsed_ns=6000262972 bytes=97678 p50_us=850 p99_us=913 p999_us=1009
-M	client	resume:/	NURL	ok=9426 err=0 elapsed_ns=6000577411 bytes=131964 p50_us=634 p99_us=700 p999_us=744 
-M	client	resume:/	RUST	ok=7583 err=0 elapsed_ns=6000094382 bytes=106162 p50_us=781 p99_us=870 p999_us=1120
-M	client	ka:/1k	NURL	ok=92541 err=0 elapsed_ns=6000025248 bytes=94761984 p50_us=62 p99_us=89 p999_us=101 
-M	client	ka:/1k	RUST	ok=67644 err=0 elapsed_ns=6000042591 bytes=69267456 p50_us=85 p99_us=113 p999_us=130
-M	client	ka:/1m	NURL	ok=5335 err=0 elapsed_ns=6000925210 bytes=5594152960 p50_us=1122 p99_us=1176 p999_us=1209 
-M	client	ka:/1m	RUST	ok=4846 err=0 elapsed_ns=6000900880 bytes=5081399296 p50_us=1197 p99_us=1724 p999_us=1790
+P	NURL	X25519 keygen	10675
+P	NURL	X25519 shared	35277
+P	NURL	P-256 ECDH keygen	13272
+P	NURL	P-256 ECDH shared	64825
+P	NURL	ML-KEM-768 encaps	18885
+P	NURL	ECDSA P-256 sign	18241
+P	NURL	ECDSA P-256 verify	72392
+P	NURL	RSA-2048 PSS sign	829158
+P	NURL	HKDF-Expand-Label	149
+P	NURL	SHA-256 16 KB	11750
+P	NURL	AES-128-GCM seal 16 KB	2335
+P	NURL	ChaCha20-Poly1305 seal 16 KB	9600
+P	RUST	X25519 keygen	10008
+P	RUST	X25519 shared	31352
+P	RUST	P-256 ECDH keygen	11470
+P	RUST	P-256 ECDH shared	57015
+P	RUST	ML-KEM-768 encaps	15860
+P	RUST	ECDSA P-256 sign	19589
+P	RUST	ECDSA P-256 verify	64328
+P	RUST	RSA-2048 PSS sign	741894
+P	RUST	HKDF-Expand-Label	306
+P	RUST	SHA-256 16 KB	11678
+P	RUST	AES-128-GCM seal 16 KB	4395
+P	RUST	ChaCha20-Poly1305 seal 16 KB	7935
+P	NURL	X25519 keygen	10543
+P	NURL	X25519 shared	34960
+P	NURL	P-256 ECDH keygen	13280
+P	NURL	P-256 ECDH shared	66244
+P	NURL	ML-KEM-768 encaps	18705
+P	NURL	ECDSA P-256 sign	18309
+P	NURL	ECDSA P-256 verify	71280
+P	NURL	RSA-2048 PSS sign	832935
+P	NURL	HKDF-Expand-Label	149
+P	NURL	SHA-256 16 KB	11748
+P	NURL	AES-128-GCM seal 16 KB	2336
+P	NURL	ChaCha20-Poly1305 seal 16 KB	9590
+P	RUST	X25519 keygen	10048
+P	RUST	X25519 shared	31090
+P	RUST	P-256 ECDH keygen	11478
+P	RUST	P-256 ECDH shared	56692
+P	RUST	ML-KEM-768 encaps	15839
+P	RUST	ECDSA P-256 sign	19643
+P	RUST	ECDSA P-256 verify	64380
+P	RUST	RSA-2048 PSS sign	741672
+P	RUST	HKDF-Expand-Label	306
+P	RUST	SHA-256 16 KB	11670
+P	RUST	AES-128-GCM seal 16 KB	4386
+P	RUST	ChaCha20-Poly1305 seal 16 KB	7941
+P	NURL	X25519 keygen	10554
+P	NURL	X25519 shared	34965
+P	NURL	P-256 ECDH keygen	13589
+P	NURL	P-256 ECDH shared	64762
+P	NURL	ML-KEM-768 encaps	18811
+P	NURL	ECDSA P-256 sign	18266
+P	NURL	ECDSA P-256 verify	71530
+P	NURL	RSA-2048 PSS sign	828385
+P	NURL	HKDF-Expand-Label	150
+P	NURL	SHA-256 16 KB	11750
+P	NURL	AES-128-GCM seal 16 KB	2339
+P	NURL	ChaCha20-Poly1305 seal 16 KB	9645
+P	RUST	X25519 keygen	9966
+P	RUST	X25519 shared	31251
+P	RUST	P-256 ECDH keygen	11460
+P	RUST	P-256 ECDH shared	56651
+P	RUST	ML-KEM-768 encaps	15930
+P	RUST	ECDSA P-256 sign	19612
+P	RUST	ECDSA P-256 verify	64003
+P	RUST	RSA-2048 PSS sign	740025
+P	RUST	HKDF-Expand-Label	307
+P	RUST	SHA-256 16 KB	11685
+P	RUST	AES-128-GCM seal 16 KB	4384
+P	RUST	ChaCha20-Poly1305 seal 16 KB	7908
+M	handshake	ec:x25519:0	NURL	ok=73873 err=0 elapsed_ns=15000000000 bytes=1034222 resumed=0 hs_p50_us=6898 hs_p99_us=8403 hs_p999_us=9616 p50_us=12911 p99_us=14930 p999_us=16524 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
+M	handshake	ec:x25519:0	RUST	ok=72054 err=0 elapsed_ns=15000000000 bytes=1008756 resumed=0 hs_p50_us=7667 hs_p99_us=9982 hs_p999_us=12077 p50_us=12980 p99_us=19107 p999_us=25094 srv_cpu_ns=14950000000 srv_cores=1 ktls_tx=0
+M	handshake	ec:x25519:1	NURL	ok=88656 err=0 elapsed_ns=15000000000 bytes=1241184 resumed=88550 hs_p50_us=5628 hs_p99_us=6701 hs_p999_us=7298 p50_us=10757 p99_us=12238 p999_us=12815 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
+M	handshake	ec:x25519:1	RUST	ok=80379 err=0 elapsed_ns=15000000000 bytes=1125306 resumed=80197 hs_p50_us=6879 hs_p99_us=8776 hs_p999_us=9574 p50_us=11566 p99_us=17130 p999_us=19282 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
+M	handshake	ec:p256:0	NURL	ok=60382 err=0 elapsed_ns=15000000000 bytes=845348 resumed=0 hs_p50_us=8430 hs_p99_us=10682 hs_p999_us=12010 p50_us=15749 p99_us=18407 p999_us=19280 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
+M	handshake	ec:p256:0	RUST	ok=59712 err=0 elapsed_ns=15000000000 bytes=835968 resumed=0 hs_p50_us=8122 hs_p99_us=10890 hs_p999_us=43706 p50_us=15796 p99_us=23508 p999_us=52023 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
+M	handshake	ec:mlkem:0	NURL	ok=62058 err=0 elapsed_ns=15000000000 bytes=868812 resumed=0 hs_p50_us=8208 hs_p99_us=10151 hs_p999_us=44231 p50_us=15320 p99_us=17673 p999_us=52670 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
+M	handshake	ec:mlkem:0	RUST	ok=61865 err=0 elapsed_ns=15000000000 bytes=866110 resumed=0 hs_p50_us=7840 hs_p99_us=10555 hs_p999_us=12277 p50_us=15147 p99_us=22615 p999_us=23686 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
+M	handshake	rsa:x25519:0	NURL	ok=14186 err=0 elapsed_ns=15000000000 bytes=198604 resumed=0 hs_p50_us=35693 hs_p99_us=50156 hs_p999_us=86028 p50_us=66797 p99_us=75918 p999_us=102954 srv_cpu_ns=14970000000 srv_cores=1 ktls_tx=0
+M	handshake	rsa:x25519:0	RUST	ok=15822 err=0 elapsed_ns=15000000000 bytes=221508 resumed=0 hs_p50_us=30251 hs_p99_us=46442 hs_p999_us=56362 p50_us=59925 p99_us=89103 p999_us=109070 srv_cpu_ns=14960000000 srv_cores=1 ktls_tx=0
+M	latency	ec:x25519:0	NURL	ok=11172 err=0 elapsed_ns=5000000000 bytes=156408 resumed=0 hs_p50_us=356 hs_p99_us=416 hs_p999_us=447 p50_us=431 p99_us=525 p999_us=551 srv_cpu_ns=2560000000 srv_cores=1 ktls_tx=0
+M	latency	ec:x25519:0	RUST	ok=9981 err=0 elapsed_ns=5000000000 bytes=139734 resumed=0 hs_p50_us=396 hs_p99_us=434 hs_p999_us=463 p50_us=505 p99_us=547 p999_us=581 srv_cpu_ns=2830000000 srv_cores=1 ktls_tx=0
+M	latency	ec:x25519:1	NURL	ok=14892 err=0 elapsed_ns=5000000000 bytes=208488 resumed=14891 hs_p50_us=246 hs_p99_us=310 hs_p999_us=333 p50_us=321 p99_us=410 p999_us=442 srv_cpu_ns=2910000000 srv_cores=1 ktls_tx=0
+M	latency	ec:x25519:1	RUST	ok=14290 err=0 elapsed_ns=5000000000 bytes=200060 resumed=14289 hs_p50_us=255 hs_p99_us=319 hs_p999_us=349 p50_us=341 p99_us=428 p999_us=466 srv_cpu_ns=3160000000 srv_cores=1 ktls_tx=0
+M	latency	ec:p256:0	NURL	ok=9204 err=0 elapsed_ns=5000000000 bytes=128856 resumed=0 hs_p50_us=443 hs_p99_us=498 hs_p999_us=984 p50_us=543 p99_us=605 p999_us=1127 srv_cpu_ns=2590000000 srv_cores=1 ktls_tx=0
+M	latency	ec:p256:0	RUST	ok=8909 err=0 elapsed_ns=5000000000 bytes=124726 resumed=0 hs_p50_us=456 hs_p99_us=493 hs_p999_us=514 p50_us=568 p99_us=606 p999_us=644 srv_cpu_ns=2790000000 srv_cores=1 ktls_tx=0
+M	latency	ec:mlkem:0	NURL	ok=9040 err=0 elapsed_ns=5000000000 bytes=126560 resumed=0 hs_p50_us=464 hs_p99_us=510 hs_p999_us=540 p50_us=565 p99_us=614 p999_us=660 srv_cpu_ns=2500000000 srv_cores=1 ktls_tx=0
+M	latency	ec:mlkem:0	RUST	ok=8665 err=0 elapsed_ns=5000000000 bytes=121310 resumed=0 hs_p50_us=477 hs_p99_us=516 hs_p999_us=577 p50_us=588 p99_us=631 p999_us=714 srv_cpu_ns=2750000000 srv_cores=1 ktls_tx=0
+M	latency	rsa:x25519:0	NURL	ok=3992 err=0 elapsed_ns=5000000000 bytes=55888 resumed=0 hs_p50_us=1145 hs_p99_us=1229 hs_p999_us=1535 p50_us=1231 p99_us=1338 p999_us=1647 srv_cpu_ns=4250000000 srv_cores=1 ktls_tx=0
+M	latency	rsa:x25519:0	RUST	ok=4227 err=0 elapsed_ns=5000000000 bytes=59178 resumed=0 hs_p50_us=1075 hs_p99_us=1424 hs_p999_us=1452 p50_us=1185 p99_us=1537 p999_us=1595 srv_cpu_ns=4260000000 srv_cores=1 ktls_tx=0
+M	records	tls:/1k	NURL	ok=704191 err=0 elapsed_ns=10000000000 bytes=721091584 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=902 p99_us=1009 p999_us=1052 srv_cpu_ns=9960000000 srv_cores=1 ktls_tx=0
+M	records	plain:/1k	NURL	ok=773380 err=0 elapsed_ns=10000000000 bytes=791941120 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=831 p99_us=903 p999_us=935 srv_cpu_ns=10000000000 srv_cores=1 ktls_tx=0
+M	records	tls:/1k	RUST	ok=698029 err=0 elapsed_ns=10000000000 bytes=714781696 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=924 p99_us=1034 p999_us=1127 srv_cpu_ns=9950000000 srv_cores=1 ktls_tx=0
+M	records	plain:/1k	RUST	ok=798194 err=0 elapsed_ns=10000000000 bytes=817350656 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=812 p99_us=904 p999_us=939 srv_cpu_ns=10000000000 srv_cores=1 ktls_tx=0
+M	bulk	aes128	NURL	ok=12161 err=0 elapsed_ns=10000000000 bytes=12751732736 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=838 p99_us=874 p999_us=950 srv_cpu_ns=8190000000 srv_cores=1 ktls_tx=0
+M	bulk	chacha	NURL	ok=7490 err=0 elapsed_ns=10000000000 bytes=7853834240 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1327 p99_us=1423 p999_us=1482 srv_cpu_ns=7870000000 srv_cores=1 ktls_tx=0
+M	bulk	plain	NURL	ok=35009 err=0 elapsed_ns=10000000000 bytes=36709597184 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=280 p99_us=346 p999_us=775 srv_cpu_ns=9460000000 srv_cores=1 ktls_tx=0
+M	bulk	aes128	RUST	ok=9530 err=0 elapsed_ns=10000000000 bytes=9992929280 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1078 p99_us=1145 p999_us=1173 srv_cpu_ns=9560000000 srv_cores=1 ktls_tx=0
+M	bulk	chacha	RUST	ok=8352 err=0 elapsed_ns=10000000000 bytes=8757706752 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1131 p99_us=1415 p999_us=1488 srv_cpu_ns=9450000000 srv_cores=1 ktls_tx=0
+M	bulk	plain	RUST	ok=35396 err=0 elapsed_ns=10000000000 bytes=37115396096 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=277 p99_us=343 p999_us=773 srv_cpu_ns=9420000000 srv_cores=1 ktls_tx=0
+M	bulk	aes128+ktls	NURL	ok=8268 err=0 elapsed_ns=10000000000 bytes=8669626368 resumed=0 hs_p50_us=0 hs_p99_us=0 hs_p999_us=0 p50_us=1217 p99_us=1254 p999_us=1387 srv_cpu_ns=6580000000 srv_cores=1 ktls_tx=1
+M	client	full:/	NURL	ok=9122 err=0 elapsed_ns=6000577859 bytes=127708 p50_us=655 p99_us=717 p999_us=766 
+M	client	full:/	RUST	ok=6787 err=0 elapsed_ns=6000712089 bytes=95018 p50_us=875 p99_us=921 p999_us=1085
+M	client	resume:/	NURL	ok=9396 err=0 elapsed_ns=6000489655 bytes=131544 p50_us=637 p99_us=689 p999_us=719 
+M	client	resume:/	RUST	ok=7496 err=0 elapsed_ns=6000174180 bytes=104944 p50_us=793 p99_us=835 p999_us=903
+M	client	ka:/1k	NURL	ok=134337 err=0 elapsed_ns=6000026910 bytes=137561088 p50_us=43 p99_us=65 p999_us=71 
+M	client	ka:/1k	RUST	ok=95475 err=0 elapsed_ns=6000043918 bytes=97766400 p50_us=60 p99_us=85 p999_us=94
+M	client	ka:/1m	NURL	ok=5608 err=0 elapsed_ns=6000388487 bytes=5880414208 p50_us=1067 p99_us=1104 p999_us=1154 
+M	client	ka:/1m	RUST	ok=5183 err=0 elapsed_ns=6000890145 bytes=5434769408 p50_us=1149 p99_us=1220 p999_us=1489
