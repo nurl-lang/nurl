@@ -3851,12 +3851,18 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
     let sfx : List Nat := [47, 108, 101, 110, 103, 116, 104]
     let isLen := cs.length ≥ sfx.length && cs.drop (cs.length - sfx.length) == sfx
     let place := if isLen then encB (cs.take (cs.length - sfx.length)) else w
+    -- (a field of its own named `length` is that field: the whole place
+    -- first)
+    match placeTy c w with
+    | some ft =>
+      if intTy ft then do
+        let (pre, x) ← fieldTemp c w
+        pure (pre, .expr (.var x))
+      else M.fail
+    | none =>
     match placeTy c place with
     | some ft =>
-      if !isLen && intTy ft then do
-        let (pre, x) ← fieldTemp c place
-        pure (pre, .expr (.var x))
-      else if isLen && hasSlash place && numSliceB c.cl (wordOf ft) then do
+      if isLen && hasSlash place && numSliceB c.cl (wordOf ft) then do
         let (pre, x) ← fieldTemp c place
         pure (pre, .expr (.len x))
       else M.fail
@@ -4461,9 +4467,8 @@ def asgTerm (c : Ctx) (y : Nat) (more : List W) (pre : List (Nat × Rhs)) (rv : 
 
 /-- `let k r` whose value is returned at once: a literal there is lent,
     never copied (`aggRet`). -/
-def retRhs (c : Ctx) (ws : List W) (k : Nat) : M (List (Nat × Rhs) × Rhs) := do
-  let (pre, rv, _) ← rhsC c ws (some k) false
-  pure (pre, rv)
+def retRhs (c : Ctx) (ws : List W) (k : Nat) : M (List (Nat × Rhs) × Rhs × List (Nat × Rhs × Stmt)) :=
+  rhsC c ws (some k) false
 
 /-- (AGORA-1009) Variable `k` handed to parameter `j` of `callee`: a `: ~`
     cursor over a local owner shares the owner's handle, so handed to a
@@ -6358,10 +6363,12 @@ def goLet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 h2 : W) (more
   match (if atOnce then retAt h1 (rest.dropWhile isLD) else none) with
   | some after => do
     -- `let x r` whose value is returned at once: the result takes `r`
-    let (pre, rv) ← retRhs c (h2 :: more) k
+    -- (AGORA-1187: the copies a literal makes, bound around it, as `letS`
+    -- binds them)
+    let (pre, rv, cps) ← retRhs c (h2 :: more) k
     let d ← M.depth
     let r ← g c false after tail
-    pure (seqS (wrapPre pre (.seq (.assign c.rslot rv) (.exit d))) r)
+    pure (seqS (wrapCopies cps (wrapPre pre (.seq (.assign c.rslot rv) (.exit d)))) r)
   | none => do
     let r ← g c false rest tail
     -- (a destructor value a call hands back is refused, as the

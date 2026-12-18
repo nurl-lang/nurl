@@ -3625,7 +3625,11 @@ $ `coreir.nu`
         // __vty_place; and the length of a field that is a slice of numbers,
         // the struct's own buffer, `__dtor_field_ty`: `.len` of the field
         // lent through the pairs)
-        : b islen & ( __ew w1 `/length` ) has_pre
+        // (a field of its own named `length` is that field: the whole
+        // place first)
+        : !String String wtr ( __vty_place m t w1 )
+        : b wfield ?? wtr { T _y → T F _ → F }
+        : b islen & & ( __ew w1 `/length` ) has_pre ! wfield
         : String place ? islen ( __sl w1 0 -7 ) ( string_from w1 )
         : !String String ptr ( __vty_place m t ( string_data place ) )
         : String pty ?? ptr { T y → y F _ → ( string_new ) }
