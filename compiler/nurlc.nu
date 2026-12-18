@@ -17668,10 +17668,24 @@ unsafe @ eng_byte s w i k → i {
     ^ live
 }
 
-// The loans of the set `want` some value of `st` is or holds: all_loans
-// met with `want`, asked value by value only until every one is found
-// (the values are many in a large function, the loans asked of few).
-@ loans_held_of i st i want → i {
+// Where word `w` is in set `a` (`n` words, ascending), or -1.
+@ __sq_index i a i n i w → i {
+    : ~ i lo 0
+    : ~ i hi n
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i x ( sq_at a mid )
+        ? == x w { ^ mid } {}
+        ? < x w { = lo + mid 1 } { = hi mid }
+    }
+    ^ -1
+}
+
+// A `want` of at most LHO_SMALL loans is asked by __loans_held_of_few:
+// the rest and the found so far are sets, as small as `want`.
+: i LHO_SMALL 16
+
+@ __loans_held_of_few i st i want → i {
     : ~ i left want
     : ~ i found 0
     : ~ i v 0
@@ -17693,6 +17707,63 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = v + v 1
     }
+    ^ found
+}
+
+// The loans of the set `want` some value of `st` is or holds: all_loans
+// met with `want`, asked value by value only until every one is found
+// (the values are many in a large function, the loans asked of few).
+//
+// (The loans found are marked in a vector of this call's own, and
+// only the answer is a set: the walk made each step's rest and found so
+// far a set, kept in the sequence store for the rest of the function — at
+// every scope's end, over every value, O(n²) words a call and O(n³) in a
+// function of n arms each giving a String a new value: 2.1 GB at 1 000,
+// out of memory at 2 000, AGORA-1331. The same values are asked, in the
+// same order, until the same one: the answer is the same set.)
+@ loans_held_of i st i want → i {
+    ? == want 0 { ^ 0 } {}
+    : i nw ( sq_len want )
+    // (A few loans asked of: the sets the walk makes are as small, and
+    // cheaper than a map.)
+    ? <= nw LHO_SMALL { ^ ( __loans_held_of_few st want ) } {}
+    // (found[k]: want's k-th loan is held; a loan is found in `want`, a
+    // set, by halving)
+    : i mark ( wv_new )
+    ( wv_fill mark nw 0 )
+    : ~ i k 0
+    : ~ i left nw
+    : ~ i v 0
+    ~ & != left 0 < v ( st_nv st ) {
+        : i av ( st_av st v )
+        // (a value that is no lend and holds nothing has no loan to ask of)
+        : b some ? | == av 0 == av g_av_none F | != ( av_loans av ) 0 != ( av_held av ) 0
+        ? some {
+            : ~ i mine - ( im_get g_av_all av 0 ) 1
+            ? < mine 0 {
+                = mine ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+                ( im_put g_av_all av + mine 1 )
+            } {}
+            : i mn ( sq_len mine )
+            : ~ i j 0
+            ~ < j mn {
+                : i x ( __sq_index want nw ( sq_at mine j ) )
+                ? >= x 0 { ? == ( wv_at mark x ) 0 { ( wv_put mark x 1 ) = left - left 1 } {} } {}
+                = j + j 1
+            }
+        } {}
+        = v + v 1
+    }
+    // (in the order of `want`, which is a set's: ascending)
+    : i out ( wv_new )
+    = k 0
+    ~ < k nw {
+        ? == ( wv_at mark k ) 1 { ( wv_push out ( sq_at want k ) ) } {}
+        = k + k 1
+    }
+    ( wv_drop mark )
+    : i found ( sq_set_of_wv out )
+    ( wv_drop out )
     ^ found
 }
 
@@ -35008,8 +35079,11 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 // The list rides a symbol-table key, not a global string, so the
 // bookkeeping itself is reclaimed at exit.
 @ mem_defer_new_strings i syms s old_list → v {
+    // (Nothing joined the list since the scope began: nothing to do, and
+    // nothing to copy. Asked of the list in place.)
+    ? ( seq ( __sym_peek syms `__owned_strings__` ) old_list ) { ^ v } {}
     // (A cursor walk, past the words the scope began with.)
-    : s rest ( nurl_sym_get syms `__owned_strings__` )
+    : s rest ( __sym_snapshot syms `__owned_strings__` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p ( __old_words_end rest rest_n old_list )
     ~ < rest_p rest_n {
@@ -43775,8 +43849,10 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
         // Released here for certain: a closure body doing so to one of
         // its captures takes that capture over (gen_closure_expr).
         ? ( str_has_index callee_sink arg_idx ) {
-            : s __cc ( nurl_sym_get syms `__clo_consumed__` )
-            ( nurl_sym_set_deep syms `__clo_consumed__` ( nurl_str_cat3 __cc ` ` bck_arg_val ) )
+            // (Grown in place, wherever the list lives: a copy of it per
+            // closure handed on, interned for the compile, was O(n²) memory,
+            // AGORA-1331. Its readers ask whether a name is a word of it.)
+            ( nurl_sym_append_word syms `__clo_consumed__` bck_arg_val )
             ( __clo_capture_gone syms cg bck_arg_val )
         } {}
         : s uptr ( mem_udrop_ptr_of syms bck_arg_val )
@@ -49697,6 +49773,17 @@ unsafe @ __ty_no_address s ty0 i depth → b {
     ( nurl_print `  ret ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print rv ) ( emit_dbg_eol )
 }
 
+// The value of `name` as a copy of this caller's own, for a snapshot taken
+// before an arm (gen_cond) or a drain at its end that walks a list a
+// function's bindings join: such a list grows in place, and nurl_sym_get
+// hands it out as an interned copy kept for the rest of the compile — at
+// every arm, of every list, O(n²) memory in a function of n owned bindings
+// and n branches (588 MB at 8 000, AGORA-1331). The same text, freed when
+// the caller is done with it.
+@ __sym_snapshot i syms s name → s {
+    ^ ( nurl_str_cat ( __sym_peek syms name ) `` )
+}
+
 unsafe @ gen_cond i lex i syms i cg → s {
     // Scope depth at the `?`: an arm binding deeper than this is local to
     // the arm (mem_arm_hown) — or than the binding the join's value is
@@ -49775,12 +49862,12 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : ~ s old_structs_t ( nurl_str_cat `` `` )
     : ~ s old_user_t ( nurl_str_cat `` `` )
     : ~ s old_slices_t ``
-    : ~ s old_closure_t ( nurl_sym_get syms `__owned_closure_envs__` )
+    : ~ s old_closure_t ( __sym_snapshot syms `__owned_closure_envs__` )
     ? != 0 g_auto_drop_strings
-    { = old_strs_t ( nurl_sym_get syms `__owned_strings__` )
-        = old_structs_t ( nurl_sym_get syms `__owned_struct_fields__` )
-        = old_user_t ( nurl_sym_get syms `__user_drops__` )
-        ? != 0 g_fn_slice_decls { = old_slices_t ( nurl_sym_get syms `__slice_decls__` ) } {}
+    { = old_strs_t ( __sym_snapshot syms `__owned_strings__` )
+        = old_structs_t ( __sym_snapshot syms `__owned_struct_fields__` )
+        = old_user_t ( __sym_snapshot syms `__user_drops__` )
+        ? != 0 g_fn_slice_decls { = old_slices_t ( __sym_snapshot syms `__slice_decls__` ) } {}
         ( nurl_sym_push syms )
     } {}
     ( nurl_sym_def syms `__cur_lbl__` lt )
@@ -50163,12 +50250,12 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : ~ s old_structs_e ( nurl_str_cat `` `` )
     : ~ s old_user_e ( nurl_str_cat `` `` )
     : ~ s old_slices_e ``
-    : ~ s old_closure_e ( nurl_sym_get syms `__owned_closure_envs__` )
+    : ~ s old_closure_e ( __sym_snapshot syms `__owned_closure_envs__` )
     ? != 0 g_auto_drop_strings
-    { = old_strs_e ( nurl_sym_get syms `__owned_strings__` )
-        = old_structs_e ( nurl_sym_get syms `__owned_struct_fields__` )
-        = old_user_e ( nurl_sym_get syms `__user_drops__` )
-        ? != 0 g_fn_slice_decls { = old_slices_e ( nurl_sym_get syms `__slice_decls__` ) } {}
+    { = old_strs_e ( __sym_snapshot syms `__owned_strings__` )
+        = old_structs_e ( __sym_snapshot syms `__owned_struct_fields__` )
+        = old_user_e ( __sym_snapshot syms `__user_drops__` )
+        ? != 0 g_fn_slice_decls { = old_slices_e ( __sym_snapshot syms `__slice_decls__` ) } {}
         ( nurl_sym_push syms )
     } {}
     ( nurl_sym_def syms `__cur_lbl__` le )
@@ -57899,8 +57986,11 @@ unsafe @ mem_path_to_indices s path → s {
 }
 
 @ mem_drop_new_strings i syms i cg s old_list → v {
+    // (Nothing joined the list since the scope began: nothing to do, and
+    // nothing to copy. Asked of the list in place.)
+    ? ( seq ( __sym_peek syms `__owned_strings__` ) old_list ) { ^ v } {}
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
-    : s rest ( nurl_sym_get syms `__owned_strings__` )
+    : s rest ( __sym_snapshot syms `__owned_strings__` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p ( __old_words_end rest rest_n old_list )
     : i first rest_p
@@ -57924,8 +58014,11 @@ unsafe @ mem_path_to_indices s path → s {
 }
 
 @ mem_drop_new_struct_fields i syms i cg s old_list → v {
+    // (Nothing joined the list since the scope began: nothing to do, and
+    // nothing to copy. Asked of the list in place.)
+    ? ( seq ( __sym_peek syms `__owned_struct_fields__` ) old_list ) { ^ v } {}
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
-    : ~ s rest ( nurl_sym_get syms `__owned_struct_fields__` )
+    : ~ s rest ( __sym_snapshot syms `__owned_struct_fields__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
         : s sname ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -57958,9 +58051,12 @@ unsafe @ mem_path_to_indices s path → s {
 // __slice_key: an arm's slice named like an outer one is its own entry.)
 // One a `;` defer keeps back is left to the function's cleanup.
 @ mem_drop_new_slices i syms i cg s old_decls → v {
+    // (Nothing joined the list since the scope began: nothing to do, and
+    // nothing to copy. Asked of the list in place.)
+    ? ( seq ( __sym_peek syms `__slice_decls__` ) old_decls ) { ^ v } {}
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_slice__` )
-    : s owned ( nurl_sym_get syms `__owned_slices__` )
-    : ~ s rest ( nurl_sym_get syms `__slice_decls__` )
+    : s owned ( __sym_snapshot syms `__owned_slices__` )
+    : ~ s rest ( __sym_snapshot syms `__slice_decls__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s key ( str_first_word rest )
         = rest ( str_skip_word rest )
@@ -62111,7 +62207,7 @@ unsafe @ __jt_reg i cg → s {
 // each, at every arm's end, was O(n³) in a function's closure bindings
 // and its branches: 1 000 closures and 1 000 `?`s took 4 s, AGORA-1268.)
 @ mem_drop_new_closure_envs i syms i cg s old_list → v {
-    : s rest ( nurl_sym_get syms `__owned_closure_envs__` )
+    : s rest ( __sym_snapshot syms `__owned_closure_envs__` )
     // (Nothing registered since: nothing to drain, the set as it was.)
     ? ( seq rest old_list ) { ^ v } {}
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_cenv__` )
@@ -64317,6 +64413,9 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 }
 
 @ mem_drop_new_user_drops i syms i cg s old_list → v {
+    // (Nothing joined the list since the scope began: nothing to do, and
+    // nothing to copy. Asked of the list in place.)
+    ? ( seq ( __sym_peek syms `__user_drops__` ) old_list ) { ^ v } {}
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
     // (The list grows at its tail, oldest first: where it still begins with
     // the scope's old list, that head is old entries only, each of which
@@ -64324,7 +64423,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // the old head — in place, a cursor (AGORA-1265). Walked whole, each
     // scope's end searched the old list once per entry of the function's:
     // 0.5 G instructions of nurl-cert's compile.)
-    : s rest ( nurl_sym_get syms `__user_drops__` )
+    : s rest ( __sym_snapshot syms `__user_drops__` )
     : ( Slice u ) restv ( slice_of_str rest )
     : i rest_n ( nurl_str_len rest )
     : i rest_first ( __old_words_end rest rest_n old_list )
@@ -80602,8 +80701,7 @@ unsafe @ __pderiv_note i syms s name s vt i rhs_tt s rhs_val s lend s sx → v {
     ? == lk 1 { ? == aix 0 { ( __drop_base_add g_rpg_me_self ks ) } {} ^ } {}
     ? == lk 2 { ^ } {}
     : s e ( nurl_str_cat4 ks `:` callee ( nurl_str_cat `:` ( nurl_str_int aix ) ) )
-    : s cur ( nurl_sym_get g_drop_edges g_rpg_me_self )
-    ? ! ( str_contains_word cur e ) { ( nurl_sym_def g_drop_edges g_rpg_me_self ? == 0 ( nurl_str_len cur ) ( nurl_str_cat e `` ) ( nurl_str_cat3 cur ` ` e ) ) } {}
+    ? ! ( nurl_sym_has_word g_drop_edges g_rpg_me_self e ) { ( nurl_sym_append_word g_drop_edges g_rpg_me_self e ) } {}
 }
 
 // …and, for a local read out of a parameter (g_pderiv: an element bound
@@ -80681,8 +80779,7 @@ unsafe @ __pderiv_note i syms s name s vt i rhs_tt s rhs_val s lend s sx → v {
     ? == lk 1 { ? == aix 0 { ( __drop_base_add g_clo_cur ks ) } {} ^ T } {}
     ? == lk 2 { ^ T } {}
     : s e ( nurl_str_cat4 ks `:` callee ( nurl_str_cat `:` ( nurl_str_int aix ) ) )
-    : s cur ( nurl_sym_get g_drop_edges g_clo_cur )
-    ? ! ( str_contains_word cur e ) { ( nurl_sym_def g_drop_edges g_clo_cur ? == 0 ( nurl_str_len cur ) ( nurl_str_cat e `` ) ( nurl_str_cat3 cur ` ` e ) ) } {}
+    ? ! ( nurl_sym_has_word g_drop_edges g_clo_cur e ) { ( nurl_sym_append_word g_drop_edges g_clo_cur e ) } {}
     ^ T
 }
 
@@ -118738,8 +118835,11 @@ unsafe @ __clo_nodes_close → v {
                         ( __rpg_edge_push nf k mf k )
                         : s ks ( nurl_str_int k )
                         : s e ( nurl_str_cat4 ks `:` m ( nurl_str_cat `:` ks ) )
-                        : s cur ( nurl_sym_get g_drop_edges nd )
-                        ? ! ( str_contains_word cur e ) { ( nurl_sym_def g_drop_edges nd ? == 0 ( nurl_str_len cur ) ( nurl_str_cat e `` ) ( nurl_str_cat3 cur ` ` e ) ) } {}
+                        // (Asked and grown in place: a copy of the node's edge list
+                        // per edge, interned for the compile, was O(n²) memory in
+                        // the closures handed to one parameter — 148 MB of 4 000
+                        // handed to one `sink`, AGORA-1331.)
+                        ? ! ( nurl_sym_has_word g_drop_edges nd e ) { ( nurl_sym_append_word g_drop_edges nd e ) } {}
                         = k + k 1
                     }
                 }
@@ -121355,7 +121455,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
         : s w ? > wd 0 ( nurl_str_slice w0 0 wd ) ( nurl_str_cat w0 `` )
         ? | ( seq w name ) == 0 ( nurl_sym_len syms w ) { continue } {}
         ? ( seq ( nurl_sym_get2 syms w `__captured_byref` ) `1` ) { ^ T } {}
-        ? & != 0 ( nurl_sym_len2 syms w `__envslot` ) ! ( str_contains_word ( nurl_sym_get syms `__clo_consumed__` ) w ) { ^ T } {}
+        ? & != 0 ( nurl_sym_len2 syms w `__envslot` ) ! ( nurl_sym_has_word syms `__clo_consumed__` w ) { ^ T } {}
     }
     ^ F
 }
@@ -121983,8 +122083,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
 // not what the walk accepts: a second run reads the option as empty
 // (agora #463).
 unsafe @ __clo_payload_taken i syms i cg s name → v {
-    : s cc ( nurl_sym_get syms `__clo_consumed__` )
-    ? ! ( str_contains_word cc name ) { ( nurl_sym_set_deep syms `__clo_consumed__` ( nurl_str_cat3 cc ` ` name ) ) } {}
+    ? ! ( nurl_sym_has_word syms `__clo_consumed__` name ) { ( nurl_sym_append_word syms `__clo_consumed__` name ) } {}
     ( __clo_capture_gone syms cg name )
 }
 
@@ -122042,8 +122141,7 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
 // (gen_env_allocation), and every use of the closure may consume it — a
 // second call is a use after the move (bck_note_closure_caps).
 unsafe @ __clo_take_capture i syms i cg s name → v {
-    : s cc ( nurl_sym_get syms `__clo_consumed__` )
-    ? ! ( str_contains_word cc name ) { ( nurl_sym_set_deep syms `__clo_consumed__` ( nurl_str_cat3 cc ` ` name ) ) } {}
+    ? ! ( nurl_sym_has_word syms `__clo_consumed__` name ) { ( nurl_sym_append_word syms `__clo_consumed__` name ) } {}
     ( __clo_capture_gone syms cg name )
     ? & != g_borrowck 0 ! ( str_contains_word g_closure_consumed name ) {
         = g_closure_consumed ? == 0 ( nurl_str_len g_closure_consumed ) ( nurl_str_cat name `` ) ( nurl_str_cat3 g_closure_consumed ` ` name )
