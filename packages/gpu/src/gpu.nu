@@ -995,7 +995,11 @@ unsafe @ gpu_vmm_trim GpuVmm v i bytes → v {
     : GpuVmmImpl x ( arc_get [GpuVmmImpl] . v a )
     : b _b ( cuda_ctx_bind . x ctx )
     : i _s # i ( cuCtxSynchronize )
-    : i keep / + ? < bytes 0 0 bytes - . x chunk 1 . x chunk
+    // (a boundary at or past the reservation keeps it all; the chunk count
+    // is a ceiling by quotient and remainder — no sum that could wrap)
+    ? >= bytes . x reserved { ^ } {}
+    : i b0 ? < bytes 0 0 bytes
+    : i keep + / b0 . x chunk ? == % b0 . x chunk 0 0 1
     : ~ ( Vec i ) hs ( locked_take [( Vec i )] . x handles )
     ~ > ( vec_len [i] hs ) keep {
         : i k - ( vec_len [i] hs ) 1

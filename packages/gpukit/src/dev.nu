@@ -250,7 +250,10 @@ unsafe @ gk_vbuf_new GpuKit h i n i dtype i chunk → GkBuf {
             : GkMemImpl x ( arc_get [GkMemImpl] . m a )
             : i nb ( _gk_p2 n ( _gk_esz . b dtype ) )
             ? < nb 0 { ^ F } {}
-            ?? . x vmm { T v → { ^ ( gpu_vmm_commit v + - . b dptr . x dptr nb ) } F → { ^ F } }
+            // (the view's offset added: a sum that wraps commits nothing)
+            : i tot + - . b dptr . x dptr nb
+            ? < tot nb { ^ F } {}
+            ?? . x vmm { T v → { ^ ( gpu_vmm_commit v tot ) } F → { ^ F } }
         }
         F → { ^ F }
     }
@@ -265,7 +268,9 @@ unsafe @ gk_vbuf_new GpuKit h i n i dtype i chunk → GkBuf {
             // (an element count whose bytes overflow trims nothing)
             : i nb ( _gk_p2 n ( _gk_esz . b dtype ) )
             ? < nb 0 { ^ } {}
-            ?? . x vmm { T v → { ( gpu_vmm_trim v + - . b dptr . x dptr nb ) } F → {} }
+            : i tot + - . b dptr . x dptr nb
+            ? < tot nb { ^ } {}
+            ?? . x vmm { T v → { ( gpu_vmm_trim v tot ) } F → {} }
         }
         F → {}
     }
