@@ -1249,7 +1249,11 @@
     var c = g("chat"), stick = apiVer < 0 || c.scrollHeight - c.scrollTop - c.clientHeight < 120;
     if (d.messages) {
       c.innerHTML = ""; apiHead = apiBanner(d); c.appendChild(apiHead);
-      d.messages.forEach(apiMsg);
+      // (each message's number in the conversation: the server's count of
+      // the oldest it left out, then its place — the side panel keeps to
+      // an item by it as the oldest go)
+      var sysOff = d.messages.length && (d.messages[0].role === "system" || d.messages[0].role === "developer") ? 1 : 0;
+      d.messages.forEach(function (m, i) { apiMsg(m); paneSeq(i < sysOff ? "s" : "a" + ((d.first || 0) + i - sysOff)); });
       if (d.state !== "live" && d.reply) showReply(addMsg("assistant"), d.reply, d.think_open, false, d.think_tags);
       if (d.state === "no reply") { var nc = addMsg("assistant"); nc.appendChild(el("div", "stats", "(the last request got no reply: the client went away, or the request failed)")); }
       if (d.state === "live") { var lc = addMsg("assistant"); lc.id = "apilive"; }
@@ -1398,7 +1402,7 @@
     var discF = document.activeElement && document.activeElement.id === "remdisc";
     if (d.events) {
       c.innerHTML = ""; remHead = remBanner(d); c.appendChild(remHead);
-      d.events.forEach(remEv);
+      d.events.forEach(function (e, i) { remEv(e); paneSeq("e" + ((d.efirst || 0) + i)); });
       if (!d.events.length) c.appendChild(el("div", "rnote", "Nothing yet: what ncode and you say shows here."));
       remVer = d.events_version;
     } else if (remHead) { var nb = remBanner(d); remHead.replaceWith(nb); remHead = nb; }
@@ -1578,7 +1582,9 @@
   // a remote session
   function paneView() { return remCur !== null ? "r" + remCur : apiCur !== null ? "a" + apiCur : "c" + cur; }
   // an item as itself (an index moves when items before it go)
-  function paneKey(x) { return x ? JSON.stringify(x) : ""; }
+  function paneKey(x) { if (!x) return ""; var c = {}; for (var f in x) if (f !== "seq") c[f] = x[f]; return JSON.stringify(c); }
+  // the message just drawn is number seq of its conversation
+  function paneSeq(seq) { var l = g("chat").lastElementChild; if (l && l.classList.contains("msg") && l.dataset.seq === undefined) l.dataset.seq = seq; }
   // whether item b is item a grown: a reply or thought still streaming
   // that streamed on (the same role, its text as written going on from
   // a's), or a call still waiting whose result came (the same call: its
@@ -1613,10 +1619,14 @@
     g("chat").querySelectorAll(".msg").forEach(function (m) {
       var role = m.classList.contains("user") ? "user" : m.classList.contains("assistant") ? "assistant" : m.classList.contains("tool") ? "tool" : "";
       var col = m.querySelector(".col"); if (!role || !col) return;
+      // (an item's number: its message's, and its place among that
+      // message's items of its kind)
+      var ms = m.dataset.seq, nth = { think: 0, tools: 0, msgs: 0 };
+      function tag(k, x) { if (ms !== undefined) x.seq = ms + "." + (nth[k]++); return x; }
       Array.prototype.forEach.call(col.children, function (c) {
         if (c.matches("details.think")) {
           var tb = c.querySelector(".tbody");
-          if (tb && tb.textContent.trim()) it.think.push({ text: tb.textContent.trim(), live: txt(c.querySelector("summary")).indexOf("Thinking…") === 0 });
+          if (tb && tb.textContent.trim()) it.think.push(tag("think", { text: tb.textContent.trim(), live: txt(c.querySelector("summary")).indexOf("Thinking…") === 0 }));
           return;
         }
         if (c.matches(".body")) {
@@ -1625,7 +1635,7 @@
           // (one still streaming is live: it alone may grow; one that
           // renders to nothing — a lone "---" — is still a reply)
           var raw = c.dataset.raw !== undefined ? c.dataset.raw : c.textContent;
-          if (c.textContent.trim() || raw.trim()) it.msgs.push({ role: role, html: role === "user" ? null : c.innerHTML, text: raw, live: c.classList.contains("cursor") });
+          if (c.textContent.trim() || raw.trim()) it.msgs.push(tag("msgs", { role: role, html: role === "user" ? null : c.innerHTML, text: raw, live: c.classList.contains("cursor") }));
           return;
         }
         if (c.matches(".toolcall")) {
@@ -1633,7 +1643,7 @@
           // — matched by the call's id, else in order)
           var t = paneCall(txt(c.querySelector("b")).split("· ").slice(1).join("· ") || "?", txt(c.querySelector("code")), null, false);
           if (c.dataset.id) t.id = c.dataset.id;
-          it.tools.push(t); calls.push(t); if (c.dataset.id) byId[c.dataset.id] = t; return;
+          tag("tools", t); it.tools.push(t); calls.push(t); if (c.dataset.id) byId[c.dataset.id] = t; return;
         }
         if (c.matches("details.fold")) {
           var sm = c.querySelector("summary"), st = txt(sm), out = txt(c.querySelector(".fbody")), err = st.charAt(0) === "✗";
@@ -1644,7 +1654,7 @@
             var p = c.dataset.id ? byId[c.dataset.id] : calls[0];
             // (taken: out of both, so no result pairs with it again)
             if (p && calls.indexOf(p) >= 0) { calls.splice(calls.indexOf(p), 1); if (p.id) delete byId[p.id]; p.out = out; p.err = err; }
-            else it.tools.push({ name: rs, cmd: "", out: out, err: err });
+            else it.tools.push(tag("tools", { name: rs, cmd: "", out: out, err: err }));
             return;
           }
           var head = st.split("   ⎿ ")[0].slice(2);
@@ -1652,8 +1662,8 @@
           // summary's title; an older ncode's: the call as it wrote it)
           if (sm && sm.title) {
             var pi = head.indexOf("("), nm = c.dataset.name || (pi > 0 ? head.slice(0, pi) : head);
-            it.tools.push(paneCall(nm, sm.title, out, err));
-          } else it.tools.push({ name: "", cmd: head, out: out, err: err });
+            it.tools.push(tag("tools", paneCall(nm, sm.title, out, err)));
+          } else it.tools.push(tag("tools", { name: "", cmd: head, out: out, err: err }));
         }
       });
     });
@@ -1670,8 +1680,12 @@
         // shift the rest: found by lining the lists up, so a copy equal
         // to it elsewhere is not taken for it; else by its content, the
         // nearest; else where it was)
-        var ok = pane.keys[k], key = ok[at], d = paneShift(ok, nk, old, it[k]), best = -1;
-        if (d >= 0 && at - d >= 0 && at - d < n && (nk[at - d] === key || paneGrew(old[at], it[k][at - d]))) best = at - d;
+        var ok = pane.keys[k], key = ok[at], d = -1, best = -1, sq = old[at] ? old[at].seq : undefined;
+        // (by its number when the server gave one: the same message, how
+        // ever the list moved; else by lining the lists up)
+        if (sq !== undefined) for (var u = 0; u < n; u++) if (it[k][u].seq === sq) { best = u; break; }
+        if (best < 0 && sq === undefined) d = paneShift(ok, nk, old, it[k]);
+        if (best >= 0) {} else if (d >= 0 && at - d >= 0 && at - d < n && (nk[at - d] === key || paneGrew(old[at], it[k][at - d]))) best = at - d;
         else for (var j = 0; j < n; j++) if (nk[j] === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
         pane.idx[k] = best >= 0 ? best : Math.min(at, n - 1);
       }

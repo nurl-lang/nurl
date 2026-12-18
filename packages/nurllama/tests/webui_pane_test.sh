@@ -21,7 +21,7 @@ CHROME=""
 for c in google-chrome google-chrome-stable chromium chromium-browser; do command -v "$c" >/dev/null 2>&1 && { CHROME="$c"; break; }; done
 [ -n "$CHROME" ] || { echo "  SKIP (needs Chrome or Chromium)"; exit 0; }
 WORK="$(mktemp -d -t nurllama-pane.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
+trap '[ -n "${KEEP:-}" ] && echo "kept $WORK" || rm -rf "$WORK"' EXIT
 
 python3 - src/webui.nu "$WORK/page.html" <<'PY'
 import sys
@@ -35,6 +35,7 @@ probe = """<script>
   var R = [];
   function rec(k, v) { R.push(k + "=" + v); }
   function flat(n) { return n.textContent.split(NL).join(" "); }
+  try {
   userMsg("list the files");
   var c = addMsg("assistant");
   var th = el("details", "think"); th.appendChild(el("summary", "", "Thoughts")); th.appendChild(el("div", "tbody", "FIRST-THOUGHT")); c.appendChild(th);
@@ -165,10 +166,23 @@ probe = """<script>
   toolBox(f1, { id: "B", function: { name: "t", arguments: JSON.stringify({ k: 2 }) } });
   apiMsg({ role: "tool", content: "FIRST" }); apiMsg({ role: "tool", tool_call_id: "A", content: "AGAIN" }); apiMsg({ role: "tool", content: "FORB" });
   paneTab("tools"); paneGo(-2); rec("f.a", flat(g("spbody"))); paneGo(1); rec("f.b", flat(g("spbody"))); paneGo(1); rec("f.c", flat(g("spbody")));
+  // an API session's history replaced by a shorter one alike
+  // ([Q,A,Q,A,Q,A] → [Q,A,Q,A]): the messages' numbers keep the second Q
+  function api(list, first) { g("chat").innerHTML = ""; list.forEach(function (m, i) { apiMsg(m); paneSeq("a" + (first + i)); }); }
+  cur = null; apiCur = 5;
+  api([{ role: "user", content: "Q" }, { role: "assistant", content: "A" }, { role: "user", content: "Q" }, { role: "assistant", content: "A" }, { role: "user", content: "Q" }, { role: "assistant", content: "A" }], 0);
+  paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); rec("k.before", g("sppos").textContent);
+  api([{ role: "user", content: "Q" }, { role: "assistant", content: "A" }, { role: "user", content: "Q" }, { role: "assistant", content: "A" }], 0); paneScan();
+  rec("k.after", g("sppos").textContent);
+  // … and its oldest two dropped (first = 2): the same second Q, now first
+  api([{ role: "user", content: "Q" }, { role: "assistant", content: "A" }], 2); paneScan();
+  rec("k.dropped", g("sppos").textContent);
+  apiCur = null;
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
   rec("r.other", g("sppos").textContent);
+  } catch (e) { rec("ERROR", e && e.stack ? e.stack.split(NL).slice(0, 3).join(" | ") : String(e)); }
   var pre = document.createElement("pre"); pre.id = "probe"; pre.style.display = "none"; pre.textContent = R.join(NL); document.body.appendChild(pre);
 })();
 </script>
@@ -232,6 +246,9 @@ want "c.after=1 / 2 Command · run_commandlsOutputr2" "finished calls alike: the
 want "h.before=3 / 6" "a history: QQ browsed to …"
 want "h.after=1 / 4 YouQQ" "… stays QQ when the first turn goes (finished messages do not grow)"
 want "e.count=2 / 2" "a reply that renders to nothing is still listed"
+want "k.before=3 / 6" "an API session: the second Q browsed to …"
+want "k.after=3 / 4" "… stays the second Q when the history is replaced by a shorter one alike"
+want "k.dropped=1 / 2" "… and when the oldest two are dropped (by the server's message numbers)"
 want "i.before=2 / 3" "pending calls alike without ids, C2 browsed to …"
 want "i.after=1 / 2" "… stays C2 when the oldest is dropped"
 want "f.a=Command · t{   \"k\": 1 }OutputFIRST" "a result in order takes A …"

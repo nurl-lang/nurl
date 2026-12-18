@@ -614,6 +614,7 @@ $ `weblog.nu`
     : Json o ( __rem_head x ( now_ms ) )
     : b _1 ( json_obj_set o `live` ( json_str_lit ( string_data . x live ) ) )
     : b _2 ( json_obj_set o `think` ( json_str_lit ( string_data . x think ) ) )
+    : b _2f ( json_obj_set o `efirst` ( json_int . x efirst ) )
     ? > . x ask_id 0 {
         : Json a ( json_obj_new )
         : b _3 ( json_obj_set a `id` ( json_int . x ask_id ) )
