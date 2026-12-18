@@ -4190,6 +4190,331 @@ theorem string_push_int_refines :
     · rw [hd'']; simp [upd]
     · simp only [upd]; rw [ite_eq_right hcn]; exact hpc
 
+/-! ### `string_substr` (AGORA-1187) -/
+
+/-- Where `string_substr` starts its copy (`stdlib/core/string.nu`): `from`
+    held into `[0, slen]`. -/
+def substrStart (slen : Nat) (fr : Int) : Nat := min (max fr 0).toNat slen
+
+/-- How many bytes `string_substr` copies: `len` held into
+    `[0, slen - start]` (the room left after the start, so `start + n`
+    never passes the length). -/
+def substrLen (slen : Nat) (fr ln : Int) : Nat := min (max ln 0).toNat (slen - substrStart slen fr)
+
+theorem substr_fits (slen : Nat) (fr ln : Int) :
+    substrStart slen fr + substrLen slen fr ln ≤ slen := by
+  unfold substrLen substrStart; omega
+
+/-- The state of `string_substr`: the source string (its heap, block map,
+    control block and bytes) and the two numbers its caller hands it. -/
+structure SubstrSt where
+  str : StrSt
+  fr : Int
+  ln : Int
+
+/-- The bytes `string_substr` copies. -/
+def SubstrSt.part (s : SubstrSt) : List Nat :=
+  (s.str.bs.drop (substrStart s.str.bs.length s.fr)).take (substrLen s.str.bs.length s.fr s.ln)
+
+/-- The window's `i`-th byte is the string's byte at the start plus `i`. -/
+theorem part_get (s : SubstrSt) (i : Nat) (hi : i < s.part.length) :
+    s.part[i] = s.str.bs[substrStart s.str.bs.length s.fr + i]'(by
+      have := substr_fits s.str.bs.length s.fr s.ln
+      have : s.part.length ≤ substrLen s.str.bs.length s.fr s.ln := by
+        unfold SubstrSt.part; simp only [List.length_take]; omega
+      omega) := by
+  simp only [SubstrSt.part, List.getElem_take, List.getElem_drop]
+
+def stringSubstrPre (a : Operands) (m : A2.Mem) (s : SubstrSt) : Prop :=
+  m.st a.x = none ∧ SimS s.str.ψ m.alloc m.nid s.str.h s.str.st ∧ SRep s.str.h s.str.rv s.str.bs
+
+/-- `string_substr` (`stdlib/core/string.nu`): the window held into the
+    string's length, then a fresh buffer with room for it and its NUL
+    (`_vec_with_room`), its bytes copied from the string's buffer at the
+    start (`nurl_memcpy`) and sealed: `string_from`'s run over the window
+    (`stringFrom`). -/
+def stringSubstrOp (_ : Operands) (s : SubstrSt) : Option (Heap Nat × RVec) :=
+  match s.str.rv.data with
+  | none => none
+  | some d => stringFrom s.str.h d (substrStart s.str.bs.length s.fr)
+      (substrLen s.str.bs.length s.fr s.ln)
+
+def stringSubstrPost (a : Operands) (m : A2.Mem) (s : SubstrSt) (r : Heap Nat × RVec)
+    (res : A2.Res) : Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
+                       nid := m.nid + 2 } : A2.Mem).set a.x
+              ⟨true, some (.node .int m.nid (m.nid + 1) [])⟩) (.scope a.x a.rest) ∧
+  SimS (upd s.str.ψ (m.nid + 1) (some s.str.h.nid))
+    (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.str.st ∧
+  SRel (upd s.str.ψ (m.nid + 1) (some s.str.h.nid)) r.1 r.2 m.nid (m.nid + 1) s.part ∧
+  SRep r.1 s.str.rv s.str.bs
+
+/-- `string_substr`, against A2's step (AGORA-1187).  A2 makes an empty node
+    of numbers with two fresh addresses, as for `string_from`; the model
+    copies the window's bytes out of the string's buffer, every read inside
+    it (the window ends at the length at most, below the capacity), into a
+    fresh block sealed with a NUL.  The source string is as it was: what it
+    represents (`SRep`) holds of the heap the call leaves. -/
+theorem string_substr_refines :
+    Refines (fun a => .letv a.x (.new .int) a.rest) stringSubstrPre stringSubstrOp
+      stringSubstrPost := by
+  refine ⟨fun P a m s ⟨hx, hs, hrep⟩ => ?_⟩
+  obtain ⟨⟨hlen, hcap, hdat⟩, hlc, d, hdd, hnul⟩ := hrep
+  rw [hdd] at hdat
+  obtain ⟨hlive, hsize, hcell⟩ := hdat
+  have hfit := substr_fits s.str.bs.length s.fr s.ln
+  have hpl : s.part.length = substrLen s.str.bs.length s.fr s.ln := by
+    unfold SubstrSt.part; simp only [List.length_take, List.length_drop]; omega
+  obtain ⟨h', v', he, hr', _, hd0, ⟨hl0, hn0⟩, hlsb, hcsb, hssb⟩ :=
+    string_from_agree (m := { m with alloc := s.str.h.live, nid := s.str.h.nid }) ⟨rfl, rfl⟩
+      (src := s.part) (so := substrStart s.str.bs.length s.fr)
+      (simS_wf hs) hlive (by rw [hpl, hsize]; omega)
+      (fun i hi => by
+        rw [hcell _ (by rw [hpl] at hi; omega), part_get s i hi])
+  have hop : stringSubstrOp a s = some (h', v') := by
+    unfold stringSubstrOp; rw [hdd]; rw [← hpl]; exact he
+  have hd : v'.data = some s.str.h.nid := hd0
+  have hl : h'.live = upd s.str.h.live s.str.h.nid true := hl0.symm
+  have hn : h'.nid = s.str.h.nid + 1 := hn0.symm
+  have hfresh := st_fresh hs.2
+  -- A2's two addresses, then the model's block for the second
+  have h1 : Sim s.str.ψ (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.str.h.mask s.str.st) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  have h2 := h1.allocB (d := m.nid + 1) (h' := h'.mask s.str.st) (by simp [A2.upd])
+    (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+  refine ⟨(h', v'), _, hop, .one (.letv hx (.new (Or.inl rfl))), rfl, ⟨h2, fun b hb => ?_⟩,
+    ⟨hr', ?_, ?_, by omega⟩, ⟨⟨hlen, hcap, ?_⟩, hlc, d, hdd, by rw [hcsb]; exact hnul⟩⟩
+  · show b < h'.nid
+    have := hs.2 b hb; omega
+  · rw [hd]; simp [upd]
+  · simp only [upd]; rw [ite_eq_right (by omega)]; exact hs.1.fresh (Nat.le_refl _)
+  · rw [hdd]
+    exact ⟨hlsb, by rw [hssb]; exact hsize, fun i hi => by rw [hcsb]; exact hcell i hi⟩
+
+/-! ### `string_to_lower` and `string_to_upper` (AGORA-1187) -/
+
+/-- `copyAt` with each byte mapped by `f` as it is stored. -/
+def mapAt (f : Nat → Nat) (h : Heap Nat) (b o d p : Nat) : Nat → Option (Heap Nat)
+  | 0 => some h
+  | n + 1 =>
+    match mapAt f h b o d p n with
+    | none => none
+    | some h1 =>
+      match h1.load b (o + n) with
+      | none => none
+      | some y => h1.store d (p + n) (f y)
+
+theorem mapAt_ok {f : Nat → Nat} {h : Heap Nat} {b o d p : Nat} (hbd : b ≠ d)
+    (hlb : h.live b = true) (hld : h.live d = true) : ∀ n, o + n ≤ h.size b → p + n ≤ h.size d →
+    (∀ k, k < n → (h.cell b (o + k)).isSome) →
+    ∃ h', mapAt f h b o d p n = some h' ∧ h'.live = h.live ∧ h'.size = h.size ∧ h'.nid = h.nid ∧
+      (∀ c, c ≠ d → h'.cell c = h.cell c) ∧
+      ∀ j, h'.cell d j = if p ≤ j ∧ j < p + n then (h.cell b (o + (j - p))).map f
+        else h.cell d j := by
+  intro n
+  induction n with
+  | zero =>
+    intro _ _ _
+    exact ⟨h, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun j => by rw [ite_eq_right (by omega)]⟩
+  | succ n ih =>
+    intro hb hd hc
+    obtain ⟨h1, he, hlv, hsz, hn, hoth, hcell⟩ := ih (by omega) (by omega) (fun k hk => hc k (by omega))
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (hc n (by omega))
+    have hy1 : h1.cell b (o + n) = some y := by rw [hoth b hbd]; exact hy
+    have hload : h1.load b (o + n) = some y := by
+      simp only [Heap.load, hlv, hsz, hlb, true_and]; rw [ite_eq_left (by omega)]; exact hy1
+    have hin : h1.live d = true ∧ p + n < h1.size d := ⟨by rw [hlv]; exact hld, by rw [hsz]; omega⟩
+    refine ⟨{ h1 with cell := upd h1.cell d (upd (h1.cell d) (p + n) (some (f y))) }, ?_, hlv, hsz,
+      hn, ?_, ?_⟩
+    · simp only [mapAt, he, hload, Heap.store, hin, and_self, ↓reduceIte]
+    · intro c hc'
+      show (upd h1.cell d _) c = h.cell c
+      simp only [upd, ite_eq_right hc']; exact hoth c hc'
+    · intro j
+      show (upd h1.cell d (upd (h1.cell d) (p + n) (some (f y)))) d j = _
+      simp only [upd, ↓reduceIte]
+      by_cases hjn : j = p + n
+      · subst hjn; rw [ite_eq_left rfl, ite_eq_left (by omega)]
+        have : o + (p + n - p) = o + n := by omega
+        rw [this, hy]; rfl
+      · rw [ite_eq_right hjn, hcell j]
+        by_cases hj : p ≤ j ∧ j < p + n
+        · rw [ite_eq_left hj, ite_eq_left (by omega)]
+        · rw [ite_eq_right hj, ite_eq_right (by omega)]
+
+/-- `string_from`'s run with each byte mapped by `f`: a fresh buffer of
+    `growCap 0 (n + 1)` cells, the `n` bytes at `(sb, so)` stored through
+    `f`, and the NUL at `n`. -/
+def stringMap (f : Nat → Nat) (h : Heap Nat) (sb so n : Nat) : Option (Heap Nat × RVec) :=
+  let (h1, d) := h.alloc (growCap 0 (n + 1))
+  match mapAt f h1 sb so d 0 n with
+  | none => none
+  | some h2 => (h2.store d n 0).map fun h3 => (h3, ⟨some d, n, growCap 0 (n + 1)⟩)
+
+theorem string_map_agree {f : Nat → Nat} {m : A2.Mem} {h : Heap Nat} {src : List Nat} {sb so : Nat}
+    (ha : Agree2 m h) (hw : h.WF) (hsb : h.live sb = true)
+    (hsz : so + src.length ≤ h.size sb)
+    (hsc : ∀ i (hi : i < src.length), h.cell sb (so + i) = some src[i]) :
+    ∃ h' v', stringMap f h sb so src.length = some (h', v') ∧ SRep h' v' (src.map f) ∧ h'.WF ∧
+      v'.data = some m.nid ∧
+      Agree2 { m with alloc := A2.upd m.alloc m.nid true, nid := m.nid + 1 } h' ∧
+      h'.live sb = true ∧ h'.cell sb = h.cell sb ∧ h'.size sb = h.size sb := by
+  have hsbn : sb ≠ h.nid := fun e => by
+    subst e; rw [hw h.nid (Nat.le_refl _)] at hsb; exact absurd hsb (by simp)
+  have hC : src.length + 1 ≤ growCap 0 (src.length + 1) := growCap_ge 0 (src.length + 1)
+  let h1 := (h.alloc (growCap 0 (src.length + 1))).1
+  have h1_live_sb : h1.live sb = true := by simp [h1, Heap.alloc, upd, hsbn, hsb]
+  have h1_live_d : h1.live h.nid = true := by simp [h1, Heap.alloc, upd]
+  have h1_size_sb : h1.size sb = h.size sb := by simp [h1, Heap.alloc, upd, hsbn]
+  have h1_size_d : h1.size h.nid = growCap 0 (src.length + 1) := by simp [h1, Heap.alloc, upd]
+  have h1_cell_sb : h1.cell sb = h.cell sb := by simp [h1, Heap.alloc, upd, hsbn]
+  have h1_wf : h1.WF := fun b hb => by
+    simp only [h1, Heap.alloc, upd] at hb ⊢
+    rw [ite_eq_right (by omega)]
+    exact hw b (by omega)
+  obtain ⟨h2, hc2, hlv2, hsz2, hn2, hoth2, hcell2⟩ := mapAt_ok (f := f) (h := h1) (o := so) (p := 0)
+    hsbn h1_live_sb h1_live_d src.length (by rw [h1_size_sb]; exact hsz) (by rw [h1_size_d]; omega)
+    (fun k hk => by rw [h1_cell_sb, hsc k hk]; rfl)
+  have hin : h2.live h.nid = true ∧ src.length < h2.size h.nid :=
+    ⟨by rw [hlv2]; exact h1_live_d, by rw [hsz2, h1_size_d]; omega⟩
+  let h3 : Heap Nat := { h2 with cell := upd h2.cell h.nid (upd (h2.cell h.nid) src.length (some 0)) }
+  refine ⟨h3, ⟨some h.nid, src.length, growCap 0 (src.length + 1)⟩, ?_, ?_, ?_, by rw [ha.2], ?_, ?_, ?_, ?_⟩
+  · unfold stringMap
+    show (match mapAt f h1 sb so h.nid 0 src.length with
+          | none => none
+          | some h2 => (h2.store h.nid src.length 0).map fun h3 => (h3, (⟨some h.nid, src.length, growCap 0 (src.length + 1)⟩ : RVec))) = _
+    rw [hc2]
+    simp only [Heap.store, hin, and_self, ↓reduceIte, Option.map_some, h3]
+  · refine ⟨⟨(List.length_map f).symm, by show src.length ≤ growCap 0 (src.length + 1); omega, ?_⟩,
+      by show src.length < growCap 0 (src.length + 1); omega, h.nid, rfl, ?_⟩
+    · refine ⟨by show h2.live h.nid = true; rw [hlv2]; exact h1_live_d,
+              by show h2.size h.nid = growCap 0 (src.length + 1); rw [hsz2]; exact h1_size_d, fun i hi => ?_⟩
+      have hi' : i < src.length := by simpa using hi
+      show (upd h2.cell h.nid _) h.nid i = some (src.map f)[i]
+      simp only [upd, ↓reduceIte]
+      rw [ite_eq_right (by omega), hcell2 i]
+      rw [ite_eq_left (by omega)]
+      simp only [Nat.sub_zero, h1_cell_sb, hsc i hi', Option.map_some, List.getElem_map]
+    · show (upd h2.cell h.nid _) h.nid src.length = some 0
+      simp [upd]
+  · intro b hb
+    show h2.live b = false
+    rw [hlv2]; exact h1_wf b (by rw [← hn2]; exact hb)
+  · refine ⟨?_, ?_⟩
+    · show A2.upd m.alloc m.nid true = h2.live
+      rw [hlv2]; show A2.upd m.alloc m.nid true = upd h.live h.nid true
+      rw [ha.1, ha.2]; rfl
+    · show m.nid + 1 = h2.nid
+      rw [hn2]; show m.nid + 1 = h.nid + 1; rw [ha.2]
+  · show h2.live sb = true; rw [hlv2]; exact h1_live_sb
+  · show (upd h2.cell h.nid _) sb = h.cell sb
+    simp only [upd, ite_eq_right hsbn]
+    rw [hoth2 sb hsbn, h1_cell_sb]
+  · show h2.size sb = h.size sb
+    rw [hsz2, h1_size_sb]
+
+/-- ASCII `A`..`Z` to `a`..`z`, on the byte's low eight bits (`& 255`). -/
+def lowerByte (c : Nat) : Nat := if 65 ≤ c % 256 ∧ c % 256 ≤ 90 then c % 256 + 32 else c % 256
+
+/-- ASCII `a`..`z` to `A`..`Z`, on the byte's low eight bits (`& 255`). -/
+def upperByte (c : Nat) : Nat := if 97 ≤ c % 256 ∧ c % 256 ≤ 122 then c % 256 - 32 else c % 256
+
+def stringCaseForm (a : Operands) : A2.Stmt := .letv a.x (.new .int) a.rest
+
+def stringCasePre (a : Operands) (m : A2.Mem) (s : StrSt) : Prop :=
+  m.st a.x = none ∧ SimS s.ψ m.alloc m.nid s.h s.st ∧ SRep s.h s.rv s.bs
+
+/-- `string_to_lower` and `string_to_upper` (`stdlib/core/string.nu`): a
+    fresh string with room for the length (`_string_with_room`), each byte
+    of the string's buffer mapped as it is written through the reserved
+    cursor (`string_reserve_at`, which finds the room there), then the
+    length and the NUL set (`string_commit`).  (`_string_with_room`'s NUL at
+    cell 0 is overwritten by the first byte, or is the NUL at a length of
+    0: the heap is the one `stringMap` leaves.) -/
+def stringCaseOp (f : Nat → Nat) (_ : Operands) (s : StrSt) : Option (Heap Nat × RVec) :=
+  match s.rv.data with
+  | none => none
+  | some d => stringMap f s.h d 0 s.bs.length
+
+def stringCasePost (f : Nat → Nat) (a : Operands) (m : A2.Mem) (s : StrSt)
+    (r : Heap Nat × RVec) (res : A2.Res) : Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
+                       nid := m.nid + 2 } : A2.Mem).set a.x
+              ⟨true, some (.node .int m.nid (m.nid + 1) [])⟩) (.scope a.x a.rest) ∧
+  SimS (upd s.ψ (m.nid + 1) (some s.h.nid))
+    (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.st ∧
+  SRel (upd s.ψ (m.nid + 1) (some s.h.nid)) r.1 r.2 m.nid (m.nid + 1) (s.bs.map f) ∧
+  SRep r.1 s.rv s.bs
+
+/-- A string's bytes mapped into a fresh one, against A2's step
+    (AGORA-1187): as `string_from`'s, the source the string's buffer from
+    cell 0 to its length, every read inside it; the string as it was. -/
+theorem string_case_refines (f : Nat → Nat) :
+    Refines stringCaseForm stringCasePre (stringCaseOp f) (stringCasePost f) := by
+  refine ⟨fun P a m s ⟨hx, hs, hrep⟩ => ?_⟩
+  obtain ⟨⟨hlen, hcap, hdat⟩, hlc, d, hdd, hnul⟩ := hrep
+  rw [hdd] at hdat
+  obtain ⟨hlive, hsize, hcell⟩ := hdat
+  obtain ⟨h', v', he, hr', _, hd0, ⟨hl0, hn0⟩, hlsb, hcsb, hssb⟩ :=
+    string_map_agree (f := f) (m := { m with alloc := s.h.live, nid := s.h.nid }) ⟨rfl, rfl⟩
+      (src := s.bs) (so := 0) (simS_wf hs) hlive (by omega)
+      (fun i hi => by rw [Nat.zero_add]; exact hcell i hi)
+  have hop : stringCaseOp f a s = some (h', v') := by
+    unfold stringCaseOp; rw [hdd]; exact he
+  have hd : v'.data = some s.h.nid := hd0
+  have hl : h'.live = upd s.h.live s.h.nid true := hl0.symm
+  have hn : h'.nid = s.h.nid + 1 := hn0.symm
+  have hfresh := st_fresh hs.2
+  have h1 : Sim s.ψ (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.h.mask s.st) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  have h2 := h1.allocB (d := m.nid + 1) (h' := h'.mask s.st) (by simp [A2.upd])
+    (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+  refine ⟨(h', v'), _, hop, .one (.letv hx (.new (Or.inl rfl))), rfl, ⟨h2, fun b hb => ?_⟩,
+    ⟨hr', ?_, ?_, by omega⟩, ⟨⟨hlen, hcap, ?_⟩, hlc, d, hdd, by rw [hcsb]; exact hnul⟩⟩
+  · show b < h'.nid
+    have := hs.2 b hb; omega
+  · rw [hd]; simp [upd]
+  · simp only [upd]; rw [ite_eq_right (by omega)]; exact hs.1.fresh (Nat.le_refl _)
+  · rw [hdd]
+    exact ⟨hlsb, by rw [hssb]; exact hsize, fun i hi => by rw [hcsb]; exact hcell i hi⟩
+
+def stringToLowerOp : Operands → StrSt → Option (Heap Nat × RVec) := stringCaseOp lowerByte
+def stringToUpperOp : Operands → StrSt → Option (Heap Nat × RVec) := stringCaseOp upperByte
+
+/-- `string_to_lower`, against A2's step (AGORA-1187). -/
+theorem string_to_lower_refines :
+    Refines stringCaseForm stringCasePre stringToLowerOp (stringCasePost lowerByte) :=
+  string_case_refines lowerByte
+
+/-- `string_to_upper`, against A2's step (AGORA-1187). -/
+theorem string_to_upper_refines :
+    Refines stringCaseForm stringCasePre stringToUpperOp (stringCasePost upperByte) :=
+  string_case_refines upperByte
+
+
+
 /-! ### Machine-readable library summary table (AGORA-1014) -/
 
 inductive SummaryStatus where
@@ -4308,6 +4633,14 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu over libc memcmp: 1 exactly when both strings hold the same bytes (NULs among them), every read inside their buffers, heap unchanged (each argument is read by a statement before this one)", .proved (.of string_eq_refines)⟩,
   ⟨"string_push_int", false, "(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)", "B.string_push_int_refines", .proved,
     "stdlib/core/string.nu: nurl_str_int's fresh block of the number's decimal text, string_push_str of it (in place or with one realloc), the text released", .proved (.of string_push_int_refines)⟩,
+  -- (AGORA-1187) a string's bytes mapped into a fresh one
+  ⟨"string_to_lower", false, "(.letv x (.new .int) rest)", "B.string_to_lower_refines", .proved,
+    "stdlib/core/string.nu: a fresh buffer of growCap 0 (n + 1) cells, each byte of the string's buffer (every read inside its length) written with A..Z mapped to a..z, then the length and the NUL; the string as it was (the string is read by a statement before this one)", .proved (.of string_to_lower_refines)⟩,
+  ⟨"string_to_upper", false, "(.letv x (.new .int) rest)", "B.string_to_upper_refines", .proved,
+    "stdlib/core/string.nu: a fresh buffer of growCap 0 (n + 1) cells, each byte of the string's buffer (every read inside its length) written with a..z mapped to A..Z, then the length and the NUL; the string as it was (the string is read by a statement before this one)", .proved (.of string_to_upper_refines)⟩,
+  -- (AGORA-1187) a window of a string copied into a fresh one
+  ⟨"string_substr", false, "(.letv x (.new .int) rest)", "B.string_substr_refines", .proved,
+    "stdlib/core/string.nu: the window held into the string's length, a fresh buffer of growCap 0 (n + 1) cells, the window's bytes copied from the string's buffer (every read inside its length) and the NUL; the string as it was (the string and its two numbers are read by statements before this one)", .proved (.of string_substr_refines)⟩,
   -- Channel (6 proved)
   ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .proved,
     "stdlib/std/channel.nu + rcbox: fresh empty open channel, refcount=1 (the operand p is the empty queue and flag 0 paired by statements before this one)", .proved (.of chan_new_refines)⟩,

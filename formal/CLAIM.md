@@ -3307,7 +3307,14 @@ Even when every phase is done, these remain trusted rather than proven
   bytes, NULs among them, every read inside their buffers (`B.memcmpM_cells`,
   `B.string_eq_refines`); `string_push_int` appends `nurl_str_int`'s text by `string_push_str`'s
   append and releases it, the model's heap one block longer that is not live
-  (`B.string_push_int_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
+  (`B.string_push_int_refines`); `string_substr` (AGORA-1187) holds its window into the string's
+  length and runs `string_from`'s copy over it: a fresh buffer, the window's bytes read inside the
+  string's length, and the NUL, the string as it was (`B.string_substr_refines`);
+  `string_to_lower` and `string_to_upper` write each byte of the string mapped (ASCII letters to
+  the other case, on the byte's low eight bits) into a fresh buffer and seal it, every read
+  inside the string's length, the string as it was (`B.mapAt_ok`, `B.string_case_refines`,
+  `B.string_to_lower_refines`, `B.string_to_upper_refines`).
+  `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
   is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and
   every read of its scans is inside the text's block, at or before its NUL (`B.strToIntM_ok`,
   `B.nurl_str_to_int_refines`). 4 runtime primitives are `assumed`: `thread_spawn_owned`,

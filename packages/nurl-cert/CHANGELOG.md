@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-18
+
+Requires NURL 0.104.0: its `formal/` (the B rows `string_substr`, `string_to_lower` and `string_to_upper` and their refinements, C.Elab's `intrStringP` and `ownFreshB`).
+
+### Added
+
+- **`string_substr` is a proved primitive** (for AGORA-1187). The translator now takes a call of it as an A2 construct (`.new .int`): its two numbers' operands are read first, the string is read, then a fresh buffer is bound as `string_from` binds one (`B.string_substr_refines`; C.Elab's `intrStringP` mirrors it). Before, it was a raw library function taken in as a stub. The copy is its caller's own buffer, so a borrow of it is fresh (`__own_fresh`). It is not translated in the values mode yet.
+- **`string_to_lower` and `string_to_upper` are proved primitives** (for AGORA-1187). They are taken as `string_from` is: the string read, then a fresh buffer (`B.string_to_lower_refines`, `B.string_to_upper_refines`; C.Elab's `intrStringP`). Their copies are their callers' own buffers (`__own_fresh`).
+
 ## [0.14.0] — 2026-12-18
 
 Requires NURL 0.104.0 (no change to its `formal/`: C.Elab stays stricter on each rule below, so it answers no term for those programs).

@@ -2848,7 +2848,8 @@ $ `coreir.nu`
 // (AGORA-1298) Is the operand `op` (`v<k>`) of the function being
 // translated its frame's own buffer: a `sink` or `inout` parameter (flags
 // 4 / 2), or a local whose one `let` makes a fresh buffer (`string_from`,
-// `string_new`, `string_with_cap`, `vec_new__…`, `vec_with_cap__…`) or
+// `string_new`, `string_with_cap`, `string_substr`, `string_to_lower`,
+// `string_to_upper`, `vec_new__…`, `vec_with_cap__…`) or
 // moves in one a temporary so made holds, and which
 // nothing assigns? A borrow of it is fresh (A2's `FreshSrc`). (C.Elab's
 // ownFreshB.)
@@ -2901,7 +2902,7 @@ $ `coreir.nu`
                 ? >= nw 4 {
                     : s w2 ( __wd m p l 2 )
                     : s w3 ( __wd m p l 3 )
-                    ? & ( __eq w2 `call` ) | | | | | ( __eq w3 `string_from` ) ( __eq w3 `string_new` ) ( __eq w3 `string_with_cap` ) ( __sw w3 `vec_new__` ) ( __sw w3 `vec_with_cap__` ) ( __owned_call m w3 ) { = ok T } {}
+                    ? & ( __eq w2 `call` ) | | | | | | | | ( __eq w3 `string_from` ) ( __eq w3 `string_new` ) ( __eq w3 `string_with_cap` ) ( __eq w3 `string_substr` ) ( __eq w3 `string_to_lower` ) ( __eq w3 `string_to_upper` ) ( __sw w3 `vec_new__` ) ( __sw w3 `vec_with_cap__` ) ( __owned_call m w3 ) { = ok T } {}
                     ? & ( __eq w2 `use` ) ( __vref w3 ) {
                         : i j ( __pint_from w3 1 )
                         ? & & ( __vhas m p j ) == ( __vkind m p j ) 2 ( __own_fresh_d m p j - d 1 ) { = ok T } {}
@@ -5660,6 +5661,42 @@ $ `coreir.nu`
             : i y \ ( __pvar m t sop )
             ^ ( __deep_copy m t x y ( string_data sty ) rest )
         } {}
+    } {}
+    ? & | ( __eq f `string_to_lower` ) ( __eq f `string_to_upper` ) == n 1 {
+        // (AGORA-1187) a string's bytes mapped into a fresh one: as
+        // string_from's, the string read, checked live, then a fresh buffer
+        // (B.string_to_lower_refines, B.string_to_upper_refines; C.Elab's
+        // intrStringP); not translated in the values mode yet
+        ? g_tl_vals { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% (values)` f ) ) ) } } {}
+        = x ( __xf t x )
+        : ~ String st ( __new_s m t x `.new .int` rest )
+        : s op ( __opw m t r off 3 n 0 )
+        ? ! ( __isc op ) {
+            : i tt ( __fresh t )
+            : String e \ ( __read m t f op fpre )
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+        } {}
+        ^ ( __ok st )
+    } {}
+    ? & ( __eq f `string_substr` ) == n 3 {
+        // (AGORA-1187) a window of a string copied into a fresh one: its two
+        // numbers' operands read first (a field's projection, checked live),
+        // then a fresh buffer bound as string_from binds one, the string
+        // read before it, checked live (B.string_substr_refines; C.Elab's
+        // intrStringP); not translated in the values mode yet
+        ? g_tl_vals { ^ @ !String String { F ( __u m p `string_substr (values)` ) } } {}
+        = x ( __xf t x )
+        : Pre pre ( __pre_new )
+        : String _o1 \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
+        : String _o2 \ ( __operand m t ( __opw m t r off 3 n 2 ) T pre )
+        : ~ String st ( __new_s m t x `.new .int` rest )
+        : s op ( __opw m t r off 3 n 0 )
+        ? ! ( __isc op ) {
+            : i tt ( __fresh t )
+            : String e \ ( __read m t f op fpre )
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) )
+        } {}
+        ^ ( __ok ( __wrap pre ( string_data st ) ) )
     } {}
     ? & | ( __eq f `string_from` ) ( __eq f `nurl_strdup` ) == n 1 {
         // a fresh owned String (or raw text) copied from the text it reads
@@ -10882,6 +10919,8 @@ $ `coreir.nu`
     ? | | ( __eq f `nurl_read_file` ) ( __eq f `nurl_read_line` ) ( __eq f `puts` ) { ^ T } {}
     // (AGORA-1306)
     ? | | | | ( __eq f `string_new` ) ( __eq f `string_with_cap` ) ( __eq f `string_eq` ) ( __eq f `string_get` ) ( __eq f `rand_hex_str` ) { ^ T } {}
+    // (AGORA-1187)
+    ? | | ( __eq f `string_substr` ) ( __eq f `string_to_lower` ) ( __eq f `string_to_upper` ) { ^ T } {}
     ? | | | | | ( __sw f `vec_new__` ) ( __sw f `vec_push__` ) ( __sw f `vec_len__` )
     ( __sw f `vec_free__` ) ( __sw f `vec_at__` ) & ( __sw f `vec_with_cap__` ) ( __int_ty ( string_data ( __from f 14 ) ) ) { ^ T } {}
     // (AGORA-1329) `vec_get` of numbers (C.Elab's `vgOtherB`: of anything

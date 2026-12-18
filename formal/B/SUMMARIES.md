@@ -7,7 +7,7 @@ and `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every 
 of `C.Elab` (the runtime's read-only calls among them) has a row in `B.summaryTable`, and
 that every row names one.
 
-- **Rows**: 121 total — **65 `proved`**, **0 `model`**, **56 `assumed`**.
+- **Rows**: 124 total — **68 `proved`**, **0 `model`**, **56 `assumed`**.
 - **`proved`**: the row holds a refinement (`B.Refines`; the table does not typecheck without one): from related states, the Phase B model's run of the library code does not go wrong, the A2 form the row shows runs (`A2.Step`), and the two results are related. What is related, before and after, is each theorem's own to say (its `Pre` and `Post`). A row that changes which blocks are live (the `Vec` and `String` operations that allocate, free or move a buffer; the channel's block) relates the model's heap and A2's allocation map by a map from A2's addresses to the model's blocks (`B.Sim`), and where that relation holds A2's leak freedom is the model's (`B.Sim.no_leak`); a row that only reads (`vec_len__`, `vec_at__`, `slice_len__`, `string_len`) or works on the channel's state under its lock asks no such relation. A refinement is of one call: nothing composes it with the program's own steps, and that the row's form is the one the translation writes is the translator's, trusted. A2 does not hold a `String`'s bytes, so the number `string_len` binds in A2 and the length of `string_data`'s view there are A2's own, not the model's (`enc-numbers`). `formal/Check.lean` checks that the theorem named is the proof the row holds and that the form shown is the form refined. In a form, `seqS a rest` is the translation's sequence (`B.seqS`, equal to `C.Elab.seqS`): the statement `a` alone when nothing follows the call, `.seq a rest` otherwise.
 - **`model`**: a Phase B model of the function's code exists and its refinement to the row's A2/A3 form is not stated (AGORA-1072). Every certificate that uses the function records `lib-summary:<name>` in its manifest ledger and in the `premises` chain of `M.safe` and `M.leak`, and of `M.race` for a threaded program. No row is `model` today.
 - **`assumed`**: a C runtime, libc or OS primitive (or the library's thin wrapper over one) without a Phase B model; recorded in the ledger and the premises the same way.
@@ -66,6 +66,7 @@ that every row names one.
 | `nurl_str_find` | `(.letv x (.expr .any) rest)` | `B.nurl_str_find_refines` | `proved` | 1 | 2 |
 | `box_get__*` | `(.letv x (.at v i) rest)` | `B.box_get_refines` | `proved` | 0 | 3 |
 | `box_new__*` | `(.letv x (.new T) (seqS (.push x e) rest))` | `B.box_new_refines` | `proved` | 0 | 3 |
+| `string_substr` | `(.letv x (.new .int) rest)` | `B.string_substr_refines` | `proved` | 0 | 3 |
 | `string_free` | `(seqS (.free s) rest)` | `B.string_free_refines` | `proved` | 2 | 0 |
 | `nurl_eprintln` | `(.letv x (.expr i) rest)` | `B.nurl_eprintln_refines` | `proved` | 1 | 1 |
 | `audio_centroid` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 2 |
@@ -92,6 +93,7 @@ that every row names one.
 | `nurl_str_float` | `(.letv x (.new .int) rest)` | `B.nurl_str_float_refines` | `proved` | 0 | 1 |
 | `string_eq` | `(.letv x (.expr .any) rest)` | `B.string_eq_refines` | `proved` | 0 | 1 |
 | `string_get` | `(.letv x (.expr .any) rest)` | `B.string_get_refines` | `proved` | 0 | 1 |
+| `string_to_lower` | `(.letv x (.new .int) rest)` | `B.string_to_lower_refines` | `proved` | 0 | 1 |
 | `atan2` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
 | `audio_bin` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
 | `audio_bin_count` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
@@ -132,6 +134,7 @@ that every row names one.
 | `round` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
 | `sin` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
 | `sqrt` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
+| `string_to_upper` | `(.letv x (.new .int) rest)` | `B.string_to_upper_refines` | `proved` | 0 | 0 |
 | `tan` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
 | `trunc` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 0 |
 | `vec_truncate__*` | `(seqS (.letv b (.borrow v) (.edit thru b (.trunc i))) rest)` | `B.vec_truncate_refines` | `proved` | 0 | 0 |
