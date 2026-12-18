@@ -902,7 +902,7 @@ $ `stdlib/core/mem.nu`
 : ~ i g_eff_ix 0  // the element index of the place the next eng_effect is made on, where it was reached through a lend of one element (alias forwarding)
 : ~ i g_kill_ix 0  // …of the effect whose loans eng_kills is asked about
 : ~ i g_f_ix 0  // 1: this function made a loan with an element index
-: ~ i g_el_cap -1  // per loan: 1 if a closure captured it (counted in g_fc_cap_n)
+: ~ i g_el_cap -1  // per loan: 1 if a closure captured it (counted in g_fc_cap_n; as long as the last loan marked)
 : ~ i g_el_rely -1  // per loan: 1 if an effect inside another element was found to leave it by its index (A2 typed its borrow `.innerAt n`, which a `realloc` ends)
 : ~ i g_kill_spared 0  // set by eng_kills when it left a loan by its element index
 : ~ i g_eff_edit 0  // 1 while the effects of a call that changes its argument as A2's `Edit` does are applied (__eng_ix_edit_callee)
@@ -14921,12 +14921,14 @@ unsafe @ eng_keep_fn → v {
 // each closure a function makes - O(n²) words for n closures, AGORA-1345.)
 @ el_cap i l → b {
     ? == g_fc_cap_n 0 { ^ F } {}
+    ? >= l ( wv_len g_el_cap ) { ^ F } {}
     ^ != 0 ( wv_at g_el_cap l )
 }
 
-// Loan `l` is one a closure captured.
+// Loan `l` is one a closure captured. (The marks reach as far as the
+// last loan marked: a function that makes no closure grows none.)
 @ el_cap_add i l → v {
-    ? != 0 ( wv_at g_el_cap l ) { ^ } {}
+    ? < l ( wv_len g_el_cap ) { ? != 0 ( wv_at g_el_cap l ) { ^ } {} } { ( wv_pad g_el_cap + l 1 0 ) }
     ( wv_put g_el_cap l 1 )
     = g_fc_cap_n + g_fc_cap_n 1
 }
@@ -14944,7 +14946,6 @@ unsafe @ eng_keep_fn → v {
     ( wv_push g_el place ) ( wv_push g_el kind ) ( wv_push g_el key )
     ( wv_push g_el_idx g_el_newidx )
     ( wv_push g_el_rely 0 )
-    ( wv_push g_el_cap 0 )
     ( im_put g_el_ix key + l 1 )
     // (the loans on one variable are chained: an effect on it looks at
     // those, not at every loan of the function)
@@ -17950,7 +17951,7 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
-// A batch of more than LHO_SMALL loans is cut, before it joins the set,
+// A batch of more than DD_KEEP_MIN loans is cut, before it joins the set,
 // to the loans some value of `st` still holds and those a loop walks:
 // what scope_end keeps of the set (only what some value still needs
 // stays ended). The rest no check reads - a finding is a value's use of
@@ -17960,9 +17961,15 @@ unsafe @ eng_byte s w i k → i {
 // loans of all the earlier ones: their holders were gone (a statement's
 // temporary, at its drop), the scope's end had cut them from the set, so
 // none was ended any more - O(n²) words in one function (AGORA-1345).
-// (A few are joined as they are: the walk over every value costs more.)
+// (A batch of a few dozen is joined as it is: the walk over every value
+// costs more than the words it would save. In nurlc's own large
+// functions, cutting batches of more than LHO_SMALL cost more than it
+// saved.)
+: i DD_KEEP_MIN 64
+
+// (asked only of a batch of more than DD_KEEP_MIN: `? > g_dd_n
+// DD_KEEP_MIN { … } {}`)
 @ __dd_keep_held i st → v {
-    ? <= g_dd_n LHO_SMALL { ^ } {}
     ( __wv_sort g_dd_new )
     // (each once: the walk marks a loan by its place in the batch)
     : ~ i m 0
@@ -18359,8 +18366,11 @@ unsafe @ eng_byte s w i k → i {
             }
             = g_kill_spared 0
         }
-        // (the loans ended so far join the set: a swap below reads it)
-        ( __dd_keep_held st )
+        // (the loans ended so far join the set: a swap below reads it. A
+        // large batch is the loans on the variable's chain, cut first to
+        // those some value holds; the others below - a loop's walked
+        // loans, a shared payload's - are kept as they are)
+        ? > g_dd_n DD_KEEP_MIN { ( __dd_keep_held st ) } {}
         ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
         // (a loan an effect inside another element left by its index is a
         // borrow A2 types `.innerAt n`: one a later `realloc` ends,
@@ -18388,7 +18398,6 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = g_kill_ix 0
     }
-    ( __dd_keep_held st )
     ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
     ( wv_put st ST_DEAD dead )
     // (elements that may change slots: a loan inside one by its index is
@@ -28930,7 +28939,8 @@ unsafe @ eng_byte s w i k → i {
     ? == op CO_DROP {
         : i vid ( ec + at 1 )
         ? != 0 ( wv_at st ST_COP ) { ( eng_cop_release st vid ln EC_REL 0 ) } {}
-        ? == ( st_own st vid ) OW_O {
+        : i own ( st_own st vid )
+        ? == own OW_O {
             ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) ln 0 )
             ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE ln EC_REL 0 )
             ( st_put st vid ( av_make OW_D 0 0 0 F ) )
@@ -28938,7 +28948,7 @@ unsafe @ eng_byte s w i k → i {
         } {
             // (a join arm's temporary the statement releases: no scope ends
             // it, so the binding is gone here)
-            ? & & != ( st_av st vid ) 0 ( fv_carried vid ) != ( st_own st vid ) OW_M { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) ( mv_note vid ln MV_REL 0 0 ) } {
+            ? & & != ( st_av st vid ) 0 ( fv_carried vid ) != own OW_M { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) ( mv_note vid ln MV_REL 0 0 ) } {
                 // (…and a statement's temporary that is a lend - the value
                 // of an `if` whose arm assigns a binding - is gone at its
                 // drop too: nothing reads it after, and kept to its
@@ -28946,7 +28956,7 @@ unsafe @ eng_byte s w i k → i {
                 // later by a write to the binding and kept in the set of
                 // ended loans for as long as it held them - one more for
                 // every such statement in the scope, O(n²) words, AGORA-1345)
-                ? & == ( fv_kind vid ) VK_TEMP == ( st_own st vid ) OW_L { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) } {}
+                ? == own OW_L { ? == ( fv_kind vid ) VK_TEMP { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) } {} } {}
             }
         }
         ^ ( eng_next at )
@@ -30098,7 +30108,7 @@ unsafe @ eng_byte s w i k → i {
     ? >= g_fc_loopmemo 0 { ( wv_drop g_fc_loopmemo ) ( wv_drop g_fc_loophead ) } {}
     = g_fc_loopmemo ( im_new )
     = g_fc_loophead ( im_new )
-    ? != g_fc_cap_n 0 { ( wv_fill g_el_cap ( wv_len g_el_cap ) 0 ) = g_fc_cap_n 0 } {}
+    ? != g_fc_cap_n 0 { ( wv_trunc g_el_cap 0 ) = g_fc_cap_n 0 } {}
     = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
     = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_twice 0
     = g_fc_moved_vid -1 = g_fc_moved_own 0 = g_mo_vid -1

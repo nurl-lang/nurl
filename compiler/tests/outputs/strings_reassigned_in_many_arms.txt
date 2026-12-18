@@ -3,8 +3,8 @@ LINK OK
 EXIT 0
 OUTPUT
 start
-105
+165
 n6
-102
-n19
-113
+162
+n79
+173
