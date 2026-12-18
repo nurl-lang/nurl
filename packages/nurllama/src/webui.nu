@@ -1367,7 +1367,7 @@
       col = addMsg("tool");
       var tf = fold(col, (e.error ? "✗ " : "● ") + e.call + "   ⎿ " + e.text, e.output || e.text, false);
       // (the call whole — ncode 0.6.1 sends it — for the side panel)
-      if (e.args !== undefined) { tf.querySelector("summary").title = e.args; tf.dataset.name = e.name || ""; }
+      if (e.args !== undefined) { tf.querySelector("summary").title = e.args + (e.args_more ? NL + "… (" + fmt(e.args_more) + " more characters not sent)" : ""); tf.dataset.name = e.name || ""; }
       return;
     }
     g("chat").appendChild(el("div", "rnote" + (e.t === "error" ? " err" : ""), (e.t === "error" ? "error: " : "") + e.text));
@@ -1604,7 +1604,9 @@
           var sm = c.querySelector("summary"), st = txt(sm), out = txt(c.querySelector(".fbody")), err = st.charAt(0) === "✗";
           var rs = err ? st.slice(2) : st;
           if (role === "tool" && rs.indexOf("Tool result") === 0) {
-            var p = c.dataset.id && byId[c.dataset.id] ? byId[c.dataset.id] : calls[0];
+            // (by its id; in order only when it has none — one whose id
+            // names no call shown is an item of its own)
+            var p = c.dataset.id ? byId[c.dataset.id] : calls[0];
             if (p) { calls.splice(calls.indexOf(p), 1); if (c.dataset.id) delete byId[c.dataset.id]; p.out = out; p.err = err; }
             else it.tools.push({ name: rs, cmd: "", out: out, err: err });
             return;

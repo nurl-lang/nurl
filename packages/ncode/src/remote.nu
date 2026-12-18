@@ -565,13 +565,24 @@ $ `stdlib/ext/json.nu`
     ( __rem_add e )
 }
 
+// The most of a call's arguments a tool event carries (the relay takes an
+// event of up to 256 KiB, its output beside them up to 8000 bytes).
+: i REM_ARGS_MAX 65536
+
 // (`call` the transcript's line; `name` and `args` the call whole, for a
 // browser that shows the command complete)
 @ remote_tool s call s name s args s result s output b err → v {
     : Json e ( __rem_ev `tool` result )
     : b _1 ( json_obj_set e `call` ( json_str_lit call ) )
     : b _1n ( json_obj_set e `name` ( json_str_lit name ) )
-    : b _1a ( json_obj_set e `args` ( json_str_lit args ) )
+    // (at most REM_ARGS_MAX of them: a large write_file's content would
+    // make the event more than the relay takes, and it would be lost —
+    // call, output and all; how much was left out goes with it)
+    : String a ( string_from args )
+    ? > ( string_len a ) REM_ARGS_MAX {
+        : b _1a ( json_obj_set e `args` ( json_str_lit ( string_data ( string_substr a 0 REM_ARGS_MAX ) ) ) )
+        : b _1m ( json_obj_set e `args_more` ( json_int - ( string_len a ) REM_ARGS_MAX ) )
+    } { : b _1b ( json_obj_set e `args` ( json_str_lit args ) ) }
     : b _2 ( json_obj_set e `output` ( json_str_lit output ) )
     : b _3 ( json_obj_set e `error` ( json_bool err ) )
     ( __rem_add e )
