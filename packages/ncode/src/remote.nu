@@ -27,6 +27,7 @@
 //   ( remote_link )                     → String
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
 //   ( remote_tokens i context b estimate i prompt i completion i n_ctx i compressed )
+//   ( remote_doing s text )   ( remote_id ) → i   ( remote_stop_asked ) → b   ( remote_stop_clear )
 //   ( remote_tool s call s name s args s result s output b err )   ( remote_note s text )   ( remote_busy b on )
 //   ( remote_model s model )   ( remote_mcp s state )
 //   ( rin_next s prompt ( Vec String ) history )  → String  "L…" typed, "E" end of input,
@@ -73,12 +74,13 @@ $ `stdlib/ext/json.nu`
     i down_ms  // when an outage was last said (now_ms)
     i taken  // the last browser message (its seq) the main thread took
     String mcp  // the MCP servers as the browser's dialog shows them (JSON; "": not said yet)
+    String doing  // what the session is doing now, in a few words ("": not said)
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new )
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new ) ( string_new )
     } )
 }
 
@@ -611,10 +613,38 @@ $ `stdlib/ext/json.nu`
     : ~ RemState st ( locked_take [RemState] g_rs )
     ? . st on {
         = . st busy on
+        ? on {} { = . st doing ( string_new ) }
         = . st dirty T
     } {}
     ( locked_restore [RemState] g_rs st )
 }
+
+// What the session is doing now, in a few words, for the browser (it
+// shows it in place of "working…").
+@ remote_doing s text → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    ? & . st on == 0 ( nurl_str_eq ( string_data . st doing ) text ) {
+        = . st doing ( string_from text )
+        = . st dirty T
+    } {}
+    ( locked_restore [RemState] g_rs st )
+}
+
+// The relay's id of the session (-1: none is on).
+@ remote_id → i {
+    : RemState st ( locked_get [RemState] g_rs )
+    ^ ? . st on . st id -1
+}
+
+@ __stop0 → ( Locked b ) { ^ ( locked_new [b] F ) }
+
+// The browser asked to stop the turn (set by the poller as it comes:
+// the main thread is busy with the turn, not reading messages).
+: ( Locked b ) g_stop ( __stop0 )
+
+@ remote_stop_asked → b { ^ ( locked_get [b] g_stop ) }
+
+@ remote_stop_clear → v { ( locked_set [b] g_stop F ) }
 
 @ remote_model s model → v {
     : ~ RemState st ( locked_take [RemState] g_rs )
@@ -650,6 +680,7 @@ $ `stdlib/ext/json.nu`
     : b _2 ( json_obj_set o `live` ( json_str_lit ( string_data . st live ) ) )
     : b _3 ( json_obj_set o `think` ( json_str_lit ( string_data . st think ) ) )
     : b _4 ( json_obj_set o `busy` ( json_bool . st busy ) )
+    : b _4d ( json_obj_set o `doing` ( json_str_lit ( string_data . st doing ) ) )
     : b _5 ( json_obj_set o `model` ( json_str_lit ( string_data . st model ) ) )
     ? > ( string_len . st tokens ) 0 {
         ?? ( json_parse ( string_data . st tokens ) ) { T t → { : b _9 ( json_obj_set o `tokens` t ) } F _ → {} }
@@ -907,6 +938,11 @@ $ `stdlib/ext/json.nu`
         ( string_push_str o `M` )
         ( string_push_str o ( string_data ( json_stringify m ) ) )
         : b _s ( chan_send [String] g_rin o )
+        ^
+    } {}
+    // (the browser's Stop: a flag the turn looks at, now)
+    ? != 0 ( nurl_str_eq t `stop` ) {
+        ( locked_set [b] g_stop T )
         ^
     } {}
     ? != 0 ( nurl_str_eq t `answer` ) {

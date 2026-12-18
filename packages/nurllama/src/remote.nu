@@ -42,6 +42,8 @@
 //    ( rem_say i id s guid s text Json files s context s context_images )  → i  REM_SENT, REM_NONE, REM_FULL
 //    ( rem_file_owner i id s secret i fid )  → String  the owner, when the agent was sent upload fid
 //    ( rem_answer i id s guid i ask b yes )        → i       … or REM_STALE
+//    ( rem_stop i id s guid )                      → i       REM_SENT, REM_NONE, REM_FULL: the
+//                                                            browser stops the agent's turn
 //    ( rem_mcp i id s guid s op s name Json server ) → i     REM_SENT, REM_NONE, REM_FULL: the
 //                                                            browser's MCP dialog (op "list",
 //                                                            "add", "remove"); the agent pushes
@@ -120,6 +122,7 @@ $ `weblog.nu`
     // the agent's MCP servers as its dialog shows them (a JSON object's
     // text; "": not said). Not kept: the dialog asks for them afresh
     String mcp
+    String doing  // what the agent says it is doing now ("": not said)
 }
 
 : RemList {
@@ -202,7 +205,7 @@ $ `weblog.nu`
     : i id . st next
     : ~ RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F ( vec_new [i] ) ( string_new )
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F ( vec_new [i] ) ( string_new ) ( string_new )
     }
     ? persist {} { = . nx evicted T }
     // (an evicted session with rows: queued for deletion whether or not
@@ -328,6 +331,7 @@ $ `weblog.nu`
             }
             = . x live ( __rem_str body `live` )
             = . x think ( __rem_str body `think` )
+            = . x doing ( __rem_str body `doing` )
             = . x busy ?? ( json_obj_get body `busy` ) { T v → ? ( json_is_bool v ) ( json_bool_val v ) F F → F }
             = . x ask_id 0
             = . x ask_text ( string_new )
@@ -615,6 +619,7 @@ $ `weblog.nu`
     : b _1 ( json_obj_set o `live` ( json_str_lit ( string_data . x live ) ) )
     : b _2 ( json_obj_set o `think` ( json_str_lit ( string_data . x think ) ) )
     : b _2f ( json_obj_set o `efirst` ( json_int . x efirst ) )
+    : b _2d ( json_obj_set o `doing` ( json_str_lit ( string_data . x doing ) ) )
     ? > . x ask_id 0 {
         : Json a ( json_obj_new )
         : b _3 ( json_obj_set a `id` ( json_int . x ask_id ) )
@@ -818,6 +823,13 @@ $ `weblog.nu`
     : b _2 ( json_obj_set o `id` ( json_int ask ) )
     : b _3 ( json_obj_set o `yes` ( json_bool yes ) )
     ^ ( __rem_send id guid o ask )
+}
+
+// The browser stops the agent's turn (it ends it, and says so).
+@ rem_stop i id s guid → i {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `t` ( json_str_lit `stop` ) )
+    ^ ( __rem_send id guid o 0 )
 }
 
 // The browser's MCP dialog asks the agent: `op` "list" (its servers, which
@@ -1054,7 +1066,7 @@ $ `weblog.nu`
                         . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
                         ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
                         ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) sq ( __rem_jint o `answered` ) eb ef gap F
-                        ( __rem_state_files o inbox ) ( string_new )
+                        ( __rem_state_files o inbox ) ( string_new ) ( string_new )
                     } ) )
                     = loaded + loaded 1
                 }

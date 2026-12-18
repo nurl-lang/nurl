@@ -31,7 +31,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.6.1` }
+@ VERSION → s { ^ `0.7.0` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -806,6 +806,9 @@ $ `stdlib/core/option.nu`
     : String name ( string_from ( openai_call_name call ) )
     : String raw ( string_from ( openai_call_args call ) )
     : String callln ( __call_line ( string_data name ) ( string_data raw ) )
+    : String dn ( string_from `running ` )
+    ( string_push_str dn ( string_data callln ) )
+    ( remote_doing ( string_data dn ) )
     ( ui_tool . ss ui )
     ( nurl_print `● ` )
     ( nurl_print ( string_data ( __call_line ( string_data name ) ( string_data raw ) ) ) )
@@ -853,6 +856,12 @@ $ `stdlib/core/option.nu`
     : Json req ( openai_request ( string_data . . ss cfg model ) . ss msgs . ss tools )
     ? > . . ss cfg max_tokens 0 { ( json_obj_set req `max_tokens` ( json_int . . ss cfg max_tokens ) ) } {}
     ? >= . . ss cfg temperature 0.0 { ( json_obj_set req `temperature` ( json_float . . ss cfg temperature ) ) } {}
+    // (a /remote session's request says so: the server it is sent to, if
+    // it is that session's, stops it when the browser asks)
+    : String rid ( string_new )
+    ? ( remote_on ) { ( string_push_int rid ( remote_id ) ) } {}
+    : b _h ( openai_set_header . ss api `X-Ncode-Remote` ( string_data rid ) )
+    ( remote_doing `waiting for the model (it reads the conversation)` )
     : ~ OpenAIStream st ?? ( openai_chat_stream . ss api req ) {
         T v → v
         F e → {
@@ -883,7 +892,10 @@ $ `stdlib/core/option.nu`
     : ~ Pen answer ( pen_new )
     : ~ b thinking F  // the dim reasoning text is being printed
     : ~ b noted F  // the "thinking…" placeholder is on screen
+    : ~ b answering F
     ~ ( openai_stream_next st ) {
+        ? ( remote_stop_asked ) { break } {}
+        ? answering {} { ( remote_doing `the model is answering` ) = answering T }
         : s th ( openai_stream_thought st )
         ? ( __has_words th ) {
             ? . . ss cfg show_thinking {
@@ -1223,6 +1235,10 @@ $ `stdlib/core/option.nu`
         ( nurl_print `(nothing to compress yet)\n` )
         ^ F
     } {}
+    : String dc ( string_from `compressing the conversation (` )
+    ( string_push_str dc why )
+    ( string_push_str dc `): the model writes a summary of it` )
+    ( remote_doing ( string_data dc ) )
     // (the estimate counts what came after the last reply too)
     : i est ( __ctx_estimate . ss msgs )
     : i now ( __ctx_now ss 0 )
@@ -1324,15 +1340,26 @@ $ `stdlib/core/option.nu`
 
 // Work on the conversation until the model answers without a tool call.
 // T when it did.
+// The browser's Stop came: the turn ends here, said on both sides.
+@ __stopped inout Session ss → v {
+    ( remote_stop_clear )
+    ( ui_err . ss ui )
+    ( nurl_print `\n(stopped from the browser)\n` )
+    ( ui_reset . ss ui )
+    ( remote_note `stopped from the browser` )
+}
+
 @ run_turns inout Session ss → b {
     : ~ i turn 0
     : ~ b retried F
     ~ < turn . . ss cfg max_turns {
+        ? ( remote_stop_asked ) { ( __stopped ss ) ^ F } {}
         ? & > turn 0 ( __should_compress ss 0 ) {
             ? ( compress ss `` `the context is nearly full` ) { ( __carry_on ss ) } {}
         } {}
         = . ss overflow F
         : ?Json got ( ask_model ss )
+        ? ( remote_stop_asked ) { ( __stopped ss ) ^ F } {}
         ? & ! ( opt_is_some [Json] got ) & . ss overflow ! retried {
             // too long for the model: compressed, then asked again
             = retried T
@@ -1375,6 +1402,15 @@ $ `stdlib/core/option.nu`
         ~ < k ( vec_len [Json] calls ) {
             ( run_call ss ( vec_at [Json] calls k ) + * turn 100 k )
             = k + k 1
+            // (stopped: the calls left are not made — each still answered,
+            // as the model's request must be, with that it was stopped)
+            ? ( remote_stop_asked ) {
+                ~ < k ( vec_len [Json] calls ) {
+                    : Json sc ( vec_at [Json] calls k )
+                    ( vec_push [Json] . ss msgs ( openai_msg_tool ( openai_call_id sc ) `Error: stopped from the browser before this call ran` ) )
+                    = k + k 1
+                }
+            } {}
         }
         // the images read_file returned, after the results that name them
         ? > ( vec_len [Img] . ss round ) 0 {
@@ -1581,6 +1617,7 @@ $ `stdlib/core/option.nu`
 }
 
 @ ask inout Session ss s text0 → b {
+    ( remote_stop_clear )
     ( remote_busy T )
     : ~ String text ( string_from text0 )
     // (the turn to come counts: compressed before it, it is kept whole —

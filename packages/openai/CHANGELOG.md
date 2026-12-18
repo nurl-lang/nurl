@@ -2,6 +2,19 @@
 
 All notable changes to this package are documented here.
 
+## [0.2.0] — 2026-12-18
+
+Requires NURL 0.100.0.
+
+### Added
+
+- `openai_set_header c name value`: one more header every request
+  carries from then on (a value of "" takes it away again); refused (F,
+  nothing changed) for a name or value a line break would split into
+  headers of their own. ncode marks its model requests with the
+  `/remote` session they belong to, so the server can stop them
+  (AGORA-1352). The `OpenAI` struct gains the `extra` field it is kept in.
+
 ## [0.1.1] — 2026-12-10
 
 Requires NURL 0.100.0.

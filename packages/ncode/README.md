@@ -311,6 +311,16 @@ shows how full the context is. You can keep typing at the terminal: a line
 half typed when the browser speaks waits for you at the next prompt.
 `/remote off` closes the session.
 
+While ncode works the browser shows what it is doing — waiting for the model,
+the model answering, running a call (`running run_command(make)`),
+compressing the conversation — and, when the server is the one running the
+model, what the model is doing (reading the prompt, n of N tokens, writing).
+Its **Stop** ends the turn: ncode makes none of the calls left, says
+`(stopped from the browser)` on both sides, and takes the next message. The
+request being answered is marked with the session (`X-Ncode-Remote`), so a
+nurllama server running it stops it at once; another server's reply is
+dropped as it begins.
+
 The server is `remote_url` (config file, `NCODE_REMOTE_URL`,
 `--remote-url`); without one, the API root without its `/v1` — so a
 nurllama `base_url` needs nothing more. Its bearer token comes from the
@@ -390,7 +400,9 @@ system prompt file (made on the first start, an edit reaching the model, an
 empty file falling back to the built-in), and leaving (the command printed,
 quoted, taking the conversation up again; none under `--no-save`; SIGINT and
 SIGTERM in the middle of a turn).
-`tests/remote_test.sh` runs `/remote` on a
+`tests/stop_test.sh` stops a `/remote` turn from the browser while the
+model holds the request (what ncode is doing shown first; the reply's calls
+not run). `tests/remote_test.sh` runs `/remote` on a
 pseudo-terminal against a nurllama relay (built from `../nurllama`, or
 `NCODE_TEST_NURLLAMA=…`) with curl as the browser: the link, a message
 from the browser, questions answered on either side, the events, an

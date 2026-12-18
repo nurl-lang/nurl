@@ -2,6 +2,26 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.41.0] — 2026-12-18
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Added
+
+- **A remote session shows what is going on, and has Stop**
+  (AGORA-1352): where it said "ncode is working…" the web UI shows what
+  ncode says it is doing (`doing`, ncode 0.7.0) and, while this server's
+  model is busy, what it is doing — loading a model, reading the prompt
+  (n / N tokens, the layer of a layer-major pass, the time left),
+  writing (tokens, tok/s) — from `engine` in `GET /web/remote/:id`.
+  **Stop** (`POST /web/remote/:id/stop`) tells the agent to end its turn,
+  and stops its request if this server is generating it (the request's
+  `X-Ncode-Remote` names the session): a prefill ends at its next chunk or
+  layer, a reply at its next token, and nothing of it is kept as a cached
+  prefix; one of its requests coming in just after is stopped too, until
+  the agent says it is idle. The engine's phase is model.nu's `LmStage`
+  (`llm_stage`, `llm_abort_set`).
+
 ## [0.40.0] — 2026-12-18
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.

@@ -81,6 +81,7 @@
   #movebtn:hover { color:var(--text); }
   .conv span.live.away { background:var(--away); } .conv span.live.gone { background:var(--line2); }
   .rnote { text-align:center; color:var(--muted); font-size:12px; margin:2px 0 14px; } .rnote.err { color:var(--errsoft); }
+  .rnote.work { font-size:13px; } .rnote.work .eng { color:var(--accent); }
   .askcard { max-width:800px; margin:0 auto 16px; border:1px solid var(--askline); background:var(--askbg); border-radius:10px; padding:10px 14px; }
   .askcard b { display:block; color:var(--asktxt); font-size:13px; margin-bottom:4px; } .askcard pre { white-space:pre-wrap; word-break:break-word; margin:0 0 8px; font-size:13px; }
   .askcard button { margin-right:8px; padding:5px 14px; border-radius:6px; border:1px solid var(--b2); background:var(--btn); cursor:pointer; } .askcard button.yes { background:#1f6f5c; border-color:#1f6f5c; color:#fff; }
@@ -1344,6 +1345,40 @@
     try { await api("POST", "/web/remote/" + my + "/close"); loadRems(); pollRem(); }
     catch (e) { toast("Could not disconnect: " + e.message, true); }
   }
+  // what ncode says it is doing, what this server's model is doing (when
+  // it is busy: ncode's request, most likely), and Stop
+  var remStopping = null;
+  function dur(sec) { sec = Math.max(0, Math.round(sec)); return sec < 90 ? sec + " s" : Math.round(sec / 60) + " min"; }
+  function engineText(e) {
+    if (!e) return "";
+    var t = e.ms / 1000;
+    if (e.phase === "loading") return "the server is loading " + (e.what || "the model") + " · " + dur(t);
+    if (e.phase === "reading") {
+      var s = "the model reads the prompt: " + fmt(e.done) + " / " + fmt(e.total) + " tokens" + (e.total ? " (" + Math.floor(100 * e.done / e.total) + " %)" : "");
+      if (e.layers) s += " · layer " + e.layer + " / " + e.layers;
+      if (e.done > 0 && e.total > e.done && t > 2) s += " · about " + dur((e.total - e.done) / (e.done / t)) + " left";
+      return s;
+    }
+    if (e.phase === "writing") return "the model writes: " + fmt(e.done) + " tokens" + (t > 1 ? " · " + (e.done / t).toFixed(1) + " tok/s" : "");
+    return "";
+  }
+  function remWork(d) {
+    var w = el("div", "rnote work");
+    w.appendChild(el("span", "", d.doing ? "ncode: " + d.doing : "ncode is working…"));
+    var et = engineText(d.engine);
+    if (et) { w.appendChild(el("br")); w.appendChild(el("span", "eng", et)); }
+    w.appendChild(document.createTextNode(" · "));
+    var b = el("button", "linkbtn", remStopping === remCur ? "stopping…" : "Stop"); b.type = "button";
+    b.title = "Stop ncode's turn: it ends what it is doing (and this server stops generating its request)";
+    b.disabled = remStopping === remCur; b.onclick = remStop; w.appendChild(b);
+    return w;
+  }
+  async function remStop() {
+    var id = remCur; if (id === null) return;
+    remStopping = id;
+    try { await api("POST", "/web/remote/" + id + "/stop", {}); pollRem(); }
+    catch (e) { remStopping = null; toast("Could not stop: " + e.message, true); }
+  }
   async function remAnswer(id, yes) {
     try { await api("POST", "/web/remote/" + remCur + "/answer", { id: id, yes: yes }); pollRem(); }
     catch (e) { toast("Could not answer: " + e.message, true); }
@@ -1413,7 +1448,8 @@
       var lc = addMsg("assistant"); tail.appendChild(lc.parentNode);
       if (d.think) { var th = el("details", "think"); th.open = !d.live && g("think").checked; th.appendChild(el("summary", "", d.live ? "Thoughts" : "Thinking…")); th.appendChild(el("div", "tbody", d.think)); lc.appendChild(th); }
       var lb = el("div", "body cursor"); lb.innerHTML = md(d.live || ""); lb.dataset.raw = d.live || ""; lc.appendChild(lb);
-    } else if (d.busy) tail.appendChild(el("div", "rnote", "ncode is working…"));
+    }
+    if (d.busy) tail.appendChild(remWork(d)); else remStopping = null;
     if (d.ask) {
       var ac = el("div", "askcard"); ac.appendChild(el("b", "", "ncode asks: may it go ahead?")); ac.appendChild(el("pre", "", d.ask.text));
       var y = el("button", "yes", "Allow"), n = el("button", "", "Deny"), aid = d.ask.id;

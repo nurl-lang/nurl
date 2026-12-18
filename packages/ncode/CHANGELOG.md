@@ -2,6 +2,23 @@
 
 All notable changes to this package are documented here.
 
+## [0.7.0] — 2026-12-18
+
+Requires NURL 0.100.0 and openai 0.2.0.
+
+### Added
+
+- **A `/remote` browser sees what ncode is doing, and can stop it**
+  (AGORA-1352). ncode says, as it goes, what it is doing — waiting for
+  the model, the model answering, running a call, compressing the
+  conversation — and a browser's Stop ends the turn: the calls left are
+  not made (each answered "stopped from the browser" to the model), the
+  reply is dropped, `(stopped from the browser)` is said on both sides,
+  and the next message is taken as usual. Its model requests carry the
+  session (`X-Ncode-Remote: ID`), so a nurllama server running one stops
+  it at once (nurllama 0.41.0); another server's reply is dropped as it
+  begins. `tests/stop_test.sh`.
+
 ## [0.6.1] — 2026-12-18
 
 Requires NURL 0.100.0.
