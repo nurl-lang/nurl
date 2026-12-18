@@ -1584,12 +1584,10 @@
   function paneView() { return remCur !== null ? "r" + remCur : apiCur !== null ? "a" + apiCur : "c" + cur; }
   // an item as itself (an index moves when items before it go)
   function paneKey(x) { if (!x) return ""; var c = {}; for (var f in x) if (f !== "seq") c[f] = x[f]; return JSON.stringify(c); }
-  // whether item u of the new list sits among what item at of the old one
-  // did: the items just before and after it the same (alike, or grown) —
-  // a number the client's own history reused names one elsewhere
-  function paneNear(ok, nk, oi, ni, at, u) {
-    if (at > 0 && u > 0 && ok[at - 1] !== nk[u - 1] && !paneGrew(oi[at - 1], ni[u - 1])) return false;
-    if (at + 1 < ok.length && u + 1 < nk.length && ok[at + 1] !== nk[u + 1] && !paneGrew(oi[at + 1], ni[u + 1])) return false;
+  // whether the lists line up with the new one shifted by d (old item
+  // j + d is new item j over all they share: alike, or grown)
+  function paneLines(ok, nk, oi, ni, d) {
+    for (var j = Math.max(0, -d); j + d < ok.length && j < nk.length; j++) if (ok[j + d] !== nk[j] && !paneGrew(oi[j + d], ni[j])) return false;
     return true;
   }
   // the message just drawn is number seq of its conversation
@@ -1610,10 +1608,7 @@
   // alike, or grown (paneGrew: a result came, a reply streamed on) — and
   // -1 when they do not line up
   function paneShift(ok, nk, oi, ni) {
-    function lines(d) {
-      for (var j = 0; j + d < ok.length && j < nk.length; j++) if (ok[j + d] !== nk[j] && !paneGrew(oi[j + d], ni[j])) return false;
-      return true;
-    }
+    function lines(d) { return paneLines(ok, nk, oi, ni, d); }
     // (a shorter list lost its oldest — an API session keeps its last
     // ones: that shift first, as items alike line up at several)
     var lost = ok.length - nk.length;
@@ -1690,10 +1685,11 @@
         // to it elsewhere is not taken for it; else by its content, the
         // nearest; else where it was)
         var ok = pane.keys[k], key = ok[at], d = -1, best = -1, sq = old[at] ? old[at].seq : undefined;
-        // (by its number when the server gave one and the item there is
-        // still it — alike, or grown: a client may drop turns itself, its
-        // numbers then naming others; else by lining the lists up)
-        if (sq !== undefined) for (var u = 0; u < n; u++) if (it[k][u].seq === sq && (nk[u] === key || paneGrew(old[at], it[k][u])) && paneNear(ok, nk, old, it[k], at, u)) { best = u; break; }
+        // (by its number when the server gave one, the item there still it
+        // — alike, or grown — and the lists lining up at the shift that
+        // number gives over all they share: a client may drop turns
+        // itself, its numbers then naming others; else by lining up)
+        if (sq !== undefined) for (var u = 0; u < n; u++) if (it[k][u].seq === sq && (nk[u] === key || paneGrew(old[at], it[k][u])) && paneLines(ok, nk, old, it[k], at - u)) { best = u; break; }
         if (best < 0) d = paneShift(ok, nk, old, it[k]);
         if (best >= 0) {} else if (d >= 0 && at - d >= 0 && at - d < n && (nk[at - d] === key || paneGrew(old[at], it[k][at - d]))) best = at - d;
         else for (var j = 0; j < n; j++) if (nk[j] === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
@@ -1727,10 +1723,12 @@
     // keeps where it was scrolled, or stays at the end it was at)
     // (the same item: the same view and tab, and the item itself — its
     // number when it has one, alike or grown — wherever it now sits)
-    var px = pane.item, same = pane.at === pane.view + "|" + t && !!px && !!x && px.seq === x.seq && (paneKey(px) === paneKey(x) || paneGrew(px, x));
+    // (an item with no number — this browser's own chat — is known by its
+    // place too: two alike are two)
+    var px = pane.item, same = pane.at === pane.view + "|" + t && !!px && !!x && px.seq === x.seq && (x.seq !== undefined || pane.itemAt === i) && (paneKey(px) === paneKey(x) || paneGrew(px, x));
     var body = g("spbody"), keep = [];
     if (same) body.querySelectorAll(".sbox").forEach(function (b) { keep.push({ top: b.scrollTop, end: b.scrollHeight - b.scrollTop - b.clientHeight < 8 }); });
-    pane.drawn = key; pane.at = pane.view + "|" + t; pane.item = x; body.innerHTML = "";
+    pane.drawn = key; pane.at = pane.view + "|" + t; pane.item = x; pane.itemAt = i; body.innerHTML = "";
     if (!x) { body.appendChild(el("div", "sempty", { think: "No thoughts in this conversation yet.", tools: "No tool calls in this conversation yet.", msgs: "No messages in this conversation yet." }[t])); return; }
     if (t === "think") paneBox(body, x.live ? "Thinking…" : "Thoughts", "grow", x.text);
     else if (t === "msgs") { if (x.html === null) paneBox(body, "You", "grow", x.text); else paneBox(body, "AI", "grow", "", x.html); }

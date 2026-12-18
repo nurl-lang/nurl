@@ -189,6 +189,13 @@ probe = """<script>
   paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); rec("n.before", g("sppos").textContent);
   api([{ role: "user", content: "X" }, { role: "assistant", content: "Y" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }], 0); paneScan();
   rec("n.after", g("sppos").textContent);
+  // [Q,A,X,Y,X,Y,X,Y], the middle X (a4) browsed to; the client sends
+  // [X,Y,X,Y,X,Y]: a4 is another X among the same neighbours — the whole
+  // overlap decides, and the browsed X is the second
+  api([{ role: "user", content: "Q" }, { role: "assistant", content: "A" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }], 0); apiCur = 9; paneScan();
+  paneTab("msgs"); paneGo(-2); for (var q = 0; q < 4; q++) paneGo(1); rec("o.before", g("sppos").textContent);
+  api([{ role: "user", content: "X" }, { role: "assistant", content: "Y" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }], 0); paneScan();
+  rec("o.after", g("sppos").textContent);
   // a box scrolled down stays so when the item moves up (the oldest gone),
   // and starts at the top when another item takes the place
   var big = []; for (var q = 0; q < 300; q++) big.push("line " + q);
@@ -197,6 +204,11 @@ probe = """<script>
   api([{ role: "assistant", content: big.join(NL) }, { role: "user", content: "next" }], 1); paneScan();
   rec("s.kept", g("sppos").textContent + " " + (g("spbody").querySelector(".sbox").scrollTop === st0 && st0 > 0));
   apiCur = null;
+  // this browser's chat: two long replies alike — the one moved to starts
+  // at the top, not where the other was scrolled
+  g("chat").innerHTML = ""; cur = 20; aiMsg(big.join(NL), 0); aiMsg(big.join(NL), 0);
+  paneTab("msgs"); paneGo(-2); var sb2 = g("spbody").querySelector(".sbox"); sb2.scrollTop = 500;
+  paneGo(1); rec("s.other", g("sppos").textContent + " " + g("spbody").querySelector(".sbox").scrollTop);
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
@@ -273,6 +285,9 @@ want "d.after=1 / 4 YouQQ" "… stays QQ when the client drops the first turn it
 want "n.before=3 / 6" "[Q,A,X,Y,X,Y], the first X browsed to …"
 want "n.after=1 / 4" "… stays that X when the client drops Q and A (a reused number's neighbours checked)"
 want "s.kept=1 / 2 true" "a box scrolled down stays so when its item moves up"
+want "o.before=5 / 8" "[Q,A,X,Y,X,Y,X,Y], the middle X browsed to …"
+want "o.after=3 / 6" "… stays that X when the client drops Q and A (the whole overlap checked)"
+want "s.other=2 / 2 0" "two long replies alike in this browser's chat: the other starts at the top"
 want "i.before=2 / 3" "pending calls alike without ids, C2 browsed to …"
 want "i.after=1 / 2" "… stays C2 when the oldest is dropped"
 want "f.a=Command · t{   \"k\": 1 }OutputFIRST" "a result in order takes A …"
