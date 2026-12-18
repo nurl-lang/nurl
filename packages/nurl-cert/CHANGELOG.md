@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-18
+
+Requires NURL 0.104.0: its `formal/` (C.Elab's rules below, `B.string_get_refines`, the `rand_hex_str` row), its nurlc (a file-private helper later in its file read as safe code) and its standard library (`uuid_parse` through `slice_byte`).
+
+### Added
+
+- **A slice of an enum whose variants carry only numbers is a slice of numbers** (AGORA-1343, for AGORA-1187). A2 takes such an enum for a number, its tag, when it has no destructor (`__num_el`, C.Elab's `numElB`). So `[Op`, `{ %Op*, i64 }`, is translated as a slice of numbers is: a literal is an owned buffer, a parameter the function only reads by length and index is a view, and an element read into a binding of the enum is a number. Before, the program was unsupported ("type %{ %Op*, i64 }"). C.Elab threads the program's type table into its slice checks (`numSliceB`, `sliceParamOkB`, `viewParamB`, `sliceArgOk`, `sliceBind`, `sliceElTy`), and `elab_parity` reports 0 differences. The new test, `tests/slice_of_an_enum_of_numbers.nu`, has every function proved, the kernel's own term. chaotic-aggressor stays unsupported: its `vm_run` also takes a slice of closures that may hold views, which A2's `Ty.ok` refuses (`.slice` of a view-holding type).
+- **`string_get` is a proved library row** (AGORA-1327, for AGORA-1187). `B.string_get_refines` models it as `vec_get` of the string's buffer: the byte inside the length, else 0, never going wrong, every read inside the buffer's block, memory unchanged. The translator and C.Elab take it as an intrinsic, like `nurl_str_get`: the index read, then the string's length read (checked live), then a number. Before, `string_get` was raw (its `__sbuf` makes a `Vec` of the String's handle), so a program calling it was conditional. The new test, `tests/string_bytes_read_by_index.nu`, has every function proved.
+- **`rand_hex_str` is an assumed library row over the C runtime's CSPRNG**: a fresh String or the panic where the CSPRNG fails. It reads nothing of the program's memory and keeps nothing (`nurl_rand_fill`, `stdlib/caps.tsv`: random). The translator and C.Elab lower it as `string_with_cap` is lowered.
+
+### Changed
+
+- **uuidgen is fully proved** (AGORA-1327): M.safe, M.leak and N.cap proved, nothing assumed, the kernel's own term. Its library functions' bodies are now read whole: `uuid_parse` is safe code (see NURL's changelog), and `string_get` and `rand_hex_str` have their rows. The suite checks it.
+
 ## [0.10.0] — 2026-12-18
 
 Requires NURL 0.104.0: its nurlc writes a guarded match arm's guard as an `if` around the arm's body and marks an arm a literal payload decides (`arm <variant> =`), which this version reads; its `formal/` holds C.Elab's rules below.

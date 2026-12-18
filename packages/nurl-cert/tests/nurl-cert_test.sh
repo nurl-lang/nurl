@@ -2374,6 +2374,39 @@ if [ "$crc" = 0 ] && head -1 "$NC/mag.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/match_arms_guarded_literal_or_and_default.cert/manifest.json"
 then ok "guarded, literal and or-pattern arms, a default in place: every function proved (AGORA-1339)"
 else bad "guarded, literal and or-pattern arms (AGORA-1339, certify rc $crc)"; head -3 "$NC/mag.out"; fi
+# (AGORA-1343) A slice of an enum whose variants carry only numbers: a
+# literal walked by foreach, a parameter read by length and index, each
+# element matched. A2 takes the enum for a number, its tag, so the slice
+# is one of numbers (before: the program unsupported, "type %{ %Op*, i64 }").
+cp packages/nurl-cert/tests/slice_of_an_enum_of_numbers.nu "$NC/"
+"$C" certify "$NC/slice_of_an_enum_of_numbers.nu" "${CA[@]}" > "$NC/sen.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/sen.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/sen.out" && grep -q "term: Cert.elab" "$NC/sen.out" \
+    && ! grep -q "assumed: " "$NC/sen.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/slice_of_an_enum_of_numbers.cert/manifest.json"
+then ok "a slice of an enum of numbers: every function proved, C.Elab's own term (AGORA-1343)"
+else bad "a slice of an enum of numbers (AGORA-1343, certify rc $crc)"; head -3 "$NC/sen.out"; fi
+# (AGORA-1327) A String's bytes read by index: string_get is a proved row
+# (B.string_get_refines), the string's length read, checked live, then a
+# number; every function proved, the kernel's own term (before: string_get
+# assumed, the certificate conditional).
+cp packages/nurl-cert/tests/string_bytes_read_by_index.nu "$NC/"
+"$C" certify "$NC/string_bytes_read_by_index.nu" "${CA[@]}" > "$NC/sbi.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/sbi.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/sbi.out" && grep -q "term: Cert.elab" "$NC/sbi.out" \
+    && ! grep -q "assumed: " "$NC/sbi.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/string_bytes_read_by_index.cert/manifest.json"
+then ok "a String's bytes by index: string_get's proved row, every function proved (AGORA-1327)"
+else bad "a String's bytes by index (AGORA-1327, certify rc $crc)"; head -3 "$NC/sbi.out"; fi
+# (AGORA-1327) uuidgen, the smallest example over library chains: its
+# library functions' bodies read whole (uuid_parse through slice_byte, its
+# private helper safe code wherever it lies in its file; string_get and
+# rand_hex_str rows), so nothing is assumed: every claim proved.
+cp examples/uuidgen.nu "$NC/"
+"$C" certify "$NC/uuidgen.nu" "${CA[@]}" > "$NC/uug.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/uug.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/uug.out" && grep -q "M.leak proved" "$NC/uug.out" \
+    && grep -q "N.cap proved" "$NC/uug.out" && ! grep -q "assumed: " "$NC/uug.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/uuidgen.cert/manifest.json"
+then ok "uuidgen: nothing assumed, every claim proved (AGORA-1327)"
+else bad "uuidgen fully proved (AGORA-1327, certify rc $crc)"; head -3 "$NC/uug.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a

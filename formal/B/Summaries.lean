@@ -3642,6 +3642,56 @@ theorem nurl_str_get_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) 
   obtain ⟨r, hr⟩ := strGetM_ok ht s.i
   exact ⟨r, _, hr, anyBound_run P a m hx 0, 0, rfl⟩
 
+/-! ### `string_get` (AGORA-1327)
+
+`stdlib/core/string.nu`'s `string_get String str i idx → i`: `vec_get` of
+the string's buffer (`__sbuf str`, the control block the `String` holds),
+the byte at `idx` where it is inside the length, else 0. The model is that
+read: `get` of the buffer (`vec_get`'s model, `B.vec_get_refines`), a
+negative index answering 0 as nurlc's `vec_get` does (its index is not below
+0 there). Inside the buffer the read stays in its block; past the length it
+reads no cell. The A2 form is `nurl_str_get`'s: the string's length read
+and the index read by statements before this one, and the call binds a
+number A2 does not track (`.any`). -/
+
+/-- `string_get`'s state: the heap, the buffer's control block and its
+    bytes, and the index. -/
+structure StrByteSt where
+  h : Heap Nat
+  rv : RVec
+  es : List Nat
+  i : Int
+
+def stringGetPre (a : Operands) (m : A2.Mem) (s : StrByteSt) : Prop :=
+  m.st a.x = none ∧ Rep s.h s.rv s.es
+
+/-- `string_get`: 0 for a negative index, else `get` of the buffer: the
+    byte where the index is inside the length, 0 past it. -/
+def stringGetOp (_ : Operands) (s : StrByteSt) : Option Int :=
+  if s.i < 0 then some 0 else
+  (get s.h s.rv s.i.toNat).map fun r => match r with
+    | some c => ((c % 256 : Nat) : Int)
+    | none => 0
+
+/-- The answer is the byte at the index, 0 outside the buffer; A2 binds a
+    number it does not track, and memory is unchanged. -/
+def stringGetPost (a : Operands) (m : A2.Mem) (s : StrByteSt) (r : Int) (res : A2.Res) : Prop :=
+  r = (if s.i < 0 then 0 else match s.es[s.i.toNat]? with
+    | some c => ((c % 256 : Nat) : Int)
+    | none => 0) ∧ anyBound a m res
+
+/-- `string_get`, against A2's step (AGORA-1327): it does not go wrong, it
+    answers the byte at the index (0 outside the buffer), every read inside
+    the buffer's block; memory unchanged. -/
+theorem string_get_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) stringGetPre
+    stringGetOp stringGetPost := by
+  refine ⟨fun P a m s ⟨hx, hr⟩ => ?_⟩
+  by_cases hi : s.i < 0
+  · exact ⟨0, _, by simp [stringGetOp, hi], anyBound_run P a m hx 0, by simp [hi], 0, rfl⟩
+  · refine ⟨_, _, by simp only [stringGetOp, hi, ↓reduceIte, get_ok hr, Option.map_some]; rfl,
+      anyBound_run P a m hx 0, ?_, 0, rfl⟩
+    simp only [hi, ↓reduceIte]
+
 /-! ### `string_new`, `string_with_cap` and `string_eq` (AGORA-1306)
 
 An empty string's fresh buffer
@@ -4272,6 +4322,8 @@ def summaryTable : List SummaryRow := [
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .proved (.of chan_close_refines)⟩,
   -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_float, nurl_argv_get, nurl_argv_count, nurl_read_file and nurl_read_line proved, AGORA-1187; nurl_str_to_int proved, AGORA-1170)
+  ⟨"rand_hex_str", false, "(.ite .any (.letv x (.new .int) rest) .panic)", "—", .assumed,
+    "stdlib/std/random.nu over the C runtime's CSPRNG (nurl_rand_fill, stdlib/caps.tsv: random): a fresh String of 2·min(n, 4096) hex digits, or a panic where the CSPRNG fails; it reads nothing of the program's memory and keeps nothing", .assumed⟩,
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
@@ -4316,6 +4368,8 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu (NURL since AGORA-1170, was libc atoll): white space, a sign, the digits, saturated to i64; every read inside the text's block, at or before its NUL, heap unchanged (its argument is read by a statement before this one)", .proved (.of nurl_str_to_int_refines)⟩,
   ⟨"nurl_str_get", false, "(.letv x (.expr .any) rest)", "B.nurl_str_get_refines", .proved,
     "stdlib/core/string.nu: 0 for a negative index, else strnlen up to idx + 1 and the byte at idx before the NUL, else 0; every read inside the text's block, at or before its NUL, heap unchanged (its operands are read by statements before this one)", .proved (.of nurl_str_get_refines)⟩,
+  ⟨"string_get", false, "(.letv x (.expr .any) rest)", "B.string_get_refines", .proved,
+    "stdlib/core/string.nu: vec_get of the string's buffer, the byte at idx inside its length, else 0; a negative index 0; every read inside the buffer's block, none past its length, heap unchanged (the string's length and the index are read by statements before this one)", .proved (.of string_get_refines)⟩,
   ⟨"nurl_str_int", false, "(.letv x (.new .int) rest)", "B.nurl_str_int_refines", .proved,
     "C runtime (stdlib/runtime_core.c): one fresh block of the number's decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_int_refines)⟩,
   ⟨"nurl_str_float", false, "(.letv x (.new .int) rest)", "B.nurl_str_float_refines", .proved,

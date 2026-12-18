@@ -1418,6 +1418,12 @@ def stringWithCapB : List Nat := [115, 116, 114, 105, 110, 103, 95, 119, 105, 11
 def stringEqB : List Nat := [115, 116, 114, 105, 110, 103, 95, 101, 113]
 def stringPushIntB : List Nat := [115, 116, 114, 105, 110, 103, 95, 112, 117, 115, 104, 95, 105, 110, 116]
 example : stringEqB = bytesOf "string_eq" ∧ stringPushIntB = bytesOf "string_push_int" := by decide +kernel
+/-- (AGORA-1327) `string_get`. -/
+def stringGetB : List Nat := [115, 116, 114, 105, 110, 103, 95, 103, 101, 116]
+example : stringGetB = bytesOf "string_get" := by decide +kernel
+/-- (AGORA-1327) `rand_hex_str`. -/
+def randHexStrB : List Nat := [114, 97, 110, 100, 95, 104, 101, 120, 95, 115, 116, 114]
+example : randHexStrB = bytesOf "rand_hex_str" := by decide +kernel
 def printlnB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108, 110]
 def sliceFromVecB : List Nat := [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95]
 def sliceLenB : List Nat := [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95]
@@ -1576,7 +1582,7 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB,
     isNanB, isInfB, strGetB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB,
-    stringNewB, stringWithCapB, stringEqB, stringPushIntB], []),
+    stringNewB, stringWithCapB, stringEqB, stringPushIntB, stringGetB], []),
   (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
   (0x6e616843, [], [chanShareB]),
@@ -1586,7 +1592,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x69647561, [audioLevelB, audioBinB, audioBinCountB, audioPeakBinB, audioCentroidB,
     audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], []),
   (0x73747570, [putsB], []),
-  (0x5f786f62, [], [boxNewB, boxGetB])]
+  (0x5f786f62, [], [boxNewB, boxGetB]),
+  (0x646e6172, [randHexStrB], [])]
 
 /-- The exact names, and the prefixes, of every family. -/
 def intrinsicExact : List (List Nat) := intrinsicFam.flatMap (·.2.1)
@@ -1599,7 +1606,7 @@ def lo4 : List Nat → Nat
 
 /-- The families' keys are their names' first four bytes, and the two
     lists are the names `__intrinsic_` tests. -/
-example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts", "box_"].map
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts", "box_", "rand"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
 example : intrinsicExact = [
     "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
@@ -1608,11 +1615,11 @@ example : intrinsicExact = [
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
     "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "nurl_is_nan", "nurl_is_inf", "nurl_str_get", "string_data", "string_from", "string_len",
     "string_push_str", "string_push_char", "string_free", "string_new", "string_with_cap", "string_eq",
-    "string_push_int", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
+    "string_push_int", "string_get", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
     "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
-    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push", "puts"].map bytesOf := by
+    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push", "puts", "rand_hex_str"].map bytesOf := by
   decide +kernel
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
@@ -2914,16 +2921,25 @@ def numTree : Ty → Bool
   | .prod a b => numTree a && numTree b
   | _ => false
 
+/-- (AGORA-1343) An element a slice of numbers may have (`__num_el`): a
+    number type, or an enum whose variants carry only numbers
+    (`scalarEnumB`) that A2 takes for a number, its tag (`tyOf`: no
+    destructor). -/
+def numElB (cl : CloTab) (cs : List Nat) : Bool :=
+  intTyB cs || match cs with
+    | 37 :: _ => scalarEnumB cl.tyls (encB cs) && tyOf cl (encB cs) == some .int
+    | _ => false
+
 /-- (AGORA-1187) The element type of a slice literal's type `{ T*, i64 }`
-    (`__lit_slice_el`): a number, or a struct of numbers only; none for any
-    other. -/
+    (`__lit_slice_el`): a number (AGORA-1343: or an enum of numbers,
+    `numElB`), or a struct of numbers only; none for any other. -/
 def sliceElTy (cl : CloTab) (t : W) : Option Ty :=
   match wordOf t with
   | 123 :: 32 :: r =>
     let sfx : List Nat := [42, 44, 32, 105, 54, 52, 32, 125]
     if !(r.length ≥ sfx.length && r.drop (r.length - sfx.length) == sfx) then none else
     let el := r.take (r.length - sfx.length)
-    if intTyB el then some .int
+    if numElB cl el then some .int
     else match el with
       | 37 :: _ =>
         if (fieldsOf cl.tyls (encB el)).isNone then none
@@ -3208,18 +3224,15 @@ def lenW (b : Nat) : W := encB (placeW b ++ [108, 101, 110, 103, 116, 104])
 
 example : lenW 3 = enc "v3/length" ∧ eltW 3 = enc "v3/*" := by decide +kernel
 
-/-- (AGORA-1187) `{ T*, i64 }` with `T` a number type: a slice of numbers
-    (`__num_slice_ty`). -/
-def numSliceB (cs : List Nat) : Bool :=
+/-- (AGORA-1187) `{ T*, i64 }` with `T` a number type (AGORA-1343: or an
+    enum of numbers, `numElB`): a slice of numbers (`__num_slice_ty`). -/
+def numSliceB (cl : CloTab) (cs : List Nat) : Bool :=
   match cs with
   | 123 :: 32 :: r =>
     let sfx : List Nat := [42, 44, 32, 105, 54, 52, 32, 125]
     r.length ≥ sfx.length && r.drop (r.length - sfx.length) == sfx &&
-      intTyB (r.take (r.length - sfx.length))
+      numElB cl (r.take (r.length - sfx.length))
   | _ => false
-
-example : numSliceB (bytesOf "{ i64*, i64 }") = true ∧ numSliceB (bytesOf "{ %Point*, i64 }") = false := by
-  decide +kernel
 
 
 /-- The variable a `: ~` cursor `y` is bound from (`__bind_once`): `y`'s
@@ -4400,14 +4413,14 @@ def envOwnCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :=
     summary) and only reads: its length (`let x use vj/length`) or an
     element into a number (`let x use vj/*`): a view, `.slice .int`
     (`__slice_param_ok`). -/
-def sliceParamOkB (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
+def sliceParamOkB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
   decide (j < fn.np) &&
   (match lastVar fn.rvars j with
-   | some (_, kd, fl, t) => kd == 0 && numSliceB (wordOf t) && !bitB fl 1 && !bitB fl 2 && !sinkP sm j
+   | some (_, kd, fl, t) => kd == 0 && numSliceB cl (wordOf t) && !bitB fl 1 && !bitB fl 2 && !sinkP sm j
    | none => false) &&
   fn.body.all fun l => !(lineIds l).contains j || match l with
     | [kLet, wx, kUse, w] => (w == lenW j || w == eltW j) && match idOf wx with
-      | some x => (lastVar fn.rvars x).isSome && intTy (tyD fn.rvars x kEmpty)
+      | some x => (lastVar fn.rvars x).isSome && numElB cl (wordOf (tyD fn.rvars x kEmpty))
       | none => false
     | _ => false
 
@@ -4417,7 +4430,7 @@ def sliceParamOkB (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
     not kept, stored or let escape (`keeps` / `stores` / `escapes`: what
     holds it outlives the call), in no closure's code? Raw text held without ownership is a view of a
     buffer someone else owns (MEMORY.md §2.13): the parameter is a view. -/
-def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option Nat := none) (pos : Nat := j) : Bool :=
+def viewParamB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option Nat := none) (pos : Nat := j) : Bool :=
   let fl := match lastVar fn.rvars j with
     | some (_, _, f, _) => f
     | none => 0
@@ -4427,7 +4440,7 @@ def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option Nat := none) 
   (if clo then (lastVar fn.rvars j).map (·.2.1) == some 0 else decide (j < fn.np)) &&
     -- (AGORA-1187: or a slice parameter of numbers it only reads,
     -- `sliceParamOkB`)
-    (tyD fn.rvars j kEmpty == kI8p || (!clo && sliceParamOkB sm fn j)) &&
+    (tyD fn.rvars j kEmpty == kI8p || (!clo && sliceParamOkB cl sm fn j)) &&
     !bitB fl 1 && !bitB fl 2 && !sinkP sm pos &&
     (changeOf sm pos).isNone &&
     -- (AGORA-1187: kept or stored only in the value it hands back, a view
@@ -4445,8 +4458,8 @@ def paramIds (fn : CoreFn) : List Nat :=
   if startsB fn.name closureB then (fn.vars.filter (·.2.1 == 0)).map (·.1) else List.range fn.np
 
 /-- (AGORA-1260) The parameters `viewParamB` takes as views. -/
-def viewParamsOf (sm : Summary) (fn : CoreFn) (na : Option Nat) : List Nat :=
-  (paramIds fn).zipIdx.filterMap fun e => if viewParamB sm fn e.1 na e.2 then some e.1 else none
+def viewParamsOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (na : Option Nat) : List Nat :=
+  (paramIds fn).zipIdx.filterMap fun e => if viewParamB cl sm fn e.1 na e.2 then some e.1 else none
 
 /-- (AGORA-1260) The arguments of closure code `name`'s type (its type the
     first literal's binding's, `cl.cc`), or none. -/
@@ -4501,7 +4514,7 @@ def argsS (c : Ctx) (callee : CoreFn) :
     Nat → List W → M (List ArgS × List (Nat × Rhs × Stmt) × List (Nat × Rhs))
   | _, [] => pure ([], [], [])
   | j, op :: ops => do
-    let vp := viewParamB (sumOf c.tops callee.name) callee j
+    let vp := viewParamB c.cl (sumOf c.tops callee.name) callee j
     let (a, cp, fp) ← (if hasSlash op then
                -- (the field's own type: a number, or an enum of numbers with
                -- no destructor, as `__int_ty` / `__scalar_enum` read it)
@@ -4554,7 +4567,7 @@ def idxFrom {α : Type} : Nat → List α → List (Nat × α)
     `let b use va`; `b` a local of `a`'s type, bound once and named only by
     a loop over it (`foreach x vb`) and, of numbers (`num`), element reads
     into numbers, `let x use vb/*`. -/
-def sliceBind (argOk : W → Nat → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W))
+def sliceBind (cl : CloTab) (argOk : W → Nat → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W))
     (a : Nat) (num : Bool) : Option Nat :=
   let lets (k : Nat) := body.filter fun l => match l with
     | kLet :: w :: _ => idOf w == some k
@@ -4571,7 +4584,7 @@ def sliceBind (argOk : W → Nat → Bool) (rvs : List (Nat × Nat × Nat × W))
           (body.filter fun l => (lineIds l).contains b).all fun l => match l with
             | [kForeach, _, w'] => vref w' == some b
             | [kLet, wx, kUse, w'] => num && (w' == eltW b || w' == lenW b) && match idOf wx with
-              | some x => (lastVar rvs x).isSome && intTy (tyD rvs x kEmpty)
+              | some x => (lastVar rvs x).isSome && numElB cl (wordOf (tyD rvs x kEmpty))
               | none => false
             -- (handed whole to a slice parameter of numbers of a function of
             -- the program's own that only reads it, `argOk`: a view of it)
@@ -4603,7 +4616,7 @@ def sliceLits (argOk : W → Nat → Bool) (cl : CloTab) (rvs : List (Nat × Nat
             | some k => ops.length ≥ k && (ops.take k).all fun o => (vref o).isSome
             | none => false
           if !opsOk then acc else
-          match sliceBind argOk rvs body a num with
+          match sliceBind cl argOk rvs body a num with
           | some b => a :: b :: acc
           | none => acc
         | none => acc
@@ -4613,10 +4626,10 @@ def sliceLits (argOk : W → Nat → Bool) (cl : CloTab) (rvs : List (Nat × Nat
 /-- (AGORA-1187) Argument `i` of a call of `f` is a slice parameter of
     numbers a function of the program's own only reads (`__view_param`,
     `sliceParamOkB`): a slice literal's binding may be handed to it, viewed. -/
-def sliceArgOk (prog : List CoreFn) (tops : List (List W)) (f : W) (i : Nat) : Bool :=
+def sliceArgOk (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (f : W) (i : Nat) : Bool :=
   match prog.find? (·.name == f) with
-  | some fn => !startsB fn.file stdlibB && numSliceB (wordOf (tyD fn.rvars i kEmpty)) &&
-      viewParamB (sumOf tops f) fn i
+  | some fn => !startsB fn.file stdlibB && numSliceB cl (wordOf (tyD fn.rvars i kEmpty)) &&
+      viewParamB cl (sumOf tops f) fn i
   | none => false
 
 /-- Variable `k`'s flags as its `v` line has them (0 without one). -/
@@ -5166,6 +5179,18 @@ def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest
     -- (AGORA-1306) two strings compared: each read, checked live, then a
     -- number the model does not track (`B.string_eq_refines`)
     if ops.length != 2 then M.fail else readsWrap c ops (anyS x0 rest)
+  else if fb == stringGetB then
+    -- (AGORA-1327) the byte at an index of a string, or 0 (no panic): as
+    -- `nurl_str_get`'s, the index's operand read first (a field's
+    -- projection, checked live: `operandP`), then the string's read
+    -- (its length), checked live, then a number the model does not track
+    -- (`B.string_get_refines`)
+    match ops with
+    | [o0, o1] => do
+        let (pre, _) ← operandP c o1
+        let (p0, st) ← readsWrap c [o0] (anyS x0 rest)
+        pure (p0, wrapPre pre st)
+    | _ => M.fail
   else if fb == stringFreeB then freeP c ops x0 rest
   else if fb == stringFromB then freshCopyP c ops x0 rest
   else if fb == stringDataB then viewP true c ops x0 rest
@@ -5519,6 +5544,20 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   -- (AGORA-1187) libc's `puts`: `nurl_println`'s write (`B.puts_refines`)
   else if k == 0x73747570 then (if wordOf f == putsB then textOutP c ops x0 rest else M.fail)
   else if k == 0x5f786f62 then intrBoxP c (wordOf f) ops x0 rest
+  -- (AGORA-1327) `rand_hex_str`: a fresh String of hex digits, after its
+  -- count's read (a number: a field's projection, checked live), or the
+  -- panic where the C runtime's CSPRNG fails; it reads nothing of the
+  -- program's memory and keeps nothing (an assumed row of B.summaryTable,
+  -- over `nurl_rand_fill`)
+  else if k == 0x646e6172 then
+    (if wordOf f == randHexStrB then
+      (match ops with
+       | [o0] => do
+         let x ← xfS x0
+         let (pre, _) ← operandP c o0
+         pure ([], wrapPre pre (.ite .any (newS c x .int rest) .panic))
+       | _ => M.fail)
+     else M.fail)
   else M.fail
 
 def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt := do
@@ -5931,7 +5970,7 @@ def statCaps (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) : List (W
                     -- (or a raw string parameter its function, no closure's
                     -- code, only reads: a view the environment holds a copy of)
                     (!startsB f.name closureB && (lastVar f.rvars sid).map (·.2.1) == some 0 &&
-                      tyD f.rvars sid kEmpty == kI8p && viewParamB (sumOf tops f.name) f sid)
+                      tyD f.rvars sid kEmpty == kI8p && viewParamB cl (sumOf tops f.name) f sid)
                 | none => false
               | none => false) &&
               !bitB (baseFlags q.rvars k) 3 && !changesB q.body k && !replacesB q.body k &&
@@ -7008,7 +7047,7 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
     (idxFrom (fn.np + 1) named).map (fun e => (e.2, e.1)) ++
     (idxFrom (rslot + 1) others).map (fun e => (e.2, e.1))
   let c : Ctx := { c0 with rslot := rslot, vmap := some vm, lv := lendCapsOf c0.cl.lc fn.name }
-  let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.prog c.tops) c.cl fn.rvars fn.body }
+  let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.cl c.prog c.tops) c.cl fn.rvars fn.body }
   -- (step 10) a spawned closure code holds nothing by name
   if c.cl.sp fn && !named.isEmpty then none
   let envT := envTy (← caps2.mapM fun k =>
@@ -7177,10 +7216,10 @@ def vcopyLends (sm : Summary) (fn : CoreFn) (views : List Nat) : List Nat :=
     back holding views of parameters (`cloRetViewsB`, of a closure type)?
     A `let` of its result is a view (`viewVars`' `stat`), as the
     translator's `__view_vars` takes a borrowed callee's. -/
-def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
+def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (f : W) : Bool :=
   match prog.find? (·.name == f) with
   | some cf => let sm := sumOf tops f
-    !(vcopyLends sm cf (viewParamsOf sm cf none)).isEmpty ||
+    !(vcopyLends sm cf (viewParamsOf cl sm cf none)).isEmpty ||
       (borrowedB sm && (cloSigB (wordOf cf.ret)).isSome && cloRetViewsB sm cf.np)
   | none => false
 
@@ -7228,7 +7267,7 @@ def letCallOk (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (l : Lis
           -- (AGORA-1187) a copy of view parameters handed back
           -- (`vcopyCalleeB`): a view of what they view, as `__view_vars`
           -- takes it
-          vcopyCalleeB tops prog f ||
+          vcopyCalleeB tops prog cl f ||
           -- (AGORA-1187) a struct handed back holding views of raw-text
           -- parameters (`svrKs`): owned, no view (the translator's
           -- `__view_vars` takes it for none)
@@ -7310,8 +7349,8 @@ def svrHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
 def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (sv : List (Nat × W))
     (tv : List Nat := []) : Option (Fn × List (Nat × Nat)) := do
   -- (AGORA-1187: a slice literal's temporary and binding, an owned buffer)
-  let slo := sliceLits (sliceArgOk prog tops) cl fn.rvars fn.body
-  let slp := (List.range fn.np).filter (sliceParamOkB (sumOf tops fn.name) fn)
+  let slo := sliceLits (sliceArgOk cl prog tops) cl fn.rvars fn.body
+  let slp := (List.range fn.np).filter (sliceParamOkB cl (sumOf tops fn.name) fn)
   -- (AGORA-1299: an option's `None` payload of no type, a number: `nonePayB`)
   if !(fn.vars.all fun v => (slo.contains v.1 || slp.contains v.1 || (tyOf cl v.2.2.2).isSome ||
       (v.2.2.2 == kEmpty && nonePayB fn.rvars fn.body v.1)) && v.1 ≤ idMax) then none
@@ -7345,8 +7384,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | none => true
     | some v => v == [58] || v == []
   let lit := fn.ret == kI8p && borrowedB sm && rvNone && !startsB fn.name closureB && litOnlyB fn.rvars fn.body
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f || vecAtNumB tops cl f) (fn.body.length + 1)
-    (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || vecAtNumB tops cl f) (fn.body.length + 1)
+    (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   -- (AGORA-1187) or a copy of the view parameters it names (`vcopyLends`):
   -- a view of what each of them views
   let vcl := if borrowedB sm && rvNone && !lit then vcopyLends sm fn views else []
@@ -7378,7 +7417,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | some (its, .eof, _) => some its
     | _ => none
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog f || svrCalleeB tops prog f), cl,
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f), cl,
     fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit || rawc || !vcl.isEmpty, [], [], false⟩
   let c := { c with mv := mvOf c fn.body, slo := slo, slp := slp }
   -- (step 8) a closure's code with a variable of a destructor type is
@@ -7702,12 +7741,12 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if stat && !lends.isEmpty then none
   let (rt, own) := if stat || !rpl.isEmpty then (Ty.slice .int, false) else (rt, own)
   if slice && own then none
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog f || vecAtNumB tops cl f) (fn.body.length + 1)
-    (viewParamsOf sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || vecAtNumB tops cl f) (fn.body.length + 1)
+    (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog f || svrCalleeB tops prog f), cl,
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f), cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], false, [], [], false⟩
-  let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.prog c.tops) c.cl fn.rvars fn.body }
+  let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.cl c.prog c.tops) c.cl fn.rvars fn.body }
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   -- (AGORA-1187) a closure's code: the signature its body would have
@@ -7719,7 +7758,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     else do
       -- (AGORA-1187) a slice parameter of numbers it only reads, a view
       -- (`sliceParamOkB`), as the translator's stub takes it (`t.slp`)
-      let slp := (List.range fn.np).filter (sliceParamOkB sm fn)
+      let slp := (List.range fn.np).filter (sliceParamOkB cl sm fn)
       let params ← (List.range fn.np).mapM fun j =>
         (if slp.contains j then some (.slice .int) else vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
       pure (params, outHoldsOf sm params 0)
