@@ -69150,7 +69150,7 @@ unsafe @ bck_swap_char s str i from i to → s {
     // missed what it makes (`( k ( f w s ) w s )`, f leaving w viewing s:
     // claude-formal's counterexample on #558).)
     ? & < g_ret_vpos 0 ! nested {
-        ( bck_put `pvpass` ? == 0 ( nurl_str_len head ) ( nurl_str_cat other `` ) ? == 0 ( nurl_str_len other ) ( nurl_str_cat head `` ) ( nurl_str_cat head other ) )
+        ( bck_put `pvpass` ( __words_join head other ) )
         : ~ s orest ( nurl_str_cat own `` )
         ~ != 0 ( nurl_str_len orest ) {
             : s c ( str_first_word orest ) = orest ( str_skip_word orest )
@@ -69162,8 +69162,10 @@ unsafe @ bck_swap_char s str i from i to → s {
         }
         ^
     } {}
-    : s body ? == 0 ( nurl_str_len other ) ( nurl_str_cat own `` ) ( nurl_str_cat3 other ` ` own )
-    ( bck_put `pvpass` ? == 0 ( nurl_str_len head ) ( nurl_str_cat body `` ) ( nurl_str_cat head body ) )
+    // (Joined as words: the head ends at the word before the call's first
+    // row, with no space — glued on, the two words were one, and the call's
+    // rows were read a word out of step: agora #1336.)
+    ( bck_put `pvpass` ( __words_join head ( __words_join other own ) ) )
 }
 
 // The `vpass` rows of the statement. (A return records them before its own

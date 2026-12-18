@@ -320,6 +320,29 @@ else
     bad "a keyword call takes no closure of the call before it" "$(cat "$WORK/kc.core")"
 fi
 
+# Two calls through closure values in one statement: the answer does not
+# depend on their order. Each call's pending rows join the statement's list
+# as words; glued onto the word before, the second call's were read a word
+# out of step, and `g0 … g` lost `g`'s answer (AGORA-1336).
+for o in ab ba; do
+    (cd "$ROOT" && "$NURLC" --emit-core "compiler/tests/closure_value_calls_in_one_statement_$o.nu") 2> /dev/null | grep -E '^sum	run	' > "$WORK/cv$o.core"
+    if grep -qE '	vholds=:0>1	' "$WORK/cv$o.core"; then
+        note "two closure-value calls in one statement ($o)" "ok"
+    else
+        bad "two closure-value calls in one statement ($o)" "$(cat "$WORK/cv$o.core")"
+    fi
+done
+
+# A call nested in another's arguments keeps its own rows whole: its
+# `callx` row, and its `vpass` row with the container it may keep a view in
+# (AGORA-1336).
+(cd "$ROOT" && NURL_BCK_DUMP=1 "$NURLC" --emit-core compiler/tests/nested_call_rows_after_the_statements_rows.nu) 2>&1 > /dev/null | grep -E '^(vpass|callx|arcx|clox)	' > "$WORK/nc.rows"
+if grep -qE '^callx	-		[0-9]+	[0-9]+	act	-1		act\(cfg\|string_data\(key\)\)$' "$WORK/nc.rows" && grep -qE '^vpass	cfg		[0-9]+	[0-9]+	act	1		string_data\(key\)$' "$WORK/nc.rows" && ! grep -qE '^arcx	' "$WORK/nc.rows"; then
+    note "a nested call's pending rows stay whole" "ok"
+else
+    bad "a nested call's pending rows stay whole" "$(cat "$WORK/nc.rows")"
+fi
+
 # A standard-library function that calls a file-private helper whose own
 # body is safe code is safe code itself: uuid_format and uuid_v7 call
 # __uuid_push_hex and are no longer raw (fn flags 0, AGORA-1332). Before,
