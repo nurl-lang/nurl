@@ -410,8 +410,18 @@ soak_sampler() { # PID OUT
 # rate to be 80 % of a capacity the generator could not even drive (‡).
 OHA_BYTES_PER_REQ="${OHA_BYTES_PER_REQ:-200}"
 SOAK_MEM_FRAC_PCT="${SOAK_MEM_FRAC_PCT:-50}"
-soak_rate_max() { # -> the highest rate whose SOAK_SEC of results fit the budget
-  local avail_kib; avail_kib="$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)"
+# The three are divisors or factors of the cap: each must be a positive
+# decimal integer, checked here before any measurement, not after half an
+# hour of them. Each is rewritten in decimal, so 0600 is 600 seconds both
+# to oha (`-z 600s`) and to the arithmetic, where a leading 0 is octal.
+for _v in SOAK_SEC OHA_BYTES_PER_REQ SOAK_MEM_FRAC_PCT; do
+  [[ "${!_v}" =~ ^[0-9]+$ ]] && (( 10#${!_v} > 0 )) || die "$_v must be a positive integer (got '${!_v}')"
+  printf -v "$_v" '%d' "$(( 10#${!_v} ))"
+done
+[ "$SOAK_MEM_FRAC_PCT" -le 100 ] || die "SOAK_MEM_FRAC_PCT is a percentage of the available memory (got $SOAK_MEM_FRAC_PCT)"
+soak_rate_max() { # -> the highest rate whose SOAK_SEC of results fit the budget (0: none, or no MemAvailable)
+  local avail_kib; avail_kib="$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)"
+  [[ "$avail_kib" =~ ^[0-9]+$ ]] || { echo 0; return; }
   echo $(( avail_kib * 1024 / 100 * SOAK_MEM_FRAC_PCT / OHA_BYTES_PER_REQ / SOAK_SEC ))
 }
 
@@ -420,6 +430,9 @@ soak() {
   # One cap for both servers, taken before either runs, so a capped soak
   # offers both the same rate.
   local qmax; qmax="$(soak_rate_max)"
+  # oha reads `-q 0` as no rate limit at all: a budget that cannot carry
+  # one request per second ends the run rather than soaking unbounded.
+  [ "$qmax" -ge 1 ] || die "soak: ${SOAK_MEM_FRAC_PCT} % of the available memory cannot hold ${SOAK_SEC} s of results at even 1 req/s (OHA_BYTES_PER_REQ=$OHA_BYTES_PER_REQ); lower SOAK_SEC"
   add "### Soak — ${SOAK_SEC}s open-loop at 80% of capacity ($size), sampled every ${SOAK_EVERY}s"
   add ""
   add "| Server | req/s | p50/p99/p99.9 (ms) | ok | errors | RSS KiB start→end (max) | RSS KiB/min | CPU % of a core | open fds start→end (max) | steal > 2 % |"
