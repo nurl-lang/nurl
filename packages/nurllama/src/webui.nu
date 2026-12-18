@@ -1579,15 +1579,23 @@
   function paneView() { return remCur !== null ? "r" + remCur : apiCur !== null ? "a" + apiCur : "c" + cur; }
   // an item as itself (an index moves when items before it go)
   function paneKey(x) { return x ? JSON.stringify(x) : ""; }
+  // whether item b is item a grown — a reply or thought that streamed on
+  // (the same role, its text going on from a's), a call whose result came
+  // (the same tool and command)
+  function paneGrew(a, b) {
+    if (!a || !b) return false;
+    if (a.cmd !== undefined || b.cmd !== undefined) return a.name === b.name && a.cmd === b.cmd;
+    return a.role === b.role && typeof a.text === "string" && typeof b.text === "string" && b.text.indexOf(a.text) === 0;
+  }
   // how many items the old list lost from its start (the new one is its
   // rest, and perhaps more after), from their keys: every item the two
-  // share alike — the old list's last but one, which may only have grown
-  // (a reply streaming) — and -1 when they do not line up
-  function paneShift(ok, nk) {
+  // share alike — but the old list's last, which may be the same item
+  // grown (paneGrew) — and -1 when they do not line up
+  function paneShift(ok, nk, oi, ni) {
     for (var d = 0; d < ok.length; d++) {
       var same = true;
       for (var j = 0; j + d < ok.length && j < nk.length; j++) {
-        if (ok[j + d] !== nk[j] && j + d !== ok.length - 1) { same = false; break; }
+        if (ok[j + d] !== nk[j] && !(j + d === ok.length - 1 && paneGrew(oi[j + d], ni[j]))) { same = false; break; }
       }
       if (same) return d;
     }
@@ -1650,7 +1658,7 @@
         // shift the rest: found by lining the lists up, so a copy equal
         // to it elsewhere is not taken for it; else by its content, the
         // nearest; else where it was)
-        var ok = pane.keys[k], key = ok[at], d = paneShift(ok, nk), best = -1;
+        var ok = pane.keys[k], key = ok[at], d = paneShift(ok, nk, old, it[k]), best = -1;
         if (d >= 0 && at - d >= 0 && at - d < n && nk[at - d] === key) best = at - d;
         else for (var j = 0; j < n; j++) if (nk[j] === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
         pane.idx[k] = best >= 0 ? best : Math.min(at, n - 1);

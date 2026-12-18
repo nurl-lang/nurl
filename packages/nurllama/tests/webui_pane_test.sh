@@ -109,6 +109,12 @@ probe = """<script>
   paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); paneGo(1); rec("z.before", g("sppos").textContent);
   var bodies = g("chat").querySelectorAll(".msg.assistant .body"); bodies[bodies.length - 1].textContent = "XY"; paneScan();
   rec("z.after", g("sppos").textContent);
+  // the last item changed into an unrelated one is no removal: the third
+  // of [A, X, A, X, B] stays the third when the second X's result comes
+  g("chat").innerHTML = ""; cur = 12;
+  var w1 = addMsg("assistant"); toolFold(w1, "a", "{}"); var fx1 = toolFold(w1, "x", "{}"); toolFold(w1, "a", "{}"); var fx2 = toolFold(w1, "x", "{}"); toolFold(w1, "b", "{}");
+  paneTab("tools"); paneGo(-2); paneGo(1); paneGo(1); rec("w.before", g("sppos").textContent);
+  toolDone(fx2, "done", false); paneScan(); rec("w.after", g("sppos").textContent);
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
@@ -166,5 +172,7 @@ want "y.before=11 / 71" "a run of 70 alike, the 11th browsed to …"
 want "y.after=10 / 70" "… stays that copy when the oldest goes (no cap on the lining up)"
 want "z.before=4 / 6" "alike turns, the second reply browsed to …"
 want "z.after=4 / 6" "… stays put while the newest reply grows"
+want "w.before=3 / 5" "[A, X, A, X, B], the third browsed to …"
+want "w.after=3 / 5" "… stays the third when a call before it gets its result"
 [ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
 echo "webui_pane_test: $FAILS failure(s)"; exit 1
