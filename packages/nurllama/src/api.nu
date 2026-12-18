@@ -4910,43 +4910,74 @@ $ `deps/hub/src/hub.nu`
     ^ ( __web_json resp ( string_data txt ) )
 }
 
-@ __api_rem0 → ( Locked i ) { ^ ( locked_new [i] -1 ) }
+// The remote sessions' Stops, under one lock: the session (ncode's
+// /remote) whose agent made the request being generated and the turn of
+// it (its X-Ncode-Remote header, "ID:TURN"; -1: none), and for each
+// session a browser stopped, the turn it stopped — that turn's requests
+// are stopped, now or when they come, and no later turn's. A begin, an
+// end and a Stop each read and write it whole, the model's abort flag
+// with it.
+: ApiRemCtl {
+    i cur
+    i turn
+    ( Vec i ) sids
+    ( Vec i ) sturns
+}
 
-// The remote session (ncode's /remote) whose agent made the request being
-// generated, and the turn of it (its X-Ncode-Remote header, "ID:TURN";
-// -1: none) — and the session and turn a browser last stopped: that
-// turn's requests are stopped, now or when they come; a later turn's are
-// not.
-: ( Locked i ) g_api_rem_cur ( __api_rem0 )
-: ( Locked i ) g_api_rem_turn ( __api_rem0 )
-: ( Locked i ) g_api_rem_stopped ( __api_rem0 )
-: ( Locked i ) g_api_rem_sturn ( __api_rem0 )
+@ __api_remctl0 → ( Locked ApiRemCtl ) { ^ ( locked_new [ApiRemCtl] @ ApiRemCtl { -1 -1 ( vec_new [i] ) ( vec_new [i] ) } ) }
+
+: ( Locked ApiRemCtl ) g_api_remctl ( __api_remctl0 )
+
+// The turn session `id` has stopped (-1: none).
+@ __api_rem_stopped_turn ApiRemCtl x i id → i {
+    : ~ i k 0
+    ~ < k ( vec_len [i] . x sids ) {
+        ? == ( vec_at [i] . x sids k ) id { ^ ( vec_at [i] . x sturns k ) } {}
+        = k + k 1
+    }
+    ^ -1
+}
 
 @ __api_rem_begin i rid i rturn → v {
-    ( locked_set [i] g_api_rem_cur rid )
-    ( locked_set [i] g_api_rem_turn rturn )
-    ( llm_abort_set & & & >= rid 0 >= rturn 0 == rid ( locked_get [i] g_api_rem_stopped ) == rturn ( locked_get [i] g_api_rem_sturn ) )
+    ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
+        = . x cur rid
+        = . x turn rturn
+        ( llm_abort_set & & >= rid 0 >= rturn 0 == rturn ( __api_rem_stopped_turn x rid ) )
+    } )
 }
 
 @ __api_rem_end → v {
-    ( locked_set [i] g_api_rem_cur -1 )
-    ( locked_set [i] g_api_rem_turn -1 )
-    ( llm_abort_set F )
+    ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
+        = . x cur -1
+        = . x turn -1
+        ( llm_abort_set F )
+    } )
 }
 
-// A browser stopped remote session `id`: the turn it was in — the
-// request being generated, if it is the session's; else the turn the
-// agent last said — is stopped (its request now, if this server is
-// generating it).
-@ __api_rem_stop i id → v {
-    : b running == id ( locked_get [i] g_api_rem_cur )
-    : i t ? running ( locked_get [i] g_api_rem_turn ) ( rem_turn id )
-    ( locked_set [i] g_api_rem_stopped id )
-    ( locked_set [i] g_api_rem_sturn t )
-    ? running {
-        ( llm_abort_set T )
-        ( weblog `a remote session's browser stopped the generation` )
-    } {}
+// The turn a Stop of session `id` stops: the request being generated, if
+// it is the session's; else the turn the agent last said.
+@ __api_rem_target i id → i {
+    : ApiRemCtl x ( locked_get [ApiRemCtl] g_api_remctl )
+    ? == id . x cur { ^ . x turn } {}
+    ^ ( rem_turn id )
+}
+
+// A browser stopped turn `turn` of remote session `id`: kept for the
+// session (its other Stops too, and other sessions' left as they are), and
+// its request stopped now if this server is generating it.
+@ __api_rem_stop i id i turn → v {
+    : ~ b now F
+    ( locked_update [ApiRemCtl] g_api_remctl \ inout ApiRemCtl x → v {
+        : ~ b had F
+        : ~ i k 0
+        ~ < k ( vec_len [i] . x sids ) {
+            ? == ( vec_at [i] . x sids k ) id { : b _s ( vec_set [i] . x sturns k turn ) = had T } {}
+            = k + k 1
+        }
+        ? had {} { ( vec_push [i] . x sids id ) ( vec_push [i] . x sturns turn ) }
+        ? & & == id . x cur >= turn 0 == turn . x turn { ( llm_abort_set T ) = now T } {}
+    } )
+    ? now { ( weblog `a remote session's browser stopped the generation` ) } {}
 }
 
 // What the engine is doing now (model.nu: LmStage), as the web UI shows it
@@ -5112,8 +5143,10 @@ $ `deps/hub/src/hub.nu`
     : HttpResponse resp ( response_new 200 )
     : String guid ( __web_guid req resp )
     : i id ( __rem_id ps )
-    : i r ( rem_stop id ( string_data guid ) )
-    ? == r REM_SENT { ( __api_rem_stop id ) } {}
+    // (the turn it stops, taken once: for the request and the agent alike)
+    : i turn ( __api_rem_target id )
+    : i r ( rem_stop id ( string_data guid ) turn )
+    ? == r REM_SENT { ( __api_rem_stop id turn ) } {}
     ^ ( __web_rem_sent resp r )
 }
 

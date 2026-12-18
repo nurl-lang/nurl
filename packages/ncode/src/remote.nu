@@ -652,7 +652,9 @@ $ `stdlib/ext/json.nu`
 // server is told — a browser's Stop is of the turn it was pressed in).
 @ remote_turn_next → i {
     : ~ RemState st ( locked_take [RemState] g_rs )
-    = . st turn + . st turn 1
+    // (the first from the clock: a session taken up again by another
+    // ncode never numbers a turn as one before it did)
+    = . st turn ? == . st turn 0 ( now_ms ) + . st turn 1
     : i t . st turn
     ? . st on { = . st dirty T } {}
     ( locked_restore [RemState] g_rs st )
@@ -961,6 +963,9 @@ $ `stdlib/ext/json.nu`
     } {}
     // (the browser's Stop: a flag the turn looks at, now)
     ? != 0 ( nurl_str_eq t `stop` ) {
+        // (a Stop of a turn before this one — it came late — is done with)
+        : i st0 ?? ( json_obj_get m `turn` ) { T v → ( json_as_int v ) F → -1 }
+        ? & >= st0 0 < st0 ( remote_turn ) { ^ } {}
         ( locked_set [b] g_stop T )
         // (a question waiting for its answer is answered no: the turn
         // waiting on it goes on to its end)
@@ -1162,7 +1167,9 @@ $ `stdlib/ext/json.nu`
     : ~ ( Vec String ) later ( vec_new [String] )
     : ~ b yes F
     : ( Vec String ) none ( vec_new [String] )
-    ~ T {
+    // (a Stop that came as the question went out — before it had an id
+    // to answer — ends the asking at once: not allowed)
+    ~ ! ( remote_stop_asked ) {
         : String m ( __rin_next `  allow? [y/N] (or answer in the browser) ` none F )
         : i k ? > ( string_len m ) 0 ( string_get m 0 ) 69
         ? == k 76 {

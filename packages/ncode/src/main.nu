@@ -858,15 +858,7 @@ $ `stdlib/core/option.nu`
     ? >= . . ss cfg temperature 0.0 { ( json_obj_set req `temperature` ( json_float . . ss cfg temperature ) ) } {}
     // (a /remote session's request says so: the server it is sent to, if
     // it is that session's, stops it when the browser asks)
-    // (session:turn — a Stop is of one turn: a later turn's requests
-    // are not stopped by it)
-    : String rid ( string_new )
-    ? ( remote_on ) {
-        ( string_push_int rid ( remote_id ) )
-        ( string_push_char rid 58 )
-        ( string_push_int rid ( remote_turn ) )
-    } {}
-    : b _h ( openai_set_header . ss api `X-Ncode-Remote` ( string_data rid ) )
+    ( __rem_mark ss )
     ( remote_doing `waiting for the model (it reads the conversation)` )
     : ~ OpenAIStream st ?? ( openai_chat_stream . ss api req ) {
         T v → v
@@ -1206,6 +1198,20 @@ $ `stdlib/core/option.nu`
 
 // The model's summary of the conversation (each message cut to `max`
 // bytes, all of them to `total`); its request's tokens are counted.
+// The request about to go to the model says which /remote session and
+// turn it is of (X-Ncode-Remote: ID:TURN): the server it is sent to, if it
+// is that session's, stops it when the browser stops the turn — and no
+// later turn's.
+@ __rem_mark inout Session ss → v {
+    : String rid ( string_new )
+    ? ( remote_on ) {
+        ( string_push_int rid ( remote_id ) )
+        ( string_push_char rid 58 )
+        ( string_push_int rid ( remote_turn ) )
+    } {}
+    : b _h ( openai_set_header . ss api `X-Ncode-Remote` ( string_data rid ) )
+}
+
 @ __summarize inout Session ss i max i total s focus → !String OpenAIErr {
     : ~ ( Vec Json ) ms ( __msgs_fit . ss msgs max total )
     : String ask ( string_from ( __compress_ask ) )
@@ -1218,6 +1224,7 @@ $ `stdlib/core/option.nu`
     // it cached), but none to call
     : Json req ( openai_request ( string_data . . ss cfg model ) ms . ss tools )
     ? > ( vec_len [Json] . ss tools ) 0 { ( json_obj_set req `tool_choice` ( json_str_lit `none` ) ) } {}
+    ( __rem_mark ss )
     ?? ( openai_chat . ss api req ) {
         T r → {
             = . ss prompt_tokens + . ss prompt_tokens ( openai_prompt_tokens r )

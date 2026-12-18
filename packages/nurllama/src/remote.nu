@@ -42,7 +42,7 @@
 //    ( rem_say i id s guid s text Json files s context s context_images )  → i  REM_SENT, REM_NONE, REM_FULL
 //    ( rem_file_owner i id s secret i fid )  → String  the owner, when the agent was sent upload fid
 //    ( rem_answer i id s guid i ask b yes )        → i       … or REM_STALE
-//    ( rem_stop i id s guid )                      → i       REM_SENT, REM_NONE, REM_FULL: the
+//    ( rem_stop i id s guid i turn )               → i       REM_SENT, REM_NONE, REM_FULL: the
 //                                                            browser stops the agent's turn
 //    ( rem_mcp i id s guid s op s name Json server ) → i     REM_SENT, REM_NONE, REM_FULL: the
 //                                                            browser's MCP dialog (op "list",
@@ -839,9 +839,11 @@ $ `weblog.nu`
 }
 
 // The browser stops the agent's turn (it ends it, and says so).
-@ rem_stop i id s guid → i {
+@ rem_stop i id s guid i turn → i {
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `t` ( json_str_lit `stop` ) )
+    // (the turn it stops: the agent lets a late one for an earlier turn be)
+    : b _2 ( json_obj_set o `turn` ( json_int turn ) )
     ^ ( __rem_send id guid o 0 )
 }
 
