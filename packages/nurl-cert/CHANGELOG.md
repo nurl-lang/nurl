@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-18
+
+Requires NURL 0.104.0: its `formal/` (A2's `lent` closures and `Rhs.dup`, `B.nurl_str_get_refines`, C.Elab's rules below) and its nurlc (a closure a combinator hands back, `retclom`, AGORA-1334) are what this version's terms are checked against.
+
+### Added
+
+- **A closure kept by a combinator is translated** (AGORA-1319 part 2, chaotic-showcase's parser combinators).
+  - The closure types the program copies, whose literals capture only numbers or such closures, are of A2's class `lent`, each with an interface of its own (`lent:`).
+  - A literal capturing one packs a copy (`Rhs.dup`, nurlc's `nurl_closure_clone`).
+  - A parameter the result keeps (`retclo`) is taken `sink`, and each call hands it a copy, so the result is owned.
+  - C.Elab mirrors every rule.
+  - Test: `tests/closure_kept_by_a_combinator.nu`.
+- **`nurl_str_get` is a proved library row** (AGORA-1337), `B.nurl_str_get_refines`: a bounded `strnlen` (`scanCap`), then one read inside the text. Its raw reads no longer keep the program's library calls stubs, so chaotic-showcase assumes nothing and all 35 of its functions are proved. Test: `tests/byte_of_a_text_by_index.nu`.
+- **C.Elab builds chaotic-showcase's term itself** (AGORA-1338). It now reads, as the translator does:
+  - a closure type with an option result or a `Vec` of an enum argument;
+  - a `vec_at` of an enum of numbers that nurlc lends in place;
+  - a `lent` interface's codes' union.
+  The bundle's term is `Cert.elab`, with no `translation` row. Test: `tests/closure_over_an_arena_of_enums.nu`.
+
+### Fixed
+
+- **A closure of class `lent` handed to a library function that runs it** (`vec_each`) no longer gets a stub that hides the call: the stub is refused, as C.Elab refuses it, and the caller is assumed instead. Test: `tests/lent_closure_handed_to_a_library_callback.nu`.
+- **A closure code's hold pairs taken from its calls** name its parameters by position: its captures are numbered first.
+
 ### Changed
 
 - **The core reader sizes each word once** (AGORA-1333). Reading a core IR, `core_split_words` and `__cr_split_tabs` made every word an empty `String` and grew it byte by byte. Each word is now made at its size. `translate` costs 3.46 % fewer instructions over 44 core IRs (the four transport examples and 40 programs of the certify corpus), than before AGORA-1326, and its output is identical on each. AGORA-1326's payload check in `__payload_taken` keeps no list of the statements it reads.

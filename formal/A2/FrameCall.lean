@@ -105,7 +105,9 @@ theorem MInv.goodInt {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {a : Var} {E : Entry}
 /-- A type with no view holds no closure that holds names. -/
 theorem Ty.hasFn_of_holdsView : ∀ {t : Ty}, t.holdsView = false → t.hasFn = false := by
   intro t
-  induction t <;> simp_all [Ty.holdsView, Ty.hasFn]
+  induction t with
+  | fn _ q => cases q <;> simp_all [Ty.holdsView, Ty.hasFn]
+  | _ => simp_all [Ty.holdsView, Ty.hasFn]
 
 /-- AGORA-937 B4: **a call's frame list**: the caller's bindings, but the
     `inout` arguments and the roots of the arguments' names that may change

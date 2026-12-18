@@ -1273,7 +1273,7 @@ theorem WFv.names_nil_fn {τ : Ty} {v : Val} (h : WFv τ v) (ht : τ.hasFn = fal
   | pkg _ hq ih =>
     -- A3.5b: a Send closure captures nothing by name, and its environment
     -- holds no closure that does
-    obtain ⟨_, hf, hcs⟩ := hq.send ht
+    obtain ⟨hf, hcs⟩ := hq.noFn ht
     simp [Val.names, hcs, ih hf]
   | dtor _ _ ih => exact ih ht
   | mus _ ih => mu_ih; exact ih ht
@@ -1322,7 +1322,7 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
     have hx := ih hf.2; rw [app] at hx; exact .inr hx
   | @pkg fs te ms q x cs P H _ hq ih =>
     -- A3.5b: a Send closure captures nothing by name
-    obtain ⟨_, hf', hcs⟩ := hq.send hf
+    obtain ⟨hf', hcs⟩ := hq.noFn hf
     subst hcs
     have hx := ih hf'
     rw [app, memDeps_envDeps] at hx
@@ -1349,7 +1349,7 @@ theorem ValOK.names_nil_fn {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : V
   | inl _ ih => simp only [Ty.hasFn, Bool.or_eq_false_iff] at hf; exact ih hf.1
   | inr _ ih => simp only [Ty.hasFn, Bool.or_eq_false_iff] at hf; exact ih hf.2
   | pkg _ hq ih =>
-    obtain ⟨_, hf', hcs⟩ := hq.send hf
+    obtain ⟨hf', hcs⟩ := hq.noFn hf
     simp [Val.names, hcs, ih hf']
   | dtor _ ih => exact ih hf
   | mus _ ih => mu_ih; exact ih hf

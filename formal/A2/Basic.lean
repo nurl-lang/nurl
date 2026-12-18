@@ -159,7 +159,7 @@ theorem WFv.no_pkg {τ : Ty} {v : Val} (hw : WFv τ v) (hf : τ.hasFn = false) {
     · cases hc with
       | inr => exact ih hf.2 hsx
   | pkg _ hq ih =>
-    obtain ⟨_, hf', hcs⟩ := hq.send hf
+    obtain ⟨hf', hcs⟩ := hq.noFn hf
     rcases hs.cases' with h | ⟨x, hc, hsx⟩
     · cases h; exact hcs
     · cases hc with
@@ -201,7 +201,7 @@ theorem ValOK.no_pkg {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (hv : ValOK 
     · cases hc with
       | inr => exact ih hf.2 hsx
   | pkg _ hq ih =>
-    obtain ⟨_, hf', hcs⟩ := hq.send hf
+    obtain ⟨hf', hcs⟩ := hq.noFn hf
     rcases hs.cases' with h | ⟨x, hc, hsx⟩
     · cases h; exact hcs
     · cases hc with
