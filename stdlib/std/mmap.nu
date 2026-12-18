@@ -125,10 +125,15 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
     ? . x mapped {} { ^ }
     : i adv ( posix_const `MADV_WILLNEED` )
     ? < adv 0 { ^ } {}
+    // (no sum that can overflow: the start inside the mapping first, the
+    // length then held to what is left of it)
+    ? | < n 1 >= off . x n { ^ } {}
+    // (a start before the mapping: what of [off, off + n) is inside it)
+    : i n1 ? < off 0 + n off n
+    ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
+    : i hi ? > n1 - . x n lo0 . x n + lo0 n1
     : i lo - lo0 % lo0 65536
-    : i hi0 + off n
-    : i hi ? > hi0 . x n . x n hi0
     ? <= hi lo { ^ } {}
     : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
 }
@@ -146,9 +151,16 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
     ? . x mapped {} { ^ }
     : i adv ( posix_const `MADV_DONTNEED` )
     ? < adv 0 { ^ } {}
+    // (no sum that can overflow: the start inside the mapping first, the
+    // length then held to what is left of it; rounding up stays within
+    // 64 KiB of a start inside the mapping)
+    ? | < n 1 >= off . x n { ^ } {}
+    // (a start before the mapping: what of [off, off + n) is inside it)
+    : i n1 ? < off 0 + n off n
+    ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
+    : i hi0 ? > n1 - . x n lo0 . x n + lo0 n1
     : i lo ? == % lo0 65536 0 lo0 + - lo0 % lo0 65536 65536
-    : i hi0 ? > + off n . x n . x n + off n
     : i hi ? == hi0 . x n hi0 - hi0 % hi0 65536
     ? <= hi lo { ^ } {}
     : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
