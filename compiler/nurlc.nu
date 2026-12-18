@@ -293,6 +293,7 @@ $ `stdlib/core/mem.nu`
 : ~ i g_core_match_op 0  // the scrutinee of the match arm being compiled, and its pattern (core_match_arm)
 : ~ i g_core_match_var 0
 : ~ i g_core_guard_d -1  // a wv handle: the depths of the guards' `if` scopes open, innermost last (core_guard, core_arm_end); -1 until a guard needs it
+: ~ i g_core_guard_b 0  // …where the function being built's own begin in it: a closure built inside a function reads none of its enclosing function's (core_fn_begin)
 : ~ i g_core_ty_n 0
 : ~ i g_core_ty_seen 0  // …and the table that says which are listed already
 : ~ i g_core_fflags 0  // the function being built: bit 0 its body may use raw memory (bck_unsafe_ctx); bit 3 it may start a panic itself (core_note_panic_point); bit 4 it checks a slice index inline (core_note_slice_check)
@@ -31678,6 +31679,7 @@ unsafe @ eng_print_types → v {
         ( __ct_save_w g_core_serial ) ( __ct_save_w g_core_nparam ) ( __ct_save_w g_core_ffile )
         ( __ct_save_w g_core_fflags ) ( __ct_save_w g_core_ftmpl ) ( __ct_save_w g_core_vb )
         ( __ct_save_w g_core_live ) ( __ct_save_w g_core_lite_ok ) ( __ct_save_w g_core_lite_c0 )
+        ( __ct_save_w g_core_guard_b )
         = g_core_saved + g_core_saved 1
     } {}
     = g_core_live 1
@@ -31689,6 +31691,8 @@ unsafe @ eng_print_types → v {
     = g_core_depth 0
     = g_core_line 0
     = g_core_vb -1
+    // (AGORA-1339: the guards it opens are its own, above its base)
+    = g_core_guard_b ? < g_core_guard_d 0 0 ( wv_len g_core_guard_d )
     = g_core_nparam 0
     = g_core_serial_next + g_core_serial_next 1
     = g_core_serial g_core_serial_next
@@ -31772,6 +31776,7 @@ unsafe @ eng_print_types → v {
     ( wv_trunc g_core_lite_calls g_core_lite_c0 )
     ? == 0 g_core_saved { = g_core_live 0 ^ } {}
     = g_core_saved - g_core_saved 1
+    = g_core_guard_b ( __ct_restore_w )
     = g_core_lite_c0 ( __ct_restore_w ) = g_core_lite_ok ( __ct_restore_w ) = g_core_live ( __ct_restore_w )
     = g_core_vb ( __ct_restore_w ) = g_core_ftmpl ( __ct_restore_w ) = g_core_fflags ( __ct_restore_w )
     = g_core_ffile ( __ct_restore_w ) = g_core_nparam ( __ct_restore_w ) = g_core_serial ( __ct_restore_w )
@@ -32018,7 +32023,7 @@ unsafe @ eng_print_types → v {
     // here, after the arm's value)
     ? >= g_core_guard_d 0 {
         : i gn ( wv_len g_core_guard_d )
-        ? & > gn 0 == ( wv_at g_core_guard_d - gn 1 ) g_core_depth {
+        ? & > gn g_core_guard_b == ( wv_at g_core_guard_d - gn 1 ) g_core_depth {
             ( core_scope_end )
             ( core_w CO_END )
             ( wv_trunc g_core_guard_d - gn 1 )

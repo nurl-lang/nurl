@@ -155,13 +155,28 @@ cat > "$WORK/m.nu" <<'EOF'
 }
 @ cls Op o → i { ?? o { Add → { ^ 1 } Sub | Mul → { ^ 2 } } }
 @ area Sh s → i { ?? s { Rect n ? > n 10 → { ^ 100 } Rect 3 → { ^ 33 } Rect n → { ^ n } _ → { ^ 0 } } }
-@ main → i { ^ + ( cls @ Op { Sub } ) ( area @ Sh { Rect 5 } ) }
+@ pick Sh s i k → i {
+    ?? s {
+        Rect n ? > n k → {
+            : ( @ i Sh i ) f \ Sh q i x → i { ?? q { Rect m ? > m x → { ^ m } _ → { ^ 0 } } }
+            ^ ( f s k )
+        }
+        _ → { ^ 0 }
+    }
+}
+@ main → i { ^ + + ( cls @ Op { Sub } ) ( area @ Sh { Rect 5 } ) ( pick @ Sh { Rect 5 } 1 ) }
 EOF
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --emit-core "$WORK/m.nu") > "$WORK/m.core" 2> "$WORK/m.err"
 mg=$(grep -vE '^line ' "$WORK/m.core" | grep -A4 '^arm Rect ?$' | tail -1 | cut -d' ' -f1)
 if grep -qx 'arm Sub Mul' "$WORK/m.core" && grep -qx 'arm Rect =' "$WORK/m.core" && [ "$mg" = "if" ]; then
     note "match arms: an or-pattern's words, a literal's =, a guard's if" "ok"
 else bad "match arms: an or-pattern's words, a literal's =, a guard's if" "got '$mg' $(head -3 "$WORK/m.err")"; fi
+# (…and a closure built inside a guarded arm, with guards of its own, closes
+# only its own: every function's blocks are balanced)
+mbal=$(awk -F'\t' '/^fn\t/{f=$2; o=0; e=0} /^(scope|if|loop|match|foreach|defer)( |$)/{o++} /^end$/{e++} /^endfn/{if (o != e) print f}' "$WORK/m.core")
+if grep -q '^fn	__closure' "$WORK/m.core" && [ -z "$mbal" ]; then
+    note "match arms: a closure inside a guarded arm closes only its own guards" "ok"
+else bad "match arms: a closure inside a guarded arm closes only its own guards" "unbalanced: $mbal"; fi
 
 # What the program asks to be trusted: an `unsafe` record for each line of
 # `--unsafe-report`, the line as it prints it (AGORA-1068, AGORA-1069): an

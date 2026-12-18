@@ -7430,12 +7430,13 @@ $ `coreir.nu`
             // each variant's arms in order (C.Elab's candsOf): an arm a
             // pattern of which names it, up to the first nothing more
             // decides; its arm's index, and whether more decides it (a
-            // guarded arm's: 2 + the line of its guard's `if`, which the
-            // walk takes as a `scope`, `__guard_if`)
-            : ( Vec i ) cv ( vec_new [i] )
-            : ( Vec i ) cx ( vec_new [i] )
-            : ( Vec i ) cm ( vec_new [i] )
+            // guarded arm's: 2 + the core line of its guard's `if`, which
+            // the walk takes as a `scope`, `__guard_if`)
+            : ~ ( Vec i ) cv ( vec_new [i] )
+            : ~ ( Vec i ) cx ( vec_new [i] )
+            : ~ ( Vec i ) cm ( vec_new [i] )
             : ~ b missing F
+            : ~ i places 0
             = q 0
             ~ < q nv {
                 : ~ b closed F
@@ -7456,7 +7457,10 @@ $ `coreir.nu`
                         ? == mk 2 {
                             : i gi ( __guard_if m p ls ( vec_at [i] arm_a x ) ( vec_at [i] arm_b x ) )
                             ? < gi 0 { ^ @ !b String { F ( __u m p `a match arm whose guard does more than read` ) } } {}
-                            = gm + 2 gi
+                            // (its core line: a list the walk copies, a
+                            // list ending in `ret`, numbers its statements
+                            // again from 0, and keeps their lines)
+                            = gm + 2 ( vec_at [i] ls gi )
                         } {}
                         ( vec_push [i] cv q ) ( vec_push [i] cx x ) ( vec_push [i] cm ? == mk 0 0 gm )
                         ? == mk 0 { = closed T } {}
@@ -7464,26 +7468,51 @@ $ `coreir.nu`
                     = x + x 1
                 }
                 // (where they may all fail, the default runs there: walked
-                // again at each such place, its variant -1 - q, whose
+                // again at each such place, its variant -2 - q, whose
                 // payload it reads none of)
                 ? ! closed {
                     = missing T
-                    ( vec_push [i] cv - -1 q ) ( vec_push [i] cx da ) ( vec_push [i] cm 0 )
+                    = places + places 1
+                    ( vec_push [i] cv - -2 q ) ( vec_push [i] cx da ) ( vec_push [i] cm 0 )
                 } {}
                 = q + q 1
             }
             ? & missing < da 0 { ^ @ !b String { F ( __u m p `a match with no arm for a variant` ) } } {}
+            // (…where it runs in one place, or holds no match of its own:
+            // a default holding one, walked at each of several places,
+            // would walk the defaults inside it as many times over, level
+            // by level. There it runs once, after the chain, where a flag
+            // the chain sets says so, as before AGORA-1339: C.Elab's
+            // dfltInPlace)
+            : ~ b inpl T
+            ? & > places 1 >= da 0 {
+                : ~ i z ( vec_at [i] arm_a da )
+                ~ < z ( vec_at [i] arm_b da ) { ? ( __eq ( __ls_word m p ls z b 0 ) `match` ) { = inpl F } {} = z + z 1 }
+            } {}
+            ? ! inpl {
+                : ( Vec i ) cv2 ( vec_new [i] )
+                : ( Vec i ) cx2 ( vec_new [i] )
+                : ( Vec i ) cm2 ( vec_new [i] )
+                = q 0
+                ~ < q ( vec_len [i] cv ) {
+                    ? >= ( vec_at [i] cv q ) 0 { ( vec_push [i] cv2 ( vec_at [i] cv q ) ) ( vec_push [i] cx2 ( vec_at [i] cx q ) ) ( vec_push [i] cm2 ( vec_at [i] cm q ) ) } {}
+                    = q + q 1
+                }
+                ( vec_push [i] cv2 -1 ) ( vec_push [i] cx2 da ) ( vec_push [i] cm2 0 )
+                = cv cv2 = cx cx2 = cm cm2
+            } {}
             ( __need m p r0 2 )
             // (a computed number names no variable: the chain reads none)
             : ~ i mv 0
             ? ! ( __eq h1 `c` ) { = mv \ ( __pvar m t h1 ) } {}
-            // the chain's variables v1 … v(n-2), a slot no longer read (-1),
-            // the count of arms walked, then each (variant, its arm's lines)
+            // the chain's variables v1 … v(n-2), the flag of a default run
+            // after the chain (-1 for none), the count of arms walked, then
+            // each (variant, its arm's lines)
             : ( Vec i ) ent ( vec_new [i] )
             ( vec_push [i] ent mcv )
             = q 1
             ~ < q - nv 1 { ( vec_push [i] ent ( __fresh t ) ) = q + q 1 }
-            ( vec_push [i] ent -1 )
+            ( vec_push [i] ent ? & missing ! inpl ( __fresh t ) -1 )
             ( vec_push [i] ent 0 )
             : i no ( vec_len [i] cv )
             = q 0
@@ -7498,8 +7527,8 @@ $ `coreir.nu`
             // its own variant's arm)
             ( vec_push [i] ent ? > no 0 ( vec_at [i] ent + nv 1 ) -1 )
             // (AGORA-1339) then each walked arm's mark (`cm`; the default's
-            // 0), and last the line of the guard's `if` of the arm being
-            // walked, -1 for none
+            // 0), and last the core line of the guard's `if` of the arm
+            // being walked, -1 for none
             = q 0
             ~ < q no { ( vec_push [i] ent ( vec_at [i] cm q ) ) = q + q 1 }
             ( vec_push [i] ent ? & > no 0 >= ( vec_at [i] cm 0 ) 2 - ( vec_at [i] cm 0 ) 2 -1 )
@@ -7552,12 +7581,12 @@ $ `coreir.nu`
     ? ( __eq w `if` ) {
         : i j ( __block_of m p ls + a 1 b )
         // (AGORA-1339) the guard's `if` of the arm being walked of the
-        // innermost match (`__guard_if`): its arm a block of its own, as a
-        // `scope` is (C.Elab's guardBody)
+        // innermost match (`__guard_if`), by its core line: its arm a block
+        // of its own, as a `scope` is (C.Elab's guardBody)
         : i nmc ( vec_len [( Vec i )] . t mch )
         ? > nmc 0 {
             : ( Vec i ) gch ( vec_at [( Vec i )] . t mch - nmc 1 )
-            ? == ( vec_at [i] gch - ( vec_len [i] gch ) 1 ) a {
+            ? == ( vec_at [i] gch - ( vec_len [i] gch ) 1 ) ( vec_at [i] ls a ) {
                 : ~ i je j
                 ? ( __eq ( __ls_word m p ls j b 0 ) `else` ) { = je ( __block_of m p ls + j 1 b ) } {}
                 ( vec_push [i] . r fr li ) ( vec_push [i] . r fr je ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 4 )
@@ -8031,9 +8060,10 @@ $ `coreir.nu`
     ? == kind 18 {
         // (AGORA-1187) MN li j b ti ei k nv mv: arm k of a data enum's
         // match walked (each variant's arms in variant order, the default
-        // after them where they may all fail). The last made, the arms nest
-        // in the chain of its sums: variant q's arms where the tag of v_q
-        // says it (`isl`), v(q+1) = getr v_q lent past it; v0 = mv, the
+        // after them where they may all fail, or once at the end, run after
+        // the chain where its flag is set, `inpl`). The last made, the arms
+        // nest in the chain of its sums: variant q's arms where the tag of
+        // v_q says it (`isl`), v(q+1) = getr v_q lent past it; v0 = mv, the
         // last variant the chain's end.
         : i f2 ( __frf r base 2 )
         : i f3 ( __frf r base 3 )
@@ -8051,7 +8081,8 @@ $ `coreir.nu`
             // (the next arm's variant is the one being walked)
             : ( Vec i ) e2 ( vec_clone [i] ent )
             ( vec_put [i] e2 + + nv 1 * 3 no ( vec_at [i] ent o ) )
-            // (AGORA-1339: and the line of its guard's `if`, -1 for none)
+            // (AGORA-1339: and the core line of its guard's `if`, -1 for
+            // none)
             : i gm ( vec_at [i] ent + + + nv 2 * 3 no + k 1 )
             ( vec_put [i] e2 - ( vec_len [i] e2 ) 1 ? >= gm 2 - gm 2 -1 )
             : b _u ( vec_set [( Vec i )] . t mch ei e2 )
@@ -8068,15 +8099,18 @@ $ `coreir.nu`
         // (AGORA-1339) each variant's arms as one (C.Elab's candChain):
         // where more decides an arm, a choice between it and the arms after
         // it, the last the arm nothing more decides, or, where every arm may
-        // fail, the default's
+        // fail, the default's, or the flag of the default run after the
+        // chain set
+        : i fl ( vec_at [i] ent - nv 1 )
         : ( Vec String ) lv ( vec_new [String] )
         = q 0
         ~ < q nv {
             : ~ String acc ( string_from `.skip` )
+            ? >= fl 0 { = acc ( __f1 `(.assign % (.expr (.lit 1)))` ( string_data ( __ns fl ) ) ) } {}
             : ~ i e - no 1
             ~ >= e 0 {
                 : i eq ( vec_at [i] ent + + nv 1 * 3 e )
-                ? | == eq q == eq - -1 q {
+                ? | == eq q == eq - -2 q {
                     ? == ( vec_at [i] ent + + + nv 2 * 3 no e ) 0 { = acc ( string_clone ( vec_at [String] got e ) ) } {
                         = acc ( __f2 `(.ite .any % %)` ( string_data ( vec_at [String] got e ) ) ( string_data acc ) )
                     }
@@ -8106,6 +8140,9 @@ $ `coreir.nu`
                 = q - q 1
             }
         }
+        ? >= fl 0 {
+            = tm ( __f4 `(.letv % (.expr (.lit 0)) (.seq % (.ite (.var %) % .skip)))` ( string_data ( __ns fl ) ) ( string_data tm ) ( string_data ( __ns fl ) ) ( string_data ( vec_at [String] got - no 1 ) ) )
+        } {}
         : ?( Vec i ) _pm ( vec_pop [( Vec i )] . t mch )
         ( vec_push [String] . r sv tm )
         ( vec_push [i] . r fr 2 )
