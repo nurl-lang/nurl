@@ -1226,7 +1226,7 @@ $ `stdlib/core/slice.nu`
 
 // The expert cache again, `slots` of it, nothing on it (types and strides
 // as before): F when the device will not hold them.
-@ __lm_xc_rebuild inout LlmImpl m i slots ( Vec i ) gts → b {
+@ __lm_xc_rebuild inout LlmImpl m i slots → b {
     : i nl . m n_layer
     ( xc_reset . m xc slots * nl . m n_expert )
     : ~ i p 0
@@ -1234,10 +1234,16 @@ $ `stdlib/core/slice.nu`
         : i sb ( vec_at [i] . . m xc stride p )
         : GkBuf blk ( __lm_xc_vpool m * slots sb )
         ? ( gk_buf_ok blk ) {} { ^ F }
-        ( vec_push [LkW] . . m xc poolw ( __lm_w_at blk 0 ( vec_at [i] gts p ) * slots sb ) )
+        ( vec_push [LkW] . . m xc poolw ( __lm_w_at blk 0 ( vec_at [i] . . m xc pgt p ) * slots sb ) )
         ( vec_push [GkBuf] . . m xc pool blk )
         = p + p 1
     }
+    // batched: the device's per-slot last use from zero (made at load for
+    // its slots: a rebuild never has more, __lm_ctx_ensure)
+    ? & . . m xc batched ( gk_buf_ok . . m xc lastd ) {
+        ? > slots ( gk_buf_len . . m xc lastd ) { ^ F } {}
+        ? ( gk_dbuf_upload_i . m kit . . m xc lastd ( vec_zeroed [i] ( gk_buf_len . . m xc lastd ) ) ) {} { ^ F }
+    } {}
     ^ ( __lm_xc_sync_at m )
 }
 
@@ -1245,20 +1251,32 @@ $ `stdlib/core/slice.nu`
 // its present one holds copied in — all of them, or none (the device would
 // not hold one, or a copy failed: what was made is let go).
 @ __lm_ctx_try inout LlmImpl m i cap → ( Vec GkBuf ) {
-    : ( Vec GkBuf ) nbs ( vec_new [GkBuf] )
+    : ~ ( Vec GkBuf ) nbs ( vec_new [GkBuf] )
     : ~ i k 0
     ~ < k ( vec_len [i] . m ctxkind ) {
         : GkBuf old ( __lm_ctx_get m k )
         : GkBuf nb ( gk_dbuf_new . m kit ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap ) GK_F32 )
         ? & ( gk_buf_ok nb ) ( gk_dbuf_copy . m kit ( gk_buf_view nb 0 ( gk_buf_len old ) ) old ) {
+            // (counted while it is held: a budgeted device's free memory)
+            = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len nb )
             ( vec_push [GkBuf] nbs nb )
         } {
-            ( vec_clear [GkBuf] nbs )
+            ( __lm_ctx_drop m nbs )
             ^ nbs
         }
         = k + k 1
     }
     ^ nbs
+}
+
+// Buffers __lm_ctx_try made, let go (and uncounted).
+@ __lm_ctx_drop inout LlmImpl m inout ( Vec GkBuf ) nbs → v {
+    : ~ i k 0
+    ~ < k ( vec_len [GkBuf] nbs ) {
+        = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len ( vec_at [GkBuf] nbs k ) )
+        = k + k 1
+    }
+    ( vec_clear [GkBuf] nbs )
 }
 
 // The expert cache's slots that fit in `free` bytes of the device (a tenth,
@@ -1280,7 +1298,15 @@ $ `stdlib/core/slice.nu`
 // addresses). F, the context as it was and the cache back, when even `need`
 // positions do not fit.
 @ __lm_ctx_ensure inout LlmImpl m i need → b {
-    ? | ! . m ctx_grow <= need . m ctx_cap { ^ T } {}
+    ? ! . m ctx_grow { ^ T } {}
+    // (a growth whose cache could not come back left it empty: try again)
+    ? & . . m xc on == 0 ( vec_len [GkBuf] . . m xc pool ) {
+        ? ( __lm_xc_rebuild m ( __lm_xc_fit m ( __lm_mem_free m ) . . m xc slots ) ) {} {
+            ( __lm_xc_release m )
+            ^ F
+        }
+    } {}
+    ? <= need . m ctx_cap { ^ T } {}
     : ~ i cap ? > * . m ctx_cap 2 need * . m ctx_cap 2 need
     ? > cap . m n_ctx { = cap . m n_ctx } {}
     ? > need cap { ^ F } {}
@@ -1288,24 +1314,22 @@ $ `stdlib/core/slice.nu`
     ( vec_clear [LmPlan] . m plans )
     : b xon . . m xc on
     : i slots0 ? xon . . m xc slots 0
-    : i floor * + LM_MTP_MAX 1 . m n_expert_used
-    : ( Vec i ) gts ( vec_new [i] )
-    : ~ i p 0
-    ~ & xon < p ( vec_len [LkW] . . m xc poolw ) { ( vec_push [i] gts . ( vec_at [LkW] . . m xc poolw p ) gt ) = p + p 1 }
+    // the fewest slots a step needs — no more than it had (its slot tables
+    // were made for those at load)
+    : ~ i floor * + LM_MTP_MAX 1 . m n_expert_used
+    ? > floor slots0 { = floor slots0 } {}
     ? xon { ( __lm_xc_release m ) } {}
     : ~ b grown F
     : ~ b more T
     ~ & more ! grown {
-        : ( Vec GkBuf ) nbs ( __lm_ctx_try m cap )
+        : ~ ( Vec GkBuf ) nbs ( __lm_ctx_try m cap )
         ( gk_pool_release . m kit )
         ? == ( vec_len [GkBuf] nbs ) ( vec_len [i] . m ctxkind ) {
             : ~ i oldf 0
-            : ~ i newf 0
             : ~ i k 0
             ~ < k ( vec_len [GkBuf] nbs ) {
                 : GkBuf o ( __lm_ctx_get m k )
                 = oldf + oldf ( gk_buf_len o )
-                = newf + newf ( gk_buf_len ( vec_at [GkBuf] nbs k ) )
                 = k + k 1
             }
             // the old buffers go when the new ones take their places
@@ -1315,22 +1339,23 @@ $ `stdlib/core/slice.nu`
                     ( __lm_ctx_put m k ( mem_dup ( vec_at [GkBuf] nbs k ) ) )
                     = k + k 1
                 }
-                = . m dev_bytes + . m dev_bytes * 4 - newf oldf
+                = . m dev_bytes - . m dev_bytes * 4 oldf
                 = . m ctx_cap cap
                 = grown T
             } {}
         } {}
+        ? grown {} { ( __lm_ctx_drop m nbs ) }
         ? grown {} { ? > cap need { = cap need } { = more F } }
     }
     ( gk_pool_release . m kit )
     // the cache in what is left — as many slots as before, or as fit
     ? xon {
         : i slots ( __lm_xc_fit m ( __lm_mem_free m ) slots0 )
-        : ~ b back & >= slots floor ( __lm_xc_rebuild m slots gts )
+        : ~ b back & >= slots floor ( __lm_xc_rebuild m slots )
         ? back {} {
             // (part of it made: let that go, try the fewest)
             ( __lm_xc_release m )
-            = back ( __lm_xc_rebuild m floor gts )
+            = back ( __lm_xc_rebuild m floor )
         }
         ? back {} {
             ( __lm_xc_release m )
@@ -4653,6 +4678,7 @@ $ `stdlib/core/slice.nu`
             = gtp ? ( __lm_native . t gtype ) . t gtype 0
         } {}
         ( vec_push [LkW] . c poolw ( __lm_w_at blk 0 gtp * slots sb ) )
+        ( vec_push [i] . c pgt gtp )
         ( vec_push [GkBuf] . c pool blk )
         = p + p 1
     }

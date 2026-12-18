@@ -54,6 +54,7 @@ $ `kernels.nu`
     // the stack's layout, or the trellises — and, batched, its weight
     ( Vec GkBuf ) pool
     ( Vec LkW ) poolw
+    ( Vec i ) pgt  // per projection: poolw's type (kept while the pools are let go)
     ( Vec i ) stride
     // XC_EXL3: per projection, slots · sstride halves (suh | svh)
     ( Vec GkBuf ) spool
@@ -96,7 +97,7 @@ $ `kernels.nu`
 }
 
 @ xc_none → LmExp {
-    ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
+    ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
         ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) T -1 ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 }
 }
