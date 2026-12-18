@@ -408,14 +408,19 @@ class Toolchain:
 # An artefact is a compiled file. A cell is an artefact plus how it is run
 # (runtime, environment). Several cells can share an artefact.
 
+def nurl_native_lto_flags():
+    align = ["-Wl,-plugin-opt,-align-all-functions=6"] if sys.platform.startswith("linux") else []
+    return ["-flto"] + align
+
+
 def artefact_commands(tc, lang, kind, src, out):
     """[(label, argv, stdout_path_or_None)] building `out` from `src`."""
     if lang == "nurl" and kind in ("native", "native.march-native"):
         ll = out + ".ll"
         march = ["-march=native"] if kind == "native.march-native" else []
         return [("nurlc", [NURLC, src], ll),
-                ("clang", [tc.clang, OPT] + march + ["-flto", "-Wl,--as-needed", ll, RUNTIME_O,
-                                                     "-lm", "-lpthread"] + tc.extra_libs
+                ("clang", [tc.clang, OPT] + march + nurl_native_lto_flags()
+                 + ["-Wl,--as-needed", ll, RUNTIME_O, "-lm", "-lpthread"] + tc.extra_libs
                  + ["-o", out], None)]
     if lang == "c" and kind == "native":
         return [("clang", [tc.clang, OPT, src, "-lm", "-o", out], None)]
@@ -1003,7 +1008,7 @@ def emit_md(parts, rows, json_rel):
     w("| Cell | Artefact built with | Run as |")
     w("|---|---|---|")
     build_lines = {
-        "nurl.native": "`nurlc <src.nu>` → `.ll`; `clang %s -flto -Wl,--as-needed <.ll> stdlib/runtime.o -lm -lpthread` (+ the FFI libs the runtime was built against)" % OPT,
+        "nurl.native": "`nurlc <src.nu>` → `.ll`; `clang %s %s -Wl,--as-needed <.ll> stdlib/runtime.o -lm -lpthread` (+ the FFI libs the runtime was built against)" % (OPT, " ".join(nurl_native_lto_flags())),
         "nurl.native.march-native": "as `nurl.native`, with `-march=native` added to the clang step",
         "c.native": "`clang %s <src.c> -lm`" % OPT,
         "c.native.march-native": "`clang %s -march=native -ffp-contract=off <src.c> -lm` (clang's default `-ffp-contract=on` fuses `a*b+c` into FMA when the target has it)" % OPT,
