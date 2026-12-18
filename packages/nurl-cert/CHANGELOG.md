@@ -21,6 +21,11 @@ Requires NURL 0.104.0: its `formal/` (A2's `lent` closures and `Rhs.dup`, `B.nur
   - a `lent` interface's codes' union.
   The bundle's term is `Cert.elab`, with no `translation` row. Test: `tests/closure_over_an_arena_of_enums.nu`.
 
+### Fixed
+
+- **A closure of class `lent` handed to a library function that runs it** (`vec_each`) no longer gets a stub that hides the call: the stub is refused, as C.Elab refuses it, and the caller is assumed instead. Test: `tests/lent_closure_handed_to_a_library_callback.nu`.
+- **A closure code's hold pairs taken from its calls** name its parameters by position: its captures are numbered first.
+
 ### Changed
 
 - **The core reader sizes each word once** (AGORA-1333). Reading a core IR, `core_split_words` and `__cr_split_tabs` made every word an empty `String` and grew it byte by byte. Each word is now made at its size. `translate` costs 3.46 % fewer instructions over 44 core IRs (the four transport examples and 40 programs of the certify corpus), than before AGORA-1326, and its output is identical on each. AGORA-1326's payload check in `__payload_taken` keeps no list of the statements it reads.

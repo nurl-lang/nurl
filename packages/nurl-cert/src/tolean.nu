@@ -9160,6 +9160,23 @@ $ `coreir.nu`
 // code `q` takes from the program functions it calls (`call f n a…`,
 // `let` or `eval`): a callee's pair whose two arguments are `q`'s own
 // parameters `h'` and `k'` (below `nq`), as `h'>k'`. (C.Elab's codeCallPairs.)
+// The position among function `q`'s arguments of its variable `j`: `j`
+// itself for a parameter of a function, and in a closure's code, whose
+// captures are numbered before its parameters, its index among its `kind 0`
+// variables (C.Elab's paramIds); -1 for any other variable.
+@ __param_pos TlMod m i q i j → i {
+    ? | < j 0 ! ( __vhas m q j ) { ^ -1 } {}
+    ? ! ( __sw ( __name m q ) `__closure_` ) { ^ ? < j ( __np m q ) j -1 } {}
+    ? != ( __vkind m q j ) 0 { ^ -1 } {}
+    : ~ i n 0
+    : ~ i i 0
+    ~ < i j {
+        ? & ( __vhas m q i ) == ( __vkind m q i ) 0 { = n + n 1 } {}
+        = i + i 1
+    }
+    ^ n
+}
+
 @ __code_call_pairs TlMod m i q i nq → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
     : i nl ( __nl m q )
@@ -9184,9 +9201,12 @@ $ `coreir.nu`
                         : s ah ( __wd m q l + + c 2 h )
                         : s ak ( __wd m q l + + c 2 k )
                         ? & & & ( __vref ah ) ( __vref ak ) ! ( __has ah `/` ) ! ( __has ak `/` ) {
-                            : i ph ( __pint_from ah 1 )
-                            : i pk ( __pint_from ak 1 )
-                            ? & & < ph nq < pk nq != ph pk {
+                            // (by position among q's parameters: a closure
+                            // code's captures are numbered first, __param_pos;
+                            // review of #3020)
+                            : i ph ( __param_pos m q ( __pint_from ah 1 ) )
+                            : i pk ( __param_pos m q ( __pint_from ak 1 ) )
+                            ? & & >= ph 0 >= pk 0 != ph pk {
                                 : i key + * ph 65536 pk
                                 ? ! ( __in out key ) { ( vec_push [i] out key ) } {}
                             } {}
@@ -10603,7 +10623,11 @@ $ `coreir.nu`
                     ? & >= sg 0 ! kept {
                         ? ! ( __in sigmas sg ) { ( vec_push [i] sigmas sg ) } {}
                     } {
-                        ? ( __has ct `] .any)` ) {
+                        // (…or of class `lent`, AGORA-1319: the stub would not
+                        // name the call its body makes; C.Elab refuses it,
+                        // tyHoldsClo; review of #3020. One of class `send` kept
+                        // in a cell is the cell scan's, AGORA-1293.)
+                        ? | ( __has ct `] .any)` ) ( __has ct `] .lent)` ) {
                             ^ @ !String String { F ( __u m p `stub: a library function handed a closure` ) }
                         } {}
                     }

@@ -6150,8 +6150,23 @@ def goDrop (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) (after :
     else g c false rest tail
   else M.fail
 
+/-- (AGORA-1319) A closure code's constant answer of an option of a number:
+    nurlc's zeroed value, `none` (`.inl 0`) into the result slot; the
+    translator's, for `ret` and `retnx` alike. -/
+def optNoneS (c : Ctx) : M Stmt := do
+  let z ← M.fresh
+  let o ← M.fresh
+  pure (.letv z (.expr (.lit 0)) (.letv o (.inl z .int) (.assign c.rslot (.var o))))
+
 /-- `ret h`: the result slot given `h`, and the exit of every block. -/
 def goRet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stmt := do
+  -- (a constant `none`, as `goRetnx`'s: a `ret` that is not its block's
+  -- last item, under a top-level `defer`, is one too - review of #3020)
+  if h == kC && c.resOpt then
+    let a ← optNoneS c
+    let d ← M.depth
+    let r ← g c false rest tail
+    return seqS (.seq a (.exit d)) r
   let e ← M.lift (retR c h)
   let d ← M.depth
   let r ← g c false rest tail
@@ -6159,13 +6174,10 @@ def goRet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stmt 
 
 /-- A `ret` that exits no block (`retnx`): the result slot given `h`. -/
 def goRetnx (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stmt := do
-  -- (AGORA-1319) a closure code's constant answer of an option of a
-  -- number: nurlc's zeroed value, `none`
   if h == kC && c.resOpt then
-    let z ← M.fresh
-    let o ← M.fresh
+    let a ← optNoneS c
     let r ← g c false rest tail
-    return seqS (.letv z (.expr (.lit 0)) (.letv o (.inl z .int) (.assign c.rslot (.var o)))) r
+    return seqS a r
   let e ← M.lift (retR c h)
   let r ← g c false rest tail
   pure (seqS (.assign c.rslot e) r)
@@ -6755,8 +6767,9 @@ def lentTysOf (tops : List (List W)) (prog : List CoreFn) : List W :=
 /-- (AGORA-1319, the translator's `__code_call_pairs`) The hold pairs
     closure code `q` takes from the program functions it calls (`let x call
     f n a…`, `eval call f n a…`): a callee's pair `h>k` whose arguments `h`
-    and `k` are `q`'s own parameters `h'`, `k'` (distinct, below its
-    count), as `h' * 65536 + k'`, in order, each once. -/
+    and `k` are `q`'s own parameters, at positions `h'`, `k'` among them
+    (distinct; `paramIds`: a closure code's captures are numbered first),
+    as `h' * 65536 + k'`, in order, each once. -/
 def codeCallPairs (tops : List (List W)) (prog : List CoreFn) (q : CoreFn) : List Nat :=
   q.body.foldl (fun acc l =>
     let cp : Option (W × W × List W) := match l with
@@ -6774,8 +6787,14 @@ def codeCallPairs (tops : List (List W)) (prog : List CoreFn) (q : CoreFn) : Lis
             match args[h]?, args[k]? with
             | some ah, some ak => match vref ah, vref ak with
               | some ph, some pk =>
-                let kk := ph * 65536 + pk
-                if ph < q.np && pk < q.np && ph != pk && !acc.contains kk then acc ++ [kk] else acc
+                -- (pairs name parameters by position: a closure code's
+                -- captures are numbered before its parameters, `paramIds`;
+                -- review of #3020)
+                match (paramIds q).findIdx? (· == ph), (paramIds q).findIdx? (· == pk) with
+                | some xh, some xk =>
+                  let kk := xh * 65536 + xk
+                  if xh != xk && !acc.contains kk then acc ++ [kk] else acc
+                | _, _ => acc
               | _, _ => acc
             | _, _ => acc
           else acc) acc

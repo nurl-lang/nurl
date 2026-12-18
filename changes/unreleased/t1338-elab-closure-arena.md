@@ -11,3 +11,7 @@
     - the `lent:` prefix is dropped before the union is looked up.
   - chaotic-showcase's term is `Cert.elab`, and M.safe rests on the core IR's words and the encodings, not on the translator.
   - **Test.** `packages/nurl-cert/tests/closure_over_an_arena_of_enums.nu`: every function proved, the kernel's own term.
+- **Fixed, from review of #3020.**
+  - A closure of class `lent` handed to a library function that runs it (`vec_each`) made a stub that did not name the call. The translator now refuses that stub, as C.Elab does (`tyHoldsClo`), and the caller is assumed instead. Test: `packages/nurl-cert/tests/lent_closure_handed_to_a_library_callback.nu`.
+  - A closure code's hold pairs taken from its calls (`__code_call_pairs`, `codeCallPairs`) name its parameters by position. Its captures are numbered first, so a raw id compared with the parameter count dropped them. Test: `tools/ncore/elab/clo_capture_before_params_hold_pair.nu`.
+  - C.Elab's `goRet` builds an option closure's constant `none` as `goRetnx` does, as the translator does for both.

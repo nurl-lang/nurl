@@ -2349,6 +2349,16 @@ if [ "$crc" = 0 ] && head -1 "$NC/coa.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/closure_over_an_arena_of_enums.cert/manifest.json"
 then ok "closures over an arena of enums: C.Elab's own term, every function proved (AGORA-1338)"
 else bad "closures over an arena of enums (AGORA-1338, certify rc $crc)"; head -3 "$NC/coa.out"; fi
+# (AGORA-1319, review of #3020) A closure of class `lent` handed to a library
+# function that runs it (`vec_each`): no stub of it is made, which would not
+# name the call its body makes, so the caller is assumed in its place, as
+# C.Elab refuses the stub (tyHoldsClo). Before, the stub hid the call.
+cp packages/nurl-cert/tests/lent_closure_handed_to_a_library_callback.nu "$NC/"
+"$C" certify "$NC/lent_closure_handed_to_a_library_callback.nu" "${CA[@]}" > "$NC/lcb.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/lcb.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[r["id"] for r in m["ledger"]]; f={x["name"]:x for x in m["coverage"]["functions"]}; sys.exit(0 if "assumed-fn:vec_each__i64" not in ids and f["main"]["status"]=="unsupported" and "vec_each__i64" in f["main"]["reason"] else 1)' "$NC/lent_closure_handed_to_a_library_callback.cert/manifest.json"
+then ok "a lent closure handed to a library callback: no stub hides the call, its caller is assumed (review of #3020)"
+else bad "a lent closure handed to a library callback (certify rc $crc)"; head -3 "$NC/lcb.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a
