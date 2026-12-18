@@ -2,6 +2,20 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.41.1] — 2026-12-18
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Documentation
+
+- **Against llama.cpp, ollama and vLLM** (README, AGORA-1348): Qwen4-35B-A3B
+  Q8_0 on an RTX 4090 with 31 GB of RAM — nurllama pp2048 ~1300 tok/s and
+  tg128 65 at a 1M-position window in ~3.8 GB of RAM; llama.cpp at its best
+  466–621 and 26–30 in 13–19 GB; ollama 118–273 and 24–27 in 20.2 GB; vLLM
+  does not run it on this machine (its NVFP4 and AWQ checkpoints both ran
+  out of host memory while loading, the AWQ one inside a 24 and a 27 GB
+  cgroup).
+
 ## [0.41.0] — 2026-12-18
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.

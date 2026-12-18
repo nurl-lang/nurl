@@ -634,6 +634,30 @@ through the tower again, and its cached prefix stays valid across them.
 `nurllama vision-embed MMPROJ IMAGE OUT.f32` writes an image's token rows,
 which is what `tests/vision_test.sh` compares with HF transformers.
 
+## Against llama.cpp, ollama and vLLM
+
+Qwen4-35B-A3B Q8_0 (nokeepai/Qwen4-35B-A3B-Unbound-GGUF, 60 GB in two
+files) on one RTX 4090 (24 GB) with 31 GB of RAM and an i7-5930K, measured
+2026-12-18. The model is larger than the device: nurllama streams its routed
+experts through the expert cache.
+
+| engine | context | pp2048 tok/s | tg128 tok/s | peak RSS |
+|---|---|---|---|---|
+| nurllama 0.41 (`--ctx max`) | 1 048 576 | 1290–1310 | 65 | ~3.8 GB |
+| nurllama 0.41 | 2184 | 1120–1170 | 65 | ~3.8 GB |
+| llama.cpp (master, `-ncmoe 20 -ub 2048`, its best) | 2048 | 466–621 | 26–30 | 13–19 GB |
+| ollama 0.40.23 | 2048 | 118–273 | 24–27 | 20.2 GB (with its llama-server) |
+| vLLM 0.36 nightly | — | does not run | — | — |
+
+vLLM runs no GGUF of this architecture and its releases no Qwen4 MoE; its
+nightly does, from safetensors, but neither checkpoint that could fit
+loaded on this machine: NVFP4 (47 GB) with 26 GB of CPU offload took the
+whole machine's memory, and AWQ W4A16 (36 GB) with 14–16 GB of offload was
+killed for memory inside a 24 GB and then a 27 GB cgroup while it built the
+per-layer embedding tables in host memory. nurllama runs the larger Q8_0
+file with its weights mapped and only ~180 MB of its own memory beside the
+model's pages.
+
 ## Configuration
 
 | | |
