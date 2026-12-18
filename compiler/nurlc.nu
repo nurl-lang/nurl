@@ -292,6 +292,8 @@ $ `stdlib/core/mem.nu`
 : ~ i g_core_agg_var 0  // …and its variant (an enum's, `T` / `F` of an option or a result), 0 none
 : ~ i g_core_match_op 0  // the scrutinee of the match arm being compiled, and its pattern (core_match_arm)
 : ~ i g_core_match_var 0
+: ~ i g_core_guard_d -1  // a wv handle: the depths of the guards' `if` scopes open, innermost last (core_guard, core_arm_end); -1 until a guard needs it
+: ~ i g_core_guard_b 0  // …where the function being built's own begin in it: a closure built inside a function reads none of its enclosing function's (core_fn_begin)
 : ~ i g_core_ty_n 0
 : ~ i g_core_ty_seen 0  // …and the table that says which are listed already
 : ~ i g_core_fflags 0  // the function being built: bit 0 its body may use raw memory (bck_unsafe_ctx); bit 3 it may start a panic itself (core_note_panic_point); bit 4 it checks a slice index inline (core_note_slice_check)
@@ -31748,6 +31750,7 @@ unsafe @ eng_print_types → v {
         ( __ct_save_w g_core_serial ) ( __ct_save_w g_core_nparam ) ( __ct_save_w g_core_ffile )
         ( __ct_save_w g_core_fflags ) ( __ct_save_w g_core_ftmpl ) ( __ct_save_w g_core_vb )
         ( __ct_save_w g_core_live ) ( __ct_save_w g_core_lite_ok ) ( __ct_save_w g_core_lite_c0 )
+        ( __ct_save_w g_core_guard_b )
         = g_core_saved + g_core_saved 1
     } {}
     = g_core_live 1
@@ -31759,6 +31762,8 @@ unsafe @ eng_print_types → v {
     = g_core_depth 0
     = g_core_line 0
     = g_core_vb -1
+    // (AGORA-1339: the guards it opens are its own, above its base)
+    = g_core_guard_b ? < g_core_guard_d 0 0 ( wv_len g_core_guard_d )
     = g_core_nparam 0
     = g_core_serial_next + g_core_serial_next 1
     = g_core_serial g_core_serial_next
@@ -31842,6 +31847,7 @@ unsafe @ eng_print_types → v {
     ( wv_trunc g_core_lite_calls g_core_lite_c0 )
     ? == 0 g_core_saved { = g_core_live 0 ^ } {}
     = g_core_saved - g_core_saved 1
+    = g_core_guard_b ( __ct_restore_w )
     = g_core_lite_c0 ( __ct_restore_w ) = g_core_lite_ok ( __ct_restore_w ) = g_core_live ( __ct_restore_w )
     = g_core_vb ( __ct_restore_w ) = g_core_ftmpl ( __ct_restore_w ) = g_core_fflags ( __ct_restore_w )
     = g_core_ffile ( __ct_restore_w ) = g_core_nparam ( __ct_restore_w ) = g_core_serial ( __ct_restore_w )
@@ -32084,6 +32090,16 @@ unsafe @ eng_print_types → v {
             = k + k 1
         }
     } { ( core_discard g_core_os_n t0 ) }
+    // (AGORA-1339: an arm's guard opened an `if` around its body: closed
+    // here, after the arm's value)
+    ? >= g_core_guard_d 0 {
+        : i gn ( wv_len g_core_guard_d )
+        ? & > gn g_core_guard_b == ( wv_at g_core_guard_d - gn 1 ) g_core_depth {
+            ( core_scope_end )
+            ( core_w CO_END )
+            ( wv_trunc g_core_guard_d - gn 1 )
+        } {}
+    } {}
     ( core_scope_end )
 }
 
@@ -32173,14 +32189,17 @@ unsafe @ eng_print_types → v {
 }
 
 // An arm of the match on `op` begins: `variant` is its pattern (a
-// variant, `T` / `F`, a number, `_`; an or-pattern's names). `cond`: the
-// arm is taken only where its literal payloads and its guard hold, which
-// the IR does not show - its arm line carries ` ?` after the pattern (its
-// payload lines name the variant alone).
-@ core_match_arm s variant b cond i op → v {
+// variant, `T` / `F`, a number, `_`; an or-pattern's names). `guard`: the
+// arm runs its body only where its guard holds - its arm line carries ` ?`
+// after the pattern, and the guard is the condition of an `if` around the
+// body (core_guard); where it does not hold, the next arm that matches
+// runs. `lit`, with no guard: the arm is taken only where its literal
+// payloads hold, a test of numbers the IR does not show - ` =` after the
+// pattern (AGORA-1339). (Its payload lines name the variant alone.)
+@ core_match_arm s variant b lit b guard i op → v {
     = g_core_match_op op
     = g_core_match_var ( __core_in variant )
-    ( core_w CO_ARM ) ( core_w ? cond ( __core_in ( nurl_str_cat variant ` ?` ) ) g_core_match_var )
+    ( core_w CO_ARM ) ( core_w ? guard ( __core_in ( nurl_str_cat variant ` ?` ) ) ? lit ( __core_in ( nurl_str_cat variant ` =` ) ) g_core_match_var )
     ( core_scope_begin )
 }
 
@@ -32191,11 +32210,16 @@ unsafe @ eng_print_types → v {
     ( core_w CO_LET ) ( core_w vid ) ( core_w RV_PAYLOAD ) ( core_w g_core_match_op ) ( core_w g_core_match_var ) ( core_w idx )
 }
 
-// An arm's guard (the operand on top) is read.
+// An arm's guard (the operand on top) decides its body: an `if` on it,
+// whose scope the arm's end closes (core_arm_end), so a reader sees where
+// the guard ends and the body begins (AGORA-1339).
 @ core_guard → v {
-    : i h0 - g_core_os_n 1
-    ? < h0 0 { ^ } {}
-    ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( __core_w_ops h0 )
+    ? < g_core_os_n 1 { ^ } {}
+    : i op ( core_pop )
+    ( core_w CO_IF ) ( core_w op )
+    ( core_scope_begin )
+    ? < g_core_guard_d 0 { = g_core_guard_d ( wv_new ) } {}
+    ( wv_push g_core_guard_d g_core_depth )
 }
 
 // `a | b` / `a & b` on flags, after `a` (on top): `b` runs only when `a`
@@ -51907,12 +51931,13 @@ unsafe @ gen_match i lex i syms i cg → s {
             } {}
 
             ( expect lex TT_ARROW )  // expect '→'
-            // (an arm taken only where its literal payloads and its guard
-            // hold, which the IR does not show: `?` after its variant, for
-            // a reader that follows values to refuse - an `eval` of the
-            // guard alone would read as an arm taken on its variant,
-            // AGORA-1108)
-            ? == 1 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) pattern_name | has_lit != 0 has_guard __cm_op ) } {}
+            // (an arm taken only where its literal payloads hold, which
+            // the IR does not show: `=` after its variant; one whose guard
+            // also decides it: `?`, its guard an `if` around its body
+            // (core_guard). A reader that follows values refuses both,
+            // AGORA-1108; the certifier takes either as a choice between
+            // it and the arms after it, AGORA-1339)
+            ? == 1 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) pattern_name has_lit != 0 has_guard __cm_op ) } {}
             : i __cmt g_core_tmp_n
             : i body_pos ( nurl_lex_cur_start lex )
 

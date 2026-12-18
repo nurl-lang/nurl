@@ -2359,6 +2359,21 @@ if [ "$crc" = 0 ] && head -1 "$NC/lcb.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=[r["id"] for r in m["ledger"]]; f={x["name"]:x for x in m["coverage"]["functions"]}; sys.exit(0 if "assumed-fn:vec_each__i64" not in ids and f["main"]["status"]=="unsupported" and "vec_each__i64" in f["main"]["reason"] else 1)' "$NC/lent_closure_handed_to_a_library_callback.cert/manifest.json"
 then ok "a lent closure handed to a library callback: no stub hides the call, its caller is assumed (review of #3020)"
 else bad "a lent closure handed to a library callback (certify rc $crc)"; head -3 "$NC/lcb.out"; fi
+# (AGORA-1339) Match arms that more than the variant decides: an
+# or-pattern, a guarded arm, an arm with a literal payload, each with the
+# arms after it for its variant, and a default that returns, of an enum of
+# numbers and of one owning a String. A marked arm is a choice between it
+# and the arms after it; the default runs in place where a variant's arms
+# may all fail, so a function ending in such a match keeps its result on
+# every path (before: the or-pattern and the guard refused, and a default
+# run after the chain behind a flag left a path with no result).
+cp packages/nurl-cert/tests/match_arms_guarded_literal_or_and_default.nu "$NC/"
+"$C" certify "$NC/match_arms_guarded_literal_or_and_default.nu" "${CA[@]}" > "$NC/mag.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/mag.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/mag.out" && grep -q "term: Cert.elab" "$NC/mag.out" \
+    && ! grep -q "assumed: " "$NC/mag.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/match_arms_guarded_literal_or_and_default.cert/manifest.json"
+then ok "guarded, literal and or-pattern arms, a default in place: every function proved (AGORA-1339)"
+else bad "guarded, literal and or-pattern arms (AGORA-1339, certify rc $crc)"; head -3 "$NC/mag.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a

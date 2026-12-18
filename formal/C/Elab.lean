@@ -157,6 +157,12 @@ def kRetnx : W := 0x1786e746572
 def kUnder : W := 0x15f
 @[match_pattern] def kInit : W := 0x174696e69
 example : kInit = enc "init" := by decide +kernel
+/-- (AGORA-1339) nurlc's marks after a match arm's patterns, where more
+    than the variant decides the arm: ` ?` a guard, ` =` a literal in its
+    payload. -/
+def kQmark : W := 0x13f
+def kEqmark : W := 0x13d
+example : [kQmark, kEqmark] = ["?", "="].map enc := by decide +kernel
 example : [kFn, kEndfn, kV, kSum, kTy, kScope, kIf, kElse, kEnd, kLoop, kLoopcond, kForeach, kMatch, kDefer,
     kArm, kLine, kDrop, kBreak, kContinue, kRet, kLet, kEval, kAssign, kCall, kClosure, kCallind, kUse, kNone,
     kScalar, kAgg, kC, kT, kOne, kVoid, kA, kF, kVV, kDash, kPayload, kZero] =
@@ -2107,7 +2113,7 @@ inductive Item where
   | ite (c : W) (a b : List Item)
   | loop (cond : List Item) (c : W) (body : List Item)
   | each (x xs : W) (body : List Item)
-  | mat (c : W) (arms : List (W × List Item))
+  | mat (c : W) (arms : List (List W × List Item))
 
 /-- How a list of statements ended. -/
 inductive Close where
@@ -2115,12 +2121,13 @@ inductive Close where
   | fin
   | els
   | lc (c : W)
-  | arm (a : W)
+  | arm (a : List W)
 
 /-- What `parseB` hands a line: itself at the fuel left, for the lines
     after it (`PB`), and `parseArms` (`PA`). -/
 abbrev PB := List (List W) → List Item → Option (List Item × Close × List (List W))
-abbrev PA := W → List (List W) → List (W × List Item) → Option (List (W × List Item) × List (List W))
+abbrev PA := List W → List (List W) → List (List W × List Item) →
+  Option (List (List W × List Item) × List (List W))
 
 /-- A block's opener (`scope`, `if`, `loop`, `foreach`, `match`), its
     words after the first `ws`: the block read, then the lines after it
@@ -2160,13 +2167,11 @@ def parseOpen (pb : PB) (pa : PA) (w : W) (ws : List W) (ls : List (List W)) (ac
     match ws with
     | c :: _ =>
       match ls with
-      -- (AGORA-1187) an arm of one pattern word alone: nurlc writes ` ?`
-      -- after it where a guard or a literal payload also decides the arm,
-      -- which the IR does not show as a branch, and an or-pattern as more
-      -- words; the translator refuses both (`__stmt`'s match)
-      | [a0, a1] :: ls1 =>
+      -- (AGORA-1339) an arm's words: its patterns (an or-pattern's
+      -- several), then nurlc's mark where more decides the arm (`armPats`)
+      | (a0 :: a1 :: a1s) :: ls1 =>
         if a0 == kArm then
-          match pa a1 ls1 [] with
+          match pa (a1 :: a1s) ls1 [] with
           | some (arms, ls3) => pb ls3 (.mat c arms :: acc)
           | none => none
         else none
@@ -2187,8 +2192,8 @@ def parseLine (pb : PB) (pa : PA) (w : W) (ws : List W) (l : List W) (ls : List 
     | [] => none
   else if w == kArm then
     match ws with
-    | [a] => some (acc.reverse, .arm a, ls)
-    | _ => none
+    | [] => none
+    | a => some (acc.reverse, .arm a, ls)
   else if w == kDrop then pb ls (.dropAt l ls :: acc)
   else if w == kScope || w == kIf || w == kLoop || w == kForeach || w == kMatch then
     parseOpen pb pa w ws ls acc
@@ -2200,10 +2205,8 @@ mutual
     the lines after it. A closer out of place, a block not closed, or an
     opener outside the subset (`defer`) is `none`. A `foreach x v` (step 5)
     is a block up to its `end`. A `match v` (step 7) is its arms, each `arm
-    a` and the statements up to the next `arm` or the match's `end`: two of
-    them, or (AGORA-1187) a data enum's, any number (stricter: the
-    translator takes arms whose names repeat, the last block of a name;
-    `go` refuses a repeated name). -/
+    a …` (its words) and the statements up to the next `arm` or the match's
+    `end`. -/
 def parseB : Nat → List (List W) → List Item → Option (List Item × Close × List (List W))
   | 0, _, _ => none
   | _ + 1, [], acc => some (acc.reverse, .eof, [])
@@ -2212,9 +2215,10 @@ def parseB : Nat → List (List W) → List Item → Option (List Item × Close 
     | w :: ws => parseLine (parseB f) (parseArms f) w ws l ls acc
     | [] => none
 
-/-- (AGORA-1187) A match's arms from the one named `a`: each its name and
-    its statements, up to the match's `end`. -/
-def parseArms : Nat → W → List (List W) → List (W × List Item) → Option (List (W × List Item) × List (List W))
+/-- (AGORA-1187) A match's arms from the one whose words are `a`: each its
+    words and its statements, up to the match's `end`. -/
+def parseArms : Nat → List W → List (List W) → List (List W × List Item) →
+    Option (List (List W × List Item) × List (List W))
   | 0, _, _, _ => none
   | f + 1, a, ls, acc =>
     match parseB f ls [] with
@@ -6352,43 +6356,180 @@ def goLoop (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cnd : List Item
   let r ← g c false rest tail
   pure (seqS (.block (.loop lb)) r)
 
+/-- (AGORA-1339) An arm's words: its patterns (an or-pattern's several),
+    and nurlc's mark after them, 0 for none, 1 for ` =` (a literal in the
+    payload decides the arm too), 2 for ` ?` (a guard does). -/
+def armPats (a : List W) : List W × Nat :=
+  match a.getLast? with
+  | some l => if l == kQmark then (a.dropLast, 2) else if l == kEqmark then (a.dropLast, 1) else (a, 0)
+  | none => ([], 0)
+
+/-- (AGORA-1339) An enum's match arms as the translator takes them: each
+    has a pattern; `_` alone, unmarked, and only in the last; every other
+    pattern a variant's name. -/
+def armsOK (names : List W) (arms : List (List W × List Item)) : Bool :=
+  arms.all (fun a => !(armPats a.1).1.isEmpty) &&
+  arms.dropLast.all (fun a => !(armPats a.1).1.contains kUnder) &&
+  arms.all fun a =>
+    let (ps, mk) := armPats a.1
+    if ps.contains kUnder then ps == [kUnder] && mk == 0 else ps.all names.contains
+
+/-- The default arm's block: the last arm's, where it is `_`. -/
+def dfltOf (arms : List (List W × List Item)) : Option (List Item) :=
+  match arms.getLast? with
+  | some (a, b) => if a == [kUnder] then some b else none
+  | none => none
+
+/-- A number's or an option's arms (AGORA-1339): one pattern each, no
+    mark. -/
+def simpleArms (arms : List (List W × List Item)) : Option (List (W × List Item)) :=
+  arms.mapM fun (a, b) => match a with
+    | [w] => if w == kQmark || w == kEqmark then none else some (w, b)
+    | _ => none
+
+/-- (AGORA-1339) A line before a guard's `if` that only reads: a `line`, a
+    number computed (`eval scalar`), a variant's payload bound where it is
+    a number (`let k payload …`). -/
+def guardPure (c : Ctx) : Item → Bool
+  | .st ws =>
+    match ws with
+    | w :: h :: h2 :: _ =>
+      w == kLine || (w == kEval && h == kScalar) ||
+        (w == kLet && h2 == kPayload && ((idOf h).map fun k => intTy (tyD c.rvars k kEmpty)).getD false)
+    | w :: _ => w == kLine
+    | [] => false
+  | _ => false
+
+/-- (AGORA-1339) A guarded arm's block, nurlc's `scope` around the lines
+    computing the guard and its `if` last (no else-arm) on no field, the
+    lines only reading (`guardPure`): where the guard holds, the arm is those lines
+    and the `if`'s arm, a block of its own (the translator walks that `if`
+    as a `scope`); where it does not, those lines changed nothing, and the
+    arms after it decide, as the chain of `candsOf` takes them. -/
+def guardBody (c : Ctx) (b : List Item) : Option (List Item) :=
+  match b with
+  | [.scope xs] =>
+    match xs.reverse with
+    | .ite cw a [] :: prs =>
+      -- (its condition a computed number or a binding, not a field, whose
+      -- read, checked live, the arm would leave out: the translator's same)
+      if prs.all (guardPure c) && !hasSlash cw then some [.scope (prs.reverse ++ [.scope a])] else none
+    | _ => none
+  | _ => none
+
+/-- (AGORA-1339) Variant `nm`'s arms, in order: each arm a pattern of which
+    names it, up to the first no mark decides more of (its arms after it
+    run never); the blocks, and whether the list ends in such an arm (else
+    where every arm of it fails, the default runs). A guarded arm's block
+    is `guardBody`'s. -/
+def candsOf (c : Ctx) (arms : List (List W × List Item)) (nm : W) : Option (List (List Item) × Bool) :=
+  match arms with
+  | [] => some ([], false)
+  | (a, b) :: r =>
+    let (ps, mk) := armPats a
+    if !ps.contains nm then candsOf c r nm
+    else if mk == 0 then some ([b], true)
+    else do
+      let b' ← (if mk == 2 then guardBody c b else some b)
+      let (bs, cl) ← candsOf c r nm
+      pure (b' :: bs, cl)
+
+/-- (AGORA-1339) The indices of variant `nm`'s arms, as `candsOf` takes them:
+    in order, up to the first nothing more decides. -/
+def candIdx (arms : List (List W × List Item)) (nm : W) (i : Nat := 0) : List Nat :=
+  match arms with
+  | [] => []
+  | (a, _) :: r =>
+    let (ps, mk) := armPats a
+    if !ps.contains nm then candIdx r nm (i + 1)
+    else if mk == 0 then [i]
+    else i :: candIdx r nm (i + 1)
+
+/-- (AGORA-1339) The arms some variant may run (`candIdx`), each once, in
+    arm order, with the first variant that runs it. -/
+def reachArms (names : List W) (arms : List (List W × List Item)) : List (Nat × Nat) :=
+  let per := names.map (candIdx arms)
+  (List.range arms.length).filterMap fun x =>
+    (per.zipIdx.find? (fun e => e.1.contains x)).map fun e => (x, e.2)
+
+mutual
+/-- (AGORA-1339) Does an item hold a match, at any depth? -/
+def Item.hasMat : Item → Bool
+  | .scope b => itemsHasMat b
+  | .ite _ a b => itemsHasMat a || itemsHasMat b
+  | .loop c _ b => itemsHasMat c || itemsHasMat b
+  | .each _ _ b => itemsHasMat b
+  | .mat _ _ => true
+  | .st _ => false
+  | .retnx _ => false
+  | .dropAt _ _ => false
+/-- Does a list of items hold a match? -/
+def itemsHasMat : List Item → Bool
+  | [] => false
+  | i :: r => i.hasMat || itemsHasMat r
+end
+
+/-- (AGORA-1339) Does the default run in place, walked at each place its
+    variants' arms may all fail: where that is one place, or where it holds
+    no match of its own? A default holding one, walked at several places,
+    would walk the defaults inside it as many times over, level by level;
+    there it runs once, after the chain, where a flag the chain sets says
+    so (the translator's `inpl`). -/
+def dfltInPlace (cs : List (List (List Item) × Bool)) (dflt : Option (List Item)) : Bool :=
+  (cs.filter (!·.2)).length ≤ 1 || !itemsHasMat (dflt.getD [])
+
+/-- (AGORA-1339) A variant's arms' terms as one: where more decides an
+    arm, a choice between it and the arms after it (`.ite .any`), the last
+    the arm nothing more decides, or, where every arm may fail, the
+    default's. -/
+def candChain (ts : List Stmt) : Stmt :=
+  match ts.reverse with
+  | last :: init => init.foldl (fun acc t => .ite .any t acc) last
+  | [] => .skip
+
 /-- (AGORA-1187) A data enum's match (`__dmatch`, frame 18): the tag
-    tested down the chain of its sums, variant q's arm where `isl` of v_q
-    says it, v(q+1) = `getr v_q` lent past it, the last variant the
-    chain's end; a variant with no arm sets the flag, and the default runs
-    after the chain where it is set; `_` is the last arm. Stricter: an
-    arm's name repeated. -/
-def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (W × List Item))
+    tested down the chain of its sums, variant q's arms (`candsOf`, as one
+    by `candChain`) where `isl` of v_q says it, v(q+1) = `getr v_q` lent
+    past it, the last variant the chain's end; where a variant's arms may
+    all fail, the default runs there, walked again at each such place (no
+    flag set in the chain and read after it: the checker would see a path
+    past the match where the flag says none runs), or, a default holding a
+    match needed at several places, once after the chain where a flag the
+    chain sets says so (`dfltInPlace`); `_` is the last arm. -/
+def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (List W × List Item))
     (y : Nat) (vs : List (W × List W)) : M Stmt := do
   let nv := vs.length
   let names := vs.map (·.1)
-  -- (`_` is nurlc's "everything not matched above": an arm after it is
-  -- one nurlc gives no meaning, so `_` comes last, as the translator asks)
-  if !nodupB (arms.map (·.1)) || arms.dropLast.any (·.1 == kUnder) ||
-    arms.any (fun a => a.1 != kUnder && !names.contains a.1) then M.fail
-  let va := names.map fun nm => (arms.find? (·.1 == nm)).map (·.2)
-  let dflt := (arms.find? (·.1 == kUnder)).map (·.2)
-  let missing := va.any (·.isNone)
+  if !armsOK names arms then M.fail
+  -- (AGORA-1339) an or-pattern's body is walked for each variant it names,
+  -- under that variant's test: one holding a match would walk the arms
+  -- inside it as many times over, level by level (the translator's rule)
+  if arms.any (fun a => (armPats a.1).1.length > 1 && itemsHasMat a.2) then M.fail
+  let cs ← M.lift (names.mapM (candsOf c arms))
+  let dflt := dfltOf arms
+  let missing := cs.any (!·.2)
   if missing && dflt.isNone then M.fail
   -- (the variable is the place a variable is needed: its type a sum)
+  let inPlace := dfltInPlace cs dflt
   let mv := c.var y
   let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
-  let fl ← (if missing then M.fresh else pure 0)
+  let fl ← (if missing && !inPlace then M.fresh else pure 0)
   let vq : List Nat := mv :: chain
   let c' := { c with mch := (y, vq, none) :: c.mch }
-  let got ← va.zipIdx.mapM fun (ob, q) => match ob with
-    | some b => do
-      let t ← g { c with mch := (y, vq, some q) :: c.mch } true b .skip
-      pure (some t)
-    | none => pure none
-  let lv : List Stmt := got.map fun o => o.getD (.assign fl (.expr (.lit 1)))
+  let lv ← cs.zipIdx.mapM fun ((l, cl), q) => do
+    let ts ← l.mapM fun b => g { c with mch := (y, vq, some q) :: c.mch } true b .skip
+    let ts ← (if cl then pure ts else if inPlace then do
+      let d ← g c' true (dflt.getD []) .skip
+      pure (ts ++ [d])
+      else pure (ts ++ [.assign fl (.expr (.lit 1))]))
+    pure (candChain ts)
   let leaf : Nat → Stmt := fun q => lv.getD q .skip
   let vat : Nat → Nat := fun q => vq.getD q 0
   let tm0 : Stmt := .ite (.isl (vat (nv - 2))) (leaf (nv - 2)) (leaf (nv - 1))
   let tm := (List.range (nv - 2)).foldr (fun q acc =>
     .ite (.isl (vat q)) (leaf q) (.letv (vat (q + 1)) (.getr (vat q)) acc)) tm0
-  let dt ← (if missing then g c' true (dflt.getD []) .skip else pure .skip)
-  let tm : Stmt := if missing then .letv fl (.expr (.lit 0)) (.seq tm (.ite (.var fl) dt .skip)) else tm
+  let dt ← (if missing && !inPlace then g c' true (dflt.getD []) .skip else pure .skip)
+  let tm : Stmt := if missing && !inPlace then .letv fl (.expr (.lit 0)) (.seq tm (.ite (.var fl) dt .skip)) else tm
   let r ← g c false rest tail
   pure (seqS tm r)
 
@@ -6440,65 +6581,69 @@ def goImatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
 
 /-- (AGORA-1305) A match on an enum whose variants carry nothing (the
     translator's plain enum, `__plain_enum`, frame 18 with a negative `mv`):
-    as `goDmatch` walks a data enum's, its arms in variant order and the
-    default after them where a variant has none, but the model does not
-    track the tag, so the arms nest in a chain of choices (`.ite .any`),
+    the model does not track the tag, so the arms some variant may run
+    (`reachArms`), each once in arm order, and the default where a
+    variant's arms may all fail, nest in a chain of choices (`.ite .any`),
     the chain's variables made and left unread. -/
-def goPmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (W × List Item))
+def goPmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (List W × List Item))
     (y : Nat) (names : List W) : M Stmt := do
   let nv := names.length
-  if !nodupB (arms.map (·.1)) || arms.dropLast.any (·.1 == kUnder) ||
-    arms.any (fun a => a.1 != kUnder && !names.contains a.1) then M.fail
-  let va := names.map fun nm => (arms.find? (·.1 == nm)).map (·.2)
-  let dflt := (arms.find? (·.1 == kUnder)).map (·.2)
-  let missing := va.any (·.isNone)
+  if !armsOK names arms then M.fail
+  let cs ← M.lift (names.mapM (candsOf c arms))
+  let dflt := dfltOf arms
+  let missing := cs.any (!·.2)
   if missing && dflt.isNone then M.fail
   let mv := c.var y
   let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
-  let fl ← (if missing then M.fresh else pure 0)
   let vq : List Nat := mv :: chain
   let c' := { c with mch := (y, vq, none) :: c.mch }
-  let got ← va.zipIdx.mapM fun (ob, q) => match ob with
-    | some b => do
-      let t ← g { c with mch := (y, vq, some q) :: c.mch } true b .skip
-      pure (some t)
-    | none => pure none
-  let lv : List Stmt := got.map fun o => o.getD (.assign fl (.expr (.lit 1)))
-  let tm : Stmt := match lv.reverse with
-    | last :: init => init.foldl (fun acc t => .ite .any t acc) last
-    | [] => .skip
-  let dt ← (if missing then g c' true (dflt.getD []) .skip else pure .skip)
-  let tm : Stmt := if missing then .letv fl (.expr (.lit 0)) (.seq tm (.ite (.var fl) dt .skip)) else tm
+  -- (AGORA-1339) the model does not track the tag, so the match is a choice
+  -- among the arms some variant may run, each walked once (an or-pattern's
+  -- body, a guarded arm's), and the default, once, where a variant's arms
+  -- may all fail: the paths of the per-variant chains, with no arm walked
+  -- twice
+  let ts ← (reachArms names arms).mapM fun (x, q) => do
+    let (a, b) ← M.lift (arms[x]?)
+    let b' ← M.lift (if (armPats a).2 == 2 then guardBody c b else some b)
+    g { c with mch := (y, vq, some q) :: c.mch } true b' .skip
+  let ts ← (if missing then do
+    let d ← g c' true (dflt.getD []) .skip
+    pure (ts ++ [d]) else pure ts)
+  let tm := candChain ts
   let r ← g c false rest tail
   pure (seqS tm r)
 
 /-- `match cw arms`: a data enum's (`goDmatch`), (AGORA-1305) a plain
     enum's (`goPmatch`), a number's (`goImatch`), else an option's. -/
 def goMat0 (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
-    (arms : List (W × List Item)) : M Stmt :=
+    (arms : List (List W × List Item)) : M Stmt :=
   match (vref cw).bind (fun y => (enumVars c.cl.tyls (tyD c.rvars y kEmpty)).map (y, ·)) with
   | some (y, vs) => goDmatch c g rest tail arms y vs
   | none =>
   match (vref cw).bind (fun y => (plainVars c.cl.tyls (tyD c.rvars y kEmpty)).map (y, ·)) with
   | some (y, ns) => goPmatch c g rest tail arms y ns
-  | none =>
+  | none => do
+    -- (AGORA-1339: a number's or an option's arms are one pattern each,
+    -- nothing more deciding them)
+    let arms ← M.lift (simpleArms arms)
     match vref cw with
     | some y =>
       if intTy (tyD c.rvars y kEmpty) && intArmsB (arms.map (·.1)) then goImatch c g rest tail arms
-      else goOmatch c g rest tail cw arms
-    | none => if cw == kC && intArmsB (arms.map (·.1)) then goImatch c g rest tail arms
-      else goOmatch c g rest tail cw arms
+        else goOmatch c g rest tail cw arms
+    | none =>
+      if cw == kC && intArmsB (arms.map (·.1)) then goImatch c g rest tail arms
+        else goOmatch c g rest tail cw arms
 
 /-- `match cw arms`: one whose one arm is `_` that arm's block (AGORA-1187),
     else `goMat0`. -/
 def goMat (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
-    (arms : List (W × List Item)) : M Stmt :=
+    (arms : List (List W × List Item)) : M Stmt :=
   -- (AGORA-1187) a match whose one arm is `_`: that arm's block, whatever
   -- the value, which no test reads (the translator's same rule), as a
   -- `scope` item is made
   match arms with
   | [(a, b)] =>
-    if a == kUnder then do
+    if a == [kUnder] then do
       let x ← g c true b .skip
       let y ← g c false rest tail
       pure (seqS x y)
