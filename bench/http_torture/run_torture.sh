@@ -414,25 +414,36 @@ SOAK_MEM_FRAC_PCT="${SOAK_MEM_FRAC_PCT:-50}"
 # decimal integer, checked here before any measurement, not after half an
 # hour of them. Each is rewritten in decimal, so 0600 is 600 seconds both
 # to oha (`-z 600s`) and to the arithmetic, where a leading 0 is octal.
+# Its digits past the leading zeros are at most 9, so the arithmetic below
+# (Bash's 64-bit integers wrap silently) never overflows.
 for _v in SOAK_SEC OHA_BYTES_PER_REQ SOAK_MEM_FRAC_PCT; do
-  [[ "${!_v}" =~ ^[0-9]+$ ]] && (( 10#${!_v} > 0 )) || die "$_v must be a positive integer (got '${!_v}')"
-  printf -v "$_v" '%d' "$(( 10#${!_v} ))"
+  _d="${!_v}"; _d="${_d#"${_d%%[!0]*}"}"   # without its leading zeros
+  [[ "${!_v}" =~ ^[0-9]+$ ]] && [ -n "$_d" ] && [ "${#_d}" -le 9 ] \
+    || die "$_v must be a positive integer below 10^9 (got '${!_v}')"
+  printf -v "$_v" '%d' "$_d"
 done
+unset _v _d
 [ "$SOAK_MEM_FRAC_PCT" -le 100 ] || die "SOAK_MEM_FRAC_PCT is a percentage of the available memory (got $SOAK_MEM_FRAC_PCT)"
 soak_rate_max() { # -> the highest rate whose SOAK_SEC of results fit the budget (0: none, or no MemAvailable)
   local avail_kib; avail_kib="$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)"
   [[ "$avail_kib" =~ ^[0-9]+$ ]] || { echo 0; return; }
   echo $(( avail_kib * 1024 / 100 * SOAK_MEM_FRAC_PCT / OHA_BYTES_PER_REQ / SOAK_SEC ))
 }
+# oha reads `-q 0` as no rate limit at all: a budget that cannot carry one
+# request per second ends the run rather than soaking unbounded. Checked
+# at startup too, when the soak is one of the dimensions, so such a run
+# stops before the half hour of measurements whose report it would lose.
+soak_budget_check() { # QMAX
+  [ "$1" -ge 1 ] || die "soak: ${SOAK_MEM_FRAC_PCT} % of the available memory cannot hold ${SOAK_SEC} s of results at even 1 req/s (OHA_BYTES_PER_REQ=$OHA_BYTES_PER_REQ); lower SOAK_SEC"
+}
+case " $DIMS " in *" soak "*) soak_budget_check "$(soak_rate_max)";; esac
 
 soak() {
   local size="16k"
   # One cap for both servers, taken before either runs, so a capped soak
   # offers both the same rate.
-  local qmax; qmax="$(soak_rate_max)"
-  # oha reads `-q 0` as no rate limit at all: a budget that cannot carry
-  # one request per second ends the run rather than soaking unbounded.
-  [ "$qmax" -ge 1 ] || die "soak: ${SOAK_MEM_FRAC_PCT} % of the available memory cannot hold ${SOAK_SEC} s of results at even 1 req/s (OHA_BYTES_PER_REQ=$OHA_BYTES_PER_REQ); lower SOAK_SEC"
+  # Taken again here, as the memory available now is what the soak gets.
+  local qmax; qmax="$(soak_rate_max)"; soak_budget_check "$qmax"
   add "### Soak — ${SOAK_SEC}s open-loop at 80% of capacity ($size), sampled every ${SOAK_EVERY}s"
   add ""
   add "| Server | req/s | p50/p99/p99.9 (ms) | ok | errors | RSS KiB start→end (max) | RSS KiB/min | CPU % of a core | open fds start→end (max) | steal > 2 % |"
