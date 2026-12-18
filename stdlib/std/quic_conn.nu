@@ -995,9 +995,8 @@ $ `stdlib/std/thread.nu`
     }
     ? ! placed { ( vec_push [i] out lo ) ( vec_push [i] out hi ) } {}
     ~ > ( vec_len [i] out ) 64 { : ?i _a ( vec_pop [i] out ) : ?i _b ( vec_pop [i] out ) }
-    ? == space 0 { = . c rx_ranges0 out } {}
-    ? == space 1 { = . c rx_ranges1 out } {}
-    ? == space 2 { = . c rx_ranges2 out } {}
+    // (one space's ranges take `out`: the tests exclude each other)
+    ? == space 0 { = . c rx_ranges0 out } { ? == space 1 { = . c rx_ranges1 out } { ? == space 2 { = . c rx_ranges2 out } {} } }
     ? > pn ( __qc_largest_rx c space ) {
         ? == space 0 { = . c largest_rx0 pn } {}
         ? == space 1 { = . c largest_rx1 pn } {}

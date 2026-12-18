@@ -4470,6 +4470,7 @@ unsafe @ note_unsafe_item s pos s what → v {
 // program's function is (AGORA-1114). The library's trusted base is its
 // raw code (docs/MEMORY.md §6.4), not every function its files hold.
 : ~ i g_lib_safe 0
+: ~ i g_libraw_memo 0  // (AGORA-1332) a standard-library function's raw answer, by its name: `0` safe code, `1` raw memory (__priv_helper_safe)
 // The field names of the structs the standard library declares: field →
 // the structs that have one so named (__lib_body_raw asks whether one of
 // them is sealed: reading or writing such a field is raw memory).
@@ -18010,6 +18011,12 @@ unsafe @ eng_byte s w i k → i {
     // names, never that place itself - proto_read_tag's `= r next` over a
     // reader lent out of its bytes - AGORA-877)
     : b ownsnone & & & != 0 g_eng_rawwalk == eff EF_REPLACE == path 0 ( eng_owns_nothing place )
+    // (…and in safe code, one a callee gives a new value whole as its
+    // `inout` argument: the callee writes the argument's own slot, so the
+    // new value reaches an alias only where that place holds a value of
+    // the binding's type - a second name of it, a cursor - and not one the
+    // value only points into, the bytes a reader views - AGORA-1340)
+    : b cvown & & & & == 0 g_eng_rawwalk == g_ek_ctx EC_CALL == eff EF_REPLACE == path 0 ( eng_owns_nothing place )
     ? & & == ( av_own av ) OW_L != eff EF_END ! ownsnone {
         : i al ( av_alias av )
         : b all ! ( eng_alias_typed vid al )
@@ -18025,7 +18032,7 @@ unsafe @ eng_byte s w i k → i {
         : ~ i k 0
         ~ < k ( sq_len al ) {
             : i a ( sq_at al k )
-            ? | all ( eng_alias_is_value vid a ) {
+            ? & | all ( eng_alias_is_value vid a ) | ! cvown ( eng_alias_is_value vid a ) {
                 : i aty ( eng_ty_of a )
                 : i ap ? & & != apath path != aty ET_NONE != ( et_kind aty ) EK_OPT apath path
                 = g_eff_ix ? != 0 g_eff_edit ( av_alias_ix av a ) 0
@@ -22130,6 +22137,34 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// (AGORA-1340) Does the callee give its `inout` parameter `k` a new value
+// only of a type with nothing to release - a struct of numbers and views,
+// no destructor - wherever it gives one (its summary's replaces of `k`,
+// none through `*`)? Then a borrowed argument loses nothing to it: the new
+// value is written in the argument's own slot, and the old one owned
+// nothing its owner would release again. A new number in a part of it
+// releases nothing either, as `sm_releases_in` reads it: it neither
+// stops the rule nor is the replace the rule is about.
+@ sm_replaces_only_owning_nothing i sm i k i op → b {
+    : i ne ( sm_n sm SM_EFFECTS )
+    : i oty ( eng_ty_of op )
+    : ~ b any F
+    : ~ i e 0
+    ~ < e ne {
+        : i t ( sm_at sm SM_EFFECTS e )
+        ? & == ( tp_at t 3 0 ) k == ( tp_at t 3 2 ) EF_REPLACE {
+            ? ! ( eng_path_no_star ( tp_at t 3 1 ) ) { ^ F } {}
+            : i ty ( eng_ty_at oty ( tp_at t 3 1 ) )
+            ? | == ty ET_NONE != ( et_kind ty ) EK_SCALAR {
+                ? | == ty ET_NONE ! & == ( et_kind ty ) EK_NAMED ! ( et_flag ty ETF_DROPS ) { ^ F } {}
+                = any T
+            } {}
+        } {}
+        = e + e 1
+    }
+    ^ any
+}
+
 // The local or `sink` parameter that `vid` - a `: ~` copy of a struct or
 // an enum (no handle: a copy of a String or a Vec is a cursor and stays
 // one) - copied whole and still borrows, where that binding owns its value
@@ -22204,7 +22239,9 @@ unsafe @ eng_byte s w i k → i {
                         ? & & ( el_is_loan l ) ! ( sq_has dead l ) == ( el_kind l ) LK_HANDLE { = lent l } {}
                         = j + j 1
                     }
-                    ? >= lent 0 {
+                    // (AGORA-1340: not where the callee's new value releases
+                    // nothing - a struct of numbers and views)
+                    ? & >= lent 0 ! ( sm_replaces_only_owning_nothing sm k op ) {
                         ( eng_err_named line EG_INOUTBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_vname vid ) ` does not own its value: it borrows it from ` ( eng_pname ( el_place lent ) ) ) ( nurl_str_cat3 `, and ` ( eng_fname name ) ` gives what it is handed 'inout' a new value` ) ) ( eng_vname vid ) ( eng_fname name ) )
                     } {}
                 } {}
@@ -66118,7 +66155,9 @@ unsafe @ bck_core_file_name s path → s {
             : s cn ( nurl_lex_peek_val lex )
             // (A library internal, `__…`, is file-private: its spelling here
             // is not yet the name the call resolves to.)
-            ? | != 0 ( nurl_str_starts cn `nurl_` ) != 0 ( nurl_str_starts cn `__` ) { = raw T } {
+            // (AGORA-1332: unless it is safe code itself, __priv_helper_safe;
+            // then it is read as any other call, below.)
+            ? | != 0 ( nurl_str_starts cn `nurl_` ) & != 0 ( nurl_str_starts cn `__` ) ! ( __priv_helper_safe cn syms ) { = raw T } {
                 = g_raw_probe 1
                 ( __bck_raw_call_rules lex syms cn )
                 ? == g_raw_probe 2 { = raw T } {}
@@ -66353,7 +66392,9 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
     ? ( __fn_raw_ret syms call_name ) {
         ( __raw_call_die lex ( nurl_str_cat3 `'` base `' hands back a raw pointer ('*T'), which only an 'unsafe' function may take: the compiler stops following what it points at once the address is out, so reading through it, keeping it, or passing it on as a string ('s') can reach freed memory or run past the buffer. Use the safe API over the owning value (vec_get or iteration for a Vec, a Slice of it, string_data for a String's text), or, if this function genuinely needs the raw pointer and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
-    ? ( __fn_stdlib_internal call_name ) {
+    // (AGORA-1332: a helper that is safe code itself trusts nothing it is
+    // handed: a safe call, __priv_helper_safe)
+    ? & ( __fn_stdlib_internal call_name ) ! ( __priv_helper_safe call_name syms ) {
         ( __raw_call_die lex ( nurl_str_cat3 `'` ( bck_fn_show call_name ) `' is internal to the standard library (its name begins with '__'): it takes control blocks and buffers as plain values and trusts them, so outside the library only an 'unsafe' function may call it. Use the public API it implements, or, if this function genuinely needs the library's internals and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
 }
@@ -110853,6 +110894,48 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     = g_lazy_edges 0
 }
 
+// (AGORA-1332) Is the standard library's file-private function `cn` — a
+// call's spelling, `__x`, in the file being compiled, or its mangled name
+// `__x__fpN` — safe code itself: its body uses no raw memory
+// (__lib_body_raw), and it is neither `unsafe` nor declared raw? Then a
+// call of it is a safe call: the helper's body is checked as safe code
+// where it is compiled, by this same answer. Read off the helper's own
+// compilation (g_libraw_memo, gen_fn_decl_concrete), or, for one stored
+// to be compiled lazily, off its stored source, once. Anything else — a
+// helper not compiled yet and not stored, a generic instance, one whose
+// answer is being read (a helper that calls itself) — is raw, as before.
+@ __priv_helper_safe s cn i syms → b {
+    ? == 0 ( nurl_str_starts cn `__` ) { ^ F } {}
+    : i fp ( nurl_str_find cn `__fp` )
+    : ~ s mn ``
+    ? >= fp 0 {
+        = mn ( __callee_decl_name cn )
+        // (a generic instance keeps type arguments past its file tag)
+        ? ! ( seq mn cn ) { ^ F } {}
+    } {
+        ? ! ( bck_trusted_file ( vis_current_src_file ) ) { ^ F } {}
+        = mn ( priv_mangle_for cn ( priv_file_id ) )
+    }
+    ? ! ( bck_trusted_file ( nurl_sym_get2 g_vis_syms mn `__src_file` ) ) { ^ F } {}
+    ? & != 0 g_unsafe_fns != 0 ( nurl_sym_len g_unsafe_fns mn ) { ^ F } {}
+    ? & != 0 g_raw_fns != 0 ( nurl_sym_len g_raw_fns mn ) { ^ F } {}
+    ? == g_libraw_memo 0 { = g_libraw_memo ( nurl_sym_new ) } {}
+    : s hit ( nurl_sym_get g_libraw_memo mn )
+    ? != 0 ( nurl_str_len hit ) { ^ ( seq hit `0` ) } {}
+    ? | == g_lazy 0 == 0 ( nurl_sym_len2 g_lazy mn `__src` ) { ^ F } {}
+    // (raw while it is read: a call back into it reads `1`)
+    ( nurl_sym_def g_libraw_memo mn `1` )
+    : s src ( nurl_sym_get2 g_lazy mn `__src` )
+    : s saved_sf ( vis_current_src_file )
+    ( vis_set_current_src_file ( nurl_sym_get2 g_lazy mn `__file` ) )
+    : i lx ( nurl_lex_new_at src ( nurl_sym_get2 g_lazy mn `__lexfile` ) ( nurl_str_to_int ( nurl_sym_get2 g_lazy mn `__line` ) ) )
+    : b raw ( __lib_body_raw lx syms )
+    ( nurl_lex_free lx )
+    ( vis_set_current_src_file saved_sf )
+    ( nurl_sym_def g_libraw_memo mn ? raw `1` `0` )
+    ^ ! raw
+}
+
 @ __lazy_eligible s fname → b {
     ? | == g_lazy 0 != g_lazy_force 0 { ^ F } {}
     ? != g_pending_simd 0 { ^ F } {}
@@ -111126,6 +111209,12 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     : i __lsf_saved g_lib_safe
     = g_lib_safe 0
     ? & == 0 g_in_unsafe ( bck_unsafe_ctx ) { = g_lib_safe ? ( __lib_body_raw lex syms ) 0 1 } {}
+    // (AGORA-1332: the answer, for a call of it from safe library code,
+    // __priv_helper_safe)
+    ? & != 0 ( nurl_str_starts fname `__` ) ( bck_trusted_file ( vis_current_src_file ) ) {
+        ? == g_libraw_memo 0 { = g_libraw_memo ( nurl_sym_new ) } {}
+        ( nurl_sym_def g_libraw_memo fname ? != 0 g_lib_safe `0` `1` )
+    } {}
     = g_rprov_on ? & != 0 g_borrowck ( bck_unsafe_ctx ) 1 0
     = g_rpg_on g_rprov_on
     // Fresh per-function deferred arm-local drop list (see
