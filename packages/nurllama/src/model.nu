@@ -4583,7 +4583,16 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
-// Experts es[j] of layer L into slots ss[j] (bound to them already). A
+// Slots ss after a failed load into them: whatever they held is gone (the
+// load may have written part of the new expert), so nothing maps to them.
+@ __lm_xc_drop inout LlmImpl m ( Vec i ) ss → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i] ss ) { ( xc_unbind . m xc ( vec_at [i] ss k ) ) = k + k 1 }
+    ? ( gk_buf_ok . . m xc atd ) { : b _u ( __lm_xc_sync_at m ) } {}
+}
+
+// Experts es[j] of layer L into slots ss[j] (bound to them once this
+// succeeds; on a failure the caller unbinds the slots: __lm_xc_drop). A
 // GGUF's q8_0 stacks: the experts' ranges go up in batches through the
 // pinned staging pair onto the device staging block (gk_dbuf_upload_batch:
 // one pass, not a synchronous copy each), each repacked into its slot in
@@ -4700,7 +4709,10 @@ $ `stdlib/core/slice.nu`
     ? < v 0 { ^ -1 } {}
     // the slot may still be read by launches already run but not finished
     : b _s2 ( gk_sync . m kit )
-    ? ( __lm_xp_load m L e v ) {} { ^ -1 }
+    ? ( __lm_xp_load m L e v ) {} {
+        ( xc_unbind . m xc v )
+        ^ -1
+    }
     ( xc_bind . m xc v key )
     ^ v
 }
@@ -4816,7 +4828,10 @@ $ `stdlib/core/slice.nu`
         = a + a 1
     }
     ? ok {} { ^ F }
-    ? ( __lm_xp_load_many m L les lss ) {} { ^ F }
+    ? ( __lm_xp_load_many m L les lss ) {} {
+        ( __lm_xc_drop m lss )
+        ^ F
+    }
     = a 0
     ~ < a ( vec_len [i] les ) {
         ( xc_bind . m xc ( vec_at [i] lss a ) + * L ne ( vec_at [i] les a ) )
@@ -4905,7 +4920,11 @@ $ `stdlib/core/slice.nu`
                         ( xc_bind . m xc ( vec_at [i] lss bj ) + * L . m n_expert ( vec_at [i] les bj ) )
                         = bj + bj 1
                     }
-                } { = ok F = all F }
+                } {
+                    ( __lm_xc_drop m lss )
+                    = ok F
+                    = all F
+                }
             } {}
             ? & ok all {
                 ? ( gk_dbuf_upload_i kit . . m xc esld esl ) {} { ^ F }
@@ -4942,7 +4961,10 @@ $ `stdlib/core/slice.nu`
                     ? >= v 0 {
                         // (bound only once loaded: a slot whose load failed
                         // holds what it held, not this expert)
-                        ? ( __lm_xp_load m L e v ) { ( xc_bind . m xc v + * L . m n_expert e ) } { = ok F }
+                        ? ( __lm_xp_load m L e v ) { ( xc_bind . m xc v + * L . m n_expert e ) } {
+                            ( xc_unbind . m xc v )
+                            = ok F
+                        }
                         : b _a ( vec_set [i] state e 2 )
                         : b _b ( vec_set [i] slot e v )
                     } { = e . m n_expert }
@@ -7368,7 +7390,11 @@ $ `stdlib/core/slice.nu`
     ~ < off count {
         : i take ? < - count off cap - count off cap
         : ~ b ok T
-        ( __lm_with h \ inout LlmImpl m → v { = ok ( __lm_lm_layers m ids + first off take + pos0 off ) } )
+        ( __lm_with h \ inout LlmImpl m → v {
+            = ok ( __lm_lm_layers m ids + first off take + pos0 off )
+            // (released here: a failure is raised when this checkout ends)
+            ? ok {} { = . m lm_store ( gk_buf_none GK_F32 ) }
+        } )
         ? ok {} {
             ( __lm_with h \ inout LlmImpl m → v {
                 = . m lm_store ( gk_buf_none GK_F32 )
@@ -7381,7 +7407,10 @@ $ `stdlib/core/slice.nu`
             : i n ? < - take c LM_CHUNK - take c LM_CHUNK
             : b last >= + + off c n count
             ? | fill last {
-                ( __lm_with h \ inout LlmImpl m → v { ( __lm_lm_tail m ids + + first off c n + + pos0 off c c ? last 1 0 ) } )
+                ( __lm_with h \ inout LlmImpl m → v {
+                    ( __lm_lm_tail m ids + + first off c n + + pos0 off c c ? last 1 0 )
+                    ? ( __lm_failing ) { = . m lm_store ( gk_buf_none GK_F32 ) } {}
+                } )
             } {}
             ? fill { ( __lm_mtp_prefill h ids + + first off c n + + pos0 off c ) } {}
             = c + c n

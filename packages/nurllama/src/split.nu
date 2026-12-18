@@ -92,10 +92,15 @@ $ `store.nu`
                                         T fe → {
                                             ? ( nurl_str_eq ( string_data ( __sp_str fe `sha` ) ) hex ) {
                                                 : ~ String r ( __sp_str j `source` )
-                                                ( string_push_char r 64 )
-                                                ( string_push_str r ( string_data ( __sp_str j `rev` ) ) )
-                                                ( string_push_char r 47 )
-                                                ( string_push_str r ( string_data ( __sp_str fe `path` ) ) )
+                                                // (a direct download's source is its URL
+                                                // already; a repository's file is
+                                                // repo@rev/path)
+                                                ? . ( hub_ref_parse ( string_data r ) ) is_url {} {
+                                                    ( string_push_char r 64 )
+                                                    ( string_push_str r ( string_data ( __sp_str j `rev` ) ) )
+                                                    ( string_push_char r 47 )
+                                                    ( string_push_str r ( string_data ( __sp_str fe `path` ) ) )
+                                                }
                                                 ( vec_push [String] out r )
                                             } {}
                                         }

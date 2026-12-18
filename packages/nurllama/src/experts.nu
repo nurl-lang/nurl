@@ -26,6 +26,7 @@
 //   ( xc_layers c nexp nlayer )                 the per-layer tables
 //   ( xc_pin c s )                              a device-side hit: kept
 //   ( xc_merge_last c dl )                      the device's uses, in the LRU
+//   ( xc_unbind c s )                           a failed load: s holds nothing
 
 $ `stdlib/core/vec.nu`
 $ `deps/gpukit/src/gpukit.nu`
@@ -243,4 +244,16 @@ $ `kernels.nu`
         ? > d ( vec_at [i] . c last s ) { : b _a ( vec_set [i] . c last s d ) } {}
         = s + s 1
     }
+}
+
+// Slot `s` holds nothing any more (a load into it failed part way: its
+// bytes are no longer what its key says) — that key not on the device.
+@ xc_unbind inout LmExp c i s → v {
+    : i old ( vec_at [i] . c key s )
+    ? >= old 0 {
+        : b _a ( vec_set [i] . c at old -1 )
+        ( __xc_lres c old -1 )
+        : b _b ( vec_set [i] . c key s -1 )
+        = . c dirty T
+    } {}
 }
