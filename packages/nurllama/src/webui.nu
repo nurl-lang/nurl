@@ -15,7 +15,10 @@
 // (/web/api-sessions). The model menu loads another model (/web/models,
 // /web/model), a dialog lists a Hugging Face repo's GGUF files and
 // downloads one through hub (/web/hf/files, /web/pull), and a resizable,
-// hideable drawer on the right shows the server's live log (/web/log). It
+// hideable panel on the right has four tabs: the conversation's thoughts,
+// its tool calls (each command over its output), its messages — each
+// browsed one at a time, « ‹ n / N › », the newest when the tab opens —
+// and the server's live log (/web/log). It
 // carries the per-client GUID in the `nl_client` cookie the server
 // sets, and (when the server was started with token auth) prompts for
 // the token once and sends it as a Bearer header on every request.
@@ -195,6 +198,21 @@
   #loghandle:hover { background:var(--handle); }
   #loghead { display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); font-size:13px; color:var(--muted); }
   #loghead b { color:var(--text); flex:1; font-weight:600; }
+  #sptabs { display:flex; gap:2px; flex:1; flex-wrap:wrap; }
+  #sptabs button { background:none; border:1px solid transparent; color:var(--muted); padding:3px 8px; border-radius:6px; cursor:pointer; font-size:13px; }
+  #sptabs button.on { color:var(--text); border-color:var(--line); background:var(--active); }
+  #spnav { display:flex; align-items:center; gap:4px; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; color:var(--muted); }
+  #spnav .pos { flex:1; text-align:center; font-variant-numeric:tabular-nums; }
+  #spnav .btn:disabled { opacity:.35; cursor:default; }
+  #spbody { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; padding:8px 10px; overflow:hidden; }
+  .sbox { border:1px solid var(--line); border-radius:8px; overflow:auto; min-height:0; }
+  .sbox.grow { flex:1 1 auto; } .sbox.cmd { flex:0 1 auto; max-height:40%; }
+  .sbox .shead { position:sticky; top:0; background:var(--logbg); font-size:12px; color:var(--muted); padding:4px 8px; border-bottom:1px solid var(--line); }
+  .sbox .stext { padding:8px; white-space:pre-wrap; word-break:break-word; font-size:13px; }
+  .sbox .stext.md { white-space:normal; }
+  .sbox.mono .stext { font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .sbox.err .shead { color:var(--err); }
+  .sempty { color:var(--muted); font-size:13px; padding:8px 0; }
   #loglines { flex:1; overflow-y:auto; padding:6px 10px; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
   .ll { white-space:pre-wrap; word-break:break-word; padding:1px 0; border-bottom:1px solid var(--row2); }
   .ll .t { color:var(--logt); margin-right:6px; } .ll.err { color:var(--err); } .ll.ok { color:var(--logok); } .ll.gen { color:var(--loggen); }
@@ -281,7 +299,7 @@
       <div id="status"><span class="dot"></span><span id="stxt">connecting…</span></div>
       <div id="ctx"><span id="ctxt"></span><div id="ctxbar"><div></div></div></div>
       <button class="btn" id="themebtn" onclick="cycleTheme()">◐</button>
-      <button class="btn" id="logbtn" onclick="toggleLog()" title="Live log (L)"><span class="lbl">Log</span><span class="ico">▤</span><span class="badge" id="logbadge" style="display:none"></span></button>
+      <button class="btn" id="logbtn" onclick="toggleLog()" title="Side panel: thoughts, tool calls, messages, live log (L)"><span class="lbl">Panel</span><span class="ico">▤</span><span class="badge" id="logbadge" style="display:none"></span></button>
     </div>
     <div id="chat"><div id="empty">Start a conversation.</div></div>
     <div id="composer">
@@ -302,7 +320,9 @@
   </div>
   <div id="log" class="hidden">
     <div id="loghandle"></div>
-    <div id="loghead"><b>Live log</b><button class="btn" onclick="clearLog()">Clear</button><button class="btn" onclick="toggleLog()" title="Hide (L)">Hide</button></div>
+    <div id="loghead"><div id="sptabs"><button data-t="think" onclick="paneTab('think')">Thinking</button><button data-t="tools" onclick="paneTab('tools')">Tool calls</button><button data-t="msgs" onclick="paneTab('msgs')">Messages</button><button data-t="log" onclick="paneTab('log')">Log</button></div><button class="btn" id="logclear" onclick="clearLog()">Clear</button><button class="btn" onclick="toggleLog()" title="Hide (L)">Hide</button></div>
+    <div id="spnav"><button class="btn" id="spfirst" onclick="paneGo(-2)" title="The first">«</button><button class="btn" id="spprev" onclick="paneGo(-1)" title="The one before">‹</button><span class="pos" id="sppos"></span><button class="btn" id="spnext" onclick="paneGo(1)" title="The next">›</button><button class="btn" id="splast" onclick="paneGo(2)" title="The newest">»</button></div>
+    <div id="spbody"></div>
     <div id="loglines"></div>
   </div>
   <div id="scrim" onclick="sideOpen(false)"></div>
@@ -1526,8 +1546,115 @@
   function toggleLog() {
     var l = g("log"); l.classList.toggle("hidden");
     localStorage.setItem("nl_log", l.classList.contains("hidden") ? "0" : "1");
-    if (!l.classList.contains("hidden")) { unread = 0; badge(); var ll = g("loglines"); ll.scrollTop = ll.scrollHeight; }
+    if (!l.classList.contains("hidden")) paneTab(pane.tab);
   }
+
+  // ── the side panel: the shown conversation's thoughts, tool calls and
+  // messages (gathered from the page as it is drawn, so every view gives
+  // them: a chat here, an API session, an ncode /remote session), each
+  // browsed one at a time; and the live log ──
+  var pane = { tab: localStorage.getItem("nl_pane") || "think", items: { think: [], tools: [], msgs: [] }, idx: { think: -1, tools: -1, msgs: -1 }, drawn: "", timer: null };
+  if (["think", "tools", "msgs", "log"].indexOf(pane.tab) < 0) pane.tab = "think";
+  function paneOpen() { return !g("log").classList.contains("hidden"); }
+  function txt(n) { return n ? n.textContent : ""; }
+  // a call's command: run_command's (or any tool's) "command" as it is,
+  // else its arguments laid out
+  function paneCall(name, args, out, err) {
+    var a = args || "", c = a;
+    try { var o = JSON.parse(a); c = o && typeof o.command === "string" ? o.command : JSON.stringify(o, null, 2); } catch (ignored) {}
+    return { name: name, cmd: c, out: out, err: !!err };
+  }
+  function paneScan() {
+    var it = { think: [], tools: [], msgs: [] }, calls = [];
+    g("chat").querySelectorAll(".msg").forEach(function (m) {
+      var role = m.classList.contains("user") ? "user" : m.classList.contains("assistant") ? "assistant" : m.classList.contains("tool") ? "tool" : "";
+      var col = m.querySelector(".col"); if (!role || !col) return;
+      Array.prototype.forEach.call(col.children, function (c) {
+        if (c.matches("details.think")) {
+          var tb = c.querySelector(".tbody");
+          if (tb && tb.textContent.trim()) it.think.push({ text: tb.textContent.trim(), live: txt(c.querySelector("summary")).indexOf("Thinking…") === 0 });
+          return;
+        }
+        if (c.matches(".body")) {
+          if (c.textContent.trim()) it.msgs.push({ role: role, html: role === "user" ? null : c.innerHTML, text: c.textContent });
+          return;
+        }
+        if (c.matches(".toolcall")) {
+          // (an API session: the call here, its result a tool message after)
+          var t = paneCall(txt(c.querySelector("b")).split("· ").slice(1).join("· ") || "?", txt(c.querySelector("code")), null, false);
+          it.tools.push(t); calls.push(t); return;
+        }
+        if (c.matches("details.fold")) {
+          var sm = c.querySelector("summary"), st = txt(sm), out = txt(c.querySelector(".fbody")), err = st.charAt(0) === "✗";
+          if (role === "tool" && st.indexOf("Tool result") === 0) {
+            var p = calls.shift();
+            if (p) p.out = out; else it.tools.push({ name: st, cmd: "", out: out, err: false });
+            return;
+          }
+          var head = st.split("   ⎿ ")[0].slice(2);
+          // (a chat here: the arguments are the summary's title; an ncode
+          // session: the call as ncode wrote it)
+          if (sm && sm.title) { var pi = head.indexOf("("); it.tools.push(paneCall(pi > 0 ? head.slice(0, pi) : head, sm.title, out, err)); }
+          else it.tools.push({ name: "", cmd: head, out: out, err: err });
+        }
+      });
+    });
+    ["think", "tools", "msgs"].forEach(function (k) {
+      var n = it[k].length, was = pane.items[k].length, at = pane.idx[k];
+      // (on the newest, it follows the newest; one browsed to stays)
+      if (at < 0 || at >= was - 1 || at >= n) pane.idx[k] = n - 1;
+      pane.items[k] = it[k];
+    });
+    paneDraw();
+  }
+  function paneBox(body, head, cls, text, html) {
+    var b = el("div", "sbox " + cls); b.appendChild(el("div", "shead", head));
+    var t = el("div", "stext" + (html !== undefined ? " md" : ""));
+    if (html !== undefined) t.innerHTML = html; else t.textContent = text;
+    b.appendChild(t); body.appendChild(b); return b;
+  }
+  function paneDraw() {
+    var t = pane.tab, log = t === "log";
+    document.querySelectorAll("#sptabs button").forEach(function (b) { b.classList.toggle("on", b.dataset.t === t); });
+    g("loglines").style.display = log ? "" : "none"; g("spbody").style.display = log ? "none" : "";
+    g("spnav").style.display = log ? "none" : ""; g("logclear").style.display = log ? "" : "none";
+    if (log) return;
+    var list = pane.items[t], n = list.length, i = pane.idx[t], x = n ? list[i] : null;
+    g("sppos").textContent = n ? (i + 1) + " / " + n : "0 / 0";
+    g("spfirst").disabled = g("spprev").disabled = i <= 0;
+    g("spnext").disabled = g("splast").disabled = i >= n - 1;
+    var key = t + ":" + i + ":" + n + (x ? ":" + (x.text || x.html || "").length + ":" + (x.cmd || "").length + ":" + (x.out === null || x.out === undefined ? -1 : x.out.length) + ":" + !!x.live : "");
+    if (key === pane.drawn) return;
+    // (the same item drawn again — it grew: each box keeps where it was
+    // scrolled, or stays at the end it was at)
+    var same = pane.drawn.split(":").slice(0, 2).join(":") === t + ":" + i, body = g("spbody"), keep = [];
+    if (same) body.querySelectorAll(".sbox").forEach(function (b) { keep.push({ top: b.scrollTop, end: b.scrollHeight - b.scrollTop - b.clientHeight < 8 }); });
+    pane.drawn = key; body.innerHTML = "";
+    if (!x) { body.appendChild(el("div", "sempty", { think: "No thoughts in this conversation yet.", tools: "No tool calls in this conversation yet.", msgs: "No messages in this conversation yet." }[t])); return; }
+    if (t === "think") paneBox(body, x.live ? "Thinking…" : "Thoughts", "grow", x.text);
+    else if (t === "msgs") { if (x.html === null) paneBox(body, "You", "grow", x.text); else paneBox(body, "AI", "grow", "", x.html); }
+    else {
+      paneBox(body, "Command" + (x.name ? " · " + x.name : ""), "cmd mono", x.cmd || "(none)");
+      paneBox(body, x.out === null || x.out === undefined ? "Output" : (x.err ? "✗ Output (failed)" : "Output"), "grow mono" + (x.err ? " err" : ""), x.out === null || x.out === undefined ? "(no result yet)" : x.out || "(empty)");
+    }
+    if (same) body.querySelectorAll(".sbox").forEach(function (b, k) { var w = keep[k]; if (w) b.scrollTop = w.end ? b.scrollHeight : w.top; });
+  }
+  function paneGo(d) {
+    var t = pane.tab; if (t === "log") return;
+    var n = pane.items[t].length; if (!n) return;
+    pane.idx[t] = d === -2 ? 0 : d === 2 ? n - 1 : Math.max(0, Math.min(n - 1, pane.idx[t] + d));
+    paneDraw();
+  }
+  // a tab opened: its newest
+  function paneTab(t) {
+    pane.tab = t; localStorage.setItem("nl_pane", t);
+    if (t === "log") { unread = 0; badge(); paneDraw(); var ll = g("loglines"); ll.scrollTop = ll.scrollHeight; return; }
+    paneScan(); pane.idx[t] = pane.items[t].length - 1; pane.drawn = ""; paneDraw();
+  }
+  new MutationObserver(function () {
+    if (pane.timer) return;
+    pane.timer = setTimeout(function () { pane.timer = null; if (paneOpen() && pane.tab !== "log") paneScan(); }, 250);
+  }).observe(g("chat"), { childList: true, subtree: true, characterData: true });
   function badge() { var b = g("logbadge"); b.style.display = unread ? "inline" : "none"; b.textContent = unread > 99 ? "99+" : unread; }
   function clearLog() { g("loglines").innerHTML = ""; }
   function logClass(m) {
@@ -1540,7 +1667,7 @@
   async function pollLog() {
     try {
       var r = await api("GET", "/web/log?since=" + logSeq), box = g("loglines");
-      var stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40, hidden = g("log").classList.contains("hidden");
+      var stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40, hidden = g("log").classList.contains("hidden") || pane.tab !== "log";
       r.lines.forEach(function (x) {
         var d = el("div", "ll " + logClass(x.msg)), t = new Date(x.t);
         d.appendChild(el("span", "t", t.toLocaleTimeString()));
@@ -1743,6 +1870,7 @@
     // picking something in the drawer closes it
     g("side").addEventListener("click", function (e) { if (e.target.closest(".conv, #newbtn") && !e.target.closest(".del")) sideOpen(false); });
     if (localStorage.getItem("nl_log") === "1" && !narrow()) g("log").classList.remove("hidden");
+    paneDraw();
     var w = localStorage.getItem("nl_logw"); if (w) document.documentElement.style.setProperty("--logw", w);
     g("think").checked = localStorage.getItem("nl_think") === "1";
     if (localStorage.getItem("nl_maxtok")) g("maxtok").value = localStorage.getItem("nl_maxtok");

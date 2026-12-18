@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# ============================================================
+#  tests/webui_pane_test.sh — the web UI's side panel (src/webui.nu), in
+#  headless Chrome, no server: the page as it ships, with a script at its
+#  end that draws a conversation through the page's own functions — a
+#  chat's run_command (a fold with its arguments), an API session's tool
+#  call and its result after it, an ncode session's failed tool line,
+#  thoughts (one still streaming) and messages — then opens each tab and
+#  browses it. Checked: a tab opens on its newest item, « ‹ › » move
+#  and stop at the ends (n / N), a tool call is its command over its
+#  output in two boxes that scroll, a failed one is marked, the Log tab
+#  shows the log and not the item view.
+#
+#  Run from the package dir:  ./tests/webui_pane_test.sh
+# ============================================================
+set -u
+cd "$(dirname "$0")/.."
+CHROME=""
+for c in google-chrome google-chrome-stable chromium chromium-browser; do command -v "$c" >/dev/null 2>&1 && { CHROME="$c"; break; }; done
+[ -n "$CHROME" ] || { echo "  SKIP (needs Chrome or Chromium)"; exit 0; }
+WORK="$(mktemp -d -t nurllama-pane.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+
+python3 - src/webui.nu "$WORK/page.html" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+a = s.index("@ webui_html")
+seg = s[a:]
+seg = seg[seg.index("^ `") + 3:]
+page = seg[:seg.index("`")]
+probe = """<script>
+(function () {
+  var R = [];
+  function rec(k, v) { R.push(k + "=" + v); }
+  function flat(n) { return n.textContent.split(NL).join(" "); }
+  userMsg("list the files");
+  var c = addMsg("assistant");
+  var th = el("details", "think"); th.appendChild(el("summary", "", "Thoughts")); th.appendChild(el("div", "tbody", "FIRST-THOUGHT")); c.appendChild(th);
+  var f = toolFold(c, "run_command", JSON.stringify({ command: "ls -la /tmp/demo" })); toolDone(f, "total 8" + NL + "a.txt", false);
+  var b = el("div", "body"); b.innerHTML = md("Done: **two** files."); c.appendChild(b);
+  var c2 = addMsg("assistant");
+  toolBox(c2, { function: { name: "read_file", arguments: JSON.stringify({ path: "a.txt" }) } });
+  var t2 = addMsg("tool"); fold(t2, "Tool result · read_file · 5 characters", "HELLO", false);
+  var t3 = addMsg("tool"); fold(t3, "✗ run_command(make)   ⎿ error", "make: no targets", false);
+  var c4 = addMsg("assistant"); var th4 = el("details", "think"); th4.appendChild(el("summary", "", "Thinking…")); th4.appendChild(el("div", "tbody", "LIVE-THOUGHT")); c4.appendChild(th4);
+  g("log").classList.remove("hidden");
+  ["think", "tools", "msgs"].forEach(function (t) {
+    paneTab(t);
+    rec(t + ".pos", g("sppos").textContent); rec(t + ".newest", flat(g("spbody")));
+    rec(t + ".lastoff", g("spnext").disabled && g("splast").disabled);
+    paneGo(-2); rec(t + ".first.pos", g("sppos").textContent); rec(t + ".first", flat(g("spbody")));
+    rec(t + ".firstoff", g("spprev").disabled && g("spfirst").disabled);
+    paneGo(-1); rec(t + ".stays", g("sppos").textContent);
+    paneGo(1); rec(t + ".next", flat(g("spbody")));
+  });
+  paneTab("tools"); paneGo(-2);
+  var bx = g("spbody").querySelectorAll(".sbox");
+  rec("tools.boxes", bx.length);
+  rec("tools.scroll", getComputedStyle(bx[0]).overflowY + "," + getComputedStyle(bx[1]).overflowY);
+  paneTab("log"); rec("log", g("loglines").style.display + "|" + g("spbody").style.display + "|" + g("spnav").style.display);
+  var pre = document.createElement("pre"); pre.id = "probe"; pre.style.display = "none"; pre.textContent = R.join(NL); document.body.appendChild(pre);
+})();
+</script>
+</body>"""
+open(sys.argv[2], "w", encoding="utf-8").write(page.replace("</body>", probe, 1))
+PY
+
+timeout 60 "$CHROME" --headless --disable-gpu --no-sandbox --virtual-time-budget=3000 --dump-dom "file://$WORK/page.html" 2>/dev/null >"$WORK/dom.html"
+python3 - "$WORK/dom.html" >"$WORK/probe.txt" <<'PY'
+import sys, html, re
+d = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r'<pre id="probe"[^>]*>(.*?)</pre>', d, re.S)
+print(html.unescape(m.group(1)) if m else "")
+PY
+FAILS=0
+want() { if grep -qxF -- "$1" "$WORK/probe.txt"; then echo "  PASS $2"; else echo "  FAIL $2: want '$1', got '$(grep -F -- "${1%%=*}=" "$WORK/probe.txt" | head -1)'"; FAILS=$((FAILS + 1)); fi; }
+[ -s "$WORK/probe.txt" ] || { echo "  FAIL: the page's probe did not run"; exit 1; }
+want "think.pos=2 / 2" "Thinking opens on its newest"
+want "think.newest=Thinking…LIVE-THOUGHT" "… the one still streaming"
+want "think.first=ThoughtsFIRST-THOUGHT" "« goes to the first"
+want "tools.pos=3 / 3" "Tool calls: the chat's, the API session's and the ncode session's"
+want "tools.newest=Commandrun_command(make)✗ Output (failed)make: no targets" "a failed ncode call: its line over its output, marked"
+want "tools.first=Command · run_commandls -la /tmp/demoOutputtotal 8 a.txt" "a run_command: the command itself over its output"
+want "tools.next=Command · read_file{   \"path\": \"a.txt\" }OutputHELLO" "an API call: its arguments, with the result that came after"
+want "msgs.pos=2 / 2" "Messages: the user's and the reply"
+want "msgs.first=Youlist the files" "… the user's"
+want "msgs.newest=AIDone: two files." "… the reply, rendered"
+for t in think tools msgs; do
+    want "$t.lastoff=true" "$t: › » off at the newest"
+    want "$t.firstoff=true" "$t: « ‹ off at the first"
+    want "$t.stays=1 / $( [ $t = tools ] && echo 3 || echo 2 )" "$t: ‹ at the first stays"
+done
+want "tools.boxes=2" "a tool call is two boxes"
+want "tools.scroll=auto,auto" "… each scrolls on its own"
+want "log=|none|none" "Log: the log, not the item view"
+[ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
+echo "webui_pane_test: $FAILS failure(s)"; exit 1
