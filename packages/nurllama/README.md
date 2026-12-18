@@ -525,10 +525,11 @@ config) on one device, with no cache size set by
 experts, whole, would leave less than 4096 positions gets a **context
 that grows**: on CUDA (f16 or quantised KV rows) its window is the
 model's own — Qwen4-35B-A3B's 1 048 576 positions — its buffers holding
-the first 32768 at first, and the cache gets the rest; a longer sequence
+the first 4096 at first, and the cache gets the rest; a longer sequence
 doubles them, made anew with their rows copied in, the expert cache giving
 its memory for them and coming back in what is left (a prompt grows them
-before its prefill, while the cache is read anew anyway). Elsewhere the
+before its prefill, while the cache is read anew anyway, with room for
+2048 positions of reply). Elsewhere the
 context is reserved first, 32768 positions (or the model's own, if
 smaller), and the cache gets the rest; where that leaves too few slots,
 the context gives, down to 4096, and below that the load is refused. `nurllama serve` logs the split, for example `context 32768, experts

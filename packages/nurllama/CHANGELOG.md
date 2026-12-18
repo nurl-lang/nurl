@@ -13,12 +13,19 @@ Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
   (gpukit's `gk_dbuf_new`), the expert cache giving its memory for them and
   coming back in what is left, the kept plans dropped (they held the old
   addresses) — instead of CUDA virtual memory, whose driver bindings added
-  eight `unsafe` items to the gpu packages. A prompt longer than the
-  buffers grows them before its layer-major prefill, while the cache is
-  read anew anyway: a 47 352-token prompt prefills in 95.8 s against 94.8 s
-  with a fixed 65 536-position context, the same text. The buffers start at
-  32 768 positions (the fixed context's default), so a chat that fits it
-  never grows; the window is still the model's own, 1 048 576 positions.
+  eight `unsafe` items to the gpu packages. Growth is transactional: the
+  new buffers replace the old only when all were made and the cache's
+  fewest slots fit beside them; else just the positions asked for, else
+  the context as it was with the cache back.
+- **A 1M-position window no longer costs prefill speed**: the buffers start
+  at 4096 positions and a prompt grows them before its prefill (for itself
+  and 2048 positions of reply), when the expert cache is read anew anyway;
+  QSA's block-score buffers follow the positions held instead of the whole
+  window (they were 2 × 512 MiB at 1 048 576 positions). Qwen4-35B-A3B Q8_0
+  on an RTX 4090 with `--ctx max`: pp2048 1303 tok/s (0.39.0: 1347–1374
+  measured warm, 1009 on the same cold page cache) against 1148 with a
+  2184-position context, tg128 64.9 both, 5676 routed experts on the device
+  against 5525; a 47 352-token prompt prefills in 85.5 s (0.39.0: 94.8 s).
 
 ## [0.39.0] — 2026-12-18
 

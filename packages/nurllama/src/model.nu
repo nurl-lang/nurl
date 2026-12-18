@@ -985,10 +985,15 @@ $ `stdlib/core/slice.nu`
 // what a batch of expert loads sends before their repacks run.
 : i LM_XC_STAGE 48
 
-// A growing context's buffers hold this many positions at first (the
-// fixed context's default, so a chat that fits it never grows); past them
-// __lm_ctx_ensure doubles them, the expert cache making room.
-: i LM_CTX_GROW0 32768
+// A growing context's buffers hold this many positions at first — little,
+// so the expert cache keeps nearly what a short context leaves it; past
+// them __lm_ctx_ensure doubles them, the expert cache making room. A
+// prompt grows them before its prefill (when the cache is read anew
+// anyway) for itself and LM_CTX_HEAD positions of reply, so a decode step
+// rarely has to.
+: i LM_CTX_GROW0 4096
+
+: i LM_CTX_HEAD 2048
 // "As large as the device holds" (--ctx max) for a MoE whose routed experts
 // do not all stay up beside LM_CTX_MIN positions: the context is sized
 // first, up to LM_XC_CTX positions (or the model's own), and the expert
@@ -1201,6 +1206,23 @@ $ `stdlib/core/slice.nu`
     : b _d ( vec_set [GkBuf] . m qpool ix b )
 }
 
+// QSA's pooled blocks a position may score: the context's (a growing
+// one's present) positions over the block size.
+@ __lm_qsa_blocks inout LlmImpl m → i {
+    ^ + / ? . m ctx_grow . m ctx_cap . m n_ctx . m qkp 1
+}
+
+// A QSA score buffer (LM_CHUNK × blocks floats): scratch, or — under a
+// growing context, which makes it anew as it grows — a buffer of its own.
+@ __lm_qsa_buf inout LlmImpl m i blocks → GkBuf {
+    ? . m ctx_grow {
+        : GkBuf b ( gk_dbuf_new . m kit * LM_CHUNK blocks GK_F32 )
+        ? ( gk_buf_ok b ) { = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len b ) } { = . m alloc_failed T }
+        ^ b
+    } {}
+    ^ ( __lm_scratch m * LM_CHUNK blocks )
+}
+
 // One projection's slots, `bytes` of them, as a buffer of its own (not the
 // arena's): a growing context gives the cache's memory back and takes it
 // again (__lm_ctx_ensure).
@@ -1227,13 +1249,20 @@ $ `stdlib/core/slice.nu`
 // The expert cache again, `slots` of it, nothing on it (types and strides
 // as before): F when the device will not hold them.
 @ __lm_xc_rebuild inout LlmImpl m i slots → b {
+    // (none fit: F, the count it had kept for a later try)
+    ? < slots 1 { ^ F } {}
     : i nl . m n_layer
+    : i was . . m xc slots
     ( xc_reset . m xc slots * nl . m n_expert )
     : ~ i p 0
     ~ < p 3 {
         : i sb ( vec_at [i] . . m xc stride p )
         : GkBuf blk ( __lm_xc_vpool m * slots sb )
-        ? ( gk_buf_ok blk ) {} { ^ F }
+        ? ( gk_buf_ok blk ) {} {
+            ( __lm_xc_release m )
+            ( xc_reset . m xc was * nl . m n_expert )
+            ^ F
+        }
         ( vec_push [LkW] . . m xc poolw ( __lm_w_at blk 0 ( vec_at [i] . . m xc pgt p ) * slots sb ) )
         ( vec_push [GkBuf] . . m xc pool blk )
         = p + p 1
@@ -1332,8 +1361,21 @@ $ `stdlib/core/slice.nu`
                 = oldf + oldf ( gk_buf_len o )
                 = k + k 1
             }
+            // QSA's score buffers for the new positions (scratch: nothing
+            // to copy), made beside the others
+            : b qsa & & . m q4 > . m qkp 0 ( gk_buf_ok . . m q4s qisc )
+            : i qold ? qsa * 2 ( gk_buf_len . . m q4s qisc ) 0
+            : i nblk + / cap . m qkp 1
+            : GkBuf qa ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
+            : GkBuf qb ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
+            : b qok | ! qsa & ( gk_buf_ok qa ) ( gk_buf_ok qb )
             // the old buffers go when the new ones take their places
-            ? | ! xon >= ( __lm_xc_fit m + ( __lm_mem_free m ) * 4 oldf floor ) floor {
+            ? & qok | ! xon >= ( __lm_xc_fit m + ( __lm_mem_free m ) * 4 + oldf qold floor ) floor {
+                ? qsa {
+                    = . m dev_bytes - . m dev_bytes * 4 qold
+                    = . . m q4s qisc qa
+                    = . . m q4s qscr qb
+                } {}
                 = k 0
                 ~ < k ( vec_len [GkBuf] nbs ) {
                     ( __lm_ctx_put m k ( mem_dup ( vec_at [GkBuf] nbs k ) ) )
@@ -1342,7 +1384,7 @@ $ `stdlib/core/slice.nu`
                 = . m dev_bytes - . m dev_bytes * 4 oldf
                 = . m ctx_cap cap
                 = grown T
-            } {}
+            } { = . m dev_bytes - . m dev_bytes * 4 + ( gk_buf_len qa ) ( gk_buf_len qb ) }
         } {}
         ? grown {} { ( __lm_ctx_drop m nbs ) }
         ? grown {} { ? > cap need { = cap need } { = more F } }
@@ -3871,7 +3913,7 @@ $ `stdlib/core/slice.nu`
         : i ne4 . m n_embd
         : i hw * . m hc ne4
         : b has_ple & >= . m ple_L 0 == ( __lm_ldev m . m ple_L ) . m cur_dev
-        : i maxblk ? > . m qkp 0 + / . m n_ctx . m qkp 1 1
+        : i maxblk ? > . m qkp 0 ( __lm_qsa_blocks m ) 1
         : i lmax + . m idx_topk . m qkp
         = . m q4s @ LmQ4S { ( __lm_scratch m * LM_CHUNK ne4 ) ( __lm_scratch m * LM_CHUNK hw ) ( __lm_scratch m * LM_CHUNK hw )
             ( __lm_scratch m * LM_CHUNK + . m hc_lr . m hc ) ( __lm_scratch m * LM_CHUNK . m hc_lr ) ( __lm_scratch m * LM_CHUNK . m hc )
@@ -3879,7 +3921,7 @@ $ `stdlib/core/slice.nu`
             ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 ) ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 )
             ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 ) ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 )
             ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 ) ? has_ple ( __lm_scratch m * LM_CHUNK ne4 ) ( gk_buf_none GK_F32 )
-            ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK maxblk ) ( gk_buf_none GK_F32 ) ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK maxblk ) ( gk_buf_none GK_F32 )
+            ? > . m qkp 0 ( __lm_qsa_buf m maxblk ) ( gk_buf_none GK_F32 ) ? > . m qkp 0 ( __lm_qsa_buf m maxblk ) ( gk_buf_none GK_F32 )
             ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK + lmax 1 ) ( gk_buf_none GK_F32 )
             ? > . m qkp 0 ( __lm_scratch m * * LM_CHUNK . m idx_nh . m idx_hd ) ( gk_buf_none GK_F32 )
             ( gk_buf_view_as ( __lm_scratch m * * LM_CHUNK . m n_expert_used 2 ) 0 * LM_CHUNK . m n_expert_used GK_I64 )
@@ -6509,7 +6551,7 @@ $ `stdlib/core/slice.nu`
         // and each position's keys are its best blocks and its tail
         : LmQ4S q . m q4s
         : i topkb / . m idx_topk kp
-        : i maxblk + / . m n_ctx kp 1
+        : i maxblk ( __lm_qsa_blocks m )
         : i lmax + . m idx_topk kp
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m qidx_q L ) 0 . m xnd 0 . m iqd * nhi dhi ne count p )
         = ok & ok ( lk_rmsnorm kit . m iqd ( vec_at [GkBuf] . m qidx_qn L ) . q iqn dhi . m eps * nhi count p )
@@ -7680,7 +7722,7 @@ $ `stdlib/core/slice.nu`
         // (a growing context grows for the whole prompt now, while the
         // expert cache is about to be read anew anyway — not part way
         // through, where it would be emptied and loaded again)
-        = roomy ( __lm_ctx_ensure m + pos0 count )
+        = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
         = cap ( __lm_lm_cap m count )
         = ld0 . . m xc loads
         ? roomy {} { ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` ) }
