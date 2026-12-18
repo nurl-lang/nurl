@@ -15,7 +15,10 @@
 // (/web/api-sessions). The model menu loads another model (/web/models,
 // /web/model), a dialog lists a Hugging Face repo's GGUF files and
 // downloads one through hub (/web/hf/files, /web/pull), and a resizable,
-// hideable drawer on the right shows the server's live log (/web/log). It
+// hideable panel on the right has four tabs: the conversation's thoughts,
+// its tool calls (each command over its output), its messages — each
+// browsed one at a time, « ‹ n / N › », the newest when the tab opens —
+// and the server's live log (/web/log). It
 // carries the per-client GUID in the `nl_client` cookie the server
 // sets, and (when the server was started with token auth) prompts for
 // the token once and sends it as a Bearer header on every request.
@@ -195,6 +198,21 @@
   #loghandle:hover { background:var(--handle); }
   #loghead { display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); font-size:13px; color:var(--muted); }
   #loghead b { color:var(--text); flex:1; font-weight:600; }
+  #sptabs { display:flex; gap:2px; flex:1; flex-wrap:wrap; }
+  #sptabs button { background:none; border:1px solid transparent; color:var(--muted); padding:3px 8px; border-radius:6px; cursor:pointer; font-size:13px; }
+  #sptabs button.on { color:var(--text); border-color:var(--line); background:var(--active); }
+  #spnav { display:flex; align-items:center; gap:4px; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; color:var(--muted); }
+  #spnav .pos { flex:1; text-align:center; font-variant-numeric:tabular-nums; }
+  #spnav .btn:disabled { opacity:.35; cursor:default; }
+  #spbody { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; padding:8px 10px; overflow:hidden; }
+  .sbox { border:1px solid var(--line); border-radius:8px; overflow:auto; min-height:0; }
+  .sbox.grow { flex:1 1 auto; } .sbox.cmd { flex:0 1 auto; max-height:40%; }
+  .sbox .shead { position:sticky; top:0; background:var(--logbg); font-size:12px; color:var(--muted); padding:4px 8px; border-bottom:1px solid var(--line); }
+  .sbox .stext { padding:8px; white-space:pre-wrap; word-break:break-word; font-size:13px; }
+  .sbox .stext.md { white-space:normal; }
+  .sbox.mono .stext { font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .sbox.err .shead { color:var(--err); }
+  .sempty { color:var(--muted); font-size:13px; padding:8px 0; }
   #loglines { flex:1; overflow-y:auto; padding:6px 10px; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
   .ll { white-space:pre-wrap; word-break:break-word; padding:1px 0; border-bottom:1px solid var(--row2); }
   .ll .t { color:var(--logt); margin-right:6px; } .ll.err { color:var(--err); } .ll.ok { color:var(--logok); } .ll.gen { color:var(--loggen); }
@@ -281,7 +299,7 @@
       <div id="status"><span class="dot"></span><span id="stxt">connecting…</span></div>
       <div id="ctx"><span id="ctxt"></span><div id="ctxbar"><div></div></div></div>
       <button class="btn" id="themebtn" onclick="cycleTheme()">◐</button>
-      <button class="btn" id="logbtn" onclick="toggleLog()" title="Live log (L)"><span class="lbl">Log</span><span class="ico">▤</span><span class="badge" id="logbadge" style="display:none"></span></button>
+      <button class="btn" id="logbtn" onclick="toggleLog()" title="Side panel: thoughts, tool calls, messages, live log (L)"><span class="lbl">Panel</span><span class="ico">▤</span><span class="badge" id="logbadge" style="display:none"></span></button>
     </div>
     <div id="chat"><div id="empty">Start a conversation.</div></div>
     <div id="composer">
@@ -302,7 +320,9 @@
   </div>
   <div id="log" class="hidden">
     <div id="loghandle"></div>
-    <div id="loghead"><b>Live log</b><button class="btn" onclick="clearLog()">Clear</button><button class="btn" onclick="toggleLog()" title="Hide (L)">Hide</button></div>
+    <div id="loghead"><div id="sptabs"><button data-t="think" onclick="paneTab('think')">Thinking</button><button data-t="tools" onclick="paneTab('tools')">Tool calls</button><button data-t="msgs" onclick="paneTab('msgs')">Messages</button><button data-t="log" onclick="paneTab('log')">Log</button></div><button class="btn" id="logclear" onclick="clearLog()">Clear</button><button class="btn" onclick="toggleLog()" title="Hide (L)">Hide</button></div>
+    <div id="spnav"><button class="btn" id="spfirst" onclick="paneGo(-2)" title="The first">«</button><button class="btn" id="spprev" onclick="paneGo(-1)" title="The one before">‹</button><span class="pos" id="sppos"></span><button class="btn" id="spnext" onclick="paneGo(1)" title="The next">›</button><button class="btn" id="splast" onclick="paneGo(2)" title="The newest">»</button></div>
+    <div id="spbody"></div>
     <div id="loglines"></div>
   </div>
   <div id="scrim" onclick="sideOpen(false)"></div>
@@ -938,7 +958,7 @@
   }
   function aiMsg(text, id) {
     var c = addMsg("assistant"); if (id) c.parentNode.dataset.id = id;
-    var b = el("div", "body"); b.innerHTML = md(text); c.appendChild(b);
+    var b = el("div", "body"); b.innerHTML = md(text); b.dataset.raw = text; c.appendChild(b);
     addActions(c, text, id); return c;
   }
   function scroll(force) { var c = g("chat"); if (force || c.scrollHeight - c.scrollTop - c.clientHeight < 120) c.scrollTop = c.scrollHeight; }
@@ -999,7 +1019,7 @@
         var bad = m.content.indexOf("Error: ") === 0;
         toolDone(open.shift() || toolFold(col, "tool", ""), bad ? m.content.slice(7) : m.content, bad); return;
       }
-      if (m.content) { var b = el("div", "body"); b.innerHTML = md(m.content); col.appendChild(b); }
+      if (m.content) { var b = el("div", "body"); b.innerHTML = md(m.content); b.dataset.raw = m.content; col.appendChild(b); }
       if (m.calls && m.calls.length) { m.calls.forEach(function (c) { open.push(toolFold(col, c.name, c.args)); }); return; }
       if (m.id) col.parentNode.dataset.id = m.id;
       addActions(col, m.content, m.id); col = null; open = [];
@@ -1085,7 +1105,7 @@
             reasoning += f.d; tbody.textContent = reasoning; if (!firstTok) firstTok = performance.now(); scroll();
           } else if (f.t === "text") {
             if (think && !thinkEnd && !answer) { thinkEnd = true; think.open = false; think.querySelector("summary").textContent = "Thought for " + ((performance.now() - (firstTok || t0)) / 1000).toFixed(1) + " s"; }
-            answer += f.d; body.innerHTML = md(answer); if (!firstTok) firstTok = performance.now(); scroll();
+            answer += f.d; body.innerHTML = md(answer); body.dataset.raw = answer; if (!firstTok) firstTok = performance.now(); scroll();
           } else if (f.t === "done") { done = f; }
         }
       }
@@ -1164,12 +1184,12 @@
   function fold(col, title, text, open) {
     var d = el("details", "fold"); d.open = !!open; d.appendChild(el("summary", "", title));
     var t = text.length > 60000 ? text.slice(0, 60000) + NL + "… (" + fmt(text.length - 60000) + " more characters)" : text;
-    d.appendChild(el("div", "fbody", t)); col.appendChild(d);
+    d.appendChild(el("div", "fbody", t)); col.appendChild(d); return d;
   }
   function toolBox(col, tc) {
     var fn = tc.function || tc, args = fn.arguments;
     if (typeof args === "string") { try { args = JSON.stringify(JSON.parse(args), null, 2); } catch (ignored) {} } else args = JSON.stringify(args, null, 2);
-    var b = el("div", "toolcall"); b.appendChild(el("b", "", "tool call · " + (fn.name || "?")));
+    var b = el("div", "toolcall"); if (tc.id) b.dataset.id = tc.id; b.appendChild(el("b", "", "tool call · " + (fn.name || "?")));
     var pre = el("pre"); pre.appendChild(el("code", "", args || "")); b.appendChild(pre); col.appendChild(b);
   }
   function splitThink(rawt, open, tags) {
@@ -1187,7 +1207,7 @@
       var th = el("details", "think"); th.open = keep ? was : (p.thinking ? (live ? g("think").checked : true) : false);
       th.appendChild(el("summary", "", p.thinking ? (live ? "Thinking…" : "Thoughts (the reply ended inside them)") : "Thoughts")); th.appendChild(el("div", "tbody", p.r.trim())); col.appendChild(th);
     }
-    var b = el("div", "body" + (live ? " cursor" : "")); b.innerHTML = md(p.a.trim()); col.appendChild(b);
+    var b = el("div", "body" + (live ? " cursor" : "")); b.innerHTML = md(p.a.trim()); b.dataset.raw = p.a.trim(); col.appendChild(b);
     if (!live && p.a.trim()) addActions(col, p.a.trim(), 0);
   }
   function apiMsg(m) {
@@ -1195,13 +1215,17 @@
     if (role === "system" || role === "developer") { col = addMsg("system"); fold(col, "System prompt · " + fmt(text.length) + " characters", text, false); return; }
     if (role === "user") { userMsg(text); return; }
     if (role === "tool" || role === "function") {
+      // (a failed call's result begins "Error: ", as the web chat writes it)
       col = addMsg("tool");
-      fold(col, "Tool result" + (m.name ? " · " + m.name : "") + " · " + fmt(text.length) + " characters", text, false); return;
+      var bad = text.indexOf("Error: ") === 0;
+      var rf = fold(col, (bad ? "✗ " : "") + "Tool result" + (m.name ? " · " + m.name : "") + " · " + fmt(text.length) + " characters", bad ? text.slice(7) : text, false);
+      if (m.tool_call_id) rf.dataset.id = m.tool_call_id;
+      return;
     }
     col = addMsg("assistant");
     var rs = m.reasoning_content || m.reasoning || m.thinking;
     if (rs) { var th = el("details", "think"); th.appendChild(el("summary", "", "Thoughts")); th.appendChild(el("div", "tbody", rs)); col.appendChild(th); }
-    if (text) { var b = el("div", "body"); b.innerHTML = md(text); col.appendChild(b); }
+    if (text) { var b = el("div", "body"); b.innerHTML = md(text); b.dataset.raw = text; col.appendChild(b); }
     (m.tool_calls || []).forEach(function (tc) { toolBox(col, tc); });
     if (text) addActions(col, text, 0);
   }
@@ -1225,7 +1249,12 @@
     var c = g("chat"), stick = apiVer < 0 || c.scrollHeight - c.scrollTop - c.clientHeight < 120;
     if (d.messages) {
       c.innerHTML = ""; apiHead = apiBanner(d); c.appendChild(apiHead);
-      d.messages.forEach(apiMsg);
+      // (each message's number in the conversation: the server's count of
+      // the oldest it left out, then its place — the side panel keeps to
+      // an item by it as the oldest go)
+      // (a leading system message is kept apart, as the server keeps it)
+      var sysOff = d.messages.length && d.messages[0].role === "system" ? 1 : 0;
+      d.messages.forEach(function (m, i) { apiMsg(m); paneSeq(i < sysOff ? "s" : "a" + ((d.first || 0) + i - sysOff)); });
       if (d.state !== "live" && d.reply) showReply(addMsg("assistant"), d.reply, d.think_open, false, d.think_tags);
       if (d.state === "no reply") { var nc = addMsg("assistant"); nc.appendChild(el("div", "stats", "(the last request got no reply: the client went away, or the request failed)")); }
       if (d.state === "live") { var lc = addMsg("assistant"); lc.id = "apilive"; }
@@ -1336,10 +1365,16 @@
     if (e.t === "assistant") {
       col = addMsg("assistant");
       if (e.think) { var th = el("details", "think"); th.appendChild(el("summary", "", "Thoughts")); th.appendChild(el("div", "tbody", e.think)); col.appendChild(th); }
-      if (e.text) { var b = el("div", "body"); b.innerHTML = md(e.text); col.appendChild(b); addActions(col, e.text, 0); }
+      if (e.text) { var b = el("div", "body"); b.innerHTML = md(e.text); b.dataset.raw = e.text; col.appendChild(b); addActions(col, e.text, 0); }
       return;
     }
-    if (e.t === "tool") { col = addMsg("tool"); fold(col, (e.error ? "✗ " : "● ") + e.call + "   ⎿ " + e.text, e.output || e.text, false); return; }
+    if (e.t === "tool") {
+      col = addMsg("tool");
+      var tf = fold(col, (e.error ? "✗ " : "● ") + e.call + "   ⎿ " + e.text, e.output || e.text, false);
+      // (the call whole — ncode 0.6.1 sends it — for the side panel)
+      if (e.args !== undefined) { tf.querySelector("summary").title = e.args + (e.args_more ? NL + "… (" + fmt(e.args_more) + " more bytes not sent)" : ""); tf.dataset.name = e.name || ""; }
+      return;
+    }
     g("chat").appendChild(el("div", "rnote" + (e.t === "error" ? " err" : ""), (e.t === "error" ? "error: " : "") + e.text));
   }
   async function pollRem() {
@@ -1368,7 +1403,7 @@
     var discF = document.activeElement && document.activeElement.id === "remdisc";
     if (d.events) {
       c.innerHTML = ""; remHead = remBanner(d); c.appendChild(remHead);
-      d.events.forEach(remEv);
+      d.events.forEach(function (e, i) { remEv(e); paneSeq("e" + ((d.efirst || 0) + i)); });
       if (!d.events.length) c.appendChild(el("div", "rnote", "Nothing yet: what ncode and you say shows here."));
       remVer = d.events_version;
     } else if (remHead) { var nb = remBanner(d); remHead.replaceWith(nb); remHead = nb; }
@@ -1377,7 +1412,7 @@
     if (d.busy && (d.live || d.think)) {
       var lc = addMsg("assistant"); tail.appendChild(lc.parentNode);
       if (d.think) { var th = el("details", "think"); th.open = !d.live && g("think").checked; th.appendChild(el("summary", "", d.live ? "Thoughts" : "Thinking…")); th.appendChild(el("div", "tbody", d.think)); lc.appendChild(th); }
-      var lb = el("div", "body cursor"); lb.innerHTML = md(d.live || ""); lc.appendChild(lb);
+      var lb = el("div", "body cursor"); lb.innerHTML = md(d.live || ""); lb.dataset.raw = d.live || ""; lc.appendChild(lb);
     } else if (d.busy) tail.appendChild(el("div", "rnote", "ncode is working…"));
     if (d.ask) {
       var ac = el("div", "askcard"); ac.appendChild(el("b", "", "ncode asks: may it go ahead?")); ac.appendChild(el("pre", "", d.ask.text));
@@ -1526,8 +1561,199 @@
   function toggleLog() {
     var l = g("log"); l.classList.toggle("hidden");
     localStorage.setItem("nl_log", l.classList.contains("hidden") ? "0" : "1");
-    if (!l.classList.contains("hidden")) { unread = 0; badge(); var ll = g("loglines"); ll.scrollTop = ll.scrollHeight; }
+    if (!l.classList.contains("hidden")) paneTab(pane.tab);
   }
+
+  // ── the side panel: the shown conversation's thoughts, tool calls and
+  // messages (gathered from the page as it is drawn, so every view gives
+  // them: a chat here, an API session, an ncode /remote session), each
+  // browsed one at a time; and the live log ──
+  var pane = { tab: localStorage.getItem("nl_pane") || "think", items: { think: [], tools: [], msgs: [] }, idx: { think: -1, tools: -1, msgs: -1 }, keys: { think: [], tools: [], msgs: [] }, drawn: "", at: "", view: "", timer: null };
+  if (["think", "tools", "msgs", "log"].indexOf(pane.tab) < 0) pane.tab = "think";
+  function paneOpen() { return !g("log").classList.contains("hidden"); }
+  function txt(n) { return n ? n.textContent : ""; }
+  // a call's command: run_command's command line as it is, any other
+  // tool's arguments laid out whole
+  function paneCall(name, args, out, err) {
+    var a = args || "", c = a;
+    try { var o = JSON.parse(a); c = name === "run_command" && o && typeof o.command === "string" ? o.command : JSON.stringify(o, null, 2); } catch (ignored) {}
+    return { name: name, cmd: c, out: out, err: !!err };
+  }
+  // the view the panel gathers from: this browser's chat, an API session,
+  // a remote session
+  function paneView() { return remCur !== null ? "r" + remCur : apiCur !== null ? "a" + apiCur : "c" + cur; }
+  // an item as itself (an index moves when items before it go)
+  function paneKey(x) { if (!x) return ""; var c = {}; for (var f in x) if (f !== "seq") c[f] = x[f]; return JSON.stringify(c); }
+  // whether the lists line up with the new one shifted by d (old item
+  // j + d is new item j over all they share: alike, or grown)
+  function paneLines(ok, nk, oi, ni, d) {
+    for (var j = Math.max(0, -d); j + d < ok.length && j < nk.length; j++) if (ok[j + d] !== nk[j] && !paneGrew(oi[j + d], ni[j])) return false;
+    return true;
+  }
+  // the message just drawn is number seq of its conversation
+  function paneSeq(seq) { var l = g("chat").lastElementChild; if (l && l.classList.contains("msg") && l.dataset.seq === undefined) l.dataset.seq = seq; }
+  // whether item b is item a grown: a reply or thought still streaming
+  // that streamed on (the same role, its text as written going on from
+  // a's), or a call still waiting whose result came (the same call: its
+  // id, its tool and command). A finished item, a user's message, a call
+  // with its result: never — another one alike is another one.
+  function paneGrew(a, b) {
+    if (!a || !b) return false;
+    if (a.cmd !== undefined || b.cmd !== undefined) return (a.out === null || a.out === undefined || a.out === "(running…)") && a.id === b.id && a.name === b.name && a.cmd === b.cmd;
+    return !!a.live && a.role === b.role && typeof a.text === "string" && typeof b.text === "string" && b.text.indexOf(a.text) === 0;
+  }
+
+  // how many items the old list lost from its start (the new one is its
+  // rest, and perhaps more after): every item the two share is the same —
+  // alike, or grown (paneGrew: a result came, a reply streamed on) — and
+  // -1 when they do not line up
+  function paneShift(ok, nk, oi, ni) {
+    function lines(d) { return paneLines(ok, nk, oi, ni, d); }
+    // (a shorter list lost its oldest — an API session keeps its last
+    // ones: that shift first, as items alike line up at several)
+    var lost = ok.length - nk.length;
+    if (lost > 0 && lost < ok.length && lines(lost)) return lost;
+    for (var d = 0; d < ok.length; d++) if (lines(d)) return d;
+    return -1;
+  }
+  function paneScan() {
+    // (byId without a prototype: a result's id is looked up as given —
+    // "toString" names no call)
+    var it = { think: [], tools: [], msgs: [] }, calls = [], byId = Object.create(null);
+    g("chat").querySelectorAll(".msg").forEach(function (m) {
+      var role = m.classList.contains("user") ? "user" : m.classList.contains("assistant") ? "assistant" : m.classList.contains("tool") ? "tool" : "";
+      var col = m.querySelector(".col"); if (!role || !col) return;
+      // (an item's number: its message's, and its place among that
+      // message's items of its kind)
+      var ms = m.dataset.seq, nth = { think: 0, tools: 0, msgs: 0 };
+      function tag(k, x) { if (ms !== undefined) x.seq = ms + "." + (nth[k]++); return x; }
+      Array.prototype.forEach.call(col.children, function (c) {
+        if (c.matches("details.think")) {
+          var tb = c.querySelector(".tbody");
+          if (tb && tb.textContent.trim()) it.think.push(tag("think", { text: tb.textContent.trim(), live: txt(c.querySelector("summary")).indexOf("Thinking…") === 0 }));
+          return;
+        }
+        if (c.matches(".body")) {
+          // (its text as written, when the page kept it: markdown
+          // rendered may lose what a reply streaming on still has)
+          // (one still streaming is live: it alone may grow; one that
+          // renders to nothing — a lone "---" — is still a reply)
+          var raw = c.dataset.raw !== undefined ? c.dataset.raw : c.textContent;
+          if (c.textContent.trim() || raw.trim()) it.msgs.push(tag("msgs", { role: role, html: role === "user" ? null : c.innerHTML, text: raw, live: c.classList.contains("cursor") }));
+          return;
+        }
+        if (c.matches(".toolcall")) {
+          // (an API session: the call here, its result a tool message after
+          // — matched by the call's id, else in order)
+          var t = paneCall(txt(c.querySelector("b")).split("· ").slice(1).join("· ") || "?", txt(c.querySelector("code")), null, false);
+          if (c.dataset.id) t.id = c.dataset.id;
+          tag("tools", t); it.tools.push(t); calls.push(t); if (c.dataset.id) byId[c.dataset.id] = t; return;
+        }
+        if (c.matches("details.fold")) {
+          var sm = c.querySelector("summary"), st = txt(sm), out = txt(c.querySelector(".fbody")), err = st.charAt(0) === "✗";
+          var rs = err ? st.slice(2) : st;
+          if (role === "tool" && rs.indexOf("Tool result") === 0) {
+            // (by its id; in order only when it has none — one whose id
+            // names no call shown is an item of its own)
+            var p = c.dataset.id ? byId[c.dataset.id] : calls[0];
+            // (taken: out of both, so no result pairs with it again)
+            if (p && calls.indexOf(p) >= 0) { calls.splice(calls.indexOf(p), 1); if (p.id) delete byId[p.id]; p.out = out; p.err = err; }
+            else it.tools.push(tag("tools", { name: rs, cmd: "", out: out, err: err }));
+            return;
+          }
+          var head = st.split("   ⎿ ")[0].slice(2);
+          // (a chat here, or an ncode session: the arguments whole are the
+          // summary's title; an older ncode's: the call as it wrote it)
+          if (sm && sm.title) {
+            var pi = head.indexOf("("), nm = c.dataset.name || (pi > 0 ? head.slice(0, pi) : head);
+            it.tools.push(tag("tools", paneCall(nm, sm.title, out, err)));
+          } else it.tools.push(tag("tools", { name: "", cmd: head, out: out, err: err }));
+        }
+      });
+    });
+    // (another conversation: its newest; on the newest, it follows the
+    // newest; an item browsed to stays — found again as itself, the one
+    // nearest where it was, else where it was)
+    var view = paneView(), moved = view !== pane.view;
+    pane.view = view;
+    ["think", "tools", "msgs"].forEach(function (k) {
+      var n = it[k].length, old = pane.items[k], at = pane.idx[k], nk = it[k].map(paneKey);
+      if (moved || at < 0 || at >= old.length - 1) pane.idx[k] = n - 1;
+      else {
+        // (the items before it gone — an API session lets its oldest go —
+        // shift the rest: found by lining the lists up, so a copy equal
+        // to it elsewhere is not taken for it; else by its content, the
+        // nearest; else where it was)
+        var ok = pane.keys[k], key = ok[at], d = -1, best = -1, sq = old[at] ? old[at].seq : undefined;
+        // (by its number when the server gave one, the item there still it
+        // — alike, or grown — and the lists lining up at the shift that
+        // number gives over all they share: a client may drop turns
+        // itself, its numbers then naming others; else by lining up)
+        if (sq !== undefined) for (var u = 0; u < n; u++) if (it[k][u].seq === sq && (nk[u] === key || paneGrew(old[at], it[k][u])) && paneLines(ok, nk, old, it[k], at - u)) { best = u; break; }
+        if (best < 0) d = paneShift(ok, nk, old, it[k]);
+        if (best >= 0) {} else if (d >= 0 && at - d >= 0 && at - d < n && (nk[at - d] === key || paneGrew(old[at], it[k][at - d]))) best = at - d;
+        else for (var j = 0; j < n; j++) if (nk[j] === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
+        pane.idx[k] = best >= 0 ? best : Math.min(at, n - 1);
+      }
+      pane.items[k] = it[k]; pane.keys[k] = nk;
+    });
+    if (moved) pane.drawn = "";
+    paneDraw();
+  }
+  function paneBox(body, head, cls, text, html) {
+    var b = el("div", "sbox " + cls); b.appendChild(el("div", "shead", head));
+    var t = el("div", "stext" + (html !== undefined ? " md" : ""));
+    if (html !== undefined) t.innerHTML = html; else t.textContent = text;
+    b.appendChild(t); body.appendChild(b); return b;
+  }
+  function paneDraw() {
+    var t = pane.tab, log = t === "log";
+    document.querySelectorAll("#sptabs button").forEach(function (b) { b.classList.toggle("on", b.dataset.t === t); });
+    g("loglines").style.display = log ? "" : "none"; g("spbody").style.display = log ? "none" : "";
+    g("spnav").style.display = log ? "none" : ""; g("logclear").style.display = log ? "" : "none";
+    if (log) return;
+    var list = pane.items[t], n = list.length, i = pane.idx[t], x = n ? list[i] : null;
+    g("sppos").textContent = n ? (i + 1) + " / " + n : "0 / 0";
+    g("spfirst").disabled = g("spprev").disabled = i <= 0;
+    g("spnext").disabled = g("splast").disabled = i >= n - 1;
+    // (drawn again only when what it shows changed: the item whole)
+    var at = pane.view + "|" + t + "|" + i, key = at + "|" + n + "|" + paneKey(x);
+    if (key === pane.drawn) return;
+    // (the same item drawn again — it grew, its result came: each box
+    // keeps where it was scrolled, or stays at the end it was at)
+    // (the same item: the same view and tab, and the item itself — its
+    // number when it has one, alike or grown — wherever it now sits)
+    // (an item with no number — this browser's own chat — is known by its
+    // place too: two alike are two)
+    var px = pane.item, same = pane.at === pane.view + "|" + t && !!px && !!x && px.seq === x.seq && (x.seq !== undefined || pane.itemAt === i) && (paneKey(px) === paneKey(x) || paneGrew(px, x));
+    var body = g("spbody"), keep = [];
+    if (same) body.querySelectorAll(".sbox").forEach(function (b) { keep.push({ top: b.scrollTop, end: b.scrollHeight - b.scrollTop - b.clientHeight < 8 }); });
+    pane.drawn = key; pane.at = pane.view + "|" + t; pane.item = x; pane.itemAt = i; body.innerHTML = "";
+    if (!x) { body.appendChild(el("div", "sempty", { think: "No thoughts in this conversation yet.", tools: "No tool calls in this conversation yet.", msgs: "No messages in this conversation yet." }[t])); return; }
+    if (t === "think") paneBox(body, x.live ? "Thinking…" : "Thoughts", "grow", x.text);
+    else if (t === "msgs") { if (x.html === null) paneBox(body, "You", "grow", x.text); else paneBox(body, "AI", "grow", "", x.html); }
+    else {
+      paneBox(body, "Command" + (x.name ? " · " + x.name : ""), "cmd mono", x.cmd || "(none)");
+      paneBox(body, x.out === null || x.out === undefined ? "Output" : (x.err ? "✗ Output (failed)" : "Output"), "grow mono" + (x.err ? " err" : ""), x.out === null || x.out === undefined ? "(no result yet)" : x.out || "(empty)");
+    }
+    if (same) body.querySelectorAll(".sbox").forEach(function (b, k) { var w = keep[k]; if (w) b.scrollTop = w.end ? b.scrollHeight : w.top; });
+  }
+  function paneGo(d) {
+    var t = pane.tab; if (t === "log") return;
+    var n = pane.items[t].length; if (!n) return;
+    pane.idx[t] = d === -2 ? 0 : d === 2 ? n - 1 : Math.max(0, Math.min(n - 1, pane.idx[t] + d));
+    paneDraw();
+  }
+  // a tab opened: its newest
+  function paneTab(t) {
+    pane.tab = t; localStorage.setItem("nl_pane", t);
+    if (t === "log") { unread = 0; badge(); paneDraw(); var ll = g("loglines"); ll.scrollTop = ll.scrollHeight; return; }
+    paneScan(); pane.idx[t] = pane.items[t].length - 1; pane.drawn = ""; paneDraw();
+  }
+  new MutationObserver(function () {
+    if (pane.timer) return;
+    pane.timer = setTimeout(function () { pane.timer = null; if (paneOpen() && pane.tab !== "log") paneScan(); }, 250);
+  }).observe(g("chat"), { childList: true, subtree: true, characterData: true });
   function badge() { var b = g("logbadge"); b.style.display = unread ? "inline" : "none"; b.textContent = unread > 99 ? "99+" : unread; }
   function clearLog() { g("loglines").innerHTML = ""; }
   function logClass(m) {
@@ -1540,7 +1766,7 @@
   async function pollLog() {
     try {
       var r = await api("GET", "/web/log?since=" + logSeq), box = g("loglines");
-      var stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40, hidden = g("log").classList.contains("hidden");
+      var stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40, hidden = g("log").classList.contains("hidden") || pane.tab !== "log";
       r.lines.forEach(function (x) {
         var d = el("div", "ll " + logClass(x.msg)), t = new Date(x.t);
         d.appendChild(el("span", "t", t.toLocaleTimeString()));
@@ -1743,6 +1969,7 @@
     // picking something in the drawer closes it
     g("side").addEventListener("click", function (e) { if (e.target.closest(".conv, #newbtn") && !e.target.closest(".del")) sideOpen(false); });
     if (localStorage.getItem("nl_log") === "1" && !narrow()) g("log").classList.remove("hidden");
+    paneDraw();
     var w = localStorage.getItem("nl_logw"); if (w) document.documentElement.style.setProperty("--logw", w);
     g("think").checked = localStorage.getItem("nl_think") === "1";
     if (localStorage.getItem("nl_maxtok")) g("maxtok").value = localStorage.getItem("nl_maxtok");

@@ -767,14 +767,26 @@ way; a PNG or JPEG among them is marked as an image, and the agent fetches
 it (`GET /remote/:id/files/:fid`, with the session's secret) to send to
 its model as one (ncode 0.4.0 does).
 
+**The side panel.** **Panel** in the bar (or L) opens a panel on the right
+with four tabs: **Thinking**, **Tool calls**, **Messages** and **Log**. The
+first three are the shown conversation's — a chat here, an API session, an
+ncode session — and show one item at a time, whole, browsed with
+« ‹ n / N › »; a tab opens on its newest, and stays on it as new ones come
+(one browsed back to stays put). A tool call is its command (for
+`run_command` the command line itself, else the arguments) over its output,
+each in a box of its own that scrolls; a failed one is marked ✗. **Log** is
+the server's live log. The panel is resized by its left edge and hidden
+again with **Hide**, the button or L; the tab and the width are remembered
+per browser.
+
 **Light and dark.** The page follows the system's theme; the ◐ button in
 the bar picks light or dark instead (☀ / ☾; a third click goes back to
 the system's), remembered per browser. Diagrams are drawn again in the
 new theme.
 
 **On a phone.** Under 760 px the sidebar is a drawer (☰), the bar's
-buttons are icons and the context meter a line of its own, the log takes
-the whole screen, and on a touch screen Enter is a new line — the Send
+buttons are icons and the context meter a line of its own, the side panel
+takes the whole screen, and on a touch screen Enter is a new line — the Send
 button sends.
 
 **Mermaid.** The diagrams are drawn by mermaid.js 12.4.1, which is not
@@ -1031,6 +1043,7 @@ Not by trusting itself:
 ./tests/start_test.sh    # wizard, config, cookie sessions, history store and scoping, token auth
 ./tests/webui_test.sh    # uploads, mermaid.js, branches, token counts, API sessions (NURLLAMA_TEST_GGUF=… for the model parts)
 ./tests/webui_md_test.sh # the page's markdown renderer, under node
+./tests/webui_pane_test.sh # the side panel's tabs, in headless Chrome
 NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the conversation store: ids, attachments, branches
 ./tests/qwen35_test.sh   # QWEN35_GGUF=… (or NURL_NET_TESTS=1); QWEN35_TOKENIZER=tokenizer.json adds the split
 ./tests/split_test.sh    # one model across devices: bit-identical split on one device, two devices within tolerance (CUDA)

@@ -27,7 +27,7 @@
 //   ( remote_link )                     → String
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
 //   ( remote_tokens i context b estimate i prompt i completion i n_ctx i compressed )
-//   ( remote_tool s call s result s output b err )   ( remote_note s text )   ( remote_busy b on )
+//   ( remote_tool s call s name s args s result s output b err )   ( remote_note s text )   ( remote_busy b on )
 //   ( remote_model s model )   ( remote_mcp s state )
 //   ( rin_next s prompt ( Vec String ) history )  → String  "L…" typed, "E" end of input,
 //                                       "S…" the browser said (text, the files' heads as JSON and
@@ -565,9 +565,29 @@ $ `stdlib/ext/json.nu`
     ( __rem_add e )
 }
 
-@ remote_tool s call s result s output b err → v {
+// The most of a call's arguments a tool event carries, in bytes: the
+// relay takes an event of up to 256 KiB, and JSON may write a byte as six
+// (a control byte as \u00XX) — these at most 192 KiB, the output beside
+// them (8000 bytes) at most 47 KiB.
+: i REM_ARGS_MAX 32768
+
+// (`call` the transcript's line; `name` and `args` the call whole, for a
+// browser that shows the command complete)
+@ remote_tool s call s name s args s result s output b err → v {
     : Json e ( __rem_ev `tool` result )
     : b _1 ( json_obj_set e `call` ( json_str_lit call ) )
+    : b _1n ( json_obj_set e `name` ( json_str_lit name ) )
+    // (at most REM_ARGS_MAX bytes of them: a large write_file's content
+    // would make the event more than the relay takes, and it would be lost
+    // — call, output and all; how many bytes were left out goes with it)
+    : String a ( string_from args )
+    ? > ( string_len a ) REM_ARGS_MAX {
+        // (cut where a character begins: not inside one's UTF-8 bytes)
+        : ~ i cut REM_ARGS_MAX
+        ~ & > cut 0 == & ( string_get a cut ) 192 128 { = cut - cut 1 }
+        : b _1a ( json_obj_set e `args` ( json_str_lit ( string_data ( string_substr a 0 cut ) ) ) )
+        : b _1m ( json_obj_set e `args_more` ( json_int - ( string_len a ) cut ) )
+    } { : b _1b ( json_obj_set e `args` ( json_str_lit args ) ) }
     : b _2 ( json_obj_set e `output` ( json_str_lit output ) )
     : b _3 ( json_obj_set e `error` ( json_bool err ) )
     ( __rem_add e )

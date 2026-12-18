@@ -72,6 +72,11 @@ $ `stdlib/ext/json.nu`
     i ptotal  // every request's prompt tokens, summed
     i ctotal  // … and its replies'
     i nctx  // the context of the model the last request ran on
+    // how many of the request's messages (after a system one) were left
+    // out, the oldest, as too many: a kept message's number in the
+    // conversation is this and its place among the kept (the page keeps to
+    // a message by it as the oldest go)
+    i first
 }
 
 : ApiSessions {
@@ -184,7 +189,7 @@ $ `stdlib/ext/json.nu`
 // role, its text (APIS_MSG_MAX of it), its tool calls and the call it
 // answers — and, past APIS_MSGS_MAX bytes, the oldest go (a system
 // message first in place stays).
-@ __apis_kept Json messages → String {
+@ __apis_kept Json messages inout i dropped → String {
     : ~ ( Vec String ) parts ( vec_new [String] )
     : ~ i k 0
     ~ < k ( json_arr_len messages ) {
@@ -253,6 +258,7 @@ $ `stdlib/ext/json.nu`
         = total - total + ( string_len ( vec_at [String] parts first ) ) 1
         = first + first 1
     }
+    = dropped - first from
     : String out ( string_from `[` )
     : ~ b any F
     ? sys {
@@ -274,7 +280,8 @@ $ `stdlib/ext/json.nu`
 // takes its messages and goes live. Its id.
 @ apis_begin s owner s key s client s proto s model i nctx Json messages s prefill b think_open s topen s tclose → i {
     : ( Vec i ) fps ( __apis_fps messages )
-    : String mtxt ( __apis_kept messages )
+    : ~ i mfirst 0
+    : String mtxt ( __apis_kept messages mfirst )
     : i now ( now_ms )
     : ~ ApiSessions st ( locked_take [ApiSessions] g_apis )
     // which one it continues
@@ -303,7 +310,7 @@ $ `stdlib/ext/json.nu`
         = id . old id
         : ApiSess nx @ ApiSess {
             id ( string_clone . old key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
-            . old created now fps mtxt ( string_new ) think_open ( string_from topen ) ( string_from tclose ) APIS_LIVE 0 0 + . old nreq 1 + . old ver 1 ( string_from owner ) . old ptotal . old ctotal nctx
+            . old created now fps mtxt ( string_new ) think_open ( string_from topen ) ( string_from tclose ) APIS_LIVE 0 0 + . old nreq 1 + . old ver 1 ( string_from owner ) . old ptotal . old ctotal nctx mfirst
         }
         : b _s ( vec_set [ApiSess] . st list best nx )
     } {
@@ -323,7 +330,7 @@ $ `stdlib/ext/json.nu`
         = id . st next
         ( vec_push [ApiSess] . st list @ ApiSess {
             id ( string_from key ) ( string_from client ) ( string_from proto ) ( string_from model ) ( __apis_title messages )
-            now now fps mtxt ( string_new ) think_open ( string_from topen ) ( string_from tclose ) APIS_LIVE 0 0 1 1 ( string_from owner ) 0 0 nctx
+            now now fps mtxt ( string_new ) think_open ( string_from topen ) ( string_from tclose ) APIS_LIVE 0 0 1 1 ( string_from owner ) 0 0 nctx mfirst
         } )
     }
     = . st live id
@@ -351,7 +358,7 @@ $ `stdlib/ext/json.nu`
                 . x id ( string_clone . x key ) ( string_clone . x client ) ( string_clone . x proto ) ( string_clone . x model )
                 ( string_clone . x title ) . x created ( now_ms ) ( vec_clone [i] . x fps ) ( string_clone . x msgs )
                 ( string_from reply ) . x think_open ( string_clone . x topen ) ( string_clone . x tclose ) ? > ( nurl_str_len reply ) 0 APIS_DONE APIS_NOREPLY
-                nprompt ntok . x nreq + . x ver 1 ( string_clone . x owner ) + . x ptotal nprompt + . x ctotal ntok . x nctx
+                nprompt ntok . x nreq + . x ver 1 ( string_clone . x owner ) + . x ptotal nprompt + . x ctotal ntok . x nctx . x first
             }
             : b _s ( vec_set [ApiSess] . st list k nx )
         } {}
@@ -441,6 +448,7 @@ $ `stdlib/ext/json.nu`
             : b _1b ( json_arr_push tags ( json_str_lit ( string_data . x tclose ) ) )
             : b _1c ( json_obj_set o `think_tags` tags )
             : b _1n ( json_obj_set o `n_ctx` ( json_int . x nctx ) )
+            : b _1f ( json_obj_set o `first` ( json_int . x first ) )
             ? != ver . x ver {
                 ?? ( json_parse ( string_data . x msgs ) ) {
                     T ms → { : b _2 ( json_obj_set o `messages` ms ) }
