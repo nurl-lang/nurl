@@ -119,9 +119,26 @@ built-in one to `system_prompt.md` beside the user's config file
 how ncode works; `{cwd}`, `{os}` and `{shell}` in it become the working
 directory, the operating system and the shell `run_command` uses, and the
 project's `AGENTS.md` / `NCODE.md` is still added after it. The file is read
-whenever a conversation starts, so `/new` picks up an edit. An empty file
+whenever a conversation starts, so `/clear` (a new conversation) picks up an edit. An empty file
 means the built-in prompt; delete the file to get the built-in of a newer
 ncode written out again.
+
+### Leaving
+
+However a session ends — `/exit`, Ctrl-D, Ctrl-C (at the prompt or while the
+model answers), the end of a `-p` run, the terminal closed — ncode prints the
+command that takes the conversation up again with the same flags:
+
+```
+to go on with this conversation: ncode --dangerously-skip-permissions --resume 20261204-192734-04e4
+```
+
+It goes to stderr, so the answer of a piped `-p` run stays alone on stdout.
+The flags carried over are those that say where the model is and how ncode
+may act; those of one run only (`-p`, `--image`, `--continue`, `--resume`,
+`--remote`) are not. A conversation that was not saved (`--no-save`, nothing
+asked yet) gets no line. Stopped in the middle of a turn, ncode keeps what was
+asked (it is saved as the request is made); only the unfinished reply is lost.
 
 ## MCP servers
 
@@ -365,7 +382,9 @@ and by `/compress`, with `/tokens`), and a conversation saved and taken up
 again (`--sessions`, `--continue`, `--resume`, `--no-save`), and images
 (`read_file` of a PNG, `--image`, and a server that refuses them), and the
 system prompt file (made on the first start, an edit reaching the model, an
-empty file falling back to the built-in).
+empty file falling back to the built-in), and leaving (the command printed,
+quoted, taking the conversation up again; none under `--no-save`; SIGINT and
+SIGTERM in the middle of a turn).
 `tests/remote_test.sh` runs `/remote` on a
 pseudo-terminal against a nurllama relay (built from `../nurllama`, or
 `NCODE_TEST_NURLLAMA=…`) with curl as the browser: the link, a message
