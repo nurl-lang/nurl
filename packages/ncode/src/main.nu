@@ -1391,7 +1391,19 @@ $ `stdlib/core/option.nu`
         ? ( remote_stop_asked ) { ( __stopped ss ) ^ F } {}
         = . ss overflow F
         : ?Json got ( ask_model ss )
-        ? ( remote_stop_asked ) { ( __stopped ss ) ^ F } {}
+        ? ( remote_stop_asked ) {
+            // (the text it got to — the browser saw it — is kept; the
+            // calls it was writing are not)
+            ?? got {
+                T r → {
+                    : String said ( string_trim ( string_from ( openai_content r ) ) )
+                    ? > ( string_len said ) 0 { ( vec_push [Json] . ss msgs ( openai_msg `assistant` ( string_data said ) ) ) } {}
+                }
+                F → {}
+            }
+            ( __stopped ss )
+            ^ F
+        } {}
         ? & ! ( opt_is_some [Json] got ) & . ss overflow ! retried {
             // too long for the model: compressed, then asked again
             = retried T
@@ -1447,6 +1459,9 @@ $ `stdlib/core/option.nu`
                     } {}
                     = k + k 1
                 }
+                // (said, and the turn over — before any turn limit)
+                ( __stopped ss )
+                ^ F
             } {}
         }
         // the images read_file returned, after the results that name them

@@ -44,6 +44,7 @@ $ `stdlib/core/option.nu`
 $ `stdlib/core/io.nu`
 $ `stdlib/std/process.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
 $ `stdlib/std/term.nu`
@@ -662,7 +663,14 @@ $ `stdlib/ext/json.nu`
     // ncode never numbers a turn as one before it did)
     // (this process's first: the Stops it takes start here — one left
     // for an earlier process's turns, delivered late, is not its)
-    ? == . st turn 0 { = . st turn ( now_ms ) = . st pushed . st turn = . st pushed0 . st turn } { = . st turn + . st turn 1 }
+    // (the clock, and 10 random bits beside it: numbers that grow from
+    // one process to the next, and that one taken up again after the
+    // clock went back does not meet by chance)
+    ? == . st turn 0 {
+        = . st turn + * ( now_ms ) 1024 & ( rand_u64 ) 1023
+        = . st pushed . st turn
+        = . st pushed0 . st turn
+    } { = . st turn + . st turn 1 }
     // (a Stop of the turn before is done with: the new one begins clear)
     = . st stopped F
     : i t . st turn
