@@ -30,7 +30,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.5.0` }
+@ VERSION → s { ^ `0.6.0` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -263,21 +263,56 @@ $ `stdlib/core/option.nu`
     ^ `a POSIX system (Linux or macOS)`
 }
 
-@ system_prompt s cwd → String {
-    : String p ( string_with_cap 2048 )
+// The system prompt as ncode ships it: {cwd}, {os} and {shell} stand for
+// the working directory, the operating system and run_command's shell.
+@ system_prompt_default → String {
+    : String p ( string_with_cap 1024 )
     ( string_push_str p `You are ncode, a coding agent. You work in the user's project on their own computer, through tools: you read, search, write and edit files and run commands. ` )
-    ( string_push_str p `Working directory: ` )
-    ( string_push_str p cwd )
-    ( string_push_str p `\nOperating system: ` )
-    ( string_push_str p ( __os_name ) )
-    ( string_push_str p `\nShell for run_command: ` )
-    ( string_push_str p ? ( on_windows ) `cmd.exe` `/bin/sh` )
-    ( string_push_str p `\n\nHow to work:\n` )
+    ( string_push_str p `Working directory: {cwd}\nOperating system: {os}\nShell for run_command: {shell}\n\n` )
+    ( string_push_str p `How to work:\n` )
     ( string_push_str p `- Look before you act: list, search and read the files a task is about; never guess what a file holds.\n` )
     ( string_push_str p `- To change a file, use edit_file with text copied exactly from read_file; write_file for new files.\n` )
     ( string_push_str p `- Run the project's build and tests with run_command to check your work.\n` )
     ( string_push_str p `- Call tools until the task is done, then answer briefly: what you did and what you found.\n` )
     ( string_push_str p `- If a tool fails, read its error and fix the call instead of repeating it.\n` )
+    ^ p
+}
+
+// The system prompt's text before its {cwd}, {os} and {shell} are filled
+// in: the user's own (config_prompt_file) when it holds anything, else the
+// built-in. Read each time a conversation starts, so an edit counts from
+// the next one (/new) on.
+@ __prompt_template → String {
+    : String f ( config_prompt_file )
+    ? & > ( string_len f ) 0 ( file_exists ( string_data f ) ) {
+        ?? ( read_file ( string_data f ) ) {
+            T t → { ? > ( string_len ( string_trim t ) ) 0 { ^ t } {} }
+            F _ → {}
+        }
+    } {}
+    ^ ( system_prompt_default )
+}
+
+// The user's system prompt file, made from the built-in when there is
+// none yet — the text to tune ncode by hand (and to delete for the
+// built-in of a newer ncode). Its path when made now, else "".
+@ prompt_file_ensure → String {
+    : String f ( config_prompt_file )
+    ? | == ( string_len f ) 0 ( file_exists ( string_data f ) ) { ^ ( string_new ) } {}
+    : !v IoErr _d ( dir_create_all ( string_data ( path_dirname ( string_data f ) ) ) )
+    : String t ( system_prompt_default )
+    ?? ( write_file ( string_data f ) ( string_data t ) ) {
+        T _ → { ^ f }
+        F _ → { ^ ( string_new ) }
+    }
+}
+
+@ system_prompt s cwd → String {
+    // ({cwd} last: a directory's name may hold the other two)
+    : String t ( __prompt_template )
+    : String t1 ( string_replace t `{os}` ( __os_name ) )
+    : String t2 ( string_replace t1 `{shell}` ? ( on_windows ) `cmd.exe` `/bin/sh` )
+    : String p ( string_replace t2 `{cwd}` cwd )
     // the project's own instructions for agents
     : ~ i k 0
     : ( Vec s ) names ( vec_new [s] )
@@ -2170,6 +2205,14 @@ $ `stdlib/core/option.nu`
     ? ( args_present p `show-thinking` ) { = . cfg show_thinking T } {}
     ? ( args_present p `no-mcp` ) { = . cfg mcp_servers ( json_obj_new ) } {}
     ? ( args_present p `no-save` ) { = . cfg save_sessions F } {}
+
+    // the system prompt, as a file of the user's to tune
+    : String made ( prompt_file_ensure )
+    ? > ( string_len made ) 0 {
+        ( nurl_eprint `ncode: the system prompt is in ` )
+        ( nurl_eprint ( string_data made ) )
+        ( nurl_eprint ` — edit it to tune ncode (delete it for the built-in again)\n` )
+    } {}
 
     // the wizard: when asked for, or on a terminal while no model is set
     : b tty & ( term_is_tty 0 ) ( term_is_tty 1 )

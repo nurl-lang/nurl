@@ -2,6 +2,25 @@
 
 All notable changes to this package are documented here.
 
+## [0.6.0] — 2026-12-18
+
+Requires NURL 0.100.0.
+
+### Added
+
+- **The system prompt is a file of the user's to tune** (AGORA-1349). On its first
+  start ncode writes its built-in system prompt to
+  `<config dir>/ncode/system_prompt.md` (`~/.config/ncode/` on Linux and
+  macOS, `%APPDATA%\ncode\` on Windows) and says so once; from then on
+  that file is the prompt. `{cwd}`, `{os}` and `{shell}` in it are filled
+  in with the working directory, the operating system and `run_command`'s
+  shell, and the project's `AGENTS.md` / `NCODE.md` still follow it. It is
+  read each time a conversation starts, so an edit counts from the next
+  one (`/new`) without a restart; an empty file means the built-in, and
+  deleting the file brings back the built-in of the ncode that starts
+  next. Untouched, the model gets the same prompt as before, byte for
+  byte.
+
 ## [0.5.0] — 2026-12-10
 
 ### Added

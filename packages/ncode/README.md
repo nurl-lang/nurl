@@ -110,6 +110,19 @@ refused, and the model is told so.
 If the project has an `AGENTS.md` (or `NCODE.md`) in the directory ncode starts
 in, it is given to the model as the project's instructions.
 
+### The system prompt
+
+ncode's system prompt is a file of yours: on the first start it writes the
+built-in one to `system_prompt.md` beside the user's config file
+(`~/.config/ncode/system_prompt.md` on Linux and macOS,
+`%APPDATA%\ncode\system_prompt.md` on Windows) and says where. Edit it to tune
+how ncode works; `{cwd}`, `{os}` and `{shell}` in it become the working
+directory, the operating system and the shell `run_command` uses, and the
+project's `AGENTS.md` / `NCODE.md` is still added after it. The file is read
+whenever a conversation starts, so `/new` picks up an edit. An empty file
+means the built-in prompt; delete the file to get the built-in of a newer
+ncode written out again.
+
 ## MCP servers
 
 ncode starts the MCP servers configured under `mcpServers` — in a config file,
@@ -350,7 +363,9 @@ unreachable server, and the context compressed (when the server refuses
 a request as too long, when the model's `context_length` is nearly full,
 and by `/compress`, with `/tokens`), and a conversation saved and taken up
 again (`--sessions`, `--continue`, `--resume`, `--no-save`), and images
-(`read_file` of a PNG, `--image`, and a server that refuses them).
+(`read_file` of a PNG, `--image`, and a server that refuses them), and the
+system prompt file (made on the first start, an edit reaching the model, an
+empty file falling back to the built-in).
 `tests/remote_test.sh` runs `/remote` on a
 pseudo-terminal against a nurllama relay (built from `../nurllama`, or
 `NCODE_TEST_NURLLAMA=…`) with curl as the browser: the link, a message
