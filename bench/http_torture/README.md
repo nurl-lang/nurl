@@ -31,7 +31,7 @@ numbers are.
 | `slowloris` | Many byte-at-a-time clients held open while a fast client is measured — does slow-client resource capture starve normal traffic? |
 | `keepalive` | Many concurrent keep-alive connections — per-connection state cost at scale. |
 | `tls_resume` | Does a TLS 1.3 reconnect skip the full handshake? (openssl issues a real request, stays connected for the post-handshake ticket, then reconnects with `-sess_in`.) |
-| `soak` | A 10-minute open-loop run at 80 % — one continuous oha run, sampled every 10 s beside it for the server's RSS, CPU, open fds and the VM's steal: RSS start→end (max) and slope per minute, fds start→end (max), and the windows whose steal passed 2 %. |
+| `soak` | A 10-minute open-loop run at 80 % — one continuous oha run, sampled every 10 s beside it for the server's RSS, CPU, open fds and the VM's steal: RSS start→end (max) and slope per minute, fds start→end (max), and the windows whose steal passed 2 %. oha keeps every request's result until the run ends (~200 B each), so the rate is capped where `SOAK_SEC` of them would pass half of the host's available memory (`SOAK_MEM_FRAC_PCT`, `OHA_BYTES_PER_REQ`); a capped cell is marked **§**, and both servers get the same cap. |
 
 ## Why a cell looks the way it does
 

@@ -399,17 +399,65 @@ soak_sampler() { # PID OUT
   done
 }
 
+# The soak's offered rate is bounded by the generator's memory. oha keeps
+# every request's result until the run ends (~190 B each, measured on
+# oha 1.8.0 at 16 KB, its final statistics included), so SOAK_SEC × rate of
+# them must fit: at 80 % of a 128k req/s capacity a 600 s soak is ~61 M
+# requests, ~11.5 GB, and on the 16 GB CI runner oha ran the box out of
+# memory at the end of the NURL soak until the job's timeout (Dec 2026).
+# The budget is SOAK_MEM_FRAC of MemAvailable at the soak's start; the
+# soak's signal is the drift (RSS slope, fds), which does not need the
+# rate to be 80 % of a capacity the generator could not even drive (‡).
+OHA_BYTES_PER_REQ="${OHA_BYTES_PER_REQ:-200}"
+SOAK_MEM_FRAC_PCT="${SOAK_MEM_FRAC_PCT:-50}"
+# The three are divisors or factors of the cap: each must be a positive
+# decimal integer, checked here before any measurement, not after half an
+# hour of them. Each is rewritten in decimal, so 0600 is 600 seconds both
+# to oha (`-z 600s`) and to the arithmetic, where a leading 0 is octal.
+# Its digits past the leading zeros are at most 9, so the arithmetic below
+# (Bash's 64-bit integers wrap silently) never overflows.
+for _v in SOAK_SEC OHA_BYTES_PER_REQ SOAK_MEM_FRAC_PCT; do
+  _d="${!_v}"; _d="${_d#"${_d%%[!0]*}"}"   # without its leading zeros
+  [[ "${!_v}" =~ ^[0-9]+$ ]] && [ -n "$_d" ] && [ "${#_d}" -le 9 ] \
+    || die "$_v must be a positive integer below 10^9 (got '${!_v}')"
+  printf -v "$_v" '%d' "$_d"
+done
+unset _v _d
+[ "$SOAK_MEM_FRAC_PCT" -le 100 ] || die "SOAK_MEM_FRAC_PCT is a percentage of the available memory (got $SOAK_MEM_FRAC_PCT)"
+soak_rate_max() { # -> the highest rate whose SOAK_SEC of results fit the budget (0: none, or no MemAvailable)
+  local avail_kib; avail_kib="$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)"
+  [[ "$avail_kib" =~ ^[0-9]+$ ]] || { echo 0; return; }
+  echo $(( avail_kib * 1024 / 100 * SOAK_MEM_FRAC_PCT / OHA_BYTES_PER_REQ / SOAK_SEC ))
+}
+# oha reads `-q 0` as no rate limit at all: a budget that cannot carry one
+# request per second ends the run rather than soaking unbounded. Checked
+# at startup too, when the soak is one of the dimensions, so such a run
+# stops before the half hour of measurements whose report it would lose.
+soak_budget_check() { # QMAX
+  [ "$1" -ge 1 ] || die "soak: ${SOAK_MEM_FRAC_PCT} % of the available memory cannot hold ${SOAK_SEC} s of results at even 1 req/s (OHA_BYTES_PER_REQ=$OHA_BYTES_PER_REQ); lower SOAK_SEC"
+}
+case " $DIMS " in *" soak "*) soak_budget_check "$(soak_rate_max)";; esac
+
 soak() {
   local size="16k"
+  # One cap for both servers, taken before either runs, so a capped soak
+  # offers both the same rate.
+  # Taken again here, as the memory available now is what the soak gets.
+  local qmax; qmax="$(soak_rate_max)"; soak_budget_check "$qmax"
   add "### Soak — ${SOAK_SEC}s open-loop at 80% of capacity ($size), sampled every ${SOAK_EVERY}s"
   add ""
   add "| Server | req/s | p50/p99/p99.9 (ms) | ok | errors | RSS KiB start→end (max) | RSS KiB/min | CPU % of a core | open fds start→end (max) | steal > 2 % |"
   add "|---|--:|--:|--:|--:|--:|--:|--:|--:|---|"
-  local name
+  local name capped=""
   for name in NURL RUST; do
     local pid; pid="$(start_server "$name" plaintext)" || { ROW[$name]="| $name | START FAILED | | | | | | | | |"; continue; }
     local url="$(url_for "$name" plaintext)/$size" j="$SCRATCH/soak_${name}.json" smp="$SCRATCH/soak_${name}.samples"
-    local cap="${CAP_STORE[$name-$size]:-100000}"; local q=$(( cap*80/100 ))
+    local cap="${CAP_STORE[$name-$size]:-100000}"; local q=$(( cap*80/100 )) mark=""
+    if [ "$q" -gt "$qmax" ]; then
+      say "  [$name soak] 80% of capacity is $q req/s; capped at $qmax req/s (the generator's memory, see soak_rate_max)"
+      q="$qmax"; mark="§"; capped="${capped:+$capped, }$name"
+    fi
+    say "  [$name soak] ${SOAK_SEC}s at $q req/s"
     : >"$smp"
     soak_sampler "$pid" "$smp" & local sp=$!
     oha_run "$j" -z ${SOAK_SEC}s -q "$q" --latency-correction -c "$CONNS" "$url"
@@ -420,11 +468,13 @@ soak() {
     read -r rps ok p50 p99 p999 < <(python3 "$PY" row "$j")
     local m; m="$(python3 "$PY" marks "$j")"
     local drift; drift="$(python3 "$PY" soak "$smp" "$HZ" | tr '\t' '|' | sed 's/|/ | /g')"
+    [ -n "$mark" ] && m="$mark${m:+ $m}"
     ROW[$name]="| $name | $(printf "%'d" "${rps%.*}")${m:+ $m} | ${p50}/${p99}/${p999} | $ok | $(python3 "$PY" errcell "$j") | $drift |"
     stop_server "$pid"
   done
   emit_rows
   add ""
+  [ -n "$capped" ] && { add "**§** offered $(printf "%'d" "$qmax") req/s, not 80 % of capacity: oha keeps every request's result until the run ends (~${OHA_BYTES_PER_REQ} B each), and ${SOAK_SEC} s at the higher rate would not fit in ${SOAK_MEM_FRAC_PCT} % of the host's available memory. Capped: $capped."; add ""; }
 }
 
 SLOW_N="${SLOW_N:-200}"; SLOW_SEC="${SLOW_SEC:-8}"; KA_CONNS="${KA_CONNS:-2000}"
@@ -434,7 +484,9 @@ declare -A CAP_STORE
 declare -A WALL
 WALL_ORDER=""
 # timed NAME CMD... — runs one dimension and keeps its wall time.
-timed(){ local name="$1" t0="$SECONDS"; shift; "$@"; WALL[$name]=$(( ${WALL[$name]:-0} + SECONDS - t0 )); case " $WALL_ORDER " in *" $name "*) ;; *) WALL_ORDER="$WALL_ORDER $name";; esac; }
+# Each start is stamped on stderr (UTC), so a run's log says where its
+# time went even when the run never reaches the report's wall-time table.
+timed(){ local name="$1" t0="$SECONDS"; shift; say "[$(date -u +%T)] $name${2:+ $2}"; "$@"; WALL[$name]=$(( ${WALL[$name]:-0} + SECONDS - t0 )); case " $WALL_ORDER " in *" $name "*) ;; *) WALL_ORDER="$WALL_ORDER $name";; esac; }
 
 main() {
   local T0="$SECONDS"
