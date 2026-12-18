@@ -93,11 +93,12 @@
 //   ( vec_split_off_packed [A] v at ) → ( Vec A ) MOVE [at, len) into a Vec
 //                                                of exactly that count, its
 //                                                buffer in its handle's
-//                                                allocation; raw (A aligned
-//                                                to at most 8)
+//                                                allocation (A aligned to at
+//                                                most 8: a compile error
+//                                                otherwise)
 //   ( vec_with_cap_packed [A] n )  → ( Vec A )   empty, room for n in the
-//                                                handle's own allocation;
-//                                                raw (as above)
+//                                                handle's own allocation
+//                                                (as above)
 //
 //   Equality (closure-based, mirrors HashMap eq_fn convention):
 //   ( vec_contains [A] v target eq_fn ) → b     eq_fn : (@ b A A)
@@ -1004,12 +1005,14 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
 // assembled on a scratch stack and closed once its count is known, as
 // ext/json.nu's parser closes an array or object.
 //
-// `raw`. A's alignment must be at most 8 — the buffer starts 24 bytes
-// into the block, where a SIMD vector element would sit misaligned — and
-// an A aligned above that is a compile error here (mem_align_at_most,
-// AGORA-1066). An `at` outside [0, len) moves nothing and gives an empty
-// Vec, as does a borrowed view, which owns no element to move.
-raw @ vec_split_off_packed [A] ( Vec A ) v i at → ( Vec A ) {
+// A's alignment must be at most 8 — the buffer starts 24 bytes into the
+// block, where a SIMD vector element would sit misaligned — and an A
+// aligned above that is a compile error here (mem_align_at_most,
+// AGORA-1066). That leaves the caller no contract to keep, so neither
+// constructor is `raw`: safe code calls them (AGORA-1312). An `at`
+// outside [0, len) moves nothing and gives an empty Vec, as does a
+// borrowed view, which owns no element to move.
+@ vec_split_off_packed [A] ( Vec A ) v i at → ( Vec A ) {
     ( mem_align_at_most [A] 8 `vec_split_off_packed` )
     : s ctl . v ctl
     : i len ( __vec_len_raw ctl )
@@ -1025,10 +1028,9 @@ raw @ vec_split_off_packed [A] ( Vec A ) v i at → ( Vec A ) {
 // An empty Vec with room for `n` elements in its handle's own allocation
 // (the packed layout above): one allocation instead of two, for a scratch
 // Vec that lives for one call, as ext/json.nu's parse stack does. Growth
-// past `n` moves the elements to a buffer of their own. `raw`; A's
-// alignment must be at most 8 (mem_align_at_most: a compile error
-// otherwise).
-raw @ vec_with_cap_packed [A] i n → ( Vec A ) {
+// past `n` moves the elements to a buffer of their own. A's alignment
+// must be at most 8 (mem_align_at_most: a compile error otherwise).
+@ vec_with_cap_packed [A] i n → ( Vec A ) {
     ( mem_align_at_most [A] 8 `vec_with_cap_packed` )
     ? <= n 0 { ^ ( vec_new [A] ) } {}
     ^ @ ( Vec A ) { ( __vec_pack_new [A] n 0 ) }

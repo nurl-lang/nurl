@@ -7,7 +7,7 @@ $ `stdlib/core/vec.nu`
 
 : | Small { A B i }
 
-unsafe @ scratch → i {
+@ scratch → i {
     : ( Vec ? Small ) v ( vec_with_cap_packed [? Small] 4 )
     ^ ( vec_len [? Small] v )
 }
