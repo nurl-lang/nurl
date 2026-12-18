@@ -385,6 +385,8 @@ $ `stdlib/core/option.nu`
     = . ss remote_keep ( string_new )
     = . ss sid ? . . ss cfg save_sessions ( saved_new_id ) ( string_new )
     = . ss msgs ( vec_new [Json] )
+    // (no image read in the conversation before goes into this one)
+    = . ss round ( vec_new [Img] )
     ( locked_set [String] g_again ( string_new ) )
     = . ss tmpl ( __prompt_template )
     ( vec_push [Json] . ss msgs ( openai_msg `system` ( string_data ( __system_now ss ) ) ) )
@@ -1459,7 +1461,13 @@ $ `stdlib/core/option.nu`
                     } {}
                     = k + k 1
                 }
-                // (said, and the turn over — before any turn limit)
+                // (the images the calls that ran read go with their results,
+                // as after any round; then said, and the turn over — before
+                // any turn limit)
+                ? > ( vec_len [Img] . ss round ) 0 {
+                    ( vec_push [Json] . ss msgs ( img_user_msg `(The images read_file returned, as named in its results.)` . ss round ) )
+                    = . ss round ( vec_new [Img] )
+                } {}
                 ( __stopped ss )
                 ^ F
             } {}
