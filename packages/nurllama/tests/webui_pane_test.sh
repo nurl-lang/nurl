@@ -90,8 +90,15 @@ probe = """<script>
   paneGo(-2); paneGo(1); paneGo(1); paneGo(1); var before = flat(g("spbody"));
   g("chat").removeChild(a2.parentNode); paneScan();
   rec("r.kept", flat(g("spbody")) === before ? "same" : "moved: " + flat(g("spbody")));
+  // identical items: the copy browsed to stays that copy when one before it
+  // goes ([A, X, X, B], the first X, then A gone: the first X still)
+  g("chat").innerHTML = ""; cur = 9;
+  var cA = addMsg("assistant"); var bA = el("div", "body"); bA.textContent = "AAA"; cA.appendChild(bA);
+  aiMsg("XXX", 0); aiMsg("XXX", 0); aiMsg("BBB", 0);
+  paneTab("msgs"); paneGo(-2); paneGo(1); rec("x.before", g("sppos").textContent);
+  g("chat").removeChild(cA.parentNode); paneScan(); rec("x.after", g("sppos").textContent);
   // another conversation: its newest
-  paneGo(-2); g("chat").innerHTML = ""; cur = 8;
+  paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
   rec("r.other", g("sppos").textContent);
   var pre = document.createElement("pre"); pre.id = "probe"; pre.style.display = "none"; pre.textContent = R.join(NL); document.body.appendChild(pre);
@@ -141,5 +148,7 @@ want "r.running=Command · run_commandtrueOutput(running…)" "a running call's 
 want "r.done=Command · run_commandtrue✗ Output (failed)(failed…)" "… drawn again when its result comes (the same length)"
 want "r.kept=same" "an item browsed to stays itself when one before it goes"
 want "r.other=3 / 3" "another conversation opens on its newest"
+want "x.before=2 / 4" "identical items: the first X browsed to …"
+want "x.after=1 / 3" "… stays the first X when the item before it goes"
 [ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
 echo "webui_pane_test: $FAILS failure(s)"; exit 1

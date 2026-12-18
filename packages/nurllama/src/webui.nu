@@ -1579,6 +1579,16 @@
   function paneView() { return remCur !== null ? "r" + remCur : apiCur !== null ? "a" + apiCur : "c" + cur; }
   // an item as itself (an index moves when items before it go)
   function paneKey(x) { return x ? JSON.stringify(x) : ""; }
+  // how many items the old list lost from its start (the new one is its
+  // rest, and perhaps more after): -1 when the lists do not line up
+  function paneShift(old, nw) {
+    for (var d = 0; d < old.length; d++) {
+      var ok = true;
+      for (var j = 0; j + d < old.length && j < nw.length && j < 64; j++) if (paneKey(old[j + d]) !== paneKey(nw[j])) { ok = false; break; }
+      if (ok) return d;
+    }
+    return -1;
+  }
   function paneScan() {
     // (byId without a prototype: a result's id is looked up as given —
     // "toString" names no call)
@@ -1632,8 +1642,13 @@
       var n = it[k].length, old = pane.items[k], at = pane.idx[k];
       if (moved || at < 0 || at >= old.length - 1) pane.idx[k] = n - 1;
       else {
-        var key = paneKey(old[at]), best = -1;
-        for (var j = 0; j < n; j++) if (paneKey(it[k][j]) === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
+        // (the items before it gone — an API session lets its oldest go —
+        // shift the rest: found by lining the lists up, so a copy equal
+        // to it elsewhere is not taken for it; else by its content, the
+        // nearest; else where it was)
+        var key = paneKey(old[at]), d = paneShift(old, it[k]), best = -1;
+        if (d >= 0 && at - d >= 0 && at - d < n && paneKey(it[k][at - d]) === key) best = at - d;
+        else for (var j = 0; j < n; j++) if (paneKey(it[k][j]) === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
         pane.idx[k] = best >= 0 ? best : Math.min(at, n - 1);
       }
       pane.items[k] = it[k];
