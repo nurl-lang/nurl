@@ -115,6 +115,24 @@ probe = """<script>
   var w1 = addMsg("assistant"); toolFold(w1, "a", "{}"); var fx1 = toolFold(w1, "x", "{}"); toolFold(w1, "a", "{}"); var fx2 = toolFold(w1, "x", "{}"); toolFold(w1, "b", "{}");
   paneTab("tools"); paneGo(-2); paneGo(1); paneGo(1); rec("w.before", g("sppos").textContent);
   toolDone(fx2, "done", false); paneScan(); rec("w.after", g("sppos").textContent);
+  // markdown that renders to less as it completes ("**B" → "**B**") is
+  // still the reply grown: with the oldest gone too, the first X stays
+  g("chat").innerHTML = ""; cur = 13;
+  var o0 = aiMsg("OLD", 0); aiMsg("X", 0); aiMsg("X", 0);
+  var lc = addMsg("assistant"); var lbd = el("div", "body"); lbd.innerHTML = md("**B"); lbd.dataset.raw = "**B"; lc.appendChild(lbd);
+  paneTab("msgs"); paneGo(-2); paneGo(1); rec("m.before", g("sppos").textContent);
+  g("chat").removeChild(o0.parentNode); lbd.innerHTML = md("**B**"); lbd.dataset.raw = "**B**"; paneScan();
+  rec("m.after", g("sppos").textContent);
+  // two calls alike but for their ids, the first's result coming as the
+  // oldest goes: the first stays the one browsed to
+  g("chat").innerHTML = ""; cur = 14;
+  var q0 = addMsg("assistant"); toolBox(q0, { id: "z0", function: { name: "zz", arguments: "{}" } });
+  var q1 = addMsg("assistant");
+  toolBox(q1, { id: "p1", function: { name: "read_file", arguments: JSON.stringify({ path: "q" }) } });
+  toolBox(q1, { id: "p2", function: { name: "read_file", arguments: JSON.stringify({ path: "q" }) } });
+  paneTab("tools"); paneGo(-2); paneGo(1); rec("p.before", g("sppos").textContent);
+  g("chat").removeChild(q0.parentNode); apiMsg({ role: "tool", tool_call_id: "p1", content: "R1" }); paneScan();
+  rec("p.after", g("sppos").textContent + " " + flat(g("spbody")));
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
@@ -174,5 +192,9 @@ want "z.before=4 / 6" "alike turns, the second reply browsed to …"
 want "z.after=4 / 6" "… stays put while the newest reply grows"
 want "w.before=3 / 5" "[A, X, A, X, B], the third browsed to …"
 want "w.after=3 / 5" "… stays the third when a call before it gets its result"
+want "m.before=2 / 4" "[OLD, X, X, **B], the first X browsed to …"
+want "m.after=1 / 3" "… stays the first X when OLD goes and **B renders as it completes"
+want "p.before=2 / 3" "two calls alike but for their ids, the first browsed to …"
+want "p.after=1 / 2 Command · read_file{   \"path\": \"q\" }OutputR1" "… stays the first (its result come) when the oldest goes"
 [ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
 echo "webui_pane_test: $FAILS failure(s)"; exit 1

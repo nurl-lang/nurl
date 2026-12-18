@@ -958,7 +958,7 @@
   }
   function aiMsg(text, id) {
     var c = addMsg("assistant"); if (id) c.parentNode.dataset.id = id;
-    var b = el("div", "body"); b.innerHTML = md(text); c.appendChild(b);
+    var b = el("div", "body"); b.innerHTML = md(text); b.dataset.raw = text; c.appendChild(b);
     addActions(c, text, id); return c;
   }
   function scroll(force) { var c = g("chat"); if (force || c.scrollHeight - c.scrollTop - c.clientHeight < 120) c.scrollTop = c.scrollHeight; }
@@ -1019,7 +1019,7 @@
         var bad = m.content.indexOf("Error: ") === 0;
         toolDone(open.shift() || toolFold(col, "tool", ""), bad ? m.content.slice(7) : m.content, bad); return;
       }
-      if (m.content) { var b = el("div", "body"); b.innerHTML = md(m.content); col.appendChild(b); }
+      if (m.content) { var b = el("div", "body"); b.innerHTML = md(m.content); b.dataset.raw = m.content; col.appendChild(b); }
       if (m.calls && m.calls.length) { m.calls.forEach(function (c) { open.push(toolFold(col, c.name, c.args)); }); return; }
       if (m.id) col.parentNode.dataset.id = m.id;
       addActions(col, m.content, m.id); col = null; open = [];
@@ -1105,7 +1105,7 @@
             reasoning += f.d; tbody.textContent = reasoning; if (!firstTok) firstTok = performance.now(); scroll();
           } else if (f.t === "text") {
             if (think && !thinkEnd && !answer) { thinkEnd = true; think.open = false; think.querySelector("summary").textContent = "Thought for " + ((performance.now() - (firstTok || t0)) / 1000).toFixed(1) + " s"; }
-            answer += f.d; body.innerHTML = md(answer); if (!firstTok) firstTok = performance.now(); scroll();
+            answer += f.d; body.innerHTML = md(answer); body.dataset.raw = answer; if (!firstTok) firstTok = performance.now(); scroll();
           } else if (f.t === "done") { done = f; }
         }
       }
@@ -1207,7 +1207,7 @@
       var th = el("details", "think"); th.open = keep ? was : (p.thinking ? (live ? g("think").checked : true) : false);
       th.appendChild(el("summary", "", p.thinking ? (live ? "Thinking…" : "Thoughts (the reply ended inside them)") : "Thoughts")); th.appendChild(el("div", "tbody", p.r.trim())); col.appendChild(th);
     }
-    var b = el("div", "body" + (live ? " cursor" : "")); b.innerHTML = md(p.a.trim()); col.appendChild(b);
+    var b = el("div", "body" + (live ? " cursor" : "")); b.innerHTML = md(p.a.trim()); b.dataset.raw = p.a.trim(); col.appendChild(b);
     if (!live && p.a.trim()) addActions(col, p.a.trim(), 0);
   }
   function apiMsg(m) {
@@ -1225,7 +1225,7 @@
     col = addMsg("assistant");
     var rs = m.reasoning_content || m.reasoning || m.thinking;
     if (rs) { var th = el("details", "think"); th.appendChild(el("summary", "", "Thoughts")); th.appendChild(el("div", "tbody", rs)); col.appendChild(th); }
-    if (text) { var b = el("div", "body"); b.innerHTML = md(text); col.appendChild(b); }
+    if (text) { var b = el("div", "body"); b.innerHTML = md(text); b.dataset.raw = text; col.appendChild(b); }
     (m.tool_calls || []).forEach(function (tc) { toolBox(col, tc); });
     if (text) addActions(col, text, 0);
   }
@@ -1360,7 +1360,7 @@
     if (e.t === "assistant") {
       col = addMsg("assistant");
       if (e.think) { var th = el("details", "think"); th.appendChild(el("summary", "", "Thoughts")); th.appendChild(el("div", "tbody", e.think)); col.appendChild(th); }
-      if (e.text) { var b = el("div", "body"); b.innerHTML = md(e.text); col.appendChild(b); addActions(col, e.text, 0); }
+      if (e.text) { var b = el("div", "body"); b.innerHTML = md(e.text); b.dataset.raw = e.text; col.appendChild(b); addActions(col, e.text, 0); }
       return;
     }
     if (e.t === "tool") {
@@ -1407,7 +1407,7 @@
     if (d.busy && (d.live || d.think)) {
       var lc = addMsg("assistant"); tail.appendChild(lc.parentNode);
       if (d.think) { var th = el("details", "think"); th.open = !d.live && g("think").checked; th.appendChild(el("summary", "", d.live ? "Thoughts" : "Thinking…")); th.appendChild(el("div", "tbody", d.think)); lc.appendChild(th); }
-      var lb = el("div", "body cursor"); lb.innerHTML = md(d.live || ""); lc.appendChild(lb);
+      var lb = el("div", "body cursor"); lb.innerHTML = md(d.live || ""); lb.dataset.raw = d.live || ""; lc.appendChild(lb);
     } else if (d.busy) tail.appendChild(el("div", "rnote", "ncode is working…"));
     if (d.ask) {
       var ac = el("div", "askcard"); ac.appendChild(el("b", "", "ncode asks: may it go ahead?")); ac.appendChild(el("pre", "", d.ask.text));
@@ -1580,22 +1580,22 @@
   // an item as itself (an index moves when items before it go)
   function paneKey(x) { return x ? JSON.stringify(x) : ""; }
   // whether item b is item a grown — a reply or thought that streamed on
-  // (the same role, its text going on from a's), a call whose result came
-  // (the same tool and command)
+  // (the same role, its text as written going on from a's), a call whose
+  // result came (the same call: its id, else its tool and command)
   function paneGrew(a, b) {
     if (!a || !b) return false;
-    if (a.cmd !== undefined || b.cmd !== undefined) return a.name === b.name && a.cmd === b.cmd;
+    if (a.cmd !== undefined || b.cmd !== undefined) return a.id === b.id && a.name === b.name && a.cmd === b.cmd;
     return a.role === b.role && typeof a.text === "string" && typeof b.text === "string" && b.text.indexOf(a.text) === 0;
   }
   // how many items the old list lost from its start (the new one is its
-  // rest, and perhaps more after), from their keys: every item the two
-  // share alike — but the old list's last, which may be the same item
-  // grown (paneGrew) — and -1 when they do not line up
+  // rest, and perhaps more after): every item the two share is the same —
+  // alike, or grown (paneGrew: a result came, a reply streamed on) — and
+  // -1 when they do not line up
   function paneShift(ok, nk, oi, ni) {
     for (var d = 0; d < ok.length; d++) {
       var same = true;
       for (var j = 0; j + d < ok.length && j < nk.length; j++) {
-        if (ok[j + d] !== nk[j] && !(j + d === ok.length - 1 && paneGrew(oi[j + d], ni[j]))) { same = false; break; }
+        if (ok[j + d] !== nk[j] && !paneGrew(oi[j + d], ni[j])) { same = false; break; }
       }
       if (same) return d;
     }
@@ -1615,13 +1615,16 @@
           return;
         }
         if (c.matches(".body")) {
-          if (c.textContent.trim()) it.msgs.push({ role: role, html: role === "user" ? null : c.innerHTML, text: c.textContent });
+          // (its text as written, when the page kept it: markdown
+          // rendered may lose what a reply streaming on still has)
+          if (c.textContent.trim()) it.msgs.push({ role: role, html: role === "user" ? null : c.innerHTML, text: c.dataset.raw !== undefined ? c.dataset.raw : c.textContent });
           return;
         }
         if (c.matches(".toolcall")) {
           // (an API session: the call here, its result a tool message after
           // — matched by the call's id, else in order)
           var t = paneCall(txt(c.querySelector("b")).split("· ").slice(1).join("· ") || "?", txt(c.querySelector("code")), null, false);
+          if (c.dataset.id) t.id = c.dataset.id;
           it.tools.push(t); calls.push(t); if (c.dataset.id) byId[c.dataset.id] = t; return;
         }
         if (c.matches("details.fold")) {
@@ -1659,7 +1662,7 @@
         // to it elsewhere is not taken for it; else by its content, the
         // nearest; else where it was)
         var ok = pane.keys[k], key = ok[at], d = paneShift(ok, nk, old, it[k]), best = -1;
-        if (d >= 0 && at - d >= 0 && at - d < n && nk[at - d] === key) best = at - d;
+        if (d >= 0 && at - d >= 0 && at - d < n && (nk[at - d] === key || paneGrew(old[at], it[k][at - d]))) best = at - d;
         else for (var j = 0; j < n; j++) if (nk[j] === key && (best < 0 || Math.abs(j - at) < Math.abs(best - at))) best = j;
         pane.idx[k] = best >= 0 ? best : Math.min(at, n - 1);
       }
