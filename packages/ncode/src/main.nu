@@ -1417,16 +1417,27 @@ $ `stdlib/core/option.nu`
         // cmd.exe: "…" around the rest, and each % outside the quotes as
         // ^% ("…"^%"…"): the caret escapes the % and the quote after it
         // opens the next part, and two %s anywhere in the line have a "
-        // and a ^ between them — no variable has that name, nothing expands
+        // and a ^ between them — no variable has that name, nothing expands.
+        // The program's argv (CommandLineToArgvW): backslashes right before
+        // a quote ncode writes are doubled, a quote in the value is \".
         : String q ( string_from `"` )
+        : ~ i bs 0
         : ~ i j 0
         ~ < j ( string_len t ) {
             : i c ( string_get t j )
-            ? == c 37 { ( string_push_str q `"^%"` ) } {
-                ? == c 34 { ( string_push_str q `""` ) } { ( string_push_char q c ) }
+            ? == c 92 { = bs + bs 1 } {
+                : i nb ? | == c 34 == c 37 * bs 2 bs
+                : ~ i r 0
+                ~ < r nb { ( string_push_char q 92 ) = r + r 1 }
+                = bs 0
+                ? == c 37 { ( string_push_str q `"^%"` ) } {
+                    ? == c 34 { ( string_push_str q `\"` ) } { ( string_push_char q c ) }
+                }
             }
             = j + j 1
         }
+        : ~ i r 0
+        ~ < r * bs 2 { ( string_push_char q 92 ) = r + r 1 }
         ( string_push_str q `"` )
         ^ q
     } {}
