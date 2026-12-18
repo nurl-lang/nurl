@@ -183,6 +183,19 @@ probe = """<script>
   paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); rec("d.before", g("sppos").textContent);
   api([{ role: "user", content: "QQ" }, { role: "assistant", content: "AA" }, { role: "user", content: "QQQ" }, { role: "assistant", content: "AAA" }], 0); paneScan();
   rec("d.after", g("sppos").textContent + " " + flat(g("spbody")));
+  // [Q,A,X,Y,X,Y], the first X browsed to; the client drops Q and A:
+  // the second X carries its number now, but not its neighbours
+  api([{ role: "user", content: "Q" }, { role: "assistant", content: "A" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }], 0); apiCur = 7; paneScan();
+  paneTab("msgs"); paneGo(-2); paneGo(1); paneGo(1); rec("n.before", g("sppos").textContent);
+  api([{ role: "user", content: "X" }, { role: "assistant", content: "Y" }, { role: "user", content: "X" }, { role: "assistant", content: "Y" }], 0); paneScan();
+  rec("n.after", g("sppos").textContent);
+  // a box scrolled down stays so when the item moves up (the oldest gone),
+  // and starts at the top when another item takes the place
+  var big = []; for (var q = 0; q < 300; q++) big.push("line " + q);
+  api([{ role: "user", content: "old" }, { role: "assistant", content: big.join(NL) }, { role: "user", content: "next" }], 0); apiCur = 8; paneScan();
+  paneTab("msgs"); paneGo(-2); paneGo(1); var sb = g("spbody").querySelector(".sbox"); sb.scrollTop = 500; var st0 = sb.scrollTop;
+  api([{ role: "assistant", content: big.join(NL) }, { role: "user", content: "next" }], 1); paneScan();
+  rec("s.kept", g("sppos").textContent + " " + (g("spbody").querySelector(".sbox").scrollTop === st0 && st0 > 0));
   apiCur = null;
   // another conversation: its newest
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
@@ -257,6 +270,9 @@ want "k.after=3 / 4" "… stays the second Q when the history is replaced by a s
 want "k.dropped=1 / 2" "… and when the oldest two are dropped (by the server's message numbers)"
 want "d.before=3 / 6" "a client's history: QQ browsed to …"
 want "d.after=1 / 4 YouQQ" "… stays QQ when the client drops the first turn itself (numbers reused: checked)"
+want "n.before=3 / 6" "[Q,A,X,Y,X,Y], the first X browsed to …"
+want "n.after=1 / 4" "… stays that X when the client drops Q and A (a reused number's neighbours checked)"
+want "s.kept=1 / 2 true" "a box scrolled down stays so when its item moves up"
 want "i.before=2 / 3" "pending calls alike without ids, C2 browsed to …"
 want "i.after=1 / 2" "… stays C2 when the oldest is dropped"
 want "f.a=Command · t{   \"k\": 1 }OutputFIRST" "a result in order takes A …"
