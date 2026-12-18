@@ -159,8 +159,10 @@ $ `stdlib/core/slice.nu`
                 T _ → {}
                 F e → { ( nurl_eprintln ( string_data e ) ) ^ @ ?String { F } }
             }
-            // (a qwen4exp model's MTP file comes along: its drafts)
+            // (a qwen4exp model's MTP file comes along: its drafts; and the
+            // repository's vision projector: the images it is sent)
             ( __nl_fetch_mtp arg p )
+            ( __nl_fetch_mmproj arg p )
             ^ @ ?String { T p }
         }
         F e → { ( nurl_eprintln ( string_data e ) ) ^ @ ?String { F } }
@@ -245,6 +247,25 @@ $ `stdlib/core/slice.nu`
         T _p → {}
         F e → {
             : String em ( string_from `nurllama: the MTP file did not download (the model runs without its drafts): ` )
+            ( string_push_str em ( string_data e ) )
+            ( nurl_eprintln ( string_data em ) )
+        }
+    }
+}
+
+// Pull the vision projector the repository of a model fetched from `ref`
+// keeps for it (sidecar.nu: nl_mmproj_ref) — a failure said, the model
+// usable without it (it reads no images then).
+@ __nl_fetch_mmproj s ref String path → v {
+    : String vref ( nl_mmproj_ref ref path )
+    ? == ( string_len vref ) 0 { ^ } {}
+    : String msg ( string_from `nurllama: fetching its vision projector too: ` )
+    ( string_push_str msg ( string_data vref ) )
+    ( nurl_eprintln ( string_data msg ) )
+    ?? ( hub_get ( string_data vref ) ) {
+        T _p → {}
+        F e → {
+            : String em ( string_from `nurllama: the vision projector did not download (the model runs, but sees no images): ` )
             ( string_push_str em ( string_data e ) )
             ( nurl_eprintln ( string_data em ) )
         }

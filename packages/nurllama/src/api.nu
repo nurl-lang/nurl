@@ -470,8 +470,9 @@ $ `deps/hub/src/hub.nu`
 // The vision projector (mmproj) for model `name` at `path`, if there is
 // one: NURLLAMA_MMPROJ (a file, or `off`); an mmproj*.gguf beside the model
 // file; or, for a model in hub's cache, one of the same repository and
-// revision cached there (sidecar.nu). Of several, the widest: BF16, F16,
-// F32, the rest.
+// revision cached there (sidecar.nu) — fetched from it first when the
+// repository keeps one and none is cached. Of several, the widest: BF16,
+// F16, F32, the rest.
 @ __api_mmproj s name String path inout String disp → ?String {
     ?? ( env_get `NURLLAMA_MMPROJ` ) {
         T v → {
@@ -485,6 +486,24 @@ $ `deps/hub/src/hub.nu`
             ^ @ ?String { F }
         }
         F → {}
+    }
+    ?? ( nl_sidecar name path `mmproj` disp ) { T f → { ^ @ ?String { T f } } F → {} }
+    // (none at hand, and the model is a repository's: the projector it
+    // keeps for it — at its root, for a repository of several
+    // quantisations — fetched now, once; the model runs without it if not)
+    : String vref ( nl_mmproj_ref name path )
+    ? == ( string_len vref ) 0 { ^ @ ?String { F } } {}
+    : String vm ( string_from `fetching its vision projector: ` )
+    ( string_push_str vm ( string_data vref ) )
+    ( weblog ( string_data vm ) )
+    ?? ( hub_get ( string_data vref ) ) {
+        T _p → {}
+        F e → {
+            : String ve ( string_from `the vision projector did not download (the model runs, but sees no images): ` )
+            ( string_push_str ve ( string_data e ) )
+            ( weblog ( string_data ve ) )
+            ^ @ ?String { F }
+        }
     }
     ^ ( nl_sidecar name path `mmproj` disp )
 }
@@ -4642,6 +4661,21 @@ $ `deps/hub/src/hub.nu`
                         : String me ( string_from `the MTP file did not download (the model runs without its drafts): ` )
                         ( string_push_str me ( string_data e ) )
                         ( weblog ( string_data me ) )
+                    }
+                }
+            } {}
+            // … and the repository's vision projector (the images it sees)
+            : String vref ( nl_mmproj_ref ( string_data ref ) fpath )
+            ? > ( string_len vref ) 0 {
+                : String vm ( string_from `downloading its vision projector: ` )
+                ( string_push_str vm ( string_data vref ) )
+                ( weblog ( string_data vm ) )
+                ?? ( hub_get ( string_data vref ) ) {
+                    T _p → { ( weblog `vision projector downloaded` ) }
+                    F e → {
+                        : String ve ( string_from `the vision projector did not download (the model runs, but sees no images): ` )
+                        ( string_push_str ve ( string_data e ) )
+                        ( weblog ( string_data ve ) )
                     }
                 }
             } {}

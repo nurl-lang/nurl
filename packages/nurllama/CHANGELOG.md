@@ -22,6 +22,18 @@ Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
   the agent says it is idle. The engine's phase is model.nu's `LmStage`
   (`llm_stage`, `llm_abort_set`).
 
+### Fixed
+
+- **A model of a repository that keeps its vision projector at its root
+  sees images again** (AGORA-1352). A repository of several
+  quantisations (nokeepai/Qwen4-35B-A3B-Unbound-GGUF: `Q8_0/…`, `IQ4_XS/…`,
+  one `mmproj-BF16.gguf` at the top) was never given its projector: it was
+  looked for beside the model file and in hub's cache, never fetched, so an
+  image went unseen. Now, when none is at hand, the projector the
+  repository keeps for the model — in its folder first, then the folders
+  above it, the widest first — is fetched once as the model loads (and
+  with `serve REF` and the web UI's download), and the model reads images.
+
 ## [0.40.0] — 2026-12-18
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.

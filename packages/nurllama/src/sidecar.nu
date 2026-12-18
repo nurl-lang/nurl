@@ -19,6 +19,9 @@
 //                                                    file to pull with a
 //                                                    qwen4exp main file ("")
 //   ( nl_mtp_ref_sha ref path sha )       → String   and its sha256 (sha)
+//   ( nl_mmproj_ref ref path )            → String   the hub ref of the vision
+//                                                    projector to fetch with a
+//                                                    model ("" none / at hand)
 //   ( nl_sidecar_hex f )                  → String   a hub-cached sidecar's
 //                                                    digest ("" not one)
 
@@ -236,6 +239,69 @@ $ `model.nu`
         }
         F _e → { ^ ( string_new ) }
     }
+}
+
+// The hub ref of the vision projector to fetch with the model fetched from
+// `ref` (its sha256 in `sha`, "" unknown) — "" when one is at hand already
+// (nl_sidecar) or the repository has none: an mmproj*.gguf of the same
+// repository and revision, in the model's own folder first, then in the
+// folders above it (a repository of several quantisations keeps one
+// projector for all of them at its root), the widest of them first.
+@ nl_mmproj_ref_sha s ref String path inout String sha → String {
+    : HubRef hr ( hub_ref_parse ref )
+    ? | | . hr is_url == 0 ( string_len . hr repo ) == 0 ( string_len . hr subpath ) { ^ ( string_new ) } {}
+    : ~ String have ( string_new )
+    ?? ( nl_sidecar ref path `mmproj` have ) { T _f → { ^ ( string_new ) } F → {} }
+    : String mdir ( __sc_dir ( string_data . hr subpath ) )
+    ?? ( hub_hf_tree hr ) {
+        T files → {
+            : ~ String best ( string_new )
+            : ~ i rank 99
+            : ~ i k 0
+            ~ < k ( vec_len [HubFile] files ) {
+                : String fp ( string_clone . ( vec_at [HubFile] files k ) path )
+                : String fb ( path_basename ( string_data fp ) )
+                ? ( __sc_is `mmproj` ( string_data fb ) ) {
+                    : String fd ( __sc_dir ( string_data fp ) )
+                    // (its own folder; else one above it; never a sibling's)
+                    : i far ? ( nurl_str_eq ( string_data fd ) ( string_data mdir ) ) 0 ? ( __sc_above ( string_data fd ) ( string_data mdir ) ) 10 -1
+                    ? >= far 0 {
+                        : i r + ( __sc_rank `mmproj` ( string_data fb ) ) far
+                        ? < r rank { = rank r = best fp = sha ( string_clone . ( vec_at [HubFile] files k ) sha ) } {}
+                    } {}
+                } {}
+                = k + k 1
+            }
+            ? == ( string_len best ) 0 { ^ ( string_new ) } {}
+            : String out ( string_clone . hr repo )
+            ( string_push_char out 64 )
+            ( string_push_str out ( string_data . hr rev ) )
+            ( string_push_char out 47 )
+            ( string_push_str out ( string_data best ) )
+            ^ out
+        }
+        F _e → { ^ ( string_new ) }
+    }
+}
+
+@ nl_mmproj_ref s ref String path → String {
+    : ~ String sha ( string_new )
+    ^ ( nl_mmproj_ref_sha ref path sha )
+}
+
+// A repository path's folder ("" at its root).
+@ __sc_dir s p → String {
+    : String d ( path_dirname p )
+    ? | ( nurl_str_eq ( string_data d ) `.` ) ( nurl_str_eq ( string_data d ) `/` ) { ^ ( string_new ) } {}
+    ^ d
+}
+
+// Whether folder `a` holds folder `b` (the root holds every one).
+@ __sc_above s a s b → b {
+    ? == 0 ( nurl_str_len a ) { ^ T } {}
+    : String pre ( string_from a )
+    ( string_push_char pre 47 )
+    ^ != 0 ( nurl_str_starts b ( string_data pre ) )
 }
 
 // `mtp-<stem>-` for main file `fb` (<stem>-<quant>.gguf); "" for a name
