@@ -258,8 +258,8 @@ $ `stdlib/core/option.nu`
     i vision
     String req_err
     // the flags that ran it, as `ncode … --resume ID` takes them again
-    // (__again_flags)
-    String again
+    // (__again_flags; F: they cannot be written for the shell safely)
+    ? String again
     // the system prompt's template this conversation started with
     // (__prompt_template): a compression keeps it, /clear reads it anew
     String tmpl
@@ -1419,19 +1419,20 @@ $ `stdlib/core/option.nu`
         // opens the next part, and two %s anywhere in the line have a "
         // and a ^ between them — no variable has that name, nothing expands.
         // The program's argv (CommandLineToArgvW): backslashes right before
-        // a quote ncode writes are doubled, a quote in the value is \".
+        // a quote ncode writes are doubled. (A value with a quote in it is
+        // not written at all: __again_flags.)
         : String q ( string_from `"` )
         : ~ i bs 0
         : ~ i j 0
         ~ < j ( string_len t ) {
             : i c ( string_get t j )
             ? == c 92 { = bs + bs 1 } {
-                : i nb ? | == c 34 == c 37 * bs 2 bs
+                : i nb ? == c 37 * bs 2 bs
                 : ~ i r 0
                 ~ < r nb { ( string_push_char q 92 ) = r + r 1 }
                 = bs 0
                 ? == c 37 { ( string_push_str q `"^%"` ) } {
-                    ? == c 34 { ( string_push_str q `\"` ) } { ( string_push_char q c ) }
+                    ( string_push_char q c )
                 }
             }
             = j + j 1
@@ -1450,7 +1451,7 @@ $ `stdlib/core/option.nu`
 // The flags this run was given that `--resume` should be given again —
 // where the model is and how ncode may act — not those of this run only
 // (-p, --image, --continue, --resume, --remote).
-@ __again_flags ArgParser p → String {
+@ __again_flags ArgParser p → ?String {
     : String a ( string_new )
     : ( Vec s ) bools ( vec_new [s] )
     ( vec_push [s] bools `dangerously-skip-permissions` )
@@ -1478,6 +1479,10 @@ $ `stdlib/core/option.nu`
         : s f ( vec_at [s] vals k )
         ?? ( args_value p f ) {
             T v → {
+                // (cmd.exe takes every " as the start or end of a quoted
+                // part, whatever is before it: a value with one cannot be
+                // written so that what follows it is safe)
+                ? & ( on_windows ) ( string_contains v `"` ) { ^ @ ?String { F } } {}
                 ( string_push_str a ` --` )
                 ( string_push_str a f )
                 ( string_push_str a ` ` )
@@ -1487,7 +1492,7 @@ $ `stdlib/core/option.nu`
         }
         = k + k 1
     }
-    ^ a
+    ^ @ ?String { T a }
 }
 
 // The command that takes this conversation up again with the same flags
@@ -1496,9 +1501,16 @@ $ `stdlib/core/option.nu`
     ? | | ! . . ss cfg save_sessions == ( string_len . ss sid ) 0 . ss save_bad { ^ ( string_new ) } {}
     ? & <= ( vec_len [Json] . ss msgs ) 1 == ( string_len . ss summary ) 0 { ^ ( string_new ) } {}
     : String l ( string_from `ncode` )
-    ( string_push_str l ( string_data . ss again ) )
+    ?? . ss again {
+        T a → { ( string_push_str l ( string_data a ) ) }
+        F → {}
+    }
     ( string_push_str l ` --resume ` )
     ( string_push_str l ( string_data . ss sid ) )
+    ?? . ss again {
+        T _ → {}
+        F → { ( string_push_str l `\n(this run's other flags left out: one of their values holds a ", which cmd.exe would not read as written)` ) }
+    }
     ^ l
 }
 
