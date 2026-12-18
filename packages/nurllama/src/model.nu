@@ -1241,52 +1241,104 @@ $ `stdlib/core/slice.nu`
     ^ ( __lm_xc_sync_at m )
 }
 
+// The context's buffers for `cap` positions, each made anew with the rows
+// its present one holds copied in — all of them, or none (the device would
+// not hold one, or a copy failed: what was made is let go).
+@ __lm_ctx_try inout LlmImpl m i cap → ( Vec GkBuf ) {
+    : ( Vec GkBuf ) nbs ( vec_new [GkBuf] )
+    : ~ i k 0
+    ~ < k ( vec_len [i] . m ctxkind ) {
+        : GkBuf old ( __lm_ctx_get m k )
+        : GkBuf nb ( gk_dbuf_new . m kit ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap ) GK_F32 )
+        ? & ( gk_buf_ok nb ) ( gk_dbuf_copy . m kit ( gk_buf_view nb 0 ( gk_buf_len old ) ) old ) {
+            ( vec_push [GkBuf] nbs nb )
+        } {
+            ( vec_clear [GkBuf] nbs )
+            ^ nbs
+        }
+        = k + k 1
+    }
+    ^ nbs
+}
+
+// The expert cache's slots that fit in `free` bytes of the device (a tenth,
+// at least 512 MiB, kept back), no more than `want`.
+@ __lm_xc_fit inout LlmImpl m i free i want → i {
+    : i per + + ( vec_at [i] . . m xc stride 0 ) ( vec_at [i] . . m xc stride 1 ) ( vec_at [i] . . m xc stride 2 )
+    : i margin ? > / free 10 536870912 / free 10 536870912
+    : i fit ? & > per 0 > free margin / - free margin per 0
+    ^ ? < fit want fit want
+}
+
 // The context's buffers holding positions through `need` − 1: under a
-// growing context, ctx_cap doubled (up to n_ctx) when it is short. Its
-// buffers are made anew, larger, each with the rows it held copied in;
-// the expert cache gives its memory for them and comes back in what is left
-// (its experts load again as steps ask for them), and the kept plans go —
-// they hold the old buffers' addresses. F when even the fewest slots a step
-// needs do not fit beside them.
+// growing context, ctx_cap doubled (up to n_ctx) when it is short, or — when
+// that does not fit — just `need`. The expert cache gives its memory up; the
+// buffers are made anew, larger, with their rows copied in, and take the old
+// ones' places only when all were made and the cache's fewest slots still
+// fit beside them; the cache then comes back in what is left (its experts
+// load again as steps ask for them). The kept plans go (they hold the old
+// addresses). F, the context as it was and the cache back, when even `need`
+// positions do not fit.
 @ __lm_ctx_ensure inout LlmImpl m i need → b {
     ? | ! . m ctx_grow <= need . m ctx_cap { ^ T } {}
     : ~ i cap ? > * . m ctx_cap 2 need * . m ctx_cap 2 need
     ? > cap . m n_ctx { = cap . m n_ctx } {}
+    ? > need cap { ^ F } {}
     : b _s ( gk_sync . m kit )
     ( vec_clear [LmPlan] . m plans )
     : b xon . . m xc on
     : i slots0 ? xon . . m xc slots 0
+    : i floor * + LM_MTP_MAX 1 . m n_expert_used
     : ( Vec i ) gts ( vec_new [i] )
     : ~ i p 0
     ~ & xon < p ( vec_len [LkW] . . m xc poolw ) { ( vec_push [i] gts . ( vec_at [LkW] . . m xc poolw p ) gt ) = p + p 1 }
     ? xon { ( __lm_xc_release m ) } {}
-    : ~ b ok T
-    : ~ i k 0
-    ~ & ok < k ( vec_len [i] . m ctxkind ) {
-        : GkBuf old ( __lm_ctx_get m k )
-        : i nf ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap )
-        : GkBuf nb ( gk_dbuf_new . m kit nf GK_F32 )
-        ? ( gk_buf_ok nb ) {
-            = ok ( gk_dbuf_copy . m kit ( gk_buf_view nb 0 ( gk_buf_len old ) ) old )
-            = . m dev_bytes + . m dev_bytes * 4 - ( gk_buf_len nb ) ( gk_buf_len old )
-            ( __lm_ctx_put m k nb )
-        } { = ok F }
+    : ~ b grown F
+    : ~ b more T
+    ~ & more ! grown {
+        : ( Vec GkBuf ) nbs ( __lm_ctx_try m cap )
         ( gk_pool_release . m kit )
-        = k + k 1
+        ? == ( vec_len [GkBuf] nbs ) ( vec_len [i] . m ctxkind ) {
+            : ~ i oldf 0
+            : ~ i newf 0
+            : ~ i k 0
+            ~ < k ( vec_len [GkBuf] nbs ) {
+                : GkBuf o ( __lm_ctx_get m k )
+                = oldf + oldf ( gk_buf_len o )
+                = newf + newf ( gk_buf_len ( vec_at [GkBuf] nbs k ) )
+                = k + k 1
+            }
+            // the old buffers go when the new ones take their places
+            ? | ! xon >= ( __lm_xc_fit m + ( __lm_mem_free m ) * 4 oldf floor ) floor {
+                = k 0
+                ~ < k ( vec_len [GkBuf] nbs ) {
+                    ( __lm_ctx_put m k ( mem_dup ( vec_at [GkBuf] nbs k ) ) )
+                    = k + k 1
+                }
+                = . m dev_bytes + . m dev_bytes * 4 - newf oldf
+                = . m ctx_cap cap
+                = grown T
+            } {}
+        } {}
+        ? grown {} { ? > cap need { = cap need } { = more F } }
     }
-    ? ok { = . m ctx_cap cap } {}
+    ( gk_pool_release . m kit )
     // the cache in what is left — as many slots as before, or as fit
     ? xon {
-        : i per + + ( vec_at [i] . . m xc stride 0 ) ( vec_at [i] . . m xc stride 1 ) ( vec_at [i] . . m xc stride 2 )
-        : i free ( __lm_mem_free m )
-        : i margin ? > / free 10 536870912 / free 10 536870912
-        : i fit ? > per 0 / - free margin per 0
-        : i slots ? < fit slots0 fit slots0
-        : i floor * + LM_MTP_MAX 1 . m n_expert_used
-        ? < slots floor { ^ F } {}
-        ? ( __lm_xc_rebuild m slots gts ) {} { ^ F }
+        : i slots ( __lm_xc_fit m ( __lm_mem_free m ) slots0 )
+        : ~ b back & >= slots floor ( __lm_xc_rebuild m slots gts )
+        ? back {} {
+            // (part of it made: let that go, try the fewest)
+            ( __lm_xc_release m )
+            = back ( __lm_xc_rebuild m floor gts )
+        }
+        ? back {} {
+            ( __lm_xc_release m )
+            = . m alloc_failed T
+            ^ F
+        }
     } {}
-    ? ( __lm_verbose ) {
+    ? & grown ( __lm_verbose ) {
         : String gm ( string_from `[nurllama] context grown to ` )
         ( string_push_int gm . m ctx_cap )
         ( string_push_str gm ` positions` )
@@ -1297,7 +1349,7 @@ $ `stdlib/core/slice.nu`
         } {}
         ( nurl_eprintln ( string_data gm ) )
     } {}
-    ^ ok
+    ^ grown
 }
 
 // The same, filled from host bytes (`bytes` holds at least nfloats*4).
