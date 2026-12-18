@@ -2,6 +2,17 @@
 
 All notable changes to this package are documented here.
 
+## [0.6.1] — 2026-12-18
+
+Requires NURL 0.100.0.
+
+### Changed
+
+- A `/remote` session's tool events carry the call whole — its `name` and
+  `args` beside the transcript's one-line `call` — so a browser can show
+  a command complete (nurllama 0.40.0's side panel: every line of a
+  multi-line `run_command`, arguments past 160 characters) (AGORA-1350).
+
 ## [0.6.0] — 2026-12-18
 
 Requires NURL 0.100.0.

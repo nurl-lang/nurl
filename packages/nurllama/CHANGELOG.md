@@ -18,8 +18,13 @@ Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
   the arguments) over its output, each in its own scrolling box; a failed
   one is marked. The panel still hides (Hide, the bar's **Panel** button —
   "Log" before — or L), resizes, and remembers its tab. The log's unread
-  count runs while another tab is shown. `tests/webui_pane_test.sh` checks
-  it in headless Chrome.
+  count runs while another tab is shown. An API session's tool results are
+  matched to their calls by `tool_call_id`, a failed one (its result
+  begins "Error: ") is marked ✗ in the conversation and the panel; an
+  ncode session's command is shown whole (ncode 0.6.1 sends it); another
+  conversation opens on its newest, and an item browsed to stays itself
+  when the items before it change. `tests/webui_pane_test.sh` checks it
+  in headless Chrome.
 
 ## [0.39.1] — 2026-12-18
 

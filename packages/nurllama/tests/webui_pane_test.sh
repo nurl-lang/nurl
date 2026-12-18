@@ -60,6 +60,33 @@ probe = """<script>
   rec("tools.boxes", bx.length);
   rec("tools.scroll", getComputedStyle(bx[0]).overflowY + "," + getComputedStyle(bx[1]).overflowY);
   paneTab("log"); rec("log", g("loglines").style.display + "|" + g("spbody").style.display + "|" + g("spnav").style.display);
+  // the review's cases, in a conversation of their own
+  g("chat").innerHTML = ""; cur = 7;
+  var a1 = addMsg("assistant");
+  toolBox(a1, { id: "A", function: { name: "read_file", arguments: JSON.stringify({ path: "a" }) } });
+  toolBox(a1, { id: "B", function: { name: "read_file", arguments: JSON.stringify({ path: "b" }) } });
+  apiMsg({ role: "tool", tool_call_id: "B", content: "OUT-B" });
+  apiMsg({ role: "tool", tool_call_id: "A", content: "Error: boom" });
+  var a2 = addMsg("assistant");
+  toolBox(a2, { id: "C", function: { name: "deploy", arguments: JSON.stringify({ command: "make", target: "staging" }) } });
+  remEv({ t: "tool", call: "run_command(echo one)", name: "run_command", args: JSON.stringify({ command: "echo one" + NL + "echo two" }), text: "one", output: "one" + NL + "two", error: false });
+  var a3 = addMsg("assistant"); var rf = toolFold(a3, "run_command", JSON.stringify({ command: "true" }));
+  paneTab("tools");
+  rec("r.view", pane.idx.tools + 1 + "/" + pane.items.tools.length);
+  paneGo(-2); rec("r.A", flat(g("spbody")));
+  paneGo(1); rec("r.B", flat(g("spbody")));
+  paneGo(1); rec("r.C", flat(g("spbody")));
+  paneGo(1); rec("r.remote", g("spbody").querySelectorAll(".stext")[0].textContent);
+  paneGo(1); rec("r.running", flat(g("spbody")));
+  toolDone(rf, "(failed…)", true); paneScan(); rec("r.done", flat(g("spbody")));
+  // an item browsed to stays itself when one before it goes
+  paneGo(-2); paneGo(1); paneGo(1); paneGo(1); var before = flat(g("spbody"));
+  g("chat").removeChild(a2.parentNode); paneScan();
+  rec("r.kept", flat(g("spbody")) === before ? "same" : "moved: " + flat(g("spbody")));
+  // another conversation: its newest
+  paneGo(-2); g("chat").innerHTML = ""; cur = 8;
+  var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
+  rec("r.other", g("sppos").textContent);
   var pre = document.createElement("pre"); pre.id = "probe"; pre.style.display = "none"; pre.textContent = R.join(NL); document.body.appendChild(pre);
 })();
 </script>
@@ -95,5 +122,14 @@ done
 want "tools.boxes=2" "a tool call is two boxes"
 want "tools.scroll=auto,auto" "… each scrolls on its own"
 want "log=|none|none" "Log: the log, not the item view"
+want "r.A=Command · read_file{   \"path\": \"a\" }✗ Output (failed)boom" "API results matched by call id (B, A): A's failure is A's, marked"
+want "r.B=Command · read_file{   \"path\": \"b\" }OutputOUT-B" "… and B's output is B's"
+want "r.C=Command · deploy{   \"command\": \"make\",   \"target\": \"staging\" }Output(no result yet)" "another tool's \"command\": its arguments whole"
+want "r.remote=echo one
+echo two" "an ncode session's command whole, all its lines"
+want "r.running=Command · run_commandtrueOutput(running…)" "a running call's output …"
+want "r.done=Command · run_commandtrue✗ Output (failed)(failed…)" "… drawn again when its result comes (the same length)"
+want "r.kept=same" "an item browsed to stays itself when one before it goes"
+want "r.other=3 / 3" "another conversation opens on its newest"
 [ "$FAILS" = 0 ] && { echo "webui_pane_test: PASS"; exit 0; }
 echo "webui_pane_test: $FAILS failure(s)"; exit 1

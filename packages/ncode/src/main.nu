@@ -31,7 +31,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.6.0` }
+@ VERSION → s { ^ `0.6.1` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -813,7 +813,7 @@ $ `stdlib/core/option.nu`
     ( nurl_print `\n` )
     ( flush )
     // arguments the model wrote: a JSON object, or nothing
-    : String src ? == ( string_len raw ) 0 ( string_from `{}` ) raw
+    : String src ? == ( string_len raw ) 0 ( string_from `{}` ) ( string_clone raw )
     : ToolOut out ?? ( json_parse ( string_data src ) ) {
         T a → {
             : ?ToolOut iout ? ( nurl_str_eq ( string_data name ) `read_file` ) ( __read_image ss a ) @ ?ToolOut { F }
@@ -839,7 +839,7 @@ $ `stdlib/core/option.nu`
     ? ( remote_on ) {
         : String full ( string_from ( string_data . out text ) )
         : String cut ? > ( string_len full ) 8000 ( string_substr full 0 8000 ) full
-        ( remote_tool ( string_data callln ) ( string_data rline ) ( string_data cut ) . out is_error )
+        ( remote_tool ( string_data callln ) ( string_data name ) ( string_data raw ) ( string_data rline ) ( string_data cut ) . out is_error )
     } {}
     : String body ? . out is_error ( string_from `Error: ` ) ( string_new )
     ( string_push_str body ( string_data . out text ) )
@@ -1975,8 +1975,31 @@ $ `stdlib/core/option.nu`
     ^ key
 }
 
-// The call a tool result answers (`id`), as the transcript shows it,
-// found in the replies before message `at`.
+// The call a tool result answers (`id`), found in the replies before
+// message `at` (F: none).
+@ __call_tc ( Vec Json ) msgs i at String id → ?Json {
+    : ~ i k - at 1
+    ~ > k 0 {
+        : Json m ( vec_at [Json] msgs k )
+        ?? ( json_obj_get m `tool_calls` ) {
+            T tcs → {
+                : ~ i j 0
+                ~ < j ( json_arr_len tcs ) {
+                    ?? ( json_arr_get tcs j ) {
+                        T tc → { ? != 0 ( nurl_str_eq ( openai_call_id tc ) ( string_data id ) ) { ^ @ ?Json { T ( json_clone tc ) } } {} }
+                        F → {}
+                    }
+                    = j + j 1
+                }
+            }
+            F → {}
+        }
+        = k - k 1
+    }
+    ^ @ ?Json { F }
+}
+
+// … as the transcript shows it.
 @ __call_of ( Vec Json ) msgs i at String id → String {
     : ~ i k - at 1
     ~ > k 0 {
@@ -2019,11 +2042,18 @@ $ `stdlib/core/option.nu`
             ? > ( string_len said ) 0 { ( remote_reply ( string_data said ) `` ) } {}
         } {}
         ? != 0 ( nurl_str_eq r `tool` ) {
-            : String callln ( __call_of . ss msgs k ( saved_str m `tool_call_id` ) )
+            : String tid ( saved_str m `tool_call_id` )
+            : String callln ( __call_of . ss msgs k tid )
+            : ~ String cname ( string_new )
+            : ~ String cargs ( string_new )
+            ?? ( __call_tc . ss msgs k tid ) {
+                T tc → { = cname ( string_from ( openai_call_name tc ) ) = cargs ( string_from ( openai_call_args tc ) ) }
+                F → {}
+            }
             : b err ( string_starts_with content `Error: ` )
             : String out ? err ( string_substr content 7 - ( string_len content ) 7 ) content
             : String cut ? > ( string_len out ) 8000 ( string_substr out 0 8000 ) ( string_clone out )
-            ( remote_tool ( string_data callln ) ( string_data ( __result_line ( string_data out ) ) ) ( string_data cut ) err )
+            ( remote_tool ( string_data callln ) ( string_data cname ) ( string_data cargs ) ( string_data ( __result_line ( string_data out ) ) ) ( string_data cut ) err )
         } {}
         = k + k 1
     }
