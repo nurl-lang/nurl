@@ -9168,13 +9168,20 @@ $ `coreir.nu`
     ? | < j 0 ! ( __vhas m q j ) { ^ -1 } {}
     ? ! ( __sw ( __name m q ) `__closure_` ) { ^ ? < j ( __np m q ) j -1 } {}
     ? != ( __vkind m q j ) 0 { ^ -1 } {}
+    // (the declared variables in the order of their `v` lines, as
+    // paramIds filters them: the cost is theirs, whatever the ids are;
+    // review of #3020)
+    : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m q ) )
+    : i nv ( vec_len [CoreVar] . fn vars )
     : ~ i n 0
-    : ~ i i 0
-    ~ < i j {
-        ? & ( __vhas m q i ) == ( __vkind m q i ) 0 { = n + n 1 } {}
-        = i + i 1
+    : ~ i z 0
+    ~ < z nv {
+        : CoreVar v ( vec_at [CoreVar] . fn vars z )
+        ? == . v id j { ^ n } {}
+        ? == . v kind 0 { = n + n 1 } {}
+        = z + z 1
     }
-    ^ n
+    ^ -1
 }
 
 @ __code_call_pairs TlMod m i q i nq → ( Vec i ) {
