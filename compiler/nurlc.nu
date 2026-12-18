@@ -22142,7 +22142,9 @@ unsafe @ eng_byte s w i k → i {
 // no destructor - wherever it gives one (its summary's replaces of `k`,
 // none through `*`)? Then a borrowed argument loses nothing to it: the new
 // value is written in the argument's own slot, and the old one owned
-// nothing its owner would release again.
+// nothing its owner would release again. A new number in a part of it
+// releases nothing either, as `sm_releases_in` reads it: it neither
+// stops the rule nor is the replace the rule is about.
 @ sm_replaces_only_owning_nothing i sm i k i op → b {
     : i ne ( sm_n sm SM_EFFECTS )
     : i oty ( eng_ty_of op )
@@ -22153,8 +22155,10 @@ unsafe @ eng_byte s w i k → i {
         ? & == ( tp_at t 3 0 ) k == ( tp_at t 3 2 ) EF_REPLACE {
             ? ! ( eng_path_no_star ( tp_at t 3 1 ) ) { ^ F } {}
             : i ty ( eng_ty_at oty ( tp_at t 3 1 ) )
-            ? | == ty ET_NONE ! & == ( et_kind ty ) EK_NAMED ! ( et_flag ty ETF_DROPS ) { ^ F } {}
-            = any T
+            ? | == ty ET_NONE != ( et_kind ty ) EK_SCALAR {
+                ? | == ty ET_NONE ! & == ( et_kind ty ) EK_NAMED ! ( et_flag ty ETF_DROPS ) { ^ F } {}
+                = any T
+            } {}
         } {}
         = e + e 1
     }
