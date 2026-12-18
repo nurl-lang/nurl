@@ -10,5 +10,5 @@
 - **nurl-cert 0.10.0 certifies match arms with a guard, a literal payload or an or-pattern** (AGORA-1339, for AGORA-1187).
   - A marked arm is a choice between it and the arms after it for its variant. A guarded arm's guard lines may only read: a number computed, a payload that is a number.
   - A match's default arm now runs in place, where a variant's arms may all fail, instead of after the chain behind a flag. With the flag, a function ending in such a match, every arm returning, had a path with no result, and the checker refused it.
-  - A default that holds a match of its own and would run in several places still runs once after the chain. Walking it at every place would walk its nested defaults once per place, level by level.
+  - On an enum of numbers the match is a choice among the arms some variant may run, each walked once, the default too. On a data enum, a default holding a match of its own that runs in several places still runs once after the chain, and an or-pattern of several variants whose body holds a match is refused, so no body is walked once per variant at every level.
   - C.Elab mirrors both rules; `elab_parity` reports 0 differences over 564 programs.

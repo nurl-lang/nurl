@@ -6431,6 +6431,24 @@ def candsOf (c : Ctx) (arms : List (List W × List Item)) (nm : W) : Option (Lis
       let (bs, cl) ← candsOf c r nm
       pure (b' :: bs, cl)
 
+/-- (AGORA-1339) The indices of variant `nm`'s arms, as `candsOf` takes them:
+    in order, up to the first nothing more decides. -/
+def candIdx (arms : List (List W × List Item)) (nm : W) (i : Nat := 0) : List Nat :=
+  match arms with
+  | [] => []
+  | (a, _) :: r =>
+    let (ps, mk) := armPats a
+    if !ps.contains nm then candIdx r nm (i + 1)
+    else if mk == 0 then [i]
+    else i :: candIdx r nm (i + 1)
+
+/-- (AGORA-1339) The arms some variant may run (`candIdx`), each once, in
+    arm order, with the first variant that runs it. -/
+def reachArms (names : List W) (arms : List (List W × List Item)) : List (Nat × Nat) :=
+  let per := names.map (candIdx arms)
+  (List.range arms.length).filterMap fun x =>
+    (per.zipIdx.find? (fun e => e.1.contains x)).map fun e => (x, e.2)
+
 mutual
 /-- (AGORA-1339) Does an item hold a match, at any depth? -/
 def Item.hasMat : Item → Bool
@@ -6480,6 +6498,10 @@ def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
   let nv := vs.length
   let names := vs.map (·.1)
   if !armsOK names arms then M.fail
+  -- (AGORA-1339) an or-pattern's body is walked for each variant it names,
+  -- under that variant's test: one holding a match would walk the arms
+  -- inside it as many times over, level by level (the translator's rule)
+  if arms.any (fun a => (armPats a.1).1.length > 1 && itemsHasMat a.2) then M.fail
   let cs ← M.lift (names.mapM (candsOf c arms))
   let dflt := dfltOf arms
   let missing := cs.any (!·.2)
@@ -6556,9 +6578,9 @@ def goImatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
 
 /-- (AGORA-1305) A match on an enum whose variants carry nothing (the
     translator's plain enum, `__plain_enum`, frame 18 with a negative `mv`):
-    as `goDmatch` walks a data enum's, each variant's arms in variant order
-    and the default where they may all fail, but the model does not
-    track the tag, so the arms nest in a chain of choices (`.ite .any`),
+    the model does not track the tag, so the arms some variant may run
+    (`reachArms`), each once in arm order, and the default where a
+    variant's arms may all fail, nest in a chain of choices (`.ite .any`),
     the chain's variables made and left unread. -/
 def goPmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (List W × List Item))
     (y : Nat) (names : List W) : M Stmt := do
@@ -6568,24 +6590,23 @@ def goPmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
   let dflt := dfltOf arms
   let missing := cs.any (!·.2)
   if missing && dflt.isNone then M.fail
-  let inPlace := dfltInPlace cs dflt
   let mv := c.var y
   let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
-  let fl ← (if missing && !inPlace then M.fresh else pure 0)
   let vq : List Nat := mv :: chain
   let c' := { c with mch := (y, vq, none) :: c.mch }
-  let lv ← cs.zipIdx.mapM fun ((l, cl), q) => do
-    let ts ← l.mapM fun b => g { c with mch := (y, vq, some q) :: c.mch } true b .skip
-    let ts ← (if cl then pure ts else if inPlace then do
-      let d ← g c' true (dflt.getD []) .skip
-      pure (ts ++ [d])
-      else pure (ts ++ [.assign fl (.expr (.lit 1))]))
-    pure (candChain ts)
-  let tm : Stmt := match lv.reverse with
-    | last :: init => init.foldl (fun acc t => .ite .any t acc) last
-    | [] => .skip
-  let dt ← (if missing && !inPlace then g c' true (dflt.getD []) .skip else pure .skip)
-  let tm : Stmt := if missing && !inPlace then .letv fl (.expr (.lit 0)) (.seq tm (.ite (.var fl) dt .skip)) else tm
+  -- (AGORA-1339) the model does not track the tag, so the match is a choice
+  -- among the arms some variant may run, each walked once (an or-pattern's
+  -- body, a guarded arm's), and the default, once, where a variant's arms
+  -- may all fail: the paths of the per-variant chains, with no arm walked
+  -- twice
+  let ts ← (reachArms names arms).mapM fun (x, q) => do
+    let (a, b) ← M.lift (arms[x]?)
+    let b' ← M.lift (if (armPats a).2 == 2 then guardBody c b else some b)
+    g { c with mch := (y, vq, some q) :: c.mch } true b' .skip
+  let ts ← (if missing then do
+    let d ← g c' true (dflt.getD []) .skip
+    pure (ts ++ [d]) else pure ts)
+  let tm := candChain ts
   let r ← g c false rest tail
   pure (seqS tm r)
 

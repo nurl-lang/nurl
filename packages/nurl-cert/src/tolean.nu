@@ -7424,6 +7424,14 @@ $ `coreir.nu`
                     }
                     ? & und | | != q - na 1 != np 1 > ( vec_at [i] arm_m q ) 0 { ^ @ !b String { F ( __u m p `a match arm after its _ arm` ) } } {}
                     ? und { = da q } {}
+                    // (a data enum's or-pattern body is walked for each
+                    // variant it names, under that variant's test: one
+                    // holding a match would walk the arms inside it as many
+                    // times over, level by level. C.Elab's goDmatch)
+                    ? & >= mdk0 0 > np 1 {
+                        : ~ i zl ( vec_at [i] arm_a q )
+                        ~ < zl ( vec_at [i] arm_b q ) { ? ( __eq ( __ls_word m p ls zl b 0 ) `match` ) { ^ @ !b String { F ( __u m p `a match arm of several variants holding a match` ) } } {} = zl + zl 1 }
+                    } {}
                     = q + q 1
                 }
             } {}
@@ -7437,6 +7445,12 @@ $ `coreir.nu`
             : ~ ( Vec i ) cm ( vec_new [i] )
             : ~ b missing F
             : ~ i places 0
+            // (each arm's first variant that may run it, -1 for none, and
+            // its mark)
+            : ( Vec i ) rx ( vec_new [i] )
+            : ( Vec i ) gmx ( vec_new [i] )
+            = q 0
+            ~ < q na { ( vec_push [i] rx -1 ) ( vec_push [i] gmx 0 ) = q + q 1 }
             = q 0
             ~ < q nv {
                 : ~ b closed F
@@ -7463,6 +7477,7 @@ $ `coreir.nu`
                             = gm + 2 ( vec_at [i] ls gi )
                         } {}
                         ( vec_push [i] cv q ) ( vec_push [i] cx x ) ( vec_push [i] cm ? == mk 0 0 gm )
+                        ? < ( vec_at [i] rx x ) 0 { ( vec_put [i] rx x q ) ( vec_put [i] gmx x ? == mk 0 0 gm ) } {}
                         ? == mk 0 { = closed T } {}
                     } {}
                     = x + x 1
@@ -7485,7 +7500,25 @@ $ `coreir.nu`
             // the chain sets says so, as before AGORA-1339: C.Elab's
             // dfltInPlace)
             : ~ b inpl T
-            ? & > places 1 >= da 0 {
+            // (AGORA-1339) an enum of numbers: the model does not track the
+            // tag, so the match is a choice among the arms some variant may
+            // run, each walked once in arm order, then the default, once,
+            // where a variant's arms may all fail (C.Elab's goPmatch,
+            // reachArms)
+            : b punion & >= msk 0 ! imat
+            ? punion {
+                : ( Vec i ) cv2 ( vec_new [i] )
+                : ( Vec i ) cx2 ( vec_new [i] )
+                : ( Vec i ) cm2 ( vec_new [i] )
+                = q 0
+                ~ < q na {
+                    ? >= ( vec_at [i] rx q ) 0 { ( vec_push [i] cv2 ( vec_at [i] rx q ) ) ( vec_push [i] cx2 q ) ( vec_push [i] cm2 ( vec_at [i] gmx q ) ) } {}
+                    = q + q 1
+                }
+                ? missing { ( vec_push [i] cv2 -1 ) ( vec_push [i] cx2 da ) ( vec_push [i] cm2 0 ) } {}
+                = cv cv2 = cx cx2 = cm cm2
+            } {}
+            ? & & ! punion > places 1 >= da 0 {
                 : ~ i z ( vec_at [i] arm_a da )
                 ~ < z ( vec_at [i] arm_b da ) { ? ( __eq ( __ls_word m p ls z b 0 ) `match` ) { = inpl F } {} = z + z 1 }
             } {}
@@ -8122,12 +8155,13 @@ $ `coreir.nu`
         }
         : ~ String tm ( string_new )
         ? < mv 0 {
-            // (an enum of variants that carry nothing, or numbers alone:
-            // each arm one of the choices, in variant order)
-            = tm ( string_clone ( vec_at [String] lv - nv 1 ) )
-            = q - nv 2
+            // (an enum of variants that carry nothing, or numbers alone, or
+            // a number: each arm walked one of the choices, in the order
+            // walked, AGORA-1339; C.Elab's goPmatch, goImatch)
+            = tm ( string_clone ( vec_at [String] got - no 1 ) )
+            = q - no 2
             ~ >= q 0 {
-                = tm ( __f2 `(.ite .any % %)` ( string_data ( vec_at [String] lv q ) ) ( string_data tm ) )
+                = tm ( __f2 `(.ite .any % %)` ( string_data ( vec_at [String] got q ) ) ( string_data tm ) )
                 = q - q 1
             }
         } {

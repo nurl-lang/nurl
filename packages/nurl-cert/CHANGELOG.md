@@ -19,7 +19,9 @@ Requires NURL 0.104.0: its nurlc writes a guarded match arm's guard as an `if` a
 
 - **A match's default arm runs in place, where a variant's arms may all fail** (AGORA-1339).
   - **Before.** The default ran after the chain of tests, where a flag the chain set said so. The checker saw a path past the match on which the flag said no arm ran. A function that ended in such a match, with every arm returning, had no result on that path, and `fnOK2B`'s `resEndB` refused it.
-  - **Now.** The default is walked again at each place it runs, with no flag, and the function keeps its result on every path. When it would run in several places and holds a match of its own, it still runs once after the chain behind the flag (`dfltInPlace`). Walking such a default at every place would also walk the defaults nested in it once per place, level by level, an exponential term.
+  - **Now.** The default is walked again at each place it runs, with no flag, and the function keeps its result on every path.
+  - On an enum of numbers, whose tag the model does not track, the match is a choice among the arms some variant may run, each walked once (`reachArms`), with the default once where a variant's arms may all fail. An or-pattern's body is walked once too.
+  - On a data enum, the tag tests need each variant's arms in place. There, a default that holds a match of its own and runs in several places still runs once after the chain behind the flag (`dfltInPlace`), and an or-pattern of several variants whose body holds a match is refused. Walking those once per variant would walk the matches inside them once per variant too, level by level.
   - The new test, `tests/match_arms_guarded_literal_or_and_default.nu`, has every function proved, a data enum owning a `String` among them.
   - `translate` costs the same as before over h3_server, dchannel and mcp_echo_server_http (within 2,000 instructions of 10⁹), and its output is identical on 41 examples but one: jira_manager, which is unsupported either way and now names another reason.
 - **The interpreter takes `=` after an arm's patterns as it takes `?`**: an arm it does not run (AGORA-1339).
