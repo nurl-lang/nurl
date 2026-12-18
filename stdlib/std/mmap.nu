@@ -113,15 +113,27 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 // clamped to the mapping, its start rounded down to 64 KiB (page-aligned on
 // every platform), and where there is no such advice (Windows, wasm) or no
 // mapping (a buffer, already in memory) nothing happens.
-unsafe @ mapped_willneed MappedFile m i off i n → v {
+//
+// Safe, both this and mapped_dontneed: the advice reaches only a mapping
+// (a buffer's heap pages are never advised), only inside it (the range is
+// clamped), and the mapping is read-only and private — never written, so
+// dropping a page loses nothing a read can tell from the file's own bytes
+// (formal/B/Mmap.lean: mfAdvise_read). No argument makes either touch memory
+// it does not own.
+@ mapped_willneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
     : i adv ( posix_const `MADV_WILLNEED` )
     ? < adv 0 { ^ } {}
+    // (no sum that can overflow: the start inside the mapping first, the
+    // length then held to what is left of it)
+    ? | < n 1 >= off . x n { ^ } {}
+    // (a start before the mapping: what of [off, off + n) is inside it)
+    : i n1 ? < off 0 + n off n
+    ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
+    : i hi ? > n1 - . x n lo0 . x n + lo0 n1
     : i lo - lo0 % lo0 65536
-    : i hi0 + off n
-    : i hi ? > hi0 . x n . x n hi0
     ? <= hi lo { ^ } {}
     : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
 }
@@ -134,14 +146,21 @@ unsafe @ mapped_willneed MappedFile m i off i n → v {
 // mapping and narrowed to the whole 64 KiB granules inside it, so no byte
 // outside it is dropped; where there is no such advice or no mapping nothing
 // happens.
-unsafe @ mapped_dontneed MappedFile m i off i n → v {
+@ mapped_dontneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
     : i adv ( posix_const `MADV_DONTNEED` )
     ? < adv 0 { ^ } {}
+    // (no sum that can overflow: the start inside the mapping first, the
+    // length then held to what is left of it; rounding up stays within
+    // 64 KiB of a start inside the mapping)
+    ? | < n 1 >= off . x n { ^ } {}
+    // (a start before the mapping: what of [off, off + n) is inside it)
+    : i n1 ? < off 0 + n off n
+    ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
+    : i hi0 ? > n1 - . x n lo0 . x n + lo0 n1
     : i lo ? == % lo0 65536 0 lo0 + - lo0 % lo0 65536 65536
-    : i hi0 ? > + off n . x n . x n + off n
     : i hi ? == hi0 . x n hi0 - hi0 % hi0 65536
     ? <= hi lo { ^ } {}
     : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
