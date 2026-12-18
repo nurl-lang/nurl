@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.2] — 2026-12-18
+
+Requires NURL 0.73.0 and gpu 0.19.2.
+
+### Added
+
+- **Growable buffers** (`gk_vbuf_new`, `gk_vbuf_commit`, `gk_vbuf_trim`,
+  `gk_vbuf_committed`, `gk_vbuf_is`, AGORA-1341): a `GkBuf` over a
+  `gpu_vmm` reservation — up to `n` elements, the first committed ones
+  backed, its address fixed while they grow and shrink; its block goes back
+  with the reservation, not to the kit's pool. `gk_vbuf_new` is `unsafe`
+  with the contract `gk_buf_view_as` has: the caller vouches that nothing
+  reaches past what it committed.
+
 ## [0.13.1] — 2026-12-07
 
 ### Fixed

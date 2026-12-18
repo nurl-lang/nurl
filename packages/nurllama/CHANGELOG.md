@@ -2,6 +2,36 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.39.0] — 2026-12-18
+
+Requires NURL 0.104.0, gpu 0.19.2, gpukit 0.13.2 and gguf 0.7.1.
+
+### Added
+
+- **A context that grows** (AGORA-1341): a model whose routed experts go
+  through the expert cache (one CUDA device, f16 or quantised KV rows)
+  with `--ctx max` (`"ctx": -1`, the server's default) reserves its whole
+  window — Qwen4-35B-A3B's 1 048 576 positions — and backs the first 8192;
+  a longer sequence doubles what is backed (`__lm_ctx_ensure`), and where
+  the device has no memory left the expert cache gives up slots from its
+  end. The KV cache, QSA's keys and the MTP block's cache are growable
+  buffers (gpukit `gk_vbuf_*`): their addresses never move, so the kept
+  plans and their CUDA graphs stay valid as they grow. The window went
+  from 32 768 positions to the model's own while more experts stay on the
+  device at the start (5356 against 5289 on an RTX 4090); a 47 352-token
+  prompt grows it to 65 536 (4687 experts left), prefills in 89 s
+  (94.8 s with a fixed 65 536-position context) and gives the same text.
+
+### Performance
+
+- **The model file's pages leave the resident set once on the device**:
+  each uploaded weight (not the token and PLE tables the host reads every
+  evaluation) and each streamed expert after its batch is copied
+  (`gguf_tensor_dontneed`). Qwen4-35B-A3B Q8_0: 23.7 GB → 3.1 GB peak RSS,
+  prefill and decode unchanged (pp2048 1560–1578, tg128 67–69 tok/s). An
+  earlier try that let go of the whole file, the tables included, cost
+  decode 30 % and was dropped.
+
 ## [0.38.0] — 2026-12-18
 
 Requires NURL 0.104.0 (`mapped_willneed`) and gguf 0.7.0.

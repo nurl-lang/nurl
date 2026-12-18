@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 32, of which 26 hold raw code; with at least one named function: 30; with none: 2.
-- **Functions in those files**: 1424; named in `formal/B/`: 279.
+- **Functions in those files**: 1425; named in `formal/B/`: 281.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -41,7 +41,7 @@ function has no model at all.
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
-| `stdlib/std/mmap.nu` | yes | 11 | 10 | 1 |
+| `stdlib/std/mmap.nu` | yes | 12 | 12 | 0 |
 | `stdlib/std/net.nu` | yes | 152 | 8 | 144 |
 | `stdlib/std/pfile.nu` | yes | 19 | 4 | 15 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
@@ -181,9 +181,9 @@ Not named: `__mlkem_params`, `mlkem_ek_len`, `mlkem_dk_len`, `mlkem_ct_len`, `__
 
 ## `stdlib/std/mmap.nu`
 
-Named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_ptr`.
+Named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_willneed`, `mapped_dontneed`, `mapped_ptr`.
 
-Not named: `mapped_willneed`.
+Not named: none.
 
 ## `stdlib/std/net.nu`
 

@@ -207,6 +207,83 @@ raw @ gk_buf_wrap i dptr i n i dtype → GkBuf { ^ @ GkBuf { dptr n dtype ( __gk
 
 // ── Lifecycle ─────────────────────────────────────────────────────────
 
+// ── growable buffers (gpu_vmm_*) ───────────────────────────────────
+//
+// A buffer of up to `n` elements whose address never moves while what is
+// backed of it grows (gk_vbuf_commit) and shrinks (gk_vbuf_trim): views of
+// it, recorded launches and CUDA graphs over it stay valid. Only its first
+// committed elements may be read or written. Chunks of at least `chunk`
+// bytes. None (gk_buf_none) off CUDA: the caller sizes a plain buffer.
+// unsafe: the handle says `n` elements, but only the committed ones are
+// backed — the caller vouches that nothing (a view's length, a kernel's
+// range) reaches past what it committed, as gk_buf_view_as's caller
+// vouches for the range it names. There is no safe form: a buffer whose
+// length followed its commits would move every view and recorded launch.
+unsafe @ gk_vbuf_new GpuKit h i n i dtype i chunk → GkBuf {
+    ? & ( _gk_ok h ) > n 0 {} { ^ ( gk_buf_none dtype ) }
+    ? ( _gk_census h ) { ^ ( gk_buf_none dtype ) } {}
+    : i bytes ( _gk_p2 n ( _gk_esz dtype ) )
+    ? < bytes 1 { ^ ( gk_buf_none dtype ) } {}
+    ?? ( gpu_vmm_reserve ( gk_gpu h ) bytes chunk ) {
+        T v → {
+            : i dptr ( gpu_vmm_ptr v )
+            ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) ( vec_new [u] ) @ ?GpuVmm { T v } } ) } } }
+        }
+        F → { ^ ( gk_buf_none dtype ) }
+    }
+}
+
+// Is `b` (a view of) a growable buffer?
+@ gk_vbuf_is GkBuf b → b {
+    ?? . b mem {
+        T m → { ?? . ( arc_get [GkMemImpl] . m a ) vmm { T _v → { ^ T } F → { ^ F } } }
+        F → { ^ F }
+    }
+}
+
+// Back at least the first `n` elements of the growable buffer `b` was
+// made as (b may be a view: counted from the buffer's start). F when the
+// device has no memory for them (or `b` is not growable).
+@ gk_vbuf_commit GkBuf b i n → b {
+    ?? . b mem {
+        T m → {
+            : GkMemImpl x ( arc_get [GkMemImpl] . m a )
+            : i nb ( _gk_p2 n ( _gk_esz . b dtype ) )
+            ? < nb 0 { ^ F } {}
+            // (the view's offset added: a sum that wraps commits nothing)
+            : i tot + - . b dptr . x dptr nb
+            ? < tot nb { ^ F } {}
+            ?? . x vmm { T v → { ^ ( gpu_vmm_commit v tot ) } F → { ^ F } }
+        }
+        F → { ^ F }
+    }
+}
+
+// Give back what is backed past the first `n` elements (whole chunks). The
+// device must be done with them.
+@ gk_vbuf_trim GkBuf b i n → v {
+    ?? . b mem {
+        T m → {
+            : GkMemImpl x ( arc_get [GkMemImpl] . m a )
+            // (an element count whose bytes overflow trims nothing)
+            : i nb ( _gk_p2 n ( _gk_esz . b dtype ) )
+            ? < nb 0 { ^ } {}
+            : i tot + - . b dptr . x dptr nb
+            ? < tot nb { ^ } {}
+            ?? . x vmm { T v → { ( gpu_vmm_trim v tot ) } F → {} }
+        }
+        F → {}
+    }
+}
+
+// How many bytes of the buffer `b` is a view of are backed.
+@ gk_vbuf_committed GkBuf b → i {
+    ?? . b mem {
+        T m → { ?? . ( arc_get [GkMemImpl] . m a ) vmm { T v → { ^ ( gpu_vmm_committed v ) } F → { ^ 0 } } }
+        F → { ^ 0 }
+    }
+}
+
 @ gk_dbuf_new GpuKit h i n i dtype → GkBuf {
     ? & ( _gk_ok h ) > n 0 {} { ^ ( gk_buf_none dtype ) }
     ? ( _gk_census h ) { ^ ( __gk_census_buf h n dtype ) } {}
@@ -234,14 +311,14 @@ unsafe @ __gk_census_buf GpuKit h i n i dtype → GkBuf {
     ? < bytes 1 { ^ ( gk_buf_none dtype ) } {}
     : ( Vec u ) host ( vec_zeroed [u] bytes )
     : i dptr # i ( vec_data [u] host )
-    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) host } ) } } }
+    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) host @ ?GpuVmm { F } } ) } } }
 }
 
 // The GkBuf over the pool block at `dptr`, `n` elements of `dtype`, that
 // gk_dbuf_new just took for it: its owner gives the block back to `h`'s
 // pool.
 unsafe @ __gk_owned_buf GpuKit h i dptr i n i dtype → GkBuf {
-    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) ( vec_new [u] ) } ) } } }
+    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) ( vec_new [u] ) @ ?GpuVmm { F } } ) } } }
 }
 
 // A block of `bytes` for a new buffer — a block this size an earlier

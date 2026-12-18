@@ -11241,6 +11241,9 @@ static long long nurl__native_constant_scan(const char *name) {
 #  ifdef MADV_WILLNEED
     if (strcmp(name, "MADV_WILLNEED")   == 0) return MADV_WILLNEED;
 #  endif
+#  ifdef MADV_DONTNEED
+    if (strcmp(name, "MADV_DONTNEED")   == 0) return MADV_DONTNEED;
+#  endif
     /* Linux-only: pre-fault a file mapping in one kernel pass rather than
      * one page fault at a time. Absent (-1) elsewhere; callers OR it in
      * only when it is known. */

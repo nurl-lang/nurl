@@ -825,6 +825,19 @@ $ `stdlib/std/set.nu`
     ( mapped_willneed . g file + + . g data_off . t offset off n )
 }
 
+// Done with bytes [off, off + n) of tensor t in this process (copied to a
+// device): out of its resident set, still in the page cache (stdlib
+// mapped_dontneed).
+@ gguf_tensor_dontneed Gguf g__h GgufTensor t i off i n → v {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ? > . t part 0 {
+        : GgufImpl gp ( arc_get [GgufImpl] . ( vec_at [Gguf] . g more - . t part 1 ) a )
+        ( mapped_dontneed . gp file + + . gp data_off . t offset off n )
+        ^
+    } {}
+    ( mapped_dontneed . g file + + . g data_off . t offset off n )
+}
+
 // Their address, for a device upload. raw: the caller keeps `g__h` alive
 // while it is used; the length is t.nbytes (when ≥ 0).
 raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {

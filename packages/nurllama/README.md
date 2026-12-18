@@ -522,11 +522,17 @@ The cache takes what is free once the rest is up (less a margin) — the
 context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s
 config) on one device, with no cache size set by
 `NURLLAMA_EXPERT_CACHE` or `NURLLAMA_EXPERT_SLOTS`, a model whose
-experts, whole, would leave less than 4096
-positions has its context reserved first, 32768 positions (or the
-model's own, if smaller), and the cache gets the rest; where that leaves
-too few slots, the context gives, down to 4096, and below that the load
-is refused. `nurllama serve` logs the split, for example `context 32768, experts
+experts, whole, would leave less than 4096 positions gets a **context
+that grows**: on CUDA (f16 or quantised KV rows) its whole window is
+reserved — Qwen4-35B-A3B's 1 048 576 positions — the first 8192 backed,
+and the cache gets the rest; a longer sequence doubles what is backed,
+the cache giving up slots from its end where the device has no memory
+left. The KV cache and its companions are growable buffers whose
+addresses never move (gpukit's `gk_vbuf_*` over CUDA virtual memory), so
+nothing is copied and no kept plan is rebuilt as they grow. Elsewhere the
+context is reserved first, 32768 positions (or the model's own, if
+smaller), and the cache gets the rest; where that leaves too few slots,
+the context gives, down to 4096, and below that the load is refused. `nurllama serve` logs the split, for example `context 32768, experts
 7375/10240 on the device` for a 35B-A3B Q6_K on a 24 GB card. A cache
 size set by hand keeps it: the context is then what is left beside it.
 `NURLLAMA_EXPERT_CACHE` (MiB) or `NURLLAMA_EXPERT_SLOTS` (experts) sets it,

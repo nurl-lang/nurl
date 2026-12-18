@@ -409,6 +409,53 @@ unsafe @ test_detmath → v {
     ( check == same n `a kernel's double exp and log equal float_exp / float_log bit for bit` )
 }
 
+// ── growable device memory (gpu_vmm_*) ────────────────────────────
+// A reservation's address never moves while what backs it grows and
+// shrinks: bytes written before a commit read back after it and after a
+// trim of what came later; a commit past the reservation is refused.
+unsafe @ test_vmm → v {
+    ( nurl_print `[vmm]\n` )
+    ? <= ( gpu_device_count ) 0 { ( nurl_print `  skip (no CUDA device)\n` ) ^ {} } {}
+    : Gpu g ( gpu_open 0 )
+    ? ! ( gpu_ok g ) { ( check F `open device 0` ) ^ {} } {}
+    // (CUDA's: the CPU backend — NURL_GPU=cpu, or no NVRTC — has none)
+    ? ( gpu_is_cpu ) { ( nurl_print `  skip (CPU backend)\n` ) ^ {} } {}
+    ?? ( gpu_vmm_reserve g 67108864 8388608 ) {
+        T v → {
+            : i va ( gpu_vmm_ptr v )
+            ( check & != va 0 >= ( gpu_vmm_reserved v ) 67108864 `reserve 64 MiB` )
+            ( check == ( gpu_vmm_committed v ) 0 `nothing committed at first` )
+            ( check ( gpu_vmm_commit v 1000000 ) `commit 1 MB (a chunk)` )
+            : i ch ( gpu_vmm_committed v )
+            ( check >= ch 1000000 `the first chunk is backed` )
+            : i n 1024
+            : GpuHost h ( gpu_host_alloc * n 4 )
+            : ~ i k 0
+            ~ < k n { ( gpu_host_set_f32 h k # f k ) = k + k 1 }
+            : i _u ( gpu_upload ( gpu_buffer_view g va * n 4 ) ( gpu_host_ptr h ) )
+            ( check ( gpu_vmm_commit v * 3 ch ) `grow to three chunks` )
+            ( check == ( gpu_vmm_ptr v ) va `the address stays` )
+            : GpuHost h2 ( gpu_host_alloc * n 4 )
+            : i _d ( gpu_download ( gpu_host_ptr h2 ) ( gpu_buffer_view g va * n 4 ) )
+            : ~ b same T
+            = k 0
+            ~ < k n { ? == ( gpu_host_get_f32 h2 k ) # f k {} { = same F } = k + k 1 }
+            ( check same `bytes written before the growth read back after it` )
+            : i _w ( gpu_upload ( gpu_buffer_view g + va * 2 ch * n 4 ) ( gpu_host_ptr h ) )
+            ( gpu_vmm_trim v ch )
+            ( check == ( gpu_vmm_committed v ) ch `trim back to one chunk` )
+            : i _d2 ( gpu_download ( gpu_host_ptr h2 ) ( gpu_buffer_view g va * n 4 ) )
+            = same T
+            = k 0
+            ~ < k n { ? == ( gpu_host_get_f32 h2 k ) # f k {} { = same F } = k + k 1 }
+            ( check same `the first chunk survives the trim` )
+            ( check ! ( gpu_vmm_commit v + ( gpu_vmm_reserved v ) 1 ) `a commit past the reservation is refused` )
+            ( check ( gpu_vmm_commit v * 2 ch ) `commit again after a trim` )
+        }
+        F → { ( check F `reserve 64 MiB` ) }
+    }
+}
+
 @ main → i {
     ( test_args )
     ( test_device )
@@ -416,6 +463,7 @@ unsafe @ test_detmath → v {
     ( test_detmath )
     ( test_batch )
     ( test_release )
+    ( test_vmm )
     ? == g_fail 0 { ( nurl_print `\nALL PASS\n` ) ^ 0 }
     { ( nurl_print `\n` ) ( nurl_print ( nurl_str_int g_fail ) ) ( nurl_print ` FAILED\n` ) ^ 1 }
 }

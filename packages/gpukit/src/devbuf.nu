@@ -53,9 +53,16 @@ raw : GkBBuf {
 // pool it came from (held, so the kit — and its device — outlive it).
 // A census kit's block is `host` itself — bytes this owner holds, given
 // back to no pool.
-raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host }
+// A growable buffer's block is `vmm`'s reservation (gk_vbuf_new): it goes
+// back with the reservation, to no pool.
+raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host ? GpuVmm vmm }
 
-% Drop GkMemImpl { @ drop GkMemImpl x → v { ? == 0 ( vec_len [u] . x host ) { ( _gk_pool_give . x kit . x dptr ) } {} } }
+% Drop GkMemImpl {
+    @ drop GkMemImpl x → v {
+        ?? . x vmm { T _v → { ^ } F → {} }
+        ? == 0 ( vec_len [u] . x host ) { ( _gk_pool_give . x kit . x dptr ) } {}
+    }
+}
 
 : GkMem { ( Arc GkMemImpl ) a }
 
