@@ -529,14 +529,21 @@ prog.cert/
     function a `let … call f` calls, all of them words of those lines. A
     `sum` line with no name is kept (the reader refuses it), and so is one
     inside a function (a statement of its body, which `elabIR` refuses).
-  - A library function (its file starts with `stdlib/`) is left out of
-    the words whole, when Lean's reader (`C.Elab.readFns`) would accept
+  - A library function (its file starts with `stdlib/`) whose `fn` flags
+    say raw memory (bit 1) is left out of the words whole, when Lean's reader (`C.Elab.readFns`) would accept
     its records: its `fn` line's parameter count and each of its `v`
     lines. When it would not, its `fn`, `v` and `endfn` lines are
     printed, and the reader refuses the words as it refuses the whole IR.
-    The translator reads only the program's own functions' bodies, and
-    `elabIR` drops the library's by the same test before it reads
-    anything of them but those records, so it answers the same on the
+    Where the term reads library bodies (it assumes nothing), a library
+    function it takes in whose flags do not say raw memory (bit 1) is
+    printed whole, its statements too (`cert_words`'s `bodies`,
+    AGORA-1305, AGORA-1307).
+    The translator reads the program's own functions' bodies, and a
+    library function's body only where the term then assumes nothing
+    (AGORA-1305; a body whose foreign calls are all foreign functions of
+    numbers alone is whole, AGORA-1307). `elabIR` drops the other
+    library bodies by the same test before it reads anything of them
+    but those records, so it answers the same on the
     words as on every line (`tools/ncore/elab_parity.sh` compares the two
     over the corpus; the selftest over IRs the reader refuses).
     This came with nurl-cert 0.3.0: a 0.2.0 bundle with Elab.lean whose

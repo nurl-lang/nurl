@@ -1,5 +1,0 @@
-### Added
-
-- **F's equation for a body that makes more than one call to a function whose equation takes its store's blocks, or one after another call** (AGORA-1296). Two self-calls of a literal-binding recursive function are one such body. Since #2960 a callee's frame gives back the store's block bounds. `call_step_s` now proves a callee's premises from them (`call_bnd`, then `bnd_n` / `bnd_b`, which also take the caller's own `hsb` / `hids`). The refusals "a second call of a function whose equation takes its store's blocks" and "a call before the call of …" are gone, for the function's own call too. Probe `tools/ncore/certify/literal_in_a_function_that_calls_itself_twice.nu`: its equation is proved, 579 s and 8.2 GB. Over the whole `fmodel` corpus, 27 models and 20 equations prove, with 0 refused by the kernel and 27 binaries agreeing.
-
-  Still refused, with reasons not about bounds: a loop in a body that calls a literal-binding function (simp's rewrites through the loop's frame over the call's exceed its steps), and a literal bound in a branch of a function that calls itself (its panic case leaves a goal open).

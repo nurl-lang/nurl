@@ -933,8 +933,10 @@ the LLVM / C11 memory model rather than redefining it.
       `Arc` of a pair of a lock and a value of its payload's type shares
       (nurlc's `Arc<(Locked U, U)>`), so the types could not refuse the
       guard without refusing that `Arc`. `Ty.hasGuard` holds exactly where
-      an `rguard` occurs (a closure's type answers its class's `views`:
-      only an `any` closure may hold one), and `Ty.ok` refuses one in a
+      an `rguard` occurs (a closure's type answers its class's `views`, true
+      for `any` and `lent`; only an `any` closure may hold one, since
+      `Cross.Fits` asks a `lent` environment `Ty.lentEnv`, which holds
+      no guard), and `Ty.ok` refuses one in a
       lock's, a cell's (so a channel's) and an `Arc`'s payload, at any
       depth, so also in a global (whose type `GlobsOK` asks `Ty.ok` of;
       `Ty.sync` alone admits `arc (prod (rguard int) int)`), and
@@ -2169,7 +2171,8 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   nothing may call such a method, a consuming call, after which the
   binding is moved out and its frame runs nothing. Limits of this cut:
   the class holds no views and no cell shares and crosses nowhere (no
-  subsumption reaches it, `Cross.Le` asks the same `drops`; what crosses
+  subsumption reaches it, `Cross.Le` asks the same `tag`, so `dropd`, like
+  `lent`, relates only to itself; what crosses
   asks a type that owns no destructor value); no trait's object is of it
   (`TraitAt` asks receivers that are not `sink`, at a bound's class).
   Such a closure is CALLED by the lending rule (Agora #651), through its
@@ -3147,8 +3150,10 @@ stores carry static blocks, `F.SInv`, and are swept as A2's are,
 handed nurlc's copy (`__nurl_sinkstr`), which F's term makes a fresh text
 of the literal's bytes (`VRhs.text`, AGORA-1285); F.model does not yet
 model a function with a `sink` or `inout` parameter, so no model of such a
-program is claimed. A function whose straight-line body (no loop, no call of
-itself) binds one literal, or several, or copies one, or makes an empty `Vec` or calls a function (one that binds a literal too) beside one (AGORA-1296: each literal's sweep
+program is claimed. A function whose body binds one literal or several, copies one, makes an
+empty `Vec` or pushes to one beside one, binds one inside or beside a loop,
+calls itself, or calls a function (one that binds a literal too) beside one,
+once or more (AGORA-1296: each literal's sweep
 frees only its own block, `F.sweepL_view_alloc`, the store's blocks split
 at its next fresh address, `F.BlkSplit`), has its equation for every argument (AGORA-1283): it takes the store's blocks as premises,
 none at or above the next fresh address and none owning an address at or
@@ -3159,7 +3164,7 @@ code has its equation too (AGORA-1296): it takes the same premises and
 hands them on at the call, and after a call a bound the callee's frame
 gives of `nv` decides the caller's next step (`F.ite_lt_pos`; before it, an equation with a call was generated
 but not proved). Not yet: an
-equation for a function with a second such call, for a body with a fresh text beside a literal, or for one that binds a view of a buffer, a view of part of
+equation for a body with a fresh text beside a literal, or for one that binds a view of a buffer, a view of part of
 a text, a text's bytes compared or searched, a struct that holds
 a `Vec`. A certificate bundle states it with `nurl-cert certify
 --model` (`F.model`, `docs/dev/CERTIFICATE.md` §1c): Model.lean adds
@@ -3167,7 +3172,8 @@ a `Vec`. A certificate bundle states it with `nurl-cert certify
 and M.leak hold of the very program the model runs. Each function besides
 `main` whose parameters and result are numbers has its equation for every
 argument in its parameters' ranges, `model_<f>_eq`: a run of it from a
-store of its arguments that ends within `2 ^ 63` steps ends as its model
+store of its arguments that ends within `2 ^ 63` units of fuel (one a
+loop's round or a call, `F.step`) ends as its model
 says (`F.EndsAs`: a run out of fuel claims nothing). It rests on the
 function's body lemma `«f.body»`: from any store that holds its arguments
 at a base `b`, its result's slot empty and nothing above, its body's run
@@ -3182,10 +3188,11 @@ from `k`: its own call runs on less fuel). Not yet: an equation for a
 function with a loop that holds a call, a loop or a return, for one that
 calls one without an equation, or for one whose parameters are texts,
 structs, options or `Vec`s; mutual recursion (no model). Over that corpus
-12 equations are proved, 0 not proved: `gcd`, `lcm`, `collatz`,
-`fizzbuzz`, `reverse`, `digit_sum`, `palindrome` (loops and calls, 15–70 s
-each), and the recursive `fact`, `dsum`, `fib`, `pow`, `steps` (70–395 s
-each; a recursive body peels its fuel a step at a time). The harness bounds
+the equations of loops and calls (`gcd`, `collatz`, `palindrome`, …) and of
+recursive functions (`fact`, `fib`, `pow`, …) are proved; a recursive body
+peels its fuel one call at a time, since the evaluators spend fuel only at
+a loop's round and a call (AGORA-1296). The heaviest probes, too slow for
+the corpus, are in `tools/ncore/fmodel_heavy/`, run on demand. The harness bounds
 an equation at `FMODEL_EQ_TIMEOUT` seconds (900 by default). In CI it is
 120, so CI reports the recursive ones as not proved within that bound
 rather than gating on them. `tools/ncore/fmodel.sh` reports the generation

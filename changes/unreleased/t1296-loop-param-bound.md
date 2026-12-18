@@ -1,3 +1,0 @@
-### Fixed
-
-- **F's equation for a function whose loop is bounded by a parameter** (AGORA-1296). The rounds' theorem of such a loop (`«f.iter0»`) did not check: a round's bound checks on the function's variables (`if b + i < m.nv`) stayed undecided, and its simp ran out of steps. The generated loop relation now also states `b + nvars ≤ m.nv`, since every round's store holds all of the function's variables. The rounds' proof decides those checks with `F.ite_lt_pos` and `omega`, and runs with the body's simp budget. Probe `tools/ncore/certify/loop_bounded_by_a_parameter_in_a_function.nu`: its equation is proved. Over the whole `fmodel` corpus, 21 models and 14 equations prove, with 0 refused by the kernel and 21 binaries agreeing.

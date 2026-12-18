@@ -2190,8 +2190,9 @@ The guarantee rests on a surface that is trusted rather than checked:
   of a library file: a library function whose signature and body use no
   raw memory (no pointer type, no cast to anything but a number or a
   bool, no field or literal of a sealed representation, no call to a raw
-  primitive, a foreign function or a library internal, no global that
-  owns what it holds) is safe code, held to every rule a program's
+  primitive, a foreign function or a library internal that is not itself
+  safe code - a file-private helper whose body is safe is a safe call,
+  AGORA-1332 -, no global that owns what it holds) is safe code, held to every rule a program's
   function is (AGORA-1114). A library function that trusts its caller's
   pointer or length (`slice_from_raw`, `vec_borrow_raw`, `vec_set_len`,
   `nurl_str_at`, …) is `unsafe` to call (§6.2). Its storage — an
