@@ -6987,7 +6987,7 @@ $ `coreir.nu`
 // around the lines computing the guard and its `if` last (no else-arm, or
 // an empty one), the lines before it only reading: a `line`, a number
 // computed (`eval scalar`), a variant's payload bound where it is a number
-// (`let k payload …`). The position of that `if`, which the arm's walk
+// (`let k payload …`), its condition no field. The position of that `if`, which the arm's walk
 // takes as a `scope` (the guard true; false, those lines changed nothing,
 // and the arms after it decide); -1 otherwise. C.Elab's guardBody.
 @ __guard_if TlMod m i p ( Vec i ) ls i a i b → i {
@@ -6999,6 +6999,10 @@ $ `coreir.nu`
         : i r ( vec_at [i] ls l )
         : s w ( __lw m p r 0 )
         ? ( __eq w `if` ) {
+            // (its condition a computed number or a binding, not a field,
+            // whose read, checked live, the arm would leave out: C.Elab's
+            // guardBody)
+            ? ( __has ( __lw m p r 1 ) `/` ) { ^ -1 } {}
             : i t ( __block_of m p ls + l 1 e )
             : ~ i te t
             ? ( __eq ( __lw m p ( vec_at [i] ls t ) 0 ) `else` ) { = te ( __block_of m p ls + t 1 e ) ? != te + t 1 { ^ -1 } {} } {}

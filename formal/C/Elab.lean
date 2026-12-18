@@ -6401,8 +6401,8 @@ def guardPure (c : Ctx) : Item → Bool
   | _ => false
 
 /-- (AGORA-1339) A guarded arm's block, nurlc's `scope` around the lines
-    computing the guard and its `if` last (no else-arm), the lines only
-    reading (`guardPure`): where the guard holds, the arm is those lines
+    computing the guard and its `if` last (no else-arm) on no field, the
+    lines only reading (`guardPure`): where the guard holds, the arm is those lines
     and the `if`'s arm, a block of its own (the translator walks that `if`
     as a `scope`); where it does not, those lines changed nothing, and the
     arms after it decide, as the chain of `candsOf` takes them. -/
@@ -6410,7 +6410,10 @@ def guardBody (c : Ctx) (b : List Item) : Option (List Item) :=
   match b with
   | [.scope xs] =>
     match xs.reverse with
-    | .ite _ a [] :: prs => if prs.all (guardPure c) then some [.scope (prs.reverse ++ [.scope a])] else none
+    | .ite cw a [] :: prs =>
+      -- (its condition a computed number or a binding, not a field, whose
+      -- read, checked live, the arm would leave out: the translator's same)
+      if prs.all (guardPure c) && !hasSlash cw then some [.scope (prs.reverse ++ [.scope a])] else none
     | _ => none
   | _ => none
 
