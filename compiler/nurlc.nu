@@ -639,7 +639,7 @@ $ `stdlib/core/mem.nu`
 : i FX_LIT_TWICE 16777216  // a literal temporary naming one of its whole parameters more than once (check.py's lit_twice, AGORA-995)
 : i FX_CALL_TWICE 33554432  // a call's result whose callee names a parameter twice in a returned literal (check.py's call_twice, AGORA-995)
 : i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
-: ~ i g_fc_cap_loans 0  // the loans closures captured (a set)
+: ~ i g_fc_cap_n 0  // how many loans closures captured: g_el_cap's marks
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
 : ~ i g_fc_wbs 0  // while a call's effects are applied: the cursors it writes back into the slots they were read from (a set)
 : ~ i g_fc_walking 0  // the loans of the loops being walked (a set)
@@ -902,6 +902,7 @@ $ `stdlib/core/mem.nu`
 : ~ i g_eff_ix 0  // the element index of the place the next eng_effect is made on, where it was reached through a lend of one element (alias forwarding)
 : ~ i g_kill_ix 0  // …of the effect whose loans eng_kills is asked about
 : ~ i g_f_ix 0  // 1: this function made a loan with an element index
+: ~ i g_el_cap -1  // per loan: 1 if a closure captured it (counted in g_fc_cap_n)
 : ~ i g_el_rely -1  // per loan: 1 if an effect inside another element was found to leave it by its index (A2 typed its borrow `.innerAt n`, which a `realloc` ends)
 : ~ i g_kill_spared 0  // set by eng_kills when it left a loan by its element index
 : ~ i g_eff_edit 0  // 1 while the effects of a call that changes its argument as A2's `Edit` does are applied (__eng_ix_edit_callee)
@@ -14784,7 +14785,7 @@ unsafe @ eng_keep_fn → v {
     ( __ep_init )
     ? < g_fv_ty 0 {
         = g_fv_ty ( wv_new ) = g_fv_pidx ( wv_new ) = g_fp ( wv_new ) = g_fp_mode ( wv_new )
-        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new ) = g_el_idx ( wv_new ) = g_el_rely ( wv_new ) = g_el_rawf ( im_new ) = g_el_hand ( im_new ) = g_rf_born ( im_new ) = g_rf_lt ( im_new ) = g_rf_vt ( im_new ) = g_el_sib ( im_new )
+        = g_el ( wv_new ) = g_el_ix ( im_new ) = g_el_key ( wv_new ) = g_el_idx ( wv_new ) = g_el_rely ( wv_new ) = g_el_cap ( wv_new ) = g_el_rawf ( im_new ) = g_el_hand ( im_new ) = g_rf_born ( im_new ) = g_rf_lt ( im_new ) = g_rf_vt ( im_new ) = g_el_sib ( im_new )
     } {}
     ( eng_open f )
     ( eng_sq_reset )
@@ -14818,6 +14819,8 @@ unsafe @ eng_keep_fn → v {
     ( wv_trunc g_el 0 )
     ( wv_trunc g_el_idx 0 )
     ( wv_trunc g_el_rely 0 )
+    ( wv_trunc g_el_cap 0 )
+    = g_fc_cap_n 0
     = g_f_ix 0 = g_eff_ix 0 = g_kill_ix 0
     ( wv_drop g_el_ix )
     = g_el_ix ( im_new )
@@ -14913,6 +14916,21 @@ unsafe @ eng_keep_fn → v {
 
 @ el_rely i l → b { ^ != 0 ( wv_at g_el_rely l ) }
 
+// Did a closure capture loan `l`? (A mark on the loan, not a set of
+// them: the set was asked only this, and grew by a copy of itself for
+// each closure a function makes - O(n²) words for n closures, AGORA-1345.)
+@ el_cap i l → b {
+    ? == g_fc_cap_n 0 { ^ F } {}
+    ^ != 0 ( wv_at g_el_cap l )
+}
+
+// Loan `l` is one a closure captured.
+@ el_cap_add i l → v {
+    ? != 0 ( wv_at g_el_cap l ) { ^ } {}
+    ( wv_put g_el_cap l 1 )
+    = g_fc_cap_n + g_fc_cap_n 1
+}
+
 // The loan made under the key in g_el_key (the place and the kind added
 // to it here): its number, made if there is none.
 @ __el_keyed i place i kind → i {
@@ -14926,6 +14944,7 @@ unsafe @ eng_keep_fn → v {
     ( wv_push g_el place ) ( wv_push g_el kind ) ( wv_push g_el key )
     ( wv_push g_el_idx g_el_newidx )
     ( wv_push g_el_rely 0 )
+    ( wv_push g_el_cap 0 )
     ( im_put g_el_ix key + l 1 )
     // (the loans on one variable are chained: an effect on it looks at
     // those, not at every loan of the function)
@@ -15300,7 +15319,7 @@ unsafe @ eng_keep_fn → v {
     ? ( el_rely l ) { ( wv_put g_el_rely l2 1 ) } {}
     // (…and what a closure captured, or a loop walks, as `l` is: as
     // eng_loan_swap's)
-    ? ( sq_has g_fc_cap_loans l ) { = g_fc_cap_loans ( sq_add g_fc_cap_loans l2 ) } {}
+    ? ( el_cap l ) { ( el_cap_add l2 ) } {}
     ? ( sq_has g_fc_walking l ) { = g_fc_walking ( sq_add g_fc_walking l2 ) } {}
     ^ l2
 }
@@ -16782,7 +16801,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = v + v 1
     }
-    ? ( sq_has g_fc_cap_loans l ) { = g_fc_cap_loans ( sq_add g_fc_cap_loans l2 ) } {}
+    ? ( el_cap l ) { ( el_cap_add l2 ) } {}
     ? ( sq_has g_fc_walking l ) { = g_fc_walking ( sq_add g_fc_walking l2 ) } {}
     ^ out
 }
@@ -17512,7 +17531,7 @@ unsafe @ eng_byte s w i k → i {
     } {}
     : b pscalar & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE | sc ( eng_owns_nothing p )
     ? & == ( pl_var q ) ( pl_var p ) ( kills_paths eff ( pl_path p ) q KP_OF ( pl_path q ) k pscalar ) { ^ T } {}
-    ? & & & == eff EF_TAKE ( sq_has g_fc_cap_loans l ) == ( pl_var q ) ( pl_var p ) & ( ep_prefix ( pl_path q ) ( pl_path p ) ) != k LK_REF {
+    ? & & & == eff EF_TAKE ( el_cap l ) == ( pl_var q ) ( pl_var p ) & ( ep_prefix ( pl_path q ) ( pl_path p ) ) != k LK_REF {
         // (a closure that captured the value around the part taken may
         // read that part when it runs)
         ^ T
@@ -17931,6 +17950,74 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
+// A batch of more than LHO_SMALL loans is cut, before it joins the set,
+// to the loans some value of `st` still holds and those a loop walks:
+// what scope_end keeps of the set (only what some value still needs
+// stays ended). The rest no check reads - a finding is a value's use of
+// a loan it holds - and kept, they made the set one word longer for
+// each, and a new copy of it, at every effect until the scope ended. A
+// binding written once in each of n statements ends, at each write, the
+// loans of all the earlier ones: their holders were gone (a statement's
+// temporary, at its drop), the scope's end had cut them from the set, so
+// none was ended any more - O(n²) words in one function (AGORA-1345).
+// (A few are joined as they are: the walk over every value costs more.)
+@ __dd_keep_held i st → v {
+    ? <= g_dd_n LHO_SMALL { ^ } {}
+    ( __wv_sort g_dd_new )
+    // (each once: the walk marks a loan by its place in the batch)
+    : ~ i m 0
+    : ~ i k 0
+    ~ < k g_dd_n {
+        : i w ( wv_at g_dd_new k )
+        ? | == m 0 != w ( wv_at g_dd_new - m 1 ) { ( wv_put g_dd_new m w ) = m + m 1 } {}
+        = k + k 1
+    }
+    : i mark ( wv_new )
+    ( wv_fill mark m 0 )
+    : ~ i left m
+    = k 0
+    ~ < k m {
+        ? ( sq_has g_fc_walking ( wv_at g_dd_new k ) ) { ( wv_put mark k 1 ) = left - left 1 } {}
+        = k + k 1
+    }
+    : ~ i v 0
+    ~ & != left 0 < v ( st_nv st ) {
+        : i av ( st_av st v )
+        : b some ? | == av 0 == av g_av_none F | != ( av_loans av ) 0 != ( av_held av ) 0
+        ? some {
+            : ~ i mine - ( im_get g_av_all av 0 ) 1
+            ? < mine 0 {
+                = mine ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+                ( im_put g_av_all av + mine 1 )
+            } {}
+            : i mn ( sq_len mine )
+            : ~ i j 0
+            ~ < j mn {
+                // (found in the batch, which is ascending, by halving)
+                : i w ( sq_at mine j )
+                : ~ i lo 0
+                : ~ i hi m
+                ~ < lo hi {
+                    : i mid / + lo hi 2
+                    ? < ( wv_at g_dd_new mid ) w { = lo + mid 1 } { = hi mid }
+                }
+                ? & < lo m == ( wv_at g_dd_new lo ) w { ? == ( wv_at mark lo ) 0 { ( wv_put mark lo 1 ) = left - left 1 } {} } {}
+                = j + j 1
+            }
+        } {}
+        = v + v 1
+    }
+    : ~ i n 0
+    = k 0
+    ~ < k m {
+        ? == ( wv_at mark k ) 1 { ( wv_put g_dd_new n ( wv_at g_dd_new k ) ) = n + n 1 } {}
+        = k + k 1
+    }
+    ( wv_drop mark )
+    ( wv_trunc g_dd_new n )
+    = g_dd_n n
+}
+
 // The loans one effect ends are gathered and joined to the state's set
 // of ended loans at once (__dd_flush), not one `sq_add` each: that copied
 // the whole set and kept the copy in the sequence store for every loan,
@@ -18273,6 +18360,7 @@ unsafe @ eng_byte s w i k → i {
             = g_kill_spared 0
         }
         // (the loans ended so far join the set: a swap below reads it)
+        ( __dd_keep_held st )
         ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
         // (a loan an effect inside another element left by its index is a
         // borrow A2 types `.innerAt n`: one a later `realloc` ends,
@@ -18300,6 +18388,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = g_kill_ix 0
     }
+    ( __dd_keep_held st )
     ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
     ( wv_put st ST_DEAD dead )
     // (elements that may change slots: a loan inside one by its index is
@@ -19861,7 +19950,7 @@ unsafe @ eng_byte s w i k → i {
         : i hp ( he_path he )
         : i l ( he_loan he )
         : ~ b ok & & != hp 0 ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN
-        ? & ok & ( sq_has g_fc_cap_loans l ) == ( el_kind l ) LK_HANDLE {
+        ? & ok & ( el_cap l ) == ( el_kind l ) LK_HANDLE {
             // the closure this capture is of: the marker at `…/^f` beside it
             : i base ( ep_parent hp )
             : ~ i f -1
@@ -21103,7 +21192,7 @@ unsafe @ eng_byte s w i k → i {
                     : i he ( sq_at held k )
                     : i hp ( he_path he )
                     : i l ( he_loan he )
-                    ? & & & & != hp 0 == ( el_kind l ) LK_HANDLE == ( el_place l ) place ! ( sq_has g_fc_cap_loans l ) T {
+                    ? & & & & != hp 0 == ( el_kind l ) LK_HANDLE == ( el_place l ) place ! ( el_cap l ) T {
                         : ~ b cap F
                         : ~ i q hp
                         ~ != q 0 { ? ( ee_is_cap ( ep_last q ) ) { = cap T } {} = q ( ep_parent q ) }
@@ -24269,12 +24358,12 @@ unsafe @ eng_byte s w i k → i {
                         : i cty ( fv_ty ( pl_var place ) )
                         ? ! & & != cty ET_NONE == ( et_kind cty ) EK_NAMED ( et_flag cty ETF_TSHARE ) {
                             : i cown ( st_own st ( pl_var place ) )
-                            ? & & ( sq_has g_fc_cap_loans l ) == ( pl_path place ) 0 | == cown OW_O == cown OW_P { ( move_out st ( pl_var place ) line ) ( mv_note ( pl_var place ) line MV_CALL name 0 ) } {
+                            ? & & ( el_cap l ) == ( pl_path place ) 0 | == cown OW_O == cown OW_P { ( move_out st ( pl_var place ) line ) ( mv_note ( pl_var place ) line MV_CALL name 0 ) } {
                                 // (a binding read out of a library handle
                                 // field, captured by what another thread runs:
                                 // the handle there goes with it - its owner is
                                 // moved)
-                                ? & & & & ( sq_has g_fc_cap_loans l ) != ( pl_path place ) 0 == ( el_kind l ) LK_HANDLE == cown OW_O == ( fv_kind ( pl_var place ) ) VK_LOCAL {
+                                ? & & & & ( el_cap l ) != ( pl_path place ) 0 == ( el_kind l ) LK_HANDLE == cown OW_O == ( fv_kind ( pl_var place ) ) VK_LOCAL {
                                     : i fty ( eng_ty_of place )
                                     ? & & & != fty ET_NONE == ( et_kind fty ) EK_NAMED ( et_owns_handle fty ) ! ( et_flag fty ETF_TSHARE ) { ( move_out st ( pl_var place ) line ) ( mv_note ( pl_var place ) line MV_CALL name 0 ) } {}
                                 } {}
@@ -25110,13 +25199,15 @@ unsafe @ eng_byte s w i k → i {
                         } { ? & | == own OW_O == own OW_P ( op_is_place op ) {
                                 ( el_key2 TG_ARG + * site 256 i )
                                 : i lid ( eng_loan st op LK_HANDLE )
-                                = g_fc_cap_loans ( sq_add g_fc_cap_loans lid )
+                                ( el_cap_add lid )
                                 = held ( sq_add held ( he_make fp lid ) )
                                 = held ( sq_union held ( held_root ( av_held av ) fp ) )
                             } {
                                 // (a captured view, or a lend: the closure reaches
                                 // what it borrows)
-                                = g_fc_cap_loans ( sq_union g_fc_cap_loans ( av_loans av ) )
+                                : i cls ( av_loans av )
+                                : ~ i ck 0
+                                ~ < ck ( sq_len cls ) { ( el_cap_add ( sq_at cls ck ) ) = ck + ck 1 }
                                 = held ( sq_union held ( sq_union ( held_from ( av_loans av ) fp ) ( held_root ( av_held av ) fp ) ) )
                             } }
                     } }
@@ -28847,7 +28938,16 @@ unsafe @ eng_byte s w i k → i {
         } {
             // (a join arm's temporary the statement releases: no scope ends
             // it, so the binding is gone here)
-            ? & & != ( st_av st vid ) 0 ( fv_carried vid ) != ( st_own st vid ) OW_M { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) ( mv_note vid ln MV_REL 0 0 ) } {}
+            ? & & != ( st_av st vid ) 0 ( fv_carried vid ) != ( st_own st vid ) OW_M { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) ( mv_note vid ln MV_REL 0 0 ) } {
+                // (…and a statement's temporary that is a lend - the value
+                // of an `if` whose arm assigns a binding - is gone at its
+                // drop too: nothing reads it after, and kept to its
+                // scope's end it held the loans it lends, each ended
+                // later by a write to the binding and kept in the set of
+                // ended loans for as long as it held them - one more for
+                // every such statement in the scope, O(n²) words, AGORA-1345)
+                ? & == ( fv_kind vid ) VK_TEMP == ( st_own st vid ) OW_L { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) } {}
+            }
         }
         ^ ( eng_next at )
     } {}
@@ -29998,7 +30098,8 @@ unsafe @ eng_byte s w i k → i {
     ? >= g_fc_loopmemo 0 { ( wv_drop g_fc_loopmemo ) ( wv_drop g_fc_loophead ) } {}
     = g_fc_loopmemo ( im_new )
     = g_fc_loophead ( im_new )
-    = g_fc_cap_loans 0 = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
+    ? != g_fc_cap_n 0 { ( wv_fill g_el_cap ( wv_len g_el_cap ) 0 ) = g_fc_cap_n 0 } {}
+    = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
     = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_twice 0
     = g_fc_moved_vid -1 = g_fc_moved_own 0 = g_mo_vid -1
     = g_fc_line ( ef_at f EF_LINE )
