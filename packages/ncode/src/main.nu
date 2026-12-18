@@ -1415,13 +1415,14 @@ $ `stdlib/core/option.nu`
     ? plain { ^ t } {}
     ? ( on_windows ) {
         // cmd.exe: "…" around the rest, and each % outside the quotes as
-        // %^ — the caret breaks a %NAME% apart before cmd expands it (in
-        // quotes it would not), and cmd drops it after
+        // ^% ("…"^%"…"): the caret escapes the % and the quote after it
+        // opens the next part, and two %s anywhere in the line have a "
+        // and a ^ between them — no variable has that name, nothing expands
         : String q ( string_from `"` )
         : ~ i j 0
         ~ < j ( string_len t ) {
             : i c ( string_get t j )
-            ? == c 37 { ( string_push_str q `"%^"` ) } {
+            ? == c 37 { ( string_push_str q `"^%"` ) } {
                 ? == c 34 { ( string_push_str q `""` ) } { ( string_push_char q c ) }
             }
             = j + j 1
@@ -1565,7 +1566,10 @@ $ `stdlib/core/option.nu`
     ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] . ss pend ) ) {
         // (what was asked saved first — a turn stopped while the
         // summary is made keeps it — then out of what is summarised)
-        ( vec_push [Json] . ss msgs ( openai_msg `user` ( string_data text ) ) )
+        // (with its images where the server takes them: they stay
+        // pending for the turn itself)
+        : ( Vec Img ) keep ? != . ss vision -1 ( vec_clone [Img] . ss pend ) ( vec_new [Img] )
+        ( vec_push [Json] . ss msgs ( img_user_msg ( string_data text ) keep ) )
         ( session_save ss )
         : ?Json _p ( vec_pop [Json] . ss msgs )
         : b _c ( compress ss `` `the context is nearly full` )

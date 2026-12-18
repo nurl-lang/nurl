@@ -134,6 +134,9 @@ to go on with this conversation: ncode --dangerously-skip-permissions --resume 2
 ```
 
 It goes to stderr, so the answer of a piped `-p` run stays alone on stdout.
+Values are quoted for the shell where they need it (`'…'` on POSIX; `"…"` on
+Windows, where a `%` is written for an interactive cmd.exe — the shell ncode
+uses there — as `"…"^%"…"`).
 The flags carried over are those that say where the model is and how ncode
 may act; those of one run only (`-p`, `--image`, `--continue`, `--resume`,
 `--remote`) are not. A conversation that was not saved (`--no-save`, nothing
