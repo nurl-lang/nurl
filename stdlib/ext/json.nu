@@ -293,8 +293,7 @@ $ `stdlib/std/utf8.nu`
 : i JSON_MAX_DEPTH 256
 
 : JsonParser {
-    s src
-    i len
+    ( Slice u ) src
     i pos
     i depth
     ( Vec Json ) stack
@@ -302,40 +301,34 @@ $ `stdlib/std/utf8.nu`
     i epos
 }
 
-@ __jp_eof * JsonParser p → b {
-    ^ >= . p pos . p len
+@ __jp_eof inout JsonParser p → b {
+    ^ >= # u64 . p pos # u64 ( slice_len [u] . p src )
 }
 
 // Read byte at absolute offset `k`. Returns -1 when out of range so
 // the parser's main loop can distinguish "EOF" from "literal NUL byte"
 // (the latter would be a parse error anyway, but callers test against
-// -1, not 0). Uses a direct `*u` pointer read against the cached
-// `. p src`; the historical `nurl_str_get` route incurred a fresh
+// -1, not 0). Reads the view `. p src` the root measured once (`slice_byte`,
+// O(1)); the historical `nurl_str_get` route incurred a fresh
 // `strlen` of the whole input on every single byte (O(n²) parse over
 // a 64 KB JSON spent gigabytes of bandwidth in `strlen` alone — fixed
 // 2026-05-25, dropped end-to-end json_parse time ~30× on the
 // `bench/json_parse` payload).
-@ __jp_byte_at * JsonParser p i k → i {
-    ? | < k 0 >= k . p len { ^ -1 } {}
-    : s raw . p src
-    : *u bp # *u raw
-    ^ & 255 # i . bp k
+@ __jp_byte_at inout JsonParser p i k → i {
+    ? >= # u64 k # u64 ( slice_len [u] . p src ) { ^ -1 } {}
+    ^ ( slice_byte . p src k )
 }
 
-@ __jp_peek * JsonParser p → i {
-    ? >= . p pos . p len { ^ -1 } {}
-    : s raw . p src
-    : *u bp # *u raw
-    ^ & 255 # i . bp . p pos
+@ __jp_peek inout JsonParser p → i {
+    ? >= # u64 . p pos # u64 ( slice_len [u] . p src ) { ^ -1 } {}
+    ^ ( slice_byte . p src . p pos )
 }
 
-@ __jp_skip_ws * JsonParser p → v {
-    : s raw . p src
-    : *u bp # *u raw
-    : i n . p len
+@ __jp_skip_ws inout JsonParser p → v {
+    : i n ( slice_len [u] . p src )
     : ~ i k . p pos
-    ~ < k n {
-        : i c & 255 # i . bp k
+    ~ < # u64 k # u64 n {
+        : i c ( slice_byte . p src k )
         // Most calls start on a token (compact JSON has no whitespace at
         // all): one compare finds that.
         ? > c 32 { break } {}
@@ -344,23 +337,20 @@ $ `stdlib/std/utf8.nu`
     = . p pos k
 }
 
-// Match a literal keyword `n` bytes long (`null`, `true`, `false`).
-// Advances pos on success; leaves pos untouched on failure.
-@ __jp_match_kw * JsonParser p s kw i n → b {
-    ? > + . p pos n . p len { ^ F } {}
-    : s raw . p src
-    : *u bp # *u raw
-    : *u bk # *u kw
+// Match a literal keyword `n` bytes long (`null`, `true`, `false`), its
+// bytes `w` packed first to last from the lowest (a constant at each call:
+// the compare unrolls). Advances pos on success; leaves pos untouched on
+// failure.
+@ __jp_match_kw inout JsonParser p i w i n → b {
+    ? > + . p pos n ( slice_len [u] . p src ) { ^ F } {}
     : i base . p pos
     : ~ i k 0
-    : ~ b ok T
-    ~ & ok < k n {
-        ? != & 255 # i . bp + base k & 255 # i . bk k
-        { = ok F } {}
+    ~ < k n {
+        ? != ( slice_byte . p src + base k ) & >> w * 8 k 255 { ^ F } {}
         = k + k 1
     }
-    ? ok { = . p pos + . p pos n } {}
-    ^ ok
+    = . p pos + . p pos n
+    ^ T
 }
 
 // ── Error construction ──────────────────────────────────────────────
@@ -374,24 +364,22 @@ $ `stdlib/std/utf8.nu`
 // other.
 
 // Record a failure at byte `at` and answer F, for the caller to return.
-@ __jp_fail * JsonParser p i at ParseErr kind → b {
+@ __jp_fail inout JsonParser p i at ParseErr kind → b {
     = . p ekind kind
     = . p epos at
     ^ F
 }
 
-@ __jp_err_at * JsonParser p i pos_override ParseErr kind → JsonError {
-    : i n . p len
+@ __jp_err_at inout JsonParser p i pos_override ParseErr kind → JsonError {
+    : i n ( slice_len [u] . p src )
     : ~ i target pos_override
     ? > target n { = target n } {}
     ? < target 0 { = target 0 } {}
-    : s raw . p src
-    : *u bp # *u raw
     : ~ i line 1
     : ~ i col 1
     : ~ i k 0
     ~ < k target {
-        : i c & 255 # i . bp k
+        : i c ( slice_byte . p src k )
         ? == c 10 {
             = line + line 1
             = col 1
@@ -413,65 +401,57 @@ $ `stdlib/std/utf8.nu`
 // reformatting. The error position points at the first digit so that
 // the diagnostic highlights the offending token, not a trailing byte.
 
-@ __jp_number * JsonParser p → b {
+@ __jp_number inout JsonParser p → b {
+    // A local cursor over the view: past its end `slice_byte` reads 0,
+    // which no test below takes (a digit, `.`, `e`, a sign), so the scan
+    // stops there with no test of its own for the end.
     : i token_start . p pos
-    ? == ( __jp_peek p ) 45 { = . p pos + . p pos 1 } {}
+    : ~ i k token_start
+    ? == ( slice_byte . p src k ) 45 { = k + k 1 } {}
 
-    : i first_digit_pos . p pos
-    : ~ i digit_count 0
-    ~ & ! ( __jp_eof p ) != 0 ( is_digit ( __jp_peek p ) ) {
-        = . p pos + . p pos 1
-        = digit_count + digit_count 1
-    }
+    : i first_digit_pos k
+    ~ != 0 ( is_digit ( slice_byte . p src k ) ) { = k + k 1 }
+    : i digit_count - k first_digit_pos
 
     ? == digit_count 0 {
+        = . p pos k
         ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
     } {}
 
     // RFC 8259: leading zero is only allowed when the integer part is
     // exactly `0` (so `0.5`, `0e2`, `0` ok; `01`, `007` rejected).
-    ? & >= digit_count 2 == ( __jp_byte_at p first_digit_pos ) 48 {
+    ? & >= digit_count 2 == ( slice_byte . p src first_digit_pos ) 48 {
+        = . p pos k
         ^ ( __jp_fail p first_digit_pos @ ParseErr { BadFormat } )
     } {}
 
     // Optional fractional part.
-    ? & ! ( __jp_eof p ) == ( __jp_peek p ) 46 {
-        = . p pos + . p pos 1
-        : ~ i frac_count 0
-        ~ & ! ( __jp_eof p ) != 0 ( is_digit ( __jp_peek p ) ) {
-            = . p pos + . p pos 1
-            = frac_count + frac_count 1
-        }
-        ? == frac_count 0 {
+    ? == ( slice_byte . p src k ) 46 {
+        = k + k 1
+        : i frac_start k
+        ~ != 0 ( is_digit ( slice_byte . p src k ) ) { = k + k 1 }
+        ? == k frac_start {
+            = . p pos k
             ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
         } {}
     } {}
 
     // Optional exponent.
-    ? ! ( __jp_eof p ) {
-        : i ec ( __jp_peek p )
-        ? | == ec 101 == ec 69 {
-            = . p pos + . p pos 1
-            ? ! ( __jp_eof p ) {
-                : i sgn ( __jp_peek p )
-                ? | == sgn 43 == sgn 45 { = . p pos + . p pos 1 } {}
-            } {}
-            : ~ i exp_count 0
-            ~ & ! ( __jp_eof p ) != 0 ( is_digit ( __jp_peek p ) ) {
-                = . p pos + . p pos 1
-                = exp_count + exp_count 1
-            }
-            ? == exp_count 0 {
-                ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
-            } {}
+    : i ec ( slice_byte . p src k )
+    ? | == ec 101 == ec 69 {
+        = k + k 1
+        : i sgn ( slice_byte . p src k )
+        ? | == sgn 43 == sgn 45 { = k + k 1 } {}
+        : i exp_start k
+        ~ != 0 ( is_digit ( slice_byte . p src k ) ) { = k + k 1 }
+        ? == k exp_start {
+            = . p pos k
+            ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
         } {}
     } {}
 
-    : i n_bytes - . p pos token_start
-    : s src_raw . p src
-    : *u src_bp # *u src_raw
-    : *u start_ptr # *u + # i src_bp token_start
-    ( vec_push [Json] . p stack @ Json { JNum ( string_from_bytes_packed start_ptr n_bytes ) } )
+    = . p pos k
+    ( vec_push [Json] . p stack @ Json { JNum ( string_from_slice . p src token_start - k token_start ) } )
     ^ T
 }
 
@@ -534,7 +514,7 @@ $ `stdlib/std/utf8.nu`
 
 // Reads 4 hex digits starting at the parser's current position and
 // advances past them. Returns -1 on EOF or non-hex byte.
-@ __jp_read_hex4 * JsonParser p → i {
+@ __jp_read_hex4 inout JsonParser p → i {
     : ~ i acc 0
     : ~ i k 0
     : ~ b bad F
@@ -552,64 +532,26 @@ $ `stdlib/std/utf8.nu`
     ^ acc
 }
 
-// Bit j set: byte j of the 16 in `blk` is one a string's body cannot
-// hold verbatim — the quote, a backslash or a byte below 32 (unsigned, so
-// UTF-8's high bytes pass; RFC 8259 §7: U+0000..U+001F must be escaped
-// inside a string, a raw one makes the document invalid). The parser's scan for a string's end and the
-// writer's escaper both step sixteen bytes at a time on it, the shape of
-// std/simd.nu's scanners: one compare per byte class per block, and
-// `nurl_ctz` names the first byte.
-@ __json_special16 v128 blk → i {
-    : i q ( nurl_v128_eqmask8 blk ( nurl_v128_bcast8 34 ) )
-    : i bs ( nurl_v128_eqmask8 blk ( nurl_v128_bcast8 92 ) )
-    ^ | | q bs ( nurl_v128_ltmask8 blk ( nurl_v128_bcast8 32 ) )
-}
-
-// The writer's: those, and every byte of 0x80 and up. A high byte is
-// where a UTF-8 sequence starts, or where bytes that are not UTF-8 are:
-// the writer checks the sequence there and goes on sixteen bytes a step
-// (agora #516). ASCII text pays nothing for it: the signed compare that
-// finds both replaces the unsigned one that found the control bytes.
+// Bit j set: byte j of the 16 in `blk` is one the writer cannot copy
+// into a string's body as it is: the quote, a backslash, a byte below 32
+// (RFC 8259 §7: U+0000..U+001F must be escaped inside a string) and every
+// byte of 0x80 and up. A high byte is where a UTF-8 sequence starts, or
+// where bytes that are not UTF-8 are: the writer checks the sequence
+// there and goes on sixteen bytes a step (agora #516). ASCII text pays
+// nothing for it: one signed compare finds both the high bytes and the
+// control bytes. (The parser's scan for a string's end is the view's own,
+// core/slice.nu's slice_index_unquoted.)
 @ __json_wspecial16 v128 blk → i {
     : i q ( nurl_v128_eqmask8 blk ( nurl_v128_bcast8 34 ) )
     : i bs ( nurl_v128_eqmask8 blk ( nurl_v128_bcast8 92 ) )
     // (Signed, a byte of 0x80 and up is below 32 as well as a control byte
-    // is: one compare for both, cheaper than the parser's unsigned one.)
+    // is: one compare for both.)
     ^ | | q bs ( nurl_v128_sltmask8 blk ( nurl_v128_bcast8 32 ) )
-}
-
-// The offset of the first such byte in [span, span+n), or -1. Sixteen
-// bytes a step; the last 1..15 come in through nurl_v128_ldn, which reads
-// no byte past them and pads with zeros. A zero is itself a special byte,
-// so the first special one at or past `lim` means none before it: the
-// test is against `lim`, with no mask (a shift by a computed amount, whose
-// range check made every JSON walk one a panic can leave, agora #283). A
-// short string, the common one, is a single step whatever its alignment,
-// with no byte loop at either end.
-//
-// The walk reads through a raw pointer: `span` points into the middle of
-// the document, so `nurl_str_get`'s per-call strlen would run to the
-// document's END on every byte — the scan that shipped with the
-// conformance fix did exactly that and took json_parse from fastest in
-// the benchmark table (8.8 ms) to slowest (42 ms).
-@ __jp_span_special s span i n → i {
-    : ~ i k 0
-    ~ < k n {
-        : i r - n k
-        : i lim ? < r 16 r 16
-        : i m ( __json_special16 ( nurl_v128_ldn # s + # i span k lim ) )
-        ? != m 0 {
-            : i first # i ( nurl_ctz # u64 m )
-            ? < first lim { ^ + k first } {}
-        } {}
-        = k + k 16
-    }
-    ^ -1
 }
 
 // The string at pos, pushed onto the stack as a JStr: a value, or an
 // object's key (its entry before the value's).
-@ __jp_string * JsonParser p → b {
+@ __jp_string inout JsonParser p → b {
     : i token_start . p pos
     ? != ( __jp_peek p ) 34 {
         ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
@@ -619,26 +561,22 @@ $ `stdlib/std/utf8.nu`
     // Fast path: scan forward for the closing quote OR an escape. If we
     // hit the close before any backslash, the string is byte-identical
     // with its source bytes — copy the whole run with one memcpy via
-    // `string_from_bytes` and skip the per-char push loop entirely. In
+    // `string_from_slice` and skip the per-char push loop entirely. The
+    // scan is `slice_index_unquoted`'s, sixteen bytes a step. In
     // the bench/json_parse payload (RFC 8259 numbers + record-name
     // strings of the `record-00000123` shape) this fires on 100 % of
     // strings and is the difference between "slower than Python" and
     // "competitive with hand-written Rust".
-    : s raw . p src
-    : *u bp # *u raw
-    : i len . p len
     : i body_start . p pos
-    : i remaining - len body_start
-    : s body_start_ptr # s + # i bp body_start
     // The first byte that is not copied verbatim: when it is the closing
     // quote, the whole body is literal (no escape, no raw control byte)
     // and becomes the String in one memcpy.
-    : i stop ( __jp_span_special body_start_ptr remaining )
+    : i at ( slice_index_unquoted . p src body_start 34 )
+    : i stop ? < at 0 -1 - at body_start
     ? >= stop 0 {
-        ? == 34 & # i . bp + body_start stop 255 {
-            : *u from # *u body_start_ptr
+        ? == 34 ( slice_byte . p src + body_start stop ) {
             = . p pos + + body_start stop 1
-            ( vec_push [Json] . p stack @ Json { JStr ( string_from_bytes_packed from stop ) } )
+            ( vec_push [Json] . p stack @ Json { JStr ( string_from_slice . p src body_start stop ) } )
             ^ T
         } {}
     } {}
@@ -738,22 +676,22 @@ $ `stdlib/std/utf8.nu`
 // ── Top-level dispatch (forward declaration via mutual recursion) ────
 
 // One value at pos (after any whitespace), pushed onto the stack.
-@ __jp_value * JsonParser p → b {
+@ __jp_value inout JsonParser p → b {
     ( __jp_skip_ws p )
     : i c ( __jp_peek p )  // -1 at the end
     ? == c 34 { ^ ( __jp_string p ) } {}
     ? == c 91 { ^ ( __jp_array p ) } {}
     ? == c 123 { ^ ( __jp_object p ) } {}
     ? | == c 45 & >= c 48 <= c 57 { ^ ( __jp_number p ) } {}
-    ? & == c 110 ( __jp_match_kw p `null` 4 ) {
+    ? & == c 110 ( __jp_match_kw p 1819047278 4 ) {
         ( vec_push [Json] . p stack @ Json { JNull } )
         ^ T
     } {}
-    ? & == c 116 ( __jp_match_kw p `true` 4 ) {
+    ? & == c 116 ( __jp_match_kw p 1702195828 4 ) {
         ( vec_push [Json] . p stack @ Json { JBool T } )
         ^ T
     } {}
-    ? & == c 102 ( __jp_match_kw p `false` 5 ) {
+    ? & == c 102 ( __jp_match_kw p 435728179558 5 ) {
         ( vec_push [Json] . p stack @ Json { JBool F } )
         ^ T
     } {}
@@ -764,7 +702,7 @@ $ `stdlib/std/utf8.nu`
 // An array or object closes: the members it pushed since `base` move
 // into a Vec of exactly their count (one allocation, core/vec.nu), and the
 // container takes their place on the stack.
-@ __jp_array * JsonParser p → b {
+@ __jp_array inout JsonParser p → b {
     ? >= . p depth JSON_MAX_DEPTH { ^ ( __jp_fail p . p pos @ ParseErr { Overflow } ) } {}
     = . p depth + . p depth 1
     = . p pos + . p pos 1  // consume '['
@@ -792,7 +730,7 @@ $ `stdlib/std/utf8.nu`
 
 // The members alternate on the stack, key (a JStr) then value — JObj's
 // own layout, so closing the object is the array's move.
-@ __jp_object * JsonParser p → b {
+@ __jp_object inout JsonParser p → b {
     ? >= . p depth JSON_MAX_DEPTH { ^ ( __jp_fail p . p pos @ ParseErr { Overflow } ) } {}
     = . p depth + . p depth 1
     = . p pos + . p pos 1  // consume '{'
@@ -828,32 +766,36 @@ $ `stdlib/std/utf8.nu`
 // payload, a read_file_bytes result). BORROWS the Vec — the caller
 // still owns and frees it.
 @ json_parse_bytes ( Vec u ) buf → !Json JsonError {
-    ^ ( json_parse_n # s ( vec_data [u] buf ) ( vec_len [u] buf ) )
-}
-
-// View entry: parse exactly the bytes `text` views — a window of a
-// buffer, a database cell (psql's pg_row_view), a String's bytes — with
-// no copy of them first. The Json owns everything it holds; the view
-// stays the caller's.
-@ json_parse_slice ( Slice u ) text → !Json JsonError {
-    ^ ( json_parse_n ( slice_data [u] text ) ( slice_len [u] text ) )
+    ^ ( json_parse_slice ( slice_from_vec [u] buf ) )
 }
 
 // C-string entry: the document ends at the first NUL. A payload that
 // may legitimately carry stray NUL bytes (a network buffer, a file
-// read as bytes) must go through json_parse_bytes (json_parse_n in
-// `unsafe` code) — through this entry a `123\0garbage` payload would
-// TRUNCATE at the NUL and parse clean
-// (JSONTestSuite n_multidigit_number_then_00).
+// read as bytes) must go through json_parse_bytes or json_parse_slice —
+// through this entry a `123\0garbage` payload would TRUNCATE at the NUL
+// and parse clean (JSONTestSuite n_multidigit_number_then_00).
 @ json_parse s src → !Json JsonError {
-    ^ ( json_parse_n src ( nurl_str_len src ) )
+    ^ ( json_parse_slice ( slice_of_str src ) )
 }
 
-// Length-carrying entry — the root parser. Never reads past `len`, so
-// an embedded NUL is an ordinary byte: inside a string it is a bare
-// control character (BadFormat), between tokens it is an unexpected
-// byte (BadFormat) — rejected, never silently truncated.
+// Pointer-and-length entry, for `unsafe` code that holds a raw buffer:
+// the view of its `len` bytes is parsed as json_parse_slice parses one.
 @ json_parse_n * u src i len → !Json JsonError {
+    ? <= len 0 { ^ ( json_parse_slice ( slice_empty [u] ) ) } {}
+    ^ ( json_parse_slice ( slice_from_raw [u] src len ) )
+}
+
+// View entry — the root parser: parse exactly the bytes `text` views (a
+// window of a buffer, a database cell such as psql's pg_row_view, a
+// String's bytes) with no copy of them first. Never reads past the
+// view's length, so an embedded NUL is an ordinary byte: inside a string
+// it is a bare control character (BadFormat), between tokens it is an
+// unexpected byte (BadFormat) — rejected, never silently truncated. Every
+// byte is read through the view (`slice_byte`): the parser holds no raw
+// pointer (AGORA-1312). The Json owns everything it holds; the view
+// stays the caller's.
+@ json_parse_slice ( Slice u ) text → !Json JsonError {
+    : i len ( slice_len [u] text )
     ? <= len 0 {
         : JsonError e @ JsonError {
             @ ParseErr { Empty }
@@ -864,8 +806,7 @@ $ `stdlib/std/utf8.nu`
         ^ @ !Json JsonError { F e }
     } {}
     : ~ JsonParser jp @ JsonParser {
-        # s src
-        len
+        text
         0
         0
         ( vec_with_cap_packed [Json] 16 )
@@ -875,12 +816,11 @@ $ `stdlib/std/utf8.nu`
     ^ ( __jp_parse_root jp )
 }
 
-@ __jp_parse_root inout JsonParser jp → !Json JsonError {
-    : *JsonParser p ( mem_addr jp )
+@ __jp_parse_root inout JsonParser p → !Json JsonError {
     : ~ b ok ( __jp_value p )
     ? ok {
         ( __jp_skip_ws p )
-        ? < . p pos . p len { = ok ( __jp_fail p . p pos @ ParseErr { TrailingGarbage } ) } {}
+        ? < . p pos ( slice_len [u] . p src ) { = ok ( __jp_fail p . p pos @ ParseErr { TrailingGarbage } ) } {}
     } {}
     ? ok {
         // The one value left on the stack is the document.
@@ -929,7 +869,7 @@ $ `stdlib/std/utf8.nu`
 // emits a String: the room for the quotes and every byte as it is is
 // reserved once and written straight through the buffer, and the length
 // committed at the end. The text goes sixteen bytes a step
-// (__json_special16): the run up to the next byte that needs an escape
+// (__json_wspecial16): the run up to the next byte that needs an escape
 // is one partial vector store, so a key or value with nothing to escape
 // — nearly all of them, and most under sixteen bytes — is one load, one
 // mask and one store. An escape is up to six bytes where one was

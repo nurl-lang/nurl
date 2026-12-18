@@ -218,6 +218,35 @@ inline @ slice_byte ( Slice u ) s i idx → i {
     ^ & # i . p idx 255
 }
 
+// The first index at or past `from` holding `quote`, a backslash (92) or
+// a control byte (below 32, unsigned: UTF-8's high bytes pass), or -1:
+// where a quoted string's body stops being copied verbatim (JSON's `"`,
+// RFC 8259 §7). Sixteen bytes a step (`nurl_v128_ldn` reads no byte past
+// the view's end and pads with zeros, themselves control bytes, so the
+// first one at or past the end means none before it); `from` is held
+// inside the view. Every read is inside `[0, len)` (AGORA-1312).
+inline @ slice_index_unquoted ( Slice u ) s i from i quote → i {
+    : i len . s len
+    ? >= # u64 from # u64 len { ^ -1 } {}
+    : *u base . s data
+    : v128 vq ( nurl_v128_bcast8 quote )
+    : v128 vb ( nurl_v128_bcast8 92 )
+    : v128 vc ( nurl_v128_bcast8 32 )
+    : ~ i k from
+    ~ < k len {
+        : i r - len k
+        : i lim ? < r 16 r 16
+        : v128 blk ( nurl_v128_ldn # s + # i base k lim )
+        : i m | | ( nurl_v128_eqmask8 blk vq ) ( nurl_v128_eqmask8 blk vb ) ( nurl_v128_ltmask8 blk vc )
+        ? != m 0 {
+            : i first # i ( nurl_ctz # u64 m )
+            ? < first lim { ^ + k first } {}
+        } {}
+        = k + k 16
+    }
+    ^ -1
+}
+
 // A Vec of its own holding a copy of every element of the view: an
 // element that owns something is copied deep (`mem_dup`), anything else
 // as is (one memcpy). What a view that must outlive its storage — a
