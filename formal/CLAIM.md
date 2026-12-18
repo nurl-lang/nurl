@@ -933,8 +933,10 @@ the LLVM / C11 memory model rather than redefining it.
       `Arc` of a pair of a lock and a value of its payload's type shares
       (nurlc's `Arc<(Locked U, U)>`), so the types could not refuse the
       guard without refusing that `Arc`. `Ty.hasGuard` holds exactly where
-      an `rguard` occurs (a closure's type answers its class's `views`:
-      only an `any` or a `lent` closure may hold one), and `Ty.ok` refuses one in a
+      an `rguard` occurs (a closure's type answers its class's `views`, true
+      for `any` and `lent`; only an `any` closure may hold one, since
+      `Cross.Fits` asks a `lent` environment `Ty.lentEnv`, which holds
+      no guard), and `Ty.ok` refuses one in a
       lock's, a cell's (so a channel's) and an `Arc`'s payload, at any
       depth, so also in a global (whose type `GlobsOK` asks `Ty.ok` of;
       `Ty.sync` alone admits `arc (prod (rguard int) int)`), and

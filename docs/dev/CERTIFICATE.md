@@ -534,7 +534,10 @@ prog.cert/
     its records: its `fn` line's parameter count and each of its `v`
     lines. When it would not, its `fn`, `v` and `endfn` lines are
     printed, and the reader refuses the words as it refuses the whole IR.
-    A library function with bit 1 clear is printed whole (AGORA-1307).
+    Where the term reads library bodies (it assumes nothing), a library
+    function it takes in whose flags do not say raw memory (bit 1) is
+    printed whole, its statements too (`cert_words`'s `bodies`,
+    AGORA-1305, AGORA-1307).
     The translator reads the program's own functions' bodies, and a
     library function's body only where the term then assumes nothing
     (AGORA-1305; a body whose foreign calls are all foreign functions of

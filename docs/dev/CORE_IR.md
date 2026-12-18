@@ -462,11 +462,13 @@ A computation the IR does not name keeps the plain form (`scalar n ops`
 with no ` :: `): a float computation, a computation on a pointer, an
 aggregate read in place for a call (`eval scalar 1 <place>`). An operand
 that is still `c` (a unit variant, a float constant, a global of numbers)
-carries no value. A join of raw text gives each literal arm's value:
+carries no value. A reader of values treats each of these as *not
+modelled*: the interpreter says so (`interp-unsupported: …`), and the
+functional model marks the function `unsupported`. Nothing is guessed.
+A join of raw text is not among them: each literal arm gives its value,
 `assign vJ use c`, with the literal's bytes after the target in the
-values IR (`core_arm_end`, AGORA-1187). A reader of values treats each as *not modelled*: the
-interpreter says so (`interp-unsupported: …`), and the functional model
-marks the function `unsupported`. Nothing is guessed. Whether a checked
+values IR (`core_arm_end`, AGORA-1187), and a reader takes the arm's
+bytes. Whether a checked
 operator (`div`, `rem`, `shl`, `shr`) panics is the operator's own row of
 the table below, so every check point is named by the line that computes it.
 
