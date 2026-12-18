@@ -584,7 +584,7 @@ $ `stdlib/ext/json.nu`
     ? > ( string_len a ) REM_ARGS_MAX {
         // (cut where a character begins: not inside one's UTF-8 bytes)
         : ~ i cut REM_ARGS_MAX
-        ~ & > cut 0 == ( & ( string_get a cut ) 192 ) 128 { = cut - cut 1 }
+        ~ & > cut 0 == & ( string_get a cut ) 192 128 { = cut - cut 1 }
         : b _1a ( json_obj_set e `args` ( json_str_lit ( string_data ( string_substr a 0 cut ) ) ) )
         : b _1m ( json_obj_set e `args_more` ( json_int - ( string_len a ) cut ) )
     } { : b _1b ( json_obj_set e `args` ( json_str_lit args ) ) }
