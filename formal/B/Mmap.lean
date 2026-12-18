@@ -55,6 +55,13 @@ block. Each operation keeps the invariant. As a result:
   block another handle reads; every handle left still reads its bytes
   (`mfDrop_ok`, `mfDrop_then`).
 
+`mapped_willneed` and `mapped_dontneed` are hints to the kernel about a
+range of the mapping (madvise `MADV_WILLNEED`, `MADV_DONTNEED`). The
+mapping is private and read-only and nothing writes it, so neither changes
+a byte any later read returns: a page dropped is read back from the same
+file. In the model they leave the heap as it is (`mfAdvise`), and a read
+after one returns what it returned before (`mfAdvise_read`).
+
 That a `Slice` from `mapped_bytes` is used only while `m` is held is
 the borrow checker's rule (the view lives no longer than its source), not
 this file's. This file shows what holding `m` guarantees. `mapped_ptr` is
@@ -586,5 +593,13 @@ theorem mfDrop_then {h' : Heap (RcCell MfV)} {hs : List Nat} {b : Nat} (hi' : Mf
   obtain ⟨p, n, m, o, -, -, hr⟩ := mfRead_ok hi' hc
   obtain ⟨r, e, -⟩ := hr i
   exact ⟨r, e⟩
+
+/-- `mapped_willneed` / `mapped_dontneed`: a hint about where the bytes
+    live, not what they are — the heap the model reads is unchanged. -/
+def mfAdvise (h : Heap (RcCell MfV)) : Heap (RcCell MfV) := h
+
+/-- A read after a hint returns what it returned before. -/
+theorem mfAdvise_read (h : Heap (RcCell MfV)) (b i : Nat) :
+    mfRead (mfAdvise h) b i = mfRead h b i := rfl
 
 end B
