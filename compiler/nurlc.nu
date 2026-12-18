@@ -919,6 +919,8 @@ $ `stdlib/core/mem.nu`
 : ~ i g_f_readers_wvs -1  // the word vectors g_f_readers holds for this function, released at the next one's start
 : ~ i g_dd_new -1  // the loans an effect ended, not yet in its state's set of ended loans (__dd_add)
 : ~ i g_dd_n 0  // how many loans the batch holds
+: ~ b g_dd_cut F  // while stmt_assign releases a binding's old value: a large batch may be cut (__dd_keep_held)
+: ~ i g_dd_aside 0  // …and the value it is given, not yet in the state: its loans are kept too
 : ~ i g_f_readers_over 0  // 1: a place's variable was out of that range - every variable may read every one
 : ~ i g_f_links -1  // (reader, variable) → the offset of the first statement codegen links the reader to the variable at: a `let`, or `=` by name (eng_handover, agora #881, #886)
 : ~ i g_f_alias_over 0  // 1: a place's variable was out of that range - every variable counts as aliased
@@ -17968,8 +17970,14 @@ unsafe @ eng_byte s w i k → i {
 // saved.)
 : i DD_KEEP_MIN 64
 
-// (asked only of a batch of more than DD_KEEP_MIN: `? > g_dd_n
-// DD_KEEP_MIN { … } {}`)
+// The batch is cut only where every value that may hold a loan is known:
+// while stmt_assign releases a binding's old value (g_dd_cut), when the
+// one value not in the state is the new value it is given (g_dd_aside),
+// whose loans are kept as the state's are. Elsewhere a value an effect's
+// caller is still building - read out of a binding the statement moved,
+// say - may hold a loan no value of the state does, and the batch joins
+// the set whole. (Asked only of a batch of more than DD_KEEP_MIN: `? &
+// g_dd_cut > g_dd_n DD_KEEP_MIN { … } {}`)
 @ __dd_keep_held i st → v {
     ( __wv_sort g_dd_new )
     // (each once: the walk marks a loan by its place in the batch)
@@ -17988,9 +17996,10 @@ unsafe @ eng_byte s w i k → i {
         ? ( sq_has g_fc_walking ( wv_at g_dd_new k ) ) { ( wv_put mark k 1 ) = left - left 1 } {}
         = k + k 1
     }
+    // (the values of the state, then the one aside: v = st_nv)
     : ~ i v 0
-    ~ & != left 0 < v ( st_nv st ) {
-        : i av ( st_av st v )
+    ~ & != left 0 <= v ( st_nv st ) {
+        : i av ? < v ( st_nv st ) ( st_av st v ) g_dd_aside
         : b some ? | == av 0 == av g_av_none F | != ( av_loans av ) 0 != ( av_held av ) 0
         ? some {
             : ~ i mine - ( im_get g_av_all av 0 ) 1
@@ -18371,7 +18380,7 @@ unsafe @ eng_byte s w i k → i {
         // large batch is the loans on the variable's chain, cut first to
         // those some value holds; the others below - a loop's walked
         // loans, a shared payload's - are kept as they are)
-        ? > g_dd_n DD_KEEP_MIN { ( __dd_keep_held st ) } {}
+        ? & g_dd_cut > g_dd_n DD_KEEP_MIN { ( __dd_keep_held st ) } {}
         ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
         // (a loan an effect inside another element left by its index is a
         // borrow A2 types `.innerAt n`: one a later `realloc` ends,
@@ -27908,7 +27917,14 @@ unsafe @ eng_byte s w i k → i {
             // (the old value is released: its destructor runs on it)
             ( eng_dtor_release st target vty ln 0 )
             ( eng_handover st target at )
+            // (what it ends may be cut to the loans some value holds: the
+            // state's, and the new value's, which is not stored yet -
+            // __dd_keep_held)
+            = g_dd_cut T
+            = g_dd_aside new
             ( eng_effect_as st target EF_REPLACE ln EC_ASSIGN 0 )
+            = g_dd_cut F
+            = g_dd_aside 0
         } {}
         = new ( eng_reroot st new vid 0 )
         ? & == ( ec rv ) RV_USE != ( av_held new ) 0 { = new ( part_move_reroot st new rv vid ) } {}
