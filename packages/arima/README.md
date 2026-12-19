@@ -196,6 +196,8 @@ airline model (0,1,1)(0,1,1)₁₂ on log passengers, (1,0,0)(1,0,0)₁₂, and
 ARMA(2,1) with 10 000 points) with statsmodels' exact-ML fits
 (`tests/fixtures/make_fixtures.py` regenerates it). The test requires
 coefficients within 0.002 (σ² within 0.1 %), log-likelihoods within 0.01,
-forecast means within 0.1 % and standard errors within 0.2 %. Python is not
-needed to run the tests. `tests/bench.nu` and `tests/bench_gpu.nu` time
+forecast means within `0.001 × (1 + |reference|)` and standard errors within
+`0.002 × (1 + reference)` (relative, with an absolute floor that matters
+near zero). The compiled tests need no Python; `tests/arima_test.sh` uses
+`python3` to prepare and check the CLI run. `tests/bench.nu` and `tests/bench_gpu.nu` time
 fits and searches.

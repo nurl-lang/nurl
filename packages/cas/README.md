@@ -69,8 +69,10 @@ $ `deps/cas/src/manifest.nu`
   ```
 
   one line per file, sorted bytewise by path, paths relative and
-  `/`-separated. The encoding is canonical (`decode` then `encode` gives the
-  same bytes), so the same tree always gives the same manifest hash.
+  `/`-separated. `manifest_encode` writes this canonical form, so the same
+  tree always gives the same manifest hash; `manifest_decode` also accepts
+  some non-canonical spellings (a size written `007`), which re-encode
+  differently.
   `cas_checkout` refuses a manifest whose paths start with `/` or `..` or
   contain `../`.
 

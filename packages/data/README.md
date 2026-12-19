@@ -64,7 +64,7 @@ memory it is two flat vectors, `x` (`n·d`) and `y` (`n·l`), row-major.
 | `( data_n ds )`, `( data_d ds )`, `( data_l ds )` | `i`: the dimensions |
 | `( dl_new ds batch drop_last seed )` | `DataLoader` over the whole dataset |
 | `( dl_new_shard ds batch drop_last seed nshards shard )` | `DataLoader` over shard `shard` of `nshards` |
-| `( dl_next dl bx by )` | `i`: clears `bx` / `by`, appends the next batch's rows, returns the row count (0 at the end of the epoch) |
+| `( dl_next dl bx by )` | `i`: the next batch's row count, 0 at the end of the epoch. When it returns a batch it first clears `bx` / `by` and fills them; on 0 they keep their previous contents |
 | `( dl_reset dl seed )` | rewinds and reshuffles for the next epoch |
 | `( dl_num_batches dl )` | `i`: batches per epoch |
 | `( dl_last_rows dl )` | `i`: the row count of the last batch |

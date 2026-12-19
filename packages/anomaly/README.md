@@ -127,7 +127,7 @@ model's `score` and `severity` are those of its most severe version.
 | `weekly` | on | a forest over the last 7 d | 0.06 |
 | `seasonal` | on | a forest over the last 90 d | 0.08 |
 | `timevector` | on | a forest over windows of 100 consecutive points | 0.10 |
-| `range_guard` | on | each feature alone: `−max|z|` over the standardised features; names the feature | 4 (standard deviations) |
+| `range_guard` | on | each feature alone: `−max\|z\|` over the standardised features; names the feature | 4 (standard deviations) |
 | `flatline` | on | a numeric column that has stopped moving; names the column | 0.9 (a fraction) |
 | `autoencoder` | after training | the features jointly: reconstruction error | 0.05 (relative to its threshold) |
 | `forecast` | off | each numeric feature against its own seasonal ARIMA forecast; names the feature | 4 (standard errors) |
@@ -148,8 +148,8 @@ model's `score` and `severity` are those of its most severe version.
   long freeze cannot set the reference). A column is flagged when its
   current run reaches `margin` of twice that reference (at least 20 rows),
   or when the spread over the last `window_size` (60) rows collapses
-  against the 5 % quietest training windows. A column whose reference is
-  longer than 600 rows is not watched. Fine-tune leaves this margin alone.
+  against the 5 % quietest training windows. A column whose doubled
+  reference (twice the quantile) exceeds 600 rows is not watched. Fine-tune leaves this margin alone.
 - **autoencoder** (`anomaly train-ae`, `POST /train/autoencoder/<m>`). A
   temporary forest first drops the ring's anomalies (contamination 10 %
   unless given); an MLP autoencoder (the [`mlp`](../mlp) package, default

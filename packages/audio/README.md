@@ -85,7 +85,8 @@ audio tone <out.wav> [--rate HZ] [--seconds S] a 440 Hz + 1 kHz test signal
 ```
 
 `mel` and `vad` mix to mono and resample to 16 kHz first (`--vocos`: 24 kHz);
-`mel` covers the first 30 s, zero-padded. `mp3` encodes the file at its own
+whisper's `mel` covers the first 30 s, zero-padded or trimmed, while the
+`--vocos` mel covers the whole recording. `mp3` encodes the file at its own
 sample rate.
 
 ## API
@@ -111,9 +112,9 @@ sample rate.
 | `( log_mel_whisper x n_fft hop n_mels rate )` | `( Vec f )`: frames × `n_mels`, row-major |
 | `( log_mel_whisper_padded x n_total n_fft hop n_mels rate )` | the same for `x` zero-padded (or trimmed) to `n_total` samples, computing only the frames that see `x` |
 | `( log_mel_whisper_raw x n_fft hop n_mels rate limit )` | log10 mel energies before whisper's clamp and scaling, at most `limit` frames (`-1`: all) |
-| `( log_mel_vocos x n_fft hop n_mels rate )` | `ln(max(mel(|STFT|), 1e-5))` with HTK filters, no frame dropped |
+| `( log_mel_vocos x n_fft hop n_mels rate )` | `ln(max(mel(\|STFT\|), 1e-5))` with HTK filters, no frame dropped |
 | `( mel_filters n_fft n_mels rate f_min f_max )`, `( mel_filters_htk … )` | the filter bank, `n_bins` × `n_mels` |
-| `( stft_power plan x window n_fft hop )` | `|STFT|²`, frames × `n_fft/2+1` |
+| `( stft_power plan x window n_fft hop )` | `\|STFT\|²`, frames × `n_fft/2+1` |
 | `( hann_periodic n )`, `( reflect_pad x pad )`, `( pad_or_trim x n )` | the building blocks |
 | `( hz_to_mel_slaney f )`, `( mel_to_hz_slaney m )`, `( hz_to_mel_htk f )`, `( mel_to_hz_htk m )` | scale conversions |
 

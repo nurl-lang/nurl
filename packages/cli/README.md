@@ -100,7 +100,7 @@ standard error and read one line from standard input:
 | Call | Result |
 | --- | --- |
 | `( cli_prompt question )` | `String`: the line; empty at end of file |
-| `( cli_confirm question def )` | `b`: `y`/`Y` is true, `n`/`N` false, anything else or an empty line is `def` |
+| `( cli_confirm question def )` | `b`: a line starting with `y`/`Y` is true, one starting with `n`/`N` false, anything else or an empty line is `def` |
 | `( cli_password question )` | `String`: read with echo off when standard input is a terminal |
 
 ## Behaviour

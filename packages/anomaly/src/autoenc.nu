@@ -19,9 +19,10 @@
 // service's "any version flags it" aggregation needs no special case.
 //
 // The autoencoder is trained explicitly (CLI `anomaly train-ae`, HTTP POST
-// /train/autoencoder/<model>), and retrained with the forests only when
-// the model's `schedule.autoencoder` is set; it stays until the model is
-// reset.
+// /train/autoencoder/<model>). A trained one is retrained with the forests
+// when the model's `schedule.autoencoder` is set or when it is stale (its
+// input names features the current encoding does not make); it stays
+// until the model is reset.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
