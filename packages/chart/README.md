@@ -103,7 +103,7 @@ also `1`); `2` an unknown mode or option.
 reads. Widths and heights are in terminal cells. Every renderer returns an
 owned `String`.
 
-- In bars and histograms the largest value fills `width` cells and the rest
+- In bars and histograms the largest value (or count) fills `width` cells and the rest
   scale linearly, drawn in whole cells plus one eighth-cell block, so 3.5
   cells reads `███▌`.
 - The line plot resamples the series to `width` columns, maps each to a row
@@ -114,8 +114,9 @@ owned `String`.
 
 ## Limits
 
-- Bars and histograms assume values of 0 or more; a negative value draws an
-  empty bar.
+- Bars assume values of 0 or more: a negative value draws an empty bar.
+  Histograms bin over the series' minimum to maximum, so negative values
+  are counted.
 - Label widths are counted in bytes, so labels with multi-byte UTF-8
   characters misalign the bars.
 - There are no tests in the package.

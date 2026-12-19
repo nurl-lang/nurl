@@ -225,9 +225,10 @@ $ anomaly finetune boiler --rate 0.01             # write
 - With `votes` > 1 the target is the model's share: every tunable version
   is placed at the same quantile of its own scores, chosen so that `votes`
   of them together flag `rate`. When even the loosest margins cannot reach
-  the rate at that consensus, the report says so in a `note`, and the
-  loosest margins the window allows are still written (unless
-  `--dry-run`).
+  the rate at that consensus, the loosest margins the window allows are
+  still written (unless it is a dry run). Only the HTTP response says so,
+  in `consensus.note`, and only for a single window: the CLI does not print
+  it and `last: "own"` drops it.
 - `--last own` (`"last": "own"`) tunes each version over its own training
   period (3 h, 24 h, 7 d, 90 d, the timevector window).
 - A written margin is rounded to the fewest significant digits that keep
