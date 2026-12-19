@@ -3,7 +3,6 @@ LINK OK
 EXIT 0
 OUTPUT
 blob: Authorization: Bearer xyz
-
 END
 len=27
 http_request: HttpInvalidUrl

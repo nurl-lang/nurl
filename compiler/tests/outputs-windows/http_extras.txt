@@ -43,32 +43,20 @@ OUTPUT
 ── response_set_cookie ──
   plain wire:
 HTTP/1.1 200 OK
-
 Set-Cookie: session=xyz
-
 Content-Length: 0
-
-
 
 
   full wire:
 HTTP/1.1 200 OK
-
 Set-Cookie: auth=tok123; Path=/admin; Domain=example.com; Max-Age=3600; Secure; HttpOnly; SameSite=Strict
-
 Content-Length: 0
-
-
 
 
   delete wire:
 HTTP/1.1 200 OK
-
 Set-Cookie: prefs=light; Path=/; Max-Age=0; SameSite=Lax
-
 Content-Length: 0
-
-
 
 
 ── _has_dotdot_segment ──
