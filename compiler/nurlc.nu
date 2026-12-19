@@ -1987,14 +1987,12 @@ unsafe @ __strip_spaces s t → s {
 
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
-// (AGORA-1372) The name written after the `(` at column `col` of `line`
-// - its identifier characters and the `::` of a path - as a fresh string.
-@ __word_after_paren s line i col → s {
+// (AGORA-1372) The name written at column `col` of `line` - its
+// identifier characters and the `::` of a path - as a fresh string.
+@ __word_at s line i col → s {
     : ( Slice u ) bv ( slice_of_str line )
     : i n ( slice_len [u] bv )
     : ~ i k ? > col 0 - col 1 n
-    ? & < k n == ( slice_byte bv k ) 40 { = k + k 1 } {}
-    ~ & < k n | == ( slice_byte bv k ) 32 == ( slice_byte bv k ) 9 { = k + k 1 }
     : ~ i e k
     : ~ b go T
     ~ & go < e n {
@@ -2195,7 +2193,7 @@ unsafe @ __strip_spaces s t → s {
             // `( geo::Piar A )` passed here, and only the LLVM verifier
             // refused the module: "Cannot allocate unsized type".)
             ? & ! unbound_arg ! g_layout_reading
-            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col __pt_name_at ) }
+            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col __pt_name_at __gt_line __gt_col ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
             // instance it alone names is made here, the first time the
@@ -108693,7 +108691,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // the reference would stay an unsized opaque type and clang would
 // reject it far from the real cause (usually a missing `$` import).
 // Both sym handles being initialised gates out the early-boot window.
-@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol i name_at → v {
+@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol i name_at i nline i ncol → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
     // nothing to size, skip.
@@ -108712,10 +108710,11 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
             // (where the line the lexer reads is not the file's own - a
             // module an alias rewrote, an instantiation, a reparsed struct
             // body - the name is read off the file's own line, at the
-            // column the diagnostic maps the `(` to: AGORA-1372)
+            // column the diagnostic maps the name's own position to, on
+            // whichever line it stands: AGORA-1372)
             : s __file ( nurl_lex_filename lex )
-            : s __orig ( __diag_tmpl_line __file tline )
-            : s written ? == 0 ( nurl_str_len __orig ) ( __lex_src_word lex name_at ) ( __word_after_paren __orig ( __diag_tmpl_col ( nurl_lex_line_text_at lex tline ) tcol __orig tline __file ) )
+            : s __orig ( __diag_tmpl_line __file nline )
+            : s written ? == 0 ( nurl_str_len __orig ) ( __lex_src_word lex name_at ) ( __word_at __orig ( __diag_tmpl_col ( nurl_lex_line_text_at lex nline ) ncol __orig nline __file ) )
             // (an alias only where its prefix is one: `Ghost::Box` with no
             // `Ghost` imported is a missing import like any other)
             : i __ck ( nurl_str_find written `::` )
