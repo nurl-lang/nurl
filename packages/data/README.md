@@ -114,6 +114,8 @@ Behaviour:
   `bx` / `by` while `dl_next` still counts it.
 - `data_save_ndf` builds the whole file in memory before writing it.
 - Features and labels are `f64` only.
+- `batch` must be positive; it is not checked, and with `batch` 0 every
+  `dl_next` call clears `bx` / `by` and returns 0.
 
 ## Tests
 

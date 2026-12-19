@@ -84,8 +84,8 @@ by its 1-based position.
 | `-t`, `--title TEXT` | all | print `TEXT` on a line above the chart |
 | `-h`, `--help` | | print the usage |
 
-Exit codes: `0` success (`bar` with empty input prints nothing and exits
-`0`); `1` the file cannot be read, or no numbers in the input of another
+Exit codes: `0` success (`bar` with empty input draws an empty chart, after
+the `--title` line if one is given, and exits `0`); `1` the file cannot be read, or no numbers in the input of another
 mode (checked before the mode name, so an unknown mode with no numbers is
 also `1`); `2` an unknown mode or option.
 
