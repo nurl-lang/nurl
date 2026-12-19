@@ -66,8 +66,11 @@ only for `--rebuild`, and clang only to re-check a bound object file
 
 **Fail closed.** A program the checker refuses (exit 3) or the translation
 does not cover (exit 2) gets a bundle whose M claims are `open`, with the
-reason in the manifest. A bundle is written whole: certify first deletes
-the old `Claims.lean`, `Elab.lean` and manifest.
+reason in the manifest. A bundle is replaced whole: certify writes it into
+`<out>.new` and moves it into `<out>`'s place only when its manifest was
+written whole. When Lean could not run and `<out>` already holds a bundle,
+that bundle is kept as it was, with its manifest and statuses, and certify
+exits 1.
 
 ### What certify does
 
@@ -683,8 +686,8 @@ ledger        [ { id, what, why, where, vouches, claims [..] } ]
   present exactly when the bundle has those files; `hashes.object` and
   `build` when the object is bound; `hashes.binary` when `--binary` was
   given.
-- `capabilities` is present exactly when `N.cap` is `proved` (or, in a
-  conditional bundle, `assumed`): `runs` is Caps.lean's list, `functions`
+- `capabilities` is present exactly when `N.cap` is `proved` or
+  `validated` (in a conditional bundle, `assumed`): `runs` is Caps.lean's list, `functions`
   each of the program's functions in it with the classes its calls reach,
   `classes` each class of the claim with its chain. Otherwise `N.cap` is
   `open`, its sentence says it is not claimed, and it rests on

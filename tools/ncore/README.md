@@ -63,13 +63,18 @@ PYTHONUTF8=1 python run.py <probe>.nu                 # one probe, with its erro
 PYTHONUTF8=1 python run.py --clean --list files.txt   # programs nurlc accepts: each one refused is a rule too coarse
 PYTHONUTF8=1 python show.py --trace main <probe>.nu   # the state after each statement
 PYTHONUTF8=1 python engcmp.py --verdicts --jobs 8     # the engine's verdict on every probe of results_nurlc.tsv (written by run.py --all)
-PYTHONUTF8=1 python engcmp.py --list files.txt        # the engine's reading of every type against this checker's
+PYTHONUTF8=1 python engcmp.py --list files.txt        # the engine's reading of every type against this checker's (paths from the repository root)
 PYTHONUTF8=1 python diagcmp.py --jobs 8 --tsv out.tsv # is the engine's first finding on the walk's line?
 ```
 
+`run.py --list` takes probe names under `tools/fuzz/holes/` (as
+`subset.txt` holds them); `engcmp.py --list` takes program paths relative to
+the repository root (`tools/fuzz/holes/<name>`).
+
 `--all` ends by comparing with `disagree.tsv`: a probe that agrees now is
-progress (`--write-list` takes it off the list), and one that joined the
-list is named and fails the run. A rule changed here is changed in the
+progress, and one that joined the list is named and fails the run.
+`--write-list` rewrites the whole list from that run, new disagreements
+included, without reporting them: read a run without it first. A rule changed here is changed in the
 engine, and the other way round: `engcmp.py` is what says they are still
 one table.
 
