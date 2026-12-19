@@ -14634,6 +14634,12 @@ unsafe @ eng_keep_fn → v {
 // value - no view, no borrowed handle, and no handle (an Arc, a Channel)
 // whose copies reach a payload shared with it? Then a part of this type
 // holds nothing of what a parameter or an argument holds (AGORA-1364).
+// The answer is the type's, and a Vec that is a borrowed view of another
+// buffer has an owning type: such a view is made only by vec_borrow_raw
+// and vec_borrow_into, from a raw pointer, which safe code cannot hold.
+// No loan reaches through a raw pointer for the engine to track - keeping
+// the buffer alive is the vouching unsafe caller's contract (docs/MEMORY.md
+// §6.4) - so this answer drops no loan the engine had.
 @ et_held_roomless i t → b {
     ? == t ET_NONE { ^ F } {}
     ? ( et_view_capable t ) { ^ F } {}
