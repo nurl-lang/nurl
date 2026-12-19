@@ -2502,6 +2502,82 @@ theorem splitOff_sharesOK {m mF : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty}
   exact hshT.node_sub (t2 := t) (c' := m.nid) (d' := m.nid + 1) (es' := es.drop n)
     (fun x hx => List.mem_of_mem_drop hx) hblkEq
 
+/-- AGORA-1365: WFv for the fresh suffix node. -/
+theorem splitOff_wfv {m : Mem} {t : Ty} {es : List Val} {n : Nat}
+    (hwsuf : ∀ x ∈ es.drop n, WFv t x) :
+    WFv (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) :=
+  WFv.node hwsuf
+
+/-- AGORA-1365: ids.Nodup for the fresh suffix node. Fresh addresses m.nid and
+    m.nid+1 are distinct from each other and from all suffix ids (which are
+    bounded by m.nid from the old heap). -/
+theorem splitOff_idsNodup {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hsufNodup : (idsL (es.drop n)).Nodup) :
+    (Val.node t m.nid (m.nid + 1) (es.drop n)).ids.Nodup := by
+  rw [ids_node]
+  have hFreshNe : m.nid ≠ m.nid + 1 := by omega
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  have hNotMem1 : m.nid ∉ idsL (es.drop n) := by
+    intro hmem
+    have hmemOld : m.nid ∈ (Val.node t c0 d0 es).ids := by
+      rw [ids_node, ← hsplit, idsL_append]
+      exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hmem))
+    have hlt := (hi.heap.alloc y _ hT _ hmemOld).2
+    omega
+  have hNotMem2 : m.nid + 1 ∉ idsL (es.drop n) := by
+    intro hmem
+    have hmemOld : m.nid + 1 ∈ (Val.node t c0 d0 es).ids := by
+      rw [ids_node, ← hsplit, idsL_append]
+      exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hmem))
+    have hlt := (hi.heap.alloc y _ hT _ hmemOld).2
+    omega
+  exact List.nodup_cons.mpr ⟨by
+    intro h; rcases List.mem_cons.mp h with (h1 | h2)
+    · exact hFreshNe h1
+    · exact hNotMem1 h2,
+    List.nodup_cons.mpr ⟨hNotMem2, hsufNodup⟩⟩
+
+/-- AGORA-1365: SelfFree for the fresh suffix node. Delegates to the committed
+    `selfFree_fresh_suffix` lemma. -/
+theorem splitOff_selfFree {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
+    (hos : E.mode.ownSlot = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) (hof : OwnFree y E) :
+    SelfFree (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+  obtain ⟨T, hT', hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  rw [hty] at hwT hvsT
+  have hwes : ∀ x ∈ es, WFv t x := fun x hx => hwT.elem rfl hx
+  have hwOld : WFv (.vec t) (Val.node t c0 d0 es) := WFv.node hwes
+  have hsfOld : SelfFree (Val.node t c0 d0 es) :=
+    hi.selfOwn y E _ hy hT (Or.inl ⟨hl, hof⟩)
+  exact selfFree_fresh_suffix hi hT hwOld hvsT hsfOld
+
+/-- AGORA-1365: NameOK for the result entry `popE y E (.vec t)` in the killed
+    context. Both the original entry and the result entry have `vdeps = E.held`
+    (ownSlot = true, path = []), so `hi.names` + `.kill` applies directly. -/
+theorem splitOff_nameOK {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hl : E.live = true) (hnint : E.ty ≠ .int)
+    (hos : E.mode.ownSlot = true) :
+    NameOK (kill .drop t.holdsView y Γ) (popE y E (.vec t)) := by
+  have hNameOK : NameOK Γ E := hi.names y E hy hl (Or.inl hnint)
+  have hkill : NameOK (kill .drop t.holdsView y Γ) (killE .drop t.holdsView y E) := hNameOK.kill _ _ _
+  -- killE only changes `live`; vdeps unchanged. Both E and popE have vdeps = E.held.
+  have hkill_vdeps : (killE .drop t.holdsView y E).vdeps = E.vdeps := by
+    by_cases h : hits .drop t.holdsView y E
+    · simp [killE, h, Entry.vdeps]
+    · simp [killE, h, Entry.vdeps]
+  have hpop_vdeps : (popE y E (.vec t)).vdeps = E.vdeps := by
+    calc
+      (popE y E (.vec t)).vdeps = E.held := by simp [Entry.vdeps, popE, Mode.ownSlot]
+      _ = E.vdeps := by
+        rw [Entry.vdeps, hos]
+        simp
+  rw [NameOK, hkill_vdeps] at hkill
+  rw [NameOK, hpop_vdeps]
+  exact hkill
+
 /-- S2b (AGORA-1077): **what a right-hand side leaves, with `x`'s entry
     holding what it held rooted at `y` as rooted at `x`**, where `x` is in an
     owned slot, made by no `letd`, and `y`'s owned slot is empty
