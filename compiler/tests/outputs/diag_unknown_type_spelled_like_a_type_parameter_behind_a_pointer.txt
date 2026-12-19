@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
 compiler/tests/diag_unknown_type_spelled_like_a_type_parameter_behind_a_pointer.nu:7:9: error: unknown type 'Q' — no struct or enum named 'Q' is declared, and no generic declares a type parameter of that name (a typo, or a missing '$' import?)
-: Zed { ( Wrap *Q ) f }
+: Zed { ( Wrap * Q ) f }
         ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
