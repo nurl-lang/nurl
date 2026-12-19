@@ -251,6 +251,11 @@ $ `stdlib/core/mem.nu`
 : ~ ( Vec i ) g_ct_tys 0
 : ~ ( Vec i ) g_ct_fns 0
 : ~ b g_ct_made F  // the tables (and the stacks below) exist
+// 1 while read_type_layouts reparses the layouts' reconstructed bodies: a
+// type error found there is reported by the declaration pass instead,
+// which reads the same field off the source - at its own line and column,
+// under per-declaration recovery (__die_if_unknown_generic; AGORA-1367)
+: ~ b g_layout_reading F
 : i CT_CODE 0  // the function's statements, as words (CO_* / RV_*)
 : i CT_VARS 1  // its variables, CORE_VW words each: name, type, kind, depth, flags, line, value block
 : i CT_PL 2  // its places, 3 words each: variable (-1: a global), parent place (-1: a root), path element
@@ -1939,6 +1944,10 @@ unsafe @ __strip_spaces s t → s {
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
 @ parse_type_paren i lex → s {
     : i __pt_at ( nurl_lex_cur_start lex )
+    // (where the application starts, its `(`: an unknown generic is
+    // reported there - AGORA-1367)
+    : i __pt_line ( nurl_lex_line lex )
+    : i __pt_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )  // consume '('
     ? == ( nurl_lex_type lex ) TT_AT
     { ( nurl_lex_advance lex )  // consume '@'
@@ -2058,8 +2067,8 @@ unsafe @ __strip_spaces s t → s {
             // stdlib/core/box.nu, `( Foo A )` of a plain struct and
             // `( geo::Piar A )` passed here, and only the LLVM verifier
             // refused the module: "Cannot allocate unsized type".)
-            ? ! unbound_arg
-            { ( __die_if_unknown_generic lex sname mangle_sfx __gt_line __gt_col ) }
+            ? & ! unbound_arg ! g_layout_reading
+            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
             // instance it alone names is made here, the first time the
@@ -108088,8 +108097,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
             : b __al & & > __k 0 != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases ( nurl_str_slice sname 0 __k ) )
             : s __shown ? __al ( __mangled_path_shown sname ) ( nurl_str_cat sname `` )
             // (…and no import is missing: its module is imported, as that
-            // alias. Reported where the type was written, as the arity
-            // check above it is.)
+            // alias. Reported where the application starts, its `(`.)
             : s __hint ? __al ` The module imported as that alias declares none.` ( __import_hint sname T )
             ( die_pos lex tline tcol ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat __shown ` … )` )
             ( nurl_str_cat `' — no generic struct of that name is defined or imported here, so the type cannot be sized.`
@@ -140945,7 +140953,9 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
     ( nurl_lex_free lex1 )
     ( llvm_linkage_init )
     ? g_fn_link_program { ( lazy_reach ) } {}
+    = g_layout_reading T
     ( read_type_layouts syms )
+    = g_layout_reading F
     = g_layouts_final 1
     ( resolve_trait_impls syms )
     // AFTER scan_fn_sigs, and this is load-bearing: the preamble must
