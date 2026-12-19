@@ -107974,15 +107974,24 @@ unsafe @ __has_dunder s str → b {
 // stdlib/core/box.nu not imported, or a typo, `( Foo A )` - has no
 // definition anywhere: nurlc compiled it, and the LLVM verifier refused
 // the module ("Cannot allocate unsized type"), far from the source. An
-// instance is known when its base (the name before its first `__`, a
-// capital) is a generic struct, or the instance itself is a type in scope.
+// instance is known when a prefix of it that ends where a `__` begins is a
+// generic struct - `Vec` of `Vec__i64`, and `Geo__Pair` of `Geo__Pair__i`,
+// the template of `( Geo::Pair i )` under an import alias - or when the
+// instance itself is a type in scope. Its first letter is a capital.
 unsafe @ __check_generic_inst_known i lex i syms s name s ctx i tline i tcol → v {
     : i k ( nurl_str_find name `__` )
     ? <= k 0 { ^ } {}
     : i c0 ( nurl_str_get name 0 )
     ? | < c0 65 > c0 90 { ^ } {}
     : s base ( nurl_str_slice name 0 k )
-    ? & != 0 g_generic_struct_syms != 0 ( nurl_sym_len2 g_generic_struct_syms base `__stparams` ) { ^ } {}
+    ? != 0 g_generic_struct_syms {
+        : ~ i at k
+        ~ >= at 0 {
+            ? != 0 ( nurl_sym_len2 g_generic_struct_syms ( nurl_str_slice name 0 at ) `__stparams` ) { ^ } {}
+            : i nx ( nurl_str_find ( nurl_str_slice name + at 2 - - ( nurl_str_len name ) at 2 ) `__` )
+            = at ? < nx 0 -1 + + at 2 nx
+        }
+    } {}
     : s sv ( nurl_sym_get syms name )
     ? & != 0 ( nurl_str_len sv ) == ( nurl_str_get sv 0 ) 37 { ^ } {}
     : s bv ( nurl_sym_get syms base )
