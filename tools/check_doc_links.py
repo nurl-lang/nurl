@@ -45,14 +45,13 @@ except ImportError:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MD = MarkdownIt('commonmark').enable('table').enable('strikethrough')
-HREF = re.compile(r'''<a\s[^>]*?\bhref\s*=\s*["']([^"']+)["']''', re.I | re.S)
-HREF_ATTR = re.compile(r'''\bhref\s*=\s*["']([^"']+)["']''')
+TAG = re.compile(r'''<([A-Za-z][\w:.-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*/?>''', re.S)
+ATTR = re.compile(r'''([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?''')
 JSX_START = re.compile(r'</?[A-Z]|</?>')
-FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+FENCE = re.compile(r'^ {0,3}(`{3,}(?=[^`]*$)|~{3,})')
 HTML_COMMENT = re.compile(r'<!--.*?-->', re.S)
 EXPLICIT_ID = re.compile(r'\s*(?:\{#([^}]+)\}|\[#([^\]]+)\])\s*$')
 IMPORT = re.compile(r'^\s*(import|export)\s')
-ANCHOR = re.compile(r'''<[a-z][^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']''', re.I)
 
 
 def tracked_markdown():
@@ -107,16 +106,20 @@ _parsed = {}
 def _jsx_tag_end(text, i):
     """Index after the JSX tag that starts at text[i] == '<', or -1.
 
-    Quotes and brace expressions of any depth are skipped, so a `>` inside
-    an attribute value or an `icon={<X />}` expression does not end it.
+    Quoted attribute values, brace expressions of any depth and the
+    JavaScript string literals inside them are skipped, so a `>` or `}` in
+    a value or an `icon={<X />}` expression does not end the tag.
     """
     depth, quote, k = 0, None, i + 1
     while k < len(text):
         c = text[k]
         if quote:
+            if c == '\\' and depth:
+                k += 2
+                continue
             if c == quote:
                 quote = None
-        elif c in '"\'' and depth == 0:
+        elif c in '"\'' or (c == '`' and depth):
             quote = c
         elif c == '{':
             depth += 1
@@ -126,6 +129,29 @@ def _jsx_tag_end(text, i):
             return k + 1
         k += 1
     return -1
+
+
+def _jsx_plain(tag):
+    """A JSX tag with its brace expressions blanked, for attribute reading."""
+    out, depth, quote = [], 0, None
+    for c in tag:
+        if depth:
+            if quote:
+                if c == quote:
+                    quote = None
+            elif c in '"\'`':
+                quote = c
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+            out.append(' ' if c != '\n' else c)
+        elif c == '{':
+            depth = 1
+            out.append('""')
+        else:
+            out.append(c)
+    return ''.join(out)
 
 
 def mdx_to_markdown(text):
@@ -181,13 +207,13 @@ def mdx_to_markdown(text):
         elif c == '<' and (JSX_START.match(body, i)):
             end = _jsx_tag_end(body, i)
             if end > 0:
-                hrefs = [html.unescape(h) for h in HREF_ATTR.findall(body[i:end])]
+                hrefs = [attrs['href'] for _, _, attrs in tag_attrs(_jsx_plain(body[i:end])) if 'href' in attrs]
         if end < 0:
             i += 1
             continue
         out.append(body[last:i])
         out.append('\n' * body.count('\n', i, end))
-        out.append(''.join(f'<a href="{h}"></a>' for h in hrefs))
+        out.append(''.join(f'<a href="{html.escape(h, quote=True)}"></a>' for h in hrefs))
         i = last = end
     out.append(body[last:])
     return ''.join(out)
@@ -203,11 +229,32 @@ def parse(path):
     return _parsed[path]
 
 
-def html_attrs(regex, text):
-    """(newline offset, decoded value) of each attribute match, comments skipped."""
+def tag_attrs(text):
+    """(newline offset, tag name, {attribute: decoded value}) of each tag.
+
+    Attributes are read whole: `data-href` is not `href`, and text inside
+    a quoted value is never an attribute. HTML comments are skipped.
+    """
     text = HTML_COMMENT.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
-    for m in regex.finditer(text):
-        yield text.count('\n', 0, m.start()), html.unescape(m.group(1))
+    for m in TAG.finditer(text):
+        attrs = {}
+        for a in ATTR.finditer(m.group(2)):
+            if a.group(2) is not None:
+                attrs[a.group(1).lower()] = html.unescape(a.group(2).strip('"\''))
+        yield text.count('\n', 0, m.start()), m.group(1), attrs
+
+
+def html_hrefs(text):
+    for k, name, attrs in tag_attrs(text):
+        if name.lower() == 'a' and 'href' in attrs:
+            yield k, attrs['href']
+
+
+def html_anchors(text):
+    for _, _, attrs in tag_attrs(text):
+        for key in ('id', 'name'):
+            if key in attrs:
+                yield attrs[key]
 
 
 _anchor_cache = {}
@@ -224,11 +271,11 @@ def anchors_of(path):
         return found
     for tok in tokens:
         if tok.type == 'html_block':
-            found.update(v for _, v in html_attrs(ANCHOR, tok.content))
+            found.update(html_anchors(tok.content))
         elif tok.type == 'inline':
             for c in tok.children or []:
                 if c.type == 'html_inline':
-                    found.update(v for _, v in html_attrs(ANCHOR, c.content))
+                    found.update(html_anchors(c.content))
     for i, tok in enumerate(tokens):
         if tok.type != 'heading_open':
             continue
@@ -250,7 +297,7 @@ def targets(tokens):
     for tok in tokens:
         line = (tok.map[0] + 1) if tok.map else 0
         if tok.type == 'html_block':
-            for k, t in html_attrs(HREF, tok.content):
+            for k, t in html_hrefs(tok.content):
                 yield line + k, t
         if tok.type != 'inline':
             continue
@@ -263,7 +310,7 @@ def targets(tokens):
             elif c.type == 'image':
                 yield line + offset, c.attrGet('src')
             elif c.type == 'html_inline':
-                for k, t in html_attrs(HREF, c.content):
+                for k, t in html_hrefs(c.content):
                     yield line + offset + k, t
 
 
