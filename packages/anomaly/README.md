@@ -104,8 +104,8 @@ $ `deps/anomaly/src/dynamic.nu`
 - **Self-training.** Until 50 points the verdict is `collecting`. Then
   every version retrains every 50 points, and every 1 000 once the ring
   is full (the schedule is editable). Retraining is keyed on the lifetime
-  point count, keeps the margins, and leaves the autoencoder alone unless
-  `schedule.autoencoder` is true.
+  point count, keeps the margins, and retrains a trained autoencoder only
+  when `schedule.autoencoder` is true or the autoencoder is stale.
 - **Persistence.** Metadata, raw points and trained versions live in the
   organisation's SQLite database and survive restarts; a corrupt or
   truncated forest loads as an error. Forests use a fixed seed (42), so
