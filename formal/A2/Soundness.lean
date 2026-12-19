@@ -250,7 +250,7 @@ theorem no_orphan {P : Prog} {s : Stmt} {nv : Nat} {r : Res} (hr : Steps P (empt
   hr.noOrphan fun ⟨_, _, _, _, _, h⟩ => by cases h
 
 /-- Nothing leaks: when a well-typed program finishes, every allocation it
-    made has been freed, and (AGORA-1071) no counted block is left: an `Arc`,
+    made has been freed, and no counted block is left: an `Arc`,
     a lock, an atomic, a channel or a library handle's block takes a key, not
     an address (`EvalR.arcNew`, `lockNew`), so "nothing allocated" alone says
     nothing of a block whose payload owns no address (an `Atomic`, an `Arc`
