@@ -1898,7 +1898,8 @@ compile time: every variant MUST be covered, or a `_` wildcard arm
 MUST be present. An arm for a variant that an earlier unconditional arm
 (no literal constraint, no guard) already covers is rejected, so
 constrained and guarded arms for a variant precede its unconditional
-arm.
+arm. Arms are tried in source order, and the first whose pattern and
+guard match is taken.
 
 Every arm that reaches the end of a value-producing match must produce
 a value. A match with a fallthrough arm that produces no value can
