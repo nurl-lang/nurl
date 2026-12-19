@@ -6,12 +6,12 @@
 // index order IS topological order — accumulating dL/dx into a gradient slot
 // per node. Fan-out (one value used twice) sums naturally.
 //
-// Ownership: the tape is an ARENA behind a handle (a GTape, an Arc — every
-// copy is the same tape). It owns every value tensor and every gradient
-// tensor; `grad_param`/`grad_const` COPY the caller's tensor in,
+// Ownership: the tape is an ARENA, a plain value (builders take it
+// `inout`, readers borrow it). It owns every value tensor and every
+// gradient tensor; `grad_param`/`grad_const` COPY the caller's tensor in,
 // `gvar_value`/`grad_of` hand out BORROWS (aliased Tensor views — never
-// free them, invalid once the tape is gone or reset past the node), and the
-// tape's last owner releases everything (`tape_free` is an optional early
+// free them, invalid once the tape is gone or reset past the node), and
+// dropping the tape releases everything (`tape_free` is an optional early
 // release). No per-node ownership, no per-node
 // closures — a `( Vec GNode )` of {op, a, b, scalar} plus two parallel
 // pointer vecs. This keeps the hot loop free of NURL's closure-capture

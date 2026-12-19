@@ -2,7 +2,7 @@
 name = "f5tts"
 version = "0.5.3"
 nurl-version = "0.91.0"
-description = "F5-TTS, the flow-matching text-to-speech model, in pure NURL: a reference recording and its transcript go in and the same voice reads a new text. Loads the safetensors DiT checkpoint and the Vocos vocoder's PyTorch pickle from a path, a local model name or a Hugging Face reference (fetched through the hub package), runs on gpukit kernels, and reproduces the reference text front-end (jieba segmentation) character for character. `f5tts synth` writes a wav or an mp3; `f5tts serve` answers POST /tts and POST /dialogue with wav, mp3 (encoded by the audio package) or PCM, manages voices and models over HTTP, and can check its output against a whisper transcriber and regenerate chunks that were heard wrong. Requires NURL 0.91.0."
+description = "F5-TTS, the flow-matching text-to-speech model, in pure NURL: a reference recording and its transcript go in and the same voice reads a new text. Loads the safetensors DiT checkpoint (a path, a local model name or a Hugging Face reference fetched through the hub package) and the Vocos vocoder's PyTorch pickle (a path or a Hugging Face reference), runs on gpukit kernels, and reproduces the reference text front-end (jieba segmentation) character for character. `f5tts synth` writes a wav or an mp3; `f5tts serve` answers POST /tts and POST /dialogue with wav, mp3 (encoded by the audio package) or PCM, manages voices and models over HTTP, and can check its output against a whisper transcriber and regenerate chunks that were heard wrong. Requires NURL 0.91.0."
 license = "MIT OR Apache-2.0"
 
 [dependencies]

@@ -78,13 +78,18 @@ flowchart TD
     S -->|yes| B2["static (2)"]
     S -->|no| C{"NURL_GPU=cpu"}
     C -->|yes| B1["CPU (1)"]
-    C -->|no| D{"CUDA device, context and NVRTC"}
-    D -->|yes| B0["CUDA (0)"]
+    C -->|no| D{"CUDA device and context"}
     D -->|no| B1
+    D -->|yes| N{"NVRTC, or NURL_GPU=cuda"}
+    N -->|yes| B0["CUDA (0)"]
+    N -->|no| B1
 ```
 
 One backend serves the whole process; `gpu_backend` reports it and
-`gpu_is_cpu` is true for every backend but CUDA.
+`gpu_is_cpu` is true for every backend but CUDA. A forced static backend
+without a linked kernel set, or a forced WebGPU backend without a host or
+adapter, gives a `Gpu` that is not `gpu_ok`; the CUDA path falls back to
+the CPU backend instead.
 
 **CUDA (0).** Kernels are compiled at run time by NVRTC to a
 device-specific CUBIN (PTX when that fails) and run through the CUDA Driver
@@ -198,7 +203,7 @@ concurrent processes are safe.
 
 | variable | effect |
 |---|---|
-| `NURL_GPU` | `cpu`, `cuda`, `static` or `webgpu` forces a backend |
+| `NURL_GPU` | `cpu`, `static` or `webgpu` forces that backend; `cuda` keeps CUDA on a device without NVRTC (without a device the CPU backend is still chosen) |
 | `NURL_GPU_DEVICE` | the ordinal `gpu_best_device` returns |
 | `NURL_GPU_CACHE` | the kernel cache directory; `off` disables the cache |
 | `NURL_GPU_DUMP` | a directory: every CUDA kernel's source is written there as `<name>.<hash>.cu` |

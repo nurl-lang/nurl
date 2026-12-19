@@ -130,13 +130,20 @@ on the device between kernels:
   and half-precision weights, read by checked kernels;
 - `gk_run_dev` (`raw`): a cached kernel over raw device arguments.
 
-The `gkd_*` library (`src/devops.nu`) works on `GkBuf`s of any of the
-three dtypes, each a checked kernel that validates buffers, dtypes and
-sizes and returns F rather than launching on a wrong shape:
+The `gkd_*` library (`src/devops.nu`) works on `GkBuf`s. Each is a checked
+kernel that validates buffers, dtypes and sizes and returns F rather than
+launching on a wrong shape. These refuse `GK_I64` outputs:
+`gkd_ew_bc`, `gkd_bmm`, `gkd_gemm`, the convolutions, `gkd_maxpool2d`,
+`gkd_batchnorm`, `gkd_layernorm`, `gkd_leakyrelu`, `gkd_clip`, `gkd_erf`,
+the attention kernels, `gkd_softmax_ax`, `gkd_resize_bilinear`,
+`gkd_reducel2` and `gkd_eos_gather`; `gkd_rope2d` / `gkd_rope3d` take
+`GK_F32` data. Indices are `GK_I64`: the index operand of `gkd_gather`,
+`gkd_scatter` and `gkd_eos_gather`, the positions of the RoPE kernels, and
+`gkd_argmax`'s output.
 
 | family | kernels |
 |---|---|
-| elementwise | `gkd_add`, `gkd_sub`, `gkd_mul`, `gkd_div` (a 1-element operand broadcasts), `gkd_ew`, `gkd_ew_bc` (N-D stride broadcast) |
+| elementwise | `gkd_add`, `gkd_sub`, `gkd_mul`, `gkd_div` (a 1-element second operand broadcasts), `gkd_ew`, `gkd_ew_bc` (N-D stride broadcast) |
 | unary | `gkd_relu`, `gkd_sigmoid`, `gkd_exp`, `gkd_tanh`, `gkd_sqrt`, `gkd_log`, `gkd_erf`, `gkd_leakyrelu`, `gkd_clip`, `gkd_map` |
 | linear algebra | `gkd_matmul`, `gkd_bmm` (batch broadcast), `gkd_gemm` (alpha, beta, transB, bias) |
 | convolution | `gkd_conv2d`, `gkd_conv2d_dil`, `gkd_convtranspose2d`, `gkd_maxpool2d` (NCHW) |

@@ -11,7 +11,7 @@ Requires NURL 0.83.0 (std/net's `NetDialer`: `net_dial`, std/net_sim.nu's `netsi
 ### Changed
 
 - The plaintext transport underneath (http_pure's `HttpConn`) is a std/net `TcpConn` instead of a raw runtime socket handle. Measured on keep-alive GETs to a local hyper server: callgrind +144 instructions per request (+0.35 %, the std/net dispatch and the runtime's ownership check visiting the new handle fields), the same syscalls and allocations; wall clock within this VM's noise (median of 6: 21.5k → 21.9k requests/s). (Listed under an undated 0.3.7 heading before.)
-- README.md follows the package documentation skeleton: status, the minimum NURL, the dependency line, a compiling example, the defaults, `http_client_set_follow` and the cookie-jar accessors, the error variants, limits and the tests. The paragraph saying the standard library had no HTTP/3 client is removed (the client uses `stdlib/ext/http3_client.nu`). No code changed.
+- README.md follows the package documentation skeleton: status, the minimum NURL, the dependency line, a compiling example, the defaults, `http_client_set_follow` and the cookie-jar accessors, the error variants, limits (no read/write deadline on HTTP/2 connections; a new client starts with session resumption off and `http_client_last_pq` reading T) and the tests. The paragraph saying the standard library had no HTTP/3 client is removed (the client uses `stdlib/ext/http3_client.nu`). No code changed.
 
 ## [0.3.8] — 2026-11-19
 

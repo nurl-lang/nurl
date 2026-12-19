@@ -290,8 +290,10 @@ raw @ __gpu_noctx i ordinal i dev i ctx → Gpu {
 // Initialise the driver, bind device `ordinal`, and retain its primary
 // context — or select another backend: WebGPU or static when forced, the
 // CPU backend under NURL_GPU=cpu, without a CUDA device, or without NVRTC
-// (unless NURL_GPU=cuda). The returned Gpu is "ok" (ctx != 0) on every
-// backend; a CPU Gpu carries dev = -2, ctx = 1 as its marker.
+// (unless NURL_GPU=cuda). The returned Gpu is "ok" (ctx != 0) on CUDA and
+// on the CPU backend (dev = -2, ctx = 1 is its marker); a forced static
+// backend with no linked kernels, or a forced WebGPU backend with no host
+// or adapter, returns one that is not ok.
 unsafe @ gpu_open i ordinal → Gpu {
     ? ( __force_webgpu ) {
         // probe: the WGSL set's sentinel entry compiles to a pipeline (>0)

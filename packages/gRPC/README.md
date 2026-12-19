@@ -162,6 +162,7 @@ and fragmented messages; `NURL_SAN=1` builds the NURL side with ASan, UBSan
 and leak detection.
 
 `python tools/tests/test_grpc_registry.py --toolchain /path/to/installed/nurl --full-interop`
-installs `grpc` from the registry into a fresh directory with an installed
-toolchain, verifies the installed archive, runs `nurlpkg test` there and the
-interoperability calls against grpcio.
+installs the published `grpc` 0.1.0 (the version the script pins, with its
+NURL 0.65.0 minimum) from the registry into a fresh directory with an
+installed toolchain, verifies the installed archive, runs `nurlpkg test`
+there and the interoperability calls against grpcio.

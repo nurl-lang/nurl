@@ -60,8 +60,8 @@ $ `deps/f5tts/src/text.nu`
 ## Naming a model
 
 The package ships no checkpoint and has no default model: `--model` and
-`--vocoder` are required. Each takes one of three forms, tried in this
-order:
+`--vocoder` are required. `--model` takes one of three forms, tried in
+this order; `--vocoder` takes a path or a Hugging Face reference:
 
 | form | meaning |
 |---|---|
@@ -128,8 +128,11 @@ Request fields, all optional except the text and voice: `nfe_steps` (32),
 `cross_fade_duration` (0.15), `seed` (random when negative or absent),
 `target_rms` (0.1; at or below 0 turns loudness normalization off),
 `model_id` (switches the loaded model), `output_format` and
-`mp3_bitrate` (128). In `/dialogue`, an input's `voice_settings` overrides
-these per input, and input k's default seed is the request's seed + k.
+`mp3_bitrate` (128). In `/dialogue`, an input's `voice_settings` may
+override `nfe_steps`, `cfg_strength`, `sway_sampling_coef`, `speed`,
+`cross_fade_duration`, `seed`, `target_rms` and the quality-gate fields
+below; `model_id`, `output_format` and `mp3_bitrate` apply to the whole
+request. Input k's default seed is the request's seed + k.
 
 `output_format` is `wav` (default), `mp3` (MPEG-2 Layer III at 24 kHz,
 encoded by the `audio` package) or `pcm` (signed 16-bit little-endian
@@ -155,14 +158,18 @@ the weights after the idle time; the next job reloads them.
 ## The quality gate
 
 With a transcriber that answers `POST /inference` with `{"text": …}`
-(whisper.cpp's server or the `whisper` package), the service and `synth`
-check what was generated. Three request fields control it, also accepted
-per input in `voice_settings`:
+(whisper.cpp's server or the `whisper` package, named by `--whisper`), the
+service and `synth` can check what was generated. The gate runs when a
+transcriber is configured and either retries are allowed or the word error
+limit is below 1.0. `synth` turns it on with `--whisper` alone (its
+`--max-wer` defaults to 0.15); the service runs it only for a request that
+sets `whisper_retry` or `max_wer`. Three request fields control it, also
+accepted per input in `voice_settings`:
 
 | field | meaning |
 |---|---|
 | `whisper_retry` | further attempts at a chunk whose word error rate is over the limit (0 generates once) |
-| `max_wer` | the word error rate a chunk must stay under; 0.15 when `whisper_retry` is set |
+| `max_wer` | the word error rate a chunk must stay under; 0.15 when `whisper_retry` is set, else 1.0 (no check) |
 | `splitfail` | after N failed attempts, generate the line one sentence at a time and keep the better result (0 = never) |
 
 A retry regenerates the failing chunk from a different seed, and the best

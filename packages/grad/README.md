@@ -80,11 +80,14 @@ Define-by-run: every `g_*` op computes its value at once through the
 have smaller indices, so `backward` is one walk in reverse index order,
 accumulating each node's gradient; a value used twice sums its gradients.
 
-A `GTape` is a handle: every copy is the same tape, which owns every value
-and gradient tensor, and its last owner releases them. `grad_param` and
-`grad_const` copy the caller's tensor in; `gvar_value` and `grad_of` return
-borrowed views, invalid once the tape is gone or reset past the node.
-`Opt`, `GProg`, `GpOpt`, `GpPlan` and `GpFuse` are handles the same way.
+A `GTape` is a plain value that owns every value and gradient tensor:
+builders take it `inout`, readers borrow it, and dropping it releases
+everything. Storing it in another owner makes a copy, and nodes appended
+to one copy are not seen through the other. `grad_param` and `grad_const`
+copy the caller's tensor in; `gvar_value` and `grad_of` return borrowed
+views, invalid once the tape is gone or reset past the node. `Opt`,
+`GProg`, `GpOpt`, `GpPlan` and `GpFuse` are plain values too, taken
+`inout` by the calls that change them; a `GProg` owns its device buffers.
 `tape_free`, `opt_free`, `gput_free`, `gpopt_free`, `gpfuse_free` and
 `gpfuse_close` are optional early releases.
 
