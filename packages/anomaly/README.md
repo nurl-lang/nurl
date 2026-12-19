@@ -226,9 +226,10 @@ $ anomaly finetune boiler --rate 0.01             # write
   is placed at the same quantile of its own scores, chosen so that `votes`
   of them together flag `rate`. When even the loosest margins cannot reach
   the rate at that consensus, the loosest margins the window allows are
-  still written (unless it is a dry run). Only the HTTP response says so,
-  in `consensus.note`, and only for a single window: the CLI does not print
-  it and `last: "own"` drops it.
+  still written (unless it is a dry run). For a single window the report
+  says so: `FineTuneReport.note` in the library, `consensus.note` over HTTP
+  and in the MCP `finetune` result. The CLI does not print it, and
+  `last: "own"` drops it.
 - `--last own` (`"last": "own"`) tunes each version over its own training
   period (3 h, 24 h, 7 d, 90 d, the timevector window).
 - A written margin is rounded to the fewest significant digits that keep
