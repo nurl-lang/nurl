@@ -103939,8 +103939,11 @@ unsafe @ str_has_index s list i k → b {
     // their local copies, the only invoke-only words any consumer
     // reads (nurl-cert's closure-typed-param branch, compiler env
     // reclamation). Every other name keeps today's hard value-read.
-    ? ! ( __is_closure_ty ( nurl_sym_get syms name ) ) { ^ F } {}
-    ? >= ( nurl_sym_word_index syms `__fn_param_names__` name ) 0 { ^ T } {}
+    // The roster `__fn_io_cloparams__` is built once per parameter at
+    // registration (gen_fn_param), so this hot check never parses a
+    // type string; a local copy is closure-typed by construction (the
+    // copy hook gates on the RHS type).
+    ? ( str_contains_word ( nurl_sym_get syms `__fn_io_cloparams__` ) name ) { ^ T } {}
     ^ ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name )
 }
 
@@ -104141,17 +104144,10 @@ unsafe @ str_has_index s list i k → b {
     }
     // Closure-typed parameter indices: only they take the precision
     // rule; every other parameter is computed from the old value-read
-    // list (vr). At the fixpoint the indices are the saved iocl## record.
+    // list (vr). At the fixpoint the indices are the saved iocl## record;
+    // at the function end they come from the shared roster pass.
     : ~ s cl ``
-    ? pend { = cl ( nurl_sym_get g_pending_impl ( nurl_str_cat `iocl##` fname ) ) } {
-        : ~ s nrest ( nurl_str_cat pn `` )
-        : ~ i cidx 0
-        ~ != 0 ( nurl_str_len nrest ) {
-            : s cp ( str_first_word nrest ) = nrest ( str_skip_word nrest )
-            ? ( __is_closure_ty ( nurl_sym_get syms cp ) ) { = cl ( __word_add cl ( nurl_str_int cidx ) ) } {}
-            = cidx + cidx 1
-        }
-    }
+    ? pend { = cl ( nurl_sym_get g_pending_impl ( nurl_str_cat `iocl##` fname ) ) } { = cl ( __io_clo_idxs syms ) }
     // The set: closure-typed parameters neither read nor reached by a
     // bad copy or capture, plus every other parameter the old value-read
     // list never names.
@@ -104161,18 +104157,33 @@ unsafe @ str_has_index s list i k → b {
     ~ != 0 ( nurl_str_len names ) {
         : s p ( str_first_word names ) = names ( str_skip_word names )
         : s iw ( nurl_str_int idx )
+        : ~ b take F
         ? ( str_contains_word cl iw ) {
-            ? & ! ( str_contains_word hard p ) ! ( str_contains_word bad p ) {
-                = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat iw `` ) ( nurl_str_cat3 set ` ` iw )
-            } {}
+            ? & ! ( str_contains_word hard p ) ! ( str_contains_word bad p ) { = take T } {}
         } {
-            ? ! ( str_contains_word vr p ) {
-                = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat iw `` ) ( nurl_str_cat3 set ` ` iw )
-            } {}
+            ? ! ( str_contains_word vr p ) { = take T } {}
         }
+        ? take { = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat iw `` ) ( nurl_str_cat3 set ` ` iw ) } {}
         = idx + idx 1
     }
     ^ set
+}
+
+// The indices of a function's closure-typed parameters, from the roster
+// `__fn_io_cloparams__` gen_fn_param builds once per parameter at
+// registration. Shared by __io_save and __io_compute so the loop exists
+// once, not twice (IR size), and so neither parses type strings.
+@ __io_clo_idxs i syms → s {
+    : s roster ( nurl_sym_get syms `__fn_io_cloparams__` )
+    : ~ s cl ``
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
+    : ~ i idx 0
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( str_contains_word roster p ) { = cl ( __word_add cl ( nurl_str_int idx ) ) } {}
+        = idx + idx 1
+    }
+    ^ cl
 }
 
 // Save a function's invoke-only records for the module-end fixpoint and
@@ -104183,14 +104194,7 @@ unsafe @ str_has_index s list i k → b {
 // value-read list, final when the body ends), so only it keeps records
 // — answers F and retains nothing otherwise.
 @ __io_save i syms s fname → b {
-    : ~ s cl ``
-    : ~ s nrest ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
-    : ~ i cidx 0
-    ~ != 0 ( nurl_str_len nrest ) {
-        : s cp ( str_first_word nrest ) = nrest ( str_skip_word nrest )
-        ? ( __is_closure_ty ( nurl_sym_get syms cp ) ) { = cl ( __word_add cl ( nurl_str_int cidx ) ) } {}
-        = cidx + cidx 1
-    }
+    : s cl ( __io_clo_idxs syms )
     ? == 0 ( nurl_str_len cl ) { ^ F } {}
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioev##` fname ) ( nurl_sym_get syms `__fn_io_events__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioco##` fname ) ( nurl_sym_get syms `__fn_io_copies__` ) )
@@ -104266,38 +104270,39 @@ unsafe @ str_has_index s list i k → b {
     // resolved when the function's invoke-only set is computed.)
     ? & < ( nurl_sym_word_index syms `__fn_param_names__` name ) 0
     ! ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name ) { ^ v } {}
-    // Memory restriction (AGORA-1359): a NON-closure name takes no event
-    // path — its mark goes to the old value-read list only (below),
-    // which __io_compute reads for non-closure parameters, exactly the
-    // pre-AGORA-1359 computation.
-    ? ! ( __is_closure_ty ( nurl_sym_get syms name ) ) {
-        : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
-        ? ( str_contains_word cur name ) {} {
-            ( nurl_sym_set_deep syms `__fn_param_valueread__`
-            ? == 0 ( nurl_str_len cur ) ( nurl_str_cat name `` ) ( nurl_str_cat3 cur ` ` name ) ) }
-        ^ v
-    } {}
+    // Memory restriction (AGORA-1359): only a CLOSURE-typed name takes
+    // the event path below; any other parameter's mark falls through to
+    // the shared value-read list append at the bottom, exactly the
+    // pre-AGORA-1359 computation __io_compute reads for non-closure
+    // parameters. The roster `__fn_io_cloparams__` is built once per
+    // parameter at registration (gen_fn_param), so this hot check never
+    // parses a type string; a local copy is closure-typed by
+    // construction (the copy hook gates on the RHS type).
+    : b clo | ( str_contains_word ( nurl_sym_get syms `__fn_io_cloparams__` ) name )
+    ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name )
     // AGORA-1359: log the mark with its reason for the recompute
     // (__io_compute). A bare-identifier argument's mark
     // (`<callee>,<idx>`, set by gen_call around the argument) is excused
     // when the destination only invokes; one already known to is not
     // logged at all — invoke-only summaries only ever gain words, so the
     // excuse cannot be lost later.
-    : s ev ( nurl_sym_get syms `__fn_io_events__` )
-    : ~ b log T
-    ? != 0 ( nurl_str_len g_io_argctx ) {
-        : i cm ( nurl_str_find g_io_argctx `,` )
-        ? > cm 0 {
-            ? ( __bck_invoke_only ( nurl_str_slice g_io_argctx 0 cm )
-            ( nurl_str_slice g_io_argctx + cm 1 - ( nurl_str_len g_io_argctx ) + cm 1 ) ) { = log F } {}
+    ? clo {
+        : s ev ( nurl_sym_get syms `__fn_io_events__` )
+        : ~ b log T
+        ? != 0 ( nurl_str_len g_io_argctx ) {
+            : i cm ( nurl_str_find g_io_argctx `,` )
+            ? > cm 0 {
+                ? ( __bck_invoke_only ( nurl_str_slice g_io_argctx 0 cm )
+                ( nurl_str_slice g_io_argctx + cm 1 - ( nurl_str_len g_io_argctx ) + cm 1 ) ) { = log F } {}
+            } {}
         } {}
-    } {}
-    ? log {
-        : s w ? != 0 ( nurl_str_len g_io_argctx )
-        ( nurl_str_cat3 name `@arg` g_io_argctx )
-        ( nurl_str_cat name `@load` )
-        ? ! ( str_contains_word ev w ) {
-            ( nurl_sym_set_deep syms `__fn_io_events__` ( __word_add ev w ) )
+        ? log {
+            : s w ? != 0 ( nurl_str_len g_io_argctx )
+            ( nurl_str_cat3 name `@arg` g_io_argctx )
+            ( nurl_str_cat name `@load` )
+            ? ! ( str_contains_word ev w ) {
+                ( nurl_sym_set_deep syms `__fn_io_events__` ( __word_add ev w ) )
+            } {}
         } {}
     } {}
     : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
@@ -112327,6 +112332,11 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // / `nurl_sym_pop` scope, so a `:` inside a closure body checks
     // against the closure's params — not the enclosing function's.
     ( nurl_sym_def syms `__fn_param_names__` `` )
+    // AGORA-1359 memory restriction: roster of closure-typed parameter
+    // names, appended by gen_fn_param as each parameter registers; the
+    // invoke-only hot path reads it instead of parsing type strings.
+    // Shadowed inside closure bodies exactly like `__fn_param_names__`.
+    ( nurl_sym_def syms `__fn_io_cloparams__` `` )
     ( nurl_sym_def syms `__fn_param_lltys__` `` )
     ( nurl_sym_def syms `__drop_glue_moved__` `` )
     ( __fn_io_reset )
@@ -113539,6 +113549,16 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         {}
         : s name_next ? == 0 ( nurl_str_len name_roster ) ( nurl_str_cat pname `` ) ( nurl_str_cat3 name_roster ` ` pname )
         ( nurl_sym_def syms `__fn_param_names__` name_next )
+        // AGORA-1359 memory restriction: append a closure-typed
+        // parameter to the roster `__fn_io_cloparams__` once, here,
+        // so the value-read hot path and the function-end index pass
+        // (__io_clo_idxs) never parse a type string. `lt` is this
+        // parameter's registered type (syms[pname] holds it too).
+        ? ( __is_closure_ty lt ) {
+            : s clo_roster ( nurl_sym_get syms `__fn_io_cloparams__` )
+            ( nurl_sym_def syms `__fn_io_cloparams__`
+            ? == 0 ( nurl_str_len clo_roster ) ( nurl_str_cat pname `` ) ( nurl_str_cat3 clo_roster ` ` pname ) )
+        } {}
         // An `inout` parameter's LLVM type is a pointer to T. The
         // signature text is IR — lower the internal type here; the
         // binding registered above keeps the raw spelling.
