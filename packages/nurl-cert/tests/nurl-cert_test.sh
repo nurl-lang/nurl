@@ -1122,6 +1122,55 @@ EOF3
         || { bad "coverage tamper ($ct): refused on another check"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
 done
 
+# AGORA-1359: a program that binds a value of a stdlib type whose handle
+# carries its own `% Drop` (%Fiber: ty-line flags `d` without `s`) needs that
+# destructor in the module's names. No call edge reaches a destructor — the
+# IR's `drop` lines name the value, not the function — so `__lib_stubs` takes
+# it in by destructor reachability: every such value a function whose body is
+# translated declares takes its `drop__T` in, a stub like every library
+# function a translated body needs. Before that, any such program was refused
+# with "type %Fiber, with a destructor A2's translation does not see". The
+# spawn result is itself a call-returned owned destructor value (A2-drop.3a,
+# not translated yet), so `main` is assumed — a documented conditional
+# limitation, not a refusal: the program is accepted conditionally, with
+# `drop__Fiber` among the assumed functions.
+FB="$TMP/fiber"; mkdir -p "$FB"
+cat > "$FB/fiber.nu" <<'EOF3'
+$ `stdlib/std/async.nu`
+
+@ worker → v {
+    : ~ i i 0
+    ~ < i 3 {
+        ( nurl_print `tick` )
+        ( yield )
+        = i + i 1
+    }
+}
+
+@ main → i {
+    ( runtime_init 0 )
+    ( spawn \ → v { ( worker ) } )
+    ( runtime_run )
+    ^ 0
+}
+EOF3
+"$C" certify "$FB/fiber.nu" "${CA[@]}" --out "$FB/fiber.cert" > "$FB/cert.out" 2>&1; frc=$?
+"$C" verify "$FB/fiber.cert" --formal "$ROOT/formal" > "$FB/ver.out" 2>&1; fvrc=$?
+if [ "$frc" = 0 ] && [ "$fvrc" = 0 ] \
+    && grep -q "M.safe assumed" "$FB/cert.out" && grep -q "M.leak assumed" "$FB/cert.out" \
+    && python3 - "$FB/fiber.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+cl = {c["id"]: c for c in m["claims"]}
+ok = (m["program"]["verdict"] == "accepted"
+      and cl["M.safe"]["status"] == "assumed" and cl["M.leak"]["status"] == "assumed"
+      and "assumed-fn:drop__Fiber" in cl["M.safe"]["premises"]
+      and "assumed-fn:drop__Fiber" in cl["M.leak"]["premises"])
+sys.exit(0 if ok else 1)
+EOF3
+then ok "fiber spawn: destructor taken in, accepted conditionally (AGORA-1359)"
+else bad "fiber spawn: expected accepted conditionally with drop__Fiber assumed (frc=$frc fvrc=$fvrc)"; head -20 "$FB/cert.out" "$FB/ver.out"; fi
+
 # AGORA-1091: a function that keeps a raw-text parameter (its summary's
 # `keeps`, not a `sink`) gets no stub: the translation reads `keeps` as a
 # `sink`, where nurlc's code keeps a view the caller's binding releases, and a
