@@ -25,8 +25,11 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 [ -x "$NURLC" ] || { echo "codec_safe_fn: $NURLC not found — run ./build.sh" >&2; exit 2; }
 # Resolve to an absolute path before the cd below, so a relative override
-# keeps meaning what it meant at the caller's directory (lib_safe_fn.sh).
-NURLC="$(cd "$(dirname "$NURLC")" && pwd)/$(basename "$NURLC")"
+# keeps meaning what it meant at the caller's directory. Physical
+# semantics (-P) agree with the kernel's own symlink resolution, which
+# the -x check above uses, and CDPATH= keeps cd from printing a
+# CDPATH-found directory into this substitution.
+NURLC="$(CDPATH= cd -P "$(dirname "$NURLC")" && pwd -P)/$(basename "$NURLC")"
 export NURL_STDLIB="$ROOT"
 
 WORK="$(mktemp -d)"
