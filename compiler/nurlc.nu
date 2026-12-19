@@ -261,6 +261,12 @@ $ `stdlib/core/mem.nu`
 // one shows the file's own line, and its column on that line, as an
 // instantiation's does (__diag_tmpl_line).
 : ~ i g_alias_rewritten 0
+: ~ i g_alias_names 0  // …and the names the rewrite prefixed there, by file (__alias_unprefixed)
+// (AGORA-1372) The line of the declaration read_type_layouts reparses: on
+// it the reconstructed body starts at the declaration's `{`
+// (__diag_tmpl_col), on the lines after it each line's tokens are the
+// source line's.
+: ~ i g_layout_line 0
 // 1 once every named layout is read (read_type_layouts): an answer about a
 // type's fields may be kept from then on (__type_needs_drop).
 : ~ i g_layouts_final 0
@@ -1129,7 +1135,7 @@ $ `stdlib/core/mem.nu`
 // line, `( ParOut Rc__i64 )` in the echo).
 @ __diag_pos_emit s sev s file i line i col0 s text s msg → v {
     : s orig ( __diag_tmpl_line file line )
-    : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig )
+    : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig line )
     : s shown ? == 0 ( nurl_str_len orig ) ( __diag_src text ) orig
     : s loc ( nurl_str_cat4 file `:` ( nurl_str_int line ) ( nurl_str_cat `:` ( nurl_str_int col ) ) )
     ( nurl_eprintln ( nurl_str_cat4 loc `: ` sev ( nurl_str_cat3 `: ` msg g_diag_ctx ) ) )
@@ -1145,7 +1151,9 @@ $ `stdlib/core/mem.nu`
 @ __diag_tmpl_line s file i line → s {
     ? <= line 0 { ^ ( nurl_str_cat `` `` ) } {}
     : b rewritten & != 0 g_alias_rewritten != 0 ( nurl_sym_len g_alias_rewritten file )
-    ? & == 0 ( nurl_str_len g_diag_notes ) ! rewritten { ^ ( nurl_str_cat `` `` ) } {}
+    // (…and in a struct body read_type_layouts reparses: the line as the
+    // file has it, not the reconstruction)
+    ? & & == 0 ( nurl_str_len g_diag_notes ) ! rewritten ! g_layout_reading { ^ ( nurl_str_cat `` `` ) } {}
     : s src ( compiler_read_source ( bck_core_file_src file ) )
     ? == 0 ( nurl_str_len src ) { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __src_line_text src ( nurl_str_len src ) line )
@@ -1154,12 +1162,17 @@ $ `stdlib/core/mem.nu`
 // Column `col` of the re-parsed line `text` as a column of the template's
 // own line `orig`: the token it falls on, counted from the line's start —
 // a type parameter is one token in both (`T`, `Rc__i64`).
-@ __diag_tmpl_col s text i col s orig → i {
+@ __diag_tmpl_col s text i col s orig i line → i {
     : i lt ( nurl_lex_new text `<diag>` )
     : ~ i k 0
     ~ & != ( nurl_lex_type lt ) TT_EOF < ( nurl_lex_col lt ) col { ( nurl_lex_advance lt ) = k + k 1 }
     ( nurl_lex_free lt )
     : i lo ( nurl_lex_new orig `<diag>` )
+    // (a reparsed struct body starts at its `{`: on the declaration's own
+    // line the tokens are counted from there - AGORA-1372)
+    ? & g_layout_reading == line g_layout_line {
+        ~ & != ( nurl_lex_type lo ) TT_EOF != ( nurl_lex_type lo ) TT_LBRACE { ( nurl_lex_advance lo ) }
+    } {}
     : ~ i j 0
     ~ & != ( nurl_lex_type lo ) TT_EOF < j k { ( nurl_lex_advance lo ) = j + j 1 }
     : i c ? == ( nurl_lex_type lo ) TT_EOF + ( nurl_str_len orig ) 1 ( nurl_lex_col lo )
@@ -1968,7 +1981,12 @@ unsafe @ __strip_spaces s t → s {
 @ __alias_unprefixed s file s w → s {
     : s pfx ? == 0 g_alias_rewritten `` ( nurl_sym_get g_alias_rewritten file )
     : i pn ( nurl_str_len pfx )
-    ? & & != 0 pn > ( nurl_str_len w ) pn != 0 ( nurl_str_starts w pfx ) { ^ ( nurl_str_slice w pn - ( nurl_str_len w ) pn ) } {}
+    ? & & != 0 pn > ( nurl_str_len w ) pn != 0 ( nurl_str_starts w pfx ) {
+        // (only a name the rewrite prefixed: `geo__Missing` the module
+        // wrote itself is its own spelling)
+        : s bare ( nurl_str_slice w pn - ( nurl_str_len w ) pn )
+        ? ( str_contains_word ( nurl_sym_get g_alias_names file ) bare ) { ^ bare } {}
+    } {}
     ^ ( nurl_str_cat w `` )
 }
 
@@ -126224,6 +126242,8 @@ unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i slen ( nurl_str_len src )
     ? == g_alias_rewritten 0 { = g_alias_rewritten ( nurl_sym_new ) } {}
     ( nurl_sym_def g_alias_rewritten path prefix )
+    ? == g_alias_names 0 { = g_alias_names ( nurl_sym_new ) } {}
+    ( nurl_sym_def g_alias_names path names )
     // Which names to rewrite: a table, not a word list searched per token.
     : i want ( nurl_sym_new )
     : ~ s nrest ( nurl_str_cat names `` )
@@ -133542,6 +133562,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
         : s body ( nurl_sym_get2 g_type_layouts name `__body` )
         : s file ( nurl_sym_get2 g_type_layouts name `__file` )
         : i line ( nurl_str_to_int ( nurl_sym_get2 g_type_layouts name `__line` ) )
+        = g_layout_line line
         : i lex ( nurl_lex_new_at body file line )
         ( expect lex TT_LBRACE )
         ? ( seq ( nurl_sym_get2 g_type_layouts name `__kind` ) `enum` ) {
