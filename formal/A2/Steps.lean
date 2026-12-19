@@ -2443,6 +2443,25 @@ theorem rhs_splitOff_post {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   have postFinal : RhsPost m mF' Γ Γ1 F := post0.trans post1
   simpa [hmF_eq] using postFinal
 
+/-- AGORA-1365: the split-off memory preserves blocks exactly (record update
+    changes only alloc/nid; Mem.set changes only st). -/
+theorem splitOff_blk_eq {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    (mF : Mem) (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩) : mF.blk = m.blk := by
+  subst hmF; rfl
+
+/-- AGORA-1365: for o ≠ y, the split-off memory has the same slot as the original. -/
+theorem splitOff_st_ne {m : Mem} {y o : Var} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    (mF : Mem) (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩) (ho : o ≠ y) : mF.st o = m.st o := by
+  subst hmF; simp [Mem.set, upd_ne _ _ ho]
+
+/-- AGORA-1365: at y, the split-off memory holds the prefix node. -/
+theorem splitOff_st_y {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    (mF : Mem) (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩) : mF.st y = some ⟨true, some (.node t c d (es.take n))⟩ := by
+  subst hmF; simp [Mem.set]
+
 /-- S2b (AGORA-1077): **what a right-hand side leaves, with `x`'s entry
     holding what it held rooted at `y` as rooted at `x`**, where `x` is in an
     owned slot, made by no `letd`, and `y`'s owned slot is empty
