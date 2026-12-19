@@ -14,6 +14,9 @@ type MermaidTheme = 'default' | 'dark';
 let mermaidModule: Promise<MermaidApi> | undefined;
 // mermaid.initialize() is global, so renders run one at a time.
 let renderQueue: Promise<unknown> = Promise.resolve();
+// render() first removes any element with its id, so each call gets a new
+// one and the SVG on screen stays until its replacement is ready.
+let renderSeq = 0;
 
 function renderSvg(id: string, chart: string, theme: MermaidTheme): Promise<string> {
   const svg = renderQueue.then(async () => {
@@ -38,7 +41,8 @@ function renderSvg(id: string, chart: string, theme: MermaidTheme): Promise<stri
     });
     // parse() throws on a syntax error before render() touches the DOM.
     await mermaid.parse(chart);
-    return (await mermaid.render(`${id}-${theme}`, chart)).svg;
+    renderSeq += 1;
+    return (await mermaid.render(`${id}-${renderSeq}`, chart)).svg;
   });
   renderQueue = svg.catch(() => undefined);
   return svg;
