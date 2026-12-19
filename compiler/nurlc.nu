@@ -261,7 +261,6 @@ $ `stdlib/core/mem.nu`
 // one shows the file's own line, and its column on that line, as an
 // instantiation's does (__diag_tmpl_line).
 : ~ i g_alias_rewritten 0
-: ~ i g_alias_ins 0  // …and where in its rewritten text the rewrite put a prefix, `<file>#<offset>` (__alias_unprefixed)
 // (AGORA-1372) The line of the declaration read_type_layouts reparses: on
 // it the reconstructed body starts at the declaration's `{`
 // (__diag_tmpl_col), on the lines after it each line's tokens are the
@@ -1136,7 +1135,7 @@ $ `stdlib/core/mem.nu`
 // line, `( ParOut Rc__i64 )` in the echo).
 @ __diag_pos_emit s sev s file i line i col0 s text s msg → v {
     : s orig ( __diag_tmpl_line file line )
-    : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig line )
+    : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig line file )
     : s shown ? == 0 ( nurl_str_len orig ) ( __diag_src text ) orig
     : s loc ( nurl_str_cat4 file `:` ( nurl_str_int line ) ( nurl_str_cat `:` ( nurl_str_int col ) ) )
     ( nurl_eprintln ( nurl_str_cat4 loc `: ` sev ( nurl_str_cat3 `: ` msg g_diag_ctx ) ) )
@@ -1164,20 +1163,22 @@ $ `stdlib/core/mem.nu`
 // own line `orig`: the token it falls on, counted from the line's start —
 // a type parameter is one token in both (`T`, `Rc__i64`).
 // How many tokens of the line `text` begin before column `col`.
-@ __tok_ordinal s text i col → i {
-    : i lt ( nurl_lex_new text `<diag>` )
+// (lexed under the file's own name: a `( pkg_version )` on the line reads
+// the manifest above that file)
+@ __tok_ordinal s text s file i col → i {
+    : i lt ( nurl_lex_new text file )
     : ~ i k 0
     ~ & != ( nurl_lex_type lt ) TT_EOF < ( nurl_lex_col lt ) col { ( nurl_lex_advance lt ) = k + k 1 }
     ( nurl_lex_free lt )
     ^ k
 }
 
-@ __diag_tmpl_col s text i col s orig i line → i {
-    : i lt ( nurl_lex_new text `<diag>` )
+@ __diag_tmpl_col s text i col s orig i line s file → i {
+    : i lt ( nurl_lex_new text file )
     : ~ i k 0
     ~ & != ( nurl_lex_type lt ) TT_EOF < ( nurl_lex_col lt ) col { ( nurl_lex_advance lt ) = k + k 1 }
     ( nurl_lex_free lt )
-    : i lo ( nurl_lex_new orig `<diag>` )
+    : i lo ( nurl_lex_new orig file )
     // (a reparsed struct body starts at its `{`: on the declaration's own
     // line the tokens are counted from there - AGORA-1372)
     ? & g_layout_reading == line g_layout_line {
@@ -1986,18 +1987,23 @@ unsafe @ __strip_spaces s t → s {
 
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
-// (AGORA-1372) A name read off the text of a module an import alias
-// rewrote, as the module wrote it: the alias's prefix taken off it again
-// (`geo__Base` is the module's `Base`).
-@ __alias_unprefixed s file i at s w → s {
-    : s pfx ? == 0 g_alias_rewritten `` ( nurl_sym_get g_alias_rewritten file )
-    : i pn ( nurl_str_len pfx )
-    ? & & != 0 pn > ( nurl_str_len w ) pn != 0 ( nurl_str_starts w pfx ) {
-        // (only where the rewrite put the prefix: a `geo__Missing` the
-        // module wrote itself is its own spelling)
-        ? & != 0 g_alias_ins != 0 ( nurl_sym_len g_alias_ins ( nurl_str_cat3 file `#` ( nurl_str_int at ) ) ) { ^ ( nurl_str_slice w pn - ( nurl_str_len w ) pn ) } {}
-    } {}
-    ^ ( nurl_str_cat w `` )
+// (AGORA-1372) The name written after the `(` at column `col` of `line`
+// - its identifier characters and the `::` of a path - as a fresh string.
+@ __word_after_paren s line i col → s {
+    : ( Slice u ) bv ( slice_of_str line )
+    : i n ( slice_len [u] bv )
+    : ~ i k ? > col 0 - col 1 n
+    ? & < k n == ( slice_byte bv k ) 40 { = k + k 1 } {}
+    ~ & < k n | == ( slice_byte bv k ) 32 == ( slice_byte bv k ) 9 { = k + k 1 }
+    : ~ i e k
+    : ~ b go T
+    ~ & go < e n {
+        : i c ( slice_byte bv e )
+        ? ( __lx_is_ident_cont c ) { = e + e 1 } {
+            ? & & == c 58 < + e 1 n == ( slice_byte bv + e 1 ) 58 { = e + e 2 } { = go F }
+        }
+    }
+    ^ ( nurl_str_slice line k - e k )
 }
 
 // (AGORA-1371) A name spelled like a type parameter (`Q`, `T2`) that no
@@ -108703,7 +108709,13 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
             // offered for it, only that it declares no such generic)
             // (read here, where the program stops: an application that is
             // known allocates nothing for the name)
-            : s written ( __alias_unprefixed ( nurl_lex_filename lex ) name_at ( __lex_src_word lex name_at ) )
+            // (where the line the lexer reads is not the file's own - a
+            // module an alias rewrote, an instantiation, a reparsed struct
+            // body - the name is read off the file's own line, at the
+            // column the diagnostic maps the `(` to: AGORA-1372)
+            : s __file ( nurl_lex_filename lex )
+            : s __orig ( __diag_tmpl_line __file tline )
+            : s written ? == 0 ( nurl_str_len __orig ) ( __lex_src_word lex name_at ) ( __word_after_paren __orig ( __diag_tmpl_col ( nurl_lex_line_text_at lex tline ) tcol __orig tline __file ) )
             // (an alias only where its prefix is one: `Ghost::Box` with no
             // `Ghost` imported is a missing import like any other)
             : i __ck ( nurl_str_find written `::` )
@@ -126252,7 +126264,7 @@ unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i slen ( nurl_str_len src )
     ? == g_alias_rewritten 0 { = g_alias_rewritten ( nurl_sym_new ) } {}
     ( nurl_sym_def g_alias_rewritten path prefix )
-    ? == g_alias_ins 0 { = g_alias_ins ( nurl_sym_new ) } {}
+
     // Which names to rewrite: a table, not a word list searched per token.
     : i want ( nurl_sym_new )
     : ~ s nrest ( nurl_str_cat names `` )
@@ -126298,9 +126310,6 @@ unsafe @ alias_rewrite_source s src s path s names s prefix → s {
             = olen + olen - st copied
             = copied st
             ? hit {
-                // (where the prefix goes: a name read there is the module's
-                // own name, prefixed - __alias_unprefixed)
-                ( nurl_sym_def g_alias_ins ( nurl_str_cat3 path `#` ( nurl_str_int olen ) ) `1` )
                 ( memcpy # s + out olen prefix plen )
                 = olen + olen plen
             } {}
@@ -133556,7 +133565,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
 // definitions remain the responsibility of the normal declaration pass.
 @ record_type_layout i lex s name s kind → v {
     : s line ( nurl_str_int ( nurl_lex_line lex ) )
-    : s col ( nurl_str_int ( __tok_ordinal ( nurl_lex_line_text_at lex ( nurl_lex_line lex ) ) ( nurl_lex_col lex ) ) )
+    : s col ( nurl_str_int ( __tok_ordinal ( nurl_lex_line_text_at lex ( nurl_lex_line lex ) ) ( nurl_lex_filename lex ) ( nurl_lex_col lex ) ) )
     : s body ( collect_fn_body lex `type` )
     ? != 0 ( nurl_sym_len2 g_type_layouts name `__body` ) { ^ v } {}
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__body` ) body )
