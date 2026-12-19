@@ -344,13 +344,15 @@ code, the functions a model names.
 | `F/Model.lean` | what a generated model is written with |
 | `F/Test.lean` | the evaluator run in the kernel on small programs |
 
-A bundle made by `nurl-cert certify --model` holds `Model.core` (the values
-core IR) and `Model.lean`, which has a Lean function `Model.<f>` for each
-function `main` reaches and the theorem `model_main_eq`. `Model.lean` also
-holds the values-mode term `VP`, `vp_erase` (`F.VProg.erase VP` is `P`, the
-plain translation of `Model.core`) and `pv_cert` (the verified checker
-accepts that `P`); no theorem relates this `P` to the term of the bundle's
-`Program.lean`. The equations `model_<f>_eq` for other functions and
+`nurl-cert certify --model` attempts the claim `F.model` for an accepted
+program with no threads and no assumed functions. The bundle holds
+`Model.core` (the values core IR) and `Model.lean` only when the kernel
+proves it; otherwise certify deletes both. `Model.lean` has a Lean
+function `Model.<f>` for each function `main` reaches and the theorem
+`model_main_eq`. It also holds the values-mode term `VP`, `vp_erase`
+(`F.VProg.erase VP` is `P`, the plain translation of `Model.core`) and
+`pv_cert` (the verified checker accepts that `P`); no theorem relates this
+`P` to the term of the bundle's `Program.lean`. The equations `model_<f>_eq` for other functions and
 `main_defined` are attempted only by the corpus harness
 `tools/ncore/fmodel.sh`, not written to a bundle. What `F.model` claims:
 [`CLAIM.md`](CLAIM.md), phase F.
