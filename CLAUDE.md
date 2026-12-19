@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Work is tracked as tasks on the agora task board (MCP server `agora`), not GitHub Issues. See `docs/agents/issue-tracker.md`.
+Work is tracked as tasks on the agora task board (MCP server `agora`), not GitHub Issues. How to connect: the agora note `agora`.
 
 ### Triage labels
 
