@@ -38,11 +38,20 @@ function renderSvg(id: string, chart: string, theme: MermaidTheme): Promise<stri
       // still opt into it (`flowchart-elk`, or `layout: elk` in its config).
       layout: 'dagre',
       fontFamily: 'inherit',
+      // A failed render throws (shown by the component) and removes its
+      // temporary container instead of drawing an error diagram into it.
+      suppressErrorRendering: true,
     });
     // parse() throws on a syntax error before render() touches the DOM.
     await mermaid.parse(chart);
     renderSeq += 1;
-    return (await mermaid.render(`${id}-${renderSeq}`, chart)).svg;
+    const renderId = `${id}-${renderSeq}`;
+    try {
+      return (await mermaid.render(renderId, chart)).svg;
+    } catch (err) {
+      document.getElementById(`d${renderId}`)?.remove();
+      throw err;
+    }
   });
   renderQueue = svg.catch(() => undefined);
   return svg;
