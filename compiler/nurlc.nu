@@ -103947,13 +103947,51 @@ unsafe @ str_has_index s list i k → b {
     ^ ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name )
 }
 
+// The root(s) of a tracked name AT THE CURRENT SITE, scope-safely
+// (AGORA-1359 P1.3 — replaces the function-wide name-based __io_root,
+// which mis-resolved shadowed copies and over-claimed invoke-only on a
+// returned parameter). Answers a space-separated list (a binding can
+// carry several parameters). Resolution order:
+// 1. A name captured by the literal whose body is compiling resolves
+//    through THAT literal's own capture record — the root was fixed in
+//    the enclosing scope when the capture was noted, so nested literals
+//    and shadowed spellings cannot mis-resolve it.
+// 2. Anything else resolves through the scoped carrier provenance
+//    (bck_param_carriers / `<name>__paramsrc`, stamped per binding by
+//    bck_esc_let_carriers and updated on assignment), which respects
+//    shadowing and reassignment.
+// 3. Fallback: the name itself (conservative — marks the spelling hard).
+@ __io_root_at i syms s name → s {
+    ? & != 0 ( nurl_str_len g_io_curlit_caps ) ( str_contains_word g_io_curlit_caps name ) {
+        : s pfx ( nurl_str_cat3 ( nurl_str_cat3 g_io_curlit `=` name ) `=` `` )
+        : ~ s out ``
+        : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__fn_io_caps__` ) `` )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+            ? != 0 ( nurl_str_starts w pfx ) {
+                : s r ( nurl_str_slice w ( nurl_str_len pfx ) - ( nurl_str_len w ) ( nurl_str_len pfx ) )
+                ? ! ( str_contains_word out r ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat r `` ) ( nurl_str_cat3 out ` ` r ) } {}
+            } {}
+        }
+        ? != 0 ( nurl_str_len out ) { ^ out } {}
+    } {}
+    : s carriers ( bck_param_carriers syms name )
+    ? != 0 ( nurl_str_len carriers ) { ^ carriers } {}
+    ^ ( nurl_str_cat name `` )
+}
+
 // Record a non-callee use of a tracked capture inside the closure literal
 // whose body is compiling (rule 3): the callee position never reaches
 // gen_ident, so a value-load here is every use but a call's callee.
+// Records the capture's ROOT (resolved at this site), not the spelling.
 @ __io_note_lituse i syms s name → v {
-    : s lu ( nurl_sym_get syms `__fn_io_lituse__` )
-    ( nurl_sym_set_deep syms `__fn_io_lituse__`
-    ( __word_add lu ( nurl_str_cat3 g_io_curlit `=` name ) ) )
+    : ~ s rrest ( nurl_str_cat ( __io_root_at syms name ) `` )
+    ~ != 0 ( nurl_str_len rrest ) {
+        : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
+        : s lu ( nurl_sym_get syms `__fn_io_lituse__` )
+        ( nurl_sym_set_deep syms `__fn_io_lituse__`
+        ( __word_add lu ( nurl_str_cat3 g_io_curlit `=` rt ) ) )
+    }
 }
 
 // Does the destination (callee, idx) only ever invoke what it is handed,
@@ -104000,9 +104038,16 @@ unsafe @ str_has_index s list i k → b {
         ( __io_note_lituse syms name )
     } {}
     ? ( __io_tracked syms name ) {
-        : s cs ( nurl_sym_get syms `__fn_io_caps__` )
-        ( nurl_sym_set_deep syms `__fn_io_caps__`
-        ( __word_add cs ( nurl_str_cat3 litid `=` name ) ) )
+        // Record the capture as <litid>=<name>=<root> per root: the name
+        // lets a use inside the literal body find its root (rule 3), the
+        // root is what the invoke-only set reasons about.
+        : ~ s rrest ( nurl_str_cat ( __io_root_at syms name ) `` )
+        ~ != 0 ( nurl_str_len rrest ) {
+            : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
+            : s cs ( nurl_sym_get syms `__fn_io_caps__` )
+            ( nurl_sym_set_deep syms `__fn_io_caps__`
+            ( __word_add cs ( nurl_str_cat3 ( nurl_str_cat3 litid `=` name ) `=` rt ) ) )
+        }
         ^ T
     } {
         ( bck_mark_param_valueread syms name )
@@ -104010,42 +104055,15 @@ unsafe @ str_has_index s list i k → b {
     }
 }
 
-// One copy-chain step: the source `name` was copied from, or ``.
-@ __io_copy_src_of s co s name → s {
-    : ~ s rest ( nurl_str_cat co `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        : i e ( nurl_str_find w `=` )
-        ? & > e 0 ( seq ( nurl_str_slice w 0 e ) name ) {
-            ^ ( nurl_str_slice w + e 1 - ( nurl_str_len w ) + e 1 )
-        } {}
-    }
-    ^ ``
-}
-
-// The root of a copy chain: the parameter (or name) a chain of plain
-// copies `: dst src` ends at. Bounded — a cycle of copies is broken
-// rather than followed forever.
-@ __io_root s co s name → s {
-    : ~ s cur ( nurl_str_cat name `` )
-    : ~ i step 0
-    ~ < step 64 {
-        : s nxt ( __io_copy_src_of co cur )
-        ? == 0 ( nurl_str_len nxt ) { ^ cur } {}
-        = cur nxt
-        = step + step 1
-    }
-    ^ cur
-}
-
-// Does the capture of `nm` into the inline literal `lit` stay invoke-only
+// Does the capture of `root` into the inline literal `lit` stay invoke-only
 // (rules 2 and 3)? The literal must be handed to at least one destination
 // and every hand must be to one that only invokes (an inline literal goes
 // to exactly one argument position; a literal bound, stored, returned or
 // captured further records no arg fate and fails here), and inside the
-// literal neither `nm` nor another copy of the same parameter may be
-// loaded as a value.
-@ __io_cap_ok i syms s lit s nm s lf s lu s co b allow_recover → b {
+// literal neither `root` nor another copy of the same parameter may be
+// loaded as a value. `root` arrives already resolved (scoped, __io_root_at);
+// lituse records carry roots too, so the comparison is direct.
+@ __io_cap_ok i syms s lit s root s lf s lu b allow_recover → b {
     : s pfx ( nurl_str_cat lit `=` )
     : ~ i nfate 0
     : ~ b ok T
@@ -104065,13 +104083,12 @@ unsafe @ str_has_index s list i k → b {
         } {}
     }
     ? | == nfate 0 ! ok { ^ F } {}
-    : s root ( __io_root co nm )
     : ~ s uret ( nurl_str_cat lu `` )
     ~ != 0 ( nurl_str_len uret ) {
         : s w ( str_first_word uret ) = uret ( str_skip_word uret )
         ? != 0 ( nurl_str_starts w pfx ) {
             : s m ( nurl_str_slice w ( nurl_str_len pfx ) - ( nurl_str_len w ) ( nurl_str_len pfx ) )
-            ? ( seq ( __io_root co m ) root ) { ^ F } {}
+            ? ( seq m root ) { ^ F } {}
         } {}
     }
     ^ T
@@ -104092,7 +104109,6 @@ unsafe @ str_has_index s list i k → b {
 // (__io_dst_ok).
 @ __io_compute i syms s fname b pend b allow_recover → s {
     : s ev ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioev##` fname ) ) ( nurl_sym_get syms `__fn_io_events__` )
-    : s co ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioco##` fname ) ) ( nurl_sym_get syms `__fn_io_copies__` )
     : s ca ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioca##` fname ) ) ( nurl_sym_get syms `__fn_io_caps__` )
     : s lf ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolf##` fname ) ) ( nurl_sym_get syms `__fn_io_litfate__` )
     : s lu ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolu##` fname ) ) ( nurl_sym_get syms `__fn_io_lituse__` )
@@ -104119,26 +104135,26 @@ unsafe @ str_has_index s list i k → b {
             ? ! exc { = hard ( __word_add hard nm ) } {}
         } {}
     }
-    // Roots reached by a bad copy or capture.
+    // Roots reached by a capture that does not resolve. Event and lituse
+    // words already carry roots (resolved at their sites, __io_root_at), so
+    // `hard` needs no copy-chain scan: a hard use of a copy local recorded
+    // its root directly.
     : ~ s bad ``
-    : ~ s crest ( nurl_str_cat co `` )
-    ~ != 0 ( nurl_str_len crest ) {
-        : s w ( str_first_word crest ) = crest ( str_skip_word crest )
-        : i e ( nurl_str_find w `=` )
-        ? > e 0 {
-            : s dst ( nurl_str_slice w 0 e )
-            ? ( str_contains_word hard dst ) { = bad ( __word_add bad ( __io_root co dst ) ) } {}
-        } {}
-    }
     : ~ s krest ( nurl_str_cat ca `` )
     ~ != 0 ( nurl_str_len krest ) {
         : s w ( str_first_word krest ) = krest ( str_skip_word krest )
         : i e ( nurl_str_find w `=` )
         ? > e 0 {
             : s lit ( nurl_str_slice w 0 e )
-            : s nm ( nurl_str_slice w + e 1 - ( nurl_str_len w ) + e 1 )
-            ? ! ( __io_cap_ok syms lit nm lf lu co allow_recover ) {
-                = bad ( __word_add bad ( __io_root co nm ) )
+            : i e2 ( nurl_str_find ( nurl_str_slice w + e 1 - ( nurl_str_len w ) + e 1 ) `=` )
+            ? > e2 0 {
+                : ~ i rs + e 1
+                = rs + rs e2
+                = rs + rs 1
+                : s root ( nurl_str_slice w rs - ( nurl_str_len w ) rs )
+                ? ! ( __io_cap_ok syms lit root lf lu allow_recover ) {
+                    = bad ( __word_add bad root )
+                } {}
             } {}
         } {}
     }
@@ -104197,7 +104213,6 @@ unsafe @ str_has_index s list i k → b {
     : s cl ( __io_clo_idxs syms )
     ? == 0 ( nurl_str_len cl ) { ^ F } {}
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioev##` fname ) ( nurl_sym_get syms `__fn_io_events__` ) )
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioco##` fname ) ( nurl_sym_get syms `__fn_io_copies__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioca##` fname ) ( nurl_sym_get syms `__fn_io_caps__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `iolf##` fname ) ( nurl_sym_get syms `__fn_io_litfate__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `iolu##` fname ) ( nurl_sym_get syms `__fn_io_lituse__` ) )
@@ -104253,13 +104268,11 @@ unsafe @ str_has_index s list i k → b {
     // of a tracked closure name is deferred into the copy chain, not a
     // hard value-read (gen_let_or_struct sets the pair around the RHS).
     ? & != 0 ( nurl_str_len g_io_copy_src ) ( seq name g_io_copy_src ) {
-        : s cs ( nurl_sym_get syms `__fn_io_copies__` )
-        : s w ( nurl_str_cat3 g_io_copy_dst `=` name )
-        ? ! ( str_contains_word cs w ) {
-            ( nurl_sym_set_deep syms `__fn_io_copies__` ( __word_add cs w ) )
-            ( nurl_sym_set_deep syms `__fn_io_locals__`
-            ( __word_add ( nurl_sym_get syms `__fn_io_locals__` ) g_io_copy_dst ) )
-        } {}
+        // The copy relation itself needs no record: a later use of the
+        // destination resolves its root through the scoped __paramsrc
+        // provenance (__io_root_at), which respects shadowing.
+        ( nurl_sym_set_deep syms `__fn_io_locals__`
+        ( __word_add ( nurl_sym_get syms `__fn_io_locals__` ) g_io_copy_dst ) )
         ^ v
     } {}
     // (Only a parameter's name is ever asked of the set - the invoke-only
@@ -104296,13 +104309,24 @@ unsafe @ str_has_index s list i k → b {
                 ( nurl_str_slice g_io_argctx + cm 1 - ( nurl_str_len g_io_argctx ) + cm 1 ) ) { = log F } {}
             } {}
         } {}
+        // Roots, resolved at this site (scoped, __io_root_at): a captured
+        // name resolves through its literal's capture record; a parameter
+        // is its own root (hot-path short-circuit); a copy local resolves
+        // through its scoped __paramsrc provenance.
+        : ~ s rrest ( nurl_str_cat name `` )
+        ? & != 0 ( nurl_str_len g_io_curlit_caps ) ( str_contains_word g_io_curlit_caps name ) { = rrest ( __io_root_at syms name ) } {
+            ? < ( nurl_sym_word_index syms `__fn_param_names__` name ) 0 { = rrest ( __io_root_at syms name ) } {}
+        }
         ? log {
-            : s w ? != 0 ( nurl_str_len g_io_argctx )
-            ( nurl_str_cat3 name `@arg` g_io_argctx )
-            ( nurl_str_cat name `@load` )
-            ? ! ( str_contains_word ev w ) {
-                ( nurl_sym_set_deep syms `__fn_io_events__` ( __word_add ev w ) )
-            } {}
+            ~ != 0 ( nurl_str_len rrest ) {
+                : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
+                : s w ? != 0 ( nurl_str_len g_io_argctx )
+                ( nurl_str_cat3 rt `@arg` g_io_argctx )
+                ( nurl_str_cat rt `@load` )
+                ? ! ( str_contains_word ev w ) {
+                    ( nurl_sym_set_deep syms `__fn_io_events__` ( __word_add ev w ) )
+                } {}
+            }
         } {}
     } {}
     : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
@@ -112617,7 +112641,6 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // them. Written with nurl_sym_set_deep so a closure body's records
     // land in the enclosing function's scope.
     ( nurl_sym_def syms `__fn_io_events__` `` )
-    ( nurl_sym_def syms `__fn_io_copies__` `` )
     ( nurl_sym_def syms `__fn_io_locals__` `` )
     ( nurl_sym_def syms `__fn_io_caps__` `` )
     ( nurl_sym_def syms `__fn_io_litfate__` `` )
