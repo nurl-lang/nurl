@@ -9,7 +9,7 @@ This repo holds two kinds of context:
 - **The language and toolchain**: `compiler/`, `stdlib/`, `tools/`, `formal/`. Its glossary is `docs/GLOSSARY.md`; its decisions are `docs/adr/`.
 - **Each package** under `packages/<pkg>/` (`anomaly`, `whisper`, `nurldb`, `nwasm`, …): its own `packages/<pkg>/GLOSSARY.md` and `packages/<pkg>/docs/adr/`. A package's vocabulary (an anomaly model's versions and margins, a whisper endpointer's drafts) does not belong in the language glossary.
 
-`GLOSSARY-MAP.md` at the repo root lists every context that has a glossary.
+`GLOSSARY-MAP.md` at the repo root lists every context that has a glossary. None of the glossary files exists yet; `docs/adr/` holds the language's decisions.
 
 ## Before exploring, read these
 
@@ -22,20 +22,13 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 
 ## File structure
 
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/
-│   ├── GLOSSARY.md                    ← language and toolchain
-│   └── adr/                           ← language-wide decisions
-└── packages/
-    ├── anomaly/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← package-specific decisions
-    └── whisper/
-        ├── GLOSSARY.md
-        └── docs/adr/
-```
+| Path | Holds |
+|---|---|
+| `GLOSSARY-MAP.md` | The list of contexts that have a glossary |
+| `docs/GLOSSARY.md` | The language and toolchain glossary |
+| `docs/adr/` | Language-wide decisions |
+| `packages/<pkg>/GLOSSARY.md` | A package's glossary |
+| `packages/<pkg>/docs/adr/` | A package's decisions |
 
 ## Package docs ship with the package
 
