@@ -1,71 +1,84 @@
-# ncore: a reference checker over a core IR (AGORA-441 prototype)
+# tools/ncore: certificate corpora and the reference checker
 
-This is a prototype, not a part of the toolchain. It tests one claim from
-[docs/dev/PROPOSAL_CORE_IR.md](../../docs/dev/PROPOSAL_CORE_IR.md): one
-checker that reads only a core IR, with every producer form let-bound,
-decides the hole probes without any code per surface spelling.
+Development tooling over nurlc's core IR (`nurlc --emit-core`,
+[docs/dev/CORE_IR.md](../../docs/dev/CORE_IR.md)). Nothing here is on a
+path a NURL user runs. It holds two things:
+
+- the corpora and harnesses that test the certificate tool
+  (`packages/nurl-cert`, [docs/dev/CERTIFICATE.md](../../docs/dev/CERTIFICATE.md))
+  in CI;
+- the reference checker, a second implementation in Python of the
+  ownership rules nurlc's engine applies (`nurlc --engine`, CORE_IR.md §7),
+  each rule listed in [RULES.md](RULES.md).
+
+## Certificate corpora and harnesses
+
+Run by `.github/workflows/certify.yml` (the step named in the last column)
+unless marked "on demand".
+
+| path | what it does | run |
+|---|---|---|
+| `certify/` | the certify programs: `*_refused.nu` must be refused, every other one certified; `packages/nurl-cert/tests/nurl-cert_test.sh` certifies and verifies each | CI |
+| `elab/` | programs written for `elab_parity.sh`, each in `C.Elab.elabIR`'s subset, so that rules the certify programs do not reach are compared too | CI |
+| `elab_parity.sh` | `C.Elab.elabIR` (formal/C/Elab.lean) against the translator (`nurl-cert translate`) over every certify program, every hole probe and `elab/`: the same term wherever `elabIR` answers one, and the same answer on the words as on every line of the core IR. Helpers: `elab_parity_run.lean` (runs `elabIR` over many IRs in one Lean process), `elab_parity_json.py` (`nurl-cert words`' literal to JSON), `elab_parity_full.py` (a core IR's full words, no line left out) | CI |
+| `tv/` | Phase D's programs and `tv/selftest.sh`: `nurl-cert tv` must catch each wrong drop insertion, and every positive control's `Drops.lean` must check in Lean (`NURL_TV_REQUIRE_LEAN=1` in CI) | CI |
+| `values_parity.sh` | over every certify program, the values IR (`nurlc --emit-core=values`) reads as the plain IR does for ownership: the same translation outcome and the same checker verdict | CI |
+| `interp.sh` | the values IR run by nurl-cert's interpreter (`nurl-cert interp`) against the binary, over the compiler tests and examples: the same output and status | CI |
+| `fmodel.sh` | `F.model` over a corpus: each program's Lean model (`nurl-cert fmodel`), checked by Lean, with a mutation selftest, each model run against the binary, and `main_defined`; `FMODEL_FILES` names programs, `FMODEL_CORPUS=all` adds examples/ | CI (the `F.model` job) |
+| `fmodel_heavy/` | programs whose F equations prove but too slowly for CI ([README](fmodel_heavy/README.md)) | on demand |
+| `certify.sh prog.nu` | one program through `--emit-core`, `nurl-cert translate` and the verified checker by `#eval`: prints `accepted`, `refused` or `unsupported: …`, for sweeps that read that one word | on demand |
+| `tv.sh prog.nu` | one program's LLVM drops validated by `nurl-cert tv`: prints `validated N, unsupported U, mismatch M` | on demand |
+| `trust/measure.sh [prog.nu]` | times the kernel reading a core IR as text (`String.splitOn`, a structural scan) against reading it as words; the reason `C.Elab` reads words | on demand |
+
+`tvdrops.py` and `tvir.py` are the Python forms of `nurl-cert tv` and
+`nurl-cert tvir`; nothing runs them.
+
+## The reference checker
 
 | file | what it does |
 |---|---|
-| `ir.py` | the core IR's forms (`FnIR`, `Var`, `Program`) and the type facts the checker asks (`Types`); `Unsupported` for a construct it does not model |
 | `check.py` | the checker: places, loans, effects, formal/A2's `Eff.kills` lifted to places, summaries by a whole-program fixpoint |
-| `fromnurlc.py` | nurlc's core IR (`--emit-core`) read into the form `check.py` checks |
-| `derive.py` | the summary of a library function whose body crosses the raw boundary, from what the walk believes of it (`sum` lines), where nurlc declares none |
-| `RULES.md` | the rules `check.py` checks, each with where docs/MEMORY.md states it |
-| `disagree.tsv` | the probes whose `// map:` verdict the rules do not give yet, and how (the work left) |
+| `ir.py` | the core IR's forms (`FnIR`, `Var`, `Program`) and the type facts the checker asks (`Types`); `Unsupported` for a construct it does not model |
+| `fromnurlc.py` | nurlc's core IR read into the form `check.py` checks |
+| `derive.py` | the summary of a library function whose body crosses the raw boundary, from the walk's `sum` lines, where nurlc declares none |
+| `RULES.md` | the rules `check.py` checks and the engine applies, each with where docs/MEMORY.md states it |
+| `run.py` | runs hole probes (`tools/fuzz/holes/`) and compares each verdict with the probe's `// map:` line |
+| `disagree.tsv` | the probes whose `// map:` verdict the rules do not give, and how (false reject, false accept) |
+| `subset.txt` | the probes with no closures, traits, threads, `Rc` or generic definitions |
 | `show.py` | one program: its verdict, errors and summaries; `--trace FN` the state after each statement |
+| `engcmp.py` | the engine in nurlc against this checker: verdicts over the probes, and how each reads every type |
 | `diagcmp.py` | the engine's diagnostics against the walk's goldens (compiler/tests): the same line, another, none |
-| `run.py` | runs probes and compares the verdict with each probe's `// map:` line |
-| `openprobes/` | probes written from open hole tickets |
-| `certify.sh` | one program through `--emit-core`, `nurl-cert translate` (NURL_CERT) and the verified checker (`C.progOK2B`, `C.checkA2`), by `#eval`: `accepted`, `refused` or `unsupported: …`. The prototype of `packages/nurl-cert` (AGORA-1019), which states the verdict's consequences as kernel-checked theorems in a certificate bundle (docs/dev/CERTIFICATE.md) and is what CI runs (`certify.yml`); kept for the sweeps that read its one-word answer |
-| `certify/` | the certify programs: `*_refused.nu` must be refused, every other one certified (`packages/nurl-cert/tests/nurl-cert_test.sh`) |
 
-`fromnurlc.py` reads the core IR nurlc itself builds
-(`nurlc --emit-core`, [docs/dev/CORE_IR.md](../../docs/dev/CORE_IR.md)):
-the checker runs on what the compiler lowered, for every probe and every
-construct. It has no front end of its own: the parser and lowering that
-mirrored nurlc's went in AGORA-1046, by the owner's rule that Python is
-development tooling only and mirrors no NURL component (agora note
-python-dev-only). Nothing here is on a path a NURL user runs.
+`check.py` is on the build's test path: `compiler/tests/engine_end_line.sh`
+(run by `build.sh`, through `show.py` when python3 is there) checks, in the
+engine and in `check.py`, that the line a use of an ended loan names as
+where the loan ended is on a path that reaches the use. The other scripts
+run on demand:
 
 ```
 cd tools/ncore
-PYTHONUTF8=1 python run.py --jobs 8 --all  # every probe, on nurlc's IR (NURLC=<binary>; NCORE_CACHE=<dir> keeps the IR between runs)
-PYTHONUTF8=1 python run.py --clean --list files.txt  # programs nurlc accepts (examples, tests): every one refused is a rule too coarse
-PYTHONUTF8=1 python show.py --trace main <probe>.nu          # why: the state after each statement
+PYTHONUTF8=1 python run.py --jobs 8 --all             # every probe (NURLC=<binary>; NCORE_CACHE=<dir> keeps the IR between runs)
+PYTHONUTF8=1 python run.py --list subset.txt          # the probes of subset.txt
+PYTHONUTF8=1 python run.py <probe>.nu                 # one probe, with its errors
+PYTHONUTF8=1 python run.py --clean --list files.txt   # programs nurlc accepts: each one refused is a rule too coarse
+PYTHONUTF8=1 python show.py --trace main <probe>.nu   # the state after each statement
+PYTHONUTF8=1 python engcmp.py --verdicts --jobs 8     # the engine's verdict on every probe of results_nurlc.tsv (written by run.py --all)
+PYTHONUTF8=1 python engcmp.py --list files.txt        # the engine's reading of every type against this checker's
+PYTHONUTF8=1 python diagcmp.py --jobs 8 --tsv out.tsv # is the engine's first finding on the walk's line?
 ```
 
-The same rules are in the compiler (`nurlc --engine`, docs/dev/CORE_IR.md
-§7). `engcmp.py` holds the two together:
+`--all` ends by comparing with `disagree.tsv`: a probe that agrees now is
+progress (`--write-list` takes it off the list), and one that joined the
+list is named and fails the run. A rule changed here is changed in the
+engine, and the other way round: `engcmp.py` is what says they are still
+one table.
 
-```
-PYTHONUTF8=1 python engcmp.py --verdicts --jobs 8   # every probe of results_nurlc.tsv: the engine's verdict against the one recorded there
-PYTHONUTF8=1 python engcmp.py --list files.txt      # the engine's reading of every type against this checker's
-PYTHONUTF8=1 python diagcmp.py --jobs 8 --tsv out.tsv  # every refusal golden: is the engine's first finding on the walk's line?
-```
-
-A rule changed here is changed there, and the other way round: the
-comparison is what says they are still one table.
-
-`--all` ends by comparing with `disagree.tsv`: a probe that agrees
-now is progress (`--write-list` takes it off the list), one that joined
-the list is named and the run fails. A change to the rules is held to
-that line, and to `--clean` over examples/ and the valid compiler tests.
-
-```
-PYTHONUTF8=1 python run.py --list subset.txt      # the probes with no closures, traits, threads, Rc or generic definitions
-PYTHONUTF8=1 python run.py openprobes/*.nu        # the open holes
-PYTHONUTF8=1 python run.py <probe>.nu             # one probe, with its errors
-```
-
-The checker does not decide drops and does not generate code. What it has
-no rule or no declared summary for is reported as skipped, never guessed:
-on its own parser that is `defer`, closures, results, traits, globals and
-generic definitions; on nurlc's IR, a program nurlc itself stops with a
-diagnostic that is no ownership rule (typing, the raw boundary).
-
-On nurlc's IR the program's own functions are checked. A library function
-is trusted: one whose body stays inside the raw boundary is walked for its
-summary; one that crosses it is answered by nurlc's declared summary (its `eng_prims`
-table, which `--emit-core` prints as `prim` lines, one for each function the IR calls or defines, by name or template: no copy here), or by `derive.py`
-from the walk's own summaries.
+The checker reads the core IR nurlc builds; it has no front end of its
+own. It checks the program's own functions and does not decide drops or
+generate code. A library function whose body stays inside the raw
+boundary is walked for its summary; one that crosses it is answered by
+nurlc's declared summary (its `eng_prims` table, printed by `--emit-core`
+as a `prim` line for each function the IR calls or defines) or by
+`derive.py`. What it has no rule or summary for is reported as skipped,
+never guessed; a program nurlc stops with a diagnostic that is no
+ownership rule (typing, the raw boundary) counts as decided by the walk.

@@ -7,7 +7,7 @@ public import C.A2Prog
 /-!
 # The core IR as words, read in the kernel (AGORA-1029, steps 1, 2 and 4–9)
 
-docs/dev/TRANSLATION_TRUST.md route (b): a certificate holds nurlc's core IR
+docs/dev/TRANSLATION_TRUST.md: a certificate holds nurlc's core IR
 as plain Lean data, one entry per line and each line its words (header
 lines `fn`, `v`, `ty` and `sum` split at tabs, statements at spaces), and
 Lean builds the calculus term from it, so the translation is no longer a
@@ -17,7 +17,7 @@ buffers of numbers, step 4; views, slices and changes through a borrow,
 step 5; closures, step 6; structs and options, step 7; destructor frames,
 step 8; channels, step 9).
 
-Each word is a number (step 6, "the words as numbers"): `0x1` and then
+Each word is a number (docs/dev/TRANSLATION_TRUST.md, "The words"): `0x1` and then
 the word's bytes from its last to its first, two hex digits each, so
 256^k + Σ bᵢ·256^i for a word of k bytes b₀ … b_{k−1}. The kernel holds
 such a number as one GMP integer and reads it back into its bytes
@@ -7701,7 +7701,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
             rholds := lends ++ retHolds sm params rt ++ svrHolds sm fn rt,
             outHolds := outHoldsOf sm params 0, body := .block inner, nvars := s.next + 1 }, s.wsig)
 
-/-! ### Conditional stubs (AGORA-1036, step 3 of CONDITIONAL_CERTIFICATES.md) -/
+/-! ### Conditional stubs (AGORA-1036; docs/dev/CERTIFICATE.md, "Conditional certificates") -/
 
 def kBodyDone : List Nat := [98, 111, 100, 121, 95, 100, 111, 110, 101]
 def kInout : List Nat := [105, 110, 111, 117, 116]
