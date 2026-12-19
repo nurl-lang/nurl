@@ -50,7 +50,7 @@ A struct parameter arrives by value. A write to one of its fields changes the fu
 
 A field write whose new value owns memory (a `String`, a `Vec`) is rejected instead, since nothing would release that value.
 
-Declare the parameter `inout` to change the caller's value, or copy it into a mutable local (`: ~ Point q p`) to change a copy. See [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions).
+Declare the parameter `inout` to change the caller's value, or `sink` when the function takes the struct over (and hands it back with `^`). To change a copy, copy it into a mutable local (`: ~ Point q p`). See [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions).
 
 ## A defer runs when the function returns
 

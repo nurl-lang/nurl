@@ -29,7 +29,7 @@ The normative rules are in [spec §4.7–§4.9](https://github.com/nurl-lang/nur
 }
 ```
 
-A struct parameter arrives by value: the function receives a copy, a write to one of its fields changes only that copy, and the compiler warns about such a write (or rejects it, when the new value owns memory). A parameter declared `inout` writes through to the caller's binding; see [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions). A handle the struct holds, such as a `Vec` field, is shared with the caller's struct, so a change to what it holds (`vec_push`) is seen by the caller.
+A struct parameter arrives by value: the function receives a copy, a write to one of its fields changes only that copy, and the compiler warns about such a write (or rejects it, when the new value owns memory). A parameter declared `sink` owns its struct, and its fields can be given new values. A parameter declared `inout` writes through to the caller's binding; see [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions). A handle the struct holds, such as a `Vec` field, is shared with the caller's struct, so a change to what it holds (`vec_push`) is seen by the caller.
 
 ### Sealed structs: `raw :`
 
