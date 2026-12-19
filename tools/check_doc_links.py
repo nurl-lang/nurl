@@ -27,6 +27,7 @@ Needs markdown-it-py:
 Exit 0 when every link resolves; 1 when a link is broken or a FILE cannot
 be read (each listed as file:line); 2 when markdown-it-py is missing.
 """
+import bisect
 import html
 import os
 import re
@@ -46,8 +47,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MD = MarkdownIt('commonmark').enable('table').enable('strikethrough')
 HREF = re.compile(r'''<a\s[^>]*?\bhref\s*=\s*["']([^"']+)["']''', re.I | re.S)
 HREF_ATTR = re.compile(r'''\bhref\s*=\s*["']([^"']+)["']''')
-JSX_TAG = re.compile(r'</?[A-Z][\w.]*(?:\s(?:[^<>{}]|\{[^{}]*\}|\{\{[^{}]*\}\})*?)?/?>|</>|<>')
-JSX_OPEN = re.compile(r'</?[A-Z][\w.]*(?:\s|$)')
+JSX_START = re.compile(r'</?[A-Z]|</?>')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 HTML_COMMENT = re.compile(r'<!--.*?-->', re.S)
 EXPLICIT_ID = re.compile(r'\s*(?:\{#([^}]+)\}|\[#([^\]]+)\])\s*$')
@@ -104,61 +104,93 @@ def heading_text(inline):
 _parsed = {}
 
 
+def _jsx_tag_end(text, i):
+    """Index after the JSX tag that starts at text[i] == '<', or -1.
+
+    Quotes and brace expressions of any depth are skipped, so a `>` inside
+    an attribute value or an `icon={<X />}` expression does not end it.
+    """
+    depth, quote, k = 0, None, i + 1
+    while k < len(text):
+        c = text[k]
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in '"\'' and depth == 0:
+            quote = c
+        elif c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+        elif c == '>' and depth == 0:
+            return k + 1
+        k += 1
+    return -1
+
+
 def mdx_to_markdown(text):
     """An MDX page as the Markdown inside it.
 
-    The front matter, import/export lines and JSX component tags are
-    blanked (line numbers kept): a tag's own syntax goes, the Markdown
-    beside or between tags stays, and nothing inside a fenced code block
-    is touched. An href on a removed tag is kept as an HTML anchor.
+    Front matter, import/export lines, MDX comments `{/* … */}` and JSX
+    component tags are removed with their line breaks kept, so line numbers
+    hold and the Markdown beside or between tags parses as Markdown.
+    Nothing inside a fenced code block is touched. An href on a removed tag
+    is kept as an HTML anchor in its place.
     """
-    out = []
     lines = text.split('\n')
-    in_front = bool(lines) and lines[0].strip() == '---'
+    code = [False] * len(lines)
     fence = None
-    open_tag = None  # text of a JSX tag still open across lines
-    open_lines = 0
     for i, line in enumerate(lines):
-        if in_front:
-            out.append('')
-            if i > 0 and line.strip() == '---':
-                in_front = False
-            continue
-        if open_tag is None:
-            f = FENCE.match(line)
-            if fence is None and f:
+        f = FENCE.match(line)
+        if fence is None:
+            if f:
                 fence = f.group(1)
-                out.append(line)
-                continue
-            if fence is not None:
-                if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) \
-                        and not line.strip()[len(f.group(1)):].strip():
-                    fence = None
-                out.append(line)
-                continue
-            if IMPORT.match(line):
-                out.append('')
-                continue
-        rest = line if open_tag is None else open_tag + '\n' + line
-        kept = []
-        pos = 0
-        open_tag = None
-        removed = []
-        for m in JSX_TAG.finditer(rest):
-            kept.append(rest[pos:m.start()])
-            removed.append(m.group(0))
-            pos = m.end()
-        tail = rest[pos:]
-        start = JSX_OPEN.search(tail)
-        open_lines = open_lines + 1 if start else 0
-        if start and open_lines <= 30:
-            open_tag = tail[start.start():]
-            tail = tail[:start.start()]
-        kept.append(tail)
-        anchors = ''.join(f'<a href="{h}"></a>'
-                          for tag in removed for h in HREF_ATTR.findall(tag))
-        out.append((''.join(kept).split('\n')[-1]) + anchors)
-    return '\n'.join(out)
+                code[i] = True
+        else:
+            code[i] = True
+            if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) \
+                    and not line.strip()[len(f.group(1)):].strip():
+                fence = None
+    if lines and lines[0].strip() == '---':
+        for i in range(1, len(lines)):
+            if lines[i].strip() == '---':
+                for j in range(i + 1):
+                    lines[j], code[j] = '', True
+                break
+    for i, line in enumerate(lines):
+        if not code[i] and IMPORT.match(line):
+            lines[i], code[i] = '', True
+    starts = []
+    pos = 0
+    for line in lines:
+        starts.append(pos)
+        pos += len(line) + 1
+    body = '\n'.join(lines)
+    out = []
+    i = last = 0
+    while i < len(body):
+        c = body[i]
+        if c not in '<{' or code[bisect.bisect_right(starts, i) - 1]:
+            i += 1
+            continue
+        end = -1
+        hrefs = []
+        if body.startswith('{/*', i):
+            close = body.find('*/}', i + 3)
+            end = close + 3 if close >= 0 else -1
+        elif c == '<' and (JSX_START.match(body, i)):
+            end = _jsx_tag_end(body, i)
+            if end > 0:
+                hrefs = [html.unescape(h) for h in HREF_ATTR.findall(body[i:end])]
+        if end < 0:
+            i += 1
+            continue
+        out.append(body[last:i])
+        out.append('\n' * body.count('\n', i, end))
+        out.append(''.join(f'<a href="{h}"></a>' for h in hrefs))
+        i = last = end
+    out.append(body[last:])
+    return ''.join(out)
 
 
 def parse(path):
