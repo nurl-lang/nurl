@@ -141494,6 +141494,20 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         ? == 0 g_pk_cond_any { ( resolve_pending_impls ) } {}
         ( resolve_clone_hooks syms )
         ( __dyn_virtual_check )
+        // AGORA-1359 (P0 finalization order): settle the invoke-only
+        // summaries against the final ones BEFORE the module-end
+        // consumers read them — resolve_cc_checks below and
+        // mem_emit_env_flags / mem_emit_arg_flags further down assume
+        // g_fn_invoke_only is final (mem_emit_env_flags' own comment
+        // says so), and the emitted envdrop constants must agree with
+        // the final sum lines. A parameter handed to a callee compiled
+        // later (a forward reference) is excused now, and what that
+        // unlocks propagates. Placement: after every resolve above that
+        // can still grow a summary __io_dst_ok cross-checks (keeps /
+        // stores / escapes / sink / handkeeps / ret_param / ret_alias —
+        // all resolved by here, incl. the dyn virtual intersection in
+        // __dyn_virtual_round), and before the sums are printed.
+        ( __io_fixpoint syms )
         ( resolve_cc_checks syms )
         ( resolve_send_checks syms )
         // (the engine answers for codegen: it runs now, every function
@@ -141521,12 +141535,6 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         ( mem_emit_scratch_flags )
         ( mem_emit_guard_flags )
         ( resolve_pending_escapes )
-        // AGORA-1359: settle the invoke-only summaries against the final
-        // ones — a parameter handed to a callee compiled later (a forward
-        // reference) is excused now, and what that unlocks propagates.
-        // Runs after every resolve that can still grow a summary
-        // __io_dst_ok cross-checks, and before the sums are printed.
-        ( __io_fixpoint syms )
         = g_vk_assume_on 1
         ( resolve_deferred_borrowck )
         // (the parked functions' rows are walked: nothing reads them again)
