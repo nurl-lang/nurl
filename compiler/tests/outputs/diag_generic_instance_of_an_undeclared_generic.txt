@@ -1,5 +1,5 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_generic_instance_of_an_undeclared_generic.nu:9:13: error: unknown generic type '( Box … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. It is defined in stdlib/core/box.nu — add this line at the top of the file:  $ `stdlib/core/box.nu`
+compiler/tests/diag_generic_instance_of_an_undeclared_generic.nu:9:5: error: unknown generic type '( Box … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. It is defined in stdlib/core/box.nu — add this line at the top of the file:  $ `stdlib/core/box.nu`
 { ( Box A ) a } 
-            ^
+    ^

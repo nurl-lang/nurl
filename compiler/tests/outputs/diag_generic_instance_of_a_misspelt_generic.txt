@@ -1,5 +1,5 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_generic_instance_of_a_misspelt_generic.nu:4:13: error: unknown generic type '( Bax … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. Missing a '$' import?
+compiler/tests/diag_generic_instance_of_a_misspelt_generic.nu:4:5: error: unknown generic type '( Bax … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. Missing a '$' import?
 { ( Bax A ) a } 
-            ^
+    ^

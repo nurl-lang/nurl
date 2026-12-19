@@ -2059,7 +2059,7 @@ unsafe @ __strip_spaces s t → s {
             // `( geo::Piar A )` passed here, and only the LLVM verifier
             // refused the module: "Cannot allocate unsized type".)
             ? ! unbound_arg
-            { ( __die_if_unknown_generic lex sname mangle_sfx ) }
+            { ( __die_if_unknown_generic lex sname mangle_sfx __gt_line __gt_col ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
             // instance it alone names is made here, the first time the
@@ -108057,7 +108057,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // the reference would stay an unsized opaque type and clang would
 // reject it far from the real cause (usually a missing `$` import).
 // Both sym handles being initialised gates out the early-boot window.
-@ __die_if_unknown_generic i lex s sname s mangle_sfx → v {
+@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
     // nothing to size, skip.
@@ -108073,8 +108073,11 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
             : i __k ( nurl_str_find sname `__` )
             : b __al & & > __k 0 != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases ( nurl_str_slice sname 0 __k ) )
             : s __shown ? __al ( nurl_str_cat3 ( nurl_str_slice sname 0 __k ) `::` ( nurl_str_slice sname + __k 2 - - ( nurl_str_len sname ) __k 2 ) ) ( nurl_str_cat sname `` )
-            : s __hint ? __al `` ( __import_hint sname T )
-            ( die lex ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat __shown ` … )` )
+            // (…and no import is missing: its module is imported, as that
+            // alias. Reported where the type was written, as the arity
+            // check above it is.)
+            : s __hint ? __al ` The module imported as that alias declares none.` ( __import_hint sname T )
+            ( die_pos lex tline tcol ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat __shown ` … )` )
             ( nurl_str_cat `' — no generic struct of that name is defined or imported here, so the type cannot be sized.`
             ? != 0 ( nurl_str_len __hint ) __hint ` Missing a '$' import?` ) ) ) }
         {}

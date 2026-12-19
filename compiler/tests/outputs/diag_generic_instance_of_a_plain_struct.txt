@@ -1,5 +1,5 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_generic_instance_of_a_plain_struct.nu:7:13: error: unknown generic type '( Foo … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. Missing a '$' import?
+compiler/tests/diag_generic_instance_of_a_plain_struct.nu:7:5: error: unknown generic type '( Foo … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. Missing a '$' import?
 { ( Foo A ) a } 
-            ^
+    ^

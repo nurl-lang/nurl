@@ -1,5 +1,5 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_generic_instance_of_a_misspelt_aliased_generic.nu:7:19: error: unknown generic type '( Geo::Piar … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. Missing a '$' import?
+compiler/tests/diag_generic_instance_of_a_misspelt_aliased_generic.nu:7:5: error: unknown generic type '( Geo::Piar … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. The module imported as that alias declares none.
 { ( Geo__Piar A ) p } 
-                  ^
+    ^
