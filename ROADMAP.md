@@ -795,7 +795,8 @@ These convert a hypothesis into measured results.
   fail-closed isolation: under the default `NURL_SANDBOX=auto` a build
   tool runs unconfined where the sandbox wrapper or Landlock is missing,
   and without a time limit where `/usr/bin/timeout` is missing
-  (`nurlapi/main.nu`).
+  (`nurlapi/main.nu`). Each job also needs hard CPU, memory, process,
+  file, disk and captured-output limits.
 
 ### Compiler architecture
 
