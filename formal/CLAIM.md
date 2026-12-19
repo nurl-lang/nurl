@@ -41,9 +41,9 @@ What is proven of it:
 4. **The generated code (D).** For the drop-path graph extracted from a
    function's LLVM IR, a checker proven sound decides that no path frees
    twice, uses a released block, or leaks.
-5. **The values (F) and the functions run (N.cap).** For a certified program
-   in F's subset, the run of `main` is proven to end as a Lean model of the
-   functions it reaches says; for a certified program, N.cap proves that its
+5. **The values (F) and the functions run (N.cap).** Where a certificate's
+   claim `F.model` is proved, the run of `main` ends as a Lean model of the
+   functions it reaches says. Where its claim N.cap is proved, the program's
    runs enter only the functions of a list the kernel checked.
 
 The panic path: a panic a `recover` frame catches unwinds, releases what
@@ -422,15 +422,17 @@ Leaves out:
 | `F.BinOp.run`, `F.UnOp.run` | `F/Ops.lean` | the integer operators of `docs/spec.md` §6.1 over `BitVec`: wrapping `+ - *`; division, remainder and shifts that panic where §6.1 says |
 
 Per program, `nurl-cert certify --model` writes a bundle's `Model.lean`
-(the claim `F.model`): a Lean function `Model.<f>` for each function `main`
-reaches, and `model_main_eq`, checked by the kernel: the run of `main`
-ends as `Model.main` says, its output included, a panic among the
-outcomes. The corpus harness `tools/ncore/fmodel.sh` proves more of each
-model it generates: `model_<f>_eq` for each other function whose
-parameters and result are numbers (a run from a store of its arguments
-that ends within `2 ^ 63` units of fuel ends as its model says,
-`F.EndsAs`), and `main_defined` (main's one run ends, not in a panic).
-These two are not in a bundle.
+for a program in F's subset: a Lean function `Model.<f>` for each function
+`main` reaches, and `model_main_eq`: the run of `main` ends as `Model.main`
+says, its output included, a panic among the outcomes. The claim `F.model`
+is `proved` when the kernel checks it; a bundle made without `--model`, or
+whose model check fails, leaves it open. The corpus harness
+`tools/ncore/fmodel.sh` also attempts, on each model it generates,
+`model_<f>_eq` for each other function whose parameters and result are
+numbers (a run from a store of its arguments that ends within `2 ^ 63`
+units of fuel ends as its model says, `F.EndsAs`) and `main_defined`
+(main's one run ends, not in a panic), and reports each result; these are
+not in a bundle.
 
 Leaves out: closures, trait objects, destructors, `recover` and threads;
 an index read or a view through a borrowed `Vec`; the length of a lent
@@ -445,8 +447,10 @@ of its text.
 
 Trusted for F: that the values core IR (`nurlc --emit-core=values`, the
 bundle's `Model.core`) states the program, and nurl-cert's values-mode
-translation of it; the kernel proves only that its term `VP` erases to the
-certificate's term `P` (`vp_erase`). That `F/Ops.lean`'s operator table is
+translation of it. The kernel proves that its term `VP` erases to `P`, the
+plain translation of `Model.core` (`vp_erase`), and that the verified
+checker accepts that `P` (`pv_cert`, `C.certOK2B`); nothing proves that this
+`P` is the term of the bundle's `Program.lean`. That `F/Ops.lean`'s operator table is
 the runtime's arithmetic is tested (`tools/ncore/interp.sh`), not proved.
 
 ## N.cap: the functions a run can enter
@@ -462,6 +466,11 @@ block's type hands to a frame, result frames and closure literals' code.
 `A2/Reach.lean` and `A3/Reach.lean` prove that a step reads the program
 only there (`A2.fns_step`, `A2.step_agree`, `A3.TStep.fns`,
 `A3.TStep.agree`).
+
+A certificate's claim N.cap is `proved` when the kernel checks
+`C.capsOKB`; it stays open when the capability table cannot be read, and in
+a conditional certificate it is about the program with its stubs and
+`assumed` on each assumed function's row.
 
 Leaves out: what the functions of `L` do outside the program's memory. A
 certificate reads that off the core IR's calls, down to the runtime
