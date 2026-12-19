@@ -2540,6 +2540,19 @@ theorem popE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γ
     show (S.liftE y Ey).held ⊆ _
     refine hl.trans ?_; rw [liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
 
+/-- AGORA-1365: `splitOff` yields a fresh `Vec` of the same element type; its
+    lift is weaker than the lift of the original `popE` at `.vec t`. -/
+theorem popE_lift_vec (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γa y = some Ey)
+    {t : Ty} (ht : Ey.ty = .vec t) (hrb : Ey.mode ≠ .rootb) (hos : Ey.mode.ownSlot = true) (x : Var) :
+    EntryWeaker (popE (S.ρ y) (S.liftE y Ey) (.vec t)) (S.liftE x (popE y Ey (.vec t))) := by
+  have hl : (S.liftE y Ey).held ⊆ rds S.ρ Ey.held ++ ownHeld true (.vec t) S.A := by
+    rw [liftE_held hrb, hos, ht]
+    exact append_sub (List.Subset.refl _) (ownHeld_sub_mono (S.heldA_sub _))
+  refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
+    (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
+  show (S.liftE y Ey).held ⊆ _
+  refine hl.trans ?_; rw [liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
+
 /-- AGORA-909: the source of a fresh field or payload read, lifted: a frame
     binding or a fresh, held-fresh borrow of a type that holds no views,
     holding nothing, stays one, and its lift holds nothing (an owner's held
@@ -3981,6 +3994,18 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       (DtorSafe.canon h (allowed_canDo hab hy ht hcan) hds)
       (exprT_ren h hab hix (fun v hv => hvs v (by simp [Rhs.vars, hv]))),
       fun x => (S.popE_subE _ t).trans (S.subE_weaker (popE_lift h hab hy ht hrb hos x))⟩
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+    have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y E)) := canon_some h hy hpy
+    have hrb : E.mode ≠ .rootb := by
+      rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> simp
+    have hos : E.mode.ownSlot = true := by rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> rfl
+    rw [canon_kill h hab (allowed_canDo hab hy ht hcan) hpy (hab.notReg hy (fun h' => by have := hcan.ownSlot; rw [h'] at this; cases this))]
+    exact ⟨_, RhsT.splitOff (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty' h hab hy]; exact ht)
+      (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan) (h.Fcout y)
+      (DtorSafe.canon h (allowed_canDo hab hy ht hcan) hds)
+      (exprT_ren h hab hi_expr (fun v hv => hvs v (by simp [Rhs.vars, hv]))),
+      fun x => (S.popE_subE _ (.vec t)).trans (S.subE_weaker (popE_lift_vec h hab hy ht hrb hos x))⟩
   | @pair y z Ey Ez Γa1 Γa2 Dy Dz hy hly hpa1 hz hlz hpa2 hzd =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hpz : S.isPi z = false := hvs z (by simp [Rhs.vars])
@@ -6907,6 +6932,7 @@ theorem RhsT.absOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
     exact (hab.kill _ _ _).setE' hab hy rfl rfl (by rw [hm]; simp) (fun hf => absurd hf (by simp [hm]))
   | pop => exact hab.kill _ _ _
   | remove => exact hab.kill _ _ _
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof => exact hab.kill .drop t.holdsView y
   | pair hy _ hpa1 hz _ hpa2 _ => exact PushArg.absOK hz hpa2 (PushArg.absOK hy hpa1 hab)
   | inl hy _ hpa _ => exact PushArg.absOK hy hpa hab
   | inr hy _ hpa _ => exact PushArg.absOK hy hpa hab
