@@ -44188,7 +44188,7 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
     } {}
 }
 
-@ __call_buf_migrate i bufs s argstr s rest_argstr s arg_refdepths s arg_idents s arg_onames s arg_roots s arg_proots s arg_lroots s owned_arg_temps s lendback_bits s lendback_idx s lendpart_bits s __mx_tab s call_sx → i {
+inline @ __call_buf_migrate i bufs s argstr s rest_argstr s arg_refdepths s arg_idents s arg_onames s arg_roots s arg_proots s arg_lroots s owned_arg_temps s lendback_bits s lendback_idx s lendpart_bits s __mx_tab s call_sx → i {
     ? != bufs 0 { ^ bufs } {}
     : i tab ( nurl_sym_new )
     ( nurl_sym_def tab `argstr` argstr )
