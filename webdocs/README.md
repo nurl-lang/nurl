@@ -29,6 +29,30 @@ In the project, you can see:
 | `app/docs`                | The documentation layout and pages.                    |
 | `app/api/search/route.ts` | The Route Handler for search.                          |
 
+## Diagrams
+
+Write a diagram as a fenced code block with the language `mermaid` in any
+`content/docs/*.mdx` page:
+
+````md
+```mermaid
+flowchart LR
+  A["source (.nu)"] --> B[nurlc] --> C["LLVM IR"]
+```
+````
+
+`lib/remark-mermaid.ts` turns the fence into `<Mermaid chart="..." />`
+(`components/mermaid.tsx`), which renders it to SVG in the browser with the
+`mermaid` package, in the light or dark theme the site shows. The package is
+loaded only on pages that contain a diagram. Flowcharts use the dagre layout.
+The Markdown twins and `/llms-full.txt` keep the fence as written. A diagram
+with a syntax error shows the parser message and its source in place of the
+SVG, so check new diagrams with `pnpm dev`. Use the diagram types GitHub
+also renders (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`,
+`classDiagram`, `erDiagram`), quote labels that contain punctuation
+(`A["text (x)"]`), and leave out HTML labels and `click`: the renderer runs
+with `securityLevel: 'strict'`.
+
 ## For agents
 
 nurl-lang.org is built to be read by AI agents as well as people (Cloudflare's
