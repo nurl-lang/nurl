@@ -25,8 +25,6 @@ import unicodedata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-LINK = re.compile(r'(?<!\!)\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)')
-IMG = re.compile(r'!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)')
 HREF = re.compile(r'<a\s[^>]*href="([^"]+)"', re.I)
 REFDEF = re.compile(r'^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$')
 ANCHOR = re.compile(r'<a\s[^>]*(?:id|name)="([^"]+)"', re.I)
@@ -40,6 +38,50 @@ def tracked_markdown():
     out = subprocess.run(['git', 'ls-files', '*.md', '*.mdx'], cwd=ROOT,
                          capture_output=True, text=True, check=True).stdout
     return [p for p in out.splitlines() if p and '/node_modules/' not in p]
+
+
+def inline_targets(text):
+    """Destinations of inline links and images: `[t](dest)`, `![t](dest)`.
+
+    A destination is either `<...>` (may hold spaces) or a run of
+    non-space characters with balanced parentheses, as CommonMark reads it.
+    """
+    out = []
+    i = 0
+    while True:
+        j = text.find('](', i)
+        if j < 0:
+            return out
+        k = j + 2
+        while k < len(text) and text[k] in ' \t':
+            k += 1
+        if k < len(text) and text[k] == '<':
+            end = text.find('>', k + 1)
+            if end < 0:
+                i = k
+                continue
+            out.append(text[k + 1:end])
+            i = end + 1
+            continue
+        depth = 0
+        start = k
+        while k < len(text):
+            c = text[k]
+            if c == '\\' and k + 1 < len(text):
+                k += 2
+                continue
+            if c.isspace():
+                break
+            if c == '(':
+                depth += 1
+            elif c == ')':
+                if depth == 0:
+                    break
+                depth -= 1
+            k += 1
+        if k > start:
+            out.append(text[start:k])
+        i = max(k, j + 2)
 
 
 def strip_code(lines):
@@ -155,7 +197,7 @@ def main(argv):
         except (OSError, UnicodeDecodeError):
             continue
         for n, text in strip_code(lines):
-            targets = LINK.findall(text) + IMG.findall(text) + HREF.findall(text)
+            targets = inline_targets(text) + HREF.findall(text)
             m = REFDEF.match(text)
             if m:
                 targets.append(m.group(1))
