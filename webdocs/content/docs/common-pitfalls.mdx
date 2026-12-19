@@ -1,86 +1,93 @@
 ---
 title: Common pitfalls
-description: The handful of things worth knowing before the compiler tells you.
+description: The rules newcomers to NURL run into first.
 icon: TriangleAlert
 ---
 
-The compiler catches and explains every source-level trap. NURL's errors
-are the first place to look. Do not memorize a list in advance. This
-page shows the few patterns worth learning up front. You can see the fix
-more easily when you know the rule.
+The compiler explains each of these when it meets one; the diagnostic names the rule and the fix. This page collects them so the rule is familiar before the error appears.
 
-## Calls always need parentheses
+## A call needs parentheses
 
-```nu
-nurl_print `hello`     // error: bare identifier as a statement has no effect
-( nurl_print `hello` )  // correct
+A function name on its own is a name, not a call:
+
+```nurl expect-error="as a statement has no effect"
+nurl_print `hello`        // rejected
 ```
 
-A bare identifier is always a name lookup, never a call. If you write a call
-without parentheses, it is a dead statement with no effect. The compiler
-rejects it.
+Write ``( nurl_print `hello` )``.
 
-## `^` is return, not XOR
+## A binding is type, name, value
 
-```nu
-^ a b     // "return a", then a separate, likely-unintended statement "b"
-^^ a b    // XOR of a and b
+`: i n 0` binds `n`. With the type left out, the name comes right after the `:` (`: n 0`). `: i 0` has a type and a value but no name, and is rejected:
+
+```nurl expect-error="expected a binding name"
+: i 0      // rejected: no name
 ```
 
-`^` is the unary return operator. `^^` — two carets with no space between
-them — is binary XOR. A stray space between two carets silently becomes
-two return statements instead of one XOR; the compiler warns when this
-shape appears on one line.
+## `^` is return; `^^` is XOR
 
-## Struct parameters are copies by default
+`^ a` returns `a`. XOR is `^^`, two carets with no space between them. `^ a b` returns `a` and leaves `b` as a separate statement; the compiler warns:
 
-NURL copies struct parameters into the callee. If you write to a field
-inside the callee, you do not change the caller's value. Declare the
-parameter `inout` to change the caller's value. See
-[Memory and ownership](./memory-and-ownership#parameter-conventions).
+```nurl expect-warning="did you mean '^^' for XOR"
+@ mix i a i b → i {
+    ^ a b       // returns a; warns
+}
+```
+
+## Binary operators take exactly two operands
+
+`& a b c` is not a three-way AND: it is `& a b` followed by a stray `c`. Write `& a & b c`. See [Control flow](./control-flow.mdx#binary-operators-take-two-operands).
+
+## A struct parameter is a copy
+
+A struct parameter arrives by value. A write to one of its fields changes the function's own copy, not the caller's struct, and the compiler warns:
+
+```nurl expect-warning="is not visible to the caller"
+: Point { i x  i y }
+
+@ move_right Point p → v { = . p x + . p x 1 }      // the caller's Point is unchanged
+```
+
+A field write whose new value owns memory (a `String`, a `Vec`) is rejected instead, since nothing would release that value.
+
+Declare the parameter `inout` to change the caller's value, or `sink` when the function takes the struct over (and hands it back with `^`). To change a copy, copy it into a mutable local (`: ~ Point q p`). See [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions).
+
+## A defer runs when the function returns
+
+`; { … }` runs at the end of the function, not at the end of the block or loop body it is written in. A defer in a loop runs once. See [Control flow](./control-flow.mdx#defer-).
 
 ## A closure that changes a capture cannot leave its frame
 
-A closure snapshots what it only reads when you create it: later changes
-to the outer variable do not show inside the closure. A `: ~` binding the
-closure assigns, or hands to an `inout` parameter, it captures by
-reference instead, so the write lands in the caller's binding — and such
-a closure cannot be returned, stored in a container or handed to a
-thread. State a closure changes after its frame is gone belongs in an
-`Atomic`, a `Locked` or an `Rc`. See
-[Memory and ownership](./memory-and-ownership) and
-[`docs/MEMORY.md`](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md) §2.3.
+A closure copies the values it only reads when it is created; a later change to the outer binding does not reach it. A mutable binding the closure assigns is captured by reference instead, so the closure cannot outlive the binding's frame: returning it, storing it in a container or sending it to a thread is rejected.
 
-## `Rc` cannot cross a thread boundary
+```nurl expect-error="it dangles after this function returns"
+@ make_counter → ( @ v ) {
+    : ~ i count 0
+    ^ \ → v { = count + count 1 }
+}
+```
 
-Capturing an `Rc` (a non-atomic reference count) in a `thread_spawn` or
-`spawn` closure is a compile error. If two threads update the count at
-the same time, the behavior is undefined. Use `Arc` for anything shared
-across threads or fibers. See [Concurrency](./concurrency).
+State a closure changes after its frame is gone belongs in an `Atomic`, a `( Locked T )` or an `Rc`. See [`docs/MEMORY.md` §2.11](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md#211-closures-hold-their-captures).
 
-## Single-letter type keywords cannot be inferred variable names
+## An `Rc` cannot cross to another thread
 
-`i u f b s v` are type keywords, not ordinary identifiers. `: n 0` infers
-`n`'s type from `0`. If you name the binding `i` the same way, the
-compiler rejects it. `i` is a reserved type name. Give the binding an
-explicit type annotation: `: i n 0` works as a type annotation on a
-differently-named variable. But a binding named `i` must have a different
-spelling.
+An `Rc`'s count is not atomic, so a thread or fiber closure cannot capture one:
 
-## Import paths: beside the importer first, then the working directory
+```nurl expect-error="which is not Send"
+$ `stdlib/std/rc.nu`
+$ `stdlib/std/thread.nu`
 
-`$ "path"` is tried relative to the file that contains the `$` first,
-then the compiler's current working directory, then `$NURL_STDLIB`.
-Stdlib imports (`stdlib/core/vec.nu`) resolve through the last two. A
-package's own modules import each other by their path from the
-importing file — `store.nu` from `src/service.nu`, not `src/store.nu`:
-the `src/` form only resolves while the working directory is the
-package root, so it breaks once the package is installed under a
-consumer's `deps/<pkg>/`.
+: ( Rc i ) shared ( rc_new [i] 5 )
+: !Thread ThreadErr t ( thread_spawn \ → v { ( nurl_println_int ( rc_get [i] shared ) ) } )
+```
+
+Use `( Arc T )` for a read-only value shared between threads, and `( Locked T )` for one they change. See [Concurrency](./concurrency.mdx).
+
+## Import paths start at the importing file
+
+A standard-library import (`` $ `stdlib/core/vec.nu` ``) resolves only in the standard library. `$` looks any other path up relative to the importing file first, then in the current working directory, then in `$NURL_STDLIB`. Inside a package, import a sibling module by its path from the importing file: `` $ `store.nu` `` from `src/service.nu`, not `` $ `src/store.nu` ``. The second form resolves only while the working directory is the package root, so it breaks once the package is installed under another project's `deps/`.
 
 ## Next
 
-- [Memory and ownership](./memory-and-ownership) — the borrow checker rules behind several of these.
-- [Cheat sheet](./cheat-sheet) — the syntax these pitfalls are exceptions to.
-- The full, compiler-level limitations list is in
-  [`docs/LIMITATIONS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/LIMITATIONS.md).
+- [Cheat sheet](./cheat-sheet.mdx)
+- [`docs/LIMITATIONS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/LIMITATIONS.md) — what the compiler does not do.

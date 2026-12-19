@@ -60,7 +60,8 @@ enforced by `compiler/tests/nurlfmt_idempotent.sh`.
 ## Documentation examples
 
 Every ```` ```nurl ```` block in `docs/*.md`, `docs/stdlib/*.md`,
-`README.md` and the package READMEs is compiled by
+`README.md`, the package READMEs and the webdocs pages listed in
+`WEBDOCS_PAGES` (`tools/check_doc_examples.py`) is compiled by
 `tools/check_doc_examples.sh` (a CI gate). Readers and agents copy these
 blocks verbatim, so an example that does not build — a missing import,
 an API that has since changed — is a bug in the docs.
@@ -97,7 +98,9 @@ Context the prose has already introduced goes in an HTML comment, which
 renders as nothing: `<!-- doctest-prelude … -->` on the lines right
 before a fence is prepended to that block, and `<!-- doctest-file-prelude
 … -->` anywhere in a file to every fragment of the file (a package
-README's import and the handle its snippets share). `$ deps/<pkg>/…`
+README's import and the handle its snippets share). An MDX page has no
+HTML comments: there the two are `{/* doctest-prelude … */}` and
+`{/* doctest-file-prelude … */}`. `$ deps/<pkg>/…`
 imports resolve to the in-tree package, as they would once installed.
 
 In `docs/` and `README.md` an untagged fence is an error — output and

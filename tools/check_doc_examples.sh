@@ -16,16 +16,18 @@
 #  quoted diagnostics the compiler no longer prints, and signatures that
 #  had changed under the README quoting them.
 #
-#  Every ```nurl fence in docs/*.md, docs/stdlib/*.md, README.md and
-#  the package READMEs is wrapped into a compilation unit (`main` around
-#  a fragment; nothing imported implicitly) and run through
-#  `nurlc --check`, the full frontend with no IR written, in parallel.
-#  A fence annotated `expect-error="TEXT"` must be rejected with TEXT, so
-#  the documented diagnostics are pinned too: a message reworded under a
-#  doc that quotes it fails here. In docs/ and README.md an untagged
-#  fence is an error, so no example opts out by omission. The fence
-#  annotations are documented in tools/check_doc_examples.py and
-#  docs/TOOLING.md.
+#  Every ```nurl fence in docs/*.md, docs/stdlib/*.md, README.md, the
+#  package READMEs and the webdocs pages listed in WEBDOCS_PAGES
+#  (tools/check_doc_examples.py) is wrapped into a compilation unit
+#  (`main` around a fragment; nothing imported implicitly) and run
+#  through `nurlc --check`, the full frontend with no IR written, in
+#  parallel. A fence annotated `expect-error="TEXT"` must be rejected
+#  with TEXT, so the documented diagnostics are pinned too: a message
+#  reworded under a doc that quotes it fails here. In docs/, README.md
+#  and the listed webdocs pages an untagged fence is an error (in a
+#  webdocs page a ```nu fence too), so no example opts out by omission.
+#  The fence annotations are documented in tools/check_doc_examples.py
+#  and docs/TOOLING.md.
 #
 #  Usage:
 #    ./tools/check_doc_examples.sh                 # gate (all files)

@@ -4,220 +4,189 @@ description: NURL's data types, generics, and trait dispatch.
 icon: Boxes
 ---
 
-import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+The normative rules are in [spec §4.7–§4.9](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#47-structs-and-enums).
 
 ## Structs
 
-```nu
-: Name {
-    type field?
-    ...
-}
-```
+`: Name { … }` declares a struct. Each field is a type followed by a name. `@ Name { … }` builds a value from its fields in declaration order, and `. value field` reads a field:
 
-A field is a type, with an optional name. You read and write fields with
-`.`:
-
-```nu
+```nurl
 : Pair {
     s key
     i value
 }
 
-@ mk_pair s k i x → Pair {
-    ^ @ Pair { k x }
-}
+: Point3 { i x  i y  i z }
 
-: Pair p ( mk_pair `answer` 42 )
-( puts . p key )
-```
+@ main → i {
+    : Pair p @ Pair { `answer` 42 }
+    ( nurl_print . p key )
+    ( nurl_println_int . p value )
 
-`@ Name { v0 v1 ... }` constructs a struct value field by field, in
-declaration order. Omitted trailing fields zero-initialize.
-
-You pass struct parameters **by value** by default. The callee gets a
-copy. Writes to it do not reach the caller. To mutate the caller's
-struct, the parameter needs the `inout` convention. See
-[Memory and ownership](./memory-and-ownership).
-
-### Encapsulated structs: `raw : Name`
-
-Prefixing a struct declaration with `raw` seals its invariants to the defining module's `unsafe` / `raw` boundary:
-
-```nu
-raw : Vec [T] {
-    *T data
-    i len
-    i cap
+    : Point3 q @ Point3 { 1 }      // omitted trailing fields are zero: y and z are 0
+    ( nurl_println_int + . q y . q z )
+    ^ 0
 }
 ```
 
-Safe callers can hold, pass, and auto-drop a `raw` struct, but direct field reads (`. v data`), field writes (`= . v len 99`), and struct literal construction (`@ Vec { ... }`) are restricted to `unsafe` and `raw` functions. Standard library containers and OS handles use `raw :` so safe code cannot forge pointers or corrupt lengths.
+A struct parameter arrives by value: the function receives a copy, a write to one of its fields changes only that copy, and the compiler warns about such a write (or rejects it, when the new value owns memory). A parameter declared `sink` owns its struct, and its fields can be given new values. A parameter declared `inout` writes through to the caller's binding; see [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions). A handle the struct holds, such as a `Vec` field, is shared with the caller's struct, so a change to what it holds (`vec_push`) is seen by the caller.
+
+### Sealed structs: `raw :`
+
+A struct declared with `raw` in front keeps its fields to `unsafe` and `raw` code. Safe code can hold, pass and drop such a value, but cannot read or write its fields or build one with `@ Name { … }`; it goes through the functions the defining module provides. The standard library's containers and handles are sealed this way, so safe code cannot forge a pointer or a length.
+
+```nurl expect-error="only an 'unsafe' function may touch"
+raw : Counter { i hits }
+
+@ main → i {
+    : Counter c @ Counter { 0 }      // rejected in a safe function
+    ^ 0
+}
+```
 
 ## Enums
 
-```nu
-: | Name {
-    Variant type*
-    ...
-}
-```
+`: | Name { … }` declares an enum. Each variant is a name followed by zero or more payload types. `@ Name { Variant payload… }` builds a value; `??` matches it (see [Control flow](./control-flow.mdx#match-)). An enum that contains itself does so through a container, such as a `Box` or a `Vec`:
 
-Each variant is a name followed by zero or more payload types.
+```nurl
+$ `stdlib/core/box.nu`
 
-```nu
-: | Ast {
+: | Expr {
     Num i
-    Neg * Ast
-    Bin i * Ast * Ast
+    Neg ( Box Expr )
+    Add ( Box Expr ) ( Box Expr )
+}
+
+@ eval Expr e → i {
+    ^ ?? e {
+        Num n   → n
+        Neg x   → - 0 ( eval ( box_get [Expr] x ) )
+        Add a b → + ( eval ( box_get [Expr] a ) ) ( eval ( box_get [Expr] b ) )
+    }
+}
+
+@ main → i {
+    : Expr two @ Expr { Num 2 }
+    : Expr minus_five @ Expr { Neg ( box_new [Expr] @ Expr { Num 5 } ) }
+    : Expr sum @ Expr { Add ( box_new [Expr] two ) ( box_new [Expr] minus_five ) }
+    ( nurl_println_int ( eval sum ) )      // -3
+    ^ 0
 }
 ```
 
-Build a value by prefixing the payload with the variant name inside
-`@ Name { ... }`, and read it back with `??` match:
-
-```nu
-: Ast n @ Ast { Num 3 }
-
-?? n {
-    Num v        → ( nurl_println_int v )
-    Neg inner    → ( puts `negated\n` )
-    Bin op l r   → ( puts `binary\n` )
-}
-```
-
-`?T` (Option) and `!T E` (Result) are enums. The language builds them the
-same way. See [Error handling](./error-handling).
+`?T` and `!T E` are enums too; see [Error handling](./error-handling.mdx).
 
 ## Generics
 
-A type parameter list `[T]` after a function or struct name parameterizes
-it. Each distinct set of type arguments used in the program produces one
-compiled, monomorphic copy:
+A type parameter list in brackets after a function's or a struct's name makes it generic. The type arguments are written in brackets at a call, and in parentheses in a type. Each distinct set of type arguments produces its own compiled copy, so generics cost nothing at run time:
 
-```nu
+```nurl
 @ id [T] T x → T { ^ x }
 
-( id [i] 42 )      // instantiates id for i
-( id [s] `hi` )    // instantiates id for s, a separate copy
+: Pair [A B] {
+    A first
+    B second
+}
+
+: i n ( id [i] 42 )
+: s w ( id [s] `hi` )
+: ( Pair i s ) p @ ( Pair i s ) { 1 `one` }
 ```
 
-A type argument can be any type, a closure type or a trait object
-included — a list of callbacks is a `( Vec ( @ v i ) )`:
+A type argument can be any type, including a closure type or a trait object. A `Vec` of callbacks:
 
-```nu
+```nurl
+$ `stdlib/core/vec.nu`
+
 : ( Vec ( @ v i ) ) subs ( vec_new [( @ v i )] )
 ( vec_push [( @ v i )] subs \ i n → v { ( nurl_println_int n ) } )
 ~ h subs { ( h 42 ) }
-
-: ( Vec %Show ) shapes ( vec_new [%Show] )
 ```
 
-The container owns each closure's environment and drops it with the
-element, as a struct owns a closure field.
+`\ params → type { body }` is a closure literal. The `Vec` owns each closure and releases it with the element.
 
-A type parameter can require an implementation of a trait with `: Trait`:
+A type parameter may require a trait with `: Trait`; the compiler checks the requirement at every instantiation:
 
-```nu
-@ my_max [A: Ord] A x A y → A {
-    ? > ( ord_cmp x y ) 0 x y
+```nurl
+% Ord [T] { @ cmp T a T b → i }
+% Ord i { @ cmp i a i b → i { ^ - a b } }
+
+@ larger [A: Ord] A x A y → A {
+    ^ ? > ( cmp x y ) 0 x y
 }
+
+: i m ( larger [i] 3 9 )      // 9
 ```
 
 ## Traits
 
-A trait names a set of methods; an impl supplies them for one type. Both
-use `%`:
+A trait names a set of methods, and an impl supplies them for one type. Both are written with `%`. In the trait, the type parameter stands for the implementing type:
 
-```nu
-% Show {
-    @ show i n → s
+```nurl
+% Show [T] {
+    @ show T x → s
+    @ shout T x → v {                      // a default method
+        ( nurl_print ( show x ) )
+        ( nurl_print `!\n` )
+    }
 }
 
 % Show i {
-    @ show i n → s { ^ ( nurl_str_int n ) }
+    @ show i n → s { ^ `an integer` }
 }
 
 % Show b {
-    @ show b x → s { ^ ? x `T` `F` }
+    @ show b x → s { ^ ? x `true` `false` }
 }
+
+( shout 42 )      // prints "an integer!"
+( shout T )       // prints "true!"
 ```
 
-Calling `( show 42 )` dispatches on the type of the first argument. The
-compiler resolves this dispatch **at compile time**. Each `(method, type)`
-pair becomes its own function (`show__i64`, `show__i1`). There is no vtable
-and no runtime type tag for a value used this way.
+A call such as `( show 42 )` is resolved at compile time from the type of its first argument; there is no runtime lookup. A method with a body is a default: an impl that does not define it gets a copy for its type. A method may be implemented once per type.
 
-A trait method with a body is a **default**; an impl that does not
-override it inherits that body, specialized to the implementing type.
+A trait may require other traits: after `% Ord [T] : Eq { … }`, every type that implements `Ord` must also implement `Eq`. A trait may also declare an associated type, `type Elem`, that each impl binds; [spec §4.9](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#49-traits) has both.
 
-You can use at most one impl block per `(method, type)` pair.
-Implementing the same method for the same type twice causes a compile error.
+### Built-in traits
 
-Built-in lifecycle and marker traits hook into the compiler's ownership and concurrency checks:
-- `Drop` (`@ drop T self → v`) — runs automatically when an owned value leaves scope.
-- `Copy` — marks an owning type as implicitly deep-cloneable on copy.
-- `Send` / `NotSend` — controls whether a type may cross a `thread_spawn` boundary (`Rc` implements `NotSend`).
-- `Sync` / `NotSync` — controls whether two threads may reach one value at the same time.
-- `Frozen` — what a value of the type lends is read-only (an `RwLocked` read guard).
-- `Resource` — marks an linear/affine handle that must be consumed rather than silently dropped.
+A few trait names have a meaning the compiler knows:
 
-### Supertraits
+| Trait | Meaning |
+|---|---|
+| `Drop` | `@ drop T self → v` runs when an owned value of type `T` is released ([spec §8.3](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#83-drop-trait)) |
+| `Send`, `Sync` | a value may move to another thread / two threads may reach one value. Derived from what a type contains; `Rc` is neither |
+| `NotSend`, `NotSync` | forbid what `Send` and `Sync` allow, for a type the compiler cannot see into |
+| `Frozen` | what a value of the type lends is read-only, like a `RwLocked` read guard |
+| `Resource` | the type's release is visible outside the program (a file, a socket), so a reference cycle holding one is collected at once |
 
-```nu
-% Ord [T] : Eq { @ cmp T a T b → i }
-```
-
-Any type that implements `Ord` must also implement `Eq`. The compiler checks
-this across the whole program. It does this after it collects every file's
-declarations. Import order does not matter.
+What each guarantees is in [`docs/MEMORY.md` §3](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md#3-outside-the-rules) and [§6.5](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md#65-threads-and-how-this-compares-to-rust).
 
 ### Dynamic dispatch: trait objects
 
-Static dispatch needs the concrete type at the call
-site. When a caller needs to hold values of *different* concrete types
-behind one interface — a heterogeneous collection, for example — you can
-use a trait as a **dynamic object type**, written `%Trait`:
+To hold values of different types behind one trait, for example in one `Vec`, use the trait as a type: `%Trait`. `( dyn Trait value )` boxes a value together with its impl's methods, and a call on a `%Trait` value dispatches at run time:
 
-```nu
+```nurl
+$ `stdlib/core/vec.nu`
+
+: Dog { i loud }
+: Robot { i gain }
+
 % Speaker [T] { @ speak T self i vol → i }
-% Speaker Dog   { @ speak Dog d   i vol → i { … } }
-% Speaker Robot { @ speak Robot r i vol → i { … } }
+% Speaker Dog   { @ speak Dog d   i vol → i { ^ * . d loud vol } }
+% Speaker Robot { @ speak Robot r i vol → i { ^ + . r gain vol } }
 
-@ announce %Speaker s i vol → i { ^ ( speak s vol ) }
-
-: %Speaker sd ( dyn Speaker d )   // box a Dog as a Speaker object
-( announce sd 5 )                 // reaches Dog's speak, no static type needed
+@ main → i {
+    : ( Vec %Speaker ) band ( vec_new [%Speaker] )
+    ( vec_push [%Speaker] band ( dyn Speaker @ Dog { 2 } ) )
+    ( vec_push [%Speaker] band ( dyn Speaker @ Robot { 100 } ) )
+    ~ sp band { ( nurl_println_int ( speak sp 5 ) ) }      // 10, then 105
+    ^ 0
+}
 ```
 
-`( dyn Trait value )` heap-boxes `value` together with a vtable for that
-impl. You can use a trait this way only if you can dispatch every method from
-an opaque receiver. The compiler rejects a trait with an associated type, or
-a method that consumes `self` by value. It names the reason in the error.
-
-<Accordions>
-  <Accordion title="Associated types">
-    A trait may declare a per-impl type member with `type Elem`, bound by
-    each impl:
-
-    ```nu
-    % Boxed [T] {
-        type Elem
-        @ unwrap T self → Elem
-    }
-    % Boxed IntBox { type Elem i  @ unwrap IntBox self → i { … } } // Elem = i
-    ```
-
-    You can only use the associated type inside the trait's own method
-    bodies and signatures. You cannot name it as `A::Elem` at a generic
-    call site. You also cannot use a trait with an associated type as a
-    `%Trait` dynamic object.
-  </Accordion>
-</Accordions>
+A trait can be used this way only if each of its methods can be called on a boxed value of unknown type: every method has a receiver of the implementing type, does not consume it (`sink`), and names neither the implementing type beyond the receiver nor an associated type. Otherwise the compiler names the method and the reason. A trait object is released like any owned value, and releases what its box holds.
 
 ## Next
 
-- [Error handling](./error-handling) — `?T` and `!T E` are enums, matched the same way.
-- [Memory and ownership](./memory-and-ownership) — how struct fields and enum payloads are owned.
-- The full grammar for generics, traits, and dynamic dispatch is in
-  [`docs/spec.md` §4](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md).
+- [Error handling](./error-handling.mdx) — `?T` and `!T E`.
+- [Memory and ownership](./memory-and-ownership.mdx) — who owns a struct's fields and an enum's payloads.

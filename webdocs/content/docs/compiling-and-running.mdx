@@ -1,105 +1,55 @@
 ---
 title: Compiling and running
-description: How a .nu source file becomes a native binary.
+description: How a .nu source file becomes a native executable.
 icon: Terminal
 ---
 
-import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+A NURL program becomes an executable in two stages:
 
-A NURL source file goes through two stages to become a program you can run:
-
+```mermaid
+flowchart LR
+  SRC["hello.nu"] -->|nurlc| IR["hello.ll (LLVM IR, text)"]
+  IR -->|clang| BIN["hello (native executable)"]
 ```
-hello.nu → (nurlc)  → hello.ll   (LLVM IR — a text format, human-readable)
-hello.ll → (clang)  → hello      (native binary for your machine)
-```
 
-`nurlc` (the NURL compiler) never touches your CPU's instruction set
-directly. It emits LLVM IR and hands that to
-`clang`, which turns it into a real binary. This is the
-same backend Rust and Swift use.
+`nurlc` checks the program (types, ownership, imports) and writes LLVM IR. `clang` optimizes the IR, generates machine code and links it with the NURL runtime (`stdlib/runtime.o`).
 
-## Script compiling
+## The `nurl` driver
 
-Whether you installed the prebuilt toolchain (`nurl`) or built from source (`./nurl.sh` / `nurl.bat`), the wrapper drives both stages for you:
+The driver runs both stages. It is `nurl` in the prebuilt toolchain, `./nurl.sh` (or `nurl.bat` on Windows) in a source checkout.
 
 ```bash
-nurl hello.nu                   # → ./hello
-nurl hello.nu myprogram         # → ./myprogram
-nurl hello.nu && ./hello        # compile, then run
-./nurl.sh hello.nu              # repo-root equivalent in a source checkout
+nurl hello.nu                # writes ./hello
+nurl hello.nu myprogram      # writes ./myprogram
+nurl hello.nu && ./hello     # compile, then run
 ```
 
-Useful flags (put them *before* the source file):
+The intermediate `hello.ll` is kept beside the executable. Flags go before the source file:
 
 | Flag | Effect |
 |---|---|
-| `-O0` … `-O3` | Optimization level passed to `clang` (default `-O2`) |
-| `-g`, `--debug` | Emit DWARF debug info (`#line` directives mapping back to `.nu` lines) |
-| `--coverage` | Instrument line coverage for `nurl-cov` (implies `-g`; not in `nurl.bat`) |
-| `--emit-ir` | Stop after stage 1 — just produce the `.ll` file, do not link |
-| `--emit-asm` | Emit native assembly (`.s`), skip linking |
-| `--stdin NAME` | Read the source from stdin; diagnostics and the default output name use `NAME` (no file needs to exist) |
-| `--strict-borrowck` | Forwarded to `nurlc`: the opt-in strict borrow checks |
-| `--no-dce`, `--keep=a,b` | Forwarded to `nurlc`: keep functions nothing calls |
-| `--sim` | Build a deterministic simulation (run it with `NURL_SIM=<seed>`; Linux x86_64 only) |
-| `--certify` | Also write a memory-safety certificate, `<output>.cert/`, beside the binary (not in `nurl.bat`) |
+| `-O0` … `-O3` | optimization level passed to `clang` (default `-O2`) |
+| `-g`, `--debug` | DWARF debug information that maps machine code to `.nu` lines |
+| `--emit-ir` | stop after `nurlc` and keep only the `.ll` file |
+| `--emit-asm` | write native assembly (`.s`) instead of linking |
+| `--strict-borrowck` | three extra borrow checks that are off by default |
+| `--certify` | also write a memory-safety certificate, `<output>.cert/`, beside the executable, with the `nurl-cert` tool ([`packages/nurl-cert`](https://github.com/nurl-lang/nurl/tree/main/packages/nurl-cert)); not in `nurl.bat` |
 
-Environment variables cover the rest: `NURL_SAN=1` builds with
-AddressSanitizer + UBSan, and `NURL_SPLIT=N` sets how many modules a large
-program is lowered as in parallel (`0` turns splitting off). Checks that
-produce no binary are `nurlc` flags: `nurlc --check`, `nurlc --lint`, and
-`nurlc --unsafe-report` (see `nurlc --help`).
+Run `nurl` with no arguments for the full list. `NURL_SAN=1 nurl hello.nu` builds with AddressSanitizer and UndefinedBehaviorSanitizer. Use `-O0 -g` to step through a program in a debugger: at `-O2` the optimizer merges and reorders code, so a source line does not map to one stretch of instructions ([`docs/BUILDING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/BUILDING.md#debugging-with-gdb--lldb-dwarf)).
 
-<Accordions>
-  <Accordion title="Why does -O0 matter for debugging?">
-     At the default `-O2`, `clang` inlines and reorders code aggressively.
-     A debugger's "break at this source line" becomes unreliable, because
-     the line may not correspond to a single instruction anymore. `-O0` keeps
-     the generated code close to the source structure, which you want
-     when you step through a bug, at the cost of a slower binary. Reach for
-     `-O2`/`-O3` again after debugging.
-  </Accordion>
-</Accordions>
+## The compiler on its own
 
-## Manual compiling
+`nurlc` writes LLVM IR to standard output. Run alone, it also answers questions about a program without building it:
 
 ```bash
-./build/nurlc hello.nu > hello.ll
-clang hello.ll stdlib/runtime.native.o -lm -lpthread -o hello
-./hello
+nurlc --check hello.nu            # type-check and borrow-check only
+nurlc --lint hello.nu             # unused names and imports, redundant releases
+nurlc --unsafe-report hello.nu    # list what the program asks to be trusted
+nurlc --help                      # every flag
 ```
 
-Link against `stdlib/runtime.native.o`, not `stdlib/runtime.o` — after a
-normal build the latter is LLVM bitcode (for link-time optimization), and a
-plain `clang` link rejects it with *"file format not recognized"*.
+To run the two stages by hand, link against `stdlib/runtime.native.o`, as [`docs/BUILDING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/BUILDING.md#compile-a-nu-file) shows. That file also explains [what ends up in the `.ll`](https://github.com/nurl-lang/nurl/blob/main/docs/BUILDING.md#what-ends-up-in-the-ll): `nurlc` emits only the functions `main` can reach.
 
-<Accordions>
-  <Accordion title="Why is the .ll smaller than the code I imported?">
-    `nurlc` emits only the functions your `main` can actually reach. An
-    import brings in a whole module — importing `stdlib/ext/json.nu` for
-    `json_parse` also brings the pretty-printer, the comparison helpers
-    and the float formatter — and handing all of that to `clang` means
-    paying for optimizing code the linker then throws away. Dropping it
-    at the source of the IR instead is worth 30–40% of the `clang` step
-    on a stdlib-heavy program.
+## Other targets
 
-    The binary is unchanged: link-time optimization was already removing
-    the same code, just later. Reachability is computed over the finished
-    IR, so closures, generic instantiations, destructors and dynamic
-    trait vtables are all handled without special cases, and a file with
-    no `main` — a module you intend to link into something else — is
-    left whole. `nurlc --no-dce` emits everything, which is what you want
-    when diffing IR against an older compiler.
-  </Accordion>
-</Accordions>
-
-## If you installed the prebuilt toolchain
-
-The prebuilt installer (`curl | sh` or `install.ps1`) places `nurl`, `nurlc`, `nurlpkg`, `nurlfmt`, and `stdlib/` (with the runtime objects) in `$NURL_HOME` (`~/.nurl`), so you can compile and run `.nu` files directly with `nurl hello.nu` without building from source.
-
-## Compiling to WebAssembly
-
-See the [online playground](https://play.nurl-lang.org/)
-to try NURL in the browser without an install, and
-[`docs/PLATFORMS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/PLATFORMS.md)
-for the full target list when you are ready to cross-compile.
+The [online playground](https://play.nurl-lang.org/) compiles NURL to WebAssembly and runs it in the browser. Cross-compiling to other operating systems and architectures, and booting a program as a unikernel, are described in [Platforms](./platforms.mdx) and [Unikernels and embedded targets](./embedded-targets.mdx).

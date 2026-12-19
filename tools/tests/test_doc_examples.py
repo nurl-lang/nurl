@@ -97,6 +97,42 @@ class ScanTest(unittest.TestCase):
         self.assertTrue(any('backtick' in p for p in problems))
 
 
+class MdxTest(unittest.TestCase):
+    """webdocs pages: JSX-comment preludes, `title`, and no `nu` fences."""
+
+    def scan(self, text, webdocs=True):
+        with tempfile.NamedTemporaryFile('w', suffix='.mdx', delete=False, dir=ROOT / 'build') as f:
+            f.write(text)
+        self.addCleanup(os.unlink, f.name)
+        return cde.scan(os.path.relpath(f.name, ROOT), True, webdocs)
+
+    def test_a_jsx_comment_is_the_prelude(self):
+        blocks, problems = self.scan('{/* doctest-prelude\n: i k 1\n*/}\n'
+                                     '```nurl title="k.nu"\n( nurl_println_int k )\n```\n')
+        b, = blocks
+        self.assertEqual(problems, [])
+        self.assertEqual(b.bad_attrs, [])
+        self.assertEqual([l.strip() for l in b.prelude if l.strip()], [': i k 1'])
+
+    def test_a_jsx_comment_is_the_file_prelude(self):
+        blocks, _ = self.scan('{/* doctest-file-prelude\n: i k 1 */}\n\n'
+                              '```nurl\n( nurl_println_int k )\n```\n')
+        b, = blocks
+        self.assertEqual([t.strip() for t, _ in b.file_prelude if t.strip()], [': i k 1'])
+
+    def test_a_nu_fence_is_a_problem_in_a_webdocs_page(self):
+        _, problems = self.scan('```nu\n( f )\n```\n')
+        self.assertEqual(len(problems), 1)
+        self.assertIn('write `nurl`', problems[0])
+        _, problems = self.scan('```nu\n( f )\n```\n', webdocs=False)
+        self.assertEqual(problems, [])
+
+    def test_the_listed_pages_exist(self):
+        for page in cde.WEBDOCS_PAGES:
+            self.assertTrue((ROOT / page).is_file(), page)
+            self.assertTrue(page.endswith('.mdx'), page)
+
+
 class JudgeTest(unittest.TestCase):
     def test_a_diagnostic_without_a_column_fails_the_block(self):
         # `file:line: error:` is the shape the deferred supertrait check

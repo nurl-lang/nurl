@@ -1,47 +1,116 @@
 ---
 title: "Tutorial: a word-count CLI"
-description: Build a small, real NURL program end to end.
+description: Build a small NURL program end to end.
 icon: GraduationCap
 ---
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-This tutorial builds a `wc`-style tool that counts lines, words, and characters in a file. It introduces each piece
-of syntax as it comes up. Make sure [NURL is installed](./install) first. The
-finished program is presented also in the repository as [`examples/wordcount.nu`](https://github.com/nurl-lang/nurl/blob/main/examples/wordcount.nu)
+This tutorial builds a `wc`-style tool that counts the lines, words and bytes of a file, and introduces each piece of syntax where it first appears. [Install NURL](./install.mdx) first. The finished program is [`examples/wordcount.nu`](https://github.com/nurl-lang/nurl/blob/main/examples/wordcount.nu) in the repository.
 
 <Steps>
 <Step>
 
-## Start with the shape
+## Imports and a struct
 
-Every program has one `main`, and a struct to hold the three numbers
-we're computing:
+Put this at the top of `wc.nu`:
 
-```nu title="wc.nu"
+```nurl title="wc.nu"
+$ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
+
 : Stats {
     i lines
     i words
     i chars
 }
-
-@ main → i {
-    ^ 0
-}
 ```
 
-`: Stats { ... }` declares a struct with three `i` (64-bit integer)
-fields. See [Structs, enums, and traits](./structs-enums-traits).
+`$` imports another source file. `stdlib/core/string.nu` provides `nurl_str_len`, and `stdlib/core/slice.nu` the byte view the scan below reads through.
+
+`: Stats { … }` declares a struct with three fields of type `i`, the 64-bit signed integer. A field is written type first, then name. See [Structs, enums, and traits](./structs-enums-traits.mdx).
 
 </Step>
 <Step>
 
-## Read the file
+## Count
 
-Command-line arguments come from `nurl_argv_count` / `nurl_argv_get`, and
-`nurl_read_file` reads a whole file into a string:
+`count_stats` takes the text and returns a `Stats`:
 
-```nu title="wc.nu"
+```nurl title="wc.nu" continue
+@ count_stats s text → Stats {
+    : ( Slice u ) text_v ( slice_of_str text )
+    : i len ( nurl_str_len text )
+    : ~ i lines 0
+    : ~ i words 0
+    : ~ i chars len
+    : ~ b in_word F
+
+    : ~ i idx 0
+    ~ < idx len {
+        : i ch ( slice_byte text_v idx )
+
+        // Newline
+        ? == ch 10 {
+            = lines + lines 1
+            = in_word F
+        } {
+            // Space, tab, carriage return
+            ? | == ch 32 | == ch 9 == ch 13 {
+                = in_word F
+            } {
+                // Start of new word
+                ? ! in_word {
+                    = words + words 1
+                    = in_word T
+                } {}
+            }
+        }
+
+        = idx + idx 1
+    }
+
+    // Count last line if no trailing newline
+    ? & > len 0 != ( slice_byte text_v - len 1 ) 10 {
+        = lines + lines 1
+    } {}
+
+    ^ @ Stats { lines words chars }
+}
+```
+
+- `@ count_stats s text → Stats { … }` declares a function: its name, its parameters as type-name pairs (`s` is a string), `→` and the return type. `^` returns a value.
+- Every operator comes before its operands: `+ lines 1` is `lines + 1`, `== ch 10` is `ch == 10`. Calls are parenthesized, function name first: `( nurl_str_len text )`. See [Language basics](./language-basics.mdx).
+- `:` declares a binding. `: i len …` is immutable; `: ~ i lines 0` is mutable, and `=` assigns it a new value.
+- `~ < idx len { … }` is a while loop. `? cond { … } { … }` chooses between two blocks; `{}` is an empty one. See [Control flow](./control-flow.mdx).
+- `slice_of_str` measures the string once and returns a view of its bytes. `slice_byte` reads the byte at an index in constant time, and returns 0 outside the view.
+- `10`, `32`, `9` and `13` are the byte values of newline, space, tab and carriage return. NURL has no character literals.
+- `|` and `&` take exactly two operands, so a three-way OR is two `|`: `| == ch 32 | == ch 9 == ch 13`.
+- `@ Stats { lines words chars }` builds a `Stats` from its fields in declaration order.
+
+</Step>
+<Step>
+
+## Print
+
+```nurl title="wc.nu" continue
+@ print_stats Stats st s filename → v {
+    ( nurl_print `  ` ) ( nurl_print_int . st lines )
+    ( nurl_print `  ` ) ( nurl_print_int . st words )
+    ( nurl_print `  ` ) ( nurl_print_int . st chars )
+    ( nurl_print `  ` ) ( nurl_print filename )
+    ( nurl_print `\n` )
+}
+```
+
+String literals are written between backticks. `. st lines` reads the field `lines` of `st`. The return type `v` means the function returns no value.
+
+</Step>
+<Step>
+
+## Wire it together
+
+```nurl title="wc.nu" continue
 @ main → i {
     : i argc ( nurl_argv_count )
 
@@ -53,112 +122,6 @@ Command-line arguments come from `nurl_argv_count` / `nurl_argv_get`, and
     : s filename ( nurl_argv_get 1 )
     : s content ( nurl_read_file filename )
 
-    ^ 0
-}
-```
-
-`?  cond then else` is the ternary. We use it here for its side effect (an
-early return), with an empty `{}` else block. `nurl_read_file` prints an
-error and exits the process if the file cannot open, so there is no
-Option/Result to unwrap here. See [Error handling](./error-handling) for
-the pattern where a function's own return type carries the failure
-instead.
-
-</Step>
-<Step>
-
-## Walk the string
-
-`count_stats` scans the text one character at a time with a `while` loop.
-It tracks whether the scan is now inside a word. The scan reads the text
-through a byte view from `stdlib/core/slice.nu`, so add that import at the
-top of the file:
-
-```nu title="wc.nu"
-$ `stdlib/core/slice.nu`
-
-@ count_stats s text → Stats {
-    : ( Slice u ) bytes ( slice_of_str text )
-    : i len ( slice_len [u] bytes )
-    : ~ i lines 0
-    : ~ i words 0
-    : ~ i chars len
-    : ~ b in_word F
-
-    : ~ i idx 0
-    ~ < idx len {
-        : i ch ( slice_byte bytes idx )
-        // ch 10 is the newline character code (\n)
-        ? == ch 10 {
-            = lines + lines 1
-            = in_word F
-        } {
-            ? | == ch 32 | == ch 9 == ch 13 {
-                = in_word F
-            } {
-                ? ! in_word {
-                    = words + words 1
-                    = in_word T
-                } {}
-            }
-        }
-
-        = idx + idx 1
-    }
-
-    ? & > len 0 != ( slice_byte bytes - len 1 ) 10 {
-        = lines + lines 1
-    } {}
-
-    ^ @ Stats { lines words chars }
-}
-```
-
-A few things worth noticing:
-
-- `slice_of_str` measures the string once; `slice_byte` then reads byte
-  `idx` in constant time, and reads 0 past the end.
-  (`nurl_str_get text idx` reads a byte too, but measures the string from
-  its start on every call — a loop over a file with it is quadratic in the
-  file's size, and `nurlc` warns about exactly that shape.)
-- `~ < idx len { ... }` is the while loop: prefix condition, then body.
-  See [Control flow](./control-flow).
-- `10`, `32`, `9`, `13` are raw character codes (newline, space, tab,
-  carriage return). NURL has no character literal syntax, so comparisons
-  go against the byte value directly.
-- `| == ch 32 | == ch 9 == ch 13` is the n-ary-or pattern from
-  [Control flow](./control-flow#binary-operators): `|` is strictly
-  binary, so you write a 3-way OR as two `|` operators.
-- `@ Stats { lines words chars }` builds the return value field by field,
-  in declaration order.
-
-</Step>
-<Step>
-
-## Print the result and wire it together
-
-```nu title="wc.nu"
-@ print_stats Stats st s filename → v {
-    ( nurl_print `  ` ) ( nurl_print_int . st lines )
-    ( nurl_print `  ` ) ( nurl_print_int . st words )
-    ( nurl_print `  ` ) ( nurl_print_int . st chars )
-    ( nurl_print `  ` ) ( nurl_print filename )
-    ( nurl_print `\n` )
-}
-```
-
-`. st lines` reads the `lines` field off the `st` struct parameter — see
-[Structs, enums, and traits](./structs-enums-traits#structs). Now call
-both from `main`:
-
-```nu title="wc.nu"
-@ main → i {
-    : i argc ( nurl_argv_count )
-    ? < argc 2 { ( nurl_print `Usage: wc <file>\n` ) ^ 1 } {}
-
-    : s filename ( nurl_argv_get 1 )
-    : s content ( nurl_read_file filename )
-
     : Stats st ( count_stats content )
     ( print_stats st filename )
 
@@ -166,42 +129,26 @@ both from `main`:
 }
 ```
 
+`main` returns the process's exit code. `nurl_argv_count` and `nurl_argv_get` read the command line; argument 0 is the program's name. `nurl_read_file` returns the whole file as a string; when the file cannot be opened, it prints an error and exits the process with status 1.
+
+`content` owns the string `nurl_read_file` allocated, and the compiler releases it when `main` returns. `text_v` in `count_stats` is a view of that string: it owns nothing, and the borrow checker makes sure the string outlives it. [Memory and ownership](./memory-and-ownership.mdx) explains the rules.
+
 </Step>
 <Step>
 
 ## Compile and run
 
-Compile and run the program to make it read its own source code and count:
 ```bash
-nurl wc.nu          # or ./nurl.sh wc.nu in a source checkout
+nurl wc.nu          # ./nurl.sh wc.nu in a source checkout
 ./wc wc.nu
 ```
 
-Or run the two compiler stages manually:
-
-```bash
-nurlc wc.nu > /tmp/wc.ll
-clang /tmp/wc.ll ~/.nurl/stdlib/runtime.native.o -lm -lpthread -o /tmp/wc
-/tmp/wc wc.nu
-```
-
-See [Compiling and running](./compiling-and-running) for what each stage
-does and the available flags.
+The program counts its own source. [Compiling and running](./compiling-and-running.mdx) explains what `nurl` does.
 
 </Step>
 </Steps>
 
-## What this covered
-
-Prefix function calls, mutable (~) vs. immutable bindings, `while` loops,
-ternaries used for control flow, structs, and field access. Nothing here touches ownership explicitly,
-because none of these values need heap allocation.
-[Memory and ownership](./memory-and-ownership) covers what changes once a
-program starts to allocate.
-
 ## Next
 
-- [Language basics](./language-basics) and [Control flow](./control-flow) for the full reference of this tutorial.
-- [Standard library](./standard-library) for what else is available beyond `nurl_read_file` / `nurl_print`.
-- More runnable programs, from FizzBuzz to an HTTP server, are in
-  [`examples/`](https://github.com/nurl-lang/nurl/tree/main/examples).
+- [Next steps](./next-steps.mdx) — the Language pages in reading order.
+- [`examples/`](https://github.com/nurl-lang/nurl/tree/main/examples) — more programs.

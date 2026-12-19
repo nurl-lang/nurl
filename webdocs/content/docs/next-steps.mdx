@@ -1,53 +1,34 @@
 ---
 title: Next steps
-description: Where to go after installing NURL.
+description: Where to go after the tutorial.
 icon: Compass
 ---
 
-## Build a program
-
-- **[Tutorial: a word-count CLI](./tutorial)** - a small, real program, built end to end.
-
 ## Learn the language
 
-- **[Language basics](./language-basics)** - prefix syntax, literals, variables, functions.
-- **[Control flow and pattern matching](./control-flow)** - conditionals, loops, `match`.
-- **[Structs, enums, and traits](./structs-enums-traits)** - data types and generics.
-- **[Memory and ownership](./memory-and-ownership)** - single-owner auto-drop, parameter conventions, the borrow checker.
-- **[Error handling](./error-handling)** - `Option`, `Result`, and the try operator.
-- **[Concurrency](./concurrency)** - threads, the async fiber runtime, and channels.
-- **[Common pitfalls](./common-pitfalls)** - the handful of things worth knowing up front.
-- **[Cheat sheet](./cheat-sheet)** - the syntax above, condensed to one page.
+Read the Language pages in order. Each builds on the one before it:
 
-## Explore the standard library
+1. [Language basics](./language-basics.mdx) — prefix notation, literals, bindings, functions, imports.
+2. [Control flow and pattern matching](./control-flow.mdx) — `?`, loops, defer, `??`.
+3. [Structs, enums, and traits](./structs-enums-traits.mdx) — data types, generics, static and dynamic dispatch.
+4. [Error handling](./error-handling.mdx) — `?T`, `!T E`, the `\` operator, panics.
+5. [Memory and ownership](./memory-and-ownership.mdx) — auto-drop, parameter conventions, the borrow checker.
+6. [Concurrency](./concurrency.mdx) — threads, fibers, channels.
+7. [Common pitfalls](./common-pitfalls.mdx) and the [Cheat sheet](./cheat-sheet.mdx).
 
-- **[Standard library tour](./standard-library)** - collections, strings, time, crypto, and more, grouped by category.
-- **[Networking](./networking)** - TCP, UDP, DNS, HTTP, TLS, MQTT.
-- **[Cryptography](./cryptography)** - hashes, AEAD, signatures, and TLS, built on libc only.
-- **[Distributed computing](./distributed-computing)** - a peer-to-peer stack for churning, NAT'd, mobile peer sets.
-- **[examples](https://github.com/nurl-lang/nurl/tree/main/examples)** in
-  the repository, runnable `.nu` programs from FizzBuzz to an HTTP
-  server to a Game Boy emulator. `examples/README.md` tags each one with
-  where it can run (the browser playground, or locally only).
+## Read programs
 
-## Tooling
-
-- **[Formatting](./formatting)** - the `nurlfmt` canonical style.
-- **[Editor and tooling](./editor-and-tooling)** - the language server, `nurlpkg`, and the local MCP server.
-- **[Testing and benchmarking](./testing-and-benchmarking)** - `nurlpkg test` / `nurlpkg bench`, and how the compiler's own suite works.
-- **[Platforms](./platforms)** - host support and cross-compile targets.
-- **[Unikernels and embedded targets](./embedded-targets)** - freestanding unikernels (`x86_64`, `AArch64`, `RISC-V64`) and bare-metal microcontrollers (`ESP32`, `RISC-V`).
+The [`examples/`](https://github.com/nurl-lang/nurl/tree/main/examples) folder of the repository holds runnable programs, from FizzBuzz to an HTTP server and a Game Boy emulator. [`examples/README.md`](https://github.com/nurl-lang/nurl/blob/main/examples/README.md) says what each one shows and whether it runs in the browser playground.
 
 ## Try without installing
 
-The [online playground](playground-ai) compiles and runs NURL in your browser via WebAssembly. Use it to test a snippet, or on a machine where you have not set up NURL yet.
+The [playground](./playground-ai.mdx) compiles and runs NURL in the browser through WebAssembly.
 
-## NURL Errors
+## Look things up
 
-NURL uses compiler errors to teach you the language. Every diagnostic names the problem and gives the fix. If you do not understand an error, read it fully before you search elsewhere. The compiler is the answer.
-
-For anything the compiler cannot catch, or model-level questions like
-"what exactly does the borrow checker check," use these two references:
-
+- [Standard library tour](./standard-library.mdx) — what is in `stdlib/core/`, `stdlib/std/` and `stdlib/ext/`.
 - [`docs/spec.md`](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md) — the language reference.
-- [`docs/MEMORY.md`](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md) — the memory model and borrow checker, in depth.
+- [`docs/MEMORY.md`](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md) — the memory model and every rule the borrow checker enforces.
+- [`docs/LIMITATIONS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/LIMITATIONS.md) — what the compiler does not do.
+
+When the compiler rejects a program, read the whole diagnostic first: it names the rule that was broken and the change that satisfies it.
