@@ -1,5 +1,5 @@
 // interp.nu — an interpreter of nurlc's value-carrying core IR
-// (`nurlc --emit-core=values`, AGORA-1021; docs/dev/CORE_IR.md §9).
+// (`nurlc --emit-core=values`, AGORA-1021; docs/dev/CORE_IR.md §8).
 //
 // Untrusted: a test device. It runs a program's IR from `main` and gives
 // what the program prints with the runtime's number printers and the
