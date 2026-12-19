@@ -3387,20 +3387,20 @@ theorem rhs_splitOff {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       exact (List.nodup_cons.mp hnodup').1 (List.mem_append_right _ hiSuf)
     · exact hnodup.2.2 i h3 i hiSuf rfl
   -- Call helper lemmas for each RhsOut field
-  have hwv := splitOff_wfv hwsuf
-  have hidsNodup := splitOff_idsNodup hi hT hsufNodup
-  have hsfNew := splitOff_selfFree hi hy hl hty hos hT hof
-  have hallocBounds := splitOff_allocBounds hi hT hmF
-  have hdisj := splitOff_disjoint hi hT hmF hsep
-  have hpayAddr := splitOff_payAddr hi hpost hT hmF hblkEq
-  have hNi := splitOff_namesIn hi hy hl hT
-  have hPk := splitOff_pkgsOK hi hy hT
-  have hshNew := splitOff_sharesOK hi hy hty hT hblkEq
-  have hNameOK := splitOff_nameOK hi hy hl hnint hos
-  have hvsNew := splitOff_viewsOK hi hanch hy hl hty hos hT hof hpost hmF
-  have hpkgFree := splitOff_pkgFree hi hanch hy hl hty hos hT hof hpost hmF hwsuf
+  have hwv := splitOff_wfv (m := m) hwsuf
+  have hidsNodup := splitOff_idsNodup (E := E) hi hT hsufNodup
+  have hsfNew := splitOff_selfFree (n := n) hi hy hl hty hos hT hof
+  have hallocBounds := splitOff_allocBounds (E := E) hi hT hmF
+  have hdisj := splitOff_disjoint (E := E) hi hT hmF hsep
+  have hpayAddr := splitOff_payAddr (E := E) hi hpost hT hmF hblkEq
+  have hNi := splitOff_namesIn (n := n) hi hy hl hT
+  have hPk := splitOff_pkgsOK (n := n) hi hy hT
+  have hshNew := splitOff_sharesOK (n := n) hi hy hty hT hblkEq
+  have hNameOK := splitOff_nameOK (t := t) hi hy hl hnint hos
+  have hvsNew := splitOff_viewsOK (n := n) hi hanch hy hl hty hos hT hof hpost hmF
+  have hpkgFree := splitOff_pkgFree (n := n) hi hanch hy hl hty hos hT hof hpost hmF hwsuf
   -- tyok from MInv
-  have htyok_vec : (.vec t).ok = true := by
+  have htyok_vec : (Ty.vec t).ok = true := by
     have h := hi.tyok hy; rwa [hty] at h
   -- wf helper: roots of E.held stay roots after kill
   have hwfH : ∀ r ∈ roots E.held, ∃ Er, kill .drop t.holdsView y Γ r = some Er ∧ Er.mode.isRoot = true :=
