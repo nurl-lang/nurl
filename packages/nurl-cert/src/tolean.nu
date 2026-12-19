@@ -1270,9 +1270,29 @@ $ `coreir.nu`
     }
     ( __clo_meet_ty m t ( __ret m p ) 0 )
     : ( Vec i ) sv ( vec_at [( Vec i )] . m sendv p )
-    ? & . m threaded > ( vec_len [i] sv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 1 ) } {}
     : ( Vec i ) tv ( vec_at [( Vec i )] . m takev p )
-    ? > ( vec_len [i] tv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] tv 0 ) ) 2 ) } {}
+    // (AGORA-1368) a value both spawned and run-once meets the one
+    // interface that says both (`send:take:`, class `send` with the
+    // receiver `inout .replace`), not the two one-prefix ones
+    ? & . m threaded > ( vec_len [i] sv ) 0 {
+        ? ( __in tv ( vec_at [i] sv 0 ) ) {
+            ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 3 )
+        } {
+            ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 1 )
+        }
+    } {}
+    ? > ( vec_len [i] tv ) 0 {
+        : i tv0 ( vec_at [i] tv 0 )
+        ? & > ( vec_len [i] sv ) 0 == tv0 ( vec_at [i] sv 0 ) {
+            // (met through the spawned branch above)
+        } {
+            ? ( __in sv tv0 ) {
+                ( __clo_meet_ty m t ( __vty m p tv0 ) 3 )
+            } {
+                ( __clo_meet_ty m t ( __vty m p tv0 ) 2 )
+            }
+        }
+    } {}
     // (AGORA-1293) the `send` interface of the closure values a library
     // function keeps (`__cell_scan`)
     : ( Vec i ) cv ( vec_at [( Vec i )] . m cellv p )
@@ -1282,7 +1302,8 @@ $ `coreir.nu`
 
 // One type of `__clo_meet`: a closure type whose arguments and result
 // the translation takes (`__lean_ty`'s closure rule), at class `any` (0),
-// `send` (1) or run-once (2); any other type meets none.
+// `send` (1), run-once (2) or run-once and spawned (3); any other type
+// meets none.
 @ __clo_meet_ty TlMod m inout TlSt t s ty i cls → v {
     : ( Vec String ) sig ( vec_new [String] )
     ?? ( __clo_sig ty sig ) {
@@ -1301,7 +1322,9 @@ $ `coreir.nu`
                         // (AGORA-1319: a type of class `lent` has its interface there)
                         ? ( __lent_ty m ty ) { : i _l ( __clo_index_lent t ty ) } { : i _a ( __clo_index t ty ) }
                     } {
-                        ? == cls 1 { : i _b ( __clo_index_send t ty ) } { : i _c ( __clo_index_take t ty ) }
+                        ? == cls 1 { : i _b ( __clo_index_send t ty ) } {
+                            ? == cls 2 { : i _c ( __clo_index_take t ty ) } { : i _d ( __clo_index_stake t ty ) }
+                        }
                     }
                 } {}
             } {}
@@ -1323,6 +1346,16 @@ $ `coreir.nu`
 // .replace` (clo_list holds it as `take:` + ty).
 @ __clo_index_take inout TlSt t s ty → i {
     : String k ( __f1 `take:%` ty )
+    ^ ( __clo_index t ( string_data k ) )
+}
+
+// (AGORA-1368) The interface index of closure type `ty` of a run-once
+// closure that is also spawned: an interface of its own, whose receiver
+// is `inout .replace` (run-once, AGORA-1054) at class `send` (spawned,
+// A3) — the two one-prefix interfaces cannot say both (clo_list holds it
+// as `send:take:` + ty).
+@ __clo_index_stake inout TlSt t s ty → i {
+    : String k ( __f1 `send:take:%` ty )
     ^ ( __clo_index t ( string_data k ) )
 }
 
@@ -2807,8 +2840,16 @@ $ `coreir.nu`
                 : String _x \ ( __lean_ty m t ( string_data ( vec_at [String] tsig tj ) ) )
                 = tj + tj 1
             }
-            : i tci ( __clo_index_take t ty )
-            ^ @ !String String { T ( __f1 `(.fn [%] .any)` ( string_data ( __ns tci ) ) ) }
+            // (AGORA-1368: run-once and spawned: the one interface that
+            // says both, at class `send` — the `take:` one alone says
+            // `any`, which no spawn wrapper's `send` parameter takes)
+            ? ( __in ( vec_at [( Vec i )] . m sendv . t p ) k ) {
+                : i tcis ( __clo_index_stake t ty )
+                ^ @ !String String { T ( __f1 `(.fn [%] .send)` ( string_data ( __ns tcis ) ) ) }
+            } {
+                : i tci ( __clo_index_take t ty )
+                ^ @ !String String { T ( __f1 `(.fn [%] .any)` ( string_data ( __ns tci ) ) ) }
+            }
         } {}
     } {}
     ? & ( __eq ty `i8*` ) ( __in . t views k ) { ^ @ !String String { T ( string_from `(.slice .int)` ) } } {}
@@ -9581,7 +9622,8 @@ $ `coreir.nu`
 // The closure type `ty`'s entry in TlMod.cu_* (`send:` / `take:` taken
 // off: every interface of a type takes its codes' modes), or -1.
 @ __cu_of_ty TlMod m s ty → i {
-    : String base ? | | ( __sw ty `send:` ) ( __sw ty `take:` ) ( __sw ty `lent:` ) ( __from ty 5 ) ( string_from ty )
+    // (AGORA-1368: `send:take:` first — `send:` alone would match it)
+    : String base ? ( __sw ty `send:take:` ) ( __from ty 10 ) ? | | ( __sw ty `send:` ) ( __sw ty `take:` ) ( __sw ty `lent:` ) ( __from ty 5 ) ( string_from ty )
     : i nt ( vec_len [String] . m cu_ty )
     : ~ i k 0
     ~ < k nt { ? ( __eq ( string_data ( vec_at [String] . m cu_ty k ) ) ( string_data base ) ) { ^ k } {} = k + k 1 }
@@ -9592,9 +9634,9 @@ $ `coreir.nu`
 // code's type is its literal's binding's (`let X closure CODE`, the first
 // one met); per type, over its codes, the union of what each code's
 // summary says it does to parameter `j` and of its `vholds` pairs. Every
-// code of a type and every interface of it (`ty`, `send:`, `take:`) then
-// take the same modes (A2's `Implements`: a code's parameters are its
-// interface's). (C.Elab's cloUnions.)
+// code of a type and every interface of it (`ty`, `send:`, `take:`,
+// `send:take:`) then take the same modes (A2's `Implements`: a code's
+// parameters are its interface's). (C.Elab's cloUnions.)
 @ __clo_unions inout TlMod m → v {
     : i nf ( vec_len [i] . m prog )
     : ~ i p 0
@@ -12482,6 +12524,10 @@ $ `coreir.nu`
     : ~ i kc 0
     ~ < kc ( vec_len [String] . t clo_list ) {
         : String key ( string_clone ( vec_at [String] . t clo_list kc ) )
+        // (AGORA-1368: `send:take:` + a type: a run-once closure that is also
+        // spawned — receiver `inout .replace` at class `send`; read first,
+        // `send:` alone would match it)
+        : b stakes ( __sw ( string_data key ) `send:take:` )
         // (`send:` + a type: its interface at class `send`, A3)
         : b send ( __sw ( string_data key ) `send:` )
         // (`take:` + a type: a run-once closure's, which takes the
@@ -12489,12 +12535,12 @@ $ `coreir.nu`
         : b takes ( __sw ( string_data key ) `take:` )
         // (AGORA-1319: `lent:` + a type: its interface at class `lent`)
         : b lents ( __sw ( string_data key ) `lent:` )
-        : String ty ? | | send takes lents ( __from ( string_data key ) 5 ) ( string_clone key )
+        : String ty ? stakes ( __from ( string_data key ) 10 ) ? | | send takes lents ( __from ( string_data key ) 5 ) ( string_clone key )
         : ( Vec String ) sig ( vec_new [String] )
         : ( Vec b ) adr ( vec_new [b] )
         : b _c \ ( __clo_sig2 ( string_data ty ) sig adr )
         : i sigma + nfn kc
-        : String ps ( __f3 `(%, (.fn [%] %))` ? takes `(.inout .replace)` `.inp` ( string_data ( __ns sigma ) ) ? send `.send` ? lents `.lent` `.any` )
+        : String ps ( __f3 `(%, (.fn [%] %))` ? | takes stakes `(.inout .replace)` `.inp` ( string_data ( __ns sigma ) ) ? | send stakes `.send` ? lents `.lent` `.any` )
         : i ns ( vec_len [String] sig )
         // (AGORA-1054: its parameters' modes and what they are left holding,
         // as its codes', the type's union)
@@ -12575,8 +12621,21 @@ $ `coreir.nu`
         : i sg ( vec_at [i] . t wsig wj )
         ? < sg 0 { ^ @ !String String { F ( string_from `internal: a spawned closure code whose spawn was not translated` ) } } {}
         : String sgs ( __ns sg )
+        // (AGORA-1368: the wrapper's interface takes the receiver
+        // `inout .replace` — a run-once closure's, `take:` or
+        // `send:take:` — so the call hands the environment over
+        // (`callcE`, A2-envhand), not lent (`callc`))
+        : ~ b wtake F
+        ? >= sg nfn {
+            : String wk ( vec_at [String] . t clo_list - sg nfn )
+            = wtake | ( __sw ( string_data wk ) `take:` ) ( __sw ( string_data wk ) `send:take:` )
+        } {}
         : String a ( __f3 `def fn% : Fn :=\n  { params := [(.sink, (.fn [%] .send))], resTy := .int, resOwn := false, lends := [], rholds := [],\n` ( string_data ( __ns + + nfn nclo wj ) ) ( string_data sgs ) `` )
-        ( string_push_str out ( string_data ( __f2 `%    outHolds := [], body := (.block (.seq (.callc 2 0 0 % [] .skip) (.seq (.assign 1 (.expr (.lit 0))) (.exit 0)))), nvars := 3 }\n` ( string_data a ) ( string_data sgs ) ) ) )
+        ? wtake {
+            ( string_push_str out ( string_data ( __f1 `%    outHolds := [], body := (.block (.seq (.callcE 2 0 0 [] .skip) (.seq (.assign 1 (.expr (.lit 0))) (.exit 0)))), nvars := 3 }\n` ( string_data a ) ) ) )
+        } {
+            ( string_push_str out ( string_data ( __f2 `%    outHolds := [], body := (.block (.seq (.callc 2 0 0 % [] .skip) (.seq (.assign 1 (.expr (.lit 0))) (.exit 0)))), nvars := 3 }\n` ( string_data a ) ( string_data sgs ) ) ) )
+        }
         = wj + wj 1
     }
     ( string_push_str out `\ndef P : Prog := [` )

@@ -86,4 +86,74 @@ theorem cond3_witness_race :
       ¬ A3.Race condWitnessReal C :=
   cert3_race_cond cond3_witness_ok _ cond_witness_completes cond3_witness_assumed
 
+/-! ### A spawned closure's capture given to a `sink` (AGORA-1368)
+
+`cap_sink2.nu` spawns a closure that captures a `Mutex` and gives it to
+`Mutex_drop`, whose parameter is a `sink`. The capture moves into the
+closure's environment at the spawn and out of it, into the callee, at the
+one run: the environment is an option of the capture, the code takes it
+`inout .replace` and takes the capture out (`RhsT.takeS`, AGORA-1054; a
+second take panics, `EvalR.takeSP`, as nurlc's later run does), and the
+spawn wrapper calls the code with `callcE` (A2-envhand) through an
+interface that takes the receiver `inout .replace` at class `send`.
+
+The two terms below pin both sides at the model level, whatever the
+translator emits: the run-once shape is accepted, and the shape tolean.nu
+made before AGORA-1368 — the interface at class `any` (the `take:` key
+alone) and the wrapper calling it with `callc` — stays refused. The fix
+changed the translator, not the checker. -/
+
+/-- The shared part of the two terms: `mutex_new` and `Mutex_drop`
+    assumed, the closure's code, `main`, and the plain interface. -/
+def capSinkFn0 : Fn :=
+  { params := [], resTy := (.cell .int), resOwn := true, lends := [], rholds := [],
+    outHolds := [], body := (.seq .skip .panic), nvars := 0 }
+def capSinkFn1 : Fn :=
+  { params := [(.sink, (.cell .int))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.seq .skip .panic), nvars := 0 }
+def capSinkCode : Fn :=
+  { params := [((.inout .replace), (.sum .int (.cell .int)))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.letv 2 (.take 0) (.seq (.letcall 4 1 [2] .skip) (.assign 1 (.expr (.lit 0)))))), nvars := 6 }
+def capSinkMain : Fn :=
+  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.letcall 1 0 [] (.letv 2 (.var 1) (.letv 12 (.inr .int 2) (.letv 3 (.pack [2] (.sum .int (.cell .int)) [5] 12 []) (.letcall 10 6 [3] (.letv 11 (.expr (.lit 0)) (.letv 4 (.inr .int 11) (.letv 5 (.var 4) (.letv 6 (.expr .any) (.seq (.ite (.isl 5) (.letv 8 (.getl 5) .skip) (.letv 7 (.getr 5) (.letv 9 (.expr (.var 7)) .skip))) (.assign 0 (.expr .any)))))))))))) (.exit 0))), nvars := 14 }
+def capSinkIfaceAny : Fn :=
+  { params := [(.inp, (.fn [4] .any))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.assign 1 (.expr (.lit 0))) (.exit 0))), nvars := 2 }
+
+/-- The run-once interface at class `send` (the `send:take:` key) and the
+    wrapper that calls it with `callcE`. -/
+def capSinkIfaceTake : Fn :=
+  { params := [((.inout .replace), (.fn [5] .send))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.assign 1 (.expr (.lit 0))) (.exit 0))), nvars := 2 }
+def capSinkWrapperE : Fn :=
+  { params := [(.sink, (.fn [5] .send))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.callcE 2 0 0 [] .skip) (.seq (.assign 1 (.expr (.lit 0))) (.exit 0)))), nvars := 3 }
+
+/-- The pre-AGORA-1368 interface (the `take:` key alone, class `any`) and
+    wrapper (calling it with `callc`, which asks a lent receiver). -/
+def capSinkIfaceTakeAny : Fn :=
+  { params := [((.inout .replace), (.fn [5] .any))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.assign 1 (.expr (.lit 0))) (.exit 0))), nvars := 2 }
+def capSinkWrapperC : Fn :=
+  { params := [(.sink, (.fn [5] .send))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.callc 2 0 0 5 [] .skip) (.seq (.assign 1 (.expr (.lit 0))) (.exit 0)))), nvars := 3 }
+
+def capSinkP (iface wrapper : Fn) : Prog :=
+  [capSinkFn0, capSinkFn1, capSinkCode, capSinkMain, capSinkIfaceAny, iface, wrapper]
+def capSinkEntry : Stmt := .letcall 0 3 [] .skip
+
+/-- The run-once shape is accepted: the capture moves out of the option
+    environment into the `sink` parameter, and the wrapper hands the
+    environment over (`callcE`). -/
+theorem capSink_witness_ok : certOK3BA (capSinkP capSinkIfaceTake capSinkWrapperE) [6] [0, 1] capSinkEntry 1 = true := by
+  decide +kernel
+
+/-- The pre-AGORA-1368 shape stays refused: the interface at class `any`
+    makes the packed closure `.any`, which the wrapper's `send` parameter
+    does not take, and `callc` asks a receiver lent where the interface
+    takes it `inout .replace`. No weakening of the checker admits it. -/
+theorem capSink_witness_refused : certOK3BA (capSinkP capSinkIfaceTakeAny capSinkWrapperC) [6] [0, 1] capSinkEntry 1 = false := by
+  decide +kernel
+
 end C
