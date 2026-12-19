@@ -17,7 +17,8 @@ compiler work and tooling are all welcome.
 3. **What happened** — the full stderr, and the LLVM IR if relevant
    (`nurlc <file>` prints it to stdout).
 4. **Your environment** — OS, `nurl --version` (in a source checkout,
-   `./nurl.sh --version`), clang/LLVM version, and
+   `./nurl.sh --version`, or `nurl.bat --version` on Windows),
+   clang/LLVM version, and
    whether you ran the native toolchain, the wasm build or the playground
    (with the browser, for the playground).
 

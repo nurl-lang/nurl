@@ -76,7 +76,7 @@ Windows uses `build.bat`. Prerequisites per OS, the bootstrap chain and debuggin
 ```
 
 ```bash
-nurl hello.nu               # in a source checkout: ./nurl.sh hello.nu
+nurl hello.nu               # in a source checkout: ./nurl.sh hello.nu, or .\nurl.bat hello.nu on Windows
 ./hello                     # on Windows: .\hello.exe
 ```
 
