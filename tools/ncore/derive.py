@@ -3,7 +3,7 @@
 """A library function's summary, from what the walk believes of it.
 
 A function whose body uses raw memory has no body the checker can read.
-Until its summary is declared in source (PROPOSAL_CORE_IR D2), the answers
+Until its summary is declared in source (docs/adr/0004, D2), the answers
 the fused walk already holds for it (`sum` lines of `nurlc --emit-core`)
 are read into the checker's form here: the same trust the compiler places
 in that function today, in the engine's words.

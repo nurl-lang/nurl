@@ -2,7 +2,7 @@
 
 What `check.py` checks on the core IR ([docs/dev/CORE_IR.md](../../docs/dev/CORE_IR.md)),
 one rule a row. This is the working list for stage S2 of
-[PROPOSAL_CORE_IR.md](../../docs/dev/PROPOSAL_CORE_IR.md): the rules the engine
+[ADR 0004](../../docs/adr/0004-ownership-engine-over-core-ir.md): the rules the engine
 in nurlc will transcribe, each with where docs/MEMORY.md states it. A rule
 that is here is applied to every spelling: the checker never sees one.
 
@@ -321,7 +321,7 @@ passes, so the program reaches the checker whole.
 
 ## D4: one answer per IR shape
 
-PROPOSAL_CORE_IR D4 (AGORA-441's D4 post, the owner's decision #4173)
+[ADR 0004](../../docs/adr/0004-ownership-engine-over-core-ir.md) D4 (AGORA-441's D4 post, the owner's decision #4173)
 settled the shapes nurlc used to answer differently by spelling: one IR,
 one answer, the one formal/A2 gives. nurlc, the ownership engine and this
 checker give it. Each rule names the probes that hold all three to it.

@@ -300,7 +300,7 @@ The resolver can distinguish equal package names in separate registries, but
 the current `deps/<name>` installation layout cannot expose both. The CLI
 reports that conflict before downloading archives. Frozen-lock installation,
 typed transport failures and an atomic transaction across the whole dependency
-tree remain tracked in `docs/dev/V1_HARDENING.md`.
+tree remain tracked in [`ROADMAP.md`](../ROADMAP.md#release-readiness).
 
 **`publish` runs five gates before it packs anything**, and refuses on
 any of them — a published version can be yanked but never replaced, so

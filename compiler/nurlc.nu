@@ -111,7 +111,7 @@ $ `stdlib/core/mem.nu`
 // reads and writes, pointer casts, the raw allocator, FFI declared outside
 // the stdlib). Its author vouches that the function is memory-safe for any
 // caller; callers need no marking. Everything else is checked
-// (docs/SOUND_COMPLETE_PLAN.md).
+// (docs/MEMORY.md §3).
 : i TT_UNSAFE 52
 
 // ── Abort helpers ─────────────────────────────────────────────────
@@ -212,7 +212,7 @@ $ `stdlib/core/mem.nu`
 : ~ i g_bck_quiet 0  // 1 while a walk only makes its answers: no diagnostic (__bck_walk_scc)
 : ~ i g_bck_ans_union 0  // 1 while a walk's answers add to the ones published (a component's fixed point)
 : ~ i g_dfs_n 0  // the parked walks numbered so far (__bck_walk_deferred, Tarjan's algorithm)
-// ── Core IR (docs/dev/PROPOSAL_CORE_IR.md §4.1, AGORA-858) ───────────
+// ── Core IR (docs/dev/CORE_IR.md) ─────────────────────────────────────
 // The statement language of formal/A2, built as a by-product of the fused
 // walk: per function, its variables and a list of statements in evaluation
 // order, in which every producer (a call, a literal, a join, a block) is
@@ -2947,8 +2947,8 @@ unsafe @ agg_field_count i syms s ot → i {
 // explicit signatures and consuming calls. resolve_sink_summaries closes the
 // named-call implications after every body/generic instance. These facts drive
 // diagnostics AND compiler-managed enum ownership, including --no-borrowck.
-// Legacy name-based destructor classification still requires replacement; see
-// docs/dev/V1_HARDENING.md for the independently reproduced false positives.
+// A release-like name (`x_free`) and a void return are not taken as
+// consuming a parameter.
 : ~ i g_fn_sink 0
 
 // Per-function KEPT-parameter map (docs/MEMORY.md §7.6): indices of
@@ -30081,7 +30081,7 @@ unsafe @ eng_byte s w i k → i {
 
 // ── Ownership engine: declared summaries ─────────────────────────────
 // What a call of a raw function of the library does, said here because
-// its body is raw memory the engine does not read (PROPOSAL_CORE_IR D2:
+// its body is raw memory the engine does not read (docs/adr/0004, D2:
 // until a summary is declared beside the function it describes). Made
 // once from the reference checker's table; now the one table there is:
 // `--emit-core` prints it (core_print_prims) and tools/ncore reads it
@@ -33299,7 +33299,7 @@ unsafe @ __ws_syncd s f i np → s {
 // walk believes of a function, in its own words, an empty answer left
 // out. A generic's instance is listed under its own name and its
 // template's, as the walk keys some answers by either. This is what
-// answers for a function whose body uses raw memory (PROPOSAL_CORE_IR D2)
+// answers for a function whose body uses raw memory (docs/adr/0004, D2)
 // until its summary is declared in source.
 // Does `f` answer per call whether its result is owned, as its callers'
 // `@.__nurl_retdyn` constant says once every summary is final? Its body's
@@ -66400,7 +66400,7 @@ unsafe @ __text_norm s p → s {
     ^ ( __names_lib ( nurl_str_slice path rn - ( nurl_str_len path ) rn ) )
 }
 
-// ── Raw memory and `unsafe` (docs/SOUND_COMPLETE_PLAN.md, P1) ───────
+// ── Raw memory and `unsafe` (docs/MEMORY.md §3) ──────────────────────
 //
 // The stdlib is the vouched-for base: its files may use raw memory. So may
 // the body of a function declared `unsafe` (and the closures inside it).
@@ -71257,12 +71257,12 @@ unsafe @ bck_record_binding s kind s name i line i cls s lty → v {
 // apart. A `let` / `=` gives it one kind or the other again.
 : i BCK_MAYBE_OWNED 9
 
-// The sound-and-complete rules (docs/SOUND_COMPLETE_PLAN.md): moves and
+// The ownership rules (docs/MEMORY.md §2): moves and
 // borrows. Under development they run when NURL_SOUND is set; they become
 // the default once the corpus follows them.
 : ~ i g_sound -1
 
-// The ownership rules (docs/SOUND_COMPLETE_PLAN.md) are the language:
+// The ownership rules (docs/MEMORY.md §2) are the language:
 // every accepted program outside `unsafe` is memory-safe and leak-free.
 // NURL_SOUND=0 restores the old, incomplete checker — a developer switch
 // for A/B triage of a rejection, not a supported mode.
@@ -76809,7 +76809,7 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
     ( __iter_emit_or_hold ( nurl_sym_get g_bck `file` ) ln line ( nurl_str_cat m1 m2 ) )
 }
 
-// ── Borrows (sound-and-complete, §4 of docs/SOUND_COMPLETE_PLAN.md) ──
+// ── Borrows (docs/MEMORY.md §2.2, §2.10) ─────────────────────────────
 //
 // `bs_` the sources a borrow binding borrows from (ids), `bb_` the borrows
 // taken from a source, `bsrcs` every source with a borrow. A borrow is
