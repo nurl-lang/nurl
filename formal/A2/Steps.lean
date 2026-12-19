@@ -2766,7 +2766,7 @@ theorem splitOff_vkeep {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Ent
   have hrootKeep : RootKeep m mF dep.root := by
     refine rootKeep_frame (m' := mF) hi hanch hpost.frz hEr hroot' hsame ?_
     exact hpost.blk
-  exact hrootKeep.vkeep
+  exact hrootKeep.vkeep hpost.blk
 
 /-- AGORA-1365: ViewsOK for the fresh suffix node. -/
 theorem splitOff_viewsOK {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
@@ -3332,6 +3332,139 @@ theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {bs : List
   subst hieq
   exact hheap.pkgFree_of_pay hpay
 
+/-- AGORA-1365: the full split-off: RhsPost + RhsOut for the fresh suffix node.
+    Assembles the per-field helper lemmas. -/
+theorem rhs_splitOff {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
+    (hanch : RootbAnch Γ F)
+    {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
+    (hcan : canDo E.mode .drop) (hyF : y ∉ F) (hhs : ∀ hv, HeldSpared Γ .drop hv y)
+    {t' : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hT : m.st y = some ⟨true, some (.node t' c0 d0 es)⟩) (hds : DtorSafe Γ .drop t.holdsView y)
+    (hof : OwnFree y E)
+    {mF : Mem} (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t' c0 d0 (es.take n))⟩) :
+    RhsPost m mF Γ (kill .drop t.holdsView y Γ) F ∧
+    RhsOut mF (kill .drop t.holdsView y Γ) (popE y E (.vec t)) (.node t' m.nid (m.nid + 1) (es.drop n)) true := by
+  have hm : E.mode = .own := by
+    rcases hcan with h | ⟨b, h, _⟩
+    · exact h
+    · exact absurd h (hi.noInout y E b hy)
+  have hos : E.mode.ownSlot = true := by rw [hm]; rfl
+  have hnint : E.ty ≠ .int := by rw [hty]; simp
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  have hblkEq : mF.blk = m.blk := by rw [hmF]; rfl
+  -- Old node facts from MInv
+  obtain ⟨T, hT', hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  rw [hty] at hwT hvsT
+  have htt : t' = t := by cases hwT; rfl
+  subst t'
+  -- RhsPost from the committed lemma (after subst, hT uses t)
+  have hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F := by
+    rw [hmF]
+    exact rhs_splitOff_post hi hanch hy hl hty hcan hyF hhs hT hds hof
+  have hwes : ∀ x ∈ es, WFv t x := fun x hx => hwT.elem rfl hx
+  have hwsuf : ∀ x ∈ es.drop n, WFv t x := fun x hx => hwes x (by
+    rw [← hsplit]; exact List.mem_append_right _ hx)
+  have hsufNodup : (idsL (es.drop n)).Nodup := by
+    have hnT := hi.heap.nodup y _ hT
+    rw [ids_node, ← hsplit, idsL_append] at hnT
+    have h := List.nodup_append.mp (List.nodup_cons.mp (List.nodup_cons.mp hnT).2).2
+    exact h.2.1
+  have hsep : ∀ i ∈ idsL (es.drop n), i ∉ (Val.node t c0 d0 (es.take n)).ids := by
+    intro i hiSuf hiPre
+    have hnT := hi.heap.nodup y _ hT
+    rw [ids_node, ← hsplit, idsL_append] at hnT
+    have hnodup := List.nodup_append.mp (List.nodup_cons.mp (List.nodup_cons.mp hnT).2).2
+    simp [ids_node] at hiPre
+    rcases hiPre with (h1 | h2 | h3)
+    · rw [h1] at hiSuf
+      have hmem : c0 ∈ d0 :: (idsL (es.take n) ++ idsL (es.drop n)) :=
+        List.mem_cons_of_mem _ (List.mem_append_right _ hiSuf)
+      exact (List.nodup_cons.mp hnT).1 hmem
+    · rw [h2] at hiSuf
+      have hnodup' := (List.nodup_cons.mp hnT).2
+      exact (List.nodup_cons.mp hnodup').1 (List.mem_append_right _ hiSuf)
+    · exact hnodup.2.2 i h3 i hiSuf rfl
+  -- Call helper lemmas for each RhsOut field
+  have hwv := splitOff_wfv hwsuf
+  have hidsNodup := splitOff_idsNodup hi hT hsufNodup
+  have hsfNew := splitOff_selfFree hi hy hl hty hos hT hof
+  have hallocBounds := splitOff_allocBounds hi hT hmF
+  have hdisj := splitOff_disjoint hi hT hmF hsep
+  have hpayAddr := splitOff_payAddr hi hpost hT hmF hblkEq
+  have hNi := splitOff_namesIn hi hy hl hT
+  have hPk := splitOff_pkgsOK hi hy hT
+  have hshNew := splitOff_sharesOK hi hy hty hT hblkEq
+  have hNameOK := splitOff_nameOK hi hy hl hnint hos
+  have hvsNew := splitOff_viewsOK hi hanch hy hl hty hos hT hof hpost hmF
+  have hpkgFree := splitOff_pkgFree hi hanch hy hl hty hos hT hof hpost hmF hwsuf
+  -- tyok from MInv
+  have htyok_vec : (.vec t).ok = true := by
+    have h := hi.tyok hy; rwa [hty] at h
+  -- wf helper: roots of E.held stay roots after kill
+  have hwfH : ∀ r ∈ roots E.held, ∃ Er, kill .drop t.holdsView y Γ r = some Er ∧ Er.mode.isRoot = true :=
+    fun r hr => by
+      obtain ⟨Er, hEr, hroot⟩ := wf_held hi hy hl hnint r hr
+      exact kill_root hEr hroot
+  -- Assemble RhsOut
+  refine ⟨hpost, ?_⟩
+  refine {
+    own := ?_
+    mode := ?_
+    live := ?_
+    tyok := ?_
+    wf := ?_
+    valOwn := ?_
+    valBor := ?_
+    names := ?_
+    held := ?_
+    pkgs := ?_
+    shares := ?_
+    pkgFree := ?_
+  }
+  · -- own: true = (popE y E (.vec t)).mode.ownSlot
+    simp [popE, Mode.ownSlot]
+  · -- mode: (popE y E (.vec t)).mode = .own ∨ ... = .bor
+    simp [popE]
+  · -- live: (popE y E (.vec t)).live = true
+    simp [popE]
+  · -- tyok: (popE y E (.vec t)).ty.ok = true
+    simp [popE, htyok_vec]
+  · -- wf: ty ≠ .int → ∀ r ∈ roots vdeps, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true
+    intro hne
+    have hpop_vdeps : (popE y E (.vec t)).vdeps = E.held := by
+      simp [popE, Entry.vdeps, hm, Mode.ownSlot]
+    rw [hpop_vdeps]
+    intro r hr
+    exact hwfH r hr
+  · -- valOwn: E.mode = .own → ... (8 sub-conditions)
+    intro hmode
+    have howning : (popE y E (.vec t)).ty.owning = true := by
+      simp [popE, Ty.owning]
+    have hviewsOK : ViewsOK mF (popE y E (.vec t)).ty (.node t m.nid (m.nid + 1) (es.drop n))
+        (popE y E (.vec t)).held := by
+      simpa [popE] using hvsNew
+    refine ⟨howning, ?_, hviewsOK, hidsNodup, hallocBounds, hdisj, hsfNew, hpayAddr⟩
+    simpa [popE] using hwv
+  · -- valBor: E.mode = .bor → ValOK ...
+    intro hmode
+    simp [popE] at hmode
+  · -- names: (ty ≠ .int ∨ mode = .rootb) → NameOK Γ1 E
+    intro h
+    rcases h with (hne | hroot)
+    · exact hNameOK
+    · simp [popE] at hroot
+  · -- held: NamesIn v E.held
+    simpa [popE] using hNi
+  · -- pkgs: PkgsOK v
+    exact hPk
+  · -- shares: E.mode.ownSlot = true → SharesOK m1 E.ty v
+    intro _
+    simpa [popE] using hshNew
+  · -- pkgFree: ∀ i, PkgNames m1 Γ1 E v i → PkgFreeId m1 i
+    exact hpkgFree
+
 theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} {v : Val} {o : Bool}
     (hi : MInv m Γ) (hanch : RootbAnch Γ F)
     (hr : RhsT Γ F r E Γ1) (he : EvalR m r (.ok v o m1)) (hno : ∀ y ∈ r.vars, y ∉ F → NoHeld Γ y) :
@@ -3431,6 +3564,13 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | remove hy hl ht hcan hyF hds _ hof =>
     cases he with
     | remove hn hT _ _ _ => exact rhs_remove hi hanch hy hl ht hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hn hT hds hof
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t' c d n es hT hc hd hn =>
+      have hhs : ∀ hv, HeldSpared Γ .drop hv y :=
+        fun hv => HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) .drop hv
+      apply rhs_splitOff hi hanch hy hl ht hcan hyF hhs hT hds hof
+      rfl
 
   | @pair y z Ey Ez Γ1 Γ2 Dy Dz hy hly hpa1 hz hlz hpa2 hzd =>
     cases he with
