@@ -14,40 +14,33 @@ type MermaidTheme = 'default' | 'dark';
 let mermaidModule: Promise<MermaidApi> | undefined;
 // mermaid.initialize() is global, so renders run one at a time.
 let renderQueue: Promise<unknown> = Promise.resolve();
-const svgCache = new Map<string, Promise<string>>();
 
 function renderSvg(id: string, chart: string, theme: MermaidTheme): Promise<string> {
-  const key = `${id}\0${theme}\0${chart}`;
-  let svg = svgCache.get(key);
-  if (!svg) {
-    svg = renderQueue.then(async () => {
-      // A failed import is not cached, so the next diagram retries it.
-      mermaidModule ??= import('mermaid').then(
-        (mod) => mod.default,
-        (err: unknown) => {
-          mermaidModule = undefined;
-          throw err;
-        },
-      );
-      const mermaid = await mermaidModule;
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        theme,
-        look: 'classic',
-        // Mermaid's default is ELK, a 1.5 MB layout engine; a diagram can
-        // still opt into it (`flowchart-elk`, or `layout: elk` in its config).
-        layout: 'dagre',
-        fontFamily: 'inherit',
-      });
-      // parse() throws on a syntax error before render() touches the DOM.
-      await mermaid.parse(chart);
-      return (await mermaid.render(`${id}-${theme}`, chart)).svg;
+  const svg = renderQueue.then(async () => {
+    // A failed import is not cached, so the next diagram retries it.
+    mermaidModule ??= import('mermaid').then(
+      (mod) => mod.default,
+      (err: unknown) => {
+        mermaidModule = undefined;
+        throw err;
+      },
+    );
+    const mermaid = await mermaidModule;
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme,
+      look: 'classic',
+      // Mermaid's default is ELK, a 1.5 MB layout engine; a diagram can
+      // still opt into it (`flowchart-elk`, or `layout: elk` in its config).
+      layout: 'dagre',
+      fontFamily: 'inherit',
     });
-    renderQueue = svg.catch(() => undefined);
-    svgCache.set(key, svg);
-    svg.catch(() => svgCache.delete(key));
-  }
+    // parse() throws on a syntax error before render() touches the DOM.
+    await mermaid.parse(chart);
+    return (await mermaid.render(`${id}-${theme}`, chart)).svg;
+  });
+  renderQueue = svg.catch(() => undefined);
   return svg;
 }
 

@@ -15,13 +15,16 @@ interface MdNode {
 }
 
 // The fence as written: info string (language and meta) and source unchanged.
+// A backtick fence cannot carry an info string with a backtick in it, so that
+// case uses tildes. The fence is longer than any run of its character inside.
 function fence(code: MdNode): string {
   const source = code.value ?? '';
-  let longest = 0;
-  for (const run of source.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
-  const ticks = '`'.repeat(Math.max(3, longest + 1));
   const info = code.meta ? `${code.lang} ${code.meta}` : `${code.lang}`;
-  return `${ticks}${info}\n${source}\n${ticks}`;
+  const char = info.includes('`') ? '~' : '`';
+  let longest = 0;
+  for (const run of source.matchAll(char === '~' ? /~+/g : /`+/g)) longest = Math.max(longest, run[0].length);
+  const delimiter = char.repeat(Math.max(3, longest + 1));
+  return `${delimiter}${info}\n${source}\n${delimiter}`;
 }
 
 function toMermaid(code: MdNode): MdNode {
