@@ -3843,6 +3843,14 @@ theorem selfFree_fresh_suffix {m : Mem} {Γ : Ctx} {t : Ty} {c d : Nat} {es : Li
           Sub.child (List.mem_of_mem_drop he') hv'
         exact hsfOld d' o l hvOld u c' es' hnOld
 
+/-- AGORA-1365: names in a dropped suffix are names in the original list. -/
+theorem namesL_drop_subset {es : List Val} {n : Nat} {c : Var × PMode × Ty}
+    (h : c ∈ namesL (es.drop n)) : c ∈ namesL es := by
+  obtain ⟨e, he, hc⟩ := namesL_mem h
+  have heOld : e ∈ es := List.mem_of_mem_drop he
+  have hmem := names_elem (t := .int) (c := 0) (d := 0) heOld c hc
+  simpa [Val.names] using hmem
+
 theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hanch : RootbAnch Γ F)
     {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
