@@ -351,6 +351,11 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
       refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
       cases hc with
       | inl => exact ValCapsInp.int _ w
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ _ c d n es hT haC haD hn =>
+      have hold := h.val hy hl hT
+      exact hold.node_sub (fun e he => List.mem_of_mem_drop he)
   all_goals first
     | (cases he <;> first
         | exact h.val (by assumption) (by assumption) (by assumption)
@@ -499,6 +504,17 @@ theorem RhsT.liveCapsSt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
     refine LiveCaps.set h' (fun V e => ?_)
     cases e
     exact ⟨ValCapsInp.inl0, fun c hc => by cases hc with | inl hs => cases hs⟩
+  case splitOff =>
+    obtain hT : m.st _ = some ⟨true, some (.node _ _ _ _)⟩ := by assumption
+    cases hr with
+    | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+      have hT' := h.val hy hl hT
+      refine LiveCaps.set h' (fun V e => ?_)
+      cases e
+      refine ⟨hT'.shrink (fun e he => List.mem_of_mem_take he), fun c hc => ?_⟩
+      cases hc with
+      | child he hs =>
+        exact (h _ _ _ _ hy hl hT).2 c (Sub.child (List.mem_of_mem_take he) hs)
   all_goals first
     | exact h'
     | exact h'.set_none _ _
