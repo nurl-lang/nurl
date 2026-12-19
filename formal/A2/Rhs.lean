@@ -3489,6 +3489,51 @@ theorem MInv.perm {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
 theorem idsL_sub_append (es : List Val) (e : Val) : List.Sublist (idsL es) (idsL (es ++ [e])) := by
   rw [idsL_append]; exact List.sublist_append_left _ _
 
+/-- AGORA-1365: from the old node's `ids.Nodup`, the prefix and suffix
+element ids are disjoint (they partition `idsL es` by `take_append_drop`). -/
+theorem idsL_take_drop_disjoint {es : List Val} {n : Nat} (hn : (idsL es).Nodup) :
+    ∀ i ∈ idsL (es.take n), i ∉ idsL (es.drop n) := by
+  have hpartition : idsL (es.take n) ++ idsL (es.drop n) = idsL es := by
+    rw [← idsL_append, List.take_append_drop n es]
+  rw [← hpartition] at hn
+  have hnodup := List.nodup_append.mp hn
+  intro i hiTake hiDrop
+  exact hnodup.2.2 i hiTake i hiDrop rfl
+
+/-- AGORA-1365: the suffix element ids are disjoint from the prefix node's ids,
+    given the original node's `ids.Nodup`. -/
+theorem node_prefix_suffix_disjoint {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    (hn : (Val.node t c d es).ids.Nodup) :
+    ∀ i ∈ idsL (es.drop n), i ∉ (Val.node t c d (es.take n)).ids := by
+  simp only [ids_node] at hn ⊢
+  -- hn : (c :: d :: idsL es).Nodup
+  have hn1 := List.nodup_cons.mp hn
+  -- hn1 : c ∉ (d :: idsL es) ∧ (d :: idsL es).Nodup
+  obtain ⟨hnc, hn2⟩ := hn1
+  have hn2' := List.nodup_cons.mp hn2
+  -- hn2' : d ∉ idsL es ∧ (idsL es).Nodup
+  obtain ⟨hnd, hnes⟩ := hn2'
+  have hpartition : idsL (es.take n) ++ idsL (es.drop n) = idsL es := by
+    rw [← idsL_append, List.take_append_drop n es]
+  rw [← hpartition] at hnes
+  have hnodup := List.nodup_append.mp hnes
+  intro i hiDrop hiPrefix
+  simp only [ids_node, List.mem_cons] at hiPrefix
+  rcases hiPrefix with (hiEq | hiEq | hiTake)
+  · -- hiEq : i = c
+    have hiEs : i ∈ idsL es := by
+      rw [← hpartition]; exact List.mem_append_right _ hiDrop
+    rw [hiEq] at hiEs
+    simp only [List.mem_cons] at hnc
+    exact hnc (Or.inr hiEs)
+  · -- hiEq : i = d
+    have hiEs : i ∈ idsL es := by
+      rw [← hpartition]; exact List.mem_append_right _ hiDrop
+    rw [hiEq] at hiEs
+    exact hnd hiEs
+  · -- hiTake : i ∈ idsL (es.take n)
+    exact hnodup.2.2 i hiTake i hiDrop rfl
+
 /-- AGORA-901: what an owner's part names, moved out of its tree: the views
     the part stores, which the owner's tree stored, through what it held. -/
 theorem out_views_pkgFree {m m1 : Mem} {Γ Γ1 : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {T : Val}
@@ -3501,6 +3546,302 @@ theorem out_views_pkgFree {m m1 : Mem} {Γ Γ1 : Ctx} (hi : MInv m Γ) {y : Var}
   obtain ⟨hc, o, l, hv⟩ := hn.views_of hp hwe
   rw [hh] at hc
   exact hfr i (hi.pkgFree y E true T hy (Or.inl hl) hT i (Or.inr (Or.inr (Or.inr ⟨hos, hc.mono hcl, o, l, hv.trans hse⟩))))
+
+/-- AGORA-1365: **the source half of a split-off**: truncate `y`'s node from
+    `pre ++ suf` to `pre`, killing the `.drop` context. Generalizes
+    `rhs_pop`'s source half from `es ++ [e]` to an arbitrary prefix/suffix
+    split. Returns the `RhsPost` plus the suffix facts needed by
+    `rhs_fresh_suffix_out`. -/
+theorem rhs_truncate_post {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
+    (hanch : RootbAnch Γ F)
+    {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
+    (hcan : canDo E.mode .drop) (hyF : y ∉ F) (hhs : ∀ hv, HeldSpared Γ .drop hv y)
+    {c d : Nat} {pre suf : List Val}
+    (hT : m.st y = some ⟨true, some (.node t c d (pre ++ suf))⟩)
+    (hds : DtorSafe Γ .drop t.holdsView y) (hof : OwnFree y E) :
+    RhsPost m (m.set y ⟨true, some (.node t c d pre)⟩) Γ (kill .drop t.holdsView y Γ) F ∧
+    (∀ x ∈ suf, WFv t x) ∧
+    (idsL suf).Nodup ∧
+    (∀ i ∈ idsL suf, i ∉ (Val.node t c d pre).ids) := by
+  have hm : E.mode = .own := by
+    rcases hcan with h | ⟨b, h, _⟩
+    · exact h
+    · exact absurd h (hi.noInout y E b hy)
+  have hos : E.mode.ownSlot = true := by rw [hm]; rfl
+  have popMn : ∀ p E, Γ p = some E → E.mode = .rootb → ∀ d ∈ E.vdeps, d.kind.bound ≠ .none →
+      Eff.drop.kills t.holdsView d.kind = true → d.root ≠ y := by
+    intro _ _ _ _ ⟨r, k⟩ _ hb hk; cases k <;> simp_all [Kind.bound, Eff.kills]
+  obtain ⟨T, hT', hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  rw [hty] at hwT hvsT
+  have hwes : ∀ x ∈ pre ++ suf, WFv t x := fun x hx => hwT.elem rfl hx
+  have hwpre : ∀ x ∈ pre, WFv t x := fun x hx => hwes x (List.mem_append_left _ hx)
+  have hwsuf : ∀ x ∈ suf, WFv t x := fun x hx => hwes x (List.mem_append_right _ hx)
+  have hwS : WFv (.vec t) (.node t c d pre) :=
+    WFv.node hwpre
+  have hnT := hi.heap.nodup y _ hT
+  -- sublist: pre node ids are a sublist of the original node ids
+  have hsubIdsL : List.Sublist (idsL pre) (idsL (pre ++ suf)) := by
+    rw [idsL_append]; exact List.sublist_append_left _ _
+  have hsubl : List.Sublist (Val.node t c d pre).ids (Val.node t c d (pre ++ suf)).ids := by
+    simp only [ids_node]
+    exact (hsubIdsL.cons_cons d).cons_cons c
+  -- suf ids are disjoint from pre node ids
+  have hsep : ∀ i ∈ idsL suf, i ∉ (Val.node t c d pre).ids := by
+    simp only [ids_node, idsL_append] at hnT ⊢
+    have hnT' := List.nodup_cons.mp hnT
+    obtain ⟨hnc, hnT''⟩ := hnT'
+    have hnT''' := List.nodup_cons.mp hnT''
+    obtain ⟨hnd, hnIds⟩ := hnT'''
+    have hnodup := List.nodup_append.mp hnIds
+    intro i hiSuf hiPre
+    simp only [List.mem_cons] at hiPre
+    rcases hiPre with (hiEq | hiEq | hiTake)
+    · rw [hiEq] at hiSuf
+      have : c ∈ idsL pre ++ idsL suf := List.mem_append_right _ hiSuf
+      simp only [List.mem_cons] at hnc
+      exact hnc (Or.inr this)
+    · rw [hiEq] at hiSuf
+      have : d ∈ idsL pre ++ idsL suf := List.mem_append_right _ hiSuf
+      exact hnd this
+    · exact hnodup.2.2 i hiTake i hiSuf rfl
+  -- suf ids are nodup (from the original node's nodup)
+  have hsufNodup : (idsL suf).Nodup := by
+    simp only [ids_node, idsL_append] at hnT
+    have hnT' := List.nodup_cons.mp hnT
+    obtain ⟨_, hnT''⟩ := hnT'
+    have hnT''' := List.nodup_cons.mp hnT''
+    obtain ⟨_, hnIds⟩ := hnT'''
+    exact (List.nodup_append.mp hnIds).2.1
+  let m1 := m.set y ⟨true, some (.node t c d pre)⟩
+  have hst : ∀ o, o ≠ y → m1.st o = m.st o := fun o ho => by simp [m1, upd_ne _ _ ho]
+  have hm1y : m1.st y = some ⟨true, some (.node t c d pre)⟩ := by simp [m1]
+  have hown1 : ∀ o U, OwnedAt m1 o U → (o = y ∧ U = .node t c d pre) ∨ (o ≠ y ∧ OwnedAt m o U) := by
+    intro o U hU
+    rcases ownedAt_set.mp hU with ⟨h1, h2⟩ | h
+    · cases h2; exact Or.inl ⟨h1, rfl⟩
+    · exact Or.inr h
+  have hheap : HeapOK m1 :=
+    { nodup := fun o U hU => by
+        rcases hown1 o U hU with ⟨_, rfl⟩ | ⟨_, h⟩
+        · exact hnT.sublist hsubl
+        · exact hi.heap.nodup o U h
+      disj := fun o1 o2 U1 U2 hne h1 h2 => by
+        rcases hown1 o1 U1 h1 with ⟨rfl, rfl⟩ | ⟨ho1, h1'⟩ <;>
+          rcases hown1 o2 U2 h2 with ⟨rfl, rfl⟩ | ⟨ho2, h2'⟩
+        · exact absurd rfl hne
+        · exact fun i hi' => hi.heap.disj _ o2 _ U2 (Ne.symm ho2) hT h2' i (hsubl.subset hi')
+        · exact fun i hi' hi'' => hi.heap.disj _ o1 _ U1 (Ne.symm ho1) hT h1' i (hsubl.subset hi'') hi'
+        · exact hi.heap.disj o1 o2 U1 U2 hne h1' h2'
+      alloc := fun o U hU i hi' => by
+        rcases hown1 o U hU with ⟨rfl, rfl⟩ | ⟨ho, h⟩
+        · exact hi.heap.alloc _ _ hT i (hsubl.subset hi')
+        · exact hi.heap.alloc o U h i hi'
+      blk := hi.heap.blk.frame rfl (Nat.le_refl _) (fun _ _ => rfl) (fun o U hU i hi' => by
+        rcases hown1 o U hU with ⟨rfl, rfl⟩ | ⟨ho, h⟩
+        · exact hi.heap.notPay hT (hsubl.subset hi')
+        · exact hi.heap.notPay h hi')
+      views := hi.heap.views }
+  have hsfT := hi.selfOwn y E _ hy hT (Or.inl ⟨hl, hof⟩)
+  have hkeepF : ∀ dep ∈ E.held, dep.root ≠ y → VKeep m m1 dep := by
+    intro dep hd hne
+    have hnint : E.ty ≠ .int := by rw [hty]; simp
+    obtain ⟨Er, hEr, hroot⟩ := wf_held hi hy hl hnint dep.root (List.mem_map_of_mem hd)
+    exact (rootKeep_frame hi hanch (fun o ho => hst o (fun h => hyF (h ▸ ho))) hEr hroot
+      (hst _ hne)).vkeep
+  have hshT : SharesOK m (.vec t) (.node t c d (pre ++ suf)) := by
+    have := hi.shares y E _ _ hy hT rfl rfl; rwa [hty] at this
+  have hshS : SharesOK m1 (.vec t) (.node t c d pre) :=
+    hshT.node_sub (fun x hx => List.mem_append_left _ hx) rfl
+  have hinv : MInv m1 (kill .drop t.holdsView y Γ) := by
+    rw [kill_eq_upd hy]
+    refine hi.change hanch hy hyF popMn (hhs _) (by rw [hm]; simp) hst hheap rfl ?_ ?_ hds (fun h => by cases h) (by simp)
+      (fun _ Ex' hx' hl0 hh0 _ => by
+        simp only [Option.some.injEq] at hx'; subst hx'
+        rw [killE_nil (root_vdeps (by rw [hm]; rfl) hh0)]; exact ⟨hl0, hh0⟩)
+      (PkgKeep.of_pkgs hi hy hos (fun Ex' h => by
+          cases h
+          exact ⟨killE_mode .., by rw [killE_held]; exact fun _ h => h, fun hl' => hl'.of_killE⟩) hT hst
+        (fun T' hT' _ _ _ _ _ hP => by
+          simp [m1] at hT'; subst hT'
+          rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hP with h | h
+          · cases h
+          · exact h)
+        (fun o T' hT' i o' l hv => by
+          simp [m1] at hT'; obtain ⟨_, rfl⟩ := hT'
+          rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hv with h | h
+          · cases h
+          · exact Or.inl h)
+        (fun T' hT' t1 c1 d1 es1 hs => by
+          simp [m1] at hT'; subst hT'
+          rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hs with h | h
+          · cases h
+            exact ⟨t, d, pre ++ suf, Sub.refl _, fun i o l hv => by
+              rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hv with h1 | h1
+              · cases h1
+              · exact Or.inl h1⟩
+          · exact ⟨t1, d1, es1, h, fun _ _ _ h' => Or.inl h'⟩))
+      (fun T' hT' _ => by
+        rw [hm1y] at hT'; cases hT'; exact hsfT.shrink (fun x hx => List.mem_append_left _ hx))
+    · intro k hk _
+      by_cases hn : ∃ b t, k = .name b t
+      · obtain ⟨b, t, rfl⟩ := hn; exact ⟨vkeep_name _ _ _ _ _, hkeep_name _ _ _ _ _⟩
+      have hk' : k = .self ∧ t.holdsView = false := by
+        cases k <;> cases hh : t.holdsView <;> simp_all [Eff.kills]
+      obtain ⟨rfl, hhv⟩ := hk'
+      refine ⟨fun d' o l s ⟨_, _, hks, _⟩ => absurd rfl hks, ?_⟩
+      exact Evolve.self_hkeep ⟨hT, by simp [m1], hwS, rfl⟩ hhv hshS
+    · refine ⟨⟨true, some (.node t c d pre)⟩, by simp [m1], by rw [killE_ty, hty]; exact hi.tyok (E := E) hy ▸ (by rw [hty]),
+        SlotOK0.slotOK ⟨by rw [killE_mode, hm]; rfl, fun _ => ⟨by rw [killE_ty, hty]; rfl,
+          fun U hU => by cases hU; rw [killE_ty, hty]; exact hwS,
+          fun _ => ⟨_, rfl, by
+            rw [killE_ty, killE_held, hty]
+            exact hvsT.keep_noSelf (fun s w h => by
+              cases h with
+              | child hm' hin => exact ViewIn.child (List.mem_append_left _ hm') hin)
+              (hi.held_ne (E := E) hy hl (by rw [hty]; simp) hof) hkeepF⟩⟩,
+          fun h => by rw [killE_mode, hm] at h; cases h⟩,
+        by rw [killE_mode], fun hl' hn r hr => ?_, killE_ty ..,
+        (fun _ _ => by
+          rw [← kill_eq_upd hy]; exact (hi.names y E hy hl (Or.inl (by rw [hty]; simp))).kill _ _ _),
+        (fun _ T hT' => by
+          simp only [Option.some.injEq] at hT'; subst hT'; rw [killE_held]
+          exact (hi.held y E _ _ hy hl hT rfl).sub fun x hx => by
+            simp only [Val.names, namesL_append] at hx ⊢; exact List.mem_append_left _ hx),
+        (fun T hT' => by
+          simp only [Option.some.injEq] at hT'; subst hT'
+          intro fs te ms e0 cs hs
+          rcases hs.cases' with h | ⟨e', hc, hs'⟩
+          · cases h
+          · cases hc with
+            | elem he => exact (hi.pkgs y _ _ hT rfl) fs te ms e0 cs (Sub.child (List.mem_append_left _ he) hs')),
+        (fun hd hos hn dep hdd hnm => by
+          rw [killE_dbind] at hd; rw [killE_mode] at hos; rw [killE_ty] at hn; rw [killE_vdeps] at hdd
+          obtain ⟨Er, hEr, hroot⟩ := hi.wf.dtor y E hy hd hos (Or.inl hn) dep hdd hnm
+          by_cases hry : dep.root = y
+          · exact Or.inl ⟨hry, by rw [killE_mode, hm]; rfl⟩
+          · exact Or.inr ⟨hry, killE .drop t.holdsView y Er, by simp [A2.kill, hEr],
+              by rw [killE_mode]; exact hroot⟩),
+        (fun hd => by rw [killE_dtor] at hd; rw [killE_dbind]; exact hi.wf.arm y E hy hd),
+        (fun hd => by rw [killE_dbind] at hd; rw [killE_ty]; exact hi.wf.view y E hy hd),
+        (fun hd hos' T hT' => by
+          rw [killE_dbind] at hd; rw [killE_mode] at hos'
+          simp only [Option.some.injEq] at hT'; subst hT'
+          refine ⟨by rw [killE_dtor]; exact (hi.armed y E _ hy hT hd hos' _ rfl).1, ?_⟩
+          rw [killE_ty, killE_held, hty]
+          have hdt := (hi.armed y E _ hy hT hd hos' _ rfl).1
+          exact hvsT.keep_except hT hsfT (fun s w h => by
+            cases h with
+            | child hm' hin => exact ViewIn.child (List.mem_append_left _ hm') hin) hkeepF ⟨_, hm1y⟩
+            (fun hmem => absurd (by simp only [Entry.vdeps, hos', ↓reduceIte]; exact hmem)
+              (hds.no_share (by simp [Eff.kills]) hy hdt hos' (Or.inl (by rw [hty]; simp))))
+            (hso := fun hmem => absurd rfl (hof _ hmem rfl))),
+        fun _ T hT' => by
+          simp only [Option.some.injEq] at hT'; subst hT'; rw [killE_ty, hty]; exact hshS,
+        FreshE.of_ownSlot (by rw [killE_mode]; exact hos),
+        NoPkgS.of_wfv fun U hU => by cases hU; rw [killE_ty, hty]; exact hwS,
+        fun hl hn d hd hnm ho => by
+          rw [killE_vdeps] at hd; rw [killE_ty] at hn
+          exact (noSelf_old hi.noSelf hy (by rw [killE_live] at hl; simp only [Bool.and_eq_true] at hl; exact hl.1)
+            (Or.inl hn) hd hnm ho).le (ReachLe.kill _ _ _ _)⟩
+      rw [killE_vdeps] at hr
+      rw [killE_ty] at hn
+      obtain ⟨Er, hEr, hroot⟩ := hi.wf y E hy hl (Or.inl hn) r hr
+      by_cases hry : r = y
+      · exact Or.inl ⟨hry, by rw [killE_mode, hm]; rfl⟩
+      · exact Or.inr ⟨hry, kill_root hEr hroot⟩
+  have hnint : E.ty ≠ .int := by rw [hty]; simp
+  refine ⟨⟨hinv, rfl, Nat.le_refl _, fun x => ?_, fun x hx => hst x (fun h => hyF (h ▸ hx)), ?_,
+    fun x => kill_dom .., fun x E1 h => kill_cmode h, (DKeep.refl Γ []).kill _ _ _, BlkLe.refl _⟩,
+    hwsuf, hsufNodup, hsep⟩
+  · by_cases hxy : x = y
+    · subst hxy; simp [hT, m1]
+    · rw [hst x hxy]
+  · intro p Ep hp hpm
+    simp only [kill, hp, Option.map_some]
+    rw [killE_rootb hanch hyF _ _ popMn (hhs _) hp hpm]
+
+/-- AGORA-1365: **fresh allocation step** after a source truncation. Given a
+    `RhsPost` to `mS`, extend the memory with two fresh addresses (same slots,
+    same context) and return the `RhsPost` for that step. Composes with the
+    truncation post via `RhsPost.trans` in Steps.lean. -/
+theorem rhs_fresh_alloc_post {m mS : Mem} {Γ Γ1 : Ctx} {F : List Var}
+    (post0 : RhsPost m mS Γ Γ1 F) :
+    let mF : Mem := { mS with alloc := upd (upd mS.alloc mS.nid true) (mS.nid + 1) true, nid := mS.nid + 2 }
+    RhsPost mS mF Γ1 Γ1 F := by
+  intro mF
+  have hheapS : HeapOK mS := post0.inv.heap
+  have hmF_st : mF.st = mS.st := rfl
+  have hold : ∀ o U, OwnedAt mS o U → ∀ i ∈ U.ids, mF.alloc i = mS.alloc i := by
+    intro o U hU i hi'
+    have hlt := (hheapS.alloc o U hU i hi').2
+    show upd (upd mS.alloc mS.nid true) (mS.nid + 1) true i = mS.alloc i
+    rw [upd_ne _ _ (by omega), upd_ne _ _ (by omega)]
+  have hheapF : HeapOK mF :=
+    { nodup := fun o U hU => hheapS.nodup o U hU
+      disj := fun o1 o2 U1 U2 hne h1 h2 => hheapS.disj o1 o2 U1 U2 hne h1 h2
+      alloc := fun o U hU i hi' => by
+        obtain ⟨ha, hlt⟩ := hheapS.alloc o U hU i hi'
+        exact ⟨by rw [hold o U hU i hi']; exact ha, by
+          show i < mS.nid + 2; omega⟩
+      blk := hheapS.blk.frame rfl (by show mS.nid ≤ mS.nid + 2; omega) (fun i hi' => by
+          have hlt := (hheapS.payAlloc hi').2
+          show upd (upd mS.alloc mS.nid true) (mS.nid + 1) true i = mS.alloc i
+          rw [upd_ne _ _ (by omega), upd_ne _ _ (by omega)])
+        (fun o U hU i hi' => hheapS.notPay hU hi')
+      views := hheapS.views }
+  have hinvF : MInv mF Γ1 :=
+    post0.inv.of_st hmF_st hheapF (by simp [mF])
+  refine ⟨hinvF, rfl, by simp [mF], fun _ => rfl, fun _ _ => rfl,
+    fun _ _ h _ => h, fun _ => rfl, fun x E1 h => ⟨E1, h, rfl, rfl⟩, DKeep.refl _ _, BlkLe.refl _⟩
+
+/-- AGORA-1365: a fresh node at addresses `≥ m.nid` whose elements are the
+drop-suffix of an old owned node is `SelfFree`. If the conflicting node is the
+new top node, the view's target `d = m.nid+1` contradicts `HeapOK.alloc` /
+`payAlloc` bounds via `WFv.viewIn` + `viewOr_home`. If the node is inside a
+suffix element, lift both Sub proofs into the old full node and apply the old
+`SelfFree`. -/
+theorem selfFree_fresh_suffix {m : Mem} {Γ : Ctx} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    {H : List Dep}
+    (hi : MInv m Γ) {y : Var} (hT : m.st y = some ⟨true, some (.node t c d es)⟩)
+    (hwOld : WFv (.vec t) (.node t c d es))
+    (hvsOld : ViewsOK m (.vec t) (.node t c d es) H)
+    (hsfOld : SelfFree (.node t c d es)) :
+    SelfFree (.node t m.nid (m.nid + 1) (es.drop n)) := by
+  intro d' o l hv u c' es' hn
+  rcases hn.cases' with (h | ⟨e, hc, hn'⟩)
+  · -- node is the NEW top node; d' = m.nid+1
+    cases h
+    rcases hv.cases' with (hvTop | ⟨e', hc', hv'⟩)
+    · cases hvTop
+    cases hc' with
+    | elem he =>
+      -- lift the view into the OLD full node
+      have hvOld : Sub (.view (m.nid + 1) o l) (.node t c d es) :=
+        Sub.child (List.mem_of_mem_drop he) hv'
+      obtain ⟨s, hvi⟩ := hwOld.viewIn hvOld
+      obtain ⟨d'', o', l', hEq, hvo⟩ := hvsOld s (.view (m.nid + 1) o l) hvi
+      -- hEq : .view (m.nid+1) o l = .view d'' o' l'
+      have hd_eq : m.nid + 1 = d'' := by
+        have := congrArg (fun v => match v with | .view dd _ _ => dd | _ => 0) hEq
+        simpa using this
+      subst hd_eq
+      rcases viewOr_home hi.heap hvo with (⟨r, T, hT, hd⟩ | hp)
+      · have hlt := (hi.heap.alloc r T hT (m.nid + 1) hd).2
+        omega
+      · have hlt := (hi.heap.payAlloc hp).2
+        omega
+  · cases hc with
+    | elem he =>
+      have hnOld : Sub (.node u c' d' es') (.node t c d es) :=
+        Sub.child (List.mem_of_mem_drop he) hn'
+      rcases hv.cases' with (hvTop | ⟨e', hc', hv'⟩)
+      · cases hvTop
+      cases hc' with
+      | elem he' =>
+        have hvOld : Sub (.view d' o l) (.node t c d es) :=
+          Sub.child (List.mem_of_mem_drop he') hv'
+        exact hsfOld d' o l hvOld u c' es' hnOld
 
 theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hanch : RootbAnch Γ F)

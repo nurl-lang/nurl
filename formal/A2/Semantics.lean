@@ -1117,6 +1117,17 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       EvalR m (.take y) (.ok v v.owns (m.set y ⟨true, some (.inl (.int 0))⟩))
   | takeSP {y : Var} {v : Val} :
       m.st y = some ⟨true, some (.inl v)⟩ → EvalR m (.take y) .panic
+  /-- AGORA-1365: `vec_split_off y i`: the elements from index `n` on move
+      out, owned, into a fresh `Vec` (two fresh addresses); `y` keeps the
+      first `n` elements at its original addresses and stays live. Out of
+      range, `List.take`/`List.drop` give an unchanged source and an empty
+      result (stdlib/core/vec.nu:1012: no panic, unlike `vec_remove`). -/
+  | splitOff {y : Var} {i : Expr} {t : Ty} {c d n : Nat} {es : List Val} :
+      m.st y = some ⟨true, some (.node t c d es)⟩ → m.alloc c = true → m.alloc d = true →
+      Eval m i n →
+      EvalR m (.splitOff y i) (.ok (.node t m.nid (m.nid + 1) (es.drop n)) true
+        (({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 } : Mem).set y
+          ⟨true, some (.node t c d (es.take n))⟩))
 
 /-! ### Calls
 
@@ -1178,6 +1189,7 @@ def Rhs.rename (ρ : Var → Var) : Rhs → Rhs
   | .lockTake a => .lockTake (ρ a)
   | .lockRestore a y => .lockRestore (ρ a) (ρ y)
   | .take y => .take (ρ y)
+  | .splitOff y i => .splitOff (ρ y) (i.rename ρ)
 
 def Edit.rename (ρ : Var → Var) : Edit → Edit
   | .push y => .push (ρ y)

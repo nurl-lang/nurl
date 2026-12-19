@@ -263,6 +263,7 @@ theorem RhsT.freshOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
   | taker hy => obtain ⟨h1, h2⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh (compE_fresh _ _), h2⟩
   | pop => exact ⟨h.kill _ _ _, FreshE.of_fresh (popE_fresh _ _ _), KeepsFrame.kill _ _ _ _⟩
   | remove => exact ⟨h.kill _ _ _, FreshE.of_fresh (popE_fresh _ _ _), KeepsFrame.kill _ _ _ _⟩
+  | splitOff => exact ⟨h.kill _ _ _, FreshE.of_fresh (popE_fresh _ _ _), KeepsFrame.kill _ _ _ _⟩
   | pair hy _ hp1 hz _ hp2 _ =>
     obtain ⟨h1, k1⟩ := hp1.freshOK hy h
     obtain ⟨h2, k2⟩ := hp2.freshOK hz h1
