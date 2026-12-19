@@ -27,11 +27,13 @@ $ `stdlib/ext/http2_server.nu`
 // h2spec's probe + test connections that arrive back-to-back) can be
 // served concurrently without the accept loop having to block on any
 // single conn's read timeout.
-@ serve_one TcpConn conn → v {
+@ serve_one sink TcpConn conn → v {
     ( tcp_set_timeout conn 1000 )
     : ( @ HttpResponse HttpRequest ) h
     \ HttpRequest req → HttpResponse { ^ ( h2c_handler req ) }
-    // http2_serve takes the connection over: it closes with its last owner.
+    // serve_one owns the connection (sink): http2_serve keeps a share via
+    // h2_conn_new, and the connection closes when serve_one returns and
+    // conn is dropped at scope end.
     : !v H2ConnErr sr ( http2_serve conn h )
     ?? sr { T _ → {} F _ → {} }
 }
