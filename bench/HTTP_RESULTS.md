@@ -1,6 +1,6 @@
 # NURL HTTP-server peer-comparison
 
-Generated `2026-12-18T14:28:49Z` by `bench/run_http.sh`. **Do not edit by hand** — the next run overwrites it.
+Generated `2026-12-19T07:18:27Z` by `bench/run_http.sh`. **Do not edit by hand** — the next run overwrites it.
 
 Each implementation accepts a TCP connection, parses one HTTP/1.1 request and writes a 14-byte `Hello, World!\n` body (`text/plain`), keep-alive. The TLS section runs the *same* servers and the same load over a self-signed EC (P-256) certificate, which `oha` accepts with `--insecure`. The NURL server is the `packages/http` HttpApp facade (`http_app_listen` / `http_app_listen_tls`) in `http_app_async` mode — fiber per connection on the M:N async runtime, one worker pthread per core, the surface a scaling NURL service deploys (and the same model as the Rust peer's tokio multi-thread runtime).
 
@@ -16,9 +16,9 @@ Each implementation accepts a TCP connection, parses one HTTP/1.1 request and wr
 | Kernel | `Linux 7.0.0-1024-azure x86_64` |
 | CPU | AMD EPYC 7763 64-Core Processor (4 logical cores) |
 | Memory | 16366600 KiB |
-| Commit | `c07add2ec119bf4828877aa124145d97c5531382` |
-| CI run | https://github.com/nurl-lang/nurl/actions/runs/50314268616 |
-| NURL | `v0.103.0-92-gc07add2ec` |
+| Commit | `9fc6dec318640848c42665e571ec04aaee81d2ca` |
+| CI run | https://github.com/nurl-lang/nurl/actions/runs/50458339658 |
+| NURL | `v0.104.0-2-g9fc6dec31` |
 | Rust | rustc 1.100.1 (20ddd0171 2026-11-25) |
 | Node | v24.24.0 |
 | Load generator | oha 1.8.0 |
@@ -31,41 +31,41 @@ Each implementation accepts a TCP connection, parses one HTTP/1.1 request and wr
 | TLS cert | self-signed EC P-256, `CN=localhost` |
 | Core isolation | server on cores `0-1`, generator on cores `2-3` (`taskset`) |
 | Worker threads | 2 per server (`NURL_WORKERS` / `TOKIO_WORKER_THREADS`); Node's server is single-threaded |
-| Machine load | 1.45 at start (quiet) |
+| Machine load | 1.65 at start (quiet) |
 
 ## 1. Plaintext HTTP
 
 |              | Server  | C = 1 | C = 10 | C = 50 | C = 200 |
 |--------------|---------|--------:|--------:|--------:|--------:|
-| **req/s**    | NURL    | **28 358** | 94 953 | 114 896 | **117 884** |
-|              | Rust    | 18 473 | **96 072** | **120 581** | 117 733 |
-|              | Node    | 13 276 | 38 447 | 40 146 | 38 249 |
-| **p50 (ms)** | NURL    | **0.03** | **0.10** | 0.46 | 1.57 |
-|              | Rust    | 0.05 | **0.10** | **0.44** | **1.56** |
-|              | Node    | 0.07 | 0.22 | 1.19 | 5.17 |
-| **p99 (ms)** | NURL    | **0.05** | **0.15** | 0.59 | **2.21** |
-|              | Rust    | 0.08 | **0.15** | **0.57** | 2.37 |
-|              | Node    | 0.11 | 0.51 | 2.40 | 6.74 |
-| **CPU us/req** | NURL    | 35.22 | **14.50** | **15.01** | **14.76** |
-|              | Rust    | **22.00** | 17.57 | 15.51 | 15.35 |
-|              | Node    | 50.28 | 25.88 | 24.96 | 26.24 |
+| **req/s**    | NURL    | **28 438** | 95 649 | **116 379** | **118 839** |
+|              | Rust    | 18 894 | **96 973** | 115 261 | 118 384 |
+|              | Node    | 13 224 | 39 304 | 39 426 | 37 846 |
+| **p50 (ms)** | NURL    | **0.03** | **0.10** | **0.46** | **1.55** |
+|              | Rust    | 0.05 | **0.10** | **0.46** | 1.56 |
+|              | Node    | 0.07 | 0.21 | 1.21 | 5.24 |
+| **p99 (ms)** | NURL    | **0.05** | **0.15** | **0.58** | **2.22** |
+|              | Rust    | 0.07 | **0.15** | 0.77 | 2.39 |
+|              | Node    | 0.11 | 0.48 | 2.46 | 7.30 |
+| **CPU us/req** | NURL    | 35.24 | **13.79** | **14.82** | **14.56** |
+|              | Rust    | **21.78** | 17.57 | 15.63 | 15.33 |
+|              | Node    | 49.69 | 25.48 | 25.38 | 26.46 |
 
 ## 2. TLS (HTTPS)
 
 |              | Server  | C = 1 | C = 10 | C = 50 | C = 200 |
 |--------------|---------|--------:|--------:|--------:|--------:|
-| **req/s**    | NURL    | **24 461** | 74 220 | 89 115 | 93 558 |
-|              | Rust    | 16 280 | **75 450** | **93 389** | **94 359** |
-|              | Node    | 10 504 | 26 256 | 26 448 | 24 341 |
-| **p50 (ms)** | NURL    | **0.04** | **0.13** | **0.51** | **1.94** |
-|              | Rust    | 0.06 | **0.13** | 0.57 | 1.95 |
-|              | Node    | 0.09 | 0.35 | 1.88 | 7.99 |
-| **p99 (ms)** | NURL    | **0.06** | 0.19 | 0.81 | **2.76** |
-|              | Rust    | 0.09 | **0.18** | **0.71** | 2.90 |
-|              | Node    | 0.13 | 0.73 | 2.44 | 10.51 |
-| **CPU us/req** | NURL    | 40.84 | **13.64** | **16.33** | **16.40** |
-|              | Rust    | **24.33** | 21.17 | 18.48 | 17.83 |
-|              | Node    | 70.87 | 38.17 | 38.04 | 41.34 |
+| **req/s**    | NURL    | **24 546** | 73 375 | 90 464 | 95 589 |
+|              | Rust    | 16 440 | **75 205** | **94 508** | **95 607** |
+|              | Node    | 10 742 | 27 014 | 26 949 | 25 931 |
+| **p50 (ms)** | NURL    | **0.04** | **0.13** | **0.51** | 1.93 |
+|              | Rust    | 0.06 | **0.13** | 0.57 | **1.91** |
+|              | Node    | 0.09 | 0.34 | 1.83 | 7.56 |
+| **p99 (ms)** | NURL    | **0.06** | **0.18** | 0.81 | **2.74** |
+|              | Rust    | 0.08 | **0.18** | **0.71** | 2.90 |
+|              | Node    | 0.12 | 0.71 | 2.45 | 9.89 |
+| **CPU us/req** | NURL    | 40.81 | **13.45** | **16.29** | **16.12** |
+|              | Rust    | **23.58** | 21.55 | 18.14 | 17.52 |
+|              | Node    | 68.91 | 37.21 | 37.31 | 38.77 |
 
 (Best per row in **bold**; latency winners are chosen only among non-starved cells. ‡ = closed-loop starved. `n/a` = tool absent; `FAIL` = the server did not complete that cell.)
 
@@ -75,9 +75,9 @@ Each implementation accepts a TCP connection, parses one HTTP/1.1 request and wr
 
 | Server | http conn/s | https handshakes/s |
 |--------|------------:|-------------------:|
-| NURL   | **17 145** | **6 761** |
-| Rust   | 17 063 | 5 517 |
-| Node   | 9 572 | 1 707 |
+| NURL   | 17 184 | **6 865** |
+| Rust   | **17 197** | 5 527 |
+| Node   | 9 816 | 1 740 |
 
 ## Notes
 
