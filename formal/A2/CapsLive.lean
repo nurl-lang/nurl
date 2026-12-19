@@ -2004,6 +2004,21 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       cases hc with
       | fst hc => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).slotTgt hM hs1 hc
       | snd hc => exact (h _ _ _ _ hz0 hl0 (by simp [Rhs.vars]) hs2').slotTgt hM hs2' hc
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
+      have hos : E.mode.ownSlot = true := by
+        rcases hcan with (h | ⟨b, h, _⟩)
+        · rw [h]; rfl
+        · exact absurd h (hM.noInout _ _ _ hy)
+      obtain ⟨T, hT', hwT, hvsT⟩ := hM.own_val hy hl hos
+      rw [hT] at hT'; cases hT'
+      rw [ht] at hwT
+      cases hwT with
+      | node hes =>
+        have hwsuf : ∀ x ∈ es.drop k, WFv t x := fun x hx => hes x (List.mem_of_mem_drop hx)
+        have hWF : WFv (.vec t) (.node t m.nid (m.nid + 1) (es.drop k)) := WFv.node hwsuf
+        exact (hWF.noHref hc).elim
   all_goals cases he
   all_goals first
     | (cases hc; done)
