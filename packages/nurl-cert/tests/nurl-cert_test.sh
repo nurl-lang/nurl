@@ -38,6 +38,10 @@
 #     bundle with the lists cut at their first line does not.
 #  3a. The axiom reader, case by case (AGORA-1070, tests/axioms_unit.nu): a
 #     list Lean prints over several lines is read whole.
+#  3d2. A spawned closure's capture given to a `sink` parameter
+#     (AGORA-1368): accepted conditionally through the run-once environment
+#     (option, `inout .replace`, `takeS`, `callcE`, a `send:take:`
+#     interface); two captures given to sinks in one closure stay refused.
 #  3e. N.cap (AGORA-1013): every accepted certify program proves which of
 #     its functions a run can enter (Caps.lean, Cert.n_cap), every refused
 #     one leaves it open; seeded programs get exactly the classes their
@@ -1385,6 +1389,52 @@ EOF3
 if ! "$C" verify "$CC/tt1.cert" --formal "$ROOT/formal" > "$CC/tt1.out" 2>&1; then
     ok "A3 conditional tamper: M.race upgraded from assumed to proved fails verify"
 else bad "A3 conditional tamper: M.race upgraded from assumed to proved should fail verify"; fi
+
+echo "== 3d2. a spawned closure's capture given to a sink (AGORA-1368)"
+# A spawned closure that gives its one capture to a `sink` parameter is
+# accepted conditionally: the capture moves into the environment at the
+# spawn and out of it at the one run (the environment an option of the
+# capture, the code taking it `inout .replace` and taking the capture out,
+# the wrapper calling with `callcE` through a `send:take:` interface).
+# `mutex_new` and `Mutex_drop` are assumed (their bodies are not
+# translated), so the claims are assumed and the term is the translator's.
+CS="$TMP/capsink"; mkdir -p "$CS"
+cp packages/nurl-cert/tests/thread_capture_given_to_a_sink.nu "$CS/"
+"$C" certify "$CS/thread_capture_given_to_a_sink.nu" "${CA[@]}" --out "$CS/pos.cert" > "$CS/pos.out" 2>&1; crc=$?
+"$C" verify "$CS/pos.cert" --formal "$ROOT/formal" > "$CS/pos_v.out" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] \
+    && grep -q "^accepted" "$CS/pos.out" \
+    && grep -q "M.safe assumed" "$CS/pos.out" && grep -q "M.leak assumed" "$CS/pos.out" \
+    && grep -q "M.race assumed" "$CS/pos.out" \
+    && grep -q "C.certOK3BA P spawns assumed entry 1" "$CS/pos.cert/Claims.lean" \
+    && python3 - "$CS/pos.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+cl = {c["id"]: c for c in m["claims"]}
+ok = (m["program"]["verdict"] == "accepted"
+      and cl["M.safe"]["status"] == "assumed" and cl["M.leak"]["status"] == "assumed"
+      and cl["M.race"]["status"] == "assumed"
+      and "assumed-fn:mutex_new" in cl["M.safe"]["premises"]
+      and "assumed-fn:Mutex_drop" in cl["M.safe"]["premises"]
+      and st.get("main") == "conditional" and st.get("__closure_1") == "conditional"
+      and {r["id"] for r in m["ledger"]} >= {"assumed-fn:mutex_new", "assumed-fn:Mutex_drop"})
+sys.exit(0 if ok else 1)
+EOF3
+then ok "spawned closure's capture given to a sink: accepted conditionally, verifies"
+else bad "spawned closure's capture given to a sink: accepted and verifies (crc=$crc vrc=$vrc)"; cat "$CS/pos.out" "$CS/pos_v.out" | head -40; fi
+
+# Negative control: two captures given to `sink` parameters in one spawned
+# closure stay refused — the run-once modeling covers one capture (the whole
+# environment as an option), so the checker still refuses what it cannot
+# model (nurlc accepts the program; the refusal is the model's boundary).
+cp packages/nurl-cert/tests/thread_captures_given_to_a_sink_refused.nu "$CS/"
+"$C" certify "$CS/thread_captures_given_to_a_sink_refused.nu" "${CA[@]}" --out "$CS/neg.cert" > "$CS/neg.out" 2>&1; crc=$?
+"$C" verify "$CS/neg.cert" --formal "$ROOT/formal" > "$CS/neg_v.out" 2>&1; vrc=$?
+if [ "$crc" = 3 ] && [ "$vrc" = 0 ] && [ ! -e "$CS/neg.cert/Claims.lean" ] \
+    && grep -q "C.certOK3BA is false" "$CS/neg.out"; then
+    ok "two captures given to sinks in one spawned closure stay refused"
+else bad "two captures given to sinks should stay refused (crc=$crc vrc=$vrc)"; cat "$CS/neg.out" "$CS/neg_v.out" | head -20; fi
 
 echo "== 3e. N.cap: which functions a run can enter, and what they reach (AGORA-1013)"
 # Every accepted certify program proves N.cap (Caps.lean, Cert.n_cap on the

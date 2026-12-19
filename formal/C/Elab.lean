@@ -1222,8 +1222,13 @@ def sendB : List Nat := [115, 101, 110, 100, 58]
 
 /-- (AGORA-1054) `take:`: a run-once closure's interface key. -/
 def takeB : List Nat := [116, 97, 107, 101, 58]
+
+/-- (AGORA-1368) `send:take:`: a run-once closure's interface key that is
+    also spawned — the receiver `inout .replace` at class `send`
+    (`__clo_index_stake`). -/
+def stakeB : List Nat := [115, 101, 110, 100, 58, 116, 97, 107, 101, 58]
 example : kSpawnW = enc "thread_spawn_owned" ∧ kJoinW = enc "thread_join" ∧ kThreadW = enc "%Thread" ∧
-    kThreadErrW = enc "%ThreadErr" ∧ sendB = bytesOf "send:" := by decide +kernel
+    kThreadErrW = enc "%ThreadErr" ∧ sendB = bytesOf "send:" ∧ stakeB = bytesOf "send:take:" := by decide +kernel
 
 /-- A type of the subset as A2's (`__lean_ty`): `tyR`'s, a closure type of
     the program's (`.fn [σ] .any`, step 6), a destructor type of the
@@ -3009,7 +3014,12 @@ def vlOf (cl : CloTab) (vs : List (Nat × Nat × Nat × W)) (views : List Nat) (
     -- (AGORA-1054) a run-once closure's value: its own interface
     -- (`__vlean`, `__clo_index_take`)
     else if tv.contains k && cloShaped (wordOf t) then
-      (indexOfB cl.tys (takeB ++ wordOf t)).map fun j => .fn [cl.base + j] .any
+      -- (AGORA-1368: run-once and spawned: the one interface that says
+      -- both, at class `send` — `send:take:`, `__clo_index_stake`)
+      if sv.contains k then
+        (indexOfB cl.tys (stakeB ++ wordOf t)).map fun j => .fn [cl.base + j] .send
+      else
+        (indexOfB cl.tys (takeB ++ wordOf t)).map fun j => .fn [cl.base + j] .any
     -- (step 10) a closure value a spawn takes: of class `send`, its own
     -- interface (`__vlean`, `__clo_index_send`)
     else if cl.thr && sv.contains k && cloShaped (wordOf t) then
@@ -8406,11 +8416,15 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
     (cu : List (W × List Nat × List Nat) := []) : Option Fn := do
   -- (step 10) a spawned closure's interface: of class `send`
   -- (AGORA-1319) a copied closure's interface: of class `lent`
+  -- (AGORA-1368) a run-once closure's that is also spawned: `send:take:`,
+  -- the receiver `inout .replace` at class `send` (read first: `send:`
+  -- alone would match it)
+  let stk := prefixN stakeB cs0
   let (cls, cs) : Cross × List Nat :=
-    if prefixN sendB cs0 then (.send, cs0.drop 5) else if prefixN lentB cs0 then (.lent, cs0.drop 5) else (.any, cs0)
+    if stk then (.send, cs0.drop 10) else if prefixN sendB cs0 then (.send, cs0.drop 5) else if prefixN lentB cs0 then (.lent, cs0.drop 5) else (.any, cs0)
   -- (AGORA-1054) a run-once closure's: the receiver `inout .replace`
-  let tk := prefixN takeB cs0
-  let cs := if tk then cs.drop 5 else cs
+  let tk := prefixN takeB cs0 || stk
+  let cs := if tk && !stk then cs.drop 5 else cs
   let tys ← cloTysB tyls dts cs
   match tys with
   | [] => none
@@ -8683,10 +8697,15 @@ def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W)
         if cloShaped cs && !a.contains (pfx ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [pfx ++ cs] else a
       | none => a
     let a1 := match sv.head? with
-      | some (k, _) => add sendB a k
+      | some (k, _) =>
+        -- (AGORA-1368: a value both spawned and run-once meets the one
+        -- interface that says both, `send:take:`)
+        if tv.contains k then add stakeB a k else add sendB a k
       | none => a
     let a2 := match tv.head? with
-      | some k => add takeB a1 k
+      | some k =>
+        if (match sv.head? with | some (k0, _) => k0 == k | none => false) then a1
+        else if sv.any (fun e => e.1 == k) then add stakeB a1 k else add takeB a1 k
       | none => a1
     cloScanT tyls dts lt r a2
 
@@ -8696,10 +8715,14 @@ def spawnedOf : List (List (Nat × W)) → List W → List W
   | sv :: r, acc => spawnedOf r (sv.foldl (fun a e => if a.contains e.2 then a else a ++ [e.2]) acc)
 
 /-- A spawn wrapper (`__emit`): it takes the closure over (`sink`, of
-    class `send`) and calls it, with no arguments. -/
-def wrapperFn (σ : Nat) : Fn :=
+    class `send`) and calls it, with no arguments. (AGORA-1368: one whose
+    interface takes the receiver `inout .replace` — a run-once closure's,
+    `take:` or `send:take:` — is called with `callcE`, the environment
+    handed over, A2-envhand, not `callc`.) -/
+def wrapperFn (σ : Nat) (wtake : Bool := false) : Fn :=
   { params := [(.sink, .fn [σ] .send)], resTy := .int, resOwn := false, lends := [], rholds := [],
-    outHolds := [], body := .block (.seq (.callc 2 0 0 σ [] .skip) (.seq (.assign 1 (.expr (.lit 0))) (.exit 0))),
+    outHolds := [], body := .block (.seq (if wtake then .callcE 2 0 0 [] .skip else .callc 2 0 0 σ [] .skip)
+      (.seq (.assign 1 (.expr (.lit 0))) (.exit 0))),
     nvars := 3 }
 
 /-- Each spawned code's interface, from the spawns translated (`wsig`):
@@ -9101,10 +9124,20 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
   let I0 ← (idxFrom cl.base cl.tys).mapM fun e =>
     -- (AGORA-1338: an interface of class `lent`, `lent:` + the type, too:
     -- its codes are the type's, so the union of what they change is)
-    ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filter fun x => wordOf x.1 == (if prefixN sendB e.2 || prefixN takeB e.2 || prefixN lentB e.2 then e.2.drop 5 else e.2))
+    ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filter fun x => wordOf x.1 == (if prefixN stakeB e.2 then e.2.drop 10 else if prefixN sendB e.2 || prefixN takeB e.2 || prefixN lentB e.2 then e.2.drop 5 else e.2))
   -- (step 10) one spawn wrapper per spawned code, after the interfaces
   let recs := (PW.map (·.2)).flatten
-  let W ← (List.range spawned.length).mapM fun j => (wsigOf recs j).map wrapperFn
+  let W ← (List.range spawned.length).mapM fun j => (wsigOf recs j).map fun σ =>
+    -- (AGORA-1368: the wrapper's interface takes the receiver
+    -- `inout .replace` — `take:` or `send:take:` — so it calls `callcE`)
+    let wtake :=
+      if σ >= cl.base then
+        match (cl.tys.drop (σ - cl.base)).head? with
+        | some cs => prefixN takeB cs || prefixN stakeB cs
+        | none => false
+      else
+        false
+    wrapperFn σ wtake
   -- (AGORA-1187) an interface a through-changing code is packed with says so
   -- (a code that spawns one that does is one: its spawn calls the wrapper)
   let I := thruIfaces (PW.map (·.1)) I0 W
