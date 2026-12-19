@@ -2741,6 +2741,106 @@ theorem splitOff_disjoint {m mF : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty}
         intro hmemU
         exact hi.heap.disj y x _ U (Ne.symm hxne) hT hUold i hmemOld hmemU
 
+/-- AGORA-1365: ViewIn lift from the fresh suffix node to the old full node. -/
+theorem splitOff_viewIn_lift {m : Mem} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat} (s : Ty) (v : Val)
+    (hin : ViewIn (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) s v) :
+    ViewIn (.vec t) (Val.node t c0 d0 es) s v := by
+  cases hin with
+  | child he hv => exact ViewIn.child (List.mem_of_mem_drop he) hv
+
+/-- AGORA-1365: VKeep from m to mF for deps not rooted at y.
+    Uses `rootKeep_frame` directly from m to mF with the slot relation. -/
+theorem splitOff_vkeep {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    (hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (hy : Γ y = some E) (hl : E.live = true) (hnint : E.ty ≠ .int)
+    (dep : Dep) (hd : dep ∈ E.held) (hne : dep.root ≠ y) :
+    VKeep m mF dep := by
+  have hst_ne : ∀ o, o ≠ y → mF.st o = m.st o := by
+    intro o ho; rw [hmF]; simp [Mem.set, upd_ne _ _ ho]
+  have hroot : dep.root ∈ roots E.held := List.mem_map_of_mem hd
+  obtain ⟨Er, hEr, hroot'⟩ := wf_held hi hy hl hnint dep.root hroot
+  have hsame : mF.st dep.root = m.st dep.root := hst_ne _ hne
+  have hrootKeep : RootKeep m mF dep.root := by
+    refine rootKeep_frame (m' := mF) hi hanch hpost.frz hEr hroot' hsame ?_
+    exact hpost.blk
+  exact hrootKeep.vkeep
+
+/-- AGORA-1365: ViewsOK for the fresh suffix node. -/
+theorem splitOff_viewsOK {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t) (hos : E.mode.ownSlot = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) (hof : OwnFree y E)
+    (hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩) :
+    ViewsOK mF (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) E.held := by
+  have hnint : E.ty ≠ .int := by rw [hty]; simp
+  obtain ⟨T, hT', hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  rw [hty] at hwT hvsT
+  refine ViewsOK.keep_noSelf (x := y) (τ := .vec t) (τ' := .vec t)
+    (T := Val.node t c0 d0 es) (U := Val.node t m.nid (m.nid + 1) (es.drop n)) (H := E.held)
+    (splitOff_viewIn_lift (m := m) (t := t) (c0 := c0) (d0 := d0) (es := es) (n := n))
+    (hi.held_ne hy hl hnint hof)
+    (splitOff_vkeep hi hanch hpost hmF hy hl hnint)
+    hvsT hpost.blk
+
+/-- AGORA-1365: PkgFreeId frame from m to mF. -/
+theorem splitOff_pkgFree_frame {m mF : Mem} {y : Var} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (i : Nat) (h : PkgFreeId m i) : PkgFreeId mF i := by
+  have hst_ne : ∀ o, o ≠ y → mF.st o = m.st o := by
+    intro o ho; rw [hmF]; simp [Mem.set, upd_ne _ _ ho]
+  have hst_y : mF.st y = some ⟨true, some (.node t c0 d0 (es.take n))⟩ := by
+    rw [hmF]; simp [Mem.set]
+  apply PkgFreeId.frame (x := y) hst_ne ?_ h
+  intro T' hT'y fs te ms ev cs hP
+  rw [hst_y] at hT'y
+  simp at hT'y
+  obtain ⟨_, rfl⟩ := hT'y
+  refine ⟨Val.node t c0 d0 es, hT, ?_⟩
+  rcases hP.cases' with (htop | ⟨e', hc, hP'⟩)
+  · cases htop
+  · cases hc with
+    | elem he =>
+      have heOld : e' ∈ es := List.mem_of_mem_take he
+      exact Sub.child heOld hP'
+
+/-- AGORA-1365: pkgFree for the fresh suffix node. -/
+theorem splitOff_pkgFree {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t) (hos : E.mode.ownSlot = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) (hof : OwnFree y E)
+    (hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (hwsuf : ∀ x ∈ es.drop n, WFv t x) :
+    ∀ i, PkgNames mF (kill .drop t.holdsView y Γ) (popE y E (.vec t))
+      (Val.node t m.nid (m.nid + 1) (es.drop n)) i → PkgFreeId mF i := by
+  have hse : ∀ i o l, Sub (.view i o l) (Val.node t m.nid (m.nid + 1) (es.drop n)) →
+      Sub (.view i o l) (Val.node t c0 d0 es) := by
+    intro i o l hv
+    rcases hv.cases' with (h | ⟨e', hc, hv'⟩)
+    · cases h
+    · cases hc with
+      | elem he => exact Sub.child (List.mem_of_mem_drop he) hv'
+  have hwe : ∀ c, ¬ Sub (.href c) (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+    intro c hsub
+    have hnoHref := (WFv.node (c := m.nid) (d := m.nid + 1) hwsuf).noHref (c := c)
+    exact hnoHref hsub
+  have hcl : CleanLe (kill .drop t.holdsView y Γ) Γ := hpost.clean
+  have hfr : ∀ i, PkgFreeId m i → PkgFreeId mF i :=
+    splitOff_pkgFree_frame hT hmF
+  have hp : (popE y E (.vec t)).mode.ownSlot = true ∨ (popE y E (.vec t)).path = (popE y E (.vec t)).held :=
+    Or.inl (by simp [popE, Mode.ownSlot])
+  have hh : (popE y E (.vec t)).held = E.held := by simp [popE]
+  exact out_views_pkgFree_lift hi hy hl hos hT hse hwe hcl hfr hp hh
+
 /-- S2b (AGORA-1077): **what a right-hand side leaves, with `x`'s entry
     holding what it held rooted at `y` as rooted at `x`**, where `x` is in an
     owned slot, made by no `letd`, and `y`'s owned slot is empty
