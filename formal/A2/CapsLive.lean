@@ -973,6 +973,11 @@ theorem RhsT.st_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry
       exact Or.inl (htv ht x t n hx hsn)
     · obtain ht : TakeVal _ _ _ _ := by assumption
       exact Or.inl (htv ht x t n hx hsn)
+  case splitOff y i E _ hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
+      have hcap := (h.val hy hl hT).shrink (es' := es.take k) (fun e he => List.mem_of_mem_take he)
+      exact hset y true (.node t_eval c0 d0 (es.take k)) hcap x t n hx hsn
   all_goals cases he
   all_goals first
     | exact Or.inl ⟨t, hx, hsn⟩
