@@ -528,7 +528,7 @@ function parseLeanFile(phase, modName, filePath) {
     if (m) {
       flushDecl(i);
       const kind = m[1] === 'lemma' ? 'theorem' : m[1];
-      const name = m[2];
+      const name = m[2].replace(/^«|»$/g, '');
       const doc = pendingDoc.length > 0 ? cleanComment(pendingDoc.join('\n')) : '';
       pendingDoc = [];
       currentDecl = {
