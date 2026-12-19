@@ -4,7 +4,7 @@
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
 * **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **24,127 lines of Lean 4**, **1153 theorems**, **1363 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **126 modules**, **117,245 lines of Lean 4**, **5239 theorems**, **6618 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **126 modules**, **117,245 lines of Lean 4**, **5240 theorems**, **6619 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -231,7 +231,7 @@ flowchart BT
   RegionThruWitness["RegionThruWitness<br/>(117L, 8 thms)"]
   RemoveLoopWitness["RemoveLoopWitness<br/>(257L, 10 thms)"]
   Rename["Rename<br/>(12083L, 467 thms)"]
-  Repl["Repl<br/>(430L, 23 thms)"]
+  Repl["Repl<br/>(430L, 24 thms)"]
   Rhs["Rhs<br/>(4298L, 180 thms)"]
   RunFrame["RunFrame<br/>(891L, 51 thms)"]
   SelfDep["SelfDep<br/>(525L, 18 thms)"]
@@ -539,7 +539,7 @@ flowchart BT
 | 3. Proof Infrastructure | [`A2/RegionMem.lean`](A2/RegionMem.lean) | 426 | 22 | 6 |  |
 | 3. Proof Infrastructure | [`A2/RegionResWitness.lean`](A2/RegionResWitness.lean) | 457 | 30 | 19 |  |
 | 3. Proof Infrastructure | [`A2/RegionThruWitness.lean`](A2/RegionThruWitness.lean) | 117 | 8 | 7 |  |
-| 3. Proof Infrastructure | [`A2/Repl.lean`](A2/Repl.lean) | 430 | 23 | 0 | One-hole replacement (Repl): a change through a borrowed handle rewrites one node of its owner's tree and leaves the rest. |
+| 3. Proof Infrastructure | [`A2/Repl.lean`](A2/Repl.lean) | 430 | 24 | 0 | One-hole replacement (Repl): a change through a borrowed handle rewrites one node of its owner's tree and leaves the rest. |
 | 3. Proof Infrastructure | [`A2/RunFrame.lean`](A2/RunFrame.lean) | 891 | 51 | 5 |  |
 | 3. Proof Infrastructure | [`A2/SelfDep.lean`](A2/SelfDep.lean) | 525 | 18 | 0 |  |
 | 3. Proof Infrastructure | [`A2/SelfKeep.lean`](A2/SelfKeep.lean) | 785 | 33 | 2 |  |
