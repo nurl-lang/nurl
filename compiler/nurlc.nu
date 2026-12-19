@@ -1983,7 +1983,6 @@ unsafe @ __strip_spaces s t → s {
             : i __gt_col ( nurl_lex_col lex )
             ( nurl_lex_advance lex )
             : ~ s mangle_sfx ``
-            : ~ b has_tparam_arg F
             : ~ b unbound_arg F
             // How many type arguments this application supplies. The
             // generic FUNCTION call path has counted them for years
@@ -2028,7 +2027,6 @@ unsafe @ __strip_spaces s t → s {
                     ? ( is_ident_tok ta_tt ) { ( __vis_check_targ lex ta ) } {}
                     ( nurl_lex_advance lex )
                     ? ( is_tparam_like ta ) {
-                        = has_tparam_arg T
                         // (still a type parameter, or a declared type
                         // spelled like one — `: P { … }`: the names in scope
                         // tell, as ensure_struct_instantiated asks them)
@@ -2053,7 +2051,14 @@ unsafe @ __strip_spaces s t → s {
             // are still tparams (`( Vec T )` inside a generic template
             // — the concrete pass re-enters with real args), and a
             // mangled name some earlier pass already defined.
-            ? ! has_tparam_arg
+            // (AGORA-1367: an argument SPELLED like a type parameter is
+            // not one when a name in scope binds it - `( Box A )` with a
+            // declared struct `A` is concrete, as __inst_on_demand below
+            // asks. Gated on how the argument looked, `( Box A )` without
+            // stdlib/core/box.nu, `( Foo A )` of a plain struct and
+            // `( geo::Piar A )` passed here, and only the LLVM verifier
+            // refused the module: "Cannot allocate unsized type".)
+            ? ! unbound_arg
             { ( __die_if_unknown_generic lex sname mangle_sfx ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
@@ -107968,47 +107973,6 @@ unsafe @ __has_dunder s str → b {
 // `%Vec__i64` instantiation). `syms` carries every declared struct/enum from
 // the pre-scan, so the registry lookup is reliable regardless of declaration
 // order. `ctx` names the position for the diagnostic.
-// (AGORA-1367) `( Box A )` lowers to `%Box__A`, a name with a `__` in it,
-// which the check below takes for a generic instance and passes. An
-// instance of a generic no struct declaration names - `Box` with
-// stdlib/core/box.nu not imported, or a typo, `( Foo A )` - has no
-// definition anywhere: nurlc compiled it, and the LLVM verifier refused
-// the module ("Cannot allocate unsized type"), far from the source. An
-// instance is known when a prefix of it that ends where a `__` begins is a
-// generic struct - `Vec` of `Vec__i64`, and `Geo__Pair` of `Geo__Pair__i`,
-// the template of `( Geo::Pair i )` under an import alias - or when the
-// instance itself is a type in scope (a plain struct of the base's name is
-// not: `( Foo A )` of `: Foo { … }` has no definition either). Its first
-// letter is a capital.
-unsafe @ __check_generic_inst_known i lex i syms s name s ctx i tline i tcol → v {
-    : i k ( nurl_str_find name `__` )
-    ? <= k 0 { ^ } {}
-    : i c0 ( nurl_str_get name 0 )
-    ? | < c0 65 > c0 90 { ^ } {}
-    : s base ( nurl_str_slice name 0 k )
-    ? != 0 g_generic_struct_syms {
-        : ~ i at k
-        ~ >= at 0 {
-            ? != 0 ( nurl_sym_len2 g_generic_struct_syms ( nurl_str_slice name 0 at ) `__stparams` ) { ^ } {}
-            : i nx ( nurl_str_find ( nurl_str_slice name + at 2 - - ( nurl_str_len name ) at 2 ) `__` )
-            = at ? < nx 0 -1 + + at 2 nx
-        }
-    } {}
-    : s sv ( nurl_sym_get syms name )
-    ? & != 0 ( nurl_str_len sv ) == ( nurl_str_get sv 0 ) 37 { ^ } {}
-    // (the generic as it was written: `Geo::Piar` behind an import alias,
-    // whose module the library has no file for; else the base, `Box`)
-    : ~ s shown base
-    : ~ s hint ``
-    ? & != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases base ) {
-        : s rest ( nurl_str_slice name + k 2 - - ( nurl_str_len name ) k 2 )
-        : i j ( nurl_str_find rest `__` )
-        = shown ( nurl_str_cat3 base `::` ? < j 0 rest ( nurl_str_slice rest 0 j ) )
-    } { = hint ( __import_hint base T ) }
-    : s tail ? != 0 ( nurl_str_len hint ) ( nurl_str_cat ` is declared here.` hint ) ` is declared (a typo, or a missing '$' import?)`
-    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown generic type '( ` shown ` … )' in ` ( nurl_str_cat4 ctx ` — no generic struct named '` shown ( nurl_str_cat `'` tail ) ) ) )
-}
-
 unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
     : i n ( nurl_str_len llvm_ty )
     : *u llvm_ty_p # *u llvm_ty
@@ -108047,7 +108011,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                 {} }
             { ? != 0 ( nurl_str_len name )
                 { ? ( is_tparam_like name ) {}
-                    { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) { ( __check_generic_inst_known lex syms name ctx tline tcol ) }
+                    { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) {}
                         {  // A declared struct/enum maps to `%Name` in syms (set by
                             // the pre-scan + gen_struct/enum_decl). A bare non-empty
                             // value that does NOT start with '%' means the name is in
@@ -108097,13 +108061,20 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
     // nothing to size, skip.
-    ? & & & != 0 ( nurl_str_len mangle_sfx )
-    != 0 g_generic_struct_syms != 0 g_struct_inst_syms
-    == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` )
+    // (AGORA-1367: a module that declares no generic at all has no
+    // table, and every instance in it is of an unknown generic - `( Foo A )`
+    // of a plain struct `Foo` passed for want of one)
+    ? & != 0 ( nurl_str_len mangle_sfx )
+    | == 0 g_generic_struct_syms == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` )
     { : s done_chk ( nurl_str_cat sname ( nurl_str_cat mangle_sfx `__done` ) )
-        ? == 0 ( nurl_sym_len g_struct_inst_syms done_chk )
-        { : s __hint ( __import_hint sname T )
-            ( die lex ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat sname ` … )` )
+        ? | == 0 g_struct_inst_syms == 0 ( nurl_sym_len g_struct_inst_syms done_chk )
+        {  // (a generic behind an import alias is named as written,
+            // `Geo::Piar`, and the library has no file to offer for it)
+            : i __k ( nurl_str_find sname `__` )
+            : b __al & & > __k 0 != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases ( nurl_str_slice sname 0 __k ) )
+            : s __shown ? __al ( nurl_str_cat3 ( nurl_str_slice sname 0 __k ) `::` ( nurl_str_slice sname + __k 2 - - ( nurl_str_len sname ) __k 2 ) ) ( nurl_str_cat sname `` )
+            : s __hint ? __al `` ( __import_hint sname T )
+            ( die lex ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat __shown ` … )` )
             ( nurl_str_cat `' — no generic struct of that name is defined or imported here, so the type cannot be sized.`
             ? != 0 ( nurl_str_len __hint ) __hint ` Missing a '$' import?` ) ) ) }
         {}

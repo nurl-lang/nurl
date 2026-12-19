@@ -1,7 +1,5 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_generic_instance_of_a_misspelt_generic.nu:4:7: error: unknown generic type '( Bax … )' in a struct field type — no generic struct named 'Bax' is declared (a typo, or a missing '$' import?)
-: B { ( Bax A ) a }
-      ^
-error: aborting due to 1 previous error
-note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
+compiler/tests/diag_generic_instance_of_a_misspelt_generic.nu:4:13: error: unknown generic type '( Bax … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. Missing a '$' import?
+{ ( Bax A ) a } 
+            ^
