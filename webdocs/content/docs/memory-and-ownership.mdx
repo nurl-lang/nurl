@@ -71,7 +71,7 @@ $ `stdlib/core/vec.nu`
 ( nurl_println_int ( vec_len [i] xs ) )   // rejected: xs was moved
 ```
 
-A parameter does not have to be spelled `sink` to be one: a function whose body consumes a parameter (releases it, stores it, passes it to another `sink`) takes it over, and the compiler treats the parameter as `sink` at every call. A raw string (`s`) parameter is the exception: it is a `sink` only when declared one, and a function that hands on an undeclared one hands on a copy. To hand on a value and keep it, pass a copy: `( mem_dup xs )`.
+A parameter does not have to be spelled `sink` to be one: a function whose body consumes a by-value parameter (releases it, stores it, passes it to another `sink`) takes it over, and the compiler treats the parameter as `sink` at every call. A raw string (`s`) parameter is the exception: it is a `sink` only when declared one, and a function that hands on an undeclared one hands on a copy. To hand on a value and keep it, pass a copy: `( mem_dup xs )`.
 
 ## What is released by hand
 

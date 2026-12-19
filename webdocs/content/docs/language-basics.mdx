@@ -189,7 +189,7 @@ $ `stdlib/core/char.nu` ch
 : b d ( ch::is_digit 55 )      // is_digit from char.nu, through the alias ch
 ```
 
-The path is looked up relative to the importing file first, then the current working directory, then `$NURL_STDLIB`. Each file is compiled once, however often it is imported. Without an alias, the imported file's names are used as they are. With an alias, its functions, types, enum variants and globals are reached as `alias::name`.
+A path that starts with `stdlib/` names the standard library and resolves only there: under `$NURL_STDLIB`, which the `nurl` driver sets to its own toolchain, or under the working directory when it is not set. Any other path is looked up relative to the importing file first, then the current working directory, then `$NURL_STDLIB` ([spec §3.2](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#32--imports)). Each file is compiled once, however often it is imported. Without an alias, the imported file's names are used as they are. With an alias, its functions, types, enum variants and globals are reached as `alias::name`.
 
 ## Next
 

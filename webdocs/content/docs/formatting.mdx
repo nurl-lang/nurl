@@ -43,6 +43,6 @@ cat file.nu | nurlfmt           # standard input to standard output
 }
 ```
 
-Formatting is a fixed point: formatting a formatted file changes nothing, and the formatted file compiles to the same IR as the original. CI requires every tracked `.nu` file of the repository outside `bench/` (recorded model outputs) to be canonical.
+Formatting is a fixed point: formatting a formatted file changes nothing. CI requires every tracked `.nu` file of the repository outside `bench/` (recorded model outputs) to be canonical.
 
 The complete rule set, with examples, is [`docs/FORMAT.md`](https://github.com/nurl-lang/nurl/blob/main/docs/FORMAT.md). The language server formats on save; see [Editor and tooling](./editor-and-tooling.mdx).

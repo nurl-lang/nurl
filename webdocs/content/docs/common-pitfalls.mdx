@@ -48,6 +48,8 @@ A struct parameter arrives by value. A write to one of its fields changes the fu
 @ move_right Point p → v { = . p x + . p x 1 }      // the caller's Point is unchanged
 ```
 
+A field write whose new value owns memory (a `String`, a `Vec`) is rejected instead, since nothing would release that value.
+
 Declare the parameter `inout` to change the caller's value, or copy it into a mutable local (`: ~ Point q p`) to change a copy. See [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions).
 
 ## A defer runs when the function returns
@@ -83,7 +85,7 @@ Use `( Arc T )` for a read-only value shared between threads, and `( Locked T )`
 
 ## Import paths start at the importing file
 
-`$` looks a path up relative to the importing file first, then in the current working directory, then in `$NURL_STDLIB`. Standard-library imports (`` $ `stdlib/core/vec.nu` ``) resolve through the last two. Inside a package, import a sibling module by its path from the importing file: `` $ `store.nu` `` from `src/service.nu`, not `` $ `src/store.nu` ``. The second form resolves only while the working directory is the package root, so it breaks once the package is installed under another project's `deps/`.
+A standard-library import (`` $ `stdlib/core/vec.nu` ``) resolves only in the standard library. `$` looks any other path up relative to the importing file first, then in the current working directory, then in `$NURL_STDLIB`. Inside a package, import a sibling module by its path from the importing file: `` $ `store.nu` `` from `src/service.nu`, not `` $ `src/store.nu` ``. The second form resolves only while the working directory is the package root, so it breaks once the package is installed under another project's `deps/`.
 
 ## Next
 
