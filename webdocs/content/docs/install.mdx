@@ -26,10 +26,10 @@ The installer puts the toolchain in `$NURL_HOME` (default `~/.nurl`) and tells y
 
 | Program | What it does |
 |---|---|
-| `nurl` | compiles a `.nu` file to an executable in one step (see [Compiling and running](./compiling-and-running)) |
+| `nurl` | compiles a `.nu` file to an executable in one step (see [Compiling and running](./compiling-and-running.mdx)) |
 | `nurlc` | the compiler |
 | `nurlpkg` | the package manager |
-| `nurlfmt` | the source formatter (see [Formatting](./formatting)) |
+| `nurlfmt` | the source formatter (see [Formatting](./formatting.mdx)) |
 
 The standard library and its prebuilt runtime objects are in `~/.nurl/stdlib/`. The Linux and Windows archives also bundle a `zig cc` backend, so building a program needs no system `clang`; on FreeBSD the base system's `clang` is used.
 
@@ -69,7 +69,7 @@ In a source checkout, `./nurl.sh` (`nurl.bat` on Windows) plays the role of the 
 ./install.sh
 ```
 
-Run from the repository root, `./install.sh` builds the compiler if needed, builds the language server `nurl-lsp`, links it into `~/.local/bin`, and installs the VS Code extension when `code`, `cursor` or `windsurf` is on the `PATH`. It is safe to run again. Other editors: [Editor and tooling](./editor-and-tooling).
+Run from the repository root, `./install.sh` builds the compiler if needed, builds the language server `nurl-lsp`, links it into `~/.local/bin`, and installs the VS Code extension when `code`, `cursor` or `windsurf` is on the `PATH`. It is safe to run again. Other editors: [Editor and tooling](./editor-and-tooling.mdx).
 
 ## Check the install
 
@@ -78,4 +78,4 @@ nurl --version              # prebuilt toolchain
 ./build/nurlc --version     # source build
 ```
 
-Where the toolchain runs and which targets it builds for, by support tier: [Platforms](./platforms) and [`docs/PLATFORMS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/PLATFORMS.md).
+Where the toolchain runs and which targets it builds for, by support tier: [Platforms](./platforms.mdx) and [`docs/PLATFORMS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/PLATFORMS.md).

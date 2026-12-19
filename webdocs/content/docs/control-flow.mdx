@@ -69,7 +69,7 @@ On booleans, `&` and `|` short-circuit. A condition with too few operators would
 }
 ```
 
-A foreach may iterate a struct's field directly: `~ x . bag items { … }`. The body may not change the collection it iterates (push, remove, clear); the borrow checker rejects that, field by field, so a loop over `. s a` may still change `. s b`. See [Memory and ownership](./memory-and-ownership#the-borrow-checker).
+A foreach may iterate a struct's field directly: `~ x . bag items { … }`. The body may not change the collection it iterates (push, remove, clear); the borrow checker rejects that, field by field, so a loop over `. s a` may still change `. s b`. See [Memory and ownership](./memory-and-ownership.mdx#the-borrow-checker).
 
 ```nurl expect-error="while iterating over it"
 $ `stdlib/core/vec.nu`
@@ -94,7 +94,7 @@ $ `stdlib/core/vec.nu`
 
 ## Defer: `;`
 
-`; { body }` runs the body when the enclosing function returns, however it returns: at the end of the body, through `^`, or through `\` (see [Error handling](./error-handling)). Several defers run in reverse order. A defer runs only if its `;` statement was reached, and a defer in a loop body runs once, not once per iteration.
+`; { body }` runs the body when the enclosing function returns, however it returns: at the end of the body, through `^`, or through `\` (see [Error handling](./error-handling.mdx)). Several defers run in reverse order. A defer runs only if its `;` statement was reached, and a defer in a loop body runs once, not once per iteration.
 
 ```nurl
 @ step i k → v {
@@ -141,9 +141,9 @@ A pattern is a variant name followed by one slot per payload: a name binds the p
 }
 ```
 
-A `??` followed directly by `{`, with no value, is a channel select, described in [Concurrency](./concurrency#channel-select).
+A `??` followed directly by `{`, with no value, is a channel select, described in [Concurrency](./concurrency.mdx#channel-select).
 
 ## Next
 
-- [Structs, enums, and traits](./structs-enums-traits)
-- [Error handling](./error-handling)
+- [Structs, enums, and traits](./structs-enums-traits.mdx)
+- [Error handling](./error-handling.mdx)

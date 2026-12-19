@@ -71,7 +71,7 @@ $ `stdlib/core/vec.nu`
 ( nurl_println_int ( vec_len [i] xs ) )   // rejected: xs was moved
 ```
 
-A parameter does not have to be spelled `sink` to be one: a function whose body consumes a parameter (releases it, stores it, passes it to another `sink`) takes it over, and the compiler treats the parameter as `sink` at every call. To hand on a value and keep it, pass a copy: `( mem_dup xs )`.
+A parameter does not have to be spelled `sink` to be one: a function whose body consumes a parameter (releases it, stores it, passes it to another `sink`) takes it over, and the compiler treats the parameter as `sink` at every call. A raw string (`s`) parameter is the exception: it is a `sink` only when declared one, and a function that hands on an undeclared one hands on a copy. To hand on a value and keep it, pass a copy: `( mem_dup xs )`.
 
 ## What is released by hand
 
@@ -100,7 +100,7 @@ $ `stdlib/core/slice.nu`
 
 ## The borrow checker
 
-The borrow checker runs on every compile and rejects, among others:
+The borrow checker runs on every compile; `--no-borrowck` turns it off, is deprecated, and leaves the program without the guarantee below. It rejects, among others:
 
 - **use after move** — reading a binding after its value was moved or released;
 - **two owners** — a value released twice through two names;
@@ -113,14 +113,14 @@ The borrow checker runs on every compile and rejects, among others:
 [`docs/MEMORY.md` §5](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md#5-summary-of-checks) lists every check and the section that explains it. Each diagnostic names the rule and a change that satisfies it.
 
 <Callout type="info" title="The guarantee">
-Every program the compiler accepts, outside the bodies of `unsafe` functions and its `unsafe` assertions, is memory-safe and leak-free: no use after free, no double free, no read through a dangling view, no out-of-bounds access, no data race, and everything it allocated is released, on the panic path as on the normal one. [`formal/CLAIM.md`](https://github.com/nurl-lang/nurl/blob/main/formal/CLAIM.md) states which parts of this are proven in Lean 4 and under which hypotheses; [Formal verification](./formal-verification) shows the proof.
+Every program the compiler accepts, outside the bodies of `unsafe` functions and its `unsafe` assertions, is memory-safe and leak-free: no use after free, no double free, no read through a dangling view, no out-of-bounds access, no data race, and everything it allocated is released, on the panic path as on the normal one. [`formal/CLAIM.md`](https://github.com/nurl-lang/nurl/blob/main/formal/CLAIM.md) states which parts of this are proven in Lean 4 and under which hypotheses; [Formal verification](./formal-verification.mdx) shows the proof.
 </Callout>
 
 ## Threads
 
-The same rules hold across threads. A value that crosses to another thread must be `Send`, so an `Rc`, whose count is not atomic, cannot. `Arc` shares a read-only value between threads, and `( Locked T )` a value they change under a lock. See [Concurrency](./concurrency).
+The same rules hold across threads. A value that crosses to another thread must be `Send`, so an `Rc`, whose count is not atomic, cannot. `Arc` shares a read-only value between threads, and `( Locked T )` a value they change under a lock. See [Concurrency](./concurrency.mdx).
 
 ## Next
 
-- [Concurrency](./concurrency)
-- [Common pitfalls](./common-pitfalls)
+- [Concurrency](./concurrency.mdx)
+- [Common pitfalls](./common-pitfalls.mdx)

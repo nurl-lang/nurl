@@ -36,15 +36,23 @@ Write ``( nurl_print `hello` )``.
 
 ## Binary operators take exactly two operands
 
-`& a b c` is not a three-way AND: it is `& a b` followed by a stray `c`. Write `& a & b c`. See [Control flow](./control-flow#binary-operators-take-two-operands).
+`& a b c` is not a three-way AND: it is `& a b` followed by a stray `c`. Write `& a & b c`. See [Control flow](./control-flow.mdx#binary-operators-take-two-operands).
 
 ## A struct parameter is a copy
 
-A function that writes a field of a struct parameter changes its own copy, not the caller's value. Declare the parameter `inout` to change the caller's value. See [Memory and ownership](./memory-and-ownership#parameter-conventions).
+A struct parameter arrives by value. A write to one of its fields changes the function's own copy, not the caller's struct, and the compiler warns:
+
+```nurl expect-warning="is not visible to the caller"
+: Point { i x  i y }
+
+@ move_right Point p → v { = . p x + . p x 1 }      // the caller's Point is unchanged
+```
+
+Declare the parameter `inout` to change the caller's value, or copy it into a mutable local (`: ~ Point q p`) to change a copy. See [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions).
 
 ## A defer runs when the function returns
 
-`; { … }` runs at the end of the function, not at the end of the block or loop body it is written in. A defer in a loop runs once. See [Control flow](./control-flow#defer-).
+`; { … }` runs at the end of the function, not at the end of the block or loop body it is written in. A defer in a loop runs once. See [Control flow](./control-flow.mdx#defer-).
 
 ## A closure that changes a capture cannot leave its frame
 
@@ -71,7 +79,7 @@ $ `stdlib/std/thread.nu`
 : !Thread ThreadErr t ( thread_spawn \ → v { ( nurl_println_int ( rc_get [i] shared ) ) } )
 ```
 
-Use `( Arc T )` for a read-only value shared between threads, and `( Locked T )` for one they change. See [Concurrency](./concurrency).
+Use `( Arc T )` for a read-only value shared between threads, and `( Locked T )` for one they change. See [Concurrency](./concurrency.mdx).
 
 ## Import paths start at the importing file
 
@@ -79,5 +87,5 @@ Use `( Arc T )` for a read-only value shared between threads, and `( Locked T )`
 
 ## Next
 
-- [Cheat sheet](./cheat-sheet)
+- [Cheat sheet](./cheat-sheet.mdx)
 - [`docs/LIMITATIONS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/LIMITATIONS.md) — what the compiler does not do.

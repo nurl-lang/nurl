@@ -4,7 +4,7 @@ description: OS threads, the fiber runtime, and channels.
 icon: Cpu
 ---
 
-NURL has two concurrency models: OS threads, and an M:N fiber runtime for I/O-heavy programs. Both use the same channel type, and the ownership rules of [Memory and ownership](./memory-and-ownership) hold across both.
+NURL has two concurrency models: OS threads, and an M:N fiber runtime for I/O-heavy programs. Both use the same channel type, and the ownership rules of [Memory and ownership](./memory-and-ownership.mdx) hold across both.
 
 ## Threads
 
@@ -132,5 +132,5 @@ Without a `_` arm, a select waits until some channel has a value or is closed. W
 
 ## Next
 
-- [Common pitfalls](./common-pitfalls)
-- [Networking](./networking) — the socket layer that runs on fibers.
+- [Common pitfalls](./common-pitfalls.mdx)
+- [Networking](./networking.mdx) — the socket layer that runs on fibers.

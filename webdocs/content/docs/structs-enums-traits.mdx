@@ -29,7 +29,7 @@ The normative rules are in [spec §4.7–§4.9](https://github.com/nurl-lang/nur
 }
 ```
 
-A struct parameter is passed by value: the function receives a copy, and its writes do not reach the caller. A parameter declared `inout` writes through to the caller's binding; see [Memory and ownership](./memory-and-ownership#parameter-conventions).
+A struct parameter arrives by value: the function receives a copy, a write to one of its fields changes only that copy, and the compiler warns about such a write. A parameter declared `inout` writes through to the caller's binding; see [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions). A handle the struct holds, such as a `Vec` field, is shared with the caller's struct, so a change to what it holds (`vec_push`) is seen by the caller.
 
 ### Sealed structs: `raw :`
 
@@ -46,7 +46,7 @@ raw : Counter { i hits }
 
 ## Enums
 
-`: | Name { … }` declares an enum. Each variant is a name followed by zero or more payload types. `@ Name { Variant payload… }` builds a value; `??` matches it (see [Control flow](./control-flow#match-)). An enum that contains itself does so through a container, such as a `Box` or a `Vec`:
+`: | Name { … }` declares an enum. Each variant is a name followed by zero or more payload types. `@ Name { Variant payload… }` builds a value; `??` matches it (see [Control flow](./control-flow.mdx#match-)). An enum that contains itself does so through a container, such as a `Box` or a `Vec`:
 
 ```nurl
 $ `stdlib/core/box.nu`
@@ -74,7 +74,7 @@ $ `stdlib/core/box.nu`
 }
 ```
 
-`?T` and `!T E` are enums too; see [Error handling](./error-handling).
+`?T` and `!T E` are enums too; see [Error handling](./error-handling.mdx).
 
 ## Generics
 
@@ -188,5 +188,5 @@ A trait can be used this way only if each of its methods can be called on a boxe
 
 ## Next
 
-- [Error handling](./error-handling) — `?T` and `!T E`.
-- [Memory and ownership](./memory-and-ownership) — who owns a struct's fields and an enum's payloads.
+- [Error handling](./error-handling.mdx) — `?T` and `!T E`.
+- [Memory and ownership](./memory-and-ownership.mdx) — who owns a struct's fields and an enum's payloads.

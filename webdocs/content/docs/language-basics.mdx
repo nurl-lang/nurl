@@ -65,13 +65,13 @@ There are also sized integers (`i8` `i16` `i32` `i64` `u16` `u32` `u64`), a 32-b
 
 | Type | Meaning | Page |
 |---|---|---|
-| `?T` | an optional `T` | [Error handling](./error-handling) |
-| `!T E` | a result: a `T` or an error `E` | [Error handling](./error-handling) |
-| `[T` | a slice of `T` | [Control flow](./control-flow#foreach) |
-| `( @ R P… )` | a closure taking `P…` and returning `R` | [Structs, enums, and traits](./structs-enums-traits#generics) |
-| `( Name T… )` | a generic struct applied to types | [Structs, enums, and traits](./structs-enums-traits#generics) |
-| `%Trait` | a trait object | [Structs, enums, and traits](./structs-enums-traits#dynamic-dispatch-trait-objects) |
-| `*T` | a raw pointer, used only in `unsafe` code | [Memory and ownership](./memory-and-ownership#what-is-released-by-hand) |
+| `?T` | an optional `T` | [Error handling](./error-handling.mdx) |
+| `!T E` | a result: a `T` or an error `E` | [Error handling](./error-handling.mdx) |
+| `[T` | a slice of `T` | [Control flow](./control-flow.mdx#foreach) |
+| `( @ R P… )` | a closure taking `P…` and returning `R` | [Structs, enums, and traits](./structs-enums-traits.mdx#generics) |
+| `( Name T… )` | a generic struct applied to types | [Structs, enums, and traits](./structs-enums-traits.mdx#generics) |
+| `%Trait` | a trait object | [Structs, enums, and traits](./structs-enums-traits.mdx#dynamic-dispatch-trait-objects) |
+| `*T` | a raw pointer, used only in `unsafe` code | [Memory and ownership](./memory-and-ownership.mdx#what-is-released-by-hand) |
 
 There are no implicit conversions between types. A change of width or sign is an explicit cast with `#` (see [Casts and sizeof](#casts-and-sizeof)).
 
@@ -193,5 +193,5 @@ The path is looked up relative to the importing file first, then the current wor
 
 ## Next
 
-- [Control flow and pattern matching](./control-flow)
-- [Structs, enums, and traits](./structs-enums-traits)
+- [Control flow and pattern matching](./control-flow.mdx)
+- [Structs, enums, and traits](./structs-enums-traits.mdx)

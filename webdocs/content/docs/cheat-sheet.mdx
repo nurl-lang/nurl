@@ -143,7 +143,7 @@ pub inline @ twice i n → i { ^ * n 2 }
 | `match_expr` | `?? expr { ( pattern match_payload* guard? → expr )* }` |
 | `pattern` | `IDENT`, `T`, `F`, `_`, or `IDENT ( \| IDENT )+` |
 | `match_payload`, `guard` | `IDENT` or `INT`; `? expr` |
-| `select_expr` | `?? { ( [ type ] expr → IDENT block )* ( _ → block )? }` ([Concurrency](./concurrency#channel-select)) |
+| `select_expr` | `?? { ( [ type ] expr → IDENT block )* ( _ → block )? }` ([Concurrency](./concurrency.mdx#channel-select)) |
 
 `&` and `|` are logical on `b` (short-circuit) and bitwise on integers; `&&` and `||` take `b` only. Each binary operator takes two operands: `& a & b c` is a and b and c. `^` alone is return; XOR is `^^`.
 
@@ -181,5 +181,5 @@ pub inline @ twice i n → i { ^ * n 2 }
 
 ## Pages
 
-- [Language basics](./language-basics), [Control flow](./control-flow), [Structs, enums, and traits](./structs-enums-traits), [Error handling](./error-handling), [Memory and ownership](./memory-and-ownership), [Concurrency](./concurrency).
+- [Language basics](./language-basics.mdx), [Control flow](./control-flow.mdx), [Structs, enums, and traits](./structs-enums-traits.mdx), [Error handling](./error-handling.mdx), [Memory and ownership](./memory-and-ownership.mdx), [Concurrency](./concurrency.mdx).
 - The language reference: [`docs/spec.md`](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md).

@@ -6,7 +6,7 @@ icon: GraduationCap
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-This tutorial builds a `wc`-style tool that counts the lines, words and bytes of a file, and introduces each piece of syntax where it first appears. [Install NURL](./install) first. The finished program is [`examples/wordcount.nu`](https://github.com/nurl-lang/nurl/blob/main/examples/wordcount.nu) in the repository.
+This tutorial builds a `wc`-style tool that counts the lines, words and bytes of a file, and introduces each piece of syntax where it first appears. [Install NURL](./install.mdx) first. The finished program is [`examples/wordcount.nu`](https://github.com/nurl-lang/nurl/blob/main/examples/wordcount.nu) in the repository.
 
 <Steps>
 <Step>
@@ -28,7 +28,7 @@ $ `stdlib/core/slice.nu`
 
 `$` imports another source file. `stdlib/core/string.nu` provides `nurl_str_len`, and `stdlib/core/slice.nu` the byte view the scan below reads through.
 
-`: Stats { … }` declares a struct with three fields of type `i`, the 64-bit signed integer. A field is written type first, then name. See [Structs, enums, and traits](./structs-enums-traits).
+`: Stats { … }` declares a struct with three fields of type `i`, the 64-bit signed integer. A field is written type first, then name. See [Structs, enums, and traits](./structs-enums-traits.mdx).
 
 </Step>
 <Step>
@@ -80,9 +80,9 @@ $ `stdlib/core/slice.nu`
 ```
 
 - `@ count_stats s text → Stats { … }` declares a function: its name, its parameters as type-name pairs (`s` is a string), `→` and the return type. `^` returns a value.
-- Every operator comes before its operands: `+ lines 1` is `lines + 1`, `== ch 10` is `ch == 10`. Calls are parenthesized, function name first: `( nurl_str_len text )`. See [Language basics](./language-basics).
+- Every operator comes before its operands: `+ lines 1` is `lines + 1`, `== ch 10` is `ch == 10`. Calls are parenthesized, function name first: `( nurl_str_len text )`. See [Language basics](./language-basics.mdx).
 - `:` declares a binding. `: i len …` is immutable; `: ~ i lines 0` is mutable, and `=` assigns it a new value.
-- `~ < idx len { … }` is a while loop. `? cond { … } { … }` chooses between two blocks; `{}` is an empty one. See [Control flow](./control-flow).
+- `~ < idx len { … }` is a while loop. `? cond { … } { … }` chooses between two blocks; `{}` is an empty one. See [Control flow](./control-flow.mdx).
 - `slice_of_str` measures the string once and returns a view of its bytes. `slice_byte` reads the byte at an index in constant time, and returns 0 outside the view.
 - `10`, `32`, `9` and `13` are the byte values of newline, space, tab and carriage return. NURL has no character literals.
 - `|` and `&` take exactly two operands, so a three-way OR is two `|`: `| == ch 32 | == ch 9 == ch 13`.
@@ -131,7 +131,7 @@ String literals are written between backticks. `. st lines` reads the field `lin
 
 `main` returns the process's exit code. `nurl_argv_count` and `nurl_argv_get` read the command line; argument 0 is the program's name. `nurl_read_file` returns the whole file as a string; when the file cannot be opened, it prints an error and exits the process with status 1.
 
-`content` owns the string `nurl_read_file` allocated, and the compiler releases it when `main` returns. `text_v` in `count_stats` is a view of that string: it owns nothing, and the borrow checker makes sure the string outlives it. [Memory and ownership](./memory-and-ownership) explains the rules.
+`content` owns the string `nurl_read_file` allocated, and the compiler releases it when `main` returns. `text_v` in `count_stats` is a view of that string: it owns nothing, and the borrow checker makes sure the string outlives it. [Memory and ownership](./memory-and-ownership.mdx) explains the rules.
 
 </Step>
 <Step>
@@ -143,12 +143,12 @@ nurl wc.nu          # ./nurl.sh wc.nu in a source checkout
 ./wc wc.nu
 ```
 
-The program counts its own source. [Compiling and running](./compiling-and-running) explains what `nurl` does.
+The program counts its own source. [Compiling and running](./compiling-and-running.mdx) explains what `nurl` does.
 
 </Step>
 </Steps>
 
 ## Next
 
-- [Next steps](./next-steps) — the Language pages in reading order.
+- [Next steps](./next-steps.mdx) — the Language pages in reading order.
 - [`examples/`](https://github.com/nurl-lang/nurl/tree/main/examples) — more programs.
