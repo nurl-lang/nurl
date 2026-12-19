@@ -132,7 +132,10 @@ Request fields, all optional except the text and voice: `nfe_steps` (32),
 override `nfe_steps`, `cfg_strength`, `sway_sampling_coef`, `speed`,
 `cross_fade_duration`, `seed`, `target_rms` and the quality-gate fields
 below; `model_id`, `output_format` and `mp3_bitrate` apply to the whole
-request. Input k's default seed is the request's seed + k.
+request. The defaults above are the request's; an input inherits the
+request's values for what its `voice_settings` leaves out (except the one
+`max_wer` case under Limits), and input k's default seed is the
+request's seed + k.
 
 `output_format` is `wav` (default), `mp3` (MPEG-2 Layer III at 24 kHz,
 encoded by the `audio` package) or `pcm` (signed 16-bit little-endian
