@@ -114,14 +114,16 @@ pushing (`./build.sh` builds `build/nurlfmt`; on Windows, run
 outside `bench/` that `nurlfmt --check` does not accept.
 
 `./build.sh` sets `core.hooksPath` to `.githooks`. Its pre-commit hook
-formats a fully staged `.nu` file and re-stages it. A partially staged
-file that is not canonical blocks the commit; the hook does not rewrite
-it, because staging the result would stage the unstaged edits too.
-Format the staged version on its own: `git stash push --keep-index`
-(the working tree then holds only what is staged), `build/nurlfmt --write
-<file>`, `git add <file>`, commit, then `git stash pop` to bring the
-unstaged edits back. The hook
-skips `bench/`, does nothing while `build/nurlfmt` is not built, and
+formats a fully staged `.nu` file and re-stages it. For a file with
+unstaged edits it does not rewrite anything (staging the result would
+stage those edits too); it checks the working-tree file and blocks the
+commit when that is not canonical. It does not check the staged version
+itself, so a canonical working tree can hide a staged version CI will
+reject. To commit a partially staged file, format the staged version on
+its own: `git stash push --keep-index` (the working tree then holds only
+what is staged), `build/nurlfmt --write <file>`, `git add <file>`,
+commit, then `git stash pop` to bring the unstaged edits back. The hook
+skips `bench/` and does nothing while `build/nurlfmt` is not built;
 `git commit --no-verify` bypasses it once. The format:
 [`docs/FORMAT.md`](docs/FORMAT.md).
 
