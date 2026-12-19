@@ -48,7 +48,8 @@ $ `deps/http-client/src/http_client.nu`
 ## Configuration
 
 Defaults: certificates verified, redirects followed (at most 10), a 30 s
-read/write deadline on HTTP/1.1 and HTTP/3 connections, bodies decoded, no
+timeout (per read and write on HTTP/1.1; for the whole response on HTTP/3,
+which then retries the request over TCP), bodies decoded, no
 body cap, user agent `nurl-http-client/0.1`, HTTP/3 after `Alt-Svc`, TLS
 session resumption off, the kernel's dialer.
 
@@ -60,7 +61,7 @@ $ `deps/http-client/src/http_client.nu`
 : HttpClient c ( http_client_new )
 ( http_client_set_verify c F )          // pinned / self-signed / test servers
 ( http_client_set_h3 c 1 )              // QUIC first (0: after Alt-Svc — default; 2: never)
-( http_client_set_timeout c 5000 )      // per read/write deadline on HTTP/1.1 and HTTP/3, ms (0 = none)
+( http_client_set_timeout c 5000 )      // ms; 0 = none on HTTP/1.1, 10 s handshake / 60 s response on HTTP/3
 ( http_client_set_follow c F )          // hand a 3xx back instead of following it
 ( http_client_set_max_redirects c 3 )
 ( http_client_set_decompress c F )       // leave bodies as the wire carried them

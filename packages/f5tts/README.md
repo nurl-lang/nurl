@@ -169,7 +169,7 @@ accepted per input in `voice_settings`:
 | field | meaning |
 |---|---|
 | `whisper_retry` | further attempts at a chunk whose word error rate is over the limit (0 generates once) |
-| `max_wer` | the word error rate a chunk must stay under; 0.15 when `whisper_retry` is set, else 1.0 (no check) |
+| `max_wer` | the word error rate a chunk must stay under; 0.15 when `whisper_retry` is above 0, else 1.0 (no check) |
 | `splitfail` | after N failed attempts, generate the line one sentence at a time and keep the better result (0 = never) |
 
 A retry regenerates the failing chunk from a different seed, and the best
@@ -221,6 +221,9 @@ Output samples are mono at 24 kHz.
 - No ogg output.
 - One model loaded at a time; switching with `model_id` reloads.
 - The quality gate's number spelling is Finnish.
+- In `/dialogue`, an input that has a `voice_settings` object but no
+  `max_wer` in it, with `whisper_retry` above 0, gets `max_wer` 0.15 when
+  the inherited value is 1.0 or more; `/tts` keeps the request's value.
 
 ## Tests
 

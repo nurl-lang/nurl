@@ -137,9 +137,11 @@ launching on a wrong shape. These refuse `GK_I64` outputs:
 `gkd_batchnorm`, `gkd_layernorm`, `gkd_leakyrelu`, `gkd_clip`, `gkd_erf`,
 the attention kernels, `gkd_softmax_ax`, `gkd_resize_bilinear`,
 `gkd_reducel2` and `gkd_eos_gather`; `gkd_rope2d` / `gkd_rope3d` take
-`GK_F32` data. Indices are `GK_I64`: the index operand of `gkd_gather`,
-`gkd_scatter` and `gkd_eos_gather`, the positions of the RoPE kernels, and
-`gkd_argmax`'s output.
+`GK_F32` data. `GK_I64` holds indices and token ids: the index operand of
+`gkd_gather` and `gkd_scatter`, the positions of the RoPE kernels,
+`gkd_argmax`'s output, and the `[B, L]` token ids of `gkd_eos_gather`,
+which selects from `[B, L, D]` features each row's features at the
+position of its largest token id (CLIP's end-of-sequence read-out).
 
 | family | kernels |
 |---|---|
@@ -150,7 +152,7 @@ the attention kernels, `gkd_softmax_ax`, `gkd_resize_bilinear`,
 | normalisation | `gkd_batchnorm`, `gkd_layernorm`, `gkd_softmax_rows`, `gkd_softmax_ax` |
 | attention | `gkd_attention`, `gkd_attention_masked`, `gkd_attention_batch`, `gkd_attention_ok`, `gkd_rope2d`, `gkd_rope3d` |
 | shape | `gkd_perm` (N-D transpose), `gkd_slice_ax`, `gkd_copy_ax` (concat), `gkd_expandlast`, `gkd_resize_nn`, `gkd_resize_bilinear` (both corner conventions) |
-| indexing | `gkd_gather`, `gkd_scatter` (ONNX index semantics), `gkd_argmax`, `gkd_eos_gather` |
+| indexing | `gkd_gather`, `gkd_scatter` (ONNX index semantics), `gkd_argmax`, `gkd_eos_gather` (see above) |
 | reduction | `gkd_sum`, `gkd_reducel2` |
 
 `gkd_attention` is fused scaled-dot-product attention,

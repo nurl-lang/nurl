@@ -203,7 +203,7 @@ concurrent processes are safe.
 
 | variable | effect |
 |---|---|
-| `NURL_GPU` | `cpu`, `static` or `webgpu` forces that backend; `cuda` keeps CUDA on a device without NVRTC (without a device the CPU backend is still chosen) |
+| `NURL_GPU` | `cpu`, `static` or `webgpu` forces that backend, after `gpu_force_webgpu` / `gpu_force_static` (a program's call takes precedence; the order is WebGPU, static, CPU); `cuda` keeps CUDA on a device without NVRTC (without a device the CPU backend is still chosen) |
 | `NURL_GPU_DEVICE` | the ordinal `gpu_best_device` returns |
 | `NURL_GPU_CACHE` | the kernel cache directory; `off` disables the cache |
 | `NURL_GPU_DUMP` | a directory: every CUDA kernel's source is written there as `<name>.<hash>.cu` |
