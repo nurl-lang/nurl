@@ -1895,8 +1895,10 @@ to `void`, which the enclosing return/let then flags.
 Pattern match on enum, `?T`, or `!T E`. Each arm is
 `variant_or_pattern payload* → result`. Exhaustiveness is checked at
 compile time: every variant MUST be covered, or a `_` wildcard arm
-MUST be present. Duplicate arms (without literal constraints) are
-rejected.
+MUST be present. An arm for a variant that an earlier unconditional arm
+(no literal constraint, no guard) already covers is rejected, so
+constrained and guarded arms for a variant precede its unconditional
+arm.
 
 Every arm that reaches the end of a value-producing match must produce
 a value. A match with a fallthrough arm that produces no value can

@@ -765,8 +765,10 @@ cast_expr = '#' type expr [ INT ] ;
    Exhaustiveness is checked at compile time: every variant must be
    covered OR a '_' wildcard arm must be present. An option and a result
    each have two tag values, 'T' and 'F', which the arms must cover.
-   Duplicate variant arms (without literal constraints or guards) are
-   rejected at compile time.
+   An arm for a variant that an earlier unconditional arm (no literal
+   constraint, no guard) already covers is rejected at compile time, so
+   constrained and guarded arms for a variant precede its unconditional
+   arm.
    Literal-constrained arms (e.g. `Ok 200 → …`) do NOT satisfy
    exhaustiveness on their own — a catch-all arm for the same variant is
    still required.
