@@ -305,7 +305,7 @@ anomaly forecast <model> [--horizon H]  the next H values per watched feature
 anomaly backtest <model> [--horizon H] [--points N]   forecast accuracy against naive baselines
 anomaly calibrate <model> [--last S|all] [--from T] [--to T]
 anomaly finetune <model> [--rate R] [--last S|all|own] [-n|--dry-run]
-anomaly reset <model>                   drop data and trained versions, keep the name
+anomaly reset <model>                   drop points, forests, forecast and labels; keep the name and the autoencoder
 anomaly rm <model>                      delete the model
 anomaly ls                              list models
 anomaly info <model>                    print the metadata

@@ -21,8 +21,8 @@
 // The autoencoder is trained explicitly (CLI `anomaly train-ae`, HTTP POST
 // /train/autoencoder/<model>). A trained one is retrained with the forests
 // when the model's `schedule.autoencoder` is set or when it is stale (its
-// input names features the current encoding does not make); it stays
-// until the model is reset.
+// input names features the current encoding does not make). A reset
+// keeps it; deleting the model removes it.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`

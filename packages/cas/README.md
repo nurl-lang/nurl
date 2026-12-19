@@ -96,8 +96,9 @@ cas verify <hash>                    verify a blob, or a manifest and every obje
 ```
 
 Options: `--store DIR` (`-s`), `--output FILE` (`-o`), `--help` (`-h`),
-`--version`. Exit codes: `0` success, `1` an operation failed, `2` a usage
-error.
+`--version`. Exit codes: `0` success; `1` an operation failed (a missing operand,
+such as `cas get` without a hash, fails this way); `2` an option error, no
+command, or an unknown command.
 
 ## API
 

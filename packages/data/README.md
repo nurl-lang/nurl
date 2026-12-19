@@ -67,7 +67,7 @@ memory it is two flat vectors, `x` (`n·d`) and `y` (`n·l`), row-major.
 | `( dl_next dl bx by )` | `i`: the next batch's row count, 0 at the end of the epoch. When it returns a batch it first clears `bx` / `by` and fills them; on 0 they keep their previous contents |
 | `( dl_reset dl seed )` | rewinds and reshuffles for the next epoch |
 | `( dl_num_batches dl )` | `i`: batches per epoch |
-| `( dl_last_rows dl )` | `i`: the row count of the last batch |
+| `( dl_last_rows dl )` | `i`: the row count the most recent `dl_next` returned (0 after the end of the epoch or a dropped last batch) |
 | `( data_save_ndf path ds )` | `!v String`: writes `ds` as an `.ndf` file |
 | `( ndf_open path )` | `!NdfStream String` |
 | `( ndf_n st )`, `( ndf_d st )`, `( ndf_l st )` | `i`: the dimensions from the header |

@@ -149,8 +149,9 @@ are optional early releases.
 **WAV.** The reader walks the RIFF chunks with a bounded cursor. A chunk size
 that runs past the end of the file, a `data` chunk longer than the bytes
 after it, a sample rate or channel count of 0, an unsupported bit depth or a
-truncated header is an error, and no allocation is sized from a header
-field. Supported: 8-bit unsigned, 16/24/32-bit signed PCM, 32/64-bit IEEE
+truncated header is an error. The sample buffer is sized from the `data`
+chunk's length only after that length is checked against the bytes in the
+file, so no allocation exceeds what the file holds. Supported: 8-bit unsigned, 16/24/32-bit signed PCM, 32/64-bit IEEE
 float, plain or `WAVE_FORMAT_EXTENSIBLE`.
 
 **Resampling** uses a Hann-windowed sinc kernel band-limited to the lower of

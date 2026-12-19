@@ -36,7 +36,7 @@ Points and models:
 | `POST /models/dynamic/<m>/fork` | a new model trained on a window of this one's history: `{"name": "llm_…", "from", "to", "last", "fields": […], "rate"}`; the target must not exist |
 | `POST /models/dynamic/<m>/import` | import a file of history (below) |
 | `POST /models/dynamic/<m>/claim` | adopt an unclaimed model into the caller's organisation |
-| `POST /models/dynamic/<m>/reset` | drop data and trained versions, keep the name |
+| `POST /models/dynamic/<m>/reset` | drop the points, forests, forecast and labels; keep the name, the configuration and a trained autoencoder |
 | `DELETE\|GET /delete_model/<m>` | delete the model |
 
 Organisation, files, analyses and sources:

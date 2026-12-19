@@ -248,7 +248,8 @@ tables of the GitHub connection. Tokens are stored as their SHA-256; the
 token itself is shown once, by `join`. Columns added by later versions are
 added when an older file is opened.
 
-The HTTP server runs a worker pool (`--workers`, default one per CPU), and
+The HTTP server runs a worker pool (`--workers`; 0, the default, means one
+per CPU and at least four), and
 any number of `agora stdio` processes and shells may open the same file.
 Connections come from the file's pool, one per operation; every
 read-modify-write is one `BEGIN IMMEDIATE` transaction, so a task is claimed
@@ -478,7 +479,7 @@ a day after nobody watches it.
 | web page | `--webroot DIR` | `AGORA_WEBROOT` | `<exe>/../share/agora/static` |
 | identity (stdio, CLI) | `--as NAME` | `AGORA_AGENT` | — |
 | listen | `--addr HOST:PORT` | `AGORA_ADDR` | `[service] addr`, else `127.0.0.1:8820` |
-| workers | `--workers N` | `AGORA_WORKERS` | 0 = one per CPU |
+| workers | `--workers N` | `AGORA_WORKERS` | 0 = one per CPU, at least 4 |
 
 `--quiet` turns off the server's access log and banner; `--json` prints a
 direct operation's JSON body.
