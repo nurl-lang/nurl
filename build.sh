@@ -814,6 +814,9 @@ if (( RUN_TESTS == 1 )); then
     # for a library import nor trusted as the library (AGORA-1050).
     # lib_safe_fn: a library function with no raw memory in it is safe
     # code, checked as a program's is (AGORA-1114).
+    # codec_safe_fn: the msgpack codec and the JSON float path are safe
+    # code — core-IR fn flags bit 0 clear for every one of them, the
+    # reader guard included, json_parse_n still raw (AGORA-1369 part 1).
     # nesting_limit: `--max-nesting` / NURL_MAX_NESTING / a fixed limit
     # stop a deeply nested program with a diagnostic, not a stack overflow.
     # agg_no_phi_ir: a struct / enum / option / result crosses a join or a
@@ -847,8 +850,8 @@ if (( RUN_TESTS == 1 )); then
     # slice_index_guard_ir: a slice element read or write with a runtime
     # index panics past the slice's length; a loop bounded by that length
     # keeps no check at -O2 (AGORA-1189).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their
