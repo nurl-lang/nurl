@@ -5466,6 +5466,43 @@ if "$C" report "$FM/fm.cert" > "$R/fm.md" 2> /dev/null && grep -qF -- '- **F.mod
     ok "a bundle with --model reports F.model proved"
 else bad "a bundle with --model reports F.model proved"; fi
 
+echo "== 6. the architecture map and graph.json (AGORA-1012, level 2)"
+G="$TMP/graph"; mkdir -p "$G"
+TB="$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert"
+# graph.json: two runs give the same bytes, it is valid JSON of the
+# schema's name, and every function the manifest's coverage lists is in it
+if "$C" report "$B" --graph "$G/a.json" > /dev/null 2>&1 && "$C" report "$B" --graph "$G/b.json" > /dev/null 2>&1 && cmp -s "$G/a.json" "$G/b.json" \
+    && python3 - "$B/manifest.json" "$G/a.json" <<'EOF4'
+import json, sys
+m = json.load(open(sys.argv[1]))
+g = json.load(open(sys.argv[2]))
+if g.get("schema") != "nurl-cert-graph/1":
+    print("        schema is", g.get("schema")); sys.exit(1)
+names = {f["name"] for f in g.get("functions", [])}
+missing = [f["name"] for f in m["coverage"]["functions"] if f["name"] not in names]
+if missing:
+    print("        coverage functions missing from graph.json:", missing)
+sys.exit(1 if missing else 0)
+EOF4
+then ok "graph.json: deterministic, nurl-cert-graph/1, every coverage function in it"
+else bad "graph.json: deterministic, nurl-cert-graph/1, every coverage function in it"; fi
+# the report carries the map as a Mermaid fence, both languages
+if "$C" report "$B" > "$G/map.md" 2> /dev/null && grep -q '^## Architecture map$' "$G/map.md" \
+    && grep -q '^## Arkkitehtuurikartta$' "$G/map.md" && grep -q '```mermaid' "$G/map.md" && grep -q 'flowchart' "$G/map.md"; then
+    ok "the report carries the Mermaid architecture map, both languages"
+else bad "the report carries the Mermaid architecture map, both languages"; fi
+# a threaded bundle: graph.json records its spawns
+if "$C" report "$TB" --graph "$G/t.json" > /dev/null 2>&1 && python3 - "$G/t.json" <<'EOF5'
+import json, sys
+g = json.load(open(sys.argv[1]))
+sp = g.get("spawns") or []
+if not sp:
+    print("        no spawns in the graph.json of a threaded bundle")
+sys.exit(1 if not sp else 0)
+EOF5
+then ok "a threaded bundle's graph.json records its spawns"
+else bad "a threaded bundle's graph.json records its spawns"; fi
+
 echo
 echo "nurl-cert: $pass passed, $fail failed"
 [ "$fail" = 0 ]
