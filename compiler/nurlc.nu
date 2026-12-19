@@ -256,6 +256,15 @@ $ `stdlib/core/mem.nu`
 // which reads the same field off the source - at its own line and column,
 // under per-declaration recovery (__die_if_unknown_generic; AGORA-1367)
 : ~ b g_layout_reading F
+// 1 once every named layout is read (read_type_layouts): an answer about a
+// type's fields may be kept from then on (__type_needs_drop).
+: ~ i g_layouts_final 0
+// (AGORA-1371) Every name a generic declares as a type parameter - a
+// generic function's, a generic struct's or enum's, a trait's - as each
+// is read: outside the template text that declares one, a name spelled
+// like a type parameter that no declaration binds is an unknown type
+// (__tparam_declared_somewhere).
+: ~ i g_all_tparams 0
 : i CT_CODE 0  // the function's statements, as words (CO_* / RV_*)
 : i CT_VARS 1  // its variables, CORE_VW words each: name, type, kind, depth, flags, line, value block
 : i CT_PL 2  // its places, 3 words each: variable (-1: a global), parent place (-1: a root), path element
@@ -1942,6 +1951,54 @@ unsafe @ __strip_spaces s t → s {
 
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
+// (AGORA-1371) A name spelled like a type parameter (`Q`, `T2`) that no
+// struct or enum declares and no generic declares as a parameter: an
+// unknown type. Taken for a still-abstract parameter, `( Vec Q )` was never
+// checked or made, and the module referenced a type nothing defines.
+@ __die_unknown_tparam_like i lex s name i tline i tcol → v {
+    : s hint ( __import_hint name T )
+    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown type '` name `' — no struct or enum named '` ( nurl_str_cat4 name `' is declared, and no generic declares a type parameter of that name` ? != 0 ( nurl_str_len hint ) ( nurl_str_cat `.` hint ) ` (a typo, or a missing '$' import?)` `` ) ) )
+}
+
+// (AGORA-1371) Each named type `%X` in the LLVM type `lty` that is
+// spelled like a type parameter, declared as no type and as no generic's
+// parameter: an unknown type, refused as a bare one is.
+@ __check_lty_tparams i lex s lty i tline i tcol → v {
+    ? | g_layout_reading == 0 g_layouts_final { ^ } {}
+    : ( Slice u ) bv ( slice_of_str lty )
+    : i n ( slice_len [u] bv )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte bv k ) 37 {
+            : ~ i e + k 1
+            ~ & < e n ( __is_ident_char ( slice_byte bv e ) ) { = e + e 1 }
+            : s nm ( nurl_str_slice lty + k 1 - - e k 1 )
+            ? & ( __ta_unbound nm ) ! ( __tparam_declared_somewhere nm ) { ( __die_unknown_tparam_like lex nm tline tcol ) } {}
+            = k e
+        } { = k + k 1 }
+    }
+}
+
+// (AGORA-1371) Note each word of a generic's type-parameter list.
+@ __note_tparams s list → v {
+    ? == 0 ( nurl_str_len list ) { ^ } {}
+    ? == g_all_tparams 0 { = g_all_tparams ( nurl_sym_new ) } {}
+    : ~ s rest ( nurl_str_cat list `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ( nurl_sym_def g_all_tparams w `1` )
+    }
+}
+
+// Is `name` a type parameter some generic of the program declares? Asked
+// once every declaration's header is read (g_layouts_final): before
+// that, a template's own text may come first.
+@ __tparam_declared_somewhere s name → b {
+    ? == 0 g_layouts_final { ^ T } {}
+    ? == g_all_tparams 0 { ^ F } {}
+    ^ != 0 ( nurl_sym_len g_all_tparams name )
+}
+
 @ parse_type_paren i lex → s {
     : i __pt_at ( nurl_lex_cur_start lex )
     // (where the application starts, its `(`: an unknown generic is
@@ -2029,6 +2086,10 @@ unsafe @ __strip_spaces s t → s {
                 // __clo_slug.)
                 ? | | | == ta_tt TT_LPAREN == ta_tt TT_PERCENT == ta_tt TT_QUEST | == ta_tt TT_QUESTQUEST == ta_tt TT_STAR
                 { : s ta_lty ( parse_type lex )
+                    // (AGORA-1371: the parameter-shaped names inside a
+                    // compound argument - `*Q`, `?Q`, `( Box Q )` - are judged
+                    // as a bare one is)
+                    ( __check_lty_tparams lex ta_lty __pt_line __pt_col )
                     = ta_count + ta_count 1
                     = mangle_sfx ( nurl_str_cat mangle_sfx
                     ( nurl_str_cat `__` ( mangle_type ta_lty ) ) ) }
@@ -2040,7 +2101,13 @@ unsafe @ __strip_spaces s t → s {
                         // (still a type parameter, or a declared type
                         // spelled like one — `: P { … }`: the names in scope
                         // tell, as ensure_struct_instantiated asks them)
-                        ? ( __ta_unbound ta ) { = unbound_arg T } {}
+                        ? ( __ta_unbound ta ) {
+                            = unbound_arg T
+                            // (AGORA-1371: …and outside a template's own text a
+                            // name no generic declares as a parameter binds
+                            // nothing: an unknown type, not an abstract one)
+                            ? & ! g_layout_reading ! ( __tparam_declared_somewhere ta ) { ( __die_unknown_tparam_like lex ta __pt_line __pt_col ) } {}
+                        } {}
                     } {}
                     = ta_count + ta_count 1
                     = mangle_sfx ( nurl_str_cat mangle_sfx
@@ -2643,9 +2710,6 @@ unsafe @ agg_field_count i syms s ot → i {
 // stale — as it does __type_needs_drop's.
 : ~ i g_hud_pmemo 0
 : ~ i g_drop_gen 0
-// 1 once every named layout is read (read_type_layouts): an answer about a
-// type's fields may be kept from then on (__type_needs_drop).
-: ~ i g_layouts_final 0
 : ~ i g_noaddr_depth 0  // how deep __ty_no_address is in the named types of one question
 : ~ s g_noaddr_stamp ``  // that question's visited set (__seen_begin)
 : ~ s g_noaddr_vis ``  // the named types it met, kept as yes when its answer is yes
@@ -108148,6 +108212,7 @@ unsafe @ __tb_pad i lex i nl → v {
         ( nurl_lex_advance lex )
         = tparams ? == 0 ( nurl_str_len tparams ) ( nurl_str_cat tp `` )
         ( nurl_str_cat tparams ( nurl_str_cat ` ` tp ) )
+        ( __note_tparams tp )
         // Optional trait bound `A: Ord`. Recorded per-tparam; checked at
         // each instantiation (the dispatch itself already works through
         // monomorphisation — the bound turns a missing impl from a
@@ -108520,7 +108585,9 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                     {} }
                 {} }
             { ? != 0 ( nurl_str_len name )
-                { ? ( is_tparam_like name ) {}
+                { ? ( is_tparam_like name ) {
+                        ? & & ! g_layout_reading ! ( __tparam_declared_somewhere name ) ( is_abstract_tparam syms name ) { ( __die_unknown_tparam_like lex name tline tcol ) } {}
+                    }
                     { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) {}
                         {  // A declared struct/enum maps to `%Name` in syms (set by
                             // the pre-scan + gen_struct/enum_decl). A bare non-empty
@@ -131242,6 +131309,7 @@ unsafe @ scan_impl_decl i lex i syms → v {
         // `%dyn.Peek`: the same reading, the same rule.)
         ( __type_name_guard lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) tname `a trait's` )
         ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__tparam` ) tparam )
+        ( __note_tparams tparam )
         ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__istrait` ) `1` )
         ? != 0 ( nurl_str_len supers )
         { ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__supers` ) supers ) }
@@ -132547,6 +132615,7 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
         ( nurl_lex_advance lex )
         = tparams ? == 0 ( nurl_str_len tparams ) ( nurl_str_cat tp `` )
         ( nurl_str_cat tparams ( nurl_str_cat ` ` tp ) )
+        ( __note_tparams tp )
     }
     ? == ( nurl_lex_type lex ) TT_RBRACK { ( nurl_lex_advance lex ) } {}
     ? != ( nurl_lex_type lex ) TT_LBRACE { ^ } {}
