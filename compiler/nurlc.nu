@@ -42855,9 +42855,8 @@ unsafe @ seplist_rest s str → s {
     ^ ( nurl_str_cat `` `` )
 }
 
-@ __ptypes_current s lst i pos → s {
+@ __ptypes_current s lst ( Slice u ) lv i pos → s {
     ? < pos 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : ( Slice u ) lv ( slice_of_str lst )
     : i n ( slice_len [u] lv )
     ? >= pos n { ^ ( nurl_str_cat `` `` ) } {}
     : ~ i end pos
@@ -42865,9 +42864,8 @@ unsafe @ seplist_rest s str → s {
     ^ ( __span_dup lst pos end )
 }
 
-@ __ptypes_next s lst i pos → i {
+@ __ptypes_next s lst ( Slice u ) lv i pos → i {
     ? < pos 0 { ^ -1 } {}
-    : ( Slice u ) lv ( slice_of_str lst )
     : i n ( slice_len [u] lv )
     ? >= pos n { ^ -1 } {}
     : ~ i end pos
@@ -44190,6 +44188,26 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
     } {}
 }
 
+@ __call_buf_migrate i bufs s argstr s rest_argstr s arg_refdepths s arg_idents s arg_onames s arg_roots s arg_proots s arg_lroots s owned_arg_temps s lendback_bits s lendback_idx s lendpart_bits s __mx_tab s call_sx → i {
+    ? != bufs 0 { ^ bufs } {}
+    : i tab ( nurl_sym_new )
+    ( nurl_sym_def tab `argstr` argstr )
+    ( nurl_sym_def tab `rest_argstr` rest_argstr )
+    ( nurl_sym_def tab `arg_refdepths` arg_refdepths )
+    ( nurl_sym_def tab `arg_idents` arg_idents )
+    ( nurl_sym_def tab `arg_onames` arg_onames )
+    ( nurl_sym_def tab `arg_roots` arg_roots )
+    ( nurl_sym_def tab `arg_proots` arg_proots )
+    ( nurl_sym_def tab `arg_lroots` arg_lroots )
+    ( nurl_sym_def tab `owned_arg_temps` owned_arg_temps )
+    ( nurl_sym_def tab `lendback_bits` lendback_bits )
+    ( nurl_sym_def tab `lendback_idx` lendback_idx )
+    ( nurl_sym_def tab `lendpart_bits` lendpart_bits )
+    ( nurl_sym_def tab `__mx_tab` __mx_tab )
+    ( nurl_sym_def tab `call_sx` call_sx )
+    ^ tab
+}
+
 // A zero `bufs` keeps ordinary calls on their local strings. A wide call
 // stores the same accumulators in its own table; sync materializes a value
 // for readers without sharing that table with a nested call.
@@ -44845,6 +44863,7 @@ unsafe @ gen_call_body i lex i syms i cg inout i bufs → s {
     ? & __kw_call ! __kw_inorder { ^ ( gen_call_kwargs lex syms cg fname ) } {}
     : s __call_ptypes ( nurl_sym_get2 syms fname `__ptypes_src` )
     : b __call_has_ptypes != 0 ( nurl_str_len __call_ptypes )
+    : ( Slice u ) __call_ptypes_lv ? __call_has_ptypes ( slice_of_str __call_ptypes ) ( slice_empty [u] )
     : ~ i __call_ptypes_pos ? __call_has_ptypes 0 -1
     : ~ i __call_ptypes_idx 0
     : ~ s owned_arg_temps ``
@@ -44991,21 +45010,7 @@ unsafe @ gen_call_body i lex i syms i cg inout i bufs → s {
         // up arity or allocate a table; unknown-arity wide calls take the
         // same path as declared ones.
         ? & == bufs 0 >= arg_idx 16 {
-            = bufs ( nurl_sym_new )
-            ( nurl_sym_def bufs `argstr` argstr )
-            ( nurl_sym_def bufs `rest_argstr` rest_argstr )
-            ( nurl_sym_def bufs `arg_refdepths` arg_refdepths )
-            ( nurl_sym_def bufs `arg_idents` arg_idents )
-            ( nurl_sym_def bufs `arg_onames` arg_onames )
-            ( nurl_sym_def bufs `arg_roots` arg_roots )
-            ( nurl_sym_def bufs `arg_proots` arg_proots )
-            ( nurl_sym_def bufs `arg_lroots` arg_lroots )
-            ( nurl_sym_def bufs `owned_arg_temps` owned_arg_temps )
-            ( nurl_sym_def bufs `lendback_bits` lendback_bits )
-            ( nurl_sym_def bufs `lendback_idx` lendback_idx )
-            ( nurl_sym_def bufs `lendpart_bits` lendpart_bits )
-            ( nurl_sym_def bufs `__mx_tab` __mx_tab )
-            ( nurl_sym_def bufs `call_sx` call_sx )
+            = bufs ( __call_buf_migrate bufs argstr rest_argstr arg_refdepths arg_idents arg_onames arg_roots arg_proots arg_lroots owned_arg_temps lendback_bits lendback_idx lendpart_bits __mx_tab call_sx )
         } {}
         // (A keyword call in declared order, __kw_labels_in_order — agora
         // #434: a `name:` label goes, and the argument is that parameter's.
@@ -45018,6 +45023,9 @@ unsafe @ gen_call_body i lex i syms i cg inout i bufs → s {
                 : i __kwj ( __kw_param_index syms fname ( nurl_str_to_int ( nurl_sym_get2 syms fname `__kw_n` ) ) __kwl )
                 ? < __kwj arg_idx { ( die lex ( nurl_str_cat3 `argument '` __kwl ( nurl_str_cat3 `' of '` fname `' is given twice: positionally, and here by name. Drop one of them.` ) ) ) } {}
                 ~ < arg_idx __kwj {
+                    ? & == bufs 0 >= arg_idx 16 {
+                        = bufs ( __call_buf_migrate bufs argstr rest_argstr arg_refdepths arg_idents arg_onames arg_roots arg_proots arg_lroots owned_arg_temps lendback_bits lendback_idx lendpart_bits __mx_tab call_sx )
+                    } {}
                     : s __kwp ( __kw_default_or_die lex syms cg fname arg_idx )
                     ? != first 0 {
                         = argstr ( __call_buf_append bufs `argstr` __kwp argstr )
@@ -45038,10 +45046,10 @@ unsafe @ gen_call_body i lex i syms i cg inout i bufs → s {
             }
         } {}
         ~ & < __call_ptypes_idx arg_idx >= __call_ptypes_pos 0 {
-            = __call_ptypes_pos ( __ptypes_next __call_ptypes __call_ptypes_pos )
+            = __call_ptypes_pos ( __ptypes_next __call_ptypes __call_ptypes_lv __call_ptypes_pos )
             = __call_ptypes_idx + __call_ptypes_idx 1
         }
-        : s __call_psrc ( __ptypes_current __call_ptypes __call_ptypes_pos )
+        : s __call_psrc ( __ptypes_current __call_ptypes __call_ptypes_lv __call_ptypes_pos )
         ? & > arg_idx 0 != 0 ( nurl_sym_len syms `__deferred_temps__` ) {
             = __dt_carry ( __words_join __dt_carry ( nurl_sym_get syms `__deferred_temps__` ) )
             = __di_carry ( __words_join __di_carry ( nurl_sym_get syms `__deferred_ids__` ) )
@@ -48267,12 +48275,9 @@ unsafe @ gen_call_body i lex i syms i cg inout i bufs → s {
         : ~ b kw_stop F
         ~ & & < arg_idx kw_n ! kw_stop
         != 0 ( nurl_sym_len syms ( __kw_key fname `pd` arg_idx ) )
-        {  // Default-only wide calls migrate here rather than in the
-            // positional loop above.
+        {  // Default-only wide calls use the same migration as actual arguments.
             ? & == bufs 0 >= arg_idx 16 {
-                = bufs ( nurl_sym_new )
-                ( nurl_sym_def bufs `argstr` argstr )
-                ( nurl_sym_def bufs `rest_argstr` rest_argstr )
+                = bufs ( __call_buf_migrate bufs argstr rest_argstr arg_refdepths arg_idents arg_onames arg_roots arg_proots arg_lroots owned_arg_temps lendback_bits lendback_idx lendpart_bits __mx_tab call_sx )
             } {}
             // The SAME helper the named-argument path uses. This loop used
             // to splice `__kw_emit_default`'s piece raw, so a positional
@@ -71467,7 +71472,7 @@ unsafe @ bck_paths_release → v {
 // its length as `n`, rather than scanning the prefix again for every binding.)
 unsafe @ bck_st_get s state i id i n = -1 → i {
     ? < id 0 { ^ BCK_UNINIT } {}
-    : i limit ? < n 0 + ( strnlen state + id 1 ) 1 n
+    : i limit ? < n 0 ( strnlen state + id 1 ) n
     ? > limit id {
         : *u sp # *u state
         : i v - # i . sp id 48
