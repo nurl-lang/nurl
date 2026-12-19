@@ -1982,6 +1982,7 @@ unsafe @ __strip_spaces s t → s {
         // word so the outer mangle composes deterministically.
         ? ( is_ident_tok ( nurl_lex_type lex ) )
         { : s sname ( nurl_lex_val lex )
+            : i __pt_name_at ( nurl_lex_cur_start lex )
             ( lint_note_used sname )
             // The name's own position, captured before the argument walk
             // consumes it: an arity report anchored where the lexer
@@ -2068,7 +2069,7 @@ unsafe @ __strip_spaces s t → s {
             // `( geo::Piar A )` passed here, and only the LLVM verifier
             // refused the module: "Cannot allocate unsized type".)
             ? & ! unbound_arg ! g_layout_reading
-            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col ) }
+            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col ( __lex_src_word lex __pt_name_at ) ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
             // instance it alone names is made here, the first time the
@@ -41613,6 +41614,27 @@ unsafe @ nurl_lex_line i h → i {
 unsafe @ nurl_lex_filename i h → s {
     : s p # s h
     ^ # s ( nurl_strdup # s ( nurl_peek p LX_FILENAME ) )
+}
+
+// The word the source spells at byte `at` of the lexer's text, up to the
+// next space, parenthesis or brace: a name as it was written, before the
+// lexer made a `::` path into a canonical `__` one (AGORA-1367's
+// unknown-generic diagnostic shows `n::Piar`, not the `m__Piar` an import
+// alias resolves it to).
+unsafe @ __lex_src_word i h i at → s {
+    : s p # s h
+    : *u src # *u # s ( nurl_peek p LX_SRC )
+    : i len ( nurl_peek p LX_LEN )
+    ? | < at 0 >= at len { ^ `` } {}
+    : ~ i e at
+    ~ < e len {
+        : i c & # i . src e 255
+        ? | | | | | | <= c 32 == c 40 == c 41 == c 123 == c 125 == c 91 == c 93 { break } {}
+        = e + e 1
+    }
+    : s w # s ( nurl_zalloc + - e at 1 )
+    ( memcpy w # s + # i src at - e at )
+    ^ w
 }
 
 unsafe @ nurl_lex_cur_start i h → i {
@@ -108066,21 +108088,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // the reference would stay an unsized opaque type and clang would
 // reject it far from the real cause (usually a missing `$` import).
 // Both sym handles being initialised gates out the early-boot window.
-// A name an import alias qualifies, as it was written: every `__` the
-// lexer made of a `::` is one again (`a__b__C` → `a::b::C`).
-@ __mangled_path_shown s name → s {
-    : ~ s out ``
-    : ~ s rest ( nurl_str_cat name `` )
-    : ~ i k ( nurl_str_find rest `__` )
-    ~ >= k 0 {
-        = out ( nurl_str_cat3 out ( nurl_str_slice rest 0 k ) `::` )
-        = rest ( nurl_str_slice rest + k 2 - - ( nurl_str_len rest ) k 2 )
-        = k ( nurl_str_find rest `__` )
-    }
-    ^ ( nurl_str_cat out rest )
-}
-
-@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol → v {
+@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol s written → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
     // nothing to size, skip.
@@ -108091,13 +108099,11 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
     | == 0 g_generic_struct_syms == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` )
     { : s done_chk ( nurl_str_cat sname ( nurl_str_cat mangle_sfx `__done` ) )
         ? | == 0 g_struct_inst_syms == 0 ( nurl_sym_len g_struct_inst_syms done_chk )
-        {  // (a generic behind an import alias is named as written,
-            // `Geo::Piar`, and the library has no file to offer for it)
-            : i __k ( nurl_str_find sname `__` )
-            : b __al & & > __k 0 != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases ( nurl_str_slice sname 0 __k ) )
-            : s __shown ? __al ( __mangled_path_shown sname ) ( nurl_str_cat sname `` )
-            // (…and no import is missing: its module is imported, as that
-            // alias. Reported where the application starts, its `(`.)
+        {  // (named as the source spells it - `Geo::Piar` behind an import
+            // alias, whose module is imported already: no library file is
+            // offered for it, only that it declares no such generic)
+            : b __al >= ( nurl_str_find written `::` ) 0
+            : s __shown ? == 0 ( nurl_str_len written ) ( nurl_str_cat sname `` ) ( nurl_str_cat written `` )
             : s __hint ? __al ` The module imported as that alias declares none.` ( __import_hint sname T )
             ( die_pos lex tline tcol ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat __shown ` … )` )
             ( nurl_str_cat `' — no generic struct of that name is defined or imported here, so the type cannot be sized.`
