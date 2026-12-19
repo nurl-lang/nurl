@@ -24,6 +24,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 [ -x "$NURLC" ] || { echo "codec_safe_fn: $NURLC not found — run ./build.sh" >&2; exit 2; }
+# Resolve to an absolute path before the cd below, so a relative override
+# keeps meaning what it meant at the caller's directory (lib_safe_fn.sh).
+NURLC="$(cd "$(dirname "$NURLC")" && pwd)/$(basename "$NURLC")"
 export NURL_STDLIB="$ROOT"
 
 WORK="$(mktemp -d)"
