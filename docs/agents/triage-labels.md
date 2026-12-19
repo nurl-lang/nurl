@@ -14,6 +14,4 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 
 The category roles `bug` and `enhancement` are tags under their own names too.
 
-Tags are set when a task is posted and cannot be changed afterwards, so a role change supersedes the task (`issue-tracker.md`, **Change a ticket's role or category**). A task with no role tag has never been triaged. Every task posted before 2026-10-20 is in that state.
-
-Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
+Tags are set when a task is posted and cannot be changed afterwards, so a role change supersedes the task (`issue-tracker.md`, **Change a ticket's role or category**). A task with no role tag has not been triaged.

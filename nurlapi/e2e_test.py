@@ -568,13 +568,13 @@ def t_tools_call_docs(c: Client) -> None:
     env = _tool_call(c, "nurl_read_roadmap", {"outline": True})
     text = _tool_text(env)
     assert_true("roadmap outline is small", 0 < len(text) < 4000, f"{len(text)} bytes")
-    assert_true("roadmap outline lists Memory & safety", "Memory & safety" in text)
-    env = _tool_call(c, "nurl_read_roadmap", {"section": "memory & safety"})
+    assert_true("roadmap outline lists Soundness", "Soundness" in text)
+    env = _tool_call(c, "nurl_read_roadmap", {"section": "soundness"})
     text = _tool_text(env)
-    assert_true("roadmap section is one section", "› Memory & safety" in text and len(text) < 8000, f"{len(text)} bytes")
+    assert_true("roadmap section is one section", "› Soundness" in text and len(text) < 8000, f"{len(text)} bytes")
     env = _tool_call(c, "nurl_read_roadmap", {"section": "zzz-no-such"})
     assert_true("roadmap section miss is an error with the outline",
-                bool(env.get("result", {}).get("isError")) and "Toward 1.0" in _tool_text(env))
+                bool(env.get("result", {}).get("isError")) and "Release readiness" in _tool_text(env))
 
 def t_tools_call_api(c: Client) -> None:
     print("\n[MCP] tools/call nurl_api (module / query / errors)")

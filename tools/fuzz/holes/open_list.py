@@ -59,7 +59,8 @@ def render(items):
         return f"{BEGIN}\n{head}\n{END}"
     verb = "hole is" if n == 1 else "holes are"
     head = (f"**{count} soundness {verb} known open** ([`MEMORY.md` §6.2](MEMORY.md)).\n"
-            "Each is a use of freed or moved-out memory in safe code, with a fix in progress:")
+            "Each is a safe program the compiler accepts that uses freed or moved-out\n"
+            "memory or leaks, with a fix in progress:")
     bullets = []
     for text in items:
         lines = text.split("\n")

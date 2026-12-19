@@ -5111,9 +5111,8 @@ unsafe @ __uk_exit_code s log → i {
 
 // ── nurl_read_roadmap — ROADMAP.md by heading ──────────────────────
 //
-// ROADMAP.md is ~43 KB; returned whole on every call, "is X planned?"
-// cost the entire file. The same outline/section/query engine as
-// nurl_docs: no arguments still returns the whole file.
+// The same outline/section/query engine as nurl_docs, so "is X
+// planned?" reads one section; no arguments returns the whole file.
 @ __mcp_tool_roadmap Json args → Json {
     : String fp ( get_roadmap_path )
     ?? ( msearch_file_tool ( string_data fp ) `ROADMAP.md`
@@ -5127,8 +5126,8 @@ unsafe @ __uk_exit_code s log → i {
 @ __mcp_schema_roadmap → Json {
     : Json sc ( mcp_schema_obj )
     ( mcp_schema_prop sc `outline` `boolean` `Return the heading map (section titles + byte sizes) instead of the text — the cheap first call.` F )
-    ( mcp_schema_prop sc `section` `string` `Return ONE section — by heading words ('memory & safety', 'toward 1.0', 'non-goals') or number. A miss replies with the outline.` F )
-    ( mcp_schema_prop sc `query` `string` `Search the roadmap's sections (whole words, ranked; heading hits outrank body hits) and return the best with their section= keys — e.g. 'unikernel arm64'.` F )
+    ( mcp_schema_prop sc `section` `string` `Return ONE section — by heading words ('soundness', 'release readiness', 'non-goals') or number. A miss replies with the outline.` F )
+    ( mcp_schema_prop sc `query` `string` `Search the roadmap's sections (whole words, ranked; heading hits outrank body hits) and return the best with their section= keys — e.g. 'release signing'.` F )
     ( mcp_schema_prop sc `offset` `integer` `Byte offset for paging the whole file (no other argument).` F )
     ^ sc
 }
@@ -5434,7 +5433,7 @@ unsafe @ __uk_exit_code s log → i {
     ( __mcp_schema_empty ) T F T F
     \ Json a → Json { ^ ( __mcp_read_owned_path ( get_readme_path ) ) } )
     ( mcp_server_add_tool_full srv `nurl_read_roadmap`
-    `ROADMAP.md — where NURL stands and where it is going (~43 KB). outline=true is the heading map; section= one section ('memory & safety', 'toward 1.0'); query= searches its sections. No arguments returns the whole file.`
+    `ROADMAP.md — open work toward 1.0 and after (~10 KB). outline=true is the heading map; section= one section ('soundness', 'release readiness'); query= searches its sections. No arguments returns the whole file.`
     ( __mcp_schema_roadmap ) T F T F
     \ Json a → Json { ^ ( __mcp_tool_roadmap a ) } )
     ( mcp_server_add_tool_full srv `nurl_docs`

@@ -173,7 +173,7 @@ Cursor, Windsurf, Zed and other MCP-capable IDEs accept the same URL
   (`probe=… rule=… phase=… nurlc=rejected`). `name=` with `query=`
   searches that one document.
 - **`nurl_read_roadmap`** — ROADMAP.md by heading, the same way:
-  `outline=true`, `section='memory & safety'`, `query=`; no argument still
+  `outline=true`, `section='soundness'`, `query=`; no argument still
   returns the whole file, `offset=` pages it.
 - **Resources** mirroring the read-tools as `nurl://` URIs (`nurl://grammar`,
   `nurl://readme`, `nurl://stdlib/<path>`, `nurl://example/<name>`, …) for
