@@ -3081,27 +3081,30 @@ unsafe @ __fn_io_reset → v { = g_fn_io_names `` = g_fn_ioh_names `` }
 unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_names ` ` name ) }
 
 // Invoke-only precision (AGORA-1359, docs/MEMORY.md §7.4): the closure
-// literal whose body is compiling, and the tracked names it captured. A
+// literal whose body is compiling, and the candidate names it captured. A
 // value-load of one inside the body is a non-callee use of it (rule 3) —
 // the callee position never reaches gen_ident, so this sees every use but
 // a call's callee.
 : ~ s g_io_curlit ``
 : ~ s g_io_curlit_caps ``
-// The tracked captures of the literal being created, gathered at its
+// The candidate captures of the literal being created, gathered at its
 // capture loop (before the body scope is pushed) and read where the body
 // starts compiling.
 : ~ s g_io_litcaps ``
 // A plain copy's source and destination while the right-hand side of
-// `: dst src` compiles (gen_let_or_struct): the load is deferred into the
-// copy chain, not a hard value-read.
+// `: dst src` compiles (gen_let_or_struct): the load is deferred, not a
+// hard value-read; the destination joins the deferred set.
 : ~ s g_io_copy_src ``
 : ~ s g_io_copy_dst ``
-// `<callee>,<idx>` while a bare-identifier argument compiles (gen_call):
-// the mark the load makes is excusable when the destination only invokes.
-: ~ s g_io_argctx ``
-// Functions with saved invoke-only records, walked by the module-end
-// fixpoint (__io_fixpoint).
+// Functions that parked invoke-only destination edges, walked by the
+// module-end pass (__io_resolve).
 : ~ s g_io_fns ``
+// How many plain copies of closure roots deferred in the function being
+// compiled (reset with the per-function records, incremented by the copy
+// hook). The value-read hot path reads this global before touching the
+// deferred-set list: with none deferred, a local's load costs one global
+// read and nothing else.
+: ~ i g_io_defn 0
 
 // Set when a literal argument's owned fields wait in `__argtmp_litown__`
 // for mem_arg_temps: the symbol is written and read for a literal only.
@@ -45418,30 +45421,38 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // A field-path argument publishes the path it reads (gen_member).
             : i __mp_saved g_member_path_on
             = g_member_path_on ? & == bck_arg_tt TT_DOT | != 0 g_borrowck != 0 __sx_me 1 0
-            // AGORA-1359: while a bare-identifier argument compiles, a
-            // value-read it makes is attributed to this destination —
-            // excusable when the callee only invokes the parameter.
-            ? ( is_ident_tok bck_arg_tt ) { = g_io_argctx ( nurl_str_cat3 call_name `,` ( nurl_str_int arg_idx ) ) } {}
             = av ( gen_operand lex syms cg )
-            ? ( is_ident_tok bck_arg_tt ) { = g_io_argctx `` } {}
             // AGORA-1359 rule 2: an inline literal handed straight to this
-            // argument position records its fate — resolved when the
-            // function's invoke-only set is computed. Only a literal that
-            // captured a tracked name needs one (the caps list is short:
-            // tracked names only).
-            ? & == bck_arg_tt TT_BACKSLASH != 0 ( nurl_str_len g_last_closure_fn ) {
-                : s capfx ( nurl_str_cat g_last_closure_fn `=` )
-                : ~ b has F
-                : ~ s crest ( nurl_str_cat ( nurl_sym_get syms `__fn_io_caps__` ) `` )
-                ~ != 0 ( nurl_str_len crest ) {
-                    : s w ( str_first_word crest ) = crest ( str_skip_word crest )
-                    ? != 0 ( nurl_str_starts w capfx ) { = has T } {}
-                }
-                ? has {
-                    : s lf ( nurl_sym_get syms `__fn_io_litfate__` )
-                    ( nurl_sym_set_deep syms `__fn_io_litfate__`
-                    ( __word_add lf ( nurl_str_cat4 g_last_closure_fn `=arg` call_name
-                    ( nurl_str_cat3 `,` ( nurl_str_int arg_idx ) `` ) ) ) )
+            // argument position lifts the hard mark each of its candidate
+            // captures made — unless the root was already hard before this
+            // argument (__io_vr0), or is a non-callee use inside the
+            // literal (rule 3, the lituse list) — and parks the destination
+            // edge instead. A literal bound, stored, returned or captured
+            // further never reaches here and keeps its marks. Closure
+            // bodies keep the baseline path (a use inside a literal is
+            // rule 3's hard read). Nested joins, not an `&` chain: `&`
+            // evaluates both operands, and this gate sits on every argument.
+            ? == bck_arg_tt TT_BACKSLASH {
+                ? != 0 ( nurl_str_len g_last_closure_fn ) {
+                    ? == 0 g_bck_closure_depth {
+                        : s capfx ( nurl_str_cat g_last_closure_fn `=` )
+                        : ~ s crest ( nurl_str_cat ( nurl_sym_get syms `__fn_io_caps__` ) `` )
+                        ~ != 0 ( nurl_str_len crest ) {
+                            : s w ( str_first_word crest ) = crest ( str_skip_word crest )
+                            ? != 0 ( nurl_str_starts w capfx ) {
+                                // <litid>=<name>=<root>: the root is what the set reasons about.
+                                : s r1 ( nurl_str_slice w ( nurl_str_len capfx ) - ( nurl_str_len w ) ( nurl_str_len capfx ) )
+                                : i e2 ( nurl_str_find r1 `=` )
+                                ? > e2 0 {
+                                    : s root ( nurl_str_slice r1 + e2 1 - ( nurl_str_len r1 ) + e2 1 )
+                                    ? ! ( str_contains_word ( nurl_sym_get syms `__fn_io_lituse__` )
+                                    ( nurl_str_cat3 g_last_closure_fn `=` root ) ) {
+                                        ( __io_lift_root syms root __io_vr0 call_name fname arg_idx )
+                                    } {}
+                                } {}
+                            } {}
+                        }
+                    } {}
                 } {}
             } {}
             = g_member_path_on __mp_saved
@@ -46201,6 +46212,29 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         >= ( nurl_sym_word_index syms `__fn_param_names__` bck_arg_val ) 0
         { ( nurl_sym_set_deep syms `__fn_param_valueread__` __io_vr0 ) }
         {}
+        // AGORA-1359 rules 1-2: a closure-typed bare-identifier argument
+        // is a deferred use of the parameter it names, or of the roots a
+        // deferred copy of one carries. The hard mark the argument's
+        // compilation made is lifted — unless the root was already hard
+        // before this argument — and the destination edge parked instead;
+        // the module-end pass (__io_resolve) adds the index when EVERY
+        // edge parked for it lands on a destination that only invokes.
+        // Non-closure arguments and closure bodies keep the baseline path
+        // above untouched. Nested joins, not an `&` chain: `&` evaluates
+        // both operands, and this gate sits on every argument.
+        ? ( is_ident_tok bck_arg_tt ) {
+            ? ( __is_closure_ty at ) {
+                ? == 0 g_bck_closure_depth {
+                    ? ( __io_deferred_name syms bck_arg_val ) {
+                        : ~ s rrest ( nurl_str_cat ( bck_param_carriers syms bck_arg_val ) `` )
+                        ~ != 0 ( nurl_str_len rrest ) {
+                            : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
+                            ( __io_lift_root syms rt __io_vr0 call_name fname arg_idx )
+                        }
+                    } {}
+                } {}
+            } {}
+        } {}
         // A closure-returning call as the argument hands over the owner it
         // published (mem_retclo_take) — the same reclamation a literal gets.
         // (One its callee may have lent is settled first where this call
@@ -89317,11 +89351,8 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         // function's invoke-only set is computed. Not inside a closure
         // body — there the load is a non-callee use of a capture (rule 3)
         // and keeps today's hard read.
-        : b __io_copy & & & & ! is_mutable ( is_ident_tok bck_rhs_tt )
-        ( __io_tracked syms bck_rhs_val )
-        ( __is_closure_ty ( nurl_sym_get syms bck_rhs_val ) )
-        == 0 ( nurl_str_starts ( nurl_sym_get syms `__fn_self_name__` ) `__closure_` )
-        ? __io_copy { = g_io_copy_src ( nurl_str_cat bck_rhs_val `` ) = g_io_copy_dst ( nurl_str_cat name `` ) } {}
+        : b __io_copy ( __io_copy_ok syms is_mutable bck_rhs_tt bck_rhs_val )
+        ? __io_copy { = g_io_copy_src ( nurl_str_cat bck_rhs_val `` ) = g_io_copy_dst ( nurl_str_cat name `` ) = g_io_defn + g_io_defn 1 } {}
         : ~ s val ( gen_expr lex syms cg )
         ? __io_copy { = g_io_copy_src `` = g_io_copy_dst `` } {}
         = g_clo_rhs_at __cra0
@@ -89809,11 +89840,8 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             // AGORA-1359: a plain copy `: dst src` of a tracked closure
             // name defers src's value-read into the copy chain (see the
             // twin site above).
-            : b __io_copy & & & & ! is_mutable ( is_ident_tok bck_rhs_tt )
-            ( __io_tracked syms bck_rhs_val )
-            ( __is_closure_ty ( nurl_sym_get syms bck_rhs_val ) )
-            == 0 ( nurl_str_starts ( nurl_sym_get syms `__fn_self_name__` ) `__closure_` )
-            ? __io_copy { = g_io_copy_src ( nurl_str_cat bck_rhs_val `` ) = g_io_copy_dst ( nurl_str_cat name `` ) } {}
+            : b __io_copy ( __io_copy_ok syms is_mutable bck_rhs_tt bck_rhs_val )
+            ? __io_copy { = g_io_copy_src ( nurl_str_cat bck_rhs_val `` ) = g_io_copy_dst ( nurl_str_cat name `` ) = g_io_defn + g_io_defn 1 } {}
             : ~ s val ( gen_expr lex syms cg )
             ? __io_copy { = g_io_copy_src `` = g_io_copy_dst `` } {}
             = g_clo_rhs_at __cra0
@@ -103928,24 +103956,6 @@ unsafe @ str_has_index s list i k → b {
 // where `keep` stores `ref` in a container that outlives the call).
 // Mirrors bck_record_inferred_sink; the merge runs in
 // gen_fn_decl_concrete after the body finishes parsing.
-// Invoke-only precision (AGORA-1359, docs/MEMORY.md §7.4): is `name`
-// tracked — a parameter of the scope being compiled, or a local copy of
-// one (`: f handler`, recorded in `__fn_io_locals__`)? Only tracked names
-// take part in the precision rule; every other load keeps today's
-// behaviour.
-@ __io_tracked i syms s name → b {
-    // Memory restriction (AGORA-1359): only CLOSURE-typed names are
-    // tracked — the precision rule exists for closure parameters and
-    // their local copies, the only invoke-only words any consumer
-    // reads (nurl-cert's closure-typed-param branch, compiler env
-    // reclamation). Every other name keeps today's hard value-read.
-    // The roster `__fn_io_cloparams__` is built once per parameter at
-    // registration (gen_fn_param), so this hot check never parses a
-    // type string; a local copy is closure-typed by construction (the
-    // copy hook gates on the RHS type).
-    ? ( str_contains_word ( nurl_sym_get syms `__fn_io_cloparams__` ) name ) { ^ T } {}
-    ^ ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name )
-}
 
 // The root(s) of a tracked name AT THE CURRENT SITE, scope-safely
 // (AGORA-1359 P1.3 — replaces the function-wide name-based __io_root,
@@ -104022,231 +104032,209 @@ unsafe @ str_has_index s list i k → b {
 }
 
 // Note a capture of `name` into the inline literal `litid` (the capture
-// loop, before the body scope is pushed). A tracked name's capture is
-// DEFERRED (rule 1): it is excused when the literal is only handed to
-// destinations that only invoke and the name is only a call's callee
-// inside it — resolved when the function's invoke-only set is computed.
-// Any other name keeps today's hard value-read. Capturing a tracked name
-// into a literal built inside another literal's body is also a non-callee
-// use of it there (rule 3).
-// Answers T when the capture is deferred (a tracked name): the caller
-// (the capture loop, inside the unsafe __gen_closure_expr) then appends
-// the name to g_io_litcaps itself — a mutable string global may only be
-// assigned from an unsafe function, so the helper stays safe code.
+// loop, before the body scope is pushed). The capture reads the name as a
+// value, so it takes the hard mark (baseline §7.4) — a literal bound,
+// stored, returned or captured further keeps that mark and the roots stay
+// excluded; inside another literal's body the mark's rule-3 block records
+// the non-callee use on that literal's bad list. A capture of a
+// closure-typed parameter (or a deferred copy of one), in the function's
+// own scope, is additionally recorded as a CANDIDATE
+// (<litid>=<name>=<root> per root): when the literal is handed straight
+// to an argument position, gen_call lifts the mark again and parks the
+// destination edge instead.
+// Answers T when a candidate was recorded: the caller (the capture loop,
+// inside the unsafe __gen_closure_expr) then appends the name to
+// g_io_litcaps itself — a mutable string global may only be assigned from
+// an unsafe function, so the helper stays safe code.
 @ __io_note_capture i syms s litid s name → b {
-    ? & != 0 ( nurl_str_len g_io_curlit_caps ) ( str_contains_word g_io_curlit_caps name ) {
-        ( __io_note_lituse syms name )
+    ( bck_mark_param_valueread syms name )
+    ? ( __is_closure_ty ( nurl_sym_get syms name ) ) {
+        ? == 0 g_bck_closure_depth {
+            ? ( __io_deferred_name syms name ) {
+                // Record the capture as <litid>=<name>=<root> per root: the
+                // name lets a use inside the literal body find its root
+                // (rule 3), the root is what the invoke-only set reasons about.
+                : ~ s rrest ( nurl_str_cat ( __io_root_at syms name ) `` )
+                ~ != 0 ( nurl_str_len rrest ) {
+                    : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
+                    : s cs ( nurl_sym_get syms `__fn_io_caps__` )
+                    ( nurl_sym_set_deep syms `__fn_io_caps__`
+                    ( __word_add cs ( nurl_str_cat3 ( nurl_str_cat3 litid `=` name ) `=` rt ) ) )
+                }
+                ^ T
+            } {}
+        } {}
     } {}
-    ? ( __io_tracked syms name ) {
-        // Record the capture as <litid>=<name>=<root> per root: the name
-        // lets a use inside the literal body find its root (rule 3), the
-        // root is what the invoke-only set reasons about.
-        : ~ s rrest ( nurl_str_cat ( __io_root_at syms name ) `` )
-        ~ != 0 ( nurl_str_len rrest ) {
-            : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
-            : s cs ( nurl_sym_get syms `__fn_io_caps__` )
-            ( nurl_sym_set_deep syms `__fn_io_caps__`
-            ( __word_add cs ( nurl_str_cat3 ( nurl_str_cat3 litid `=` name ) `=` rt ) ) )
+    ^ F
+}
+
+// Is `name` a parameter of the scope being compiled or a deferred copy of
+// one (`: f handler`, in `__fn_io_locals__`)? Only those take part in the
+// precision rule; every other name keeps today's behaviour.
+@ __io_deferred_name i syms s name → b {
+    ^ | ( str_contains_word ( nurl_sym_get syms `__fn_param_names__` ) name )
+    ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name )
+}
+
+// The plain-copy deferral gate (AGORA-1359 rule 1): an immutable
+// plain-identifier copy of a closure root, outside a closure body. A helper
+// with early outs, not an `&` chain at the call sites — `&` evaluates both
+// operands, and this gate sits on every `:` binding.
+@ __io_copy_ok i syms b is_mutable i rhs_tt s rhs_val → b {
+    ? is_mutable { ^ F } {}
+    ? ! ( is_ident_tok rhs_tt ) { ^ F } {}
+    ? ! ( __io_deferred_name syms rhs_val ) { ^ F } {}
+    ? ! ( __is_closure_ty ( nurl_sym_get syms rhs_val ) ) { ^ F } {}
+    ^ == 0 g_bck_closure_depth
+}
+
+// One deferred use of the closure root `root`: unless the root was already
+// hard before this argument (`vr0`, the pre-argument snapshot), lift the
+// hard mark (rebuild the short value-read list without the word) and park
+// the destination edge — <pidx> <callee> <caller> <argidx>, the four-word
+// implication shape — instead, unless the destination already only
+// invokes. The module-end pass (__io_resolve) adds the index when every
+// edge parked for it lands on a destination that only invokes.
+@ __io_lift_root i syms s root s vr0 s callee s fname i argidx → v {
+    ? ( str_contains_word vr0 root ) { ^ v } {}
+    : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
+    ? ( str_contains_word cur root ) {
+        : ~ s out ``
+        : ~ s rest ( nurl_str_cat cur `` )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+            ? ! ( seq w root ) { = out ( __word_add out w ) } {}
         }
-        ^ T
-    } {
-        ( bck_mark_param_valueread syms name )
-        ^ F
-    }
+        ( nurl_sym_set_deep syms `__fn_param_valueread__` out )
+    } {}
+    ? ! ( __bck_invoke_only callee ( nurl_str_int argidx ) ) {
+        : i pidx ( str_word_index ( nurl_sym_get syms `__fn_param_names__` ) root )
+        ? >= pidx 0 {
+            : s eg ( nurl_sym_get syms `__fn_io_edges__` )
+            ( nurl_sym_set_deep syms `__fn_io_edges__`
+            ( __word_add eg ( nurl_str_cat3 ( nurl_str_cat3 ( nurl_str_int pidx ) ` ` callee )
+            ( nurl_str_cat3 ` ` fname ` ` ) ( nurl_str_int argidx ) ) ) )
+        } {}
+    } {}
 }
 
-// Does the capture of `root` into the inline literal `lit` stay invoke-only
-// (rules 2 and 3)? The literal must be handed to at least one destination
-// and every hand must be to one that only invokes (an inline literal goes
-// to exactly one argument position; a literal bound, stored, returned or
-// captured further records no arg fate and fails here), and inside the
-// literal neither `root` nor another copy of the same parameter may be
-// loaded as a value. `root` arrives already resolved (scoped, __io_root_at);
-// lituse records carry roots too, so the comparison is direct.
-@ __io_cap_ok i syms s lit s root s lf s lu b allow_recover → b {
-    : s pfx ( nurl_str_cat lit `=` )
-    : ~ i nfate 0
+// Do every parked edge for parameter `pidx` land on a destination that
+// only invokes? Records are four words: <pidx> <callee> <caller> <argidx>.
+// The destination check is __io_dst_ok with allow_recover on — the
+// summaries it cross-checks are final here (this runs after the module's
+// resolves). AND, not the OR the other implication rounds use: one
+// destination that may keep the closure excludes the parameter.
+@ __io_edges_ok i syms s edges s pidx → b {
     : ~ b ok T
-    : ~ s frest ( nurl_str_cat lf `` )
-    ~ != 0 ( nurl_str_len frest ) {
-        : s w ( str_first_word frest ) = frest ( str_skip_word frest )
-        ? != 0 ( nurl_str_starts w pfx ) {
-            = nfate + nfate 1
-            : s f ( nurl_str_slice w ( nurl_str_len pfx ) - ( nurl_str_len w ) ( nurl_str_len pfx ) )
-            ? == 0 ( nurl_str_starts f `arg` ) { = ok F } {
-                : s dest ( nurl_str_slice f 3 - ( nurl_str_len f ) 3 )
-                : i cm ( nurl_str_find dest `,` )
-                ? & > cm 0 ( __io_dst_ok syms ( nurl_str_slice dest 0 cm )
-                ( nurl_str_to_int ( nurl_str_slice dest + cm 1 - ( nurl_str_len dest ) + cm 1 ) ) allow_recover ) {
-                } { = ok F }
-            }
-        } {}
-    }
-    ? | == nfate 0 ! ok { ^ F } {}
-    : ~ s uret ( nurl_str_cat lu `` )
-    ~ != 0 ( nurl_str_len uret ) {
-        : s w ( str_first_word uret ) = uret ( str_skip_word uret )
-        ? != 0 ( nurl_str_starts w pfx ) {
-            : s m ( nurl_str_slice w ( nurl_str_len pfx ) - ( nurl_str_len w ) ( nurl_str_len pfx ) )
-            ? ( seq m root ) { ^ F } {}
-        } {}
-    }
-    ^ T
-}
-
-// The invoke-only set of `fname` (AGORA-1359). `pend` off reads the
-// function's own scope records (the body just ended); `pend` on reads
-// the copies __io_save kept for the module-end fixpoint. A
-// CLOSURE-typed parameter takes the precision rule: it is invoke-only
-// when no unexcused value-read event names it, no copy of it carries
-// one, and every capture of it (or of a copy) into an inline literal
-// resolves (__io_cap_ok). Any OTHER parameter keeps the pre-AGORA-1359
-// computation — the old value-read list — so its summary is unchanged
-// and no records are kept for it (memory restriction). An event
-// `name@arg<C>,<idx>` is excused when the destination only invokes; a
-// `name@load` event never is. `allow_recover` is off for the
-// per-function computation and on for the module-end fixpoint
-// (__io_dst_ok).
-@ __io_compute i syms s fname b pend b allow_recover → s {
-    : s ev ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioev##` fname ) ) ( nurl_sym_get syms `__fn_io_events__` )
-    : s ca ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioca##` fname ) ) ( nurl_sym_get syms `__fn_io_caps__` )
-    : s lf ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolf##` fname ) ) ( nurl_sym_get syms `__fn_io_litfate__` )
-    : s lu ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolu##` fname ) ) ( nurl_sym_get syms `__fn_io_lituse__` )
-    : s pn ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iopn##` fname ) ) ( nurl_sym_get syms `__fn_param_names__` )
-    : s vr ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iovr##` fname ) ) ( nurl_sym_get syms `__fn_param_valueread__` )
-    // Names with an unexcused value-read.
-    : ~ s hard ``
-    : ~ s rest ( nurl_str_cat ev `` )
+    : ~ s rest ( nurl_str_cat edges `` )
+    : ~ i wi 0
+    : ~ s rp ``
+    : ~ s rc ``
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        : i at ( nurl_str_find w `@` )
-        ? > at 0 {
-            : s nm ( nurl_str_slice w 0 at )
-            : s why ( nurl_str_slice w + at 1 - ( nurl_str_len w ) + at 1 )
-            : ~ b exc F
-            ? != 0 ( nurl_str_starts why `arg` ) {
-                : s dest ( nurl_str_slice why 3 - ( nurl_str_len why ) 3 )
-                : i cm ( nurl_str_find dest `,` )
-                ? > cm 0 {
-                    = exc ( __io_dst_ok syms ( nurl_str_slice dest 0 cm )
-                    ( nurl_str_to_int ( nurl_str_slice dest + cm 1 - ( nurl_str_len dest ) + cm 1 ) ) allow_recover )
-                } {}
-            } {}
-            ? ! exc { = hard ( __word_add hard nm ) } {}
-        } {}
-    }
-    // Roots reached by a capture that does not resolve. Event and lituse
-    // words already carry roots (resolved at their sites, __io_root_at), so
-    // `hard` needs no copy-chain scan: a hard use of a copy local recorded
-    // its root directly.
-    : ~ s bad ``
-    : ~ s krest ( nurl_str_cat ca `` )
-    ~ != 0 ( nurl_str_len krest ) {
-        : s w ( str_first_word krest ) = krest ( str_skip_word krest )
-        : i e ( nurl_str_find w `=` )
-        ? > e 0 {
-            : s lit ( nurl_str_slice w 0 e )
-            : i e2 ( nurl_str_find ( nurl_str_slice w + e 1 - ( nurl_str_len w ) + e 1 ) `=` )
-            ? > e2 0 {
-                : ~ i rs + e 1
-                = rs + rs e2
-                = rs + rs 1
-                : s root ( nurl_str_slice w rs - ( nurl_str_len w ) rs )
-                ? ! ( __io_cap_ok syms lit root lf lu allow_recover ) {
-                    = bad ( __word_add bad root )
-                } {}
+        ? == wi 0 { = rp w } {}
+        ? == wi 1 { = rc w } {}
+        ? == wi 3 {
+            ? ( seq rp pidx ) {
+                ? ! ( __io_dst_ok syms rc ( nurl_str_to_int w ) T ) { = ok F } {}
             } {}
         } {}
+        = wi ? == wi 3 0 + wi 1
     }
-    // Closure-typed parameter indices: only they take the precision
-    // rule; every other parameter is computed from the old value-read
-    // list (vr). At the fixpoint the indices are the saved iocl## record;
-    // at the function end they come from the shared roster pass.
-    : ~ s cl ``
-    ? pend { = cl ( nurl_sym_get g_pending_impl ( nurl_str_cat `iocl##` fname ) ) } { = cl ( __io_clo_idxs syms ) }
-    // The set: closure-typed parameters neither read nor reached by a
-    // bad copy or capture, plus every other parameter the old value-read
-    // list never names.
-    : ~ s names ( nurl_str_cat pn `` )
-    : ~ i idx 0
-    : ~ s set ``
-    ~ != 0 ( nurl_str_len names ) {
-        : s p ( str_first_word names ) = names ( str_skip_word names )
-        : s iw ( nurl_str_int idx )
-        : ~ b take F
-        ? ( str_contains_word cl iw ) {
-            ? & ! ( str_contains_word hard p ) ! ( str_contains_word bad p ) { = take T } {}
-        } {
-            ? ! ( str_contains_word vr p ) { = take T } {}
-        }
-        ? take { = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat iw `` ) ( nurl_str_cat3 set ` ` iw ) } {}
-        = idx + idx 1
-    }
-    ^ set
+    ^ ok
 }
 
-// The indices of a function's closure-typed parameters, from the roster
-// `__fn_io_cloparams__` gen_fn_param builds once per parameter at
-// registration. Shared by __io_save and __io_compute so the loop exists
-// once, not twice (IR size), and so neither parses type strings.
-@ __io_clo_idxs i syms → s {
-    : s roster ( nurl_sym_get syms `__fn_io_cloparams__` )
-    : ~ s cl ``
-    : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
-    : ~ i idx 0
-    ~ != 0 ( nurl_str_len rest ) {
-        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? ( str_contains_word roster p ) { = cl ( __word_add cl ( nurl_str_int idx ) ) } {}
-        = idx + idx 1
-    }
-    ^ cl
-}
-
-// Save a function's invoke-only records for the module-end fixpoint and
-// report whether it kept any. Runs where the body ends, before the
-// function's scope is popped. Memory restriction (AGORA-1359): only a
-// function with a CLOSURE-typed parameter can gain invoke-only words at
-// the fixpoint (every other parameter is computed from the old
-// value-read list, final when the body ends), so only it keeps records
-// — answers F and retains nothing otherwise.
-@ __io_save i syms s fname → b {
-    : s cl ( __io_clo_idxs syms )
-    ? == 0 ( nurl_str_len cl ) { ^ F } {}
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioev##` fname ) ( nurl_sym_get syms `__fn_io_events__` ) )
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioca##` fname ) ( nurl_sym_get syms `__fn_io_caps__` ) )
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `iolf##` fname ) ( nurl_sym_get syms `__fn_io_litfate__` ) )
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `iolu##` fname ) ( nurl_sym_get syms `__fn_io_lituse__` ) )
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `iopn##` fname ) ( nurl_sym_get syms `__fn_param_names__` ) )
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `iovr##` fname ) ( nurl_sym_get syms `__fn_param_valueread__` ) )
-    ( nurl_sym_def g_pending_impl ( nurl_str_cat `iocl##` fname ) cl )
-    ^ T
-}
-
-// Module-end fixpoint for the invoke-only summaries (AGORA-1359). A
-// closure parameter handed to a callee compiled LATER (a forward
-// reference) could not be excused when its function's body was compiled;
-// the records of every function that has a closure parameter are saved
-// (__io_save), so recompute each against the final summaries and publish
-// what grew, until nothing changes. This only ever grows a set: an
-// excusal needs a destination summary that only gains words, so a
-// recomputation never takes an index back (non-closure parameters
-// recompute from their saved value-read list, unchanged).
-// `allow_recover` is on here — the summaries __io_dst_ok cross-checks
-// are final by now.
-@ __io_fixpoint i syms → v {
+// Module-end pass for the invoke-only summaries (AGORA-1359). A deferred
+// use — a plain copy chain, a capture into an inline literal handed
+// straight to an argument, a bare-identifier forward — parked a destination
+// edge when the destination was not yet known to only invoke. A candidate
+// parameter joins g_fn_invoke_only[f] when EVERY edge parked for it lands
+// on a destination that only invokes, checked against the final summaries.
+// Adding a word can satisfy another function's edge, so this loops to a
+// fixed point. Placement (the call site's comment): after every resolve
+// that can still grow a summary the checks read, before resolve_cc_checks
+// and mem_emit_env_flags read g_fn_invoke_only. Only functions that parked
+// edges participate (g_io_fns); every other summary was published complete
+// at its function end and retains nothing (memory restriction).
+@ __io_resolve i syms → v {
     : ~ b changed T
     ~ changed {
         = changed F
         : ~ s rest ( nurl_str_cat g_io_fns `` )
         ~ != 0 ( nurl_str_len rest ) {
             : s f ( str_first_word rest ) = rest ( str_skip_word rest )
-            : s was ( nurl_sym_get g_fn_invoke_only f )
-            : s now ( __io_compute syms f T T )
-            ? ! ( seq was now ) {
-                ( nurl_sym_def g_fn_invoke_only f now )
-                = changed T
-            } {}
+            : s edges ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioedge##` f ) )
+            : ~ s crest ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `iocand##` f ) ) `` )
+            ~ != 0 ( nurl_str_len crest ) {
+                : s pidx ( str_first_word crest ) = crest ( str_skip_word crest )
+                ? ! ( nurl_sym_has_word g_fn_invoke_only f pidx ) {
+                    ? ( __io_edges_ok syms edges pidx ) {
+                        ( nurl_sym_def g_fn_invoke_only f
+                        ( __word_add ( nurl_sym_get g_fn_invoke_only f ) pidx ) )
+                        = changed T
+                    } {}
+                } {}
+            }
         }
+    }
+}
+
+// Publish a function's invoke-only set where its body ends (AGORA-1359):
+// the baseline complement of the value-read set, minus the parameters with
+// parked destination edges — those are the candidates, saved with their
+// edges for the module-end pass (__io_resolve) and returned so the caller
+// can enroll the function in it. Functions without edges publish the
+// baseline complement and retain nothing (memory restriction). Kept out of
+// gen_fn_decl_concrete: it is one of the compiler's largest functions, and
+// every line there is IR the LTO link imports everywhere.
+@ __io_publish i syms s fname → s {
+    : s hard ( nurl_sym_get syms `__fn_param_valueread__` )
+    : s edges ( nurl_sym_get syms `__fn_io_edges__` )
+    // The parked edges' parameter indices (word 1 of each four-word record).
+    : ~ s epidx ``
+    : ~ s erest ( nurl_str_cat edges `` )
+    : ~ i wi 0
+    ~ != 0 ( nurl_str_len erest ) {
+        : s w ( str_first_word erest )
+        = erest ( str_skip_word erest )
+        ? == 0 wi { = epidx ( __word_add epidx w ) } {}
+        = wi ? == wi 3 0 + wi 1
+    }
+    : ~ s set ``
+    : ~ s cand ``
+    : ~ s names ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
+    : ~ i idx 0
+    ~ != 0 ( nurl_str_len names ) {
+        : s p ( str_first_word names )
+        = names ( str_skip_word names )
+        : s iw ( nurl_str_int idx )
+        ? ! ( str_contains_word hard p ) {
+            ? ( str_contains_word epidx iw ) {
+                = cand ( __word_add cand iw )
+            } {
+                = set ( __word_add set iw )
+            }
+        } {}
+        = idx + idx 1
+    }
+    ( nurl_sym_def g_fn_invoke_only fname set )
+    ? != 0 ( nurl_str_len cand ) {
+        ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioedge##` fname ) edges )
+        ( nurl_sym_def g_pending_impl ( nurl_str_cat `iocand##` fname ) cand )
+    } {}
+    ^ cand
+}
+// Mark the roots a deferred copy carries (bck_param_carriers resolves them
+// through the scoped __paramsrc, respecting shadowing and reassignment).
+// Cold: called only for a name in the deferred set.
+@ __io_mark_roots i syms s name → v {
+    : ~ s rrest ( nurl_str_cat ( bck_param_carriers syms name ) `` )
+    ~ != 0 ( nurl_str_len rrest ) {
+        : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
+        : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
+        ? ! ( str_contains_word cur rt ) {
+            ( nurl_sym_set_deep syms `__fn_param_valueread__` ( __word_add cur rt ) )
+        } {}
     }
 }
 
@@ -104260,79 +104248,51 @@ unsafe @ str_has_index s list i k → b {
 @ bck_mark_param_valueread i syms s name → v {
     ? == 0 ( nurl_str_len name ) { ^ v } {}
     // AGORA-1359 rule 3: inside a closure literal's body, a value-load of
-    // a tracked capture is a non-callee use of it.
-    ? & != 0 ( nurl_str_len g_io_curlit_caps ) ( str_contains_word g_io_curlit_caps name ) {
-        ( __io_note_lituse syms name )
+    // one of its candidate captures is a non-callee use of it — recorded
+    // on that literal's bad list (the callee position never reaches
+    // gen_ident, so this sees every use but a call's callee). Nested joins,
+    // not an `&` chain: `&` evaluates both operands, and this is the
+    // hottest path in the compiler.
+    ? != 0 ( nurl_str_len g_io_curlit_caps ) {
+        ? ( str_contains_word g_io_curlit_caps name ) {
+            ( __io_note_lituse syms name )
+        } {}
     } {}
     // AGORA-1359 rule 1: the right-hand side of a plain copy `: dst src`
-    // of a tracked closure name is deferred into the copy chain, not a
-    // hard value-read (gen_let_or_struct sets the pair around the RHS).
-    ? & != 0 ( nurl_str_len g_io_copy_src ) ( seq name g_io_copy_src ) {
-        // The copy relation itself needs no record: a later use of the
-        // destination resolves its root through the scoped __paramsrc
-        // provenance (__io_root_at), which respects shadowing.
-        ( nurl_sym_set_deep syms `__fn_io_locals__`
-        ( __word_add ( nurl_sym_get syms `__fn_io_locals__` ) g_io_copy_dst ) )
-        ^ v
+    // of a closure root is deferred, not a hard value-read
+    // (gen_let_or_struct sets the pair around the RHS); the destination
+    // joins the deferred set.
+    ? != 0 ( nurl_str_len g_io_copy_src ) {
+        ? ( seq name g_io_copy_src ) {
+            // The copy relation itself needs no record: a later use of the
+            // destination resolves its roots through the scoped __paramsrc
+            // provenance (bck_param_carriers), which respects shadowing.
+            ( nurl_sym_set_deep syms `__fn_io_locals__`
+            ( __word_add ( nurl_sym_get syms `__fn_io_locals__` ) g_io_copy_dst ) )
+            ^ v
+        } {}
     } {}
     // (Only a parameter's name is ever asked of the set - the invoke-only
     // summary and the argument save above - so a local's read is not
     // recorded: every identifier a body read went into one list, searched
-    // word by word on each read, quadratic in a long function. A local
-    // copy of a parameter is asked too (AGORA-1359): the copy chain is
-    // resolved when the function's invoke-only set is computed.)
-    ? & < ( nurl_sym_word_index syms `__fn_param_names__` name ) 0
-    ! ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name ) { ^ v } {}
-    // Memory restriction (AGORA-1359): only a CLOSURE-typed name takes
-    // the event path below; any other parameter's mark falls through to
-    // the shared value-read list append at the bottom, exactly the
-    // pre-AGORA-1359 computation __io_compute reads for non-closure
-    // parameters. The roster `__fn_io_cloparams__` is built once per
-    // parameter at registration (gen_fn_param), so this hot check never
-    // parses a type string; a local copy is closure-typed by
-    // construction (the copy hook gates on the RHS type).
-    : b clo | ( str_contains_word ( nurl_sym_get syms `__fn_io_cloparams__` ) name )
-    ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name )
-    // AGORA-1359: log the mark with its reason for the recompute
-    // (__io_compute). A bare-identifier argument's mark
-    // (`<callee>,<idx>`, set by gen_call around the argument) is excused
-    // when the destination only invokes; one already known to is not
-    // logged at all — invoke-only summaries only ever gain words, so the
-    // excuse cannot be lost later.
-    ? clo {
-        : s ev ( nurl_sym_get syms `__fn_io_events__` )
-        : ~ b log T
-        ? != 0 ( nurl_str_len g_io_argctx ) {
-            : i cm ( nurl_str_find g_io_argctx `,` )
-            ? > cm 0 {
-                ? ( __bck_invoke_only ( nurl_str_slice g_io_argctx 0 cm )
-                ( nurl_str_slice g_io_argctx + cm 1 - ( nurl_str_len g_io_argctx ) + cm 1 ) ) { = log F } {}
-            } {}
-        } {}
-        // Roots, resolved at this site (scoped, __io_root_at): a captured
-        // name resolves through its literal's capture record; a parameter
-        // is its own root (hot-path short-circuit); a copy local resolves
-        // through its scoped __paramsrc provenance.
-        : ~ s rrest ( nurl_str_cat name `` )
-        ? & != 0 ( nurl_str_len g_io_curlit_caps ) ( str_contains_word g_io_curlit_caps name ) { = rrest ( __io_root_at syms name ) } {
-            ? < ( nurl_sym_word_index syms `__fn_param_names__` name ) 0 { = rrest ( __io_root_at syms name ) } {}
-        }
-        ? log {
-            ~ != 0 ( nurl_str_len rrest ) {
-                : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
-                : s w ? != 0 ( nurl_str_len g_io_argctx )
-                ( nurl_str_cat3 rt `@arg` g_io_argctx )
-                ( nurl_str_cat rt `@load` )
-                ? ! ( str_contains_word ev w ) {
-                    ( nurl_sym_set_deep syms `__fn_io_events__` ( __word_add ev w ) )
-                } {}
-            }
-        } {}
+    // word by word on each read, quadratic in a long function. A deferred
+    // copy of a parameter is asked too (AGORA-1359): its roots are marked
+    // through the scoped provenance.)
+    : i pidx ( nurl_sym_word_index syms `__fn_param_names__` name )
+    ? >= pidx 0 {
+        // A parameter: itself — the baseline path, unchanged.
+        : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
+        ? ( str_contains_word cur name ) {} {
+            ( nurl_sym_set_deep syms `__fn_param_valueread__`
+            ? == 0 ( nurl_str_len cur ) ( nurl_str_cat name `` ) ( nurl_str_cat3 cur ` ` name ) ) }
+        ^ v
     } {}
-    : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
-    ? ( str_contains_word cur name ) {} {
-        ( nurl_sym_set_deep syms `__fn_param_valueread__`
-        ? == 0 ( nurl_str_len cur ) ( nurl_str_cat name `` ) ( nurl_str_cat3 cur ` ` name ) ) }
+    // No deferred copy exists in this function: a local's load is not
+    // recorded, exactly the baseline early-out (one global read).
+    ? == 0 g_io_defn { ^ v } {}
+    ? ! ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name ) { ^ v } {}
+    // A deferred copy: mark the roots it carries (cold helper).
+    ( __io_mark_roots syms name )
 }
 
 // A bare identifier stored into an aggregate literal: its value leaves
@@ -112356,11 +112316,6 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // / `nurl_sym_pop` scope, so a `:` inside a closure body checks
     // against the closure's params — not the enclosing function's.
     ( nurl_sym_def syms `__fn_param_names__` `` )
-    // AGORA-1359 memory restriction: roster of closure-typed parameter
-    // names, appended by gen_fn_param as each parameter registers; the
-    // invoke-only hot path reads it instead of parsing type strings.
-    // Shadowed inside closure bodies exactly like `__fn_param_names__`.
-    ( nurl_sym_def syms `__fn_io_cloparams__` `` )
     ( nurl_sym_def syms `__fn_param_lltys__` `` )
     ( nurl_sym_def syms `__drop_glue_moved__` `` )
     ( __fn_io_reset )
@@ -112635,16 +112590,16 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // value-loaded) becomes g_fn_invoke_only[fname] after the body.
     ( nurl_sym_def syms `__fn_param_valueread__` `` )
     // Invoke-only precision (AGORA-1359): the records the precision rule
-    // resolves when the body is done — value-read events with their
-    // reasons, plain copies of tracked closure names, captures into
-    // inline literals, those literals' fates, and non-callee uses inside
-    // them. Written with nurl_sym_set_deep so a closure body's records
-    // land in the enclosing function's scope.
-    ( nurl_sym_def syms `__fn_io_events__` `` )
+    // resolves when the body is done — the deferred copies of closure
+    // roots, the candidate captures into inline literals, the non-callee
+    // uses inside them, and the parked destination edges. Written with
+    // nurl_sym_set_deep so a closure body's records land in the enclosing
+    // function's scope.
     ( nurl_sym_def syms `__fn_io_locals__` `` )
     ( nurl_sym_def syms `__fn_io_caps__` `` )
-    ( nurl_sym_def syms `__fn_io_litfate__` `` )
     ( nurl_sym_def syms `__fn_io_lituse__` `` )
+    ( nurl_sym_def syms `__fn_io_edges__` `` )
+    = g_io_defn 0
     // Closure-env reclamation (docs/MEMORY.md §7.4): reset the per-function
     // owned-closure-env set; gen_let registers a capturing `: f \ …`
     // binding, escape sites remove it, the function-exit drain frees the
@@ -112971,19 +112926,17 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // never loaded as a value (only ever a call's callee, or unused) is a
     // pure borrow — record its index in g_fn_invoke_only[fname] so a
     // caller may free an inline closure literal's env after handing it
-    // here. The precision rule defers copies of tracked closure names and
-    // captures into inline literals; __io_compute resolves them from the
-    // records saved here (a destination compiled later is excused by the
-    // module-end fixpoint, __io_fixpoint). Authoritative per function
-    // (overwrite, not merge): the records are complete once the body is
-    // compiled. Only a function with a closure parameter keeps records
-    // and joins the fixpoint (memory restriction, __io_save).
-    ? ( __io_save syms fname ) {
+    // here. The precision rule's deferred uses parked destination edges
+    // instead of hard marks; __io_publish publishes the set and answers
+    // the candidate indices, which join only when the module-end pass
+    // (__io_resolve) finds every edge landing on a destination that only
+    // invokes.
+    : s __io_cand ( __io_publish syms fname )
+    ? != 0 ( nurl_str_len __io_cand ) {
         // (g_io_fns is a mutable string global: assigned here, in the
-        // unsafe gen_fn_decl_concrete, not in the safe __io_save.)
+        // unsafe gen_fn_decl_concrete.)
         = g_io_fns ( __word_add g_io_fns fname )
     } {}
-    ( nurl_sym_def g_fn_invoke_only fname ( __io_compute syms fname F F ) )
     // Return-escape inference (docs/MEMORY.md §2.8): merge returned-
     // parameter indices into g_fn_ret_param[fname]. Same merge shape.
     : s __rp_inferred ( nurl_sym_get syms `__fn_ret_param__` )
@@ -113572,16 +113525,6 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         {}
         : s name_next ? == 0 ( nurl_str_len name_roster ) ( nurl_str_cat pname `` ) ( nurl_str_cat3 name_roster ` ` pname )
         ( nurl_sym_def syms `__fn_param_names__` name_next )
-        // AGORA-1359 memory restriction: append a closure-typed
-        // parameter to the roster `__fn_io_cloparams__` once, here,
-        // so the value-read hot path and the function-end index pass
-        // (__io_clo_idxs) never parse a type string. `lt` is this
-        // parameter's registered type (syms[pname] holds it too).
-        ? ( __is_closure_ty lt ) {
-            : s clo_roster ( nurl_sym_get syms `__fn_io_cloparams__` )
-            ( nurl_sym_def syms `__fn_io_cloparams__`
-            ? == 0 ( nurl_str_len clo_roster ) ( nurl_str_cat pname `` ) ( nurl_str_cat3 clo_roster ` ` pname ) )
-        } {}
         // An `inout` parameter's LLVM type is a pointer to T. The
         // signature text is IR — lower the internal type here; the
         // binding registered above keeps the raw spelling.
@@ -141523,14 +141466,15 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         // mem_emit_env_flags / mem_emit_arg_flags further down assume
         // g_fn_invoke_only is final (mem_emit_env_flags' own comment
         // says so), and the emitted envdrop constants must agree with
-        // the final sum lines. A parameter handed to a callee compiled
-        // later (a forward reference) is excused now, and what that
-        // unlocks propagates. Placement: after every resolve above that
-        // can still grow a summary __io_dst_ok cross-checks (keeps /
-        // stores / escapes / sink / handkeeps / ret_param / ret_alias —
-        // all resolved by here, incl. the dyn virtual intersection in
-        // __dyn_virtual_round), and before the sums are printed.
-        ( __io_fixpoint syms )
+        // the final sum lines. A deferred use whose destination was not
+        // yet known to only invoke (a forward reference) is resolved
+        // now, and what that unlocks propagates. Placement: after every
+        // resolve above that can still grow a summary __io_dst_ok
+        // cross-checks (keeps / stores / escapes / sink / handkeeps /
+        // ret_param / ret_alias — all resolved by here, incl. the dyn
+        // virtual intersection in __dyn_virtual_round), and before the
+        // sums are printed.
+        ( __io_resolve syms )
         ( resolve_cc_checks syms )
         ( resolve_send_checks syms )
         // (the engine answers for codegen: it runs now, every function
