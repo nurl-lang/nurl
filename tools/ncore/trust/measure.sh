@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# measure.sh [prog.nu]: docs/dev/TRANSLATION_TRUST.md's two measurements.
+# measure.sh [prog.nu]: the kernel reading a core IR as text against reading it as words (why C.Elab reads words).
 # Writes the scratch Lean files under a temporary directory and times each
 # with `lake env lean` in formal/: (a) the kernel splitting the core IR text
 # (library splitOn; a structural scan), (b) the kernel over the same IR as

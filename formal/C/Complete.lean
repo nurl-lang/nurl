@@ -9,7 +9,7 @@ import A2.Soundness
 # C14: completions of a program with assumed functions (AGORA-1015)
 
 A certificate for a program whose translation leaves some functions out
-(docs/dev/CONDITIONAL_CERTIFICATES.md). `P` holds, at each index of `A`, a
+(docs/dev/CERTIFICATE.md, "Conditional certificates"). `P` holds, at each index of `A`, a
 *stub*: the function's signature, with a body `.seq s .panic` whose calls
 and `hasThru` are the real body's. `Completes A P P'` says `P'` is a program
 that agrees with `P` everywhere but in the bodies at `A`, and whose bodies
