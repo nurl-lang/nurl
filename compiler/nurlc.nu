@@ -45434,7 +45434,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // evaluates both operands, and this gate sits on every argument.
             ? == bck_arg_tt TT_BACKSLASH {
                 ? != 0 ( nurl_str_len g_last_closure_fn ) {
-                    ? == 0 g_bck_closure_depth {
+                    // CodeRabbit major: gate on !__callee_shadowed — a local
+                    // callable shadowing a top-level function name must not
+                    // park an edge the resolver would resolve against the
+                    // wrong (top-level) summary.
+                    ? & == 0 g_bck_closure_depth ! __callee_shadowed {
                         : s capfx ( nurl_str_cat g_last_closure_fn `=` )
                         : ~ s crest ( nurl_str_cat ( nurl_sym_get syms `__fn_io_caps__` ) `` )
                         ~ != 0 ( nurl_str_len crest ) {
@@ -46224,9 +46228,13 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // both operands, and this gate sits on every argument.
         ? ( is_ident_tok bck_arg_tt ) {
             ? ( __is_closure_ty at ) {
-                ? == 0 g_bck_closure_depth {
+                // CodeRabbit major: gate on !__callee_shadowed — a local
+                // callable shadowing a top-level function name must not
+                // park an edge the resolver would resolve against the
+                // wrong (top-level) summary.
+                ? & == 0 g_bck_closure_depth ! __callee_shadowed {
                     ? ( __io_deferred_name syms bck_arg_val ) {
-                        : ~ s rrest ( nurl_str_cat ( bck_param_carriers syms bck_arg_val ) `` )
+                        : ~ s rrest ( nurl_str_cat ( __io_roots_of syms bck_arg_val ) `` )
                         ~ != 0 ( nurl_str_len rrest ) {
                             : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
                             ( __io_lift_root syms rt __io_vr0 call_name fname arg_idx )
@@ -103985,7 +103993,7 @@ unsafe @ str_has_index s list i k → b {
         }
         ? != 0 ( nurl_str_len out ) { ^ out } {}
     } {}
-    : s carriers ( bck_param_carriers syms name )
+    : s carriers ( __io_roots_of syms name )
     ? != 0 ( nurl_str_len carriers ) { ^ carriers } {}
     ^ ( nurl_str_cat name `` )
 }
@@ -104224,11 +104232,30 @@ unsafe @ str_has_index s list i k → b {
     } {}
     ^ cand
 }
+// Resolve the parameter roots a name carries, respecting shadowing.
+// A deferred copy (in __fn_io_locals__) resolves through its scoped
+// __paramsrc — bck_param_carriers checks __fn_param_names__ first and
+// would return a shadowed parameter's own name instead of the copy's
+// source (CodeRabbit major). Any other name takes the baseline path.
+@ __io_roots_of i syms s name → s {
+    // SCOPED check: the active binding must have a non-empty __paramsrc
+    // (nurl_sym_get2 respects scope exit). After a shadowing scope ends,
+    // the parameter's __paramsrc is empty and we fall through to
+    // bck_param_carriers (the baseline parameter path).
+    : s psrc ( nurl_sym_get2 syms name `__paramsrc` )
+    : i psrc_len ( nurl_str_len psrc )
+    ? & & != 0 g_io_defn != 0 psrc_len
+    ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name ) {
+        ^ ( nurl_str_cat psrc `` )
+    } {}
+    ^ ( bck_param_carriers syms name )
+}
+
 // Mark the roots a deferred copy carries (bck_param_carriers resolves them
 // through the scoped __paramsrc, respecting shadowing and reassignment).
 // Cold: called only for a name in the deferred set.
 @ __io_mark_roots i syms s name → v {
-    : ~ s rrest ( nurl_str_cat ( bck_param_carriers syms name ) `` )
+    : ~ s rrest ( nurl_str_cat ( __io_roots_of syms name ) `` )
     ~ != 0 ( nurl_str_len rrest ) {
         : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
         : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
@@ -104272,6 +104299,23 @@ unsafe @ str_has_index s list i k → b {
             ^ v
         } {}
     } {}
+    // AGORA-1359: a deferred copy is checked BEFORE the parameter name —
+    // a local that shadows a parameter (`: pa pb` where pa is also a
+    // parameter) must mark the roots it carries (pb), not the parameter
+    // it spells like (pa). The check is SCOPED: the active binding must
+    // have a non-empty __paramsrc (nurl_sym_get2 respects scope exit via
+    // nurl_sym_pop), not just the name in __fn_io_locals__ (function-wide).
+    // After a shadowing scope ends, the parameter's __paramsrc is empty
+    // and the parameter path below marks it (CodeRabbit re-review).
+    ? != 0 g_io_defn {
+        : s __io_psrc ( nurl_sym_get2 syms name `__paramsrc` )
+        ? & != 0 ( nurl_str_len __io_psrc )
+        ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name ) {
+            // A deferred copy: mark the roots it carries (cold helper).
+            ( __io_mark_roots syms name )
+            ^ v
+        } {}
+    } {}
     // (Only a parameter's name is ever asked of the set - the invoke-only
     // summary and the argument save above - so a local's read is not
     // recorded: every identifier a body read went into one list, searched
@@ -104287,12 +104331,9 @@ unsafe @ str_has_index s list i k → b {
             ? == 0 ( nurl_str_len cur ) ( nurl_str_cat name `` ) ( nurl_str_cat3 cur ` ` name ) ) }
         ^ v
     } {}
-    // No deferred copy exists in this function: a local's load is not
-    // recorded, exactly the baseline early-out (one global read).
-    ? == 0 g_io_defn { ^ v } {}
-    ? ! ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name ) { ^ v } {}
-    // A deferred copy: mark the roots it carries (cold helper).
-    ( __io_mark_roots syms name )
+    // Not a parameter and not a deferred copy: a local's load is not
+    // recorded, exactly the baseline early-out.
+    ^ v
 }
 
 // A bare identifier stored into an aggregate literal: its value leaves
