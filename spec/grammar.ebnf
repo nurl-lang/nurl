@@ -764,8 +764,9 @@ cast_expr = '#' type expr [ INT ] ;
    Pattern match on enum values, Option (?T), or Result (!T E).
    Exhaustiveness is checked at compile time: every variant must be
    covered OR a '_' wildcard arm must be present. An option and a result
-   each have exactly two arms, 'T' and 'F'. Duplicate variant arms
-   (without literal constraints) are rejected at compile time.
+   each have two tag values, 'T' and 'F', which the arms must cover.
+   Duplicate variant arms (without literal constraints or guards) are
+   rejected at compile time.
    Literal-constrained arms (e.g. `Ok 200 → …`) do NOT satisfy
    exhaustiveness on their own — a catch-all arm for the same variant is
    still required.
