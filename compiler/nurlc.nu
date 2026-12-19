@@ -41626,18 +41626,20 @@ unsafe @ __lex_src_word i h i at → s {
     : s p # s h
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
-    ? | < at 0 >= at len { ^ `` } {}
-    : ~ i e at
-    : ~ b go T
+    // (every way out hands back a fresh string - an empty one past the
+    // text - so the result is the caller's on every call, and an error
+    // that unwinds the caller releases it)
+    : i b0 ? | < at 0 >= at len 0 at
+    : ~ i e b0
+    : ~ b go & >= at 0 < at len
     ~ & go < e len {
         : i c & # i . src e 255
         ? ( __lx_is_ident_cont c ) { = e + e 1 } {
             ? & & == c 58 < + e 1 len == & # i . src + e 1 255 58 { = e + e 2 } { = go F }
         }
     }
-    : s w # s ( nurl_zalloc + - e at 1 )
-    ( memcpy w # s + # i src at - e at )
-    ^ w
+    : s text # s src
+    ^ ( nurl_str_slice text b0 - e b0 )
 }
 
 unsafe @ nurl_lex_cur_start i h → i {
