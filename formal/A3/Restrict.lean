@@ -189,6 +189,16 @@ theorem EvalR.restrict {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {a2 
   | remove hn hy hc hd he =>
     exact ⟨_, .remove hn hy (minus_true hc (hav _ (OwnedId.of_slot hy (by simp))))
       (minus_true hd (hav _ (OwnedId.of_slot hy (by simp)))) (Eval.restrict he hav hp), rfl, rfl, rfl⟩
+  | @splitOff y idx t c d n es hT hac had hn =>
+    have h1 : EvalR { m with alloc := minus m.alloc a2 } (.splitOff y idx)
+        (.ok (.node t m.nid (m.nid + 1) (es.drop n)) true
+          (Mem.set { m with alloc := upd (upd (minus m.alloc a2) m.nid true) (m.nid + 1) true, nid := m.nid + 2 }
+            y ⟨true, some (.node t c d (es.take n))⟩)) :=
+      .splitOff hT (minus_true hac (hav _ (OwnedId.of_slot hT (by simp [ids_node]))))
+        (minus_true had (hav _ (OwnedId.of_slot hT (by simp [ids_node])))) (Eval.restrict hn hav hp)
+    rw [← minus_upd_true (hf m.nid (Nat.le_refl _)), ← minus_upd_true (hf (m.nid + 1) (by omega))]
+      at h1
+    exact ⟨_, h1, rfl, rfl, rfl⟩
   | popEmpty hy => exact ⟨_, .popEmpty hy, trivial⟩
   | removeOOB hy he hl => exact ⟨_, .removeOOB hy (Eval.restrict he hav hp) hl, trivial⟩
   | pair h1 h2 => exact ⟨_, .pair (TakeVal.restrict h1 a2) (TakeVal.restrict h2 a2), rfl, rfl, rfl⟩

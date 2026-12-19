@@ -1904,6 +1904,16 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.take y) (compE E b)
         (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
+  /-- AGORA-1365: `vec_split_off y i`: the elements from index `i` on move
+      out, owned, into a fresh `Vec`; `y` keeps the first `i` elements and
+      stays live. Typed as `vec_remove` (`canDo .drop`, `DtorSafe .drop`,
+      context `kill .drop`): the suffix leaves `y`'s tree, so what depended
+      on `y`'s buffer is killed. Out of range the result is an empty `Vec`
+      and `y` is unchanged (stdlib/core/vec.nu:1012). -/
+  | splitOff {y : Var} {i : Expr} {E : Entry} {t : Ty} :
+      Γ y = some E → E.live = true → E.ty = .vec t → canDo E.mode .drop → y ∉ F →
+      DtorSafe Γ .drop t.holdsView y → ExprT Γ i → (hof : OwnFree y E := by own_free) →
+      RhsT Γ F (.splitOff y i) (popE y E (.vec t)) (kill .drop t.holdsView y Γ)
 
 /-! ### Calls -/
 
@@ -1991,6 +2001,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | lockRestore => exact ⟨Or.inr rfl, rfl⟩
   | take => exact ⟨Or.inl rfl, rfl⟩
   | @takeS _ _ b => cases b <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
+  | @splitOff _ _ _ t => exact ⟨Or.inl rfl, rfl⟩
 
 /-! ### S2a (AGORA-1077): a moved value's dependencies on its old owner
 
@@ -4672,6 +4683,7 @@ def Rhs.vars : Rhs → List Var
   | .lockTake a => [a]
   | .lockRestore a y => [a, y]
   | .take y => [y]
+  | .splitOff y i => y :: i.vars
 
 @[simp] theorem Rhs.mem_kpair_vars {w y z : Var} {sw : Bool} :
     w ∈ (Rhs.kpair sw y z).vars ↔ w = y ∨ w = z := by

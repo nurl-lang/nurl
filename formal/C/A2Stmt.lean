@@ -94,6 +94,9 @@ theorem inferRhs2_supported {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {
   | remove y i =>
     simp only [inferRhs2] at h; split at h <;> (try split at h) <;> (try split at h) <;> cases h
     exact supported2_kill hs _ _ _
+  | splitOff y i =>
+    simp only [inferRhs2] at h; split at h <;> (try split at h) <;> (try split at h) <;> cases h
+    exact supported2_kill hs _ _ _
   | expr e => simp only [inferRhs2] at h; split at h <;> cases h; exact hs
   | new t => simp only [inferRhs2] at h; split at h <;> cases h; exact hs
   | borrow y =>

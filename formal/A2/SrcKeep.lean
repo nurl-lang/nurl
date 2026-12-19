@@ -145,6 +145,10 @@ theorem RhsT.ctxRelS {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry}
     have hnr := hcan.not_region
     exact CtxRel.killH hrh hyF .drop _ (hmn_of_ne_replace _ (by simp) _) (RegionSpared.of_ne hy hnr _ _)
       (HeldSpared.of_none (hnh _ _ (by simp [Rhs.vars]) hy hnr hyF) _ _)
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    have hnr := hcan.not_region
+    exact CtxRel.killH hrh hyF .drop _ (hmn_of_ne_replace _ (by simp) _) (RegionSpared.of_ne hy hnr _ _)
+      (HeldSpared.of_none (hnh _ _ (by simp [Rhs.vars]) hy hnr hyF) _ _)
   | pair hy _ hp1 hz _ hp2 _ =>
     have h1 := hp1.ctxRelH hy hrh (fun hyF hr' => hnh _ _ (by simp [Rhs.vars]) hy hr' hyF)
     exact h1.trans (hp2.ctxRelH hz (h1.anchRH hrh) (fun hzF hr' =>

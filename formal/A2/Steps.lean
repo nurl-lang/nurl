@@ -2417,6 +2417,430 @@ theorem rhs_remove {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   rw [hkk] at post out
   exact ⟨hpm.trans (hm2 ▸ post), hm2 ▸ out⟩
 
+/-- AGORA-1365: the RhsPost for a split-off: source truncation composed with
+    fresh allocation. Returns the post-state memory and context. -/
+theorem rhs_splitOff_post {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
+    (hanch : RootbAnch Γ F)
+    {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
+    (hcan : canDo E.mode .drop) (hyF : y ∉ F) (hhs : ∀ hv, HeldSpared Γ .drop hv y)
+    {c d : Nat} {es : List Val} {n : Nat}
+    (hT : m.st y = some ⟨true, some (.node t c d es)⟩) (hds : DtorSafe Γ .drop t.holdsView y)
+    (hof : OwnFree y E) :
+    let mF : Mem := ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩
+    RhsPost m mF Γ (kill .drop t.holdsView y Γ) F := by
+  intro mF
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  obtain ⟨post0, hwsuf, hsufNodup, hsep⟩ :=
+    rhs_truncate_post hi hanch hy hl hty hcan hyF hhs (c := c) (d := d) (pre := es.take n) (suf := es.drop n)
+      (by rw [hsplit]; exact hT) hds hof
+  let mS : Mem := m.set y ⟨true, some (.node t c d (es.take n))⟩
+  let Γ1 : Ctx := kill .drop t.holdsView y Γ
+  let mF' : Mem := { mS with alloc := upd (upd mS.alloc mS.nid true) (mS.nid + 1) true, nid := mS.nid + 2 }
+  have post1 : RhsPost mS mF' Γ1 Γ1 F := rhs_fresh_alloc_post post0
+  have hmF_eq : mF' = mF := by
+    simp [mF, mF', mS, Mem.set]
+  have postFinal : RhsPost m mF' Γ Γ1 F := post0.trans post1
+  simpa [hmF_eq] using postFinal
+
+/-- AGORA-1365: the split-off memory preserves blocks exactly (record update
+    changes only alloc/nid; Mem.set changes only st). -/
+theorem splitOff_blk_eq {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    (mF : Mem) (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩) : mF.blk = m.blk := by
+  subst hmF; rfl
+
+/-- AGORA-1365: for o ≠ y, the split-off memory has the same slot as the original. -/
+theorem splitOff_st_ne {m : Mem} {y o : Var} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    (mF : Mem) (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩) (ho : o ≠ y) : mF.st o = m.st o := by
+  subst hmF; simp [Mem.set, upd_ne _ _ ho]
+
+/-- AGORA-1365: at y, the split-off memory holds the prefix node. -/
+theorem splitOff_st_y {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
+    (mF : Mem) (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩) : mF.st y = some ⟨true, some (.node t c d (es.take n))⟩ := by
+  subst hmF; simp [Mem.set]
+
+/-- AGORA-1365: NamesIn for the fresh suffix node. Lifts from the old full node
+    via `namesL_drop_subset`. -/
+theorem splitOff_namesIn {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hl : E.live = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) :
+    NamesIn (Val.node t m.nid (m.nid + 1) (es.drop n)) E.held := by
+  have hHeldOld : NamesIn (Val.node t c0 d0 es) E.held := hi.held y E _ _ hy hl hT rfl
+  intro c hc
+  simp [Val.names] at hc
+  have hcOld : c ∈ namesL es := namesL_drop_subset hc
+  simpa [Val.names] using hHeldOld c hcOld
+
+/-- AGORA-1365: PkgsOK for the fresh suffix node. Lifts package subvalues from
+    the suffix into the old full node via `List.mem_of_mem_drop`. -/
+theorem splitOff_pkgsOK {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) :
+    PkgsOK (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+  have hPkOld : PkgsOK (Val.node t c0 d0 es) := hi.pkgs y _ _ hT rfl
+  intro fs te ms e cs hs
+  rcases hs.cases' with (h | ⟨e', hc, hs'⟩)
+  · cases h
+  · cases hc with
+    | elem he =>
+      have heOld : e' ∈ es := List.mem_of_mem_drop he
+      apply hPkOld fs te ms e cs
+      exact Sub.child heOld hs'
+
+/-- AGORA-1365: SharesOK for the fresh suffix node. Uses `SharesOK.node_sub`
+    with the exact block equality from the memory construction. -/
+theorem splitOff_sharesOK {m mF : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hty : E.ty = .vec t)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hblkEq : mF.blk = m.blk) :
+    SharesOK mF (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+  have hshT : SharesOK m (.vec t) (Val.node t c0 d0 es) := by
+    have := hi.shares y E _ _ hy hT rfl rfl; rwa [hty] at this
+  exact hshT.node_sub (t2 := t) (c' := m.nid) (d' := m.nid + 1) (es' := es.drop n)
+    (fun x hx => List.mem_of_mem_drop hx) hblkEq
+
+/-- AGORA-1365: WFv for the fresh suffix node. -/
+theorem splitOff_wfv {m : Mem} {t : Ty} {es : List Val} {n : Nat}
+    (hwsuf : ∀ x ∈ es.drop n, WFv t x) :
+    WFv (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) :=
+  WFv.node hwsuf
+
+/-- AGORA-1365: ids.Nodup for the fresh suffix node. Fresh addresses m.nid and
+    m.nid+1 are distinct from each other and from all suffix ids (which are
+    bounded by m.nid from the old heap). -/
+theorem splitOff_idsNodup {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hsufNodup : (idsL (es.drop n)).Nodup) :
+    (Val.node t m.nid (m.nid + 1) (es.drop n)).ids.Nodup := by
+  rw [ids_node]
+  have hFreshNe : m.nid ≠ m.nid + 1 := by omega
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  have hNotMem1 : m.nid ∉ idsL (es.drop n) := by
+    intro hmem
+    have hmemOld : m.nid ∈ (Val.node t c0 d0 es).ids := by
+      rw [ids_node, ← hsplit, idsL_append]
+      exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hmem))
+    have hlt := (hi.heap.alloc y _ hT _ hmemOld).2
+    omega
+  have hNotMem2 : m.nid + 1 ∉ idsL (es.drop n) := by
+    intro hmem
+    have hmemOld : m.nid + 1 ∈ (Val.node t c0 d0 es).ids := by
+      rw [ids_node, ← hsplit, idsL_append]
+      exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hmem))
+    have hlt := (hi.heap.alloc y _ hT _ hmemOld).2
+    omega
+  exact List.nodup_cons.mpr ⟨by
+    intro h; rcases List.mem_cons.mp h with (h1 | h2)
+    · exact hFreshNe h1
+    · exact hNotMem1 h2,
+    List.nodup_cons.mpr ⟨hNotMem2, hsufNodup⟩⟩
+
+/-- AGORA-1365: SelfFree for the fresh suffix node. Delegates to the committed
+    `selfFree_fresh_suffix` lemma. -/
+theorem splitOff_selfFree {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
+    (hos : E.mode.ownSlot = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) (hof : OwnFree y E) :
+    SelfFree (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+  obtain ⟨T, hT', hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  rw [hty] at hwT hvsT
+  have hwes : ∀ x ∈ es, WFv t x := fun x hx => hwT.elem rfl hx
+  have hwOld : WFv (.vec t) (Val.node t c0 d0 es) := WFv.node hwes
+  have hsfOld : SelfFree (Val.node t c0 d0 es) :=
+    hi.selfOwn y E _ hy hT (Or.inl ⟨hl, hof⟩)
+  exact selfFree_fresh_suffix hi hT hwOld hvsT hsfOld
+
+/-- AGORA-1365: NameOK for the result entry `popE y E (.vec t)` in the killed
+    context. Both the original entry and the result entry have `vdeps = E.held`
+    (ownSlot = true, path = []), so `hi.names` + `.kill` applies directly. -/
+theorem splitOff_nameOK {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hl : E.live = true) (hnint : E.ty ≠ .int)
+    (hos : E.mode.ownSlot = true) :
+    NameOK (kill .drop t.holdsView y Γ) (popE y E (.vec t)) := by
+  have hNameOK : NameOK Γ E := hi.names y E hy hl (Or.inl hnint)
+  have hkill : NameOK (kill .drop t.holdsView y Γ) (killE .drop t.holdsView y E) := hNameOK.kill _ _ _
+  -- killE only changes `live`; vdeps unchanged. Both E and popE have vdeps = E.held.
+  have hkill_vdeps : (killE .drop t.holdsView y E).vdeps = E.vdeps := by
+    by_cases h : hits .drop t.holdsView y E
+    · simp [killE, h, Entry.vdeps]
+    · simp [killE, h, Entry.vdeps]
+  have hpop_vdeps : (popE y E (.vec t)).vdeps = E.vdeps := by
+    calc
+      (popE y E (.vec t)).vdeps = E.held := by simp [Entry.vdeps, popE, Mode.ownSlot]
+      _ = E.vdeps := by
+        rw [Entry.vdeps, hos]
+        simp
+  rw [NameOK, hkill_vdeps] at hkill
+  rw [NameOK, hpop_vdeps]
+  exact hkill
+
+/-- AGORA-1365: Every id in the fresh suffix node is allocated in mF and bounded
+    by mF.nid. -/
+theorem splitOff_allocBounds {m mF : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩) :
+    ∀ i ∈ (Val.node t m.nid (m.nid + 1) (es.drop n)).ids, mF.alloc i = true ∧ i < mF.nid := by
+  have hmF_nid : mF.nid = m.nid + 2 := by rw [hmF]; rfl
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  have hids : (Val.node t m.nid (m.nid + 1) (es.drop n)).ids = m.nid :: (m.nid + 1) :: idsL (es.drop n) := by
+    simp [ids_node]
+  intro i hiMem
+  rw [hids] at hiMem
+  rcases List.mem_cons.mp hiMem with (rfl | hmem')
+  · rw [hmF]; simp [Mem.set]
+  · rcases List.mem_cons.mp hmem' with (rfl | hmem'')
+    · rw [hmF]; simp [Mem.set]
+    · have hmemOld : i ∈ (Val.node t c0 d0 es).ids := by
+        rw [ids_node, ← hsplit, idsL_append]
+        exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hmem''))
+      obtain ⟨ha, hlt⟩ := hi.heap.alloc y _ hT i hmemOld
+      have hallocEq : mF.alloc i = m.alloc i := by
+        rw [hmF]; simp [Mem.set]
+        rw [upd_ne _ _ (by omega), upd_ne _ _ (by omega)]
+      rw [hallocEq, hmF_nid]
+      exact ⟨ha, by omega⟩
+
+/-- AGORA-1365: No id in the fresh suffix node is a pay address in mF.
+    Transfers PayAddr mF to PayAddr m via block equality, then uses the old
+    heap bound i < m.nid to contradict fresh addresses. -/
+theorem splitOff_payAddr {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (hblkEq : mF.blk = m.blk) :
+    ∀ i ∈ (Val.node t m.nid (m.nid + 1) (es.drop n)).ids, ¬ PayAddr mF i := by
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  have hids : (Val.node t m.nid (m.nid + 1) (es.drop n)).ids = m.nid :: (m.nid + 1) :: idsL (es.drop n) := by
+    simp [ids_node]
+  intro i hiMem
+  rw [hids] at hiMem
+  rcases List.mem_cons.mp hiMem with (rfl | hmem')
+  · intro hp
+    -- Transfer PayAddr mF (m.nid) to PayAddr m (m.nid) via block equality
+    rw [PayAddr, hblkEq] at hp
+    obtain ⟨k, bl, hk, hik⟩ := hp
+    have hlt := ((hi.heap.blk k bl hk).2.2 (m.nid) hik).2.1
+    omega
+  · rcases List.mem_cons.mp hmem' with (rfl | hmem'')
+    · intro hp
+      rw [PayAddr, hblkEq] at hp
+      obtain ⟨k, bl, hk, hik⟩ := hp
+      have hlt := ((hi.heap.blk k bl hk).2.2 (m.nid + 1) hik).2.1
+      omega
+    · have hmemOld : i ∈ (Val.node t c0 d0 es).ids := by
+        rw [ids_node, ← hsplit, idsL_append]
+        exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hmem''))
+      have hnotPay := hi.heap.notPay hT hmemOld
+      intro hp
+      apply hnotPay
+      rw [PayAddr, hblkEq] at hp
+      exact hp
+
+/-- AGORA-1365: Characterizes `OwnedAt mF x U` in terms of the original memory. -/
+theorem splitOff_ownedAt_cases {m mF : Mem} {y : Var} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    {x : Var} {U : Val} (hU : OwnedAt mF x U) :
+    (x = y ∧ U = Val.node t c0 d0 (es.take n)) ∨ (x ≠ y ∧ OwnedAt m x U) := by
+  have hst_ne : ∀ o, o ≠ y → mF.st o = m.st o := by
+    intro o ho; rw [hmF]; simp [Mem.set, upd_ne _ _ ho]
+  have hst_y : mF.st y = some ⟨true, some (.node t c0 d0 (es.take n))⟩ := by
+    rw [hmF]; simp [Mem.set]
+  by_cases hxy : x = y
+  · -- hU : OwnedAt mF x U, which is mF.st x = some ⟨true, some U⟩
+    -- Using hxy and hst_y, this gives U = prefix node
+    unfold OwnedAt at hU
+    rw [hxy] at hU
+    rw [hst_y] at hU
+    simp at hU
+    obtain ⟨_, rfl⟩ := hU
+    exact Or.inl ⟨hxy, rfl⟩
+  · have hstEq : mF.st x = m.st x := hst_ne x hxy
+    unfold OwnedAt at hU
+    rw [hstEq] at hU
+    -- hU is now definitionally OwnedAt m x U again
+    exact Or.inr ⟨hxy, hU⟩
+
+/-- AGORA-1365: The fresh suffix node's ids are disjoint from all other owned
+    trees in mF. Uses `splitOff_ownedAt_cases` for the case split. -/
+theorem splitOff_disjoint {m mF : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (hsep : ∀ i ∈ idsL (es.drop n), i ∉ (Val.node t c0 d0 (es.take n)).ids) :
+    ∀ x U, OwnedAt mF x U → ∀ i ∈ (Val.node t m.nid (m.nid + 1) (es.drop n)).ids, i ∉ U.ids := by
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  have hids : (Val.node t m.nid (m.nid + 1) (es.drop n)).ids = m.nid :: (m.nid + 1) :: idsL (es.drop n) := by
+    simp [ids_node]
+  intro x U hU i hiMem
+  rw [hids] at hiMem
+  rcases splitOff_ownedAt_cases hmF hU with (⟨hxy, hUeq⟩ | ⟨hxne, hUold⟩)
+  · -- hxy : x = y, hUeq : U = prefix node
+    rw [hUeq]
+    rcases List.mem_cons.mp hiMem with (rfl | hmem')
+    · -- i = m.nid; show m.nid ∉ (prefix node).ids
+      rw [ids_node]
+      -- Goal: m.nid ∉ c0 :: d0 :: idsL (es.take n)
+      simp only [List.mem_cons, List.not_mem_nil, or_false, not_or]
+      refine ⟨?_, ?_, ?_⟩
+      · -- m.nid ≠ c0
+        intro heq; have hlt := (hi.heap.alloc y _ hT c0 (by simp [ids_node])).2; omega
+      · -- m.nid ≠ d0
+        intro heq; have hlt := (hi.heap.alloc y _ hT d0 (by simp [ids_node])).2; omega
+      · -- m.nid ∉ idsL (es.take n)
+        intro hmem
+        have hmemOld : m.nid ∈ (Val.node t c0 d0 es).ids := by
+          rw [ids_node, ← hsplit, idsL_append]
+          exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ hmem))
+        have hlt := (hi.heap.alloc y _ hT _ hmemOld).2; omega
+    · rcases List.mem_cons.mp hmem' with (rfl | hmem'')
+      · -- i = m.nid + 1
+        rw [ids_node]
+        simp only [List.mem_cons, List.not_mem_nil, or_false, not_or]
+        refine ⟨?_, ?_, ?_⟩
+        · intro heq; have hlt := (hi.heap.alloc y _ hT c0 (by simp [ids_node])).2; omega
+        · intro heq; have hlt := (hi.heap.alloc y _ hT d0 (by simp [ids_node])).2; omega
+        · intro hmem
+          have hmemOld : m.nid + 1 ∈ (Val.node t c0 d0 es).ids := by
+            rw [ids_node, ← hsplit, idsL_append]
+            exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ hmem))
+          have hlt := (hi.heap.alloc y _ hT _ hmemOld).2; omega
+      · -- i ∈ idsL (es.drop n); use hsep
+        rw [ids_node]
+        simp only [List.mem_cons, List.not_mem_nil, or_false, not_or]
+        refine ⟨?_, ?_, ?_⟩
+        · intro heq
+          have hcontra := hsep i hmem''
+          rw [heq] at hcontra
+          have hmem : c0 ∈ (Val.node t c0 d0 (es.take n)).ids := by simp [ids_node]
+          exact hcontra hmem
+        · intro heq
+          have hcontra := hsep i hmem''
+          rw [heq] at hcontra
+          have hmem : d0 ∈ (Val.node t c0 d0 (es.take n)).ids := by simp [ids_node]
+          exact hcontra hmem
+        · intro hmem
+          exact hsep i hmem'' (by simp [ids_node, hmem])
+  · rcases List.mem_cons.mp hiMem with (rfl | hmem')
+    · intro hmem
+      have hlt := (hi.heap.alloc x U hUold m.nid hmem).2
+      omega
+    · rcases List.mem_cons.mp hmem' with (rfl | hmem'')
+      · intro hmem
+        have hlt := (hi.heap.alloc x U hUold (m.nid + 1) hmem).2
+        omega
+      · have hmemOld : i ∈ (Val.node t c0 d0 es).ids := by
+          rw [ids_node, ← hsplit, idsL_append]
+          exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hmem''))
+        intro hmemU
+        exact hi.heap.disj y x _ U (Ne.symm hxne) hT hUold i hmemOld hmemU
+
+/-- AGORA-1365: ViewIn lift from the fresh suffix node to the old full node. -/
+theorem splitOff_viewIn_lift {m : Mem} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat} (s : Ty) (v : Val)
+    (hin : ViewIn (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) s v) :
+    ViewIn (.vec t) (Val.node t c0 d0 es) s v := by
+  cases hin with
+  | child he hv => exact ViewIn.child (List.mem_of_mem_drop he) hv
+
+/-- AGORA-1365: VKeep from m to mF for deps not rooted at y.
+    Uses `rootKeep_frame` directly from m to mF with the slot relation. -/
+theorem splitOff_vkeep {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    (hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (hy : Γ y = some E) (hl : E.live = true) (hnint : E.ty ≠ .int)
+    (dep : Dep) (hd : dep ∈ E.held) (hne : dep.root ≠ y) :
+    VKeep m mF dep := by
+  have hst_ne : ∀ o, o ≠ y → mF.st o = m.st o := by
+    intro o ho; rw [hmF]; simp [Mem.set, upd_ne _ _ ho]
+  have hroot : dep.root ∈ roots E.held := List.mem_map_of_mem hd
+  obtain ⟨Er, hEr, hroot'⟩ := wf_held hi hy hl hnint dep.root hroot
+  have hsame : mF.st dep.root = m.st dep.root := hst_ne _ hne
+  have hrootKeep : RootKeep m mF dep.root := by
+    refine rootKeep_frame (m' := mF) hi hanch hpost.frz hEr hroot' hsame ?_
+    exact hpost.blk
+  exact hrootKeep.vkeep hpost.blk
+
+/-- AGORA-1365: ViewsOK for the fresh suffix node. -/
+theorem splitOff_viewsOK {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t) (hos : E.mode.ownSlot = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) (hof : OwnFree y E)
+    (hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩) :
+    ViewsOK mF (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) E.held := by
+  have hnint : E.ty ≠ .int := by rw [hty]; simp
+  obtain ⟨T, hT', hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  rw [hty] at hwT hvsT
+  refine ViewsOK.keep_noSelf (x := y) (τ := .vec t) (τ' := .vec t)
+    (T := Val.node t c0 d0 es) (U := Val.node t m.nid (m.nid + 1) (es.drop n)) (H := E.held)
+    (splitOff_viewIn_lift (m := m) (t := t) (c0 := c0) (d0 := d0) (es := es) (n := n))
+    (hi.held_ne hy hl hnint hof)
+    (splitOff_vkeep hi hanch hpost hmF hy hl hnint)
+    hvsT hpost.blk
+
+/-- AGORA-1365: PkgFreeId frame from m to mF. -/
+theorem splitOff_pkgFree_frame {m mF : Mem} {y : Var} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (i : Nat) (h : PkgFreeId m i) : PkgFreeId mF i := by
+  have hst_ne : ∀ o, o ≠ y → mF.st o = m.st o := by
+    intro o ho; rw [hmF]; simp [Mem.set, upd_ne _ _ ho]
+  have hst_y : mF.st y = some ⟨true, some (.node t c0 d0 (es.take n))⟩ := by
+    rw [hmF]; simp [Mem.set]
+  apply PkgFreeId.frame (x := y) hst_ne ?_ h
+  intro T' hT'y fs te ms ev cs hP
+  rw [hst_y] at hT'y
+  simp at hT'y
+  obtain ⟨_, rfl⟩ := hT'y
+  refine ⟨Val.node t c0 d0 es, hT, ?_⟩
+  rcases hP.cases' with (htop | ⟨e', hc, hP'⟩)
+  · cases htop
+  · cases hc with
+    | elem he =>
+      have heOld : e' ∈ es := List.mem_of_mem_take he
+      exact Sub.child heOld hP'
+
+/-- AGORA-1365: pkgFree for the fresh suffix node. -/
+theorem splitOff_pkgFree {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t) (hos : E.mode.ownSlot = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) (hof : OwnFree y E)
+    (hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F)
+    (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c0 d0 (es.take n))⟩)
+    (hwsuf : ∀ x ∈ es.drop n, WFv t x) :
+    ∀ i, PkgNames mF (kill .drop t.holdsView y Γ) (popE y E (.vec t))
+      (Val.node t m.nid (m.nid + 1) (es.drop n)) i → PkgFreeId mF i := by
+  have hse : ∀ i o l, Sub (.view i o l) (Val.node t m.nid (m.nid + 1) (es.drop n)) →
+      Sub (.view i o l) (Val.node t c0 d0 es) := by
+    intro i o l hv
+    rcases hv.cases' with (h | ⟨e', hc, hv'⟩)
+    · cases h
+    · cases hc with
+      | elem he => exact Sub.child (List.mem_of_mem_drop he) hv'
+  have hwe : ∀ c, ¬ Sub (.href c) (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+    intro c hsub
+    have hnoHref := (WFv.node (c := m.nid) (d := m.nid + 1) hwsuf).noHref (c := c)
+    exact hnoHref hsub
+  have hcl : CleanLe (kill .drop t.holdsView y Γ) Γ := hpost.clean
+  have hfr : ∀ i, PkgFreeId m i → PkgFreeId mF i :=
+    splitOff_pkgFree_frame hT hmF
+  have hp : (popE y E (.vec t)).mode.ownSlot = true ∨ (popE y E (.vec t)).path = (popE y E (.vec t)).held :=
+    Or.inl (by simp [popE, Mode.ownSlot])
+  have hh : (popE y E (.vec t)).held = E.held := by simp [popE]
+  exact out_views_pkgFree_lift hi hy hl hos hT hse hwe hcl hfr hp hh
+
 /-- S2b (AGORA-1077): **what a right-hand side leaves, with `x`'s entry
     holding what it held rooted at `y` as rooted at `x`**, where `x` is in an
     owned slot, made by no `letd`, and `y`'s owned slot is empty
@@ -2908,6 +3332,139 @@ theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {bs : List
   subst hieq
   exact hheap.pkgFree_of_pay hpay
 
+/-- AGORA-1365: the full split-off: RhsPost + RhsOut for the fresh suffix node.
+    Assembles the per-field helper lemmas. -/
+theorem rhs_splitOff {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
+    (hanch : RootbAnch Γ F)
+    {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
+    (hcan : canDo E.mode .drop) (hyF : y ∉ F) (hhs : ∀ hv, HeldSpared Γ .drop hv y)
+    {t' : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hT : m.st y = some ⟨true, some (.node t' c0 d0 es)⟩) (hds : DtorSafe Γ .drop t.holdsView y)
+    (hof : OwnFree y E)
+    {mF : Mem} (hmF : mF = ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t' c0 d0 (es.take n))⟩) :
+    RhsPost m mF Γ (kill .drop t.holdsView y Γ) F ∧
+    RhsOut mF (kill .drop t.holdsView y Γ) (popE y E (.vec t)) (.node t' m.nid (m.nid + 1) (es.drop n)) true := by
+  have hm : E.mode = .own := by
+    rcases hcan with h | ⟨b, h, _⟩
+    · exact h
+    · exact absurd h (hi.noInout y E b hy)
+  have hos : E.mode.ownSlot = true := by rw [hm]; rfl
+  have hnint : E.ty ≠ .int := by rw [hty]; simp
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  have hblkEq : mF.blk = m.blk := by rw [hmF]; rfl
+  -- Old node facts from MInv
+  obtain ⟨T, hT', hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  rw [hty] at hwT hvsT
+  have htt : t' = t := by cases hwT; rfl
+  subst t'
+  -- RhsPost from the committed lemma (after subst, hT uses t)
+  have hpost : RhsPost m mF Γ (kill .drop t.holdsView y Γ) F := by
+    rw [hmF]
+    exact rhs_splitOff_post hi hanch hy hl hty hcan hyF hhs hT hds hof
+  have hwes : ∀ x ∈ es, WFv t x := fun x hx => hwT.elem rfl hx
+  have hwsuf : ∀ x ∈ es.drop n, WFv t x := fun x hx => hwes x (by
+    rw [← hsplit]; exact List.mem_append_right _ hx)
+  have hsufNodup : (idsL (es.drop n)).Nodup := by
+    have hnT := hi.heap.nodup y _ hT
+    rw [ids_node, ← hsplit, idsL_append] at hnT
+    have h := List.nodup_append.mp (List.nodup_cons.mp (List.nodup_cons.mp hnT).2).2
+    exact h.2.1
+  have hsep : ∀ i ∈ idsL (es.drop n), i ∉ (Val.node t c0 d0 (es.take n)).ids := by
+    intro i hiSuf hiPre
+    have hnT := hi.heap.nodup y _ hT
+    rw [ids_node, ← hsplit, idsL_append] at hnT
+    have hnodup := List.nodup_append.mp (List.nodup_cons.mp (List.nodup_cons.mp hnT).2).2
+    simp [ids_node] at hiPre
+    rcases hiPre with (h1 | h2 | h3)
+    · rw [h1] at hiSuf
+      have hmem : c0 ∈ d0 :: (idsL (es.take n) ++ idsL (es.drop n)) :=
+        List.mem_cons_of_mem _ (List.mem_append_right _ hiSuf)
+      exact (List.nodup_cons.mp hnT).1 hmem
+    · rw [h2] at hiSuf
+      have hnodup' := (List.nodup_cons.mp hnT).2
+      exact (List.nodup_cons.mp hnodup').1 (List.mem_append_right _ hiSuf)
+    · exact hnodup.2.2 i h3 i hiSuf rfl
+  -- Call helper lemmas for each RhsOut field
+  have hwv := splitOff_wfv (m := m) hwsuf
+  have hidsNodup := splitOff_idsNodup (E := E) hi hT hsufNodup
+  have hsfNew := splitOff_selfFree (n := n) hi hy hl hty hos hT hof
+  have hallocBounds := splitOff_allocBounds (E := E) hi hT hmF
+  have hdisj := splitOff_disjoint (E := E) hi hT hmF hsep
+  have hpayAddr := splitOff_payAddr (E := E) hi hpost hT hmF hblkEq
+  have hNi := splitOff_namesIn (n := n) hi hy hl hT
+  have hPk := splitOff_pkgsOK (n := n) hi hy hT
+  have hshNew := splitOff_sharesOK (n := n) hi hy hty hT hblkEq
+  have hNameOK := splitOff_nameOK (t := t) hi hy hl hnint hos
+  have hvsNew := splitOff_viewsOK (n := n) hi hanch hy hl hty hos hT hof hpost hmF
+  have hpkgFree := splitOff_pkgFree (n := n) hi hanch hy hl hty hos hT hof hpost hmF hwsuf
+  -- tyok from MInv
+  have htyok_vec : (Ty.vec t).ok = true := by
+    have h := hi.tyok hy; rwa [hty] at h
+  -- wf helper: roots of E.held stay roots after kill
+  have hwfH : ∀ r ∈ roots E.held, ∃ Er, kill .drop t.holdsView y Γ r = some Er ∧ Er.mode.isRoot = true :=
+    fun r hr => by
+      obtain ⟨Er, hEr, hroot⟩ := wf_held hi hy hl hnint r hr
+      exact kill_root hEr hroot
+  -- Assemble RhsOut
+  refine ⟨hpost, ?_⟩
+  refine {
+    own := ?_
+    mode := ?_
+    live := ?_
+    tyok := ?_
+    wf := ?_
+    valOwn := ?_
+    valBor := ?_
+    names := ?_
+    held := ?_
+    pkgs := ?_
+    shares := ?_
+    pkgFree := ?_
+  }
+  · -- own: true = (popE y E (.vec t)).mode.ownSlot
+    simp [popE, Mode.ownSlot]
+  · -- mode: (popE y E (.vec t)).mode = .own ∨ ... = .bor
+    simp [popE]
+  · -- live: (popE y E (.vec t)).live = true
+    simp [popE]
+  · -- tyok: (popE y E (.vec t)).ty.ok = true
+    simp [popE, htyok_vec]
+  · -- wf: ty ≠ .int → ∀ r ∈ roots vdeps, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true
+    intro hne
+    have hpop_vdeps : (popE y E (.vec t)).vdeps = E.held := by
+      simp [popE, Entry.vdeps, hm, Mode.ownSlot]
+    rw [hpop_vdeps]
+    intro r hr
+    exact hwfH r hr
+  · -- valOwn: E.mode = .own → ... (8 sub-conditions)
+    intro hmode
+    have howning : (popE y E (.vec t)).ty.owning = true := by
+      simp [popE, Ty.owning]
+    have hviewsOK : ViewsOK mF (popE y E (.vec t)).ty (.node t m.nid (m.nid + 1) (es.drop n))
+        (popE y E (.vec t)).held := by
+      simpa [popE] using hvsNew
+    refine ⟨howning, ?_, hviewsOK, hidsNodup, hallocBounds, hdisj, hsfNew, hpayAddr⟩
+    simpa [popE] using hwv
+  · -- valBor: E.mode = .bor → ValOK ...
+    intro hmode
+    simp [popE] at hmode
+  · -- names: (ty ≠ .int ∨ mode = .rootb) → NameOK Γ1 E
+    intro h
+    rcases h with (hne | hroot)
+    · exact hNameOK
+    · simp [popE] at hroot
+  · -- held: NamesIn v E.held
+    simpa [popE] using hNi
+  · -- pkgs: PkgsOK v
+    exact hPk
+  · -- shares: E.mode.ownSlot = true → SharesOK m1 E.ty v
+    intro _
+    simpa [popE] using hshNew
+  · -- pkgFree: ∀ i, PkgNames m1 Γ1 E v i → PkgFreeId m1 i
+    exact hpkgFree
+
 theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} {v : Val} {o : Bool}
     (hi : MInv m Γ) (hanch : RootbAnch Γ F)
     (hr : RhsT Γ F r E Γ1) (he : EvalR m r (.ok v o m1)) (hno : ∀ y ∈ r.vars, y ∉ F → NoHeld Γ y) :
@@ -3007,6 +3564,13 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | remove hy hl ht hcan hyF hds _ hof =>
     cases he with
     | remove hn hT _ _ _ => exact rhs_remove hi hanch hy hl ht hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hn hT hds hof
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t' c d n es hT hc hd hn =>
+      have hhs : ∀ hv, HeldSpared Γ .drop hv y :=
+        fun hv => HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) .drop hv
+      apply rhs_splitOff hi hanch hy hl ht hcan hyF hhs hT hds hof
+      rfl
 
   | @pair y z Ey Ez Γ1 Γ2 Dy Dz hy hly hpa1 hz hlz hpa2 hzd =>
     cases he with

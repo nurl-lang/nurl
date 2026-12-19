@@ -153,6 +153,12 @@ theorem EvalR.lift {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | sat hn hy he hl hd hda => exact EvalR.sat hn hy (Eval.lift he a2) hl (union_true a2 hd) hda
   | pop hy hc hd => exact EvalR.pop hy (union_true a2 hc) (union_true a2 hd)
   | remove hn hy hc hd he => exact EvalR.remove hn hy (union_true a2 hc) (union_true a2 hd) (Eval.lift he a2)
+  | @splitOff y idx t c d n es hT hac had hn =>
+    show EvalR _ _ (.ok _ _ (Mem.set
+      ⟨union (upd (upd m.alloc m.nid true) (m.nid + 1) true) a2, m.nid + 2, m.nv, m.st, m.blk, m.gl,
+        m.taken⟩ y ⟨true, some (Val.node t c d (es.take n))⟩))
+    rw [union_alloc2]
+    exact EvalR.splitOff hT (union_true a2 hac) (union_true a2 had) (Eval.lift hn a2)
   | pair h1 h2 => exact EvalR.pair (TakeVal.lift h1 a2) (TakeVal.lift h2 a2)
   | fst hy => exact EvalR.fst hy
   | snd hy => exact EvalR.snd hy

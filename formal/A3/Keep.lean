@@ -59,6 +59,11 @@ theorem EvalR.keep {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | chanSend _ h1 _ _ _ => exact congrFun (TakeVal.alloc h1) i
   | lockRestore _ h1 _ => exact congrFun (TakeVal.alloc h1) i
   | chanSendClosed _ h1 _ _ _ _ => exact congrFun (TakeVal.alloc h1) i
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    show upd (upd m.alloc m.nid true) (m.nid + 1) true i = m.alloc i
+    have h1 : i ≠ m.nid + 1 := fun he => by rw [hf i (by omega)] at hi; cases hi
+    have h2 : i ≠ m.nid := fun he => by rw [hf i (by omega)] at hi; cases hi
+    simp only [upd, ite_eq_right h1, ite_eq_right h2]
   | _ => rfl
 
 /-- **A step leaves another part as it was.** -/

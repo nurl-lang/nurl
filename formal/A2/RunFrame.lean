@@ -487,6 +487,45 @@ theorem EvalR.run {m m1 : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var → Prop} (h
   | takeS hs =>
     exact ⟨(h _ (hy1 (by simp [Rhs.vars])) _ _ hs).sub (Sub.inr (.refl _)),
       h.set (fun _ h' => by cases h'; exact Good.int.inl)⟩
+  | @splitOff y i t c d n es hs hc hd hn =>
+    have hyN : O y := hy1 (by simp [Rhs.vars])
+    have hg := h y hyN true _ hs
+    -- hg : Good m O (.node t c d es)
+    let m1 : Mem := (({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 } : Mem).set y
+      ⟨true, some (.node t c d (es.take n))⟩)
+    have hGood : Good m O (.node t m.nid (m.nid + 1) (es.drop n)) := by
+      have key : ∀ w, Sub w (.node t m.nid (m.nid + 1) (es.drop n)) →
+          w = .node t m.nid (m.nid + 1) (es.drop n) ∨ Sub w (.node t c d es) := fun w hw => by
+        rcases hw.cases' with h' | ⟨e, hc', hs'⟩
+        · exact Or.inl h'
+        · cases hc' with
+          | elem he => exact Or.inr (Sub.child (List.mem_of_mem_drop he) hs')
+      refine ⟨fun i' hi' => ?_, fun c' hc' => ?_, fun fs te ms e cs hp => ?_⟩
+      · simp only [Val.ids, List.mem_cons, List.mem_append] at hi'
+        rcases hi' with rfl | rfl | hi'
+        · exact hh.fresh_notOuter (Nat.le_refl _)
+        · exact hh.fresh_notOuter (Nat.le_succ _)
+        · obtain ⟨e, he, hie⟩ := mem_idsL_iff.mp hi'
+          exact hg.ids i' ((Sub.child (List.mem_of_mem_drop he) (Sub.refl e)).ids i' hie)
+      · rcases hc' with hc' | ⟨o, l, hc'⟩
+        · rcases key _ hc' with h' | h'
+          · cases h'
+          · exact hg.addr c' (Or.inl h')
+        · rcases key _ hc' with h' | h'
+          · cases h'
+          · exact hg.addr c' (Or.inr ⟨o, l, h'⟩)
+      · rcases key _ hp with h' | h'
+        · cases h'
+        · exact hg.caps _ _ _ _ _ h'
+    have hRun : RunGood m m1 O := by
+      have hst : m1.st = (m.set y ⟨true, some (.node t c d (es.take n))⟩).st := by
+        simp [m1, Mem.set]
+      have hSet : RunGood m (m.set y ⟨true, some (.node t c d (es.take n))⟩) O :=
+        (h.of_st rfl).set (fun val h' => by
+          cases h'
+          exact hg.node_sub (fun e he => List.mem_of_mem_take he))
+      exact hSet.of_st hst
+    exact ⟨hGood, hRun⟩
 
 /-! ### Steps of the run -/
 

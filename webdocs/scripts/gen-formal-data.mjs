@@ -411,7 +411,7 @@ function parseLeanFile(phase, modName, filePath) {
   let currentDecl = null;
 
   const declRegex =
-    /^(?:noncomputable\s+|private\s+|protected\s+)*(theorem|lemma|def|abbrev|inductive|structure)\s+([A-Za-z0-9_'.]+)/;
+    /^(?:noncomputable\s+|private\s+|protected\s+)*(theorem|lemma|def|abbrev|inductive|structure)\s+(«[^»]+»|[\p{L}\p{N}_][\p{L}\p{N}_'.]*)/u;
 
   function flushDecl(endLineIdx) {
     if (!currentDecl) return;
@@ -473,7 +473,7 @@ function parseLeanFile(phase, modName, filePath) {
     }
 
     decls.push({
-      id: `${phase}.${currentDecl.name}`,
+      id: `${phase}.${modName}.${currentDecl.name}`,
       name: currentDecl.name,
       phase,
       module: modName,
@@ -528,7 +528,7 @@ function parseLeanFile(phase, modName, filePath) {
     if (m) {
       flushDecl(i);
       const kind = m[1] === 'lemma' ? 'theorem' : m[1];
-      const name = m[2];
+      const name = m[2].replace(/^«|»$/g, '');
       const doc = pendingDoc.length > 0 ? cleanComment(pendingDoc.join('\n')) : '';
       pendingDoc = [];
       currentDecl = {
@@ -592,7 +592,7 @@ function buildPhaseData(phase) {
     }
   }
 
-  const identRegex = /[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*/g;
+  const identRegex = /[\p{L}_][\p{L}\p{N}_'.]*/gu;
   const usedByMap = new Map();
   for (const name of declByName.keys()) {
     usedByMap.set(name, new Set());

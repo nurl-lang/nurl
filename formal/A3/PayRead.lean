@@ -760,6 +760,7 @@ inductive RBTouch (m : Mem) : Rhs → Nat → Prop
       RBTouch m (.sat y i) k
   | satI {y : Var} {i : Expr} {k : Nat} : EBReads m i k → RBTouch m (.sat y i) k
   | removeI {y : Var} {i : Expr} {k : Nat} : EBReads m i k → RBTouch m (.remove y i) k
+  | splitOffI {y : Var} {i : Expr} {k : Nat} : EBReads m i k → RBTouch m (.splitOff y i) k
   | atomicL {op : AOp} {a : Var} {e1 e2 : Expr} {k : Nat} : EBReads m e1 k → RBTouch m (.atomic op a e1 e2) k
   | atomicR {op : AOp} {a : Var} {e1 e2 : Expr} {k : Nat} : EBReads m e2 k → RBTouch m (.atomic op a e1 e2) k
   /-- `arc_get` lends its block's payload. -/
@@ -907,6 +908,12 @@ theorem EvalR.rep_ok {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
     have := EvalR.remove (by simpa using hn) hy' hc hd (eval_rep hi fun h => hr (.removeI h))
     rw [mrep_set]
     simpa [owns_rep, slotRep, rep_node, map_eraseIdx] using this
+  | @splitOff y i t c d n es hy haC haD hi =>
+    have hy' := mrep_st (k := k) (q := q) hy
+    rw [rep_node] at hy'
+    have := EvalR.splitOff hy' haC haD (eval_rep hi fun h => hr (.splitOffI h))
+    rw [mrep_set]
+    simpa [mrep, owns_rep, slotRep, rep_node, List.map_take, List.map_drop] using this
   | pair h1 h2 => exact .pair (TakeVal.rep h1) (TakeVal.rep h2)
   | fst hy =>
     have := EvalR.fst (mrep_st (k := k) (q := q) hy)

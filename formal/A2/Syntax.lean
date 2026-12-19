@@ -1513,6 +1513,10 @@ inductive Rhs where
   -- slot to the type's empty value)
   | take (y : Var)             -- `y`'s `Vec` moves out, owned; `y` keeps a fresh empty `Vec` of
                                -- its element type, and stays live
+  | splitOff (y : Var) (i : Expr) -- AGORA-1365: `vec_split_off y i`: the elements from index `i`
+                               -- on move out, owned, into a fresh `Vec`; `y` keeps the first `i`
+                               -- elements and stays live. Out of range, the result is an empty
+                               -- `Vec` and `y` is unchanged (stdlib/core/vec.nu:1012).
   | slit (bs : List Nat)      -- AGORA-980, AGORA-1117: a string literal of bytes bs, handed out as a
                                -- view of the program's static text (a block of kind `static`, kept while a
                                -- slot reaches it)

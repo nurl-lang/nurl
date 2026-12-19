@@ -67,6 +67,7 @@ theorem RhsT.liveBack {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : 
   | @moveUp y Ey _ _ _ hy => exact (LiveBack.kill Γ .replace false _).setDead _ _ rfl
   | pop _ _ _ _ _ => exact LiveBack.kill Γ _ _ _
   | remove _ _ _ _ _ _ _ => exact LiveBack.kill Γ _ _ _
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof => exact LiveBack.kill Γ .drop t.holdsView y
   | pair hy _ hpa1 hz _ hpa2 _ => exact hpa1.liveBack.trans hpa2.liveBack
   | inl hy _ hpa _ => exact hpa.liveBack
   | inr hy _ hpa _ => exact hpa.liveBack
@@ -350,6 +351,11 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
       refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
       cases hc with
       | inl => exact ValCapsInp.int _ w
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ _ c d n es hT haC haD hn =>
+      have hold := h.val hy hl hT
+      exact hold.node_sub (fun e he => List.mem_of_mem_drop he)
   all_goals first
     | (cases he <;> first
         | exact h.val (by assumption) (by assumption) (by assumption)
@@ -498,6 +504,17 @@ theorem RhsT.liveCapsSt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
     refine LiveCaps.set h' (fun V e => ?_)
     cases e
     exact ⟨ValCapsInp.inl0, fun c hc => by cases hc with | inl hs => cases hs⟩
+  case splitOff =>
+    obtain hT : m.st _ = some ⟨true, some (.node _ _ _ _)⟩ := by assumption
+    cases hr with
+    | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+      have hT' := h.val hy hl hT
+      refine LiveCaps.set h' (fun V e => ?_)
+      cases e
+      refine ⟨hT'.shrink (fun e he => List.mem_of_mem_take he), fun c hc => ?_⟩
+      cases hc with
+      | child he hs =>
+        exact (h _ _ _ _ hy hl hT).2 c (Sub.child (List.mem_of_mem_take he) hs)
   all_goals first
     | exact h'
     | exact h'.set_none _ _
@@ -801,6 +818,22 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   case remove =>
     cases he with
     | remove hn hv _ _ _ => exact (hM.slot_no_href hv (Sub.child (List.getElem_mem hn) hc)).elim
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ _ c0 d0 n es hT haC haD hn =>
+      have hos : E.mode.ownSlot = true := by
+        rcases hcan with (h | ⟨b, h, _⟩)
+        · rw [h]; rfl
+        · exact absurd h (hM.noInout _ _ _ hy)
+      obtain ⟨T, hT', hwT, hvsT⟩ := hM.own_val hy hl hos
+      rw [hT] at hT'; cases hT'
+      rw [ht] at hwT
+      cases hwT with
+      | node hes =>
+        have hwsuf : ∀ x ∈ es.drop n, WFv t x := fun x hx => hes x (List.mem_of_mem_drop hx)
+        have hWF : WFv (.vec t) (.node t m.nid (m.nid + 1) (es.drop n)) :=
+          WFv.node hwsuf
+        exact (hWF.noHref hc).elim
   case takel =>
     cases he with
     | takel hv => exact (hM.slot_no_href hv (Sub.inl hc)).elim
@@ -940,6 +973,11 @@ theorem RhsT.st_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry
       exact Or.inl (htv ht x t n hx hsn)
     · obtain ht : TakeVal _ _ _ _ := by assumption
       exact Or.inl (htv ht x t n hx hsn)
+  case splitOff y i E _ hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
+      have hcap := (h.val hy hl hT).shrink (es' := es.take k) (fun e he => List.mem_of_mem_take he)
+      exact hset y true (.node t_eval c0 d0 (es.take k)) hcap x t n hx hsn
   all_goals cases he
   all_goals first
     | exact Or.inl ⟨t, hx, hsn⟩
@@ -1646,6 +1684,11 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
       cases hc with
       | inl => exact ValCapsInp.int _ w
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
+      have hGood := h _ _ _ _ hy hl (by simp [Rhs.vars]) hT
+      exact hGood.1.node_sub (fun e he => List.mem_of_mem_drop he)
   all_goals first
     | (cases he <;> first
         | exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1
@@ -1817,6 +1860,15 @@ theorem RhsT.frameCapsSt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
     refine FrameCaps.set h (fun V e => ?_)
     cases e
     exact ⟨ValCapsInp.inl0, fun c hc => by cases hc with | inl hs => cases hs⟩
+  case splitOff =>
+    rename_i y idx t_eval c0 d0 k es hT haC haD hn
+    have hyD := hD y (by simp [Rhs.vars])
+    have hT' := (h _ _ _ hyD hT).1
+    refine FrameCaps.set h (fun V e => ?_)
+    cases e
+    refine ⟨hT'.shrink (es' := es.take k) (fun e he => List.mem_of_mem_take he), fun c hc => ?_⟩
+    cases hc with
+    | child he hs => exact (h _ _ _ hyD hT).2 c (Sub.child (List.mem_of_mem_take he) hs)
   all_goals first
     | exact h
     | exact h.set_none _ _
@@ -1952,6 +2004,21 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       cases hc with
       | fst hc => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).slotTgt hM hs1 hc
       | snd hc => exact (h _ _ _ _ hz0 hl0 (by simp [Rhs.vars]) hs2').slotTgt hM hs2' hc
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
+      have hos : E.mode.ownSlot = true := by
+        rcases hcan with (h | ⟨b, h, _⟩)
+        · rw [h]; rfl
+        · exact absurd h (hM.noInout _ _ _ hy)
+      obtain ⟨T, hT', hwT, hvsT⟩ := hM.own_val hy hl hos
+      rw [hT] at hT'; cases hT'
+      rw [ht] at hwT
+      cases hwT with
+      | node hes =>
+        have hwsuf : ∀ x ∈ es.drop k, WFv t x := fun x hx => hes x (List.mem_of_mem_drop hx)
+        have hWF : WFv (.vec t) (.node t m.nid (m.nid + 1) (es.drop k)) := WFv.node hwsuf
+        exact (hWF.noHref hc).elim
   all_goals cases he
   all_goals first
     | (cases hc; done)
@@ -2056,6 +2123,11 @@ theorem RhsT.readsSt_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       exact Or.inl (htv ht x t n hx hsn)
     · obtain ht : TakeVal _ _ _ _ := by assumption
       exact Or.inl (htv ht x t n hx hsn)
+  case splitOff y i E _ hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
+      have hcap := ((h _ _ _ _ hy hl (by simp [Rhs.vars]) hT).1).shrink (es' := es.take k) (fun e he => List.mem_of_mem_take he)
+      exact hset y true (.node t_eval c0 d0 (es.take k)) hcap x t n hx hsn
   all_goals cases he
   all_goals first
     | exact Or.inl ⟨t, hx, hsn⟩

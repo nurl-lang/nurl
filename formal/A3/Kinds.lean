@@ -358,6 +358,14 @@ theorem EvalR.kinds_of {κ : Nat → Bool} {m m' : Mem} {r : Rhs} {v : Val} {o :
   | lockRestore _ h1 _ _ _ =>
     obtain ⟨hk1, hv1, _⟩ := hk.takeVal h1
     exact ⟨hk1.updBlk _ (fun w hw => by cases hw; exact hv1), .int⟩
+  | splitOff hy _ _ _ =>
+    have hT := hk.st _ _ _ hy
+    cases hT with
+    | node hes =>
+      refine ⟨(hk.of_eq (m' := { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
+        rfl rfl rfl).set _ (fun v hv => ?_), .node fun e he => hes e (List.mem_of_mem_drop he)⟩
+      cases hv
+      exact .node fun e he => hes e (List.mem_of_mem_take he)
 
 /-- **A right-hand side keeps the store's shares agreeing with a kind per
     key**: `κ` moved at the key `nid` (no share names it, `MKeys`) to the

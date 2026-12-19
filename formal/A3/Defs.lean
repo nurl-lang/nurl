@@ -3133,6 +3133,11 @@ inductive RTouch (m : Mem) : Rhs → Nat → Bool → Prop
   | removeD {y : Var} {i : Expr} {t : Ty} {c d : Nat} {es : List Val} :
       m.st y = some ⟨true, some (.node t c d es)⟩ → RTouch m (.remove y i) d true
   | removeI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.remove y i) a false
+  | splitOffC {y : Var} {i : Expr} {t : Ty} {c d : Nat} {es : List Val} :
+      m.st y = some ⟨true, some (.node t c d es)⟩ → RTouch m (.splitOff y i) c true
+  | splitOffD {y : Var} {i : Expr} {t : Ty} {c d : Nat} {es : List Val} :
+      m.st y = some ⟨true, some (.node t c d es)⟩ → RTouch m (.splitOff y i) d true
+  | splitOffI {y : Var} {i : Expr} {a : Nat} : EReads m i a → RTouch m (.splitOff y i) a false
   /-- AGORA-1071: an `Atomic`'s operation reads what its operands read (the
       word itself is the block's, changed atomically: no address). -/
   | atomicL {op : AOp} {a : Var} {e1 e2 : Expr} {i : Nat} :

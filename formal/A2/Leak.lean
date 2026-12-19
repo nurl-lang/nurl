@@ -229,6 +229,44 @@ theorem covers_evalR {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (hc : Covers m)
           · exact Or.inl (Or.inl ⟨o', _, ownedAt_set.mpr (Or.inl ⟨rfl, rfl⟩), by simp [h]⟩)
       · exact Or.inl (Or.inl ⟨o', U, ownedAt_set.mpr (Or.inr ⟨hoy, hU⟩), hiU⟩)
     · exact Or.inl (Or.inr hp)
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    -- m1 = ({m with alloc := upd (upd m.alloc m.nid true) (m.nid+1) true, nid := m.nid+2}).set y ⟨true, some (.node t c d (es.take n))⟩
+    -- v = .node t m.nid (m.nid+1) (es.drop n), o = true
+    simp only [Mem.set] at hi
+    by_cases hnew : i = m.nid ∨ i = m.nid + 1
+    · -- fresh addresses are in the result value's ids
+      exact Or.inr ⟨rfl, by
+        simp only [ids_node, List.mem_cons]
+        rcases hnew with (h | h)
+        · exact Or.inl h
+        · exact Or.inr (Or.inl h)⟩
+    · rw [upd_ne _ _ (fun h => hnew (Or.inr h)), upd_ne _ _ (fun h => hnew (Or.inl h))] at hi
+      rcases hc i hi with ⟨o', U, hU, hiU⟩ | hp
+      · by_cases hoy : o' = y
+        · subst hoy; unfold OwnedAt at hU; rw [hT] at hU; cases hU
+          -- i is in the old node's ids: c, d, or idsL es
+          simp only [ids_node, List.mem_cons] at hiU
+          have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+          rw [← hsplit, idsL_append, List.mem_append] at hiU
+          rcases hiU with (h | h | h)
+          · -- i = c: stays in source prefix
+            exact Or.inl (Or.inl ⟨o', _, ownedAt_set.mpr (Or.inl ⟨rfl, rfl⟩), by simp [h]⟩)
+          · -- i = d: stays in source prefix
+            exact Or.inl (Or.inl ⟨o', _, ownedAt_set.mpr (Or.inl ⟨rfl, rfl⟩), by simp [h]⟩)
+          · -- i ∈ idsL (es.take n) ++ idsL (es.drop n)
+            rcases h with (hpre | hsuf)
+            · -- i ∈ idsL (es.take n): stays in source prefix
+              exact Or.inl (Or.inl ⟨o', _, ownedAt_set.mpr (Or.inl ⟨rfl, rfl⟩), by
+                simp only [ids_node, List.mem_cons]
+                exact Or.inr (Or.inr hpre)⟩)
+            · -- i ∈ idsL (es.drop n): moves to result suffix
+              exact Or.inr ⟨rfl, by
+                simp only [ids_node, List.mem_cons]
+                exact Or.inr (Or.inr hsuf)⟩
+        · -- o' ≠ y: slot unchanged, still covered
+          exact Or.inl (Or.inl ⟨o', U, ownedAt_set.mpr (Or.inr ⟨hoy, hU⟩), hiU⟩)
+      · -- PayAddr: blk unchanged, still PayAddr
+        exact Or.inl (Or.inr hp)
   | pair h1 h2 =>
     rw [h2.alloc, h1.alloc] at hi
     rcases hc i hi with ⟨o', U, hU, hiU⟩ | hp

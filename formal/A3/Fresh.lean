@@ -99,6 +99,14 @@ theorem EvalR.grows {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
   | lockTake _ hk _ => exact ⟨Nat.le_refl _, fun _ hi => .inl hi, BlkLe.setLock hk _⟩
   | lockRestore _ h1 hk =>
     exact (TakeVal.grows h1).trans ⟨Nat.le_refl _, fun _ hi => .inl hi, BlkLe.setLock hk _⟩
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    refine ⟨(by show m.nid ≤ m.nid + 2; omega), fun i hi => ?_, BlkLe.refl _⟩
+    change upd (upd m.alloc m.nid true) (m.nid + 1) true i = true at hi
+    by_cases h1 : i = m.nid + 1
+    · exact .inr (by omega)
+    · by_cases h2 : i = m.nid
+      · exact .inr (by omega)
+      · simp only [upd, ite_eq_right h1, ite_eq_right h2] at hi; exact .inl hi
   | _ => exact Grows.of_eq rfl rfl
 
 theorem BindParams.grows {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat}

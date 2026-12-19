@@ -265,6 +265,17 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
       · exact ⟨_, EvalR.removeOOB h hn (by omega)⟩
     · obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
       rw [hT] at h; cases h
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    have hm : E.mode = .own := by
+      rcases hcan with h | ⟨b, h, _⟩
+      · exact h
+      · exact absurd h (hi.noInout y E b hy)
+    obtain ⟨c, d, es, ⟨hac, had, hvec⟩, _⟩ := hi.vec_node hy hl ht
+    obtain ⟨n, hn⟩ := eval_exists hi hi_expr
+    rcases hvec with h | ⟨h, _⟩
+    · exact ⟨_, EvalR.splitOff h hac had hn⟩
+    · obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
+      rw [hT] at h; cases h
   | @pair y z Ey Ez Γ1 Γ2 Dy Dz hy hly hpa1 hz hlz hpa2 _ =>
     obtain ⟨v, m1, htk1⟩ := takeVal_exists hi hy hly hpa1 rfl
     obtain ⟨post1, _⟩ := push_take hi hanch hy hly rfl (fun h => NoHeld.of_anchS hanchS (hV _ (by simp [Rhs.vars])) h) hpa1 htk1

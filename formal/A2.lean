@@ -43,6 +43,7 @@ public import A2.NoRootb
 public import A2.DynCell
 public import A2.TakeWitness
 public import A2.PopWitness
+public import A2.SplitOffWitness
 public import A2.RemoveLoopWitness
 public import A2.TakeBWitness
 public import A2.TakeBVWitness

@@ -386,6 +386,12 @@ theorem EvalR.cells {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
   | rwTryWriteNone _ _ => exact ⟨fun _ => .inl .int, StoreGood.self⟩
   | lockTake _ hk _ => exact ⟨fun _ => ValGood.of_blk hk, (StoreGood.self.lock).congr rfl rfl⟩
   | lockRestore _ h1 _ _ _ => exact ⟨(fun h => nomatch h), (TakeVal.storeGood h1).lock⟩
+  | @splitOff y i t c d n es hy _ _ _ =>
+    refine ⟨fun _ => ValGood.node (.inr (.inl (Nat.le_refl _)))
+      (fun e he => (ValGood.of_slot hy).elem (List.mem_of_mem_drop he)),
+      (StoreGood.self.congr rfl rfl).set_some (ValGood.node
+        (.inr (.inr ⟨.splitOffC hy, .inl (.splitOffD hy)⟩))
+        (fun e he => (ValGood.of_slot hy).elem (List.mem_of_mem_take he)))⟩
   | _ => exact ⟨(fun h => nomatch h), StoreGood.self⟩
 
 /-! ### A step -/

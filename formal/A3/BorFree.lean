@@ -94,6 +94,8 @@ theorem EvalR.borFree {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
   | sat _ _ _ _ _ _ => exact ⟨hb, fun _ => lendOf_ids _⟩
   | pop _ _ _ => exact ⟨hb.set _ (SlotFree.own _), fun h => ids_nonNode h⟩
   | remove _ _ _ _ _ => exact ⟨hb.set _ (SlotFree.own _), fun h => ids_nonNode h⟩
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    exact ⟨(hb.of_st (m' := { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }) rfl).set _ (SlotFree.own _), fun h => by cases h⟩
   | pair h1 h2 =>
     exact ⟨(TakeVal.borFree h2 (TakeVal.borFree h1 hb).1).1, fun h => by cases h⟩
   | fst _ => exact ⟨hb, fun _ => lendOf_ids _⟩

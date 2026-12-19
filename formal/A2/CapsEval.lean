@@ -211,6 +211,13 @@ theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w 
     cases e
     refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
     cases hc with | elem he => exact hT.child (Child.elem (List.mem_of_mem_eraseIdx he))
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    have hT' := h.slot hT
+    have hval : ValCapsInp (.node t m.nid (m.nid + 1) (es.drop n)) w :=
+      hT'.node_sub (fun e he => List.mem_of_mem_drop he)
+    refine ⟨hval, h.set (fun V e => ?_)⟩
+    simp at e; subst e
+    exact hT'.node_sub (fun e he => List.mem_of_mem_take he)
   | pair h1 h2 =>
     obtain ⟨hv, hm1⟩ := h1.capsInp h
     obtain ⟨hw', hm2⟩ := h2.capsInp hm1

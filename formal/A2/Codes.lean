@@ -278,6 +278,16 @@ theorem EvalR.codes {P : Prog} {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he :
     cases e
     refine pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
     cases hc with | elem he => exact pkgOK_elem hT (List.mem_of_mem_eraseIdx he)
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    have hT' := h.slot hT
+    refine ⟨?_, h.set (fun V e => ?_)⟩
+    · refine pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+      cases hc with
+      | elem he => exact pkgOK_elem hT' (List.mem_of_mem_drop he)
+    · cases e
+      refine pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+      cases hc with
+      | elem he => exact pkgOK_elem hT' (List.mem_of_mem_take he)
   | pair h1 h2 =>
     obtain ⟨hv, hm1⟩ := h1.codes h
     obtain ⟨hw, hm2⟩ := h2.codes hm1
