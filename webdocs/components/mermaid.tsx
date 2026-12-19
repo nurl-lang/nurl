@@ -21,7 +21,14 @@ function renderSvg(id: string, chart: string, theme: MermaidTheme): Promise<stri
   let svg = svgCache.get(key);
   if (!svg) {
     svg = renderQueue.then(async () => {
-      mermaidModule ??= import('mermaid').then((mod) => mod.default);
+      // A failed import is not cached, so the next diagram retries it.
+      mermaidModule ??= import('mermaid').then(
+        (mod) => mod.default,
+        (err: unknown) => {
+          mermaidModule = undefined;
+          throw err;
+        },
+      );
       const mermaid = await mermaidModule;
       mermaid.initialize({
         startOnLoad: false,
