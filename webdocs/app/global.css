@@ -204,3 +204,29 @@ html > body[data-scroll-locked] {
     transition: none !important;
   }
 }
+
+/* ── Mermaid diagrams (components/mermaid.tsx) ─────────────────────────── */
+
+.nurl-mermaid {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  margin-block: 1.5rem;
+}
+
+.nurl-mermaid svg {
+  height: auto;
+  max-width: 100%;
+}
+
+/* Space held for the diagram while mermaid loads. */
+.nurl-mermaid-pending {
+  min-height: 12rem;
+}
+
+.nurl-mermaid-error {
+  display: block;
+  border: 1px solid var(--color-fd-error, #dc2626);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+}
