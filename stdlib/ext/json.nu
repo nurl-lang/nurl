@@ -181,12 +181,23 @@ $ `stdlib/std/utf8.nu`
     ^ @ Json { JNum s }
 }
 
+// NaN and the infinities, which JSON cannot represent. The runtime's
+// predicates (declared in core/builtins.nu, visible here transitively)
+// wrapped behind clean signatures so the writer stays safe code. They
+// live here rather than imported from std/float.nu because that import
+// carries libm's FFI symbols (round, sqrt, …) into every json.nu
+// consumer, and a consumer's own function of one of those names then
+// collides with the C declaration.
+@ json_float_is_nan f x → b { ^ != 0 ( nurl_is_nan x ) }
+
+@ json_float_is_inf f x → b { ^ != 0 ( nurl_is_inf x ) }
+
 @ json_float f x → Json {
     // JSON has no NaN and no infinity: `nan` in the output is a document
     // no parser accepts, and a dashboard that reads such a listing gets
     // nothing at all. The value that is not a number is `null` — what
     // JavaScript's JSON.stringify writes for the same double.
-    ? | != 0 ( nurl_is_nan x ) != 0 ( nurl_is_inf x ) { ^ @ Json { JNull } } {}
+    ? | ( json_float_is_nan x ) ( json_float_is_inf x ) { ^ @ Json { JNull } } {}
     : ( Vec u ) digits ( vec_with_cap [u] 24 )
     ( __json_float_digits digits x )
     ^ @ Json { JNum ( string_from_vec digits ) }
@@ -971,16 +982,21 @@ $ `stdlib/std/utf8.nu`
 // gets `.0`, or a strictly typed consumer reads it as an integer field —
 // real schema drift when the value happens to land on a whole number.
 // Anything with a `.` or an exponent already reads as a float.
+//
+// The digits go out through bytes_push_float (nurl_str_float's text,
+// appended in one call); the scan for a bare-digit form reads them back
+// through a view of `out`'s own tail — no raw pointer, no temporary
+// string.
 @ __json_float_digits ( Vec u ) out f x → v {
-    : s raw ( nurl_str_float x )
-    : ( Slice u ) d ( slice_of_str raw )
-    ( bytes_extend_slice out d )
+    : i start ( vec_len [u] out )
+    ( bytes_push_float out x )
+    : ( Slice u ) d ( slice_from_vec [u] out )
     : i n ( slice_len [u] d )
-    : ~ b plain > n 0
-    : ~ i k 0
+    : ~ b plain > n start
+    : ~ i k start
     ~ & plain < k n {
         : i c ( slice_byte d k )
-        = plain | != 0 ( is_digit c ) & == c 45 == k 0
+        = plain | != 0 ( is_digit c ) & == c 45 == k start
         = k + k 1
     }
     ? plain { ( bytes_extend_str out `.0` ) } {}
@@ -1269,7 +1285,7 @@ $ `stdlib/std/utf8.nu`
 // cannot, as null.
 @ jw_float JsonWriter w ( Vec u ) out f x → v {
     ? ( __jw_value w out ) {
-        ? | != 0 ( nurl_is_nan x ) != 0 ( nurl_is_inf x ) { ( bytes_extend_str out `null` ) } {
+        ? | ( json_float_is_nan x ) ( json_float_is_inf x ) { ( bytes_extend_str out `null` ) } {
             ( __json_float_digits out x )
         }
     } {}

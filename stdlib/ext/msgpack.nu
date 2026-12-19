@@ -39,15 +39,14 @@
 $ `stdlib/ext/json.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/floatbits.nu`
 
-// IEEE-754 bit access (runtime.c) — `#` casts convert numeric value, not
-// bit pattern, so float wire encoding needs these.
-& `c` @ nurl_f64_bits f x → i
-
-& `c` @ nurl_f64_from_bits i bits → f
-
-& `c` @ nurl_f32_from_bits i bits → f
+// Float wire forms go through stdlib/std/floatbits.nu (f64_to_bits /
+// bits_to_f64 / bits_to_f32 / bytes_push_f64_be): `#` casts convert
+// numeric value, not bit pattern, so the bit reinterpretation lives
+// there, behind clean signatures.
 
 : | MsgpackErr {
     MsgpackTruncated
@@ -141,12 +140,8 @@ $ `stdlib/std/bytes.nu`
             }
         }
     }
-    : *u bp # *u ( string_data s )
-    : ~ i k 0
-    ~ < k len {
-        ( vec_push [u] out . bp k )
-        = k + k 1
-    }
+    // The bytes themselves, embedded NULs included, in one append.
+    ( bytes_extend_slice out ( string_bytes s ) )
 }
 
 // A JNum carries its number as decimal text — classify it, then encode
@@ -182,7 +177,7 @@ $ `stdlib/std/bytes.nu`
 
 @ __mp_enc_f64 f x ( Vec u ) out → v {
     ( vec_push [u] out # u 203 )
-    ( bytes_push_u64_be out # u64 ( nurl_f64_bits x ) )
+    ( bytes_push_f64_be out x )
 }
 
 // Smallest signed format that holds `n`: positive / negative fixint,
@@ -245,21 +240,21 @@ $ `stdlib/std/bytes.nu`
 
 // ── Decoder ─────────────────────────────────────────────────────────
 
-// Cursor over the input buffer. `data` is a borrowed pointer into the
-// caller's Vec — valid for the whole msgpack_decode call. The cursor is a
-// local of msgpack_decode that the readers advance in place (`inout`):
-// nothing to allocate, nothing to release.
-: MsgpackDec { s data i len i pos }
+// Cursor over the input buffer, held as a view: `src` borrows the
+// caller's Vec for the whole msgpack_decode call (the JSON parser's
+// approach, AGORA-1312). The cursor is a local of msgpack_decode that
+// the readers advance in place (`inout`): nothing to allocate, nothing
+// to release.
+: MsgpackDec { ( Slice u ) src i pos }
 
 @ __md_remaining inout MsgpackDec p → i {
-    ^ - . p len . p pos
+    ^ - ( slice_len [u] . p src ) . p pos
 }
 
 // Read one byte (0..255) and advance. Caller has checked availability.
 @ __md_u8 inout MsgpackDec p → i {
-    : *u d # *u . p data
     : i idx . p pos
-    : i bb & 255 # i . d idx
+    : i bb ( slice_byte . p src idx )
     = . p pos + idx 1
     ^ bb
 }
@@ -277,7 +272,7 @@ $ `stdlib/std/bytes.nu`
 }
 
 @ msgpack_decode ( Vec u ) v → !Json MsgpackErr {
-    : ~ MsgpackDec p @ MsgpackDec { # s ( vec_data [u] v ) ( vec_len [u] v ) 0 }
+    : ~ MsgpackDec p @ MsgpackDec { ( slice_from_vec [u] v ) 0 }
     : !Json MsgpackErr r ( __md_value p 0 )
     ?? r {
         T jv → {
@@ -370,26 +365,25 @@ $ `stdlib/std/bytes.nu`
     ? < ( __md_remaining p ) 4 {
         ^ @ !Json MsgpackErr { F @ MsgpackErr { MsgpackTruncated } }
     } {}
-    ^ @ !Json MsgpackErr { T ( json_float ( nurl_f32_from_bits ( __md_read_len p 4 ) ) ) }
+    ^ @ !Json MsgpackErr { T ( json_float # f ( bits_to_f32 ( __md_read_len p 4 ) ) ) }
 }
 
 @ __md_read_f64 inout MsgpackDec p → !Json MsgpackErr {
     ? < ( __md_remaining p ) 8 {
         ^ @ !Json MsgpackErr { F @ MsgpackErr { MsgpackTruncated } }
     } {}
-    ^ @ !Json MsgpackErr { T ( json_float ( nurl_f64_from_bits ( __md_read_len p 8 ) ) ) }
+    ^ @ !Json MsgpackErr { T ( json_float ( bits_to_f64 ( __md_read_len p 8 ) ) ) }
 }
 
 @ __md_read_str inout MsgpackDec p i len → !Json MsgpackErr {
     ? < ( __md_remaining p ) len {
         ^ @ !Json MsgpackErr { F @ MsgpackErr { MsgpackTruncated } }
     } {}
-    : String s ( string_with_cap + len 1 )
-    : ~ i k 0
-    ~ < k len {
-        ( string_push_char s ( __md_u8 p ) )
-        = k + k 1
-    }
+    // The window copied out in one call (string_from_slice), then the
+    // cursor advanced past it — the per-byte push loop this replaces
+    // wrote the same bytes one string_push_char at a time.
+    : String s ( string_from_slice . p src . p pos len )
+    = . p pos + . p pos len
     ^ @ !Json MsgpackErr { T @ Json { JStr s } }
 }
 
