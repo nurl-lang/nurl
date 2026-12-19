@@ -791,7 +791,11 @@ These convert a hypothesis into measured results.
 - [ ] **Hosted API** — its OAuth endpoints are stubs that issue synthetic
   credentials, and build IDs are a timestamp and a counter: implement
   authorization or remove the endpoints, and make artifact links
-  unguessable.
+  unguessable. Untrusted compile jobs need a private workspace and
+  fail-closed isolation: under the default `NURL_SANDBOX=auto` a build
+  tool runs unconfined where the sandbox wrapper or Landlock is missing,
+  and without a time limit where `/usr/bin/timeout` is missing
+  (`nurlapi/main.nu`).
 
 ### Compiler architecture
 
