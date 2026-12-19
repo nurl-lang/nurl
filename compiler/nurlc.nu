@@ -41616,8 +41616,9 @@ unsafe @ nurl_lex_filename i h → s {
     ^ # s ( nurl_strdup # s ( nurl_peek p LX_FILENAME ) )
 }
 
-// The word the source spells at byte `at` of the lexer's text, up to the
-// next space, parenthesis or brace: a name as it was written, before the
+// The name the source spells at byte `at` of the lexer's text - its
+// identifier characters and the `::` of a path, as the lexer reads one
+// (`( Bax?i )` names `Bax`): a name as it was written, before the
 // lexer made a `::` path into a canonical `__` one (AGORA-1367's
 // unknown-generic diagnostic shows `n::Piar`, not the `m__Piar` an import
 // alias resolves it to).
@@ -41627,10 +41628,12 @@ unsafe @ __lex_src_word i h i at → s {
     : i len ( nurl_peek p LX_LEN )
     ? | < at 0 >= at len { ^ `` } {}
     : ~ i e at
-    ~ < e len {
+    : ~ b go T
+    ~ & go < e len {
         : i c & # i . src e 255
-        ? | | | | | | <= c 32 == c 40 == c 41 == c 123 == c 125 == c 91 == c 93 { break } {}
-        = e + e 1
+        ? ( __lx_is_ident_cont c ) { = e + e 1 } {
+            ? & & == c 58 < + e 1 len == & # i . src + e 1 255 58 { = e + e 2 } { = go F }
+        }
     }
     : s w # s ( nurl_zalloc + - e at 1 )
     ( memcpy w # s + # i src at - e at )
