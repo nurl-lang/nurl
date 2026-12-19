@@ -9,7 +9,7 @@ A perf task whose DONE WHEN says *on the runner* is done when it holds on **ever
 | Family | CPU | Run | Commit | NURL kernels (RSA · P-256 · X25519 · AES-GCM · ChaCha20-Poly1305 · SHA-256 · ML-KEM) | Report |
 |---|---|---|---|---|---|
 | `amd-avx2-vaes-sha-adx` | AMD EPYC 9V74 80-Core Processor | [2026-12-18T14:29:31Z](https://github.com/nurl-lang/nurl/actions/runs/50314344022) (full) | `c07add2ec119` | adx · adx · adx · vaes · avx2 · sha-ni · avx2 | [TLS_RESULTS.amd-avx2-vaes-sha-adx.md](TLS_RESULTS.amd-avx2-vaes-sha-adx.md) |
-| `amd-avx512ifma-vaes-sha-adx` | AMD EPYC 9V45 96-Core Processor | [2026-11-25T09:53:30Z](https://github.com/nurl-lang/nurl/actions/runs/45588946841) (full) | `c46fd726f851` | ifma · adx · adx · vaes512 · avx512 · sha-ni · avx2 | [TLS_RESULTS.amd-avx512ifma-vaes-sha-adx.md](TLS_RESULTS.amd-avx512ifma-vaes-sha-adx.md) |
+| `amd-avx512ifma-vaes-sha-adx` | AMD EPYC 9V45 96-Core Processor | [2026-12-19T07:17:20Z](https://github.com/nurl-lang/nurl/actions/runs/50458398247) (full) | `9fc6dec31864` | ifma · adx · adx · vaes512 · avx512 · sha-ni · avx2 | [TLS_RESULTS.amd-avx512ifma-vaes-sha-adx.md](TLS_RESULTS.amd-avx512ifma-vaes-sha-adx.md) |
 | `intel-avx512ifma-vaes-sha-adx` | Intel(R) Xeon(R) 6975P-C | [2026-11-19T09:57:07Z](https://github.com/nurl-lang/nurl/actions/runs/44499500298) (full) | `e15ed57f998c` | ifma · adx · adx · vaes512 · avx512 · sha-ni · avx2 | [TLS_RESULTS.intel-avx512ifma-vaes-sha-adx.md](TLS_RESULTS.intel-avx512ifma-vaes-sha-adx.md) |
 
 ## Where to focus — every family
@@ -18,34 +18,34 @@ NURL's result as a share of Rust's per family (100 % = parity; for latencies and
 
 | # | Area | Metric | `amd-avx2-vaes-sha-adx` | `amd-avx512ifma-vaes-sha-adx` | `intel-avx512ifma-vaes-sha-adx` | Across families |
 |--:|---|---|--:|--:|--:|---|
-| 1 | primitive | P-256 ECDH keygen — µs/op | 86 % | 80 % | 79 % | behind |
-| 2 | primitive | AES-128-GCM seal 16 KB — µs/op | 188 % | 81 % | 102 % | **differs** |
-| 3 | server handshake | Full · ECDSA P-256 · X25519 — unloaded latency p50 | 111 % | 82 % | 100 % | **differs** |
-| 4 | primitive | RSA-2048 PSS sign — µs/op | 89 % | 82 % | 85 % | behind |
-| 5 | primitive | P-256 ECDH shared — µs/op | 87 % | 82 % | 83 % | behind |
-| 6 | primitive | ML-KEM-768 encaps — µs/op | 84 % | 99 % | 82 % | **differs** |
-| 7 | primitive | ChaCha20-Poly1305 seal 16 KB — µs/op | 83 % | 169 % | 154 % | **differs** |
-| 8 | primitive | X25519 shared — µs/op | 89 % | 84 % | 91 % | behind |
-| 9 | primitive | X25519 keygen — µs/op | 95 % | 85 % | 94 % | behind |
-| 10 | server handshake | Full · RSA-2048 · X25519 — handshakes/s | 90 % | 87 % | 88 % | behind |
-| 11 | server handshake | Resumed · X25519 (psk_dhe_ke) — unloaded latency p50 | 104 % | 102 % | 88 % | **differs** |
-| 12 | server handshake | Full · RSA-2048 · X25519 — unloaded latency p50 | 94 % | 94 % | 89 % | behind |
-| 13 | bulk | 1 MB bodies, one connection, ChaCha20-Poly1305 — MB/s | 90 % | 109 % | 119 % | **differs** |
-| 14 | primitive | ECDSA P-256 verify — µs/op | 90 % | 90 % | 102 % | **differs** |
-| 15 | bulk | 1 MB bodies, one connection, AES-128-GCM — MB/s | 128 % | 90 % | 101 % | **differs** |
-| 16 | server handshake | Full · ECDSA P-256 · P-256 — unloaded latency p50 | 103 % | 92 % | 93 % | **differs** |
-| 17 | server handshake | Full · ECDSA P-256 · X25519MLKEM768 — handshakes/s | 100 % | 95 % | 97 % | parity |
-| 18 | server handshake | Full · ECDSA P-256 · P-256 — handshakes/s | 101 % | 96 % | 97 % | parity |
-| 19 | primitive | ECDSA P-256 sign — µs/op | 107 % | 102 % | 96 % | **differs** |
-| 20 | record layer | Keep-alive 1 KB plaintext — req/s (baseline) | 97 % | 96 % | 100 % | parity |
-| 21 | primitive | SHA-256 16 KB — µs/op | 99 % | 101 % | 100 % | parity |
-| 22 | record layer | Keep-alive 1 KB over TLS — req/s | 101 % | 100 % | 105 % | parity |
-| 23 | server handshake | Full · ECDSA P-256 · X25519MLKEM768 — unloaded latency p50 | 103 % | 105 % | 101 % | **differs** |
-| 24 | server handshake | Full · ECDSA P-256 · X25519 — handshakes/s | 103 % | 101 % | 102 % | parity |
-| 25 | server handshake | Resumed · X25519 (psk_dhe_ke) — handshakes/s | 110 % | 104 % | 104 % | **differs** |
-| 26 | client (http-client vs reqwest) | Keep-alive 1 MB bodies — MB/s | 108 % | 144 % | 119 % | ahead |
+| 1 | primitive | P-256 ECDH keygen — µs/op | 86 % | 92 % | 79 % | behind |
+| 2 | server handshake | Full · ECDSA P-256 · X25519MLKEM768 — unloaded latency p50 | 103 % | 80 % | 101 % | **differs** |
+| 3 | server handshake | Full · RSA-2048 · X25519 — handshakes/s | 90 % | 80 % | 88 % | behind |
+| 4 | primitive | AES-128-GCM seal 16 KB — µs/op | 188 % | 82 % | 102 % | **differs** |
+| 5 | primitive | ML-KEM-768 encaps — µs/op | 84 % | 105 % | 82 % | **differs** |
+| 6 | primitive | ChaCha20-Poly1305 seal 16 KB — µs/op | 83 % | 164 % | 154 % | **differs** |
+| 7 | server handshake | Resumed · X25519 (psk_dhe_ke) — unloaded latency p50 | 104 % | 83 % | 88 % | **differs** |
+| 8 | primitive | P-256 ECDH shared — µs/op | 87 % | 85 % | 83 % | behind |
+| 9 | primitive | RSA-2048 PSS sign — µs/op | 89 % | 84 % | 85 % | behind |
+| 10 | primitive | X25519 shared — µs/op | 89 % | 86 % | 91 % | behind |
+| 11 | primitive | X25519 keygen — µs/op | 95 % | 86 % | 94 % | behind |
+| 12 | primitive | ECDSA P-256 verify — µs/op | 90 % | 87 % | 102 % | **differs** |
+| 13 | server handshake | Full · ECDSA P-256 · X25519MLKEM768 — handshakes/s | 100 % | 88 % | 97 % | **differs** |
+| 14 | server handshake | Full · RSA-2048 · X25519 — unloaded latency p50 | 94 % | 88 % | 89 % | behind |
+| 15 | bulk | 1 MB bodies, one connection, ChaCha20-Poly1305 — MB/s | 90 % | 123 % | 119 % | **differs** |
+| 16 | server handshake | Full · ECDSA P-256 · P-256 — unloaded latency p50 | 103 % | 98 % | 93 % | **differs** |
+| 17 | server handshake | Full · ECDSA P-256 · P-256 — handshakes/s | 101 % | 94 % | 97 % | **differs** |
+| 18 | server handshake | Full · ECDSA P-256 · X25519 — handshakes/s | 103 % | 95 % | 102 % | parity |
+| 19 | primitive | ECDSA P-256 sign — µs/op | 107 % | 110 % | 96 % | **differs** |
+| 20 | record layer | Keep-alive 1 KB plaintext — req/s (baseline) | 97 % | 98 % | 100 % | parity |
+| 21 | primitive | SHA-256 16 KB — µs/op | 99 % | 98 % | 100 % | parity |
+| 22 | record layer | Keep-alive 1 KB over TLS — req/s | 101 % | 98 % | 105 % | parity |
+| 23 | bulk | 1 MB bodies, one connection, AES-128-GCM — MB/s | 128 % | 99 % | 101 % | **differs** |
+| 24 | server handshake | Full · ECDSA P-256 · X25519 — unloaded latency p50 | 111 % | 115 % | 100 % | **differs** |
+| 25 | server handshake | Resumed · X25519 (psk_dhe_ke) — handshakes/s | 110 % | 102 % | 104 % | **differs** |
+| 26 | client (http-client vs reqwest) | Keep-alive 1 MB bodies — MB/s | 108 % | 139 % | 119 % | ahead |
 | 27 | client (http-client vs reqwest) | Keep-alive 1 KB — req/s | 141 % | 116 % | 112 % | ahead |
 | 28 | client (http-client vs reqwest) | New connection per request, resumed — req/s | 125 % | 118 % | 126 % | ahead |
-| 29 | client (http-client vs reqwest) | New connection per request, full handshake — req/s | 134 % | 127 % | 146 % | ahead |
+| 29 | client (http-client vs reqwest) | New connection per request, full handshake — req/s | 134 % | 130 % | 146 % | ahead |
 | 30 | primitive | HKDF-Expand-Label — µs/op | 205 % | 191 % | 189 % | ahead |
 
