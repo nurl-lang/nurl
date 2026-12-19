@@ -22,6 +22,7 @@
 // checker; verify 0 verified · 1 a check failed · 2 usage or no bundle;
 // translate 0 translated · 1 a core IR it cannot read · 2 unsupported;
 // coverage 0 printed · 1 DIR cannot be listed.
+// report 0 written · 1 a bundle it cannot read or write.
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -38,6 +39,9 @@ $ `tv.nu`
 $ `interp.nu`
 $ `fmodel.nu`
 $ `panics.nu`
+
+// (stdout_binary: stdlib/core/io.nu — the report goes out as written on
+// every platform, so redirected stdout and --out agree byte for byte.)
 
 @ __usage → v {
     ( nurl_print `nurl-cert — memory-safety certificates for NURL programs\n\n` )
@@ -400,6 +404,7 @@ $ `panics.nu`
 // `report`: the review document of a bundle (report.nu, AGORA-1012):
 // report.md on stdout, or --out FILE. 1 for a bundle it cannot read.
 @ __cmd_report ArgParser p String target → i {
+    ( stdout_binary )
     : String bundle ( nc_abs ( string_data target ) )
     : String mp ( nc_join ( string_data bundle ) `manifest.json` )
     : String mtext ?? ( nc_read ( string_data mp ) ) {

@@ -185,6 +185,21 @@ $ `stdlib/core/posix.nu`  // buffered stdin bridge
     ( nurl_flush_stdout )
 }
 
+// stdout and stderr in binary mode (runtime_core.c's nurl_stdio_binary):
+// from here on every byte written goes out as written — a `\n` as one
+// byte where Windows' C runtime's text mode would write two. For outputs
+// a program reads byte for byte: nurl-cert's report on stdout beside
+// --out (AGORA-1012), nurlc's core IR, source records and unsafe report
+// (AGORA-1031, which calls the C function directly). The call hands no
+// memory to C — it takes no arguments and switches the process's own
+// stdio handles' mode — so this wrapper is safe; pending output is
+// flushed first and keeps its mode.
+& `c` @ nurl_stdio_binary → v
+
+@ stdout_binary → v {
+    ( nurl_stdio_binary )
+}
+
 @ eflush → v {
     ( nurl_flush_stderr )
 }

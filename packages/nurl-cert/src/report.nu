@@ -69,6 +69,11 @@ $ `coverage.nu`
 // (the same words caps.nu's claim sentence uses).
 @ rp_t_can_lead b fi → s { ^ ? fi `oman muistinsa ulkopuolella se voi vain:` `outside its own memory it can only:` }
 
+// When an unclassed runtime function is reachable (ffi.unknown) the claim
+// sentence deliberately drops the restriction (caps.nu's __cp_sentence):
+// the lead-in must not say "only".
+@ rp_t_can_lead_unknown b fi → s { ^ ? fi `oman muistinsa ulkopuolella se voi:` `outside its own memory it can:` }
+
 @ rp_t_can_none b fi → s { ^ ? fi `se ei tee mitään oman muistinsa ulkopuolella.` `it does nothing outside its own memory.` }
 
 @ rp_t_never_lead b fi → s { ^ ? fi `se ei koskaan:` `it never:` }
@@ -119,8 +124,8 @@ $ `coverage.nu`
 // the backticks around commands and words are pushed as character 96,
 // the way coverage.nu writes a backquote — no backtick inside a literal).
 @ rp_t_check1a b fi → s {
-    ^ ? fi ` tarkistaa tämän sertifikaatin uudelleen ilman kääntäjää: jokaisen tiivisteen, jokaisen mallin tavu tavulta ja jokaisen todistuksen uudelleen Lealla. Se tulostaa `
-    ` re-checks this bundle without the compiler: every hash, every template byte for byte, and every proof again with Lean. It prints `
+    ^ ? fi ` tarkistaa tämän sertifikaatin uudelleen ilman kääntäjää: sen tiivisteet, jokaisen mallin tavu tavulta ja jokaisen todistuksen uudelleen Lealla. Se tulostaa `
+    ` re-checks this bundle without the compiler: its hashes, every template byte for byte, and every proof again with Lean. It prints `
 }
 
 @ rp_t_check1b b fi → s { ^ ? fi ` tai ` ` or ` }
@@ -136,6 +141,42 @@ $ `coverage.nu`
 }
 
 @ rp_t_check2b b fi → s { ^ ? fi `; sama manifest antaa samat tavut (R1).` `; the same manifest gives the same bytes (R1).` }
+
+// When the manifest records a binary, its hash is checked too — against
+// the path the reader gives with --binary (verify checks it only then).
+@ rp_t_check_bin b fi → s {
+    ^ ? fi `  Myös tallennetun binäärin tiiviste tarkistetaan --binary-valinnalla annettua polkua vasten.`
+    `  The recorded binary's hash is checked too, against the path given with --binary.`
+}
+
+// The command names the bundle (and the binary) as placeholders: certify's
+// --out can name the bundle anything, so the report must not infer the
+// directory from the source name (review of github#3118).
+@ rp_t_check_ph b fi → String {
+    : String o ( string_new )
+    ? fi {
+        ( string_push_str o `Korvaa ` )
+    } {
+        ( string_push_str o `Replace ` )
+    }
+    ( string_push_char o 96 )
+    ( string_push_str o `<bundle>` )
+    ( string_push_char o 96 )
+    ? fi {
+        ( string_push_str o ` (ja ` )
+    } {
+        ( string_push_str o ` (and ` )
+    }
+    ( string_push_char o 96 )
+    ( string_push_str o `<binary>` )
+    ( string_push_char o 96 )
+    ? fi {
+        ( string_push_str o ` kun näkyy) tarkistettavilla poluilla.` )
+    } {
+        ( string_push_str o ` when shown) with the paths being reviewed.` )
+    }
+    ^ o
+}
 
 // A status word, glossed in Finnish (the token itself is the schema's
 // vocabulary, the same in both languages).
@@ -447,7 +488,11 @@ $ `coverage.nu`
         ( string_push_str o ( rp_t_can_none fi ) )
         ( string_push_str o `\n` )
     } {
-        ( string_push_str o ( rp_t_can_lead fi ) )
+        ? ( cert_caps_unknown doors ) {
+            ( string_push_str o ( rp_t_can_lead_unknown fi ) )
+        } {
+            ( string_push_str o ( rp_t_can_lead fi ) )
+        }
         ( string_push_str o `\n` )
         : ~ i k 0
         ~ < k nc {
@@ -688,7 +733,8 @@ $ `coverage.nu`
                         : String path ?? ( json_obj_get row `path` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
                         : String sha ?? ( json_obj_get row `sha256` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
                         ( string_push_str o `| ` )
-                        ( string_push_str o ( string_data path ) )
+                        : String pcell ( rp_cell ( string_data path ) )
+                        ( string_push_str o ( string_data pcell ) )
                         ( string_push_str o ` | ` )
                         : String cell ( rp_cell ( string_data sha ) )
                         ( string_push_str o ( string_data cell ) )
@@ -734,11 +780,14 @@ $ `coverage.nu`
     ( string_push_str o ( string_data r9 ) )
     : String r10 ( rp_hash_row m `model_lean` `Model.lean` )
     ( string_push_str o ( string_data r10 ) )
+    : String r11 ( rp_hash_row m `object` `object` )
+    ( string_push_str o ( string_data r11 ) )
     : String bpath ( mj_get_str m `hashes.binary.path` )
     : String bsha ( mj_get_str m `hashes.binary.sha256` )
     ? & > ( string_len bpath ) 0 > ( string_len bsha ) 0 {
         ( string_push_str o `| ` )
-        ( string_push_str o ( string_data bpath ) )
+        : String bcell ( rp_cell ( string_data bpath ) )
+        ( string_push_str o ( string_data bcell ) )
         ( string_push_str o ` | ` )
         : String cell ( rp_cell ( string_data bsha ) )
         ( string_push_str o ( string_data cell ) )
@@ -804,28 +853,22 @@ $ `coverage.nu`
 
 // ── How to check ──────────────────────────────────────────────────────
 
-// The bundle's name: the program's source name with .cert for .nu.
-@ rp_bundle_name Json m → String {
-    : String src ( mj_get_str m `program.source` )
-    : ~ String b ( string_clone src )
-    ? ( string_ends_with b `.nu` ) {
-        = b ( string_substr b 0 - ( string_len b ) 3 )
-    } {}
-    ( string_push_str b `.cert` )
-    ^ b
-}
-
-// The How to check this yourself block.
+// The How to check this yourself block. The command names the bundle as
+// <bundle> (and the binary as <binary> when the manifest records one):
+// certify's --out can name the bundle anything, so the report does not
+// infer the directory from the source name (review of github#3118).
 @ rp_check_box Json m b fi → String {
     : String o ( string_new )
     ( string_push_str o ( rp_t_block_check fi ) )
     ( string_push_str o `\n\n` )
-    // - `nurl verify <bundle>`<check1a> `ok`<check1b> `FAIL`<check1c>
+    : String bpath ( mj_get_str m `hashes.binary.path` )
+    : String bsha ( mj_get_str m `hashes.binary.sha256` )
+    : b hasbin & > ( string_len bpath ) 0 > ( string_len bsha ) 0
+    // - `nurl verify <bundle>` [--binary <binary>]<check1a> `ok`<check1b> `FAIL`<check1c>
     ( string_push_str o `- ` )
     ( string_push_char o 96 )
-    ( string_push_str o `nurl verify ` )
-    : String bname ( rp_bundle_name m )
-    ( string_push_str o ( string_data bname ) )
+    ( string_push_str o `nurl verify <bundle>` )
+    ? hasbin { ( string_push_str o ` --binary <binary>` ) } {}
     ( string_push_char o 96 )
     ( string_push_str o ( rp_t_check1a fi ) )
     ( string_push_char o 96 )
@@ -836,6 +879,14 @@ $ `coverage.nu`
     ( string_push_str o `FAIL` )
     ( string_push_char o 96 )
     ( string_push_str o ( rp_t_check1c fi ) )
+    ( string_push_str o `\n` )
+    ? hasbin {
+        ( string_push_str o ( rp_t_check_bin fi ) )
+        ( string_push_str o `\n` )
+    } {}
+    : String ph ( rp_t_check_ph fi )
+    ( string_push_str o `- ` )
+    ( string_push_str o ( string_data ph ) )
     ( string_push_str o `\n` )
     // - <check2a>`nurl-cert report`<check2b>
     ( string_push_str o ( rp_t_check2a fi ) )
