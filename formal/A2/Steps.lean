@@ -2417,6 +2417,32 @@ theorem rhs_remove {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   rw [hkk] at post out
   exact ⟨hpm.trans (hm2 ▸ post), hm2 ▸ out⟩
 
+/-- AGORA-1365: the RhsPost for a split-off: source truncation composed with
+    fresh allocation. Returns the post-state memory and context. -/
+theorem rhs_splitOff_post {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
+    (hanch : RootbAnch Γ F)
+    {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
+    (hcan : canDo E.mode .drop) (hyF : y ∉ F) (hhs : ∀ hv, HeldSpared Γ .drop hv y)
+    {c d : Nat} {es : List Val} {n : Nat}
+    (hT : m.st y = some ⟨true, some (.node t c d es)⟩) (hds : DtorSafe Γ .drop t.holdsView y)
+    (hof : OwnFree y E) :
+    let mF : Mem := ({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 }).set y
+      ⟨true, some (.node t c d (es.take n))⟩
+    RhsPost m mF Γ (kill .drop t.holdsView y Γ) F := by
+  intro mF
+  have hsplit : es.take n ++ es.drop n = es := List.take_append_drop n es
+  obtain ⟨post0, hwsuf, hsufNodup, hsep⟩ :=
+    rhs_truncate_post hi hanch hy hl hty hcan hyF hhs (c := c) (d := d) (pre := es.take n) (suf := es.drop n)
+      (by rw [hsplit]; exact hT) hds hof
+  let mS : Mem := m.set y ⟨true, some (.node t c d (es.take n))⟩
+  let Γ1 : Ctx := kill .drop t.holdsView y Γ
+  let mF' : Mem := { mS with alloc := upd (upd mS.alloc mS.nid true) (mS.nid + 1) true, nid := mS.nid + 2 }
+  have post1 : RhsPost mS mF' Γ1 Γ1 F := rhs_fresh_alloc_post post0
+  have hmF_eq : mF' = mF := by
+    simp [mF, mF', mS, Mem.set]
+  have postFinal : RhsPost m mF' Γ Γ1 F := post0.trans post1
+  simpa [hmF_eq] using postFinal
+
 /-- S2b (AGORA-1077): **what a right-hand side leaves, with `x`'s entry
     holding what it held rooted at `y` as rooted at `x`**, where `x` is in an
     owned slot, made by no `letd`, and `y`'s owned slot is empty
