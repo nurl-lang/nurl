@@ -1189,7 +1189,7 @@ class FnCheck:
             return True
         # A shared payload - what every copy of an Rc / Arc / Shared handle
         # reaches - is one place per handle type: which handles are copies
-        # of one another is not known here (PROPOSAL_CORE_IR D3), so an
+        # of one another is not known here (docs/adr/0004, D3), so an
         # effect inside a payload of that type ends what was lent out of
         # any payload of it.
         ps = self.shared_tails(p)

@@ -6,7 +6,7 @@ with where docs/MEMORY.md states it and where `check.py` checks it. nurlc's
 ownership engine (`nurlc --engine`, CORE_IR.md §7) applies the same table;
 a row marked "engine only" or "nurlc only" is the engine's alone. A rule is
 applied to the IR, so it holds for every source spelling that lowers to
-that IR ([PROPOSAL_CORE_IR.md](../../docs/dev/PROPOSAL_CORE_IR.md)).
+that IR ([ADR 0004](../../docs/adr/0004-ownership-engine-over-core-ir.md)).
 
 `run.py --all` says how many hole probes agree with their `// map:`
 verdict under these rules. A probe that disagrees is a rule missing from
@@ -286,8 +286,8 @@ summarised by the same analysis, to a fixpoint over the program.
 | A closure's result is its caller's own: what it lends out of a capture is copied, and a value that cannot be copied is refused | §7.5 | `check_program` |
 | A closure several threads may run changes nothing it captured | §6.5 | `shares` |
 | What an `Arc` shares is not changed in place - unless the change is made inside a value, at or below the payload, that orders every change made through a borrow of it (an Arc, a type the program asserts `unsafe % Sync` with no part asserted `% NotSync`: the walk's `__thr_orders_itself`, the type flag `ETF_ORDERS`) | §6.5 | `effect`, `eng_change_ordered` |
-| A shared payload (`Rc`, `Arc`, `Shared`) is one place per handle type: an effect inside one ends what was lent out of any | proposal D3 | `shared_tails`, `region_effect` |
-| …except a payload no other handle reaches: a binding or temporary of the function's own whose every value is a fresh block (a declared constructor whose result is owned, lends nothing and holds its arguments only inside its payload: `rc_new`) or a temporary that is one, and which is never cloned, stored, read out of anything, returned, given another value, nor handed to a call or a closure body whose summary may keep it or a share of it (a summary from the walk's tables may). An effect inside its payload ends its own loans only and is no region of the function's. A region a callee or closure body makes through a parameter or capture that is the handle itself is tagged with it: where the argument is such a handle the parameter's effect on it is all the call does there, and a closure body made with such a capture everywhere it is made changes no shared payload through it, wherever it runs. A loan on such a payload still ends under any region of its type | §7.6 (only a copy of a handle reaches its payload), proposal D3 | `eng_mark_private`, `priv_head`, `region_arg_via`, `clo_priv_meet` |
+| A shared payload (`Rc`, `Arc`, `Shared`) is one place per handle type: an effect inside one ends what was lent out of any | ADR 0004, D3 | `shared_tails`, `region_effect` |
+| …except a payload no other handle reaches: a binding or temporary of the function's own whose every value is a fresh block (a declared constructor whose result is owned, lends nothing and holds its arguments only inside its payload: `rc_new`) or a temporary that is one, and which is never cloned, stored, read out of anything, returned, given another value, nor handed to a call or a closure body whose summary may keep it or a share of it (a summary from the walk's tables may). An effect inside its payload ends its own loans only and is no region of the function's. A region a callee or closure body makes through a parameter or capture that is the handle itself is tagged with it: where the argument is such a handle the parameter's effect on it is all the call does there, and a closure body made with such a capture everywhere it is made changes no shared payload through it, wherever it runs. A loan on such a payload still ends under any region of its type | §7.6 (only a copy of a handle reaches its payload), ADR 0004, D3 | `eng_mark_private`, `priv_head`, `region_arg_via`, `clo_priv_meet` |
 | A `dyn` method's call may run any impl of the method | §1 Methods | `summary` (`virt`) |
 | The drop of a value whose destructor may read its views is a use of them | §2.14 | `scope_end` |
 | Releasing a value whose type has a destructor of the program's own (a `% Drop` method, a handle's `S_drop` hook the program writes; a library hook is trusted to read only what it owns) is a call of it, wherever the value is released: a scope's end, a function's exit, a temporary's statement, the old value of `=` (whole or a part not taken), a `sink` parameter its callee still owns at its exit (not in that destructor itself), and in each field (the drop glue), element and option payload of what is released. The call reads of its receiver the paths the destructor's body names (a handle's fields: its payload): no part there may have been taken out, and every view held there must still be alive; and what its summary says it changes through its receiver - a shared payload's region included - is changed | §2.10, §2.14, §2.1 | `et_dtor_fn`, `eng_dtor_release`, `eng_dtor_apply`, `sink_param_drops` |
@@ -323,7 +323,7 @@ passes, so the program reaches the checker whole.
 
 ## D4: one answer per IR shape
 
-PROPOSAL_CORE_IR D4: a shape of the core IR has one answer, whatever the
+[ADR 0004](../../docs/adr/0004-ownership-engine-over-core-ir.md) D4: a shape of the core IR has one answer, whatever the
 source spelling that produced it, and it is the one formal/A2 gives.
 nurlc, the ownership engine and this checker give it. Each rule names the
 probes that hold all three to it.
@@ -369,6 +369,6 @@ probes that hold all three to it.
 ## Declared summaries
 
 A library function whose body uses raw memory has no body the checker can
-read: nurlc declares its summary (proposal D2; `eng_prims`, printed by
+read: nurlc declares its summary (ADR 0004, D2; `eng_prims`, printed by
 `--emit-core` as a `prim` line for each function the IR calls or defines (by name or template), which fromnurlc.py reads). A probe that calls one
 with none is skipped and named (`no summary for …`), never guessed.

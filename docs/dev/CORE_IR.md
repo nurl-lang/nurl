@@ -1,12 +1,11 @@
 # The core IR
 
-Status: **stage S1 of [PROPOSAL_CORE_IR.md](PROPOSAL_CORE_IR.md)** (AGORA-858),
-and S2, which decides by default (AGORA-859, AGORA-863, AGORA-877). nurlc
+The design and its reasons are [ADR 0004](../adr/0004-ownership-engine-over-core-ir.md). nurlc
 builds the core IR as it compiles and `--emit-core` prints it. The
 ownership engine in the compiler reads it, decides what to refuse and
 answers codegen (§7); the borrow walk reads only raw functions, for their
-summaries. `--walk-decides` compiles as before AGORA-877: the walk decides
-and nothing reads the IR. This note says what the IR is, how the walk
+summaries. Under `--walk-decides` the walk decides alone and nothing reads
+the IR. This note says what the IR is, how the walk
 builds it, how to keep it complete, and what the engine is. Read
 [COMPILER_INTERNALS.md](COMPILER_INTERNALS.md) first.
 
@@ -30,8 +29,7 @@ model (`formal/A2`), extended only where NURL has more.
   inside (`( vec_at vs 1 )` is `call vec_at__String 2 v1 c1`; AGORA-1120).
 - **Every producer is bound before anything consumes it.** A call's
   result, a literal, a join, a value block, a closure and a try each land
-  in a temporary. A consumer only ever sees an operand. This is
-  [ELABORATION.md](ELABORATION.md)'s rule, applied to every form.
+  in a temporary. A consumer only ever sees an operand.
 - **A call's argument is read where it is evaluated.** Codegen loads an
   argument passed by value where it reads it, before the arguments after
   it run. When a later argument runs statements of its own (a call, a
@@ -166,7 +164,7 @@ version 2
   that has no body here (a function of the runtime, an extern:
   `ret_owned`, `ffi`, `ffi_writes`). It is what answers for a function
   whose body crosses the raw boundary until its summary is declared in
-  source (PROPOSAL_CORE_IR D2): the trust the compiler places in that
+  source (ADR 0004, D2): the trust the compiler places in that
   function today, written down. `tools/ncore/derive.py` reads it.
 
 Statements:
@@ -440,7 +438,7 @@ to a temporary, and a constant argument counted as a statement that runs.
   the values are of the same statements, so a claim about values is about
   the term the memory-safety certificate is about.
 * **(b) lower from the AST a second time: refuted.** It repeats the
-  elaboration `ELABORATION.md` does once (bindings of producers, argument
+  elaboration the core IR builder does once (bindings of producers, argument
   order, joins), and two lowerings can disagree about exactly that: the
   argument-order rule (`core_arg_read`) would have to be written twice.
 * **(c) lift from the emitted LLVM IR: refuted.** The values are there, but
