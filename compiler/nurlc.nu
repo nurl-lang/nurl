@@ -256,6 +256,11 @@ $ `stdlib/core/mem.nu`
 // which reads the same field off the source - at its own line and column,
 // under per-declaration recovery (__die_if_unknown_generic; AGORA-1367)
 : ~ b g_layout_reading F
+// (AGORA-1372) The files read as an import alias rewrote them (each of
+// the module's own names prefixed, alias_rewrite_source): a diagnostic in
+// one shows the file's own line, and its column on that line, as an
+// instantiation's does (__diag_tmpl_line).
+: ~ i g_alias_rewritten 0
 // 1 once every named layout is read (read_type_layouts): an answer about a
 // type's fields may be kept from then on (__type_needs_drop).
 : ~ i g_layouts_final 0
@@ -1133,8 +1138,14 @@ $ `stdlib/core/mem.nu`
 
 // Inside an instantiation, line `line` of the template's own file; ``
 // outside one, or when no file holds it (a template read from no file).
+// (…and in a module an import alias rewrote: the line as the module wrote
+// it. The rewrite adds no line and splits or joins no token - `Thing`
+// becomes the one token `geo__Thing` - so the column maps by tokens,
+// __diag_tmpl_col, as an instantiation's does; AGORA-1372.)
 @ __diag_tmpl_line s file i line → s {
-    ? | == 0 ( nurl_str_len g_diag_notes ) <= line 0 { ^ ( nurl_str_cat `` `` ) } {}
+    ? <= line 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : b rewritten & != 0 g_alias_rewritten != 0 ( nurl_sym_len g_alias_rewritten file )
+    ? & == 0 ( nurl_str_len g_diag_notes ) ! rewritten { ^ ( nurl_str_cat `` `` ) } {}
     : s src ( compiler_read_source ( bck_core_file_src file ) )
     ? == 0 ( nurl_str_len src ) { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __src_line_text src ( nurl_str_len src ) line )
@@ -1951,6 +1962,16 @@ unsafe @ __strip_spaces s t → s {
 
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
+// (AGORA-1372) A name read off the text of a module an import alias
+// rewrote, as the module wrote it: the alias's prefix taken off it again
+// (`geo__Base` is the module's `Base`).
+@ __alias_unprefixed s file s w → s {
+    : s pfx ? == 0 g_alias_rewritten `` ( nurl_sym_get g_alias_rewritten file )
+    : i pn ( nurl_str_len pfx )
+    ? & & != 0 pn > ( nurl_str_len w ) pn != 0 ( nurl_str_starts w pfx ) { ^ ( nurl_str_slice w pn - ( nurl_str_len w ) pn ) } {}
+    ^ ( nurl_str_cat w `` )
+}
+
 // (AGORA-1371) A name spelled like a type parameter (`Q`, `T2`) that no
 // struct or enum declares and no generic declares as a parameter: an
 // unknown type. Taken for a still-abstract parameter, `( Vec Q )` was never
@@ -2117,7 +2138,11 @@ unsafe @ __strip_spaces s t → s {
             // Arity first: a wrong COUNT makes every later question
             // (unknown generic, instantiation, field types) answer about
             // a type the program never named.
-            ( __die_if_generic_arity lex sname ta_count __gt_line __gt_col )
+            // (not while read_type_layouts reparses reconstructed bodies,
+            // whose columns are not the source's: the declaration pass
+            // reads the same field off the source and reports it there -
+            // AGORA-1372, as the unknown-generic check below)
+            ? ! g_layout_reading { ( __die_if_generic_arity lex sname ta_count __gt_line __gt_col ) } {}
             // Unknown-generic check (critic A7): `( Vec i )` with no
             // generic struct template named `Vec` in scope produces a
             // `%Vec__i64` reference that nothing ever defines — LLVM
@@ -108650,7 +108675,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
             // offered for it, only that it declares no such generic)
             // (read here, where the program stops: an application that is
             // known allocates nothing for the name)
-            : s written ( __lex_src_word lex name_at )
+            : s written ( __alias_unprefixed ( nurl_lex_filename lex ) ( __lex_src_word lex name_at ) )
             // (an alias only where its prefix is one: `Ghost::Box` with no
             // `Ghost` imported is a missing import like any other)
             : i __ck ( nurl_str_find written `::` )
@@ -126197,6 +126222,8 @@ unsafe @ __jpb_note i cg s up → v {
 // concatenation this replaced was quadratic).
 unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i slen ( nurl_str_len src )
+    ? == g_alias_rewritten 0 { = g_alias_rewritten ( nurl_sym_new ) } {}
+    ( nurl_sym_def g_alias_rewritten path prefix )
     // Which names to rewrite: a table, not a word list searched per token.
     : i want ( nurl_sym_new )
     : ~ s nrest ( nurl_str_cat names `` )
