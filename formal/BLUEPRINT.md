@@ -4,7 +4,7 @@
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
 * **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **24,127 lines of Lean 4**, **1153 theorems**, **1363 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **126 modules**, **117,245 lines of Lean 4**, **5221 theorems**, **6586 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **126 modules**, **117,245 lines of Lean 4**, **5239 theorems**, **6618 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -154,11 +154,11 @@ flowchart BT
   ArcSelfWitness["ArcSelfWitness<br/>(181L, 7 thms)"]
   Basic["Basic<br/>(672L, 49 thms)"]
   Bind["Bind<br/>(192L, 4 thms)"]
-  Call["Call<br/>(5990L, 252 thms)"]
+  Call["Call<br/>(5990L, 256 thms)"]
   CallInv["CallInv<br/>(1012L, 28 thms)"]
   CallKeep["CallKeep<br/>(752L, 16 thms)"]
   CallKept["CallKept<br/>(602L, 22 thms)"]
-  CallMem["CallMem<br/>(1937L, 66 thms)"]
+  CallMem["CallMem<br/>(1937L, 67 thms)"]
   CapClause["CapClause<br/>(84L, 4 thms)"]
   CapsEval["CapsEval<br/>(308L, 21 thms)"]
   CapsLive["CapsLive<br/>(2154L, 82 thms)"]
@@ -192,16 +192,16 @@ flowchart BT
   Fresh["Fresh<br/>(210L, 4 thms)"]
   FreshBase["FreshBase<br/>(463L, 34 thms)"]
   FreshClosureWitness["FreshClosureWitness<br/>(260L, 18 thms)"]
-  FreshNestWitness["FreshNestWitness<br/>(404L, 32 thms)"]
-  FreshProjWitness["FreshProjWitness<br/>(472L, 36 thms)"]
-  FreshSatWitness["FreshSatWitness<br/>(423L, 34 thms)"]
+  FreshNestWitness["FreshNestWitness<br/>(404L, 33 thms)"]
+  FreshProjWitness["FreshProjWitness<br/>(472L, 38 thms)"]
+  FreshSatWitness["FreshSatWitness<br/>(423L, 35 thms)"]
   FreshWitness["FreshWitness<br/>(315L, 19 thms)"]
   GiveWitness["GiveWitness<br/>(54L, 1 thms)"]
   HandOver["HandOver<br/>(519L, 33 thms)"]
   Heap["Heap<br/>(213L, 14 thms)"]
   HeldKeep["HeldKeep<br/>(360L, 28 thms)"]
   HeldViewThruWitness["HeldViewThruWitness<br/>(204L, 17 thms)"]
-  InoutViewArgWitness["InoutViewArgWitness<br/>(420L, 34 thms)"]
+  InoutViewArgWitness["InoutViewArgWitness<br/>(420L, 36 thms)"]
   Invariant["Invariant<br/>(3846L, 230 thms)"]
   KillVarsStep["KillVarsStep<br/>(306L, 11 thms)"]
   Layout["Layout<br/>(186L, 12 thms)"]
@@ -230,7 +230,7 @@ flowchart BT
   RegionResWitness["RegionResWitness<br/>(457L, 30 thms)"]
   RegionThruWitness["RegionThruWitness<br/>(117L, 8 thms)"]
   RemoveLoopWitness["RemoveLoopWitness<br/>(257L, 10 thms)"]
-  Rename["Rename<br/>(12083L, 461 thms)"]
+  Rename["Rename<br/>(12083L, 467 thms)"]
   Repl["Repl<br/>(430L, 23 thms)"]
   Rhs["Rhs<br/>(4298L, 180 thms)"]
   RunFrame["RunFrame<br/>(891L, 51 thms)"]
@@ -246,7 +246,7 @@ flowchart BT
   SliceCopyViewWitness["SliceCopyViewWitness<br/>(196L, 11 thms)"]
   SlotFrame["SlotFrame<br/>(202L, 12 thms)"]
   Soundness["Soundness<br/>(335L, 19 thms)"]
-  SplitOffWitness["SplitOffWitness<br/>(55L, 2 thms)"]
+  SplitOffWitness["SplitOffWitness<br/>(55L, 3 thms)"]
   SrcKeep["SrcKeep<br/>(707L, 25 thms)"]
   Stability["Stability<br/>(1693L, 112 thms)"]
   StepCaps["StepCaps<br/>(242L, 4 thms)"]
@@ -512,14 +512,14 @@ flowchart BT
 | 3. Proof Infrastructure | [`A2/Fresh.lean`](A2/Fresh.lean) | 210 | 4 | 0 |  |
 | 3. Proof Infrastructure | [`A2/FreshBase.lean`](A2/FreshBase.lean) | 463 | 34 | 2 |  |
 | 3. Proof Infrastructure | [`A2/FreshClosureWitness.lean`](A2/FreshClosureWitness.lean) | 260 | 18 | 7 |  |
-| 3. Proof Infrastructure | [`A2/FreshNestWitness.lean`](A2/FreshNestWitness.lean) | 404 | 32 | 30 |  |
-| 3. Proof Infrastructure | [`A2/FreshProjWitness.lean`](A2/FreshProjWitness.lean) | 472 | 36 | 26 |  |
-| 3. Proof Infrastructure | [`A2/FreshSatWitness.lean`](A2/FreshSatWitness.lean) | 423 | 34 | 24 |  |
+| 3. Proof Infrastructure | [`A2/FreshNestWitness.lean`](A2/FreshNestWitness.lean) | 404 | 33 | 33 |  |
+| 3. Proof Infrastructure | [`A2/FreshProjWitness.lean`](A2/FreshProjWitness.lean) | 472 | 38 | 29 |  |
+| 3. Proof Infrastructure | [`A2/FreshSatWitness.lean`](A2/FreshSatWitness.lean) | 423 | 35 | 27 |  |
 | 3. Proof Infrastructure | [`A2/FreshWitness.lean`](A2/FreshWitness.lean) | 315 | 19 | 7 |  |
 | 3. Proof Infrastructure | [`A2/GiveWitness.lean`](A2/GiveWitness.lean) | 54 | 1 | 0 |  |
 | 3. Proof Infrastructure | [`A2/HeldKeep.lean`](A2/HeldKeep.lean) | 360 | 28 | 12 |  |
 | 3. Proof Infrastructure | [`A2/HeldViewThruWitness.lean`](A2/HeldViewThruWitness.lean) | 204 | 17 | 13 |  |
-| 3. Proof Infrastructure | [`A2/InoutViewArgWitness.lean`](A2/InoutViewArgWitness.lean) | 420 | 34 | 25 |  |
+| 3. Proof Infrastructure | [`A2/InoutViewArgWitness.lean`](A2/InoutViewArgWitness.lean) | 420 | 36 | 28 |  |
 | 3. Proof Infrastructure | [`A2/KillVarsStep.lean`](A2/KillVarsStep.lean) | 306 | 11 | 4 |  |
 | 3. Proof Infrastructure | [`A2/MoveKeep.lean`](A2/MoveKeep.lean) | 1815 | 105 | 5 |  |
 | 3. Proof Infrastructure | [`A2/MoveKeepArmedWitness.lean`](A2/MoveKeepArmedWitness.lean) | 336 | 17 | 8 |  |
@@ -551,7 +551,7 @@ flowchart BT
 | 3. Proof Infrastructure | [`A2/SinkKeepWitness.lean`](A2/SinkKeepWitness.lean) | 355 | 27 | 11 |  |
 | 3. Proof Infrastructure | [`A2/SliceCopyViewWitness.lean`](A2/SliceCopyViewWitness.lean) | 196 | 11 | 12 |  |
 | 3. Proof Infrastructure | [`A2/SlotFrame.lean`](A2/SlotFrame.lean) | 202 | 12 | 2 |  |
-| 3. Proof Infrastructure | [`A2/SplitOffWitness.lean`](A2/SplitOffWitness.lean) | 55 | 2 | 3 |  |
+| 3. Proof Infrastructure | [`A2/SplitOffWitness.lean`](A2/SplitOffWitness.lean) | 55 | 3 | 4 |  |
 | 3. Proof Infrastructure | [`A2/StepCaps.lean`](A2/StepCaps.lean) | 242 | 4 | 0 |  |
 | 3. Proof Infrastructure | [`A2/StoreViewWitness.lean`](A2/StoreViewWitness.lean) | 350 | 17 | 13 |  |
 | 3. Proof Infrastructure | [`A2/SubDcKill.lean`](A2/SubDcKill.lean) | 187 | 9 | 0 |  |
@@ -572,12 +572,12 @@ flowchart BT
 | 3. Step & Unwinding Lemmas | [`A2/StepFrame.lean`](A2/StepFrame.lean) | 432 | 17 | 1 | Invariant preservation across frame steps and panic unwinding frames. |
 | 3. Step & Unwinding Lemmas | [`A2/Steps.lean`](A2/Steps.lean) | 5642 | 168 | 7 | Preservation lemmas for individual statement steps (letv, assign, push, free, unpair). |
 | 4. Calls & Closures | [`A2/Bind.lean`](A2/Bind.lean) | 192 | 4 | 1 | Binding call arguments (in, inout, sink) from caller context into callee frame. |
-| 4. Calls & Closures | [`A2/Call.lean`](A2/Call.lean) | 5990 | 252 | 28 | Typing of expanded function calls (callStmt) from function summaries (FnOK + CallT). |
+| 4. Calls & Closures | [`A2/Call.lean`](A2/Call.lean) | 5990 | 256 | 28 | Typing of expanded function calls (callStmt) from function summaries (FnOK + CallT). |
 | 4. Calls & Closures | [`A2/CallInv.lean`](A2/CallInv.lean) | 1012 | 28 | 0 | Full invariant preservation (callCase, recCase) across function call and recover expansion. |
-| 4. Calls & Closures | [`A2/CallMem.lean`](A2/CallMem.lean) | 1937 | 66 | 2 | Store state and owned trees immediately after binding parameters in a call. |
+| 4. Calls & Closures | [`A2/CallMem.lean`](A2/CallMem.lean) | 1937 | 67 | 2 | Store state and owned trees immediately after binding parameters in a call. |
 | 4. Calls & Closures | [`A2/Closure.lean`](A2/Closure.lean) | 3722 | 118 | 7 | Closure and trait-object package calls (callc, cloCase, cloProgress) and by-name capture soundness. |
 | 4. Calls & Closures | [`A2/Codes.lean`](A2/Codes.lean) | 904 | 43 | 6 | Package code-pointer integrity (ProgCodes, MemCodes, codes_step) across execution steps. |
-| 4. Calls & Closures | [`A2/Rename.lean`](A2/Rename.lean) | 12083 | 461 | 29 | Alpha-renaming of function body variables to fresh variables at a call site. |
+| 4. Calls & Closures | [`A2/Rename.lean`](A2/Rename.lean) | 12083 | 467 | 30 | Alpha-renaming of function body variables to fresh variables at a call site. |
 | 4. Memory Invariant | [`A2/Layout.lean`](A2/Layout.lean) | 186 | 12 | 5 | Agora #879: a tree's addresses split into its nodes' control blocks and buffers (ctls_datas_perm); no control block of any owned tree, a slot's or a block payload, is a buffer of any owned tree (ctl_ne_data, from HeapOK and BlkOwn), the fact the lowering's Vec TBAA tags assert. |
 | 5. Soundness Theorems | [`A2/Preservation.lean`](A2/Preservation.lean) | 6444 | 146 | 18 | Preservation theorem (preserve): every execution step preserves typing StmtT and memory invariant Inv. |
 | 5. Soundness Theorems | [`A2/Progress.lean`](A2/Progress.lean) | 1129 | 15 | 0 | Progress theorem (progress): a well-typed statement is either .skip or can step (never Stuck). |
