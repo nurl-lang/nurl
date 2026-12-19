@@ -818,6 +818,22 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   case remove =>
     cases he with
     | remove hn hv _ _ _ => exact (hM.slot_no_href hv (Sub.child (List.getElem_mem hn) hc)).elim
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ _ c0 d0 n es hT haC haD hn =>
+      have hos : E.mode.ownSlot = true := by
+        rcases hcan with (h | ⟨b, h, _⟩)
+        · rw [h]; rfl
+        · exact absurd h (hM.noInout _ _ _ hy)
+      obtain ⟨T, hT', hwT, hvsT⟩ := hM.own_val hy hl hos
+      rw [hT] at hT'; cases hT'
+      rw [ht] at hwT
+      cases hwT with
+      | node hes =>
+        have hwsuf : ∀ x ∈ es.drop n, WFv t x := fun x hx => hes x (List.mem_of_mem_drop hx)
+        have hWF : WFv (.vec t) (.node t m.nid (m.nid + 1) (es.drop n)) :=
+          WFv.node hwsuf
+        exact (hWF.noHref hc).elim
   case takel =>
     cases he with
     | takel hv => exact (hM.slot_no_href hv (Sub.inl hc)).elim
