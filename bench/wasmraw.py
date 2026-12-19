@@ -408,14 +408,42 @@ class Toolchain:
 # An artefact is a compiled file. A cell is an artefact plus how it is run
 # (runtime, environment). Several cells can share an artefact.
 
+def nurl_native_lto_flags():
+    """The LTO flags of the nurl native link on this host. On Linux, nurl.sh
+    starts every function on a 64-byte line; the bench links the same way, or
+    a hot loop's place (and its speed) would depend on unrelated code."""
+    align = ["-Wl,-plugin-opt,-align-all-functions=6"] if sys.platform.startswith("linux") else []
+    return ["-flto"] + align
+
+
+def part_nurl_native_lto(part):
+    """The LTO flags a part's nurl native cells were linked with, as the part
+    recorded them when it was built. A part from before the record linked
+    with plain -flto. Never the reporting host's flags: a part built on Linux
+    may be reported elsewhere."""
+    return part["settings"].get("nurl_native_lto", ["-flto"])
+
+
+def nurl_native_build_line(parts):
+    """The "Artefact built with" text of the nurl.native cell."""
+    flags = [" ".join(part_nurl_native_lto(p)) for p in parts]
+    one = len(set(flags)) == 1
+    line = ("`nurlc <src.nu>` → `.ll`; `clang %s %s -Wl,--as-needed <.ll> stdlib/runtime.o "
+            "-lm -lpthread` (+ the FFI libs the runtime was built against)"
+            % (OPT, flags[0] if one else "<lto>"))
+    if not one:
+        line += "; `<lto>`: " + "; ".join("part %d `%s`" % (i, f) for i, f in enumerate(flags))
+    return line
+
+
 def artefact_commands(tc, lang, kind, src, out):
     """[(label, argv, stdout_path_or_None)] building `out` from `src`."""
     if lang == "nurl" and kind in ("native", "native.march-native"):
         ll = out + ".ll"
         march = ["-march=native"] if kind == "native.march-native" else []
         return [("nurlc", [NURLC, src], ll),
-                ("clang", [tc.clang, OPT] + march + ["-flto", "-Wl,--as-needed", ll, RUNTIME_O,
-                                                     "-lm", "-lpthread"] + tc.extra_libs
+                ("clang", [tc.clang, OPT] + march + nurl_native_lto_flags()
+                 + ["-Wl,--as-needed", ll, RUNTIME_O, "-lm", "-lpthread"] + tc.extra_libs
                  + ["-o", out], None)]
     if lang == "c" and kind == "native":
         return [("clang", [tc.clang, OPT, src, "-lm", "-o", out], None)]
@@ -738,6 +766,16 @@ def probe_tiers(tc, build_dir):
     return res
 
 
+def part_settings(args, seed):
+    """How a part was built and run, recorded in the part: the report reads
+    these, never the reporting host."""
+    return {"scale": args.scale, "reps": args.reps, "compile_reps": args.compile_reps,
+            "timeout_s": args.timeout, "seed": seed, "opt": OPT, "rust_opt": RUST_OPT,
+            "wasm_target_c": WASM_TARGET_C, "wasm_target_rust": WASM_TARGET_RS,
+            "nurl_cpu_gates": list(NURL_CPU_GATES),
+            "nurl_native_lto": nurl_native_lto_flags()}
+
+
 def cmd_run(args, write_to=None):
     rows_meta = read_manifest()
     names = [m["name"] for m in rows_meta]
@@ -784,10 +822,7 @@ def cmd_run(args, write_to=None):
         "job": os.environ.get("BENCH_JOB_LABEL", ""),
         "host": host_facts(),
         "toolchains": tc.versions(),
-        "settings": {"scale": args.scale, "reps": args.reps, "compile_reps": args.compile_reps,
-                     "timeout_s": args.timeout, "seed": seed, "opt": OPT, "rust_opt": RUST_OPT,
-                     "wasm_target_c": WASM_TARGET_C, "wasm_target_rust": WASM_TARGET_RS,
-                     "nurl_cpu_gates": list(NURL_CPU_GATES)},
+        "settings": part_settings(args, seed),
         "nwasm_inline_bodies": {k: v.hex() for k, v in inline_bodies.items()},
         "tiers": probe_tiers(tc, build_dir),
         "rows": [],
@@ -1003,7 +1038,7 @@ def emit_md(parts, rows, json_rel):
     w("| Cell | Artefact built with | Run as |")
     w("|---|---|---|")
     build_lines = {
-        "nurl.native": "`nurlc <src.nu>` → `.ll`; `clang %s -flto -Wl,--as-needed <.ll> stdlib/runtime.o -lm -lpthread` (+ the FFI libs the runtime was built against)" % OPT,
+        "nurl.native": nurl_native_build_line(parts),
         "nurl.native.march-native": "as `nurl.native`, with `-march=native` added to the clang step",
         "c.native": "`clang %s <src.c> -lm`" % OPT,
         "c.native.march-native": "`clang %s -march=native -ffp-contract=off <src.c> -lm` (clang's default `-ffp-contract=on` fuses `a*b+c` into FMA when the target has it)" % OPT,

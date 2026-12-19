@@ -425,6 +425,9 @@ jobs:
         # Python over fixture runs, no toolchain.
         shell: bash
         run: python3 tools/tests/test_tls_bench_report.py
+      - name: wasmraw native link controls
+        shell: bash
+        run: python3 tools/tests/test_wasmraw.py
       - name: HTTP torture cell helper controls
         # bench/http_torture/lib.py splits each cell's errors into harness
         # artefacts and server-attributable ones and marks steal (†) and a
