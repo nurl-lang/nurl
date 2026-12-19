@@ -251,6 +251,11 @@ $ `stdlib/core/mem.nu`
 : ~ ( Vec i ) g_ct_tys 0
 : ~ ( Vec i ) g_ct_fns 0
 : ~ b g_ct_made F  // the tables (and the stacks below) exist
+// 1 while read_type_layouts reparses the layouts' reconstructed bodies: a
+// type error found there is reported by the declaration pass instead,
+// which reads the same field off the source - at its own line and column,
+// under per-declaration recovery (__die_if_unknown_generic; AGORA-1367)
+: ~ b g_layout_reading F
 : i CT_CODE 0  // the function's statements, as words (CO_* / RV_*)
 : i CT_VARS 1  // its variables, CORE_VW words each: name, type, kind, depth, flags, line, value block
 : i CT_PL 2  // its places, 3 words each: variable (-1: a global), parent place (-1: a root), path element
@@ -1939,6 +1944,10 @@ unsafe @ __strip_spaces s t → s {
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
 @ parse_type_paren i lex → s {
     : i __pt_at ( nurl_lex_cur_start lex )
+    // (where the application starts, its `(`: an unknown generic is
+    // reported there - AGORA-1367)
+    : i __pt_line ( nurl_lex_line lex )
+    : i __pt_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )  // consume '('
     ? == ( nurl_lex_type lex ) TT_AT
     { ( nurl_lex_advance lex )  // consume '@'
@@ -1973,6 +1982,7 @@ unsafe @ __strip_spaces s t → s {
         // word so the outer mangle composes deterministically.
         ? ( is_ident_tok ( nurl_lex_type lex ) )
         { : s sname ( nurl_lex_val lex )
+            : i __pt_name_at ( nurl_lex_cur_start lex )
             ( lint_note_used sname )
             // The name's own position, captured before the argument walk
             // consumes it: an arity report anchored where the lexer
@@ -1983,7 +1993,6 @@ unsafe @ __strip_spaces s t → s {
             : i __gt_col ( nurl_lex_col lex )
             ( nurl_lex_advance lex )
             : ~ s mangle_sfx ``
-            : ~ b has_tparam_arg F
             : ~ b unbound_arg F
             // How many type arguments this application supplies. The
             // generic FUNCTION call path has counted them for years
@@ -2028,7 +2037,6 @@ unsafe @ __strip_spaces s t → s {
                     ? ( is_ident_tok ta_tt ) { ( __vis_check_targ lex ta ) } {}
                     ( nurl_lex_advance lex )
                     ? ( is_tparam_like ta ) {
-                        = has_tparam_arg T
                         // (still a type parameter, or a declared type
                         // spelled like one — `: P { … }`: the names in scope
                         // tell, as ensure_struct_instantiated asks them)
@@ -2053,8 +2061,15 @@ unsafe @ __strip_spaces s t → s {
             // are still tparams (`( Vec T )` inside a generic template
             // — the concrete pass re-enters with real args), and a
             // mangled name some earlier pass already defined.
-            ? ! has_tparam_arg
-            { ( __die_if_unknown_generic lex sname mangle_sfx ) }
+            // (AGORA-1367: an argument SPELLED like a type parameter is
+            // not one when a name in scope binds it - `( Box A )` with a
+            // declared struct `A` is concrete, as __inst_on_demand below
+            // asks. Gated on how the argument looked, `( Box A )` without
+            // stdlib/core/box.nu, `( Foo A )` of a plain struct and
+            // `( geo::Piar A )` passed here, and only the LLVM verifier
+            // refused the module: "Cannot allocate unsized type".)
+            ? & ! unbound_arg ! g_layout_reading
+            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col __pt_name_at ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
             // instance it alone names is made here, the first time the
@@ -41583,6 +41598,32 @@ unsafe @ nurl_lex_line i h → i {
 unsafe @ nurl_lex_filename i h → s {
     : s p # s h
     ^ # s ( nurl_strdup # s ( nurl_peek p LX_FILENAME ) )
+}
+
+// The name the source spells at byte `at` of the lexer's text - its
+// identifier characters and the `::` of a path, as the lexer reads one
+// (`( Bax?i )` names `Bax`): a name as it was written, before the
+// lexer made a `::` path into a canonical `__` one (AGORA-1367's
+// unknown-generic diagnostic shows `n::Piar`, not the `m__Piar` an import
+// alias resolves it to).
+unsafe @ __lex_src_word i h i at → s {
+    : s p # s h
+    : *u src # *u # s ( nurl_peek p LX_SRC )
+    : i len ( nurl_peek p LX_LEN )
+    // (every way out hands back a fresh string - an empty one past the
+    // text - so the result is the caller's on every call, and an error
+    // that unwinds the caller releases it)
+    : i b0 ? | < at 0 >= at len 0 at
+    : ~ i e b0
+    : ~ b go & >= at 0 < at len
+    ~ & go < e len {
+        : i c & # i . src e 255
+        ? ( __lx_is_ident_cont c ) { = e + e 1 } {
+            ? & & == c 58 < + e 1 len == & # i . src + e 1 255 58 { = e + e 2 } { = go F }
+        }
+    }
+    : s text # s src
+    ^ ( nurl_str_slice text b0 - e b0 )
 }
 
 unsafe @ nurl_lex_cur_start i h → i {
@@ -108221,17 +108262,30 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // the reference would stay an unsized opaque type and clang would
 // reject it far from the real cause (usually a missing `$` import).
 // Both sym handles being initialised gates out the early-boot window.
-@ __die_if_unknown_generic i lex s sname s mangle_sfx → v {
+@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol i name_at → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
     // nothing to size, skip.
-    ? & & & != 0 ( nurl_str_len mangle_sfx )
-    != 0 g_generic_struct_syms != 0 g_struct_inst_syms
-    == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` )
+    // (AGORA-1367: a module that declares no generic at all has no
+    // table, and every instance in it is of an unknown generic - `( Foo A )`
+    // of a plain struct `Foo` passed for want of one)
+    ? & != 0 ( nurl_str_len mangle_sfx )
+    | == 0 g_generic_struct_syms == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` )
     { : s done_chk ( nurl_str_cat sname ( nurl_str_cat mangle_sfx `__done` ) )
-        ? == 0 ( nurl_sym_len g_struct_inst_syms done_chk )
-        { : s __hint ( __import_hint sname T )
-            ( die lex ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat sname ` … )` )
+        ? | == 0 g_struct_inst_syms == 0 ( nurl_sym_len g_struct_inst_syms done_chk )
+        {  // (named as the source spells it - `Geo::Piar` behind an import
+            // alias, whose module is imported already: no library file is
+            // offered for it, only that it declares no such generic)
+            // (read here, where the program stops: an application that is
+            // known allocates nothing for the name)
+            : s written ( __lex_src_word lex name_at )
+            // (an alias only where its prefix is one: `Ghost::Box` with no
+            // `Ghost` imported is a missing import like any other)
+            : i __ck ( nurl_str_find written `::` )
+            : b __al & & > __ck 0 != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases ( nurl_str_slice written 0 __ck ) )
+            : s __shown ? == 0 ( nurl_str_len written ) ( nurl_str_cat sname `` ) ( nurl_str_cat written `` )
+            : s __hint ? __al ` The module imported as that alias declares none.` ( __import_hint sname T )
+            ( die_pos lex tline tcol ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat __shown ` … )` )
             ( nurl_str_cat `' — no generic struct of that name is defined or imported here, so the type cannot be sized.`
             ? != 0 ( nurl_str_len __hint ) __hint ` Missing a '$' import?` ) ) ) }
         {}
@@ -141115,7 +141169,9 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
     ( nurl_lex_free lex1 )
     ( llvm_linkage_init )
     ? g_fn_link_program { ( lazy_reach ) } {}
+    = g_layout_reading T
     ( read_type_layouts syms )
+    = g_layout_reading F
     = g_layouts_final 1
     ( resolve_trait_impls syms )
     // AFTER scan_fn_sigs, and this is load-bearing: the preamble must
