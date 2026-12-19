@@ -16,7 +16,8 @@ compiler work and tooling are all welcome.
 2. **What you expected.**
 3. **What happened** — the full stderr, and the LLVM IR if relevant
    (`nurlc <file>` prints it to stdout).
-4. **Your environment** — OS, `nurl --version`, clang/LLVM version, and
+4. **Your environment** — OS, `nurl --version` (in a source checkout,
+   `./nurl.sh --version`), clang/LLVM version, and
    whether you ran the native toolchain, the wasm build or the playground
    (with the browser, for the playground).
 
@@ -42,7 +43,7 @@ cd nurl
 ./build.sh        # C runtime, bootstrap fixed point, test corpus
 ```
 
-The only requirement is clang/LLVM 15 or later: the bootstrap snapshot is
+The build needs clang/LLVM 15 or later and bash: the bootstrap snapshot is
 committed LLVM IR (`compiler/nurlc_lastgood.ll`) that clang links into the
 first compiler. Windows uses `build.bat`. macOS needs Homebrew LLVM and
 coreutils (`brew install llvm coreutils`). The test corpus needs `timeout`

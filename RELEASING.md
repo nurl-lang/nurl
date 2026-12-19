@@ -183,8 +183,9 @@ library a fresh machine lacks would stop the toolchain before `main()`.
 - Every link line passes **`-Wl,--as-needed`**, so a binary keeps a
   `DT_NEEDED` entry only for a library it references a symbol from.
 - **`nurlpkg`** reaches the registry through the system **`curl`
-  executable** (`stdlib/ext/http_cli.nu`), not libcurl; the installer
-  already requires `curl`. Package archive compression (gzip and zstd) is
+  executable** (`stdlib/ext/http_cli.nu`), not libcurl, so `curl` must be
+  installed for `nurlpkg` (the shell installer itself also accepts
+  `wget`). Package archive compression (gzip and zstd) is
   pure NURL (`stdlib/std/deflate.nu`, `stdlib/std/zstd.nu`).
 - The runtime's one optional foreign back-end is SQLite: `build.sh`
   compiles it in when `pkg-config` finds `sqlite3`, and records that in
@@ -232,8 +233,10 @@ compiler's own runtime — the shipped one, or one it builds once into
   with a message; with no compiler at all `nurl.sh` exits with install
   guidance.
 
-`nurl.bat` follows the same order, with one Windows difference: **the two
-compilers do not share an ABI.** A system clang targets MSVC; the bundled
+`nurl.bat` also prefers the bundled zig (`<prefix>\zig\zig.exe`, or
+`%NURL_ZIG%`); its fallback is `clang` on `PATH`, or
+`C:\Program Files\LLVM\bin\clang.exe` when that exists (it does not read
+`%CLANG%`). On Windows **the two compilers do not share an ABI.** A system clang targets MSVC; the bundled
 `zig cc` targets `x86_64-windows-gnu`, and an object built for one cannot
 be linked by the other. `build.bat` therefore builds two runtime objects,
 `runtime.o` (clang, MSVC) and `runtime.mingw.o` (zig, MinGW), and the

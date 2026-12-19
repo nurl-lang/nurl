@@ -38,9 +38,12 @@ diagnostics, policy and release engineering, not new language surface.
   later argument, handed `inout` to a nested call that replaces it
   (AGORA-1290); a store into an option field of a struct moved into a
   mutable binding (AGORA-1219); a slice of slices, whose inner slices are
-  never dropped (AGORA-1204); a struct built around a borrowed handle
-  parameter, taken for lent by its caller (AGORA-1221). The list of holes
-  known open is in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
+  never dropped (AGORA-1204). Each is listed, with how to stay clear of
+  it, in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
+- **Reported leak without a minimal reproduction** — a struct built
+  around a borrowed handle parameter, taken for lent by its caller, whose
+  fresh buffers leak (AGORA-1221): find a minimal reproduction, then fix
+  it or list it as an open hole.
 - **Mechanized proof and certificates** ([`formal/`](formal/README.md)) —
   phase C (nurlc's verdicts tied to the proof by certificate) for every
   program nurlc accepts, the rest of phase D (code generation), and phase

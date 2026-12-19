@@ -1,6 +1,6 @@
 # NURL — Neural Unified Representation Language
 
-> A systems language with a fixed-arity prefix grammar, single-owner memory whose ownership rules make safe programs memory-safe and leak-free, a deterministic self-hosted compiler, and LLVM code generation.
+> A systems language with a fixed-arity prefix grammar, single-owner memory whose ownership rules make safe programs memory-safe and leak-free (the open soundness holes listed in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) excepted), a deterministic self-hosted compiler, and LLVM code generation.
 
 **Project site and documentation:** <https://nurl-lang.org> · **Playground and MCP endpoint:** <https://play.nurl-lang.org>
 
@@ -11,7 +11,7 @@
 ## What NURL is
 
 - **A fixed-arity prefix grammar.** Every operator takes a fixed number of operands and comes before them: no infix, no precedence table, no closing delimiter. The parser is recursive descent with at most four tokens of lookahead (LL(k≤4)). The grammar is [`spec/grammar.ebnf`](spec/grammar.ebnf).
-- **Single-owner memory, checked.** Values are dropped automatically at scope exit; owned values move, reads borrow. Raw memory, raw pointers and foreign calls are allowed only inside `unsafe` functions. Every program the compiler accepts without an `unsafe` function of its own is memory-safe and leak-free, data races included ([`docs/MEMORY.md` §6.2](docs/MEMORY.md#62-the-guarantee)). The ownership and concurrency rules are proven sound in Lean 4 ([`formal/`](formal/README.md)); every soundness hole known open is listed in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
+- **Single-owner memory, checked.** Values are dropped automatically at scope exit; owned values move, reads borrow. Raw memory, raw pointers and foreign calls are allowed only inside `unsafe` functions. Every program the compiler accepts without an `unsafe` function of its own is memory-safe and leak-free, data races included ([`docs/MEMORY.md` §6.2](docs/MEMORY.md#62-the-guarantee)), except for the open soundness holes listed in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md). The ownership and concurrency rules are proven sound in Lean 4 ([`formal/`](formal/README.md)).
 - **A deterministic, self-hosted compiler.** The compiler, [`compiler/nurlc.nu`](compiler/nurlc.nu), is written in NURL. The same source always produces the same LLVM IR, and the bootstrap accepts a build only when the compiler, compiled by itself twice, produces byte-identical IR.
 - **Diagnostics that name the fix.** An error states what was expected, what was found, and the correct form. CI fails a change that adds a diagnostic no test makes the compiler print (`tools/check_diag_coverage.sh`).
 - **LLVM code generation.** One pipeline targets Linux, Windows, macOS, FreeBSD, `wasm32-wasi`, Linux ARM64 and RISC-V64, and bootable unikernel images in which the program is its own kernel (x86_64, AArch64, RISC-V64; no host OS, no libc). Support tiers: [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
@@ -52,7 +52,7 @@ nurlpkg install <name>     # fetch, build and install a program from reg.nurl-la
 
 ### Build from source
 
-macOS, Alpine/musl and contributors build from source. The only build dependency is clang/LLVM 15 or later (on macOS, Homebrew LLVM and coreutils):
+macOS, Alpine/musl and contributors build from source. The build needs clang/LLVM 15 or later and bash (on macOS, Homebrew LLVM and coreutils):
 
 ```bash
 git clone https://github.com/nurl-lang/nurl.git
@@ -76,10 +76,11 @@ Windows uses `build.bat`. Prerequisites per OS, the bootstrap chain and debuggin
 ```
 
 ```bash
-nurl hello.nu && ./hello    # in a source checkout: ./nurl.sh hello.nu && ./hello
+nurl hello.nu               # in a source checkout: ./nurl.sh hello.nu
+./hello                     # on Windows: .\hello.exe
 ```
 
-`nurl` compiles the file to LLVM IR with `nurlc`, then lowers and links it into an executable named after the source file. The tutorial at <https://nurl-lang.org/docs/tutorial> continues from here.
+`nurl` compiles the file to LLVM IR with `nurlc`, then lowers and links it into an executable named after the source file (`hello`, or `hello.exe` on Windows). The tutorial at <https://nurl-lang.org/docs/tutorial> continues from here.
 
 ---
 
