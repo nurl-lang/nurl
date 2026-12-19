@@ -42,9 +42,9 @@ What is proven of it:
    function's LLVM IR, a checker proven sound decides that no path frees
    twice, uses a released block, or leaks.
 5. **The values (F) and the functions run (N.cap).** For a certified program
-   in F's subset, a Lean model of each function is proven to be what the
-   program computes; for a certified program, N.cap proves that its runs
-   enter only the functions of a list the kernel checked.
+   in F's subset, the run of `main` is proven to end as a Lean model of the
+   functions it reaches says; for a certified program, N.cap proves that its
+   runs enter only the functions of a list the kernel checked.
 
 The panic path: a panic a `recover` frame catches unwinds, releases what
 the extent allocated and did not hand out, and the program runs on; at
@@ -364,6 +364,9 @@ Hypotheses and limits:
   calculus (the encodings, and nurlc's forms read as calculus forms:
   [`RULES.md`](RULES.md), phase C), is trusted; outside `C.Elab`'s subset
   the translator is trusted too. The bundle's ledger names each row.
+- The threaded claims take every `thread_spawn_owned` to succeed: a run in
+  which creating a thread fails, and the code that handles `ThreadCreate`,
+  is outside them.
 - A closure takes the class its interface declares where it fits; that
   nurlc's thread checks give each closure and trait object that class is
   part of the trusted translation.
@@ -374,7 +377,8 @@ Hypotheses and limits:
 |---|---|---|
 | `D.checkCFG_sound`, `D.checkCFGs_sound` | `D/Path.lean` | for a function's drop-path graph (`D.FnCFG`: its blocks' stores, drop-flag updates, releases, reads, hand-ons and journal registrations, and its edges) that `D.checkCFGs` accepts, every path from the entry to a return runs with no double free, no use after release, no release or hand-on of a borrowed parameter, nothing live at the return, and a panic journal that at every call that may panic releases every live block once |
 | `D.checkCFG_prefix_sound`, `D.checkCFGs_prefix_sound` | `D/Path.lean` | no finite run (one that stops at a panic, in an `unreachable` block, or never returns) takes a failing step |
-| `D.refutesPre_no_witness`, `D.refutesRet_no_witness`, `D.refutesKeep_sound` | `D/Path.lean` | a refusal is the kernel's too: a run along a refused graph that fails shows no invariants make `D.checkCFG` accept it |
+| `D.refutesPre_no_witness`, `D.refutesRet_no_witness` | `D/Path.lean` | a refusal is the kernel's too: from a failing run along a refused graph, no invariants make `D.checkCFG` accept it |
+| `D.refutesKeep_sound` | `D/Path.lean` | a refusal by a protection (the LLVM hands on a value the core IR never moves there) gives a run that hands the protected slot's live block on; such a graph may be memory-safe and accepted by `D.checkCFG` |
 | `D.Tie.FnEmb.Holds.sim` | `D/EmbSim.lean` | for a function a certificate's `drops_embedded` records, every run of its body that ends normally, from a store related to the arrival's state, matches a path prefix of the extracted graph whose operations run to a related state |
 | `D.RangeVersion.index_below_length` and the other theorems of `D/RangeVersion.lean` | `D/RangeVersion.lean` | the `idx < len` that nurlc's range-versioned loops assume holds in 64-bit arithmetic whenever the loop's guard holds |
 
@@ -417,13 +421,16 @@ Leaves out:
 | `F.VExpr.eval_sound`, `F.VRhs.eval_sound` | `F/Expr.lean`, `F/Rhs.lean` | every value the evaluator computes is one A2 allows |
 | `F.BinOp.run`, `F.UnOp.run` | `F/Ops.lean` | the integer operators of `docs/spec.md` §6.1 over `BitVec`: wrapping `+ - *`; division, remainder and shifts that panic where §6.1 says |
 
-Per program, `nurl-cert certify --model` generates `Model.lean` (the claim `F.model`): a Lean
-function `Model.<f>` per NURL function, `model_main_eq` (the run of `main`
-ends as `Model.main` says, its output included), `model_<f>_eq` for each
-other function whose parameters and result are numbers (a run from a store
-of its arguments that ends within `2 ^ 63` units of fuel ends as its model
-says, `F.EndsAs`), and `main_defined` (main's one run ends, not in a
-panic), each checked by the kernel.
+Per program, `nurl-cert certify --model` writes a bundle's `Model.lean`
+(the claim `F.model`): a Lean function `Model.<f>` for each function `main`
+reaches, and `model_main_eq`, checked by the kernel: the run of `main`
+ends as `Model.main` says, its output included, a panic among the
+outcomes. The corpus harness `tools/ncore/fmodel.sh` proves more of each
+model it generates: `model_<f>_eq` for each other function whose
+parameters and result are numbers (a run from a store of its arguments
+that ends within `2 ^ 63` units of fuel ends as its model says,
+`F.EndsAs`), and `main_defined` (main's one run ends, not in a panic).
+These two are not in a bundle.
 
 Leaves out: closures, trait objects, destructors, `recover` and threads;
 an index read or a view through a borrowed `Vec`; the length of a lent
@@ -435,6 +442,12 @@ equations for functions whose parameters are texts, structs, options or
 recursion; a run out of fuel (it claims nothing). The evaluator is stuck
 on what it does not cover and never guesses. A print is taken to write all
 of its text.
+
+Trusted for F: that the values core IR (`nurlc --emit-core=values`, the
+bundle's `Model.core`) states the program, and nurl-cert's values-mode
+translation of it; the kernel proves only that its term `VP` erases to the
+certificate's term `P` (`vp_erase`). That `F/Ops.lean`'s operator table is
+the runtime's arithmetic is tested (`tools/ncore/interp.sh`), not proved.
 
 ## N.cap: the functions a run can enter
 
@@ -493,6 +506,8 @@ Trusted, not proven:
   locks are the runtime's, and the shared handles' counts are `seq_cst`;
 - that the core IR states nurlc's program and how its words read as the
   calculus, and nurl-cert's translator outside `C.Elab`'s subset;
+- for F: that the values core IR states the program, its values-mode
+  translation, and that F's operator table is the runtime's arithmetic;
 - the LLVM-to-`D.FnCFG` extractor, and nurlc's reading of its own IR for
   range versioning;
 - the runtime's C (`stdlib/runtime_*.c`), LLVM's lowering to machine code,
