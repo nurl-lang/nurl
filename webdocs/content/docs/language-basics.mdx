@@ -1,240 +1,197 @@
 ---
 title: Language basics
-description: Prefix syntax, literals, variables, types, and functions.
+description: Prefix notation, literals, types, bindings, functions, and imports.
 icon: CodeXml
 ---
 
-import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
-
-NURL source files use the `.nu` extension and are UTF-8 text.
+NURL source files use the `.nu` extension and are UTF-8 text. The normative definition of everything on this page is [`docs/spec.md`](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md).
 
 ## Prefix notation
 
-Every expression is **operator first, operands after**. There is no operator
-precedence table to learn, because every operator has a fixed, known number
-of operands (its *arity*).
+Every expression is written **operator first, operands after**. Every operator takes a fixed number of operands (its arity), so an expression needs no precedence rules and no grouping parentheses:
 
-```nu
-+ 1 2          // 3
-* + 1 2 3      // (1 + 2) * 3 = 9
-== a b         // a equals b, yields a bool
+```nurl
+: i a + 1 2          // 1 + 2 = 3
+: i b * + 1 2 3      // (1 + 2) * 3 = 9
+: b c == a 3         // a == 3: a boolean
+( nurl_println_int b )
 ```
 
-NURL does not use parentheses for grouping. They appear only around function
-calls, function-type literals, and generic-type arguments:
+Parentheses appear in three places only: around a function call, around a closure type, and around a generic type.
 
-```nu
-( puts `hello` )        // function call
-(@ i i)                  // a function type: takes i, returns i
-( Pair i s )              // a generic type instantiated with i and s
+```nurl
+$ `stdlib/core/vec.nu`
+
+: ( Vec i ) xs ( vec_new [i] )            // ( Vec i ): a generic type, Vec of i
+: ( @ i i ) twice \ i x → i { * x 2 }     // ( @ i i ): a closure type, takes i, returns i
+( vec_push [i] xs ( twice 21 ) )          // two calls
 ```
-
-<Callout type="info" title="Why no grouping parentheses?">
-It keeps the grammar regular and cheap to parse: at most 4 tokens of
-lookahead, no precedence climbing. A call still needs parens; a bare
-operator chain does not.
-</Callout>
 
 ## Comments
 
-```nu
-// a line comment — runs to end of line
+```nurl
+// A line comment runs to the end of the line.
 ```
 
 There are no block comments.
 
 ## Literals
 
-| Kind | Form | Example |
-|---|---|---|
-| Integer | `-?DIGIT+` | `42`, `-7` |
-| Float | `-?DIGIT+.DIGIT+([eE][+-]?DIGIT+)?` | `3.14`, `-2.5e10` |
-| String | backtick-delimited | `` `hello\n` `` |
-| Boolean | `T` / `F` | `T` |
+| Kind | Example |
+|---|---|
+| Integer | `42`, `-7` |
+| Float | `3.14`, `-2.5e10`, `1.5e-3` |
+| String | `` `hello\n` `` (between backticks) |
+| Boolean | `T`, `F` |
 
-String literals recognize four escapes: `\n`, `\t`, `\r`, `\\`. Any other
-`\X` passes through unchanged (`\d` stays as the two characters `\` and
-`d`, which helps with regex source strings). A string cannot
-contain a literal backtick.
+A string literal understands four escapes: `\n`, `\t`, `\r` and `\\`. Any other `\X` stays as the two characters (so `\d` in a regular expression needs no doubling). A string cannot contain a backtick.
 
-A `-` glued directly to a digit, with no space, is a negative literal.
-A `-` with space on either side is the binary minus operator.
+A `-` written directly before a digit is part of a negative literal. A `-` followed by a space is binary minus: `- x 5` is `x - 5`, and `- 0 x` negates `x`. There are no hexadecimal literals and no digit separators.
 
-## Base types
+## Types
+
+The six one-letter types:
 
 | Type | Meaning |
 |---|---|
-| `v` | unit / no value |
 | `i` | signed 64-bit integer |
 | `u` | unsigned 8-bit byte |
 | `f` | 64-bit float |
 | `b` | boolean |
-| `s` | UTF-8 C-string (`i8*`, NUL-terminated) |
-| `i8` `i16` `i32` `i64` | signed sized integers |
-| `u16` `u32` `u64` | unsigned sized integers |
-| `f32` | 32-bit float |
-| `v128` | 128-bit SIMD vector (`4×i32`) |
-| `v256` | 256-bit SIMD vector (`8×i32`) |
-| `v512` | 512-bit SIMD vector (`16×i32`), the AVX-512 crypto tier's |
+| `s` | string: a pointer to NUL-terminated UTF-8 bytes |
+| `v` | no value (a function that returns nothing) |
 
-There are no implicit conversions. A width or sign change needs an explicit
-cast with `#` (see below).
+There are also sized integers (`i8` `i16` `i32` `i64` `u16` `u32` `u64`), a 32-bit float `f32`, and SIMD vector types (`v128` `v256` `v512`); see [spec §4.1](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#41-base-types). Types built from other types:
 
-`s` is a raw C string, and the standard library's `String` (from
-[`stdlib/core/string.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/core/string.nu))
-is a separate, managed, length-tracked type. They are not interchangeable —
-convert with `string_data` (`String → s`) or `string_from` (`s → String`).
+| Type | Meaning | Page |
+|---|---|---|
+| `?T` | an optional `T` | [Error handling](./error-handling) |
+| `!T E` | a result: a `T` or an error `E` | [Error handling](./error-handling) |
+| `[T` | a slice of `T` | [Control flow](./control-flow#foreach) |
+| `( @ R P… )` | a closure taking `P…` and returning `R` | [Structs, enums, and traits](./structs-enums-traits#generics) |
+| `( Name T… )` | a generic struct applied to types | [Structs, enums, and traits](./structs-enums-traits#generics) |
+| `%Trait` | a trait object | [Structs, enums, and traits](./structs-enums-traits#dynamic-dispatch-trait-objects) |
+| `*T` | a raw pointer, used only in `unsafe` code | [Memory and ownership](./memory-and-ownership#what-is-released-by-hand) |
 
-## Variables and globals: `:` and `=`
+There are no implicit conversions between types. A change of width or sign is an explicit cast with `#` (see [Casts and sizeof](#casts-and-sizeof)).
 
-`:` declares a new binding. Bindings are immutable by default; `~` makes one
-mutable. You can write the type explicitly, or leave it for the compiler to
-infer from the right-hand side.
+`s` and the standard library's `String` ([`stdlib/core/string.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/core/string.nu)) are different types. A `String` owns its bytes and knows its length; an `s` is a plain C string. Convert with `string_from` (`s` → `String`) and `string_data` (`String` → `s`).
 
-```nu
-: i n 0                      // explicit type
-: ~ i x 0                    // mutable
-: String s ( string_new )    // named type
-: total ( add 1 2 )          // inferred
+## Bindings: `:` and `=`
+
+`:` declares a binding: type, name, value. A binding is immutable unless `~` follows the `:`. The type may be left out when the value's type can be inferred.
+
+```nurl
+$ `stdlib/core/string.nu`
+
+: i n 0                            // immutable, explicit type
+: ~ i count 0                      // mutable
+: String name ( string_from `Ada` )
+: total + n 5                      // inferred: i
+= count + count 1                  // assign a new value
 ```
 
-At top level, `:` declares a module-wide global variable:
+`=` assigns a mutable binding, a struct field (`= . p x 10`) or a slice element (`= . xs 0 7`). Assigning an immutable binding is a compile error.
 
-```nu
-: i MAX 100
-: i LIMIT * MAX 4            // compile-time constant folding in global initializers
-: ~ i counter 0              // mutable global
-: ( Locked State ) g ( locked_new [State] @ State { 0 } )   // call-initialized owning global
+### Globals
+
+At the top level of a file, `:` declares a global. Its value is a literal; an integer global may also be a prefix expression over integer literals, folded at compile time.
+
+```nurl
+: i MAX_CONN 100
+: i SECS_PER_DAY * * 60 60 24     // 86400
+: s GREETING `hello`
+: ~ i counter 0                    // a mutable global
 ```
 
-Inside a package build, `( pkg_version )` evaluates to the `version` string from `nurl.toml` (or `"0.0.0"` outside a package).
-
-`=` reassigns an existing mutable binding, or writes into a struct field,
-array slot, or slice element:
-
-```nu
-= x 5                        // reassign x
-= . point x 10               // write field x of struct point
-```
-
-Reassigning an immutable binding is a compile-time error.
+A mutable global is read and assigned like a local (`= counter + counter 1`). Globals that own memory or are shared between threads have further rules: [spec §3.4](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#34-constants-and-globals).
 
 ## Functions
 
-```nu
-modifier* @ name param* → return_type { body }
-```
+`@` declares a function: name, parameters, `→`, return type, body. A parameter is a type followed by a name, with no commas. `^` returns a value.
 
-Parameters are `type IDENT`, separated by whitespace, with no commas. `^`
-returns a value from the enclosing function.
-
-```nu
+```nurl
 @ add i a i b → i {
     ^ + a b
 }
 
 @ main → i {
-    ( puts `hello\n` )
+    ( nurl_println_int ( add 1 2 ) )
     ^ 0
 }
 ```
 
-Every program has exactly one `main`. It returns either `i` for the process
-exit code or `v` (exits `0`).
+A program has one `main`. It returns `i`, the process's exit code, or `v`, which exits with 0.
 
-Calls always use parentheses, with the function name first: `( add 1 2 )`.
-A bare identifier is a name lookup, never a call — writing `add 1 2` without
-parentheses is a compile error that names the missing parens.
+A call is always parenthesized, function name first: `( add 1 2 )`. A function name without parentheses is not a call:
+
+```nurl expect-error="as a statement has no effect"
+@ add i a i b → i { ^ + a b }
+
+@ main → i {
+    add 1 2
+    ^ 0
+}
+```
 
 ### Default parameters and named arguments
 
-Parameters may declare a compile-time default with `= expr`. Callers can omit trailing defaulted parameters or pass arguments by name (`name: value`) in any order after positional arguments:
+A parameter may declare a default value with `= value`. A call may leave out trailing parameters that have defaults, and may pass arguments by name (`name: value`) after the positional ones, in any order:
 
-```nu
+```nurl
 @ connect s host i port = 80 b tls = F → i {
-    ^ ? tls + port 363 port
+    ^ ? tls 443 port
 }
 
-( connect `example.com` )                 // port = 80, tls = F
-( connect `example.com` tls: T )          // port = 80, tls = T
-( connect `example.com` tls: T port: 443 )
+: i a ( connect `example.com` )                // port 80, tls F
+: i b ( connect `example.com` tls: T )         // port 80, tls T
+: i c ( connect `example.com` port: 8080 )
 ```
 
-### Function modifiers and visibility
+Defaults are not available on generic functions, foreign functions, or `inout` and `sink` parameters.
 
-Functions can be prefixed with one or more modifiers:
+### Prefixes and file-private functions
 
-| Modifier | Meaning |
+A function declaration may start with one or more prefixes:
+
+| Prefix | Meaning |
 |---|---|
-| `pub` | Exported as part of the module's public surface (`nurldoc`, lint roots) |
-| `inline` | Hint to inline across call sites |
-| `simd` | Enable vectorization hints (`vectorize(enable)`) on loops inside the body |
-| `unsafe` | May dereference raw `*T` pointers, cast pointers, call `extern` C functions, and call `raw` functions |
-| `raw` | Low-level stdlib primitive that wraps raw pointers/FFI — callable only from `unsafe` or `raw` functions |
+| `pub` | public. A file that marks any declaration `pub` makes its unmarked functions and types private to the file ([spec §3.3](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33-pub-visibility-grammar-v20)) |
+| `inline` | always inline this function at its call sites |
+| `simd` | compile the function for the baseline CPU and for x86-64-v3, and pick one at run time; `simd v4` adds an AVX-512 version ([spec §3.3b](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33b-simd-cpu-dispatch-grammar-v26)) |
+| `unsafe` | the body may use raw pointers, pointer casts and foreign functions; callers need no marking ([spec §3.3d](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33d-unsafe--the-raw-memory-boundary-grammar-v28)) |
+| `raw` | like `unsafe`, but the function relies on its caller for what makes it sound, so only an `unsafe` or `raw` function may call it ([spec §3.3e](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33e-raw--a-contract-the-caller-keeps-grammar-v29)) |
 
-Functions whose name begins with `__` (such as `@ __helper i x → i`) are **file-private**: the compiler scopes them to the defining `.nu` file so two modules can define `__helper` without colliding.
-
-<Accordions>
-  <Accordion title="Full worked example">
-    From [`examples/fizzbuzz.nu`](https://github.com/nurl-lang/nurl/blob/main/examples/fizzbuzz.nu):
-
-    ```nu
-    @ fizzbuzz i n → v {
-        : ~ i i 1
-        ~ <= i n {
-            : b div3 == 0 % i 3
-            : b div5 == 0 % i 5
-
-            ? & div3 div5
-            { ( nurl_print `FizzBuzz\n` ) }
-            ? div3
-            { ( nurl_print `Fizz\n` ) }
-            ? div5
-            { ( nurl_print `Buzz\n` ) }
-            { ( nurl_println_int i ) }
-
-            = i + i 1
-        }
-    }
-
-    @ main → i {
-        ( fizzbuzz 30 )
-        ^ 0
-    }
-    ```
-  </Accordion>
-</Accordions>
+A function whose name starts with `__` is private to its file: two files may each define `__helper` without a clash.
 
 ## Casts and sizeof
 
-`#` does an explicit type coercion — widening/narrowing integers,
-reinterpreting signedness, or casting pointers. A pointer cast makes a
-raw pointer, so it compiles only inside an `unsafe` function:
+`#` converts a value to another type:
 
-```nu
-# i ( some_f32_returning_call )   // widen to i64
-# *Point ( nurl_alloc 16 )        // reinterpret i8* as *Point (unsafe only)
+```nurl
+: i32 small 7
+: i wide # i small     // i32 → i
+: f x # f wide         // i → f
 ```
 
-`Z type` returns the byte size of a type as an `i64`. Note that `Z u` is
-`1`, not `8` — `u` is a single byte, not the default integer.
+A cast to a pointer type creates a raw pointer, so it compiles only inside an `unsafe` function.
+
+`Z type` is the size of a type in bytes, as an `i`. `Z i` is 8 and `Z u` is 1.
 
 ## Imports
 
-`$ "path"` inline-compiles another `.nu` file into the current module.
-NURL imports the same file only once. An alias scopes the imported names:
+`$` followed by a path in backticks compiles another `.nu` file into the program:
 
-```nu
+```nurl
+$ `stdlib/core/string.nu`
 $ `stdlib/core/char.nu` ch
-( ch::is_digit 55 )   // the imported file's is_digit, renamed ch__is_digit
+
+: b d ( ch::is_digit 55 )      // is_digit from char.nu, through the alias ch
 ```
 
-Without an alias, the imported file's top-level names join the current
-file's namespace directly.
+The path is looked up relative to the importing file first, then the current working directory, then `$NURL_STDLIB`. Each file is compiled once, however often it is imported. Without an alias, the imported file's names are used as they are. With an alias, its functions, types, enum variants and globals are reached as `alias::name`.
 
 ## Next
 
-- [Control flow and pattern matching](./control-flow) — conditionals, loops, `match`.
-- [Structs, enums, and traits](./structs-enums-traits) — data types and generics.
-- For the full, normative grammar see
-  [`docs/spec.md`](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md).
+- [Control flow and pattern matching](./control-flow)
+- [Structs, enums, and traits](./structs-enums-traits)

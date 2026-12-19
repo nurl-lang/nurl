@@ -4,124 +4,182 @@ description: NURL's syntax on one page.
 icon: ClipboardList
 ---
 
-A condensed reference. Each section links to the full page it comes from.
+Every rule of [`spec/grammar.ebnf`](https://github.com/nurl-lang/nurl/blob/main/spec/grammar.ebnf), then examples of it. Tokens are separated by whitespace; there are no commas anywhere. In the forms, `?` means optional, `*` any number and `+` at least one.
+
+## Literals and comments
+
+| Rule | Form |
+|---|---|
+| `INT` | `-? DIGIT+` (the `-` glued to the digits) |
+| `FLOAT` | `-? DIGIT+ . DIGIT+` with an optional exponent `e±DIGIT+` |
+| `STR` | text between backticks; escapes `\n` `\t` `\r` `\\` |
+| `BOOL` | `T`, `F` |
+| `COMMENT` | `//` to the end of the line |
+
+```nurl
+: i a 42
+: i b -7
+: f c 3.14
+: f d -2.5e10
+: s e `text\n`
+: b g T
+// a comment
+```
 
 ## Types
 
-| Type | Meaning |
+| Rule | Form | Meaning |
+|---|---|---|
+| `base_type` | `i u f b s v`, `i8 i16 i32 i64 u16 u32 u64 f32`, `v128 v256 v512` | scalars |
+| `opt_type` | `? T` | option |
+| `res_type` | `! T E` | result |
+| `slice_type` | `[ T` | slice |
+| `fn_type` | `( @ R P* )` | closure returning `R`, taking `P*` |
+| `generic_inst` | `( Name T+ )` | generic struct applied to types |
+| `dyn_type` | `% Trait` | trait object |
+| `ptr_type` | `* T` | raw pointer, `unsafe` code only |
+| `IDENT` | `Point`, `T` | a named struct, enum or type parameter |
+
+```nurl
+$ `stdlib/core/vec.nu`
+
+: ?i a @ ?i { T 1 }
+: !i s b @ !i s { T 1 }
+: [i c [i | 1 2]
+: ( @ i i ) d \ i x → i { ^ x }
+: ( Vec i ) e ( vec_new [i] )
+```
+
+## Declarations
+
+| Rule | Form |
 |---|---|
-| `v` | unit |
-| `i` | signed 64-bit integer |
-| `u` | unsigned byte |
-| `f` | 64-bit float |
-| `b` | boolean |
-| `s` | C string (`i8*`) |
-| `i8 i16 i32 i64` / `u16 u32 u64` / `f32` | sized integers / float |
-| `v128` / `v256` / `v512` | 128-bit (`4×i32`) / 256-bit (`8×i32`) / 512-bit (`16×i32`) SIMD vectors |
-| `*T` | raw pointer |
-| `?T` | option |
-| `!T E` | result |
-| `[T` | slice |
-| `(@ R P*)` | closure type |
+| `import_decl` | `$ STR IDENT?` |
+| `const_decl` | `: ~? type IDENT const_value` |
+| `struct_decl` | `raw? : IDENT type_params? { ( type IDENT? )* }` |
+| `enum_decl` | `: \| IDENT { ( IDENT type* )* }` |
+| `fn_decl` | `decl_prefix* @ IDENT type_params? param* → type block` |
+| `decl_prefix` | `pub`, `simd`, `simd v4`, `inline`, `unsafe`, `raw` |
+| `type_params` | `[ ( IDENT ( : IDENT )* )+ ]` |
+| `param` | `param_conv? type IDENT ( = atom )?`, with `param_conv` one of `in inout sink` |
+| `trait_decl` | `% IDENT type_params? { ( fn_header \| fn_decl )* }` |
+| `impl_decl` | `unsafe? % IDENT type_params? type { ( unsafe? fn_decl )* }` |
+| `ffi_decl` | `unsafe? & STR @ IDENT ffi_param* ...? → sink? type` |
+| `ffi_param` | `inout? ( in \| sync \| nocapture )* type IDENT?` |
 
-## Literals and bindings
+Any declaration but an import may start with `pub`. A trait may require other traits (`% Ord [T] : Eq { … }`) and declare associated types (`type Elem`).
 
-```nu
-42          -7           3.14        -2.5e10
-`text\n`    T   F                          // string, true, false
+```nurl
+$ `stdlib/core/char.nu` ch
 
-: i n 0          // let, explicit type
-: ~ i x 0        // mutable
-: total ( f )    // inferred
-= x 5            // reassign (x must be mutable)
+: i MAX 100
+: i PAGE << 1 12
+: ~ i counter 0
+
+: Point { i x  i y }
+: Pair [A B] { A first  B second }
+: | Shape { Circle f  Rect f f  Empty }
+
+@ area Shape sh → f {
+    ^ ?? sh { Circle r → * 3.14 * r r  Rect w h → * w h  Empty → 0.0 }
+}
+@ id [T] T x → T { ^ x }
+@ port i p = 80 → i { ^ p }
+@ bump inout Point p → v { = . p x + . p x 1 }
+pub inline @ twice i n → i { ^ * n 2 }
+
+% Show [T] { @ show T x → s }
+% Show i { @ show i n → s { ^ `int` } }
+
+& `libc` @ abs i32 n → i32
 ```
 
-## Functions and calls
+## Statements
 
-```nu
-@ add i a i b → i { ^ + a b }     // declare (prefixes: pub, inline, simd, unsafe, raw)
-( add 1 2 )                        // call — always parenthesized
-: (@ i i) sq \ i x → i { * x x }  // closure literal
-```
-
-| Parameter form | Meaning |
+| Rule | Form |
 |---|---|
-| `T x` | immutable borrow (default) |
-| `inout T x` | mutable borrow, caller's storage |
-| `sink T x` | takes ownership |
+| `let_stmt` | `: ~? type? IDENT expr` |
+| `set_stmt` | `= IDENT expr`, `= . expr index expr` |
+| `defer_stmt` | `; block` (runs when the function returns) |
+| `loop_stmt` | `~ expr block` |
+| `foreach_stmt` | `~ IDENT expr block` |
+| `jump_stmt` | `break`, `continue` |
+| expression | any `expr`, for its effect |
 
-## Operators — all prefix, fixed arity
-
-```nu
-+ - * / %        < > <= >= == !=        << >>
-& |  (bool or bitwise)     ^^ (xor)     && || (strict bool)
-! expr    (not)      ~ expr  (complement)
-^ expr    (return)   \ expr  (try-propagate)
-# type expr   (cast)          Z type   (sizeof)
+```nurl continue
+: i n 0
+: ~ i k 0
+: total + n 1
+= k + k 1
+: [i xs [i | 1 2 3]
+= . xs 0 9
+; { ( nurl_print `done\n` ) }
+~ < k 3 { = k + k 1 }
+~ x xs {
+    ? == x 2 { continue } {}
+    ? == x 3 { break } {}
+}
 ```
 
-Binary operators take exactly 2 operands — chain with `& a & b c` for
-`a && b && c`.
+## Expressions
 
-## Control flow
-
-```nu
-? cond then else                  // ternary
-~ cond { body }                   // while
-~ item collection { body }        // foreach
-break   continue                  // loop exit / next iteration
-; { cleanup }                     // defer (LIFO at scope exit)
-?? expr { Variant x → ... _ → ... }   // match, exhaustive
-```
-
-## Structs and enums
-
-```nu
-: Point { i x  i y }                  // prefix with `raw :` to seal fields
-@ Point { 1 2 }                       // construct
-. p x                                 // field access
-
-: | Shape { Circle f  Rect f f }
-?? shape { Circle r → ... Rect w h → ... }
-```
-
-## Error handling
-
-```nu
-@ ?T { T v }   @ ?T { F }          // Option: Some / None (`@ ?T { F 0 }` also accepted)
-@ !T E { T v }  @ !T E { F e }     // Result: Ok / Err
-: x \ ( might_fail )                // try-propagate, returns early on failure
-( opt_expect o `msg` )  ( res_expect r `msg` )   // unwrap or panic
-```
-
-## Memory
-
-- A `:` binding owns a fresh allocation. The compiler frees it
-  automatically at scope exit.
-- `inout` mutates the caller's value. `sink` takes ownership.
-- `String`, `Vec`, owning structs, containers, closure environments, and
-  all stdlib handles (including `TcpConn`, `UdpSocket`, `UnixConn`, `TlsStream`, `File`, `Channel`, `Mutex`, `Cond`, `ProcChild`, `Sqlite`) auto-drop when their last owner leaves scope. Only raw `nurl_alloc` memory inside an `unsafe` function is freed by hand.
-- Use `Arc` (read-only) or `Locked [T]` (mutable) — never `Rc` — for anything shared across threads.
-
-## Common stdlib entry points
-
-```nu
-$ `stdlib/core/string.nu`
-$ `stdlib/std/int.nu` n          // aliased import
-( n::int_gcd 12 18 )
-```
-
-| Need | Module |
+| Rule | Form |
 |---|---|
-| Strings | `core/string.nu` |
-| Growable array | `core/vec.nu` |
-| Hash map | `std/hashmap.nu` |
-| JSON | `ext/json.nu` |
-| HTTP client/server | `ext/http.nu`, `ext/http_server.nu` |
-| Threads / channels | `std/thread.nu`, `std/channel.nu` |
-| Async fibers | `std/async.nu` |
+| `bin_expr` | `BIN_OP expr expr`, with `BIN_OP` one of `+ - * / %  < > <= >= == !=  << >>  & \| ^^  && \|\|` |
+| `not_expr` | `! expr` |
+| `ret_expr` | `^ expr` |
+| `complement_expr` | `~ expr` |
+| `try_expr` | `\ expr` |
+| `closure_expr` | `\ param* → type block` |
+| `sizeof_expr` | `Z type` |
+| `cast_expr` | `# type expr INT?` |
+| `agg_expr` | `@ type { expr* }` |
+| `slice_literal` | `[ type \| expr* ]` |
+| `member_expr` | `. expr ( IDENT \| INT \| expr )` |
+| `cond_expr` | `? expr expr expr` |
+| `block_expr` | `{ stmt* }` |
+| `call_expr` | `( IDENT ( [ generic_arg+ ] )? call_arg* )`, with `call_arg` being `( IDENT : )? expr` |
+| `dyn_construct` | `( dyn Trait expr )` |
+| `match_expr` | `?? expr { ( pattern match_payload* guard? → expr )* }` |
+| `pattern` | `IDENT`, `T`, `F`, `_`, or `IDENT ( \| IDENT )+` |
+| `match_payload`, `guard` | `IDENT` or `INT`; `? expr` |
+| `select_expr` | `?? { ( [ type ] expr → IDENT block )* ( _ → block )? }` ([Concurrency](./concurrency#channel-select)) |
 
-## Next
+`&` and `|` are logical on `b` (short-circuit) and bitwise on integers; `&&` and `||` take `b` only. Each binary operator takes two operands: `& a & b c` is a and b and c. `^` alone is return; XOR is `^^`.
 
-- [Language basics](./language-basics) for the full walkthrough this sheet summarizes.
-- The normative grammar is [`docs/spec.md`](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md).
+```nurl continue
+@ half i n → ?i {
+    ? == % n 2 0 { ^ @ ?i { T / n 2 } } {}
+    ^ @ ?i { F }
+}
+@ quarter i n → ?i {
+    : i h \ ( half n )
+    ^ ( half h )
+}
+
+: Point p @ Point { 1 2 }
+: i px . p x
+: i sum + 1 * 2 3
+: b odd ! == % sum 2 0
+: i ones ~ 0
+: i wide # i 7
+: i size Z Point
+: s sign ? > sum 0 `pos` `neg`
+: i sq4 { : i t 2  * t t }
+: ( @ i i ) sq \ i x → i { * x x }
+: i r ( sq 4 )
+: i q ( id [i] 5 )
+: i w ( port p: 8080 )
+: f a ( area @ Shape { Rect 2.0 3.0 } )
+: s kind ?? ( quarter 8 ) {
+    T v ? > v 1 → `big`
+    T 1         → `one`
+    T v         → `small`
+    F           → `none`
+}
+```
+
+## Pages
+
+- [Language basics](./language-basics), [Control flow](./control-flow), [Structs, enums, and traits](./structs-enums-traits), [Error handling](./error-handling), [Memory and ownership](./memory-and-ownership), [Concurrency](./concurrency).
+- The language reference: [`docs/spec.md`](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md).

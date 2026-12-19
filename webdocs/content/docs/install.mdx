@@ -1,129 +1,81 @@
 ---
 title: Installation
-description: Get the nurlc compiler via a prebuilt toolchain or build it from source.
+description: Install the prebuilt NURL toolchain, or build it from source.
 icon: Download
 ---
 
-import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+There are two ways to get NURL: install a prebuilt toolchain, or build it from the source code.
 
-You can get NURL in two ways: install a prebuilt toolchain, or build it from the source code.
+## Prebuilt toolchain
 
-## Option A — Prebuilt toolchain (Linux / FreeBSD / Windows)
+Prebuilt archives are published for Linux (`x86_64`, `aarch64`), FreeBSD (`x86_64`) and Windows (`x86_64`). On macOS, build from source.
 
-Prebuilt archives ship for **Linux (`x86_64`, `aarch64`), FreeBSD (`x86_64`), and Windows (`x86_64`)**. There is no macOS archive yet: on macOS, build from source (Option B). Installing gives you `nurl` (the one-step build and run wrapper), `nurlc` (compiler), `nurlpkg` (package manager), and `nurlfmt` (source formatter) on your `PATH`, plus `stdlib/` with the prebuilt runtime objects. The Linux and Windows archives also bundle a `zig cc` backend, so building a program needs no system clang; on FreeBSD the base system's `clang` is used.
-
-### One-command install
-
-Linux / FreeBSD
+Linux and FreeBSD:
 
 ```bash
 curl -fsSL https://nurl-lang.org/install.sh | sh
 ```
 
-Windows (PowerShell)
+Windows (PowerShell):
 
-```ps
+```powershell
 irm https://nurl-lang.org/install.ps1 | iex
 ```
 
+The installer puts the toolchain in `$NURL_HOME` (default `~/.nurl`) and tells you to add `~/.nurl/bin` to your `PATH`. That directory holds:
+
+| Program | What it does |
+|---|---|
+| `nurl` | compiles a `.nu` file to an executable in one step (see [Compiling and running](./compiling-and-running)) |
+| `nurlc` | the compiler |
+| `nurlpkg` | the package manager |
+| `nurlfmt` | the source formatter (see [Formatting](./formatting)) |
+
+The standard library and its prebuilt runtime objects are in `~/.nurl/stdlib/`. The Linux and Windows archives also bundle a `zig cc` backend, so building a program needs no system `clang`; on FreeBSD the base system's `clang` is used.
+
+Each archive is checked against its published SHA-256 checksum, and against its minisign signature when `minisign` is on your `PATH`. A mismatch stops the install before anything is unpacked.
+
 ### Keeping it up to date
 
-Once the toolchain is installed it upgrades itself — you never need the
-one-liner again:
-
 ```bash
-nurl upgrade              # fetch + install the newest release
-nurl upgrade --check      # is there a newer one? (installs nothing)
+nurl upgrade                  # install the newest release
+nurl upgrade --check          # report whether a newer release exists; change nothing
+nurl upgrade --version vX.Y.Z # install this release
+nurl upgrade --force          # reinstall the current release, or replace a source build
 ```
 
-`nurl update` and `nurlpkg self-update` are the same command under the
-names people tend to guess. It is *not* `nurlpkg update`, which moves your
-**project's** dependency requirements.
+`nurl update` and `nurlpkg self-update` are the same command. `nurlpkg update` is a different one: it updates a project's dependencies.
 
-The upgrade replaces only the toolchain's own files. Everything else in
-`$NURL_HOME` (default `~/.nurl`) is left alone: your registry token, the
-model cache under `models/`, and every program you installed with
-`nurlpkg install`. Two other flags matter occasionally:
+An upgrade replaces only the toolchain's own files. The rest of `$NURL_HOME` stays: the registry token, the model cache under `models/`, and every program installed with `nurlpkg install`.
 
-| Flag | Effect |
-|---|---|
-| `--version vX.Y.Z` | Install one specific release — pin it, or go back |
-| `--force` | Reinstall the version you already have, or replace a source build |
+## Build from source
 
-Each release archive is checked against its published SHA-256, and against
-its minisign signature when `minisign` is on your `PATH`; a mismatch aborts
-before anything is unpacked.
-
-<Accordions>
-  <Accordion title="What is tested in CI and included in the release archive?">
-     CI builds, bootstraps, and tests **Linux x86_64**, **FreeBSD 14.2 x86_64**, **Windows x86_64**, **macOS ARM64**, and **Unikernels (x86_64, AArch64, RISC-V64)** on every change. Each prebuilt archive includes `nurl`, `nurlc`, `nurlpkg`, `nurlfmt`, and `stdlib/` with the runtime objects (plus a bundled `zig cc` on Linux and Windows) so you can compile `.nu` files directly out of the box.
-  </Accordion>
-</Accordions>
-
-## Option B — Build from source
-
-Build from source if you are hacking on the compiler or standard library, or targeting a platform without a prebuilt archive (such as Alpine/musl).
-
-### Prerequisites
-
-NURL's compiler emits LLVM IR text; `clang` turns that into a native binary.
-`clang` is the **only** build-time dependency.
-
-| OS | Command |
-|---|---|
-| Linux | Use distribution's package manager |
-| macOS | `brew install llvm` (then add it to `PATH` — see below) |
-| Windows | Install from [llvm.org/releases](https://llvm.org/releases/) |
-| FreeBSD | already ships `clang`; also install `bash` for `build.sh` |
-
-On macOS, brew does not symlink LLVM onto `PATH` by default. Add this line to `~/.zshrc` to persist it.
-
-```bash
-export PATH="$(brew --prefix llvm)/bin:$PATH"
-```
-
-### Clone and build
+Build from source to work on the compiler or the standard library, or on a platform without a prebuilt archive (macOS, Alpine/musl). The build needs `clang` / LLVM 15 or newer and Bash; [`docs/BUILDING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/BUILDING.md#prerequisites) lists the prerequisites per operating system. On macOS it must be Homebrew's LLVM, not Xcode's `clang`.
 
 ```bash
 git clone https://github.com/nurl-lang/nurl.git
 cd nurl
-./build.sh          # Linux / macOS / FreeBSD
+./build.sh          # Linux, macOS, FreeBSD
 build.bat           # Windows
 ```
 
-`./build.sh` does a full **bootstrap**: it compiles the C runtime,
-links a committed known-good compiler snapshot, and uses that snapshot to
-compile the current compiler source. It then compiles the result *again*
-and checks that both self-compiles produce byte-for-byte identical output
-before it accepts the build. On success it prints `BUILD SUCCESS & TESTS PASSED`
-and puts the compiler at `build/nurlc` (symlinked at the repo root).
+`./build.sh` compiles the C runtime, links the committed compiler snapshot, and uses it to compile the compiler source (`compiler/nurlc.nu`, written in NURL). It then compiles the compiler again with the result and requires both outputs to be byte-identical, and runs the test suite. On success it prints `BUILD SUCCESS & TESTS PASSED` and leaves the compiler at `build/nurlc`. [`docs/BUILDING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/BUILDING.md) describes each stage.
 
-<Accordions>
-  <Accordion title="Why compile the compiler with itself, twice?">
-     The compiler (`compiler/nurlc.nu`) is written in NURL. To show that a change
-     to the compiler did not silently break itself, `build.sh` compiles the
-     compiler source with itself, then does it *again* with the result of
-     the first pass, and needs the two outputs to be byte-identical. This
-     "fixed point" check is the same idea GCC and Zig use to validate a
-     self-hosting compiler.
-  </Accordion>
-</Accordions>
+In a source checkout, `./nurl.sh` (`nurl.bat` on Windows) plays the role of the installed `nurl`, and `./nurlfmt.sh` that of `nurlfmt`.
 
-### Optional: language server + editor extension
+### Language server and editor extension
 
 ```bash
 ./install.sh
 ```
 
-Run from the repo root after `./build.sh` — it
-bootstraps the compiler if needed, builds `nurl-lsp`, symlinks it onto your
-`PATH`, and installs the VS Code extension if `code` (or `cursor` /
-`windsurf`) is available. Safe to re-run any time. See
-`docs/TOOLING.md` for manual editor setup and other editors.
+Run from the repository root, `./install.sh` builds the compiler if needed, builds the language server `nurl-lsp`, links it into `~/.local/bin`, and installs the VS Code extension when `code`, `cursor` or `windsurf` is on the `PATH`. It is safe to run again. Other editors: [Editor and tooling](./editor-and-tooling).
 
-## Verifying the install
+## Check the install
 
 ```bash
-./build/nurlc --version      # after a source build
-nurlc --version              # after the prebuilt installer
+nurl --version              # prebuilt toolchain
+./build/nurlc --version     # source build
 ```
+
+Where the toolchain runs and which targets it builds for, by support tier: [Platforms](./platforms) and [`docs/PLATFORMS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/PLATFORMS.md).

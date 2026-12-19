@@ -6,7 +6,7 @@
 #  check_doc_examples.py — the analysis half of check_doc_examples.sh.
 #
 #  Runnable directly:
-#     python3 tools/check_doc_examples.py [--jobs N] [--verbose] [--timings] [FILE.md ...]
+#     python3 tools/check_doc_examples.py [--jobs N] [--verbose] [--timings] [FILE.md|FILE.mdx ...]
 # ============================================================
 """Every NURL example in the docs compiles — or fails the way it says.
 
@@ -43,6 +43,8 @@ Fence info strings
                                      split across prose)
     ```nurl ignore="REASON"          not compiled; the reason is required
                                      (grammar sketches, `…` elisions)
+    ```nurl title="NAME"             the code block's caption on the
+                                     webdocs site; not read by the check
 
 A `<!-- doctest-prelude ... -->` HTML comment ending on the line right
 before a fence is prepended to that block only. It renders as nothing,
@@ -50,7 +52,10 @@ so it holds context the prose has already introduced (a struct the
 section defined earlier) without repeating it in every snippet. A
 `<!-- doctest-file-prelude ... -->` anywhere in the file is prepended to
 every snippet of that file that does not define `main` itself (a
-package README's import and the handle its fragments all use).
+package README's import and the handle its fragments all use). MDX has
+no HTML comments: in a .mdx page the same two are written as JSX
+comments, `{/* doctest-prelude ... */}` and
+`{/* doctest-file-prelude ... */}`.
 
 Wrapping
 --------
@@ -74,6 +79,11 @@ have their `nurl` blocks compiled but untagged fences tolerated.
 docs/dev/ (working notes that quote historical, since-fixed programs)
 is not checked.
 
+The webdocs pages in WEBDOCS_PAGES (webdocs/content/docs/*.mdx, listed
+by name) are STRICT too, and there a ```nu fence is an error as well:
+the site highlights `nu` like `nurl`, so it would render the same and
+escape the check. A page is added to the list once its blocks pass.
+
 Output is `file:line: …` per failing block, with the compiler's
 diagnostics mapped back to the markdown line they came from.
 """
@@ -91,11 +101,34 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 STRICT_GLOBS = ["docs/*.md", "docs/stdlib/*.md", "README.md"]
 LOOSE_GLOBS = ["packages/*/README.md", "examples/README.md"]
+# The webdocs pages whose blocks are checked (STRICT, and no ```nu).
+# Append a page here when its ```nurl blocks pass.
+WEBDOCS_PAGES = [
+    "webdocs/content/docs/index.mdx",
+    "webdocs/content/docs/install.mdx",
+    "webdocs/content/docs/compiling-and-running.mdx",
+    "webdocs/content/docs/tutorial.mdx",
+    "webdocs/content/docs/language-basics.mdx",
+    "webdocs/content/docs/control-flow.mdx",
+    "webdocs/content/docs/structs-enums-traits.mdx",
+    "webdocs/content/docs/error-handling.mdx",
+    "webdocs/content/docs/memory-and-ownership.mdx",
+    "webdocs/content/docs/concurrency.mdx",
+    "webdocs/content/docs/common-pitfalls.mdx",
+    "webdocs/content/docs/cheat-sheet.mdx",
+    "webdocs/content/docs/formatting.mdx",
+    "webdocs/content/docs/next-steps.mdx",
+]
 
 FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
 ATTR = re.compile(r'([A-Za-z][\w-]*)(?:=(?:"([^"]*)"|(\S+)))?')
-PRELUDE_OPEN = re.compile(r"^\s*<!--\s*doctest-prelude\b(.*)$")
-FILE_PRELUDE_OPEN = re.compile(r"^\s*<!--\s*doctest-file-prelude\b(.*)$")
+# (opener, closer) of the comment that holds a prelude: HTML in
+# Markdown, JSX in MDX.
+COMMENT = {".md": ("<!--", "-->"), ".mdx": ("{/*", "*/}")}
+
+
+def prelude_open(opener, kind):
+    return re.compile(r"^\s*" + re.escape(opener) + r"\s*" + kind + r"\b(.*)$")
 
 # A line (at the block's own indentation) that starts a top-level item.
 DECL = re.compile(
@@ -115,7 +148,8 @@ LOC = re.compile(r"^(.*?):(\d+)(:\d+): (error|warning): (.*)$")
 NO_COL = re.compile(r"^(.*?\.nu):(\d+): (error|warning): (.*)$")
 
 NO_SENTINEL = "is required but no build-time sentinel"
-KNOWN_ATTRS = {"expect-error", "expect-warning", "flags", "continue", "ignore", "unsafe", "params"}
+KNOWN_ATTRS = {"expect-error", "expect-warning", "flags", "continue", "ignore", "unsafe", "params",
+               "title"}
 
 
 class Block:
@@ -153,21 +187,25 @@ def dedent(lines):
     return [l[width:] for l in lines]
 
 
-def scan(path, strict):
-    """Yield the file's nurl blocks; collect untagged fences in STRICT files."""
+def scan(path, strict, webdocs=False):
+    """Yield the file's nurl blocks; collect untagged fences in STRICT
+    files, and ```nu fences in checked webdocs pages."""
     with open(os.path.join(ROOT, path), encoding="utf-8") as f:
         text = f.read().split("\n")
+    opener, closer = COMMENT[".mdx" if path.endswith(".mdx") else ".md"]
+    prelude_re = prelude_open(opener, "doctest-prelude")
+    file_prelude_re = prelude_open(opener, "doctest-file-prelude")
     blocks, problems = [], []
     file_prelude = []
     for k, l in enumerate(text):
-        m = FILE_PRELUDE_OPEN.match(l)
+        m = file_prelude_re.match(l)
         if m:
             first = m.group(1)
             e = k
-            while e < len(text) and "-->" not in text[e]:
+            while e < len(text) and closer not in text[e]:
                 e += 1
             body = [first] + text[k + 1:e + 1] if e > k else [first]
-            body[-1] = body[-1].split("-->")[0]
+            body[-1] = body[-1].split(closer)[0]
             file_prelude += [(t, k + 1 + n) for n, t in enumerate(body)]
     i = 0
     prev = None
@@ -190,17 +228,17 @@ def scan(path, strict):
         if lang == "nurl":
             prelude, pline = [], 0
             k = i - 1
-            if k >= 0 and text[k].strip().endswith("-->"):
+            if k >= 0 and text[k].strip().endswith(closer):
                 s = k
-                while s >= 0 and not PRELUDE_OPEN.match(text[s]):
-                    if "<!--" in text[s]:      # some other comment
+                while s >= 0 and not prelude_re.match(text[s]):
+                    if opener in text[s]:      # some other comment
                         s = -1
                         break
                     s -= 1
                 if s >= 0:
                     body = text[s:k + 1]
-                    body[0] = PRELUDE_OPEN.match(body[0]).group(1)
-                    body[-1] = body[-1].rstrip()[:-3]
+                    body[0] = prelude_re.match(body[0]).group(1)
+                    body[-1] = body[-1].rstrip()[:-len(closer)]
                     prelude, pline = body, s + 1
             b = Block(path, i + 1, info[4:].strip(), dedent(text[i + 1:j]), prelude, pline)
             b.file_prelude = file_prelude
@@ -210,6 +248,8 @@ def scan(path, strict):
         elif not info and strict:
             problems.append(f"{path}:{i + 1}: untagged fence — name its language "
                             "(`nurl` to compile it, `text` for output or prose, `sh`, …)")
+        elif lang == "nu" and webdocs:
+            problems.append(f"{path}:{i + 1}: a `nu` fence is not checked — write `nurl`")
         i = j + 1
     return blocks, problems
 
@@ -403,12 +443,13 @@ def main(argv):
         for g in globs:
             out += sorted(glob.glob(os.path.join(ROOT, g), recursive=True))
         return [os.path.relpath(p, ROOT) for p in out]
-    strict = set(expand(STRICT_GLOBS))
+    webdocs = set(WEBDOCS_PAGES)
+    strict = set(expand(STRICT_GLOBS)) | webdocs
     targets = files or sorted(strict | set(expand(LOOSE_GLOBS)))
 
     blocks, problems = [], []
     for path in targets:
-        bs, ps = scan(path, path in strict)
+        bs, ps = scan(path, path in strict, path in webdocs)
         blocks += bs
         problems += ps
     for b in blocks:

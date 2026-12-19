@@ -1,70 +1,46 @@
 ---
 title: Concurrency
-description: OS threads, the async fiber runtime, and channels.
+description: OS threads, the fiber runtime, and channels.
 icon: Cpu
 ---
 
-import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
-
-NURL offers two concurrency models that share the same channel type:
-plain OS threads, and an M:N fiber runtime for I/O-heavy workloads.
-The same borrow-checker rules cover both to share state safely.
+NURL has two concurrency models: OS threads, and an M:N fiber runtime for I/O-heavy programs. Both use the same channel type, and the ownership rules of [Memory and ownership](./memory-and-ownership) hold across both.
 
 ## Threads
 
-[`stdlib/std/thread.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/thread.nu)
-wraps libpthread directly: `thread_spawn`, mutexes, condition variables,
-semaphores, and `Locked [T]` for state threads share and change.
+[`stdlib/std/thread.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/thread.nu) wraps POSIX threads: `thread_spawn` runs a closure on a new thread and returns `!Thread ThreadErr`, `thread_join` waits for it. The same file has mutexes, condition variables, semaphores, and `( Locked T )`, a value threads share and change under a lock:
 
-```nu
-( thread_spawn ( @ v ) f )     → !Thread ThreadErr
-( thread_join  Thread t )      → i
-( mutex_new )                  → Mutex
-( mutex_with Mutex m ( @ v ) body ) → v   // lock, run, unlock
-```
+```nurl
+$ `stdlib/core/result.nu`
+$ `stdlib/std/thread.nu`
 
-The runtime copies a `thread_spawn` closure's captured environment to the worker
-thread (a closure written in the call itself is handed over instead). The compiler rejects capturing an `Rc` (a non-atomic reference count) at
-compile time. If two threads race on its count, the result is undefined behavior. Use
-`Arc` (`stdlib/std/arc.nu`, atomic reference count) for any read-only handle that you share
-across threads. An `Arc`'s payload is frozen once made; state that threads
-share and mutate lives in a `( Locked T )` (`stdlib/std/thread.nu`), which pairs an atomic reference count with a mutex:
-
-```nu
-: ( Locked i ) shared ( locked_new [i] 0 )
+: ( Locked i ) counter ( locked_new [i] 0 )
 : !Thread ThreadErr t ( thread_spawn \ → v {
-    ( locked_with [i] shared \ inout i val → v { = val + val 1 } )
+    ( locked_update [i] counter \ inout i n → v { = n + n 1 } )
 } )
-( thread_join ( res_unwrap t ) )
+( thread_join ( res_unwrap [Thread ThreadErr] t ) )
+( nurl_println_int ( locked_get [i] counter ) )      // 1
 ```
 
-`locked_await` waits on a `Locked` value until a closure run on it says it
-is done (a monitor's wait): the lock is let go between runs, and
-`locked_update`, `locked_apply` and `locked_set` wake the waiters.
+`locked_update` runs a closure on the value with the lock held. `locked_await` waits until a closure run on the value reports that it is done, letting go of the lock between runs; `locked_update`, `locked_apply` and `locked_set` wake the waiters.
+
+What a thread's closure captures must be `Send`. An `Rc` is not (its count is not atomic), so capturing one is a compile error. To share a read-only value, use `( Arc T )` ([`stdlib/std/arc.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/arc.nu)): its payload cannot be changed once made. To share a value threads change, use `( Locked T )`.
 
 ### Atomics, reader-writer locks, positional files
 
-Three more shared handles cover what a mutex round trip serves badly.
-Every copy of one is the same object, so a thread closure captures it
-and the last copy releases it:
+Three more shared handles cover cases a lock serves badly. Every copy of one is the same object, so a thread's closure can capture it, and the last copy releases it.
 
-- **`Atomic`** ([`stdlib/std/atomic.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/atomic.nu))
-  — a word changed only by atomic instructions: `atomic_load`,
-  `atomic_store`, `atomic_add`, `atomic_swap`, `atomic_cas`, `atomic_max`.
-- **`RwLocked [T]`** ([`stdlib/std/rwlock.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/rwlock.nu))
-  — many readers or one writer. A read guard (`rw_read`) lends a
-  *frozen* view — handing it to anything that would change it is a
-  compile error — and a write guard (`rw_write`) a changeable one; both
-  are released by their drop, through a panic too. A thread may take a
-  second read guard of a lock it already reads; asking for one it holds
-  for writing panics instead of waiting for itself.
-- **`PFile`** ([`stdlib/std/pfile.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/pfile.nu))
-  — a file read and written at offsets (`pfile_read_at`,
-  `pfile_write_at` into and out of slices) by any number of threads
-  without a shared position; `pfile_datasync` is a write-ahead log's
-  commit barrier.
+- **`Atomic`** ([`stdlib/std/atomic.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/atomic.nu)) — an integer changed only by atomic instructions: `atomic_load`, `atomic_store`, `atomic_add`, `atomic_swap`, `atomic_cas`, `atomic_max`.
+- **`( RwLocked T )`** ([`stdlib/std/rwlock.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/rwlock.nu)) — many readers or one writer. A read guard (`rw_read`) lends a read-only view: passing it to anything that could change it is a compile error. A write guard (`rw_write`) lends a changeable one. A guard releases the lock when it is dropped, also during a panic.
+- **`PFile`** ([`stdlib/std/pfile.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/pfile.nu)) — a file that any number of threads read and write at explicit offsets, with no shared position.
 
-```nu
+```nurl
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/result.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/rwlock.nu`
+
 : Atomic hits ( atomic_new 0 )
 : ( RwLocked ( Vec i ) ) table ( rw_new [( Vec i )] ( vec_new [i] ) )
 ( rw_update [( Vec i )] table \ inout ( Vec i ) v → v { ( vec_push [i] v 42 ) } )
@@ -72,27 +48,20 @@ and the last copy releases it:
     : ( RGuard ( Vec i ) ) g ( rw_read [( Vec i )] table )
     ( atomic_add hits ( vec_len [i] ( rguard_get [( Vec i )] g ) ) )
 } )
-( thread_join ( res_unwrap t ) )
+( thread_join ( res_unwrap [Thread ThreadErr] t ) )
 ```
 
-## Async fibers
+## Fibers
 
-[`stdlib/std/async.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/async.nu)
-ships an M:N stackful-fiber runtime: many lightweight fibers multiplex
-onto a small pool of OS worker threads, with an I/O reactor that parks a
-fiber on a socket and resumes it when the socket is ready.
+[`stdlib/std/async.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/async.nu) runs many lightweight fibers on a small pool of OS threads. When a fiber waits for a socket, it is parked and its thread runs another fiber until the socket is ready. There is no `async` keyword: ordinary code runs unchanged in a fiber, and the library's I/O calls wait cooperatively there.
 
-There is no `async` keyword and no colored functions — ordinary code runs
-unchanged inside a fiber, and blocking I/O calls become cooperative
-automatically when they run in a fiber context.
-
-```nu
+```nurl
 $ `stdlib/std/async.nu`
 
 @ main → i {
-    ( runtime_init 0 )      // 0 = worker count from $NURL_WORKERS, default cores
+    ( runtime_init 0 )          // 0: as many workers as $NURL_WORKERS, or one per core
     ( spawn \ → v { ( nurl_print `hello from a fiber\n` ) } )
-    ( runtime_run )          // blocks until every fiber is done
+    ( runtime_run )             // returns when every fiber has finished
     ^ 0
 }
 ```
@@ -100,52 +69,68 @@ $ `stdlib/std/async.nu`
 | Function | Meaning |
 |---|---|
 | `runtime_init workers` | start the worker pool |
-| `runtime_run` | block until the pending-fiber count reaches 0 |
-| `spawn body` | fire-and-forget fiber |
-| `spawn_joinable body` | fiber whose completion can be awaited with `fiber_join`; `fiber_join` takes the handle (a `Fiber` is move-only), and a handle dropped unjoined detaches the fiber |
-| `yield` | cooperative reschedule point |
+| `runtime_run` | run fibers until all have finished |
+| `spawn body` | start a fiber |
+| `spawn_joinable body` | start a fiber whose end `fiber_join` can wait for |
+| `yield` | let other fibers on this worker run |
 
-`stdlib/runtime_ctx.c` implements inline-assembly fiber context switching on **`x86_64`** (Linux glibc and musl, macOS, FreeBSD, and x64 Windows), **`AArch64`** (Linux and macOS ARM64), and **`RISC-V64`** (including freestanding unikernels), falling back to POSIX `ucontext` on other Unix targets. On stubbed targets (**OpenBSD**, **Windows ARM64**, and **WASI**), fibers are not supported and `spawn` is a no-op stub — treat stubbed platforms as having no async runtime.
-
-<Callout type="warn" title="Spawn is not a new thread">
-A spawned closure runs on some worker's fiber. A CPU-bound fiber that
-never yields occupies its worker until it does — call `yield` inside long
-computations to keep other fibers responsive.
-</Callout>
+A fiber that computes without waiting keeps its worker busy until it finishes or calls `yield`. Fibers run natively on x86_64, AArch64 and RISC-V64; on OpenBSD, Windows on ARM64 and WASI they are not available. The design, the platform table and the I/O calls are in [`docs/ASYNC.md`](https://github.com/nurl-lang/nurl/blob/main/docs/ASYNC.md).
 
 ## Channels
 
-[`stdlib/std/channel.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/channel.nu)
-provides `Channel[A]`, one generic thread-safe FIFO queue that works from
-both plain threads and fibers — a fiber caller parks without blocking its
-worker; a thread caller blocks on a condition variable.
+[`stdlib/std/channel.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/channel.nu) provides `( Channel T )`, a thread-safe FIFO queue that works from threads and fibers alike: a fiber that waits on it is parked, a thread blocks.
 
-```nu
-( chan_new [A] )                       → ( Channel A )
-( chan_send [A] ( Channel A ) ch A v )  → b    // false if closed
-( chan_recv [A] ( Channel A ) ch )      → ?A   // None when closed and drained
-( chan_close [A] ( Channel A ) ch )     → v
+| Call | Returns |
+|---|---|
+| `( chan_new [T] )` | a new `( Channel T )` |
+| `( chan_send [T] ch value )` | `b`: `F` if the channel is closed |
+| `( chan_recv [T] ch )` | `?T`: empty once the channel is closed and drained |
+| `( chan_close [T] ch )` | `v` |
+
+```nurl
+$ `stdlib/std/channel.nu`
+$ `stdlib/std/async.nu`
+
+: ( Channel i ) jobs ( chan_new [i] )
+( runtime_init 0 )
+( spawn \ → v {
+    ( chan_send [i] jobs 7 )
+    ( chan_close [i] jobs )
+} )
+( spawn \ → v {
+    : ~ b more T
+    ~ more {
+        ?? ( chan_recv [i] jobs ) {
+            T n → ( nurl_println_int n )
+            F   → { = more F }
+        }
+    }
+} )
+( runtime_run )
 ```
 
 ## Channel select
 
-A `??` that has `{` immediately after it — with no scrutinee — is a Go-style
-select: it runs the body of whichever channel arm becomes ready first, in
-source order.
+A `??` followed directly by `{`, with no value to match, is a select: it receives from whichever channel is ready first, trying the arms in order. Each arm names the element type in brackets, the channel, and a name for the received `?T`:
 
-```nu
+```nurl
+$ `stdlib/core/string.nu`
+$ `stdlib/std/channel.nu`
+
+: ( Channel i ) jobs ( chan_new [i] )
+: ( Channel String ) control ( chan_new [String] )
+( chan_send [i] jobs 5 )
+
 ?? {
-    [i]      jobs    → o { ?? o { T n → ( work n )  F → ( quit ) } }
-    [String] control → o { ?? o { T s → ( handle s ) F → ( quit ) } }
-    _                → { /* nothing ready */ }
+    [i]      jobs    → o { ?? o { T n → ( nurl_println_int n )  F → ( nurl_print `jobs closed\n` ) } }
+    [String] control → o { ?? o { T c → ( nurl_println ( string_data c ) )  F → ( nurl_print `control closed\n` ) } }
+    _                → { ( nurl_print `nothing ready\n` ) }
 }
 ```
 
-With no `_` arm, the select blocks until some channel is ready. With a
-`_` arm, it never blocks. The default runs immediately when nothing is ready.
+Without a `_` arm, a select waits until some channel has a value or is closed. With a `_` arm it never waits: the `_` arm runs when no channel is ready.
 
 ## Next
 
-- [Memory and ownership](./memory-and-ownership) — the escape-analysis rules that apply to `thread_spawn` and `spawn` closures.
-- [Networking](./networking) — the async-aware socket layer these primitives sit under.
-- For the full runtime design, see [`docs/ASYNC.md`](https://github.com/nurl-lang/nurl/blob/main/docs/ASYNC.md).
+- [Common pitfalls](./common-pitfalls)
+- [Networking](./networking) — the socket layer that runs on fibers.

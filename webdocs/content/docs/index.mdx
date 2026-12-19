@@ -6,45 +6,37 @@ import { Step, Steps } from 'fumadocs-ui/components/steps';
 
 
 <img src="/graphics/nurlfullc.svg" alt="NURL colored full logo" className="h-16 m-auto" />
-**NURL** (Neural Unified Representation Language) has no virtual machine, garbage collector, or interpreter. The `nurlc` compiler compiles `.nu` files straight to a native executable or a WebAssembly module.
+**NURL** (Neural Unified Representation Language) is a compiled systems language with a regular prefix grammar and single-owner memory. The `nurlc` compiler translates `.nu` source to LLVM IR, and `clang` turns that into a native executable, a WebAssembly module or a bootable unikernel image. There is no virtual machine, no interpreter and no garbage collector.
 
-<Callout type="warn" title="Work In Progress">
-  * This site is a simplified, hand-maintained companion to the repository documentation, and does not yet cover everything.
-  * For the exhaustive, normative reference, see [docs](https://github.com/nurl-lang/nurl/tree/main/docs) in the repository.
+<Callout type="info" title="This site and the repository">
+  This site teaches the language. The normative reference is the [`docs/`](https://github.com/nurl-lang/nurl/tree/main/docs) folder of the repository: the language in [`docs/spec.md`](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md), the memory model in [`docs/MEMORY.md`](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md), the grammar in [`spec/grammar.ebnf`](https://github.com/nurl-lang/nurl/blob/main/spec/grammar.ebnf).
 </Callout>
-## Features of NURL
 
-NURL targets **LLM code generation** specifically. The regular grammar means errors stay local and a whole program fits predictably in a context window.
+## What NURL is
 
-- **Prefix-arity grammar** -- every construct has a fixed arity and there is no infix/precedence table to learn. The grammar fits on one page, parses with at most 4 tokens of lookahead (LL(k≤4)), keeps errors local, and yields high first-pass and single-round diagnostic repair compile rates for LLMs.
-- **Reproducible builds** (deterministic compilation) -- same source produces byte-identical output on every supported platform.
-- **Single-owner memory & mechanized soundness** -- values auto-drop at scope exit, and a static borrow checker rejects use-after-move, alias-double-free, escaping closure-captures, and iterator invalidation at compile time. Every safe NURL program (outside `unsafe` functions) is memory-safe, leak-free, and data-race-free, backed by a soundness hole probe for every hole ever closed (`tools/fuzz/holes/`; an open one is listed in `docs/LIMITATIONS.md`) and a mechanized **Lean 4 soundness proof** (`formal/`, phases A1–A3: `A2.memory_safe`, `A2.no_leak_end`, `A3.claim_full`).
-- **One LLVM pipeline** -- the same codegen path targets native binaries (Linux, macOS, Windows, FreeBSD), WebAssembly (`wasm32-wasi`), bare-metal Unikernels (x86_64, AArch64, RISC-V64), and embedded microcontrollers (ESP32, RISC-V) without per-platform ports.
+NURL is designed for code that language models write and compilers check.
 
-### State of NURL
+- **Prefix grammar with fixed arity.** Every operator comes first and takes a fixed number of operands, so there is no precedence table and no grouping parenthesis. The parser needs at most 4 tokens of lookahead (LL(k≤4)), and a construct's shape is fixed by the tokens around it.
+- **Deterministic compiler.** The same source produces the same output. The self-hosted compiler compiles its own source to a byte-identical fixed point on every build.
+- **Single-owner memory.** Values are released when their owner's scope ends. The compiler rejects use after move, a second owner, an escaping reference and iterator invalidation. Raw pointers and foreign calls exist only inside `unsafe` functions. What the guarantee covers, and what of it is proven in Lean 4, is stated in [`formal/CLAIM.md`](https://github.com/nurl-lang/nurl/blob/main/formal/CLAIM.md).
+- **Diagnostics that name the fix.** An error states what the compiler expected, what it found, and the correct form.
+- **One LLVM pipeline.** The same code generator serves every target. The targets and their support tiers are listed in [`docs/PLATFORMS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/PLATFORMS.md).
 
-NURL is actively developed and is now in a **pre-release** state. See [`ROADMAP.md`](https://github.com/nurl-lang/nurl/blob/main/ROADMAP.md) for the latest version.
+The releases and the open work are in [`CHANGELOG.md`](https://github.com/nurl-lang/nurl/blob/main/CHANGELOG.md) and [`ROADMAP.md`](https://github.com/nurl-lang/nurl/blob/main/ROADMAP.md).
 
-Major changes now happen less often. The team plans a stable release for late 2026.
-
-### Requirements
-
-- Only clang / LLVM 15 or newer if you build from source
-
-## Get NURL
+## Start here
 
 <Steps>
 <Step>
-**[Installation](./install.mdx)** — The `nurlc` compiler (and the `nurlpkg` / `nurlfmt` tools)
+**[Installation](./install)** — install the prebuilt toolchain (`nurl`, `nurlc`, `nurlpkg`, `nurlfmt`) or build it from source.
 </Step>
 <Step>
-**[Language basics](./language-basics.mdx)** — write and understand a minimal "hello world" program
+**[Compiling and running](./compiling-and-running)** — how a `.nu` file becomes a program, and the `nurl` driver.
 </Step>
 <Step>
-**[Compiling and running](./compiling-and-running.mdx)** — the compile pipeline, the `nurl` wrapper, and useful flags.
+**[Tutorial](./tutorial)** — build a small command-line program end to end.
 </Step>
 <Step>
-**[Next steps](./next-steps.mdx)** — the language guide, the standard library, the examples folder, and the online playground.
+**[Language basics](./language-basics)** — then the rest of the language, one page at a time.
 </Step>
 </Steps>
-

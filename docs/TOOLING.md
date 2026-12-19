@@ -60,7 +60,8 @@ enforced by `compiler/tests/nurlfmt_idempotent.sh`.
 ## Documentation examples
 
 Every ```` ```nurl ```` block in `docs/*.md`, `docs/stdlib/*.md`,
-`README.md` and the package READMEs is compiled by
+`README.md`, the package READMEs and the webdocs pages listed in
+`WEBDOCS_PAGES` (`tools/check_doc_examples.py`) is compiled by
 `tools/check_doc_examples.sh` (a CI gate). Readers and agents copy these
 blocks verbatim, so an example that does not build — a missing import,
 an API that has since changed — is a bug in the docs.
