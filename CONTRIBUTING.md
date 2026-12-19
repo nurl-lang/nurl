@@ -107,14 +107,19 @@ The playground and the hosted API live in `nurlapi/`
 
 ## Style
 
-Run **`build/nurlfmt --write`** on changed `.nu` files before pushing. CI
-rejects a tracked `.nu` file outside `bench/` that `nurlfmt --check`
-does not accept. `./build.sh`
-sets `core.hooksPath` to `.githooks`, whose pre-commit hook formats a
-fully staged `.nu` file and re-stages it, and blocks the commit when a
-partially staged file is not canonical (run `build/nurlfmt --write` and stage
-it). The hook skips `bench/`, does nothing while `build/nurlfmt` is not
-built, and `git commit --no-verify` bypasses it once. The format:
+Run **`build/nurlfmt --write <file>`** on changed `.nu` files before
+pushing (`./build.sh` builds `build/nurlfmt`; on Windows, run
+`tools\nurlfmt\build.bat` after `build.bat` and use
+`.\build\nurlfmt.exe --write <file>`). CI rejects a tracked `.nu` file
+outside `bench/` that `nurlfmt --check` does not accept.
+
+`./build.sh` sets `core.hooksPath` to `.githooks`. Its pre-commit hook
+formats a fully staged `.nu` file and re-stages it. A partially staged
+file that is not canonical blocks the commit; the hook does not rewrite
+it, because staging the result would stage the unstaged edits too. Format
+it and stage only the hunks you mean to commit (`git add -p`). The hook
+skips `bench/`, does nothing while `build/nurlfmt` is not built, and
+`git commit --no-verify` bypasses it once. The format:
 [`docs/FORMAT.md`](docs/FORMAT.md).
 
 Conventions the formatter does not enforce:
