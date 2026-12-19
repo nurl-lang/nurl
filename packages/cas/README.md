@@ -96,9 +96,10 @@ cas verify <hash>                    verify a blob, or a manifest and every obje
 ```
 
 Options: `--store DIR` (`-s`), `--output FILE` (`-o`), `--help` (`-h`),
-`--version`. Exit codes: `0` success; `1` an operation failed (a missing operand,
-such as `cas get` without a hash, fails this way); `2` an option error, no
-command, or an unknown command.
+`--version`. Exit codes: `0` success; `1` an operation failed, including a store that
+cannot be opened (checked before the command name) and most missing
+operands (`cas get` without a hash); `2` an option error, no command, or an
+unknown command.
 
 ## API
 
@@ -144,6 +145,8 @@ command, or an unknown command.
 - A snapshot records regular files with their size, not empty directories,
   file modes or symbolic links (a symbolic link is followed).
 - Nothing removes objects that no manifest refers to.
+- `cas checkout <hash>` without a destination writes the tree into the
+  current directory, overwriting files of the same names.
 
 ## Tests
 

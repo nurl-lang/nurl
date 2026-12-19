@@ -80,7 +80,7 @@ Commands. A handler has type `( @ i CliCtx )` and returns the exit code:
 | Call | |
 | --- | --- |
 | `( cli_cmd c name help handler )` | registers a subcommand |
-| `( cli_default c handler )` | registers the default command: it runs on a bare invocation and when the command token matches no subcommand (that token is then `ctx_arg x 0`) |
+| `( cli_default c handler )` | registers the default command: it runs on a bare invocation and when the command token matches no subcommand; `ctx_arg x 0` is then the first parsed positional |
 
 Inside a handler:
 
@@ -125,8 +125,8 @@ standard error and read one line from standard input:
 
 ## Limits
 
-- The command is the first argument that does not start with `-`, chosen
-  before options are parsed, so an option value placed before the command
+- The command is the first non-empty argument that does not start with
+  `-`, chosen before options are parsed, so an option value placed before the command
   is taken as the command: `prog --name Ada hello` routes `Ada`. Put the
   command first (`prog hello --name Ada`).
 - Flags are global; there are no per-command flags.
