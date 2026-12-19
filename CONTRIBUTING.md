@@ -17,7 +17,7 @@ compiler work and tooling are all welcome.
 3. **What happened** — the full stderr, and the LLVM IR if relevant
    (`nurlc <file>` prints it to stdout).
 4. **Your environment** — OS, `nurl --version` (in a source checkout,
-   `./nurl.sh --version`, or `nurl.bat --version` on Windows),
+   `./nurl.sh --version`, or `.\nurl.bat --version` on Windows),
    clang/LLVM version, and
    whether you ran the native toolchain, the wasm build or the playground
    (with the browser, for the playground).
@@ -107,12 +107,12 @@ The playground and the hosted API live in `nurlapi/`
 
 ## Style
 
-Run **`nurlfmt --write`** on changed `.nu` files before pushing. CI
+Run **`build/nurlfmt --write`** on changed `.nu` files before pushing. CI
 rejects a tracked `.nu` file outside `bench/` that `nurlfmt --check`
 does not accept. `./build.sh`
 sets `core.hooksPath` to `.githooks`, whose pre-commit hook formats a
 fully staged `.nu` file and re-stages it, and blocks the commit when a
-partially staged file is not canonical (run `nurlfmt --write` and stage
+partially staged file is not canonical (run `build/nurlfmt --write` and stage
 it). The hook skips `bench/`, does nothing while `build/nurlfmt` is not
 built, and `git commit --no-verify` bypasses it once. The format:
 [`docs/FORMAT.md`](docs/FORMAT.md).
