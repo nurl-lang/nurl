@@ -22273,7 +22273,7 @@ borrows. See docs/MEMORY.md for the model.
   the netpoller so parked waiters wake and the per-fd slot is clean
   before the fd number is reused. The edge-triggered contract — a
   wait may only follow an `EAGAIN` — is documented in
-  [`docs/ASYNC.md`](ASYNC.md), and every stdlib wrapper already has
+  [`docs/ASYNC.md`](docs/ASYNC.md), and every stdlib wrapper already has
   that shape. Non-Linux POSIX keeps the portable `poll(2)` reactor
   thread unchanged; a `kqueue` netpoller is the matching upgrade path.
 
