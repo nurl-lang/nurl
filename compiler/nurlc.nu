@@ -107977,7 +107977,9 @@ unsafe @ __has_dunder s str → b {
 // instance is known when a prefix of it that ends where a `__` begins is a
 // generic struct - `Vec` of `Vec__i64`, and `Geo__Pair` of `Geo__Pair__i`,
 // the template of `( Geo::Pair i )` under an import alias - or when the
-// instance itself is a type in scope. Its first letter is a capital.
+// instance itself is a type in scope (a plain struct of the base's name is
+// not: `( Foo A )` of `: Foo { … }` has no definition either). Its first
+// letter is a capital.
 unsafe @ __check_generic_inst_known i lex i syms s name s ctx i tline i tcol → v {
     : i k ( nurl_str_find name `__` )
     ? <= k 0 { ^ } {}
@@ -107994,11 +107996,17 @@ unsafe @ __check_generic_inst_known i lex i syms s name s ctx i tline i tcol →
     } {}
     : s sv ( nurl_sym_get syms name )
     ? & != 0 ( nurl_str_len sv ) == ( nurl_str_get sv 0 ) 37 { ^ } {}
-    : s bv ( nurl_sym_get syms base )
-    ? & != 0 ( nurl_str_len bv ) == ( nurl_str_get bv 0 ) 37 { ^ } {}
-    : s hint ( __import_hint base T )
+    // (the generic as it was written: `Geo::Piar` behind an import alias,
+    // whose module the library has no file for; else the base, `Box`)
+    : ~ s shown base
+    : ~ s hint ``
+    ? & != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases base ) {
+        : s rest ( nurl_str_slice name + k 2 - - ( nurl_str_len name ) k 2 )
+        : i j ( nurl_str_find rest `__` )
+        = shown ( nurl_str_cat3 base `::` ? < j 0 rest ( nurl_str_slice rest 0 j ) )
+    } { = hint ( __import_hint base T ) }
     : s tail ? != 0 ( nurl_str_len hint ) ( nurl_str_cat ` is declared here.` hint ) ` is declared (a typo, or a missing '$' import?)`
-    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown generic type '( ` base ` … )' in ` ( nurl_str_cat4 ctx ` — no generic struct named '` base ( nurl_str_cat `'` tail ) ) ) )
+    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown generic type '( ` shown ` … )' in ` ( nurl_str_cat4 ctx ` — no generic struct named '` shown ( nurl_str_cat `'` tail ) ) ) )
 }
 
 unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
