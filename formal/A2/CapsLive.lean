@@ -1684,6 +1684,11 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
       cases hc with
       | inl => exact ValCapsInp.int _ w
+  case splitOff y i E t hy hl ht hcan hyF hds hi_expr hof =>
+    cases he with
+    | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
+      have hGood := h _ _ _ _ hy hl (by simp [Rhs.vars]) hT
+      exact hGood.1.node_sub (fun e he => List.mem_of_mem_drop he)
   all_goals first
     | (cases he <;> first
         | exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1
