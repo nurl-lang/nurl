@@ -3321,6 +3321,17 @@ Even when every phase is done, these remain trusted rather than proven
   the other case, on the byte's low eight bits) into a fresh buffer and seal it, every read
   inside the string's length, the string as it was (`B.mapAt_ok`, `B.string_case_refines`,
   `B.string_to_lower_refines`, `B.string_to_upper_refines`).
+  `slice_index_unquoted` (AGORA-1312) answers the first index of a view at or past a number
+  whose byte is the quote, a backslash or a control byte, or -1: the model reads the view's
+  cells from there one at a time, each inside its live block, and stops at the first such byte
+  or at the view's end, and A2 reads the view (live, where it is typed) and binds a number
+  (`B.unqScan_ok`, `B.slice_index_unquoted_refines`). What is proved is the model and its answer;
+  that the library's sixteen-byte `nurl_v128_ldn` scan reads only those cells and answers as the
+  model does is its trusted SIMD contract. `string_from_slice` (AGORA-1312) holds its
+  window into the view's length as `string_substr` holds one into a string's, and copies it into
+  a fresh buffer of exactly its length and the NUL (the packed layout), every read inside the
+  view, the view's block as it was (`B.stringFromCap`, `B.string_from_cap_agree`,
+  `B.string_from_slice_refines`).
   `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
   is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and
   every read of its scans is inside the text's block, at or before its NUL (`B.strToIntM_ok`,

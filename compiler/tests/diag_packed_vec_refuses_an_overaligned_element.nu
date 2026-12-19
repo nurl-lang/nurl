@@ -7,7 +7,7 @@ $ `stdlib/core/vec.nu`
 
 : Lane { v128 x i tag }
 
-unsafe @ scratch → i {
+@ scratch → i {
     : ( Vec Lane ) v ( vec_with_cap_packed [Lane] 4 )
     ^ ( vec_len [Lane] v )
 }

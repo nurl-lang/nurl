@@ -91,8 +91,9 @@ unsafe @ live → i { ^ - ( nurl_alloc_count ) ( nurl_free_count ) }
     ( check `nothing left behind` == ( live ) l0 )
 }
 
-// The constructors themselves, on elements that own something.
-unsafe @ split_strings → v {
+// The constructors themselves, on elements that own something: safe
+// code, as any caller of theirs is (AGORA-1312).
+@ split_strings → v {
     : ( Vec String ) v ( vec_new [String] )
     : ~ i k 0
     ~ < k 5 {

@@ -477,6 +477,7 @@ $ `stdlib/core/mem.nu`
 : i ETM_OWNING 1
 : i ETM_OWNS_HANDLE 2
 : i ETM_VIEW_CAPABLE 3
+: i ETM_REACHES_HANDLE 4  // __et_reaches_handle (AGORA-1364)
 : i ET_NONE -1  // no type known
 : i ET_NUM -2  // a number nothing lists (a String's byte)
 : ~ i g_eng_dbg 0  // 1: the engine names each function on stderr as it reads it (`--engine-trace`)
@@ -4476,6 +4477,10 @@ unsafe @ note_unsafe_item s pos s what → v {
 // raw code (docs/MEMORY.md §6.4), not every function its files hold.
 : ~ i g_lib_safe 0
 : ~ i g_libraw_memo 0  // (AGORA-1332) a standard-library function's raw answer, by its name: `0` safe code, `1` raw memory (__priv_helper_safe)
+: ~ i g_privsafe_depth 0  // (AGORA-1312) __priv_helper_safe's reads under way, one inside another
+: ~ i g_privsafe_assumed 0  // …1 once one of them took a helper still being read for safe (`2` in g_libraw_memo)
+: ~ i g_privsafe_tab 0  // …the helpers they answered safe, by their order ("0", "1", …): withdrawn if an assumption fails
+: ~ i g_privsafe_n 0  // …how many
 : ~ i g_privglob 0  // a trusted file's mutable globals, by name, as the signature scan meets them: __lib_body_raw takes one not compiled yet - whether it owns what it holds is not known - for raw, while __priv_helper_safe reads a helper ahead of its compilation (g_libraw_early; AGORA-1353)
 : ~ b g_libraw_early F  // 1 while __priv_helper_safe reads a helper's body off its source, ahead of its compilation
 : ~ i g_privsrc 0  // (AGORA-1327) a trusted file's file-private functions' sources, by mangled name, as the signature scan meets them (`__src`, `__line`, `__file`, `__lexfile`, as g_lazy keeps them): __priv_helper_safe reads one a caller earlier in its file asks about before it is compiled
@@ -14461,6 +14466,59 @@ unsafe @ eng_keep_fn → v {
     ( __et_asked was )
     ( __et_memo_put t ETM_VIEW_CAPABLE r )
     ^ r
+}
+
+// Has a value of type `t` no room for anything it could hold of another
+// value - no view, no borrowed handle, and no handle (an Arc, a Channel)
+// whose copies reach a payload shared with it? Then a part of this type
+// holds nothing of what a parameter or an argument holds (AGORA-1364).
+@ et_held_roomless i t → b {
+    ? == t ET_NONE { ^ F } {}
+    ? ( et_view_capable t ) { ^ F } {}
+    : i was ( __et_ask )
+    : b r ! ( __et_reaches_handle t )
+    ( __et_asked was )
+    ^ r
+}
+
+// (A named type's answer is kept once it is the answer asked from outside,
+// as __et_view_capable keeps its own: each named type is walked once per
+// question, not once per path to it - a struct of eight Boxes of the type
+// before it, eight deep, was 8^8 walks.)
+@ __et_reaches_handle i t → b {
+    ? | < t 0 ( et_scalar t ) { ^ F } {}
+    : i kind ( et_kind t )
+    ? | | | == kind EK_VEC == kind EK_BOX == kind EK_OPT == kind EK_SLICE { ^ ( __et_reaches_handle ( et_at t ET_E1 ) ) } {}
+    ? == kind EK_RES { ^ | ( __et_reaches_handle ( et_at t ET_E1 ) ) ( __et_reaches_handle ( et_at t ET_E2 ) ) } {}
+    ? | != kind EK_NAMED ( __et_in_seen t ) { ^ F } {}
+    ? ( et_flag t ETF_HANDLE ) { ^ T } {}
+    : i have ( __et_memo_get t ETM_REACHES_HANDLE )
+    ? >= have 0 { ^ == have 1 } {}
+    : i was ( __et_low_open )
+    : i d ( wv_len g_et_seen )
+    : b r ( __et_reaches_handle_named t )
+    ( __et_low_close t ETM_REACHES_HANDLE d was r )
+    ^ r
+}
+
+@ __et_reaches_handle_named i t → b {
+    ( wv_push g_et_seen t )
+    : ~ b any F
+    ? ( et_flag t ETF_STRUCT ) {
+        : ~ i k 0
+        ~ & ! any < k ( et_at t ET_F_N ) { ? ( __et_reaches_handle ( et_field_ty t k ) ) { = any T } {} = k + k 1 }
+    } {}
+    ? ( et_flag t ETF_ENUM ) {
+        : ~ i v 0
+        ~ & ! any < v ( et_at t ET_V_N ) {
+            : i at ( __et_variant_at t v )
+            : ~ i q 0
+            ~ & ! any < q ( wv_at g_et_w + at 1 ) { ? ( __et_reaches_handle ( et_of ( wv_at g_et_w + + at 2 q ) ) ) { = any T } {} = q + q 1 }
+            = v + v 1
+        }
+    } {}
+    ( wv_pop g_et_seen )
+    ^ any
 }
 
 // Does releasing a value of this type run a destructor that may read the
@@ -24777,8 +24835,13 @@ unsafe @ eng_byte s w i k → i {
                 = held ( sq_union held ( held_root ( captured_held ( av_held av ) ) dpath ) )
             } {
                 ? == kind LK_HELD {
-                    // (a closure the result keeps copies in what it can)
-                    = held ( sq_union held ( held_root ( __closure_owned_at ( held_sub ( av_held av ) rpath ) dpath F ) dpath ) )
+                    // (a closure the result keeps copies in what it can;
+                    // a part of the result whose type has nowhere to keep a
+                    // view or a borrowed handle holds none of what the
+                    // argument holds - vec_pop's `#T0 0 * held` of a Vec of
+                    // Trees, AGORA-1364)
+                    : b roomless & have_dest ( et_held_roomless ( eng_ty_at ( fv_ty dest ) dpath ) )
+                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_sub ( av_held av ) rpath ) dpath F ) dpath ) ) } {}
                     ? & & & == rpath 0 == dpath 0 == ( av_own av ) OW_L have_dest {
                         ? ( et_is_view ( fv_ty dest ) ) {
                             // a copy of a view is that view
@@ -30548,7 +30611,12 @@ unsafe @ eng_byte s w i k → i {
         ~ < k ( sq_len held ) {
             : i he ( sq_at held k )
             : i pl ( param_loan ( he_loan he ) )
-            ? >= pl 0 {
+            // (…not what a parameter holds, at a part of the result whose
+            // type has nowhere to keep a view or a borrowed handle: a Tree
+            // popped from a Vec of a parameter that also holds a view, in
+            // a field beside it, holds none of it - AGORA-1364)
+            : b roomless & & >= pl 0 | == ( tp_at pl 3 2 ) LK_HELD == ( tp_at pl 3 2 ) LK_HELDIN ( et_held_roomless ( eng_ty_at g_f_ret ( he_path he ) ) )
+            ? & >= pl 0 ! roomless {
                 = rholds ( sq_add rholds ( tp4 ( ep_take ( he_path he ) 3 ) ( tp_at pl 3 0 ) ( tp_at pl 3 1 ) ( tp_at pl 3 2 ) ) )
             } {}
             = k + k 1
@@ -66316,8 +66384,89 @@ unsafe @ bck_core_file_name s path → s {
     : ~ s pend ``
     // (…and for a block, `. { x } f`: `depth:count` words for the braces.)
     : ~ s pendb ``
+    // (AGORA-1312: the struct type a name was declared with - a parameter,
+    // `inout JsonParser p`, or a binding, `: ~ JsonParser p …` - by its
+    // name; `. p pos` then reads that struct's field, sealed or not, not
+    // whichever library struct has a field so named. `kobj`: the struct
+    // of the object of the field read under way, `` if not known.)
+    // A name the body binds again takes the type it is bound with: a
+    // plain struct's name where the binding spells one, `: ~ JsonParser p
+    // …`, and none (the field read is then judged by its name, as before)
+    // for any other type - `: ( Box u ) p`, `: *P p`, `: !A B p` - and for
+    // a payload, a closure's parameter or a loop's element: `T p →`,
+    // `\ i p →`, `~ p ps`. (`bst`: 1 reading a binding's type, `bneed`
+    // types still to read; 2 inside its parentheses, opened at `bdepth`;
+    // 3 its name next. `recent`: the names with an entry met since the
+    // last brace or arrow - an arrow binds them.)
+    : ~ i vty 0
+    : ~ s pv ``
+    : ~ i prev2 TT_EOF
+    : ~ s kobj ``
+    : ~ i bst 0
+    : ~ i bneed 0
+    : ~ i bdepth 0
+    : ~ b bplain T
+    : ~ s bty ``
+    : ~ b loopv F
+    : ~ s recent ``
     ~ & ! raw != ( nurl_lex_type lex ) TT_EOF {
         : i tt ( nurl_lex_type lex )
+        : s tv ? == tt TT_IDENT ( nurl_str_cat ( nurl_lex_val lex ) `` ) ``
+        ? ! inbody {
+            // (`Type name` in the signature: a parameter)
+            ? & == tt TT_IDENT == prev TT_IDENT {
+                ? == vty 0 { = vty ( nurl_sym_new ) } {}
+                ( nurl_sym_def vty tv pv )
+            } {}
+        } {
+            ? == bst 0 {
+                ? == tt TT_COLON { = bst 1 = bneed 1 = bplain T = bty `` } {}
+            } {
+                ? == bst 1 {
+                    ? == tt TT_TILDE {} {
+                        ? | == tt TT_STAR == tt TT_QUEST { = bplain F } {
+                            ? == tt TT_BANG { = bplain F = bneed + bneed 1 } {
+                                ? == tt TT_LPAREN { = bplain F = bdepth pd = bst 2 } {
+                                    ? | == tt TT_IDENT == tt TT_TYPE_KW {
+                                        ? & == tt TT_IDENT bplain { = bty tv } { = bplain F }
+                                        = bneed - bneed 1
+                                        ? <= bneed 0 { = bst 3 } {}
+                                    } { = bst 0 }
+                                }
+                            }
+                        }
+                    }
+                } {
+                    ? == bst 2 {
+                        ? & == tt TT_RPAREN == pd + bdepth 1 {
+                            = bneed - bneed 1
+                            = bst ? <= bneed 0 3 1
+                        } {}
+                    } {
+                        // (bst 3: the binding's name)
+                        ? == tt TT_IDENT {
+                            ? & bplain != 0 ( nurl_str_len bty ) {
+                                ? == vty 0 { = vty ( nurl_sym_new ) } {}
+                                ( nurl_sym_def vty tv bty )
+                            } { ? != vty 0 { ( nurl_sym_def vty tv `` ) } {} }
+                        } {}
+                        = bst 0
+                    }
+                }
+            }
+            ? != vty 0 {
+                ? & == tt TT_IDENT loopv { ( nurl_sym_def vty tv `` ) } {}
+                = loopv & & == tt TT_TILDE == bst 0 != prev TT_COLON
+                ? & == tt TT_IDENT != 0 ( nurl_str_len ( nurl_sym_get vty tv ) ) { = recent ( nurl_str_cat3 recent ` ` tv ) } {}
+                ? | == tt TT_LBRACE == tt TT_RBRACE { = recent `` } {}
+                ? == tt TT_ARROW {
+                    ~ != 0 ( nurl_str_len recent ) {
+                        ( nurl_sym_def vty ( str_first_word recent ) `` )
+                        = recent ( str_skip_word recent )
+                    }
+                } {}
+            } {}
+        }
         ? == tt TT_UNSAFE { = raw T } {}
         ? == tt TT_LBRACE { = depth + depth 1 = inbody T } {}
         ? == tt TT_RBRACE { = depth - depth 1 } {}
@@ -66327,7 +66476,7 @@ unsafe @ bck_core_file_name s path → s {
             : i c ( nurl_str_find top `:` )
             ? == ( nurl_str_to_int ( nurl_str_slice top 0 c ) ) depth {
                 = pendb ( str_skip_word pendb )
-                = prev tt
+                = prev2 prev = prev tt = pv tv
                 ( nurl_lex_advance lex )
                 = nf ( nurl_str_to_int ( nurl_str_slice top + c 1 - - ( nurl_str_len top ) c 1 ) )
                 continue
@@ -66349,12 +66498,19 @@ unsafe @ bck_core_file_name s path → s {
         ? > nf 0 {
             ? == tt TT_IDENT {
                 : ~ s ss ( nurl_sym_get g_lib_fields ( nurl_lex_val lex ) )
+                // (a field of the object's own declared struct: raw where
+                // that struct is sealed, whatever else has the name)
+                ? & != 0 ( nurl_str_len kobj ) != 0 ( nurl_sym_len syms ( nurl_str_cat4 kobj `__` ( nurl_lex_val lex ) `__idx` ) ) {
+                    ? ( __ty_sealed ( nurl_str_cat `%` kobj ) ) { = raw T } {}
+                    = ss ``
+                } {}
+                = kobj ``
                 ~ & ! raw != 0 ( nurl_str_len ss ) {
                     : s sn ( str_first_word ss ) = ss ( str_skip_word ss )
                     ? | == ( nurl_str_get sn 0 ) 91 ( __ty_sealed ( nurl_str_cat `%` sn ) ) { = raw T } {}
                 }
                 = nf - nf 1
-                = prev tt
+                = prev2 prev = prev tt = pv tv
                 ( nurl_lex_advance lex )
                 continue
             } {}
@@ -66362,7 +66518,7 @@ unsafe @ bck_core_file_name s path → s {
             // follows it is still read.)
             ? == tt TT_INT {
                 = nf - nf 1
-                = prev tt
+                = prev2 prev = prev tt = pv tv
                 ( nurl_lex_advance lex )
                 continue
             } {}
@@ -66376,7 +66532,7 @@ unsafe @ bck_core_file_name s path → s {
                 : i c ( nurl_str_find top `:` )
                 ? == ( nurl_str_to_int ( nurl_str_slice top 0 c ) ) pd {
                     = pend ( str_skip_word pend )
-                    = prev tt
+                    = prev2 prev = prev tt = pv tv
                     ( nurl_lex_advance lex )
                     = nf ( nurl_str_to_int ( nurl_str_slice top + c 1 - - ( nurl_str_len top ) c 1 ) )
                     continue
@@ -66402,7 +66558,7 @@ unsafe @ bck_core_file_name s path → s {
                     ? | | == pt TT_TYPE_KW == pt TT_AT & == pt TT_IDENT ( __lib_type_word ( nurl_lex_peek_val lex ) syms ) { = raw T } {}
                 } {}
             } {}
-            = prev tt
+            = prev2 prev = prev tt = pv tv
             continue
         } {}
         ? & & == tt TT_DOT inbody != 0 g_lib_fields {
@@ -66415,6 +66571,7 @@ unsafe @ bck_core_file_name s path → s {
                 // (The object itself may be a global that owns what it
                 // holds, as anywhere else.)
                 ? & == ( nurl_lex_type lex ) TT_IDENT != 0 ( nurl_sym_len2 syms ( nurl_lex_val lex ) `__ownglobal` ) { = raw T } {}
+                = kobj ? & == nd 1 != vty 0 ( nurl_sym_get vty ( nurl_lex_val lex ) ) ``
                 ( nurl_lex_advance lex )
                 = nf nd
             } {
@@ -66428,13 +66585,13 @@ unsafe @ bck_core_file_name s path → s {
                     = pendb ? == 0 ( nurl_str_len pendb ) w ( nurl_str_cat3 w ` ` pendb )
                 } {}
             }
-            = prev TT_DOT
+            = prev2 prev = prev TT_DOT
             continue
         } {}
         ? == tt TT_HASH {
             ( nurl_lex_advance lex )
             ? | != ( nurl_lex_type lex ) TT_TYPE_KW ! ( str_contains_word `i i8 i16 i32 i64 u u8 u16 u32 u64 f f32 f64 b` ( nurl_lex_val lex ) ) { = raw T } {}
-            = prev tt
+            = prev2 prev = prev tt = pv tv
             continue
         } {}
         ? == tt TT_AT {
@@ -66450,7 +66607,7 @@ unsafe @ bck_core_file_name s path → s {
                     ? ( bck_trusted_file ( nurl_sym_get2 g_generic_struct_syms ( nurl_lex_peek_val lex ) `__sfile` ) ) { = raw T } {}
                 } {}
             }
-            = prev tt
+            = prev2 prev = prev tt = pv tv
             continue
         } {}
         ? & == tt TT_LPAREN == ( nurl_lex_peek_type lex ) TT_IDENT {
@@ -66473,7 +66630,7 @@ unsafe @ bck_core_file_name s path → s {
                 } {}
             }
         } {}
-        = prev tt
+        = prev2 prev = prev tt = pv tv
         ( nurl_lex_advance lex )
     }
     = g_raw_probe probe0
@@ -111223,8 +111380,14 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // compilation (g_libraw_memo, gen_fn_decl_concrete), or, for one stored
 // to be compiled lazily or not compiled yet, off its stored source
 // (g_lazy, or the signature scan's g_privsrc), once. Anything else — a
-// generic instance, one whose answer is being read (a helper that calls
-// itself) — is raw, as before.
+// generic instance — is raw, as before. (AGORA-1312) A helper whose
+// answer is being read (one that calls itself, or a group of helpers that
+// call each other: a recursive descent parser's) is taken for safe code
+// while it is read: the answer is the greatest one, each helper of the
+// group safe unless a token of its own is raw. Should one of them turn
+// out raw after another was so taken, every answer given since the
+// outermost read began is withdrawn (g_privsafe_tab) and read again,
+// against the raw one's answer, final.
 // (AGORA-1327) Keep the source of `fname`, a trusted file's file-private
 // function, as gen_fn_decl_or_lazy keeps a lazy one's: from `here` (past
 // its name, on `line`) to where the signature scan, which has just stepped
@@ -111255,14 +111418,19 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     ? & != 0 g_raw_fns != 0 ( nurl_sym_len g_raw_fns mn ) { ^ F } {}
     ? == g_libraw_memo 0 { = g_libraw_memo ( nurl_sym_new ) } {}
     : s hit ( nurl_sym_get g_libraw_memo mn )
+    ? ( seq hit `2` ) {
+        = g_privsafe_assumed 1
+        ^ T
+    } {}
     ? != 0 ( nurl_str_len hit ) { ^ ( seq hit `0` ) } {}
     // (its stored source: a lazy one's, else the signature scan's, which
     // has every one of a trusted file, wherever it lies in the file —
     // AGORA-1327)
     : b inlazy & != 0 g_lazy != 0 ( nurl_sym_len2 g_lazy mn `__src` )
     ? & ! inlazy | == g_privsrc 0 == 0 ( nurl_sym_len g_privsrc mn ) { ^ F } {}
-    // (raw while it is read: a call back into it reads `1`)
-    ( nurl_sym_def g_libraw_memo mn `1` )
+    // (being read: a call back into it reads `2`, safe for now)
+    ( nurl_sym_def g_libraw_memo mn `2` )
+    = g_privsafe_depth + g_privsafe_depth 1
     : ~ s src ``
     : ~ s sfile ``
     : ~ s lfile ``
@@ -111292,7 +111460,32 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     ( nurl_lex_free lx )
     ( vis_set_current_src_file saved_sf )
     ( nurl_sym_def g_libraw_memo mn ? raw `1` `0` )
+    ? raw {
+        // (an answer that took a helper for safe may have taken this one:
+        // each given since the outermost read began is read again)
+        ? != 0 g_privsafe_assumed { ( __privsafe_withdraw ) } {}
+    } {
+        ? == g_privsafe_tab 0 { = g_privsafe_tab ( nurl_sym_new ) } {}
+        ( nurl_sym_def g_privsafe_tab ( nurl_str_int g_privsafe_n ) mn )
+        = g_privsafe_n + g_privsafe_n 1
+    }
+    = g_privsafe_depth - g_privsafe_depth 1
+    ? == 0 g_privsafe_depth {
+        = g_privsafe_assumed 0
+        = g_privsafe_n 0
+    } {}
     ^ ! raw
+}
+
+// (AGORA-1312) Withdraw the safe answers __priv_helper_safe gave since its
+// outermost read began: each is read again when next asked.
+@ __privsafe_withdraw → v {
+    : ~ i k 0
+    ~ < k g_privsafe_n {
+        ( nurl_sym_def g_libraw_memo ( nurl_sym_get g_privsafe_tab ( nurl_str_int k ) ) `` )
+        = k + k 1
+    }
+    = g_privsafe_n 0
 }
 
 @ __lazy_eligible s fname → b {

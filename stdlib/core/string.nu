@@ -584,6 +584,29 @@ raw @ string_stash i kind sink String str i max → v {
     ^ @ String { pack }
 }
 
+// The bytes of a window of a byte view, as a fresh owned String in the
+// packed layout (`string_from_bytes_packed`: one allocation): the bytes
+// `[from, from + n)` of `s`, the window held inside the view as
+// `string_substr` holds it inside a string (`from` clamped to `[0, len]`,
+// `n` to `[0, len - from]`). A parser's token copied out of the buffer it
+// reads, with no raw pointer in the caller (AGORA-1312).
+inline @ string_from_slice ( Slice u ) s i from i n → String {
+    : i slen ( slice_len [u] s )
+    // The window inside the view, as most are: two unsigned compares (a
+    // negative `from` or `n` is past every length), and the copy.
+    ? & <= # u64 from # u64 slen <= # u64 n # u64 - slen from {
+        ^ ( string_from_bytes_packed # *u + # i ( slice_data [u] s ) from n )
+    } {}
+    : ~ i start from
+    ? < start 0 { = start 0 } {}
+    ? > start slen { = start slen } {}
+    : ~ i k n
+    ? < k 0 { = k 0 } {}
+    // Against the room left: `start + k` wraps for a length near i64 max.
+    ? > k - slen start { = k - slen start } {}
+    ^ ( string_from_bytes_packed # *u + # i ( slice_data [u] s ) start k )
+}
+
 // Deep copy of `str` into a fresh owned String. The two Strings share
 // no storage — mutating or freeing one never affects the other. Embedded
 // NUL bytes in [0, len) are preserved verbatim.

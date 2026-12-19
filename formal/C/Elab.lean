@@ -1445,6 +1445,9 @@ example : stringEqB = bytesOf "string_eq" ∧ stringPushIntB = bytesOf "string_p
 /-- (AGORA-1187) `string_substr`. -/
 def stringSubstrB : List Nat := [115, 116, 114, 105, 110, 103, 95, 115, 117, 98, 115, 116, 114]
 example : stringSubstrB = bytesOf "string_substr" := by decide +kernel
+/-- (AGORA-1312) `string_from_slice`. -/
+def stringFromSliceB : List Nat := [115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 109, 95, 115, 108, 105, 99, 101]
+example : stringFromSliceB = bytesOf "string_from_slice" := by decide +kernel
 /-- (AGORA-1187) `string_to_lower`, `string_to_upper`. -/
 def stringToLowerB : List Nat := [115, 116, 114, 105, 110, 103, 95, 116, 111, 95, 108, 111, 119, 101, 114]
 def stringToUpperB : List Nat := [115, 116, 114, 105, 110, 103, 95, 116, 111, 95, 117, 112, 112, 101, 114]
@@ -1460,6 +1463,10 @@ def printlnB : List Nat := [110, 117, 114, 108, 95, 112, 114, 105, 110, 116, 108
 def sliceFromVecB : List Nat := [115, 108, 105, 99, 101, 95, 102, 114, 111, 109, 95, 118, 101, 99, 95, 95]
 def sliceLenB : List Nat := [115, 108, 105, 99, 101, 95, 108, 101, 110, 95, 95]
 def sliceByteB : List Nat := [115, 108, 105, 99, 101, 95, 98, 121, 116, 101]
+/-- (AGORA-1312) `slice_index_unquoted`. -/
+def sliceIndexUnquotedB : List Nat := [115, 108, 105, 99, 101, 95, 105, 110, 100, 101, 120, 95, 117, 110,
+  113, 117, 111, 116, 101, 100]
+example : sliceIndexUnquotedB = bytesOf "slice_index_unquoted" := by decide +kernel
 /-- (AGORA-1187) `slice_of_str`. -/
 def sliceOfStrB : List Nat := [115, 108, 105, 99, 101, 95, 111, 102, 95, 115, 116, 114]
 example : sliceOfStrB = bytesOf "slice_of_str" := by decide +kernel
@@ -1614,9 +1621,9 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     strdupB, eprintIntB, eprintlnIntB, freeCountB, allocCountB, strFloatB, argvGetB, argvCountB, readFileB, readLineB,
     isNanB, isInfB, strGetB], []),
   (0x69727473, [stringDataB, stringFromB, stringLenB, stringPushStrB, stringPushCharB, stringFreeB,
-    stringNewB, stringWithCapB, stringEqB, stringPushIntB, stringGetB, stringSubstrB,
+    stringNewB, stringWithCapB, stringEqB, stringPushIntB, stringGetB, stringSubstrB, stringFromSliceB,
     stringToLowerB, stringToUpperB], []),
-  (0x63696c73, [sliceByteB, sliceOfStrB], [sliceFromVecB, sliceLenB]),
+  (0x63696c73, [sliceByteB, sliceOfStrB, sliceIndexUnquotedB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
   (0x6e616843, [], [chanShareB]),
   (0x65726874, [threadJoinB, threadSpawnB], []),
@@ -1648,8 +1655,8 @@ example : intrinsicExact = [
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
     "nurl_free_count", "nurl_alloc_count", "nurl_str_float", "nurl_argv_get", "nurl_argv_count", "nurl_read_file", "nurl_read_line", "nurl_is_nan", "nurl_is_inf", "nurl_str_get", "string_data", "string_from", "string_len",
     "string_push_str", "string_push_char", "string_free", "string_new", "string_with_cap", "string_eq",
-    "string_push_int", "string_get", "string_substr", "string_to_lower",
-    "string_to_upper", "slice_byte", "slice_of_str", "thread_join", "thread_spawn_owned",
+    "string_push_int", "string_get", "string_substr", "string_from_slice", "string_to_lower",
+    "string_to_upper", "slice_byte", "slice_of_str", "slice_index_unquoted", "thread_join", "thread_spawn_owned",
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
     "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
@@ -4874,7 +4881,7 @@ def readsWrap (c : Ctx) : List W → Stmt → M (List (Nat × Rhs) × Stmt)
 /-- (AGORA-1298) The calls that make a fresh buffer besides `string_from`
     and `vec_new__…`: `string_new`, `string_with_cap`, (AGORA-1187)
     `string_substr`, `string_to_lower`, `string_to_upper` (`stringNewB`,
-    `stringWithCapB`, `stringSubstrB`, `stringToLowerB`, `stringToUpperB`,
+    `stringWithCapB`, `stringSubstrB`, `stringFromSliceB`, `stringToLowerB`, `stringToUpperB`,
     with the string calls above), `vec_with_cap__…`. -/
 example : stringNewB = bytesOf "string_new" ∧ stringWithCapB = bytesOf "string_with_cap" ∧
     vecWithCapB = bytesOf "vec_with_cap__" := by decide +kernel
@@ -4931,7 +4938,8 @@ def ownFreshCore (prog : List CoreFn) (tops : List (List W)) (clo : Bool) (np : 
             lets.length == 1 && body.all assignOk && lets.any fun l => match l with
               | _ :: _ :: w2 :: f :: _ =>
                 (w2 == kCall && (wordOf f == stringFromB || wordOf f == stringNewB || wordOf f == stringWithCapB ||
-                  wordOf f == stringSubstrB || wordOf f == stringToLowerB || wordOf f == stringToUpperB ||
+                  wordOf f == stringSubstrB || wordOf f == stringFromSliceB || wordOf f == stringToLowerB ||
+                  wordOf f == stringToUpperB ||
                   prefixN vecNewB (wordOf f) || prefixN vecWithCapB (wordOf f) || ownedCallB prog tops f)) ||
                 (w2 == kUse && match vref f with
                   | some j => (lastVar rvars j).map (·.2.1) == some 2 && ownFreshCore prog tops clo np sum rvars body d' j
@@ -5379,6 +5387,19 @@ def intrStringP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest
         let (p0, st) ← readsWrap c [o0] (anyS x0 rest)
         pure (p0, wrapPre pre st)
     | _ => M.fail
+  else if fb == stringFromSliceB then
+    -- (AGORA-1312) a window of a view copied into a fresh string: its two
+    -- numbers' operands read first (a field's projection, checked live:
+    -- `operandP`), then a fresh buffer bound as `string_from`'s, the view
+    -- read before it, checked live (`B.string_from_slice_refines`)
+    match ops with
+    | [o0, o1, o2] => do
+        let x ← xfS x0
+        let (p1, _) ← operandP c o1
+        let (p2, _) ← operandP c o2
+        let (p0, st) ← readsWrap c [o0] (newS c x .int rest)
+        pure (p0, wrapPre (p1 ++ p2) st)
+    | _ => M.fail
   else if fb == stringSubstrB then
     -- (AGORA-1187) a window of a string copied into a fresh one: its two
     -- numbers' operands read first (a field's projection, checked live:
@@ -5443,6 +5464,19 @@ def intrSliceP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest 
         let (pre, _) ← operandP c o1
         let (p0, st) ← readsWrap c [o0] (anyS x0 rest)
         pure (p0, wrapPre pre st)
+    | _ => M.fail
+  else if fb == sliceIndexUnquotedB then
+    -- (AGORA-1312) the first index of the view at or past a number holding
+    -- a quote, a backslash or a control byte, or -1: as `slice_byte`'s, the
+    -- two numbers' operands read first (a field's projection, checked live:
+    -- `operandP`), then the view's read, checked live, then a number the
+    -- model does not track (`B.slice_index_unquoted_refines`)
+    match ops with
+    | [o0, o1, o2] => do
+        let (p1, _) ← operandP c o1
+        let (p2, _) ← operandP c o2
+        let (p0, st) ← readsWrap c [o0] (anyS x0 rest)
+        pure (p0, wrapPre (p1 ++ p2) st)
     | _ => M.fail
   else if fb == sliceOfStrB then
     -- (AGORA-1187) the text's view, measured: a copy of a view argument;
