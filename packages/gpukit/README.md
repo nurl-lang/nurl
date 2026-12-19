@@ -167,10 +167,11 @@ linear layers produce.
 On the CPU backend, `gkd_matmul`, `gkd_bmm` and `gkd_gemm` without transB
 run a register-tiled kernel (one thread owns an 8 × 32 block of C). On
 CUDA, `gkd_bmm` and `gkd_gemm` run a shared-memory tiled kernel with a
-register tile when m ≥ 16, n ≥ 32 and k ≥ 16 (a 128 × 64 tile for large
-m); when the tile does not apply and k ≥ 128, `gkd_gemm` runs a kernel
-with one block per output.
-Other cases, and CUDA `gkd_matmul`, use one thread per output.
+register tile when m ≥ 16, n ≥ 32 and k ≥ 16: a 64 × 64 tile, or for
+`gkd_gemm` with m ≥ 512 and a grid of at least 128 tiles a 128 × 64 one.
+When the tile does not apply and k ≥ 128, `gkd_gemm` runs a kernel with
+one block per output. Other cases, and CUDA `gkd_matmul`, use one thread
+per output.
 
 ## Memory
 
