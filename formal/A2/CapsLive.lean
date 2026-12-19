@@ -1860,6 +1860,15 @@ theorem RhsT.frameCapsSt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
     refine FrameCaps.set h (fun V e => ?_)
     cases e
     exact ⟨ValCapsInp.inl0, fun c hc => by cases hc with | inl hs => cases hs⟩
+  case splitOff =>
+    rename_i y idx t_eval c0 d0 k es hT haC haD hn
+    have hyD := hD y (by simp [Rhs.vars])
+    have hT' := (h _ _ _ hyD hT).1
+    refine FrameCaps.set h (fun V e => ?_)
+    cases e
+    refine ⟨hT'.shrink (es' := es.take k) (fun e he => List.mem_of_mem_take he), fun c hc => ?_⟩
+    cases hc with
+    | child he hs => exact (h _ _ _ hyD hT).2 c (Sub.child (List.mem_of_mem_take he) hs)
   all_goals first
     | exact h
     | exact h.set_none _ _
