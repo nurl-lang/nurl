@@ -103934,6 +103934,12 @@ unsafe @ str_has_index s list i k → b {
 // take part in the precision rule; every other load keeps today's
 // behaviour.
 @ __io_tracked i syms s name → b {
+    // Memory restriction (AGORA-1359): only CLOSURE-typed names are
+    // tracked — the precision rule exists for closure parameters and
+    // their local copies, the only invoke-only words any consumer
+    // reads (nurl-cert's closure-typed-param branch, compiler env
+    // reclamation). Every other name keeps today's hard value-read.
+    ? ! ( __is_closure_ty ( nurl_sym_get syms name ) ) { ^ F } {}
     ? >= ( nurl_sym_word_index syms `__fn_param_names__` name ) 0 { ^ T } {}
     ^ ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name )
 }
@@ -104068,20 +104074,27 @@ unsafe @ str_has_index s list i k → b {
     ^ T
 }
 
-// The invoke-only set of `fname`, computed from its saved records
-// (AGORA-1359). A parameter is invoke-only when no unexcused value-read
-// event names it, no copy of it carries one, and every capture of it (or
-// of a copy) into an inline literal resolves (__io_cap_ok). An event
+// The invoke-only set of `fname` (AGORA-1359). `pend` off reads the
+// function's own scope records (the body just ended); `pend` on reads
+// the copies __io_save kept for the module-end fixpoint. A
+// CLOSURE-typed parameter takes the precision rule: it is invoke-only
+// when no unexcused value-read event names it, no copy of it carries
+// one, and every capture of it (or of a copy) into an inline literal
+// resolves (__io_cap_ok). Any OTHER parameter keeps the pre-AGORA-1359
+// computation — the old value-read list — so its summary is unchanged
+// and no records are kept for it (memory restriction). An event
 // `name@arg<C>,<idx>` is excused when the destination only invokes; a
-// `name@load` event never is. `allow_recover` is off for the per-function
-// computation and on for the module-end fixpoint (__io_dst_ok).
-@ __io_compute i syms s fname b allow_recover → s {
-    : s ev ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioev##` fname ) )
-    : s co ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioco##` fname ) )
-    : s ca ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioca##` fname ) )
-    : s lf ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolf##` fname ) )
-    : s lu ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolu##` fname ) )
-    : s pn ( nurl_sym_get g_pending_impl ( nurl_str_cat `iopn##` fname ) )
+// `name@load` event never is. `allow_recover` is off for the
+// per-function computation and on for the module-end fixpoint
+// (__io_dst_ok).
+@ __io_compute i syms s fname b pend b allow_recover → s {
+    : s ev ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioev##` fname ) ) ( nurl_sym_get syms `__fn_io_events__` )
+    : s co ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioco##` fname ) ) ( nurl_sym_get syms `__fn_io_copies__` )
+    : s ca ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioca##` fname ) ) ( nurl_sym_get syms `__fn_io_caps__` )
+    : s lf ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolf##` fname ) ) ( nurl_sym_get syms `__fn_io_litfate__` )
+    : s lu ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iolu##` fname ) ) ( nurl_sym_get syms `__fn_io_lituse__` )
+    : s pn ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iopn##` fname ) ) ( nurl_sym_get syms `__fn_param_names__` )
+    : s vr ? pend ( nurl_sym_get g_pending_impl ( nurl_str_cat `iovr##` fname ) ) ( nurl_sym_get syms `__fn_param_valueread__` )
     // Names with an unexcused value-read.
     : ~ s hard ``
     : ~ s rest ( nurl_str_cat ev `` )
@@ -104126,41 +104139,81 @@ unsafe @ str_has_index s list i k → b {
             } {}
         } {}
     }
-    // The set: parameters neither read nor reached by a bad copy or capture.
+    // Closure-typed parameter indices: only they take the precision
+    // rule; every other parameter is computed from the old value-read
+    // list (vr). At the fixpoint the indices are the saved iocl## record.
+    : ~ s cl ``
+    ? pend { = cl ( nurl_sym_get g_pending_impl ( nurl_str_cat `iocl##` fname ) ) } {
+        : ~ s nrest ( nurl_str_cat pn `` )
+        : ~ i cidx 0
+        ~ != 0 ( nurl_str_len nrest ) {
+            : s cp ( str_first_word nrest ) = nrest ( str_skip_word nrest )
+            ? ( __is_closure_ty ( nurl_sym_get syms cp ) ) { = cl ( __word_add cl ( nurl_str_int cidx ) ) } {}
+            = cidx + cidx 1
+        }
+    }
+    // The set: closure-typed parameters neither read nor reached by a
+    // bad copy or capture, plus every other parameter the old value-read
+    // list never names.
     : ~ s names ( nurl_str_cat pn `` )
     : ~ i idx 0
     : ~ s set ``
     ~ != 0 ( nurl_str_len names ) {
         : s p ( str_first_word names ) = names ( str_skip_word names )
-        ? & ! ( str_contains_word hard p ) ! ( str_contains_word bad p ) {
-            : s iw ( nurl_str_int idx )
-            = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat iw `` ) ( nurl_str_cat3 set ` ` iw )
-        } {}
+        : s iw ( nurl_str_int idx )
+        ? ( str_contains_word cl iw ) {
+            ? & ! ( str_contains_word hard p ) ! ( str_contains_word bad p ) {
+                = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat iw `` ) ( nurl_str_cat3 set ` ` iw )
+            } {}
+        } {
+            ? ! ( str_contains_word vr p ) {
+                = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat iw `` ) ( nurl_str_cat3 set ` ` iw )
+            } {}
+        }
         = idx + idx 1
     }
     ^ set
 }
 
 // Save a function's invoke-only records for the module-end fixpoint and
-// register it. Runs where the body ends, before the function's scope is
-// popped.
-@ __io_save i syms s fname → v {
+// report whether it kept any. Runs where the body ends, before the
+// function's scope is popped. Memory restriction (AGORA-1359): only a
+// function with a CLOSURE-typed parameter can gain invoke-only words at
+// the fixpoint (every other parameter is computed from the old
+// value-read list, final when the body ends), so only it keeps records
+// — answers F and retains nothing otherwise.
+@ __io_save i syms s fname → b {
+    : ~ s cl ``
+    : ~ s nrest ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
+    : ~ i cidx 0
+    ~ != 0 ( nurl_str_len nrest ) {
+        : s cp ( str_first_word nrest ) = nrest ( str_skip_word nrest )
+        ? ( __is_closure_ty ( nurl_sym_get syms cp ) ) { = cl ( __word_add cl ( nurl_str_int cidx ) ) } {}
+        = cidx + cidx 1
+    }
+    ? == 0 ( nurl_str_len cl ) { ^ F } {}
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioev##` fname ) ( nurl_sym_get syms `__fn_io_events__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioco##` fname ) ( nurl_sym_get syms `__fn_io_copies__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `ioca##` fname ) ( nurl_sym_get syms `__fn_io_caps__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `iolf##` fname ) ( nurl_sym_get syms `__fn_io_litfate__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `iolu##` fname ) ( nurl_sym_get syms `__fn_io_lituse__` ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `iopn##` fname ) ( nurl_sym_get syms `__fn_param_names__` ) )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `iovr##` fname ) ( nurl_sym_get syms `__fn_param_valueread__` ) )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `iocl##` fname ) cl )
+    ^ T
 }
 
 // Module-end fixpoint for the invoke-only summaries (AGORA-1359). A
-// parameter handed to a callee compiled LATER (a forward reference) could
-// not be excused when its function's body was compiled; every function's
-// records are saved (__io_save), so recompute each against the final
-// summaries and publish what grew, until nothing changes. This only ever
-// grows a set: an excusal needs a destination summary that only gains
-// words, so a recomputation never takes an index back. `allow_recover` is
-// on here — the summaries __io_dst_ok cross-checks are final by now.
+// closure parameter handed to a callee compiled LATER (a forward
+// reference) could not be excused when its function's body was compiled;
+// the records of every function that has a closure parameter are saved
+// (__io_save), so recompute each against the final summaries and publish
+// what grew, until nothing changes. This only ever grows a set: an
+// excusal needs a destination summary that only gains words, so a
+// recomputation never takes an index back (non-closure parameters
+// recompute from their saved value-read list, unchanged).
+// `allow_recover` is on here — the summaries __io_dst_ok cross-checks
+// are final by now.
 @ __io_fixpoint i syms → v {
     : ~ b changed T
     ~ changed {
@@ -104169,7 +104222,7 @@ unsafe @ str_has_index s list i k → b {
         ~ != 0 ( nurl_str_len rest ) {
             : s f ( str_first_word rest ) = rest ( str_skip_word rest )
             : s was ( nurl_sym_get g_fn_invoke_only f )
-            : s now ( __io_compute syms f T )
+            : s now ( __io_compute syms f T T )
             ? ! ( seq was now ) {
                 ( nurl_sym_def g_fn_invoke_only f now )
                 = changed T
@@ -104213,6 +104266,17 @@ unsafe @ str_has_index s list i k → b {
     // resolved when the function's invoke-only set is computed.)
     ? & < ( nurl_sym_word_index syms `__fn_param_names__` name ) 0
     ! ( str_contains_word ( nurl_sym_get syms `__fn_io_locals__` ) name ) { ^ v } {}
+    // Memory restriction (AGORA-1359): a NON-closure name takes no event
+    // path — its mark goes to the old value-read list only (below),
+    // which __io_compute reads for non-closure parameters, exactly the
+    // pre-AGORA-1359 computation.
+    ? ! ( __is_closure_ty ( nurl_sym_get syms name ) ) {
+        : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
+        ? ( str_contains_word cur name ) {} {
+            ( nurl_sym_set_deep syms `__fn_param_valueread__`
+            ? == 0 ( nurl_str_len cur ) ( nurl_str_cat name `` ) ( nurl_str_cat3 cur ` ` name ) ) }
+        ^ v
+    } {}
     // AGORA-1359: log the mark with its reason for the recompute
     // (__io_compute). A bare-identifier argument's mark
     // (`<callee>,<idx>`, set by gen_call around the argument) is excused
@@ -112879,12 +112943,14 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // records saved here (a destination compiled later is excused by the
     // module-end fixpoint, __io_fixpoint). Authoritative per function
     // (overwrite, not merge): the records are complete once the body is
-    // compiled.
-    ( __io_save syms fname )
-    // (g_io_fns is a mutable string global: assigned here, in the unsafe
-    // gen_fn_decl_concrete, not in the safe __io_save.)
-    = g_io_fns ( __word_add g_io_fns fname )
-    ( nurl_sym_def g_fn_invoke_only fname ( __io_compute syms fname F ) )
+    // compiled. Only a function with a closure parameter keeps records
+    // and joins the fixpoint (memory restriction, __io_save).
+    ? ( __io_save syms fname ) {
+        // (g_io_fns is a mutable string global: assigned here, in the
+        // unsafe gen_fn_decl_concrete, not in the safe __io_save.)
+        = g_io_fns ( __word_add g_io_fns fname )
+    } {}
+    ( nurl_sym_def g_fn_invoke_only fname ( __io_compute syms fname F F ) )
     // Return-escape inference (docs/MEMORY.md §2.8): merge returned-
     // parameter indices into g_fn_ret_param[fname]. Same merge shape.
     : s __rp_inferred ( nurl_sym_get syms `__fn_ret_param__` )
