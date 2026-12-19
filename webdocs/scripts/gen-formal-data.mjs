@@ -135,7 +135,7 @@ const MODULE_LAYERS = {
   TakeB: {
     layer: 3,
     category: 'Proof Infrastructure',
-    summaryEn: 'AGORA-889: an element that owns memory moved out through a borrow (Stmt.takeB, editSet\'s reverse): the owner\'s tree loses it in place (HeapOK.editTake, MInv.editB_take, typed as editB\'s truncation), and the new owner takes it (takeB_outOwn, covers_takeB; takeB_pres in Preservation). AGORA-897: the same for an element type that holds views (StmtT.takeBV: MInv.editBV_take; its views stay valid, takeB_viewsOK, takeBV_out; takeBV_pres).',
+    summaryEn: 'an element that owns memory moved out through a borrow (Stmt.takeB, editSet\'s reverse): the owner\'s tree loses it in place (HeapOK.editTake, MInv.editB_take, typed as editB\'s truncation), and the new owner takes it (takeB_outOwn, covers_takeB; takeB_pres in Preservation). The same for an element type that holds views (StmtT.takeBV: MInv.editBV_take; its views stay valid, takeB_viewsOK, takeBV_out; takeBV_pres).',
   },
   EnvHand: {
     layer: 3,
@@ -215,47 +215,47 @@ const MODULE_LAYERS = {
   PopWitness: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'AGORA-888: a pop and a remove through a borrow, read as a truncation to the last index (Expr.dec), the number read before it, and element sets one place down; through a vec_at borrow of a Vec of Vecs and through a cursor, with memory_safe and no_leak_end applied (main_safe, main_no_leak).',
+    summaryEn: 'a pop and a remove through a borrow, read as a truncation to the last index (Expr.dec), the number read before it, and element sets one place down; through a vec_at borrow of a Vec of Vecs and through a cursor, with memory_safe and no_leak_end applied (main_safe, main_no_leak).',
   },
   RemoveLoopWitness: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'AGORA-889: vec_remove of a number at a general index through a vec_at borrow, as a while loop of element sets one place down and the truncation, typed for every index (step_typed: the loop body keeps its context), with memory_safe and no_leak_end applied (main_safe, main_no_leak).',
+    summaryEn: 'vec_remove of a number at a general index through a vec_at borrow, as a while loop of element sets one place down and the truncation, typed for every index (step_typed: the loop body keeps its context), with memory_safe and no_leak_end applied (main_safe, main_no_leak).',
   },
   TakeBWitness: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'AGORA-889: a String popped and one removed through a vec_at borrow of a Vec of Vecs of Strings, both kept and read (Stmt.takeB), with memory_safe and no_leak_end applied (main_typed, main_safe, main_no_leak).',
+    summaryEn: 'a String popped and one removed through a vec_at borrow of a Vec of Vecs of Strings, both kept and read (Stmt.takeB), with memory_safe and no_leak_end applied (main_typed, main_safe, main_no_leak).',
   },
   TakeBDWitness: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'AGORA-900: a destructor value popped through a vec_at borrow of a letd Vec of Vecs of them, handed to its own letd first thing (StmtT.takeB; the guarantee A2.Dtor.takeB_typed), with memory_safe and no_leak_end applied (main12_typed, main12_safe, main12_no_leak).',
+    summaryEn: 'a destructor value popped through a vec_at borrow of a letd Vec of Vecs of them, handed to its own letd first thing (StmtT.takeB; the guarantee A2.Dtor.takeB_typed), with memory_safe and no_leak_end applied (main12_typed, main12_safe, main12_no_leak).',
   },
   TakeBVWitness: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'AGORA-897: two views of a String\'s buffer, one popped and one removed through a vec_at borrow of a Vec of Vecs of views, both kept and read (StmtT.takeBV), with memory_safe and no_leak_end applied (main_typed, main_safe, main_no_leak); AGORA-898: a closure whose environment is a view moved out the same way (main2_*).',
+    summaryEn: 'two views of a String\'s buffer, one popped and one removed through a vec_at borrow of a Vec of Vecs of views, both kept and read (StmtT.takeBV), with memory_safe and no_leak_end applied (main_typed, main_safe, main_no_leak); a closure whose environment is a view moved out the same way (main2_*).',
   },
   TakeWitness: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'Agora #826: a take out of an inout .replace place (RhsT.take): a callee that hands its inout String on, checked against its summary, and a caller that reads its argument after the call, with memory_safe and no_leak_end applied (g_ok, main_safe, main_no_leak).',
+    summaryEn: 'a take out of an inout .replace place (RhsT.take): a callee that hands its inout String on, checked against its summary, and a caller that reads its argument after the call, with memory_safe and no_leak_end applied (g_ok, main_safe, main_no_leak).',
   },
   HandOver: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'AGORA-885: the by-name owner hand-over as an encoding: the owner is a cell and a borrow, the hand-over a take into the cell. Straight-line and decided at run time (an ite on the flag nurlc reads off the buffer), each run safe and leak-free (main_safe, main_no_leak, mainJ_safe, mainJ_no_leak).',
+    summaryEn: 'the by-name owner hand-over as an encoding: the owner is a cell and a borrow, the hand-over a take into the cell. Straight-line and decided at run time (an ite on the flag nurlc reads off the buffer), each run safe and leak-free (main_safe, main_no_leak, mainJ_safe, mainJ_no_leak).',
   },
   Layout: {
     layer: 4,
     category: 'Memory Invariant',
-    summaryEn: 'Agora #879: a tree\'s addresses split into its nodes\' control blocks and buffers (ctls_datas_perm); no control block of any owned tree, a slot\'s or a block payload, is a buffer of any owned tree (ctl_ne_data, from HeapOK and BlkOwn), the fact the lowering\'s Vec TBAA tags assert.',
+    summaryEn: 'a tree\'s addresses split into its nodes\' control blocks and buffers (ctls_datas_perm); no control block of any owned tree, a slot\'s or a block payload, is a buffer of any owned tree (ctl_ne_data, from HeapOK and BlkOwn), the fact the lowering\'s Vec TBAA tags assert.',
   },
   ExitWitness: {
     layer: 5,
     category: 'Worked Examples',
-    summaryEn: 'Agora #871: early exits. A break out of while T that drops a live owned Vec on the way (mainB_typed, breakB_steps), a continue-shaped exit of a loop body, and an early ^ across a scope in a callee checked against its summary (gR_ok) with its caller, each run safe and leak-free (mainB_safe, mainC_no_leak, mainR_safe, mainR_no_leak).',
+    summaryEn: 'Early exits: a break out of while T that drops a live owned Vec on the way (mainB_typed, breakB_steps), a continue-shaped exit of a loop body, and an early ^ across a scope in a callee checked against its summary (gR_ok) with its caller, each run safe and leak-free (mainB_safe, mainC_no_leak, mainR_safe, mainR_no_leak).',
   },
 };
 
