@@ -1,7 +1,7 @@
 # ncore: a reference checker over a core IR (AGORA-441 prototype)
 
 This is a prototype, not a part of the toolchain. It tests one claim from
-[docs/dev/PROPOSAL_CORE_IR.md](../../docs/dev/PROPOSAL_CORE_IR.md): one
+[docs/adr/0004-ownership-engine-over-core-ir.md](../../docs/adr/0004-ownership-engine-over-core-ir.md): one
 checker that reads only a core IR, with every producer form let-bound,
 decides the hole probes without any code per surface spelling.
 

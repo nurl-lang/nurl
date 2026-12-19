@@ -261,9 +261,7 @@ A high-level map of what exists. Dates and per-feature detail are in
   and programs the compiler accepted and miscompiled.
 - The v1-hardening sweep asks one question of every language surface: is this
   construct reached by a path that skips a check the compiler already performs
-  in another spelling? Round after round it says yes, and the ledger of what
-  was closed and what remains open is
-  [`docs/dev/V1_HARDENING.md`](docs/dev/V1_HARDENING.md) — silent
+  in another spelling? Round after round it says yes — silent
   reinterprets, invented error payloads, calls that jump into a constant, IR
   only `llvm-as` rejects. Two oracles keep it honest: a token-deletion
   mutation sweep (`tools/fuzz/mutate_delete.py --clang`) that asks clang
@@ -457,8 +455,7 @@ platform-specific shims.
   DWARF debugging, VS Code extension, and the `nurlapi` compiler-as-a-service
   container (playground + cross-compile endpoints + public MCP server).
 - Showcase programs: a Game Boy emulator (with sound), a C64 demo and ESP32
-  targets in [`examples/`](examples/), Milk-V Duo programs in
-  [`duo/`](duo/), and a Push-To-Talk distributed voice app (`pttvoice/`).
+  targets in [`examples/`](examples/), and a Push-To-Talk distributed voice app (`pttvoice/`).
 - **Language models run locally, in pure NURL** (`nurllama` + `gguf`):
   pull a GGUF model from HuggingFace (resumable, content-addressed store),
   then `run`, `chat`, or `serve` an **ollama-compatible API** that existing
@@ -600,7 +597,7 @@ new language features.
   allocation sizes, temporaries, ownership summaries, the raw foreign
   surface, null strings, method calls asked of their impls (static and
   `dyn`), strings that own their buffer, and raw strings in values
-  (MEMORY.md §2.13); docs/HARDENING_PLAN.md.)*
+  (MEMORY.md §2.13).)*
 - [x] **Close the holes the 0.72.0 review found** — 37 safe programs the
   compiler accepted and that faulted under the sanitizers: raw strings
   handed to `string_adopt` or a `sink s`, views leaving through a helper's
@@ -739,11 +736,90 @@ These convert a hypothesis into measured results.
   project copy — "an agent can drive the toolchain over MCP" is a tooling
   win, not evidence the *language* is better for LLMs.
 
+### Release readiness
+
+- [ ] **Support manifest** — one list of what v1 covers (language,
+  compiler, runtime, standard library, tools, packages, targets, hosted
+  services), each with its platform tier and stability level; whatever is
+  left out is labelled experimental wherever it is documented, packaged
+  or tested.
+- [ ] **Compatibility and deprecation policy** — which interfaces are
+  stable through 1.x (syntax and semantics, the standard library's public
+  API, CLI flags, exit codes and diagnostic format, manifests and
+  lockfiles, the registry protocol, the FFI ABI), the deprecation period
+  and the removal process.
+- [ ] **Source input** — the lexer reads a source file up to its first
+  NUL byte and ignores the rest without a diagnostic; an unterminated
+  backtick literal is reported at the end of the file, not at its
+  opening; a float literal with an empty exponent (`1.0e`, `1.0e+`)
+  reaches LLVM as invalid IR.
+- [ ] **`Z` on wasm32** — `Z s` and `Z *T` are 8 on every target, while a
+  wasm32 pointer is 4 bytes: decide whether `Z` is the target's storage
+  size, and make the compiler, runtime and spec agree.
+- [ ] **`pub` on foreign and trait/impl declarations** is accepted and
+  not enforced ([`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)): enforce it
+  or reject it.
+- [ ] **Diagnostic coverage** — the 18 diagnostics in
+  `tools/diag_coverage_baseline.txt` are never reached by a test: reach
+  each one or remove it.
+- [ ] **Async platforms** — on OpenBSD, Windows arm64 and WASI `spawn`
+  returns a null handle and the closure never runs
+  ([`docs/ASYNC.md`](docs/ASYNC.md)): fail at compile or link time, or
+  run the work synchronously. `fiber_join` of a handle that is not
+  joinable does nothing: make it an error.
+- [ ] **Channels** — `Channel` is unbounded and has no `try_send`: add
+  bounded channels and a failed-send ownership contract.
+- [ ] **CBOR** — an 8-byte argument is read into a signed `i`, so a value
+  above `I64_MAX` wraps negative as an integer or a length
+  (`stdlib/ext/cbor.nu`): decode it as `u64` or report an overflow.
+- [ ] **X.509** — name constraints and revocation are not checked
+  ([`docs/CRYPTO.md`](docs/CRYPTO.md)); trust anchors come from the Unix
+  bundle paths or `$SSL_CERT_FILE` only, with no Windows or macOS trust
+  store.
+- [ ] **Secure defaults** — the `psql` package defaults to
+  `sslmode=prefer`, which allows a plaintext downgrade.
+- [ ] **Package installs** — no frozen-lock install, no atomic install of
+  the whole dependency tree, and two registries' packages of one name
+  cannot be installed side by side (the `deps/<name>` layout;
+  [`docs/TOOLING.md`](docs/TOOLING.md)).
+- [ ] **Registry** — the signing seed doubles as the admin credential
+  (`X-Reg-Sign-Key`): separate signing from administration, and give the
+  key identifiers, rotation and revocation.
+- [ ] **Release signing** — the release workflow skips minisign when its
+  secret is missing, and a `v*` tag of any form starts a release: make
+  signing mandatory and gate the release on a tag reachable from main.
+- [ ] **Hosted API** — its OAuth endpoints are stubs that issue synthetic
+  credentials, and build IDs are a timestamp and a counter: implement
+  authorization or remove the endpoints, and make artifact links
+  unguessable. Untrusted compile jobs need a private workspace and
+  fail-closed isolation: under the default `NURL_SANDBOX=auto` a build
+  tool runs unconfined where the sandbox wrapper or Landlock is missing,
+  and without a time limit where `/usr/bin/timeout` is missing
+  (`nurlapi/main.nu`). Each job also needs hard CPU, memory, process,
+  file, disk and captured-output limits.
+
+### Compiler architecture
+
+- [ ] **Ownership engine** ([ADR 0004](docs/adr/0004-ownership-engine-over-core-ir.md))
+  — drops and drop flags decided by the engine (S3), code generation
+  from the core IR (S4), ownership summaries on closure types and trait
+  methods (AGORA-943), and summaries of raw functions that do not come
+  from the borrow walk's tables (declared in source, AGORA-944, or read
+  from their bodies, `--engine-rawwalk`).
+- [ ] **Elaboration in the borrow walk** (AGORA-222) — the walk still
+  lowers each producer form (`?`, `??`, a value block, a try) at each
+  consumer; bind each producer to a statement temporary at the
+  consumer's value start, as the core IR does, and delete the
+  per-consumer cases.
+
 ### Project health
 
 - [ ] **Reduce bus factor** — recruit at least one additional reviewer /
   maintainer and publish a short governance note (license stays MIT OR
   Apache-2.0).
+- [ ] **Security policy** — a `SECURITY.md` with supported versions, a
+  private contact and the advisory process, and code owners for the
+  security-critical paths.
 
 ---
 

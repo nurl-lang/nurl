@@ -506,7 +506,7 @@ also apply without sanitizers and even under the deprecated
 `-` and `*` wrap at their width. `tools/tests/test_arithmetic_safety.py` checks
 the source panic behavior and valid boundaries in normal, instrumented and
 split builds. Remaining lifetime and safety work is tracked in
-[the v1 ledger](dev/V1_HARDENING.md).
+[the roadmap](../ROADMAP.md#release-readiness) and [ADR 0005](adr/0005-no-lexical-stack-lifetimes.md).
 
 The whole runtime corpus runs with leak detection on (`detect_leaks=1`,
 `use_stacks=0`; `LSAN_DETECT_LEAKS=0` opts out for a memory-safety-only

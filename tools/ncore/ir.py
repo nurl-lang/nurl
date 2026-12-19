@@ -191,7 +191,7 @@ class Types:
 
     def copyable(self, ty, seen=()):
         """May a lent value of this type be copied implicitly where it escapes
-        its source (ELABORATION.md rule 1)?  Owning handles yes, raw views no."""
+        its source (docs/MEMORY.md §2.2)?  Owning handles yes, raw views no."""
         if self.is_scalar(ty):
             return True
         k = ty[0]

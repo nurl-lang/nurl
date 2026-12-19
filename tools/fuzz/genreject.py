@@ -107,7 +107,7 @@ def core_iter_invalidation(n):
     ], "while iterating over it")
 
 
-# ── the sound-and-complete cores (docs/SOUND_COMPLETE_PLAN.md) ────────
+# ── the ownership-rule cores (docs/MEMORY.md §2) ──────────────────────
 #
 # One per family of hole the move/borrow rules close (tools/fuzz/holes/).
 # A core may need top-level declarations of its own: it appends them to

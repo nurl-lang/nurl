@@ -5,7 +5,7 @@
 
 A probe whose `^` or `=` statement takes a producer form (a value block, a
 `?`, a `??`) gets a twin in which the form is bound first and the consumer
-reads the binding, as the calculus has it (docs/dev/ELABORATION.md):
+reads the binding, as the calculus has it (docs/dev/CORE_IR.md §1):
 
     ^ <form>      →   : __el <form>
                       ^ __el
