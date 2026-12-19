@@ -33,8 +33,9 @@ program = decl* EOF ;
    token; `pub` cannot be used as a variable name.
 
    Per-file strict-vis mode is OPT-IN: a source file enters strict
-   mode the first time any of its top-level decls carries the `pub`
-   prefix. In strict mode, every UNMARKED declaration is private to
+   mode the first time one of its @-function, struct, enum or global
+   `:` constant declarations carries the `pub` prefix (`pub` on a trait,
+   impl or FFI declaration does not). In strict mode, every UNMARKED declaration is private to
    that source file; a use from a different file is rejected with:
 
        file:line:col: error: private function 'X' is not visible across
@@ -42,8 +43,8 @@ program = decl* EOF ;
 
    (`private type 'X'`, `private global 'X'` for the other kinds.)
 
-   Files that contain no `pub` decls at all are not strict: every
-   top-level name is visible from every file.
+   In a file that is not strict every top-level name is visible from
+   every file.
 
    Strict mode covers @-functions, structs, enums, enum variants and
    global `:` constants. `pub` on a trait, impl or FFI declaration is
@@ -372,7 +373,7 @@ fn_header  = '@' IDENT type_params? param* '→' type ;
    none, and `unsafe` on them — or on any other impl, or on a trait
    declaration — is a diagnostic. *)
 impl_decl = '%' IDENT type_params? type '{' impl_item* '}' ;
-impl_item = 'unsafe'? fn_decl | 'type' IDENT type ;
+impl_item = 'unsafe'? fn_decl | 'type' IDENT ( IDENT | base_type ) ;
 
 
 (* ── BLOCK & STATEMENTS ───────────────────────────────────────── *)

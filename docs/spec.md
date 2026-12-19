@@ -313,8 +313,10 @@ locations), and a bare name is the public surface (gated with `pub`,
 Any top-level declaration except an import may carry a leading `pub`
 prefix to mark it public; `pub` on an import is a diagnostic. Visibility
 is per file and opt-in: a source file is **strict** once any of its
-top-level declarations carries `pub`. In a file with no `pub` declaration
-every top-level name is visible from every file.
+`@`-function, struct, enum or global `:` constant declarations carries
+`pub`. `pub` on a trait, impl or FFI declaration does not make a file
+strict. In a file that is not strict every top-level name is visible from
+every file.
 
 In a strict file, every unmarked `@`-function, struct, enum, enum variant
 and global `:` constant is private to that file. Naming one from another
