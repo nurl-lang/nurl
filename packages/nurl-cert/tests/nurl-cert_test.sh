@@ -1126,6 +1126,55 @@ EOF3
         || { bad "coverage tamper ($ct): refused on another check"; printf '%s\n' "$out" | grep FAIL | head -3; }; fi
 done
 
+# AGORA-1359: a program that binds a value of a stdlib type whose handle
+# carries its own `% Drop` (%Fiber: ty-line flags `d` without `s`) needs that
+# destructor in the module's names. No call edge reaches a destructor — the
+# IR's `drop` lines name the value, not the function — so `__lib_stubs` takes
+# it in by destructor reachability: every such value a function whose body is
+# translated declares takes its `drop__T` in, a stub like every library
+# function a translated body needs. Before that, any such program was refused
+# with "type %Fiber, with a destructor A2's translation does not see". The
+# spawn result is itself a call-returned owned destructor value (A2-drop.3a,
+# not translated yet), so `main` is assumed — a documented conditional
+# limitation, not a refusal: the program is accepted conditionally, with
+# `drop__Fiber` among the assumed functions.
+FB="$TMP/fiber"; mkdir -p "$FB"
+cat > "$FB/fiber.nu" <<'EOF3'
+$ `stdlib/std/async.nu`
+
+@ worker → v {
+    : ~ i i 0
+    ~ < i 3 {
+        ( nurl_print `tick` )
+        ( yield )
+        = i + i 1
+    }
+}
+
+@ main → i {
+    ( runtime_init 0 )
+    ( spawn \ → v { ( worker ) } )
+    ( runtime_run )
+    ^ 0
+}
+EOF3
+"$C" certify "$FB/fiber.nu" "${CA[@]}" --out "$FB/fiber.cert" > "$FB/cert.out" 2>&1; frc=$?
+"$C" verify "$FB/fiber.cert" --formal "$ROOT/formal" > "$FB/ver.out" 2>&1; fvrc=$?
+if [ "$frc" = 0 ] && [ "$fvrc" = 0 ] \
+    && grep -q "M.safe assumed" "$FB/cert.out" && grep -q "M.leak assumed" "$FB/cert.out" \
+    && python3 - "$FB/fiber.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+cl = {c["id"]: c for c in m["claims"]}
+ok = (m["program"]["verdict"] == "accepted"
+      and cl["M.safe"]["status"] == "assumed" and cl["M.leak"]["status"] == "assumed"
+      and "assumed-fn:drop__Fiber" in cl["M.safe"]["premises"]
+      and "assumed-fn:drop__Fiber" in cl["M.leak"]["premises"])
+sys.exit(0 if ok else 1)
+EOF3
+then ok "fiber spawn: destructor taken in, accepted conditionally (AGORA-1359)"
+else bad "fiber spawn: expected accepted conditionally with drop__Fiber assumed (frc=$frc fvrc=$fvrc)"; head -20 "$FB/cert.out" "$FB/ver.out"; fi
+
 # AGORA-1091: a function that keeps a raw-text parameter (its summary's
 # `keeps`, not a `sink`) gets no stub: the translation reads `keeps` as a
 # `sink`, where nurlc's code keeps a view the caller's binding releases, and a
@@ -1883,14 +1932,18 @@ if [ "$crc" = 3 ] && grep -q "C.certOK2BA is false" "$NC/rhr.out"; then
     ok "a route's handler capturing a String by name: no send pack, refused (AGORA-1293)"
 else bad "a route's handler capturing a String by name refused (AGORA-1293, certify rc $crc)"; head -3 "$NC/rhr.out"; fi
 # (AGORA-1293) A library function that hands a closure on to one that runs
-# it (heap_free_with to vec_each) calls a closure through a function it
-# calls (`__clo_callers`): its stub, which would not name that call, is left
-# out, and main, which calls it, is not translated.
-cp packages/nurl-cert/tests/library_forwarding_a_closure_left_out.nu "$NC/"
-"$C" certify "$NC/library_forwarding_a_closure_left_out.nu" "${CA[@]}" > "$NC/lfc.out" 2>&1; crc=$?
-if [ "$crc" = 0 ] && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: (x["status"], x.get("reason","")) for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main",("",""))[0]=="unsupported" and "heap_free_with" in f["main"][1] else 1)' "$NC/library_forwarding_a_closure_left_out.cert/manifest.json"
-then ok "a library function handing a closure on to one that runs it: its stub left out, its caller not translated (AGORA-1293)"
-else bad "a library function handing a closure on to one that runs it left out (AGORA-1293, certify rc $crc)"; head -3 "$NC/lfc.out"; fi
+# it (heap_free_with to vec_each) only forwards the closure to a function
+# that only runs it: the chain gives both `invoke_only` on the closure
+# parameter (AGORA-1359), the stub names the closure's interface as a call,
+# and main and the closure translate — accepted (conditional). Before
+# AGORA-1359 the copy and capture counted as value loads, no function in
+# the chain got `invoke_only`, and the stub was left out with main.
+cp packages/nurl-cert/tests/library_forwarding_a_closure_taken_in.nu "$NC/"
+"$C" certify "$NC/library_forwarding_a_closure_taken_in.nu" "${CA[@]}" > "$NC/lfc.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/lfc.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; cl={c["id"]: c for c in m["claims"]}; sys.exit(0 if m["program"]["verdict"]=="accepted" and f.get("main")=="conditional" and f.get("__closure_1")=="conditional" and "assumed-fn:heap_free_with__i64" in cl["M.safe"]["premises"] else 1)' "$NC/library_forwarding_a_closure_taken_in.cert/manifest.json"
+then ok "a library function handing a closure on to one that runs it: invoke_only up the chain, its stub taken in, main translated (AGORA-1359)"
+else bad "a library function handing a closure on to one that runs it taken in (AGORA-1359, certify rc $crc)"; head -3 "$NC/lfc.out"; fi
 # (AGORA-1187) A closure whose type's result is a nested type (an option,
 # `{ i1, i64 }`): its interface makes a fresh one, the first variant of a
 # fresh payload (`.inl`); main matches the call's answer with an early
@@ -2643,13 +2696,14 @@ EOF3
     else bad "$n: N.cap of a result-returning library call (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/$n.out"; fi
 done
 # The words keep the records of the library functions the term takes in
-# (`write_file`, a stub) and leave out whole one the translation leaves out
-# (`heap_free_with`, handed a closure it hands on, which it may keep: its
-# stub cannot be built): its `fn` line is not in vmap's Elab.lean, as of a
-# library function no function calls. (Until AGORA-1187 netc's
-# `tcp_connect` was the one left out; its `TcpConn` is a cell share now,
-# and its stub is built. Until AGORA-1303 `vec_each` was: a closure it only
-# runs is a call its stub names now.)
+# (`write_file`, a stub; `heap_free_with`, handed a closure it forwards to
+# one that only runs it — `invoke_only` up the chain since AGORA-1359, its
+# stub built): both `fn` lines are in their Elab.lean. (History of the
+# left-out arm: until AGORA-1187 netc's `tcp_connect` was the one left out;
+# its `TcpConn` is a cell share now, and its stub is built. Until AGORA-1303
+# `vec_each` was: a closure it only runs is a call its stub names now. Until
+# AGORA-1359 `heap_free_with` was: a closure it forwards to one that only
+# runs it is invoke_only up the chain now.)
 cat > "$NC/vmap.nu" <<'EOF3'
 $ `stdlib/std/heap.nu`
 
@@ -2667,9 +2721,9 @@ EOF3
 fnline() { python3 -c 'import sys; print("[nat_lit 0x16e66, nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ",")' "$1"; }
 if [ -f "$NC/fwrite.cert/Elab.lean" ] && grep -qF "$(fnline write_file)" "$NC/fwrite.cert/Elab.lean" \
     && grep -q "^fn	heap_free_with__i64	" "$NC/vmap.cert/Program.core" \
-    && [ -f "$NC/vmap.cert/Elab.lean" ] && ! grep -qF "$(fnline heap_free_with__i64)" "$NC/vmap.cert/Elab.lean"; then
-    ok "the words keep a library function the term takes in and leave out one the translation leaves out"
-else bad "the words keep a library function the term takes in and leave out one the translation leaves out"; fi
+    && [ -f "$NC/vmap.cert/Elab.lean" ] && grep -qF "$(fnline heap_free_with__i64)" "$NC/vmap.cert/Elab.lean"; then
+    ok "the words keep a library function the term takes in, including one newly taken in (invoke_only up the forwarding chain)"
+else bad "the words keep a library function the term takes in, including one newly taken in (invoke_only up the forwarding chain)"; fi
 
 # Tampering with N.cap: each is refused by verify.
 K="$NC/prints.cert"
