@@ -2462,6 +2462,46 @@ theorem splitOff_st_y {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} {
       ⟨true, some (.node t c d (es.take n))⟩) : mF.st y = some ⟨true, some (.node t c d (es.take n))⟩ := by
   subst hmF; simp [Mem.set]
 
+/-- AGORA-1365: NamesIn for the fresh suffix node. Lifts from the old full node
+    via `namesL_drop_subset`. -/
+theorem splitOff_namesIn {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hl : E.live = true)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) :
+    NamesIn (Val.node t m.nid (m.nid + 1) (es.drop n)) E.held := by
+  have hHeldOld : NamesIn (Val.node t c0 d0 es) E.held := hi.held y E _ _ hy hl hT rfl
+  intro c hc
+  simp [Val.names] at hc
+  have hcOld : c ∈ namesL es := namesL_drop_subset hc
+  simpa [Val.names] using hHeldOld c hcOld
+
+/-- AGORA-1365: PkgsOK for the fresh suffix node. Lifts package subvalues from
+    the suffix into the old full node via `List.mem_of_mem_drop`. -/
+theorem splitOff_pkgsOK {m : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩) :
+    PkgsOK (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+  have hPkOld : PkgsOK (Val.node t c0 d0 es) := hi.pkgs y _ _ hT rfl
+  intro fs te ms e cs hs
+  rcases hs.cases' with (h | ⟨e', hc, hs'⟩)
+  · cases h
+  · cases hc with
+    | elem he =>
+      have heOld : e' ∈ es := List.mem_of_mem_drop he
+      apply hPkOld fs te ms e cs
+      exact Sub.child heOld hs'
+
+/-- AGORA-1365: SharesOK for the fresh suffix node. Uses `SharesOK.node_sub`
+    with the exact block equality from the memory construction. -/
+theorem splitOff_sharesOK {m mF : Mem} {Γ : Ctx} {y : Var} {E : Entry} {t : Ty} {c0 d0 : Nat} {es : List Val} {n : Nat}
+    (hi : MInv m Γ) (hy : Γ y = some E) (hty : E.ty = .vec t)
+    (hT : m.st y = some ⟨true, some (.node t c0 d0 es)⟩)
+    (hblkEq : mF.blk = m.blk) :
+    SharesOK mF (.vec t) (Val.node t m.nid (m.nid + 1) (es.drop n)) := by
+  have hshT : SharesOK m (.vec t) (Val.node t c0 d0 es) := by
+    have := hi.shares y E _ _ hy hT rfl rfl; rwa [hty] at this
+  exact hshT.node_sub (t2 := t) (c' := m.nid) (d' := m.nid + 1) (es' := es.drop n)
+    (fun x hx => List.mem_of_mem_drop hx) hblkEq
+
 /-- S2b (AGORA-1077): **what a right-hand side leaves, with `x`'s entry
     holding what it held rooted at `y` as rooted at `x`**, where `x` is in an
     owned slot, made by no `letd`, and `y`'s owned slot is empty
