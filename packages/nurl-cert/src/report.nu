@@ -59,6 +59,23 @@ $ `coverage.nu`
 
 @ rp_t_block_check b fi → s { ^ ? fi `## Näin tarkistat tämän itse` `## How to check this yourself` }
 
+@ rp_t_map b fi → s { ^ ? fi `## Arkkitehtuurikartta` `## Architecture map` }
+
+// The map needs the bundle's Program.core; a bundle without it says so.
+@ rp_t_map_none b fi → s {
+    ^ ? fi `Ei väitetty: arkkitehtuurikartta tarvitsee bundlen Program.core-tiedoston, jota tällä bundlella ei ole.`
+    `Not claimed: the architecture map needs the bundle's Program.core, which this bundle does not have.`
+}
+
+// Calls to library or foreign functions are not drawn in the map.
+@ rp_t_ext_note b fi → s {
+    ^ ? fi ` kutsua kirjasto- tai vieraisiin funktioihin, joita ei ole piirretty (ne ovat luottamuslokin rivejä).`
+    ` calls to library or foreign functions, not drawn (they are trust-ledger rows).`
+}
+
+// The term's spawn list, as indices.
+@ rp_t_spawns b fi → s { ^ ? fi `Säikeen käynnistäviä funktioita (termin indeksejä): ` `Functions spawning threads (term indices): ` }
+
 // A block whose family is not claimed at all (R3: never nothing).
 @ rp_t_not_claimed b fi → s {
     ^ ? fi `Ei väitetty: tätä ei väitetä tälle sertifikaatille.`
@@ -904,7 +921,7 @@ $ `coverage.nu`
 // ── The whole document ────────────────────────────────────────────────
 
 // One language's document.
-@ rp_doc Json m b fi → String {
+@ rp_doc Json m b fi s core s lean → String {
     : String o ( string_with_cap 8192 )
     : String src ( mj_get_str m `program.source` )
     ( string_push_str o `# ` )
@@ -946,6 +963,8 @@ $ `coverage.nu`
     ( string_push_str o ( string_data b2 ) )
     : String b3 ( rp_block_never m fi )
     ( string_push_str o ( string_data b3 ) )
+    : String b3m ( rp_map_section m core lean fi )
+    ( string_push_str o ( string_data b3m ) )
     : String b4 ( rp_coverage_table m fi )
     ( string_push_str o ( string_data b4 ) )
     : String b5 ( rp_hashes_table m fi )
@@ -958,10 +977,404 @@ $ `coverage.nu`
 }
 
 // report.md: English first, then Finnish (R2: both from the start).
-@ report_md Json m → String {
-    : String o ( rp_doc m F )
+@ report_md Json m s core s lean → String {
+    : String o ( rp_doc m F core lean )
     ( string_push_str o `\n---\n\n` )
-    : String d2 ( rp_doc m T )
+    : String d2 ( rp_doc m T core lean )
     ( string_push_str o ( string_data d2 ) )
+    ^ o
+}
+
+// ── Level 2: the architecture map (AGORA-1012) ────────────────────────
+// graph.json and the Mermaid map are built from the same scan of the
+// bundle's Program.core the N.cap claim uses (caps.nu's cert_caps_scan),
+// and from the manifest's coverage and capabilities.
+
+// The path of coverage.functions[k]'s field.
+@ rp_fpath i k s field → String {
+    : String o ( string_from `coverage.functions.` )
+    ( string_push_int o k )
+    ? > ( nurl_str_len field ) 0 {
+        ( string_push_str o `.` )
+        ( string_push_str o field )
+    } {}
+    ^ o
+}
+
+// The status of the own function named `name`, `` when the manifest's
+// coverage does not list it (a library or foreign function).
+@ rp_fn_status Json m s name → String {
+    : i nf ?? ( json_get m `coverage.functions` ) { T f → ( json_arr_len f ) F → 0 }
+    : ~ i k 0
+    ~ < k nf {
+        : String n2 ( mj_get_str m ( string_data ( rp_fpath k `name` ) ) )
+        ? ( nc_is n2 name ) { ^ ( mj_get_str m ( string_data ( rp_fpath k `status` ) ) ) } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
+// The source span of the own function named `name`, 0 when not listed.
+@ rp_fn_lines Json m s name → i {
+    : i nf ?? ( json_get m `coverage.functions` ) { T f → ( json_arr_len f ) F → 0 }
+    : ~ i k 0
+    ~ < k nf {
+        : String n2 ( mj_get_str m ( string_data ( rp_fpath k `name` ) ) )
+        ? ( nc_is n2 name ) {
+            : String lp ( rp_fpath k `lines` )
+            ^ ?? ( json_get m ( string_data lp ) ) { T v → ( json_as_int v ) F → 0 }
+        } {}
+        = k + k 1
+    }
+    ^ 0
+}
+
+// The capability classes of the function named `name`, as the
+// manifest's capabilities.functions gives them (empty when N.cap is not
+// claimed or the function is not in the runs list).
+@ rp_fn_classes Json m s name → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ?? ( json_get m `capabilities.functions` ) {
+        T arr → {
+            : i n ( json_arr_len arr )
+            : ~ i k 0
+            ~ < k n {
+                ?? ( json_arr_get arr k ) {
+                    T row → {
+                        : String n2 ?? ( json_obj_get row `name` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
+                        ? ( nc_is n2 name ) {
+                            ?? ( json_obj_get row `classes` ) {
+                                T cs → {
+                                    : i nc ( json_arr_len cs )
+                                    : ~ i j 0
+                                    ~ < j nc {
+                                        ?? ( json_arr_get cs j ) {
+                                            T v → ( vec_push [String] out ( string_from ( json_as_str v ) ) )
+                                            F → {}
+                                        }
+                                        = j + j 1
+                                    }
+                                }
+                                F → {}
+                            }
+                            ^ out
+                        } {}
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ out
+}
+
+// An int vector as a Json array.
+@ rp_ints ( Vec i ) v → Json {
+    : Json a ( json_arr_new )
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n { ( json_arr_push a ( json_int ( vec_at [i] v k ) ) ) = k + k 1 }
+    ^ a
+}
+
+// The term's spawn list: the indices of its `def spawns : List Nat := […]`
+// line (empty when the term has none or none is given).
+@ rp_spawns s lean → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec String ) ls ( nc_lines lean )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        : String l ( string_clone ( vec_at [String] ls k ) )
+        ? ( string_starts_with l `def spawns` ) {
+            : ( Slice u ) t ( slice_of_str ( string_data l ) )
+            : i m ( slice_len [u] t )
+            : ~ i a 0
+            ~ & < a m != ( slice_byte t a ) 91 { = a + a 1 }
+            = a + a 1
+            : ~ i v 0
+            : ~ b dig F
+            : ~ b stop F
+            ~ & < a m ! stop {
+                : i c ( slice_byte t a )
+                ? & >= c 48 <= c 57 {
+                    = v + * v 10 - c 48
+                    = dig T
+                } {
+                    ? == c 44 {
+                        ? dig { ( vec_push [i] out v ) = v 0 = dig F } {}
+                    } {
+                        ? == c 93 { = stop T } {}
+                    }
+                }
+                = a + a 1
+            }
+            ? dig { ( vec_push [i] out v ) } {}
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// The index of the function named `name` in the scan, -1 when absent.
+@ rp_fn_index CapIR ir s name → i {
+    : i n ( vec_len [String] . ir names )
+    : ~ i k 0
+    ~ < k n {
+        ? ( nc_is ( vec_at [String] . ir names k ) name ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// graph.json: the architecture map's data. Functions in the core IR's
+// order; the manifest's own functions (coverage.functions) carry their
+// span, status and capability classes, the rest are marked library;
+// each function's direct callees with the call's line and library mark,
+// a dyn call's callee and impls; the term's runs (the manifest's) and
+// spawns (Program.lean's) as indices, with the index→name map the
+// manifest gives.
+@ rp_graph Json m CapIR ir s lean → String {
+    : Json root ( json_obj_new )
+    : String src ( mj_get_str m `program.source` )
+    ( mj_str root `schema` `nurl-cert-graph/1` )
+    ( mj_str root `program` ( string_data src ) )
+    : Json fns ( json_arr_new )
+    : i n ( vec_len [String] . ir names )
+    : ~ i k 0
+    ~ < k n {
+        : String name ( string_clone ( vec_at [String] . ir names k ) )
+        : String file ( string_clone ( vec_at [String] . ir files k ) )
+        : String st ( rp_fn_status m ( string_data name ) )
+        : Json fo ( json_obj_new )
+        ( mj_int fo `index` k )
+        ( mj_str fo `name` ( string_data name ) )
+        ( mj_str fo `file` ( string_data file ) )
+        ( mj_int fo `line` ( vec_at [i] . ir lines k ) )
+        ( mj_set fo `library` ( json_bool == 0 ( string_len st ) ) )
+        ? > ( string_len st ) 0 {
+            ( mj_str fo `status` ( string_data st ) )
+            ( mj_int fo `lines` ( rp_fn_lines m ( string_data name ) ) )
+            ( mj_set fo `classes` ( mj_strs ( rp_fn_classes m ( string_data name ) ) ) )
+        } {}
+        : Json cas ( json_arr_new )
+        ? < k ( vec_len [( Vec String )] . ir callees ) {
+            : ( Vec String ) cs ( vec_clone [String] ( vec_at [( Vec String )] . ir callees k ) )
+            : ( Vec i ) cl ( vec_clone [i] ( vec_at [( Vec i )] . ir clines k ) )
+            : i nc ( vec_len [String] cs )
+            : ~ i j 0
+            ~ < j nc {
+                : String cn ( string_clone ( vec_at [String] cs j ) )
+                : Json co ( json_obj_new )
+                ( mj_str co `name` ( string_data cn ) )
+                ? < j ( vec_len [i] cl ) { ( mj_int co `line` ( vec_at [i] cl j ) ) } {}
+                ( mj_set co `library` ( json_bool == 0 ( string_len ( rp_fn_status m ( string_data cn ) ) ) ) )
+                ( json_arr_push cas co )
+                = j + j 1
+            }
+        } {}
+        ( mj_set fo `callees` cas )
+        ( json_arr_push fns fo )
+        = k + k 1
+    }
+    ( mj_set root `functions` fns )
+    // the core IR's virt records: a dyn call's callee and its impls
+    : Json virts ( json_arr_new )
+    : i nv ( vec_len [String] . ir vcallee )
+    : ~ i k 0
+    ~ < k nv {
+        : Json vo ( json_obj_new )
+        : String vc ( string_clone ( vec_at [String] . ir vcallee k ) )
+        ( mj_str vo `callee` ( string_data vc ) )
+        ( mj_set vo `impls` ( mj_strs ( vec_clone [String] ( vec_at [( Vec String )] . ir vimpls k ) ) ) )
+        ( json_arr_push virts vo )
+        = k + k 1
+    }
+    ( mj_set root `virts` virts )
+    ?? ( json_get m `capabilities.runs` ) {
+        T r → {
+            : Json ra ( json_arr_new )
+            : i nr ( json_arr_len r )
+            : ~ i k 0
+            ~ < k nr {
+                ?? ( json_arr_get r k ) {
+                    T v → ( json_arr_push ra ( json_int ( json_as_int v ) ) )
+                    F → {}
+                }
+                = k + k 1
+            }
+            ( mj_set root `runs` ra )
+        }
+        F → {}
+    }
+    ?? ( json_get m `capabilities.functions` ) {
+        T arr → {
+            : Json terms ( json_obj_new )
+            : i nr ( json_arr_len arr )
+            : ~ i k 0
+            ~ < k nr {
+                ?? ( json_arr_get arr k ) {
+                    T row → {
+                        : String nm ?? ( json_obj_get row `name` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
+                        : i iv ?? ( json_obj_get row `index` ) { T v → ( json_as_int v ) F → -1 }
+                        ? >= iv 0 {
+                            : String key ( string_new )
+                            ( string_push_int key iv )
+                            ( mj_str terms ( string_data key ) ( string_data nm ) )
+                        } {}
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+            ( mj_set root `terms` terms )
+        }
+        F → {}
+    }
+    ( mj_set root `spawns` ( rp_ints ( rp_spawns lean ) ) )
+    ^ ( json_stringify root )
+}
+
+// The architecture map as a Mermaid flowchart for report.md (GitHub
+// renders it): one subgraph per file of the program's own functions,
+// each own function a node marked with its status, span and capability
+// classes, call edges between own functions labelled with the call's
+// line. Calls to library or foreign functions are counted in a note
+// after the fence, not drawn (R3: statuses are text, never colour).
+@ rp_mermaid Json m CapIR ir b fi → String {
+    : String o ( string_new )
+    ( string_push_char o 96 )
+    ( string_push_char o 96 )
+    ( string_push_char o 96 )
+    ( string_push_str o `mermaid\nflowchart LR\n` )
+    : i n ( vec_len [String] . ir names )
+    // the own functions' files, in first-appearance order
+    : ( Vec String ) files ( vec_new [String] )
+    : ~ i k 0
+    ~ < k n {
+        ? > ( string_len ( rp_fn_status m ( string_data ( vec_at [String] . ir names k ) ) ) ) 0 {
+            : String f ( string_clone ( vec_at [String] . ir files k ) )
+            : ~ b seen F
+            : ~ i j 0
+            ~ < j ( vec_len [String] files ) {
+                ? ( nc_is ( vec_at [String] files j ) ( string_data f ) ) { = seen T } {}
+                = j + j 1
+            }
+            ? ! seen { ( vec_push [String] files f ) } {}
+        } {}
+        = k + k 1
+    }
+    : ~ i fi2 0
+    ~ < fi2 ( vec_len [String] files ) {
+        : String f ( string_clone ( vec_at [String] files fi2 ) )
+        ( string_push_str o `subgraph s` )
+        ( string_push_int o fi2 )
+        ( string_push_str o `["` )
+        ( string_push_str o ( string_data f ) )
+        ( string_push_str o `"]\n` )
+        : ~ i k 0
+        ~ < k n {
+            : String name ( string_clone ( vec_at [String] . ir names k ) )
+            ? & ( nc_is ( vec_at [String] . ir files k ) ( string_data f ) ) > ( string_len ( rp_fn_status m ( string_data name ) ) ) 0 {
+                ( string_push_str o `n` )
+                ( string_push_int o k )
+                ( string_push_str o `["` )
+                ( string_push_str o ( string_data name ) )
+                ( string_push_str o `<br/>` )
+                : String st ( rp_fn_status m ( string_data name ) )
+                ( string_push_str o ( string_data st ) )
+                ( string_push_str o ` · ` )
+                ( string_push_int o ( rp_fn_lines m ( string_data name ) ) )
+                ( string_push_str o ` lines` )
+                : ( Vec String ) cls ( rp_fn_classes m ( string_data name ) )
+                ? > ( vec_len [String] cls ) 0 {
+                    ( string_push_str o `<br/>` )
+                    : ~ i j 0
+                    ~ < j ( vec_len [String] cls ) {
+                        ? > j 0 { ( string_push_str o `, ` ) } {}
+                        ( string_push_str o ( string_data ( vec_at [String] cls j ) ) )
+                        = j + j 1
+                    }
+                } {}
+                ( string_push_str o `"]\n` )
+            } {}
+            = k + k 1
+        }
+        ( string_push_str o `end\n` )
+        = fi2 + fi2 1
+    }
+    : ~ i ext 0
+    : ~ i k 0
+    ~ < k n {
+        ? & > ( string_len ( rp_fn_status m ( string_data ( vec_at [String] . ir names k ) ) ) ) 0 < k ( vec_len [( Vec String )] . ir callees ) {
+            : ( Vec String ) cs ( vec_clone [String] ( vec_at [( Vec String )] . ir callees k ) )
+            : ( Vec i ) cl ( vec_clone [i] ( vec_at [( Vec i )] . ir clines k ) )
+            : i nc ( vec_len [String] cs )
+            : ~ i j 0
+            ~ < j nc {
+                : String cn ( string_clone ( vec_at [String] cs j ) )
+                : i t ( rp_fn_index ir ( string_data cn ) )
+                ? & >= t 0 > ( string_len ( rp_fn_status m ( string_data cn ) ) ) 0 {
+                    ( string_push_str o `n` )
+                    ( string_push_int o k )
+                    ? < j ( vec_len [i] cl ) {
+                        ( string_push_str o ` -->|` )
+                        ( string_push_int o ( vec_at [i] cl j ) )
+                        ( string_push_str o `| n` )
+                    } {
+                        ( string_push_str o ` --> n` )
+                    }
+                    ( string_push_int o t )
+                    ( string_push_str o `\n` )
+                } {
+                    = ext + ext 1
+                }
+                = j + j 1
+            }
+        } {}
+        = k + k 1
+    }
+    ( string_push_char o 96 )
+    ( string_push_char o 96 )
+    ( string_push_char o 96 )
+    ? > ext 0 {
+        ( string_push_str o `\n\n` )
+        ( string_push_int o ext )
+        ( string_push_str o ( rp_t_ext_note fi ) )
+        ( string_push_str o `\n` )
+    } {}
+    ^ o
+}
+
+// The Architecture map section (level 2): the Mermaid map and the spawn
+// list when the bundle has Program.core, a not-claimed line when it
+// does not.
+@ rp_map_section Json m s core s lean b fi → String {
+    : String o ( string_new )
+    ( string_push_str o ( rp_t_map fi ) )
+    ( string_push_str o `\n\n` )
+    ? == 0 ( nurl_str_len core ) {
+        ( string_push_str o ( rp_t_map_none fi ) )
+        ( string_push_str o `\n\n` )
+        ^ o
+    } {}
+    : CapIR ir ( cert_caps_scan core )
+    : String mm ( rp_mermaid m ir fi )
+    ( string_push_str o ( string_data mm ) )
+    : ( Vec i ) sp ( rp_spawns lean )
+    ? > ( vec_len [i] sp ) 0 {
+        ( string_push_str o `\n` )
+        ( string_push_str o ( rp_t_spawns fi ) )
+        : ~ i k 0
+        ~ < k ( vec_len [i] sp ) {
+            ? > k 0 { ( string_push_str o `, ` ) } {}
+            ( string_push_int o ( vec_at [i] sp k ) )
+            = k + k 1
+        }
+        ( string_push_str o `\n` )
+    } {}
+    ( string_push_str o `\n` )
     ^ o
 }

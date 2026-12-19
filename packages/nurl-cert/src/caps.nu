@@ -806,6 +806,13 @@ $ `coreir.nu`
     ^ @ CapIR { names files lines flags callees clines vcallee vimpls }
 }
 
+// The core IR's functions and their calls, as the capability walk reads
+// them: each function's name, file, first line and flags, its direct
+// callees with the call's line, a dyn call's callee and its impls.
+// Public: the review document's graph.json and architecture map are
+// built from the same scan the N.cap claim uses (AGORA-1012).
+@ cert_caps_scan s text → CapIR { ^ ( __cp_scan text ) }
+
 @ __cp_add_s ( Vec String ) v String x → v {
     ? ! ( __cp_in x v ) { ( vec_push [String] v x ) } {}
 }
