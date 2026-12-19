@@ -138,7 +138,6 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/utf8.nu`
-$ `stdlib/std/float.nu`
 
 : | Json {
     JNull
@@ -182,12 +181,23 @@ $ `stdlib/std/float.nu`
     ^ @ Json { JNum s }
 }
 
+// NaN and the infinities, which JSON cannot represent. The runtime's
+// predicates (declared in core/builtins.nu, visible here transitively)
+// wrapped behind clean signatures so the writer stays safe code. They
+// live here rather than imported from std/float.nu because that import
+// carries libm's FFI symbols (round, sqrt, …) into every json.nu
+// consumer, and a consumer's own function of one of those names then
+// collides with the C declaration.
+@ json_float_is_nan f x → b { ^ != 0 ( nurl_is_nan x ) }
+
+@ json_float_is_inf f x → b { ^ != 0 ( nurl_is_inf x ) }
+
 @ json_float f x → Json {
     // JSON has no NaN and no infinity: `nan` in the output is a document
     // no parser accepts, and a dashboard that reads such a listing gets
     // nothing at all. The value that is not a number is `null` — what
     // JavaScript's JSON.stringify writes for the same double.
-    ? | ( float_is_nan x ) ( float_is_inf x ) { ^ @ Json { JNull } } {}
+    ? | ( json_float_is_nan x ) ( json_float_is_inf x ) { ^ @ Json { JNull } } {}
     : ( Vec u ) digits ( vec_with_cap [u] 24 )
     ( __json_float_digits digits x )
     ^ @ Json { JNum ( string_from_vec digits ) }
@@ -1275,7 +1285,7 @@ $ `stdlib/std/float.nu`
 // cannot, as null.
 @ jw_float JsonWriter w ( Vec u ) out f x → v {
     ? ( __jw_value w out ) {
-        ? | ( float_is_nan x ) ( float_is_inf x ) { ( bytes_extend_str out `null` ) } {
+        ? | ( json_float_is_nan x ) ( json_float_is_inf x ) { ( bytes_extend_str out `null` ) } {
             ( __json_float_digits out x )
         }
     } {}
