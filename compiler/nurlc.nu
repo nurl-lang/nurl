@@ -1960,6 +1960,25 @@ unsafe @ __strip_spaces s t → s {
     ( die_pos lex tline tcol ( nurl_str_cat4 `unknown type '` name `' — no struct or enum named '` ( nurl_str_cat4 name `' is declared, and no generic declares a type parameter of that name` ? != 0 ( nurl_str_len hint ) ( nurl_str_cat `.` hint ) ` (a typo, or a missing '$' import?)` `` ) ) )
 }
 
+// (AGORA-1371) Each named type `%X` in the LLVM type `lty` that is
+// spelled like a type parameter, declared as no type and as no generic's
+// parameter: an unknown type, refused as a bare one is.
+@ __check_lty_tparams i lex s lty i tline i tcol → v {
+    ? | g_layout_reading == 0 g_layouts_final { ^ } {}
+    : ( Slice u ) bv ( slice_of_str lty )
+    : i n ( slice_len [u] bv )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte bv k ) 37 {
+            : ~ i e + k 1
+            ~ & < e n ( __is_ident_char ( slice_byte bv e ) ) { = e + e 1 }
+            : s nm ( nurl_str_slice lty + k 1 - - e k 1 )
+            ? & ( __ta_unbound nm ) ! ( __tparam_declared_somewhere nm ) { ( __die_unknown_tparam_like lex nm tline tcol ) } {}
+            = k e
+        } { = k + k 1 }
+    }
+}
+
 // (AGORA-1371) Note each word of a generic's type-parameter list.
 @ __note_tparams s list → v {
     ? == 0 ( nurl_str_len list ) { ^ } {}
@@ -2067,6 +2086,10 @@ unsafe @ __strip_spaces s t → s {
                 // __clo_slug.)
                 ? | | | == ta_tt TT_LPAREN == ta_tt TT_PERCENT == ta_tt TT_QUEST | == ta_tt TT_QUESTQUEST == ta_tt TT_STAR
                 { : s ta_lty ( parse_type lex )
+                    // (AGORA-1371: the parameter-shaped names inside a
+                    // compound argument - `*Q`, `?Q`, `( Box Q )` - are judged
+                    // as a bare one is)
+                    ( __check_lty_tparams lex ta_lty __pt_line __pt_col )
                     = ta_count + ta_count 1
                     = mangle_sfx ( nurl_str_cat mangle_sfx
                     ( nurl_str_cat `__` ( mangle_type ta_lty ) ) ) }
