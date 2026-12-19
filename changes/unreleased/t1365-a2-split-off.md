@@ -1,0 +1,3 @@
+### Added
+
+- **`vec_split_off_packed` A2 semantics, typing, and decision procedure** (AGORA-1365, github#3070). The A2 core now has `Rhs.splitOff y i`: it splits the vector at `y` at index `i`, leaving the prefix `es.take n` in the source and returning a fresh node with the suffix `es.drop n` at two fresh addresses. Typing mirrors `RhsT.remove`: the source must be a live `.vec t` with `.drop` capability, and the result is typed `.vec t`. Preservation (`rhs_splitOff`) and progress (`evalR_exists`) are proved. The C decision procedure `inferRhs2` accepts the operation. All A2/A3/C/D exhaustive matches are extended.
