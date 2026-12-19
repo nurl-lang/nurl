@@ -27,7 +27,7 @@
 //   ( gguf_kv_at g idx )              → ?GgufKv   one metadata entry
 //   ( gguf_tensor_at g idx )          → ?GgufTensor   one tensor's record
 //   ( gguf_kv_int_at g key at def )   → i   entry `at` of an int array KV
-//   an empty slot is a ?Gguf
+//   ( gguf_version g ) ( gguf_align g ) ( gguf_data_size g )   → i
 //   ( gguf_n_kv g ) ( gguf_n_tensors g )            → i
 //   ( gguf_find_kv g key )            → i   index, -1 when absent
 //   ( gguf_kv_int_or g key def )      → i   any int/bool-typed KV
@@ -37,6 +37,7 @@
 //   ( gguf_tensor_bytes g t )         → ( Slice u )  a tensor's bytes, a
 //                                       view held to `g`
 //   ( gguf_tensor_willneed g t off n ) → v  read bytes of t ahead (a hint)
+//   ( gguf_tensor_dontneed g t off n ) → v  drop them from the resident set
 //   ( gguf_tensor_ptr g t )           → *u  raw: their address
 //   ( gguf_type_name t ) ( gguf_type_blck t ) ( gguf_type_size t )
 //

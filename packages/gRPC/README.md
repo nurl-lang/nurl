@@ -1,20 +1,29 @@
 # gRPC
 
-Native gRPC over HTTP/2 for NURL. The library transports protobuf bytes and
-supports unary, client streaming, server streaming and bidirectional calls.
-TCP, TLS, HTTP/2, HPACK, gzip and protobuf use NURL's standard library.
-Requires NURL 0.72.0 or newer.
+A native gRPC client and server for NURL over HTTP/2, carrying protobuf
+bytes in unary, client-streaming, server-streaming and bidirectional calls.
+
+**Status:** stable. **Requires:** NURL 0.73.0 or later.
+
+## Install
 
 ```toml
 [dependencies]
-grpc = "^0"
+grpc = "^0.3"
 ```
 
-Import `deps/grpc/src/grpc.nu`, or `client.nu` / `server.nu` separately.
-The repository directory is `packages/gRPC`; the registry name is `grpc`.
-Run `nurlpkg install` from the consumer's directory after adding the dependency.
+```nurl
+$ `deps/grpc/src/grpc.nu`
+```
+
+`grpc.nu` imports both halves; `client.nu` or `server.nu` alone give a
+smaller API. The repository directory is `packages/gRPC`; the package name
+is `grpc`. TCP, TLS, HTTP/2, HPACK, gzip and protobuf come from the
+standard library.
 
 ## Client
+
+A unary call:
 
 ```nurl
 $ `deps/grpc/src/client.nu`
@@ -94,10 +103,17 @@ stream_id)` returns the RPC's absolute deadline (`0` means none), and
 `grpc_server_is_cancelled` lets work check cancellation or expiry before
 continuing. The driver must keep polling to observe peer cancellations.
 
-For TLS listeners use `tcp_listen_tls_with_alpn(..., "h2")` (NURL source uses
-backticks around string literals). The [test server](tests/fixtures/server.nu) shows
-all four call patterns with cleanup; it deliberately accepts one connection
-so sanitizer tests can check the whole lifecycle.
+For TLS listeners use `tcp_listen_tls_with_alpn` with the ALPN list
+`h2`. The [test server](tests/fixtures/server.nu) shows all four call
+patterns; it accepts one connection, so the sanitizer runs cover its whole
+lifecycle.
+
+`grpc_server_limits()` returns: messages up to 4 MiB, a per-call buffer of
+4 MiB + 64 KiB, 8 KiB of metadata, 256 concurrent calls, 64 MiB of buffered
+data per connection and a 30 s idle bound. The fields of
+`GrpcServerLimits` (`max_message`, `max_buffer`, `max_metadata`,
+`max_calls`, `max_connection_buffer`, `idle_timeout_ns`) can be changed
+before `grpc_server_new`.
 
 ## Metadata and errors
 
@@ -120,10 +136,18 @@ It does not generate code from `.proto` files. Use the
 [standard protobuf codec](https://github.com/nurl-lang/nurl/blob/main/docs/stdlib/protobuf.md) for service-specific
 message readers and writers; the transport accepts any payload serializer.
 
-## Validation
+## Limits
 
-Run `nurlpkg test` from this package's directory to exercise its standalone
-wire, metadata and compression tests. The peer programs in `tests/fixtures/`
+- No code generation from `.proto` files; payloads are bytes.
+- A client and its calls stay on the thread that created them (the client
+  is an `Rc` handle, and the HTTP/2 transport is not synchronised).
+- Calls are never retried automatically.
+- Request compression is identity or gzip.
+
+## Tests
+
+`nurlpkg test` in this directory runs `tests/wire_test.nu` (framing,
+metadata, status and compression). The peer programs in `tests/fixtures/`
 are driven by the repository's interoperability suite:
 
 ```sh
@@ -132,10 +156,13 @@ python tools/tests/test_grpc.py
 NURL_SAN=1 python tools/tests/test_grpc.py
 ```
 
-The integration tests use the official gRPC C-core Python runtime in both
-directions and an independent HTTP/2 peer for malformed/fractured messages.
-The same suite runs under ASan, UBSan and leak detection. Standard-library
-regressions additionally exercise HTTP/2 state, Base64 and compression against
-independent reference implementations.
+It runs the official gRPC C-core Python runtime against the NURL client and
+server in both directions, plus an independent HTTP/2 peer for malformed
+and fragmented messages; `NURL_SAN=1` builds the NURL side with ASan, UBSan
+and leak detection.
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for release acceptance steps and coverage.
+`python tools/tests/test_grpc_registry.py --toolchain /path/to/installed/nurl --full-interop`
+installs the published `grpc` 0.1.0 (the version the script pins, with its
+NURL 0.65.0 minimum) from the registry into a fresh directory with an
+installed toolchain, verifies the installed archive, runs `nurlpkg test`
+there and the interoperability calls against grpcio.

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1] — 2026-12-19
+
+Requires NURL 0.73.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton: status, the dependency line, a compiling example, the API table, limits and the tests. No code changed.
+
 ## [0.2.0] — 2026-11-24
 
 ### Added

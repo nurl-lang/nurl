@@ -1,4 +1,4 @@
-// packages/gpu/src/main.nu — packages/gpu PoC demo.
+// packages/gpu/src/main.nu — the packages/gpu demo.
 //
 // Proves GPU compute works from pure NURL: it lists the CUDA devices,
 // compiles two CUDA-C kernels at runtime (NVRTC), runs them on the GPU

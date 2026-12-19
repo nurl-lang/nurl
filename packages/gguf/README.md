@@ -1,12 +1,25 @@
 # gguf
 
-Read, verify, write and dequantise **GGUF** — the tensor container behind
-llama.cpp, whisper.cpp and stable-diffusion.cpp. Pure NURL, no
-dependencies beyond the stdlib.
+Read, verify, write and dequantise GGUF, the tensor container of
+llama.cpp, whisper.cpp and stable-diffusion.cpp, in pure NURL with no
+dependencies beyond the standard library.
 
-```sh
-nurlpkg install gguf
+**Status:** stable. **Requires:** NURL 0.104.0 or later.
+
+## Install
+
+```toml
+[dependencies]
+gguf = "^0.7"
 ```
+
+```nurl
+$ `deps/gguf/src/gguf.nu`
+```
+
+`gguf.nu` is the parser; `dequant.nu`, `quant.nu` and `write.nu` add
+dequantisation, quantisation encoders and the writers. `nurlpkg install
+gguf` installs the `gguf` command.
 
 ## Command line
 
@@ -30,10 +43,10 @@ wrote 331776 bytes of f32-LE
 ```
 
 `gguf dump` prints the header, every metadata key and the tensor table.
-`gguf gen sample.gguf` writes a reference file; `gguf selftest` proves
-the round-trip.
+`gguf gen sample.gguf` writes a reference file; `gguf selftest` writes,
+parses and compares files bit for bit, a split model included.
 
-## Library
+## Example
 
 ```nurl params="i token"
 $ `deps/gguf/src/gguf.nu`
@@ -57,63 +70,68 @@ $ `deps/gguf/src/dequant.nu`
 }
 ```
 
+## API
+
 A `Gguf` is a handle: every copy is the same open file, and the last owner
-unmaps it. Nothing is released by hand — `gguf_close`, `gw_free` and
-`gws_free` are optional early releases (a streaming writer that is let go
-of before `gws_finish` closes its file).
+unmaps it. `gguf_close`, `gw_free` and `gws_free` are optional early
+releases (a streaming writer let go of before `gws_finish` closes its
+file).
 
 | | |
 |---|---|
-| `gguf_open path` → `!Gguf String` | mmap + parse (metadata and the tensor table only) |
-| `gguf_parse_bytes v` | the same, from a buffer (the `Gguf` keeps it) |
+| `gguf_open path` → `!Gguf String` | map and parse the metadata and the tensor table; the other files of a split model beside it are joined |
+| `gguf_open_parts paths` → `!Gguf String` | a split model (`NAME-00001-of-0000N.gguf` …) from its files, the first first |
+| `gguf_split_count` / `gguf_parts_missing` / `gguf_split_path path k n` | split models: the file count, the files not joined, file k's name |
+| `gguf_parse_bytes v` | parse a buffer (the `Gguf` keeps it) |
+| `gguf_version` / `gguf_align` / `gguf_n_kv` / `gguf_n_tensors` / `gguf_data_size` | header facts |
 | `gguf_kvs` / `gguf_tensors` | the metadata and tensor tables (copies) |
-| `gguf_kv_at` / `gguf_tensor_at` | one entry of either table (a copy of that entry alone) |
-| `gguf_kv_int_or` / `_f_or` / `_str_or` | metadata with a default |
-| `gguf_find_tensor` / `gguf_tensor_ptr` | locate a tensor; borrow its bytes in place |
+| `gguf_kv_at` / `gguf_tensor_at` | one entry of either table |
+| `gguf_find_kv` / `gguf_kv_int_or` / `gguf_kv_f_or` / `gguf_kv_str_or` / `gguf_kv_int_at` | metadata lookups with a default |
+| `gguf_find_tensor` / `gguf_tensor_bytes` | locate a tensor; its bytes as a view into the mapping |
+| `gguf_tensor_willneed` / `gguf_tensor_dontneed` | page-cache hints for a byte range of a tensor |
+| `gguf_type_name` / `gguf_type_blck` / `gguf_type_size` | ggml type facts |
 | `gguf_dequant g i` | whole tensor → little-endian f32 |
 | `gguf_dequant_range g i first count` | a block-aligned slice — one row of a 4 GB table |
 | `gw_new` / `gw_kv_*` / `gw_tensor` / `gw_write` | build and emit a spec-exact GGUF v3 file |
 | `gws_create` / `gws_kv_*` / `gws_tensor` / `gws_begin_data` / `gws_data` / `gws_finish` | the STREAMING writer: declare metadata + shapes, then stream payloads straight to disk — constant memory, any file size |
 | `gq_f16_encode` / `gq_bf16_encode` / `gq_q8_0_encode` | f32-LE → tensor payload bytes (ggml reference quantisers, verified against the dequant oracle) |
 
-**Formats.** Metadata: all 13 value types, arrays included (tokenizer
-vocabularies). Tensors: every current ggml id is named and sized, and
-dequantisation covers F32, F64, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1,
-Q8_0 and the K-quants **Q4_K / Q5_K / Q6_K** — every format a modern
-model actually ships in (a `Q4_K_M` file mixes Q4_K and Q6_K). An
-unknown type is still listed and verified; it simply cannot be
-dequantised, and says so.
+**Formats.** GGUF versions 2 and 3. Metadata: all 13 value types,
+arrays included. Tensors: every ggml type id is named and sized;
+dequantisation covers F32, F64, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0,
+the K-quants Q2_K, Q3_K, Q4_K, Q5_K and Q6_K, and IQ4_NL and IQ4_XS. A
+tensor of another type is listed and verified, and dequantising it is an
+error naming the type.
 
-## Two things worth knowing
+## Untrusted input
 
-**It never trusts the file.** A model is a download. Every count,
-length and offset is checked against the real file size *before*
-anything is allocated or read, and allocations are proportional to
-bytes actually consumed — not to what a header claims. A 24-byte file
-declaring 2⁶³ tensors fails in microseconds. Truncations, NUL-smuggling
-keys, nested arrays, duplicate names, unaligned or overlapping tensors:
-each is a clean `gguf:` error, never a crash, a hang or a wrong answer.
+Every count, length and offset is checked against the real file size
+before anything is allocated or read, and allocations are proportional to
+the bytes consumed, not to what a header claims. Truncated files, keys
+with embedded NULs, nested arrays, duplicate keys or tensor names, an
+alignment that is not a power of two, unaligned, overlapping or
+out-of-bounds tensors are each an error starting `gguf:`.
 
-**It is lazy.** `gguf_open` mmaps the file and parses only metadata and
-the tensor table; tensor bytes are addressed in place. Inspecting — or
-streaming one row at a time out of — a multi-gigabyte model costs no
-RAM. (Platforms without mmap fall back to a whole-file buffer
-transparently.)
+`gguf_open` maps the file and parses only the metadata and the tensor
+table; tensor bytes are read in place from the mapping. On wasm, which
+maps no files, the whole file is read into a buffer.
 
-## Correctness
+## Limits
 
-Dequantisation is verified **bit-identical** against an independent
-Python decoder reading the same bytes of real llama.cpp models
-(`tests/kquant_ref.py`); the writer round-trips through the parser
-bit-for-bit (`gguf selftest`, 37 checks); and the hostile-input claims
-above are proven by a corruption battery plus attack files crafted
-independently in Python. 55 checks, ASan/UBSan/LeakSanitizer-clean:
+- Quantisation encoders exist for F16, BF16 and Q8_0 only.
+- Dequantisation is scalar, on the host.
+
+## Tests
 
 ```sh
 ./tests/gguf_test.sh                    # offline
-NURL_NET_TESTS=1 ./tests/gguf_test.sh   # + real models from HuggingFace
+NURL_NET_TESTS=1 ./tests/gguf_test.sh   # also real models from Hugging Face
 ```
 
-## License
-
-MIT OR Apache-2.0
+The script runs `gguf selftest` (the writer round-trips through the
+parser bit for bit), the CLI on the sample file, a corruption battery
+(truncations, absurd counts, bad offsets) and attack files written
+independently in Python. With `python3` and NumPy, Q2_K, Q3_K and the IQ4
+formats are compared with `tests/kquant_ref.py`, an independent decoder;
+with `NURL_NET_TESTS=1`, the K-quants of a real Q4_K_M model are compared
+with it and a real llama.cpp model is parsed and verified.

@@ -208,9 +208,9 @@ $ `stdlib/core/slice.nu`
 // kernel's TCP — say, a node of a simulated network (std/net_sim.nu's
 // netsim_dialer), so the same client runs over it unchanged. Connections
 // the client already holds stay as they are. https runs over the dialed
-// connection too (TLS over std/net's transports, agora #250), as HTTP/1.1
-// for now; HTTP/3 (UDP) is not tried through another dialer — never a
-// quiet detour over the real network.
+// connection too (TLS over std/net's transports), as HTTP/1.1; HTTP/3
+// (UDP) is not tried through another dialer — never a quiet detour over
+// the real network.
 @ http_client_set_dialer HttpClient c__h NetDialer d → v {
     : ~ HttpClientImpl c ( locked_take [HttpClientImpl] . c__h l )
     = . c dialer ( NetDialer_share d )

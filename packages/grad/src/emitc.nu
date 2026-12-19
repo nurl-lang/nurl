@@ -1,7 +1,7 @@
 // grad/emitc.nu — emit a recorded SCALAR tape as CUDA-C source: the
 // `__device__ void grad(...)` function swarm-mcp's compute_iterate runs on
-// every worker. This closes the loop the keystone plan named: distributed
-// backward passes are now DERIVED from the tape, not hand-written CUDA-C.
+// every worker, so a distributed backward pass is derived from the tape,
+// not hand-written CUDA-C.
 //
 // Scope: every node must be a single-element tensor (shape [1] — scalars;
 // g_sum/g_mean of a scalar pass through). The per-example loss is built

@@ -6,12 +6,12 @@
 // index order IS topological order — accumulating dL/dx into a gradient slot
 // per node. Fan-out (one value used twice) sums naturally.
 //
-// Ownership: the tape is an ARENA behind a handle (a GTape, an Arc — every
-// copy is the same tape). It owns every value tensor and every gradient
-// tensor; `grad_param`/`grad_const` COPY the caller's tensor in,
+// Ownership: the tape is an ARENA, a plain value (builders take it
+// `inout`, readers borrow it). It owns every value tensor and every
+// gradient tensor; `grad_param`/`grad_const` COPY the caller's tensor in,
 // `gvar_value`/`grad_of` hand out BORROWS (aliased Tensor views — never
-// free them, invalid once the tape is gone or reset past the node), and the
-// tape's last owner releases everything (`tape_free` is an optional early
+// free them, invalid once the tape is gone or reset past the node), and
+// dropping the tape releases everything (`tape_free` is an optional early
 // release). No per-node ownership, no per-node
 // closures — a `( Vec GNode )` of {op, a, b, scalar} plus two parallel
 // pointer vecs. This keeps the hot loop free of NURL's closure-capture
@@ -23,10 +23,9 @@
 // the optimizer) survive, intermediates are freed, the arena keeps its
 // capacity.
 //
-// M1 scope (CPU): elementwise ops + all-axes reductions. Binary ops require
-// EQUAL shapes (broadcast backward is M2, with its own oracle); scalar
-// variants g_adds/g_muls cover the mixed case. A shape mismatch POISONS the
-// tape (tape_ok → F, ops keep returning without touching memory) rather than
+// Binary ops broadcast numpy-style (the backward sums over the broadcast
+// axes); g_adds/g_muls take a scalar. A shape mismatch POISONS the tape
+// (tape_ok → F, ops keep returning without touching memory) rather than
 // half-computing.
 //
 // Verification: tests/grad_test.nu checks every backward rule two independent
@@ -294,7 +293,7 @@ $ `deps/tensor/src/ops.nu`
     ^ ( _tf . p data 0 )
 }
 
-// ── ops: binary (equal shapes) ───────────────────────────────────────
+// ── ops: binary (numpy broadcasting) ───────────────────────────────────────
 
 @ _g_binop inout GTape tp GVar a GVar b i op → GVar {
     ? == . tp ok 1 {} { ^ @ GVar { -1 } }

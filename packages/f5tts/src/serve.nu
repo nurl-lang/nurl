@@ -1,8 +1,9 @@
 // packages/f5tts/src/serve.nu — the synthesis service.
 //
 // Shaped like the deployed FastAPI one: POST /tts and POST /dialogue take the
-// same fields and answer with a wav, GET /voices lists what can speak, GET
-// /health says whether the weights are on the card.
+// same fields and answer with a wav, an mp3 or raw PCM; GET /voices lists
+// what can speak, GET /models what can be loaded, GET /health whether the
+// weights are on the card.
 //
 // One thread owns the GPU. Connections are fibers — cheap, and they spend
 // their time on sockets and JSON — but the forward is handed to ONE dedicated
@@ -511,9 +512,9 @@ i retries f max_wer i splitfail f target_rms s model_id ( Vec f ) out ( Vec i ) 
 
 // `wav` (the default), `mp3`, or `pcm` — raw signed 16-bit little-endian
 // mono at 24 kHz, which is the wav without its header. The mp3 is MPEG-2
-// Layer III at 24 kHz, encoded here rather than by a subprocess. `ogg` is the
-// reference service's fourth and there is no Vorbis encoder in this ecosystem
-// yet, so it is refused by name instead of answered with something else.
+// Layer III at 24 kHz, encoded here rather than by a subprocess. `ogg`, the
+// reference service's fourth format, has no encoder here, so it is refused
+// by name instead of answered with something else.
 @ __f5s_audio_response ( Vec f ) wave s fmt i kbps → HttpResponse {
     ( f5_limit_peak wave )
     ? ( nurl_str_eq fmt `ogg` ) {

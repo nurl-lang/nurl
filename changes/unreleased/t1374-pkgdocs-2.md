@@ -1,0 +1,3 @@
+### Changed
+
+- **The documentation of the packages embed, f5tts, gRPC, gguf, glb, gpu, gpukit, grad and http-client follows one README skeleton** (AGORA-1374): what each is, its status, how to depend on it, an example that compiles, its API, configuration and environment variables, limits and tests. `packages/gRPC/DEVELOPMENT.md`, a dated release-acceptance log, is removed; the registry install test it described is in the gRPC README. Each package's patch version is bumped (embed 0.6.6, f5tts 0.5.3, grpc 0.3.3, gguf 0.7.2, glb 0.2.1, gpu 0.19.4, gpukit 0.13.4, grad 0.13.6, http-client 0.3.9); embed, f5tts, gpukit and grad state NURL 0.91.0 as their minimum, which their `gpu` dependency already required.

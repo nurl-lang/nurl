@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.2] — 2026-12-19
+
+Requires NURL 0.104.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton: status, a dependency line on `^0.7`, the whole public API (split models, page-cache hints, header accessors), the dequantised formats as the code has them (Q2_K, Q3_K, IQ4_NL and IQ4_XS were missing), limits, and the test script as it runs; the unverified sanitizer claim and the check counts removed. The header comment of `src/gguf.nu` lists `gguf_tensor_dontneed` and the header accessors. No code changed.
+
 ## [0.7.1] — 2026-12-18
 
 Requires NURL 0.104.0 (`mapped_willneed`, `mapped_dontneed`).

@@ -1,25 +1,49 @@
 # glb
 
-Write triangle meshes as **binary glTF 2.0** (`.glb`) in pure NURL — the
-one-file 3-D format that Blender, three.js, the Windows 3D viewer and Android's
+Writes triangle meshes and point clouds as binary glTF 2.0 (`.glb`), the
+one-file 3-D format Blender, three.js, the Windows 3D viewer and Android's
 Scene Viewer open directly.
 
+**Status:** stable. **Requires:** NURL 0.73.0 or later.
+
+## Install
+
+```toml
+[dependencies]
+glb = "^0.2"
 ```
+
+```nurl
+$ `deps/glb/src/glb.nu`
+```
+
+## Example
+
+```nurl
+$ `stdlib/core/io.nu`
+$ `stdlib/core/string.nu`
 $ `deps/glb/src/glb.nu`
 
-: ~ GlbMesh m ( glb_mesh_new )
-: i a ( glb_vertex m 0.0 0.0 0.0 )  ( glb_normal m 0.0 0.0 1.0 )  ( glb_color m 255 0 0 255 )
-: i b ( glb_vertex m 1.0 0.0 0.0 )  ( glb_normal m 0.0 0.0 1.0 )  ( glb_color m 0 255 0 255 )
-: i c ( glb_vertex m 0.0 1.0 0.0 )  ( glb_normal m 0.0 0.0 1.0 )  ( glb_color m 0 0 255 255 )
-( glb_tri m a b c )
-?? ( glb_write m `tri.glb` `my tool 1.0` ) { T _ → {} F e → { ( nurl_print ( string_data e ) ) } }
+@ main → i {
+    : ~ GlbMesh m ( glb_mesh_new )
+    : i a ( glb_vertex m 0.0 0.0 0.0 )  ( glb_normal m 0.0 0.0 1.0 )  ( glb_color m 255 0 0 255 )
+    : i b ( glb_vertex m 1.0 0.0 0.0 )  ( glb_normal m 0.0 0.0 1.0 )  ( glb_color m 0 255 0 255 )
+    : i c ( glb_vertex m 0.0 1.0 0.0 )  ( glb_normal m 0.0 0.0 1.0 )  ( glb_color m 0 0 255 255 )
+    ( glb_tri m a b c )
+    ?? ( glb_write m `tri.glb` `my tool 1.0` ) {
+        T _ → { ^ 0 }
+        F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+    }
+}
 ```
+
+## API
 
 | function | |
 |---|---|
 | `glb_mesh_new` | an empty mesh |
 | `glb_vertex m x y z → i` | a vertex; returns its index |
-| `glb_normal m nx ny nz` | the last vertex's normal (normalised when written) |
+| `glb_normal m nx ny nz` | the last vertex's normal (normalised when written; a zero normal becomes +Z) |
 | `glb_color m r g b a` | the last vertex's colour, 0..255 |
 | `glb_tri m a b c` | a triangle, counter-clockwise seen from its front |
 | `glb_vertex_count m`, `glb_tri_count m` | sizes |
@@ -28,8 +52,8 @@ $ `deps/glb/src/glb.nu`
 | `glb_points_bytes m generator`, `glb_points_write m path generator` | the vertices as a point cloud |
 
 Normals and colours are all-or-nothing: give every vertex one, or none. A mesh
-with some, or with a triangle naming a vertex that does not exist, is refused
-with a message.
+with some, with a triangle naming a vertex that does not exist, or with a
+position that is not finite as f32, is refused with a message.
 
 glTF's frame is right-handed with **+Y up** and the front facing +Z. Convert
 your own frame before writing — an OpenCV camera frame (+Y down, +Z forward)
@@ -46,11 +70,17 @@ their colours show as they are. This is the form 3D Tiles point content takes.
 A mesh with triangles is refused here, and a point cloud is refused by
 `glb_write`.
 
-`tests/glb_test.sh` checks the output without dependencies (container, chunks,
-accessor bounds, indices, min/max, unit normals, winding against normals) and,
-with `GLTF_VALIDATOR=<dir with node_modules/gltf-validator>`, with Khronos's
-validator: no errors, no warnings.
+## Limits
 
-## License
+- One mesh with one primitive per file; no textures, no scene hierarchy.
+- Writing only; there is no reader.
 
-MIT OR Apache-2.0
+## Tests
+
+`tests/glb_test.sh` writes a coloured cube, a bare triangle, a mesh with
+scaled normals and a point cloud (`tests/cube.nu`) and checks them with
+`python3` and no other dependency: the container, the chunks, every
+accessor inside its bufferView, indices in range, POSITION's min/max, unit
+normals and the winding against the normals. With
+`GLTF_VALIDATOR=<dir with node_modules/gltf-validator>`, Khronos's validator
+runs too and must report no error and no warning.

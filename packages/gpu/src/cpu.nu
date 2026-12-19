@@ -45,7 +45,7 @@ $ `stdlib/std/sysinfo.nu`
 & `c` @ nurl_cpu_launch *u fn *u params i grid i block → v
 
 // The float transcendentals every kernel calls, the same bits on every
-// host (agora #548): pushed after the shim and before the kernels, in the
+// host: pushed after the shim and before the kernels, in the
 // JIT backend (with __cpu_detmath_cxx) and the static one.
 @ cpu_detmath → s {
     ^ `// ── Deterministic float transcendentals (agora #548) ───────────────
