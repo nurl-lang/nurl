@@ -1,6 +1,6 @@
 # NURL HTTP + database peer-comparison
 
-Generated `2026-12-19T07:33:14Z` by `bench/run_http.sh --suite db`. **Do not edit by hand** — the next run overwrites it.
+Generated `2026-12-19T23:00:54Z` by `bench/run_http.sh --suite db`. **Do not edit by hand** — the next run overwrites it.
 
 The endpoints a service puts in front of a database — TechEmpower's five tests and HttpArena's `async-db` profile — served by `bench/http_server.nu` (the `packages/http` HttpApp facade in `http_app_async` mode, the database through `packages/psql`: one connection that every fiber's queries are pipelined on, statements prepared once, and the N queries of one `/queries` or `/updates` request sent together with `pg_query_many`) and by the Rust peer `bench/rust_http_server` (hyper on tokio's multi-thread runtime, the database through `tokio-postgres`: one client every task's queries are pipelined on, statements prepared once, and the N queries of one `/queries` or `/updates` request sent together with `try_join_all`). Both serve the same bytes (`bench/http_db_schema.sql`: 10 000 `world` rows, TechEmpower's 12 fortunes, 100 000 `items`, deterministic), and every endpoint is checked on both before a request is timed. Node has no database peer here.
 
@@ -12,11 +12,11 @@ The endpoints a service puts in front of a database — TechEmpower's five tests
 |---|---|
 | Host | `GitHub Actions ubuntu-latest runner` |
 | Kernel | `Linux 7.0.0-1024-azure x86_64` |
-| CPU | AMD EPYC 7763 64-Core Processor (4 logical cores) |
+| CPU | AMD EPYC 9V74 80-Core Processor (4 logical cores) |
 | Memory | 16366600 KiB |
-| Commit | `9fc6dec318640848c42665e571ec04aaee81d2ca` |
-| CI run | https://github.com/nurl-lang/nurl/actions/runs/50458339658 |
-| NURL | `v0.104.0-2-g9fc6dec31` |
+| Commit | `3b98fa67542d56251a75ce63d90c4b22e811db15` |
+| CI run | https://github.com/nurl-lang/nurl/actions/runs/50549110056 |
+| NURL | `v0.104.0-25-g3b98fa675` |
 | Rust | rustc 1.100.1 (20ddd0171 2026-11-25) |
 | Load generator | oha 1.8.0 |
 | Database | throwaway PostgreSQL 18.7 (Ubuntu 18.7-1.pgdg26.04+5) on cores `2-2` (`taskset`), durability off |
@@ -28,7 +28,7 @@ The endpoints a service puts in front of a database — TechEmpower's five tests
 | Core isolation | server on cores `0-1`, generator on cores `3-3` (`taskset`); the database as above |
 | Worker threads | 2 per server (`NURL_WORKERS` / `TOKIO_WORKER_THREADS`) |
 | CPU steal | 0.00 % of the machine's time over the measured cells (a VM's host taking its cores back) |
-| Machine load | 1.83 at start (quiet) |
+| Machine load | 1.71 at start (quiet) |
 
 ## Endpoint check
 
@@ -43,12 +43,12 @@ Before any timing: `/json`; `/db`; `/queries` with 20, 0, `foo` and 501 (→ 20,
 
 | Endpoint | NURL C=64 | Rust C=64 | NURL/Rust | NURL C=256 | Rust C=256 | NURL/Rust |
 |---|---:|---:|---:|---:|---:|---:|
-| `/json` | 16.63 | 17.34 | 0.96 | 15.90 | 16.52 | 0.96 |
-| `/db` | 48.34 | 45.02 | 1.07 | 48.54 | 44.73 | 1.09 |
-| `/queries?queries=20` | 285.67 | 267.12 | 1.07 | 350.40 | 268.05 | 1.31 |
-| `/fortunes` | 48.74 | 47.87 | 1.02 | 48.44 | 46.99 | 1.03 |
-| `/updates?queries=20` | 342.49 | 264.24 | 1.30 | 391.04 | 274.89 | 1.42 |
-| `/async-db?limit=50` | 121.96 | 86.53 | 1.41 | 124.64 | 90.22 | 1.38 |
+| `/json` | 11.84 | 12.09 | 0.98 | 12.15 | 12.35 | 0.98 |
+| `/db` | 26.02 | 25.21 | 1.03 | 26.49 | 22.90 | 1.16 |
+| `/queries?queries=20` | 202.06 | 182.19 | 1.11 | 314.97 | 190.52 | 1.65 |
+| `/fortunes` | 28.47 | 28.15 | 1.01 | 28.11 | 26.02 | 1.08 |
+| `/updates?queries=20` | 245.32 | 185.15 | 1.32 | 284.76 | 195.77 | 1.45 |
+| `/async-db?limit=50` | 84.29 | 57.65 | 1.46 | 88.85 | 58.62 | 1.52 |
 
 (µs of server CPU per request; NURL/Rust below 1 means NURL spends less.)
 
@@ -58,14 +58,14 @@ A `{"message":"hello, world!"}` object serialised per request — no database.
 
 |              | Server  | C = 64 | C = 256 |
 |--------------|---------|--------:|--------:|
-| **req/s**    | NURL    | **84 894** | **84 766** |
-|              | Rust    | 83 426 | 84 120 |
-| **p50 (ms)** | NURL    | **0.42** | **3.41** |
-|              | Rust    | **0.42** | 4.37 |
-| **p99 (ms)** | NURL    | **3.48** | **4.99** |
-|              | Rust    | **3.48** | 5.08 |
-| **CPU us/req** | NURL    | **16.63** | **15.90** |
-|              | Rust    | 17.34 | 16.52 |
+| **req/s**    | NURL    | **102 868** | **97 399** |
+|              | Rust    | 102 022 | 96 754 |
+| **p50 (ms)** | NURL    | **0.28** | **1.46** |
+|              | Rust    | **0.28** | 1.48 |
+| **p99 (ms)** | NURL    | **3.42** | **4.69** |
+|              | Rust    | 3.45 | 4.76 |
+| **CPU us/req** | NURL    | **11.84** | **12.15** |
+|              | Rust    | 12.09 | 12.35 |
 
 ## 2. `/db`
 
@@ -73,14 +73,14 @@ One random `world` row by primary key, as json.
 
 |              | Server  | C = 64 | C = 256 |
 |--------------|---------|--------:|--------:|
-| **req/s**    | NURL    | 32 681 | **32 757** |
-|              | Rust    | **32 693** | 32 578 |
-| **p50 (ms)** | NURL    | **1.94** | **7.86** |
-|              | Rust    | 1.96 | 7.88 |
-| **p99 (ms)** | NURL    | 2.40 | 8.86 |
-|              | Rust    | **2.30** | **8.76** |
-| **CPU us/req** | NURL    | 48.34 | 48.54 |
-|              | Rust    | **45.02** | **44.73** |
+| **req/s**    | NURL    | 65 810 | 63 567 |
+|              | Rust    | **66 393** | **64 775** |
+| **p50 (ms)** | NURL    | **0.49** | 4.88 |
+|              | Rust    | **0.49** | **4.82** |
+| **p99 (ms)** | NURL    | 3.59 | 5.88 |
+|              | Rust    | **3.58** | **5.86** |
+| **CPU us/req** | NURL    | 26.02 | 26.49 |
+|              | Rust    | **25.21** | **22.90** |
 
 ## 3. `/queries?queries=20`
 
@@ -88,14 +88,14 @@ N random `world` rows, one query each — all n sent together — as a json arra
 
 |              | Server  | C = 64 | C = 256 |
 |--------------|---------|--------:|--------:|
-| **req/s**    | NURL    | **2 599** | **2 645** |
-|              | Rust    | 2 473 | 2 493 |
-| **p50 (ms)** | NURL    | **24.56** | **97.14** |
-|              | Rust    | 25.82 | 102.89 |
-| **p99 (ms)** | NURL    | **27.60** | **102.85** |
-|              | Rust    | 28.48 | 116.37 |
-| **CPU us/req** | NURL    | 285.67 | 350.40 |
-|              | Rust    | **267.12** | **268.05** |
+| **req/s**    | NURL    | 4 371 | 4 388 |
+|              | Rust    | **4 460** | **4 487** |
+| **p50 (ms)** | NURL    | 14.57 | 58.25 |
+|              | Rust    | **14.33** | **56.98** |
+| **p99 (ms)** | NURL    | 16.08 | 64.08 |
+|              | Rust    | **15.51** | **60.67** |
+| **CPU us/req** | NURL    | 202.06 | 314.97 |
+|              | Rust    | **182.19** | **190.52** |
 
 ## 4. `/fortunes`
 
@@ -103,14 +103,14 @@ Every `fortune` row plus one added at request time, sorted by message, as an esc
 
 |              | Server  | C = 64 | C = 256 |
 |--------------|---------|--------:|--------:|
-| **req/s**    | NURL    | **34 632** | **34 891** |
-|              | Rust    | 34 174 | 34 686 |
-| **p50 (ms)** | NURL    | **1.83** | **7.36** |
-|              | Rust    | 1.86 | 7.39 |
-| **p99 (ms)** | NURL    | **2.26** | 8.94 |
-|              | Rust    | 2.39 | **8.76** |
-| **CPU us/req** | NURL    | 48.74 | 48.44 |
-|              | Rust    | **47.87** | **46.99** |
+| **req/s**    | NURL    | 62 718 | 64 126 |
+|              | Rust    | **64 435** | **65 779** |
+| **p50 (ms)** | NURL    | 0.98 | 3.93 |
+|              | Rust    | **0.94** | **3.73** |
+| **p99 (ms)** | NURL    | **1.58** | **6.05** |
+|              | Rust    | 1.60 | 6.32 |
+| **CPU us/req** | NURL    | 28.47 | 28.11 |
+|              | Rust    | **28.15** | **26.02** |
 
 ## 5. `/updates?queries=20`
 
@@ -118,14 +118,14 @@ N random `world` rows read one query each, each given a new random number, writt
 
 |              | Server  | C = 64 | C = 256 |
 |--------------|---------|--------:|--------:|
-| **req/s**    | NURL    | **1 952** | **2 056** |
-|              | Rust    | 1 932 | 1 920 |
-| **p50 (ms)** | NURL    | **32.83** | **124.64** |
-|              | Rust    | 33.05 | 133.71 |
-| **p99 (ms)** | NURL    | 37.30 | **140.85** |
-|              | Rust    | **36.79** | 144.49 |
-| **CPU us/req** | NURL    | 342.49 | 391.04 |
-|              | Rust    | **264.24** | **274.89** |
+| **req/s**    | NURL    | 3 039 | 3 150 |
+|              | Rust    | **3 219** | **3 176** |
+| **p50 (ms)** | NURL    | 21.00 | 80.78 |
+|              | Rust    | **19.79** | **80.63** |
+| **p99 (ms)** | NURL    | 26.61 | 90.95 |
+|              | Rust    | **22.56** | **86.29** |
+| **CPU us/req** | NURL    | 245.32 | 284.76 |
+|              | Rust    | **185.15** | **195.77** |
 
 ## 6. `/async-db?limit=50`
 
@@ -133,14 +133,14 @@ Up to `limit` `items` rows with `price between min and max` (no index: a scan), 
 
 |              | Server  | C = 64 | C = 256 |
 |--------------|---------|--------:|--------:|
-| **req/s**    | NURL    | **6 714** | **6 676** |
-|              | Rust    | 6 138 | 6 122 |
-| **p50 (ms)** | NURL    | **9.51** | **38.29** |
-|              | Rust    | 10.42 | 41.75 |
-| **p99 (ms)** | NURL    | **10.23** | **40.20** |
-|              | Rust    | 10.78 | 43.95 |
-| **CPU us/req** | NURL    | 121.96 | 124.64 |
-|              | Rust    | **86.53** | **90.22** |
+| **req/s**    | NURL    | **9 938** | **9 891** |
+|              | Rust    | 9 177 | 9 209 |
+| **p50 (ms)** | NURL    | **6.42** | **25.86** |
+|              | Rust    | 6.97 | 27.82 |
+| **p99 (ms)** | NURL    | **6.76** | **27.19** |
+|              | Rust    | 7.17 | 28.58 |
+| **CPU us/req** | NURL    | 84.29 | 88.85 |
+|              | Rust    | **57.65** | **58.62** |
 
 (Best per row in **bold**; latency winners only among non-starved cells. ‡ = closed-loop starved. `n/a` = tool absent; `FAIL` = the server failed its check or did not complete the cell.)
 
