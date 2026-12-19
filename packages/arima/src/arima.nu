@@ -10,12 +10,13 @@
 //   φ(B) Φ(B^s) (1 − B)^d (1 − B^s)^D (y_t − μ) = θ(B) Θ(B^s) ε_t
 //
 // Estimation is CSS-ML: conditional sum of squares first (cheap, and a
-// good place to start), then exact maximum likelihood by the Kalman
-// filter over the state-space form (Harvey), the initial state covariance
-// being the model's own stationary covariance — solved exactly, by the
-// doubling recursion — so the likelihood is the true Gaussian likelihood
+// good place to start), then exact maximum likelihood over the
+// state-space form (Harvey), the initial state covariance being the
+// model's own stationary covariance — solved from the ARMA
+// autocovariances — so the likelihood is the true Gaussian likelihood
 // of the differenced series, not an approximation that depends on how
-// the series began. σ² is concentrated out. The optimizer is BFGS with a
+// the series began. The likelihood runs the Chandrasekhar recursions
+// (O(r) a step; see _ar_filter_arma). σ² is concentrated out. The optimizer is BFGS with a
 // backtracking line search over parameters transformed (Jones 1980, the
 // PACF map R uses) so every AR polynomial it tries is stationary and
 // every MA polynomial invertible.
@@ -25,31 +26,31 @@
 // — filtered over the raw series with a diffuse start for the
 // differencing states. So a forecast's mean and its standard error come
 // from the model's own state at the end of the data, and one new
-// observation is one Kalman step: `arima_update` absorbs it in O(r²),
+// observation is one Kalman step: `arima_update` absorbs it in O(r_d²)
+// (O(r_d) once the gain is steady),
 // reports the innovation it made and how surprising it was, and the next
 // forecast starts from there. That is the streaming shape the anomaly
 // service wants: a model trained once, kept current point by point, and
 // refitted on a schedule.
 //
-// Surface (see README.md for the story):
+// Surface (README.md lists all of it):
 //   ( arima_spec p d q ) / ( arima_spec_seasonal p d q P D Q s ) → ArimaSpec
 //   ( arima_fit y spec )              → ArimaModel     CSS-ML, the default
 //   ( arima_fit_method y spec m )     → ArimaModel     m = ARIMA_CSS | ARIMA_ML
 //   ( arima_auto y s )                → ArimaModel     stepwise order search by AICc
 //   ( arima_forecast m h )            → ArimaForecast  h means and standard errors
-//   ( arima_update m y )              → ArimaStep      one observation in: innovation, variance, z
+//   ( arima_update m y )              → ArimaUpdate    one observation in: prediction, innovation, variance, z
 //   ( arima_coef m )                  → Json           coefficients, σ², log-likelihood, AIC…
 //   ( arima_to_json m ) / ( arima_from_json s ) persistence, bit-exact
 //   ( arima_free m )                  early release (optional)
 //
-// Memory: an ArimaModel is a handle on the model's state (an Arc) —
+// Memory: an ArimaModel is a handle on the model's state (a Locked) —
 // every copy is the same model, stepped by any of them — released with
 // its last owner. An ArimaForecast is an owning struct. Nothing is freed
 // by hand.
 //
-// Pure NURL, no dependencies beyond the stdlib; `src/arima_gpu.nu` adds
-// batched fitting on a GPU through the `gpu` package for the case of many
-// series or many candidate orders at once.
+// This file uses only the stdlib; `src/arima_gpu.nu` adds batched
+// fitting of many series on a device through the `gpu` package.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/slice.nu`

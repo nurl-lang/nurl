@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.6] — 2026-12-19
+
+Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0).
+
+### Changed
+
+- README.md follows the package documentation skeleton: a compiling example importing `deps/arima/src/arima.nu`, the statsmodels comparison stated as the tolerances the tests enforce, and the timing tables removed.
+- Corrected: ML starts from the CSS estimate; the header comment of `src/arima.nu` describes the Chandrasekhar likelihood, `ArimaUpdate` and the `Locked` model handle. No code changed.
+
 ## [0.6.5] — 2026-12-07
 
 ### Changed

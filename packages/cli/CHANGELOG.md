@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.5] — 2026-12-19
+
+Requires NURL 0.73.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton: install and import lines, a compiling example, the API, behaviour, configuration and limits. No code changed.
+
 ## [0.4.4] — 2026-10-14
 
 Requires NURL 0.73.0 (`slice_at`, `slice_put`, `rc_take`, `locked_take`).

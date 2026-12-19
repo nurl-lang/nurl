@@ -1,4 +1,4 @@
-// anomaly/model.nu — the per-point scoring core (milestone M2).
+// anomaly/model.nu — the per-point scoring core.
 //
 // Wraps the `iforest` package's forest behind the M1 preprocessing layer
 // and the scikit-learn decision conventions the reference service uses:

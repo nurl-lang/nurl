@@ -1,5 +1,5 @@
 // anomaly/score.nu — bulk scoring, version training, and the stateless
-// batch path (milestones M2 + M7's GPU acceleration).
+// batch path, with the GPU path.
 //
 // Bulk scoring routes through the `gpu` package when profitable:
 //
@@ -40,7 +40,7 @@ $ `stdlib/std/sysinfo.nu`
 // paths makes the threshold unobservable in results.
 : i ANOM_GPU_MIN_ROWS 128
 
-// Batch verdict over a matrix (see SPEC §6): anomaly ⇔ predict == -1,
+// Batch verdict over a matrix (docs/service.md, /detect_anomalies): anomaly ⇔ predict == -1,
 // i.e. decision_function < 0 (margin 0), matching the reference batch path.
 : BatchReport {
     i total_rows

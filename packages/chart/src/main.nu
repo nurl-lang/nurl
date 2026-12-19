@@ -7,7 +7,7 @@
 //   chart spark      one-line sparkline of the numbers           ▁▂▃▄▅▆▇█
 //   chart bar        labelled horizontal bars                    ██████▌
 //   chart hist       histogram (bin the numbers, --bins N)
-//   chart line       line/scatter plot on a grid (--width/--height)
+//   chart line       line/scatter plot on a grid (--width/--height; `plot` is an alias)
 //
 // Input is whitespace-separated numbers from stdin (or --file), e.g.
 //
@@ -21,7 +21,7 @@
 //
 // Flags (parsed by the stdlib `std/args` parser):
 //   -w / --width N     chart width in cells   (bar/hist/line; default 40)
-//        --height N    plot height in rows     (line; default 10)
+//   -H / --height N    plot height in rows     (line; default 10)
 //   -b / --bins N      histogram buckets       (hist; default 10)
 //   -f / --file PATH   read numbers from PATH instead of stdin
 //   -t / --title TEXT  print TEXT above the chart

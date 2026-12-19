@@ -1,4 +1,4 @@
-// anomaly/service.nu — HTTP/JSON service (milestone M6).
+// anomaly/service.nu — HTTP/JSON service (docs/service.md).
 //
 // Thin: parse JSON → call the library → serialise. The routes and the
 // request/response shapes mirror the Python reference service so existing
@@ -546,7 +546,7 @@ $ `stdlib/core/slice.nu`
                 // `margin` is the absolute band the score was compared
                 // to; `decision_margin` the stored setting, which for the
                 // autoencoder is a fraction of its reconstruction
-                // threshold (SPEC §5.5) — `units` says which.
+                // threshold (README.md, "Versions") — `units` says which.
                 : Json ti ( json_obj_new )
                 ( json_obj_set ti `margin` ( json_float . vv margin ) )
                 ( json_obj_set ti `decision_margin` ( json_float . vv cfg_margin ) )
@@ -928,7 +928,7 @@ $ `stdlib/core/slice.nu`
 }
 
 // The autoencoder version's own state, which lives outside the metadata
-// (autoencoder.json, not meta.json) and so has no place in meta_to_json.
+// (the `ae` blob, not the metadata row) and so has no place in meta_to_json.
 // `enabled` is read back from the metadata: disabling the version mutes
 // the verdict but keeps the trained net.
 // The flatline guard as a reader needs it: the reference the last fit
@@ -1027,7 +1027,7 @@ $ `stdlib/core/slice.nu`
             : f arel ( meta_version_margin mm `autoencoder` 0.05 )
             ( json_obj_set o `decision_margin` ( json_float arel ) )
             // The band the score is actually compared to: threshold ×
-            // decision_margin (SPEC §5.5), in the score's own units.
+            // decision_margin (README.md, "Versions"), in the score's own units.
             ( json_obj_set o `effective_margin` ( json_float ( anom_ae_margin ae arel ) ) )
             ( json_obj_set o `feature_names` ( _an_jarr_of_strs . ae feats ) )
             ( json_obj_set o `layer_sizes` ( __an_ae_layers ae ) )
@@ -2679,7 +2679,7 @@ $ `stdlib/core/slice.nu`
 
 // What a version's margin is measured in: a forest's is an absolute
 // offset on its decision function, the autoencoder's a fraction of its
-// reconstruction threshold (SPEC §5.5). The calibration and fine-tune
+// reconstruction threshold (README.md, "Versions"). The calibration and fine-tune
 // reports carry every number of a version in these units.
 @ __an_margin_units s vname → s {
     ? ( _an_is_guard_name vname ) { ^ `standard_deviations` } {}

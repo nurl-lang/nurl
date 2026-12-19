@@ -1,4 +1,4 @@
-// anomaly/store.nu — persistence (milestone M3).
+// anomaly/store.nu — persistence.
 //
 // A model lives in its organisation's SQLite database, <root>/orgs/<org>.db
 // — the same file that holds the organisation's members, roles and API

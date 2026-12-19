@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.7] — 2026-12-19
+
+Requires NURL 0.75.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton: a compiling example, the API, the `.ndf` format and limits. No code changed.
+
 ## [0.2.6] — 2026-10-20
 
 Requires NURL 0.75.0 (`stdlib/std/pfile.nu`).

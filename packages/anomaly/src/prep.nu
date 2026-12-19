@@ -1,7 +1,6 @@
 // anomaly/prep.nu — feature preprocessing, standardisation, model metadata.
 //
-// This is milestone M1 of the `anomaly` package (see SPEC.md): the pure,
-// I/O-free foundation everything else builds on.
+// The pure, I/O-free foundation everything else in the package builds on.
 //
 //   - A model's *metadata* (`*Meta`) records what it has learned about the
 //     shape of its input: which columns exist, their types (numeric /
@@ -155,7 +154,7 @@ $ `stdlib/core/slice.nu`
     ^ @ VerCfg { ( string_from vname ) 0 0 wsize sstep est samp -1.0 margin T }
 }
 
-// The range guard (SPEC §5.4): not a forest but the univariate check the
+// The range guard (README.md, "Versions"): not a forest but the univariate check the
 // forests cannot make — a point whose one feature sits further from its
 // training mean than `decision_margin` standard deviations is an anomaly
 // on that alone, whatever the joint picture. Its decision value is
@@ -173,7 +172,7 @@ $ `stdlib/core/slice.nu`
     ^ @ VerCfg { ( string_from ANOM_GUARD_NAME ) 0 0 0 0 0 0 -1.0 ANOM_GUARD_SIGMA T }
 }
 
-// The flatline guard (SPEC §5.4): the stuck sensor is the commonest single
+// The flatline guard (README.md, "Versions"): the stuck sensor is the commonest single
 // fault in a sensor stream and structurally invisible to a point scorer —
 // every row of a flat stretch is, on its own, an ordinary reading; the
 // signal is that nothing moves. This version measures two things per

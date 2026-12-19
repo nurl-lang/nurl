@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.8] — 2026-12-19
+
+Requires NURL 0.73.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton: install and import lines, the CLI with its options and exit codes, the API, configuration and limits.
+- The header comment of `src/manifest.nu` says that it imports `cas.nu` and that the accessors return copies. No code changed.
+
 ## [0.1.7] — 2026-11-11
 
 ### Changed

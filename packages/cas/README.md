@@ -1,84 +1,150 @@
 # cas
 
-A **content-addressed store** over BLAKE3 — the keystone of a verifiable
-build → hash → dedup → distribution chain, in pure NURL.
+A content-addressed store: bytes are stored under their BLAKE3-256 hash,
+every read re-hashes what it finds, and a manifest names a whole directory
+tree with one hash.
+
+**Status:** experimental. **Requires:** NURL 0.73.0 or later.
+
+## Install
+
+As a program:
 
 ```sh
 nurlpkg install cas
-
-cas put artifact.wasm
-# → 7be1c02f…  (BLAKE3-256 — from now on, the hash IS the name)
-
-cas snapshot ./build-output
-# → f80638…   (one hash names the whole tree)
-
-cas checkout f80638… ./somewhere-else   # materialise, fully verified
-cas verify   f80638…                    # deep-prove every object
 ```
 
-## Why it closes the verifiability loop
+As a library:
 
-* **Put** — bytes are stored under their own BLAKE3 hex. Same bytes,
-  same name: storing twice is free (dedup by existence).
-* **Get** — every read **re-hashes what it found** and refuses to return
-  bytes that don't match their name. A store you rsync, mirror, or fetch
-  from an untrusted cache yields either the exact original bytes or an
-  error — never silent corruption. (The test suite literally flips a byte
-  in the store and watches `get`/`verify`/`checkout` refuse.)
-* **Manifest** — a snapshot is a canonical text object
-  (`cas-manifest v1` + sorted `hash size path` lines) stored in the CAS
-  like any blob, so a manifest hash is a Merkle root: one 64-hex string
-  names an entire tree, shares storage with every other tree containing
-  the same files, and verifies all the way down. Canonical means
-  deterministic: the same tree always snapshots to the same hash.
-
-## Store layout
-
-Plain files, no index, no database, no locks — the filesystem is the
-whole data structure (git/OCI-shaped):
-
-```
-$CAS_STORE/                 default ~/.cas   (or --store DIR)
-  objects/ab/cdef…          immutable, named by content
-  tmp/                      staging; writes land by atomic rename
+```toml
+[dependencies]
+cas = "^0.1"
 ```
 
-Concurrent writers of the same content converge on the same object;
-readers never see a torn write.
-
-## CLI
-
-```
-cas put <file>                    store → print hash
-cas hash <file>                   name without storing
-cas get <hash> [-o FILE]          fetch + verify (stdout by default)
-cas snapshot <dir>                tree → manifest hash
-cas ls <manifest-hash>            list a snapshot
-cas checkout <manifest-hash> <dir>  materialise + verify
-cas verify <hash>                 deep-prove a blob or snapshot
+```nurl
+$ `deps/cas/src/manifest.nu`
 ```
 
-## Library
+`manifest.nu` imports `cas.nu`; import `cas.nu` alone for blobs without
+manifests. No dependencies beyond the standard library.
+
+## Example
+
+```sh
+cas put artifact.wasm                  # prints the 64-hex BLAKE3 name
+cas snapshot ./build-output            # prints the manifest's name
+cas checkout <manifest-hash> ./copy    # writes the tree, every file verified
+cas verify <manifest-hash>             # re-hashes the manifest and every object
+```
 
 ```nurl params="( Vec u ) wasm_bytes s hex s snap_hex"
-$ `deps/cas/src/manifest.nu`   // pulls cas.nu too
+$ `deps/cas/src/manifest.nu`
 
 : !Cas String co ( cas_open `/var/lib/mycache` )
 ?? co { T c → {
-    : !String String h ( cas_put c wasm_bytes )        // → hex name
-    : !( Vec u ) String back ( cas_get c hex )         // verified fetch
-    : !String String snap ( cas_snapshot c `./out` )   // tree → one hash
+    : !String String h ( cas_put c wasm_bytes )        // the hex name
+    : !( Vec u ) String back ( cas_get c hex )         // verified read
+    : !String String snap ( cas_snapshot c `./out` )   // a tree → one name
     : !i String n ( cas_checkout c snap_hex `./dest` )
 } F e → { ( nurl_eprintln ( string_data e ) ) } }
 ```
 
-Intended building block for: build caches (wasmbuilder / nurlc outputs),
-artifact distribution across a swarm (ship one manifest hash, workers
-fetch + verify the objects), and any place where "did I get exactly the
-bytes that were built?" must be a provable yes.
+## How it works
+
+- **Put.** `cas_put` hashes the bytes; if an object of that name exists it
+  returns the name (deduplication by existence). Otherwise it writes the
+  bytes to `tmp/` and renames them into place, so a reader never sees a
+  partial object and concurrent writers of the same bytes end with the same
+  file.
+- **Get.** `cas_get` reads the object, hashes it and returns the bytes only
+  if the hash equals the name; otherwise it returns an error naming the
+  object. A store copied with `rsync`, mirrored or fetched from an untrusted
+  cache returns the original bytes or an error.
+- **Manifest.** A snapshot stores every regular file of a tree and then a
+  manifest of it, itself a CAS object:
+
+  ```text
+  cas-manifest v1
+  <64-hex> <size> <path>
+  ```
+
+  one line per file, sorted bytewise by path, paths relative and
+  `/`-separated. The encoding is canonical (`decode` then `encode` gives the
+  same bytes), so the same tree always gives the same manifest hash.
+  `cas_checkout` refuses a manifest whose paths start with `/` or `..` or
+  contain `../`.
+
+Store layout (plain files; no index, database or lock):
+
+```text
+<store>/objects/<hex[0:2]>/<hex[2:64]>   immutable objects
+<store>/tmp/                             staging for atomic writes
+```
+
+## CLI
+
+```text
+cas put <file>                       store a file, print its hash
+cas hash <file>                      print the hash without storing
+cas get <hash> [-o FILE]             verified read, to stdout or FILE
+cas snapshot <dir>                   store a tree, print the manifest hash
+cas ls <manifest-hash>               print a manifest
+cas checkout <manifest-hash> <dir>   write a snapshot to <dir>, verified
+cas verify <hash>                    verify a blob, or a manifest and every object in it
+```
+
+Options: `--store DIR` (`-s`), `--output FILE` (`-o`), `--help` (`-h`),
+`--version`. Exit codes: `0` success, `1` an operation failed, `2` a usage
+error.
+
+## API
+
+`cas.nu`:
+
+| Call | Result |
+| --- | --- |
+| `( cas_open root )` | `!Cas String`: creates `objects/` and `tmp/` under `root` |
+| `( cas_put c bytes )` | `!String String`: the hex name |
+| `( cas_put_file c path )` | `!String String` |
+| `( cas_get c hex )` | `!( Vec u ) String`: verified bytes |
+| `( cas_has c hex )` | `b` |
+| `( cas_object_path c hex )` | `String`: the object's path (`hex` must be a 64-hex name) |
+| `( cas_hash_hex bytes )` | `String`: BLAKE3-256, lowercase hex |
+| `( cas_free c )` | early release (optional) |
+
+`manifest.nu`:
+
+| Call | Result |
+| --- | --- |
+| `( cas_snapshot c dir )` | `!String String`: the manifest's hex name |
+| `( cas_checkout c manifest_hex dest )` | `!i String`: files written |
+| `( cas_verify c hex )` | `!i String`: objects verified, the manifest included |
+| `( manifest_new )`, `( manifest_add m hex size path )` | build a manifest |
+| `( manifest_encode m )` | `( Vec u )`: canonical bytes |
+| `( manifest_decode bytes )` | `!CasManifest String` |
+| `( manifest_is bytes )` | `b`: starts with the manifest header |
+| `( manifest_len m )`, `( manifest_hash m k )`, `( manifest_size m k )`, `( manifest_path m k )` | entries; the strings are copies |
+| `( manifest_free m )` | early release (optional) |
+
+`Cas` and `CasManifest` are plain values; nothing is released by hand.
+
+## Configuration
+
+| Variable | Effect |
+| --- | --- |
+| `CAS_STORE` | the CLI's store when `--store` is not given |
+| `HOME` | the default store is `$HOME/.cas` |
+
+## Limits
+
+- Files are read and written whole: an object must fit in memory.
+- A snapshot records regular files with their size, not empty directories,
+  file modes or symbolic links (a symbolic link is followed).
+- Nothing removes objects that no manifest refers to.
 
 ## Tests
 
-`./tests/cas_test.sh` — round-trip, dedup, determinism, and the
-tamper case: a flipped byte in the store must turn every read into an
-error.
+`./tests/cas_test.sh` checks that `put` and `hash` agree and deduplicate,
+that `get` returns the original bytes, that snapshots are deterministic,
+that `checkout` reproduces the tree byte for byte, and that a byte flipped
+inside the store makes `get`, `verify` and `checkout` fail.

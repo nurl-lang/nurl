@@ -1,18 +1,27 @@
-# cli — the command-line framework for NURL
+# cli
 
-One dependency for building a real command-line tool. NURL's stdlib ships a
-flat argument parser (`std/args`), terminal control (`std/term` — isatty,
-ANSI, a line editor), stdin/stdout (`core/io`), and the environment
-(`ext/env`). What it doesn't ship is the glue every tool re-invents: a
-subcommand dispatch cascade, typed flag accessors with env fallbacks and
-defaults, colour-aware `--help` / `--version` / usage, error → exit-code
-handling, and interactive prompts.
+A command-line framework for NURL programs: subcommands, typed flags with
+environment fallbacks, generated `--help` / `--version`, exit codes and
+interactive prompts.
 
-`cli` is that glue — a `Cli` object that collapses the 100–500 line
-hand-written `main()` every package carries into a declarative handful of
-calls.
+**Status:** stable. **Requires:** NURL 0.73.0 or later.
 
-## Hello, CLI
+## Install
+
+```toml
+[dependencies]
+cli = "^0.4"
+```
+
+```nurl
+$ `deps/cli/src/cli.nu`
+```
+
+`cli.nu` builds on the standard library's `std/args` (parser), `std/term`
+(TTY detection, ANSI colour, raw mode), `core/io` and `ext/env`, and has no
+package dependencies.
+
+## Example
 
 ```nurl
 $ `deps/cli/src/cli.nu`
@@ -32,87 +41,101 @@ $ `deps/cli/src/cli.nu`
 }
 ```
 
-```
-$ greet hello --name Tero --loud
-hello, Tero!
-$ GREET_NAME=Env greet hello          # env fallback
+```text
+$ greet hello --name Ada --loud
+hello, Ada!
+$ GREET_NAME=Env greet hello
 hello, Env
-$ greet --help                        # auto, coloured on a TTY
+$ greet --version
+greet 1.0.0
 ```
 
-## The API
+## API
 
-Construction & run:
+A `Cli` is a handle: every copy is the same CLI, and its last owner releases
+it. `cli_free` releases it early; nothing has to be freed by hand.
 
-| Call | |
+Construction and run:
+
+| Call | Result |
 | --- | --- |
-| `( cli_new prog about version )` → `Cli` | create (a handle: released by its last owner; `cli_free` is an optional early release) |
-| `( cli_run c )` → `i` | parse argv, route to a command, return its exit code |
+| `( cli_new prog about version )` | `Cli` |
+| `( cli_run c )` | `i`: parses the process arguments, runs the matching command, returns its exit code |
+| `( cli_free c )` | early release (optional) |
 
-Flags (global; resolved per command). Each takes `long`, a `short` char code
-(0 = none), and — for value flags — a `metavar`, `help`, a default, and an
-env-var name (empty `` = none):
+Flags are global: every command sees every flag. Each takes `long`, a
+`short` character code (`0` for none) and a help line; value flags also take
+a `metavar`, a default and the name of an environment variable (empty for
+none):
 
-| Call | |
+| Call | Flag |
 | --- | --- |
 | `( cli_flag_bool c long short help )` | presence flag |
-| `( cli_flag_str  c long short metavar help dflt env )` | string |
-| `( cli_flag_int  c long short metavar help dflt env )` | integer (`dflt` is `i`) |
+| `( cli_flag_str c long short metavar help dflt env )` | string |
+| `( cli_flag_int c long short metavar help dflt env )` | integer (`dflt` is `i`) |
 | `( cli_flag_float c long short metavar help dflt env )` | float (`dflt` is `f`) |
 
-Commands — the handler is `( @ i CliCtx )`, returning an exit code:
+Commands. A handler has type `( @ i CliCtx )` and returns the exit code:
 
 | Call | |
 | --- | --- |
-| `( cli_cmd c name help handler )` | register a subcommand |
-| `( cli_default c handler )` | the default command — runs on a bare invocation or when no subcommand matches (psql/redis-cli-style tools where the program *is* the command; positionals such as a connection URL stay readable via `ctx_arg`) |
+| `( cli_cmd c name help handler )` | registers a subcommand |
+| `( cli_default c handler )` | registers the default command: it runs on a bare invocation and when the first positional matches no subcommand (that token is then `ctx_arg x 0`) |
 
-Inside a handler, read from the `CliCtx`:
+Inside a handler:
 
-| Call | |
+| Call | Result |
 | --- | --- |
-| `( ctx_str x name )` → `String` | value → env → default (owned by the caller) |
-| `( ctx_int x name )` → `i`, `( ctx_float x name )` → `f` | typed |
-| `( ctx_bool x name )` → `b` | flag presence |
-| `( ctx_arg x idx )` → `String` | idx-th positional after the command |
-| `( ctx_nargs x )` → `i` | positional count |
-| `( ctx_stdin x )` → `String` | slurp stdin (pipe-friendly) |
-| `( ctx_cmd x )` → `s` | the invoked command name |
+| `( ctx_str x name )` | `String`: the flag's value, else its environment variable, else its default, else empty |
+| `( ctx_int x name )`, `( ctx_float x name )` | the same, parsed; `0` / `0.0` when it does not parse |
+| `( ctx_bool x name )` | `b`: whether the flag was given |
+| `( ctx_arg x idx )` | `String`: the `idx`-th positional after the command; empty when absent |
+| `( ctx_nargs x )` | `i`: the number of positionals after the command |
+| `( ctx_stdin x )` | `String`: standard input read to end of file |
+| `( ctx_cmd x )` | `s`: the command name (empty under the default command) |
 
-Interactive prompts (write to stderr; TTY-aware):
+Prompts (`src/prompt.nu`, imported by `cli.nu`). They write the question to
+standard error and read one line from standard input:
 
-| Call | |
+| Call | Result |
 | --- | --- |
-| `( cli_prompt question )` → `String` | free-text line |
-| `( cli_confirm question def )` → `b` | y/N (or Y/n), `def` on Enter/EOF |
-| `( cli_password question )` → `String` | no echo on a TTY |
+| `( cli_prompt question )` | `String`: the line; empty at end of file |
+| `( cli_confirm question def )` | `b`: `y`/`Y` is true, `n`/`N` false, anything else or an empty line is `def` |
+| `( cli_password question )` | `String`: read with echo off when standard input is a terminal |
 
 ## Behaviour
 
-- **`--help` / `-h`** — auto-generated global help (usage, aligned command
-  list, options with defaults and env vars). `prog <cmd> --help` gives the
-  command's help. **`--version`** prints `prog version`. If one of *your*
-  flags claims short `-h` (psql-style `-h HOST`), the built-in help
-  automatically yields the short and stays reachable as `--help`.
-- **Colour** is decided once: on only when stdout is a TTY and `$NO_COLOR`
-  is unset. Piped output is plain.
-- **Exit codes** — a command returns its own; unknown command or a parse
-  error is `2`; a bare invocation with no command prints help and exits `1` —
-  unless a `cli_default` is registered, in which case both a bare invocation
-  and an unmatched first token route to it (the token becomes `ctx_arg 0`).
-- **Flag resolution** — an explicit `--flag` wins, else the bound env var,
-  else the declared default.
+- `--help` (and `-h`) prints the generated help: usage, the commands and the
+  options with their defaults and environment variables.
+  `prog <command> --help` prints that command's help. When one of the
+  program's flags uses `-h` itself, help is reachable only as `--help`.
+- `--version` prints `prog version` when no command is given.
+- Exit codes: a command's handler decides its own. A parse error or an
+  unknown command is `2`. A bare invocation without a default command
+  prints the help and exits `1`; `--help` exits `0`.
+- Colour is used only when standard output is a terminal and `NO_COLOR` is
+  unset.
 
-## Scope
+## Configuration
 
-`cli` facades the command-line surface — args, env, stdin, TTY/colour/prompt,
-exit codes. It deliberately does **not** absorb terminal widgets
-(tables / spinners / progress), config-file loading, or logging; those
-compose as their own packages.
+| Variable | Effect |
+| --- | --- |
+| `NO_COLOR` | set: no ANSI colour in help or errors |
+| the `env` named by a flag | the flag's value when the flag is not given |
+
+## Limits
+
+- Flags are global; there are no per-command flags.
+- A boolean flag has no environment fallback.
+- `ctx_int` and `ctx_float` read a value that does not parse as `0`; the
+  program cannot tell it from a given `0`.
+- `cli_password` has no line editing: control bytes below 32 are dropped,
+  and DEL (127, what most terminals send for backspace) is kept as a
+  character.
 
 ## Tests
 
-`./tests/cli_test.sh` builds `tests/demo.nu` (a five-command CLI) and drives
-routing, typed flags with env + precedence, positionals, stdin, prompts,
-help/version and exit codes — then re-runs the allocating paths under
-AddressSanitizer (0 errors, 0 leaks).
+`./tests/cli_test.sh` builds `tests/demo.nu` and `tests/demo_default.nu`
+and checks routing, flags with environment fallbacks and defaults,
+positionals, standard input, prompts, help, version and exit codes; with
+AddressSanitizer available it re-runs the allocating paths under it.

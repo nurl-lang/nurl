@@ -17,12 +17,17 @@
 //     maps it to (x + 4)/4.
 //
 //   ( mel_filters n_fft n_mels rate f_min f_max ) → ( Vec f )   (n_bins × n_mels)
-//   ( stft_power x plan window hop )              → ( Vec f )   frames × n_bins
+//   ( stft_power plan x window n_fft hop )        → ( Vec f )   frames × n_bins
 //   ( log_mel_whisper x n_fft hop n_mels rate )   → ( Vec f )   frames × n_mels
+//   ( log_mel_whisper_raw x n_fft hop n_mels rate limit )
+//                                                 → log10 energies before the
+//                                                   clamp and scaling
 //   ( log_mel_whisper_padded x n_total n_fft hop n_mels rate )
-//                                                 → the same of x zero-padded
+//                                                 → log_mel_whisper of x padded
 //                                                   to n_total, computed only
 //                                                   where x is
+//   ( log_mel_vocos x n_fft hop n_mels rate )     → the vocos/torchaudio mel:
+//                                                   HTK scale, magnitude, ln
 //
 // Data is row-major and flat: a spectrogram is one `( Vec f )`, not a vec of
 // vecs. It goes to a GPU next, and that is the layout a GPU wants.

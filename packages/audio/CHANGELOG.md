@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.2] — 2026-12-19
+
+Requires NURL 0.73.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton: install and import lines, a compiling example, the CLI and the full API, behaviour, and limits; measurement figures removed.
+- The header comments of `src/wav.nu` and `src/mel.nu` list the functions as they are (`wav_parse`, `wav_mono`, `wav_encode`, `stft_power`'s arguments, `log_mel_whisper_raw`, `log_mel_vocos`); `wav_read_mono_16k`, which does not exist, is no longer listed. No code changed.
+
 ## [0.9.1] — 2026-10-21
 
 ### Fixed
