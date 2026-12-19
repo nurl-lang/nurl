@@ -107968,6 +107968,30 @@ unsafe @ __has_dunder s str → b {
 // `%Vec__i64` instantiation). `syms` carries every declared struct/enum from
 // the pre-scan, so the registry lookup is reliable regardless of declaration
 // order. `ctx` names the position for the diagnostic.
+// (AGORA-1367) `( Box A )` lowers to `%Box__A`, a name with a `__` in it,
+// which the check below takes for a generic instance and passes. An
+// instance of a generic no struct declaration names - `Box` with
+// stdlib/core/box.nu not imported, or a typo, `( Foo A )` - has no
+// definition anywhere: nurlc compiled it, and the LLVM verifier refused
+// the module ("Cannot allocate unsized type"), far from the source. An
+// instance is known when its base (the name before its first `__`, a
+// capital) is a generic struct, or the instance itself is a type in scope.
+unsafe @ __check_generic_inst_known i lex i syms s name s ctx i tline i tcol → v {
+    : i k ( nurl_str_find name `__` )
+    ? <= k 0 { ^ } {}
+    : i c0 ( nurl_str_get name 0 )
+    ? | < c0 65 > c0 90 { ^ } {}
+    : s base ( nurl_str_slice name 0 k )
+    ? & != 0 g_generic_struct_syms != 0 ( nurl_sym_len2 g_generic_struct_syms base `__stparams` ) { ^ } {}
+    : s sv ( nurl_sym_get syms name )
+    ? & != 0 ( nurl_str_len sv ) == ( nurl_str_get sv 0 ) 37 { ^ } {}
+    : s bv ( nurl_sym_get syms base )
+    ? & != 0 ( nurl_str_len bv ) == ( nurl_str_get bv 0 ) 37 { ^ } {}
+    : s hint ( __import_hint base T )
+    : s tail ? != 0 ( nurl_str_len hint ) ( nurl_str_cat ` is declared here.` hint ) ` is declared (a typo, or a missing '$' import?)`
+    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown generic type '( ` base ` … )' in ` ( nurl_str_cat4 ctx ` — no generic struct named '` base ( nurl_str_cat `'` tail ) ) ) )
+}
+
 unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
     : i n ( nurl_str_len llvm_ty )
     : *u llvm_ty_p # *u llvm_ty
@@ -108006,7 +108030,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                 {} }
             { ? != 0 ( nurl_str_len name )
                 { ? ( is_tparam_like name ) {}
-                    { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) {}
+                    { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) { ( __check_generic_inst_known lex syms name ctx tline tcol ) }
                         {  // A declared struct/enum maps to `%Name` in syms (set by
                             // the pre-scan + gen_struct/enum_decl). A bare non-empty
                             // value that does NOT start with '%' means the name is in
