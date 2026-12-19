@@ -9,7 +9,8 @@
 #  records the declaration line, the declaration comment (trailing, after
 #  the initializer, or the comment block immediately above, section rules `// ──` left out,
 #  task references removed), and the set of functions that WRITE it
-#  (`= g_x …`, excluding ==/!=/<=/>= comparisons; a function starts at
+#  (`= g_x …` in code, not in a comment or a string, excluding ==/!=/<=/>=
+#  comparisons; a function starts at
 #  `@ name`, also after `unsafe` / `inline` / `pub`). Rewrites the table
 #  after the "## 6." heading (from its "| global |" header line to the
 #  end of the file) in place.
@@ -44,6 +45,24 @@ def clean(comment: str) -> str:
         c = c[:110].rsplit(" ", 1)[0] + " …"
     return c
 
+def code_of(line: str) -> str:
+    """The line without its `//` comment and with backtick strings blanked:
+    a comment or a string that spells `= g_x` writes nothing."""
+    out, in_str, i = [], False, 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "`":
+            in_str = not in_str
+            out.append(ch)
+        elif in_str:
+            out.append(" ")
+        elif line.startswith("//", i):
+            break
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
 def build_table() -> str:
     src = SRC.read_text().splitlines()
     decl = {}
@@ -69,9 +88,10 @@ def build_table() -> str:
             fn = m.group(1)
         if fn is None:
             continue
-        for g in set(re.findall(r"\bg_\w+\b", line)):
+        code = code_of(line)
+        for g in set(re.findall(r"\bg_\w+\b", code)):
             # a write is `= g_x `, NOT the tail of ==/!=/<=/>=
-            if g in decl and re.search(rf"(?<![=!<>])= {g} ", line):
+            if g in decl and re.search(rf"(?<![=!<>])= {g}\b", code):
                 writes[g].add(fn)
 
     out = ["| global | declared | written by | holds |", "|---|---|---|---|"]

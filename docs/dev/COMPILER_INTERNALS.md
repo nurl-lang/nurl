@@ -1797,7 +1797,7 @@ generated from.
 | `g_vk_assume_on` | :1032 | `__compile_pipeline`, `__vk_assumptions_check` | While the parked walks run (resolve_deferred_borrowck), a `dyn` impl whose walk has not answered yet is taken … |
 | `g_vk_assumed` | :1033 | `__vk_assume_note`, `__vk_assume_reset`, `__vk_union_of` |  |
 | `g_vk_assumptions` | :1034 | `__vk_assume_note`, `__vk_assumptions_check` | 1 once __clo_nodes_close has given every node its members: a node's answers are final |
-| `g_void_reason` | :2505 | `__void_reason_clear`, `gen_cond`, `gen_match`, `int_width` | why the last expression degraded to void (mixed-type |
+| `g_void_reason` | :2505 | `__void_reason_clear`, `gen_cond`, `gen_match` | why the last expression degraded to void (mixed-type |
 | `g_vp_active` | :4921 | `gen_call_body` | …and the call whose arguments are being compiled now (0: none): a call nested in another's arguments keeps … |
 | `g_vp_seq` | :4918 | `gen_call_body` |  |
 | `g_vp_tag` | :4917 | `gen_call_body` | The call whose own `vpass` rows are being stashed (0: none). Their line field is `LINE.SEQ` then: atoll reads … |
