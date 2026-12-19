@@ -2069,7 +2069,7 @@ unsafe @ __strip_spaces s t → s {
             // `( geo::Piar A )` passed here, and only the LLVM verifier
             // refused the module: "Cannot allocate unsized type".)
             ? & ! unbound_arg ! g_layout_reading
-            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col ( __lex_src_word lex __pt_name_at ) ) }
+            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col __pt_name_at ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
             // instance it alone names is made here, the first time the
@@ -108088,7 +108088,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // the reference would stay an unsized opaque type and clang would
 // reject it far from the real cause (usually a missing `$` import).
 // Both sym handles being initialised gates out the early-boot window.
-@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol s written → v {
+@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol i name_at → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
     // nothing to size, skip.
@@ -108102,7 +108102,13 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
         {  // (named as the source spells it - `Geo::Piar` behind an import
             // alias, whose module is imported already: no library file is
             // offered for it, only that it declares no such generic)
-            : b __al >= ( nurl_str_find written `::` ) 0
+            // (read here, where the program stops: an application that is
+            // known allocates nothing for the name)
+            : s written ( __lex_src_word lex name_at )
+            // (an alias only where its prefix is one: `Ghost::Box` with no
+            // `Ghost` imported is a missing import like any other)
+            : i __ck ( nurl_str_find written `::` )
+            : b __al & & > __ck 0 != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases ( nurl_str_slice written 0 __ck ) )
             : s __shown ? == 0 ( nurl_str_len written ) ( nurl_str_cat sname `` ) ( nurl_str_cat written `` )
             : s __hint ? __al ` The module imported as that alias declares none.` ( __import_hint sname T )
             ( die_pos lex tline tcol ( nurl_str_cat3 `unknown generic type '( ` ( nurl_str_cat __shown ` … )` )
