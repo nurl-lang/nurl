@@ -22273,7 +22273,7 @@ borrows. See docs/MEMORY.md for the model.
   the netpoller so parked waiters wake and the per-fd slot is clean
   before the fd number is reused. The edge-triggered contract — a
   wait may only follow an `EAGAIN` — is documented in
-  [`docs/ASYNC.md`](ASYNC.md), and every stdlib wrapper already has
+  [`docs/ASYNC.md`](docs/ASYNC.md), and every stdlib wrapper already has
   that shape. Non-Linux POSIX keeps the portable `poll(2)` reactor
   thread unchanged; a `kqueue` netpoller is the matching upgrade path.
 
@@ -39006,7 +39006,7 @@ byte-identical LLVM IR across stages 1 and 2.
   1 125 285 B (stage1 ≡ stage2 byte-identical, +11 426 B vs Phase
   1B). `nurlfmt` round-trips `...` as a single OP token (added
   6b branch in `tools/nurlfmt/tokenize.nu`). Snapshot:
-  [`spec/grammar_v1.9.ebnf`](spec/grammar_v1.9.ebnf).
+  [`spec/grammar_v1.9.ebnf`](https://github.com/nurl-lang/nurl/blob/63a71e416afe618c5593fa2e6a1cd9b20fa6a88b/spec/grammar_v1.9.ebnf).
 * **`nurlfmt` — canonical source formatter.** First-class tooling
   for deterministic NURL source layout. Written in NURL itself
   (eats its own dogfood) and built automatically by `./build.sh`

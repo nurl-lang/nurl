@@ -1,14 +1,14 @@
 # NURL Language Reference
 
-**Status:** language specification, grammar v2.12. This document is the
-normative reference for the NURL — Neural Unified Representation Language —
-source language as implemented by `compiler/nurlc.nu`.
+This document is the normative reference for the NURL — Neural Unified
+Representation Language — source language, grammar v2.12, as accepted by
+`compiler/nurlc.nu`.
 
-This is a programmer's reference. It defines what a conformant NURL
-program is and what it means, at the level of detail needed to read and
-write code correctly. Compiler-internal mechanism (LLVM IR shapes,
-codegen tactics, bootstrap procedure) is mentioned only where it affects
-observable behaviour. For deeper dives see [References](#13-references).
+It defines what a conformant NURL program is and what it means, at the
+level of detail needed to read and write code correctly. Compiler-internal
+mechanism (LLVM IR shapes, code generation, the bootstrap) appears only
+where it affects observable behaviour. Related documents are listed under
+[References](#12-references).
 
 ## 1. Conventions
 
@@ -18,8 +18,6 @@ observable behaviour. For deeper dives see [References](#13-references).
 - Code snippets in `monospaced` font are NURL source.
 - Words in *italics* are technical terms defined elsewhere in the spec.
 - "MUST", "SHOULD", "MAY" carry their RFC 2119 meaning.
-- Versioned features cite the grammar version that introduced them
-  (e.g. *grammar v1.6*).
 
 ## 2. Lexical structure
 
@@ -41,7 +39,7 @@ Whitespace is one or more of space, tab, CR, LF. Whitespace is not
 significant except as a token separator. A `-` followed *immediately*
 by a digit (no whitespace in between) lexes as the start of a negative
 numeric literal; `-` with surrounding whitespace lexes as the binary
-minus operator (see §6.3).
+minus operator (§6.1).
 
 Comments start with `//` and run to end of line. There are no block
 comments.
@@ -73,23 +71,24 @@ used as variable, parameter, field, or function names:
 |---|---|---|
 | `TT_TYPE_KW` | `i u f b s v` | single-char type keywords |
 | `TT_TYPE_KW` | `i8 i16 i32 i64` | signed fixed-width integers |
-| `TT_TYPE_KW` | `u16 u32 u64` | unsigned fixed-width integers (v1.8) |
-| `TT_TYPE_KW` | `f32` | 32-bit float (v1.8) |
-| `TT_TYPE_KW` | `v128` | 128-bit SIMD vector (v2.5, §4.1b) |
-| `TT_TYPE_KW` | `v256` | 256-bit SIMD vector (v2.6, §4.1c) |
-| `TT_TYPE_KW` | `v512` | 512-bit SIMD vector (v2.11, §4.1d) |
-| `TT_SIMD` | `simd` | CPU-dispatch prefix on a function (v2.6, §3.3b) |
-| `TT_INLINE` | `inline` | always-inline prefix on a function (v2.7, §3.3c) |
-| `TT_UNSAFE` | `unsafe` | raw-memory prefix on a function (v2.8, §3.3d) |
-| — | `raw` | caller-vouched prefix on a function or struct (v2.9, §3.3e) — an `IDENT` everywhere but right before a top-level `@` or `:` |
+| `TT_TYPE_KW` | `u16 u32 u64` | unsigned fixed-width integers |
+| `TT_TYPE_KW` | `f32` | 32-bit float |
+| `TT_TYPE_KW` | `v128` | 128-bit SIMD vector (§4.1b) |
+| `TT_TYPE_KW` | `v256` | 256-bit SIMD vector (§4.1c) |
+| `TT_TYPE_KW` | `v512` | 512-bit SIMD vector (§4.1d) |
+| `TT_SIMD` | `simd` | CPU-dispatch prefix on a function (§3.3b) |
+| `TT_INLINE` | `inline` | always-inline prefix on a function (§3.3c) |
+| `TT_UNSAFE` | `unsafe` | raw-memory prefix (§3.3d) |
 | `TT_BOOL` | `T` `F` | boolean literals |
 | `TT_SIZEOF` | `Z` | sizeof operator |
-| `TT_PUB` | `pub` | visibility prefix (v2.0) |
-| `TT_BREAK` | `break` | leave the innermost loop (v2.4) |
-| `TT_CONTINUE` | `continue` | next iteration of the innermost loop (v2.4) |
+| `TT_PUB` | `pub` | visibility prefix (§3.3) |
+| `TT_BREAK` | `break` | leave the innermost loop (§5.4.1) |
+| `TT_CONTINUE` | `continue` | next iteration of the innermost loop (§5.4.1) |
 
-Additionally, the contextual keyword `entry` is rejected as a parameter
-name (it collides with LLVM's reserved `%entry` basic-block label).
+A parameter may not be named `entry` (it collides with the `entry:`
+basic-block label of the generated code) or `inout` (§7.2), or `r`
+followed only by digits (`r0`, `r12`: the names of the compiler's
+temporaries).
 
 #### 2.4.2 Contextual keywords
 
@@ -97,17 +96,26 @@ The following words are recognised only in specific syntactic positions
 and remain valid identifier characters elsewhere:
 
 - `in` `inout` `sink` — at the start of a function parameter; control
-  the parameter passing convention (§7.2). `inout` is additionally
-  banned as a parameter name.
+  the parameter passing convention (§7.2).
 - `in` `sync` `nocapture` — at the start of a foreign (`&`) function's
   pointer or string parameter; say what the C function does with the
   argument (§7.2).
+- `raw` — the prefix of a function or struct only right before a
+  top-level `@` or `:` (§3.3e).
+- `v4` — a CPU level only right after `simd` (§3.3b).
+- `type` — an associated type in a trait or impl body (§4.9).
+- `dyn` — the head of a trait-object construction `( dyn Trait value )`
+  (§4.9).
 
 ### 2.5 Literals
 
-**Integer literal:** `-?DIGIT+`. The leading `-` is part of the literal
-only when no whitespace separates it from the first digit. There is no
-underscore separator, no hex / octal / binary prefix.
+**Integer literal:** decimal `-?DIGIT+`, hexadecimal `0x` / `0X`
+followed by one or more of `0-9 a-f A-F`, or binary `0b` / `0B` followed
+by one or more of `0 1`. The leading `-` is part of a decimal literal only
+when no whitespace separates it from the first digit; a hexadecimal or
+binary literal takes no sign (`- 0 0x10`). A hexadecimal or binary value
+wraps modulo 2⁶⁴ (`0xFFFFFFFFFFFFFFFF` is `-1`). There is no underscore
+separator and no octal prefix.
 
 **Float literal:** `-?DIGIT+ '.' DIGIT+ ([eE] [+-]? DIGIT+)?` — a decimal
 point is mandatory; an exponent is optional.
@@ -131,14 +139,14 @@ shorter prefixes):
 
 | Token | Glyph | Notes |
 |---|---|---|
-| `TT_ELLIPSIS` | `...` | variadic FFI marker (v1.9) |
+| `TT_ELLIPSIS` | `...` | variadic FFI marker |
 | `TT_ARROW` | `→` | function return arrow (multi-byte UTF-8) |
 | `TT_EQEQ` / `TT_NE` | `==` `!=` | equality |
 | `TT_LE` / `TT_GE` | `<=` `>=` | comparison |
 | `TT_SHL` / `TT_SHR` | `<<` `>>` | shift |
-| `TT_CARETCARET` | `^^` | XOR (v1.8) — two adjacent carets only |
+| `TT_CARETCARET` | `^^` | XOR — two adjacent carets only |
 | `TT_QUESTQUEST` | `??` | match |
-| `TT_OROR` / `TT_ANDAND` | `\|\|` `&&` | strict-binary logical (v1.8) |
+| `TT_OROR` / `TT_ANDAND` | `\|\|` `&&` | strict-binary logical |
 
 Single-character operator tokens include `+ - * / % < > = ! ? & | ^ ~
 \ : ; @ # . $ ( ) { } [ ]`.
@@ -146,8 +154,8 @@ Single-character operator tokens include `+ - * / % < > = ! ? & | ^ ~
 **`^` vs `^^`.** A single `^` is the *return* operator. `^^` (two
 adjacent carets, with no whitespace between them) is the *XOR*
 operator. A stray space, `^ ^`, lexes as two return tokens; this is
-almost always a bug and is reported at use-site by the compiler (see
-§10.3).
+almost always a bug and is reported at the use site by the compiler
+(§6.3).
 
 ## 3. Modules
 
@@ -160,17 +168,16 @@ declaration is one of:
 |---|---|
 | `$ "path" IDENT?` | import |
 | `('pub')? ('unsafe')? & "lib" @ name params → ('sink')? type` | FFI (`unsafe` = only `unsafe` code may call it, §3.3d) |
-| `('pub')? (prefix)* @ name [T]? params → type { body }` | function (prefixes `simd`, `inline`, `unsafe`, `raw`; §3.3b–§3.3e) |
+| `(prefix)* @ name [T]? params → type { body }` | function (prefixes `pub`, `simd`, `inline`, `unsafe`, `raw`, in any order; §3.3–§3.3e) |
 | `('pub')? ('raw')? : Name [T]? { fields }` | struct (`raw` seals it, §3.3e) |
 | `('pub')? : \| Name { variants }` | enum |
-| `('pub')? : type IDENT value` | const / global |
-| `('pub')? % Name [T]? (: Super+)? { ... }` | trait (`: Super` = supertraits; body may hold `type Item` assoc-type decls) |
-| `('pub')? % Trait [T]? type { methods }` | impl (body may hold `type Item Concrete` assoc-type bindings) |
+| `('pub')? : ~? type IDENT value` | const / global (§3.4) |
+| `('pub')? % Name [T]? (: Super+)? { ... }` | trait (`: Super` = supertraits; body may hold `type Item` assoc-type decls; §4.9) |
+| `('pub')? ('unsafe')? % Trait [T]? type { methods }` | impl (body may hold `type Item Concrete` assoc-type bindings; `unsafe` only on `% Send` / `% Sync`, §3.3d) |
 
 There is exactly one entry point, `main`. It returns either `i` — the
 value becomes the process exit code, truncated to 32 bits — or `v`, in
-which case the process exits `0`. (The reference compiler's own `main`
-returns `v`.)
+which case the process exits `0`.
 
 ### 3.2 `$`-imports
 
@@ -284,72 +291,57 @@ every file, with no opt-in: its definition is mangled with its source
 file's id, so two files may each define `__helper` and neither collides
 with — nor can shadow — the other. Resolution at a call site, in order:
 
-1. a **local closure binding** of that name (unchanged from before);
+1. a **local closure binding** of that name;
 2. the **current file's own definition** — always, even when other files
    define the same name;
-3. a definition in exactly **one other file** — resolves, with an
-   **obsolete** warning (once per name): cross-file use of a `__` function
-   is the flat-namespace era's idiom, and the migration is to rename the
-   shared helper with ONE underscore (`_name`, the shared-internal
-   convention — collision-diagnosed but not scoped). This path will stop
-   resolving in a future release. Nothing in the stdlib or the first-party
-   tree reaches it any more; it survives only because package versions
-   already published were compiled under it. A standard-library `__`
-   function still resolves this way, but a call to it from a function
-   that is not `unsafe` is then rejected (§3.3d): the library's internals
-   take control blocks and buffers as plain values and trust them;
+3. a definition in exactly **one other file** — resolves, with a
+   deprecation warning (once per name) that asks for the shared helper to
+   be renamed with one underscore (`_name`). A standard-library `__`
+   function resolves this way too, but a call to it from a function that
+   is not `unsafe` is rejected (§3.3d): the library's internals take
+   control blocks and buffers as plain values and trust them;
 4. definitions in **several other files** — a compile error naming every
-   owner, because there is no right answer.
+   owner.
 
-The convention this encodes: `__name` is file-private (compiler-enforced),
-`_name` is internal-but-shared (duplicate definitions are diagnosed with
-both locations), a bare name is the public surface (gate it with `pub`
-below). Pinned by `priv_file_scope.nu`, `should_warn_priv_cross_file.nu`
-and `diag_priv_ambiguous.nu`.
+So `__name` is file-private (compiler-enforced), `_name` is
+internal-but-shared (duplicate definitions are diagnosed with both
+locations), and a bare name is the public surface (gated with `pub`,
+§3.3).
 
-### 3.3 `pub` visibility (grammar v2.0)
+### 3.3 `pub` visibility
 
 Any top-level declaration except an import may carry a leading `pub`
-prefix to mark it public. Visibility is per-file and **strict-mode is
-opt-in**: a source file enters strict mode the first time any of its
-top-level decls carries `pub`. Files containing no `pub` decl remain in
-legacy mode where every top-level name is globally callable.
+prefix to mark it public; `pub` on an import is a diagnostic. Visibility
+is per file and opt-in: a source file is **strict** once any of its
+`@`-function, struct, enum or global `:` constant declarations carries
+`pub`. `pub` on a trait, impl or FFI declaration does not make a file
+strict. In a file that is not strict every top-level name is visible from
+every file.
 
-In strict mode, every unmarked `@`-function is private to its source
-file; a cross-file call is rejected with:
+In a strict file, every unmarked `@`-function, struct, enum, enum variant
+and global `:` constant is private to that file. Naming one from another
+file is a compile error:
 
 ```text
-file:line:col: error: private function 'X' is not visible across files;
-                       defined in 'Y'
+file:line:col: error: private function 'X' is not visible across files. A
+declaration is private to its file unless marked 'pub' — add the prefix at
+its definition ('pub @ name ...'). Defined in 'Y'
 ```
 
-**Enforcement scope.** In strict mode the cross-file visibility check
-covers `@`-functions, structs, enums, top-level consts, and enum
-variants — referencing an unmarked one of these from another file is a
-hard compile error (e.g. `private type 'X' is not visible across files`).
+(`private type`, `private global`, … for the other kinds.)
 
-`pub` on **traits, impl methods, and FFI** declarations is accepted
-(forward-compat) but has **no cross-file effect, by design** — this is a
-deliberate, locked decision, not a missing feature:
+`pub` on a **trait, impl or FFI** declaration is accepted and has no
+cross-file effect: a trait method is dispatched by its type-mangled name
+(§4.9), so a trait or impl has no name to gate, and an FFI symbol is
+resolved by the linker across the whole program. A method inside an impl
+body takes no `pub` (it is a diagnostic there).
 
-- trait dispatch is resolved by the *type-mangled method name* produced at
-  monomorphisation, not by the trait's own name, so a trait/impl has no
-  name-based identity to gate; and
-- FFI symbols are linker-level ABI globals with no NURL-source identity —
-  the linker resolves them across the whole program regardless of which
-  file declared them.
-
-The contract is pinned by tests: `pub_trait_ffi_visibility.nu` proves the
-unenforced surface (a non-`pub` trait method + FFI) stays callable across
-files, and the `should_fail_pub_*` tests prove the enforced surface (a
-private fn / struct / const / enum variant) is rejected.
-
-### 3.3b `simd` CPU dispatch (grammar v2.6)
+### 3.3b `simd` CPU dispatch
 
 A **function** declaration may carry a leading `simd` prefix. It asks the
 compiler to emit that function twice — once for the baseline ISA and once
-for a wider one — and to pick between them at run time. `pub` and `simd`
-may appear in either order; `simd` is accepted on `@` declarations only.
+for a wider one — and to pick between them at run time. `simd` is accepted
+on `@` declarations only; on any other declaration it is a diagnostic.
 
 ```nurl
 $ `stdlib/core/vec.nu`
@@ -371,36 +363,23 @@ What nurlc emits for `simd @ f`:
 | `@f.x86v3` | the same body, `"target-cpu"="x86-64-v3"` (AVX2 + BMI2 + FMA) |
 | `@f` | a dispatcher: one call to `nurl_cpu_x86_v3()`, one branch |
 
-Callers keep calling `f`. The answer is resolved once from a constructor
-and cached, so the dispatcher costs a load, a test and a branch the
-predictor gets right every time — which is why the binary stays runnable
-on a machine without AVX2 instead of dying on an illegal instruction, the
-outcome `-march=native` would produce.
+Callers keep calling `f`. The CPU answer is resolved once, by a
+constructor, and cached; the dispatcher is a load, a test and a branch.
+The binary therefore runs on a CPU without AVX2.
 
-**The prefix belongs on FEW, LARGE functions.** Applying it to every
-function in a module measures *slower than not applying it at all* —
-2× slower on the ML-DSA signing path. A dispatcher is an opaque call in
-the middle of the call graph, so every small helper it fronts stops being
-inlinable into its caller, and the vectorisation it buys does not come
-close to paying for that. The subtree needs no marking: LLVM permits
-inlining a baseline callee into a feature-richer caller (the reverse is
-what it refuses), so an unmarked helper inlined into `@f.x86v3` is
-compiled with the wide feature set and vectorises there. Mark the coarse
-entry point; leave its callees alone.
+A dispatcher is an opaque call: a function behind one is not inlined
+into its callers. Mark coarse entry points, not their helpers. An
+unmarked callee inlined into `@f.x86v3` is compiled with the wide feature
+set there (LLVM inlines a baseline callee into a feature-richer caller).
 
-Three consequences worth knowing:
+Further rules:
 
-- **A marked function is kept whole in one part.** `--split` must not
-  separate the wide clone from the callees it needs inlined, which is
-  most of what the prefix buys (measured: ML-DSA-65 sign 352 µs unsplit,
-  509 µs with the module cut like any other). So the partition keeps the
-  marked functions — each one's dispatcher, both clones and every
-  function they reach — together in one part, whole, and splits the rest
-  of the module as usual: that part holds the code a one-module build
-  has in view when it compiles a clone, and a program that does TLS or
-  post-quantum crypto builds on every core like any other. A group
-  larger than an even share becomes a part of its own; one that is
-  nearly the whole module leaves the module unsplit.
+- **A marked function is kept whole in one part.** `--split` keeps the
+  marked functions — each one's dispatcher, its clones and every
+  function they reach — together in one part and splits the rest of the
+  module as usual. A group larger than an even share becomes a part of
+  its own; one that is nearly the whole module leaves the module
+  unsplit.
 - **`--g` suppresses cloning.** A `!DISubprogram` may be attached to
   exactly one function, so the clones would produce invalid metadata.
   A debug build gets one copy (and is never split: `--split` cannot be
@@ -441,36 +420,19 @@ Three consequences worth knowing:
   AVX and two or four without, and the two sides of a call between
   feature sets would disagree on which (§4.1b).
 
-**Both clones are tested, not just the one this CPU picks.** A
-behavioural test can only ever run the clone the dispatcher selects, so
-on an AVX2 host the baseline lowering of every marked function is
-compiled and never executed — and every function the prefix marks today
-is cryptography (post-quantum, and ChaCha20's wide passes), where a
-divergence between the two is a wrong key or a wrong ciphertext on the
-machines that were never tested rather than a slow path.
-`compiler/tests/simd_baseline_agree.sh` builds the vector corpus a
-second time with `--no-cpu-dispatch` and requires the baseline lowering
-to produce the same goldens, and it reads the marked set out of
-`stdlib/` so a newly marked function with no driver fails by name.
+A marked body may branch on `nurl_cpu_x86_v3()` (or `nurl_cpu_x86_v4()`,
+below). Inside each clone, a probe whose answer its dispatcher already
+knows is a constant (v4 implies v3), so each clone keeps only the path it
+can take. A probe the dispatcher does not decide stays a call: a crypto
+`.base` clone also runs on a v3 CPU without the tier, and a plain `simd`
+`.x86v3` clone on a v4 one. In a module for any other architecture
+(AArch64, RISC-V, `--target=`), both probes are the constant 0 in every
+function, marked or not.
 
-A marked body may pick its path on `nurl_cpu_x86_v3()` (or
-`nurl_cpu_x86_v4()`, below) and pay nothing for it. Inside each clone, a
-probe whose answer its dispatcher already knows is a constant: the CPU is
-asked once, and v4 implies v3. So each clone keeps only the path it can
-take. ChaCha20's wide pass runs its eight-block v256 loop only where
-`nurl_cpu_x86_v3()` holds, and its `.base` clone does not compile that
-loop at all. The probes keep their meaning: a crypto `.base` also runs
-on a v3 CPU without the tier, and a plain `simd` `.x86v3` on a v4 one, so
-those calls stay calls. In a module for any other architecture (AArch64,
-RISC-V, `--target=`), both probes are the constant 0 in every function,
-marked or not, so no x86 path is compiled there at all.
+A generic function may not be marked `simd`: the prefix does not survive
+monomorphisation, and nurlc rejects it.
 
-Generic functions may not be marked: a generic is monomorphised after the
-whole program is parsed, so the prefix would not survive to its
-instantiations. nurlc rejects `simd` there rather than accept a prefix
-that does nothing.
-
-#### `simd v4`: a third clone, for x86-64-v4 (grammar v2.12)
+#### `simd v4`: a third clone, for x86-64-v4
 
 `simd v4 @ f` asks for one more clone, `@f.x86v4`, compiled for
 x86-64-v4 (AVX-512 F/BW/CD/DQ/VL), and a dispatcher that tries it first:
@@ -482,28 +444,21 @@ lane rotate (VPROLD) and three-input logic (VPTERNLOG) to 128- and
 256-bit vectors, and LLVM keeps to 256-bit vectors in the clone unless
 the body uses `v512`.
 
-The level is opt-in, per function, because a third clone is not free:
-it is code, and a body that does not gain from the wider ISA loses a
-little to the dispatch it adds. Measured when the level was introduced
-(Agora #227): ChaCha20's 16 KB pass 26 % faster in the v4 clone, while
-the same clone on ML-KEM keygen was 3 % slower, so only the former is
-marked. Mark a function `simd v4` when its v4 clone measures faster on
-an AVX-512 host, and keep it plain `simd` otherwise.
+The level is per function: the third clone is extra code and an extra
+dispatch step, so it is asked for where the v4 clone is faster.
 
 `v4` is the only level. Any other word after `simd` (`simd v5 @`) is a
 diagnostic that names the valid one, and `v4` is not reserved: it is
 the level only right after `simd`. Everything above holds for the third
-clone too: it is tested by `compiler/tests/simd_dispatch_ir.sh`
-(machine code with VPROLD in it, and the golden under `NURL_CPU_V4=0`),
-it is kept whole with the others by `--split`, and a crypto-tier body
-gets the tier's features in it as in its `.x86v3`.
+clone too: it is kept whole with the others by `--split`, and a
+crypto-tier body gets the tier's features in it as in its `.x86v3`.
 
-### 3.3c `inline` always-inline (grammar v2.7)
+### 3.3c `inline` always-inline
 
 A **function** declaration may carry a leading `inline` prefix. nurlc puts
 LLVM's `alwaysinline` on the definition, which makes the inliner skip its
-cost model for that callee. `pub`, `simd` and `inline` are order-
-independent, and `inline` is accepted on `@` declarations only.
+cost model for that callee. `inline` is accepted on `@` declarations
+only.
 
 <!-- doctest-prelude
 : Interp { *u mem i size }
@@ -514,34 +469,20 @@ inline @ mem_load * Interp it i ea i n i signed → i { ^ 0 }    // body elided
 pub inline @ lane i v i k → i { ^ & ( __lshr64 v * k 8 ) 255 }
 ```
 
-The cost model is usually right, and a small callee gets inlined without
-being asked. Ask when it is not: a helper whose arguments are *constants
-at every call site* collapses to a handful of instructions once inlined,
-but is scored on its whole body — and a very large caller (an interpreter
-dispatch loop is the shape) pushes the decision the wrong way. In
-`packages/nwasm`, `inline` on the two linear-memory accessors was 9.5 %
-off the whole benchmark corpus and 24 % off its float benchmark.
+An inlined body is duplicated at every call site. nurlc rejects `inline`:
 
-It is a request the backend cannot refuse, so it is also a way to make a
-program slower: an inlined body is duplicated at every call site, which
-costs instruction cache, and it changes the caller's register pressure.
-Measure both ways. Two rules nurlc enforces rather than leaving to LLVM:
-
-- **not on a generic** — a generic is monomorphised after the whole
-  program is parsed, and the prefix does not survive to its instantiations
-  (the same reason `simd` is rejected there);
-- **not together with `simd`** — `simd` replaces the function with a
-  CPU-dispatching stub, which is exactly the opaque call `inline` asks to
-  remove.
+- **on a generic** — the prefix does not survive monomorphisation (as for
+  `simd`);
+- **together with `simd`** — `simd` replaces the function with a
+  CPU-dispatching stub, the opaque call `inline` asks to remove.
 
 A directly recursive `inline` function is accepted and compiles: LLVM
 inlines the non-recursive call sites and leaves the self-call alone.
 
-### 3.3d `unsafe` — the raw-memory boundary (grammar v2.8)
+### 3.3d `unsafe` — the raw-memory boundary
 
 A function or method declaration may carry a leading `unsafe` prefix
-(order-independent with `pub`, `simd` and `inline`; in an `impl` block,
-`unsafe @ name …`). Only an `unsafe` function may
+(in an `impl` block, `unsafe @ name …`). Only an `unsafe` function may
 
 - read or write through a raw pointer `*T` (`. p field`, `= . p field x`,
   `. p k`);
@@ -630,16 +571,12 @@ unsafe @ bytes_of String s → ( Vec u8 ) {
 vouches that its body is memory-safe and leak-free for every caller, the
 way the standard library vouches for its own raw code. Calling an
 `unsafe` function needs no marking. The rest of the program is held to
-the ownership rules (docs/MEMORY.md §6), and **every program accepted
-without an `unsafe` function of its own is memory-safe and leak-free**
-(docs/MEMORY.md §6.2 — the ownership and concurrency rules,
-`A2.memory_safe`, `A2.no_leak_end` and `A3.claim`, are mechanically proven
-sound in Lean 4 under `formal/`, and every hole found so far
-is closed and held by a probe in `tools/fuzz/holes/`, or listed in
-`docs/LIMITATIONS.md` while it is open).
+the ownership rules (§9); the guarantee this gives a program with no
+`unsafe` function of its own is stated in
+[docs/MEMORY.md §6.2](MEMORY.md).
 
 The same word marks the one assertion about a type the compiler takes on
-trust (grammar v2.11). `% Send T { }` and `% Sync T { }` stop the
+trust. `% Send T { }` and `% Sync T { }` stop the
 thread-safety derivation at `T` — nothing inside it is examined — so
 outside the standard library they are written `unsafe % Send T { }` /
 `unsafe % Sync T { }`; without the prefix they are an error. The markers
@@ -652,12 +589,10 @@ the standard library — its `unsafe` functions, its `unsafe % Send` /
 its foreign declarations (§7.2), one `file:line` each — the whole
 surface a reviewer has to trust.
 
-Ordinary code never needs it: `String`, `Vec`, `HashMap`, `Box` / `Rc` /
-`Arc`, channels and structs of them release themselves. `unsafe` is for
-the exceptional case — a binding to a C library, a hand-laid-out buffer
-handed to a GPU, a data structure whose invariant the rules cannot see.
+`String`, `Vec`, `HashMap`, `Box` / `Rc` / `Arc`, channels and structs
+of them release themselves; ordinary code needs no `unsafe`.
 
-### 3.3e `raw` — a contract the caller keeps (grammar v2.9)
+### 3.3e `raw` — a contract the caller keeps
 
 An `unsafe` function promises that it is safe for every caller. Some
 functions cannot promise that: what makes the call sound is something
@@ -702,13 +637,15 @@ const, an enum and a generic struct.
 ### 3.4 Constants and globals
 
 A `: type IDENT value` declaration at top level binds a constant (or, with
-`: ~`, a mutable global). The `value` is normally a single literal.
+`: ~`, a mutable global). The `value` is a single literal, a constant
+integer expression, `0` for an owning mutable global, or `( f )` for a
+global set at start (all below).
 
 An **integer-typed** const (`i` / `u` / a sized integer, not `b`) may
 instead take a **compile-time-foldable prefix expression** over integer
-literals, using the operators `+ - * / << >> & | ^^` (not `%`, which
-collides with the trait/impl sigil). The expression is folded to a single
-value at compile time (`const_eval_int`):
+literals, using the operators `+ - * / << >> & | ^^` (not `%`, which is
+the trait/impl sigil at top level). The expression is folded to a single
+value at compile time:
 
 ```nurl
 : i SECS_PER_DAY * * 60 60 24            // 86400
@@ -813,25 +750,25 @@ explicit cast (`#`).
 |---|---|---|
 | `v` | `void` | unit (no value) |
 | `i` | `i64` | signed 64-bit integer |
-| `u` | `i8` | unsigned 8-bit byte (grammar v1.6) |
+| `u` | `i8` | unsigned 8-bit byte |
 | `f` | `double` | 64-bit IEEE 754 float |
 | `b` | `i1` | boolean |
 | `s` | `i8*` | UTF-8 string (NUL-terminated C string) |
 | `i8` `i16` `i32` `i64` | `i8` `i16` `i32` `i64` | signed sized integers |
-| `u16` `u32` `u64` | `i16` `i32` `i64` | unsigned sized integers (v1.8) |
-| `f32` | `float` | 32-bit float (v1.8) |
-| `v128` | `<4 x i32>` | 128-bit SIMD vector (v2.5) — see §4.1b |
-| `v256` | `<4 x i64>` | 256-bit SIMD vector (v2.6) — see §4.1c |
-| `v512` | `<8 x i64>` | 512-bit SIMD vector (v2.11) — see §4.1d |
+| `u16` `u32` `u64` | `i16` `i32` `i64` | unsigned sized integers |
+| `f32` | `float` | 32-bit float |
+| `v128` | `<4 x i32>` | 128-bit SIMD vector — see §4.1b |
+| `v256` | `<4 x i64>` | 256-bit SIMD vector — see §4.1c |
+| `v512` | `<8 x i64>` | 512-bit SIMD vector — see §4.1d |
 
 The unsigned variants share LLVM types with their signed counterparts;
 the compiler tracks signedness in a side-channel and selects `udiv` /
-`urem` / `lshr` / `icmp u*` op families when either operand is unsigned
-(grammar v1.8 Phase 1B). Bitwise `&` / `|` / `^^` are sign-agnostic.
+`urem` / `lshr` / `icmp u*` op families when either operand is unsigned.
+Bitwise `&` / `|` / `^^` are sign-agnostic.
 
 Variadic FFI calls auto-promote `f32 → double` via `fpext` and narrow
 integers (`i1` / `i8` / `i16`, sign-aware) → `i32` via `sext` / `zext`
-per ISO C §6.5.2.2 (grammar v1.9).
+per ISO C §6.5.2.2.
 
 `s` (a raw `i8*` C-string) and the stdlib `String` (a managed,
 length-headered string, LLVM `%String`) are **distinct types** despite
@@ -861,10 +798,7 @@ FFI, and generic instantiations (checked after tparam substitution):
   call signature matches the callee — an `i1` always zero-extends,
   `T` is `1`, never `-1`);
 - **float widths coerce** (`f32` ↔ `f` via `fpext`/`fptrunc`);
-- **float ↔ integer never coerces** — rejected in both directions.
-  Emitting the call anyway would be textually valid IR under opaque
-  pointers (a call carries its own function type), so clang assembles
-  it and the callee reads an unrelated register: garbage, not a crash;
+- **float ↔ integer never coerces** — rejected in both directions;
 - a **bool widens** into an integer parameter (lossless), but a wider
   integer into a `b` parameter is **rejected** — the truncation would
   keep only the low bit (`2` becomes `F`), and a parameter is a
@@ -902,28 +836,18 @@ not into a field, a binding, an assignment, or a return value; the
 explicit cast `# *T expr` converts intentionally, and `# *T 0` is the
 null pointer.
 
-Those classes are the *named* ones, not the boundary's definition. Since
-0.58.0 every value boundary — return, and every argument path — ends
-with a **total-agreement backstop**: after the sanctioned coercions
+Those classes are named cases, not the whole rule. At every value
+boundary — a return, and every argument path — after the coercions
 above (integer and float widths, the enum wrap, the FFI NULL/handle
 `inttoptr` bridge), the value's lowered LLVM type must **equal** the
-declared one, pointer-beside-pointer excepted, since opaque pointers
-are one LLVM type. A pair that matches no branch is a diagnostic, not a
-hole. This matters because the bad instruction *assembles*:
-`ret { i1, i64 } %o` out of an `i64` function, or
-`call i64 @f({ i1, i64 } %v)` against `declare i64 @f(i64)`, are both
-accepted by clang — a call carries its own signature — and the callee
-reads whichever bytes the ABI left in the register. Garbage, not a
-crash. The backstop covers the aggregate-shaped types the pairwise
-list never named (option, result, slice and closure values beside
-scalars, pointers and named structs), a `void` expression used as an
-argument, and an FFI pointer passed where an integer parameter is
-declared (a silent `ptrtoint` of the string's *address*; write `# i x`
-to mean it, while `( free 0 )` and handle-to-pointer stay legal). It
-runs on **every** call path, not only direct calls to non-generic
-functions: generic instantiations, trait-method dispatch, closure and
-fn-pointer invocations, and `%Trait` dynamic dispatch each check their
-assembled arguments against the callee's declared roster. A closure
+declared one, any pointer beside any pointer excepted. Any other pair is
+a diagnostic. This covers option, result, slice and closure values
+beside scalars, pointers and named structs, a `void` expression used as
+an argument, and an FFI pointer passed where an integer parameter is
+declared (write `# i x` to mean the address; `( free 0 )` and
+handle-to-pointer stay legal). It applies on every call path: direct
+calls, generic instantiations, trait-method dispatch, closure and
+fn-pointer invocations, and `%Trait` dynamic dispatch. A closure
 returned where its own *result* type is declared is the `^ f( r )`
 C-style-call typo, and the diagnostic names the parenthesised prefix
 form to write instead.
@@ -935,37 +859,29 @@ Likewise `# b` of a float is rejected (an `i1` holds
 only 0 or 1, so the conversion is poison for any other value — write
 the comparison).
 
-### 4.1b `v128` — the SIMD lane type (v2.5)
+### 4.1b `v128` — the SIMD lane type
 
 `v128` is one 128-bit vector register. It behaves like any other
 by-value scalar type — a `:` binding holds one, a parameter passes one
 in a vector register, `^` returns one, and it owns nothing, so auto-drop
 never touches it — but it has no operators. Every operation on it is a
-`nurl_v128_*` primitive, because `+` on a vector must say *which lane
-width* it adds and an operator cannot; the primitive names do.
+`nurl_v128_*` primitive, whose name says the lane width it operates on.
 
-128 bits, and not 256, because that width is **baseline** on every
-64-bit target NURL supports: SSE2 is part of the x86-64 ABI and NEON
-part of AArch64. A `v128` kernel therefore needs no CPUID probe, no
-target-feature attribute and no scalar fallback path — it is correct
-everywhere, and fast wherever it lands in vector registers. On wasm
-that takes a module built with `simd128` (`-msimd128`), which the
+128-bit vectors are baseline on x86-64 (SSE2) and AArch64 (NEON), so a
+`v128` kernel needs no CPU probe and no fallback path. A wasm32 module
+built with `simd128` (`-msimd128`) keeps it in vector registers; the
 toolchain's wasm pipeline (wasmbuilder, `/build_wasm`) does not enable
-by default; a wasm32 module without it, like a target with no vector
-unit at all, runs the kernel as a scalarised loop.
+`simd128` by default, and a module without it, like a target with no
+vector unit, runs the kernel as scalar code.
 
-A kernel that only pays off in registers asks first.
 `nurl_simd128_native()`, a C runtime function (declared with `&` where
-it is used), returns 0 on a wasm32 build without `simd128`, where the
-`v128` is scalarised, and 1 everywhere else; the wasm pipeline's IR
-rewrite folds the call to 0, so the kernel it guards drops out of the
-module. ChaCha20's four-blocks-a-lane kernel is that case: sixteen
-vectors live, sixty-four scalars once scalarised.
+it is used), returns 0 on a wasm32 build without `simd128` and 1
+everywhere else; the wasm pipeline folds the call to 0, so a kernel it
+guards drops out of the module.
 
-One type carries every lane width. A register does not have a lane
-width, an *instruction* does; `<4 x i32>` is only the carrier, and each
+One type carries every lane width: `<4 x i32>` is the carrier, and each
 primitive bitcasts to the lanes it operates on (a bitcast between
-same-width vector types is a relabelling and generates no code).
+same-width vector types generates no code).
 
 The primitives, all defined in the compiler's preamble as
 `linkonce_odr alwaysinline` so each is one machine instruction at the
@@ -990,18 +906,12 @@ Lane indices are masked into range and shift counts are masked to the
 lane width, so no primitive has undefined behaviour on an input the
 language cannot reject at compile time.
 
-`_eqmask8` is the primitive that makes a vector byte scan possible:
-sixteen comparisons in one instruction, read out as a 16-bit integer
-whose bit *k* answers for byte *k*. Paired with `nurl_ctz` it finds the
-first match with one branch per sixteen bytes. `stdlib/std/simd.nu`
-builds the scanners the rest of the stdlib uses on exactly that pattern
-(`simd_index_byte`, `simd_index_crlf`, `simd_index_head_end`,
-`simd_index_ows_end`, `simd_bytes_eq`, `simd_bytes_eq_ci`,
-`simd_xor_into`).
+`_eqmask8` returns sixteen byte comparisons as a 16-bit integer whose
+bit *k* answers for byte *k*; with `nurl_ctz` it finds the first match.
+`stdlib/std/simd.nu` builds the standard library's byte scanners on it.
 
 **The hardware crypto tier** — AES rounds and carry-less
-multiplication, the instructions every fast AES-GCM is built from and
-the ones no shift tree stands in for:
+multiplication:
 
 | Primitive | Value (Intel's semantics) |
 |---|---|
@@ -1012,9 +922,8 @@ the ones no shift tree stands in for:
 | `nurl_v128_clmul_ll/_hl/_lh/_hh(a, b)` | 128-bit carry-less product of a's low or high 64 bits and b's (PCLMULQDQ's immediate, spelled as four primitives because an instruction immediate must be a literal) |
 | `nurl_cpu_has_aes() → b` | does this CPU have the tier |
 
-Unlike the rest of the `v128` layer these are not baseline anywhere:
-an x86-64 CPU without AES-NI is still a legal target. So they come
-with a contract nurlc enforces rather than one the program has to keep:
+These are not baseline: an x86-64 CPU without AES-NI is a legal target.
+nurlc enforces this contract:
 
 - A function whose body uses one is compiled for the **crypto tier** —
   x86-64-v2 plus AES-NI and PCLMULQDQ — and its entry is **gated** on
@@ -1111,30 +1020,18 @@ is W[t+16..t+19]. A function using them is compiled with `+neon,+sha2`
 and gated on `nurl_cpu_arm_sha2` (HWCAP_SHA2 / FEAT_SHA256), and
 `NURL_CPU_SHA=0` takes them away too. `nurl_cpu_has_sha_arm` is a
 constant false off AArch64, where these primitives are stubs. Each
-question is false off its own architecture, so a kernel per
-architecture costs a build for the other nothing: the call folds away.
-`stdlib/std/hash_sha256.nu` runs SHA-224/256 on whichever its CPU has
-(SHA-NI: Goldmont, Ice Lake and later Intel, every Zen, about 7× the
-portable rounds; FEAT_SHA256: Graviton, Ampere, Apple and other ARMv8
-cores with the Cryptographic Extension).
+question is a constant false off its own architecture, so the guarded
+call folds away there.
 
 **The IFMA tier** is AVX-512 IFMA on a ymm register (with AVX-512VL):
 `nurl_v256_madd52lo(acc, a, b)` adds to each 64-bit lane of `acc` the
 low 52 bits of the 104-bit product of the low 52 bits of `a`'s and
 `b`'s lanes, `madd52hi` the 52 bits above them (VPMADD52LUQ /
-VPMADD52HUQ). A number held as 52-bit limbs in 64-bit lanes takes four
-limb products per instruction and keeps every carry in its lane's top
-12 bits until one normalising pass — a multi-precision multiply with no
-carry chain. Like SHA it is on no chain with the AES tiers (Cannon Lake
-has IFMA without VAES); it needs x86-64-v4, so a `simd @` function that
-reaches it is emitted once, for it, as for the VAES tiers.
-`NURL_CPU_IFMA=0` takes it away; on AArch64 and under
-`--no-cpu-dispatch` `nurl_cpu_has_ifma` is a constant false and the
-primitives are stubs. `stdlib/std/rsa_mont.nu` runs the two
-exponentiations of an RSA-2048 CRT signature on it at once, 20 limbs
-each in five registers (an almost Montgomery multiply, radix 2^52):
-0.65 → ~0.27 ms a signature on an i7-11850H, within 1.2× of aws-lc's
-AVX-512 kernel (~0.23 ms). The decision is `docs/adr/0002-ifma-rsa.md`.
+VPMADD52HUQ). Like SHA it is on no chain with the AES tiers; it needs
+x86-64-v4, so a `simd @` function that reaches it is emitted once, for
+it, as for the VAES tiers. `NURL_CPU_IFMA=0` takes it away; on AArch64
+and under `--no-cpu-dispatch` `nurl_cpu_has_ifma` is a constant false
+and the primitives are stubs.
 
 A `simd @` function reaches a tier through what it calls ONE call deep:
 a function whose body uses the tier's primitives. An `inline` function
@@ -1168,30 +1065,16 @@ sides know, so one carrying a wide vector is made from a featureless
 `noinline` thunk per signature (`__nurl_vcall.N`) that takes the wide
 arguments by pointer: every function whose address is taken is compiled
 without features, and the thunk calls it under the same ones. The cost
-is a store and a load per vector per call, on calls that are
-coarse-grained by construction. (A `v128` needs none of this: it is one
-xmm register under every x86-64 feature set.)
+is a store and a load per vector per call. (A `v128` needs none of this:
+it is one xmm register under every x86-64 feature set.)
 
-`stdlib/std/aes_gcm.nu` is written on them: AES-128/256-GCM at ~3 GB/s
-on a 2014 Haswell (eight-block CTR stitched with the previous batch's
-GHASH, reflected-domain Montgomery reduction), against ~113 MB/s for
-the bitsliced software cipher it keeps for CPUs without the tier — and
-on par with the same algorithm written in C intrinsics and compiled by
-the same clang. Where the CPU has a VAES tier a message of 256 bytes or
-more runs a sixteen-block kernel on ymm (two blocks a register) or zmm
-(four): ~0.25 and ~0.19 reference cycles a byte on a Sapphire Rapids,
-against ~0.42 for the eight-block kernel there and ~0.16 for OpenSSL's
-AVX-512 assembly.
-
-**Scalar bit primitives** ship alongside, for the operations every ISA
-has an instruction for and the language previously had to spell as a
-loop or a shift tree: `nurl_ctz`, `nurl_clz`, `nurl_popcnt`,
+**Scalar bit primitives:** `nurl_ctz`, `nurl_clz`, `nurl_popcnt`,
 `nurl_bswap32`, `nurl_bswap64`, `nurl_rotl32`, `nurl_rotr32`,
 `nurl_rotl64`, `nurl_rotr64`. `ctz`/`clz` are defined at zero (they
 return 64) rather than poison.
 
-**Wide arithmetic** completes the same story for integers wider than
-the language can spell. `nurl_umulhi(a, b)` gives the high half of a
+**Wide arithmetic** — integers wider than 64 bits, as limbs.
+`nurl_umulhi(a, b)` gives the high half of a
 product, and `nurl_smulhi(a, b)` the high half of the signed product
 (one `imul`; with `*` it is a signed 128-bit result); these give the
 high half of a sum and of a multiply-accumulate:
@@ -1203,40 +1086,20 @@ high half of a sum and of a multiply-accumulate:
 | `nurl_mac_lo/_hi(a, b, c, d)` | `a·b + c + d`, low / high 64 bits |
 
 `c` and `d` are the previous step's `_hi` (0 or 1 for addc/subb).
-`nurl_mac` cannot overflow 128 bits for any 64-bit inputs, which is why
-it is one primitive and not three: it is exactly one limb step of a
-schoolbook or Montgomery multiply.
+`nurl_mac` cannot overflow 128 bits for any 64-bit inputs: it is one limb
+step of a schoolbook or Montgomery multiply. A chain of these primitives
+lowers to the carry-flag sequence (`add; adc; …`, `sub; sbb; …` on
+x86-64).
 
-The language can already *spell* a carry — the unsigned wrap of `x+y`
-is `x+y < x` — so these exist for the shape the **backend** recognises,
-not for expressiveness. A hand-written wrap test lowers to a compare, a
-zero-extend and a separate add; chained across four limbs that is an
-add/cmp/setb/add tree, serialised through the ALU, and the multiplies
-feeding it cannot become a flag-free widening multiply because the tree
-is reading the flags. Written through these primitives the same four
-limbs legalise to `add; adc; adc; adc; setb`. (`nurl_subb` goes through
-`llvm.x86.subborrow.64` on x86-64: LLVM rewrites the generic borrow test
-into a shape it no longer chains, and a four-word subtract came out as
-setcc logic — the intrinsic is the `sub; sbb` chain itself.)
+The `_lo` and `_hi` halves are `alwaysinline` over identical operands, so
+the shared computation is CSEd and a pair costs one instruction — when
+both are called on the same bindings. Load limbs into bindings first and
+chain over those: on `. p k` operands read through a pointer, the two
+halves reload memory and the computation is done twice.
 
-Two functions rather than one returning a pair, because a NURL function
-returns one value and a pointer out-param would put the sum in memory —
-the one place a carry chain must not go. Both halves are `alwaysinline`
-over identical operands, so the shared computation is CSEd and the pair
-costs one instruction. **That CSE is a contract on the caller**: load
-limbs into bindings *first* and chain over those. Called on `. p k`
-operands straight out of memory, the two halves reload through a
-possibly-aliasing pointer, the CSE cannot happen, and the chain
-collapses back to the tree it was meant to replace.
-
-**A row with two carry chains.** x86 has one carry flag, so a chain of
-`nurl_mac` steps is one serial chain however it is written — and LLVM,
-given `mulx` and the `adcx` intrinsic, still emits plain `adc`; it never
-selects `adox`. ADX (Broadwell, Zen) has two add-with-carry instructions
-that carry through flags of their own, ADCX through CF and ADOX through
-OF, which with BMI2's flag-free MULX run a multiply's low and high
-halves as two chains at once. Flags do not survive between two pieces of
-code the compiler may separate, so the unit is a whole row:
+**A row with two carry chains.** ADX (ADCX through CF, ADOX through OF)
+with BMI2's MULX runs a multiply's low and high halves as two carry
+chains at once. The unit is a whole row:
 
 | Primitive | Value |
 |---|---|
@@ -1253,32 +1116,18 @@ and runs inline asm (mulx / adcx / adox, loop control by `lea` and
 (one carry flag, no ADOX equivalent), `--no-cpu-dispatch` — it is a
 loop of `nurl_mac` steps. Every branch depends on `n` alone. There is no
 gate: unlike the crypto tiers the row runs everywhere, and
-`NURL_CPU_ADX=0` takes the asm away. `stdlib/std/rsa_mont.nu`'s
-Montgomery multiply and square run on rows on the ADX tier (1.2–1.65×
-over its FIPS kernels) and stay FIPS without it. The decision is
-`docs/adr/0001-two-carry-chains.md`.
+`NURL_CPU_ADX=0` takes the asm away.
 
-### 4.1c `v256` — the wide SIMD lane type (v2.6)
+### 4.1c `v256` — the wide SIMD lane type
 
-`v256` is the same idea one register wider, and follows every rule
-§4.1b states: by-value, opaque to the operators, every operation a
-`nurl_v256_*` primitive.
+`v256` follows every rule of §4.1b one register wider: by-value, opaque
+to the operators, every operation a `nurl_v256_*` primitive. Its carrier
+is `<4 x i64>`, and each primitive bitcasts to the lanes it operates on.
 
-It is carried as `<4 x i64>` rather than `<16 x i16>` because the
-kernels that need 256 bits at all need 64-bit lanes — four independent
-Keccak states advanced in lockstep, which is how every production
-ML-KEM / ML-DSA / SLH-DSA implementation generates its matrix, its
-noise and its WOTS+ chains. As with `v128`, the carrier is not the lane
-width: each primitive bitcasts to the lanes it operates on.
-
-**Unlike `v128`, 256 bits is baseline nowhere**, and that is the point
-rather than a problem. A `v256` kernel is *correct* on any target,
-because LLVM legalises `<4 x i64>` into whatever the machine has — two
-SSE2 registers on baseline x86-64, two NEON ones on AArch64. It is only
-*fast* where AVX2 exists. Put the kernel behind the `simd` prefix
-(§3.3b) and the wide clone gets real `vpxor` / `vpsllq` while the
-baseline clone keeps working, with the choice made once per process on
-a CPUID probe.
+256-bit vectors are baseline on no target. A `v256` kernel is correct on
+any target (LLVM legalises `<4 x i64>` into two SSE2 or two NEON
+registers) and uses 256-bit registers only where the function is
+compiled with AVX2 — the `.x86v3` clone of a `simd` function (§3.3b).
 
 | Group | Primitives |
 |---|---|
@@ -1293,32 +1142,21 @@ a CPUID probe.
 | half permute | `nurl_v256_permlo128(a, b)` → low halves of a and b, `_permhi128` → high halves (`vperm2i128`) |
 | lane shift | `nurl_v256_shrlane64(lo, hi)` → lo's lanes 1, 2, 3 and hi's lane 0: the pair hi:lo one 64-bit lane down (`valignq` with AVX-512VL) |
 
-The 64-bit group is what four-way Keccak needs (rotate and xor) and what
-four-way Poly1305 needs (radix-2^26 limbs, one `vpmuludq` a product); the
-16-bit group is what an ML-KEM / ML-DSA NTT butterfly needs; the 32-bit
-group, the interleaves and the half permutes are what eight-way ChaCha20
-needs — eight blocks a lane, and the transposes that hand each block's
-words back in order. `_rotl32` by 8, 16 or 24 bits is a byte permutation
-(one `vpshufb` on AVX2), and the compiler spells it as one.
-
-`_mulhi16` is spelled as the widen-multiply-narrow sequence LLVM
-pattern-matches back into a single `vpmulhw`, rather than as an
-intrinsic — so the same source is one instruction on AVX2 and a correct
-scalarised sequence everywhere else.
+`_rotl32` by 8, 16 or 24 bits is emitted as a byte permutation (one
+`vpshufb` on AVX2). `_mulhi16` is the high half of each signed 16-bit
+lane product (one `vpmulhw` on AVX2).
 
 Between the widths, for code that works on two 128-bit blocks a
 register (the VAES tier, §4.1b): `nurl_v256_join128(lo, hi) → v256`,
 `nurl_v256_lo128(v) → v128`, `_hi128(v) → v128`, and
 `nurl_v256_bswap128(v)` — `nurl_v128_bswap128` within each half.
 
-### 4.1d `v512` — four 128-bit lanes (v2.11)
+### 4.1d `v512` — four 128-bit lanes
 
-`v512` is `<8 x i64>`: what an AVX-512 zmm register holds, and two ymm
-or four xmm registers anywhere else. It exists for the AVX-512 VAES
-tier (§4.1b) — four AES blocks per instruction — and for the x86-64-v4
-clone of a `simd v4` function (§3.3b), where sixteen-block ChaCha20
-runs; it has only what those need. Like `v256` it is correct on any
-target and fast only where the hardware is that wide.
+`v512` is `<8 x i64>`: one AVX-512 zmm register, and two ymm or four xmm
+registers elsewhere. It carries the AVX-512 VAES tier (§4.1b) and the
+x86-64-v4 clone of a `simd v4` function (§3.3b). Like `v256` it is
+correct on any target.
 
 | Group | Primitives |
 |---|---|
@@ -1360,8 +1198,7 @@ or a string (`slice_from_vec`, `slice_of_str`) — and a view, like a
 *None* tag (0); the second field is the payload (well-defined only when
 the tag is 1).
 
-Construction: `@ ?T { T payload }` for Some, `@ ?T { F # T 0 }` (or any
-zero-shaped expression of T) for None.
+Construction: `@ ?T { T payload }` for Some, `@ ?T { F }` for None.
 
 Destructure with `??` match (§6.1) or `\` propagate (§6.4).
 
@@ -1380,9 +1217,8 @@ auto-drop (§8).
 `!T E` lowers to `{ i1, T, E }`: the tag (1 = Ok, 0 = Err) in field 0,
 the Ok payload **by value** in field 1 (type T), and the Err payload
 **by value** in field 2 (type E). The tag selects which slot is live;
-the other is left zero. There is no heap-box or `i64` squeeze — a
-multi-field struct Ok payload rides field 1 directly, mirroring the
-`?T` → `{ i1, T }` symmetry. A `void` payload (`!v E`) lowers its slot
+the other is left zero. A struct payload is held in its slot by value. A
+`void` payload (`!v E`) lowers its slot
 to a one-byte `i1` placeholder that is never read. Direct field access
 is `. r 0` (tag, via `??`), `. r 1` (Ok payload), `. r 2` (Err
 payload). The source-level NURL types of T and E are also preserved
@@ -1416,8 +1252,7 @@ binding, a parameter, a return or a field, read field by field, made from
 a variant and matched — above its declaration and above the import that
 declares it: every struct's and enum's layout (field names and types,
 variants and payloads, the drop it needs) is read before any function
-body is compiled. Its visibility is too: a private struct of another file
-is refused there as below its import.
+body is compiled. Visibility (§3.3) applies wherever the type is named.
 
 An enum is `:` `|` `Name` `{` variant* `}`; a variant is
 `IDENT type*` — the variant name followed by zero or more payload types.
@@ -1428,9 +1263,8 @@ variant may be named like anything the C library exports. The
 enum value is `{ i64, i64, i64, ... }` sized to fit the variant with
 the most payloads. Payload slots are uniformly `i64` — bit-complete for
 every payload kind on every target (floats bitcast in and out, narrow
-ints widen and truncate, pointers `ptrtoint`/`inttoptr`); a
-pointer-typed slot would truncate f64 / >2³² payloads on wasm32, where
-pointers are 32 bits wide.
+ints widen and truncate, pointers `ptrtoint`/`inttoptr`), including
+wasm32, where pointers are 32 bits wide.
 
 A variant whose payload is a struct or enum declared *later* in the file
 parses correctly via a name pre-pass. Pattern matching binds one variable
@@ -1481,16 +1315,14 @@ type imported under an alias is judged by the part after the alias, as
 above: its `r24` is refused however the module is imported, though behind
 the alias it is spelled `geo__r24`.
 
-**Do not name a type parameter `T` or `F` if its body uses that boolean
-literal.** Monomorphisation substitutes the parameter through the body by
-whole word, before the body is parsed, and the lexer is context-free: a bare
-`T` is the boolean literal `true` wherever it appears. So in a template
-written `[T]`, a value-position `T` is rewritten along with the type
-positions — `? T { … }` becomes `? i { … }`, and the instantiation fails
-against source that was never written. The stdlib names its type variables
-`A`, `K`/`V`, `E` for this reason (see `stdlib/core/vec.nu`); `[T]` is fine
-in a body that never spells a boolean. The compiler names the collision in
-the diagnostic when an instantiation of a `[T]` / `[F]` template fails.
+**A type parameter named `T` or `F` replaces that boolean literal in its
+body.** Monomorphisation substitutes the parameter through the body by
+whole word, before the body is parsed, so in a template written `[T]` a
+value-position `T` is rewritten along with the type positions — `? T { … }`
+becomes `? i { … }`. `[T]` is fine in a body that never spells the boolean;
+the standard library names its type variables `A`, `K`/`V`, `E`. When an
+instantiation of a `[T]` / `[F]` template fails, the diagnostic names the
+collision.
 
 Type arguments at call sites and in type applications may be *compound
 types*, not just base identifiers: a base IDENT (type keyword or named
@@ -1513,29 +1345,23 @@ written `[A: Ord]`, `[K: Hash V]`, or `[A: Ord: Show]`. A bound is
 checked at every instantiation: the concrete type substituted for the
 variable MUST have an `impl` of the named trait, or the compiler rejects
 the call naming the unsatisfied bound. Method dispatch inside the body
-already resolves to the concrete impl through monomorphisation, so the
-bound is an up-front guarantee and documentation rather than a dispatch
-mechanism. The bound disambiguates from a slice parameter by the colon —
-a slice type never contains one.
+resolves to the concrete impl through monomorphisation; the bound is a
+check, not a dispatch mechanism. The colon distinguishes a bound list from
+a slice parameter type.
 
 ```nurl
 @ my_max [A: Ord] A x A y → A { ? > ( ord_cmp x y ) 0 x y }   // A must impl Ord
 ```
 
-`should_fail_trait_bound.nu` pins the rejection; `trait_bounds.nu` pins
-the accepted path.
-
 The `Send` / `Sync` markers (§4.9) are the one exception to "MUST have an
 `impl`": those two bounds are answered by the compiler's structural derivation,
 so `[T: Send]` accepts `i`, `s` and `( Vec i )` with no impl block anywhere and
-rejects `( Rc i )` with a message saying so. `diag_send_generic_bound.nu` pins
-the rejection.
+rejects `( Rc i )` with a message saying so.
 
-Monomorphisation is deferred — instantiations are queued and emitted
-after the main parse pass. Diagnostics emitted while re-parsing a
-substituted body use the synthetic filename
-`<generic Name__T1[__T2...] from caller.nu:line>` so an error points at
-the user's call site (v2.1, 2026-05-25).
+Monomorphisation is deferred: instantiations are queued and emitted after
+the main parse pass. A diagnostic raised in an instantiated body points
+at the template's own line, with a note naming each instantiation and its
+call site (§10.2).
 
 ### 4.9 Traits
 
@@ -1564,8 +1390,8 @@ method call `( fmt p )` dispatches on the *first argument's type*: at emission
 each `(method, type)` pair is a distinct function `method__<mangled-type>`
 (`fmt__Point`), and the call is rewritten to it. There is **no vtable, no type
 tag, no `Self` pointer** — a trait/impl has no runtime representation, and a
-value carries no trait identity. This is a locked 1.0 decision (§3.3): trait
-dispatch is resolved by the type-mangled method name, not the trait's name.
+value carries no trait identity (dynamic dispatch through a `%Trait` object,
+below, is the one exception).
 
 **Default methods.** A method with a body in the trait is a default. An impl
 that omits it gets a specialised copy with the trait's Self parameter `T`
@@ -1582,10 +1408,8 @@ redefinition:
 - two *different* traits each providing a same-named method for one type —
   bare-name dispatch cannot disambiguate, and the error names both traits.
 
-**Bounds** (§4.8): a generic type parameter constrains its argument to impl a
-trait via `[A: Ord]`; the bound is checked at each instantiation. Because
-dispatch is by concrete type after monomorphisation, the bound is an up-front
-guarantee, not a dispatch mechanism.
+**Bounds**: a generic type parameter constrains its argument to impl a
+trait via `[A: Ord]` (§4.8).
 
 **Supertraits.** A trait may require other traits with a `:` clause:
 
@@ -1622,10 +1446,10 @@ In a default method the associated type is substituted to the impl's binding
 (so `first`'s specialised copy for `IntBox` returns `i`). An impl must bind
 exactly the trait's declared associated types — an unbound one, or a `type`
 line naming an associated type the trait does not declare, is a compile error
-at the impl. A binding is a single simple type name (the same restriction
-trait-default substitution carries). There is **no projection** yet: an
-associated type cannot be named as `A::Elem` at a generic call site; it is only
-usable inside the trait's own method bodies/signatures.
+at the impl. A binding is a single simple type name. An associated type is
+usable only inside the trait's own method bodies and signatures; it cannot be
+named as `A::Elem` at a generic call site
+([docs/LIMITATIONS.md](LIMITATIONS.md), Traits).
 
 **Ordering.** Trait declarations and their impls may appear in either order,
 including across later or nested `$`-imports. The compiler collects the whole
@@ -1684,13 +1508,11 @@ the standard library it is written so: `unsafe % Send T { }` (§3.3d). A
 negative one only adds checks and needs no prefix. See
 [`MEMORY.md` §6.5](MEMORY.md) for exactly what they do and do not guarantee.
 
-**Dynamic dispatch — `%Trait` trait objects (grammar v2.3).** Alongside the static path a trait
-may be used as a **dynamic object** so that values of *different* concrete types
-can be handled uniformly (e.g. a heterogeneous collection). This is layered
-*beside* static dispatch without changing it: a static `( fmt p )` on a concrete
-`Point` still lowers to `fmt__Point`, and a trait/impl still has no runtime
-identity for concrete values — the runtime representation exists only for the
-`%Trait` object type.
+**Dynamic dispatch — `%Trait` trait objects.** A trait may be used as a
+**dynamic object** so that values of *different* concrete types can be handled
+uniformly (e.g. a heterogeneous collection). Static dispatch is unchanged: a
+`( fmt p )` on a concrete `Point` lowers to `fmt__Point`. The runtime
+representation exists only for the `%Trait` object type.
 
 <!-- doctest-prelude
 : Dog { i woof }
@@ -1734,8 +1556,7 @@ identity for concrete values — the runtime representation exists only for the
 - **Memory safety.** A `%Trait` binding is an owned value: it participates in the
   ordinary auto-drop / panic-unwind machinery via a synthesized `Drop` for
   `%dyn.<Trait>`, which runs the vtable's slot-0 destructor on the boxed value
-  (freeing *its* owned resources transitively) and then frees the box. No leak
-  and no double-free — verified under AddressSanitizer.
+  (freeing *its* owned resources transitively) and then frees the box.
 - **Ownership through dyn.** A call through a `%Trait` object reaches whichever
   impl the object holds, and is checked as a call of all of them at once: what
   it may keep, consume or lend back of its arguments is the union of the
@@ -1752,23 +1573,9 @@ identity for concrete values — the runtime representation exists only for the
   `chan_send`, a `[T: Send]` bound), and `: Send Sync` lets one object be
   reached from several at once (an `Arc`'s payload, a `[T: Sync]` bound). The
   promise is kept where each impl is: a type implementing `Job` is held to
-  `Send` by the derivation (§4.9's markers), and an impl for one that reaches
+  `Send` by the derivation (*Marker traits*, above), and an impl for one that reaches
   an `Rc`, a `Cell` or a thread-bound handle is rejected there. It reaches
   through supertraits: `% Step [T] : Job` objects may move as well.
-
-The static surface is pinned by tests: `trait_bounds` / `should_fail_trait_
-bound` (bounds), `test_09_trait_defaults` (defaults), `should_fail_duplicate_
-impl` / `should_fail_ambiguous_method` (coherence), `trait_supertraits` /
-`should_fail_missing_supertrait` (supertraits), and `trait_assoc` / `trait_
-assoc_import` / `should_fail_missing_assoc` (associated types). The dynamic
-surface is pinned by `dyn_dispatch` (object construction + vtable dispatch with a
-value parameter), `dyn_diamond` (supertrait upcast + inherited default +
-override), `dyn_call_ownership` (arguments and results across impls),
-`diag_dyn_impls_disagree` / `diag_dyn_keeps_receiver` (the ownership checks),
-`thread_dyn_send_trait` / `diag_send_dyn_object` /
-`diag_send_dyn_impl_breaks_promise` / `diag_sync_dyn_impl_breaks_promise` /
-`diag_sync_dyn_object_in_arc` (threads),
-and `should_fail_dyn_not_object_safe` (object-safety rejection).
 
 ## 5. Statements
 
@@ -1853,9 +1660,7 @@ single-hop store.
 ```
 
 Executes *body* when the enclosing function returns (LIFO order across
-multiple defers). Useful for guaranteed cleanup.
-
-Semantics (v2.3, 2026-08-03):
+multiple defers).
 
 - **Reachability-armed** — the body runs at function exit iff its `;`
   statement was actually executed. A defer inside an untaken branch
@@ -1872,11 +1677,10 @@ Semantics (v2.3, 2026-08-03):
   way out (`^`, `\`, the body's end) that is first: they drop, then the
   chain runs, then the values bound before a defer drop, in reverse order
   of declaration. A defer that reads one of them through a holder that
-  views it is a compile error (agora #408). A defer armed on some paths
-  only (in an arm, in a loop body) is checked at each way out as if it
-  ran, as well as if it did not (agora #407), and a binding a defer reads
-  lives, with what it borrows, until the defer runs, even past the block
-  it was bound in (agora #491).
+  views it is a compile error. A defer armed on some paths only (in an
+  arm, in a loop body) is checked at each way out as if it ran, as well
+  as if it did not, and a binding a defer reads lives, with what it
+  borrows, until the defer runs, even past the block it was bound in.
 - **In a loop body** — a defer registered in an earlier round stays
   armed for the rest of the loop, and it reads each name's value as it
   was last bound. A binding of the loop body that a `;` further down its
@@ -1885,21 +1689,20 @@ Semantics (v2.3, 2026-08-03):
   leaves them for the defer. Every round's value of such a binding lives
   until the function returns — a view of an earlier round's value that
   the defer still reads stays good — and is released after the defer
-  chain, newest first (agora #655). So a long loop whose defer keeps a
+  chain, newest first. So a long loop whose defer keeps a
   value per round holds them all: register that defer outside the loop.
   A `^` or a `\` above the `;` runs the defer an earlier round armed,
   with what that round left: a binding the body makes between the way
   out and the `;` still holds the earlier round's value there. A defer
   that would read such a value after this round changed what it borrows
   from (a binding made before the loop given a new value or cleared), or
-  that releases what that `^` hands back, is a compile error (agora #670).
+  that releases what that `^` hands back, is a compile error.
   Returning an owned value transfers it to the caller as usual. With
   several return paths, a pre-defer owned value is transferred on the
   paths that return it and dropped after the chain on the others. A
   defer that may run at such a return may read the value that `^`, or a
   returned or fall-off block, hands back, but releasing it, giving it or a
-  field of it a new value, or handing it on is a compile error
-  (h426–h434, h872–h874).
+  field of it a new value, or handing it on is a compile error.
 - `^` (return) and `\` (failure propagation) inside a defer body are
   compile errors — the chain runs during return; handle cleanup failures
   locally with `??`. A closure defined there has its own return context.
@@ -1918,18 +1721,18 @@ order:
 
 ```text
 ~ cond { body }              // while
-~ x xs { ( puts x ) }        // foreach (xs must have slice type)
+~ x xs { ( puts x ) }        // foreach (xs is a slice or a Vec)
 ~ x . bag items { … }        // foreach over a field
 ```
 
 In a foreach, the element binding is a *borrow* from the iterated
-slice. It is not owned and is not dropped at iteration end. It is bound
+slice or `Vec`. Iterating a value of any other type is a compile error. It is not owned and is not dropped at iteration end. It is bound
 for the body only: after the loop the name is the outer binding it
 shadowed, if any. Mutating
 the iterated container from inside the loop body is rejected by the
 borrow checker (§9.5).
 
-### 5.4.1 `break` and `continue` (v2.4)
+### 5.4.1 `break` and `continue`
 
 Loop control for the **innermost enclosing** `~` loop body:
 
@@ -1949,12 +1752,9 @@ Loop control for the **innermost enclosing** `~` loop body:
 
 Both **terminate the block they appear in**, exactly as `^` does —
 anything after one in the same block is unreachable. Both are reserved
-identifiers (§2.4.1), not symbols: every two-character prefix spelling
-collides with an existing program, and `~>` in particular would swallow
-every loop written `~ > cond { … }`.
+identifiers (§2.4.1).
 
-Using either outside a `~` body is a compile error naming the reason,
-not a silent no-op.
+Using either outside a `~` body is a compile error.
 
 A closure literal's body is a function of its own: inside it, the
 innermost enclosing loop is one written inside the body. A `break` or
@@ -1962,16 +1762,12 @@ innermost enclosing loop is one written inside the body. A `break` or
 cannot leave a loop around the closure literal (return a value the
 caller tests instead).
 
-Both spellings of a `~` body qualify — the while loop and the foreach. A
-foreach owns a hidden index, so its `continue` lands on the index bump
-rather than on the loop check: the iteration advances exactly as a
-fall-through does, and the two paths share one landing pad.
+Both loop forms qualify — the while loop and the foreach. In a foreach,
+`continue` advances to the next element, as reaching the end of the body
+does.
 
-Note the interaction with §7 (ownership): a jump leaves the block
-*without* running the code the normal path would, so the compiler emits
-the loop body's whole drop sequence at the jump before branching. A
-`continue` past a closure that captured by value therefore releases that
-closure's environment exactly once, on every path.
+A jump releases what the loop body owns at that point (§8.2), as the end
+of the body does.
 
 ### 5.5 Expression statements
 
@@ -1986,55 +1782,20 @@ error: bare identifier 'name' as a statement has no effect — calls in
        forget the parens?
 ```
 
-This catches the canonical "forgot the parens" foot-gun
-`nurl_print "hello"` (v2.1, 2026-05-25).
+This catches the missing-parentheses call `nurl_print "hello"`.
 
 ## 6. Expressions
 
 Every expression is in **prefix notation**: operator first, operands
-after. Every operator has fixed, known *arity* — there are no grouping
-parentheses for precedence. Parentheses appear only in function calls
-`( f a b )`, function-type literals `(@ R P)`, and generic-type
+after. Every operator has fixed, known *arity*, and there is no grouping
+or closing delimiter: an expression's shape is fixed by the arities, so
+the grammar has no precedence table. Parentheses appear only in function
+calls `( f a b )`, function-type literals `(@ R P)`, and generic-type
 instantiation `( Name A )`.
 
-> **Design decision — no grouping/closing delimiter (locked for 1.0).**
-> Fixed prefix arity with **no closing token** is the permanent surface
-> form. An expression's shape is fully determined by each operator's known
-> arity, so the grammar stays a regular LL(k≤4) with no precedence table and
-> no balancing parentheses — which is the entire point of the notation.
->
-> This is the one ergonomics objection a reader raises ("how deep can the
-> un-parenthesised nesting get before it's unreadable?"), so the call was
-> made against data rather than taste. A sweep of the whole first-party
-> corpus (~77 000 lines: the self-hosted compiler, the HTTP/1.1+2 +
-> WebSocket stack, a regex engine, crypto, and the Game Boy / C64
-> emulators) measured, per line, the longest run of consecutive prefix
-> operators:
->
-> | chain depth | lines | share of operator lines |
-> |------------:|------:|:------------------------|
-> | 1           | 14527 | ~78 %                   |
-> | 2           |  3415 | ~18 %                   |
-> | 3           |   495 | ~2.7 %                  |
-> | 4           |    83 | 0.4 %                   |
-> | ≥5          |    19 | 0.025 % of all lines    |
->
-> ~96 % of operator-bearing lines nest only one or two deep — trivially
-> readable in prefix — and just 19 lines in the entire corpus reach depth 5.
-> Those few cluster in two recognisable idioms (n-ary boolean membership
-> `| | == c A == c B …`, and big-endian byte assembly), both of which have
-> ordinary library answers — a predicate helper (the codebase already does
-> this: `is_alpha` / `is_digit` / `is_space`) or an intermediate `:`
-> binding. The data shows the bare form is adequate for real, dense code;
-> the foot-gun shape (an operator silently short an operand) is caught by
-> the front-end's dead-value / prefix-arity-cascade diagnostics, not left to
-> the reader.
->
-> The decision is also **safe to revisit additively**: an *optional*
-> grouping form could be introduced after 1.0 without breaking any existing
-> program, should a genuine need ever emerge. What 1.0 locks is the
-> negative — prefix arity is canonical and there is no required closing
-> token — not a door permanently shut.
+An operator short an operand consumes whatever follows; the compiler's
+dead-value and arity diagnostics report the common shapes of that mistake
+(§6.1).
 
 ### 6.1 Operator forms and arities
 
@@ -2058,9 +1819,9 @@ Counts are not implicitly masked to their low bits.
 Integer `+`, `-` and `*` wrap at the operand width. Integer division and
 remainder by zero panic with `division by zero` / `remainder by zero`.
 Signed `MIN / -1` and `MIN % -1` panic with `division overflow` /
-`remainder overflow`. These checks apply in ordinary and instrumented builds,
-even under the deprecated `--no-borrowck`. Floating division/remainder retain
-their IEEE infinity/NaN behavior.
+`remainder overflow`. These checks apply in every build, `--no-borrowck`
+included. Floating division and remainder follow IEEE 754 (infinities,
+NaN).
 
 Comparison operators yield `b` (`i1`). All other binary operators
 require operand types to match: mixing float/non-float,
@@ -2086,10 +1847,9 @@ For an n-ary chain write n-1 operators:
 : b any | | | a b c d        // a || b || c || d
 ```
 
-The compiler rejects the canonical foot-gun
-`? & a b c d { ... } { ... }` (where the bare `c`/`d` would otherwise be
-consumed as the ternary's then/else and the `{ ... }` blocks become
-statements) as a hard error by default; `--no-strict-arity` demotes it to
+The compiler rejects `? & a b c d { ... } { ... }` (where the bare `c` /
+`d` would be consumed as the ternary's then/else and the `{ ... }` blocks
+would become statements) as an error; `--no-strict-arity` demotes it to
 a warning.
 
 #### Unary (1 operand)
@@ -2135,8 +1895,11 @@ to `void`, which the enclosing return/let then flags.
 Pattern match on enum, `?T`, or `!T E`. Each arm is
 `variant_or_pattern payload* → result`. Exhaustiveness is checked at
 compile time: every variant MUST be covered, or a `_` wildcard arm
-MUST be present. Duplicate arms (without literal constraints) are
-rejected.
+MUST be present. An arm for a variant that an earlier unconditional arm
+(no literal constraint, no guard) already covers is rejected, so
+constrained and guarded arms for a variant precede its unconditional
+arm. Arms are tried in source order, and the first whose pattern and
+guard match is taken.
 
 Every arm that reaches the end of a value-producing match must produce
 a value. A match with a fallthrough arm that produces no value can
@@ -2196,18 +1959,14 @@ wildcard or an or-pattern.
 
 NURL evaluates expressions **left-to-right**. Function call arguments
 are evaluated left-to-right and fully evaluated before the callee is
-invoked. There is no exception for `inout` argument binding: an
-`inout c` argument takes the address of `c` at the moment that
-argument-position is evaluated, but the *call* itself is only invoked
-after every argument has been evaluated.
+invoked. An argument passed to an `inout` parameter takes the address
+of its binding when that argument is evaluated; the call happens after
+every argument has been evaluated.
 
-A consequence: an `inout` borrow lives exactly for the duration of the
-call. Reads of the same binding through nested sub-expression arguments
-(`( f inout c (g c) )`, `( f inout c . c n )`) read `c` *before* the
-borrow goes live and are well-defined — no overlap with the mutation
-that happens inside `f`. The borrow checker does not flag these
-nested-read shapes (this is a deliberate consequence of *mutable value
-semantics*, §9).
+An `inout` borrow therefore lives for the duration of the call. With `f`
+taking its first parameter `inout`, the reads of `c` in `( f c ( g c ) )`
+and `( f c . c n )` happen before the borrow starts and are accepted
+(§9.4).
 
 ### 6.3 `^` return vs `^^` XOR
 
@@ -2234,8 +1993,6 @@ emits the warning:
 warning: '^' is the return operator; did you mean '^^' for XOR? (Two
          adjacent carets, no space between them)
 ```
-
-(v2.1, 2026-05-25.)
 
 ### 6.4 Closures and try-propagate (the `\` disambiguation)
 
@@ -2274,19 +2031,9 @@ message), `res_unwrap_or` / `res_unwrap_or_else` (payload or fallback),
 and the `res_ok` / `res_err` / `opt_ok_or` bridges
 (`stdlib/core/result.nu`, `stdlib/core/option.nu`).
 
-A closure compiles to a 16-byte `{ fn_ptr, env_ptr }` value. Captures
-are stored in a heap-allocated environment struct. A closure owns
-its environment wherever it is kept, and nothing frees one by hand: a
-temporary closure passed to a call is dropped right after it, a
-`:`-bound closure at scope exit, a returned closure by the caller that
-receives it, and one stored into a struct field, a container or another
-closure's captures with its holder; `spawn` / `thread_spawn` keep their
-own copy — or, for a closure written in the call itself, the closure,
-handed over. The env records how to drop and copy what it captured, so
-dropping it releases the whole tree. A hand-written free of an env is a
-compile error. It is **not** reference-counted — copying a closure
-copies its env. See [`docs/MEMORY.md` §7.5](MEMORY.md) for the full
-rule.
+A closure compiles to a 16-byte `{ fn_ptr, env_ptr }` value; its
+captures are stored in a heap-allocated environment owned as §8.4
+describes.
 
 ### 6.5 Function calls
 
@@ -2301,7 +2048,7 @@ A call's first token must be an identifier. Operator tokens are not
 callable: `( . obj field )` is rejected — write `. obj field` directly
 without the parens.
 
-#### Keyword arguments (grammar v2.2)
+#### Keyword arguments
 
 A trailing parameter may carry a **default value** — `= atom`, where
 `atom` is a single token (a literal, a const name, or `T` / `F`):
@@ -2333,57 +2080,32 @@ positionally only when every parameter after it also has one; a named
 call can omit any defaulted parameter wherever it sits.
 
 A default is an **argument**, and is type-checked as one at every call
-that omits it — the same battery a written argument goes through, in
-both the positional and the named spelling. (It was not, on the
-positional path: `@ show f x = 1 → v` called `( show )` passed an
-integer register where the callee reads a float one, and printed 0.)
+that omits it, positional or named (`@ show f x = 1 → v` called as
+`( show )` is rejected: `1` is an integer).
 
 Defaults and named arguments are **not** available on generic functions,
 FFI / variadic declarations, or parameters carrying the `inout` / `sink`
 convention; all four are rejected at the declaration. An `inout`
-argument is the ADDRESS of a mutable binding, and a default is a value
-with no address — the literal went into the pointer slot and the callee
-stored through it. A `sink` parameter consumes its argument, which one
-value spliced into every call cannot give more than once. `kwargs.nu`
-pins the feature.
+argument is the address of a mutable binding, which a default value does
+not have; a `sink` parameter consumes its argument, which one value
+spliced into every call cannot give more than once.
 
 #### Parameter conventions
 
-A function parameter may carry a leading convention marker (§7.2):
+A parameter may carry a leading convention marker — `in` (the default),
+`inout` or `sink` — defined in §7.2.
 
-- *(none)* / `in` — immutable borrow by value (the default).
-- `inout` — exclusive mutable borrow. The argument MUST be a mutable
-  (`: ~`) binding, a field target `. obj field`, or an element of a mutable
-  typed-pointer binding `. pointer index`; it is passed by
-  address. The callee mutates the caller's storage in place. Ordinary
-  and generic declarations may follow their callers.
-  Pointer indices must be integers and are evaluated once. Named fields through
-  struct pointers are addressable as well, through an immutable pointer
-  binding or a pointer parameter too: the pointer stays, the memory it
-  points to is written. The pointee must match the declared
-  parameter type exactly; raw-pointer bounds remain the caller's responsibility.
-- `sink` — consume / move. The callee takes ownership; the caller may
-  not use the argument binding afterwards. Compiler-managed enum owners
-  and user Drop-trait values transfer their drop obligation, and so do
-  raw owned strings: `sink s` is how a function that takes a string over
-  declares it, as `string_adopt` does. In safe code a declared `sink s`
-  is the callee's own string, released on every way out unless it moves
-  on (returned, handed to another `sink`, adopted as a `String`), and its
-  caller hands over its own string or a copy (§7.2); `unsafe` code and
-  the standard library manage a raw `sink s` by hand. Transfer for owned
-  slices and tracked struct fields remains unsupported.
-
-#### Auto-inferred `sink` (v2.1, 2026-05-25)
+#### Auto-inferred `sink`
 
 A function whose body passes one of its own parameters — or a field or
 the payload of one — to another function's `sink` slot, or hands it
-back, has that parameter
-**auto-inferred** as `sink` (a function that takes a field of its
-parameter owns the rest of it, and drops it). Call sites of such a
-wrapper see the same ownership contract: the argument is moved, and a
-subsequent read is a use-after-move error. Explicit signatures seed a fixed point of call effects
-across ordinary bodies and generic instances, including forward calls and
-all argument positions. Names and return types never imply consumption.
+back, has that parameter **auto-inferred** as `sink` (a function that
+takes a field of its parameter owns the rest of it, and drops it). Call
+sites of such a wrapper see the same contract: the argument is moved, and
+a later read is a use-after-move error. The inference runs to a fixed
+point over ordinary bodies and generic instances, forward calls and every
+argument position included. Names and return types never imply
+consumption.
 
 ```nurl expect-error="'s' is used after it was moved"
 $ `stdlib/core/string.nu`
@@ -2440,8 +2162,7 @@ The compilation rule is chosen by the LLVM type of `obj`:
 | enum value `%T` | 0 | whole value (for `??` match input) |
 
 An element store into a slice, `= . s k v`, takes an integer literal or
-an expression for `k` and checks it the same way before it writes
-(AGORA-1189).
+an expression for `k` and checks it the same way before it writes.
 
 ### 6.7 Cast `#`
 
@@ -2551,8 +2272,7 @@ a borrow), binding the result to a `?T` option — `T v` yields a value,
 `F` means the channel is closed and drained. With **no** `_` default arm
 the select **blocks** until some channel is ready; with a `_` arm it
 never blocks — the default runs when nothing is ready. Selects lower to
-the rendezvous primitives in `stdlib/std/channel.nu`; `select_basic.nu`
-pins the construct.
+the rendezvous primitives in `stdlib/std/channel.nu`.
 
 ## 7. Functions
 
@@ -2580,18 +2300,26 @@ conventions:
   `= . p field val` inside the callee writes that local copy.
 - **`inout`** — exclusive mutable borrow. Lowers to a `<T>*` parameter;
   the argument is passed by address, so the callee's writes land on
-  the caller's storage. Generic functions may take `inout` parameters
-  too.
+  the caller's storage. The argument MUST be a mutable (`: ~`) binding,
+  a field target `. obj field` (also through a struct pointer, immutable
+  binding or parameter included: the pointer stays, the memory it points
+  to is written), or an element of a mutable typed-pointer binding
+  `. pointer index` (an integer index, evaluated once; bounds are the
+  caller's responsibility). The argument's type MUST equal the declared
+  parameter type. Generic functions may take `inout` parameters too, and
+  a function may be declared after its callers.
 - **`sink`** — consume. The callee takes ownership; the caller's
-  binding is marked moved. The ABI is by value. Ownership transfers before
-  the call; the callee drops a `String`, `Vec`, owning struct, handle
-  enum, library handle or `Drop` value on exit unless it returns or
-  transfers it onward. A raw `s` is handed over too: in safe code the
-  callee releases it on exit unless it moves it on, and the caller hands
-  over its own string — which leaves the binding — or a copy of anything
-  else ([`docs/MEMORY.md`](MEMORY.md) §1); in `unsafe` code and the
-  standard library a raw `sink s` is managed by hand. (An owned slice
-  cannot be passed to a `sink` yet.)
+  binding is marked moved and may not be used afterwards. The ABI is by
+  value. The callee drops a `String`, `Vec`, owned slice, owning struct,
+  handle enum, library handle or `Drop` value on exit unless it returns
+  or transfers it onward. A raw `s` is handed over too: in safe code the
+  callee releases it on exit unless it moves it on (returned, handed to
+  another `sink`, adopted as a `String` with `string_adopt`), and the
+  caller hands over its own string — which leaves the binding — or a
+  copy of anything else ([`docs/MEMORY.md`](MEMORY.md) §1); in `unsafe`
+  code and the standard library a raw `sink s` is managed by hand. A
+  struct holding an owned slice from its literal cannot be passed to a
+  `sink` ([docs/LIMITATIONS.md](LIMITATIONS.md), Functions and calls).
 
 `in` / `inout` / `sink` are contextual keywords — recognised only as a
 parameter's leading token. `inout` is additionally banned as a
@@ -2640,8 +2368,8 @@ unsafe @ gpu_free_bytes → i {
 The parameter may be a struct too (`inout Timespec ts`): the C function
 fills the caller's local in place.
 
-A pointer or string parameter may say what the C function does with it
-(grammar v2.10): `in` — it only reads, during the call, and its result
+A pointer or string parameter may say what the C function does with it:
+`in` — it only reads, during the call, and its result
 holds nothing of it (it keeps and frees nothing: a temporary handed there
 is released after the call, and a frozen view may be passed); `sync` — it
 changes what is there only atomically or under a lock of its own;
@@ -2688,19 +2416,17 @@ becomes the new owner (§8).
 
 ### 7.4 Tail-call optimisation
 
-`^ ( fn args )` at the end of a function body emits an LLVM `tail call`
-when all of:
+`^ ( fn args )` — a call that is the direct operand of `^` — emits an
+LLVM `tail call` when all of:
 
-- The flag was set by `gen_ret` at the immediately enclosing return.
 - The callee's return type matches the caller's declared return type.
 - The callee is not variadic.
 - No pending owned-string / owned-slice / owned-struct-field / user-Drop
   / `;`-defer remains in scope.
 
 LLVM converts a self-recursive tail call into a jump, allowing unbounded
-recursion. Trait / impl / closure / fn-pointer-parameter dispatch paths
-intentionally emit a plain `call` (different shapes; not deep-recursion
-targets).
+recursion. Calls through trait / impl dispatch, closures and
+function-pointer parameters are emitted as plain calls.
 
 ### 7.5 Generic functions
 
@@ -2711,26 +2437,20 @@ after the function name:
 @ id [T] T x → T { ^ x }
 ```
 
-Type arguments at call sites may be compound types — a base identifier
-(type keyword or named type), a pointer / option (`*T`, `?T`, `??T`), a
-nested generic / closure application (`( Pair K V )`, `( @ R P* )`), or a
-trait object (`%Trait`, §4.8); only a bare anonymous slice (`[T`) is
-excluded. Each distinct argument list
-materialises one mangled monomorphic copy. The body is stored as source
-text at the declaration and re-parsed per instantiation.
+Type arguments, mangling and bounds are as in §4.8. The body is stored as
+source text at the declaration and re-parsed per instantiation.
 
-Generic functions support `inout` and `sink` parameter conventions —
-explicit conventions are collected from each template before its callers
-are compiled. Inferred consumption also uses the compiled instances and the
-whole-module fixed point.
+Generic functions support the `inout` and `sink` parameter conventions;
+explicit conventions are known before any caller is compiled, and
+inferred consumption (§6.5) covers the compiled instances.
 
 ## 8. Memory model
 
 NURL has no tracing GC (`Rc` cycles are collected, docs/MEMORY.md §7.7).
-Heap allocations are managed by **single-owner auto-drop**: the compiler tracks which binding owns each heap resource
-and inserts the matching free at the end of that binding's scope. See
-[`docs/MEMORY.md`](MEMORY.md) for the implementation-level reference
-and the borrow checker's per-rule semantics.
+Heap allocations are managed by **single-owner auto-drop**: the compiler
+tracks which binding owns each heap resource and inserts the matching
+free at the end of that binding's scope. [docs/MEMORY.md](MEMORY.md) is
+the canonical reference for ownership; this section states the model.
 
 ### 8.1 Single owner
 
@@ -2782,8 +2502,10 @@ runs at the drop, the drop is a use of the views the value holds (§9.14).
 A closure's heap environment is **not** reference-counted. It is owned
 wherever the closure is kept — a binding, a struct field, a slice, a
 container's element, an option or a result, another closure's captures,
-a spawned thread — and dropped by that owner; a returned closure's env
-belongs to the caller, and a borrowed one stored into an owner is copied.
+a spawned thread — and dropped by that owner; a temporary closure passed
+to a call is dropped after the call, a returned closure's env belongs to
+the caller, and a borrowed one stored into an owner is copied (copying a
+closure copies its env, releasing everything it captured on drop).
 A closure read out of a field, an option's payload or a container's
 element borrows that owner: calling it after the owner died, was given a
 new value or had the field replaced or its elements dropped is a compile
@@ -2802,10 +2524,7 @@ which is dropped. One that only reads a binding takes a snapshot of it, as
 immutable as the binding (an immutable one cannot reach an `inout`
 parameter through it either). A
 by-pointer capture borrows the caller's stack frame and MUST NOT
-out-live it. The borrow checker rejects an escaping by-ref capture
-(returning the closure, pushing it into a longer-lived container,
-spawning a thread or a fiber, or installing a signal handler, that holds
-it).
+outlive it (§9.3).
 
 ### 8.5 `String`, `Vec` and owning structs
 
@@ -2876,68 +2595,51 @@ whichever way it leaves:
   taking a value out of a field (through a pointer too) and leaving
   another in its place.
 
-See [`docs/MEMORY.md` §7.6](MEMORY.md) for the complete rules and
-[`docs/LIMITATIONS.md`](LIMITATIONS.md) for the shapes that still
-borrow.
+See [`docs/MEMORY.md` §7.6](MEMORY.md) for the complete rules.
 
 ## 9. Borrow checker
 
-The borrow checker is a static analysis of the program, lowered to its core IR.
-It is **always on** (`--no-borrowck` is deprecated and warns: without the
-checker nothing guarantees memory safety). The rules are conservative,
-and each diagnostic names a fix (docs/MEMORY.md §6.3).
-`--strict-borrowck` (off by default) adds three opt-in checks on top
-(see [`docs/MEMORY.md` §2.9](MEMORY.md)). Diagnostics are **hard
-errors**; the compiler exits non-zero
-with a count of violations after walking the whole program. The checker
-is the ownership engine, which reads the program's core IR and also
-answers codegen where a value is moved, lent or copied; `--walk-decides`
-runs the older borrow walk alone (see [`docs/MEMORY.md` §2](MEMORY.md)).
+The borrow checker is a static analysis of the program's core IR. It is
+always on; `--no-borrowck` turns it off with a deprecation warning, and
+without it nothing guarantees memory safety. Its findings are errors: the
+compiler walks the whole program, reports every violation, and exits
+non-zero. Each diagnostic names a fix. `--strict-borrowck` adds opt-in
+checks ([docs/MEMORY.md §2.9](MEMORY.md)); `--walk-decides` decides
+ownership with the borrow walk alone instead of the ownership engine.
 
-Fourteen rules are enforced. The semantic level is summarised here; for
-exact phrasing and the soundness contract see
-[`docs/MEMORY.md` §2 and §6](MEMORY.md).
+The rules below are summaries. Each one's canonical statement, with its
+exact scope and examples, is the [docs/MEMORY.md](MEMORY.md) section it
+links; the soundness contract is docs/MEMORY.md §6.
 
 ### 9.1 Move (use-after-move)
 
-A binding is *moved* when consumed: stored into an aggregate, an Option
+A binding is *moved* when consumed: stored into an aggregate, an option
 or a container, sent on a channel, returned, passed to an explicit or
 inferred `sink` parameter, captured by a closure another thread or fiber
-runs, or bound to another immutable name (see §9.2). After a move —
-including a move on *some* path — reading the binding is rejected. A
-value with nothing to release is copied instead.
+runs, or bound to another immutable name (§9.2). Reading it after a move
+on any path is rejected. A value with nothing to release is copied
+instead. ([docs/MEMORY.md §2.1](MEMORY.md))
 
 ### 9.2 Alias / double-free
 
-An immutable `: T b a` copy of an owned-heap binding `a` is treated as
-a *move* — ownership passes to `b`. A `: ~` mutable copy is treated as
-a borrow / cursor, not a move (this is the conventional disambiguation
-between "owning copy" and "working alias"). `: T b a` / `= b a` move an
-owner and copy a borrow; `: ~ T b a` borrows. A string binding (`s`)
-that owns its buffer is the exception: `: s b a` makes `b` a view of
-`a`'s buffer, which ends when `a` is given a new value or ends, while
-`: ~ s b a` and `= b a` give `b` its own copy
-([`docs/MEMORY.md` §1 and §2.10](MEMORY.md)).
+`: T b a` and `= b a` move an owner and copy a borrow; `: ~ T b a`
+borrows. A string binding (`s`) that owns its buffer is the exception:
+`: s b a` makes `b` a view of `a`'s buffer, while `: ~ s b a` and `= b a`
+give `b` its own copy. ([docs/MEMORY.md §2.2](MEMORY.md))
 
 ### 9.3 Escape analysis
 
-A closure capturing a binding by pointer (a `: ~` multi-field struct, or
-a `: ~` binding it assigns or hands to an `inout` parameter — see §8.4) is a *stack reference*. Returning it, pushing it
-into a longer-lived container, spawning a thread or a fiber (or
-installing a signal handler) that holds it, or
-assigning it into a longer-lived binding — an `inout` parameter or a
-field of one included, which the caller holds — is rejected. The escape rule
-also covers an aggregate (struct) literal that holds such a closure,
-a `= . obj field` store into one (the struct inherits the reference),
-and the phi of a `?` / `??` — a join carries the deepest referent depth
-any live arm carries, so `^ ? c f f` is rejected exactly as `^ f` is.
+A closure that captures a binding by pointer (§8.4) is a *stack
+reference*. Returning it, storing it into a longer-lived container,
+binding, `inout` parameter or field of one, handing it to a spawned
+thread or fiber, or installing it as a signal handler is rejected — also
+through an aggregate literal or field store that holds it, and through
+the join of a `?` / `??`. ([docs/MEMORY.md §2.3](MEMORY.md))
 
 ### 9.4 Exclusive access at a call site
 
-A binding passed `inout` to a call MUST NOT be aliased by another
-*bare-identifier* argument of the same call (whether that other one is
-`inout` or a plain by-value read). This is the "N readers XOR 1
-writer" rule scoped to a single call.
+A binding passed `inout` to a call MUST NOT also be another
+bare-identifier argument of the same call.
 
 <!-- doctest-prelude
 : Counter { i n i max }
@@ -2949,207 +2651,112 @@ writer" rule scoped to a single call.
                          //         aliased by another argument
 ```
 
-A read of the same binding through a *nested sub-expression* argument
-(`( f inout c (g c) )`, `( f inout c . c n )`) is **not** flagged by
-default — by
-the language's left-to-right evaluation order and Option B's
-call-scoped borrow lifetime, that read completes before the `inout`
-borrow goes live (§6.2).
-
-That holds for a read that yields a plain value. A view or a borrow of
-the container does not end with the read: it lives on into the call. So an
-argument the callee may change — `inout` or by value, one whose buffer
-its summaries say it may move or free, or whose elements they say it
-may drop or replace (raw code: anything it mutates) — cannot also reach
-the call through another argument the callee does not keep: not as the
-same owner passed twice (`( f xs xs )`), and not as a view or borrow of
-it, whether bound before the call or built in a nested sub-expression.
-Inside the callee the two are unrelated names, and the change through
-one leaves the other dangling:
-`( grow_then_read v ( slice_from_vec [i] v ) )`, whose callee grows `v`
-and then reads the slice, is rejected naming both arguments
-([`docs/MEMORY.md` §2.4](MEMORY.md)).
+A plain-value read of the same binding in a nested argument
+(`( f c ( g c ) )`, `( f c . c n )`, `f`'s first parameter `inout`)
+completes before the
+borrow starts (§6.2) and is accepted. A view or borrow does not end with
+the read: an argument the callee may change (by its summary, or anything
+raw code mutates) cannot also reach the call as a view or borrow through
+another argument, nor as the same owner passed twice.
+([docs/MEMORY.md §2.4](MEMORY.md))
 
 ### 9.5 Iterator invalidation
 
-In a `~ x xs { ... }` foreach loop, the iterated container `xs` is
-borrowed for the body's duration. Mutating `xs` inside the body — via a
-stdlib container mutator on its receiver arg 0
-(`vec_push` / `vec_insert` / `vec_remove` / `vec_pop` / `vec_clear` /
-`vec_set` / `vec_set_len` / `vec_reserve` / `vec_shrink_to_fit` /
-`vec_extend` / `vec_free` / `vec_free_with` / `vec_swap` /
-`vec_reverse`) or as an `inout` argument — is rejected. A loop over a
-field (`~ x . obj items`) borrows that field: mutating `obj.items`, or
-handing `obj` on whole that way, is rejected in the body; another field
-of `obj` is not.
-
-Index-based mutation loops (`~ i k 0 ...`) borrow nothing and stay
-legal.
+In a foreach `~ x xs { … }`, `xs` is borrowed for the body. Mutating it
+in the body — through a container mutator on it or as an `inout`
+argument — is rejected. A foreach over a field (`~ x . obj items`)
+borrows that field only. An index loop (`~ < k n { … }`) borrows nothing.
+A loop that frees or hands on its elements takes over the container it
+iterates. ([docs/MEMORY.md §2.5](MEMORY.md))
 
 ### 9.6 Loop-carried move
 
-A binding consumed inside a `~` loop is moved on entry to the *next*
-iteration. If it was live before the loop and the body never re-binds
-it, re-reading it on the second pass is a guaranteed use-after-move —
-the classic "free inside a loop" double-free — and is rejected. Three
-shapes stay legal because each is freshly owned every iteration: freeing
-the loop element, freeing a binding declared inside the body, and freeing
-an outer binding the body re-binds before the next read.
-
-A loop that frees its element, or hands it or a part of it to a call that
-takes it, takes over the container it iterates: the container must be one
-the function owns outright, nothing reads it inside the loop, and it is
-moved when the loop ends ([`docs/MEMORY.md` §2.5](MEMORY.md), *A loop that
-moves its elements out*).
+A binding live before a `~` loop and consumed in the body, which the
+body does not re-bind before the next read, is a use-after-move on the
+second iteration and is rejected. ([docs/MEMORY.md §2.6](MEMORY.md))
 
 ### 9.7 Interprocedural escape
 
-A stack reference can escape not only directly (§9.3) but through a
-**helper**: passed to a function that stores it in a heap container or
-detaches it onto a thread. The checker computes a per-function *escape
-summary* (which parameters the body lets escape, transitively) and
-rejects passing a stack reference to an escaping parameter. Forward and
-generic calls are handled by parking the check and replaying it after the
-whole module compiles, so definition order does not matter — including a
-*pure forward chain* of helpers, whose summaries are propagated as
-implications and run to a fixed point before any parked check replays.
+A stack reference passed to a function that lets that parameter escape
+(stores it in a heap container, detaches it onto a thread), directly or
+transitively, is rejected. Definition order does not matter.
+([docs/MEMORY.md §2.7](MEMORY.md))
 
 ### 9.8 Return escape
 
-A helper that **returns one of its parameters** — directly, inside a
-returned struct at any nesting depth, inside a closure that captured it,
-or after binding it to a local first — hands the reference back out. The checker records a
-second summary of returned-parameter positions; the result of such a call
-carries the max referent depth of the arguments at those positions, so
-the existing escape sinks (§9.3 / §9.7) fire on it. A helper that returns
-a *fresh* value is not a passthrough and stays legal.
+The result of a call to a function that returns one of its parameters —
+directly, inside a returned struct, inside a closure that captured it, or
+through a local — carries that argument's stack references, and the
+escape rules (§9.3, §9.7) apply to it. ([docs/MEMORY.md §2.8](MEMORY.md))
 
 ### 9.9 Closure captures
 
-A closure literal copies each captured binding's handle into its heap
-environment, so the closure *holds* those handles for as long as it can
-be called. **Invoking a closure is a read of everything it captured**:
-freeing a captured handle and then calling the closure is rejected as
-the use-after-move of §9.1, and so is capturing a binding that is
-already moved. The invocation may be direct (`( f )`) or one call deep,
-through a parameter the callee only ever invokes; a closure captured by
-another closure carries its handles outward at any depth. Running a
-closure is also what its body does to its captures: one that changes,
-reallocates or drops elements of a capture ends the views and borrows of
-that capture (§9.11) at the call — made directly, or by handing the
-closure to a function that may run it
-([`docs/MEMORY.md` §2.11](MEMORY.md)).
-
-A closure that changes a capture this way is a second route to it, under
-the exclusive-call rule of §9.4: handed to a call, or called itself, it
-MUST NOT meet another argument that reaches that capture — the binding,
-a borrow or a view of it, or another closure that captured it. A closure
-that runs a closure it captured does what that one does, and a closure
-whose body changes a capture MUST NOT also hold a view or a borrow of it.
-Inside a closure body, running a closure the caller chose — a closure
-parameter, or a closure a parameter holds in a field or an element — ends
-the views of every binding the enclosing closure captured by reference,
-since that closure may re-enter it and grow what it captured.
-
-Merely *loading* a closure value is not a use of its captures — that is
-how a closure's heap environment is reclaimed once it is dead, which
-legitimately happens after the captured handles are freed. A closure kept
-by a struct or by a callee ties that owner to its captures in the same
-way.
+Calling a closure reads everything it captured: calling it after a
+capture was released or moved is a use-after-move, and a closure whose
+body changes a capture ends that capture's views and borrows when it runs
+and is subject to §9.4 as a second route to the capture.
+([docs/MEMORY.md §2.11](MEMORY.md))
 
 ### 9.10 Consume after store
 
-A value stored into an owner — a bound or returned aggregate literal, a
-container (`vec_push`), a callee that keeps it — belongs to that owner.
-Releasing it again through the original name is an error (a double free
-when the owner drops it), and so is reading it: the value moved. To keep
-one and hand one on, store a copy (`( string_clone x )`), or read it
-through its owner (`. w s`).
+A value stored into an owner — an aggregate literal, a container, a
+callee that keeps it — belongs to that owner; releasing or reading it
+again through the original name is rejected.
+([docs/MEMORY.md §2.12](MEMORY.md))
 
 ### 9.11 Borrows and views
 
-A read that does not take ownership — `vec_get`, a field read, a match
-payload of a borrowed value, a call result the callee lends — is a
-*borrow* of its source. It may be read and passed on, never released,
-stored as an owner or sent, and it ends when the source is moved,
-released, reassigned or has the field replaced; reading it after that is
-rejected. A view — from `string_data`, a `Slice` of a `Vec` or a string
-(`slice_from_vec`, `slice_sub`, `slice_of_str`), or, in `unsafe` code,
-`vec_data` — also ends at any mutation that may reallocate the buffer,
-and stays a view of its source wherever it goes: held in a struct, an
-Option or a container, captured by a closure, stored in a global or
-returned from a function
-([`docs/MEMORY.md` §6.2 and §2.10](MEMORY.md)).
+A read that does not take ownership is a *borrow* of its source; a
+`string_data` pointer, a `Slice` of a `Vec` or a string, or a `vec_data`
+pointer is a *view*. Neither may be released, stored as an owner or sent,
+and each ends when its source is moved, released or reassigned (a view
+also at any mutation that may reallocate the buffer); a use after that is
+rejected, wherever the borrow or view was stored.
+([docs/MEMORY.md §2.10](MEMORY.md))
 
 ### 9.12 A raw string in a value is a view
 
 A raw string (`s`) held by a struct, an option, an enum, a slice or a
-container owns nothing (§3.3d). In safe code a *fresh* string — the
-result of a call that hands its string over (`nurl_str_cat`,
-`nurl_str_int`, …) — cannot be stored there, nor handed to a parameter
-that keeps it (`vec_push [s]`, `map_set`): hold a `String`, or bind the
-string first and store the binding, a view the checker keeps from
-outliving it (§9.11). A struct or a closure handed back holding a string
-binding that owns its buffer holds a view of it, and is rejected like
-any view that outlives its source. A parameter that takes a string over
-is declared `sink` ([`docs/MEMORY.md` §2.13](MEMORY.md)).
+container owns nothing (§3.3d). In safe code a fresh string cannot be
+stored there or handed to a parameter that keeps it; hold a `String`, or
+bind the string first and store the binding as a view.
+([docs/MEMORY.md §2.13](MEMORY.md))
 
 ### 9.13 Frozen `Arc` payloads and thread sharing
 
-An `Arc` freezes its payload once constructed: `arc_get` returns a read-only
-borrow, any call that could mutate the payload or a field of it is rejected in
-safe code, and `arc_set` is `raw` (`unsafe`-only). The same holds for whatever
-a type marked `% Frozen` lends — an `RwLocked` read guard's value
-(`rguard_get`), so many readers may hold it at once — and for a struct that
-holds an `Arc` or a frozen value. Mutable state shared across threads lives in
-a `Locked [T]` (`locked_new`, `locked_update`, `locked_await`), an
-`RwLocked [T]` taken for writing (`rw_write`, `wguard_get`), or an `Atomic`
-(std/atomic.nu); thread/fiber spawns enforce structural `Send` / `NotSend`
-bounds on captures ([`docs/MEMORY.md` §6.5](MEMORY.md)). A thread (or a
-fiber) may take a second read guard of an `RwLocked` it already reads; one
-that asks for a lock it already holds for writing, or to write one it reads,
-panics instead of waiting for itself.
+An `Arc`'s payload, and whatever a `% Frozen` type lends (an `RwLocked`
+read guard's value), is read-only in safe code. Mutable state shared
+across threads lives in a `Locked`, an `RwLocked` taken for writing, or
+an atomic; thread and fiber spawns check `Send` on their captures (§4.9).
+A thread (or fiber) may take a second read guard of an `RwLocked` it
+already reads; one that asks for a lock it already holds for writing, or
+to write one it reads, panics instead of waiting for itself.
+([docs/MEMORY.md §6.5](MEMORY.md))
 
 ### 9.14 Drop check
 
-A value whose type runs a destructor of the program's own that may read
-a view it holds (directly, in a field or element, or in a trait object's
-boxed value) uses that view when it is dropped. A source of its views that
-ends before that drop is rejected where it ends: reallocated or moved
-while the holder lives, ended with a block the holder outlives, or dropped
-first because it was bound after the holder (§8.2). A value lent by a call
-is dropped by its owner and is not checked here
-([`docs/MEMORY.md` §2.14](MEMORY.md)).
+A value whose destructor may read a view it holds uses that view when it
+is dropped; a source of the view that ends before that drop is rejected.
+([docs/MEMORY.md §2.14](MEMORY.md))
 
 ### 9.15 What is NOT checked
 
 The body of an `unsafe` (§3.3d) or `raw` (§3.3e) function: raw pointers,
-pointer casts, the raw-memory primitives and foreign calls are its author's
-(or, for `raw`, its `unsafe` caller's) to get right. Everything else is held
-to the rules above — every program accepted without an `unsafe` function of
-its own is memory-safe and leak-free ([`docs/MEMORY.md` §6.2](MEMORY.md)):
-the ownership and concurrency rules (`A2.memory_safe`,
-`A2.no_leak_end`, `A3.claim`) are mechanically proven sound in Lean 4
-([`formal/`](../formal/)), and every hole found so far is
-closed and held by a probe in `tools/fuzz/holes/` (or listed in
-[`LIMITATIONS.md`](LIMITATIONS.md) while it is open); a handle whose copies
-are one state is checked where it crosses to another thread
-(docs/MEMORY.md §6.5).
-The pre-production hardening closed the exception 0.71.0 named: a `Slice`
-built from a `Vec` (`slice_from_vec`, `slice_sub`, `slice_window`, protobuf's
-`ProtoReader`) is now tracked as a view of it and ends when the `Vec` is
-freed or may reallocate ([`docs/MEMORY.md` §2.10](MEMORY.md)).
+pointer casts, the raw-memory primitives and foreign calls are its
+author's (or, for `raw`, its `unsafe` caller's) to get right. What the
+rules guarantee for every other program is stated in
+[docs/MEMORY.md §6.2](MEMORY.md), and the trusted base in
+docs/MEMORY.md §6.4.
 
 ## 10. Diagnostics
 
 ### 10.1 Errors as the API
 
-NURL treats compiler errors and warnings as the primary user interface,
-not the spec. The historical "gotchas list" is empty by policy: every
-previously-required-memorisation foot-gun is surfaced as a compiler
-`error:` or `warning:` with a pointing caret and the concrete cure
-inline. The compiler MUST emit ASCII-only diagnostic text (may be
-relaxed in a future revision).
+Compiler errors and warnings are the primary user interface: a
+grammar-legal shape that is almost certainly a mistake (a short operand,
+`^ a b`, a bare callable as a statement, a use after a move through a
+wrapper) is reported as an `error:` or `warning:` with a caret at the
+position and the fix in the message. Diagnostic text is UTF-8.
 
 ### 10.2 Diagnostic shape
 
@@ -3218,81 +2825,28 @@ panic message, the file and approximate line being processed, and the
 compiler version, asks for a bug report, and exits with status 3
 (distinct from status 1, a rejected program).
 
-### 10.3 The grammar v2.1 Tier-A diagnostics
-
-Four new diagnostics shipped 2026-05-25 closing the remaining
-"grammar-legal but semantically dead" silent-compile shapes:
-
-1. **`^ X Y` on the same line** — warning naming `^^` as the XOR
-   operator (§6.3).
-2. **Bare callable as statement** — error pointing at `( name args )`
-   as the call form (§5.5).
-3. **Use-after-`_free` via wrapper** — error via auto-inferred `sink`
-   convention on parameters that the wrapper's body consumes (§6.5).
-4. **Per-instantiation source line for generics** — diagnostics emitted
-   while re-parsing a substituted generic body name the call site,
-   not the synthetic generic filename (§4.8).
-
 ## 11. Conformance
 
 ### 11.1 Grammar version
 
-This document corresponds to **grammar v2.12** (the `simd v4` level,
-§3.3b; v2.11 `unsafe % Send` /
-`unsafe % Sync`, §3.3d, and the `v512` lane type, §4.1d; v2.10 foreign-parameter markers
-`in` / `sync` / `nocapture`, §7.2, and a foreach over a field, §5.4; v2.9
-the `raw` caller-vouched prefix, §3.3e; v2.8 the `unsafe` raw-memory prefix, §3.3d; v2.7 added the `inline` always-inline prefix, §3.3c; v2.6 added the `simd` CPU-dispatch prefix, §3.3b, and the
-`v256` lane type; v2.5 the `v128` SIMD lane type, §4.1b; v2.4
-`break` / `continue`; v2.3 dynamic trait objects). The authoritative grammar lives in
-[`spec/grammar.ebnf`](../spec/grammar.ebnf); changes since v1.x are
-tracked in that file's prelude.
+This document specifies **grammar v2.12**. The grammar is given formally
+in [`spec/grammar.ebnf`](../spec/grammar.ebnf).
 
-A compiler is "v2.12 conformant" if it accepts every program the EBNF
-generates and rejects every program the EBNF does not generate, with
-the semantics defined here. A program is "v2.11 portable" if it relies
-only on features documented in this spec or in
-[`spec/grammar.ebnf`](../spec/grammar.ebnf) — not on
-compiler-internal accidents.
+A conformant compiler accepts every program the grammar generates that
+satisfies the rules of this document, rejects every other program, and
+gives accepted programs the semantics defined here. A portable program
+relies only on what this document and the grammar define.
 
 ### 11.2 Bootstrap
 
-The reference compiler `compiler/nurlc.nu` is self-hosting. The
-build is a three-stage fixed point:
+The reference compiler `compiler/nurlc.nu` is self-hosting. Its build is
+a bootstrap from committed LLVM IR (`compiler/nurlc_lastgood.ll`) to a
+fixed point: the compiler built by the compiler it built emits
+byte-identical IR. Any compiler change that breaks the fixed point is a
+regression. The procedure is in
+[docs/BUILDING.md](BUILDING.md#bootstrap-chain).
 
-1. **Stage 0.** `clang` links the committed
-   `compiler/nurlc_lastgood.ll` (target-triple-agnostic LLVM IR text)
-   plus `stdlib/runtime.o` into a `nurlc_lastgood.bin`. Only build-time
-   dependency is `clang/LLVM 15+`.
-2. **Stage 1.** `nurlc_lastgood.bin` compiles `compiler/nurlc.nu` →
-   `build/nurlc_self.ll` → `build/nurlc_self`.
-3. **Stage 2.** `nurlc_self` compiles `compiler/nurlc.nu` again →
-   `build/nurlc_self2.ll` → `build/nurlc_self2`.
-4. **Fixed-point check.** `diff nurlc_self.ll nurlc_self2.ll` MUST be
-   empty.
-
-Any compiler change that breaks the fixed point is a regression.
-
-### 11.3 Reserved future syntax
-
-The following identifiers / tokens are reserved for future use and
-SHOULD NOT be used as variable names:
-
-- `in` `inout` `sink` — parameter conventions.
-- `pub` — visibility.
-- `Z` — sizeof.
-- `T` `F` — booleans.
-- `i` `u` `f` `b` `s` `v` `i8` `i16` `i32` `i64` `u16` `u32` `u64` `f32` —
-  type keywords.
-- `entry` — collides with LLVM's basic-block label.
-
-## 12. Acknowledgements
-
-The borrow-checker design (Option B, mutable value semantics) is
-inspired by Hylo / Val. The "compiler errors are the API" stance
-echoes Elm and Rust; the bootstrap layout (committed target-agnostic
-IR blob + deterministic compiler + fixed-point check) mirrors Zig.
-
-## 13. References
+## 12. References
 
 - [`spec/grammar.ebnf`](../spec/grammar.ebnf) — authoritative grammar.
 - [`docs/MEMORY.md`](MEMORY.md) — memory model and borrow checker

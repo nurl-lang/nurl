@@ -1,5 +1,5 @@
 (* NURL — Neural Unified Representation Language
-   Grammar v2.12 — complete language specification
+   Grammar v2.12 — the formal grammar of the language
    File extension: .nu
 
    All expressions use PREFIX NOTATION.
@@ -13,8 +13,10 @@
    anywhere in the language (params, fields, args, enum variants all use
    whitespace).
 
-   See per-section comments below and the v0.X / v1.X snapshot
-   files in this directory for historical snapshots of the grammar. *)
+   The semantics of every construct are defined in docs/spec.md; the
+   comments below summarise them where a production needs it.
+   nurlapi serves this file as /grammar, /grammar.ebnf, the MCP tool
+   nurl_read_grammar and the resource nurl://grammar. *)
 
 
 (* ── PROGRAM ──────────────────────────────────────────────────── *)
@@ -31,53 +33,44 @@ program = decl* EOF ;
    token; `pub` cannot be used as a variable name.
 
    Per-file strict-vis mode is OPT-IN: a source file enters strict
-   mode the first time any of its top-level decls carries the `pub`
-   prefix. In strict mode, every UNMARKED @-function is private to
-   that source file; calls from a different file are rejected with:
+   mode the first time one of its @-function, struct, enum or global
+   `:` constant declarations carries the `pub` prefix (`pub` on a trait,
+   impl or FFI declaration does not). In strict mode, every UNMARKED declaration is private to
+   that source file; a use from a different file is rejected with:
 
-       file:line:col: private function 'X' is not visible across
-       files; defined in 'Y'
+       file:line:col: error: private function 'X' is not visible across
+       files. ... Defined in 'Y'
 
-   Files that contain no `pub` decls at all remain in legacy mode —
-   every top-level @-function stays globally callable.
+   (`private type 'X'`, `private global 'X'` for the other kinds.)
 
-   Visibility is currently only enforced for @-defined function
-   calls (gen_call). Trait/impl methods, FFI symbols, runtime
-   helpers, generic mangled call_names, and types remain globally
-   addressable; the `pub` parse-prefix is accepted on every decl
-   kind for forward-compat.
+   In a file that is not strict every top-level name is visible from
+   every file.
 
-   `import_decl` is intentionally excluded, and writing `pub` on one is
-   a diagnostic rather than a silent no-op: an import defines no symbol
-   of its own, and a file enters strict-vis at its FIRST `pub`, so a
-   `pub` accepted and discarded there left the author believing the file
-   was strict when it was not. `simd` and `inline` on a non-`@`
-   declaration are rejected for the same reason. *)
+   Strict mode covers @-functions, structs, enums, enum variants and
+   global `:` constants. `pub` on a trait, impl or FFI declaration is
+   accepted and has no cross-file effect (trait methods dispatch by
+   type-mangled name; FFI symbols are resolved by the linker); a method
+   inside an impl body takes no `pub`. docs/spec.md §3.3.
+
+   `import_decl` takes no `pub`: an import defines no symbol of its own,
+   and `pub` on one is a diagnostic. *)
 
 decl = import_decl                 (*  $                             *)
      | ('pub')? 'unsafe'? ffi_decl (*  &   (unsafe &: callers unsafe) *)
      | ('pub')? trait_decl         (*  %  IDENT  {                   *)
-     | ('pub')? 'unsafe'? impl_decl (* %  IDENT  type (unsafe % v2.11)*)
-     | decl_prefix* fn_decl        (*  @  (only kind enforced in v2.0)*)
-     | ('pub')? 'raw'? struct_decl (*  :  IDENT   {   (raw v2.9)     *)
+     | ('pub')? 'unsafe'? impl_decl (* %  IDENT  type                *)
+     | decl_prefix* fn_decl        (*  @                             *)
+     | ('pub')? 'raw'? struct_decl (*  :  IDENT   {                  *)
      | ('pub')? enum_decl          (*  :  |                          *)
      | ('pub')? const_decl         (*  :  type                       *)
      ;
 
-(* A function declaration may carry any of these prefixes, in any order
-   (`simd` grammar v2.6, `inline` v2.7, `unsafe` v2.8, `raw` v2.9; FFI
-   parameter markers and a foreach over a field v2.10; `unsafe` on a
-   `% Send` / `% Sync` impl and the `v512` type keyword v2.11; the `v4`
-   level after `simd` v2.12).
+(* A function declaration may carry any of these prefixes, in any order.
    `simd` and `inline` are accepted ONLY on `@`, and `unsafe` only on `@`,
    on a foreign declaration (`unsafe & …`: only `unsafe` code may call
    it) and on a `% Send` / `% Sync` impl (an assertion the compiler takes
    on trust, required outside the standard library; on any other impl it
-   is a diagnostic) — on any other decl each is a diagnostic, not a silent
-   no-op, because a prefix left pending drifts onto the next `@` the
-   parser reaches, which after an import boundary is a function in a
-   different file. `pub` had exactly that bug before v2.0 made it
-   read-and-clear.
+   is a diagnostic). On any other declaration each is a diagnostic.
 
    `inline` puts LLVM's `alwaysinline` on the definition. It is rejected
    on a generic (the prefix does not survive monomorphisation) and in
@@ -91,7 +84,7 @@ decl = import_decl                 (*  $                             *)
    every caller, so calling one needs no marking. A method in an `impl`
    block may carry it too.
 
-   `raw` (v2.9, docs/spec.md §3.3e) is `unsafe` with the promise moved to
+   `raw` (docs/spec.md §3.3e) is `unsafe` with the promise moved to
    the caller: the body may use raw memory, and the function trusts its
    caller for what it requires (a live address, a size that fits, code
    that is sound), so only an `unsafe` or `raw` function may call it.
@@ -102,12 +95,10 @@ decl = import_decl                 (*  $                             *)
    or `:` follows. It is refused on an `impl` method (a `dyn` call has no caller
    to check), a const, an enum and a generic struct.
 
-   `simd` may name a level (v2.12, docs/spec.md §3.3b). Bare `simd` emits
+   `simd` may name a level (docs/spec.md §3.3b). Bare `simd` emits
    the baseline and x86-64-v3 clones; `simd v4` adds an x86-64-v4 one
-   (AVX-512 F/BW/CD/DQ/VL: 32 vector registers, VPROLD, masks), picked
-   where the CPU has it. A third clone costs code and a wrong pick costs
-   time, so the level is per function and asked for only where it
-   measures faster. `v4` is the only level; any other word after `simd`
+   (AVX-512 F/BW/CD/DQ/VL), picked where the CPU has it. The level is
+   per function. `v4` is the only level; any other word after `simd`
    is a diagnostic that names it. `v4` is no reserved word: it is the
    level only right after `simd`. *)
 decl_prefix = 'pub' | simd_prefix | 'inline' | 'unsafe' | 'raw' ;
@@ -115,15 +106,16 @@ simd_prefix = 'simd' ( 'v4' )? ;
 
 
 (* $ `path` IDENT?
-   Inline-compiles the .nu file at `path` into the current module. The
-   path is tried relative to the importing file's directory, then the
-   compiler's current working directory, then $NURL_STDLIB — so a
-   package's sibling module is `name.nu`, found in its own checkout and
-   under a consumer's deps/<pkg>/ alike. A path without a `.nu` extension
-   is first tried as written, then with `.nu` appended — so
-   `stdlib/core/string` and `stdlib/core/string.nu` name the same file.
-   The same `path` is imported at most once per compilation
-   (duplicate-include guard).
+   Inline-compiles the .nu file at `path` into the current module.
+   A `stdlib/…` path resolves in the selected library only ($NURL_STDLIB,
+   or the working directory when it is not set). Any other path is tried
+   relative to the importing file's directory, then the compiler's
+   current working directory, then $NURL_STDLIB — so a package's sibling
+   module is `name.nu`, found in its own checkout and under a consumer's
+   deps/<pkg>/ alike. A path without a `.nu` extension is retried with
+   `.nu` appended — so `stdlib/core/string` and `stdlib/core/string.nu`
+   name the same file. The same file (by canonical path) is imported at
+   most once per compilation. docs/spec.md §3.2.
 
    Without alias:
      All top-level names from the imported file land in the global
@@ -131,19 +123,19 @@ simd_prefix = 'simd' ( 'v4' )? ;
      Example:  $ `stdlib/core/string`
 
    With alias:
-     Every top-level @-function defined in the imported file is renamed
-     to `alias__name` by a pre-tokenisation source rewrite; internal
-     cross-calls inside the imported file are rewritten to match. The
-     renamed functions are reached from the importer via `alias::name`,
-     which the lexer fuses into the same single IDENT `alias__name`.
-     FFI declarations (`& STR @ name …`), trait / impl methods and
-     struct / enum / const names are NOT renamed in this iteration —
-     they remain in the global namespace.
+     Every top-level @-function, struct / enum type (generic structs
+     included), enum variant and global `:` constant defined in the
+     imported file is renamed to `alias__name` by a pre-tokenisation
+     source rewrite; internal references inside the imported file are
+     rewritten to match. The renamed names are reached from the importer
+     via `alias::name`, which the lexer fuses into the same single IDENT
+     `alias__name`. FFI declarations (`& STR @ name …`), trait / impl
+     methods and struct field names are NOT renamed.
      Example:  $ `stdlib/core/mem` m
-               ( m::alloc 16 )       — call alloc from the `m` module
+               ( m::alloc [u] 16 )   — call alloc from the `m` module
      Nested aliased imports compose: an alias applied here is in effect
      only for names defined directly in `path`; any further `$` declared
-     inside `path` is handled by its own alias (or lack thereof). *)
+     inside `path` is handled by its own alias (or lack thereof).
    The alias is a plain identifier. A type keyword (`i`, `u`, `f`, …),
    a bool literal, `Z`, or a prefix keyword in that slot is not an
    alias and is reported where it lands, not silently taken as one. *)
@@ -157,21 +149,13 @@ import_decl = '$' STR IDENT? ;
    The optional trailing literal `...` token marks the C function as
    variadic. The number of named params before the `...` is the
    "fixed" prefix; every argument passed beyond that count at a call
-   site undergoes C default argument promotion (see Changes since
-   v1.8 in the prelude). TRAILING is part of the rule and so is "at
-   most one": a parameter after the marker, or a second marker, emitted
-   `declare i64 @f(i8*, ..., i64)` / `(i8*, ..., ...)` — IR llvm-as
-   rejects — and a LEADING marker survived in the call-site signature
-   while being overwritten in the `declare`, so the module declared a
-   non-variadic callee and emitted a variadic call to it.
-   The fixed prefix is a MINIMUM at every call site. '...' makes the
-   tail optional, never the parameters ahead of it; a call passing fewer
-   than the fixed count emits `call i64 (i8*, ...) @f()`, which the LLVM
-   verifier rejects, and where such a call assembles the callee reads an
-   ABI register nobody set.
-   The library name may not be empty. It is what checks, at compile
-   time, that the library is installed — an empty one skipped that
-   check rather than passing it.
+   site undergoes C default argument promotion (f32 → double; i1, i8,
+   i16 → i32). The marker is TRAILING and appears at most once; any other
+   placement is a diagnostic.
+   The fixed prefix is a MINIMUM at every call site: '...' makes the
+   tail optional, never the parameters ahead of it.
+   The library name may not be empty; it is what checks, at compile
+   time, that the library is installed.
    Example:  & `libc` @ puts s msg → i
    Example:  & `libm` @ sqrt f    → f                     — no param name
    Example:  & `libc` @ printf s fmt ... → i32             — variadic
@@ -182,7 +166,7 @@ import_decl = '$' STR IDENT? ;
    allocated and hands over: the caller's binding owns it.
    Example:  & `c` @ strdup s src → sink s
    Pointer and string parameters may say what the C function does with
-   them (grammar v2.10). Unmarked, a `*T` is one it may write through, and
+   them. Unmarked, a `*T` is one it may write through, and
    either may be kept or freed by it:
      in         it only reads, during the call: it keeps nothing of the
                 argument and frees nothing (a temporary handed there is
@@ -220,10 +204,11 @@ type_params = '[' ( IDENT ( ':' IDENT )* )+ ']' ;
      in     — immutable borrow, by value (the default; may be omitted)
      inout  — exclusive mutable borrow: the callee mutates the
               caller's binding in place. Lowers to a `<T>*` parameter;
-              the argument must be a mutable (`: ~`) binding and is
-              passed by address. An `inout` function must be defined
-              before it is called.
-     sink   — move/consume (reserved; not yet implemented)
+              the argument must be a mutable (`: ~`) binding (or a
+              field or pointer element, docs/spec.md §7.2) and is
+              passed by address.
+     sink   — move/consume: the callee takes ownership and the
+              caller's binding is moved
    `in` / `inout` / `sink` are contextual keywords: recognised only as
    a parameter's leading token. `inout` is additionally banned as a
    parameter name.
@@ -283,9 +268,10 @@ field       = type IDENT? ;
 
 
 (* : | Name { Variant payload* ... }
-   Each variant compiles to an i64 tag global named by the variant.
-   Enum values are represented as  { i64, ptr, ptr, ... }  sized for the
-   variant with the most payloads. Multiple payload types per variant
+   Each variant is an i64 tag, its position in the declaration (0 for
+   the first); the module holds no symbol for it. Enum values are
+   represented as  { i64, i64, i64, ... }  sized for the variant with
+   the most payloads; every payload slot is an i64. Multiple payload types per variant
    are supported; a payload is "anything that looks like a type" (type
    keyword, sigil-prefixed type, or known struct name) encountered
    before the next variant name.
@@ -296,10 +282,9 @@ enum_decl    = ':' '|' IDENT '{' enum_variant* '}' ;
 enum_variant = IDENT type* ;
 
 
-(* : ~? type IDENT literal
-   Global variable with a compile-time literal initializer.
+(* : ~? type IDENT const_value
+   Global variable with a compile-time initializer.
    Optional ~ prefix makes it mutable (default immutable).
-   Supported types: i, u (i64), f (double), s (i8*), b (i1).
    Mutable globals can be updated:  = Name expr.
    Example:  : i MAX_CONN 100       — immutable global constant
    Example:  : ~ i counter 0        — mutable global variable
@@ -319,15 +304,22 @@ enum_variant = IDENT type* ;
    the value `0`: it starts as the zero value and owns what it is
    assigned (docs/spec.md §3.4); only `unsafe` code reaches it.
    Example:  : ~ ( Vec String ) g_names 0
-   Example:  : ~ ?Model g_model 0 *)
+   Example:  : ~ ?Model g_model 0
+
+   A global SET AT START takes `( f )`, a function of no arguments run
+   once before `main`; its type synchronises itself (`Locked`, `Arc`,
+   `Channel`, `Mutex`, `Cond`, `Semaphore`) and nothing assigns it
+   afterwards (docs/spec.md §3.4). `( pkg_version )` in that position is
+   the package's version string (docs/spec.md §6.5).
+   Example:  : ( Locked Registry ) g_registry ( make_registry ) *)
 const_decl  = ':' '~'? type IDENT const_value ;
-const_value = literal | const_int_expr ;
+const_value = literal | const_int_expr | '(' IDENT ')' ;
 const_int_expr = INT
               | ( '+' | '-' | '*' | '/' | '<<' | '>>' | '&' | '|' | '^^' )
                 const_int_expr const_int_expr ;
 
 
-(* % Name [T]? { ( fn_header | fn_decl )* }
+(* % Name [T]? ( ':' Super+ )? { trait_item* }
    Interface definition. Produces no IR directly; registers method signatures.
    Methods may be required (fn_header — just signature) or may provide a
    DEFAULT implementation (fn_decl — header + body). An impl_decl that omits
@@ -341,15 +333,14 @@ const_int_expr = INT
                    ^ ( area obj )
                  }
              }
+   `: Super+` names supertraits: every type implementing this trait must
+   implement each of them (docs/spec.md §4.9).
+   `type Name` declares an associated type; each impl binds it.
    A trait body holds methods and associated types, and nothing else;
-   any other token is a diagnostic rather than a skip. `fn_header`'s
-   arrow and return type are required at the DECLARATION, like every
-   other function header's — a header without them records a signature
-   nothing can dispatch through, and used to be reported (when it was
-   reported at all) only from the `dyn` path's re-parse of it, from a
-   synthetic location, and only if the program happened to use the trait
-   as an object. *)
-trait_decl = '%' IDENT type_params? '{' ( fn_header | fn_decl )* '}' ;
+   any other token is a diagnostic. `fn_header`'s arrow and return type
+   are required. *)
+trait_decl = '%' IDENT type_params? ( ':' IDENT+ )? '{' trait_item* '}' ;
+trait_item = fn_header | fn_decl | 'type' IDENT ;
 fn_header  = '@' IDENT type_params? param* '→' type ;
 
 
@@ -363,10 +354,10 @@ fn_header  = '@' IDENT type_params? param* '→' type ;
    every other one does: a name that is neither a declared struct/enum,
    a generic template (`% NotSend Rc { }` covers every Rc monomorph), a
    monomorphised instantiation, nor a type parameter is a diagnostic.
-   The marker traits are why it matters — `% NotSend Db { }` asserts a
-   property the compiler cannot derive, and on a misspelled subject it
-   asserted it about nothing while the real type kept crossing the
-   boundary the marker forbade.
+
+   `type Name Concrete` binds an associated type the trait declares; an
+   impl binds exactly the trait's associated types, each to a single
+   type name.
 
    The TRAIT name is deliberately NOT required to be declared: `Drop`,
    `Ord` and `Show` are implemented with no declaration, which is how
@@ -374,14 +365,15 @@ fn_header  = '@' IDENT type_params? param* '→' type ;
    contract to check and emits its methods under the mangled name; a
    typo is caught at the call site instead.
 
-   `unsafe % Send T { }` / `unsafe % Sync T { }` (v2.11): a positive
+   `unsafe % Send T { }` / `unsafe % Sync T { }`: a positive
    thread-safety marker stops the structural derivation at T, so outside
    the standard library it is an unchecked promise and carries `unsafe`
    (docs/MEMORY.md §3); `nurlc --unsafe-report` lists it. The markers that
    only add checks (`NotSend`, `NotSync`, `Frozen`) and `Resource` need
    none, and `unsafe` on them — or on any other impl, or on a trait
    declaration — is a diagnostic. *)
-impl_decl = '%' IDENT type_params? type '{' ( 'unsafe'? fn_decl )* '}' ;
+impl_decl = '%' IDENT type_params? type '{' impl_item* '}' ;
+impl_item = 'unsafe'? fn_decl | 'type' IDENT ( IDENT | base_type ) ;
 
 
 (* ── BLOCK & STATEMENTS ───────────────────────────────────────── *)
@@ -397,16 +389,11 @@ stmt = let_stmt      (*  :              *)
      ;
 
 
-(* break | continue  (grammar v2.4)
+(* break | continue
    Loop control for the innermost enclosing `~` loop body: `break`
-   leaves it, `continue` re-evaluates its condition. Both terminate the
+   leaves it, `continue` starts its next iteration. Both terminate the
    block they appear in, exactly like `^` — anything after one in the
-   same block is unreachable.
-
-   Both are RESERVED IDENTIFIERS, not symbols. Every two-character
-   prefix spelling collides with an existing program: `~>` would swallow
-   the loops written `~ > cond { … }`, and the sequences left free carry
-   no meaning a reader could guess. The cost is two identifier names.
+   same block is unreachable. Both are reserved identifiers.
 
    Using either outside a `~` body is a compile error, not a no-op.
 
@@ -474,11 +461,12 @@ tilde_stmt   = loop_stmt | foreach_stmt | complement_expr ;
 loop_stmt    = '~' expr block ;
 
 (* ~ IDENT expr { body }
-   For-each loop: iterates over a slice, binding each element to IDENT.
+   For-each loop: iterates over a slice or a Vec, binding each element
+   to IDENT.
    Disambiguation from while: an IDENT after '~' followed by another IDENT,
    or by a member path ('.'), → for-each (a while condition is one
    expression, never a name followed by another).
-   The iterated expression must have slice type  [T (compiles to { T*, i64 }).
+   The iterated expression must be a slice  [T  or a  ( Vec T ).
    Example:  ~ val nums { = total + total val }
    Example:  ~ w words { ( nurl_print w ) }
    Example:  ~ it . bag items { ( show it ) } *)
@@ -505,6 +493,7 @@ expr = literal
      | member_expr
      | cast_expr
      | match_expr
+     | select_expr
      ;
 
 
@@ -512,12 +501,12 @@ expr = literal
    Operand types must match. Comparison ops yield b (i1).
 
    '&' and '|' are dispatched by the LEFT operand's LLVM type:
-     - i1        →  logical with short-circuit evaluation
-     - i64 / i32 →  bitwise AND / OR
+     - i1       →  logical with short-circuit evaluation
+     - integer  →  bitwise AND / OR
    All other operand types are a compile error.
 
    '<<' and '>>' are integer-only:
-     - i64 / i32 →  LLVM `shl` (left) / `ashr` (arithmetic right)
+     - LLVM `shl` (left); `ashr` (signed) / `lshr` (unsigned) right
      - any other operand type is a compile error.
    The shift count is an i64 by convention. Constant shift counts < 0
    or >= bitwidth are rejected at compile time; dynamic out-of-range
@@ -543,7 +532,7 @@ expr = literal
    Example:  - x 5    — binary minus: x - 5
    Example:  * -3 n   — unary negative literal (lexed as -3)
    Example:  & > x 0 < x 10    — logical AND, short-circuits
-   Example:  & 255 n           — bitwise AND on i64 (hex literals not lexed)
+   Example:  & 0xFF n          — bitwise AND on i64
    Example:  << 1 n            — 2^n  (n < 63)
    Example:  >> x 8             — arithmetic shift right by 8
    Example:  ^^ a b             — bitwise / logical XOR *)
@@ -609,16 +598,10 @@ complement_expr = '~' expr ;
                                error value unchanged.
    The enclosing function must therefore be able to SAY that it failed:
    its return type must itself be an option or a result, and of the same
-   KIND as the operand. Neither half was checked before 2026-09-12. A
-   function returning anything else fell to a `zeroinitializer` fail
-   path, which discards what the callee reported and hands the caller a
-   zero of the declared type — 0 for `→ i`, a null pointer for `→ s`
-   (a clean compile and a segfault). Mixing the two kinds zeroes the
-   OTHER shape: an option tried inside `!T E` returns Err with an error
-   payload of 0 no callee produced, and a result tried inside `?T`
-   returns None with the Err payload gone. Both conversions are real and
-   explicit — `( res_ok r )` drops the error, `( opt_ok_or o err )`
-   supplies one — and '\' is propagation, not conversion.
+   KIND as the operand; anything else is a compile error. Converting
+   between the kinds is explicit — `( res_ok r )` drops the error,
+   `( opt_ok_or o err )` supplies one — and '\' is propagation, not
+   conversion.
    At a site that cannot propagate (a `→ i` main, a callback with a
    fixed signature), take the payload with `res_expect` / `res_unwrap` /
    `opt_unwrap_or`, which say what happens on failure.
@@ -708,7 +691,7 @@ block_expr = '{' stmt* '}' ;
 call_arg  = ( IDENT ':' )? expr ;
 call_expr = '(' IDENT ( '[' generic_arg+ ']' )? call_arg* ')' ;
 
-(* dyn_construct: `( dyn Trait value )` (grammar v2.3, docs/spec.md §4.9) boxes
+(* dyn_construct: `( dyn Trait value )` (docs/spec.md §4.9) boxes
    `value` — whose concrete type must impl `Trait` — into a `%Trait` object
    (see dyn_type). `dyn` is a CONTEXTUAL keyword: it is only special as the head
    of a call immediately followed by a known trait name, so an ordinary function
@@ -739,12 +722,15 @@ agg_expr = '@' type '{' expr* '}' ;
      - struct pointer '%T*' + IDENT  →  GEP field lookup + load
      - raw pointer 'T*'     + INT    →  GEP + load (array[literal])
      - raw pointer 'T*'     + expr   →  GEP + load (array[variable])
-     - aggregate '{ i1, T }' (opt / res) + INT
-           idx 0 → whole value (tag consumed by ??)
-           idx 1 → payload via extractvalue
-     - slice '{ T*, i64 }' + INT
-           idx 0 → data pointer (T*)
-           idx 1 → length (i64)
+     - option '{ i1, T }' + INT
+           idx 0 → tag (b)
+           idx 1 → payload
+     - result '{ i1, T, E }' + INT
+           idx 0 → tag (b), idx 1 → Ok payload, idx 2 → Err payload
+     - slice '{ T*, i64 }' + INT 0 / 1 or ptr / length
+           → data pointer / length (i64)
+     - slice '{ T*, i64 }' + IDENT bound to an index
+           → the element, checked against the length (panics out of range)
      - named struct  '%T'  + IDENT   →  extractvalue by registered field idx
      - enum value    '%T'  + 0       →  whole value (for ?? match input)
 
@@ -769,21 +755,20 @@ member_expr = '.' expr ( IDENT | INT | expr ) ;
 
    '#' converts a VALUE. It does not reinterpret one aggregate as
    another: NURL named types are nominal, and `# Q pt` for two distinct
-   structs used to hand the operand register back wearing Q's type —
-   `ret %Q %r1` with %r1 a %Pt, which only clang objected to. A named
-   aggregate SOURCE with an integer destination still recovers field 0
-   (an enum's tag, a struct's first field), which is what makes
-   `# E e` work for a bare-variant error payload. *)
+   structs is a diagnostic. A named aggregate SOURCE with an integer
+   destination recovers field 0 (an enum's tag, a struct's first field),
+   which is what makes `# E e` work for a bare-variant error payload. *)
 cast_expr = '#' type expr [ INT ] ;
 
 (* ?? expr { match_arm* }
    Pattern match on enum values, Option (?T), or Result (!T E).
    Exhaustiveness is checked at compile time: every variant must be
    covered OR a '_' wildcard arm must be present. An option and a result
-   each have exactly two arms, 'T' and 'F'; before 2026-09-12 only the
-   ENUM spelling of this rule was enforced, and the uncovered path of an
-   option or result match reached the join as `undef`. Duplicate variant arms
-   (without literal constraints) are rejected at compile time.
+   each have two tag values, 'T' and 'F', which the arms must cover.
+   An arm for a variant that an earlier unconditional arm (no literal
+   constraint, no guard) already covers is rejected at compile time, so
+   constrained and guarded arms for a variant precede its unconditional
+   arm.
    Literal-constrained arms (e.g. `Ok 200 → …`) do NOT satisfy
    exhaustiveness on their own — a catch-all arm for the same variant is
    still required.
@@ -851,45 +836,40 @@ select_arm    = ( '[' type ']' expr '→' IDENT block )
 (* ── TYPES ────────────────────────────────────────────────────── *)
 
 type = base_type     (*  i u f b s v                                  *)
-     | ptr_type      (*  * T           →  T*    (*void → i8*)         *)
+     | ptr_type      (*  * T           →  T*   ("* void" → i8 ptr)    *)
      | opt_type      (*  ? T           →  { i1, T }                   *)
      | slice_type    (*  [ T           →  { T*, i64 }                 *)
-     | res_type      (*  ! T E         →  { i1, i64 }                 *)
-     | fn_type       (*  (@ R P*)      →  { R (i8*, P…)*, i8* }       *)
+     | res_type      (*  ! T E         →  { i1, T, E }                *)
+     | fn_type       (*  (@ R P…)      →  { fn pointer, env pointer } *)
      | dyn_type      (*  % Trait       →  { i8*, i8* } (trait object)  *)
      | generic_inst  (*  ( Name IDENT+ )  — generic type application   *)
      | IDENT         (*  named struct, enum, or type variable         *)
      ;
 
-(* The sized type keywords (i8 i16 i32, u16 u32 u64, f32) and 'v128' lex
+(* The sized type keywords (i8 i16 i32, u16 u32 u64, f32) and v128 / v256 / v512 lex
    as TT_TYPE_KW exactly like the single-char forms — see the reserved-
    identifier list under § LEXICAL. *)
 base_type = 'i'  (*  signed 64-bit integer  →  i64    *)
-          | 'u'  (*  unsigned 8-bit byte    →  i8     (since v1.6) *)
+          | 'u'  (*  unsigned 8-bit byte    →  i8     *)
           | 'f'  (*  64-bit IEEE 754 float  →  double *)
           | 'b'  (*  boolean                →  i1     *)
           | 's'  (*  UTF-8 string           →  i8*    *)
           | 'v'  (*  void                            *)
           | sized_type
-          | 'v128'  (*  128-bit SIMD vector →  <4 x i32>  (v2.5, docs/spec.md §4.1b)
+          | 'v128'  (*  128-bit SIMD vector →  <4 x i32>  (docs/spec.md §4.1b)
                         By-value like any scalar: bindings, params, returns.
                         No arithmetic operator applies — every operation is a
                         `nurl_v128_*` primitive, because `+` on a vector must
                         say which lane width it means. *)
-          | 'v256'  (*  256-bit SIMD vector →  <4 x i64>  (v2.6, docs/spec.md §4.1c)
-                        Same rules, one register wider. 256 bits is baseline
-                        NOWHERE, so a `v256` kernel is correct everywhere (LLVM
-                        legalises `<4 x i64>` into whatever the machine has) but
-                        fast only where AVX2 exists — pair it with the `simd`
-                        prefix to get a wide clone and a baseline one. *)
-          | 'v512'  (*  512-bit SIMD vector →  <8 x i64>  (v2.11, docs/spec.md §4.1d)
-                        Four 128-bit lanes: the AVX-512 VAES tier's carrier.
-                        Same rules again; fast only under AVX-512. *)
+          | 'v256'  (*  256-bit SIMD vector →  <4 x i64>  (docs/spec.md §4.1c)
+                        Same rules, one register wider. *)
+          | 'v512'  (*  512-bit SIMD vector →  <8 x i64>  (docs/spec.md §4.1d)
+                        Same rules; four 128-bit lanes. *)
           ;
 
 sized_type = 'i8' | 'i16' | 'i32' | 'u16' | 'u32' | 'u64' | 'f32' ;
 
-(* dyn_type: a DYNAMIC trait object (grammar v2.3, docs/spec.md §4.9). The '%'
+(* dyn_type: a DYNAMIC trait object (docs/spec.md §4.9). The '%'
    sigil — otherwise the trait/impl declaration sigil and the modulo operator —
    in a TYPE position names a fat pointer `%dyn.<Trait> = { i8*, i8* }` (a
    heap-boxed value + a per-impl vtable).
@@ -908,19 +888,18 @@ sized_type = 'i8' | 'i16' | 'i32' | 'u16' | 'u32' | 'u64' | 'f32' ;
    `dyn_construct`; a bare-name call whose first argument is a `%Trait`
    dispatches through the vtable. *)
 dyn_type     = '%' IDENT ;
-(* '* void' is rewritten to 'i8*' in the IR (LLVM forbids void*). *)
+(* '* void' is rewritten to 'i8 *' in the IR (LLVM forbids a void pointer). *)
 ptr_type     = '*' type ;
 opt_type     = '?' type ;
 slice_type   = '[' type ;
-(* res_type: the success-payload T and error-payload E are stored in a
-   single i64 slot (integers direct, pointers via ptrtoint, enums via
-   extractvalue of their i64 tag). The source-level NURL types of T and
-   E are preserved separately for compile-time try-propagation checking. *)
+(* res_type: lowers to { i1, T, E } — the tag (1 = Ok), the Ok payload
+   and the Err payload, each by value (docs/spec.md §4.5). *)
 res_type     = '!' type type ;
 (* fn_type: values of function type are CLOSURES — a 16-byte struct
    holding the function pointer and its environment pointer.
-   The function pointer takes an implicit leading i8* env argument. *)
-fn_type      = '(' '@' type type* ')' ;
+   The function pointer takes an implicit leading i8* env argument.
+   A parameter type may be marked `inout` (docs/spec.md §7.2). *)
+fn_type      = '(' '@' type ( 'inout'? type )* ')' ;
 (* generic_inst: type application at TYPE position. The leading IDENT names
    a generic struct; each following `generic_arg` is a TYPE, monomorphised by
    name mangling. Arguments MAY be compound — a nested generic application
@@ -956,14 +935,17 @@ generic_inst = '(' IDENT generic_arg+ ')' ;
 
 literal = INT | FLOAT | STR | BOOL ;
 
-(* Decimal integer, one or more digits, with an optional leading '-'.
-   A '-' is consumed as part of the literal ONLY when it is immediately
-   followed by a digit with no intervening whitespace; otherwise the '-'
-   tokenises as the binary MINUS operator. Underscore separators are NOT
-   supported by the lexer.
-   Example:  0    42    -7
+(* Integer: decimal with an optional leading '-', or unsigned
+   hexadecimal ('0x' / '0X') or binary ('0b' / '0B'). A '-' is consumed
+   as part of a decimal literal ONLY when it is immediately followed by a
+   digit with no intervening whitespace; otherwise the '-' tokenises as
+   the binary MINUS operator. A hexadecimal or binary value wraps modulo
+   2^64. Underscore separators and octal are NOT supported.
+   Example:  0    42    -7    0xFF    0b1011
    Non-literal negation:  - 0 x    (binary minus)    ~ 0  →  -1        *)
-INT   = '-'? DIGIT+ ;
+INT   = '-'? DIGIT+
+      | '0' ( 'x' | 'X' ) HEX_DIGIT+
+      | '0' ( 'b' | 'B' ) ( '0' | '1' )+ ;
 
 (* Floating-point: mandatory decimal point, optional exponent. The same
    optional leading '-' rule as INT applies.
@@ -1013,20 +995,24 @@ IDENT       = IDENT_PLAIN ( '::' IDENT_PLAIN )* ;
      i8 i16 i32              →  signed fixed-width ints   (TT_TYPE_KW)
      u16 u32 u64             →  unsigned fixed-width ints (TT_TYPE_KW)
      f32                     →  32-bit float              (TT_TYPE_KW)
-     v128                    →  SIMD vector    (v2.5)     (TT_TYPE_KW)
-     v256                    →  wide SIMD vec  (v2.6)     (TT_TYPE_KW)
-     v512                    →  wider SIMD vec (v2.11)    (TT_TYPE_KW)
+     v128                    →  SIMD vector               (TT_TYPE_KW)
+     v256                    →  wide SIMD vector          (TT_TYPE_KW)
+     v512                    →  wider SIMD vector         (TT_TYPE_KW)
      T F                     →  boolean literals          (TT_BOOL)
      Z                       →  sizeof keyword            (TT_SIZEOF)
      pub                     →  visibility prefix         (TT_PUB)
-     simd                    →  CPU-dispatch prefix (v2.6) (TT_SIMD)
-     inline                  →  always-inline prefix (v2.7) (TT_INLINE)
-     unsafe                  →  raw-memory prefix (v2.8)  (TT_UNSAFE)
-     raw                     →  caller-vouched prefix (v2.9) — contextual:
-                                an IDENT anywhere but right before a
-                                top-level `@` or `:`
+     simd                    →  CPU-dispatch prefix       (TT_SIMD)
+     inline                  →  always-inline prefix      (TT_INLINE)
+     unsafe                  →  raw-memory prefix         (TT_UNSAFE)
      break                   →  leave innermost loop      (TT_BREAK)
      continue                →  next iteration            (TT_CONTINUE)
+
+   Contextual words (IDENTs elsewhere): `raw` right before a top-level
+   `@` or `:`; `v4` right after `simd`; `in` / `inout` / `sink` leading a
+   parameter, `in` / `sync` / `nocapture` leading a foreign parameter;
+   `type` in a trait or impl body; `dyn` heading a call before a trait
+   name. A parameter may not be named `entry`, `inout`, or `r` followed
+   only by digits.
 
    Multi-byte operator tokens (lexed greedily — longest match wins;
    the 3-byte forms below precede their shorter prefixes in the lex
@@ -1037,60 +1023,12 @@ IDENT       = IDENT_PLAIN ( '::' IDENT_PLAIN )* ;
      <<  >>  ??              →  see § BIN_OP / match_expr *)
 
 DIGIT      = [0-9] ;
+HEX_DIGIT  = [0-9a-fA-F] ;
 WHITESPACE = [ \t\n\r]+ ;     (* skipped *)
 COMMENT    = '//' [^\n]* ;    (* skipped *)
 EOF        = (* end of input *) ;
 
 
-(* ── MEMORY MODEL (informative — not a grammar rule) ───────────────
-
-   Single-owner with compiler-inserted auto-drop at scope exit.
-   A binding OWNS a value when it is produced by a fresh allocation
-   (string concat/slice/int/float, slice literal, aggregate with owned
-   fields, a call returning an owned value) and is released exactly once
-   at the end of the enclosing scope in reverse declaration order.
-
-   1. String + slice owners
-      : s s ( nurl_str_cat a b )     — owned string, freed at scope exit
-      : [ i  xs [ i | 1 2 3 ]        — owned slice, freed at scope exit
-
-   2. Struct-field owners
-      Owned fields reached through a `.`-path (including nested structs
-      via a multi-index extractvalue chain) are released recursively when
-      the enclosing binding goes out of scope.
-
-   3. Reassignment drop
-      `= x <owned-call>` frees the previous value of x before assigning
-      the new one. Parameters and immutable bindings cannot be reassigned.
-
-   4. Parameter ownership
-      Callers grant owned-string arguments to callees on a per-call basis.
-      The callee must `strdup` any argument it intends to retain; the
-      caller frees the temporary immediately after the call returns.
-
-   5. Arm-local fall-through drop
-      Values allocated inside a `?`, `??`, `~` (while) or `~ IDENT …`
-      (foreach) arm that are not part of the arm's result type (i.e. the
-      arm yields `v`) are dropped when control flows out of that arm.
-      Arms whose result type is non-`v` defer ownership transfer to the
-      enclosing binding per rule 2.
-
-   6. Foreach element borrow
-      In `~ IDENT expr { body }` the element IDENT is a BORROW from the
-      iterated slice. It is not owned, is not dropped at iteration end,
-      and the underlying slice owner remains responsible for freeing the
-      backing allocation.
-
-   7. User-defined Drop
-      An impl that implements the `Drop` trait (any trait named `Drop`
-      with an `@ drop T self → v` method) is recognised by convention:
-      whenever an owned binding of type T reaches its scope-exit point,
-      the compiler inserts a call to `drop__<T-mangle>(self)` before
-      freeing any owned fields of T. User `drop` methods must not panic
-      and should not free the self pointer themselves — that responsibility
-      belongs to the auto-drop machinery.
-
-   8. Return ownership transfer
-      Returning a fresh allocation transfers ownership to the caller. The
-      callee emits no drop for the returned value; the caller's binding
-      becomes the new owner.                                         *)
+(* ── MEMORY MODEL ──────────────────────────────────────────────
+   Not a grammar rule. Ownership, auto-drop and the borrow checker are
+   specified in docs/spec.md §8–§9 and docs/MEMORY.md. *)
