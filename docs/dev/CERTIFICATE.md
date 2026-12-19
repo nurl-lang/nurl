@@ -68,9 +68,10 @@ only for `--rebuild`, and clang only to re-check a bound object file
 does not cover (exit 2) gets a bundle whose M claims are `open`, with the
 reason in the manifest. A bundle is replaced whole: certify writes it into
 `<out>.new` and moves it into `<out>`'s place only when its manifest was
-written whole. When Lean could not run the check of the M claims and
-`<out>` already holds a bundle, that bundle is kept as it was, with its
-manifest and statuses, and certify exits 1. A Model.lean run that fails
+written whole. When Lean did not check the M claims (it could not run, or
+stopped with an error that is no refusal) and `<out>` already holds a
+bundle, that bundle is kept as it was, with its manifest and statuses, and
+certify exits 1. A Model.lean run that fails
 after the M claims were checked leaves `F.model` `open` in the new bundle,
 which replaces the old one.
 
