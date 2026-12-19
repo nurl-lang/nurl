@@ -1,5 +1,5 @@
 // panic_in_drop_of_vec_element.nu — an element's destructor panics while
-// its Vec releases its elements (Agora #608; formal/CLAIM.md, the drain).
+// its Vec releases its elements (Agora #608; docs/MEMORY.md §7.2).
 //
 // The panic does not end the release: the elements after the panicking one
 // still run their destructors, in index order and once each, the buffer

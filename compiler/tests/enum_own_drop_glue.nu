@@ -1,5 +1,5 @@
 // enum_own_drop_glue.nu — an enum with a `% Drop` of its own (Agora #641;
-// formal/CLAIM.md, `ImplGlueOK` over a struct or an enum).
+// docs/MEMORY.md §7.6).
 //
 // It is dropped as a struct with one is: its impl runs, then the payloads
 // of the variant that is there are dropped by the enum's glue, once each —

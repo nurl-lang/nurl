@@ -1,6 +1,6 @@
 // panic_in_drop_of_closure_capture.nu — a value a closure captured, or a
 // trait object boxed, whose destructor panics when its holder is released
-// (Agora #645, #650; formal/CLAIM.md, the closure's drop method).
+// (Agora #645, #650; docs/MEMORY.md §7.2).
 //
 // The env's drop method releases its captures in order and the runtime
 // frees the env's block when it returns; a trait object's drop runs the
