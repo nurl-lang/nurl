@@ -1,0 +1,3 @@
+### Performance
+
+- **Wide function parameters no longer build quadratic rosters** (Agora #1366, mirrored as #3071). Parameter and signature lists are accumulated in place, ownership-engine parameter lookups index the parameter prefix directly, word-list walks use cursors, and calls with more than 16 resolved parameters accumulate arguments in a per-invocation geometric buffer. On the retained 8,000-parameter repro, median `nurlc --check` time fell from 19.835 s CPU and 737 MB peak RSS to 0.060 s and 17 MB; the 32,000-parameter case takes 0.287 s and 48 MB. Ordinary matched five-way-LTO self-checking measured 4.051 s median before and 4.026 s after.
