@@ -3535,17 +3535,31 @@ theorem node_prefix_suffix_disjoint {t : Ty} {c d : Nat} {es : List Val} {n : Na
     exact hnodup.2.2 i hiTake i hiDrop rfl
 
 /-- AGORA-901: what an owner's part names, moved out of its tree: the views
-    the part stores, which the owner's tree stored, through what it held. -/
-theorem out_views_pkgFree {m m1 : Mem} {Γ Γ1 : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {T : Val}
+    the part stores, which the owner's tree stored, through what it held.
+    Generalized version: the view-Sub lift is given explicitly per view,
+    so the result value `e` need not be a `Sub` of `T` (e.g. a fresh node
+    heading whose stored views are lifted into the old tree). -/
+theorem out_views_pkgFree_lift {m m1 : Mem} {Γ Γ1 : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {T : Val}
     (hy : Γ y = some E) (hl : E.live = true) (hos : E.mode.ownSlot = true)
-    (hT : m.st y = some ⟨true, some T⟩) {e : Val} (hse : Sub e T) (hwe : ∀ c, ¬ Sub (.href c) e)
+    (hT : m.st y = some ⟨true, some T⟩) {e : Val}
+    (hse : ∀ i o l, Sub (.view i o l) e → Sub (.view i o l) T) (hwe : ∀ c, ¬ Sub (.href c) e)
     (hcl : CleanLe Γ1 Γ) (hfr : ∀ i, PkgFreeId m i → PkgFreeId m1 i)
     {E' : Entry} (hp : E'.mode.ownSlot = true ∨ E'.path = E'.held) (hh : E'.held = E.held) :
     ∀ i, PkgNames m1 Γ1 E' e i → PkgFreeId m1 i := by
   intro i hn
   obtain ⟨hc, o, l, hv⟩ := hn.views_of hp hwe
   rw [hh] at hc
-  exact hfr i (hi.pkgFree y E true T hy (Or.inl hl) hT i (Or.inr (Or.inr (Or.inr ⟨hos, hc.mono hcl, o, l, hv.trans hse⟩))))
+  exact hfr i (hi.pkgFree y E true T hy (Or.inl hl) hT i (Or.inr (Or.inr (Or.inr ⟨hos, hc.mono hcl, o, l, hse i o l hv⟩))))
+
+/-- AGORA-901: what an owner's part names, moved out of its tree: the views
+    the part stores, which the owner's tree stored, through what it held. -/
+theorem out_views_pkgFree {m m1 : Mem} {Γ Γ1 : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {T : Val}
+    (hy : Γ y = some E) (hl : E.live = true) (hos : E.mode.ownSlot = true)
+    (hT : m.st y = some ⟨true, some T⟩) {e : Val} (hse : Sub e T) (hwe : ∀ c, ¬ Sub (.href c) e)
+    (hcl : CleanLe Γ1 Γ) (hfr : ∀ i, PkgFreeId m i → PkgFreeId m1 i)
+    {E' : Entry} (hp : E'.mode.ownSlot = true ∨ E'.path = E'.held) (hh : E'.held = E.held) :
+    ∀ i, PkgNames m1 Γ1 E' e i → PkgFreeId m1 i :=
+  out_views_pkgFree_lift hi hy hl hos hT (fun i o l hv => hv.trans hse) hwe hcl hfr hp hh
 
 /-- AGORA-1365: **the source half of a split-off**: truncate `y`'s node from
     `pre ++ suf` to `pre`, killing the `.drop` context. Generalizes
