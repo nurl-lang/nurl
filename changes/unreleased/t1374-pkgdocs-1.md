@@ -1,0 +1,3 @@
+### Changed
+
+- **The documentation of the packages agora, anomaly, arima, audio, benchmark, cas, chart, cli and data follows one README skeleton** (AGORA-1374): what each is, its status, how to depend on it, an example that compiles, its API, configuration and limits. `packages/agora/SPEC.md` and `packages/anomaly/SPEC.md` are removed: what they described of shipped behaviour is in the agora README and in the anomaly README, `packages/anomaly/docs/service.md` (HTTP routes, import, analysis, data sources, MCP tools, dashboard) and `packages/anomaly/docs/sign-in.md` (modes, organisations, roles, API keys, identity-provider setup). Each package's patch version is bumped; arima and anomaly state NURL 0.91.0 as their minimum, which their `gpu` dependency already required.

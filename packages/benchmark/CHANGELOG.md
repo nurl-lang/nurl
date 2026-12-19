@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.11] — 2026-12-19
+
+Requires NURL 0.73.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton and describes the CSV benchmark as it runs (`sort_by` over packed keys). The description no longer lists a matmul benchmark the suite does not have.
+- Comments in `src/suite.nu` describe the key extraction and sort as implemented. No code changed.
+
 ## [0.1.10] — 2026-10-21
 
 ### Fixed

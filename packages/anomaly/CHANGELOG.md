@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.36.11] — 2026-12-19
+
+Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0; 0.36.7 already needed 0.86.0).
+
+### Changed
+
+- Documentation rewritten and cut to what a user needs: README.md (how a model works, tuning, the CLI, configuration, the store, the library), docs/service.md (HTTP routes, metadata editing, import, analysis, the folder, data sources, MCP tools, the dashboard) and docs/sign-in.md (modes, organisations, roles, API keys, identity-provider setup). SPEC.md is removed; what it described of shipped behaviour is in those pages.
+- Corrected statements: the store is one SQLite database per organisation (not per-model files); a `versions` key naming a version the model does not have is refused (it does not add one); `votes` and `clock` are editable; the flatline reference is the 0.9 quantile of run lengths with each run capped at 1 % of the ring; `auth.open_ingest` defaults to false; `service.webroot` is used only when no web root is found beside the binary; `batch -m` is the margin; `POST /models/dynamic/<m>/fork` is listed.
+- Source comments that pointed at SPEC.md or named per-model files point at the README and docs pages. No code changed.
+
 ## [0.36.10] — 2026-12-07
 
 ### Changed

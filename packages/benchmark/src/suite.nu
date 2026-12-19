@@ -82,18 +82,12 @@ $ `stdlib/core/slice.nu`
 
 // --- one-time key extraction (setup): read each row's sort keys ONCE from
 // the zero-copy CSV views into compact integers, so the timed sort compares
-// integers, not re-parsed cell text. This is the lesson from the pre-1.0 CSV
-// tuning: a comparator that re-parses on every call is why the naive sort was
-// orders of magnitude slower.
+// integers, not re-parsed cell text.
 //
-// Bytes are read straight off the `*u` view pointer (`# i . p k`), NEVER via
-// nurl_str_get: its bounds check measures the string with strnlen up to the
-// index (stdlib/core/string.nu), and a CSV view points into the middle of one
-// big arena buffer with no interior NUL, so that check bounds nothing here —
-// it only adds an O(k) scan to every byte read. (Back when nurl_str_get
-// measured with strlen(), a single call scanned to the end of the file —
-// O(rows) per byte, O(N²) over the table; measured: it turned a sub-second
-// extract into minutes.)
+// Bytes are read through the cell's view with `slice_at`, never with
+// nurl_str_get: a CSV view points into the middle of one big arena buffer
+// with no interior NUL, and nurl_str_get measures the string up to the
+// index (stdlib/core/string.nu) on every call.
 
 // byte at offset k of a cell's view, as an int
 @ __b ( Slice u ) p i k → i { ^ # i ( slice_at [u] p k ) }
@@ -105,7 +99,7 @@ $ `stdlib/core/slice.nu`
 @ __type_id ( Slice u ) p → i { ^ - ( __b p 0 ) 97 }
 
 // "YYYY-MM-DD" → a compact, order-preserving day key in [0, ~1112) (11 bits),
-// so type+date+uuid pack into one non-negative i64 for a radix sort.
+// so type+date+uuid pack into one non-negative i64.
 @ __date_key ( Slice u ) p → i {
     : i y + + + * ( __dig p 0 ) 1000 * ( __dig p 1 ) 100 * ( __dig p 2 ) 10 ( __dig p 3 )
     : i mo + * ( __dig p 5 ) 10 ( __dig p 6 )
@@ -130,9 +124,8 @@ $ `stdlib/core/slice.nu`
 // The sort keys are packed into one i64 ONCE up front (see
 // bench_csv_sort), so no comparison re-derives (type, date, uuid) — a
 // comparator would otherwise re-parse strings on every one of ~20 M calls.
-// The packed keys then go through the standard library's sort_by, whose
-// comparator inlines: it beats the hand-written pointer quicksort this
-// benchmark used to carry by a quarter (58 ms against 78 ms a pass).
+// The packed keys then go through the standard library's sort_by with an
+// integer comparator.
 
 // one of ten low-cardinality `type` values (many rows share each, so the
 // date and uuid keys actually decide the order)
@@ -348,7 +341,7 @@ $ `stdlib/core/slice.nu`
     : i cda ( __col t `date` )
     : i cuu ( __col t `uuid` )
     // Pack (type, date, uuid) into ONE non-negative i64 per row so the sort
-    // is a single radix pass with no comparator:
+    // compares one integer per row:
     //   bits 58..61 type (0-9) · bits 47..57 date · bits 0..46 uuid (47-bit
     //   tie-breaker). date < 2^11 and type < 2^4, so the order is exactly
     //   type, then date, then uuid, and every key stays positive.

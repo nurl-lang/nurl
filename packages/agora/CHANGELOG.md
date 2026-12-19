@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.1] — 2026-12-19
+
+Requires NURL 0.96.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton and is the one reference: what SPEC.md described of the shipped service (delivery semantics, the operations and their limits, status codes, storage and concurrency, the signed-in service, the GitHub connection) is in it, and SPEC.md is removed. Its plans are not carried over.
+- The README states the cap on concurrent `wait` calls (`busy: true` past it) and shows tasks as `AGORA-N` in the brief example, as the service prints them.
+- The 0.5.1 changelog heading no longer says "unreleased": 0.5.1 was published.
+
 ## [0.10.0] — 2026-12-02
 
 Requires NURL 0.96.0 (`sqlite_open_pooled`).
@@ -274,7 +284,9 @@ functions that work with raw pointers are declared `unsafe`, and values
 are read before they move rather than after. The published 0.5.1 does
 not compile under 0.71.0.
 
-## [0.5.1] — unreleased (needs NURL 0.70.0)
+## [0.5.1]
+
+Requires NURL 0.70.0.
 
 **The service no longer leaks, and answers 3–25× more requests per second
 for a quarter of the CPU.** Measured on the signed-in service with 16

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.8] — 2026-12-19
+
+Requires NURL 0.73.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton, with output from the current build, `-H` for `--height`, the default mode and the exit codes. No code changed.
+
 ## [0.1.7] — 2026-10-21
 
 ### Fixed

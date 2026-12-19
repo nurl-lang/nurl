@@ -9,9 +9,11 @@
 // what the header claimed.
 //
 //   ( wav_read path )                  → !Wav String      f32 samples, interleaved
-//   ( wav_read_mono_16k path )         → !( Vec f ) String  what speech models want
+//   ( wav_parse bytes )                → !Wav String      the same, from bytes in hand
+//   ( wav_mono w )                     → ( Vec f )        the channels averaged
+//   ( wav_encode samples rate ch )     → ( Vec u )        16-bit PCM file bytes
 //   ( wav_write path samples rate ch ) → !v String        16-bit PCM
-//   ( wav_free w )                     → v
+//   ( wav_free w )                     → v                early release (optional)
 //
 // Samples come back as f32 in [-1, 1], whatever the file stored them as:
 // 8-bit unsigned, 16/24/32-bit signed PCM, or 32/64-bit IEEE float.

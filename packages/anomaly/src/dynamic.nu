@@ -1,26 +1,28 @@
-// anomaly/dynamic.nu — dynamic streaming models (milestones M4 + M5).
+// anomaly/dynamic.nu — dynamic streaming models.
 //
 // The headline feature: a named model that is created on first use, ingests
 // one raw JSON point at a time, and trains itself once enough history has
 // accumulated. Each model keeps:
 //
 //   - a bounded ring of raw points (`max_points`, default 150 000) persisted
-//     as data.jsonl — raw records, so retrains learn new categories;
+//     as raw JSON records in the organisation's database (store.nu), so
+//     retrains learn new categories;
 //   - schedule-driven retraining: whenever the lifetime point count
 //     (`n_seen`, monotonic — unaffected by ring eviction) reaches the next
 //     training mark, every enabled version retrains; the mark then advances
 //     by `schedule.below_max` (default 50) or, once the ring is full,
 //     `schedule.at_max` (default 1000);
-//   - one forest per enabled version (M5): each version trains on its own
+//   - one forest per enabled version: each version trains on its own
 //     time window of the ring (`window_min` minutes back from "now", or the
 //     last `window_pts` points), falling back to the most recent
 //     `min_points` rows when the window is too thin;
 //   - one shared scaler, fit over the full ring at each train.
 //
-// Verdicts follow the reference service: a point is anomalous if ANY
-// enabled version flags it (decision_function <= -margin); the reported
-// score is the most severe (lowest) decision_function. Before `min_points`
-// points (default 50) the model is warming up: `ready = false`, no verdict.
+// A version flags a point when its decision_function <= -margin; the
+// point is anomalous when `votes` enabled versions flag it (default 1:
+// any one). The reported score and severity are those of the most severe
+// version (by severity = -score / margin). Before `min_points` points
+// (default 50) the model is warming up: `ready = false`, no verdict.
 //
 // Every public entry point has an `_at` variant taking `now` in unix
 // seconds — the injectable clock that makes window filtering and stamped
@@ -64,7 +66,7 @@ $ `stdlib/std/arc.nu`
     i feat  // the feature that gave it; -1 when none is watched
 }
 
-// The aggregate verdict for one point (SPEC §5.4).
+// The aggregate verdict for one point (README.md, "Versions").
 : Verdict {
     b ready
     b anomaly
@@ -75,7 +77,7 @@ $ `stdlib/std/arc.nu`
     i votes_needed  // how many had to (the model's `votes`)
 }
 
-// The one unit-free number every version shares (SPEC §5.4): how far past
+// The one unit-free number every version shares (README.md, "Versions"): how far past
 // its own alert line a decision value sits, in margins — 1.0 exactly on
 // the line, 2.0 twice as far, negative comfortably normal. A margin of 0
 // gives 1.0 when flagged and 0.0 otherwise. The aggregate score is the
@@ -159,7 +161,7 @@ $ `stdlib/std/arc.nu`
     }
 }
 
-// Ingest timestamp of a stored data.jsonl line (0 if unparsable).
+// Ingest timestamp of a stored raw record (0 if unparsable).
 @ _an_line_ts s line → i {
     : !Json JsonError r ( json_parse line )
     ?? r {
@@ -1088,7 +1090,7 @@ $ `stdlib/std/arc.nu`
     }
 }
 
-// Write forecast.json with the states as they stand.
+// Write the forecast blob (`fc`) with the states as they stand.
 @ __an_fc_save inout Model mo → v {
     = . . mo fc seq + ( model_seq_base mo ) . . mo fc pos
     = . . mo fc unsaved 0
@@ -1896,7 +1898,7 @@ $ `stdlib/std/arc.nu`
 
 // ── The range guard version ───────────────────────────────────────────
 
-// Ensure a `range_guard` VerCfg exists (SPEC §5.4): margin in standard
+// Ensure a `range_guard` VerCfg exists: margin in standard
 // deviations, tunable like any other, window fields 0 — it has no
 // training of its own beyond the shared scaler.
 @ __an_ensure_guard_cfg Model mo → v {
@@ -1906,7 +1908,7 @@ $ `stdlib/std/arc.nu`
 
 // ── The flatline guard version ────────────────────────────────────────
 
-// Ensure a `flatline` VerCfg exists (SPEC §5.4) — a model from before the
+// Ensure a `flatline` VerCfg exists — a model from before the
 // version gains it at its next retrain, where the references are fitted.
 @ __an_ensure_flat_cfg Model mo → v {
     ? < ( meta_find_version . mo meta ANOM_FLAT_NAME ) 0 {} { ^ }
@@ -2924,7 +2926,7 @@ $ `stdlib/std/arc.nu`
 // partial apply show the same picture. Margins are written in the
 // version's own units, rounded to three significant digits, and take
 // effect at the next detect. The flatline guard is left out: its margin
-// is a fraction with a fixed meaning (SPEC §5.4), and a stuck sensor is
+// is a fraction with a fixed meaning (README.md, "Versions"), and a stuck sensor is
 // not a 1 % property of a window — set it with the version editor.
 // ── Fine-tuning a consensus ───────────────────────────────────────────
 //

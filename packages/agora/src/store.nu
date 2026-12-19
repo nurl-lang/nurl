@@ -1,6 +1,6 @@
 // agora/src/store.nu — everything agora remembers, in one SQLite file.
 //
-// Tables (all in the one file; see SPEC.md §4):
+// Tables (all in the one file; see README.md, "Storage and concurrency"):
 //   agents    who has joined: id (the slug), what they said about
 //             themselves, the sha256 of their bearer token, when seen,
 //             and for a `@cwd` identity the directory it came from

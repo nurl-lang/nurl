@@ -1,8 +1,8 @@
 [package]
 name = "cli"
-version = "0.4.4"
+version = "0.4.5"
 nurl-version = "0.73.0"
-description = "The ergonomic command-line framework for NURL. A single dependency-importable facade over the stdlib command-line surface (std/args parser, std/term isatty + ANSI + line editor, core/io stdin/stdout, ext/env environment). Where the stdlib ships a flat argument parser, `cli` ships the glue every tool re-invents: a `Cli` object with git-style subcommand routing, typed flag accessors (string/int/bool/float) with environment-variable fallbacks and defaults, auto-generated and colour-aware --help / --version / usage, error → exit-code handling, and interactive prompts (confirm / prompt / no-echo password). `( cli_new … )`, a few `( cli_flag_* … )` and `( cli_cmd … )` registrations, and `( cli_run c )` stand up a complete, polished CLI — collapsing the ~100–500 line hand-written main() that every package carries today. Colours are TTY-gated and respect $NO_COLOR. Facades the command-line surface only; terminal widgets, config files and logging compose as separate packages."
+description = "A command-line framework for NURL programs over the standard library's args, term, io and env modules: a Cli object with subcommands and a default command, typed flags with environment-variable fallbacks and defaults, generated colour-aware --help and --version, exit codes, and prompts (confirm, free text, no-echo password). Colour is used only on a terminal and respects NO_COLOR."
 license = "MIT OR Apache-2.0"
 
 [dependencies]

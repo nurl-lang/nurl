@@ -20,10 +20,10 @@
 //   ( manifest_encode m )                     → ( Vec u )   canonical bytes
 //   ( manifest_decode bytes )                 → !CasManifest String
 //   ( manifest_len m ) / ( manifest_hash m i ) / ( manifest_size m i ) /
-//   ( manifest_path m i )                     → accessors (borrowed views)
+//   ( manifest_path m i )                     → accessors (owned copies)
 //   ( manifest_free m )
 //
-// Store-level operations built on it (import src/cas.nu first):
+// Store-level operations built on it (this file imports cas.nu):
 //   ( cas_snapshot c dir )                    → !String String   manifest hex
 //   ( cas_checkout c manifest_hex dest )      → !i String        files written
 //   ( cas_verify c hex )                      → !i String        objects proven

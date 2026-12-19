@@ -18,11 +18,11 @@
 // same decision_function orientation as the forest versions, so the
 // service's "any version flags it" aggregation needs no special case.
 //
-// The autoencoder is NEVER part of the automatic retrain schedule: it is
-// trained explicitly (CLI `anomaly train-ae`, HTTP POST
-// /train/autoencoder/<model>) and stays enabled until the model is reset —
-// mirroring the reference, where a heavier, deliberately-trained version
-// coexists with the self-training forests.
+// The autoencoder is trained explicitly (CLI `anomaly train-ae`, HTTP POST
+// /train/autoencoder/<model>). A trained one is retrained with the forests
+// when the model's `schedule.autoencoder` is set or when it is stale (its
+// input names features the current encoding does not make). A reset
+// keeps it; deleting the model removes it.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -302,7 +302,7 @@ $ `deps/mlp/src/mlp.nu`
 // reconstruction threshold. The stored default 0.05 now reads "flag at 5 %
 // above the p95 training error" — the documented intent — instead of
 // "flag at p95 + 0.05", and the same number means the same thing on every
-// model. See SPEC §5.5.
+// model. See README.md, "Versions".
 : f ANOM_AE_MARGIN 0.05
 
 // The effective ABSOLUTE margin for `rel`, so the verdict rule stays the

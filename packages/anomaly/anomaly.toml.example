@@ -17,7 +17,6 @@
 #
 #   simple  No sign-in at all. Anyone who opens the page sees every model,
 #           and what the API collects lands in one `public` organization.
-#           This is what the service was before sign-in existed.
 #   oidc    Signed in, multi-tenant. A model belongs to an ORGANIZATION, and
 #           nothing is created or collected without a credential naming one.
 mode = "simple"
@@ -44,7 +43,7 @@ mode = "simple"
 # resource=https://<your-host>/mcp with the scope (RFC 8707), and Entra
 # refuses the pair unless the scope belongs to that resource
 # (AADSTS9010010) -- api://<client id> is a different resource. The
-# dashboard works with either. README: "An agent's client".
+# dashboard works with either. docs/sign-in.md: "An agent's client".
 # audience = "https://<your-host>/mcp"
 
 # Accept users from ANY organization the provider will sign for.
@@ -84,8 +83,9 @@ open_ingest = false
 # Bind address. --addr overrides this.
 # addr = "0.0.0.0:8811"
 
-# Directory holding the dashboard HTML. --webroot and $ANOMALY_WEBROOT
-# override this; without any of them the binary looks beside itself.
+# Directory holding the dashboard HTML. Used only when --webroot /
+# $ANOMALY_WEBROOT name no existing directory and none of <exe-dir>/static,
+# <exe-dir>/../share/anomaly/static and ./static exists.
 # webroot = "/usr/share/anomaly/static"
 
 # The origin agents reach the service at, when a reverse proxy rewrites Host.

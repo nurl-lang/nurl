@@ -15,7 +15,7 @@
 // decision value is −max|z| over the features, so the margin reads as a
 // sigma count like the range guard's, and the version names the feature.
 //
-// State. The models' filtered states are persisted (forecast.json) with
+// State. The models' filtered states are persisted (the `fc` blob) with
 // the absolute sequence number of the next ring row to absorb; the
 // service opens a model per request, so a request catches the states up
 // from the ring's stored rows before judging — a few rows, parsed on
@@ -50,7 +50,7 @@ $ `stdlib/std/arc.nu`
 $ `stdlib/std/par.nu`
 $ `stdlib/std/arc.nu`
 
-// Rows absorbed between two writes of forecast.json.
+// Rows absorbed between two writes of the `fc` blob.
 : i ANOM_FC_SAVE_EVERY 32
 // Rows a scan's replay runs before the window it reports on.
 : i ANOM_FC_BURN 500
