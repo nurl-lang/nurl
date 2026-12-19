@@ -6,8 +6,8 @@
 #  docs/dev/COMPILER_INTERNALS.md from compiler/nurlc.nu.
 #
 #  For every module-level mutable global (`: ~ <type> g_*`, any type) it
-#  records the declaration line, the declaration comment (trailing, or
-#  the comment block immediately above, section rules `// ──` left out,
+#  records the declaration line, the declaration comment (trailing, after
+#  the initializer, or the comment block immediately above, section rules `// ──` left out,
 #  task references removed), and the set of functions that WRITE it
 #  (`= g_x …`, excluding ==/!=/<=/>= comparisons; a function starts at
 #  `@ name`, also after `unsafe` / `inline` / `pub`). Rewrites the table
@@ -22,7 +22,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "compiler/nurlc.nu"
 DOC = ROOT / "docs/dev/COMPILER_INTERNALS.md"
 MARK = "## 6."
-DECL = re.compile(r": ~ (?:\S+|\((?:[^()]|\([^()]*\))*\)) (g_\w+)\b\s*(?://\s*(.*))?")
+# `: ~ <type> g_name <initializer>  // comment`: the type a word or a
+# parenthesised type, the comment after the initializer (a backtick string
+# in it may hold `//`).
+DECL = re.compile(r": ~ (?:\S+|\((?:[^()]|\([^()]*\))*\)) (g_\w+)\b(?:[^`/]|`[^`]*`)*(?://\s*(.*))?$")
 FN = re.compile(r"(?:(?:pub|unsafe|inline)\s+)*@ (\S+)")
 # Task references in a comment: the table says what a global holds.
 TASK = r"(?:AGORA-|[Aa]gora #|github#)\d+(?:\s+items?\s+\d+)?(?:,\s*#\d+)*"
