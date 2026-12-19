@@ -255,6 +255,13 @@ theorem EvalR.keys {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
     have hT := hk.st _ _ _ hy
     refine ⟨hk.set _ (fun w hw => ?_), hT.node_elem (List.getElem_mem h)⟩
     cases hw; exact hT.node_of (KB.int (j := 0)) (fun e he => .inl (List.mem_of_mem_eraseIdx he))
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    have hT' := (hk.st _ _ _ hT).mono (by show m.nid ≤ m.nid + 2; omega)
+    refine ⟨?_, ?_⟩
+    · refine (hk.withAN _ (n := m.nid + 2) (by omega)).set _ (fun w hw => ?_)
+      cases hw
+      exact .node (fun e he => KB.node_elem hT' (List.mem_of_mem_take he))
+    · exact .node (fun e he => KB.node_elem hT' (List.mem_of_mem_drop he))
   | pair h1 h2 =>
     obtain ⟨hk1, hv1, hn1, _⟩ := hk.takeVal h1
     obtain ⟨hk2, hv2, hn2, _⟩ := hk1.takeVal h2
