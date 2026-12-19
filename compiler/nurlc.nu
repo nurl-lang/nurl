@@ -256,6 +256,17 @@ $ `stdlib/core/mem.nu`
 // which reads the same field off the source - at its own line and column,
 // under per-declaration recovery (__die_if_unknown_generic; AGORA-1367)
 : ~ b g_layout_reading F
+// (AGORA-1372) The files read as an import alias rewrote them (each of
+// the module's own names prefixed, alias_rewrite_source): a diagnostic in
+// one shows the file's own line, and its column on that line, as an
+// instantiation's does (__diag_tmpl_line).
+: ~ i g_alias_rewritten 0
+// (AGORA-1372) The line of the declaration read_type_layouts reparses: on
+// it the reconstructed body starts at the declaration's `{`
+// (__diag_tmpl_col), on the lines after it each line's tokens are the
+// source line's.
+: ~ i g_layout_line 0
+: ~ i g_layout_ord 0  // …and how many tokens precede its `{` on that line (the same count in a module an alias rewrote)
 // 1 once every named layout is read (read_type_layouts): an answer about a
 // type's fields may be kept from then on (__type_needs_drop).
 : ~ i g_layouts_final 0
@@ -1124,7 +1135,7 @@ $ `stdlib/core/mem.nu`
 // line, `( ParOut Rc__i64 )` in the echo).
 @ __diag_pos_emit s sev s file i line i col0 s text s msg → v {
     : s orig ( __diag_tmpl_line file line )
-    : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig )
+    : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig line file )
     : s shown ? == 0 ( nurl_str_len orig ) ( __diag_src text ) orig
     : s loc ( nurl_str_cat4 file `:` ( nurl_str_int line ) ( nurl_str_cat `:` ( nurl_str_int col ) ) )
     ( nurl_eprintln ( nurl_str_cat4 loc `: ` sev ( nurl_str_cat3 `: ` msg g_diag_ctx ) ) )
@@ -1133,8 +1144,16 @@ $ `stdlib/core/mem.nu`
 
 // Inside an instantiation, line `line` of the template's own file; ``
 // outside one, or when no file holds it (a template read from no file).
+// (…and in a module an import alias rewrote: the line as the module wrote
+// it. The rewrite adds no line and splits or joins no token - `Thing`
+// becomes the one token `geo__Thing` - so the column maps by tokens,
+// __diag_tmpl_col, as an instantiation's does; AGORA-1372.)
 @ __diag_tmpl_line s file i line → s {
-    ? | == 0 ( nurl_str_len g_diag_notes ) <= line 0 { ^ ( nurl_str_cat `` `` ) } {}
+    ? <= line 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : b rewritten & != 0 g_alias_rewritten != 0 ( nurl_sym_len g_alias_rewritten file )
+    // (…and in a struct body read_type_layouts reparses: the line as the
+    // file has it, not the reconstruction)
+    ? & & == 0 ( nurl_str_len g_diag_notes ) ! rewritten ! g_layout_reading { ^ ( nurl_str_cat `` `` ) } {}
     : s src ( compiler_read_source ( bck_core_file_src file ) )
     ? == 0 ( nurl_str_len src ) { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __src_line_text src ( nurl_str_len src ) line )
@@ -1143,12 +1162,29 @@ $ `stdlib/core/mem.nu`
 // Column `col` of the re-parsed line `text` as a column of the template's
 // own line `orig`: the token it falls on, counted from the line's start —
 // a type parameter is one token in both (`T`, `Rc__i64`).
-@ __diag_tmpl_col s text i col s orig → i {
-    : i lt ( nurl_lex_new text `<diag>` )
+// How many tokens of the line `text` begin before column `col`.
+// (lexed under the file's own name: a `( pkg_version )` on the line reads
+// the manifest above that file)
+@ __tok_ordinal s text s file i col → i {
+    : i lt ( nurl_lex_new text file )
     : ~ i k 0
     ~ & != ( nurl_lex_type lt ) TT_EOF < ( nurl_lex_col lt ) col { ( nurl_lex_advance lt ) = k + k 1 }
     ( nurl_lex_free lt )
-    : i lo ( nurl_lex_new orig `<diag>` )
+    ^ k
+}
+
+@ __diag_tmpl_col s text i col s orig i line s file → i {
+    : i lt ( nurl_lex_new text file )
+    : ~ i k 0
+    ~ & != ( nurl_lex_type lt ) TT_EOF < ( nurl_lex_col lt ) col { ( nurl_lex_advance lt ) = k + k 1 }
+    ( nurl_lex_free lt )
+    : i lo ( nurl_lex_new orig file )
+    // (a reparsed struct body starts at its `{`: on the declaration's own
+    // line the tokens are counted from there - AGORA-1372)
+    ? & g_layout_reading == line g_layout_line {
+        : ~ i sk 0
+        ~ & != ( nurl_lex_type lo ) TT_EOF < sk g_layout_ord { ( nurl_lex_advance lo ) = sk + sk 1 }
+    } {}
     : ~ i j 0
     ~ & != ( nurl_lex_type lo ) TT_EOF < j k { ( nurl_lex_advance lo ) = j + j 1 }
     : i c ? == ( nurl_lex_type lo ) TT_EOF + ( nurl_str_len orig ) 1 ( nurl_lex_col lo )
@@ -1951,6 +1987,23 @@ unsafe @ __strip_spaces s t → s {
 
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
+// (AGORA-1372) The name written at column `col` of `line` - its
+// identifier characters and the `::` of a path - as a fresh string.
+@ __word_at s line i col → s {
+    : ( Slice u ) bv ( slice_of_str line )
+    : i n ( slice_len [u] bv )
+    : ~ i k ? > col 0 - col 1 n
+    : ~ i e k
+    : ~ b go T
+    ~ & go < e n {
+        : i c ( slice_byte bv e )
+        ? ( __lx_is_ident_cont c ) { = e + e 1 } {
+            ? & & == c 58 < + e 1 n == ( slice_byte bv + e 1 ) 58 { = e + e 2 } { = go F }
+        }
+    }
+    ^ ( nurl_str_slice line k - e k )
+}
+
 // (AGORA-1371) A name spelled like a type parameter (`Q`, `T2`) that no
 // struct or enum declares and no generic declares as a parameter: an
 // unknown type. Taken for a still-abstract parameter, `( Vec Q )` was never
@@ -2117,7 +2170,11 @@ unsafe @ __strip_spaces s t → s {
             // Arity first: a wrong COUNT makes every later question
             // (unknown generic, instantiation, field types) answer about
             // a type the program never named.
-            ( __die_if_generic_arity lex sname ta_count __gt_line __gt_col )
+            // (not while read_type_layouts reparses reconstructed bodies,
+            // whose columns are not the source's: the declaration pass
+            // reads the same field off the source and reports it there -
+            // AGORA-1372, as the unknown-generic check below)
+            ? ! g_layout_reading { ( __die_if_generic_arity lex sname ta_count __gt_line __gt_col ) } {}
             // Unknown-generic check (critic A7): `( Vec i )` with no
             // generic struct template named `Vec` in scope produces a
             // `%Vec__i64` reference that nothing ever defines — LLVM
@@ -2136,7 +2193,7 @@ unsafe @ __strip_spaces s t → s {
             // `( geo::Piar A )` passed here, and only the LLVM verifier
             // refused the module: "Cannot allocate unsized type".)
             ? & ! unbound_arg ! g_layout_reading
-            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col __pt_name_at ) }
+            { ( __die_if_unknown_generic lex sname mangle_sfx __pt_line __pt_col __pt_name_at __gt_line __gt_col ) }
             {}
             // A function body is not pre-scanned (scan_generic_structs): an
             // instance it alone names is made here, the first time the
@@ -108634,7 +108691,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // the reference would stay an unsized opaque type and clang would
 // reject it far from the real cause (usually a missing `$` import).
 // Both sym handles being initialised gates out the early-boot window.
-@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol i name_at → v {
+@ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol i name_at i nline i ncol → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
     // nothing to size, skip.
@@ -108650,7 +108707,14 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
             // offered for it, only that it declares no such generic)
             // (read here, where the program stops: an application that is
             // known allocates nothing for the name)
-            : s written ( __lex_src_word lex name_at )
+            // (where the line the lexer reads is not the file's own - a
+            // module an alias rewrote, an instantiation, a reparsed struct
+            // body - the name is read off the file's own line, at the
+            // column the diagnostic maps the name's own position to, on
+            // whichever line it stands: AGORA-1372)
+            : s __file ( nurl_lex_filename lex )
+            : s __orig ( __diag_tmpl_line __file nline )
+            : s written ? == 0 ( nurl_str_len __orig ) ( __lex_src_word lex name_at ) ( __word_at __orig ( __diag_tmpl_col ( nurl_lex_line_text_at lex nline ) ncol __orig nline __file ) )
             // (an alias only where its prefix is one: `Ghost::Box` with no
             // `Ghost` imported is a missing import like any other)
             : i __ck ( nurl_str_find written `::` )
@@ -126197,6 +126261,9 @@ unsafe @ __jpb_note i cg s up → v {
 // concatenation this replaced was quadratic).
 unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i slen ( nurl_str_len src )
+    ? == g_alias_rewritten 0 { = g_alias_rewritten ( nurl_sym_new ) } {}
+    ( nurl_sym_def g_alias_rewritten path prefix )
+
     // Which names to rewrite: a table, not a word list searched per token.
     : i want ( nurl_sym_new )
     : ~ s nrest ( nurl_str_cat names `` )
@@ -133497,11 +133564,13 @@ unsafe @ priv_resolve i lex i syms s fname → s {
 // definitions remain the responsibility of the normal declaration pass.
 @ record_type_layout i lex s name s kind → v {
     : s line ( nurl_str_int ( nurl_lex_line lex ) )
+    : s col ( nurl_str_int ( __tok_ordinal ( nurl_lex_line_text_at lex ( nurl_lex_line lex ) ) ( nurl_lex_filename lex ) ( nurl_lex_col lex ) ) )
     : s body ( collect_fn_body lex `type` )
     ? != 0 ( nurl_sym_len2 g_type_layouts name `__body` ) { ^ v } {}
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__body` ) body )
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__kind` ) kind )
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__line` ) line )
+    ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__ord` ) col )
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__file` ) ( nurl_lex_filename lex ) )
     ( __park_append g_type_layouts `names` name )
 }
@@ -133515,6 +133584,8 @@ unsafe @ priv_resolve i lex i syms s fname → s {
         : s body ( nurl_sym_get2 g_type_layouts name `__body` )
         : s file ( nurl_sym_get2 g_type_layouts name `__file` )
         : i line ( nurl_str_to_int ( nurl_sym_get2 g_type_layouts name `__line` ) )
+        = g_layout_line line
+        = g_layout_ord ( nurl_str_to_int ( nurl_sym_get2 g_type_layouts name `__ord` ) )
         : i lex ( nurl_lex_new_at body file line )
         ( expect lex TT_LBRACE )
         ? ( seq ( nurl_sym_get2 g_type_layouts name `__kind` ) `enum` ) {
