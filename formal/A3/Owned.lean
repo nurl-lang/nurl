@@ -144,6 +144,30 @@ theorem EvalR.ownedId {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
     rcases OwnedId.set_some hi with ⟨_, hi⟩ | hi
     · exact OwnedId.of_slot hy (mem_ids_remove hn (.inl hi))
     · exact hi
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    refine ⟨fun _ i hi => ?_, fun i hi => ?_⟩
+    · simp only [ids_node, List.mem_cons] at hi
+      rcases hi with (rfl | rfl | hi)
+      · exact .inr (.inl (by omega))
+      · exact .inr (.inl (by omega))
+      · obtain ⟨e, he, hie⟩ := mem_idsL_iff.mp hi
+        have he' : e ∈ es := List.mem_of_mem_drop he
+        have hi' : i ∈ (Val.node t c d es).ids := by
+          simp only [ids_node, List.mem_cons]
+          exact .inr (.inr (mem_idsL he' hie))
+        exact .inl (OwnedId.of_slot hT hi')
+    · rcases OwnedId.set_some hi with ⟨_, hi⟩ | hi
+      · simp only [ids_node, List.mem_cons] at hi
+        rcases hi with (rfl | rfl | hi)
+        · exact .inl (OwnedId.of_slot hT (by simp [ids_node]))
+        · exact .inl (OwnedId.of_slot hT (by simp [ids_node]))
+        · obtain ⟨e, he, hie⟩ := mem_idsL_iff.mp hi
+          have he' : e ∈ es := List.mem_of_mem_take he
+          have hi' : i ∈ (Val.node t c d es).ids := by
+            simp only [ids_node, List.mem_cons]
+            exact .inr (.inr (mem_idsL he' hie))
+          exact .inl (OwnedId.of_slot hT hi')
+      · exact .inl hi
   | pair h1 h2 =>
     obtain ⟨a1, b1⟩ := TakeVal.ownedId h1 hb
     obtain ⟨a2, b2⟩ := TakeVal.ownedId h2 (TakeVal.borFree h1 hb).1
