@@ -12584,7 +12584,7 @@ inline @ core_pop → i {
 // (__core_val_op) and the result's type; the operands' types are their
 // variables'. A constant is `let t scalar 0 :: const <type> <value>`. The
 // words before `::` are the IR the ownership readers read: they skip what
-// follows. docs/dev/CORE_IR.md §9.
+// follows. docs/dev/CORE_IR.md §8.
 
 // The operator a computation's first token names, or `` for one that is
 // not a value-level operator the table has (the value is then not said).
