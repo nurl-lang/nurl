@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.4] — 2026-12-19
+
+Requires NURL 0.91.0.
+
+### Changed
+
+- README.md describes the package as it is: the four backends and how `gpu_open` chooses one, the whole public API with what is `raw`, the kernel cache's file names and directories, the environment variables, the stub linking, limits and the tests; a compiling example that runs on the CPU backend. The stale "v0.1.0 PoC" status, roadmap and design notes are removed. The header comment of `src/gpu.nu` names the four backends, and the comments of `gpu_open`, `gpu_compile` and the kernel cache sit on their functions and match them. No code changed.
+
 ## [0.19.3] — 2026-12-18
 
 Requires NURL 0.91.0.

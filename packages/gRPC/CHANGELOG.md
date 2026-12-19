@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.3] — 2026-12-19
+
+Requires NURL 0.73.0.
+
+### Changed
+
+- README.md follows the package documentation skeleton: status, a dependency line on `^0.3`, the minimum NURL as the manifest states it (0.73.0; the README said 0.72.0), the server's default limits, a Limits section and the test commands. DEVELOPMENT.md, a dated release-acceptance log, is removed; the registry install test it described is in the README's Tests section.
+
 ## [0.3.2] — 2026-11-20
 
 ### Fixed

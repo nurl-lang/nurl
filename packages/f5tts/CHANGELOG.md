@@ -3,6 +3,14 @@
 All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.3] — 2026-12-19
+
+Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0).
+
+### Changed
+
+- README.md follows the package documentation skeleton: install lines, a compiling example of the text front-end, every CLI option with its default, every HTTP route and request field, the quality gate, the environment variables, and the tolerances the tests enforce; the timing figures and the porting notes removed. The header comments of `src/main.nu` and `src/serve.nu` list the current options and routes. No code changed.
+
 ## [0.5.2] — 2026-12-07
 
 ### Changed

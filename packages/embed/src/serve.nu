@@ -1,6 +1,6 @@
 // packages/embed/src/serve.nu — the embedding model as a service.
 //
-//   embed serve <model-dir> [--addr 0.0.0.0:8000] [--token T] [--maxseq N]
+//   ( embed_serve e name host port token unload_s ) → i   blocks until the listener stops
 //
 // The HTTP surface mirrors the reference FastAPI embedding service, so
 // existing clients work unchanged:
@@ -10,7 +10,7 @@
 //                            → {"embeddings": [[…]], "model": "…", "dimension": N}
 //   GET  /create_embedding?text=…&normalize=true      (single text)
 //   GET  /health             {"status":"healthy", "model", "model_loaded",
-//                             "device": "cuda"|"cpu", …}
+//                             "device": "cuda"|"cpu"|"none", …}  (no auth)
 //   GET  /                   the same (a browser poking the port should
 //                            learn something, not get a 404)
 //
@@ -28,9 +28,8 @@
 // is handed to ONE dedicated model thread over a queue — one job per
 // REQUEST, so a request's texts reach the model together and run as a
 // few padded batched forwards (embed_encode_batch), not text by text. A
-// single worker used to mean a slow or idle client stalled every other
-// client behind it; now it does not, and a batch's tokenizing and JSON
-// overlap with another request's arithmetic.
+// slow or idle client stalls no other client, and a batch's tokenizing
+// and JSON overlap with another request's arithmetic.
 //
 // The forward runs on a thread rather than on the requesting fiber for
 // a hard reason, not a stylistic one: async fibers get 64 KB stacks, and

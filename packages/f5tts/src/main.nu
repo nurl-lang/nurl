@@ -2,9 +2,11 @@
 // NURL. CLI:
 //
 //   f5tts synth  --model NAME --vocoder NAME --voice DIR --text "..." -o out.wav
-//   f5tts serve  --model NAME --vocoder NAME [--addr H:P]
+//   f5tts serve  --model NAME --vocoder NAME [--addr H:P] [--token T] [--unload-after S]
 //   f5tts tokens <vocab.txt> <file>    one line of ids per line of the file
-//   f5tts chunks <file> --max N        the text split the way F5-TTS splits it
+//   f5tts chunks <file> [--max N]      the text split the way F5-TTS splits it
+//
+// `f5tts --help` lists every option.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

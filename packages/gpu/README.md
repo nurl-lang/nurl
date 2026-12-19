@@ -1,207 +1,227 @@
-# gpu — GPU compute for NURL
+# gpu
 
-A backend-neutral GPU compute interface for NURL, with **four backends: CUDA,
-CPU (runtime-compiled), static-kernel, and WebGPU**. You write a kernel in
-CUDA-C, and it runs on the GPU (NVRTC compiles it to PTX at runtime; the CUDA
-Driver API launches it — bound directly from pure NURL, no C bridge in the
-core runtime), on the CPU when no GPU is available, from a set of precompiled
-kernels linked into a sealed binary, or — in a browser/Deno wasm module — as
-**WGSL compute shaders on the browser GPU** (backend 3).
+A backend-neutral GPU compute interface for NURL: kernels written in CUDA-C
+run on CUDA, on the CPU, from a precompiled set linked into the binary, or
+as WGSL compute shaders on WebGPU.
 
-## WebGPU backend (backend 3) — the browser GPU
+**Status:** stable. **Requires:** NURL 0.91.0 or later.
 
-`( gpu_force_webgpu )` before `gpu_open` selects a WebGPU backend: a fixed
-set of WGSL kernels (`web/kernels_wgsl.js`) run through `navigator.gpu`
-driven by host imports the JS embedder implements (`web/webgpu.js`, works in
-a browser worker and in Deno). Device memory is a `GPUBuffer`; the one async
-op — `GPUBuffer.mapAsync` readback — is bridged with Asyncify so the
-synchronous NURL `gpu_download` returns data in wasm memory
-(`web/wgpu_asyncify.c` provides the unwind stack; build with wasmbuilder
-`--asyncify-imports env.wgpu_download`). A buffer's handle — the device
-pointer a program holds — is its id shifted up 32 bits, so a view
-(pointer plus a byte offset, as on every other backend) names the same
-buffer at that offset; each kernel argument reads and writes from its own.
+## Install
 
-Kernels are looked up by entry name — a checked gpukit kernel by its base
-name, the entry name without its `__gk<hash>` suffix — so the set must be
-exactly what the executor requests. For the onnx executor it is **checked
-against the executor itself**: each entry states the C parameter list it
-implements (`sig`) and the WGSL name of each buffer (`names`), and the
-bindings, uniform block and argument decoding are generated from that list;
-onnx's `tests/wgsl_census_test.nu` (no device) fails when the executor's
-kernel census holds a kernel the set lacks, a `sig` that differs from the
-recorded parameter list, buffer names that are not the bindings the kernel
-reads, two kernels under one base name, a parameter type the glue cannot
-marshal, or an entry the census no longer records. Only the WGSL bodies are
-written by hand. `gpu_open` probes the set's sentinel entry (`GPU_WGSL_SENTINEL`), never
-a real kernel name.
-
-Every WGSL kernel runs on a real WebGPU device through this host, against a
-JS reference of its CUDA-C (`./tests/webgpu_test.sh` — Deno, or headless
-Chrome via `tests/webgpu_chrome.mjs`, on the GPU or SwiftShader; skips
-without either). onnx's `tests/webgpu_test.sh` runs a whole model forward in
-wasm on it. This is what runs the YOLOE detector in the browser (see
-`packages/yoloe-demo`).
-
-## CPU backend (v0.2.0) — run with no GPU
-
-`gpu_open` selects CUDA when a device is present, and otherwise **falls back
-to the CPU backend** (`NURL_GPU=cpu` forces it). The CPU backend runs the
-*same* CUDA-C kernels: each is wrapped in a small CUDA-compatibility shim
-(`blockIdx` / `threadIdx` / `blockDim` / `gridDim` as thread-locals,
-`__global__` / `__device__` as no-op macros) plus a generated grid-loop entry
-point, compiled to a shared object by the system C++ compiler, `dlopen`'d, and
-run — with **OpenMP parallelising the grid across cores**. `gpu_launch`'s
-`void**` argument array is byte-for-byte what CUDA passes, so the neutral
-`Gpu` / `GpuKernel` / `GpuBuffer` surface is unchanged and every caller
-(`onnx`, `objdet`, `yoloe`) gets the fallback for free. The only host
-requirement is a **C++ compiler on `PATH`** — the CPU analogue of NVRTC.
-
-Verified identical results CPU vs GPU: the onnx tiny MLP matches the
-onnxruntime reference, and the full **267-node YOLOE-seg forward** gives the
-same detections on the CPU as on an RTX 4090.
-
-On a machine with **no NVIDIA driver at all**, the toolchain links small
-stub objects (`stdlib/{cuda,nvrtc}_stubs.o`) in place of `-lcuda` / `-lnvrtc`,
-so a `packages/gpu` program still **links and loads** and auto-falls-back to
-the CPU. Build a portable CPU-only binary even on a GPU host with
-`NURL_GPU_STUBS=1`.
-
-```
-gpu            # run the PoC demo on device 0
-gpu <ordinal>  # run on a specific device
+```toml
+[dependencies]
+gpu = "^0.19"
 ```
 
-```
-CUDA devices: 2
-Using device 0: NVIDIA GeForce RTX 4090
-
-[vadd] c[i] = a[i] + b[i]
-  OK — 1000000 elems, spot c[7]=21 (=3*7)
-
-[saxpy] y[i] = alpha*x[i] + y[i],  alpha=2.5
-  OK — verified vs CPU
-
-All GPU kernels verified. ✓
+```nurl
+$ `deps/gpu/src/gpu.nu`
 ```
 
-## Design — why it stays out of the core
-
-NURL's core (`runtime.c`) installs unchanged on machines with **no GPU**
-(e.g. a MILK-V Duo). So this package touches none of it:
-
-- The CUDA Driver API (`& \`cuda\``) and NVRTC (`& \`nvrtc\``) are bound
-  with **inline FFI declarations in `src/cuda.nu`** — the only file that
-  imports anything external.
-- The toolchain auto-links `-lcuda` / `-lnvrtc` **only when a program
-  actually references those symbols** (the same mechanism used for opus /
-  ALSA / SDL2). A GPU-less program never grows the dependency.
-- `libcuda` ships with the **NVIDIA driver** — no CUDA *toolkit* needed at
-  runtime. Runtime kernel compilation needs **NVRTC** (`libnvrtc`, from
-  the toolkit); a program that embeds pre-built PTX needs only the driver.
-
-The only core addition is four generic, dependency-free typed-buffer
-accessors in `runtime.c` (`nurl_peek_f32` / `nurl_poke_f32` / `_i32`) —
-4-byte-stride access to the `float32` / `int32` arrays that are the native
-GPU element layout (the stock 8-byte `nurl_peek`/`poke` can't address
-them). They ship to every target and require no GPU.
-
-## API (`src/gpu.nu`)
-
-Backend-neutral types — `Gpu`, `GpuKernel`, `GpuBuffer` — so a future
-backend (ROCm/HIP, OpenCL, a CPU fallback) slots in behind the same names.
-
-| function | purpose |
-|---|---|
-| `gpu_device_count → i` | number of CUDA devices |
-| `gpu_open i ordinal → Gpu` | init driver, bind device, retain the PRIMARY context (shared process-wide) |
-| `gpu_ok Gpu → b` / `gpu_name Gpu → s` | status / device name |
-| `gpu_compile Gpu s src s name → GpuKernel` | NVRTC compile + load `extern "C" __global__` entry (`raw`) |
-| `gpu_alloc Gpu i bytes → GpuBuffer` | device allocation |
-| `gpu_host_alloc i bytes → GpuHost` | zero-filled host staging buffer (+ bounds-checked `gpu_host_{set,get}_{f32,i32}`; `gpu_host_ptr` for the raw address, `raw`) |
-| `gpu_host_f32 GpuHost → (Slice f32)` / `gpu_host_u8 → (Slice u)` | the buffer as a checked view that lives no longer than it — the fast safe path |
-| `gpu_host_of_vec sink (Vec u) → GpuHost` | adopt a byte Vec as a host buffer, no copy |
-| `gpu_upload_host GpuBuffer GpuHost → i` / `gpu_download_host GpuHost GpuBuffer → i` | whole-buffer copies, safe: a host side of the wrong size is refused (-1) |
-| `gpu_upload_vec GpuBuffer (Vec u) → i` / `gpu_download_vec GpuBuffer → (Vec u)` | the same for a byte Vec |
-| `gpu_upload GpuBuffer *u host → i` | host → device from a raw address (the caller vouches it holds the buffer's size) |
-| `gpu_upload_batch Gpu g ( Vec GpuCopy ) items → i` | many host spans → many device buffers of `g` in ONE streamed pass through the pinned staging pair (a model's thousand tensors: PCIe-bound, not driver-bound); `GpuCopy { i dptr i host i bytes }`, `host` is the pointer as `# i` (`raw`) |
-| `gpu_download *u host GpuBuffer → i` | device → host |
-| `gpu_arg_buffer/_i32/_i64/_f32 → i` | encode one kernel argument |
-| `gpu_launch GpuKernel i grid i block (Vec i) args → i` | 1-D launch (`raw`) |
-| `gpu_grid i n i block → i` | ceil-div grid size |
-| `gpu_sync Gpu → i` | block until work completes |
-| `gpu_bind_thread Gpu → b` | make the device current on THIS thread (CUDA contexts are thread-local; no-op T elsewhere) |
-| `gpu_buffer_view Gpu g i dptr i bytes → GpuBuffer` | an unowned view of `g`'s device memory something else keeps alive (`raw`) |
-| `gpu_timer_new` / `gpu_graph_end` → `GpuTimer` / `GpuGraph` | CUDA events / executable graphs |
-| `gpu_free` / `gpu_kernel_free` / `gpu_host_free` / `gpu_timer_free` / `gpu_graph_free` / `gpu_close` | early release (optional) |
-
-What is `raw` (grammar §3.3e) trusts its caller for what the compiler
-cannot check — that kernel source is sound, that an address is live
-device memory of the size a kernel indexes — so only an `unsafe`
-function may call it: the one that compiled the kernel, allocated the
-buffers and checked the sizes. The handle structs are `raw` too: a
-`GpuBuffer` comes from `gpu_alloc`, never from a number. Everything else
-is safe to call, and `tests/holes_test.sh` holds the ways safe code
-used to reach memory it did not own.
-
-Nothing is released by hand. Every handle (`Gpu`, `GpuBuffer`,
-`GpuKernel`, `GpuHost`, `GpuTimer`, `GpuGraph`) is a small value struct
-whose raw fields (`. b dptr`, `. k func`, …) read for free and whose
-`own` field holds the resource: every copy of it — a struct field, a
-`Vec` element — is the same resource, and its LAST owner releases it
-exactly as the explicit free did (device memory freed, module unloaded,
-event / graph destroyed, the context's retain released). Each resource
-also holds its context, so a buffer may outlive the `Gpu` it came from.
+Most programs use the safe, checked-kernel layer of the `gpukit` package on
+top of this one. `nurlpkg install gpu` also installs the `gpu` demo
+program (`src/main.nu`), which compiles and checks two kernels on a device.
 
 ## Example
 
-```
-$ `gpu.nu`
+```nurl
+$ `stdlib/core/io.nu`
+$ `stdlib/core/vec.nu`
+$ `deps/gpu/src/gpu.nu`
 
-// unsafe: compiles one fixed kernel and launches it on buffers of n floats
+// unsafe: compiles a fixed kernel and launches it on buffers of n floats
 unsafe @ main → i {
-    : Gpu g ( gpu_open 0 )
+    : Gpu g ( gpu_open ( gpu_best_device ) )
+    ? ( gpu_ok g ) {} { ^ 1 }
     : GpuKernel k ( gpu_compile g
         `extern "C" __global__ void vadd(const float* a, const float* b, float* c, int n){
-             int i = blockIdx.x*blockDim.x + threadIdx.x; if (i<n) c[i]=a[i]+b[i]; }`
+             int i = blockIdx.x*blockDim.x + threadIdx.x; if (i < n) c[i] = a[i] + b[i]; }`
         `vadd` )
+    ? ( gpu_kernel_ok k ) {} { ^ 1 }
 
     : i n 1024
     : i bytes * n 4
-    : GpuHost ha ( gpu_host_alloc bytes )  // fill ha, hb through gpu_host_f32 ...
+    : GpuHost ha ( gpu_host_alloc bytes )
+    : GpuHost hb ( gpu_host_alloc bytes )
+    : GpuHost hc ( gpu_host_alloc bytes )
+    : ~ i j 0
+    ~ < j n {
+        ( gpu_host_set_f32 ha j # f j )
+        ( gpu_host_set_f32 hb j 2.0 )
+        = j + j 1
+    }
     : GpuBuffer da ( gpu_alloc g bytes )
-    ( gpu_upload_host da ha )  // ... db, dc likewise
+    : GpuBuffer db ( gpu_alloc g bytes )
+    : GpuBuffer dc ( gpu_alloc g bytes )
+    : i _ua ( gpu_upload_host da ha )
+    : i _ub ( gpu_upload_host db hb )
 
     : ( Vec i ) args ( vec_new [i] )
-    ( vec_push [i] args ( gpu_arg_buffer da ) )   // a, b, c, then:
+    ( vec_push [i] args ( gpu_arg_buffer da ) )
+    ( vec_push [i] args ( gpu_arg_buffer db ) )
+    ( vec_push [i] args ( gpu_arg_buffer dc ) )
     ( vec_push [i] args ( gpu_arg_i32 n ) )
-    ( gpu_launch k ( gpu_grid n 256 ) 256 args )
-    ( gpu_sync g )
-    ( gpu_download_host hc dc )
-    ^ 0                                    // everything above goes with its owner
+    : i _l ( gpu_launch k ( gpu_grid n 256 ) 256 args )
+    : i _s ( gpu_sync g )
+    : i _d ( gpu_download_host hc dc )
+    ( nurl_print ( nurl_str_float ( gpu_host_get_f32 hc 7 ) ) ) ( nurl_print `\n` )   // 9
+    ^ 0   // every handle above is released by its owner
 }
 ```
 
-## Kernel-argument ABI
+## Backends
 
-`gpu_launch` takes a `Vec i` of arguments built with the `gpu_arg_*`
-encoders. Each encodes one value into an `i64` cell; `gpu_launch` builds
-the `void**` array CUDA's `cuLaunchKernel` expects, pointing each entry at
-its cell. CUDA reads `sizeof(param)` bytes, so a 4-byte `int`/`float` in
-the low bytes of an 8-byte cell is correct on little-endian. **A `float`
-scalar must go through `gpu_arg_f32`** (it stores the 32-bit IEEE-754
-pattern); passing a raw double would mis-encode it.
+```mermaid
+flowchart TD
+    O["gpu_open"] --> W{"gpu_force_webgpu or NURL_GPU=webgpu"}
+    W -->|yes| B3["WebGPU (3)"]
+    W -->|no| S{"gpu_force_static or NURL_GPU=static"}
+    S -->|yes| B2["static (2)"]
+    S -->|no| C{"NURL_GPU=cpu"}
+    C -->|yes| B1["CPU (1)"]
+    C -->|no| D{"CUDA device, context and NVRTC"}
+    D -->|yes| B0["CUDA (0)"]
+    D -->|no| B1
+```
 
-## Requirements
+One backend serves the whole process; `gpu_backend` reports it and
+`gpu_is_cpu` is true for every backend but CUDA.
 
-- NVIDIA driver (`libcuda.so`) — for any GPU work.
-- NVRTC (`libnvrtc.so`, CUDA toolkit) — for `gpu_compile`. Embed PTX to
-  avoid it.
-- Tested against CUDA 13 driver / CUDA 12 toolkit on GTX 970 + RTX 4090.
+**CUDA (0).** Kernels are compiled at run time by NVRTC to a
+device-specific CUBIN (PTX when that fails) and run through the CUDA Driver
+API, bound from NURL in `src/cuda.nu`. A device without NVRTC selects the
+CPU backend with a message, unless `NURL_GPU=cuda` insists on CUDA.
 
-## Status & roadmap
+**CPU (1).** The same CUDA-C kernels run on the host: each is wrapped in a
+compatibility shim (`blockIdx`, `threadIdx`, `blockDim`, `gridDim` as
+thread-locals; `__global__` and `__device__` as no-op macros) and a
+generated grid loop, compiled to a shared object by the host C++ compiler
+(`$CXX`, else `c++`; `clang++` on Windows), loaded with `dlopen` and run
+with OpenMP across cores. A kernel that uses `__shared__` and
+`__syncthreads()` runs each block's threads as fibers on one host thread.
+`expf`, `logf`, `powf`, `sinf`, `cosf`, `tanhf`, `erff`, `log1pf` and
+their relatives come from a deterministic implementation in double
+precision, so a kernel gives the same bits on every host.
 
-v0.1.0 is a PoC: 1-D launches, synchronous execution, f32/i32/pointer
-arguments. Not yet: streams/async, multi-dimensional grids beyond x,
-shared-memory configuration, a second backend. The interface is shaped to
-add them without breaking callers.
+**Static (2).** Precompiled kernels linked into the binary (a generated
+`kernels_static.c`; the `onnx` package's `tools/gen_static_kernels.nu`
+writes one), for wasm builds and sealed binaries with no compiler and no
+CUDA. `gpu_compile` looks a kernel up by name.
+
+**WebGPU (3).** In a wasm module, a fixed set of WGSL kernels
+(`web/kernels_wgsl.js`) runs through `navigator.gpu`, driven by host
+imports the JavaScript embedder implements (`web/webgpu.js`, for a browser
+worker or Deno). Device memory is a `GPUBuffer`; a buffer's handle is its
+id shifted up 32 bits, so a view (handle plus byte offset) names the same
+buffer at that offset. The readback (`mapAsync`) is bridged with Asyncify
+so `gpu_download` is synchronous: build with `--asyncify-imports
+env.wgpu_download` (`web/wgpu_asyncify.c` provides the unwind stack).
+Kernels are looked up by entry name (a `gpukit` checked kernel by its name
+without the `__gk<hash>` suffix), and `gpu_open` probes the set's sentinel
+entry `GPU_WGSL_SENTINEL`. Each entry states the C parameter list it
+implements (`sig`) and its buffers' WGSL names (`names`); the bindings and
+argument decoding are generated from them, and the `onnx` package's
+`tests/wgsl_census_test.nu` checks the set against that executor's kernel
+census.
+
+**Linking.** `nurl.sh` links `-lcuda` / `-lnvrtc` only when a program
+references those symbols. Where libcuda or libnvrtc is absent, it links
+`stdlib/cuda_stubs.o` / `stdlib/nvrtc_stubs.o` instead, whose functions
+all fail, so the program links, loads and runs on the CPU backend.
+`NURL_GPU_STUBS=1` links the stubs on any host, for a CPU-only binary.
+libcuda ships with the NVIDIA driver; NVRTC (`libnvrtc`) comes with the
+CUDA toolkit.
+
+## API
+
+`src/gpu.nu`. Functions marked `raw` trust their caller for what the
+compiler cannot check (kernel source is sound, an address is live device
+memory of the size a kernel indexes), so only an `unsafe` function may call
+them. `Gpu`, `GpuKernel`, `GpuBuffer`, `GpuTimer`, `GpuGraph` and `GpuCopy`
+are `raw` structs: a `GpuBuffer` comes from `gpu_alloc`, never from a
+number. Everything else is safe to call.
+
+| function | purpose |
+|---|---|
+| `gpu_device_count → i` | CUDA devices visible to the process |
+| `gpu_best_device → i` | `$NURL_GPU_DEVICE`, else the device with the highest compute capability (ties by memory) |
+| `gpu_open ordinal → Gpu` | open a device (or the backend chosen above) and retain its primary context |
+| `gpu_ok` / `gpu_name` / `gpu_sm_count` / `gpu_compute_cap` / `gpu_mem_free` / `gpu_mem_total` | status and device facts (0 where a backend has none) |
+| `gpu_backend` / `gpu_is_cpu` / `gpu_force_static` / `gpu_force_webgpu` | the backend |
+| `gpu_compile g src name → GpuKernel` (`raw`) | compile and load an `extern "C" __global__` entry; `gpu_kernel_ok` is false on an error (logged on stderr) |
+| `gpu_alloc g bytes → GpuBuffer` | device memory (`dptr` 0 when the allocation failed) |
+| `gpu_buffer_sub b off bytes` | a view of part of `b` that keeps `b`'s memory alive |
+| `gpu_buffer_view g dptr bytes` (`raw`) | an unowned view of memory something else keeps alive |
+| `gpu_host_alloc bytes → GpuHost` | zeroed host memory; `gpu_host_set_f32` / `get_f32` / `set_i32` / `get_i32` are bounds-checked |
+| `gpu_host_f32` / `gpu_host_u8` | the host buffer as a checked `Slice` view |
+| `gpu_host_of_vec v` / `gpu_host_fill_f32 n fill` | a host buffer from a byte `Vec` (no copy), or filled by a closure |
+| `gpu_upload_host` / `gpu_download_host` | whole-buffer copies; a host buffer of another size is refused (-1) |
+| `gpu_upload_vec` / `gpu_download_vec` / `gpu_upload_bytes` | the same from a byte `Vec` or a checked view |
+| `gpu_upload_views g dsts srcs` | many views into many buffers in one staged pass |
+| `gpu_upload_batch g items` (`raw`) | many host spans (`GpuCopy { dptr host bytes }`) into buffers of `g` in one pass through the pinned staging pair; `gpu_staging_free` releases the pair |
+| `gpu_upload dst host` / `gpu_download host src` | copies from or to a raw address |
+| `gpu_dtod dst src` (`raw`) | device to device, peer to peer across devices |
+| `gpu_host_register p bytes` / `gpu_host_unregister p` | page-lock one host range (a mapped file) for direct DMA |
+| `gpu_arg_buffer` / `gpu_arg_i32` / `gpu_arg_i64` / `gpu_arg_f32` | encode one kernel argument |
+| `gpu_launch k grid block args → i` (`raw`) | a 1-D launch of `grid` blocks of `block` threads |
+| `gpu_grid n block → i` | ceil(n / block) |
+| `gpu_sync g → i` | wait for submitted work (0 on success) |
+| `gpu_bind_thread g → b` | make the CUDA context current on the calling thread (contexts are thread-local) |
+| `gpu_timer_new` / `gpu_timer_mark` / `gpu_timer_ns` | CUDA events; 0 on other backends |
+| `gpu_graph_begin` / `gpu_graph_end` / `gpu_graph_launch` | capture launches into a CUDA graph and replay them with one call; CUDA only |
+| `gpu_close` / `gpu_free` / `gpu_kernel_free` / `gpu_host_free` / `gpu_timer_free` / `gpu_graph_free` | early release (optional) |
+
+Results are 0 on success unless stated. Every handle is a small value
+struct whose raw fields (`. b dptr`, `. k func`) can be read freely and
+whose `own` field holds the resource: every copy is the same resource, and
+its last owner releases it (device memory freed, module unloaded, event or
+graph destroyed, context retain released). Each resource also holds its
+context, so a buffer may outlive the `Gpu` it came from.
+
+**Kernel arguments.** `gpu_launch` takes a `Vec i` built with the
+`gpu_arg_*` encoders, one value per `i64` cell, and passes CUDA the
+`void**` array pointing at the cells; the CPU backend receives the same
+array. A `float` parameter must be encoded with `gpu_arg_f32`, which
+stores its 32-bit IEEE-754 pattern.
+
+## Kernel cache
+
+Compiled kernels are cached on disk, keyed by the BLAKE3 hash of the
+source and the target: `cuda-sm<cc>-<hash>.cubin` (or `.ptx`) for a CUDA
+device of compute capability `cc`, `cpu-<hash>.so` (`.dll` on Windows) for
+the CPU backend, whose key includes the compiler flags. The directory is
+`$NURL_GPU_CACHE`, else `$XDG_CACHE_HOME/nurl-gpu`, else
+`~/.cache/nurl-gpu` (`%LOCALAPPDATA%\nurl-gpu` on Windows for the CPU
+backend). Entries are written to a temporary file and renamed, so
+concurrent processes are safe.
+
+## Environment
+
+| variable | effect |
+|---|---|
+| `NURL_GPU` | `cpu`, `cuda`, `static` or `webgpu` forces a backend |
+| `NURL_GPU_DEVICE` | the ordinal `gpu_best_device` returns |
+| `NURL_GPU_CACHE` | the kernel cache directory; `off` disables the cache |
+| `NURL_GPU_DUMP` | a directory: every CUDA kernel's source is written there as `<name>.<hash>.cu` |
+| `CXX` | the CPU backend's C++ compiler |
+| `NURL_GPU_STUBS` | at link time (`nurl.sh`): link the CUDA stubs even where libcuda exists |
+
+## Limits
+
+- Launches are 1-D (`grid` × `block` along x).
+- Timers and graphs exist only on CUDA.
+- The CPU backend needs a C++ compiler on `PATH` at run time (cached
+  objects are reused).
+- The WebGPU and static backends run only the kernels in their sets.
+
+## Tests
+
+- `tests/gpu_test.nu`: argument encoding, grid arithmetic, the backend
+  choice, the deterministic math checksums on the CPU backend, and
+  checks on a CUDA device, which skip without one.
+- `tests/holes_test.sh`: each `tests/holes/*.nu` is safe code reaching for
+  memory it does not own through the package; each must be refused by the
+  compiler, or, where marked `// RUNS:`, stop with a bounds panic.
+- `tests/webgpu_test.sh`: every WGSL kernel on a real WebGPU device (Deno,
+  or headless Chrome through `tests/webgpu_chrome.mjs`, on a GPU or
+  SwiftShader) against a JavaScript reference of its CUDA-C; skips without
+  either.

@@ -1,8 +1,8 @@
 // packages/embed — the embedding server. CLI:
 //
 //   embed serve <model-dir> [--addr HOST:PORT] [--token T] [--maxseq N] [--unload-after S]
-//                           [--pool cls|mean] [--no-normalize]
-//   embed text  <model-dir> <text…>        one-shot: print the vector (CSV)
+//                           [--pool cls|mean] [--no-normalize] [--gpu N]
+//   embed text  <model-dir> <text> [flags]  one text: print the vector (CSV)
 //
 // A model directory is the Hugging Face layout: config.json +
 // tokenizer.json + model.safetensors (f32). BGE-M3 works as-is; any

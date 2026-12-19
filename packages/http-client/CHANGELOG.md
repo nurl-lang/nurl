@@ -1,22 +1,23 @@
 # Changelog
 
+## [0.3.9] — 2026-12-19
+
+Requires NURL 0.83.0 (std/net's `NetDialer`: `net_dial`, std/net_sim.nu's `netsim_dialer`; stdlib/ext/http_pure.nu's `hp_conn_open_with`).
+
+### Added
+
+- `http_client_set_dialer c d` — origins are reached through a std/net `NetDialer`: the kernel's (the default) or a node of a simulated network (`netsim_dialer net node`), so the same client runs over the simulated wire unchanged (AGORA-249). `https` too: the handshake runs over the dialed connection (AGORA-250, AGORA-289), offering HTTP/1.1 there (HTTP/2's reader polls a socket handle); HTTP/3 is not tried through another dialer, never a quiet detour over the real network. (Listed under an undated 0.3.7 heading before.)
+
+### Changed
+
+- The plaintext transport underneath (http_pure's `HttpConn`) is a std/net `TcpConn` instead of a raw runtime socket handle. Measured on keep-alive GETs to a local hyper server: callgrind +144 instructions per request (+0.35 %, the std/net dispatch and the runtime's ownership check visiting the new handle fields), the same syscalls and allocations; wall clock within this VM's noise (median of 6: 21.5k → 21.9k requests/s). (Listed under an undated 0.3.7 heading before.)
+- README.md follows the package documentation skeleton: status, the minimum NURL, the dependency line, a compiling example, the defaults, `http_client_set_follow` and the cookie-jar accessors, the error variants, limits and the tests. The paragraph saying the standard library had no HTTP/3 client is removed (the client uses `stdlib/ext/http3_client.nu`). No code changed.
+
 ## [0.3.8] — 2026-11-19
 
 ### Changed
 
 - The response decoder every transport shares takes the response over (`sink`): it frees and replaces the body of a value it was only lent, which a NURL that refuses an owning value stored into a by-value parameter's field (AGORA-643, NURL 0.92) no longer compiles. No caller changes; the client tests pass unchanged.
-
-## [0.3.7] — unreleased
-
-Requires the NURL with std/net's `NetDialer` (`net_dial`, std/net_sim.nu's `netsim_dialer`) and stdlib/ext/http_pure.nu's `hp_conn_open_with`.
-
-### Added
-
-- `http_client_set_dialer c d` — origins are reached through a std/net `NetDialer`: the kernel's (the default) or a node of a simulated network (`netsim_dialer net node`), so the same client runs over the simulated wire unchanged (agora #249). `https` too: the handshake runs over the dialed connection (agora #250, #289), offering HTTP/1.1 there (HTTP/2's reader polls a socket handle); HTTP/3 is not tried through another dialer, never a quiet detour over the real network.
-
-### Changed
-
-- The plaintext transport underneath (http_pure's `HttpConn`) is a std/net `TcpConn` instead of a raw runtime socket handle. Measured on keep-alive GETs to a local hyper server: callgrind +144 instructions per request (+0.35 %, the std/net dispatch and the runtime's ownership check visiting the new handle fields), the same syscalls and allocations; wall clock within this VM's noise (median of 6: 21.5k → 21.9k requests/s).
 
 ## [0.3.6] — 2026-10-23
 

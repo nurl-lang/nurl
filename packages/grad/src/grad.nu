@@ -23,10 +23,9 @@
 // the optimizer) survive, intermediates are freed, the arena keeps its
 // capacity.
 //
-// M1 scope (CPU): elementwise ops + all-axes reductions. Binary ops require
-// EQUAL shapes (broadcast backward is M2, with its own oracle); scalar
-// variants g_adds/g_muls cover the mixed case. A shape mismatch POISONS the
-// tape (tape_ok → F, ops keep returning without touching memory) rather than
+// Binary ops broadcast numpy-style (the backward sums over the broadcast
+// axes); g_adds/g_muls take a scalar. A shape mismatch POISONS the tape
+// (tape_ok → F, ops keep returning without touching memory) rather than
 // half-computing.
 //
 // Verification: tests/grad_test.nu checks every backward rule two independent
@@ -294,7 +293,7 @@ $ `deps/tensor/src/ops.nu`
     ^ ( _tf . p data 0 )
 }
 
-// ── ops: binary (equal shapes) ───────────────────────────────────────
+// ── ops: binary (numpy broadcasting) ───────────────────────────────────────
 
 @ _g_binop inout GTape tp GVar a GVar b i op → GVar {
     ? == . tp ok 1 {} { ^ @ GVar { -1 } }

@@ -23,8 +23,8 @@
 //     HOST with the same expressions opt.nu uses and shipped to the kernel.
 //   * exp/log-based unaries (sigmoid, tanh, exp, log, softmax) mirror the
 //     CPU FORMULAS exactly, but the device's exp()/log() are CUDA libm: on
-//     the gpu package's CPU backend they are glibc and the results are
-//     bit-identical; on real CUDA hardware they can differ by a few ulp.
+//     the gpu package's CPU backend the results are bit-identical; on real
+//     CUDA hardware they can differ by a few ulp.
 //     Everything else — relu, +, −, ×, ÷, sqrt, matmul/bmm, sum/mean, data
 //     movement, SGD/Adam — is bit-exact on BOTH backends. An MLP/AE
 //     workload (relu + linear + mse + Adam) is therefore bit-exact
@@ -533,7 +533,8 @@ $ `stdlib/core/slice.nu`
 }
 
 // As gput_capture, but the DEVICE replay runs in the given element dtype
-// (0 GK_F64 · 1 GK_F32). The CPU tape stays f64: an f32 program halves
+// (0 GK_F64 · 1 GK_F32 · 2 mixed: f32 storage, f64 accumulation). The CPU
+// tape stays f64: an f32 program halves
 // device memory and runs f32 ALUs, at float32 precision (the parity test
 // bounds the gap ~1e-5 rel; it is NOT bit-equal to the tape like f64 is).
 @ gput_capture_dt GpuKit kit GTape tp GVar loss i dtype → GProg {

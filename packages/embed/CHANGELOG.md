@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.6] — 2026-12-19
+
+Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0).
+
+### Changed
+
+- README.md follows the package documentation skeleton: install lines, a compiling library example, the CLI flags with their defaults, the HTTP API with every `/health` field, and the library API; measurement tables and the container comparison removed. `--no-normalize` is documented as affecting `embed text` only (the server's per-request `normalize` defaults to true).
+- Header comments of `src/main.nu`, `src/serve.nu` and `src/model.nu` list the current flags and the `embed_serve` signature. No code changed.
+
 ## [0.6.5] — 2026-12-07
 
 ### Changed

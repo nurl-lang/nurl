@@ -1,11 +1,10 @@
 // packages/gpu/src/gpu.nu — backend-neutral GPU compute interface.
 //
-// v0.1.0 ships ONE backend: CUDA (src/cuda.nu). This file is the surface
-// a program codes against — Gpu / GpuKernel / GpuBuffer plus open / compile
-// / alloc / upload / download / launch / sync. The CUDA specifics (driver
-// handles, NVRTC, the void** kernel-param ABI) stay in cuda.nu so a second
-// backend (ROCm/HIP, OpenCL, a CPU fallback) can slot in behind the same
-// names without touching callers.
+// This file is the surface a program codes against — Gpu / GpuKernel /
+// GpuBuffer plus open / compile / alloc / upload / download / launch /
+// sync — over four backends: CUDA (src/cuda.nu), CPU (src/cpu.nu), static
+// (precompiled kernels linked into the binary) and WebGPU (WGSL kernels
+// through a JS host). One backend serves the process; gpu_open picks it.
 //
 // Handles are small value structs: the opaque i64 device handles are
 // plain fields (read them freely — `. b dptr` costs nothing), and each
@@ -238,10 +237,6 @@ raw @ __gpu_res Gpu g i kind i h → ?GpuRes {
     ^ ( cuda_device_count )
 }
 
-// Initialise the driver, bind device `ordinal`, and create a context — or, if
-// no CUDA device is available (or NURL_GPU=cpu), select the CPU backend. The
-// returned Gpu is "ok" (ctx != 0) for either backend; a CPU Gpu carries
-// dev = -2, ctx = 1 as its marker.
 // Which device to open when the caller does not care: $NURL_GPU_DEVICE
 // (an ordinal), else the best one — highest compute capability, ties
 // broken by memory. A box with an old card beside a new one would
@@ -292,6 +287,11 @@ raw @ __gpu_noctx i ordinal i dev i ctx → Gpu {
     ^ @ Gpu { ordinal dev ctx @ ?GpuCtx { T @ GpuCtx { ( arc_new [GpuCtxImpl] @ GpuCtxImpl { dev - 0 dev ( string_new ) 0 } ) } } }
 }
 
+// Initialise the driver, bind device `ordinal`, and retain its primary
+// context — or select another backend: WebGPU or static when forced, the
+// CPU backend under NURL_GPU=cpu, without a CUDA device, or without NVRTC
+// (unless NURL_GPU=cuda). The returned Gpu is "ok" (ctx != 0) on every
+// backend; a CPU Gpu carries dev = -2, ctx = 1 as its marker.
 unsafe @ gpu_open i ordinal → Gpu {
     ? ( __force_webgpu ) {
         // probe: the WGSL set's sentinel entry compiles to a pipeline (>0)
@@ -504,9 +504,6 @@ unsafe @ gpu_graph_launch Gpu g GpuGraph x → i {
 
 // ── kernels ───────────────────────────────────────────────────────
 
-// Compile CUDA-C `src` at runtime (NVRTC) and load entry point `name`.
-// The kernel must be declared `extern "C" __global__`. Returns a
-// GpuKernel with func == 0 on a compile/load error (log on stderr).
 // ── Persistent kernel cache ─────────────────────────────────────────
 //
 // NVRTC (and the CPU backend's C++ compiler) turn a kernel source into
@@ -517,8 +514,9 @@ unsafe @ gpu_graph_launch Gpu g GpuGraph x → i {
 // keyed by the source's BLAKE3 hash:
 //
 //   $NURL_GPU_CACHE, else $XDG_CACHE_HOME/nurl-gpu, else ~/.cache/nurl-gpu
-//     cuda-<hash>.ptx       NVRTC output
-//     cpu-<hash>.so         host shared object
+//     cuda-sm<cc>-<hash>.cubin   NVRTC output for compute capability cc
+//     cuda-sm<cc>-<hash>.ptx     the PTX, when the CUBIN compile failed
+//     cpu-<hash>.so              host shared object (src/cpu.nu)
 //
 // The key is the hash of the SOURCE **and the target**, so an edited
 // kernel simply misses and recompiles, and a PTX built for one GPU is
@@ -599,6 +597,11 @@ unsafe @ gpu_graph_launch Gpu g GpuGraph x → i {
     }
 }
 
+// Compile CUDA-C `src` at runtime (NVRTC on CUDA, the host C++ compiler on
+// the CPU backend; a lookup by name on the static and WebGPU backends) and
+// load entry point `name`. The kernel must be declared
+// `extern "C" __global__`. Returns a GpuKernel with func == 0 on a
+// compile/load error (log on stderr).
 raw @ gpu_compile Gpu g s src s name → GpuKernel {
     ? == __gpu_backend 3 {
         : i pid ( wgpu_pipeline name )

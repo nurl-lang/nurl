@@ -34,7 +34,7 @@
 // quantisation buys is a forward that stops compiling kernels and
 // allocating device memory after the first few requests. On the CPU
 // backend (or a head width the fused kernel refuses) each text runs
-// alone through the composed path, exactly as before.
+// alone through the composed path.
 //
 // Numerics are true float32 on the device. Verified against
 // sentence-transformers (BGE-M3): cosine ≥ 0.9999 on a multilingual
@@ -1065,7 +1065,7 @@ $ `stdlib/std/thread.nu`
 // padded length is its LONGEST member's bucket, so the sort is what
 // keeps short texts from being padded out to a long stranger's length —
 // and each chunk is one batched forward (__em_fwd_batch). Everywhere
-// else each text runs alone on the composed path, as it always has.
+// else each text runs alone on the composed path.
 //
 // The CUDA context is thread-local and this may be called from a
 // server's worker rather than the thread that opened the model, so the

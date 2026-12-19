@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.6] — 2026-12-19
+
+Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0).
+
+### Changed
+
+- README.md follows the package documentation skeleton: a compiling SGD example, the source files, the whole API of the tape, the optimizers, the GPU replay (with its f32 and mixed modes and the optimizer-state transfers), fusion and the C emitter, the two bit-exactness tiers, limits and every test; the milestone history, the "demo ladder", benchmark figures and measured error values removed. Header comments of `src/grad.nu` (binary ops broadcast), `src/gput.nu` (dtype 2, the CPU backend's transcendentals) and `src/emitc.nu` match the code. No code changed.
+
 ## [0.13.5] — 2026-12-07
 
 ### Changed

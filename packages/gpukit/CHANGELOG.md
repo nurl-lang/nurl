@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.4] — 2026-12-19
+
+Requires NURL 0.91.0, through the `gpu` 0.19.3 dependency (`nurl-version` said 0.73.0).
+
+### Changed
+
+- README.md follows the package documentation skeleton: a compiling example of a checked kernel from safe code, the source files, the kit API, the bindings, the device-resident buffers, the whole `gkd_*` library by family, the pool and its bound, profiling, numerics, the tensor-core intrinsics of checked kernels, the environment, limits and every test program; the before/after timing tables, check counts and comparisons with other packages removed. No code changed.
+
 ## [0.13.3] — 2026-12-18
 
 Requires NURL 0.73.0 and gpu 0.19.3.
