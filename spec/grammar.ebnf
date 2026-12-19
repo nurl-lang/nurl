@@ -46,10 +46,10 @@ program = decl* EOF ;
    top-level name is visible from every file.
 
    Strict mode covers @-functions, structs, enums, enum variants and
-   global `:` constants. `pub` on a trait, an impl method or an FFI
-   declaration is accepted and has no cross-file effect (trait methods
-   dispatch by type-mangled name; FFI symbols are resolved by the
-   linker). docs/spec.md §3.3.
+   global `:` constants. `pub` on a trait, impl or FFI declaration is
+   accepted and has no cross-file effect (trait methods dispatch by
+   type-mangled name; FFI symbols are resolved by the linker); a method
+   inside an impl body takes no `pub`. docs/spec.md §3.3.
 
    `import_decl` takes no `pub`: an import defines no symbol of its own,
    and `pub` on one is a diagnostic. *)

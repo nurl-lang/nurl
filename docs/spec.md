@@ -328,10 +328,11 @@ its definition ('pub @ name ...'). Defined in 'Y'
 
 (`private type`, `private global`, … for the other kinds.)
 
-`pub` on a **trait, an impl method or an FFI** declaration is accepted and
-has no cross-file effect: a trait method is dispatched by its
-type-mangled name (§4.9), so a trait or impl has no name to gate, and an
-FFI symbol is resolved by the linker across the whole program.
+`pub` on a **trait, impl or FFI** declaration is accepted and has no
+cross-file effect: a trait method is dispatched by its type-mangled name
+(§4.9), so a trait or impl has no name to gate, and an FFI symbol is
+resolved by the linker across the whole program. A method inside an impl
+body takes no `pub` (it is a diagnostic there).
 
 ### 3.3b `simd` CPU dispatch
 
