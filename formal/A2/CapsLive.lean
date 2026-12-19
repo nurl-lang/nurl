@@ -67,6 +67,7 @@ theorem RhsT.liveBack {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : 
   | @moveUp y Ey _ _ _ hy => exact (LiveBack.kill Γ .replace false _).setDead _ _ rfl
   | pop _ _ _ _ _ => exact LiveBack.kill Γ _ _ _
   | remove _ _ _ _ _ _ _ => exact LiveBack.kill Γ _ _ _
+  | @splitOff y i E t hy hl ht hcan hyF hds hi_expr hof => exact LiveBack.kill Γ .drop t.holdsView y
   | pair hy _ hpa1 hz _ hpa2 _ => exact hpa1.liveBack.trans hpa2.liveBack
   | inl hy _ hpa _ => exact hpa.liveBack
   | inr hy _ hpa _ => exact hpa.liveBack
