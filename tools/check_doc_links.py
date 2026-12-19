@@ -27,6 +27,7 @@ Needs markdown-it-py:
 Exit 0 when every link resolves; 1 when a link is broken or a FILE cannot
 be read (each listed as file:line); 2 when markdown-it-py is missing.
 """
+import html
 import os
 import re
 import subprocess
@@ -43,9 +44,13 @@ except ImportError:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MD = MarkdownIt('commonmark').enable('table').enable('strikethrough')
-HREF = re.compile(r'''<a\s[^>]*?\bhref\s*=\s*["']([^"']+)["']''', re.I)
+HREF = re.compile(r'''<a\s[^>]*?\bhref\s*=\s*["']([^"']+)["']''', re.I | re.S)
 HREF_ATTR = re.compile(r'''\bhref\s*=\s*["']([^"']+)["']''')
-JSX_TAG = re.compile(r'^\s*</?[A-Z][\w.]*')
+JSX_TAG = re.compile(r'</?[A-Z][\w.]*(?:\s(?:[^<>{}]|\{[^{}]*\}|\{\{[^{}]*\}\})*?)?/?>|</>|<>')
+JSX_OPEN = re.compile(r'</?[A-Z][\w.]*(?:\s|$)')
+FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+HTML_COMMENT = re.compile(r'<!--.*?-->', re.S)
+EXPLICIT_ID = re.compile(r'\s*(?:\{#([^}]+)\}|\[#([^\]]+)\])\s*$')
 IMPORT = re.compile(r'^\s*(import|export)\s')
 ANCHOR = re.compile(r'''<[a-z][^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']''', re.I)
 
@@ -69,15 +74,31 @@ def slugify(text):
 
 
 def heading_text(inline):
+    """(text, explicit id or None) of a heading's inline content.
+
+    An explicit id is a trailing `{#id}` (or Fumadocs' `[#id]`) in the
+    heading's last text node; code-span text is never read as one.
+    """
+    kids = [c for c in inline.children or []]
+    explicit = None
+    if kids and kids[-1].type == 'text':
+        m = EXPLICIT_ID.search(kids[-1].content)
+        if m:
+            explicit = m.group(1) or m.group(2)
     parts = []
-    for c in inline.children or []:
-        if c.type in ('text', 'code_inline'):
+    for i, c in enumerate(kids):
+        if c.type == 'text':
+            text = c.content
+            if explicit is not None and i == len(kids) - 1:
+                text = EXPLICIT_ID.sub('', text)
+            parts.append(text)
+        elif c.type == 'code_inline':
             parts.append(c.content)
         elif c.type in ('softbreak', 'hardbreak'):
             parts.append(' ')
         elif c.type == 'image':
             parts.append(''.join(x.content for x in c.children or []))
-    return ''.join(parts)
+    return ''.join(parts), explicit
 
 
 _parsed = {}
@@ -86,27 +107,57 @@ _parsed = {}
 def mdx_to_markdown(text):
     """An MDX page as the Markdown inside it.
 
-    The front matter, import/export lines and the lines of JSX component
-    tags are blanked, line numbers kept, so the Markdown a component wraps
-    parses as Markdown. An href on a blanked tag is kept as an anchor.
+    The front matter, import/export lines and JSX component tags are
+    blanked (line numbers kept): a tag's own syntax goes, the Markdown
+    beside or between tags stays, and nothing inside a fenced code block
+    is touched. An href on a removed tag is kept as an HTML anchor.
     """
     out = []
     lines = text.split('\n')
     in_front = bool(lines) and lines[0].strip() == '---'
-    in_tag = False
+    fence = None
+    open_tag = None  # text of a JSX tag still open across lines
+    open_lines = 0
     for i, line in enumerate(lines):
         if in_front:
             out.append('')
             if i > 0 and line.strip() == '---':
                 in_front = False
             continue
-        starts_tag = bool(JSX_TAG.match(line))
-        if in_tag or starts_tag or IMPORT.match(line):
-            out.append(' '.join(f'<a href="{h}"></a>' for h in HREF_ATTR.findall(line)))
-            if in_tag or starts_tag:
-                in_tag = not line.rstrip().endswith('>')
-            continue
-        out.append(line)
+        if open_tag is None:
+            f = FENCE.match(line)
+            if fence is None and f:
+                fence = f.group(1)
+                out.append(line)
+                continue
+            if fence is not None:
+                if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) \
+                        and not line.strip()[len(f.group(1)):].strip():
+                    fence = None
+                out.append(line)
+                continue
+            if IMPORT.match(line):
+                out.append('')
+                continue
+        rest = line if open_tag is None else open_tag + '\n' + line
+        kept = []
+        pos = 0
+        open_tag = None
+        removed = []
+        for m in JSX_TAG.finditer(rest):
+            kept.append(rest[pos:m.start()])
+            removed.append(m.group(0))
+            pos = m.end()
+        tail = rest[pos:]
+        start = JSX_OPEN.search(tail)
+        open_lines = open_lines + 1 if start else 0
+        if start and open_lines <= 30:
+            open_tag = tail[start.start():]
+            tail = tail[:start.start()]
+        kept.append(tail)
+        anchors = ''.join(f'<a href="{h}"></a>'
+                          for tag in removed for h in HREF_ATTR.findall(tag))
+        out.append((''.join(kept).split('\n')[-1]) + anchors)
     return '\n'.join(out)
 
 
@@ -118,6 +169,13 @@ def parse(path):
             text = mdx_to_markdown(text)
         _parsed[path] = MD.parse(text)
     return _parsed[path]
+
+
+def html_attrs(regex, text):
+    """(newline offset, decoded value) of each attribute match, comments skipped."""
+    text = HTML_COMMENT.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
+    for m in regex.finditer(text):
+        yield text.count('\n', 0, m.start()), html.unescape(m.group(1))
 
 
 _anchor_cache = {}
@@ -132,25 +190,25 @@ def anchors_of(path):
     except (OSError, UnicodeDecodeError):
         _anchor_cache[path] = found
         return found
-    for i, tok in enumerate(tokens):
+    for tok in tokens:
         if tok.type == 'html_block':
-            found.update(ANCHOR.findall(tok.content))
+            found.update(v for _, v in html_attrs(ANCHOR, tok.content))
         elif tok.type == 'inline':
             for c in tok.children or []:
                 if c.type == 'html_inline':
-                    found.update(ANCHOR.findall(c.content))
-        if tok.type == 'heading_open':
-            text = heading_text(tokens[i + 1])
-            m = re.search(r'\s*(?:\{#([^}]+)\}|\[#([^\]]+)\])\s*$', text)
-            if m:
-                found.add(m.group(1) or m.group(2))
-                text = text[:m.start()]
-            base = slugify(text)
-            cand, n = base, 0
-            while cand in found:
-                n += 1
-                cand = f'{base}-{n}'
-            found.add(cand)
+                    found.update(v for _, v in html_attrs(ANCHOR, c.content))
+    for i, tok in enumerate(tokens):
+        if tok.type != 'heading_open':
+            continue
+        text, explicit = heading_text(tokens[i + 1])
+        if explicit:
+            found.add(explicit)
+        base = slugify(text)
+        cand, n = base, 0
+        while cand in found:
+            n += 1
+            cand = f'{base}-{n}'
+        found.add(cand)
     _anchor_cache[path] = found
     return found
 
@@ -160,9 +218,8 @@ def targets(tokens):
     for tok in tokens:
         line = (tok.map[0] + 1) if tok.map else 0
         if tok.type == 'html_block':
-            for k, text in enumerate(tok.content.split('\n')):
-                for t in HREF.findall(text):
-                    yield line + k, t
+            for k, t in html_attrs(HREF, tok.content):
+                yield line + k, t
         if tok.type != 'inline':
             continue
         offset = 0
@@ -174,8 +231,8 @@ def targets(tokens):
             elif c.type == 'image':
                 yield line + offset, c.attrGet('src')
             elif c.type == 'html_inline':
-                for t in HREF.findall(c.content):
-                    yield line + offset, t
+                for k, t in html_attrs(HREF, c.content):
+                    yield line + offset + k, t
 
 
 def check_target(src, target):
