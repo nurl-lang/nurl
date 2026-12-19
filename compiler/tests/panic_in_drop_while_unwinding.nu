@@ -1,5 +1,5 @@
 // panic_in_drop_while_unwinding.nu — a double panic: a destructor panics
-// while a panic's drops run (formal/CLAIM.md says how it is modelled).
+// while a panic's drops run (docs/MEMORY.md §7.2).
 //
 // The panic in `body` drains the journal: `c`'s drop, then `b`'s, which
 // panics again. That second panic is caught by the same `recover`: what

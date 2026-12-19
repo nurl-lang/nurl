@@ -1,6 +1,6 @@
 // panic_in_drop_of_vec_retain.nu — `vec_retain` over elements whose
-// destructor, or whose predicate, panics (Agora #624; formal/CLAIM.md, the
-// drain).
+// destructor, or whose predicate, panics (Agora #624; docs/MEMORY.md
+// §7.2).
 //
 // vec_retain judges every element first and drops the ones that go after
 // that, the Vec already short: a destructor that panics leaves a Vec of

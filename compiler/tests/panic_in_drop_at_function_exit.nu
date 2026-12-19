@@ -1,6 +1,6 @@
 // panic_in_drop_at_function_exit.nu — a local's destructor panics while a
 // function that has already evaluated its result drops its locals (Agora
-// #612; formal/CLAIM.md, the call's result frame).
+// #612; docs/MEMORY.md §7.2).
 //
 // The result is the function's own until the `ret`: a panic in one of its
 // locals' destructors runs the result's destructor (once) and frees what
