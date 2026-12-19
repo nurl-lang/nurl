@@ -340,6 +340,11 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
     have hT := h.slot hv
     refine ⟨pkgFns_elem hT (List.getElem_mem hn), h.set (fun V e => ?_)⟩
     cases e; exact pkgFns_node (fun e he => pkgFns_elem hT (List.mem_of_mem_eraseIdx he))
+  | @splitOff y idx t c d n es hT haC haD hn =>
+    have hT' := h.slot hT
+    refine ⟨?_, h.set (fun V e => ?_)⟩
+    · exact pkgFns_node (fun e he => pkgFns_elem hT' (List.mem_of_mem_drop he))
+    · cases e; exact pkgFns_node (fun e he => pkgFns_elem hT' (List.mem_of_mem_take he))
   | pair h1 h2 =>
     obtain ⟨hv, hm1⟩ := h1.fns h
     obtain ⟨hw, hm2⟩ := h2.fns hm1
