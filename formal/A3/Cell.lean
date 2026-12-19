@@ -169,6 +169,11 @@ theorem _root_.A2.EvalR.cellSt {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : 
     · cases hw
       exact .of_slot hy (sub_cell_node_sub hs fun e he => List.mem_of_mem_eraseIdx he)
     · exact hc
+  | splitOff hy _ _ _ =>
+    rcases CellAt.set hc with ⟨w, hw, hs⟩ | hc
+    · cases hw
+      exact .of_slot hy (sub_cell_node_sub hs fun e he => List.mem_of_mem_take he)
+    · exact hc
   | pair h1 h2 => exact h1.cell.2 (h2.cell.2 hc)
   | inl h1 => exact h1.cell.2 hc
   | inr h1 => exact h1.cell.2 hc
@@ -592,6 +597,10 @@ theorem _root_.A2.EvalR.cellKeep {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h 
     · rcases CellAt.set hc with ⟨u', hu, hs'⟩ | ⟨y', u', hy', hs'⟩
       · cases hu; cases hs'
       · exact absurd hs' (hck.1 k ⟨w, List.mem_singleton_self _, hs⟩ y' u' hy')
+  | splitOff hy _ _ _ =>
+    exact CellKeep.setVal x _ hn hst
+      (fun _ _ hs => .of_slot hy (sub_cell_node_sub hs fun e he => List.mem_of_mem_drop he))
+      (fun _ _ h => h)
 
 /-- **A lock scope's end**: what goes back passed the crossing check
     (`Release.put`), or `x`'s slot is dropped. -/

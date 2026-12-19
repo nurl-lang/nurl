@@ -230,6 +230,19 @@ theorem EvalR.mix {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {D b : Na
     exact ⟨_, .remove hn hy ((patch_off (hD _ true (.removeC hy))).trans hc)
       ((patch_off (hD _ true (.removeD hy))).trans hd)
       (Eval.mix he fun i hi => hD i false (.removeI hi)), rfl, rfl, rfl⟩
+  | @splitOff y i t c d n es hy haC haD he =>
+    have h1 : EvalR { m with alloc := patch D b m.alloc } (.splitOff y i)
+        (.ok (.node t m.nid (m.nid + 1) (es.drop n)) true
+          (({ { m with alloc := patch D b m.alloc } with
+              alloc := upd (upd (patch D b m.alloc) m.nid true) (m.nid + 1) true,
+              nid := m.nid + 2 } : Mem).set y
+            ⟨true, some (.node t c d (es.take n))⟩)) :=
+      .splitOff hy
+        ((patch_off (hD _ true (.splitOffC hy))).trans haC)
+        ((patch_off (hD _ true (.splitOffD hy))).trans haD)
+        (Eval.mix he fun i hi => hD i false (.splitOffI hi))
+    rw [← patch_upd true (hfr m.nid (Nat.le_refl _)), ← patch_upd true (hfr (m.nid + 1) (by omega))] at h1
+    exact ⟨_, h1, rfl, rfl, rfl⟩
   | popEmpty hy => exact ⟨_, .popEmpty hy, trivial⟩
   | removeOOB hy he hl =>
     exact ⟨_, .removeOOB hy (Eval.mix he fun i hi => hD i false (.removeI hi)) hl, trivial⟩
@@ -608,6 +621,11 @@ theorem EvalR.below {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
   | chanSend _ h1 _ _ _ => exact congrFun (TakeVal.alloc h1) i
   | lockRestore _ h1 _ => exact congrFun (TakeVal.alloc h1) i
   | chanSendClosed _ h1 _ _ _ _ => exact congrFun (TakeVal.alloc h1) i
+  | splitOff _ _ _ _ =>
+    show upd (upd m.alloc m.nid true) (m.nid + 1) true i = m.alloc i
+    have h1 : i ≠ m.nid + 1 := by omega
+    have h2 : i ≠ m.nid := by omega
+    simp only [upd, ite_eq_right h1, ite_eq_right h2]
   | _ => rfl
 
 /-- **The footprint is the step's, its writes**: an address below `nid` that

@@ -345,6 +345,7 @@ def RLive (Γ : Ctx) : Rhs → Prop
   | .view y => ∃ E, Γ y = some E ∧ E.live = true
   | .sat y i => (∃ E, Γ y = some E ∧ E.live = true) ∧ ExprT Γ i
   | .remove _ i => ExprT Γ i
+  | .splitOff _ i => ExprT Γ i
   | .atomic _ _ e1 e2 => ExprT Γ e1 ∧ ExprT Γ e2
   | .arcGet a => ∃ E, Γ a = some E ∧ E.live = true
   | _ => True
@@ -358,6 +359,7 @@ theorem rhsT_rLive {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry} {Γ1 : Ctx} (
   | view hy hl _ _ _ _ => exact ⟨_, hy, hl⟩
   | sat hy hl _ hi _ => exact ⟨⟨_, hy, hl⟩, hi⟩
   | remove _ _ _ _ _ _ hi => exact hi
+  | splitOff _ _ _ _ _ _ hi _ => exact hi
   | atomic _ _ _ h1 h2 => exact ⟨h1, h2⟩
   | arcGet hy hl _ _ _ => exact ⟨_, hy, hl⟩
   | _ => exact True.intro
@@ -507,6 +509,9 @@ theorem rTouch_seen {m m1 : Mem} {r : Rhs} {i : Nat} {w : Bool} (h : RTouch m r 
   | removeC hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
   | removeD hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
   | removeI he => exact .inr ⟨rfl, eReads_seen hst hb hi hl he⟩
+  | splitOffC hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
+  | splitOffD hy => exact .inl ⟨_, _, hy, by simp [Val.ids]⟩
+  | splitOffI he => exact .inr ⟨rfl, eReads_seen hst hb hi hl he⟩
   | arcGet ha hk hi' =>
     obtain ⟨_, hy, hy'⟩ := hl
     have hr := arc_reached hi hy hy' (by rw [hst]; exact ha)
