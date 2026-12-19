@@ -477,6 +477,7 @@ $ `stdlib/core/mem.nu`
 : i ETM_OWNING 1
 : i ETM_OWNS_HANDLE 2
 : i ETM_VIEW_CAPABLE 3
+: i ETM_REACHES_HANDLE 4  // __et_reaches_handle (AGORA-1364)
 : i ET_NONE -1  // no type known
 : i ET_NUM -2  // a number nothing lists (a String's byte)
 : ~ i g_eng_dbg 0  // 1: the engine names each function on stderr as it reads it (`--engine-trace`)
@@ -14480,6 +14481,10 @@ unsafe @ eng_keep_fn → v {
     ^ r
 }
 
+// (A named type's answer is kept once it is the answer asked from outside,
+// as __et_view_capable keeps its own: each named type is walked once per
+// question, not once per path to it - a struct of eight Boxes of the type
+// before it, eight deep, was 8^8 walks.)
 @ __et_reaches_handle i t → b {
     ? | < t 0 ( et_scalar t ) { ^ F } {}
     : i kind ( et_kind t )
@@ -14487,6 +14492,16 @@ unsafe @ eng_keep_fn → v {
     ? == kind EK_RES { ^ | ( __et_reaches_handle ( et_at t ET_E1 ) ) ( __et_reaches_handle ( et_at t ET_E2 ) ) } {}
     ? | != kind EK_NAMED ( __et_in_seen t ) { ^ F } {}
     ? ( et_flag t ETF_HANDLE ) { ^ T } {}
+    : i have ( __et_memo_get t ETM_REACHES_HANDLE )
+    ? >= have 0 { ^ == have 1 } {}
+    : i was ( __et_low_open )
+    : i d ( wv_len g_et_seen )
+    : b r ( __et_reaches_handle_named t )
+    ( __et_low_close t ETM_REACHES_HANDLE d was r )
+    ^ r
+}
+
+@ __et_reaches_handle_named i t → b {
     ( wv_push g_et_seen t )
     : ~ b any F
     ? ( et_flag t ETF_STRUCT ) {
@@ -66374,21 +66389,84 @@ unsafe @ bck_core_file_name s path → s {
     // name; `. p pos` then reads that struct's field, sealed or not, not
     // whichever library struct has a field so named. `kobj`: the struct
     // of the object of the field read under way, `` if not known.)
+    // A name the body binds again takes the type it is bound with: a
+    // plain struct's name where the binding spells one, `: ~ JsonParser p
+    // …`, and none (the field read is then judged by its name, as before)
+    // for any other type - `: ( Box u ) p`, `: *P p`, `: !A B p` - and for
+    // a payload, a closure's parameter or a loop's element: `T p →`,
+    // `\ i p →`, `~ p ps`. (`bst`: 1 reading a binding's type, `bneed`
+    // types still to read; 2 inside its parentheses, opened at `bdepth`;
+    // 3 its name next. `recent`: the names with an entry met since the
+    // last brace or arrow - an arrow binds them.)
     : ~ i vty 0
     : ~ s pv ``
     : ~ i prev2 TT_EOF
     : ~ s kobj ``
+    : ~ i bst 0
+    : ~ i bneed 0
+    : ~ i bdepth 0
+    : ~ b bplain T
+    : ~ s bty ``
+    : ~ b loopv F
+    : ~ s recent ``
     ~ & ! raw != ( nurl_lex_type lex ) TT_EOF {
         : i tt ( nurl_lex_type lex )
         : s tv ? == tt TT_IDENT ( nurl_str_cat ( nurl_lex_val lex ) `` ) ``
-        ? & == tt TT_IDENT == prev TT_IDENT {
-            // (`Type name`: in the signature, or a binding's `: Type name`,
-            // `: ~ Type name` in the body)
-            ? | ! inbody | == prev2 TT_COLON == prev2 TT_TILDE {
+        ? ! inbody {
+            // (`Type name` in the signature: a parameter)
+            ? & == tt TT_IDENT == prev TT_IDENT {
                 ? == vty 0 { = vty ( nurl_sym_new ) } {}
                 ( nurl_sym_def vty tv pv )
             } {}
-        } {}
+        } {
+            ? == bst 0 {
+                ? == tt TT_COLON { = bst 1 = bneed 1 = bplain T = bty `` } {}
+            } {
+                ? == bst 1 {
+                    ? == tt TT_TILDE {} {
+                        ? | == tt TT_STAR == tt TT_QUEST { = bplain F } {
+                            ? == tt TT_BANG { = bplain F = bneed + bneed 1 } {
+                                ? == tt TT_LPAREN { = bplain F = bdepth pd = bst 2 } {
+                                    ? | == tt TT_IDENT == tt TT_TYPE_KW {
+                                        ? & == tt TT_IDENT bplain { = bty tv } { = bplain F }
+                                        = bneed - bneed 1
+                                        ? <= bneed 0 { = bst 3 } {}
+                                    } { = bst 0 }
+                                }
+                            }
+                        }
+                    }
+                } {
+                    ? == bst 2 {
+                        ? & == tt TT_RPAREN == pd + bdepth 1 {
+                            = bneed - bneed 1
+                            = bst ? <= bneed 0 3 1
+                        } {}
+                    } {
+                        // (bst 3: the binding's name)
+                        ? == tt TT_IDENT {
+                            ? & bplain != 0 ( nurl_str_len bty ) {
+                                ? == vty 0 { = vty ( nurl_sym_new ) } {}
+                                ( nurl_sym_def vty tv bty )
+                            } { ? != vty 0 { ( nurl_sym_def vty tv `` ) } {} }
+                        } {}
+                        = bst 0
+                    }
+                }
+            }
+            ? != vty 0 {
+                ? & == tt TT_IDENT loopv { ( nurl_sym_def vty tv `` ) } {}
+                = loopv & & == tt TT_TILDE == bst 0 != prev TT_COLON
+                ? & == tt TT_IDENT != 0 ( nurl_str_len ( nurl_sym_get vty tv ) ) { = recent ( nurl_str_cat3 recent ` ` tv ) } {}
+                ? | == tt TT_LBRACE == tt TT_RBRACE { = recent `` } {}
+                ? == tt TT_ARROW {
+                    ~ != 0 ( nurl_str_len recent ) {
+                        ( nurl_sym_def vty ( str_first_word recent ) `` )
+                        = recent ( str_skip_word recent )
+                    }
+                } {}
+            } {}
+        }
         ? == tt TT_UNSAFE { = raw T } {}
         ? == tt TT_LBRACE { = depth + depth 1 = inbody T } {}
         ? == tt TT_RBRACE { = depth - depth 1 } {}

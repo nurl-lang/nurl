@@ -127,6 +127,21 @@ raw : ZZSealed { i pos i n }
     ^ . c pos
 }
 @ zz_sealed_pos ZZSealed z → i { ^ . z pos }
+
+// A name bound again, by a payload, to a generic handle of the library:
+// its field `Ptr` is raw memory, though a plain struct's `Ptr` is not. The
+// rebinding takes back what the parameter's type said, so the function is
+// raw (trusted) and compiles, as its twin with a fresh name does.
+: ZZPlain { i Ptr }
+: ZZHold [A] { * A Ptr i n }
+@ zz_shadowed ZZPlain c ?( ZZHold i ) o → i {
+    ?? o { T c → { ^ # i . c Ptr } F → {} }
+    ^ . c Ptr
+}
+@ zz_fresh ZZPlain c ?( ZZHold i ) o → i {
+    ?? o { T h → { ^ # i . h Ptr } F → {} }
+    ^ . c Ptr
+}
 EOF
 
 cat > "$WORK/bad.nu" <<'EOF'
@@ -200,10 +215,10 @@ else
     bad "$T" "$(grep '^fn.zz_sq' "$WORK/stars.core" | tr '\n' ' ') $(head -c 300 "$WORK/stars.err")"
 fi
 
-T="a plain struct's field shares a sealed struct's name: safe; the sealed one's: raw"
+T="a plain struct's field shares a sealed struct's name: safe; the sealed one's, or a rebound name's: raw"
 if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce --emit-core stdlib/ext/zz_lib_fieldnames.nu) > "$WORK/fields.core" 2> "$WORK/fields.err" \
     && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_cur_pos" || $2 == "zz_cur_local") && $7 % 2 == 0' "$WORK/fields.core" | wc -l)" -eq 2 ] \
-    && [ "$(awk -F'\t' '$1 == "fn" && $2 == "zz_sealed_pos" && $7 % 2 == 1' "$WORK/fields.core" | wc -l)" -eq 1 ]; then
+    && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_sealed_pos" || $2 == "zz_shadowed" || $2 == "zz_fresh") && $7 % 2 == 1' "$WORK/fields.core" | wc -l)" -eq 3 ]; then
     ok "$T"
 else
     bad "$T" "$(grep '^fn.zz_' "$WORK/fields.core" | tr '\n' ' ') $(head -c 300 "$WORK/fields.err")"
