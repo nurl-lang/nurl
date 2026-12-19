@@ -11489,6 +11489,12 @@ $ `coreir.nu`
     : ( Vec b ) take ( vec_new [b] )
     : ( HashMap String i ) lib ( map_new [String i] )
     : ( HashMap String i ) own ( map_new [String i] )
+    // (AGORA-1359) a library destructor function (`drop__T`), by its name:
+    // a translated body that binds a value of `T` runs `drop__T` at the
+    // binding's scope end (`__dtor_of`'s `letd`), so it must be in the
+    // module's names — taken in here, a stub like every library function
+    // a translated body needs.
+    : ( HashMap String i ) dtors ( map_new [String i] )
     : ~ i k 0
     ~ < k nall {
         : CoreFn fn ( vec_at [CoreFn] . ir fns k )
@@ -11498,7 +11504,24 @@ $ `coreir.nu`
         ? & & & ( __sw ( string_data . fn file ) `stdlib/` ) ! ( __lib_call_name nm ) ! ( __sw nm `drop__` ) < ( __mget excl nm ) 0 {
             ? < ( __mget lib nm ) 0 { ( __mset lib nm k ) } {}
         } {}
+        ? & & ( __sw ( string_data . fn file ) `stdlib/` ) ( __sw nm `drop__` ) < ( __mget excl nm ) 0 {
+            ? < ( __mget dtors nm ) 0 { ( __mset dtors nm k ) } {}
+        } {}
         = k + k 1
+    }
+    // (AGORA-1359) the named types whose own `% Drop` a translated body
+    // must run: exactly the ones `__mod_base_x` marks in its `dtor` map (a
+    // `d` flag and not a library state's — a state's destructor is the
+    // library's alone, AGORA-1304).
+    : ( HashMap String i ) dty ( map_new [String i] )
+    : i nty ( vec_len [CoreTy] . ir tys )
+    : ~ i ti 0
+    ~ < ti nty {
+        : CoreTy ct ( vec_at [CoreTy] . ir tys ti )
+        ? & ( __has ( string_data . ct drops ) `d` ) ! ( __lib_state_drops ( string_data . ct drops ) ) {
+            ( __mset dty ( string_data . ct name ) 1 )
+        } {}
+        = ti + ti 1
     }
     = k 0
     ~ < k nall {
@@ -11546,6 +11569,31 @@ $ `coreir.nu`
                         } { = j + j 1 }
                     }
                     = l + l 1
+                }
+            } {}
+            // (AGORA-1359) …and the destructors a translated body runs.
+            // A value of a type with its own `% Drop` is bound by `letd`,
+            // whose scope's end runs `drop__T` (the IR's `drop` lines are
+            // that end), so every such value a function whose body is
+            // translated declares — the program's own functions, and the
+            // taken ones whose bodies are whole — needs `drop__T` in the
+            // module's names. No call edge reaches a destructor (the IR
+            // shows no call of it), which is why the call edges above
+            // never took one in. With them, to a fixpoint: a destructor
+            // taken in whose body is whole is translated too, and its own
+            // values may need another.
+            ? | ! ( __sw ( string_data . fn file ) `stdlib/` ) & ( vec_at [b] take k ) ( __lib_body_whole ir fn ) {
+                : i nv ( vec_len [CoreVar] . fn vars )
+                : ~ i vi 0
+                ~ < vi nv {
+                    : CoreVar cv ( vec_at [CoreVar] . fn vars vi )
+                    : s ty ( string_data . cv ty )
+                    ? & ( __sw ty `%` ) > ( __mget dty ty ) 0 {
+                        : String dn ( __f1 `drop__%` ( string_data ( __lstrip_pct ty ) ) )
+                        : i g ( __mget dtors ( string_data dn ) )
+                        ? & >= g 0 ! ( vec_at [b] take g ) { : b _t ( vec_set [b] take g T ) = chg T } {}
+                    } {}
+                    = vi + vi 1
                 }
             } {}
             = k + k 1
