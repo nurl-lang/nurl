@@ -108057,6 +108057,20 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // the reference would stay an unsized opaque type and clang would
 // reject it far from the real cause (usually a missing `$` import).
 // Both sym handles being initialised gates out the early-boot window.
+// A name an import alias qualifies, as it was written: every `__` the
+// lexer made of a `::` is one again (`a__b__C` → `a::b::C`).
+@ __mangled_path_shown s name → s {
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat name `` )
+    : ~ i k ( nurl_str_find rest `__` )
+    ~ >= k 0 {
+        = out ( nurl_str_cat3 out ( nurl_str_slice rest 0 k ) `::` )
+        = rest ( nurl_str_slice rest + k 2 - - ( nurl_str_len rest ) k 2 )
+        = k ( nurl_str_find rest `__` )
+    }
+    ^ ( nurl_str_cat out rest )
+}
+
 @ __die_if_unknown_generic i lex s sname s mangle_sfx i tline i tcol → v {
     // Zero type-args (`( VtfWidget )` as a trait-impl target or any
     // parenthesised plain type) is not a generic instantiation at all —
@@ -108072,7 +108086,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
             // `Geo::Piar`, and the library has no file to offer for it)
             : i __k ( nurl_str_find sname `__` )
             : b __al & & > __k 0 != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases ( nurl_str_slice sname 0 __k ) )
-            : s __shown ? __al ( nurl_str_cat3 ( nurl_str_slice sname 0 __k ) `::` ( nurl_str_slice sname + __k 2 - - ( nurl_str_len sname ) __k 2 ) ) ( nurl_str_cat sname `` )
+            : s __shown ? __al ( __mangled_path_shown sname ) ( nurl_str_cat sname `` )
             // (…and no import is missing: its module is imported, as that
             // alias. Reported where the type was written, as the arity
             // check above it is.)
