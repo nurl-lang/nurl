@@ -1109,7 +1109,8 @@ the exclusive-call rule (§2.4) covers it. Handed to a call — or called
 itself — it may not meet another argument that reaches that capture:
 the binding itself, a borrow or a view of it, or another closure that
 captured it. Inside the callee the two would be unrelated names, and the
-change through the closure would leave the other dangling. Hand the callee what it needs as a parameter instead — the
+change through the closure would leave the other dangling. Hand the
+callee what it needs as a parameter instead — the
 WebSocket deflate loop gives its handler the context it reads with
 (`ws_serve_messages_deflate_with_context`). A closure that runs a
 closure it captured does what that one does, and a closure whose
@@ -2442,8 +2443,8 @@ An enum with a `% Drop` of its own is dropped the same way wherever it
 lives — a binding, a `Vec` element, a struct field, a temporary a `??`
 matches: its impl (the function `drop__E`) runs, then the drop glue
 (`drop_glue__E`) drops the payloads of the variant that is there, once
-each. It stays whole for
-its destructor: a `??` arm is lent its payloads and takes none out of it.
+each. It stays whole for its destructor: a `??` arm is lent its payloads
+and takes none out of it.
 A payload handed back (`^ s`, a join's value, a field of a boxed payload)
 out of such an enum, out of any enum held in a field of a local struct,
 or out of one bound from a call that answers per call (`: E e ( mk )`,
