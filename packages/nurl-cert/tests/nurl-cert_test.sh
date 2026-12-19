@@ -5423,6 +5423,49 @@ else
     echo "  SKIP  the schema check: python3 has no jsonschema module"
 fi
 
+echo "== 5. the review document (AGORA-1012)"
+R="$TMP/report"; mkdir -p "$R"
+# an accepted bundle: deterministic, both languages, the three blocks, the ledger, how to check
+if "$C" report "$B" > "$R/a.md" 2> "$R/a.err" && "$C" report "$B" > "$R/b.md" && cmp -s "$R/a.md" "$R/b.md" \
+    && grep -q '^# Certificate review: ' "$R/a.md" \
+    && grep -q '^## Memory safety$' "$R/a.md" && grep -q '^## What it does$' "$R/a.md" && grep -q '^## What it does not do$' "$R/a.md" \
+    && grep -q '^# Sertifikaatin katselmointi: ' "$R/a.md" \
+    && grep -q '^## Muistiturvallisuus$' "$R/a.md" && grep -q '^## Mitä se tekee$' "$R/a.md" && grep -q '^## Mitä se ei tee$' "$R/a.md" \
+    && grep -q '^## Trust ledger$' "$R/a.md" && grep -q '^## Luottamusloki$' "$R/a.md" \
+    && grep -q '^## How to check this yourself$' "$R/a.md" && grep -q 'nurl verify ' "$R/a.md" \
+    && grep -q '^\*\*Weakest status: ' "$R/a.md"; then
+    ok "the review document: deterministic, both languages, the three blocks, the ledger, how to check"
+else bad "the review document"; sed 's/^/        /' "$R/a.err"; fi
+# --out writes the same bytes as stdout
+if "$C" report "$B" --out "$R/out.md" > /dev/null 2>&1 && cmp -s "$R/a.md" "$R/out.md"; then
+    ok "report --out writes the same bytes as stdout"
+else bad "report --out writes the same bytes as stdout"; fi
+# every claim line names a claim id of the manifest (R2, the md form of the DOM walk)
+if python3 - "$B/manifest.json" "$R/a.md" <<'EOF3'
+import json, re, sys
+m = json.load(open(sys.argv[1]))
+ids = {c["id"] for c in m["claims"]}
+bad = 0
+for line in open(sys.argv[2]):
+    mm = re.match(r"^- \*\*(.+?)\*\* \(", line)
+    if mm and mm.group(1) not in ids:
+        bad += 1; print("        claim line names no claim of the manifest:", line.strip())
+sys.exit(1 if bad else 0)
+EOF3
+then ok "every claim line of the report names a claim of the manifest"
+else bad "every claim line of the report names a claim of the manifest"; fi
+# a refused bundle: nothing above open, and the never block says not claimed
+if "$C" report "$CC/cond_refused.cert" > "$R/ref.md" 2> /dev/null \
+    && grep -q '^\*\*Weakest status: open' "$R/ref.md" \
+    && grep -qF 'Not claimed: what it never does' "$R/ref.md" \
+    && ! grep -qF '** (proved' "$R/ref.md" && ! grep -qF '** (validated' "$R/ref.md" && ! grep -qF '** (assumed' "$R/ref.md"; then
+    ok "a refused bundle's report claims nothing above open"
+else bad "a refused bundle's report claims nothing above open"; sed 's/^/        /' "$R/ref.md"; fi
+# a bundle with --model: F.model proved appears in What it does
+if "$C" report "$FM/fm.cert" > "$R/fm.md" 2> /dev/null && grep -qF -- '- **F.model** (proved' "$R/fm.md"; then
+    ok "a bundle with --model reports F.model proved"
+else bad "a bundle with --model reports F.model proved"; fi
+
 echo
 echo "nurl-cert: $pass passed, $fail failed"
 [ "$fail" = 0 ]

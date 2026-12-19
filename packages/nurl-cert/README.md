@@ -17,6 +17,7 @@ nurl-cert certify prog.nu              # the same, by hand
 nurl-cert certify prog.nu --profile fast
 nurl-cert verify prog.cert
 nurl-cert coverage bundles/             # the coverage table of bundles/*.cert
+nurl-cert report prog.cert              # the review document of a bundle (report.md)
 ```
 
 ```
@@ -84,6 +85,14 @@ translation does not cover it, and `open` where it does but the program is
 not covered whole. `nurl-cert coverage DIR` sums bundles into one table,
 and `tests/coverage.sh` runs it over the repository's corpora (the table in
 `formal/README.md`).
+
+`nurl-cert report prog.cert` writes the bundle's review document
+(`report.md`, AGORA-1012): the verdict on one screen — the weakest status
+and the coverage first, then *Memory safety* / *What it does* / *What it
+does not do*, each sentence with its claim id and status — then the
+coverage table with the hand-vouched count, the hashes, the whole trust
+ledger, and how to check the bundle herself. English first, then Finnish;
+the same bundle gives the same bytes. On stdout, or `--out FILE`.
 
 Fail closed:
 - a program the checker refuses (exit 3) gets no proved claim;
