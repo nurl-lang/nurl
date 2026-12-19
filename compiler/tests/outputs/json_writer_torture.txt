@@ -1,0 +1,45 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+s0: ""
+s1: "hello world"
+esc: "\"\\\n\t\r\b\f"
+ctl: "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f"
+hi: "A�B"
+u2: "é"
+u3: "€"
+u4: "😀"
+b1: "�"
+b2: "A�"
+b3: "��"
+b4: "���"
+b5: "�A"
+nul: "a\u0000b"
+f0: 85.0
+f1: 3.14
+f2: -0.5
+f3: 1e+32
+f4: 9.999999999999999e-33
+f5: null
+f6: null
+f7: null
+f8: 0.1
+i0: 0
+i1: -9223372036854775807
+doc: {"k":"\"\\\n\t\r\b\f","n":{"a":1,"b":[]},"e":[]}
+pretty:
+{
+  "k": "\"\\\n\t\r\b\f",
+  "n": {
+    "a": 1,
+    "b": []
+  },
+  "e": []
+}
+write-eq: T
+jw-ok: T
+jw: {"k":"a\nb","n":{"a":1,"b":[]},"e":[]}
+misuse-ok: F
+misuse-len: 0
+jw2: [null,true,null,42]
