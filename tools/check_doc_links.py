@@ -132,11 +132,22 @@ def _jsx_tag_end(text, i):
 
 
 def _jsx_plain(tag):
-    """A JSX tag with its brace expressions blanked, for attribute reading."""
-    out, depth, quote = [], 0, None
-    for c in tag:
+    """A JSX tag with its brace expressions blanked, for attribute reading.
+
+    An attribute's expression value `x={…}` becomes `x=""`; a spread
+    `{...props}` is blanked whole. Quoted attribute values are kept as they
+    are, braces in them included; string literals inside an expression,
+    with their escapes, never end it.
+    """
+    out, depth, quote, k = [], 0, None, 0
+    while k < len(tag):
+        c = tag[k]
         if depth:
             if quote:
+                if c == '\\':
+                    out.append('  ' if tag[k + 1:k + 2] != '\n' else ' \n')
+                    k += 2
+                    continue
                 if c == quote:
                     quote = None
             elif c in '"\'`':
@@ -145,12 +156,21 @@ def _jsx_plain(tag):
                 depth += 1
             elif c == '}':
                 depth -= 1
-            out.append(' ' if c != '\n' else c)
+            out.append(c if c == '\n' else ' ')
+        elif quote:
+            if c == quote:
+                quote = None
+            out.append(c)
+        elif c in '"\'':
+            quote = c
+            out.append(c)
         elif c == '{':
             depth = 1
-            out.append('""')
+            prev = ''.join(out).rstrip()
+            out.append('""' if prev.endswith('=') else ' ')
         else:
             out.append(c)
+        k += 1
     return ''.join(out)
 
 
@@ -240,7 +260,10 @@ def tag_attrs(text):
         attrs = {}
         for a in ATTR.finditer(m.group(2)):
             if a.group(2) is not None:
-                attrs[a.group(1).lower()] = html.unescape(a.group(2).strip('"\''))
+                v = a.group(2)
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
+                    v = v[1:-1]
+                attrs[a.group(1).lower()] = html.unescape(v)
         yield text.count('\n', 0, m.start()), m.group(1), attrs
 
 
