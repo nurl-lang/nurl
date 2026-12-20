@@ -1,12 +1,13 @@
 // report.nu — the review document of a certificate bundle (AGORA-1012,
 // certify S2, spec.program-cert.3 §9): `nurl-cert report <prog.cert>`
-// reads the bundle's manifest.json and writes report.md, the document a
+// reads the bundle (manifest.json, Program.core for the map) and writes
+// report.md, the document a
 // reader who does not read code decides from: the verdict on one screen
 // (level 1), then the coverage, the hashes, the whole trust ledger and
 // how to check the bundle herself.
 //
 // Rules (spec §9): R1 the document is a pure function of the bundle —
-// the same manifest gives the same bytes: no timestamp, no path of the
+// the same bundle contents give the same bytes: no timestamp, no path of the
 // machine it was generated on; R2 no sentence without evidence — every
 // normative line names the claim id or ledger row it resolves to, and
 // all fixed text is the templates below, one reviewed file, English and
@@ -153,11 +154,11 @@ $ `coverage.nu`
 }
 
 @ rp_t_check2a b fi → s {
-    ^ ? fi `- Tämä dokumentti on generoitu sertifikaatin manifest.json-tiedostosta komennolla `
-    `- This document is generated from the bundle's manifest.json by `
+    ^ ? fi `- Tämä dokumentti on generoitu sertifikaatin tiedostoista komennolla `
+    `- This document is generated from the bundle's files by `
 }
 
-@ rp_t_check2b b fi → s { ^ ? fi `; sama manifest antaa samat tavut (R1).` `; the same manifest gives the same bytes (R1).` }
+@ rp_t_check2b b fi → s { ^ ? fi `; sama bundle antaa samat tavut (R1).` `; the same bundle contents give the same bytes (R1).` }
 
 // When the manifest records a binary, its hash is checked too — against
 // the path the reader gives with --binary (verify checks it only then).
