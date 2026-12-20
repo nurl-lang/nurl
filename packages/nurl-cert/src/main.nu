@@ -5,6 +5,7 @@
 //   nurl-cert verify prog.cert [--binary prog]
 //   nurl-cert translate prog.core
 //   nurl-cert coverage DIR
+//   nurl-cert report prog.cert [--out FILE] [--graph FILE]
 //
 // `certify` turns a program into a bundle whose Claims.lean states, about
 // the program's own term, that it never gets stuck (M.safe) and that it
@@ -22,6 +23,7 @@
 // checker; verify 0 verified · 1 a check failed · 2 usage or no bundle;
 // translate 0 translated · 1 a core IR it cannot read · 2 unsupported;
 // coverage 0 printed · 1 DIR cannot be listed.
+// report 0 written · 1 a bundle it cannot read or write.
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -33,6 +35,7 @@ $ `certify.nu`
 $ `verify.nu`
 $ `words.nu`
 $ `coverage.nu`
+$ `report.nu`
 $ `tv.nu`
 $ `interp.nu`
 $ `fmodel.nu`
@@ -46,6 +49,7 @@ $ `panics.nu`
     ( nurl_print `  nurl-cert translate <prog.core>         print the Lean term of a core IR (nurlc --emit-core)\n` )
     ( nurl_print `  nurl-cert words <prog.core>             print the core IR as Lean data (C.Elab.IR)\n` )
     ( nurl_print `  nurl-cert coverage <dir>                the coverage table of the bundles dir/*.cert (Markdown)\n` )
+    ( nurl_print `  nurl-cert report <prog.cert> [options]  the review document of a bundle (report.md + graph.json, AGORA-1012)\n` )
     ( nurl_print `  nurl-cert tv <prog.ll> [options]        validate LLVM drops and extract D.FnCFG (Phase D)\n` )
     ( nurl_print `  nurl-cert tvir <prog.core> <prog.g.ll>  list never-moved bindings and temporaries from core IR\n` )
     ( nurl_print `  nurl-cert panics <prog.core> [<answers>] the places it can stop with an error (F.defined, step 1);\n` )
@@ -56,6 +60,7 @@ $ `panics.nu`
     ( nurl_print `                   (nurlc --emit-core=values)\n\n` )
     ( nurl_print `Options:\n` )
     ( nurl_print `  --out DIR        the bundle (default <prog>.cert)\n` )
+    ( nurl_print `  --graph FILE     report: write graph.json, the architecture map's data\n` )
     ( nurl_print `  --profile P      kernel (default: the Lean kernel decides, standard axioms only)\n` )
     ( nurl_print `                   or fast (compiled code decides; claims are 'validated')\n` )
     ( nurl_print `  --binary FILE    certify: record its hash; verify: check it is that binary\n` )
@@ -85,6 +90,7 @@ $ `panics.nu`
     ( args_flag p `model` 0 `certify: state F.model too, the program's functional model (Model.lean)` )
     ( args_flag p `foreign` 0 `panics: print the callee names outside the IR to ask nurlc --may-panic= about` )
     ( args_opt p `out` 111 `DIR` `the bundle` )
+    ( args_opt p `graph` 0 `FILE` `report: write graph.json, the architecture map's data (needs the bundle's Program.core)` )
     ( args_opt p `profile` 0 `P` `kernel or fast` )
     ( args_opt p `binary` 0 `FILE` `the built program` )
     ( args_opt p `llvm-ir` 0 `FILE` `certify: LLVM IR from the build (B.bind)` )
@@ -395,6 +401,55 @@ $ `panics.nu`
     }
 }
 
+// `report`: the review document of a bundle (report.nu, AGORA-1012):
+// report.md on stdout, or --out FILE. 1 for a bundle it cannot read.
+@ __cmd_report ArgParser p String target → i {
+    : String bundle ( nc_abs ( string_data target ) )
+    : String mp ( nc_join ( string_data bundle ) `manifest.json` )
+    : String mtext ?? ( nc_read ( string_data mp ) ) {
+        T x → x
+        F → {
+            ( nc_eprint2 `nurl-cert: cannot read ` ( string_data mp ) )
+            ^ 1
+        }
+    }
+    : String core ?? ( nc_read ( string_data ( nc_join ( string_data bundle ) `Program.core` ) ) ) { T x → x F → ( string_new ) }
+    : String lean ?? ( nc_read ( string_data ( nc_join ( string_data bundle ) `Program.lean` ) ) ) { T x → x F → ( string_new ) }
+    : ~ i rc 1
+    ?? ( json_parse ( string_data mtext ) ) {
+        T m → {
+            : String out ( __opt_abs p `out` `` `` )
+            : String doc ( report_md m ( string_data core ) ( string_data lean ) )
+            ? > ( string_len out ) 0 {
+                ? ( nc_write ( string_data out ) ( string_data doc ) ) { = rc 0 } {
+                    ( nc_eprint2 `nurl-cert: cannot write ` ( string_data out ) )
+                }
+            } {
+                ( nurl_print ( string_data doc ) )
+                = rc 0
+            }
+            : String gfile ( __opt_abs p `graph` `` `` )
+            ? > ( string_len gfile ) 0 {
+                ? == 0 ( string_len core ) {
+                    ( nurl_eprintln `nurl-cert: the bundle has no Program.core; no graph.json` )
+                    = rc 1
+                } {
+                    : CapIR ir ( cert_caps_scan ( string_data core ) )
+                    : String g ( rp_graph m ir ( string_data lean ) )
+                    ? ( nc_write ( string_data gfile ) ( string_data g ) ) {} {
+                        ( nc_eprint2 `nurl-cert: cannot write ` ( string_data gfile ) )
+                        = rc 1
+                    }
+                }
+            } {}
+        }
+        F _ → {
+            ( nc_eprint2 `nurl-cert: cannot parse ` ( string_data mp ) )
+        }
+    }
+    ^ rc
+}
+
 // `tvir`: print never-moved bindings, one-arm moves, and never-moved call temporaries.
 @ __cmd_tvir String core_path String gll_path → i {
     : String core ?? ( nc_read ( string_data core_path ) ) {
@@ -619,25 +674,27 @@ $ `panics.nu`
                             ? ( nc_is cmd `translate` ) { = rc ( __cmd_translate arg ) } {
                                 ? ( nc_is cmd `interp` ) { = rc ( __cmd_interp arg ) } {
                                     ? ( nc_is cmd `coverage` ) { = rc ( __cmd_coverage arg ) } {
-                                        ? ( nc_is cmd `tv` ) { = rc ( __cmd_tv p arg ) } {
-                                            ? ( nc_is cmd `tvir` ) {
-                                                ? < np 3 {
-                                                    ( nurl_eprintln `nurl-cert: tvir expects <prog.core> <prog.g.ll>` )
-                                                    = rc 2
+                                        ? ( nc_is cmd `report` ) { = rc ( __cmd_report p arg ) } {
+                                            ? ( nc_is cmd `tv` ) { = rc ( __cmd_tv p arg ) } {
+                                                ? ( nc_is cmd `tvir` ) {
+                                                    ? < np 3 {
+                                                        ( nurl_eprintln `nurl-cert: tvir expects <prog.core> <prog.g.ll>` )
+                                                        = rc 2
+                                                    } {
+                                                        : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
+                                                        = rc ( __cmd_tvir arg arg2 )
+                                                    }
                                                 } {
-                                                    : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
-                                                    = rc ( __cmd_tvir arg arg2 )
-                                                }
-                                            } {
-                                                ? ( nc_is cmd `fmodel` ) { = rc ( __cmd_fmodel arg ) } {
-                                                    ? ( nc_is cmd `vterm` ) { = rc ( __cmd_vterm arg ) } {
-                                                        ? ( nc_is cmd `panics` ) {
-                                                            : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
-                                                            = rc ( __cmd_panics arg arg2 ( args_present p `foreign` ) )
-                                                        } {
-                                                            ( nurl_eprint `nurl-cert: unknown command: ` )
-                                                            ( nurl_eprintln ( string_data cmd ) )
-                                                            = rc 2
+                                                    ? ( nc_is cmd `fmodel` ) { = rc ( __cmd_fmodel arg ) } {
+                                                        ? ( nc_is cmd `vterm` ) { = rc ( __cmd_vterm arg ) } {
+                                                            ? ( nc_is cmd `panics` ) {
+                                                                : String arg2 ?? ( vec_get [String] pos 2 ) { T s → ( string_clone s ) F _ → ( string_new ) }
+                                                                = rc ( __cmd_panics arg arg2 ( args_present p `foreign` ) )
+                                                            } {
+                                                                ( nurl_eprint `nurl-cert: unknown command: ` )
+                                                                ( nurl_eprintln ( string_data cmd ) )
+                                                                = rc 2
+                                                            }
                                                         }
                                                     }
                                                 }

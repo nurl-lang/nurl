@@ -133,30 +133,86 @@ $ `coreir.nu`
     ^ F
 }
 
-@ __cp_sentence ( Vec String ) cls b fi → String {
+// Is door `d` among the reached classes `cls`? Public: the review
+// document decomposes the claim's sentence with these (AGORA-1012).
+@ cert_caps_reached ( Vec String ) cls s d → b { ^ ( __cp_in ( string_from d ) cls ) }
+
+// Did the program reach an unclassed runtime function (ffi.unknown)?
+@ cert_caps_unknown ( Vec String ) cls → b { ^ ( __cp_in ( string_from `ffi.unknown` ) cls ) }
+
+// The reached doors, in CAPS_DOORS order. Public: the review document
+// lists each reached class with its chain (AGORA-1012).
+@ cert_caps_can_doors ( Vec String ) cls → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
     : ( Vec String ) ds ( string_split ( string_from CAPS_DOORS ) ` ` )
     : i n ( vec_len [String] ds )
-    : String can ( string_new )
-    : String never ( string_new )
+    : ~ i k 0
+    ~ < k n {
+        : String d ( string_clone ( vec_at [String] ds k ) )
+        ? ( __cp_in d cls ) { ( vec_push [String] out d ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// The doors the claim's "never" list names, in CAPS_DOORS order.
+@ cert_caps_never_doors ( Vec String ) cls → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Vec String ) ds ( string_split ( string_from CAPS_DOORS ) ` ` )
+    : i n ( vec_len [String] ds )
     : b by_number ( __cp_in ( string_from `fd.std` ) cls )
     : ~ i k 0
     ~ < k n {
         : String d ( string_clone ( vec_at [String] ds k ) )
-        : s ph ? fi ( cert_caps_phrase_fi ( string_data d ) ) ( cert_caps_phrase_en ( string_data d ) )
-        ? ( __cp_in d cls ) {
-            ? > ( string_len can ) 0 { ( string_push_str can `; ` ) } {}
-            ( string_push_str can ph )
-        } {
-            ? & ( __cp_never_listed ( string_data d ) ) ! & by_number ( __cp_std_door ( string_data d ) ) {
-                ? > ( string_len never ) 0 { ( string_push_str never `; ` ) } {}
-                ( string_push_str never ph )
-            } {}
-        }
+        ? & ! ( __cp_in d cls ) & ( __cp_never_listed ( string_data d ) ) ! & by_number ( __cp_std_door ( string_data d ) ) {
+            ( vec_push [String] out d )
+        } {}
         = k + k 1
     }
+    ^ out
+}
+
+// The claim sentence's "can" list: the phrases of the reached doors, in
+// CAPS_DOORS order, joined with "; " (empty when no door is reached).
+@ cert_caps_can_phrases ( Vec String ) cls b fi → String {
+    : ( Vec String ) ds ( cert_caps_can_doors cls )
+    : String can ( string_new )
+    : i n ( vec_len [String] ds )
+    : ~ i k 0
+    ~ < k n {
+        : String d ( string_clone ( vec_at [String] ds k ) )
+        : s ph ? fi ( cert_caps_phrase_fi ( string_data d ) ) ( cert_caps_phrase_en ( string_data d ) )
+        ? > ( string_len can ) 0 { ( string_push_str can `; ` ) } {}
+        ( string_push_str can ph )
+        = k + k 1
+    }
+    ^ can
+}
+
+// The claim sentence's "never" list: the phrases of the doors not reached
+// that the claim lists — ffi.unknown, fd, fd.std and net.io never in it,
+// and the standard streams not when a descriptor is taken by its number
+// (AGORA-1068) — in CAPS_DOORS order, joined with "; ".
+@ cert_caps_never_phrases ( Vec String ) cls b fi → String {
+    : ( Vec String ) ds ( cert_caps_never_doors cls )
+    : String never ( string_new )
+    : i n ( vec_len [String] ds )
+    : ~ i k 0
+    ~ < k n {
+        : String d ( string_clone ( vec_at [String] ds k ) )
+        : s ph ? fi ( cert_caps_phrase_fi ( string_data d ) ) ( cert_caps_phrase_en ( string_data d ) )
+        ? > ( string_len never ) 0 { ( string_push_str never `; ` ) } {}
+        ( string_push_str never ph )
+        = k + k 1
+    }
+    ^ never
+}
+
+@ __cp_sentence ( Vec String ) cls b fi → String {
+    : String can ( cert_caps_can_phrases cls fi )
+    : String never ( cert_caps_never_phrases cls fi )
     : String o ( string_new )
-    : String unk ( string_from `ffi.unknown` )
-    ? ( __cp_in unk cls ) {
+    ? ( cert_caps_unknown cls ) {
         ? fi {
             ( string_push_str o `Oman muistinsa ulkopuolella se voi: ` )
             ( string_push_str o ( string_data can ) )
@@ -749,6 +805,13 @@ $ `coreir.nu`
     }
     ^ @ CapIR { names files lines flags callees clines vcallee vimpls }
 }
+
+// The core IR's functions and their calls, as the capability walk reads
+// them: each function's name, file, first line and flags, its direct
+// callees with the call's line, a dyn call's callee and its impls.
+// Public: the review document's graph.json and architecture map are
+// built from the same scan the N.cap claim uses (AGORA-1012).
+@ cert_caps_scan s text → CapIR { ^ ( __cp_scan text ) }
 
 @ __cp_add_s ( Vec String ) v String x → v {
     ? ! ( __cp_in x v ) { ( vec_push [String] v x ) } {}

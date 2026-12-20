@@ -2505,8 +2505,29 @@ long long nurl_scan_byte3(const char *p, long long len,
 static int   g_argc = 0;
 static char **g_argv = NULL;
 
-/* Called from the generated C main() to stash argv. */
-void nurl_init(int argc, char **argv) { g_argc = argc; g_argv = argv; }
+/* Called from the generated C main() to stash argv. On Windows it also
+ * puts a redirected stdout and stderr in binary mode: a `\n` goes out as
+ * one byte instead of the C runtime's text-mode two, so a program's
+ * output is the same bytes on every platform — a tool's redirected
+ * stdout and its `--out` file agree (nurl-cert's report, AGORA-1012),
+ * and nurlc's records need no per-tool mode switch. A console keeps
+ * text mode, where `\n` still displays as a new line. The console test
+ * is GetConsoleMode (nurl__console_of), not _isatty: the CRT treats
+ * character devices such as serial ports as terminals, and a stream
+ * redirected to one must still go out byte for byte. The switch fails
+ * silently: a program whose stdout is closed must not stop at init.
+ * One case stays binary: a console screen-buffer handle opened
+ * write-only (GENERIC_WRITE without GENERIC_READ) fails GetConsoleMode,
+ * and no API distinguishes it from a serial port without read access —
+ * a rare embedding case, documented rather than guessed at (review of
+ * #3118). */
+void nurl_init(int argc, char **argv) {
+    g_argc = argc; g_argv = argv;
+#ifdef _WIN32
+    if (!nurl__console_of(_fileno(stdout))) { (void)_setmode(_fileno(stdout), _O_BINARY); }
+    if (!nurl__console_of(_fileno(stderr))) { (void)_setmode(_fileno(stderr), _O_BINARY); }
+#endif
+}
 
 /* argv accessors return heap copies — the process-owned argv pointers
  * must never be freed by NURL code's auto-drop. Each copy is a fresh

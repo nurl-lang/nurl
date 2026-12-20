@@ -34,18 +34,13 @@ OUTPUT
 ── _build_request_headers_blob ──
   default_strip:
 Authorization: Bearer xyz
-
 Content-Type: application/json
-
   END
   default_blob_len=59
   preserve_host:
 Authorization: Bearer xyz
-
 Content-Type: application/json
-
 Host: client.example.com
-
   END
 ── _response_header_dropped ──
   Connection=T
