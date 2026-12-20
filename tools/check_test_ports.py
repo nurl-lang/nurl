@@ -37,7 +37,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOSTS = {"127.0.0.1", "0.0.0.0", "localhost", "::1"}
 BIND = re.compile(r"listen|bind")
 UDP = re.compile(r"^(?:udp_|quic_|h3_)")
-INT = re.compile(r"^\d+$")
+# An integer literal (docs/spec.md §2): decimal, 0x hexadecimal, 0b binary.
+INT = re.compile(r"^(?:\d+|0[xX][0-9a-fA-F]+|0[bB][01]+)$")
+
+
+def int_of(t):
+    """The value of integer literal `t` (a hex or binary one wraps modulo
+    2^64, as the language reads it)."""
+    if t[:2] in ("0x", "0X"):
+        v = int(t[2:], 16)
+    elif t[:2] in ("0b", "0B"):
+        v = int(t[2:], 2)
+    else:
+        return int(t)
+    v &= (1 << 64) - 1
+    return v - (1 << 64) if v >= 1 << 63 else v
 NAME = re.compile(r"^[A-Za-z_]\w*$")
 TYPE_MODS = {"inout", "sink", "in", "~"}
 # The builtin types (docs/spec.md §4.1); a struct's or an enum's name is a
@@ -86,10 +100,24 @@ def tokens(text):
     return out
 
 
+def tparams_at(toks, i):
+    """The names of the type-parameter list at token i (`[T]`, `[A B]`) and
+    the index after it, or (None, i) when token i starts none."""
+    if i >= len(toks) or toks[i][0] != "w" or not toks[i][1].startswith("[") or toks[i][1] == "[":
+        return None, i
+    names, j = [], i
+    while j < len(toks) and toks[j][0] == "w":
+        w = toks[j][1]
+        names.append(w.strip("[]"))
+        j += 1
+        if w.endswith("]"):
+            return [n for n in names if NAME.match(n)], j
+    return None, i
+
+
 def declared_types(toks):
     """The struct and enum names a file declares at its top level
-    (`: Name {`, `: | Name {`, `: Name [T] {`), and the type parameters
-    its generic declarations name (`[T]`, `[A B]`)."""
+    (`: Name {`, `: | Name {`, `: Name [T] {`)."""
     out, depth = set(), 0
     for i, (k, t, _) in enumerate(toks):
         if k != "w":
@@ -98,65 +126,90 @@ def declared_types(toks):
             depth += 1
         elif t == "}":
             depth -= 1
-        elif t.startswith("[") and t != "[" and i > 0 and toks[i - 1][0] == "w" \
-                and (NAME.match(toks[i - 1][1]) or toks[i - 1][1].endswith("]")):
-            # (a type-parameter list: `@ f [T] …`, `: Pair [A B] {`)
-            j = i
-            while j < len(toks) and toks[j][0] == "w":
-                out.add(toks[j][1].strip("[]"))
-                if toks[j][1].endswith("]"):
-                    break
-                j += 1
         elif t == ":" and depth == 0:
             j = i + 1
             if is_w(toks, j, "|"):
                 j += 1
             if j < len(toks) and toks[j][0] == "w" and NAME.match(toks[j][1]):
-                e = j + 1
-                if e < len(toks) and toks[e][0] == "w" and toks[e][1].startswith("["):
-                    while e < len(toks) and not toks[e][1].endswith("]"):
-                        e += 1
-                    e += 1
+                _, e = tparams_at(toks, j + 1)
                 if is_w(toks, e, "{"):
                     out.add(toks[j][1])
+    return out
+
+
+def import_path(rel, importer):
+    """The file `$ `rel`` names, as nurlc finds it: beside the importing
+    file, then from the working directory (the repository root, where the
+    corpus runs), then under the standard library's root (the same root);
+    each again with `.nu` appended. None when there is none."""
+    tries = [rel] if rel.endswith(".nu") else [rel, rel + ".nu"]
+    for r in tries:
+        for base in (os.path.dirname(importer), ROOT):
+            cand = os.path.join(base, r)
+            if os.path.isfile(cand):
+                return os.path.normpath(cand)
+    return None
+
+
+def imports(path, toks):
+    """The files `path` imports without an alias (`$ `p``; an aliased one,
+    `$ `p` m`, has its names spelled `m::Name`)."""
+    out = []
+    for i, (k, t, _) in enumerate(toks):
+        if k == "w" and t == "$" and i + 1 < len(toks) and toks[i + 1][0] == "str":
+            line = toks[i + 1][2]
+            nxt = toks[i + 2] if i + 2 < len(toks) else None
+            if nxt and nxt[0] == "w" and nxt[2] == line and NAME.match(nxt[1]) and \
+                    nxt[1] not in ("unsafe", "pub"):
+                continue
+            q = import_path(toks[i + 1][1], path)
+            if q:
+                out.append(q)
     return out
 
 
 _TYPES = {}
 
 
-def registered_types(path, toks=None, seen=None):
+def registered_types(path, toks=None):
     """The type names the file at `path` sees: the builtins, and the
-    structs and enums it and the files it imports (`$ `path``, from the
-    repository root or the file's directory) declare."""
+    structs and enums it and the files it imports without an alias declare,
+    transitively (an import cycle included: the whole set, then cached)."""
     path = os.path.normpath(path)
     if path in _TYPES:
         return _TYPES[path]
-    seen = set() if seen is None else seen
-    if path in seen:
-        return set()
-    seen.add(path)
-    if toks is None:
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                toks = tokens(f.read())
-        except OSError:
-            return set()
-    out = BUILTIN_TYPES | declared_types(toks)
-    for i, (k, t, _) in enumerate(toks):
-        if k == "w" and t == "$":
-            j = i + 1
-            if j < len(toks) and toks[j][0] == "w" and NAME.match(toks[j][1]):
-                j += 1  # (an alias: its names are spelled `alias::Name`)
-            if j < len(toks) and toks[j][0] == "str":
-                rel = toks[j][1]
-                for base in (ROOT, os.path.dirname(path)):
-                    cand = os.path.join(base, rel)
-                    if os.path.isfile(cand):
-                        out |= registered_types(cand, None, seen)
-                        break
+    out, seen, todo = set(BUILTIN_TYPES), set(), [(path, toks)]
+    while todo:
+        p, tk = todo.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        facts = file_facts(p, tk)
+        if facts is None:
+            continue
+        out |= facts[0]
+        todo.extend((q, None) for q in facts[1] if q not in seen)
     _TYPES[path] = out
     return out
+
+
+_FACTS = {}
+
+
+def file_facts(path, toks=None):
+    """(the types one file declares, the files it imports without an
+    alias), or None when it cannot be read: each file's own, so complete
+    wherever it is reached from, and cached."""
+    if path not in _FACTS:
+        if toks is None:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    toks = tokens(f.read())
+            except OSError:
+                _FACTS[path] = None
+                return None
+        _FACTS[path] = (declared_types(toks), imports(path, toks))
+    return _FACTS[path]
 
 
 def is_w(toks, i, text):
@@ -248,15 +301,18 @@ def skip_type(toks, i):
 
 
 def functions(toks):
-    """name -> (param names, body start, body end) for each `@` function
-    with a body. A foreign declaration (`& `c` @ getpid → i32`) has none."""
+    """name -> (param names, body start, body end, type parameters) for
+    each `@` function with a body. A foreign declaration (`& `c` @ getpid
+    → i32`) has none."""
     fns = {}
     for i, (k, t, _) in enumerate(toks):
         if k != "w" or t != "@" or i + 1 >= len(toks) or not NAME.match(toks[i + 1][1]):
             continue
         if i >= 2 and toks[i - 1][0] == "str" and is_w(toks, i - 2, "&"):
             continue
-        name, j, params = toks[i + 1][1], i + 2, []
+        name = toks[i + 1][1]
+        tps, j = tparams_at(toks, i + 2)
+        params = []
         while j < len(toks) and not is_w(toks, j, "→"):
             e = skip_type(toks, j)
             if e is None or e >= len(toks) or toks[e][0] != "w" or not NAME.match(toks[e][1]):
@@ -270,7 +326,7 @@ def functions(toks):
         b = skip_type(toks, j + 1)
         if b is None or not is_w(toks, b, "{"):
             continue
-        fns[name] = (params, b, skip_braces(toks, b) - 1)
+        fns[name] = (params, b, skip_braces(toks, b) - 1, set(tps or ()))
     return fns
 
 
@@ -312,9 +368,12 @@ class Names:
                 j += 1
             # (`: T name value`, or `: name value` with the type inferred:
             # a plain word is the annotation only where it names a
-            # registered type, docs/spec.md §5.1)
+            # registered type, docs/spec.md §5.1, or a type parameter of
+            # the generic function it is in)
+            owner = self.owner(i)
+            tps = fns[owner][3] if owner else ()
             if j < len(toks) and toks[j][0] == "w" and NAME.match(toks[j][1]) \
-                    and toks[j][1] not in types:
+                    and toks[j][1] not in types and toks[j][1] not in tps:
                 e = j
             else:
                 e = skip_type(toks, j)
@@ -322,7 +381,7 @@ class Names:
                 continue
             val = None
             if toks[e + 1][0] == "w" and INT.match(toks[e + 1][1]) and expr_end(toks, e + 1) == e + 2:
-                val = int(toks[e + 1][1])
+                val = int_of(toks[e + 1][1])
             self.by_name.setdefault(toks[e][1], []).append([e, self.blk[i], val, val is not None])
         for i, (k, t, _) in enumerate(toks):
             if k == "w" and t == "=" and i + 1 < len(toks) and toks[i + 1][0] == "w":
@@ -331,7 +390,7 @@ class Names:
                     r[1][3] = False
 
     def owner(self, i):
-        return next((n for n, (_, b, e) in self.fns.items() if b < i < e), None)
+        return next((n for n, (_, b, e, _t) in self.fns.items() if b < i < e), None)
 
     def resolve(self, name, i):
         """What `name` at token i names: ("bind", binding), ("param",
@@ -365,7 +424,7 @@ def port_expr(toks, i, resolve, params=True):
         return None
     t = toks[i][1]
     if INT.match(t):
-        return int(t), None, i + 1
+        return int_of(t), None, i + 1
     if NAME.match(t):
         r = resolve(t)
         if r is None:

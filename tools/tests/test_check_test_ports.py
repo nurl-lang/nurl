@@ -31,7 +31,19 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import check_test_ports as ctp  # noqa: E402
 
 
-def run(files):
+def run(files, root_files=None):
+    """Check a corpus of `files`; `root_files` stand in for the repository
+    root's own files (an import nurlc finds there)."""
+    if root_files is not None:
+        with tempfile.TemporaryDirectory() as r:
+            for name, text in root_files.items():
+                with open(os.path.join(r, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            saved, ctp.ROOT = ctp.ROOT, r
+            try:
+                return run(files)
+            finally:
+                ctp.ROOT = saved
     with tempfile.TemporaryDirectory() as d:
         for name, text in files.items():
             with open(os.path.join(d, name), "w", encoding="utf-8") as f:
@@ -227,6 +239,61 @@ class TestPorts(unittest.TestCase):
         self.assertIn("tcp port 18956", out)
         rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18957)})
         self.assertEqual(rc, 0, out)
+
+    def test_a_slice_parameter_is_no_type_parameter_list(self):
+        a = ("@ count i n [i xs → i { ^ 0 }\n"
+             "@ main → i {\n    : port 18960\n    ( tcp_listen `127.0.0.1` port )\n    ^ 0\n}\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18960)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18960", out)
+
+    def test_a_type_parameter_is_a_type_only_in_its_function(self):
+        a = ("@ ident [port] port x → port { ^ x }\n"
+             "@ main → i {\n    : port 18961\n    ( tcp_listen `127.0.0.1` port )\n    ^ 0\n}\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18961)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18961", out)
+
+    def test_files_importing_each_other_see_each_others_types(self):
+        # (x.nu is checked first; y.nu, reached from it, still sees Box)
+        x = "$ `y.nu`\n: Box { i v }\n"
+        y = ("$ `x.nu`\n: i port 18962\n"
+             "@ other → v { : ~ Box port @ Box { 1 } = port @ Box { 2 } }\n"
+             "@ main → i { ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
+        rc, out = run({"x.nu": x, "y.nu": y, "z.nu": LISTEN.format(18962)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18962", out)
+
+    SHADOW = ("$ `{}`\n: i port {}\n"
+              "@ other → v {{ : ~ PortCell port @ PortCell {{ 1 }} = port @ PortCell {{ 2 }} }}\n"
+              "@ main → i {{ ( tcp_listen `127.0.0.1` port ) ^ 0 }}\n")
+
+    def test_an_import_is_found_beside_its_importer_first(self):
+        a = self.SHADOW.format("port_types.nu", 18963)
+        rc, out = run({"a.nu": a, "port_types.nu": ": PortCell { i v }\n", "b.nu": LISTEN.format(18963)},
+                      root_files={"port_types.nu": ": OtherCell { i v }\n"})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18963", out)
+
+    def test_an_import_without_its_suffix_is_found(self):
+        a = self.SHADOW.format("port_types", 18964)
+        rc, out = run({"a.nu": a, "port_types.nu": ": PortCell { i v }\n", "b.nu": LISTEN.format(18964)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18964", out)
+
+    def test_an_aliased_imports_types_are_not_bare_names(self):
+        a = ("$ `model.nu` m\n"
+             "@ main → i {\n    : portbox 18965\n    ( tcp_listen `127.0.0.1` portbox )\n    ^ 0\n}\n")
+        rc, out = run({"a.nu": a, "model.nu": ": portbox { i value }\n", "b.nu": LISTEN.format(18965)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18965", out)
+
+    def test_hexadecimal_and_binary_ports_are_read(self):
+        a = ": i port 0x4A1E\n@ main → i { ( tcp_listen `127.0.0.1` port ) ( tcp_listen `127.0.0.1` 0b100101000011111 ) ^ 0 }\n"
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18974), "c.nu": LISTEN.format(18975)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18974", out)
+        self.assertIn("tcp port 18975", out)
 
 
 if __name__ == "__main__":
