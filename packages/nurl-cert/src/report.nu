@@ -74,7 +74,7 @@ $ `coverage.nu`
 }
 
 // The term's spawn list, as indices.
-@ rp_t_spawns b fi → s { ^ ? fi `Säikeen käynnistäviä funktioita (termin indeksejä): ` `Functions spawning threads (term indices): ` }
+@ rp_t_spawns b fi → s { ^ ? fi `Käynnistettyjen säikeiden aloitus-wrapperit (termin indeksejä): ` `Spawned thread-entry wrappers (term indices): ` }
 
 // A block whose family is not claimed at all (R3: never nothing).
 @ rp_t_not_claimed b fi → s {
@@ -1135,7 +1135,10 @@ $ `coverage.nu`
 // each function's direct callees with the call's line and library mark,
 // a dyn call's callee and impls; the term's runs (the manifest's) and
 // spawns (Program.lean's) as indices, with the index→name map the
-// manifest gives.
+// manifest gives. The spawn indices are the translator's thread-entry
+// wrapper indices (tolean.nu's `def fn` wrappers): they are past the
+// core-IR names, so they carry no name here — the report's map labels
+// them as thread-entry wrappers (review of #3121).
 @ rp_graph Json m CapIR ir s lean → String {
     : Json root ( json_obj_new )
     : String src ( mj_get_str m `program.source` )
