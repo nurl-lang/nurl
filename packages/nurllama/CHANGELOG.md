@@ -2,6 +2,33 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.43.1] — 2026-12-21
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Fixed
+
+- **QSA's block scores no longer re-read the queries from global memory on
+  every thread** (`lk_qsa_score`): past its token budget a position's block
+  scores were computed by one thread a (position, block) pair, each
+  re-reading the position's nhi·dhi indexer queries from global memory
+  through the per-element window machinery — at 64k tokens of context a
+  call cost ~10 ms and the kernel took 45% of device time. On CUDA with
+  the indexer shape within the shared-memory cap (nhi·dhi ≤ 4096) the
+  scores are now computed by a 256-thread block a (position, 256-block
+  tile) (`nl_qsa_score_w`): the position's queries load into shared memory
+  once a block, then each thread scores its blocks reading the pool rows
+  straight. Same j order, same relu, same divide as the serial body
+  (CUDA's fmaf contraction can shift the last ulps; the scores feed a
+  top-k ranking). The CPU backend and indexer shapes past the cap keep the
+  serial body. Verified case by case against the host recomputation on
+  both backends (tests/qsa_score_test.nu: 17 cases, positions below/at/
+  past the budget, negative entries exercising the relu, several nhi·dhi
+  shapes, sentinel-checked within-budget and past-ncb rows).
+  Measured on Qwen4-35B-A3B Q8_0 (RTX 4090, kv q4): nl_qsa_score 10.0 →
+  9.0 ms a call (~10%; the kernel remains latency-bound on the bounds-checked
+  global pool loads — a warp-cooperative redesign is the next step).
+
 ## [0.43.0] — 2026-12-20
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
