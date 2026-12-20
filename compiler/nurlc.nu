@@ -44361,6 +44361,16 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
     } {}
 }
 
+// AGORA-1290: substitute the first occurrence of `mark` in `str` with
+// `reg` — a deferred place-load marker replaced by its call-time load
+// register. Unchanged when the marker is absent.
+@ __dl_subst s str s mark s reg → s {
+    : i at ( nurl_str_find str mark )
+    ? < at 0 { ^ ( nurl_str_cat str `` ) } {}
+    : i ml ( nurl_str_len mark )
+    ^ ( nurl_str_cat3 ( nurl_str_slice str 0 at ) reg ( nurl_str_slice str + at ml - - ( nurl_str_len str ) at ml ) )
+}
+
 unsafe @ gen_call i lex i syms i cg → s {
     // (Is this a direct call of a binding a callee lent its closure, and
     // has a call's effect not been recorded yet — an earlier one in the
@@ -44736,6 +44746,21 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     }
     {}
     : ~ s argstr ``
+    // AGORA-1290: deferred place loads. A lent place argument is read when
+    // the call RUNS (docs/dev/CORE_IR.md §1), not when the argument is
+    // evaluated: the detection in the argument loop records such an
+    // argument (__defer_loads) and its early-loaded register number
+    // (__dl_reg0/__dl_regok, reset at the loop top); the appends write the
+    // argument's marker instead of the early-loaded register exactly when
+    // av still is that register (no transform moved it off the place), and
+    // the flush before the call prints emits the load and substitutes it.
+    // Only ints/bools are carried across the transform region (string
+    // storage there is recycled); the record strings are written at
+    // detection and read after the loop, like first_arg_val.
+    : ~ b __dl_regok F
+    : ~ i __dl_reg0 -1
+    : ~ s __defer_loads ``
+    : ~ s __dl_wraps ``
     : ~ i first 1
     : ~ s first_arg_type ``
     : ~ s moved_enum_args ``
@@ -45172,6 +45197,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // the binding the loaded ident names.
         : i bck_arg_tt ( nurl_lex_type lex )
         : s bck_arg_val ( nurl_lex_val lex )
+        = __dl_regok F
+        = __dl_reg0 -1
         // (A bare name handed to a call that keeps, shares and lends nothing
         // of an Rc handle leaves a fresh one private: __rcfresh_use.)
         ? != 0 g_rcfresh_on {
@@ -46416,6 +46443,34 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // (One its callee may have lent is settled first where this call
         // takes it over — a `sink` parameter, a spawn's handover — agora
         // #552; dropped after the call, a lent one's env is null.)
+        // AGORA-1290: a bare-ident argument of a needs-drop type, handed to
+        // a parameter that is no sink and no autodrop enum, is a place the
+        // call reads WHEN IT RUNS (docs/dev/CORE_IR.md §1) — the engine
+        // already reads it at call time (core_arg_read keeps how=0 places
+        // on CT_OS). Record it: the appends write its marker instead of the
+        // early-loaded register when av still is that register, and the
+        // flush before the call prints emits the load and substitutes it.
+        // An argument a transform moved off the place fails the append's
+        // register check and keeps today's behaviour exactly; the flush
+        // finds no marker in the argument strings and emits nothing.
+        ? ! is_inout_arg {
+            ? ( is_ident_tok bck_arg_tt ) {
+                ? != 0 ( nurl_sym_len2 syms bck_arg_val `__ptr` ) {
+                    ? == 0 ( core_arg_how syms at ) {
+                        ? ! ( str_has_index callee_sink arg_idx ) {
+                            ? ! ( __is_autodrop_enum at syms ) {
+                                : s __dl_ty0 ( nurl_llty at )
+                                ? & < ( nurl_str_find __dl_ty0 ` ` ) 0 & > ( nurl_str_len av ) 2 ( seq ( nurl_str_slice av 0 2 ) `%r` ) {
+                                    = __dl_regok T
+                                    = __dl_reg0 ( nurl_str_to_int ( nurl_str_slice av 2 - ( nurl_str_len av ) 2 ) )
+                                    = __defer_loads ? == 0 ( nurl_str_len __defer_loads )
+                                    ( nurl_str_cat3 ( nurl_str_cat3 `%rDEFER##` ( nurl_str_int arg_idx ) `##` ) `|` ( nurl_str_cat3 ( nurl_sym_get2 syms bck_arg_val `__ptr` ) `|` __dl_ty0 ) )
+                                    ( nurl_str_cat __defer_loads ( nurl_str_cat4 ` ` ( nurl_str_cat3 `%rDEFER##` ( nurl_str_int arg_idx ) `##` ) `|` ( nurl_str_cat3 ( nurl_sym_get2 syms bck_arg_val `__ptr` ) `|` __dl_ty0 ) ) )
+                                } {}
+                            } {}
+                        } {}
+                    } {}
+                } {} } {} } {}
         ? & ( __is_closure_ty at ) | ( str_has_index callee_sink arg_idx ) & ! __callee_shadowed ( __thr_is_detach fname ) { = av ( __clo_tmp_settle syms cg at av ) } {}
         : s __cle_tmp ( __clo_temp_owner syms av )
         : s __cle ? != 0 ( nurl_str_len __cle_tmp ) __cle_tmp
@@ -47601,7 +47656,44 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         ? & ! __apc ? ! summary_callee F ? == 0 ( nurl_str_len arg_lent ) F & ! ( str_has_index callee_sink arg_idx ) != ( nurl_str_get at - ( nurl_str_len at ) 1 ) 42 {
             : b __kbit & ( is_ident_tok bck_arg_tt ) | ( __lent_by_bit syms ( mem_udrop_ptr_of syms bck_arg_val ) ) & ( __is_clo_capture syms bck_arg_val ) ( __clone_supported at syms )
             : s __kfl ? __kbit ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) ) ( nurl_str_cat `@.__nurl_store.` ( nurl_str_int ( store_flag call_name fname arg_idx ) ) )
-            = av ( mem_emit_cloneif_k cg at av __kfl arg_lent )
+            : ~ b __dl_wcan F
+            ? __dl_regok {
+                = __dl_wcan & ( seq av ( nurl_str_cat `%r` ( nurl_str_int __dl_reg0 ) ) ) ! is_variadic
+                = __dl_wcan & __dl_wcan ! ( seq ( nurl_llty at ) `i8*` )
+            } {}
+            : b __dl_wskip & & == 0 ( nurl_str_starts at `{ i1, ` ) ! ( seq arg_lent `0` ) ( __nc_drop_ty at )
+            ? & __dl_wcan ! __dl_wskip {
+                // AGORA-1290: this argument is a place the call reads when it
+                // runs (a deferral record exists, and av still is its early
+                // register), so the clone-if-kept wrap must clone the
+                // call-time load, not this early one — mem_emit_cloneif_k
+                // would emit the call here, before the later arguments run.
+                // Record the emission instead (everything but the value
+                // operand), hand av the wrap's own register, and let the
+                // flush print load + wrap and substitute that register for
+                // the marker. av moving to the wrap register keeps the gate
+                // honest (__dl_reg0 follows it): a transform that later
+                // emits with av references a register the flush defines —
+                // clang refuses the module rather than silently miscompiling.
+                ( __clone_request at )
+                : s __dl_wm ( __drop_mangle at )
+                : s __dl_wll ( nurl_llty at )
+                : s __dl_wr ( nurl_cg_reg cg )
+                : s __dl_wmark ( nurl_str_cat3 `%rDEFER##` ( nurl_str_int arg_idx ) `##` )
+                : b __dl_wkr == ( nurl_str_get arg_lent 0 ) 33
+                : s __dl_wlent ? ( seq arg_lent `1` ) `true` arg_lent
+                : s __dl_wkf ? __dl_wkr `r` ``
+                : s __dl_wlops ? __dl_wkr
+                ( nurl_str_cat3 `, ptr ` ( nurl_str_slice arg_lent 1 - ( nurl_str_len arg_lent ) 1 ) `, ` )
+                ( nurl_str_cat3 `, i1 ` __dl_wlent `, ` )
+                : ~ s __dl_wspec ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ` = call ` __dl_wll ) ` @__nurl_cloneifk` ) __dl_wkf ) `_` ) __dl_wm ) ( nurl_str_cat3 `(ptr ` __kfl __dl_wlops ) )
+                = __dl_wspec ( nurl_str_cat __dl_wspec ( nurl_str_cat __dl_wll ` ` ) )
+                = __dl_wraps ( nurl_str_cat __dl_wraps ( nurl_str_cat ( nurl_str_cat4 __dl_wmark `|` __dl_wr `|` ) ( nurl_str_cat __dl_wspec `\n` ) ) )
+                = av __dl_wr
+                = __dl_reg0 ( nurl_str_to_int ( nurl_str_slice __dl_wr 2 - ( nurl_str_len __dl_wr ) 2 ) )
+            } {
+                = av ( mem_emit_cloneif_k cg at av __kfl arg_lent )
+            }
         } {}
         ? & & ( __is_autodrop_enum at syms ) ( is_ident_tok bck_arg_tt )
         | summary_callee ( str_has_index callee_sink arg_idx ) {
@@ -48293,24 +48385,36 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 = av ( mem_sink_str_arg syms cg call_name arg_idx bck_arg_tt bck_arg_val av argument_owner )
             } {}
         } {}
+        // AGORA-1290: defer exactly when av still is the register the
+        // detection recorded — no transform moved the argument off the
+        // place. The expected name is rebuilt fresh here (string storage
+        // across the transform region is recycled); the comparison is
+        // against av read here, not against an early-captured string.
+        : ~ b __dl_fire F
+        ? __dl_regok {
+            : s __dl_exp ( nurl_str_cat `%r` ( nurl_str_int __dl_reg0 ) )
+            : s __dl_avcopy ( nurl_str_cat av `` )
+            = __dl_fire ( seq __dl_avcopy __dl_exp )
+        } {}
+        : ~ s __dl_val ? __dl_fire ( nurl_str_cat3 `%rDEFER##` ( nurl_str_int arg_idx ) `##` ) av
         ? != first 0
-        { = argstr ( nurl_str_cat3 ( nurl_llty at ) ` ` av )
+        { = argstr ( nurl_str_cat3 ( nurl_llty at ) ` ` __dl_val )
             = first 0
             // Copies, not aliases: at/av are tracked loop-locals whose
             // slots are freed on the next argument's re-entry, while
             // first_arg_* are read after the loop.
             = first_arg_type ( nurl_str_cat at `` )
-            = first_arg_val ( nurl_str_cat av `` )
+            = first_arg_val ( nurl_str_cat __dl_val `` )
         }
         { : s __atl ( nurl_llty at )
-            = argstr ( nurl_str_cat argstr ( nurl_str_cat4 `, ` __atl ` ` av ) )
+            = argstr ( nurl_str_cat argstr ( nurl_str_cat4 `, ` __atl ` ` __dl_val ) )
             // Lowered like argstr: a dyn call emits these as they are, so
             // an unlowered `u64 %r` reached clang ("expected type") — and,
             // checked first against the method's lowered fn-ptr type, a
             // dyn method's own `u64` parameter refused its `u64` argument.
             = rest_argstr ? == 0 ( nurl_str_len rest_argstr )
-            ( nurl_str_cat3 __atl ` ` av )
-            ( nurl_str_cat rest_argstr ( nurl_str_cat4 `, ` __atl ` ` av ) )
+            ( nurl_str_cat3 __atl ` ` __dl_val )
+            ( nurl_str_cat rest_argstr ( nurl_str_cat4 `, ` __atl ` ` __dl_val ) )
         }
         ? & < arg_idx 62 ( __mx_scalar_ty at ) { = __mx_sc | __mx_sc << 1 arg_idx } {}
         = arg_idx + arg_idx 1
@@ -48443,6 +48547,65 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         }
     }
     {}
+    // AGORA-1290: the deferred place loads run NOW — after every argument
+    // statement and every keyword default, just before the call — so a lent
+    // place is read when the call runs (docs/dev/CORE_IR.md §1), exactly
+    // what the engine proves. Each `marker|ptr|llty` record substitutes its
+    // marker in the argument strings with a fresh load of the place; a
+    // record whose argument a transform moved off the place finds no marker
+    // and emits nothing.
+    ? != 0 ( nurl_str_len __defer_loads ) {
+        : ~ s __dl_frest ( nurl_str_cat __defer_loads `` )
+        ~ != 0 ( nurl_str_len __dl_frest ) {
+            : s __dl_frec ( str_first_word __dl_frest )
+            = __dl_frest ( str_skip_word __dl_frest )
+            : i __dl_fb1 ( nurl_str_find __dl_frec `|` )
+            : s __dl_fmark ( nurl_str_slice __dl_frec 0 __dl_fb1 )
+            : s __dl_fw ( nurl_str_slice __dl_frec + __dl_fb1 1 - - ( nurl_str_len __dl_frec ) __dl_fb1 1 )
+            : i __dl_fb2 ( nurl_str_find __dl_fw `|` )
+            : s __dl_fptr ( nurl_str_slice __dl_fw 0 __dl_fb2 )
+            : s __dl_fty ( nurl_str_slice __dl_fw + __dl_fb2 1 - - ( nurl_str_len __dl_fw ) __dl_fb2 1 )
+            // AGORA-1290: a record whose marker no argument string carries
+            // (the gate refused — a transform moved the argument off the
+            // place) emits nothing at all: its load would be dead.
+            ? & & < ( nurl_str_find argstr __dl_fmark ) 0 < ( nurl_str_find first_arg_val __dl_fmark ) 0 < ( nurl_str_find rest_argstr __dl_fmark ) 0 {
+                continue
+            } {}
+            : s __dl_freg ( nurl_cg_reg cg )
+            ( nurl_print `  ` ) ( nurl_print __dl_freg )
+            ( nurl_print ` = load ` ) ( nurl_print __dl_fty )
+            ( nurl_print `, ` ) ( nurl_print __dl_fty )
+            ( nurl_print `* ` ) ( nurl_print __dl_fptr ) ( nurl_print `\n` )
+            // A wrap the transform deferred (AGORA-1290): print it on the
+            // fresh load and substitute the wrap's own register, so the call
+            // reads the place when it runs and the callee-keeps copy is made
+            // of that value.
+            : ~ s __dl_wrest ( nurl_str_cat __dl_wraps `` )
+            : ~ b __dl_wdone F
+            ~ & != 0 ( nurl_str_len __dl_wrest ) ! __dl_wdone {
+                : i __dl_wnl ( nurl_str_find __dl_wrest `\n` )
+                : s __dl_wrec ? < __dl_wnl 0 __dl_wrest ( nurl_str_slice __dl_wrest 0 __dl_wnl )
+                = __dl_wrest ? < __dl_wnl 0 `` ( nurl_str_slice __dl_wrest + __dl_wnl 1 - ( nurl_str_len __dl_wrest ) + __dl_wnl 1 )
+                : i __dl_wb1 ( nurl_str_find __dl_wrec `|` )
+                ? ( seq ( nurl_str_slice __dl_wrec 0 __dl_wb1 ) __dl_fmark ) {
+                    : s __dl_wtail ( nurl_str_slice __dl_wrec + __dl_wb1 1 - ( nurl_str_len __dl_wrec ) + __dl_wb1 1 )
+                    : i __dl_wb2 ( nurl_str_find __dl_wtail `|` )
+                    : s __dl_wr ( nurl_str_slice __dl_wtail 0 __dl_wb2 )
+                    : s __dl_wspec ( nurl_str_slice __dl_wtail + __dl_wb2 1 - ( nurl_str_len __dl_wtail ) + __dl_wb2 1 )
+                    ( nurl_print `  ` ) ( nurl_print __dl_wr ) ( nurl_print __dl_wspec ) ( nurl_print __dl_freg ) ( nurl_print `)\n` )
+                    = argstr ( __dl_subst argstr __dl_fmark __dl_wr )
+                    = first_arg_val ( __dl_subst first_arg_val __dl_fmark __dl_wr )
+                    = rest_argstr ( __dl_subst rest_argstr __dl_fmark __dl_wr )
+                    = __dl_wdone T
+                } {}
+            }
+            ? ! __dl_wdone {
+                = argstr ( __dl_subst argstr __dl_fmark __dl_freg )
+                = first_arg_val ( __dl_subst first_arg_val __dl_fmark __dl_freg )
+                = rest_argstr ( __dl_subst rest_argstr __dl_fmark __dl_freg )
+            } {}
+        }
+    }
     // Unknown callee: nothing registered a return type for this name —
     // not an @-fn seen by scan_fn_sigs (this file or any '$'-import
     // processed so far), not an FFI extern, not a runtime builtin from

@@ -3684,7 +3684,9 @@ else bad "Phase D: raw runtime texts embed (certify rc $rc, verify rc $vrc)"; gr
 # An assumed function's stub has no variables (`nvars := 0`): each of its
 # slots has a number of its own. A cursor split at its `assign` stands for
 # two of A2's variables: no one map names them, so Drops.lean states no slot
-# maps, only `drops_safe`.
+# maps, only `drops_safe`. The map lists five slots, not three: since
+# AGORA-1290 a how=0 place argument is read at call time, so each call site
+# keeps its (now dead) early load beside the deferred one.
 cp packages/nurl-cert/tests/slot_map_of_an_assumed_function.nu packages/nurl-cert/tests/slot_map_none_for_a_split_cursor.nu "$SM/"
 "$C" certify "$SM/slot_map_of_an_assumed_function.nu" "${CA[@]}" > "$SM/stub.out" 2>&1; rc=$?
 "$C" verify "$SM/slot_map_of_an_assumed_function.cert" --formal "$ROOT/formal" > "$SM/stub_verify.out" 2>&1; vrc=$?
@@ -3692,7 +3694,7 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/2" "$SM/stub
     && grep -q "fn0 : Fn :=" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
     && grep -q "^def assumed : List Nat := \[0\]" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
     && [ "$(grep -c 'nvars := 0 }' "$SM/slot_map_of_an_assumed_function.cert/Program.lean")" = 1 ] \
-    && grep -q "^  ⟨0, \[0, 1, 2\]⟩,$" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean" \
+    && grep -q "^  ⟨0, \[0, 1, 2, 3, 4\]⟩,$" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean" \
     && grep -q "^theorem drops_lowered" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean"; then
     ok "Phase D: an assumed function's slots name none of its stub's variables (AGORA-1127)"
 else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vrc)"; fi
@@ -4140,7 +4142,9 @@ done
 # so the result's slot does not differ where the body ends, then states
 # the hand-over (`FnEmb.fin`, `D.Tie.finB`, AGORA-1271). mk is placed; a
 # record whose hand-over sinks a register instead of the result is
-# refused by the kernel (`handB`).
+# refused by the kernel (`handB`). The hand-over lists one more `off` and
+# a longer chunk than before AGORA-1290: string_push_char's place argument
+# is now read at call time, beside its dead early load.
 HO="$TMP/handover"; mkdir -p "$HO/mut"
 cat > "$HO/mk.nu" <<'EOF'
 $ `stdlib/core/string.nu`
@@ -4161,10 +4165,10 @@ EOF
 HD="$HO/mk.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$HO/certify.out" \
     && grep -q "^-- embedded: __nurl_fn.mk (fn0, graph 0)$" "$HD" \
-    && grep -q "^    fin := some (\[.sink 1, .off 7, .off 1\], (0, 10)) }$" "$HD"; then
+    && grep -q "^    fin := some (\[.sink 1, .off 7, .off 8, .off 1\], (0, 13)) }$" "$HD"; then
     ok "Phase D: a function returning an owned value it made is placed, its hand-over to the caller stated (FnEmb.fin, AGORA-1259)"
 else bad "Phase D: an owned result handed over (certify rc $rc, verify rc $vrc)"; grep "embedded\|fin :=" "$HO/certify.out" "$HD" 2>/dev/null | head -5; fi
-if [ -f "$HD" ] && sed 's/^    fin := some (\[.sink 1, .off 7, .off 1\], (0, 10)) }$/    fin := some ([.sink 7, .off 1, .off 7], (0, 10)) }/' "$HD" > "$HO/mut/Drops.lean" \
+if [ -f "$HD" ] && sed 's/^    fin := some (\[.sink 1, .off 7, .off 8, .off 1\], (0, 13)) }$/    fin := some ([.sink 7, .off 1, .off 8, .off 7], (0, 13)) }/' "$HD" > "$HO/mut/Drops.lean" \
     && grep -q "fin := some (\[.sink 7" "$HO/mut/Drops.lean"; then
     ( cd "$ROOT/formal" && lake env lean --root="$HO/mk.cert" -o "$HO/mut/Program.olean" "$HO/mk.cert/Program.lean" > "$HO/mp.log" 2>&1 )
     if ( cd "$ROOT/formal" && LEAN_PATH="$HO/mut" lake env lean "$HO/mut/Drops.lean" > "$HO/md.log" 2>&1 ); then
@@ -4176,7 +4180,9 @@ else bad "Phase D: the wrong hand-over could not be made"; fi
 # (AGORA-1259, review of github#2863) The same result in an assumed function
 # (`unsafe`, a stub of no variables): its slots are numbered fresh from 0,
 # the result's among them, never the term's result variable, which a fresh
-# number would meet (`D.Lowers`, maps_ok).
+# number would meet (`D.Lowers`, maps_ok). Four slots, not three: vec_push's
+# place argument is read at call time since AGORA-1290, beside its dead
+# early load.
 cat > "$HO/umk.nu" <<'EOF'
 $ `stdlib/core/vec.nu`
 
@@ -4193,7 +4199,7 @@ unsafe @ mk → ( Vec i ) {
 EOF
 "$C" certify "$HO/umk.nu" "${CA[@]}" > "$HO/ucertify.out" 2>&1; rc=$?
 if [ "$rc" = 0 ] && grep -q "^  drops: Drops.lean (2/2 own functions proved-path-model)$" "$HO/ucertify.out" \
-    && grep -q "^  ⟨0, \[0, 1, 2\]⟩,$" "$HO/umk.cert/Drops.lean"; then
+    && grep -q "^  ⟨0, \[0, 1, 2, 3\]⟩,$" "$HO/umk.cert/Drops.lean"; then
     ok "Phase D: an assumed function's result slot is numbered fresh, its slot map lowers (AGORA-1259)"
 else bad "Phase D: an assumed function returning an owned value (certify rc $rc)"; grep "drops\|error" "$HO/ucertify.out" | head -5; fi
 # A division's graph branches twice into a block that panics (by zero, and

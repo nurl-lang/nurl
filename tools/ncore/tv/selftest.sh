@@ -127,12 +127,41 @@ case "$("$NURL_CERT" tv "$TMP/handed.ll" --protect "$TMP/protect" | tail -1)" in
   *) echo "FAIL: never_moved_binding_cleared_with_nothing_handed_on not caught by D0b"; fail=1 ;; esac
 # the same flag cleared where w's value is loaded for `keep w`: a hand-on to
 # D0, which has no summary to say keep borrows; D0b refuses it (w is never
-# moved), and D0c (keep's summary: a borrow, so w's value leaks)
+# moved), and D0c (keep's summary: a borrow, so w's value leaks). Since
+# AGORA-1290 the call-time load sits beside a dead early load of the same
+# slot, whose read no drop could discharge once the flag is cleared: the
+# edit drops the dead loads and clears the flag after the load that feeds
+# the call.
 wflag=$(awk -v W="$wslot" '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
   m && index($0, "* " W) && $1 == "store" && $2 !~ /^i1$/ { s = 1; next }
   m && s && /store i1 true, i1\* %r/ { print $NF; exit }' "$TMP/a.ll")
-awk -v W="$wslot" -v F="$wflag" '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
-  { print; if (m && index($0, "= load %Vec__i64, %Vec__i64* " W)) print "  store i1 0, i1* " F }' "$TMP/a.ll" > "$TMP/handed2.ll"
+python3 - "$TMP/a.ll" "$TMP/handed2.ll" "$wslot" "$wflag" <<'PY'
+import sys, re
+src, dst, W, F = sys.argv[1:5]
+L = open(src).read().split("\n")
+s = next(i for i, l in enumerate(L) if l.startswith("define i64 @__nurl_fn.f("))
+e = next(k for k in range(s, len(L)) if L[k] == "}")
+body = L[s:e + 1]
+def used_later(reg, i):
+    pat = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(reg) + r"(?![A-Za-z0-9_])")
+    return any(pat.search(l) for l in body[i + 1:])
+loads = []
+for i, l in enumerate(body):
+    m = re.search(r"(%r\d+) = load %Vec__i64, %Vec__i64\* " + re.escape(W) + r"$", l)
+    if m:
+        loads.append((i, m.group(1)))
+dead = {i for i, reg in loads if not used_later(reg, i)}
+live = [i for i, _ in loads if i not in dead]
+out = []
+for i, l in enumerate(body):
+    if i in dead:
+        continue
+    out.append(l)
+    if live and i == live[-1]:
+        out.append("  store i1 0, i1* " + F)
+L[s:e + 1] = out
+open(dst, "w").write("\n".join(L))
+PY
 cmp -s "$TMP/a.ll" "$TMP/handed2.ll" && { echo "FAIL: the hand-on edit did not apply"; fail=1; }
 case "$(tv "$TMP/handed2.ll")" in *"mismatch 0") ;; *) echo "FAIL: D0 refuses a plain hand-on"; fail=1 ;; esac
 case "$("$NURL_CERT" tv "$TMP/handed2.ll" --protect "$TMP/protect" | tail -1)" in
@@ -1135,12 +1164,15 @@ case "$("$NURL_CERT" tv "$TMP/jb.ll" --sums "$TMP/jb_a.core" --fn __nurl_fn.ppic
   *"validated 0"*) echo "ok: a_view_of_either_parameter_returned_under_a_summary_lending_one refused" ;;
   *) echo "FAIL: a_view_of_either_parameter_returned_under_a_summary_lending_one validated"; fail=1 ;;
 esac
-# (either's `t` released before the read through `q`, a view of `s` or `t`)
+# (either's `t` released before the read through `q`, a view of `s` or `t`;
+# since AGORA-1290 the read is two loads, a dead early one beside the
+# call-time one, so the release is inserted before the first only -
+# before each it would release `t` twice)
 lv_et="$(awk '/^define i64 @__nurl_fn.either\(/ { m = 1 } m && /= load %String, %String\* / { a[$1] = $NF } m && /= call %String @__nurl_fn.pick\(/ { x = $0; sub(/.*, %String /, "", x); sub(/,.*/, "", x); print a[x]; exit }' "$TMP/lv.ll")"
 lv_eq="$(awk '/^define i64 @__nurl_fn.either\(/ { m = 1 } m && /= call %String @__nurl_fn.pick\(/ { r = $1 } m && r != "" && $0 ~ ("store %String " r ", ") { sub(/.*, %String\* /, ""); print; exit }' "$TMP/lv.ll")"
 [ -n "$lv_et" ] && [ -n "$lv_eq" ] || { echo "FAIL: either's slots not found"; fail=1; }
 lv_erel="  call void @__dropif_String(i1 true, ptr $lv_et)"
-lv_edit the_second_owner_released_before_a_read_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either\\(/ { m = 1 } m && \$0 == \"$lv_erel\" { next } m && index(\$0, \"load %String, %String* $lv_eq\") { print \"$lv_erel\" } { print } m && /^}/ { m = 0 }" \
+lv_edit the_second_owner_released_before_a_read_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either\\(/ { m = 1 } m && \$0 == \"$lv_erel\" { next } m && !d && index(\$0, \"load %String, %String* $lv_eq\") { print \"$lv_erel\"; d = 1 } { print } m && /^}/ { m = 0 }" \
   && lv_refused "$TMP/lv_the_second_owner_released_before_a_read_of_a_view_of_either.ll" the_second_owner_released_before_a_read_of_a_view_of_either __nurl_fn.either "a value used after it may have been released or handed on"
 # (either's `t` released, then the view read through a `__nurl_cloneif`
 # that does not clone: its result is a second name of the view of both)
@@ -1161,7 +1193,7 @@ lv_ft="$(awk '/^define i64 @__nurl_fn.either_fwd\(/ { m = 1 } m && /= load %Stri
 lv_fr="$(awk '/^define i64 @__nurl_fn.either_fwd\(/ { m = 1 } m && /= call %String @__nurl_fn.fwd\(/ { r = $1 } m && r != "" && $0 ~ ("store %String " r ", ") { sub(/.*, %String\* /, ""); print; exit }' "$TMP/lv.ll")"
 [ -n "$lv_ft" ] && [ -n "$lv_fr" ] || { echo "FAIL: either_fwd's slots not found"; fail=1; }
 lv_frel="  call void @__dropif_String(i1 true, ptr $lv_ft)"
-lv_edit the_second_owner_released_before_a_read_through_fwd_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either_fwd\\(/ { m = 1 } m && \$0 == \"$lv_frel\" { next } m && index(\$0, \"load %String, %String* $lv_fr\") { print \"$lv_frel\" } { print } m && /^}/ { m = 0 }" \
+lv_edit the_second_owner_released_before_a_read_through_fwd_of_a_view_of_either "FNR == NR { next } /^define i64 @__nurl_fn.either_fwd\\(/ { m = 1 } m && \$0 == \"$lv_frel\" { next } m && !d && index(\$0, \"load %String, %String* $lv_fr\") { print \"$lv_frel\"; d = 1 } { print } m && /^}/ { m = 0 }" \
   && lv_refused "$TMP/lv_the_second_owner_released_before_a_read_through_fwd_of_a_view_of_either.ll" the_second_owner_released_before_a_read_through_fwd_of_a_view_of_either __nurl_fn.either_fwd "a value used after it may have been released or handed on"
 # (main's owner released and its slot given a new block before the read
 # through the view: the view is of the old block, not of the slot)
@@ -1399,7 +1431,41 @@ cmbad() {  # cmbad <name> <awk program on the closure's lines>
     *) echo "FAIL: $1 not caught"; fail=1 ;;
   esac
 }
-cmbad a_view_of_the_environment_released_by_the_closure 'if ($0 ~ /call void @__dropif_BTree__String__Res\(i1 %r[0-9]+, ptr %r[0-9]+\)/) sub(/i1 %r[0-9]+/, "i1 true"); print'
+# (since AGORA-1290 the call-time load of the slot sits beside a dead early
+# one; the refuter's run search finds no failing run on a graph with the dead
+# read, so the edit drops it - the mutation is the unconditional release)
+python3 - "$TMP/cm.ll" "$TMP/cm_a_view_of_the_environment_released_by_the_closure.ll" "$CMF" <<'PYEOF'
+import sys, re
+src, dst, FN = sys.argv[1:4]
+L = open(src).read().split("\n")
+s = next(i for i, l in enumerate(L) if l.startswith("define void @" + FN + "("))
+e = next(k for k in range(s, len(L)) if L[k] == "}")
+body = L[s:e + 1]
+dr = next(i for i, l in enumerate(body) if re.search(r"call void @__dropif_BTree__String__Res\(i1 %r\d+, ptr %r\d+\)", l))
+W = re.search(r"ptr (%r\d+)\)", body[dr]).group(1)
+def used_later(reg, i):
+    pat = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(reg) + r"(?![A-Za-z0-9_])")
+    return any(pat.search(l) for l in body[i + 1:])
+dead = set()
+for i, l in enumerate(body):
+    m = re.search(r"(%r\d+) = load %BTree__String__Res, %BTree__String__Res\* " + re.escape(W) + r"$", l)
+    if m and not used_later(m.group(1), i):
+        dead.add(i)
+out = []
+for i, l in enumerate(body):
+    if i in dead:
+        continue
+    if i == dr:
+        l = re.sub(r"i1 %r\d+,", "i1 true,", l)
+    out.append(l)
+L[s:e + 1] = out
+open(dst, "w").write("\n".join(L))
+PYEOF
+cmp -s "$TMP/cm.ll" "$TMP/cm_a_view_of_the_environment_released_by_the_closure.ll" && { echo "FAIL: a_view_of_the_environment_released_by_the_closure: the edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/cm_a_view_of_the_environment_released_by_the_closure.ll" "${CMJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_view_of_the_environment_released_by_the_closure caught" ;;
+  *) echo "FAIL: a_view_of_the_environment_released_by_the_closure not caught"; fail=1 ;;
+esac
 cmbad a_fresh_value_registered_and_turned_off_at_once 'if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; split($0, w, " "); print "  " w[1] " = call %BTree__String__Res @__nurl_fn.btree_new__String__Res()"; next } print'
 cmbad a_field_of_a_local_registered_and_turned_off_at_once 'if ($0 ~ /^entry:$/) { print; print "  %lx = alloca %BTree__String__Res"; next } if (!d && $0 ~ /= load %BTree__String__Res, %BTree__String__Res\* %r[0-9]+$/) { d = 1; sub(/%BTree__String__Res\* %r[0-9]+$/, "%BTree__String__Res* %lx") } print'
 # (the environment reached through a by-value parameter, `extractvalue`:
