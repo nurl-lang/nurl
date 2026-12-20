@@ -15,19 +15,27 @@ Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
   through the per-element window machinery — at 64k tokens of context a
   call cost ~10 ms and the kernel took 45% of device time. On CUDA with
   the indexer shape within the shared-memory cap (nhi·dhi ≤ 4096) the
-  scores are now computed by a 256-thread block a (position, 256-block
-  tile) (`nl_qsa_score_w`): the position's queries load into shared memory
-  once a block, then each thread scores its blocks reading the pool rows
-  straight. Same j order, same relu, same divide as the serial body
-  (CUDA's fmaf contraction can shift the last ulps; the scores feed a
-  top-k ranking). The CPU backend and indexer shapes past the cap keep the
-  serial body. Verified case by case against the host recomputation on
-  both backends (tests/qsa_score_test.nu: 17 cases, positions below/at/
-  past the budget, negative entries exercising the relu, several nhi·dhi
-  shapes, sentinel-checked within-budget and past-ncb rows).
-  Measured on Qwen4-35B-A3B Q8_0 (RTX 4090, kv q4): nl_qsa_score 10.0 →
-  9.0 ms a call (~10%; the kernel remains latency-bound on the bounds-checked
-  global pool loads — a warp-cooperative redesign is the next step).
+  scores are now computed warp-cooperatively (`nl_qsa_score_w`): one
+  256-thread block per position and 8 blocks k, 8 warps a block, each
+  warp one k. The position's queries load into shared memory once a
+  block; within a warp the lanes stride through the pool row coalesced
+  (lane j reads elements j, j+32, j+64, …) and fold their partials with
+  SHFL_DOWN, the shuffle outside the thread-dependent guard so inactive
+  warps shuffle zeros. The per-lane dependency chain is dhi/32 long
+  instead of dhi, and the global loads are one contiguous span a warp
+  instead of one element a thread — this breaks the bounds-check
+  dependency chain that made the serial kernel latency-bound. Same relu,
+  same divide as the serial body (CUDA's fmaf contraction and the
+  shuffle's summation order can shift the last ulps; the scores feed a
+  top-k ranking). The CPU backend and indexer shapes past the cap keep
+  the serial body. Verified case by case against the host recomputation
+  on both backends (tests/qsa_score_test.nu: 17 cases, positions
+  below/at/past the budget, negative entries exercising the relu,
+  several nhi·dhi shapes, sentinel-checked within-budget and past-ncb
+  rows). Measured on Qwen4-35B-A3B Q8_0 (RTX 4090, kv q4): nl_qsa_score
+  10.0 → 4.0 ms a call (2.5x), its share of device time 45% → 25%,
+  total device time 51.2 → 38.7 s (25% reduction) on the 64k
+  measurement.
 
 ## [0.43.0] — 2026-12-20
 
