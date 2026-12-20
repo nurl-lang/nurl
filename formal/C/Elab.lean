@@ -225,6 +225,65 @@ def varOf (w : W) : Option Nat :=
   | 118 :: cs@(_ :: _) => digitsN cs 0   -- 'v'
   | _ => none
 
+/-- A variable's record, as a `v` line gives it: (id, kind, flags, type). -/
+abbrev VRec := Nat × Nat × Nat × W
+
+/-- A function's variables by id (AGORA-1356): a binary trie, the root id
+    0, an odd id `k` in the left subtree as `k / 2`, an even one in the
+    right as `k / 2 - 1`. A lookup takes as many steps as the id has bits,
+    where a scan of the variables took one a variable: the kernel's check of
+    a long function's elaboration looks variables up at nearly every line. -/
+inductive VTrie where
+  | nil
+  | node (v : Option VRec) (l r : VTrie)
+deriving DecidableEq, Repr
+
+/-- The record at id `k` (structural on the trie). -/
+def VTrie.get : VTrie → Nat → Option VRec
+  | .nil, _ => none
+  | .node v l r, k => match Nat.beq k 0 with
+    | true => v
+    | false => match Nat.beq (k % 2) 1 with
+      | true => VTrie.get l (k / 2)
+      | false => VTrie.get r (k / 2 - 1)
+
+/-- The trie with `x` at id `k`, in place of what was there (fuel `f`: the
+    depth, at most the id's bits; 64 covers every id up to `idMax`, and
+    `fnElab` refuses a function with a variable past it). -/
+def VTrie.set : Nat → VTrie → Nat → VRec → VTrie
+  | 0, t, _, _ => t
+  | f + 1, .nil, k, x => match Nat.beq k 0 with
+    | true => .node (some x) .nil .nil
+    | false => match Nat.beq (k % 2) 1 with
+      | true => .node none (VTrie.set f .nil (k / 2) x) .nil
+      | false => .node none .nil (VTrie.set f .nil (k / 2 - 1) x)
+  | f + 1, .node v l r, k, x => match Nat.beq k 0 with
+    | true => .node (some x) l r
+    | false => match Nat.beq (k % 2) 1 with
+      | true => .node v (VTrie.set f l (k / 2) x) r
+      | false => .node v l (VTrie.set f r (k / 2 - 1) x)
+
+/-- A function's variables: `list` last to first, as the reader gathers
+    them (what a walk over them reads), and `tab`, each id's last `v` line
+    (what a lookup reads, `lastVar`). -/
+structure VTab where
+  list : List VRec
+  tab : VTrie
+deriving DecidableEq, Repr
+
+/-- The table of variables gathered last to first: the first of an id's
+    records is set last, so it is the one kept. -/
+def VTab.of (vs : List VRec) : VTab :=
+  ⟨vs, vs.foldr (fun x t => VTrie.set 64 t x.1 x) .nil⟩
+
+/-- No variables. -/
+def VTab.nil : VTab := ⟨[], .nil⟩
+
+/-- Variable `k`'s last `v` line (`CoreFn.rvars`). Every lookup of a
+    function's variables (`tyD`, `vlOf`, `fieldAt`, `baseFlags`, `varTy`,
+    `viewEdges`) reads it. -/
+def lastVar (rvs : VTab) (k : Nat) : Option VRec := rvs.tab.get k
+
 /-- A function of the core IR: its header, its variables (id, kind, flags,
     type) and its statements, each its words. -/
 structure CoreFn where
@@ -234,9 +293,9 @@ structure CoreFn where
   file : W
   vars : List (Nat × Nat × Nat × W)
   body : List (List W)
-  /-- `vars` last to first, as the reader gathers them: what a variable's
-      lookup (`lastVar`) reads, with no reversed copy made each time. -/
-  rvars : List (Nat × Nat × Nat × W)
+  /-- `vars` by id, and last to first as the reader gathers them: what a
+      variable's lookup (`lastVar`) and a walk over them read. -/
+  rvars : VTab
   /-- The header's flags, as their word (bit 0 of the number: the body may
       use raw memory, an `unsafe` function where the file is the program's
       own; `fnUnsafe`), `0` where the header has none. AGORA-1068. -/
@@ -309,7 +368,7 @@ def readOut (r : RF) (l : List W) (acc : List CoreFn) : Option (List CoreFn) :=
       match t with
       | name :: ret :: np :: _line :: file :: tail =>
         match natOf np with
-        | some n => r (some ⟨name, ret, n, file, [], [], [], fnFlags tail⟩) [] [] acc
+        | some n => r (some ⟨name, ret, n, file, [], [], VTab.nil, fnFlags tail⟩) [] [] acc
         | none => none
       | _ => none
     else if w == kEndfn then none
@@ -323,7 +382,7 @@ def readIn (r : RF) (l : List W) (h : CoreFn) (vs : List (Nat × Nat × Nat × W
   match l with
   | w :: _ =>
     if w == kEndfn then
-      r none [] [] ({ h with vars := vs.reverse, body := body.reverse, rvars := vs } :: acc)
+      r none [] [] ({ h with vars := vs.reverse, body := body.reverse, rvars := VTab.of vs } :: acc)
     else if w == kFn then none
     else if w == kV then
       match readVar l with
@@ -1387,7 +1446,7 @@ def cloScan3 (tyls : List (List W)) (dts : List (W × Option Nat)) :
   | (f, sv) :: r, acc =>
     let a := cloAdd tyls dts (f.vars.foldl (fun a v => cloAdd tyls dts a v.2.2.2) acc) f.ret
     let a' := match sv.head? with
-      | some (k, _) => match f.rvars.find? (·.1 == k) with
+      | some (k, _) => match lastVar f.rvars k with
         | some (_, _, _, t) =>
           let cs := wordOf t
           if cloShaped cs && !a.contains (sendB ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [sendB ++ cs] else a
@@ -2490,10 +2549,10 @@ def litCaptStaticB (body : List (List W)) (k : Nat) (scAt : W → Nat → Bool) 
     bit 9), that no closure literal captures but as a static capture
     (AGORA-1187, `litCaptStaticB`: any other capture is no view,
     `C.capOKB`: a binding captured so keeps its owned buffer)? -/
-def litViewB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat)
+def litViewB (rvs : VTab) (body : List (List W)) (k : Nat)
     (scAt : W → Nat → Bool := fun _ _ => false) : Bool :=
   -- (its last `v` line, `lastVar` below; bits 0 and 9, `bitB` below)
-  match rvs.find? (·.1 == k) with
+  match lastVar rvs k with
   | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0 && litCaptStaticB body k scAt
   | none => false
 
@@ -2502,8 +2561,8 @@ def litViewB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : N
     binding codegen gave no copy of its own, no closure captures (as
     `litViewB` asks), `Y` a named binding or a parameter of `i8*`, not
     `inout` (bit 1)? A temporary's value moves into its binding instead. -/
-def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y : Nat) : Bool :=
-  match rvs.find? (·.1 == j), rvs.find? (·.1 == y) with
+def rawAliasB (rvs : VTab) (body : List (List W)) (j y : Nat) : Bool :=
+  match lastVar rvs j, lastVar rvs y with
   | some (_, kj, fj, tj), some (_, ky, fy, ty) =>
     kj == 1 && tj == kI8p && fj % 2 == 0 && fj / 2 ^ 9 % 2 == 0 && !litCapturedB body j &&
       ty == kI8p && (ky == 0 || ky == 1) && fy / 2 % 2 == 0
@@ -2516,7 +2575,7 @@ def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y 
     the literals' constants (a phi of their addresses) and copies none: the
     join is a view of static text, as an immutable binding of a literal is
     (`litViewB`). -/
-def litJoinWith (ok : W → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) :
+def litJoinWith (ok : W → Bool) (rvs : VTab) (body : List (List W)) (k : Nat) :
     Bool :=
   let step := fun (acc : Option (Bool × Nat)) (l : List W) => acc.bind fun (decl, n) =>
     match l with
@@ -2531,19 +2590,19 @@ def litJoinWith (ok : W → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : 
         | _ => none
       else some (decl, n)
     | _ => some (decl, n)
-  (rvs.find? (·.1 == k)).map (·.2.2.2) == some kI8p &&
+  (lastVar rvs k).map (·.2.2.2) == some kI8p &&
     match body.foldl step (some (false, 0)) with
     | some (true, n) => n > 0 && !litCapturedB body k
     | _ => false
 
 /-- (AGORA-1187, the translator's `__lit_join_cands`) The variables a
     join of literals may be: named raw text a `let k none` declares. -/
-def litJoinCands (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : List Nat :=
+def litJoinCands (rvs : VTab) (body : List (List W)) : List Nat :=
   body.foldl (fun acc l => match l with
     | w0 :: j :: w2 :: _ =>
       if w0 == kLet && w2 == kNone then
         match idOf j with
-        | some k => if acc.contains k || (rvs.find? (·.1 == k)).map (·.2.2.2) != some kI8p then acc else acc ++ [k]
+        | some k => if acc.contains k || (lastVar rvs k).map (·.2.2.2) != some kI8p then acc else acc ++ [k]
         | none => acc
       else acc
     | _ => acc) []
@@ -2552,7 +2611,7 @@ def litJoinCands (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : 
     depth `e`, among `cands`: each a set from the one below, a pass of the
     body a candidate (a recursion into each arm's join would check one
     again for every path that reached it). -/
-def litJoinLevel (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (cands : List Nat) :
+def litJoinLevel (rvs : VTab) (body : List (List W)) (cands : List Nat) :
     Nat → List Nat
   | 0 => cands.filter (litJoinWith (· == kC) rvs body)
   | e + 1 =>
@@ -2564,19 +2623,19 @@ def litJoinLevel (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (c
 /-- (AGORA-1187) …whose arms may give it, besides a literal, another join of
     literals (a nested `?` of literals), to a depth of `d` (the translator's
     `__lit_join_d`). -/
-def litJoinD (d : Nat) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+def litJoinD (d : Nat) (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
   (litJoinLevel rvs body (litJoinCands rvs body) d).contains k
 
 /-- (AGORA-1187, the translator's `__view_join`) A join of views: raw text
     a `let k none` declares once, whose every arm gives it a literal or a
     binding that is a view (`views`), and no closure captures. Not static
     text, as a join of literals is (`litJoinB`). -/
-def viewJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (views : List Nat) (k : Nat) : Bool :=
+def viewJoinB (rvs : VTab) (body : List (List W)) (views : List Nat) (k : Nat) : Bool :=
   litJoinWith (fun w => w == kC || match varOf w with
     | some j => j != k && views.contains j
     | none => false) rvs body k
 
-def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+def litJoinB (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
   litJoinD 4 rvs body k
 
 /-- (AGORA-1187, the translator's `__static_join_ref`) Does operand `w` name
@@ -2584,7 +2643,7 @@ def litJoinB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : N
     of immutable views (`rawAliasB`) gives one's value? The chain is
     followed at most once a line, as the translator follows it: at each
     binding, the last `let k use vY` line of the body gives its source. -/
-def staticJoinRefB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (w : W) : Bool :=
+def staticJoinRefB (rvs : VTab) (body : List (List W)) (w : W) : Bool :=
   let src := fun (k : Nat) => body.foldl (fun (acc : Option Nat) l => match l with
     | w0 :: j :: w2 :: op :: _ =>
       if w0 == kLet && w2 == kUse && idOf j == some k then
@@ -2600,7 +2659,7 @@ def staticJoinRefB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) 
       else match src k with
         | none => false
         | some y =>
-          match rvs.find? (·.1 == k) with
+          match lastVar rvs k with
           | some (_, kd, fk, tk) =>
             if kd == 1 && tk == kI8p && fk % 2 == 0 && fk / 2 ^ 9 % 2 == 0 && !litCapturedB body k &&
                 (rawAliasB rvs body k y || litJoinB rvs body y) then go n y
@@ -2613,7 +2672,7 @@ def staticJoinRefB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) 
 /-- (AGORA-980, AGORA-1187: the translator's `lit_only`) Does the body hand
     back only static text: a `ret` or `retnx` at least, each of a literal
     (`c`) or of a join of literals (`staticJoinRefB`)? -/
-def litOnlyB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : Bool :=
+def litOnlyB (rvs : VTab) (body : List (List W)) : Bool :=
   let rets := body.filter fun l => match l with
     | w0 :: _ => w0 == kRet || w0 == kRetnx
     | [] => false
@@ -2630,7 +2689,7 @@ def litOnlyB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : Bool
     has no other such call, `letCallOk`, but `string_data`'s and
     `vec_at__str`'s, and (AGORA-1270) one whose summary says it hands back
     static text, `stat`: `staticViewB` of the callee's summary.) -/
-def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (stat : W → Bool)
+def viewVarStep (rvs : VTab) (body : List (List W)) (stat : W → Bool)
     (out : List Nat) (scAt : W → Nat → Bool := fun _ _ => false) : List Nat :=
   body.foldl (fun acc l => match l with
     -- (AGORA-1187) the join of raw text whose arms are literals (`litJoinB`)
@@ -2661,20 +2720,12 @@ def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (st
     | _ => acc) out
 
 /-- `__view_vars`: passes until one adds nothing. -/
-def viewVars (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (stat : W → Bool) :
+def viewVars (rvs : VTab) (body : List (List W)) (stat : W → Bool) :
     Nat → List Nat → (scAt : W → Nat → Bool := fun _ _ => false) → List Nat
   | 0, out, _ => out
   | n + 1, out, scAt =>
     let o' := viewVarStep rvs body stat out scAt
     if o'.length == out.length then out else viewVars rvs body stat n o' scAt
-
-/-- Variable `k`'s last `v` line: the first of `rvs`, the function's
-    variables last to first (`CoreFn.rvars`, gathered so by the reader:
-    no reversed copy is made a lookup). Every list of variables a lookup
-    reads (`tyD`, `vlOf`, `fieldAt`, `baseFlags`, `varTy`, `viewEdges`) is
-    such a list. -/
-def lastVar (rvs : List (Nat × Nat × Nat × W)) (k : Nat) : Option (Nat × Nat × Nat × W) :=
-  rvs.find? (·.1 == k)
 
 /-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
     summary `sm` hand back, on every call, a parameter or a part of one as
@@ -2697,7 +2748,7 @@ def lendsWholeB (sm : Summary) : Bool :=
     too, `__borrowed`; the subset has no other but `lent`'s, `letCallOk`. A result lent
     whole is `lentEdges`'.) Read once per function: every `drop` of it runs
     the passes below over these lines only. -/
-def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views : List Nat)
+def viewEdges (body : List (List W)) (vs : VTab) (views : List Nat)
     (lh : List Nat) (lent : W → Bool := fun _ => false) : List (Nat × List Nat × Bool) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
@@ -2752,7 +2803,7 @@ def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views
     reads the callee's summary `sm`: each `lkind` names (with `retlend` or
     `ret_alias`), and each `retptr` names. None where `jj` is no such
     `Slice`. -/
-def sliceLent (vs : List (Nat × Nat × Nat × W)) (jj : Nat) (sm : Summary) (n : Nat) : List Nat :=
+def sliceLent (vs : VTab) (jj : Nat) (sm : Summary) (n : Nat) : List Nat :=
   let cs := wordOf (((lastVar vs jj).map (·.2.2.2)).getD kEmpty)
   if !(prefixN sliceTyB cs && intTyB (cs.drop 8)) then [] else
   let viaLk := (sm.val kRetlend).isSome || (sm.val kRetAlias).isSome
@@ -2764,7 +2815,7 @@ def sliceLent (vs : List (Nat × Nat × Nat × W)) (jj : Nat) (sm : Summary) (n 
     `Slice` that borrows one (`sliceLent`, AGORA-1193), and every one a
     `let … use` binds it to, in the whole body: each a borrow of the
     arguments. Passes until one adds nothing (`n` of them). -/
-def lentHolds (tops : List (List W)) (vs : List (Nat × Nat × Nat × W)) (body : List (List W)) :
+def lentHolds (tops : List (List W)) (vs : VTab) (body : List (List W)) :
     Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
@@ -2789,7 +2840,7 @@ def lentHolds (tops : List (List W)) (vs : List (Nat × Nat × Nat × W)) (body 
     of what the result lends ends them too. (Not a drop of a lent binding
     itself, which releases nothing: the translator's `__views_of` leaves
     them out then.) -/
-def lentEdges (tops : List (List W)) (vs : List (Nat × Nat × Nat × W)) (lh : List Nat)
+def lentEdges (tops : List (List W)) (vs : VTab) (lh : List Nat)
     (body : List (List W)) : List (Nat × List Nat × Bool) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
@@ -2848,7 +2899,7 @@ structure Ctx where
   np : Nat
   /-- The function's variables last to first (`CoreFn.rvars`), as
       `lastVar` reads them. -/
-  rvars : List (Nat × Nat × Nat × W)
+  rvars : VTab
   prog : List CoreFn
   sum : Summary
   body : List (List W)
@@ -2900,7 +2951,7 @@ structure Ctx where
   resOpt : Bool := false
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
-def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
+def tyD (vs : VTab) (k : Nat) (d : W) : W :=
   match lastVar vs k with
   | some (_, _, _, t) => t
   | none => d
@@ -2971,7 +3022,7 @@ def withCapS (c : Ctx) (x b k cc : Nat) (el : Ty) (rest : Stmt) : Stmt :=
 
 /-- Variable `k`'s flags (`__vflags`): its `v` line's, with `sink` (4) for
     a parameter the walk inferred taken over and not `inout` (2). -/
-def flagsCore (np : Nat) (sum : Summary) (rvars : List (Nat × Nat × Nat × W)) (k : Nat) : Nat :=
+def flagsCore (np : Nat) (sum : Summary) (rvars : VTab) (k : Nat) : Nat :=
   let base := match lastVar rvars k with
     | some (_, _, fl, _) => fl
     | none => 0
@@ -3025,7 +3076,7 @@ def Ctx.ty (c : Ctx) (k : Nat) : Option Ty :=
 
 /-- Variable `k`'s A2 type where it is read (`__vlean`): raw text that
     holds a view (`views`) is a slice. -/
-def vlOf (cl : CloTab) (vs : List (Nat × Nat × Nat × W)) (views : List Nat) (sv : List Nat) (k : Nat)
+def vlOf (cl : CloTab) (vs : VTab) (views : List Nat) (sv : List Nat) (k : Nat)
     (tv : List Nat := []) : Option Ty :=
   match lastVar vs k with
   | some (_, _, _, t) =>
@@ -3162,7 +3213,7 @@ def fieldRef (w : W) : Option (Nat × List Nat) :=
     field there is two, the field and its padding (`__field_temp`'s
     `padded`; the translator's name for the padding, `(padding)`, is no
     field's here, stricter). -/
-def fieldAt (c : CloTab) (vs : List (Nat × Nat × Nat × W)) (w : W) :
+def fieldAt (c : CloTab) (vs : VTab) (w : W) :
     Option (Nat × Nat × Nat × Ty × W) := do
   let (b, fb) ← fieldRef w
   let bt ← (lastVar vs b).map (·.2.2.2)
@@ -3179,9 +3230,9 @@ def fieldAt (c : CloTab) (vs : List (Nat × Nat × Nat × W)) (w : W) :
     has one field) is refused; the same place of a struct of one number
     field is read. -/
 example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], []⟩
-      [(0, 0, 0, enc "%String")] (enc "v0/ctl") = none ∧
+      (VTab.of [(0, 0, 0, enc "%String")]) (enc "v0/ctl") = none ∧
     (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], []⟩
-      [(0, 0, 0, enc "%S")] (enc "v0/ctl")).isSome = true := by decide +kernel
+      (VTab.of [(0, 0, 0, enc "%S")]) (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
     in pairs to the right): its own A2 type (`__flean`: `__lean_ty` of the
@@ -4059,7 +4110,7 @@ def argsOfN (prog : List CoreFn) (tops : List (List W)) (k : Nat) (want : Bool) 
     no `drop k`? nurlc moves such a payload out of its enum (its own slot,
     its drop flag set down at the call), A2's match by value. -/
 def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
-    (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+    (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
   releasesB tyls (tyD rvars k kEmpty) &&
   let named := body.filter fun l =>
     (match l with
@@ -4094,7 +4145,7 @@ def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List
     T 0` (its first such `let`), and not taken out of its enum
     (`payloadTakenB`)? -/
 def payloadLentB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
-    (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+    (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
   match body.find? (fun l => match l with
       | [w0, w1, w2, _, _, _] => w0 == kLet && idOf w1 == some k && w2 == kPayload
       | _ => false) with
@@ -4106,7 +4157,7 @@ def payloadLentB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List 
     statement but the `let` that binds it: no word `v<k>` or `v<k>/…`, and
     no `drop k`? (Each by the number its word parses to: `v01` names
     variable 1.) -/
-def payloadNoneB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+def payloadNoneB (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
   body.all fun l =>
     (match l with
      | w0 :: w1 :: _ => !(w0 == kDrop && idOf w1 == some k)
@@ -4133,7 +4184,7 @@ def payloadNoneB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) 
     `vY` and named nowhere else but in an option's `None` made of it
     (`payloadNoneB`)? `rhsPayload` binds it to that side (`.getl`), whose
     type is `vY`'s to say, so its own is not asked. -/
-def nonePayB (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
+def nonePayB (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
   let side : List W → Option Bool := fun l => match l with
     | [w0, w1, w2, w3, w4, w5] =>
       if w0 == kLet && idOf w1 == some k && w2 == kPayload && w4 == kF && w5 == kZero then
@@ -4283,7 +4334,7 @@ def rawFieldAt (c : Ctx) (d : Nat) (j : Nat) : Bool :=
 /-- (AGORA-1317, the translator's `__scalar_payload`) Are the `n` payload
     operands of a variant literal (the first `n` of `more`) each a constant
     or a variable of a number type, read by no path? -/
-def scalarPayloadB (rvars : List (Nat × Nat × Nat × W)) (n : W) (more : List W) : Bool :=
+def scalarPayloadB (rvars : VTab) (n : W) (more : List W) : Bool :=
   match natOf n with
   | some k => k ≤ more.length && (more.take k).all fun o =>
       o == kC || (match vref o with
@@ -4741,7 +4792,7 @@ def idxFrom {α : Type} : Nat → List α → List (Nat × α)
     `let b use va`; `b` a local of `a`'s type, bound once and named only by
     a loop over it (`foreach x vb`) and, of numbers (`num`), element reads
     into numbers, `let x use vb/*`. -/
-def sliceBind (cl : CloTab) (argOk : W → Nat → Bool) (rvs : List (Nat × Nat × Nat × W)) (body : List (List W))
+def sliceBind (cl : CloTab) (argOk : W → Nat → Bool) (rvs : VTab) (body : List (List W))
     (a : Nat) (num : Bool) : Option Nat :=
   let lets (k : Nat) := body.filter fun l => match l with
     | kLet :: w :: _ => idOf w == some k
@@ -4788,7 +4839,7 @@ def sliceBind (cl : CloTab) (argOk : W → Nat → Bool) (rvs : List (Nat × Nat
     bindings (`__slice_lits`): nurlc allocates such a literal's buffer and
     releases it where its binding's scope ends, A2's owned `.vec`. A
     struct's elements are variables, each a literal's. -/
-def sliceLits (argOk : W → Nat → Bool) (cl : CloTab) (rvs : List (Nat × Nat × Nat × W))
+def sliceLits (argOk : W → Nat → Bool) (cl : CloTab) (rvs : VTab)
     (body : List (List W)) : List Nat :=
   body.foldr (fun l acc => match l with
     | kLet :: w :: kAgg :: kDash :: n :: ops =>
@@ -4819,7 +4870,7 @@ def sliceArgOk (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (f : W)
   | none => false
 
 /-- Variable `k`'s flags as its `v` line has them (0 without one). -/
-def baseFlags (vs : List (Nat × Nat × Nat × W)) (k : Nat) : Nat :=
+def baseFlags (vs : VTab) (k : Nat) : Nat :=
   match lastVar vs k with
   | some (_, _, fl, _) => fl
   | none => 0
@@ -4937,7 +4988,7 @@ def ownedCallB (prog : List CoreFn) (tops : List (List W)) (f : W) : Bool :=
     which nothing assigns but a move of such a binding (`assign vk use vj`)?
     A borrow of it is fresh (A2's `FreshSrc`). -/
 def ownFreshCore (prog : List CoreFn) (tops : List (List W)) (clo : Bool) (np : Nat) (sum : Summary)
-    (rvars : List (Nat × Nat × Nat × W)) (body : List (List W)) : Nat → Nat → Bool
+    (rvars : VTab) (body : List (List W)) : Nat → Nat → Bool
   | d, k =>
     match lastVar rvars k with
     | none => false
@@ -6015,7 +6066,7 @@ def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option
 /-! ### Closures (step 6) -/
 
 /-- Variable `k`'s type as A2's (`__vty`, then `__lean_ty`). -/
-def varTy (cl : CloTab) (vs : List (Nat × Nat × Nat × W)) (k : Nat) : Option Ty :=
+def varTy (cl : CloTab) (vs : VTab) (k : Nat) : Option Ty :=
   (lastVar vs k).bind fun v => tyOf cl v.2.2.2
 
 /-- A capture's A2 type where the translator follows it (`__cap_ty`): a
@@ -6198,8 +6249,8 @@ def lendCaps (tops : List (List W)) (prog : List CoreFn) : List (W × List Nat) 
     to a literal's constant: named (kind 1), immutable raw text with no copy
     of its own (`litViewB`'s flags), whose one `let` is `let k use c` and
     which nothing assigns? -/
-def litBoundB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
-  let flagsOk := match rvs.find? (·.1 == k) with
+def litBoundB (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
+  let flagsOk := match lastVar rvs k with
     | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0
     | none => false
   let isLet : List W → Bool := fun l => match l with
@@ -7941,7 +7992,7 @@ def tyHoldsClo : Ty → Bool
     the parameters (`0 … np-1`) whose type is a closure of class `any` and
     nothing around it, which the function keeps nowhere (`kept`), each once,
     in parameter order. -/
-def stubSigmas (cl : CloTab) (rvars : List (Nat × Nat × Nat × W)) (kept : Nat → Bool) (np : Nat) : List Nat :=
+def stubSigmas (cl : CloTab) (rvars : VTab) (kept : Nat → Bool) (np : Nat) : List Nat :=
   (List.range np).foldl (fun acc j =>
     match tyOf cl (tyD rvars j kEmpty) with
     | some (.fn [σ] .any) => if kept j || acc.contains σ then acc else acc ++ [σ]
@@ -8731,7 +8782,7 @@ def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W)
   | (f, sv, tv) :: r, acc =>
     let a := cloAddL tyls dts lt (f.vars.foldl (fun a v => cloAddL tyls dts lt a v.2.2.2) acc) f.ret
     let add (pfx : List Nat) (a : List (List Nat)) (k : Nat) : List (List Nat) :=
-      match f.rvars.find? (·.1 == k) with
+      match lastVar f.rvars k with
       | some (_, _, _, t) =>
         let cs := wordOf t
         if cloShaped cs && !a.contains (pfx ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [pfx ++ cs] else a
@@ -9003,9 +9054,9 @@ def deferExpand (fn : CoreFn) : CoreFn :=
   else fn
 
 example : deferExpand ⟨0, 0, 0, 0, [], (strs [["scope"], ["defer"], ["scope"], ["eval", "call", "puts", "1", "c"], ["end"], ["end"],
-      ["ret", "c"], ["end"]]), [], 0⟩ =
+      ["ret", "c"], ["end"]]), VTab.nil, 0⟩ =
     ⟨0, 0, 0, 0, [], (strs [["scope"], ["scope"], ["eval", "call", "puts", "1", "c"], ["end"], ["ret", "c"],
-      ["scope"], ["eval", "call", "puts", "1", "c"], ["end"], ["end"]]), [], 0⟩ := by decide +kernel
+      ["scope"], ["eval", "call", "puts", "1", "c"], ["end"], ["end"]]), VTab.nil, 0⟩ := by decide +kernel
 
 /-- `__nurl_ret_copyif`, nurlc's copy of a call's answer at a return
     (AGORA-1315). -/
@@ -9026,7 +9077,7 @@ example : kStrdup = enc "nurl_strdup" := by decide +kernel
     (its type in `rvs`, the function's variables), where g's summary also
     names no `retlend` and no `retdyn`: gen_ret's copy of what g may lend,
     made on the runs g lent, on none here. -/
-def copyifDead (tops : List (List W)) (rvs : List (Nat × Nat × Nat × W)) (prev l : List W) : Bool :=
+def copyifDead (tops : List (List W)) (rvs : VTab) (prev l : List W) : Bool :=
   match prev, l with
   | kLet :: x :: kCall :: g :: _, [kLet, _, kCall, c, n, o] =>
     (c == kCopyif || c == kStrdup) && n == kOne && (idOf x).isSome && vref o == idOf x &&
@@ -9038,7 +9089,7 @@ def copyifDead (tops : List (List W)) (rvs : List (Nat × Nat × Nat × W)) (pre
   | _, _ => false
 
 /-- The lines, each such copy a `use` of the answer it takes. -/
-def copyifGo (tops : List (List W)) (rvs : List (Nat × Nat × Nat × W)) : List W → List (List W) → List (List W)
+def copyifGo (tops : List (List W)) (rvs : VTab) : List W → List (List W) → List (List W)
   | _, [] => []
   | prev, l :: r =>
     let l' := if copyifDead tops rvs prev l then
@@ -9055,19 +9106,19 @@ def copyifUse (tops : List (List W)) (fn : CoreFn) : CoreFn :=
     { fn with body := copyifGo tops fn.rvars [] fn.body } else fn
 
 -- g lends no argument: the copy is never made, a use of g's answer
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=0"]] [] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=0"]] VTab.nil []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kUse, enc "v16"]] := by decide +kernel
 -- g may hand its argument back: the copy stays a call
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=1"]] [] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "lkind=1"]] VTab.nil []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] := by decide +kernel
 -- …as does a copy of another variable than the call's answer, or after a
 -- callee without a body of its own
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] [] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] VTab.nil []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v3"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v3"]] := by decide +kernel
-example : copyifGo [[kSum, enc "g", kOne]] [] []
+example : copyifGo [[kSum, enc "g", kOne]] VTab.nil []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kCopyif, kOne, enc "v16"]] := by decide +kernel
 
@@ -9089,13 +9140,13 @@ example : copyifGo [[kSum, enc "g", kOne]] [] []
     into nurl-cert's list too. -/
 -- (AGORA-1324) nurl_strdup of g's answer, a struct (no raw text), g lending
 -- on no run: never made, a use; of raw text, or g with a `retlend`: a call
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] [(16, 2, 0, enc "%S")] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] (VTab.of [(16, 2, 0, enc "%S")]) []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kUse, enc "v16"]] := by decide +kernel
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] [(16, 2, 0, kI8p)] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1"]] (VTab.of [(16, 2, 0, kI8p)]) []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] := by decide +kernel
-example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "retlend=0"]] [(16, 2, 0, enc "%S")] []
+example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "retlend=0"]] (VTab.of [(16, 2, 0, enc "%S")]) []
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] := by decide +kernel
 
