@@ -2480,6 +2480,22 @@ if [ "$crc" = 0 ] && head -1 "$NC/mag.out" | grep -q "^accepted" && grep -q "M.s
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/match_arms_guarded_literal_or_and_default.cert/manifest.json"
 then ok "guarded, literal and or-pattern arms, a default in place: every function proved (AGORA-1339)"
 else bad "guarded, literal and or-pattern arms (AGORA-1339, certify rc $crc)"; head -3 "$NC/mag.out"; fi
+# (AGORA-1346) A data enum's match whose default holds a match of its own
+# and runs for several variants: the default runs once, after the chain,
+# in a block every variant whose arms may all fail leaves to it, and each
+# arm that ends leaves the block around both. A function ending in such a
+# match keeps its result on every path; inside a loop, `break` and
+# `continue` leave the match's blocks too (before: a flag the chain set
+# left the checker a path with no result, and break/continue were fixed
+# exits that the match's blocks would have miscounted).
+cp packages/nurl-cert/tests/match_default_holding_a_match_after_the_chain.nu "$NC/"
+"$C" certify "$NC/match_default_holding_a_match_after_the_chain.nu" "${CA[@]}" > "$NC/mdc.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && head -1 "$NC/mdc.out" | grep -q "^accepted" && grep -q "M.safe proved" "$NC/mdc.out" && grep -q "term: Cert.elab" "$NC/mdc.out" \
+    && ! grep -q "assumed: " "$NC/mdc.out" \
+    && grep -q "(.block (.seq (.block" "$NC/match_default_holding_a_match_after_the_chain.cert/Program.lean" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="proved" for x in m["coverage"]["functions"]) else 1)' "$NC/match_default_holding_a_match_after_the_chain.cert/manifest.json"
+then ok "a default holding a match, run after the chain in a block: every function proved (AGORA-1346)"
+else bad "a default holding a match after the chain (AGORA-1346, certify rc $crc)"; head -3 "$NC/mdc.out"; fi
 # (AGORA-1343) A slice of an enum whose variants carry only numbers: a
 # literal walked by foreach, a parameter read by length and index, each
 # element matched. A2 takes the enum for a number, its tag, so the slice
