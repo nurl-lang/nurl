@@ -41094,6 +41094,11 @@ unsafe @ __lex_one i lex i base → v {
                     = scan + scan 1
                 }
             }
+            ? >= scan len {
+                : ~ i ls pos
+                ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                ( die_pos lex line + - pos ls 1 `unterminated string — this backtick opens a string that no backtick closes before the end of the file. Close it with a backtick (a backtick inside a string ends it).` )
+            } {}
             : i raw_len - scan str_open
             : s buf # s ( nurl_alloc + raw_len 1 )
             : *u bp # *u buf
@@ -41131,52 +41136,8 @@ unsafe @ __lex_one i lex i base → v {
             }
             = . bp blen # u 0
             = line scan_line
-            = pos ? < scan len + scan 1 scan  // skip closing ` if present
+            = pos + scan 1  // skip the closing `
             ( __tok_write lex base TT_STR buf 0 line start )
-            = done T
-        } {}
-    } {}
-
-    // ── Negative integer / float literal: '-' immediately followed
-    //    by a digit. The unary-minus binary operator is written with
-    //    whitespace (`- a b`); a tight `-5` is a single token.
-    ? ! done {
-        ? & == & # i . src pos 255 45
-        & < + pos 1 len
-        ( __lx_is_digit & # i . src + pos 1 255 ) {
-            : i lit_start pos
-            = pos + pos 1  // consume '-'
-            ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
-            : ~ b is_float F
-            ? & & < + pos 1 len
-            == & # i . src pos 255 46
-            ( __lx_is_digit & # i . src + pos 1 255 ) {
-                = is_float T
-                = pos + pos 1
-                ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
-                ? & < pos len
-                | == & # i . src pos 255 101
-                == & # i . src pos 255 69 {
-                    = pos + pos 1
-                    ? & < pos len
-                    | == & # i . src pos 255 43
-                    == & # i . src pos 255 45 {
-                        = pos + pos 1
-                    } {}
-                    ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
-                } {}
-            } {}
-            // Materialise the literal text as an owned string.
-            : i n - pos lit_start
-            : s sv # s ( nurl_alloc + n 1 )
-            ( memcpy sv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit_start n )
-            : *u svp # *u sv
-            = . svp n # u 0
-            ? is_float {
-                ( __tok_write lex base TT_FLOAT sv 0 line start )
-            } {
-                ( __tok_write lex base TT_INT sv ( nurl_lex_parse_int_wrap sv ) line start )
-            }
             = done T
         } {}
     } {}
@@ -41196,7 +41157,11 @@ unsafe @ __lex_one i lex i base → v {
                 = hacc + * hacc 16 ( __lx_hex_val & # i . src pos 255 )
                 = pos + pos 1
             }
-            ? == pos hdig0 { ( die lex `malformed hex literal — '0x' must be followed by at least one hex digit (0-9, a-f, A-F). E.g. '0xFF', '0x1a2b'.` ) } {}
+            ? == pos hdig0 {
+                : ~ i ls lit0
+                ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                ( die_pos lex line + - lit0 ls 1 `malformed hex literal — '0x' must be followed by at least one hex digit (0-9, a-f, A-F). E.g. '0xFF', '0x1a2b'.` )
+            } {}
             : i hn - pos lit0
             : s hsv # s ( nurl_alloc + hn 1 )
             ( memcpy hsv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit0 hn )
@@ -41214,7 +41179,11 @@ unsafe @ __lex_one i lex i base → v {
                 = bacc + * bacc 2 - & # i . src pos 255 48
                 = pos + pos 1
             }
-            ? == pos bdig0 { ( die lex `malformed binary literal — '0b' must be followed by at least one 0 or 1. E.g. '0b1011'.` ) } {}
+            ? == pos bdig0 {
+                : ~ i ls lit0
+                ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                ( die_pos lex line + - lit0 ls 1 `malformed binary literal — '0b' must be followed by at least one 0 or 1. E.g. '0b1011'.` )
+            } {}
             : i bn - pos lit0
             : s bsv # s ( nurl_alloc + bn 1 )
             ( memcpy bsv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit0 bn )
@@ -41225,10 +41194,15 @@ unsafe @ __lex_one i lex i base → v {
         } {}
     } {}
 
-    // ── Plain integer or float literal ──
+    // ── Integer or float literal, negative when '-' is immediately
+    //    followed by a digit. The unary-minus binary operator is
+    //    written with whitespace (`- a b`); a tight `-5` is one token.
+    //    (After the hex path: `-0x1` is `-0` and then `x1`.)
     ? ! done {
-        ? ( __lx_is_digit & # i . src pos 255 ) {
+        : b neg & & == & # i . src pos 255 45 < + pos 1 len ( __lx_is_digit & # i . src + pos 1 255 )
+        ? | neg ( __lx_is_digit & # i . src pos 255 ) {
             : i lit_start pos
+            ? neg { = pos + pos 1 } {}
             ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
             : ~ b is_float F
             ? & & < + pos 1 len
@@ -41246,7 +41220,13 @@ unsafe @ __lex_one i lex i base → v {
                     == & # i . src pos 255 45 {
                         = pos + pos 1
                     } {}
+                    : i exp0 pos
                     ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
+                    ? == pos exp0 {
+                        : ~ i ls lit_start
+                        ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                        ( die_pos lex line + - lit_start ls 1 ( nurl_str_cat3 `malformed float literal '` ( nurl_str_slice # s src lit_start - pos lit_start ) `' — the exponent after 'e' needs at least one digit (a sign before it is optional). E.g. '1.0e3', '2.5e-4'; or drop the 'e'.` ) )
+                    } {}
                 } {}
             } {}
             : i n - pos lit_start

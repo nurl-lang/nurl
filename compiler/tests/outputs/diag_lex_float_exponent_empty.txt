@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_lex_float_exponent_empty.nu:6:11: error: malformed float literal '1.0e+' — the exponent after 'e' needs at least one digit (a sign before it is optional). E.g. '1.0e3', '2.5e-4'; or drop the 'e'.
+    : f x 1.0e+
+          ^

@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_lex_unterminated_string.nu:6:20: error: unterminated string — this backtick opens a string that no backtick closes before the end of the file. Close it with a backtick (a backtick inside a string ends it).
+    ( nurl_println `hello )
+                   ^

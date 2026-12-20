@@ -66,6 +66,16 @@ $ `tools/nurlfmt/tokenize.nu`
     ^ != 0 ( nurl_str_eq a b )
 }
 
+// Does a string token run to the end of the file, no backtick closing it?
+// Its text then holds the file's last bytes, the final newline included,
+// so none is added after it: the source stays as it is (nurlc refuses it
+// as an unterminated string) and formatting it again changes nothing.
+@ __pp_str_unclosed s text → b {
+    : i n ( nurl_str_len text )
+    ? < n 2 { ^ T } {}
+    ^ != 96 ( slice_byte ( slice_of_str text ) - n 1 )
+}
+
 // Is this token an opener that pairs immediately with the next
 // token to form an empty `()` / `[]` / `{}` form? The caller has
 // already verified the next token is on the same line; this
@@ -206,7 +216,8 @@ unsafe @ __pp_next_is_decl FmtToks ts i k i n → b {
                     // file: if we already finished a line, do
                     // nothing; otherwise emit `\n`. Either way the
                     // loop's terminating condition handles the rest.
-                    ? & emitted_any ! last_line_open {
+                    : b unclosed & == prev_kind TT_FMT_STR ( __pp_str_unclosed prev_text )
+                    ? & & emitted_any ! last_line_open ! unclosed {
                         ( string_push_char out 10 )
                     } {}
                 } {
