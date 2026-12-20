@@ -2573,7 +2573,7 @@ void nurl_exit(long long code) { exit((int)code); }
  * The buffer is the runtime's (nurl_alloc / nurl_realloc), as every owned
  * string is: the caller releases it through nurl_free, and the allocation
  * counters see both ends (B.nurl_read_file_refines models it so). */
-static char *nurl__read_all(FILE *f, const char *name, size_t cap) {
+static char *nurl__read_all(FILE *f, const char *name, size_t cap, size_t *out_len) {
     if (!cap) cap = 4096;
     if (cap == SIZE_MAX) nurl__oom((unsigned long long)cap);
     char *buf = (char*)nurl_alloc((long long)cap + 1);
@@ -2605,12 +2605,14 @@ static char *nurl__read_all(FILE *f, const char *name, size_t cap) {
         }
     }
     buf[len] = '\0';
+    *out_len = len;
     return buf;
 }
 
 /* Owned source text from stdin, without newline translation or a temporary
- * file. Its logical filename is supplied separately by the compiler caller. */
-const char* nurl_read_stdin(void) {
+ * file. Its logical filename is supplied separately by the compiler caller.
+ * `*out_len` is the byte count (the text may hold a NUL before it). */
+static char *nurl__read_stdin_n(size_t *out_len) {
 #ifdef _WIN32
     {
         /* Typed at a console: its UTF-8, up to the end of input. */
@@ -2630,6 +2632,7 @@ const char* nurl_read_stdin(void) {
             }
             NURL__IN_END(con);
             buf[len] = '\0';
+            *out_len = len;
             return buf;
         }
     }
@@ -2639,16 +2642,22 @@ const char* nurl_read_stdin(void) {
         exit(1);
     }
 #endif
-    char *buf = nurl__read_all(stdin, "<stdin>", 4096);
+    char *buf = nurl__read_all(stdin, "<stdin>", 4096, out_len);
 #ifdef _WIN32
     _setmode(_fileno(stdin), old_mode);
 #endif
     return buf;
 }
 
+const char* nurl_read_stdin(void) {
+    size_t len;
+    return nurl__read_stdin_n(&len);
+}
+
 /* Read entire file into an owned, NUL-terminated string; exit on error.
- * Seekable files keep the single-allocation path; pipes are read to EOF. */
-const char* nurl_read_file(const char *path) {
+ * Seekable files keep the single-allocation path; pipes are read to EOF.
+ * `*out_len` is the byte count (the text may hold a NUL before it). */
+static char *nurl__read_file_n(const char *path, size_t *out_len) {
     FILE *f = fopen(path, "rb");
     if (!f) {
         fprintf(stderr, "nurlc: cannot open '%s'\n", path);
@@ -2663,9 +2672,66 @@ const char* nurl_read_file(const char *path) {
         if ((uintmax_t)st.st_size >= SIZE_MAX) nurl__oom((unsigned long long)st.st_size);
         cap = (size_t)st.st_size;
     }
-    char *buf = nurl__read_all(f, path, cap);
+    char *buf = nurl__read_all(f, path, cap, out_len);
     fclose(f);
     return buf;
+}
+
+const char* nurl_read_file(const char *path) {
+    size_t len;
+    return nurl__read_file_n(path, &len);
+}
+
+/* A program's source is text read as a C string, so a NUL byte in it would
+ * end the file there without a word. It is refused at its line and column,
+ * written as the compiler's diagnostics are (`name` is the path the
+ * compiler reports the file under). */
+static const char *nurl__source_text(char *buf, size_t len, const char *name) {
+    const char *nul = (const char *)memchr(buf, 0, len);
+    if (!nul) return buf;
+    size_t at = (size_t)(nul - buf), line = 1, ls = 0;
+    for (size_t k = 0; k < at; k++)
+        if (buf[k] == '\n') { line++; ls = k + 1; }
+    size_t col = at - ls;
+    /* The name as given, a control byte in it shown as `?`: written raw,
+     * an escape sequence in a file name would reach the terminal. */
+    for (const char *p = name; *p; p++) {
+        unsigned char b = (unsigned char)*p;
+        fputc(b < 0x20 || b == 0x7F ? '?' : b, stderr);
+    }
+    fprintf(stderr, ":%llu:%llu: error: a NUL byte (0x00) in the source — "
+            "source is text, and nothing after this byte would be read. Remove "
+            "it; a string that needs a NUL builds it at run time "
+            "(string_push_char s 0).\n",
+            (unsigned long long)line, (unsigned long long)(col + 1));
+    /* The line up to the NUL, every control byte shown as one space: a
+     * tab as the compiler quotes a line, and a carriage return, an escape
+     * or a backspace, which on a terminal would move the cursor or start
+     * a sequence. The caret stands under the NUL after one space per
+     * character shown, a UTF-8 sequence one (its continuation bytes,
+     * 10xxxxxx, add none), while the column reported counts bytes. */
+    size_t cells = 0;
+    for (size_t k = ls; k < at; k++) {
+        unsigned char b = (unsigned char)buf[k];
+        fputc(b < 0x20 || b == 0x7F ? ' ' : b, stderr);
+        if ((b & 0xC0) != 0x80) cells++;
+    }
+    fprintf(stderr, "\n%*s^\n", (int)cells, "");
+    exit(1);
+}
+
+/* A program's source text, read whole: the file at `path`, or stdin read
+ * under the name `name` (stdlib/std/source.nu). */
+const char* nurl_read_source(const char *path) {
+    size_t len;
+    char *buf = nurl__read_file_n(path, &len);
+    return nurl__source_text(buf, len, path);
+}
+
+const char* nurl_read_source_stdin(const char *name) {
+    size_t len;
+    char *buf = nurl__read_stdin_n(&len);
+    return nurl__source_text(buf, len, name);
 }
 
 #if defined(__unix__) || defined(__APPLE__)

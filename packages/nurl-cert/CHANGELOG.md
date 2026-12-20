@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.17.1] — 2026-12-20
+
+Requires NURL 0.105.0: its nurlc refuses a NUL byte in a source.
+
+### Changed
+
+- **The test of a source with a NUL byte expects nurlc's refusal** (for AGORA-1383). nurlc now reads a source whole and refuses a NUL byte at its line and column, so such a file certifies nothing because nurlc compiles nothing. Before, nurlc compiled the bytes before the NUL and certify refused the file as not the bytes nurlc compiled.
+
 ## [0.17.0] — 2026-12-20
 
 Requires NURL 0.105.0: its `formal/` (C.Elab's `goDmatch` with the default in a block after the chain, `M.loopExit`).

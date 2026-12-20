@@ -319,6 +319,8 @@ nurl_read_file	fs.read	opens or reads a file or the system's certificate store
 nurl_read_int	stdio.in	reads the process's standard input or controls its terminal
 nurl_read_line	stdio.in	reads the process's standard input or controls its terminal
 nurl_read_password	stdio.in	reads the process's standard input or controls its terminal
+nurl_read_source	fs.read	opens or reads a file or the system's certificate store
+nurl_read_source_stdin	stdio.in	reads the process's standard input or controls its terminal
 nurl_read_stdin	stdio.in	reads the process's standard input or controls its terminal
 nurl_realloc	mem	allocates, shares or releases memory of the process
 nurl_realtime_ns	clock	reads a clock or sleeps

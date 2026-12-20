@@ -34,6 +34,8 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 // (a builder's tables set aside without a copy: __ct_push_tables)
 $ `stdlib/core/mem.nu`
+// (a source read whole, a NUL byte in it refused: compiler_read_source)
+$ `stdlib/std/source.nu`
 
 : i TT_EOF 0
 : i TT_IDENT 1
@@ -56234,7 +56236,7 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
 // A line is found and moved whole (memchr, nurl_memmove), not byte by
 // byte: this runs over every source a compile reads.
 // Why `unsafe`, and sound: it reads and writes the bytes of `src`, a
-// buffer nurl_read_file allocated and handed over (__ret_owned), only at
+// buffer nurl_read_source allocated and handed over (__ret_owned), only at
 // offsets below its length, and the text only shrinks — the write offset
 // never passes the read offset — before the terminator is written at it.
 unsafe @ __src_drop_comment_lines s src → v {
@@ -134237,10 +134239,6 @@ unsafe @ priv_resolve i lex i syms s fname → s {
 // caches it): no strlen. Bootstrap declaration, like the one above.
 & `c` @ nurl_strdup_n s x i n → s
 
-// Bootstrap declaration: the prior compiler's preamble does not know this
-// runtime entry yet. Current preamble emission deduplicates the declaration.
-& `c` @ nurl_read_stdin → s
-
 // Decompose the closure into (fn, env) and run it under lean recovery
 // (above): a sanitized compiler still reclaims compiler-owned temporaries
 // before skipping their frames, and the enclosing compilation still
@@ -134805,7 +134803,7 @@ unsafe @ __dce_index i mlen → i {
     : s key ( __canon_import_key path )
     : s seen_key ( nurl_str_cat `seen:` key )
     ? == 0 ( nurl_sym_len t seen_key ) {
-        : s source ( nurl_read_file path )
+        : s source ( nurl_read_source path )
         ? & != g_list_sources 0 != # i source 0 { ( __list_source ( bck_core_file_name path ) source ) } {}
         // The snapshot is kept for the whole compile, and whole-line
         // comments are a large part of a library file (39-61 % of the
@@ -142346,7 +142344,7 @@ unsafe @ main → i {
         ( nurl_eprintln ( nurl_str_cat3 `nurlc: error: cannot open '` path `' — no such file` ) ) ^ 1
     } {}
     ? != g_lint 0 { ( lint_init path ) } {}
-    ? stdin_source { ( __source_overlay path ( nurl_read_stdin ) ) } {}
+    ? stdin_source { ( __source_overlay path ( nurl_read_source_stdin path ) ) } {}
     : s src ( compiler_read_source path )
     : s marker ( nurl_str_cat `@@nurl-disable` `-autodrop-strings@@` )
     ? >= ( nurl_str_find src marker ) 0
