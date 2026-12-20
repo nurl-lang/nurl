@@ -79,13 +79,15 @@ $ `src/kernels.nu`
     : b _u ( gk_dbuf_upload_bytes kit isc ( slice_from_vec [u] raw ) )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     : b ok ( lk_qsa_select kit isc scr idx sel mask kp topkb lmax pos0 batch maxblk maxpos p )
-    : b _r ( lk_run p )
-    ? ok {} { ( nurl_println `  FAIL the kernel did not run` ) ^ F }
+    : b run_ok ( lk_run p )
+    ? & ok run_ok {} { ( nurl_println `  FAIL the kernel did not run` ) ^ F }
     : ( Vec u ) got ( vec_zeroed [u] * * batch + lmax 1 4 )
-    : b _d ( gk_dbuf_download_bytes kit idx ( slice_from_vec [u] got ) )
+    : b down_ok ( gk_dbuf_download_bytes kit idx ( slice_from_vec [u] got ) )
+    ? down_ok {} { ( nurl_println `  FAIL the idx download failed` ) ^ F }
     : ( Slice u ) gv ( slice_from_vec [u] got )
     : ( Vec u ) gots ( vec_zeroed [u] * * batch maxpos 4 )
-    : b _d2 ( gk_dbuf_download_bytes kit sel ( slice_from_vec [u] gots ) )
+    : b down2_ok ( gk_dbuf_download_bytes kit sel ( slice_from_vec [u] gots ) )
+    ? down2_ok {} { ( nurl_println `  FAIL the sel download failed` ) ^ F }
     : ( Slice u ) gsv ( slice_from_vec [u] gots )
     : ~ i b 0
     ~ < b batch {
@@ -106,7 +108,8 @@ $ `src/kernels.nu`
                 : ~ i t 0
                 ~ < t maxpos {
                     : b want <= t pos
-                    ? != want ( word_is gsv * 4 + sb t 1 ) {
+                    : f wantv ? want 1.0 0.0
+                    ? != ( slice_u32_le gsv * 4 + sb t ) ( f32_to_bits wantv ) {
                         ( nurl_print `  FAIL dense sel pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` t ` ) ( nurl_print_int t ) ( nurl_println `` )
                         ^ F
                     } {}
@@ -160,7 +163,8 @@ $ `src/kernels.nu`
                         ? & >= t * k kp < t + * k kp kp { = want T } {}
                         = ki + ki 1
                     }
-                    ? != want ( word_is gsv * 4 + sb t 1 ) {
+                    : f wantv ? want 1.0 0.0
+                    ? != ( slice_u32_le gsv * 4 + sb t ) ( f32_to_bits wantv ) {
                         ( nurl_print `  FAIL sel pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` t ` ) ( nurl_print_int t ) ( nurl_println `` )
                         ^ F
                     } {}
