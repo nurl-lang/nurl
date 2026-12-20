@@ -2312,6 +2312,12 @@ structure St where
   /-- (step 10) Each spawn translated: its wrapper's place among the
       spawned codes and the interface its closure is of (`wsig`). -/
   wsig : List (Nat × Nat)
+  /-- (AGORA-1346) The depth of the innermost loop's body, 0 outside every
+      loop (a body is inside two blocks, so its depth is at least 2): a
+      `continue` leaves the blocks open inside the body and the body's own,
+      a `break` the loop's block too, as many as the blocks between them
+      (a data enum's match whose default runs after its chain opens two). -/
+  ld : Nat
 
 def M (α : Type) : Type := St → Option (α × St)
 
@@ -2332,6 +2338,19 @@ def M.fresh : M Nat := fun s => some (s.next, { s with next := s.next + 1 })
 def M.litTemp : M Nat := fun s => some (s.next, { s with next := s.next + 1, lits := s.next :: s.lits })
 
 def M.depth : M Nat := fun s => some (s.depth, s)
+
+def M.ld : M Nat := fun s => some (s.ld, s)
+
+def M.setLd (n : Nat) : M Unit := fun s => some ((), { s with ld := n })
+
+/-- (AGORA-1346) The exit of a `continue` (`brk` false) or a `break`: the
+    blocks open inside the innermost loop's body, then the body's own (and
+    the loop's). None outside a loop. -/
+def M.loopExit (brk : Bool) : M Stmt := do
+  let d ← M.depth
+  let l ← M.ld
+  if l == 0 || d < l then M.fail
+  pure (.exit (d - l + (if brk then 1 else 0)))
 
 def M.spawnAt (j σ : Nat) : M Unit := fun s => some ((), { s with wsig := (j, σ) :: s.wsig })
 
@@ -6600,11 +6619,13 @@ def goSt (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) : List W → M Stm
   | w :: ws =>
     if w == kLine then g c false rest tail
     else if w == kBreak then do
+      let ex ← M.loopExit true
       let r ← g c false rest tail
-      pure (seqS (.exit 1) r)
+      pure (seqS ex r)
     else if w == kContinue then do
+      let ex ← M.loopExit false
       let r ← g c false rest tail
-      pure (seqS (.exit 0) r)
+      pure (seqS ex r)
     else if w == kRet then
       match ws with
       | h :: _ => goRet c g rest tail h
@@ -6636,11 +6657,15 @@ def goIte (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W) (a b : L
   pure (seqS (wrapPre pre (.ite o sa sb)) r)
 
 /-- A loop: the body a block of its own (`continue` leaves it), in the
-    loop's block (`break` leaves both). -/
+    loop's block (`break` leaves both): the body's depth is the loop's
+    (`ld`, `M.loopExit`). -/
 def goLoop (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cnd : List Item) (cw : W)
     (b : List Item) : M Stmt := do
+  let l0 ← M.ld
   M.addDepth 2
+  M.setLd (← M.depth)
   let ib ← g c true b .skip
+  M.setLd l0
   M.subDepth 1
   let inner ← (if cw == kT || cw == kOne then pure (.block ib)
     else do
@@ -6768,8 +6793,8 @@ end
     variants' arms may all fail: where that is one place, or where it holds
     no match of its own? A default holding one, walked at several places,
     would walk the defaults inside it as many times over, level by level;
-    there it runs once, after the chain, where a flag the chain sets says
-    so (the translator's `inpl`). -/
+    there it runs once, after the chain, which every variant whose arms
+    may all fail leaves to it (the translator's `inpl`, `goDmatch`). -/
 def dfltInPlace (cs : List (List (List Item) × Bool)) (dflt : Option (List Item)) : Bool :=
   (cs.filter (!·.2)).length ≤ 1 || !itemsHasMat (dflt.getD [])
 
@@ -6789,8 +6814,11 @@ def candChain (ts : List Stmt) : Stmt :=
     all fail, the default runs there, walked again at each such place (no
     flag set in the chain and read after it: the checker would see a path
     past the match where the flag says none runs), or, a default holding a
-    match needed at several places, once after the chain where a flag the
-    chain sets says so (`dfltInPlace`); `_` is the last arm. -/
+    match needed at several places, once after the chain (`dfltInPlace`):
+    the chain in a block and the default after it, in a block around both,
+    each arm that ends leaving both and, where a variant's arms may all
+    fail, the chain leaving the inner one only (AGORA-1346); `_` is the
+    last arm. -/
 def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (List W × List Item))
     (y : Nat) (vs : List (W × List W)) : M Stmt := do
   let nv := vs.length
@@ -6806,25 +6834,34 @@ def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
   if missing && dflt.isNone then M.fail
   -- (the variable is the place a variable is needed: its type a sum)
   let inPlace := dfltInPlace cs dflt
+  let shared := missing && !inPlace
   let mv := c.var y
   let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
-  let fl ← (if missing && !inPlace then M.fresh else pure 0)
   let vq : List Nat := mv :: chain
   let c' := { c with mch := (y, vq, none) :: c.mch }
+  -- (AGORA-1346) a shared default: the chain in a block, the default after
+  -- it in one around both; an arm that ends leaves both (its tail `exit 1`:
+  -- one ending in `ret` has none, so no exit follows an exit, which the
+  -- checker would read as a path past the match), and where a variant's
+  -- arms may all fail, the inner one only (`exit 0`), to the default
+  if shared then M.addDepth 2
   let lv ← cs.zipIdx.mapM fun ((l, cl), q) => do
-    let ts ← l.mapM fun b => g { c with mch := (y, vq, some q) :: c.mch } true b .skip
+    let ts ← l.mapM fun b => g { c with mch := (y, vq, some q) :: c.mch } true b
+      (if shared then .exit 1 else .skip)
     let ts ← (if cl then pure ts else if inPlace then do
       let d ← g c' true (dflt.getD []) .skip
       pure (ts ++ [d])
-      else pure (ts ++ [.assign fl (.expr (.lit 1))]))
+      else pure (ts ++ [.exit 0]))
     pure (candChain ts)
   let leaf : Nat → Stmt := fun q => lv.getD q .skip
   let vat : Nat → Nat := fun q => vq.getD q 0
   let tm0 : Stmt := .ite (.isl (vat (nv - 2))) (leaf (nv - 2)) (leaf (nv - 1))
   let tm := (List.range (nv - 2)).foldr (fun q acc =>
     .ite (.isl (vat q)) (leaf q) (.letv (vat (q + 1)) (.getr (vat q)) acc)) tm0
-  let dt ← (if missing && !inPlace then g c' true (dflt.getD []) .skip else pure .skip)
-  let tm : Stmt := if missing && !inPlace then .letv fl (.expr (.lit 0)) (.seq tm (.ite (.var fl) dt .skip)) else tm
+  if shared then M.subDepth 1
+  let dt ← (if shared then g c' true (dflt.getD []) .skip else pure .skip)
+  if shared then M.subDepth 1
+  let tm : Stmt := if shared then .block (.seq (.block tm) dt) else tm
   let r ← g c false rest tail
   pure (seqS tm r)
 
@@ -6959,8 +6996,11 @@ def goEach (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (xw vw : W) (b :
   let x ← M.lift ((idOf xw).map c.var)
   let i ← M.fresh
   let wv ← M.fresh
+  let l0 ← M.ld
   M.addDepth 2
+  M.setLd (← M.depth)
   let inner ← g c true b .skip
+  M.setLd l0
   M.subDepth 2
   let step : Stmt := .assign i (.expr (.add (.var i) (.lit 1)))
   let each : Stmt := .letv x (.sat wv (.var i)) (.seq step inner)
@@ -7344,7 +7384,7 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   -- run-once closure's capture is its own.
   if !g.tk && g.caps2.any (fun k => changesB fn.body k || replacesB fn.body k) then none
   let tail : Stmt := if fn.ret == kVoid then .assign g.rslot (.expr (.lit 0)) else .skip
-  let s0 : St := ⟨g.rslot + 1 + g.nothers + 1, [], 0, []⟩
+  let s0 : St := ⟨g.rslot + 1 + g.nothers + 1, [], 0, [], 0⟩
   -- (AGORA-1319) a result that is an option of a number: `ret c` is `none`
   let (inner, s) ← go { g.c with resOpt := rt == .sum .int .int } (4 * fn.body.length + 4) true items tail s0
   if !s.lits.isEmpty then none
@@ -7693,7 +7733,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     let params ← (List.range fn.np).mapM fun j =>
       (if slp.contains j then some (.slice .int) else vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
     let tail : Stmt := if fn.ret == kVoid then .assign fn.np (.expr (.lit 0)) else .skip
-    let s0 : St := ⟨max (fn.np + 1) (topNext fn.vars), [], 0, []⟩
+    let s0 : St := ⟨max (fn.np + 1) (topNext fn.vars), [], 0, [], 0⟩
     let (inner, s) ← go c (4 * fn.body.length + 4) true items tail s0
     if !s.lits.isEmpty then none
     -- (what the result holds: what it lends first, `__rholds`)

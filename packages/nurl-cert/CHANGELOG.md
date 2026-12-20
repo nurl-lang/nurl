@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-20
+
+Requires NURL 0.105.0: its `formal/` (C.Elab's `goDmatch` with the default in a block after the chain, `M.loopExit`).
+
+### Fixed
+
+- **A data enum's match whose default holds a match and runs for several variants keeps a result on every path** (AGORA-1346). The default still runs once, after the chain of tag tests, but now in a block: the chain is in a block of its own, the default after it, and a block around both. Each arm that ends leaves both blocks (its tail is `exit 1`; an arm ending in `ret` has no tail, so no exit follows an exit). Where a variant's arms may all fail, the chain leaves the inner block only (`exit 0`), and the default runs. C.Elab's `goDmatch` builds the same term.
+  - **Before.** The chain set a flag and the default ran where the flag said so. The checker read both branches of that test, so a function ending in such a match, every arm returning, had a path with no result, and `resEndB` refused it.
+- **`break` and `continue` exit by the depth of the innermost loop's body**, as `ret` exits by the function's: the translator keeps the depths of the loops open (`lds`), and C.Elab keeps the innermost (`M.loopExit`). They were fixed `exit 1` / `exit 0`, which the blocks of such a match between them and their loop would have miscounted.
+
 ## [0.16.0] — 2026-12-18
 
 Requires NURL 0.104.0: its `formal/` (the B rows `slice_index_unquoted` and `string_from_slice` and their refinements, C.Elab's `intrSliceP`, `intrStringP` and `ownFreshB`).

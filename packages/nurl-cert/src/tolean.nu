@@ -548,6 +548,10 @@ $ `coreir.nu`
     // (AGORA-1187) the function's slice parameters of numbers it only reads
     // an element or the length of (__slice_param_ok): views, `.slice .int`
     ( Vec i ) slp
+    // (AGORA-1346) the depth of each loop's body open (the innermost last):
+    // `continue` leaves the blocks inside the innermost body and the body's
+    // own, `break` the loop's block too (C.Elab's `ld`, `M.loopExit`)
+    ( Vec i ) lds
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -7606,8 +7610,10 @@ $ `coreir.nu`
         : s _c ( __ls_word m p ls j b 1 )
         : i k ( __block_of m p ls + j 1 b )
         // (the body is a block of its own: `continue` leaves it, `exit 0`,
-        // and `break` leaves it and the loop's, `exit 1`)
+        // and `break` leaves it and the loop's, `exit 1`, past the blocks
+        // open inside the body, `lds`)
         = . t depth + . t depth 2
+        ( vec_push [i] . t lds . t depth )
         ( vec_push [i] . r fr li ) ( vec_push [i] . r fr a ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 5 )
         ( __rcall r li + j 1 k 1 )
         ^ @ !b String { T T }
@@ -7632,6 +7638,7 @@ $ `coreir.nu`
         : i ix ( __fresh t )
         : i wv ( __fresh t )
         = . t depth + . t depth 2
+        ( vec_push [i] . t lds . t depth )
         // (AGORA-1009) a loop that changes its element: each one handed
         // over by `withElem` (FEW, __we_ok), an owner of the body's, not an
         // element read through the loop's view (t.elems)
@@ -7646,7 +7653,13 @@ $ `coreir.nu`
         ^ @ !b String { T T }
     } {}
     ? | ( __eq w `break` ) ( __eq w `continue` ) {
-        : String ex ( string_from ? ( __eq w `break` ) `(.exit 1)` `(.exit 0)` )
+        // (the blocks open inside the innermost loop's body, then the
+        // body's own, and for `break` the loop's)
+        : i nl ( vec_len [i] . t lds )
+        ? == nl 0 { ^ @ !b String { F ( __u m p `a break or continue outside a loop` ) } } {}
+        : i ld ( vec_at [i] . t lds - nl 1 )
+        ? < . t depth ld { ^ @ !b String { F ( __u m p `a break or continue outside its loop's body` ) } } {}
+        : String ex ( __f1 `(.exit %)` ( string_data ( __ns + - . t depth ld ? ( __eq w `break` ) 1 0 ) ) )
         ( vec_push [String] . r sv ex )
         ( vec_push [i] . r fr 2 )
         ( __rcall r li + a 1 b ti )
@@ -7813,9 +7826,9 @@ $ `coreir.nu`
             // (…where it runs in one place, or holds no match of its own:
             // a default holding one, walked at each of several places,
             // would walk the defaults inside it as many times over, level
-            // by level. There it runs once, after the chain, where a flag
-            // the chain sets says so, as before AGORA-1339: C.Elab's
-            // dfltInPlace)
+            // by level. There it runs once, after the chain, which each
+            // variant whose arms may all fail leaves to it (AGORA-1346):
+            // C.Elab's dfltInPlace)
             : ~ b inpl T
             // (AGORA-1339) an enum of numbers: the model does not track the
             // tag, so the match is a choice among the arms some variant may
@@ -7855,14 +7868,14 @@ $ `coreir.nu`
             // (a computed number names no variable: the chain reads none)
             : ~ i mv 0
             ? ! ( __eq h1 `c` ) { = mv \ ( __pvar m t h1 ) } {}
-            // the chain's variables v1 … v(n-2), the flag of a default run
+            // the chain's variables v1 … v(n-2), -2 where the default runs
             // after the chain (-1 for none), the count of arms walked, then
             // each (variant, its arm's lines)
             : ( Vec i ) ent ( vec_new [i] )
             ( vec_push [i] ent mcv )
             = q 1
             ~ < q - nv 1 { ( vec_push [i] ent ( __fresh t ) ) = q + q 1 }
-            ( vec_push [i] ent ? & missing ! inpl ( __fresh t ) -1 )
+            ( vec_push [i] ent ? & missing ! inpl -2 -1 )
             ( vec_push [i] ent 0 )
             : i no ( vec_len [i] cv )
             = q 0
@@ -7888,7 +7901,20 @@ $ `coreir.nu`
             : i ei - ( vec_len [( Vec i )] . t mch ) 1
             ( vec_push [i] . r fr li ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti )
             ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr 0 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr ? scal - -1 mv mv ) ( vec_push [i] . r fr 18 )
-            ( __rcall r li ea eb 1 )
+            // (AGORA-1346) a default run after the chain: the chain in a
+            // block, in a block around it and the default, so the arms are
+            // two blocks in, the default one (the first walked, where no
+            // variant has an arm of its own)
+            // Each arm that ends leaves both (its tail `exit 1`, on top of
+            // the tails while the arms are walked; one ending in `ret` has
+            // none), the default the inner one only.
+            : ~ i ti0 1
+            ? & missing ! inpl {
+                = . t depth + . t depth ? == no 1 1 2
+                ( vec_push [String] . r tails ( string_from `(.exit 1)` ) )
+                ? > no 1 { = ti0 - ( vec_len [String] . r tails ) 1 } {}
+            } {}
+            ( __rcall r li ea eb ti0 )
             ^ @ !b String { T T }
         } {}
         // (AGORA-1187) an option's or a result's match whose second arm is
@@ -8285,6 +8311,7 @@ $ `coreir.nu`
         : i f4 ( __frf r base 4 )
         : i f5 ( __frf r base 5 )
         : b _t ( vec_truncate [i] . r fr base )
+        : ?i _ld ( vec_pop [i] . t lds )
         = . t depth - . t depth 1
         : String inner_body ( __rpop r )
         : s c ( __rlw m p r f0 f2 f4 1 )
@@ -8324,6 +8351,7 @@ $ `coreir.nu`
         : i f7 ( __frf r base 7 )
         : b _t ( vec_truncate [i] . r fr base )
         : String inner ( __rpop r )
+        : ?i _ld ( vec_pop [i] . t lds )
         = . t depth - . t depth 2
         : String is ( __ns f5 )
         : String ws ( __ns f6 )
@@ -8349,6 +8377,7 @@ $ `coreir.nu`
         : b _t ( vec_truncate [i] . r fr base )
         : String inner ( __rpop r )
         : ?i _w ( vec_pop [i] . t we )
+        : ?i _ld ( vec_pop [i] . t lds )
         = . t depth - . t depth 2
         : String is ( __ns f5 )
         : String vs ( __ns f7 )
@@ -8420,7 +8449,8 @@ $ `coreir.nu`
         // (AGORA-1187) MN li j b ti ei k nv mv: arm k of a data enum's
         // match walked (each variant's arms in variant order, the default
         // after them where they may all fail, or once at the end, run after
-        // the chain where its flag is set, `inpl`). The last made, the arms
+        // the chain, `inpl`: AGORA-1346, the chain in a block, the default
+        // after it in a block around both). The last made, the arms
         // nest in the chain of its sums: variant q's arms where the tag of
         // v_q says it (`isl`), v(q+1) = getr v_q lent past it; v0 = mv, the
         // last variant the chain's end.
@@ -8444,10 +8474,17 @@ $ `coreir.nu`
             // none)
             : i gm ( vec_at [i] ent + + + nv 2 * 3 no + k 1 )
             ( vec_put [i] e2 - ( vec_len [i] e2 ) 1 ? >= gm 2 - gm 2 -1 )
+            // (the default run after the chain is the last walked, one
+            // block in, its tail `.skip`; an arm before it ends in the exit
+            // on top of the tails)
+            : b shd == ( vec_at [i] ent - nv 1 ) -2
+            : b lastd & shd == + k 1 - no 1
+            ? lastd { = . t depth - . t depth 1 } {}
+            : i tik ? & shd ! lastd - ( vec_len [String] . r tails ) 1 1
             : b _u ( vec_set [( Vec i )] . t mch ei e2 )
             ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f1 ) ( vec_push [i] . r fr f2 ) ( vec_push [i] . r fr f3 )
             ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr + k 1 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr mv ) ( vec_push [i] . r fr 18 )
-            ( __rcall r f0 oa ob 1 )
+            ( __rcall r f0 oa ob tik )
             ^ @ !b String { T T }
         } {}
         : ( Vec String ) got ( vec_new [String] )
@@ -8458,14 +8495,19 @@ $ `coreir.nu`
         // (AGORA-1339) each variant's arms as one (C.Elab's candChain):
         // where more decides an arm, a choice between it and the arms after
         // it, the last the arm nothing more decides, or, where every arm may
-        // fail, the default's, or the flag of the default run after the
-        // chain set
+        // fail, the default's, or, where the default runs after the chain,
+        // the exit to it (AGORA-1346: out of the chain's block, `exit 0`;
+        // each arm that ends has left both blocks, its tail `exit 1`)
         : i fl ( vec_at [i] ent - nv 1 )
+        ? == fl -2 {
+            = . t depth - . t depth 1
+            : ?String _te ( vec_pop [String] . r tails )
+        } {}
         : ( Vec String ) lv ( vec_new [String] )
         = q 0
         ~ < q nv {
             : ~ String acc ( string_from `.skip` )
-            ? >= fl 0 { = acc ( __f1 `(.assign % (.expr (.lit 1)))` ( string_data ( __ns fl ) ) ) } {}
+            ? == fl -2 { = acc ( string_from `(.exit 0)` ) } {}
             : ~ i e - no 1
             ~ >= e 0 {
                 : i eq ( vec_at [i] ent + + nv 1 * 3 e )
@@ -8500,8 +8542,8 @@ $ `coreir.nu`
                 = q - q 1
             }
         }
-        ? >= fl 0 {
-            = tm ( __f4 `(.letv % (.expr (.lit 0)) (.seq % (.ite (.var %) % .skip)))` ( string_data ( __ns fl ) ) ( string_data tm ) ( string_data ( __ns fl ) ) ( string_data ( vec_at [String] got - no 1 ) ) )
+        ? == fl -2 {
+            = tm ( __f2 `(.block (.seq (.block %) %))` ( string_data tm ) ( string_data ( vec_at [String] got - no 1 ) ) )
         } {}
         : ?( Vec i ) _pm ( vec_pop [( Vec i )] . t mch )
         ( vec_push [String] . r sv tm )
@@ -8934,6 +8976,7 @@ $ `coreir.nu`
     // left open, is read as this one's)
     = . t mch ( vec_new [( Vec i )] )
     = . t depth 0
+    = . t lds ( vec_new [i] )
     : ( Vec i ) ids ( __ids_sorted m p )
     : i nids ( vec_len [i] ids )
     : ~ i top -1
@@ -12122,7 +12165,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
