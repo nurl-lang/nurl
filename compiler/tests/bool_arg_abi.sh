@@ -68,15 +68,45 @@ else
 fi
 
 # 3. the program at -O0: the IR the nurlc under test wrote in step 2,
-# linked as nurl.sh links (nurl.sh itself would take the checkout's nurlc;
-# runtime.o is bitcode, so the link is an LTO one)
+# linked as nurl.sh links (nurl.sh itself would take the checkout's
+# nurlc), as large_struct_byval_ir.sh does: the opaque-pointer flags
+# build.sh chose (exported as OPAQUE_FLAGS; probed here when the test runs
+# on its own), a feature library only where the runtime was built with it,
+# and a runtime of CLANG's own where CLANG is not the compiler that built
+# runtime.o (bitcode reads forward only).
 CLANG="${CLANG:-clang}"
+if [ -z "${OPAQUE_FLAGS+x}" ]; then
+    OPAQUE_FLAGS=""
+    printf 'declare void @nurl_opaque_probe(i8*, ptr)\n' > "$WORK/probe.ll"
+    if ! "$CLANG" -c "$WORK/probe.ll" -o "$WORK/probe.o" > /dev/null 2>&1 \
+        && "$CLANG" -Xclang -opaque-pointers -c "$WORK/probe.ll" -o "$WORK/probe.o" > /dev/null 2>&1; then
+        OPAQUE_FLAGS="-Xclang -opaque-pointers"
+    fi
+fi
 DL_LIB=""
 [ "$(uname -s)" = Linux ] && DL_LIB="-ldl"
+FEATURE_LIBS=""
+printf 'int main(void){return 0;}\n' > "$WORK/probe.c"
+for f in "sqlite3 -lsqlite3" "pq -lpq"; do
+    set -- $f
+    [ -f "$ROOT_DIR/stdlib/runtime.$1" ] || continue
+    "$CLANG" "$WORK/probe.c" "$2" -o "$WORK/probe" > /dev/null 2>&1 && FEATURE_LIBS="$FEATURE_LIBS $2"
+done
+RUNTIME_O="$ROOT_DIR/stdlib/runtime.o"
+if [ -f "$ROOT_DIR/stdlib/runtime.cc" ] && [ -f "$ROOT_DIR/stdlib/runtime.cflags" ] \
+        && [ "$("$CLANG" --version 2>/dev/null | head -1)" != "$(cat "$ROOT_DIR/stdlib/runtime.cc")" ]; then
+    RUNTIME_O="$WORK/runtime.o"
+    # shellcheck disable=SC2046  # (runtime.cflags: a flag list)
+    "$CLANG" -O2 -flto $(cat "$ROOT_DIR/stdlib/runtime.cflags") -c "$ROOT_DIR/stdlib/runtime.c" \
+        -o "$RUNTIME_O" > "$WORK/runtime.log" 2>&1 \
+        || { bad "a runtime for $CLANG builds" "$(tail -3 "$WORK/runtime.log")"; RUNTIME_O=""; }
+fi
+# shellcheck disable=SC2086  # (flag lists, split on purpose)
 if [ ! -s "$WORK/p.ll" ]; then
     bad "$PROG builds at -O0" "no IR from step 2"
-elif "$CLANG" -O0 -flto -Wno-override-module "$WORK/p.ll" "$ROOT_DIR/stdlib/runtime.o" -o "$WORK/p0" \
-        -lm -lpthread $DL_LIB > "$WORK/b.log" 2>&1; then
+elif [ -z "$RUNTIME_O" ]; then :
+elif "$CLANG" -O0 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/p.ll" "$RUNTIME_O" -o "$WORK/p0" \
+        -lm -lpthread $DL_LIB $FEATURE_LIBS > "$WORK/b.log" 2>&1; then
     "$WORK/p0" > "$WORK/out" 2>&1
     rc=$?
     [ "$rc" -eq 0 ] || bad "$PROG at -O0 exits 0" "exit $rc"
