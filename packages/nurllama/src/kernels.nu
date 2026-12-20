@@ -6668,14 +6668,17 @@ if (live) {
 // incomplete tail ncb·kp … pos. `scr` is a row of maxblk floats a position
 // (quickselect's scratch). For the f32 cache (`mask` 1) the selection is
 // written as `sel` instead: sel[b·maxpos + t] 1 for an attended key, 0
-// not (lk_attn's use_sel). A thread a position.
+// not (lk_attn's use_sel). A thread a position on the CPU backend and for
+// the f32 cache's mask; on CUDA with a quantised cache a 256-thread block a
+// position (nl_qsa_select_w below), which picks the same set without any
+// serial pass over global memory.
 @ lk_qsa_select GpuKit kit GkBuf isc GkBuf scr GkBuf idx GkBuf sel i mask i kp i topkb i lmax i pos0 i batch i maxblk i maxpos inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `isc` isc ) ( gk_call_dev c `scr` scr ) ( gk_call_dev c `idx` idx ) ( gk_call_dev c `sel` sel )
     ( gk_call_i64 c `mask` mask ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb ) ( gk_call_i64 c `lmax` lmax )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk ) ( gk_call_i64 c `maxpos` maxpos )
-    ^ ( __lk_ew kit c `nl_qsa_select` ( string_data ( string_concat ppos ( string_from `if (gid < batch) {
+    : String sel_serial ( string_concat ppos ( string_from `if (gid < batch) {
     long long pos = pos0 + gid;
     long long ncb = (pos + 1) / kp;
     long long ib = gid * (lmax + 1);
@@ -6756,7 +6759,111 @@ if (live) {
         }
         if (mask == 0) { ST(idx, ib, (float)n); }
     }
-}` ) ) ) batch plan )
+}` ) )
+    ? | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 {
+        // the CPU backend and the f32 cache's sel mask keep the serial walk
+        ^ ( __lk_ew kit c `nl_qsa_select` ( string_data sel_serial ) batch plan )
+    } {
+        // CUDA with a quantised cache: a 256-thread block a position. The
+        // kept set is exactly the serial walk's — the topkb largest scores,
+        // of equal ones the first by index — found without any serial pass
+        // over global memory: K* (the topkb-th largest FKEY) by 32 halvings
+        // of the key range on block-counted passes, then j* (the last kept
+        // equal's index) by halving the index range, then the kept blocks'
+        // tokens written in ascending order off a shared prefix sum, and
+        // the incomplete tail after them.
+        ^ ( _lk_rec kit c `nl_qsa_select_w` ( string_data ( string_concat ppos ( string_from `SHARED_L(red, 8);
+SHARED_L(scan, 256);
+long long b = bid;
+long long pos = pos0 + b;
+long long ncb = (pos + 1) / kp;
+long long ib = b * (lmax + 1);
+if (ncb <= topkb) {
+    if (tid == 0) { ST(idx, ib, 0.0f); }
+} else {
+    long long lane = tid & 31;
+    long long wv = tid >> 5;
+    long long base = b * maxblk;
+    long long lo = -2147483648;
+    long long hi = 2139095040;
+    for (int it = 0; it < 32; it++) {
+        long long kmid = lo + (hi - lo + 1) / 2;
+        long long gp = 0;
+        for (long long k = tid; k < ncb; k += 256) {
+            if (FKEY(LD(isc, base + k)) >= kmid) { gp++; }
+        }
+        for (int off = 16; off > 0; off >>= 1) { gp += SHFL_XOR(gp, off); }
+        if (lane == 0) { ST(red, wv, gp); }
+        SYNC();
+        long long ge = 0;
+        for (int w = 0; w < 8; w++) { ge += LD(red, w); }
+        SYNC();
+        if (ge >= topkb) { lo = kmid; } else { hi = kmid - 1; }
+    }
+    long long ks = lo;
+    long long mp = 0;
+    for (long long k = tid; k < ncb; k += 256) {
+        if (FKEY(LD(isc, base + k)) > ks) { mp++; }
+    }
+    for (int off = 16; off > 0; off >>= 1) { mp += SHFL_XOR(mp, off); }
+    if (lane == 0) { ST(red, wv, mp); }
+    SYNC();
+    long long m = 0;
+    for (int w = 0; w < 8; w++) { m += LD(red, w); }
+    SYNC();
+    long long need = topkb - m;
+    long long jlo = 0;
+    long long jhi = ncb - 1;
+    for (int it = 0; it < 32; it++) {
+        long long jmid = (jlo + jhi) / 2;
+        long long ep = 0;
+        for (long long k = tid; k <= jmid; k += 256) {
+            if (FKEY(LD(isc, base + k)) == ks) { ep++; }
+        }
+        for (int off = 16; off > 0; off >>= 1) { ep += SHFL_XOR(ep, off); }
+        if (lane == 0) { ST(red, wv, ep); }
+        SYNC();
+        long long eqs = 0;
+        for (int w = 0; w < 8; w++) { eqs += LD(red, w); }
+        SYNC();
+        if (jlo < jhi) {
+            if (eqs >= need) { jhi = jmid; } else { jlo = jmid + 1; }
+        }
+    }
+    long long js = jlo;
+    long long chunk = (ncb + 255) / 256;
+    long long k0 = tid * chunk;
+    long long k1 = k0 + chunk < ncb ? k0 + chunk : ncb;
+    long long cnt = 0;
+    for (long long k = k0; k < k1; k++) {
+        long long kk = FKEY(LD(isc, base + k));
+        if (kk > ks || (kk == ks && k <= js)) { cnt++; }
+    }
+    ST(scan, tid, cnt);
+    SYNC();
+    for (int off = 1; off < 256; off <<= 1) {
+        long long v = 0;
+        if (tid >= off) { v = LD(scan, tid - off); }
+        SYNC();
+        if (tid >= off) { ST(scan, tid, LD(scan, tid) + v); }
+        SYNC();
+    }
+    long long run = LD(scan, tid) - cnt;
+    long long total = LD(scan, 255);
+    for (long long k = k0; k < k1; k++) {
+        long long kk = FKEY(LD(isc, base + k));
+        if (kk > ks || (kk == ks && k <= js)) {
+            for (long long j = 0; j < kp; j++) { ST(idx, ib + 1 + run * kp + j, (float)(k * kp + j)); }
+            run++;
+        }
+    }
+    long long tail0 = ncb * kp;
+    for (long long t = tail0 + tid; t <= pos; t += 256) {
+        ST(idx, ib + 1 + total * kp + (t - tail0), (float)t);
+    }
+    if (tid == 0) { ST(idx, ib, (float)(total * kp + (pos - tail0 + 1))); }
+}` ) ) ) batch 256 plan )
+    }
 }
 
 // lk_copyat at element off = position · offw, the position a scalar a

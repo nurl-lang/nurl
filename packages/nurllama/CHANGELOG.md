@@ -2,6 +2,35 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.43.0] — 2026-12-20
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Fixed
+
+- **QSA's block selection no longer walks a whole context on one thread**
+  (`lk_qsa_select`): past its token budget a position's topkb blocks were
+  picked by a quickselect that ONE thread walked over global memory — at
+  64k tokens of context a call cost ~10–17 ms, and Qwen4-35B-A3B's decode
+  fell to 8–9 tok/s however warm the expert cache was. On CUDA with a
+  quantised KV cache the selection is now a 256-thread block a position
+  (`nl_qsa_select_w`): the threshold key by 32 halvings of the FKEY range
+  on block-counted passes, the last kept equal's index by halving the
+  index range, then the kept blocks' tokens written in ascending order off
+  a shared prefix sum with the incomplete tail after them. It picks exactly
+  the set the serial walk picks — the topkb largest scores, of equal ones
+  the first by index — verified case by case against the counting rule on
+  both backends (tests/qsa_select_test.nu: 60 cases, positions below/at/
+  past the budget, empty and non-empty tails, batches, scores from
+  all-distinct to one value; the CPU backend runs the serial walk and CUDA
+  the block-parallel one, and both match the rule, so the paths agree).
+  The CPU backend and the f32 cache's sel mask keep the serial walk.
+  Measured on Qwen4-35B-A3B Q8_0 (RTX 4090, kv q4): 64k-context decode
+  9.3 → 45.9 tok/s warm (4.9x) and 9.1 → 24.8 cold, 64k prefill 1064 →
+  1631 tok/s, short-context decode unchanged (46.8 → 46.9 tok/s), and
+  fixed-seed generations — greedy and sampled, short and 64k — are
+  text-identical before and after.
+
 ## [0.42.0] — 2026-12-20
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
