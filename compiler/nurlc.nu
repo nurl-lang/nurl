@@ -15352,6 +15352,31 @@ unsafe @ eng_keep_fn → v {
     ^ c
 }
 
+// The part of `st` a way out of the function is kept with until its
+// summary is made (g_fc_rets, g_fc_exits): the state's own words and the
+// parameters' values - all eng_make_summary reads of it. Its other
+// variables hold none, so the states kept for a function cost words per
+// way out in its parameters, not in every variable it binds.
+@ st_exit_copy i st → i {
+    ? < g_st_free 0 { = g_st_free ( wv_new ) } {}
+    : i c ? != 0 ( wv_len g_st_free ) ( wv_pop g_st_free ) ( wv_new )
+    ( wv_trunc c 0 )
+    : ~ i k 0
+    ~ < k ST_VARS { ( wv_push c ( wv_at st k ) ) = k + k 1 }
+    = k 0
+    ~ < k ( fp_n ) {
+        : i vid ( fp_vid k )
+        : i av ( st_av st vid )
+        ? != av 0 {
+            : i at + ST_VARS vid
+            ? >= at ( wv_len c ) { ( wv_pad c + at 1 0 ) } {}
+            ( wv_put c at av )
+        } {}
+        = k + k 1
+    }
+    ^ c
+}
+
 @ st_bottom i st → b { ^ != 0 ( wv_at st ST_BOTTOM ) }
 
 @ st_set_bottom i st → v { ( wv_put st ST_BOTTOM 1 ) }
@@ -26542,7 +26567,8 @@ unsafe @ eng_byte s w i k → i {
 @ exit_drops i st i line i keep → v {
     ? ( st_bottom st ) { ^ } {}
     ( sink_param_drops st line )
-    : ~ i vid - g_f_nv 1
+    // (past the state's end every variable holds none: nothing to drop)
+    : ~ i vid - ( st_nv st ) 1
     ~ >= vid 0 {
         : i av ( st_av st vid )
         ? & & & != av 0 | == ( av_own av ) OW_O == ( av_own av ) OW_X != ( fv_kind vid ) VK_PARAM != vid keep {
@@ -28549,7 +28575,7 @@ unsafe @ eng_byte s w i k → i {
         ( run_defers st ln )
         ? ! ( st_bottom st ) {
             ( params_hold_locals st ln )
-            ( wv_push g_fc_exits ( st_copy st ) )
+            ( wv_push g_fc_exits ( st_exit_copy st ) )
             ( exit_drops st ln -1 )
         } {}
         ( st_set_bottom st )
@@ -28714,7 +28740,7 @@ unsafe @ eng_byte s w i k → i {
         ( params_hold_locals st ln )
         ? != g_fc_pself 0 { ( eng_rmoves_ret st av ) } {}
         ( wv_push g_fc_rets av )
-        ( wv_push g_fc_rets ( st_copy st ) )
+        ( wv_push g_fc_rets ( st_exit_copy st ) )
         ( wv_push g_fc_rets_ln ln )
         : i ro ( av_own av )
         ? & | == ro OW_O & == ro OW_P == ( av_loans av ) 0 ! & whole ! ( fx_has ov FX_VAR_FRESH ) {
@@ -30443,7 +30469,7 @@ unsafe @ eng_byte s w i k → i {
             // (falling off the end hands back no `sink` parameter whole:
             // SM_RMOVES says nothing of one)
             ? != g_fc_pself 0 { ( eng_rmoves_ret st 0 ) } {}
-            ( wv_push g_fc_exits ( st_copy st ) )
+            ( wv_push g_fc_exits ( st_exit_copy st ) )
         } {}
     } {}
     ( st_free st )
