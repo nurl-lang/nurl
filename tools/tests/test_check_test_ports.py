@@ -376,6 +376,33 @@ class TestPorts(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("a.nu:4: the port of this tcp bind cannot be read", out)
 
+    def test_a_function_named_like_a_read_back_is_read(self):
+        a = ("@ chosen_local_port → i { ^ 18976 }\n"
+             "@ main → i { ( tcp_listen `127.0.0.1` ( chosen_local_port ) ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18976)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18976", out)
+
+    def test_type_parameters_with_trait_bounds(self):
+        for decl in ("[A : Send]", "[A: Send]", "[A: Ord: Show]", "[K: Hash V]"):
+            with self.subTest(decl=decl):
+                a = (f"@ serve {decl} i value i port → v {{ ( tcp_listen `127.0.0.1` port ) }}\n"
+                     "@ main → i { ( serve [i] 1 0 ) ( serve [i] 2 18977 ) ^ 0 }\n")
+                rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18977)})
+                self.assertEqual(rc, 1)
+                self.assertIn("tcp port 18977", out)
+                self.assertNotIn("cannot be read", out)
+
+    def test_compound_type_arguments_take_no_value_position(self):
+        for targ in ("[*i]", "[?i]", "[??i]", "[*?i]", "[%Show]", "[ *i ]", "[( @ i i )]"):
+            with self.subTest(targ=targ):
+                a = ("@ serve [T] i port → v { ( tcp_listen `127.0.0.1` port ) }\n"
+                     f"@ main → i {{ ( serve {targ} 0 ) ( serve {targ} 18978 ) ^ 0 }}\n")
+                rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18978)})
+                self.assertEqual(rc, 1)
+                self.assertIn("tcp port 18978", out)
+                self.assertNotIn("cannot be read", out)
+
 
 if __name__ == "__main__":
     unittest.main()

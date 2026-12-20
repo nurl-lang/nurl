@@ -67,7 +67,9 @@ def int_of(t):
 NAME = re.compile(r"^[A-Za-z_]\w*$")
 TYPE_MODS = {"inout", "sink", "in", "~"}
 # A port read back from the system (`tcp_local_port l`): no fixed one.
-READBACK = re.compile(r"^(?:\w+::)?\w*_local_port$")
+# The standard library's accessors only: a function of the program's own
+# with a name like theirs is read like any other.
+READBACK = re.compile(r"^(?:\w+::)?(?:tcp|udp)_local_port$")
 DYN = object()
 # The builtin types (docs/spec.md §4.1); a struct's or an enum's name is a
 # type where its file, or a file it imports, declares it.
@@ -116,21 +118,36 @@ def tokens(text):
 
 
 def tparams_at(toks, i):
-    """The names of the type-parameter list at token i (`[T]`, `[A B]`) and
-    the index after it, or (None, i) when token i starts none."""
+    """The names of the type-parameter list at token i (`[T]`, `[A B]`,
+    with trait bounds `[A: Ord]`, `[K: Hash V]`, `[A: Ord: Show]`) and the
+    index after it, or (None, i) when token i starts none."""
     if i >= len(toks) or toks[i][0] != "w" or not toks[i][1].startswith("[") or toks[i][1] == "[":
         return None, i
-    names, j = [], i
+    names, j, bound = [], i, False
     while j < len(toks) and toks[j][0] == "w":
         w = toks[j][1]
-        # (every word a name: a slice parameter `[i xs i port →` runs into
-        # `→` before any `]`, and is none)
-        if not NAME.match(w.strip("[]")):
-            return None, i
-        names.append(w.strip("[]"))
+        core = w[1:] if j == i else w
+        closing = core.endswith("]")
+        if closing:
+            core = core[:-1]
+        # (every piece a name or a bound's `:`: a slice parameter
+        # `[i xs i port →` runs into `→` before any `]`, and is none)
+        for piece in re.split(r"(:)", core):
+            if piece == "":
+                continue
+            if piece == ":":
+                if bound or not names:
+                    return None, i
+                bound = True
+            elif not NAME.match(piece):
+                return None, i
+            elif bound:
+                bound = False  # (the trait, no parameter)
+            else:
+                names.append(piece)
         j += 1
-        if w.endswith("]"):
-            return names, j
+        if closing:
+            return (names, j) if names and not bound else (None, i)
     return None, i
 
 
@@ -503,33 +520,45 @@ def port_expr(toks, i, resolve, params=True, fconst=None):
 
 
 def targs_end(toks, j):
-    """The index after an explicit type-argument list at j (`[i]`,
-    `[A B]`, `[( Pair i s )]`), or j when there is none (a slice value
-    such as `[i | 1]` is a value)."""
+    """The index after an explicit type-argument list at j, or j when there
+    is none. A type argument (docs/spec.md, generics) is a name, a pointer
+    or option of one (`*T`, `?T`, `??T`, `*?T`), a trait object (`%Show`)
+    or a group (`( Pair i s )`, `( @ i i )`, `?( @ v )`): `[i]`, `[A B]`,
+    `[*Point]`, `[( Pair i s )]`. A slice value (`[i | 1]`) is a value."""
     if j >= len(toks) or toks[j][0] != "w" or not toks[j][1].startswith("["):
         return j
-    k = j
-    if toks[k][1] == "[":
-        k += 1
-    else:
-        w = toks[k][1][1:]
-        if w.endswith("]"):
-            return k + 1 if NAME.match(w[:-1]) else j
-        if not NAME.match(w):
-            return j
-        k += 1
+    k, first, seen = j, True, 0
     while k < len(toks):
-        if is_w(toks, k, "("):
+        if is_w(toks, k, "(") and not first:
             k = skip_group(toks, k)
+            seen += 1
             continue
-        w = toks[k][1] if toks[k][0] == "w" else ""
-        if w == "]":
-            return k + 1
-        if w.endswith("]") and NAME.match(w[:-1]):
-            return k + 1
-        if not NAME.match(w):
+        if toks[k][0] != "w":
             return j
+        w = toks[k][1]
+        if first:
+            w, first = w[1:], False
+        closing = w.endswith("]")
+        if closing:
+            w = w[:-1]
+        base = w.lstrip("*?%")
+        if base and not NAME.match(base):
+            return j
+        if w:
+            seen += 1
         k += 1
+        if not base and w and is_w(toks, k, "("):
+            # (a prefix before a group, `?( @ v )`)
+            k = skip_group(toks, k)
+            closing = closing or is_w(toks, k, "]")
+            if is_w(toks, k, "]"):
+                k += 1
+        elif closing or is_w(toks, k, "]"):
+            if not closing:
+                k += 1
+            closing = True
+        if closing:
+            return k if seen else j
     return j
 
 
