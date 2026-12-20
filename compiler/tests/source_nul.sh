@@ -18,6 +18,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
 [ -x "$NURLC" ] || { echo "source_nul: $NURLC not found — run ./build.sh" >&2; exit 2; }
+# Absolute before the cd below: a relative override (NURLC=build/nurlc)
+# names the checkout's compiler, not a path inside the work directory.
+NURLC="$(cd "$(dirname "$NURLC")" && pwd)/$(basename "$NURLC")"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -46,6 +49,14 @@ expect "a source with no NUL compiles" 0 ""
 expect "a NUL in a file is refused at its line and column" 1 "nul.nu:2:9: error: a NUL byte (0x00) in the source"
 grep -qF -- "    ^ 0 " err && ok "the diagnostic quotes the line up to the NUL" \
     || bad "the diagnostic quotes the line up to the NUL" "$(sed -n 2p err)"
+
+# (a tab is quoted as one space, so the caret under the NUL's byte column
+# stands under it)
+printf '@ main → i {\n\t^ 0 \0x\n}\n' > tab.nu
+"$NURLC" --check tab.nu > /dev/null 2> err; rc=$?
+expect "a NUL after a tab is refused at its byte column" 1 "tab.nu:2:6: error: a NUL byte"
+if [ "$(sed -n 2p err)" = " ^ 0 " ] && [ "$(sed -n 3p err)" = "     ^" ]; then ok "a tab in the quoted line is one space, the caret under the NUL"
+else bad "a tab in the quoted line is one space, the caret under the NUL" "$(sed -n 2,3p err | tr '\n' '|')"; fi
 
 "$NURLC" --check imports.nu > /dev/null 2> err; rc=$?
 expect "a NUL in an imported file is refused" 1 "nul.nu:2:9: error: a NUL byte"

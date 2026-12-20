@@ -545,13 +545,13 @@ printf '\n#eval IO.FS.writeFile "%s" "ran"\n' "$TMP/pwned" >> "$P/w/Claims.lean"
 expect_fail "code put in Claims.lean is refused" "Lean checks Program.lean and Claims.lean"
 if [ -e "$TMP/pwned" ]; then bad "the planted #eval never ran"; else ok "the planted #eval never ran"; fi
 
-# The hashes are of the bytes nurlc compiled: a file on disk that differs
-# from its snapshot (here a NUL byte, past which nurlc reads nothing)
-# certifies nothing.
+# The hashes are of the bytes nurlc compiled, and nurlc compiles every byte
+# of a source: a NUL byte, past which a reader of C strings would see
+# nothing, is refused where it stands, so such a file certifies nothing.
 cp "$P/prog.nu" "$P/nul.nu"; printf '\n// after\0hidden\n' >> "$P/nul.nu"
-if out=$("$C" certify "$P/nul.nu" "${CA[@]}" --out "$P/nul.cert" 2>&1); then bad "a file that is not its compiled snapshot certifies nothing"
+if out=$("$C" certify "$P/nul.nu" "${CA[@]}" --out "$P/nul.cert" 2>&1); then bad "a source with a NUL byte certifies nothing"
 else
-    case "$out" in *"not the bytes nurlc compiled"*) ok "a file that is not its compiled snapshot certifies nothing" ;; *) bad "a file that is not its compiled snapshot certifies nothing ($out)" ;; esac
+    case "$out" in *"a NUL byte (0x00) in the source"*) ok "a source with a NUL byte certifies nothing" ;; *) bad "a source with a NUL byte certifies nothing ($out)" ;; esac
 fi
 
 # The unsafe report comes from a compile of the same bytes, and a source

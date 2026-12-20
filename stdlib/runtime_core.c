@@ -2696,9 +2696,12 @@ static const char *nurl__source_text(char *buf, size_t len, const char *name) {
     fprintf(stderr, "%s:%llu:%llu: error: a NUL byte (0x00) in the source — "
             "source is text, and nothing after this byte would be read. Remove "
             "it; a string that needs a NUL builds it at run time "
-            "(string_push_char s 0).\n%.*s\n%*s^\n",
-            name, (unsigned long long)line, (unsigned long long)(col + 1),
-            (int)col, buf + ls, (int)col, "");
+            "(string_push_char s 0).\n",
+            name, (unsigned long long)line, (unsigned long long)(col + 1));
+    /* The line up to the NUL, a tab as one space (as the compiler quotes a
+     * line), so the caret under byte `col` stands under it. */
+    for (size_t k = ls; k < at; k++) fputc(buf[k] == '\t' ? ' ' : buf[k], stderr);
+    fprintf(stderr, "\n%*s^\n", (int)col, "");
     exit(1);
 }
 
