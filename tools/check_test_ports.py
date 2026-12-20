@@ -40,6 +40,8 @@ UDP = re.compile(r"^(?:udp_|quic_|h3_)")
 INT = re.compile(r"^\d+$")
 NAME = re.compile(r"^[A-Za-z_]\w*$")
 TYPE_MODS = {"inout", "sink", "in", "~"}
+# A word that names a type: a builtin one, or a declared one (capitalized).
+TYPE_WORD = re.compile(r"^(?:[iusbfvc]|[iu](?:8|16|32|64|128)|f(?:32|64)|usize|isize|[A-Z]\w*)$")
 
 
 def tokens(text):
@@ -233,7 +235,13 @@ class Names:
             j = i + 1
             if is_w(toks, j, "~"):
                 j += 1
-            e = skip_type(toks, j)
+            # (`: T name value`, or `: name value` with the type inferred:
+            # the first word is a type where it reads as one)
+            if j < len(toks) and toks[j][0] == "w" and NAME.match(toks[j][1]) \
+                    and not TYPE_WORD.match(toks[j][1]):
+                e = j
+            else:
+                e = skip_type(toks, j)
             if e is None or e + 1 >= len(toks) or toks[e][0] != "w" or not NAME.match(toks[e][1]):
                 continue
             val = None

@@ -63,8 +63,12 @@ $ `stdlib/ext/pkg_fetch.nu`
     : !TcpListener NetErr lr ( tcp_listen `127.0.0.1` 0 )
     ?? lr {
         T listener → {
+            // (a port read back as 0 would send the client elsewhere while
+            // the loop below waits for its two requests: stop here)
+            : i port ( tcp_local_port listener )
+            ? <= port 0 { ( nurl_println `the listener's port: FAIL` ) ^ 1 } {}
             : String base ( string_from `http://127.0.0.1:` )
-            ( string_push_str base ( nurl_str_int ( tcp_local_port listener ) ) )
+            ( string_push_str base ( nurl_str_int port ) )
             : String url_big ( string_from ( string_data base ) )
             ( string_push_str url_big `/big` )
             : String url_small ( string_from ( string_data base ) )

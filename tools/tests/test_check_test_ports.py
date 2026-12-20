@@ -187,6 +187,20 @@ class TestPorts(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("tcp port 18951", out)
 
+    def test_an_inferred_local_shadowing_a_global_leaves_it_constant(self):
+        a = (": i port 18952\n"
+             "@ other → v { : ~ port 1 = port 2 }\n"
+             "@ main → i { ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18952)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18952", out)
+
+    def test_an_inferred_local_is_its_blocks_constant(self):
+        a = "@ main → i {\n    : port 18953\n    ( tcp_listen `127.0.0.1` port )\n    ^ 0\n}\n"
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18953)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18953", out)
+
 
 if __name__ == "__main__":
     unittest.main()
