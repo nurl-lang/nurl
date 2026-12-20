@@ -201,6 +201,33 @@ class TestPorts(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("tcp port 18953", out)
 
+    def test_a_lowercase_registered_type_is_the_annotation(self):
+        # (`box` is a struct here, so `: ~ box port …` binds `port`, a
+        # local: its write leaves the global 18954 constant)
+        a = (": box { i v }\n"
+             ": i port 18954\n"
+             "@ other → v { : ~ box port @ box { 1 } = port @ box { 2 } }\n"
+             "@ main → i { ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18954)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18954", out)
+
+    def test_a_capitalized_name_no_type_has_is_an_inferred_binding(self):
+        a = "@ main → i {\n    : Port 18955\n    ( tcp_listen `127.0.0.1` Port )\n    ^ 0\n}\n"
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18955)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18955", out)
+
+    def test_a_local_shadowing_a_parameter_is_the_port_bound(self):
+        a = ("@ serve i port → v {\n    : port 18956\n"
+             "    ( tcp_listen `127.0.0.1` port )\n}\n"
+             "@ main → i { ( serve 18957 ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18956)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18956", out)
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18957)})
+        self.assertEqual(rc, 0, out)
+
 
 if __name__ == "__main__":
     unittest.main()

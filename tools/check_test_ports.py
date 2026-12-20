@@ -40,8 +40,10 @@ UDP = re.compile(r"^(?:udp_|quic_|h3_)")
 INT = re.compile(r"^\d+$")
 NAME = re.compile(r"^[A-Za-z_]\w*$")
 TYPE_MODS = {"inout", "sink", "in", "~"}
-# A word that names a type: a builtin one, or a declared one (capitalized).
-TYPE_WORD = re.compile(r"^(?:[iusbfvc]|[iu](?:8|16|32|64|128)|f(?:32|64)|usize|isize|[A-Z]\w*)$")
+# The builtin types (docs/spec.md §4.1); a struct's or an enum's name is a
+# type where its file, or a file it imports, declares it.
+BUILTIN_TYPES = {"v", "i", "u", "f", "b", "s", "i8", "i16", "i32", "i64",
+                 "u16", "u32", "u64", "f32", "v128", "v256", "v512"}
 
 
 def tokens(text):
@@ -81,6 +83,79 @@ def tokens(text):
                 j += 1
             out.append(("w", text[i:j], line))
             i = j
+    return out
+
+
+def declared_types(toks):
+    """The struct and enum names a file declares at its top level
+    (`: Name {`, `: | Name {`, `: Name [T] {`), and the type parameters
+    its generic declarations name (`[T]`, `[A B]`)."""
+    out, depth = set(), 0
+    for i, (k, t, _) in enumerate(toks):
+        if k != "w":
+            continue
+        if t == "{":
+            depth += 1
+        elif t == "}":
+            depth -= 1
+        elif t.startswith("[") and t != "[" and i > 0 and toks[i - 1][0] == "w" \
+                and (NAME.match(toks[i - 1][1]) or toks[i - 1][1].endswith("]")):
+            # (a type-parameter list: `@ f [T] …`, `: Pair [A B] {`)
+            j = i
+            while j < len(toks) and toks[j][0] == "w":
+                out.add(toks[j][1].strip("[]"))
+                if toks[j][1].endswith("]"):
+                    break
+                j += 1
+        elif t == ":" and depth == 0:
+            j = i + 1
+            if is_w(toks, j, "|"):
+                j += 1
+            if j < len(toks) and toks[j][0] == "w" and NAME.match(toks[j][1]):
+                e = j + 1
+                if e < len(toks) and toks[e][0] == "w" and toks[e][1].startswith("["):
+                    while e < len(toks) and not toks[e][1].endswith("]"):
+                        e += 1
+                    e += 1
+                if is_w(toks, e, "{"):
+                    out.add(toks[j][1])
+    return out
+
+
+_TYPES = {}
+
+
+def registered_types(path, toks=None, seen=None):
+    """The type names the file at `path` sees: the builtins, and the
+    structs and enums it and the files it imports (`$ `path``, from the
+    repository root or the file's directory) declare."""
+    path = os.path.normpath(path)
+    if path in _TYPES:
+        return _TYPES[path]
+    seen = set() if seen is None else seen
+    if path in seen:
+        return set()
+    seen.add(path)
+    if toks is None:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                toks = tokens(f.read())
+        except OSError:
+            return set()
+    out = BUILTIN_TYPES | declared_types(toks)
+    for i, (k, t, _) in enumerate(toks):
+        if k == "w" and t == "$":
+            j = i + 1
+            if j < len(toks) and toks[j][0] == "w" and NAME.match(toks[j][1]):
+                j += 1  # (an alias: its names are spelled `alias::Name`)
+            if j < len(toks) and toks[j][0] == "str":
+                rel = toks[j][1]
+                for base in (ROOT, os.path.dirname(path)):
+                    cand = os.path.join(base, rel)
+                    if os.path.isfile(cand):
+                        out |= registered_types(cand, None, seen)
+                        break
+    _TYPES[path] = out
     return out
 
 
@@ -226,7 +301,7 @@ class Names:
     top-level one. A binding is a constant where its value is one number
     and no assignment anywhere in the file resolves to it."""
 
-    def __init__(self, toks, fns):
+    def __init__(self, toks, fns, types):
         self.toks, self.fns, self.blk = toks, fns, block_of(toks)
         self.by_name = {}  # name -> [[at, block, value, const]]
         for i, (k, t, _) in enumerate(toks):
@@ -236,9 +311,10 @@ class Names:
             if is_w(toks, j, "~"):
                 j += 1
             # (`: T name value`, or `: name value` with the type inferred:
-            # the first word is a type where it reads as one)
+            # a plain word is the annotation only where it names a
+            # registered type, docs/spec.md §5.1)
             if j < len(toks) and toks[j][0] == "w" and NAME.match(toks[j][1]) \
-                    and not TYPE_WORD.match(toks[j][1]):
+                    and toks[j][1] not in types:
                 e = j
             else:
                 e = skip_type(toks, j)
@@ -250,19 +326,17 @@ class Names:
             self.by_name.setdefault(toks[e][1], []).append([e, self.blk[i], val, val is not None])
         for i, (k, t, _) in enumerate(toks):
             if k == "w" and t == "=" and i + 1 < len(toks) and toks[i + 1][0] == "w":
-                b = self.binding(toks[i + 1][1], i)
-                if b is not None:
-                    b[3] = False
+                r = self.resolve(toks[i + 1][1], i)
+                if r is not None and r[0] == "bind":
+                    r[1][3] = False
 
     def owner(self, i):
         return next((n for n, (_, b, e) in self.fns.items() if b < i < e), None)
 
-    def binding(self, name, i):
-        """The binding `name` at token i resolves to, or None (a parameter,
-        or no binding of it)."""
-        owner = self.owner(i)
-        if owner and name in self.fns[owner][0]:
-            return None
+    def resolve(self, name, i):
+        """What `name` at token i names: ("bind", binding), ("param",
+        index) or None. A local declared before i in an enclosing block
+        shadows the function's parameter of that name."""
         best = None
         for b in self.by_name.get(name, []):
             blk = b[1]
@@ -271,38 +345,39 @@ class Names:
             if blk[0] < i <= blk[1] and b[0] < i and (best is None or (blk[0], b[0]) > (best[1][0], best[0])):
                 best = b
         if best is not None:
-            return best
+            return "bind", best
+        owner = self.owner(i)
+        if owner and name in self.fns[owner][0]:
+            return "param", self.fns[owner][0].index(name)
         # (else the top-level binding, outside every block; a name bound
         # there twice is no constant)
         tops = [b for b in self.by_name.get(name, []) if b[1] is None]
         if len(tops) == 1:
-            return tops[0]
-        return [0, None, None, False] if tops else None
-
-    def value(self, name, i):
-        """The constant `name` is at token i, or None."""
-        b = self.binding(name, i)
-        return b[2] if b is not None and b[3] else None
+            return "bind", tops[0]
+        return ("bind", [0, None, None, False]) if tops else None
 
 
-def port_expr(toks, i, value, params):
+def port_expr(toks, i, resolve, params=True):
     """(value, param index or None, end) of the port expression at i, or
-    None. `value(name)` is a name's constant there, or None."""
+    None. `resolve(name)` is what a name names there (Names.resolve); a
+    parameter counts only where `params` is true."""
     if i >= len(toks) or toks[i][0] != "w":
         return None
     t = toks[i][1]
     if INT.match(t):
         return int(t), None, i + 1
-    if t in params:
-        return 0, params.index(t), i + 1
     if NAME.match(t):
-        v = value(t)
-        return None if v is None else (v, None, i + 1)
+        r = resolve(t)
+        if r is None:
+            return None
+        if r[0] == "param":
+            return (0, r[1], i + 1) if params else None
+        return (r[1][2], None, i + 1) if r[1][3] else None
     if t in ("+", "-"):
-        a = port_expr(toks, i + 1, value, params)
+        a = port_expr(toks, i + 1, resolve, params)
         if a is None:
             return None
-        b = port_expr(toks, a[2], value, params)
+        b = port_expr(toks, a[2], resolve, params)
         # (a parameter may be on one side only, and not subtracted)
         if b is None or (a[1] is not None and b[1] is not None) or (t == "-" and b[1] is not None):
             return None
@@ -326,7 +401,7 @@ def ports_of(path):
     with open(path, encoding="utf-8", errors="replace") as f:
         toks = tokens(f.read())
     fns, found = functions(toks), {}
-    names = Names(toks, fns)
+    names = Names(toks, fns, registered_types(path, toks))
     owner_of = names.owner
 
     def add(port, proto, line):
@@ -336,8 +411,7 @@ def ports_of(path):
     helpers = {}  # function name -> [(param index, offset, proto)]
     for i, proto, at in binds(toks):
         owner = owner_of(i)
-        params = fns[owner][0] if owner else []
-        v = port_expr(toks, at, lambda n, i=i: names.value(n, i), params)
+        v = port_expr(toks, at, lambda n, i=i: names.resolve(n, i))
         if v is None:
             continue
         if v[1] is None:
@@ -353,7 +427,7 @@ def ports_of(path):
                 j = expr_end(toks, j)
             for p, off, proto in helpers[toks[i + 1][1]]:
                 if p < len(args):
-                    v = port_expr(toks, args[p], lambda n, i=i: names.value(n, i), [])
+                    v = port_expr(toks, args[p], lambda n, i=i: names.resolve(n, i), False)
                     if v is not None:
                         add(v[0] + off, proto, line)
     return found
