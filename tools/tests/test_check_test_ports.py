@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Controls for tools/check_test_ports.py.
 
-Two corpus programs that bind one fixed TCP port are refused, whether the
-number is handed to the listen call or, with a case name, to a helper that
-listens on its parameter. A TCP and a UDP socket on one number, port 0, a
-port in a comment or a URL, a connect, and a port named twice in one file
-are accepted.
+Two corpus programs that bind one fixed port under one protocol are
+refused: the number handed to the bind call, a name bound once to a number
+or a sum of those, a call split over lines, a bind after a string holding
+`//`, and a number handed to a helper that binds its parameter (with the
+helper's own protocol). Accepted: a TCP and a UDP socket on one number,
+port 0, a port in a comment or a URL, a connect (also in a file with a
+binding helper), and a port bound twice in one file.
 """
 import io
 import os
@@ -33,6 +35,11 @@ def run(files):
 
 
 LISTEN = ": !TcpListener NetErr l ( tcp_listen `127.0.0.1` {} )\n"
+UDPB = ": !UdpSocket NetErr s ( udp_bind `127.0.0.1` {} )\n"
+TCP_HELPER = ("@ run_case s name i port → v {{ ?? ( tcp_listen `127.0.0.1` port ) {{ T l → {{}} F _ → {{}} }} }}\n"
+              "@ main → i {{ ( run_case `one` {} ) ^ 0 }}\n")
+UDP_HELPER = ("@ run_case s name i port → v {{ ?? ( udp_bind `127.0.0.1` port ) {{ T l → {{}} F _ → {{}} }} }}\n"
+              "@ main → i {{ ( run_case `one` {} ) ^ 0 }}\n")
 
 
 class TestPorts(unittest.TestCase):
@@ -46,31 +53,52 @@ class TestPorts(unittest.TestCase):
                      "b.nu": "( url_parse `http://127.0.0.1:18901/x` )\n( tcp_connect `127.0.0.1` 18901 )\n"})
         self.assertEqual(rc, 0)
 
+    def test_connect_beside_a_binding_helper_binds_nothing(self):
+        client = TCP_HELPER.format(0) + "@ other → v { ( tcp_connect `127.0.0.1` 18906 ) }\n"
+        rc, _ = run({"a.nu": client, "b.nu": LISTEN.format(18906)})
+        self.assertEqual(rc, 0)
+
     def test_case_helper_port_is_refused(self):
-        helper = ("@ run_case s name i port → v { ?? ( tcp_listen `127.0.0.1` port ) { T l → {} F _ → {} } }\n"
-                  "@ main → i { ( run_case `one` 18902 ) ^ 0 }\n")
-        rc, out = run({"a.nu": helper, "b.nu": LISTEN.format(18902)})
+        rc, out = run({"a.nu": TCP_HELPER.format(18902), "b.nu": LISTEN.format(18902)})
         self.assertEqual(rc, 1)
-        self.assertIn("18902", out)
+        self.assertIn("tcp port 18902", out)
+
+    def test_udp_helper_takes_its_protocol(self):
+        rc, out = run({"a.nu": UDP_HELPER.format(18907), "b.nu": UDPB.format(18907)})
+        self.assertEqual(rc, 1)
+        self.assertIn("udp port 18907", out)
+        rc, _ = run({"a.nu": UDP_HELPER.format(18908), "b.nu": LISTEN.format(18908)})
+        self.assertEqual(rc, 0)
+
+    def test_constant_and_sum_are_resolved(self):
+        prog = ": i port 18909\n" + UDPB.format("port") + UDPB.format("+ port 1")
+        rc, out = run({"a.nu": prog, "b.nu": UDPB.format(18910)})
+        self.assertEqual(rc, 1)
+        self.assertIn("udp port 18910", out)
+
+    def test_call_split_over_lines_is_seen(self):
+        rc, _ = run({"a.nu": ": !TcpListener NetErr l ( tcp_listen `127.0.0.1`\n    18911 )\n",
+                     "b.nu": LISTEN.format(18911)})
+        self.assertEqual(rc, 1)
+
+    def test_slashes_in_a_string_are_not_a_comment(self):
+        rc, _ = run({"a.nu": ": s x `a//b` " + LISTEN.format(18912),
+                     "b.nu": LISTEN.format(18912)})
+        self.assertEqual(rc, 1)
 
     def test_tcp_and_udp_may_share(self):
-        rc, _ = run({"a.nu": LISTEN.format(18903),
-                     "b.nu": ": !UdpSocket NetErr s ( udp_bind `127.0.0.1` 18903 )\n"})
+        rc, _ = run({"a.nu": LISTEN.format(18903), "b.nu": UDPB.format(18903)})
         self.assertEqual(rc, 0)
 
     def test_port_zero_comment_and_one_file_are_accepted(self):
-        rc, _ = run({"a.nu": LISTEN.format(0) + "// `127.0.0.1` 18904\n",
-                     "b.nu": LISTEN.format(0) + LISTEN.format(18905) + "( tcp_connect `127.0.0.1` 18905 )\n",
-                     "c.nu": "// the old port, `127.0.0.1` 18905, is gone\n"})
+        rc, _ = run({"a.nu": LISTEN.format(0) + "// ( tcp_listen `127.0.0.1` 18904 )\n",
+                     "b.nu": LISTEN.format(0) + LISTEN.format(18905) + LISTEN.format(18905),
+                     "c.nu": "// ( tcp_listen `127.0.0.1` 18905 ) is gone\n"})
         self.assertEqual(rc, 0)
 
     def test_the_corpus_is_clean(self):
-        self.assertEqual(run_corpus(), 0)
-
-
-def run_corpus():
-    with redirect_stdout(io.StringIO()):
-        return ctp.main(["check_test_ports.py"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(ctp.main(["check_test_ports.py"]), 0)
 
 
 if __name__ == "__main__":
