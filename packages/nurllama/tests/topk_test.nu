@@ -99,7 +99,7 @@ $ `src/kernels.nu`
     : ( Vec f32 ) lg1 ( f32s ( vec_new [f32] ) 0.5 3.0 1.0 3.0 )
     ( vec_push [f32] lg1 -1.0 ) ( vec_push [f32] lg1 2.0 ) ( vec_push [f32] lg1 0.0 ) ( vec_push [f32] lg1 2.5 )
     ? ( one kit 8 1 3 lg1 ( i32s ( vec_new [i] ) 1 0 0 0 )
-        ( i32s ( vec_new [i] ) 1 3 7 0 ) ( f32s ( vec_new [f32] ) 3.0 3.0 2.5 0.0 ) ) {} { = fails + fails 1 }
+    ( i32s ( vec_new [i] ) 1 3 7 0 ) ( f32s ( vec_new [f32] ) 3.0 3.0 2.5 0.0 ) ) {} { = fails + fails 1 }
     = cases + cases 1
     // the same row running out: 8 picks then -1, -1
     : ( Vec i ) e2ids ( vec_new [i] )
