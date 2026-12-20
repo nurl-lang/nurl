@@ -128,6 +128,14 @@ $ `model.nu`
         ? | ktop ptop { ( sort_by [SCand] c \ SCand a SCand b → i { ^ ( __sm_by_logit a b ) } ) } {}
         ? ktop { : b _t ( vec_truncate [SCand] c topk ) } {}
     }
+    ^ ( __sm_finish c mx rng topp ptop )
+}
+
+// The draw over a candidate list already in hand, best first: the stable
+// softmax (mx the row's max), the top-p cut, the draw. Shared by
+// sample_logits and the device top-k path (sample_topk_row) so both weigh
+// and draw in the same order — the same bits for the same candidates.
+@ __sm_finish ( Vec SCand ) c f mx Rng rng f topp b ptop → i {
     : i keep ( vec_len [SCand] c )
 
     // softmax over the kept prefix
@@ -176,4 +184,30 @@ $ `model.nu`
         = a + a 1
     }
     ^ pick
+}
+
+// The draw over a row whose top-k the device already reduced (llm_eval_topk,
+// logits_mode 4): the same candidates, in the same order, as the host's
+// insertion run would keep — each logit widened f32 → f64 exactly as
+// llm_logits_row does and scaled by temp in f64, and mx the same max the
+// host's full-row pass finds (the best candidate is the row's max, and
+// f64 division is monotonic) — so the softmax, the top-p cut and the draw
+// come out bit-identical to sampling the downloaded row.
+@ sample_topk_row Llm m Rng rng f temp f topp i row → i {
+    : ( Vec LmCand ) cands ( llm_topk_row m row )
+    : i k ( vec_len [LmCand] cands )
+    : ~ ( Vec SCand ) c ( vec_with_cap [SCand] k )
+    : ~ f mx -1.0e30
+    : ~ i j 0
+    ~ < j k {
+        : LmCand cd ( vec_at [LmCand] cands j )
+        : f v / . cd lg temp
+        ? > v mx { = mx v } {}
+        ( vec_push [SCand] c @ SCand { v . cd id } )
+        = j + j 1
+    }
+    ? > k 0 { ^ ( __sm_finish c mx rng topp & > topp 0.0 < topp 1.0 ) } {}
+    // (no candidate: a row of NaN logits — the host path would keep its
+    // first topk ids and never fire the draw, landing on id 0)
+    ^ 0
 }

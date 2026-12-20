@@ -2,6 +2,33 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.42.0] — 2026-12-20
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Added
+
+- **A sampled step draws its candidates on the device** (logits mode 4):
+  a sampling step — temp > 0, no logits processors, and top_k in the host
+  insertion run's range (0 < top_k ≤ 256, below the vocabulary) — no longer
+  downloads the full vocabulary row and rescans it on the host. The new
+  `lk_topk` kernel reduces each row to its top-k (id, logit) pairs on the
+  device, best first with equal logits in id order — exactly the candidates
+  the host's insertion run would keep — and the host draws over just those
+  (`llm_eval_topk`, `llm_topk_row`, `sample_topk_row`). The softmax, top-p
+  cut and draw are shared with the host path (`__sm_finish`), each logit is
+  widened f32 → f64 exactly as `llm_logits_row` widens it and scaled by temp
+  in f64, so a seeded draw comes out bit-identical to sampling the downloaded
+  row (verified: same seed, same tokens, old and new). The path is CUDA-only
+  (`llm_topk_on_device`): on the CPU backend the logits already live in host
+  memory, so the host path avoids no transfer and stays in force there.
+  top_k outside the range, temp ≤ 0 and logits processors keep the old host
+  path. Measured on Qwen3.5-0.8B Q8_0 (RTX 4090, warm): sampling decode 220 → 292 tok/s
+  without drafts and 255 → 502 tok/s with 3 MTP drafts. On the MoE
+  Qwen4-35B-A3B the gain is real but smaller and noisier — the routed-expert
+  cache's hit rate dominates that model's decode (a cold expert cache costs
+  more per token than the old host rescan did).
+
 ## [0.41.1] — 2026-12-18
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.

@@ -4608,6 +4608,111 @@ if (tid == 0) {
 }` ( gk_grid count 64 ) 64 plan )
 }
 
+// Top-k over each row's logits, on the device: `k` (id, logit) pairs a row,
+// best first — equal logits in id order — so the pairs are exactly the
+// candidates the host's insertion run would keep (sample.nu's top-k), without
+// downloading count·vocab floats. After p picks the picked set is the top-p
+// by (logit desc, id asc), so the next pick is the best logit strictly after
+// the last picked one in that order: a threshold filter, no exclusion list.
+// `out_id` / `out_val` hold count·k pairs, row-major; a row that runs out of
+// candidates writes id -1 from that pick on (NaN logits are never picked).
+@ lk_topk GpuKit kit b warp GkBuf logits GkBuf out_id GkBuf out_val i vocab i count i k inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `logits` logits ) ( gk_call_dev c `out_id` out_id ) ( gk_call_dev c `out_val` out_val )
+    ( gk_call_i64 c `vocab` vocab ) ( gk_call_i64 c `count` count ) ( gk_call_i64 c `k` k )
+    ? warp {
+        // a block of 1024 a row: each thread keeps its best candidate over
+        // its strided share (arg -1: none yet), the warps then the block fold
+        // the (logit, id) pairs; the block's best is written out and becomes
+        // the next pick's threshold, broadcast through shared memory.
+        ^ ( _lk_rec kit c `nl_topk_b` `SHARED_F(smx, 32);
+SHARED_L(sarg, 32);
+SHARED_F(slastv, 1);
+SHARED_L(slastid, 1);
+long long row = bid;
+long long lane = tid & 31;
+long long wv = tid >> 5;
+long long lg = row * vocab;
+float lastv = 0.0f;
+long long lastid = -1;
+for (long long pick = 0; pick < k; pick++) {
+    float mx = 0.0f;
+    long long arg = -1;
+    for (long long v = tid; v < vocab; v += 1024) {
+        float xv = LD(logits, lg + v);
+        if (!isnan(xv)) {
+            if (pick == 0 || (lastid >= 0 && (xv < lastv || (xv == lastv && v > lastid)))) {
+                if (arg < 0 || xv > mx || (xv == mx && v < arg)) {
+                    mx = xv;
+                    arg = v;
+                }
+            }
+        }
+    }
+    for (int off = 16; off > 0; off >>= 1) {
+        float omx = SHFL_XOR(mx, off);
+        long long oarg = SHFL_XOR(arg, off);
+        if (oarg >= 0 && (arg < 0 || omx > mx || (omx == mx && oarg < arg))) {
+            mx = omx;
+            arg = oarg;
+        }
+    }
+    if (lane == 0) {
+        ST(smx, wv, mx);
+        ST(sarg, wv, arg);
+    }
+    SYNC();
+    if (wv == 0) {
+        mx = LD(smx, lane);
+        arg = LD(sarg, lane);
+    }
+    for (int off = 16; off > 0; off >>= 1) {
+        float omx = SHFL_XOR(mx, off);
+        long long oarg = SHFL_XOR(arg, off);
+        if (oarg >= 0 && (arg < 0 || omx > mx || (omx == mx && oarg < arg))) {
+            mx = omx;
+            arg = oarg;
+        }
+    }
+    if (tid == 0) {
+        ST(out_id, row * k + pick, arg);
+        ST(out_val, row * k + pick, mx);
+        ST(slastv, 0, mx);
+        ST(slastid, 0, arg);
+    }
+    SYNC();
+    lastv = LD(slastv, 0);
+    lastid = LD(slastid, 0);
+}` count 1024 plan )
+    } {
+        // a thread a row (the CPU backend): the same threshold walk, serially.
+        ^ ( _lk_rec kit c `nl_topk` `if (gid < count) {
+    long long lg = gid * vocab;
+    float lastv = 0.0f;
+    long long lastid = -1;
+    for (long long pick = 0; pick < k; pick++) {
+        float mx = 0.0f;
+        long long arg = -1;
+        for (long long v = 0; v < vocab; v++) {
+            float xv = LD(logits, lg + v);
+            if (!isnan(xv)) {
+                if (pick == 0 || (lastid >= 0 && (xv < lastv || (xv == lastv && v > lastid)))) {
+                    if (arg < 0 || xv > mx || (xv == mx && v < arg)) {
+                        mx = xv;
+                        arg = v;
+                    }
+                }
+            }
+        }
+        ST(out_id, gid * k + pick, arg);
+        ST(out_val, gid * k + pick, mx);
+        lastv = mx;
+        lastid = arg;
+    }
+}` ( gk_grid count 64 ) 64 plan )
+    }
+}
+
 // ── norms, rotations, attention ─────────────────────────────────────
 
 // RMSNorm: a block of 256 threads per row on a GPU — each thread sums the
