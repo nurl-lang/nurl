@@ -9,7 +9,11 @@ or a sum of those, a call split over lines, a bind after a string holding
 `//`, and a number handed to a helper that binds its parameter (with the
 helper's own protocol). Accepted: a TCP and a UDP socket on one number,
 port 0, a port in a comment or a URL, a connect (also in a file with a
-binding helper), and a port bound twice in one file.
+binding helper), and a port bound twice in one file. The parse reads a
+helper's arguments and a sum's operands as whole prefix expressions, takes
+no body for a foreign declaration, ends no body at a brace in a string,
+ends a number at a comment, and resolves a name in its own function: one
+it binds there to anything but a number is no constant.
 """
 import io
 import os
@@ -99,6 +103,46 @@ class TestPorts(unittest.TestCase):
     def test_the_corpus_is_clean(self):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(ctp.main(["check_test_ports.py"]), 0)
+
+    # (the second review of github#3132)
+    def test_helper_arguments_are_whole_expressions(self):
+        helper = ("@ serve i base i port → v { ?? ( tcp_listen `127.0.0.1` port ) { T l → {} F _ → {} } }\n"
+                  "@ main → i { ( serve + 18900 1 18950 ) ^ 0 }\n")
+        rc, out = run({"a.nu": helper, "b.nu": LISTEN.format(18950)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18950", out)
+
+    def test_a_name_bound_otherwise_in_its_function_is_no_constant(self):
+        a = ("@ f1 → v { : i port 18917 ( nurl_println_int port ) }\n"
+             "@ f2 TcpListener l → v { : i port ( tcp_local_port l ) ( tcp_listen `127.0.0.1` port ) }\n")
+        rc, _ = run({"a.nu": a, "b.nu": LISTEN.format(18917)})
+        self.assertEqual(rc, 0)
+
+    def test_a_foreign_declaration_takes_no_body(self):
+        a = ("& `c` @ getpid → i32\n"
+             "@ serve i port → v { ?? ( tcp_listen `127.0.0.1` port ) { T l → {} F _ → {} } }\n"
+             "@ main → i { ( serve 18920 ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18920)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18920", out)
+
+    def test_a_brace_in_a_string_ends_no_body(self):
+        a = ("@ serve i port → v { ( nurl_println `}` ) ?? ( tcp_listen `127.0.0.1` port ) { T l → {} F _ → {} } }\n"
+             "@ main → i { ( serve 18930 ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18930)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18930", out)
+
+    def test_a_nested_sum_is_read_whole(self):
+        rc, out = run({"a.nu": LISTEN.format("+ + 18900 1 2"), "b.nu": LISTEN.format(18903)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18903", out)
+
+    def test_a_comment_right_after_a_number_ends_it(self):
+        a = ": !TcpListener NetErr l ( tcp_listen `127.0.0.1` 18902// the port\n)\n"
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18902)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18902", out)
 
 
 if __name__ == "__main__":

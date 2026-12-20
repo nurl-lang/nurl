@@ -36,7 +36,10 @@ $ `stdlib/std/sysinfo.nu`
     // The kernel picks the ports (bind 0), so no other test can hold them.
     : UdpBindOpts shared @ UdpBindOpts { T }
     : UdpSocket a ?? ( udp_bind_opts `127.0.0.1` 0 shared ) { T x → x F _ → { ( nurl_println `bind a: FAIL` ) ^ 1 } }
+    // (a port read back as 0 would make each bind below ask for a fresh
+    // one: a success there would say nothing about sharing a's port)
     : i port ( udp_local_port a )
+    ? <= port 0 { ( nurl_println `the port of a: FAIL` ) ^ 1 } {}
     : !UdpSocket NetErr rb ( udp_bind_opts `127.0.0.1` port shared )
     = bad + bad ( say `a second socket that asks shares the port` ?? rb { T _ → T F _ → F } )
     : UdpSocket b ?? rb { T x → x F _ → { ^ 1 } }
@@ -44,7 +47,9 @@ $ `stdlib/std/sysinfo.nu`
     = bad + bad ( say `a socket that does not ask cannot join them` ?? rc { T _ → F F _ → T } )
     // a port held by a socket that did not ask is its own
     : UdpSocket lone ?? ( udp_bind `127.0.0.1` 0 ) { T x → x F _ → { ^ 1 } }
-    : !UdpSocket NetErr rd ( udp_bind_opts `127.0.0.1` ( udp_local_port lone ) shared )
+    : i lport ( udp_local_port lone )
+    ? <= lport 0 { ( nurl_println `the port of lone: FAIL` ) ^ 1 } {}
+    : !UdpSocket NetErr rd ( udp_bind_opts `127.0.0.1` lport shared )
     = bad + bad ( say `nor can they join one that did not` ?? rd { T _ → F F _ → T } )
     // 64 peers, peer k sending 4 datagrams whose first byte is k
     : ( Vec UdpSocket ) peers ( vec_new [UdpSocket] )
