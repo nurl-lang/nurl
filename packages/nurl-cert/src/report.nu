@@ -1215,7 +1215,25 @@ $ `coverage.nu`
                 : Json co ( json_obj_new )
                 ( mj_str co `name` ( string_data cn ) )
                 ? < j ( vec_len [i] cl ) { ( mj_int co `line` ( vec_at [i] cl j ) ) } {}
-                ( mj_set co `library` ( json_bool == 0 ( string_len ( rp_fn_status m ( string_data cn ) ) ) ) )
+                // `library` marks a callee that is not the program's own
+                // code. A dyn dispatch name has no coverage row of its own,
+                // but when its virt record resolves to an own impl the call
+                // targets own code, so it is not a library call either
+                // (review of #3121).
+                : ~ b lib == 0 ( string_len ( rp_fn_status m ( string_data cn ) ) )
+                ? lib {
+                    : i vi ( rp_virt_index ir ( string_data cn ) )
+                    ? >= vi 0 {
+                        : ( Vec String ) im ( vec_at [( Vec String )] . ir vimpls vi )
+                        : ~ i z 0
+                        ~ < z ( vec_len [String] im ) {
+                            : String inm ( string_clone ( vec_at [String] im z ) )
+                            ? & >= ( rp_fn_index ir ( string_data inm ) ) 0 > ( string_len ( rp_fn_status m ( string_data inm ) ) ) 0 { = lib F } {}
+                            = z + z 1
+                        }
+                    } {}
+                } {}
+                ( mj_set co `library` ( json_bool lib ) )
                 ( json_arr_push cas co )
                 = j + j 1
             }
