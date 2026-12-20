@@ -25,8 +25,13 @@ a class would put `panic` in almost every claim.
     tools/check_caps_stops.py            check the table against this host
     tools/check_caps_stops.py --list     print each stopping row with a path
 
-Rows err wide: a path on another platform's code (an #ifdef branch this
-host does not compile) is found where CI compiles it, or by hand.
+A row needs `panic` even where it has `exit`: only the functions whose
+stop is the program's own request to end (REQUESTED_EXIT: nurl_exit,
+_exit) are classed `exit` alone.
+
+The graph is this host's: an #ifdef branch another platform compiles is
+checked where CI runs this there (ci.yml on Linux, windows-tests.yml on
+Windows); a platform CI does not run it on is not checked.
 """
 import os
 import re
@@ -44,7 +49,11 @@ STOPS = {"exit", "_exit", "quick_exit", "abort", "nurl_panic"}
 EXHAUSTED = {"nurl__oom", "nurl__jrnl_exhausted"}
 DEFINE = re.compile(r"^define\b[^@]*@\"?([\w.$]+)\"?\(")
 NAMED = re.compile(r"@\"?([\w.$]+)\"?")
-STOPPING = {"panic", "exit"}
+# The rows whose stop is what the program asked for, not an error: ending
+# the process is their effect, their class `exit`. Every other row that
+# reaches a stop needs `panic`, whatever else it has; a new function that
+# ends the process on request is named here, in review.
+REQUESTED_EXIT = {"nurl_exit", "_exit"}
 
 
 def ir_of(src, out, clang):
@@ -140,7 +149,8 @@ def main(argv):
                 print(f"{'+'.join(sorted(cls))}\t{path(via, sym)}")
         return 0
     bad = [(sym, cls) for sym, cls in table
-           if not sym.endswith("*") and sym in via and not (cls & STOPPING)]
+           if not sym.endswith("*") and sym in via and "panic" not in cls
+           and not (sym in REQUESTED_EXIT and "exit" in cls)]
     for sym, cls in bad:
         print(f"caps.tsv: {sym} ({'+'.join(sorted(cls))}) can stop the process with an error, "
               f"but its row has no panic: {path(via, sym)}", file=sys.stderr)
@@ -149,7 +159,7 @@ def main(argv):
               "report the failure to its caller.", file=sys.stderr)
         return 1
     n = sum(1 for sym, _ in table if sym in via)
-    print(f"check_caps_stops: {len(table)} rows, {n} that can stop with an error, every one classed panic")
+    print(f"check_caps_stops: {len(table)} rows, {n} that can stop with an error, every one classed panic or a requested exit")
     return 0
 
 

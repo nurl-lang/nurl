@@ -14,7 +14,7 @@ Requires NURL 0.105.0: its `stdlib/caps.tsv` of table version 3.
 
 ### Changed
 
-- **A capability table without `# table-version 3` leaves N.cap open.** Migration: certify with the standard library of NURL 0.105.0 or later; a bundle's own `caps.tsv` of version 2 no longer proves N.cap.
+- **A capability table without `# table-version 3` leaves N.cap open.** certify with such a table leaves N.cap open, and verify refuses a bundle whose N.cap rests on one, since its claim may say "never" of panic. Migration: certify again with the standard library of NURL 0.105.0 or later; keep the nurl-cert that made an old bundle only to read it, not as a current assurance.
 
 ## [0.17.1] — 2026-12-20
 

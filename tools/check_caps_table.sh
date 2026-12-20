@@ -22,7 +22,11 @@ fail=0
 rows="$(grep -v '^#' "$TABLE" | grep -v '^[[:space:]]*$' || true)"
 while IFS=$'\t' read -r sym classes _; do
     [ -z "$sym" ] && continue
-    # (one class, or several joined by `+`)
+    # (one class, or several joined by `+`: no empty one, at either end
+    # or between two `+`, which `read -a` would drop)
+    case "$classes" in
+        ""|+*|*+|*++*) echo "caps.tsv: $sym has an empty class in '$classes'" >&2; fail=1; continue ;;
+    esac
     IFS='+' read -r -a parts <<< "$classes"
     [ "${#parts[@]}" = 0 ] && { echo "caps.tsv: $sym has no class" >&2; fail=1; }
     for cls in "${parts[@]}"; do

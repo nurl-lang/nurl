@@ -5,5 +5,5 @@
 
 ### Changed
 
-- **`stdlib/caps.tsv` is table version 3** (a row's classes joined by `+`). Migration: nurl-cert 0.18.0 refuses a version-2 table and leaves N.cap open; certify with this standard library. A foreign declaration's row may list several classes (`fs.read+panic`), and `tools/check_caps_table.sh` checks each.
+- **`stdlib/caps.tsv` is table version 3** (a row's classes joined by `+`). Migration: nurl-cert 0.18.0 refuses a version-2 table. certify with one leaves N.cap open, and verify refuses a bundle whose N.cap rests on one, because its claim may say "never" of panic. Certify such bundles again with this standard library. A foreign declaration's row may list several classes (`fs.read+panic`), and `tools/check_caps_table.sh` checks each.
 - **The cycle collector's and the release path's failed allocations stop through `nurl__oom`** like every other one: they flush standard output, try the out-of-memory reserve, and report the requested size, where before they printed "out of memory (cycle collector)" and aborted.
