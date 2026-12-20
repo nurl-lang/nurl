@@ -67,9 +67,19 @@ else
     bad "an FFI b parameter and result are declared zeroext" "$(grep -m1 'nurl_abi_probe' "$WORK/ffi.ll" "$WORK/ffi.err" 2>/dev/null)"
 fi
 
-# 3. the program at -O0
-if "$ROOT_DIR/nurl.sh" -O0 "$SCRIPT_DIR/$PROG.nu" "$WORK/p0" > "$WORK/b.log" 2>&1; then
+# 3. the program at -O0: the IR the nurlc under test wrote in step 2,
+# linked as nurl.sh links (nurl.sh itself would take the checkout's nurlc;
+# runtime.o is bitcode, so the link is an LTO one)
+CLANG="${CLANG:-clang}"
+DL_LIB=""
+[ "$(uname -s)" = Linux ] && DL_LIB="-ldl"
+if [ ! -s "$WORK/p.ll" ]; then
+    bad "$PROG builds at -O0" "no IR from step 2"
+elif "$CLANG" -O0 -flto -Wno-override-module "$WORK/p.ll" "$ROOT_DIR/stdlib/runtime.o" -o "$WORK/p0" \
+        -lm -lpthread $DL_LIB > "$WORK/b.log" 2>&1; then
     "$WORK/p0" > "$WORK/out" 2>&1
+    rc=$?
+    [ "$rc" -eq 0 ] || bad "$PROG at -O0 exits 0" "exit $rc"
     want="$(sed -n '/^OUTPUT$/,$p' "$SCRIPT_DIR/outputs/$PROG.txt" | tail -n +2)"
     if [ "$(cat "$WORK/out")" = "$want" ]; then ok "$PROG at -O0 keeps every element it read"
     else bad "$PROG at -O0 keeps every element it read" "got: $(tr '\n' ' ' < "$WORK/out")"; fi
