@@ -2699,8 +2699,9 @@ static const char *nurl__source_text(char *buf, size_t len, const char *name) {
             "(string_push_char s 0).\n",
             name, (unsigned long long)line, (unsigned long long)(col + 1));
     /* The line up to the NUL, a tab as one space (as the compiler quotes a
-     * line), so the caret under byte `col` stands under it. */
-    for (size_t k = ls; k < at; k++) fputc(buf[k] == '\t' ? ' ' : buf[k], stderr);
+     * line) and a stray carriage return too (on a terminal it would send
+     * the cursor back), so the caret under byte `col` stands under it. */
+    for (size_t k = ls; k < at; k++) fputc(buf[k] == '\t' || buf[k] == '\r' ? ' ' : buf[k], stderr);
     fprintf(stderr, "\n%*s^\n", (int)col, "");
     exit(1);
 }

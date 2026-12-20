@@ -58,6 +58,12 @@ expect "a NUL after a tab is refused at its byte column" 1 "tab.nu:2:6: error: a
 if [ "$(sed -n 2p err)" = " ^ 0 " ] && [ "$(sed -n 3p err)" = "     ^" ]; then ok "a tab in the quoted line is one space, the caret under the NUL"
 else bad "a tab in the quoted line is one space, the caret under the NUL" "$(sed -n 2,3p err | tr '\n' '|')"; fi
 
+printf '@ main → i {\n  ^ 0\r \0x\n}\n' > cr.nu
+"$NURLC" --check cr.nu > /dev/null 2> err; rc=$?
+expect "a NUL after a stray carriage return is refused" 1 "cr.nu:2:8: error: a NUL byte"
+if [ "$(sed -n 2p err)" = "  ^ 0  " ]; then ok "a stray carriage return in the quoted line is one space"
+else bad "a stray carriage return in the quoted line is one space" "$(sed -n 2p err | od -c | head -2 | tr '\n' ' ')"; fi
+
 "$NURLC" --check imports.nu > /dev/null 2> err; rc=$?
 expect "a NUL in an imported file is refused" 1 "nul.nu:2:9: error: a NUL byte"
 
