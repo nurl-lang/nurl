@@ -385,6 +385,35 @@ $ `coverage.nu`
     ^ o
 }
 
+// A Mermaid label fragment: `"` and `#` escaped as character entities
+// and a line break replaced by a space (Mermaid's rules), so a file or
+// function name taken from the bundle cannot break the flowchart
+// syntax (review of #3121).
+@ rp_mlabel String t → String {
+    : ( Slice u ) w ( slice_of_str ( string_data t ) )
+    : i n ( slice_len [u] w )
+    : String o ( string_with_cap + n 8 )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte w k )
+        ? == c 34 {
+            ( string_push_str o `#quot;` )
+        } {
+            ? == c 35 {
+                ( string_push_str o `#35;` )
+            } {
+                ? | == c 10 == c 13 {
+                    ( string_push_char o 32 )
+                } {
+                    ( string_push_char o c )
+                }
+            }
+        }
+        = k + k 1
+    }
+    ^ o
+}
+
 // ── The document ──────────────────────────────────────────────────────
 
 // One claim line: `- **<id>** (<status>[<binary note>]): <sentence>`,
@@ -1129,6 +1158,18 @@ $ `coverage.nu`
     ^ -1
 }
 
+// The index of the dyn callee named `name` in the scan's virt records,
+// -1 when absent (the impls are at the same index in . ir vimpls).
+@ rp_virt_index CapIR ir s name → i {
+    : i n ( vec_len [String] . ir vcallee )
+    : ~ i k 0
+    ~ < k n {
+        ? ( nc_is ( vec_at [String] . ir vcallee k ) name ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
 // graph.json: the architecture map's data. Functions in the core IR's
 // order; the manifest's own functions (coverage.functions) carry their
 // span, status and capability classes, the rest are marked library;
@@ -1240,12 +1281,30 @@ $ `coverage.nu`
     ^ ( json_stringify root )
 }
 
+// One call edge in the Mermaid map: `nk -->|line| nt`, the line label
+// when the call's line is known.
+@ rp_medge String o i k ( Vec i ) cl i j i t → v {
+    ( string_push_str o `n` )
+    ( string_push_int o k )
+    ? < j ( vec_len [i] cl ) {
+        ( string_push_str o ` -->|` )
+        ( string_push_int o ( vec_at [i] cl j ) )
+        ( string_push_str o `| n` )
+    } {
+        ( string_push_str o ` --> n` )
+    }
+    ( string_push_int o t )
+    ( string_push_str o `\n` )
+}
+
 // The architecture map as a Mermaid flowchart for report.md (GitHub
 // renders it): one subgraph per file of the program's own functions,
 // each own function a node marked with its status, span and capability
 // classes, call edges between own functions labelled with the call's
-// line. Calls to library or foreign functions are counted in a note
-// after the fence, not drawn (R3: statuses are text, never colour).
+// line. A dyn call's edges go to its own impls (the callee is the
+// dispatch, not a function of the program). Calls to library or
+// foreign functions are counted in a note after the fence, not drawn
+// (R3: statuses are text, never colour).
 @ rp_mermaid Json m CapIR ir b fi → String {
     : String o ( string_new )
     ( string_push_char o 96 )
@@ -1275,7 +1334,7 @@ $ `coverage.nu`
         ( string_push_str o `subgraph s` )
         ( string_push_int o fi2 )
         ( string_push_str o `["` )
-        ( string_push_str o ( string_data f ) )
+        ( string_push_str o ( string_data ( rp_mlabel f ) ) )
         ( string_push_str o `"]\n` )
         : ~ i k 0
         ~ < k n {
@@ -1284,10 +1343,10 @@ $ `coverage.nu`
                 ( string_push_str o `n` )
                 ( string_push_int o k )
                 ( string_push_str o `["` )
-                ( string_push_str o ( string_data name ) )
+                ( string_push_str o ( string_data ( rp_mlabel name ) ) )
                 ( string_push_str o `<br/>` )
                 : String st ( rp_fn_status m ( string_data name ) )
-                ( string_push_str o ( string_data st ) )
+                ( string_push_str o ( string_data ( rp_mlabel st ) ) )
                 ( string_push_str o ` · ` )
                 ( string_push_int o ( rp_fn_lines m ( string_data name ) ) )
                 ( string_push_str o ` lines` )
@@ -1297,7 +1356,8 @@ $ `coverage.nu`
                     : ~ i j 0
                     ~ < j ( vec_len [String] cls ) {
                         ? > j 0 { ( string_push_str o `, ` ) } {}
-                        ( string_push_str o ( string_data ( vec_at [String] cls j ) ) )
+                        : String cl ( string_clone ( vec_at [String] cls j ) )
+                        ( string_push_str o ( string_data ( rp_mlabel cl ) ) )
                         = j + j 1
                     }
                 } {}
@@ -1320,19 +1380,33 @@ $ `coverage.nu`
                 : String cn ( string_clone ( vec_at [String] cs j ) )
                 : i t ( rp_fn_index ir ( string_data cn ) )
                 ? & >= t 0 > ( string_len ( rp_fn_status m ( string_data cn ) ) ) 0 {
-                    ( string_push_str o `n` )
-                    ( string_push_int o k )
-                    ? < j ( vec_len [i] cl ) {
-                        ( string_push_str o ` -->|` )
-                        ( string_push_int o ( vec_at [i] cl j ) )
-                        ( string_push_str o `| n` )
-                    } {
-                        ( string_push_str o ` --> n` )
-                    }
-                    ( string_push_int o t )
-                    ( string_push_str o `\n` )
+                    ( rp_medge o k cl j t )
                 } {
-                    = ext + ext 1
+                    // Not an own function: a dyn call's callee is the
+                    // dispatch and its impls the real targets, so draw
+                    // the edges to the own impls and count only the
+                    // rest as external (review of #3121).
+                    : i vi ( rp_virt_index ir ( string_data cn ) )
+                    ? >= vi 0 {
+                        : ( Vec String ) im ( vec_at [( Vec String )] . ir vimpls vi )
+                        ? == 0 ( vec_len [String] im ) {
+                            = ext + ext 1
+                        } {
+                            : ~ i z 0
+                            ~ < z ( vec_len [String] im ) {
+                                : String inm ( string_clone ( vec_at [String] im z ) )
+                                : i h ( rp_fn_index ir ( string_data inm ) )
+                                ? & >= h 0 > ( string_len ( rp_fn_status m ( string_data inm ) ) ) 0 {
+                                    ( rp_medge o k cl j h )
+                                } {
+                                    = ext + ext 1
+                                }
+                                = z + z 1
+                            }
+                        }
+                    } {
+                        = ext + ext 1
+                    }
                 }
                 = j + j 1
             }
