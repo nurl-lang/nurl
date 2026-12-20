@@ -124,8 +124,12 @@ $ `coverage.nu`
 // Hand-vouched places (the ledger's user section).
 @ rp_t_vouched b fi → s { ^ ? fi `Käsin vakuutetut kohdat: ` `Hand-vouched places: ` }
 
+// Hand-vouched places (the ledger's user section). The <n> placeholders are
+// backslash-escaped: only \n \t \r \\ are lexer escapes, so \< writes the
+// lone backslash and Markdown renders the brackets literally instead of
+// reading <n> as an HTML tag (review of github#3118).
 @ rp_t_vouched_note b fi → s {
-    ^ ? fi ` (lokin unsafe-<n>- ja assumed-fn:-rivit)` ` (the ledger's unsafe-<n> and assumed-fn: rows)`
+    ^ ? fi ` (lokin unsafe-\<n\>- ja assumed-fn:-rivit)` ` (the ledger's unsafe-\<n\> and assumed-fn: rows)`
 }
 
 // Table headers.
@@ -155,11 +159,14 @@ $ `coverage.nu`
 }
 
 // The one time verification runs a compiler again: when the bundle records
-// an object build, verify --binary replays it with the recorded build.cc and
-// build.flags, not just the hash — review of github#3118.
+// an object build, the verify command above replays it with the recorded
+// build.cc and build.flags, not just the hash — review of github#3118.
+// (Names the verify command above, not verify --binary: verify starts the
+// replay from the object metadata alone, and --binary <file> is the separate
+// binary-hash check, which fails for a bundle with no recorded binary.)
 @ rp_t_check_replay b fi → s {
-    ^ ? fi ` Kun sertifikaatti tallentaa objektirakennuksen (build.cc, build.flags), verify --binary toistaa sen tallennetulla kääntäjällä.`
-    ` When the bundle records an object build (build.cc, build.flags), verify --binary replays it with that recorded compiler.`
+    ^ ? fi ` Kun sertifikaatti tallentaa objektirakennuksen (build.cc, build.flags), yllä oleva verify-komento toistaa sen tallennetulla kääntäjällä.`
+    ` When the bundle records an object build (build.cc, build.flags), the verify command above replays it with that recorded compiler.`
 }
 
 @ rp_t_check1b b fi → s { ^ ? fi ` tai ` ` or ` }
@@ -569,7 +576,11 @@ $ `coverage.nu`
             : String chain ( rp_chain m ( string_data d ) )
             ? > ( string_len chain ) 0 {
                 ( string_push_str o ( rp_t_chain fi ) )
-                ( string_push_str o ( string_data chain ) )
+                // The chain names recorded sources and lines: render it
+                // through the same Markdown-escaping run as the title, so a
+                // source path with markup bytes cannot split the bullet or
+                // change its markup (review of github#3118).
+                ( string_push_str o ( string_data ( rp_md_text ( string_data chain ) ) ) )
             } {}
             ( string_push_str o `\n` )
             = k + k 1
@@ -976,7 +987,8 @@ $ `coverage.nu`
 // A Markdown text run: the characters Markdown reads as markup escaped
 // with a backslash, a line break replaced by a space, so a recorded source
 // name renders literally in the title and cannot inject markup or break the
-// line (review of github#3118).
+// line (review of github#3118). Byte 126 (~) is escaped too: paired tildes
+// read as strikethrough in GitHub-flavored Markdown.
 @ rp_md_text s t → String {
     : ( Slice u ) w ( slice_of_str t )
     : i n ( slice_len [u] w )
@@ -985,7 +997,7 @@ $ `coverage.nu`
     ~ < k n {
         : i c ( slice_byte w k )
         ? | == c 10 == c 13 { ( string_push_char o 32 ) } {
-            ? | | | | | | | | | | | | == c 92 == c 96 == c 42 == c 95 == c 91 == c 93 == c 35 == c 124 == c 123 == c 125 == c 38 == c 60 == c 62 {
+            ? | | | | | | | | | | | | | == c 92 == c 96 == c 42 == c 95 == c 91 == c 93 == c 35 == c 124 == c 123 == c 125 == c 38 == c 60 == c 62 == c 126 {
                 ( string_push_char o 92 )
                 ( string_push_char o c )
             } {

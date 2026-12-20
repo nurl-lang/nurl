@@ -5452,11 +5452,16 @@ import json, re, sys
 m = json.load(open(sys.argv[1]))
 ids = {c["id"] for c in m["claims"]}
 bad = 0
+seen = 0
 for line in open(sys.argv[2]):
     mm = re.match(r"^- \*\*(.+?)\*\* \(", line)
-    if mm and mm.group(1) not in ids:
-        bad += 1; print("        claim line names no claim of the manifest:", line.strip())
-sys.exit(1 if bad else 0)
+    if mm:
+        seen += 1
+        if mm.group(1) not in ids:
+            bad += 1; print("        claim line names no claim of the manifest:", line.strip())
+if seen == 0:
+    print("        no claim lines found in the report at all — the check would pass vacuously")
+sys.exit(1 if bad or seen == 0 else 0)
 EOF3
 then ok "every claim line of the report names a claim of the manifest"
 else bad "every claim line of the report names a claim of the manifest"; fi
