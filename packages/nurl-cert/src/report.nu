@@ -158,15 +158,22 @@ $ `coverage.nu`
     ` Run from the program's source root or pass --root DIR so verify finds the recorded sources (default: the working directory).`
 }
 
-// The one time verification runs a compiler again: when the bundle records
-// an object build, the verify command above replays it with the recorded
-// build.cc and build.flags, not just the hash — review of github#3118.
-// (Names the verify command above, not verify --binary: verify starts the
-// replay from the object metadata alone, and --binary <file> is the separate
-// binary-hash check, which fails for a bundle with no recorded binary.)
+// The one time verification runs a compiler again. The replay sits inside
+// the --binary path in verify.nu: it runs only when the displayed command
+// carries --binary (a recorded binary hash), and --binary on a bundle with
+// no recorded binary hash fails the binary check first. So the replay is
+// promised only in that case, and an object-only bundle gets the honest
+// note that the displayed command does not replay the build — reviews of
+// github#3118 (the first review round suggested naming the plain verify
+// command; verify.nu shows the replay nested inside the --binary path).
 @ rp_t_check_replay b fi → s {
-    ^ ? fi ` Kun sertifikaatti tallentaa objektirakennuksen (build.cc, build.flags), yllä oleva verify-komento toistaa sen tallennetulla kääntäjällä.`
-    ` When the bundle records an object build (build.cc, build.flags), the verify command above replays it with that recorded compiler.`
+    ^ ? fi ` Kun sertifikaatti tallentaa objektirakennuksen (build.cc, build.flags) ja binäärin, yllä oleva verify --binary -komento toistaa rakennuksen tallennetulla kääntäjällä.`
+    ` When the bundle records an object build (build.cc, build.flags) and a binary, the verify --binary command above replays that build with the recorded compiler.`
+}
+
+@ rp_t_check_noreplay b fi → s {
+    ^ ? fi ` Sertifikaatti tallentaa objektirakennuksen (build.cc, build.flags) mutta ei binääriä: yllä oleva komento ei toista rakennusta.`
+    ` The bundle records an object build (build.cc, build.flags) but no binary: the command above does not replay the build.`
 }
 
 @ rp_t_check1b b fi → s { ^ ? fi ` tai ` ` or ` }
@@ -965,7 +972,11 @@ $ `coverage.nu`
         ( string_push_str o `\n` )
     } {}
     ? > ( string_len ( mj_get_str m `build.cc` ) ) 0 {
-        ( string_push_str o ( rp_t_check_replay fi ) )
+        ? hasbin {
+            ( string_push_str o ( rp_t_check_replay fi ) )
+        } {
+            ( string_push_str o ( rp_t_check_noreplay fi ) )
+        }
         ( string_push_str o `\n` )
     } {}
     : String ph ( rp_t_check_ph fi )
