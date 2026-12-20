@@ -189,6 +189,10 @@ $ `src/kernels.nu`
     // a shape past the CUDA shared cap (nhi·dhi > 4096) falls back to serial
     ? ( one kit 100 2 64 128 4 8 ) {} { = fails + fails 1 }
     = cases + cases 1
+    // a large context (64K positions, maxblk 16384, nblocks 2048) exercises
+    // the warp-cooperative grid dimensions at scale
+    ? ( one kit 65536 1 4 128 4 512 ) {} { = fails + fails 1 }
+    = cases + cases 1
     ( nurl_print `scores: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the host recomputation` )
     ^ ? == fails 0 0 1
 }
