@@ -27,15 +27,15 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-# (a NURLC the caller names is the compiler under test: never replaced,
-# and a relative one is read from the caller's directory)
-if [[ -n "${NURLC:-}" ]]; then
-    [[ -x "$NURLC" ]] || { echo "ERROR: NURLC=$NURLC is not an executable." >&2; exit 2; }
+# (a NURLC the caller sets, even to nothing, is the compiler under test:
+# never replaced, and a relative one is read from the caller's directory)
+if [[ -n "${NURLC+x}" ]]; then
+    [[ -n "$NURLC" && -x "$NURLC" ]] || { echo "ERROR: NURLC='$NURLC' is not an executable." >&2; exit 2; }
     NURLC="$(cd "$(dirname "$NURLC")" && pwd)/$(basename "$NURLC")"
 fi
 cd "$ROOT_DIR" || exit 2
 
-if [[ -z "${NURLC:-}" ]]; then
+if [[ -z "${NURLC+x}" ]]; then
     NURLC="$ROOT_DIR/build/nurlc"
     [[ -x "$NURLC" ]] || NURLC="$ROOT_DIR/nurlc"
     [[ -x "$NURLC" ]] || { echo "ERROR: nurlc not found — run ./build.sh first." >&2; exit 2; }
