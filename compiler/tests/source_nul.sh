@@ -64,6 +64,13 @@ expect "a NUL after a stray carriage return is refused" 1 "cr.nu:2:8: error: a N
 if [ "$(sed -n 2p err)" = "  ^ 0  " ]; then ok "a stray carriage return in the quoted line is one space"
 else bad "a stray carriage return in the quoted line is one space" "$(sed -n 2p err | od -c | head -2 | tr '\n' ' ')"; fi
 
+printf '@ main → i {\n  \033[2J\010\177 \0x\n}\n' > ctl.nu
+"$NURLC" --check ctl.nu > /dev/null 2> err; rc=$?
+expect "a NUL after control bytes is refused" 1 "ctl.nu:2:10: error: a NUL byte"
+if [ "$(sed -n 2p err)" = "   [2J   " ] && [ "$(sed -n 3p err)" = "         ^" ]; then
+    ok "control bytes in the quoted line print as spaces"
+else bad "control bytes in the quoted line print as spaces" "$(sed -n 2,3p err | od -c | head -3)"; fi
+
 printf '@ main → i {\n  \303\251 \0x\n}\n' > utf8.nu
 "$NURLC" --check utf8.nu > /dev/null 2> err; rc=$?
 expect "a NUL after UTF-8 text is refused at its byte column" 1 "utf8.nu:2:6: error: a NUL byte"

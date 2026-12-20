@@ -2693,20 +2693,27 @@ static const char *nurl__source_text(char *buf, size_t len, const char *name) {
     for (size_t k = 0; k < at; k++)
         if (buf[k] == '\n') { line++; ls = k + 1; }
     size_t col = at - ls;
-    fprintf(stderr, "%s:%llu:%llu: error: a NUL byte (0x00) in the source — "
+    /* The name as given, a control byte in it shown as `?`: written raw,
+     * an escape sequence in a file name would reach the terminal. */
+    for (const char *p = name; *p; p++) {
+        unsigned char b = (unsigned char)*p;
+        fputc(b < 0x20 || b == 0x7F ? '?' : b, stderr);
+    }
+    fprintf(stderr, ":%llu:%llu: error: a NUL byte (0x00) in the source — "
             "source is text, and nothing after this byte would be read. Remove "
             "it; a string that needs a NUL builds it at run time "
             "(string_push_char s 0).\n",
-            name, (unsigned long long)line, (unsigned long long)(col + 1));
-    /* The line up to the NUL, a tab as one space (as the compiler quotes a
-     * line) and a stray carriage return too (on a terminal it would send
-     * the cursor back); the caret stands under the NUL after one space per
+            (unsigned long long)line, (unsigned long long)(col + 1));
+    /* The line up to the NUL, every control byte shown as one space: a
+     * tab as the compiler quotes a line, and a carriage return, an escape
+     * or a backspace, which on a terminal would move the cursor or start
+     * a sequence. The caret stands under the NUL after one space per
      * character shown, a UTF-8 sequence one (its continuation bytes,
      * 10xxxxxx, add none), while the column reported counts bytes. */
     size_t cells = 0;
     for (size_t k = ls; k < at; k++) {
         unsigned char b = (unsigned char)buf[k];
-        fputc(b == '\t' || b == '\r' ? ' ' : b, stderr);
+        fputc(b < 0x20 || b == 0x7F ? ' ' : b, stderr);
         if ((b & 0xC0) != 0x80) cells++;
     }
     fprintf(stderr, "\n%*s^\n", (int)cells, "");
