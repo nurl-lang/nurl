@@ -10,19 +10,27 @@
 # something the program can do. So a row errs wide: a function that may
 # create a file is fs.write even when most calls only read.
 #
-# The table's version (a reader refuses a table without it): 2 has `fd.std`,
-# the class of a function that takes a descriptor by its number, standard
-# input, output and error among them (AGORA-1068). A table from before
-# classed those `fd`, and a certificate made with it said "never" of the
-# standard streams.
-# table-version 2
+# The table's version (a reader refuses a table without it): 3. Version 2
+# gave each function one class, so a function that also stops with an
+# error when something fails (a file it cannot open, a lock its caller
+# already holds) had only its main class, and a certificate made with it
+# said "never" of `panic`. Version 2 itself added `fd.std`, the class of a
+# function that takes a descriptor by its number.
+# table-version 3
 #
-# Format: symbol<TAB>class<TAB>what it does. A symbol ending in `*` covers
-# every name it is a prefix of (the compiler's own built-ins, which no
-# foreign declaration names); the longest prefix wins. A symbol with no
-# row reaches the claim as `ffi.unknown`, a door the claim names.
-# tools/check_caps_table.sh fails when a foreign (`&`) declaration of the
-# standard library has no exact row here.
+# Format: symbol<TAB>classes<TAB>what it does. The classes are one class or
+# several joined by `+` (`fs.read+panic`): a function has every one. A
+# symbol ending in `*` covers every name it is a prefix of (the compiler's
+# own built-ins, which no foreign declaration names); the longest prefix
+# wins. A symbol with no row reaches the claim as `ffi.unknown`, a door the
+# claim names. tools/check_caps_table.sh fails when a foreign (`&`)
+# declaration of the standard library has no exact row here, and
+# tools/check_caps_stops.py when a runtime function that can stop the
+# process with an error (its call graph, from clang) has no `panic`.
+#
+# The machine's resources running out is no class: a failed allocation,
+# or the panic journal's 64-bit sequence, stops any program, and N.cap
+# states it as a premise of every claim (the `caps-table` trust row).
 #
 # Classes outside the process: stdio.out stdio.err stdio.in fs.read fs.write
 # fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec
@@ -163,9 +171,9 @@ nurl_dir_list_next	fs.meta	reads names and metadata of files and directories, or
 nurl_dir_list_open	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_dir_sync	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_dirent_name	fs.meta	reads names and metadata of files and directories, or watches them
-nurl_dns_resolve	net.dns	resolves names
-nurl_dns_resolve_port	net.dns	resolves names
-nurl_dns_reverse	net.dns	resolves names
+nurl_dns_resolve	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_dns_resolve_port	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_dns_reverse	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_env_at	env	reads or changes the environment or the working directory
 nurl_env_count	env	reads or changes the environment or the working directory
 nurl_eprint	stdio.err	writes to the process's standard error
@@ -186,7 +194,7 @@ nurl_fcond_broadcast	thread	starts, joins, schedules or synchronises threads and
 nurl_fcond_destroy	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fcond_init	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fcond_signal	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_fcond_wait_ms	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_fcond_wait_ms	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_fd_datasync	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
 nurl_fd_open	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_fd_sync	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
@@ -198,12 +206,12 @@ nurl_fiber_current	thread	starts, joins, schedules or synchronises threads and f
 nurl_fiber_detach	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_join	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_park_with_mutex	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_fiber_park_io_with_mutex_ms	fd	parks the fiber until it is woken, the deadline, or a descriptor the program already holds is ready (what it may reach is the class of the call that opened it)
-nurl_fiber_park_with_mutex_ms	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_fiber_sleep_ms	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_fiber_spawn	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_fiber_spawn_joinable	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_fiber_spawn_owned	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_fiber_park_io_with_mutex_ms	fd+panic	parks the fiber until it is woken, the deadline, or a descriptor the program already holds is ready (what it may reach is the class of the call that opened it); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_fiber_park_with_mutex_ms	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_fiber_sleep_ms	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_fiber_spawn	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_fiber_spawn_joinable	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_fiber_spawn_owned	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_fiber_unpark	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_wake	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_worker_id	thread	starts, joins, schedules or synchronises threads and fibers
@@ -240,14 +248,14 @@ nurl_ktls_rtype	net.io	reads, writes, configures or closes a connection the prog
 nurl_ktls_send	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_ktls_set	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_ktls_supported	net.io	reads, writes, configures or closes a connection the program already holds
-nurl_lk_await	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_lk_await	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_lk_destroy	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_lk_enter	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_lk_enter	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_lk_exit	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lk_init	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lk_restore_begin	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lk_size	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_lk_take	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_lk_take	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_lk_taken	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lstat_into	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_malloc	mem	allocates, shares or releases memory of the process
@@ -256,8 +264,8 @@ nurl_memmove	compute	computes on its arguments and memory the program owns; no e
 nurl_memset	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_monotonic_ns	clock	reads a clock or sleeps
 nurl_mutex_init	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_mutex_lock	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_mutex_unlock	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_mutex_lock	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_mutex_unlock	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_native_constant	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_native_sizeof	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_once_slot	mem	allocates, shares or releases memory of the process
@@ -311,17 +319,17 @@ nurl_rand_fill	random	reads the operating system's randomness
 nurl_rc_drop_value	mem	allocates, shares or releases memory of the process
 nurl_rc_release	mem	allocates, shares or releases memory of the process
 nurl_rc_share	mem	allocates, shares or releases memory of the process
-nurl_reactor_wait_accept	net.listen	accepts connections or binds a port
-nurl_reactor_wait_io	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
-nurl_reactor_wait_read	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
-nurl_reactor_wait_write	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
-nurl_read_file	fs.read	opens or reads a file or the system's certificate store
+nurl_reactor_wait_accept	net.listen+panic	accepts connections or binds a port; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_reactor_wait_io	fd+panic	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_reactor_wait_read	fd.std+panic	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_reactor_wait_write	fd.std+panic	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_read_file	fs.read+panic	opens or reads a file or the system's certificate store; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_read_int	stdio.in	reads the process's standard input or controls its terminal
 nurl_read_line	stdio.in	reads the process's standard input or controls its terminal
 nurl_read_password	stdio.in	reads the process's standard input or controls its terminal
-nurl_read_source	fs.read	opens or reads a file or the system's certificate store
-nurl_read_source_stdin	stdio.in	reads the process's standard input or controls its terminal
-nurl_read_stdin	stdio.in	reads the process's standard input or controls its terminal
+nurl_read_source	fs.read+panic	opens or reads a file or the system's certificate store; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_read_source_stdin	stdio.in+panic	reads the process's standard input or controls its terminal; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_read_stdin	stdio.in+panic	reads the process's standard input or controls its terminal; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_realloc	mem	allocates, shares or releases memory of the process
 nurl_realtime_ns	clock	reads a clock or sleeps
 nurl_recover	compute	computes on its arguments and memory the program owns; no effect outside the process
@@ -334,12 +342,12 @@ nurl_runtime_shutdown	thread	starts, joins, schedules or synchronises threads an
 nurl_runtime_worker_count	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_rwlock_destroy	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_rwlock_init	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_rwlock_rdlock	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_rwlock_rdlock	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_rwlock_rdunlock	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_rwlock_size	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_rwlock_tryrdlock	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_rwlock_trywrlock	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_rwlock_wrlock	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_rwlock_wrlock	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_rwlock_wrunlock	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_scan_byte3	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_self_groups	sys.info	reads facts about the host, the user or other processes
@@ -372,8 +380,8 @@ nurl_tcp_accept	net.listen	accepts connections or binds a port
 nurl_tcp_alpn_selected	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_tcp_close	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_tcp_conn_shutdown	net.io	reads, writes, configures or closes a connection the program already holds
-nurl_tcp_connect	net.connect	opens a network connection, or sends to an address
-nurl_tcp_connect_ms	net.connect	opens a network connection, or sends to an address
+nurl_tcp_connect	net.connect+panic	opens a network connection, or sends to an address; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_tcp_connect_ms	net.connect+panic	opens a network connection, or sends to an address; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_tcp_err_kind	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_tcp_get_fd	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_tcp_listen	net.listen	accepts connections or binds a port
@@ -407,11 +415,11 @@ nurl_tcp_write_wait_ms	net.io	reads, writes, configures or closes a connection t
 nurl_tz_name	sys.info	reads facts about the host, the user or other processes
 nurl_tz_offset	sys.info	reads facts about the host, the user or other processes
 nurl_udp_addr_format	compute	computes on its arguments and memory the program owns; no effect outside the process
-nurl_udp_addr_resolve	net.dns	resolves names
+nurl_udp_addr_resolve	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_udp_bind	net.listen	accepts connections or binds a port
 nurl_udp_bind_opts	net.listen	accepts connections or binds a port
 nurl_udp_close	net.io	reads, writes, configures or closes a connection the program already holds
-nurl_udp_connect	net.connect	opens a network connection, or sends to an address
+nurl_udp_connect	net.connect+panic	opens a network connection, or sends to an address; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_udp_err_kind	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_family	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_get_fd	net.io	reads, writes, configures or closes a connection the program already holds
@@ -425,7 +433,7 @@ nurl_udp_recv_into	net.io	reads, writes, configures or closes a connection the p
 nurl_udp_send	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_send_addr	net.connect	opens a network connection, or sends to an address
 nurl_udp_send_batch	net.connect	opens a network connection, or sends to an address
-nurl_udp_send_to	net.connect	opens a network connection, or sends to an address
+nurl_udp_send_to	net.connect+panic	opens a network connection, or sends to an address; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_udp_set_broadcast	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_set_multicast_loop	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_set_multicast_ttl	net.io	reads, writes, configures or closes a connection the program already holds
@@ -547,14 +555,14 @@ mem_*	mem	an ownership primitive of the compiler (take, forget, drop, check)
 dyn	mem	makes a trait object
 nurl_enable_vt	stdio.out	turns on the terminal's escape sequences on standard output
 nurl_stdout_isatty	stdio.out	asks whether standard output is a terminal
-nurl_canvas_open	device	opens a window (the canvas device)
-nurl_canvas_present	device	shows pixels the program lends it in a window (the canvas device)
-nurl_canvas_sleep	device	waits, yielding to the window's host (the canvas device)
-nurl_canvas_should_close	device	asks whether the user closed the window (the canvas device)
+nurl_canvas_open	device+panic	opens a window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_canvas_present	device+panic	shows pixels the program lends it in a window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_canvas_sleep	device+panic	waits, yielding to the window's host (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_canvas_should_close	device+panic	asks whether the user closed the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_canvas_close	device	closes the window (the canvas device)
-nurl_canvas_mouse_x	device	reads the pointer over the window (the canvas device)
-nurl_canvas_mouse_y	device	reads the pointer over the window (the canvas device)
-nurl_canvas_mouse_btn	device	reads the pointer's button over the window (the canvas device)
+nurl_canvas_mouse_x	device+panic	reads the pointer over the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_canvas_mouse_y	device+panic	reads the pointer over the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_canvas_mouse_btn	device+panic	reads the pointer's button over the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_audio_level	device	reads the microphone's analysis (the audio device)
 nurl_audio_bin	device	reads the microphone's analysis (the audio device)
 nurl_audio_bin_count	device	reads the microphone's analysis (the audio device)

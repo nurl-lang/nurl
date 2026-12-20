@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-21
+
+Requires NURL 0.105.0: its `stdlib/caps.tsv` of table version 3.
+
+### Fixed
+
+- **N.cap no longer says "never stops with an error" of a program that reaches a runtime function that stops when something fails** (AGORA-1397). A capability-table row now gives a function every class it has, joined by `+` (`nurl_read_file` is `fs.read+panic`), and the claim's classes take each one. The witness chain of a class finds the runtime call whose row has it. The wasm import check reads every class of an `env` import.
+  - **Before.** A row had one class, so a function that reads a file and stops the process when it cannot open it had only `fs.read`, and the claim's "It never:" list held "stop with an error message".
+- **The `caps-table` trust row states the machine's resources not running out.** A failed allocation, or the panic journal's 64-bit sequence running out, stops any program with an error; no class counts that stop.
+
+### Changed
+
+- **A capability table without `# table-version 3` leaves N.cap open.** Migration: certify with the standard library of NURL 0.105.0 or later; a bundle's own `caps.tsv` of version 2 no longer proves N.cap.
+
 ## [0.17.1] — 2026-12-20
 
 Requires NURL 0.105.0: its nurlc refuses a NUL byte in a source.

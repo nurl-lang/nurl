@@ -253,6 +253,17 @@ jobs:
           set "CLANG=C:\Program Files\LLVM\bin\clang.exe"
           python tools/tests/test_windows_process.py
 
+      - name: every runtime function that can stop with an error is classed panic (Windows code)
+        # The Linux job checks the runtime's Linux branches; the Windows
+        # ones (#ifdef _WIN32: the reactor's guard on old Windows, the
+        # locks) stop the process on paths of their own, and the table is
+        # one for every platform.
+        if: ${{ !inputs.update_goldens }}
+        shell: cmd
+        run: |
+          set "CLANG=C:\Program Files\LLVM\bin\clang.exe"
+          python tools/check_caps_stops.py
+
       # ── Golden regeneration mode (workflow_dispatch only) ──────────
       # The Windows goldens can only be produced on Windows; this runner
       # IS the canonical environment. Build without tests, then rewrite

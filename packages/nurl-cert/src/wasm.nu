@@ -427,9 +427,17 @@ $ `caps.nu`
         ? ( __wm_has doors `thread` ) { ^ ( string_new ) } { ^ ( string_from `thread` ) }
     } {}
     ? ( __wm_eq mod `env` ) {
-        : String cls ( cert_caps_class_of tab name )
-        ? | ( nc_is cls `compute` ) ( nc_is cls `mem` ) { ^ ( string_new ) } {}
-        ? ( __wm_has doors ( string_data cls ) ) { ^ ( string_new ) } { ^ cls }
+        // (its classes, one or several joined by `+`: the first the claim
+        // does not name, if any)
+        : ( Vec String ) ps ( string_split ( cert_caps_class_of tab name ) `+` )
+        : i np ( vec_len [String] ps )
+        : ~ i pj 0
+        ~ < pj np {
+            : String cls ( string_clone ( vec_at [String] ps pj ) )
+            ? ! | | ( nc_is cls `compute` ) ( nc_is cls `mem` ) ( __wm_has doors ( string_data cls ) ) { ^ cls } {}
+            = pj + pj 1
+        }
+        ^ ( string_new )
     } {}
     ? ( __wm_has doors `ffi.unknown` ) { ^ ( string_new ) } { ^ ( string_from `ffi.unknown` ) }
 }
