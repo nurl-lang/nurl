@@ -2521,11 +2521,30 @@ static char **g_argv = NULL;
  * and no API distinguishes it from a serial port without read access —
  * a rare embedding case, documented rather than guessed at (review of
  * #3118). */
+#ifdef _WIN32
+/* _get_osfhandle (inside nurl__console_of) invokes the invalid-parameter
+ * handler on a closed or invalid descriptor, and the CRT's default handler
+ * ends the process — so a program whose stdout was closed before nurl_init
+ * would stop at startup, which the comment above promises it must not.
+ * This no-op lets the call fail through to the INVALID_HANDLE_VALUE check
+ * instead. Used only around the two console tests in nurl_init: startup is
+ * single-threaded, so swapping the process-global handler there is safe
+ * (review of #3118). */
+static void __cdecl nurl__invalid_parameter_noop(const wchar_t *expression, const wchar_t *function,
+                                                 const wchar_t *file, unsigned int line, uintptr_t pReserved) {
+    (void)expression; (void)function; (void)file; (void)line; (void)pReserved;
+}
+#endif
+
 void nurl_init(int argc, char **argv) {
     g_argc = argc; g_argv = argv;
 #ifdef _WIN32
-    if (!nurl__console_of(_fileno(stdout))) { (void)_setmode(_fileno(stdout), _O_BINARY); }
-    if (!nurl__console_of(_fileno(stderr))) { (void)_setmode(_fileno(stderr), _O_BINARY); }
+    {
+        _invalid_parameter_handler old_handler = _set_invalid_parameter_handler(nurl__invalid_parameter_noop);
+        if (!nurl__console_of(_fileno(stdout))) { (void)_setmode(_fileno(stdout), _O_BINARY); }
+        if (!nurl__console_of(_fileno(stderr))) { (void)_setmode(_fileno(stderr), _O_BINARY); }
+        (void)_set_invalid_parameter_handler(old_handler);
+    }
 #endif
 }
 
