@@ -13,7 +13,11 @@ binding helper), and a port bound twice in one file. The parse reads a
 helper's arguments and a sum's operands as whole prefix expressions, takes
 no body for a foreign declaration, ends no body at a brace in a string,
 ends a number at a comment, and resolves a name in its own function: one
-it binds there to anything but a number is no constant.
+it binds there to anything but a number is no constant. A name resolves
+to the binding visible where it is used (its innermost block, a local
+before a global), a binding any assignment in the file resolves to is no
+constant, a difference is read like a sum, and a helper handing back a
+slice is a helper too.
 """
 import io
 import os
@@ -143,6 +147,45 @@ class TestPorts(unittest.TestCase):
         rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18902)})
         self.assertEqual(rc, 1)
         self.assertIn("tcp port 18902", out)
+
+    # (the third review of github#3132)
+    def test_a_helper_handing_back_a_slice_is_read(self):
+        a = ("@ serve i port → [i { ?? ( tcp_listen `127.0.0.1` port ) { T l → {} F _ → {} } }\n"
+             "@ main → i { ( serve 18950 ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18950)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18950", out)
+
+    def test_a_name_bound_in_two_blocks_is_each_blocks_own(self):
+        a = ("@ main → i {\n"
+             "    ? T { : i port 18920 ( tcp_listen `127.0.0.1` port ) } { : i port 18921 ( tcp_listen `127.0.0.1` port ) }\n"
+             "    ^ 0\n}\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18920)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18920", out)
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18921)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18921", out)
+
+    def test_a_difference_is_read(self):
+        rc, out = run({"a.nu": LISTEN.format("- 18903 1"), "b.nu": LISTEN.format(18902)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18902", out)
+
+    def test_a_global_another_function_assigns_is_no_constant(self):
+        a = (": ~ i port 18950\n"
+             "@ reset → v { = port 0 }\n"
+             "@ main → i { ( reset ) ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
+        rc, _ = run({"a.nu": a, "b.nu": LISTEN.format(18950)})
+        self.assertEqual(rc, 0)
+
+    def test_a_local_shadowing_a_global_leaves_it_constant(self):
+        a = (": i port 18951\n"
+             "@ other → v { : ~ i port 1 = port 2 }\n"
+             "@ main → i { ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18951)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18951", out)
 
 
 if __name__ == "__main__":

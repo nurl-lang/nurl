@@ -165,9 +165,9 @@ def skip_type(toks, i):
         return None if j is None else skip_type(toks, j)
     if t.startswith("!"):
         return skip_type(toks, i + 1)
-    if t in ("?", "*", "%", "&"):
+    if t in ("?", "*", "%", "&", "["):
         return skip_type(toks, i + 1)
-    return i + 1 if NAME.match(t.lstrip("?*%&")) else None
+    return i + 1 if NAME.match(t.lstrip("?*%&[")) else None
 
 
 def functions(toks):
@@ -197,58 +197,89 @@ def functions(toks):
     return fns
 
 
-def bindings(toks, lo, hi, skip=()):
-    """name -> constant value, from toks[lo:hi] outside the ranges in skip:
-    a name bound there once, to a number, and never assigned. A name bound
-    to anything else there, or assigned, maps to None (it is no constant)."""
-    seen, other, assigned = {}, set(), set()
-    i = lo
-    while i < hi:
-        r = next((r for r in skip if r[0] <= i <= r[1]), None)
-        if r:
-            i = r[1] + 1
-            continue
-        k, t, _ = toks[i]
-        if k == "w" and t == ":":
+def block_of(toks):
+    """For each token, the `{ … }` block it is in, innermost: (start, end)
+    indices, or None at the top level."""
+    out, stack = [], []
+    ends = {}
+    for i, (k, t, _) in enumerate(toks):
+        if k == "w" and t == "{":
+            stack.append(i)
+        elif k == "w" and t == "}" and stack:
+            ends[stack.pop()] = i
+    stack = []
+    for i, (k, t, _) in enumerate(toks):
+        if k == "w" and t == "}" and stack:
+            stack.pop()
+        out.append((stack[-1], ends.get(stack[-1], len(toks))) if stack else None)
+        if k == "w" and t == "{":
+            stack.append(i)
+    return out
+
+
+class Names:
+    """The bindings of one file, each in its block, and the name a use at
+    a place resolves to: the latest binding before it in its innermost
+    enclosing block (a function's parameters first), else the file's
+    top-level one. A binding is a constant where its value is one number
+    and no assignment anywhere in the file resolves to it."""
+
+    def __init__(self, toks, fns):
+        self.toks, self.fns, self.blk = toks, fns, block_of(toks)
+        self.by_name = {}  # name -> [[at, block, value, const]]
+        for i, (k, t, _) in enumerate(toks):
+            if k != "w" or t != ":":
+                continue
             j = i + 1
             if is_w(toks, j, "~"):
                 j += 1
             e = skip_type(toks, j)
-            if e is not None and e + 1 < hi and toks[e][0] == "w" and NAME.match(toks[e][1]):
-                n = toks[e][1]
-                if toks[e + 1][0] == "w" and INT.match(toks[e + 1][1]) \
-                        and expr_end(toks, e + 1) == e + 2:
-                    seen.setdefault(n, []).append(int(toks[e + 1][1]))
-                else:
-                    other.add(n)
-        elif k == "w" and t == "=" and i + 1 < hi:
-            assigned.add(toks[i + 1][1])
-        i += 1
-    names = set(seen) | other | assigned
-    return {n: (seen[n][0] if n in seen and len(seen[n]) == 1 and n not in other
-                and n not in assigned else None) for n in names}
+            if e is None or e + 1 >= len(toks) or toks[e][0] != "w" or not NAME.match(toks[e][1]):
+                continue
+            val = None
+            if toks[e + 1][0] == "w" and INT.match(toks[e + 1][1]) and expr_end(toks, e + 1) == e + 2:
+                val = int(toks[e + 1][1])
+            self.by_name.setdefault(toks[e][1], []).append([e, self.blk[i], val, val is not None])
+        for i, (k, t, _) in enumerate(toks):
+            if k == "w" and t == "=" and i + 1 < len(toks) and toks[i + 1][0] == "w":
+                b = self.binding(toks[i + 1][1], i)
+                if b is not None:
+                    b[3] = False
+
+    def owner(self, i):
+        return next((n for n, (_, b, e) in self.fns.items() if b < i < e), None)
+
+    def binding(self, name, i):
+        """The binding `name` at token i resolves to, or None (a parameter,
+        or no binding of it)."""
+        owner = self.owner(i)
+        if owner and name in self.fns[owner][0]:
+            return None
+        best = None
+        for b in self.by_name.get(name, []):
+            blk = b[1]
+            if blk is None:
+                continue
+            if blk[0] < i <= blk[1] and b[0] < i and (best is None or (blk[0], b[0]) > (best[1][0], best[0])):
+                best = b
+        if best is not None:
+            return best
+        # (else the top-level binding, outside every block; a name bound
+        # there twice is no constant)
+        tops = [b for b in self.by_name.get(name, []) if b[1] is None]
+        if len(tops) == 1:
+            return tops[0]
+        return [0, None, None, False] if tops else None
+
+    def value(self, name, i):
+        """The constant `name` is at token i, or None."""
+        b = self.binding(name, i)
+        return b[2] if b is not None and b[3] else None
 
 
-def scope(fns, toks, top):
-    """The names a function body resolves: its own bindings over the file's
-    top-level ones (a name it binds itself is never the top-level one)."""
-    cache = {}
-
-    def of(owner):
-        if owner not in cache:
-            own = {}
-            if owner:
-                _, b, e = fns[owner]
-                own = bindings(toks, b, e + 1)
-            merged = dict(top)
-            merged.update(own)
-            cache[owner] = {n: v for n, v in merged.items() if v is not None}
-        return cache[owner]
-    return of
-
-
-def port_expr(toks, i, consts, params):
-    """(value, param index or None, end) of the port expression at i, or None."""
+def port_expr(toks, i, value, params):
+    """(value, param index or None, end) of the port expression at i, or
+    None. `value(name)` is a name's constant there, or None."""
     if i >= len(toks) or toks[i][0] != "w":
         return None
     t = toks[i][1]
@@ -256,16 +287,19 @@ def port_expr(toks, i, consts, params):
         return int(t), None, i + 1
     if t in params:
         return 0, params.index(t), i + 1
-    if t in consts:
-        return consts[t], None, i + 1
-    if t == "+":
-        a = port_expr(toks, i + 1, consts, params)
+    if NAME.match(t):
+        v = value(t)
+        return None if v is None else (v, None, i + 1)
+    if t in ("+", "-"):
+        a = port_expr(toks, i + 1, value, params)
         if a is None:
             return None
-        b = port_expr(toks, a[2], consts, params)
-        if b is None or (a[1] is not None and b[1] is not None):
+        b = port_expr(toks, a[2], value, params)
+        # (a parameter may be on one side only, and not subtracted)
+        if b is None or (a[1] is not None and b[1] is not None) or (t == "-" and b[1] is not None):
             return None
-        return a[0] + b[0], a[1] if a[1] is not None else b[1], b[2]
+        v = a[0] + b[0] if t == "+" else a[0] - b[0]
+        return v, a[1] if a[1] is not None else b[1], b[2]
     return None
 
 
@@ -284,11 +318,8 @@ def ports_of(path):
     with open(path, encoding="utf-8", errors="replace") as f:
         toks = tokens(f.read())
     fns, found = functions(toks), {}
-    bodies = [(b, e) for _, b, e in fns.values()]
-    consts_of = scope(fns, toks, bindings(toks, 0, len(toks), bodies))
-
-    def owner_of(i):
-        return next((n for n, (_, b, e) in fns.items() if b < i < e), None)
+    names = Names(toks, fns)
+    owner_of = names.owner
 
     def add(port, proto, line):
         if 1024 <= port <= 65535:
@@ -298,7 +329,7 @@ def ports_of(path):
     for i, proto, at in binds(toks):
         owner = owner_of(i)
         params = fns[owner][0] if owner else []
-        v = port_expr(toks, at, consts_of(owner), params)
+        v = port_expr(toks, at, lambda n, i=i: names.value(n, i), params)
         if v is None:
             continue
         if v[1] is None:
@@ -312,10 +343,9 @@ def ports_of(path):
             while j < len(toks) and not is_w(toks, j, ")"):
                 args.append(j)
                 j = expr_end(toks, j)
-            consts = consts_of(owner_of(i))
             for p, off, proto in helpers[toks[i + 1][1]]:
                 if p < len(args):
-                    v = port_expr(toks, args[p], consts, [])
+                    v = port_expr(toks, args[p], lambda n, i=i: names.value(n, i), [])
                     if v is not None:
                         add(v[0] + off, proto, line)
     return found
