@@ -15,19 +15,30 @@ skipped the way the lexer skips them, and a call may span lines). A bind
 is a call whose name holds `listen` or `bind`, on a loopback host, with a
 port expression after it:
 
-  * a number, a name the file binds once to a number (`: i port 18966`),
-    or a sum of those (`+ port 1`);
+  * a number (decimal, 0x or 0b), the constant a name resolves to where
+    it is used (`: i port 18966`, a local before a global, as the
+    language scopes names), a function of no parameters returning a
+    number (`( port )`), or a sum or difference of those, wrapped at 64
+    bits;
   * a parameter of the function the call sits in: then every call of that
-    function hands the port, as a number or one of the above, in that
-    parameter's place (`( run_case `fiber` 18972 … )`).
+    function hands the port, as one of the above, in that parameter's
+    place (`( run_case `fiber` 18972 … )`);
+  * a port read back from the system (`( tcp_local_port l )`, or a name
+    bound to one): no fixed port.
 
-The protocol is the bind call's (udp_*, quic_*, h3_* are UDP), so a UDP
-and a TCP socket may share a number. A connect or a URL binds nothing.
-A port bound by two files under one protocol is refused.
+A bind whose port is none of these is refused: a port this check cannot
+read is reported, never skipped, so a misreading fails loudly instead of
+hiding a clash.
+
+The protocol is the bind call's (udp_*, quic_*, h3_* are UDP, also called
+through an alias, `m::udp_bind`), so a UDP and a TCP socket may share a
+number. A connect or a URL binds nothing. A port bound by two files under
+one protocol is refused.
 
     python3 tools/check_test_ports.py [DIR]
 
-Exit 0 when every fixed port belongs to one file; 1 with the clashes.
+Exit 0 when every fixed port belongs to one file and every bind's port is
+read; 1 with the clashes and the unread binds.
 """
 import os
 import re
@@ -54,6 +65,9 @@ def int_of(t):
     return v - (1 << 64) if v >= 1 << 63 else v
 NAME = re.compile(r"^[A-Za-z_]\w*$")
 TYPE_MODS = {"inout", "sink", "in", "~"}
+# A port read back from the system (`tcp_local_port l`): no fixed one.
+READBACK = re.compile(r"^(?:\w+::)?\w*_local_port$")
+DYN = object()
 # The builtin types (docs/spec.md §4.1); a struct's or an enum's name is a
 # type where its file, or a file it imports, declares it.
 BUILTIN_TYPES = {"v", "i", "u", "f", "b", "s", "i8", "i16", "i32", "i64",
@@ -108,10 +122,14 @@ def tparams_at(toks, i):
     names, j = [], i
     while j < len(toks) and toks[j][0] == "w":
         w = toks[j][1]
+        # (every word a name: a slice parameter `[i xs i port →` runs into
+        # `→` before any `]`, and is none)
+        if not NAME.match(w.strip("[]")):
+            return None, i
         names.append(w.strip("[]"))
         j += 1
         if w.endswith("]"):
-            return [n for n in names if NAME.match(n)], j
+            return names, j
     return None, i
 
 
@@ -151,21 +169,26 @@ def import_path(rel, importer):
     return None
 
 
+# Words the lexer reads as keywords, not identifiers: none is an alias.
+KEYWORDS = {"pub", "inline", "unsafe", "break", "continue", "simd", "T", "F"} | BUILTIN_TYPES
+
+
 def imports(path, toks):
-    """The files `path` imports without an alias (`$ `p``; an aliased one,
-    `$ `p` m`, has its names spelled `m::Name`)."""
-    out = []
+    """(the files `path` imports without an alias, those it imports under
+    one). An alias is the identifier after the path (`$ `p` m`: names are
+    spelled `m::Name`), as nurlc reads it: any identifier, but not a `raw`
+    that opens the next declaration (`raw @ …`, `raw : …`)."""
+    plain, aliased = [], []
     for i, (k, t, _) in enumerate(toks):
         if k == "w" and t == "$" and i + 1 < len(toks) and toks[i + 1][0] == "str":
-            line = toks[i + 1][2]
             nxt = toks[i + 2] if i + 2 < len(toks) else None
-            if nxt and nxt[0] == "w" and nxt[2] == line and NAME.match(nxt[1]) and \
-                    nxt[1] not in ("unsafe", "pub"):
-                continue
+            alias = nxt is not None and nxt[0] == "w" and NAME.match(nxt[1]) \
+                and nxt[1] not in KEYWORDS \
+                and not (nxt[1] == "raw" and (is_w(toks, i + 3, "@") or is_w(toks, i + 3, ":")))
             q = import_path(toks[i + 1][1], path)
             if q:
-                out.append(q)
-    return out
+                (aliased if alias else plain).append(q)
+    return plain, aliased
 
 
 _TYPES = {}
@@ -178,17 +201,22 @@ def registered_types(path, toks=None):
     path = os.path.normpath(path)
     if path in _TYPES:
         return _TYPES[path]
-    out, seen, todo = set(BUILTIN_TYPES), set(), [(path, toks)]
+    # (a file reached through unaliased imports only gives its names bare;
+    # one under an alias gives none, but its own unaliased imports land in
+    # the global namespace all the same)
+    out, seen, todo = set(BUILTIN_TYPES), set(), [(path, toks, True)]
     while todo:
-        p, tk = todo.pop()
-        if p in seen:
+        p, tk, bare = todo.pop()
+        if (p, bare) in seen:
             continue
-        seen.add(p)
+        seen.add((p, bare))
         facts = file_facts(p, tk)
         if facts is None:
             continue
-        out |= facts[0]
-        todo.extend((q, None) for q in facts[1] if q not in seen)
+        if bare:
+            out |= facts[0]
+        todo.extend((q, None, True) for q in facts[1])
+        todo.extend((q, None, False) for q in facts[2])
     _TYPES[path] = out
     return out
 
@@ -198,8 +226,8 @@ _FACTS = {}
 
 def file_facts(path, toks=None):
     """(the types one file declares, the files it imports without an
-    alias), or None when it cannot be read: each file's own, so complete
-    wherever it is reached from, and cached."""
+    alias, those it imports under one), or None when it cannot be read:
+    each file's own, so complete wherever it is reached from, and cached."""
     if path not in _FACTS:
         if toks is None:
             try:
@@ -208,7 +236,7 @@ def file_facts(path, toks=None):
             except OSError:
                 _FACTS[path] = None
                 return None
-        _FACTS[path] = (declared_types(toks), imports(path, toks))
+        _FACTS[path] = (declared_types(toks),) + imports(path, toks)
     return _FACTS[path]
 
 
@@ -382,6 +410,9 @@ class Names:
             val = None
             if toks[e + 1][0] == "w" and INT.match(toks[e + 1][1]) and expr_end(toks, e + 1) == e + 2:
                 val = int_of(toks[e + 1][1])
+            elif is_w(toks, e + 1, "(") and e + 2 < len(toks) and toks[e + 2][0] == "w" \
+                    and READBACK.match(toks[e + 2][1]):
+                val = DYN  # (a port read back from the system: no fixed one)
             self.by_name.setdefault(toks[e][1], []).append([e, self.blk[i], val, val is not None])
         for i, (k, t, _) in enumerate(toks):
             if k == "w" and t == "=" and i + 1 < len(toks) and toks[i + 1][0] == "w":
@@ -416,15 +447,31 @@ class Names:
         return ("bind", [0, None, None, False]) if tops else None
 
 
-def port_expr(toks, i, resolve, params=True):
+def wrap64(v):
+    """`v` as a 64-bit integer: NURL's `+` and `-` wrap (docs/spec.md)."""
+    v &= (1 << 64) - 1
+    return v - (1 << 64) if v >= 1 << 63 else v
+
+
+def port_expr(toks, i, resolve, params=True, fconst=None):
     """(value, param index or None, end) of the port expression at i, or
-    None. `resolve(name)` is what a name names there (Names.resolve); a
-    parameter counts only where `params` is true."""
+    None when it cannot be read. The value is DYN for a port read back
+    from the system. `resolve(name)` is what a name names there
+    (Names.resolve); a parameter counts only where `params` is true;
+    `fconst` maps a function of no parameters whose body is `^ <literal>`
+    to its value."""
     if i >= len(toks) or toks[i][0] != "w":
         return None
     t = toks[i][1]
     if INT.match(t):
         return int_of(t), None, i + 1
+    if t == "(" and i + 2 < len(toks) and toks[i + 1][0] == "w":
+        f = toks[i + 1][1]
+        if READBACK.match(f):
+            return DYN, None, skip_group(toks, i)
+        if fconst and f in fconst and is_w(toks, i + 2, ")"):
+            return fconst[f], None, i + 3
+        return None
     if NAME.match(t):
         r = resolve(t)
         if r is None:
@@ -433,72 +480,131 @@ def port_expr(toks, i, resolve, params=True):
             return (0, r[1], i + 1) if params else None
         return (r[1][2], None, i + 1) if r[1][3] else None
     if t in ("+", "-"):
-        a = port_expr(toks, i + 1, resolve, params)
+        a = port_expr(toks, i + 1, resolve, params, fconst)
         if a is None:
             return None
-        b = port_expr(toks, a[2], resolve, params)
+        b = port_expr(toks, a[2], resolve, params, fconst)
         # (a parameter may be on one side only, and not subtracted)
         if b is None or (a[1] is not None and b[1] is not None) or (t == "-" and b[1] is not None):
             return None
-        v = a[0] + b[0] if t == "+" else a[0] - b[0]
+        if a[0] is DYN or b[0] is DYN:
+            return DYN, None, b[2]
+        v = wrap64(a[0] + b[0] if t == "+" else a[0] - b[0])
         return v, a[1] if a[1] is not None else b[1], b[2]
     return None
 
 
+def targs_end(toks, j):
+    """The index after an explicit type-argument list at j (`[i]`,
+    `[A B]`, `[( Pair i s )]`), or j when there is none (a slice value
+    such as `[i | 1]` is a value)."""
+    if j >= len(toks) or toks[j][0] != "w" or not toks[j][1].startswith("["):
+        return j
+    k = j
+    if toks[k][1] == "[":
+        k += 1
+    else:
+        w = toks[k][1][1:]
+        if w.endswith("]"):
+            return k + 1 if NAME.match(w[:-1]) else j
+        if not NAME.match(w):
+            return j
+        k += 1
+    while k < len(toks):
+        if is_w(toks, k, "("):
+            k = skip_group(toks, k)
+            continue
+        w = toks[k][1] if toks[k][0] == "w" else ""
+        if w == "]":
+            return k + 1
+        if w.endswith("]") and NAME.match(w[:-1]):
+            return k + 1
+        if not NAME.match(w):
+            return j
+        k += 1
+    return j
+
+
 def binds(toks):
-    """(index, proto, port expression index) of each loopback bind."""
+    """(index, proto, port expression index) of each loopback bind. A call
+    through an aliased import (`m::udp_bind`) is read by its own name."""
     out = []
     for i, (k, t, _) in enumerate(toks):
-        if k == "w" and BIND.search(t) and i + 2 < len(toks) \
+        name = t.rsplit("::", 1)[-1]
+        if k == "w" and BIND.search(name) and i + 2 < len(toks) \
                 and toks[i + 1][0] == "str" and toks[i + 1][1] in HOSTS:
-            out.append((i, "udp" if UDP.match(t) else "tcp", i + 2))
+            out.append((i, "udp" if UDP.match(name) else "tcp", i + 2))
+    return out
+
+
+def const_functions(toks, fns):
+    """The functions of no parameters whose body is `^ <literal>` (`@ port
+    → i { ^ 47931 }`), with that value."""
+    out = {}
+    for name, (params, b, e, _t) in fns.items():
+        if not params and e == b + 3 and is_w(toks, b + 1, "^") and toks[b + 2][0] == "w" \
+                and INT.match(toks[b + 2][1]):
+            out[name] = int_of(toks[b + 2][1])
     return out
 
 
 def ports_of(path):
-    """(port, proto) -> first line number, for one file."""
+    """((port, proto) -> first line number, [(line, proto)] of the binds
+    whose port cannot be read), for one file."""
     with open(path, encoding="utf-8", errors="replace") as f:
         toks = tokens(f.read())
-    fns, found = functions(toks), {}
+    fns, found, unread = functions(toks), {}, []
     names = Names(toks, fns, registered_types(path, toks))
+    fconst = const_functions(toks, fns)
     owner_of = names.owner
 
     def add(port, proto, line):
-        if 1024 <= port <= 65535:
+        if port is not DYN and 1024 <= port <= 65535:
             found.setdefault((port, proto), line)
 
     helpers = {}  # function name -> [(param index, offset, proto)]
     for i, proto, at in binds(toks):
         owner = owner_of(i)
-        v = port_expr(toks, at, lambda n, i=i: names.resolve(n, i))
+        v = port_expr(toks, at, lambda n, i=i: names.resolve(n, i), True, fconst)
         if v is None:
-            continue
-        if v[1] is None:
+            unread.append((toks[i][2], proto))
+        elif v[1] is None:
             add(v[0], proto, toks[i][2])
         else:
             helpers.setdefault(owner, []).append((v[1], v[0], proto))
     for i, (k, t, line) in enumerate(toks):
         if k == "w" and t == "(" and i + 1 < len(toks) and toks[i + 1][0] == "w" \
                 and toks[i + 1][1] in helpers:
-            args, j = [], i + 2
+            # (explicit type arguments take no value position)
+            args, j = [], targs_end(toks, i + 2)
             while j < len(toks) and not is_w(toks, j, ")"):
                 args.append(j)
                 j = expr_end(toks, j)
             for p, off, proto in helpers[toks[i + 1][1]]:
                 if p < len(args):
-                    v = port_expr(toks, args[p], lambda n, i=i: names.resolve(n, i), False)
-                    if v is not None:
-                        add(v[0] + off, proto, line)
-    return found
+                    v = port_expr(toks, args[p], lambda n, i=i: names.resolve(n, i), False, fconst)
+                    if v is None:
+                        unread.append((line, proto))
+                    elif v[0] is not DYN:
+                        add(wrap64(v[0] + off), proto, line)
+    return found, unread
 
 
 def main(argv):
     d = argv[1] if len(argv) > 1 else os.path.join(ROOT, "compiler", "tests")
-    owners = {}
+    owners, unread = {}, []
     for name in sorted(os.listdir(d)):
         if name.endswith(".nu"):
-            for key, line in ports_of(os.path.join(d, name)).items():
+            found, un = ports_of(os.path.join(d, name))
+            for key, line in found.items():
                 owners.setdefault(key, []).append((name, line))
+            unread.extend((name, line, proto) for line, proto in un)
+    # (a bind whose port this check cannot read is refused: a misread must
+    # fail loudly, never hide a clash)
+    for name, line, proto in unread:
+        print(f"{os.path.join(d, name)}:{line}: the port of this {proto} bind cannot be read: give it as a"
+              " literal, a constant, a function returning one, or a helper's parameter, or listen on"
+              " port 0 and read the port back (tcp_local_port, udp_local_port)")
     bad = {k: v for k, v in owners.items() if len(v) > 1}
     for (port, proto), where in sorted(bad.items()):
         print(f"{proto} port {port} is fixed in {len(where)} tests (they run in parallel):")
@@ -507,8 +613,7 @@ def main(argv):
     if bad:
         print("Listen on port 0 and read the port back with tcp_local_port or"
               " udp_local_port, or give each test a number no other test binds.")
-        return 1
-    return 0
+    return 1 if bad or unread else 0
 
 
 if __name__ == "__main__":

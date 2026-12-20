@@ -185,11 +185,14 @@ class TestPorts(unittest.TestCase):
         self.assertIn("tcp port 18902", out)
 
     def test_a_global_another_function_assigns_is_no_constant(self):
+        # (no clash is claimed for it, and its bind is refused as unread)
         a = (": ~ i port 18950\n"
              "@ reset → v { = port 0 }\n"
              "@ main → i { ( reset ) ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
-        rc, _ = run({"a.nu": a, "b.nu": LISTEN.format(18950)})
-        self.assertEqual(rc, 0)
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18950)})
+        self.assertEqual(rc, 1)
+        self.assertNotIn("tcp port 18950", out)
+        self.assertIn("a.nu:3: the port of this tcp bind cannot be read", out)
 
     def test_a_local_shadowing_a_global_leaves_it_constant(self):
         a = (": i port 18951\n"
@@ -294,6 +297,72 @@ class TestPorts(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("tcp port 18974", out)
         self.assertIn("tcp port 18975", out)
+
+    def test_a_bind_whose_port_cannot_be_read_is_refused(self):
+        a = "@ main → i { : i p ( pick_port ) ( tcp_listen `127.0.0.1` p ) ^ 0 }\n"
+        rc, out = run({"a.nu": a})
+        self.assertEqual(rc, 1)
+        self.assertIn("the port of this tcp bind cannot be read", out)
+
+    def test_a_port_read_back_from_the_system_is_no_fixed_one(self):
+        a = ("@ main → i {\n    : !UdpSocket NetErr s ( udp_bind `127.0.0.1` 0 )\n"
+             "    : i lport ( udp_local_port s )\n"
+             "    : !UdpSocket NetErr t ( udp_bind_opts `127.0.0.1` lport 1 )\n    ^ 0\n}\n")
+        rc, out = run({"a.nu": a})
+        self.assertEqual(rc, 0, out)
+
+    def test_a_function_returning_a_literal_port_is_read(self):
+        a = "@ port → i { ^ 18966 }\n@ main → i { ( tcp_listen `127.0.0.1` ( port ) ) ^ 0 }\n"
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18966)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18966", out)
+
+    def test_a_first_slice_parameter_is_no_type_parameter_list(self):
+        a = ("@ serve [i xs i port → v {\n    : [i ys [i | 1]\n"
+             "    ( tcp_listen `127.0.0.1` port )\n}\n"
+             "@ main → i { ( serve 0 18967 ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18967)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18967", out)
+
+    def test_raw_after_an_import_opens_a_declaration(self):
+        a = ("$ `types.nu` raw @ marker → v {}\n: i port 18968\n"
+             "@ other → v { : ~ Box port @ Box { 1 } = port @ Box { 2 } }\n"
+             "@ main → i { ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "types.nu": ": Box { i v }\n", "b.nu": LISTEN.format(18968)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18968", out)
+
+    def test_an_aliased_modules_plain_imports_give_bare_names(self):
+        a = ("$ `model.nu` m\n: i port 18969\n"
+             "@ other → v { : ~ Box port @ Box { 1 } = port @ Box { 2 } }\n"
+             "@ main → i { ( tcp_listen `127.0.0.1` port ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "model.nu": "$ `box_types.nu`\n", "box_types.nu": ": Box { i v }\n",
+                       "b.nu": LISTEN.format(18969)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18969", out)
+
+    def test_a_computed_port_wraps_at_64_bits(self):
+        a = "@ main → i { ( tcp_listen `127.0.0.1` + 0x8000000000000000 0x8000000000004998 ) ^ 0 }\n"
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18840)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18840", out)
+
+    def test_a_bind_through_an_alias_keeps_its_protocol(self):
+        a = "$ `stdlib/std/udp.nu` m\n@ main → i { ( m::udp_bind `127.0.0.1` 18970 ) ^ 0 }\n"
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18970)})
+        self.assertEqual(rc, 0, out)
+        rc, out = run({"a.nu": a, "b.nu": UDPB.format(18970)})
+        self.assertEqual(rc, 1)
+        self.assertIn("udp port 18970", out)
+
+    def test_explicit_type_arguments_take_no_value_position(self):
+        a = ("@ serve [T] i port → v { ( tcp_listen `127.0.0.1` port ) }\n"
+             "@ main → i { ( serve [i] 18971 ) ( serve [( Pair i s )] 18972 ) ^ 0 }\n")
+        rc, out = run({"a.nu": a, "b.nu": LISTEN.format(18971), "c.nu": LISTEN.format(18972)})
+        self.assertEqual(rc, 1)
+        self.assertIn("tcp port 18971", out)
+        self.assertIn("tcp port 18972", out)
 
 
 if __name__ == "__main__":
