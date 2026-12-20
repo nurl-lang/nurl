@@ -6673,31 +6673,43 @@ if (live) {
     }
 }` ) )
     ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= * nhi dhi 4096 {
-        // CUDA, and the indexer shape fits the shared cap: a 256-thread
-        // block per (position, 256-block tile). The position's nhi·dhi
-        // queries load into shared memory ONCE a block instead of every
-        // (position, block) thread re-reading them from global memory,
-        // and the pool rows read straight (no per-element window
-        // machinery). Same j order, same relu, same divide as the serial
-        // body (CUDA's fmaf contraction can shift the last ulps).
-        : i ntiles / + maxblk 255 256
+        // CUDA, and the indexer shape fits the shared cap: one 256-thread
+        // block per position and 8 blocks k, 8 warps a block, each warp one
+        // k. The position's nhi·dhi queries load into shared memory once a
+        // block; within a warp the lanes stride through the pool row
+        // coalesced (lane j reads elements j, j+32, j+64, …) and fold their
+        // partials with SHFL_DOWN — the shuffle sits OUTSIDE the
+        // thread-dependent guard (the checker requires every if/for/while
+        // around a shuffle to decide the same for the whole block), so
+        // inactive warps shuffle zeros. The per-lane dependency chain is
+        // dhi/32 long instead of dhi, and the global loads are one
+        // contiguous span a warp instead of one element a thread.
+        : i wpb 8
+        : i nblocks / + maxblk - wpb 1 wpb
         ^ ( _lk_rec kit c `nl_qsa_score_w` ( string_data ( string_concat ppos ( string_from `SHARED_F(qs, 4096);
-long long ntiles = (maxblk + 255) / 256;
-long long b = bid / ntiles;
-long long k = (bid % ntiles) * 256 + tid;
+long long wpb = 8;
+long long nblocks = (maxblk + wpb - 1) / wpb;
+long long b = bid / nblocks;
+long long kb = (bid % nblocks) * wpb;
 long long ncb = (pos0 + b + 1) / kp;
 long long nq = nhi * dhi;
 for (long long i = tid; i < nq && i < 4096; i += 256) { ST(qs, i, LD(iq, b * nq + i)); }
 SYNC();
-if (ncb > topkb && k < ncb) {
-    float s = 0.0f;
-    for (long long h = 0; h < nhi; h++) {
-        float d = 0.0f;
-        for (long long j = 0; j < dhi && h * dhi + j < 4096; j++) { d += LD(qs, h * dhi + j) * LD(pool, k * dhi + j); }
-        s += d > 0.0f ? d : 0.0f;
+long long w = tid >> 5;
+long long lane = tid & 31;
+long long k = kb + w;
+bool active = ncb > topkb && k < ncb;
+float s = 0.0f;
+for (long long h = 0; h < nhi; h++) {
+    float d = 0.0f;
+    if (active) {
+        for (long long j = lane; j < dhi && h * dhi + j < 4096; j += 32) { d += LD(qs, h * dhi + j) * LD(pool, k * dhi + j); }
     }
-    ST(isc, b * maxblk + k, s / sqrtf((float)dhi));
-}` ) ) ) * batch ntiles 256 plan )
+    for (int off = 16; off > 0; off >>= 1) { d += SHFL_DOWN(d, off); }
+    if (active && lane == 0) { s += d > 0.0f ? d : 0.0f; }
+}
+if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)dhi)); }
+` ) ) ) * batch nblocks 256 plan )
     } {
         // the CPU backend, and indexer shapes past the shared cap, keep the
         // serial body
