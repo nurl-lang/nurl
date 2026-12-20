@@ -10622,8 +10622,11 @@ void nurl_vec_drop_range(void *data, long long from, long long to,
  * the Vec still held it (a `vec_get` payload freed by hand): the Vec's own
  * drop then skips it. Looked up through the control block at this moment,
  * so a buffer that moved since the read is still addressed correctly.
- * [off, off+n) is the part emptied: the element, or one field of it. */
-void nurl_vec_slot_clear_if(int cond, void *ctl, long long idx, long long esize,
+ * [off, off+n) is the part emptied: the element, or one field of it.
+ * `cond` is a `_Bool`, as nurlc passes it (`i1 zeroext`, which defines its
+ * low byte alone): read as an `int`, the bytes above it were whatever the
+ * register held, and a slot the code was told to keep was emptied. */
+void nurl_vec_slot_clear_if(_Bool cond, void *ctl, long long idx, long long esize,
                             long long off, long long n) {
     if (!cond || !ctl || idx < 0 || esize <= 0 || off < 0 || n <= 0 || off + n > esize) return;
     long long *c = (long long*)ctl;
@@ -10640,7 +10643,7 @@ void nurl_vec_slot_clear_if(int cond, void *ctl, long long idx, long long esize,
  * another element after a swap: that one leaked, and the Vec still dropped
  * the value handed on (agora #373). A handle's bytes name the buffer it
  * owns, so two live slots never hold the same owning value. */
-void nurl_vec_slot_take_if(int cond, void *ctl, long long idx, long long esize,
+void nurl_vec_slot_take_if(_Bool cond, void *ctl, long long idx, long long esize,
                            long long off, long long n, const void *val) {
     if (!cond || !ctl || !val || esize <= 0 || off < 0 || n <= 0 || off + n > esize) return;
     long long *c = (long long*)ctl;

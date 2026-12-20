@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# ============================================================
+#  compiler/tests/bool_arg_abi.sh — a `b` handed to C arrives as 0 or 1.
+#
+#  An i1 argument with no extension attribute defines only its bit 0: the
+#  rest of the register is whatever it held. The runtime took the
+#  condition of `nurl_vec_slot_take_if` / `nurl_vec_slot_clear_if` as an
+#  `int`, so at -O0, where the register kept part of a stack address, a
+#  false condition read as true and a match on a `vec_get` result emptied
+#  the slots it only read (AGORA-1395). Both sides now agree: nurlc
+#  declares the parameter `i1 zeroext`, clang's lowering of a C `_Bool`,
+#  and the runtime takes a `_Bool`. An FFI declaration's `b` parameter or
+#  result is declared the same way, for the C `bool` it is.
+#
+#  1. The runtime's two definitions take `_Bool cond`.
+#  2. A program that reads elements through such a match declares the
+#     runtime function with `i1 zeroext`, and an FFI `b` is `zeroext`.
+#  3. That program, built at -O0 (where the garbage showed), prints its
+#     golden: every element it read is still there.
+#
+#  Exit codes: 0 pass, 1 a check failed, 2 environment problem.
+# ============================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$ROOT_DIR" || exit 2
+
+NURLC="${NURLC:-$ROOT_DIR/build/nurlc}"
+[[ -x "$NURLC" ]] || NURLC="$ROOT_DIR/nurlc"
+[[ -x "$NURLC" ]] || { echo "ERROR: nurlc not found — run ./build.sh first." >&2; exit 2; }
+export NURL_STDLIB="$ROOT_DIR"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+fails=0
+note() { printf '  %-66s %s\n' "$1" "$2"; }
+ok() { note "$1" "ok"; }
+bad() { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
+
+PROG=vec_get_arm_keeps_its_slot
+
+# 1. the runtime's side
+for f in nurl_vec_slot_take_if nurl_vec_slot_clear_if; do
+    if grep -q "^void $f(_Bool cond," stdlib/runtime_core.c; then ok "runtime: $f takes a _Bool"
+    else bad "runtime: $f takes a _Bool" "$(grep -m1 "^void $f(" stdlib/runtime_core.c)"; fi
+done
+
+# 2. the compiler's side
+if "$NURLC" "$SCRIPT_DIR/$PROG.nu" > "$WORK/p.ll" 2> "$WORK/p.err"; then
+    if grep -q '^declare void @nurl_vec_slot_take_if(i1 zeroext, ' "$WORK/p.ll"; then
+        ok "nurlc declares nurl_vec_slot_take_if(i1 zeroext, …)"
+    else bad "nurlc declares nurl_vec_slot_take_if(i1 zeroext, …)" "$(grep -m1 'nurl_vec_slot_take_if(' "$WORK/p.ll")"; fi
+    if grep -q '^declare void @nurl_vec_slot_clear_if(i1 zeroext, ' "$WORK/p.ll"; then
+        ok "nurlc declares nurl_vec_slot_clear_if(i1 zeroext, …)"
+    else bad "nurlc declares nurl_vec_slot_clear_if(i1 zeroext, …)" "$(grep -m1 'nurl_vec_slot_clear_if(' "$WORK/p.ll")"; fi
+else
+    bad "nurlc compiles $PROG.nu" "$(head -1 "$WORK/p.err")"
+fi
+printf '& `c` @ nurl_abi_probe b x i n → b\n\n@ main → i {\n    ^ 0\n}\n' > "$WORK/ffi.nu"
+if "$NURLC" "$WORK/ffi.nu" > "$WORK/ffi.ll" 2> "$WORK/ffi.err" \
+        && grep -q '^declare zeroext i1 @nurl_abi_probe(i1 zeroext, i64)' "$WORK/ffi.ll"; then
+    ok "an FFI b parameter and result are declared zeroext"
+else
+    bad "an FFI b parameter and result are declared zeroext" "$(grep -m1 'nurl_abi_probe' "$WORK/ffi.ll" "$WORK/ffi.err" 2>/dev/null)"
+fi
+
+# 3. the program at -O0
+if "$ROOT_DIR/nurl.sh" -O0 "$SCRIPT_DIR/$PROG.nu" "$WORK/p0" > "$WORK/b.log" 2>&1; then
+    "$WORK/p0" > "$WORK/out" 2>&1
+    want="$(sed -n '/^OUTPUT$/,$p' "$SCRIPT_DIR/outputs/$PROG.txt" | tail -n +2)"
+    if [ "$(cat "$WORK/out")" = "$want" ]; then ok "$PROG at -O0 keeps every element it read"
+    else bad "$PROG at -O0 keeps every element it read" "got: $(tr '\n' ' ' < "$WORK/out")"; fi
+else
+    bad "$PROG builds at -O0" "$(tail -1 "$WORK/b.log")"
+fi
+
+if [ "$fails" -ne 0 ]; then echo "bool_arg_abi: $fails check(s) failed"; exit 1; fi
+echo "bool_arg_abi: all checks passed"

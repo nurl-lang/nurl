@@ -1,0 +1,16 @@
+### Fixed
+
+- **A match on a `vec_get` result keeps the slots it reads** (AGORA-1395).
+  The arm hands the runtime a condition, false when the payload stays in
+  the Vec (`nurl_vec_slot_take_if`, `nurl_vec_slot_clear_if`). nurlc
+  passed it as a bare `i1`, which defines only bit 0, and the runtime read
+  an `int`: at -O0 on Windows the bytes above held part of a stack
+  address, the condition read as true, and every element a lookup passed
+  was emptied (its String read back empty, then was not freed). nurl-cert,
+  built at -O0 by its tests, refused `--formal` after any option with a
+  value, because std/args' option table had been emptied. The runtime now
+  takes a `_Bool` and nurlc declares the parameter `i1 zeroext`, clang's
+  own lowering of a C `bool`.
+- **An FFI `b` parameter or result is declared `zeroext`**: a `b` is a C
+  `bool`, and the declaration now says that the caller (or, for a result,
+  the C function) extends it to a whole byte.
