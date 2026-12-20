@@ -386,6 +386,12 @@ jobs:
         # A syntax error in nurlapi/static/index.html stops the whole
         # playground script: no examples, status stuck on "checking...".
         run: python3 tools/check_static_js.py
+      - name: Corpus tests never share a fixed port
+        # compiler/tests runs in parallel: two programs listening on one
+        # fixed port fail with NetAddrInUse whenever their runs overlap.
+        run: |
+          python3 tools/check_test_ports.py
+          python3 tools/tests/test_check_test_ports.py
       - name: POSIX and PowerShell runner controls
         shell: bash
         run: |

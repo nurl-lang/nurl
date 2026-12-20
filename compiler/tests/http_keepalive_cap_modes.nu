@@ -14,7 +14,8 @@
 //   * fiber, explicit server_keepalive_unlimited: all answered.
 //
 // The client is a blocking pthread sending one request at a time on one
-// connection; the server runs on the main thread.
+// connection; the server runs on the main thread. Each case listens on a
+// port the kernel picks (port 0), so no other test can hold it.
 // requires: live fibers
 
 $ `stdlib/std/async.nu`
@@ -98,9 +99,10 @@ $ `stdlib/ext/http_response.nu`
 // One case: a server with `cap` (server_keepalive_auto = the default),
 // on a thread (`fiber` F, server_run) or on fibers (server_run_async;
 // the runtime is initialised once, by main, around every fiber case).
-@ run_case s name i port i cap b fiber i total → v {
-    ?? ( tcp_listen `127.0.0.1` port ) {
+@ run_case s name i cap b fiber i total → v {
+    ?? ( tcp_listen `127.0.0.1` 0 ) {
         T l → {
+            : i port ( tcp_local_port l )
             : ( @ HttpResponse HttpRequest ) h \ HttpRequest req → HttpResponse { ^ ( ok_handler req ) }
             : HttpServer srv ( server_new_full l h 5000 cap )
             : ( @ v ) client \ → v {
@@ -121,11 +123,11 @@ $ `stdlib/ext/http_response.nu`
 }
 
 @ main → i {
-    ( run_case `thread_default` 18971 ( server_keepalive_auto ) F 1005 )
+    ( run_case `thread_default` ( server_keepalive_auto ) F 1005 )
     ( runtime_init 2 )
-    ( run_case `fiber_default` 18972 ( server_keepalive_auto ) T 1005 )
-    ( run_case `fiber_cap3` 18973 3 T 10 )
-    ( run_case `fiber_unlimited` 18974 ( server_keepalive_unlimited ) T 1005 )
+    ( run_case `fiber_default` ( server_keepalive_auto ) T 1005 )
+    ( run_case `fiber_cap3` 3 T 10 )
+    ( run_case `fiber_unlimited` ( server_keepalive_unlimited ) T 1005 )
     ( runtime_shutdown )
     ^ 0
 }

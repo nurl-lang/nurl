@@ -25,6 +25,7 @@
 //   ( tcp_conn_view       i raw )                           → TcpConn  never closes it
 //   ( tcp_peer_addr       TcpConn c )                       → s    BORROWED view
 //   ( tcp_local_addr      TcpListener l )                   → String OWNED
+//   ( tcp_local_port      TcpListener l )                   → i    the bound port (listen on 0)
 //   ( tcp_set_timeout     TcpConn c i ms )                  → v
 //   ( net_err_name        NetErr e )                        → s    diagnostic
 //   ( tcp_conn_over       %NetTransport t String peer )     → TcpConn      over a transport
@@ -608,7 +609,8 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
 //
 // `port` 0 means "let the kernel pick a free ephemeral port" — the way
 // to bind without racing another process for a fixed number. Read back
-// what it picked with `tcp_local_addr`.
+// what it picked with `tcp_local_port` (or the whole address with
+// `tcp_local_addr`).
 @ tcp_listen_with_backlog s host i port i backlog → !TcpListener NetErr {
     ^ ( tcp_listen_with host port @ TcpListenOpts { backlog F } )
 }
@@ -1615,6 +1617,22 @@ unsafe & `c` @ nurl_tcp_local_addr i handle → sink s
     : *TcpListenerImpl p ( __tli l )
     ? != . p nt 0 { ^ ( string_from ( __nt_addr . p nt ) ) } {}
     ^ ( string_adopt ( nurl_tcp_local_addr . p raw ) )
+}
+
+// The port a listener is actually bound to: the number after the last
+// `:` of `tcp_local_addr` ("127.0.0.1:41234", "[::1]:41234"). Listen on
+// port 0 and read the kernel's pick here; 0 when the address names no
+// port.
+@ tcp_local_port TcpListener l → i {
+    : String a ( tcp_local_addr l )
+    : ~ i port 0
+    : ~ i k 0
+    ~ < k ( string_len a ) {
+        : i ch ( string_get a k )
+        ? == ch 58 { = port 0 } { ? & >= ch 48 <= ch 57 { = port + * port 10 - ch 48 } {} }
+        = k + k 1
+    }
+    ^ port
 }
 
 unsafe & `c` @ nurl_tcp_listener_pending i handle i timeout_ms → i

@@ -166,10 +166,11 @@ unsafe @ part1 → v {
     }
 }
 
-@ run_case s name i port b fiber → v {
+@ run_case s name b fiber → v {
     = served 0
-    ?? ( tcp_listen `127.0.0.1` port ) {
+    ?? ( tcp_listen `127.0.0.1` 0 ) {
         T l → {
+            : i port ( tcp_local_port l )
             : ( @ HttpResponse HttpRequest ) h \ HttpRequest req → HttpResponse { ^ ( hello req ) }
             : HttpServer srv ( server_new l h )
             : ( @ v ) client \ → v {
@@ -197,9 +198,9 @@ unsafe @ part1 → v {
 
 @ main → i {
     ( part1 )
-    ( run_case `thread` 18981 F )
+    ( run_case `thread` F )
     ( runtime_init 2 )
-    ( run_case `fiber` 18982 T )
+    ( run_case `fiber` T )
     ( runtime_shutdown )
     ^ 0
 }

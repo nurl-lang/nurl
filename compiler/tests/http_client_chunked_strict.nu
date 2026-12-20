@@ -33,26 +33,12 @@ $ `stdlib/ext/http.nu`
     }
 }
 
-@ port_of TcpListener l → i {
-    : String a ( tcp_local_addr l )
-    : i n ( string_len a )
-    : ~ i k - n 1
-    ~ & > k 0 != ( string_get a k ) 58 { = k - k 1 }
-    : ~ i port 0
-    : ~ i j + k 1
-    ~ < j n {
-        = port + * port 10 - ( string_get a j ) 48
-        = j + j 1
-    }
-    ^ port
-}
-
 @ case s name s resp → v {
     ( nurl_print name )
     ( nurl_print `: ` )
     ?? ( tcp_listen `127.0.0.1` 0 ) {
         T l → {
-            : i port ( port_of l )
+            : i port ( tcp_local_port l )
             // (The server thread gets a copy it owns: a view of the
             // caller's response may not cross to another thread.)
             : String r ( string_from resp )

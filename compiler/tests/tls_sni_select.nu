@@ -258,11 +258,12 @@ $ `stdlib/std/net.nu`
     = all & all ( chk `ticket_bound        ` & & ( holds back psk ) == ( vec_len [u] other ) 0 == ( vec_len [u] dflt_site ) 0 )
 
     // ── end to end ──
-    : !TcpListener NetErr lr ( tcp_listen_tls_sites `127.0.0.1` 18917 16 sa `` )
+    : !TcpListener NetErr lr ( tcp_listen_tls_sites `127.0.0.1` 0 16 sa `` )
     : ~ b have_l F
     ?? lr { T _l → { = have_l T } F _e → {} }
     ? ! have_l { ( chk `listen_sites        ` F ) ^ 1 } {}
     : TcpListener l ?? lr { T x → x F _e → { ^ 1 } }
+    : i port ( tcp_local_port l )
     // Three connections closed at once; the fourth held open while the
     // fifth (after the swap) is accepted, then echoed and closed.
     : ( @ v ) server \ → v {
@@ -288,27 +289,27 @@ $ `stdlib/std/net.nu`
     ?? th {
         T thr → {
             ( sleep_ms 200 )
-            ?? ( tls_connect_insecure `127.0.0.1` 18917 `a.example.com` ) {
+            ?? ( tls_connect_insecure `127.0.0.1` port `a.example.com` ) {
                 T c → { = all & all ( chk `e2e_a               ` ( holds ( tls_cert_msg c ) . a chain ) ) ( tls_close c ) }
                 F _e → { = all ( chk `e2e_a               ` F ) }
             }
-            ?? ( tls_connect_insecure `127.0.0.1` 18917 `x.example.com` ) {
+            ?? ( tls_connect_insecure `127.0.0.1` port `x.example.com` ) {
                 T c → { = all & all ( chk `e2e_w               ` ( holds ( tls_cert_msg c ) . w chain ) ) ( tls_close c ) }
                 F _e → { = all ( chk `e2e_w               ` F ) }
             }
-            ?? ( tls_connect_insecure `127.0.0.1` 18917 `nobody.test` ) {
+            ?? ( tls_connect_insecure `127.0.0.1` port `nobody.test` ) {
                 T c → { = all & all ( chk `e2e_default         ` ( holds ( tls_cert_msg c ) . dflt chain ) ) ( tls_close c ) }
                 F _e → { = all ( chk `e2e_default         ` F ) }
             }
             // one connection made before the swap …
-            ?? ( tls_connect_insecure `127.0.0.1` 18917 `a.example.com` ) {
+            ?? ( tls_connect_insecure `127.0.0.1` port `a.example.com` ) {
                 T held → {
                     // … the swap: a.example.com is now shown a new leaf
                     : Id a2 ( ec_id `a.example.com` )
                     : TlsSites ns ( tls_sites_copy s )
                     : b _r ( tls_sites_replace ns ka ( tls_cert_set . a2 id @ ?( Arc TlsIdent ) { F } ) )
                     = all & all ( chk `e2e_set_sites       ` ( tcp_listener_set_sites l ( arc_new [TlsSites] ns ) ) )
-                    ?? ( tls_connect_insecure `127.0.0.1` 18917 `a.example.com` ) {
+                    ?? ( tls_connect_insecure `127.0.0.1` port `a.example.com` ) {
                         T c → {
                             : ( Vec u ) cm ( tls_cert_msg c )
                             = all & all ( chk `e2e_swap            ` & ( holds cm . a2 chain ) ! ( holds cm . a chain ) )

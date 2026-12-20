@@ -60,9 +60,15 @@ $ `stdlib/ext/pkg_fetch.nu`
     : String big ( string_new )
     : ~ i k 0
     ~ < k 4096 { ( string_push_char big 120 ) = k + k 1 }
-    : !TcpListener NetErr lr ( tcp_listen `127.0.0.1` 18951 )
+    : !TcpListener NetErr lr ( tcp_listen `127.0.0.1` 0 )
     ?? lr {
         T listener → {
+            : String base ( string_from `http://127.0.0.1:` )
+            ( string_push_str base ( nurl_str_int ( tcp_local_port listener ) ) )
+            : String url_big ( string_from ( string_data base ) )
+            ( string_push_str url_big `/big` )
+            : String url_small ( string_from ( string_data base ) )
+            ( string_push_str url_small `/small` )
             : ( @ HttpResponse HttpRequest ) h \ HttpRequest req → HttpResponse {
                 ? != 0 ( nurl_str_eq ( string_data . req path ) `/big` ) { ^ ( response_text 200 ( string_data big ) ) } {}
                 ^ ( response_text 200 `0123456789` )
@@ -70,11 +76,11 @@ $ `stdlib/ext/pkg_fetch.nu`
             : HttpServer srv ( server_new listener h )
             : ( @ v ) client \ → v {
                 ( sleep_ms 100 )
-                ?? ( httpc_get_max `http://127.0.0.1:18951/big` 1000 ) {
+                ?? ( httpc_get_max ( string_data url_big ) 1000 ) {
                     T r → { ( nurl_print `big: got ` ) ( nurl_println_int ( vec_len [u] ( httpc_body_bytes r ) ) ) }
                     F _ → ( nurl_println `big: refused` )
                 }
-                ?? ( httpc_get_max `http://127.0.0.1:18951/small` 1000 ) {
+                ?? ( httpc_get_max ( string_data url_small ) 1000 ) {
                     T r → { ( nurl_print `small download: ` ) ( nurl_println_int ( vec_len [u] ( httpc_body_bytes r ) ) ) }
                     F _ → ( nurl_println `small download: refused` )
                 }
