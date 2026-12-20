@@ -2515,7 +2515,12 @@ static char **g_argv = NULL;
  * is GetConsoleMode (nurl__console_of), not _isatty: the CRT treats
  * character devices such as serial ports as terminals, and a stream
  * redirected to one must still go out byte for byte. The switch fails
- * silently: a program whose stdout is closed must not stop at init. */
+ * silently: a program whose stdout is closed must not stop at init.
+ * One case stays binary: a console screen-buffer handle opened
+ * write-only (GENERIC_WRITE without GENERIC_READ) fails GetConsoleMode,
+ * and no API distinguishes it from a serial port without read access —
+ * a rare embedding case, documented rather than guessed at (review of
+ * #3118). */
 void nurl_init(int argc, char **argv) {
     g_argc = argc; g_argv = argv;
 #ifdef _WIN32

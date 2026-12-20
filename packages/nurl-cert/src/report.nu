@@ -344,7 +344,8 @@ $ `coverage.nu`
     ^ n
 }
 
-// A Markdown table cell: `|` escaped, in code (coverage.nu's rule).
+// A Markdown table cell: `|` escaped, in code, a line break replaced
+// by a space (coverage.nu's rule; review of #3118).
 @ rp_cell s t → String {
     : ( Slice u ) w ( slice_of_str t )
     : i n ( slice_len [u] w )
@@ -357,7 +358,9 @@ $ `coverage.nu`
             ( string_push_char o 92 )
             ( string_push_char o 124 )
         } {
-            ? == c 96 { ( string_push_char o 39 ) } { ( string_push_char o c ) }
+            ? == c 96 { ( string_push_char o 39 ) } {
+                ? | == c 10 == c 13 { ( string_push_char o 32 ) } { ( string_push_char o c ) }
+            }
         }
         = k + k 1
     }
