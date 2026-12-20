@@ -6672,17 +6672,14 @@ if (live) {
         ST(isc, gid, s / sqrtf((float)dhi));
     }
 }` ) )
-    ? | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) > * nhi dhi 4096 {
-        // the CPU backend, and indexer shapes past the shared cap, keep the
-        // serial body
-        ^ ( __lk_ew kit c `nl_qsa_score` ( string_data serial ) * batch maxblk plan )
-    } {
-        // CUDA: a 256-thread block per (position, 256-block tile). The
-        // position's nhi·dhi queries load into shared memory ONCE a block
-        // instead of every (position, block) thread re-reading them from
-        // global memory, and the pool rows read straight (no per-element
-        // window machinery). Same j order, same relu, same divide as the
-        // serial body (CUDA's fmaf contraction can shift the last ulps).
+    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= * nhi dhi 4096 {
+        // CUDA, and the indexer shape fits the shared cap: a 256-thread
+        // block per (position, 256-block tile). The position's nhi·dhi
+        // queries load into shared memory ONCE a block instead of every
+        // (position, block) thread re-reading them from global memory,
+        // and the pool rows read straight (no per-element window
+        // machinery). Same j order, same relu, same divide as the serial
+        // body (CUDA's fmaf contraction can shift the last ulps).
         : i ntiles / + maxblk 255 256
         ^ ( _lk_rec kit c `nl_qsa_score_w` ( string_data ( string_concat ppos ( string_from `SHARED_F(qs, 4096);
 long long ntiles = (maxblk + 255) / 256;
@@ -6701,6 +6698,10 @@ if (ncb > topkb && k < ncb) {
     }
     ST(isc, b * maxblk + k, s / sqrtf((float)dhi));
 }` ) ) ) * batch ntiles 256 plan )
+    } {
+        // the CPU backend, and indexer shapes past the shared cap, keep the
+        // serial body
+        ^ ( __lk_ew kit c `nl_qsa_score` ( string_data serial ) * batch maxblk plan )
     }
 }
 
