@@ -6647,14 +6647,16 @@ if (live) {
 // (pos0 + b) sees its ncb = (pos + 1) / kp complete blocks, and while ncb
 // ≤ topkb it attends every earlier position (nothing to score); past it
 // block k < ncb scores Σ_h relu(q[b, h] · pool[k]) / √dhi over the nhi
-// indexer heads (q, pool normed and rotated). A thread a (position, block).
+// indexer heads (q, pool normed and rotated). A thread a (position, block)
+// on the CPU backend; on CUDA a 256-thread block a (position, 256-block
+// tile) with the position's queries in shared memory (nl_qsa_score_w).
 @ lk_qsa_score GpuKit kit GkBuf iq GkBuf pool GkBuf isc i nhi i dhi i kp i topkb i pos0 i batch i maxblk inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `iq` iq ) ( gk_call_dev_in c `pool` pool ) ( gk_call_dev c `isc` isc )
     ( gk_call_i64 c `nhi` nhi ) ( gk_call_i64 c `dhi` dhi ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk )
-    ^ ( __lk_ew kit c `nl_qsa_score` ( string_data ( string_concat ppos ( string_from `if (gid < batch * maxblk) {
+    : String serial ( string_concat ppos ( string_from `if (gid < batch * maxblk) {
     long long b = gid / maxblk;
     long long k = gid % maxblk;
     long long ncb = (pos0 + b + 1) / kp;
@@ -6669,7 +6671,37 @@ if (live) {
         }
         ST(isc, gid, s / sqrtf((float)dhi));
     }
-}` ) ) ) * batch maxblk plan )
+}` ) )
+    ? | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) > * nhi dhi 4096 {
+        // the CPU backend, and indexer shapes past the shared cap, keep the
+        // serial body
+        ^ ( __lk_ew kit c `nl_qsa_score` ( string_data serial ) * batch maxblk plan )
+    } {
+        // CUDA: a 256-thread block per (position, 256-block tile). The
+        // position's nhi·dhi queries load into shared memory ONCE a block
+        // instead of every (position, block) thread re-reading them from
+        // global memory, and the pool rows read straight (no per-element
+        // window machinery). Same j order, same relu, same divide as the
+        // serial body (CUDA's fmaf contraction can shift the last ulps).
+        : i ntiles / + maxblk 255 256
+        ^ ( _lk_rec kit c `nl_qsa_score_w` ( string_data ( string_concat ppos ( string_from `SHARED_F(qs, 4096);
+long long ntiles = (maxblk + 255) / 256;
+long long b = bid / ntiles;
+long long k = (bid % ntiles) * 256 + tid;
+long long ncb = (pos0 + b + 1) / kp;
+long long nq = nhi * dhi;
+for (long long i = tid; i < nq && i < 4096; i += 256) { ST(qs, i, LD(iq, b * nq + i)); }
+SYNC();
+if (ncb > topkb && k < ncb) {
+    float s = 0.0f;
+    for (long long h = 0; h < nhi; h++) {
+        float d = 0.0f;
+        for (long long j = 0; j < dhi && h * dhi + j < 4096; j++) { d += LD(qs, h * dhi + j) * LD(pool, k * dhi + j); }
+        s += d > 0.0f ? d : 0.0f;
+    }
+    ST(isc, b * maxblk + k, s / sqrtf((float)dhi));
+}` ) ) ) * batch ntiles 256 plan )
+    }
 }
 
 // QSA's selection: for position b the keys it attends, as a row of
