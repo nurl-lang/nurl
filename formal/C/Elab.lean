@@ -47,6 +47,25 @@ abbrev W := Nat
 /-- The core IR's lines, each its words. -/
 abbrev Lines := List (List W)
 
+/-- Numbers compared by `Nat.beq`, a step the kernel takes at once on two
+    literals. Lean's own `BEq Nat` goes through `DecidableEq` (`Nat.decEq`:
+    a match on `Nat.beq`, then `decide`), several steps a comparison, and
+    the reader compares a word with a keyword at nearly every word of the
+    program. -/
+def natBeq : BEq Nat := ⟨Nat.beq⟩
+
+scoped instance (priority := high) : BEq Nat := natBeq
+
+instance : @LawfulBEq Nat natBeq where
+  eq_of_beq h := Nat.eq_of_beq_eq_true h
+  rfl := Nat.beq_refl _
+
+/-- A choice on a condition is `cond` on its `Bool` (a decidable
+    proposition's `decide`): the kernel takes it in one step where `ite`
+    asks the condition's `Decidable` instance first. -/
+scoped macro_rules
+  | `(if $c then $t else $e) => `(bif $c then $t else $e)
+
 /-- The bytes of a word number, first to last: the remainders by 256 until
     the leading 1 is left (fuel: the number itself, more than its bytes).
     Each byte is the head of a cons whose tail is not yet read, so a
@@ -96,7 +115,7 @@ theorem wordGo_encB (bs : List Nat) (f : Nat) (hb : ∀ b ∈ bs, b < 256) (hf :
         | cons c cs ihc => simp only [encB, List.foldr] at ihc ⊢; omega
       have he : encB (b :: bs) = encB bs * 256 + b := rfl
       have hn : ¬ encB (b :: bs) < 256 := by rw [he]; omega
-      simp only [wordGo, hn, ite_false]
+      simp only [wordGo, hn, decide_false, cond_false]
       rw [he, show (encB bs * 256 + b) / 256 = encB bs by omega,
         show (encB bs * 256 + b) % 256 = b by omega]
       rw [ih f hr (by simp at hf; omega)]
@@ -1762,7 +1781,7 @@ theorem prefixN_wordGo_cons (p : Nat) (ps : List Nat) (f n : Nat)
   | succ f =>
     by_cases hn : n < 256
     · simp [wordGo, hn, prefixN] at h
-    · simp only [wordGo, hn, ite_false, prefixN, Bool.and_eq_true, beq_iff_eq] at h
+    · simp only [wordGo, hn, decide_false, cond_false, prefixN, Bool.and_eq_true, beq_iff_eq] at h
       exact ⟨h.1.symm, by simpa using h.2⟩
 
 /-- A number's four last base-256 digits are its low 32 bits. -/
@@ -1827,10 +1846,10 @@ theorem famOf_mem (k : Nat) : ∀ (l : List (Nat × List (List Nat) × List (Lis
   | cons e es ih =>
     intro x h
     simp only [famOf] at h
-    split at h
-    · exact ⟨e, by simp, by simpa using h⟩
+    cases hk : (e.fst == k) <;> simp only [hk, cond_true, cond_false] at h
     · obtain ⟨e', he', hx⟩ := ih x h
       exact ⟨e', by simp [he'], hx⟩
+    · exact ⟨e, by simp, by simpa using h⟩
 
 /-- Each family is the one its key finds, and every name of it is at least
     four bytes, the first four the family's key. -/
@@ -8367,12 +8386,13 @@ theorem dOnlyOf_topOk : ∀ tops : List (List W), (dOnlyOf tops).isSome = true �
     unfold dOnlyOf at h
     simp only [topOk, List.all_cons, Bool.and_eq_true]
     by_cases hl : topLineOk l = true
-    · simp only [hl, Bool.not_true, Bool.false_eq_true, ite_false] at h
+    · simp only [hl, Bool.not_true, cond_false] at h
       refine ⟨hl, dOnlyOf_topOk ls ?_⟩
       split at h
-      · split at h
-        · cases hd : dOnlyOf ls <;> simp_all
+      · rename_i name _
+        cases hn : dNameOk name <;> simp only [hn, cond_true, cond_false] at h
         · simp at h
+        · cases hd : dOnlyOf ls <;> simp_all
       · exact h
     · simp [hl] at h
 
