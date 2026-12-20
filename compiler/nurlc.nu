@@ -58835,12 +58835,14 @@ unsafe @ mem_path_to_indices s path → s {
     // slot lost another element and the Vec dropped this one: agora #373.)
     : s vp ( nurl_sym_get2 syms name `__ptr` )
     ? == 0 ( nurl_str_len vp ) {
-        ( nurl_print `  call void @nurl_vec_slot_clear_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+        // (`zeroext` here as at the declaration: the runtime reads a `_Bool`
+        // byte, as clang writes a `bool` argument at the call too)
+        ( nurl_print `  call void @nurl_vec_slot_clear_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
         ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print zs ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print zs ) ( nurl_print `)\n` )
         ^ v
     } {}
     = g_use_slot_take 1
-    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
     ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print zs ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print zs ) ( nurl_print `, ptr ` ) ( nurl_print vp ) ( nurl_print `)\n` )
 }
 
@@ -58866,7 +58868,7 @@ unsafe @ mem_path_to_indices s path → s {
     ( nurl_print `  ` ) ( nurl_print vf ) ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `\n` )
     ( nurl_print `  store ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, ptr ` ) ( nurl_print vf ) ( nurl_print `\n` )
     = g_use_slot_take 1
-    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
     ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print es ) ( nurl_print `, i64 ` ) ( nurl_print fo ) ( nurl_print `, i64 ` ) ( nurl_print fs ) ( nurl_print `, ptr ` ) ( nurl_print vf ) ( nurl_print `)\n` )
 }
 

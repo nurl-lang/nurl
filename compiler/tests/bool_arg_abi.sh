@@ -16,7 +16,8 @@
 #
 #  1. The runtime's two definitions take `_Bool cond`.
 #  2. A program that reads elements through such a match declares the
-#     runtime function with `i1 zeroext`, and an FFI `b` is `zeroext`.
+#     runtime function with `i1 zeroext`, at the declaration and at every
+#     call, and an FFI `b` is `zeroext`.
 #  3. That program, built at -O0 (where the garbage showed), prints its
 #     golden: every element it read is still there.
 #
@@ -56,6 +57,12 @@ if "$NURLC" "$SCRIPT_DIR/$PROG.nu" > "$WORK/p.ll" 2> "$WORK/p.err"; then
     if grep -q '^declare void @nurl_vec_slot_clear_if(i1 zeroext, ' "$WORK/p.ll"; then
         ok "nurlc declares nurl_vec_slot_clear_if(i1 zeroext, …)"
     else bad "nurlc declares nurl_vec_slot_clear_if(i1 zeroext, …)" "$(grep -m1 'nurl_vec_slot_clear_if(' "$WORK/p.ll")"; fi
+    # (and every call says so too, as clang writes a `_Bool` argument: the
+    # declaration's attribute alone covers only a direct call)
+    nc="$(grep -cE 'call void @nurl_vec_slot_(take|clear)_if\(' "$WORK/p.ll")"
+    nz="$(grep -cE 'call void @nurl_vec_slot_(take|clear)_if\(i1 zeroext ' "$WORK/p.ll")"
+    if [ "$nc" -gt 0 ] && [ "$nc" = "$nz" ]; then ok "every call of the slot helpers passes its i1 zeroext ($nc)"
+    else bad "every call of the slot helpers passes its i1 zeroext" "$nz of $nc"; fi
 else
     bad "nurlc compiles $PROG.nu" "$(head -1 "$WORK/p.err")"
 fi
