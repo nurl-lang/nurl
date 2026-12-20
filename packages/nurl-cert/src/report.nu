@@ -142,8 +142,24 @@ $ `coverage.nu`
 // the backticks around commands and words are pushed as character 96,
 // the way coverage.nu writes a backquote — no backtick inside a literal).
 @ rp_t_check1a b fi → s {
-    ^ ? fi ` tarkistaa tämän sertifikaatin uudelleen ilman kääntäjää: sen tiivisteet, jokaisen mallin tavu tavulta ja jokaisen todistuksen uudelleen Lealla. Se tulostaa `
-    ` re-checks this bundle without the compiler: its hashes, every template byte for byte, and every proof again with Lean. It prints `
+    ^ ? fi ` tarkistaa tämän sertifikaatin uudelleen ilman nurlc-kääntäjää: sen tiivisteet, jokaisen mallin tavu tavulta ja jokaisen todistuksen uudelleen Lealla. Se tulostaa `
+    ` re-checks this bundle without nurlc: its hashes, every template byte for byte, and every proof again with Lean. It prints `
+}
+
+// Run from the source root or name it: a bundle names every file relative
+// to its root and verify looks for the sources there (default: the working
+// directory) — review of github#3118.
+@ rp_t_check_root b fi → s {
+    ^ ? fi ` Suorita ohjelman lähdekoodin juuresta tai anna --root DIR, jotta verify löytää tallennetut lähteet (oletuksena työskentelyhakemisto).`
+    ` Run from the program's source root or pass --root DIR so verify finds the recorded sources (default: the working directory).`
+}
+
+// The one time verification runs a compiler again: when the bundle records
+// an object build, verify --binary replays it with the recorded build.cc and
+// build.flags, not just the hash — review of github#3118.
+@ rp_t_check_replay b fi → s {
+    ^ ? fi ` Kun sertifikaatti tallentaa objektirakennuksen (build.cc, build.flags), verify --binary toistaa sen tallennetulla kääntäjällä.`
+    ` When the bundle records an object build (build.cc, build.flags), verify --binary replays it with that recorded compiler.`
 }
 
 @ rp_t_check1b b fi → s { ^ ? fi ` tai ` ` or ` }
@@ -930,8 +946,15 @@ $ `coverage.nu`
     ( string_push_char o 96 )
     ( string_push_str o ( rp_t_check1c fi ) )
     ( string_push_str o `\n` )
+    ( string_push_str o `- ` )
+    ( string_push_str o ( rp_t_check_root fi ) )
+    ( string_push_str o `\n` )
     ? hasbin {
         ( string_push_str o ( rp_t_check_bin fi ) )
+        ( string_push_str o `\n` )
+    } {}
+    ? > ( string_len ( mj_get_str m `build.cc` ) ) 0 {
+        ( string_push_str o ( rp_t_check_replay fi ) )
         ( string_push_str o `\n` )
     } {}
     : String ph ( rp_t_check_ph fi )
@@ -950,13 +973,37 @@ $ `coverage.nu`
 
 // ── The whole document ────────────────────────────────────────────────
 
+// A Markdown text run: the characters Markdown reads as markup escaped
+// with a backslash, a line break replaced by a space, so a recorded source
+// name renders literally in the title and cannot inject markup or break the
+// line (review of github#3118).
+@ rp_md_text s t → String {
+    : ( Slice u ) w ( slice_of_str t )
+    : i n ( slice_len [u] w )
+    : String o ( string_with_cap + n 8 )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte w k )
+        ? | == c 10 == c 13 { ( string_push_char o 32 ) } {
+            ? | | | | | | | | | | | | == c 92 == c 96 == c 42 == c 95 == c 91 == c 93 == c 35 == c 124 == c 123 == c 125 == c 38 == c 60 == c 62 {
+                ( string_push_char o 92 )
+                ( string_push_char o c )
+            } {
+                ( string_push_char o c )
+            }
+        }
+        = k + k 1
+    }
+    ^ o
+}
+
 // One language's document.
 @ rp_doc Json m b fi s core s lean → String {
     : String o ( string_with_cap 8192 )
     : String src ( mj_get_str m `program.source` )
     ( string_push_str o `# ` )
     ( string_push_str o ( rp_t_title fi ) )
-    ( string_push_str o ( string_data src ) )
+    ( string_push_str o ( string_data ( rp_md_text ( string_data src ) ) ) )
     ( string_push_str o `\n\n` )
     : String verd ( mj_get_str m `program.verdict` )
     : String why ( mj_get_str m `program.reason` )
