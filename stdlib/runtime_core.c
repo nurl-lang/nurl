@@ -4922,6 +4922,18 @@ static void nurl__jrnl_reindex(void) {
     }
 }
 
+/* The journal's 64-bit sequence has run out: 2^64 registrations, a
+ * resource exhausted like memory. One function, so the capability check
+ * (tools/check_caps_stops.py) knows this stop as exhaustion, not as an
+ * error a program's input can cause. */
+__attribute__((noinline, cold, noreturn))
+static void nurl__jrnl_exhausted(void) {
+    fputs("nurl: panic journal sequence exhausted\n", stderr);
+    fflush(stderr);
+    fflush(stdout);
+    abort();
+}
+
 /* Out of line and cold: inlined into the registration it made every
  * registration save and restore six callee-saved registers for a branch
  * taken once per doubling. */
@@ -4965,10 +4977,7 @@ static void nurl__jrnl_push2_slow(void *p, void (*drop)(void*), const unsigned c
     /* The shared empty string (§9a) owes no release: nothing to reclaim. */
     if (p == (void *)nurl__empty_str) return;
     if (__builtin_expect(nurl__jrnl_len >= nurl__jrnl_cap, 0)) nurl__jrnl_grow();
-    if (nurl__jrnl_sequence == UINT64_MAX) {
-        fputs("nurl: panic journal sequence exhausted\n", stderr);
-        abort();
-    }
+    if (nurl__jrnl_sequence == UINT64_MAX) nurl__jrnl_exhausted();
     size_t bucket = nurl__jrnl_bucket(p);
     NurlJournalEntry *entry = &nurl__jrnl[nurl__jrnl_len];
     entry->ptr = p; entry->drop = drop; entry->flag = flag; entry->n = -1;
@@ -5012,10 +5021,7 @@ NURL_TLS_WRAP void nurl_journal_push_drop(void *slot, void (*fn)(void*)) {
  * push, a third of its instructions (agora #283). */
 __attribute__((noinline, cold))
 static void nurl__jslot_push_grow(void *slot, void (*drop)(void*), const unsigned char *flag) {
-    if (nurl__jrnl_sequence == UINT64_MAX) {
-        fputs("nurl: panic journal sequence exhausted\n", stderr);
-        abort();
-    }
+    if (nurl__jrnl_sequence == UINT64_MAX) nurl__jrnl_exhausted();
     if (nurl__jslot_len == nurl__jslot_cap) {
         size_t cap = nurl__jslot_cap ? nurl__jslot_cap * 2 : 64;
         nurl__jslot = realloc(nurl__jslot, cap * sizeof(NurlSlotEntry));
@@ -12820,7 +12826,7 @@ static void nurl__cc_push(NurlCcVec *s, NurlCcHdr *h, const NurlCcOps *ops) {
     if (s->len == s->cap) {
         size_t nc = s->cap ? s->cap * 2 : 64;
         NurlCcRef *nv = (NurlCcRef *)realloc(s->v, nc * sizeof *nv);
-        if (!nv) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+        if (!nv) nurl__oom((unsigned long long)(nc * sizeof *nv));
         s->v = nv; s->cap = nc;
     }
     s->v[s->len].h = h; s->v[s->len].ops = ops; s->len++;
@@ -12858,7 +12864,7 @@ void nurl_cc_visit(void *vis, void *impl, const void *ops) {
             if (v->elen == v->ecap) {
                 size_t nc = v->ecap ? v->ecap * 2 : 64;
                 size_t *ne = (size_t *)realloc(v->edge, nc * sizeof *ne);
-                if (!ne) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+                if (!ne) nurl__oom((unsigned long long)(nc * sizeof *ne));
                 v->edge = ne; v->ecap = nc;
             }
             v->edge[v->elen++] = (size_t)(t->cc >> NURL_CC_IDX_SHIFT);
@@ -12934,7 +12940,7 @@ static NurlCcState *nurl__cc_state(void) {
     NurlCcState *s = (NurlCcState *)nurl__cc;
     if (!s) {
         s = (NurlCcState *)calloc(1, sizeof *s);
-        if (!s) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+        if (!s) nurl__oom((unsigned long long)sizeof *s);
         s->threshold = NURL_CC_MIN_THRESHOLD;
         nurl__cc = s;
         /* The program's main context collects at exit; a thread or a fiber
@@ -12996,7 +13002,7 @@ static NurlCcState *nurl__cc_state(void) {
  * collector's other lists do.) */
 static void *nurl__cc_xmalloc(size_t n, size_t size) {
     void *p = malloc((n ? n : 1) * size);
-    if (!p) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+    if (!p) nurl__oom((unsigned long long)((n ? n : 1) * size));
     return p;
 }
 /* The edges of the set, noted while they are handed back: block i's are
@@ -13208,7 +13214,7 @@ NURL_TLS_FN void nurl_cc_possible_root(void *impl, const void *ops) {
     if (s->len == s->cap) {
         size_t nc = s->cap ? s->cap * 2 : 256;
         NurlCcRef *nv = (NurlCcRef *)realloc(s->roots, nc * sizeof *nv);
-        if (!nv) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+        if (!nv) nurl__oom((unsigned long long)(nc * sizeof *nv));
         s->roots = nv; s->cap = nc;
     }
     h->cc = (h->cc & NURL_CC_FLAGS) | ((uint64_t)s->len << NURL_CC_IDX_SHIFT);
@@ -13244,7 +13250,7 @@ NURL_TLS_FN void nurl_cc_collect_now(void *impl, const void *ops) {
         last.h->cc = (last.h->cc & NURL_CC_FLAGS) | ((uint64_t)i << NURL_CC_IDX_SHIFT);
     }
     NurlCcRef *one = (NurlCcRef *)malloc(sizeof *one);
-    if (!one) { fputs("nurl: out of memory (cycle collector)\n", stderr); abort(); }
+    if (!one) nurl__oom((unsigned long long)sizeof *one);
     *one = r;
     nurl__cc_run_roots(s, one, 1, 0);
 }
@@ -13356,7 +13362,7 @@ NURL_TLS_FN void nurl_rc_drop_value(void *impl, const void *ops) {
         if (s->dlen == s->dcap) {
             size_t nc = s->dcap ? s->dcap * 2 : 64;
             NurlCcRef *nv = (NurlCcRef *)realloc(s->deferred, nc * sizeof *nv);
-            if (!nv) { fputs("nurl: out of memory (rc release)\n", stderr); abort(); }
+            if (!nv) nurl__oom((unsigned long long)(nc * sizeof *nv));
             s->deferred = nv; s->dcap = nc;
         }
         s->deferred[s->dlen].h = h; s->deferred[s->dlen].ops = o; s->dlen++;

@@ -4644,18 +4644,19 @@ if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format 
     ok "a nurlc whose core IR has no format version (no init records) is refused, not read as no initialiser"
 else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\n' "$v1out" | tail -3; fi
 
-# A capability table from before `fd.std` (no `# table-version 2` line)
-# would class a descriptor taken by its number `fd` and let N.cap say
-# "never" of the standard streams: N.cap stays open with it.
+# A capability table from before a row could carry several classes
+# (`# table-version 2`) gives a function that may stop with an error only
+# its main class and lets N.cap say "never" of panic: N.cap stays open
+# with it.
 SLV="$RB/slv"; mkdir -p "$SLV/stdlib"
 for e in "$ROOT"/stdlib/*; do [ "$(basename "$e")" = caps.tsv ] || ln -s "$e" "$SLV/stdlib/"; done
-grep -v '^# table-version 2$' "$ROOT/stdlib/caps.tsv" > "$SLV/stdlib/caps.tsv"
+sed 's/^# table-version 3$/# table-version 2/' "$ROOT/stdlib/caps.tsv" > "$SLV/stdlib/caps.tsv"
 # (from a root with no stdlib/ of its own: the checkout's is not this library)
 mkdir -p "$RB/tvroot"; cp "$RB/sendff.nu" "$RB/tvroot/"
 ( cd "$RB/tvroot" && "$C" certify sendff.nu "${CA[@]}" --stdlib "$SLV" --out "$RB/sendff_tv.cert" ) > "$RB/sendff_tv.out" 2>&1; tvrc=$?
-if [ "$tvrc" = 0 ] && grep -q "N.cap not proved: caps.tsv: no \"# table-version 2\" line" "$RB/sendff_tv.out" \
+if [ "$tvrc" = 0 ] && grep -q "N.cap not proved: caps.tsv: no \"# table-version 3\" line" "$RB/sendff_tv.out" \
     && grep -q "N.cap proved" "$RB/sendff.out"; then
-    ok "a capability table without its version line leaves N.cap open; the current one proves it"
+    ok "a capability table of version 2 leaves N.cap open; the current one proves it"
 else bad "a stale capability table leaves N.cap open (rc=$tvrc)"; tail -3 "$RB/sendff_tv.out"; fi
 
 cat > "$RB/hook.nu" <<'EOF3'
@@ -4737,6 +4738,33 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "reading standard input by its descriptor is the class fd.std: N.cap does not say the program never reads it"
 else bad "N.cap with fd.std (rc=$src)"; head -10 "$RB/stdin.out"; fi
+
+# A runtime function that may stop with an error besides its main effect
+# has both classes: nurl_read_file reads a file, and stops the process
+# when it cannot open or read it (stdlib/caps.tsv `fs.read+panic`), so the
+# claim does not say the program never stops with an error.
+cat > "$RB/readfile.nu" <<'EOF3'
+@ main → i {
+    : s t ( nurl_read_file `config.txt` )
+    ( nurl_println t )
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/readfile.nu" "${CA[@]}" --out "$RB/readfile.cert" > "$RB/readfile.out" 2>&1; rfrc=$?
+if [ "$rfrc" = 0 ] && python3 - "$RB/readfile.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+cl = {c["id"]: c for c in m["claims"]}
+en = cl["N.cap"]["sentence"]["en"]
+can, never = en.split(" It never: ") if " It never: " in en else (en, "")
+ch = {c["class"]: c["chain"] for c in m["capabilities"]["classes"]}
+ok = (cl["N.cap"]["status"] == "proved" and "fs.read" in ch and "panic" in ch
+      and ch["panic"][-1].startswith("nurl_read_file ")
+      and "stop with an error message" in can and "stop with an error" not in never)
+sys.exit(0 if ok else 1)
+EOF3
+then ok "a runtime function with two classes (fs.read+panic) gives the claim both: it does not say the program never stops with an error"
+else bad "N.cap with a row of two classes (rc=$rfrc)"; head -10 "$RB/readfile.out"; fi
 
 echo "== 3j. a bundle is replaced whole (AGORA-1089)"
 # certify writes the new bundle into <out>.new and renames it over <out>

@@ -319,10 +319,26 @@ the core IR. For each function of the list, certify follows every call it
 makes, through the library's bodies (and a `dyn` method's implementations,
 from the `virt` records), down to the runtime's functions. Each runtime
 function is classed by the capability table `stdlib/caps.tsv`, which the
-bundle copies as `caps.tsv`; a table without the line `# table-version 2`
-is refused, and `N.cap` stays open. A function that may panic inline (the
-`fn` flags' bit 3) has `panic`. The claim's classes are the union over the
-list.
+bundle copies as `caps.tsv`; a table without the line `# table-version 3`
+is refused, and `N.cap` stays open. A row gives a function every class it
+has, joined by `+`: `nurl_read_file` is `fs.read+panic`, because it reads
+a file and stops the process with an error when it cannot.
+`tools/check_caps_stops.py` keeps that true: clang compiles the runtime to
+LLVM IR, and every runtime function whose call graph reaches `exit`,
+`abort` or `nurl_panic` must have `panic` in its row. The exceptions are
+`nurl_exit` and `_exit`, whose stop is the program's own request to end:
+they are `exit` alone. The graph is the compiling host's, so CI runs the
+check on Linux and on Windows; an `#ifdef` branch only another platform
+compiles is not checked. A function that may
+panic inline (the `fn` flags' bit 3) has `panic`. The claim's classes are
+the union over the list.
+
+The machine's resources running out is no class. A failed allocation
+(`nurl__oom`), or the panic journal's 64-bit sequence running out, stops
+any program with an error. Classing every allocating function `panic`
+would put it in every claim, so `N.cap` states it as a premise instead,
+in the `caps-table` row: "It never: stop with an error message" holds of
+runs that do not exhaust the machine.
 
 The classes outside the process are `stdio.out`, `stdio.err`, `stdio.in`,
 `fs.read`, `fs.write`, `fs.meta`, `net.connect`, `net.listen`, `net.dns`,
@@ -744,7 +760,7 @@ One row per thing the claims rest on and do not prove, in this order:
 | `llvm-path-extractor` | (with Drops.lean) the extractor from Program.ll to `D.FnCFG`, and that a function's graph is its A2 body's |
 | `llvm`, `linker`, `os`, `c-runtime` | the path from the IR to a running binary |
 | `drf-sc` | (a threaded program) the C11 / LLVM memory model's DRF-SC guarantee, for `M.race` |
-| `caps-table`, `caps-attribution`, `caps-binary` | (`N.cap` claimed) the capability table, the core IR's calls as what a function does, and the binary doing only what its model does |
+| `caps-table`, `caps-attribution`, `caps-binary` | (`N.cap` claimed) the capability table and the machine's resources not running out, the core IR's calls as what a function does, and the binary doing only what its model does |
 | `unsafe-report` | `M.unsafe` is what `nurlc --unsafe-report` says |
 | `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it; a premise of the M claims and `N.cap` |
 | `assumed-fn:<name>` | (a conditional certificate) one row per assumed function, with its obligations |

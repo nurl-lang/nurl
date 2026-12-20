@@ -273,17 +273,19 @@ $ `coreir.nu`
     ^ F
 }
 
-// stdlib/caps.tsv: `symbol<TAB>class<TAB>note` lines, `#` comments, one of
-// them `# table-version 2`. A
-// symbol ending in `*` is a prefix (a family of the compiler's own
-// built-ins). A row whose class is not one of CAPS_CLASSES is an error.
+// stdlib/caps.tsv: `symbol<TAB>classes<TAB>note` lines, `#` comments, one of
+// them `# table-version 3`. The classes are one class or several joined by
+// `+` (`fs.read+panic`). A symbol ending in `*` is a prefix (a family of the
+// compiler's own built-ins). A class that is not one of CAPS_CLASSES is an
+// error.
 @ cert_caps_table String text → !( Vec CapRow ) String {
     : ( Vec CapRow ) out ( vec_new [CapRow] )
-    // (its version: 2 has `fd.std`; a table from before classed a
-    // descriptor taken by its number `fd`, and a claim made with it said
-    // "never" of the standard streams, AGORA-1068)
-    ? ! ( nc_contains_line ( string_data text ) `# table-version 2` ) {
-        ^ @ !( Vec CapRow ) String { F ( string_from `caps.tsv: no "# table-version 2" line: a table from before fd.std (AGORA-1068); use the standard library this nurl-cert is built with` ) }
+    // (its version: 3 gives a function every class it has, `panic` beside
+    // its main one where it may stop with an error; a table from before
+    // gave one class, and a claim made with it said "never" of `panic`.
+    // 2 added `fd.std`.)
+    ? ! ( nc_contains_line ( string_data text ) `# table-version 3` ) {
+        ^ @ !( Vec CapRow ) String { F ( string_from `caps.tsv: no "# table-version 3" line: a table from before a row could carry several classes (a function that may stop with an error had no panic); use the standard library this nurl-cert is built with` ) }
     } {}
     : ( Vec String ) cs ( string_split ( string_from CAPS_CLASSES ) ` ` )
     : ( Vec String ) ls ( nc_lines ( string_data text ) )
@@ -300,13 +302,20 @@ $ `coreir.nu`
             } {}
             : String sym ( string_clone ( vec_at [String] f 0 ) )
             : String cls ( string_clone ( vec_at [String] f 1 ) )
-            ? ! ( __cp_in cls cs ) {
-                : String e ( string_from `caps.tsv: an unknown class ` )
-                ( string_push_str e ( string_data cls ) )
-                ( string_push_str e ` for ` )
-                ( string_push_str e ( string_data sym ) )
-                ^ @ !( Vec CapRow ) String { F e }
-            } {}
+            : ( Vec String ) ps ( string_split ( string_clone cls ) `+` )
+            : i np ( vec_len [String] ps )
+            : ~ i pj 0
+            ~ < pj np {
+                : String one ( string_clone ( vec_at [String] ps pj ) )
+                ? ! ( __cp_in one cs ) {
+                    : String e ( string_from `caps.tsv: an unknown class ` )
+                    ( string_push_str e ( string_data one ) )
+                    ( string_push_str e ` for ` )
+                    ( string_push_str e ( string_data sym ) )
+                    ^ @ !( Vec CapRow ) String { F e }
+                } {}
+                = pj + pj 1
+            }
             ( vec_push [CapRow] out @ CapRow { sym cls } )
         }
         = k + k 1
@@ -314,8 +323,9 @@ $ `coreir.nu`
     ^ @ !( Vec CapRow ) String { T out }
 }
 
-// The class of runtime function `sym`: its row, else the longest prefix
-// row that covers it, else `ffi.unknown`.
+// The classes of runtime function `sym` (one, or several joined by `+`):
+// its row's, else the longest prefix row's that covers it, else
+// `ffi.unknown`.
 @ cert_caps_class_of ( Vec CapRow ) tab s sym → String {
     : String x ( string_from sym )
     : i n ( vec_len [CapRow] tab )
@@ -817,6 +827,24 @@ $ `coreir.nu`
     ? ! ( __cp_in x v ) { ( vec_push [String] v x ) } {}
 }
 
+// Add each class of a table row's `classes` (one, or several joined by
+// `+`) to `v`.
+@ __cp_add_classes ( Vec String ) v String classes → v {
+    : ( Vec String ) ps ( string_split classes `+` )
+    : i n ( vec_len [String] ps )
+    : ~ i k 0
+    ~ < k n {
+        ( __cp_add_s v ( string_clone ( vec_at [String] ps k ) ) )
+        = k + k 1
+    }
+}
+
+// Is class `c` one of a table row's `classes`?
+@ __cp_has_class String classes s c → b {
+    : ( Vec String ) ps ( string_split classes `+` )
+    ^ ( __cp_in ( string_from c ) ps )
+}
+
 // One function's direct edges: the functions it calls (or whose closure it
 // makes, or, through a `dyn` call, every impl of the method), and the
 // runtime functions it calls, each with the line of the call; and `panic`
@@ -913,7 +941,7 @@ $ `coreir.nu`
                         ( vec_push [String] ccls ( cert_caps_class_of tab ( string_data c ) ) )
                         ( __cp_mset cidx ( string_clone c ) ci )
                     } {}
-                    ( __cp_add_s mine ( string_clone ( vec_at [String] ccls ci ) ) )
+                    ( __cp_add_classes mine ( string_clone ( vec_at [String] ccls ci ) ) )
                     ( vec_push [String] ss c )
                     ( vec_push [i] sl ln )
                 }
@@ -1056,7 +1084,7 @@ $ `coreir.nu`
             : ~ i j 0
             ~ & < j nsy ! put {
                 : String sy ( string_clone ( vec_at [String] . e syms j ) )
-                ? ( string_eq ( cert_caps_class_of tab ( string_data sy ) ) want ) {
+                ? ( __cp_has_class ( cert_caps_class_of tab ( string_data sy ) ) ( string_data want ) ) {
                     ( vec_push [String] chain ( __cp_step sy ( vec_at [String] . ir files found ) ( vec_at [i] . e slines j ) ) )
                     = put T
                 } {}
@@ -1120,8 +1148,8 @@ $ `manifest.nu`
 
 // The ledger rows N.cap adds (certify's ledger, after the common rows).
 @ cert_caps_rows Json L → v {
-    ( json_arr_push L ( mj_row `caps-table` `the capability table: the class of each runtime function the program's calls reach (stdlib/caps.tsv, copied into the bundle as caps.tsv)`
-    `the claim's classes are the table's word for what each runtime function does; nothing proves that the C runtime or the operating system does only that (a policy the platform enforces is the remedy, AGORA-1025)`
+    ( json_arr_push L ( mj_row `caps-table` `the capability table: the classes of each runtime function the program's calls reach (stdlib/caps.tsv, copied into the bundle as caps.tsv); and the machine's resources not running out: a failed allocation, or the panic journal's 64-bit sequence, stops any program with an error, which no class counts`
+    `the claim's classes are the table's word for what each runtime function does; nothing proves that the C runtime or the operating system does only that (a policy the platform enforces is the remedy, AGORA-1025); tools/check_caps_stops.py checks that every runtime function whose call graph reaches a stop other than exhaustion has panic`
     `stdlib/caps.tsv` `the NURL project (reviewed with the runtime)` `N.cap` ) )
     ( json_arr_push L ( mj_row `caps-attribution` `the core IR's calls as what a function does: the term has no events (the library's calls are A2's constructs), so each function's classes are read off its calls in the core IR, through the library's bodies, down to the runtime's functions`
     `Cert.n_cap proves which functions can run; that each does only what its calls in the core IR reach is the core IR's reading (nurlc --emit-core), checked again by verify, not a theorem`

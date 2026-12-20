@@ -790,6 +790,15 @@ jobs:
         # `ffi.unknown`; the row goes in with the declaration.
         run: ./tools/check_caps_table.sh
 
+      - name: every runtime function that can stop with an error is classed panic
+        # A row's classes are what the function does; one that also stops
+        # the process when something fails (a file it cannot open, a lock
+        # already held) has panic beside its main class, or a claim says
+        # "never" of it. clang compiles the runtime to LLVM IR and the
+        # call graph decides; the machine's resources running out (a
+        # failed allocation) is N.cap's stated premise, not a class.
+        run: python3 tools/check_caps_stops.py
+
       - name: errno is re-derived on every access (fiber migration)
         # A fiber resumes on any worker thread; errno's `const` accessor
         # lets the optimiser reuse one thread's errno address across a
