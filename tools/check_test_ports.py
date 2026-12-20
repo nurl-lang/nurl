@@ -41,6 +41,7 @@ Exit 0 when every fixed port belongs to one file and every bind's port is
 read; 1 with the clashes and the unread binds.
 """
 import os
+import posixpath
 import re
 import sys
 
@@ -156,13 +157,20 @@ def declared_types(toks):
 
 
 def import_path(rel, importer):
-    """The file `$ `rel`` names, as nurlc finds it: beside the importing
-    file, then from the working directory (the repository root, where the
-    corpus runs), then under the standard library's root (the same root);
-    each again with `.nu` appended. None when there is none."""
+    """The file `$ `rel`` names, as nurlc finds it. A path that names the
+    library (`stdlib/…` once `\\`, `.` and `..` are resolved) is looked for
+    in the library's root alone (the repository root), never beside the
+    importer. Any other: beside the importing file, then from the working
+    directory (the repository root, where the corpus runs), then under the
+    library's root (the same root). Each again with `.nu` appended. None
+    when there is none."""
+    norm = posixpath.normpath(rel.replace("\\", "/"))
+    lib = norm == "stdlib" or norm.startswith("stdlib/")
+    if lib:
+        rel = norm
     tries = [rel] if rel.endswith(".nu") else [rel, rel + ".nu"]
     for r in tries:
-        for base in (os.path.dirname(importer), ROOT):
+        for base in ((ROOT,) if lib else (os.path.dirname(importer), ROOT)):
             cand = os.path.join(base, r)
             if os.path.isfile(cand):
                 return os.path.normpath(cand)

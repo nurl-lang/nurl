@@ -37,6 +37,7 @@ def run(files, root_files=None):
     if root_files is not None:
         with tempfile.TemporaryDirectory() as r:
             for name, text in root_files.items():
+                os.makedirs(os.path.dirname(os.path.join(r, name)), exist_ok=True)
                 with open(os.path.join(r, name), "w", encoding="utf-8") as f:
                     f.write(text)
             saved, ctp.ROOT = ctp.ROOT, r
@@ -46,6 +47,7 @@ def run(files, root_files=None):
                 ctp.ROOT = saved
     with tempfile.TemporaryDirectory() as d:
         for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
             with open(os.path.join(d, name), "w", encoding="utf-8") as f:
                 f.write(text)
         out = io.StringIO()
@@ -363,6 +365,16 @@ class TestPorts(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("tcp port 18971", out)
         self.assertIn("tcp port 18972", out)
+
+    def test_a_library_import_is_found_in_the_library_alone(self):
+        # (a sibling stdlib/ is never the library: its PortCell is not seen,
+        # so `: ~ PortCell port …` binds no local, the write reaches the
+        # global, and its bind is unread)
+        a = self.SHADOW.format("stdlib/port_types.nu", 18973)
+        rc, out = run({"a.nu": a, "stdlib/port_types.nu": ": PortCell { i v }\n"},
+                      root_files={"stdlib/port_types.nu": ": OtherCell { i v }\n"})
+        self.assertEqual(rc, 1)
+        self.assertIn("a.nu:4: the port of this tcp bind cannot be read", out)
 
 
 if __name__ == "__main__":
