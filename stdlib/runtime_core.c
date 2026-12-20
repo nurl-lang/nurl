@@ -2700,9 +2700,16 @@ static const char *nurl__source_text(char *buf, size_t len, const char *name) {
             name, (unsigned long long)line, (unsigned long long)(col + 1));
     /* The line up to the NUL, a tab as one space (as the compiler quotes a
      * line) and a stray carriage return too (on a terminal it would send
-     * the cursor back), so the caret under byte `col` stands under it. */
-    for (size_t k = ls; k < at; k++) fputc(buf[k] == '\t' || buf[k] == '\r' ? ' ' : buf[k], stderr);
-    fprintf(stderr, "\n%*s^\n", (int)col, "");
+     * the cursor back); the caret stands under the NUL after one space per
+     * character shown, a UTF-8 sequence one (its continuation bytes,
+     * 10xxxxxx, add none), while the column reported counts bytes. */
+    size_t cells = 0;
+    for (size_t k = ls; k < at; k++) {
+        unsigned char b = (unsigned char)buf[k];
+        fputc(b == '\t' || b == '\r' ? ' ' : b, stderr);
+        if ((b & 0xC0) != 0x80) cells++;
+    }
+    fprintf(stderr, "\n%*s^\n", (int)cells, "");
     exit(1);
 }
 

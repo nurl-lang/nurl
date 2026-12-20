@@ -64,6 +64,12 @@ expect "a NUL after a stray carriage return is refused" 1 "cr.nu:2:8: error: a N
 if [ "$(sed -n 2p err)" = "  ^ 0  " ]; then ok "a stray carriage return in the quoted line is one space"
 else bad "a stray carriage return in the quoted line is one space" "$(sed -n 2p err | od -c | head -2 | tr '\n' ' ')"; fi
 
+printf '@ main → i {\n  \303\251 \0x\n}\n' > utf8.nu
+"$NURLC" --check utf8.nu > /dev/null 2> err; rc=$?
+expect "a NUL after UTF-8 text is refused at its byte column" 1 "utf8.nu:2:6: error: a NUL byte"
+if [ "$(sed -n 3p err)" = "    ^" ]; then ok "the caret after UTF-8 text stands under the NUL"
+else bad "the caret after UTF-8 text stands under the NUL" "$(sed -n 3p err | od -c | head -1)"; fi
+
 "$NURLC" --check imports.nu > /dev/null 2> err; rc=$?
 expect "a NUL in an imported file is refused" 1 "nul.nu:2:9: error: a NUL byte"
 
