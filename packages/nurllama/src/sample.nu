@@ -207,7 +207,9 @@ $ `model.nu`
         = j + j 1
     }
     ? > k 0 { ^ ( __sm_finish c mx rng topp & > topp 0.0 < topp 1.0 ) } {}
-    // (no candidate: a row of NaN logits — the host path would keep its
-    // first topk ids and never fire the draw, landing on id 0)
+    // (no candidate: a row of NaN logits. The host path keeps its first topk
+    // ids, fires the draw — one rng_u01 — and lands on id 0; consume the same
+    // one draw so the rng state stays aligned with the host path)
+    : f _r ( rng_u01 rng )
     ^ 0
 }

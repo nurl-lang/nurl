@@ -7617,9 +7617,14 @@ $ `stdlib/core/slice.nu`
         ? . m prof_on { = . m prof_out_ns + . m prof_out_ns - ( __lm_prof_now m ) _po } {}
     } {}
     ? == logits_mode 4 {
-        = . m topk_k . m topk_req
         : b _d1 ( gk_dbuf_download_i . m kit ( gk_buf_view . m topk_id_d 0 * count . m topk_req ) . m topk_id_v )
         : b _d2 ( gk_dbuf_download_host . m kit ( gk_buf_view . m topk_val_d 0 * count . m topk_req ) . m topk_val_h )
+        ? & _d1 _d2 {
+            = . m topk_k . m topk_req
+        } {
+            = . m topk_k 0
+            ( __lm_fail `nurllama: the device failed to return a sampled step's top-k candidates` )
+        }
     } {}
 }
 
@@ -7667,6 +7672,22 @@ $ `stdlib/core/slice.nu`
         } {}
     } )
     ^ out
+}
+
+// Did the device flag window row `row` as holding a NaN logit (id -2 in its
+// first candidate slot)? The host path samples such a row itself: its
+// insertion run keeps NaN candidates in its own order, which the device's
+// skip-NaN pick does not reproduce.
+@ llm_topk_nan Llm h i row → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i k . m topk_k
+        ? > k 0 {
+            : i id0 ?? ( vec_get [i] . m topk_id_v * row k ) { T x → x F → -1 }
+            = r == id0 -2
+        } {}
+    } )
+    ^ r
 }
 
 // Greedy window eval: run the forward and reduce to (id, prob) per
@@ -7719,6 +7740,28 @@ $ `stdlib/core/slice.nu`
 }
 
 @ llm_logits Llm h → ( Vec f ) { ^ ( llm_logits_row h 0 ) }
+
+// The logits of window row `row` downloaded from the device — a mode-4
+// evaluation leaves the row on the device (llm_logits_row reads the host
+// buffer, which only modes 1–2 fill) — widened f32 → f64 exactly as
+// llm_logits_row widens them. For the host path a NaN row takes.
+@ llm_logits_row_dl Llm h i row → ( Vec f ) {
+    : ~ ( Vec f ) out ( vec_new [f] )
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i nv . m n_vocab
+        = out ( vec_zeroed [f] nv )
+        : GpuHost hb ( gpu_host_alloc * nv 4 )
+        : b ok ( gk_dbuf_download_host . m kit ( gk_buf_view . m logitsd * row nv nv ) hb )
+        ? ok {
+            : ( Slice f32 ) src ( gpu_host_f32 hb )
+            : ~ i k 0
+            ~ < k nv { ( vec_set [f] out k # f ( slice_at [f32] src k ) ) = k + k 1 }
+        } {
+            ( __lm_fail `nurllama: the device failed to return a NaN row's logits` )
+        }
+    } )
+    ^ out
+}
 
 // The largest chunk a single llm_eval_n call may take.
 @ llm_chunk → i { ^ LM_CHUNK }

@@ -4615,7 +4615,10 @@ if (tid == 0) {
 // by (logit desc, id asc), so the next pick is the best logit strictly after
 // the last picked one in that order: a threshold filter, no exclusion list.
 // `out_id` / `out_val` hold count·k pairs, row-major; a row that runs out of
-// candidates writes id -1 from that pick on (NaN logits are never picked).
+// candidates writes id -1 from that pick on. A row holding a NaN logit writes
+// id -2 in its first slot instead: the host's insertion run keeps NaN
+// candidates in its own order, which this skip-NaN pick does not reproduce,
+// so the host samples such a row itself (llm_topk_nan, spec.nu's branches).
 @ lk_topk GpuKit kit b warp GkBuf logits GkBuf out_id GkBuf out_val i vocab i count i k inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `logits` logits ) ( gk_call_dev c `out_id` out_id ) ( gk_call_dev c `out_val` out_val )
@@ -4627,6 +4630,7 @@ if (tid == 0) {
         // the next pick's threshold, broadcast through shared memory.
         ^ ( _lk_rec kit c `nl_topk_b` `SHARED_F(smx, 32);
 SHARED_L(sarg, 32);
+SHARED_L(snan, 32);
 SHARED_F(slastv, 1);
 SHARED_L(slastid, 1);
 long long row = bid;
@@ -4635,12 +4639,13 @@ long long wv = tid >> 5;
 long long lg = row * vocab;
 float lastv = 0.0f;
 long long lastid = -1;
+int saw = 0;
 for (long long pick = 0; pick < k; pick++) {
     float mx = 0.0f;
     long long arg = -1;
     for (long long v = tid; v < vocab; v += 1024) {
         float xv = LD(logits, lg + v);
-        if (!isnan(xv)) {
+        if (isnan(xv)) { saw = 1; } else {
             if (pick == 0 || (lastid >= 0 && (xv < lastv || (xv == lastv && v > lastid)))) {
                 if (arg < 0 || xv > mx || (xv == mx && v < arg)) {
                     mx = xv;
@@ -4652,30 +4657,36 @@ for (long long pick = 0; pick < k; pick++) {
     for (int off = 16; off > 0; off >>= 1) {
         float omx = SHFL_XOR(mx, off);
         long long oarg = SHFL_XOR(arg, off);
+        int osaw = SHFL_XOR(saw, off);
         if (oarg >= 0 && (arg < 0 || omx > mx || (omx == mx && oarg < arg))) {
             mx = omx;
             arg = oarg;
         }
+        saw |= osaw;
     }
     if (lane == 0) {
         ST(smx, wv, mx);
         ST(sarg, wv, arg);
+        ST(snan, wv, saw);
     }
     SYNC();
     if (wv == 0) {
         mx = LD(smx, lane);
         arg = LD(sarg, lane);
+        saw = (int)LD(snan, lane);
     }
     for (int off = 16; off > 0; off >>= 1) {
         float omx = SHFL_XOR(mx, off);
         long long oarg = SHFL_XOR(arg, off);
+        int osaw = SHFL_XOR(saw, off);
         if (oarg >= 0 && (arg < 0 || omx > mx || (omx == mx && oarg < arg))) {
             mx = omx;
             arg = oarg;
         }
+        saw |= osaw;
     }
     if (tid == 0) {
-        ST(out_id, row * k + pick, arg);
+        ST(out_id, row * k + pick, (pick == 0 && saw) ? -2 : arg);
         ST(out_val, row * k + pick, mx);
         ST(slastv, 0, mx);
         ST(slastid, 0, arg);
@@ -4690,12 +4701,13 @@ for (long long pick = 0; pick < k; pick++) {
     long long lg = gid * vocab;
     float lastv = 0.0f;
     long long lastid = -1;
+    int saw = 0;
     for (long long pick = 0; pick < k; pick++) {
         float mx = 0.0f;
         long long arg = -1;
         for (long long v = 0; v < vocab; v++) {
             float xv = LD(logits, lg + v);
-            if (!isnan(xv)) {
+            if (isnan(xv)) { saw = 1; } else {
                 if (pick == 0 || (lastid >= 0 && (xv < lastv || (xv == lastv && v > lastid)))) {
                     if (arg < 0 || xv > mx || (xv == mx && v < arg)) {
                         mx = xv;
@@ -4704,7 +4716,7 @@ for (long long pick = 0; pick < k; pick++) {
                 }
             }
         }
-        ST(out_id, gid * k + pick, arg);
+        ST(out_id, gid * k + pick, (pick == 0 && saw) ? -2 : arg);
         ST(out_val, gid * k + pick, mx);
         lastv = mx;
         lastid = arg;

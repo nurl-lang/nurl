@@ -58,6 +58,22 @@ Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
   cache's hit rate dominates that model's decode (a cold expert cache costs
   more per token than the old host rescan did).
 
+### Fixed (review)
+
+- A row holding a NaN logit is flagged by the device pick (id -2 in its
+  first candidate slot, `llm_topk_nan`) and sampled on the host path
+  (`llm_logits_row_dl` downloads the row): the host's insertion run keeps
+  NaN candidates in an order the device's skip-NaN pick does not
+  reproduce. Covered by tests/topk_test.nu on both backends.
+- `llm_eval_topk`'s epilogue checks both candidate downloads and publishes
+  `topk_k` only when both succeed (`__lm_fail` otherwise), so a failed
+  transfer can no longer pair fresh ids with stale logits.
+- The empty-candidate fallback in `sample_topk_row` consumes the one
+  `rng_u01` the host's draw would, keeping the rng state aligned.
+- The mode-4 guard keeps temperatures outside [2e-270, 2e278] on the host
+  path: there, dividing an f32 logit by temp in f64 can overflow to ±inf
+  or underflow to 0, tying logits the raw order separates.
+
 ## [0.41.1] — 2026-12-18
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
