@@ -11978,15 +11978,16 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 // for a clash detected only after the statement's operands were consumed —
 // e.g. a bind/assign initializer type mismatch, where the lexer has already
 // advanced to the next statement and `die lex` would blame the wrong line.
-// No caret/source-line echo (the anchor's line text isn't retained), but the
-// `file:line:col: msg` prefix points at the real culprit. `lex` supplies the
-// filename only.
+// The line is re-read from the lexer's source, so the echo and caret have
+// the same shape as every other diagnostic (and __diag_echo prints the
+// instantiation notes). `lex` supplies the file.
 @ die_stmt i lex s msg → v {
-    : s loc ( nurl_str_cat ( nurl_lex_filename lex )
-    ( nurl_str_cat `:` ( nurl_str_cat ( nurl_str_int g_stmt_line )
-    ( nurl_str_cat `:` ( nurl_str_int g_stmt_col ) ) ) ) )
-    ( nurl_eprintln ( nurl_str_cat3 loc `: error: ` ( nurl_str_cat msg g_diag_ctx ) ) )
-    ( __diag_notes_print )
+    ? > g_stmt_line 0
+    { ( __diag_pos_emit `error` ( nurl_lex_filename lex ) g_stmt_line g_stmt_col ( nurl_lex_line_text_at lex g_stmt_line ) msg ) }
+    {
+        ( nurl_eprintln ( nurl_str_cat3 ( nurl_lex_filename lex ) `: error: ` ( nurl_str_cat msg g_diag_ctx ) ) )
+        ( __diag_notes_print )
+    }
     ( __diag_abort )
 }
 

@@ -905,6 +905,12 @@ unsafe @ rl_allow s key i limit → b {
     : ~ i k + from 3
     ~ & < k n != ( slice_byte mv k ) 96 { = k + k 1 }
     ? | >= k n == k + from 3 { ^ - 0 1 } {}
+    // The line ends the message (nurlc writes it last): a cue and a '$'
+    // line inside other text, such as source the quote diagnostic echoes,
+    // are no fix.
+    : ~ i t + k 1
+    ~ & < t n | == ( slice_byte mv t ) 32 == ( slice_byte mv t ) 13 { = t + t 1 }
+    ? < t n { ^ - 0 1 } {}
     ^ + k 1
 }
 
