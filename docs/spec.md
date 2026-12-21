@@ -125,6 +125,8 @@ sequences are recognised: `\n` (LF), `\t` (HT), `\r` (CR), `\\`
 (backslash). Any other `\X` pair passes through verbatim (`\d` stays as
 the two bytes `\` `d`, convenient for regex source). The backtick
 itself cannot be escaped — strings cannot contain a literal backtick.
+A double quote (`"`) or single quote (`'`) is not a string delimiter
+and has no meaning of its own: the compiler refuses it at the quote.
 
 **Boolean literal:** `T` for true, `F` for false. `T` also serves as the
 conventional type-variable name in generics; disambiguation is
@@ -1833,6 +1835,15 @@ operand's width and must fit it (`+ 300 u8val` is rejected, not
 wrapped); a bool operand combined with an integer literal **widens**
 (`+ 10 flag` is 10 or 11 — `zext`, the binding law); an `f32` operand
 combined with a float literal widens to `f` (`fpext`, lossless).
+
+Arithmetic, shift and bitwise operators take numbers, never addresses:
+two pointer or string operands are a compile error (join text with
+`nurl_str_cat` for `s` or `string_concat` for `String`). Two bools
+combine only with `&`, `|`, `^^` and equality; arithmetic, shifts and
+ordering on two bools are a compile error. Ordering two strings is a
+compile error too, because it would compare their addresses: compare
+text with `nurl_str_cmp`, or order the addresses explicitly with
+`# i`. Two typed pointers (`*T`) may be ordered.
 
 For an n-ary chain write n-1 operators:
 
