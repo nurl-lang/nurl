@@ -29,7 +29,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CUE = "add this line at the top of the file:  "
 # The same shape nurlapi's __diag_import_end accepts.
 FIX = re.compile(re.escape(CUE) + r"(\$ `[^`]+`)")
-LOC = re.compile(r"^(\S+?\.nu):(\d+)(?::(\d+))?: error: (.*)$")
+# (a path may hold spaces: nurlc prints the file name as it was given)
+LOC = re.compile(r"^(.+?\.nu):(\d+)(?::(\d+))?: error: (.*)$")
 
 
 def _probe_blocked(stderr, probe):

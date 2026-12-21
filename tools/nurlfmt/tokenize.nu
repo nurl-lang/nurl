@@ -197,9 +197,11 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                 //    string).
                 //    A double or single quote is no NURL syntax: nurlc refuses
                 //    it and quotes the text as a backtick string. The quoted
-                //    run (to its closing quote on the line, or else to the
-                //    next whitespace or backtick) is one verbatim word, so formatting
-                //    leaves `"hello"` as written instead of `" hello "`.
+                //    run (to its closing quote, whitespace or a backtick,
+                //    whichever comes first) is one verbatim word, and a word
+                //    takes a quote that ends it (step 5), so formatting leaves
+                //    `"hello"` and `"hello world"` as written instead of
+                //    `" hello "`.
                 ? | | == c 96 == c 34 == c 39 {
                     : ~ i j + i 1
                     : ~ b done F
@@ -207,17 +209,13 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                     ? != c 96 {
                         = kind TT_FMT_IDENT
                         = done T
-                        : ~ i k + i 1
-                        ~ & < k n & != ( slice_byte sv k ) c != ( slice_byte sv k ) 10 {
-                            = k + k 1
-                        }
-                        ? & < k n == ( slice_byte sv k ) c {
-                            = j + k 1
-                        } {
-                            // (a backtick is left to the string scanner)
-                            ~ & & < j n ! ( __fmt_is_space ( slice_byte sv j ) ) != ( slice_byte sv j ) 96 {
-                                = j + j 1
-                            }
+                        // (never across whitespace, so joining lines cannot
+                        // pair it with a later quote; a backtick is left to
+                        // the string scanner)
+                        : ~ b open T
+                        ~ & & open < j n & ! ( __fmt_is_space ( slice_byte sv j ) ) != ( slice_byte sv j ) 96 {
+                            ? == ( slice_byte sv j ) c { = open F } {}
+                            = j + j 1
                         }
                     } {}
                     ~ ! done {
@@ -315,6 +313,11 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                 ~ & < j n ( fmt_is_ident_cont ( slice_byte sv j ) ) {
                                     = j + j 1
                                 }
+                            }
+                            // A quote right after a word closes a quoted run
+                            // (`"hello world"`): it stays on the word.
+                            ~ & < j n | == ( slice_byte sv j ) 34 == ( slice_byte sv j ) 39 {
+                                = j + j 1
                             }
                             ( __fmt_emit toks buf src i j TT_FMT_IDENT nl_acc )
                             = nl_acc 0

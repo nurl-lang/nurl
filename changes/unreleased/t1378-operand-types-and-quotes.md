@@ -53,5 +53,6 @@
 - **nurlfmt keeps a double- or single-quoted run as written** (AGORA-1378).
   `( nurl_println "hello" )` was formatted to `" hello "`, which made the
   source worse and padded the text nurlc offers between backticks. The
-  formatter now treats a quoted run (to its closing quote on the line, or
-  else to the next whitespace or backtick) as one word.
+  formatter now treats a quoted run (to its closing quote, whitespace or a
+  backtick) as one word, and a quote right after a word stays on it, so
+  `"hello world"` is kept too.
