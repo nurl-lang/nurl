@@ -46,28 +46,48 @@ fi
 [[ -f "$ROOT/stdlib/runtime.o" ]] || { echo "ERROR: stdlib/runtime.o missing — run ./build.sh first" >&2; exit 1; }
 [[ -f "$ROOT/nurl.sh" ]]       || { echo "ERROR: nurl.sh missing" >&2; exit 1; }
 
-if [[ -d "$PREFIX" && "$(cd "$PREFIX" && pwd -P)" == "$(cd "$ROOT" && pwd -P)" ]]; then
+# The same directory by identity (-ef), not by path text: a symlink, `..`
+# or CDPATH cannot make the source tree look like another directory.
+if [[ -e "$PREFIX" && "$PREFIX" -ef "$ROOT" ]]; then
     echo "ERROR: NURL_HOME is this source tree — install to another directory" >&2; exit 1
 fi
 
-echo "Installing NURL toolchain → $PREFIX"
-# The prefix holds exactly what this build ships. The directories the
-# installer owns are replaced, never overlaid: a file an earlier install left
+# The installer owns build/, stdlib/, docs/ and zig/ in the prefix. A
+# reinstall replaces them, never overlays them: a file an earlier install left
 # there (a runtime object this build did not produce, say) would otherwise be
-# linked with this compiler.
-rm -rf "$PREFIX/build" "$PREFIX/stdlib" "$PREFIX/docs"
-mkdir -p "$PREFIX/bin" "$PREFIX/build" "$PREFIX/stdlib"
+# linked with this compiler. They are replaced only in a prefix that already
+# holds a NURL install, or where they do not exist yet, so a directory no
+# NURL install made is never removed.
+OWNED=(build stdlib docs zig)
+if ! [[ -x "$PREFIX/build/nurlc" && -f "$PREFIX/nurl.sh" ]]; then
+    for d in "${OWNED[@]}"; do
+        if [[ -e "$PREFIX/$d" || -L "$PREFIX/$d" ]]; then
+            echo "ERROR: $PREFIX/$d exists, but $PREFIX holds no NURL install — choose an empty directory or an earlier NURL prefix" >&2
+            exit 1
+        fi
+    done
+fi
+
+echo "Installing NURL toolchain → $PREFIX"
+# The new tree is staged beside the installed one and swapped in by rename
+# once every copy has succeeded, so a failed or interrupted install leaves
+# the installed toolchain as it was.
+STAGE="$PREFIX/.install-new"
+RETIRED="$PREFIX/.install-old"
+rm -rf "$STAGE" "$RETIRED"
+mkdir -p "$PREFIX/bin" "$STAGE/build" "$STAGE/stdlib" "$STAGE/docs"
+trap 'rm -rf "$STAGE"; echo "ERROR: copying the new toolchain into $STAGE failed — the installed toolchain is unchanged" >&2' EXIT
 
 # Compiler + package manager.
-install -m755 "$ROOT/build/nurlc"   "$PREFIX/build/nurlc"
-install -m755 "$ROOT/build/nurlpkg" "$PREFIX/build/nurlpkg"
+install -m755 "$ROOT/build/nurlc"   "$STAGE/build/nurlc"
+install -m755 "$ROOT/build/nurlpkg" "$STAGE/build/nurlpkg"
 
 # Formatter. build.sh builds nurlfmt best-effort, so install it when present
 # (a box where it didn't build still gets the rest of the toolchain). Without
 # it, `nurlfmt` and the nurl-mcp `nurl_fmt` tool are unavailable.
 HAVE_NURLFMT=0
 if [[ -x "$ROOT/build/nurlfmt" ]]; then
-    install -m755 "$ROOT/build/nurlfmt" "$PREFIX/build/nurlfmt"
+    install -m755 "$ROOT/build/nurlfmt" "$STAGE/build/nurlfmt"
     HAVE_NURLFMT=1
 else
     echo "Note: build/nurlfmt absent — skipping (run ./build.sh to build it; nurl_fmt tooling will be unavailable)."
@@ -76,25 +96,22 @@ fi
 # Stdlib tree — including runtime.o, the runtime.<feature> link sentinels
 # nurl.sh consults, and any canvas.o. Copy the whole directory so the
 # installed driver links exactly like the in-tree one.
-cp -a "$ROOT/stdlib/." "$PREFIX/stdlib/"
+cp -a "$ROOT/stdlib/." "$STAGE/stdlib/"
 
 # Documentation tree — MEMORY.md, CRYPTO.md, spec.md, … This is what the
 # nurl-mcp `nurl_docs` tool serves ($NURL_STDLIB/docs, i.e. right here),
 # so an agent driving the installed toolchain can read how ownership,
 # crypto or async actually behave instead of inferring it from
 # signatures. Text only; a few hundred KB.
-mkdir -p "$PREFIX/docs"
-cp -a "$ROOT/docs/." "$PREFIX/docs/"
+mkdir -p "$STAGE/docs"
+cp -a "$ROOT/docs/." "$STAGE/docs/"
 # …and the mechanized proof's prose + probe table, which the docs cite as
 # ../formal/: nurl_docs serves them as formal/<file>. Inside docs/ so an
 # upgrade, which replaces docs/ wholesale, carries them too.
-mkdir -p "$PREFIX/docs/formal/corpus"
-cp -a "$ROOT"/formal/*.md "$PREFIX/docs/formal/"
+mkdir -p "$STAGE/docs/formal/corpus"
+cp -a "$ROOT"/formal/*.md "$STAGE/docs/formal/"
 # (The probe table is generated from the probes, not committed: Agora #307.)
-sh "$ROOT/tools/fuzz/holes/map.sh" --write "$PREFIX/docs/formal/corpus/map.tsv"
-
-# Build driver (resolves build/nurlc + stdlib/runtime.o relative to itself).
-install -m755 "$ROOT/nurl.sh" "$PREFIX/nurl.sh"
+sh "$ROOT/tools/fuzz/holes/map.sh" --write "$STAGE/docs/formal/corpus/map.tsv"
 
 # ── Bundled installer — this is what `nurl upgrade` runs ───────────────
 # Shipping it means an in-place upgrade executes the script that came WITH
@@ -121,16 +138,28 @@ fi
 ZIG_SRC="${NURL_BUNDLE_ZIG:-$ROOT/vendor/zig}"
 if [[ -x "$ZIG_SRC/zig" ]]; then
     echo "Bundling zig backend from $ZIG_SRC"
-    rm -rf "$PREFIX/zig"
-    mkdir -p "$PREFIX/zig"
-    cp -a "$ZIG_SRC/." "$PREFIX/zig/"
-    chmod +x "$PREFIX/zig/zig"
+    mkdir -p "$STAGE/zig"
+    cp -a "$ZIG_SRC/." "$STAGE/zig/"
+    chmod +x "$STAGE/zig/zig"
 else
     echo "Note: no bundled zig ($ZIG_SRC/zig absent) — the installed toolchain"
     echo "      will fall back to a system clang to build programs."
-    # (an earlier install's zig would pair with a runtime this build did not make)
-    rm -rf "$PREFIX/zig"
+    # (an earlier install's zig is retired below with the rest: it would
+    # pair with a runtime this build did not make)
 fi
+
+# Swap: retire each owned directory, then rename the staged one into place.
+trap - EXIT
+mkdir -p "$RETIRED"
+for d in "${OWNED[@]}"; do
+    if [[ -e "$PREFIX/$d" || -L "$PREFIX/$d" ]]; then mv "$PREFIX/$d" "$RETIRED/$d"; fi
+    if [[ -e "$STAGE/$d" ]]; then mv "$STAGE/$d" "$PREFIX/$d"; fi
+done
+# (rm -rf removes a retired symlink itself, never what it points at)
+rm -rf "$RETIRED" "$STAGE"
+
+# Build driver (resolves build/nurlc + stdlib/runtime.o relative to itself).
+install -m755 "$ROOT/nurl.sh" "$PREFIX/nurl.sh"
 
 # ── PATH shims (RELOCATABLE) ───────────────────────────────────────────
 # Each shim resolves the prefix from its OWN location at runtime, so the
