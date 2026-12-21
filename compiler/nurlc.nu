@@ -33971,7 +33971,13 @@ unsafe @ core_flush i syms → v {
     : ~ i re rs
     ~ & < re n ( __word_byte ( slice_byte lv re ) ) { = re + re 1 }
     ? | == ls le == rs re { ^ ( nurl_str_cat `` `` ) } {}
+    // (not when the left word is the name a statement is binding or
+    // assigning — ': i x + 1' is '+' one operand short, not 'x + 1')
+    : ~ i pe ls
+    ~ & > pe 0 == ( slice_byte lv - pe 1 ) 32 { = pe - pe 1 }
+    ? & > pe 0 == ( slice_byte lv - pe 1 ) 61 { ^ ( nurl_str_cat `` `` ) } {}
     : s l ( nurl_str_slice line ls - le ls )
+    ? & == g_open_bind_line g_open_op_line != 0 ( nurl_str_eq l g_open_bind_name ) { ^ ( nurl_str_cat `` `` ) } {}
     : s r ( nurl_str_slice line rs - re rs )
     ^ ( nurl_str_cat4 ( nurl_str_cat4 ` '` l ` ` sp ) ( nurl_str_cat4 ` ` r `' reads as infix; NURL is prefix: '` sp )
         ( nurl_str_cat4 ` ` l ` ` r ) `'.` )
@@ -34235,7 +34241,11 @@ unsafe @ gen_ident i lex i syms i cg → s {
             ( nurl_str_cat where __who )
             ` every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows.`
             ( nurl_str_cat ( __short_operator_infix lex ) ` See docs/LIMITATIONS.md -> Grammar.` ) ) ) }
-        { ( die lex ( nurl_str_cat3 `unexpected ` un ` where a value was required. Every NURL operator has FIXED arity and no closing bracket, so a missing operand swallows whatever follows — count the operands on the operator before this point. Calls need parentheses: '( f a b )', never 'f a b'.` ) ) } }
+        { : s __short2 ( __short_operator_lead lex )
+            : s __who2 ? == 0 ( nurl_str_len __short2 ) ` a prefix operator is short an argument:` __short2
+            ( die lex ( nurl_str_cat4 ( nurl_str_cat3 `unexpected ` un ` where a value was required —` ) __who2
+            ` every NURL operator has fixed arity and no closing bracket, so a missing operand swallows whatever follows; count the operands on the operator before this point. Calls need parentheses: '( f a b )', never 'f a b'.`
+            ( __short_operator_infix lex ) ) ) } }
 }
 
 // Is `v` an integer literal operand (`42`, `-7`)?

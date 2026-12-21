@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_binding_type_import_tail.nu:5:7: error: unknown type 'String' in a binding type — no struct or enum with this name is declared here. A binding is ': type name value'; 'a' after it names nothing in scope either, so the statement does not read as the inferred ': name value'. It is defined in stdlib/core/string.nu — add this line at the top of the file:  $ `stdlib/core/string.nu`
+    : String a ( string_from `foo` )
+      ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
