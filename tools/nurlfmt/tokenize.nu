@@ -79,6 +79,11 @@ unsafe @ fmt_tok_text FmtToks ts FmtTok t → s {
     ^ | | ( fmt_is_alpha c ) ( fmt_is_digit c ) == c 95
 }
 
+// Space, tab, CR or LF: where a token ends.
+@ __fmt_is_space i c → b {
+    ^ | | | == c 32 == c 9 == c 13 == c 10
+}
+
 // Whitelist of single-byte operator/punctuation chars from
 // grammar v1.8. Falls back to a best-effort single-byte OP token
 // for anything not in this list, so the formatter degrades
@@ -190,9 +195,30 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                 //    following byte CAN be the closing backtick (e.g. the
                 //    literal `\` on its own — backslash, then end of
                 //    string).
-                ? == c 96 {
+                //    A double or single quote is no NURL syntax: nurlc refuses
+                //    it and quotes the text as a backtick string. The quoted
+                //    run (to its closing quote on the line, or else to the
+                //    next whitespace) is one verbatim word, so formatting
+                //    leaves `"hello"` as written instead of `" hello "`.
+                ? | | == c 96 == c 34 == c 39 {
                     : ~ i j + i 1
                     : ~ b done F
+                    : ~ i kind TT_FMT_STR
+                    ? != c 96 {
+                        = kind TT_FMT_IDENT
+                        = done T
+                        : ~ i k + i 1
+                        ~ & < k n & != ( slice_byte sv k ) c != ( slice_byte sv k ) 10 {
+                            = k + k 1
+                        }
+                        ? & < k n == ( slice_byte sv k ) c {
+                            = j + k 1
+                        } {
+                            ~ & < j n ! ( __fmt_is_space ( slice_byte sv j ) ) {
+                                = j + j 1
+                            }
+                        }
+                    } {}
                     ~ ! done {
                         ? >= j n {
                             = done T
@@ -214,7 +240,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                 } }
                         }
                     }
-                    ( __fmt_emit toks buf src i j TT_FMT_STR nl_acc )
+                    ( __fmt_emit toks buf src i j kind nl_acc )
                     = nl_acc 0
                     = i j
                 } {
