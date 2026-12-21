@@ -33974,10 +33974,11 @@ unsafe @ core_flush i syms → v {
     ~ & < re n ( __word_byte ( slice_byte lv re ) ) { = re + re 1 }
     ? | == ls le == rs re { ^ ( nurl_str_cat `` `` ) } {}
     // (not when the left word is the name a statement is binding or
-    // assigning — ': i x + 1' is '+' one operand short, not 'x + 1')
+    // assigning — ': i x + 1' is '+' one operand short, not 'x + 1' — nor
+    // a call's callee: '( yes < n )' is '<' short inside a call)
     : ~ i pe ls
     ~ & > pe 0 == ( slice_byte lv - pe 1 ) 32 { = pe - pe 1 }
-    ? & > pe 0 == ( slice_byte lv - pe 1 ) 61 { ^ ( nurl_str_cat `` `` ) } {}
+    ? & > pe 0 | == ( slice_byte lv - pe 1 ) 61 == ( slice_byte lv - pe 1 ) 40 { ^ ( nurl_str_cat `` `` ) } {}
     : s l ( nurl_str_slice line ls - le ls )
     ? & == g_open_bind_line g_open_op_line != 0 ( nurl_str_eq l g_open_bind_name ) { ^ ( nurl_str_cat `` `` ) } {}
     : s r ( nurl_str_slice line rs - re rs )
