@@ -34595,6 +34595,23 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
         ? __strs ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
         ` Index a pointer with '. ptr idx', or convert explicitly with '# i expr'.` ) ) }
     {}
+    // Ordering two strings compares their addresses, never their text:
+    // `< a b` on two `s` ran clean and answered by where each happened to
+    // be allocated. (Two typed pointers keep address ordering — a range
+    // check `< p end` means what it says.)
+    ? & is_order & ( seq lt `i8*` ) ( seq rt `i8*` )
+    { ( die_pos lex __op_line __op_col
+        `ordering two strings compares their addresses, not their text — compare text with ( nurl_str_cmp a b ), which is negative, 0 or positive, or ( nurl_str_eq a b ) for equality (stdlib/core/string.nu). To order the addresses themselves, convert both with '# i expr'.` ) }
+    {}
+    // Arithmetic, shifts and ordering on two bools. `+ T T` emitted
+    // `add i1`, which wraps to F; a bool is T or F, not a number. The
+    // logical forms are '&' '|' '^^' and '!'; equality stays.
+    ? & & ( seq lt `i1` ) ( seq rt `i1` ) & ! | == tt TT_EQEQ == tt TT_NE != tt TT_CARETCARET
+    { : s __bsp ? is_order `an ordering operator` ( nurl_str_cat3 `'` ( __binop_spell tt ) `'` )
+        ( die_pos lex __op_line __op_col ( nurl_str_cat3
+        `operator ` __bsp
+        ` applied to two bools — a bool is T or F, not a number. Combine bools with '&' (and), '|' (or), '^^' (xor) and '!' (not), compare with '==' / '!=', or convert to a number with '# i expr'.` ) ) }
+    {}
     // AGGREGATE operands. An option/result/slice (`{ i1, i64 }`, from a
     // value-form `??`/`?` join) or a named struct BY VALUE reaching an
     // operator emitted `add i64 %n, %r6` with %r6 an aggregate —
@@ -34920,7 +34937,25 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
 }
 
 // ── Type-based dispatch for & and | ──────────────────────────────────
+// '&' / '|' whose left operand is neither a bool nor an integer: refused at
+// the operator, naming the operand's type. Only an operand whose type is
+// unknown points back at an earlier error.
+@ __logic_op_refuse i lex i line i col s op s lt → v {
+    ? | == 0 ( nurl_str_len lt ) ( seq lt `void` )
+    { ( die_pos lex line col ( nurl_str_cat3 `operator '` op
+        `' has a left operand with no type — usually an earlier error in this expression. Fix the first diagnostic and re-run.` ) ) }
+    {}
+    : s what ? ( seq op `&` ) `bools (logical AND) or integers (bitwise AND)` `bools (logical OR) or integers (bitwise OR)`
+    : s cure ? ( seq lt `i8*` )
+        ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
+        ` Compare to get a bool, or convert explicitly with '# i expr'.`
+    ( die_pos lex line col ( nurl_str_cat3 ( nurl_str_cat4 `operator '` op `' takes ` what )
+        ( nurl_str_cat3 `; its left operand is '` ( llvm_to_nurl lt ) `'.` ) cure ) )
+}
+
 @ gen_logical_or_bitwise_and i lex i syms i cg → s {
+    : i __op_line ( nurl_lex_line lex )
+    : i __op_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )
     // All operands of this n-ary `&` are values — forbid `^` across the
     // whole chain (lv here + the rest parsed by gen_logical_and /
@@ -34947,14 +34982,15 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
             ? == ( nurl_lex_type lex ) TT_AT
             { ( die lex `FFI declaration inside a function body — an '&' library import ('& <lib> @ name args → ret') is a top-level form; move it to the top of the file next to the '$' imports` ) }
             {}
-            : s msg ( nurl_str_cat `operator & requires matching types — got ` ( llvm_to_nurl lt ) )
-            ( die lex ( nurl_str_cat msg ` and unknown — the operands of '&' could not both be resolved, which usually means an earlier error in this expression. Fix the first diagnostic and re-run.` ) )
+            ( __logic_op_refuse lex __op_line __op_col `&` lt )
             ^ ( nurl_str_cat `error` `` )
         }
     }
 }
 
 @ gen_logical_or_bitwise_or i lex i syms i cg → s {
+    : i __op_line ( nurl_lex_line lex )
+    : i __op_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )
     // All operands of this n-ary `|` are values — see gen_logical_or_bitwise_and.
     = g_ret_forbidden 1
@@ -34969,8 +35005,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     { ^ ( gen_logical_or lv left_lbl lex syms cg ) }
     { ? > ( int_width lt ) 0
         { ^ ( gen_bitwise_binary lv lt lex syms cg TT_PIPE ) }
-        { : s msg ( nurl_str_cat `operator | requires matching types — got ` ( llvm_to_nurl lt ) )
-            ( die lex ( nurl_str_cat msg ` and unknown — the operands of '|' could not both be resolved, which usually means an earlier error in this expression. Fix the first diagnostic and re-run.` ) )
+        { ( __logic_op_refuse lex __op_line __op_col `|` lt )
             ^ ( nurl_str_cat `error` `` )
         }
     }
