@@ -1076,6 +1076,7 @@ generated from.
 | `g_fc_line` | :631 | `eng_check_fn`, `eng_stmt` | the line of the statement being run |
 | `g_fc_loophead` | :906 | `eng_check_fn` | …→ what holds at its head once its rounds settled + 1: the run that reports starts there (loop_head_memo) |
 | `g_fc_loopmemo` | :905 | `eng_check_fn` | (a loop, the state it was entered in, the loops walked around it) → the state it left + 1, for this run of … |
+| `g_fc_loopseen` | :916 | `eng_check_fn` | a loop met outside every loop's rounds → 1 once it was met in this run of the function (loop_memo_key) |
 | `g_fc_loops` | :869 | `eng_check_fn` | the loops being run, two vectors each: the states at its `break`s, and at its `continue`s |
 | `g_fc_moved_own` | :679 | `eng_check_fn`, `move_out`, `stmt_assign` |  |
 | `g_fc_moved_vid` | :678 | `closure_takes_over`, `eng_apply_call_do`, `eng_check_fn`, `eng_reroot` +5 | the last value moved that holds views of its own parts: the binding, and those loans (a set) |
