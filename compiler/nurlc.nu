@@ -19,9 +19,10 @@
 //   ./build.sh           (Linux/macOS)
 //   build.bat            (Windows)
 //
-// Manual bootstrap:
-//   python compiler/nurlc.py --llvm compiler/nurlc.nu > build/nurlc.ll
-//   clang build/nurlc.ll stdlib/runtime.o -o build/nurlc
+// Manual bootstrap (docs/BUILDING.md):
+//   clang compiler/nurlc_lastgood.ll stdlib/runtime.o -lm -lpthread -o build/nurlc_lastgood.bin
+//   build/nurlc_lastgood.bin compiler/nurlc.nu > build/nurlc.ll
+//   clang build/nurlc.ll stdlib/runtime.o -lm -lpthread -o build/nurlc
 //
 // Self-compile verification:
 //   ./build/nurlc compiler/nurlc.nu > build/nurlc2.ll
@@ -33895,6 +33896,19 @@ unsafe @ core_flush i syms → v {
     ^ 1
 }
 
+// A keyword of another language, with the NURL form that does its job;
+// "" for any other word.
+@ __foreign_keyword_cure s w → s {
+    ? ( seq w `return` ) { ^ ( nurl_str_cat `a return is '^ expr' ('^ 0'); a function also returns the value of its last expression.` `` ) } {}
+    ? ( seq w `if` ) { ^ ( nurl_str_cat `a conditional is '? cond { … } { … }' as a statement, or '? cond a b' as a value. The condition is a 'b' in prefix form: '? < n 2 { … } { … }'.` `` ) } {}
+    ? | ( seq w `else` ) ( seq w `elif` ) { ^ ( nurl_str_cat `the else branch is the second block of '? cond { … } { … }'; for another test, put a '?' inside it.` `` ) } {}
+    ? ( seq w `while` ) { ^ ( nurl_str_cat `a while loop is '~ cond { … }' ('~ < k n { … }').` `` ) } {}
+    ? ( seq w `for` ) { ^ ( nurl_str_cat `a loop over a slice or Vec is '~ x xs { … }'; a counted loop is a binding and '~ < k n { … }'.` `` ) } {}
+    ? | | ( seq w `let` ) ( seq w `var` ) ( seq w `const` ) { ^ ( nurl_str_cat `a binding is ': type name value' (': i n 0'), and a mutable one ': ~ type name value'.` `` ) } {}
+    ? | | | ( seq w `fn` ) ( seq w `def` ) ( seq w `func` ) ( seq w `function` ) { ^ ( nurl_str_cat `a function is '@ name params → ret { … }' at the top level ('@ add i a i b → i { ^ + a b }').` `` ) } {}
+    ^ ( nurl_str_cat `` `` )
+}
+
 unsafe @ gen_ident i lex i syms i cg → s {
     // (Whether the caller reads or writes one field of this binding in
     // place: g_place_want, taken by this — the object's own — ident only.)
@@ -34093,6 +34107,14 @@ unsafe @ gen_ident i lex i syms i cg → s {
             // NURL file. diag_bind_bool_literal_name.nu locks the
             // opposite direction (`T` used as a binding NAME); this is
             // the one a model actually writes first.
+            // A keyword of another language: name the NURL form instead of
+            // "no binding … is in scope", which sends the reader looking for
+            // a declaration that was never meant.
+            : s __kw ( __foreign_keyword_cure name )
+            ? != 0 ( nurl_str_len __kw )
+            { ( die_pos lex __id_line __id_col ( nurl_str_cat4
+                `'` name `' is not a NURL keyword — ` __kw ) ) }
+            {}
             ? || != 0 ( nurl_str_eq name `true` ) != 0 ( nurl_str_eq name `false` )
             { ( die_pos lex __id_line __id_col ( nurl_str_cat3
                 `use of undefined identifier '` name
@@ -44513,6 +44535,32 @@ unsafe @ gen_call i lex i syms i cg → s {
     ^ __gcr
 }
 
+// The text from byte `at` of a source line up to (not including) the ')'
+// that closes the parenthesis open before it, trimmed; "" when the line
+// does not close it. Backtick strings are skipped whole. Used to quote an
+// operator expression written as a call, '( < n 2 )', back as '< n 2'.
+@ __paren_tail_text s line i at → s {
+    : i n ( nurl_str_len line )
+    : ~ i k at
+    : ~ i depth 0
+    : ~ i end -1
+    ~ & < k n < end 0 {
+        : i c ( nurl_str_get line k )
+        ? == c 96 {
+            = k + k 1
+            ~ & < k n != ( nurl_str_get line k ) 96 { = k + k 1 }
+        } {
+            ? == c 40 { = depth + depth 1 } {}
+            ? == c 41 { ? == depth 0 { = end k } { = depth - depth 1 } } {}
+        }
+        = k + k 1
+    }
+    ? | < end 0 < at 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ i e end
+    ~ & > e at == ( nurl_str_get line - e 1 ) 32 { = e - e 1 }
+    ^ ( nurl_str_slice line at - e at )
+}
+
 unsafe @ gen_call_body i lex i syms i cg → s {
     = g_rp_calls + g_rp_calls 1
     // (No call's holder members are this one's until it publishes its own:
@@ -44601,9 +44649,12 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     ( lint_note_used fname )
     ( lint_note_read fname )
     ? ( __is_operator_callee ( nurl_lex_type lex ) )
-    { ( die lex ( nurl_str_cat3
+    { : s __opx ( __paren_tail_text ( nurl_lex_line_text lex ) - ( nurl_lex_col lex ) 1 )
+        : s __opw ? == 0 ( nurl_str_len __opx ) ( nurl_str_cat fname ` …` ) __opx
+        ( die lex ( nurl_str_cat ( nurl_str_cat4
         `operator '` fname
-        `' cannot be a call target: '(' begins a function call, but operator expressions are written without parentheses (e.g. '. obj field', not '( . obj field )')` ) ) }
+        `' cannot be a call target: '(' begins a function call, and an operator expression is written without parentheses — write '` __opw )
+        ( nurl_str_cat3 `', not '( ` __opw ` )'.` ) ) ) }
     {}
     ( nurl_lex_advance lex )
     ? | ( seq fname `nurl_str_get` ) ( seq fname `utf8_decode` ) { ( __strget_loop_warn lex syms fname ) } {}
@@ -48206,13 +48257,20 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             // literal that means something here — the null
                             // pointer — so every other constant is rejected
                             // rather than converted.
+                            // A number where a string ('s') is wanted is almost
+                            // always text that was never converted: lead with
+                            // that cure, before the rule about addresses.
+                            : s __as_text ? ( seq ( nurl_llty __want ) `i8*` )
+                                ( nurl_str_cat ` To pass the number as text, convert it with ( nurl_str_int x ), or print it directly with ( nurl_println_int x ) / ( nurl_print_int x ).` `` )
+                                ( nurl_str_cat `` `` )
                             ? & & != 0 ( nurl_str_len av )
                             | ( __lx_is_digit ( nurl_str_get av 0 ) ) == ( nurl_str_get av 0 ) 45
                             ! ( seq av `0` )
-                            { ( die lex ( nurl_str_cat3
+                            { ( die lex ( nurl_str_cat4
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is the integer literal ` av ` where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.` ) ) }
+                                `').` __as_text
+                                ` A literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.` ) ) }
                             {}
                             // …nor is a number held in a register, in safe
                             // code: `: i n 5 ( nurl_println n )` handed the
@@ -48222,10 +48280,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             // library) turns a number into a pointer, and
                             // there it vouches for what it points at.
                             ? & & ( bck_sound ) ! ( bck_unsafe_ctx ) ! ( seq av `0` ) {
-                                ( die lex ( nurl_str_cat3
+                                ( die lex ( nurl_str_cat4
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is a number (type '` ( llvm_to_nurl ( nurl_llty at ) ) `') where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `') — a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.` ) ) }
+                                `').` __as_text
+                                ` A number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.` ) ) }
                             {}
                             : s __nv ( nurl_cg_reg cg )
                             ( nurl_print `  ` ) ( nurl_print __nv )
@@ -48775,6 +48834,16 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ? != 0 ( nurl_str_len __hint )
             { ( die lex ( nurl_str_cat3 `call to unknown function '` fname
                 ( nurl_str_cat `' — it is not defined in this file or any '$'-imported file processed so far.` __hint ) ) ) }
+            {}
+            // The NURL builtin of that name with its 'nurl_' prefix
+            // ('println' → 'nurl_println') ahead of any near-miss spelling,
+            // which would reach a C function ('printf') first.
+            : s __pref ( nurl_str_cat `nurl_` fname )
+            ? | != 0 ( nurl_sym_len2 syms __pref `__arity` ) != 0 ( nurl_sym_len syms __pref )
+            { ( die lex ( nurl_str_cat ( nurl_str_cat3
+                `call to unknown function '` fname
+                `' — the NURL builtin is '` )
+                ( nurl_str_cat3 __pref `': write ( ` ( nurl_str_cat __pref ` … ). NURL's runtime functions carry the 'nurl_' prefix.` ) ) ) ) }
             {}
             : s __sugg ( __suggest_ident syms fname )
             ? != 0 ( nurl_str_len __sugg )
@@ -114119,9 +114188,13 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         ( nurl_set_last_type entry )
         ( nurl_set_last_type ( nurl_str_cat3 cur_params `, ` entry ) )
     }
-    { ( die lex ( nurl_str_cat3
+    { // (a lone word before the '→' is most often a return type written
+      // twice, or a parameter list given where there is none)
+      : s __noparam ? & == pct 0 == ( nurl_lex_type lex ) TT_ARROW
+          ` A function with no parameters has nothing between its name and the '→': '@ main → v'.` ``
+      ( die lex ( nurl_str_cat4
         `expected a parameter name after its type in this declaration's parameter list, found ` ( tok_here lex )
-        `. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'.` ) ) }
+        `. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'.` __noparam ) ) }
 }
 
 // Iterate __fn_params__ at function entry and emit alloca + store for
@@ -115297,8 +115370,7 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     F
 }
 
-// XOR via `(a|b) - (a&b)` so nurlc.nu itself stays `^^`-free (the
-// stage-0 nurlc.py does not lex `^^`).
+// XOR via `(a|b) - (a&b)`.
 @ __const_int_apply i tt i a i b → i {
     ? == tt TT_PLUS { ^ + a b } {}
     ? == tt TT_MINUS { ^ - a b } {}

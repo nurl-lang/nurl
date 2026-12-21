@@ -1,10 +1,8 @@
-// Ensimmäinen natiivisti käännetty NURL-ohjelma.
-// Laskee summan 1..10 = 55 ja palauttaa sen exit-koodina.
+// native_sum.nu — the sum 1..10 = 55, returned as the exit code.
 //
-// Käännös:
-//   python nurlc.py --llvm tests/native_sum.nu > /tmp/sum.ll
-//   clang /tmp/sum.ll -o /tmp/sum
-//   /tmp/sum ; echo $?   # → 55
+// Build and run from the repository root:
+//   ./nurl.sh compiler/tests/native_sum.nu      (.\nurl.bat on Windows)
+//   echo $?                                      # → 55
 
 @ sumto i n → i {
     : ~ i acc 0

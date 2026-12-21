@@ -1,11 +1,9 @@
-// NURL hello-world — testaa stdlib-tulosteet.
+// hello.nu — the standard library's print functions.
 //
-// Käännös:
-//   python nurlc.py --llvm tests/hello.nu > /tmp/hello.ll
-//   clang /tmp/hello.ll stdlib/runtime.o -o /tmp/hello
-//   /tmp/hello
+// Build and run from the repository root:
+//   ./nurl.sh compiler/tests/hello.nu      (.\nurl.bat on Windows)
 //
-// Odotettu tuloste:
+// Expected output:
 //   Hello, NURL!
 //   42
 //   true

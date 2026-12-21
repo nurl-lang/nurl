@@ -22,7 +22,7 @@
 //   * Buffers passed to `read` / `write` are *u byte pointers from
 //     the caller; the syscalls treat them as opaque bytes.
 //   * `pipe` writes two fd ints into the caller-provided `*u`
-//     buffer (sized via `nurl_native_sizeof "int"` × 2). The caller
+//     buffer (sized via ``nurl_native_sizeof `int` `` × 2). The caller
 //     owns that buffer.
 //   * `execvp` consumes a `char *const argv[]` array — caller-owned;
 //     execvp does NOT free it (on success it's irrelevant because the

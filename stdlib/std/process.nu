@@ -183,7 +183,7 @@ raw : __CProcResult { i res }
 // Builds the ProcResult itself: the captures grow in Vecs and move into
 // it. On Win32 / WASI the FFI symbols below (fork / pipe / execvp / poll
 // / waitpid / fcntl) aren't available; `process_run` gates the whole
-// pure-NURL path on `posix_const "O_NONBLOCK" != -1` and falls through
+// pure-NURL path on ``!= ( posix_const `O_NONBLOCK` ) -1`` and falls through
 // to the runtime's C `nurl_proc_run` there.
 
 // Read a little-endian i32 at byte offset `off` in `*u p`. Returns
