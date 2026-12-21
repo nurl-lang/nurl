@@ -856,9 +856,13 @@ theorem lend_pkgNames {m : Mem} {Γ : Ctx} (hh : HeapOK m) {e : Val} (hhome : Ho
     (hf : CleanDeps Γ E'.path → (∃ c, Bare (.href c) (lendOf e)) → PkgFreeAt m e)
     (hvw : CleanDeps Γ E'.held → ∀ i o l, Sub (.view i o l) e → PkgFreeId m i)
     (hvtop : CleanDeps Γ E'.path → ∀ i o l, e = .view i o l → PkgFreeId m i)
+    -- (AGORA-1408: what the buffer a lent view views stores)
+    (hvnode : CleanDeps Γ E'.held → ∀ d o' l', e = .view d o' l' → ∀ r T t c es,
+      m.st r = some ⟨true, some T⟩ → Sub (.node t c d es) T → ∀ i o l, Sub (.view i o l) (.node t c d es) →
+      PkgFreeId m i)
     {i : Nat} (hn : PkgNames m Γ E' (lendOf e) i) : PkgFreeId m i := by
   rcases hn with ⟨_, hc, ⟨c, hb, hic⟩ | ⟨o, l, hv⟩⟩ | ⟨_, hc, o, l, hb⟩ |
-      ⟨_, hc, c, r, T, t, d, es, hb, hT, hs, o, l, hv⟩ | ⟨hos, _⟩
+      ⟨_, hc, c, r, T, t, d, es, hb | ⟨o', l', hvv⟩, hT, hs, o, l, hv⟩ | ⟨hos, _⟩
   · subst hic; exact (lend_href_free hh e hhome (hf hc ⟨_, hb⟩) hnh hb).1
   · exact hvtop hc i o l (lendOf_view hv)
   · exact hvw hc.right i o l (bare_lend_view e hb)
@@ -869,6 +873,7 @@ theorem lend_pkgNames {m : Mem} {Γ : Ctx} (hh : HeapOK m) {e : Val} (hhome : Ho
       rw [heq] at hv
       exact hvw hc i o l (hv.trans hse)
     · exact (hh.notPay hT (hs.ids c (by simp [Val.ids])) ((hp.sub hse).payAddr hh c (by simp [Val.ids]))).elim
+  · exact hvnode hc d o' l' (lendOf_view hvv) r T t c es hT hs i o l hv
   · rw [hm] at hos; cases hos
 
 /-- A value of a type that holds no view holds none. -/
@@ -1020,6 +1025,20 @@ theorem HeapOK.pkgFree_of_pay {m : Mem} (hh : HeapOK m) {i : Nat} (hp : PayAddr 
   exact ⟨fun e => hh.notPay hT (by rw [e]; exact hsT.ids c (by simp [Val.ids])) hp,
     fun e => hh.notPay hT (by rw [e]; exact hsT.ids d (by simp [Val.ids])) hp⟩
 
+/-- AGORA-1408: a view valid as a slice of elements that hold no views
+    views a buffer that stores none, wherever memory holds it. -/
+theorem MInv.viewNode_noView {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {H : List Dep} {d o l : Nat} {s : Ty}
+    (hvo : (∃ dep ∈ H, ViewAt m dep d o l s) ∨ SViewAt m d o l s) (hs : s.holdsView = false)
+    {r : Var} {T : Val} {t : Ty} {c : Nat} {es : List Val} (hT : m.st r = some ⟨true, some T⟩)
+    (hsub : Sub (.node t c d es) T) {i o' l' : Nat} : ¬ Sub (.view i o' l') (.node t c d es) := by
+  have hda : DataAt m d (.node t c d es) := Or.inl ⟨r, T, hT, hsub, t, c, es, rfl⟩
+  rcases hvo with ⟨dep, _, c0, es0, _, hla, _, hw⟩ | ⟨rfl, k, bl, c0, es0, hk, _, hsb, _, hw⟩
+  · have := dataAt_unique hi.heap hda (hla.inMem.dataAt rfl); cases this
+    exact hw.noView (by simpa [Ty.holdsView] using hs)
+  · have hda' : DataAt m d (.node .int c0 d es0) := Or.inr ⟨k, bl, hk, hsb, _, _, _, rfl⟩
+    have := dataAt_unique hi.heap hda hda'; cases this
+    exact hw.noView rfl
+
 /-- AGORA-1179: a view a payload holders read holds names an address of
     a payload (`MInv.blocks`: a block's type holds no view, or the block is
     an `arc` block whose views read its own payload or static text,
@@ -1073,7 +1092,7 @@ theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : En
       cases hm : E.mode <;> simp_all [Mode.ownSlot]
     rcases hna with ⟨r, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, _⟩
     · exact hi.pkgFree y E false _ hy (Or.inl hl) hst i
-        (Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T, t, d, es, .refl _, hT, hs, o, l, hv⟩)))
+        (Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T, t, d, es, Or.inl (.refl _), hT, hs, o, l, hv⟩)))
     · exact hi.viewPay_free ⟨k, bl, hk, hv.trans hs⟩
 
 /-- AGORA-980: ... and so does a view of a static literal's text, in its
@@ -1131,6 +1150,41 @@ theorem ValOK.bare_view {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValO
   | mup _ ih => mu_ih; exact ih
   | _ => intro d o l hb; cases hb
 
+/-- AGORA-1408: a valid view, as a slice: through its path, its elements'
+    views kept, or a static literal's text. -/
+theorem ValOK.view_elems {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) :
+    ∀ {d o l : Nat}, v = .view d o l →
+      ∃ s, ((∃ dep ∈ P, ViewAt m dep d o l s) ∧ ElemViews m P d s H) ∨ SViewAt m d o l s := by
+  induction h with
+  | view h he => intro d o l hv; cases hv; exact ⟨_, .inl ⟨h, he⟩⟩
+  | sview h => intro d o l hv; cases hv; exact ⟨_, .inr h⟩
+  | dtor _ ih => exact ih
+  | mus _ ih => exact ih
+  | mup _ ih => exact ih
+  | _ => intro d o l hv; cases hv
+
+/-- AGORA-1408: what the buffer a valid view views stores lies in memory. -/
+theorem MInv.viewNode_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {τ : Ty} {P H : List Dep} {d o l : Nat}
+    (hok : ValOK m τ (.view d o l) P H) {r : Var} {T : Val} {t : Ty} {c : Nat} {es : List Val}
+    (hT : m.st r = some ⟨true, some T⟩) (hsub : Sub (.node t c d es) T) {i o' l' : Nat}
+    (hv : Sub (.view i o' l') (.node t c d es)) :
+    (∃ r T, m.st r = some ⟨true, some T⟩ ∧ i ∈ T.ids) ∨ PayAddr m i := by
+  have hda : DataAt m d (.node t c d es) := Or.inl ⟨r, T, hT, hsub, t, c, es, rfl⟩
+  obtain ⟨s, ⟨⟨dep, _, c0, es0, _, hla, _, hw⟩, he⟩ | ⟨rfl, k, bl, c0, es0, hk, _, hsb, _, hw⟩⟩ :=
+    hok.view_elems rfl
+  · cases hs : s.holdsView
+    · have := dataAt_unique hi.heap hda (hla.inMem.dataAt rfl); cases this
+      exact absurd hv (hw.noView (by simpa [Ty.holdsView] using hs))
+    · obtain ⟨_, _, c2, es2, hla2, hw2, hvs2⟩ := he hs
+      have := dataAt_unique hi.heap hda (hla2.inMem.dataAt rfl); cases this
+      obtain ⟨s', hin⟩ := hw2.viewIn hv
+      obtain ⟨d0, o0, l0, hvv, ⟨dep', _, hva⟩ | hsv⟩ := hvs2 s' _ hin
+      · cases hvv; exact hva.home hi.heap
+      · cases hvv; exact .inr hsv.payAddr
+  · have hda' : DataAt m d (.node .int c0 d es0) := Or.inr ⟨k, bl, hk, hsb, _, _, _, rfl⟩
+    have := dataAt_unique hi.heap hda hda'; cases this
+    exact absurd hv (hw.noView rfl)
+
 /-- **What a live binding names lies in memory**: in an owned tree, or in a
     payload (each name is valid: `ValOK`, `HrefAt`, `ViewsOK`). -/
 theorem MInv.named_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {Ey : Entry} (hy : Γ y = some Ey)
@@ -1147,7 +1201,7 @@ theorem MInv.named_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {Ey : En
     · exact Or.inl ⟨x, T, hT, hsT.ids c (by simp [Val.ids])⟩
     · exact Or.inr (hp.payAddr hi.heap c (by simp [Val.ids]))
   rcases hn with ⟨hm, _, ⟨c, hb, rfl⟩ | ⟨o', l, rfl⟩⟩ | ⟨hm, _, o', l, hb⟩ |
-      ⟨hm, _, c, r, T, t, d, es, hb, hT, hsn, o', l, hv⟩ | ⟨hos, _, o', l, hv⟩
+      ⟨hm, _, c, r, T, t, d, es, hb | ⟨o0, l0, rfl⟩, hT, hsn, o', l, hv⟩ | ⟨hos, _, o', l, hv⟩
   · exact hhref _ hb hm
   · rcases (hbor hm).bare_view i o' l (.refl _) with ⟨dep, t, hva⟩ | ⟨t, hsv⟩
     · exact hva.home hi.heap
@@ -1165,6 +1219,7 @@ theorem MInv.named_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {Ey : En
     obtain ⟨d0, o0, l0, hvv, ⟨dep', _, hva⟩ | hsv⟩ := hvs s _ hin
     · cases hvv; exact hva.home hi.heap
     · cases hvv; exact .inr hsv.payAddr
+  · exact hi.viewNode_home (hbor hm) hT hsn hv
   · -- an owner's views: live, or made by `letd` (`MInv.armed`)
     obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
     rw [hs] at hsl; cases hsl
@@ -1636,5 +1691,313 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
       · cases h
       · cases hc
   · exact (hi.heap.notPay hT hcT (hp.inPay.payAddr hi.heap c (by simp [Val.ids]))).elim
+
+/-- AGORA-1408: ... and so for a view of a buffer of an owner's tree. -/
+theorem MInv.viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    {x : Var} (hxF : x ∉ F) {T : Val} (hT : m.st x = some ⟨true, some T⟩) {c : Nat} (hcT : c ∈ T.ids)
+    {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
+    (hs : m.st y = some ⟨false, some (.view c o l)⟩) :
+    ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+  have hm := hi.bor_mode hy hs
+  have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
+  rw [hs] at hw; cases hw
+  have hint : Ey.ty ≠ .int := fun ht => by
+    rw [ht] at hok; obtain ⟨k, hk⟩ := valOK_int.mp hok; cases hk
+  obtain ⟨s, hvo⟩ := hok.view_elems rfl
+  rcases hvo with ⟨⟨dep, hd, c1, es1, _, hlan, _, _⟩, _⟩ | ⟨_, kb, blb, c1, es1, hkb, _, hsbb, _, _⟩
+  rotate_left
+  · exact (hi.heap.notPay hT hcT (InPay.payAddr hi.heap ⟨kb, blb, hkb, hsbb⟩ c (by simp [Val.ids]))).elim
+  have hdv : dep ∈ Ey.vdeps := by simp [Entry.vdeps, hos, hd]
+  have hfz : ∀ n0, Sub (.node s c1 c es1) n0 →
+      ((∃ o T, o ∈ F ∧ OwnedAt m o T ∧ Sub n0 T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n0 bl.rd) → False := by
+    rintro n0 hsn (⟨o, T', hoF, hoT, hsT⟩ | ⟨k, bl, hk, hsb⟩)
+    · have hox : o = x := Classical.byContradiction fun hne =>
+        hi.heap.disj o x T' _ hne hoT hT c ((hsn.trans hsT).ids c (by simp [Val.ids])) hcT
+      exact hxF (hox ▸ hoF)
+    · exact hi.heap.notPay hT hcT (InPay.payAddr hi.heap ⟨k, bl, hk, hsn.trans hsb⟩ c (by simp [Val.ids]))
+  refine ⟨dep, hdv, ?_⟩
+  rcases hlan with ⟨n0, hr, hla⟩ | ⟨_, _, hp⟩
+  · have hsn := hla.sub
+    have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
+      rintro ⟨w, hw⟩
+      obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
+      rw [hw] at hsl; cases hsl
+      refine ⟨Er, hEr, ?_⟩
+      cases hme : Er.mode with
+      | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
+      | inout b => exact absurd hme (hi.noInout _ Er b hEr)
+      | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
+      | rootb => rfl
+      | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
+    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
+        dep.kind = .own := by
+      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
+      · exact Or.inl h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (Or.inl h))
+      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
+    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+      ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
+    · have hs1 : Sub (.node s c1 c es1) T1 := hsn.trans htop.sub
+      have hrx : dep.root = x := Classical.byContradiction fun hne =>
+        hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
+      exact ⟨hrx, hk⟩
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · scases h
+      · scases hc
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · cases h
+      · cases hc
+  · exact (hi.heap.notPay hT hcT (hp.inPay.payAddr hi.heap c (by simp [Val.ids]))).elim
+
+/-- AGORA-1408: ... and so for a view of a buffer of an owner's tree. -/
+theorem MInv.viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    {x : Var}
+    (hxa : ∀ p E, Γ p = some E → E.mode = .rootb →
+      (∀ d ∈ E.path, d.root = x → d.kind.bound ≠ .none) ∧
+      ((∀ t, E.ty ≠ .vec t) → ∀ d ∈ E.held, d.root = x → d.kind.bound ≠ .none)) {T : Val} (hT : m.st x = some ⟨true, some T⟩) {c : Nat} (hcT : c ∈ T.ids)
+    {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
+    (hs : m.st y = some ⟨false, some (.view c o l)⟩) :
+    ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+  have hm := hi.bor_mode hy hs
+  have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
+  rw [hs] at hw; cases hw
+  have hint : Ey.ty ≠ .int := fun ht => by
+    rw [ht] at hok; obtain ⟨k, hk⟩ := valOK_int.mp hok; cases hk
+  obtain ⟨s, hvo⟩ := hok.view_elems rfl
+  rcases hvo with ⟨⟨dep, hd, c1, es1, _, hlan, _, _⟩, _⟩ | ⟨_, kb, blb, c1, es1, hkb, _, hsbb, _, _⟩
+  rotate_left
+  · exact (hi.heap.notPay hT hcT (InPay.payAddr hi.heap ⟨kb, blb, hkb, hsbb⟩ c (by simp [Val.ids]))).elim
+  have hdv : dep ∈ Ey.vdeps := by simp [Entry.vdeps, hos, hd]
+  have hfz : ∀ n0, Sub (.node s c1 c es1) n0 →
+      ((∃ o T, o ∈ F ∧ o ≠ x ∧ OwnedAt m o T ∧ Sub n0 T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n0 bl.rd) → False := by
+    rintro n0 hsn (⟨o, T', -, hoxn, hoT, hsT⟩ | ⟨k, bl, hk, hsb⟩)
+    · have hox : o = x := Classical.byContradiction fun hne =>
+        hi.heap.disj o x T' _ hne hoT hT c ((hsn.trans hsT).ids c (by simp [Val.ids])) hcT
+      exact hoxn hox
+    · exact hi.heap.notPay hT hcT (InPay.payAddr hi.heap ⟨k, bl, hk, hsn.trans hsb⟩ c (by simp [Val.ids]))
+  refine ⟨dep, hdv, ?_⟩
+  rcases hlan with ⟨n0, hr, hla⟩ | ⟨_, _, hp⟩
+  · have hsn := hla.sub
+    have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
+      rintro ⟨w, hw⟩
+      obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
+      rw [hw] at hsl; cases hsl
+      refine ⟨Er, hEr, ?_⟩
+      cases hme : Er.mode with
+      | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
+      | inout b => exact absurd hme (hi.noInout _ Er b hEr)
+      | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
+      | rootb => rfl
+      | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
+    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
+        dep.kind = .own := by
+      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
+      · exact Or.inl h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (Or.inl h))
+      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
+    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+      ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
+    · have hs1 : Sub (.node s c1 c es1) T1 := hsn.trans htop.sub
+      have hrx : dep.root = x := Classical.byContradiction fun hne =>
+        hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
+      exact ⟨hrx, hk⟩
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · scases h
+      · scases hc
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · cases h
+      · cases hc
+  · exact (hi.heap.notPay hT hcT (hp.inPay.payAddr hi.heap c (by simp [Val.ids]))).elim
+
+/-- AGORA-1408: ... and so for a view of an owner's top buffer. -/
+theorem MInv.root_viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    {x : Var} (hxF : x ∉ F) {t : Ty} {c0 d0 : Nat} {es0 : List Val}
+    (hT : m.st x = some ⟨true, some (.node t c0 d0 es0)⟩)
+    {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
+    (hs : m.st y = some ⟨false, some (.view d0 o l)⟩) :
+    ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view) := by
+  have hm := hi.bor_mode hy hs
+  have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
+  rw [hs] at hw; cases hw
+  have hint : Ey.ty ≠ .int := fun ht => by
+    rw [ht] at hok; obtain ⟨k, hk⟩ := valOK_int.mp hok; cases hk
+  have hc0T : d0 ∈ (Val.node t c0 d0 es0).ids := by simp [Val.ids]
+  obtain ⟨s, hvo⟩ := hok.view_elems rfl
+  rcases hvo with ⟨⟨dep, hd, c1, es1, _, hlan, _, _⟩, _⟩ | ⟨_, kb, blb, c1, es1, hkb, _, hsbb, _, _⟩
+  rotate_left
+  · exact (hi.heap.notPay hT hc0T (InPay.payAddr hi.heap ⟨kb, blb, hkb, hsbb⟩ d0 (by simp [Val.ids]))).elim
+  have hdv : dep ∈ Ey.vdeps := by simp [Entry.vdeps, hos, hd]
+  -- a node in a frozen tree or a payload is not the owner's
+  have hfz : ∀ n0, Sub (.node s c1 d0 es1) n0 →
+      ((∃ o T, o ∈ F ∧ OwnedAt m o T ∧ Sub n0 T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n0 bl.rd) → False := by
+    rintro n0 hsn (⟨o, T, hoF, hoT, hsT⟩ | ⟨k, bl, hk, hsb⟩)
+    · have hox : o = x := Classical.byContradiction fun hne =>
+        hi.heap.disj o x T _ hne hoT hT d0 ((hsn.trans hsT).ids d0 (by simp [Val.ids])) hc0T
+      exact hxF (hox ▸ hoF)
+    · exact hi.heap.notPay hT hc0T
+        (InPay.payAddr hi.heap ⟨k, bl, hk, hsn.trans hsb⟩ d0 (by simp [Val.ids]))
+  refine ⟨dep, hdv, ?_⟩
+  rcases hlan with ⟨n0, hr, hla⟩ | ⟨_, _, hp⟩
+  · have hsn := hla.sub
+    -- a borrowed root's node is a borrowed parameter's
+    have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
+      rintro ⟨w, hw⟩
+      obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
+      rw [hw] at hsl; cases hsl
+      refine ⟨Er, hEr, ?_⟩
+      cases hme : Er.mode with
+      | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
+      | inout b => exact absurd hme (hi.noInout _ Er b hEr)
+      | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
+      | rootb => rfl
+      | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
+    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+      ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
+    · -- an owner's tree: the owner's, at its top
+      have hs1 : Sub (.node s c1 d0 es1) T1 := hsn.trans htop.sub
+      have hrx : dep.root = x := Classical.byContradiction fun hne =>
+        hi.heap.disj _ x T1 _ hne hT1 hT d0 (hs1.ids d0 (by simp [Val.ids])) hc0T
+      refine ⟨hrx, ?_⟩
+      rw [hrx, hT] at hT1; cases hT1
+      have heq := sub_unique (hi.heap.nodup x _ hT) hs1 (Sub.refl _) (i := d0) (by simp [Val.head])
+        (by simp [Val.head])
+      have hn0 : n0 = .node t c0 d0 es0 := by
+        rw [heq] at hsn
+        exact (sub_antisymm hsn htop.sub).symm
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
+      · exact Or.inl hk
+      · exact Or.inr hk
+      · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+      · have hbl := hbl.below; rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+      · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · scases h
+      · scases hc
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · cases h
+      · cases hc
+  · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap d0 (by simp [Val.ids]))).elim
+
+/-- AGORA-1408: ... and so for a view of an owner's top buffer. -/
+theorem MInv.root_viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    {x : Var}
+    (hxa : ∀ p E, Γ p = some E → E.mode = .rootb →
+      (∀ d ∈ E.path, d.root = x → d.kind.bound ≠ .none) ∧
+      ((∀ t, E.ty ≠ .vec t) → ∀ d ∈ E.held, d.root = x → d.kind.bound ≠ .none)) {t : Ty} {c0 d0 : Nat} {es0 : List Val}
+    (hT : m.st x = some ⟨true, some (.node t c0 d0 es0)⟩)
+    {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
+    (hs : m.st y = some ⟨false, some (.view d0 o l)⟩) :
+    ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view) := by
+  have hm := hi.bor_mode hy hs
+  have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
+  rw [hs] at hw; cases hw
+  have hint : Ey.ty ≠ .int := fun ht => by
+    rw [ht] at hok; obtain ⟨k, hk⟩ := valOK_int.mp hok; cases hk
+  have hc0T : d0 ∈ (Val.node t c0 d0 es0).ids := by simp [Val.ids]
+  obtain ⟨s, hvo⟩ := hok.view_elems rfl
+  rcases hvo with ⟨⟨dep, hd, c1, es1, _, hlan, _, _⟩, _⟩ | ⟨_, kb, blb, c1, es1, hkb, _, hsbb, _, _⟩
+  rotate_left
+  · exact (hi.heap.notPay hT hc0T (InPay.payAddr hi.heap ⟨kb, blb, hkb, hsbb⟩ d0 (by simp [Val.ids]))).elim
+  have hdv : dep ∈ Ey.vdeps := by simp [Entry.vdeps, hos, hd]
+  -- a node in a frozen tree or a payload is not the owner's
+  have hfz : ∀ n0, Sub (.node s c1 d0 es1) n0 →
+      ((∃ o T, o ∈ F ∧ o ≠ x ∧ OwnedAt m o T ∧ Sub n0 T) ∨ ∃ k bl, m.blk k = some bl ∧ Sub n0 bl.rd) → False := by
+    rintro n0 hsn (⟨o, T, -, hoxn, hoT, hsT⟩ | ⟨k, bl, hk, hsb⟩)
+    · have hox : o = x := Classical.byContradiction fun hne =>
+        hi.heap.disj o x T _ hne hoT hT d0 ((hsn.trans hsT).ids d0 (by simp [Val.ids])) hc0T
+      exact hoxn hox
+    · exact hi.heap.notPay hT hc0T
+        (InPay.payAddr hi.heap ⟨k, bl, hk, hsn.trans hsb⟩ d0 (by simp [Val.ids]))
+  refine ⟨dep, hdv, ?_⟩
+  rcases hlan with ⟨n0, hr, hla⟩ | ⟨_, _, hp⟩
+  · have hsn := hla.sub
+    -- a borrowed root's node is a borrowed parameter's
+    have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
+      rintro ⟨w, hw⟩
+      obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
+      rw [hw] at hsl; cases hsl
+      refine ⟨Er, hEr, ?_⟩
+      cases hme : Er.mode with
+      | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
+      | inout b => exact absurd hme (hi.noInout _ Er b hEr)
+      | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
+      | rootb => rfl
+      | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
+    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+      ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
+    · -- an owner's tree: the owner's, at its top
+      have hs1 : Sub (.node s c1 d0 es1) T1 := hsn.trans htop.sub
+      have hrx : dep.root = x := Classical.byContradiction fun hne =>
+        hi.heap.disj _ x T1 _ hne hT1 hT d0 (hs1.ids d0 (by simp [Val.ids])) hc0T
+      refine ⟨hrx, ?_⟩
+      rw [hrx, hT] at hT1; cases hT1
+      have heq := sub_unique (hi.heap.nodup x _ hT) hs1 (Sub.refl _) (i := d0) (by simp [Val.head])
+        (by simp [Val.head])
+      have hn0 : n0 = .node t c0 d0 es0 := by
+        rw [heq] at hsn
+        exact (sub_antisymm hsn htop.sub).symm
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
+      · exact Or.inl hk
+      · exact Or.inr hk
+      · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+      · have hbl := hbl.below; rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+      · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
+          obtain ⟨ty, d, es, hneq⟩ := hna.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
+      exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
+        (Or.inr (Or.inr (Or.inl ⟨w', d', o', l', hc', ht', hda⟩))) (by
+          obtain ⟨ty, c, es, hneq⟩ := hda.eq; rw [hneq]; intro _ _ h; scases h))).elim
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · scases h
+      · scases hc
+    · rcases hsn.cases' with h | ⟨e, hc, _⟩
+      · cases h
+      · cases hc
+  · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap d0 (by simp [Val.ids]))).elim
 
 end A2

@@ -1933,16 +1933,17 @@ theorem CleanDeps.right {Γ : Ctx} {a b : List Dep} (h : CleanDeps Γ (a ++ b)) 
     * a borrow's handles held directly (`Bare`) and the view it is, through
       its path;
     * the views a borrow holds directly, through its path and what it holds;
-    * the views stored in the nodes a borrow's handles name, through what it
-      holds (in an owned tree: no payload holds a view);
+    * the views stored in the nodes a borrow's handles name, or (AGORA-1408)
+      the node it views, through what it holds (in an owned tree: no
+      payload holds a view);
     * the views an owner's tree stores, through what it holds. -/
 def PkgNames (m : Mem) (Γ : Ctx) (E : Entry) (v : Val) (i : Nat) : Prop :=
   ((E.mode = .bor ∨ E.mode = .rootb) ∧ CleanDeps Γ E.path ∧
     ((∃ c, Bare (.href c) v ∧ i = c) ∨ ∃ o l, v = .view i o l)) ∨
   ((E.mode = .bor ∨ E.mode = .rootb) ∧ CleanDeps Γ (E.path ++ E.held) ∧ ∃ o l, Bare (.view i o l) v) ∨
   ((E.mode = .bor ∨ E.mode = .rootb) ∧ CleanDeps Γ E.held ∧
-    ∃ c r T t d es, Bare (.href c) v ∧ m.st r = some ⟨true, some T⟩ ∧ Sub (.node t c d es) T ∧
-      ∃ o l, Sub (.view i o l) (.node t c d es)) ∨
+    ∃ c r T t d es, (Bare (.href c) v ∨ ∃ o' l', v = .view d o' l') ∧ m.st r = some ⟨true, some T⟩ ∧
+      Sub (.node t c d es) T ∧ ∃ o l, Sub (.view i o l) (.node t c d es)) ∨
   (E.mode.ownSlot = true ∧ CleanDeps Γ E.held ∧ ∃ o l, Sub (.view i o l) v)
 
 theorem PkgNames.mono {m : Mem} {Γ Γ' : Ctx} (h : CleanLe Γ' Γ) {E : Entry} {v : Val}
@@ -2005,17 +2006,21 @@ theorem PkgNames.own {m : Mem} {Γ : Ctx} {E : Entry} {v : Val} {i : Nat} (hos :
     value holding no handle: the views it holds, through what it holds. -/
 theorem PkgNames.views_of {m : Mem} {Γ : Ctx} {E : Entry} {v : Val} {i : Nat}
     (hp : E.mode.ownSlot = true ∨ E.path = E.held) (hnh : ∀ c, ¬ Sub (.href c) v)
+    -- (AGORA-1408: a view whose buffer's elements hold no views)
+    (hnv : ∀ d o' l', v = .view d o' l' → ∀ r T t c es, m.st r = some ⟨true, some T⟩ →
+      Sub (.node t c d es) T → ∀ i o l, ¬ Sub (.view i o l) (.node t c d es))
     (hn : PkgNames m Γ E v i) : CleanDeps Γ E.held ∧ ∃ o l, Sub (.view i o l) v := by
   have hos : E.mode = .bor ∨ E.mode = .rootb → E.mode.ownSlot = false := by
     rintro (h | h) <;> rw [h] <;> rfl
-  rcases hn with ⟨hm, hc, ⟨c, hb, _⟩ | ⟨o, l, hv⟩⟩ | ⟨_, hc, o, l, hb⟩ | ⟨_, _, c, _, _, _, _, _, hb, _⟩ |
-      ⟨_, hc, hv⟩
+  rcases hn with ⟨hm, hc, ⟨c, hb, _⟩ | ⟨o, l, hv⟩⟩ | ⟨_, hc, o, l, hb⟩ |
+      ⟨_, _, c, r, T, t, d, es, hb | ⟨o', l', hvv⟩, hT, hs, o, l, hsv⟩ | ⟨_, hc, hv⟩
   · exact absurd hb.sub (hnh c)
   · rcases hp with hp | hp
     · rw [hos hm] at hp; cases hp
     · rw [hp] at hc; exact ⟨hc, o, l, hv ▸ Sub.refl _⟩
   · exact ⟨hc.right, o, l, hb.sub⟩
   · exact absurd hb.sub (hnh c)
+  · exact absurd hsv (hnv d o' l' hvv r T t c es hT hs i o l)
   · exact ⟨hc, hv⟩
 
 /-- What an entry names depends on its mode only through whether it is a
@@ -2049,12 +2054,13 @@ theorem PkgNames.mapClean {m : Mem} {Γ Γ' : Ctx} {E E' : Entry} {v : Val} {i :
 theorem PkgNames.none {m : Mem} {Γ : Ctx} {E : Entry} {v : Val} {i : Nat}
     (hb : ∀ n, Bare n v → n = v) (hs : ∀ n, Sub n v → n = v)
     (hh : ∀ c, v ≠ .href c) (hw : ∀ d o l, v ≠ .view d o l) : ¬ PkgNames m Γ E v i := by
-  rintro (⟨_, _, ⟨c, hb', _⟩ | ⟨o, l, h⟩⟩ | ⟨_, _, o, l, hb'⟩ | ⟨_, _, c, _, _, _, _, _, hb', _⟩ |
-    ⟨_, _, o, l, hs'⟩)
+  rintro (⟨_, _, ⟨c, hb', _⟩ | ⟨o, l, h⟩⟩ | ⟨_, _, o, l, hb'⟩ |
+    ⟨_, _, c, _, _, _, d, _, hb' | ⟨o', l', h'⟩, _⟩ | ⟨_, _, o, l, hs'⟩)
   · exact hh c (hb _ hb').symm
   · exact hw i o l h
   · exact hw i o l (hb _ hb').symm
   · exact hh c (hb _ hb').symm
+  · exact hw d o' l' h'
   · exact hw i o l (hs _ hs').symm
 
 theorem PkgNames.none_int {m : Mem} {Γ : Ctx} {E : Entry} {n i : Nat} : ¬ PkgNames m Γ E (.int n) i :=

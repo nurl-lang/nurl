@@ -3527,11 +3527,11 @@ theorem MInv.perm_gen {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
         rw [hm'x] at hT'; cases hT'
         rcases Sub.perm hp hs with h0 | h0
         · cases h0
-          exact ⟨t, d, es, Sub.refl _, fun i o l hv => by
+          exact ⟨t, es, Sub.refl _, fun i o l hv => by
             rcases Sub.perm hp hv with h1 | h1
             · cases h1
             · exact Or.inl h1⟩
-        · exact ⟨t1, d1, es1, h0, fun _ _ _ h => Or.inl h⟩))
+        · exact ⟨t1, es1, h0, fun _ _ _ h => Or.inl h⟩))
     (fun T' hT' ho => by rw [hm'x] at hT'; cases hT'; exact (hi.selfOwn x Ex _ hx hT ho).perm hp)
   · refine ⟨⟨true, some (.node t c d es')⟩, hm'x, htok,
       SlotOK0.slotOK ⟨by simp [hos], fun _ => ⟨by rw [hty]; rfl, fun U hU => by cases hU; rw [hty]; exact hwT',
@@ -3796,11 +3796,11 @@ theorem rhs_truncate_post {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           simp [m1] at hT'; subst hT'
           rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hs with h | h
           · cases h
-            exact ⟨t, d, pre ++ suf, Sub.refl _, fun i o l hv => by
+            exact ⟨t, pre ++ suf, Sub.refl _, fun i o l hv => by
               rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hv with h1 | h1
               · cases h1
               · exact Or.inl h1⟩
-          · exact ⟨t1, d1, es1, h, fun _ _ _ h' => Or.inl h'⟩))
+          · exact ⟨t1, es1, h, fun _ _ _ h' => Or.inl h'⟩))
       (fun T' hT' _ => by
         rw [hm1y] at hT'; cases hT'; exact hsfT.shrink (fun x hx => List.mem_append_left _ hx))
     · intro k hk _
@@ -4077,11 +4077,11 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           simp [m1] at hT'; subst hT'
           rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hs with h | h
           · cases h
-            exact ⟨t', d, es ++ [e], Sub.refl _, fun i o l hv => by
+            exact ⟨t', es ++ [e], Sub.refl _, fun i o l hv => by
               rcases node_sub_sub (fun x hx => List.mem_append_left _ hx) hv with h1 | h1
               · cases h1
               · exact Or.inl h1⟩
-          · exact ⟨t1, d1, es1, h, fun _ _ _ h' => Or.inl h'⟩))
+          · exact ⟨t1, es1, h, fun _ _ _ h' => Or.inl h'⟩))
       (fun T' hT' _ => by
         rw [hm1y] at hT'; cases hT'; exact hsfT.shrink (fun x hx => List.mem_append_left _ hx))
     · intro k hk _
