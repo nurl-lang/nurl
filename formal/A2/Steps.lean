@@ -2855,7 +2855,7 @@ theorem splitOff_pkgFree {m mF : Mem} {Γ : Ctx} {F : List Var} {y : Var} {E : E
   have hp : (popE y E (.vec t)).mode.ownSlot = true ∨ (popE y E (.vec t)).path = (popE y E (.vec t)).held :=
     Or.inl (by simp [popE, Mode.ownSlot])
   have hh : (popE y E (.vec t)).held = E.held := by simp [popE]
-  exact out_views_pkgFree_lift hi hy hl hos hT hse hwe hcl hfr hp hh
+  exact out_views_pkgFree_lift hi hy hl hos hT hse hwe (fun _ _ _ h => by cases h) hcl hfr hp hh
 
 /-- S2b (AGORA-1077): **what a right-hand side leaves, with `x`'s entry
     holding what it held rooted at `y` as rooted at `x`**, where `x` is in an

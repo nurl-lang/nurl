@@ -1163,6 +1163,19 @@ theorem ValOK.view_elems {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : Val
   | mup _ ih => exact ih
   | _ => intro d o l hv; cases hv
 
+/-- AGORA-1408: a valid view of a flat type is of elements that hold no
+    views. -/
+theorem ValOK.view_flat {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H)
+    (hf : τ.viewsFlat = true) : ∀ {d o l : Nat}, v = .view d o l →
+      ∃ s, s.holdsView = false ∧ ((∃ dep ∈ P, ViewAt m dep d o l s) ∨ SViewAt m d o l s) := by
+  induction h with
+  | view h _ => intro d o l hv; cases hv; exact ⟨_, by simpa [Ty.viewsFlat] using hf, .inl h⟩
+  | sview h => intro d o l hv; cases hv; exact ⟨_, by rw [h.1]; rfl, .inr h⟩
+  | dtor _ ih => exact ih (by simpa [Ty.viewsFlat] using hf)
+  | mus h _ => intro d o l hv; subst hv; cases h
+  | mup h _ => intro d o l hv; subst hv; cases h
+  | _ => intro d o l hv; cases hv
+
 /-- AGORA-1408: what the buffer a valid view views stores lies in memory. -/
 theorem MInv.viewNode_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {τ : Ty} {P H : List Dep} {d o l : Nat}
     (hok : ValOK m τ (.view d o l) P H) {r : Var} {T : Val} {t : Ty} {c : Nat} {es : List Val}
