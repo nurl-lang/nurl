@@ -114190,7 +114190,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     { // (a lone word before the '→' is most often a return type written
       // twice, or a parameter list given where there is none)
       : s __noparam ? & == pct 0 == ( nurl_lex_type lex ) TT_ARROW
-          ` A function with no parameters has nothing between its name and the '→': '@ main → v'.` ``
+          ` If the function takes no parameters, nothing goes between its name and the '→': '@ main → v'.` ``
       ( die lex ( nurl_str_cat4
         `expected a parameter name after its type in this declaration's parameter list, found ` ( tok_here lex )
         `. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'.` __noparam ) ) }
