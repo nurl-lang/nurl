@@ -33,8 +33,34 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="${NURL_HOME:-$HOME/.nurl}"
 
+# The same directory by identity (-ef), not by path text: a symlink, `..`
+# or CDPATH cannot make the source tree look like another directory.
+if [[ -e "$PREFIX" && "$PREFIX" -ef "$ROOT" ]]; then
+    echo "ERROR: NURL_HOME is this source tree — install to another directory" >&2; exit 1
+fi
+
+# The installer owns build/, stdlib/, docs/, zig/ and the driver in the
+# prefix: an install replaces them, never overlays them (a file an earlier
+# install left, such as a runtime object this build did not produce, would
+# otherwise be linked with this compiler), and --uninstall removes them. It
+# does so only in a NURL prefix: one with the marker an install writes before
+# it publishes anything (so an interrupted install is recognised on retry),
+# or, from before the marker, the compiler beside its driver. In any other
+# prefix these directories must not exist, so one no NURL install made is
+# never removed.
+OWNED=(build stdlib docs zig nurl.sh)
+MARK="$PREFIX/.nurl-toolchain"
+if ! [[ -f "$MARK" || ( -x "$PREFIX/build/nurlc" && -f "$PREFIX/nurl.sh" ) ]]; then
+    for d in "${OWNED[@]}"; do
+        if [[ -e "$PREFIX/$d" || -L "$PREFIX/$d" ]]; then
+            echo "ERROR: $PREFIX/$d exists, but $PREFIX holds no NURL install — choose an empty directory or an earlier NURL prefix" >&2
+            exit 1
+        fi
+    done
+fi
+
 if [[ "${1:-}" == "--uninstall" ]]; then
-    rm -rf "$PREFIX/bin" "$PREFIX/build" "$PREFIX/stdlib" "$PREFIX/docs" "$PREFIX/zig" "$PREFIX/nurl.sh" "$PREFIX/env"
+    rm -rf "$PREFIX/bin" "$PREFIX/build" "$PREFIX/stdlib" "$PREFIX/docs" "$PREFIX/zig" "$PREFIX/nurl.sh" "$PREFIX/env" "$MARK"
     echo "Removed NURL toolchain from $PREFIX"
     echo "(You may want to drop the 'source $PREFIX/env' line from your shell rc.)"
     exit 0
@@ -46,37 +72,34 @@ fi
 [[ -f "$ROOT/stdlib/runtime.o" ]] || { echo "ERROR: stdlib/runtime.o missing — run ./build.sh first" >&2; exit 1; }
 [[ -f "$ROOT/nurl.sh" ]]       || { echo "ERROR: nurl.sh missing" >&2; exit 1; }
 
-# The same directory by identity (-ef), not by path text: a symlink, `..`
-# or CDPATH cannot make the source tree look like another directory.
-if [[ -e "$PREFIX" && "$PREFIX" -ef "$ROOT" ]]; then
-    echo "ERROR: NURL_HOME is this source tree — install to another directory" >&2; exit 1
-fi
-
-# The installer owns build/, stdlib/, docs/ and zig/ in the prefix. A
-# reinstall replaces them, never overlays them: a file an earlier install left
-# there (a runtime object this build did not produce, say) would otherwise be
-# linked with this compiler. They are replaced only in a prefix that already
-# holds a NURL install, or where they do not exist yet, so a directory no
-# NURL install made is never removed.
-OWNED=(build stdlib docs zig)
-if ! [[ -x "$PREFIX/build/nurlc" && -f "$PREFIX/nurl.sh" ]]; then
-    for d in "${OWNED[@]}"; do
-        if [[ -e "$PREFIX/$d" || -L "$PREFIX/$d" ]]; then
-            echo "ERROR: $PREFIX/$d exists, but $PREFIX holds no NURL install — choose an empty directory or an earlier NURL prefix" >&2
-            exit 1
-        fi
-    done
-fi
-
 echo "Installing NURL toolchain → $PREFIX"
-# The new tree is staged beside the installed one and swapped in by rename
-# once every copy has succeeded, so a failed or interrupted install leaves
-# the installed toolchain as it was.
-STAGE="$PREFIX/.install-new"
-RETIRED="$PREFIX/.install-old"
-rm -rf "$STAGE" "$RETIRED"
+# One install into a prefix at a time: the lock is a directory, made
+# atomically. The new tree is staged in a directory of this run's own, beside
+# the installed one, and swapped in by rename once every copy has succeeded,
+# so a failed or interrupted install leaves the installed toolchain as it was.
+mkdir -p "$PREFIX"
+LOCK="$PREFIX/.install-lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+    echo "ERROR: another install into $PREFIX is running — or one stopped: remove $LOCK if none is" >&2
+    exit 1
+fi
+STAGE=""
+RETIRED=""
+PHASE=stage
+on_exit() {
+    local rc=$?
+    if (( rc != 0 )); then
+        case "$PHASE" in
+            stage) echo "ERROR: copying the new toolchain into $STAGE failed — the installed toolchain is unchanged" >&2 ;;
+            swap)  echo "ERROR: the install stopped while swapping — the earlier toolchain's directories are in $RETIRED; run the installer again" >&2 ;;
+        esac
+    fi
+    if [[ -n "$STAGE" ]]; then rm -rf "$STAGE"; fi
+    rmdir "$LOCK" 2>/dev/null || true
+}
+trap on_exit EXIT
+STAGE="$(mktemp -d "$PREFIX/.install-new.XXXXXX")"
 mkdir -p "$PREFIX/bin" "$STAGE/build" "$STAGE/stdlib" "$STAGE/docs"
-trap 'rm -rf "$STAGE"; echo "ERROR: copying the new toolchain into $STAGE failed — the installed toolchain is unchanged" >&2' EXIT
 
 # Compiler + package manager.
 install -m755 "$ROOT/build/nurlc"   "$STAGE/build/nurlc"
@@ -148,18 +171,21 @@ else
     # pair with a runtime this build did not make)
 fi
 
-# Swap: retire each owned directory, then rename the staged one into place.
-trap - EXIT
-mkdir -p "$RETIRED"
+# Build driver (resolves build/nurlc + stdlib/runtime.o relative to itself).
+install -m755 "$ROOT/nurl.sh" "$STAGE/nurl.sh"
+
+# Swap: mark the prefix as a NURL one, then retire each owned entry and
+# rename the staged one into place.
+: > "$MARK"
+RETIRED="$(mktemp -d "$PREFIX/.install-old.XXXXXX")"
+PHASE=swap
 for d in "${OWNED[@]}"; do
     if [[ -e "$PREFIX/$d" || -L "$PREFIX/$d" ]]; then mv "$PREFIX/$d" "$RETIRED/$d"; fi
     if [[ -e "$STAGE/$d" ]]; then mv "$STAGE/$d" "$PREFIX/$d"; fi
 done
+PHASE=done
 # (rm -rf removes a retired symlink itself, never what it points at)
-rm -rf "$RETIRED" "$STAGE"
-
-# Build driver (resolves build/nurlc + stdlib/runtime.o relative to itself).
-install -m755 "$ROOT/nurl.sh" "$PREFIX/nurl.sh"
+rm -rf "$RETIRED"
 
 # ── PATH shims (RELOCATABLE) ───────────────────────────────────────────
 # Each shim resolves the prefix from its OWN location at runtime, so the

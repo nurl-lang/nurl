@@ -22,10 +22,13 @@
   object the new build did not produce (`runtime.mingw.o` from a build that
   had zig) stayed behind, and the driver linked it with the new compiler.
   Here that pairs the new `_Bool` slot helpers with the old `int` ones. The
-  installers now stage the new `build/`, `stdlib/`, `docs/` and `zig/` beside
-  the installed ones and swap them in by rename once every copy has
-  succeeded, so a failed install leaves the installed toolchain as it was.
-  They replace these directories only in a prefix that already holds a NURL
-  install, or where the directories do not exist yet. They refuse a prefix
-  that is the source tree, compared by directory identity, so a symlink or
-  junction to it is refused too.
+  installers now stage `build/`, `stdlib/`, `docs/`, `zig/` and the driver
+  in a scratch directory of their own. They swap them in by rename once every
+  copy has succeeded, so a failed install leaves the installed toolchain as
+  it was. One install into a prefix runs at a time (`.install-lock`).
+  They replace or uninstall these entries only in a NURL prefix: one with the
+  `.nurl-toolchain` marker, written before anything is published so an
+  interrupted install is recognised on retry, or an earlier install's
+  compiler beside its driver. They refuse a prefix that is the source tree,
+  compared by directory identity, so a symlink or junction to it is refused
+  too.
