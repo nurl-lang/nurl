@@ -410,9 +410,11 @@ theorem valOK (h : ArcMoved m m' y w k V t) {τ : Ty} {T : Val} {P H : List Dep}
   | href hx =>
     obtain ⟨dep, hd, ha⟩ := hx
     exact .href ⟨_, mem_arcTo_of hd, h.hrefAt ha⟩
-  | view hx =>
+  | view hx he =>
     obtain ⟨dep, hd, ha⟩ := hx
-    exact .view ⟨_, mem_arcTo_of hd, h.viewAt ha⟩
+    refine .view ⟨_, mem_arcTo_of hd, h.viewAt ha⟩ (fun hv => ?_)
+    obtain ⟨dep, hd, c, es, hla, hwn, hvs⟩ := he hv
+    exact ⟨_, mem_arcTo_of hd, c, es, h.landed hla, hwn, h.viewsOK hvs⟩
   | sview hs => exact .sview (hs.blkLe h.blkLe)
   | pair _ _ iha ihb => rw [List.map_append] at iha ihb; exact .pair iha ihb
   | inl _ ih => rw [List.map_append] at ih; exact .inl ih

@@ -181,7 +181,7 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
     | none => none
   | .view y => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
-      | some t => if t.holdsView then none
+      | some t => if t.hasFn then none
           else some (⟨.slice t, .bor, true, derive y E .view, E.held, false, false, false, false⟩, Γ)
       | none => none
     | none => none

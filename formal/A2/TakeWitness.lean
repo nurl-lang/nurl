@@ -131,7 +131,7 @@ theorem g_ok : FnOK P g := by
     fun v E hE => ?_, ⟨intE, by simp [ctx, g], rfl, rfl, rfl, by simp [intE], by simp [intE], by simp [g]⟩, ?_⟩
   · intro pt hpt
     simp only [g, List.mem_cons, List.mem_nil_iff, or_false] at hpt
-    subst hpt; simp [str, Ty.ok, Ty.owning]
+    subst hpt; simp [str, Ty.ok, Ty.owning, Ty.viewsFlat]
   · rcases v with _ | _ | v <;> simp [ctx] at hE <;> subst hE <;> exact ⟨rfl, rfl⟩
   · intro i hi b hb
     rcases i with _ | i

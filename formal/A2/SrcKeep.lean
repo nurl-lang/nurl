@@ -291,7 +291,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     simp only [Stmt.src, Bool.and_eq_true] at hs
     have h1 := iha hs.1 (hanch.anti (fun v hv => by simp [Stmt.killVars, hv])) hn
     exact h1.trans (ihb hs.2 ((h1.anchRS hanch).anti (fun v hv => by simp [Stmt.killVars, hv])) (StmtT.names hP ha hs.1 hn))
-  | @letki _ Γ Δ F x y k Ey a b hks hx hxF hy hys _ _ hH _ he ih =>
+  | @letki _ Γ Δ F x y k Ey a b hks hx hxF hy hys _ _ _ hH _ he ih =>
     intro _ hanch hn
     have hnk := hn.keep (tz := Ty.ksum b Ey.ty a) (H := []) hx hys.names (by simpa using hH)
     have hys' : ∀ w ∈ [y], ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧

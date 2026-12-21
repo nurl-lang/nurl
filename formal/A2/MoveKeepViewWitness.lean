@@ -82,7 +82,7 @@ theorem views_kept_by_letk : K7 4 = some (Es.moveAllL [0] 6) ∧ (Es.moveAllL [0
 
 /-- The view's form (`KeepZ.slice`): no dependency of `t` is rooted at `a`. -/
 theorem t_keepZ : KeepZ 0 5 Et Ht [] :=
-  KeepZ.slice rfl (Or.inl rfl) (by rw [Et_vdeps]; simp)
+  KeepZ.slice rfl (Or.inl rfl) (by rw [Et_vdeps]; simp) rfl
 
 /-- ... and what it adds is fit for the literal: rooted at the owner `b`. -/
 theorem t_keepH : KeepH K6 [0] (Ea.held ++ Ht) := by

@@ -1142,7 +1142,7 @@ What preservation needs is one typed read lemma: `RhsT` reads only live bindings
 
 **Proved (A2/CapsLive.lean):** `MInv.liveCaps`. Where no live binding holds a mutating name on `w` (`NoMutLive`), no live slot holds a package capturing `w` but read-only. It follows from `NamesIn` (`MInv.held`) and `PkgsOK`, whose `inout` captures have a bound.
 - What a borrowed `Vec` reaches is named too (`HrefAt` carries `NamesIn` of the node).
-- A slice's elements hold no views (`Ty.ok`), so no closure with names either.
+- A slice's elements hold no closure with names (`Ty.ok`, `Ty.ok_slice_noFn`).
 
 **Next:**
 1. `Inv.liveCaps` (the field): `∀ w` held anchor root outside `F`, every live slot and every node its handles reach is `ValCapsInp · w`. It replaces `HeldCapsInp`. Weakening keeps it, since it only ends bindings.
@@ -1178,7 +1178,7 @@ Integration state (branch wip/t937-b4-int, 8158047b7):
 
 *Open sub-problem (nested targets at the call).*
 - **Handles:** fine. `ValOK.href_sub`: a nested `href` carries `HrefAt` with names among `H` (`envDeps cs H ⊆ H`), and owned values hold no handle (`WFv`).
-- **Views:** the target's elements must hold no closure with names, so the view's element type must hold no views. For a top-level view the binding's `Ty.ok` gives it. For a view nested in a package's environment, `ValOK.pkg` does not carry `te.ok`.
+- **Views:** the target's elements must hold no closure with names. For a top-level view the binding's `Ty.ok` gives it (`Ty.ok_slice_noFn`). A view nested in a value is of a flat type's part (`Ty.viewsFlat`: its elements hold no views; a package's environment is flat, `Cross.Fits.flat`), but `ValOK.pkg` does not carry `te.ok`.
 - **Candidates:**
   - an `MInv`-level fact "every view in memory has an element type that holds no views", made where views are made, from typed bindings;
   - `te.ok` from `PkgsOK` or `MemCodes`.

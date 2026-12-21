@@ -744,6 +744,19 @@ def PkgsOK (T : Val) : Prop :=
     -- AGORA-1095: no closure inside the environment replaces a binding
     (∀ c' ∈ e.names, c'.2.1.bound ≠ .replace)
 
+/-- AGORA-1408: a view's elements hold their views through `H`: where its
+    element type holds views (a slice of raw strings), some dependency of
+    `P` lands the viewed buffer and that buffer's elements are `ViewsOK`
+    against `H`, as a borrowed `Vec`'s are (`HrefAt`). Elements that hold no
+    views ask nothing (`ElemViews.of_noView`). -/
+def ElemViews (m : Mem) (P : List Dep) (d : Nat) (t : Ty) (H : List Dep) : Prop :=
+  t.holdsView = true → ∃ dep ∈ P, ∃ c es, Landed m dep (.node t c d es) ∧ WFv (.vec t) (.node t c d es) ∧
+    ViewsOK m (.vec t) (.node t c d es) H
+
+theorem ElemViews.of_noView {m : Mem} {P : List Dep} {d : Nat} {t : Ty} {H : List Dep}
+    (ht : t.holdsView = false) : ElemViews m P d t H :=
+  fun h => absurd h (by simp [ht])
+
 /-- The borrowed `Vec` `c` of element type `t` is valid through `dep`. -/
 def HrefAt (m : Mem) (dep : Dep) (c : Nat) (t : Ty) (H : List Dep) : Prop :=
   ∃ d es, Landed m dep (.node t c d es) ∧
@@ -757,7 +770,7 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
   | href {t : Ty} {c : Nat} {P H : List Dep} :
       (∃ dep ∈ P, HrefAt m dep c t H) → ValOK m (.vec t) (.href c) P H
   | view {t : Ty} {d o l : Nat} {P H : List Dep} :
-      (∃ dep ∈ P, ViewAt m dep d o l t) → ValOK m (.slice t) (.view d o l) P H
+      (∃ dep ∈ P, ViewAt m dep d o l t) → ElemViews m P d t H → ValOK m (.slice t) (.view d o l) P H
   /-- AGORA-980: a view of a static literal's text, which needs no dependency. -/
   | sview {t : Ty} {d o l : Nat} {P H : List Dep} :
       SViewAt m d o l t → ValOK m (.slice t) (.view d o l) P H
@@ -856,20 +869,22 @@ theorem valOK_vec {t : Ty} : ValOK m (.vec t) v P H ↔ ∃ c, v = .href c ∧ �
 
 theorem valOK_slice {t : Ty} :
     ValOK m (.slice t) v P H ↔ ∃ d o l, v = .view d o l ∧
-      ((∃ dep ∈ P, ViewAt m dep d o l t) ∨ SViewAt m d o l t) := by
+      ((∃ dep ∈ P, ViewAt m dep d o l t) ∧ ElemViews m P d t H ∨ SViewAt m d o l t) := by
   constructor
   · intro h
     cases h with
-    | view h => exact ⟨_, _, _, rfl, .inl h⟩
+    | view h he => exact ⟨_, _, _, rfl, .inl ⟨h, he⟩⟩
     | sview h => exact ⟨_, _, _, rfl, .inr h⟩
-  · rintro ⟨d, o, l, rfl, h | h⟩
-    · exact .view h
+  · rintro ⟨d, o, l, rfl, ⟨h, he⟩ | h⟩
+    · exact .view h he
     · exact .sview h
 
-/-- A view valid through a dependency, or of a static literal's text. -/
+/-- A view valid through a dependency, its elements' views through what it
+    holds, or of a static literal's text. -/
 theorem ValOK.of_viewOr {d o l : Nat} {t : Ty}
-    (h : (∃ dep ∈ P, ViewAt m dep d o l t) ∨ SViewAt m d o l t) : ValOK m (.slice t) (.view d o l) P H :=
-  h.elim .view .sview
+    (h : (∃ dep ∈ P, ViewAt m dep d o l t) ∧ ElemViews m P d t H ∨ SViewAt m d o l t) :
+    ValOK m (.slice t) (.view d o l) P H :=
+  h.elim (fun h => .view h.1 h.2) .sview
 
 theorem valOK_prod {a b : Ty} :
     ValOK m (.prod a b) v P H ↔ ∃ x y, v = .pair x y ∧ ValOK m a x (P ++ H) H ∧ ValOK m b y (P ++ H) H := by
@@ -1918,16 +1933,17 @@ theorem CleanDeps.right {Γ : Ctx} {a b : List Dep} (h : CleanDeps Γ (a ++ b)) 
     * a borrow's handles held directly (`Bare`) and the view it is, through
       its path;
     * the views a borrow holds directly, through its path and what it holds;
-    * the views stored in the nodes a borrow's handles name, through what it
-      holds (in an owned tree: no payload holds a view);
+    * the views stored in the nodes a borrow's handles name, or (AGORA-1408)
+      the node it views, through what it holds (in an owned tree: no
+      payload holds a view);
     * the views an owner's tree stores, through what it holds. -/
 def PkgNames (m : Mem) (Γ : Ctx) (E : Entry) (v : Val) (i : Nat) : Prop :=
   ((E.mode = .bor ∨ E.mode = .rootb) ∧ CleanDeps Γ E.path ∧
     ((∃ c, Bare (.href c) v ∧ i = c) ∨ ∃ o l, v = .view i o l)) ∨
   ((E.mode = .bor ∨ E.mode = .rootb) ∧ CleanDeps Γ (E.path ++ E.held) ∧ ∃ o l, Bare (.view i o l) v) ∨
   ((E.mode = .bor ∨ E.mode = .rootb) ∧ CleanDeps Γ E.held ∧
-    ∃ c r T t d es, Bare (.href c) v ∧ m.st r = some ⟨true, some T⟩ ∧ Sub (.node t c d es) T ∧
-      ∃ o l, Sub (.view i o l) (.node t c d es)) ∨
+    ∃ c r T t d es, (Bare (.href c) v ∨ ∃ o' l', v = .view d o' l') ∧ m.st r = some ⟨true, some T⟩ ∧
+      Sub (.node t c d es) T ∧ ∃ o l, Sub (.view i o l) (.node t c d es)) ∨
   (E.mode.ownSlot = true ∧ CleanDeps Γ E.held ∧ ∃ o l, Sub (.view i o l) v)
 
 theorem PkgNames.mono {m : Mem} {Γ Γ' : Ctx} (h : CleanLe Γ' Γ) {E : Entry} {v : Val}
@@ -1990,17 +2006,21 @@ theorem PkgNames.own {m : Mem} {Γ : Ctx} {E : Entry} {v : Val} {i : Nat} (hos :
     value holding no handle: the views it holds, through what it holds. -/
 theorem PkgNames.views_of {m : Mem} {Γ : Ctx} {E : Entry} {v : Val} {i : Nat}
     (hp : E.mode.ownSlot = true ∨ E.path = E.held) (hnh : ∀ c, ¬ Sub (.href c) v)
+    -- (AGORA-1408: a view whose buffer's elements hold no views)
+    (hnv : ∀ d o' l', v = .view d o' l' → ∀ r T t c es, m.st r = some ⟨true, some T⟩ →
+      Sub (.node t c d es) T → ∀ i o l, ¬ Sub (.view i o l) (.node t c d es))
     (hn : PkgNames m Γ E v i) : CleanDeps Γ E.held ∧ ∃ o l, Sub (.view i o l) v := by
   have hos : E.mode = .bor ∨ E.mode = .rootb → E.mode.ownSlot = false := by
     rintro (h | h) <;> rw [h] <;> rfl
-  rcases hn with ⟨hm, hc, ⟨c, hb, _⟩ | ⟨o, l, hv⟩⟩ | ⟨_, hc, o, l, hb⟩ | ⟨_, _, c, _, _, _, _, _, hb, _⟩ |
-      ⟨_, hc, hv⟩
+  rcases hn with ⟨hm, hc, ⟨c, hb, _⟩ | ⟨o, l, hv⟩⟩ | ⟨_, hc, o, l, hb⟩ |
+      ⟨_, _, c, r, T, t, d, es, hb | ⟨o', l', hvv⟩, hT, hs, o, l, hsv⟩ | ⟨_, hc, hv⟩
   · exact absurd hb.sub (hnh c)
   · rcases hp with hp | hp
     · rw [hos hm] at hp; cases hp
     · rw [hp] at hc; exact ⟨hc, o, l, hv ▸ Sub.refl _⟩
   · exact ⟨hc.right, o, l, hb.sub⟩
   · exact absurd hb.sub (hnh c)
+  · exact absurd hsv (hnv d o' l' hvv r T t c es hT hs i o l)
   · exact ⟨hc, hv⟩
 
 /-- What an entry names depends on its mode only through whether it is a
@@ -2034,12 +2054,13 @@ theorem PkgNames.mapClean {m : Mem} {Γ Γ' : Ctx} {E E' : Entry} {v : Val} {i :
 theorem PkgNames.none {m : Mem} {Γ : Ctx} {E : Entry} {v : Val} {i : Nat}
     (hb : ∀ n, Bare n v → n = v) (hs : ∀ n, Sub n v → n = v)
     (hh : ∀ c, v ≠ .href c) (hw : ∀ d o l, v ≠ .view d o l) : ¬ PkgNames m Γ E v i := by
-  rintro (⟨_, _, ⟨c, hb', _⟩ | ⟨o, l, h⟩⟩ | ⟨_, _, o, l, hb'⟩ | ⟨_, _, c, _, _, _, _, _, hb', _⟩ |
-    ⟨_, _, o, l, hs'⟩)
+  rintro (⟨_, _, ⟨c, hb', _⟩ | ⟨o, l, h⟩⟩ | ⟨_, _, o, l, hb'⟩ |
+    ⟨_, _, c, _, _, _, d, _, hb' | ⟨o', l', h'⟩, _⟩ | ⟨_, _, o, l, hs'⟩)
   · exact hh c (hb _ hb').symm
   · exact hw i o l h
   · exact hw i o l (hb _ hb').symm
   · exact hh c (hb _ hb').symm
+  · exact hw d o' l' h'
   · exact hw i o l (hs _ hs').symm
 
 theorem PkgNames.none_int {m : Mem} {Γ : Ctx} {E : Entry} {n i : Nat} : ¬ PkgNames m Γ E (.int n) i :=
@@ -2827,6 +2848,8 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
   | letki {Γ Δ : Ctx} {F : List Var} {x y : Var} {s : Stmt} {Ey : Entry} {a : Ty} {b : Bool}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
       (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false)
+      -- (AGORA-1408: the other variant is flat, `RhsT.inl`)
+      (haf : a.sliceFlat = true)
       (hH : KeepH Γ [y] Ey.held)
       (hb : StmtT P (ξ.under x) (keepCtx [y] x Γ Ey (Ty.ksum b Ey.ty a) []) F s Δ) (he : EndOK Δ x) :
       StmtT P ξ Γ F (.letv x (Rhs.kinj b y a) s) (exitScope x Δ)

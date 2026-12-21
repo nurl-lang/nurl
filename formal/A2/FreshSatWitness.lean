@@ -188,7 +188,7 @@ theorem g_ok : FnOK P g := by
       by simp [intE], by simp [intE], by simp [g]⟩, ?_⟩
   · intro pt hpt
     simp only [g, List.mem_cons, List.mem_nil_iff, or_false] at hpt
-    rcases hpt with rfl | rfl <;> simp [vvi, vi, sl, Ty.ok, Ty.owning, Ty.holdsView]
+    rcases hpt with rfl | rfl <;> simp [vvi, vi, sl, Ty.ok, Ty.owning, Ty.holdsView, Ty.hasFn]
   · intro i hi b hb
     rcases i with _ | i
     · exact ⟨Ep, hΔ0, rfl, by simp [Ep], by simp [Ep]⟩

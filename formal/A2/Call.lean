@@ -46,7 +46,7 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
       fun v E hv => by
         rcases keepPre_get hv with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩ <;> exact ⟨E0, h0, rfl, rfl⟩⟩
     exact DomTy.exitScope_fresh hx hm (ih hks)
-  | @letki _ Γ Δ F x y k Ey a b hks hx _ _ _ _ _ _ _ _ ih =>
+  | @letki _ Γ Δ F x y k Ey a b hks hx _ _ _ _ _ _ _ _ _ ih =>
     intro _
     have hm : DomTy Γ (A2.keepPre [y] x Γ) := ⟨fun v => by unfold A2.keepPre; split <;> simp,
       fun v E hv => by

@@ -1410,7 +1410,8 @@ theorem deep_self_hkeep {m m' : Mem} {o : Var} {T T' : Val} {t : Ty} {c d d' : N
     (hnd : T.ids.Nodup) (hr : Repl (.node t c d es) (.node t c d' es') T T')
     (hw' : WFv (.vec t) (.node t c d' es')) (hhv : t.holdsView = false)
     (hsh' : SharesOK m' (.vec t) (.node t c d' es')) : HKeep m m' ⟨o, .self⟩ := by
-  refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hlan, hw, hv, hnm, hsh⟩ => ?_, fun k p _ hla => ?_, fun k hla => ?_⟩
+  refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hlan, hw, hv, hnm, hsh⟩ => ?_, fun k p _ hla => ?_, fun k hla => ?_,
+    fun s3 d3 H3 hsv hH3 hb3 ⟨c3, es3, hla3, hw3, hvs3⟩ => ?_⟩
   rotate_left
   · -- a share at the top of the tree stays at its top
     obtain ⟨n0, hrn, hl⟩ := hla.root (by intro h; cases h)
@@ -1430,6 +1431,34 @@ theorem deep_self_hkeep {m m' : Mem} {o : Var} {T T' : Val} {t : Ty} {c d d' : N
     · cases h
     · cases h
     · cases h_o
+  · -- AGORA-1408: a buffer of view-holding elements at the top: apart from
+    -- the hole, or holding it, its elements' views as before (the hole
+    -- holds none)
+    obtain ⟨n0, hrn, hl3⟩ := hla3.root (by intro h; cases h)
+    have htop := rootNode_own hT hrn
+    have hN : Val.node s3 c3 d3 es3 = n0 := by
+      rcases hl3 with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩
+      · exact h
+      · cases h
+      · cases h
+      · cases h
+      · cases h_o
+    subst hN
+    rcases hr.top htop with hs | ⟨N', ht', rfl | hr'⟩
+    · obtain ⟨heq, _⟩ := DSH_top_hole (i := c3) (by simp) htop hr hnd hs
+      cases heq; rw [hhv] at hsv; cases hsv
+    · exact ⟨c3, es3, Or.inl ⟨_, Or.inl ⟨T', hT', ht'⟩, Or.inl ⟨rfl, rfl⟩⟩, hw3, hvs3.keep hH3 (BlkLe.of_eq hb3)⟩
+    · rcases hr'.node_shape with ⟨heq, rfl⟩ | ⟨es2', rfl⟩
+      · cases heq; rw [hhv] at hsv; cases hsv
+      · refine ⟨c3, es2', Or.inl ⟨_, Or.inl ⟨T', hT', ht'⟩, Or.inl ⟨rfl, rfl⟩⟩,
+          DSH_repl_wf (fun σ h => h.node_hole hw') hr' hw3, fun s v hin => ?_⟩
+        have hin0 := DSH_viewIn (fun σ h hin' => by
+          have := hin'.holdsView
+          rw [← Ty.holdsView_undtor, h.node_ty] at this
+          simp [Ty.holdsView, hhv] at this) hr' hw3 hin
+        obtain ⟨d0, o0, l0, rfl, ⟨dep, hd, ha⟩ | hsv'⟩ := hvs3 s v hin0
+        · exact ⟨d0, o0, l0, rfl, .inl ⟨dep, hd, hH3 dep hd _ _ _ _ ha⟩⟩
+        · exact ⟨d0, o0, l0, rfl, .inr (by sview_keep hsv')⟩
   obtain ⟨n0, hrn, hla⟩ := hlan.root (by intro h; cases h)
   have htop := rootNode_own hT hrn
   have hN : Val.node t2 c2 d2 es2 = n0 := by
@@ -2189,6 +2218,16 @@ theorem Repl.pkg_inv {t : Ty} {c d d' : Nat} {es es' : List Val} {P0 : Val} {fs 
   cases h with
   | pkg h' => exact ⟨_, rfl, h'.sub⟩
 
+/-- AGORA-1408: ... the node the rewrite changes, or one above it at its
+    own buffer. -/
+theorem Repl.node_inv' {t : Ty} {c d d' : Nat} {es es' : List Val} {P0 : Val} {t1 : Ty} {c1 d1 : Nat}
+    {es1 : List Val} (h : Repl (.node t c d es) (.node t c d' es') P0 (.node t1 c1 d1 es1)) :
+    (∃ t0 es0, P0 = .node t0 c1 d1 es0) ∨
+      (P0 = .node t c d es ∧ Val.node t1 c1 d1 es1 = .node t c d' es') := by
+  cases h with
+  | here => exact Or.inr ⟨rfl, rfl⟩
+  | elem _ => exact Or.inl ⟨_, _, rfl⟩
+
 /-- A node with the hole rewritten in it is at the address of the node it
     was. -/
 theorem Repl.node_inv {t : Ty} {c d d' : Nat} {es es' : List Val} {P0 : Val} {t1 : Ty} {c1 d1 : Nat}
@@ -2219,8 +2258,10 @@ theorem PkgKeep.of_repl {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     (hst : ∀ o, o ≠ x → m'.st o = m.st o) (hr : Repl (.node t c d es) (.node t c d' es') T T')
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i)
     (hvw : (∀ i o l, ¬ Sub (.view i o l) (.node t c d' es')) ∨
-      (e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
-        ∀ j, e.kills hv (.innerAt j) = true))
+      ((e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
+        ∀ j, e.kills hv (.innerAt j) = true) ∧
+        -- (AGORA-1408: its buffer kept, or a fresh one)
+        (d' = d ∨ FreshAddr m d')))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
       ∀ i, PkgNames m' Γ Ex' v i → PkgFreeId m i ∧ ¬ FreshAddr m i) :
     PkgKeep m m' Γ e hv x ox := by
@@ -2243,22 +2284,32 @@ theorem PkgKeep.of_repl {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     rcases NSE_sub hr hs with h | h | ⟨P0, hP0, hrP⟩
     · rcases h.cases' with h | ⟨e', hc', hs'⟩
       · cases h
-        rcases hvw with hnv | hk
-        · exact Or.inl ⟨t, d, es, hr.sub, fun i o l hv' => absurd hv' (hnv i o l)⟩
-        · exact Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), hk⟩))
+        rcases hvw with hnv | ⟨hk, hd'⟩
+        · exact Or.inl ⟨t, d, es, hr.sub, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
+        · refine Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), ?_, hk⟩))
+          rcases hd' with rfl | hf
+          · exact Or.inl (hr.sub.ids _ (by simp [Val.ids]))
+          · exact Or.inr hf
       · cases hc' with
         | elem he =>
           rcases hes _ he with hold | hfr
-          · exact Or.inl ⟨t1, d1, es1, (Sub.child hold hs').trans hr.sub, fun _ _ _ h => h⟩
-          · exact Or.inr (Or.inl (hfr c1 (hs'.ids c1 (by simp [Val.ids]))))
-    · exact Or.inl ⟨t1, d1, es1, h, fun _ _ _ h' => h'⟩
-    · obtain ⟨t0, d0, es0, rfl⟩ := hrP.node_inv
-      rcases hvw with hnv | hk
-      · exact Or.inl ⟨t0, d0, es0, hP0, fun i o l hv' => by
-          rcases hrP.views hnv' hv' with h' | h'
-          · exact h'
-          · exact absurd h' (hnv i o l)⟩
-      · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), hk⟩))
+          · exact Or.inl ⟨t1, d1, es1, (Sub.child hold hs').trans hr.sub, Or.inl rfl, fun _ _ _ h => h⟩
+          · exact Or.inr (Or.inl ⟨hfr c1 (hs'.ids c1 (by simp [Val.ids])), hfr d1 (hs'.ids d1 (by simp [Val.ids]))⟩)
+    · exact Or.inl ⟨t1, d1, es1, h, Or.inl rfl, fun _ _ _ h' => h'⟩
+    · rcases hrP.node_inv' with ⟨t0, es0, rfl⟩ | ⟨rfl, heq⟩
+      · rcases hvw with hnv | ⟨hk, _⟩
+        · exact Or.inl ⟨t0, d1, es0, hP0, Or.inl rfl, fun i o l hv' => by
+            rcases hrP.views hnv' hv' with h' | h'
+            · exact h'
+            · exact absurd h' (hnv i o l)⟩
+        · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), Or.inl (hP0.ids d1 (by simp [Val.ids])), hk⟩))
+      · cases heq
+        rcases hvw with hnv | ⟨hk, hd'⟩
+        · exact Or.inl ⟨t, d, es, hP0, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
+        · refine Or.inr (Or.inr (Or.inr ⟨hP0.ids c (by simp [Val.ids]), ?_, hk⟩))
+          rcases hd' with rfl | hf
+          · exact Or.inl (hP0.ids _ (by simp [Val.ids]))
+          · exact Or.inr hf
 
 
 /-- AGORA-937 (3d, route F): `PkgKeep.of_repl` where `x` may be frozen. -/
@@ -2272,8 +2323,10 @@ theorem PkgKeep.of_repl_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
     (hst : ∀ o, o ≠ x → m'.st o = m.st o) (hr : Repl (.node t c d es) (.node t c d' es') T T')
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i)
     (hvw : (∀ i o l, ¬ Sub (.view i o l) (.node t c d' es')) ∨
-      (e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
-        ∀ j, e.kills hv (.innerAt j) = true))
+      ((e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
+        ∀ j, e.kills hv (.innerAt j) = true) ∧
+        -- (AGORA-1408: its buffer kept, or a fresh one)
+        (d' = d ∨ FreshAddr m d')))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
       ∀ i, PkgNames m' Γ Ex' v i → PkgFreeId m i ∧ ¬ FreshAddr m i) :
     PkgKeep m m' Γ e hv x ox := by
@@ -2296,22 +2349,32 @@ theorem PkgKeep.of_repl_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
     rcases NSE_sub hr hs with h | h | ⟨P0, hP0, hrP⟩
     · rcases h.cases' with h | ⟨e', hc', hs'⟩
       · cases h
-        rcases hvw with hnv | hk
-        · exact Or.inl ⟨t, d, es, hr.sub, fun i o l hv' => absurd hv' (hnv i o l)⟩
-        · exact Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), hk⟩))
+        rcases hvw with hnv | ⟨hk, hd'⟩
+        · exact Or.inl ⟨t, d, es, hr.sub, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
+        · refine Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), ?_, hk⟩))
+          rcases hd' with rfl | hf
+          · exact Or.inl (hr.sub.ids _ (by simp [Val.ids]))
+          · exact Or.inr hf
       · cases hc' with
         | elem he =>
           rcases hes _ he with hold | hfr
-          · exact Or.inl ⟨t1, d1, es1, (Sub.child hold hs').trans hr.sub, fun _ _ _ h => h⟩
-          · exact Or.inr (Or.inl (hfr c1 (hs'.ids c1 (by simp [Val.ids]))))
-    · exact Or.inl ⟨t1, d1, es1, h, fun _ _ _ h' => h'⟩
-    · obtain ⟨t0, d0, es0, rfl⟩ := hrP.node_inv
-      rcases hvw with hnv | hk
-      · exact Or.inl ⟨t0, d0, es0, hP0, fun i o l hv' => by
-          rcases hrP.views hnv' hv' with h' | h'
-          · exact h'
-          · exact absurd h' (hnv i o l)⟩
-      · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), hk⟩))
+          · exact Or.inl ⟨t1, d1, es1, (Sub.child hold hs').trans hr.sub, Or.inl rfl, fun _ _ _ h => h⟩
+          · exact Or.inr (Or.inl ⟨hfr c1 (hs'.ids c1 (by simp [Val.ids])), hfr d1 (hs'.ids d1 (by simp [Val.ids]))⟩)
+    · exact Or.inl ⟨t1, d1, es1, h, Or.inl rfl, fun _ _ _ h' => h'⟩
+    · rcases hrP.node_inv' with ⟨t0, es0, rfl⟩ | ⟨rfl, heq⟩
+      · rcases hvw with hnv | ⟨hk, _⟩
+        · exact Or.inl ⟨t0, d1, es0, hP0, Or.inl rfl, fun i o l hv' => by
+            rcases hrP.views hnv' hv' with h' | h'
+            · exact h'
+            · exact absurd h' (hnv i o l)⟩
+        · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), Or.inl (hP0.ids d1 (by simp [Val.ids])), hk⟩))
+      · cases heq
+        rcases hvw with hnv | ⟨hk, hd'⟩
+        · exact Or.inl ⟨t, d, es, hP0, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
+        · refine Or.inr (Or.inr (Or.inr ⟨hP0.ids c (by simp [Val.ids]), ?_, hk⟩))
+          rcases hd' with rfl | hf
+          · exact Or.inl (hP0.ids _ (by simp [Val.ids]))
+          · exact Or.inr hf
 
 /-- AGORA-901: **what a change through a borrow writes no package holds**:
     every memory root of its path is an owner (`canDo`), clean, and none is a
@@ -2372,11 +2435,14 @@ theorem MInv.editB_names {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 
   have hnf : ¬ FreshAddr m1 c := fun ⟨h1, _⟩ => h1 o T hT0 hcT
   refine ⟨hfree, fun i hn => ?_⟩
   rcases hn with ⟨_, _, ⟨c', hb, rfl⟩ | ⟨o', l, h⟩⟩ | ⟨_, _, o', l, hb⟩ |
-      ⟨_, _, c', r, U, t1, d1, es1, hb, hU, hsU, o', l, hv⟩ | ⟨h, _⟩
+      ⟨_, _, c', r, U, t1, d1, es1, hb | ⟨_, _, hb⟩, hU, hsU, o', l, hv⟩ | ⟨h, _⟩
   · obtain rfl := hb.href_eq
     exact PkgFreeId.of_repl hst hT0 hT' hr hfree hes hnf hf0
   · cases h
   · cases hb
+  rotate_left
+  · cases hb
+  · rw [hmx] at h; cases h
   · obtain rfl := hb.href_eq
     by_cases hro : r = o
     · subst hro
@@ -2401,7 +2467,6 @@ theorem MInv.editB_names {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 
         · exact absurd h2 (hnv _ _ _)
     · rw [hst r hro] at hU
       exact (hi.heap.disj r o U T hro hU hT0 c' (hsU.ids c' (by simp [Val.ids])) hcT).elim
-  · rw [hmx] at h; cases h
 
 /-! ### AGORA-937: a change strictly inside a `Vec` root's elements -/
 
@@ -2423,8 +2488,9 @@ theorem landed_view_iff_self {m : Mem} {r : Var} {n : Val} :
 /-- What a root's view keeps is what its handle keeps: both reach the
     root's own node (`landed_view_iff_self`). -/
 theorem HKeep.view_of_self {m m' : Mem} {r : Var} (h : HKeep m m' ⟨r, .self⟩) : HKeep m m' ⟨r, .view⟩ := by
-  obtain ⟨h1, h2, h3⟩ := h
-  refine ⟨fun c t H hH hb ⟨d, es, hl, hw, hv, hn, hs⟩ => ?_, fun k p hb hl => ?_, fun k hl => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  refine ⟨fun c t H hH hb ⟨d, es, hl, hw, hv, hn, hs⟩ => ?_, fun k p hb hl => ?_, fun k hl => ?_,
+    fun s d H hsv hH hb ⟨c, es, hl, hw, hv⟩ => ?_⟩
   · obtain ⟨d', es', hl', hw', hv', hn', hs'⟩ := h1 c t H hH hb ⟨d, es, landed_view_iff_self.mp hl, hw, hv, hn, hs⟩
     exact ⟨d', es', landed_view_iff_self.mpr hl', hw', hv', hn', hs'⟩
   · have hl0 : ArcLanded m ⟨r, .self⟩ (Val.share k p) := by
@@ -2437,6 +2503,8 @@ theorem HKeep.view_of_self {m m' : Mem} {r : Var} (h : HKeep m m' ⟨r, .self⟩
   · obtain ⟨n1, hr1, hla1⟩ := hl
     obtain ⟨n0, hr, hla⟩ := h3 k ⟨n1, hr1, lands_view_iff_self.mp hla1⟩
     exact ⟨n0, hr, lands_view_iff_self.mpr hla⟩
+  · obtain ⟨c', es', hl', hw', hv'⟩ := h4 s d H hsv hH hb ⟨c, es, landed_view_iff_self.mp hl, hw, hv⟩
+    exact ⟨c', es', landed_view_iff_self.mpr hl', hw', hv'⟩
 
 /-- **A view of a `Vec` root's own buffer stays valid through a change
     strictly inside the root's elements** (`.dropIn`): the root's node keeps

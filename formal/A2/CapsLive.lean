@@ -173,10 +173,10 @@ theorem WFv.view_slice {τ : Ty} {d o l : Nat} (h : WFv τ (.view d o l)) : ∃ 
   | _ => cases hv
 
 /-- A well-formed type whose undecorated form is a slice: its elements hold
-    no views. -/
-theorem Ty.ok_slice_noView {τ s : Ty} (h : τ.ok = true) (hu : τ.undtor = .slice s) : s.holdsView = false := by
+    no closure that captures by name (AGORA-1408: they may hold views). -/
+theorem Ty.ok_slice_noFn' {τ s : Ty} (h : τ.ok = true) (hu : τ.undtor = .slice s) : s.hasFn = false := by
   induction τ with
-  | slice s' => simp [Ty.undtor] at hu; subst hu; simp [Ty.ok] at h; exact h.2
+  | slice s' => simp [Ty.undtor] at hu; subst hu; exact Ty.ok_slice_noFn h
   | dtor f t ih =>
     simp [Ty.ok] at h
     exact ih h.2 (by simpa [Ty.undtor] using hu)
@@ -184,7 +184,7 @@ theorem Ty.ok_slice_noView {τ s : Ty} (h : τ.ok = true) (hu : τ.undtor = .sli
 
 
 /-- What a live view reaches holds no package that captures by name: the
-    view's element type holds no views (`Ty.ok`), so no closure with names. -/
+    view's element type holds no closure with names (`Ty.ok`). -/
 theorem MInv.viewTargetCaps {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {y : Var} {E : Entry} {o : Bool}
     {d o' l : Nat} {n : Val} (hy : Γ y = some E) (hl : E.live = true)
     (hs : m.st y = some ⟨o, some (.view d o' l)⟩) (hda : DataAt m d n) (w : Var) : ValCapsInp n w := by
@@ -192,12 +192,12 @@ theorem MInv.viewTargetCaps {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {y : Var} {E :
   rw [hs] at hsl; cases hsl
   -- (…or of a static literal's text, AGORA-980: a node of integers in a
   -- static block, which holds no package)
-  have hvat : (∃ dep s, ViewAt m dep d o' l s ∧ s.holdsView = false) ∨ ∃ s, SViewAt m d o' l s := by
+  have hvat : (∃ dep s, ViewAt m dep d o' l s ∧ s.hasFn = false) ∨ ∃ s, SViewAt m d o' l s := by
     cases hos : E.mode.ownSlot
     · obtain ⟨V', hV', hvok⟩ := hbor hos hl
       cases hV'
       rcases hvok.view_inv with ⟨dep, _, s, hva, hu⟩ | ⟨s, hsv, _⟩
-      · exact .inl ⟨dep, s, hva, Ty.ok_slice_noView hok hu⟩
+      · exact .inl ⟨dep, s, hva, Ty.ok_slice_noFn' hok hu⟩
       · exact .inr ⟨s, hsv⟩
     · obtain ⟨_, hwf, hvs⟩ := howning hos
       obtain ⟨s, hτ⟩ := (hwf _ rfl).view_slice
@@ -206,7 +206,7 @@ theorem MInv.viewTargetCaps {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {y : Var} {E :
       obtain ⟨d1, o1, l1, he, hor⟩ := hvo s _ (by rw [hτ]; exact ViewIn.here)
       cases he
       rcases hor with ⟨dep, _, hva⟩ | hsv
-      · exact .inl ⟨dep, s, hva, Ty.ok_slice_noView hok (by rw [hτ]; rfl)⟩
+      · exact .inl ⟨dep, s, hva, Ty.ok_slice_noFn' hok (by rw [hτ]; rfl)⟩
       · exact .inr ⟨s, hsv⟩
   rcases hvat with hvat | ⟨s, ht, k, bl, c', es', hk, _, hsb, _, hwf⟩
   case inr =>
@@ -215,10 +215,7 @@ theorem MInv.viewTargetCaps {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {y : Var} {E :
     rw [dataAt_unique hM.heap hda hL]
     exact valCapsInp_of_names (hwf.names_nil_fn (by simp [Ty.hasFn])) w
   obtain ⟨dep, s, ⟨c', es', _, hland, _, hwf⟩, hsv⟩ := hvat
-  have hfn : (Ty.vec s).hasFn = false := by
-    cases hf : s.hasFn
-    · simpa [Ty.hasFn] using hf
-    · exact absurd (hasFn_holdsView hf) (by rw [hsv]; simp)
+  have hfn : (Ty.vec s).hasFn = false := by simpa [Ty.hasFn] using hsv
   have hnil := valCapsInp_of_names (hwf.names_nil_fn hfn) w
   have hL : DataAt m d (.node s c' d es') := by
     rcases hland.home with ⟨x', T', hx', hsL⟩ | ⟨k, bl, hk, hsb⟩
@@ -271,7 +268,7 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
     | sat hn hv _ _ _ hda =>
       exact ((hM.viewTargetCaps (by assumption) (by assumption) hv hda w).child
         (Child.elem (List.getElem_mem hn))).lend
-  case pair y z Ey Ez Γa Γb Dy Dz hy hl hpa1 hz hl2 hpa2 _ =>
+  case pair y z Ey Ez Γa Γb Dy Dz hy hl hpa1 hz hl2 hpa2 _ _ =>
     cases he with
     | @pair _ _ v1 v2 m1' m2' h1 h2 =>
       obtain ⟨_, hs1⟩ := h1.slot
@@ -286,13 +283,13 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
       cases hc with
       | fst => exact h.val hy hl hs1
       | snd => exact h.val hz0 hl0 hs2'
-  case inl hy hl _ _ =>
+  case inl hy hl _ _ _ =>
     cases he with
     | inl h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
       refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
       cases hc with | inl => exact h.val hy hl hs1
-  case inr hy hl _ _ =>
+  case inr hy hl _ _ _ =>
     cases he with
     | inr h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
@@ -840,12 +837,12 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   case taker =>
     cases he with
     | taker hv => exact (hM.slot_no_href hv (Sub.inr hc)).elim
-  case inl hy hl _ _ =>
+  case inl hy hl _ _ _ =>
     cases he with
     | inl h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
       cases hc with | inl hc => exact h.slotTgt hM hy hl hs1 hc
-  case inr hy hl _ _ =>
+  case inr hy hl _ _ _ =>
     cases he with
     | inr h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
@@ -855,7 +852,7 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
     | pack h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
       cases hc with | pkg hc => exact h.slotTgt hM hy hl hs1 hc
-  case pair y z Ey Ez Γa Dy Dz hy hl hpa1 hz hl2 hpa2 _ =>
+  case pair y z Ey Ez Γa Dy Dz hy hl hpa1 hz hl2 hpa2 _ _ =>
     cases he with
     | @pair _ _ v1 v2 m1' m2' h1 h2 =>
       obtain ⟨_, hs1⟩ := h1.slot
@@ -1604,7 +1601,7 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
     | sat hn hv _ _ _ hda =>
       exact ((hM.viewTargetCaps (by assumption) (by assumption) hv hda w).child
         (Child.elem (List.getElem_mem hn))).lend
-  case pair y z Ey Ez Γa Γb Dy Dz hy hl hpa1 hz hl2 hpa2 _ =>
+  case pair y z Ey Ez Γa Γb Dy Dz hy hl hpa1 hz hl2 hpa2 _ _ =>
     cases he with
     | @pair _ _ v1 v2 m1' m2' h1 h2 =>
       obtain ⟨_, hs1⟩ := h1.slot
@@ -1619,13 +1616,13 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       cases hc with
       | fst => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).1
       | snd => exact (h _ _ _ _ hz0 hl0 (by simp [Rhs.vars]) hs2').1
-  case inl hy hl _ _ =>
+  case inl hy hl _ _ _ =>
     cases he with
     | inl h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
       refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
       cases hc with | inl => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).1
-  case inr hy hl _ _ =>
+  case inr hy hl _ _ _ =>
     cases he with
     | inr h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
@@ -1975,12 +1972,12 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
   case taker =>
     cases he with
     | taker hv => exact (hM.slot_no_href hv (Sub.inr hc)).elim
-  case inl hy hl _ _ =>
+  case inl hy hl _ _ _ =>
     cases he with
     | inl h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
       cases hc with | inl hc => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).slotTgt hM hs1 hc
-  case inr hy hl _ _ =>
+  case inr hy hl _ _ _ =>
     cases he with
     | inr h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
@@ -1990,7 +1987,7 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
     | pack h1 =>
       obtain ⟨_, hs1⟩ := h1.slot
       cases hc with | pkg hc => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).slotTgt hM hs1 hc
-  case pair y z Ey Ez Γa Dy Dz hy hl hpa1 hz hl2 hpa2 _ =>
+  case pair y z Ey Ez Γa Dy Dz hy hl hpa1 hz hl2 hpa2 _ _ =>
     cases he with
     | @pair _ _ v1 v2 m1' m2' h1 h2 =>
       obtain ⟨_, hs1⟩ := h1.slot

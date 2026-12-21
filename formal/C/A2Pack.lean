@@ -24,8 +24,9 @@ namespace C
 
 open A2
 
-theorem fits_any {te : Ty} {cs : List (Var × PMode × Ty)} (h : te.holdsDtor = false) : Cross.Fits .any te cs := by
-  unfold Cross.Fits; simp [h]
+theorem fits_any {te : Ty} {cs : List (Var × PMode × Ty)} (h : te.holdsDtor = false)
+    (hf : te.viewsFlat = true) : Cross.Fits .any te cs := by
+  unfold Cross.Fits; simp [h, hf]
 
 /-- One capture by name of `CapsOK`, decided: a live binding that holds
     nothing, of the recorded type, owning its slot, holding no views; read
@@ -101,13 +102,14 @@ theorem capsB_sound {Γ : Ctx} {F : List Var} {D : List Dep} {cs : List (Var × 
 /-- `Cross.Fits`, decided. -/
 def fitsB (q : Cross) (te : Ty) (cs : List (Var × PMode × Ty)) : Bool :=
   (q.views || (!te.holdsView && cs.isEmpty)) && (q.cells || !te.hasCell) && (q.shares || !te.hasArc) &&
-    (q.drops || !te.holdsDtor) && (q.views || !te.hasGuard) && (q != .lent || (te.lentEnv && cs.isEmpty))
+    (q.drops || !te.holdsDtor) && (q.views || !te.hasGuard) && (q != .lent || (te.lentEnv && cs.isEmpty)) &&
+    te.viewsFlat
 
 theorem fitsB_sound {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : fitsB q te cs = true) :
     Cross.Fits q te cs := by
   simp only [fitsB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h
-  refine ⟨fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_⟩
+  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
+  refine ⟨fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, fun hq => ?_, h7⟩
   · rcases h1 with h1 | h1
     · rw [hq] at h1; cases h1
     · exact h1
@@ -147,7 +149,7 @@ def packClass (P : Prog) (ms : List Nat) (te : Ty) (cs : List (Var × PMode × T
 /-- The class chosen fits the environment, where `any` would (its
     destructor clause). -/
 theorem packClass_fits {P : Prog} {ms : List Nat} {te : Ty} {cs : List (Var × PMode × Ty)}
-    (hd : te.holdsDtor = false) : Cross.Fits (packClass P ms te cs) te cs := by
+    (hd : te.holdsDtor = false) (hf : te.viewsFlat = true) : Cross.Fits (packClass P ms te cs) te cs := by
   unfold packClass
   split
   · split
@@ -156,16 +158,16 @@ theorem packClass_fits {P : Prog} {ms : List Nat} {te : Ty} {cs : List (Var × P
         · rename_i hq
           simp only [Bool.and_eq_true] at hq
           exact fitsB_sound hq.2
-        · exact fits_any hd
-      · exact fits_any hd
-    · exact fits_any hd
-  · exact fits_any hd
+        · exact fits_any hd hf
+      · exact fits_any hd hf
+    · exact fits_any hd hf
+  · exact fits_any hd hf
 
 /-- A2's `RhsT` for a closure literal, computed. -/
 def packRhs (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry × Ctx)
   | .pack _ te ms y cs => match liveE2 Γ y with
     | some Ey =>
-      if decide (Ey.ty = te) && !te.holdsDtor then
+      if decide (Ey.ty = te) && !te.holdsDtor && te.viewsFlat then
         match pushArg2 D Γ F y Ey te with
         | some (Ds, Γ1) =>
           if capsB Γ1 F Ds cs then
@@ -188,14 +190,14 @@ theorem packRhs_ok {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs}
       split at h
       · rename_i hc
         simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc
-        obtain ⟨hty, hd⟩ := hc
+        obtain ⟨⟨hty, hd⟩, hf⟩ := hc
         split at h
         · rename_i Ds Γa hpa
           obtain ⟨pa, sa⟩ := pushArg2_sound hs hpa
           split at h
           · rename_i hcap
             simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-            exact ⟨.pack hy hyl hty pa (capsB_sound hcap) (packClass_fits hd), sa (hD y (by simp [Rhs.vars]))⟩
+            exact ⟨.pack hy hyl hty pa (capsB_sound hcap) (packClass_fits hd hf), sa (hD y (by simp [Rhs.vars]))⟩
           · cases h
         · cases h
       · cases h

@@ -440,12 +440,10 @@ theorem kept_noRef {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args bas
 /-- **The kept view follows the moved buffer**: a view of a `sink`
     argument's tree is, once the call has moved the tree into the
     parameter's slot, a view of that slot; the blocks are as they were. -/
-theorem viewAt_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
+theorem landed_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     (hb : BindParams m fn.params args m.nv 0 m1) {k : Nat} {t : Ty} (hk : fn.params[k]? = some (.sink, t))
-    {d o l : Nat} {s : Ty} (hv : ViewAt m ⟨args.getD k 0, .view⟩ d o l s) :
-    ViewAt (callMem m m1 fn x) ⟨m.nv + k, .view⟩ d o l s := by
-  obtain ⟨c, es, hkd, hl, hle, hw⟩ := hv
-  refine ⟨c, es, hkd, ?_, hle, hw⟩
+    {n : Val} (hl : Landed m ⟨args.getD k 0, .view⟩ n) :
+    Landed (callMem m m1 fn x) ⟨m.nv + k, .view⟩ n := by
   rcases hl with ⟨n0, hn, hla⟩ | ⟨hks, _, _⟩
   · refine Or.inl ⟨n0, ?_, hla⟩
     obtain ⟨Ea, hEa, _, hok, _⟩ := h.arg k (lt_of_get hk)
@@ -460,6 +458,13 @@ theorem viewAt_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem
     all_goals (rw [hsl] at hv'; cases hv'; simp at hown)
   · cases hks
 
+theorem viewAt_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
+    (hb : BindParams m fn.params args m.nv 0 m1) {k : Nat} {t : Ty} (hk : fn.params[k]? = some (.sink, t))
+    {d o l : Nat} {s : Ty} (hv : ViewAt m ⟨args.getD k 0, .view⟩ d o l s) :
+    ViewAt (callMem m m1 fn x) ⟨m.nv + k, .view⟩ d o l s := by
+  obtain ⟨c, es, hkd, hl, hle, hw⟩ := hv
+  exact ⟨c, es, hkd, h.landed_sink hi hb hk hl, hle, hw⟩
+
 /-- ... so the kept view's slot is valid as a view of the parameter's. -/
 theorem slotOK_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     (hb : BindParams m fn.params args m.nv 0 m1) {k : Nat} {t : Ty} (hk : fn.params[k]? = some (.sink, t))
@@ -473,10 +478,16 @@ theorem slotOK_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem
   refine ⟨v, hv, ?_⟩
   simp only [ghostE] at hok ⊢
   cases hok with
-  | view hx =>
+  | view hx he =>
     obtain ⟨dep, hd, ha⟩ := hx
     simp only [List.mem_singleton] at hd; subst hd
-    exact .view ⟨_, List.mem_singleton_self _, h.viewAt_sink hi hb hk ha⟩
+    refine .view ⟨_, List.mem_singleton_self _, h.viewAt_sink hi hb hk ha⟩ (fun hv => ?_)
+    -- (AGORA-1408: the buffer, landed through the parameter as the view is;
+    -- its elements' views, held by nothing, are static literals')
+    obtain ⟨dep, hd, c, es, hla, hwn, hvs⟩ := he hv
+    simp only [List.mem_singleton] at hd; subst hd
+    exact ⟨_, List.mem_singleton_self _, c, es, h.landed_sink hi hb hk hla, hwn,
+      hvs.keep (fun _ h => nomatch h) (BlkLe.of_eq hb.blk)⟩
   | sview hs => exact .sview (hs.blkLe (BlkLe.of_eq hb.blk))
 
 end CallH

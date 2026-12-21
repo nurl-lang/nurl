@@ -619,7 +619,7 @@ theorem takeBV_pres {m : Mem} {Γ : Ctx} {F V : List Var} (hi : MInv m Γ) (hanc
       (fun r hr => hinv.wf x Ex hx1 hl (Or.inl hnint) r (by
         obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hr
         exact List.mem_map_of_mem (show dd ∈ Ex.vdeps by unfold Entry.vdeps; exact List.mem_append_right _ hdd)))
-      htok hw hhv (takeB_viewsOK hi hanch hx hl hnint hT0 hoF hem hsube hvs0 (hV dep hdm).2.2 hsfT)
+      htok (Ty.ok_vec_flat (by have h := hi.tyok hx; rw [hty] at h; exact h)) hinv.heap hw hhv (takeB_viewsOK hi hanch hx hl hnint hT0 hoF hem hsube hvs0 (hV dep hdm).2.2 hsfT)
       (fun cc hcc => hns0 cc (names_elem hem cc hcc)) hnde
       (fun j hj => hi.heap.alloc _ _ hT0 j (hsube.ids j hj))
       (fun w U hU j hj hjU => ?_) (hsfT.sub hsube)
@@ -646,7 +646,7 @@ theorem takeBV_pres {m : Mem} {Γ : Ctx} {F V : List Var} (hi : MInv m Γ) (hanc
           simp only [Entry.vdeps, hos0, hos1, Bool.false_eq_true, ↓reduceIte, hh0] at this
           exact List.append_cancel_right this)
       have hn0 : PkgNames m Γ Ex (.href c) j :=
-        Or.inr (Or.inr (Or.inl ⟨Or.inl hmx, hc0, c, dep.root, T, t, d, es, .refl _, hT0, hsubN, o', l',
+        Or.inr (Or.inr (Or.inl ⟨Or.inl hmx, hc0, c, dep.root, T, t, d, es, Or.inl (.refl _), hT0, hsubN, o', l',
           Sub.child hem hv⟩))
       have hfree : PkgFreeIn T c := hi.thru_free hx hmx hl hthru hxs dep.root T hT0
       refine PkgFreeId.of_repl hst hT0 (by simp) hr hfree
@@ -1090,6 +1090,12 @@ theorem RhsOut.add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {E2 : Entry} {w : Val} 
             rcases hout.mode with h | h
             · rw [h] at hm; rcases hm with h' | h' <;> cases h'
             · exact h
+          rcases hb with hb | ⟨o2, l2, rfl⟩
+          rotate_left
+          · -- (AGORA-1408: a view's buffer is in memory, no fresh address)
+            obtain ⟨s, ⟨⟨dep, _, hva⟩, _⟩ | hsv⟩ := (hout.valBor hbm).view_elems rfl
+            · exact hhome d (hva.home hi.heap) ho (hsn.ids d (by simp [Val.ids]))
+            · exact hhome d (.inr hsv.payAddr) ho (hsn.ids d (by simp [Val.ids]))
           obtain ⟨dep, t', H', d', es', hlan, _⟩ := (hout.valBor hbm).bare_href c hb
           refine hhome c ?_ ho (hsn.ids c (by simp [Val.ids]))
           rcases hlan.home with ⟨x', T', hT', hsT'⟩ | hp
@@ -1374,11 +1380,17 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
       have h0 := hi.tyok hy
       rcases hty with h | ⟨f, h⟩ <;> rw [h] at h0
       · exact Ty.ok_prod h0
-      · simp [Ty.ok, Ty.isStruct] at h0; exact h0
+      · simp only [Ty.ok, Ty.isStruct, Bool.and_eq_true] at h0; exact h0.2.1.1
+    have hfl : a.viewsFlat = true ∧ b.viewsFlat = true := by
+      have h0 := hi.tyok hy
+      rcases hty with h | ⟨f, h⟩ <;> rw [h] at h0
+      · exact Ty.ok_prod_flat h0
+      · simp only [Ty.ok, Ty.isStruct, Bool.and_eq_true] at h0
+        exact ⟨Ty.ok_flat h0.2.1.1.1 h0.2.1.2, Ty.ok_flat h0.2.1.1.2 h0.2.2⟩
     have outx := out_part out hτ hwa (Sub.fst (Sub.refl _)) (fun s u h => hvin s u (ViewIn.fst h))
-      (by simp only [ids_pair]; exact List.sublist_append_left _ _) hok.1 (fun u k p h => hain u k p (ArcIn.fst h))
+      (by simp only [ids_pair]; exact List.sublist_append_left _ _) hok.1 (fun u k p h => hain u k p (ArcIn.fst h)) hfl.1 post.inv.heap
     have outz := out_part out hτ hwb (Sub.snd (Sub.refl _)) (fun s u h => hvin s u (ViewIn.snd h))
-      (by simp only [ids_pair]; exact List.sublist_append_right _ _) hok.2 (fun u k p h => hain u k p (ArcIn.snd h))
+      (by simp only [ids_pair]; exact List.sublist_append_right _ _) hok.2 (fun u k p h => hain u k p (ArcIn.snd h)) hfl.2 post.inv.heap
     have hvars : ∀ u ∈ (Stmt.unpair y x z s).vars, u < m.nv := hi.nvS
     have hxn : x < (m.set y ⟨true, none⟩).nv := by simpa using hvars x (by simp [Stmt.vars])
     have hzn : z < ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).nv := by
@@ -3897,7 +3909,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hi.rootbLive post.rel.rootb
       exact ⟨keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H, StmtT.scope ⟨keepE Ey (Ty.kprod sw Ey.ty Ez.ty) H, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
         hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
-  | @letki ξ Γ Δ F x y k Ey a b hsrc hx hxF hy hys ha had hH hs hpx _ =>
+  | @letki ξ Γ Δ F x y k Ey a b hsrc hx hxF hy hys ha had haf hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     -- (`Rhs.kinj b y a` is stuck on `b`: no step of an undefined owner's
     -- binding, `Step.letvU`, is ruled out before it is named)
@@ -3908,14 +3920,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     | letvU _ => cases b <;> cases hrr
     | letv hmx he =>
       subst hrr
-      obtain ⟨K, hr, hK⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
+      obtain ⟨K, hr, hK⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had haf
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       simp only [Rhs.kinj_bindE] at hinv hkeep hZ
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
       have hno : ∀ w ∈ (Rhs.kinj b y a).vars, w ∉ F → NoHeld Γ w :=
         fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
-      have hmk := MInv.keepStepInj hi.toMInv hanch hno hy hys ha had hH hx
+      have hmk := MInv.keepStepInj hi.toMInv hanch hno hy hys ha had haf hH hx
         (hi.nvS x (by simp [Stmt.vars])) he
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
       have hsh := SameShape.keep (tz := Ty.ksum b Ey.ty a) (H := []) (Ey := Ey) hK (hys.owners.not_mem hx)

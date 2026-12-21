@@ -553,9 +553,15 @@ theorem ValOK.sweep (hu : StaticUniq m.blk) {τ : Ty} {v : Val} {P H : List Dep}
     obtain ⟨dep, hdp, ha⟩ := h
     exact .href ⟨dep, hdp, ha.sweep hR hu (hd dep (List.mem_append_left _ hdp))
       fun dep h => hd dep (List.mem_append_right _ h)⟩
-  | view h =>
+  | view h he =>
     obtain ⟨dep, hdp, ha⟩ := h
-    exact .view ⟨dep, hdp, ha.sweep hR hu (hd dep (List.mem_append_left _ hdp))⟩
+    refine .view ⟨dep, hdp, ha.sweep hR hu (hd dep (List.mem_append_left _ hdp))⟩ (fun hvw => ?_)
+    -- (AGORA-1408: the viewed buffer, kept as a borrowed Vec's is)
+    obtain ⟨dep', hd', c, es, hla, hwn, hvs⟩ := he hvw
+    have hr' := hd dep' (List.mem_append_left _ hd')
+    have hkn := hla.kept hR hr'
+    exact ⟨dep', hd', c, es, hla.sweep hR hu hr', hwn,
+      hvs.sweep hR hu hkn fun _ dep h _ => hd dep (List.mem_append_right _ h)⟩
   | sview h => exact .sview (h.sweep fun k bl hk hks hdi => hv.sview (Sub.refl _) hk hks hdi)
   | pair _ _ ihx ihy =>
     exact .pair (ihx (hv.sub (Sub.fst (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
