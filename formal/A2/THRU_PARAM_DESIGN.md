@@ -86,11 +86,27 @@ land on one (at `.dropIn`):
   does (`regioned`, `regionP`, `isRegionIdx`), and `p`'s entry reaches its
   own node through it: a borrow of `p` has `π p` among its memory roots
   (`p` is lent out of the region by `.self`).
-- The region's entry records the bound. `ThruCanDo Er e` gains: `Er` is the
-  region of a `thru` parameter of bound `b`, and `e.le b`. An ordinary
-  region keeps `.dropIn`, since a lent parameter's view of it is always
-  live (`MInv.rootbLive`). Here the parameter's view is an `href`, which no
-  change of bound `b` ends.
+- The region's entry records the bound and the parameter's type `t`.
+  `ThruCanDo Er e` gains: `Er` is the region of a `thru` parameter of bound
+  `b`, and `e.le b`. An ordinary region keeps `.dropIn`, since a lent
+  parameter's view of it is always live (`MInv.rootbLive`). Here the
+  parameter's view is an `href`, which no change of bound `b` ends.
+- The type matters because the effect at a root is computed against it:
+  `Edit.effAt` gives a push through `.self` `.realloc` only on a root of the
+  changed node's own type (`decide (Er.ty = tx)`), else `.drop`. Today's
+  `regionE` has type `.int`, so a push into a `thru` parameter's own `Vec`
+  would count as `.drop` and exceed a `.realloc` bound. The region of a
+  `thru` parameter of type `t` is therefore an entry of type `t`. A push
+  into a `Vec` part of a struct or enum parameter (`json_arr_push`'s payload)
+  reaches the region by `.inner`, not `.self`, and is `.drop` there
+  (`Edit.inEff`), which is the bound such a summary gives.
+- First cut: `t` holds no views. A change that stores a view (`editBV`,
+  `takeBV`) asks `ThruOK`, which takes no region, and records what it stores
+  on each root (`holdThru`, `killThruV`); a region holds nothing to record
+  it in. A `thru` parameter of a view-holding type is later work (the
+  region would need a `held` the caller's post-context reads back, as
+  `outHolds` does for `inout`). jira_manager's `Json`, smtp_send's
+  `SmtpClient` and the deflate state hold no views.
 - The callee's own views of `p`'s buffer depend on `π p` through the
   borrow's path, and end by `killThru` as they would on an owner.
 - The callee is `ThruFn` (its body has `.edit true`).
@@ -113,10 +129,14 @@ An argument `a` at a `thru` parameter of bound `b` is one of:
    those roots. `a` itself stays live, its node changed in place, as
    `editB` keeps `x`.
 
-In both cases no other argument of the call reaches the changed roots
-(`roots (memDeps …)` of every other argument, as `CallA.arg`'s `inout`
-clauses ask), or a frozen `.inp` argument into the same tree would see the
-change.
+In both cases no other argument of the call is `a` itself, nor reaches
+the changed roots (`roots (memDeps …)` of every other argument), or a
+frozen `.inp` argument into the same tree would see the change. Both
+checks are explicit in the `thru` clause: `CallA.arg`'s identity and
+dependency clauses are gated on `fn.params[i].1.moves`, which is false for
+the `.inp` a `thru` parameter is, and an owner with no dependencies passed
+at both a `thru` and an `.inp` parameter would pass the dependency check
+alone.
 
 ### The call's proof
 
@@ -145,7 +165,8 @@ THRU_STAGE3_DESIGN.md) with one more kind of region:
 ## Stages, each landing with its full proof
 
 1. **The field.** `Fn.thru` with its well-formedness: indices of `.inp`
-   parameters, bounds in `{.realloc, .dropIn, .drop}`. `FnOK` asks
+   parameters of types that hold no views, bounds in
+   `{.realloc, .dropIn, .drop}`. `FnOK` asks
    `thru = []`, so no rule changes and every proof stands.
 2. **The callee.** A `thru` parameter's region and its bounded
    `ThruCanDo` case; `FnOK` accepts `thru ≠ []`. `CallA` refuses an
@@ -168,7 +189,8 @@ THRU_STAGE3_DESIGN.md) with one more kind of region:
 ## Open questions for review
 
 - How the region's entry records the bound: `Mode.region` taking an
-  argument (`.region none` for today's regions, 112 uses), or `ThruCanDo`
+  argument (`.region none` for today's regions; about 110 uses, 48 of them
+  `mode ≠ .region`, which become a `Mode.isRegion` test), or `ThruCanDo`
   reading the bound off the signature through the region's index. The
   first is local to the typing, the second keeps `Mode` as it is.
 
