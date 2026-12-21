@@ -712,6 +712,8 @@ def Ty.viewsFlat : Ty → Bool
   | .mup a b => !(a.holdsView || b.holdsView)
   | .rv => true
 
+attribute [simp] Ty.viewsFlat
+
 /-- A type that holds no views is flat. -/
 theorem Ty.viewsFlat_of_noView : ∀ {t : Ty}, t.holdsView = false → t.viewsFlat = true
   | .int, _ => rfl

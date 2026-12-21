@@ -185,7 +185,7 @@ theorem wrap_ok : FnOK P wrap := by
     wrap_body h0 h1 h2 sig_noRootb sig_deps, D_end sig_noRootb |>.1, D_end sig_noRootb |>.2.1,
     D_end sig_noRootb |>.2.2⟩
   · simp [wrap] at hj; subst hj; exact wrap_keeps
-  · intro pt hpt; simp [wrap] at hpt; subst hpt; simp [Ty.ok, Ty.owning]
+  · intro pt hpt; simp [wrap] at hpt; subst hpt; simp [Ty.ok, Ty.owning, Ty.viewsFlat]
   · refine ⟨fun i hi hs hd => ?_, fun i hi b hb _ => ?_, fun _ hd => ?_⟩
     · simp [wrap] at hi; subst hi; simp [wrap, Ty.holdsDtor] at hd
     · simp [wrap] at hi; subst hi; simp [wrap] at hb

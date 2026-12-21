@@ -248,7 +248,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     exact ⟨E5, hy5, rfl, rfl, rfl, by decide, by simp, hK6.endOK 5, nK6.noRoot 5, by own_free⟩
   have h6 := StmtT.letki (P := P) (ξ := .none) (F := []) (x := 6) (y := 5) (Ey := E5) (a := .int) (b := true)
     (Γ := K6) rfl (by simp [K6, arcKeepCtx, arcPre, setE, upd, K5, keepCtx, keepPre, K4, K3, K2, K1]) (by simp)
-    hy5 hys5 rfl rfl (KeepH.nil _ _) h7.ofNone
+    hy5 hys5 rfl rfl rfl (KeepH.nil _ _) h7.ofNone
     ((((((hK12.exitScope 11).exitScope 10).exitScope 9).exitScope 8).exitScope 7).endOK _)
   -- `arc_new [Impl] …`, keeping `p` as a share of the block
   have hy4 : K5 4 = some (keepE Ea T []) := keepCtx_x

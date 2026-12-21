@@ -271,7 +271,7 @@ theorem dtor_fnok : FnOK P dtor := by
   obtain ⟨Δ, hb, hfl, hr⟩ := dtor_body
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [dtor], ?_, by simp [dtor], by simp [dtor], by simp [dtor],
     by simp [dtor], by simp [dtor], ?_, Δ, hb, hfl, ?_, ?_⟩
-  · intro pt hpt; simp [dtor] at hpt; subst hpt; simp [DTV, TV, Ty.ok, Ty.isStruct, Ty.holdsView]
+  · intro pt hpt; simp [dtor] at hpt; subst hpt; simp [DTV, TV, Ty.ok, Ty.isStruct, Ty.holdsView, Ty.hasFn]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [dtor] at h⟩
     · simp [dtor] at hi; subst hi; simp [dtor] at hs
     · simp [dtor] at hi; subst hi; simp [dtor] at hb

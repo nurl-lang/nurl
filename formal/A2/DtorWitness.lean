@@ -703,7 +703,7 @@ theorem glueS_ok : FnOK P glueS := by
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [glueS], ?_, by simp [glueS], by simp [glueS], by simp [glueS],
     by simp [glueS], by simp [glueS], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [glueS] at hpt; subst hpt
-    simp [GSD, GS, DT, T, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView]
+    simp [GSD, GS, DT, T, Ty.ok, Ty.hasFn, Ty.isStruct, Ty.owning, Ty.holdsView]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [glueS] at h⟩
     · simp [glueS] at hi; subst hi; simp [glueS, Stmt.movedFirst, Stmt.assigns]
     · simp [glueS] at hi; subst hi; simp [glueS] at hb
@@ -1305,7 +1305,7 @@ theorem ofnV_ok : FnOK P ofnV := by
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [ofnV], ?_, by simp [ofnV], by simp [ofnV], by simp [ofnV],
     by simp [ofnV], by simp [ofnV], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [ofnV] at hpt; subst hpt
-    simp [OVD, OV, DT, T, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView]
+    simp [OVD, OV, DT, T, Ty.ok, Ty.hasFn, Ty.isStruct, Ty.owning, Ty.holdsView]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [ofnV] at h⟩
     · simp [ofnV] at hi; subst hi
       exact ⟨Or.inr ⟨9, OV, rfl, Or.inl ofnV_enumOK⟩, by simp [ofnV, Stmt.assigns]⟩
@@ -1406,7 +1406,7 @@ theorem implS_ok : FnOK P implS := by
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [implS], ?_, by simp [implS], by simp [implS], by simp [implS],
     by simp [implS], by simp [implS], ?_, _, implS_body, ?_, ?_, ?_⟩
   · intro pt hpt; simp [implS] at hpt; subst hpt
-    simp [GSD, GS, DT, T, Ty.ok, Ty.isStruct, Ty.holdsView]
+    simp [GSD, GS, DT, T, Ty.ok, Ty.hasFn, Ty.isStruct, Ty.holdsView]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [implS] at h⟩
     · simp [implS] at hi; subst hi; simp [implS] at hs
     · simp [implS] at hi; subst hi; simp [implS] at hb
@@ -1551,7 +1551,7 @@ theorem glueS2_ok : FnOK P glueS2 := by
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [glueS2], ?_, by simp [glueS2], by simp [glueS2],
     by simp [glueS2], by simp [glueS2], by simp [glueS2], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [glueS2] at hpt; subst hpt
-    simp [GSD2, GS, DT, T, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView]
+    simp [GSD2, GS, DT, T, Ty.ok, Ty.hasFn, Ty.isStruct, Ty.owning, Ty.holdsView]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [glueS2] at h⟩
     · simp [glueS2] at hi; subst hi; simp [glueS2, Stmt.movedFirst, Stmt.assigns]
     · simp [glueS2] at hi; subst hi; simp [glueS2] at hb

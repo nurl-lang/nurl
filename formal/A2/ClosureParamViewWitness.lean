@@ -253,7 +253,7 @@ theorem code_ok : FnOK P code := by
   obtain ⟨Δ, hb, hfl, hr⟩ := code_body
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [code], ?_, by simp [code], by simp [code], by simp [code],
     by simp [code], by simp [code], ?_, Δ, hb, hfl, ?_, ?_⟩
-  · intro pt hpt; simp [code] at hpt; subst hpt; simp [sl, Ty.ok, Ty.holdsView]
+  · intro pt hpt; simp [code] at hpt; subst hpt; simp [sl, Ty.ok, Ty.holdsView, Ty.hasFn]
   · exact dtorParamsOK_of (by simp [code, sl, Ty.holdsDtor]) (by simp [code])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [code] using hr, rfl, rfl, by simp [R0, resMode, code],
       by simp [intE], by simp [intE], by simp [code]⟩
@@ -312,7 +312,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   let EC : Entry := ⟨CT, .own, true, [], (derive 1 EVw .self ++ EVw.held) ++ capDeps [], false, false, false, false⟩
   have hpack : RhsT K2 [] (.pack [1] sl [0] 1 []) EC K2 :=
     RhsT.pack (q := .any) (Ey := EVw) h21 rfl rfl (PushArg.slice (s := .int) (Or.inl rfl))
-      ⟨⟨List.nodup_nil, by decide⟩, fun _ h => by cases h⟩ (Cross.fits_any _ _ rfl)
+      ⟨⟨List.nodup_nil, by decide⟩, fun _ h => by cases h⟩ (Cross.fits_any _ _ rfl rfl)
   let K3 : Ctx := A2.setE K2 2 EC
   have hK3 : NoRootb K3 := hK2.setE (by simp [EC])
   have h32 : K3 2 = some EC := by simp [K3, A2.setE]

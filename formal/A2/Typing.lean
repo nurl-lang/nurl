@@ -659,6 +659,14 @@ macro_rules
       | (intro h; exact absurd h Bool.false_ne_true)
       | (intro h; cases h))
 
+/-- AGORA-1408: closes a literal's `sliceFlat` premise where its types are
+    known (a slice of view-holding elements is no field). -/
+syntax "slice_flat" : tactic
+macro_rules
+  | `(tactic| slice_flat) => `(tactic| first
+      | exact ⟨rfl, rfl⟩
+      | (constructor <;> first | rfl | simp_all [Ty.sliceFlat]))
+
 theorem FreshE.of_fresh {Γ : Ctx} {E : Entry} (h : E.fresh = false) : FreshE Γ E :=
   fun _ _ _ hf => absurd (h ▸ hf) Bool.false_ne_true
 
@@ -1641,7 +1649,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       Γ1 z = some Ez → Ez.live = true → PushArg Γ1 F z Ez Ez.ty Dz Γ2 →
       (Ez.mode.ownSlot = true → z ∉ roots Dy) →
       -- (AGORA-1408: a field is of a flat type, `Ty.ok_flat`)
-      Ey.ty.sliceFlat = true ∧ Ez.ty.sliceFlat = true →
+      (hsf : Ey.ty.sliceFlat = true ∧ Ez.ty.sliceFlat = true := by slice_flat) →
       RhsT Γ F (.pair y z) ⟨.prod Ey.ty Ez.ty, .own, true, [], Dy ++ Dz, false, false, false, false⟩ Γ2
   -- (AGORA-909: a field read of the frame's own memory may be fresh, as an
   -- element borrow (`RhsT.at`) may, and held-fresh, as a view (`RhsT.view`)
@@ -1666,11 +1674,11 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | inl {y : Var} {b : Ty} {Ey : Entry} {Γ1 : Ctx} {D : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty D Γ1 → b.ok = true →
       -- (AGORA-1408: a payload is of a flat type, `Ty.ok_flat`)
-      Ey.ty.sliceFlat = true ∧ b.sliceFlat = true →
+      (hsf : Ey.ty.sliceFlat = true ∧ b.sliceFlat = true := by slice_flat) →
       RhsT Γ F (.inl y b) ⟨.sum Ey.ty b, .own, true, [], D, false, false, false, false⟩ Γ1
   | inr {a : Ty} {y : Var} {Ey : Entry} {Γ1 : Ctx} {D : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty D Γ1 → a.ok = true →
-      Ey.ty.sliceFlat = true ∧ a.sliceFlat = true →
+      (hsf : Ey.ty.sliceFlat = true ∧ a.sliceFlat = true := by slice_flat) →
       RhsT Γ F (.inr a y) ⟨.sum a Ey.ty, .own, true, [], D, false, false, false, false⟩ Γ1
   -- (A2-drop.3a: a payload of a destructor enum is lent through the type,
   -- as a field of a destructor struct is; the destructor stays with the
