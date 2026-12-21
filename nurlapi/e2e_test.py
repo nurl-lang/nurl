@@ -965,6 +965,14 @@ def t_diagnostics_contract(c: Client) -> None:
         errs = []
     assert_eq("echoed diagnostic-shaped line: refused", len(errs) >= 1, True)
     assert_eq("echoed diagnostic-shaped line: not a diagnostic", [e for e in errs if e.get("file") == "x.nu"], [])
+    # A source line that is only '^' (a return with its operand on the
+    # next line) echoes as a caret: the diagnostic above it still counts.
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ g → v { }\n@ main → i {\n    ^\n    ( g )\n}\n"}))
+    try:
+        errs = json.loads(text).get("nurlc_errors") or []
+    except json.JSONDecodeError:
+        errs = []
+    assert_eq("echoed caret-only line: the diagnostic kept", [(e.get("line"), e.get("col")) for e in errs], [(3, 5)])
 
     # The filename is a file name, not a path: it was joined to the build
     # directory unchecked, so '../' wrote outside it.
