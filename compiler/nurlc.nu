@@ -34364,14 +34364,14 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
 
 @ gen_binary i lex i syms i cg → s {
     : i tt ( nurl_lex_type lex )
-    // Handle logical vs bitwise & and | operators
-    ? == tt TT_AMP ^ ( gen_logical_or_bitwise_and lex syms cg )
-    ? == tt TT_PIPE ^ ( gen_logical_or_bitwise_or lex syms cg )
-    // Original binary operation logic for other operators
     // (the operator's own position: a refusal of the operator below
     // points at it, not at whatever token follows its operands)
     : i __op_line ( nurl_lex_line lex )
     : i __op_col ( nurl_lex_col lex )
+    // Handle logical vs bitwise & and | operators
+    ? == tt TT_AMP { ^ ( gen_logical_or_bitwise_and lex syms cg ) } {}
+    ? == tt TT_PIPE { ^ ( gen_logical_or_bitwise_or lex syms cg ) } {}
+    // Original binary operation logic for other operators
     ( nurl_lex_advance lex )
     // Snapshot each operand's FIRST token before gen_operand consumes
     // it: the enum rules below need to know whether an operand was
