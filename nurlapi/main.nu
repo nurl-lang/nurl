@@ -845,10 +845,10 @@ unsafe @ rl_allow s key i limit → b {
 //                                      never a guess
 //
 // Leading blanks are skipped (the unikernel build indents the compiler's
-// output under its own header). A line followed by a caret line is the
-// source a diagnostic echoes, never a diagnostic itself, whatever its text
-// (a source line may read like one). Carets and the unlocated summary
-// lines ("error: aborting …") match neither shape. Every class of
+// output under its own header). The two lines after a diagnostic, when the
+// second is a caret, are its source echo and caret, never diagnostics
+// themselves, whatever the source text. Other carets and the unlocated
+// summary lines ("error: aborting …") match neither shape. Every class of
 // diagnostic lands here, so `nurlc_errors: []` beside status=error can
 // only mean a failure that is not the program's (a crashed tool), never
 // an error the parser did not recognise.
@@ -858,15 +858,31 @@ unsafe @ rl_allow s key i limit → b {
     : i n ( nurl_str_len blob )
     : ~ i lo 0
     ~ < lo n {
-        : ~ i eol lo
-        ~ & < eol n != ( slice_byte bv eol ) 10 { = eol + eol 1 }
-        : i nlo + eol 1
-        : ~ i neol nlo
-        ~ & < neol n != ( slice_byte bv neol ) 10 { = neol + neol 1 }
-        ? & < nlo n ( __diag_is_caret bv nlo neol ) {} { ( __diag_push_line arr blob bv lo eol ) }
-        = lo + eol 1
+        : i eol ( __diag_eol bv lo n )
+        : ~ i next + eol 1
+        ? ( __diag_push_line arr blob bv lo eol ) {
+            // The source line a diagnostic echoes and its caret come right
+            // after it: display text, never a diagnostic, whatever the
+            // source reads like (a line of `^`, or one shaped like a
+            // located error).
+            ? < next n {
+                : i e1 ( __diag_eol bv next n )
+                ? < + e1 1 n {
+                    : i e2 ( __diag_eol bv + e1 1 n )
+                    ? ( __diag_is_caret bv + e1 1 e2 ) { = next + e2 1 } {}
+                } {}
+            } {}
+        } {}
+        = lo next
     }
     ^ arr
+}
+
+// The end of the line that starts at `lo`: its '\n', or `n`.
+@ __diag_eol ( Slice u ) bv i lo i n → i {
+    : ~ i e lo
+    ~ & < e n != ( slice_byte bv e ) 10 { = e + e 1 }
+    ^ e
 }
 
 // The first ':' in [a, b), or -1.
@@ -946,14 +962,14 @@ unsafe @ rl_allow s key i limit → b {
 
 // Line [lo, eol) of `blob` as one diagnostic, appended to `arr` when it
 // has one of the two located shapes.
-@ __diag_push_line Json arr s blob ( Slice u ) bv i lo i eol → v {
+@ __diag_push_line Json arr s blob ( Slice u ) bv i lo i eol → b {
     : i a ( __diag_skip_blank bv lo eol )
     : i c1 ( __diag_colon bv a eol )
-    ? <= c1 a { ^ } {}
+    ? <= c1 a { ^ F } {}
     : i c2 ( __diag_colon bv + c1 1 eol )
-    ? < c2 0 { ^ } {}
+    ? < c2 0 { ^ F } {}
     : i line ( __diag_uint bv + c1 1 c2 )
-    ? < line 1 { ^ } {}
+    ? < line 1 { ^ F } {}
     : ~ i col - 0 1
     : ~ i rest + c2 1
     : i c3 ( __diag_colon bv rest eol )
@@ -963,9 +979,9 @@ unsafe @ rl_allow s key i limit → b {
     } {}
     = rest ( __diag_skip_blank bv rest eol )
     : i c4 ( __diag_colon bv rest eol )
-    ? < c4 0 { ^ } {}
+    ? < c4 0 { ^ F } {}
     : s sev ( nurl_str_slice blob rest - c4 rest )
-    ? ! | | != 0 ( nurl_str_eq sev `error` ) != 0 ( nurl_str_eq sev `warning` ) != 0 ( nurl_str_eq sev `note` ) { ^ } {}
+    ? ! | | != 0 ( nurl_str_eq sev `error` ) != 0 ( nurl_str_eq sev `warning` ) != 0 ( nurl_str_eq sev `note` ) { ^ F } {}
     : i m ( __diag_skip_blank bv + c4 1 eol )
     : Json o ( json_obj_new )
     ( json_obj_set o `file` ( json_str_lit ( nurl_str_slice blob a - c1 a ) ) )
@@ -992,6 +1008,7 @@ unsafe @ rl_allow s key i limit → b {
         } {}
     } {}
     ( json_arr_push arr o )
+    ^ T
 }
 
 // Stamp the shared BuildResponse fields onto `res`. Caller owns `res`.
