@@ -51,7 +51,8 @@ html > body[data-scroll-locked] {
 }
 
 /* Alternate fact cells get dividers that also work in the 2-column mobile grid. */
-.nurl-fact + .nurl-fact {
+.nurl-fact + .nurl-fact,
+.nurl-proof-fact + .nurl-proof-fact {
   border-left: 1px solid var(--color-fd-border);
 }
 @media (max-width: 639px) {

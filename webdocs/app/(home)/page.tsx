@@ -7,7 +7,7 @@ import { Pill } from '@/components/version-badges';
 import { benchmarkStats } from '@/lib/benchmark-stats.generated';
 import { contributors } from '@/lib/contributors.generated';
 import targetFacts from '@/site-facts.json';
-import { nurlVersion, releaseFacts } from '@/lib/release-facts.generated';
+import { formalFacts, nurlVersion, releaseFacts } from '@/lib/release-facts.generated';
 import { gitConfig, registryUrl, repoUrl } from '@/lib/shared';
 import {
   addExample,
@@ -124,6 +124,21 @@ export default function HomePage() {
                   <span className="mt-1 block break-words text-xs leading-tight text-fd-muted-foreground">{label}</span>
                 </div>
               ))}
+            </div>
+            <div className="border-t">
+              <Link href="/docs/formal-verification" className="flex items-center justify-center gap-1.5 px-3 pt-3 text-xs font-medium tracking-wide text-fd-muted-foreground uppercase transition-colors hover:text-fd-primary">
+                <FileCheck2 className="size-3.5 shrink-0 text-fd-primary" />
+                Formal proof · Lean 4
+              </Link>
+              <div className="grid grid-cols-3 text-center">
+                {formalFacts.map(([value, label]) => (
+                  <div key={label} className="min-w-0 px-2 py-3 sm:px-3 nurl-proof-fact">
+                    <strong className="block text-xl leading-tight font-semibold text-fd-foreground tabular-nums">{value}</strong>
+                    <span className="mt-1 block break-words text-xs leading-tight text-fd-muted-foreground">{label}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="px-3 pb-3 text-xs text-fd-muted-foreground">No <code>sorry</code>, standard axioms only — the Lean kernel re-checks every declaration in CI.</p>
             </div>
           </div>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 text-sm text-fd-muted-foreground">

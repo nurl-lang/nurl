@@ -5,7 +5,7 @@
 import type { Node } from 'fumadocs-core/page-tree';
 import { source } from './source';
 import { benchmarkStats } from './benchmark-stats.generated';
-import { nurlVersion, releaseFacts } from './release-facts.generated';
+import { formalFacts, nurlVersion, releaseFacts } from './release-facts.generated';
 import {
   addExample,
   buildFromSource,
@@ -96,6 +96,7 @@ ${agentLinks}
 /** /index.md — the homepage (app/(home)/page.tsx) as Markdown. */
 export function homeMarkdown(): string {
   const facts = releaseFacts.map(([value, label]) => `- **${value}** ${label}`).join('\n');
+  const proofFacts = formalFacts.map(([value, label]) => `- **${value}** ${label}`).join('\n');
   const why = features.map(({ title, description }) => `- **${title}.** ${description}`).join('\n');
   const benchHeader = `| Benchmark | ${benchmarkStats.columns.join(' | ')} |\n|---|${benchmarkStats.columns.map(() => '---:').join('|')}|`;
   const benchRows = benchmarkStats.rows
@@ -114,6 +115,10 @@ Version ${nurlVersion} · [Docs](${siteUrl}/docs.md) · [Playground](${playgroun
 Sponsored by ${sponsors.map(({ name, href }) => `[${name}](${href})`).join(', ')}.
 
 ${facts}
+
+Formal proof (Lean 4, [formal/](${repoUrl}/tree/main/formal)): no \`sorry\`, standard axioms only — the Lean kernel re-checks every declaration in CI.
+
+${proofFacts}
 
 ## Built for generated code
 
