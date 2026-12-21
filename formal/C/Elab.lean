@@ -303,6 +303,37 @@ def VTab.nil : VTab := ⟨[], .nil⟩
     `viewEdges`) reads it. -/
 def lastVar (rvs : VTab) (k : Nat) : Option VRec := rvs.tab.get k
 
+/-- A list, the same, as its first cell (AGORA-1400). The kernel looks a
+    reduction up in its cache only for the term it was asked about: a value
+    stored in a structure, reached through a projection, is reduced again
+    from its definition by every path that reaches it that way (a context a
+    match arm rebuilds, a table a setup returns). Stored as `headNF v`,
+    every path reaches `v` as the major premise of a case split, whose
+    reduction the kernel caches: the value is computed once. -/
+def headNF {α : Type} (l : List α) : List α :=
+  match l with
+  | [] => []
+  | a :: r => a :: r
+
+theorem headNF_eq {α : Type} (l : List α) : headNF l = l := by cases l <;> rfl
+
+/-- A trie, the same, as its root (`headNF`'s reason). -/
+def VTrie.nf (t : VTrie) : VTrie :=
+  match t with
+  | .nil => .nil
+  | .node v l r => .node v l r
+
+theorem VTrie.nf_eq (t : VTrie) : t.nf = t := by cases t <;> rfl
+
+/-- A table of variables, the same, its fields each as its first cell
+    (`headNF`'s reason). -/
+def VTab.nf (t : VTab) : VTab :=
+  match t with
+  | ⟨l, tr⟩ => ⟨headNF l, tr.nf⟩
+
+theorem VTab.nf_eq (t : VTab) : t.nf = t := by
+  cases t; simp [VTab.nf, headNF_eq, VTrie.nf_eq]
+
 /-- A function of the core IR: its header, its variables (id, kind, flags,
     type) and its statements, each its words. -/
 structure CoreFn where
@@ -320,6 +351,15 @@ structure CoreFn where
       own; `fnUnsafe`), `0` where the header has none. AGORA-1068. -/
   flags : W
 deriving DecidableEq, Repr
+
+/-- A function's record, the same, its fields each as its first cell
+    (`headNF`'s reason): its body and variables are read by every pass. -/
+def CoreFn.nf (f : CoreFn) : CoreFn :=
+  match f with
+  | ⟨n, r, np, file, vars, body, rv, fl⟩ => ⟨n, r, np, file, headNF vars, headNF body, rv.nf, fl⟩
+
+theorem CoreFn.nf_eq (f : CoreFn) : f.nf = f := by
+  cases f; simp [CoreFn.nf, headNF_eq, VTab.nf_eq]
 
 /-- A list's last element, from the head that comes before the rest. -/
 def lastGo {α : Type} : α → List α → α
@@ -2506,35 +2546,81 @@ example : maskAfter (strs [["eval", "scalar", "2", "v3/a", "v5"], ["line", "x/v4
 /-- The root of a place (`v3/a`: `v3`) as a variable. -/
 def rootId (w : List Nat) : Option Nat := vIdOf (w.takeWhile (· != 47))
 
-/-- One pass of `__lit_aliases`: a `let j use vM` of an `M` of `s` adds `j`. -/
-def litAliasStep (body : List (List W)) (s : List Nat) : List Nat :=
-  body.foldl (fun acc l => match l with
+/-- The body's `let j use vM` lines, in order, each as `(M, j)`: the
+    steps a `let … use` chain passes a value along (`litAliasStep`). A body
+    is read for them once (AGORA-1400): `__lit_aliases` asks them of every
+    binding the views' passes look at, each pass a fixpoint. -/
+def aliasEdges (body : List (List W)) : List (Nat × Nat) :=
+  body.filterMap fun l => match l with
     | w0 :: j :: w2 :: op :: _ =>
       if w0 == kLet && w2 == kUse then
         match idOf j, varOf op with
-        | some jj, some q => if acc.contains q && !acc.contains jj then jj :: acc else acc
-        | _, _ => acc
-      else acc
-    | _ => acc) s
+        | some jj, some q => some (q, jj)
+        | _, _ => none
+      else none
+    | _ => none
+
+/-- One pass of `__lit_aliases` over the body's steps (`aliasEdges`): a
+    `let j use vM` of an `M` of `s` adds `j`. -/
+def litAliasStep (es : List (Nat × Nat)) (s : List Nat) : List Nat :=
+  es.foldl (fun acc e => if acc.contains e.1 && !acc.contains e.2 then e.2 :: acc else acc) s
+
+/-- The pass is the translator's, which reads the body's lines one by one. -/
+theorem litAliasStep_lines (body : List (List W)) (s : List Nat) :
+    litAliasStep (aliasEdges body) s = body.foldl (fun acc l => match l with
+      | w0 :: j :: w2 :: op :: _ =>
+        if w0 == kLet && w2 == kUse then
+          match idOf j, varOf op with
+          | some jj, some q => if acc.contains q && !acc.contains jj then jj :: acc else acc
+          | _, _ => acc
+        else acc
+      | _ => acc) s := by
+  induction body generalizing s with
+  | nil => rfl
+  | cons l ls ih =>
+    simp only [aliasEdges, List.filterMap_cons, List.foldl_cons] at ih ⊢
+    rcases l with _ | ⟨w0, _ | ⟨j, _ | ⟨w2, _ | ⟨op, rest⟩⟩⟩⟩ <;> try exact ih s
+    cases h : (w0 == kLet && w2 == kUse) <;> simp only [h, Bool.cond_false, Bool.cond_true]
+    · exact ih s
+    · cases idOf j <;> cases varOf op <;> first | exact ih _ | exact ih s
 
 /-- (`__lit_aliases`) `s` and the bindings a `let … use` chain gives their
-    value, passes until one adds nothing. -/
-def litAliases (body : List (List W)) : Nat → List Nat → List Nat
+    value (`aliasEdges`), passes until one adds nothing. -/
+def litAliases (es : List (Nat × Nat)) : Nat → List Nat → List Nat
   | 0, s => s
   | n + 1, s =>
-    let s' := litAliasStep body s
-    if s'.length == s.length then s else litAliases body n s'
+    let s' := litAliasStep es s
+    if s'.length == s.length then s else litAliases es n s'
+
+/-- The body's closure literals (`let k closure f n v…`), each as its code
+    and its captures, in order (AGORA-1400: read once a body). -/
+def cloLits (body : List (List W)) : List (W × List W) :=
+  body.filterMap fun l => match l with
+    | w0 :: _ :: w2 :: code :: _ :: caps => if w0 == kLet && w2 == kClosure then some (code, caps) else none
+    | _ => none
 
 /-- (the translator's `__lit_captured`) Does a closure literal of the body
-    (`let k closure f n v…`) capture variable `k`, or a binding a `let …
-    use` chain gives `k`'s value (which shares its classification as a
-    view, `viewVarStep`)? -/
+    (`cloLits`) capture variable `k`, or a binding a `let … use` chain gives
+    `k`'s value (which shares its classification as a view,
+    `viewVarStep`)? -/
 def litCapturedB (body : List (List W)) (k : Nat) : Bool :=
-  let al := litAliases body (body.length + 1) [k]
-  body.any fun l => match l with
-    | w0 :: _ :: w2 :: _ :: _ :: caps => w0 == kLet && w2 == kClosure &&
-        caps.any (fun w => match varOf w with | some v => al.contains v | none => false)
-    | _ => false
+  let al := litAliases (aliasEdges body) (body.length + 1) [k]
+  (cloLits body).any fun e => e.2.any (fun w => match varOf w with | some v => al.contains v | none => false)
+
+/-- …which is the translator's question of the body's lines one by one. -/
+theorem cloLits_any (body : List (List W)) (p : List W → Bool) :
+    (cloLits body).any (fun e => p e.2) = body.any fun l => match l with
+      | w0 :: _ :: w2 :: _ :: _ :: caps => w0 == kLet && w2 == kClosure && p caps
+      | _ => false := by
+  induction body with
+  | nil => rfl
+  | cons l ls ih =>
+    unfold cloLits at ih ⊢
+    rcases l with _ | ⟨w0, _ | ⟨x, _ | ⟨w2, _ | ⟨code, _ | ⟨y, caps⟩⟩⟩⟩⟩ <;>
+      simp only [List.filterMap_cons, List.any_cons, Bool.false_or] <;> try exact ih
+    cases h : (w0 == kLet && w2 == kClosure) <;>
+      simp only [Bool.cond_false, Bool.cond_true, Bool.false_and, Bool.false_or, Bool.true_and, List.any_cons] <;>
+      rw [ih]
 
 /-- Code `name`'s lending captures (`__lends_cap`). -/
 def lendCapsOf (lc : List (W × List Nat)) (name : W) : List Nat :=
@@ -2553,13 +2639,26 @@ def statCapsOf (sc : List (W × List Nat)) (name : W) : List Nat :=
     gives `k`'s value, capture `k` itself as a static capture of its code
     (`scAt code a`: the code's capture at position `a` is static)? -/
 def litCaptStaticB (body : List (List W)) (k : Nat) (scAt : W → Nat → Bool) : Bool :=
-  let al := litAliases body (body.length + 1) [k]
-  body.all fun l => match l with
-    | w0 :: _ :: w2 :: code :: _ :: caps => !(w0 == kLet && w2 == kClosure) ||
-        caps.zipIdx.all (fun e => match varOf e.1 with
-          | some v => !al.contains v || (v == k && scAt code e.2)
-          | none => true)
-    | _ => true
+  let al := litAliases (aliasEdges body) (body.length + 1) [k]
+  (cloLits body).all fun e => e.2.zipIdx.all (fun c => match varOf c.1 with
+    | some v => !al.contains v || (v == k && scAt e.1 c.2)
+    | none => true)
+
+/-- …which is the translator's question of the body's lines one by one. -/
+theorem cloLits_all (body : List (List W)) (p : W → List W → Bool) :
+    (cloLits body).all (fun e => p e.1 e.2) = body.all fun l => match l with
+      | w0 :: _ :: w2 :: code :: _ :: caps => !(w0 == kLet && w2 == kClosure) || p code caps
+      | _ => true := by
+  induction body with
+  | nil => rfl
+  | cons l ls ih =>
+    unfold cloLits at ih ⊢
+    rcases l with _ | ⟨w0, _ | ⟨x, _ | ⟨w2, _ | ⟨code, _ | ⟨y, caps⟩⟩⟩⟩⟩ <;>
+      simp only [List.filterMap_cons, List.all_cons, Bool.true_and] <;> try exact ih
+    cases h : (w0 == kLet && w2 == kClosure) <;>
+      simp only [Bool.cond_false, Bool.cond_true, Bool.not_false, Bool.not_true, Bool.true_or, Bool.false_or,
+        Bool.true_and, List.all_cons] <;>
+      rw [ih]
 
 /-- AGORA-1243 (the translator's `__lit_view`): is variable `k` raw text
     nurlc binds a literal's constant to, untracked: a named binding (kind 1)
@@ -2699,6 +2798,29 @@ def litOnlyB (rvs : VTab) (body : List (List W)) : Bool :=
     | _ :: w1 :: _ => w1 == kC || staticJoinRefB rvs body w1
     | _ => false
 
+/-- Is a line a `let`? -/
+def isLet (l : List W) : Bool :=
+  match l with
+  | w :: _ => w == kLet
+  | [] => false
+
+/-- The body's `let` lines, in order (AGORA-1400): the passes over the
+    bindings (`viewVarStep`, `lentHolds`) read no other line, and each pass
+    of a fixpoint read them all again. -/
+def letLines (body : List (List W)) : List (List W) := body.filter isLet
+
+/-- A fold whose step passes over every line but a `let` folds the
+    `letLines` alone to the same answer. -/
+theorem foldl_letLines {α : Type} (f : α → List W → α) (hf : ∀ a l, isLet l = false → f a l = a)
+    (body : List (List W)) (a : α) : (letLines body).foldl f a = body.foldl f a := by
+  induction body generalizing a with
+  | nil => rfl
+  | cons l ls ih =>
+    unfold letLines at ih ⊢
+    cases h : isLet l
+    · rw [List.filter_cons_of_neg (by simp [h]), List.foldl_cons, hf a l h, ih]
+    · rw [List.filter_cons_of_pos h, List.foldl_cons, List.foldl_cons, ih]
+
 /-- One pass of `__view_vars`: raw text that holds a view, not its own text.
     A `let j call string_data …` or `let j call vec_at__str …` adds `j`; so
     does a `let j use vK` of such a `k`, and (AGORA-1243) a `let j use c`
@@ -2708,9 +2830,9 @@ def litOnlyB (rvs : VTab) (body : List (List W)) : Bool :=
     has no other such call, `letCallOk`, but `string_data`'s and
     `vec_at__str`'s, and (AGORA-1270) one whose summary says it hands back
     static text, `stat`: `staticViewB` of the callee's summary.) -/
-def viewVarStep (rvs : VTab) (body : List (List W)) (stat : W → Bool)
-    (out : List Nat) (scAt : W → Nat → Bool := fun _ _ => false) : List Nat :=
-  body.foldl (fun acc l => match l with
+def vvStep (rvs : VTab) (body : List (List W)) (stat : W → Bool) (scAt : W → Nat → Bool)
+    (acc : List Nat) (l : List W) : List Nat :=
+  match l with
     -- (AGORA-1187) the join of raw text whose arms are literals (`litJoinB`)
     | w0 :: j :: w2 :: [] =>
       if w0 == kLet && w2 == kNone then
@@ -2736,15 +2858,40 @@ def viewVarStep (rvs : VTab) (body : List (List W)) (stat : W → Bool)
         | some jj, none => if op == kC && !acc.contains jj && litViewB rvs body jj scAt then jj :: acc else acc
         | _, _ => acc
       else acc
-    | _ => acc) out
+    | _ => acc
 
-/-- `__view_vars`: passes until one adds nothing. -/
-def viewVars (rvs : VTab) (body : List (List W)) (stat : W → Bool) :
-    Nat → List Nat → (scAt : W → Nat → Bool := fun _ _ => false) → List Nat
+/-- A line `vvStep` passes over: every line but a `let`. -/
+theorem vvStep_skip (rvs : VTab) (body : List (List W)) (stat : W → Bool) (scAt : W → Nat → Bool)
+    (acc : List Nat) (l : List W) (h : isLet l = false) : vvStep rvs body stat scAt acc l = acc := by
+  rcases l with _ | ⟨w0, _ | ⟨j, _ | ⟨w2, _ | ⟨op, rest⟩⟩⟩⟩ <;> try rfl
+  all_goals simp only [isLet] at h
+  all_goals simp only [vvStep, h, bne, Bool.not_false, Bool.false_and, Bool.cond_true, Bool.cond_false]
+
+/-- One pass of `__view_vars` over the body's `let` lines (`lets`, AGORA-1400:
+    `letLines` of the body, the only ones a pass reads; `viewVarStep_lines`). -/
+def viewVarStep (rvs : VTab) (body lets : List (List W)) (stat : W → Bool)
+    (out : List Nat) (scAt : W → Nat → Bool := fun _ _ => false) : List Nat :=
+  lets.foldl (vvStep rvs body stat scAt) out
+
+/-- …which is the translator's pass over all the body's lines. -/
+theorem viewVarStep_lines (rvs : VTab) (body : List (List W)) (stat : W → Bool) (out : List Nat)
+    (scAt : W → Nat → Bool) :
+    viewVarStep rvs body (letLines body) stat out scAt = body.foldl (vvStep rvs body stat scAt) out :=
+  foldl_letLines _ (vvStep_skip rvs body stat scAt) body out
+
+/-- `__view_vars`: passes over the `let` lines `lets` until one adds nothing. -/
+def viewVarsL (rvs : VTab) (body lets : List (List W)) (stat : W → Bool) :
+    Nat → List Nat → (W → Nat → Bool) → List Nat
   | 0, out, _ => out
   | n + 1, out, scAt =>
-    let o' := viewVarStep rvs body stat out scAt
-    if o'.length == out.length then out else viewVars rvs body stat n o' scAt
+    let o' := viewVarStep rvs body lets stat out scAt
+    if o'.length == out.length then out else viewVarsL rvs body lets stat n o' scAt
+
+/-- `__view_vars`: the body's `let` lines read once (`letLines`), then the
+    passes. -/
+def viewVars (rvs : VTab) (body : List (List W)) (stat : W → Bool) (n : Nat) (out : List Nat)
+    (scAt : W → Nat → Bool := fun _ _ => false) : List Nat :=
+  viewVarsL rvs body (letLines body) stat n out scAt
 
 /-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
     summary `sm` hand back, on every call, a parameter or a part of one as
@@ -2829,28 +2976,53 @@ def sliceLent (vs : VTab) (jj : Nat) (sm : Summary) (n : Nat) : List Nat :=
   let lk := (sm.val kLkind).getD []
   (List.range n).filter fun i => numIn (sm.val kRetptr) i || (viaLk && lk.getD i 48 != 48)
 
+/-- One line of a pass of `lentHolds` (below). -/
+def lhStep (tops : List (List W)) (vs : VTab) (acc : List Nat) (l : List W) : List Nat :=
+  match l with
+  | w0 :: j :: h2 :: op :: _ =>
+    if w0 != kLet then acc else
+    match idOf j with
+    | some jj =>
+      if acc.contains jj then acc
+      else if h2 == kCall && (lendsWholeB (sumOf tops op) ||
+          !(sliceLent vs jj (sumOf tops op) (l.drop 5).length).isEmpty) then acc ++ [jj]
+      else if h2 == kUse && (match vref op with | some y => acc.contains y | none => false) then acc ++ [jj]
+      else acc
+    | none => acc
+  | _ => acc
+
+/-- A line `lhStep` passes over: every line but a `let`. -/
+theorem lhStep_skip (tops : List (List W)) (vs : VTab) (acc : List Nat) (l : List W)
+    (h : isLet l = false) : lhStep tops vs acc l = acc := by
+  rcases l with _ | ⟨w0, _ | ⟨j, _ | ⟨w2, _ | ⟨op, rest⟩⟩⟩⟩ <;> try rfl
+  simp only [isLet] at h
+  simp only [lhStep, h, bne, Bool.not_false, Bool.cond_true]
+
 /-- (the translator's `__lent_holds`, AGORA-1129) The variables holding the
     result of a call that lends an argument whole (`lendsWholeB`), or a
     `Slice` that borrows one (`sliceLent`, AGORA-1193), and every one a
-    `let … use` binds it to, in the whole body: each a borrow of the
+    `let … use` binds it to, in the lines `ls`: each a borrow of the
     arguments. Passes until one adds nothing (`n` of them). -/
-def lentHolds (tops : List (List W)) (vs : VTab) (body : List (List W)) :
+def lentHoldsL (tops : List (List W)) (vs : VTab) (ls : List (List W)) :
     Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
-    let o' := body.foldl (fun acc l => match l with
-      | w0 :: j :: h2 :: op :: _ =>
-        if w0 != kLet then acc else
-        match idOf j with
-        | some jj =>
-          if acc.contains jj then acc
-          else if h2 == kCall && (lendsWholeB (sumOf tops op) ||
-              !(sliceLent vs jj (sumOf tops op) (l.drop 5).length).isEmpty) then acc ++ [jj]
-          else if h2 == kUse && (match vref op with | some y => acc.contains y | none => false) then acc ++ [jj]
-          else acc
-        | none => acc
-      | _ => acc) out
-    if o'.length == out.length then out else lentHolds tops vs body n o'
+    let o' := ls.foldl (lhStep tops vs) out
+    if o'.length == out.length then out else lentHoldsL tops vs ls n o'
+
+/-- …over the body's `let` lines alone (`letLines`, AGORA-1400), which is
+    the translator's answer over all of them (`lentHolds_lines`). -/
+def lentHolds (tops : List (List W)) (vs : VTab) (body : List (List W)) (n : Nat) (out : List Nat) :
+    List Nat :=
+  lentHoldsL tops vs (letLines body) n out
+
+theorem lentHolds_lines (tops : List (List W)) (vs : VTab) (body : List (List W)) (n : Nat)
+    (out : List Nat) : lentHolds tops vs body n out = lentHoldsL tops vs body n out := by
+  unfold lentHolds
+  induction n generalizing out with
+  | zero => rfl
+  | succ n ih =>
+    simp only [lentHoldsL, foldl_letLines _ (lhStep_skip tops vs), ih]
 
 /-- (AGORA-1129) The lines that make a lent result, as `viewEdges`' lines:
     a `let j call f n a₀ …` whose `f` lends an argument whole
@@ -7718,8 +7890,9 @@ def svrHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
     (`tyOf`); a closure's code by `cloFnElab`. -/
 def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (sv : List (Nat × W))
     (tv : List Nat := []) : Option (Fn × List (Nat × Nat)) := do
+  let fn := fn.nf
   -- (AGORA-1187: a slice literal's temporary and binding, an owned buffer)
-  let slo := sliceLits (sliceArgOk cl prog tops) cl fn.rvars fn.body
+  let slo := headNF <| sliceLits (sliceArgOk cl prog tops) cl fn.rvars fn.body
   let slp := (List.range fn.np).filter (sliceParamOkB cl (sumOf tops fn.name) fn)
   -- (AGORA-1299: an option's `None` payload of no type, a number: `nonePayB`)
   if !(fn.vars.all fun v => (slo.contains v.1 || slp.contains v.1 || (tyOf cl v.2.2.2).isSome ||
@@ -7735,7 +7908,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let slice := match rt with
     | .slice _ => true
     | _ => false
-  let sm := sumOf tops fn.name
+  let sm : Summary := headNF (sumOf tops fn.name)
   -- (AGORA-1197) per call, an owned answer handing over storage: not translated
   -- (AGORA-1284) unless nothing ties the result to a parameter: owned
   -- (AGORA-1187) a closure's code handing back raw text: its interface's
@@ -7754,7 +7927,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | none => true
     | some v => v == [58] || v == []
   let lit := fn.ret == kI8p && borrowedB sm && rvNone && !startsB fn.name closureB && litOnlyB fn.rvars fn.body
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || vecAtNumB tops cl f) (fn.body.length + 1)
+  let views := headNF <| viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || vecAtNumB tops cl f) (fn.body.length + 1)
     (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   -- (AGORA-1187) or a copy of the view parameters it names (`vcopyLends`):
   -- a view of what each of them views
@@ -7786,10 +7959,10 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
-  let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f), cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], lit || rawc || !vcl.isEmpty, [], [], false⟩
-  let c := { c with mv := mvOf c fn.body, slo := slo, slp := slp }
+  let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
+    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty, [], [], false⟩
+  let c := { c with mv := headNF (mvOf c fn.body), slo := slo, slp := slp }
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -8085,6 +8258,7 @@ def boxUnvaluedB (f : W) : Bool := prefixN boxNullB (wordOf f) || prefixN boxZer
     match the real body's. -/
 def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (tv : List Nat := []) :
     Option (Fn × List (Nat × Nat)) := do
+  let fn := fn.nf
   -- (AGORA-1299) a null or zeroed Box: no stub (`boxUnvaluedB`)
   if boxUnvaluedB fn.name then none
   -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
@@ -8100,7 +8274,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let slice := match rt with
     | .slice _ => true
     | _ => false
-  let sm := sumOf tops fn.name
+  let sm : Summary := headNF (sumOf tops fn.name)
   -- (AGORA-1197) per call, an owned answer handing over storage: not translated
   -- (AGORA-1284) unless nothing ties the result to a parameter: owned
   if sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (!dynOwnedB sm || borrowedB sm) then none
@@ -8124,12 +8298,12 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if stat && !lends.isEmpty then none
   let (rt, own) := if stat || !rpl.isEmpty then (Ty.slice .int, false) else (rt, own)
   if slice && own then none
-  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || vecAtNumB tops cl f) (fn.body.length + 1)
+  let views := headNF <| viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || vecAtNumB tops cl f) (fn.body.length + 1)
     (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
-  let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
-  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f), cl,
-    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], [], false, [], [], false⟩
-  let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.cl c.prog c.tops) c.cl fn.rvars fn.body }
+  let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
+  let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
+    fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false⟩
+  let c := { c with mv := headNF (mvOf c fn.body), slo := headNF (sliceLits (sliceArgOk c.cl c.prog c.tops) c.cl fn.rvars fn.body) }
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   -- (AGORA-1187) a closure's code: the signature its body would have
@@ -8980,10 +9154,10 @@ def setupOf (tops : List (List W)) (prog : List CoreFn) :
   let lt := lentTysOf tops prog
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
   -- so `tys` says which are: `CloTab.lentTy`)
-  let cl0 : CloTab := ⟨prog.length, cloScanT tops dts lt (prog.zip (svs.zip tvs)) [], tops, dts, thr, spawned, tk, cc,
-    cuTab tops prog cc, lendCaps tops prog, []⟩
+  let cl0 : CloTab := ⟨prog.length, headNF (cloScanT tops dts lt (prog.zip (svs.zip tvs)) []), tops, headNF dts, thr,
+    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), []⟩
   -- (AGORA-1187) the static captures, read with the table the rest makes
-  let cl : CloTab := { cl0 with sc := statCaps tops prog cl0 }
+  let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0) }
   -- (step 6: where the program has closures, the translator reads each
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)
@@ -8991,7 +9165,7 @@ def setupOf (tops : List (List W)) (prog : List CoreFn) :
   -- a closure's code where the program has no closure type, which no
   -- literal can pack (stricter: the translator translates it)
   if cl.tys.isEmpty && names.any (startsB · closureB) then none
-  pure (thr, svs, tvs, cl)
+  pure (thr, headNF svs, headNF tvs, cl)
 
 /-- (AGORA-1187, the translator's `__mod_settle` loop) The library functions
     left out of the program made over `fns` (`progOfS`): starting from `ex`,
@@ -9173,8 +9347,8 @@ example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "retlend=0"]] (
 def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bool × Prog × List Nat × Stmt) := do
   -- (AGORA-1187) each function's top-level deferred blocks in place
   -- (AGORA-1315) …and each copy nurlc never makes a `use` (`copyifUse`)
-  let tops := topLines ls false
-  let fns := (← fnsOfL ls).map fun f => deferExpand (copyifUse tops f)
+  let tops := headNF (topLines ls false)
+  let fns := (← fnsOfL ls).map fun f => (deferExpand (copyifUse tops f)).nf
   -- (AGORA-1187) the library functions the program's own call, each
   -- assumed; one whose stub cannot be built over that program (its
   -- signature is outside the translation) is left out, and the program
@@ -9186,7 +9360,7 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
   -- translator reads library bodies only for a term with nothing assumed,
   -- `__translate`)
   let bw := cond && A.isEmpty
-  let prog0 := progOfS bw tops fns (if !cond then (fns.filter (startsB ·.file stdlibB)).map (·.name) else [])
+  let prog0 := headNF <| progOfS bw tops fns (if !cond then (fns.filter (startsB ·.file stdlibB)).map (·.name) else [])
   let s0 ← setupOf tops prog0
   -- (each library function's stub over `prog0`, none for the rest)
   -- (AGORA-1305: from its header, `libHdr`)
@@ -9203,7 +9377,7 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
   -- just made, taken as they are: the same function of the same words,
   -- made once. (Made again, they cost the kernel a sixth of a networked
   -- example's check.)
-  let prog := if excl.isEmpty then prog0 else progOfS bw tops fns excl
+  let prog := if excl.isEmpty then prog0 else headNF (progOfS bw tops fns excl)
   if !A.isEmpty && !(A.all (· < prog.length) && nodupB A) then none
   -- every library function taken in is assumed, its statements left out,
   -- or (AGORA-1305), reading library bodies, its body the IR holds whole,
