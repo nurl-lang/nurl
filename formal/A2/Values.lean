@@ -165,7 +165,10 @@ theorem MInv.slice_node {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       -- reaches and its path lands
       (SViewAt m d o l t ∨
         (E.mode.isRoot = true → RootNode m y (.node t c d es)) ∧
-        (E.mode = .bor → ∃ dep ∈ E.path, dep.kind ≠ .self ∧ Landed m dep (.node t c d es))) := by
+        (E.mode = .bor → ∃ dep ∈ E.path, dep.kind ≠ .self ∧ Landed m dep (.node t c d es))) ∧
+      -- AGORA-1408: elements that hold views hold them through what the
+      -- slice holds
+      (t.holdsView = true → ViewsOK m (.vec t) (.node t c d es) E.held) := by
   -- (AGORA-1197: by the slot's own flag, for every mode: a slice owns
   -- nothing, so no slot of its type owns — `.dyn` included.)
   obtain ⟨sl0, hsl0, _, _, hown0, hlend0⟩ := hi.slot y E hy
@@ -179,19 +182,26 @@ theorem MInv.slice_node {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
     simp only at hv0; subst hv0
     have hv : m.st y = some ⟨false, some v⟩ := hsl0
     rw [ht] at hok
-    obtain ⟨d, o, l, rfl, ⟨dep, hd, hh⟩ | hsv⟩ := valOK_slice.mp hok
+    obtain ⟨d, o, l, rfl, ⟨⟨dep, hd, hh⟩, he⟩ | hsv⟩ := valOK_slice.mp hok
     · obtain ⟨c, es, hk, hla, hlen, hw⟩ := hh
       have hin := hla.inMem
       have hda : DataAt m d (.node t c d es) := hin.dataAt rfl
+      -- (AGORA-1408: the node the elements' views are stated of is this one)
+      have hev : t.holdsView = true → ViewsOK m (.vec t) (.node t c d es) E.held := fun hvw => by
+        obtain ⟨_, _, c', es', hla', hvs⟩ := he hvw
+        have heq := dataAt_unique hi.heap (hla'.inMem.dataAt rfl) hda
+        cases heq
+        exact hvs
       rcases hin.dataAtM_or rfl with hdm | ⟨rfl, kb, bl, hkb, hks, hs⟩
       · exact ⟨d, o, l, c, es, hv, hda, hi.heap.inMem_alloc hin d (by simp), hlen, hw,
-          .inr ⟨fun _ => Or.inr (Or.inr (Or.inl ⟨_, d, o, l, hv, Top.refl _, hdm⟩)), fun _ => ⟨dep, hd, hk, hla⟩⟩⟩
+          .inr ⟨fun _ => Or.inr (Or.inr (Or.inl ⟨_, d, o, l, hv, Top.refl _, hdm⟩)), fun _ => ⟨dep, hd, hk, hla⟩⟩,
+          hev⟩
       · exact ⟨d, o, l, c, es, hv, hda, hi.heap.inMem_alloc hin d (by simp), hlen, hw,
-          .inl ⟨rfl, kb, bl, c, es, hkb, hks, hs, hlen, hw⟩⟩
+          .inl ⟨rfl, kb, bl, c, es, hkb, hks, hs, hlen, hw⟩, hev⟩
     · obtain ⟨rfl, kb, bl, c, es, hkb, hks, hs, hlen, hw⟩ := hsv
       have hin : InMem m (.node .int c d es) := .inr ⟨kb, bl, hkb, hs⟩
       exact ⟨d, o, l, c, es, hv, hin.dataAt rfl, hi.heap.inMem_alloc hin d (by simp), hlen, hw,
-        .inl ⟨rfl, kb, bl, c, es, hkb, hks, hs, hlen, hw⟩⟩
+        .inl ⟨rfl, kb, bl, c, es, hkb, hks, hs, hlen, hw⟩, fun h => by simp [Ty.holdsView] at h⟩
 
 theorem lands_comp' {n0 n1 N : Val} {kp k : Kind} (hp : Lands kp n0 n1) (hk : Lands k N n0) :
     Lands (comp kp k) N n1 := lands_comp hp hk
