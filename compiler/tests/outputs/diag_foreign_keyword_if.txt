@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_foreign_keyword_if.nu:4:5: error: 'if' is not a NURL keyword — a conditional is '? cond { … } { … }' as a statement, or '? cond a b' as a value. The condition is a 'b' in prefix form: '? < n 2 { … } { … }'.
+    if 1 { ^ 0 } { ^ 1 }
+    ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

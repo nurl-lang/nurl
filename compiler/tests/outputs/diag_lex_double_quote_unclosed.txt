@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_lex_double_quote_unclosed.nu:4:20: error: a double quote (") does not open a string — NURL strings are written between backticks, and there is no other quote syntax.
+    ( nurl_println "hello )
+                   ^

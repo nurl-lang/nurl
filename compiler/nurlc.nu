@@ -19,9 +19,10 @@
 //   ./build.sh           (Linux/macOS)
 //   build.bat            (Windows)
 //
-// Manual bootstrap:
-//   python compiler/nurlc.py --llvm compiler/nurlc.nu > build/nurlc.ll
-//   clang build/nurlc.ll stdlib/runtime.o -o build/nurlc
+// Manual bootstrap (docs/BUILDING.md):
+//   clang compiler/nurlc_lastgood.ll stdlib/runtime.o -lm -lpthread -o build/nurlc_lastgood.bin
+//   build/nurlc_lastgood.bin compiler/nurlc.nu > build/nurlc.ll
+//   clang build/nurlc.ll stdlib/runtime.o -lm -lpthread -o build/nurlc
 //
 // Self-compile verification:
 //   ./build/nurlc compiler/nurlc.nu > build/nurlc2.ll
@@ -196,6 +197,12 @@ $ `stdlib/std/source.nu`
 // (a member read, a call argument; agora #929).
 : ~ i g_drop_glue_on 0
 : ~ i g_call_nest 0  // how many calls deep the expression being compiled is (__gen_call_nested)
+// The innermost construct still reading its operands (gen_expr): its token,
+// the byte where it starts, and its line. A closer reached where an operand
+// was due names this operator as the one short of an operand.
+: ~ i g_open_op_tt 0
+: ~ i g_open_op_pos -1
+: ~ i g_open_op_line 0
 : ~ i g_dup_nest -1  // the call depth of the last `( mem_dup x )` copy made in this expression, -1: none (agora #688)
 // The parameter a returned value is a `( mem_dup … )` copy of (gen_ret →
 // __rprov_bind_x), `` otherwise (AGORA-940).
@@ -33557,7 +33564,15 @@ unsafe @ core_flush i syms → v {
     : i tt ( nurl_lex_type lex )
     : i __ch0 g_core_os_n
     : i __ca0 g_core_acks
+    // (a construct that reads operands is the open one while it does)
+    : i __oot g_open_op_tt
+    : i __oop g_open_op_pos
+    : i __ool g_open_op_line
+    : b __opens | | ( is_binop_tt tt ) | | == tt TT_QUEST == tt TT_HASH | == tt TT_DOT == tt TT_BANG
+    | | == tt TT_TILDE | == tt TT_OROR == tt TT_ANDAND | | == tt TT_LPAREN == tt TT_LBRACE | | == tt TT_AT == tt TT_LBRACK == tt TT_QUESTQUEST
+    ? __opens { = g_open_op_tt tt = g_open_op_pos ( nurl_lex_cur_start lex ) = g_open_op_line ( nurl_lex_line lex ) } {}
     : s v ( __gen_expr_level lex syms cg )
+    = g_open_op_tt __oot = g_open_op_pos __oop = g_open_op_line __ool
     ? == 1 g_core_live {
         ( core_expr_exit __ch0 tt __ca0 v )
         // (an integer literal's value, where it left its operand: an element
@@ -33895,6 +33910,87 @@ unsafe @ core_flush i syms → v {
     ^ 1
 }
 
+// A keyword of another language, with the NURL form that does its job;
+// "" for any other word.
+@ __foreign_keyword_cure s w → s {
+    ? ( seq w `return` ) { ^ ( nurl_str_cat `a return is '^ expr' ('^ 0'); a function also returns the value of its last expression.` `` ) } {}
+    ? ( seq w `if` ) { ^ ( nurl_str_cat `a conditional is '? cond { … } { … }' as a statement, or '? cond a b' as a value. The condition is a 'b' in prefix form: '? < n 2 { … } { … }'.` `` ) } {}
+    ? | ( seq w `else` ) ( seq w `elif` ) { ^ ( nurl_str_cat `the else branch is the second block of '? cond { … } { … }'; for another test, put a '?' inside it.` `` ) } {}
+    ? ( seq w `while` ) { ^ ( nurl_str_cat `a while loop is '~ cond { … }' ('~ < k n { … }').` `` ) } {}
+    ? ( seq w `for` ) { ^ ( nurl_str_cat `a loop over a slice or Vec is '~ x xs { … }'; a counted loop is a binding and '~ < k n { … }'.` `` ) } {}
+    ? | | ( seq w `let` ) ( seq w `var` ) ( seq w `const` ) { ^ ( nurl_str_cat `a binding is ': type name value' (': i n 0'), and a mutable one ': ~ type name value'.` `` ) } {}
+    ? | | | ( seq w `fn` ) ( seq w `def` ) ( seq w `func` ) ( seq w `function` ) { ^ ( nurl_str_cat `a function is '@ name params → ret { … }' at the top level ('@ add i a i b → i { ^ + a b }').` `` ) } {}
+    ^ ( nurl_str_cat `` `` )
+}
+
+// The open operator (g_open_op_*), for the "where a value expression is
+// required" diagnostic: its spelling, or "" when the open construct is no
+// operator (a call, a block, a literal) or its place is unknown.
+@ __open_op_spell → s {
+    : i tt g_open_op_tt
+    ? | < g_open_op_pos 0 <= g_open_op_line 0 { ^ ( nurl_str_cat `` `` ) } {}
+    ? ( is_binop_tt tt ) { ^ ( __binop_spell tt ) } {}
+    ^ ( nurl_str_cat ? == tt TT_QUEST `?` ? == tt TT_HASH `#` ? == tt TT_DOT `.` ? == tt TT_BANG `!`
+    ? == tt TT_TILDE `~` ? == tt TT_OROR `||` ? == tt TT_ANDAND `&&` `` `` )
+}
+
+// The open operator's byte offset in its line (0-based): its distance from
+// the break before it, read from at most 64 KiB of source behind it. Only
+// the error path asks, so gen_expr keeps the byte, never the column.
+@ __open_op_col0 i lex → i {
+    : i lo ? > g_open_op_pos 65536 - g_open_op_pos 65536 0
+    : s back ( nurl_lex_src_slice lex lo - g_open_op_pos lo )
+    : ( Slice u ) bv ( slice_of_str back )
+    : ~ i k ( nurl_str_len back )
+    ~ & > k 0 != ( slice_byte bv - k 1 ) 10 { = k - k 1 }
+    ^ - g_open_op_pos + lo k
+}
+
+// " operator '-' at 2:23 is short an operand:", or "".
+@ __short_operator_lead i lex → s {
+    : s sp ( __open_op_spell )
+    ? == 0 ( nurl_str_len sp ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s at ( nurl_str_cat3 ( nurl_str_int g_open_op_line ) `:` ( nurl_str_int + ( __open_op_col0 lex ) 1 ) )
+    ^ ( nurl_str_cat4 ` operator '` sp `' at ` ( nurl_str_cat at ` is short an operand:` ) )
+}
+
+// When the words on either side of the open operator on its line are a name
+// or number each, the infix reading it most likely is: " 'n - 1' reads as
+// infix; NURL is prefix: '- n 1'." "" otherwise.
+@ __short_operator_infix i lex → s {
+    : s sp ( __open_op_spell )
+    ? == 0 ( nurl_str_len sp ) { ^ ( nurl_str_cat `` `` ) } {}
+    : i col0 ( __open_op_col0 lex )
+    : s line ( nurl_lex_line_text_at lex g_open_op_line )
+    : ( Slice u ) lv ( slice_of_str line )
+    : i n ( nurl_str_len line )
+    : ~ i le col0
+    ~ & > le 0 == ( slice_byte lv - le 1 ) 32 { = le - le 1 }
+    : ~ i ls le
+    ~ & > ls 0 ( __word_byte ( slice_byte lv - ls 1 ) ) { = ls - ls 1 }
+    : ~ i rs + col0 ( nurl_str_len sp )
+    ~ & < rs n == ( slice_byte lv rs ) 32 { = rs + rs 1 }
+    : ~ i re rs
+    ~ & < re n ( __word_byte ( slice_byte lv re ) ) { = re + re 1 }
+    ? | == ls le == rs re { ^ ( nurl_str_cat `` `` ) } {}
+    // (not when the left word is the name a statement is binding or
+    // assigning — ': i x + 1' is '+' one operand short, not 'x + 1' — nor
+    // a call's callee: '( yes < n )' is '<' short inside a call)
+    : ~ i pe ls
+    ~ & > pe 0 == ( slice_byte lv - pe 1 ) 32 { = pe - pe 1 }
+    ? & > pe 0 | == ( slice_byte lv - pe 1 ) 61 == ( slice_byte lv - pe 1 ) 40 { ^ ( nurl_str_cat `` `` ) } {}
+    : s l ( nurl_str_slice line ls - le ls )
+    ? & == g_open_bind_line g_open_op_line != 0 ( nurl_str_eq l g_open_bind_name ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s r ( nurl_str_slice line rs - re rs )
+    ^ ( nurl_str_cat4 ( nurl_str_cat4 ` '` l ` ` sp ) ( nurl_str_cat4 ` ` r `' reads as infix; NURL is prefix: '` sp )
+    ( nurl_str_cat4 ` ` l ` ` r ) `'.` )
+}
+
+// A byte of a name or number as a word on a source line.
+@ __word_byte i c → b {
+    ^ | | & >= c 48 <= c 57 | & >= c 65 <= c 90 & >= c 97 <= c 122 == c 95
+}
+
 unsafe @ gen_ident i lex i syms i cg → s {
     // (Whether the caller reads or writes one field of this binding in
     // place: g_place_want, taken by this — the object's own — ident only.)
@@ -34026,7 +34122,7 @@ unsafe @ gen_ident i lex i syms i cg → s {
         // wrap-in-closure-literal cure.
         ? & & & == 0 ( nurl_str_len ptr ) == 0 ( nurl_str_len glb ) == 0 ( nurl_sym_len2 syms name `__param` ) != 0 ( nurl_sym_len2 g_vis_syms name `__src_file` )
         { : s tail ( nurl_str_cat name ` args ) }' — but that is the rarer reading.` )
-            ( die_stmt lex ( nurl_str_cat4
+            ( die_pos lex __id_line __id_col ( nurl_str_cat4
             `bare function name '` name
             `' used as a value. If you meant to CALL it, calls need parentheses: '( `
             ( nurl_str_cat3 name ` args )', never '` ( nurl_str_cat3 name ` args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( ` tail ) ) ) ) }
@@ -34093,6 +34189,14 @@ unsafe @ gen_ident i lex i syms i cg → s {
             // NURL file. diag_bind_bool_literal_name.nu locks the
             // opposite direction (`T` used as a binding NAME); this is
             // the one a model actually writes first.
+            // A keyword of another language: name the NURL form instead of
+            // "no binding … is in scope", which sends the reader looking for
+            // a declaration that was never meant.
+            : s __kw ( __foreign_keyword_cure name )
+            ? != 0 ( nurl_str_len __kw )
+            { ( die_pos lex __id_line __id_col ( nurl_str_cat4
+                `'` name `' is not a NURL keyword — ` __kw ) ) }
+            {}
             ? || != 0 ( nurl_str_eq name `true` ) != 0 ( nurl_str_eq name `false` )
             { ( die_pos lex __id_line __id_col ( nurl_str_cat3
                 `use of undefined identifier '` name
@@ -34133,11 +34237,18 @@ unsafe @ gen_ident i lex i syms i cg → s {
         { : s where ? > uln g_stmt_line
             ( nurl_str_cat3 ` the statement starting at line ` ( nurl_str_int g_stmt_line ) ` is still being parsed, so` )
             ``
-            ( die lex ( nurl_str_cat3
+            : s __short ( __short_operator_lead lex )
+            : s __who ? == 0 ( nurl_str_len __short ) ` a prefix operator is short an argument:` __short
+            ( die lex ( nurl_str_cat4
             ( nurl_str_cat3 `unexpected ` un ` where a value expression is required —` )
-            where
-            ` a prefix operator is short an argument: every NURL operator has fixed arity and no closing bracket, so a missing operand silently consumes whatever follows. See docs/LIMITATIONS.md -> Grammar.` ) ) }
-        { ( die lex ( nurl_str_cat3 `unexpected ` un ` where a value was required. Every NURL operator has FIXED arity and no closing bracket, so a missing operand silently swallows whatever follows — count the operands on the operator before this point. Calls need parentheses: '( f a b )', never 'f a b'.` ) ) } }
+            ( nurl_str_cat where __who )
+            ` every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows.`
+            ( nurl_str_cat ( __short_operator_infix lex ) ` See docs/LIMITATIONS.md -> Grammar.` ) ) ) }
+        { : s __short2 ( __short_operator_lead lex )
+            : s __who2 ? == 0 ( nurl_str_len __short2 ) ` a prefix operator is short an argument:` __short2
+            ( die lex ( nurl_str_cat4 ( nurl_str_cat3 `unexpected ` un ` where a value was required —` ) __who2
+            ` every NURL operator has fixed arity and no closing bracket, so a missing operand swallows whatever follows; count the operands on the operator before this point. Calls need parentheses: '( f a b )', never 'f a b'.`
+            ( __short_operator_infix lex ) ) ) } }
 }
 
 // Is `v` an integer literal operand (`42`, `-7`)?
@@ -34291,6 +34402,27 @@ unsafe @ gen_ident i lex i syms i cg → s {
 // (`==`, `!=`) are sign-agnostic, so they take the signed entry. `add`/`sub`/`mul`/`and`/
 // `or` produce identical results on signed and unsigned operands of
 // the same width, so they're keyed off `isf` only.
+// An arithmetic or bitwise operator as it is written, for a diagnostic.
+@ __binop_spell i tt → s {
+    ? == tt TT_PLUS { ^ ( nurl_str_cat `+` `` ) } {}
+    ? == tt TT_MINUS { ^ ( nurl_str_cat `-` `` ) } {}
+    ? == tt TT_STAR { ^ ( nurl_str_cat `*` `` ) } {}
+    ? == tt TT_SLASH { ^ ( nurl_str_cat `/` `` ) } {}
+    ? == tt TT_PERCENT { ^ ( nurl_str_cat `%` `` ) } {}
+    ? == tt TT_AMP { ^ ( nurl_str_cat `&` `` ) } {}
+    ? == tt TT_PIPE { ^ ( nurl_str_cat `|` `` ) } {}
+    ? == tt TT_CARETCARET { ^ ( nurl_str_cat `^^` `` ) } {}
+    ? == tt TT_SHL { ^ ( nurl_str_cat `<<` `` ) } {}
+    ? == tt TT_SHR { ^ ( nurl_str_cat `>>` `` ) } {}
+    ? == tt TT_LT { ^ ( nurl_str_cat `<` `` ) } {}
+    ? == tt TT_GT { ^ ( nurl_str_cat `>` `` ) } {}
+    ? == tt TT_LE { ^ ( nurl_str_cat `<=` `` ) } {}
+    ? == tt TT_GE { ^ ( nurl_str_cat `>=` `` ) } {}
+    ? == tt TT_EQEQ { ^ ( nurl_str_cat `==` `` ) } {}
+    ? == tt TT_NE { ^ ( nurl_str_cat `!=` `` ) } {}
+    ( nurl_str_cat `this operator` `` )
+}
+
 @ binop_instr i tt b isf b isu → s {
     ? == tt TT_PLUS ? isf `fadd` `add`
     ? == tt TT_MINUS ? isf `fsub` `sub`
@@ -34349,9 +34481,13 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
 
 @ gen_binary i lex i syms i cg → s {
     : i tt ( nurl_lex_type lex )
+    // (the operator's own position: a refusal of the operator below
+    // points at it, not at whatever token follows its operands)
+    : i __op_line ( nurl_lex_line lex )
+    : i __op_col ( nurl_lex_col lex )
     // Handle logical vs bitwise & and | operators
-    ? == tt TT_AMP ^ ( gen_logical_or_bitwise_and lex syms cg )
-    ? == tt TT_PIPE ^ ( gen_logical_or_bitwise_or lex syms cg )
+    ? == tt TT_AMP { ^ ( gen_logical_or_bitwise_and lex syms cg ) } {}
+    ? == tt TT_PIPE { ^ ( gen_logical_or_bitwise_or lex syms cg ) } {}
     // Original binary operation logic for other operators
     ( nurl_lex_advance lex )
     // Snapshot each operand's FIRST token before gen_operand consumes
@@ -34449,7 +34585,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     {}
     ? | != 0 ( nurl_str_len __eln ) != 0 ( nurl_str_len __ern ) {
         ? ! | == tt TT_EQEQ == tt TT_NE
-        { ( die_stmt lex ( nurl_str_cat ( nurl_str_cat4
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
             `operator applied to an enum operand: left is '` ( llvm_to_nurl lt )
             `', right is '` ( llvm_to_nurl rt ) )
             `' — an enum is a closed set of named variants, not a number: arithmetic and ordering have no meaning on it. Compare with '==' against a variant, match with '??', or read the tag intentionally with '# i x'.` ) ) }
@@ -34457,13 +34593,13 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
         : ~ s __een ``
         ? != 0 ( nurl_str_len __eln ) { = __een ( nurl_str_cat __eln `` ) } { = __een ( nurl_str_cat __ern `` ) }
         ? > ( nurl_str_to_int ( nurl_sym_get2 syms __een `__max_payloads` ) ) 0
-        { ( die lex ( nurl_str_cat3
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat3
             `'==' on enum '` __een
             `' whose variants carry payloads — tag equality would ignore the payloads. Match with '?? x { … }' and compare what the variants carry.` ) ) }
         {}
         ? & != 0 ( nurl_str_len __eln ) != 0 ( nurl_str_len __ern )
         { ? ! ( seq __eln __ern )
-            { ( die lex ( nurl_str_cat ( nurl_str_cat4
+            { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
                 `'==' between two DIFFERENT enums: left is '` __eln
                 `', right is '` __ern )
                 `' — two enums are distinct nominal types even when their tags overlap; equality between them would compare unrelated variant sets. Compare values of one enum, or match each with '??'.` ) ) }
@@ -34501,7 +34637,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
                 ? != 0 ( nurl_str_len __eln )
                 { = __eot ( nurl_str_cat ( llvm_to_nurl rt ) `` ) }
                 { = __eot ( nurl_str_cat ( llvm_to_nurl lt ) `` ) }
-                ( die lex ( nurl_str_cat ( nurl_str_cat4
+                ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
                 `'==' between enum '` __een
                 `' and a value of type '` ( llvm_to_nurl __eot ) )
                 `' — an enum is a closed set of named variants, and no number converts into one implicitly. Compare against a variant by name ('== c Red'), match with '?? c { … }', or read the tag intentionally with '# i x'.` ) ) } }
@@ -34511,7 +34647,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b isf | ( seq lt `double` ) ( seq lt `float` )
     // `^^` (XOR) is integer/bool-only — LLVM has no float `xor`.
     ? & == tt TT_CARETCARET isf
-    { ( die lex `operator '^^' (XOR) takes integers or bools, not a float — there is no bitwise XOR on floating point. Convert first with '# i x', or compare instead. (Note '^' alone is return, not XOR.)` ) }
+    { ( die_pos lex __op_line __op_col `operator '^^' (XOR) takes integers or bools, not a float — there is no bitwise XOR on floating point. Convert first with '# i x', or compare instead. (Note '^' alone is return, not XOR.)` ) }
     {}
     // Unsigned operand path. Signedness is IN the type repr (A1): `u8`
     // stays distinct from signed `i8` end to end, so the operand types
@@ -34542,7 +34678,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b lf | ( seq lt `double` ) ( seq lt `float` )
     : b rf | ( seq rt `double` ) ( seq rt `float` )
     ? != lf rf
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes a float and a non-float operand: left is '` lt
         `', right is '` rt )
         `' — NURL has no implicit numeric conversions; make both the same type (cast with '# f expr' or '# i expr')` ) ) }
@@ -34558,10 +34694,32 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     // Equality keeps the exemption exactly as before.
     : b is_order | | == tt TT_LT == tt TT_GT | == tt TT_LE == tt TT_GE
     ? & | ! is_cmp is_order != lp rp
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes a pointer/string and a non-pointer operand: left is '` lt
         `', right is '` rt )
         `' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)` ) ) }
+    {}
+    // Arithmetic or bitwise on two pointers/strings. The rule above fires
+    // when one side is a pointer; with both, `+ a b` of two `s` emitted
+    // `add i8* %a, %b`, IR only clang rejected. Comparisons keep their
+    // pointer rules (equality, and ordering of two addresses).
+    ? & ! is_cmp & lp rp
+    { : b __strs & ( seq lt `i8*` ) ( seq rt `i8*` )
+        ( die_pos lex __op_line __op_col ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_cat3
+        `operator '` ( __binop_spell tt ) `' applied to two pointer/string operands: left is '` ) ( llvm_to_nurl lt )
+        `', right is '` ( llvm_to_nurl rt ) )
+        `' — arithmetic and bitwise operators take numbers (or bools), not addresses.`
+        ? __strs ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
+        ` Index a pointer with '. ptr idx', or convert explicitly with '# i expr'.` ) ) }
+    {}
+    // Arithmetic, shifts and ordering on two bools. `+ T T` emitted
+    // `add i1`, which wraps to F; a bool is T or F, not a number. The
+    // logical forms are '&' '|' '^^' and '!'; equality stays.
+    ? & & ( seq lt `i1` ) ( seq rt `i1` ) & ! | == tt TT_EQEQ == tt TT_NE != tt TT_CARETCARET
+    { : s __bsp ? is_order `an ordering operator` ( nurl_str_cat3 `'` ( __binop_spell tt ) `'` )
+        ( die_pos lex __op_line __op_col ( nurl_str_cat3
+        `operator ` __bsp
+        ` applied to two bools — a bool is T or F, not a number. Combine bools with '&' (and), '|' (or), '^^' (xor) and '!' (not), compare with '==' / '!=', or convert to a number with '# i expr'.` ) ) }
     {}
     // AGGREGATE operands. An option/result/slice (`{ i1, i64 }`, from a
     // value-form `??`/`?` join) or a named struct BY VALUE reaching an
@@ -34576,7 +34734,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b r_agg & ! rp | == ( nurl_str_get ( nurl_llty rt ) 0 ) 123 == ( nurl_str_get ( nurl_llty rt ) 0 ) 37
     ? | l_agg r_agg
     { : s __twin ( __agg_twin_hint lex syms ? l_agg lt rt )
-        ( die_stmt lex ( nurl_str_cat3 ( nurl_str_cat4
+        ( die_pos lex __op_line __op_col ( nurl_str_cat3 ( nurl_str_cat4
         `operator applied to an aggregate operand: left is '` ( llvm_to_nurl lt )
         `', right is '` ( llvm_to_nurl rt ) )
         `' — an option/result/slice/struct value has no arithmetic or ordering; destructure with '??' (or read a field with '. value field') and combine the payload.`
@@ -34592,7 +34750,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b l_i1 ( seq lt `i1` )
     : b r_i1 ( seq rt `i1` )
     ? & != l_i1 r_i1 & == ( nurl_str_get lv 0 ) 37 == ( nurl_str_get rv 0 ) 37
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes a bool (i1) and a non-bool operand: left is '` lt
         `', right is '` rt )
         `' — NURL has no implicit bool↔int conversion; cast one side ('# i expr')` ) ) }
@@ -34611,7 +34769,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : i __rw ( int_width rt )
     ? & & & > __lw 0 > __rw 0 != __lw __rw
     & == ( nurl_str_get lv 0 ) 37 == ( nurl_str_get rv 0 ) 37
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes integer operands of different widths: left is '` ( llvm_to_nurl lt )
         `', right is '` ( llvm_to_nurl rt ) )
         `' — NURL has no implicit numeric conversions; widen or truncate one side with '# T expr'` ) ) }
@@ -34650,7 +34808,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
                 : i __rlo - 0 << 1 - __regw 1
                 : i __rhi - << 1 __regw 1
                 ? | < __cv __rlo > __cv __rhi
-                { ( die lex ( nurl_str_cat ( nurl_str_cat4
+                { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
                     `integer literal ` ( nurl_str_int __cv ) ` does not fit the '` ( llvm_to_nurl ? __l_reg lt rt ) )
                     ( nurl_str_cat3 `' operand it is combined with. NURL evaluates the operator at the typed operand's width, and ` ( nurl_str_int __regw )
                     ( nurl_str_cat3 ` bits accept ` ( nurl_str_cat4 ( nurl_str_int __rlo ) `..` ( nurl_str_int __rhi ) ` — the signed range union the unsigned one, since the check does not read the operand's signedness. Widen the typed operand with '# i expr', or use a literal in range.` ) `` ) ) ) ) }
@@ -34666,7 +34824,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     // width clash the int side already rejects; demand the cast.
     ? & & lf rf ! ( seq ( nurl_llty lt ) ( nurl_llty rt ) ) {
         ? & __l_reg __r_reg
-        { ( die lex ( nurl_str_cat ( nurl_str_cat4
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
             `operator mixes float operands of different widths: left is '` ( llvm_to_nurl ( nurl_llty lt ) )
             `', right is '` ( llvm_to_nurl ( nurl_llty rt ) ) )
             `' — NURL has no implicit numeric conversions; widen with '# f expr' (lossless) or narrow with '# f32 expr'` ) ) }
@@ -34688,7 +34846,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     != ( nurl_str_get rv 0 ) 37
     { : i __sa ( nurl_str_to_int rv )
         ? | < __sa 0 >= __sa __lw
-        { ( die lex ( nurl_str_cat ( nurl_str_cat4
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
             `shift amount ` rv ` is out of range for the ` ( llvm_to_nurl lt ) )
             ( nurl_str_cat3 ` operand (0..` ( nurl_str_int - __lw 1 ) `) — an out-of-range shift is LLVM poison (spec §6.1); mask the amount or widen the operand` ) ) ) }
         {}
@@ -34888,7 +35046,24 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
 }
 
 // ── Type-based dispatch for & and | ──────────────────────────────────
+// '&' / '|' whose left operand is neither a bool nor an integer: refused at
+// the operator, naming the operand's type, or saying it has no value.
+@ __logic_op_refuse i lex i line i col s op s lt → v {
+    ? | == 0 ( nurl_str_len lt ) ( seq lt `void` )
+    { ( die_pos lex line col ( nurl_str_cat3 `operator '` op
+        `' has a left operand that produces no value — a call returning 'v', or a '?' conditional whose arms have different types. Give it an operand that is a bool or an integer.` ) ) }
+    {}
+    : s what ? ( seq op `&` ) `bools (logical AND) or integers (bitwise AND)` `bools (logical OR) or integers (bitwise OR)`
+    : s cure ? ( seq lt `i8*` )
+    ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
+    ` Compare to get a bool, or convert explicitly with '# i expr'.`
+    ( die_pos lex line col ( nurl_str_cat3 ( nurl_str_cat4 `operator '` op `' takes ` what )
+    ( nurl_str_cat3 `; its left operand is '` ( llvm_to_nurl lt ) `'.` ) cure ) )
+}
+
 @ gen_logical_or_bitwise_and i lex i syms i cg → s {
+    : i __op_line ( nurl_lex_line lex )
+    : i __op_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )
     // All operands of this n-ary `&` are values — forbid `^` across the
     // whole chain (lv here + the rest parsed by gen_logical_and /
@@ -34915,14 +35090,15 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
             ? == ( nurl_lex_type lex ) TT_AT
             { ( die lex `FFI declaration inside a function body — an '&' library import ('& <lib> @ name args → ret') is a top-level form; move it to the top of the file next to the '$' imports` ) }
             {}
-            : s msg ( nurl_str_cat `operator & requires matching types — got ` ( llvm_to_nurl lt ) )
-            ( die lex ( nurl_str_cat msg ` and unknown — the operands of '&' could not both be resolved, which usually means an earlier error in this expression. Fix the first diagnostic and re-run.` ) )
+            ( __logic_op_refuse lex __op_line __op_col `&` lt )
             ^ ( nurl_str_cat `error` `` )
         }
     }
 }
 
 @ gen_logical_or_bitwise_or i lex i syms i cg → s {
+    : i __op_line ( nurl_lex_line lex )
+    : i __op_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )
     // All operands of this n-ary `|` are values — see gen_logical_or_bitwise_and.
     = g_ret_forbidden 1
@@ -34937,8 +35113,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     { ^ ( gen_logical_or lv left_lbl lex syms cg ) }
     { ? > ( int_width lt ) 0
         { ^ ( gen_bitwise_binary lv lt lex syms cg TT_PIPE ) }
-        { : s msg ( nurl_str_cat `operator | requires matching types — got ` ( llvm_to_nurl lt ) )
-            ( die lex ( nurl_str_cat msg ` and unknown — the operands of '|' could not both be resolved, which usually means an earlier error in this expression. Fix the first diagnostic and re-run.` ) )
+        { ( __logic_op_refuse lex __op_line __op_col `|` lt )
             ^ ( nurl_str_cat `error` `` )
         }
     }
@@ -41524,6 +41699,27 @@ unsafe @ __lex_one i lex i base → v {
         ? & ! done == c 59 { ( __tok_fixed lex base TT_SEMICOL `;` line start ) = done T } {}
         ? & ! done == c 92 { ( __tok_fixed lex base TT_BACKSLASH `\\` line start ) = done T } {}
         ? & ! done == c 36 { ( __tok_fixed lex base TT_DOLLAR `$` line start ) = done T } {}
+        // A double or single quote opens no string: NURL's strings are
+        // backtick-delimited, and a quote has no meaning of its own. Refused
+        // here, at the quote, with the text it opened between backticks.
+        ? & ! done | == c 34 == c 39 {
+            : ~ i ls start
+            ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+            // (the text up to the matching quote on the line, if any)
+            : ~ i q pos
+            ~ & & < q len != & # i . src q 255 c != & # i . src q 255 10 { = q + q 1 }
+            : s kind ? == c 34 `a double quote (")` `a single quote (')`
+            ? & < q len == & # i . src q 255 c {
+                // (an owned copy, released when the error unwinds)
+                : s txt ( nurl_lex_src_slice lex pos - q pos )
+                ( die_pos lex line + - start ls 1 ( nurl_str_cat4 kind
+                ` does not open a string — NURL strings are written between backticks: ` ( __diag_lit txt )
+                `. There is no other quote syntax, and a backtick inside a string ends it.` ) )
+            } {
+                ( die_pos lex line + - start ls 1 ( nurl_str_cat kind
+                ` does not open a string — NURL strings are written between backticks, and there is no other quote syntax.` ) )
+            }
+        } {}
         // Unknown byte — emit IDENT "?XX" so caller can diagnose.
         ? ! done {
             : s buf # s ( nurl_alloc 4 )
@@ -44422,6 +44618,33 @@ unsafe @ gen_call i lex i syms i cg → s {
     ^ __gcr
 }
 
+// The text from byte `at` of a source line up to (not including) the ')'
+// that closes the parenthesis open before it, trimmed; "" when the line
+// does not close it. Backtick strings are skipped whole. Used to quote an
+// operator expression written as a call, '( < n 2 )', back as '< n 2'.
+@ __paren_tail_text s line i at → s {
+    : ( Slice u ) lv ( slice_of_str line )
+    : i n ( nurl_str_len line )
+    : ~ i k at
+    : ~ i depth 0
+    : ~ i end -1
+    ~ & < k n < end 0 {
+        : i c ( slice_byte lv k )
+        ? == c 96 {
+            = k + k 1
+            ~ & < k n != ( slice_byte lv k ) 96 { = k + k 1 }
+        } {
+            ? == c 40 { = depth + depth 1 } {}
+            ? == c 41 { ? == depth 0 { = end k } { = depth - depth 1 } } {}
+        }
+        = k + k 1
+    }
+    ? | < end 0 < at 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ i e end
+    ~ & > e at == ( slice_byte lv - e 1 ) 32 { = e - e 1 }
+    ^ ( nurl_str_slice line at - e at )
+}
+
 unsafe @ gen_call_body i lex i syms i cg → s {
     = g_rp_calls + g_rp_calls 1
     // (No call's holder members are this one's until it publishes its own:
@@ -44510,9 +44733,12 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     ( lint_note_used fname )
     ( lint_note_read fname )
     ? ( __is_operator_callee ( nurl_lex_type lex ) )
-    { ( die lex ( nurl_str_cat3
+    { : s __opx ( __paren_tail_text ( nurl_lex_line_text lex ) - ( nurl_lex_col lex ) 1 )
+        : s __opw ? == 0 ( nurl_str_len __opx ) ( nurl_str_cat fname ` …` ) __opx
+        ( die lex ( nurl_str_cat ( nurl_str_cat4
         `operator '` fname
-        `' cannot be a call target: '(' begins a function call, but operator expressions are written without parentheses (e.g. '. obj field', not '( . obj field )')` ) ) }
+        `' cannot be a call target: '(' begins a function call, and an operator expression is written without parentheses — write '` __opw )
+        ( nurl_str_cat3 `', not '( ` __opw ` )'.` ) ) ) }
     {}
     ( nurl_lex_advance lex )
     ? | ( seq fname `nurl_str_get` ) ( seq fname `utf8_decode` ) { ( __strget_loop_warn lex syms fname ) } {}
@@ -48115,13 +48341,20 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             // literal that means something here — the null
                             // pointer — so every other constant is rejected
                             // rather than converted.
+                            // A number where a string ('s') is wanted is almost
+                            // always text that was never converted: lead with
+                            // that cure, before the rule about addresses.
+                            : s __as_text ? ( seq ( nurl_llty __want ) `i8*` )
+                            ( nurl_str_cat ` To pass the number as text, convert it with ( nurl_str_int x ), or print it directly with ( nurl_println_int x ) / ( nurl_print_int x ).` `` )
+                            ( nurl_str_cat `` `` )
                             ? & & != 0 ( nurl_str_len av )
                             | ( __lx_is_digit ( nurl_str_get av 0 ) ) == ( nurl_str_get av 0 ) 45
                             ! ( seq av `0` )
-                            { ( die lex ( nurl_str_cat3
+                            { ( die lex ( nurl_str_cat4
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is the integer literal ` av ` where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.` ) ) }
+                                ( nurl_str_cat `').` __as_text )
+                                ` A literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.` ) ) }
                             {}
                             // …nor is a number held in a register, in safe
                             // code: `: i n 5 ( nurl_println n )` handed the
@@ -48131,10 +48364,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             // library) turns a number into a pointer, and
                             // there it vouches for what it points at.
                             ? & & ( bck_sound ) ! ( bck_unsafe_ctx ) ! ( seq av `0` ) {
-                                ( die lex ( nurl_str_cat3
+                                ( die lex ( nurl_str_cat4
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is a number (type '` ( llvm_to_nurl ( nurl_llty at ) ) `') where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `') — a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.` ) ) }
+                                ( nurl_str_cat `').` __as_text )
+                                ` A number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.` ) ) }
                             {}
                             : s __nv ( nurl_cg_reg cg )
                             ( nurl_print `  ` ) ( nurl_print __nv )
@@ -48684,6 +48918,16 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ? != 0 ( nurl_str_len __hint )
             { ( die lex ( nurl_str_cat3 `call to unknown function '` fname
                 ( nurl_str_cat `' — it is not defined in this file or any '$'-imported file processed so far.` __hint ) ) ) }
+            {}
+            // The NURL builtin of that name with its 'nurl_' prefix
+            // ('println' → 'nurl_println') ahead of any near-miss spelling,
+            // which would reach a C function ('printf') first.
+            : s __pref ( nurl_str_cat `nurl_` fname )
+            ? | != 0 ( nurl_sym_len2 syms __pref `__arity` ) != 0 ( nurl_sym_len syms __pref )
+            { ( die lex ( nurl_str_cat ( nurl_str_cat3
+                `call to unknown function '` fname
+                `' — the NURL builtin is '` )
+                ( nurl_str_cat3 __pref `': write ( ` ( nurl_str_cat __pref ` … ). NURL's runtime functions carry the 'nurl_' prefix.` ) ) ) ) }
             {}
             : s __sugg ( __suggest_ident syms fname )
             ? != 0 ( nurl_str_len __sugg )
@@ -89667,8 +89911,10 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         ? & & == ( nurl_lex_type lex ) TT_IDENT ( __type_shaped_word name ) ( __word_unbound syms ( nurl_lex_val lex ) ) {
             : s __hint ( __import_hint name T )
             : s __tail ( nurl_str_cat3 ` A binding is ': type name value'; '` ( nurl_lex_val lex ) `' after it names nothing in scope either, so the statement does not read as the inferred ': name value'.` )
-            : s __why ? != 0 ( nurl_str_len __hint ) ( nurl_str_cat ` here.` __hint ) ( nurl_str_cat ` (a typo, or a missing '$' import?).` `` )
-            ( die_pos lex __nm_line __nm_col ( nurl_str_cat4 `unknown type '` ( __ty_src_show ( nurl_str_cat `%` name ) ) `' in a binding type — no struct or enum with this name is declared` ( nurl_str_cat __why __tail ) ) )
+            // (the import line, when there is one, ends the message: it is
+            // the line to add, and a client takes it as an edit)
+            : s __why ? != 0 ( nurl_str_len __hint ) ( nurl_str_cat3 ` here.` __tail __hint ) ( nurl_str_cat ` (a typo, or a missing '$' import?).` __tail )
+            ( die_pos lex __nm_line __nm_col ( nurl_str_cat4 `unknown type '` ( __ty_src_show ( nurl_str_cat `%` name ) ) `' in a binding type — no struct or enum with this name is declared` __why ) )
         } {}
         // `: n i 0` — the name first and the type second, which is how
         // Go and Rust spell it. NURL puts the TYPE first. Reaching this
@@ -114030,9 +114276,13 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         ( nurl_set_last_type entry )
         ( nurl_set_last_type ( nurl_str_cat3 cur_params `, ` entry ) )
     }
-    { ( die lex ( nurl_str_cat3
+    {  // (a lone word before the '→' is most often a return type written
+        // twice, or a parameter list given where there is none)
+        : s __noparam ? & == pct 0 == ( nurl_lex_type lex ) TT_ARROW
+        ` If the function takes no parameters, nothing goes between its name and the '→': '@ main → v'.` ``
+        ( die lex ( nurl_str_cat4
         `expected a parameter name after its type in this declaration's parameter list, found ` ( tok_here lex )
-        `. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'.` ) ) }
+        `. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'.` __noparam ) ) }
 }
 
 // Iterate __fn_params__ at function entry and emit alloca + store for
@@ -115208,8 +115458,7 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     F
 }
 
-// XOR via `(a|b) - (a&b)` so nurlc.nu itself stays `^^`-free (the
-// stage-0 nurlc.py does not lex `^^`).
+// XOR via `(a|b) - (a&b)`.
 @ __const_int_apply i tt i a i b → i {
     ? == tt TT_PLUS { ^ + a b } {}
     ? == tt TT_MINUS { ^ - a b } {}

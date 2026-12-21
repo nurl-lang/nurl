@@ -28,7 +28,7 @@
 //                                              → !TlsConn TlsErr
 //   ( tls_accept_alpn / tls_accept_rsa_alpn / tls_accept_mldsa_alpn … ( Vec u ) alpn_prefs )
 //       the same, with a server ALPN preference list (RFC 7301) in wire
-//       form — `tls_alpn_pack "h2 http/1.1"`; the pick lands in
+//       form — ``tls_alpn_pack `h2 http/1.1` ``; the pick lands in
 //       tls_alpn_selected, no common protocol is a fatal alert
 //       raw        = an accepted libc socket fd (from nurl_tcp_accept)
 //       cert_chain = the certificate_list: tls_cert_entry blobs

@@ -896,6 +896,18 @@ unsafe @ rl_allow s key i limit → b {
     ^ j
 }
 
+// The end (one past the closing backtick) of the import line '$ `path`'
+// starting at byte `from` of `msg`, or -1 when no such line starts there.
+@ __diag_import_end s msg i from → i {
+    : ( Slice u ) mv ( slice_of_str msg )
+    : i n ( nurl_str_len msg )
+    ? | > + from 3 n | != ( slice_byte mv from ) 36 | != ( slice_byte mv + from 1 ) 32 != ( slice_byte mv + from 2 ) 96 { ^ - 0 1 } {}
+    : ~ i k + from 3
+    ~ & < k n != ( slice_byte mv k ) 96 { = k + k 1 }
+    ? | >= k n == k + from 3 { ^ - 0 1 } {}
+    ^ + k 1
+}
+
 // Line [lo, eol) of `blob` as one diagnostic, appended to `arr` when it
 // has one of the two located shapes.
 @ __diag_push_line Json arr s blob ( Slice u ) bv i lo i eol → v {
@@ -928,14 +940,20 @@ unsafe @ rl_allow s key i limit → b {
     ( json_obj_set o `message` ( json_str_lit msg ) )
     // A missing import names its cure as the exact line to add; hand it
     // over as an edit too, so a client applies it without parsing prose.
+    // The edit is the import line alone — '$ ', a backtick, the path, the
+    // closing backtick — never the text after it; a message without that
+    // shape after the cue carries no fix.
     : s cue `add this line at the top of the file:  `
     : i fx ( nurl_str_find msg cue )
     ? >= fx 0 {
         : i from + fx ( nurl_str_len cue )
-        : Json fix ( json_obj_new )
-        ( json_obj_set fix `insert_line` ( json_int 1 ) )
-        ( json_obj_set fix `text` ( json_str_lit ( nurl_str_slice msg from - ( nurl_str_len msg ) from ) ) )
-        ( json_obj_set o `fix` fix )
+        : i end ( __diag_import_end msg from )
+        ? > end from {
+            : Json fix ( json_obj_new )
+            ( json_obj_set fix `insert_line` ( json_int 1 ) )
+            ( json_obj_set fix `text` ( json_str_lit ( nurl_str_slice msg from - end from ) ) )
+            ( json_obj_set o `fix` fix )
+        } {}
     } {}
     ( json_arr_push arr o )
 }

@@ -315,7 +315,7 @@ $ `stdlib/ext/json.nu`
 // using `claude_msg_user_text_cached`.
 //
 // `__claude_cache_ephemeral` returns a fresh ephemeral marker that can
-// be moved into any Json block via `json_obj_set X "cache_control" ...`.
+// be moved into any Json block via ``json_obj_set X `cache_control` ...``.
 @ __claude_cache_ephemeral → Json {
     : Json m ( json_obj_new )
     ( json_obj_set m `type` ( json_str_lit `ephemeral` ) )

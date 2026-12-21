@@ -61,7 +61,7 @@
 //   //                 HTTP 202 Accepted, no body.
 //
 // The dispatcher decides "notification vs. request" itself by checking
-// `( json_obj_get req "id" )` — same logic that the stdio version
+// ``( json_obj_get req `id` )`` — same logic that the stdio version
 // uses in `examples/mcp_echo_server.nu`'s `handle` function. The HTTP
 // transport simply translates whatever `dispatch` returns into the
 // appropriate HTTP envelope.

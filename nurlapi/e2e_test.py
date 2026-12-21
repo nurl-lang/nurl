@@ -941,6 +941,13 @@ def t_diagnostics_contract(c: Client) -> None:
         fix = {}
     assert_eq("missing import: fix text", fix.get("text"), "$ `stdlib/core/vec.nu`")
     assert_eq("missing import: fix line", fix.get("insert_line"), 1)
+    # The edit is the import line alone, even when the message goes on.
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ main → i {\n    : String a ( string_from `foo` )\n    ^ 0\n}\n"}))
+    try:
+        fix = (json.loads(text).get("nurlc_errors") or [{}])[0].get("fix") or {}
+    except json.JSONDecodeError:
+        fix = {}
+    assert_eq("missing import in a binding: fix text", fix.get("text"), "$ `stdlib/core/string.nu`")
 
     # The filename is a file name, not a path: it was joined to the build
     # directory unchecked, so '../' wrote outside it.

@@ -270,7 +270,7 @@ $ `stdlib/core/vec.nu`
 // ── Confinement ──────────────────────────────────────────────────────
 //
 // `path_join` follows the usual rule that an absolute second argument
-// wins — `path_join dir "/etc/passwd"` is "/etc/passwd" — and keeps a
+// wins — ``path_join dir `/etc/passwd` `` is "/etc/passwd" — and keeps a
 // '..' as written. Both are right for a path the program chose and
 // wrong for one a peer sent: every server that joined a request path to
 // its root has had to rediscover that. The two checks below are the one

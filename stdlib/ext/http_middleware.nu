@@ -20,7 +20,7 @@
 //
 //   ( metrics_handler Metrics m HttpRequest req )     → HttpResponse
 //                         (Prometheus text-exposition body, suitable
-//                          for `router_get "/metrics"`)
+//                          for ``router_get `/metrics` ``)
 //
 // Design notes:
 //

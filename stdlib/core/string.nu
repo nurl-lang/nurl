@@ -1225,7 +1225,7 @@ raw @ string_commit String str i n → v {
 // Concatenate every element of `parts` into a fresh owned String,
 // inserting `sep` between adjacent elements (not before the first or
 // after the last). The complement of `string_split`:
-// `string_join ( string_split s "," ) ","` reproduces `s`. `parts` is
+// ``string_join ( string_split s `,` ) `,` `` reproduces `s`. `parts` is
 // borrowed — its Strings are not consumed.
 @ string_join ( Vec String ) parts s sep → String {
     : i n ( vec_len [String] parts )
@@ -1248,7 +1248,7 @@ raw @ string_commit String str i n → v {
 
 // Count non-overlapping occurrences of `needle` in `str`. Empty needle
 // returns 0. After a match the scan resumes past the whole match, so
-// `string_count "aaaa" "aa"` is 2, not 3.
+// ``string_count `aaaa` `aa` `` is 2, not 3.
 @ string_count String str s needle → i {
     : i nlen ( nurl_str_len needle )
     ? == nlen 0 { ^ 0 } {}

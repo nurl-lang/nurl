@@ -908,7 +908,7 @@ $ `stdlib/core/slice.nu`
 //
 // Case-insensitive ASCII compare between an OWNED String value (as
 // returned by header_get) and a NUL-terminated raw `s` literal.
-// Lengths must match exactly — `__header_value_eq_ci v "close"`
+// Lengths must match exactly — ``__header_value_eq_ci v `close` ``
 // returns F for "Close, Upgrade" and any other multi-token value.
 // Multi-token Connection headers fall through to "keep-alive" by
 // default; this is acceptable for v1 — clients that genuinely want
