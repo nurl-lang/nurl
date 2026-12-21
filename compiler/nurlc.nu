@@ -1207,20 +1207,36 @@ $ `stdlib/std/source.nu`
 
 // Where, on the file's own line `orig`, the `{` of the declaration
 // read_type_layouts reparses is. The compiler read it at g_layout_col: the
-// same column, but for a module an import alias rewrote, where it is the
-// same token of the line. Worked out here, for a diagnostic, and not where
-// the layout is recorded: every type of the program is recorded, and
-// reading its line again there cost the source per type (AGORA-1417) — and
-// refused a type on the line a string of several lines ends on, a line that
-// is no line of tokens by itself.
+// same column, but for a module an import alias rewrote. Worked out here,
+// for a diagnostic, and not where the layout is recorded: every type of the
+// program is recorded, and reading its line again there cost the source per
+// type (AGORA-1417). The line is not lexed: it may begin inside a string of
+// several lines, and is no line of tokens by itself.
 @ __layout_brace_col s orig i line s file → i {
     : s prefix ? == g_alias_rewritten 0 `` ( nurl_sym_get g_alias_rewritten file )
     : i pn ( nurl_str_len prefix )
     ? < pn 3 { ^ g_layout_col } {}
     // (`geo__` of the alias `geo`)
     : s src ( __import_src file ( nurl_str_slice prefix 0 - pn 2 ) )
-    : s read ( __src_line_text src ( nurl_str_len src ) line )
-    ^ ( __tok_col orig file ( __tok_ordinal read file g_layout_col ) )
+    ^ ( __unalias_col orig ( __src_line_text src ( nurl_str_len src ) line ) prefix g_layout_col )
+}
+
+// Column `col` of `read`, a line alias_rewrite_source made of `orig`, as a
+// column of `orig`: the rewrite puts `prefix` before some of the names and
+// changes nothing else, so the two are walked side by side and a prefix only
+// `read` has is stepped over.
+unsafe @ __unalias_col s orig s read s prefix i col → i {
+    : i pn ( nurl_str_len prefix )
+    : i on ( nurl_str_len orig )
+    : i rn ( nurl_str_len read )
+    : ~ i i 0
+    : ~ i j 0
+    ~ & & < i - col 1 < i rn < j on {
+        ? & == 0 # i ( strncmp # s + # i read i prefix pn ) != 0 # i ( strncmp # s + # i orig j prefix pn )
+        { = i + i pn }
+        { = i + i 1 = j + j 1 }
+    }
+    ^ + j 1
 }
 
 // A generic type argument's mangled word (`Rc__i64`, `opt_String`, `i64`)
