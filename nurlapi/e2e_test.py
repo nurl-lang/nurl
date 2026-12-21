@@ -973,6 +973,14 @@ def t_diagnostics_contract(c: Client) -> None:
     except json.JSONDecodeError:
         errs = []
     assert_eq("echoed caret-only line: the diagnostic kept", [(e.get("line"), e.get("col")) for e in errs], [(3, 5)])
+    # ... also after a header-only diagnostic (a lint warning prints no
+    # echo): the error after it is no echo of it.
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ g → v { : i unused 3 }\n@ main → i {\n    ^\n    ( g )\n}\n", "flags": "--lint"}))
+    try:
+        errs = json.loads(text).get("nurlc_errors") or []
+    except json.JSONDecodeError:
+        errs = []
+    assert_eq("echoed caret-only line after a warning: both kept", sorted((e.get("severity"), e.get("line")) for e in errs), [("error", 3), ("warning", 1)])
 
     # The filename is a file name, not a path: it was joined to the build
     # directory unchecked, so '../' wrote outside it.
