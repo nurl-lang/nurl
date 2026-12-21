@@ -620,9 +620,31 @@ $ `stdlib/std/source.nu`
 : i ST_PBD 4  // the parameters written back into their slots on this path (a set of indices; agora #870)
 : ~ i g_f_pbd 0  // 1: a path of this function recorded a write-back (ST_PBD): the joins meet the sets
 : i ST_COP 5  // the parts a `: ~` struct cursor was given through itself, owned by its copy (a set of places; check.py's cop)
-: i ST_VARS 6  // then one word a variable: its value (an AV, a sequence of 4 words) - as far as the highest variable given a value: past the state's end every variable holds none
+: i ST_ROOT 6  // the tree of the variables' values (a node's number + 1; 0: every variable holds none) - see st_av
+: i ST_DEPTH 7  // how many levels that tree has: variables 0 .. STN_W^depth - 1 are in its reach
+: i ST_WORDS 8  // a state's words
+: i STN_LOG 6  // a tree node's words, as a power of two
+: i STN_W 64  // a tree node's words: a leaf's are variables' values (an AV; 0 none), an inner node's its children (a node's number + 1; 0: none below holds a value)
 : ~ i g_av_none 0  // the AV of a value with nothing to follow, in this function's sequences
 : ~ i g_st_free -1  // state vectors to use again
+: ~ i g_stn_pool -1  // tree node vectors to use again
+: ~ i g_stn_rc -1  // per node vector: how many states and inner nodes share it
+: ~ i g_st_flat -1  // a state's words laid out flat (st_seq)
+: ~ i g_stn_sq 0  // per leaf: the sequence of its words (st_seq), while g_stn_sqg says it is this function's
+: ~ i g_stn_sqg 0  // per leaf: the g_stn_gen its g_stn_sq was made in; -1 none
+: ~ i g_stn_gen 0  // counts the forgettings of the sequences (eng_sq_reset)
+: ~ i g_stn_zero -1  // a node of zeros, for the tests of a node's words against none
+: ~ i g_st_ep 0  // counts the changes to which node holds what, in any state: a leaf found (g_sc_*) before the last is looked for again
+: ~ i g_sc_st -1  // the state the leaf found last is of
+: ~ i g_sc_ep -1  // …g_st_ep when it was found
+: ~ i g_sc_base 0  // …its first variable
+: ~ i g_sc_leaf -1  // …its node
+: ~ i g_sc_own 0  // …1 if that state alone reaches every node on the way to it, 0 if not, -1 not asked yet
+: ~ i g_snv_st -1  // the state st_nextv answered last (st_nav): -1 none, or a value of it given since
+: ~ i g_snv_v 0  // …the variable it answered
+: ~ i g_snv_av 0  // …its value
+: ~ i g_snv_ep -1  // …g_st_ep then
+: ~ i g_st_ops 0  // the state words the engine copied, compared or walked past, for the compile (NURL_ENGOPS: a count that grows as the work does, for a test of how it scales)
 : i OP_CONST -1  // an operand that is a number, or anything else with nothing to follow
 : i OP_NONE -2  // no operand
 : i OP_UNSUP -3  // an operand the IR did not name: the function is not checked
@@ -15031,6 +15053,7 @@ unsafe @ eng_keep_fn → v {
     } {}
     ( eng_open f )
     ( eng_sq_reset )
+    ( __exit_trees_reset )
     ? != g_hw_memo 0 { ( wv_drop g_hw_memo ) } {}
     = g_hw_memo ( im_new )
     = g_f_nv ( ef_at f EF_VAR_N )
@@ -15340,50 +15363,385 @@ unsafe @ eng_keep_fn → v {
     | ( av_call a ) ( av_call b ) )
 }
 
-// A new state: nothing recorded, every path open. (A state is as long as
-// the highest variable given a value: variables are numbered in the order
-// the function makes them, so a state early in a large function is short,
-// and a copy of it at a branch, a join of two, a test of two for the same
-// are as short.)
+// ── Ownership engine: a state's variables ────────────────────────────
+// A state's variables are a persistent tree (ST_ROOT, ST_DEPTH): a node is
+// a vector of STN_W words that any number of states and inner nodes may
+// share - g_stn_rc counts them - and a state that changes a shared node
+// changes a copy of its own. A copy of a state is its own words and one
+// count, not a word per variable; a join walks only the nodes the two
+// states do not share, and two states that share a node are the same
+// there without a look. A function of n variables that branches n times
+// copies and joins O(n · log n) words, where a word per variable at each
+// branch was O(n²) (AGORA-1404). A state reaches the variables it was
+// given values for: a tree grows a level when a variable past its reach
+// is given one, so a state of a function of STN_W variables or fewer is
+// one leaf.
+//
+// Variable `vid`'s value is leaf word `vid % STN_W`, reached from the root
+// through inner word `(vid >> (STN_LOG · l)) % STN_W` at level l = depth - 1
+// down to 1. A node's number is its vector's; a word naming one holds it
+// + 1, and 0 there stands for a node of zeros.
+//
+// The leaf found last (g_sc_*) is asked again first: a walk over a state's
+// values, and a value read and then given, find it without going down the
+// tree. What can make it another state's leaf, or make a node on the way
+// to it shared, is an operation on that state itself - a copy of it, a new
+// path in it, a join into it, its release - and each counts g_st_ep up, so
+// a leaf found before it is looked for again. (A node a state reaches only
+// through nodes no one else shares cannot be reached, copied or let go of
+// through another state.)
+
+@ __stn_init → v {
+    ? < g_stn_pool 0 {
+        = g_stn_pool ( wv_new ) = g_stn_rc ( wv_new ) = g_st_flat ( wv_new )
+        = g_stn_sq ( wv_new ) = g_stn_sqg ( wv_new )
+        = g_stn_zero ( wv_new )
+        ( wv_fill g_stn_zero STN_W 0 )
+    } {}
+}
+
+// The first word at or after `from` of node `h` that is not 0: -1 if none
+// is.
+@ stn_nz i h i from → i { ^ ( wv_diff h g_stn_zero from ) }
+
+// …the same, for a node whose words mostly are not 0: the word at `from`
+// is looked at first.
+@ stn_nzn i h i from → i {
+    ? >= from STN_W { ^ -1 } {}
+    ? != 0 ( wv_at h from ) { ^ from } {}
+    ^ ( wv_diff h g_stn_zero from )
+}
+
+// A node of zeros, or with `src` ≥ 0 a copy of node `src` (an inner
+// node's children are then shared by one more node), shared by its maker
+// only.
+@ stn_new i src b inner → i {
+    ( __stn_init )
+    : i h ? != 0 ( wv_len g_stn_pool ) ( wv_pop g_stn_pool ) ( wv_new )
+    = g_st_ops + g_st_ops STN_W
+    ? < src 0 { ( wv_fill h STN_W 0 ) } {
+        ( wv_copy h src )
+        ? inner {
+            : ~ i k ( stn_nz h 0 )
+            ~ >= k 0 {
+                ( stn_hold - ( wv_at h k ) 1 )
+                = k ( stn_nzn h + k 1 )
+            }
+        } {}
+    }
+    ? >= h ( wv_len g_stn_rc ) {
+        ( wv_pad g_stn_rc + h 1 0 ) ( wv_pad g_stn_sq + h 1 0 ) ( wv_pad g_stn_sqg + h 1 -1 )
+    } {}
+    ( wv_put g_stn_rc h 1 )
+    ( wv_put g_stn_sqg h -1 )
+    ^ h
+}
+
+@ stn_hold i h → v { ( wv_put g_stn_rc h + ( wv_at g_stn_rc h ) 1 ) }
+
+// One sharer fewer for node `h` at level `lvl` (0: a leaf). A node no one
+// shares any more is kept to be used again, and lets go of its children.
+@ stn_release i h i lvl → v {
+    : i r - ( wv_at g_stn_rc h ) 1
+    ? < r 0 { ( __eng_ice `stn_release: a state's node was let go of more often than it was held` ) ^ } {}
+    ( wv_put g_stn_rc h r )
+    ? > r 0 { ^ } {}
+    ? > lvl 0 {
+        : ~ i k ( stn_nz h 0 )
+        ~ >= k 0 {
+            ( stn_release - ( wv_at h k ) 1 - lvl 1 )
+            = k ( stn_nzn h + k 1 )
+        }
+    } {}
+    ( wv_push g_stn_pool h )
+}
+
+// The words of leaf `h` change in place: the sequence of them it kept
+// (st_seq) is no longer theirs.
+@ stn_dirty i h → v { ( wv_put g_stn_sqg h -1 ) }
+
+// The node a word names (its number + 1, or 0), made the caller's alone to
+// change: itself if no one else shares it, else a copy (a node of zeros
+// for 0). The word that names the result.
+@ stn_own i n1 i lvl → i {
+    ? == n1 0 { ^ + ( stn_new -1 F ) 1 } {}
+    : i h - n1 1
+    ? == ( wv_at g_stn_rc h ) 1 { ^ n1 } {}
+    : i c ( stn_new h > lvl 0 )
+    ( stn_release h lvl )
+    ^ + c 1
+}
+
+// `st`'s tree given levels until it has `d`: its root goes under a new
+// one, as child 0. What each variable holds stays as it was.
+@ st_lift i st i d → v {
+    : ~ i cd ( wv_at st ST_DEPTH )
+    ~ < cd d {
+        : i r ( wv_at st ST_ROOT )
+        ? != r 0 {
+            : i n ( stn_new -1 F )
+            ( wv_put n 0 r )
+            ( wv_put st ST_ROOT + n 1 )
+        } {}
+        = cd + cd 1
+    }
+    ( wv_put st ST_DEPTH cd )
+    = g_st_ep + g_st_ep 1
+}
+
+// `a` and `b` given as many levels as the deeper of them has.
+@ __st_level i a i b → v {
+    : i da ( wv_at a ST_DEPTH )
+    : i db ( wv_at b ST_DEPTH )
+    ? < da db { ( st_lift a db ) } {}
+    ? < db da { ( st_lift b da ) } {}
+}
+
+// The leaf of `st` that holds `vid`'s value: its number, or -1 where no
+// variable near it holds one. (Whether `st` alone reaches every node on
+// the way to it, g_sc_own, is asked only where a value is put: -1 not
+// yet.)
+@ __st_leaf i st i vid → i {
+    : i base & vid - 0 STN_W
+    ? & & == st g_sc_st == g_st_ep g_sc_ep == base g_sc_base { ^ g_sc_leaf } {}
+    : ~ i lvl - ( wv_at st ST_DEPTH ) 1
+    ? != 0 >> vid * STN_LOG + lvl 1 { ^ -1 } {}
+    : ~ i n ( wv_at st ST_ROOT )
+    ~ & != n 0 > lvl 0 {
+        = n ( wv_at - n 1 & >> vid * STN_LOG lvl - STN_W 1 )
+        = lvl - lvl 1
+    }
+    ? == n 0 { ^ -1 } {}
+    = g_sc_st st = g_sc_ep g_st_ep = g_sc_base base = g_sc_leaf - n 1 = g_sc_own -1
+    ^ - n 1
+}
+
+// 1 if `st` alone reaches every node on the way to `vid`'s leaf, 0 if
+// another state or node shares one of them.
+@ __st_path_own i st i vid → i {
+    : ~ i lvl - ( wv_at st ST_DEPTH ) 1
+    : ~ i n ( wv_at st ST_ROOT )
+    ~ & != n 0 >= lvl 0 {
+        ? != 1 ( wv_at g_stn_rc - n 1 ) { ^ 0 } {}
+        = n ? > lvl 0 ( wv_at - n 1 & >> vid * STN_LOG lvl - STN_W 1 ) 0
+        = lvl - lvl 1
+    }
+    ^ 1
+}
+
+// A new state: nothing recorded, every path open.
 @ st_new → i {
     ? < g_st_free 0 { = g_st_free ( wv_new ) } {}
     : i st ? != 0 ( wv_len g_st_free ) ( wv_pop g_st_free ) ( wv_new )
-    ( wv_fill st ST_VARS 0 )
+    ( wv_fill st ST_WORDS 0 )
+    ( wv_put st ST_DEPTH 1 )
+    = g_st_ep + g_st_ep 1
     ^ st
 }
 
-@ st_free i st → v { ( wv_push g_st_free st ) }
+@ st_free i st → v {
+    : i r ( wv_at st ST_ROOT )
+    ? != r 0 {
+        ( stn_release - r 1 - ( wv_at st ST_DEPTH ) 1 )
+        ( wv_put st ST_ROOT 0 )
+    } {}
+    = g_st_ep + g_st_ep 1
+    ( wv_push g_st_free st )
+}
 
 @ st_copy i st → i {
     ? < g_st_free 0 { = g_st_free ( wv_new ) } {}
     : i c ? != 0 ( wv_len g_st_free ) ( wv_pop g_st_free ) ( wv_new )
     ( wv_copy c st )
+    = g_st_ops + g_st_ops ST_WORDS
+    = g_st_ep + g_st_ep 1
+    : i r ( wv_at st ST_ROOT )
+    ? != r 0 { ( stn_hold - r 1 ) } {}
     ^ c
+}
+
+// State `dst` becomes what state `src` is.
+@ st_assign i dst i src → v {
+    ? == dst src { ^ } {}
+    : i r ( wv_at src ST_ROOT )
+    ? != r 0 { ( stn_hold - r 1 ) } {}
+    : i old ( wv_at dst ST_ROOT )
+    ? != old 0 { ( stn_release - old 1 - ( wv_at dst ST_DEPTH ) 1 ) } {}
+    ( wv_copy dst src )
+    = g_st_ops + g_st_ops ST_WORDS
+    = g_st_ep + g_st_ep 1
+}
+
+// Every variable of `st` holds none (its own words stay).
+@ st_clear_vars i st → v {
+    : i r ( wv_at st ST_ROOT )
+    ? != r 0 { ( stn_release - r 1 - ( wv_at st ST_DEPTH ) 1 ) } {}
+    ( wv_put st ST_ROOT 0 )
+    ( wv_put st ST_DEPTH 1 )
+    = g_st_ep + g_st_ep 1
 }
 
 // The part of `st` a way out of the function is kept with until its
 // summary is made (g_fc_rets, g_fc_exits): the state's own words and the
 // parameters' values - all eng_make_summary reads of it. Its other
 // variables hold none, so the states kept for a function cost words per
-// way out in its parameters, not in every variable it binds.
+// way out in its parameters, not in every variable it binds; and the ways
+// out that keep the same values share one tree of them (g_fc_exit_trees:
+// a match whose n arms each return keeps one).
+: ~ i g_fc_exit_trees -1  // the parameters' values (a sequence) → where in g_fc_exit_held their tree is
+: ~ i g_fc_exit_held -1  // pairs [root word, depth]: the trees g_fc_exit_trees holds, one count each
+
 @ st_exit_copy i st → i {
-    ? < g_st_free 0 { = g_st_free ( wv_new ) } {}
-    : i c ? != 0 ( wv_len g_st_free ) ( wv_pop g_st_free ) ( wv_new )
-    ( wv_trunc c 0 )
+    : i c ( st_new )
     : ~ i k 0
-    ~ < k ST_VARS { ( wv_push c ( wv_at st k ) ) = k + k 1 }
+    ~ < k ST_ROOT { ( wv_put c k ( wv_at st k ) ) = k + k 1 }
+    ( __stn_init )
+    ? < g_fc_exit_trees 0 { = g_fc_exit_trees ( im_new ) = g_fc_exit_held ( wv_new ) } {}
+    : i at ( wv_len g_st_flat )
+    = k 0
+    ~ < k ( fp_n ) { ( wv_push g_st_flat ( st_av st ( fp_vid k ) ) ) = k + k 1 }
+    = g_st_ops + g_st_ops ( fp_n )
+    : i key ( sq_of_wv g_st_flat at - ( wv_len g_st_flat ) at )
+    ( wv_trunc g_st_flat at )
+    : i have ( im_get g_fc_exit_trees key -1 )
+    ? >= have 0 {
+        : i r ( wv_at g_fc_exit_held have )
+        ? != r 0 { ( stn_hold - r 1 ) } {}
+        ( wv_put c ST_ROOT r )
+        ( wv_put c ST_DEPTH ( wv_at g_fc_exit_held + have 1 ) )
+        = g_st_ep + g_st_ep 1
+        ^ c
+    } {}
     = k 0
     ~ < k ( fp_n ) {
         : i vid ( fp_vid k )
         : i av ( st_av st vid )
-        ? != av 0 {
-            : i at + ST_VARS vid
-            ? >= at ( wv_len c ) { ( wv_pad c + at 1 0 ) } {}
-            ( wv_put c at av )
-        } {}
+        ? != av 0 { ( __st_set c vid av ) } {}
         = k + k 1
     }
+    : i r ( wv_at c ST_ROOT )
+    ? != r 0 { ( stn_hold - r 1 ) } {}
+    = g_st_ep + g_st_ep 1
+    ( im_put g_fc_exit_trees key ( wv_len g_fc_exit_held ) )
+    ( wv_push g_fc_exit_held r )
+    ( wv_push g_fc_exit_held ( wv_at c ST_DEPTH ) )
     ^ c
+}
+
+// The trees g_fc_exit_trees holds are let go of where the sequences that
+// key them are forgotten (eng_sq_reset); so are the sequences the leaves
+// kept (g_stn_sq).
+@ __exit_trees_reset → v {
+    = g_stn_gen + g_stn_gen 1
+    ? < g_fc_exit_trees 0 { ^ } {}
+    : ~ i k 0
+    ~ < k ( wv_len g_fc_exit_held ) {
+        : i r ( wv_at g_fc_exit_held k )
+        ? != r 0 { ( stn_release - r 1 - ( wv_at g_fc_exit_held + k 1 ) 1 ) } {}
+        = k + k 2
+    }
+    = g_st_ep + g_st_ep 1
+    ( wv_trunc g_fc_exit_held 0 )
+    ( wv_drop g_fc_exit_trees )
+    = g_fc_exit_trees ( im_new )
+}
+
+// The words of `st` as one sequence: its own words, its tree's levels
+// and the sequence of its root (__stn_sq). Two states with the same
+// values are one sequence, however their trees are laid out: a node no
+// variable below holds a value in is 0, and a tree is taken without the
+// levels above its root whose sequence holds only its first child - by
+// what the sequences say, not by which nodes are there (a leaf whose
+// values were all taken back is still a node).
+@ st_seq i st → i {
+    ( __stn_init )
+    : ~ i d ( wv_at st ST_DEPTH )
+    : ~ i rs ( __stn_sq ( wv_at st ST_ROOT ) - d 1 )
+    ~ & & > d 1 != rs 0 ( __sq_rest_zero rs ) {
+        = rs ( sq_at rs 0 )
+        = d - d 1
+    }
+    : i at ( wv_len g_st_flat )
+    : ~ i k 0
+    ~ < k ST_ROOT { ( wv_push g_st_flat ( wv_at st k ) ) = k + k 1 }
+    ( wv_push g_st_flat rs )
+    ( wv_push g_st_flat ? == rs 0 1 d )
+    = g_st_ops + g_st_ops ST_WORDS
+    : i out ( sq_of_wv g_st_flat at ST_WORDS )
+    ( wv_trunc g_st_flat at )
+    ^ out
+}
+
+// Is every word of sequence `q` but its first 0?
+@ __sq_rest_zero i q → b {
+    : i n ( sq_len q )
+    : ~ i k 1
+    ~ < k n {
+        ? != 0 ( sq_at q k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// The sequence of node `n1` at level `lvl`: a leaf's words, an inner
+// node's children's sequences; 0 where no variable below holds a value. A
+// leaf keeps its sequence until its words change (stn_dirty) or the
+// sequences are forgotten (g_stn_gen).
+@ __stn_sq i n1 i lvl → i {
+    ? == n1 0 { ^ 0 } {}
+    : i h - n1 1
+    ? == lvl 0 {
+        ? == ( wv_at g_stn_sqg h ) g_stn_gen { ^ ( wv_at g_stn_sq h ) } {}
+        = g_st_ops + g_st_ops STN_W
+        : i s ? < ( stn_nz h 0 ) 0 0 ( sq_of_wv h 0 STN_W )
+        ( wv_put g_stn_sq h s )
+        ( wv_put g_stn_sqg h g_stn_gen )
+        ^ s
+    } {}
+    = g_st_ops + g_st_ops STN_W
+    : i at ( wv_len g_st_flat )
+    ( wv_pad g_st_flat + at STN_W 0 )
+    : ~ b any F
+    : ~ i k ( stn_nz h 0 )
+    ~ >= k 0 {
+        : i s ( __stn_sq ( wv_at h k ) - lvl 1 )
+        ? != s 0 { ( wv_put g_st_flat + at k s ) = any T } {}
+        = k ( stn_nz h + k 1 )
+    }
+    : i out ? any ( sq_of_wv g_st_flat at STN_W ) 0
+    ( wv_trunc g_st_flat at )
+    ^ out
+}
+
+// `st` becomes the state the sequence `seq` (st_seq) lays out.
+@ st_from_seq i st i seq → v {
+    ( st_clear_vars st )
+    : ~ i k 0
+    ~ < k ST_ROOT { ( wv_put st k ( sq_at seq k ) ) = k + k 1 }
+    : i d ( sq_at seq ST_DEPTH )
+    ( wv_put st ST_DEPTH d )
+    ( wv_put st ST_ROOT ( __stn_build ( sq_at seq ST_ROOT ) - d 1 ) )
+    = g_st_ep + g_st_ep 1
+}
+
+// The node a sequence of __stn_sq lays out at level `lvl`: the word that
+// names it (0 for 0).
+@ __stn_build i s i lvl → i {
+    ? == s 0 { ^ 0 } {}
+    : i h ( stn_new -1 F )
+    ( wv_trunc h 0 )
+    ( sq_to_wv s h )
+    ? == lvl 0 {
+        ( wv_put g_stn_sq h s )
+        ( wv_put g_stn_sqg h g_stn_gen )
+        ^ + h 1
+    } {}
+    : ~ i k ( stn_nz h 0 )
+    ~ >= k 0 {
+        ( wv_put h k ( __stn_build ( wv_at h k ) - lvl 1 ) )
+        = k ( stn_nz h + k 1 )
+    }
+    ^ + h 1
 }
 
 @ st_bottom i st → b { ^ != 0 ( wv_at st ST_BOTTOM ) }
@@ -15424,34 +15782,230 @@ unsafe @ eng_keep_fn → v {
 
 @ st_defers i st → i { ^ ( wv_at st ST_DEFERS ) }
 
-// The value recorded for `vid`: 0 none.
-// How many variables state `st` reaches: past them every one holds
-// nothing (a state is as long as its highest variable with a value).
+// How many variables a walk over state `st` visits: the function's, as
+// far as the state's tree reaches (past that every one holds none). A walk
+// goes from one variable that holds a value to the next (st_nextv,
+// st_prev): a variable that holds none it passes in a step a node of
+// zeros, not a step a variable.
 @ st_nv i st → i {
-    : i n - ( wv_len st ) ST_VARS
+    : i n << 1 * STN_LOG ( wv_at st ST_DEPTH )
     ^ ? < n g_f_nv n g_f_nv
 }
 
-@ st_av i st i vid → i { ? | < vid 0 >= + ST_VARS vid ( wv_len st ) { ^ 0 } {} ^ ( wv_at st + ST_VARS vid ) }
+// The value recorded for `vid`: 0 none.
+@ st_av i st i vid → i {
+    ? < vid 0 { ^ 0 } {}
+    : i h ? & & == st g_sc_st == g_st_ep g_sc_ep == & vid - 0 STN_W g_sc_base g_sc_leaf ( __st_leaf st vid )
+    ? < h 0 { ^ 0 } {}
+    ^ ( wv_at h & vid - STN_W 1 )
+}
+
+// The first variable at or after `v` that holds a value in `st`: -1 if
+// none does.
+@ st_next i st i v → i {
+    : ~ i from ? < v 0 0 v
+    : i h ( __st_leaf st from )
+    ? >= h 0 {
+        : i j & from - STN_W 1
+        ? != 0 ( wv_at h j ) { ^ from } {}
+        : i k ( stn_nz h + j 1 )
+        ? >= k 0 { ^ + & from - 0 STN_W k } {}
+        = from + & from - 0 STN_W STN_W
+    } {}
+    : i r ( wv_at st ST_ROOT )
+    ? == r 0 { ^ -1 } {}
+    : i d ( wv_at st ST_DEPTH )
+    ? != 0 >> from * STN_LOG d { ^ -1 } {}
+    ^ ( __stn_next r - d 1 0 from )
+}
+
+// …the first at or after `v`, below st_nv: st_nv if none, `v` itself
+// past it (a walk that visits one more, after the variables, ends there).
+// The value of the variable it hands back is kept (st_nav), so the walk
+// reads it without looking for it again.
+inline @ st_nextv i st i v → i {
+    // (the next variable is in the leaf found last, and holds a value: a
+    // walk over a state whose variables nearly all hold one)
+    ? & & & & >= v 0 < v g_f_nv == st g_sc_st == g_st_ep g_sc_ep == & v - 0 STN_W g_sc_base {
+        : i w ( wv_at g_sc_leaf & v - STN_W 1 )
+        ? != w 0 { = g_snv_st st = g_snv_v v = g_snv_av w = g_snv_ep g_st_ep ^ v } {}
+    } {}
+    ^ ( __st_nextv st v )
+}
+
+@ __st_nextv i st i v → i {
+    : i nv ( st_nv st )
+    ? >= v nv { ^ v } {}
+    : i u ( st_next st v )
+    ? | < u 0 >= u nv { ^ nv } {}
+    = g_snv_st st = g_snv_v u = g_snv_av ( st_av st u ) = g_snv_ep g_st_ep
+    ^ u
+}
+
+// `vid`'s value in `st`, as st_av: the one st_nextv kept if it is still
+// that (no state changed since).
+@ st_nav i st i vid → i {
+    ? & & == st g_snv_st == vid g_snv_v == g_st_ep g_snv_ep { ^ g_snv_av } {}
+    ^ ( st_av st vid )
+}
+
+// …in node `n1` (a word naming it) at level `lvl`, whose first variable is
+// `base` (`base` ≤ `v`).
+@ __stn_next i n1 i lvl i base i v → i {
+    : i h - n1 1
+    = g_st_ops + g_st_ops STN_W
+    ? == lvl 0 {
+        : i k ( stn_nz h - v base )
+        ^ ? < k 0 -1 + base k
+    } {}
+    : i span << 1 * STN_LOG lvl
+    : ~ i k / - v base span
+    ? == 0 ( wv_at h k ) { = k ( stn_nz h + k 1 ) } {}
+    ~ >= k 0 {
+        : i cb + base * k span
+        : i r ( __stn_next ( wv_at h k ) - lvl 1 cb ? > v cb v cb )
+        ? >= r 0 { ^ r } {}
+        = k ( stn_nz h + k 1 )
+    }
+    ^ -1
+}
+
+// Every variable below st_nv that holds a value in `st`, pushed onto
+// `out` in ascending order.
+@ st_vars i st i out → v {
+    : i r ( wv_at st ST_ROOT )
+    ? == r 0 { ^ } {}
+    ( __stn_vars r - ( wv_at st ST_DEPTH ) 1 0 ( st_nv st ) out )
+}
+
+@ __stn_vars i n1 i lvl i base i nv i out → v {
+    : i h - n1 1
+    = g_st_ops + g_st_ops STN_W
+    : ~ i k ( stn_nz h 0 )
+    ? == lvl 0 {
+        ~ & >= k 0 < + base k nv {
+            ( wv_push out + base k )
+            = k + k 1
+            ? | >= k STN_W == 0 ( wv_at h ? < k STN_W k 0 ) { = k ( stn_nz h k ) } {}
+        }
+        ^
+    } {}
+    : i span << 1 * STN_LOG lvl
+    ~ & >= k 0 < + base * k span nv {
+        ( __stn_vars ( wv_at h k ) - lvl 1 + base * k span nv out )
+        = k ( stn_nz h + k 1 )
+    }
+}
+
+// The last variable at or before `v` that holds a value in `st`: -1 if
+// none does.
+@ st_prev i st i v → i {
+    ? < v 0 { ^ -1 } {}
+    // (in the leaf found last: a walk down a state whose variables nearly
+    // all hold a value; the leaf below is found as any other)
+    : i base & v - 0 STN_W
+    ? & & == st g_sc_st == g_st_ep g_sc_ep == base g_sc_base {
+        : ~ i k & v - STN_W 1
+        ~ >= k 0 {
+            ? != 0 ( wv_at g_sc_leaf k ) { ^ + base k } {}
+            = k - k 1
+        }
+        ? == base 0 { ^ -1 } {}
+        : i u ( __st_prev st - base 1 )
+        ? >= u 0 { ( __st_leaf st u ) } {}
+        ^ u
+    } {}
+    : i u ( __st_prev st v )
+    ? >= u 0 { ( __st_leaf st u ) } {}
+    ^ u
+}
+
+@ __st_prev i st i v → i {
+    : i r ( wv_at st ST_ROOT )
+    ? == r 0 { ^ -1 } {}
+    : i d ( wv_at st ST_DEPTH )
+    : i top - << 1 * STN_LOG d 1
+    ^ ( __stn_prev r - d 1 0 ? > v top top v )
+}
+
+// …in node `n1` at level `lvl`, whose first variable is `base` (≤ `v`, and
+// `v` in its reach).
+@ __stn_prev i n1 i lvl i base i v → i {
+    : i h - n1 1
+    = g_st_ops + g_st_ops STN_W
+    ? == lvl 0 {
+        : ~ i k - v base
+        ~ >= k 0 {
+            ? != 0 ( wv_at h k ) { ^ + base k } {}
+            = k - k 1
+        }
+        ^ -1
+    } {}
+    : i span << 1 * STN_LOG lvl
+    : ~ i k / - v base span
+    ~ >= k 0 {
+        : i c ( wv_at h k )
+        ? != c 0 {
+            : i cb + base * k span
+            : i ce - + cb span 1
+            : i r ( __stn_prev c - lvl 1 cb ? < v ce v ce )
+            ? >= r 0 { ^ r } {}
+        } {}
+        = k - k 1
+    }
+    ^ -1
+}
+
+// `vid` holds `av` in `st` (nothing else noted). Where `st` alone reaches
+// the leaf, the value is put in it; else the nodes on its path that `st`
+// shares are copied first, and the tree grows to reach it.
+@ __st_set i st i vid i av → v {
+    ? < vid 0 { ( __eng_ice `__st_set: a variable numbered below 0` ) ^ } {}
+    = g_snv_st -1
+    : i h ? & & == st g_sc_st == g_st_ep g_sc_ep == & vid - 0 STN_W g_sc_base g_sc_leaf ( __st_leaf st vid )
+    : i k & vid - STN_W 1
+    ? >= h 0 {
+        ? == ( wv_at h k ) av { ^ } {}
+        ? < g_sc_own 0 { = g_sc_own ( __st_path_own st vid ) } {}
+        ? != 0 g_sc_own {
+            ( wv_put h k av )
+            ( stn_dirty h )
+            ^
+        } {}
+    } { ? == av 0 { ^ } {} }
+    = g_st_ep + g_st_ep 1
+    : ~ i d ( wv_at st ST_DEPTH )
+    ~ != 0 >> vid * STN_LOG d { = d + d 1 }
+    ( st_lift st d )
+    : ~ i lvl - d 1
+    : ~ i n ( stn_own ( wv_at st ST_ROOT ) lvl )
+    ( wv_put st ST_ROOT n )
+    ~ > lvl 0 {
+        : i j & >> vid * STN_LOG lvl - STN_W 1
+        : i c ( wv_at - n 1 j )
+        : i c2 ( stn_own c - lvl 1 )
+        ? != c2 c { ( wv_put - n 1 j c2 ) } {}
+        = n c2
+        = lvl - lvl 1
+    }
+    ( wv_put - n 1 k av )
+    ( stn_dirty - n 1 )
+    // (every node on the way is `st`'s alone now)
+    = g_st_ep + g_st_ep 1
+    = g_sc_st st = g_sc_ep g_st_ep = g_sc_base & vid - 0 STN_W = g_sc_leaf - n 1 = g_sc_own 1
+}
 
 @ st_put i st i vid i av → v {
-    : i at + ST_VARS vid
-    ? >= at ( wv_len st ) {
-        // (past the state's end the variable holds none: given none, it
-        // stays so; given a value, the state grows to it)
-        ? == av 0 { ^ } {}
-        ( wv_pad st + at 1 0 )
-    } {}
     ? != av 0 {
         : i held ( av_held av )
         ? != held 0 {
-            : i old ( wv_at st at )
+            : i old ( st_av st vid )
             ? | == old 0 != ( av_held old ) held { ? == ( fv_kind vid ) VK_PARAM { ( __note_held vid held ) } {} } {}
         } {}
-        ( wv_put st at av )
+        ( __st_set st vid av )
         : i al ( av_alias av )
         ? != al 0 { ( __note_readers vid al ) } {}
-    } { ( wv_put st at av ) }
+    } { ( __st_set st vid 0 ) }
 }
 
 // Parameter `vid` is given a value holding `held`: the statement being
@@ -15644,7 +16198,7 @@ unsafe @ eng_keep_fn → v {
 // after the loan ended does not read it - AGORA-869.)
 @ st_join_into i a i b → v {
     ? ( st_bottom b ) { ^ } {}
-    ? ( st_bottom a ) { ( wv_copy a b ) ^ } {}
+    ? ( st_bottom a ) { ( st_assign a b ) ^ } {}
     : i da0 ( st_dead a )
     : i db0 ( st_dead b )
     : i onlya ? == da0 db0 0 ( sq_minus da0 db0 )
@@ -15681,35 +16235,101 @@ unsafe @ eng_keep_fn → v {
         ( wv_drop tmp )
     } {}
     // (only the variables whose values differ: most are the same on both
-    // paths. `a` is made as long as `b` first: past `b`'s end `b` holds
-    // nothing, which changes nothing of `a`)
-    ? < ( wv_len a ) ( wv_len b ) { ( wv_pad a ( wv_len b ) 0 ) } {}
-    : ~ i at ( wv_diff a b ST_VARS )
-    ~ >= at 0 {
-        : i x ( wv_at a at )
-        : i y ( wv_at b at )
-        ? & == onlya 0 == onlyb 0 {
-            ? == x 0 { ( wv_put a at y ) } {
-                ? != y 0 { ( wv_put a at ( av_join x y ) ) } {}
-            }
-        } {
-            : i x2 ? == onlyb 0 x ( jt_av x onlyb )
-            : i y2 ? == onlya 0 y ( jt_av y onlya )
-            ? == x 0 { ( wv_put a at y2 ) } {
-                ? != y 0 { ( wv_put a at ( av_join x2 y2 ) ) } { ( wv_put a at x2 ) }
-            }
-        }
-        = at ( wv_diff a b + at 1 )
-    }
+    // paths, and the nodes the two states share are passed over whole)
+    ( __st_level a b )
+    = g_st_ep + g_st_ep 1
+    ( wv_put a ST_ROOT ( __stn_join ( wv_at a ST_ROOT ) ( wv_at b ST_ROOT ) - ( wv_at a ST_DEPTH ) 1 onlya onlyb ) )
 }
 
-// (Two states of different lengths are the same where the longer holds
-// nothing past the shorter's end: the shorter is made as long, with none.)
+// The join of a variable's value `x` on one path and `y` on the other
+// (they differ), with the loans ended on that path only, `onlya` and
+// `onlyb` (st_join_into).
+@ __st_join_word i x i y i onlya i onlyb → i {
+    ? & == onlya 0 == onlyb 0 {
+        ? == x 0 { ^ y } {}
+        ? != y 0 { ^ ( av_join x y ) } {}
+        ^ x
+    } {}
+    : i x2 ? == onlyb 0 x ( jt_av x onlyb )
+    : i y2 ? == onlya 0 y ( jt_av y onlya )
+    ? == x 0 { ^ y2 } {}
+    ? != y 0 { ^ ( av_join x2 y2 ) } {}
+    ^ x2
+}
+
+// Node `x1` of the joined-into state joined with node `y1` of the other,
+// at level `lvl` (words naming nodes; 0 a node of zeros): the word that
+// names the result. The variables are met in ascending order, as a word
+// at a time would meet them: a join's twins are made in that order.
+@ __stn_join i x1 i y1 i lvl i onlya i onlyb → i {
+    ? == x1 y1 { ^ x1 } {}
+    // (…none holds a value on the other path: with no loan ended there
+    // only, a value here stays as it is)
+    ? & == y1 0 == onlyb 0 { ^ x1 } {}
+    // (…none holds one here: with no loan ended here only, each takes the
+    // other path's value - its node is shared)
+    ? & == x1 0 == onlya 0 { ( stn_hold - y1 1 ) ^ y1 } {}
+    : i n ( stn_own x1 lvl )
+    : i h - n 1
+    : i yh ? == y1 0 g_stn_zero - y1 1
+    = g_st_ops + g_st_ops STN_W
+    : ~ i k ( wv_diff h yh 0 )
+    ? == lvl 0 {
+        ~ >= k 0 {
+            : i x ( wv_at h k )
+            : i z ( __st_join_word x ( wv_at yh k ) onlya onlyb )
+            ? != z x { ( wv_put h k z ) } {}
+            = k ( wv_diff h yh + k 1 )
+        }
+        ( stn_dirty h )
+        ^ n
+    } {}
+    ~ >= k 0 {
+        : i xc ( wv_at h k )
+        : i zc ( __stn_join xc ( wv_at yh k ) - lvl 1 onlya onlyb )
+        ? != zc xc { ( wv_put h k zc ) } {}
+        = k ( wv_diff h yh + k 1 )
+    }
+    ^ n
+}
+
+// Two states are the same where their own words and every variable's
+// value are.
 @ st_eq i a i b → b {
-    : i na ( wv_len a )
-    : i nb ( wv_len b )
-    ? != na nb { ? < na nb { ( wv_pad a nb 0 ) } { ( wv_pad b na 0 ) } } {}
-    ^ ( wv_eq a b )
+    : ~ i k 0
+    ~ < k ST_ROOT {
+        ? != ( wv_at a k ) ( wv_at b k ) { ^ F } {}
+        = k + k 1
+    }
+    ( __st_level a b )
+    ^ ( __stn_eq ( wv_at a ST_ROOT ) ( wv_at b ST_ROOT ) - ( wv_at a ST_DEPTH ) 1 )
+}
+
+@ __stn_eq i x1 i y1 i lvl → b {
+    ? == x1 y1 { ^ T } {}
+    ? == x1 0 { ^ ( __stn_zero y1 lvl ) } {}
+    ? == y1 0 { ^ ( __stn_zero x1 lvl ) } {}
+    = g_st_ops + g_st_ops STN_W
+    ? == lvl 0 { ^ ( wv_eq - x1 1 - y1 1 ) } {}
+    : ~ i k ( wv_diff - x1 1 - y1 1 0 )
+    ~ >= k 0 {
+        ? ! ( __stn_eq ( wv_at - x1 1 k ) ( wv_at - y1 1 k ) - lvl 1 ) { ^ F } {}
+        = k ( wv_diff - x1 1 - y1 1 + k 1 )
+    }
+    ^ T
+}
+
+// Does no variable below node `n1` hold a value?
+@ __stn_zero i n1 i lvl → b {
+    ? == n1 0 { ^ T } {}
+    = g_st_ops + g_st_ops STN_W
+    : ~ i k ( stn_nz - n1 1 0 )
+    ? == lvl 0 { ^ < k 0 } {}
+    ~ >= k 0 {
+        ? ! ( __stn_zero ( wv_at - n1 1 k ) - lvl 1 ) { ^ F } {}
+        = k ( stn_nz - n1 1 + k 1 )
+    }
+    ^ T
 }
 
 // ── Ownership engine: sets of held entries ───────────────────────────
@@ -16919,9 +17539,9 @@ unsafe @ eng_byte s w i k → i {
     ( el_add_deep stale ( el_deep l ) )
     // (the stand-in ended where the old one did)
     ( el_end_copy l stale )
-    : ~ i v 0
+    : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
-        : i av ( st_av st v )
+        : i av ( st_nav st v )
         ? != av 0 {
             : b in_loans ( sq_has ( av_loans av ) l )
             : b in_held ( sq_has ( held_loans ( av_held av ) ) l )
@@ -16945,7 +17565,7 @@ unsafe @ eng_byte s w i k → i {
                 ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) )
             } {}
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     ^ ( sq_add ( sq_del dead l ) stale )
 }
@@ -17043,9 +17663,9 @@ unsafe @ eng_byte s w i k → i {
 // (eng_loan_revive), so that no holder takes an ended loan as its live one.
 @ eng_loan_swap i st i dead i l i l2 → i {
     : i out ? ( sq_has dead l2 ) ( eng_loan_revive st dead l2 ) dead
-    : ~ i v 0
+    : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
-        : i av ( st_av st v )
+        : i av ( st_nav st v )
         ? != av 0 {
             : b in_loans ( sq_has ( av_loans av ) l )
             : b in_held ( sq_has ( held_loans ( av_held av ) ) l )
@@ -17067,7 +17687,7 @@ unsafe @ eng_byte s w i k → i {
                 ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) )
             } {}
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     ? ( el_cap l ) { ( el_cap_add l2 ) } {}
     ? ( sq_has g_fc_walking l ) { = g_fc_walking ( sq_add g_fc_walking l2 ) } {}
@@ -17940,9 +18560,11 @@ unsafe @ eng_byte s w i k → i {
 // Every loan some variable's value is or holds.
 @ all_loans i st → i {
     : ~ i live 0
-    : ~ i v 0
-    ~ < v ( st_nv st ) {
-        : i av ( st_av st v )
+    // (the walk changes no value: how far it goes is asked once)
+    : i nv ( st_nv st )
+    : ~ i v ( st_nextv st 0 )
+    ~ < v nv {
+        : i av ( st_nav st v )
         ? & != av 0 != av g_av_none {
             // (what one value is or holds, asked once a value)
             : ~ i mine - ( im_get g_av_all av 0 ) 1
@@ -17952,7 +18574,7 @@ unsafe @ eng_byte s w i k → i {
             } {}
             = live ( sq_union live mine )
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     ^ live
 }
@@ -17977,9 +18599,11 @@ unsafe @ eng_byte s w i k → i {
 @ __loans_held_of_few i st i want → i {
     : ~ i left want
     : ~ i found 0
-    : ~ i v 0
-    ~ & != left 0 < v ( st_nv st ) {
-        : i av ( st_av st v )
+    // (the walk changes no value: how far it goes is asked once)
+    : i nv ( st_nv st )
+    : ~ i v ( st_nextv st 0 )
+    ~ & != left 0 < v nv {
+        : i av ( st_nav st v )
         // (a value that is no lend and holds nothing has no loan to ask of)
         : b some ? | == av 0 == av g_av_none F | != ( av_loans av ) 0 != ( av_held av ) 0
         ? some {
@@ -17994,7 +18618,7 @@ unsafe @ eng_byte s w i k → i {
                 = left rest
             } {}
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     ^ found
 }
@@ -18022,9 +18646,11 @@ unsafe @ eng_byte s w i k → i {
     ( wv_fill mark nw 0 )
     : ~ i k 0
     : ~ i left nw
-    : ~ i v 0
-    ~ & != left 0 < v ( st_nv st ) {
-        : i av ( st_av st v )
+    // (the walk changes no value: how far it goes is asked once)
+    : i nv ( st_nv st )
+    : ~ i v ( st_nextv st 0 )
+    ~ & != left 0 < v nv {
+        : i av ( st_nav st v )
         // (a value that is no lend and holds nothing has no loan to ask of)
         : b some ? | == av 0 == av g_av_none F | != ( av_loans av ) 0 != ( av_held av ) 0
         ? some {
@@ -18041,7 +18667,7 @@ unsafe @ eng_byte s w i k → i {
                 = j + j 1
             }
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     // (in the order of `want`, which is a set's: ascending)
     : i out ( wv_new )
@@ -18261,9 +18887,9 @@ unsafe @ eng_byte s w i k → i {
         = k + k 1
     }
     // (the values of the state, then the one aside: v = st_nv)
-    : ~ i v 0
+    : ~ i v ( st_nextv st 0 )
     ~ & != left 0 <= v ( st_nv st ) {
-        : i av ? < v ( st_nv st ) ( st_av st v ) g_dd_aside
+        : i av ? < v ( st_nv st ) ( st_nav st v ) g_dd_aside
         : b some ? | == av 0 == av g_av_none F | != ( av_loans av ) 0 != ( av_held av ) 0
         ? some {
             : ~ i mine - ( im_get g_av_all av 0 ) 1
@@ -18286,7 +18912,7 @@ unsafe @ eng_byte s w i k → i {
                 = j + j 1
             }
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     : ~ i n 0
     = k 0
@@ -19018,9 +19644,9 @@ unsafe @ eng_byte s w i k → i {
 // (AGORA-1153).
 @ rawf_handover i st i target → v {
     ? ! ( rawf_handover_ok target ) { ^ } {}
-    : ~ i v 0
+    : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
-        : i av ( st_av st v )
+        : i av ( st_nav st v )
         ? != av 0 {
             : ~ i loans ( av_loans av )
             : ~ b chg F
@@ -19046,7 +19672,7 @@ unsafe @ eng_byte s w i k → i {
             } {}
             ? chg { ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) ) } {}
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
 }
 
@@ -19737,14 +20363,14 @@ unsafe @ eng_byte s w i k → i {
     ( rehome_plan src went pre ? mine g_mo_own 0 from to )
     ? == ( wv_len from ) 0 { ( wv_drop from ) ( wv_drop to ) ^ held } {}
     : i tmp ( wv_new )
-    : ~ i v 0
+    : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
-        : i av ( st_av st v )
+        : i av ( st_nav st v )
         ? != av 0 {
             : i nav ( rehome_av st av src went from to tmp )
             ? != nav 0 { ( st_put st v nav ) } {}
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     : ~ i out held
     ? != held 0 {
@@ -19860,9 +20486,9 @@ unsafe @ eng_byte s w i k → i {
     ? == nf 0 { ( wv_drop from ) ( wv_drop to ) ^ } {}
     : i tmp ( wv_new )
     : ~ i dead ( st_dead st )
-    : ~ i v 0
+    : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
-        : i av ( st_av st v )
+        : i av ( st_nav st v )
         ? != av 0 {
             : ~ i loans ( av_loans av )
             : ~ i held ( av_held av )
@@ -19899,7 +20525,7 @@ unsafe @ eng_byte s w i k → i {
                 ( st_put st v ( av_make ( av_own av ) loans alias held ( av_call av ) ) )
             } {}
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     = k 0
     ~ < k nf { = dead ( sq_del dead ( wv_at to k ) ) = k + k 1 }
@@ -21428,9 +22054,9 @@ unsafe @ eng_byte s w i k → i {
         // copy of the handle: the old value, which the reader owns now - its
         // handle of the place is one of the reader's)
         : i at ( pl_make first 0 )
-        = vid 0
+        = vid ( st_nextv st 0 )
         ~ < vid ( st_nv st ) {
-            : i av ( st_av st vid )
+            : i av ( st_nav st vid )
             ? & != av 0 ( held_has_clo ( av_held av ) ) {
                 : i held ( av_held av )
                 : i tmp ( wv_new )
@@ -21454,16 +22080,16 @@ unsafe @ eng_byte s w i k → i {
                 ? any { ( st_put st vid ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( sq_set_of_wv tmp ) ( av_call av ) ) ) } {}
                 ( wv_drop tmp )
             } {}
-            = vid + vid 1
+            = vid ( st_nextv st + vid 1 )
         }
         ^
     } {}
     // …or to the part of another value that was given a copy of its handle
     // (a field of a struct the caller holds): that part owns the old value
     // from here on
-    = vid 0
+    = vid ( st_nextv st 0 )
     ~ < vid ( st_nv st ) {
-        : i av ( st_av st vid )
+        : i av ( st_nav st vid )
         ? != av 0 {
             : i own ( av_own av )
             ? | == own OW_O == own OW_P {
@@ -21489,7 +22115,7 @@ unsafe @ eng_byte s w i k → i {
                 } {}
             } {}
         } {}
-        = vid + vid 1
+        = vid ( st_nextv st + vid 1 )
     }
 }
 
@@ -23404,14 +24030,14 @@ unsafe @ eng_byte s w i k → i {
             : i to ( wv_new )
             ? kall { ( rehome_plan ov ( pl_make dest p ) skip own from to ) } {}
             ? != ( wv_len from ) 0 {
-                : ~ i v 0
+                : ~ i v ( st_nextv st 0 )
                 ~ < v ( st_nv st ) {
-                    : i sv ( st_av st v )
+                    : i sv ( st_nav st v )
                     ? != sv 0 {
                         : i nav ( rehome_av st sv ov ( pl_make dest p ) from to tmp )
                         ? != nav 0 { ( st_put st v nav ) } {}
                     } {}
-                    = v + v 1
+                    = v ( st_nextv st + v 1 )
                 }
                 : i oav ( rehome_av st ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) ov ( pl_make dest p ) from to tmp )
                 ? != oav 0 { = loans ( av_loans oav ) = held ( av_held oav ) } {}
@@ -23488,9 +24114,9 @@ unsafe @ eng_byte s w i k → i {
     : i en ( ep_len ep )
     : i dead ( st_dead st )
     : ~ i out 0
-    : ~ i v 0
+    : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
-        : i av ( st_av st v )
+        : i av ( st_nav st v )
         ? != av 0 {
             : i all ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
             = e 0
@@ -23503,7 +24129,7 @@ unsafe @ eng_byte s w i k → i {
                 = e + e 1
             }
         } {}
-        = v + v 1
+        = v ( st_nextv st + v 1 )
     }
     ^ out
 }
@@ -23541,14 +24167,14 @@ unsafe @ eng_byte s w i k → i {
     ? > nf 0 {
         ( wv_put st ST_DEAD dead )
         : i tmp ( wv_new )
-        : ~ i v 0
+        : ~ i v ( st_nextv st 0 )
         ~ < v ( st_nv st ) {
-            : i av ( st_av st v )
+            : i av ( st_nav st v )
             ? & != av 0 ! & ( fv_mut v ) ( eng_names_var av cv ) {
                 : i nav ( __tkv_swap av from to1 to2 tmp )
                 ? != nav av { ( st_put st v nav ) } {}
             } {}
-            = v + v 1
+            = v ( st_nextv st + v 1 )
         }
         // (…and the arguments' values as the call read them: what the
         // result holds of an element is read from there - a value that
@@ -26576,8 +27202,9 @@ unsafe @ eng_byte s w i k → i {
 @ exit_drops i st i line i keep → v {
     ? ( st_bottom st ) { ^ } {}
     ( sink_param_drops st line )
-    // (past the state's end every variable holds none: nothing to drop)
-    : ~ i vid - ( st_nv st ) 1
+    // (from the last variable that holds a value to the first: one that
+    // holds none has nothing to drop, and is passed a node of them at a time)
+    : ~ i vid ( st_prev st - ( st_nv st ) 1 )
     ~ >= vid 0 {
         : i av ( st_av st vid )
         ? & & & != av 0 | == ( av_own av ) OW_O == ( av_own av ) OW_X != ( fv_kind vid ) VK_PARAM != vid keep {
@@ -26592,7 +27219,7 @@ unsafe @ eng_byte s w i k → i {
                 ( st_put st vid ( av_make OW_D 0 0 0 F ) )
             } {}
         } {}
-        = vid - vid 1
+        = vid ( st_prev st - vid 1 )
     }
 }
 
@@ -28797,18 +29424,10 @@ unsafe @ eng_byte s w i k → i {
         ^ 0
     } {}
     ( wv_trunc g_el_key 0 )
-    ( wv_push g_el_key at ) ( wv_push g_el_key ( sq_of_wv st 0 ( st_len st ) ) ) ( wv_push g_el_key g_fc_walking )
+    ( wv_push g_el_key at ) ( wv_push g_el_key ( st_seq st ) ) ( wv_push g_el_key g_fc_walking )
     : i key ( sq_of_wv g_el_key 0 3 )
     ( wv_trunc g_el_key 0 )
     ^ key
-}
-
-// The words of `st` that say something: to its last variable that holds a
-// value (two states the same but for how far they were grown are one).
-@ st_len i st → i {
-    : ~ i n ( wv_len st )
-    ~ & > n ST_VARS == 0 ( wv_at st - n 1 ) { = n - n 1 }
-    ^ n
 }
 
 // T if the loop at `at` was run from `st` before: `st` becomes what it left.
@@ -28816,14 +29435,13 @@ unsafe @ eng_byte s w i k → i {
     ? | != 0 g_fc_final == key 0 { ^ F } {}
     : i have ( im_get g_fc_loopmemo key 0 )
     ? == have 0 { ^ F } {}
-    ( wv_trunc st 0 )
-    ( sq_to_wv - have 1 st )
+    ( st_from_seq st - have 1 )
     ^ T
 }
 
 @ loop_memo_put i st i key → v {
     ? | != 0 g_fc_final == key 0 { ^ } {}
-    ( im_put g_fc_loopmemo key + ( sq_of_wv st 0 ( st_len st ) ) 1 )
+    ( im_put g_fc_loopmemo key + ( st_seq st ) 1 )
 }
 
 // T if the rounds of the loop at `at` settled from this entry before:
@@ -28837,14 +29455,13 @@ unsafe @ eng_byte s w i k → i {
     ? == key 0 { ^ F } {}
     : i have ( im_get g_fc_loophead key 0 )
     ? == have 0 { ^ F } {}
-    ( wv_trunc head 0 )
-    ( sq_to_wv - have 1 head )
+    ( st_from_seq head - have 1 )
     ^ T
 }
 
 @ loop_head_put i head i key → v {
     ? == key 0 { ^ } {}
-    ( im_put g_fc_loophead key + ( sq_of_wv head 0 ( wv_len head ) ) 1 )
+    ( im_put g_fc_loophead key + ( st_seq head ) 1 )
 }
 
 // A `~ cond { }` loop: run until what holds at its head stops changing,
@@ -28885,7 +29502,7 @@ unsafe @ eng_byte s w i k → i {
         ~ < k ( wv_len conts ) { ( st_join_into nxt ( wv_at conts k ) ) = k + k 1 }
         ( eng_free_states breaks ) ( eng_free_states conts )
         ? ( st_eq nxt head ) { = settled T } {}
-        ( wv_copy head nxt )
+        ( st_assign head nxt )
         ( st_free nxt )
         = round + round 1
     }
@@ -28911,7 +29528,7 @@ unsafe @ eng_byte s w i k → i {
     ? always { ( st_set_bottom c ) } {}
     : ~ i k 0
     ~ < k ( wv_len breaks ) { ( st_join_into c ( wv_at breaks k ) ) = k + k 1 }
-    ( wv_copy st c )
+    ( st_assign st c )
     ( st_free c ) ( st_free head )
     ( eng_free_states breaks ) ( eng_free_states conts )
     ( wv_drop breaks ) ( wv_drop conts )
@@ -29110,12 +29727,12 @@ unsafe @ eng_byte s w i k → i {
     ( el_round_end )
     ( wv_pop g_fe_walking )
     ( wv_pop g_fc_loops ) ( wv_pop g_fc_loops )
-    ( wv_copy nxt head )
+    ( st_assign nxt head )
     ( st_join_into nxt cur )
     ( st_free cur )
     = k 0
     ~ < k ( wv_len conts ) { ( st_join_into nxt ( wv_at conts k ) ) = k + k 1 }
-    ( wv_copy out nxt )
+    ( st_assign out nxt )
     = k 0
     ~ < k ( wv_len breaks ) { ( st_join_into out ( wv_at breaks k ) ) = k + k 1 }
     ( eng_free_states breaks ) ( eng_free_states conts )
@@ -29157,7 +29774,7 @@ unsafe @ eng_byte s w i k → i {
     ~ & ! settled < round 12 {
         ( fe_round head at vid walk elem_alias src ln nxt out eb ecs )
         ? ( st_eq nxt head ) { = settled T } {}
-        ( wv_copy head nxt )
+        ( st_assign head nxt )
         = round + round 1
     }
     ? ! known { ( loop_head_put head memo ) } {}
@@ -29170,7 +29787,7 @@ unsafe @ eng_byte s w i k → i {
     ( wv_drop eb ) ( wv_drop ecs )
     = g_fc_walking outer
     ? & >= took 0 ! ( st_bottom out ) { ( fe_took_moved out took ln ) } {}
-    ( wv_copy st out )
+    ( st_assign st out )
     ( st_free head ) ( st_free nxt ) ( st_free out )
     ( loop_memo_put st memo )
 }
@@ -29285,7 +29902,7 @@ unsafe @ eng_byte s w i k → i {
             ( eng_run st + mid 1 end )
             ( el_arm_end st um )
         } {}
-        ? ( st_bottom st ) { ( wv_copy st a ) } { ( st_join_into st a ) }
+        ? ( st_bottom st ) { ( st_assign st a ) } { ( st_join_into st a ) }
         ( st_free a )
         ^ + end 1
     } {}
@@ -29322,10 +29939,10 @@ unsafe @ eng_byte s w i k → i {
             = arm nx
         }
         ? < out 0 {
-            ( wv_trunc st ST_VARS )
+            ( st_clear_vars st )
             ( st_set_bottom st )
         } {
-            ( wv_copy st out )
+            ( st_assign st out )
             ( st_free out )
         }
         ^ + arm 1
@@ -29347,8 +29964,7 @@ unsafe @ eng_byte s w i k → i {
         ( wv_push tmp id )
         ( wv_put st ST_DEFERS ( sq_of_wv tmp 0 ( wv_len tmp ) ) )
         ( wv_trunc tmp 0 )
-        : ~ i v 0
-        ~ < v ( st_nv st ) { ? != 0 ( st_av st v ) { ( wv_push tmp v ) } {} = v + v 1 }
+        ( st_vars st tmp )
         ( im_put g_fc_dbefore id + ( sq_set_of_wv tmp ) 1 )
         ( wv_drop tmp )
         ^ ( eng_next at )
@@ -31758,6 +32374,7 @@ unsafe @ eng_print_types → v {
     = g_sm_memforget ( __core_in `mem_forget` )
     = g_sm_inlchk ( __core_in `nurl_inline_check` )
     ( eng_sq_reset )
+    ( __exit_trees_reset )
     ( __ep_init )
     ( __et_names )
     ? == 0 g_eng_decide { ( eng_print_types ) } {}
@@ -31766,6 +32383,7 @@ unsafe @ eng_print_types → v {
         ^
     } {}
     ( eng_check_module )
+    ( eng_dump_ops )
     ? != 0 g_eng_dbg { ( eng_dump_summaries ) } {}
     ? != g_eng_skip 0 {
         // (what the engine cannot read it does not judge: the walk's
@@ -31808,6 +32426,16 @@ unsafe @ eng_print_types → v {
     ? != 0 g_s3_on { ( s3_compare ) ( s3_compare_args ) } {}
     ? != 0 g_eng_ans { ( eng_answers ) } {}
     ( eng_dump_summary )
+}
+
+// NURL_ENGOPS=1: how many state words the engine copied, compared or
+// walked past (g_st_ops), on stderr - a count that grows with the work, so
+// a test can tell linear from quadratic without a clock
+// (compiler/tests/engine_state_scaling.sh).
+@ eng_dump_ops → v {
+    : s want ( getenv `NURL_ENGOPS` )
+    ? == 0 # i want { ^ } {}
+    ( nurl_eprintln ( nurl_str_cat `engops: state words ` ( nurl_str_int g_st_ops ) ) )
 }
 
 // NURL_ENGSUM=<fn>: the engine's final summary of one function, on stderr
