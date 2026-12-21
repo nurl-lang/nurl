@@ -15647,18 +15647,19 @@ unsafe @ eng_keep_fn → v {
 
 // The words of `st` as one sequence: its own words, its tree's levels
 // and the sequence of its root (__stn_sq). Two states with the same
-// values are one sequence, however their trees are laid out: a tree is
-// taken without the levels above its root that hold only their first
-// child, and a node no variable below holds a value in is 0.
+// values are one sequence, however their trees are laid out: a node no
+// variable below holds a value in is 0, and a tree is taken without the
+// levels above its root whose sequence holds only its first child - by
+// what the sequences say, not by which nodes are there (a leaf whose
+// values were all taken back is still a node).
 @ st_seq i st → i {
     ( __stn_init )
     : ~ i d ( wv_at st ST_DEPTH )
-    : ~ i r ( wv_at st ST_ROOT )
-    ~ & & > d 1 != r 0 < ( stn_nz - r 1 1 ) 0 {
-        = r ( wv_at - r 1 0 )
+    : ~ i rs ( __stn_sq ( wv_at st ST_ROOT ) - d 1 )
+    ~ & & > d 1 != rs 0 ( __sq_rest_zero rs ) {
+        = rs ( sq_at rs 0 )
         = d - d 1
     }
-    : i rs ( __stn_sq r - d 1 )
     : i at ( wv_len g_st_flat )
     : ~ i k 0
     ~ < k ST_ROOT { ( wv_push g_st_flat ( wv_at st k ) ) = k + k 1 }
@@ -15668,6 +15669,17 @@ unsafe @ eng_keep_fn → v {
     : i out ( sq_of_wv g_st_flat at ST_WORDS )
     ( wv_trunc g_st_flat at )
     ^ out
+}
+
+// Is every word of sequence `q` but its first 0?
+@ __sq_rest_zero i q → b {
+    : i n ( sq_len q )
+    : ~ i k 1
+    ~ < k n {
+        ? != 0 ( sq_at q k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 // The sequence of node `n1` at level `lvl`: a leaf's words, an inner
