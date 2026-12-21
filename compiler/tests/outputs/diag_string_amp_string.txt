@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_string_amp_string.nu:7:11: error: operator '&' takes bools (logical AND) or integers (bitwise AND); its left operand is 's'. To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).
+    : s c & a b
+          ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

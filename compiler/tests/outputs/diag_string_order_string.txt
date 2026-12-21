@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_string_order_string.nu:6:7: error: ordering two strings compares their addresses, not their text — compare text with ( nurl_str_cmp a b ), which is negative, 0 or positive, or ( nurl_str_eq a b ) for equality (stdlib/core/string.nu). To order the addresses themselves, convert both with '# i expr'.
+    ? < a b { ^ 1 } {}
+      ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

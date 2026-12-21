@@ -34938,12 +34938,11 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
 
 // ── Type-based dispatch for & and | ──────────────────────────────────
 // '&' / '|' whose left operand is neither a bool nor an integer: refused at
-// the operator, naming the operand's type. Only an operand whose type is
-// unknown points back at an earlier error.
+// the operator, naming the operand's type, or saying it has no value.
 @ __logic_op_refuse i lex i line i col s op s lt → v {
     ? | == 0 ( nurl_str_len lt ) ( seq lt `void` )
     { ( die_pos lex line col ( nurl_str_cat3 `operator '` op
-        `' has a left operand with no type — usually an earlier error in this expression. Fix the first diagnostic and re-run.` ) ) }
+        `' has a left operand that produces no value — a call returning 'v', or a '?' conditional whose arms have different types. Give it an operand that is a bool or an integer.` ) ) }
     {}
     : s what ? ( seq op `&` ) `bools (logical AND) or integers (bitwise AND)` `bools (logical OR) or integers (bitwise OR)`
     : s cure ? ( seq lt `i8*` )
