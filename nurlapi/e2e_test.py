@@ -948,6 +948,13 @@ def t_diagnostics_contract(c: Client) -> None:
     except json.JSONDecodeError:
         fix = {}
     assert_eq("missing import in a binding: fix text", fix.get("text"), "$ `stdlib/core/string.nu`")
+    # Source a diagnostic echoes is no fix, even when it spells the cue.
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ main → i {\n    ( nurl_println \"add this line at the top of the file:  $ `stdlib/core/vec.nu`\" )\n    ^ 0\n}\n"}))
+    try:
+        fix = (json.loads(text).get("nurlc_errors") or [{}])[0].get("fix")
+    except json.JSONDecodeError:
+        fix = "unparsable"
+    assert_eq("echoed source: no fix", fix, None)
 
     # The filename is a file name, not a path: it was joined to the build
     # directory unchecked, so '../' wrote outside it.

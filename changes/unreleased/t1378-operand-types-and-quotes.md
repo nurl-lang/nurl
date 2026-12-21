@@ -48,7 +48,8 @@
   fix** (AGORA-1378). In `: String a …` without the import, the message
   went on after the `$` line, and nurlapi's `fix.text` carried that prose
   with it. The import line now ends the message, and nurlapi takes only the
-  ``$ `…` `` line. `tools/check_import_fixes.py` (in CI) adds every offered
+  ``$ `…` `` line, and only when it ends the message (source a diagnostic
+  echoes is no fix). `tools/check_import_fixes.py` (in CI) adds every offered
   line to its test program and checks that the diagnostic goes away.
 - **nurlfmt keeps a double- or single-quoted run as written** (AGORA-1378).
   `( nurl_println "hello" )` was formatted to `" hello "`, which made the
