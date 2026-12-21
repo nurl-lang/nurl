@@ -34368,6 +34368,10 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     ? == tt TT_AMP ^ ( gen_logical_or_bitwise_and lex syms cg )
     ? == tt TT_PIPE ^ ( gen_logical_or_bitwise_or lex syms cg )
     // Original binary operation logic for other operators
+    // (the operator's own position: a refusal of the operator below
+    // points at it, not at whatever token follows its operands)
+    : i __op_line ( nurl_lex_line lex )
+    : i __op_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )
     // Snapshot each operand's FIRST token before gen_operand consumes
     // it: the enum rules below need to know whether an operand was
@@ -34464,7 +34468,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     {}
     ? | != 0 ( nurl_str_len __eln ) != 0 ( nurl_str_len __ern ) {
         ? ! | == tt TT_EQEQ == tt TT_NE
-        { ( die_stmt lex ( nurl_str_cat ( nurl_str_cat4
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
             `operator applied to an enum operand: left is '` ( llvm_to_nurl lt )
             `', right is '` ( llvm_to_nurl rt ) )
             `' — an enum is a closed set of named variants, not a number: arithmetic and ordering have no meaning on it. Compare with '==' against a variant, match with '??', or read the tag intentionally with '# i x'.` ) ) }
@@ -34472,13 +34476,13 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
         : ~ s __een ``
         ? != 0 ( nurl_str_len __eln ) { = __een ( nurl_str_cat __eln `` ) } { = __een ( nurl_str_cat __ern `` ) }
         ? > ( nurl_str_to_int ( nurl_sym_get2 syms __een `__max_payloads` ) ) 0
-        { ( die lex ( nurl_str_cat3
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat3
             `'==' on enum '` __een
             `' whose variants carry payloads — tag equality would ignore the payloads. Match with '?? x { … }' and compare what the variants carry.` ) ) }
         {}
         ? & != 0 ( nurl_str_len __eln ) != 0 ( nurl_str_len __ern )
         { ? ! ( seq __eln __ern )
-            { ( die lex ( nurl_str_cat ( nurl_str_cat4
+            { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
                 `'==' between two DIFFERENT enums: left is '` __eln
                 `', right is '` __ern )
                 `' — two enums are distinct nominal types even when their tags overlap; equality between them would compare unrelated variant sets. Compare values of one enum, or match each with '??'.` ) ) }
@@ -34516,7 +34520,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
                 ? != 0 ( nurl_str_len __eln )
                 { = __eot ( nurl_str_cat ( llvm_to_nurl rt ) `` ) }
                 { = __eot ( nurl_str_cat ( llvm_to_nurl lt ) `` ) }
-                ( die lex ( nurl_str_cat ( nurl_str_cat4
+                ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
                 `'==' between enum '` __een
                 `' and a value of type '` ( llvm_to_nurl __eot ) )
                 `' — an enum is a closed set of named variants, and no number converts into one implicitly. Compare against a variant by name ('== c Red'), match with '?? c { … }', or read the tag intentionally with '# i x'.` ) ) } }
@@ -34526,7 +34530,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b isf | ( seq lt `double` ) ( seq lt `float` )
     // `^^` (XOR) is integer/bool-only — LLVM has no float `xor`.
     ? & == tt TT_CARETCARET isf
-    { ( die lex `operator '^^' (XOR) takes integers or bools, not a float — there is no bitwise XOR on floating point. Convert first with '# i x', or compare instead. (Note '^' alone is return, not XOR.)` ) }
+    { ( die_pos lex __op_line __op_col `operator '^^' (XOR) takes integers or bools, not a float — there is no bitwise XOR on floating point. Convert first with '# i x', or compare instead. (Note '^' alone is return, not XOR.)` ) }
     {}
     // Unsigned operand path. Signedness is IN the type repr (A1): `u8`
     // stays distinct from signed `i8` end to end, so the operand types
@@ -34557,7 +34561,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b lf | ( seq lt `double` ) ( seq lt `float` )
     : b rf | ( seq rt `double` ) ( seq rt `float` )
     ? != lf rf
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes a float and a non-float operand: left is '` lt
         `', right is '` rt )
         `' — NURL has no implicit numeric conversions; make both the same type (cast with '# f expr' or '# i expr')` ) ) }
@@ -34573,7 +34577,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     // Equality keeps the exemption exactly as before.
     : b is_order | | == tt TT_LT == tt TT_GT | == tt TT_LE == tt TT_GE
     ? & | ! is_cmp is_order != lp rp
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes a pointer/string and a non-pointer operand: left is '` lt
         `', right is '` rt )
         `' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)` ) ) }
@@ -34584,7 +34588,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     // pointer rules (equality, and ordering of two addresses).
     ? & ! is_cmp & lp rp
     { : b __strs & ( seq lt `i8*` ) ( seq rt `i8*` )
-        ( die lex ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_cat3
+        ( die_pos lex __op_line __op_col ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_cat3
         `operator '` ( __binop_spell tt ) `' applied to two pointer/string operands: left is '` ) ( llvm_to_nurl lt )
         `', right is '` ( llvm_to_nurl rt ) )
         `' — arithmetic and bitwise operators take numbers (or bools), not addresses.`
@@ -34604,7 +34608,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b r_agg & ! rp | == ( nurl_str_get ( nurl_llty rt ) 0 ) 123 == ( nurl_str_get ( nurl_llty rt ) 0 ) 37
     ? | l_agg r_agg
     { : s __twin ( __agg_twin_hint lex syms ? l_agg lt rt )
-        ( die_stmt lex ( nurl_str_cat3 ( nurl_str_cat4
+        ( die_pos lex __op_line __op_col ( nurl_str_cat3 ( nurl_str_cat4
         `operator applied to an aggregate operand: left is '` ( llvm_to_nurl lt )
         `', right is '` ( llvm_to_nurl rt ) )
         `' — an option/result/slice/struct value has no arithmetic or ordering; destructure with '??' (or read a field with '. value field') and combine the payload.`
@@ -34620,7 +34624,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : b l_i1 ( seq lt `i1` )
     : b r_i1 ( seq rt `i1` )
     ? & != l_i1 r_i1 & == ( nurl_str_get lv 0 ) 37 == ( nurl_str_get rv 0 ) 37
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes a bool (i1) and a non-bool operand: left is '` lt
         `', right is '` rt )
         `' — NURL has no implicit bool↔int conversion; cast one side ('# i expr')` ) ) }
@@ -34639,7 +34643,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : i __rw ( int_width rt )
     ? & & & > __lw 0 > __rw 0 != __lw __rw
     & == ( nurl_str_get lv 0 ) 37 == ( nurl_str_get rv 0 ) 37
-    { ( die lex ( nurl_str_cat ( nurl_str_cat4
+    { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
         `operator mixes integer operands of different widths: left is '` ( llvm_to_nurl lt )
         `', right is '` ( llvm_to_nurl rt ) )
         `' — NURL has no implicit numeric conversions; widen or truncate one side with '# T expr'` ) ) }
@@ -34678,7 +34682,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
                 : i __rlo - 0 << 1 - __regw 1
                 : i __rhi - << 1 __regw 1
                 ? | < __cv __rlo > __cv __rhi
-                { ( die lex ( nurl_str_cat ( nurl_str_cat4
+                { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
                     `integer literal ` ( nurl_str_int __cv ) ` does not fit the '` ( llvm_to_nurl ? __l_reg lt rt ) )
                     ( nurl_str_cat3 `' operand it is combined with. NURL evaluates the operator at the typed operand's width, and ` ( nurl_str_int __regw )
                     ( nurl_str_cat3 ` bits accept ` ( nurl_str_cat4 ( nurl_str_int __rlo ) `..` ( nurl_str_int __rhi ) ` — the signed range union the unsigned one, since the check does not read the operand's signedness. Widen the typed operand with '# i expr', or use a literal in range.` ) `` ) ) ) ) }
@@ -34694,7 +34698,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     // width clash the int side already rejects; demand the cast.
     ? & & lf rf ! ( seq ( nurl_llty lt ) ( nurl_llty rt ) ) {
         ? & __l_reg __r_reg
-        { ( die lex ( nurl_str_cat ( nurl_str_cat4
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
             `operator mixes float operands of different widths: left is '` ( llvm_to_nurl ( nurl_llty lt ) )
             `', right is '` ( llvm_to_nurl ( nurl_llty rt ) ) )
             `' — NURL has no implicit numeric conversions; widen with '# f expr' (lossless) or narrow with '# f32 expr'` ) ) }
@@ -34716,7 +34720,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     != ( nurl_str_get rv 0 ) 37
     { : i __sa ( nurl_str_to_int rv )
         ? | < __sa 0 >= __sa __lw
-        { ( die lex ( nurl_str_cat ( nurl_str_cat4
+        { ( die_pos lex __op_line __op_col ( nurl_str_cat ( nurl_str_cat4
             `shift amount ` rv ` is out of range for the ` ( llvm_to_nurl lt ) )
             ( nurl_str_cat3 ` operand (0..` ( nurl_str_int - __lw 1 ) `) — an out-of-range shift is LLVM poison (spec §6.1); mask the amount or widen the operand` ) ) ) }
         {}
