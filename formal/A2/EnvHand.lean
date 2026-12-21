@@ -86,7 +86,7 @@ theorem hand_minv {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
     cases hqs : q.shares with
     | true => exact ArcIn.pkg ha hqs
     | false => exact absurd ha.hasArc (by rw [hq.2.2.1 hqs]; simp)
-  have outy := out_part out hτ hwe (Sub.pkg (Sub.refl _)) hvin (by simp [Val.ids]) htok hain
+  have outy := out_part out hτ hwe (Sub.pkg (Sub.refl _)) hvin (by simp [Val.ids]) htok hain hq.flat
   have hy0 : setE (kill .replace false c Γ) c { Ec with live := false, dtor := false } m.nv = none := by
     have hcn : c ≠ m.nv := fun e => by
       have := hi.nvSt c (by rw [hslot]; rfl); rw [e] at this; exact Nat.lt_irrefl _ this

@@ -562,6 +562,7 @@ theorem slot_inp (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
         Or.inl ⟨_, Or.inl ⟨T, hT, ht⟩, lands_rootKind_self _ _⟩⟩) (fun k ht => ⟨_, List.mem_singleton_self _,
         _, Or.inl ⟨T, hT, ht⟩, lands_rootKind_self _ _⟩) hvs (hi.held _ Ea _ T hEa hl hT rfl)
         (hi.shares _ Ea _ T hEa hT rfl rfl) (fun s hs => ?_)
+        (ElemViews.of_flat hw (Ty.ok_flat (hi.tyok hEa) (Ty.sliceFlat_of_owning hown')))
       rw [hs] at hown'; cases hown'
     · obtain ⟨v, hv, _⟩ := hi.bor_val hEa hl (by rw [hm]; rfl) (by rw [hm]; decide)
       have hr := RhsT.copyRoot (F := F) hEa hl hm

@@ -2419,7 +2419,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
           Or.inl ⟨_, Or.inl ⟨_, hslot, Top.pkg ht⟩, Or.inr (Or.inl ⟨rfl, rfl⟩)⟩⟩) (fun k ht => ⟨⟨c, .view⟩, ?_,
           _, Or.inl ⟨_, hslot, Top.pkg ht⟩, Or.inr (Or.inl ⟨rfl, rfl⟩)⟩) hvr hnmE
           (by have := hi.shares c Ec _ _ hc hslot rfl rfl; rw [← SharesOK.undtor_iff, htc] at this; exact this.pkg' hq)
-          (fun s _ => ViewsOK.mono hsub hvr)
+          (fun s _ => ViewsOK.mono hsub hvr) (ElemViews.of_flat hwe hq.flat)
         all_goals simp [envE0, hd, mem_envDeps, ownWriter, Kind.bound]
     · obtain ⟨v, hv, hok⟩ := hi.bor_val hc hlc (by rw [hm]; rfl) (by rw [hm]; decide)
       rw [hslot] at hv; cases hv

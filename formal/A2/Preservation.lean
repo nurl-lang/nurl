@@ -1374,11 +1374,16 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
       have h0 := hi.tyok hy
       rcases hty with h | ⟨f, h⟩ <;> rw [h] at h0
       · exact Ty.ok_prod h0
-      · simp [Ty.ok, Ty.isStruct] at h0; exact h0
+      · simp only [Ty.ok, Ty.isStruct, Bool.and_eq_true] at h0; exact h0.2.1.1
+    have hfl : a.viewsFlat = true ∧ b.viewsFlat = true := by
+      have h0 := hi.tyok hy
+      rcases hty with h | ⟨f, h⟩ <;> rw [h] at h0
+      · exact Ty.ok_prod_flat h0
+      · simp only [Ty.ok, Ty.isStruct, Bool.and_eq_true] at h0; exact ⟨h0.2.1.2, h0.2.2⟩
     have outx := out_part out hτ hwa (Sub.fst (Sub.refl _)) (fun s u h => hvin s u (ViewIn.fst h))
-      (by simp only [ids_pair]; exact List.sublist_append_left _ _) hok.1 (fun u k p h => hain u k p (ArcIn.fst h))
+      (by simp only [ids_pair]; exact List.sublist_append_left _ _) hok.1 (fun u k p h => hain u k p (ArcIn.fst h)) hfl.1
     have outz := out_part out hτ hwb (Sub.snd (Sub.refl _)) (fun s u h => hvin s u (ViewIn.snd h))
-      (by simp only [ids_pair]; exact List.sublist_append_right _ _) hok.2 (fun u k p h => hain u k p (ArcIn.snd h))
+      (by simp only [ids_pair]; exact List.sublist_append_right _ _) hok.2 (fun u k p h => hain u k p (ArcIn.snd h)) hfl.2
     have hvars : ∀ u ∈ (Stmt.unpair y x z s).vars, u < m.nv := hi.nvS
     have hxn : x < (m.set y ⟨true, none⟩).nv := by simpa using hvars x (by simp [Stmt.vars])
     have hzn : z < ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).nv := by

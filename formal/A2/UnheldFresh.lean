@@ -110,7 +110,7 @@ theorem weaker_unheldC {Γ : Ctx} (hw : CtxWF Γ) (hn : NameWF Γ) : Weaker Γ (
 
 /-- **A view with the bit off asks nothing of its source.** -/
 theorem RhsT.view_unheld {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty}
-    (hy : Γ y = some E) (hl : E.live = true) (ht : E.ty = .vec t) (hv : t.holdsView = false) :
+    (hy : Γ y = some E) (hl : E.live = true) (ht : E.ty = .vec t) (hv : t.hasFn = false) :
     RhsT Γ F (.view y) ⟨.slice t, .bor, true, derive y E .view, E.held, false, false, false, false⟩ Γ :=
   RhsT.view hy hl ht hv (fun h => by cases h) (fun h => by cases h)
 

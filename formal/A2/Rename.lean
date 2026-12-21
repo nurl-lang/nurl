@@ -4006,7 +4006,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       (DtorSafe.canon h (allowed_canDo hab hy ht hcan) hds)
       (exprT_ren h hab hi_expr (fun v hv => hvs v (by simp [Rhs.vars, hv]))),
       fun x => (S.popE_subE _ (.vec t)).trans (S.subE_weaker (popE_lift_vec h hab hy ht hrb hos x))⟩
-  | @pair y z Ey Ez Γa1 Γa2 Dy Dz hy hly hpa1 hz hlz hpa2 hzd =>
+  | @pair y z Ey Ez Γa1 Γa2 Dy Dz hy hly hpa1 hz hlz hpa2 hzd hfl =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hpz : S.isPi z = false := hvs z (by simp [Rhs.vars])
     have hc1 := canon_some h hy hpy
@@ -4037,7 +4037,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
         · exact A_out h h1 z hdr.symm
       · exact hout z hdr.symm
     refine ⟨_, RhsT.pair hc1 (by rw [subE_live, liftE_live]; exact hly) hp1 hc2
-      (by rw [subE_live, liftE_live]; exact hlz) hp2 hzd', fun x => ?_⟩
+      (by rw [subE_live, liftE_live]; exact hlz) hp2 hzd' (by rw [hty1', hty2']; exact hfl), fun x => ?_⟩
     refine EntryWeaker.mk' (by rw [subE_ty, liftE_ty x (by simp)]; simp [hty1, hty2]) (by simp [liftE, liftMode])
       (by simp) (by simp [liftE]) (fun h' => by simp [Mode.ownSlot] at h') ?_
     have key : (rds S.ρ Dy ++ ownHeld true Ey.ty S.A) ++ (rds S.ρ Dz ++ ownHeld true Ez.ty S.A) ⊆
@@ -4113,14 +4113,14 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     exact (S.projE_subE h hpy _ b f (fun hft => by
       obtain ⟨hsrc, hhv, hh, _⟩ := hf hft
       exact S.proj_keep h hab hfo hy hl hsrc hhv hh (Ty.undtor_ne_int_of ht))).trans (S.subE_weaker old)
-  | @inl y b Ey Γa1 D hy hly hpa hb =>
+  | @inl y b Ey Γa1 D hy hly hpa hb hfl =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc1 := canon_some h hy hpy
     obtain ⟨D1, hp1, hD1, hD1o⟩ := pushArg_rens h hab hy hpy hpa
     have hty1 := liftE_ty' h hab hy
     have hty1' : (S.subE (S.liftE y Ey)).ty = Ey.ty := by rw [subE_ty, hty1]
     rw [← hty1'] at hp1
-    refine ⟨_, RhsT.inl hc1 (by rw [subE_live, liftE_live]; exact hly) hp1 hb, fun x => ?_⟩
+    refine ⟨_, RhsT.inl hc1 (by rw [subE_live, liftE_live]; exact hly) hp1 hb (by rw [hty1']; exact hfl), fun x => ?_⟩
     refine EntryWeaker.mk' (by rw [subE_ty, liftE_ty x (by simp)]; simp [hty1]) (by simp [liftE, liftMode])
       (by simp) (by simp [liftE]) (fun h' => by simp [Mode.ownSlot] at h') ?_
     have key : rds S.ρ D ++ ownHeld true Ey.ty S.A ⊆
@@ -4130,14 +4130,14 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
         (ownHeld_mono (fun h => by simp [Ty.holdsView, h]) _) hd
     rw [subE_held]
     exact fun d hd => S.flatMap_subD_mono key (hD1o rfl hd)
-  | @inr a y Ey Γa1 D hy hly hpa ha =>
+  | @inr a y Ey Γa1 D hy hly hpa ha hfl =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc1 := canon_some h hy hpy
     obtain ⟨D1, hp1, hD1, hD1o⟩ := pushArg_rens h hab hy hpy hpa
     have hty1 := liftE_ty' h hab hy
     have hty1' : (S.subE (S.liftE y Ey)).ty = Ey.ty := by rw [subE_ty, hty1]
     rw [← hty1'] at hp1
-    refine ⟨_, RhsT.inr hc1 (by rw [subE_live, liftE_live]; exact hly) hp1 ha, fun x => ?_⟩
+    refine ⟨_, RhsT.inr hc1 (by rw [subE_live, liftE_live]; exact hly) hp1 ha (by rw [hty1']; exact hfl), fun x => ?_⟩
     refine EntryWeaker.mk' (by rw [subE_ty, liftE_ty x (by simp)]; simp [hty1]) (by simp [liftE, liftMode])
       (by simp) (by simp [liftE]) (fun h' => by simp [Mode.ownSlot] at h') ?_
     have key : rds S.ρ D ++ ownHeld true Ey.ty S.A ⊆
@@ -9669,11 +9669,11 @@ theorem KeepZ.ren (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y z : Var} {Ey Ez 
     have hrb : Ez.mode ≠ .rootb := by rw [hm]; simp
     exact ⟨[], KeepZ.int (by rw [subE_ty, liftE_ty _ hrb, ht]) (by rw [subE_mode, liftE_mode _ hrb, hm]; rfl),
       fun _ _ hd => by cases hd⟩
-  | @slice s ht hm hn =>
+  | @slice s ht hm hn hsv =>
     obtain ⟨D', hpa, hD, _⟩ := pushArg_rens h hab hz hnpz (PushArg.slice (F := []) (s := s) hm)
     obtain ⟨rfl, hm'⟩ := hpa.slice_inv
     · refine ⟨_, KeepZ.slice (s := s) (by rw [subE_ty, liftE_ty' h hab hz, ht]) hm'
-        (canon_noRoot h hab hy hym hz hn), fun t => ?_⟩
+        (canon_noRoot h hab hy hym hz hn) hsv, fun t => ?_⟩
       have : ownHeld true (.prod t Ez.ty) S.A = S.A := by simp [ownHeld, Ty.holdsView, ht]
       rw [this]; exact hD
   | own hm hzy =>
@@ -10522,7 +10522,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     rw [← hyt'] at tb
     simp only [Stmt.rename, Rhs.kinj_rename]
     exact StmtT.letki (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
-      hyc hysc ha had hHc tb (EndOK.lift h abk hbx he)
+      hyc hysc ha had haf hHc tb (EndOK.lift h abk hbx he)
   | @letks ξ0 Γ Δ F x y z k Ey Ez u sw hks hx hxF hy hys hz hzl hzv hH hb he ih =>
     intro _ hab hw hn hfo hsd hT hvs
     obtain ⟨Ey', hy', hyl, hym, hyo, _, _, _, _⟩ := hys y (by simp)
