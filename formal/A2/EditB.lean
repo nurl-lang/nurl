@@ -1410,7 +1410,8 @@ theorem deep_self_hkeep {m m' : Mem} {o : Var} {T T' : Val} {t : Ty} {c d d' : N
     (hnd : T.ids.Nodup) (hr : Repl (.node t c d es) (.node t c d' es') T T')
     (hw' : WFv (.vec t) (.node t c d' es')) (hhv : t.holdsView = false)
     (hsh' : SharesOK m' (.vec t) (.node t c d' es')) : HKeep m m' ⟨o, .self⟩ := by
-  refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hlan, hw, hv, hnm, hsh⟩ => ?_, fun k p _ hla => ?_, fun k hla => ?_⟩
+  refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hlan, hw, hv, hnm, hsh⟩ => ?_, fun k p _ hla => ?_, fun k hla => ?_,
+    fun s3 d3 H3 hsv hH3 hb3 ⟨c3, es3, hla3, hw3, hvs3⟩ => ?_⟩
   rotate_left
   · -- a share at the top of the tree stays at its top
     obtain ⟨n0, hrn, hl⟩ := hla.root (by intro h; cases h)
@@ -1430,6 +1431,34 @@ theorem deep_self_hkeep {m m' : Mem} {o : Var} {T T' : Val} {t : Ty} {c d d' : N
     · cases h
     · cases h
     · cases h_o
+  · -- AGORA-1408: a buffer of view-holding elements at the top: apart from
+    -- the hole, or holding it, its elements' views as before (the hole
+    -- holds none)
+    obtain ⟨n0, hrn, hl3⟩ := hla3.root (by intro h; cases h)
+    have htop := rootNode_own hT hrn
+    have hN : Val.node s3 c3 d3 es3 = n0 := by
+      rcases hl3 with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩
+      · exact h
+      · cases h
+      · cases h
+      · cases h
+      · cases h_o
+    subst hN
+    rcases hr.top htop with hs | ⟨N', ht', rfl | hr'⟩
+    · obtain ⟨heq, _⟩ := DSH_top_hole (i := c3) (by simp) htop hr hnd hs
+      cases heq; rw [hhv] at hsv; cases hsv
+    · exact ⟨c3, es3, Or.inl ⟨_, Or.inl ⟨T', hT', ht'⟩, Or.inl ⟨rfl, rfl⟩⟩, hw3, hvs3.keep hH3 (BlkLe.of_eq hb3)⟩
+    · rcases hr'.node_shape with ⟨heq, rfl⟩ | ⟨es2', rfl⟩
+      · cases heq; rw [hhv] at hsv; cases hsv
+      · refine ⟨c3, es2', Or.inl ⟨_, Or.inl ⟨T', hT', ht'⟩, Or.inl ⟨rfl, rfl⟩⟩,
+          DSH_repl_wf (fun σ h => h.node_hole hw') hr' hw3, fun s v hin => ?_⟩
+        have hin0 := DSH_viewIn (fun σ h hin' => by
+          have := hin'.holdsView
+          rw [← Ty.holdsView_undtor, h.node_ty] at this
+          simp [Ty.holdsView, hhv] at this) hr' hw3 hin
+        obtain ⟨d0, o0, l0, rfl, ⟨dep, hd, ha⟩ | hsv'⟩ := hvs3 s v hin0
+        · exact ⟨d0, o0, l0, rfl, .inl ⟨dep, hd, hH3 dep hd _ _ _ _ ha⟩⟩
+        · exact ⟨d0, o0, l0, rfl, .inr (by sview_keep hsv')⟩
   obtain ⟨n0, hrn, hla⟩ := hlan.root (by intro h; cases h)
   have htop := rootNode_own hT hrn
   have hN : Val.node t2 c2 d2 es2 = n0 := by
@@ -2423,8 +2452,9 @@ theorem landed_view_iff_self {m : Mem} {r : Var} {n : Val} :
 /-- What a root's view keeps is what its handle keeps: both reach the
     root's own node (`landed_view_iff_self`). -/
 theorem HKeep.view_of_self {m m' : Mem} {r : Var} (h : HKeep m m' ⟨r, .self⟩) : HKeep m m' ⟨r, .view⟩ := by
-  obtain ⟨h1, h2, h3⟩ := h
-  refine ⟨fun c t H hH hb ⟨d, es, hl, hw, hv, hn, hs⟩ => ?_, fun k p hb hl => ?_, fun k hl => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  refine ⟨fun c t H hH hb ⟨d, es, hl, hw, hv, hn, hs⟩ => ?_, fun k p hb hl => ?_, fun k hl => ?_,
+    fun s d H hsv hH hb ⟨c, es, hl, hw, hv⟩ => ?_⟩
   · obtain ⟨d', es', hl', hw', hv', hn', hs'⟩ := h1 c t H hH hb ⟨d, es, landed_view_iff_self.mp hl, hw, hv, hn, hs⟩
     exact ⟨d', es', landed_view_iff_self.mpr hl', hw', hv', hn', hs'⟩
   · have hl0 : ArcLanded m ⟨r, .self⟩ (Val.share k p) := by
@@ -2437,6 +2467,8 @@ theorem HKeep.view_of_self {m m' : Mem} {r : Var} (h : HKeep m m' ⟨r, .self⟩
   · obtain ⟨n1, hr1, hla1⟩ := hl
     obtain ⟨n0, hr, hla⟩ := h3 k ⟨n1, hr1, lands_view_iff_self.mp hla1⟩
     exact ⟨n0, hr, lands_view_iff_self.mpr hla⟩
+  · obtain ⟨c', es', hl', hw', hv'⟩ := h4 s d H hsv hH hb ⟨c, es, landed_view_iff_self.mp hl, hw, hv⟩
+    exact ⟨c', es', landed_view_iff_self.mpr hl', hw', hv'⟩
 
 /-- **A view of a `Vec` root's own buffer stays valid through a change
     strictly inside the root's elements** (`.dropIn`): the root's node keeps

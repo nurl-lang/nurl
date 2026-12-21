@@ -274,7 +274,7 @@ end
 theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : Ty} {d o l : Nat}
     {sw bf : Bool}
     (hi : MInv m Γ) (hx : Γ x = some E) (hm : E.mode = .own) (hl : E.live = true) (hdb : E.dbind = false)
-    (hT : m.st x = some ⟨true, some T⟩) (hu : (Ty.slice u).ok = true)
+    (hT : m.st x = some ⟨true, some T⟩) (hu : (Ty.slice u).ok = true) (huv : u.holdsView = false)
     (hv : (∃ c es, Sub (.node u c d es) T ∧ o + l ≤ es.length ∧ WFv (.vec u) (.node u c d es)) ∨
       SViewAt m d o l u ∨
       -- AGORA-1180: or of memory in a payload `T` reaches through its shares
@@ -345,7 +345,9 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
   · by_cases hvx : v = x
     · subst v; rw [hΓ'x] at hv; cases hv
       refine ⟨⟨true, some (Val.kpair sw T (.view d o l))⟩, by simp , ?_, ?_⟩
-      · simp only [Entry.selfAt_ty]; cases sw <;> simp [Ty.kprod, Ty.ok, hok] <;> simpa [Ty.ok] using hu
+      · have hEf : E.ty.viewsFlat = true := Ty.ok_flat hok (Ty.sliceFlat_of_owning hown)
+        simp only [Entry.selfAt_ty]; cases sw <;> simp [Ty.kprod, Ty.ok, hok, hEf, Ty.viewsFlat, huv] <;>
+          simpa [Ty.ok] using hu
       refine ⟨by simp [hm, Mode.ownSlot], fun _ => ⟨by cases sw <;> rfl, fun T0 h => ?_, fun _ => ?_⟩,
         fun h => by simp [hm, Mode.ownSlot] at h⟩
       · cases h; exact (hwf T rfl).kpair
@@ -569,7 +571,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
       MInv (m1.set x ⟨o, some v⟩) (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
   obtain ⟨Ey', hy', hyl, hym, hyo, hyd, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
-  obtain ⟨hzt, hzm, _, _, _, _, hzp, hzk⟩ := hzv
+  obtain ⟨hzt, hzm, _, _, _, hzuv, hzp, hzk⟩ := hzv
   have hyt : Ey.ty ≠ .int := fun h => by rw [h] at hyo; simp [Ty.owning] at hyo
   have hzy : z ≠ y := fun h => by rw [h, hy] at hz; cases hz; rw [hym] at hzm; cases hzm
   obtain ⟨sly, hsly, _, hsoy⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
@@ -693,7 +695,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
           rcases hkf.1 with rfl | ⟨rfl, _⟩
           · exact hi.wf.root_ne hx h0 hl hn hdp
           · simp at hl
-  have hw := hk.wrapSelf (sw := sw) (bf := !Ey.ty.holdsView) (E := keepE Ey Ey.ty []) (T := T) (by simp [setE]) rfl rfl (by simp [keepE, hdv]) (by simp) hu hv' hpf hnxK
+  have hw := hk.wrapSelf (sw := sw) (bf := !Ey.ty.holdsView) (E := keepE Ey Ey.ty []) (T := T) (by simp [setE]) rfl rfl (by simp [keepE, hdv]) (by simp) hu hzuv hv' hpf hnxK
   simp only [setE_setE_same, Mem.set_set] at hw
   rw [show (keepE Ey Ey.ty []).ty = Ey.ty from rfl, keepE_self hdv] at hw
   -- every other view of `y` re-rooted at `x`

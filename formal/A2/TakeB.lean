@@ -301,7 +301,7 @@ theorem takeB_viewsOK {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     name it holds (the node's `NamesIn`, `HrefAt`). -/
 theorem takeBV_out {m1 : Mem} {Γ1 : Ctx} {Ex : Entry} {t : Ty} {e : Val}
     (hn1 : NameOK Γ1 Ex) (hwf1 : ∀ r ∈ roots Ex.held, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true)
-    (htok : t.ok = true) (hw : WFv t e) (hhv : t.holdsView = true)
+    (htok : t.ok = true) (htf : t.viewsFlat = true) (hw : WFv t e) (hhv : t.holdsView = true)
     (hvs : ViewsOK m1 t e Ex.held) (hnm : NamesIn e Ex.held)
     (hnd : e.ids.Nodup) (hal : ∀ i ∈ e.ids, m1.alloc i = true ∧ i < m1.nid)
     (hdisj : ∀ x U, OwnedAt m1 x U → ∀ i ∈ e.ids, i ∉ U.ids) (hsf : SelfFree e)
@@ -328,7 +328,8 @@ theorem takeBV_out {m1 : Mem} {Γ1 : Ctx} {Ex : Entry} {t : Ty} {e : Val}
           exact hpv hc i o' l' hv
         obtain ⟨d', o', l', heq, hvo⟩ := hvs s _ ViewIn.here
         cases heq
-        exact ValOK.of_viewOr hvo
+        exact ValOK.of_viewOr (hvo.imp_left fun h =>
+          ⟨h, ElemViews.of_noView (by simpa [Ty.viewsFlat] using htf)⟩)
     | _ => simp [Ty.owning] at ho
   | true =>
     rw [compE_ownView ho hhv] at hnames hwfc ⊢

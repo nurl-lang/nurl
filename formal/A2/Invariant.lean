@@ -750,7 +750,8 @@ def PkgsOK (T : Val) : Prop :=
     against `H`, as a borrowed `Vec`'s are (`HrefAt`). Elements that hold no
     views ask nothing (`ElemViews.of_noView`). -/
 def ElemViews (m : Mem) (P : List Dep) (d : Nat) (t : Ty) (H : List Dep) : Prop :=
-  t.holdsView = true → ∃ dep ∈ P, ∃ c es, Landed m dep (.node t c d es) ∧ ViewsOK m (.vec t) (.node t c d es) H
+  t.holdsView = true → ∃ dep ∈ P, ∃ c es, Landed m dep (.node t c d es) ∧ WFv (.vec t) (.node t c d es) ∧
+    ViewsOK m (.vec t) (.node t c d es) H
 
 theorem ElemViews.of_noView {m : Mem} {P : List Dep} {d : Nat} {t : Ty} {H : List Dep}
     (ht : t.holdsView = false) : ElemViews m P d t H :=
@@ -2841,6 +2842,8 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
   | letki {Γ Δ : Ctx} {F : List Var} {x y : Var} {s : Stmt} {Ey : Entry} {a : Ty} {b : Bool}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
       (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false)
+      -- (AGORA-1408: the other variant is flat, `RhsT.inl`)
+      (haf : a.sliceFlat = true)
       (hH : KeepH Γ [y] Ey.held)
       (hb : StmtT P (ξ.under x) (keepCtx [y] x Γ Ey (Ty.ksum b Ey.ty a) []) F s Δ) (he : EndOK Δ x) :
       StmtT P ξ Γ F (.letv x (Rhs.kinj b y a) s) (exitScope x Δ)

@@ -10453,7 +10453,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     simp only [Stmt.rename, Rhs.kpair_rename]
     exact StmtT.letk (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
       hyc hysc hzc hzlc hzk' hHc hswc tb (EndOK.lift h abk hbx he)
-  | @letki ξ0 Γ Δ F x y k Ey a b hks hx hxF hy hys ha had hH hb he ih =>
+  | @letki ξ0 Γ Δ F x y k Ey a b hks hx hxF hy hys ha had haf hH hb he ih =>
     intro _ hab hw hn hfo hsd hT hvs
     obtain ⟨Ey', hy', hyl, hym, hyo, hyd, _, _, _⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'

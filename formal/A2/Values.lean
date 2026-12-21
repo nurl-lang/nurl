@@ -188,7 +188,7 @@ theorem MInv.slice_node {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       have hda : DataAt m d (.node t c d es) := hin.dataAt rfl
       -- (AGORA-1408: the node the elements' views are stated of is this one)
       have hev : t.holdsView = true → ViewsOK m (.vec t) (.node t c d es) E.held := fun hvw => by
-        obtain ⟨_, _, c', es', hla', hvs⟩ := he hvw
+        obtain ⟨_, _, c', es', hla', _, hvs⟩ := he hvw
         have heq := dataAt_unique hi.heap (hla'.inMem.dataAt rfl) hda
         cases heq
         exact hvs

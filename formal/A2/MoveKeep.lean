@@ -178,9 +178,11 @@ theorem MovedInto.valOK {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : M
   | href hx =>
     obtain ⟨dep, hd, ha⟩ := hx
     exact .href ⟨_, mem_rootToL_of hd, h.hrefAt ha⟩
-  | view hx =>
+  | view hx he =>
     obtain ⟨dep, hd, ha⟩ := hx
-    exact .view ⟨_, mem_rootToL_of hd, h.viewAt ha⟩
+    refine .view ⟨_, mem_rootToL_of hd, h.viewAt ha⟩ (fun hv => ?_)
+    obtain ⟨dep, hd, c, es, hla, hwn, hvs⟩ := he hv
+    exact ⟨_, mem_rootToL_of hd, c, es, h.landed hla, hwn, h.viewsOK hvs⟩
   | sview hs => exact .sview (hs.of_blk h.blk)
   | pair _ _ iha ihb => rw [rootToL_append] at iha ihb; exact .pair iha ihb
   | inl _ ih => rw [rootToL_append] at ih; exact .inl ih
@@ -1062,9 +1064,9 @@ theorem KeepZ.root_ne {y z : Var} {Ez : Entry} {H : List Dep} (h : KeepZ y z Ez 
     ∀ d ∈ H, d.root ≠ y := fun d hd => by
   cases h with
   | int => cases hd
-  | slice ht hm hn =>
+  | slice ht hm hn hsv =>
     have hzo : Ez.mode.ownSlot = false := by rcases hm with hm | hm <;> rw [hm] <;> rfl
-    obtain ⟨_, ⟨hr, _⟩ | ⟨e, he, hr⟩⟩ := (KeepZ.slice ht hm hn).cases_mem hzo hd
+    obtain ⟨_, ⟨hr, _⟩ | ⟨e, he, hr⟩⟩ := (KeepZ.slice ht hm hn hsv).cases_mem hzo hd
     · rw [hr]; exact hzy
     · rw [← hr]; exact hn e he
 
@@ -1101,12 +1103,13 @@ theorem RhsT.keepPair0 {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H 
   | int ht hm =>
     refine ⟨_, ?_, hK1⟩
     have h := RhsT.pair (F := F) hy hyl hmv hz1 hzl (by rw [ht]; exact PushArg.int)
-      (fun h => by rw [hm] at h; cases h)
+      (fun h => by rw [hm] at h; cases h) ⟨Ty.sliceFlat_of_owning hyo, by rw [ht]; rfl⟩
     simpa [keepE, ht] using h
-  | slice ht hm _ =>
+  | slice ht hm _ hsv =>
     refine ⟨_, ?_, hK1⟩
     have h := RhsT.pair (F := F) hy hyl hmv hz1 hzl (by rw [ht]; exact PushArg.slice hm)
       (fun h => by rcases hm with hm | hm <;> rw [hm] at h <;> cases h)
+      ⟨Ty.sliceFlat_of_owning hyo, by rw [ht]; simpa [Ty.sliceFlat] using hsv⟩
     simpa [keepE] using h
   | own hzm _ =>
     obtain ⟨Ez', hz', _, _, hzo, hzF, hzend, _, hzof⟩ := hys z (by simp)
@@ -1119,6 +1122,7 @@ theorem RhsT.keepPair0 {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H 
       (fun _ hr => by
         obtain ⟨d, hd, hdr⟩ := List.mem_map.mp hr
         exact ((hH.2 d (List.mem_append_left _ hd)).1 z (by simp)).1 hdr)
+      ⟨Ty.sliceFlat_of_owning hyo, Ty.sliceFlat_of_owning hzo⟩
     simpa [keepE] using h
 
 /-- AGORA-1177: ... and the literal with the owner second (`SwapOK`), behind
@@ -1142,12 +1146,13 @@ theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H :
   | int ht hm =>
     refine ⟨_, ?_, hK1⟩
     have h := RhsT.pair (F := F) hz hzl (by rw [ht]; exact PushArg.int) hy hyl hmv (fun _ h => by simp [roots] at h)
+      ⟨by rw [ht]; rfl, Ty.sliceFlat_of_owning hyo⟩
     simpa [keepE, ht, hEh] using h
-  | slice ht hm _ =>
+  | slice ht hm _ hsv =>
     refine ⟨_, ?_, hK1⟩
     have h := RhsT.pair (F := F) hz hzl (by rw [ht]; exact PushArg.slice hm) hy hyl hmv (fun _ hr => by
       obtain ⟨d, hd, hdr⟩ := List.mem_map.mp hr
-      exact hHy d hd hdr)
+      exact hHy d hd hdr) ⟨by rw [ht]; simpa [Ty.sliceFlat] using hsv, Ty.sliceFlat_of_owning hyo⟩
     simpa [keepE, hEh] using h
 
 theorem Sub.of_int {n : Nat} {v : Val} (h : Sub v (.int n)) : v = .int n := by
@@ -1186,7 +1191,8 @@ theorem KillCtx.heldUp {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {E : 
 /-- AGORA-1180: what an enum literal of `y` types as, `y` moved in: the
     context it leaves kills what views `y` (`KillCtx`). -/
 theorem RhsT.keepInj {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {a : Ty} {b : Bool}
-    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false) :
+    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false)
+    (haf : a.sliceFlat = true) :
     ∃ K, RhsT Γ F (Rhs.kinj b y a) (keepE Ey (Ty.ksum b Ey.ty a) []) K ∧ KillCtx Γ K [y] := by
   obtain ⟨Ey', hy', hyl, hym, hyo, hyd, hyF, hyend, _, hyof⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
@@ -1197,10 +1203,10 @@ theorem RhsT.keepInj {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {a : Ty} {
   have hdv : (Ty.ksum b Ey.ty a).dtorViews = false :=
     Ty.dtorViews_of_holdsDtor (by cases b <;> simp [Ty.ksum, Ty.holdsDtor, hyd, had])
   cases b
-  · have h := RhsT.inl (F := F) hy hyl hmv ha
+  · have h := RhsT.inl (F := F) hy hyl hmv ha ⟨Ty.sliceFlat_of_owning hyo, haf⟩
     simp only [Ty.ksum_false] at hdv
     simpa [keepE, hdv] using h
-  · have h := RhsT.inr (F := F) hy hyl hmv ha
+  · have h := RhsT.inr (F := F) hy hyl hmv ha ⟨Ty.sliceFlat_of_owning hyo, haf⟩
     simp only [Ty.ksum_true] at hdv
     simpa [keepE, hdv] using h
 
@@ -1211,10 +1217,10 @@ theorem MInv.keepStepInj {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y : Var} {Ey 
     {v : Val} {o : Bool}
     (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.kinj b y a).vars, w ∉ F → NoHeld Γ w)
     (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false)
-    (hH : KeepH Γ [y] Ey.held)
+    (haf : a.sliceFlat = true) (hH : KeepH Γ [y] Ey.held)
     (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (Rhs.kinj b y a) (.ok v o m1)) :
     MInv (m1.set x ⟨o, some v⟩) (keepCtx [y] x Γ Ey (Ty.ksum b Ey.ty a) []) := by
-  obtain ⟨K, hr, hK⟩ := RhsT.keepInj (b := b) hy hys ha had
+  obtain ⟨K, hr, hK⟩ := RhsT.keepInj (b := b) hy hys ha had haf
   obtain ⟨post, out⟩ := rhs_pres hi hanch hr he hno
   obtain ⟨Ey', hy', hyl, hym, _, hyd, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'

@@ -619,7 +619,7 @@ theorem takeBV_pres {m : Mem} {Γ : Ctx} {F V : List Var} (hi : MInv m Γ) (hanc
       (fun r hr => hinv.wf x Ex hx1 hl (Or.inl hnint) r (by
         obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hr
         exact List.mem_map_of_mem (show dd ∈ Ex.vdeps by unfold Entry.vdeps; exact List.mem_append_right _ hdd)))
-      htok hw hhv (takeB_viewsOK hi hanch hx hl hnint hT0 hoF hem hsube hvs0 (hV dep hdm).2.2 hsfT)
+      htok (Ty.ok_vec_flat (by have h := hi.tyok hx; rw [hty] at h; exact h)) hw hhv (takeB_viewsOK hi hanch hx hl hnint hT0 hoF hem hsube hvs0 (hV dep hdm).2.2 hsfT)
       (fun cc hcc => hns0 cc (names_elem hem cc hcc)) hnde
       (fun j hj => hi.heap.alloc _ _ hT0 j (hsube.ids j hj))
       (fun w U hU j hj hjU => ?_) (hsfT.sub hsube)
@@ -3897,7 +3897,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hi.rootbLive post.rel.rootb
       exact ⟨keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H, StmtT.scope ⟨keepE Ey (Ty.kprod sw Ey.ty Ez.ty) H, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
         hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
-  | @letki ξ Γ Δ F x y k Ey a b hsrc hx hxF hy hys ha had hH hs hpx _ =>
+  | @letki ξ Γ Δ F x y k Ey a b hsrc hx hxF hy hys ha had haf hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     -- (`Rhs.kinj b y a` is stuck on `b`: no step of an undefined owner's
     -- binding, `Step.letvU`, is ruled out before it is named)
@@ -3908,14 +3908,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     | letvU _ => cases b <;> cases hrr
     | letv hmx he =>
       subst hrr
-      obtain ⟨K, hr, hK⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
+      obtain ⟨K, hr, hK⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had haf
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       simp only [Rhs.kinj_bindE] at hinv hkeep hZ
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
       have hno : ∀ w ∈ (Rhs.kinj b y a).vars, w ∉ F → NoHeld Γ w :=
         fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
-      have hmk := MInv.keepStepInj hi.toMInv hanch hno hy hys ha had hH hx
+      have hmk := MInv.keepStepInj hi.toMInv hanch hno hy hys ha had haf hH hx
         (hi.nvS x (by simp [Stmt.vars])) he
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
       have hsh := SameShape.keep (tz := Ty.ksum b Ey.ty a) (H := []) (Ey := Ey) hK (hys.owners.not_mem hx)

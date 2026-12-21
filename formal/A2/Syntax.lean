@@ -692,15 +692,15 @@ theorem Ty.Lends.ne_dtor {τ t : Ty} (h : τ.Lends t) (f : Nat) (u : Ty) : τ �
 /-- AGORA-1408: the views a value of this type stores are all of elements
     that hold no views (a raw string, a slice of numbers): one level, so a
     slice of them, read element by element, lends views whose own elements
-    need no dependency. A closure's environment is opaque to the type, so a
-    closure type is flat only where its class says it holds no views. -/
+    need no dependency. A closure's environment is flat whatever its class
+    (`Cross.Fits`), so a closure type is flat. -/
 def Ty.viewsFlat : Ty → Bool
   | .int => true
   | .vec t => t.viewsFlat
   | .slice t => !t.holdsView
   | .prod a b => a.viewsFlat && b.viewsFlat
   | .sum a b => a.viewsFlat && b.viewsFlat
-  | .fn _ q => !q.views
+  | .fn _ _ => true
   | .arc _ => true
   | .lk t => t.viewsFlat
   | .cell t => t.viewsFlat
@@ -723,7 +723,7 @@ theorem Ty.viewsFlat_of_noView : ∀ {t : Ty}, t.holdsView = false → t.viewsFl
   | .sum a b, h => by
     simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
     simp [Ty.viewsFlat, Ty.viewsFlat_of_noView h.1, Ty.viewsFlat_of_noView h.2]
-  | .fn _ q, h => by simpa [Ty.viewsFlat, Ty.holdsView] using h
+  | .fn _ _, _ => rfl
   | .arc _, _ => rfl
   | .lk t, h => Ty.viewsFlat_of_noView (t := t) h
   | .cell t, h => Ty.viewsFlat_of_noView (t := t) h
@@ -781,7 +781,7 @@ def Ty.ok : Ty → Bool
   -- holds the share, and the environment of a closure that does not drop
   -- holds none, 3c, 3d)
   | .vec t => t.ok && (t.dtorFree || t.dnest) && t.viewsFlat
-  | .slice t => t.ok && t.viewsFlat
+  | .slice t => t.ok && t.viewsFlat && !t.hasFn
   | .prod a b => a.ok && b.ok && a.viewsFlat && b.viewsFlat
   | .sum a b => a.ok && b.ok && a.viewsFlat && b.viewsFlat
   | .fn _ _ => true
@@ -899,7 +899,12 @@ theorem Ty.ok_prod_flat {a b : Ty} (h : (Ty.prod a b).ok = true) : a.viewsFlat =
 theorem Ty.ok_sum_flat {a b : Ty} (h : (Ty.sum a b).ok = true) : a.viewsFlat = true ∧ b.viewsFlat = true := by
   simp only [Ty.ok, Bool.and_eq_true] at h; exact ⟨h.1.2, h.2⟩
 theorem Ty.ok_slice {t : Ty} (h : (Ty.slice t).ok = true) : t.ok = true ∧ t.viewsFlat = true := by
-  simp only [Ty.ok, Bool.and_eq_true] at h; exact h
+  simp only [Ty.ok, Bool.and_eq_true] at h; exact h.1
+/-- AGORA-1408: a slice's elements hold no closure that captures by name
+    (what its elements hold is held through what the slice holds, which
+    names no binding). -/
+theorem Ty.ok_slice_noFn {t : Ty} (h : (Ty.slice t).ok = true) : t.hasFn = false := by
+  simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.2
 /-- AGORA-1179: the views an `Arc` payload of type `t` may hold: none, or,
     of a type that holds no closure and no destructor value, its own. -/
 def Ty.PayViews (t : Ty) : Prop := t.hasFn = false ∧ (t.holdsView = false ∨ t.dtorFree = true)
@@ -927,29 +932,6 @@ theorem Ty.noFn_of_noView {t : Ty} (h : t.holdsView = false) : t.hasFn = false :
     simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
     simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
   | _ => rfl
-
-/-- AGORA-1408: a flat type holds no closure that captures by name: the
-    closures it holds hold no views (`Ty.viewsFlat`), so none is `any`. -/
-theorem Ty.noFn_of_flat : ∀ {t : Ty}, t.viewsFlat = true → t.hasFn = false
-  | .int, _ => rfl
-  | .vec t, h => Ty.noFn_of_flat (t := t) h
-  | .slice t, h => by
-    simp only [Ty.viewsFlat, Bool.not_eq_true'] at h; exact Ty.noFn_of_noView (t := t) h
-  | .prod a b, h => by
-    simp only [Ty.viewsFlat, Bool.and_eq_true] at h
-    simp only [Ty.hasFn, Ty.noFn_of_flat h.1, Ty.noFn_of_flat h.2, Bool.or_self]
-  | .sum a b, h => by
-    simp only [Ty.viewsFlat, Bool.and_eq_true] at h
-    simp only [Ty.hasFn, Ty.noFn_of_flat h.1, Ty.noFn_of_flat h.2, Bool.or_self]
-  | .fn _ q, h => by cases q <;> simp_all [Ty.viewsFlat, Ty.hasFn]
-  | .arc _, _ => rfl
-  | .lk t, h => Ty.noFn_of_flat (t := t) h
-  | .cell t, h => Ty.noFn_of_flat (t := t) h
-  | .dtor _ t, h => Ty.noFn_of_flat (t := t) h
-  | .rguard t, h => Ty.noFn_of_flat (t := t) h
-  | .mus a b, h => Ty.noFn_of_noView (t := .mus a b) (by simpa [Ty.viewsFlat, Ty.holdsView] using h)
-  | .mup a b, h => Ty.noFn_of_noView (t := .mup a b) (by simpa [Ty.viewsFlat, Ty.holdsView] using h)
-  | .rv, _ => rfl
 
 theorem Ty.PayViews.of_noView {t : Ty} (h : t.holdsView = false) : t.PayViews :=
   ⟨Ty.noFn_of_noView h, Or.inl h⟩
@@ -1151,6 +1133,52 @@ theorem Ty.ok_of_nest {n : Nat} {u : Ty} (h : (Ty.nest n u).ok = true) : u.ok = 
   induction n with
   | zero => exact h
   | succ n ih => exact ih (Ty.ok_vec_elem h)
+/-- AGORA-1408: a well-formed type is flat, but for a slice itself: a slice
+    whose elements hold views is a binding's own type, never a part of
+    another value (`Ty.ok` asks each part to be flat). -/
+theorem Ty.ok_viewsFlat : ∀ {t : Ty}, t.ok = true → (∀ s, t ≠ .slice s) → t.viewsFlat = true
+  | .int, _, _ => rfl
+  | .vec _, h, _ => by simpa [Ty.viewsFlat] using Ty.ok_vec_flat h
+  | .slice s, _, hn => absurd rfl (hn s)
+  | .prod _ _, h, _ => by
+    have := Ty.ok_prod_flat h; simp [Ty.viewsFlat, this.1, this.2]
+  | .sum _ _, h, _ => by
+    have := Ty.ok_sum_flat h; simp [Ty.viewsFlat, this.1, this.2]
+  | .fn _ _, _, _ => rfl
+  | .arc _, _, _ => rfl
+  | .lk t, h, _ => by
+    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView (Ty.ok_lk h).2
+  | .cell t, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView h.1.1.2
+  | .dtor _ t, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp only [Ty.viewsFlat]
+    refine Ty.ok_viewsFlat h.2 (fun s hs => ?_)
+    have := h.1; rw [hs] at this; simp [Ty.isStruct] at this
+  | .rguard u, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView h.1.1.1.2
+  | .mus a b, h, _ => by
+    have hp : (Ty.mus a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
+    exact Ty.viewsFlat_of_plainR hp
+  | .mup a b, h, _ => by
+    have hp : (Ty.mup a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
+    exact Ty.viewsFlat_of_plainR hp
+  | .rv, h, _ => by simp [Ty.ok] at h
+
+/-- AGORA-1408: a type that is no slice of view-holding elements, the one
+    well-formed type that is not flat (`Ty.ok_viewsFlat`): what a struct or
+    enum literal asks of its fields. -/
+def Ty.sliceFlat : Ty → Bool
+  | .slice s => !s.holdsView
+  | _ => true
+
+theorem Ty.ok_flat {t : Ty} (h : t.ok = true) (hs : t.sliceFlat = true) : t.viewsFlat = true := by
+  cases t with
+  | slice s => simpa [Ty.sliceFlat, Ty.viewsFlat] using hs
+  | _ => exact Ty.ok_viewsFlat h (fun _ h => nomatch h)
+
 /-- A nest of `Vec`s around a well-formed destructor type is well formed. -/
 theorem Ty.ok_nest {n f : Nat} {u : Ty} (h : (Ty.dtor f u).ok = true) (hf : u.viewsFlat = true) :
     (Ty.nest n (.dtor f u)).ok = true := by
@@ -1207,6 +1235,10 @@ def Ty.owning : Ty → Bool
   | .mup _ _ => true
   | .rv => true
   | _ => false
+
+/-- An owning type is no slice. -/
+theorem Ty.sliceFlat_of_owning {t : Ty} (h : t.owning = true) : t.sliceFlat = true := by
+  cases t <;> simp_all [Ty.owning, Ty.sliceFlat]
 
 theorem Ty.owning_of_isStruct {t : Ty} (h : t.isStruct = true) : t.owning = true := by
   cases t <;> simp_all [Ty.isStruct, Ty.owning]
@@ -1426,13 +1458,20 @@ def Cross.Fits (q : Cross) (te : Ty) (cs : List (Var × PMode × Ty)) : Prop :=
   (q.views = false → te.hasGuard = false) ∧
   -- AGORA-1319: a `lent` package's environment owns nothing, and it
   -- captures nothing by name
-  (q = .lent → te.lentEnv = true ∧ cs = [])
+  (q = .lent → te.lentEnv = true ∧ cs = []) ∧
+  -- AGORA-1408: what the environment views is of elements that hold no
+  -- views, so a closure stays flat (`Ty.viewsFlat`) wherever it is held
+  te.viewsFlat = true
 
 /-- What fits reads of the captures is whether there are any, not their names. -/
 theorem Cross.Fits.map {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : q.Fits te cs)
     (f : Var × PMode × Ty → Var × PMode × Ty) : q.Fits te (cs.map f) :=
   ⟨fun hq => ⟨(h.1 hq).1, by rw [(h.1 hq).2]; rfl⟩, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1,
-    fun hl => ⟨(h.2.2.2.2.2 hl).1, by rw [(h.2.2.2.2.2 hl).2]; rfl⟩⟩
+    fun hl => ⟨(h.2.2.2.2.2.1 hl).1, by rw [(h.2.2.2.2.2.1 hl).2]; rfl⟩, h.2.2.2.2.2.2⟩
+
+/-- AGORA-1408: a package's environment is flat. -/
+theorem Cross.Fits.flat {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : q.Fits te cs) :
+    te.viewsFlat = true := h.2.2.2.2.2.2
 
 /-- Agora #837: the environment of a package of a class that crosses holds
     no read guard. -/
@@ -1441,16 +1480,16 @@ theorem Cross.Fits.guard {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} 
 
 /-- AGORA-1319: a `lent` package's environment owns nothing. -/
 theorem Cross.Fits.lent {te : Ty} {cs : List (Var × PMode × Ty)} (h : Cross.lent.Fits te cs) :
-    te.lentEnv = true := (h.2.2.2.2.2 rfl).1
+    te.lentEnv = true := (h.2.2.2.2.2.1 rfl).1
 
 /-- AGORA-1319: ... and captures nothing by name. -/
 theorem Cross.Fits.lent_cs {te : Ty} {cs : List (Var × PMode × Ty)} (h : Cross.lent.Fits te cs) :
-    cs = [] := (h.2.2.2.2.2 rfl).2
+    cs = [] := (h.2.2.2.2.2.1 rfl).2
 
-theorem Cross.fits_any (te : Ty) (cs : List (Var × PMode × Ty)) (hd : te.holdsDtor = false) :
-    Cross.any.Fits te cs :=
+theorem Cross.fits_any (te : Ty) (cs : List (Var × PMode × Ty)) (hd : te.holdsDtor = false)
+    (hf : te.viewsFlat = true) : Cross.any.Fits te cs :=
   ⟨fun h => absurd h (by decide), fun h => absurd h (by decide), fun h => absurd h (by decide), fun _ => hd,
-    fun h => absurd h (by decide), fun h => absurd h (by decide)⟩
+    fun h => absurd h (by decide), fun h => absurd h (by decide), hf⟩
 
 /-- A3.5b's order on classes, by what an environment may hold: `bare`, `sync`,
     `send`, `any`, each holding more than the one before.  (`dropd`'s rank is
@@ -1519,7 +1558,7 @@ theorem Cross.Fits.mono {q q' : Cross} {te : Ty} {cs : List (Var × PMode × Ty)
   ⟨fun hv => h.1 (hle.views hv), fun hc => h.2.1 (hle.cells hc), fun hs => h.2.2.1 (hle.shares hs),
     fun hd => h.2.2.2.1 (by rw [Cross.drops_eq_of_tag hle.2]; exact hd),
     fun hv => h.2.2.2.2.1 (hle.views hv),
-    fun hl => h.2.2.2.2.2 ((hle.lent_eq (.inr hl)).trans hl)⟩
+    fun hl => h.2.2.2.2.2.1 ((hle.lent_eq (.inr hl)).trans hl), h.2.2.2.2.2.2⟩
 
 /-- A3.4: an `Atomic`'s operations (`stdlib/std/atomic.nu`), each one
     `nurl_atomic_i64_*` (`__ATOMIC_SEQ_CST`) on the word. -/

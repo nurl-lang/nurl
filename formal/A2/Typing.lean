@@ -1601,7 +1601,10 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       Γ y = some E → E.live = true → E.ty = .vec (.vec s) → E.mode = .own →
       RhsT Γ F (.at y (.lit n)) ⟨.vec s, .bor, true, [⟨y, .innerAt n⟩], E.held, false, false, false, false⟩ Γ
   | view {y : Var} {E : Entry} {t : Ty} {f h : Bool} :
-      Γ y = some E → E.live = true → E.ty = .vec t → t.holdsView = false →
+      Γ y = some E → E.live = true → E.ty = .vec t →
+      -- (AGORA-1408: its elements may hold views, held as the `Vec` holds
+      -- them, `ElemViews`; a closure among them captures nothing by name)
+      t.hasFn = false →
       -- (A3.1's slices of shares: its elements may be shares, lent as
       -- `vec_at` lends them)
       -- Agora #916: the view may be fresh if `y` is an owner or an `inout`
@@ -1637,6 +1640,8 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty Dy Γ1 →
       Γ1 z = some Ez → Ez.live = true → PushArg Γ1 F z Ez Ez.ty Dz Γ2 →
       (Ez.mode.ownSlot = true → z ∉ roots Dy) →
+      -- (AGORA-1408: a field is of a flat type, `Ty.ok_flat`)
+      Ey.ty.sliceFlat = true ∧ Ez.ty.sliceFlat = true →
       RhsT Γ F (.pair y z) ⟨.prod Ey.ty Ez.ty, .own, true, [], Dy ++ Dz, false, false, false, false⟩ Γ2
   -- (AGORA-909: a field read of the frame's own memory may be fresh, as an
   -- element borrow (`RhsT.at`) may, and held-fresh, as a view (`RhsT.view`)
@@ -1660,9 +1665,12 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       RhsT Γ F (.snd y) { projE y E b with fresh := f, heldFresh := f } Γ
   | inl {y : Var} {b : Ty} {Ey : Entry} {Γ1 : Ctx} {D : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty D Γ1 → b.ok = true →
+      -- (AGORA-1408: a payload is of a flat type, `Ty.ok_flat`)
+      Ey.ty.sliceFlat = true ∧ b.sliceFlat = true →
       RhsT Γ F (.inl y b) ⟨.sum Ey.ty b, .own, true, [], D, false, false, false, false⟩ Γ1
   | inr {a : Ty} {y : Var} {Ey : Entry} {Γ1 : Ctx} {D : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty D Γ1 → a.ok = true →
+      Ey.ty.sliceFlat = true ∧ a.sliceFlat = true →
       RhsT Γ F (.inr a y) ⟨.sum a Ey.ty, .own, true, [], D, false, false, false, false⟩ Γ1
   -- (A2-drop.3a: a payload of a destructor enum is lent through the type,
   -- as a field of a destructor struct is; the destructor stays with the
@@ -2537,7 +2545,9 @@ theorem Entry.arcTo_vdeps (y x : Var) (E : Entry) : (E.arcTo y x).vdeps = E.vdep
 inductive KeepZ (y z : Var) (Ez : Entry) : List Dep → List Var → Prop
   | int : Ez.ty = .int → Ez.mode = .bor → KeepZ y z Ez [] []
   | slice {s : Ty} : Ez.ty = .slice s → (Ez.mode = .bor ∨ Ez.mode = .rootb) →
-      (∀ d ∈ Ez.vdeps, d.root ≠ y) → KeepZ y z Ez (derive z Ez .self ++ Ez.held) []
+      (∀ d ∈ Ez.vdeps, d.root ≠ y) →
+      -- (AGORA-1408: a field is flat, `RhsT.pair`)
+      s.holdsView = false → KeepZ y z Ez (derive z Ez .self ++ Ez.held) []
   /-- ... or (AGORA-1174) an owner other than `y`, moved in too, whose views
       follow it as `y`'s do, and what it holds the literal holds. -/
   | own : Ez.mode = .own → z ≠ y → KeepZ y z Ez Ez.held [z]

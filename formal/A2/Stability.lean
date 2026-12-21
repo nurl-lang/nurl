@@ -43,8 +43,10 @@ def HKeep (m m' : Mem) (dep : Dep) : Prop :=
   -- elements' views (`ElemViews`); a change of such elements ends the
   -- slices instead
   ∀ s d H, s.holdsView = true → (∀ h ∈ H, VKeep m m' h) → m'.blk = m.blk →
-    (∃ c es, Landed m dep (.node s c d es) ∧ ViewsOK m (.vec s) (.node s c d es) H) →
-    ∃ c es, Landed m' dep (.node s c d es) ∧ ViewsOK m' (.vec s) (.node s c d es) H
+    (∃ c es, Landed m dep (.node s c d es) ∧ WFv (.vec s) (.node s c d es) ∧
+      ViewsOK m (.vec s) (.node s c d es) H) →
+    ∃ c es, Landed m' dep (.node s c d es) ∧ WFv (.vec s) (.node s c d es) ∧
+      ViewsOK m' (.vec s) (.node s c d es) H
 
 /-- A dependency by name reaches no memory: nothing changes what it keeps. -/
 theorem vkeep_name (m m' : Mem) (r : Var) (b : Eff) (t : Ty) : VKeep m m' ⟨r, .name b t⟩ := by
@@ -53,7 +55,7 @@ theorem vkeep_name (m m' : Mem) (r : Var) (b : Eff) (t : Ty) : VKeep m m' ⟨r, 
 
 theorem hkeep_name (m m' : Mem) (r : Var) (b : Eff) (t : Ty) : HKeep m m' ⟨r, .name b t⟩ := by
   refine ⟨fun c t H _ _ ⟨_, _, hla, _⟩ => ?_, fun k p _ hla => ?_, fun k hla => ?_,
-    fun s d H _ _ _ ⟨c, es, hla, _⟩ => ?_⟩ <;>
+    fun s d H _ _ _ ⟨c, es, hla, _, _⟩ => ?_⟩ <;>
   · have := hla.notName; simp [Kind.isName] at this
 
 /-- AGORA-1158 (S2a): what a root reaches through shares it still reaches
@@ -162,9 +164,11 @@ theorem elemKeep_same {m m' : Mem} {dep : Dep}
     (h : ∀ s c d es, s.holdsView = true → m'.blk = m.blk → Landed m dep (.node s c d es) →
       Landed m' dep (.node s c d es)) :
     ∀ s d H, s.holdsView = true → (∀ h ∈ H, VKeep m m' h) → m'.blk = m.blk →
-      (∃ c es, Landed m dep (.node s c d es) ∧ ViewsOK m (.vec s) (.node s c d es) H) →
-      ∃ c es, Landed m' dep (.node s c d es) ∧ ViewsOK m' (.vec s) (.node s c d es) H :=
-  fun s d _ hs hH hb ⟨c, es, hla, hvs⟩ => ⟨c, es, h s c d es hs hb hla, hvs.keep hH (BlkLe.of_eq hb)⟩
+      (∃ c es, Landed m dep (.node s c d es) ∧ WFv (.vec s) (.node s c d es) ∧
+        ViewsOK m (.vec s) (.node s c d es) H) →
+      ∃ c es, Landed m' dep (.node s c d es) ∧ WFv (.vec s) (.node s c d es) ∧
+        ViewsOK m' (.vec s) (.node s c d es) H :=
+  fun s d _ hs hH hb ⟨c, es, hla, hw, hvs⟩ => ⟨c, es, h s c d es hs hb hla, hw, hvs.keep hH (BlkLe.of_eq hb)⟩
 
 /-- An armed binding's value stays valid where what it views in memory
     stays. -/
@@ -251,17 +255,33 @@ theorem ViewIn.holdsView {τ T s v} (h : ViewIn τ T s v) : τ.holdsView = true 
   | mup _ ih => mu_ih; exact ih
 
 /-- AGORA-1408: a view reached inside a value of a flat type is of
-    elements that hold no views. -/
-theorem ViewIn.flat {τ T s v} (h : ViewIn τ T s v) (hf : τ.viewsFlat = true) : s.holdsView = false := by
+    elements that hold no views (a closure's environment is flat,
+    `Cross.Fits.flat`). -/
+theorem ViewIn.flat {τ T s v} (h : ViewIn τ T s v) (hw : WFv τ T) (hf : τ.viewsFlat = true) :
+    s.holdsView = false := by
   induction h with
   | here => simpa [Ty.viewsFlat] using hf
-  | child _ _ ih => exact ih (by simpa [Ty.viewsFlat] using hf)
-  | fst _ ih => exact ih (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.1)
-  | snd _ ih => exact ih (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.2)
-  | inl _ ih => exact ih (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.1)
-  | inr _ ih => exact ih (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.2)
-  | pkg _ hq _ => simp only [Ty.viewsFlat, hq] at hf; cases hf
-  | dtor _ ih => exact ih (by simpa [Ty.viewsFlat] using hf)
+  | child he _ ih =>
+    cases hw with
+    | node h => exact ih (h _ he) (by simpa [Ty.viewsFlat] using hf)
+  | fst _ ih =>
+    cases hw with
+    | pair ha _ => exact ih ha (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.1)
+  | snd _ ih =>
+    cases hw with
+    | pair _ hb => exact ih hb (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.2)
+  | inl _ ih =>
+    cases hw with
+    | inl ha => exact ih ha (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.1)
+  | inr _ ih =>
+    cases hw with
+    | inr hb => exact ih hb (by simp only [Ty.viewsFlat, Bool.and_eq_true] at hf; exact hf.2)
+  | pkg _ _ ih =>
+    cases hw with
+    | pkg hte hq => exact ih hte hq.flat
+  | dtor _ ih =>
+    cases hw with
+    | dtor _ hw' => exact ih hw' (by simpa [Ty.viewsFlat] using hf)
   | @mus a b x s v hin _ =>
     have h0 : (Ty.mus a b).holdsView = false := by simpa [Ty.viewsFlat, Ty.holdsView] using hf
     have := hin.holdsView; rw [Ty.holdsView_undtor, h0] at this; cases this
@@ -708,10 +728,10 @@ theorem valOK_via {m : Mem} {y : Var} {T : Val} (hy : m.st y = some ⟨false, so
         hlen, hw⟩ (fun hv => ?_)
       -- (AGORA-1408: the buffer a slice of view-holding elements views,
       -- reached through `y`'s view as the view itself is)
-      obtain ⟨dep', hd', c', es', hla', hvs⟩ := he hv
+      obtain ⟨dep', hd', c', es', hla', hwn, hvs⟩ := he hv
       rcases hla'.inMem.dataAtM_or rfl with hdm' | ⟨hti, _⟩
       · exact ⟨_, hq, c', es',
-          Or.inl ⟨_, Or.inr (Or.inr (Or.inl ⟨T, d, o, l, hy, ht, hdm'⟩)), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩, hvs⟩
+          Or.inl ⟨_, Or.inr (Or.inr (Or.inl ⟨T, d, o, l, hy, ht, hdm'⟩)), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩, hwn, hvs⟩
       · subst hti; simp [Ty.holdsView] at hv
     · exact .sview ⟨rfl, k, bl, c, es, hk, hks, hs, hlen, hw⟩
   | sview h => intro _ _ _; exact .sview h
@@ -1356,8 +1376,8 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
   | view h he =>
     obtain ⟨dep, hd, c0, es0, hks, hla, hrest⟩ := h
     refine .view ⟨dep, List.mem_filter.mpr ⟨hd, by simp [hla.notName]⟩, c0, es0, hks, hla, hrest⟩ (fun hv => ?_)
-    obtain ⟨dep', hd', c', es', hla', hvs⟩ := he hv
-    exact ⟨dep', List.mem_filter.mpr ⟨hd', by simp [hla'.notName]⟩, c', es', hla', hvs.memDeps⟩
+    obtain ⟨dep', hd', c', es', hla', hwn, hvs⟩ := he hv
+    exact ⟨dep', List.mem_filter.mpr ⟨hd', by simp [hla'.notName]⟩, c', es', hla', hwn, hvs.memDeps⟩
   | pair _ _ ihx ihy =>
     simp only [Ty.hasFn, Bool.or_eq_false_iff] at hf
     have hx := ihx hf.1; have hy := ihy hf.2

@@ -186,8 +186,8 @@ theorem HrefAt.mono {m : Mem} {dep : Dep} {c : Nat} {t : Ty} {H H' : List Dep} (
     views still valid. -/
 theorem ElemViews.mono {m : Mem} {P P' : List Dep} {d : Nat} {t : Ty} {H H' : List Dep} (hp : P ⊆ P')
     (hs : H ⊆ H') (h : ElemViews m P d t H) : ElemViews m P' d t H' := fun hv => by
-  obtain ⟨dep, hd, c, es, hla, hvs⟩ := h hv
-  exact ⟨dep, hp hd, c, es, hla, hvs.mono hs⟩
+  obtain ⟨dep, hd, c, es, hla, hwn, hvs⟩ := h hv
+  exact ⟨dep, hp hd, c, es, hla, hwn, hvs.mono hs⟩
 
 theorem ValOK.mono' {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) :
     ∀ {P' H' : List Dep}, P ⊆ P' → H ⊆ H' → ValOK m τ v P' H' := by
@@ -287,8 +287,8 @@ theorem ValOK.coarse {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m
   | view h he =>
     obtain ⟨dep, hd, ha⟩ := h
     refine .view ⟨dep.coarse, List.mem_map_of_mem hd, ha.coarse⟩ (fun hv => ?_)
-    obtain ⟨dep', hd', c, es, hla, hvs⟩ := he hv
-    exact ⟨dep'.coarse, List.mem_map_of_mem hd', c, es, hla.coarse, hvs.coarse⟩
+    obtain ⟨dep', hd', c, es, hla, hwn, hvs⟩ := he hv
+    exact ⟨dep'.coarse, List.mem_map_of_mem hd', c, es, hla.coarse, hwn, hvs.coarse⟩
   | sview h => exact .sview h
   | pair _ _ ihx ihy => rw [List.map_append] at ihx ihy; exact .pair ihx ihy
   | inl _ ih => rw [List.map_append] at ih; exact .inl ih
@@ -326,8 +326,8 @@ theorem ValOK.onlyReaders {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : Va
     obtain ⟨dep, hd, ha⟩ := h
     obtain ⟨c, es, hks, hla, hrest⟩ := ha
     refine .view ⟨dep, hp dep hd hla.bound, c, es, hks, hla, hrest⟩ (fun hv => ?_)
-    obtain ⟨dep', hd', c', es', hla', hvs⟩ := he hv
-    exact ⟨dep', hp dep' hd' hla'.bound, c', es', hla', hvs⟩
+    obtain ⟨dep', hd', c', es', hla', hwn, hvs⟩ := he hv
+    exact ⟨dep', hp dep' hd' hla'.bound, c', es', hla', hwn, hvs⟩
   | sview h => intro _ _; exact .sview h
   | pair _ _ ihx ihy => intro P' hp; exact .pair (ihx (app hp)) (ihy (app hp))
   | inl _ ih => intro P' hp; exact .inl (ih (app hp))
