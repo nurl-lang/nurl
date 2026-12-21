@@ -34291,6 +34291,21 @@ unsafe @ gen_ident i lex i syms i cg → s {
 // (`==`, `!=`) are sign-agnostic, so they take the signed entry. `add`/`sub`/`mul`/`and`/
 // `or` produce identical results on signed and unsigned operands of
 // the same width, so they're keyed off `isf` only.
+// An arithmetic or bitwise operator as it is written, for a diagnostic.
+@ __binop_spell i tt → s {
+    ? == tt TT_PLUS { ^ ( nurl_str_cat `+` `` ) } {}
+    ? == tt TT_MINUS { ^ ( nurl_str_cat `-` `` ) } {}
+    ? == tt TT_STAR { ^ ( nurl_str_cat `*` `` ) } {}
+    ? == tt TT_SLASH { ^ ( nurl_str_cat `/` `` ) } {}
+    ? == tt TT_PERCENT { ^ ( nurl_str_cat `%` `` ) } {}
+    ? == tt TT_AMP { ^ ( nurl_str_cat `&` `` ) } {}
+    ? == tt TT_PIPE { ^ ( nurl_str_cat `|` `` ) } {}
+    ? == tt TT_CARETCARET { ^ ( nurl_str_cat `^^` `` ) } {}
+    ? == tt TT_SHL { ^ ( nurl_str_cat `<<` `` ) } {}
+    ? == tt TT_SHR { ^ ( nurl_str_cat `>>` `` ) } {}
+    ( nurl_str_cat `this operator` `` )
+}
+
 @ binop_instr i tt b isf b isu → s {
     ? == tt TT_PLUS ? isf `fadd` `add`
     ? == tt TT_MINUS ? isf `fsub` `sub`
@@ -34562,6 +34577,19 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
         `operator mixes a pointer/string and a non-pointer operand: left is '` lt
         `', right is '` rt )
         `' — there is no ordering between an address and a number, and operator-level pointer arithmetic is not supported. Index with '. ptr idx', compare like with like, or convert explicitly with '# i expr'. (Equality against 0 for a null check is allowed.)` ) ) }
+    {}
+    // Arithmetic or bitwise on two pointers/strings. The rule above fires
+    // when one side is a pointer; with both, `+ a b` of two `s` emitted
+    // `add i8* %a, %b`, IR only clang rejected. Comparisons keep their
+    // pointer rules (equality, and ordering of two addresses).
+    ? & ! is_cmp & lp rp
+    { : b __strs & ( seq lt `i8*` ) ( seq rt `i8*` )
+        ( die lex ( nurl_str_cat3 ( nurl_str_cat4 ( nurl_str_cat3
+        `operator '` ( __binop_spell tt ) `' applied to two pointer/string operands: left is '` ) ( llvm_to_nurl lt )
+        `', right is '` ( llvm_to_nurl rt ) )
+        `' — arithmetic and bitwise operators take numbers (or bools), not addresses.`
+        ? __strs ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
+        ` Index a pointer with '. ptr idx', or convert explicitly with '# i expr'.` ) ) }
     {}
     // AGGREGATE operands. An option/result/slice (`{ i1, i64 }`, from a
     // value-form `??`/`?` join) or a named struct BY VALUE reaching an
@@ -41524,6 +41552,31 @@ unsafe @ __lex_one i lex i base → v {
         ? & ! done == c 59 { ( __tok_fixed lex base TT_SEMICOL `;` line start ) = done T } {}
         ? & ! done == c 92 { ( __tok_fixed lex base TT_BACKSLASH `\\` line start ) = done T } {}
         ? & ! done == c 36 { ( __tok_fixed lex base TT_DOLLAR `$` line start ) = done T } {}
+        // A double or single quote opens no string: NURL's strings are
+        // backtick-delimited, and a quote has no meaning of its own. Refused
+        // here, at the quote, with the text it opened between backticks.
+        ? & ! done | == c 34 == c 39 {
+            : ~ i ls start
+            ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+            // (the text up to the matching quote on the line, if any)
+            : ~ i q pos
+            ~ & & < q len != & # i . src q 255 c != & # i . src q 255 10 { = q + q 1 }
+            : s kind ? == c 34 `a double quote (")` `a single quote (')`
+            ? & < q len == & # i . src q 255 c {
+                : i n - q pos
+                : s txt # s ( nurl_alloc + n 1 )
+                : *u tp # *u txt
+                : ~ i k 0
+                ~ < k n { = . tp k . src + pos k = k + k 1 }
+                = . tp n # u 0
+                ( die_pos lex line + - start ls 1 ( nurl_str_cat4 kind
+                    ` does not open a string — NURL strings are written between backticks: ` ( __diag_lit txt )
+                    `. There is no other quote syntax, and a backtick inside a string ends it.` ) )
+            } {
+                ( die_pos lex line + - start ls 1 ( nurl_str_cat kind
+                    ` does not open a string — NURL strings are written between backticks, and there is no other quote syntax.` ) )
+            }
+        } {}
         // Unknown byte — emit IDENT "?XX" so caller can diagnose.
         ? ! done {
             : s buf # s ( nurl_alloc 4 )
