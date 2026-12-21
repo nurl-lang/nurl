@@ -384,9 +384,9 @@ theorem TypedAt.letv_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
     cases hs
     obtain ⟨_, hr, _⟩ := RhsT.keepArc hy hys hty hpl hnc hng
     exact ⟨_, hi, rhsT_rLive hr⟩
-  | @letki _ Γ Δ F x y k Ey a b _ _ _ hy hys ha had _ _ _ =>
+  | @letki _ Γ Δ F x y k Ey a b _ _ _ hy hys ha had haf _ _ _ =>
     cases hs
-    obtain ⟨_, hr, _⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
+    obtain ⟨_, hr, _⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had haf
     exact ⟨_, hi, rhsT_rLive hr⟩
   | letks => cases hs; exact ⟨_, hi, by cases ‹Bool› <;> exact True.intro⟩
   | letu => cases hs; exact ⟨_, hi, True.intro⟩

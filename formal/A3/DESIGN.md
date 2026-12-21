@@ -2959,7 +2959,7 @@ which it declares their receivers.
 
 **The statements** (`A3/Defs.lean`, after A3.5b's).
 - What each bound promises of an impl's type, with no capture by name:
-  - `TraitBound.fits_none`: only that it holds no destructor value
+  - `TraitBound.fits_none`: only that it holds no destructor value (and, AGORA-1408, is flat, as every environment is)
     (A2-drop.3c, asked of every package's environment);
   - `TraitBound.fits_send`: also that the box's type holds no view;
   - `TraitBound.fits_sendSync`: it also holds no cell share.

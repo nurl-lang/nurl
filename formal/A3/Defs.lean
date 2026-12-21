@@ -1396,14 +1396,14 @@ no cell share (`MInv.noCellPay`). -/
 /-- A slice of shares is an A2 type ... -/
 theorem slice_share_ok {t : Ty} (h : t.ok = true) (hv : t.holdsView = false) (_hvd : t.vecD = false) :
     (Ty.slice t).ok = true := by
-  simp [Ty.ok, h, hv]
+  simp [Ty.ok, h, Ty.viewsFlat_of_noView hv, Ty.noFn_of_noView hv]
 
 /-- ... so a view of a `Vec` of `Arc`s (or of locks, or of library handles) is
     typed (`slice_from_vec`) ... -/
 theorem view_share {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E)
     (hl : E.live = true) (hty : E.ty = .vec t) (hv : t.holdsView = false) :
     RhsT Γ F (.view y) ⟨.slice t, .bor, true, derive y E .view, E.held, false, false, false, false⟩ Γ :=
-  RhsT.view hy hl hty hv
+  RhsT.view hy hl hty (Ty.noFn_of_noView hv)
 
 /-- ... and no crossing takes it: a slice holds a view, so it is no spawn's
     argument (`SpawnOK`), no lock's, channel's or `Arc`'s value
@@ -1769,7 +1769,7 @@ holds, which synchronises itself: an `Atomic` (or a `Locked`) moved in. -/
     and several threads call it ... -/
 theorem accum_sync : Cross.sync.Fits (.lk .int) [] :=
   ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun h => absurd h (by decide), fun _ => rfl, fun _ => rfl,
-    fun h => absurd h (by decide)⟩
+    fun h => absurd h (by decide), rfl⟩
 
 /-- ... and its code counts by one atomic step on the environment it is lent
     (any live `lk int`, a borrowed parameter's too): the change synchronises
@@ -1831,9 +1831,9 @@ def TraitAt (P : Prog) (ms : List Nat) (b : TraitBound) : Prop :=
     name, `cs = []`): with no bound, only what the environment of every
     package of a class that does not drop is asked, to hold no destructor
     value (A2-drop.3c; no trait's object is of the dropping class) ... -/
-theorem TraitBound.fits_none (te : Ty) (cs : List (Var × PMode × Ty)) (hd : te.holdsDtor = false) :
-    TraitBound.none.cross.Fits te cs :=
-  Cross.fits_any te cs hd
+theorem TraitBound.fits_none (te : Ty) (cs : List (Var × PMode × Ty)) (hd : te.holdsDtor = false)
+    (hf : te.viewsFlat = true) : TraitBound.none.cross.Fits te cs :=
+  Cross.fits_any te cs hd hf
 
 /-- ... with `: Send`, also that the box holds no view (nothing of the thread
     that made it) and nothing is captured by name, and (Agora #837) no read
@@ -1843,7 +1843,7 @@ theorem TraitBound.fits_send {te : Ty} {cs : List (Var × PMode × Ty)} :
       (te.holdsView = false ∧ cs = []) ∧ te.holdsDtor = false ∧ te.hasGuard = false :=
   ⟨fun h => ⟨h.1 rfl, h.2.2.2.1 rfl, h.2.2.2.2.1 rfl⟩,
     fun h => ⟨fun _ => h.1, fun h' => absurd h' (by decide), fun h' => absurd h' (by decide), fun _ => h.2.1,
-      fun _ => h.2.2, fun h' => absurd h' (by decide)⟩⟩
+      fun _ => h.2.2, fun h' => absurd h' (by decide), Ty.viewsFlat_of_noView h.1.1⟩⟩
 
 /-- ... and with `: Send Sync`, also no library handle (a cell share, A3.5,
     is not Sync). -/
@@ -1852,7 +1852,7 @@ theorem TraitBound.fits_sendSync {te : Ty} {cs : List (Var × PMode × Ty)} :
       ((te.holdsView = false ∧ cs = []) ∧ te.hasCell = false) ∧ te.holdsDtor = false ∧ te.hasGuard = false :=
   ⟨fun h => ⟨⟨h.1 rfl, h.2.1 rfl⟩, h.2.2.2.1 rfl, h.2.2.2.2.1 rfl⟩,
     fun h => ⟨fun _ => h.1.1, fun _ => h.1.2, fun h' => absurd h' (by decide), fun _ => h.2.1,
-      fun _ => h.2.2, fun h' => absurd h' (by decide)⟩⟩
+      fun _ => h.2.2, fun h' => absurd h' (by decide), Ty.viewsFlat_of_noView h.1.1.1⟩⟩
 
 /-- A call through a package asks its receiver to be a package, `fn ms q`
     (or, Agora #651, a destructor type over one: a closure of the dropping
@@ -2527,7 +2527,7 @@ theorem accum_codes : CodeOK accP [1] accEnv [0] [] := by
     method that changes the count is called only at `send` (a `sync` one is
     moved up first, `RhsT.moveUp`, and is then no `Arc`'s payload). -/
 theorem accum_fits (q : Cross) : q.Fits accEnv [] :=
-  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩
+  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => ⟨rfl, rfl⟩, rfl⟩
 
 /-- **The accumulator, typed through `callcE` on the owned closure**: its owner
     calls it, the environment handed over to the code, which adds one to the

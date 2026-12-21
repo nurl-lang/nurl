@@ -90,7 +90,7 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
       | some (Dy, Γ1) => match liveE2 Γ1 z with
         | some Ez => match pushArg2 D Γ1 F z Ez Ez.ty with
           | some (Dz, Γ2) =>
-            if !Ez.mode.ownSlot || !(decide (z ∈ roots Dy)) then
+            if (!Ez.mode.ownSlot || !(decide (z ∈ roots Dy))) && Ey.ty.sliceFlat && Ez.ty.sliceFlat then
               some (⟨.prod Ey.ty Ez.ty, .own, true, [], Dy ++ Dz, false, false, false, false⟩, Γ2)
             else none
           | none => none
@@ -118,12 +118,12 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
       | none => none
     | none => none
   | .inl y b => match liveE2 Γ y with
-    | some Ey => if b.ok then (match pushArg2 D Γ F y Ey Ey.ty with
+    | some Ey => if b.ok && Ey.ty.sliceFlat && b.sliceFlat then (match pushArg2 D Γ F y Ey Ey.ty with
         | some (Ds, Γ1) => some (⟨.sum Ey.ty b, .own, true, [], Ds, false, false, false, false⟩, Γ1)
         | none => none) else none
     | none => none
   | .inr a y => match liveE2 Γ y with
-    | some Ey => if a.ok then (match pushArg2 D Γ F y Ey Ey.ty with
+    | some Ey => if a.ok && Ey.ty.sliceFlat && a.sliceFlat then (match pushArg2 D Γ F y Ey Ey.ty with
         | some (Ds, Γ1) => some (⟨.sum a Ey.ty, .own, true, [], Ds, false, false, false, false⟩, Γ1)
         | none => none) else none
     | none => none
@@ -178,7 +178,9 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
             split at h
             · rename_i hc
               simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-              refine ⟨.pair hy hyl pa hz hzl pb (fun ho => ?_), sb (hD z (by simp [Rhs.vars]))⟩
+              simp only [Bool.and_eq_true] at hc
+              obtain ⟨⟨hc, hfy⟩, hfz⟩ := hc
+              refine ⟨.pair hy hyl pa hz hzl pb (fun ho => ?_) ⟨hfy, hfz⟩, sb (hD z (by simp [Rhs.vars]))⟩
               simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at hc
               rcases hc with h0 | h0
               · rw [ho] at h0; cases h0
@@ -243,7 +245,8 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
         · rename_i Ds Γa hpa
           obtain ⟨pa, sa⟩ := pushArg2_sound hs hpa
           simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-          exact ⟨.inl hy hyl pa hb, sa (hD y (by simp [Rhs.vars]))⟩
+          simp only [Bool.and_eq_true] at hb
+          exact ⟨.inl hy hyl pa hb.1.1 ⟨hb.1.2, hb.2⟩, sa (hD y (by simp [Rhs.vars]))⟩
         · cases h
       · cases h
     · cases h
@@ -258,7 +261,8 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
         · rename_i Ds Γa hpa
           obtain ⟨pa, sa⟩ := pushArg2_sound hs hpa
           simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-          exact ⟨.inr hy hyl pa ha, sa (hD y (by simp [Rhs.vars]))⟩
+          simp only [Bool.and_eq_true] at ha
+          exact ⟨.inr hy hyl pa ha.1.1 ⟨ha.1.2, ha.2⟩, sa (hD y (by simp [Rhs.vars]))⟩
         · cases h
       · cases h
     · cases h
