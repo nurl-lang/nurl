@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.18.1] — 2026-12-21
+
+Requires NURL 0.105.0: its `formal/` (C.Elab's choices as `cond`, comparisons as `Nat.beq`).
+
+### Changed
+
+- **The test of the module way accepts `Cert.elab` on any of the standard axioms** (for AGORA-1396), as `nurl-cert verify` does. It no longer asks for exactly `propext` and `Quot.sound`: with C.Elab's choices reduced as `cond`, the term of some programs needs `propext` alone.
+
 ## [0.18.0] — 2026-12-21
 
 Requires NURL 0.105.0: its `stdlib/caps.tsv` of table version 3.
