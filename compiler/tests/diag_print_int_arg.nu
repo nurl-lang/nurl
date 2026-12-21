@@ -4,6 +4,7 @@
     ? < n 2 { ^ n } {}
     ^ + ( fib - n 1 ) ( fib - n 2 )
 }
+
 @ main → v {
     ( nurl_print ( fib 20 ) )
 }

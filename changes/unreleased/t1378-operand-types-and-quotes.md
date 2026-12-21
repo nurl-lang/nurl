@@ -55,3 +55,8 @@
   with it. The import line now ends the message, and nurlapi takes only the
   ``$ `…` `` line. `tools/check_import_fixes.py` (in CI) adds every offered
   line to its test program and checks that the diagnostic goes away.
+- **nurlfmt keeps a double- or single-quoted run as written** (AGORA-1378).
+  `( nurl_println "hello" )` was formatted to `" hello "`, which made the
+  source worse and padded the text nurlc offers between backticks. The
+  formatter now treats a quoted run (to its closing quote on the line, or
+  else to the next whitespace) as one word.

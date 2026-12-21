@@ -3,4 +3,5 @@
 @ fib i n → i {
     ^ ? n < 2 n ( fib n - 1 ) + ( fib n - 2 )
 }
+
 @ main → i { ^ ( fib 5 ) }

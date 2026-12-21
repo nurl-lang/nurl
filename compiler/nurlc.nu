@@ -33569,7 +33569,7 @@ unsafe @ core_flush i syms → v {
     : i __oop g_open_op_pos
     : i __ool g_open_op_line
     : b __opens | | ( is_binop_tt tt ) | | == tt TT_QUEST == tt TT_HASH | == tt TT_DOT == tt TT_BANG
-        | | == tt TT_TILDE | == tt TT_OROR == tt TT_ANDAND | | == tt TT_LPAREN == tt TT_LBRACE | | == tt TT_AT == tt TT_LBRACK == tt TT_QUESTQUEST
+    | | == tt TT_TILDE | == tt TT_OROR == tt TT_ANDAND | | == tt TT_LPAREN == tt TT_LBRACE | | == tt TT_AT == tt TT_LBRACK == tt TT_QUESTQUEST
     ? __opens { = g_open_op_tt tt = g_open_op_pos ( nurl_lex_cur_start lex ) = g_open_op_line ( nurl_lex_line lex ) } {}
     : s v ( __gen_expr_level lex syms cg )
     = g_open_op_tt __oot = g_open_op_pos __oop = g_open_op_line __ool
@@ -33931,7 +33931,7 @@ unsafe @ core_flush i syms → v {
     ? | < g_open_op_pos 0 <= g_open_op_line 0 { ^ ( nurl_str_cat `` `` ) } {}
     ? ( is_binop_tt tt ) { ^ ( __binop_spell tt ) } {}
     ^ ( nurl_str_cat ? == tt TT_QUEST `?` ? == tt TT_HASH `#` ? == tt TT_DOT `.` ? == tt TT_BANG `!`
-        ? == tt TT_TILDE `~` ? == tt TT_OROR `||` ? == tt TT_ANDAND `&&` `` `` )
+    ? == tt TT_TILDE `~` ? == tt TT_OROR `||` ? == tt TT_ANDAND `&&` `` `` )
 }
 
 // The open operator's byte offset in its line (0-based): its distance from
@@ -33982,7 +33982,7 @@ unsafe @ core_flush i syms → v {
     ? & == g_open_bind_line g_open_op_line != 0 ( nurl_str_eq l g_open_bind_name ) { ^ ( nurl_str_cat `` `` ) } {}
     : s r ( nurl_str_slice line rs - re rs )
     ^ ( nurl_str_cat4 ( nurl_str_cat4 ` '` l ` ` sp ) ( nurl_str_cat4 ` ` r `' reads as infix; NURL is prefix: '` sp )
-        ( nurl_str_cat4 ` ` l ` ` r ) `'.` )
+    ( nurl_str_cat4 ` ` l ` ` r ) `'.` )
 }
 
 // A byte of a name or number as a word on a source line.
@@ -35056,10 +35056,10 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     {}
     : s what ? ( seq op `&` ) `bools (logical AND) or integers (bitwise AND)` `bools (logical OR) or integers (bitwise OR)`
     : s cure ? ( seq lt `i8*` )
-        ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
-        ` Compare to get a bool, or convert explicitly with '# i expr'.`
+    ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
+    ` Compare to get a bool, or convert explicitly with '# i expr'.`
     ( die_pos lex line col ( nurl_str_cat3 ( nurl_str_cat4 `operator '` op `' takes ` what )
-        ( nurl_str_cat3 `; its left operand is '` ( llvm_to_nurl lt ) `'.` ) cure ) )
+    ( nurl_str_cat3 `; its left operand is '` ( llvm_to_nurl lt ) `'.` ) cure ) )
 }
 
 @ gen_logical_or_bitwise_and i lex i syms i cg → s {
@@ -41714,11 +41714,11 @@ unsafe @ __lex_one i lex i base → v {
                 // (an owned copy, released when the error unwinds)
                 : s txt ( nurl_lex_src_slice lex pos - q pos )
                 ( die_pos lex line + - start ls 1 ( nurl_str_cat4 kind
-                    ` does not open a string — NURL strings are written between backticks: ` ( __diag_lit txt )
-                    `. There is no other quote syntax, and a backtick inside a string ends it.` ) )
+                ` does not open a string — NURL strings are written between backticks: ` ( __diag_lit txt )
+                `. There is no other quote syntax, and a backtick inside a string ends it.` ) )
             } {
                 ( die_pos lex line + - start ls 1 ( nurl_str_cat kind
-                    ` does not open a string — NURL strings are written between backticks, and there is no other quote syntax.` ) )
+                ` does not open a string — NURL strings are written between backticks, and there is no other quote syntax.` ) )
             }
         } {}
         // Unknown byte — emit IDENT "?XX" so caller can diagnose.
@@ -48346,8 +48346,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             // always text that was never converted: lead with
                             // that cure, before the rule about addresses.
                             : s __as_text ? ( seq ( nurl_llty __want ) `i8*` )
-                                ( nurl_str_cat ` To pass the number as text, convert it with ( nurl_str_int x ), or print it directly with ( nurl_println_int x ) / ( nurl_print_int x ).` `` )
-                                ( nurl_str_cat `` `` )
+                            ( nurl_str_cat ` To pass the number as text, convert it with ( nurl_str_int x ), or print it directly with ( nurl_println_int x ) / ( nurl_print_int x ).` `` )
+                            ( nurl_str_cat `` `` )
                             ? & & != 0 ( nurl_str_len av )
                             | ( __lx_is_digit ( nurl_str_get av 0 ) ) == ( nurl_str_get av 0 ) 45
                             ! ( seq av `0` )
@@ -114275,11 +114275,11 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         ( nurl_set_last_type entry )
         ( nurl_set_last_type ( nurl_str_cat3 cur_params `, ` entry ) )
     }
-    { // (a lone word before the '→' is most often a return type written
-      // twice, or a parameter list given where there is none)
-      : s __noparam ? & == pct 0 == ( nurl_lex_type lex ) TT_ARROW
-          ` If the function takes no parameters, nothing goes between its name and the '→': '@ main → v'.` ``
-      ( die lex ( nurl_str_cat4
+    {  // (a lone word before the '→' is most often a return type written
+        // twice, or a parameter list given where there is none)
+        : s __noparam ? & == pct 0 == ( nurl_lex_type lex ) TT_ARROW
+        ` If the function takes no parameters, nothing goes between its name and the '→': '@ main → v'.` ``
+        ( die lex ( nurl_str_cat4
         `expected a parameter name after its type in this declaration's parameter list, found ` ( tok_here lex )
         `. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'.` __noparam ) ) }
 }

@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_print_int_arg.nu:8:29: error: argument 1 to 'nurl_print' is a number (type 'i') where the parameter is a pointer ('s'). To pass the number as text, convert it with ( nurl_str_int x ), or print it directly with ( nurl_println_int x ) / ( nurl_print_int x ). A number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.
+compiler/tests/diag_print_int_arg.nu:9:29: error: argument 1 to 'nurl_print' is a number (type 'i') where the parameter is a pointer ('s'). To pass the number as text, convert it with ( nurl_str_int x ), or print it directly with ( nurl_println_int x ) / ( nurl_print_int x ). A number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.
     ( nurl_print ( fib 20 ) )
                             ^
 error: aborting due to 1 previous error

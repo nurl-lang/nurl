@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
 compiler/tests/diag_bare_fn_name_location.nu:4:19: error: bare function name 'fib' used as a value. If you meant to CALL it, calls need parentheses: '( fib args )', never 'fib args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( fib args ) }' — but that is the rarer reading.
-    ^ ? < n 2 n + fib(- n 1) ( fib - n 2 )
+    ^ ? < n 2 n + fib ( - n 1 ) ( fib - n 2 )
                   ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
