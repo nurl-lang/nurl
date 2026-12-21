@@ -913,6 +913,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_capty_stk 0
 : ~ i g_fc_loopmemo -1  // (a loop, the state it was entered in, the loops walked around it) → the state it left + 1, for this run of the function
 : ~ i g_fc_loophead -1  // …→ what holds at its head once its rounds settled + 1: the run that reports starts there (loop_head_memo)
+: ~ i g_fc_loopseen -1  // a loop met outside every loop's rounds → 1 once it was met in this run of the function (loop_memo_key)
 : ~ i g_s_catches 0
 : ~ i g_fc_reading -1  // the function being checked (its number), -1 none: whose reads of summaries are noted
 : ~ i g_sm_stamp -1  // per function: the last function that read its summary + 1 (so one check notes one edge once)
@@ -28783,7 +28784,17 @@ unsafe @ eng_byte s w i k → i {
 // for each round (rounds repeat states; without this the work is the
 // product of the rounds of every loop around it). Only where no finding
 // is being recorded: the run that reports walks everything.
+// The key is 0, no key, where the loop cannot have been met before: the
+// first time a loop outside every loop's rounds is met. Its state is not
+// interned for a lookup that cannot hit (n loops in one function, each
+// after a new variable, would keep O(n · variables) words). It is met
+// again only if a way out runs it again (a `;` block): from then on it
+// keys as any other loop.
 @ loop_memo_key i st i at → i {
+    ? & == ( wv_len g_fc_loops ) 0 == ( im_get g_fc_loopseen at 0 ) 0 {
+        ( im_put g_fc_loopseen at 1 )
+        ^ 0
+    } {}
     ( wv_trunc g_el_key 0 )
     ( wv_push g_el_key at ) ( wv_push g_el_key ( sq_of_wv st 0 ( st_len st ) ) ) ( wv_push g_el_key g_fc_walking )
     : i key ( sq_of_wv g_el_key 0 3 )
@@ -28801,7 +28812,7 @@ unsafe @ eng_byte s w i k → i {
 
 // T if the loop at `at` was run from `st` before: `st` becomes what it left.
 @ loop_memo_hit i st i key → b {
-    ? != 0 g_fc_final { ^ F } {}
+    ? | != 0 g_fc_final == key 0 { ^ F } {}
     : i have ( im_get g_fc_loopmemo key 0 )
     ? == have 0 { ^ F } {}
     ( wv_trunc st 0 )
@@ -28810,7 +28821,7 @@ unsafe @ eng_byte s w i k → i {
 }
 
 @ loop_memo_put i st i key → v {
-    ? != 0 g_fc_final { ^ } {}
+    ? | != 0 g_fc_final == key 0 { ^ } {}
     ( im_put g_fc_loopmemo key + ( sq_of_wv st 0 ( st_len st ) ) 1 )
 }
 
@@ -28822,6 +28833,7 @@ unsafe @ eng_byte s w i k → i {
 // settled on, where it ran the rounds again (twice or more per loop, for
 // each loop around it).
 @ loop_head_memo i head i key → b {
+    ? == key 0 { ^ F } {}
     : i have ( im_get g_fc_loophead key 0 )
     ? == have 0 { ^ F } {}
     ( wv_trunc head 0 )
@@ -28830,6 +28842,7 @@ unsafe @ eng_byte s w i k → i {
 }
 
 @ loop_head_put i head i key → v {
+    ? == key 0 { ^ } {}
     ( im_put g_fc_loophead key + ( sq_of_wv head 0 ( wv_len head ) ) 1 )
 }
 
@@ -30395,9 +30408,10 @@ unsafe @ eng_byte s w i k → i {
     ? >= g_fc_dvars 0 { ( wv_drop g_fc_dvars ) ( wv_drop g_fc_dbefore ) } {}
     = g_fc_dvars ( im_new )
     = g_fc_dbefore ( im_new )
-    ? >= g_fc_loopmemo 0 { ( wv_drop g_fc_loopmemo ) ( wv_drop g_fc_loophead ) } {}
+    ? >= g_fc_loopmemo 0 { ( wv_drop g_fc_loopmemo ) ( wv_drop g_fc_loophead ) ( wv_drop g_fc_loopseen ) } {}
     = g_fc_loopmemo ( im_new )
     = g_fc_loophead ( im_new )
+    = g_fc_loopseen ( im_new )
     ? != g_fc_cap_n 0 { ( wv_trunc g_el_cap 0 ) = g_fc_cap_n 0 } {}
     = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
     = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_twice 0
