@@ -83,9 +83,18 @@ roots that stand for caller memory, and `ThruCanDo` already lets a change
 land on one (at `.dropIn`):
 
 - A `thru` parameter `p` gets a region `π p`, as a view-holding parameter
-  does (`regioned`, `regionP`, `isRegionIdx`), and `p`'s entry reaches its
-  own node through it: a borrow of `p` has `π p` among its memory roots
-  (`p` is lent out of the region by `.self`).
+  does (`isRegionIdx` also answers for `fn.thru`'s indices; a `thru`
+  parameter's type holds no views, so the two never meet).
+- `p`'s own entry in the callee (`sigCtx`) is a borrow of that region,
+  `⟨t, .bor, true, [⟨π p, .self⟩], [], …⟩`, not a `.rootb` root. A borrow of
+  `p` then derives its path through `p`'s (a `.bor` is no root), so its
+  memory roots are `π p`, where `ThruCanDo` answers. A `.rootb` entry would
+  stop the path at `p` itself, which allows no change. The lift (stage 3)
+  takes a `.bor` entry through `RSetup.liftE`'s ordinary case, its path
+  renamed (`rds S.ρ`) to the ghost region binding, where a `.rootb` entry
+  takes the argument's entry (`S.pe`). Reads of `p` (lending it to an
+  `.inp` parameter, reading elements, taking views) type as for any live
+  borrow.
 - The region's entry records the bound and the parameter's type `t`.
   `ThruCanDo Er e` gains: `Er` is the region of a `thru` parameter of bound
   `b`, and `e.le b`. An ordinary region keeps `.dropIn`, since a lent
