@@ -109,6 +109,20 @@ $ `lproc.nu`
 // The device's argmax serves a greedy step unless the logits are adjusted.
 @ __dec_greedy Dec d → b { ^ & <= . d temp 0.0 ! . . d p on }
 
+// A sampled step the device can serve its candidates for (logits_mode 4):
+// the CUDA backend (on CPU the logits are already host memory), temp > 0,
+// no logits adjustments, and top-k in the host insertion run's range
+// (0 < topk ≤ llm_topk_max, below the vocabulary) — the same candidates
+// the host would keep, reduced on the device instead of a full-vocabulary
+// row downloaded for the host to scan. temp stays within [2e-270, 2e278]:
+// outside it, dividing an f32 logit by temp in f64 can overflow to ±inf or
+// underflow to 0, tying logits the raw order separates — the host's scaled
+// comparisons would then keep different candidates than the device's raw
+// pick, so such steps stay on the host path.
+@ __dec_topkok Dec d → b {
+    ^ & & & & & & & ( llm_topk_on_device . d m ) > . d temp 0.0 >= . d temp 2.0e-270 <= . d temp 2.0e278 > . d topk 0 <= . d topk ( llm_topk_max ) < . d topk ( llm_n_vocab . d m ) ! . . d p on
+}
+
 @ dec_next inout Dec d → i {
     ? < . d qi ( vec_len [i] . d q ) {
         : i t ( vec_at [i] . d q . d qi )
@@ -145,8 +159,24 @@ $ `lproc.nu`
             ( llm_eval_argmax m one1 0 1 . d pos )
             = t1 ( llm_win_id m 0 )
         } {
-            ( llm_eval m . d nxt . d pos )
-            = t1 ( __dec_draw d 0 )
+            ? ( __dec_topkok d ) {
+                // (sampled: the device reduces the row to its top-k
+                // candidates — k pairs back, not a 248k-float row)
+                : ( Vec i ) one2 ( vec_new [i] )
+                ( vec_push [i] one2 . d nxt )
+                ( llm_eval_topk m one2 0 1 . d pos . d topk )
+                ? ( llm_topk_nan m 0 ) {
+                    // (a NaN row: the host's insertion keeps NaN candidates
+                    // in its own order — sample the row on the host,
+                    // downloaded off the device)
+                    = t1 ( sample_logits ( llm_logits_row_dl m 0 ) . d rng . d temp . d topk . d topp )
+                } {
+                    = t1 ( sample_topk_row m . d rng . d temp . d topp 0 )
+                }
+            } {
+                ( llm_eval m . d nxt . d pos )
+                = t1 ( __dec_draw d 0 )
+            }
         }
         = . d pos + . d pos 1
         = . d nxt t1
@@ -170,13 +200,25 @@ $ `lproc.nu`
         }
     }
     : b greedy ( __dec_greedy d )
-    ? greedy { ( llm_eval_argmax m seq 0 + kk 1 . d pos ) } { ( llm_eval_rows m seq 0 + kk 1 . d pos ) }
+    : b tok ( __dec_topkok d )
+    ? greedy { ( llm_eval_argmax m seq 0 + kk 1 . d pos ) } {
+        ? tok { ( llm_eval_topk m seq 0 + kk 1 . d pos . d topk ) } { ( llm_eval_rows m seq 0 + kk 1 . d pos ) }
+    }
     // the main model's token at each position, while it agrees with the drafts
     : ~ i acc 0
     : ~ i bonus -1
     ~ < bonus 0 {
         : ~ i x 0
-        ? greedy { = x ( llm_win_id m acc ) } { = x ( __dec_draw d acc ) }
+        ? greedy { = x ( llm_win_id m acc ) } {
+            ? tok {
+                ? ( llm_topk_nan m acc ) {
+                    // (a NaN row: the host path samples it, downloaded)
+                    = x ( sample_logits ( llm_logits_row_dl m acc ) . d rng . d temp . d topk . d topp )
+                } {
+                    = x ( sample_topk_row m . d rng . d temp . d topp acc )
+                }
+            } { = x ( __dec_draw d acc ) }
+        }
         ? & < acc kk == x ( vec_at [i] seq + acc 1 ) { = acc + acc 1 } { = bonus x }
     }
     // (a rollback the device could not do leaves states no later step can

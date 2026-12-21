@@ -119,6 +119,7 @@ $ `stdlib/core/slice.nu`
     i dev0
     ( Vec GpuGraph ) grs
     b sp  // (qwen4exp) recorded past QSA's budget: it selects keys
+    i tk  // (mode 4) the top-k its launches were recorded with
 }
 
 // Qwen4's activation scratch on one device (LmDev's, like the rest):
@@ -709,6 +710,15 @@ $ `stdlib/core/slice.nu`
     ( Vec i ) ctxidx
     ( Vec i ) ctxpb
     ( Vec i ) ctxdiv
+    // a sampled step's candidates (logits_mode 4): the device reduces each
+    // row to its k best (id, logit) pairs — count·k of them, not
+    // count·n_vocab floats — and the host draws over just those
+    GkBuf topk_id_d  // i64 ids, (LM_MTP_MAX+1) × LM_TOPK_MAX
+    GkBuf topk_val_d  // f32 logits, the same shape
+    ( Vec i ) topk_id_v  // the downloaded ids
+    GpuHost topk_val_h  // the downloaded logits
+    i topk_k  // the k of the last mode-4 eval (the host rows' stride)
+    i topk_req  // the k a mode-4 eval asks for (llm_eval_topk sets it)
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -866,7 +876,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
-        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1037,6 +1047,8 @@ $ `stdlib/core/slice.nu`
 : i LM_CHUNK 512
 // the most drafts a speculative step verifies (llm_eval_argmax rows - 1)
 : i LM_MTP_MAX 3
+// the most candidates a sampled step asks the device for (llm_eval_topk)
+: i LM_TOPK_MAX 256
 
 // The projections the device staging block holds at once (16 experts'):
 // what a batch of expert loads sends before their repacks run.
@@ -3887,6 +3899,12 @@ $ `stdlib/core/slice.nu`
     = . m amprob_d ( __lm_scratch m LM_CHUNK )
     = . m amid_v ( vec_zeroed [i] LM_CHUNK )
     = . m amprob_h ( gpu_host_alloc * LM_CHUNK 4 )
+    // (the device top-k buffers: a sampled step's candidates, mode 4)
+    : i tkcap * + LM_MTP_MAX 1 LM_TOPK_MAX
+    = . m topk_id_d ( gk_buf_view_as ( __lm_scratch m * tkcap 2 ) 0 tkcap GK_I64 )
+    = . m topk_val_d ( __lm_scratch m tkcap )
+    = . m topk_id_v ( vec_zeroed [i] tkcap )
+    = . m topk_val_h ( gpu_host_alloc * tkcap 4 )
     ? > . m n_expert 0 {
         ?? ( __lm_experts m ) {
             T _ → {}
@@ -7106,6 +7124,9 @@ $ `stdlib/core/slice.nu`
         ? == logits_mode 3 {
             = ok & ok ( lk_argmax_conf kit wp . m logitsd . m amid_d . m amprob_d . m n_vocab count p )
         } {}
+        ? == logits_mode 4 {
+            = ok & ok ( lk_topk kit wp . m logitsd . m topk_id_d . m topk_val_d . m n_vocab count . m topk_req p )
+        } {}
     } {}
     // (between evaluations the fields hold the home device's set)
     ( __lm_dev_use m 0 )
@@ -7336,7 +7357,7 @@ $ `stdlib/core/slice.nu`
     = . m x8_ptr 0
     = . m g8_ptr 0
     = . m pend_on F
-    = . m spec_keep & & & & >= . m mtp_L 0 | == logits_mode 3 == logits_mode 2 causal > count 1 <= count + LM_MTP_MAX 1
+    = . m spec_keep & & & & >= . m mtp_L 0 | | == logits_mode 3 == logits_mode 2 == logits_mode 4 causal > count 1 <= count + LM_MTP_MAX 1
     ? & & . m hybrid < logits_mode 13 ! lpart {
         // a pending rollback: a new sequence drops it; a prefill-sized
         // batch (whose launches take no `sfrom`) has it copied first
@@ -7520,7 +7541,7 @@ $ `stdlib/core/slice.nu`
     : ~ i k 0
     ~ & ! lpart < k ( vec_len [LmPlan] . m plans ) {
         : LmPlan q ( vec_at [LmPlan] . m plans k )
-        ? & & & == . q count count == . q causal causal == . q mode logits_mode == . q sp . m q4sp { = pi k } {}
+        ? & & & & == . q count count == . q causal causal == . q mode logits_mode == . q sp . m q4sp | != logits_mode 4 == . q tk . m topk_req { = pi k } {}
         = k + k 1
     }
     : i ssin . m spec_sin
@@ -7562,7 +7583,7 @@ $ `stdlib/core/slice.nu`
                 ( mem_replace [( Vec i )] . m pl_attn ( vec_new [i] ) ) ( mem_replace [( Vec i )] . m pl_npos ( vec_new [i] ) )
                 ( mem_replace [( Vec i )] . m pl_sin ( vec_new [i] ) ) gok2 gok2
                 rcut rdev rdst rsrc
-                . m pl_dev0 grs . m q4sp } )
+                . m pl_dev0 grs . m q4sp ? == logits_mode 4 . m topk_req 0 } )
         } {}
         ( __lm_cut_reset m )
     }
@@ -7595,6 +7616,16 @@ $ `stdlib/core/slice.nu`
         : b _d2 ( gk_dbuf_download_host . m kit . m amprob_d . m amprob_h )
         ? . m prof_on { = . m prof_out_ns + . m prof_out_ns - ( __lm_prof_now m ) _po } {}
     } {}
+    ? == logits_mode 4 {
+        : b _d1 ( gk_dbuf_download_i . m kit ( gk_buf_view . m topk_id_d 0 * count . m topk_req ) . m topk_id_v )
+        : b _d2 ( gk_dbuf_download_host . m kit ( gk_buf_view . m topk_val_d 0 * count . m topk_req ) . m topk_val_h )
+        ? & _d1 _d2 {
+            = . m topk_k . m topk_req
+        } {
+            = . m topk_k 0
+            ( __lm_fail `nurllama: the device failed to return a sampled step's top-k candidates` )
+        }
+    } {}
 }
 
 // After a mode-3 (greedy) window eval: the argmax token id and its
@@ -7608,6 +7639,54 @@ $ `stdlib/core/slice.nu`
 @ llm_win_prob Llm h i row → f {
     : ~ f r 0.0
     ( __lm_with h \ inout LlmImpl m → v { = r ( gpu_host_get_f32 . m amprob_h row ) } )
+    ^ r
+}
+
+// A mode-4 candidate: its token id and raw logit (the f32 widened to f64,
+// exactly as llm_logits_row widens it).
+: LmCand {
+    i id
+    f lg
+}
+
+// The candidates of window row `row` after a mode-4 eval, gathered under one
+// engine hold — a sampler drawing over k of them should not take the lock 2k
+// times. Best first, up to the row's last candidate (a row that ran out
+// writes id -1, which ends the list here).
+@ llm_topk_row Llm h i row → ( Vec LmCand ) {
+    : ~ ( Vec LmCand ) out ( vec_new [LmCand] )
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i k . m topk_k
+        ? > k 0 {
+            = out ( vec_with_cap [LmCand] k )
+            : i base * row k
+            : ~ b more T
+            : ~ i j 0
+            ~ & < j k more {
+                : i id ?? ( vec_get [i] . m topk_id_v + base j ) { T x → x F → -1 }
+                ? < id 0 { = more F } {
+                    ( vec_push [LmCand] out @ LmCand { id ( gpu_host_get_f32 . m topk_val_h + base j ) } )
+                    = j + j 1
+                }
+            }
+        } {}
+    } )
+    ^ out
+}
+
+// Did the device flag window row `row` as holding a NaN logit (id -2 in its
+// first candidate slot)? The host path samples such a row itself: its
+// insertion run keeps NaN candidates in its own order, which the device's
+// skip-NaN pick does not reproduce.
+@ llm_topk_nan Llm h i row → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i k . m topk_k
+        ? > k 0 {
+            : i id0 ?? ( vec_get [i] . m topk_id_v * row k ) { T x → x F → -1 }
+            = r == id0 -2
+        } {}
+    } )
     ^ r
 }
 
@@ -7661,6 +7740,28 @@ $ `stdlib/core/slice.nu`
 }
 
 @ llm_logits Llm h → ( Vec f ) { ^ ( llm_logits_row h 0 ) }
+
+// The logits of window row `row` downloaded from the device — a mode-4
+// evaluation leaves the row on the device (llm_logits_row reads the host
+// buffer, which only modes 1–2 fill) — widened f32 → f64 exactly as
+// llm_logits_row widens them. For the host path a NaN row takes.
+@ llm_logits_row_dl Llm h i row → ( Vec f ) {
+    : ~ ( Vec f ) out ( vec_new [f] )
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i nv . m n_vocab
+        = out ( vec_zeroed [f] nv )
+        : GpuHost hb ( gpu_host_alloc * nv 4 )
+        : b ok ( gk_dbuf_download_host . m kit ( gk_buf_view . m logitsd * row nv nv ) hb )
+        ? ok {
+            : ( Slice f32 ) src ( gpu_host_f32 hb )
+            : ~ i k 0
+            ~ < k nv { ( vec_set [f] out k # f ( slice_at [f32] src k ) ) = k + k 1 }
+        } {
+            ( __lm_fail `nurllama: the device failed to return a NaN row's logits` )
+        }
+    } )
+    ^ out
+}
 
 // The largest chunk a single llm_eval_n call may take.
 @ llm_chunk → i { ^ LM_CHUNK }
@@ -8138,11 +8239,35 @@ $ `stdlib/core/slice.nu`
 
 @ llm_mtp_max → i { ^ LM_MTP_MAX }
 
+@ llm_topk_max → i { ^ LM_TOPK_MAX }
+
+// True when the device reduces a row's top-k itself (logits mode 4): the
+// CUDA backend. On the CPU backend the logits already live in host memory,
+// so the host path avoids no transfer and the serial top-k kernel would
+// only add passes — the host path is kept there.
+@ llm_topk_on_device Llm h → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r . m warp } )
+    ^ r
+}
+
 // Evaluate ids[first .. first+count) at pos0.. and keep every position's
 // greedy next token (llm_win_id row) — a speculative step's verification.
 @ llm_eval_argmax Llm h ( Vec i ) ids i first i count i pos0 → v {
     ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_argmax: 1 … llm_mtp_max + 1 positions` ) } {}
     ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 3 ) } )
+}
+
+// Evaluate ids[first .. first+count) at pos0.. and keep every position's
+// top-`topk` (id, logit) pairs on the device (llm_topk_row) — a sampled
+// step's candidates without a full-vocabulary download.
+@ llm_eval_topk Llm h ( Vec i ) ids i first i count i pos0 i topk → v {
+    ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_topk: 1 … llm_mtp_max + 1 positions` ) } {}
+    ? | < topk 1 > topk LM_TOPK_MAX { ( nurl_panic `llm_eval_topk: 1 … LM_TOPK_MAX candidates` ) } {}
+    ( __lm_with h \ inout LlmImpl m → v {
+        = . m topk_req ? < topk . m n_vocab topk . m n_vocab
+        ( __lm_eval_core m ids first count pos0 0 T 4 )
+    } )
 }
 
 // Does the model keep state that only a snapshot can take back (qwen35)?

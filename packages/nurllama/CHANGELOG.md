@@ -2,6 +2,113 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.43.1] — 2026-12-21
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Fixed
+
+- **QSA's block scores no longer re-read the queries from global memory on
+  every thread** (`lk_qsa_score`): past its token budget a position's block
+  scores were computed by one thread a (position, block) pair, each
+  re-reading the position's nhi·dhi indexer queries from global memory
+  through the per-element window machinery — at 64k tokens of context a
+  call cost ~10 ms and the kernel took 45% of device time. On CUDA with
+  the indexer shape within the shared-memory cap (nhi·dhi ≤ 4096) the
+  scores are now computed warp-cooperatively (`nl_qsa_score_w`): one
+  256-thread block per position and 8 blocks k, 8 warps a block, each
+  warp one k. The position's queries load into shared memory once a
+  block; within a warp the lanes stride through the pool row coalesced
+  (lane j reads elements j, j+32, j+64, …) and fold their partials with
+  SHFL_DOWN, the shuffle outside the thread-dependent guard so inactive
+  warps shuffle zeros. The per-lane dependency chain is dhi/32 long
+  instead of dhi, and the global loads are one contiguous span a warp
+  instead of one element a thread — this breaks the bounds-check
+  dependency chain that made the serial kernel latency-bound. Same relu,
+  same divide as the serial body (CUDA's fmaf contraction and the
+  shuffle's summation order can shift the last ulps; the scores feed a
+  top-k ranking). The CPU backend and indexer shapes past the cap keep
+  the serial body. Verified case by case against the host recomputation
+  on both backends (tests/qsa_score_test.nu: 17 cases, positions
+  below/at/past the budget, negative entries exercising the relu,
+  several nhi·dhi shapes, sentinel-checked within-budget and past-ncb
+  rows). Measured on Qwen4-35B-A3B Q8_0 (RTX 4090, kv q4): nl_qsa_score
+  10.0 → 4.0 ms a call (2.5x), its share of device time 45% → 25%,
+  total device time 51.2 → 38.7 s (25% reduction) on the 64k
+  measurement.
+
+## [0.43.0] — 2026-12-20
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Fixed
+
+- **QSA's block selection no longer walks a whole context on one thread**
+  (`lk_qsa_select`): past its token budget a position's topkb blocks were
+  picked by a quickselect that ONE thread walked over global memory — at
+  64k tokens of context a call cost ~10–17 ms, and Qwen4-35B-A3B's decode
+  fell to 8–9 tok/s however warm the expert cache was. On CUDA with a
+  quantised KV cache the selection is now a 256-thread block a position
+  (`nl_qsa_select_w`): the threshold key by 32 halvings of the FKEY range
+  on block-counted passes, the last kept equal's index by halving the
+  index range, then the kept blocks' tokens written in ascending order off
+  a shared prefix sum with the incomplete tail after them. It picks exactly
+  the set the serial walk picks — the topkb largest scores, of equal ones
+  the first by index — verified case by case against the counting rule on
+  both backends (tests/qsa_select_test.nu: 60 cases, positions below/at/
+  past the budget, empty and non-empty tails, batches, scores from
+  all-distinct to one value; the CPU backend runs the serial walk and CUDA
+  the block-parallel one, and both match the rule, so the paths agree).
+  The CPU backend and the f32 cache's sel mask keep the serial walk.
+  Measured on Qwen4-35B-A3B Q8_0 (RTX 4090, kv q4): 64k-context decode
+  9.3 → 45.9 tok/s warm (4.9x) and 9.1 → 24.8 cold, 64k prefill 1064 →
+  1631 tok/s, short-context decode unchanged (46.8 → 46.9 tok/s), and
+  fixed-seed generations — greedy and sampled, short and 64k — are
+  text-identical before and after.
+
+## [0.42.0] — 2026-12-20
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Added
+
+- **A sampled step draws its candidates on the device** (logits mode 4):
+  a sampling step — temp > 0, no logits processors, and top_k in the host
+  insertion run's range (0 < top_k ≤ 256, below the vocabulary) — no longer
+  downloads the full vocabulary row and rescans it on the host. The new
+  `lk_topk` kernel reduces each row to its top-k (id, logit) pairs on the
+  device, best first with equal logits in id order — exactly the candidates
+  the host's insertion run would keep — and the host draws over just those
+  (`llm_eval_topk`, `llm_topk_row`, `sample_topk_row`). The softmax, top-p
+  cut and draw are shared with the host path (`__sm_finish`), each logit is
+  widened f32 → f64 exactly as `llm_logits_row` widens it and scaled by temp
+  in f64, so a seeded draw comes out bit-identical to sampling the downloaded
+  row (verified: same seed, same tokens, old and new). The path is CUDA-only
+  (`llm_topk_on_device`): on the CPU backend the logits already live in host
+  memory, so the host path avoids no transfer and stays in force there.
+  top_k outside the range, temp ≤ 0 and logits processors keep the old host
+  path. Measured on Qwen3.5-0.8B Q8_0 (RTX 4090, warm): sampling decode 220 → 292 tok/s
+  without drafts and 255 → 502 tok/s with 3 MTP drafts. On the MoE
+  Qwen4-35B-A3B the gain is real but smaller and noisier — the routed-expert
+  cache's hit rate dominates that model's decode (a cold expert cache costs
+  more per token than the old host rescan did).
+
+### Fixed (review)
+
+- A row holding a NaN logit is flagged by the device pick (id -2 in its
+  first candidate slot, `llm_topk_nan`) and sampled on the host path
+  (`llm_logits_row_dl` downloads the row): the host's insertion run keeps
+  NaN candidates in an order the device's skip-NaN pick does not
+  reproduce. Covered by tests/topk_test.nu on both backends.
+- `llm_eval_topk`'s epilogue checks both candidate downloads and publishes
+  `topk_k` only when both succeed (`__lm_fail` otherwise), so a failed
+  transfer can no longer pair fresh ids with stale logits.
+- The empty-candidate fallback in `sample_topk_row` consumes the one
+  `rng_u01` the host's draw would, keeping the rng state aligned.
+- The mode-4 guard keeps temperatures outside [2e-270, 2e278] on the host
+  path: there, dividing an f32 logit by temp in f64 can overflow to ±inf
+  or underflow to 0, tying logits the raw order separates.
+
 ## [0.41.1] — 2026-12-18
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.

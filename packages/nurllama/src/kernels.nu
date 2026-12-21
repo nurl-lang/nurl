@@ -4608,6 +4608,123 @@ if (tid == 0) {
 }` ( gk_grid count 64 ) 64 plan )
 }
 
+// Top-k over each row's logits, on the device: `k` (id, logit) pairs a row,
+// best first — equal logits in id order — so the pairs are exactly the
+// candidates the host's insertion run would keep (sample.nu's top-k), without
+// downloading count·vocab floats. After p picks the picked set is the top-p
+// by (logit desc, id asc), so the next pick is the best logit strictly after
+// the last picked one in that order: a threshold filter, no exclusion list.
+// `out_id` / `out_val` hold count·k pairs, row-major; a row that runs out of
+// candidates writes id -1 from that pick on. A row holding a NaN logit writes
+// id -2 in its first slot instead: the host's insertion run keeps NaN
+// candidates in its own order, which this skip-NaN pick does not reproduce,
+// so the host samples such a row itself (llm_topk_nan, spec.nu's branches).
+@ lk_topk GpuKit kit b warp GkBuf logits GkBuf out_id GkBuf out_val i vocab i count i k inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `logits` logits ) ( gk_call_dev c `out_id` out_id ) ( gk_call_dev c `out_val` out_val )
+    ( gk_call_i64 c `vocab` vocab ) ( gk_call_i64 c `count` count ) ( gk_call_i64 c `k` k )
+    ? warp {
+        // a block of 1024 a row: each thread keeps its best candidate over
+        // its strided share (arg -1: none yet), the warps then the block fold
+        // the (logit, id) pairs; the block's best is written out and becomes
+        // the next pick's threshold, broadcast through shared memory.
+        ^ ( _lk_rec kit c `nl_topk_b` `SHARED_F(smx, 32);
+SHARED_L(sarg, 32);
+SHARED_L(snan, 32);
+SHARED_F(slastv, 1);
+SHARED_L(slastid, 1);
+long long row = bid;
+long long lane = tid & 31;
+long long wv = tid >> 5;
+long long lg = row * vocab;
+float lastv = 0.0f;
+long long lastid = -1;
+int saw = 0;
+for (long long pick = 0; pick < k; pick++) {
+    float mx = 0.0f;
+    long long arg = -1;
+    for (long long v = tid; v < vocab; v += 1024) {
+        float xv = LD(logits, lg + v);
+        if (isnan(xv)) { saw = 1; } else {
+            if (pick == 0 || (lastid >= 0 && (xv < lastv || (xv == lastv && v > lastid)))) {
+                if (arg < 0 || xv > mx || (xv == mx && v < arg)) {
+                    mx = xv;
+                    arg = v;
+                }
+            }
+        }
+    }
+    for (int off = 16; off > 0; off >>= 1) {
+        float omx = SHFL_XOR(mx, off);
+        long long oarg = SHFL_XOR(arg, off);
+        int osaw = SHFL_XOR(saw, off);
+        if (oarg >= 0 && (arg < 0 || omx > mx || (omx == mx && oarg < arg))) {
+            mx = omx;
+            arg = oarg;
+        }
+        saw |= osaw;
+    }
+    if (lane == 0) {
+        ST(smx, wv, mx);
+        ST(sarg, wv, arg);
+        ST(snan, wv, saw);
+    }
+    SYNC();
+    if (wv == 0) {
+        mx = LD(smx, lane);
+        arg = LD(sarg, lane);
+        saw = (int)LD(snan, lane);
+    }
+    for (int off = 16; off > 0; off >>= 1) {
+        float omx = SHFL_XOR(mx, off);
+        long long oarg = SHFL_XOR(arg, off);
+        int osaw = SHFL_XOR(saw, off);
+        if (oarg >= 0 && (arg < 0 || omx > mx || (omx == mx && oarg < arg))) {
+            mx = omx;
+            arg = oarg;
+        }
+        saw |= osaw;
+    }
+    if (tid == 0) {
+        ST(out_id, row * k + pick, (pick == 0 && saw) ? -2 : arg);
+        ST(out_val, row * k + pick, mx);
+        ST(slastv, 0, mx);
+        ST(slastid, 0, arg);
+    }
+    SYNC();
+    lastv = LD(slastv, 0);
+    lastid = LD(slastid, 0);
+}` count 1024 plan )
+    } {
+        // a thread a row (the CPU backend): the same threshold walk, serially.
+        ^ ( _lk_rec kit c `nl_topk` `if (gid < count) {
+    long long lg = gid * vocab;
+    float lastv = 0.0f;
+    long long lastid = -1;
+    int saw = 0;
+    for (long long pick = 0; pick < k; pick++) {
+        float mx = 0.0f;
+        long long arg = -1;
+        for (long long v = 0; v < vocab; v++) {
+            float xv = LD(logits, lg + v);
+            if (isnan(xv)) { saw = 1; } else {
+                if (pick == 0 || (lastid >= 0 && (xv < lastv || (xv == lastv && v > lastid)))) {
+                    if (arg < 0 || xv > mx || (xv == mx && v < arg)) {
+                        mx = xv;
+                        arg = v;
+                    }
+                }
+            }
+        }
+        ST(out_id, gid * k + pick, (pick == 0 && saw) ? -2 : arg);
+        ST(out_val, gid * k + pick, mx);
+        lastv = mx;
+        lastid = arg;
+    }
+}` ( gk_grid count 64 ) 64 plan )
+    }
+}
+
 // ── norms, rotations, attention ─────────────────────────────────────
 
 // RMSNorm: a block of 256 threads per row on a GPU — each thread sums the
@@ -6530,14 +6647,16 @@ if (live) {
 // (pos0 + b) sees its ncb = (pos + 1) / kp complete blocks, and while ncb
 // ≤ topkb it attends every earlier position (nothing to score); past it
 // block k < ncb scores Σ_h relu(q[b, h] · pool[k]) / √dhi over the nhi
-// indexer heads (q, pool normed and rotated). A thread a (position, block).
+// indexer heads (q, pool normed and rotated). A thread a (position, block)
+// on the CPU backend; on CUDA a 256-thread block a (position, 256-block
+// tile) with the position's queries in shared memory (nl_qsa_score_w).
 @ lk_qsa_score GpuKit kit GkBuf iq GkBuf pool GkBuf isc i nhi i dhi i kp i topkb i pos0 i batch i maxblk inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `iq` iq ) ( gk_call_dev_in c `pool` pool ) ( gk_call_dev c `isc` isc )
     ( gk_call_i64 c `nhi` nhi ) ( gk_call_i64 c `dhi` dhi ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk )
-    ^ ( __lk_ew kit c `nl_qsa_score` ( string_data ( string_concat ppos ( string_from `if (gid < batch * maxblk) {
+    : String serial ( string_concat ppos ( string_from `if (gid < batch * maxblk) {
     long long b = gid / maxblk;
     long long k = gid % maxblk;
     long long ncb = (pos0 + b + 1) / kp;
@@ -6552,7 +6671,50 @@ if (live) {
         }
         ST(isc, gid, s / sqrtf((float)dhi));
     }
-}` ) ) ) * batch maxblk plan )
+}` ) )
+    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= * nhi dhi 4096 {
+        // CUDA, and the indexer shape fits the shared cap: one 256-thread
+        // block per position and 8 blocks k, 8 warps a block, each warp one
+        // k. The position's nhi·dhi queries load into shared memory once a
+        // block; within a warp the lanes stride through the pool row
+        // coalesced (lane j reads elements j, j+32, j+64, …) and fold their
+        // partials with SHFL_DOWN — the shuffle sits OUTSIDE the
+        // thread-dependent guard (the checker requires every if/for/while
+        // around a shuffle to decide the same for the whole block), so
+        // inactive warps shuffle zeros. The per-lane dependency chain is
+        // dhi/32 long instead of dhi, and the global loads are one
+        // contiguous span a warp instead of one element a thread.
+        : i wpb 8
+        : i nblocks / + maxblk - wpb 1 wpb
+        ^ ( _lk_rec kit c `nl_qsa_score_w` ( string_data ( string_concat ppos ( string_from `SHARED_F(qs, 4096);
+long long wpb = 8;
+long long nblocks = (maxblk + wpb - 1) / wpb;
+long long b = bid / nblocks;
+long long kb = (bid % nblocks) * wpb;
+long long ncb = (pos0 + b + 1) / kp;
+long long nq = nhi * dhi;
+for (long long i = tid; i < nq && i < 4096; i += 256) { ST(qs, i, LD(iq, b * nq + i)); }
+SYNC();
+long long w = tid >> 5;
+long long lane = tid & 31;
+long long k = kb + w;
+bool active = ncb > topkb && k < ncb;
+float s = 0.0f;
+for (long long h = 0; h < nhi; h++) {
+    float d = 0.0f;
+    if (active) {
+        for (long long j = lane; j < dhi && h * dhi + j < 4096; j += 32) { d += LD(qs, h * dhi + j) * LD(pool, k * dhi + j); }
+    }
+    for (int off = 16; off > 0; off >>= 1) { d += SHFL_DOWN(d, off); }
+    if (active && lane == 0) { s += d > 0.0f ? d : 0.0f; }
+}
+if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)dhi)); }
+` ) ) ) * batch nblocks 256 plan )
+    } {
+        // the CPU backend, and indexer shapes past the shared cap, keep the
+        // serial body
+        ^ ( __lk_ew kit c `nl_qsa_score` ( string_data serial ) * batch maxblk plan )
+    }
 }
 
 // QSA's selection: for position b the keys it attends, as a row of
@@ -6563,14 +6725,17 @@ if (live) {
 // incomplete tail ncb·kp … pos. `scr` is a row of maxblk floats a position
 // (quickselect's scratch). For the f32 cache (`mask` 1) the selection is
 // written as `sel` instead: sel[b·maxpos + t] 1 for an attended key, 0
-// not (lk_attn's use_sel). A thread a position.
+// not (lk_attn's use_sel). A thread a position on the CPU backend and for
+// the f32 cache's mask; on CUDA with a quantised cache a 256-thread block a
+// position (nl_qsa_select_w below), which picks the same set without any
+// serial pass over global memory.
 @ lk_qsa_select GpuKit kit GkBuf isc GkBuf scr GkBuf idx GkBuf sel i mask i kp i topkb i lmax i pos0 i batch i maxblk i maxpos inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `isc` isc ) ( gk_call_dev c `scr` scr ) ( gk_call_dev c `idx` idx ) ( gk_call_dev c `sel` sel )
     ( gk_call_i64 c `mask` mask ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb ) ( gk_call_i64 c `lmax` lmax )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk ) ( gk_call_i64 c `maxpos` maxpos )
-    ^ ( __lk_ew kit c `nl_qsa_select` ( string_data ( string_concat ppos ( string_from `if (gid < batch) {
+    : String sel_serial ( string_concat ppos ( string_from `if (gid < batch) {
     long long pos = pos0 + gid;
     long long ncb = (pos + 1) / kp;
     long long ib = gid * (lmax + 1);
@@ -6651,7 +6816,111 @@ if (live) {
         }
         if (mask == 0) { ST(idx, ib, (float)n); }
     }
-}` ) ) ) batch plan )
+}` ) )
+    ? | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 {
+        // the CPU backend and the f32 cache's sel mask keep the serial walk
+        ^ ( __lk_ew kit c `nl_qsa_select` ( string_data sel_serial ) batch plan )
+    } {
+        // CUDA with a quantised cache: a 256-thread block a position. The
+        // kept set is exactly the serial walk's — the topkb largest scores,
+        // of equal ones the first by index — found without any serial pass
+        // over global memory: K* (the topkb-th largest FKEY) by 32 halvings
+        // of the key range on block-counted passes, then j* (the last kept
+        // equal's index) by halving the index range, then the kept blocks'
+        // tokens written in ascending order off a shared prefix sum, and
+        // the incomplete tail after them.
+        ^ ( _lk_rec kit c `nl_qsa_select_w` ( string_data ( string_concat ppos ( string_from `SHARED_L(red, 8);
+SHARED_L(scan, 256);
+long long b = bid;
+long long pos = pos0 + b;
+long long ncb = (pos + 1) / kp;
+long long ib = b * (lmax + 1);
+if (ncb <= topkb) {
+    if (tid == 0) { ST(idx, ib, 0.0f); }
+} else {
+    long long lane = tid & 31;
+    long long wv = tid >> 5;
+    long long base = b * maxblk;
+    long long lo = -2147483648;
+    long long hi = 2139095040;
+    for (int it = 0; it < 32; it++) {
+        long long kmid = lo + (hi - lo + 1) / 2;
+        long long gp = 0;
+        for (long long k = tid; k < ncb; k += 256) {
+            if (FKEY(LD(isc, base + k)) >= kmid) { gp++; }
+        }
+        for (int off = 16; off > 0; off >>= 1) { gp += SHFL_XOR(gp, off); }
+        if (lane == 0) { ST(red, wv, gp); }
+        SYNC();
+        long long ge = 0;
+        for (int w = 0; w < 8; w++) { ge += LD(red, w); }
+        SYNC();
+        if (ge >= topkb) { lo = kmid; } else { hi = kmid - 1; }
+    }
+    long long ks = lo;
+    long long mp = 0;
+    for (long long k = tid; k < ncb; k += 256) {
+        if (FKEY(LD(isc, base + k)) > ks) { mp++; }
+    }
+    for (int off = 16; off > 0; off >>= 1) { mp += SHFL_XOR(mp, off); }
+    if (lane == 0) { ST(red, wv, mp); }
+    SYNC();
+    long long m = 0;
+    for (int w = 0; w < 8; w++) { m += LD(red, w); }
+    SYNC();
+    long long need = topkb - m;
+    long long jlo = 0;
+    long long jhi = ncb - 1;
+    for (int it = 0; it < 32; it++) {
+        long long jmid = (jlo + jhi) / 2;
+        long long ep = 0;
+        for (long long k = tid; k <= jmid; k += 256) {
+            if (FKEY(LD(isc, base + k)) == ks) { ep++; }
+        }
+        for (int off = 16; off > 0; off >>= 1) { ep += SHFL_XOR(ep, off); }
+        if (lane == 0) { ST(red, wv, ep); }
+        SYNC();
+        long long eqs = 0;
+        for (int w = 0; w < 8; w++) { eqs += LD(red, w); }
+        SYNC();
+        if (jlo < jhi) {
+            if (eqs >= need) { jhi = jmid; } else { jlo = jmid + 1; }
+        }
+    }
+    long long js = jlo;
+    long long chunk = (ncb + 255) / 256;
+    long long k0 = tid * chunk;
+    long long k1 = k0 + chunk < ncb ? k0 + chunk : ncb;
+    long long cnt = 0;
+    for (long long k = k0; k < k1; k++) {
+        long long kk = FKEY(LD(isc, base + k));
+        if (kk > ks || (kk == ks && k <= js)) { cnt++; }
+    }
+    ST(scan, tid, cnt);
+    SYNC();
+    for (int off = 1; off < 256; off <<= 1) {
+        long long v = 0;
+        if (tid >= off) { v = LD(scan, tid - off); }
+        SYNC();
+        if (tid >= off) { ST(scan, tid, LD(scan, tid) + v); }
+        SYNC();
+    }
+    long long run = LD(scan, tid) - cnt;
+    long long total = LD(scan, 255);
+    for (long long k = k0; k < k1; k++) {
+        long long kk = FKEY(LD(isc, base + k));
+        if (kk > ks || (kk == ks && k <= js)) {
+            for (long long j = 0; j < kp; j++) { ST(idx, ib + 1 + run * kp + j, (float)(k * kp + j)); }
+            run++;
+        }
+    }
+    long long tail0 = ncb * kp;
+    for (long long t = tail0 + tid; t <= pos; t += 256) {
+        ST(idx, ib + 1 + total * kp + (t - tail0), (float)t);
+    }
+    if (tid == 0) { ST(idx, ib, (float)(total * kp + (pos - tail0 + 1))); }
+}` ) ) ) batch 256 plan )
+    }
 }
 
 // lk_copyat at element off = position · offw, the position a scalar a

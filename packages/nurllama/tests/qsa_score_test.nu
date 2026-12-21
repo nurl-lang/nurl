@@ -1,0 +1,198 @@
+// nurllama/tests/qsa_score_test.nu — lk_qsa_score writes each past-budget
+// position's block scores: position b (pos0 + b) sees ncb = (pos + 1) / kp
+// complete blocks, and while ncb ≤ topkb it attends every earlier position
+// (nothing scored, isc untouched); past it block k < ncb scores
+// Σ_h relu(q[b, h] · pool[k]) / √dhi over the nhi indexer heads.
+//
+// The host recomputes every score from the same inputs (same j order, same
+// relu, same divide) and compares within a 1% relative tolerance (CUDA
+// contracts the dot product into fmaf, the CPU and host don't, and
+// cancellation in the random inputs amplifies the difference); positions
+// within budget must leave isc at its sentinel. Random queries and pools
+// with negative entries (relu clamps), at positions below, at and past the
+// budget, one position and batches, several nhi·dhi shapes — on both
+// backends (the CPU backend runs the serial body, CUDA the shared-memory
+// block body).
+//
+// Run from the package root:
+//   NURL_STDLIB=<repo> ../../nurl.sh tests/qsa_score_test.nu /tmp/qs && NURL_GPU=cpu /tmp/qs
+
+$ `stdlib/core/io.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/floatbits.nu`
+$ `stdlib/std/float.nu`
+$ `stdlib/std/bytes.nu`
+$ `deps/gpu/src/gpu.nu`
+$ `deps/gpukit/src/gpukit.nu`
+$ `deps/gpukit/src/dev.nu`
+$ `src/kernels.nu`
+
+: ~ i g_seed 88172645463325252
+
+@ rnd i m → i {
+    = g_seed & + * g_seed 6364136223846793005 1442695040888963407 9223372036854775807
+    ^ % >> g_seed 17 m
+}
+
+// The f32 a downloaded word holds, as bits, against an expected f32.
+@ word_is ( Slice u ) gv i off f32 want → b {
+    ^ == ( slice_u32_le gv off ) ( f32_to_bits want )
+}
+
+// One case: `batch` positions from pos0, nhi heads of dhi dims, block size
+// kp, topkb blocks kept. F when a score differs from the host recomputation
+// (it says which), or a within-budget position touched isc.
+@ one GpuKit kit i pos0 i batch i nhi i dhi i kp i topkb → b {
+    : i maxblk + / + pos0 batch kp 1
+    : i nq * nhi dhi
+    // queries: batch · nhi · dhi floats, row-major (b, h, j)
+    : ( Vec u ) qraw ( vec_new [u] )
+    : ( Vec f32 ) qv ( vec_new [f32] )
+    : ~ i i 0
+    ~ < i * batch nq {
+        : f32 v # f32 - ( rnd 2000001 ) 1000000
+        ( vec_push [f32] qv v ) ( bytes_push_f32_le qraw v )
+        = i + i 1
+    }
+    // pool: maxblk · dhi floats, row-major (k, j)
+    : ( Vec u ) praw ( vec_new [u] )
+    : ( Vec f32 ) pv ( vec_new [f32] )
+    : ~ i i 0
+    ~ < i * maxblk dhi {
+        : f32 v # f32 - ( rnd 2000001 ) 1000000
+        ( vec_push [f32] pv v ) ( bytes_push_f32_le praw v )
+        = i + i 1
+    }
+    : GkBuf iq ( gk_dbuf_new kit * batch nq GK_F32 )
+    : GkBuf pool ( gk_dbuf_new kit * maxblk dhi GK_F32 )
+    : GkBuf isc ( gk_dbuf_new kit * batch maxblk GK_F32 )
+    : b _u1 ( gk_dbuf_upload_bytes kit iq ( slice_from_vec [u] qraw ) )
+    : b _u2 ( gk_dbuf_upload_bytes kit pool ( slice_from_vec [u] praw ) )
+    // sentinel-fill isc so within-budget positions are provably untouched
+    : ( Vec u ) sent ( vec_new [u] )
+    : ~ i i 0
+    ~ < i * batch maxblk { ( bytes_push_f32_le sent -777.0 ) = i + i 1 }
+    : b _u3 ( gk_dbuf_upload_bytes kit isc ( slice_from_vec [u] sent ) )
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    : b ok ( lk_qsa_score kit iq pool isc nhi dhi kp topkb pos0 batch maxblk p )
+    : b run_ok ( lk_run p )
+    ? & ok run_ok {} { ( nurl_println `  FAIL the kernel did not run` ) ^ F }
+    : ( Vec u ) got ( vec_zeroed [u] * * batch maxblk 4 )
+    : b down_ok ( gk_dbuf_download_bytes kit isc ( slice_from_vec [u] got ) )
+    ? down_ok {} { ( nurl_println `  FAIL the isc download failed` ) ^ F }
+    : ( Slice u ) gv ( slice_from_vec [u] got )
+    : ~ i b 0
+    ~ < b batch {
+        : i pos + pos0 b
+        : i ncb / + pos 1 kp
+        ? <= ncb topkb {
+            // within budget: isc must stay at the sentinel
+            : ~ i k 0
+            ~ < k maxblk {
+                ? ( word_is gv * 4 + * b maxblk k # f32 -777.0 ) {} {
+                    ( nurl_print `  FAIL within-budget pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` b ` ) ( nurl_print_int b )
+                    ( nurl_print ` k ` ) ( nurl_print_int k ) ( nurl_println ` touched isc` )
+                    ^ F
+                }
+                = k + k 1
+            }
+        } {
+            // past the budget: every k < ncb scored, k ≥ ncb untouched
+            : ~ i k 0
+            ~ < k maxblk {
+                ? < k ncb {
+                    // host recomputation: same j order, same relu, same divide
+                    : ~ f32 s 0.0
+                    : ~ i h 0
+                    ~ < h nhi {
+                        : ~ f32 d 0.0
+                        : ~ i j 0
+                        ~ < j dhi {
+                            = d + d * ( vec_at [f32] qv + * + * b nhi h dhi j ) ( vec_at [f32] pv + * k dhi j )
+                            = j + j 1
+                        }
+                        ? > d 0.0 { = s + s d } {}
+                        = h + h 1
+                    }
+                    : f32 want # f32 / # f s ( float_sqrt # f dhi )
+                    // Relative tolerance: CUDA contracts d += q*p into
+                    // fmaf while the CPU and host keep separate multiply
+                    // and add. With random inputs the dot product's
+                    // positive and negative terms cancel, amplifying the
+                    // per-operation rounding difference — so the two
+                    // backends can differ by far more than a few ulps.
+                    // A logic error (wrong index, wrong window, missing
+                    // relu) moves the result by a factor, not a fraction.
+                    : f32 got ( bits_to_f32 ( slice_u32_le gv * 4 + * b maxblk k ) )
+                    : f fgot # f got
+                    : f fwant # f want
+                    : ~ f fdiff - fgot fwant
+                    ? < fdiff 0.0 { = fdiff - 0.0 fdiff } {}
+                    : ~ f fmag ? < fwant 0.0 - 0.0 fwant fwant
+                    ? < fmag 1.0 { = fmag 1.0 } {}
+                    ? <= fdiff * fmag 0.01 {} {
+                        ( nurl_print `  FAIL score pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` nhi ` ) ( nurl_print_int nhi )
+                        ( nurl_print ` dhi ` ) ( nurl_print_int dhi ) ( nurl_print ` kp ` ) ( nurl_print_int kp )
+                        ( nurl_print ` topkb ` ) ( nurl_print_int topkb ) ( nurl_print ` b ` ) ( nurl_print_int b )
+                        ( nurl_print ` k ` ) ( nurl_print_int k )
+                        ( nurl_print ` got_bits ` ) ( nurl_print_int ( f32_to_bits got ) )
+                        ( nurl_print ` want_bits ` ) ( nurl_print_int ( f32_to_bits want ) )
+                        ( nurl_println ` outside tolerance` )
+                        ^ F
+                    }
+                } {
+                    ? ( word_is gv * 4 + * b maxblk k # f32 -777.0 ) {} {
+                        ( nurl_print `  FAIL past-ncb pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` b ` ) ( nurl_print_int b )
+                        ( nurl_print ` k ` ) ( nurl_print_int k ) ( nurl_println ` touched isc` )
+                        ^ F
+                    }
+                }
+                = k + k 1
+            }
+        }
+        = b + b 1
+    }
+    ^ T
+}
+
+@ main → i {
+    : GpuKit kit ( gk_open_best )
+    ? ( gk_ok kit ) {} { ( nurl_eprintln `qsa_score_test: no compute device` ) ^ 2 }
+    ( nurl_print `backend ` ) ( nurl_println ( gk_backend kit ) )
+    : ~ i fails 0
+    : ~ i cases 0
+    // below, at and past the budget; one position and batches; several
+    // nhi·dhi shapes (the CUDA path caps nhi·dhi at 4096 for shared memory,
+    // the CPU path has no cap); negative entries exercise the relu.
+    ? ( one kit 20 1 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 31 1 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 35 1 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 36 1 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 100 3 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 1000 8 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 5000 17 4 128 4 8 ) {} { = fails + fails 1 }
+    = cases + cases 7
+    // other head/dim shapes
+    ? ( one kit 100 2 1 64 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 100 2 2 32 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 100 2 8 64 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 100 2 4 256 4 8 ) {} { = fails + fails 1 }
+    ? ( one kit 100 2 16 128 4 8 ) {} { = fails + fails 1 }
+    = cases + cases 5
+    // other block sizes and budgets
+    ? ( one kit 100 2 4 128 64 3 ) {} { = fails + fails 1 }
+    ? ( one kit 255 2 4 128 64 3 ) {} { = fails + fails 1 }
+    ? ( one kit 100 1 4 128 4 512 ) {} { = fails + fails 1 }
+    ? ( one kit 3000 2 4 128 4 512 ) {} { = fails + fails 1 }
+    = cases + cases 4
+    // a shape past the CUDA shared cap (nhi·dhi > 4096) falls back to serial
+    ? ( one kit 100 2 64 128 4 8 ) {} { = fails + fails 1 }
+    = cases + cases 1
+    // a large context (64K positions, maxblk 16384, nblocks 2048) exercises
+    // the warp-cooperative grid dimensions at scale
+    ? ( one kit 65536 1 4 128 4 512 ) {} { = fails + fails 1 }
+    = cases + cases 1
+    ( nurl_print `scores: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the host recomputation` )
+    ^ ? == fails 0 0 1
+}
