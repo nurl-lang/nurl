@@ -41711,12 +41711,8 @@ unsafe @ __lex_one i lex i base → v {
             ~ & & < q len != & # i . src q 255 c != & # i . src q 255 10 { = q + q 1 }
             : s kind ? == c 34 `a double quote (")` `a single quote (')`
             ? & < q len == & # i . src q 255 c {
-                : i n - q pos
-                : s txt # s ( nurl_alloc + n 1 )
-                : *u tp # *u txt
-                : ~ i k 0
-                ~ < k n { = . tp k . src + pos k = k + k 1 }
-                = . tp n # u 0
+                // (an owned copy, released when the error unwinds)
+                : s txt ( nurl_lex_src_slice lex pos - q pos )
                 ( die_pos lex line + - start ls 1 ( nurl_str_cat4 kind
                     ` does not open a string — NURL strings are written between backticks: ` ( __diag_lit txt )
                     `. There is no other quote syntax, and a backtick inside a string ends it.` ) )
