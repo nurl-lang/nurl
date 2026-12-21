@@ -1067,6 +1067,8 @@ generated from.
 | `g_fc_dtor` | :858 | `eng_check_fn` | 1 while the function read is a `% Drop` method (`drop__T`): its receiver is its own |
 | `g_fc_dvars` | :853 | `eng_check_fn` | a `;` block (its offset) → the variables its body names + 1 (a set), for this function |
 | `g_fc_errs` | :629 | (init only) | the module's findings, 3 words each: function, line, message (all interned) |
+| `g_fc_exit_held` | :15591 | `st_exit_copy` | pairs [root word, depth]: the trees g_fc_exit_trees holds, one count each |
+| `g_fc_exit_trees` | :15590 | `__exit_trees_reset`, `st_exit_copy` | the parameters' values (a sequence) → where in g_fc_exit_held their tree is |
 | `g_fc_exits` | :868 | `eng_check_fn` | …and its exits with no value: the state there |
 | `g_fc_explain` | :560 | `eng_check_module` | 1: the reporting run of a function made again because a finding of the first wanted to say how a variable … |
 | `g_fc_final` | :628 | `eng_check_fn`, `stmt_foreach`, `stmt_loop` | 1: the run that reports (the summaries have settled) |
@@ -1611,6 +1613,11 @@ generated from.
 | `g_s_unw_sclos` | :690 | `eng_check_fn`, `eng_unw_note` | …and the closure bodies it holds there (SM_SCLOS; CodeRabbit on) |
 | `g_s_unw_stores` | :691 | `eng_check_fn`, `eng_unw_note` | …what an `inout` parameter or a capture by pointer holds where the body may unwind: a `recover` caller reads … |
 | `g_sanitize_address` | :134519 | `main` | Emission policy, set by main's --sanitize-address flag. |
+| `g_sc_base` | :640 | `__st_leaf`, `__st_set` | …its first variable |
+| `g_sc_ep` | :639 | `__st_leaf`, `__st_set` | …g_st_ep when it was found |
+| `g_sc_leaf` | :641 | `__st_leaf`, `__st_set` | …its node |
+| `g_sc_own` | :642 | `__st_leaf`, `__st_set` | …1 if that state alone reaches every node on the way to it, 0 if not, -1 not asked yet |
+| `g_sc_st` | :638 | `__st_leaf`, `__st_set` | the state the leaf found last is of |
 | `g_scalarp_n` | :335 | `gen_fn_decl_concrete`, `main` | how many functions have a `scalarp##` (mem_fn_lent_params asks none before the first) |
 | `g_sealed_views` | :2825 | `__sealed_view_bind` | bindings marked `__sealed_view` so far: none, no lookup |
 | `g_seen_par` | :116587 | `__seen_parent` | …and who first queued a key in its walk (__seen_parent): the path back to the question a yes was found on. |
@@ -1642,6 +1649,10 @@ generated from.
 | `g_sm_tmp` | :790 | `__pp_init` |  |
 | `g_sm_version` | :887 | `eng_make_summary` | bumped when a walked function's summary changes |
 | `g_sm_w` | :789 | `__pp_init` | …their sets: a count, then the words in order |
+| `g_snv_av` | :645 | `__st_nextv`, `st_nextv` | …its value |
+| `g_snv_ep` | :646 | `__st_nextv`, `st_nextv` | …g_st_ep then |
+| `g_snv_st` | :643 | `__st_nextv`, `__st_set`, `st_nextv` | the state st_nextv answered last (st_nav): -1 none, or a value of it given since |
+| `g_snv_v` | :644 | `__st_nextv`, `st_nextv` | …the variable it answered |
 | `g_sound` | :71269 | `bck_sound` | The ownership rules (docs/MEMORY.md §2): moves and borrows. Under development they run when NURL_SOUND is … |
 | `g_source_snapshots` | :134534 | `__source_snapshots`, `main` | Every source read (including deferred diagnostic excerpts and import replay) sees one snapshot of each file … |
 | `g_sp_bsvh` | :140996 | `__sp_declare_fn`, `split_emit_module` | symtab: a function's index → its declaration's header as the byval pass writes it |
@@ -1675,13 +1686,22 @@ generated from.
 | `g_sq_tmp_cap` | :372 | `__sq_tmp_room` |  |
 | `g_sq_tmp_n` | :371 | `eng_sq_reset` |  |
 | `g_srcx_on` | :5062 | `gen_fn_decl_concrete` | Source expressions (srcx): where a view's value came from, as an expression the walk evaluates once every … |
-| `g_st_free` | :616 | `st_copy`, `st_new` | state vectors to use again |
+| `g_st_ep` | :637 | `__exit_trees_reset`, `__st_set`, `st_assign`, `st_clear_vars` +7 | counts the changes to which node holds what, in any state: a leaf found (g_sc_*) before the last is looked … |
+| `g_st_flat` | :632 | `__stn_init` | a state's words laid out flat (st_seq) |
+| `g_st_free` | :629 | `st_copy`, `st_new` | state vectors to use again |
+| `g_st_ops` | :647 | `__stn_eq`, `__stn_join`, `__stn_next`, `__stn_prev` +8 | the state words the engine copied, compared or walked past, for the compile (NURL_ENGOPS: a count that grows … |
 | `g_stmt_bare_lit` | :12027 | `__gen_stmt_level` | g_stmt_bare_lit — set by gen_stmt to 1 when the statement it just parsed was a bare numeric/string LITERAL in … |
 | `g_stmt_bare_value` | :12054 | `__gen_stmt_level` | g_stmt_bare_value — the literal flag's general sibling (critic A2, the last silent prefix-arity cascade): set … |
 | `g_stmt_col` | :11858 | `__bck_fall_ret_record`, `__gen_stmt_level`, `gen_block_ret` | g_stmt_col — column of the current statement's first token, captured alongside g_stmt_line. `die_stmt` … |
 | `g_stmt_lex` | :11864 | `__gen_stmt_level`, `nurl_lex_free` | g_stmt_lex — the lexer that statement came from, so a check deep in codegen that has no lexer of its own … |
 | `g_stmt_line` | :11851 | `__bck_fall_ret_record`, `__gen_stmt_level`, `gen_block_ret` | g_stmt_line — source line of the statement gen_stmt is currently parsing. Read by gen_ident's "unexpected … |
 | `g_stmt_line_done` | :70580 | `gen_stmt` | The line of the statement gen_stmt finished last: where what it discards is released (__udrop_release_tmp). |
+| `g_stn_gen` | :635 | `__exit_trees_reset` | counts the forgettings of the sequences (eng_sq_reset) |
+| `g_stn_pool` | :630 | `__stn_init` | tree node vectors to use again |
+| `g_stn_rc` | :631 | `__stn_init` | per node vector: how many states and inner nodes share it |
+| `g_stn_sq` | :633 | `__stn_init` | per leaf: the sequence of its words (st_seq), while g_stn_sqg says it is this function's |
+| `g_stn_sqg` | :634 | `__stn_init` | per leaf: the g_stn_gen its g_stn_sq was made in; -1 none |
+| `g_stn_zero` | :636 | `__stn_init` | a node of zeros, for the tests of a node's words against none |
 | `g_str_idx` | :2438 | `emit_deferred_cstr`, `emit_str_global`, `gen_str_lit` |  |
 | `g_str_syms` | :2439 | `main`, `walk_release` | sym handle for string-literal metadata (never pushed/popped) |
 | `g_strict_arity` | :2709 | `main` | 0 when --no-strict-arity passed on the CLI |
