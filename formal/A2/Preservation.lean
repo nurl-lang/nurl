@@ -619,7 +619,7 @@ theorem takeBV_pres {m : Mem} {Γ : Ctx} {F V : List Var} (hi : MInv m Γ) (hanc
       (fun r hr => hinv.wf x Ex hx1 hl (Or.inl hnint) r (by
         obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hr
         exact List.mem_map_of_mem (show dd ∈ Ex.vdeps by unfold Entry.vdeps; exact List.mem_append_right _ hdd)))
-      htok (Ty.ok_vec_flat (by have h := hi.tyok hx; rw [hty] at h; exact h)) hw hhv (takeB_viewsOK hi hanch hx hl hnint hT0 hoF hem hsube hvs0 (hV dep hdm).2.2 hsfT)
+      htok (Ty.ok_vec_flat (by have h := hi.tyok hx; rw [hty] at h; exact h)) hinv.heap hw hhv (takeB_viewsOK hi hanch hx hl hnint hT0 hoF hem hsube hvs0 (hV dep hdm).2.2 hsfT)
       (fun cc hcc => hns0 cc (names_elem hem cc hcc)) hnde
       (fun j hj => hi.heap.alloc _ _ hT0 j (hsube.ids j hj))
       (fun w U hU j hj hjU => ?_) (hsfT.sub hsube)
@@ -646,7 +646,7 @@ theorem takeBV_pres {m : Mem} {Γ : Ctx} {F V : List Var} (hi : MInv m Γ) (hanc
           simp only [Entry.vdeps, hos0, hos1, Bool.false_eq_true, ↓reduceIte, hh0] at this
           exact List.append_cancel_right this)
       have hn0 : PkgNames m Γ Ex (.href c) j :=
-        Or.inr (Or.inr (Or.inl ⟨Or.inl hmx, hc0, c, dep.root, T, t, d, es, .refl _, hT0, hsubN, o', l',
+        Or.inr (Or.inr (Or.inl ⟨Or.inl hmx, hc0, c, dep.root, T, t, d, es, Or.inl (.refl _), hT0, hsubN, o', l',
           Sub.child hem hv⟩))
       have hfree : PkgFreeIn T c := hi.thru_free hx hmx hl hthru hxs dep.root T hT0
       refine PkgFreeId.of_repl hst hT0 (by simp) hr hfree
@@ -1090,6 +1090,12 @@ theorem RhsOut.add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {E2 : Entry} {w : Val} 
             rcases hout.mode with h | h
             · rw [h] at hm; rcases hm with h' | h' <;> cases h'
             · exact h
+          rcases hb with hb | ⟨o2, l2, rfl⟩
+          rotate_left
+          · -- (AGORA-1408: a view's buffer is in memory, no fresh address)
+            obtain ⟨s, ⟨⟨dep, _, hva⟩, _⟩ | hsv⟩ := (hout.valBor hbm).view_elems rfl
+            · exact hhome d (hva.home hi.heap) ho (hsn.ids d (by simp [Val.ids]))
+            · exact hhome d (.inr hsv.payAddr) ho (hsn.ids d (by simp [Val.ids]))
           obtain ⟨dep, t', H', d', es', hlan, _⟩ := (hout.valBor hbm).bare_href c hb
           refine hhome c ?_ ho (hsn.ids c (by simp [Val.ids]))
           rcases hlan.home with ⟨x', T', hT', hsT'⟩ | hp

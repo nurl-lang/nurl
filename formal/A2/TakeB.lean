@@ -301,7 +301,7 @@ theorem takeB_viewsOK {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     name it holds (the node's `NamesIn`, `HrefAt`). -/
 theorem takeBV_out {m1 : Mem} {Γ1 : Ctx} {Ex : Entry} {t : Ty} {e : Val}
     (hn1 : NameOK Γ1 Ex) (hwf1 : ∀ r ∈ roots Ex.held, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true)
-    (htok : t.ok = true) (htf : t.viewsFlat = true) (hw : WFv t e) (hhv : t.holdsView = true)
+    (htok : t.ok = true) (htf : t.viewsFlat = true) (hh : HeapOK m1) (hw : WFv t e) (hhv : t.holdsView = true)
     (hvs : ViewsOK m1 t e Ex.held) (hnm : NamesIn e Ex.held)
     (hnd : e.ids.Nodup) (hal : ∀ i ∈ e.ids, m1.alloc i = true ∧ i < m1.nid)
     (hdisj : ∀ x U, OwnedAt m1 x U → ∀ i ∈ e.ids, i ∉ U.ids) (hsf : SelfFree e)
@@ -325,6 +325,12 @@ theorem takeBV_out {m1 : Mem} {Γ1 : Ctx} {Ex : Entry} {t : Ty} {e : Val}
           fun _ => hnames, hnm, hpk, (fun h => by cases h), fun i hn => ?_⟩
         rotate_left
         · obtain ⟨hc, o', l', hv⟩ := hn.views_of (Or.inr rfl) (fun _ h => by cases h)
+            (fun d1 o1 l1 he r T1 t1 c1 es1 hT1 hsn i2 o2 l2 hv2 => by
+              -- (AGORA-1408: the element is flat: its buffer stores no views)
+              cases he
+              obtain ⟨_, _, _, hvv, hvo⟩ := hvs s _ ViewIn.here
+              cases hvv
+              exact hh.viewNode_noView hvo (by simpa [Ty.viewsFlat] using htf) hT1 hsn hv2)
           exact hpv hc i o' l' hv
         obtain ⟨d', o', l', heq, hvo⟩ := hvs s _ ViewIn.here
         cases heq

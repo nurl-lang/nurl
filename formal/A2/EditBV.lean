@@ -558,18 +558,21 @@ theorem MInv.editBV_names {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1
   have hold : CleanDeps Γ1 Ex.held → ∀ i o l, Sub (.view i o l) (.node t c d es) → PkgFreeId m' i := by
     intro hc i o' l hv
     have hn0 : PkgNames m1 Γ1 Ex (.href c) i :=
-      Or.inr (Or.inr (Or.inl ⟨Or.inl hmx, hc, c, o, T, t, d, es, .refl _, hT0, hr.sub, o', l, hv⟩))
+      Or.inr (Or.inr (Or.inl ⟨Or.inl hmx, hc, c, o, T, t, d, es, Or.inl (.refl _), hT0, hr.sub, o', l, hv⟩))
     exact htr i (fun hfa => by
       rcases hi.named_home hx (Or.inl hl) hxs hn0 with ⟨r, U, hU, hiU⟩ | hp
       · exact hfa.1 r U hU hiU
       · exact hfa.2 hp) (hi.pkgFree x Ex false _ hx (Or.inl hl) hxs i hn0)
   refine ⟨hfree, fun i hn => ?_⟩
   rcases hn with ⟨_, _, ⟨c', hb, rfl⟩ | ⟨o', l, h⟩⟩ | ⟨_, _, o', l, hb⟩ |
-      ⟨_, hc, c', r, U, t1, d1, es1, hb, hU, hsU, o', l, hv⟩ | ⟨h, _⟩
+      ⟨_, hc, c', r, U, t1, d1, es1, hb | ⟨_, _, hb⟩, hU, hsU, o', l, hv⟩ | ⟨h, _⟩
   · obtain rfl := hb.href_eq
     exact htr _ hnf hf0
   · cases h
   · cases hb
+  rotate_left
+  · cases hb
+  rotate_left
   · obtain rfl := hb.href_eq
     by_cases hro : r = o
     · subst hro
@@ -800,7 +803,9 @@ theorem MInv.edit_dropV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     (hblk : m'.blk = m1.blk) (hsh' : SharesOK m' (.vec t) (.node t c d' es'))
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i)
     (hvf : ∀ i o l, Sub (.view i o l) (.node t c d' es') → Sub (.view i o l) (.node t c d es) ∨
-      (CleanDeps Γ1 D → PkgFreeId m1 i ∧ ¬ FreshAddr m1 i)) :
+      (CleanDeps Γ1 D → PkgFreeId m1 i ∧ ¬ FreshAddr m1 i))
+    -- (AGORA-1408: the node's buffer kept, or a fresh one)
+    (hd' : d' = d ∨ FreshAddr m1 d') :
     MInv m' (A2.holdOn [o] D (A2.kill .drop true o Γ1)) := by
   have hmo : Eo.mode = .own := by
     rcases hcan with h | ⟨b, h, _⟩
@@ -815,7 +820,7 @@ theorem MInv.edit_dropV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     hnv (fun k hk _ => hkeep k hk) (NewSlot.editV hi hanch ho hoF hmo hdb hEv hT hT' hst hnN hpkN hfree hoD hDn hDr hr hw' hnew hblk hsh' hhs.noHeld)
     hds (fun h => by cases h) (fun h => by cases h)
     (fun _ _ _ _ _ hhv => absurd hEv (by rw [hhv]; decide))
-    (PkgKeep.of_repl hi hanch ho hoF hT hT' hst hr hfree hes (Or.inr ⟨rfl, rfl, rfl, fun _ => rfl⟩)
+    (PkgKeep.of_repl hi hanch ho hoF hT hT' hst hr hfree hes (Or.inr ⟨⟨rfl, rfl, rfl, fun _ => rfl⟩, hd'⟩)
       (fun Ex' o' w hx' hl' hs i hn => by
         simp only [Option.some.injEq] at hx'; subst hx'
         rw [hT'] at hs; cases hs
@@ -1407,7 +1412,12 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
         (SelfFree.editPush hi.heap hT0 hp.nd hp.al hp.dis hp.np (hp.views_out hi hanch hoF hoD hT0) hp.sf
           (hi.views_owned hEo hlo hcan.ownSlot hT0) hre hr)
         (by simp [m']) (fun cc hcc => (hsplit cc hcc).imp id (hvo cc)) hpkN hoD hDn hp.root hr hw' hnew rfl
-        hsh' hfree hes' hvf
+        hsh' hfree hes' hvf (by
+          rcases hre with ⟨h, _⟩ | ⟨h, _⟩
+          · exact Or.inl h
+          · subst h
+            exact Or.inr ⟨fun r U hU hiU => Nat.lt_irrefl _ (hi.heap.alloc r U hU _ hiU).2,
+              fun hp' => Nat.lt_irrefl _ (hi.heap.payAlloc hp').2⟩)
   exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hp.root hdm hxs hT0 htop hla hhref0
     hno.sub hst hT' rfl hr hw' (fun cc hcc => (hsplit cc hcc).imp id fun h => (hvn cc h).1) hsh' hnew hown
     hes' hvf (fun d hd hr hk => (hVh dep hdm).2.2 (List.mem_map.mpr ⟨d, List.mem_append_right _
@@ -1510,7 +1520,7 @@ theorem MInv.editBV_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ
     exact MInv.edit_dropV hi hanch hEo hoF (hi.canDo_drop hEo hcan) (hds' hdsV) (HeldSpared.of_none (hnoV dep hdm (by rw [hargE]; exact hEv)) _ _)
       hdbV hEv hT0 hT' hst
       (hheap Eo hEo hlo hos hoF hoD) (hsfT' Eo hEo hlo hos hoF hoD) (by simp [m']) (fun cc hcc => (hsplit cc hcc).imp id And.right) hpkN
-      hoD hDn hDr hr hw' hnew rfl hsh' hfree hes' hvf
+      hoD hDn hDr hr hw' hnew rfl hsh' hfree hes' hvf (Or.inl rfl)
   exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hDr hdm hxs hT0 htop hla hhref0
     hno.sub hst hT' rfl hr hw' (fun cc hcc => (hsplit cc hcc).imp id And.left) hsh' hnew hown hes' hvf (fun d hd hr hk => (hVh dep hdm).2.2 (List.mem_map.mpr ⟨d, List.mem_append_right _
       (List.mem_filter.mpr ⟨hd, by rcases Kind.viaPay_cases hk with hk | hk <;> simp [hk, Kind.isName]⟩), hr⟩))

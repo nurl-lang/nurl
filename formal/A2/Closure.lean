@@ -2484,7 +2484,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
           List.mem_filter.mpr ⟨envDeps_sub _ _ hd, by simp [hnm]⟩, rfl⟩), by simp [ownWriter, Kind.bound]⟩
       exact (hc _ (List.mem_filter.mpr ⟨hm, rfl⟩)).1.elim (fun hk => hk rfl) fun hh => hh.noMem hi.toMInv hrm
     rcases hn with ⟨_, hc, ⟨c', hb, _⟩ | ⟨o, l, hv⟩⟩ | ⟨_, hc, o, l, hb⟩ |
-        ⟨_, hc, c', r, T, t, d, es, hb, hT, hs, o, l, hv⟩ | ⟨h, _⟩
+        ⟨_, hc, c', r, T, t, d, es, hb | ⟨o', l', hvv⟩, hT, hs, o, l, hv⟩ | ⟨h, _⟩
     -- AGORA-980: but a static literal's text, which no owned tree holds
     · obtain ⟨dep, hd, _, _, _, hl, _⟩ := hval00.bare_href_held c' hb
       exact (hshP dep hd hl.notName hl.rootMem hc).elim
@@ -2497,6 +2497,20 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     · rcases hval00.named_view_held hi.heap hb hT hs hv with ⟨dep, hd, hnm, hrm⟩ | ⟨_, hsv⟩
       · exact (hshH dep hd hnm hrm hc).elim
       · exact hi.heap.pkgFree_of_pay hsv.payAddr
+    · -- (AGORA-1408: what the buffer a view views stores, held through what
+      -- the environment holds)
+      obtain ⟨s0, hcase⟩ := hval00.view_elems hvv
+      have hda : DataAt m d (.node t c' d es) := Or.inl ⟨r, T, hT, hs, t, c', es, rfl⟩
+      cases hsv : s0.holdsView
+      · exact (hi.heap.viewNode_noView (hcase.imp (fun h => h.1) id) hsv hT hs hv).elim
+      · rcases hcase with ⟨_, he⟩ | hst
+        · obtain ⟨dep2, _, c2, es2, hla2, hw2, hvs2⟩ := he hsv
+          have := dataAt_unique hi.heap hda (hla2.inMem.dataAt rfl); cases this
+          obtain ⟨s', hin⟩ := hw2.viewIn hv
+          obtain ⟨d0, o0, l0, hvv0, ⟨dep3, hd3, _, _, _, hl3, _, _⟩ | hsv3⟩ := hvs2 s' _ hin
+          · exact (hshH dep3 hd3 hl3.notName hl3.rootMem hc).elim
+          · cases hvv0; exact hi.heap.pkgFree_of_pay hsv3.payAddr
+        · rw [hst.1] at hsv; cases hsv
     · cases h
   have hie : MInv (envMem m env) (setE Γ m.nv (envE c Ec te cs)) :=
     hin.addRootb hΓe0 (Nat.lt_succ_self _) rfl rfl hteok hval hEw

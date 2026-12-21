@@ -1808,6 +1808,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
                 hi.heap (Or.inl ⟨_, V, hsa, Sub.refl _⟩) hnh rfl
                 (fun _ ⟨_, hb'⟩ => PkgFreeAt.top hi.heap hsa (bare_lend_ids V hnh hb'))
                 hvw (fun _ i o l he => absurd he (hw.owning_noView (hown hos).1))
+                (fun _ d1 o' l' he => absurd he (hw.owning_noView (hown hos).1))
                 (PkgNames.remode (hn := hnΓ) (by rfl) (by rfl) (by rfl) (fun _ => by exact Or.inl rfl))
     · -- a `sink` parameter: the argument's tree, moved
       rw [h.st_sink hb hk] at hst
