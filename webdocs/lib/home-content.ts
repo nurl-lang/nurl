@@ -5,7 +5,7 @@ import { Bot, Code2, Cpu, GitBranch, Rocket, ShieldCheck } from 'lucide-react';
 import { registryUrl, repoUrl, siteUrl } from './shared';
 
 export const tagline =
-  'A compiled language without a virtual machine, garbage collector, or interpreter — designed as a target for LLM code generation, with deterministic builds and native LLVM performance.';
+  'A compiled language without a virtual machine, garbage collector, or interpreter — designed as a target for LLM code generation, with deterministic builds, native LLVM performance, and an optional Lean 4 certificate for the program you build.';
 
 export const addExample = `@ add i a i b → i { ^ + a b }
 
