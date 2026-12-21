@@ -10,7 +10,11 @@ compiler/tests/diag_zero_values.nu:23:19: error: this literal gives its tag only
     : !i String r @ !i String { F }
                   ^
 compiler/tests/diag_zero_values.nu:28:5: error: variant 'Poly' carries a payload, and a bare variant is its tag alone: the payload slots would hold whatever bits were there — not a pointer, a string, a handle or a closure. Build it with its payload ('@ Enum { Variant value … }'), or, if this function fills the payload in before anything reads it and you vouch for that, declare it 'unsafe @ name …'.
+    : Shape s Poly
+    ^
 compiler/tests/diag_zero_values.nu:33:5: error: variant 'Poly' carries a payload, and a bare variant is its tag alone: the payload slots would hold whatever bits were there — not a pointer, a string, a handle or a closure. Build it with its payload ('@ Enum { Variant value … }'), or, if this function fills the payload in before anything reads it and you vouch for that, declare it 'unsafe @ name …'.
+    : Shape s ? c Poly Dot
+    ^
 compiler/tests/diag_zero_values.nu:38:53: error: 'vec_zeroed' fills its value with zero bytes, and zero bytes are not a '( Vec i )': a String or a Vec needs its control block, a library handle its shared block, a closure its code, so code using it reads through null or calls it. Build the value with its constructor (vec_new, string_new, … — or rc_new / arc_new / box_new of a whole value), or, if this function fills every such field in before anything reads it and you vouch for that, declare it 'unsafe @ name …'.
     : ( Vec ( Vec i ) ) vv ( vec_zeroed [( Vec i )] 2 )
                                                     ^
@@ -18,6 +22,8 @@ compiler/tests/diag_zero_values.nu:43:42: error: 'rc_zero' fills its value with 
     : ( Rc String ) r ( rc_zero [String] )
                                          ^
 compiler/tests/diag_zero_values.nu:48:5: error: a number cannot become a '( Vec i )': the number would be its control block's address, and a String, a Vec or a library handle is made by its constructor (string_new, vec_new, …), never from an integer. Initialise it with one, or, if this function genuinely manages that memory and you vouch for it, declare it 'unsafe @ name …'.
+    : ( Vec i ) v 0
+    ^
 compiler/tests/diag_zero_values.nu:53:25: error: field 1 of struct literal 'Bag' is a '( Vec i )', and a number cannot become one: it would be its control block's address. Give it a value from its constructor (string_new, vec_new, …).
     : Bag b @ Bag { 1 0 }
                         ^
