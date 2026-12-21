@@ -43,12 +43,14 @@ refused:
 
 ### `Fn.thru`: a lent parameter the callee changes through
 
-`Fn` gains `thru : List (Nat × Eff) := []`, as it gained `keeps` and
-`resDyn`. An entry `(p, b)` says lent parameter `p` (`.inp` in `params`)
-may be changed through, up to the bound `b` (`.realloc`, `.dropIn` or
-`.drop`, never `.replace`: a callee that gives the whole value a new one
-still takes it `inout`). This is NURL's plain handle parameter changed in
-place.
+`Fn` gains `thru : List Nat := []`, as it gained `keeps` and `resDyn`.
+An index `p` there says lent parameter `p` (`.inp` in `params`) may be
+changed through, up to `.drop`: elements pushed, set, truncated or taken
+out, the buffer moved, never the whole value given a new one (a callee
+that does that still takes it `inout`). This is NURL's plain handle
+parameter changed in place. A finer bound per parameter (`.realloc` for a
+callee that only pushes) is a later refinement; `.drop` ends a little more
+at the caller (the borrows of the argument's elements), which is sound.
 
 **Why a field, not a `PMode` constructor.** A fourth parameter mode
 touches every split over `PMode` in A2 and C. A first attempt
@@ -73,12 +75,12 @@ exactly the rules it is about.
   valid across every change it allows. `Step`, `Mem` and the crown's
   statement stay byte-identical.
 
-### Callee typing: a bounded region
+### Callee typing: a region of the parameter's type
 
 A change through a borrow lands on the memory roots of the borrow's path,
 and each must allow it (`ThruOKR`, `ThruCanDo`). A lent parameter is a
 frozen `.rootb` root, so the change needs a root that stands for the
-caller's memory and allows the bound. AGORA-937's regions are exactly
+caller's memory and allows the change. AGORA-937's regions are exactly
 roots that stand for caller memory, and `ThruCanDo` already lets a change
 land on one (at `.dropIn`):
 
@@ -95,20 +97,24 @@ land on one (at `.dropIn`):
   takes the argument's entry (`S.pe`). Reads of `p` (lending it to an
   `.inp` parameter, reading elements, taking views) type as for any live
   borrow.
-- The region's entry records the bound and the parameter's type `t`.
-  `ThruCanDo Er e` gains: `Er` is the region of a `thru` parameter of bound
-  `b`, and `e.le b`. An ordinary region keeps `.dropIn`, since a lent
+- The region's entry has the parameter's type `t`: it stands for the
+  parameter's own value. An ordinary region is always `regionE`, of type
+  `.int`, a placeholder for the memory a parameter's views point into, of
+  no one type. `Mode` is unchanged.
+- `ThruCanDo Er e` gains: `Er.mode = .region`, `Er.ty.owning`, and
+  `e.le .drop`. An ordinary region keeps exactly `.dropIn`, since a lent
   parameter's view of it is always live (`MInv.rootbLive`). Here the
-  parameter's view is an `href`, which no change of bound `b` ends.
-- The type matters because the effect at a root is computed against it:
+  parameter reaches the region by its path, as an `href`, which no change
+  up to `.drop` ends.
+- The type matters a second time because the effect at a root is computed
+  against it:
   `Edit.effAt` gives a push through `.self` `.realloc` only on a root of the
   changed node's own type (`decide (Er.ty = tx)`), else `.drop`. Today's
   `regionE` has type `.int`, so a push into a `thru` parameter's own `Vec`
-  would count as `.drop` and exceed a `.realloc` bound. The region of a
-  `thru` parameter of type `t` is therefore an entry of type `t`. A push
-  into a `Vec` part of a struct or enum parameter (`json_arr_push`'s payload)
-  reaches the region by `.inner`, not `.self`, and is `.drop` there
-  (`Edit.inEff`), which is the bound such a summary gives.
+  would count as `.drop`, which a later `.realloc` bound would refuse; with
+  the type, it is `.realloc`. A push into a `Vec` part of a struct or enum
+  parameter (`json_arr_push`'s payload) reaches the region by `.inner`, not
+  `.self`, and is `.drop` there (`Edit.inEff`).
 - First cut: `t` holds no views. A change that stores a view (`editBV`,
   `takeBV`) asks `ThruOK`, which takes no region, and records what it stores
   on each root (`holdThru`, `killThruV`); a region holds nothing to record
@@ -120,23 +126,23 @@ land on one (at `.dropIn`):
   borrow's path, and end by `killThru` as they would on an owner.
 - The callee is `ThruFn` (its body has `.edit true`).
 - Handed on: to an `.inp` parameter `p` is lent (frozen for that call); to
-  another `thru` parameter of bound `b'` with `b'.le b`, the caller rule
-  below with the region as its root; never to `inout` or `sink` (`.rootb`
-  owns nothing).
+  another `thru` parameter, the caller rule below with the region as its
+  root; never to `inout` or `sink` (a `.bor` owns nothing).
 
 ### Caller typing (`CallA`, `CallT`)
 
-An argument `a` at a `thru` parameter of bound `b` is one of:
+An argument `a` at a `thru` parameter is one of:
 
-1. an owner or an `inout` binding with `canDo E.mode b`. The change lands
-   in `a`'s own tree, and `callPost` kills `b` on `a` as for `inout`;
-2. a borrow (`.bor`, `.dyn`, or a region-reached lent parameter of the
-   caller) each of whose memory roots `r` of its path `ThruCanDo`s the
-   effect there (`Edit.effAt` of the dependency's kind), and is not in `F`,
-   not reached by a `.share`, `HeldOK`, `DtorSafe` and `OwnFree`. That is
-   `ThruOKR` of the bound, and `callPost` applies the same `killThru` on
-   those roots. `a` itself stays live, its node changed in place, as
-   `editB` keeps `x`.
+1. an owner or an `inout` binding with `canDo E.mode .drop`. The change
+   lands in `a`'s own tree, and `callPost` kills `.drop` on `a` as for
+   `inout .drop`;
+2. a borrow (`.bor`, `.dyn`, or a caller's own `thru` parameter) each of
+   whose memory roots `r` of its path `ThruCanDo`s the effect there
+   (`Edit.effAt` of the dependency's kind, as a `.trunc` through it
+   computes it), and is not in `F`, not reached by a `.share`, `HeldOK`,
+   `DtorSafe` and `OwnFree`. That is `ThruOKR` of a truncation through `a`,
+   and `callPost` applies the same `killThru` on those roots. `a` itself
+   stays live, its node changed in place, as `editB` keeps `x`.
 
 In both cases no other argument of the call is `a` itself, nor reaches
 the changed roots (`roots (memDeps …)` of every other argument), or a
@@ -158,7 +164,7 @@ THRU_STAGE3_DESIGN.md) with one more kind of region:
   change through it becomes a caller-level change through a borrow whose
   memory roots are the argument's roots (case 2) or the argument itself
   (case 1). `editB`/`editBV` type that change at the caller, which is why
-  the caller rule is `ThruOKR` of the bound.
+  the caller rule is `ThruOKR` of a truncation through the argument.
 - The changed roots are excluded from the frozen roots `RSetup.R`, as route
   U excludes `thruW` (`zN`).
 - The kill is exact under the kinds-composed lift (`subDc`, `comp_assoc`,
@@ -169,20 +175,18 @@ THRU_STAGE3_DESIGN.md) with one more kind of region:
   where its path says (`RootNode`, `bor_lands_vec`). After a change through
   it, `Repl.keeps_enclosing` and `DataAt.keeps_enclosing` (AGORA-937 3c
   part 3) keep the node's control block and the parameter's landing. The
-  bound excludes `.replace`, so the node is never swapped for another.
+  rule allows nothing above `.drop`, so the node is never swapped for another.
 
 ## Stages, each landing with its full proof
 
 1. **The field.** `Fn.thru` with its well-formedness: indices of `.inp`
-   parameters of types that hold no views, bounds in
-   `{.realloc, .dropIn, .drop}`. `FnOK` asks
+   parameters of owning types that hold no views. `FnOK` asks
    `thru = []`, so no rule changes and every proof stands.
-2. **The callee.** A `thru` parameter's region and its bounded
-   `ThruCanDo` case; `FnOK` accepts `thru ≠ []`. `CallA` refuses an
+2. **The callee.** A `thru` parameter's region of its type, its entry a
+   borrow of it, and `ThruCanDo`'s case for a region of owning type; `FnOK` accepts `thru ≠ []`. `CallA` refuses an
    argument at a `thru` parameter (`thru` entries name no call yet), so the
-   call case is untouched. Proved: the body's typing facts for the bounded
-   region (`MInv`'s region clause, the `ThruCanDo` users in EditB and
-   EditBV).
+   call case is untouched. Proved: the `ThruCanDo` users in EditB, EditBV
+   and TakeB, which today take a region only under `MInv.noRegion`.
 3. **Callers handing an owner** (case 1). The ghost lift of the region,
    `R` without the changed root, `callPost`'s kill. The witness: `add`
    above called on an owner.
@@ -197,12 +201,10 @@ THRU_STAGE3_DESIGN.md) with one more kind of region:
 
 ## Open questions for review
 
-- How the region's entry records the bound: `Mode.region` taking an
-  argument (`.region none` for today's regions; about 110 uses, 48 of them
-  `mode ≠ .region`, which become a `Mode.isRegion` test), or `ThruCanDo`
-  reading the bound off the signature through the region's index. The
-  first is local to the typing, the second keeps `Mode` as it is.
-
+- A bound per parameter (`.realloc`, `.dropIn`) instead of `.drop` for all:
+  it needs the region to carry the bound, either `Mode.region` taking an
+  argument (about 110 uses, 48 of them `mode ≠ .region`, which would become
+  a `Mode.isRegion` test) or `ThruCanDo` reading it off the signature.
 - Should `inout` keep changed `Vec` parameters (AGORA-994) once `thru`
   lands, or should every handle the callee only changes in place be
   `thru`? `thru` admits strictly more callers, and nurlc's `inout` flag would
