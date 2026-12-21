@@ -18,6 +18,7 @@
 //   ( udp_close            UdpSocket s )                      → v
 //   ( udp_peer_addr        UdpSocket s )                      → s (BORROWED)
 //   ( udp_local_addr       UdpSocket s )                      → String (OWNED)
+//   ( udp_local_port       UdpSocket s )                      → i  the bound port (bind 0)
 //   ( udp_set_timeout      UdpSocket s i ms )                 → v
 //   ( udp_set_nonblock     UdpSocket s i on )                 → v
 //   ( udp_set_broadcast    UdpSocket s i on )                 → ! v NetErr
@@ -286,6 +287,21 @@ raw : UdpSocketImpl {
 @ udp_local_addr UdpSocket sk → String {
     : i raw ( __udp_raw sk )
     ^ ( string_adopt ( nurl_udp_local_addr raw ) )
+}
+
+// The port a socket is bound to: the number after the last `:` of
+// `udp_local_addr` ("127.0.0.1:41234", "[::1]:41234"). Bind port 0 and
+// read the kernel's pick here; 0 when the address names no port.
+@ udp_local_port UdpSocket sk → i {
+    : String a ( udp_local_addr sk )
+    : ~ i port 0
+    : ~ i k 0
+    ~ < k ( string_len a ) {
+        : i ch ( string_get a k )
+        ? == ch 58 { = port 0 } { ? & >= ch 48 <= ch 57 { = port + * port 10 - ch 48 } {} }
+        = k + k 1
+    }
+    ^ port
 }
 
 @ udp_family UdpSocket sk → i {

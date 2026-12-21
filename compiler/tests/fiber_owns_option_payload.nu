@@ -20,21 +20,10 @@ $ `stdlib/core/string.nu`
     ( chan_send [i] done 1 )
 }
 
-@ port_of String a → i {
-    : ~ i p 0
-    : ~ i k 0
-    ~ < k ( string_len a ) {
-        : i ch ( string_get a k )
-        ? == ch 58 { = p 0 } { ? & >= ch 48 <= ch 57 { = p + * p 10 - ch 48 } {} }
-        = k + k 1
-    }
-    ^ p
-}
-
 @ main → i {
     ( runtime_init 2 )
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ 1 } }
-    : i port ( port_of ( tcp_local_addr l ) )
+    : i port ( tcp_local_port l )
     // The payload of a match on the binding.
     : !TcpConn NetErr cr ( tcp_connect `127.0.0.1` port )
     ?? cr {

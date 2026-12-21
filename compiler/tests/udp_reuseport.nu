@@ -33,7 +33,12 @@ $ `stdlib/std/sysinfo.nu`
 
 @ main → i {
     : ~ i bad 0
-    : i port 18966
+    // The shared port is fixed, one no other corpus test binds
+    // (tools/check_test_ports.py) and outside the ephemeral range: a port
+    // the kernel picks for a socket that asks to share it (bind 0) may be
+    // one another socket of the same user already shares, or one such a
+    // socket picks later, and that socket would take datagrams too.
+    : i port 18975
     : UdpBindOpts shared @ UdpBindOpts { T }
     : UdpSocket a ?? ( udp_bind_opts `127.0.0.1` port shared ) { T x → x F _ → { ( nurl_println `bind a: FAIL` ) ^ 1 } }
     : !UdpSocket NetErr rb ( udp_bind_opts `127.0.0.1` port shared )
@@ -41,9 +46,12 @@ $ `stdlib/std/sysinfo.nu`
     : UdpSocket b ?? rb { T x → x F _ → { ^ 1 } }
     : !UdpSocket NetErr rc ( udp_bind `127.0.0.1` port )
     = bad + bad ( say `a socket that does not ask cannot join them` ?? rc { T _ → F F _ → T } )
-    // a port held by a socket that did not ask is its own
-    : UdpSocket lone ?? ( udp_bind `127.0.0.1` + port 1 ) { T x → x F _ → { ^ 1 } }
-    : !UdpSocket NetErr rd ( udp_bind_opts `127.0.0.1` + port 1 shared )
+    // a port held by a socket that did not ask is its own (the kernel
+    // picks it: a socket that does not ask shares with none)
+    : UdpSocket lone ?? ( udp_bind `127.0.0.1` 0 ) { T x → x F _ → { ^ 1 } }
+    : i lport ( udp_local_port lone )
+    ? <= lport 0 { ( nurl_println `the port of lone: FAIL` ) ^ 1 } {}
+    : !UdpSocket NetErr rd ( udp_bind_opts `127.0.0.1` lport shared )
     = bad + bad ( say `nor can they join one that did not` ?? rd { T _ → F F _ → T } )
     // 64 peers, peer k sending 4 datagrams whose first byte is k
     : ( Vec UdpSocket ) peers ( vec_new [UdpSocket] )
