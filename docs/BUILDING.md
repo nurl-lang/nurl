@@ -161,13 +161,16 @@ LTO was already removing the same code, just later.
 
 Since 0.71.0 `nurlc` does not even compile a library function nothing
 reaches. The signature prescan records which names each function body
-spells; following them from the project's own files (every function of
-those is compiled, used or not — their diagnostics are the author's),
-`main`, every `%` block and the hooks the compiler instantiates, a
-function of `stdlib/` or `deps/` that nothing reaches is skipped before
-code generation (an empty `main` beside the json import: 556 M → 154 M
-compiler instructions). Should generated code still name a skipped
-function, it is compiled late from its kept source; `NURL_LAZY_TRACE`
+spells and which types each signature and type declaration names;
+following them from the project's own files (every function of those is
+compiled, used or not — their diagnostics are the author's), `main`,
+every `%` block and the type of every global, a function of `stdlib/` or
+`deps/` that nothing reaches is skipped before code generation (an empty
+`main` beside the json import: 47 M compiler instructions, against 513 M
+for all of it). The hooks of a type, which the compiler calls itself
+(`Vec_drop`, `Vec_clone`, `Vec_share`, `Vec_trace`), are reached with the
+type. Should generated code still name a skipped function, it is compiled
+late from its kept source; `NURL_LAZY_TRACE`
 reports such a late compile. It is off under `--no-dce`, `--lint`, `-g`
 and for files without `main`.
 

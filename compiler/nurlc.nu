@@ -113163,11 +113163,12 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // discovery the dead-function pass makes (an `@__nurl_fn.<name>` in the
 // IR), run over the module as it grows, so a call, a function value, a
 // generic instance or a vtable all demand it alike. The root file's own
-// functions compile as always — their diagnostics are the user's. Hooks
-// the late emitters call (`X_drop` / `_clone` / `_share` / `_trace`), the
-// `--keep` exports, `simd` / `inline` functions and everything in a file
-// without `main` stay eager. A reference to a function never compiled is
-// reported as an internal error, never left to the linker.
+// functions compile as always — their diagnostics are the user's. The
+// hooks the late emitters call (`X_drop` / `_clone` / `_share` / `_trace`)
+// compile where their type is reached. The `--keep` exports, `simd`
+// functions and everything in a file without `main` stay eager. A
+// reference to a function never compiled is reported as an internal
+// error, never left to the linker.
 
 : ~ i g_lazy 0  // symtab: name → its stored source (0: lazy compilation off)
 : ~ s g_lazy_root ``  // the root file's current-src-file spelling
@@ -113196,9 +113197,11 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 & `c` @ nurl_stdio_binary → v
 
 // The program's reference graph, collected while scan_fn_sigs walks every
-// file (0 when lazy compilation cannot run): a function's name → the
-// identifiers its body spells, `__roots__` → the functions that compile
-// whatever is referenced and the identifiers of every `%` block.
+// file (0 when lazy compilation cannot run): a function's name → the types
+// its signature names and the identifiers its body spells, a type's → those
+// its fields or variants spell and its hooks, `__roots__` → the functions
+// that compile whatever is referenced and the identifiers of every `%` block
+// and of every global.
 : ~ i g_lazy_edges 0
 // The functions lazy_reach found reachable from the roots: compiled in place.
 : ~ i g_lazy_live 0
@@ -113261,14 +113264,75 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 }
 
 // A function every compilation emits whatever references it: a project
-// file's, the `simd` / `inline` ones, `main`, and the hooks the late
-// emitters call.
+// file's, the `simd` ones and `main`.
 @ __lazy_is_root s fname b eager → b {
     ? == g_lazy_edges 0 { ^ F } {}
     ? | eager ! ( __lazy_lib_file ( vis_current_src_file ) ) { ^ T } {}
-    ? ( seq fname `main` ) { ^ T } {}
-    ^ | | | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_clone` )
-    != 0 ( nurl_str_ends fname `_share` ) != 0 ( nurl_str_ends fname `_trace` )
+    ^ ( seq fname `main` )
+}
+
+// The type a hook belongs to: `Vec` of `Vec_drop`, `Vec_clone`, `Vec_share`
+// and `Vec_trace`, which run where a value of the type is dropped, copied,
+// shared or walked with nothing in the source naming them. `` for any other
+// function.
+@ __hook_type s fname → s {
+    : i n ( nurl_str_len fname )
+    : i cut ? != 0 ( nurl_str_ends fname `_drop` ) 5
+    ? | | != 0 ( nurl_str_ends fname `_clone` ) != 0 ( nurl_str_ends fname `_share` ) != 0 ( nurl_str_ends fname `_trace` ) 6 n
+    ^ ( nurl_str_slice fname 0 - n cut )
+}
+
+// Put the function `fname`, whose signature is `sig` (its text from the
+// name's end to the body), in the reference graph. It reaches the types the
+// signature names. Besides by its name, a root is reached always, and a
+// type's hook wherever its type is: a value is made by code that names its
+// type, so where nothing reached names it there is none to drop or copy.
+@ __lazy_hang s fname b eager s sig → v {
+    ? == g_lazy_edges 0 { ^ } {}
+    ? ( __lazy_is_root fname eager ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {
+        : s ty ( __hook_type fname )
+        ? != 0 ( nurl_str_len ty ) { ( nurl_sym_append_word g_lazy_edges ty fname ) } {}
+    }
+    : ( Slice u ) bv ( slice_of_str sig )
+    : i n ( slice_len [u] bv )
+    : ~ i k 0
+    ~ < k n {
+        : ~ i e k
+        ~ & < e n ( __ident_byte ( slice_byte bv e ) ) { = e + e 1 }
+        // (a capitalised word, or a private `_Name`: most parameters' names
+        // are neither, and one that is adds an edge to nothing)
+        ? > e k {
+            : i c ( slice_byte bv k )
+            ? | & >= c 65 <= c 90 == c 95 { ( __lazy_note fname ( nurl_str_slice sig k - e k ) ) } {}
+        } {}
+        = k + e 1
+    }
+}
+
+// The declaration after a `:`, the lexer on the token that follows. A type's
+// goes in the reference graph, what its fields or variants name under its
+// name, and the lexer past its body: T. For a global's, F, the lexer where it
+// was: its type is a root (and what its value names: scan_fn_sigs notes it
+// as it steps over it).
+@ __lazy_collect_type i lex → b {
+    ? == g_lazy_edges 0 { ^ F } {}
+    : i save ( nurl_lex_cur_start lex )
+    ? | == ( nurl_lex_type lex ) TT_PIPE == ( nurl_lex_type lex ) TT_TILDE { ( nurl_lex_advance lex ) } {}
+    ? & ( is_ident_tok ( nurl_lex_type lex ) ) | == ( nurl_lex_peek_type lex ) TT_LBRACE == ( nurl_lex_peek_type lex ) TT_LBRACK {
+        : ~ s owner ( nurl_str_cat ( nurl_lex_val lex ) `` )
+        ? ( priv_is_private owner ) { = owner ( priv_mangle_for owner ( priv_file_id ) ) } {}
+        ^ ( __lazy_collect_past lex owner )
+    } {}
+    : i from ( nurl_lex_cur_start lex )
+    ( skip_one_type lex )
+    : i to ( nurl_lex_cur_start lex )
+    ( nurl_lex_set_pos lex from )
+    ~ < ( nurl_lex_cur_start lex ) to {
+        ? ( is_ident_tok ( nurl_lex_type lex ) ) { ( __lazy_note `__roots__` ( nurl_lex_val lex ) ) } {}
+        ( nurl_lex_advance lex )
+    }
+    ( nurl_lex_set_pos lex save )
+    ^ F
 }
 
 // Everything the roots reach through the reference graph (every identifier
@@ -113440,8 +113504,6 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     // Reached from the roots: compiled in its place, in source order, as
     // every function was (callers see its summaries as before).
     ? & != 0 g_lazy_live != 0 ( nurl_sym_len g_lazy_live fname ) { ^ F } {}
-    ? | | | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_clone` )
-    != 0 ( nurl_str_ends fname `_share` ) != 0 ( nurl_str_ends fname `_trace` ) { ^ F } {}
     ^ T
 }
 
@@ -134426,6 +134488,8 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             // seen, which gen_call later consults to enforce visibility.
                             ( vis_record_fn fname decl_pub )
                             ( nurl_sym_def g_fn_link_sources fname `1` )
+                            // (where the signature starts: __lazy_hang)
+                            : i __lzs ( nurl_lex_cur_start lex )
                             // (AGORA-1327) a trusted file's file-private
                             // function: where its source starts, kept with
                             // its end, below, where its body is stepped over
@@ -134574,8 +134638,9 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     } {}
                                     ( scan_note_empty_body lex syms fname )
                                     // (A generic hook — `Set_drop [A]` — is instantiated by
-                                    // the late emitters: what it calls must be reached.)
-                                    ? ( __lazy_is_root fname F ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {}
+                                    // the late emitters: where the type is reached, so
+                                    // must be what the hook calls.)
+                                    ( __lazy_hang fname F ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
                                     ? ! ( __lazy_collect_past lex fname ) { ( skip_balanced lex ) } {}
                                     ? >= __psrc 0 { ( __priv_src_note fname lex __psrc __pline ) } {} }
                                 { ( die_pos lex template_line template_col ( nurl_str_cat3
@@ -134726,7 +134791,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                 }
                                 {}
                                 ( scan_note_empty_body lex syms fname )
-                                ? ( __lazy_is_root fname decl_eager ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {}
+                                ( __lazy_hang fname decl_eager ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
                                 ? & != 0 g_lazy_edges != 0 ( nurl_str_len fname_raw_scan ) { ( nurl_sym_append_word g_lazy_edges ( nurl_str_cat `~` fname_raw_scan ) fname ) } {}
                                 // A drop body is read again below, so its walk puts the lexer back.
                                 ? | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_share` ) {
@@ -134845,22 +134910,27 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             // the function declared below the global, agora #727.)
                             ? == tt TT_COLON {
                                 ( nurl_lex_advance lex )
-                                : b __gmut == ( nurl_lex_type lex ) TT_TILDE
+                                : b __tdecl ( __lazy_collect_type lex )
+                                : b __gmut & ! __tdecl == ( nurl_lex_type lex ) TT_TILDE
                                 ? __gmut { ( nurl_lex_advance lex ) } {}
-                                ? & __gmut ( bck_trusted_file ( vis_current_src_file ) ) {
-                                    // (a trusted file's mutable global: its name, for
-                                    // __lib_body_raw, which may read a helper that
-                                    // names it before the global is compiled -
-                                    // AGORA-1353. `: ~ T g …`: the type, then the name)
-                                    ( skip_one_type lex )
-                                    ? ( is_ident_tok ( nurl_lex_type lex ) ) {
-                                        ? == g_privglob 0 { = g_privglob ( nurl_sym_new ) } {}
-                                        ( nurl_sym_def g_privglob ( nurl_lex_val lex ) `1` )
-                                    } {}
-                                } {
-                                    ? & ! ( is_ident_tok ( nurl_lex_type lex ) ) != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {}
-                                }
-                            } { ( nurl_lex_advance lex ) }
+                                ? __tdecl {} { ? & __gmut ( bck_trusted_file ( vis_current_src_file ) ) {
+                                        // (a trusted file's mutable global: its name, for
+                                        // __lib_body_raw, which may read a helper that
+                                        // names it before the global is compiled -
+                                        // AGORA-1353. `: ~ T g …`: the type, then the name)
+                                        ( skip_one_type lex )
+                                        ? ( is_ident_tok ( nurl_lex_type lex ) ) {
+                                            ? == g_privglob 0 { = g_privglob ( nurl_sym_new ) } {}
+                                            ( nurl_sym_def g_privglob ( nurl_lex_val lex ) `1` )
+                                        } {}
+                                    } {
+                                        ? & ! ( is_ident_tok ( nurl_lex_type lex ) ) != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {}
+                                    } }
+                            } {
+                                // (a global's name and what its value names)
+                                ? & != 0 g_lazy_edges ( is_ident_tok ( nurl_lex_type lex ) ) { ( __lazy_note `__roots__` ( nurl_lex_val lex ) ) } {}
+                                ( nurl_lex_advance lex )
+                            }
                         }
                     }
                 } } }
