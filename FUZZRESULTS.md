@@ -5,7 +5,7 @@
 > the same way `bench.yml` commits the benchmark numbers. Do not edit by hand;
 > curate the findings log in [`tools/fuzz/FINDINGS.json`](tools/fuzz/FINDINGS.json).
 
-_Last run: **2026-12-15** · toolchain `f0c8f8c` · commit `f0c8f8c`_
+_Last run: **2026-12-21** · toolchain `9efdac1` · commit `9efdac1`_
 
 **Latest run:** ✅ **clean** — no findings
 
@@ -14,7 +14,7 @@ _Last run: **2026-12-15** · toolchain `f0c8f8c` · commit `f0c8f8c`_
 | `differential-int` | seeds 1–1500, size=12, depth=4 | 1500 | 1500 | 0 | 0 | 150 |
 | `parser-mutational` | iters=4000 rng-seed=1 | 4000 | 4000 | 0 | 4000 | 0 |
 | `parser-mutational` | iters=4000 rng-seed=2 | 4000 | 4000 | 0 | 4000 | 0 |
-| `parser-mutational` | 4 min × 14 targets, rng-seed=26 | 3137832 | 3137832 | 0 | 3137832 | 0 |
+| `parser-mutational` | 4 min × 14 targets, rng-seed=27 | 3123456 | 3123456 | 0 | 3123456 | 0 |
 | `reject-inverse` | seeds 1–400, depth=3 | 400 | 400 | 0 | 0 | 0 |
 | `differential-struct` | seeds 1–600, size=14, depth=3 | 600 | 600 | 0 | 120 | 120 |
 
@@ -24,24 +24,24 @@ Parser targets (all `parser-mutational` legs of this run):
 |---|---:|---:|---:|
 | `cbor` | 704 | 0.0 | 0 |
 | `csr` | 1216 | 0.0 | 0 |
-| `h2` | 83440 | 4.0 | 0 |
-| `h2frame` | 416640 | 4.0 | 0 |
-| `h3frame` | 413376 | 4.0 | 0 |
-| `hpack` | 353344 | 4.0 | 0 |
-| `http1` | 85440 | 4.0 | 0 |
-| `http1resp` | 80432 | 4.0 | 0 |
+| `h2` | 79072 | 4.0 | 0 |
+| `h2frame` | 418176 | 4.0 | 0 |
+| `h3frame` | 416064 | 4.0 | 0 |
+| `hpack` | 356608 | 4.0 | 0 |
+| `http1` | 80816 | 4.0 | 0 |
+| `http1resp` | 73920 | 4.0 | 0 |
 | `json` | 1024 | 0.0 | 0 |
-| `mqtt` | 79472 | 4.0 | 0 |
+| `mqtt` | 72944 | 4.0 | 0 |
 | `msgpack` | 1056 | 0.0 | 0 |
-| `multipart` | 536896 | 4.0 | 0 |
+| `multipart` | 542016 | 4.0 | 0 |
 | `pem` | 832 | 0.0 | 0 |
 | `qpack` | 428416 | 4.0 | 0 |
-| `tls` | 45800 | 4.0 | 0 |
-| `tlscert` | 21376 | 4.0 | 0 |
-| `tlscli` | 70832 | 4.0 | 0 |
+| `tls` | 43936 | 4.0 | 0 |
+| `tlscert` | 20864 | 4.0 | 0 |
+| `tlscli` | 67632 | 4.0 | 0 |
 | `toml` | 800 | 0.0 | 0 |
-| `urlish` | 452352 | 4.0 | 0 |
-| `ws` | 70016 | 4.0 | 0 |
+| `urlish` | 458816 | 4.0 | 0 |
+| `ws` | 64176 | 4.0 | 0 |
 | `x509` | 832 | 0.0 | 0 |
 | `xml` | 704 | 0.0 | 0 |
 | `yaml` | 832 | 0.0 | 0 |
