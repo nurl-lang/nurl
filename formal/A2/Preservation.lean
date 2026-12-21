@@ -1385,7 +1385,8 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
       have h0 := hi.tyok hy
       rcases hty with h | ⟨f, h⟩ <;> rw [h] at h0
       · exact Ty.ok_prod_flat h0
-      · simp only [Ty.ok, Ty.isStruct, Bool.and_eq_true] at h0; exact ⟨h0.2.1.2, h0.2.2⟩
+      · simp only [Ty.ok, Ty.isStruct, Bool.and_eq_true] at h0
+        exact ⟨Ty.ok_flat h0.2.1.1.1 h0.2.1.2, Ty.ok_flat h0.2.1.1.2 h0.2.2⟩
     have outx := out_part out hτ hwa (Sub.fst (Sub.refl _)) (fun s u h => hvin s u (ViewIn.fst h))
       (by simp only [ids_pair]; exact List.sublist_append_left _ _) hok.1 (fun u k p h => hain u k p (ArcIn.fst h)) hfl.1 post.inv.heap
     have outz := out_part out hτ hwb (Sub.snd (Sub.refl _)) (fun s u h => hvin s u (ViewIn.snd h))

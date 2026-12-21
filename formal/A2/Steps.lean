@@ -1133,7 +1133,7 @@ theorem rhs_rwRead {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : Nat
     · cases h
   have hrv : (Ty.prod (.lk t) t).rview = true := Ty.rview_mk hlp hnc
   have hok : (Ty.prod (.lk t) t).ok = true := by
-    simp [Ty.ok, htok, hvf, hlp, hng, Ty.viewsFlat, Ty.viewsFlat_of_noView hvf]
+    simp [Ty.ok, htok, hvf, hlp, hng, Ty.viewsFlat, Ty.viewsFlat_of_noView hvf, Ty.sliceFlat_of_flat (Ty.viewsFlat_of_noView hvf)]
   have hgok : (Ty.rguard t).ok = true := by
     simp [Ty.ok, htok, hvf, hlp, hng, hnc]
   have hvf' : (Ty.prod (.lk t) t).holdsView = false := by simp [Ty.holdsView, hvf]
@@ -1451,7 +1451,7 @@ theorem out_pair {m1 m2 : Mem} {Γ1 Γ2 : Ctx} {F : List Var} (hi1 : MInv m1 Γ1
     obtain ⟨d, o, l, rfl, ⟨dep, hd, ha⟩ | hsv⟩ := pu1.vs s x hin
     · exact ⟨d, o, l, rfl, .inl ⟨dep, hd, hvkeep dep hd d o l s ha⟩⟩
     · exact ⟨d, o, l, rfl, .inr (hsv.blkLe post2.blk)⟩
-  refine ⟨rfl, Or.inl rfl, rfl, by simp [Ty.ok, hok.1, hok.2, hfl.1, hfl.2], fun _ r hr => ?_, fun _ => ⟨rfl,
+  refine ⟨rfl, Or.inl rfl, rfl, by simp [Ty.ok, hok.1, hok.2, hfl.1, hfl.2, Ty.sliceFlat_of_flat hfl.1, Ty.sliceFlat_of_flat hfl.2], fun _ r hr => ?_, fun _ => ⟨rfl,
     WFv.pair pu1.wf pu2.wf, ?_, ?_, ?_, ?_, ?_, ?_⟩, (fun h => by cases h),
     fun _ => own_named ((pu1.nok.pushArg hpa2 hzd).append pu2.nok), ?_, ?_,
     fun _ => SharesOK.mk_pair (pu1.sh.grow post2.blk) pu2.sh, fun i hn => ?_⟩
@@ -1710,7 +1710,7 @@ theorem out_inj {m1 : Mem} {Γ1 : Ctx} {a t : Ty} {D : List Dep} {v : Val} (pu :
     · exact Or.inl h
     · rcases hwv with rfl | rfl <;> cases hc <;> exact Or.inr hs
   have hids : w.ids = v.ids := by rcases hwv with rfl | rfl <;> simp
-  refine ⟨rfl, Or.inl rfl, rfl, by rcases hτ with rfl | rfl <;> simp [Ty.ok, hok, ht, hfl.1, hfl.2], fun _ r hr => ?_,
+  refine ⟨rfl, Or.inl rfl, rfl, by rcases hτ with rfl | rfl <;> simp [Ty.ok, hok, ht, hfl.1, hfl.2, Ty.sliceFlat_of_flat hfl.1, Ty.sliceFlat_of_flat hfl.2], fun _ r hr => ?_,
     fun _ => ⟨by rcases hτ with rfl | rfl <;> rfl, hwτ, fun s x hin => pu.vs s x (hvin' s x hin), by
       rw [hids]; exact pu.nd, fun i hi => pu.al i (hids ▸ hi), fun o U hU i hi => pu.dis o U hU i (hids ▸ hi),
       fun d o l hv u c es hn => ?_, fun i hi => pu.np i (hids ▸ hi)⟩, (fun h => by cases h),
@@ -2101,7 +2101,7 @@ theorem chanRecv_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : 
   have hshv : SharesOK { m with blk := upd m.blk k (some ⟨t, .lock,
       some (.pair (.node u c d es) (.int f))⟩) } (.sum .int s) (.inr v) :=
     SharesOK.mk_inr ((hshp.fst.elem (List.mem_cons_self ..)).grow (BlkLe.setLock hk _))
-  refine out_ownNoView (by simp [Ty.ok, hso, Ty.viewsFlat, Ty.viewsFlat_of_noView hsv]) (by simp [Ty.holdsView, hsv]) hshv rfl
+  refine out_ownNoView (by simp [Ty.ok, hso, Ty.viewsFlat, Ty.viewsFlat_of_noView hsv, Ty.sliceFlat_of_flat (Ty.viewsFlat_of_noView hsv)]) (by simp [Ty.holdsView, hsv]) hshv rfl
     (.inr hwv.1) (by simpa using (List.nodup_append.mp hdv).1)
     (fun i hi' => ⟨(hall0 i (hin0 i (by simpa using hi'))).1, (hall0 i (hin0 i (by simpa using hi'))).2.1⟩)
     (fun x U hU i hi' => (hall0 i (hin0 i (by simpa using hi'))).2.2.1 x U hU) ?_
@@ -3762,12 +3762,12 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       rw [hk] at hk'; cases hk'
       obtain ⟨post, out⟩ := rhs_rwRead (F := F) hi hk hfr hnc
       obtain ⟨_, hwv, _, _, _, _, _, _⟩ := out.valOwn rfl
-      refine ⟨post, out_ownNoView (by rw [Ty.ok, hgok, Ty.viewsFlat_of_noView hgvf]; rfl)
+      refine ⟨post, out_ownNoView (Ty.ok_sum_mk rfl hgok rfl rfl)
         (show (Ty.int.holdsView || _) = false by rw [hgvf]; rfl)
         (fun u k' q ha => by cases ha with | inr ha => exact out.shares rfl u k' q ha)
         rfl (.inr hwv) (by simp [Val.ids]) (by simp [Val.ids]) (by simp [Val.ids]) (by simp [Val.ids])⟩
     | rwTryReadNone _ _ =>
-      exact ⟨RhsPost.same hi, out_ownNoView (by rw [Ty.ok, hgok, Ty.viewsFlat_of_noView hgvf]; rfl)
+      exact ⟨RhsPost.same hi, out_ownNoView (Ty.ok_sum_mk rfl hgok rfl rfl)
         (show (Ty.int.holdsView || _) = false by rw [hgvf]; rfl)
         (fun u k' p ha => by cases ha with | inl ha => cases ha) rfl (.inl .int) (by simp) (by simp)
         (by simp) (by simp)⟩
@@ -3810,7 +3810,7 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       exact chanRecv_pres hi ht hk hnv
     | chanRecvNone _ _ _ _ =>
       obtain ⟨hso, hsv⟩ := chan_tyok hty (hi.tyok ha)
-      exact ⟨RhsPost.same hi, out_ownNoView (by simp [Ty.ok, hso, Ty.viewsFlat, Ty.viewsFlat_of_noView hsv]) (by simp [Ty.holdsView, hsv])
+      exact ⟨RhsPost.same hi, out_ownNoView (by simp [Ty.ok, hso, Ty.viewsFlat, Ty.viewsFlat_of_noView hsv, Ty.sliceFlat_of_flat (Ty.viewsFlat_of_noView hsv)]) (by simp [Ty.holdsView, hsv])
         (fun u k' p ha => by cases ha with | inl ha => cases ha) rfl (.inl .int) (by simp) (by simp)
         (by simp) (by simp)⟩
   | chanClose _ _ _ =>

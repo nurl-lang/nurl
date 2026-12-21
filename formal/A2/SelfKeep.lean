@@ -345,9 +345,12 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
   · by_cases hvx : v = x
     · subst v; rw [hΓ'x] at hv; cases hv
       refine ⟨⟨true, some (Val.kpair sw T (.view d o l))⟩, by simp , ?_, ?_⟩
-      · have hEf : E.ty.viewsFlat = true := Ty.ok_flat hok (Ty.sliceFlat_of_owning hown)
-        simp only [Entry.selfAt_ty]; cases sw <;> simp [Ty.kprod, Ty.ok, hok, hEf, Ty.viewsFlat, huv] <;>
-          simpa [Ty.ok] using hu
+      · have hEf : E.ty.sliceFlat = true := Ty.sliceFlat_of_owning hown
+        have hsf : (Ty.slice u).sliceFlat = true := by simp [huv]
+        simp only [Entry.selfAt_ty]
+        cases sw
+        · exact Ty.ok_prod_mk hok hu hEf hsf
+        · exact Ty.ok_prod_mk hu hok hsf hEf
       refine ⟨by simp [hm, Mode.ownSlot], fun _ => ⟨by cases sw <;> rfl, fun T0 h => ?_, fun _ => ?_⟩,
         fun h => by simp [hm, Mode.ownSlot] at h⟩
       · cases h; exact (hwf T rfl).kpair

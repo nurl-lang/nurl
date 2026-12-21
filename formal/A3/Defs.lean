@@ -1396,7 +1396,7 @@ no cell share (`MInv.noCellPay`). -/
 /-- A slice of shares is an A2 type ... -/
 theorem slice_share_ok {t : Ty} (h : t.ok = true) (hv : t.holdsView = false) (_hvd : t.vecD = false) :
     (Ty.slice t).ok = true := by
-  simp [Ty.ok, h, Ty.viewsFlat_of_noView hv, Ty.noFn_of_noView hv]
+  simp [Ty.ok, h, Ty.sliceFlat_of_flat (Ty.viewsFlat_of_noView hv), Ty.noFn_of_noView hv]
 
 /-- ... so a view of a `Vec` of `Arc`s (or of locks, or of library handles) is
     typed (`slice_from_vec`) ... -/

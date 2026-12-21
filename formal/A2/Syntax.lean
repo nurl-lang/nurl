@@ -764,6 +764,28 @@ theorem Ty.noView_of_plainR : ∀ {t : Ty}, t.plainR = true → t.holdsView = fa
 theorem Ty.viewsFlat_of_plainR {t : Ty} (h : t.plainR = true) : t.viewsFlat = true :=
   Ty.viewsFlat_of_noView (Ty.noView_of_plainR h)
 
+/-- AGORA-1408: a type that is no slice of view-holding elements, the one
+    well-formed type that is not flat (`Ty.ok_viewsFlat`): what a struct or
+    enum literal asks of its fields. -/
+def Ty.sliceFlat : Ty → Bool
+  | .slice s => !s.holdsView
+  | _ => true
+
+@[simp] theorem Ty.sliceFlat_slice (t : Ty) : (Ty.slice t).sliceFlat = !t.holdsView := rfl
+@[simp] theorem Ty.sliceFlat_int : Ty.int.sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_vec (t : Ty) : (Ty.vec t).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_prod (a b : Ty) : (Ty.prod a b).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_sum (a b : Ty) : (Ty.sum a b).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_fn (ms : List Nat) (q : Cross) : (Ty.fn ms q).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_arc (t : Ty) : (Ty.arc t).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_lk (t : Ty) : (Ty.lk t).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_cell (t : Ty) : (Ty.cell t).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_dtor (f : Nat) (t : Ty) : (Ty.dtor f t).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_rguard (t : Ty) : (Ty.rguard t).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_mus (a b : Ty) : (Ty.mus a b).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_mup (a b : Ty) : (Ty.mup a b).sliceFlat = true := rfl
+@[simp] theorem Ty.sliceFlat_rv : Ty.rv.sliceFlat = true := rfl
+
 /-- A2 types: a view's element type holds views only one level deep
     (`Ty.viewsFlat`, AGORA-1408: a slice of raw strings; a view of a
     container of views of views is left to A2, with the other aggregates
@@ -782,10 +804,12 @@ def Ty.ok : Ty → Bool
   -- value: a share's payload lives in its block, not in the tree of what
   -- holds the share, and the environment of a closure that does not drop
   -- holds none, 3c, 3d)
-  | .vec t => t.ok && (t.dtorFree || t.dnest) && t.viewsFlat
-  | .slice t => t.ok && t.viewsFlat && !t.hasFn
-  | .prod a b => a.ok && b.ok && a.viewsFlat && b.viewsFlat
-  | .sum a b => a.ok && b.ok && a.viewsFlat && b.viewsFlat
+  -- (AGORA-1408: a part is no slice of view-holding elements, `Ty.sliceFlat`,
+  -- so a part, itself well formed, is flat, `Ty.ok_flat`)
+  | .vec t => t.ok && (t.dtorFree || t.dnest) && t.sliceFlat
+  | .slice t => t.ok && t.sliceFlat && !t.hasFn
+  | .prod a b => a.ok && b.ok && a.sliceFlat && b.sliceFlat
+  | .sum a b => a.ok && b.ok && a.sliceFlat && b.sliceFlat
   | .fn _ _ => true
   -- (A2-drop.3d: a lock's or a cell's payload owns no destructor value, or
   -- (Agora #755, `Ty.lkPay`) is one at its top, or a drained `Vec` of them,
@@ -805,7 +829,7 @@ def Ty.ok : Ty → Bool
   -- (`MInv.blocks` carries which: `arc_new` of an owner whose views are its
   -- own)
   | .arc t => t.ok && !t.hasFn && (!t.holdsView || t.dtorFree) && !t.hasGuard && (t.dtorFree || t.dnest) &&
-      t.viewsFlat
+      t.sliceFlat
   | .lk t => t.ok && !t.holdsView && !t.hasGuard && t.lkPay  -- A3.2: nor does a lock's (it is Send); A3.2's
                                    -- second cut: it may hold `arc` and lock shares; A3.5's second cut:
                                    -- and cell shares, each value going in past the crossing check
@@ -821,6 +845,48 @@ def Ty.ok : Ty → Bool
   | .mus a b => a.plainR && b.plainR && a.guardR && b.guardR
   | .mup a b => a.plainR && b.plainR && a.guardR && b.guardR
   | .rv => false
+
+/-- AGORA-1408: a well-formed type that is no slice of view-holding
+    elements is flat: what `Ty.ok` asks of each part (`Ty.sliceFlat`) is
+    flatness, the part being well formed. -/
+theorem Ty.ok_flat : ∀ {t : Ty}, t.ok = true → t.sliceFlat = true → t.viewsFlat = true
+  | .int, _, _ => rfl
+  | .vec t, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true] at h; simp only [Ty.viewsFlat]; exact Ty.ok_flat h.1.1 h.2
+  | .slice s, _, hs => by simpa [Ty.sliceFlat, Ty.viewsFlat] using hs
+  | .prod a b, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp only [Ty.viewsFlat, Bool.and_eq_true]; exact ⟨Ty.ok_flat h.1.1.1 h.1.2, Ty.ok_flat h.1.1.2 h.2⟩
+  | .sum a b, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp only [Ty.viewsFlat, Bool.and_eq_true]; exact ⟨Ty.ok_flat h.1.1.1 h.1.2, Ty.ok_flat h.1.1.2 h.2⟩
+  | .fn _ _, _, _ => rfl
+  | .arc _, _, _ => rfl
+  | .lk t, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView h.1.1.2
+  | .cell t, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView h.1.1.2
+  | .dtor _ t, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp only [Ty.viewsFlat]
+    refine Ty.ok_flat h.2 ?_
+    have := h.1; cases t <;> simp_all [Ty.isStruct, Ty.sliceFlat]
+  | .rguard u, h, _ => by
+    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView h.1.1.1.2
+  | .mus a b, h, _ => by
+    have hp : (Ty.mus a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
+    exact Ty.viewsFlat_of_plainR hp
+  | .mup a b, h, _ => by
+    have hp : (Ty.mup a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
+    exact Ty.viewsFlat_of_plainR hp
+  | .rv, h, _ => by simp [Ty.ok] at h
+
+/-- ... and a flat type is no slice of view-holding elements. -/
+theorem Ty.sliceFlat_of_flat {t : Ty} (h : t.viewsFlat = true) : t.sliceFlat = true := by
+  cases t <;> simp_all [Ty.sliceFlat, Ty.viewsFlat]
 
 @[simp] theorem Ty.dtorFree_int : Ty.int.dtorFree = true := rfl
 @[simp] theorem Ty.dtorFree_slice (t : Ty) : (Ty.slice t).dtorFree = true := rfl
@@ -874,15 +940,17 @@ theorem Ty.inst_plain_ok {t s : Ty} (hp : t.plainR = true) (hs : s.ok = true) (h
   | rv => exact ⟨hs, hsd, hsf⟩
   | vec t ih =>
     obtain ⟨h1, h2, h3⟩ := ih (by simpa [Ty.plainR] using hp)
-    simp [Ty.inst, Ty.ok, Ty.viewsFlat, h1, h2, h3]
+    simp [Ty.inst, Ty.ok, Ty.viewsFlat, h1, h2, h3, Ty.sliceFlat_of_flat h3]
   | prod a b iha ihb =>
     simp only [Ty.plainR, Bool.and_eq_true] at hp
     obtain ⟨h1, h2, h5⟩ := iha hp.1; obtain ⟨h3, h4, h6⟩ := ihb hp.2
-    simp [Ty.inst, Ty.ok, Ty.viewsFlat, h1, h2, h3, h4, h5, h6]
+    simp [Ty.inst, Ty.ok, Ty.viewsFlat, h1, h2, h3, h4, h5, h6, Ty.sliceFlat_of_flat h5,
+      Ty.sliceFlat_of_flat h6]
   | sum a b iha ihb =>
     simp only [Ty.plainR, Bool.and_eq_true] at hp
     obtain ⟨h1, h2, h5⟩ := iha hp.1; obtain ⟨h3, h4, h6⟩ := ihb hp.2
-    simp [Ty.inst, Ty.ok, Ty.viewsFlat, h1, h2, h3, h4, h5, h6]
+    simp [Ty.inst, Ty.ok, Ty.viewsFlat, h1, h2, h3, h4, h5, h6, Ty.sliceFlat_of_flat h5,
+      Ty.sliceFlat_of_flat h6]
   | mus a b =>
     refine ⟨by simpa [Ty.inst, Ty.ok, Ty.plainR] using hp, Ty.dtorFree_of_plainR hp,
       by simpa [Ty.inst] using Ty.viewsFlat_of_plainR hp⟩
@@ -895,13 +963,21 @@ theorem Ty.ok_prod {a b : Ty} (h : (Ty.prod a b).ok = true) : a.ok = true ∧ b.
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h.1.1
 theorem Ty.ok_sum {a b : Ty} (h : (Ty.sum a b).ok = true) : a.ok = true ∧ b.ok = true := by
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h.1.1
+/-- A struct or enum of well-formed parts, none a slice of view-holding
+    elements, is well formed. -/
+theorem Ty.ok_prod_mk {a b : Ty} (ha : a.ok = true) (hb : b.ok = true) (hfa : a.sliceFlat = true)
+    (hfb : b.sliceFlat = true) : (Ty.prod a b).ok = true := by
+  simp only [Ty.ok, ha, hb, hfa, hfb, Bool.and_self]
+theorem Ty.ok_sum_mk {a b : Ty} (ha : a.ok = true) (hb : b.ok = true) (hfa : a.sliceFlat = true)
+    (hfb : b.sliceFlat = true) : (Ty.sum a b).ok = true := by
+  simp only [Ty.ok, ha, hb, hfa, hfb, Bool.and_self]
 /-- AGORA-1408: a struct's fields, an enum's payloads, are of flat types. -/
 theorem Ty.ok_prod_flat {a b : Ty} (h : (Ty.prod a b).ok = true) : a.viewsFlat = true ∧ b.viewsFlat = true := by
-  simp only [Ty.ok, Bool.and_eq_true] at h; exact ⟨h.1.2, h.2⟩
+  simp only [Ty.ok, Bool.and_eq_true] at h; exact ⟨Ty.ok_flat h.1.1.1 h.1.2, Ty.ok_flat h.1.1.2 h.2⟩
 theorem Ty.ok_sum_flat {a b : Ty} (h : (Ty.sum a b).ok = true) : a.viewsFlat = true ∧ b.viewsFlat = true := by
-  simp only [Ty.ok, Bool.and_eq_true] at h; exact ⟨h.1.2, h.2⟩
+  simp only [Ty.ok, Bool.and_eq_true] at h; exact ⟨Ty.ok_flat h.1.1.1 h.1.2, Ty.ok_flat h.1.1.2 h.2⟩
 theorem Ty.ok_slice {t : Ty} (h : (Ty.slice t).ok = true) : t.ok = true ∧ t.viewsFlat = true := by
-  simp only [Ty.ok, Bool.and_eq_true] at h; exact h.1
+  simp only [Ty.ok, Bool.and_eq_true] at h; exact ⟨h.1.1, Ty.ok_flat h.1.1 h.1.2⟩
 /-- AGORA-1408: a slice's elements hold no closure that captures by name
     (what its elements hold is held through what the slice holds, which
     names no binding). -/
@@ -940,7 +1016,7 @@ theorem Ty.PayViews.of_noView {t : Ty} (h : t.holdsView = false) : t.PayViews :=
 
 /-- AGORA-1408: an `Arc`'s payload is of a flat type. -/
 theorem Ty.ok_arc_flat {t : Ty} (h : (Ty.arc t).ok = true) : t.viewsFlat = true := by
-  simp only [Ty.ok, Bool.and_eq_true] at h; exact h.2
+  simp only [Ty.ok, Bool.and_eq_true] at h; exact Ty.ok_flat h.1.1.1.1.1 h.2
 theorem Ty.ok_arc {t : Ty} (h : (Ty.arc t).ok = true) : t.ok = true ∧ t.PayViews := by
   simp only [Ty.ok, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
   exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2⟩
@@ -991,9 +1067,9 @@ theorem Ty.ok_rguard_view {u : Ty} (h : (Ty.rguard u).ok = true) :
   refine ⟨?_, Ty.rview_mk (Ty.ok_lk_pay hl) hc⟩
   have h1 := (Ty.ok_lk hl).1
   have hv := (Ty.ok_lk hl).2
-  have hf := Ty.viewsFlat_of_noView hv
+  have hf := Ty.sliceFlat_of_flat (Ty.viewsFlat_of_noView hv)
   simp only [Ty.ok, Bool.and_eq_true] at hl h1 ⊢
-  exact ⟨⟨⟨hl, h1⟩, by simpa [Ty.viewsFlat] using hf⟩, hf⟩
+  exact ⟨⟨⟨hl, h1⟩, rfl⟩, hf⟩
 
 /-- Agora #755: a lock's payload that owns a destructor value is one at its
     top or a drained `Vec` of them, and (Agora #803) holds no cell share. -/
@@ -1016,7 +1092,7 @@ theorem Ty.ok_vec_elem {t : Ty} (h : (Ty.vec t).ok = true) : t.ok = true := by
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h.1.1
 /-- AGORA-1408: a `Vec`'s elements are of a flat type. -/
 theorem Ty.ok_vec_flat {t : Ty} (h : (Ty.vec t).ok = true) : t.viewsFlat = true := by
-  simp only [Ty.ok, Bool.and_eq_true] at h; exact h.2
+  simp only [Ty.ok, Bool.and_eq_true] at h; exact Ty.ok_flat h.1.1 h.2
 /-- A2-drop.3b's drain: a `Vec`'s elements own no destructor value, or are of
     a destructor type, or (Agora #607) are drained `Vec`s in turn
     (`Ty.dnest`). -/
@@ -1036,11 +1112,11 @@ theorem Ty.ok_vec_free_of {t : Ty} (h : (Ty.vec t).ok = true) (hd : t.dnest = fa
   · rw [hd] at h'; cases h'
 theorem Ty.ok_vec_mk {t : Ty} (h : t.ok = true) (hf : t.dtorFree = true) (hv : t.viewsFlat = true) :
     (Ty.vec t).ok = true := by
-  simp [Ty.ok, h, hf, hv]
+  simp [Ty.ok, h, hf, Ty.sliceFlat_of_flat hv]
 /-- Agora #607: a `Vec` of drained elements is well formed. -/
 theorem Ty.ok_vec_mkD {t : Ty} (h : t.ok = true) (hd : t.dnest = true) (hv : t.viewsFlat = true) :
     (Ty.vec t).ok = true := by
-  simp [Ty.ok, h, hd, hv]
+  simp [Ty.ok, h, hd, Ty.sliceFlat_of_flat hv]
 /-- A drained element type (`Ty.dnest`) of a well-formed `Vec` is a nest of
     `Vec`s around one destructor type. -/
 theorem Ty.dnest_shape {t : Ty} (h : t.dnest = true) : ∃ n f u, t = Ty.nest n (.dtor f u) := by
@@ -1138,48 +1214,8 @@ theorem Ty.ok_of_nest {n : Nat} {u : Ty} (h : (Ty.nest n u).ok = true) : u.ok = 
 /-- AGORA-1408: a well-formed type is flat, but for a slice itself: a slice
     whose elements hold views is a binding's own type, never a part of
     another value (`Ty.ok` asks each part to be flat). -/
-theorem Ty.ok_viewsFlat : ∀ {t : Ty}, t.ok = true → (∀ s, t ≠ .slice s) → t.viewsFlat = true
-  | .int, _, _ => rfl
-  | .vec _, h, _ => by simpa [Ty.viewsFlat] using Ty.ok_vec_flat h
-  | .slice s, _, hn => absurd rfl (hn s)
-  | .prod _ _, h, _ => by
-    have := Ty.ok_prod_flat h; simp [Ty.viewsFlat, this.1, this.2]
-  | .sum _ _, h, _ => by
-    have := Ty.ok_sum_flat h; simp [Ty.viewsFlat, this.1, this.2]
-  | .fn _ _, _, _ => rfl
-  | .arc _, _, _ => rfl
-  | .lk t, h, _ => by
-    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView (Ty.ok_lk h).2
-  | .cell t, h, _ => by
-    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h
-    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView h.1.1.2
-  | .dtor _ t, h, _ => by
-    simp only [Ty.ok, Bool.and_eq_true] at h
-    simp only [Ty.viewsFlat]
-    refine Ty.ok_viewsFlat h.2 (fun s hs => ?_)
-    have := h.1; rw [hs] at this; simp [Ty.isStruct] at this
-  | .rguard u, h, _ => by
-    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h
-    simp only [Ty.viewsFlat]; exact Ty.viewsFlat_of_noView h.1.1.1.2
-  | .mus a b, h, _ => by
-    have hp : (Ty.mus a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
-    exact Ty.viewsFlat_of_plainR hp
-  | .mup a b, h, _ => by
-    have hp : (Ty.mup a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
-    exact Ty.viewsFlat_of_plainR hp
-  | .rv, h, _ => by simp [Ty.ok] at h
-
-/-- AGORA-1408: a type that is no slice of view-holding elements, the one
-    well-formed type that is not flat (`Ty.ok_viewsFlat`): what a struct or
-    enum literal asks of its fields. -/
-def Ty.sliceFlat : Ty → Bool
-  | .slice s => !s.holdsView
-  | _ => true
-
-theorem Ty.ok_flat {t : Ty} (h : t.ok = true) (hs : t.sliceFlat = true) : t.viewsFlat = true := by
-  cases t with
-  | slice s => simpa [Ty.sliceFlat, Ty.viewsFlat] using hs
-  | _ => exact Ty.ok_viewsFlat h (fun _ h => nomatch h)
+theorem Ty.ok_viewsFlat {t : Ty} (h : t.ok = true) (hn : ∀ s, t ≠ .slice s) : t.viewsFlat = true :=
+  Ty.ok_flat h (by cases t <;> first | rfl | exact absurd rfl (hn _))
 
 /-- A nest of `Vec`s around a well-formed destructor type is well formed. -/
 theorem Ty.ok_nest {n f : Nat} {u : Ty} (h : (Ty.dtor f u).ok = true) (hf : u.viewsFlat = true) :
@@ -1204,7 +1240,7 @@ theorem Ty.ok_undtor {τ : Ty} (h : τ.ok = true) : τ.undtor.ok = true := by
     have hf := Ty.viewsFlat_of_plainR hp
     have h1 := Ty.inst_plain_ok h.1.1.1 (by simpa [Ty.ok] using h) hd hf
     have h2 := Ty.inst_plain_ok h.1.1.2 (by simpa [Ty.ok] using h) hd hf
-    simp [Ty.undtor, Ty.ok, h1.1, h2.1, h1.2.2, h2.2.2]
+    simp [Ty.undtor, Ty.ok, h1.1, h2.1, Ty.sliceFlat_of_flat h1.2.2, Ty.sliceFlat_of_flat h2.2.2]
   | mup a b =>
     have hp : (Ty.mup a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
     have hd := Ty.dtorFree_of_plainR hp
@@ -1212,7 +1248,7 @@ theorem Ty.ok_undtor {τ : Ty} (h : τ.ok = true) : τ.undtor.ok = true := by
     have hf := Ty.viewsFlat_of_plainR hp
     have h1 := Ty.inst_plain_ok h.1.1.1 (by simpa [Ty.ok] using h) hd hf
     have h2 := Ty.inst_plain_ok h.1.1.2 (by simpa [Ty.ok] using h) hd hf
-    simp [Ty.undtor, Ty.ok, h1.1, h2.1, h1.2.2, h2.2.2]
+    simp [Ty.undtor, Ty.ok, h1.1, h2.1, Ty.sliceFlat_of_flat h1.2.2, Ty.sliceFlat_of_flat h2.2.2]
   | _ => exact h
 
 theorem Ty.undtor_ne_int_of {τ : Ty} {a b : Ty} (h : τ.undtor = .prod a b) : τ ≠ .int := by

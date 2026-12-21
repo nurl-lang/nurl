@@ -1972,7 +1972,7 @@ theorem out_view {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {t 
   live := rfl
   tyok := by
     have := hi.tyok hy; rw [hty] at this
-    simp [Ty.ok, Ty.ok_vec_elem this, Ty.ok_vec_flat this, hnf]
+    simp [Ty.ok, Ty.ok_vec_elem this, Ty.sliceFlat_of_flat (Ty.ok_vec_flat this), hnf]
   wf hn' := by
     rw [bor_vdeps _ rfl]
     have hnint : E.ty ≠ .int := by rw [hty]; simp
@@ -2621,8 +2621,8 @@ theorem out_share {m : Mem} {Γ : Ctx} {t : Ty} {k : Nat} {p : Val} (htok : t.ok
   tyok := by
     have h2 : (t.dtorFree || t.dnest) = true := by simpa [Bool.or_eq_true] using hvd
     obtain ⟨hf, hv | hd⟩ := hvf
-    · simp [Ty.ok, htok, hf, hv, h2, hng, hfl]
-    · simp [Ty.ok, htok, hf, hd, hng, hfl]
+    · simp [Ty.ok, htok, hf, hv, h2, hng, Ty.sliceFlat_of_flat hfl]
+    · simp [Ty.ok, htok, hf, hd, hng, Ty.sliceFlat_of_flat hfl]
   wf _ r hr := by simp [roots, Entry.vdeps, Mode.ownSlot] at hr
   valOwn _ := ⟨rfl, .arc hwp hvf, ViewsOK.arc _ _ _,
     List.nodup_nil, fun _ h => (nomatch h), fun _ _ _ _ h => (nomatch h), fun _ _ _ h => (by cases h),
