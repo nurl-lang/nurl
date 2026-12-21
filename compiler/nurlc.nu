@@ -197,6 +197,12 @@ $ `stdlib/std/source.nu`
 // (a member read, a call argument; agora #929).
 : ~ i g_drop_glue_on 0
 : ~ i g_call_nest 0  // how many calls deep the expression being compiled is (__gen_call_nested)
+// The innermost construct still reading its operands (gen_expr): its token,
+// the byte where it starts, and its line. A closer reached where an operand
+// was due names this operator as the one short of an operand.
+: ~ i g_open_op_tt 0
+: ~ i g_open_op_pos -1
+: ~ i g_open_op_line 0
 : ~ i g_dup_nest -1  // the call depth of the last `( mem_dup x )` copy made in this expression, -1: none (agora #688)
 // The parameter a returned value is a `( mem_dup … )` copy of (gen_ret →
 // __rprov_bind_x), `` otherwise (AGORA-940).
@@ -33556,7 +33562,15 @@ unsafe @ core_flush i syms → v {
     : i tt ( nurl_lex_type lex )
     : i __ch0 g_core_os_n
     : i __ca0 g_core_acks
+    // (a construct that reads operands is the open one while it does)
+    : i __oot g_open_op_tt
+    : i __oop g_open_op_pos
+    : i __ool g_open_op_line
+    : b __opens | | ( is_binop_tt tt ) | | == tt TT_QUEST == tt TT_HASH | == tt TT_DOT == tt TT_BANG
+        | | == tt TT_TILDE | == tt TT_OROR == tt TT_ANDAND | | == tt TT_LPAREN == tt TT_LBRACE | | == tt TT_AT == tt TT_LBRACK == tt TT_QUESTQUEST
+    ? __opens { = g_open_op_tt tt = g_open_op_pos ( nurl_lex_cur_start lex ) = g_open_op_line ( nurl_lex_line lex ) } {}
     : s v ( __gen_expr_level lex syms cg )
+    = g_open_op_tt __oot = g_open_op_pos __oop = g_open_op_line __ool
     ? == 1 g_core_live {
         ( core_expr_exit __ch0 tt __ca0 v )
         // (an integer literal's value, where it left its operand: an element
@@ -33907,6 +33921,67 @@ unsafe @ core_flush i syms → v {
     ^ ( nurl_str_cat `` `` )
 }
 
+// The open operator (g_open_op_*), for the "where a value expression is
+// required" diagnostic: its spelling, or "" when the open construct is no
+// operator (a call, a block, a literal) or its place is unknown.
+@ __open_op_spell → s {
+    : i tt g_open_op_tt
+    ? | < g_open_op_pos 0 <= g_open_op_line 0 { ^ ( nurl_str_cat `` `` ) } {}
+    ? ( is_binop_tt tt ) { ^ ( __binop_spell tt ) } {}
+    ^ ( nurl_str_cat ? == tt TT_QUEST `?` ? == tt TT_HASH `#` ? == tt TT_DOT `.` ? == tt TT_BANG `!`
+        ? == tt TT_TILDE `~` ? == tt TT_OROR `||` ? == tt TT_ANDAND `&&` `` `` )
+}
+
+// The open operator's byte offset in its line (0-based): its distance from
+// the break before it, read from at most 64 KiB of source behind it. Only
+// the error path asks, so gen_expr keeps the byte, never the column.
+@ __open_op_col0 i lex → i {
+    : i lo ? > g_open_op_pos 65536 - g_open_op_pos 65536 0
+    : s back ( nurl_lex_src_slice lex lo - g_open_op_pos lo )
+    : ( Slice u ) bv ( slice_of_str back )
+    : ~ i k ( nurl_str_len back )
+    ~ & > k 0 != ( slice_byte bv - k 1 ) 10 { = k - k 1 }
+    ^ - g_open_op_pos + lo k
+}
+
+// " operator '-' at 2:23 is short an operand:", or "".
+@ __short_operator_lead i lex → s {
+    : s sp ( __open_op_spell )
+    ? == 0 ( nurl_str_len sp ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s at ( nurl_str_cat3 ( nurl_str_int g_open_op_line ) `:` ( nurl_str_int + ( __open_op_col0 lex ) 1 ) )
+    ^ ( nurl_str_cat4 ` operator '` sp `' at ` ( nurl_str_cat at ` is short an operand:` ) )
+}
+
+// When the words on either side of the open operator on its line are a name
+// or number each, the infix reading it most likely is: " 'n - 1' reads as
+// infix; NURL is prefix: '- n 1'." "" otherwise.
+@ __short_operator_infix i lex → s {
+    : s sp ( __open_op_spell )
+    ? == 0 ( nurl_str_len sp ) { ^ ( nurl_str_cat `` `` ) } {}
+    : i col0 ( __open_op_col0 lex )
+    : s line ( nurl_lex_line_text_at lex g_open_op_line )
+    : ( Slice u ) lv ( slice_of_str line )
+    : i n ( nurl_str_len line )
+    : ~ i le col0
+    ~ & > le 0 == ( slice_byte lv - le 1 ) 32 { = le - le 1 }
+    : ~ i ls le
+    ~ & > ls 0 ( __word_byte ( slice_byte lv - ls 1 ) ) { = ls - ls 1 }
+    : ~ i rs + col0 ( nurl_str_len sp )
+    ~ & < rs n == ( slice_byte lv rs ) 32 { = rs + rs 1 }
+    : ~ i re rs
+    ~ & < re n ( __word_byte ( slice_byte lv re ) ) { = re + re 1 }
+    ? | == ls le == rs re { ^ ( nurl_str_cat `` `` ) } {}
+    : s l ( nurl_str_slice line ls - le ls )
+    : s r ( nurl_str_slice line rs - re rs )
+    ^ ( nurl_str_cat4 ( nurl_str_cat4 ` '` l ` ` sp ) ( nurl_str_cat4 ` ` r `' reads as infix; NURL is prefix: '` sp )
+        ( nurl_str_cat4 ` ` l ` ` r ) `'.` )
+}
+
+// A byte of a name or number as a word on a source line.
+@ __word_byte i c → b {
+    ^ | | & >= c 48 <= c 57 | & >= c 65 <= c 90 & >= c 97 <= c 122 == c 95
+}
+
 unsafe @ gen_ident i lex i syms i cg → s {
     // (Whether the caller reads or writes one field of this binding in
     // place: g_place_want, taken by this — the object's own — ident only.)
@@ -34153,11 +34228,14 @@ unsafe @ gen_ident i lex i syms i cg → s {
         { : s where ? > uln g_stmt_line
             ( nurl_str_cat3 ` the statement starting at line ` ( nurl_str_int g_stmt_line ) ` is still being parsed, so` )
             ``
-            ( die lex ( nurl_str_cat3
+            : s __short ( __short_operator_lead lex )
+            : s __who ? == 0 ( nurl_str_len __short ) ` a prefix operator is short an argument:` __short
+            ( die lex ( nurl_str_cat4
             ( nurl_str_cat3 `unexpected ` un ` where a value expression is required —` )
-            where
-            ` a prefix operator is short an argument: every NURL operator has fixed arity and no closing bracket, so a missing operand silently consumes whatever follows. See docs/LIMITATIONS.md -> Grammar.` ) ) }
-        { ( die lex ( nurl_str_cat3 `unexpected ` un ` where a value was required. Every NURL operator has FIXED arity and no closing bracket, so a missing operand silently swallows whatever follows — count the operands on the operator before this point. Calls need parentheses: '( f a b )', never 'f a b'.` ) ) } }
+            ( nurl_str_cat where __who )
+            ` every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows.`
+            ( nurl_str_cat ( __short_operator_infix lex ) ` See docs/LIMITATIONS.md -> Grammar.` ) ) ) }
+        { ( die lex ( nurl_str_cat3 `unexpected ` un ` where a value was required. Every NURL operator has FIXED arity and no closing bracket, so a missing operand swallows whatever follows — count the operands on the operator before this point. Calls need parentheses: '( f a b )', never 'f a b'.` ) ) } }
 }
 
 // Is `v` an integer literal operand (`42`, `-7`)?
