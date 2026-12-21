@@ -90,6 +90,12 @@ theorem ViewsOK.none {m : Mem} {t : Ty} (ht : t.holdsView = false) (T : Val) (H 
   have := hin.holdsView
   rw [ht] at this; cases this
 
+/-- AGORA-1408: elements that hold no views ask nothing of what a slice of
+    them holds. -/
+theorem ElemViews.of_noView {m : Mem} {d : Nat} {t : Ty} (ht : t.holdsView = false) (H : List Dep) :
+    ElemViews m d t H :=
+  fun _ _ _ => ViewsOK.none (by simpa [Ty.holdsView] using ht) _ _
+
 /-- A3.5b: the views a package's environment holds are the package's (a Send
     one's holds none). -/
 theorem ViewsOK.pkg {m : Mem} {fs : List Nat} {te : Ty} {ms : List Nat} {q : Cross} {x : Val}

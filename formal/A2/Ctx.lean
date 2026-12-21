@@ -182,6 +182,11 @@ theorem HrefAt.mono {m : Mem} {dep : Dep} {c : Nat} {t : Ty} {H H' : List Dep} (
   obtain ⟨d, es, hla, hw, hv, hn, hsh⟩ := h
   exact ⟨d, es, hla, hw, hv.mono hs, hn.mono hs, hsh⟩
 
+/-- AGORA-1408: what a slice holds may grow, its elements' views still valid. -/
+theorem ElemViews.mono {m : Mem} {d : Nat} {t : Ty} {H H' : List Dep} (hs : H ⊆ H')
+    (h : ElemViews m d t H) : ElemViews m d t H' :=
+  fun c es hda => (h c es hda).mono hs
+
 theorem ValOK.mono' {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) :
     ∀ {P' H' : List Dep}, P ⊆ P' → H ⊆ H' → ValOK m τ v P' H' := by
   have app : ∀ {P H P' H' : List Dep}, P ⊆ P' → H ⊆ H' → P ++ H ⊆ P' ++ H' := fun hp hs =>
@@ -190,8 +195,8 @@ theorem ValOK.mono' {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m 
   | int => intro _ _ _ _; exact .int
   | href h =>
     intro P' H' hp hs; obtain ⟨dep, hd, ha⟩ := h; exact .href ⟨dep, hp hd, ha.mono hs⟩
-  | view h =>
-    intro P' H' hp hs; obtain ⟨dep, hd, ha⟩ := h; exact .view ⟨dep, hp hd, ha⟩
+  | view h he =>
+    intro P' H' hp hs; obtain ⟨dep, hd, ha⟩ := h; exact .view ⟨dep, hp hd, ha⟩ (he.mono hs)
   | sview h => intro _ _ _ _; exact .sview h
   | pair _ _ ihx ihy => intro P' H' hp hs; exact .pair (ihx (app hp hs) hs) (ihy (app hp hs) hs)
   | inl _ ih => intro P' H' hp hs; exact .inl (ih (app hp hs) hs)
@@ -277,7 +282,9 @@ theorem ValOK.coarse {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m
   induction h with
   | int => exact .int
   | href h => obtain ⟨dep, hd, ha⟩ := h; exact .href ⟨dep.coarse, List.mem_map_of_mem hd, ha.coarse⟩
-  | view h => obtain ⟨dep, hd, ha⟩ := h; exact .view ⟨dep.coarse, List.mem_map_of_mem hd, ha.coarse⟩
+  | view h he =>
+    obtain ⟨dep, hd, ha⟩ := h
+    exact .view ⟨dep.coarse, List.mem_map_of_mem hd, ha.coarse⟩ (fun c es hda => (he c es hda).coarse)
   | sview h => exact .sview h
   | pair _ _ ihx ihy => rw [List.map_append] at ihx ihy; exact .pair ihx ihy
   | inl _ ih => rw [List.map_append] at ih; exact .inl ih
@@ -310,11 +317,11 @@ theorem ValOK.onlyReaders {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : Va
     intro P' hp
     obtain ⟨dep, hd, d, es, hla, hrest⟩ := h
     exact .href ⟨dep, hp dep hd hla.bound, d, es, hla, hrest⟩
-  | view h =>
+  | view h he =>
     intro P' hp
     obtain ⟨dep, hd, ha⟩ := h
     obtain ⟨c, es, hks, hla, hrest⟩ := ha
-    exact .view ⟨dep, hp dep hd hla.bound, c, es, hks, hla, hrest⟩
+    exact .view ⟨dep, hp dep hd hla.bound, c, es, hks, hla, hrest⟩ he
   | sview h => intro _ _; exact .sview h
   | pair _ _ ihx ihy => intro P' hp; exact .pair (ihx (app hp)) (ihy (app hp))
   | inl _ ih => intro P' hp; exact .inl (ih (app hp))

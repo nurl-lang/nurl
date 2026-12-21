@@ -689,9 +689,56 @@ theorem Ty.Lends.ne_int {τ t : Ty} (h : τ.Lends t) : τ ≠ .int := by
 theorem Ty.Lends.ne_dtor {τ t : Ty} (h : τ.Lends t) (f : Nat) (u : Ty) : τ ≠ .dtor f u := by
   rcases h with rfl | ⟨_, rfl, _⟩ <;> simp
 
-/-- A2 types: a view's element type holds no views of its own (a view of a
-    container of views is left to A2, with the other aggregates that
-    carry views).  (A3.1's first cut also asked it to hold no shares; A3.1's
+/-- AGORA-1408: the views a value of this type stores are all of elements
+    that hold no views (a raw string, a slice of numbers): one level, so a
+    slice of them, read element by element, lends views whose own elements
+    need no dependency. A closure's environment is opaque to the type, so a
+    closure type is flat only where its class says it holds no views. -/
+def Ty.viewsFlat : Ty → Bool
+  | .int => true
+  | .vec t => t.viewsFlat
+  | .slice t => !t.holdsView
+  | .prod a b => a.viewsFlat && b.viewsFlat
+  | .sum a b => a.viewsFlat && b.viewsFlat
+  | .fn _ q => !q.views
+  | .arc _ => true
+  | .lk t => t.viewsFlat
+  | .cell t => t.viewsFlat
+  | .dtor _ t => t.viewsFlat
+  | .rguard t => t.viewsFlat
+  | .mus a b => a.viewsFlat && b.viewsFlat
+  | .mup a b => a.viewsFlat && b.viewsFlat
+  | .rv => true
+
+/-- A type that holds no views is flat. -/
+theorem Ty.viewsFlat_of_noView : ∀ {t : Ty}, t.holdsView = false → t.viewsFlat = true
+  | .int, _ => rfl
+  | .vec t, h => Ty.viewsFlat_of_noView (t := t) h
+  | .slice _, h => by simp [Ty.holdsView] at h
+  | .prod a b, h => by
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp [Ty.viewsFlat, Ty.viewsFlat_of_noView h.1, Ty.viewsFlat_of_noView h.2]
+  | .sum a b, h => by
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp [Ty.viewsFlat, Ty.viewsFlat_of_noView h.1, Ty.viewsFlat_of_noView h.2]
+  | .fn _ q, h => by simpa [Ty.viewsFlat, Ty.holdsView] using h
+  | .arc _, _ => rfl
+  | .lk t, h => Ty.viewsFlat_of_noView (t := t) h
+  | .cell t, h => Ty.viewsFlat_of_noView (t := t) h
+  | .dtor _ t, h => Ty.viewsFlat_of_noView (t := t) h
+  | .rguard t, h => Ty.viewsFlat_of_noView (t := t) h
+  | .mus a b, h => by
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp [Ty.viewsFlat, Ty.viewsFlat_of_noView h.1, Ty.viewsFlat_of_noView h.2]
+  | .mup a b, h => by
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp [Ty.viewsFlat, Ty.viewsFlat_of_noView h.1, Ty.viewsFlat_of_noView h.2]
+  | .rv, _ => rfl
+
+/-- A2 types: a view's element type holds views only one level deep
+    (`Ty.viewsFlat`, AGORA-1408: a slice of raw strings; a view of a
+    container of views of views is left to A2, with the other aggregates
+    that carry views).  (A3.1's first cut also asked it to hold no shares; A3.1's
     slices of shares lift that: a slice of `Arc`s, of locks, of library
     handles is typed, its elements lent as `vec_at` lends them.) -/
 def Ty.ok : Ty → Bool
@@ -707,7 +754,7 @@ def Ty.ok : Ty → Bool
   -- holds the share, and the environment of a closure that does not drop
   -- holds none, 3c, 3d)
   | .vec t => t.ok && (t.dtorFree || t.dnest)
-  | .slice t => t.ok && !t.holdsView
+  | .slice t => t.ok && t.viewsFlat
   | .prod a b => a.ok && b.ok
   | .sum a b => a.ok && b.ok
   | .fn _ _ => true
@@ -815,8 +862,8 @@ theorem Ty.ok_prod {a b : Ty} (h : (Ty.prod a b).ok = true) : a.ok = true ∧ b.
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h
 theorem Ty.ok_sum {a b : Ty} (h : (Ty.sum a b).ok = true) : a.ok = true ∧ b.ok = true := by
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h
-theorem Ty.ok_slice {t : Ty} (h : (Ty.slice t).ok = true) : t.ok = true ∧ t.holdsView = false := by
-  simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h
+theorem Ty.ok_slice {t : Ty} (h : (Ty.slice t).ok = true) : t.ok = true ∧ t.viewsFlat = true := by
+  simp only [Ty.ok, Bool.and_eq_true] at h; exact h
 /-- AGORA-1179: the views an `Arc` payload of type `t` may hold: none, or,
     of a type that holds no closure and no destructor value, its own. -/
 def Ty.PayViews (t : Ty) : Prop := t.hasFn = false ∧ (t.holdsView = false ∨ t.dtorFree = true)
