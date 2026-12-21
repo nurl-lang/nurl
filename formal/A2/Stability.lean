@@ -37,7 +37,12 @@ def VKeep (m m' : Mem) (dep : Dep) : Prop :=
 def HKeep (m m' : Mem) (dep : Dep) : Prop :=
   (∀ c t H, (∀ h ∈ H, VKeep m m' h) → m'.blk = m.blk → HrefAt m dep c t H → HrefAt m' dep c t H) ∧
   (∀ k q, m'.blk = m.blk → ArcLanded m dep (Val.share k q) → ArcLanded m' dep (Val.share k q)) ∧
-  ∀ k, CellLanded m dep k → CellLanded m' dep k
+  (∀ k, CellLanded m dep k → CellLanded m' dep k) ∧
+  -- AGORA-1408: a buffer whose elements hold views stays landed as it was
+  -- (its elements unchanged), so a slice of it keeps its elements' views
+  -- (`ElemViews`); a change of such elements ends the slices instead
+  ∀ s c d es, s.holdsView = true → m'.blk = m.blk → Landed m dep (.node s c d es) →
+    Landed m' dep (.node s c d es)
 
 /-- A dependency by name reaches no memory: nothing changes what it keeps. -/
 theorem vkeep_name (m m' : Mem) (r : Var) (b : Eff) (t : Ty) : VKeep m m' ⟨r, .name b t⟩ := by
@@ -45,7 +50,8 @@ theorem vkeep_name (m m' : Mem) (r : Var) (b : Eff) (t : Ty) : VKeep m m' ⟨r, 
   have := hla.notName; simp [Kind.isName] at this
 
 theorem hkeep_name (m m' : Mem) (r : Var) (b : Eff) (t : Ty) : HKeep m m' ⟨r, .name b t⟩ := by
-  refine ⟨fun c t H _ _ ⟨_, _, hla, _⟩ => ?_, fun k p _ hla => ?_, fun k hla => ?_⟩ <;>
+  refine ⟨fun c t H _ _ ⟨_, _, hla, _⟩ => ?_, fun k p _ hla => ?_, fun k hla => ?_,
+    fun s c d es _ _ hla => ?_⟩ <;>
   · have := hla.notName; simp [Kind.isName] at this
 
 /-- AGORA-1158 (S2a): what a root reaches through shares it still reaches
@@ -159,7 +165,7 @@ theorem ArmOK.keep {m m' : Mem} {E : Entry} {sl : Slot}
 
 theorem RootKeep.hkeep {m m' : Mem} {dep : Dep} (h : RootKeep m m' dep.root) : HKeep m m' dep := by
   refine ⟨fun c t H hH hb ⟨d, es, hla, hw, hv, hn, hsh⟩ => ?_, fun k p hb hla => hla.keep h (BlkLe.of_eq hb),
-    fun k hla => hla.keep h⟩
+    fun k hla => hla.keep h, fun s c d es _ hb hla => hla.keep h (BlkLe.of_eq hb)⟩
   exact ⟨d, es, hla.keep h (BlkLe.of_eq hb), hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
 
 theorem ValOK.keep {m m' : Mem} {τ : Ty} {v : Val} {P H : List Dep}
@@ -178,13 +184,16 @@ theorem ValOK.keep {m m' : Mem} {τ : Ty} {v : Val} {P H : List Dep}
     exact .lk (by rw [hb]; exact h) ⟨dep, hd, (hp dep hd).2.2.1 _ none hb hla⟩
   | cell h hl =>
     obtain ⟨dep, hd, hla⟩ := hl
-    exact .cell (by rw [hb]; exact h) ⟨dep, hd, (hp dep hd).2.2.2 _ hla⟩
+    exact .cell (by rw [hb]; exact h) ⟨dep, hd, (hp dep hd).2.2.2.1 _ hla⟩
   | href h =>
     obtain ⟨dep, hd, ha⟩ := h
     exact .href ⟨dep, hd, (hp dep hd).2.1 _ _ _ (fun h hh' => (hh h hh').1) hb ha⟩
-  | view h =>
+  | view h he =>
     obtain ⟨dep, hd, ha⟩ := h
-    exact .view ⟨dep, hd, (hp dep hd).1 _ _ _ _ ha⟩
+    refine .view ⟨dep, hd, (hp dep hd).1 _ _ _ _ ha⟩ (fun hv => ?_)
+    obtain ⟨dep', hd', c, es, hla, hvs⟩ := he hv
+    exact ⟨dep', hd', c, es, (hp dep' hd').2.2.2.2 _ _ _ _ hv hb hla,
+      hvs.keep (fun h hh' => (hh h hh').1) (BlkLe.of_eq hb)⟩
   | sview h => exact .sview (h.of_blk hb)
   | pair _ _ ihx ihy =>
     have hph : ∀ dep ∈ _ ++ _, VKeep m m' dep ∧ HKeep m m' dep := fun dep hd => by
@@ -659,14 +668,21 @@ theorem valOK_via {m : Mem} {y : Var} {T : Val} (hy : m.st y = some ⟨false, so
     obtain ⟨dep, hd, d, es, hla, hw, hv⟩ := h
     exact .href ⟨_, hq, d, es,
       Or.inl ⟨_, Or.inr (Or.inl ⟨T, c, hy, ht, hla.inMem.nodeAt rfl⟩), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩, hw, hv⟩
-  | @view t d o l P H h =>
+  | @view t d o l P H h he =>
     intro Q ht hq
     obtain ⟨dep, hd, c, es, _, hla, hlen, hw⟩ := h
     -- AGORA-980: a view of a static literal's text needs no dependency
     rcases hla.inMem.dataAtM_or rfl with hdm | ⟨rfl, k, bl, hk, hks, hs⟩
-    · exact .view ⟨_, hq, c, es, (by intro h; cases h),
+    · refine .view ⟨_, hq, c, es, (by intro h; cases h),
         Or.inl ⟨_, Or.inr (Or.inr (Or.inl ⟨T, d, o, l, hy, ht, hdm⟩)), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩,
-        hlen, hw⟩
+        hlen, hw⟩ (fun hv => ?_)
+      -- (AGORA-1408: the buffer a slice of view-holding elements views,
+      -- reached through `y`'s view as the view itself is)
+      obtain ⟨dep', hd', c', es', hla', hvs⟩ := he hv
+      rcases hla'.inMem.dataAtM_or rfl with hdm' | ⟨hti, _⟩
+      · exact ⟨_, hq, c', es',
+          Or.inl ⟨_, Or.inr (Or.inr (Or.inl ⟨T, d, o, l, hy, ht, hdm'⟩)), Or.inr (Or.inl ⟨rfl, rfl⟩)⟩, hvs⟩
+      · subst hti; simp [Ty.holdsView] at hv
     · exact .sview ⟨rfl, k, bl, c, es, hk, hks, hs, hlen, hw⟩
   | sview h => intro _ _ _; exact .sview h
   | pair _ _ ihx ihy =>
@@ -1307,9 +1323,11 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
     refine .href ⟨dep, List.mem_filter.mpr ⟨hd, hkm⟩, d, es, hla, hw', hv.memDeps, ?_, hsh⟩
     intro c' hc'
     rw [hw'.names_nil_fn hf] at hc'; cases hc'
-  | view h =>
+  | view h he =>
     obtain ⟨dep, hd, c0, es0, hks, hla, hrest⟩ := h
-    exact .view ⟨dep, List.mem_filter.mpr ⟨hd, by simp [hla.notName]⟩, c0, es0, hks, hla, hrest⟩
+    refine .view ⟨dep, List.mem_filter.mpr ⟨hd, by simp [hla.notName]⟩, c0, es0, hks, hla, hrest⟩ (fun hv => ?_)
+    obtain ⟨dep', hd', c', es', hla', hvs⟩ := he hv
+    exact ⟨dep', List.mem_filter.mpr ⟨hd', by simp [hla'.notName]⟩, c', es', hla', hvs.memDeps⟩
   | pair _ _ ihx ihy =>
     simp only [Ty.hasFn, Bool.or_eq_false_iff] at hf
     have hx := ihx hf.1; have hy := ihy hf.2
@@ -1483,7 +1501,7 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     (hsh' : SharesOK m' (.vec t) (.node t c d' es')) : HKeep m m' ⟨x, k⟩ := by
   have hpre := pfx_mem hpfx
   refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hla, hw, hv, hn, hsh⟩ => ?_, fun k2 p2 hb hla => ?_,
-    fun k2 hla => ?_⟩
+    fun k2 hla => ?_, fun s3 c3 d3 es3 hsv _ hla3 => ?_⟩
   rotate_left
   · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, hsr⟩
     · have := rootNode_node hev.before hr
@@ -1521,6 +1539,30 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
       cases hc with
       | elem he =>
         exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr (Or.inr ⟨hio, e, Child.elem (hpre e he), hs⟩)))⟩
+  · -- AGORA-1408: a buffer of view-holding elements below the root is kept;
+    -- the root's own (`.self`) holds no views (`hk`)
+    rcases hla3 with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
+    · have := rootNode_node hev.before hr
+      subst this
+      rcases hkk with ⟨hv, heq⟩ | ⟨hv, _⟩ | ⟨hki, hb⟩ | hb | ⟨hko, hb⟩
+      · cases heq; rw [hk hv] at hsv; cases hsv
+      · exact absurd hv hkv
+      · obtain ⟨e, hc, hs⟩ := hb
+        cases hc with
+        | elem he =>
+          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+            Or.inr (Or.inr (Or.inl ⟨hki, e, Child.elem (hpre e he), hs⟩))⟩
+      · obtain ⟨i, hki, ty, c0, d0, es0, e, heq, hei, hs⟩ := hb
+        cases heq
+        exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+          Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hki, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩
+      · obtain ⟨e, hc, hs⟩ := hb
+        cases hc with
+        | elem he =>
+          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+            Or.inr (Or.inr (Or.inr (Or.inr ⟨hko, e, Child.elem (hpre e he), hs⟩)))⟩
+    · exact Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hev.blk]; exact hk0, hs.1,
+        hev.shReach hpre hs.2⟩
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
   · have := rootNode_node hev.before hr
     subst this
@@ -1584,7 +1626,7 @@ theorem hkeepAt (hT : m.st o = some ⟨true, some (.node u c d es)⟩)
     (hT' : m'.st o = some ⟨true, some (.node u c d' es')⟩) (hei : es'[i]? = es[i]?) :
     HKeep m m' ⟨o, .innerAt i⟩ := by
   refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hla, hw, hv, hn, hsh⟩ => ?_, fun k2 p2 _ hla => ?_,
-    fun k2 hla => ?_⟩
+    fun k2 hla => ?_, fun _ _ _ _ _ _ hla => landedAt_keep hT hT' hei hla⟩
   · exact ⟨d2, es2, landedAt_keep hT hT' hei hla, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
   · rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, _⟩
     · have := rootNode_node hT hr; subst this
@@ -1610,7 +1652,8 @@ theorem getElem?_mid_ne {α : Type} (pre post : List α) (a b : α) {i : Nat} (h
 theorem Evolve.self_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es' : List Val}
     (hev : Evolve m m' x t c d d' es es') (ht : t.holdsView = false)
     (hsh' : SharesOK m' (.vec t) (.node t c d' es')) : HKeep m m' ⟨x, .self⟩ := by
-  refine ⟨fun c2 t2 H hH _ ⟨d2, es2, hla, hw, hv, _⟩ => ?_, fun k2 p2 _ hla => ?_, fun k2 hla => ?_⟩
+  refine ⟨fun c2 t2 H hH _ ⟨d2, es2, hla, hw, hv, _⟩ => ?_, fun k2 p2 _ hla => ?_, fun k2 hla => ?_,
+    fun s3 c3 d3 es3 hsv _ hla3 => ?_⟩
   rotate_left
   · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _⟩
     · have := rootNode_node hev.before hr
@@ -1631,6 +1674,17 @@ theorem Evolve.self_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     · cases hin
     · cases hin
     · cases hin
+  · -- AGORA-1408: only the root's own node lands, and its elements hold no views
+    rcases hla3 with ⟨n0, hr, hkk⟩ | ⟨hsk, _⟩
+    · have := rootNode_node hev.before hr
+      subst this
+      rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩
+      · cases heq; rw [ht] at hsv; cases hsv
+      · cases hin
+      · cases hin
+      · cases hin
+      · cases hin
+    · cases hsk
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _⟩
   · have := rootNode_node hev.before hr
     subst this

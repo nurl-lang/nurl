@@ -744,12 +744,17 @@ def PkgsOK (T : Val) : Prop :=
     -- AGORA-1095: no closure inside the environment replaces a binding
     (∀ c' ∈ e.names, c'.2.1.bound ≠ .replace)
 
-/-- AGORA-1408: the elements of the buffer at `d` hold their views through
-    `H`: a slice of raw strings has each string valid through what the slice
-    holds, as a borrowed `Vec`'s elements are (`HrefAt`). Elements that hold
-    no views ask nothing (`ElemViews.of_noView`). -/
-def ElemViews (m : Mem) (d : Nat) (t : Ty) (H : List Dep) : Prop :=
-  ∀ c es, DataAt m d (.node t c d es) → ViewsOK m (.vec t) (.node t c d es) H
+/-- AGORA-1408: a view's elements hold their views through `H`: where its
+    element type holds views (a slice of raw strings), some dependency of
+    `P` lands the viewed buffer and that buffer's elements are `ViewsOK`
+    against `H`, as a borrowed `Vec`'s are (`HrefAt`). Elements that hold no
+    views ask nothing (`ElemViews.of_noView`). -/
+def ElemViews (m : Mem) (P : List Dep) (d : Nat) (t : Ty) (H : List Dep) : Prop :=
+  t.holdsView = true → ∃ dep ∈ P, ∃ c es, Landed m dep (.node t c d es) ∧ ViewsOK m (.vec t) (.node t c d es) H
+
+theorem ElemViews.of_noView {m : Mem} {P : List Dep} {d : Nat} {t : Ty} {H : List Dep}
+    (ht : t.holdsView = false) : ElemViews m P d t H :=
+  fun h => absurd h (by simp [ht])
 
 /-- The borrowed `Vec` `c` of element type `t` is valid through `dep`. -/
 def HrefAt (m : Mem) (dep : Dep) (c : Nat) (t : Ty) (H : List Dep) : Prop :=
@@ -764,7 +769,7 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
   | href {t : Ty} {c : Nat} {P H : List Dep} :
       (∃ dep ∈ P, HrefAt m dep c t H) → ValOK m (.vec t) (.href c) P H
   | view {t : Ty} {d o l : Nat} {P H : List Dep} :
-      (∃ dep ∈ P, ViewAt m dep d o l t) → ElemViews m d t H → ValOK m (.slice t) (.view d o l) P H
+      (∃ dep ∈ P, ViewAt m dep d o l t) → ElemViews m P d t H → ValOK m (.slice t) (.view d o l) P H
   /-- AGORA-980: a view of a static literal's text, which needs no dependency. -/
   | sview {t : Ty} {d o l : Nat} {P H : List Dep} :
       SViewAt m d o l t → ValOK m (.slice t) (.view d o l) P H
@@ -863,7 +868,7 @@ theorem valOK_vec {t : Ty} : ValOK m (.vec t) v P H ↔ ∃ c, v = .href c ∧ �
 
 theorem valOK_slice {t : Ty} :
     ValOK m (.slice t) v P H ↔ ∃ d o l, v = .view d o l ∧
-      ((∃ dep ∈ P, ViewAt m dep d o l t) ∧ ElemViews m d t H ∨ SViewAt m d o l t) := by
+      ((∃ dep ∈ P, ViewAt m dep d o l t) ∧ ElemViews m P d t H ∨ SViewAt m d o l t) := by
   constructor
   · intro h
     cases h with
@@ -876,7 +881,7 @@ theorem valOK_slice {t : Ty} :
 /-- A view valid through a dependency, its elements' views through what it
     holds, or of a static literal's text. -/
 theorem ValOK.of_viewOr {d o l : Nat} {t : Ty}
-    (h : (∃ dep ∈ P, ViewAt m dep d o l t) ∧ ElemViews m d t H ∨ SViewAt m d o l t) :
+    (h : (∃ dep ∈ P, ViewAt m dep d o l t) ∧ ElemViews m P d t H ∨ SViewAt m d o l t) :
     ValOK m (.slice t) (.view d o l) P H :=
   h.elim (fun h => .view h.1 h.2) .sview
 
