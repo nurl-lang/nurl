@@ -195,6 +195,20 @@ $ `stdlib/core/vec.nu`
     ^ == 0 # i ( memcmp # s . a data # s . b data n )
 }
 
+// The first index at or past `from` where the bytes of `needle` occur in
+// the view, or -1 (also for a `from` outside it). An empty needle occurs
+// at `from`. memmem over memory both views own: linear in the view.
+@ slice_find_bytes ( Slice u ) s i from ( Slice u ) needle → i {
+    : i len . s len
+    : i m . needle len
+    ? > # u64 from # u64 len { ^ -1 } {}
+    ? > m - len from { ^ -1 } {}
+    ? <= m 0 { ^ from } {}
+    : i base # i . s data
+    : i p # i ( memmem # s + base from - len from # s . needle data m )
+    ^ ? == p 0 -1 - p base
+}
+
 // Lexicographic order of two byte views (memcmp, then the shorter first):
 // -1, 0 or 1.
 @ slice_bytes_cmp ( Slice u ) a ( Slice u ) b → i {
