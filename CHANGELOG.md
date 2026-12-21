@@ -10,6 +10,348 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.105.0] — 2026-12-21
+
+### Added
+
+- **`nurl-cert report <prog.cert> --graph FILE` writes the bundle's architecture graph** (AGORA-1012, certify S2 step 2, level 2). `graph.json` (schema `nurl-cert-graph/1`) is a pure function of the bundle: the program's functions in core-IR order with their file, line, line count, status and capability classes, the call edges between them with the call's line, the virtual calls, the runs and terms the manifest records, and the spawned functions — deterministic, no timestamp, no path of the machine it was generated on (R1). Every function the manifest's coverage lists appears in it.
+- **The review document gains the Architecture map** (AGORA-1012, level 2): a Mermaid `flowchart` with a subgraph per source file of the program's own, each function a node labelled with its name, status and line count (text, not colour — R3), the call edges between the program's own functions labelled with the call's line, and a note counting the calls to library or foreign functions, which are not drawn (they are trust-ledger rows). English and Finnish (`## Architecture map` / `## Arkkitehtuurikartta`). A bundle without a core IR says so instead of drawing nothing.
+- **caps.nu exposes the core-IR scan** (`cert_caps_scan`) so the graph is built from the same reviewed tables the N.cap sentence is built from.
+
+- **`nurl-cert report <prog.cert>` writes the review document of a certificate bundle** (AGORA-1012, certify S2 step 1). `report.md` is the document a reader who does not read code decides from: the verdict on one screen — the weakest status and the coverage first (R4), then the three blocks *Memory safety* / *What it does* / *What it does not do*, each sentence with its claim id and status, an effective (binary-level) status shown with its claim (R3), and a block whose family is not claimed said `not-claimed`, never nothing — then the coverage table with the hand-vouched count, the hashes, the whole trust ledger, and how to check the bundle herself. English first, then Finnish; every fixed sentence is a template in `packages/nurl-cert/src/report.nu`, one reviewed file (R2). The document is a pure function of the manifest: the same bundle gives the same bytes, no timestamp, no path of the machine it was generated on (R1). On stdout, or `--out FILE`. Level 2 (the architecture map) ships with `report.md` itself (the companion entry `t1012-graph-map.md`; `--graph FILE` writes the bundle's `graph.json`), and level 3 (the evidence pages) comes with `report.html`, together with the bundle format integration (`nurl build --certify` writing the reports, `nurl verify` regenerating and comparing them) in later steps of AGORA-1012.
+- **caps.nu exposes the N.cap sentence's decomposition** (AGORA-1012): `cert_caps_can_doors`, `cert_caps_never_doors`, `cert_caps_can_phrases`, `cert_caps_never_phrases`, `cert_caps_reached`, `cert_caps_unknown`, so the review document lists each reached class with its chain and each never-class from the same reviewed tables the claim sentence is built from. The sentence itself is byte-identical (checked by the selftest's verify of every corpus bundle).
+
+- **`string_from_slice ( Slice u ) s i from i n → String`** (core/string.nu): the bytes of a window of a byte view, copied into a fresh owned String in the packed layout. The window is held inside the view the way `string_substr` holds one inside a string.
+- **`slice_index_unquoted ( Slice u ) s i from i quote → i`** (core/slice.nu): the first index at or past `from` holding `quote`, a backslash or a control byte, or -1. It reads sixteen bytes a step and never reads past the view; this is the scan a quoted-string reader needs.
+
+- **`slice_index_unquoted` is a proved B row** (AGORA-1312, `formal/B/Summaries.lean`). It has the form `slice_byte`'s has: the view is read, checked live, then a number is bound. Its model reads the view's cells one at a time from the index it is handed, each inside the view's live block, and stops at the first quote, backslash or control byte, or at the view's end. The model never goes wrong. Its answer is -1 or an index inside the view (`B.unqScan_ok`, `B.slice_index_unquoted_refines`). The proof is about the model. The library code reads sixteen bytes a step with `nurl_v128_ldn`, which reads no byte past the view. That this code reads only those cells and answers as the model does is the library's SIMD contract: trusted, as the code behind every B row is, not proved. nurl-cert 0.16.0 translates a call of it (C.Elab's `intrSliceP`). Parity program: `tools/ncore/elab/slice_scanned_for_a_quote.nu`.
+
+- **`string_from_slice` is a proved B row** (AGORA-1312). It has `string_substr`'s form (`.new .int`). Its model holds the window into the view's length and copies it, every read inside the view, into a fresh buffer of exactly the window and its NUL: the packed layout, modelled by `stringFromCap`, with `string_from_agree` generalised to any capacity in `string_from_cap_agree`. The view's block is left as it was (`B.string_from_slice_refines`). Parity program: `tools/ncore/elab/string_window_of_a_view_copied.nu`.
+
+- **`vec_split_off_packed` A2 semantics, typing, and decision procedure** (AGORA-1365, github#3070). The A2 core now has `Rhs.splitOff y i`: it splits the vector at `y` at index `i`, leaving the prefix `es.take n` in the source and returning a fresh node with the suffix `es.drop n` at two fresh addresses. Typing mirrors `RhsT.remove`: the source must be a live `.vec t` with `.drop` capability, and the result is typed `.vec t`. Preservation (`rhs_splitOff`) and progress (`evalR_exists`) are proved. The C decision procedure `inferRhs2` accepts the operation. All A2/A3/C/D exhaustive matches are extended.
+
+- **nurl-lang.org renders Mermaid diagrams** (AGORA-1375). A ```` ```mermaid ```` fence in a docs page renders as an SVG diagram in the site's light or dark theme; the `mermaid` package loads only on pages that contain a diagram. The page's Markdown twin and `/llms-full.txt` keep the diagram source. How to write one: `webdocs/README.md`.
+
+- **`tcp_local_port` and `udp_local_port`** (AGORA-1394): the port a
+  listener or socket is bound to, read from `tcp_local_addr` /
+  `udp_local_addr`. Bind port 0 and ask which port the kernel picked;
+  corpus tests that parsed the address by hand use them.
+- **`tools/check_doc_links.py`** (AGORA-1373): every relative link and `#fragment` in the repository's Markdown and the webdocs MDX pages must name a file or heading that exists; a broken one is reported as `file:line`. It parses with markdown-it-py (CommonMark, pinned by hash in `tools/requirements-doc-links.txt`).
+- **`tools/check_doc_examples.py` compiles the ```` ```nurl ```` blocks of the webdocs learning pages** (AGORA-1375): strict fences, a ```` ```nu ```` fence is an error, JSX-comment preludes and the Fumadocs `title` attribute are understood.
+
+### Changed
+
+- **On Windows, a redirected stdout and stderr are written byte for byte** (AGORA-1012, review of #3118): the runtime's `nurl_init` — the first call of every generated `main` — puts a non-console stdout and stderr in binary mode, so a `\n` goes out as one byte instead of the C runtime's text-mode two. A program's redirected output is now the same bytes on every platform, so a tool's stdout and its `--out` file agree (nurl-cert's report) and nurlc's records need no per-tool mode switch. **Break (pre-1.0):** on Windows, a redirected stdout/stderr previously ran every byte through the C runtime's text mode — a `\n` went out as `\r\n`, and an explicitly emitted `\r\n` went out as `\r\r\n`. Output now goes out exactly as written: `\n` as one byte, explicit `\r\n` preserved. Console output is unchanged (a console keeps text mode). **Migration:** six Windows goldens encoded the old captures — `fileio`, `headers_blob`, `http_extras`, `http_proxy`, `http_response_recycle`, `mcp_auth` — whose output contains CRLF (explicit in-memory headers, as `headers_blob` builds, or content read back from text-mode-written files, as `fileio` does): under the old text-mode stdout each `\r\n` was double-translated to `\r\r\n`, which the runner's normalization turned into extra blank lines. They are regenerated on a Windows runner with this change (`run_tests.ps1 -Update` via the windows-tests workflow's `update_goldens` dispatch) and committed in the same change — the diff is exactly those six files, the removed lines being the blank-line artifacts (file writes themselves are unchanged: `fileio`'s `size: 43 bytes` vs Linux's 39 remains, as `nurl_file_open` still opens in text mode on Windows). Out-of-tree tools that parsed a redirected stream must now expect `\n` where text mode previously translated it, and a single `\r\n` where they previously saw `\r\r\n` for explicitly emitted CRLF.
+
+- **The JSON parser reads its input through a view, with no raw pointer of its own** (AGORA-1312). Its state (`JsonParser`) holds the document as a `( Slice u )`, and every parsing function takes the state `inout`:
+  - every byte is read with `slice_byte`;
+  - no `*JsonParser`, no `mem_addr`, no `*u` cast of the text;
+  - tokens are copied out with `string_from_slice`.
+
+  `__jp_eof`, `__jp_peek`, `__jp_skip_ws`, `__jp_number`, `__jp_string`, `json_parse_slice` and every other parsing function are now safe code that the ownership engine checks, in every program, the `ncode` package's included. Only `json_parse_n`, which takes a raw pointer, is still raw code.
+- **`vec_with_cap_packed` and `vec_split_off_packed` are no longer `raw`** (AGORA-1312). They were `raw` because the caller had to keep the element type aligned to at most 8. That has been a compile error where they are instantiated since AGORA-1066 (`mem_align_at_most`), so the caller has no contract left to keep. Safe code calls them now, and an `unsafe` function written only to call them can drop its `unsafe`. Migration: none needed; the two in-repo tests that wrapped them in `unsafe` (`json_packed_containers`, `packed_vec_of_an_option_of_an_enum`) no longer do.
+- **A private library helper that calls itself, or a group of them that call each other, is safe code unless one of them uses raw memory** (AGORA-1312). The scan that sorts library functions into safe and raw code took a helper still being scanned for raw, so every function of a recursive descent parser was raw. It now takes such a helper for safe while it is scanned. If one of the group turns out raw, every answer given since the outermost scan began is withdrawn and scanned again.
+- **The scan reads `. p pos` as the field of `p`'s own struct** (AGORA-1312). It decides whether a library function uses raw memory, and it matched a field read by the field's name alone. `. p pos` on a `JsonParser` counted as raw wherever any sealed library struct also has a field `pos`: `Sha3Impl`, `ZsDec`, `InflState`, …, about thirty names in all. So the JSON parser was safe in a small program and raw in `ncode`. When the object is a name declared with a struct type, as a parameter (`inout JsonParser p`) or a binding (`: ~ JsonParser p …`), the read is now that struct's field, raw only if that struct is sealed. A name the body binds again, to another type or as a payload, a closure parameter or a loop element, loses its entry, so its field reads are judged by name as before. Test: `compiler/tests/lib_safe_fn.sh`.
+- **Root entry and wrappers.** `json_parse_slice` is the root entry. `json_parse` (`slice_of_str`), `json_parse_bytes` (`slice_from_vec`) and `json_parse_n` (`slice_from_raw`, for `unsafe` callers holding a pointer) wrap it. The results are unchanged, error positions included.
+
+- **The kernel's check of a certificate's term looks a function's variables
+  up by id** (AGORA-1356). `C.Elab` keeps each function's variables in a
+  binary trie keyed by id (`VTab`, `VTrie`), beside the list a walk reads,
+  so a lookup (`lastVar`) takes as many kernel steps as the id has bits,
+  where a scan of the variables took one step per variable. A function
+  that binds 400 variables is checked in 7.2 s and 1.35 GB, down from
+  16.0 s and 2.83 GB; `examples/find.nu`'s check drops from 17.4 s to
+  16.8 s and from 2.93 GB to 2.81 GB. The term it builds is the same.
+
+- **The MessagePack codec and the JSON float path hold no raw memory of their own** (AGORA-1369, part 1 of 2; the JSON string-emission writer follows in part 2 with its scan primitive). `MsgpackDec` holds the input as a `( Slice u )` view borrowed from the caller's Vec, read with `slice_byte` (the JSON parser's approach from AGORA-1312); `__md_read_str` copies its window with `string_from_slice`; `__mp_enc_str` appends a string's bytes with `bytes_extend_slice`; and the float wire forms go through `stdlib/std/floatbits.nu` instead of local `nurl_*` FFI declarations. Every msgpack function's core-IR flags lose bit 0 (raw body): the whole codec is safe code, checked as a program's function is. In JSON, `__json_float_digits` appends the digits through `bytes_push_float` and scans them back through a view of the buffer's own tail instead of holding `nurl_str_float`'s raw C string, and `json_float` / `jw_float` ask local `json_float_is_nan` / `json_float_is_inf` wrappers (over the runtime's `nurl_is_nan` / `nurl_is_inf`, declared in core/builtins.nu) rather than calling the runtime primitives directly — importing std/float.nu for its wrappers would carry libm's FFI symbols into every json.nu consumer. Output is byte-identical (golden tests `compiler/tests/msgpack_torture.nu` and `json_writer_torture.nu`, minted from the pre-change stdlib; `compiler/tests/codec_safe_fn.sh` asserts the core-IR flags). Measured on a stringify + msgpack round-trip probe against this change's base toolchain (the same compiler and runtime on both sides, only the codec sources differ): 1,342,799,146 → 1,018,549,179 retired instructions (-24.1%), same checksum; the msgpack gain comes from `string_from_slice` / `bytes_extend_slice` memcpys replacing per-byte push loops. `json_parse_n` keeps its raw pointer entry for unsafe callers.
+
+- **`docs/spec.md` and `spec/grammar.ebnf` state the language nurlc
+  accepts** (AGORA-1373). Hexadecimal and binary integer literals,
+  foreach over a `Vec`, supertrait and associated-type productions, the
+  set-at-start global initialiser and `inout` closure parameters are
+  specified; history, measurements and restated ownership rules are
+  removed (the borrow-checker sections link docs/MEMORY.md).
+
+- **The documentation of the packages agora, anomaly, arima, audio, benchmark, cas, chart, cli and data follows one README skeleton** (AGORA-1374): what each is, its status, how to depend on it, an example that compiles, its API, configuration and limits. `packages/agora/SPEC.md` and `packages/anomaly/SPEC.md` are removed: what they described of shipped behaviour is in the agora README and in the anomaly README, `packages/anomaly/docs/service.md` (HTTP routes, import, analysis, data sources, MCP tools, dashboard) and `packages/anomaly/docs/sign-in.md` (modes, organisations, roles, API keys, identity-provider setup). Each package's patch version is bumped; arima and anomaly state NURL 0.91.0 as their minimum, which their `gpu` dependency already required.
+
+- **The documentation of the packages embed, f5tts, gRPC, gguf, glb, gpu, gpukit, grad and http-client follows one README skeleton** (AGORA-1374): what each is, its status, how to depend on it, an example that compiles, its API, configuration and environment variables, limits and tests. `packages/gRPC/DEVELOPMENT.md`, a dated release-acceptance log, is removed; the registry install test it described is in the gRPC README. Each package's patch version is bumped (embed 0.6.6, f5tts 0.5.3, grpc 0.3.3, gguf 0.7.2, glb 0.2.1, gpu 0.19.4, gpukit 0.13.4, grad 0.13.6, http-client 0.3.9); embed, f5tts, gpukit and grad state NURL 0.91.0 as their minimum, which their `gpu` dependency already required.
+
+- **The certificate documentation states the current format only** (AGORA-1376). `docs/dev/CERTIFICATE.md` describes what a certificate claims (`M.safe`, `M.leak`, `M.race`, `M.unsafe`, `N.cap`, `F.model`), how `nurl --certify` makes a bundle and how `nurl verify` checks it, each bundle file, the statuses, the manifest, the trust ledger and the limits; it links to `formal/CLAIM.md` for what is proven in general. `docs/dev/CONDITIONAL_CERTIFICATES.md` is merged into it (section "Conditional certificates") and removed. `docs/dev/TRANSLATION_TRUST.md` keeps how the translation is kept out of the trusted path (the words, `C.Elab.elabIR`'s subset, the encodings, the code no core IR statement shows); its measurement record is removed. `tools/ncore/README.md` says what each tool there does and which CI runs.
+
+- **Arithmetic, shifts and ordering on two bools are compile errors**
+  (AGORA-1378). `+ T T` emitted `add i1` and wrapped to `F`, and it compiled
+  clean. Now nurlc refuses it at the operator and names the cure.
+  Migration: combine bools with `&`, `|`, `&&`, `||`, `^^` and `!`, or
+  convert with `# i`. In-repo code needed no change.
+
+- **The kernel's check of a certificate's term takes fewer steps per choice
+  and comparison** (AGORA-1396). Inside `C.Elab`, `==` on numbers is
+  `Nat.beq` (one step the kernel takes at once on two literals, where
+  Lean's `BEq Nat` goes through `Nat.decEq` and `decide`), and an
+  `if … then … else` is `cond` on its condition's `Bool`, one step where
+  `ite` first asks the condition's `Decidable` instance. Both are scoped to
+  `C.Elab`; the term it builds is the same. On Windows x86_64 with
+  Lean 4.35: `examples/find.nu`'s check drops from 16.6 s to 15.5 s and
+  from 2.81 GB to 2.70 GB; `examples/chaotic-showcase.nu`'s from 15.4 s to 14.5 s
+  and from 2.65 GB to 2.55 GB.
+
+- **`stdlib/caps.tsv` is table version 3** (a row's classes joined by `+`). Migration: nurl-cert 0.18.0 refuses a version-2 table. certify with one leaves N.cap open, and verify refuses a bundle whose N.cap rests on one, because its claim may say "never" of panic. Certify such bundles again with this standard library. A foreign declaration's row may list several classes (`fs.read+panic`), and `tools/check_caps_table.sh` checks each.
+- **The cycle collector's and the release path's failed allocations stop through `nurl__oom`** like every other one: they flush standard output, try the out-of-memory reserve, and report the requested size, where before they printed "out of memory (cycle collector)" and aborted.
+- **The documentation states current main** (AGORA-1373, AGORA-1375, AGORA-1376). README, ROADMAP (open work only, each item with its task), LIMITATIONS, CONTRIBUTING, RELEASING, `docs/MEMORY.md` (a history-free memory model; section numbers unchanged), `docs/dev/COMPILER_INTERNALS.md`, `docs/dev/CORE_IR.md`, `formal/CLAIM.md` (the statement of what is proven, per phase, by Lean name), `formal/README.md`, `formal/BLUEPRINT.md`, `formal/RULES.md`, and the fourteen Getting Started and Language pages of nurl-lang.org are rewritten against the compiler, the grammar and the standard library.
+- **nurlc's invoke-only inference keeps a closure parameter that is only captured into an inline closure literal handed to invoke-only parameters** (AGORA-1359). `http2_serve`'s handler is captured into `recover`'s closure and only called there; its summary now carries `invoke_only=1`, so nurl-cert no longer leaves it out of a certified program as "a library function handed a closure". Summaries are recomputed at module end, which also makes argument-pass propagation independent of compile order. nurl-cert takes in a library type's own destructor (`drop__T`) that a translated body's scope end runs.
+
+### Removed
+
+- **Plan, handoff and audit documents** (AGORA-1373).
+  `docs/HARDENING_PLAN.md`, `docs/SOUND_COMPLETE_PLAN.md`,
+  `docs/improvements_for_v1.md`, `docs/dev/V1_HARDENING.md`,
+  `docs/dev/V1_HARDENING_HANDOFF.md`, `docs/dev/ENGINE_AUTHORITY_BLOCKED.md`,
+  `docs/dev/PROPOSAL_CORE_IR.md`, `docs/dev/ELABORATION.md`,
+  `bench/genacc/RESULTS_old.md`, `bench/genacc/primers/nurl_old.md` and
+  `tooling/vscode-nurl/vsc-extension-quickstart.md` are deleted. The
+  ownership guarantee they planned is stated in `docs/MEMORY.md`; the core
+  IR and ownership engine design is ADR 0004 (`docs/adr/0004-ownership-engine-over-core-ir.md`),
+  the decision not to emit stack-lifetime markers is
+  ADR 0005 (`docs/adr/0005-no-lexical-stack-lifetimes.md`), and the open
+  release work, the elaboration design and the engine's remaining stages
+  are in `ROADMAP.md` ("Release readiness", "Compiler architecture").
+
+- **The grammar snapshots `spec/grammar_v0.1.ebnf` … `spec/grammar_v2.2.ebnf`**
+  (AGORA-1373). Nothing read them, and they stopped at v2.2 while the
+  grammar is v2.12. `spec/grammar.ebnf` is the grammar; earlier versions
+  are in git history.
+
+### Performance
+
+- **`bench/json_parse` got faster.** 2000 parses of `bench/data.json`: 0.282 s → 0.273 s median wall time, 149.5M → 148.9M instructions (callgrind, 50 parses), peak memory unchanged (13.9 MB).
+  - The number scan runs on a local cursor; past the view's end `slice_byte` reads 0, which ends each loop with no end test of its own.
+  - Keyword matching compares against packed constants.
+  - The bounds tests are unsigned, so they merge with `slice_byte`'s.
+
+- **A function with many ways out no longer keeps a full engine state per
+  way out** (AGORA-1358). The ownership engine kept a copy of the whole
+  state at every `^` and every fall-off until the function's summary was
+  made, but the summary reads only the state's own words and the
+  parameters' values. It now keeps only those (`st_exit_copy`), so an
+  n-arm match whose arms each bind a payload and return costs memory
+  linear in n. The drops at a way out (`exit_drops`) scan the variables
+  the state reaches, not every variable of the function. On
+  `: | E { V0 i … }` with `?? e { V0 x → { ^ + x 0 } … }`, peak memory of
+  nurlc at n = 4 000 / 8 000 / 16 000 variants goes from 78 / 271 /
+  1 023 MB to 17 / 27 / 46 MB, and compile time from 0.21 / 0.69 / 2.52 s
+  to 0.16 / 0.49 / 1.76 s. The output is byte-identical; self-compile and
+  the large examples are unchanged in time and peak memory.
+
+- **Wide function parameters no longer build quadratic rosters** (Agora #1366, mirrored as #3071). Parameter and signature lists are accumulated in place, ownership-engine parameter lookups index the parameter prefix directly, word-list walks use cursors, and calls with more than 16 resolved parameters accumulate arguments in a per-invocation geometric buffer. On the retained 8,000-parameter repro, median `nurlc --check` time fell from 19.835 s CPU and 737 MB peak RSS to 0.060 s and 17 MB; the 32,000-parameter case takes 0.287 s and 48 MB. Ordinary matched five-way-LTO self-checking measured 4.051 s median before and 4.026 s after.
+
+- **An enum with many variants, and a match over it, compile in time linear
+  in the variants** (AGORA-1398). The compiler kept an enum's variants, and
+  the variants a match's arms cover, as space-separated strings. It rebuilt
+  each one by concatenation at every variant and searched it word by word
+  at every arm, and again for each variant in the exhaustiveness check.
+  Now:
+  - a declaration's duplicate test and a match's covered variants are hash
+    sets;
+  - an enum's variant list is a set made once per list (`sym_word_set`) when
+    it is long;
+  - the lists that grow item by item (`__variants`, a type's parts in
+    `__ty_kids`) are built in place;
+  - the walks over a type's parts (`__rc_reach`, `__ty_lend_frozen`,
+    `__enum_needs_drop`, `emit_auto_drop`) read their lists with a cursor
+    and queue a part met once, where they copied the rest of the list at
+    every item and queued an enum's payload type once per variant.
+
+  For `: | E { V0 i … }` with n variants, nurlc's instructions for the
+  declaration alone at n = 4 000 / 8 000 / 16 000 go from 448 / 1 633 /
+  6 251 M to 118 / 234 / 472 M, and its time at n = 16 000 from 0.37 s to
+  0.07 s. A match of n returning arms over it goes from 2.0 / 7.0 / 25.6 G
+  to 1.0 / 2.7 / 8.1 G instructions; what remains super-linear there is the
+  engine's drops at each way out (AGORA-1401). What a program compiles to is
+  byte-identical, and self-compile and the large examples are unchanged
+  (within ±0.02 % of their instructions).
+
+### Fixed
+
+- **`examples/h2c_server.nu` certifies, conditionally** (AGORA-20). The spawned per-connection closure captures the `TcpConn` and hands it to `serve_one`, which semantically owns the connection (it is the last owner; the connection closes when `serve_one` returns and `conn` is dropped at scope end) but declared the parameter by value. nurlc sets `CORE_VF_TAKEN` (flag 64) on a closure capture only when the body passes it to a `sink` parameter, so the capture kept flags 0 and the certifier's run-once detection (`__take_code`) refused: the closure got a `send:` (`.inp` borrow) interface instead of `send:take:` (`.inout .replace` move), and A2's `paramOKB2` refused moving the captured value out of a borrow (C.certOK2BA false). `serve_one` now declares `sink TcpConn conn`, which sets flag 64 on the capture and lets the run-once modeling take the environment `inout .replace`. `http2_serve` and the `h2_conn_new` chain are unchanged: `h2_conn_new` keeps a share of the socket via `TcpConn_share`, so the caller still owns the original `TcpConn` — only `serve_one`, the last owner, needed the `sink` declaration. The generated code gains nurlc's standard taken-flag runtime check on the closure environment (a second run panics, as nurlc's compile-time consumed-closure guarantee already ensures cannot happen); no other program is affected (`serve_one` is local to the example). Verified: `nurl-cert certify examples/h2c_server.nu` changes from `refused: C.certOK2BA is false` to `accepted` (conditional: `M.safe`, `M.leak`, `N.cap` assumed, 14 functions assumed, `Cert.elab` not proved — the same conditional-acceptance shape as the AGORA-1368 test). `tools/check_examples.sh` passes (120/0).
+
+- **A store into an option or result field of a struct moved into a mutable binding no longer leaks the new value** (AGORA-1219). `: ~ Big b c0` followed by `= . b w @ ?String { T … }` leaked the stored string on every store: an option or result field took the `__fs_other` path in `__fs_drop_replaced`, which dropped the replaced old value under the binding's own drop flag and tracked the new one nowhere, so the scope-end drop never released it (found through AGORA-1216's `?Waker` field store). Option and result fields that own something now get the same per-field flag a handle field gets in that case (`mem_ff_slot`): the store remembers what it replaced in the field's own slot, drops the replaced value under the binding's flag or the field's, and the flag's consumers (scope end, write-back, hand-back) release what the store put in. The store-time drop of a replaced value still goes through `__fs_rawdrop_old`, which late-parks a payload whose drop runs program code; the flag's consumers drop directly, exactly as they do for a handle field. The `__ff` registration record now parks the field type (`__park_ty`/`__unpark_ty`) so an anonymous `{ i1, … }` spelling no longer breaks its space-delimited words. No rule of the memory model changed — MEMORY.md already has an option or a result that owns something dropped when overwritten; the gap was codegen not implementing it for this binding shape. Handle-field IR and the directly-bound-mutable case are byte-identical to before. Tests: `compiler/tests/agora1219_option_field_store.nu` (`?String`, `?Waker` and `?( Vec u )` variants, looped so LeakSanitizer sees the leak reliably), which SAN_FAILs under `run_san_tests.sh` on a compiler without the fix.
+
+- **A call reads a place argument when it runs, wraps included** (AGORA-1290). A bare-ident argument of a needs-drop type, handed to a parameter that is no sink and no autodrop enum, is a place the call reads when it runs (docs/dev/CORE_IR.md §1) — the engine always read it that way (`core_arg_read` keeps how=0 places on CT_OS), but the checker loaded it when the argument was evaluated. The checker now records such an argument, writes a marker instead of the early-loaded register, and emits the load at the flush just before the call, after every argument's side effects. The clone-if-kept wrap the argument transform adds (`mem_emit_cloneif_k`) reads the place too, so it is deferred with it: recorded at the transform and emitted at the flush on the call-time load, so a callee that keeps the argument is handed a copy of the value the call actually reads. Before, `( pick v k ( swap_in v ) )` handed pick the pre-swap vec whose buffer `swap_in` had freed — a use-after-free that segfaulted; it now reads the vec `swap_in` left. No language change and no migration: programs that relied on the early read were relying on a use-after-free. Regression test: `compiler/tests/agora1290_calltime_place.nu`. The nurl-cert selftest's hard-coded graph-shape expectations (`packages/nurl-cert/tests/nurl-cert_test.sh`: two slot maps, one hand-over record and its kernel-refusal mutation) are updated to the new shapes — each affected call site keeps its now-dead early load beside the deferred call-time one, so graphs gain a slot and three ops per site; every kernel-decided theorem (`drops_safe`, `drops_lowered`, `maps_ok`, the `FnEmb.ok` records) still decides true on the new graphs, and the mutated wrong hand-over is still refused by the kernel. The tv selftest's LLVM edits (`tools/ncore/tv/selftest.sh`) that inserted a release or a flag clear at every load of a slot now target the call-time load only (inserting at the dead early load too would release the owner twice or clear the flag before the read, changing what the mutation models), and one closure mutation drops the dead load beside making the release unconditional — the refuter's run search finds no failing run on a graph carrying the dead read; every refusal is still refuted by the kernel.
+
+- **A tree popped off a parser's stack holds nothing of the text the parser views** (AGORA-1364). The parser state holds a view of the text beside a Vec of owned trees. `vec_pop`'s summary says its result holds what an element of the Vec holds, and the ownership engine answered that with everything the state parameter holds, the view included. A parse result handed back after the text was released was refused: "the returned value holds a view of a value released before it". A part of a value whose type has no room for a view, a borrowed handle or a shared handle (an `Arc`, a `Channel`) holds nothing of another value. The engine applied that rule only to raw library results; it now applies it to every call's result and to every function's summary (`et_held_roomless`). A shared handle keeps its row: `arima`'s `_ar_job` keeps an `Arc` share. Whether a type reaches a handle is answered once per named type and kept, as the other type questions are: walked path by path, a type ten levels deep of eight Vecs each took 55 s to compile. Tests: `compiler/tests/tree_popped_off_a_parser_holds_none_of_its_view.nu`, `compiler/tests/held_roomless_wide_deep_type_answers_once.nu`.
+
+- **Certify proves a function ending in a data enum's match whose default
+  holds a match and runs for several variants** (AGORA-1346). Such a
+  default runs once, after the chain of tag tests: formal/C's elaborator
+  (`goDmatch`) now puts the chain in a block and the default after it, in
+  a block around both. Each arm that ends leaves both blocks, and where a
+  variant's arms may all fail the chain leaves the inner block only, to
+  the default. Before, the chain set a flag that the default read after
+  it, and the checker saw a path past the match where no arm ran: with
+  every arm returning, that path had no result and the function was
+  refused.
+- `break` and `continue` in the elaborator's terms exit by the depth of
+  the innermost loop's body (`M.loopExit`), as `ret` exits by the
+  function's, so the blocks of such a match between them and their loop
+  are counted.
+
+- **An instance of a generic that no declaration names is a compile error where it is written** (AGORA-1367). `( Box A )` in a file that does not import `stdlib/core/box.nu`, a misspelt `( Bax A )`, `( Foo A )` of a plain struct `Foo`, or `( geo::Piar A )` behind an import alias all compiled without a word. The LLVM verifier then refused the module with "Cannot allocate unsized type" and no source position.
+  - The parser's unknown-generic check was skipped whenever a type argument was *spelled* like a type parameter (`A`, `T2`), even when a declared struct of that name made it concrete. It is now skipped only for an argument that no name in scope binds, the test the on-demand instantiation beside it already used.
+  - In a module that declares no generic at all, every instance is now of an unknown generic. Before, the missing table skipped the check.
+  - The generic is named as the source spells it: `'( Geo::Piar … )'` behind an import alias, not its lowered `Geo__Piar`. The message says the aliased module declares none, instead of suggesting an import.
+  - For a type written in the source, the diagnostic is reported at the application's `(`, with the source line under it, by the declaration pass. Inside the layout pre-pass the check is deferred: that pass reparses reconstructed struct bodies, whose columns are not the source's, and it has no per-declaration recovery. `diag_missing_import_hint`'s caret moved from after `( Vec i )` to its `(`. A field of a generic template that only becomes an unknown instance when the template is instantiated (`( Bax T )` with `T = i`) is still refused, but at the instance's generated text, not the template's line.
+
+  In-repo code needed no change: the corpus, the 86 package entries and every example compile as before. Tests: `diag_generic_instance_of_an_undeclared_generic`, `diag_generic_instance_of_a_misspelt_generic`, `diag_generic_instance_of_a_plain_struct`, `diag_generic_instance_of_a_misspelt_aliased_generic`, `generic_struct_under_a_capital_alias_as_a_field`.
+
+- **nurl-cert: a spawned closure's capture given to a `sink` parameter is accepted conditionally** (AGORA-1368). A closure that is both run-once (its one capture given away in its body, nurlc's `CORE_VF_TAKEN`) and spawned (`thread_spawn_owned`) was refused by the verified checker (C.certOK3BA false): the translator gave the run-once interface class `any` (the `take:` key) while the spawn wrapper's parameter is class `send`, and the wrapper called the closure with `callc`, which asks a lent receiver where the run-once code takes its environment `inout .replace`. No interface key could say both. The translator now has a combined key, `send:take:` + the closure type: an interface whose receiver is `inout .replace` at class `send`; a run-once value that is also spawned is rendered at that interface (`__vlean`), and the spawn wrapper calls it with `callcE` (A2-envhand, the environment handed over) instead of `callc`. `C.Elab` mirrors the same rules (`stakeB`, `vlOf`, `ifaceFn`, `wrapperFn`, `cloScanT`). No rule of the model changed — A2's `takeS`/`takeSP` and `callcE` (AGORA-1054, A2-envhand) already covered the move, and the checker already decided them; the gap was the translator's lowering. `mutex_new`-style assumed functions keep the certificate conditional, as before. Model-level witnesses in `formal/C/CompleteWitness.lean` pin both sides: the run-once shape accepted, the pre-fix shape still refused. Tests: `packages/nurl-cert/tests/thread_capture_given_to_a_sink.nu` (accepted conditionally) and `thread_captures_given_to_a_sink_refused.nu` (two captures given to sinks in one closure stay refused — the run-once modeling covers one capture), run in `nurl-cert_test.sh` section 3d2. Remaining boundaries, unchanged. h2c_server.nu stops earlier in the pipeline, before the checker, both with the old and the new translator (byte-identical verdicts here): certify leaves `serve_one` out (its call of `http2_serve` is a library function handed a closure — the invoke-only boundary tracked under AGORA-1359) and declines `accept_loop` and `main` (the `%Fiber` destructor A2's translation does not see — the documented A2-drop.3a assumptions); where a program does reach the checker, a run-once closure whose capture nurlc does not mark `CORE_VF_TAKEN` (flags 0) keeps that guard — admitting it needs a separate soundness argument from nurlc's compile-time consumed-closure guarantee, not a relaxation of the guard. `C.Elab` also still declines a function with both spawned and run-once closure values (its deliberate strictness in `setupOf`); this does not block certification: the verdict is decided by the checker on tolean.nu's term (certify.nu sets `accepted` after `cert_translate`, and only a Lean run that finds `certOK3BA`/`certOK2BA` false turns it to `refused`), while `C.Elab.elabIR`/`setupOf` runs only afterwards, only for already-accepted programs, and only to add the optional Elab.lean trust upgrade — a decline leaves the bundle with the translator's ledger row, verdict unchanged (certify.nu: "The bundle keeps Elab.lean only for a program the checker accepts and a run that proved Cert.elab... otherwise it is as before, its term the translator's"). The `send:take:` mirror in `C.Elab` keeps the two frontends in parity for whenever that strictness is lifted.
+
+- **A type spelled like a type parameter that nothing declares is an unknown type** (AGORA-1371). Consider `: B { ( Vec Q ) a }` or `: B { Q a }`, outside any generic, with no struct, enum or generic parameter named `Q`. nurlc took `Q` for a still-abstract type parameter, so it neither checked nor instantiated the type, and the module referenced a type nothing defines. clang then failed with "invalid indices for extractvalue". Now it is refused where it is written: `unknown type 'Q' — no struct or enum named 'Q' is declared, and no generic declares a type parameter of that name`.
+  - nurlc records every name a generic declares as a type parameter: a generic function's, a generic struct's or enum's, a trait's. Each is recorded as its list is read.
+  - Once every declaration's header is read, a parameter-shaped name that is neither a declared type nor any generic's parameter is an unknown type. This applies to a generic's type argument (`parse_type_paren`) and to a bare type (`check_type_known`).
+  - The names inside a compound argument (`*Q`, `?Q`) are checked the same way.
+  - A generic's own parameters stay abstract in its text, and a struct named like a parameter (`Q2`) is a type, as before.
+
+  In-repo code needed no change: the corpus, the 86 package entries and every example compile as before. Tests: `diag_unknown_type_spelled_like_a_type_parameter`, `diag_unknown_bare_type_spelled_like_a_type_parameter`, `diag_unknown_type_spelled_like_a_type_parameter_behind_a_pointer`, `generic_parameter_names_stay_abstract_in_their_templates`.
+
+- **Errors in struct layouts and in aliased modules point at the source** (AGORA-1372). Editors and agents jumping to a diagnostic landed on the wrong token in two cases.
+  - **A wrong count of type arguments in a struct or enum field.** For example, `: H { i n ( P i ) p }` with `: P [A B]`. It was reported by the layout pre-pass, which reparses a reconstructed body: column 9 under `{ i n ( P i ) p }`. The check is now deferred there, like the unknown-generic check (AGORA-1367), and the declaration pass reports it from the source: column 13 under `: H { i n ( P i ) p }`.
+  - **Any error inside a module imported under an alias.** The alias rewrites the module's own names (`Thing` is read as `geo__Thing`), and the excerpt and caret came from that rewritten text. They were shifted right by every prefix before the error. Each rewritten file is now recorded, and a diagnostic in one shows the module's own line, with the column mapped by tokens. The rewrite keeps every token whole, so this is the mapping an instantiation's diagnostics already use (`__diag_tmpl_line`, `__diag_tmpl_col`). The unknown-generic message reads the name off the file's own line, at the column the `(` maps to (`( Base … )`, not `( geo__Base … )`; a `geo__Missing` the module wrote stays as written), also inside a generic function's instance.
+
+  - Any other error the layout pre-pass raises in a struct body (a slice type as a generic argument, …) now shows the source line too. On the declaration's own line its column is counted from the `{` the reparsed body starts at.
+
+  Two goldens changed for the better: `diag_type_name_trailing_underscore_behind_alias` now shows `: Cell_ { i n }` rather than `: cells__Cell_ { i n }`, and `diag_type_named_like_a_register_behind_alias` now shows `: r24 { i a i b }`. Tests: `diag_error_in_an_aliased_module`, `diag_generic_arity_in_a_one_line_struct`, `diag_layout_error_on_a_struct_header_line`.
+
+- **An arithmetic or bitwise operator on two strings or pointers is refused
+  by nurlc** (AGORA-1378). `+ a b` on two `s` reached clang as
+  `add i8* %a, %b`. The diagnostic now gives the way to join text
+  (`nurl_str_cat` / `string_concat`) or to index a pointer.
+- **A double or single quote is refused at the quote** (AGORA-1378).
+  `"hello"` and `'hello'` were lexed as an unknown token and reported as
+  `use of undefined identifier '?22'`. The diagnostic now says NURL strings
+  are written between backticks and shows `` `hello` ``.
+- **`&` and `|` on a left operand that is not a bool or integer name its
+  type** (AGORA-1378). The message used to blame "an earlier error in this
+  expression", even for a well-typed string or float, or a call returning
+  `v`.
+- **A binary operator's type errors point at the operator** (AGORA-1378).
+  They pointed at whatever token followed the operands, often on the next
+  line.
+- **A bare function name used as a value is reported at the name**
+  (AGORA-1378), with its line and caret, not at the start of the
+  statement with neither.
+- **An operator short of an operand is named** (AGORA-1378). "Where a value
+  expression is required" now says which operator came up short, with its
+  line and column. When its neighbours read as infix (`( fib n - 1 )`), it
+  also shows the prefix spelling: `'n - 1' reads as infix; NURL is prefix:
+  '- n 1'`.
+- **Words from other languages get their NURL form** (AGORA-1378). `return`,
+  `if`, `else`, `while`, `for`, `let`/`var`/`const` and `fn`/`def`/`func`
+  used where a name was expected name the NURL construct (`^ expr`,
+  `? cond { … } { … }`, `~ cond { … }`, `: type name value`,
+  `@ name params → ret { … }`) instead of "undefined identifier".
+- **Smaller diagnostic fixes** (AGORA-1378):
+  - An unknown `println` suggests the builtin `nurl_println`, not the C
+    near-miss `printf`.
+  - A number passed where a string is expected leads with
+    `( nurl_str_int x )` / `nurl_println_int`.
+  - An operator written as a call, `( < n 2 )`, is quoted back as `< n 2`.
+  - `@ main v → v` adds that a function with no parameters writes
+    nothing before the `→`.
+- **The import line a missing-type diagnostic offers is the whole of its
+  fix** (AGORA-1378). In `: String a …` without the import, the message
+  went on after the `$` line, and nurlapi's `fix.text` carried that prose
+  with it. The import line now ends the message, and nurlapi takes only the
+  ``$ `…` `` line. `tools/check_import_fixes.py` (in CI) adds every offered
+  line to its test program and checks that the diagnostic goes away.
+- **nurlfmt keeps a double- or single-quoted run as written** (AGORA-1378).
+  `( nurl_println "hello" )` was formatted to `" hello "`, which made the
+  source worse and padded the text nurlc offers between backticks. The
+  formatter now treats a quoted run (to its closing quote, whitespace or a
+  backtick) as one word, and a quote right after a word stays on it, so
+  `"hello world"` is kept too.
+
+- **A float literal whose exponent has no digit is refused at the literal**
+  (AGORA-1382). `1.0e`, `1.0e+` and `-2.5e-` were accepted and reached
+  clang as IR it rejects; nurlc now reports `malformed float literal` at the
+  literal's first character.
+- **An unterminated backtick string is reported at its opening backtick**
+  (AGORA-1384), as `unterminated string`, instead of at the end of the file
+  as an operator short of an argument.
+- **Malformed hex and binary literals are reported at the literal**: `0x`
+  and `0b` with no digit pointed at the token before them.
+- **nurlfmt leaves a string that runs to the end of the file as it is**
+  (AGORA-1384): it added a newline after it on every pass, so formatting
+  such a file was never idempotent.
+
+- **A NUL byte in a source file is refused at its line and column**
+  (AGORA-1383). nurlc read a source as a C string, so everything after a NUL
+  was dropped without a word and the rest of the file was never checked.
+  The source is now read whole by `nurl_read_source` /
+  `nurl_read_source_stdin` (stdlib/std/source.nu), for a file, an imported
+  file and `--stdin`, and a NUL is an error where it stands.
+
+- **Corpus tests no longer share fixed ports** (AGORA-1394). Nine ports
+  were bound by two tests each (TCP 18917, 18951, 18971–18974, 18981,
+  18982; UDP 18967), so a parallel run failed with `NetAddrInUse` when two
+  of them overlapped. http_keepalive_cap_modes, http_response_recycle,
+  pkg_tarball_bounded, tls_sni_select and udp_reuseport now bind port 0.
+  `tools/check_test_ports.py`, run in CI, refuses a fixed port bound by two
+  corpus programs.
+
+- **A match on a `vec_get` result keeps the slots it reads** (AGORA-1395).
+  The arm hands the runtime a condition, false when the payload stays in
+  the Vec (`nurl_vec_slot_take_if`, `nurl_vec_slot_clear_if`). nurlc
+  passed it as a bare `i1`, which defines only bit 0, and the runtime read
+  an `int`: at -O0 on Windows the bytes above held part of a stack
+  address, the condition read as true, and every element a lookup passed
+  was emptied (its String read back empty, then was not freed). nurl-cert,
+  built at -O0 by its tests, refused `--formal` after any option with a
+  value, because std/args' option table had been emptied. The runtime now
+  takes a `_Bool` and nurlc declares the parameter `i1 zeroext`, clang's
+  own lowering of a C `bool`.
+- **An FFI `b` parameter is declared `zeroext`**: a `b` is a C `bool`, and
+  the declaration now says that the caller extends it to a whole byte. A
+  `b` result stays a bare `i1`, so the caller masks it. A C function need
+  not extend a returned `bool` past its low byte (AAPCS64 leaves the rest
+  unspecified).
+- **Reinstalling the toolchain over an earlier install replaces it**
+  (AGORA-1395). `tools/install-toolchain.sh` and `.bat` copied the new
+  `stdlib/` over the old one and kept an earlier bundled zig. A runtime
+  object the new build did not produce (`runtime.mingw.o` from a build that
+  had zig) stayed behind, and the driver linked it with the new compiler.
+  Here that pairs the new `_Bool` slot helpers with the old `int` ones. The
+  installers now stage `build/`, `stdlib/`, `docs/`, `zig/` and the driver
+  in a scratch directory of their own. They swap them in by rename once every
+  copy has succeeded and roll a failed swap back, so a failed install leaves
+  the installed toolchain as it was. One install into a prefix runs at a
+  time (`.install-lock`). `libexec/` is written after the swap, and its other
+  files are kept.
+  They replace or uninstall these entries only in a NURL prefix: one with the
+  `.nurl-toolchain` marker, written before anything is published so an
+  interrupted install is recognised on retry, or an earlier install's
+  compiler beside its driver. They refuse a prefix that is the source tree,
+  compared by directory identity, so a symlink or junction to it is refused
+  too.
+
+- **A certificate's N.cap no longer says "never stops with an error" of a program that can** (AGORA-1397). `stdlib/caps.tsv` rows give a function every class it has, joined by `+`: 37 rows gain `+panic`. They cover the file, source and stdin readers (they stop when they cannot open or read, a source reader on a NUL byte too), the Locked, Mutex and RwLocked operations (a lock the caller already holds), the fiber spawns (no stack), the reactor's waits and everything resolving names through them (async socket I/O on Windows before build 20348), and the canvas calls on a build with no SDL2. `tools/check_caps_stops.py` keeps the table honest: clang compiles the runtime to LLVM IR, and every runtime function whose call graph reaches `exit`, `abort` or `nurl_panic` must have `panic`. CI runs it on Linux and Windows. The machine's resources running out (a failed allocation, or the panic journal's 64-bit sequence) is a stated premise of N.cap's `caps-table` row, not a class. nurl-cert 0.18.0.
+  - **Before.** A row had one class, so `nurl_read_file` was `fs.read` alone, and a program reading a file got a claim whose "It never:" list held "stop with an error message".
+
+- **A match that leaves a variant uncovered is reported at its `??`**
+  (AGORA-1398). The non-exhaustive errors, for an enum ("no arm covers
+  variant 'Green'") and for an option or a result ("no arm covers 'F'"), were
+  anchored on whatever token followed the match: the function's closing `}`
+  when the match was its last statement, or the next statement. They now
+  point at the match. Tests: `compiler/tests/diag_match_enum_nonexhaustive.nu`,
+  `compiler/tests/diag_match_option_nonexhaustive.nu`.
+
+### Known issues
+
+- **One soundness hole is open, with a fix in progress**: agora
+  #1204 (a slice of slices never drops its inner slices).
+  `docs/LIMITATIONS.md` gives its shape and how to stay clear of it.
+  Closed in this release: AGORA-1219, AGORA-1290. A release does not
+  say "no hole is known open" while one is.
+
 ## [0.104.0] — 2026-12-19
 
 ### Added
