@@ -28,3 +28,34 @@
 - **A binary operator's type errors point at the operator** (AGORA-1378).
   They pointed at whatever token followed the operands, often on the next
   line.
+- **A diagnostic raised after its statement was read shows the line and a
+  caret** (AGORA-1378). Diagnostics anchored at the statement's start used
+  to print only `file:line:col` and the message. This covers an
+  initialiser of the wrong type, a function body that ends without a value
+  and an operand that returns. They now echo the source line like every
+  other diagnostic. A bare function name used as a value points at the
+  name, not at the statement.
+- **An operator short of an operand is named** (AGORA-1378). "Where a value
+  expression is required" now says which operator came up short, with its
+  line and column. When its neighbours read as infix (`( fib n - 1 )`), it
+  also shows the prefix spelling: `'n - 1' reads as infix; NURL is prefix:
+  '- n 1'`.
+- **Words from other languages get their NURL form** (AGORA-1378). `return`,
+  `if`, `else`, `while`, `for`, `let`/`var`/`const` and `fn`/`def`/`func`
+  used where a name was expected name the NURL construct (`^ expr`,
+  `? cond { … } { … }`, `~ cond { … }`, `: type name value`,
+  `@ name params → ret { … }`) instead of "undefined identifier".
+- **Smaller diagnostic fixes** (AGORA-1378):
+  - An unknown `println` suggests the builtin `nurl_println`, not the C
+    near-miss `printf`.
+  - A number passed where a string is expected leads with
+    `( nurl_str_int x )` / `nurl_println_int`.
+  - An operator written as a call, `( < n 2 )`, is quoted back as `< n 2`.
+  - `@ main v → v` adds that a function with no parameters writes
+    nothing before the `→`.
+- **The import line a missing-type diagnostic offers is the whole of its
+  fix** (AGORA-1378). In `: String a …` without the import, the message
+  went on after the `$` line, and nurlapi's `fix.text` carried that prose
+  with it. The import line now ends the message, and nurlapi takes only the
+  ``$ `…` `` line. `tools/check_import_fixes.py` (in CI) adds every offered
+  line to its test program and checks that the diagnostic goes away.
