@@ -89824,8 +89824,10 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         ? & & == ( nurl_lex_type lex ) TT_IDENT ( __type_shaped_word name ) ( __word_unbound syms ( nurl_lex_val lex ) ) {
             : s __hint ( __import_hint name T )
             : s __tail ( nurl_str_cat3 ` A binding is ': type name value'; '` ( nurl_lex_val lex ) `' after it names nothing in scope either, so the statement does not read as the inferred ': name value'.` )
-            : s __why ? != 0 ( nurl_str_len __hint ) ( nurl_str_cat ` here.` __hint ) ( nurl_str_cat ` (a typo, or a missing '$' import?).` `` )
-            ( die_pos lex __nm_line __nm_col ( nurl_str_cat4 `unknown type '` ( __ty_src_show ( nurl_str_cat `%` name ) ) `' in a binding type — no struct or enum with this name is declared` ( nurl_str_cat __why __tail ) ) )
+            // (the import line, when there is one, ends the message: it is
+            // the line to add, and a client takes it as an edit)
+            : s __why ? != 0 ( nurl_str_len __hint ) ( nurl_str_cat3 ` here.` __tail __hint ) ( nurl_str_cat ` (a typo, or a missing '$' import?).` __tail )
+            ( die_pos lex __nm_line __nm_col ( nurl_str_cat4 `unknown type '` ( __ty_src_show ( nurl_str_cat `%` name ) ) `' in a binding type — no struct or enum with this name is declared` __why ) )
         } {}
         // `: n i 0` — the name first and the type second, which is how
         // Go and Rust spell it. NURL puts the TYPE first. Reaching this

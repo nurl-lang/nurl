@@ -1028,6 +1028,13 @@ jobs:
         # parallel, which is what makes it affordable here.
         run: NURL_CHECK_JOBS=4 ./tools/check_diag_coverage.sh
 
+      - name: import-fix gate (does the offered line cure it?)
+        # A missing-import diagnostic ends with the exact line to add, and
+        # nurlapi hands that line to clients as a machine edit. For every
+        # such diagnostic in the diag_* goldens: nothing follows the line,
+        # and the test program with it added no longer prints the message.
+        run: python3 tools/check_import_fixes.py
+
       - name: diagnostic anchor gate (where does it point?)
         # The other half of the same question: a precise message against
         # the wrong line is worse than a vague one against the right
