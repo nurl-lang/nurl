@@ -2,7 +2,8 @@
 //
 // Build and run from the repository root:
 //   ./nurl.sh compiler/tests/hello.nu && ./compiler/tests/hello
-//   (Windows: .\nurl.bat compiler\tests\hello.nu, then compiler\tests\hello.exe)
+//   (Windows: .\nurl.bat compiler\tests\hello.nu, then hello.exe — it is built
+//    in the current directory)
 //
 // Expected output:
 //   Hello, NURL!
