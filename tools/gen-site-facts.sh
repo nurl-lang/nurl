@@ -39,14 +39,18 @@ if ((${#formal_files[@]} == 0)); then
     echo "gen-site-facts: no Lean sources under formal/" >&2
     exit 1
 fi
-formal_lines="$(comma "$(cat "${formal_files[@]}" | wc -l | tr -d ' ')")"
-formal_theorems="$(comma "$(awk '
+# Each count is taken in its own assignment, so a failure stops the script
+# (set -e) instead of hiding inside `comma "$(…)"`.
+formal_lines="$(cat "${formal_files[@]}" | wc -l | tr -d ' ')"
+formal_lines="$(comma "$formal_lines")"
+formal_theorems="$(awk '
     FNR == 1 { in_comment = 0 }
     in_comment { if (index($0, "-/")) in_comment = 0; next }
     { line = $0; sub(/^[[:space:]]+/, "", line) }
     substr(line, 1, 2) == "/-" { if (!index(substr(line, 3), "-/")) in_comment = 1; next }
     /^(@\[[^]]*\][[:space:]]*)*((noncomputable|private|protected)[[:space:]]+)*(theorem|lemma)[[:space:]]/ { n++ }
-    END { print n + 0 }' "${formal_files[@]}")")"
+    END { print n + 0 }' "${formal_files[@]}")"
+formal_theorems="$(comma "$formal_theorems")"
 formal_modules="${#formal_files[@]}"
 version="$(bash "$ROOT/tools/version.sh" | sed -E "s/-dirty$//")"
 commit="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
