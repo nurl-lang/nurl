@@ -1,0 +1,20 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+one search, no match
+a*b on a: 2 2
+[a-z ]+@example on lorem ipsum : 2 2
+(a|aa|aaa)*c on a: 2 2
+(\w+\s?)*$x on ab : 2 2
+^a*b on a: 2 2
+one scan, each search reading past its match
+a|a+b on a: 4 4
+a|[ab]*c[ab]*d on ab: 3 3
+(a|ab|abc)*d|a on a: 4 4
+(ab)*c|a|b on ab: 3 3
+a|(aaa)*b|(aaaaa)*c on a: 7 7
+x* on ab: 3 3
+one scan, plain
+[a-z]+ on hello, : 1 1
+dolor on lorem ipsum dolor : 1 1

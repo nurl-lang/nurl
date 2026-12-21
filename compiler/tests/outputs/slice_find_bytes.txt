@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+from the start 4
+at the offset itself 4
+past it 12
+past the last -1
+one byte 6
+the whole view 0
+longer than the view -1
+empty needle 7
+empty needle at the end 15
+offset past the end -1
+negative offset -1
+empty view -1
+cut by the window -1
+over a NUL 3
