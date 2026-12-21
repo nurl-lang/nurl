@@ -845,8 +845,10 @@ unsafe @ rl_allow s key i limit → b {
 //                                      never a guess
 //
 // Leading blanks are skipped (the unikernel build indents the compiler's
-// output under its own header). Source echoes, carets and the unlocated
-// summary lines ("error: aborting …") match neither shape. Every class of
+// output under its own header). A line followed by a caret line is the
+// source a diagnostic echoes, never a diagnostic itself, whatever its text
+// (a source line may read like one). Carets and the unlocated summary
+// lines ("error: aborting …") match neither shape. Every class of
 // diagnostic lands here, so `nurlc_errors: []` beside status=error can
 // only mean a failure that is not the program's (a crashed tool), never
 // an error the parser did not recognise.
@@ -858,7 +860,10 @@ unsafe @ rl_allow s key i limit → b {
     ~ < lo n {
         : ~ i eol lo
         ~ & < eol n != ( slice_byte bv eol ) 10 { = eol + eol 1 }
-        ( __diag_push_line arr blob bv lo eol )
+        : i nlo + eol 1
+        : ~ i neol nlo
+        ~ & < neol n != ( slice_byte bv neol ) 10 { = neol + neol 1 }
+        ? & < nlo n ( __diag_is_caret bv nlo neol ) {} { ( __diag_push_line arr blob bv lo eol ) }
         = lo + eol 1
     }
     ^ arr
@@ -905,13 +910,38 @@ unsafe @ rl_allow s key i limit → b {
     : ~ i k + from 3
     ~ & < k n != ( slice_byte mv k ) 96 { = k + k 1 }
     ? | >= k n == k + from 3 { ^ - 0 1 } {}
-    // The line ends the message (nurlc writes it last): a cue and a '$'
+    // The line ends the message (nurlc writes it last), followed at most by
+    // the instantiation context nurlc appends (' [in …]'): a cue and a '$'
     // line inside other text, such as source the quote diagnostic echoes,
     // are no fix.
-    : ~ i t + k 1
-    ~ & < t n | == ( slice_byte mv t ) 32 == ( slice_byte mv t ) 13 { = t + t 1 }
+    : ~ i t ( __diag_skip_ws mv + k 1 n )
+    ? & & < + t 4 n == ( slice_byte mv t ) 91 & == ( slice_byte mv + t 1 ) 105 & == ( slice_byte mv + t 2 ) 110 == ( slice_byte mv + t 3 ) 32 {
+        : ~ i e n
+        ~ & > e t ( __diag_is_ws ( slice_byte mv - e 1 ) ) { = e - e 1 }
+        ? | <= e t != ( slice_byte mv - e 1 ) 93 { ^ - 0 1 } {}
+        = t n
+    } {}
     ? < t n { ^ - 0 1 } {}
     ^ + k 1
+}
+
+// A space, tab or CR.
+@ __diag_is_ws i c → b {
+    ^ | | == c 32 == c 9 == c 13
+}
+
+// The first byte at or after `k` (below `n`) that is no space, tab or CR.
+@ __diag_skip_ws ( Slice u ) mv i k i n → i {
+    : ~ i t k
+    ~ & < t n ( __diag_is_ws ( slice_byte mv t ) ) { = t + t 1 }
+    ^ t
+}
+
+// Is [a, b) a caret line: blanks, one '^', then blanks?
+@ __diag_is_caret ( Slice u ) bv i a i b → b {
+    : ~ i k ( __diag_skip_ws bv a b )
+    ? | >= k b != ( slice_byte bv k ) 94 { ^ F } {}
+    ^ == ( __diag_skip_ws bv + k 1 b ) b
 }
 
 // Line [lo, eol) of `blob` as one diagnostic, appended to `arr` when it

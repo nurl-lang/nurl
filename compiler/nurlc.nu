@@ -1241,11 +1241,27 @@ $ `stdlib/std/source.nu`
     ^ + - ( nurl_str_len np ) adj 1
 }
 
+// The caret's column on the shown line: the byte column `col` less the
+// UTF-8 continuation bytes ahead of it, so a '→' (three bytes, one column)
+// before the place does not push the caret right. The column the message
+// prints stays the byte column, as tools read it.
+@ __diag_caret_col s text i col → i {
+    : ( Slice u ) tv ( slice_of_str text )
+    : i n ? > - col 1 ( slice_len [u] tv ) ( slice_len [u] tv ) - col 1
+    : ~ i k 0
+    : ~ i cont 0
+    ~ < k n {
+        ? == 128 & ( slice_byte tv k ) 192 { = cont + cont 1 } {}
+        = k + k 1
+    }
+    ^ - col cont
+}
+
 // A diagnostic's source line and caret, then the notes saying which
 // instantiation it is in.
 @ __diag_echo s text i col → v {
     ( nurl_eprintln text )
-    ( nurl_eprintln ( nurl_diag_caret col ) )
+    ( nurl_eprintln ( nurl_diag_caret ( __diag_caret_col text col ) ) )
     ( __diag_notes_print )
 }
 
@@ -44259,7 +44275,7 @@ unsafe @ __lm_pair_handoffs i lex i line i col s calls s nm s head → v {
             ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int line ) `:` )
             ( nurl_str_cat3 ( nurl_str_int col ) `: error: ` msg )
             ( nurl_str_cat3 `\n` ( nurl_lex_line_text_at lex line ) `\n` )
-            ( nurl_diag_caret col ) ) )
+            ( nurl_diag_caret ( __diag_caret_col ( nurl_lex_line_text_at lex line ) col ) ) ) )
             = g_lm_pend_n + g_lm_pend_n 1
         } {}
     }
@@ -45926,7 +45942,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __sln ) `:` )
                             ( nurl_str_cat3 ( nurl_str_int __scl ) `: error: ` ( __sealed_msg __sv __swhat ) )
                             ( nurl_str_cat3 `\n` ( nurl_lex_line_text_at lex __sln ) `\n` )
-                            ( nurl_diag_caret __scl ) ) )
+                            ( nurl_diag_caret ( __diag_caret_col ( nurl_lex_line_text_at lex __sln ) __scl ) ) ) )
                             = g_sh_pend_n + g_sh_pend_n 1
                         } {}
                     }

@@ -81,9 +81,9 @@ def main():
             # Next to the original, so its relative imports still resolve; a
             # new file of this run's own (mkstemp), never an existing one.
             fd, probe = tempfile.mkstemp(prefix=".fixprobe_", suffix=".nu", dir=os.path.dirname(src))
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(fx.group(1) + "\n" + body)
             try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(fx.group(1) + "\n" + body)
                 r = subprocess.run([nurlc, "--check", probe], cwd=ROOT, capture_output=True,
                                    text=True, encoding="utf-8", errors="replace", timeout=120)
             finally:
