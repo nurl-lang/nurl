@@ -54000,7 +54000,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     : s ename ? == ( nurl_str_get match_type 0 ) 37
     ( nurl_str_slice match_type 1 - mtype_len 1 )
     match_type
-    ( check_exhaustive lex ename seen_set has_wildcard syms )
+    ( check_exhaustive lex ename seen_set has_wildcard syms bck_mline bck_mcol )
     // Integer/string matches can have an uncovered fallthrough. The
     // written arms all returning does not make that path unreachable.
     : b match_exhaustive | | | != has_wildcard 0
@@ -107705,7 +107705,9 @@ unsafe @ resolve_replaces → v {
 // check_exhaustive: compile error if match arms don't cover all enum variants.
 // ename: enum name (e.g. "Color")  seen: the word set (word_key) of the
 // variants the arms cover  has_wildcard: 1 if a '_' arm was present
-@ check_exhaustive i lex s ename i seen i has_wildcard i syms → v {
+// mline, mcol: where the match's `??` is - what a missing arm is reported
+// against, not the token that happens to follow the match
+@ check_exhaustive i lex s ename i seen i has_wildcard i syms i mline i mcol → v {
     ? == has_wildcard 0 {
         // An option ('?T') or a result ('!T E') has exactly two arms, 'T'
         // and 'F', and they are not listed in a `__variants` entry — the
@@ -107724,12 +107726,12 @@ unsafe @ resolve_replaces → v {
             : s __ce_fdesc ? __ce_res `'F e' (the Err payload)` `'F' (absent)`
             : s __ce_tdesc ? __ce_res `'T v' (the Ok payload)` `'T v' (the value)`
             ? ! ( word_set_has seen `T` )
-            { ( die lex ( nurl_str_cat3
+            { ( die_pos lex mline mcol ( nurl_str_cat3
                 `non-exhaustive match: no arm covers ` __ce_tdesc
                 `. An option and a result each have exactly two arms, 'T' and 'F' — handle both, or add a wildcard arm '_ → body'. The uncovered path yields an undefined value, not a zero.` ) ) }
             {}
             ? ! ( word_set_has seen `F` )
-            { ( die lex ( nurl_str_cat3
+            { ( die_pos lex mline mcol ( nurl_str_cat3
                 `non-exhaustive match: no arm covers ` __ce_fdesc
                 `. An option and a result each have exactly two arms, 'T' and 'F' — handle both, or add a wildcard arm '_ → body'. The uncovered path yields an undefined value, not a zero.` ) ) }
             {}
@@ -107742,7 +107744,7 @@ unsafe @ resolve_replaces → v {
             ~ < rest_p rest_n {
                 : i rest_e ( __word_end all rest_n rest_p ) : s vname ( __span_dup all rest_p rest_e ) = rest_p + rest_e 1
                 ? ! ( word_set_has seen vname ) {
-                    ( die lex ( nurl_str_cat4 `non-exhaustive match on enum '` ename `' — no arm covers variant '` ( nurl_str_cat vname `'. Every variant must be handled, or add a wildcard arm '_ → body' to absorb the rest.` ) ) )
+                    ( die_pos lex mline mcol ( nurl_str_cat4 `non-exhaustive match on enum '` ename `' — no arm covers variant '` ( nurl_str_cat vname `'. Every variant must be handled, or add a wildcard arm '_ → body' to absorb the rest.` ) ) )
                 } {}
             }
         } {}
