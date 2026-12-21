@@ -1,15 +1,10 @@
 ### Changed
 
-- **Ordering two strings, and arithmetic on two bools, are compile errors**
-  (AGORA-1378). `< a b` on two `s` compared their addresses, so the answer
-  depended on where each string happened to be allocated; `+ T T` emitted
-  `add i1` and wrapped to `F`. Both compiled clean. Now nurlc refuses them
-  at the operator and names the cure. Migration: compare text with
-  `( nurl_str_cmp a b )` (negative, 0 or positive) or `( nurl_str_eq a b )`.
-  If you really mean the addresses, order them explicitly as
-  `< # i a # i b`. Combine bools with `&`, `|`, `^^` and `!`, or convert
-  with `# i`. Two typed pointers (`*T`) can still be ordered. In-repo code
-  needed no change apart from one compiler test, `cmp_ptr_null_ok`.
+- **Arithmetic, shifts and ordering on two bools are compile errors**
+  (AGORA-1378). `+ T T` emitted `add i1` and wrapped to `F`, and it compiled
+  clean. Now nurlc refuses it at the operator and names the cure.
+  Migration: combine bools with `&`, `|`, `&&`, `||`, `^^` and `!`, or
+  convert with `# i`. In-repo code needed no change.
 
 ### Fixed
 
@@ -59,4 +54,4 @@
   `( nurl_println "hello" )` was formatted to `" hello "`, which made the
   source worse and padded the text nurlc offers between backticks. The
   formatter now treats a quoted run (to its closing quote on the line, or
-  else to the next whitespace) as one word.
+  else to the next whitespace or backtick) as one word.

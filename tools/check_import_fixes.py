@@ -29,11 +29,28 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CUE = "add this line at the top of the file:  "
 # The same shape nurlapi's __diag_import_end accepts.
 FIX = re.compile(re.escape(CUE) + r"(\$ `[^`]+`)")
-LOC = re.compile(r"^(\S+?\.nu):\d+(?::\d+)?: error: (.*)$")
+LOC = re.compile(r"^(\S+?\.nu):(\d+)(?::(\d+))?: error: (.*)$")
+
+
+def _probe_blocked(stderr, probe, at, before):
+    """Why the probe (the source with one line added on top) did not get
+    past `at`, the original diagnostic's line and column, or None."""
+    for line in stderr.splitlines():
+        e = LOC.match(line)
+        if not e:
+            continue
+        if os.path.abspath(os.path.join(ROOT, e.group(1))) != os.path.abspath(probe):
+            return f"nurlc reports an error in {e.group(1)}: {e.group(4)[:120]}"
+        ln, col = int(e.group(2)) - 1, int(e.group(3) or 0)
+        if ln < 1:
+            return f"the added line is refused: {e.group(4)[:120]}"
+        if (ln, col) <= at and (ln, col, e.group(4)) not in before:
+            return f"a new error comes before the original place: {e.group(4)[:120]}"
+    return None
 
 
 def main():
-    nurlc = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "nurlc")
+    nurlc = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "build", "nurlc")
     if not os.access(nurlc, os.X_OK):
         print(f"error: {nurlc} not built — run ./build.sh", file=sys.stderr)
         return 2
@@ -47,9 +64,12 @@ def main():
             golden = fh.read().splitlines()
         for line in golden:
             m = LOC.match(line)
-            if not m or CUE not in m.group(2):
+            if not m or CUE not in m.group(4):
                 continue
-            src_rel, msg = m.group(1), m.group(2)
+            src_rel, msg = m.group(1), m.group(4)
+            at = (int(m.group(2)), int(m.group(3) or 0))
+            before = {(int(g.group(2)), int(g.group(3) or 0), g.group(4))
+                      for g in map(LOC.match, golden) if g}
             fx = FIX.search(msg)
             if not fx:
                 bad.append(f"{name}: the cue is not followed by an import line: {msg[:160]}")
@@ -72,6 +92,17 @@ def main():
                 os.remove(probe)
             if msg in r.stderr:
                 bad.append(f"{name}: adding '{fx.group(1)}' leaves the diagnostic in place")
+                continue
+            # The message going away is not enough: the probe must get past
+            # the place it was reported. A refused import line, an error in
+            # another file, a new error before that place, or a crash means
+            # the line did not cure it.
+            if r.returncode not in (0, 1):
+                bad.append(f"{name}: with '{fx.group(1)}' nurlc stops abnormally (exit {r.returncode})")
+                continue
+            why = _probe_blocked(r.stderr, probe, at, before)
+            if why:
+                bad.append(f"{name}: with '{fx.group(1)}' {why}")
     for b in bad:
         print(b)
     print(f"import fixes: {checked} checked, {len(bad)} failing")

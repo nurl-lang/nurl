@@ -34413,6 +34413,12 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ? == tt TT_CARETCARET { ^ ( nurl_str_cat `^^` `` ) } {}
     ? == tt TT_SHL { ^ ( nurl_str_cat `<<` `` ) } {}
     ? == tt TT_SHR { ^ ( nurl_str_cat `>>` `` ) } {}
+    ? == tt TT_LT { ^ ( nurl_str_cat `<` `` ) } {}
+    ? == tt TT_GT { ^ ( nurl_str_cat `>` `` ) } {}
+    ? == tt TT_LE { ^ ( nurl_str_cat `<=` `` ) } {}
+    ? == tt TT_GE { ^ ( nurl_str_cat `>=` `` ) } {}
+    ? == tt TT_EQEQ { ^ ( nurl_str_cat `==` `` ) } {}
+    ? == tt TT_NE { ^ ( nurl_str_cat `!=` `` ) } {}
     ( nurl_str_cat `this operator` `` )
 }
 
@@ -34704,14 +34710,6 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
         `' — arithmetic and bitwise operators take numbers (or bools), not addresses.`
         ? __strs ` To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).`
         ` Index a pointer with '. ptr idx', or convert explicitly with '# i expr'.` ) ) }
-    {}
-    // Ordering two strings compares their addresses, never their text:
-    // `< a b` on two `s` ran clean and answered by where each happened to
-    // be allocated. (Two typed pointers keep address ordering — a range
-    // check `< p end` means what it says.)
-    ? & is_order & ( seq lt `i8*` ) ( seq rt `i8*` )
-    { ( die_pos lex __op_line __op_col
-        `ordering two strings compares their addresses, not their text — compare text with ( nurl_str_cmp a b ), which is negative, 0 or positive, or ( nurl_str_eq a b ) for equality (stdlib/core/string.nu). To order the addresses themselves, convert both with '# i expr'.` ) }
     {}
     // Arithmetic, shifts and ordering on two bools. `+ T T` emitted
     // `add i1`, which wraps to F; a bool is T or F, not a number. The

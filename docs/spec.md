@@ -1839,11 +1839,10 @@ combined with a float literal widens to `f` (`fpext`, lossless).
 Arithmetic, shift and bitwise operators take numbers, never addresses:
 two pointer or string operands are a compile error (join text with
 `nurl_str_cat` for `s` or `string_concat` for `String`). Two bools
-combine only with `&`, `|`, `^^` and equality; arithmetic, shifts and
-ordering on two bools are a compile error. Ordering two strings is a
-compile error too, because it would compare their addresses: compare
-text with `nurl_str_cmp`, or order the addresses explicitly with
-`# i`. Two typed pointers (`*T`) may be ordered.
+combine only with `&`, `|`, `&&`, `||`, `^^` and equality; arithmetic,
+shifts and ordering on two bools are a compile error. Ordering two
+pointers compares their addresses; compare the text of two strings with
+`nurl_str_cmp`.
 
 For an n-ary chain write n-1 operators:
 

@@ -198,7 +198,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                 //    A double or single quote is no NURL syntax: nurlc refuses
                 //    it and quotes the text as a backtick string. The quoted
                 //    run (to its closing quote on the line, or else to the
-                //    next whitespace) is one verbatim word, so formatting
+                //    next whitespace or backtick) is one verbatim word, so formatting
                 //    leaves `"hello"` as written instead of `" hello "`.
                 ? | | == c 96 == c 34 == c 39 {
                     : ~ i j + i 1
@@ -214,7 +214,8 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                         ? & < k n == ( slice_byte sv k ) c {
                             = j + k 1
                         } {
-                            ~ & < j n ! ( __fmt_is_space ( slice_byte sv j ) ) {
+                            // (a backtick is left to the string scanner)
+                            ~ & & < j n ! ( __fmt_is_space ( slice_byte sv j ) ) != ( slice_byte sv j ) 96 {
                                 = j + j 1
                             }
                         }
