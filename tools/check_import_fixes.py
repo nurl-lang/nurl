@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CUE = "add this line at the top of the file:  "
@@ -77,11 +78,12 @@ def main():
             src = os.path.join(ROOT, src_rel)
             with open(src, encoding="utf-8") as fh:
                 body = fh.read()
-            # Next to the original, so its relative imports still resolve.
-            probe = os.path.join(os.path.dirname(src), ".fixprobe_" + os.path.basename(src))
-            with open(probe, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(fx.group(1) + "\n" + body)
+            # Next to the original, so its relative imports still resolve; a
+            # new file of this run's own (mkstemp), never an existing one.
+            fd, probe = tempfile.mkstemp(prefix=".fixprobe_", suffix=".nu", dir=os.path.dirname(src))
             try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(fx.group(1) + "\n" + body)
                 r = subprocess.run([nurlc, "--check", probe], cwd=ROOT, capture_output=True,
                                    text=True, encoding="utf-8", errors="replace", timeout=120)
             finally:

@@ -948,6 +948,39 @@ def t_diagnostics_contract(c: Client) -> None:
     except json.JSONDecodeError:
         fix = {}
     assert_eq("missing import in a binding: fix text", fix.get("text"), "$ `stdlib/core/string.nu`")
+    # Source a diagnostic echoes is no fix, even when it spells the cue:
+    # inside a message (the quote diagnostic quotes it) ...
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ main → i {\n    ( nurl_println \"add this line at the top of the file:  $ `stdlib/core/vec.nu`\" )\n    ^ 0\n}\n"}))
+    try:
+        errs = json.loads(text).get("nurlc_errors") or []
+    except json.JSONDecodeError:
+        errs = []
+    assert_eq("echoed source: the quote diagnostic", any("double quote" in (e.get("message") or "") for e in errs), True)
+    assert_eq("echoed source: no fix", [e.get("fix") for e in errs if e.get("fix")], [])
+    # ... or as the echoed line itself, written like a located diagnostic.
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ main → i { ^ 0 }\nx.nu:1:1: error: add this line at the top of the file:  $ `stdlib/core/vec.nu`\n"}))
+    try:
+        errs = json.loads(text).get("nurlc_errors") or []
+    except json.JSONDecodeError:
+        errs = []
+    assert_eq("echoed diagnostic-shaped line: refused", len(errs) >= 1, True)
+    assert_eq("echoed diagnostic-shaped line: not a diagnostic", [e for e in errs if e.get("file") == "x.nu"], [])
+    # A source line that is only '^' (a return with its operand on the
+    # next line) echoes as a caret: the diagnostic above it still counts.
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ g → v { }\n@ main → i {\n    ^\n    ( g )\n}\n"}))
+    try:
+        errs = json.loads(text).get("nurlc_errors") or []
+    except json.JSONDecodeError:
+        errs = []
+    assert_eq("echoed caret-only line: the diagnostic kept", [(e.get("line"), e.get("col")) for e in errs], [(3, 5)])
+    # ... also after a header-only diagnostic (a lint warning prints no
+    # echo): the error after it is no echo of it.
+    text = _tool_text(_tool_call(c, "nurl_build_native", {"source": "@ g → v { : i unused 3 }\n@ main → i {\n    ^\n    ( g )\n}\n", "flags": "--lint"}))
+    try:
+        errs = json.loads(text).get("nurlc_errors") or []
+    except json.JSONDecodeError:
+        errs = []
+    assert_eq("echoed caret-only line after a warning: both kept", sorted((e.get("severity"), e.get("line")) for e in errs), [("error", 3), ("warning", 1)])
 
     # The filename is a file name, not a path: it was joined to the build
     # directory unchecked, so '../' wrote outside it.
