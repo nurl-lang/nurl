@@ -293,7 +293,11 @@ ok = ok and len(ncap) == 1 and has_caps and ncap[0]["status"] == "proved" \
     and axioms(open(os.path.join(w, "k.log")).read(), "Cert.n_cap") == ncap[0]["axioms"]
 has_elab = os.path.exists(os.path.join(b, "Elab.lean"))
 if has_elab:
-    ok = ok and "elab_lean" in m["hashes"] and axioms(open(os.path.join(w, "e.log")).read(), "Cert.elab") == ["propext", "Quot.sound"]
+    # (on the standard axioms alone, as `nurl-cert verify` asks: which of
+    # them a program's term needs depends on the definitions it reduces)
+    ea = axioms(open(os.path.join(w, "e.log")).read(), "Cert.elab")
+    ok = ok and "elab_lean" in m["hashes"] and ea is not None \
+        and set(ea) <= {"propext", "Classical.choice", "Quot.sound"}
 else:
     ok = ok and "elab_lean" not in m["hashes"]
 sys.exit(0 if ok else 1)
