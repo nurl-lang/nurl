@@ -7315,7 +7315,9 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
   -- through: a change the summary names there is read only (`__mode`)
   else if tyD fn.rvars j kEmpty == kI8p then .inp
   else match vlOf cl fn.rvars views [] j with
-    | some (.vec _) =>
+    | some (.vec _) | some (.prod _ _) | some (.sum _ _) =>
+      -- (AGORA-1434) a struct or an enum changed in place is the caller's
+      -- owner, as a `Vec` is: A2 freezes an `.inp` parameter (`__mode`)
       match changeOf sm j with
       | some e => .inout e
       | none => .inp

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.18.2] — 2026-12-21
+
+Requires NURL 0.105.0: its `formal/` (C.Elab's `modeOf` takes a changed struct or enum `inout`).
+
+### Fixed
+
+- **A struct or enum parameter a function changes in place is the caller's owner, taken `inout`** (AGORA-1434), as a changed `Vec` or recursive value already was. A2 freezes an `.inp` parameter, so no well-typed body changes one. A library function's stub summarised `.inp`, with a change through a borrow, therefore stood for code other than the real function, and a conditional certificate resting on it said nothing of the real program.
+  - **Before.** `smtp_ehlo SmtpClient c …`, which pushes into `c`'s `rxbuf`, was `(.inp, (.prod (.cell .int) …))`, and examples/smtp_send was conditional on an obligation no proof could discharge.
+  - **Now.** It is `((.inout .drop), …)`. A caller that hands it a value it owns types as before. examples/smtp_send and examples/ws_deflate_echo hand a match's payload, a part lent out of an owner, so their certify verdict is now refused, not conditional; typing that hand-over is AGORA-1316's A2 work.
+
 ## [0.18.1] — 2026-12-21
 
 Requires NURL 0.105.0: its `formal/` (C.Elab's choices as `cond`, comparisons as `Nat.beq`).
