@@ -11972,14 +11972,12 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 // for a clash detected only after the statement's operands were consumed —
 // e.g. a bind/assign initializer type mismatch, where the lexer has already
 // advanced to the next statement and `die lex` would blame the wrong line.
-// No caret/source-line echo (the anchor's line text isn't retained), but the
-// `file:line:col: msg` prefix points at the real culprit. `lex` supplies the
-// filename only.
+// The line is re-read from the lexer's source, so the echo and caret have
+// the same shape as every other diagnostic. `lex` supplies the file.
 @ die_stmt i lex s msg → v {
-    : s loc ( nurl_str_cat ( nurl_lex_filename lex )
-    ( nurl_str_cat `:` ( nurl_str_cat ( nurl_str_int g_stmt_line )
-    ( nurl_str_cat `:` ( nurl_str_int g_stmt_col ) ) ) ) )
-    ( nurl_eprintln ( nurl_str_cat3 loc `: error: ` ( nurl_str_cat msg g_diag_ctx ) ) )
+    ? > g_stmt_line 0
+    { ( __diag_pos_emit `error` ( nurl_lex_filename lex ) g_stmt_line g_stmt_col ( nurl_lex_line_text_at lex g_stmt_line ) msg ) }
+    { ( nurl_eprintln ( nurl_str_cat3 ( nurl_lex_filename lex ) `: error: ` ( nurl_str_cat msg g_diag_ctx ) ) ) }
     ( __diag_notes_print )
     ( __diag_abort )
 }
@@ -34040,7 +34038,7 @@ unsafe @ gen_ident i lex i syms i cg → s {
         // wrap-in-closure-literal cure.
         ? & & & == 0 ( nurl_str_len ptr ) == 0 ( nurl_str_len glb ) == 0 ( nurl_sym_len2 syms name `__param` ) != 0 ( nurl_sym_len2 g_vis_syms name `__src_file` )
         { : s tail ( nurl_str_cat name ` args ) }' — but that is the rarer reading.` )
-            ( die_stmt lex ( nurl_str_cat4
+            ( die_pos lex __id_line __id_col ( nurl_str_cat4
             `bare function name '` name
             `' used as a value. If you meant to CALL it, calls need parentheses: '( `
             ( nurl_str_cat3 name ` args )', never '` ( nurl_str_cat3 name ` args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( ` tail ) ) ) ) }
@@ -44540,15 +44538,16 @@ unsafe @ gen_call i lex i syms i cg → s {
 // does not close it. Backtick strings are skipped whole. Used to quote an
 // operator expression written as a call, '( < n 2 )', back as '< n 2'.
 @ __paren_tail_text s line i at → s {
+    : ( Slice u ) lv ( slice_of_str line )
     : i n ( nurl_str_len line )
     : ~ i k at
     : ~ i depth 0
     : ~ i end -1
     ~ & < k n < end 0 {
-        : i c ( nurl_str_get line k )
+        : i c ( slice_byte lv k )
         ? == c 96 {
             = k + k 1
-            ~ & < k n != ( nurl_str_get line k ) 96 { = k + k 1 }
+            ~ & < k n != ( slice_byte lv k ) 96 { = k + k 1 }
         } {
             ? == c 40 { = depth + depth 1 } {}
             ? == c 41 { ? == depth 0 { = end k } { = depth - depth 1 } } {}
@@ -44557,7 +44556,7 @@ unsafe @ gen_call i lex i syms i cg → s {
     }
     ? | < end 0 < at 0 { ^ ( nurl_str_cat `` `` ) } {}
     : ~ i e end
-    ~ & > e at == ( nurl_str_get line - e 1 ) 32 { = e - e 1 }
+    ~ & > e at == ( slice_byte lv - e 1 ) 32 { = e - e 1 }
     ^ ( nurl_str_slice line at - e at )
 }
 
@@ -48269,7 +48268,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             { ( die lex ( nurl_str_cat4
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is the integer literal ` av ` where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `').` __as_text
+                                ( nurl_str_cat `').` __as_text )
                                 ` A literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.` ) ) }
                             {}
                             // …nor is a number held in a register, in safe
@@ -48283,7 +48282,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                                 ( die lex ( nurl_str_cat4
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is a number (type '` ( llvm_to_nurl ( nurl_llty at ) ) `') where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `').` __as_text
+                                ( nurl_str_cat `').` __as_text )
                                 ` A number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.` ) ) }
                             {}
                             : s __nv ( nurl_cg_reg cg )
