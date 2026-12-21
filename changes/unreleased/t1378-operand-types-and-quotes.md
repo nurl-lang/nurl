@@ -28,13 +28,9 @@
 - **A binary operator's type errors point at the operator** (AGORA-1378).
   They pointed at whatever token followed the operands, often on the next
   line.
-- **A diagnostic raised after its statement was read shows the line and a
-  caret** (AGORA-1378). Diagnostics anchored at the statement's start used
-  to print only `file:line:col` and the message. This covers an
-  initialiser of the wrong type, a function body that ends without a value
-  and an operand that returns. They now echo the source line like every
-  other diagnostic. A bare function name used as a value points at the
-  name, not at the statement.
+- **A bare function name used as a value is reported at the name**
+  (AGORA-1378), with its line and caret, not at the start of the
+  statement with neither.
 - **An operator short of an operand is named** (AGORA-1378). "Where a value
   expression is required" now says which operator came up short, with its
   line and column. When its neighbours read as infix (`( fib n - 1 )`), it
