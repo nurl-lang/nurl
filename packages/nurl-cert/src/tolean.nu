@@ -9456,7 +9456,14 @@ $ `coreir.nu`
         // (AGORA-1187) a recursive value changed in place (a `Json` that
         // json_arr_push pushes into): the caller's owner, taken `inout`, as
         // a `Vec` is (C.Elab, stricter, takes no recursive type)
-        ? ( __sw ( string_data vl ) `(.mus ` ) { ^ ( __ok ( __f1 `(.inout %)` ( string_data ch ) ) ) } {}
+        ? | ( __sw ( string_data vl ) `(.mus ` ) ( __sw ( string_data vl ) `(.mup ` ) { ^ ( __ok ( __f1 `(.inout %)` ( string_data ch ) ) ) } {}
+        // (AGORA-1434) a struct or an enum changed in place (smtp_ehlo's
+        // `SmtpClient`, whose `rxbuf` it pushes into): the caller's owner,
+        // taken `inout`, as a `Vec` is. A2 freezes an `.inp` parameter, so
+        // no well-typed body changes one, and a library function's stub
+        // summarised `.inp` would stand for code that is not the real one
+        // (C.Elab's modeOf)
+        ? | ( __sw ( string_data vl ) `(.prod ` ) ( __sw ( string_data vl ) `(.sum ` ) { ^ ( __ok ( __f1 `(.inout %)` ( string_data ch ) ) ) } {}
     } {}
     ^ ( __ok ( string_from `.inp` ) )
 }
