@@ -11,6 +11,8 @@
   value, because std/args' option table had been emptied. The runtime now
   takes a `_Bool` and nurlc declares the parameter `i1 zeroext`, clang's
   own lowering of a C `bool`.
-- **An FFI `b` parameter or result is declared `zeroext`**: a `b` is a C
-  `bool`, and the declaration now says that the caller (or, for a result,
-  the C function) extends it to a whole byte.
+- **An FFI `b` parameter is declared `zeroext`**: a `b` is a C `bool`, and
+  the declaration now says that the caller extends it to a whole byte. A
+  `b` result stays a bare `i1`, so the caller masks it. A C function need
+  not extend a returned `bool` past its low byte (AAPCS64 leaves the rest
+  unspecified).

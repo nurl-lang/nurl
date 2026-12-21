@@ -115860,9 +115860,10 @@ unsafe @ __ffi_param_count s pt → i {
     ? | | is_prelude_cfn already defined_in_nurl
     {}
     { ( nurl_sym_def syms emitkey `1` )
-        // (a `b` result, as a `b` parameter: a C function sets only the
-        // low byte of the register, which `zeroext` says it extends)
-        ( nurl_print `declare ` ) ( nurl_print ? ( seq ( nurl_llty ret_ty ) `i1` ) `zeroext i1` ( nurl_llty ret_ty ) )
+        // (a `b` result stays a bare `i1`, which defines only bit 0, so the
+        // caller masks it: a C function returning `bool` need not extend it
+        // past its low byte — AAPCS64 leaves bits 8..31 unspecified)
+        ( nurl_print `declare ` ) ( nurl_print ( nurl_llty ret_ty ) )
         ( nurl_print ` @` ) ( nurl_print fname )
         ( nurl_print `(` ) ( nurl_print __ff_dparams ) ( nurl_print `)\n\n` )
     }

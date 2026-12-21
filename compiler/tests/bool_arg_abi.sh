@@ -11,13 +11,15 @@
 #  false condition read as true and a match on a `vec_get` result emptied
 #  the slots it only read (AGORA-1395). Both sides now agree: nurlc
 #  declares the parameter `i1 zeroext`, clang's lowering of a C `_Bool`,
-#  and the runtime takes a `_Bool`. An FFI declaration's `b` parameter or
-#  result is declared the same way, for the C `bool` it is.
+#  and the runtime takes a `_Bool`. An FFI declaration's `b` parameter is
+#  declared the same way; a `b` result stays a bare `i1`, which the caller
+#  masks, since a C callee need not extend a returned `bool` past its low
+#  byte.
 #
 #  1. The runtime's two definitions take `_Bool cond`.
 #  2. A program that reads elements through such a match declares the
 #     runtime function with `i1 zeroext`, at the declaration and at every
-#     call, and an FFI `b` is `zeroext`.
+#     call, and an FFI `b` parameter is `zeroext` (its result is not).
 #  3. That program, built at -O0 (where the garbage showed), prints its
 #     golden: every element it read is still there.
 #
@@ -76,10 +78,10 @@ else
 fi
 printf '& `c` @ nurl_abi_probe b x i n → b\n\n@ main → i {\n    ^ 0\n}\n' > "$WORK/ffi.nu"
 if "$NURLC" "$WORK/ffi.nu" > "$WORK/ffi.ll" 2> "$WORK/ffi.err" \
-        && grep -q '^declare zeroext i1 @nurl_abi_probe(i1 zeroext, i64)' "$WORK/ffi.ll"; then
-    ok "an FFI b parameter and result are declared zeroext"
+        && grep -q '^declare i1 @nurl_abi_probe(i1 zeroext, i64)' "$WORK/ffi.ll"; then
+    ok "an FFI b parameter is declared zeroext, its result a bare i1"
 else
-    bad "an FFI b parameter and result are declared zeroext" "$(grep -m1 'nurl_abi_probe' "$WORK/ffi.ll" "$WORK/ffi.err" 2>/dev/null)"
+    bad "an FFI b parameter is declared zeroext, its result a bare i1" "$(grep -m1 'nurl_abi_probe' "$WORK/ffi.ll" "$WORK/ffi.err" 2>/dev/null)"
 fi
 
 # 3. the program at -O0: the IR the nurlc under test wrote in step 2,
