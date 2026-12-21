@@ -4,7 +4,7 @@
 
 ## [0.18.2] — 2026-12-21
 
-Requires NURL 0.105.0: its `formal/` (C.Elab's `modeOf` takes a changed struct or enum `inout`).
+Requires NURL 0.106.0, the release after 0.105.0: its `formal/` (C.Elab's `modeOf` takes a changed struct or enum `inout`). NURL 0.105.0's `formal/` gives such a parameter `.inp`, so C.Elab's term would differ from this translator's and certify would keep the translator's `translation` row.
 
 ### Fixed
 
