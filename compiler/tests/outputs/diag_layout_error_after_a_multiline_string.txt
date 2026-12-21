@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_layout_error_after_a_multiline_string.nu:6:42: error: a slice type '[ T' cannot be a generic type argument — wrap it in a named struct (e.g. ': Buf [T] { [ T xs }') and instantiate that
+second` : Pair { i n } : Holder { ( Wrap [i ) field }
+                                         ^

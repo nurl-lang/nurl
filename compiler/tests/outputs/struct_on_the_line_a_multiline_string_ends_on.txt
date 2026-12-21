@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+first
+second
+boxed on the heap, long enough
+12
+a named shape

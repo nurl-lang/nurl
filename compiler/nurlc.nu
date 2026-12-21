@@ -275,7 +275,7 @@ $ `stdlib/std/source.nu`
 // (__diag_tmpl_col), on the lines after it each line's tokens are the
 // source line's.
 : ~ i g_layout_line 0
-: ~ i g_layout_ord 0  // …and how many tokens precede its `{` on that line (the same count in a module an alias rewrote)
+: ~ i g_layout_col 0  // …and the column of that `{` in the text the compiler reads (__layout_brace_col: in the file)
 // 1 once every named layout is read (read_type_layouts): an answer about a
 // type's fields may be kept from then on (__type_needs_drop).
 : ~ i g_layouts_final 0
@@ -1188,18 +1188,39 @@ $ `stdlib/std/source.nu`
     : ~ i k 0
     ~ & != ( nurl_lex_type lt ) TT_EOF < ( nurl_lex_col lt ) col { ( nurl_lex_advance lt ) = k + k 1 }
     ( nurl_lex_free lt )
-    : i lo ( nurl_lex_new orig file )
     // (a reparsed struct body starts at its `{`: on the declaration's own
     // line the tokens are counted from there - AGORA-1372)
-    ? & g_layout_reading == line g_layout_line {
-        : ~ i sk 0
-        ~ & != ( nurl_lex_type lo ) TT_EOF < sk g_layout_ord { ( nurl_lex_advance lo ) = sk + sk 1 }
-    } {}
+    : i from ? & g_layout_reading == line g_layout_line - ( __layout_brace_col orig line file ) 1 0
+    ^ + from ( __tok_col ( nurl_str_slice orig from - ( nurl_str_len orig ) from ) file k )
+}
+
+// The column of token `k` (from 0) of the line `text`; past the last one,
+// the column after its end.
+@ __tok_col s text s file i k → i {
+    : i lo ( nurl_lex_new text file )
     : ~ i j 0
     ~ & != ( nurl_lex_type lo ) TT_EOF < j k { ( nurl_lex_advance lo ) = j + j 1 }
-    : i c ? == ( nurl_lex_type lo ) TT_EOF + ( nurl_str_len orig ) 1 ( nurl_lex_col lo )
+    : i c ? == ( nurl_lex_type lo ) TT_EOF + ( nurl_str_len text ) 1 ( nurl_lex_col lo )
     ( nurl_lex_free lo )
     ^ c
+}
+
+// Where, on the file's own line `orig`, the `{` of the declaration
+// read_type_layouts reparses is. The compiler read it at g_layout_col: the
+// same column, but for a module an import alias rewrote, where it is the
+// same token of the line. Worked out here, for a diagnostic, and not where
+// the layout is recorded: every type of the program is recorded, and
+// reading its line again there cost the source per type (AGORA-1417) — and
+// refused a type on the line a string of several lines ends on, a line that
+// is no line of tokens by itself.
+@ __layout_brace_col s orig i line s file → i {
+    : s prefix ? == g_alias_rewritten 0 `` ( nurl_sym_get g_alias_rewritten file )
+    : i pn ( nurl_str_len prefix )
+    ? < pn 3 { ^ g_layout_col } {}
+    // (`geo__` of the alias `geo`)
+    : s src ( __import_src file ( nurl_str_slice prefix 0 - pn 2 ) )
+    : s read ( __src_line_text src ( nurl_str_len src ) line )
+    ^ ( __tok_col orig file ( __tok_ordinal read file g_layout_col ) )
 }
 
 // A generic type argument's mangled word (`Rc__i64`, `opt_String`, `i64`)
@@ -2614,7 +2635,6 @@ unsafe @ agg_field_count i syms s ot → i {
 // kept (never freed) at those call sites — a borrow of this global
 // needs no freeing at all.
 : ~ s g_dyn_dtout ``
-: ~ s g_super_obligations ``  // one "<Sub> <impl_llvm> <nurl_type> <file> <line> <col> "
 //   record per impl block, verified after scan_fn_sigs once every impl across
 //   the program (incl. imports) is registered: a supertrait of an implemented
 //   trait must itself be implemented for that same type (T: Sub ⇒ T: Super).
@@ -5367,15 +5387,6 @@ unsafe @ note_unsafe_item s pos s what → v {
 // Set once a struct field is itself a wide vector: from then on every
 // function is looked at for indirect calls passing one (emit_hoisted).
 : ~ i g_wide_struct 0
-// __ty_has_wide's answers by type (`tyhw##<type>` in g_impl_name_syms:
-// no table of their own to allocate). A yes holds for good: a struct's body
-// only grows. A no holds while no field noted since was itself wide
-// (g_tyhw_gen counts those) — only such a field can make a type that did
-// not reach a wide vector reach one. Signatures repeat their types, and
-// __ty_has_wide_walk follows every struct a type names: in a module with wide
-// structs it ran for each type of each signature (AGORA-1066).
-: ~ i g_tyhw_gen 0
-
 // __ty_align's answers by LLVM type (`tyal##<type>` in g_impl_name_syms), kept only for a type whose every name
 // it could follow (g_tyalign_unknown stayed down): a struct noted later
 // cannot change one.
@@ -40554,6 +40565,16 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
     F
 }
 
+// `word` is the last word of `name`'s list, asked at the list's end and not
+// of the list.
+unsafe @ __sym_last_word i h s name s word → b {
+    : s v ( __sym_peek h name )
+    : i at - ( nurl_sym_len h name ) ( nurl_str_len word )
+    ? < at 0 { ^ F } {}
+    ? & > at 0 != 32 # i . # *u v - at 1 { ^ F } {}
+    ^ == 0 # i ( memcmp # s + # i v at word ( nurl_str_len word ) )
+}
+
 // The value of `name` as the table holds it, for a reader that is done
 // with it before the entry changes. nurl_sym_get hands out a value the
 // table grows in place (an accumulated list) as an interned copy of what it
@@ -43255,15 +43276,20 @@ unsafe @ seplist_rest s str → s {
 }
 
 // The arg_idx-th entry of a `;`-joined param-type-source list (empty when
-// out of range).
-@ __ptypes_nth s lst i idx → s {
-    // Own a copy so the cursor is TRACKED: `= cur ( seplist_rest cur )`
-    // on an untracked alias stored each fresh tail without freeing the
-    // previous one — one leak per hop, ~20k per self-compile.
-    : ~ s cur ( nurl_str_cat lst `` )
+// out of range). Found by a cursor: a copy of the rest per entry passed
+// made a call of n arguments cost O(n³) bytes, each argument asking for
+// its own.
+unsafe @ __ptypes_nth s lst i idx → s {
+    : i n ( nurl_str_len lst )
+    : ~ i p 0
     : ~ i k 0
-    ~ < k idx { = cur ( seplist_rest cur ) = k + k 1 }
-    ^ ( seplist_first cur )
+    ~ & < k idx < p n {
+        : i hit # i ( memchr # *u + # i lst p 59 - n p )
+        = p ? == hit 0 n + - hit # i lst 1
+        = k + k 1
+    }
+    : i hit ? < p n # i ( memchr # *u + # i lst p 59 - n p ) 0
+    ^ ( nurl_str_slice lst p - ? == hit 0 n - hit # i lst p )
 }
 
 @ __kw_key s fname s tag i idx → s {
@@ -110285,126 +110311,150 @@ unsafe @ __ha_is_ret s line → b {
 @ __note_struct_field s name s ft → v {
     : s ll ( nurl_llty ft )
     ( nurl_sym_append g_struct_ll name ( nurl_str_cat ll ` ; ` ) )
-    ? | >= ( nurl_str_find ll `<4 x i64>` ) 0 >= ( nurl_str_find ll `<8 x i64>` ) 0 { = g_wide_struct 1 } {}
-    // (a wide field can turn a cached no of __ty_has_wide into a yes)
-    ? != 0 g_wide_struct { ? ( __ty_has_wide_walk ll ) { = g_tyhw_gen + g_tyhw_gen 1 } {} } {}
     : s holder ( nurl_str_cat `%` name )
-    ? ( __ty_overaligned ll ) { ( __note_wide_name holder ) } { ( __note_wide_edges holder ll ) }
+    ? ( __has_wide_vec ll ) { = g_wide_struct 1 ( __wide_mark `widein##` holder ) } {}
+    ? ( __ty_overaligned ll ) { ( __wide_mark `wide16##` holder ) } {}
+    ( __note_wide_edges holder ll )
 }
 
-// `holder` holds what `ll` names: a struct noted later — declared after
-// it, or a generic instance made after — may turn out aligned above 16,
-// and then `holder` is too. So each `%T` in `ll` already listed lists
-// `holder` now, and each other one records `holder` among its containers
-// (`wcont##%T`), which __note_wide_name lists when it lists `%T`. A name
-// read through a pointer or a function type records an edge too: the list
-// only sends a function through the line pass, and __ty_overaligned decides
-// each access exactly (AGORA-1066).
+// ── Which named types carry a wide vector ─────────────────────────
+//
+// Two marks on a type's IR name (`%Name`), in g_impl_name_syms:
+//   `widein##%T` — a struct whose fields spell a v256 / v512, or name a
+//     struct that has the mark, behind any number of pointers
+//     (__ty_has_wide's question);
+//   `wide16##%T` — a type aligned above 16: a struct holding a v256 / v512
+//     by value, at any depth, or an option of one. `wide16##` alone is the
+//     list of them, space-separated: emit_hoisted looks for these names, and
+//     a function whose IR names none of them and spells no wide vector has
+//     no access to align (AGORA-1066).
+// A mark is never taken back: a type's body only grows.
+//
+// `holder` names what `ll` names: a struct noted later — declared after
+// it, or a generic instance made after — may turn out to carry a wide
+// vector, and then `holder` does too. So a `%T` in `ll` that has a mark
+// gives it to `holder` now, and one that may still get it records `holder`
+// among its containers (`wcont##%T`), which __wide_mark reads when it marks
+// `%T`. A name read through a pointer or a function type gives `wide16##`
+// too: that list only sends a function through the line pass, and
+// __ty_overaligned decides each access exactly (AGORA-1066).
+//
+// (Each edge is recorded and followed once. Walking a type's whole graph
+// per question instead cost a module with one v256 field a walk per struct
+// field and per type of a signature: O(n²) for n types, AGORA-1361.)
 @ __note_wide_edges s holder s ll → v {
     : ( Slice u ) lv ( slice_of_str ll )
     : i n ( slice_len [u] lv )
+    // (An option's name takes no `widein##`: it has no body of its own, and
+    // what it holds is asked through its layout.)
+    : b named ( __wide_has_body holder )
     : ~ i k 0
     ~ < k n {
         ? == ( slice_byte lv k ) 37 {
-            : ~ i e + k 1
-            : ~ b more T
-            ~ & more < e n {
-                : i c ( slice_byte lv e )
-                ? | | | | | & >= c 48 <= c 57 & >= c 65 <= c 90 & >= c 97 <= c 122 == c 95 == c 46 == c 36 { = e + e 1 } { = more F }
-            }
+            : i e ( __ll_name_end lv + k 1 )
             : s t ( nurl_str_slice ll k - e k )
-            ? >= ( nurl_str_find ( nurl_sym_get g_impl_name_syms `widenames##` ) ( nurl_str_cat t ` ` ) ) 0 {
-                ( __note_wide_name holder )
-            } {
+            : b has16 ( __wide_marked `wide16##` t )
+            : b hasin ( __wide_marked `widein##` t )
+            ? has16 { ( __wide_mark `wide16##` holder ) } {}
+            ? & hasin named { ( __wide_mark `widein##` holder ) } {}
+            // (The list grows in place, a word an edge: rebuilt and
+            // interned per holder it was O(n²) bytes for n structs with a
+            // String field, AGORA-1418. A struct's fields are noted one
+            // after another, so a second field of this type finds the
+            // holder at the list's end; a holder listed twice is only
+            // looked at twice.)
+            ? | ! has16 & named ! hasin {
                 : s ck ( nurl_str_cat `wcont##` t )
-                : s cs ( nurl_sym_get g_impl_name_syms ck )
-                ? < ( nurl_str_find cs ( nurl_str_cat holder ` ` ) ) 0 { ( nurl_sym_def g_impl_name_syms ck ( nurl_str_cat3 cs holder ` ` ) ) } {}
-            }
+                ? ! ( __sym_last_word g_impl_name_syms ck holder ) { ( nurl_sym_append_word g_impl_name_syms ck holder ) } {}
+            } {}
             = k e
         } { = k + k 1 }
     }
 }
 
-// `%Name` is aligned above 16: emit_hoisted looks for it from now on.
-// The named types aligned above 16 so far are listed, each as `%Name `,
-// under `widenames##` (a struct holding a v256 / v512 by value, at any
-// depth, or an option of one): a function whose IR names none of them and
-// spells no wide vector has no access to align (AGORA-1066).
-@ __note_wide_name s nm → v {
-    : s key ( nurl_str_cat nm ` ` )
-    : s all ( nurl_sym_get g_impl_name_syms `widenames##` )
-    ? >= ( nurl_str_find all key ) 0 { ^ } {}
-    ( nurl_sym_def g_impl_name_syms `widenames##` ( nurl_str_cat all key ) )
-    // …and every type noted so far as holding it (__note_wide_edges), at
-    // any depth: each is listed once, so the walk ends.
-    : ~ s rest ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `wcont##` nm ) )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i sp ( nurl_str_find rest ` ` )
-        ( __note_wide_name ( nurl_str_slice rest 0 sp ) )
-        = rest ( nurl_str_slice rest + sp 1 - - ( nurl_str_len rest ) sp 1 )
+// The end of the LLVM name whose first byte after its `%` is at `at`.
+@ __ll_name_end ( Slice u ) v i at → i {
+    : i n ( slice_len [u] v )
+    : ~ i e at
+    ~ & < e n ( __dce_ident_byte ( slice_byte v e ) ) { = e + e 1 }
+    ^ e
+}
+
+// Does the type `%Name` have fields of its own listed (g_struct_ll)?
+@ __wide_has_body s nm → b {
+    ^ != 0 ( nurl_sym_len g_struct_ll ( nurl_str_slice nm 1 - ( nurl_str_len nm ) 1 ) )
+}
+
+// (Most modules have no wide vector in a struct: no mark, and no lookup.)
+@ __wide_marked s tag s nm → b {
+    ? == 0 g_wide_struct { ^ F } {}
+    ^ != 0 ( nurl_sym_len2 g_impl_name_syms tag nm )
+}
+
+// `nm` takes the mark `tag`, and with it every type noted so far as naming
+// it (__note_wide_edges), at any depth: each once.
+@ __wide_mark s tag s nm → v {
+    ? != 0 ( nurl_sym_len2 g_impl_name_syms tag nm ) { ^ } {}
+    ( __wl_open )
+    ( __wide_mark1 tag nm )
+    : ~ i p 0
+    ~ < p ( nurl_sym_len g_wl_syms `l` ) {
+        : i e ( __word_end ( __sym_peek g_wl_syms `l` ) ( nurl_sym_len g_wl_syms `l` ) p )
+        : s held ( nurl_sym_get2 g_impl_name_syms `wcont##` ( __span_dup ( __sym_peek g_wl_syms `l` ) p e ) )
+        = p + e 1
+        : i held_n ( nurl_str_len held )
+        : ~ i held_p 0
+        ~ < held_p held_n {
+            : i held_e ( __word_end held held_n held_p )
+            : s h ( __span_dup held held_p held_e )
+            = held_p + held_e 1
+            ? & == 0 ( nurl_sym_len2 g_impl_name_syms tag h ) | ( seq tag `wide16##` ) ( __wide_has_body h ) { ( __wide_mark1 tag h ) } {}
+        }
     }
+    : s all ( __wl_close )
+    ? ( seq tag `wide16##` ) { ( nurl_sym_append_word g_impl_name_syms tag all ) } {}
+}
+
+@ __wide_mark1 s tag s nm → v {
+    ( nurl_sym_def g_impl_name_syms ( nurl_str_cat tag nm ) `1` )
+    ( __wl_add nm )
 }
 
 // Can function IR `f` access a type aligned above 16: does it spell a
-// wide vector, or name a type g_wide_names lists? (A name that only
+// wide vector, or name a type `wide16##` lists? (A name that only
 // prefixes another, or a pointer to one, says yes too: it only costs the
 // line-by-line pass.)
 @ __fn_names_wide s f → b {
     ? | >= ( nurl_str_find f `<4 x i64>` ) 0 >= ( nurl_str_find f `<8 x i64>` ) 0 { ^ T } {}
-    : ~ s rest ( nurl_sym_get g_impl_name_syms `widenames##` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i sp ( nurl_str_find rest ` ` )
-        ? >= ( nurl_str_find f ( nurl_str_slice rest 0 sp ) ) 0 { ^ T } {}
-        = rest ( nurl_str_slice rest + sp 1 - - ( nurl_str_len rest ) sp 1 )
+    : s names ( __sym_peek g_impl_name_syms `wide16##` )
+    : i names_n ( nurl_str_len names )
+    : ~ i names_p 0
+    ~ < names_p names_n {
+        : i names_e ( __word_end names names_n names_p )
+        ? >= ( nurl_str_find f ( __span_dup names names_p names_e ) ) 0 { ^ T } {}
+        = names_p + names_e 1
     }
     ^ F
 }
 
-@ __ty_has_wide s t → b {
-    : s key ( nurl_str_cat `tyhw##` t )
-    : s hit ( nurl_sym_get g_impl_name_syms key )
-    ? ( seq hit `T` ) { ^ T } {}
-    : s gen ( nurl_str_int g_tyhw_gen )
-    ? ( seq hit gen ) { ^ F } {}
-    : b r ( __ty_has_wide_walk t )
-    ( nurl_sym_def g_impl_name_syms key ? r `T` gen )
-    ^ r
-}
-
 // Does the LLVM type `t` carry a wide vector — a `<4 x i64>` (v256) or
 // `<8 x i64>` (v512) anywhere in it, an option or a tuple around one, or
-// a struct whose fields do (g_struct_ll, at any depth)? Such a
+// a struct whose fields do (`widein##`, at any depth)? Such a
 // value is passed and returned element by element, so it crosses a call
 // in the registers its vectors would. (A function type inside `t` — a
 // closure field — reads as one too: harmless, it only costs a spill.)
-unsafe @ __ty_has_wide_walk s t → b {
-    ? | >= ( nurl_str_find t `<4 x i64>` ) 0 >= ( nurl_str_find t `<8 x i64>` ) 0 { ^ T } {}
-    // (The struct bodies it names are followed as a worklist with the set
-    // of names already asked: a struct named through a pointer or a
-    // closure's signature may name itself, which a budget of sixteen levels
-    // ended — at the cost of every path to it again, fan^16 — agora #721.)
-    : ~ s work ( nurl_str_cat t `` )
-    : s stamp ( __seen_begin )
-    ~ != 0 ( nurl_str_len work ) {
-        : s cur ( __bar_first work ) = work ( __bar_rest work )
-        : i n ( strlen cur )
-        : *u p # *u cur
-        : ~ i k 0
-        ~ < k n {
-            ? == # i . p k 37 {
-                : ~ i e + k 1
-                ~ & < e n | ( __dce_ident_byte # i . p e ) == # i . p e 46 { = e + e 1 }
-                ? > e + k 1 {
-                    : s nm ( nurl_str_slice cur + k 1 - - e k 1 )
-                    ? ( __seen_add stamp ( nurl_str_cat `tw|` nm ) ) {
-                        : s body ( nurl_sym_get g_struct_ll nm )
-                        ? | >= ( nurl_str_find body `<4 x i64>` ) 0 >= ( nurl_str_find body `<8 x i64>` ) 0 { ^ T } {}
-                        ? > ( nurl_str_len body ) 0 { = work ? == 0 ( nurl_str_len work ) ( nurl_str_cat body `` ) ( nurl_str_cat3 work `|` body ) } {}
-                    } {}
-                } {}
-                = k e
-            } { = k + k 1 }
-        }
+@ __ty_has_wide s t → b {
+    ? ( __has_wide_vec t ) { ^ T } {}
+    ? == 0 g_wide_struct { ^ F } {}
+    : ( Slice u ) tv ( slice_of_str t )
+    : i n ( slice_len [u] tv )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte tv k ) 37 {
+            : i e ( __ll_name_end tv + k 1 )
+            ? ( __wide_marked `widein##` ( nurl_str_slice t k - e k ) ) { ^ T } {}
+            = k e
+        } { = k + k 1 }
     }
     ^ F
 }
@@ -116641,7 +116691,7 @@ unsafe @ __opt_err_mangle s e → s {
         // (an option of a wide vector is a type aligned above 16 by name:
         // __ty_overaligned looks for one from now on)
         ? ( __has_wide_vec ( nurl_llty ty ) ) { = g_wide_struct 1 } {}
-        ? ( __ty_overaligned ( nurl_llty ty ) ) { ( __note_wide_name sv ) } { ( __note_wide_edges sv ( nurl_llty ty ) ) } } {}
+        ? ( __ty_overaligned ( nurl_llty ty ) ) { ( __wide_mark `wide16##` sv ) } { ( __note_wide_edges sv ( nurl_llty ty ) ) } } {}
     ^ sv
 }
 
@@ -131947,12 +131997,13 @@ unsafe @ register_missing_defaults i lex s tname s impl_nurl s impl_llvm s impl_
                 ( nurl_str_cat3 `' and trait '` tname `' — bare-name dispatch cannot disambiguate` ) ) ) ) }
         }
     } {}
+    // …and the impls of each trait method, for a `dyn` call, which may
+    // reach any of them (__dyn_virtual_round). Listed when the pair is first
+    // registered: it is in no list before that (looking for it in the list
+    // was a search of the whole list per impl, AGORA-1417).
+    ? == 0 ( nurl_sym_len g_impl_trait_syms key ) { ( __park_append g_impl_trait_syms ( nurl_str_cat4 `implsof##` tname `##` mname ) impl_llvm ) } {}
     ( nurl_sym_def g_impl_trait_syms key tname )
     ( nurl_sym_def g_impl_pos_syms key pos )
-    // …and the impls of each trait method, for a `dyn` call, which may
-    // reach any of them (__dyn_virtual_round).
-    : s lk ( nurl_str_cat4 `implsof##` tname `##` mname )
-    ? ! ( nurl_sym_has_word g_impl_trait_syms lk impl_llvm ) { ( __park_append g_impl_trait_syms lk impl_llvm ) } {}
 }
 
 // A positive thread-safety marker widens what the compiler accepts: `% Send
@@ -132078,8 +132129,8 @@ unsafe @ scan_impl_decl i lex i syms → v {
         // `implsof##` row to find them by; __ts_walk_dyn, AGORA-248.)
         : s __tik ( nurl_str_cat3 tname `##` impl_llvm )
         ? == 0 ( nurl_sym_len g_trait_syms __tik ) {
-            : s __til ( nurl_sym_get2 g_trait_syms tname `__impls` )
-            ( nurl_sym_set g_trait_syms ( nurl_str_cat tname `__impls` ) ? == 0 ( nurl_str_len __til ) ( nurl_str_cat impl_llvm `` ) ( nurl_str_cat3 __til `|` impl_llvm ) )
+            : s __til ( nurl_str_cat tname `__impls` )
+            ( nurl_sym_append g_trait_syms __til ? == 0 ( nurl_sym_len g_trait_syms __til ) ( nurl_str_cat impl_llvm `` ) ( nurl_str_cat `|` impl_llvm ) )
         } {}
         ( nurl_sym_def g_trait_syms __tik `1` )
         ? ( seq tname `Frozen` ) { = g_frozen_impls 1 } {}
@@ -132091,12 +132142,8 @@ unsafe @ scan_impl_decl i lex i syms → v {
         : s spos ( nurl_str_cat4 ( nurl_lex_filename lex ) ` ` ( nurl_str_int impl_line )
         ( nurl_str_cat ` ` ( nurl_str_int impl_col ) ) )
         // Six space-separated fields per record (none contains a space):
-        // "<Sub> <impl_llvm> <nurl_type> <file> <line> <col> ".
-        = g_super_obligations ( nurl_str_cat g_super_obligations
-        ( nurl_str_cat tname ( nurl_str_cat ` `
-        ( nurl_str_cat impl_llvm ( nurl_str_cat ` `
-        ( nurl_str_cat impl_nurl ( nurl_str_cat ` `
-        ( nurl_str_cat spos ` ` ) ) ) ) ) ) ) )
+        // "<Sub> <impl_llvm> <nurl_type> <file> <line> <col>".
+        ( __park_append g_trait_pending `obligations` ( nurl_str_cat4 ( nurl_str_cat3 tname ` ` impl_llvm ) ` ` impl_nurl ( nurl_str_cat ` ` spos ) ) )
         ( expect lex TT_LBRACE )
         : ~ s provided ``
         : ~ b malformed F
@@ -132407,25 +132454,23 @@ unsafe @ __impl_sig_check i lex s tname s mname s impl_nurl s impl_llvm s ty s t
 // scan_fn_sigs has registered every impl in the program (the main file and all
 // `$`-imports), so it sees the full set of (trait, type) impls regardless of
 // declaration or import order. For each impl block parked in
-// g_super_obligations, look up its trait's supertraits and require each one to
+// g_trait_pending's `obligations`, look up its trait's supertraits and require each one to
 // be implemented for the SAME type — the static guarantee that backs `T: Sub ⇒
 // T: Super`, so a bound `[A: Sub]` may freely call any supertrait method on A
 // (dispatch resolves through the supertrait impl that this check proves exists).
 @ verify_super_obligations i syms → v {
-    : ~ s rest ( nurl_str_cat g_super_obligations `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s sub ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        : s llvm ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        : s nty ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        : s file ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        : i line ( nurl_str_to_int ( str_first_word rest ) )
-        = rest ( str_skip_word rest )
-        : i col ( nurl_str_to_int ( str_first_word rest ) )
-        = rest ( str_skip_word rest )
+    // (A cursor walk: a first/skip_word step copies the whole rest of the
+    // list, six times an impl.)
+    : s rest ( nurl_str_cat ( __sym_peek g_trait_pending `obligations` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : i rest_e1 ( __word_end rest rest_n rest_p ) : s sub ( __span_dup rest rest_p rest_e1 ) = rest_p + rest_e1 1
+        : i rest_e2 ( __word_end rest rest_n rest_p ) : s llvm ( __span_dup rest rest_p rest_e2 ) = rest_p + rest_e2 1
+        : i rest_e3 ( __word_end rest rest_n rest_p ) : s nty ( __span_dup rest rest_p rest_e3 ) = rest_p + rest_e3 1
+        : i rest_e4 ( __word_end rest rest_n rest_p ) : s file ( __span_dup rest rest_p rest_e4 ) = rest_p + rest_e4 1
+        : i rest_e5 ( __word_end rest rest_n rest_p ) : i line ( nurl_str_to_int ( __span_dup rest rest_p rest_e5 ) ) = rest_p + rest_e5 1
+        : i rest_e6 ( __word_end rest rest_n rest_p ) : i col ( nurl_str_to_int ( __span_dup rest rest_p rest_e6 ) ) = rest_p + rest_e6 1
         // Each supertrait of `sub` must be implemented for `llvm`.
         : ~ s sup_rest ( nurl_sym_get2 g_trait_syms sub `__supers` )
         ~ != 0 ( nurl_str_len sup_rest ) {
@@ -134245,13 +134290,13 @@ unsafe @ priv_resolve i lex i syms s fname → s {
 // definitions remain the responsibility of the normal declaration pass.
 @ record_type_layout i lex s name s kind → v {
     : s line ( nurl_str_int ( nurl_lex_line lex ) )
-    : s col ( nurl_str_int ( __tok_ordinal ( nurl_lex_line_text_at lex ( nurl_lex_line lex ) ) ( nurl_lex_filename lex ) ( nurl_lex_col lex ) ) )
+    : s col ( nurl_str_int ( nurl_lex_col lex ) )
     : s body ( collect_fn_body lex `type` )
     ? != 0 ( nurl_sym_len2 g_type_layouts name `__body` ) { ^ v } {}
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__body` ) body )
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__kind` ) kind )
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__line` ) line )
-    ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__ord` ) col )
+    ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__col` ) col )
     ( nurl_sym_def g_type_layouts ( nurl_str_cat name `__file` ) ( nurl_lex_filename lex ) )
     ( __park_append g_type_layouts `names` name )
 }
@@ -134266,7 +134311,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
         : s file ( nurl_sym_get2 g_type_layouts name `__file` )
         : i line ( nurl_str_to_int ( nurl_sym_get2 g_type_layouts name `__line` ) )
         = g_layout_line line
-        = g_layout_ord ( nurl_str_to_int ( nurl_sym_get2 g_type_layouts name `__ord` ) )
+        = g_layout_col ( nurl_str_to_int ( nurl_sym_get2 g_type_layouts name `__col` ) )
         : i lex ( nurl_lex_new_at body file line )
         ( expect lex TT_LBRACE )
         ? ( seq ( nurl_sym_get2 g_type_layouts name `__kind` ) `enum` ) {
