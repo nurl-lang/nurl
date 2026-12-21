@@ -34,12 +34,9 @@ diagnostics, policy and release engineering, not new language surface.
 ### Soundness
 
 - **Close the open soundness holes** — safe programs the compiler
-  accepts that use freed memory or leak: a Vec lent to a call and, in a
-  later argument, handed `inout` to a nested call that replaces it
-  (AGORA-1290); a store into an option field of a struct moved into a
-  mutable binding (AGORA-1219); a slice of slices, whose inner slices are
-  never dropped (AGORA-1204). Each is listed, with how to stay clear of
-  it, in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
+  accepts that use freed memory or leak: a slice of slices, whose inner
+  slices are never dropped (AGORA-1204). It is listed, with how to stay
+  clear of it, in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
 - **Reported leak without a minimal reproduction** — a struct built
   around a borrowed handle parameter, taken for lent by its caller, whose
   fresh buffers leak (AGORA-1221): find a minimal reproduction, then fix
@@ -56,11 +53,6 @@ diagnostics, policy and release engineering, not new language surface.
 
 ### Compiler correctness and diagnostics
 
-- **Source input** — a float literal with an empty exponent (`1.0e`,
-  `1.0e+`) reaches LLVM as invalid IR (AGORA-1382); the lexer reads a
-  source file up to its first NUL byte and ignores the rest without a
-  diagnostic (AGORA-1383); an unterminated backtick literal is reported
-  at the end of the file, not at its opening (AGORA-1384).
 - **No accepted program fails in clang** — type-aware fuzzing and a CI
   gate for the invariant that nothing nurlc accepts is rejected by
   clang or LLVM (AGORA-1379); the bugs found by probing the hosted MCP
@@ -161,8 +153,8 @@ diagnostics, policy and release engineering, not new language surface.
   known case is an open task tagged `precision`.
 - **Compile time and memory** — interned binding ids and statement IR
   without per-token concatenation (AGORA-365); strings that carry their
-  length (AGORA-1262); engine state per loop and per returning match arm
-  (AGORA-1357, AGORA-1358); wide-vector struct interning (AGORA-1361);
+  length (AGORA-1262); engine state per loop
+  (AGORA-1357); wide-vector struct interning (AGORA-1361);
   the cost of checking the JSON parser as safe code (AGORA-1370).
 
 ---
