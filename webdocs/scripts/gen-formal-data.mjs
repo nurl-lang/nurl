@@ -408,10 +408,11 @@ function parseLeanFile(phase, modName, filePath) {
   const decls = [];
   let pendingDoc = [];
   let inDoc = false;
+  let inComment = false;
   let currentDecl = null;
 
   const declRegex =
-    /^(?:noncomputable\s+|private\s+|protected\s+)*(theorem|lemma|def|abbrev|inductive|structure)\s+(«[^»]+»|[\p{L}\p{N}_][\p{L}\p{N}_'.]*)/u;
+    /^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+|private\s+|protected\s+)*(theorem|lemma|def|abbrev|inductive|structure)\s+(«[^»]+»|[\p{L}\p{N}_][\p{L}\p{N}_'.]*)/u;
 
   function flushDecl(endLineIdx) {
     if (!currentDecl) return;
@@ -502,6 +503,13 @@ function parseLeanFile(phase, modName, filePath) {
       continue;
     }
 
+    // Inside a plain or module comment (`/-`, `/-!`): its prose is not a
+    // declaration, even where a line starts with `theorem`.
+    if (inComment) {
+      if (line.includes('-/')) inComment = false;
+      continue;
+    }
+
     if (trimmed.startsWith('/--')) {
       flushDecl(i);
       pendingDoc = [line];
@@ -511,8 +519,16 @@ function parseLeanFile(phase, modName, filePath) {
       continue;
     }
 
+    if (trimmed.startsWith('/-')) {
+      if (trimmed.startsWith('/-!')) {
+        flushDecl(i);
+        pendingDoc = [];
+      }
+      if (!trimmed.slice(2).includes('-/')) inComment = true;
+      continue;
+    }
+
     if (
-      trimmed.startsWith('/-!') ||
       trimmed.startsWith('end A1') ||
       trimmed.startsWith('end A2') ||
       trimmed.startsWith('end A3') ||

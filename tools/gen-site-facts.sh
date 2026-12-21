@@ -25,8 +25,9 @@ registry_packages="${registry_packages:-$(previous_registry)}"
 registry_packages="${registry_packages:-0}"
 # The Lean proof in formal/: its seven libraries, each a root module and a
 # directory (formal/README.md). Theorems are counted as
-# webdocs/scripts/gen-formal-data.mjs counts them: a top-level `theorem` or
-# `lemma` declaration.
+# webdocs/scripts/gen-formal-data.mjs counts them: a line that starts a
+# `theorem` or `lemma` declaration, after any `@[…]` attributes and
+# modifiers, outside `/- … -/` comments.
 formal_libs=(A1 A2 A3 B C D F)
 formal_files=()
 for lib in "${formal_libs[@]}"; do
@@ -39,8 +40,13 @@ if ((${#formal_files[@]} == 0)); then
     exit 1
 fi
 formal_lines="$(comma "$(cat "${formal_files[@]}" | wc -l | tr -d ' ')")"
-formal_theorems="$(comma "$(cat "${formal_files[@]}" \
-    | grep -cE '^((noncomputable|private|protected)[[:space:]]+)*(theorem|lemma)[[:space:]]' || true)")"
+formal_theorems="$(comma "$(awk '
+    FNR == 1 { in_comment = 0 }
+    in_comment { if (index($0, "-/")) in_comment = 0; next }
+    { line = $0; sub(/^[[:space:]]+/, "", line) }
+    substr(line, 1, 2) == "/-" { if (!index(substr(line, 3), "-/")) in_comment = 1; next }
+    /^(@\[[^]]*\][[:space:]]*)*((noncomputable|private|protected)[[:space:]]+)*(theorem|lemma)[[:space:]]/ { n++ }
+    END { print n + 0 }' "${formal_files[@]}")")"
 formal_modules="${#formal_files[@]}"
 version="$(bash "$ROOT/tools/version.sh" | sed -E "s/-dirty$//")"
 commit="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
