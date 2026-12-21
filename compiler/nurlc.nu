@@ -58861,12 +58861,14 @@ unsafe @ mem_path_to_indices s path → s {
     // slot lost another element and the Vec dropped this one: agora #373.)
     : s vp ( nurl_sym_get2 syms name `__ptr` )
     ? == 0 ( nurl_str_len vp ) {
-        ( nurl_print `  call void @nurl_vec_slot_clear_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+        // (`zeroext` here as at the declaration: the runtime reads a `_Bool`
+        // byte, as clang writes a `bool` argument at the call too)
+        ( nurl_print `  call void @nurl_vec_slot_clear_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
         ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print zs ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print zs ) ( nurl_print `)\n` )
         ^ v
     } {}
     = g_use_slot_take 1
-    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
     ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print zs ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print zs ) ( nurl_print `, ptr ` ) ( nurl_print vp ) ( nurl_print `)\n` )
 }
 
@@ -58892,7 +58894,7 @@ unsafe @ mem_path_to_indices s path → s {
     ( nurl_print `  ` ) ( nurl_print vf ) ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `\n` )
     ( nurl_print `  store ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, ptr ` ) ( nurl_print vf ) ( nurl_print `\n` )
     = g_use_slot_take 1
-    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
     ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print es ) ( nurl_print `, i64 ` ) ( nurl_print fo ) ( nurl_print `, i64 ` ) ( nurl_print fs ) ( nurl_print `, ptr ` ) ( nurl_print vf ) ( nurl_print `)\n` )
 }
 
@@ -115640,6 +115642,11 @@ unsafe @ __ffi_param_count s pt → i {
     ( lint_note_def fname )
     ( nurl_lex_advance lex )
     : ~ s params_str ``
+    // The parameters as the `declare` line writes them: params_str with a
+    // `b` marked `zeroext`: a `b` is a C `bool`, whose byte the callee
+    // reads, and an i1 with no extension attribute defines only its bit 0
+    // (clang declares its own `bool` parameters the same way).
+    : ~ s __ff_dparams ``
     // `;`-joined LLVM param types, consulted by gen_call to coerce each
     // argument to its declared FFI parameter width. Native LLVM silently
     // tolerates a width-mismatched call arg (e.g. an i64 integer literal
@@ -115676,6 +115683,7 @@ unsafe @ __ffi_param_count s pt → i {
             ( nurl_sym_def syms ( nurl_str_cat fname `__variadic` ) `1` )
             ( nurl_sym_def syms ( nurl_str_cat fname `__variadic_fixed` ) ( nurl_str_int pct ) )
             = params_str ? == pct 0 `...` ( nurl_str_cat params_str `, ...` )
+            = __ff_dparams ? == pct 0 `...` ( nurl_str_cat __ff_dparams `, ...` )
             // Full param-type list incl. `...` — gen_call emits it as the
             // explicit callee function type (`call i32 (i8*, ...) @f`),
             // which LLVM requires for a correct variadic ABI.
@@ -115754,9 +115762,11 @@ unsafe @ __ffi_param_count s pt → i {
             // params_str is IR text (the `declare` line + variadic call
             // sigs) — lowered; ptypes keeps the raw internal types so
             // the call-site width coercion sees signedness.
+            : s __ff_dty ? ( seq ( nurl_llty lt ) `i1` ) `i1 zeroext` ( nurl_llty lt )
             ? == pct 0
-            { = params_str ( nurl_llty lt ) = ptypes lt }
+            { = params_str ( nurl_llty lt ) = ptypes lt = __ff_dparams __ff_dty }
             { = params_str ( nurl_str_cat params_str ( nurl_str_cat `, ` ( nurl_llty lt ) ) )
+                = __ff_dparams ( nurl_str_cat3 __ff_dparams `, ` __ff_dty )
                 = ptypes ( nurl_str_cat3 ptypes `;` lt ) }
             = pct + pct 1
         }
@@ -115876,9 +115886,12 @@ unsafe @ __ffi_param_count s pt → i {
     ? | | is_prelude_cfn already defined_in_nurl
     {}
     { ( nurl_sym_def syms emitkey `1` )
+        // (a `b` result stays a bare `i1`, which defines only bit 0, so the
+        // caller masks it: a C function returning `bool` need not extend it
+        // past its low byte — AAPCS64 leaves bits 8..31 unspecified)
         ( nurl_print `declare ` ) ( nurl_print ( nurl_llty ret_ty ) )
         ( nurl_print ` @` ) ( nurl_print fname )
-        ( nurl_print `(` ) ( nurl_print params_str ) ( nurl_print `)\n\n` )
+        ( nurl_print `(` ) ( nurl_print __ff_dparams ) ( nurl_print `)\n\n` )
     }
     // Non-variadic FFI arity: register the same `__arity` key
     // scan_fn_sigs writes for @-functions, so the existing call-site
@@ -118413,7 +118426,10 @@ unsafe @ __type_needs_drop s ty i syms → b {
     } {}
     ( emit_pending_zero_ifs )
     ( emit_pending_clones syms )
-    ? != 0 g_use_slot_take { ( nurl_print `declare void @nurl_vec_slot_take_if(i1, i8*, i64, i64, i64, i64, ptr)\n` ) } {}
+    // (`cond` is the runtime's `_Bool`: `zeroext` makes its byte 0 or 1;
+    // an i1 alone defines bit 0, and the runtime read garbage above it as
+    // a true condition and took a slot it was told to keep)
+    ? != 0 g_use_slot_take { ( nurl_print `declare void @nurl_vec_slot_take_if(i1 zeroext, i8*, i64, i64, i64, i64, ptr)\n` ) } {}
     ? != 0 & g_use_drop_range 1 { ( nurl_print `declare void @nurl_vec_drop_range(i8*, i64, i64, ptr, i64)\n` ) } {}
     ? != 0 & g_use_drop_range 2 { ( nurl_print `declare void @nurl_vec_drop_range_dtor(i8*, i64, i64, ptr, i64)\n` ) } {}
     ? != 0 & g_use_drop_range 8 { ( nurl_print `declare void @nurl_slice_drop_dtor(ptr, i64, ptr, i64)\n` ) } {}
@@ -129708,7 +129724,7 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( __emit_rt_decl syms `declare i64 @nurl_ret_owned_get() "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_ret_owned_set(i64) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64 @nurl_ret_hown_get()` )
-    ( __emit_rt_decl syms `declare void @nurl_vec_slot_clear_if(i1, i8*, i64, i64, i64, i64) "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare void @nurl_vec_slot_clear_if(i1 zeroext, i8*, i64, i64, i64, i64) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_ret_hown_set(i64)` )
     // Closure envs (docs/MEMORY.md §7.4): every owner releases one through
     // nurl_closure_drop (which also frees the envs of closures it

@@ -43,6 +43,39 @@ set "PREFIX=%NURL_HOME%"
 
 REM Capture paths before enabling expansion, then expand data only after parsing.
 setlocal EnableDelayedExpansion
+
+REM The same directory by identity, not by path text: a file made in the
+REM prefix (which an install writes to anyway) is looked for through the
+REM source tree, so a junction, a symlink or an 8.3 name cannot make the
+REM source tree look like another directory, and the source tree may be
+REM read-only.
+if exist "!PREFIX!\" (
+  set "PROBE=.nurl-install-probe-!RANDOM!!RANDOM!"
+  type nul > "!PREFIX!\!PROBE!" || ( echo ERROR: cannot write in !PREFIX! 1>&2 & exit /b 1 )
+  set "SAME=0"
+  if exist "!ROOT!\!PROBE!" set "SAME=1"
+  del /q "!PREFIX!\!PROBE!"
+  if "!SAME!"=="1" ( echo ERROR: NURL_HOME is this source tree - install to another directory 1>&2 & exit /b 1 )
+)
+
+REM The installer owns build\, stdlib\, docs\, zig\ and the driver in the
+REM prefix: an install replaces them, never overlays them (a file an earlier
+REM install left, such as a runtime.mingw.o this build did not produce, would
+REM otherwise be linked with this compiler), and --uninstall removes them. It
+REM does so only in a NURL prefix: one with the marker an install writes
+REM before it publishes anything (so an interrupted install is recognised on
+REM retry), or, from before the marker, the compiler beside its driver. In
+REM any other prefix these must not exist, so one no NURL install made is
+REM never removed.
+set "MARK=!PREFIX!\.nurl-toolchain"
+set "PRIOR=0"
+if exist "!MARK!" set "PRIOR=1"
+if exist "!PREFIX!\build\nurlc.exe" if exist "!PREFIX!\nurl.bat" set "PRIOR=1"
+if "!PRIOR!"=="0" for %%D in (build stdlib docs zig nurl.bat) do if exist "!PREFIX!\%%D" (
+  echo ERROR: !PREFIX!\%%D exists, but !PREFIX! holds no NURL install - choose an empty directory or an earlier NURL prefix 1>&2
+  exit /b 1
+)
+
 if /i "%~1"=="--uninstall" goto :uninstall
 
 REM ── Preconditions ─────────────────────────────────────────────
@@ -52,33 +85,49 @@ if not exist "!ROOT!\stdlib\runtime.o"  ( echo ERROR: stdlib\runtime.o missing -
 if not exist "!ROOT!\nurl.bat"          ( echo ERROR: nurl.bat missing 1>&2 & exit /b 1 )
 
 echo Installing NURL toolchain -^> !PREFIX!
-if not exist "!PREFIX!\bin"   mkdir "!PREFIX!\bin"
-if not exist "!PREFIX!\build" mkdir "!PREFIX!\build"
-if not exist "!PREFIX!\stdlib" mkdir "!PREFIX!\stdlib"
+REM One install into a prefix at a time: the lock is a directory, made
+REM atomically. The new tree is staged in a directory of this run's own,
+REM beside the installed one, and swapped in by rename once every copy has
+REM succeeded. A failed copy leaves the installed toolchain as it was; a
+REM failed swap is rolled back. (An install killed during the swap leaves the
+REM earlier entries in a .install-old.* directory; the marker lets the next
+REM run proceed.)
+if not exist "!PREFIX!\" mkdir "!PREFIX!" || exit /b 1
+set "LOCK=!PREFIX!\.install-lock"
+mkdir "!LOCK!" 2>nul || ( echo ERROR: another install into !PREFIX! is running - or one stopped: remove !LOCK! if none is 1>&2 & exit /b 1 )
+set "STAGE="
+set "RETIRED="
+set "PUBLISHED="
+set "SCRATCH=.install-new"
+call :mkscratch || goto :stage_failed
+set "STAGE=!SCRATCH_DIR!"
+if not exist "!PREFIX!\bin" mkdir "!PREFIX!\bin" || goto :stage_failed
+mkdir "!STAGE!\build" || goto :stage_failed
+mkdir "!STAGE!\stdlib" || goto :stage_failed
 
 REM Compiler + package manager.
-copy /y "!ROOT!\build\nurlc.exe"   "!PREFIX!\build\nurlc.exe"   >nul
-copy /y "!ROOT!\build\nurlpkg.exe" "!PREFIX!\build\nurlpkg.exe" >nul
+copy /y "!ROOT!\build\nurlc.exe"   "!STAGE!\build\nurlc.exe"   >nul || goto :stage_failed
+copy /y "!ROOT!\build\nurlpkg.exe" "!STAGE!\build\nurlpkg.exe" >nul || goto :stage_failed
 
 REM Formatter (best-effort: installed when present; without it nurlfmt and the
 REM nurl-mcp nurl_fmt tool are unavailable).
 set "HAVE_NURLFMT=0"
 if exist "!ROOT!\build\nurlfmt.exe" (
-  copy /y "!ROOT!\build\nurlfmt.exe" "!PREFIX!\build\nurlfmt.exe" >nul
+  copy /y "!ROOT!\build\nurlfmt.exe" "!STAGE!\build\nurlfmt.exe" >nul || goto :stage_failed
   set "HAVE_NURLFMT=1"
 ) else (
   echo Note: build\nurlfmt.exe absent - skipping ^(run build.bat to build it^).
 )
 
 REM Stdlib tree (incl. runtime.o, runtime.<feature> link sentinels, canvas.o).
-xcopy /e /i /y /q "!ROOT!\stdlib" "!PREFIX!\stdlib" >nul
+xcopy /e /i /y /q "!ROOT!\stdlib" "!STAGE!\stdlib" >nul || goto :stage_failed
 
 REM Documentation tree - what the nurl-mcp nurl_docs tool serves
 REM (!NURL_STDLIB!\docs, i.e. right here). Text only, a few hundred KB.
-xcopy /e /i /y /q "!ROOT!\docs" "!PREFIX!\docs" >nul
+xcopy /e /i /y /q "!ROOT!\docs" "!STAGE!\docs" >nul || goto :stage_failed
 REM ...and the mechanized proof's prose + probe table (nurl_docs formal/).
-if not exist "!PREFIX!\docs\formal\corpus" mkdir "!PREFIX!\docs\formal\corpus"
-copy /y "!ROOT!\formal\*.md" "!PREFIX!\docs\formal\" >nul
+if not exist "!STAGE!\docs\formal\corpus" mkdir "!STAGE!\docs\formal\corpus"
+copy /y "!ROOT!\formal\*.md" "!STAGE!\docs\formal\" >nul || goto :stage_failed
 REM The probe table is generated from the probes, not committed (Agora #307).
 REM tools\fuzz\holes\map.sh writes it, through Git for Windows' bash. A
 REM checkout where it was already written (build.sh, map.sh) ships that one.
@@ -86,25 +135,11 @@ set "NURL_MAPSH_BASH="
 if exist "%ProgramFiles%\Git\bin\bash.exe" set "NURL_MAPSH_BASH=%ProgramFiles%\Git\bin\bash.exe"
 if not defined NURL_MAPSH_BASH for /f "delims=" %%b in ('where bash 2^>nul') do if not defined NURL_MAPSH_BASH set "NURL_MAPSH_BASH=%%b"
 if defined NURL_MAPSH_BASH (
-  "!NURL_MAPSH_BASH!" "!ROOT!/tools/fuzz/holes/map.sh" --write "!PREFIX!/docs/formal/corpus/map.tsv" || exit /b 1
+  "!NURL_MAPSH_BASH!" "!ROOT!/tools/fuzz/holes/map.sh" --write "!STAGE!/docs/formal/corpus/map.tsv" || goto :stage_failed
 ) else if exist "!ROOT!\formal\corpus\map.tsv" (
-  copy /y "!ROOT!\formal\corpus\map.tsv" "!PREFIX!\docs\formal\corpus\" >nul
+  copy /y "!ROOT!\formal\corpus\map.tsv" "!STAGE!\docs\formal\corpus\" >nul || goto :stage_failed
 ) else (
   echo Note: no bash and no formal\corpus\map.tsv - docs\formal ships without the probe table ^(tools\fuzz\holes\map.sh makes it^).
-)
-
-REM Build driver (resolves build\nurlc.exe + stdlib\runtime.o relative to itself).
-copy /y "!ROOT!\nurl.bat" "!PREFIX!\nurl.bat" >nul
-
-REM -- Bundled installer - this is what `nurl upgrade` runs ------
-REM Shipping it means an in-place upgrade executes the script that came
-REM WITH the toolchain you already trust, instead of downloading one and
-REM piping it to a shell. Mirrors install-toolchain.sh.
-if not exist "!PREFIX!\libexec" mkdir "!PREFIX!\libexec"
-if exist "!ROOT!\tools\get-nurl.ps1" (
-  copy /y "!ROOT!\tools\get-nurl.ps1" "!PREFIX!\libexec\get-nurl.ps1" >nul
-) else (
-  echo Note: tools\get-nurl.ps1 absent - "nurl upgrade" will not be available.
 )
 
 REM ── Bundled zig backend (optional but recommended) ─────────────
@@ -117,11 +152,45 @@ set "ZIG_SRC=!NURL_BUNDLE_ZIG!"
 if not defined ZIG_SRC set "ZIG_SRC=!ROOT!\vendor\zig"
 if exist "!ZIG_SRC!\zig.exe" (
   echo Bundling zig backend from !ZIG_SRC!
-  if exist "!PREFIX!\zig" rmdir /s /q "!PREFIX!\zig"
-  xcopy /e /i /y /q "!ZIG_SRC!" "!PREFIX!\zig" >nul
+  xcopy /e /i /y /q "!ZIG_SRC!" "!STAGE!\zig" >nul || goto :stage_failed
 ) else (
   echo Note: no bundled zig ^(!ZIG_SRC!\zig.exe absent^) - wasm builds will fetch zig on first use.
+  REM (an earlier install's zig is retired below with the rest: it would
+  REM pair with a runtime this build did not make)
 )
+
+REM Build driver (resolves build\nurlc.exe + stdlib\runtime.o relative to itself).
+copy /y "!ROOT!\nurl.bat" "!STAGE!\nurl.bat" >nul || goto :stage_failed
+
+REM Swap: mark the prefix as a NURL one, then retire each owned entry and
+REM rename the staged one into place.
+type nul > "!MARK!" || goto :stage_failed
+set "SCRATCH=.install-old"
+call :mkscratch || goto :stage_failed
+set "RETIRED=!SCRATCH_DIR!"
+for %%D in (build stdlib docs zig nurl.bat) do (
+  if exist "!PREFIX!\%%D" move "!PREFIX!\%%D" "!RETIRED!\%%D" >nul || goto :swap_failed
+  if exist "!STAGE!\%%D" (
+    move "!STAGE!\%%D" "!PREFIX!\%%D" >nul || goto :swap_failed
+    set "PUBLISHED=!PUBLISHED! %%D"
+  )
+)
+set "RT_BASE=!RETIRED!" & call :rmowned
+set "RT_BASE=!STAGE!" & call :rmowned
+
+REM -- Bundled installer - this is what `nurl upgrade` runs ------
+REM (Written after the swap, into libexec\, which the installer does not
+REM own: other files there are kept.)
+REM Shipping it means an in-place upgrade executes the script that came
+REM WITH the toolchain you already trust, instead of downloading one and
+REM piping it to a shell. Mirrors install-toolchain.sh.
+if not exist "!PREFIX!\libexec" mkdir "!PREFIX!\libexec"
+if exist "!ROOT!\tools\get-nurl.ps1" (
+  copy /y "!ROOT!\tools\get-nurl.ps1" "!PREFIX!\libexec\get-nurl.ps1" >nul
+) else (
+  echo Note: tools\get-nurl.ps1 absent - "nurl upgrade" will not be available.
+)
+
 
 REM ── PATH shims (RELOCATABLE) ──────────────────────────────────
 REM Each shim resolves the prefix from its OWN location (%%~dp0..) at
@@ -187,6 +256,60 @@ echo     setx PATH "!PREFIX!\bin;%%PATH%%"
 echo.
 echo Then, from anywhere:
 echo     nurlpkg install nq
+rmdir "!LOCK!" 2>nul
+exit /b 0
+
+:stage_failed
+echo ERROR: copying the new toolchain into !STAGE! failed - the installed toolchain is unchanged 1>&2
+if defined STAGE ( set "RT_BASE=!STAGE!" & call :rmowned )
+rmdir "!LOCK!" 2>nul
+exit /b 1
+
+:swap_failed
+REM Undo the swap: remove what it published, put back what it retired.
+REM Kept: the retired entries, if putting one back fails.
+set "RB_OK=1"
+for %%D in (!PUBLISHED!) do (
+  if exist "!PREFIX!\%%D\" ( rmdir /s /q "!PREFIX!\%%D" ) else ( del /q "!PREFIX!\%%D" )
+  if exist "!PREFIX!\%%D" set "RB_OK=0"
+)
+for %%D in (build stdlib docs zig nurl.bat) do if exist "!RETIRED!\%%D" (
+  move "!RETIRED!\%%D" "!PREFIX!\%%D" >nul || set "RB_OK=0"
+)
+if "!RB_OK!"=="1" (
+  set "RT_BASE=!RETIRED!" & call :rmowned
+  echo ERROR: the swap failed and was rolled back - the installed toolchain is unchanged 1>&2
+) else (
+  echo ERROR: the swap failed and could not be rolled back - the earlier toolchain's entries are in !RETIRED! 1>&2
+)
+set "RT_BASE=!STAGE!" & call :rmowned
+rmdir "!LOCK!" 2>nul
+exit /b 1
+
+REM A new scratch directory of this run's own in the prefix, named
+REM !SCRATCH!.<random>: mkdir fails on a name that exists, so a directory
+REM someone else made is never taken over. Sets SCRATCH_DIR.
+:mkscratch
+for /l %%N in (1,1,20) do (
+  set "SCRATCH_DIR=!PREFIX!\!SCRATCH!.!RANDOM!!RANDOM!"
+  mkdir "!SCRATCH_DIR!" 2>nul && exit /b 0
+)
+echo ERROR: cannot make a scratch directory in !PREFIX! 1>&2
+exit /b 1
+
+REM Remove the staging or retired directory named by RT_BASE. The path is
+REM read from the variable, never passed through call, which would expand a
+REM percent sign in it a second time. An owned directory in it that is a
+REM junction or a directory symlink is removed itself (rmdir without /s),
+REM never the tree it points at.
+:rmowned
+if not exist "!RT_BASE!\" exit /b 0
+for %%D in (build stdlib docs zig nurl.bat) do (
+  set "RT_ATTR="
+  for %%P in ("!RT_BASE!\%%D") do set "RT_ATTR=%%~aP"
+  if defined RT_ATTR if not "!RT_ATTR:l=!"=="!RT_ATTR!" rmdir "!RT_BASE!\%%D"
+)
+rmdir /s /q "!RT_BASE!"
 exit /b 0
 
 :uninstall
@@ -197,5 +320,6 @@ if exist "!PREFIX!\docs"     rmdir /s /q "!PREFIX!\docs"
 if exist "!PREFIX!\zig"      rmdir /s /q "!PREFIX!\zig"
 if exist "!PREFIX!\nurl.bat" del /q "!PREFIX!\nurl.bat"
 if exist "!PREFIX!\env.bat"  del /q "!PREFIX!\env.bat"
+if exist "!MARK!"            del /q "!MARK!"
 echo Removed NURL toolchain from !PREFIX!
 exit /b 0

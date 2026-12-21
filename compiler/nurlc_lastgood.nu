@@ -34,6 +34,8 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 // (a builder's tables set aside without a copy: __ct_push_tables)
 $ `stdlib/core/mem.nu`
+// (a source read whole, a NUL byte in it refused: compiler_read_source)
+$ `stdlib/std/source.nu`
 
 : i TT_EOF 0
 : i TT_IDENT 1
@@ -41094,6 +41096,11 @@ unsafe @ __lex_one i lex i base → v {
                     = scan + scan 1
                 }
             }
+            ? >= scan len {
+                : ~ i ls pos
+                ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                ( die_pos lex line + - pos ls 1 `unterminated string — this backtick opens a string that no backtick closes before the end of the file. Close it with a backtick (a backtick inside a string ends it).` )
+            } {}
             : i raw_len - scan str_open
             : s buf # s ( nurl_alloc + raw_len 1 )
             : *u bp # *u buf
@@ -41131,52 +41138,8 @@ unsafe @ __lex_one i lex i base → v {
             }
             = . bp blen # u 0
             = line scan_line
-            = pos ? < scan len + scan 1 scan  // skip closing ` if present
+            = pos + scan 1  // skip the closing `
             ( __tok_write lex base TT_STR buf 0 line start )
-            = done T
-        } {}
-    } {}
-
-    // ── Negative integer / float literal: '-' immediately followed
-    //    by a digit. The unary-minus binary operator is written with
-    //    whitespace (`- a b`); a tight `-5` is a single token.
-    ? ! done {
-        ? & == & # i . src pos 255 45
-        & < + pos 1 len
-        ( __lx_is_digit & # i . src + pos 1 255 ) {
-            : i lit_start pos
-            = pos + pos 1  // consume '-'
-            ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
-            : ~ b is_float F
-            ? & & < + pos 1 len
-            == & # i . src pos 255 46
-            ( __lx_is_digit & # i . src + pos 1 255 ) {
-                = is_float T
-                = pos + pos 1
-                ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
-                ? & < pos len
-                | == & # i . src pos 255 101
-                == & # i . src pos 255 69 {
-                    = pos + pos 1
-                    ? & < pos len
-                    | == & # i . src pos 255 43
-                    == & # i . src pos 255 45 {
-                        = pos + pos 1
-                    } {}
-                    ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
-                } {}
-            } {}
-            // Materialise the literal text as an owned string.
-            : i n - pos lit_start
-            : s sv # s ( nurl_alloc + n 1 )
-            ( memcpy sv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit_start n )
-            : *u svp # *u sv
-            = . svp n # u 0
-            ? is_float {
-                ( __tok_write lex base TT_FLOAT sv 0 line start )
-            } {
-                ( __tok_write lex base TT_INT sv ( nurl_lex_parse_int_wrap sv ) line start )
-            }
             = done T
         } {}
     } {}
@@ -41196,7 +41159,11 @@ unsafe @ __lex_one i lex i base → v {
                 = hacc + * hacc 16 ( __lx_hex_val & # i . src pos 255 )
                 = pos + pos 1
             }
-            ? == pos hdig0 { ( die lex `malformed hex literal — '0x' must be followed by at least one hex digit (0-9, a-f, A-F). E.g. '0xFF', '0x1a2b'.` ) } {}
+            ? == pos hdig0 {
+                : ~ i ls lit0
+                ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                ( die_pos lex line + - lit0 ls 1 `malformed hex literal — '0x' must be followed by at least one hex digit (0-9, a-f, A-F). E.g. '0xFF', '0x1a2b'.` )
+            } {}
             : i hn - pos lit0
             : s hsv # s ( nurl_alloc + hn 1 )
             ( memcpy hsv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit0 hn )
@@ -41214,7 +41181,11 @@ unsafe @ __lex_one i lex i base → v {
                 = bacc + * bacc 2 - & # i . src pos 255 48
                 = pos + pos 1
             }
-            ? == pos bdig0 { ( die lex `malformed binary literal — '0b' must be followed by at least one 0 or 1. E.g. '0b1011'.` ) } {}
+            ? == pos bdig0 {
+                : ~ i ls lit0
+                ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                ( die_pos lex line + - lit0 ls 1 `malformed binary literal — '0b' must be followed by at least one 0 or 1. E.g. '0b1011'.` )
+            } {}
             : i bn - pos lit0
             : s bsv # s ( nurl_alloc + bn 1 )
             ( memcpy bsv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit0 bn )
@@ -41225,10 +41196,15 @@ unsafe @ __lex_one i lex i base → v {
         } {}
     } {}
 
-    // ── Plain integer or float literal ──
+    // ── Integer or float literal, negative when '-' is immediately
+    //    followed by a digit. The unary-minus binary operator is
+    //    written with whitespace (`- a b`); a tight `-5` is one token.
+    //    (After the hex path: `-0x1` is `-0` and then `x1`.)
     ? ! done {
-        ? ( __lx_is_digit & # i . src pos 255 ) {
+        : b neg & & == & # i . src pos 255 45 < + pos 1 len ( __lx_is_digit & # i . src + pos 1 255 )
+        ? | neg ( __lx_is_digit & # i . src pos 255 ) {
             : i lit_start pos
+            ? neg { = pos + pos 1 } {}
             ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
             : ~ b is_float F
             ? & & < + pos 1 len
@@ -41246,7 +41222,13 @@ unsafe @ __lex_one i lex i base → v {
                     == & # i . src pos 255 45 {
                         = pos + pos 1
                     } {}
+                    : i exp0 pos
                     ~ & < pos len ( __lx_is_digit & # i . src pos 255 ) { = pos + pos 1 }
+                    ? == pos exp0 {
+                        : ~ i ls lit_start
+                        ~ & > ls 0 != 10 & 255 # i . src - ls 1 { = ls - ls 1 }
+                        ( die_pos lex line + - lit_start ls 1 ( nurl_str_cat3 `malformed float literal '` ( nurl_str_slice # s src lit_start - pos lit_start ) `' — the exponent after 'e' needs at least one digit (a sign before it is optional). E.g. '1.0e3', '2.5e-4'; or drop the 'e'.` ) )
+                    } {}
                 } {}
             } {}
             : i n - pos lit_start
@@ -56254,7 +56236,7 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
 // A line is found and moved whole (memchr, nurl_memmove), not byte by
 // byte: this runs over every source a compile reads.
 // Why `unsafe`, and sound: it reads and writes the bytes of `src`, a
-// buffer nurl_read_file allocated and handed over (__ret_owned), only at
+// buffer nurl_read_source allocated and handed over (__ret_owned), only at
 // offsets below its length, and the text only shrinks — the write offset
 // never passes the read offset — before the terminator is written at it.
 unsafe @ __src_drop_comment_lines s src → v {
@@ -58853,12 +58835,14 @@ unsafe @ mem_path_to_indices s path → s {
     // slot lost another element and the Vec dropped this one: agora #373.)
     : s vp ( nurl_sym_get2 syms name `__ptr` )
     ? == 0 ( nurl_str_len vp ) {
-        ( nurl_print `  call void @nurl_vec_slot_clear_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+        // (`zeroext` here as at the declaration: the runtime reads a `_Bool`
+        // byte, as clang writes a `bool` argument at the call too)
+        ( nurl_print `  call void @nurl_vec_slot_clear_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
         ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print zs ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print zs ) ( nurl_print `)\n` )
         ^ v
     } {}
     = g_use_slot_take 1
-    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
     ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print zs ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print zs ) ( nurl_print `, ptr ` ) ( nurl_print vp ) ( nurl_print `)\n` )
 }
 
@@ -58884,7 +58868,7 @@ unsafe @ mem_path_to_indices s path → s {
     ( nurl_print `  ` ) ( nurl_print vf ) ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `\n` )
     ( nurl_print `  store ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, ptr ` ) ( nurl_print vf ) ( nurl_print `\n` )
     = g_use_slot_take 1
-    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
+    ( nurl_print `  call void @nurl_vec_slot_take_if(i1 zeroext ` ) ( nurl_print cv ) ( nurl_print `, i8* ` ) ( nurl_print c )
     ( nurl_print `, i64 ` ) ( nurl_print idx ) ( nurl_print `, i64 ` ) ( nurl_print es ) ( nurl_print `, i64 ` ) ( nurl_print fo ) ( nurl_print `, i64 ` ) ( nurl_print fs ) ( nurl_print `, ptr ` ) ( nurl_print vf ) ( nurl_print `)\n` )
 }
 
@@ -115632,6 +115616,11 @@ unsafe @ __ffi_param_count s pt → i {
     ( lint_note_def fname )
     ( nurl_lex_advance lex )
     : ~ s params_str ``
+    // The parameters as the `declare` line writes them: params_str with a
+    // `b` marked `zeroext`: a `b` is a C `bool`, whose byte the callee
+    // reads, and an i1 with no extension attribute defines only its bit 0
+    // (clang declares its own `bool` parameters the same way).
+    : ~ s __ff_dparams ``
     // `;`-joined LLVM param types, consulted by gen_call to coerce each
     // argument to its declared FFI parameter width. Native LLVM silently
     // tolerates a width-mismatched call arg (e.g. an i64 integer literal
@@ -115668,6 +115657,7 @@ unsafe @ __ffi_param_count s pt → i {
             ( nurl_sym_def syms ( nurl_str_cat fname `__variadic` ) `1` )
             ( nurl_sym_def syms ( nurl_str_cat fname `__variadic_fixed` ) ( nurl_str_int pct ) )
             = params_str ? == pct 0 `...` ( nurl_str_cat params_str `, ...` )
+            = __ff_dparams ? == pct 0 `...` ( nurl_str_cat __ff_dparams `, ...` )
             // Full param-type list incl. `...` — gen_call emits it as the
             // explicit callee function type (`call i32 (i8*, ...) @f`),
             // which LLVM requires for a correct variadic ABI.
@@ -115746,9 +115736,11 @@ unsafe @ __ffi_param_count s pt → i {
             // params_str is IR text (the `declare` line + variadic call
             // sigs) — lowered; ptypes keeps the raw internal types so
             // the call-site width coercion sees signedness.
+            : s __ff_dty ? ( seq ( nurl_llty lt ) `i1` ) `i1 zeroext` ( nurl_llty lt )
             ? == pct 0
-            { = params_str ( nurl_llty lt ) = ptypes lt }
+            { = params_str ( nurl_llty lt ) = ptypes lt = __ff_dparams __ff_dty }
             { = params_str ( nurl_str_cat params_str ( nurl_str_cat `, ` ( nurl_llty lt ) ) )
+                = __ff_dparams ( nurl_str_cat3 __ff_dparams `, ` __ff_dty )
                 = ptypes ( nurl_str_cat3 ptypes `;` lt ) }
             = pct + pct 1
         }
@@ -115868,9 +115860,12 @@ unsafe @ __ffi_param_count s pt → i {
     ? | | is_prelude_cfn already defined_in_nurl
     {}
     { ( nurl_sym_def syms emitkey `1` )
+        // (a `b` result stays a bare `i1`, which defines only bit 0, so the
+        // caller masks it: a C function returning `bool` need not extend it
+        // past its low byte — AAPCS64 leaves bits 8..31 unspecified)
         ( nurl_print `declare ` ) ( nurl_print ( nurl_llty ret_ty ) )
         ( nurl_print ` @` ) ( nurl_print fname )
-        ( nurl_print `(` ) ( nurl_print params_str ) ( nurl_print `)\n\n` )
+        ( nurl_print `(` ) ( nurl_print __ff_dparams ) ( nurl_print `)\n\n` )
     }
     // Non-variadic FFI arity: register the same `__arity` key
     // scan_fn_sigs writes for @-functions, so the existing call-site
@@ -118405,7 +118400,10 @@ unsafe @ __type_needs_drop s ty i syms → b {
     } {}
     ( emit_pending_zero_ifs )
     ( emit_pending_clones syms )
-    ? != 0 g_use_slot_take { ( nurl_print `declare void @nurl_vec_slot_take_if(i1, i8*, i64, i64, i64, i64, ptr)\n` ) } {}
+    // (`cond` is the runtime's `_Bool`: `zeroext` makes its byte 0 or 1;
+    // an i1 alone defines bit 0, and the runtime read garbage above it as
+    // a true condition and took a slot it was told to keep)
+    ? != 0 g_use_slot_take { ( nurl_print `declare void @nurl_vec_slot_take_if(i1 zeroext, i8*, i64, i64, i64, i64, ptr)\n` ) } {}
     ? != 0 & g_use_drop_range 1 { ( nurl_print `declare void @nurl_vec_drop_range(i8*, i64, i64, ptr, i64)\n` ) } {}
     ? != 0 & g_use_drop_range 2 { ( nurl_print `declare void @nurl_vec_drop_range_dtor(i8*, i64, i64, ptr, i64)\n` ) } {}
     ? != 0 & g_use_drop_range 8 { ( nurl_print `declare void @nurl_slice_drop_dtor(ptr, i64, ptr, i64)\n` ) } {}
@@ -129700,7 +129698,7 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( __emit_rt_decl syms `declare i64 @nurl_ret_owned_get() "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_ret_owned_set(i64) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64 @nurl_ret_hown_get()` )
-    ( __emit_rt_decl syms `declare void @nurl_vec_slot_clear_if(i1, i8*, i64, i64, i64, i64) "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare void @nurl_vec_slot_clear_if(i1 zeroext, i8*, i64, i64, i64, i64) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_ret_hown_set(i64)` )
     // Closure envs (docs/MEMORY.md §7.4): every owner releases one through
     // nurl_closure_drop (which also frees the envs of closures it
@@ -134257,10 +134255,6 @@ unsafe @ priv_resolve i lex i syms s fname → s {
 // caches it): no strlen. Bootstrap declaration, like the one above.
 & `c` @ nurl_strdup_n s x i n → s
 
-// Bootstrap declaration: the prior compiler's preamble does not know this
-// runtime entry yet. Current preamble emission deduplicates the declaration.
-& `c` @ nurl_read_stdin → s
-
 // Decompose the closure into (fn, env) and run it under lean recovery
 // (above): a sanitized compiler still reclaims compiler-owned temporaries
 // before skipping their frames, and the enclosing compilation still
@@ -134825,7 +134819,7 @@ unsafe @ __dce_index i mlen → i {
     : s key ( __canon_import_key path )
     : s seen_key ( nurl_str_cat `seen:` key )
     ? == 0 ( nurl_sym_len t seen_key ) {
-        : s source ( nurl_read_file path )
+        : s source ( nurl_read_source path )
         ? & != g_list_sources 0 != # i source 0 { ( __list_source ( bck_core_file_name path ) source ) } {}
         // The snapshot is kept for the whole compile, and whole-line
         // comments are a large part of a library file (39-61 % of the
@@ -142366,7 +142360,7 @@ unsafe @ main → i {
         ( nurl_eprintln ( nurl_str_cat3 `nurlc: error: cannot open '` path `' — no such file` ) ) ^ 1
     } {}
     ? != g_lint 0 { ( lint_init path ) } {}
-    ? stdin_source { ( __source_overlay path ( nurl_read_stdin ) ) } {}
+    ? stdin_source { ( __source_overlay path ( nurl_read_source_stdin path ) ) } {}
     : s src ( compiler_read_source path )
     : s marker ( nurl_str_cat `@@nurl-disable` `-autodrop-strings@@` )
     ? >= ( nurl_str_find src marker ) 0
