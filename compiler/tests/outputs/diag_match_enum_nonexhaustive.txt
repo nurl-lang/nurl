@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_match_enum_nonexhaustive.nu:10:1: error: non-exhaustive match on enum 'Color' — no arm covers variant 'Green'. Every variant must be handled, or add a wildcard arm '_ → body' to absorb the rest.
+}
+^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

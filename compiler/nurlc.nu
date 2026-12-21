@@ -52388,7 +52388,8 @@ unsafe @ gen_match i lex i syms i cg → s {
     : ~ s fallback_pred ``
 
     // Exhaustive match tracking
-    : ~ s seen_variants ``
+    // (the variants the arms cover: a word set, word_key)
+    : i seen_set ( im_new )
     : ~ i has_wildcard 0
 
     // Borrow checker (Phase 0d): open the match — the `match` row
@@ -52679,7 +52680,7 @@ unsafe @ gen_match i lex i syms i cg → s {
                         { : s __mp_en ( nurl_str_slice match_type 1 - ( nurl_str_len match_type ) 1 )
                             : s __mp_vl ( nurl_sym_get2 syms __mp_en `__variants` )
                             ? & != 0 ( nurl_str_len __mp_vl )
-                            ! ( str_contains_word __mp_vl pattern_name )
+                            ! ( sym_list_has syms __mp_en `__variants` __mp_vl pattern_name )
                             { ( die_pos lex pat_line pat_col ( nurl_str_cat4
                                 ( nurl_str_cat3 `'` pattern_name `' is not a variant of enum '` )
                                 ( nurl_str_cat3 __mp_en `'. Its variants are: ` __mp_vl )
@@ -52691,17 +52692,13 @@ unsafe @ gen_match i lex i syms i cg → s {
                     // Named variant.  Literal-constrained arms (e.g. `Ok 200`) do NOT
                     // exhaustively cover the variant — only catch-all arms (no literals)
                     // count towards exhaustiveness and as duplicate-arm blockers.
-                    ? ( str_contains_word seen_variants pattern_name ) {
+                    ? ( word_set_has seen_set pattern_name ) {
                         ( die lex ( nurl_str_cat3 `a match arm already covers variant '` pattern_name `' — each variant may appear once. Remove the duplicate, or fold the two bodies together.` ) )
                     } {}
                     // A guarded arm does NOT cover its variant for
                     // exhaustiveness (the guard may be false) — same as a
                     // literal-constrained arm.
-                    ? | has_lit != 0 has_guard {} {
-                        = seen_variants ? == 0 ( nurl_str_len seen_variants )
-                        ( nurl_str_cat pattern_name `` )
-                        ( nurl_str_cat seen_variants ( nurl_str_cat ` ` pattern_name ) )
-                    }
+                    ? | has_lit != 0 has_guard {} { ( im_put seen_set ( word_key pattern_name ) 1 ) }
                     // T/F: bool pattern matching i1 tag of Option — no global load needed
                     : b is_bool_pat | ( seq pattern_name `T` ) ( seq pattern_name `F` )
                     // If match_val is already a bare scalar tag (i1 from
@@ -52757,17 +52754,16 @@ unsafe @ gen_match i lex i syms i cg → s {
                             : s vn ( str_first_word orr )
                             = orr ( str_skip_word orr )
                             ? & != 0 ( nurl_str_len __or_vl )
-                            ! ( str_contains_word __or_vl vn )
+                            ! ( sym_list_has syms __or_en `__variants` __or_vl vn )
                             { ( die_pos lex pat_line pat_col ( nurl_str_cat4
                                 ( nurl_str_cat3 `'` vn `' is not a variant of enum '` )
                                 ( nurl_str_cat3 __or_en `'. Its variants are: ` __or_vl )
                                 `. An or-pattern's alternatives all belong to the enum being matched — `
                                 `check the spelling, or write '_ → body' for a catch-all.` ) ) }
                             {}
-                            ? ( str_contains_word seen_variants vn )
+                            ? ( word_set_has seen_set vn )
                             { ( die lex ( nurl_str_cat3 `this or-pattern repeats variant '` vn `' — an or-pattern lists each alternative once, and a repeat is either a typo or a variant the arms above already took. Remove it.` ) ) } {}
-                            = seen_variants ? == 0 ( nurl_str_len seen_variants )
-                            vn ( nurl_str_cat3 seen_variants ` ` vn )
+                            ( im_put seen_set ( word_key vn ) 1 )
                         }
                     } {}
 
@@ -54004,13 +54000,14 @@ unsafe @ gen_match i lex i syms i cg → s {
     : s ename ? == ( nurl_str_get match_type 0 ) 37
     ( nurl_str_slice match_type 1 - mtype_len 1 )
     match_type
-    ( check_exhaustive lex ename seen_variants has_wildcard syms )
+    ( check_exhaustive lex ename seen_set has_wildcard syms )
     // Integer/string matches can have an uncovered fallthrough. The
     // written arms all returning does not make that path unreachable.
     : b match_exhaustive | | | != has_wildcard 0
     != 0 ( nurl_sym_len2 syms ename `__variants` )
     & >= mtype_len 6 ( seq ( nurl_str_slice match_type 0 6 ) `{ i1, ` )
-    & ( seq match_type `i1` ) & ( str_contains_word seen_variants `T` ) ( str_contains_word seen_variants `F` )
+    & ( seq match_type `i1` ) & ( word_set_has seen_set `T` ) ( word_set_has seen_set `F` )
+    ( wv_drop seen_set )
     ? == 1 g_rpg_on { = __m_jr ( __join_reads_arm syms __m_jr __m_pb __m_lroots ) } {}
     ? ! match_exhaustive { ( bck_record `match-fallthrough` `` bck_mline ) } {}
     ( bck_record `endmatch` `` bck_mline )
@@ -68285,10 +68282,11 @@ unsafe @ __ty_lend_frozen i syms s lty → i {
             = seen ( nurl_str_cat3 seen item `|` )
             : s known ( nurl_sym_get g_frz_memo item )
             ? != 0 ( nurl_str_len known ) { = r - ( nurl_str_get known 0 ) 48 } {
-                : s kids ( __frz_node syms item )
-                ? != 0 ( nurl_str_len kids ) {
-                    ? == ( nurl_str_get kids 0 ) 33 { = r - ( nurl_str_get kids 1 ) 48 } {
-                        = work ? == 0 ( nurl_str_len work ) ( nurl_str_cat kids `` ) ( nurl_str_cat3 kids `|` work )
+                : s node ( __frz_node syms item )
+                ? != 0 ( nurl_str_len node ) {
+                    ? == ( nurl_str_get node 0 ) 33 { = r - ( nurl_str_get node 1 ) 48 } {
+                        : s kids ? ( __bar_short node ) node ( __bar_unseen node seen )
+                        ? != 0 ( nurl_str_len kids ) { = work ? == 0 ( nurl_str_len work ) ( nurl_str_cat kids `` ) ( nurl_str_cat3 kids `|` work ) } {}
                     }
                 } {}
             }
@@ -68329,11 +68327,13 @@ unsafe @ __ty_lend_frozen i syms s lty → i {
 // `targs` F the type arguments are left out: what a container holds in
 // its buffer is not the value's own (__rc_direct).
 @ __ty_kids i syms s lty b targs → s {
+    // (an enum's payloads, a struct's fields, one item each: __bl_add, so a
+    // long list is grown in place, not copied at every item)
     : ~ s kids ( nurl_str_cat `` `` )
     : ~ i ak 0
     : ~ s arg ? targs ( __inst_targ lty 0 ) ``
     ~ != 0 ( nurl_str_len arg ) {
-        = kids ( __bar_push kids ( nurl_llty arg ) )
+        = kids ( __bl_add kids ( nurl_llty arg ) )
         = ak + ak 1
         = arg ( __inst_targ lty ak )
     }
@@ -68344,7 +68344,7 @@ unsafe @ __ty_lend_frozen i syms s lty → i {
         : ~ i fi 0
         ~ < fi nf {
             : s ft ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) )
-            = kids ( __bar_push kids ( nurl_llty ft ) )
+            = kids ( __bl_add kids ( nurl_llty ft ) )
             = fi + fi 1
         }
     } {}
@@ -68360,7 +68360,7 @@ unsafe @ __ty_lend_frozen i syms s lty → i {
                 : ~ i pi 0
                 ~ < pi pn {
                     : s pt ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) )
-                    = kids ( __bar_push kids ( nurl_llty pt ) )
+                    = kids ( __bl_add kids ( nurl_llty pt ) )
                     = pi + pi 1
                 }
             } {}
@@ -68370,10 +68370,11 @@ unsafe @ __ty_lend_frozen i syms s lty → i {
         : i afc ( agg_field_count syms lty )
         : ~ i ai 0
         ~ & >= afc 0 < ai afc {
-            = kids ( __bar_push kids ( compound_field_type lty ai ) )
+            = kids ( __bl_add kids ( compound_field_type lty ai ) )
             = ai + ai 1
         }
     } {}
+    ? ( __bl_spilled kids ) { ^ ( __wl_close ) } {}
     ^ kids
 }
 
@@ -82384,6 +82385,35 @@ unsafe @ __rpg_trace_on → b {
     ^ ( str_contains_word `vec_push vec_insert vec_extend vec_extend_range vec_append vec_reserve vec_shrink_to_fit vec_resize_zeroed vec_swap vec_reverse vec_sort vec_sort_by deque_push_back deque_push_front string_reserve string_reserve_at string_commit string_insert string_append rc_clone rc_downgrade arc_clone` base )
 }
 
+// A short bar list a type walk queues as it is: its repeats cost the walk
+// less than __bar_unseen does.
+@ __bar_short s kids → b { ^ < ( nurl_str_len kids ) 512 }
+
+// The items of bar list `kids` that a type walk has still to take, in
+// order: not empty, not in its `seen` ("|t1|t2|…|", the types taken),
+// each once. The walk skips the others when it comes to them - an item
+// met again is in `seen` by then - so it takes the same types in the same
+// order, but an enum of n variants over one payload type queues one item,
+// where n copies of it made each step of the walk copy the n-long rest
+// (__rc_reach, __ty_lend_frozen).
+@ __bar_unseen s kids s seen → s {
+    : i n ( nurl_str_len kids )
+    : i once ( im_new )
+    ( __wl_open )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __bar_end kids n p )
+        : s x ( __span_dup kids p e )
+        = p + e 1
+        ? & & != 0 ( nurl_str_len x ) < ( nurl_str_find seen ( nurl_str_cat3 `|` x `|` ) ) 0 ! ( word_set_has once x ) {
+            ( im_put once ( word_key x ) 1 )
+            ( __wl_bar x )
+        } {}
+    }
+    ( wv_drop once )
+    ^ ( __wl_close )
+}
+
 // The Rc types a value of type `lty` reaches, between bars (`%Rc__A|%Rc__B`),
 // or `` for none: an `( Rc T )` itself, an Rc's `Weak` (which upgrades to
 // that Rc), and every one its fields, enum payloads, members and type
@@ -82415,7 +82445,8 @@ unsafe @ __rc_reach s lty → s {
             // slice holds its elements, which hold what they reach: agora
             // #931.)
             : s kids0 ? != 0 ( nurl_str_starts item `%dyn.` ) ( __dyn_impl_tys item ) ( __ty_kids g_root_syms item T )
-            : s kids ? ( __owned_slice_ty item ) ( __bar_push kids0 ( __owned_slice_elem item ) ) kids0
+            : s kall ? ( __owned_slice_ty item ) ( __bar_push kids0 ( __owned_slice_elem item ) ) kids0
+            : s kids ? ( __bar_short kall ) kall ( __bar_unseen kall seen )
             ? != 0 ( nurl_str_len kids ) { = work ? == 0 ( nurl_str_len work ) ( nurl_str_cat kids `` ) ( nurl_str_cat3 kids `|` work ) } {}
         } {}
     }
@@ -107566,10 +107597,115 @@ unsafe @ resolve_replaces → v {
     }
 }
 
+// A word's key in a word set: the address of its interned copy, which
+// names the word's bytes for the whole compile.
+@ word_key s w → i { ^ # i ( nurl_intern_n w ( nurl_str_len w ) -1 ) }
+
+// T if `w` is a word of `set` (an im keyed by word_key; -1 is the empty
+// set - 0 is a vector like any other).
+@ word_set_has i set s w → b {
+    ? | < set 0 == 0 ( nurl_str_len w ) { ^ F } {}
+    ^ != 0 ( im_get set ( word_key w ) 0 )
+}
+
+// The words of the value `base suffix` has in table `h` (a space-separated
+// list: an enum's `__variants`) as a word set, -1 when it has none. A
+// table's value is interned, so its address names its words: the set is
+// made once per list and kept for the compile, and asking it about a word
+// costs the word, not the list.
+: ~ i g_word_sets -1
+
+@ sym_word_set i h s base s suffix → i {
+    : s list ( nurl_sym_get2 h base suffix )
+    : i n ( nurl_str_len list )
+    ? == n 0 { ^ -1 } {}
+    ? < g_word_sets 0 { = g_word_sets ( im_new ) } {}
+    : i lk # i list
+    // (kept as the set + 1: 0 is "not made yet")
+    : i have ( im_get g_word_sets lk 0 )
+    ? != have 0 { ^ - have 1 } {}
+    : i set ( im_new )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __word_end list n p )
+        ( im_put set ( word_key ( __span_dup list p e ) ) 1 )
+        = p + e 1
+    }
+    ( im_put g_word_sets lk + set 1 )
+    ^ set
+}
+
+// T if `w` is a word of `list`, the value `base suffix` has in `h`: a
+// short list is searched, a long one asked through its set (sym_word_set).
+@ sym_list_has i h s base s suffix s list s w → b {
+    ? < ( nurl_str_len list ) 256 { ^ ( str_contains_word list w ) } {}
+    ^ ( word_set_has ( sym_word_set h base suffix ) w )
+}
+
+// A list built in place: a scope of g_wl_syms whose one entry `l` grows
+// in its own buffer, where a list rebuilt by concatenation copies all of
+// it at every item. __wl_close hands the list back, a copy of its own, and
+// closes the scope; opens and closes nest. (g_wl_n: the items each open
+// list has, innermost last.)
+: ~ i g_wl_syms 0
+: ~ i g_wl_n -1
+
+@ __wl_open → v {
+    ? == g_wl_syms 0 { = g_wl_syms ( nurl_sym_new ) = g_wl_n ( wv_new ) } {}
+    ( nurl_sym_push g_wl_syms )
+    ( nurl_sym_def g_wl_syms `l` `` )
+    ( wv_push g_wl_n 0 )
+}
+
+// …one more item in the innermost list.
+@ __wl_count → v {
+    : i top - ( wv_len g_wl_n ) 1
+    ( wv_put g_wl_n top + ( wv_at g_wl_n top ) 1 )
+}
+
+@ __wl_add s w → v { ( nurl_sym_append_word g_wl_syms `l` w ) ( __wl_count ) }
+
+// …and `x` as it is, no separator added.
+@ __wl_cat s x → v { ( nurl_sym_append g_wl_syms `l` x ) ( __wl_count ) }
+
+// …and `w` after a `|` (none before the first): __bar_push in place, an
+// empty `w` adding nothing.
+@ __wl_bar s w → v {
+    ? == 0 ( nurl_str_len w ) { ^ } {}
+    ? == 0 ( wv_at g_wl_n - ( wv_len g_wl_n ) 1 ) { ( nurl_sym_append g_wl_syms `l` w ) } {
+        ( nurl_sym_append g_wl_syms `l` ( nurl_str_cat `|` w ) )
+    }
+    ( __wl_count )
+}
+
+// A `|` list that grows to any length: `= l ( __bl_add l w )` is
+// __bar_push while the list is short; past 2 KB the list moves into an
+// open __wl list, and `l` becomes a lone `|` that the later adds and the
+// builder's end read as "it is there" (__bl_spilled). No list of items
+// starts with a bar - an empty item is never added - so a short list
+// pays one byte's test for it.
+@ __bl_spilled s l → b { ^ == ( nurl_str_get l 0 ) 124 }
+
+@ __bl_add s l s w → s {
+    ? ( __bl_spilled l ) { ( __wl_bar w ) ^ ( nurl_str_cat `|` `` ) } {}
+    : s r ( __bar_push l w )
+    ? < ( nurl_str_len r ) 2048 { ^ r } {}
+    ( __wl_open )
+    ( __wl_bar r )
+    ^ ( nurl_str_cat `|` `` )
+}
+
+@ __wl_close → s {
+    : s r ( nurl_str_cat ( __sym_peek g_wl_syms `l` ) `` )
+    ( nurl_sym_pop g_wl_syms )
+    ( wv_pop g_wl_n )
+    ^ r
+}
+
 // check_exhaustive: compile error if match arms don't cover all enum variants.
-// ename: enum name (e.g. "Color")  seen: space-separated matched variant names
-// has_wildcard: 1 if a '_' arm was present
-@ check_exhaustive i lex s ename s seen i has_wildcard i syms → v {
+// ename: enum name (e.g. "Color")  seen: the word set (word_key) of the
+// variants the arms cover  has_wildcard: 1 if a '_' arm was present
+@ check_exhaustive i lex s ename i seen i has_wildcard i syms → v {
     ? == has_wildcard 0 {
         // An option ('?T') or a result ('!T E') has exactly two arms, 'T'
         // and 'F', and they are not listed in a `__variants` entry — the
@@ -107587,12 +107723,12 @@ unsafe @ resolve_replaces → v {
         { : b __ce_res == ( agg_field_count syms ename ) 3
             : s __ce_fdesc ? __ce_res `'F e' (the Err payload)` `'F' (absent)`
             : s __ce_tdesc ? __ce_res `'T v' (the Ok payload)` `'T v' (the value)`
-            ? ! ( str_contains_word seen `T` )
+            ? ! ( word_set_has seen `T` )
             { ( die lex ( nurl_str_cat3
                 `non-exhaustive match: no arm covers ` __ce_tdesc
                 `. An option and a result each have exactly two arms, 'T' and 'F' — handle both, or add a wildcard arm '_ → body'. The uncovered path yields an undefined value, not a zero.` ) ) }
             {}
-            ? ! ( str_contains_word seen `F` )
+            ? ! ( word_set_has seen `F` )
             { ( die lex ( nurl_str_cat3
                 `non-exhaustive match: no arm covers ` __ce_fdesc
                 `. An option and a result each have exactly two arms, 'T' and 'F' — handle both, or add a wildcard arm '_ → body'. The uncovered path yields an undefined value, not a zero.` ) ) }
@@ -107605,7 +107741,7 @@ unsafe @ resolve_replaces → v {
             : ~ i rest_p 0
             ~ < rest_p rest_n {
                 : i rest_e ( __word_end all rest_n rest_p ) : s vname ( __span_dup all rest_p rest_e ) = rest_p + rest_e 1
-                ? ! ( str_contains_word seen vname ) {
+                ? ! ( word_set_has seen vname ) {
                     ( die lex ( nurl_str_cat4 `non-exhaustive match on enum '` ename `' — no arm covers variant '` ( nurl_str_cat vname `'. Every variant must be handled, or add a wildcard arm '_ → body' to absorb the rest.` ) ) )
                 } {}
             }
@@ -117708,11 +117844,13 @@ unsafe @ __type_needs_drop s ty i syms → b {
 }
 
 @ __enum_needs_drop s variants i syms → b {
-    : ~ s scan ( nurl_str_cat variants `` )
     : ~ b r F
-    ~ != 0 ( nurl_str_len scan ) {
-        : s vname ( str_first_word scan )
-        = scan ( str_skip_word scan )
+    : i vn ( nurl_str_len variants )
+    : ~ i vp 0
+    ~ < vp vn {
+        : i ve ( __word_end variants vn vp )
+        : s vname ( __span_dup variants vp ve )
+        = vp + ve 1
         : s pcs ( nurl_sym_get2 syms vname `__paycount` )
         : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
         : ~ i i 0
@@ -126157,10 +126295,12 @@ unsafe @ __jpb_note i cg s up → v {
 // registers `drop##%E`) iff the type requires a scheduled drop graph.
 @ emit_auto_drop s ename s variants i syms → b {
     : ~ b has_box F
-    : ~ s scan ( nurl_str_cat variants `` )
-    ~ != 0 ( nurl_str_len scan ) {
-        : s vname ( str_first_word scan )
-        = scan ( str_skip_word scan )
+    : i vn ( nurl_str_len variants )
+    : ~ i vp 0
+    ~ < vp vn {
+        : i ve ( __word_end variants vn vp )
+        : s vname ( __span_dup variants vp ve )
+        = vp + ve 1
         ? ( __drop_variant_has_box vname syms ) { = has_box T } {}
     }
     ? ! has_box { ^ F } {}
@@ -126218,7 +126358,10 @@ unsafe @ __jpb_note i cg s up → v {
     ( expect lex TT_LBRACE )
     : ~ i tag 0
     : ~ i max_payloads 0
-    : ~ s variants_str ``
+    // (its variants: a word set for the duplicate test, and the list
+    // `__variants` holds, built in place)
+    : i vseen ( im_new )
+    ( __wl_open )
     // Stop at '}' OR end-of-input. Without the EOF guard an unterminated enum
     // body (`: | E { A`, or a stray `//` comment eating the closing brace on a
     // single-line source) spun this loop forever: `nurl_lex_advance` is a
@@ -126235,7 +126378,7 @@ unsafe @ __jpb_note i cg s up → v {
         // variant — would make every bare `X` resolve to one of the two
         // tags, whichever enum the value belongs to.
         // Same-position re-registration stays idempotent (import replay).
-        ? ( str_contains_word variants_str vname )
+        ? ( word_set_has vseen vname )
         { ( die lex ( nurl_str_cat3
             `duplicate variant '` vname
             `' — each variant of an enum may be declared once (two tags cannot share a name). Remove or rename the duplicate.` ) ) }
@@ -126250,9 +126393,8 @@ unsafe @ __jpb_note i cg s up → v {
             ( nurl_str_cat3 `' at ` __vprev `. Variant names are file-scope constants (a bare 'X' must name exactly one enum's tag): rename one.` ) ) ) }
         { ( nurl_sym_def g_fn_pos_syms __vkey __vpos ) }
         ( nurl_lex_advance lex )
-        = variants_str ? == 0 ( nurl_str_len variants_str )
-        ( nurl_str_cat vname `` )
-        ( nurl_str_cat variants_str ( nurl_str_cat ` ` vname ) )
+        ( im_put vseen ( word_key vname ) 1 )
+        ( __wl_add vname )
         ( nurl_sym_def syms vname `i64` )
         // (A file-scope constant like a `:` global — `__global` — whose
         // mark carries its value: `=<tag>`.)
@@ -126292,6 +126434,8 @@ unsafe @ __jpb_note i cg s up → v {
         ? > pcount max_payloads { = max_payloads pcount } {}
     }
     ( expect lex TT_RBRACE )
+    ( wv_drop vseen )
+    : s variants_str ( __wl_close )
     ( nurl_sym_def syms ( nurl_str_cat ename `__variants` ) variants_str )
     // Side-band: enums whose largest variant has at least one payload slot
     // are too wide to fit in the 8-byte payload of `! T E`. gen_agg_lit
@@ -133844,13 +133988,14 @@ unsafe @ priv_resolve i lex i syms s fname → s {
         : i lex ( nurl_lex_new_at body file line )
         ( expect lex TT_LBRACE )
         ? ( seq ( nurl_sym_get2 g_type_layouts name `__kind` ) `enum` ) {
-            : ~ s variants ``
+            // (each variant and a space after it, the list grown in place)
+            ( __wl_open )
             : ~ i widest 0
             : ~ i vtag 0
             ~ & != ( nurl_lex_type lex ) TT_RBRACE != ( nurl_lex_type lex ) TT_EOF {
                 : s variant ( nurl_lex_val lex )
                 ( nurl_lex_advance lex )
-                = variants ( nurl_str_cat3 variants variant ` ` )
+                ( __wl_cat ( nurl_str_cat variant ` ` ) )
                 // A variant is a file-scope constant, its tag its place in
                 // the declaration: known by name from here, a function
                 // above the declaration builds and tests one as it reads a
@@ -133872,7 +134017,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                 ( nurl_sym_def syms ( nurl_str_cat variant `__paycount` ) ( nurl_str_int count ) )
                 ? > count widest { = widest count } {}
             }
-            ( nurl_sym_def syms ( nurl_str_cat name `__variants` ) variants )
+            ( nurl_sym_def syms ( nurl_str_cat name `__variants` ) ( __wl_close ) )
             ( nurl_sym_def syms ( nurl_str_cat name `__max_payloads` ) ( nurl_str_int widest ) )
         } {
             : ~ i count 0

@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_match_dup_arm.nu:9:17: error: a match arm already covers variant 'Red' — each variant may appear once. Remove the duplicate, or fold the two bodies together.
+        Red → 3
+                ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
