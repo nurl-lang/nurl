@@ -88,13 +88,16 @@ echo Installing NURL toolchain -^> !PREFIX!
 REM One install into a prefix at a time: the lock is a directory, made
 REM atomically. The new tree is staged in a directory of this run's own,
 REM beside the installed one, and swapped in by rename once every copy has
-REM succeeded, so a failed or interrupted install leaves the installed
-REM toolchain as it was.
+REM succeeded. A failed copy leaves the installed toolchain as it was; a
+REM failed swap is rolled back. (An install killed during the swap leaves the
+REM earlier entries in a .install-old.* directory; the marker lets the next
+REM run proceed.)
 if not exist "!PREFIX!\" mkdir "!PREFIX!" || exit /b 1
 set "LOCK=!PREFIX!\.install-lock"
 mkdir "!LOCK!" 2>nul || ( echo ERROR: another install into !PREFIX! is running - or one stopped: remove !LOCK! if none is 1>&2 & exit /b 1 )
 set "STAGE="
 set "RETIRED="
+set "PUBLISHED="
 set "SCRATCH=.install-new"
 call :mkscratch || goto :stage_failed
 set "STAGE=!SCRATCH_DIR!"
@@ -139,17 +142,6 @@ if defined NURL_MAPSH_BASH (
   echo Note: no bash and no formal\corpus\map.tsv - docs\formal ships without the probe table ^(tools\fuzz\holes\map.sh makes it^).
 )
 
-REM -- Bundled installer - this is what `nurl upgrade` runs ------
-REM Shipping it means an in-place upgrade executes the script that came
-REM WITH the toolchain you already trust, instead of downloading one and
-REM piping it to a shell. Mirrors install-toolchain.sh.
-if not exist "!PREFIX!\libexec" mkdir "!PREFIX!\libexec"
-if exist "!ROOT!\tools\get-nurl.ps1" (
-  copy /y "!ROOT!\tools\get-nurl.ps1" "!PREFIX!\libexec\get-nurl.ps1" >nul
-) else (
-  echo Note: tools\get-nurl.ps1 absent - "nurl upgrade" will not be available.
-)
-
 REM ── Bundled zig backend (optional but recommended) ─────────────
 REM Mirrors install-toolchain.sh: point NURL_BUNDLE_ZIG at an extracted
 REM zig dist (the dir with zig.exe + lib\) and it is staged at
@@ -178,10 +170,27 @@ call :mkscratch || goto :stage_failed
 set "RETIRED=!SCRATCH_DIR!"
 for %%D in (build stdlib docs zig nurl.bat) do (
   if exist "!PREFIX!\%%D" move "!PREFIX!\%%D" "!RETIRED!\%%D" >nul || goto :swap_failed
-  if exist "!STAGE!\%%D" move "!STAGE!\%%D" "!PREFIX!\%%D" >nul || goto :swap_failed
+  if exist "!STAGE!\%%D" (
+    move "!STAGE!\%%D" "!PREFIX!\%%D" >nul || goto :swap_failed
+    set "PUBLISHED=!PUBLISHED! %%D"
+  )
 )
 set "RT_BASE=!RETIRED!" & call :rmowned
 set "RT_BASE=!STAGE!" & call :rmowned
+
+REM -- Bundled installer - this is what `nurl upgrade` runs ------
+REM (Written after the swap, into libexec\, which the installer does not
+REM own: other files there are kept.)
+REM Shipping it means an in-place upgrade executes the script that came
+REM WITH the toolchain you already trust, instead of downloading one and
+REM piping it to a shell. Mirrors install-toolchain.sh.
+if not exist "!PREFIX!\libexec" mkdir "!PREFIX!\libexec"
+if exist "!ROOT!\tools\get-nurl.ps1" (
+  copy /y "!ROOT!\tools\get-nurl.ps1" "!PREFIX!\libexec\get-nurl.ps1" >nul
+) else (
+  echo Note: tools\get-nurl.ps1 absent - "nurl upgrade" will not be available.
+)
+
 
 REM ── PATH shims (RELOCATABLE) ──────────────────────────────────
 REM Each shim resolves the prefix from its OWN location (%%~dp0..) at
@@ -257,7 +266,22 @@ rmdir "!LOCK!" 2>nul
 exit /b 1
 
 :swap_failed
-echo ERROR: the install stopped while swapping - the earlier toolchain's entries are in !RETIRED!; run the installer again 1>&2
+REM Undo the swap: remove what it published, put back what it retired.
+REM Kept: the retired entries, if putting one back fails.
+set "RB_OK=1"
+for %%D in (!PUBLISHED!) do (
+  if exist "!PREFIX!\%%D\" ( rmdir /s /q "!PREFIX!\%%D" ) else ( del /q "!PREFIX!\%%D" )
+  if exist "!PREFIX!\%%D" set "RB_OK=0"
+)
+for %%D in (build stdlib docs zig nurl.bat) do if exist "!RETIRED!\%%D" (
+  move "!RETIRED!\%%D" "!PREFIX!\%%D" >nul || set "RB_OK=0"
+)
+if "!RB_OK!"=="1" (
+  set "RT_BASE=!RETIRED!" & call :rmowned
+  echo ERROR: the swap failed and was rolled back - the installed toolchain is unchanged 1>&2
+) else (
+  echo ERROR: the swap failed and could not be rolled back - the earlier toolchain's entries are in !RETIRED! 1>&2
+)
 set "RT_BASE=!STAGE!" & call :rmowned
 rmdir "!LOCK!" 2>nul
 exit /b 1

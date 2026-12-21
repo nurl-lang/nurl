@@ -75,8 +75,10 @@ fi
 echo "Installing NURL toolchain → $PREFIX"
 # One install into a prefix at a time: the lock is a directory, made
 # atomically. The new tree is staged in a directory of this run's own, beside
-# the installed one, and swapped in by rename once every copy has succeeded,
-# so a failed or interrupted install leaves the installed toolchain as it was.
+# the installed one, and swapped in by rename once every copy has succeeded.
+# A failed copy leaves the installed toolchain as it was; a failed swap is
+# rolled back. (An install killed during the swap leaves the earlier entries
+# in a .install-old.* directory; the marker lets the next run proceed.)
 mkdir -p "$PREFIX"
 LOCK="$PREFIX/.install-lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
@@ -85,13 +87,29 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 STAGE=""
 RETIRED=""
+PUBLISHED=()
 PHASE=stage
+# Undo a swap that failed: remove what it published, put back what it
+# retired. Kept: the retired entries, if putting one back fails.
+rollback() {
+    local ok=1 d
+    for d in "${PUBLISHED[@]}"; do rm -rf "${PREFIX:?}/$d" || ok=0; done
+    for d in "${OWNED[@]}"; do
+        if [[ -e "$RETIRED/$d" || -L "$RETIRED/$d" ]]; then mv "$RETIRED/$d" "$PREFIX/$d" || ok=0; fi
+    done
+    if (( ok )); then
+        rm -rf "$RETIRED" || true
+        echo "ERROR: the swap failed and was rolled back — the installed toolchain is unchanged" >&2
+    else
+        echo "ERROR: the swap failed and could not be rolled back — the earlier toolchain's entries are in $RETIRED" >&2
+    fi
+}
 on_exit() {
     local rc=$?
     if (( rc != 0 )); then
         case "$PHASE" in
             stage) echo "ERROR: copying the new toolchain into $STAGE failed — the installed toolchain is unchanged" >&2 ;;
-            swap)  echo "ERROR: the install stopped while swapping — the earlier toolchain's directories are in $RETIRED; run the installer again" >&2 ;;
+            swap)  rollback ;;
         esac
     fi
     if [[ -n "$STAGE" ]]; then rm -rf "$STAGE"; fi
@@ -136,19 +154,6 @@ cp -a "$ROOT"/formal/*.md "$STAGE/docs/formal/"
 # (The probe table is generated from the probes, not committed: Agora #307.)
 sh "$ROOT/tools/fuzz/holes/map.sh" --write "$STAGE/docs/formal/corpus/map.tsv"
 
-# ── Bundled installer — this is what `nurl upgrade` runs ───────────────
-# Shipping it means an in-place upgrade executes the script that came WITH
-# the toolchain you already trust, instead of downloading a script and
-# piping it to a shell. It is also the single implementation of "verify the
-# archive, then replace the toolchain's own paths and keep everything else
-# in the prefix" — nothing reimplements that in NURL.
-mkdir -p "$PREFIX/libexec"
-if [[ -f "$ROOT/tools/get-nurl.sh" ]]; then
-    install -m755 "$ROOT/tools/get-nurl.sh" "$PREFIX/libexec/get-nurl.sh"
-else
-    echo "Note: tools/get-nurl.sh absent — 'nurl upgrade' will not be available."
-fi
-
 # ── Bundle a self-contained zig backend (optional but recommended) ─────
 # `nurl.sh` prefers a bundled `zig cc` over a system clang: zig carries its
 # own modern LLVM (parses nurlc's opaque-pointer IR), its own lld linker
@@ -181,11 +186,27 @@ RETIRED="$(mktemp -d "$PREFIX/.install-old.XXXXXX")"
 PHASE=swap
 for d in "${OWNED[@]}"; do
     if [[ -e "$PREFIX/$d" || -L "$PREFIX/$d" ]]; then mv "$PREFIX/$d" "$RETIRED/$d"; fi
-    if [[ -e "$STAGE/$d" ]]; then mv "$STAGE/$d" "$PREFIX/$d"; fi
+    if [[ -e "$STAGE/$d" ]]; then mv "$STAGE/$d" "$PREFIX/$d"; PUBLISHED+=("$d"); fi
 done
 PHASE=done
 # (rm -rf removes a retired symlink itself, never what it points at)
 rm -rf "$RETIRED"
+
+# ── Bundled installer — this is what `nurl upgrade` runs ───────────────
+# (Written after the swap, into libexec/, which the installer does not own:
+# other files there are kept.)
+# Shipping it means an in-place upgrade executes the script that came WITH
+# the toolchain you already trust, instead of downloading a script and
+# piping it to a shell. It is also the single implementation of "verify the
+# archive, then replace the toolchain's own paths and keep everything else
+# in the prefix" — nothing reimplements that in NURL.
+mkdir -p "$PREFIX/libexec"
+if [[ -f "$ROOT/tools/get-nurl.sh" ]]; then
+    install -m755 "$ROOT/tools/get-nurl.sh" "$PREFIX/libexec/get-nurl.sh"
+else
+    echo "Note: tools/get-nurl.sh absent — 'nurl upgrade' will not be available."
+fi
+
 
 # ── PATH shims (RELOCATABLE) ───────────────────────────────────────────
 # Each shim resolves the prefix from its OWN location at runtime, so the

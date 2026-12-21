@@ -24,8 +24,10 @@
   Here that pairs the new `_Bool` slot helpers with the old `int` ones. The
   installers now stage `build/`, `stdlib/`, `docs/`, `zig/` and the driver
   in a scratch directory of their own. They swap them in by rename once every
-  copy has succeeded, so a failed install leaves the installed toolchain as
-  it was. One install into a prefix runs at a time (`.install-lock`).
+  copy has succeeded and roll a failed swap back, so a failed install leaves
+  the installed toolchain as it was. One install into a prefix runs at a
+  time (`.install-lock`). `libexec/` is written after the swap, and its other
+  files are kept.
   They replace or uninstall these entries only in a NURL prefix: one with the
   `.nurl-toolchain` marker, written before anything is published so an
   interrupted install is recognised on retry, or an earlier install's
