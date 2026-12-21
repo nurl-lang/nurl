@@ -1534,7 +1534,8 @@ theorem out_pair {m1 m2 : Mem} {Γ1 Γ2 : Ctx} {F : List Var} (hi1 : MInv m1 Γ1
 theorem out_part {m : Mem} {Γ : Ctx} {E : Entry} {τ t : Ty} {T x : Val}
     (hout : RhsOut m Γ ⟨τ, .own, true, [], E.held, false, false, false, false⟩ T true) (hτ : τ ≠ .int) (hwx : WFv t x)
     (hsub : Sub x T) (hvin : ∀ s v, ViewIn t x s v → ViewIn τ T s v) (hids : List.Sublist x.ids T.ids)
-    (htok : t.ok = true) (hain : ∀ u k p, ArcIn t x u k p → ArcIn τ T u k p) (htf : t.viewsFlat = true) :
+    (htok : t.ok = true) (hain : ∀ u k p, ArcIn t x u k p → ArcIn τ T u k p) (htf : t.viewsFlat = true)
+    (hh : HeapOK m) :
     RhsOut m Γ (compE E t) x x.owns := by
   obtain ⟨_, _, hvsT, hnd, hal, hdis, hsf, hnp⟩ := hout.valOwn rfl
   have hshx : SharesOK m t x := fun u k p ha => hout.shares rfl u k p (hain u k p ha)
@@ -1551,14 +1552,27 @@ theorem out_part {m : Mem} {Γ : Ctx} {E : Entry} {τ t : Ty} {T x : Val}
   -- AGORA-901: what the part's views read, the whole's did
   have hpf : ∀ E' : Entry, (E'.mode.ownSlot = true ∨ E'.path = E'.held) →
       (E'.held = E.held ∨ E'.held = ownHeld true t E.held) → ∀ i, PkgNames m Γ E' x i → PkgFreeId m i := by
-    intro E' hp hh i hn
-    obtain ⟨hc, o, l, hv⟩ := hn.views_of hp (fun _ => hwx.noHref)
+    intro E' hp hh' i hn
+    -- (AGORA-1408: a slice part is flat: its buffer stores no views)
+    have hnv : ∀ d o' l', x = .view d o' l' → ∀ r T1 t1 c1 es1, m.st r = some ⟨true, some T1⟩ →
+        Sub (.node t1 c1 d es1) T1 → ∀ i o l, ¬ Sub (.view i o l) (.node t1 c1 d es1) := by
+      intro d o' l' hxv r T1 t1 c1 es1 hT1 hsn i o l hv
+      subst hxv
+      cases hwx with
+      | view =>
+        obtain ⟨_, _, _, hvv, hvo⟩ := hvsT _ _ (hvin _ _ ViewIn.here)
+        cases hvv
+        exact hh.viewNode_noView hvo (by simpa [Ty.viewsFlat] using htf) hT1 hsn hv
+      | dtor h1 h2 => cases h2 <;> simp_all [Ty.isStruct]
+      | mus hw' => cases hw'
+      | mup hw' => cases hw'
+    obtain ⟨hc, o, l, hv⟩ := hn.views_of hp (fun _ => hwx.noHref) hnv
     have hc' : CleanDeps Γ E.held := by
-      rcases hh with hh | hh
-      · rw [hh] at hc; exact hc
+      rcases hh' with hh' | hh'
+      · rw [hh'] at hc; exact hc
       · cases hhv : t.holdsView
         · exact absurd hv (hwx.noView hhv)
-        · rw [hh, ownHeld_views true hhv] at hc; exact hc
+        · rw [hh', ownHeld_views true hhv] at hc; exact hc
     exact hout.pkgFree i (Or.inr (Or.inr (Or.inr ⟨rfl, hc', o, l, hv.trans hsub⟩)))
   cases hwx with
   | int => exact intE_out _
@@ -3227,6 +3241,7 @@ theorem rhs_takeS {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
     exact out_part out3 hne hwb (Sub.inr (Sub.refl _))
       (fun s x h => hvi _ s x (ViewIn.inr h)) (by simp) hok2.2
       (fun u k q h => hai _ u k q (ArcIn.inr h)) (take_flat (G := fun _ => False) (Or.inl hty) (hi.tyok hy)).2
+      post3.inv.heap
 
 theorem idsL_map_int (bs : List Nat) : idsL (bs.map Val.int) = [] :=
   idsL_ints (fun e he => by obtain ⟨k, _, rfl⟩ := List.mem_map.mp he; exact ⟨k, rfl⟩)
@@ -3335,8 +3350,8 @@ theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {bs : List
       pkgFree := fun i hn => ?_ }
   -- what the view names is its text's buffer, an address the block owns
   have hieq : i = m.nid + 1 := by
-    rcases hn with ⟨_, _, ⟨c, hb', _⟩ | ⟨o, l, h⟩⟩ | ⟨_, _, o, l, hb'⟩ | ⟨_, _, c, _, _, _, _, _, hb', _⟩ |
-        ⟨h, _⟩
+    rcases hn with ⟨_, _, ⟨c, hb', _⟩ | ⟨o, l, h⟩⟩ | ⟨_, _, o, l, hb'⟩ |
+        ⟨_, _, c, r, T, t, d, es, hb' | ⟨o', l', hvv⟩, hT, hsn, _⟩ | ⟨h, _⟩
     · have := hb'.of_leaf (fun _ _ h => by cases h) (fun _ h => by cases h) (fun _ h => by cases h)
       cases this
     · cases h; rfl
@@ -3344,6 +3359,9 @@ theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {bs : List
       cases this; rfl
     · have := hb'.of_leaf (fun _ _ h => by cases h) (fun _ h => by cases h) (fun _ h => by cases h)
       cases this
+    · -- (AGORA-1408: the text's buffer is a payload's, in no owned tree)
+      cases hvv
+      exact (hheap.notPay hT (hsn.ids _ (by simp [Val.ids])) hpay).elim
     · cases h
   subst hieq
   exact hheap.pkgFree_of_pay hpay
@@ -3675,7 +3693,7 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       | inl hwa =>
         exact ⟨post, out_part out hne hwa (Sub.inl (Sub.refl _))
           (fun s x h => hvi _ s x (ViewIn.inl h)) (by simp) hok.1
-          (fun u k p h => hai _ u k p (ArcIn.inl h)) (take_flat hty (hi.tyok hy)).1⟩
+          (fun u k p h => hai _ u k p (ArcIn.inl h)) (take_flat hty (hi.tyok hy)).1 post.inv.heap⟩
   | taker hy hl hm hty hyF hpin hds hof =>
     cases he with
     | taker hv =>
@@ -3687,7 +3705,7 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       | inr hwb =>
         exact ⟨post, out_part out hne hwb (Sub.inr (Sub.refl _))
           (fun s x h => hvi _ s x (ViewIn.inr h)) (by simp) hok.2
-          (fun u k p h => hai _ u k p (ArcIn.inr h)) (take_flat hty (hi.tyok hy)).2⟩
+          (fun u k p h => hai _ u k p (ArcIn.inr h)) (take_flat hty (hi.tyok hy)).2 post.inv.heap⟩
   | arcNew hy hly hty hvd hpl hnc hng hpa =>
     cases he with
     | arcNew htk hfr =>
@@ -4237,7 +4255,8 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
         rcases hs.cases' with h | ⟨e, hc, hs'⟩
         · cases h
           cases hhv : t'.holdsView
-          · refine Or.inl ⟨t', d, es, Sub.refl _, fun i o l hv' => ?_⟩
+          · refine Or.inl ⟨t', d, es, Sub.refl _, Or.inr fun i o l hv' => hwT'.noView (by simpa [Ty.holdsView] using hhv) hv',
+              fun i o l hv' => ?_⟩
             rcases hv'.cases' with h | ⟨e, hc, hsv⟩
             · cases h
             · cases hc with
@@ -4245,14 +4264,21 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
                 rcases List.mem_append.mp he with h | h
                 · exact Sub.child h hsv
                 · simp at h; subst h; exact absurd hsv (hp.wf.noView hhv)
-          · exact Or.inr (Or.inr (Or.inl ⟨t', d, es, rfl, by simp [Eff.kills], by simp [Eff.kills]⟩))
+          · refine Or.inr (Or.inr (Or.inl ⟨t', d, es, rfl, ?_, by simp [Eff.kills], by simp [Eff.kills]⟩))
+            -- (AGORA-1408: the buffer kept, or a fresh one)
+            rcases hre with ⟨rfl, _, _⟩ | ⟨rfl, _, _⟩
+            · exact Or.inl rfl
+            · exact Or.inr ⟨fun r U hU hiU => Nat.lt_irrefl _ (hi.heap.alloc r U hU _ hiU).2,
+                fun hp' => Nat.lt_irrefl _ (hi.heap.payAlloc hp').2⟩
         · cases hc with
           | elem he =>
             rcases List.mem_append.mp he with h | h
-            · exact Or.inl ⟨t1, d1, es1, Sub.child h hs', fun _ _ _ h => h⟩
+            · exact Or.inl ⟨t1, d1, es1, Sub.child h hs', Or.inl rfl, fun _ _ _ h => h⟩
             · simp at h; subst h
-              exact Or.inr (Or.inl ⟨fun r U hU hiU => hp.dis r U hU c1 (hs'.ids c1 (by simp [Val.ids])) hiU,
-                hp.np c1 (hs'.ids c1 (by simp [Val.ids]))⟩))
+              exact Or.inr (Or.inl ⟨⟨fun r U hU hiU => hp.dis r U hU c1 (hs'.ids c1 (by simp [Val.ids])) hiU,
+                hp.np c1 (hs'.ids c1 (by simp [Val.ids]))⟩,
+                ⟨fun r U hU hiU => hp.dis r U hU d1 (hs'.ids d1 (by simp [Val.ids])) hiU,
+                hp.np d1 (hs'.ids d1 (by simp [Val.ids]))⟩⟩))
       (fun Ex' o w hx' hl' hs i hn => by
         simp only [Option.some.injEq] at hx'; subst hx'
         simp only [m', Mem.set_st, upd_same, Option.some.injEq, Slot.mk.injEq] at hs

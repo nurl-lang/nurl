@@ -1027,17 +1027,23 @@ theorem HeapOK.pkgFree_of_pay {m : Mem} (hh : HeapOK m) {i : Nat} (hp : PayAddr 
 
 /-- AGORA-1408: a view valid as a slice of elements that hold no views
     views a buffer that stores none, wherever memory holds it. -/
-theorem MInv.viewNode_noView {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {H : List Dep} {d o l : Nat} {s : Ty}
+theorem HeapOK.viewNode_noView {m : Mem} (hh : HeapOK m) {H : List Dep} {d o l : Nat} {s : Ty}
     (hvo : (∃ dep ∈ H, ViewAt m dep d o l s) ∨ SViewAt m d o l s) (hs : s.holdsView = false)
     {r : Var} {T : Val} {t : Ty} {c : Nat} {es : List Val} (hT : m.st r = some ⟨true, some T⟩)
     (hsub : Sub (.node t c d es) T) {i o' l' : Nat} : ¬ Sub (.view i o' l') (.node t c d es) := by
   have hda : DataAt m d (.node t c d es) := Or.inl ⟨r, T, hT, hsub, t, c, es, rfl⟩
   rcases hvo with ⟨dep, _, c0, es0, _, hla, _, hw⟩ | ⟨rfl, k, bl, c0, es0, hk, _, hsb, _, hw⟩
-  · have := dataAt_unique hi.heap hda (hla.inMem.dataAt rfl); cases this
+  · have := dataAt_unique hh hda (hla.inMem.dataAt rfl); cases this
     exact hw.noView (by simpa [Ty.holdsView] using hs)
   · have hda' : DataAt m d (.node .int c0 d es0) := Or.inr ⟨k, bl, hk, hsb, _, _, _, rfl⟩
-    have := dataAt_unique hi.heap hda hda'; cases this
+    have := dataAt_unique hh hda hda'; cases this
     exact hw.noView rfl
+
+theorem MInv.viewNode_noView {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {H : List Dep} {d o l : Nat} {s : Ty}
+    (hvo : (∃ dep ∈ H, ViewAt m dep d o l s) ∨ SViewAt m d o l s) (hs : s.holdsView = false)
+    {r : Var} {T : Val} {t : Ty} {c : Nat} {es : List Val} (hT : m.st r = some ⟨true, some T⟩)
+    (hsub : Sub (.node t c d es) T) {i o' l' : Nat} : ¬ Sub (.view i o' l') (.node t c d es) :=
+  hi.heap.viewNode_noView hvo hs hT hsub
 
 /-- AGORA-1179: a view a payload holders read holds names an address of
     a payload (`MInv.blocks`: a block's type holds no view, or the block is
