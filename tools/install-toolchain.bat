@@ -51,7 +51,15 @@ if not exist "!ROOT!\build\nurlpkg.exe" ( echo ERROR: build\nurlpkg.exe missing 
 if not exist "!ROOT!\stdlib\runtime.o"  ( echo ERROR: stdlib\runtime.o missing - run build.bat first 1>&2 & exit /b 1 )
 if not exist "!ROOT!\nurl.bat"          ( echo ERROR: nurl.bat missing 1>&2 & exit /b 1 )
 
+for %%I in ("!PREFIX!") do set "PREFIX_ABS=%%~fI"
+if /i "!PREFIX_ABS!"=="!ROOT!" ( echo ERROR: NURL_HOME is this source tree - install to another directory 1>&2 & exit /b 1 )
+
 echo Installing NURL toolchain -^> !PREFIX!
+REM The prefix holds exactly what this build ships. The directories the
+REM installer owns are replaced, never overlaid: a file an earlier install
+REM left there (a runtime.mingw.o this build did not produce, say) would
+REM otherwise be linked with this compiler.
+for %%D in (build stdlib docs) do if exist "!PREFIX!\%%D" rmdir /s /q "!PREFIX!\%%D"
 if not exist "!PREFIX!\bin"   mkdir "!PREFIX!\bin"
 if not exist "!PREFIX!\build" mkdir "!PREFIX!\build"
 if not exist "!PREFIX!\stdlib" mkdir "!PREFIX!\stdlib"
@@ -121,6 +129,8 @@ if exist "!ZIG_SRC!\zig.exe" (
   xcopy /e /i /y /q "!ZIG_SRC!" "!PREFIX!\zig" >nul
 ) else (
   echo Note: no bundled zig ^(!ZIG_SRC!\zig.exe absent^) - wasm builds will fetch zig on first use.
+  REM (an earlier install's zig would pair with a runtime this build did not make)
+  if exist "!PREFIX!\zig" rmdir /s /q "!PREFIX!\zig"
 )
 
 REM ── PATH shims (RELOCATABLE) ──────────────────────────────────

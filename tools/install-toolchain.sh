@@ -46,7 +46,16 @@ fi
 [[ -f "$ROOT/stdlib/runtime.o" ]] || { echo "ERROR: stdlib/runtime.o missing — run ./build.sh first" >&2; exit 1; }
 [[ -f "$ROOT/nurl.sh" ]]       || { echo "ERROR: nurl.sh missing" >&2; exit 1; }
 
+if [[ -d "$PREFIX" && "$(cd "$PREFIX" && pwd -P)" == "$(cd "$ROOT" && pwd -P)" ]]; then
+    echo "ERROR: NURL_HOME is this source tree — install to another directory" >&2; exit 1
+fi
+
 echo "Installing NURL toolchain → $PREFIX"
+# The prefix holds exactly what this build ships. The directories the
+# installer owns are replaced, never overlaid: a file an earlier install left
+# there (a runtime object this build did not produce, say) would otherwise be
+# linked with this compiler.
+rm -rf "$PREFIX/build" "$PREFIX/stdlib" "$PREFIX/docs"
 mkdir -p "$PREFIX/bin" "$PREFIX/build" "$PREFIX/stdlib"
 
 # Compiler + package manager.
@@ -119,6 +128,8 @@ if [[ -x "$ZIG_SRC/zig" ]]; then
 else
     echo "Note: no bundled zig ($ZIG_SRC/zig absent) — the installed toolchain"
     echo "      will fall back to a system clang to build programs."
+    # (an earlier install's zig would pair with a runtime this build did not make)
+    rm -rf "$PREFIX/zig"
 fi
 
 # ── PATH shims (RELOCATABLE) ───────────────────────────────────────────

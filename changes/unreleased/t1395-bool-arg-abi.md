@@ -16,3 +16,12 @@
   `b` result stays a bare `i1`, so the caller masks it. A C function need
   not extend a returned `bool` past its low byte (AAPCS64 leaves the rest
   unspecified).
+- **Reinstalling the toolchain over an earlier install replaces it**
+  (AGORA-1395). `tools/install-toolchain.sh` and `.bat` copied the new
+  `stdlib/` over the old one and kept an earlier bundled zig. A runtime
+  object the new build did not produce (`runtime.mingw.o` from a build that
+  had zig) stayed behind, and the driver linked it with the new compiler.
+  Here that pairs the new `_Bool` slot helpers with the old `int` ones. The
+  installers now replace the `build/`, `stdlib/` and `docs/` directories
+  they own, drop a stale zig when they bundle none, and refuse to install
+  into the source tree itself.
