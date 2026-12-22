@@ -202,7 +202,7 @@ if (jt < NT && rr < rows && pp < batch) {
 
 // The tail tiles' parts summed, gated by g and quantised (lk_gemm8_glu):
 // 32 consecutive threads are a 32-row group of one position, as
-// __lk_q8_tail wants them.
+// _lk_q8_tail wants them.
 @ __lk_g8_fixup_glu GpuKit kit GkBuf sk GkBuf g i rows i batch i bn i t0 i tr i sp GkBuf oq GkBuf od GkBuf os inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `P` sk ) ( gk_call_dev_in c `G` g )
@@ -223,14 +223,14 @@ float v0 = ok ? LD(G, pp * rows + rr) : 0.0f;
 float v = ok ? (v0 / (1.0f + expf(-v0))) * s : 0.0f;
 long long e = pp * rows + rr;
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` T ) ) )
+    ( string_push_str o ( string_data ( _lk_q8_tail `v` `e` `ok` T ) ) )
     ^ ( _lk_rec kit c `nl_g8_fixupg` ( string_data o ) / + * * tr 128 bn 255 256 256 plan )
 }
 
 // The GLU epilogue (lk_gemm8_glu): each f gated by G's value at its row and
 // position (0 outside the product), then per position column the warp's
 // 32 rows — f[0][n][c], f[0][n][c + 2], f[1][n][c], f[1][n][c + 2] in
-// lanes g = 0..7 — quantised as __lk_q8_tail does: absmax over the group,
+// lanes g = 0..7 — quantised as _lk_q8_tail does: absmax over the group,
 // d = amax / 127, round(v · 127 / amax), XS = d · Σq.
 @ __lk_g8_glu_st i bn i nt → String {
     : ~ String o ( string_new )

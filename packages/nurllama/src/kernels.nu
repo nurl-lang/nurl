@@ -2220,7 +2220,7 @@ if (e < n && (e & 31) == 0) { ST(XD, e >> 5, d); }` / + n 127 128 128 plan )
 // group (e consecutive across the warp, the group 32-aligned) — so it is
 // cut into a cooperative body in block-uniform flow, `ok` masking the
 // stores of lanes past the end.
-@ __lk_q8_tail s v s e s ok b sums → String {
+@ _lk_q8_tail s v s e s ok b sums → String {
     : ~ String o ( string_from `    {
     float am = fabsf(` )
     ( string_push_str o v ) ( string_push_str o `);
@@ -2285,7 +2285,7 @@ float inv = rsqrtf(tot / n + (float)eps);
     float v = ok ? v` ) ( string_push_int o it ) ( string_push_str o ` * inv * LD(w, i) : 0.0f;
     if (ok) { ST(y, row * n + i, v); }
 ` )
-        ? q8 { ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` sums ) ) ) } {}
+        ? q8 { ( string_push_str o ( string_data ( _lk_q8_tail `v` `row * n + i` `ok` sums ) ) ) } {}
         ( string_push_str o `}
 ` )
         = it + it 1
@@ -2321,7 +2321,7 @@ for (long long it = 0; it < nit; it++) {
     float v = ok ? LD(x, row * xs + i) * inv * LD(w, i) : 0.0f;
     if (ok) { ST(y, row * ys + i, v); }
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` sums ) ) )
+    ( string_push_str o ( string_data ( _lk_q8_tail `v` `row * n + i` `ok` sums ) ) )
     ( string_push_str o `}` )
     ^ ( _lk_rec kit c ? sums `nl_rmsnorm_k8s` `nl_rmsnorm_k8` ( string_data o ) batch 1024 plan )
 }
@@ -2355,7 +2355,7 @@ bool ok = true;
 float v = xv * inv * wv;
 ST(y, row * ys + i, v);
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `ok` F ) ) )
+    ( string_push_str o ( string_data ( _lk_q8_tail `v` `row * n + i` `ok` F ) ) )
     ^ ( _lk_rec kit c `nl_rmsnorm_k8sl` ( string_data o ) * batch ns 256 plan )
 }
 
@@ -2375,7 +2375,7 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
 ` )
     ? wg { ( string_push_str o `if (ok) { ST(g, e, v); }
 ` ) } {}
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` sums ) ) )
+    ( string_push_str o ( string_data ( _lk_q8_tail `v` `e` `ok` sums ) ) )
     ^ ( _lk_rec kit c ? sums ? wg `nl_silumul8s` `nl_silumul8q` `nl_silumul8` ( string_data o ) / + n 255 256 256 plan )
 }
 
@@ -6275,7 +6275,7 @@ for (long long k = 0; k < n; k += 32) {
     float v = live ? LD(x, row * n + i) * inv * LD(w, i) * (g / (1.0f + expf(-g))) : 0.0f;
     if (live) { ST(y, row * n + i, v); }
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `row * n + i` `live` F ) ) )
+    ( string_push_str o ( string_data ( _lk_q8_tail `v` `row * n + i` `live` F ) ) )
     ( string_push_str o `}` )
     ^ ( _lk_rec kit c `nl_gnorm_w8` ( string_data o ) ( gk_grid * rows 32 128 ) 128 plan )
 }
@@ -6291,7 +6291,7 @@ bool ok = e < n;
 float v = ok ? LD(a, e) / (1.0f + expf(-LD(g, e))) : 0.0f;
 if (ok) { ST(a, e, v); }
 ` )
-    ( string_push_str o ( string_data ( __lk_q8_tail `v` `e` `ok` F ) ) )
+    ( string_push_str o ( string_data ( _lk_q8_tail `v` `e` `ok` F ) ) )
     ^ ( _lk_rec kit c `nl_sigmul8` ( string_data o ) / + n 255 256 256 plan )
 }
 
