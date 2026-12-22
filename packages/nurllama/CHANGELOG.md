@@ -2,7 +2,7 @@
 
 All notable changes to the `nurllama` package.
 
-## [0.45.2] — unreleased
+## [0.45.2] — 2026-12-22
 
 ### Changed
 
@@ -22,7 +22,18 @@ All notable changes to the `nurllama` package.
 
 Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts,
 `nurllama bench` with the experts the prompt uses already loaded, tok/s;
-@@MEAS@@
+median of three [min … max], at 262 144 one run each:
+
+| positions | | 0.45.1 | 0.45.2 |
+|---|---|---|---|
+| 16 384 | prefill | 2818 [2797 … 2825] | 2972 [2953 … 2974] |
+| | decode after it | 96.3 [91.5 … 96.5] | 98.8 [98.7 … 98.9] |
+| 65 536 | prefill | 2224 [2222 … 2232] | 2660 [2612 … 2668] |
+| | decode after it | 77.0 [62.7 … 77.6] | 89.1 [85.5 … 89.4] |
+| 131 072 | prefill | 1835 [1831 … 1835] | 2528 [2526 … 2529] |
+| | decode after it | 67.4 [64.8 … 68.6] | 78.8 [78.6 … 82.1] |
+| 262 144 | prefill | 1304 | 2226 |
+| | decode after it | 51.0 | 68.1 |
 
 ## [0.45.1] — 2026-12-22
 
