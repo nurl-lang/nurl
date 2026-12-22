@@ -120,8 +120,14 @@ JRAW = ("@nurl_journal_push(", "@nurl_journal_push_drop(", "@nurl_journal_push_s
 CALL_KW = re.compile(r"^\s*(?:%[\w.]+ = )?(?:(?:tail|musttail|notail) )?call\b")
 CALLEE = re.compile(r'[@%](?:[\w.$-]+|"[^"]*")')
 # calls that cannot panic: the journal's and the drops' own entry points,
-# LLVM intrinsics, the Vec control block's accessors (D1 asks nothing at them)
-NOPANIC = ("nurl_journal_", "__dropif", "llvm.", "nurl_vctl_", "__nurl_cloneif", "nurl_free", "nurl_block_free")
+# LLVM intrinsics, the Vec control block's accessors, the raw releases (D1
+# asks nothing at them). The runtime's by their whole names: a function of the
+# program's own may have a literal name that begins like one of them.
+NOPANIC_AS = ("__dropif", "llvm.", "__nurl_cloneif")
+NOPANIC_RT = {"nurl_journal_push", "nurl_journal_push_drop", "nurl_journal_push_drop2",
+              "nurl_journal_push_slice", "nurl_journal_forget", "nurl_journal_forget_slot",
+              "nurl_journal_disown", "nurl_vctl_get", "nurl_vctl_data", "nurl_vctl_set",
+              "nurl_free", "nurl_free_nonnull", "nurl_block_free"}
 UNTRACKED = ("__nurl_clear_if", "__nurl_hown", "__nurl_set_if", "invoke ", "indirectbr", "resume ")
 # a per-call ownership answer whose key is a constant of the module (a
 # callee that answers statically): followed, not reported
@@ -561,13 +567,17 @@ def functions(text):
 MAYPANIC = None   # (may-panic names, known names), from --core
 
 
+def no_panic(name):
+    return name in NOPANIC_RT or name.startswith(NOPANIC_AS)
+
+
 def can_panic(callee):
     # (an indirect call, or a callee not read, may reach any function: it is
     # taken to panic, as nurlc's own answer takes `callind`)
     if callee is None or not callee.startswith("@"):
         return True
     callee = callee[1:]
-    if callee.startswith(NOPANIC):
+    if no_panic(callee):
         return False
     if MAYPANIC is None:
         return True
@@ -1247,7 +1257,7 @@ def check_function(name, blocks, owning, journal=False):
                 # is not known, and every argument counts as handed on,
                 # as D0 alone takes a call: D0c is what knows a borrow)
                 callee, args = hc
-                if callee and callee[1:].startswith(NOPANIC + ("__nurl_clear_if",)):
+                if callee and (no_panic(callee[1:]) or callee[1:].startswith("__nurl_clear_if")):
                     pass
                 elif args is None:
                     handed(re.findall(r"%[\w.]+", l))

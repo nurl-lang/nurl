@@ -8,6 +8,10 @@
 
 - **A release through `nurl_block_free` is read as a raw release** (AGORA-1385), as one through `nurl_free` is. A program whose own `unsafe` code releases memory a tracked value owns with it is refused (`unsupported`).
 
+### Fixed
+
+- **`tv` tells the runtime functions that cannot start a panic by their whole names** (AGORA-1385). A function of the program's own that keeps a literal name (`--keep`) beginning like one of them, `nurl_free_all` say, was taken for one as well, and a caller that did not prepare for its panic validated.
+
 ## [0.18.3] — 2026-12-22
 
 ### Fixed

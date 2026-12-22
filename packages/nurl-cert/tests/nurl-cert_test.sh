@@ -3559,6 +3559,33 @@ if tvj_rc "$TP/tv_join_of_fresh_values_returned.llir" 0 "validated 1, unsupporte
     && tvj_rc "$TP/tv_scalar_call_result_as_a_length.llir" 0 "validated 1, unsupported 0, mismatch 0"; then
     ok "tv: a value join's phi takes its arms' fresh values on their edges; over a conditional branch, or of a value freed raw, refused; a number a call hands back is no tracked memory (AGORA-1280)"
 else bad "tv: a value join's phi (AGORA-1280)"; fi
+# (AGORA-1385) what cannot start a panic is told by a runtime function's whole
+# name: a function of the program's own that keeps a literal name (--keep)
+# beginning like one, and that panics, is a call the caller prepares for.
+# With the preparation (nurlc's own output) the caller validates; with it
+# taken out it does not. A real release needs none.
+LN=$(mktemp -d); lnok=1
+for ln in own_name nurl_free_mine nurl_block_free_mine nurl_vctl_mine nurl_journal_mine; do
+    cat > "$LN/p.nu" <<EOF
+\$ \`stdlib/core/string.nu\`
+\$ \`stdlib/std/panic.nu\`
+@ $ln i n → i { ? > n 100 { ( nurl_panic \`too many\` ) } {} ^ + n 1 }
+@ pick i n → i { : String s ( string_from \`held\` ) : i r ( $ln n ) ^ r }
+@ main → i { : ~ i out 0 ( recover \\ → v { = out ( pick 1 ) } ) ^ - out 2 }
+EOF
+    "$NURLC" -g --keep=$ln "$LN/p.nu" > "$LN/with.ll" 2>/dev/null
+    "$NURLC" --emit-core --keep=$ln "$LN/p.nu" > "$LN/p.core" 2>/dev/null
+    sed '/define i64 @__nurl_fn.pick(/,/^}/{/@nurl_journal_push\|@nurl_journal_forget/d;}' "$LN/with.ll" > "$LN/without.ll"
+    grep -q "call i64 @$ln(" "$LN/with.ll" && ! cmp -s "$LN/with.ll" "$LN/without.ll" || lnok=0
+    lnt() { "$C" tv "$LN/$1.ll" --core "$LN/p.core" --journal --fn __nurl_fn.pick --verbose 2>&1; }
+    [[ "$(lnt with)" == *"validated 1, unsupported 0, mismatch 0"* ]] || lnok=0
+    [[ "$(lnt without)" == *"panic journal invariant violated at a call that may panic, to @$ln"* ]] || lnok=0
+    sed "s/call i64 @$ln(i64 %n)/call i64 @nurl_block_free(i64 %n)/" "$LN/without.ll" > "$LN/release.ll"
+    [[ "$(lnt release)" == *"validated 1, unsupported 0, mismatch 0"* ]] || lnok=0
+done
+rm -rf "$LN"
+if [ $lnok = 1 ]; then ok "tv: a function whose literal name begins like a runtime function's is prepared for as any other that may panic (AGORA-1385)"
+else bad "tv: a literal name that begins like a runtime function's (AGORA-1385)"; fi
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no
 # run-time hand-over owner; one that may publish "owned" stays a hand-over

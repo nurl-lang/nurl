@@ -13,6 +13,11 @@
   had left there. `unsafe` code that writes every byte first can still take a
   `raw_block`.
 
+- **`nurl-cert tv` checks a call of a function named like a runtime function**
+  (AGORA-1385). One that keeps a literal name (`--keep`) beginning like
+  `nurl_free`, `nurl_vctl_` or `nurl_journal_` was taken to start no panic,
+  and its caller validated without the preparation for one.
+
 ### Removed
 
 - The runtime function `nurl_oom` (AGORA-1385). It was `RawBlock`'s own; the
