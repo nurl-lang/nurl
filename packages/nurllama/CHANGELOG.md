@@ -2,6 +2,65 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.44.0] — 2026-12-22
+
+Requires NURL 0.106.0, gpu 0.19.5, gpukit 0.13.6 and gguf 0.7.3.
+
+### Added
+
+- **A second level for the routed experts, in RAM** (AGORA-1429). An expert
+  the device gave up was read from the disk again at its next use although
+  the machine had the memory to keep it: the page cache keeps what was read
+  last, which is what the device holds. On CUDA the experts that leave the
+  device are now copied into page-locked memory beside the kernels, and come
+  back from there over the bus: 0.28 ms instead of 1.8 ms each. A slot whose
+  expert has a copy is given away first, so a miss waits for no copy out.
+  The level takes what the machine (or the process's control group) has
+  available, less an eighth of its memory and at least 2 GiB, looks again at
+  every prompt and gives memory back when others need it.
+  `NURLLAMA_EXPERT_RAM=MiB` bounds it, 0 turns it off. On the CPU backend,
+  and for EXL3 experts, the page cache remains the second level.
+- **Experts are read past the page cache where RAM cannot hold them all**
+  (CUDA, GGUF q8_0): the disk writes into the memory the device copies from.
+  A prompt's missing experts go through a queue of four buffers, the next
+  ones being read while one is on its way to the device.
+  `NURLLAMA_EXPERT_DIRECT=1` or `0` decides it.
+- The server's log says for each request what the expert cache did, and
+  `NURLLAMA_VERBOSE` how many experts came from RAM (`ram`), were copied
+  there (`saved`) and went through the queue (`queued`).
+
+### Changed
+
+- A Hugging Face ref whose files are in the cache runs from there. Each
+  start asked the hub, and a repository that had replaced its file made a
+  server's restart fetch the whole model again. `hub pull <ref>` fetches
+  the newer one.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 (34 GB of experts; RTX 4090 24 GB on PCIe 3.0, 32 GB of
+RAM, NVMe), `--ctx max`, q4 KV cache, over HTTP, prompts new to the server;
+median of five [min … max], the texts identical in all three:
+
+| | 0.43.1 | 0.43.2 | 0.44.0 |
+|---|---|---|---|
+| decode at 2k, tok/s | 32.6 [29.0 … 36.1] | 37.7 [31.9 … 39.0] | 68.8 [63.5 … 74.0] |
+| decode at 16k, tok/s | 30.1 [27.6 … 31.7] | 31.2 [28.6 … 34.9] | 70.3 [67.1 … 70.8] |
+| decode at 64k, tok/s | 29.6 [26.9 … 31.3] | 26.5 [25.1 … 29.1] | 67.5 [64.6 … 70.4] |
+| inter-token p99 at 64k, ms | 88.8 | 111 | 26.4 |
+| time to first token at 2k, s | 8.62 [6.25 … 15.8] | 8.17 [6.36 … 16.4] | 3.02 [2.79 … 12.3] |
+| … at 16k, s | 31.7 [25.3 … 38.5] | 33.0 [24.3 … 40.9] | 16.6 [14.9 … 28.5] |
+| … at 64k, s | 143 [89.8 … 231] | 139 [92.6 … 243] | 66.0 [62.1 … 75.2] |
+| second turn, 1k new tokens, s | 5.41 [5.16 … 6.60] | 5.22 [4.95 … 5.71] | 3.12 [2.10 … 3.56] |
+| four requests at once, tok/s | 9.9 | 11.2 | 19.6 |
+| cold start to the first token, s | 21.1 [20.6 … 21.9] | 21.4 [20.8 … 21.8] | 20.0 [19.4 … 20.5] |
+| restart to the first token, s | 21.6 [17.7 … 22.4] | 17.8 [15.9 … 20.6] | 18.4 [18.4 … 19.2] |
+| `bench` prefill of 2048, tok/s | 1448 | 1605 | 2098 |
+
+The machine's RAM is what this buys with: the level took 15.5 GB here. Next
+to 0.43.2 a restart gains nothing — the page cache no longer holds experts
+the last process read.
+
 ## [0.43.2] — 2026-12-22
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.

@@ -148,6 +148,17 @@ $ `stdlib/core/slice.nu`
         ( nurl_eprintln `  merged finetune weights  nurllama run base.gguf "..." --weights merged.safetensors` )
         ^ @ ?String { F }
     }
+    // (what is in the cache runs as it is: a repository that has changed its
+    // file since is no reason to fetch tens of gigabytes on a start: `hub
+    // pull` asks for the newer one)
+    ?? ( nl_hub_cached arg ) {
+        T p → {
+            ( __nl_fetch_mtp arg p )
+            ( __nl_fetch_mmproj arg p )
+            ^ @ ?String { T p }
+        }
+        F → {}
+    }
     ?? ( hub_get arg ) {
         T p → {
             // (a split model's other files come along: its tensors)
@@ -240,6 +251,8 @@ $ `stdlib/core/slice.nu`
 @ __nl_fetch_mtp s ref String path → v {
     : String mref ( nl_mtp_ref ref path )
     ? == ( string_len mref ) 0 { ^ } {}
+    // (in the cache, and yet it does not fit: another would not either)
+    ?? ( nl_hub_cached ( string_data mref ) ) { T _p → { ^ } F → {} }
     : String msg ( string_from `nurllama: fetching its MTP file too: ` )
     ( string_push_str msg ( string_data mref ) )
     ( nurl_eprintln ( string_data msg ) )

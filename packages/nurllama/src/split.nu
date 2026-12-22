@@ -215,6 +215,19 @@ $ `store.nu`
     ^ @ !Gguf String { F ( string_from `nurllama: the split model's other files were not found` ) }
 }
 
+// The file hub ref `ref` names, when hub's cache holds it — a split model's
+// first file: with all the others. The hub is not asked whether it has
+// another by now.
+@ nl_hub_cached s ref → ?String {
+    : ( Vec String ) rs ( nl_split_refs ref )
+    ? == ( vec_len [String] ( __sp_hub_parts ref + ( vec_len [String] rs ) 1 ) ) ( vec_len [String] rs ) {} { ^ @ ?String { F } }
+    ?? ( hub_path ref ) {
+        T p → { ? ( file_exists ( string_data p ) ) { ^ @ ?String { T p } } {} }
+        F → {}
+    }
+    ^ @ ?String { F }
+}
+
 // Fetch the other files of the split model whose first file is `ref`
 // (each through hub: kept when cached, resumed when partial); `say` is
 // told each before it is fetched. The first failure is the error.

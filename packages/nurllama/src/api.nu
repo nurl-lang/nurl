@@ -1841,6 +1841,29 @@ $ `deps/hub/src/hub.nu`
     ( weblog ( string_data m ) )
 }
 
+// Under NURLLAMA_VERBOSE, what a generation asked of the expert cache:
+// the prompt's part (a → b) and the reply's (b → c).
+@ __api_log_experts LmXcStat a LmXcStat b LmXcStat c → v {
+    ? | ! ( _lm_verbose ) == . c slots 0 { ^ } {}
+    : String m ( string_from `  (experts: ` )
+    ( string_push_int m . c slots )
+    ( string_push_str m ` slots; prompt ` )
+    ( __api_push_experts m a b )
+    ( string_push_str m `; reply ` )
+    ( __api_push_experts m b c )
+    ( string_push_str m `)` )
+    ( weblog ( string_data m ) )
+}
+
+@ __api_push_experts String m LmXcStat a LmXcStat b → v {
+    ( string_push_int m - . b hits . a hits ) ( string_push_str m ` hits, ` )
+    ( string_push_int m - . b loads . a loads ) ( string_push_str m ` loads (` )
+    ( string_push_int m - . b ram . a ram ) ( string_push_str m ` from RAM, ` )
+    ( string_push_int m - . b saved . a saved ) ( string_push_str m ` copied back), ` )
+    ( string_push_int m / - . b bytes . a bytes 1048576 ) ( string_push_str m ` MiB in ` )
+    ( string_push_int m / - . b ns . a ns 1000000 ) ( string_push_str m ` ms` )
+}
+
 // Generate for `rq` and answer it: `n` choices, one after another. Every
 // token's text is appended to the choice's `full`; a stop sequence in the
 // answer (not the reasoning) ends the generation and is cut off; while
@@ -1913,6 +1936,8 @@ $ `deps/hub/src/hub.nu`
         // say how long that took
         : i t0 ( monotonic_ns )
         : ~ i reused 0
+        : ~ LmXcStat xs0 @ LmXcStat { 0 0 0 0 0 0 0 }
+        : ~ LmXcStat xs1 @ LmXcStat { 0 0 0 0 0 0 0 }
         // (a diffusion model generates while it reads the prompt: that
         // time is the generation's, not the prompt's)
         : ~ i dz_ns 0
@@ -1936,7 +1961,9 @@ $ `deps/hub/src/hub.nu`
                     ? pre { = hist hn } {}
                 } {}
             } {}
+            = xs0 ( llm_xc_stat m )
             = reused ( __api_prefill m ids keys hist )
+            = xs1 ( llm_xc_stat m )
         }
         ? == ci 0 {
             = . rq prompt_ms ( elapsed_ms_since t0 )
@@ -2005,6 +2032,7 @@ $ `deps/hub/src/hub.nu`
         = gen_total + gen_total gen_ms
         = gen_ns + + gen_ns - ( monotonic_ns ) t1 dz_ns
         ( __api_log_gen rq . rq nprompt produced gen_ms broken )
+        ( __api_log_experts xs0 xs1 ( llm_xc_stat m ) )
         ? > . dc accepted 0 {
             : String am ( string_from `  (MTP: ` )
             ( string_push_int am . dc accepted ) ( string_push_str am ` drafted tokens kept in ` )

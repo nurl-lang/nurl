@@ -341,6 +341,16 @@ ls "$WORK/hubc/blobs/sha256-$MTPSHA" >/dev/null 2>&1 && ok "a hub ref fetches th
 hfnl pull hf.co/O/R/tiny-F32.gguf --name q5 >"$WORK/pull5.out" 2>&1
 "$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q5" "$MTPSHA" \
     && ! grep -q "resolve/main/mtp-" "$WORK/hf.log" && ok "a block in hub's cache is recorded, not fetched again" || { bad "the cached block: $(tail -2 "$WORK/pull5.out")"; }
+# a hub ref whose files the cache holds runs as cached: a repository that
+# has other files by now, or is not to be reached, changes nothing
+HREF=$(hfnl run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
+for f in tiny-F32 mtp-tiny-Q8_0; do cp "$WORK/hf/O/R/$f.gguf" "$WORK/$f.was"; printf 'another file by now' >> "$WORK/hf/O/R/$f.gguf"; done
+: > "$WORK/hf.log"
+HNOW=$(hfnl run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
+[ -n "$HREF" ] && [ "$HNOW" = "$HREF" ] && ! grep -q "/resolve/" "$WORK/hf.log" && ok "a cached hub ref is not fetched again when its repository changes" || { bad "a cached hub ref was fetched again"; grep "/resolve/" "$WORK/hf.log" | sort | uniq -c | head -3; }
+HOFF=$(HF_ENDPOINT="http://127.0.0.1:1" NURLLAMA_HOME="$WORK/store" NURL_MODELS="$WORK/hubc" "$NL" run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
+[ -n "$HREF" ] && [ "$HOFF" = "$HREF" ] && ok "a cached hub ref runs without the hub" || bad "a cached hub ref needs the hub"
+for f in tiny-F32 mtp-tiny-Q8_0; do mv "$WORK/$f.was" "$WORK/hf/O/R/$f.gguf"; done
 NURLLAMA_VERBOSE=1 hfnl spec q5 "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-q5.err" >/dev/null
 grep -q "the MTP block drafts" "$WORK/mtp-q5.err" && ok "the model drafts with the block hub's cache holds" || bad "the cached block is not used"
 kill $HFPID 2>/dev/null; HFPID=""

@@ -23,6 +23,11 @@
 #       again; and transformers on the decoded weights agrees
 #    4. llada2 (a diffusion MoE, every position's logits): f32 and q8_0
 #    5. NURLLAMA_EXPERT_CACHE (MiB) streams too
+#    6. the experts' second level, in RAM (NURLLAMA_EXPERT_RAM, MiB): each
+#       run of 1–3 is made with it (its default, on CUDA) and without; and
+#       f32 and q8_0 experts, on the default backend and the CPU's, with
+#       room for every expert — then each is read from the file once — and
+#       for only some; the counters show it was used
 #  The prompt is longer than one prefill chunk (64 positions).
 #
 #  Needs python3 with torch + transformers >= 5.15, the GLM-5 tokenizer
@@ -86,11 +91,41 @@ same() {
     for s in 8 3 1; do
         NURLLAMA_EXPERT_SLOTS=$s "$NL" logits "$model" "$PROMPT" "$@" > "$WORK/s.logits" 2>"$WORK/s.err"
         cmp -s "$WORK/all.logits" "$WORK/s.logits" || { good=0; why="$why logits@$s"; tail -2 "$WORK/s.err"; }
+        NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_SLOTS=$s "$NL" logits "$model" "$PROMPT" "$@" > "$WORK/s.logits" 2>"$WORK/s.err"
+        cmp -s "$WORK/all.logits" "$WORK/s.logits" || { good=0; why="$why logits@$s,ram=0"; tail -2 "$WORK/s.err"; }
     done
     NURLLAMA_EXPERT_SLOTS=3 "$NL" run "$model" "$PROMPT" -n 12 --temp 0 --ctx 512 "$@" > "$WORK/s.txt" 2>/dev/null
     cmp -s "$WORK/all.txt" "$WORK/s.txt" || { good=0; why="$why greedy@3"; }
     [ "$good" = 1 ] && ok "$label: 8, 3 and 1 slots == all resident (logits + 12 greedy tokens, byte for byte)" \
         || bad "$label: streamed differs ($why)"
+}
+
+# The second level in RAM, on backend $3: `run` with $4 slots and $5 MiB
+# gives the resident run's text, and the counters say experts came from RAM
+# (and, with room for all of them, that none was read from the file twice).
+ramlevel() {
+    local label="$1" model="$2" be="$3" slots="$4" mib="$5" whole="$6"
+    if [ "$be" = default ]; then unset NURL_GPU; else export NURL_GPU="$be"; fi
+    "$NL" run "$model" "$PROMPT" -n 40 --temp 0 --ctx 512 > "$WORK/r.all" 2>/dev/null
+    NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS="$slots" NURLLAMA_EXPERT_RAM="$mib" \
+        "$NL" run "$model" "$PROMPT" -n 40 --temp 0 --ctx 512 > "$WORK/r.txt" 2>"$WORK/r.err"
+    # without the level, and with the file read past the page cache: the same
+    NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS="$slots" NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_DIRECT=1 \
+        "$NL" run "$model" "$PROMPT" -n 40 --temp 0 --ctx 512 > "$WORK/r0.txt" 2>"$WORK/r0.err"
+    NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS="$slots" NURLLAMA_EXPERT_RAM="$mib" NURLLAMA_EXPERT_DIRECT=1 \
+        "$NL" run "$model" "$PROMPT" -n 40 --temp 0 --ctx 512 > "$WORK/r1.txt" 2>/dev/null
+    unset NURL_GPU
+    local of loads ram
+    of=$(sed -n 's/.*routed experts: [0-9]* of \([0-9]*\) on the device.*/\1/p' "$WORK/r.err" | head -1)
+    loads=$(sed -n 's/.*\[experts\].* loads=\([0-9]*\).*/\1/p' "$WORK/r.err" | tail -1)
+    ram=$(sed -n 's/.*\[experts\].* ram=\([0-9]*\).*/\1/p' "$WORK/r.err" | tail -1)
+    if ! cmp -s "$WORK/r.all" "$WORK/r.txt" || [ ! -s "$WORK/r.all" ]; then bad "$label: text differs from the resident run's"
+    elif ! cmp -s "$WORK/r.all" "$WORK/r0.txt"; then bad "$label: text differs without the level, read directly"
+    elif ! cmp -s "$WORK/r.all" "$WORK/r1.txt"; then bad "$label: text differs read directly"
+    elif ! grep -q '\[experts\].* ram=0 ' "$WORK/r0.err"; then bad "$label: NURLLAMA_EXPERT_RAM=0 left the level on"; tail -3 "$WORK/r0.err"
+    elif [ "${ram:-0}" -lt 1 ]; then bad "$label: no expert came from RAM"; tail -3 "$WORK/r.err"
+    elif [ "$whole" = 1 ] && [ $((loads - ram)) -gt "$of" ]; then bad "$label: $((loads - ram)) reads of the file for $of experts"
+    else ok "$label: the resident run's text; $loads loads, $ram of them from RAM"; fi
 }
 
 echo "[2/6] a GGUF's expert stacks"
@@ -100,6 +135,17 @@ if [ -n "${LLAMA_CPP:-}" ] && [ -f "$LLAMA_CPP/convert_hf_to_gguf.py" ]; then
         for t in f32 q8_0 f16 bf16; do
             if "$PY" "$LLAMA_CPP/convert_hf_to_gguf.py" "$HF" --outtype "$t" --outfile "$WORK/tiny-$t.gguf" >"$WORK/conv.log" 2>&1; then
                 same "GGUF $t" "$WORK/tiny-$t.gguf"
+                case "$t" in f32|q8_0)
+                    # (4 layers of 16 experts: 24 slots take a layer's at
+                    # once, 12 in rounds; 2 MiB hold 42 of the f32 ones)
+                    for be in default cpu; do
+                        ramlevel "GGUF $t, 24 slots, RAM for every expert, $be" "$WORK/tiny-$t.gguf" $be 24 64 1
+                        ramlevel "GGUF $t, 12 slots, RAM for every expert, $be" "$WORK/tiny-$t.gguf" $be 12 64 1
+                        [ "$t" = f32 ] || continue
+                        ramlevel "GGUF $t, 24 slots, RAM for 42 experts, $be" "$WORK/tiny-$t.gguf" $be 24 2 0
+                        ramlevel "GGUF $t, 12 slots, RAM for 42 experts, $be" "$WORK/tiny-$t.gguf" $be 12 2 0
+                    done ;;
+                esac
             else bad "llama.cpp could not convert ($t)"; tail -3 "$WORK/conv.log"; fi
         done
     else bad "could not make the checkpoint"; tail -3 "$WORK/make.log"; fi

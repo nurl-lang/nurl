@@ -82,6 +82,8 @@ $ `experts.nu`
 $ `tokenizer.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/sysinfo.nu`
+$ `stdlib/std/pfile.nu`
 $ `stdlib/core/slice.nu`
 
 // A weight and the byte offset where it starts inside its tensor — a row
@@ -1304,6 +1306,7 @@ $ `stdlib/core/slice.nu`
 // The expert cache's slots given back to the device: every expert off it,
 // its pools let go (their memory to the driver).
 @ __lm_xc_release inout LlmImpl m → v {
+    ( __lm_ram_join m )
     : ~ i p 0
     ~ < p ( vec_len [GkBuf] . . m xc pool ) {
         = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len ( vec_at [GkBuf] . . m xc pool p ) )
@@ -1474,7 +1477,7 @@ $ `stdlib/core/slice.nu`
             ^ F
         }
     } {}
-    ? & grown ( __lm_verbose ) {
+    ? & grown ( _lm_verbose ) {
         : String gm ( string_from `[nurllama] context grown to ` )
         ( string_push_int gm . m ctx_cap )
         ( string_push_str gm ` positions` )
@@ -2342,7 +2345,7 @@ $ `stdlib/core/slice.nu`
             // (its tensors are on the device now: the file's mapping goes
             // when this returns, its pages with it)
             ? mok {
-                ? ( __lm_verbose ) { ( __lm_mtp_note path `the MTP block drafts for this model` ) } {}
+                ? ( _lm_verbose ) { ( __lm_mtp_note path `the MTP block drafts for this model` ) } {}
                 ^
             } {}
             // (what did load goes, and the main model's allocation status
@@ -3513,7 +3516,7 @@ $ `stdlib/core/slice.nu`
         ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mwant F } {} } F → {} }
         ? & mwant ctx_max {
             = mwant F
-            ? ( __lm_verbose ) { ( __lm_mtp_note ( string_data mtpf ) `left off: --ctx max gives the context its room (an explicit --ctx loads it)` ) } {}
+            ? ( _lm_verbose ) { ( __lm_mtp_note ( string_data mtpf ) `left off: --ctx max gives the context its room (an explicit --ctx loads it)` ) } {}
         } {}
         ? mwant { ( __lm_q4_mtp_load m gg ( string_data mtpf ) ) } {}
     } {}
@@ -3535,7 +3538,7 @@ $ `stdlib/core/slice.nu`
     ( __lm_lp `weights_upload` )
     // (what the arena did not hand out stays unused; later blocks are
     // their own)
-    ? & > . m arena_len 0 ( __lm_verbose ) {
+    ? & > . m arena_len 0 ( _lm_verbose ) {
         : String am ( string_from `[nurllama] weights arena: ` )
         ( string_push_int am / . m arena_off 1048576 ) ( string_push_str am ` of ` ) ( string_push_int am / . m arena_len 1048576 ) ( string_push_str am ` MiB used` )
         ( nurl_eprintln ( string_data am ) )
@@ -3749,7 +3752,7 @@ $ `stdlib/core/slice.nu`
                 ( string_push_str em ` MiB) — free device memory, use a smaller quantisation, or split it across devices (--gpus)` )
                 ^ ( __lm_err ( string_data em ) )
             } {}
-            ? ( __lm_verbose ) {
+            ? ( _lm_verbose ) {
                 : String xm ( string_from `[nurllama] the routed experts, whole, leave the context ` )
                 ( string_push_int xm ? < fit 0 0 fit )
                 ( string_push_str xm ` positions: the expert cache takes what is left beside ` )
@@ -3771,7 +3774,7 @@ $ `stdlib/core/slice.nu`
         ? & ! . m ctx_grow < fit . m n_ctx { = . m n_ctx fit } {}
         : i per_pos per0
         : i reserve res0
-        ? ( __lm_verbose ) {
+        ? ( _lm_verbose ) {
             : String fm ( string_from `[nurllama] free ` )
             ( string_push_int fm / ( __lm_mem_free m ) 1048576 ) ( string_push_str fm ` MiB, reserve ` ) ( string_push_int fm / reserve 1048576 )
             ( string_push_str fm ` MiB, ` ) ( string_push_int fm per_pos ) ( string_push_str fm ` B a position` )
@@ -4162,7 +4165,7 @@ $ `stdlib/core/slice.nu`
                 ~ < dv ( vec_len [LmDev] . m devs ) { ( gk_prof_report . ( vec_at [LmDev] . m devs dv ) kit ) = dv + dv 1 }
             } {}
         } {}
-        : b loud | . m prof_on ( __lm_verbose )
+        : b loud | . m prof_on ( _lm_verbose )
         ? & loud . . m xc on {
             : String xm ( string_from `[experts] slots=` )
             ( string_push_int xm . . m xc slots )
@@ -4170,6 +4173,14 @@ $ `stdlib/core/slice.nu`
             ( string_push_int xm . . m xc loads )
             ( string_push_str xm ` hits=` )
             ( string_push_int xm . . m xc hits )
+            // (of the loads, those out of RAM's level; and copied back to it)
+            ( string_push_str xm ` ram=` )
+            ( string_push_int xm . . . m xc ram ins )
+            ( string_push_str xm ` saved=` )
+            ( string_push_int xm . . . m xc ram outs )
+            // (and those a layer-major prefill read before it had to)
+            ( string_push_str xm ` queued=` )
+            ( string_push_int xm . . . m xc xd queued )
             ( string_push_str xm ` read=` )
             ( string_push_int xm / . . m xc load_bytes 1048576 )
             ( string_push_str xm `MiB in ` )
@@ -4180,7 +4191,7 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-@ __lm_verbose → b {
+@ _lm_verbose → b {
     ?? ( env_get `NURLLAMA_VERBOSE` ) { T v → { ^ T } F → { ^ F } }
 }
 
@@ -4209,6 +4220,26 @@ $ `stdlib/core/slice.nu`
 @ llm_expert_slots Llm h → i {
     : ~ i r 0
     ( __lm_with h \ inout LlmImpl m → v { = r ? . . m xc on . . m xc slots 0 } )
+    ^ r
+}
+
+// What the expert cache has done since the model loaded: its slots, the
+// routed picks it held and the experts it loaded — of these, how many out of
+// RAM's level rather than the file — the experts it copied back to RAM, the
+// loads' bytes and the time they took (all 0 without a cache).
+: LmXcStat {
+    i slots
+    i hits
+    i loads
+    i ram
+    i saved
+    i bytes
+    i ns
+}
+
+@ llm_xc_stat Llm h → LmXcStat {
+    : ~ LmXcStat r @ LmXcStat { 0 0 0 0 0 0 0 }
+    ( __lm_with h \ inout LlmImpl m → v { ? . . m xc on { = r @ LmXcStat { . . m xc slots . . m xc hits . . m xc loads . . . m xc ram ins . . . m xc ram outs . . m xc load_bytes . . m xc load_ns } } {} } )
     ^ r
 }
 
@@ -4508,7 +4539,7 @@ $ `stdlib/core/slice.nu`
 // Projection p (0 gate, 1 up, 2 down) of an expert is [rows × cols].
 @ __lm_xp_rows inout LlmImpl m i p → i { ^ ? == p 2 . m n_embd . m moe_ff }
 
-@ __lm_xp_cols inout LlmImpl m i p → i { ^ ? == p 2 . m moe_ff . m n_embd }
+@ __lm_xp_cols LlmImpl m i p → i { ^ ? == p 2 . m moe_ff . m n_embd }
 
 // (fused: gemma4's one [gate | up] stack holds projections 0 and 1 — each
 // expert's ff gate rows, then its ff up rows)
@@ -4569,6 +4600,20 @@ $ `stdlib/core/slice.nu`
         F → {}
     }
     ^ def
+}
+
+// The same where 0 is an answer (a level turned off), -1 when unset.
+@ __lm_env_int0 s name → i {
+    ?? ( env_get name ) {
+        T v → {
+            ?? ( string_to_int v ) {
+                T x → { ? >= x 0 { ^ x } {} }
+                F _ → {}
+            }
+        }
+        F → {}
+    }
+    ^ -1
 }
 
 // Where the routed experts are read from: a checkpoint's EXL3 groups
@@ -4832,6 +4877,8 @@ $ `stdlib/core/slice.nu`
     } {}
     ? . m alloc_failed { ^ @ !v String { F ( string_from `nurllama: out of device memory for the expert cache — lower NURLLAMA_EXPERT_CACHE` ) } } {}
     = . m xc c
+    ( __lm_xd_setup m all )
+    ( __lm_ram_setup m all )
     ?? ( env_get `NURLLAMA_VERBOSE` ) {
         T v → {
             : String msg ( string_from `[nurllama] routed experts: ` )
@@ -4840,7 +4887,15 @@ $ `stdlib/core/slice.nu`
             ( string_push_int msg all )
             ( string_push_str msg ` on the device (` )
             ( string_push_int msg / * slots per 1048576 )
-            ( string_push_str msg ` MiB), the rest loaded on demand` )
+            ( string_push_str msg ` MiB), ` )
+            ? > . . . m xc ram nmax 0 {
+                ( string_push_str msg `up to ` )
+                ( string_push_int msg . . . m xc ram nmax )
+                ( string_push_str msg ` in RAM (` )
+                ( string_push_int msg / * . . . m xc ram nmax . . . m xc ram per 1048576 )
+                ( string_push_str msg ` MiB), ` )
+            } {}
+            ( string_push_str msg `the rest loaded on demand` )
             ( nurl_eprintln ( string_data msg ) )
         }
         F → {}
@@ -4987,6 +5042,646 @@ $ `stdlib/core/slice.nu`
     ? ( gk_buf_ok . . m xc atd ) { : b _u ( __lm_xc_sync_at m ) } {}
 }
 
+// ── the experts' second level in RAM (experts.nu: XcRam) ─────────────────
+
+// The RAM the system keeps whatever this level would like: an eighth of the
+// machine's, at least 2 GiB — available memory (the page cache's included)
+// for everything else that runs here.
+@ __lm_ram_reserve → i {
+    : i t ?? ( sys_mem_total ) { T x → / x 8 F → 0 }
+    ^ ? > t 2147483648 t 2147483648
+}
+
+// The second level sized for a cache just made, of `all` experts: a place
+// for each the device does not hold and, of those it does, for as many as
+// one layer can ask for at once and a quarter more — the clean slots a load
+// goes to — or for every expert where RAM has the room, so that none is
+// ever copied back. Only where the device copies to and from page-locked
+// memory by itself (CUDA) and a layer runs over the slots. NURLLAMA_EXPERT_RAM
+// = MiB sets it (0: none — the page cache is the second level).
+@ __lm_ram_setup inout LlmImpl m i all → v {
+    // (asked for by its size, the CPU backend has one too: its copies are
+    // memcpys — the tests')
+    ? & == 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` ) < ( __lm_env_int0 `NURLLAMA_EXPERT_RAM` ) 1 { ^ } {}
+    ? . . m xc batched {} { ^ }
+    ? == . . m xc src XC_EXL3 { ^ } {}
+    : ~ i per 0
+    : ~ i p 0
+    ~ < p 3 {
+        : i sb ( vec_at [i] . . m xc stride p )
+        ? != % sb 4 0 { ^ } {}
+        = per + per sb
+        = p + p 1
+    }
+    ? < per 1 { ^ } {}
+    : i n ( __lm_ram_target m all per )
+    // (too few to keep a layer's loads clean: not worth its memory)
+    ? < n * 2 ( __lm_ram_clean m ) { ^ } {}
+    // (its memory comes in pieces of 64 MiB, or whole where that is less:
+    // the first now, the rest from a thread while the model gets to work)
+    : i grain / 67108864 per
+    ( xc_ram_tables . m xc per n ? < grain n grain n * . m n_layer . m n_expert )
+    : GpuPinned mem ( gk_pinned . m kit * . . . m xc ram grain per )
+    ? ( gpu_pinned_ok mem ) { ( xc_ram_chunk . m xc mem ) } {
+        = . . . m xc ram nmax 0
+        = . . . m xc ram per 0
+        ^
+    }
+    ( __lm_ram_fill m )
+}
+
+// Start readying memory for the places the level may have and has not: on a
+// thread, a chunk at a time, while the machine has it to give.
+@ __lm_ram_fill inout LlmImpl m → v {
+    : i grain . . . m xc ram grain
+    : i more - . . . m xc ram nmax ( vec_len [i] . . . m xc ram key )
+    ? < more 1 { ^ } {}
+    // (one at work, or its chunks not all taken yet)
+    ?? ( vec_get [XcFill] . . . m xc ram fill 0 ) {
+        T f → { ? ( xc_fill_busy f ) { ^ } {} }
+        F → {}
+    }
+    ( vec_clear [XcFill] . . . m xc ram fill )
+    : i n / + more - grain 1 grain
+    : i bytes * grain . . . m xc ram per
+    : i keep ( __lm_ram_reserve )
+    : ( Vec GpuKit ) kits ( vec_new [GpuKit] )
+    ( vec_push [GpuKit] kits ( GpuKit_share . m kit ) )
+    : ( Locked XcReady ) box ( locked_new [XcReady] @ XcReady { kits ( vec_new [GpuPinned] ) F F } )
+    : ( Locked XcReady ) mine ( Locked_share [XcReady] box )
+    : ( @ v ) body \ → v {
+        ( xc_fill_run mine n bytes keep )
+        ( locked_update [XcReady] mine \ inout XcReady r → v { = . r done T } )
+    }
+    // (no thread to be had: the level stays as it is)
+    ?? ( thread_spawn_owned body ) {
+        T th → {
+            ( thread_detach th )
+            ( vec_push [XcFill] . . . m xc ram fill @ XcFill { box } )
+        }
+        F _ → {}
+    }
+}
+
+// The clean slots the level is sized to keep: as many as one layer can ask
+// for at once and a quarter more.
+@ __lm_ram_clean LlmImpl m → i { ^ + . m n_expert / . m n_expert 4 }
+
+// The places the level should have, of `per` bytes, for `all` experts and
+// the slots the device has now.
+@ __lm_ram_target LlmImpl m i all i per → i {
+    : i avail ?? ( sys_mem_available ) { T x → x F → 0 }
+    // (what it holds already is not in what is available)
+    : ~ i room + ( vec_len [i] . . . m xc ram key ) / - avail ( __lm_ram_reserve ) per
+    // (a size asked for is a bound, not a claim on memory others use)
+    : i mib ( __lm_env_int0 `NURLLAMA_EXPERT_RAM` )
+    ? & >= mib 0 < / * mib 1048576 per room { = room / * mib 1048576 per } {}
+    : i want ? >= room all all + - all . . m xc slots ( __lm_ram_clean m )
+    : i n ? < want room want room
+    ^ ? > n all all ? < n 0 0 n
+}
+
+// The transfers out of the device that are under way, waited for: each copy
+// is in its place.
+@ __lm_ram_join inout LlmImpl m → v {
+    ? == ( vec_len [GkXfer] . . . m xc ram wb ) 0 { ^ } {}
+    : ~ b ok T
+    : ~ i j 0
+    ~ < j ( vec_len [GkXfer] . . . m xc ram wb ) {
+        ?? ( vec_get [GkXfer] . . . m xc ram wb j ) { T x → { = ok & ok ( gk_xfer_wait x ) } F → {} }
+        = j + j 1
+    }
+    ( vec_clear [GkXfer] . . . m xc ram wb )
+    ( xc_ram_kept . m xc ok )
+}
+
+// A chunk more of places, if one is ready (__lm_ram_fill); F when not.
+@ __lm_ram_grow inout LlmImpl m → b {
+    ? >= ( vec_len [i] . . . m xc ram key ) . . . m xc ram nmax { ^ F } {}
+    ?? ( vec_get [XcFill] . . . m xc ram fill 0 ) {
+        T f → {
+            ?? ( xc_fill_take f ) {
+                T mem → {
+                    ( xc_ram_chunk . m xc mem )
+                    ^ T
+                }
+                F → {}
+            }
+        }
+        F → {}
+    }
+    ^ F
+}
+
+// Once a prompt, the level's size follows the machine's memory: given back a
+// chunk at a time while less than half of what the system should keep is
+// left — other programs came to need it — and allowed to grow again when
+// they are done with it.
+@ __lm_ram_tend inout LlmImpl m → v {
+    : i per . . . m xc ram per
+    ? == per 0 { ^ } {}
+    : i low / ( __lm_ram_reserve ) 2
+    : ~ i avail ?? ( sys_mem_available ) { T x → x F → low }
+    ? >= avail low {
+        : i n ( __lm_ram_target m * - . m n_layer . m first_dense . m n_expert per )
+        ? > n . . . m xc ram nmax { = . . . m xc ram nmax n } {}
+        ( __lm_ram_fill m )
+        ^
+    } {}
+    ( vec_clear [XcFill] . . . m xc ram fill )
+    ( __lm_ram_join m )
+    ~ & < avail low > ( vec_len [GpuPinned] . . . m xc ram mem ) 0 {
+        ( xc_ram_unchunk . m xc )
+        = avail + avail * . . . m xc ram grain per
+    }
+    = . . . m xc ram nmax ( vec_len [i] . . . m xc ram key )
+}
+
+// The copies between slot `s` and place `p` of RAM, a projection each, onto
+// `q`.
+@ __lm_ram_pair LlmImpl m i s i p ( Vec GkPinCopy ) q → v {
+    : i grain . . . m xc ram grain
+    ?? ( vec_get [GpuPinned] . . . m xc ram mem / p grain ) {
+        T mem → {
+            : ~ i off * % p grain . . . m xc ram per
+            : ~ i j 0
+            ~ < j 3 {
+                : i sb ( vec_at [i] . . m xc stride j )
+                ( vec_push [GkPinCopy] q @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . . m xc pool j ) / * s sb 4 / sb 4 ) ( gpu_pinned_share mem ) off } )
+                = off + off sb
+                = j + j 1
+            }
+        }
+        F → {}
+    }
+}
+
+// Before the slots of `ss` are loaded into: those whose expert has no copy
+// are copied out, as far as there are places for them (the most recently
+// used first), beside the uploads `ups`. Started only: `ups` are on the
+// device and the slots may be written once __lm_ram_done says T.
+@ __lm_ram_start inout LlmImpl m ( Vec i ) ss sink ( Vec GkPinCopy ) ups → GkXfer {
+    : ( Vec GkPinCopy ) dns ( vec_new [GkPinCopy] )
+    ? > . . . m xc ram nmax 0 {
+        : ( Vec i ) dirty ( vec_new [i] )
+        : ~ i old 0
+        : ~ i j 0
+        ~ < j ( vec_len [i] ss ) {
+            : i s ( vec_at [i] ss j )
+            : i k ( vec_at [i] . . m xc key s )
+            ? & >= k 0 == ( xc_ram_at . m xc k ) -1 {
+                ( vec_push [i] dirty s )
+                : i l ( vec_at [i] . . m xc last s )
+                ? | == old 0 < l old { = old l } {}
+            } {}
+            = j + j 1
+        }
+        : i nd ( vec_len [i] dirty )
+        ? > nd 0 {
+            : ~ b more T
+            ~ & more < ( vec_len [i] . . . m xc ram free ) nd { = more ( __lm_ram_grow m ) }
+            : ( Vec i ) ps ( xc_ram_places . m xc nd old )
+            = j 0
+            ~ & < j ( vec_len [i] ps ) < j nd {
+                : i s ( vec_at [i] dirty j )
+                ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) ( vec_at [i] ps j ) )
+                ( __lm_ram_pair m s ( vec_at [i] ps j ) dns )
+                = j + j 1
+            }
+        } {}
+    } {}
+    ^ ( gk_xfer . m kit ups dns )
+}
+
+@ __lm_ram_done inout LlmImpl m sink GkXfer x → b {
+    : b ok ( gk_xfer_wait x )
+    ? > ( vec_len [i] . . . m xc ram wbk ) 0 {
+        ( vec_push [GkXfer] . . . m xc ram wb x )
+        ( __lm_ram_join m )
+    } {}
+    ^ ok
+}
+
+// Experts `les` of layer L are on the device now, the last that will leave
+// it: as many of the coldest slots whose experts have no copy are copied
+// out beside the kernels from here on (joined at the next step's first
+// miss), to the places of `les`' own copies: the clean slots stay the
+// coldest ones. (With places for every expert no copy is ever given up.)
+// The step after takes those slots with nothing to save.
+@ __lm_ram_swap inout LlmImpl m i L ( Vec i ) les → v {
+    : b whole >= . . . m xc ram nmax * - . m n_layer . m first_dense . m n_expert
+    : ( Vec GkPinCopy ) dns ( vec_new [GkPinCopy] )
+    : ~ i a 0
+    ~ < a ( vec_len [i] les ) {
+        : i s ( xc_step_dirty . m xc )
+        ? >= s 0 {
+            : ~ i p ? whole -1 ( xc_ram_take . m xc + * L . m n_expert ( vec_at [i] les a ) )
+            // (it came from the file: a place nothing has)
+            ? & < p 0 == ( vec_len [i] . . . m xc ram free ) 0 { : b _g ( __lm_ram_grow m ) } {}
+            ? < p 0 { = p ?? ( vec_pop [i] . . . m xc ram free ) { T x → x F → -1 } } {}
+            ? >= p 0 {
+                ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) p )
+                ( __lm_ram_pair m s p dns )
+            } {}
+        } {}
+        = a + a 1
+    }
+    ? == ( vec_len [GkPinCopy] dns ) 0 { ^ } {}
+    ( vec_push [GkXfer] . . . m xc ram wb ( gk_xfer . m kit ( vec_new [GkPinCopy] ) dns ) )
+}
+
+// Experts `es` of layer L into slots `ss` (pinned, unbound): from their
+// copies in RAM, and those that have none out of the file.
+@ __lm_xp_fill inout LlmImpl m i L ( Vec i ) es ( Vec i ) ss → b {
+    : i n ( vec_len [i] es )
+    ? == n 0 { ^ T } {}
+    ? == . . . m xc ram nmax 0 {
+        ( __lm_xp_ask m L es )
+        ^ ( __lm_xp_load_many m L es ss ( vec_new [XcRead] ) )
+    } {}
+    : i t0 ( monotonic_ns )
+    // (none of these is on its way out: such an expert is on the device)
+    : i base * L . m n_expert
+    : ( Vec i ) fe ( vec_new [i] )
+    : ( Vec i ) fs ( vec_new [i] )
+    : ( Vec GkPinCopy ) now ( vec_new [GkPinCopy] )
+    : ( Vec GkPinCopy ) later ( vec_new [GkPinCopy] )
+    : ( Vec i ) dirty ( vec_new [i] )
+    : ~ i j 0
+    ~ < j n {
+        : i e ( vec_at [i] es j )
+        : i s ( vec_at [i] ss j )
+        : i p ( xc_ram_at . m xc + base e )
+        : i k ( vec_at [i] . . m xc key s )
+        : b save & >= k 0 < ( xc_ram_at . m xc k ) 0
+        ? save { ( vec_push [i] dirty s ) } {}
+        ? >= p 0 {
+            // (a slot to be saved first is loaded into after)
+            ( xc_ram_wanted . m xc + base e )
+            ( __lm_ram_pair m s p ? save later now )
+            = . . . m xc ram ins + . . . m xc ram ins 1
+            = . . m xc load_bytes + . . m xc load_bytes . . . m xc ram per
+        } {
+            ( vec_push [i] fe e )
+            ( vec_push [i] fs s )
+        }
+        = j + j 1
+    }
+    // (the disk reads while the bus is busy with the copies)
+    ( __lm_xp_ask m L fe )
+    : GkXfer x0 ( __lm_ram_start m dirty now )
+    : ( Vec XcRead ) rd ( vec_new [XcRead] )
+    ? > ( vec_len [PFile] . . . m xc xd files ) 0 { : i _j ( __lm_xd_more m L fe 0 ( vec_len [GpuPinned] . . . m xc xd buf ) rd ) } {}
+    : ~ b ok ( __lm_ram_done m x0 )
+    ? & ok > ( vec_len [GkPinCopy] later ) 0 {
+        : GkXfer x ( gk_xfer . m kit later ( vec_new [GkPinCopy] ) )
+        = ok ( gk_xfer_wait x )
+    } {}
+    = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
+    ^ & ok ( __lm_xp_load_many m L fe fs rd )
+}
+
+// Every range of the file that experts `es` of layer L are in, asked for at
+// once before the copies read them: the disk reads what is not in memory at
+// its queue depth, not a page fault at a time (exactly the experts loaded —
+// a guess at more cost a warm prefill four times its time, its reads
+// pushing out pages it needed).
+@ __lm_xp_ask LlmImpl m i L ( Vec i ) es → v {
+    ? | == ( vec_len [i] es ) 0 != . . m xc src XC_GGUF { ^ } {}
+    ? > ( vec_len [PFile] . . . m xc xd files ) 0 { ^ } {}
+    : Gguf gg ( Gguf_share . m gg )
+    : ~ i p 0
+    ~ < p 3 {
+        : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf . m xp_fused p ) ) ) )
+        ? >= ti 0 {
+            : GgufTensor t ( __lm_tensor gg ti )
+            : i nb / . t nbytes . m n_expert
+            : ~ i j 0
+            ~ < j ( vec_len [i] es ) {
+                ( gguf_tensor_willneed gg t * ( vec_at [i] es j ) nb nb )
+                = j + j 1
+            }
+        } {}
+        = p + p 1
+    }
+}
+
+// Layer L's three expert stacks when they go up in batches, repacked on the
+// device into the layout every q8_0 kernel reads: a GGUF's q8_0 tensors,
+// one a projection. None otherwise.
+@ __lm_xp_q8 LlmImpl m i L → ( Vec GgufTensor ) {
+    : ~ ( Vec GgufTensor ) ts ( vec_new [GgufTensor] )
+    ? | | != . . m xc src XC_GGUF . m xp_fused ! ( __lm_native 8 ) { ^ ts } {}
+    : Gguf gg ( Gguf_share . m gg )
+    : ~ i p 0
+    ~ < p 3 {
+        : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf F p ) ) ) )
+        ? < ti 0 { ^ ( vec_new [GgufTensor] ) } {}
+        : GgufTensor t ( __lm_tensor gg ti )
+        ? | != . t gtype 8 != % ( __lm_xp_cols m p ) 32 0 { ^ ( vec_new [GgufTensor] ) } {}
+        ( vec_push [GgufTensor] ts t )
+        = p + p 1
+    }
+    ^ ts
+}
+
+// The reads a batch has under way at once: enough for a disk to reach its
+// rate (an NVMe one reads 1 MiB ranges as fast at 4 as at 16).
+: i LM_XD_QD 4
+
+// A batch's experts, and the batches there are buffers for: one going to the
+// device while the others are read.
+: i LM_XD_PER 16
+
+: i LM_XD_BUFS 4
+
+// Read the experts past the page cache from here on? Where the cache could
+// not hold the `all` routed experts, a page kept is one another load pushes
+// out: each read is then copied through it for nothing — three crossings of
+// the memory bus, and a core — while a direct read lands in page-locked
+// memory the device copies from. Where it can hold them, the cache makes
+// the next start quick, and the mapping is read. NURLLAMA_EXPERT_DIRECT = 1
+// or 0 decides instead.
+@ __lm_xd_setup inout LlmImpl m i all → v {
+    : i say ( __lm_env_int0 `NURLLAMA_EXPERT_DIRECT` )
+    ? == say 0 { ^ } {}
+    : i L0 . m first_dense
+    : ( Vec GgufTensor ) t0 ( __lm_xp_q8 m L0 )
+    ? == ( vec_len [GgufTensor] t0 ) 0 { ^ } {}
+    : ~ i big 0
+    : ~ i per 0
+    : ~ i q 0
+    ~ < q 3 {
+        : i nb / . ( vec_at [GgufTensor] t0 q ) nbytes . m n_expert
+        ? > nb big { = big nb } {}
+        = per + per nb
+        = q + q 1
+    }
+    ? < say 1 {
+        ? == 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` ) { ^ } {}
+        ?? ( sys_mem_available ) {
+            T avail → { ? >= avail * all per { ^ } {} }
+            F → { ^ }
+        }
+    } {}
+    // a handle for each file of a split model the experts are in
+    : Gguf gg ( Gguf_share . m gg )
+    : ( Vec PFile ) files ( vec_new [PFile] )
+    : ~ i part 0
+    : ~ i last 0
+    ~ <= part last {
+        : ~ b got F
+        : ~ i j 0
+        ~ < j ( gguf_n_tensors gg ) {
+            : GgufTensor t ( __lm_tensor gg j )
+            ? > . t part last { = last . t part } {}
+            ? & ! got == . t part part {
+                ?? ( gguf_tensor_direct gg t ) {
+                    T f → {
+                        ( vec_push [PFile] files f )
+                        = got T
+                    }
+                    F → { ^ }
+                }
+            } {}
+            = j + j 1
+        }
+        ? got {} { ^ }
+        = part + part 1
+    }
+    // (a range's ends are rounded out to whole pages)
+    : i pg PFILE_DIRECT_ALIGN
+    : i piece * / + big - * 3 pg 1 pg pg
+    : ~ i h 0
+    ~ < h LM_XD_BUFS {
+        : GpuPinned mem ( gk_pinned . m kit * * 3 LM_XD_PER piece )
+        ? ( gpu_pinned_ok mem ) {} {
+            ( vec_clear [GpuPinned] . . . m xc xd buf )
+            ^
+        }
+        ( vec_push [GpuPinned] . . . m xc xd buf mem )
+        = h + h 1
+    }
+    = . . . m xc xd piece piece
+    = . . . m xc xd files files
+    // (a file system that opens a file so and then reads it otherwise)
+    : ( Vec i ) one ( vec_new [i] )
+    ( vec_push [i] one 0 )
+    ? ( __lm_xd_got ( __lm_xd_begin m L0 one 0 ) ) {} { ( vec_clear [PFile] . . . m xc xd files ) }
+}
+
+// Where expert e's bytes of stack `t` start in their file.
+@ __lm_xd_pos LlmImpl m GgufTensor t i e → i {
+    ^ + ( gguf_tensor_pos . m gg t ) * e / . t nbytes . m n_expert
+}
+
+// Experts `es` of layer L (as many as a buffer holds: LM_XD_PER) being read
+// into buffer `h` from here on.
+@ __lm_xd_begin LlmImpl m i L ( Vec i ) es i h → XcRead {
+    : ( Vec GgufTensor ) ts ( __lm_xp_q8 m L )
+    : i n ? == ( vec_len [GgufTensor] ts ) 0 0 * 3 ( vec_len [i] es )
+    : i pg PFILE_DIRECT_ALIGN
+    : i piece . . . m xc xd piece
+    : ( Vec i ) need ( vec_new [i] )
+    : ( Vec GpuPinRead ) rs ( vec_new [GpuPinRead] )
+    : ~ i k 0
+    ~ < k n {
+        : GgufTensor t ( vec_at [GgufTensor] ts % k 3 )
+        : i pos ( __lm_xd_pos m t ( vec_at [i] es / k 3 ) )
+        : i a * / pos pg pg
+        : i want - + pos / . t nbytes . m n_expert a
+        ( vec_push [i] need want )
+        ( vec_push [GpuPinRead] rs @ GpuPinRead { * k piece ( PFile_share ( vec_at [PFile] . . . m xc xd files . t part ) ) a * / + want - pg 1 pg pg } )
+        = k + k 1
+    }
+    ^ @ XcRead { L h ( mem_dup es ) need ( gpu_pinned_read_start ( vec_at [GpuPinned] . . . m xc xd buf h ) rs LM_XD_QD ) }
+}
+
+// Batch `r`'s reads have ended: is every expert's every byte there?
+@ __lm_xd_got XcRead r → b {
+    : ( Vec i ) got ( gpu_pinned_read_wait . r r )
+    : i n ( vec_len [i] . r need )
+    : ~ b ok & > n 0 == ( vec_len [i] got ) n
+    : ~ i k 0
+    ~ & ok < k n { = ok >= ( vec_at [i] got k ) ( vec_at [i] . r need k ) = k + k 1 }
+    ^ ok
+}
+
+// Batch `r`, read, on its way into slots `ss` (one an expert): its copies
+// onto the device's stage on `ups`, the repacks from there on `rp`.
+@ __lm_xd_place inout LlmImpl m XcRead r ( Vec i ) ss ( Vec GkPinCopy ) ups inout ( Vec GkLaunch ) rp → b {
+    : GpuKit kit . m kit
+    : ( Vec GgufTensor ) ts ( __lm_xp_q8 m . r L )
+    ? == ( vec_len [GgufTensor] ts ) 0 { ^ F } {}
+    : i sst . . m xc sst
+    : GkBuf stg . . m xc stage
+    : i piece . . . m xc xd piece
+    : ~ i j 0
+    ~ < j ( vec_len [i] . r es ) {
+        : i s ( vec_at [i] ss j )
+        : ~ i q 0
+        ~ < q 3 {
+            : GgufTensor t ( vec_at [GgufTensor] ts q )
+            : i nbx / . t nbytes . m n_expert
+            : i sb ( vec_at [i] . . m xc stride q )
+            ? | > nbx sb > nbx sst { ^ F } {}
+            : i k + * j 3 q
+            ( vec_push [GkPinCopy] ups @ GkPinCopy { ( gk_buf_view stg / * k sst 4 / nbx 4 ) ( gpu_pinned_share ( vec_at [GpuPinned] . . . m xc xd buf . r h ) ) + * k piece % ( __lm_xd_pos m t ( vec_at [i] . r es j ) ) PFILE_DIRECT_ALIGN } )
+            : GkBuf pool ( vec_at [GkBuf] . . m xc pool q )
+            : i off * s sb
+            ? ( lk_q8_repack kit ( gk_bbuf_of stg * k sst nbx ) ( gk_bbuf_of pool off nbx ) / ( __lm_xp_cols m q ) 32 / nbx 34 rp ) {} { ^ F }
+            : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( __lm_w_at pool off 8 nbx ) )
+            = . . m xc load_bytes + . . m xc load_bytes nbx
+            = q + q 1
+        }
+        = j + j 1
+    }
+    ^ T
+}
+
+// Reads started for es[jr], es[jr + 1], … (layer L's), a batch a buffer,
+// until `most` batches are under way on `rd`; the first expert not yet read.
+@ __lm_xd_more LlmImpl m i L ( Vec i ) es i jr i most ( Vec XcRead ) rd → i {
+    : i n ( vec_len [i] es )
+    : ~ i j jr
+    ~ & < j n < ( vec_len [XcRead] rd ) most {
+        : ( Vec i ) b ( vec_new [i] )
+        : i h % / j LM_XD_PER ( vec_len [GpuPinned] . . . m xc xd buf )
+        ~ & < j n < ( vec_len [i] b ) LM_XD_PER {
+            ( vec_push [i] b ( vec_at [i] es j ) )
+            = j + j 1
+        }
+        ( vec_push [XcRead] rd ( __lm_xd_begin m L b h ) )
+    }
+    ^ j
+}
+
+// __lm_xp_load_many with the bytes read past the page cache: a batch goes
+// to the device while the next ones are read (`rd`: those already begun,
+// the first of `es`).
+@ __lm_xd_load inout LlmImpl m i L ( Vec i ) es ( Vec i ) ss ( Vec XcRead ) rd → b {
+    : i n ( vec_len [i] es )
+    : i nb ( vec_len [GpuPinned] . . . m xc xd buf )
+    : ~ i jr 0
+    : ~ i k 0
+    ~ < k ( vec_len [XcRead] rd ) { = jr + jr ( vec_len [i] . ( vec_at [XcRead] rd k ) es ) = k + k 1 }
+    : ~ b ok T
+    : ~ i j0 0
+    ~ & ok < j0 n {
+        = jr ( __lm_xd_more m L es jr nb rd )
+        ?? ( vec_remove [XcRead] rd 0 ) {
+            T r → {
+                = ok ( __lm_xd_got r )
+                ? ok {
+                    : i rn ( vec_len [i] . r es )
+                    : ( Vec i ) rss ( vec_new [i] )
+                    = k 0
+                    ~ < k rn { ( vec_push [i] rss ( vec_at [i] ss + j0 k ) ) = k + k 1 }
+                    : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+                    : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
+                    = ok ( __lm_xd_place m r rss ups rp )
+                    // (behind the last batch's repacks, which read the same
+                    // stage)
+                    : GkXfer x ( gk_xfer . m kit ups ( vec_new [GkPinCopy] ) )
+                    = jr ( __lm_xd_more m L es jr - nb 1 rd )
+                    = ok & ( gk_xfer_wait x ) ok
+                    ? ok { = ok ( lk_run rp ) } {}
+                    = j0 + j0 rn
+                } {}
+            }
+            F → { = ok F }
+        }
+    }
+    ^ ok
+}
+
+// ── a layer-major prefill's queue (experts.nu: XcDirect) ────────────────
+
+// May the pass's misses of layer L go through it: the file read past the
+// page cache, and a cache with room for them beside what they replace?
+@ __lm_xd_can LlmImpl m i L → b {
+    ? | == ( vec_len [PFile] . . . m xc xd files ) 0 ! . . m xc batched { ^ F } {}
+    ^ & >= . . m xc slots * 2 . m n_expert > ( vec_len [GgufTensor] ( __lm_xp_q8 m L ) ) 0
+}
+
+// Batch `r` has been read: on its way (`up`, its copies `upx`) into slots
+// nothing uses, whose experts are copied out beside it.
+@ __lm_xd_up inout LlmImpl m XcRead r ( Vec XcLand ) up ( Vec GkXfer ) upx → v {
+    ? ( __lm_xd_got r ) {} { ^ }
+    : i n ( vec_len [i] . r es )
+    : ( Vec i ) ss ( __lm_xc_victims m n )
+    ? < ( vec_len [i] ss ) n { ^ } {}
+    : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+    : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
+    ? ( __lm_xd_place m r ss ups rp ) {} {
+        ( __lm_xc_drop m ss )
+        ^
+    }
+    : GkXfer x ( __lm_ram_start m ss ups )
+    : ~ i j 0
+    ~ < j n { ( xc_vacate . m xc ( vec_at [i] ss j ) ) = j + j 1 }
+    ( vec_push [XcLand] up @ XcLand { . r L ( mem_dup . r es ) ss rp } )
+    ( vec_push [GkXfer] upx x )
+}
+
+// The batch that was on its way, if one was, is in its slots: bound. (One
+// that failed leaves them empty: who wants its experts loads them, and tells
+// why it cannot.)
+@ __lm_xd_down inout LlmImpl m ( Vec XcLand ) up ( Vec GkXfer ) upx → v {
+    ?? ( vec_pop [XcLand] up ) {
+        T u → {
+            : b ok ?? ( vec_pop [GkXfer] upx ) { T x → ( __lm_ram_done m x ) F → F }
+            ? ok {
+                ? ( lk_run . u rp ) {
+                    : ~ i j 0
+                    ~ < j ( vec_len [i] . u es ) {
+                        ( xc_bind . m xc ( vec_at [i] . u ss j ) + * . u L . m n_expert ( vec_at [i] . u es j ) )
+                        = j + j 1
+                    }
+                } {}
+            } {}
+        }
+        F → {}
+    }
+}
+
+// The pass wants the experts of layer L whose `state` is 1: those in neither
+// level are read and put into slots — one batch on its way to the device
+// while a buffer each of the next ones is read, so that the disk waits
+// neither for the bus nor for the device. (One that cannot be read is left
+// to the caller's own load.)
+@ __lm_xd_want inout LlmImpl m i L ( Vec i ) state → v {
+    ? ( __lm_xd_can m L ) {} { ^ }
+    ( __lm_ram_join m )
+    : i t0 ( monotonic_ns )
+    : ( Vec i ) want ( vec_new [i] )
+    : ~ i e 0
+    ~ < e . m n_expert {
+        ? == ( vec_at [i] state e ) 1 {
+            : i key + * L . m n_expert e
+            : i s ( vec_at [i] . . m xc at key )
+            ? >= s 0 { ( xc_pin . m xc s ) } { ? == ( xc_ram_at . m xc key ) -1 { ( vec_push [i] want e ) } {} }
+        } {}
+        = e + e 1
+    }
+    : i n ( vec_len [i] want )
+    : i nb ( vec_len [GpuPinned] . . . m xc xd buf )
+    : ( Vec XcRead ) rd ( vec_new [XcRead] )
+    : ( Vec XcLand ) up ( vec_new [XcLand] )
+    : ( Vec GkXfer ) upx ( vec_new [GkXfer] )
+    : ~ i jr 0
+    ~ | < jr n > ( vec_len [XcRead] rd ) 0 {
+        = jr ( __lm_xd_more m L want jr - nb ( vec_len [XcLand] up ) rd )
+        ( __lm_xd_down m up upx )
+        ?? ( vec_remove [XcRead] rd 0 ) { T r → { ( __lm_xd_up m r up upx ) } F → {} }
+    }
+    ( __lm_xd_down m up upx )
+    // (the caller finds them on the device: loaded, not hits)
+    = . . m xc hits - . . m xc hits n
+    = . . . m xc xd queued + . . . m xc xd queued n
+    = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
+}
+
 // Experts es[j] of layer L into slots ss[j] (bound to them once this
 // succeeds; on a failure the caller unbinds the slots: __lm_xc_drop). A
 // GGUF's q8_0 stacks: the experts' ranges go up in batches through the
@@ -4995,25 +5690,13 @@ $ `stdlib/core/slice.nu`
 // the layout every q8_0 kernel reads (__lm_xp_load1's) — no host wait per
 // expert; the device keeps the copies and the repacks in order. Anything
 // else one at a time (__lm_xp_load).
-@ __lm_xp_load_many inout LlmImpl m i L ( Vec i ) es ( Vec i ) ss → b {
+@ __lm_xp_load_many inout LlmImpl m i L ( Vec i ) es ( Vec i ) ss ( Vec XcRead ) rd → b {
     : i n ( vec_len [i] es )
     ? == n 0 { ^ T } {}
     : i t0 ( monotonic_ns )
     : Gguf gg ( Gguf_share . m gg )
-    : b fz . m xp_fused
-    : ~ b fast & & == . . m xc src XC_GGUF ! fz ( __lm_native 8 )
-    : ( Vec GgufTensor ) ts ( vec_new [GgufTensor] )
-    : ~ i p 0
-    ~ & fast < p 3 {
-        : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf fz p ) ) ) )
-        ? < ti 0 { = fast F } {
-            : GgufTensor t ( __lm_tensor gg ti )
-            ? | != . t gtype 8 != % ( __lm_xp_cols m p ) 32 0 { = fast F } {}
-            ( vec_push [GgufTensor] ts t )
-        }
-        = p + p 1
-    }
-    ? fast {} {
+    : ( Vec GgufTensor ) ts ( __lm_xp_q8 m L )
+    ? == ( vec_len [GgufTensor] ts ) 0 {
         : ~ i j1 0
         ~ < j1 n {
             ? ( __lm_xp_load m L ( vec_at [i] es j1 ) ( vec_at [i] ss j1 ) ) {} { ^ F }
@@ -5021,25 +5704,15 @@ $ `stdlib/core/slice.nu`
         }
         ^ T
     } {}
+    ? > ( vec_len [PFile] . . . m xc xd files ) 0 {
+        : b okd ( __lm_xd_load m L es ss rd )
+        = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
+        ^ okd
+    } {}
     : GpuKit kit . m kit
     : i sst . . m xc sst
     : GkBuf stg . . m xc stage
     : i per / LM_XC_STAGE 3
-    // every range asked for at once before the copies read them: the disk
-    // reads what is not in memory at its queue depth, not a page fault at a
-    // time (exactly the experts loaded — a guess at more cost a warm
-    // prefill four times its time, its reads pushing out pages it needed)
-    : ~ i jw 0
-    ~ < jw n {
-        : ~ i qw 0
-        ~ < qw 3 {
-            : GgufTensor tw ( vec_at [GgufTensor] ts qw )
-            : i nbw / . tw nbytes . m n_expert
-            ( gguf_tensor_willneed gg tw * ( vec_at [i] es jw ) nbw nbw )
-            = qw + qw 1
-        }
-        = jw + jw 1
-    }
     : ~ i j0 0
     ~ < j0 n {
         : i jn ? < + j0 per n + j0 per n
@@ -5183,6 +5856,23 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
+// A slot to load into outside the step's queue; -1 when every one is used
+// by the layer being run.
+@ __lm_xc_victim1 inout LlmImpl m → i {
+    : ( Vec i ) v ( __lm_xc_victims m 1 )
+    ^ ? > ( vec_len [i] v ) 0 ( vec_at [i] v 0 ) -1
+}
+
+// Slots for `n` experts, as many as the pass being recorded leaves
+// (xc_victims) — with few slots, the ones on their way out to RAM among
+// them, once they have left.
+@ __lm_xc_victims inout LlmImpl m i n → ( Vec i ) {
+    : ( Vec i ) v ( xc_victims . m xc n )
+    ? | >= ( vec_len [i] v ) n == ( vec_len [GkXfer] . . . m xc ram wb ) 0 { ^ v } {}
+    ( __lm_ram_join m )
+    ^ ( xc_victims . m xc n )
+}
+
 // The host's turn in a decode step, layer L (nasn assignments): nothing
 // when the device found every expert in a slot; else the missing ones are
 // loaded into the least recently used slots (the device's uses merged into
@@ -5198,11 +5888,19 @@ $ `stdlib/core/slice.nu`
     } {}
     : ( Vec i ) ids ( vec_zeroed [i] nasn )
     ? ( gk_dbuf_download_i kit ( gk_buf_view . m moe_expid 0 nasn ) ids ) {} { ^ F }
-    // (the device's table is as long as the cache was made: a growing
-    // context may have given slots back since)
-    : ( Vec i ) dl ( vec_zeroed [i] ( gk_buf_len . . m xc lastd ) )
-    ? ( gk_dbuf_download_i kit . . m xc lastd dl ) {} { ^ F }
-    ( xc_merge_last . m xc dl )
+    : b ram > . . . m xc ram nmax 0
+    // the step's first miss: the uses the device marked since the last one,
+    // in the LRU, and the slots this step's misses will take
+    ? != . . m xc qtick . . m xc stick {
+        // (the device's table is as long as the cache was made: a growing
+        // context may have given slots back since)
+        : ( Vec i ) dl ( vec_zeroed [i] ( gk_buf_len . . m xc lastd ) )
+        ? ( gk_dbuf_download_i kit . . m xc lastd dl ) {} { ^ F }
+        ( xc_merge_last . m xc dl )
+        // (the last step's copies out: over long since)
+        ( __lm_ram_join m )
+        ? ram { ( xc_step_queues . m xc ) } { = . . m xc qtick . . m xc stick }
+    } {}
     ( xc_next_pass . m xc )
     : i ne . m n_expert
     : ~ i a 0
@@ -5226,7 +5924,8 @@ $ `stdlib/core/slice.nu`
             : ~ i q 0
             ~ < q ( vec_len [i] les ) { ? == ( vec_at [i] les q ) e { = dup ( vec_at [i] lss q ) } {} = q + q 1 }
             ? >= dup 0 { = s dup } {
-                = s ( xc_victim . m xc )
+                ? ram { = s ( xc_step_victim . m xc ) } {}
+                ? < s 0 { = s ( __lm_xc_victim1 m ) } {}
                 ? < s 0 { = ok F } {
                     // (pinned until bound: bound only once loaded)
                     ( xc_pin . m xc s )
@@ -5239,7 +5938,7 @@ $ `stdlib/core/slice.nu`
         = a + a 1
     }
     ? ok {} { ^ F }
-    ? ( __lm_xp_load_many m L les lss ) {} {
+    ? ( __lm_xp_fill m L les lss ) {} {
         ( __lm_xc_drop m lss )
         ^ F
     }
@@ -5248,6 +5947,7 @@ $ `stdlib/core/slice.nu`
         ( xc_bind . m xc ( vec_at [i] lss a ) + * L ne ( vec_at [i] les a ) )
         = a + a 1
     }
+    ? ram { ( __lm_ram_swap m L les ) } {}
     ? ( gk_dbuf_upload_i kit ( gk_buf_view . . m xc slotd 0 nasn ) sl ) {} { ^ F }
     ^ ( __lm_xc_sync_at m )
 }
@@ -5291,6 +5991,7 @@ $ `stdlib/core/slice.nu`
             } {}
             = a + a 1
         }
+        ? >= . m lm_L1 0 { ( __lm_xd_want m L state ) } {}
         // a prefill chunk: every wanted expert into a slot (one round: the
         // slots outnumber a layer's experts), then each expert's rows one
         // GEMM over its positions — as with the experts whole — read from
@@ -5309,23 +6010,24 @@ $ `stdlib/core/slice.nu`
             }
             : ~ b all T
             : ( Vec i ) les ( vec_new [i] )
-            : ( Vec i ) lss ( vec_new [i] )
             = e 0
-            ~ & all < e . m n_expert {
-                ? & == ( vec_at [i] state e ) 1 < ( vec_at [i] esl e ) 0 {
-                    : i v ( xc_victim . m xc )
-                    ? < v 0 { = all F } {
-                        // (pinned until bound: bound only once loaded)
-                        ( xc_pin . m xc v )
-                        : b _b ( vec_set [i] esl e v )
-                        ( vec_push [i] les e )
-                        ( vec_push [i] lss v )
-                    }
-                } {}
+            ~ < e . m n_expert {
+                ? & == ( vec_at [i] state e ) 1 < ( vec_at [i] esl e ) 0 { ( vec_push [i] les e ) } {}
                 = e + e 1
             }
+            // (the last step's copies out: over long since)
+            ( __lm_ram_join m )
+            : ( Vec i ) lss ( __lm_xc_victims m ( vec_len [i] les ) )
+            = all == ( vec_len [i] lss ) ( vec_len [i] les )
             ? all {
-                ? ( __lm_xp_load_many m L les lss ) {
+                : ~ i pj 0
+                ~ < pj ( vec_len [i] les ) {
+                    // (pinned until bound: bound only once loaded)
+                    ( xc_pin . m xc ( vec_at [i] lss pj ) )
+                    : b _b ( vec_set [i] esl ( vec_at [i] les pj ) ( vec_at [i] lss pj ) )
+                    = pj + pj 1
+                }
+                ? ( __lm_xp_fill m L les lss ) {
                     : ~ i bj 0
                     ~ < bj ( vec_len [i] les ) {
                         ( xc_bind . m xc ( vec_at [i] lss bj ) + * L . m n_expert ( vec_at [i] les bj ) )
@@ -5351,6 +6053,13 @@ $ `stdlib/core/slice.nu`
             // (no room for the layer's experts at once: in rounds, below)
             ( xc_next_pass . m xc )
         } {}
+        // a decode step's rounds trade places in RAM as its graphs' host
+        // turn does (__lm_xc_step); a chunk's only take clean slots first
+        : b swap & > . . . m xc ram nmax 0 <= count + LM_MTP_MAX 1
+        ? & swap != . . m xc qtick . . m xc stick {
+            ( __lm_ram_join m )
+            ( xc_step_queues . m xc )
+        } {}
         ~ & ok > left 0 {
             // the round: the wanted experts already on the device, then as
             // many more as there are slots this pass has not used
@@ -5365,22 +6074,35 @@ $ `stdlib/core/slice.nu`
                 } {}
                 = e + e 1
             }
+            : ( Vec i ) want ( vec_new [i] )
             = e 0
-            ~ & ok < e . m n_expert {
-                ? == ( vec_at [i] state e ) 1 {
-                    : i v ( xc_victim . m xc )
-                    ? >= v 0 {
-                        // (bound only once loaded: a slot whose load failed
-                        // holds what it held, not this expert)
-                        ? ( __lm_xp_load m L e v ) { ( xc_bind . m xc v + * L . m n_expert e ) } {
-                            ( xc_unbind . m xc v )
-                            = ok F
-                        }
-                        : b _a ( vec_set [i] state e 2 )
-                        : b _b ( vec_set [i] slot e v )
-                    } { = e . m n_expert }
-                } {}
-                = e + 1 e
+            ~ < e . m n_expert {
+                ? == ( vec_at [i] state e ) 1 { ( vec_push [i] want e ) } {}
+                = e + e 1
+            }
+            : ( Vec i ) rss ( __lm_xc_victims m ( vec_len [i] want ) )
+            : ( Vec i ) res ( vec_new [i] )
+            : ~ i rj 0
+            ~ & < rj ( vec_len [i] rss ) < rj ( vec_len [i] want ) {
+                // (pinned until bound: bound only once loaded — a slot whose
+                // load failed holds what it held, not this expert)
+                ( xc_pin . m xc ( vec_at [i] rss rj ) )
+                ( vec_push [i] res ( vec_at [i] want rj ) )
+                = rj + rj 1
+            }
+            ? ( __lm_xp_fill m L res rss ) {
+                = rj 0
+                ~ < rj ( vec_len [i] res ) {
+                    : i e3 ( vec_at [i] res rj )
+                    ( xc_bind . m xc ( vec_at [i] rss rj ) + * L . m n_expert e3 )
+                    : b _a ( vec_set [i] state e3 2 )
+                    : b _b ( vec_set [i] slot e3 ( vec_at [i] rss rj ) )
+                    = rj + rj 1
+                }
+                ? swap { ( __lm_ram_swap m L res ) } {}
+            } {
+                ( __lm_xc_drop m rss )
+                = ok F
             }
             : ( Vec i ) map ( vec_zeroed [i] ( vec_len [i] ids ) )
             = a 0
@@ -5960,7 +6682,7 @@ $ `stdlib/core/slice.nu`
     = . m l_dev ( vec_clone [i] ld )
     = . m cur_dev 0
     = . m out_dev 0
-    ? ( __lm_verbose ) {
+    ? ( _lm_verbose ) {
         = d 0
         ~ < d nk {
             : ~ i lo -1
@@ -7528,6 +8250,7 @@ $ `stdlib/core/slice.nu`
         // (PRM[3]: the expert cache's LRU clock, what a decode step's
         // device-side slot mapping marks its slots with)
         = . . m xc tick + . . m xc tick 1
+        = . . m xc stick . . m xc tick
         ? . . m xc on { = prm_up & prm_up ( __lm_xc_sync_at m ) } {}
         : ~ ( Vec u ) pv ( vec_with_cap [u] 32 )
         ( bytes_push_u64_le pv # u64 pos0 ) ( bytes_push_u64_le pv # u64 npos0 ) ( bytes_push_u64_le pv # u64 . m spec_sin ) ( bytes_push_u64_le pv # u64 . . m xc tick )
@@ -7906,6 +8629,7 @@ $ `stdlib/core/slice.nu`
         // (a growing context grows for the whole prompt now, while the
         // expert cache is about to be read anew anyway — not part way
         // through, where it would be emptied and loaded again)
+        ( __lm_ram_tend m )
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
         = cap ( __lm_lm_cap m count )
         = ld0 . . m xc loads
@@ -7952,7 +8676,7 @@ $ `stdlib/core/slice.nu`
         ( __lm_with h \ inout LlmImpl m → v { = . m lm_store ( gk_buf_none GK_F32 ) } )
         = off + off take
     }
-    ? ( __lm_verbose ) {
+    ? ( _lm_verbose ) {
         : ~ i ld1 0
         ( __lm_with h \ inout LlmImpl m → v { = ld1 . . m xc loads } )
         : String vm ( string_from `[nurllama] layer-major prefill: ` )
