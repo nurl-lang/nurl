@@ -3573,18 +3573,19 @@ static int nurl__cgroup_mount_line(char *p, int v2, char **root, char **mnt) {
 
 /* Where to look for the limits on the cgroup `at` (n bytes): its directory
  * into path (cap bytes), its length returned and the mount point's in *bl.
- * The mount whose root the cgroup is under — or, of a container that sees
+ * The mount whose root the cgroup is under, the one that shows the most
+ * groups around it where there are several — or, of a container that sees
  * its own cgroup as the root whatever /proc/self/cgroup names, the first
  * mount there is; the usual place where mountinfo names none. */
 static size_t nurl__cgroup_dir(const char *mounts, int v2, const char *at, size_t n,
                                char *path, size_t cap, size_t *bl) {
     char line[4096], buf[4096];
-    size_t ll = 0, end = 0;
-    int over = 0, exact = 0, fd = open(mounts, O_RDONLY);
+    size_t ll = 0, end = 0, above = 0; /* (`above`: the taken mount's root, when `at` is under it) */
+    int over = 0, found = 0, fd = open(mounts, O_RDONLY);
     long long got;
     *bl = 0;
-    while (fd >= 0 && !exact && (got = (long long)read(fd, buf, sizeof buf)) > 0) {
-        for (long long i = 0; i < got && !exact; i++) {
+    while (fd >= 0 && (got = (long long)read(fd, buf, sizeof buf)) > 0) {
+        for (long long i = 0; i < got; i++) {
             char *root, *mnt;
             if (buf[i] != '\n') {
                 /* (no cgroup's line is this long: another mount's) */
@@ -3600,12 +3601,14 @@ static size_t nurl__cgroup_dir(const char *mounts, int v2, const char *at, size_
             while (ml > 0 && mnt[ml - 1] == '/') ml--;
             int under = n >= rl && strncmp(at, root, rl) == 0 && (n == rl || at[rl] == '/');
             if (!under) rl = 0;
-            if ((!under && *bl) || ml == 0 || ml + (n - rl) >= cap) continue;
+            if (under ? found && rl >= above : *bl != 0) continue;
+            if (ml == 0 || ml + (n - rl) >= cap) continue;
             memcpy(path, mnt, ml);
             memcpy(path + ml, at + rl, n - rl);
             *bl = ml;
             end = ml + (n - rl);
-            exact = under;
+            found = under;
+            above = rl;
         }
     }
     if (fd >= 0) close(fd);

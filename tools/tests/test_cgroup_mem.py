@@ -62,7 +62,13 @@ class CgroupMemTests(unittest.TestCase):
         at = str(self.case / point).replace("\\", "\\134").replace(" ", "\\040")
         return f"37 28 0:31 {root} {at} rw,nosuid,nodev {tags}- {kind} {kind} {opts}\n"
 
-    def left(self, cgroup, mounts):
+    def left(self, cgroup, mounts, alone=True):
+        # (a hierarchy the case has no mount of would be looked for in this
+        # machine's usual place: an empty one stands there, last and of a
+        # group nobody is under, so that any other is taken before it)
+        if alone:
+            mounts += self.mount("none", "cgroup", "rw,memory", root="/nobody")
+            mounts += self.mount("none", "cgroup2", "rw", root="/nobody")
         (self.case / "cgroup").write_text(cgroup)
         (self.case / "mountinfo").write_text(mounts)
         r = subprocess.run([str(self.probe), str(self.case / "cgroup"), str(self.case / "mountinfo")],
@@ -87,7 +93,7 @@ class CgroupMemTests(unittest.TestCase):
 
     def test_v1_a_controller_named_like_it_is_not_it(self):
         self.group("cg/x/a", 400 * MIB, 100 * MIB, False)
-        self.assertEqual(self.left("4:memory:/a\n", self.mount("cg/x", "cgroup", "rw,memory_x,xmemory")), self.usual())
+        self.assertEqual(self.left("4:memory:/a\n", self.mount("cg/x", "cgroup", "rw,memory_x,xmemory")), -1)
 
     def test_a_container_mounts_its_own_group(self):
         # (no group namespace: /proc/self/cgroup has the host's path, and the
@@ -107,6 +113,16 @@ class CgroupMemTests(unittest.TestCase):
         mounts = self.mount("a", "cgroup2", "rw", root="/a") + self.mount("cg", "cgroup2", "rw")
         self.assertEqual(self.left("0::/ab\n", mounts), 70 * MIB)
 
+    def test_the_mount_that_shows_the_most_groups(self):
+        # (the limit is on /a, which a mount of /a/b does not show)
+        self.group("cg/a", 60 * MIB, 0, True)
+        self.group("cg/a/b", 100 * MIB, 0, True)
+        self.group("sub", 100 * MIB, 0, True)
+        full, sub = self.mount("cg", "cgroup2", "rw"), self.mount("sub", "cgroup2", "rw", root="/a/b")
+        self.assertEqual(self.left("0::/a/b\n", sub + full), 60 * MIB)
+        self.assertEqual(self.left("0::/a/b\n", full + sub), 60 * MIB)
+        self.assertEqual(self.left("0::/a/b\n", sub), 100 * MIB)
+
     def test_a_group_no_mount_has(self):
         self.group("cg", 90 * MIB, 0, True)
         self.assertEqual(self.left("0::/kube/pod\n", self.mount("cg", "cgroup2", "rw", root="/else")), 90 * MIB)
@@ -123,13 +139,9 @@ class CgroupMemTests(unittest.TestCase):
         for n in range(0, len(whole), 3):
             self.left("0::/a\n", whole[:n] + "\n")
 
-    def usual(self):
-        """What the usual places say of these groups: there are none."""
-        return self.left("4:memory:/no/such/group\n0::/no/such/group\n", "")
-
     def test_no_mount_named_is_the_usual_place(self):
         # (this machine's own answer, whatever it is: the call must not fail)
-        self.assertGreaterEqual(self.usual(), -1)
+        self.assertGreaterEqual(self.left("4:memory:/no/such/group\n0::/no/such/group\n", "", alone=False), -1)
 
 
 if __name__ == "__main__":
