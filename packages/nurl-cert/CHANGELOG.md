@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.18.3] — 2026-12-22
+
+### Fixed
+
+- **`nurl-cert interp` runs a function the program defines under a runtime function's name** (AGORA-1436). A program's own `nurl_str_int`, `nurl_print` or `strlen` is a body in the core IR, and the interpreter ran the runtime's instead, by its name. No certificate was affected: `certify` refuses a program with a function named like a library call it models.
+
 ## [0.18.2] — 2026-12-21
 
 Requires NURL 0.106.0, the release after 0.105.0: its `formal/` (C.Elab's `modeOf` takes a changed struct or enum `inout`). NURL 0.105.0's `formal/` gives such a parameter `.inp`, so C.Elab's term would differ from this translator's and certify would keep the translator's `translation` row.

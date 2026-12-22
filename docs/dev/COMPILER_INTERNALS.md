@@ -358,8 +358,11 @@ rules that keep both:
   one exact-size buffer instead of concatenating in a loop.
 - A helper's result is collected because of its ownership summary. Three
   ways to lose it: returning `^ # s ( strdup … )`, where the cast hides
-  freshness from return-site inference (declare the function
-  `__ret_owned`); losing a forward call's dynamic ownership proof before
+  freshness from return-site inference (add the function to
+  `__own_fresh_fill`, the list of the compiler's own functions that hand
+  back a fresh string on every path; it holds for `compiler/nurlc.nu` and
+  the seed beside it in the tree the library is read from, and for no other
+  program); losing a forward call's dynamic ownership proof before
   its consumer captures it; and a mixed join (a borrowed parameter on one
   arm, a tracked local on the other), which vetoes the marker for the
   whole function. A new string-returning helper is checked with
@@ -1415,6 +1418,7 @@ generated from.
 | `g_origin_work` | :104770 | `origin_free`, `origin_queue`, `origin_resolve` |  |
 | `g_ost` | :5004 | `main`, `walk_release` | What the function being compiled hands back when it answers "owned" (mem_ost_note) — per function, … |
 | `g_outer_params` | :1012 | `gen_fn_decl_concrete` | the parameter names of the named function compiling now |
+| `g_own_fresh` | :67605 | `__own_fresh_fill` | The functions of the compiler's own source that hand back a fresh string on every path, where a caller would … |
 | `g_own_vec` | :4751 | `scan_type_names` | 1 when the program declares a generic struct of its own named `Vec`, outside the standard library's … |
 | `g_owned_globals` | :2462 | `gen_const_decl` | Names of the mutable string globals that own their buffer (each has a compiler-emitted `<name>__nurlown` … |
 | `g_ownflag_n` | :4742 | `__mark_ownflag` | How many owners __mark_ownflag has recorded in this module: none, and __is_ownflag answers without building a … |
