@@ -1595,8 +1595,8 @@ jobs:
     # The whole-corpus run is sanitizers-corpus below, sharded: in one
     # job with these controls it took ~21 min (the corpus 12-14 of
     # them) and set the workflow's wall time. This job is the --san
-    # build plus the targeted controls, ~8 min.
-    timeout-minutes: 25
+    # build plus the targeted controls: 16-24 min, by the runner it gets.
+    timeout-minutes: 40
     container:
       image: nurllang/ci:ubuntu24-20261109
       credentials:

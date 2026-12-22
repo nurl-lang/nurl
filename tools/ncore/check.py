@@ -3909,15 +3909,19 @@ class FnCheck:
             if any(self.ty_of_place(a) != ty for a in here):
                 continue
             keep = {l for l in av.loans if self.loans.get(l, (None,))[0] not in here}
+            taken = sure
             sure = sure or (av.own == "L" and here == set(av.alias))
             if first is None or av.own == "O":
                 # (the first binding that read it: one value has one owner)
                 first = vid if first is None else first
                 st.vals[vid] = AV("O", keep, frozenset(), av.held)
             else:
-                # (a later reader of the same place borrows from the first)
+                # (a later reader of the same place borrows from the first -
+                # on every run where one before it reads nothing else. Where
+                # each of those may read another place, this one takes the old
+                # value on the runs they do, and runs its `% Drop` when it ends)
                 at = (first, ())
-                st.vals[vid] = AV("L", keep | {self.loan(st, ("ho", vid, first), at, "handle")}, {at}, av.held)
+                st.vals[vid] = AV("L" if taken else "O", keep | {self.loan(st, ("ho", vid, first), at, "handle")}, {at}, av.held)
         if first is None:
             # …or to the part of another value that was given a copy of its
             # handle (a field of a struct the caller holds): that part owns
