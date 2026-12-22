@@ -11,6 +11,3 @@
   printed only `file:line:col` and the message: an initialiser of the wrong
   type, a function body that ends without a value, an operand that returns.
   They now echo the source line and a caret like every other diagnostic.
-- **An import path with a line break is refused at the `$`** (AGORA-1378)
-  with a message of one line. It went on to "cannot open import" with the
-  broken path quoted across lines.
