@@ -101,10 +101,10 @@ land on one (at `.dropIn`):
 
 - A `thru` parameter `p` gets a region at the index a view-holding
   parameter's would have, `π p = nvars + p`. `sigCtxT` makes it from
-  `thruOn` directly. `isRegionIdx` still answers only for view-holding
-  parameters (it tests `holdsView`), and a `thru` parameter's type holds
-  none (`thruOK`), so the two never meet. Whether `isRegionIdx` should also
-  answer for `thru` indices is stage 3's call, where the lift reads it.
+  `thruOn` directly. `isRegionIdx` answers both for a view-holding
+  parameter's region (it tests `holdsView`) and for a `thru` parameter's
+  (`thruOn`, `isRegionIdx_iff`), whose type holds no views (`thruOK`): the
+  lift substitutes both (`isPi`).
 - `p`'s own entry in the callee (`sigCtxT`) is a borrow of that region,
   `⟨t, .bor, true, [⟨π p, .self⟩], [], …⟩`, not a `.rootb` root. A borrow of
   `p` then derives its path through `p`'s (a `.bor` is no root), so its

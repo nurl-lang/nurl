@@ -278,3 +278,119 @@ theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x 
 end CallH
 
 end A2
+
+namespace A2
+
+/-! AGORA-1316 stage 3b: the callee's view with `thru` parameters
+(`sigCtxT`), what it binds. -/
+
+/-- A binding of the callee's view: `sigCtx`'s, or a `thru` parameter, a
+    borrow of its region, or that region, of the parameter's type. -/
+theorem sigCtxT_cases {fn : Fn} {v : Nat} {E : Entry} (hv : sigCtxT fn v = some E) :
+    (sigCtx fn v = some E ∧ (v < fn.params.length → v ∉ fn.thruOn) ∧
+      (fn.params.length ≤ v → fn.nvars ≤ v → v - fn.nvars ∉ fn.thruOn)) ∨
+    (∃ h : v < fn.params.length, v ∈ fn.thruOn ∧
+      E = ⟨fn.params[v].2, .bor, true, [⟨fn.nvars + v, .self⟩], [], false, false, false, false⟩) ∨
+    (fn.params.length ≤ v ∧ ∃ h : fn.nvars ≤ v ∧ v - fn.nvars < fn.params.length, v - fn.nvars ∈ fn.thruOn ∧
+      E = ⟨(fn.params[v - fn.nvars]'h.2).2, .region, false, [], [], false, false, false, false⟩) := by
+  unfold sigCtxT at hv
+  split at hv
+  · rename_i ht
+    refine Or.inl ⟨hv, fun _ hm => (by rw [ht] at hm; cases hm), fun _ _ hm => (by rw [ht] at hm; cases hm)⟩
+  · dsimp only at hv
+    split at hv
+    · rename_i hvl
+      split at hv
+      · rename_i hc
+        exact Or.inr (Or.inl ⟨hvl, by simpa using hc, (Option.some.inj hv).symm⟩)
+      · rename_i hc
+        exact Or.inl ⟨hv, fun _ hm => hc (by simpa using hm), fun hle => absurd hvl (Nat.not_lt.mpr hle)⟩
+    · rename_i hvl
+      split at hv
+      · rename_i h'
+        split at hv
+        · rename_i hc
+          exact Or.inr (Or.inr ⟨Nat.le_of_not_lt hvl, h', by simpa using hc, (Option.some.inj hv).symm⟩)
+        · rename_i hc
+          exact Or.inl ⟨hv, fun h => absurd h hvl, fun _ _ hm => hc (by simpa using hm)⟩
+      · rename_i h'
+        exact Or.inl ⟨hv, fun h => absurd h hvl, fun _ hle hm => h' ⟨hle,
+          (List.getElem?_eq_some_iff.mp (Fn.mem_thruOn hm).choose_spec).1⟩⟩
+
+/-- Where `sigCtxT` is `sigCtx`: at a parameter that is no `thru` one. -/
+theorem sigCtxT_param {fn : Fn} {w : Nat} (hw : w < fn.params.length) (hnt : w ∉ fn.thruOn) :
+    sigCtxT fn w = sigCtx fn w := by
+  unfold sigCtxT
+  split
+  · rfl
+  · dsimp only; rw [dif_pos hw, if_neg (by simpa using hnt)]
+
+/-- ... and at the region of one, or of none at all. -/
+theorem sigCtxT_region {fn : Fn} {v : Nat} (hn : fn.params.length < fn.nvars) (hvl : v < fn.params.length)
+    (hnt : v ∉ fn.thruOn) : sigCtxT fn (fn.nvars + v) = sigCtx fn (fn.nvars + v) := by
+  unfold sigCtxT
+  split
+  · rfl
+  · dsimp only
+    have hge : ¬ (fn.nvars + v < fn.params.length) :=
+      Nat.not_lt.mpr (Nat.le_of_lt (Nat.lt_of_lt_of_le hn (Nat.le_add_right _ _)))
+    rw [dif_neg hge]
+    split
+    · rw [if_neg (by simpa using hnt)]
+    · rfl
+
+/-- A `thru` parameter's region, of the parameter's type. -/
+theorem sigCtxT_thruRegion {fn : Fn} {v : Nat} (hn : fn.params.length < fn.nvars) (hvl : v < fn.params.length)
+    (hv : v ∈ fn.thruOn) :
+    sigCtxT fn (fn.nvars + v) = some ⟨fn.params[v].2, .region, false, [], [], false, false, false, false⟩ := by
+  unfold sigCtxT
+  have hne : fn.thruOn ≠ [] := fun h => by rw [h] at hv; cases hv
+  have hge : ¬ (fn.nvars + v < fn.params.length) :=
+    Nat.not_lt.mpr (Nat.le_of_lt (Nat.lt_of_lt_of_le hn (Nat.le_add_right _ _)))
+  have hin : fn.nvars ≤ fn.nvars + v ∧ fn.nvars + v - fn.nvars < fn.params.length :=
+    ⟨Nat.le_add_right _ _, by rw [Nat.add_sub_cancel_left]; exact hvl⟩
+  rw [if_neg hne]
+  simp only [dif_neg hge, Nat.add_sub_cancel_left]
+  rw [dif_pos ⟨Nat.le_add_right _ _, hvl⟩, if_pos (by simpa using hv)]
+
+/-- What a `sigCtxT` binding sets is never a destructor's. -/
+theorem sigCtxT_flags {fn : Fn} {v : Nat} {E : Entry} (hv : sigCtxT fn v = some E) :
+    E.dtor = false ∧ E.dbind = false := by
+  rcases sigCtxT_cases hv with ⟨h, _⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
+  · exact sigCtx_flags h
+  · exact ⟨rfl, rfl⟩
+  · exact ⟨rfl, rfl⟩
+
+/-- **The callee's view is well formed**: what a live binding depends on is
+    bound as a root. -/
+theorem sigCtxT_wf (fn : Fn) (hn : fn.params.length < fn.nvars) : CtxWF (sigCtxT fn) := by
+  refine ⟨?_, fun v E hv hd => absurd hd (by simp [(sigCtxT_flags hv).2]),
+    fun v E hv hd => absurd hd (by simp [(sigCtxT_flags hv).1]),
+    fun v E hv hd => absurd hd (by simp [(sigCtxT_flags hv).2])⟩
+  intro v E hv hl _ r hr
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
+  rcases sigCtxT_cases hv with ⟨hs, _, _⟩ | ⟨hvl, hvt, rfl⟩ | ⟨_, _, _, rfl⟩
+  · rcases sigCtx_cases hs with ⟨h, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩
+    · rcases mem_regionP_vdeps hd with hd | ⟨rfl, hvl, hrg⟩
+      · rw [paramE_vdeps] at hd
+        split at hd
+        · obtain ⟨w, b, t', rfl, hp, _⟩ := mem_symNames' hd
+          have hwl : w < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
+          have hwt : w ∉ fn.thruOn := fun hm => by
+            obtain ⟨t, ht⟩ := Fn.mem_thruOn hm; rw [hp] at ht; cases ht
+          exact ⟨_, by rw [sigCtxT_param hwl hwt]; exact sigCtx_of hp, by simp [paramE, Mode.isRoot]⟩
+        · cases hd
+      · by_cases ht : v ∈ fn.thruOn
+        · exact ⟨_, sigCtxT_thruRegion hn hvl ht, rfl⟩
+        · refine ⟨regionE, ?_, rfl⟩
+          rw [sigCtxT_region hn hvl ht, sigCtx_gt (show fn.params.length < fn.nvars + v by omega)]
+          simp [isRegionIdx, Fn.thruOn, hvl, hrg]
+    · simp [Entry.vdeps] at hd
+    · simp [regionE, Entry.vdeps, Mode.ownSlot] at hd
+  · simp only [Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.append_nil,
+      List.mem_singleton] at hd
+    subst hd
+    exact ⟨_, sigCtxT_thruRegion hn hvl hvt, rfl⟩
+  · cases hl
+
+end A2
