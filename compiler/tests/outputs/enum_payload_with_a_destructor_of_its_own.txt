@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+ conn[conn null] raw[raw null] wrap[raw null]
+ conn[conn] raw[raw] wrap[raw]
+4
+[conn null][raw null][raw null]4
+[conn][raw][raw]

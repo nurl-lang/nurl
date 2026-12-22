@@ -95736,6 +95736,8 @@ unsafe @ __agg_shape_clash s vty s dty → b {
 // too: kept in the frame that built it, its address in the slot dangled
 // once the enum left that frame, and nothing dropped what it owned —
 // agora #155.)
+// (A one-pointer handle is a struct whose only field is a pointer, or such
+// a struct in its turn: a HashMap is a Box, a library handle a Shared.)
 @ enum_payload_storage s ty i syms → i {
     ? == ( nurl_str_get ty 0 ) 123 { ^ 3 } {}
     ? | != ( nurl_str_get ty 0 ) 37 ( is_ptr_ty ty ) { ^ 0 } {}
@@ -95744,9 +95746,28 @@ unsafe @ __agg_shape_clash s vty s dty → b {
         : s count ( nurl_sym_get2 syms name `__max_payloads` )
         ^ ? == ( nurl_str_to_int count ) 0 1 3
     } {}
-    : s count ( nurl_sym_get2 syms name `__field_count` )
-    : s first ( nurl_sym_get syms ( nurl_str_cat3 name `__idx_0` `__type` ) )
-    ^ ? & == ( nurl_str_to_int count ) 1 ( is_ptr_ty first ) 2 3
+    ^ ? != 0 ( nurl_str_len ( __one_ptr_path ty syms ) ) 2 3
+}
+
+// Where the one pointer is that a struct consists of, as extractvalue and
+// insertvalue spell it: `, 0` for a struct whose only field it is, `, 0, 0`
+// for one around such a struct, and so on. `` for any other type - and for
+// one with a destructor of the program's own on the way (a `% Drop`, or a
+// handle's `S_drop`): a slot of zero is one moved out of, with nothing left
+// to drop, and that destructor is to run for a null pointer as well.
+@ __one_ptr_path s ty i syms → s {
+    : ~ s t ty
+    : ~ s path ``
+    ~ ! ( is_ptr_ty t ) {
+        ? != ( nurl_str_get t 0 ) 37 { ^ `` } {}
+        : s name ( nurl_str_slice t 1 - ( nurl_str_len t ) 1 )
+        ? != 0 ( nurl_sym_len2 syms name `__variants` ) { ^ `` } {}
+        ? ! ( seq ( nurl_sym_get2 syms name `__field_count` ) `1` ) { ^ `` } {}
+        ? | ( __has_user_drop t ) ( __libh_hook_own t ) { ^ `` } {}
+        = t ( nurl_sym_get2 syms name `__idx_0__type` )
+        = path ( nurl_str_cat path `, 0` )
+    }
+    ^ path
 }
 
 // Decode a slot as the inverse of enum construction, for EVERY payload index.
@@ -95764,14 +95785,12 @@ unsafe @ __agg_shape_clash s vty s dty → b {
         ( nurl_print slot ) ( nurl_print `, 0\n` ) ^ v
     } {}
     ? == storage 2 {
-        : s name ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
-        : s first ( nurl_sym_get syms ( nurl_str_cat3 name `__idx_0` `__type` ) )
         : s ptr ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print ptr ) ( nurl_print ` = inttoptr i64 ` )
-        ( nurl_print slot ) ( nurl_print ` to ` ) ( nurl_print ( nurl_llty first ) ) ( nurl_print `\n` )
+        ( nurl_print slot ) ( nurl_print ` to ptr\n` )
         ( nurl_print `  ` ) ( nurl_print out ) ( nurl_print ` = insertvalue ` )
-        ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` zeroinitializer, ` )
-        ( nurl_print ( nurl_llty first ) ) ( nurl_print ` ` ) ( nurl_print ptr ) ( nurl_print `, 0\n` ) ^ v
+        ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` zeroinitializer, ptr ` )
+        ( nurl_print ptr ) ( nurl_print ( __one_ptr_path ty syms ) ) ( nurl_print `\n` ) ^ v
     } {}
     ? | == storage 3 == ( nurl_str_get ty 0 ) 123 {
         : s ptr ( nurl_cg_reg cg )
@@ -99214,16 +99233,14 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                         // A pointer payload (`%Ast*`) is left untouched — the
                         // pointer goes straight into the enum's ptr slot.
                         // (a) single-pointer-handle struct (%Vec__Json,
-                        //     %String): field 0 IS a pointer — extract it and
-                        //     stash the bare pointer. The match arm rebuilds
-                        //     it via insertvalue.
+                        //     %String, %HashMap__K__V): extract the pointer it
+                        //     is and stash it bare. The match arm rebuilds
+                        //     the handle via insertvalue.
                         // (b) tag-only enum: extract its inline tag.
                         // (c) multi-field struct or payload-carrying enum:
                         //     heap-box the complete value. The shared slot
                         //     decoder and drop classifier use the same layout.
                         : i storage ( enum_payload_storage fty syms )
-                        : s sname3 ( nurl_str_slice fty 1 - ( nurl_str_len fty ) 1 )
-                        : s f0_ty3 ( nurl_sym_get syms ( nurl_str_cat3 sname3 `__idx_0` `__type` ) )
                         : b is_handle == storage 2
                         ? == storage 1 {
                             : s tag ( nurl_cg_reg cg )
@@ -99235,11 +99252,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                             { : s xv3 ( nurl_cg_reg cg )
                                 ( nurl_print `  ` ) ( nurl_print xv3 )
                                 ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty fty ) )
-                                ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 0\n` )
+                                ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print ( __one_ptr_path fty syms ) ) ( nurl_print `\n` )
                                 : s pcast ( nurl_cg_reg cg )
                                 ( nurl_print `  ` ) ( nurl_print pcast )
-                                ( nurl_print ` = ptrtoint ` ) ( nurl_print f0_ty3 )
-                                ( nurl_print ` ` ) ( nurl_print xv3 ) ( nurl_print ` to i64\n` )
+                                ( nurl_print ` = ptrtoint ptr ` ) ( nurl_print xv3 ) ( nurl_print ` to i64\n` )
                                 = actual_fval pcast
                                 = actual_fty `i64` }
                             { = actual_fval ( __enum_box_payload cg fty fval )
@@ -117529,11 +117545,6 @@ unsafe @ __ffi_param_count s pt → i {
 // scope exit. The box is compiler-managed memory that no manual code can
 // reach, so freeing it here cannot double-free with user code.
 
-// Box classification is the same one used by construction and matching:
-// a multi-field struct cannot become a one-pointer handle just because its
-// first field is a pointer; a tag-only enum never owns a box.
-@ __drop_is_boxed s pt i syms → b { ^ == ( enum_payload_storage pt syms ) 3 }
-
 // True if variant `vname` has at least one boxed payload slot.
 @ __drop_variant_has_box s vname i syms → b {
     : s pcs ( nurl_sym_get2 syms vname `__paycount` )
@@ -119275,7 +119286,8 @@ unsafe @ __type_needs_drop s ty i syms → b {
 }
 
 // One payload type owns a resource if it is String / Vec / a boxed
-// struct / a wide (boxed) enum. (Narrow tag-only enum or scalar: no.)
+// struct / a wide (boxed) enum, or a one-pointer struct that owns what it
+// points to. (Narrow tag-only enum or scalar: no.)
 @ __payload_needs_drop s pt i syms → b {
     ? == 0 ( nurl_str_len pt ) { ^ F } {}
     ? ( seq pt `%String` ) { ^ T } {}
@@ -119283,7 +119295,11 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ? & != 0 g_auto_drop_strings ( __is_slice_ll ( nurl_llty pt ) ) { ^ T } {}
     ? != 0 ( __vec_sp pt ) { ^ T } {}
     ? ( __is_libh pt ) { ^ T } {}
-    ? ( __drop_is_boxed pt syms ) { ^ T } {}
+    : i st ( enum_payload_storage pt syms )
+    ? == st 3 { ^ T } {}
+    // (Kept in the slot, it has no box to free: its own `% Drop`, or what
+    // the pointer owns, is what there is to drop.)
+    ? == st 2 { ^ ( __type_needs_drop pt syms ) } {}
     ? & == ( nurl_str_get pt 0 ) 37 != ( nurl_str_get pt - ( nurl_str_len pt ) 1 ) 42 {
         : s sn ( nurl_str_slice pt 1 - ( nurl_str_len pt ) 1 )
         ? != 0 ( nurl_sym_len2 syms sn `__variants` ) {
@@ -119635,7 +119651,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
         ( nurl_print hl ) ( nurl_print `:\n` )
         : s hv ( __dr ctr )
         ( nurl_print `  ` ) ( nurl_print hv ) ( nurl_print ` = insertvalue ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print ` zeroinitializer, i8* ` )
-        ( nurl_print sp ) ( nurl_print `, 0\n` )
+        ( nurl_print sp ) ( nurl_print ( __one_ptr_path pt syms ) ) ( nurl_print `\n` )
         ( emit_drop_value pt hv ctr syms )
         ( nurl_print `  br label %` ) ( nurl_print hd ) ( nurl_print `\n` ) ( nurl_print hd ) ( nurl_print `:\n` )
         ^ v
@@ -123142,7 +123158,7 @@ b` ) ( nurl_print k ) ( nurl_print `:
 ` )
                     ? == st 2 {
                         ( nurl_print `  %hv` ) ( nurl_print q ) ( nurl_print ` = insertvalue ` ) ( nurl_print pl ) ( nurl_print ` zeroinitializer, ptr %pp` ) ( nurl_print q )
-                        ( nurl_print `, 0
+                        ( nurl_print ( __one_ptr_path pt syms ) ) ( nurl_print `
   %ha` ) ( nurl_print q ) ( nurl_print ` = alloca ` ) ( nurl_print pl ) ( nurl_print `
   store ` ) ( nurl_print pl )
                         ( nurl_print ` %hv` ) ( nurl_print q ) ( nurl_print `, ptr %ha` ) ( nurl_print q ) ( nurl_print `
@@ -123609,7 +123625,7 @@ unsafe @ __sk_walk_calc s ty i syms → b {
                     ( nurl_print `\n  %pp` ) ( nurl_print q ) ( nurl_print ` = inttoptr i64 %sv` ) ( nurl_print q ) ( nurl_print ` to ptr\n` )
                     ? == st 2 {
                         ( nurl_print `  %hv` ) ( nurl_print q ) ( nurl_print ` = insertvalue ` ) ( nurl_print pl ) ( nurl_print ` zeroinitializer, ptr %pp` ) ( nurl_print q )
-                        ( nurl_print `, 0\n  %ha` ) ( nurl_print q ) ( nurl_print ` = alloca ` ) ( nurl_print pl ) ( nurl_print `\n  store ` ) ( nurl_print pl )
+                        ( nurl_print ( __one_ptr_path pt syms ) ) ( nurl_print `\n  %ha` ) ( nurl_print q ) ( nurl_print ` = alloca ` ) ( nurl_print pl ) ( nurl_print `\n  store ` ) ( nurl_print pl )
                         ( nurl_print ` %hv` ) ( nurl_print q ) ( nurl_print `, ptr %ha` ) ( nurl_print q ) ( nurl_print `\n  call void ` ) ( nurl_print ( __sk_fn pt ) )
                         ( nurl_print `(ptr %ha` ) ( nurl_print q ) ( nurl_print `, ptr %w)\n` )
                     } {
@@ -127661,9 +127677,10 @@ unsafe @ __jpb_note i cg s up → v {
     // (A one-pointer struct — String, Vec, a library handle — is the slot
     // itself, enum_payload_storage 2; anything wider is boxed.)
     ? == ( enum_payload_storage pt syms ) 2 {
-        ( nurl_print `  %h = insertvalue ` ) ( nurl_print pl ) ( nurl_print ` zeroinitializer, ptr %p, 0\n` )
+        : s at ( __one_ptr_path pt syms )
+        ( nurl_print `  %h = insertvalue ` ) ( nurl_print pl ) ( nurl_print ` zeroinitializer, ptr %p` ) ( nurl_print at ) ( nurl_print `\n` )
         ( nurl_print `  %n = call ` ) ( nurl_print pl ) ( nurl_print ` @__nurl_clone_` ) ( nurl_print pm ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %h)\n` )
-        ( nurl_print `  %q = extractvalue ` ) ( nurl_print pl ) ( nurl_print ` %n, 0\n  %r = ptrtoint ptr %q to i64\n  ret i64 %r\n` )
+        ( nurl_print `  %q = extractvalue ` ) ( nurl_print pl ) ( nurl_print ` %n` ) ( nurl_print at ) ( nurl_print `\n  %r = ptrtoint ptr %q to i64\n  ret i64 %r\n` )
     } {
         ( nurl_print `  %w = load ` ) ( nurl_print pl ) ( nurl_print `, ptr %p\n` )
         ( nurl_print `  %n = call ` ) ( nurl_print pl ) ( nurl_print ` @__nurl_clone_` ) ( nurl_print pm ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %w)\n` )

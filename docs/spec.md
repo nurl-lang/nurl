@@ -1268,6 +1268,13 @@ every payload kind on every target (floats bitcast in and out, narrow
 ints widen and truncate, pointers `ptrtoint`/`inttoptr`), including
 wasm32, where pointers are 32 bits wide.
 
+A struct that is one pointer lies in the slot itself: its only field is a
+pointer, or a struct that is one in its turn, as a `String`, a `Vec`, a
+`Box`, a `HashMap` and a library handle are. Every other struct, an enum
+with payloads, an option, a result, a slice and a closure lies in a heap
+block the enum owns, and so does a one-pointer struct with a destructor the
+program wrote (`% Drop`, or a handle's own `S_drop`).
+
 A variant whose payload is a struct or enum declared *later* in the file
 parses correctly via a name pre-pass. Pattern matching binds one variable
 per payload slot, with no fixed cap on the number of slots (§6.1).
