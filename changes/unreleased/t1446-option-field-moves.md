@@ -12,6 +12,10 @@
 - **A field with no copy handed back out of an `inout` parameter is lent**
   (AGORA-1446). `^ . l o` was answered as the caller's own, so the
   caller's variable and the result both ran the field's destructor.
+- **A result whose error has a `% Drop` leaves an empty place when it moves
+  out** (AGORA-1392). The place was left as zeros, which read as the error
+  arm, so the destructor ran on an error nobody made. Reached by taking a
+  field over with `mem_take` through a pointer.
 
 ### Changed
 

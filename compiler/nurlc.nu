@@ -43261,7 +43261,7 @@ unsafe @ nurl_lex_peek4_type i h → i {
         ( bck_put `reads` __tk_reads )
     } {}
     // Read out of memory reached through a pointer (`: T x . p f`): the
-    // place is left empty — a zero value, which drops as nothing — so a
+    // place is left empty — a value that drops as nothing — so a
     // later store there, which drops what the place holds, cannot drop x.
     : ~ s __tfa ( nurl_sym_get2 syms name `__faddr` )
     ? != 0 ( nurl_str_len __tfa ) {
@@ -43274,7 +43274,7 @@ unsafe @ nurl_lex_peek4_type i h → i {
         = __tfa ? >= __tfk 0 ( nurl_str_slice __tfa + __tfk 1 - - ( nurl_str_len __tfa ) __tfk 1 ) __tfa
         : s __tfl ( nurl_llty __tft )
         ? & ( seq __tfa ( nurl_str_int g_bck_closure_depth ) ) | | | ( __type_needs_drop __tft syms ) ( __type_needs_drop __tfl syms ) ( __is_closure_llty __tfl ) != 0 ( nurl_str_len ( __nc_opt_payload __tfl ) ) {
-            ( nurl_print `  store ` ) ( nurl_print __tfl ) ( nurl_print ` zeroinitializer, ptr ` ) ( nurl_print __tfg ) ( nurl_print `\n` )
+            ( nurl_print `  store ` ) ( nurl_print __tfl ) ( nurl_print ` ` ) ( nurl_print ( __empty_const __tfl ) ) ( nurl_print `, ptr ` ) ( nurl_print __tfg ) ( nurl_print `\n` )
         } {}
     } {}
     // Not tracked yet (a payload of a known borrow): register it now.
@@ -48343,8 +48343,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             : b fr_glue ? != 0 ( nurl_str_len g_drop_glue_ty )
             ( seq fr_ptr ( nurl_sym_get2 syms ( str_first_word ( nurl_sym_get syms `__fn_param_names__` ) ) `__ptr` ) ) F
             // (Asked once: only a handle field leaves its struct.)
-            // (An option or a result that owns something too: its empty state
-            // is all zeros, as a handle's is.)
+            // (An option or a result that owns something too: __empty_const is
+            // what the field is left holding.)
             : b fr_h ( __is_handle_ty ( __udrop_regty fr_fty ) )
             // A binding that borrows its struct — a vec_at copy, a field
             // viewer — has the field emptied in its own copy only, unless a
@@ -126128,7 +126128,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ( nurl_print sty ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
     : s fl ( nurl_llty fty )
     ? ( seq cond `1` ) {
-        ( nurl_print `  store ` ) ( nurl_print fl ) ( nurl_print ` zeroinitializer, ` ) ( nurl_print fl ) ( nurl_print `* ` ) ( nurl_print g ) ( nurl_print `\n` )
+        ( nurl_print `  store ` ) ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print ( __empty_const fl ) ) ( nurl_print `, ` ) ( nurl_print fl ) ( nurl_print `* ` ) ( nurl_print g ) ( nurl_print `\n` )
         ^ v
     } {}
     // One call, not load / select / store: the condition is nearly always
@@ -126326,8 +126326,21 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     }
 }
 
-// `__nurl_zero_if.<n>(i1 c, ptr p)` stores a zero `fl` through `p` when
-// `c` holds — one helper per field type, emitted at module end.
+// What a place of LLVM type `fl` holds once its value has moved out: one
+// whose drop does nothing. All zeros, but for a result whose error has a
+// destructor: zeros are its error arm, and the destructor would run on an
+// error nobody made. Its success arm with nothing in it, then. (Where the
+// payload has a destructor too there is no such state: zeros again.)
+@ __empty_const s fl → s {
+    : s e ? != 0 ( nurl_str_starts fl `{ i1, ` ) ( __wrap_part fl 1 ) ``
+    ? | == 0 ( nurl_str_len e ) ! ( __nc_drop_ty e ) { ^ ( nurl_str_cat `zeroinitializer` `` ) } {}
+    : s p ( __wrap_part fl 0 )
+    ? | == 0 ( nurl_str_len p ) ( __nc_drop_ty p ) { ^ ( nurl_str_cat `zeroinitializer` `` ) } {}
+    ^ ( nurl_str_cat4 `{ i1 true, ` p ` zeroinitializer, ` ( nurl_str_cat e ` zeroinitializer }` ) )
+}
+
+// `__nurl_zero_if.<n>(i1 c, ptr p)` empties the `fl` at `p` (__empty_const)
+// when `c` holds — one helper per field type, emitted at module end.
 @ __zero_if_request s fl → s {
     : s key ( nurl_str_cat `zeroif##` fl )
     : s known ( nurl_sym_get g_impl_name_syms key )
@@ -126348,7 +126361,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         : s fl ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `zeroif#` id ) )
         ( nurl_print `define linkonce_odr void @__nurl_zero_if.` ) ( nurl_print id )
         ( nurl_print `(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %z, label %x\nz:\n  store ` )
-        ( nurl_print fl ) ( nurl_print ` zeroinitializer, ptr %p` ) ( nurl_print ( __al16 fl ) ) ( nurl_print `\n  br label %x\nx:\n  ret void\n}\n` )
+        ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print ( __empty_const fl ) ) ( nurl_print `, ptr %p` ) ( nurl_print ( __al16 fl ) ) ( nurl_print `\n  br label %x\nx:\n  ret void\n}\n` )
         = k + k 1
     }
 }
