@@ -353,7 +353,7 @@ theorem dtor_not_thru : ¬ ThruFn P 0 := by
 
 /-- **It is a destructor for a type that holds views.** -/
 theorem dtor_ok : DtorOK P 0 DTV :=
-  ⟨dtor, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dtor_not_thru⟩
+  ⟨dtor, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dtor_not_thru, rfl⟩
 
 theorem drop_ok : DropFnOK P 0 TV := Or.inl ⟨dtor_ok, by decide⟩
 

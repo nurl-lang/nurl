@@ -28,6 +28,11 @@
 #       monomorphisation.
 #    3. Both IRs link, and the two binaries print the same thing — the
 #       pass changes what is emitted, never what it means.
+#    4. A library function nothing reaches is not compiled at all, a
+#       type's drop and clone hooks among them. The pass would drop it
+#       anyway, so the functions emitted cannot tell; the string constants
+#       it made stay in the module and can: an empty `main` beside an
+#       import has none that an empty `main` alone does not.
 #
 #  Usage:  tools/dcegate.sh [source.nu]
 #  Exit:   0 = pass · 1 = gate failure · 2 = precondition unmet
@@ -87,6 +92,27 @@ if [ -x "$tmp/dce.bin" ] && [ -x "$tmp/full.bin" ]; then
         diff "$tmp/full.out" "$tmp/dce.out" >&2
     }
 fi
+
+# 4. What nothing reaches is not compiled.
+printf '@ main → i { ^ 0 }\n' > "$tmp/alone.nu"
+"$NURLC" "$tmp/alone.nu" > "$tmp/alone.ll" || { echo "dcegate: nurlc failed" >&2; exit 1; }
+n_alone=$(grep -c '^@.*private' "$tmp/alone.ll" || true)
+for lib in core/vec core/string std/hashmap std/set ext/regex; do
+    printf '$ `stdlib/%s.nu`\n@ main → i { ^ 0 }\n' "$lib" > "$tmp/beside.nu"
+    "$NURLC" "$tmp/beside.nu" > "$tmp/beside.ll" || { echo "dcegate: nurlc failed beside $lib" >&2; exit 1; }
+    n_beside=$(grep -c '^@.*private' "$tmp/beside.ll" || true)
+    [ "$n_beside" -eq "$n_alone" ] || note "an empty main beside stdlib/$lib.nu compiled library functions it does not reach ($((n_beside - n_alone)) constants of theirs in the module)"
+done
+#    (std/thread's `% Drop` impls are compiled wherever it is imported; a
+#    channel, its marker impls and the `select` functions add nothing.)
+for lib in std/thread std/channel; do
+    printf '$ `stdlib/%s.nu`\n@ main → i { ^ 0 }\n' "$lib" > "$tmp/beside.nu"
+    "$NURLC" "$tmp/beside.nu" > "$tmp/beside.ll" || { echo "dcegate: nurlc failed beside $lib" >&2; exit 1; }
+    n_beside=$(grep -c '^@.*private' "$tmp/beside.ll" || true)
+    [ "$lib" = std/channel ] || n_thread=$n_beside
+done
+[ "$n_beside" -eq "$n_thread" ] || note "an empty main beside stdlib/std/channel.nu compiled channel functions it does not reach ($((n_beside - n_thread)) constants of theirs in the module)"
+[ "$n_thread" -lt $((n_alone + 10)) ] || note "an empty main beside stdlib/std/thread.nu compiled more than its impls' destructors ($((n_thread - n_alone)) constants in the module)"
 
 if [ "$fail" -ne 0 ]; then exit 1; fi
 echo "dcegate: OK — $n_full functions emitted, $n_dce reachable from main; both builds behave identically"

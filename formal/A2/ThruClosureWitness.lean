@@ -354,11 +354,12 @@ theorem prog_codes : ProgCodes P := by
 /-- **AGORA-395: through-changing code implements a through-changing
     interface.**  The code changes elements through a borrow (`ThruFn P 1`),
     and so does its interface (`ThruFn P 0`); the environment, an integer,
-    holds no views, and the interface takes the receiver lent: the last
-    conjunct of `Implements` holds with its premise true. -/
+    holds no views, and the interface takes the receiver lent: the
+    conjunct of `Implements` on through-changing code holds with its
+    premise true. -/
 theorem code_impl : Implements P 1 .int [] 0 :=
   ⟨code, sig, rfl, rfl, rfl, fun h => absurd rfl h, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
-    fun _ => ⟨sig_thru, rfl, rfl⟩⟩
+    fun _ => ⟨sig_thru, rfl, rfl⟩, rfl⟩
 
 theorem pack_codes : CodeOK P [1] .int [0] [] := by
   refine ⟨rfl, fun j f σ hf hσ => ?_⟩
@@ -377,13 +378,13 @@ def main : Stmt :=
     through-changing interface asks it). -/
 theorem callT_recv {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {sig : Fn} {c : Var}
     {Ec : Entry} (hσ : P[σ]? = some sig) (hps : sig.params = [(.inp, Ec.ty)]) (hc : Γ c = some Ec)
-    (hl : Ec.live = true) (hn : Ec.vdeps = []) (hR : callR Γ [c] = []) :
+    (hl : Ec.live = true) (hn : Ec.vdeps = []) (hR : callR Γ [c] = []) (hton : sig.thruOn = []) :
     CallT P Γ F σ [c] (callRes Γ sig [c]) Γ := by
   have hmut : mutNames Γ [c] = [] := by
     simp [mutNames, argNames, nameDeps, argE, hc, hn]
   have hpost : callPost Γ sig [c] = Γ := by
     simp [callPost, hps, callPostAux, hmut, killNames]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun _ => Or.inl (callR_regions_of_nil hR)⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun _ => Or.inl (callR_regions_of_nil hR), hton⟩
   · have hi' : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi'
     refine ⟨Ec, by simpa using hc, hl, ?_, fun h => ?_, fun h => ?_⟩
@@ -408,7 +409,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   have h21 : K2 1 = some EC := by simp [K2, A2.setE]
   have hcT : CallT P K2 [] 0 [1] (callRes K2 sig [1]) K2 :=
     callT_recv rfl rfl h21 rfl (by simp [EC, Entry.vdeps, Mode.ownSlot, capDeps])
-      (by simp [callR, argE, h21, EC, CT, capDeps, memDeps, roots])
+      (by simp [callR, argE, h21, EC, CT, capDeps, memDeps, roots]) rfl
   let ER : Entry := recvRes 1 EC (callRes K2 sig [1])
   have hER : ER.mode ≠ .rootb ∧ ER.dtor = false ∧ ER.dbind = false := by
     simp [ER, recvRes, callRes, resMode, sig]

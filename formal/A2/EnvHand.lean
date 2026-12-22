@@ -888,6 +888,7 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
     (hcT : CallT P (kill .replace false c Γ) F σ (c :: zs) E Γ1) (hσ : P[σ]? = some sig)
     (hsp : sig.params = (.inout b, .fn ms q) :: ps)
     (hf : P[f]? = some fn) (hps : fn.params = (.inout b, te) :: ps) (hto : te.owning = true) (hnt : ¬ ThruFn P f)
+    (hton : fn.thruOn = [])
     (hzb : ∀ z ∈ zs, ∀ d ∈ (argE Γ z).vdeps, (Γ d.root).isSome)
     {E0 : Entry} (hE0d : E0.dtor = false) (hE0m : E0.mode ≠ .rootb) (hE0b : E0.dbind = false)
     (hnr : NoRepl (kill .replace false c Γ) (c :: zs)) :
@@ -983,7 +984,7 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
       d ∈ mutNames (kill .replace false c Γ) (c :: zs) :=
     mutNames_hand (by rw [hyE]; exact hEyt) (by rw [hck, killE_ty]; exact hτ)
       (by rw [hyE, hck, killE_vdeps]; exact hEyv) fun z hz => (hzM z hz).2.2.2
-  refine ⟨fn, hf, by simp [hps, hlenz], fun i hi' => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt⟩
+  refine ⟨fn, hf, by simp [hps, hlenz], fun i hi' => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, hton⟩
   · rcases i with _ | j
     · -- the receiver: the environment's binding, handed over
       have hpi : fn.params[0]'hi' = (.inout b, te) := by simp [hps]
@@ -1166,7 +1167,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     (hcT : CallT P (kill .replace false c Γ) F σ (c :: zs) E Γ1) (hσ : P[σ]? = some sig)
     (hsp : sig.params = (.inout b, .fn ms q) :: ps) (hsl : sig.lends = []) (hsr : sig.rholds = [])
     (hso : sig.outHolds = [])
-    (hf : P[f]? = some fn) (hps : fn.params = (.inout b, te) :: ps) (hto : te.owning = true) (hnt : ¬ ThruFn P f)
+    (hf : P[f]? = some fn) (hps : fn.params = (.inout b, te) :: ps) (hto : te.owning = true) (hnt : ¬ ThruFn P f) (hton : fn.thruOn = [])
     (hrt : fn.resTy = sig.resTy) (hro : fn.resOwn = sig.resOwn) (hfl : fn.lends ⊆ sig.lends)
     (hfr : fn.rholds ⊆ sig.rholds) (hfo : fn.outHolds ⊆ sig.outHolds) (hq : q.Fits te [])
     (hzb : ∀ z ∈ zs, ∀ d ∈ (argE Γ z).vdeps, (Γ d.root).isSome)
@@ -1602,7 +1603,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     · rw [hEh] at hd ⊢; rw [killE_dbind] at hd
       exact ⟨Ez0, h0, hd, by rw [killE_ty], by rw [killE_mode], by rw [killE_vdeps]⟩
   -- the code's call, and what it leaves
-  have hcT' := callT_hand hi hFlt hc htc hx hxn hcT0 hσ hsp hf hps hto hnt hzb (E0 := callX fn) rfl
+  have hcT' := callT_hand hi hFlt hc htc hx hxn hcT0 hσ hsp hf hps hto hnt hton hzb (E0 := callX fn) rfl
     (resMode_ne' fn) rfl hnr
   have hΓ1' : callPost Γh fn (m.nv :: zs) = A2.killNames (mutNames Γh (m.nv :: zs))
       (callPostAux Γh fn (m.nv :: zs) ps zs 1 (setE Γh m.nv Ey1)) := by
@@ -2080,7 +2081,8 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
       simp [callPost, hnm, killNames, hps, callPostAux, hyE, Eyd]
     rw [this, hrooth.kill_fresh hΓy]
   have hcT' : CallT P Γh F f [m.nv] (callRes Γh fn [m.nv]) (callPost Γh fn [m.nv]) := by
-    refine ⟨fn, hf, by simp [hps], fun i hlt => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt⟩
+    refine ⟨fn, hf, by simp [hps], fun i hlt => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt,
+      Fn.thruOn_nil (by simp [hps])⟩
     · have hi0 : i = 0 := by simp [hps] at hlt; omega
       subst hi0
       refine ⟨compE Ec te, by simpa using hhy, by rw [hEy], ?_, fun _ => ⟨by simpa using hyF,
@@ -2307,7 +2309,7 @@ theorem hand_found {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MInv
     Ec.live = true ∧ Ec.mode = .own ∧ ∃ fs te env f fn, m.st c = some ⟨true, some (.pkg fs te ms env [])⟩ ∧
       fs[j]? = some f ∧ P[f]? = some fn ∧ fn.params = (.inout b, te) :: ps ∧ fn.resTy = sig.resTy ∧
       fn.resOwn = sig.resOwn ∧ fn.lends ⊆ sig.lends ∧ fn.rholds ⊆ sig.rholds ∧ fn.outHolds ⊆ sig.outHolds ∧
-      ¬ ThruFn P f := by
+      ¬ ThruFn P f ∧ fn.thruOn = [] := by
   have hτ : Ec.ty ≠ .int := by rw [htc]; simp
   obtain ⟨sig', hσ', _, hargs, _⟩ := hcT
   rw [hσ] at hσ'; cases hσ'
@@ -2323,7 +2325,7 @@ theorem hand_found {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MInv
   obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS c Ec hc (hi.noDyn c Ec hc)
   rw [hslot] at hsl; cases hsl
   rw [hmo] at hso; simp only [Mode.ownSlot] at hso; subst hso
-  obtain ⟨f, fn, hfs, hf, hps, hcs, hrt, hro, hl, hr, ho, hnt⟩ := pkg_code_recv hcd hslot hj hσ
+  obtain ⟨f, fn, hfs, hf, hps, hcs, hrt, hro, hl, hr, ho, hnt, hton⟩ := pkg_code_recv hcd hslot hj hσ
   have hrm : sig.recvMode = .inout b := Fn.recvMode_of_head (by rw [hsp]; rfl) (by simp)
   have hcs0 : cs = [] := hcs (by rw [hrm]; simp)
   subst hcs0
@@ -2331,7 +2333,7 @@ theorem hand_found {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MInv
   -- (code that changes elements through a borrow takes its environment
   -- lent, `Implements`: this one is handed it)
   exact ⟨hlc, hmo, fs, te, env, f, fn, hslot, hfs, hf, by simpa using hps, hrt, hro, hl, hr, ho,
-    fun ht => by have := (hnt ht).2.2; rw [hrm] at this; cases this⟩
+    (fun ht => by have := (hnt ht).2.2; rw [hrm] at this; cases this), hton⟩
 
 /-- Agora #609: what the hand-over to a drop method finds: the package `c`,
     an owner whose slot owns a package of the interfaces; its code for the
@@ -2343,19 +2345,19 @@ theorem hand_foundD {P : Prog} {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (hcd : MemC
     ∃ fs te env f fn, m.st c = some ⟨true, some (.pkg fs te ms env [])⟩ ∧
       fs[j]? = some f ∧ P[f]? = some fn ∧ fn.params = [(.sink, te)] ∧ fn.resTy = sig.resTy ∧
       fn.resOwn = sig.resOwn ∧ fn.lends ⊆ sig.lends ∧ fn.rholds ⊆ sig.rholds ∧ fn.outHolds ⊆ sig.outHolds ∧
-      ¬ ThruFn P f ∧ q.Fits te [] := by
+      ¬ ThruFn P f ∧ q.Fits te [] ∧ fn.thruOn = [] := by
   obtain ⟨T, hT, hw, _⟩ := hi.own_val hc hl (by rw [hmo]; rfl)
   have hw' := hw.undtor
   rw [htu] at hw'
   cases hw' with
   | @pkg fs te _ _ env cs hwe hq =>
-    obtain ⟨f, fn, hfs, hf, hps, hcs, hrt, hro, hl', hr, ho, hnt⟩ := pkg_code_recv hcd hT hj hσ
+    obtain ⟨f, fn, hfs, hf, hps, hcs, hrt, hro, hl', hr, ho, hnt, hton⟩ := pkg_code_recv hcd hT hj hσ
     have hrm : sig.recvMode = .sink := by unfold Fn.recvMode; rw [hsp]; rfl
     have hcs0 : cs = [] := hcs (by rw [hrm]; simp)
     subst hcs0
     rw [hrm, hsp] at hps
     exact ⟨fs, te, env, f, fn, hT, hfs, hf, by simpa using hps, hrt, hro, hl', hr, ho,
-      (fun ht => by have := (hnt ht).2.2; rw [hrm] at this; cases this), hq⟩
+      (fun ht => by have := (hnt ht).2.2; rw [hrm] at this; cases this), hq, hton⟩
 
 /-- Agora #609: progress of the hand-over to a drop method. -/
 theorem handProgressD {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {x c : Var} {j : Nat} {k : Stmt} {Ec E : Entry}
@@ -2423,7 +2425,7 @@ theorem handCaseD {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c 
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
       Keep Γ Γ' (.callcE x c j [] k) s' ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z' := by
   obtain ⟨hsp, hvd, hmo, hlc, _, _⟩ := hD
-  obtain ⟨fs0, te0, env0, f0, fn0, hslot0, hfs0, hf0, hps, hrt, hro, hl, hr, ho, hnt, hq⟩ :=
+  obtain ⟨fs0, te0, env0, f0, fn0, hslot0, hfs0, hf0, hps, hrt, hro, hl, hr, ho, hnt, hq, hton⟩ :=
     hand_foundD hi.toMInv hcd hc htu hlc hmo hj hσ hsp
   cases hst with
   | reap hrs hrk _ => exact absurd ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ hnr
@@ -2674,7 +2676,7 @@ theorem handCase {P : Prog} (hP : ProgOK P) : HandCase P := by
   rotate_left
   · subst hz
     exact handCaseD hP hk hx hxF hc htu hj hσ ⟨hD1, hD⟩ hsl hsr hso hny hdc hcT hkT hpx hcd hi hst hnr Z hzz
-  obtain ⟨hlc, hmo, fs0, te0, env0, f0, fn0, hslot0, hfs0, hf0, hps, hrt, hro, hl, hr, ho, hnt⟩ :=
+  obtain ⟨hlc, hmo, fs0, te0, env0, f0, fn0, hslot0, hfs0, hf0, hps, hrt, hro, hl, hr, ho, hnt, hton⟩ :=
     hand_found hi.toMInv hcd hc htc hcan hj hσ hsp hcT
   cases hst with
   | reap hrs hrk _ => exact absurd ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ hnr
@@ -2729,7 +2731,7 @@ theorem handCase {P : Prog} (hP : ProgOK P) : HandCase P := by
     rw [hmo'] at hm1
     -- the run-time form, typed
     obtain ⟨Γe, hTh, hW⟩ := hand_typed hP hi.toMInv (hi.leafAnch rfl) hi.nvF hc htc hmo hx hxn hxF hcF hcnh hzn hny hdc hcT hσ hsp
-      hsl hsr hso hf0 hps hto hnt hrt hro hl hr ho hq hzb hnrE (fs := fs0)
+      hsl hsr hso hf0 hps hto hnt hton hrt hro hl hr ho hq hzb hnrE (fs := fs0)
     have hT : StmtT P ξ (handCtx Γ c x Ec te0 m.nv (callX fn0)) F (handStmt x c f0 zs fs0 te0 ms m.nv k)
         (exitScope x Δ) :=
       StmtT.scope ⟨callX fn0, handCtx_x, resMode_ne' fn0⟩ hxF (StmtT.seq hk hTh (hkT.weakenIn hW)) hpx

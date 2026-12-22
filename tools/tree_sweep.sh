@@ -90,12 +90,17 @@ if [[ -z "$BASE_BIN" ]]; then
         exit 2
     fi
     echo "tree_sweep: building the $BASE_REF compiler with $(basename "$BOOT")"
-    if ! git show "$BASE_REF:compiler/nurlc.nu" > "$WORK/base_nurlc.nu" 2>"$WORK/base_show.err"; then
+    # The source stands as `compiler/nurlc.nu` beside the library it is
+    # compiled with: there nurlc knows it for its own, and which of its
+    # functions hand back a string to free. Elsewhere the build would leak.
+    mkdir -p "$WORK/tree/compiler"
+    ln -sfn "$ROOT_DIR/stdlib" "$WORK/tree/stdlib"
+    if ! git show "$BASE_REF:compiler/nurlc.nu" > "$WORK/tree/compiler/nurlc.nu" 2>"$WORK/base_show.err"; then
         cat "$WORK/base_show.err" >&2
         echo "ERROR: could not read compiler/nurlc.nu at $BASE_REF." >&2
         exit 2
     fi
-    if ! "$BOOT" "$WORK/base_nurlc.nu" > "$WORK/base_nurlc.ll" 2>"$WORK/base_ir.err"; then
+    if ! NURL_STDLIB="$WORK/tree" "$BOOT" "$WORK/tree/compiler/nurlc.nu" > "$WORK/base_nurlc.ll" 2>"$WORK/base_ir.err"; then
         head -5 "$WORK/base_ir.err" >&2
         echo "ERROR: the bootstrap compiler could not compile $BASE_REF's nurlc.nu." >&2
         exit 2

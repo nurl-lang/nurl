@@ -119,7 +119,57 @@ $ `src/dev.nu`
     ( nurl_print `\n` )
 }
 
+// A barrier under the last of `n` names, each taken from the one before it
+// and the first from `src`. `turned`: the assignments stand in a loop, last
+// name first, so each pass over the text carries `src` one name on.
+@ chain_body i n s src b turned → String {
+    : ~ String b ( string_new )
+    : ~ i k 0
+    ~ < k n {
+        : i at ? turned - - n 1 k k
+        ( string_push_str b ? turned `v` `long long v` )
+        ( string_push_int b at )
+        ( string_push_str b ` = ` )
+        ? == at 0 { ( string_push_str b src ) } { ( string_push_str b `v` ) ( string_push_int b - at 1 ) }
+        ( string_push_str b `; ` )
+        = k + k 1
+    }
+    ? ! turned {} {
+        : String loop ( string_from ( string_data b ) )
+        = b ( string_new )
+        = k 0
+        ~ < k n { ( string_push_str b `long long v` ) ( string_push_int b k ) ( string_push_str b ` = 0; ` ) = k + k 1 }
+        ( string_push_str b `for (long long k = 0; k < n; k++) { ` )
+        ( string_push_str b ( string_data loop ) )
+        ( string_push_str b `} ` )
+    }
+    ( string_push_str b `if (v` )
+    ( string_push_int b - n 1 )
+    ( string_push_str b ` == 0) { SYNC(); }` )
+    ^ b
+}
+
+// However many names pass a thread's id on, the barrier is refused; the same
+// text over a value every thread has alike is taken (AGORA-1447).
+@ dchain GpuKit kit i n s src b turned b want → v {
+    : GkBuf o ( gk_dbuf_new kit 256 GK_F64 )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `o` o )
+    ( gk_call_i64 c `n` 256 )
+    : String body ( chain_body n src turned )
+    : b ok ( gk_run_checked_dev kit c `dc` ( string_data body ) 1 1 )
+    ? == ok want { ( nurl_print `ok   ` ) } { ( nurl_print `FAIL ` ) = g_fail + g_fail 1 }
+    ( nurl_print ? want `accepts ` `rejects ` )
+    ( nurl_print `a barrier under ` ) ( nurl_print ( nurl_str_int n ) )
+    ( nurl_print ? turned ` names, last first, from ` ` names in a row, from ` ) ( nurl_print src )
+    ( nurl_print `\n` )
+}
+
 @ dsubset GpuKit kit → v {
+    ( dchain kit 300 `tid` F F )
+    ( dchain kit 300 `tid` T F )
+    ( dchain kit 300 `bid` F T )
+    ( dchain kit 300 `bid` T T )
     ( dverdict kit `SHARED_D(t, 64); ST(t, tid, LD(x, gid)); SYNC(); ST(o, gid, LD(t, bdim - 1 - tid));` T )
     ( dverdict kit `for (long long s = bdim / 2; s > 0; s = s / 2) { SYNC(); }` T )
     ( dverdict kit `long long m = bdim / 2; while (m > 0) { SYNC(); m = m / 2; }` T )

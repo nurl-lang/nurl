@@ -2,8 +2,8 @@
 //
 // A growable circular buffer with O(1) amortized push/pop at BOTH ends
 // and O(1) indexed access. Backed by a single contiguous allocation; on
-// overflow the buffer doubles and the live elements are unwrapped into
-// logical order (head reset to 0).
+// overflow the buffer doubles, and what had wrapped round to its start moves
+// behind the rest.
 //
 // The handle ( Deque A ) owns a boxed control record: the element buffer
 // (a RawBlock, which releases itself), its capacity, the head index and
@@ -32,41 +32,41 @@
 $ `stdlib/core/mem.nu`
 $ `stdlib/core/box.nu`
 
-: DqCtl { RawBlock buf i cap i head i len }
+// (`len` first: a pointer to the record is one to its count, which
+// __dq_release_moved hands to the release that empties it.)
+: DqCtl { i len RawBlock buf i cap i head }
 
 : Deque [A] { ( Box DqCtl ) ctl }
 
 // ── Internal ──────────────────────────────────────────────────────────
 
-// Ensure at least one free slot; double + unwrap when full. Safe at
-// cap 0 (the copy loop is empty and `% … cap` never runs). The elements
-// move bitwise into the new buffer; the old one is released as it is
-// replaced, holding nothing it owns any more.
-@ __dq_ensure [A] * DqCtl c → v {
+// The slot `p` of the ring counted from slot 0, where `p` is less than
+// twice the capacity: the head, less than the capacity, plus an offset of at
+// most the capacity.
+inline @ __dq_wrap i p i cap → i { ^ ? >= p cap - p cap p }
+
+// Room for one more element of `z` bytes in a full ring: its first four
+// slots, or twice what it has, where it stands (the block is reallocated).
+// The run from `head` to the old end keeps its place, and the run from slot
+// 0 moves behind it, where it goes on without a wrap. The elements move
+// bitwise.
+@ __dq_grow * DqCtl c i z → v {
     : i cap . c cap
-    : i len . c len
-    ? >= len cap {
-        : i newcap ? == cap 0 4 * cap 2
-        : i head . c head
-        : RawBlock nb ( raw_block ( alloc_size Z A newcap ) )
-        : *A nd # *A ( raw_block_ptr nb )
-        : *A od # *A ( raw_block_ptr . c buf )
-        : ~ i i 0
-        ~ < i len {
-            : i src % + head i cap
-            = . nd i . od src
-            = i + i 1
-        }
-        = . c buf nb
-        = . c cap newcap
-        = . c head 0
+    ? == cap 0 {
+        = . c buf ( raw_block ( alloc_size z 4 ) )
+        = . c cap 4
+        ^
     } {}
+    ( raw_block_grow . c buf ( alloc_size z * cap 2 ) )
+    : s data # s ( raw_block_ptr . c buf )
+    ( nurl_memcpy # s + # i data * cap z data * . c head z )
+    = . c cap * cap 2
 }
 
 // ── Constructor / inspectors ──────────────────────────────────────────
 
 @ deque_new [A] → ( Deque A ) {
-    ^ @ ( Deque A ) { ( box_new [DqCtl] @ DqCtl { ( raw_block 0 ) 0 0 0 } ) }
+    ^ @ ( Deque A ) { ( box_new [DqCtl] @ DqCtl { 0 @ RawBlock { # s 0 0 } 0 0 } ) }
 }
 
 @ deque_len [A] ( Deque A ) d → i {
@@ -81,18 +81,18 @@ $ `stdlib/core/box.nu`
 
 @ deque_push_back [A] ( Deque A ) d A x → v {
     : *DqCtl c ( box_ptr [DqCtl] . d ctl )
-    ( __dq_ensure [A] c )
+    ? >= . c len . c cap { ( __dq_grow c Z A ) } {}
     : *A data # *A ( raw_block_ptr . c buf )
-    : i pos % + . c head . c len . c cap
+    : i pos ( __dq_wrap + . c head . c len . c cap )
     = . data pos x
     = . c len + . c len 1
 }
 
 @ deque_push_front [A] ( Deque A ) d A x → v {
     : *DqCtl c ( box_ptr [DqCtl] . d ctl )
-    ( __dq_ensure [A] c )
+    ? >= . c len . c cap { ( __dq_grow c Z A ) } {}
     : i cap . c cap
-    : i nh % + - . c head 1 cap cap
+    : i nh - ? == . c head 0 cap . c head 1
     : *A data # *A ( raw_block_ptr . c buf )
     = . data nh x
     = . c head nh
@@ -109,7 +109,7 @@ $ `stdlib/core/box.nu`
     : *A data # *A ( raw_block_ptr . c buf )
     : A x . data head
     ( mem_take x )  // the element leaves the container
-    = . c head % + head 1 . c cap
+    = . c head ( __dq_wrap + head 1 . c cap )
     = . c len - len 1
     ^ @ ?A { T x }
 }
@@ -119,7 +119,7 @@ $ `stdlib/core/box.nu`
     : i len . c len
     ? == len 0 { ^ @ ?A { F # A 0 } } {}
     : *A data # *A ( raw_block_ptr . c buf )
-    : i idx % + . c head - len 1 . c cap
+    : i idx ( __dq_wrap + . c head - len 1 . c cap )
     : A x . data idx
     ( mem_take x )  // the element leaves the container
     = . c len - len 1
@@ -132,7 +132,7 @@ $ `stdlib/core/box.nu`
     : *DqCtl c ( box_ptr [DqCtl] . d ctl )
     ? | < idx 0 >= idx . c len { ^ @ ?A { F # A 0 } } {}
     : *A data # *A ( raw_block_ptr . c buf )
-    : A x . data % + . c head idx . c cap
+    : A x . data ( __dq_wrap + . c head idx . c cap )
     ^ @ ?A { T x }
 }
 
@@ -212,11 +212,8 @@ $ `stdlib/core/box.nu`
     : s data # s ( raw_block_ptr . c buf )
     // the run from `head`: all of them, or as many as fit before the end
     : i first ? > + head len . c cap - . c cap head len
-    ( mem_move_drop [A] # s + # i data * Z A head first data - len first ( __dq_len_at . c len ) 0 )
+    ( mem_move_drop [A] # s + # i data * Z A head first data - len first # *i c 0 )
 }
-
-// The address of a deque's count, for the release that empties it.
-unsafe @ __dq_len_at inout i n → *i { ^ ( mem_addr n ) }
 
 // What dropping a deque does (its owner does it at scope exit — docs/
 // MEMORY.md §7.6): the live elements; the control record and its buffer
@@ -233,7 +230,7 @@ unsafe @ __dq_len_at inout i n → *i { ^ ( mem_addr n ) }
     : *A data # *A ( raw_block_ptr . c buf )
     : ~ i i 0
     ~ < i . c len {
-        ( mem_trace [A] . data % + . c head i . c cap vis )
+        ( mem_trace [A] . data ( __dq_wrap + . c head i . c cap ) vis )
         = i + i 1
     }
 }
@@ -245,7 +242,7 @@ unsafe @ __dq_len_at inout i n → *i { ^ ( mem_addr n ) }
     : *A data # *A ( raw_block_ptr . c buf )
     : ~ i i 0
     ~ < i . c len {
-        ( mem_send_check [A] . data % + . c head i . c cap what )
+        ( mem_send_check [A] . data ( __dq_wrap + . c head i . c cap ) what )
         = i + i 1
     }
 }
@@ -254,6 +251,7 @@ unsafe @ __dq_len_at inout i n → *i { ^ ( mem_addr n ) }
 @ Deque_clone [A] ( Deque A ) d → ( Deque A ) {
     : *DqCtl sc ( box_ptr [DqCtl] . d ctl )
     : i len . sc len
+    ? == len 0 { ^ ( deque_new [A] ) } {}
     : RawBlock nb ( raw_block ( alloc_size Z A len ) )
     : *A dd # *A ( raw_block_ptr nb )
     : *A sd # *A ( raw_block_ptr . sc buf )
@@ -262,11 +260,11 @@ unsafe @ __dq_len_at inout i n → *i { ^ ( mem_addr n ) }
     // panic under a `recover`, and the copy's drop then takes exactly the
     // elements copied (AGORA-1083; filled first and wrapped after, they were
     // in a block nothing dropped).
-    : ( Deque A ) out @ ( Deque A ) { ( box_new [DqCtl] @ DqCtl { nb len 0 0 } ) }
+    : ( Deque A ) out @ ( Deque A ) { ( box_new [DqCtl] @ DqCtl { 0 nb len 0 } ) }
     : *DqCtl oc ( box_ptr [DqCtl] . out ctl )
     : ~ i i 0
     ~ < i len {
-        : A e . sd % + . sc head i . sc cap
+        : A e . sd ( __dq_wrap + . sc head i . sc cap )
         : A c ( mem_dup e )
         = . dd i c
         = . oc len + i 1
@@ -285,7 +283,7 @@ unsafe @ __dq_len_at inout i n → *i { ^ ( mem_addr n ) }
     : *A data # *A ( raw_block_ptr . c buf )
     : ~ i i 0
     ~ < i . c len {
-        ( drop . data % + . c head i . c cap )
+        ( drop . data ( __dq_wrap + . c head i . c cap ) )
         = i + i 1
     }
 }

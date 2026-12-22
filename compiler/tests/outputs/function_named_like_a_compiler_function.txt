@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a literal
+a literal | owned by main | owned by main, and more | abc | <owned by main> | owned by main
+a literal | owned by main | owned by main, and more | abc | <owned by main> | owned by main
+a literal | owned by main | owned by main, and more | abc | <owned by main> | owned by main
+owned by main
+a String's own text
+a String's own text

@@ -171,7 +171,7 @@ theorem makeStmt_typed {P : Prog} (hP : ProgOK P) {D : List Decl} (hD : DeclsOK 
   have htok : d.ty.ok = true := hrt ▸ (hP fn (List.mem_of_getElem? hf)).2.2.2.1
   have hcall : CallT P (fun _ => none) [] d.make [] (resE d.ty) (fun _ => none) := by
     refine ⟨fn, hf, by simp [hps], fun i hi => absurd hi (by simp [hps]), fun dd hdd => ?_,
-      CallDtorSafe.of_inp (by simp [hps]) (by simp [mutNames, argNames]), ?_, ?_, fun _ => by simp [callR]⟩
+      CallDtorSafe.of_inp (by simp [hps]) (by simp [mutNames, argNames]), ?_, ?_, fun _ => by simp [callR], Fn.thruOn_nil (by simp [hps])⟩
     · simp [mutNames, argNames] at hdd
     · simp [callRes, resE, hrt, resMode, hro, heldOfArgs, argNames, argMem, compAll, ownHeld, argDeps, argE, intE]
     · funext v

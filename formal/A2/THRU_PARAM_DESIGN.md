@@ -2,8 +2,18 @@
 
 ## Status
 
-Design only, no rule change yet. Stages are below; each lands with its full
-proof, and none weakens a theorem.
+Stages 1 and 2 have landed (below); 3–5 are to come. Each lands with its
+full proof, and none weakens a theorem. In place:
+- `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
+  `thruOK`, the well-formedness stage 3's `FnOK` will ask;
+- the callee's view `sigCtxT` (`sigCtx` when `thruOn = []`, `sigCtxT_nil`),
+  in which `FnOK` types the body;
+- `ThruCanDo`'s case for a region of owning type, and `RegionSpared` stated
+  as what its users need (a region's handles spared);
+- no call reaches a `thru` parameter yet: `CallT` asks `fn.thruOn = []`, as
+  do `DtorOK`, `Implements` and A3's `DupFn`/`LockFn`, and the checker's
+  deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) refuse a `thru`
+  function. Nothing changes for any program today.
 
 ## The program A2 cannot type
 
@@ -84,10 +94,13 @@ caller's memory and allows the change. AGORA-937's regions are exactly
 roots that stand for caller memory, and `ThruCanDo` already lets a change
 land on one (at `.dropIn`):
 
-- A `thru` parameter `p` gets a region `π p`, as a view-holding parameter
-  does (`isRegionIdx` also answers for `fn.thru`'s indices; a `thru`
-  parameter's type holds no views, so the two never meet).
-- `p`'s own entry in the callee (`sigCtx`) is a borrow of that region,
+- A `thru` parameter `p` gets a region at the index a view-holding
+  parameter's would have, `π p = nvars + p`. `sigCtxT` makes it from
+  `thruOn` directly. `isRegionIdx` still answers only for view-holding
+  parameters (it tests `holdsView`), and a `thru` parameter's type holds
+  none (`thruOK`), so the two never meet. Whether `isRegionIdx` should also
+  answer for `thru` indices is stage 3's call, where the lift reads it.
+- `p`'s own entry in the callee (`sigCtxT`) is a borrow of that region,
   `⟨t, .bor, true, [⟨π p, .self⟩], [], …⟩`, not a `.rootb` root. A borrow of
   `p` then derives its path through `p`'s (a `.bor` is no root), so its
   memory roots are `π p`, where `ThruCanDo` answers. A `.rootb` entry would

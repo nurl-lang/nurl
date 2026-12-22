@@ -29508,10 +29508,14 @@ unsafe @ eng_byte s w i k → i {
     : i conts ( wv_new )
     : i eb ( wv_new )
     : i ecs ( wv_new )
-    : ~ i round 0
+    // (Until a round adds nothing, however many that takes: a round carries a
+    // fact one binding on, `= v2 v1  = v1 v0  = v0 view`, and a head that has
+    // not settled is no state the loop keeps. Stopping at 12 lost what the
+    // thirteenth binding held - AGORA-1448. It ends: a head only grows by its
+    // join, and the loans, places and paths there are of it are the text's.)
     : b known ( loop_head_memo head memo )
     : ~ b settled known
-    ~ & ! settled < round 12 {
+    ~ ! settled {
         ( wv_push g_fc_loops breaks ) ( wv_push g_fc_loops conts )
         ( el_round_begin eb ecs )
         : i c ( st_copy head )
@@ -29531,7 +29535,6 @@ unsafe @ eng_byte s w i k → i {
         ? ( st_eq nxt head ) { = settled T } {}
         ( st_assign head nxt )
         ( st_free nxt )
-        = round + round 1
     }
     ? ! known { ( loop_head_put head memo ) } {}
     = g_fc_final final
@@ -29795,14 +29798,13 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_final 0
     : i outer g_fc_walking
     = g_fc_walking ( sq_union g_fc_walking walk )
-    : ~ i round 0
+    // (until it settles, as the `~ cond` loop's: AGORA-1448)
     : b known ( loop_head_memo head memo )
     : ~ b settled known
-    ~ & ! settled < round 12 {
+    ~ ! settled {
         ( fe_round head at vid walk elem_alias src ln nxt out eb ecs )
         ? ( st_eq nxt head ) { = settled T } {}
         ( st_assign head nxt )
-        = round + round 1
     }
     ? ! known { ( loop_head_put head memo ) } {}
     = g_fc_final final
@@ -32193,9 +32195,11 @@ unsafe @ eng_byte s w i k → i {
         ? != 0 ( wv_at g_fc_walked f ) { ( eng_initial_summary f ) ( wv_put g_fc_dirty f 1 ) } {}
         = k + k 1
     }
-    : ~ i round 0
+    // (Until no function waits to be walked again: a summary only grows, and a
+    // recursion may carry a fact one function a round. Stopping at 64 rounds
+    // kept unfinished summaries - AGORA-1448.)
     : ~ b any T
-    ~ & & any < round 64 == g_eng_skip 0 {
+    ~ & any == g_eng_skip 0 {
         = any F
         = k 0
         ~ & < k n == g_eng_skip 0 {
@@ -32248,7 +32252,6 @@ unsafe @ eng_byte s w i k → i {
             } {}
             = k + k 1
         }
-        = round + round 1
     }
     ? != g_eng_skip 0 { ^ } {}
     = k 0
@@ -36540,20 +36543,8 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 // borrow-returning trait method risked a double free, and a `u`- or `!T E`-
 // returning one lost its signedness / try-propagation. One helper, one call per
 // path, no path can silently omit a marker again.
-// Ownership marker of a callee, tolerant of private-name mangling.
-// A file-private callee (`__name`) is emitted — and looked up — under
-// `__name__fp<fileid>` (priv_mangle_for), while the pre-registered
-// markers in init_syms are keyed on the SOURCE name. Without the
-// retry, every private fresh-returning helper looked unowned to its
-// callers: `__kw_trim`'s results alone leaked 15k strings per
-// self-compile, and their argument temps were never collected either.
-@ __ret_owned_of i syms s name → s {
-    : s v ( nurl_sym_get2 syms name `__ret_owned` )
-    ? != 0 ( nurl_str_len v ) { ^ v } {}
-    : i p ( nurl_str_find name `__fp` )
-    ? > p 0 { ^ ( nurl_sym_get2 syms ( nurl_str_slice name 0 p ) `__ret_owned` ) } {}
-    ( nurl_str_cat `` `` )
-}
+// Ownership marker of a callee: `str` / `1` (a slice), or empty.
+@ __ret_owned_of i syms s name → s { ^ ( nurl_str_cat ( nurl_sym_get2 syms name `__ret_owned` ) `` ) }
 
 // A foreign argument remains local only with an explicit ABI contract:
 // no capture (or capture only through a tracked return) and no free.
@@ -67444,17 +67435,17 @@ unsafe @ __sx_nested s sx → b {
 : ~ b g_lib_root_done F
 : ~ s g_lib_root ``  // `` = the working directory, else the root as $NURL_STDLIB gave it
 
-// Do two trust keys (__trust_key) name one directory? A POSIX key is
-// compared byte for byte. A Windows key (it does not start with `/`) is
-// compared without regard to ASCII case, as the file system compares
-// names: `c:\users\x\nurl` (a %~dp0 as typed) and `C:\Users\x\nurl`
-// (the working directory) are one directory.
+// Do two trust keys (__trust_key) name one file or directory? A key that
+// starts with `/` or `./` is compared byte for byte. Any other is a path
+// Windows resolved, compared without regard to ASCII case, as the file
+// system compares names: `c:\users\x\nurl` (a %~dp0 as typed) and
+// `C:\Users\x\nurl` (the working directory) are one directory.
 unsafe @ __trust_key_eq s a s b → b {
     : i n ( nurl_str_len a )
     ? != n ( nurl_str_len b ) { ^ F } {}
     : *u pa # *u a
     : *u pb # *u b
-    : b fold & > n 0 != & # i . pa 0 255 47
+    : b fold & > n 0 & != & # i . pa 0 255 47 != & # i . pa 0 255 46
     : ~ i i 0
     ~ < i n {
         : ~ i ca & # i . pa i 255
@@ -67565,8 +67556,22 @@ unsafe @ __text_norm s p → s {
 // a `\`, so the two separators are one. A POSIX canonical path starts with
 // `/` and is compared byte for byte: there `\` is an ordinary byte of a
 // name, and `stdlib\x.nu` is a file beside the tree, not inside it.
+//
+// Where realpath answers nothing (no such file, or a target without it:
+// wasm32-wasi) the key is the path's text, normalised. A relative one is
+// written with a leading `./`, which no canonical path has: that text is
+// not Windows', whatever it looks like (`c:x\y` is a POSIX name).
 unsafe @ __trust_key s path → s {
-    : s k ( __canon_import_key path )
+    : s r ( realpath path # *u 0 )
+    ? == # i r 0 {
+        : s l ( __lex_normalize path )
+        : s lk ( nurl_str_cat ? == ( nurl_str_get l 0 ) 47 `` `./` l )
+        ( nurl_free # s l )
+        ^ lk
+    } {}
+    : s k ( nurl_str_cat r `` )
+    // (realpath's own buffer: __canon_import_key has why it is freed here)
+    ( nurl_free # s r )
     : i n ( nurl_str_len k )
     : *u p # *u k
     ? & > n 0 != & # i . p 0 255 47 {
@@ -67603,6 +67608,246 @@ unsafe @ bck_trusted_file s path → b {
     }
     ( nurl_sym_def g_trust_memo path ? r `1` `0` )
     ^ r
+}
+
+// ── What the compiler's own functions hand back ──────────────────
+//
+// The functions of the compiler's own source that hand back a fresh string
+// on every path, where a caller would not learn it: the body comes after the
+// caller, or returns through a `# s` cast, or the family is mutually
+// recursive. Each is checked by hand. The list holds for the compiler's own
+// source and nothing else: __scan_ret_owned applies it to a definition it
+// reads there. Another program's function of the same name is that program's
+// own, and what it hands back is what its body says (AGORA-1436).
+//
+// The list that counts is that of the compiler compiling this source, at
+// stage 1 the seed. A function named here that is to hand back anything else
+// (a view of a table, say) therefore gets a new name.
+: ~ i g_own_fresh 0
+
+@ __own_fresh_fill → v {
+    = g_own_fresh ( nurl_sym_new )
+    // The strdup-returning getters. Each returns a FRESH copy on
+    // every path (`^ # s ( nurl_strdup … )` — the `# s` cast hid the
+    // ownership from the return-site inference, so callers never
+    // freed the copies). Pre-registered here because the def-time
+    // inference only WRITES the marker when it proves ownership
+    // itself — a pre-registration survives it.
+    ( nurl_sym_def g_own_fresh `nurl_sym_tail` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_get_last_type` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_lex_val` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_lex_filename` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_llty` `1` )
+    // (a copy of its argument, spaces left out, on every path)
+    ( nurl_sym_def g_own_fresh `__strip_spaces` `1` )
+    ( nurl_sym_def g_own_fresh `ty_to_unsigned` `1` )
+    // Forward-called fresh-returning helpers. Return ownership is
+    // otherwise inferred when a BODY is compiled, so a caller that
+    // appears EARLIER in the file than the helper's definition saw
+    // no marker, treated the result as unowned, and the
+    // reassignment rules strdup'd a copy while the original leaked
+    // — one allocation per cursor step, tens of thousands per
+    // self-compile (`= rest ( str_skip_word rest )` and the
+    // seplist walks). Each is hand-verified fresh-on-every-path.
+    // bck_st_set / bck_join_state / bck_loop_carry_seed return a
+    // `# s ( nurl_alloc … )`-cast local, which the ident-return
+    // inference cannot prove either.
+    ( nurl_sym_def g_own_fresh `str_first_word` `1` )
+    ( nurl_sym_def g_own_fresh `str_skip_word` `1` )
+    ( nurl_sym_def g_own_fresh `__word_union` `1` )
+    ( nurl_sym_def g_own_fresh `__fs_drop_replaced` `1` )
+    ( nurl_sym_def g_own_fresh `__span_dup` `1` )
+    ( nurl_sym_def g_own_fresh `seplist_first` `1` )
+    ( nurl_sym_def g_own_fresh `seplist_rest` `1` )
+    ( nurl_sym_def g_own_fresh `__kw_trim` `1` )
+    ( nurl_sym_def g_own_fresh `bck_st_set` `1` )
+    ( nurl_sym_def g_own_fresh `bck_join_state` `1` )
+    ( nurl_sym_def g_own_fresh `bck_loop_carry_seed` `1` )
+    // The type-parser family. Every member returns a fresh type
+    // string on every path (audited: `nurl_str_cat`/`nurl_str_slice`
+    // tails, `llvm_type`'s dup'd ternary chain, and the literal
+    // tails converted to copies) — but the family is MUTUALLY
+    // RECURSIVE (`parse_type` delegates to parsers defined after it,
+    // which recurse back), so the def-order inference can never
+    // prove a single member and the mixed poison unowned all of
+    // them. 20k type strings per self-compile leaked at the 37
+    // `parse_type` call sites. Pre-registration bypasses the
+    // inference, exactly like the strdup getters above.
+    ( nurl_sym_def g_own_fresh `llvm_type` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_base` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_ptr` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_opt` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_optopt` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_slice` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_res` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_paren` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_enum` `1` )
+    ( nurl_sym_def g_own_fresh `parse_type_dyn` `1` )
+    // The gen-* VALUE family: every member returns the IR value
+    // string of the expression it just emitted — a `%rN` register
+    // from nurl_cg_reg, a `@.str.N` GEP register, or a fresh copy
+    // of a literal spelling (every `^ `lit`` in the family was
+    // converted to a copy for exactly this reason: a tracked
+    // binding must never hold .rodata). Fresh on every path, but
+    // the family is MUTUALLY RECURSIVE — gen_expr dispatches to all
+    // of them and each recurses back — so the def-order inference
+    // can never prove a member and the mixed poison unowned the
+    // lot: gen_ident's returns alone leaked 17k register strings
+    // per self-compile.
+    ( nurl_sym_def g_own_fresh `gen_expr` `1` )
+    ( nurl_sym_def g_own_fresh `gen_operand` `1` )
+    ( nurl_sym_def g_own_fresh `gen_ident` `1` )
+    ( nurl_sym_def g_own_fresh `gen_call` `1` )
+    ( nurl_sym_def g_own_fresh `gen_call_kwargs` `1` )
+    ( nurl_sym_def g_own_fresh `gen_cond` `1` )
+    ( nurl_sym_def g_own_fresh `gen_match` `1` )
+    ( nurl_sym_def g_own_fresh `gen_str_lit` `1` )
+    ( nurl_sym_def g_own_fresh `gen_str_lit_expr` `1` )
+    ( nurl_sym_def g_own_fresh `gen_int_lit` `1` )
+    ( nurl_sym_def g_own_fresh `gen_float_lit` `1` )
+    ( nurl_sym_def g_own_fresh `gen_bool_lit` `1` )
+    ( nurl_sym_def g_own_fresh `gen_sizeof` `1` )
+    ( nurl_sym_def g_own_fresh `gen_ret` `1` )
+    ( nurl_sym_def g_own_fresh `gen_unary_not` `1` )
+    ( nurl_sym_def g_own_fresh `gen_cast` `1` )
+    ( nurl_sym_def g_own_fresh `gen_member` `1` )
+    ( nurl_sym_def g_own_fresh `gen_block_expr` `1` )
+    ( nurl_sym_def g_own_fresh `gen_agg_lit` `1` )
+    ( nurl_sym_def g_own_fresh `gen_slice_literal` `1` )
+    ( nurl_sym_def g_own_fresh `gen_backslash_expr` `1` )
+    ( nurl_sym_def g_own_fresh `gen_oror` `1` )
+    ( nurl_sym_def g_own_fresh `gen_logical_or_bitwise_and` `1` )
+    ( nurl_sym_def g_own_fresh `gen_logical_or_bitwise_or` `1` )
+    ( nurl_sym_def g_own_fresh `gen_binary` `1` )
+    ( nurl_sym_def g_own_fresh `gen_dyn_construct` `1` )
+    ( nurl_sym_def g_own_fresh `gen_inout_field_addr` `1` )
+    ( nurl_sym_def g_own_fresh `gen_closure_expr` `1` )
+    ( nurl_sym_def g_own_fresh `gen_stmt` `1` )
+    ( nurl_sym_def g_own_fresh `gen_block_ret` `1` )
+    ( nurl_sym_def g_own_fresh `gen_block_stmts` `1` )
+    ( nurl_sym_def g_own_fresh `gen_let_or_struct` `1` )
+    ( nurl_sym_def g_own_fresh `gen_loop` `1` )
+    ( nurl_sym_def g_own_fresh `gen_foreach` `1` )
+    ( nurl_sym_def g_own_fresh `load_var` `1` )
+    ( nurl_sym_def g_own_fresh `gen_defer` `1` )
+    // The borrow-checker's walk family — same mutual-recursion trap
+    // (bck_walk_seq <-> bck_handle_cond <-> bck_loop). Every member
+    // returns a fresh state string: `st` / `head` are heap-owned on
+    // every assignment (nurl_str_cat / bck_st_set / bck_join_state,
+    // all owned), and the tails are owned calls.
+    ( nurl_sym_def g_own_fresh `bck_walk_seq` `1` )
+    ( nurl_sym_def g_own_fresh `bck_handle_cond` `1` )
+    ( nurl_sym_def g_own_fresh `bck_handle_match` `1` )
+    ( nurl_sym_def g_own_fresh `bck_loop` `1` )
+    // Fresh `# s ( nurl_alloc … )` builders. The cast hides the
+    // allocation from the ident-return inference exactly like the
+    // strdup getters above, so they must be declared.
+    ( nurl_sym_def g_own_fresh `encode_str` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_lex_src_slice` `1` )
+    // priv_mangle_for is defined near the end of the file but is
+    // called from gen_call / gen_fn_decl at the top — the mangled
+    // callee names it mints were never freed.
+    ( nurl_sym_def g_own_fresh `priv_mangle_for` `1` )
+    ( nurl_sym_def g_own_fresh `priv_resolve` `1` )
+    // Defined near the end of the file, called from
+    // gen_fn_decl_concrete at the top.
+    ( nurl_sym_def g_own_fresh `priv_file_id` `1` )
+    // Both had a borrow tail (`lt` / `val`, their own parameter),
+    // now copied — so every path is fresh and the marker is honest.
+    ( nurl_sym_def g_own_fresh `llvm_to_nurl` `1` )
+    ( nurl_sym_def g_own_fresh `coerce_to_i1` `1` )
+    ( nurl_sym_def g_own_fresh `emit_deferred_cstr` `1` )
+    // Defined after gen_closure_expr, its only caller.
+    ( nurl_sym_def g_own_fresh `simple_capture_analysis` `1` )
+    // __nth_sep is defined next to the other seplist helpers, far
+    // below its only caller in gen_call.
+    ( nurl_sym_def g_own_fresh `__nth_sep` `1` )
+    // Generic-instantiation helpers: defined with the mangling
+    // machinery near the end, called from parse_type_paren and
+    // gen_call at the top.
+    ( nurl_sym_def g_own_fresh `mangle_src_word` `1` )
+    ( nurl_sym_def g_own_fresh `mangle_type` `1` )
+    ( nurl_sym_def g_own_fresh `demangle_type` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_src_to_llvm` `1` )
+    ( nurl_sym_def g_own_fresh `__tok_src_text` `1` )
+    ( nurl_sym_def g_own_fresh `subst_source` `1` )
+    ( nurl_sym_def g_own_fresh `subst_source_raw` `1` )
+    // Import-path helpers. __canon_import_key wraps realpath(),
+    // which mallocs a PATH_MAX buffer per import per scan pass —
+    // 2.8 MB on a single import-heavy compile.
+    ( nurl_sym_def g_own_fresh `__canon_import_key` `1` )
+    ( nurl_sym_def g_own_fresh `__norm_int_lit` `1` )
+    // Diagnostic-text builders. Each mallocs its result and returns it
+    // through a `# s` cast, which is exactly the shape the signature
+    // promise waives (a cast-to-string is normally a BORROWED raw
+    // pointer) — so their ownership has to be stated here, like the
+    // other raw-buffer builders above. Missing, they leaked one line
+    // buffer plus one caret per warning printed.
+    ( nurl_sym_def g_own_fresh `nurl_lex_line_text` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_diag_caret` `1` )
+    ( nurl_sym_def g_own_fresh `__src_line_text` `1` )
+    ( nurl_sym_def g_own_fresh `nurl_lex_line_text_at` `1` )
+    ( nurl_sym_def g_own_fresh `__suggest_ident` `1` )
+    ( nurl_sym_def g_own_fresh `mem_collect_struct_fields_for` `1` )
+    // Import-path resolution and the aggregate/type helpers all
+    // live below their callers.
+    ( nurl_sym_def g_own_fresh `__norm_import_path` `1` )
+    ( nurl_sym_def g_own_fresh `__import_nu_fallback` `1` )
+    ( nurl_sym_def g_own_fresh `compound_field_type` `1` )
+    ( nurl_sym_def g_own_fresh `convert_closure_arg` `1` )
+    // Fresh on every path now that its empty returns are copies.
+    // Undeclared it looked like a borrow-returning call, so every
+    // `= x ( mem_ret_struct_transfer … )` dup'd the result and
+    // orphaned the original — 3.4k allocations per import-heavy
+    // compile that LLVM only hid at -O2.
+    ( nurl_sym_def g_own_fresh `mem_ret_struct_transfer` `1` )
+}
+
+// Is `path` a source of the compiler itself: `compiler/nurlc.nu`, or the seed
+// beside it, in the tree the library is read from? The canonical paths are
+// compared, so any path to the file answers. (Asked by __source_kind, after
+// bck_trusted_file read that tree's root.)
+@ __own_source s path → b {
+    ? == 0 ( nurl_str_len g_trust_roots ) { ^ F } {}
+    : s root ( __lib_root )
+    : s dir ( nurl_str_cat ? == 0 ( nurl_str_len root ) `.` root `/compiler/` )
+    : s key ( __trust_key path )
+    ^ | ( __trust_key_eq key ( __trust_key ( nurl_str_cat dir `nurlc.nu` ) ) ) ( __trust_key_eq key ( __trust_key ( nurl_str_cat dir `nurlc_lastgood.nu` ) ) )
+}
+
+// Whose source `path` is: `c` the compiler's own, `l` the library's, `p` the
+// program's. (Asked once per definition: kept beside bck_trusted_file's
+// answers, a table that function makes.)
+@ __source_kind s path → s {
+    : b lib ( bck_trusted_file path )
+    ? == 0 ( nurl_str_len path ) { ^ `p` } {}
+    : s mk ( nurl_str_cat `kind##` path )
+    ? == 0 ( nurl_sym_len g_trust_memo mk ) { ( nurl_sym_def g_trust_memo mk ? lib `l` ? ( __own_source path ) `c` `p` ) } {}
+    ^ ( nurl_sym_get g_trust_memo mk )
+}
+
+// scan_fn_sigs read a definition of `fname` (`raw`: its name in the source,
+// where the module's own prefix made another of it) in `file`: does a call
+// of it hand the caller a fresh string, by a mark made before any body is
+// compiled? The marks init_syms makes are of the runtime's functions and
+// the library's string builders. A program that defines a function of such a
+// name means its own: the mark goes, and the body answers.
+@ __scan_ret_owned i syms s fname s raw s file → v {
+    : s kind ( __source_kind file )
+    ? ( seq kind `c` ) {
+        ? == 0 g_own_fresh { ( __own_fresh_fill ) } {}
+        ? != 0 ( nurl_sym_len g_own_fresh ? != 0 ( nurl_str_len raw ) raw fname ) { ( nurl_sym_def syms ( nurl_str_cat fname `__ret_owned` ) `str` ) } {}
+        ^ v
+    } {}
+    // The library's string table hands out a copy per lookup
+    // (`^ # s ( nurl_strdup_n … )`, which the return-site inference cannot
+    // prove); the compiler's own table of the same name hands out views.
+    ? ( seq kind `l` ) {
+        ? & ( seq fname `nurl_sym_get` ) != 0 ( nurl_str_ends file `stdlib/core/symtab.nu` ) { ( nurl_sym_def syms `nurl_sym_get__ret_owned` `str` ) } {}
+        ^ v
+    } {}
+    ? != 0 ( nurl_sym_len2 syms fname `__ret_owned` ) { ( nurl_sym_def syms ( nurl_str_cat fname `__ret_owned` ) `` ) } {}
 }
 
 // The name a source file goes by in what a compile hands out about its
@@ -70529,7 +70774,7 @@ unsafe @ bck_stash_move s name i line s cause → v {
     ? ( __thr_xnode_ty syms rlt ) { ^ T } {}
     : ~ i j 0
     : ~ s t ( __semi_nth tys 0 )
-    ~ & != 0 ( nurl_str_len t ) < j 64 {
+    ~ != 0 ( nurl_str_len t ) {
         ? & != j k ( __thr_xnode_ty syms t ) { ^ T } {}
         = j + j 1
         = t ( __semi_nth tys j )
@@ -74682,9 +74927,7 @@ unsafe @ bck_check_moved_reads s reads i line s state → v {
     : ~ s out ``
     : ~ s todo ( __src_handles_only list )
     : ~ s seen ``
-    : ~ i guard 0
-    ~ & != 0 ( nurl_str_len todo ) < guard 64 {
-        = guard + guard 1
+    ~ != 0 ( nurl_str_len todo ) {
         : s w ( str_first_word todo ) = todo ( str_skip_word todo )
         : s id ( nurl_str_int ( bck_path_root ( nurl_str_to_int ( __src_hid w ) ) ) )
         ? ! ( str_contains_word seen id ) {
@@ -100519,9 +100762,7 @@ unsafe @ __bck_made_from s name → s {
     : ~ s out ``
     : ~ s todo ( nurl_str_cat caps `` )
     : ~ s seen ``
-    : ~ i guard 0
-    ~ & != 0 ( nurl_str_len todo ) < guard 512 {
-        = guard + guard 1
+    ~ != 0 ( nurl_str_len todo ) {
         : s v ( str_first_word todo ) = todo ( str_skip_word todo )
         ? ! ( str_contains_word seen v ) {
             = seen ( __words_join seen v )
@@ -113229,11 +113470,12 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // discovery the dead-function pass makes (an `@__nurl_fn.<name>` in the
 // IR), run over the module as it grows, so a call, a function value, a
 // generic instance or a vtable all demand it alike. The root file's own
-// functions compile as always — their diagnostics are the user's. Hooks
-// the late emitters call (`X_drop` / `_clone` / `_share` / `_trace`), the
-// `--keep` exports, `simd` / `inline` functions and everything in a file
-// without `main` stay eager. A reference to a function never compiled is
-// reported as an internal error, never left to the linker.
+// functions compile as always — their diagnostics are the user's. The
+// hooks the late emitters call (`X_drop` / `_clone` / `_share` / `_trace`)
+// compile where their type is reached. The `--keep` exports, `simd`
+// functions and everything in a file without `main` stay eager. A
+// reference to a function never compiled is reported as an internal
+// error, never left to the linker.
 
 : ~ i g_lazy 0  // symtab: name → its stored source (0: lazy compilation off)
 : ~ s g_lazy_root ``  // the root file's current-src-file spelling
@@ -113262,9 +113504,12 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 & `c` @ nurl_stdio_binary → v
 
 // The program's reference graph, collected while scan_fn_sigs walks every
-// file (0 when lazy compilation cannot run): a function's name → the
-// identifiers its body spells, `__roots__` → the functions that compile
-// whatever is referenced and the identifiers of every `%` block.
+// file (0 when lazy compilation cannot run): a function's name → the types
+// its signature names and the identifiers its body spells, a type's → those
+// its fields or variants spell and its hooks, `??{` (a `select` over
+// channels, noted where a body has one) → the functions its lowering calls,
+// `__roots__` → the functions that compile whatever is referenced and the
+// identifiers of every `%` block that holds something and of every global.
 : ~ i g_lazy_edges 0
 // The functions lazy_reach found reachable from the roots: compiled in place.
 : ~ i g_lazy_live 0
@@ -113273,6 +113518,18 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // next '{' to its match), and put the lexer back.
 @ __lazy_collect i lex s owner → v {
     : b _ran ( __lazy_collect_at lex owner T )
+}
+
+// The `%` block starting here: what it spells is reached always. One that
+// holds nothing (`% Sync T {}`) compiles nothing, so what it names is not:
+// a type it marks is reached where code names it.
+@ __lazy_collect_impl i lex → v {
+    ? == g_lazy_edges 0 { ^ } {}
+    : i save ( nurl_lex_cur_start lex )
+    ~ & != ( nurl_lex_type lex ) TT_LBRACE != ( nurl_lex_type lex ) TT_EOF { ( nurl_lex_advance lex ) }
+    : b holds != ( nurl_lex_peek_type lex ) TT_RBRACE
+    ( nurl_lex_set_pos lex save )
+    ? holds { ( __lazy_collect lex `__roots__` ) } {}
 }
 
 // The same walk for a caller that would skip the body next: the lexer is
@@ -113294,11 +113551,16 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
         = at ( nurl_lex_cur_start lex )
         ( nurl_lex_advance lex )
         : ~ i depth 1
+        : ~ i before TT_LBRACE
         ~ & != depth 0 != ( nurl_lex_type lex ) TT_EOF {
             : i tt ( nurl_lex_type lex )
-            ? == tt TT_LBRACE { = depth + depth 1 } {}
+            ? == tt TT_LBRACE {
+                = depth + depth 1
+                ? == before TT_QUESTQUEST { ( nurl_sym_append_word g_lazy_edges owner `??{` ) } {}
+            } {}
             ? == tt TT_RBRACE { = depth - depth 1 } {}
             ? ( is_ident_tok tt ) { ( __lazy_note owner ( nurl_lex_val lex ) ) } {}
+            = before tt
             ( nurl_lex_advance lex )
         }
         ( __body_end_note lex at ( nurl_lex_cur_start lex ) )
@@ -113327,14 +113589,75 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 }
 
 // A function every compilation emits whatever references it: a project
-// file's, the `simd` / `inline` ones, `main`, and the hooks the late
-// emitters call.
+// file's, the `simd` ones and `main`.
 @ __lazy_is_root s fname b eager → b {
     ? == g_lazy_edges 0 { ^ F } {}
     ? | eager ! ( __lazy_lib_file ( vis_current_src_file ) ) { ^ T } {}
-    ? ( seq fname `main` ) { ^ T } {}
-    ^ | | | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_clone` )
-    != 0 ( nurl_str_ends fname `_share` ) != 0 ( nurl_str_ends fname `_trace` )
+    ^ ( seq fname `main` )
+}
+
+// The type a hook belongs to: `Vec` of `Vec_drop`, `Vec_clone`, `Vec_share`
+// and `Vec_trace`, which run where a value of the type is dropped, copied,
+// shared or walked with nothing in the source naming them. `` for any other
+// function.
+@ __hook_type s fname → s {
+    : i n ( nurl_str_len fname )
+    : i cut ? != 0 ( nurl_str_ends fname `_drop` ) 5
+    ? | | != 0 ( nurl_str_ends fname `_clone` ) != 0 ( nurl_str_ends fname `_share` ) != 0 ( nurl_str_ends fname `_trace` ) 6 n
+    ^ ( nurl_str_slice fname 0 - n cut )
+}
+
+// Put the function `fname`, whose signature is `sig` (its text from the
+// name's end to the body), in the reference graph. It reaches the types the
+// signature names. Besides by its name, a root is reached always, and a
+// type's hook wherever its type is: a value is made by code that names its
+// type, so where nothing reached names it there is none to drop or copy.
+@ __lazy_hang s fname b eager s sig → v {
+    ? == g_lazy_edges 0 { ^ } {}
+    ? ( __lazy_is_root fname eager ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {
+        : s ty ( __hook_type fname )
+        ? != 0 ( nurl_str_len ty ) { ( nurl_sym_append_word g_lazy_edges ty fname ) } {}
+    }
+    : ( Slice u ) bv ( slice_of_str sig )
+    : i n ( slice_len [u] bv )
+    : ~ i k 0
+    ~ < k n {
+        : ~ i e k
+        ~ & < e n ( __ident_byte ( slice_byte bv e ) ) { = e + e 1 }
+        // (a capitalised word, or a private `_Name`: most parameters' names
+        // are neither, and one that is adds an edge to nothing)
+        ? > e k {
+            : i c ( slice_byte bv k )
+            ? | & >= c 65 <= c 90 == c 95 { ( __lazy_note fname ( nurl_str_slice sig k - e k ) ) } {}
+        } {}
+        = k + e 1
+    }
+}
+
+// The declaration after a `:`, the lexer on the token that follows. A type's
+// goes in the reference graph, what its fields or variants name under its
+// name, and the lexer past its body: T. For a global's, F, the lexer where it
+// was: its type is a root (and what its value names: scan_fn_sigs notes it
+// as it steps over it).
+@ __lazy_collect_type i lex → b {
+    ? == g_lazy_edges 0 { ^ F } {}
+    : i save ( nurl_lex_cur_start lex )
+    ? | == ( nurl_lex_type lex ) TT_PIPE == ( nurl_lex_type lex ) TT_TILDE { ( nurl_lex_advance lex ) } {}
+    ? & ( is_ident_tok ( nurl_lex_type lex ) ) | == ( nurl_lex_peek_type lex ) TT_LBRACE == ( nurl_lex_peek_type lex ) TT_LBRACK {
+        : ~ s owner ( nurl_str_cat ( nurl_lex_val lex ) `` )
+        ? ( priv_is_private owner ) { = owner ( priv_mangle_for owner ( priv_file_id ) ) } {}
+        ^ ( __lazy_collect_past lex owner )
+    } {}
+    : i from ( nurl_lex_cur_start lex )
+    ( skip_one_type lex )
+    : i to ( nurl_lex_cur_start lex )
+    ( nurl_lex_set_pos lex from )
+    ~ < ( nurl_lex_cur_start lex ) to {
+        ? ( is_ident_tok ( nurl_lex_type lex ) ) { ( __lazy_note `__roots__` ( nurl_lex_val lex ) ) } {}
+        ( nurl_lex_advance lex )
+    }
+    ( nurl_lex_set_pos lex save )
+    ^ F
 }
 
 // Everything the roots reach through the reference graph (every identifier
@@ -113347,10 +113670,10 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     : Tab q @ Tab { ( nurl_sym_new ) }
     : ~ i qn 0
     : ~ i qi 0
-    // (…and the library functions the compiler's own desugarings call by
-    // name: a `select` over channels.)
-    : ~ s cur ( nurl_str_cat ( nurl_sym_get g_lazy_edges `__roots__` )
-    ` select_waiter_new select_waiter_prepare select_waiter_wait SelWaiter_drop chan_select_arm chan_select_disarm chan_select_poll chan_try_recv` )
+    // (…and the library functions a `select` over channels calls, by name:
+    // gen_select's text.)
+    ( nurl_sym_def g_lazy_edges `??{` `select_waiter_new select_waiter_prepare select_waiter_wait SelWaiter_drop chan_select_arm chan_select_disarm chan_select_poll chan_try_recv` )
+    : ~ s cur ( nurl_str_cat ( nurl_sym_get g_lazy_edges `__roots__` ) `` )
     : ~ b first T
     ~ | first < qi qn {
         ? first { = first F } {
@@ -113506,8 +113829,6 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     // Reached from the roots: compiled in its place, in source order, as
     // every function was (callers see its summaries as before).
     ? & != 0 g_lazy_live != 0 ( nurl_sym_len g_lazy_live fname ) { ^ F } {}
-    ? | | | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_clone` )
-    != 0 ( nurl_str_ends fname `_share` ) != 0 ( nurl_str_ends fname `_trace` ) { ^ F } {}
     ^ T
 }
 
@@ -131669,197 +131990,14 @@ unsafe @ __canon_import_key s path → s {
         // it at the scope's end (AGORA-1206). A `# s` cast still hides it, as
         // the stdlib's own wrappers do.
         ( nurl_sym_def syms `nurl_strdup__ret_owned` `str` )
-        // The strdup-returning getters. Each returns a FRESH copy on
-        // every path (`^ # s ( nurl_strdup … )` — the `# s` cast hid the
-        // ownership from the return-site inference, so callers never
-        // freed the copies). Pre-registered here because the def-time
-        // inference only WRITES the marker when it proves ownership
-        // itself — a pre-registration survives it. (nurl_sym_get and
-        // nurl_sym_get2 are no longer among them: they hand out the
-        // table's interned value, a view for the whole compile. The
-        // stdlib symtab, stdlib/core/symtab.nu, still returns copies:
-        // scan_fn_sigs marks its getter as it reads that file.)
-        ( nurl_sym_def syms `nurl_sym_tail__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_get_last_type__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_lex_val__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_lex_filename__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_llty__ret_owned` `str` )
-        // (a copy of its argument, spaces left out, on every path)
-        ( nurl_sym_def syms `__strip_spaces__ret_owned` `str` )
-        ( nurl_sym_def syms `ty_to_unsigned__ret_owned` `str` )
-        // Forward-called fresh-returning helpers. Return ownership is
-        // otherwise inferred when a BODY is compiled, so a caller that
-        // appears EARLIER in the file than the helper's definition saw
-        // no marker, treated the result as unowned, and the
-        // reassignment rules strdup'd a copy while the original leaked
-        // — one allocation per cursor step, tens of thousands per
-        // self-compile (`= rest ( str_skip_word rest )` and the
-        // seplist walks). Each is hand-verified fresh-on-every-path.
-        // bck_st_set / bck_join_state / bck_loop_carry_seed return a
-        // `# s ( nurl_alloc … )`-cast local, which the ident-return
-        // inference cannot prove either.
-        // (bck_rec: the copying row read of the compiler's earlier sources,
-        // compiler/nurlc_lastgood.nu; this one reads rows in place, bck_row)
-        ( nurl_sym_def syms `bck_rec__ret_owned` `str` )
-        ( nurl_sym_def syms `str_first_word__ret_owned` `str` )
-        ( nurl_sym_def syms `str_skip_word__ret_owned` `str` )
-        ( nurl_sym_def syms `__word_union__ret_owned` `str` )
-        ( nurl_sym_def syms `__fs_drop_replaced__ret_owned` `str` )
-        ( nurl_sym_def syms `__span_dup__ret_owned` `str` )
-        ( nurl_sym_def syms `seplist_first__ret_owned` `str` )
-        ( nurl_sym_def syms `seplist_rest__ret_owned` `str` )
-        ( nurl_sym_def syms `__kw_trim__ret_owned` `str` )
-        ( nurl_sym_def syms `bck_st_set__ret_owned` `str` )
-        ( nurl_sym_def syms `bck_join_state__ret_owned` `str` )
-        ( nurl_sym_def syms `bck_loop_carry_seed__ret_owned` `str` )
-        // The type-parser family. Every member returns a fresh type
-        // string on every path (audited: `nurl_str_cat`/`nurl_str_slice`
-        // tails, `llvm_type`'s dup'd ternary chain, and the literal
-        // tails converted to copies) — but the family is MUTUALLY
-        // RECURSIVE (`parse_type` delegates to parsers defined after it,
-        // which recurse back), so the def-order inference can never
-        // prove a single member and the mixed poison unowned all of
-        // them. 20k type strings per self-compile leaked at the 37
-        // `parse_type` call sites. Pre-registration bypasses the
-        // inference, exactly like the strdup getters above.
-        ( nurl_sym_def syms `llvm_type__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_base__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_ptr__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_opt__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_optopt__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_slice__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_res__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_paren__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_enum__ret_owned` `str` )
-        ( nurl_sym_def syms `parse_type_dyn__ret_owned` `str` )
-        // The gen-* VALUE family: every member returns the IR value
-        // string of the expression it just emitted — a `%rN` register
-        // from nurl_cg_reg, a `@.str.N` GEP register, or a fresh copy
-        // of a literal spelling (every `^ `lit`` in the family was
-        // converted to a copy for exactly this reason: a tracked
-        // binding must never hold .rodata). Fresh on every path, but
-        // the family is MUTUALLY RECURSIVE — gen_expr dispatches to all
-        // of them and each recurses back — so the def-order inference
-        // can never prove a member and the mixed poison unowned the
-        // lot: gen_ident's returns alone leaked 17k register strings
-        // per self-compile.
-        ( nurl_sym_def syms `gen_expr__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_operand__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_ident__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_call__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_call_kwargs__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_cond__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_match__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_str_lit__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_str_lit_expr__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_int_lit__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_float_lit__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_bool_lit__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_sizeof__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_ret__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_unary_not__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_cast__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_member__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_block_expr__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_agg_lit__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_slice_literal__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_backslash_expr__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_oror__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_logical_or_bitwise_and__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_logical_or_bitwise_or__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_binary__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_dyn_construct__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_inout_field_addr__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_closure_expr__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_stmt__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_block_ret__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_block_stmts__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_let_or_struct__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_loop__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_foreach__ret_owned` `str` )
-        ( nurl_sym_def syms `load_var__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_defer__ret_owned` `str` )
-        // The borrow-checker's walk family — same mutual-recursion trap
-        // (bck_walk_seq <-> bck_handle_cond <-> bck_loop). Every member
-        // returns a fresh state string: `st` / `head` are heap-owned on
-        // every assignment (nurl_str_cat / bck_st_set / bck_join_state,
-        // all owned), and the tails are owned calls.
-        ( nurl_sym_def syms `bck_walk_seq__ret_owned` `str` )
-        ( nurl_sym_def syms `bck_handle_cond__ret_owned` `str` )
-        ( nurl_sym_def syms `bck_handle_match__ret_owned` `str` )
-        ( nurl_sym_def syms `bck_loop__ret_owned` `str` )
-        // Fresh `# s ( nurl_alloc … )` builders. The cast hides the
-        // allocation from the ident-return inference exactly like the
-        // strdup getters above, so they must be declared.
-        ( nurl_sym_def syms `encode_str__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_lex_src_slice__ret_owned` `str` )
-        // nurl_print_buf_stop hands back a strdup of the captured
-        // output buffer — the single biggest leak by BYTES (2.6 MB of
-        // function IR per self-compile).
-        ( nurl_sym_def syms `nurl_print_buf_stop__ret_owned` `str` )
-        // priv_mangle_for is defined near the end of the file but is
-        // called from gen_call / gen_fn_decl at the top — the mangled
-        // callee names it mints were never freed.
-        ( nurl_sym_def syms `priv_mangle_for__ret_owned` `str` )
-        ( nurl_sym_def syms `priv_resolve__ret_owned` `str` )
-        // Defined near the end of the file, called from
-        // gen_fn_decl_concrete at the top.
-        ( nurl_sym_def syms `priv_file_id__ret_owned` `str` )
-        // Both had a borrow tail (`lt` / `val`, their own parameter),
-        // now copied — so every path is fresh and the marker is honest.
-        ( nurl_sym_def syms `llvm_to_nurl__ret_owned` `str` )
-        ( nurl_sym_def syms `coerce_to_i1__ret_owned` `str` )
-        ( nurl_sym_def syms `emit_deferred_cstr__ret_owned` `str` )
         // Both argv accessors return fresh heap copies, including for
         // absent arguments. Their ownership must agree: otherwise the
         // newer spelling leaks both bound values and call temporaries.
         ( nurl_sym_def syms `nurl_argv__ret_owned` `str` )
         ( nurl_sym_def syms `nurl_argv_get__ret_owned` `str` )
-        // Defined after gen_closure_expr, its only caller.
-        ( nurl_sym_def syms `simple_capture_analysis__ret_owned` `str` )
-        // __nth_sep is defined next to the other seplist helpers, far
-        // below its only caller in gen_call.
-        ( nurl_sym_def syms `__nth_sep__ret_owned` `str` )
-        // Generic-instantiation helpers: defined with the mangling
-        // machinery near the end, called from parse_type_paren and
-        // gen_call at the top.
-        ( nurl_sym_def syms `mangle_src_word__ret_owned` `str` )
-        ( nurl_sym_def syms `mangle_type__ret_owned` `str` )
-        ( nurl_sym_def syms `demangle_type__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_src_to_llvm__ret_owned` `str` )
-        ( nurl_sym_def syms `__tok_src_text__ret_owned` `str` )
-        ( nurl_sym_def syms `subst_source__ret_owned` `str` )
-        ( nurl_sym_def syms `subst_source_raw__ret_owned` `str` )
-        // Import-path helpers. __canon_import_key wraps realpath(),
-        // which mallocs a PATH_MAX buffer per import per scan pass —
-        // 2.8 MB on a single import-heavy compile.
-        ( nurl_sym_def syms `__canon_import_key__ret_owned` `str` )
-        ( nurl_sym_def syms `__norm_int_lit__ret_owned` `str` )
-        // Diagnostic-text builders. Each mallocs its result and returns it
-        // through a `# s` cast, which is exactly the shape the signature
-        // promise waives (a cast-to-string is normally a BORROWED raw
-        // pointer) — so their ownership has to be stated here, like the
-        // other raw-buffer builders above. Missing, they leaked one line
-        // buffer plus one caret per warning printed.
-        ( nurl_sym_def syms `nurl_lex_line_text__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_diag_caret__ret_owned` `str` )
-        ( nurl_sym_def syms `__src_line_text__ret_owned` `str` )
-        ( nurl_sym_def syms `nurl_lex_line_text_at__ret_owned` `str` )
-        ( nurl_sym_def syms `__suggest_ident__ret_owned` `str` )
-        ( nurl_sym_def syms `mem_collect_struct_fields_for__ret_owned` `str` )
-        // Import-path resolution and the aggregate/type helpers all
-        // live below their callers.
-        ( nurl_sym_def syms `__norm_import_path__ret_owned` `str` )
-        ( nurl_sym_def syms `__import_nu_fallback__ret_owned` `str` )
-        ( nurl_sym_def syms `compound_field_type__ret_owned` `str` )
-        ( nurl_sym_def syms `convert_closure_arg__ret_owned` `str` )
-        // Fresh on every path now that its empty returns are copies.
-        // Undeclared it looked like a borrow-returning call, so every
-        // `= x ( mem_ret_struct_transfer … )` dup'd the result and
-        // orphaned the original — 3.4k allocations per import-heavy
-        // compile that LLVM only hid at -O2.
-        ( nurl_sym_def syms `mem_ret_struct_transfer__ret_owned` `str` )
+        // The captured output, a copy per call: the biggest leak by bytes
+        // when it is missing (2.6 MB of function IR per self-compile).
+        ( nurl_sym_def syms `nurl_print_buf_stop__ret_owned` `str` )
     }
     {}
     ( nurl_sym_def syms `malloc` `i8*` )
@@ -134487,6 +134625,8 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             // seen, which gen_call later consults to enforce visibility.
                             ( vis_record_fn fname decl_pub )
                             ( nurl_sym_def g_fn_link_sources fname `1` )
+                            // (where the signature starts: __lazy_hang)
+                            : i __lzs ( nurl_lex_cur_start lex )
                             // (AGORA-1327) a trusted file's file-private
                             // function: where its source starts, kept with
                             // its end, below, where its body is stepped over
@@ -134635,8 +134775,9 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     } {}
                                     ( scan_note_empty_body lex syms fname )
                                     // (A generic hook — `Set_drop [A]` — is instantiated by
-                                    // the late emitters: what it calls must be reached.)
-                                    ? ( __lazy_is_root fname F ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {}
+                                    // the late emitters: where the type is reached, so
+                                    // must be what the hook calls.)
+                                    ( __lazy_hang fname F ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
                                     ? ! ( __lazy_collect_past lex fname ) { ( skip_balanced lex ) } {}
                                     ? >= __psrc 0 { ( __priv_src_note fname lex __psrc __pline ) } {} }
                                 { ( die_pos lex template_line template_col ( nurl_str_cat3
@@ -134773,21 +134914,11 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     // sets it, and reading a stale flag would free a
                                     // pointer the callee still owns.
                                     ( nurl_sym_def syms ( nurl_str_cat fname `__nurlfn` ) `1` )
-                                    // The standard library's string table hands out
-                                    // a copy per lookup (`^ # s ( nurl_strdup_n … )`,
-                                    // which the return-site inference cannot prove);
-                                    // the compiler's own table of the same name hands
-                                    // out views. So the marker goes with the file the
-                                    // getter is defined in, as it is scanned — before
-                                    // any caller is compiled.
-                                    ? & & != 0 g_auto_drop_strings ( seq fname `nurl_sym_get` )
-                                    & != 0 ( nurl_str_ends ( nurl_lex_filename lex ) `stdlib/core/symtab.nu` )
-                                    ( bck_trusted_file ( nurl_lex_filename lex ) )
-                                    { ( nurl_sym_def syms `nurl_sym_get__ret_owned` `str` ) } {}
+                                    ? != 0 g_auto_drop_strings { ( __scan_ret_owned syms fname fname_raw_scan ( nurl_lex_filename lex ) ) } {}
                                 }
                                 {}
                                 ( scan_note_empty_body lex syms fname )
-                                ? ( __lazy_is_root fname decl_eager ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {}
+                                ( __lazy_hang fname decl_eager ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
                                 ? & != 0 g_lazy_edges != 0 ( nurl_str_len fname_raw_scan ) { ( nurl_sym_append_word g_lazy_edges ( nurl_str_cat `~` fname_raw_scan ) fname ) } {}
                                 // A drop body is read again below, so its walk puts the lexer back.
                                 ? | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_share` ) {
@@ -134898,7 +135029,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                         {}
                     }
                     { ? == tt TT_PERCENT
-                        { ( __lazy_collect lex `__roots__` ) = g_impl_unsafe ? decl_unsafe 1 0 ( scan_impl_decl lex syms ) }
+                        { ( __lazy_collect_impl lex ) = g_impl_unsafe ? decl_unsafe 1 0 ( scan_impl_decl lex syms ) }
                         {
                             // (A global's type is read whole: the `@` of a
                             // closure type in it, `: ~ ( @ i %Show ) g 0`, is no
@@ -134906,22 +135037,27 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             // the function declared below the global, agora #727.)
                             ? == tt TT_COLON {
                                 ( nurl_lex_advance lex )
-                                : b __gmut == ( nurl_lex_type lex ) TT_TILDE
+                                : b __tdecl ( __lazy_collect_type lex )
+                                : b __gmut & ! __tdecl == ( nurl_lex_type lex ) TT_TILDE
                                 ? __gmut { ( nurl_lex_advance lex ) } {}
-                                ? & __gmut ( bck_trusted_file ( vis_current_src_file ) ) {
-                                    // (a trusted file's mutable global: its name, for
-                                    // __lib_body_raw, which may read a helper that
-                                    // names it before the global is compiled -
-                                    // AGORA-1353. `: ~ T g …`: the type, then the name)
-                                    ( skip_one_type lex )
-                                    ? ( is_ident_tok ( nurl_lex_type lex ) ) {
-                                        ? == g_privglob 0 { = g_privglob ( nurl_sym_new ) } {}
-                                        ( nurl_sym_def g_privglob ( nurl_lex_val lex ) `1` )
-                                    } {}
-                                } {
-                                    ? & ! ( is_ident_tok ( nurl_lex_type lex ) ) != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {}
-                                }
-                            } { ( nurl_lex_advance lex ) }
+                                ? __tdecl {} { ? & __gmut ( bck_trusted_file ( vis_current_src_file ) ) {
+                                        // (a trusted file's mutable global: its name, for
+                                        // __lib_body_raw, which may read a helper that
+                                        // names it before the global is compiled -
+                                        // AGORA-1353. `: ~ T g …`: the type, then the name)
+                                        ( skip_one_type lex )
+                                        ? ( is_ident_tok ( nurl_lex_type lex ) ) {
+                                            ? == g_privglob 0 { = g_privglob ( nurl_sym_new ) } {}
+                                            ( nurl_sym_def g_privglob ( nurl_lex_val lex ) `1` )
+                                        } {}
+                                    } {
+                                        ? & ! ( is_ident_tok ( nurl_lex_type lex ) ) != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {}
+                                    } }
+                            } {
+                                // (a global's name and what its value names)
+                                ? & != 0 g_lazy_edges ( is_ident_tok ( nurl_lex_type lex ) ) { ( __lazy_note `__roots__` ( nurl_lex_val lex ) ) } {}
+                                ( nurl_lex_advance lex )
+                            }
                         }
                     }
                 } } }

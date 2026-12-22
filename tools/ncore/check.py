@@ -3193,14 +3193,14 @@ class FnCheck:
                         # outside still holds the field, and releases it
                         # again (nurlc's `pendfc` row)
                         self.err(line, f"{name} takes a field of {self.vname(op[1])}, a capture this closure holds by value")
-                    elif (op[2] and op[1] in self.fe_outside
+                    elif (op[1] in self.fe_outside
                           and k < len(sm["modes"]) and sm["modes"][k] == "sink"):
-                        # a field of a loop's element, in a `;` block armed
-                        # in a round, which runs outside every round: the
-                        # element is a view of the container's there, its
-                        # field not its to hand to a `sink`, as a `vec_at`
+                        # a loop's element, or a field of it, in a `;` block
+                        # armed in a round, which runs once, outside every
+                        # round: the element is a view of the container's
+                        # there, not its to hand to a `sink`, as a `vec_at`
                         # copy's is not (agora #672)
-                        self.err(line, f"{name} takes a field of {self.vname(op[1])}, a loop's element read outside its round, which is a borrow")
+                        self.err(line, f"{name} takes {self.pname((op[1], op[2]))}, a loop's element read outside its round, which is a borrow")
                     elif (self.T.copyable(ty) and avs[k].alias
                           and all(a[1] and a[0] in self.pidx
                                   and (self.fn.modes[self.pidx[a[0]]] == "inout" or "*" in a[1])
@@ -6861,6 +6861,12 @@ class FnCheck:
             return self.foreach(st, s, vid, sop, body, ln)
         if k == "defer":
             _, body, ln = s
+            # (a `;` is armed once: met again in a later round of a loop, it
+            # is armed already, and the block runs once, at the function's
+            # exit - MEMORY.md §7.1, nurlc's CO_DEFER. Armed anew each round,
+            # it kept a loop's head from ever settling.)
+            if any(self.defer_bodies[d] is body for d in st.defers):
+                return st
             self.defer_bodies.append(body)
             st.defers = st.defers + (len(self.defer_bodies) - 1,)
             self.defer_before[len(self.defer_bodies) - 1] = frozenset(st.vals)
@@ -7061,7 +7067,9 @@ class FnCheck:
         final = self.final
         self.final = False
         carry = []
-        for _ in range(12):
+        # (until a round adds nothing, however many that takes: an unsettled
+        # head is no state the loop keeps - AGORA-1448)
+        while True:
             self.loop_stack.append(([], []))
             self.end_round(carry)
             c = self.run(head.copy(), cond)
@@ -7111,7 +7119,7 @@ class FnCheck:
         outer = set(self.walking)
         self.walking |= walk
         carry = []
-        for _ in range(12):
+        while True:
             nxt, _ = self._fe_round(head, s, vid, walk, elem_alias, src, body, ln, carry)
             carry = self.end_loops.pop()[2]
             if nxt.key() == head.key():
@@ -7445,11 +7453,12 @@ def initial_summary(prog, fn):
             "cloargs": [], "regions": [], "selfholds": [], "rclos": [], "sclos": [], "detaches": [], "shares": []}
 
 
-def check_program(prog, max_rounds=40):
+def check_program(prog):
     PRIMS.clear()
     PRIMS.update(getattr(prog, "prims", {}))
     summ = {name: initial_summary(prog, fn) for name, fn in prog.fns.items()}
-    for _ in range(max_rounds):
+    # (until no summary changes: they only grow - AGORA-1448)
+    while True:
         changed = False
         for name, fn in prog.fns.items():
             new = FnCheck(prog, fn, summ, final=False).check()
