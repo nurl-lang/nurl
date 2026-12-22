@@ -7061,7 +7061,9 @@ class FnCheck:
         final = self.final
         self.final = False
         carry = []
-        for _ in range(12):
+        # (until a round adds nothing, however many that takes: an unsettled
+        # head is no state the loop keeps - AGORA-1448)
+        while True:
             self.loop_stack.append(([], []))
             self.end_round(carry)
             c = self.run(head.copy(), cond)
@@ -7111,7 +7113,7 @@ class FnCheck:
         outer = set(self.walking)
         self.walking |= walk
         carry = []
-        for _ in range(12):
+        while True:
             nxt, _ = self._fe_round(head, s, vid, walk, elem_alias, src, body, ln, carry)
             carry = self.end_loops.pop()[2]
             if nxt.key() == head.key():
@@ -7445,11 +7447,12 @@ def initial_summary(prog, fn):
             "cloargs": [], "regions": [], "selfholds": [], "rclos": [], "sclos": [], "detaches": [], "shares": []}
 
 
-def check_program(prog, max_rounds=40):
+def check_program(prog):
     PRIMS.clear()
     PRIMS.update(getattr(prog, "prims", {}))
     summ = {name: initial_summary(prog, fn) for name, fn in prog.fns.items()}
-    for _ in range(max_rounds):
+    # (until no summary changes: they only grow - AGORA-1448)
+    while True:
         changed = False
         for name, fn in prog.fns.items():
             new = FnCheck(prog, fn, summ, final=False).check()
