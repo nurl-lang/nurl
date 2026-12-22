@@ -117,7 +117,12 @@ cc() { "$CLANG" -O2 -Wno-override-module "$@" 2> "$WORK/err"; }
 major="$(echo __clang_major__ | "$CLANG" -E -P -x c - 2>/dev/null | tr -d '[:space:]')"
 libs=(-lm -lpthread)
 [ "$(uname -s)" = Linux ] && libs+=(-ldl)
-[ -f "$ROOT/stdlib/runtime.sqlite3" ] && libs+=(-lsqlite3)
+if [ -f "$ROOT/stdlib/runtime.sqlite3" ]; then
+    # With the library's search path, where pkg-config knows one, as build.sh
+    # links it.
+    read -r -a sqlite < <(pkg-config --libs sqlite3 2>/dev/null || echo -lsqlite3)
+    libs+=("${sqlite[@]}")
+fi
 read -r -a flags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
 
 for lto in thin full; do

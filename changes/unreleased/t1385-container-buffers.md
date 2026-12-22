@@ -36,7 +36,10 @@
   time, a channel in 86 % of it** (AGORA-1385). A container's buffers come
   from the runtime's cache of small blocks, as a String's and a Vec's do, a
   buffer grown from nothing too, and an empty HashMap or Set allocates its
-  control record only, not two or three placeholder blocks beside it.
+  control record only, not two or three placeholder blocks beside it. The
+  cleanup after a panic therefore keeps these buffers until it ends, as it
+  does every other: what a destructor allocates meanwhile comes on top of
+  them.
 - **Every small allocation and release costs a few instructions less**
   (AGORA-1385): the compiler itself runs 1 % fewer. The compiler also tells
   LLVM what `nurl_alloc`, `nurl_zalloc` and `nurl_realloc` return, fresh memory
