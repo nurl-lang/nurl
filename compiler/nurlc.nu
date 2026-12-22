@@ -67788,15 +67788,15 @@ unsafe @ bck_trusted_file s path → b {
 }
 
 // Is `path` a source of the compiler itself: `compiler/nurlc.nu`, or the seed
-// beside it, in the tree the library is read from? (Asked by __source_kind,
-// after bck_trusted_file read that tree's root.)
+// beside it, in the tree the library is read from? The canonical paths are
+// compared, so any path to the file answers. (Asked by __source_kind, after
+// bck_trusted_file read that tree's root.)
 @ __own_source s path → b {
-    ? & == 0 ( nurl_str_ends path `nurlc.nu` ) == 0 ( nurl_str_ends path `nurlc_lastgood.nu` ) { ^ F } {}
     ? == 0 ( nurl_str_len g_trust_roots ) { ^ F } {}
     : s root ( __lib_root )
     : s dir ( nurl_str_cat ? == 0 ( nurl_str_len root ) `.` root `/compiler/` )
     : s key ( __trust_key path )
-    ^ | ( seq key ( __trust_key ( nurl_str_cat dir `nurlc.nu` ) ) ) ( seq key ( __trust_key ( nurl_str_cat dir `nurlc_lastgood.nu` ) ) )
+    ^ | ( __trust_key_eq key ( __trust_key ( nurl_str_cat dir `nurlc.nu` ) ) ) ( __trust_key_eq key ( __trust_key ( nurl_str_cat dir `nurlc_lastgood.nu` ) ) )
 }
 
 // Whose source `path` is: `c` the compiler's own, `l` the library's, `p` the
@@ -67806,7 +67806,7 @@ unsafe @ bck_trusted_file s path → b {
     : b lib ( bck_trusted_file path )
     ? == 0 ( nurl_str_len path ) { ^ `p` } {}
     : s mk ( nurl_str_cat `kind##` path )
-    ? == 0 ( nurl_sym_len g_trust_memo mk ) { ( nurl_sym_def g_trust_memo mk ? ( __own_source path ) `c` ? lib `l` `p` ) } {}
+    ? == 0 ( nurl_sym_len g_trust_memo mk ) { ( nurl_sym_def g_trust_memo mk ? lib `l` ? ( __own_source path ) `c` `p` ) } {}
     ^ ( nurl_sym_get g_trust_memo mk )
 }
 
