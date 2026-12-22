@@ -954,7 +954,9 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
     fun ht => (hg ht).imp callR_clean_regions
       (fun hc => absurd hc fun hc => by
         obtain ⟨a, ha, ms, q, h⟩ := hrecv
-        exact hc.2.1 a ha ms q h), ⟨hton.1, hton.2.clean⟩⟩
+        exact hc.2.1 a ha ms q h),
+      ⟨fun hne => ⟨(hton.1 hne).1, (hton.1 hne).2.1, (hton.1 hne).2.2.1, (hton.1 hne).2.2.2.1,
+        callR_clean_nil (hton.1 hne).2.2.2.2⟩, hton.2.clean⟩⟩
   rotate_left
   · simp only [argE_clean, clean_mode, clean_ty]
     obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh, hpinR⟩ := hnf d (mutNames_clean Γ args hd)

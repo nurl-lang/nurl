@@ -2557,6 +2557,36 @@ theorem post_src (h : CallH P Γ F x fn args base kv) {y : Var} {E1 : Entry}
     refine Or.inl ⟨E0, h0, km.trans hm0, kp.trans hp0, kh.trans hh0, kd.trans hd0,
       fun hl => (hl0 (kl hl)).1, fun i hi hm he => hmv ⟨i, hi, hm, he⟩⟩
 
+/-- AGORA-1316 (stage 4a): a root the call changes through a `thru` region
+    is bound in the frame, holding nothing, unarmed (`ThruArgsOK`), as it
+    was before the call. -/
+theorem thru_held (h : CallH P Γ F x fn args base kv) {r : Var} (hr : r ∈ thruArgsL Γ fn args) :
+    ∃ E, (callS Γ F fn args base x kv).Φ r = some E ∧ E.held = [] ∧ E.dbind = false := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+  obtain ⟨Ea, hEa, _, _, _, hdb, _, _, _, hne, _⟩ := h.thruArgs p hp
+  obtain ⟨Ea', hEa', hh⟩ := h.thruRoot_held hp
+  rw [hEa] at hEa'; cases hEa'
+  have hout := (h.thru_facts hr).1
+  have hax : argRootOf Γ (args.getD p 0) ≠ x := fun e => by rw [e, h.fresh] at hEa; cases hEa
+  obtain ⟨E1, h1⟩ : ∃ E1, callPost Γ fn args (argRootOf Γ (args.getD p 0)) = some E1 := by
+    have := h.postdt.1 (argRootOf Γ (args.getD p 0)); rw [hEa] at this
+    exact Option.isSome_iff_exists.mp this
+  have hh1 : E1.held = [] := by
+    rcases h.post_src h1 with ⟨E0, h0, _, _, hh0, _⟩ | ⟨k, hk, hmv, hka, _⟩
+    · rw [hEa] at h0; cases h0; rw [hh0]; exact hh
+    · exfalso
+      obtain ⟨t, hpt⟩ := Fn.mem_thruOn hp
+      by_cases hkp : k = p
+      · subst hkp; rw [List.getElem?_eq_getElem hk] at hpt
+        rw [Option.some.inj hpt] at hmv; cases hmv
+      · exact (hne k (by rw [h.len]; exact hk) hkp).1 hka
+  have hd1 : E1.dbind = false := by
+    cases hd : E1.dbind
+    · rfl
+    · obtain ⟨E0, h0, hd0⟩ := h.post_dbind h1 hd
+      rw [hEa] at h0; cases h0; rw [hdb] at hd0; cases hd0
+  refine ⟨E1.clean, by rw [h.frame_of hout hax, h1]; rfl, by unfold Entry.clean; split <;> simp [hh1, memDeps], by rw [Entry.clean_dbind]; exact hd1⟩
+
 /-- **A `thru` argument in the frame the call places the body in**
     (`RSetup.OK.T_ent`): live, allowing `.drop`, holding no view of its own
     tree, and no live binding a `.drop` of it hits.
@@ -3339,6 +3369,7 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
           unfold Entry.vdeps; rw [hmb]
           exact List.mem_append_left _ (List.mem_filter.mp hm).1
         exact List.mem_map_of_mem (f := Dep.root) this
+  T_held r hr := h.thru_held hr
   T_ent r hr := by
     -- (AGORA-1316: the call's `thru` premises, `ThruCallOK`)
     have hne : fn.thruOn ≠ [] := fun he => by
@@ -7794,18 +7825,19 @@ theorem thruReady (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (
 /-- ... so the rename's `ThruOrReady` holds for the body. -/
 theorem thruOrReady (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (ht : fn.body.Thru P) :
     (callS Γ F fn args base x kv).ThruOrReady P fn.body :=
-  (h.thru ht).imp (fun hR => ⟨hR, fun _ _ _ => (show (callS Γ F fn args base x kv).T = [] by simp [callS, thruArgsL, hton])⟩) fun hc => ⟨(h.thruReady hton) ht hc, hc.1⟩
+  (h.thru ht).imp (fun hR => ⟨hR, fun _ _ _ => Or.inl (show (callS Γ F fn args base x kv).T = [] by simp [callS, thruArgsL, hton])⟩) fun hc => ⟨(h.thruReady hton) ht hc, hc.1⟩
 
 /-- **A call whose callee changes through its body is ready for the lift**
     (`ThruOrReady`), whether it reaches a `thru` parameter or not: route U
     reaches none (`CallThruOK`), so a call that does passes no views, and its
-    callee calls no through-changing code (`ThruCallOK`). -/
+    callee calls through-changing code only in `thru` functions
+    (`ThruCallOK`, stage 4a). -/
 theorem thruOrReadyT (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) :
     (callS Γ F fn args base x kv).ThruOrReady P fn.body := by
   by_cases hton : fn.thruOn = []
   · exact h.thruOrReady hton ht
   · rcases h.thru ht with hR | hc
-    · exact Or.inl ⟨hR, fun g hg hgt => absurd hgt ((h.thruCall.1 hton).2.1 g hg)⟩
+    · exact Or.inl ⟨hR, fun g hg hgt => Or.inr ((h.thruCall.1 hton).2.1 g hg hgt)⟩
     · exact absurd hc.2.2.2.2.2.2 hton
 
 /-- The inside of the call is well-typed where the call was. -/

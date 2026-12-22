@@ -488,6 +488,9 @@ structure RSetup.OK (S : RSetup) : Prop where
   T_ent  : ∀ r ∈ S.T, ∃ E, S.Φ r = some E ∧ E.live = true ∧ canDo E.mode .drop ∧ OwnFree r E ∧
              DtorSafe S.Φ .drop false r ∧ HeldOK S.Φ .drop r ∧
              ∀ y E', S.Φ y = some E' → E'.live = true → hits .drop false r E' = false
+  /-- ... and holds nothing, unarmed (AGORA-1316 stage 4a: what a call the
+      body makes through a `thru` parameter passed on asks of the root). -/
+  T_held : ∀ r ∈ S.T, ∃ E, S.Φ r = some E ∧ E.held = [] ∧ E.dbind = false
 
 /-- Agora #916: a lift adds nothing in memory to a held-fresh borrow. -/
 theorem RSetup.memDeps_heldA {S : RSetup} {E : Entry} (h : S.OK) (hp : RSetup.HeldP E) : memDeps (S.heldA E) = [] := by
@@ -6522,6 +6525,71 @@ theorem mem_subE_held_notPi_of_R (h : S.OK) (hR : S.R = []) (hTn : S.T = []) {X 
     subst hde
     exact ⟨he, fun w hw => by rw [hv] at hw; cases hw⟩
 
+/-- AGORA-1316 (stage 4a): a call that passes no views, where the call
+    places it, passes none, whatever roots the call changes through `thru`
+    regions: with no views passed to the setting (`S.R = []`), what the lift
+    adds is names. -/
+theorem callR_canon_nil (h : S.OK) (hab : S.AbsOK Γa) {args : List Var} (hR : S.R = [])
+    (hc : callR Γa args = []) (hvs : ∀ a ∈ args, S.isPi a = false) :
+    callR (S.canon Γa) (args.map S.ρ) = [] := by
+  have hA : ∀ d ∈ S.A, d.kind.isName = true := by
+    intro d hd
+    rcases List.mem_append.mp hd with hd | hd
+    · rw [S.Rf_nil h hR] at hd; simp [compAll] at hd
+    · exact h.N_name d hd
+  apply List.eq_nil_iff_forall_not_mem.mpr
+  intro r hr
+  obtain ⟨a', ha', hty, hr⟩ := mem_callR.mp hr
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ha'
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
+  have hdn : d.kind.isName = false := by simpa using (List.mem_filter.mp hd).2
+  have hdh := (List.mem_filter.mp hd).1
+  cases hE : Γa a with
+  | none =>
+    apply hty; unfold argE; rw [canon_ρs h _ (hvs a ha), hE]; rfl
+  | some E =>
+    rw [argE_canons h hE (hvs a ha)] at hty hdh
+    rw [subE_ty] at hty
+    -- the argument held no memory: it is in no root of `callR`
+    have hnint : E.ty ≠ .int := by
+      by_cases hrb : E.mode = .rootb
+      · rw [(hab.1 a E hE hrb).1]; simpa [liftE, hrb] using hty
+      · rwa [liftE_ty _ hrb] at hty
+    have hmh : ∀ d0 ∈ E.held, d0.kind.isName = false → False := fun d0 hd0 hn0 => by
+      have hm : d0 ∈ memDeps (argE Γa a).held := by
+        unfold argE; rw [hE]; exact List.mem_filter.mpr ⟨hd0, by simpa using hn0⟩
+      have : d0.root ∈ callR Γa args :=
+        mem_callR.mpr ⟨a, ha, by unfold argE; rw [hE]; exact hnint, List.mem_map_of_mem hm⟩
+      rw [hc] at this; cases this
+    rw [subE_held] at hdh
+    obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hdh
+    have hd1n : d1.kind.isName = false := by
+      rcases S.mem_subD hdd with rfl | ⟨_, _, _, _, _, _, hk⟩
+      · exact hdn
+      · exact hk
+    by_cases hrb : E.mode = .rootb
+    · simp only [liftE, hrb, ↓reduceIte] at hd1
+      rcases List.mem_append.mp hd1 with hd1 | hd1
+      · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp hd1
+        exact hmh d0 (List.mem_filter.mp hd0).1 (by simpa [Dep.ren] using hd1n)
+      · split at hd1
+        · have := (List.mem_filter.mp hd1).2; rw [hd1n] at this; cases this
+        · rename_i hpr
+          rcases h.pe_held a d1 hd1 with hd1 | ⟨hds, _⟩ | ⟨_, hr⟩
+          · rw [hA d1 hd1] at hd1n; cases hd1n
+          · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp hds
+            obtain ⟨w, b, t, rfl, _⟩ := h.sym_ok d0 hd0
+            simp [Dep.ren, Kind.isName] at hd1n
+          · rw [hr] at hpr; cases hpr rfl
+    · simp only [liftE, hrb, ↓reduceIte] at hd1
+      rcases List.mem_append.mp hd1 with hd1 | hd1
+      · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp hd1
+        exact hmh d0 hd0 (by simpa [Dep.ren] using hd1n)
+      · unfold ownHeld at hd1
+        split at hd1
+        · cases hd1
+        · rw [hA d1 (S.heldA_sub _ hd1)] at hd1n; cases hd1n
+
 /-- Agora #295, AGORA-937 (turn-on 2): the lift of a call's `ThruFn`
     premise. In the callee's body the arguments may hold views of the
     callee's own regions only; where the call places the body, a region
@@ -6965,28 +7033,64 @@ theorem liftE_vdeps_src (h : S.OK) {w : Var} {E : Entry} {d1 : Dep} (hd1 : d1 �
       · exact Or.inr ⟨h.T_N _ hA, fun _ => (h.N_out _ hA).1⟩
 
 
+/-- The substitution maps a dependency in memory to ones in memory and a
+    name to names: it commutes with taking the memory ones. -/
+theorem memDeps_flatMap_subD_eq (h : S.OK) (L : List Dep) :
+    memDeps (L.flatMap S.subD) = (memDeps L).flatMap S.subD := by
+  induction L with
+  | nil => rfl
+  | cons d L ih =>
+    rw [List.flatMap_cons]
+    unfold memDeps at ih ⊢
+    rw [List.filter_append, ih]
+    by_cases hn : d.kind.isName = true
+    · rw [List.filter_cons_of_neg (by simp [hn])]
+      have h0 : List.filter (fun d => !d.kind.isName) (S.subD d) = [] := by
+        apply List.filter_eq_nil_iff.mpr
+        intro e he hne
+        rcases S.mem_subD he with rfl | ⟨_, _, _, _, _, _, hk⟩
+        · simp [hn] at hne
+        · rw [hn] at hk; cases hk
+      rw [h0, List.nil_append]
+    · rw [List.filter_cons_of_pos (by simpa using hn), List.flatMap_cons]
+      congr 1
+      apply List.filter_eq_self.mpr
+      intro e he
+      rcases S.mem_subD he with rfl | ⟨w, _, _, e0, he0, rfl, hk⟩
+      · simpa using hn
+      · -- what a region stands for is in memory (`σ_Rd`), and so is the way
+        have he0n : e0.kind.isName = false := by
+          rcases List.mem_append.mp (h.σ_Rd w he0) with hr | ht
+          · exact (h.Rd_sub e0 hr).2
+          · exact (mem_allKinds_iff.mp ht).2.1
+        simp only [Bool.not_eq_true']
+        revert he0n hk; cases e0.kind <;> cases d.kind <;> simp [A2.comp, Kind.coarse, Kind.isName]
+
 /-- AGORA-1316 (stage 4a): where the call passes no views (`S.R = []`,
     `S.T = []`), an entry holding no memory, lifted, holds none: the lift
     adds names only. -/
-theorem lift_held_mem_nil (h : S.OK) (hR : S.R = []) (hT : S.T = []) {v : Var} {E : Entry}
+theorem lift_held_mem_nil (h : S.OK) (hR : S.R = []) {v : Var} {E : Entry}
     (hrb : E.mode ≠ .rootb) (hn : memDeps E.held = []) : memDeps (S.subE (S.liftE v E)).held = [] := by
   apply List.filter_eq_nil_iff.mpr
   intro d hd hnm
   rw [subE_held] at hd
   obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
-  rcases S.mem_subD hdd with rfl | ⟨w, _, _, e0, he0, _⟩
-  · simp only [liftE, if_neg hrb] at hd1
-    rcases List.mem_append.mp hd1 with h1 | h1
-    · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h1
-      have : d0 ∈ memDeps E.held := List.mem_filter.mpr ⟨hd0, by simpa [Dep.ren] using hnm⟩
-      rw [hn] at this; cases this
-    · unfold ownHeld at h1
-      split at h1
-      · cases h1
-      · rcases S.mem_A.mp (S.heldA_sub _ h1) with ha | ha
-        · rw [S.Rf_nil h hR] at ha; simp [compAll] at ha
-        · simp [h.N_name _ ha] at hnm
-  · rw [σ_nil_of_R h hR hT] at he0; cases he0
+  -- (a substituted dependency is one on memory, of one on memory)
+  have hd1n : d1.kind.isName = false := by
+    rcases S.mem_subD hdd with rfl | ⟨_, _, _, _, _, _, hk⟩
+    · simpa using hnm
+    · exact hk
+  simp only [liftE, if_neg hrb] at hd1
+  rcases List.mem_append.mp hd1 with h1 | h1
+  · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h1
+    have : d0 ∈ memDeps E.held := List.mem_filter.mpr ⟨hd0, by simpa [Dep.ren] using hd1n⟩
+    rw [hn] at this; cases this
+  · unfold ownHeld at h1
+    split at h1
+    · cases h1
+    · rcases S.mem_A.mp (S.heldA_sub _ h1) with ha | ha
+      · rw [S.Rf_nil h hR] at ha; simp [compAll] at ha
+      · rw [h.N_name _ ha] at hd1n; cases hd1n
 
 /-- AGORA-1316 (stage 4a): what an entry holds reaches a callee binding,
     where the call places the entry, only where it did. -/
@@ -7024,10 +7128,149 @@ theorem lift_path_self (h : S.OK) {v r : Var} {E : Entry} (hrb : E.mode ≠ .roo
       · exact absurd hdr.symm (A_out h h1 r)
   · exact absurd hdr.symm (hout r)
 
+/-- AGORA-1316: the substitution of a lifted dependency list, when every
+    region it names stands for nothing but roots the call changes (`T`): in
+    memory, the dependencies on no region, renamed, and for one on a region
+    that stands for a changed root `r`, `r` reached the same way (coarse). -/
+theorem mem_memDeps_subD_rds (h : S.OK) {L : List Dep}
+    (hσ : ∀ d0 ∈ L, S.isPi d0.root = true → d0.kind.isName = false → S.σ d0.root ⊆ allKinds S.T) {d : Dep} :
+    d ∈ memDeps ((rds S.ρ L).flatMap S.subD) ↔
+      (∃ d0 ∈ memDeps L, S.isPi d0.root = false ∧ d = d0.ren S.ρ) ∨
+      (∃ d0 ∈ memDeps L, S.isPi d0.root = true ∧ ∃ r, S.σ d0.root = [⟨r, .self⟩] ∧ r ∈ S.T ∧
+        d = ⟨r, d0.kind.coarse⟩) := by
+  simp only [memDeps, List.mem_filter, List.mem_flatMap, rds, List.mem_map, Bool.not_eq_true']
+  constructor
+  · rintro ⟨⟨e, ⟨d0, hd0, rfl⟩, hde⟩, hn⟩
+    unfold subD at hde
+    simp only [Dep.ren, inv_ρ h] at hde
+    cases hp : S.isPi d0.root
+    · simp only [hp, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hde
+      subst hde
+      exact Or.inl ⟨d0, ⟨hd0, hn⟩, hp, rfl⟩
+    · cases hk : d0.kind.isName
+      · simp only [hp, hk, Bool.false_eq_true, ↓reduceIte, List.mem_map] at hde
+        obtain ⟨e0, he0, rfl⟩ := hde
+        have hT := hσ d0 hd0 hp hk he0
+        have hs := h.σ_T _ _ he0 (mem_allKinds hT)
+        rw [hs, List.mem_singleton] at he0
+        refine Or.inr ⟨d0, ⟨hd0, hk⟩, hp, _, hs, mem_allKinds hT, ?_⟩
+        rw [he0]; simp [comp]
+      · simp [hp, hk] at hde
+  · rintro (⟨d0, ⟨hd0, hn⟩, hp, rfl⟩ | ⟨d0, ⟨hd0, hn⟩, hp, r, hs, _, rfl⟩)
+    · refine ⟨⟨_, ⟨d0, hd0, rfl⟩, ?_⟩, hn⟩
+      unfold subD; simp [Dep.ren, inv_ρ h, hp]
+    · refine ⟨⟨_, ⟨d0, hd0, rfl⟩, ?_⟩, by simpa using hn⟩
+      unfold subD; simp [Dep.ren, inv_ρ h, hp, hn, hs, comp]
+
+
+/-- AGORA-1316: a lifted binding depends on a root the call changes only
+    where the binding depended, in memory, on the region that stands for that
+    root: the same way, taken coarse. -/
+theorem mem_subE_liftE_T (h : S.OK) {w : Var} {E : Entry} {d : Dep}
+    (hd : d ∈ (S.subE (S.liftE w E)).vdeps) (hr : d.root ∈ S.T) :
+    ∃ d0 ∈ E.vdeps, S.isPi d0.root = true ∧ S.σ d0.root = [⟨d.root, .self⟩] ∧
+      d0.kind.isName = false ∧ d.kind = d0.kind.coarse := by
+  rw [subE_vdeps] at hd
+  obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
+  rcases S.mem_subD hdd with rfl | ⟨v, hv, hp, e0, he0, rfl, hk⟩
+  · exfalso
+    rcases S.liftE_vdeps_src h hd1 with ⟨d0, _, rfl⟩ | ⟨hnT, _⟩
+    · exact h.Rout _ (List.mem_append_right _ hr) d0.root rfl
+    · exact hnT hr
+  · have hρv := S.ρ_of_inv hv
+    rcases S.liftE_vdeps_src h hd1 with ⟨d0, hd0, rfl⟩ | ⟨_, hout⟩
+    · have hv0 : d0.root = v := h.inj _ _ hρv.symm
+      have hs := h.σ_T _ _ he0 hr
+      rw [hs, List.mem_singleton] at he0
+      refine ⟨d0, hd0, by rw [hv0]; exact hp, by rw [hv0]; exact hs, by simpa [Dep.ren] using hk, ?_⟩
+      rw [he0]; simp [comp, Dep.ren]
+    · exact absurd hρv (hout (by simpa using hk) v)
+
+
+/-- AGORA-1316: `memDeps_subE_liftE_bor`, where a region on the path may
+    stand for a root the call changes: the path's own roots that are no
+    region, renamed, and for each region that stands for a changed root, that
+    root, reached the same way (coarse). -/
+theorem mem_memDeps_subE_liftE_borT (h : S.OK) {x : Var} {E : Entry} (hmx : E.mode = .bor)
+    (hA : (E.fresh && E.ty != .int) = true ∨ S.R = [])
+    (hσ : ∀ d0 ∈ E.path, S.isPi d0.root = true → d0.kind.isName = false → S.σ d0.root ⊆ allKinds S.T)
+    {d : Dep} :
+    d ∈ memDeps (S.subE (S.liftE x E)).path ↔
+      (∃ d0 ∈ memDeps E.path, S.isPi d0.root = false ∧ d = d0.ren S.ρ) ∨
+      (∃ d0 ∈ memDeps E.path, S.isPi d0.root = true ∧ ∃ r, S.σ d0.root = [⟨r, .self⟩] ∧ r ∈ S.T ∧
+        d = ⟨r, d0.kind.coarse⟩) := by
+  have hpath : (S.liftE x E).path = rds S.ρ E.path ++ (if E.fresh && E.ty != .int then [] else S.A) := by
+    simp [liftE, hmx, Mode.ownSlot]
+  have hAm : memDeps ((if E.fresh && E.ty != .int then [] else S.A).flatMap S.subD) = [] := by
+    split
+    · rfl
+    · rename_i hnf
+      have hR : S.R = [] := hA.resolve_left hnf
+      unfold memDeps
+      apply List.filter_eq_nil_iff.mpr
+      intro d hd
+      obtain ⟨a, ha, hda⟩ := List.mem_flatMap.mp hd
+      have hna : a.kind.isName = true := by
+        unfold RSetup.A at ha; rw [S.Rf_nil h hR] at ha
+        simp only [compAll, List.flatMap_nil, List.nil_append] at ha
+        exact h.N_name a ha
+      rw [S.mem_subD_name hna hda]; simp [hna]
+  have hsplit : memDeps (S.subE (S.liftE x E)).path = memDeps ((rds S.ρ E.path).flatMap S.subD) := by
+    rw [subE_path, hpath, List.flatMap_append]
+    unfold memDeps at hAm ⊢
+    rw [List.filter_append, hAm, List.append_nil]
+  rw [hsplit]
+  exact S.mem_memDeps_subD_rds h hσ
+
+
+/-- AGORA-1316: a change the caller makes to a root `r` a region `q`
+    stands for (`thru`) hits a lifted binding only where the change through
+    `q` hit the binding in the callee. -/
+theorem hits_subE_liftE_T (h : S.OK) {q r : Var} (hσ : S.σ q = [⟨r, .self⟩]) (hr : r ∈ S.T)
+    {e : Eff} (he : ∀ i, e ≠ .dropInAt i) {w : Var} {E : Entry}
+    (hhit : hits e false r (S.subE (S.liftE w E)) = true) : hits e false q E = true := by
+  unfold hits at hhit ⊢
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true] at hhit ⊢
+  obtain ⟨hg, d, hd, hdr, hk⟩ := hhit
+  refine ⟨?_, ?_⟩
+  · by_cases hrb : E.mode = .rootb
+    · exact Or.inr hrb
+    · refine Or.inl ?_
+      rcases hg with hg | hg
+      · rwa [subE_ty, liftE_ty w hrb] at hg
+      · exact absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hg)) hrb
+  · obtain ⟨d0, hd0, _, hσ0, _, hkd⟩ := S.mem_subE_liftE_T h hd (hdr ▸ hr)
+    rw [hdr] at hσ0
+    have hq : d0.root = q := h.σ_T_inj _ _ _ hσ0 hσ hr
+    exact ⟨d0, hd0, hq, Eff.kills_coarse he (hkd ▸ hk)⟩
+
+
+/-- `hits_subE_liftE_T`, of what a binding depends on in memory. -/
+theorem hitsMem_subE_liftE_T (h : S.OK) {q r : Var} (hσ : S.σ q = [⟨r, .self⟩]) (hr : r ∈ S.T)
+    {e : Eff} (he : ∀ i, e ≠ .dropInAt i) {w : Var} {E : Entry}
+    (hhit : hitsMem e false r (S.subE (S.liftE w E)) = true) : hitsMem e false q E = true := by
+  unfold hitsMem at hhit ⊢
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true,
+    Bool.not_eq_true'] at hhit ⊢
+  obtain ⟨hg, d, hd, ⟨hdr, hnm⟩, hk⟩ := hhit
+  refine ⟨?_, ?_⟩
+  · by_cases hrb : E.mode = .rootb
+    · exact Or.inr hrb
+    · refine Or.inl ?_
+      rcases hg with hg | hg
+      · rwa [subE_ty, liftE_ty w hrb] at hg
+      · exact absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hg)) hrb
+  · obtain ⟨d0, hd0, _, hσ0, hn0, hkd⟩ := S.mem_subE_liftE_T h hd (hdr ▸ hr)
+    rw [hdr] at hσ0
+    have hq : d0.root = q := h.σ_T_inj _ _ _ hσ0 hσ hr
+    exact ⟨d0, hd0, ⟨hq, hn0⟩, Eff.kills_coarse he (hkd ▸ hk)⟩
+
+
 /-- A call in the callee's body, where the call places it. -/
 theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa : List Var} {f : Nat}
     {args : List Var} {E : Entry} {Γa1 : Ctx} (hc : CallT P Γa Fa f args E Γa1)
-    (hR : ThruFn P f → S.R = [] ∧ S.T = []) (hvs : ∀ a ∈ args, S.isPi a = false) :
+    (hR : ThruFn P f → S.R = [] ∧ (S.T = [] ∨ ∃ fg, P[f]? = some fg ∧ fg.thruOn ≠ []))
+    (hvs : ∀ a ∈ args, S.isPi a = false) :
     ∃ E' Γ', CallT P (S.canon Γa) S.Fc f (args.map S.ρ) E' Γ' ∧ PW Γ' (S.canon Γa1) ∧
       ∀ x, EntryWeaker E' (S.subE (S.liftE x E)) := by
   obtain ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg, hton⟩ := hc
@@ -7114,13 +7357,8 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
     intro p hp
     obtain ⟨Ea, hEa, hl, hcan, _, hdb, hdsa, hno, hargsT, hne, hsurv, hmut, hshape⟩ := hton.2 p hp
     have hton0 : fn.thruOn ≠ [] := fun he => by rw [he] at hp; cases hp
-    obtain ⟨hR0', hT0'⟩ := hR (ThruFn.here hf (hton.1 hton0).2.2.2)
-    -- (a root that is a `thru` region is none here: this lift changes no root
-    -- through one, `T = []`, so its regions are ordinary ones)
-    rcases hcan with ⟨hcan, hheld⟩ | ⟨hreg, hnint⟩
-    rotate_right
-    · exact absurd (hab.region_int hEa hreg hT0') hnint
-    have hl : Ea.live = true := hl.live (hcanR hcan)
+    -- (a call into a `thru` callee passes no views, `S.R = []`)
+    obtain ⟨hR0, _⟩ := hR (ThruFn.here hf (hton.1 hton0).2.2.2.1)
     have hpl : p < args.length := by
       obtain ⟨t, ht⟩ := Fn.mem_thruOn hp
       exact hlen ▸ (List.getElem?_eq_some_iff.mp ht).1
@@ -7128,6 +7366,181 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
     generalize ha : args.getD p 0 = a at hEa hdsa hno hargsT hne hshape
     have hamem : a ∈ args := ha ▸ getD_mem' hpl
     have hap : S.isPi a = false := hvs a hamem
+    rcases hcan with ⟨hcan, hheld⟩ | ⟨hreg, hnint⟩
+    rotate_right
+    · -- (stage 4a) a root that is a `thru` region: a `thru` parameter passed
+      -- on. Where the call places the body, the region stands for a root the
+      -- call changes (`T`), the frame's own: there the call is the owner case
+      obtain ⟨_, hrok⟩ := hab.2.2.2.1 _ Ea hEa
+      rcases hrok hreg with ⟨hi, _⟩ | ⟨hpi, v, hσ, hvT, Ev0, hEv0, hte, _⟩
+      · exact absurd hi hnint
+      -- the argument is no region: a borrow of the whole of it
+      have hra : argRootOf Γa a ≠ a := fun he => by rw [he, hap] at hpi; cases hpi
+      obtain ⟨Eb, hEb⟩ := hexA a hamem
+      have hae : argE Γa a = Eb := by unfold argE; rw [hEb]; rfl
+      obtain ⟨hmb, hmd⟩ : Eb.mode = .bor ∧ memDeps Eb.path = [⟨argRootOf Γa a, .self⟩] := by
+        rcases argRootOf_cases Γa a with h1 | ⟨hmb, hmd⟩
+        · exact absurd h1 hra
+        · rw [hae] at hmb hmd; exact ⟨hmb, hmd⟩
+      obtain ⟨hsh, hsp, hshape⟩ := hshape
+      obtain ⟨Eb', hEb', hlb, htb, hmh, hntb⟩ := hshape.resolve_left hra
+      rw [hEb] at hEb'; cases hEb'
+      rw [hae] at hsh hsp
+      generalize hr : argRootOf Γa a = r at hEa hdsa hno hargsT hne hsh hsp hmd hσ hpi hra
+      have hrbE : Eb.mode ≠ .rootb := by rw [hmb]; simp
+      have hce : argE (S.canon Γa) (S.ρ a) = S.subE (S.liftE a Eb) := argE_canons h hEb hap
+      -- where the call places it: a borrow of the whole of `v`
+      have hml : memDeps (S.subE (S.liftE a Eb)).path = [⟨v, .self⟩] := by
+        rw [subE_path, memDeps_flatMap_subD_eq h]
+        have hlp : memDeps (S.liftE a Eb).path = rds S.ρ (memDeps Eb.path) := by
+          simp only [liftE, if_neg hrbE]
+          unfold memDeps
+          rw [List.filter_append]
+          have hAm : List.filter (fun d => !d.kind.isName)
+              (if Eb.mode.ownSlot || (Eb.fresh && Eb.ty != .int && Eb.mode != .dyn && Eb.mode != .region) then []
+                else S.A) = [] := by
+            split
+            · rfl
+            · apply List.filter_eq_nil_iff.mpr
+              intro d hd
+              rcases S.mem_A.mp hd with ha' | ha'
+              · rw [S.Rf_nil h hR0] at ha'; simp [compAll] at ha'
+              · simp [h.N_name d ha']
+          rw [hAm, List.append_nil]
+          unfold rds
+          rw [List.filter_map]
+          rfl
+        rw [hlp, hmd]
+        simp only [rds, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+        unfold subD
+        simp [Dep.ren, inv_ρ h, hpi, hσ, Kind.isName, A2.comp, Kind.coarse]
+      have hrrv : argRootOf (S.canon Γa) (S.ρ a) = v :=
+        argRootOf_eq_of (by rw [hce, subE_mode, liftE_mode _ hrbE, hmb]; rfl) (by rw [hce]; exact hml)
+      rw [hrrv]
+      obtain ⟨Ev, hEv, hlv, hcanv, _, hdsv, _, hfreev⟩ := h.T_ent v hvT
+      obtain ⟨Ev', hEv', hhv', hdbv'⟩ := h.T_held v hvT
+      have h1 : Ev' = Ev := Option.some.inj (hEv'.symm.trans hEv)
+      have hhv : Ev.held = [] := h1 ▸ hhv'
+      have hdbv : Ev.dbind = false := h1 ▸ hdbv'
+      have h2 : Ev0 = Ev := Option.some.inj (hEv0.symm.trans hEv)
+      have hte' : Ev.ty = Ea.ty := h2 ▸ hte
+      have hrout : ∀ w, S.ρ w ≠ v := h.Rout v (List.mem_append_right _ hvT)
+      have hcv : S.canon Γa v = some Ev := by rw [canon_frame _ hrout, hEv]
+      have hvd : Ev.vdeps = [] := by simp [Entry.vdeps, hcanv.ownSlot, hhv]
+      have hquiet : ∀ e hv' w, hits e hv' w Ev = false := fun e hv' w => by unfold hits; rw [hvd]; simp
+      -- (what the lift adds is on no root the call changes)
+      have hAT : ∀ d ∈ S.A, d.root ∉ S.T := fun d hd => by
+        rcases S.mem_A.mp hd with h' | h'
+        · rw [S.Rf_nil h hR0] at h'; simp [compAll] at h'
+        · exact h.T_N d h'
+      refine ⟨Ev, hcv, Or.inl hlv, Or.inl ⟨hcanv, hhv⟩, h.T_Fc v hvT, hdbv, ?_, fun y E' hy hl' => ?_,
+        fun j hj hjp Eb2 hEb2 hr2 => ?_, fun j hj hjp => ?_,
+        fun i hi => ⟨fun _ => hquiet _ _ _, fun _ _ => hquiet _ _ _⟩, fun d _ => hquiet _ _ _, ?_, ?_, ?_⟩
+      · -- no destructor of the callee's views it: the callee's change through
+        -- the region ended none; none of the frame's (`T_ent`)
+        intro y E hy hdt hos
+        rcases canon_cases_sub h Γa y with ⟨w, rfl, _, hc⟩ | ⟨w, rfl, _, hc⟩ | ⟨_, hc⟩
+        · rw [hc] at hy
+          obtain ⟨Ew, hEw, rfl⟩ := Option.map_eq_some_iff.mp hy
+          cases hm : hitsMem .drop false v ((S.subE ∘ S.liftE w) Ew)
+          · rfl
+          · exfalso
+            have hq := S.hitsMem_subE_liftE_T h hσ hvT (fun i => by simp) hm
+            by_cases hrbv : Ew.mode = .rootb
+            · have : ((S.subE ∘ S.liftE w) Ew).mode = .rootb := by
+                simp only [Function.comp, subE_mode]; exact (liftE_rootb h).mpr hrbv
+              rw [this] at hos; cases hos
+            · have hdt' : Ew.dtor = true := by simpa [Function.comp, liftE, hrbv] using hdt
+              have hos' : Ew.mode.ownSlot = true := by
+                simpa [Function.comp, subE_mode, liftE_mode w hrbv, liftMode_ownSlot] using hos
+              rw [hdsa w Ew hEw hdt' hos'] at hq; cases hq
+        · rw [hc] at hy; cases hy
+        · rw [hc] at hy; exact hdsv y E hy hdt hos
+      · -- no live binding is hit by a `.drop` of it: the callee's change
+        -- through the region hit none; the frame's none (`T_ent`)
+        rcases canon_cases_sub h Γa y with ⟨w, rfl, _, hc⟩ | ⟨w, rfl, _, hc⟩ | ⟨_, hc⟩
+        · rw [hc] at hy
+          obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hy
+          cases hh : hits .drop false v ((S.subE ∘ S.liftE w) E)
+          · rfl
+          · exfalso
+            have hq := S.hits_subE_liftE_T h hσ hvT (fun i => by simp) hh
+            have hlw : E.live = true := by simpa [Function.comp, subE_live, liftE_live] using hl'
+            rw [hno w E hE hlw] at hq; cases hq
+        · rw [hc] at hy; cases hy
+        · rw [hc] at hy; exact hfreev y E' hy hl'
+      · -- no other argument depends on it: one would have on the region
+        have hja : j < args.length := by simpa using hj
+        obtain ⟨Eb0, hEb0⟩ := hex j hja
+        rw [getD_map hja, canon_some h hEb0 (hvs _ (getD_mem' hja))] at hEb2
+        cases hEb2
+        obtain ⟨d, hd, hdr⟩ := List.mem_map.mp hr2
+        obtain ⟨d0, hd0, _, hσ0, _, _⟩ := S.mem_subE_liftE_T h hd (hdr ▸ hvT)
+        rw [hdr] at hσ0
+        have hq : d0.root = r := h.σ_T_inj _ _ _ hσ0 hσ hvT
+        exact hargsT j hja hjp Eb0 hEb0 (hq ▸ List.mem_map_of_mem hd0)
+      · have hja : j < args.length := by simpa using hj
+        rw [getD_map hja]
+        exact ⟨hrout _, fun e => (hne j hja hjp).2 (h.inj _ _ e)⟩
+      · -- what the borrow holds reaches `v` in no way: it held no view of the
+        -- region, and what the lift adds is the frame's
+        rw [hce]; intro hrv
+        obtain ⟨d, hd, hdr⟩ := List.mem_map.mp hrv
+        rw [subE_held] at hd
+        obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
+        simp only [liftE, if_neg hrbE] at hd1
+        rcases S.mem_subD hdd with rfl | ⟨w, hw, _, e0, he0, rfl, _⟩
+        · rcases List.mem_append.mp hd1 with h1 | h1
+          · obtain ⟨d0, _, rfl⟩ := List.mem_map.mp h1; exact hrout _ hdr
+          · unfold ownHeld at h1
+            split at h1
+            · cases h1
+            · exact hAT _ (S.heldA_sub _ h1) (hdr ▸ hvT)
+        · have hs := h.σ_T _ _ he0 (by simp only at hdr; rw [hdr]; exact hvT)
+          simp only at hdr
+          rw [hdr] at hs
+          have hwr : w = r := h.σ_T_inj _ _ _ hs hσ hvT
+          rcases List.mem_append.mp hd1 with h1 | h1
+          · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h1
+            have : d0.root = w := by
+              simp only [Dep.ren] at hw; rw [inv_ρ h] at hw; exact Option.some.inj hw
+            exact hsh (by rw [← hwr, ← this]; exact List.mem_map_of_mem hd0)
+          · unfold ownHeld at h1
+            split at h1
+            · cases h1
+            · exact A_out h (S.heldA_sub _ h1) w (S.ρ_of_inv hw)
+      · -- its path reaches `v` by its handle alone
+        rw [hce]; intro d hd hdr
+        rw [subE_path] at hd
+        obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
+        simp only [liftE, if_neg hrbE] at hd1
+        rcases S.mem_subD hdd with rfl | ⟨w, hw, _, e0, he0, rfl, _⟩
+        · rcases List.mem_append.mp hd1 with h1 | h1
+          · obtain ⟨d0, _, rfl⟩ := List.mem_map.mp h1; exact absurd hdr (hrout _)
+          · split at h1
+            · cases h1
+            · exact absurd (hdr ▸ hvT) (hAT _ h1)
+        · have hs := h.σ_T _ _ he0 (by simp only at hdr; rw [hdr]; exact hvT)
+          simp only at hdr
+          rw [hdr] at hs
+          have hwr : w = r := h.σ_T_inj _ _ _ hs hσ hvT
+          rw [hs, List.mem_singleton] at he0
+          subst he0
+          rcases List.mem_append.mp hd1 with h1 | h1
+          · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h1
+            have : d0.root = w := by
+              simp only [Dep.ren] at hw; rw [inv_ρ h] at hw; exact Option.some.inj hw
+            have hk := hsp d0 hd0 (this.trans hwr)
+            simp [Dep.ren, hk, A2.comp, Kind.coarse]
+          · split at h1
+            · cases h1
+            · exact absurd (S.ρ_of_inv hw) (A_out h h1 w)
+      · -- the argument, where the call places it: a live borrow of the whole of
+        -- `v`, of its type, holding no memory
+        refine Or.inr ⟨_, canon_some h hEb hap, by rw [subE_live, liftE_live]; exact hlb, ?_,
+          lift_held_mem_nil h hR0 hrbE hmh, by rw [subE_ty, liftE_ty _ hrbE]; exact hntb⟩
+        rw [subE_ty, liftE_ty _ hrbE, htb, ← hte']
+    have hl : Ea.live = true := hl.live (hcanR hcan)
     -- (stage 4a) the root: the argument, or the owner a borrow of the whole
     -- of it reaches, where the call places the callee: its image
     have hrr : argRootOf (S.canon Γa) (S.ρ a) = S.ρ (argRootOf Γa a) := by
@@ -7139,14 +7552,14 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
         rw [subE_mode, liftE_mode _ (hcanB hcan)]
         rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> simp [liftMode]
       · -- a borrow: the call into a `thru` callee passes no views (`S.R = []`)
-        have hthr : ThruFn P f := ThruFn.here hf (hton.1 (fun he => by rw [he] at hp; cases hp)).2.2.2
-        obtain ⟨hR0, hT0⟩ := hR hthr
         obtain ⟨Eb, hEb⟩ := hexA a hamem
         have hae : argE Γa a = Eb := by unfold argE; rw [hEb]; rfl
         rw [hae] at hmb hmd
         have hrnp : S.isPi (argRootOf Γa a) = false := hab.notPi hEa (hcanR hcan)
         have hml : memDeps (S.subE (S.liftE a Eb)).path = [⟨S.ρ (argRootOf Γa a), .self⟩] := by
-          rw [memDeps_subE_liftE_bor h hmb (Or.inr hR0) (fun d0 _ hpd _ => σ_nil_of_R h hR0 hT0 _), hmd]
+          rw [memDeps_subE_liftE_bor h hmb (Or.inr hR0) (fun d0 hd0 hpd hn => absurd hpd (by
+            have : d0 ∈ memDeps Eb.path := List.mem_filter.mpr ⟨hd0, by simpa using hn⟩
+            rw [hmd, List.mem_singleton] at this; rw [this]; simp [hrnp])), hmd]
           simp [rds, hrnp, Dep.ren]
         have hce : argE (S.canon Γa) (S.ρ a) = S.subE (S.liftE a Eb) := argE_canons h hEb hap
         refine argRootOf_eq_of ?_ (by rw [hce]; exact hml)
@@ -7250,16 +7663,24 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
       · exact Or.inl (by rw [he])
       · have hae : argE Γa a = Eb := by unfold argE; rw [hEb]; rfl
         have hrb : Eb.mode ≠ .rootb := by rw [← hae, hmb]; simp
-        obtain ⟨hR0, hT0⟩ := hR (ThruFn.here hf (hton.1 (fun he => by rw [he] at hp; cases hp)).2.2.2)
+        obtain ⟨hR0, hT0⟩ := hR (ThruFn.here hf (hton.1 (fun he => by rw [he] at hp; cases hp)).2.2.2.1)
         refine Or.inr ⟨_, canon_some h hEb hap, by rw [subE_live, liftE_live]; exact hlb, ?_,
-          lift_held_mem_nil h hR0 hT0 hrb htb.2.1, by rw [subE_ty, liftE_ty _ hrb]; exact htb.2.2⟩
+          lift_held_mem_nil h hR0 hrb htb.2.1, by rw [subE_ty, liftE_ty _ hrb]; exact htb.2.2⟩
         rw [subE_ty, liftE_ty _ hrb, subE_ty, liftE_ty _ (hcanB hcan), htb.1]
   refine ⟨_, _, ⟨fn, hf, by simp [hlen], fun i hi => ?_, namesFree_lift h hab hexA hvs hnf,
     CallDtorSafe.canon h hab hexA hlen (fun i hi => by
       obtain ⟨Ea, hEa, _, hok, _⟩ := hargs i hi; exact ⟨Ea, hEa, hok⟩) hal hds hvs, rfl, rfl,
-      fun ht => (hg ht).imp (fun hg' => callR_canon h hab (hR ht).1 (hR ht).2 hg' hvs)
-        (fun hc' => callThruOK_canon h hab (hR ht).1 (hR ht).2 hlen hexA hvs hpost hc'),
-        ⟨hton.1, hthruA⟩⟩, ?_,
+      fun ht => by
+        obtain ⟨hR1, hT1⟩ := hR ht
+        rcases hT1 with hT1 | ⟨fg, hfg, hthr⟩
+        · exact (hg ht).imp (fun hg' => callR_canon h hab hR1 hT1 hg' hvs)
+            (fun hc' => callThruOK_canon h hab hR1 hT1 hlen hexA hvs hpost hc')
+        · -- (AGORA-1316 stage 4a: a call into a `thru` function passes no views)
+          rw [hf] at hfg; cases hfg
+          exact Or.inl (callR_regions_of_nil (callR_canon_nil h hab hR1 (hton.1 hthr).2.2.2.2 hvs)),
+        ⟨fun hne => ⟨(hton.1 hne).1, (hton.1 hne).2.1, (hton.1 hne).2.2.1, (hton.1 hne).2.2.2.1,
+          callR_canon_nil h hab (hR (ThruFn.here hf (hton.1 hne).2.2.2.1)).1 (hton.1 hne).2.2.2.2 hvs⟩,
+          hthruA⟩⟩, ?_,
     fun x => callRes_lift h hab hlr hex hvs x⟩
   · obtain ⟨Ea, hEa, hl, hok, hmv, _⟩ := hargs i hi
     have hia : i < args.length := hlen ▸ hi
@@ -7672,98 +8093,6 @@ theorem _root_.A2.entryWeaker_killE {e : Eff} {hv : Bool} {x : Var} {E : Entry}
 
 /-! #### AGORA-937 (item 3): what a change through a region does where the call places it -/
 
-/-- AGORA-1316: the substitution of a lifted dependency list, when every
-    region it names stands for nothing but roots the call changes (`T`): in
-    memory, the dependencies on no region, renamed, and for one on a region
-    that stands for a changed root `r`, `r` reached the same way (coarse). -/
-theorem mem_memDeps_subD_rds (h : S.OK) {L : List Dep}
-    (hσ : ∀ d0 ∈ L, S.isPi d0.root = true → d0.kind.isName = false → S.σ d0.root ⊆ allKinds S.T) {d : Dep} :
-    d ∈ memDeps ((rds S.ρ L).flatMap S.subD) ↔
-      (∃ d0 ∈ memDeps L, S.isPi d0.root = false ∧ d = d0.ren S.ρ) ∨
-      (∃ d0 ∈ memDeps L, S.isPi d0.root = true ∧ ∃ r, S.σ d0.root = [⟨r, .self⟩] ∧ r ∈ S.T ∧
-        d = ⟨r, d0.kind.coarse⟩) := by
-  simp only [memDeps, List.mem_filter, List.mem_flatMap, rds, List.mem_map, Bool.not_eq_true']
-  constructor
-  · rintro ⟨⟨e, ⟨d0, hd0, rfl⟩, hde⟩, hn⟩
-    unfold subD at hde
-    simp only [Dep.ren, inv_ρ h] at hde
-    cases hp : S.isPi d0.root
-    · simp only [hp, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hde
-      subst hde
-      exact Or.inl ⟨d0, ⟨hd0, hn⟩, hp, rfl⟩
-    · cases hk : d0.kind.isName
-      · simp only [hp, hk, Bool.false_eq_true, ↓reduceIte, List.mem_map] at hde
-        obtain ⟨e0, he0, rfl⟩ := hde
-        have hT := hσ d0 hd0 hp hk he0
-        have hs := h.σ_T _ _ he0 (mem_allKinds hT)
-        rw [hs, List.mem_singleton] at he0
-        refine Or.inr ⟨d0, ⟨hd0, hk⟩, hp, _, hs, mem_allKinds hT, ?_⟩
-        rw [he0]; simp [comp]
-      · simp [hp, hk] at hde
-  · rintro (⟨d0, ⟨hd0, hn⟩, hp, rfl⟩ | ⟨d0, ⟨hd0, hn⟩, hp, r, hs, _, rfl⟩)
-    · refine ⟨⟨_, ⟨d0, hd0, rfl⟩, ?_⟩, hn⟩
-      unfold subD; simp [Dep.ren, inv_ρ h, hp]
-    · refine ⟨⟨_, ⟨d0, hd0, rfl⟩, ?_⟩, by simpa using hn⟩
-      unfold subD; simp [Dep.ren, inv_ρ h, hp, hn, hs, comp]
-
-/-- AGORA-1316: a lifted binding depends on a root the call changes only
-    where the binding depended, in memory, on the region that stands for that
-    root: the same way, taken coarse. -/
-theorem mem_subE_liftE_T (h : S.OK) {w : Var} {E : Entry} {d : Dep}
-    (hd : d ∈ (S.subE (S.liftE w E)).vdeps) (hr : d.root ∈ S.T) :
-    ∃ d0 ∈ E.vdeps, S.isPi d0.root = true ∧ S.σ d0.root = [⟨d.root, .self⟩] ∧
-      d0.kind.isName = false ∧ d.kind = d0.kind.coarse := by
-  rw [subE_vdeps] at hd
-  obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
-  rcases S.mem_subD hdd with rfl | ⟨v, hv, hp, e0, he0, rfl, hk⟩
-  · exfalso
-    rcases S.liftE_vdeps_src h hd1 with ⟨d0, _, rfl⟩ | ⟨hnT, _⟩
-    · exact h.Rout _ (List.mem_append_right _ hr) d0.root rfl
-    · exact hnT hr
-  · have hρv := S.ρ_of_inv hv
-    rcases S.liftE_vdeps_src h hd1 with ⟨d0, hd0, rfl⟩ | ⟨_, hout⟩
-    · have hv0 : d0.root = v := h.inj _ _ hρv.symm
-      have hs := h.σ_T _ _ he0 hr
-      rw [hs, List.mem_singleton] at he0
-      refine ⟨d0, hd0, by rw [hv0]; exact hp, by rw [hv0]; exact hs, by simpa [Dep.ren] using hk, ?_⟩
-      rw [he0]; simp [comp, Dep.ren]
-    · exact absurd hρv (hout (by simpa using hk) v)
-
-/-- AGORA-1316: `memDeps_subE_liftE_bor`, where a region on the path may
-    stand for a root the call changes: the path's own roots that are no
-    region, renamed, and for each region that stands for a changed root, that
-    root, reached the same way (coarse). -/
-theorem mem_memDeps_subE_liftE_borT (h : S.OK) {x : Var} {E : Entry} (hmx : E.mode = .bor)
-    (hA : (E.fresh && E.ty != .int) = true ∨ S.R = [])
-    (hσ : ∀ d0 ∈ E.path, S.isPi d0.root = true → d0.kind.isName = false → S.σ d0.root ⊆ allKinds S.T)
-    {d : Dep} :
-    d ∈ memDeps (S.subE (S.liftE x E)).path ↔
-      (∃ d0 ∈ memDeps E.path, S.isPi d0.root = false ∧ d = d0.ren S.ρ) ∨
-      (∃ d0 ∈ memDeps E.path, S.isPi d0.root = true ∧ ∃ r, S.σ d0.root = [⟨r, .self⟩] ∧ r ∈ S.T ∧
-        d = ⟨r, d0.kind.coarse⟩) := by
-  have hpath : (S.liftE x E).path = rds S.ρ E.path ++ (if E.fresh && E.ty != .int then [] else S.A) := by
-    simp [liftE, hmx, Mode.ownSlot]
-  have hAm : memDeps ((if E.fresh && E.ty != .int then [] else S.A).flatMap S.subD) = [] := by
-    split
-    · rfl
-    · rename_i hnf
-      have hR : S.R = [] := hA.resolve_left hnf
-      unfold memDeps
-      apply List.filter_eq_nil_iff.mpr
-      intro d hd
-      obtain ⟨a, ha, hda⟩ := List.mem_flatMap.mp hd
-      have hna : a.kind.isName = true := by
-        unfold RSetup.A at ha; rw [S.Rf_nil h hR] at ha
-        simp only [compAll, List.flatMap_nil, List.nil_append] at ha
-        exact h.N_name a ha
-      rw [S.mem_subD_name hna hda]; simp [hna]
-  have hsplit : memDeps (S.subE (S.liftE x E)).path = memDeps ((rds S.ρ E.path).flatMap S.subD) := by
-    rw [subE_path, hpath, List.flatMap_append]
-    unfold memDeps at hAm ⊢
-    rw [List.filter_append, hAm, List.append_nil]
-  rw [hsplit]
-  exact S.mem_memDeps_subD_rds h hσ
-
 theorem kill_killNames_comm (e : Eff) (hv : Bool) (x : Var) : ∀ (ds : List Dep) (Γ : Ctx),
     A2.kill e hv x (A2.killNames ds Γ) = A2.killNames ds (A2.kill e hv x Γ)
   | [], _ => rfl
@@ -7861,27 +8190,6 @@ theorem _root_.A2.killE_of_not {e : Eff} {hv : Bool} {x : Var} {E : Entry}
     · cases E; simp_all
     · rfl
   · rw [h]; rfl
-
-/-- AGORA-1316: a change the caller makes to a root `r` a region `q`
-    stands for (`thru`) hits a lifted binding only where the change through
-    `q` hit the binding in the callee. -/
-theorem hits_subE_liftE_T (h : S.OK) {q r : Var} (hσ : S.σ q = [⟨r, .self⟩]) (hr : r ∈ S.T)
-    {e : Eff} (he : ∀ i, e ≠ .dropInAt i) {w : Var} {E : Entry}
-    (hhit : hits e false r (S.subE (S.liftE w E)) = true) : hits e false q E = true := by
-  unfold hits at hhit ⊢
-  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true] at hhit ⊢
-  obtain ⟨hg, d, hd, hdr, hk⟩ := hhit
-  refine ⟨?_, ?_⟩
-  · by_cases hrb : E.mode = .rootb
-    · exact Or.inr hrb
-    · refine Or.inl ?_
-      rcases hg with hg | hg
-      · rwa [subE_ty, liftE_ty w hrb] at hg
-      · exact absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hg)) hrb
-  · obtain ⟨d0, hd0, _, hσ0, _, hkd⟩ := S.mem_subE_liftE_T h hd (hdr ▸ hr)
-    rw [hdr] at hσ0
-    have hq : d0.root = q := h.σ_T_inj _ _ _ hσ0 hσ hr
-    exact ⟨d0, hd0, hq, Eff.kills_coarse he (hkd ▸ hk)⟩
 
 /-- **AGORA-1316: a change through a `thru` region, where the call places
     it**: the caller's change of the root the region stands for ends, of what
@@ -7997,26 +8305,6 @@ theorem canon_killNames_T (h : S.OK) : ∀ (L : List Dep) {Γ : Ctx}, S.AbsOK Γ
         (A2.killNames (L.map S.thruRoot) (S.canon Γ))) (S.canon (A2.kill d.kind.bound false d.root (A2.killNames L Γ)))
     rw [hth]
     exact (ih.kill _ _ _).trans (canon_kill_T h (hab.killNames L) (hw.killNames L) (hn.killNames L) hσ hr hat hrp)
-
-/-- `hits_subE_liftE_T`, of what a binding depends on in memory. -/
-theorem hitsMem_subE_liftE_T (h : S.OK) {q r : Var} (hσ : S.σ q = [⟨r, .self⟩]) (hr : r ∈ S.T)
-    {e : Eff} (he : ∀ i, e ≠ .dropInAt i) {w : Var} {E : Entry}
-    (hhit : hitsMem e false r (S.subE (S.liftE w E)) = true) : hitsMem e false q E = true := by
-  unfold hitsMem at hhit ⊢
-  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true,
-    Bool.not_eq_true'] at hhit ⊢
-  obtain ⟨hg, d, hd, ⟨hdr, hnm⟩, hk⟩ := hhit
-  refine ⟨?_, ?_⟩
-  · by_cases hrb : E.mode = .rootb
-    · exact Or.inr hrb
-    · refine Or.inl ?_
-      rcases hg with hg | hg
-      · rwa [subE_ty, liftE_ty w hrb] at hg
-      · exact absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hg)) hrb
-  · obtain ⟨d0, hd0, _, hσ0, hn0, hkd⟩ := S.mem_subE_liftE_T h hd (hdr ▸ hr)
-    rw [hdr] at hσ0
-    have hq : d0.root = q := h.σ_T_inj _ _ _ hσ0 hσ hr
-    exact ⟨d0, hd0, ⟨hq, hn0⟩, Eff.kills_coarse he (hkd ▸ hk)⟩
 
 /-- What a change up to `.drop` hits in memory, a `.drop` hits. -/
 theorem _root_.A2.hitsMem_drop {e : Eff} {hv : Bool} {x : Var} {E : Entry} (he : e.le .drop)
@@ -9824,8 +10112,10 @@ theorem compE_liftE_weakerV {x y : Var} {Ex : Entry} {t : Ty} (hmx : Ex.mode = .
     its regions and the statement calls no through-changing function. -/
 def ThruOrReady (S : RSetup) (P : Prog) (s : Stmt) : Prop :=
   -- (AGORA-1316: and where the statement calls a through-changing
-  -- function, the call changes no root through a `thru` region)
-  (S.R = [] ∧ ∀ g ∈ s.calls, ThruFn P g → S.T = []) ∨ (S.ThruReady ∧ ∀ g ∈ s.calls, ¬ ThruFn P g)
+  -- function, the call changes no root through a `thru` region, or the
+  -- function is a `thru` one, which takes no views, stage 4a)
+  (S.R = [] ∧ ∀ g ∈ s.calls, ThruFn P g → S.T = [] ∨ ∃ fg, P[g]? = some fg ∧ fg.thruOn ≠ []) ∨
+    (S.ThruReady ∧ ∀ g ∈ s.calls, ¬ ThruFn P g)
 
 theorem ThruOrReady.sub {P : Prog} {s s' : Stmt} (h : S.ThruOrReady P s) (hc : ∀ g ∈ s'.calls, g ∈ s.calls) :
     S.ThruOrReady P s' :=
@@ -9835,7 +10125,7 @@ theorem ThruOrReady.sub {P : Prog} {s s' : Stmt} (h : S.ThruOrReady P s) (hc : �
     setting) passes no views: `S.R = []` of the setting, not of the inner call
     (AGORA-1316: and changes no root through a `thru` region). -/
 theorem ThruOrReady.call {P : Prog} {s : Stmt} (h : S.ThruOrReady P s) {f : Nat} (hf : f ∈ s.calls)
-    (ht : ThruFn P f) : S.R = [] ∧ S.T = [] := by
+    (ht : ThruFn P f) : S.R = [] ∧ (S.T = [] ∨ ∃ fg, P[f]? = some fg ∧ fg.thruOn ≠ []) := by
   rcases h with ⟨hR, hT⟩ | ⟨_, hn⟩
   · exact ⟨hR, hT f hf ht⟩
   · exact absurd ht (hn f hf)
@@ -12874,6 +13164,7 @@ theorem OK.ghostify {S : RSetup} (h : S.OK) {R' : List Var} (hR : ∀ r ∈ R', 
   T_N := h.T_N
   pe_T := h.pe_T
   T_ent := h.T_ent
+  T_held := h.T_held
   σ_T := fun _ _ hd => by cases hd
   σ_T_inj := fun _ _ _ hv => by cases hv
 
@@ -12901,7 +13192,7 @@ theorem StmtT.ren_ghost {S : RSetup} (h : S.OK) (hTn : S.T = []) {R' : List Var}
     StmtT P ((S.ghostify R').liftX ξ) ((S.ghostify R').canon Γa) S.Fc (s.rename S.ρ)
       ((S.ghostify R').canon Δa) ∧ (S.ghostify R').AbsOK Δa :=
   StmtT.ren (h.ghostify hR hpe) hP hd hs (hab.ghostify hTn R') hw hn hfo hsd
-    (fun ht => Or.inl ⟨hT ht, fun _ _ _ => hTn⟩) hvs
+    (fun ht => Or.inl ⟨hT ht, fun _ _ _ => Or.inl hTn⟩) hvs
 
 end RSetup
 

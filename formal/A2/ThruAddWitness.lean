@@ -192,7 +192,7 @@ theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
     parameter (`ThruCallOK`). -/
 theorem call_ok : CallT P K [] 0 [0] (callRes K add [0]) (callPost K add [0]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
-    fun _ => Or.inl (callR_regions_of_nil callR_K), fun _ => ⟨add_thruOK, ?_, rfl, rfl⟩, thruArgs_ok⟩
+    fun _ => Or.inl (callR_regions_of_nil callR_K), fun _ => ⟨add_thruOK, ?_, rfl, rfl, callR_K⟩, thruArgs_ok⟩
   · simp [add] at hi; subst hi
     exact ⟨Ev, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K] at hd; cases hd
@@ -249,7 +249,7 @@ theorem thruArgs_ok2 : ThruArgsOK K2 [] add [1] := by
     owner at a `thru` parameter, the call changing the owner through it. -/
 theorem call_ok2 : CallT P K2 [] 0 [1] (callRes K2 add [1]) (callPost K2 add [1]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
-    fun _ => Or.inl (callR_regions_of_nil callR_K2), fun _ => ⟨add_thruOK, ?_, rfl, rfl⟩, thruArgs_ok2⟩
+    fun _ => Or.inl (callR_regions_of_nil callR_K2), fun _ => ⟨add_thruOK, ?_, rfl, rfl, callR_K2⟩, thruArgs_ok2⟩
   · simp [add] at hi; subst hi
     exact ⟨Eb, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K2] at hd; cases hd
