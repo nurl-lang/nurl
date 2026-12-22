@@ -87,15 +87,15 @@ theorem noDtorEndB_sound {D : List Var} {Δ : Ctx} (hs : Supported2 Δ D) (h : n
 def resEndB (fn : Fn) (Δ : Ctx) : Bool :=
   match Δ fn.params.length with
   | some Er => Er.live && decide (Er.ty = fn.resTy) && decide (Er.mode = resMode fn) &&
-      Er.path.all (fun d => isOutRegion fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
-      Er.held.all (fun d => isOutRegion fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
+      Er.path.all (fun d => isRegionIdx fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
+      Er.held.all (fun d => isRegionIdx fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
       (!fn.resOwn || fn.resTy.holdsView || Er.held.isEmpty)
   | none => false
 
 theorem resEndB_sound {fn : Fn} {Δ : Ctx} (h : resEndB fn Δ = true) :
     ∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧ Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = []) := by
   unfold resEndB at h
   split at h
@@ -117,7 +117,7 @@ def inoutEndB (fn : Fn) (Δ : Ctx) : Bool :=
     match fn.params[i]? with
     | some (.inout _, t) => (match Δ i with
         | some Ei => Ei.live &&
-            Ei.held.all (fun d => isOutRegion fn d.root || decide ((i, d.root, d.kind) ∈ fn.outHolds)) &&
+            Ei.held.all (fun d => isRegionIdx fn d.root || decide ((i, d.root, d.kind) ∈ fn.outHolds)) &&
             (t.holdsView || Ei.held.isEmpty)
         | none => false)
     | _ => true
@@ -125,7 +125,7 @@ def inoutEndB (fn : Fn) (Δ : Ctx) : Bool :=
 theorem inoutEndB_sound {fn : Fn} {Δ : Ctx} (h : inoutEndB fn Δ = true) :
     ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧
-        (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
         (fn.params[i].2.holdsView = false → Ei.held = []) := by
   intro i hi b hb
   have := List.all_eq_true.mp h i (List.mem_range.mpr hi)
@@ -456,8 +456,15 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
         (inferRhs2p_OK P _) (callB2T_OK P _) (sigCtx_supported2 hlen) hD hr
       simp only [Bool.and_eq_true, List.isEmpty_iff] at hchk
       obtain ⟨⟨⟨hE, hnd⟩, hre⟩, hie⟩ := hchk
-      exact ⟨r.Δ, ht .none (by rw [hE]; intro e he; cases he), noDtorEndB_sound hsΔ hnd, resEndB_sound hre,
-        inoutEndB_sound hie⟩
+      -- (a function with no `thru` parameter: a region a view leaves through is
+      -- any region, `isOutRegion_nil`)
+      obtain ⟨Er, h1, h2, h3, h4, h5, h6, h7⟩ := resEndB_sound hre
+      exact ⟨r.Δ, ht .none (by rw [hE]; intro e he; cases he), noDtorEndB_sound hsΔ hnd,
+        ⟨Er, h1, h2, h3, h4, fun d hd => isOutRegion.of_nil hton (h5 d hd),
+          fun d hd => isOutRegion.of_nil hton (h6 d hd), h7⟩,
+        fun i hi b hb => by
+          obtain ⟨Ei, a1, a2, a3, a4⟩ := inoutEndB_sound hie i hi b hb
+          exact ⟨Ei, a1, a2, fun d hd => isOutRegion.of_nil hton (a3 d hd), a4⟩⟩
     · cases hchk
 
 /-- `ProgOK` and `ProgCodes` (A2), decided function by function, each at
