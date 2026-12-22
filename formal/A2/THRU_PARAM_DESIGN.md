@@ -14,6 +14,11 @@ its full proof, and none weakens a theorem. In place:
   3a, below): `RSetup.StmtT.ren` holds for a setting with changed roots
   (`RSetup.T`), and `callST` is the setting of a call that hands owners to
   `thru` parameters, a setting by `CallH.sOKT`;
+- of stage 3b: `sigCtxT` is well formed (`sigCtxT_wf`, `sigCtxT_names`,
+  `sigCtxT_freshOK`, `sigCtxT_noSelfDep`) and is the callee context `callST`
+  sets up (`CallH.sigT_abs`); a `thru` argument is, in the frame, what
+  `RSetup.OK.T_ent` asks (`CallH.thru_ent`, from `ThruArgsOK` and
+  `thruOK`);
 - no call reaches a `thru` parameter yet: `CallT` asks `fn.thruOn = []`, as
   do `DtorOK`, `Implements` and A3's `DupFn`/`LockFn`, and the checker's
   deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) refuse a `thru`
@@ -101,10 +106,10 @@ land on one (at `.dropIn`):
 
 - A `thru` parameter `p` gets a region at the index a view-holding
   parameter's would have, `π p = nvars + p`. `sigCtxT` makes it from
-  `thruOn` directly. `isRegionIdx` still answers only for view-holding
-  parameters (it tests `holdsView`), and a `thru` parameter's type holds
-  none (`thruOK`), so the two never meet. Whether `isRegionIdx` should also
-  answer for `thru` indices is stage 3's call, where the lift reads it.
+  `thruOn` directly. `isRegionIdx` answers both for a view-holding
+  parameter's region (it tests `holdsView`) and for a `thru` parameter's
+  (`thruOn`, `isRegionIdx_iff`), whose type holds no views (`thruOK`): the
+  lift substitutes both (`isPi`).
 - `p`'s own entry in the callee (`sigCtxT`) is a borrow of that region,
   `⟨t, .bor, true, [⟨π p, .self⟩], [], …⟩`, not a `.rootb` root. A borrow of
   `p` then derives its path through `p`'s (a `.bor` is no root), so its
