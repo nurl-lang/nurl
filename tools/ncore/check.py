@@ -2048,6 +2048,12 @@ class FnCheck:
         # (a value that is a call's lend on some paths stays one)
         return AV("O", src.loans, frozenset(), frozenset(nheld) if own else src.held, src.call and bool(src.loans))
 
+    def place_stays(self, place, blk, depth):
+        """Is `place` still there once the scope a value leaves has ended,
+        for `blk`, a temporary declared at `depth`?"""
+        v = self.fn.vars[place[0]]
+        return v.kind == "param" or (v.depth <= depth and v.blk != blk)
+
     def refers_to_block(self, av, blk):
         for lid in av.loans:
             if lid in self.loans and self.fn.vars[self.loans[lid][0][0]].blk == blk:
@@ -2257,7 +2263,15 @@ class FnCheck:
                     self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
                     return av
             elif copy_ok and dest_ty is not None and self.T.copyable(dest_ty) and not self.T.is_scalar(dest_ty):
-                av = AV("O", (), (), av.held)
+                # (the copy is made for what ends here: on the paths that
+                # lend it what lives on, a join's temporary - `? c { : T z …
+                # ? n z x } y` - is still a lend of that, and the owner of
+                # its value on the others. What a call lent is copied
+                # whole: it does not say which of its arguments it lent.)
+                stay = {l for l in av.loans if l in self.loans
+                        and self.place_stays(self.loans[l][0], dest_vid, dest_depth)} if to_temp and not is_ret and not av.call else ()
+                av = AV("O", stay, {a for a in av.alias if self.place_stays(a, dest_vid, dest_depth)} if stay else (),
+                        av.held)
             elif own_block and mixed and dest_ty is not None and self.T.owning(dest_ty):
                 # a value block's join that is fresh on one arm and a local
                 # of the block on another: the local ends with the block,
@@ -3847,8 +3861,12 @@ class FnCheck:
             # (the place itself, or the payload of an option or a result
             # that is the place - agora #170: not a field, an enum's
             # payload or an element, which go with the value replaced)
-            if any(a[0] != place[0] or not prefix(place[1], a[1])
-                   or a[1][len(place[1]):] not in ((), ("#T0",), ("#F0",)) for a in av.alias):
+            # (…one of the places a join's binding may read: which one it
+            # holds is told at run time by the handle's identity. On the
+            # paths that selected another it goes on borrowing that one)
+            here = {a for a in av.alias if a[0] == place[0] and prefix(place[1], a[1])
+                    and a[1][len(place[1]):] in ((), ("#T0",), ("#F0",))}
+            if not here:
                 continue
             if av.own == "O" and not av.loans:
                 continue
@@ -3856,7 +3874,7 @@ class FnCheck:
             # pay o )`: codegen keys an option owner by its payload only for
             # a `??` cursor over it, and frees the old payload under a call's
             # lend - a use after free under --no-borrowck, AGORA-1006)
-            if av.call and any(a[1][len(place[1]):] in (("#T0",), ("#F0",)) for a in av.alias):
+            if av.call and any(a[1][len(place[1]):] in (("#T0",), ("#F0",)) for a in here):
                 continue
             # (a later reader the hand-over made a borrow of the first one:
             # replacing the first releases the value it was handed, which
@@ -3877,9 +3895,9 @@ class FnCheck:
             # option a call wrapped the place's value in, `wrap s → ? String`:
             # codegen hands the old value to no one and frees it under the
             # payload, agora #1000)
-            if any(self.ty_of_place(a) != ty for a in av.alias):
+            if any(self.ty_of_place(a) != ty for a in here):
                 continue
-            keep = {l for l in av.loans if self.loans.get(l, (None,))[0] not in av.alias}
+            keep = {l for l in av.loans if self.loans.get(l, (None,))[0] not in here}
             if first is None or av.own == "O":
                 # (the first binding that read it: one value has one owner)
                 first = vid if first is None else first
@@ -6370,7 +6388,11 @@ class FnCheck:
                     # views an owner - a reader over a Vec's bytes - selects
                     # none)
                     roots = [st.vals.get(a[0]) for a in new.alias]
-                    if (all(r is not None and r.own == "O" for r in roots)
+                    # (…and none where an arm reads a field: the field is its
+                    # struct's, so the binding borrows whatever it is given)
+                    field = any(a[1] and "*" not in a[1] and not any(e.startswith("#") for e in a[1])
+                                for a in new.alias)
+                    if (not field and all(r is not None and r.own == "O" for r in roots)
                             and all(self.fn.vars[a[0]].depth >= v.depth for a in new.alias)
                             and all(self.is_value_place(v.ty, a, True) for a in new.alias)
                             and self.take_payload(st, new, ln)):

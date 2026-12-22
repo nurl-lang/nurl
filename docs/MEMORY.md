@@ -567,7 +567,11 @@ the same way: an owner moves, a borrow is copied.
   lends.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
-  paths that select it. The other paths keep their own owners.
+  paths that select it. The other paths keep their own owners. It does so
+  wherever the join stands in what the binding is given: alone, as an arm
+  of another join, or at the end of an arm or of a value block.
+  Where an arm reads a field (`? flag . t name a`) nothing moves: the
+  field is its struct's, and the binding borrows whatever it is given.
 - A call whose callee takes one of its arguments over to return it takes
   that argument as `sink` (§1), so the caller's binding is consumed rather
   than aliased. A callee that only hands an `in` argument back — `^ p`, or
@@ -2656,9 +2660,15 @@ are dropped, moved and copied by the same rules:
   A read of `ptr` keeps the slice, since what it reads points into
   it.
 - **Joins.** A `?` / `??` yielding an owning value hands its binding what
-  the chosen arm owned; an arm that yields an outer binding lends it, and
-  an arm that ends in a lending call lends what that call does — returned
-  from a function, the function lends it.
+  the chosen arm owned; an arm that yields an outer binding moves it into
+  a `:` binding (§2.2) and lends it to anything else, and an arm that ends
+  in a lending call lends what that call does — returned from a function,
+  the function lends it. What an arm binds itself ends with the arm,
+  whatever the arm yields: a value that reads one of those bindings (a
+  field of it, a call's lend of it) is copied where the arm ends. A join
+  at the end of an arm is judged with the arm: `? c { : String z ( mk )
+  ? d z x } y` yields a value of its own where `d` holds, and `x` itself
+  where it does not.
 - **Returns.** A returned binding that does not own what it holds is
   copied on the way out, so the caller always owns the result.
 

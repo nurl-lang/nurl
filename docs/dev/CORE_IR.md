@@ -564,7 +564,9 @@ check found is its findings. In a default compile the module-end text that
 carries ownership answers (`emit_sink_flags`, `mem_emit_arg_flags`,
 `mem_emit_view_flags`) is held back with markers; `eng_print_answered`
 writes the engine's answer at each marker where it gives one, and the
-walk's where it does not.
+walk's where it does not: the engine answers for every callee whose body
+may not use raw memory, a library's as a program's, and the walk for the
+raw ones.
 
 ### How it is compared
 

@@ -476,6 +476,7 @@ generated from.
 | `g_arm_call` | :5013 | `gen_match`, `mem_arm_hown`, `mem_arm_hown0` | The call whose answer mem_arm_hown last handed back as the arm's bit (`callee`, a non-generic call's own … |
 | `g_arm_fresh` | :5009 | `mem_arm_hown`, `mem_arm_hown0` |  |
 | `g_arm_qval` | :5144 | `gen_cond`, `gen_match` | 1 from gen_match to the `?` / `??` that is an arm's whole value, in a match whose value is taken: that join's … |
+| `g_arm_sure` | :5144 | `mem_arm_hown`, `mem_arm_hown0` | Did it hand on a binding that owned its value from where it was made? The arm's flag of it is then set, … |
 | `g_arm_val` | :3613 | `gen_block_expr`, `gen_cond`, `gen_match` | Whether the arm about to be generated hands its value on (gen_cond / gen_match set it before each arm; the … |
 | `g_arm_valu` | :5140 | `gen_cond`, `gen_match` | 1 while mem_arm_hown asks about an arm of a join whose value is taken (gen_cond's c_valu, gen_match's m_val): … |
 | `g_at` | :138021 | `__ext_compute` | i64[n]: 1 when function n's address is taken |
@@ -1297,19 +1298,24 @@ generated from.
 | `g_iter_cur_pend` | :54193 | `__iter_emit_or_hold`, `resolve_pending_iter_mut`, `walk_release` | The walk's messages held back so: under `*recs` one a line, in order — `<file>:<line>` of the change, the … |
 | `g_iter_refused` | :54180 | `__iter_refused_note`, `walk_release` | Where a closure that changes a container a `~` loop iterates was refused, run inside that loop … |
 | `g_iter_resolved` | :54196 | `resolve_pending_iter_mut` | 1 once resolve_pending_iter_mut has run: the by-name answers are known, and a walk parked until the summaries … |
+| `g_join_aat` | :5101 | `__join_arm_enter` | …where that join starts, when only its text says whether its value is taken (it heads a statement: … |
+| `g_join_adepth` | :5096 | `__join_arm_enter`, `gen_block_expr`, `gen_cond`, `gen_match` | The arm of a join the next `?` / `??` — or the block it ends — is the value of: `g_join_adepth` the depth … |
+| `g_join_ascope` | :5097 | `__join_arm_enter` |  |
+| `g_join_auser` | :5098 | `__join_arm_enter` |  |
 | `g_join_calls` | :5016 | `gen_cond`, `gen_match` | …and the calls (or `!`) of the `?` / `??` join last compiled, when each of its live arms answers by one; `` … |
 | `g_join_deep` | :5026 | `__gen_ret`, `gen_assign`, `gen_cond`, `gen_match` | …and whether one of those arms lent what it bound there (a view, a field of one): the assignment copies the … |
 | `g_join_droot` | :5028 | `gen_cond`, `gen_match` | (…and the binding that arm read: what a refusal names.) |
+| `g_join_fall` | :5104 | `gen_block_expr`, `gen_block_ret`, `gen_cond`, `gen_match` | The next `?` / `??` heads a statement of a body whose value may fall off: what its arms hand over is the … |
 | `g_join_flends` | :4936 | `__gen_ret`, `gen_cond`, `gen_match` | Whether a lending arm of the last `?` / `??` lent a field of this frame's own value (`? c . p s ( mk )`, p a … |
 | `g_join_ldepth` | :5035 | `__gen_ret`, `gen_assign`, `gen_cond`, `gen_match` | …and, for a join bound by `:` (whose arms are no deeper than the binding, so nothing is copied there), how … |
 | `g_join_ldroot` | :5036 | `gen_cond`, `gen_match` |  |
 | `g_join_lent` | :5023 | `__vb_tail_takes`, `gen_cond`, `gen_match` | Did an arm of the join that last published its ownership (`__last_join_own__`) lend what it yields — the … |
 | `g_join_pkept` | :5160 | `__arm_flends`, `__gen_ret`, `__mem_udrop_bind_flag`, `gen_fn_decl_concrete` | 1 once an arm of the join being compiled yielded such a payload (__arm_flends): the `:` binding the join's … |
 | `g_join_rdepth` | :4973 | `__gen_ret`, `__jpb_begin`, `gen_assign`, `gen_cond` +1 | The scope depth of the binding the next `?` / `??` hands its value to, when that binding is assigned (`= t ? … |
-| `g_jpb_depth0` | :4988 | `__jpb_begin` |  |
-| `g_jpb_last` | :4991 | `gen_let_or_struct` | What the `:` binding being made took over from its join, while it is registered: those owners are its own … |
-| `g_jpb_list` | :4987 | `__jpb_begin`, `__jpb_note`, `gen_let_or_struct` |  |
-| `g_jpb_on` | :4986 | `__jpb_begin`, `gen_let_or_struct` | A `:` binding of a `?` / `??` (docs/MEMORY.md §2.2): the owner an arm selects moves into the binding on that … |
+| `g_jpb_depth0` | :5119 | `__jpb_begin`, `gen_let_or_struct` |  |
+| `g_jpb_last` | :5122 | `gen_let_or_struct` | What the `:` binding being made took over from its join, while it is registered: those owners are its own … |
+| `g_jpb_list` | :5118 | `__jpb_begin`, `__jpb_note`, `gen_let_or_struct` |  |
+| `g_jpb_on` | :5117 | `__jpb_begin`, `gen_let_or_struct` | A `:` binding of a `?` / `??` (docs/MEMORY.md §2.2): the owner an arm selects moves into the binding on that … |
 | `g_kill_ix` | :929 | `eng_effect`, `eng_fn_begin` | …of the effect whose loans eng_kills is asked about |
 | `g_kill_spared` | :933 | `eng_effect`, `eng_kills` | set by eng_kills when it left a loan by its element index |
 | `g_last_alloc_reg` | :2903 | `gen_assign`, `gen_call_body`, `gen_cast`, `gen_closure_expr` +2 | The register a fresh allocation's address is in (nurl_alloc, nurl_zalloc, malloc, calloc, alloc, zalloc — … |
@@ -1318,6 +1324,7 @@ generated from.
 | `g_last_closure_cs` | :2634 | `__gen_closure_expr` | what the closure literal just built can capture (thread-shared cycles, __clo_cs_caps) |
 | `g_last_closure_fn` | :1013 | `__gen_closure_expr` | the literal just built |
 | `g_last_closure_nonsend` | :2617 | `__gen_closure_expr` | record per impl block, verified after scan_fn_sigs once every impl across the program (incl. imports) is … |
+| `g_last_ty` | :1658 | `gen_call_body`, `gen_let_or_struct`, `parse_type`, `parse_type_opt` +2 | What the type parse_type last read is, by its outermost constructor: a result (1), whose parts are … |
 | `g_last_type_ptr` | :39168 | `nurl_set_last_type` |  |
 | `g_layout_line` | :268 | `read_type_layouts` | The line of the declaration read_type_layouts reparses: on it the reconstructed body starts at the … |
 | `g_layout_ord` | :269 | `read_type_layouts` | …and how many tokens precede its `{` on that line (the same count in a module an alias rewrote) |

@@ -1,0 +1,56 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+outer_binding T
+  has mine
+  drop mine
+  has x
+  end
+  drop x
+  drop y
+outer_binding F
+  has y
+  end
+  drop y
+  drop x
+inner_join T T
+  drop mine
+  has x
+  end
+  drop x
+  drop y
+inner_join T F
+  has y
+  end
+  drop y
+  drop x
+inner_join F T
+  has new
+  end
+  drop new
+  drop y
+  drop x
+assigned
+  has x
+  has y
+field_and_binding
+  has field
+  has field
+  has x
+  has field
+  has y
+  has field
+in_a_loop
+  has round
+  drop round
+  drop mine
+  has x
+  has round
+  drop round
+  end
+  drop x
+nested_result
+  err 1
+  err 7
+  ok made
