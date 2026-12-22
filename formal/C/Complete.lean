@@ -191,8 +191,10 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
   have hpar : f.params = f'.params := hs.params
   have ho : f.outHolds = f'.outHolds := by have := congrArg Fn.outHolds hsig; simpa [Fn.sig] using this
   refine ⟨fun hne => ?_, fun q hq => ?_⟩
-  · obtain ⟨⟨h1, h2⟩, h3⟩ := h.1 (by rw [hs.thruOn]; exact hne)
-    refine ⟨⟨fun r hr => ?_, fun o ho' => ?_⟩, fun g hg hgt => h3 g ((hcl.1 g).mpr hg) (ThruFn.uncomplete hc hgt)⟩
+  · obtain ⟨⟨h1, h2⟩, h3, h4⟩ := h.1 (by rw [hs.thruOn]; exact hne)
+    have hk : f.keeps = f'.keeps := by have := congrArg Fn.keeps hsig; simpa [Fn.sig] using this
+    refine ⟨⟨fun r hr => ?_, fun o ho' => ?_⟩, fun g hg hgt => h3 g ((hcl.1 g).mpr hg) (ThruFn.uncomplete hc hgt),
+      by rw [← hk]; exact h4⟩
     · rw [← hpar]; exact h1 r (by rw [hth]; exact hr)
     · rw [← hth]; exact h2 o (by rw [ho]; exact ho')
   · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut⟩ := h.2 q (by rw [hs.thruOn]; exact hq)

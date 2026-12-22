@@ -6873,7 +6873,7 @@ theorem thruOrReadyT (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) 
   by_cases hton : fn.thruOn = []
   · exact h.thruOrReady hton ht
   · rcases h.thru ht with hR | hc
-    · exact Or.inl ⟨hR, fun g hg hgt => absurd hgt ((h.thruCall.1 hton).2 g hg)⟩
+    · exact Or.inl ⟨hR, fun g hg hgt => absurd hgt ((h.thruCall.1 hton).2.1 g hg)⟩
     · exact absurd hc.2.2.2.2.2.2 hton
 
 /-- The inside of the call is well-typed where the call was. -/

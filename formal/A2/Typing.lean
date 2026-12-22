@@ -4300,10 +4300,12 @@ theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h 
     parameters: its `thru` list well formed (`thruOK`), its body making no
     call into through-changing code (where the call changes roots through
     `thru` regions, the lift places no inner call of a `ThruFn`,
-    `RSetup.ThruOrReady`), and each argument at a `thru` parameter fit
-    (`ThruArgsOK`). -/
+    `RSetup.ThruOrReady`), keeping no view of an argument it takes
+    (`keeps`: stage 3 sets up no kept view beside a `thru` region), and each
+    argument at a `thru` parameter fit (`ThruArgsOK`). -/
 def ThruCallOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
-  (fn.thruOn ≠ [] → thruOK fn ∧ ∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ ThruArgsOK Γ F fn args
+  (fn.thruOn ≠ [] → thruOK fn ∧ (∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ fn.keeps = []) ∧
+    ThruArgsOK Γ F fn args
 
 /-- A callee with no `thru` parameter asks nothing more. -/
 theorem ThruCallOK.nil {P : Prog} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}

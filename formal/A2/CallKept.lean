@@ -548,10 +548,14 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
       ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩
     have h0 := callH_of hP hf hx hxF hc' hnrp hi
     -- AGORA-1316 (stage 3b): a kept call that hands owners to `thru` parameters
-    by_cases hton : fn.thruOn = []
-    case neg => exact (by sorry /- S3b: a kept call that reaches a `thru` parameter -/)
     obtain ⟨fnk, hfk, hro, hrd, hu, hjk, hpj, hsv, hsvF, hsvx, hsva, hno⟩ := hK
     rw [hf] at hfk; cases hfk
+    -- AGORA-1316: a callee with `thru` parameters keeps no view (`ThruCallOK`)
+    have hton : fn.thruOn = [] := by
+      by_cases hne : fn.thruOn = []
+      · exact hne
+      · have hk := (h0.thruCall.1 hne).2.2
+        rw [hk] at hjk; cases hjk
     have hsvlt : sv < m.nv := hi.nvSt sv (by rw [← hi.dom, hsv]; rfl)
     have h : CallH P Γ F x fn args m.nv (some (j, u, sv)) :=
       { h0 with
