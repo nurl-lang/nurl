@@ -7,7 +7,19 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `src/build.nu`
 
+// The old-toolchain flag refusal is read from stderr's first line only;
+// source a diagnostic echoes after its header never reads as it.
+@ flag_rejection_ok → b {
+    : ~ b ok T
+    ? ( __wb_flag_rejected ( string_from `nurlc: cannot open '--ffi-host-imports'\n` ) ) {} { = ok F }
+    ? ( __wb_flag_rejected ( string_from `usage: nurlc [options] file.nu\n` ) ) {} { = ok F }
+    ? ( __wb_flag_rejected ( string_from `kernel.nu:2:5: error: value of type 's' cannot initialise / assign a binding of type 'i'\n    : i x nurlc: cannot open '--ffi-host-imports'\n    ^\n` ) ) { = ok F } {}
+    ? ( __wb_flag_rejected ( string_from `kernel.nu:1:1: error: x\nusage: nurlc\n^\n` ) ) { = ok F } {}
+    ^ ok
+}
+
 @ main → i {
+    ? ( flag_rejection_ok ) {} { ( nurl_eprintln `FAIL: the flag refusal is read from stderr's first line only` ) ^ 1 }
     : String src ( string_new )
     ( string_push_str src `@ kernel i x → i { ^ * x x }\n` )
     ( string_push_str src `@ main → i {\n` )

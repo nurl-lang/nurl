@@ -128478,10 +128478,11 @@ unsafe @ __import_allowed s path → b {
     // No file is named with a line break, and one inside the path would
     // split the diagnostic that quotes it across lines, where a reader of
     // the output takes the rest for other lines.
+    : ( Slice u ) pv ( slice_of_str path )
     : i pn ( nurl_str_len path )
     : ~ i pk 0
     ~ < pk pn {
-        : i pc ( nurl_str_get path pk )
+        : i pc ( slice_byte pv pk )
         ? | == pc 10 == pc 13 {
             ( die_pos lex iline icol `an import path holds no line break — write the file's path on one line between the backticks` )
             ^
