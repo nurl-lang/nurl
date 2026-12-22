@@ -14,8 +14,8 @@ Requires gguf 0.7.4, and NURL 0.106.0 for the disk's part of it.
   the kernels, 14 ms a chunk of 512 positions, and each brought 64 KiB from
   the disk. Now a thread of its own hashes, asks for and gathers a prompt's
   rows ahead of it (at most 256 MiB of them), they go up as the file has
-  them, and the device dequantises them; a row brings its own page and
-  nothing around it.
+  them, and the device dequantises them; a row asks for the page it is in
+  (two, when it crosses into the next) and nothing around it.
 
 ### Measured
 

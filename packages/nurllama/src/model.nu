@@ -8654,6 +8654,9 @@ $ `stdlib/core/slice.nu`
         }
         = L + L 1
     }
+    // (stopped or failed before the PLE layer, the pass leaves rows unread:
+    // the next evaluation at these positions is another prompt's)
+    = . m ple_rd ( ple_reader0 )
     = . m lm_L0 0
     = . m lm_L1 -1
     = . . m xc done -1

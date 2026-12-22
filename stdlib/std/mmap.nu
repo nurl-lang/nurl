@@ -142,7 +142,7 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 // later read find them in memory — a loader that knows what it reads next
 // overlaps the disk with its work. A hint and nothing else: the range is
 // clamped to the mapping, its start rounded down to a page — a row of a
-// table too large for memory brings its own page and nothing around it —
+// table too large for memory brings the page or two it lies in, no more —
 // and where there is no such advice (Windows, wasm) or no
 // mapping (a buffer, already in memory) nothing happens.
 //

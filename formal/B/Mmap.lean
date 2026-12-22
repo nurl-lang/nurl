@@ -57,9 +57,11 @@ block. Each operation keeps the invariant. As a result:
   (`mfDrop_ok`, `mfDrop_then`).
 
 `mapped_willneed` and `mapped_dontneed` are hints to the kernel about a
-range of the mapping (madvise `MADV_WILLNEED`, `MADV_DONTNEED`), its ends
-on page bounds (`__mf_page`: the machine's page size, or 64 KiB). The
-mapping is private and read-only and nothing writes it, so neither changes
+range of the mapping (madvise `MADV_WILLNEED`, `MADV_DONTNEED`), in pages
+(`__mf_page`: the machine's page size, or 64 KiB): the first rounds its
+start down to one, the second takes the whole pages inside the range, and
+the last, short one where the range ends with the mapping. The mapping is
+private and read-only and nothing writes it, so neither changes
 a byte any later read returns: a page dropped is read back from the same
 file. In the model they leave the heap as it is (`mfAdvise`), and a read
 after one returns what it returned before (`mfAdvise_read`).

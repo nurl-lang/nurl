@@ -204,6 +204,15 @@ for i in 1 2 3 4 5 6 7 8 9; do BIG="$BIG Section $i. $LONG"; done
 N=$(ntok "$BIG"); [ "$N" -gt 512 ] && ok "the big prompt is $N tokens (more than one 512-position chunk)" || bad "big prompt only $N tokens"
 parity "big prompt" "$BIG" 0
 
+# a prompt stopped in its layer-major pass: the next one reads its own rows
+if $NURL tests/ple_stop_test.nu "$WORK/ple_stop" >/dev/null 2>"$WORK/ple_stop.build"; then
+    NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=24 "$WORK/ple_stop" "$M" >"$WORK/ple_stop.out" 2>"$WORK/ple_stop.err"
+    grep -q "layer-major prefill: 1100 positions" "$WORK/ple_stop.err" && ok "the prompt to be stopped goes layer-major" || { bad "the prompt to be stopped does not go layer-major"; tail -2 "$WORK/ple_stop.err"; }
+    grep -qx PASS "$WORK/ple_stop.out" && ok "a stopped prompt leaves nothing for the next" || { bad "a stopped prompt changes the next"; cat "$WORK/ple_stop.out"; }
+else
+    bad "ple_stop_test does not build"; tail -3 "$WORK/ple_stop.build"
+fi
+
 echo "[4/6] q8_0"
 Q="$WORK/tiny-q8_0.gguf"
 for P in "$MID" "$LONG"; do
