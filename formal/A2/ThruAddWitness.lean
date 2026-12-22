@@ -201,4 +201,61 @@ theorem call_ok : CallT P K [] 0 [0] (callRes K add [0]) (callPost K add [0]) :=
     · simp [add] at hi; subst hi; simp [add] at hb
   · intro g hg; simp [add, Stmt.calls] at hg
 
+/-! ### The call `( add b )` on a borrow of the whole of an owner (stage 4a) -/
+
+/-- `b`: a live borrow of the whole of `v` (`⟨v, .self⟩`), holding nothing. -/
+def Eb : Entry := ⟨vi, .bor, true, [⟨0, .self⟩], [], false, false, false, false⟩
+
+def K2 : Ctx := fun w => if w = 0 then some Ev else if w = 1 then some Eb else none
+
+theorem argE_b : argE K2 1 = Eb := rfl
+theorem argE_v2 : argE K2 0 = Ev := rfl
+
+/-- `b`'s root is `v` (`argRootOf`). -/
+theorem root_b : argRootOf K2 ([1].getD 0 0) = 0 :=
+  argRootOf_eq_of (by simp [argE_b, Eb]) (by simp [argE_b, Eb, memDeps, Kind.isName])
+
+theorem mutNames_K2 : mutNames K2 [1] = [] := by
+  simp [mutNames, argNames, argE_b, Eb, Entry.vdeps, Mode.ownSlot, nameDeps, Kind.isName]
+
+theorem callR_K2 : callR K2 [1] = [] := by
+  simp [callR, argE_b, Eb, memDeps, roots]
+
+/-- What the call asks of `b` and its root `v`: `v` a live owner no live
+    binding a `.drop` of it ends (`b` depends on it by its handle alone), `b`
+    a live borrow of the whole of it, of its type, holding nothing. -/
+theorem thruArgs_ok2 : ThruArgsOK K2 [] add [1] := by
+  intro p hp
+  rw [add_thruOn] at hp; simp at hp; subst hp
+  rw [root_b]
+  have hcases : ∀ w E, K2 w = some E → E = Ev ∨ E = Eb := fun w E hw => by
+    simp only [K2] at hw; split at hw
+    · cases hw; exact Or.inl rfl
+    · split at hw
+      · cases hw; exact Or.inr rfl
+      · cases hw
+  refine ⟨Ev, rfl, rfl, Or.inl rfl, by simp, rfl,
+    DtorSafe.of_none (fun w E hw => by rcases hcases w E hw with rfl | rfl <;> rfl) _ _ _,
+    fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
+    by simp [argE_b, Eb, roots], fun d hd hdr => ?_, Or.inr ⟨Eb, rfl, rfl, rfl, by simp [Eb, memDeps], by simp [Eb, vi]⟩⟩
+  · rcases hcases w E hw with rfl | rfl <;> simp [hits, Ev, Eb, Entry.vdeps, Mode.ownSlot, Eff.kills]
+  · simp at hj; omega
+  · simp at hj; omega
+  · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
+  · rw [mutNames_K2] at hd; cases hd
+  · simp [argE_b, Eb] at hd; subst hd; rfl
+
+/-- **`( add b )` is well typed**: `CallT` meets a borrow of the whole of an
+    owner at a `thru` parameter, the call changing the owner through it. -/
+theorem call_ok2 : CallT P K2 [] 0 [1] (callRes K2 add [1]) (callPost K2 add [1]) := by
+  refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
+    fun _ => Or.inl (callR_regions_of_nil callR_K2), fun _ => ⟨add_thruOK, ?_, rfl, rfl⟩, thruArgs_ok2⟩
+  · simp [add] at hi; subst hi
+    exact ⟨Eb, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
+  · intro d hd; rw [mutNames_K2] at hd; cases hd
+  · refine ⟨fun i hi => ?_, fun d hd => (by rw [mutNames_K2] at hd; cases hd), fun i hi b hb => ?_⟩
+    · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
+    · simp [add] at hi; subst hi; simp [add] at hb
+  · intro g hg; simp [add, Stmt.calls] at hg
+
 end A2.ThruAddWitness
