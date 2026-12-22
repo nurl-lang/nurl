@@ -2424,6 +2424,17 @@ theorem allowed_canDo (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} {t : Ty} (hy : 
   have h := allowed_canDo' hab hy hcan
   rw [ht] at h; exact h
 
+/-- An effect on a root, with no views among the elements: a callee binding
+    that allows it reaches nothing of the frame it does not change. -/
+theorem allowed_canDo_false (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γa y = some Ey)
+    {e : Eff} (hcan : canDo Ey.mode e) : Allowed S e false y := by
+  rcases hcan with hm | ⟨b, hm, hle⟩
+  · exact allowed_own hab hy hm e _
+  · obtain ⟨_, hb⟩ := hab.2.1 y Ey b hy hm
+    refine Or.inr ⟨b, _, hb, fun k hk => ?_⟩
+    have h1 := Eff.kills_mono hle false k hk
+    cases b <;> cases k <;> cases Ey.ty.elem.holdsView <;> simp_all [Eff.kills]
+
 theorem canDo_lift {m : Mode} {e : Eff} (h : canDo m e) : canDo (liftMode m) e := by
   rcases h with rfl | ⟨b, rfl, _⟩ <;> exact Or.inl rfl
 
@@ -6934,12 +6945,95 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
     · rcases mem_mutNames_canon h hab hexA hvs hd with hd | ⟨hN, hb⟩
       · exact Or.inl hd
       · exact Or.inr (canon_quiet h (AbsOK.callPostAux hab fn.params args 0 Γa hz hab) hN hb)
+  -- AGORA-1316: what the call asks of its `thru` arguments holds where the
+  -- call is placed: the argument lifted, what depends on it lifted with it,
+  -- and the frame depending on it only within its bound (`Φsat`, `Allowed`)
+  have hnreg : ∀ v E, Γa v = some E → E.mode ≠ .region → S.isReg v = false := fun v E hE hm => by
+    cases hr : S.isReg v
+    · rfl
+    · exact absurd ((hab.2.2.2.1 _ _ hE).1.mpr hr) hm
+  have hcanR : ∀ {m e}, canDo m e → m ≠ .region := fun hc e => by
+    rcases hc with hm | ⟨_, hm, _⟩ <;> rw [hm] at e <;> cases e
+  have hcanB : ∀ {m e}, canDo m e → m ≠ .rootb := fun hc e => by
+    rcases hc with hm | ⟨_, hm, _⟩ <;> rw [hm] at e <;> cases e
+  have hthruA : ThruArgsOK (S.canon Γa) S.Fc fn (args.map S.ρ) := by
+    intro p hp
+    obtain ⟨Ea, hEa, hl, hcan, _, hdb, hdsa, hno, hargsT, hne, hsurv, hmut⟩ := hton.2 p hp
+    have hpl : p < args.length := by
+      obtain ⟨t, ht⟩ := Fn.mem_thruOn hp
+      exact hlen ▸ (List.getElem?_eq_some_iff.mp ht).1
+    rw [getD_map hpl]
+    generalize ha : args.getD p 0 = a at hEa hdsa hno hargsT hne
+    have hamem : a ∈ args := ha ▸ getD_mem' hpl
+    have hap : S.isPi a = false := hvs a hamem
+    have harg : S.isReg a = false := hnreg _ _ hEa (hcanR hcan)
+    have hal0 : Allowed S .drop false a := allowed_canDo_false hab hEa hcan
+    refine ⟨_, canon_some h hEa hap, by rw [subE_live, liftE_live]; exact hl, ?_, h.Fcout _,
+      by rw [subE_dbind, liftE_dbind h, if_neg (hcanB hcan)]; exact hdb, DtorSafe.canon h hal0 hdsa,
+      fun y E' hy hl' => ?_, fun j hj Eb hEb hr => ?_, fun j hj hjp e => ?_, fun i hi => ?_, fun d hd => ?_⟩
+    · rw [subE_mode, liftE_mode _ (hcanB hcan)]
+      rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> exact Or.inl rfl
+    · -- no live binding is hit by a `.drop` of it
+      rcases canon_cases_sub h Γa y with ⟨v, rfl, hpv, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨_, hc⟩
+      · rw [hc] at hy
+        obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hy
+        simp only [Function.comp, subE_live, liftE_live] at hl' ⊢
+        rw [hits_subE h hap, hits_lift h hab hE hal0 harg]
+        exact hno v E hE hl'
+      · rw [hc] at hy; cases hy
+      · rw [hc] at hy
+        cases hh : hits .drop false (S.ρ a) E'
+        · rfl
+        · exfalso
+          unfold hits at hh
+          simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true] at hh
+          obtain ⟨hg, d, hd, hdr, hk⟩ := hh
+          obtain ⟨b, hv, hb, hkb⟩ := h.Φsat y E' hy hl' hg d hd a hdr.symm
+          rcases hal0 with hn | ⟨b', hb', hb'e, hall⟩
+          · rw [hn] at hb; cases hb
+          · rw [hb'e] at hb; cases hb
+            rw [hall _ hk] at hkb; cases hkb
+    · -- no argument depends on it
+      have hja : j < args.length := by simpa using hj
+      obtain ⟨Eb0, hEb0⟩ := hex j hja
+      rw [getD_map hja, canon_some h hEb0 (hvs _ (getD_mem' hja))] at hEb
+      cases hEb
+      exact roots_liftE_ρ h hab hEb0 (hargsT j hja Eb0 hEb0) (roots_subE_ρ h hr)
+    · have hja : j < args.length := by simpa using hj
+      rw [getD_map hja] at e
+      exact hne j hja hjp (h.inj _ _ e)
+    · -- what the call does to the other arguments hits it not
+      obtain ⟨h1, h2⟩ := hsurv i hi
+      have hia : i < args.length := hlen ▸ hi
+      obtain ⟨Ei, hEi, _, hok, _⟩ := hargs i hi
+      rw [getD_map hia]
+      have hip : S.isPi (args.getD i 0) = false := hvs _ (getD_mem' hia)
+      refine ⟨fun hs => ?_, fun b hb => ?_⟩
+      · rw [hs] at hok
+        obtain ⟨_, hmo, _⟩ := hok
+        have hc : canDo Ei.mode .replace := Or.inl hmo
+        rw [hits_subE h hip, hits_lift h hab hEa (allowed_canDo_false hab hEi hc) (hnreg _ _ hEi (hcanR hc))]
+        exact h1 hs
+      · rw [hb] at hok
+        obtain ⟨hty, hc, _⟩ := hok
+        have hall := allowed_canDo' hab hEi hc
+        rw [hty] at hall
+        rw [hits_subE h hip, hits_lift h hab hEa hall (hnreg _ _ hEi (hcanR hc))]
+        exact h2 b hb
+    · -- nor what the closures handed to it change by name
+      rcases mem_mutNames_canon h hab hexA hvs hd with hd | ⟨hN, hb⟩
+      · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp hd
+        have hnr := name_kill_notReg hab hnf d0 hd0
+        show hits d0.kind.bound false (S.ρ d0.root) _ = false
+        rw [hits_subE h (hab.notPi_of_notReg hnr), hits_lift h hab hEa (hal d0 hd0) hnr]
+        exact hmut d0 hd0
+      · exact canon_quiet h hab hN hb _ _ (canon_some h hEa hap) (by rw [subE_live, liftE_live]; exact hl)
   refine ⟨_, _, ⟨fn, hf, by simp [hlen], fun i hi => ?_, namesFree_lift h hab hexA hvs hnf,
     CallDtorSafe.canon h hab hexA hlen (fun i hi => by
       obtain ⟨Ea, hEa, _, hok, _⟩ := hargs i hi; exact ⟨Ea, hEa, hok⟩) hal hds hvs, rfl, rfl,
       fun ht => (hg ht).imp (fun hg' => callR_canon h hab (hR ht).1 (hR ht).2 hg' hvs)
         (fun hc' => callThruOK_canon h hab (hR ht).1 (hR ht).2 hlen hexA hvs hpost hc'),
-        ⟨hton.1, by sorry /- S3b: ThruArgsOK lifts (canon) -/⟩⟩, ?_,
+        ⟨hton.1, hthruA⟩⟩, ?_,
     fun x => callRes_lift h hab hlr hex hvs x⟩
   · obtain ⟨Ea, hEa, hl, hok, hmv, _⟩ := hargs i hi
     have hia : i < args.length := hlen ▸ hi
@@ -7314,17 +7408,6 @@ theorem canon_same (h : S.OK) {Γa Δa : Ctx} (hab : S.AbsOK Γa)
     · rw [hc] at hy; cases hy
     · rw [hc] at hy
       exact ⟨E, by rw [canon_frame Γa hyf]; exact hy, rfl, rfl, fun _ => rfl⟩
-
-/-- An effect on a root, with no views among the elements: a callee binding
-    that allows it reaches nothing of the frame it does not change. -/
-theorem allowed_canDo_false (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γa y = some Ey)
-    {e : Eff} (hcan : canDo Ey.mode e) : Allowed S e false y := by
-  rcases hcan with hm | ⟨b, hm, hle⟩
-  · exact allowed_own hab hy hm e _
-  · obtain ⟨_, hb⟩ := hab.2.1 y Ey b hy hm
-    refine Or.inr ⟨b, _, hb, fun k hk => ?_⟩
-    have h1 := Eff.kills_mono hle false k hk
-    cases b <;> cases k <;> cases Ey.ty.elem.holdsView <;> simp_all [Eff.kills]
 
 /-- AGORA-937: the substitution keeps a lifted borrow's path when no memory
     root of its path, and no name on it, is a region's index: the lift renames
