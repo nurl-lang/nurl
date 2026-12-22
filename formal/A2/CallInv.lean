@@ -128,7 +128,7 @@ theorem not_spine (h : CallH P Γ F x fn args m.nv) {k : Stmt} {r : Var} (hrlt :
       (Nat.lt_of_le_of_lt (Nat.le_trans (Nat.le_add_right m.nv 0) (Nat.le_add_right _ k')) hrlt)
 
 /-- The call's running scopes bind none that `letd` made. -/
-theorem spine_dbind (h : CallH P Γ F x fn args m.nv) {k : Stmt} :
+theorem spine_dbind (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {k : Stmt} :
     ∀ v ∈ (callStmt fn args m.nv x k).spine, ∀ E,
       (callS Γ F fn args m.nv x).canon (sigCtx fn) v = some E → E.dbind = false := by
   intro v hv E hE
@@ -136,7 +136,7 @@ theorem spine_dbind (h : CallH P Γ F x fn args m.nv) {k : Stmt} :
   | false => rfl
   | true =>
     exfalso
-    obtain ⟨hren, hvx, _⟩ := h.dbind_frame hE hd
+    obtain ⟨hren, hvx, _⟩ := h.dbind_frame hton hE hd
     rw [callStmt_spine, h.body_spine, List.append_nil] at hv
     rcases List.mem_cons.mp hv with rfl | hv
     · exact hvx rfl
@@ -186,7 +186,7 @@ theorem frz (h : CallH P Γ F x fn args m.nv) (_hi : MInv m Γ) {m1 : Mem}
     each slot a live binding of the frame reads is a live caller binding's,
     or an argument's value or what it lends (`BindParams.src`), and the
     frame's owned slots hold trees the caller's did (`BindParams.ownedBack`). -/
-theorem liveCaps (h : CallH P Γ F x fn args m.nv) (hM : MInv m Γ) {m1 : Mem}
+theorem liveCaps (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hM : MInv m Γ) {m1 : Mem}
     (hb : BindParams m fn.params args m.nv 0 m1) {w : Var} (hc : LiveCaps m Γ w) :
     LiveCaps (callMem m m1 fn x) ((callS Γ F fn args m.nv x).canon (sigCtx fn)) w := by
   have hargs : ∀ a ∈ args, ∃ E, Γ a = some E ∧ E.live = true := fun a ha => by
@@ -213,7 +213,7 @@ theorem liveCaps (h : CallH P Γ F x fn args m.nv) (hM : MInv m Γ) {m1 : Mem}
   · -- a slot of the caller's: a live caller binding (an `inout` argument
     -- or an untouched one)
     have hvlt : v < m.nv := hM.nvSt v (by rw [h0]; rfl)
-    rcases h.ctx_cases v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, _, rfl, _⟩ | ⟨k', t, _, rfl, _⟩ |
+    rcases h.ctx_cases hton v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, _, rfl, _⟩ | ⟨k', t, _, rfl, _⟩ |
         ⟨k', b', t, hk', rfl, _⟩ | ⟨_, _, hc'⟩ | ⟨hc', _⟩
     · have := hM.dom v; rw [h.fresh, h0] at this; cases this
     · have := vlt hvlt; omega
@@ -233,10 +233,10 @@ theorem liveCaps (h : CallH P Γ F x fn args m.nv) (hM : MInv m Γ) {m1 : Mem}
     · exact hg.1
     · exact hg.2 rfl
 
-theorem inv (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hi : Inv m Γ F (.letcall x f args k))
+theorem inv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} {k : Stmt} (hi : Inv m Γ F (.letcall x f args k))
     {m1 : Mem} (hb : BindParams m fn.params args m.nv 0 m1) :
     Inv (callMem m m1 fn x) ((callS Γ F fn args m.nv x).canon (sigCtx fn)) F (callStmt fn args m.nv x k) where
-  toMInv := h.minv hi.toMInv hb
+  toMInv := h.minv hton hi.toMInv hb
   catchOK := h.catchOK _ k
   cover := h.covers hi.toMInv hi.cover hb
   pinIn := by
@@ -245,17 +245,17 @@ theorem inv (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hi : Inv m �
           (wrapParams fn.params m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) :=
       resFrame_pinOK _ fn _ _
     rw [he]
-    exact pinOK_wrap (h.minv hi.toMInv hb).rootbLt (PinOK.of_spine_nil h.body_spine) h.body_spine _ _ _
-  dtorIn := DtorPinOK.of_spine_dbind h.spine_dbind
+    exact pinOK_wrap (h.minv hton hi.toMInv hb).rootbLt (PinOK.of_spine_nil h.body_spine) h.body_spine _ _ _
+  dtorIn := DtorPinOK.of_spine_dbind (h.spine_dbind hton)
   dtorOut v E hv hd hos hn _ d hdd hnm := by
     -- a caller binding: what it views in memory is bound in the caller
-    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hv hd
+    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hton hv hd
     rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
     have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
     obtain ⟨Er, hEr, _⟩ := h.postwf.dtor v E1 h1 hd hos hn1 d (Entry.clean_vdeps_sub hdd) hnm
     exact h.not_spine (h.post_lt hEr) (h.post_ne_x hEr)
   pinOut p E hp hrb hns r hr hrs := by
-    rcases h.ctx_cases p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+    rcases h.ctx_cases hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
         ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
     · exact absurd hrb (resMode_ne' fn)
     · exact absurd hrb (resMode_ne' fn)
@@ -297,7 +297,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hi : Inv m �
     · exact hlt _ (hi.nvS v (by simp [Stmt.vars, hk]))
   nvF v hv := Nat.lt_of_lt_of_le (hi.nvF v hv) (Nat.le_add_right _ _)
   anch p E hp hrb hns r hr := by
-    rcases h.ctx_cases p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+    rcases h.ctx_cases hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
         ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
     · exact absurd hrb (resMode_ne' fn)
     · exact absurd hrb (resMode_ne' fn)
@@ -332,7 +332,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hi : Inv m �
           · exact absurd hk (Nat.not_le.mpr hlt)
           · exact hra (inoutArgs_sub _ _ h.len _ hk)
         · exact hnk (by simp [Stmt.killVars, hk])
-      · rcases h.ctx_cases r.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
+      · rcases h.ctx_cases hton r.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
             ⟨k2, _, _, hk2, e, _⟩ | ⟨_, _, hc2⟩ | ⟨_, v, _, e⟩
         · exact absurd e hrx
         · exact absurd hlt (Nat.not_lt.mpr (by rw [e]; exact Nat.le_add_right _ _))
@@ -368,7 +368,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hi : Inv m �
     rcases List.mem_cons.mp hv with rfl | hv
     · exact ⟨_, h.canon_x _⟩
     rcases List.mem_cons.mp hv with rfl | hv
-    · rcases h.ctx_cases (m.nv + fn.params.length) with ⟨he, _⟩ | ⟨_, hc⟩ | _
+    · rcases h.ctx_cases hton (m.nv + fn.params.length) with ⟨he, _⟩ | ⟨_, hc⟩ | _
       · have := vlt h.xlt; have := veq he; omega
       · exact ⟨_, hc⟩
       · rw [show m.nv + fn.params.length = (callS Γ F fn args m.nv x).ρ fn.params.length from
@@ -384,7 +384,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hi : Inv m �
       rw [← hρ]
       show ∃ E, (callS Γ F fn args m.nv x).canon (sigCtx fn) ((callS Γ F fn args m.nv x).ρ k') = some E
       exact ⟨_, h.canon_sigR (sigCtx_of hk') (Nat.le_of_lt (lt_of_get hk'))⟩
-theorem keep (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} :
+theorem keep (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} {k : Stmt} :
     Keep Γ ((callS Γ F fn args m.nv x).canon (sigCtx fn)) (.letcall x f args k) (callStmt fn args m.nv x k) := by
   have hdt : DomTy Γ (callPost Γ fn args) := h.postdt
   have hspine : ∀ v, v ∈ (callStmt fn args m.nv x k).spine → v = x ∨ m.nv ≤ v := by
@@ -402,7 +402,7 @@ theorem keep (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} :
     · exact absurd (h.domlt v E hv) (Nat.not_lt.mpr hle)
   · have hvx : v ≠ x := fun e => by rw [e, h.fresh] at hv; cases hv
     have hvlt := h.domlt v E hv
-    rcases h.ctx_cases v with ⟨he, _⟩ | ⟨he, _⟩ | ⟨k', t, hk', he, _⟩ | ⟨k', t, hk', he, _⟩ |
+    rcases h.ctx_cases hton v with ⟨he, _⟩ | ⟨he, _⟩ | ⟨k', t, hk', he, _⟩ | ⟨k', t, hk', he, _⟩ |
         ⟨k', b, t, hk', rfl, hc⟩ | ⟨hy', _, hc⟩ | ⟨_, w, _, he⟩
     · exact absurd he hvx
     · rw [he] at hvlt; exact absurd hvlt (Nat.not_lt.mpr (Nat.le_add_right _ _))
@@ -428,7 +428,7 @@ theorem keep (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} :
     · rw [he] at hvlt; exact absurd hvlt (Nat.not_lt.mpr (Nat.le_add_right _ _))
   · have hins : ∀ w, w ∈ (callStmt fn args m.nv x k).spine → v ≠ w := fun w hw e => hs (e ▸ hw)
     rw [callStmt_spine] at hins
-    rcases h.ctx_cases v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ |
+    rcases h.ctx_cases hton v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ |
         ⟨k', b, t, hk', rfl, hc⟩ | ⟨hy', _, hc⟩ | ⟨hc, w, _, rfl⟩
     · exact absurd rfl (hins _ (List.mem_cons_self))
     · exact absurd rfl (hins _ (List.mem_cons_of_mem _ List.mem_cons_self))
@@ -444,7 +444,7 @@ theorem keep (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} :
     · rw [hc] at hv; cases hv
   · -- a binding `letd` made is a caller's, viewing no more than before the call
     intro v E' hv hd hos hn _
-    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hv hd
+    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hton hv hd
     rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
     have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
     obtain ⟨E0, h0, hd0, hos0, hn0, hs0⟩ := h.post_dkeep v E1 h1 hd hos hn1 (by simp)
@@ -584,7 +584,7 @@ theorem callH_of {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {x : Var} 
     kept := trivial
     keptLt := fun _ _ _ h => by cases h
     thru := fun ht => (hg (ThruFn.of_body hf ht)).imp_left (callR_nil_of_regions hi.noRegion)
-    thruOn := hton
+    thruCall := hton
     prog := hP
     fnok := hP fn (List.mem_of_getElem? hf)
     len := hlen
@@ -650,12 +650,12 @@ theorem callStmt_catchFrames {base : Nat} (h : CallH P Γ F x fn args base) (k :
 
 /-- The borrowed parameters of a call's frame: old ones, or the new `in`
     parameters. -/
-theorem CallH.rootb_cases {m : Mem} (h : CallH P Γ F x fn args m.nv) :
+theorem CallH.rootb_cases {m : Mem} (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) :
     ∀ p E, (callS Γ F fn args m.nv x).canon (sigCtx fn) p = some E → E.mode = .rootb →
       (p < m.nv ∧ Γ p = some E) ∨
       (∃ k' t, fn.params[k']? = some (PMode.inp, t) ∧ p = m.nv + 0 + k' ∧ E = callPe Γ fn.params args k') := by
   intro p E hp hrb
-  rcases h.ctx_cases p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+  rcases h.ctx_cases hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
       ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
   · exact absurd hrb (resMode_ne' fn)
   · exact absurd hrb (resMode_ne' fn)
@@ -675,7 +675,7 @@ theorem CallH.rootb_cases {m : Mem} (h : CallH P Γ F x fn args m.nv) :
     arguments' values or what they lend, clean for every anchor
     (`NamesFree.noMut`, `MInv.goodOf`), and the callee's body names nothing
     frozen (`callStmt_under`). -/
-theorem CallH.heldZ' (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hk : k.src = true)
+theorem CallH.heldZ' (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} {k : Stmt} (hk : k.src = true)
     (hi : Inv m Γ F (.letcall x f args k)) {m1 : Mem} (hb : BindParams m fn.params args m.nv 0 m1)
     {Z : Var → List Var}
     (hcaps : ∀ p E, Γ p = some E → E.mode = .rootb → ∀ w, Watch E (Z p) w → FrameCaps m (Z p) w)
@@ -693,7 +693,7 @@ theorem CallH.heldZ' (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hk 
   have hlt : ∀ a ∈ args, a < m.nv := fun a ha => by
     obtain ⟨E, hE, _⟩ := hargs a ha
     exact h.domlt a E hE
-  have hcases := h.rootb_cases
+  have hcases := h.rootb_cases hton
   refine
     { caps := fun p E hp hm w hW => ?_
       reach := fun p E hp hm v hv => ?_
@@ -779,14 +779,14 @@ theorem CallH.heldZ' (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hk 
       · exact Nat.lt_of_lt_of_le (hbd p E h0 hm v hv) (by simp [callMem])
       · omega
 
-theorem CallH.heldZ (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hk : k.src = true)
+theorem CallH.heldZ (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} {k : Stmt} (hk : k.src = true)
     (hi : Inv m Γ F (.letcall x f args k)) {m1 : Mem} (hb : BindParams m fn.params args m.nv 0 m1)
     {Z : Var → List Var} (hz : HeldZ m Γ Z (.letcall x f args k)) :
     HeldZ (callMem m m1 fn x) ((callS Γ F fn args m.nv x).canon (sigCtx fn))
       (fun p => if m.nv ≤ p then callZ Γ fn args m.nv else Z p) (callStmt fn args m.nv x k) := by
   have hreach : ∀ p E, Γ p = some E → E.mode = .rootb → ∀ v ∈ (Stmt.letcall x f args k).killVars, v ∉ Z p :=
     fun p E h0 hm v hv => hz.reach p E h0 hm v (by rw [Stmt.under_off (by simp [Stmt.spine])]; exact hv)
-  refine h.heldZ' hk hi hb hz.caps (fun p E h0 hm w hW a ha o V hs => ?_) (fun p E h0 hm v hv => ?_) hz.bound
+  refine h.heldZ' hton hk hi hb hz.caps (fun p E h0 hm w hW a ha o V hs => ?_) (fun p E h0 hm v hv => ?_) hz.bound
   · exact hz.caps p E h0 hm w hW a o V (hreach p E h0 hm a (by simp [Stmt.killVars, ha])) hs
   · refine hreach p E h0 hm v ?_
     rcases hv with rfl | hio | hv
@@ -806,8 +806,11 @@ theorem callCase {P : Prog} (hP : ProgOK P) : CallCase P := by
     have hc' : CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args) :=
       ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩
     have h := callH_of hP hf hx hxF hc' hnrp hi
-    refine ⟨_, h.typed (StmtT.ctxRel hP) hk hkT hpx, h.inv hi hb, Nat.le_add_right _ _, h.keep, h.frz hi.toMInv hb,
-      _, h.heldZ hk hi hb hz, fun p E hp _ => by simp [Nat.not_le.mpr (h.domlt p E hp)], ?_⟩
+    -- AGORA-1316 (stage 3b): a call that hands owners to `thru` parameters
+    by_cases hton : fn.thruOn = []
+    case neg => exact (by sorry /- S3b: a call that reaches a `thru` parameter -/)
+    refine ⟨_, h.typed hton (StmtT.ctxRel hP) hk hkT hpx, (h.inv hton) hi hb, Nat.le_add_right _ _, (h.keep hton), h.frz hi.toMInv hb,
+      _, h.heldZ hton hk hi hb hz, fun p E hp _ => by simp [Nat.not_le.mpr (h.domlt p E hp)], ?_⟩
     -- (AGORA-1274) the result binding is the callee's result type (`callX`)
     simp only [callStmt, CallTy]
     intro _ fn' hf'
@@ -822,7 +825,7 @@ theorem CallH.widen {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {fn : Fn} {ba
     (hxG : x ∉ G) : CallH P Γ (F ++ G) x fn [] base :=
   { h with
     arg := fun i hi => absurd hi (by simp [hp])
-    thruOn := Fn.thruOn_nil (by simp [hp])
+    thruCall := ThruCallOK.nil (Fn.thruOn_nil (by simp [hp]))
     xF := fun hm => by
       rcases List.mem_append.mp hm with hm | hm
       · exact h.xF hm
@@ -850,16 +853,17 @@ theorem recCase {P : Prog} (hP : ProgOK P) : RecCase P := by
     have hi' : Inv m Γ F (.letcall x f [] k) :=
       hi.respine rfl (fun v hv => by simpa [Stmt.vars] using hv) trivial trivial trivial
     have h := callH_of hP hf hx hxF hc' (NoRepl.nil _) hi'
+    have hton : fn.thruOn = [] := Fn.thruOn_nil (by simp [hp])
     have hb : BindParams m fn.params [] m.nv 0 m := by rw [hp]; exact BindParams.nil
-    have hI := h.inv hi' hb
-    have hkeep := h.keep (f := f) (k := k)
+    have hI := (h.inv hton) hi' hb
+    have hkeep := h.keep (f := f) (k := k) hton
     have hpost : callPost Γ fn [] = Γ := by unfold callPost; rw [hp]; simp [mutNames, argNames]; rfl
     -- what the frame returns to
     let m0 := m.set x ⟨fn.resOwn, none⟩
     let G := (List.range m0.nv).filter (· ≠ x)
     have h' := h.widen hp G (fun v hv => (List.mem_range.mp (List.mem_filter.mp hv).1))
       (fun hm => by simp [G] at hm)
-    have hIn := h'.typedIn (ξ := .none) (StmtT.ctxRel hP)
+    have hIn := h'.typedIn hton (ξ := .none) (StmtT.ctxRel hP)
     rw [hpost] at hIn hkT
     have hxlt : x < m.nv := h.xlt
     have hrne : x ≠ m.nv + fn.params.length := fun e => by have := vlt hxlt; have := veq e; omega
@@ -927,7 +931,7 @@ theorem recCase {P : Prog} (hP : ProgOK P) : RecCase P := by
     have hDS : DStay ((callS Γ F fn [] m.nv x).canon (sigCtx fn)) (setE Γ x (callRes Γ fn []))
         (callIn fn [] m.nv x).spine := by
       intro v Ev hv hd hos _
-      obtain ⟨_, hvx, E1, h1, rfl⟩ := h.dbind_frame hv hd
+      obtain ⟨_, hvx, E1, h1, rfl⟩ := h.dbind_frame hton hv hd
       rw [hpost] at h1
       exact ⟨E1, by simp [setE, upd_ne _ _ hvx, h1], by rwa [Entry.clean_dbind] at hd,
         by rwa [clean_mode] at hos⟩
@@ -936,7 +940,7 @@ theorem recCase {P : Prog} (hP : ProgOK P) : RecCase P := by
     have hrbF : ∀ p E, (callS Γ F fn [] m.nv x).canon (sigCtx fn) p = some E → E.mode = .rootb →
         p < m.nv ∧ Γ p = some E := by
       intro p E hp' hrb
-      rcases h.rootb_cases p E hp' hrb with h0 | ⟨k', t, hk', -, -⟩
+      rcases h.rootb_cases hton p E hp' hrb with h0 | ⟨k', t, hk', -, -⟩
       · exact h0
       · rw [hp] at hk'; simp at hk'
     have hbody : (fn.body.rename (callRen fn.params [] m.nv)).spine = [] := h.body_spine

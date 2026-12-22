@@ -409,7 +409,7 @@ theorem canon_plain_sv {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args
 /-- **Nothing depends on the kept view** in the kept call's context: the
     callee's bindings depend on nothing at the ghost's index, and the frame
     on no image of it. -/
-theorem kept_noRef {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base (some (j, u, sv))) :
+theorem kept_noRef {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base (some (j, u, sv))) (hton : fn.thruOn = []) :
     ∀ w E', (callS Γ F fn args base x (some (j, u, sv))).canon (sigOf fn (some (j, u, sv))) w = some E' →
       sv ∉ roots E'.vdeps := by
   have hK := h.sOK
@@ -431,7 +431,7 @@ theorem kept_noRef {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args bas
       have : j = keepIdx fn j := hdr
       unfold keepIdx at this; omega
     · exact absurd hdr (Nat.ne_of_lt (sigCtx_root_lt hs j (hsub hd)))
-  have := RSetup.canon_noRef hK h.sigOf_abs hb hr hno
+  have := RSetup.canon_noRef hK (h.sigOf_abs hton) hb hr hno
   rwa [show (callS Γ F fn args base x (some (j, u, sv))).ρ (keepIdx fn j) = sv from
     keptRen_ghost fn args base j u sv] at this
 
@@ -547,6 +547,9 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
     have hc' : CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args) :=
       ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩
     have h0 := callH_of hP hf hx hxF hc' hnrp hi
+    -- AGORA-1316 (stage 3b): a kept call that hands owners to `thru` parameters
+    by_cases hton : fn.thruOn = []
+    case neg => exact (by sorry /- S3b: a kept call that reaches a `thru` parameter -/)
     obtain ⟨fnk, hfk, hro, hrd, hu, hjk, hpj, hsv, hsvF, hsvx, hsva, hno⟩ := hK
     rw [hf] at hfk; cases hfk
     have hsvlt : sv < m.nv := hi.nvSt sv (by rw [← hi.dom, hsv]; rfl)
@@ -554,7 +557,7 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
       { h0 with
         kept := ⟨hjk, hpj, hsv, hsvF, hsvx, hsva, hno⟩
         keptLt := fun _ _ _ he => by cases he; exact hsvlt }
-    have hT := h.typedK (StmtT.ctxRel hP) hu hro hrd hk hkT hpx
+    have hT := (h.typedK hton) (StmtT.ctxRel hP) hu hro hrd hk hkT hpx
     rw [h.canon_kept hu] at hT
     -- the plain call's context at the kept view and at the parameter's slot
     obtain ⟨G0, hG0, hG0m, hG0t⟩ := h.canon_plain_sv
@@ -569,7 +572,7 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
     have hbsv : m.nv + j ≠ sv := fun e => by rw [← e] at hsvlt; have := vlt hsvlt; omega
     have hno0 : ∀ v Ev, (callS Γ F fn args m.nv x).canon (sigCtx fn) v = some Ev → v ≠ sv →
         sv ∉ roots Ev.vdeps := fun v Ev hv hvs =>
-      h.kept_noRef v Ev (by rw [h.canon_kept_ne hvs]; exact hv)
+      (h.kept_noRef hton) v Ev (by rw [h.canon_kept_ne hvs]; exact hv)
     -- the kept view's slot, as the call leaves it
     have hsva' : ∀ (k' : Nat) (t : Ty), fn.params[k']? = some (PMode.sink, t) → args.getD k' 0 ≠ sv := by
       intro k' t hk' he
@@ -584,7 +587,7 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
     rw [CallH.get_of hpj] at hok
     have hEam : Ea.mode.ownSlot = true := by rw [hok.2.1]; rfl
     have hown := h0.own_back hi.toMInv hb
-    have hI := (h0.inv hi hb).reView hG0 hG0m hG0t hb0 hbm hbsv hno0 hsl' hslk
+    have hI := (h0.inv hton hi hb).reView hG0 hG0m hG0t hb0 hbm hbsv hno0 hsl' hslk
       (fun T hT => hi.held sv _ sl T hsv rfl hsl hT)
       (fun o v hs i hp => by
         have hs0 : m.st sv = some ⟨o, some v⟩ := by rw [← hst']; exact hs
@@ -593,9 +596,9 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
         obtain ⟨r', hr'⟩ := hown r T hT
         exact hpf r' T hr')
     refine ⟨_, hT, hI, Nat.le_add_right _ _,
-      h0.keep.reView hG0 (by simp [ghostE, hG0m]) (by simp [ghostE, hG0t]) (by rw [hG0m]; simp) rfl,
+      (h0.keep hton).reView hG0 (by simp [ghostE, hG0m]) (by simp [ghostE, hG0t]) (by rw [hG0m]; simp) rfl,
       h0.frz hi.toMInv hb, _,
-      (h0.heldZ hk hi hb hz).of_rootb (fun p E hp hm => by
+      (h0.heldZ hton hk hi hb hz).of_rootb (fun p E hp hm => by
         rcases setE_get hp with ⟨rfl, rfl⟩ | ⟨_, hp0⟩
         · simp [ghostE] at hm
         · exact hp0),

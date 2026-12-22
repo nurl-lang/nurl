@@ -356,7 +356,7 @@ theorem callPostR_eq : callPost (fun _ => none) gR [] = fun _ => none := by
 theorem callR_ok : CallT PR (fun _ => none) [] 0 [] intE (fun _ => none) :=
   ⟨gR, rfl, rfl, fun i hi => by simp [gR] at hi, fun d hd => by simp [mutNames, argNames] at hd,
     CallDtorSafe.of_none (fun v E hE => by cases hE) _ _, callResR_eq.symm, callPostR_eq.symm,
-    fun h => absurd h gR_not_thru, rfl⟩
+    fun h => absurd h gR_not_thru, ThruCallOK.nil rfl⟩
 
 /-- The caller: `: i r ( g )`, `r` is 0. -/
 def mainR : Stmt := .letcall 0 0 [] .skip

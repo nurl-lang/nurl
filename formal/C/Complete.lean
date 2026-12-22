@@ -181,6 +181,22 @@ theorem Completes.fn_at {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f 
       rw [h1] at hg1; rw [h2] at hg2; cases hg1; cases hg2; exact hsig
     · have := hc.keep f hA; rw [h1, h2] at this; cases this; rfl
 
+/-- What a call asks of a callee's `thru` parameters reads its signature
+    only. -/
+theorem ThruCallOK.sig {f f' : Fn} (hs : SameSig f f') {Γ : Ctx} {F : List Var} {args : List Var}
+    (h : ThruCallOK Γ F f args) : ThruCallOK Γ F f' args := by
+  have hsig : f.sig = f'.sig := hs
+  have hth : f.thru = f'.thru := by have := congrArg Fn.thru hsig; simpa [Fn.sig] using this
+  have hpar : f.params = f'.params := hs.params
+  have ho : f.outHolds = f'.outHolds := by have := congrArg Fn.outHolds hsig; simpa [Fn.sig] using this
+  refine ⟨fun hne => ?_, fun q hq => ?_⟩
+  · obtain ⟨h1, h2⟩ := h.1 (by rw [hs.thruOn]; exact hne)
+    refine ⟨fun r hr => ?_, fun o ho' => ?_⟩
+    · rw [← hpar]; exact h1 r (by rw [hth]; exact hr)
+    · rw [← hth]; exact h2 o (by rw [ho]; exact ho')
+  · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne, hpost⟩ := h.2 q (by rw [hs.thruOn]; exact hq)
+    exact ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne, by rw [callPost_sig hs]; exact hpost⟩
+
 /-- A call typed over `P` is typed over a completion. -/
 theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
     {f : Nat} {args : List Var} {E : Entry} {Γ' : Ctx} :
@@ -190,7 +206,7 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   obtain ⟨fn', hf', hs, hsc⟩ := hc.fn_at hf
   refine ⟨fn', hf', ?_⟩
   rw [← hs.params, callRes_sig hs, callPost_sig hs]
-  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, hs.thruOn.symm.trans hton⟩
+  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, ThruCallOK.sig hs hton⟩
   rcases hthru (ThruFn.uncomplete hc ht) with hr | hk
   · exact Or.inl hr
   · exact Or.inr (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg) hk)

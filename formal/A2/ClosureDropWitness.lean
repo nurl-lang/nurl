@@ -268,7 +268,7 @@ theorem glue_body : ∃ Δ, StmtT Pc ξ (sigCtx glue) [] glue.body Δ ∧
     rw [hSd.kill_eq]
     refine ⟨glue, rfl, rfl, fun i hi => ?_, fun d hd => (by rw [hmn] at hd; cases hd),
       CallDtorSafe.of_none (fun v E h => ⟨(hS v E h).2.1, (hS v E h).2.2⟩) _ _, hres.symm, hpost.symm,
-      fun ht => absurd ht glue_not_thru, rfl⟩
+      fun ht => absurd ht glue_not_thru, ThruCallOK.nil rfl⟩
     have hi0 : i = 0 := by simpa [glue] using hi
     subst hi0
     refine ⟨ECD, h0, rfl, ⟨rfl, rfl, rfl⟩, fun _ => ⟨by simp, ?_, fun _ => ?_, fun b hb => by simp [glue] at hb,
@@ -652,7 +652,7 @@ theorem glue_body2 : ∃ Δ, StmtT Pd ξ (sigCtx glueD) [] glueD.body Δ ∧
     rw [hSd.kill_eq]
     refine ⟨glueD, rfl, rfl, fun i hi => ?_, fun d hd => (by rw [hmn] at hd; cases hd),
       CallDtorSafe.of_none (fun v E h => ⟨(hS v E h).2.1, (hS v E h).2.2⟩) _ _, hres.symm, hpost.symm,
-      fun ht => absurd ht glue_not_thru2, rfl⟩
+      fun ht => absurd ht glue_not_thru2, ThruCallOK.nil rfl⟩
     have hi0 : i = 0 := by simpa [glueD] using hi
     subst hi0
     refine ⟨ECD2, h0, rfl, ⟨rfl, rfl, rfl⟩, fun _ => ⟨by simp, ?_, fun _ => ?_, fun b hb => by simp [glueD] at hb,
@@ -787,7 +787,7 @@ theorem callT_lent {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {sig : Fn} {c
     simp [mutNames, argNames, nameDeps, argE, hc, hn]
   have hpost : callPost Γ sig [c] = Γ := by
     simp [callPost, hps, callPostAux, hmut, killNames]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun h => absurd h hnt, hton⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun h => absurd h hnt, ThruCallOK.nil hton⟩
   · have hi' : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi'
     refine ⟨Ec, by simpa using hc, hl, ?_, fun h => ?_, fun h => ?_⟩

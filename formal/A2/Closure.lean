@@ -879,7 +879,7 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
     (hc : CallT P Γ F f args E Γ1) {fn : Fn} (hf : P[f]? = some fn)
     -- (a call through a package: its receiver is a closure, so route U's
     -- `CallThruOK` is not the call's premise)
-    (hrecv : ∃ a ∈ args, ∃ ms q, (argE Γ a).ty.undtor = .fn ms q) :
+    (hrecv : ∃ a ∈ args, ∃ ms q, (argE Γ a).ty.undtor = .fn ms q) (hton0 : fn.thruOn = []) :
     CallT P (cleanC Γ) F f args (callRes (cleanC Γ) fn args) (callPost (cleanC Γ) fn args) := by
   obtain ⟨fn', hf', hlen, hargs, hnf, hds, _, _, hg, hton⟩ := hc
   rw [hf] at hf'; cases hf'
@@ -887,7 +887,7 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
     fun ht => (hg ht).imp callR_clean_regions
       (fun hc => absurd hc fun hc => by
         obtain ⟨a, ha, ms, q, h⟩ := hrecv
-        exact hc.2.1 a ha ms q h), hton⟩
+        exact hc.2.1 a ha ms q h), ThruCallOK.nil hton0⟩
   rotate_left
   · simp only [argE_clean, clean_mode, clean_ty]
     obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh, hpinR⟩ := hnf d (mutNames_clean Γ args hd)
@@ -2602,7 +2602,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
       (((CallT.thru hcT0 hi.noRegion hσ (hthr ht).1)).resolve_right
         -- (route U's `CallThruOK` takes no closure argument, and the receiver is one)
         (fun hc => hc.2.1 c List.mem_cons_self _ _ (by rw [hae]; exact htc)))
-  refine ⟨hie, hZ, fn, hf, ?_, fun i hil => ?_, ?_, ?_, rfl, rfl, fun ht => Or.inl (callR_regions_of_nil (hthru ht)), hton⟩
+  refine ⟨hie, hZ, fn, hf, ?_, fun i hil => ?_, ?_, ?_, rfl, rfl, fun ht => Or.inl (callR_regions_of_nil (hthru ht)), ThruCallOK.nil hton⟩
   · simp [hplen]; omega
   rotate_left
   · -- what the opened call's closures may change is changed by it
@@ -3006,9 +3006,12 @@ theorem cloProgress {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x 
   have hlc := callT_recv_live hcT hc
   obtain ⟨o, fs, te, env, cs, hslot⟩ := pkg_slot hi.toMInv hc hlc htc
   obtain ⟨f, fn, hfs, hf, hps, _, _, _, _, _, hnt, hton⟩ := pkg_code hcd hslot hj hσ hhd
+  -- AGORA-1316 (stage 3b): an interface with `thru` parameters
+  by_cases hsg : sig.thruOn = []
+  case neg => exact (by sorry /- S3b: a closure call of an interface with a `thru` parameter -/)
   have hnint : Ec.ty ≠ .int := fun h => by rw [h] at htc; cases htc
   have hcc : cleanC Γ c = some Ec := by rw [cleanC_of hc, clean_id (Or.inl hnint) hlc]
-  obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩) hnz
+  obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩ hsg) hnz
     hi.clean cleanC_clean hslot hf hps hnt hton
   have hxlt : x < m.nv := hi.nvS x (by simp [Stmt.vars])
   have hxe : x ≠ m.nv := fun e => by have := vlt hxlt; have := veq e; omega
@@ -3080,7 +3083,10 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hic := hi.clean
     have hcc : cleanC Γ c = some Ec := by rw [cleanC_of hc, clean_id (Or.inl hnint) hlc]
     have hxc : cleanC Γ x = none := cleanC_none.mpr hx
-    obtain ⟨hie, hZ, hcT'⟩ := open_pkg hP hxc hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩) hnzs hic
+    -- AGORA-1316 (stage 3b): an interface with `thru` parameters
+    by_cases hsg : sig.thruOn = []
+    case neg => exact (by sorry /- S3b: a closure call of an interface with a `thru` parameter -/)
+    obtain ⟨hie, hZ, hcT'⟩ := open_pkg hP hxc hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩ hsg) hnzs hic
       cleanC_clean hslot hf hps0 hnt hton
     let Ee := envE c Ec te cs
     let Γe := setE (cleanC Γ) m.nv Ee
@@ -3217,7 +3223,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
       · obtain ⟨Ev, hEv, _⟩ := hcap ci hci
         exact Nat.lt_irrefl _ (e ▸ hlt _ _ hEv)
     have h := callH_of hP hf hxe' hxF' hcT' hnrE hIe
-    have hI := h.inv hIe hb
+    have hI := (h.inv hton) hIe hb
     -- the environment's binding, where the call leaves it
     have hρ : ∀ v, callRen fn.params (m.nv :: zs ++ cs.map (·.1)) (envMem m env).nv v ≠ m.nv := by
       intro v hv
@@ -3318,7 +3324,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
             simp only [List.mem_cons] at hv; simp only [Stmt.killVars]; grind))
         hx1 (fun _ _ => recvRes_roots hi.wf hdm hc hlc hnint hE))
     -- the residual, typed
-    have hIn := h.typedIn (ξ := .none) (StmtT.ctxRel hP)
+    have hIn := h.typedIn (ξ := .none) hton (StmtT.ctxRel hP)
     have hrbT := StmtT.rbind (P := P) (ξ := .none) hΓ'e rfl rfl
       (fun d hd hb => Or.inl (List.mem_append_right _ (hZ d hd hb))) hFe' hIn
       (fun d hd hb => by
@@ -3483,13 +3489,13 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
       · simp [Z1, hpe] at hv
       · simp only [Z1, hpe, ↓reduceIte] at hv
         exact Nat.lt_succ_of_lt (hz.bound p E (hrbe p E hp hm hpe) hm v hv)
-    have hZc := h.heldZ' hk hIe hb hcapsE hA0 hkvE hbdE
+    have hZc := h.heldZ' hton hk hIe hb hcapsE hA0 hkvE hbdE
     have hZs := hZc.frozenRbind (H0 := H0) (e := m.nv)
       (by show (if (envMem m env).nv ≤ m.nv then _ else Z1 m.nv) = []
           rw [if_neg (by simp [envMem])]; simp [Z1])
       (fun h' => by have := hcin _ h'; omega)
       (fun p E hp hm hpb hpz => by
-        rcases h.rootb_cases p E hp hm with ⟨hpl, h0⟩ | ⟨k', t, hk', rfl, _⟩
+        rcases (h.rootb_cases hton) p E hp hm with ⟨hpl, h0⟩ | ⟨k', t, hk', rfl, _⟩
         · have hpl' : ¬ (envMem m env).nv ≤ p := Nat.not_le.mpr hpl
           simp only [hpl', ↓reduceIte] at hpz
           by_cases hpe : p = m.nv
@@ -3500,7 +3506,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
           rw [callIn_spine]
           exact List.mem_cons_of_mem _ (List.mem_append_left _
             (mem_wrapSpine_of (base := (envMem m env).nv) (i := 0) hk' (fun b h => by cases h))))
-    have hkeep := h.keep (f := f) (k := k)
+    have hkeep := h.keep (f := f) hton (k := k)
     refine ⟨_, hT, ?_, by show m.nv ≤ m.nv + 1 + fn.nvars; omega,
       ⟨fun v E hv _ => ?_, fun v E' hv hvs => ?_, ?_⟩, fun v hv => ?_, _, hZs, fun p E hp _ => by
         have hpl := hlt p E hp
@@ -3531,7 +3537,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
               anch := fun p Ep hp hm hs => by
                 have hs' : p ≠ m.nv ∧ p ∉ (callStmt fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x k).spine := by
                   refine ⟨fun e => hs ((hssp p).mpr (Or.inl e)), fun h' => hs ((hssp p).mpr (Or.inr h'))⟩
-                rcases h.ctx_cases p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+                rcases (h.ctx_cases hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
                     ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
                 · exact absurd hm (resMode_ne' fn)
                 · exact absurd hm (resMode_ne' fn)
@@ -3596,7 +3602,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                       · obtain ⟨i, b, t, hpi, hai⟩ := inoutArgs_pos _ _ hal _ h2
                         exact hnio i b t hpi hai
                     · exact hrk h1
-                  · rcases h.ctx_cases d.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
+                  · rcases (h.ctx_cases hton) d.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
                         ⟨k2, b2, t2, hk2, e, _⟩ | ⟨_, _, hc2⟩ | ⟨_, v, _, e⟩
                     · exact absurd e hrx
                     · exact absurd hrlt (Nat.not_lt.mpr (by rw [e]; show m.nv ≤ m.nv + 1 + _; omega))
@@ -3638,7 +3644,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                 rcases (hssp r).mp hrs with hre | hrc
                 · -- the package's environment is bound after anything a borrowed
                   -- parameter outside the call depends on
-                  rcases h.ctx_cases p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+                  rcases (h.ctx_cases hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
                       ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;>
                       (try cases hp)
                   · exact absurd hm (resMode_ne' fn)
@@ -3685,7 +3691,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                   fun h' => hvs ((hssp v).mpr (Or.inr h'))
                 rcases (hssp d.root).mp hrs with hre | hrc
                 · -- the environment is younger than all a caller binding views
-                  obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hv hd
+                  obtain ⟨_, _, E1, h1, rfl⟩ := (h.dbind_frame hton) hv hd
                   rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
                   have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
                   obtain ⟨E0, h0, hd0, hos0, hn0, hs0⟩ := h.post_dkeep v E1 h1 hd hos hn1 (by simp)
@@ -3701,12 +3707,12 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                 · cases hd : E.dbind with
                   | false => rfl
                   | true =>
-                    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hE hd
+                    obtain ⟨_, _, E1, h1, rfl⟩ := (h.dbind_frame hton) hE hd
                     rw [Entry.clean_dbind] at hd
                     obtain ⟨E0, h0, hd0⟩ := h.post_dbind h1 hd
                     rw [hEe] at h0; cases h0
                     exact absurd hd0 (by simp [Ee, envE])
-                · exact h.spine_dbind v hv' E hE }
+                · exact (h.spine_dbind hton) v hv' E hE }
     · have hve : v ≠ m.nv := fun e => by rw [e, hΓe0] at hv; cases hv
       have hv' : Γe v = some E.clean := by simp only [Γe, setE, upd_ne _ _ hve]; exact cleanC_of hv
       obtain ⟨hns, E', h', hm', ht', hrb'⟩ := hkeep.1 v E.clean hv' (by simp [Stmt.spine])
@@ -3723,7 +3729,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     · -- a binding `letd` made is the caller's, viewing no more than before
       intro v E' hv hd hos hn hvs
       have hve : v ≠ m.nv := fun e => hvs ((hssp v).mpr (Or.inl e))
-      obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hv hd
+      obtain ⟨_, _, E1, h1, rfl⟩ := (h.dbind_frame hton) hv hd
       rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
       have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
       obtain ⟨E0, h0, hd0, hos0, hn0, hs0⟩ := h.post_dkeep v E1 h1 hd hos hn1 (by simp)

@@ -257,7 +257,7 @@ theorem held_not_thru : ¬ ThruFn P 0 := by
 /-- The call: `a` is handed over `sink`. -/
 theorem call_ok : CallT P K4 [] 0 [0] Eb (callPost K4 (heldFn .int) [0]) := by
   refine ⟨heldFn .int, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => (K4_noRootb v E hE).2) _ _,
-    callRes_eq.symm, rfl, fun h => absurd h held_not_thru, rfl⟩
+    callRes_eq.symm, rfl, fun h => absurd h held_not_thru, ThruCallOK.nil rfl⟩
   · intro i hi
     rcases i with _ | i
     · refine ⟨Ea .int, by simp [K4, K2, K1, setE, upd], rfl, ⟨rfl, rfl, rfl⟩, fun _ => ?_,
