@@ -243,6 +243,12 @@ $ `src/kernels.nu`
         = cases + cases 3
         = di + di 1
     }
+    // the longest rows the block kernel takes, and the first it does not,
+    // sixteen at once, every score the same: one digit counts a whole warp's
+    // keys
+    ? ( one kit - * QSA_SEL_MAX 4 20 16 4 512 1 0 ) {} { = fails + fails 1 }
+    ? ( one kit * QSA_SEL_MAX 4 16 4 512 1 0 ) {} { = fails + fails 1 }
+    = cases + cases 2
     ( nurl_print `selections: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the rule` )
     // decode-shaped (one position) and prefill-shaped launches, kp 4
     : ( Vec i ) ps ( vec_new [i] ) ( vec_push [i] ps 16384 ) ( vec_push [i] ps 65536 ) ( vec_push [i] ps 262144 )

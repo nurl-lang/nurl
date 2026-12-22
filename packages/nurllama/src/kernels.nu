@@ -6926,9 +6926,11 @@ if (most > topkb && k0 < most) {
     ( string_push_char o 10 )
 }
 
-// The longest row the block selection counts: a warp's keys by their part of
-// the range in 16 bits, eight warps a block (__lk_qsa_sel_body).
-: i QSA_SEL_MAX 524280
+// The longest row the block selection counts (__lk_qsa_sel_body): a warp's
+// keys by their part of the range in 16 bits. Of 256 threads each reads every
+// 256th group of four, so 511 groups a thread, 65 408 keys a warp: one group
+// more and a warp of equal keys counts 0, and one in the part above.
+: i QSA_SEL_MAX 523264
 
 // QSA's selection: for position b the keys it attends, as a row of
 // `lmax + 1` floats in `idx` — idx[0] the count, 0 when the position is
