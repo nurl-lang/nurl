@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.4] — unreleased
+
+Requires NURL 0.106.0.
+
+### Added
+
+- `gguf_dequant_bytes gt src` (AGORA-1467): blocks a caller has at hand —
+  rows gathered out of a tensor's bytes — to f32, in one call. The decoder
+  is the one `gguf_dequant_range` uses.
+
 ## [0.7.3] — 2026-12-22
 
 Requires NURL 0.106.0 (`PFILE_READ_DIRECT`, `file_map_stat`).

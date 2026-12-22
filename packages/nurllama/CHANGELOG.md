@@ -2,6 +2,41 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.45.3] — unreleased
+
+Requires gguf 0.7.4, and NURL 0.106.0 for the disk's part of it.
+
+### Changed
+
+- **The PLE rows of a Qwen4 prompt no longer hold it up** (AGORA-1467). A
+  position reads 16 rows of 136 bytes anywhere in a 21 GB table that stays
+  in the file. They were dequantised one by one on the thread that launches
+  the kernels, 14 ms a chunk of 512 positions, and each brought 64 KiB from
+  the disk. Now a thread of its own hashes, asks for and gathers a prompt's
+  rows ahead of it (at most 256 MiB of them), they go up as the file has
+  them, and the device dequantises them; a row brings its own page and
+  nothing around it.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts, over
+HTTP, real text, 256 tokens; median of three [min … max], the texts
+identical. The first 64k and 128k prompt each follow a growth of the
+context, which empties the expert cache: theirs is the most of the disk
+column.
+
+| prompt | | 0.45.2 | 0.45.3 |
+|---|---|---|---|
+| 2k | time to first token, s | 2.45 [2.41 … 3.00] | 2.13 [2.11 … 2.71] |
+| | decode, tok/s | 71.2 [63.9 … 74.4] | 72.9 [64.7 … 75.5] |
+| | read from disk, MB | 831 [794 … 1699] | 515 [449 … 1364] |
+| 64k | time to first token, s | 45.4 [43.9 … 49.4] | 38.2 [34.3 … 41.7] |
+| | decode, tok/s | 69.1 [67.6 … 75.5] | 72.5 [68.6 … 75.2] |
+| | read from disk, MB | 8648 [8041 … 27205] | 1684 [1293 … 18941] |
+| 128k | time to first token, s | 91.4 [84.2 … 104.7] | 70.1 [69.0 … 84.9] |
+| | decode, tok/s | 65.2 [63.4 … 67.2] | 67.2 [66.3 … 68.0] |
+| | read from disk, MB | 22424 [18586 … 34569] | 2258 [1583 … 17859] |
+
 ## [0.45.2] — 2026-12-22
 
 ### Changed

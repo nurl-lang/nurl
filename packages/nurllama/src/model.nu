@@ -79,6 +79,7 @@ $ `kernels.nu`
 $ `gemm8.nu`
 $ `fattn_tc.nu`
 $ `experts.nu`
+$ `ple.nu`
 $ `tokenizer.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/thread.nu`
@@ -625,10 +626,10 @@ $ `stdlib/core/slice.nu`
     // (qraw), pooled a block of qkp (qpool), and past qtopk tokens a position
     // attends only its best qtopk / qkp blocks and its incomplete tail. A
     // softmax-routed MoE with a sigmoid-gated shared expert on every layer.
-    // PLE on layer ple_L: an n-gram hash (the token and its ple_ng − 1
-    // predecessors, ple_hpg heads a gram) picks rows of a table kept on the
+    // PLE on layer ple_L: an n-gram hash (ple.nu: the token and its ng − 1
+    // predecessors, hpg heads a gram) picks rows of a table kept on the
     // host (ple_tab), projected to a key a stream and a value, gating the
-    // value into the streams, through a causal conv dilated by ple_ng.
+    // value into the streams, through a causal conv dilated by ng.
     b q4
     i xw
     i hc
@@ -651,14 +652,9 @@ $ `stdlib/core/slice.nu`
     ( Vec GkBuf ) qraw
     ( Vec GkBuf ) qpool
     i ple_L
-    i ple_ng
-    i ple_hpg
     i ple_hd
     i ple_ck
-    i ple_eos
-    ( Vec i ) ple_mul
-    ( Vec i ) ple_off
-    ( Vec i ) ple_vs
+    PleHash ple
     i ple_tab
     LmW ple_key
     LmW ple_val
@@ -666,10 +662,12 @@ $ `stdlib/core/slice.nu`
     GkBuf ple_nq
     GkBuf ple_nc
     GkBuf ple_cw
-    GkBuf ple_st  // (ple_ck − 1) · ple_ng rows of hc · n_embd: the conv's history
+    GkBuf ple_st  // (ple_ck − 1) · ng rows of hc · n_embd: the conv's history
     GkBuf ple_snap
     GkBuf ple_slots
     GkBuf ple_emb  // LM_CHUNK × ple_nh · ple_hd: the gathered rows (on the PLE layer's device)
+    GkBuf ple_raw  // … as the file has them, for lk_embd_dequant (none: the host dequantises)
+    PleReader ple_rd  // a layer-major prefill's, read ahead
     ( Vec i ) seq_tok  // the sequence's tokens so far (the hash reads a token's predecessors)
     ( Vec i ) snap_tok  // seq_tok as it was at snap_pos (llm_snap_save)
     LmQ4S q4s
@@ -874,9 +872,9 @@ $ `stdlib/core/slice.nu`
         ( vec_new [LmDev] ) 0 ( vec_new [i] ) 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) 0 ( gk_buf_none GK_F32 )
         F 0 0 0 ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) ( vec_new [LmW] ) 0 ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
-        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 0 0 -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) -1 ( __lm_w_none ) ( __lm_w_none )
+        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 ( ple_hash0 ) -1 ( __lm_w_none ) ( __lm_w_none )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 } )
 }
@@ -3041,34 +3039,36 @@ $ `stdlib/core/slice.nu`
         // PLE (one layer at most, as llama.cpp reads it)
         = . m ple_L ( __lm_kv_at gg arch `ple.layers` 0 -1 )
         ? >= . m ple_L 0 {
-            = . m ple_ng ( __lm_kv_i gg arch `ple.ngram_size` 0 )
-            = . m ple_hpg ( __lm_kv_i gg arch `ple.heads_per_ngram` 0 )
+            : ~ PleHash hh ( ple_hash0 )
+            = . hh ng ( __lm_kv_i gg arch `ple.ngram_size` 0 )
+            = . hh hpg ( __lm_kv_i gg arch `ple.heads_per_ngram` 0 )
             = . m ple_ck ( __lm_kv_i gg arch `ple.conv_kernel` 0 )
-            = . m ple_eos ( __lm_kv_i gg arch `ple.eos_token_id` -1 )
+            = . hh eos ( __lm_kv_i gg arch `ple.eos_token_id` -1 )
             = . m ple_hd ( __lm_kv_i gg arch `embedding_length_per_layer_input` 0 )
             = . m ple_tab ( gguf_find_tensor gg `per_layer_token_embd.weight` )
-            : i nph * - . m ple_ng 1 . m ple_hpg
+            : i nph ( ple_heads hh )
             : ~ i j 0
-            ~ < j . m ple_ng { ( vec_push [i] . m ple_mul ( __lm_kv_at gg arch `ple.layer_multipliers` j 0 ) ) = j + j 1 }
+            ~ < j . hh ng { ( vec_push [i] . hh mul ( __lm_kv_at gg arch `ple.layer_multipliers` j 0 ) ) = j + j 1 }
             = j 0
             ~ < j nph {
-                ( vec_push [i] . m ple_off ( __lm_kv_at gg arch `ple.head_offsets` j -1 ) )
-                ( vec_push [i] . m ple_vs ( __lm_kv_at gg arch `ple.head_vocab_sizes` j 0 ) )
+                ( vec_push [i] . hh off ( __lm_kv_at gg arch `ple.head_offsets` j -1 ) )
+                ( vec_push [i] . hh vs ( __lm_kv_at gg arch `ple.head_vocab_sizes` j 0 ) )
                 = j + j 1
             }
-            : ~ b pok & & & & & & < . m ple_ng 8 >= . m ple_ng 2 > . m ple_hpg 0 > . m ple_ck 1 > . m ple_hd 0 >= . m ple_tab 0 >= . m ple_eos 0
+            : ~ b pok & & & & & & < . hh ng 8 >= . hh ng 2 > . hh hpg 0 > . m ple_ck 1 > . m ple_hd 0 >= . m ple_tab 0 >= . hh eos 0
             = j 0
-            ~ < j nph { ? | < ( vec_at [i] . m ple_off j ) 0 < ( vec_at [i] . m ple_vs j ) 1 { = pok F } {} = j + j 1 }
+            ~ < j nph { ? | < ( vec_at [i] . hh off j ) 0 < ( vec_at [i] . hh vs j ) 1 { = pok F } {} = j + j 1 }
             // (the table holds every row a hash head can pick)
             ?? ( gguf_tensor_at gg . m ple_tab ) {
                 T pt → {
                     ? != . pt d0 . m ple_hd { = pok F } {}
                     = j 0
-                    ~ < j nph { ? > + ( vec_at [i] . m ple_off j ) ( vec_at [i] . m ple_vs j ) . pt d1 { = pok F } {} = j + j 1 }
+                    ~ < j nph { ? > + ( vec_at [i] . hh off j ) ( vec_at [i] . hh vs j ) . pt d1 { = pok F } {} = j + j 1 }
                 }
                 F → { = pok F }
             }
             ? | ! pok >= . m ple_L . m n_layer { ^ ( __lm_err `nurllama: qwen4exp model's PLE hyperparameters are missing or out of range` ) } {}
+            = . m ple hh
         } {}
     } {}
 
@@ -3876,13 +3876,20 @@ $ `stdlib/core/slice.nu`
             ( vec_push [GkBuf] . m qraw ? qsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 2 ( vec_len [GkBuf] . m qraw ) ) ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m qpool ? qsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
             ? == L . m ple_L {
-                : i ph * * - . m ple_ck 1 . m ple_ng . m xw
+                : i ph * * - . m ple_ck 1 . . m ple ng . m xw
                 = . m ple_st ( __lm_scratch m ph )
                 = . m ple_snap ( __lm_scratch m ph )
                 // (a verification's history after each of its positions but
                 // the last, as the DeltaNet layers' conv_slots)
                 = . m ple_slots ? >= . m mtp_L 0 ( __lm_scratch m * LM_MTP_MAX ph ) ( gk_buf_none GK_F32 )
-                = . m ple_emb ( __lm_scratch m * * LM_CHUNK * - . m ple_ng 1 . m ple_hpg . m ple_hd )
+                // (their raw rows, where the device dequantises them)
+                ?? ( gguf_tensor_at . m gg . m ple_tab ) {
+                    T pt → {
+                        ? & . m warp ( lk_embd_ok . pt gtype ) { = . m ple_raw ( __lm_scratch m + / * * LM_CHUNK ( ple_heads . m ple ) ( __lm_row_bytes . pt gtype . m ple_hd ) 4 1 ) } {}
+                    }
+                    F → {}
+                }
+                = . m ple_emb ( __lm_scratch m * * LM_CHUNK ( ple_heads . m ple ) . m ple_hd )
             } {}
         } {}
         = L + L 1
@@ -4120,7 +4127,7 @@ $ `stdlib/core/slice.nu`
         // (qwen4exp's mixers read all hc streams, its PLE the gathered rows)
         ? . m q4 {
             ? > . m xw g8c { = g8c . m xw } {}
-            : i pw * * - . m ple_ng 1 . m ple_hpg . m ple_hd
+            : i pw * ( ple_heads . m ple ) . m ple_hd
             ? > pw g8c { = g8c pw } {}
         } {}
         = . m g8q ( __lm_scratch m / * LM_CHUNK g8c 4 )
@@ -7393,7 +7400,7 @@ $ `stdlib/core/slice.nu`
     : i ne . m n_embd
     : i hc . m hc
     : i hw . m xw
-    : i pw * * - . m ple_ng 1 . m ple_hpg . m ple_hd
+    : i pw * ( ple_heads . m ple ) . m ple_hd
     : LmQ4S q . m q4s
     : ~ b ok ( __lm_mv m . m ple_key 0 . m ple_emb 0 . q pkd hw pw count p )
     = ok & ok ( __lm_mv m . m ple_val 0 . m ple_emb 0 . q pvd ne pw count p )
@@ -7406,7 +7413,7 @@ $ `stdlib/core/slice.nu`
     // starts from one: spec_keep, spec_sin)
     : i kp ? . m spec_keep 1 0
     ? <= count + LM_MTP_MAX 1 { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
-    = ok & ok ( lk_ple_conv kit . q pgn . q pgv . m ple_cw . m ple_st . m xd hw . m ple_ck . m ple_ng count . m ple_slots kp . m spec_sin p )
+    = ok & ok ( lk_ple_conv kit . q pgn . q pgv . m ple_cw . m ple_st . m xd hw . m ple_ck . . m ple ng count . m ple_slots kp . m spec_sin p )
     ^ ok
 }
 
@@ -7981,80 +7988,21 @@ $ `stdlib/core/slice.nu`
 }
 
 // qwen4exp's PLE rows for ids[first .. first + count) at pos0 …, into
-// ple_emb: per token, the n-gram hash of it and its ple_ng − 1 predecessors
+// ple_emb: per token, the n-gram hash of it and its ng − 1 predecessors
 // (the sequence's tokens so far, seq_tok — a missing one, an EOS and
 // everything before an EOS read as EOS; the token's own EOS cuts nothing)
-// picks ple_hpg rows of the host table a gram size, each head its range:
+// picks hpg rows of the host table a gram size, each head its range:
 //   mixed_n = t₀·m₀ ⊕ t₁·m₁ ⊕ … ⊕ t_{n−1}·m_{n−1},  row = mixed_n % vs[h] + off[h]
 // (every product is below 2⁶³: the converter's multipliers are bounded by
 // 2⁶³ / vocab). The rows dequantise on the host, the gathered rows go up
 // in one copy. F when the device would not take them.
-// The PLE table rows of positions pos0 … pos0 + count − 1 (their tokens and
-// the ones before them in seq_tok), position by position: for each n-gram
-// length n = 2 … ng, each of its hpg heads' hashed row.
-@ __lm_ple_row_ids inout LlmImpl m i pos0 i count → ( Vec i ) {
-    : i ng . m ple_ng
-    : i hpg . m ple_hpg
-    : i eos . m ple_eos
-    : ( Vec i ) out ( vec_with_cap [i] * count * - ng 1 hpg )
-    : ~ ( Vec i ) ctx ( vec_zeroed [i] ng )
-    : ~ i t 0
-    ~ < t count {
-        : i pos + pos0 t
-        ( vec_set [i] ctx 0 ( vec_at [i] . m seq_tok pos ) )
-        : ~ b cut F
-        : ~ i s 1
-        ~ < s ng {
-            : i pp - pos s
-            : i tk ? | cut < pp 0 -1 ( vec_at [i] . m seq_tok pp )
-            = cut | | cut < tk 0 == tk eos
-            ( vec_set [i] ctx s ? cut eos tk )
-            = s + s 1
-        }
-        : ~ i n 2
-        ~ <= n ng {
-            : ~ i mixed * ( vec_at [i] ctx 0 ) ( vec_at [i] . m ple_mul 0 )
-            : ~ i j 1
-            ~ < j n { = mixed ^^ mixed * ( vec_at [i] ctx j ) ( vec_at [i] . m ple_mul j ) = j + j 1 }
-            : ~ i g 0
-            ~ < g hpg {
-                : i h + * - n 2 hpg g
-                ( vec_push [i] out + % mixed ( vec_at [i] . m ple_vs h ) ( vec_at [i] . m ple_off h ) )
-                = g + g 1
-            }
-            = n + n 1
-        }
-        = t + t 1
-    }
-    ^ out
-}
-
-// Ask for the PLE table rows of positions pos0 … pos0 + count − 1 (in
-// seq_tok) before they are read: thousands of 136-byte rows scattered over
-// a 21 GB table, one page fault each in the thread that reads them — 13 s
-// of a cold 2700-token prefill — asked for at once by a thread of its own,
-// so the disk reads them at its queue depth while the first layer runs.
+// A layer-major prefill's rows, positions pos0 … pos0 + count − 1 (in
+// seq_tok), on their way: 16 a position, scattered over 21 GB.
 @ __lm_ple_prefetch inout LlmImpl m i pos0 i count → v {
     ? | < . m ple_L 0 < . m ple_tab 0 { ^ } {}
     ? < ( vec_len [i] . m seq_tok ) + pos0 count { ^ } {}
-    : Gguf gg ( Gguf_share . m gg )
-    : GgufTensor t ( __lm_tensor gg . m ple_tab )
-    : i rbq ( __lm_row_bytes . t gtype . m ple_hd )
-    : ( Vec i ) rids ( __lm_ple_row_ids m pos0 count )
-    : ( @ v ) body \ → v { ( __lm_ple_ask gg t rids rbq ) }
-    ?? ( thread_spawn_owned body ) { T th → { ( thread_detach th ) } F _ → {} }
-}
-
-// The table's rows `rids` (`rbq` bytes each) on their way into the page
-// cache, all at once: returns when they are asked for, not when they are
-// there. A row read before it was asked for costs a wait for the disk of its
-// own, and a mapping's read-around: 256 KiB for 136 bytes.
-@ __lm_ple_ask Gguf gg GgufTensor t ( Vec i ) rids i rbq → v {
-    : ~ i k 0
-    ~ < k ( vec_len [i] rids ) {
-        ( gguf_tensor_willneed gg t * ( vec_at [i] rids k ) rbq rbq )
-        = k + k 1
-    }
+    : GgufTensor t ( __lm_tensor . m gg . m ple_tab )
+    = . m ple_rd ( ple_reader . m gg . m ple_tab . m ple . m seq_tok pos0 count LM_CHUNK ( __lm_row_bytes . t gtype . m ple_hd ) )
 }
 
 // `seq`: the tokens join the sequence; `up`: their rows go up (a layer-major
@@ -8072,27 +8020,24 @@ $ `stdlib/core/slice.nu`
     } {}
     ? up {} { ^ T }
     ? < ( vec_len [i] . m seq_tok ) + pos0 count { ^ F } {}
-    : i nph * - . m ple_ng 1 . m ple_hpg
-    : i hd . m ple_hd
-    : i rb * hd 4
-    : ( Vec i ) rids ( __lm_ple_row_ids m pos0 count )
-    // (whether __lm_ple_prefetch got this far or not, and whether what it
-    // read is still there: the rows are the disk's to fetch side by side)
-    : Gguf gg ( Gguf_share . m gg )
-    : GgufTensor tt ( __lm_tensor gg . m ple_tab )
-    ( __lm_ple_ask gg tt rids ( __lm_row_bytes . tt gtype hd ) )
-    : ~ ( Vec u ) rows ( vec_with_cap [u] * * count nph rb )
-    : ~ i k 0
-    ~ < k ( vec_len [i] rids ) {
-        : i at ( vec_len [u] rows )
-        ?? ( gguf_dequant_range . m gg . m ple_tab * ( vec_at [i] rids k ) hd hd ) {
-            T r → { ( vec_extend [u] rows r ) }
-            F _e → {}
-        }
-        ? == ( vec_len [u] rows ) at { : b _z ( vec_resize_zeroed [u] rows + at rb ) } {}
-        = k + k 1
+    : i nw * * count ( ple_heads . m ple ) . m ple_hd
+    : GpuKit kit ( __lm_lkit m . m ple_L )
+    : i gt . ( __lm_tensor . m gg . m ple_tab ) gtype
+    : i rq ( __lm_row_bytes gt . m ple_hd )
+    : ( Vec u ) raw ?? ( ple_take . m ple_rd pos0 ) {
+        T x → x
+        F → ( ple_gather . m gg . m ple_tab ( ple_row_ids . m ple . m seq_tok pos0 count ) rq )
     }
-    ^ ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m ple_emb 0 * * count nph hd ) ( slice_from_vec [u] rows ) )
+    ? ( gk_buf_ok . m ple_raw ) {
+        ~ != % ( vec_len [u] raw ) 4 0 { ( vec_push [u] raw 0 ) }
+        : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+        : b ok ( gk_dbuf_upload_bytes kit ( gk_buf_view . m ple_raw 0 / ( vec_len [u] raw ) 4 ) ( slice_from_vec [u] raw ) )
+        ^ & & ok ( lk_embd_dequant kit . m ple_raw gt rq . m ple_hd * count ( ple_heads . m ple ) . m ple_emb p ) ( lk_run p )
+    } {}
+    ?? ( gguf_dequant_bytes gt ( slice_from_vec [u] raw ) ) {
+        T rows → { ^ ( gk_dbuf_upload_bytes kit ( gk_buf_view . m ple_emb 0 nw ) ( slice_from_vec [u] rows ) ) }
+        F _e → { ^ F }
+    }
 }
 
 // The image rows of cache rows pos0 … pos0 + count − 1 over their tokens'
