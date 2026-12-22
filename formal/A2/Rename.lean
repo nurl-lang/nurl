@@ -471,6 +471,21 @@ structure RSetup.OK (S : RSetup) : Prop where
                ((∀ v, S.ρ v ≠ d.root) ∧ ∃ Er, S.Φ d.root = some Er ∧ Er.live = true ∧ Er.held = [] ∧
                   Er.ty = t ∧
                   Er.mode.ownSlot = true ∧ (b = .none ∨ canDo Er.mode b) ∧ t.holdsView = false)
+  /-- AGORA-1316: the roots the call changes through `thru` regions (`T`)
+      are frozen by none (`R`, `Fc`) and named by no argument (`N`) ... -/
+  T_R    : ∀ r ∈ S.T, r ∉ S.R
+  T_Fc   : ∀ r ∈ S.T, r ∉ S.Fc
+  T_N    : ∀ d ∈ S.N, d.root ∉ S.T
+  /-- ... each stands for one region, which stands for it alone, as its own
+      tree (`⟨r, .self⟩`) ... -/
+  σ_T    : ∀ v d, d ∈ S.σ v → d.root ∈ S.T → S.σ v = [⟨d.root, .self⟩]
+  σ_T_inj : ∀ v w r, S.σ v = [⟨r, .self⟩] → S.σ w = [⟨r, .self⟩] → r ∈ S.T → v = w
+  /-- ... and is a live binding of the frame that allows `.drop`, viewed by
+      no destructor and held by no borrowed parameter a `.drop` ends, holding
+      no view of its own tree, and depended on by no live binding. -/
+  T_ent  : ∀ r ∈ S.T, ∃ E, S.Φ r = some E ∧ E.live = true ∧ canDo E.mode .drop ∧ OwnFree r E ∧
+             DtorSafe S.Φ .drop false r ∧ HeldOK S.Φ .drop r ∧
+             ∀ y E', S.Φ y = some E' → E'.live = true → r ∉ roots E'.vdeps
 
 /-- Agora #916: a lift adds nothing in memory to a held-fresh borrow. -/
 theorem RSetup.memDeps_heldA {S : RSetup} {E : Entry} (h : S.OK) (hp : RSetup.HeldP E) : memDeps (S.heldA E) = [] := by
@@ -7329,6 +7344,40 @@ theorem flatMap_subD_rds (h : S.OK) {L : List Dep}
     rw [hsd, ih']
     cases S.isPi d0.root <;> simp
 
+/-- AGORA-1316: the substitution of a lifted dependency list, when every
+    region it names stands for nothing but roots the call changes (`T`): in
+    memory, the dependencies on no region, renamed, and for one on a region
+    that stands for a changed root `r`, `r` reached the same way (coarse). -/
+theorem mem_memDeps_subD_rds (h : S.OK) {L : List Dep}
+    (hσ : ∀ d0 ∈ L, S.isPi d0.root = true → d0.kind.isName = false → S.σ d0.root ⊆ allKinds S.T) {d : Dep} :
+    d ∈ memDeps ((rds S.ρ L).flatMap S.subD) ↔
+      (∃ d0 ∈ memDeps L, S.isPi d0.root = false ∧ d = d0.ren S.ρ) ∨
+      (∃ d0 ∈ memDeps L, S.isPi d0.root = true ∧ ∃ r, S.σ d0.root = [⟨r, .self⟩] ∧ r ∈ S.T ∧
+        d = ⟨r, d0.kind.coarse⟩) := by
+  simp only [memDeps, List.mem_filter, List.mem_flatMap, rds, List.mem_map, Bool.not_eq_true']
+  constructor
+  · rintro ⟨⟨e, ⟨d0, hd0, rfl⟩, hde⟩, hn⟩
+    unfold subD at hde
+    simp only [Dep.ren, inv_ρ h] at hde
+    cases hp : S.isPi d0.root
+    · simp only [hp, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hde
+      subst hde
+      exact Or.inl ⟨d0, ⟨hd0, hn⟩, hp, rfl⟩
+    · cases hk : d0.kind.isName
+      · simp only [hp, hk, Bool.false_eq_true, ↓reduceIte, List.mem_map] at hde
+        obtain ⟨e0, he0, rfl⟩ := hde
+        have hT := hσ d0 hd0 hp hk he0
+        have hs := h.σ_T _ _ he0 (mem_allKinds hT)
+        rw [hs, List.mem_singleton] at he0
+        refine Or.inr ⟨d0, ⟨hd0, hk⟩, hp, _, hs, mem_allKinds hT, ?_⟩
+        rw [he0]; simp [comp]
+      · simp [hp, hk] at hde
+  · rintro (⟨d0, ⟨hd0, hn⟩, hp, rfl⟩ | ⟨d0, ⟨hd0, hn⟩, hp, r, hs, _, rfl⟩)
+    · refine ⟨⟨_, ⟨d0, hd0, rfl⟩, ?_⟩, hn⟩
+      unfold subD; simp [Dep.ren, inv_ρ h, hp]
+    · refine ⟨⟨_, ⟨d0, hd0, rfl⟩, ?_⟩, by simpa using hn⟩
+      unfold subD; simp [Dep.ren, inv_ρ h, hp, hn, hs, comp]
+
 /-- What a lifted borrow's substituted path reaches in memory: its own
     roots that are no region, renamed, when a region stands for nothing and
     the lift adds no memory (`S.A` holds only names when `S.R = []`). -/
@@ -12093,6 +12142,12 @@ theorem OK.ghostify {S : RSetup} (h : S.OK) {R' : List Var} (hR : ∀ r ∈ R', 
       · exact List.mem_append_right _ h''), h3⟩
   Φrb := h.Φrb
   Φnamed := h.Φnamed
+  T_R := fun r hr hr' => h.T_R r hr (hR r hr')
+  T_Fc := h.T_Fc
+  T_N := h.T_N
+  T_ent := h.T_ent
+  σ_T := fun _ _ hd => by cases hd
+  σ_T_inj := fun _ _ _ hv => by cases hv
 
 /-- ... and a context fit for `S`'s lift is fit for the ghost one's: no index
     is then a region's to substitute (`isPi` empty, `ghost`). -/

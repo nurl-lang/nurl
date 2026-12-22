@@ -2642,6 +2642,13 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
       exact Or.inr ⟨hout', Er.clean, by rw [h.frame_of hout' hrx, hEr]; rfl,
         by rw [clean_live]; exact hlr, by unfold Entry.clean; split <;> simp [hhr, memDeps],
         by rw [clean_ty]; exact htr, by rw [clean_mode]; exact hor, by rw [clean_mode]; exact hcr, hhv⟩
+  -- (AGORA-1316: no root is changed through a `thru` region here, `T = []`)
+  T_R _ hr := by simp [callS] at hr
+  T_Fc _ hr := by simp [callS] at hr
+  T_N _ _ := by simp [callS]
+  σ_T _ _ _ hr := by simp [callS] at hr
+  σ_T_inj _ _ _ _ _ hr := by simp [callS] at hr
+  T_ent _ hr := by simp [callS] at hr
 
 /-- AGORA-937: a parameter, or the result slot, is at no region's index
     (`FnOK`: the parameters and the result slot lie below `fn.nvars`). -/
