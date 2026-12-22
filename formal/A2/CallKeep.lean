@@ -534,7 +534,7 @@ theorem typedIn_ofK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args ba
         Er' Er'.ty [])) Δ) :
     StmtT P ξ ((callS Γ F fn args base x (some (j, u, sv))).canon (sigOf fn (some (j, u, sv)))) F
       (callIn fn args base x) Δ := by
-  obtain ⟨hfz, hQb, hDb, hBb, _, hbx⟩ := h.typedIn_wrap hton habΔ hioΔ hbody hΔd hΔb hko
+  obtain ⟨hfz, hQb, hDb, hBb, _, hbx⟩ := h.typedIn_wrap_nil hton habΔ hioΔ hbody hΔd hΔb hko
   generalize hΓb : exitsP fn.params base 0 (callPe Γ fn.params args)
     ((callS Γ F fn args base x (some (j, u, sv))).canon Δa) = Γb at hfz hr hfin hQb hDb hBb hbx hdeps hnamed
   have hge : ¬ (base + fn.params.length < base ∧ (Γ (base + fn.params.length)).isSome) :=
@@ -679,7 +679,7 @@ theorem typedInK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base 
         exact ⟨E', by rw [RSetup.canon_frame _ hfr]; exact hv⟩
   have hioΔ := h.inout_end_live hton habΔ hio
   have hbody := hren.mono (ξ' := .none) (fun _ _ h' => RSetup.liftX_none h')
-  have hbx := (h.typedIn_wrap hton habΔ hioΔ hbody hΔd hΔb hko).2.2.2.2.2
+  have hbx := (h.typedIn_wrap_nil hton habΔ hioΔ hbody hΔd hΔb hko).2.2.2.2.2
   generalize hE' : rrE fn.params base 0 (callPe Γ fn.params args)
       ((callS Γ F fn args base x (some (j, u', sv))).subE ((callS Γ F fn args base x (some (j, u', sv))).liftE fn.params.length Er)) = Er' at hres hl' hm' ht' hh' hrdb
   have hro' : resMode fn = .own := by simp [resMode, hro]

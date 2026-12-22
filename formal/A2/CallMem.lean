@@ -299,7 +299,7 @@ theorem canon_inp_eq (h : CallH P Γ F x fn args base) (hton : fn.thruOn = []) {
     (hk : fn.params[k]? = some (.inp, t)) :
     (callS Γ F fn args base x).canon (sigCtx fn) ((callS Γ F fn args base x).ρ k) =
       some (callPe Γ fn.params args k) := by
-  obtain ⟨E, hE, _, _, hvd⟩ := (h.canon_inp hton) hk
+  obtain ⟨E, hE, _, _, hvd⟩ := h.canon_inp hk (by rw [hton]; simp)
   have hE' := h.canon_param hk
   rw [hE'] at hE; cases hE
   rw [hE']; congr 1
