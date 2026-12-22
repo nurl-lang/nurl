@@ -1278,10 +1278,12 @@ $ `stdlib/core/slice.nu`
 }
 
 // QSA's pooled blocks a position may score: the context's (a growing
-// one's present) positions over the block size.
-@ __lm_qsa_blocks inout LlmImpl m → i {
-    ^ + / ? . m ctx_grow . m ctx_cap . m n_ctx . m qkp 1
-}
+// one's present) positions over the block size — a row of scores, in whole
+// groups of four (lk_qsa_select reads them so).
+@ __lm_qsa_blocks inout LlmImpl m → i { ^ ( __lm_qsa_blocks_at m ? . m ctx_grow . m ctx_cap . m n_ctx ) }
+
+// … of a context of `cap` positions: what a growing one makes its buffers for.
+@ __lm_qsa_blocks_at LlmImpl m i cap → i { ^ * 4 / + / cap . m qkp 4 4 }
 
 // A QSA score buffer (LM_CHUNK × blocks floats): scratch, or — under a
 // growing context, which makes it anew as it grows — a buffer of its own.
@@ -1437,7 +1439,7 @@ $ `stdlib/core/slice.nu`
             // to copy), made beside the others
             : b qsa & & . m q4 > . m qkp 0 ( gk_buf_ok . . m q4s qisc )
             : i qold ? qsa * 2 ( gk_buf_len . . m q4s qisc ) 0
-            : i nblk ? qsa + / cap . m qkp 1 0
+            : i nblk ? qsa ( __lm_qsa_blocks_at m cap ) 0
             : GkBuf qa ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
             : GkBuf qb ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
             : b qok | ! qsa & ( gk_buf_ok qa ) ( gk_buf_ok qb )

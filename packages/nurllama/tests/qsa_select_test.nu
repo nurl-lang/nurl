@@ -60,8 +60,10 @@ $ `src/kernels.nu`
 // One case: `batch` positions from pos0, block size kp, topkb blocks kept,
 // `distinct` score values, mask 0 (the idx row) or 1 (the sel row). F when
 // a row differs from the rule (it says which).
+// The row is whole groups of four blocks, as the model makes them — but for
+// a pos0 of 255, whose row is not: the block kernel does not take it.
 @ one GpuKit kit i pos0 i batch i kp i topkb i distinct i mask → b {
-    : i maxblk + / + pos0 batch kp 1
+    : i maxblk + * 4 / + / + pos0 batch kp 4 4 ? == pos0 255 1 0
     : i lmax + * topkb kp kp
     : i maxpos + + pos0 batch kp
     : ( Vec u ) raw ( vec_new [u] )
@@ -178,7 +180,7 @@ $ `src/kernels.nu`
 }
 
 @ timed GpuKit kit i pos0 i batch i kp i topkb → v {
-    : i maxblk + / + pos0 batch kp 1
+    : i maxblk * 4 / + / + pos0 batch kp 4 4
     : i lmax + * topkb kp kp
     : i maxpos + + pos0 batch kp
     : ( Vec u ) raw ( vec_new [u] )
@@ -225,7 +227,12 @@ $ `src/kernels.nu`
         ? ( one kit 5000 3 64 3 d 0 ) {} { = fails + fails 1 }
         ? ( one kit 100 1 4 512 d 0 ) {} { = fails + fails 1 }
         ? ( one kit 3000 2 4 512 d 0 ) {} { = fails + fails 1 }
-        = cases + cases 12
+        // long rows: a thread's keys past one group of sixteen, the blocks
+        // of 512 threads, a chunk
+        ? ( one kit 40003 1 4 512 d 0 ) {} { = fails + fails 1 }
+        ? ( one kit 140002 1 4 512 d 0 ) {} { = fails + fails 1 }
+        ? ( one kit 9000 40 4 512 d 0 ) {} { = fails + fails 1 }
+        = cases + cases 15
         // mask 1, the f32 cache's sel row (the serial path on both backends)
         ? ( one kit 20 1 4 8 d 1 ) {} { = fails + fails 1 }
         ? ( one kit 35 2 4 8 d 1 ) {} { = fails + fails 1 }
