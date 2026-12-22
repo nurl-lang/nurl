@@ -260,7 +260,7 @@ theorem callPost_eq : callPost K5 g [2, 4] = K5 := by
     so passing the view `s` asks nothing. -/
 theorem call_ok : CallT P K5 [] 0 [2, 4] (callRes K5 g [2, 4]) K5 := by
   refine ⟨g, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => ⟨(K5_noRootb v E hE).2.1,
-      (K5_noRootb v E hE).2.2⟩) _ _, rfl, callPost_eq.symm, fun h => absurd h g_not_thru, rfl⟩
+      (K5_noRootb v E hE).2.2⟩) _ _, rfl, callPost_eq.symm, fun h => absurd h g_not_thru, ThruArgsOK.nil rfl⟩
   · intro i hi
     rcases i with _ | _ | i
     · refine ⟨Eb, K5_2, rfl, ⟨rfl, Or.inl rfl, rfl⟩, fun _ => ?_,

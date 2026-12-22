@@ -6863,7 +6863,7 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
     CallDtorSafe.canon h hab hexA hlen (fun i hi => by
       obtain ⟨Ea, hEa, _, hok, _⟩ := hargs i hi; exact ⟨Ea, hEa, hok⟩) hal hds hvs, rfl, rfl,
       fun ht => (hg ht).imp (fun hg' => callR_canon h hab (hR ht) hg' hvs)
-        (fun hc' => callThruOK_canon h hab (hR ht) hlen hexA hvs hpost hc'), hton⟩, ?_,
+        (fun hc' => callThruOK_canon h hab (hR ht) hlen hexA hvs hpost hc'), (by sorry /- S3: ThruArgsOK lifts (canon) -/)⟩, ?_,
     fun x => callRes_lift h hab hlr hex hvs x⟩
   · obtain ⟨Ea, hEa, hl, hok, hmv, _⟩ := hargs i hi
     have hia : i < args.length := hlen ▸ hi

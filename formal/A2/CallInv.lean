@@ -584,7 +584,7 @@ theorem callH_of {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {x : Var} 
     kept := trivial
     keptLt := fun _ _ _ h => by cases h
     thru := fun ht => (hg (ThruFn.of_body hf ht)).imp_left (callR_nil_of_regions hi.noRegion)
-    thruOn := hton
+    thruArgs := hton
     prog := hP
     fnok := hP fn (List.mem_of_getElem? hf)
     len := hlen
@@ -822,6 +822,7 @@ theorem CallH.widen {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {fn : Fn} {ba
     (hxG : x ∉ G) : CallH P Γ (F ++ G) x fn [] base :=
   { h with
     arg := fun i hi => absurd hi (by simp [hp])
+    thruArgs := ThruArgsOK.nil (Fn.thruOn_nil (by simp [hp]))
     xF := fun hm => by
       rcases List.mem_append.mp hm with hm | hm
       · exact h.xF hm

@@ -329,7 +329,7 @@ theorem mutNames_v : mutNames K [1] = [] := by
 theorem call_ok : CallT P K [] 0 [1] (callRes K idv [1]) (callPost K idv [1]) := by
   refine ⟨idv, rfl, rfl, fun i hi => ?_, fun d hd => ?_,
     CallDtorSafe.of_none (fun v E h => ⟨(K_flags v E h).1, (K_flags v E h).2.1⟩) _ _, rfl, rfl,
-    fun h => absurd h idv_not_thru, rfl⟩
+    fun h => absurd h idv_not_thru, ThruArgsOK.nil rfl⟩
   · have hi' : i = 0 := by simpa [idv] using hi
     subst hi'
     refine ⟨Ev, by simp [K, setE, upd], rfl, ⟨rfl, rfl, rfl⟩, fun _ => ⟨by simp, ?_, fun _ => ?_, ?_, ?_⟩,

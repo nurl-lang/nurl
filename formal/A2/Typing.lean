@@ -4219,6 +4219,28 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
       -- views of itself, so it holds no such view (`OwnFree`)
       OwnFree w Er)
 
+/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
+    argument at each `thru` parameter of the callee. Stage 3 takes an owner
+    (or an `inout` binding) that may undergo `.drop`, not lent out, unarmed,
+    no destructor's view of it, and on which no live binding depends in
+    memory (the caller ends such views first, by weakening, as nurlc ends
+    them): the callee changes its tree in place, up to `.drop`, through the
+    parameter's region, which the call substitutes by the argument itself
+    (`callS`'s `σ`). No other argument is it. -/
+def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
+  ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
+    args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
+    (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots (memDeps E.vdeps)) ∧
+    ∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0
+
+theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
+    ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
+
+/-- It reads the callee only through `thruOn`. -/
+theorem ThruArgsOK.of_thruOn {Γ : Ctx} {F : List Var} {fn fn' : Fn} {args : List Var}
+    (he : fn.thruOn = fn'.thruOn) (h : ThruArgsOK Γ F fn args) : ThruArgsOK Γ F fn' args :=
+  fun p hp => h p (he ▸ hp)
+
 /-- A call, checked against the callee's summary.  Each argument is live
     and of its parameter's type; one that moves or may change is not frozen
     and reaches the callee through no other argument (§2.1, §2.4). -/
@@ -4255,9 +4277,9 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
     -- inside its elements, `CallThruOK`)
     (ThruFn P f → (∀ r ∈ callR Γ args, ∃ E, Γ r = some E ∧ E.mode = .region) ∨
       CallThruOK P Γ F fn args) ∧
-    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 2): no call hands a `thru`
-    -- parameter an argument yet
-    fn.thruOn = []
+    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): the argument at each
+    -- `thru` parameter
+    ThruArgsOK Γ F fn args
 
 /-- AGORA-937: a call whose arguments hold no views meets `CallT`'s `ThruFn`
     premise, as before regions. -/

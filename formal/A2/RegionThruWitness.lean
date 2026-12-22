@@ -76,7 +76,7 @@ theorem mutNames_vv : mutNames (sigCtx g) [0] = [] := by
 theorem call_region_ok :
     CallT P (sigCtx g) [] 0 [0] (callRes (sigCtx g) f [0]) (callPost (sigCtx g) f [0]) := by
   refine ⟨f, rfl, rfl, fun i hi => ?_, fun d hd => ?_,
-    CallDtorSafe.of_inp (by simp [f]) mutNames_vv, rfl, rfl, fun _ => Or.inl fun r hr => ?_, rfl⟩
+    CallDtorSafe.of_inp (by simp [f]) mutNames_vv, rfl, rfl, fun _ => Or.inl fun r hr => ?_, ThruArgsOK.nil rfl⟩
   · have hi' : i = 0 := by simpa [f] using hi
     subst hi'
     refine ⟨_, sig_vv, rfl, rfl, fun h => ?_, fun h => ?_⟩

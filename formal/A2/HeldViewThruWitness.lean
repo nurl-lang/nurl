@@ -192,7 +192,7 @@ theorem mutNames_K2 : mutNames K2 [1] = [] := by
     passes a view of a real memory root to a callee that changes it only
     inside its elements. -/
 theorem call_ok : CallT P K2 [] 1 [1] (callRes K2 f1 [1]) (callPost K2 f1 [1]) := by
-  refine ⟨f1, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl, fun _ => Or.inr thru_ok, rfl⟩
+  refine ⟨f1, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl, fun _ => Or.inr thru_ok, ThruArgsOK.nil rfl⟩
   · simp [f1] at hi; subst hi
     refine ⟨Evv, rfl, rfl, rfl, fun h => by simp [f1, PMode.moves] at h, fun h => by simp [f1] at h⟩
   · intro d hd; rw [mutNames_K2] at hd; cases hd

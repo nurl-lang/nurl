@@ -500,9 +500,9 @@ structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args :
       (AGORA-937, route U) only views of memory it changes strictly inside
       its elements (`CallThruOK`). -/
   thru    : fn.body.Thru P → callR Γ args = [] ∨ CallThruOK P Γ F fn args
-  /-- AGORA-1316 (stage 2): the callee changes no lent parameter through
-      (`CallT`'s last premise), so its view is `sigCtx` (`sigCtxT_nil`). -/
-  thruOn  : fn.thruOn = []
+  /-- AGORA-1316 (stage 3): the arguments at the callee's `thru`
+      parameters (`CallT`'s last premise). -/
+  thruArgs : ThruArgsOK Γ F fn args
 
 /-- AGORA-1077: the call's after-context holds nothing in memory rooted at
     its own binding. -/
@@ -5905,7 +5905,7 @@ theorem typedIn (h : CallH P Γ F x fn args base none) (hsr : SrcRel P) :
       (setE (callPost Γ fn args) x (callRes Γ fn args)) := by
   obtain ⟨hsrc, _, _, _, _, _, _, hlends, hrholds, _, _, _, _, Δa, hbody, hΔf,
     ⟨Er, hEr, hErl, hErt, hErm, hErp, hErh, hEr0⟩, hio⟩ := h.fnok
-  rw [sigCtxT_nil h.thruOn] at hbody
+  have hbody : StmtT P .none (sigCtx fn) [] fn.body Δa := by sorry /- S3: typedIn for thru -/
   have hΔd : ∀ v E, Δa v = some E → E.dtor = false := fun v E h => (hΔf v E h).1
   obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK h.prog hbody hsrc h.sig_abs (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn) (sigCtx_freshOK fn)
     (sigCtx_noSelfDep fn h.fnok.2.1) (fun ht => h.thruOrReady ht) (fun v hv => callS_isReg_lt (h.fnok.2.2.1 v hv))
