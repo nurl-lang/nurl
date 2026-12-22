@@ -207,11 +207,26 @@ parity "big prompt" "$BIG" 0
 # a prompt stopped in its layer-major pass: the next one reads its own rows
 if $NURL tests/ple_stop_test.nu "$WORK/ple_stop" >/dev/null 2>"$WORK/ple_stop.build"; then
     NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=24 "$WORK/ple_stop" "$M" >"$WORK/ple_stop.out" 2>"$WORK/ple_stop.err"
-    grep -q "layer-major prefill: 1100 positions" "$WORK/ple_stop.err" && ok "the prompt to be stopped goes layer-major" || { bad "the prompt to be stopped does not go layer-major"; tail -2 "$WORK/ple_stop.err"; }
+    grep -q "layer-major prefill: stopped" "$WORK/ple_stop.err" && ok "a prompt is stopped in its layer-major pass" || { bad "the stopped prompt did not go layer-major"; tail -2 "$WORK/ple_stop.err"; }
     grep -qx PASS "$WORK/ple_stop.out" && ok "a stopped prompt leaves nothing for the next" || { bad "a stopped prompt changes the next"; cat "$WORK/ple_stop.out"; }
 else
     bad "ple_stop_test does not build"; tail -3 "$WORK/ple_stop.build"
 fi
+# a PLE table no decoder reads is refused as the model loads: a type with no
+# size (99), one with a size and no decoder (26, i32)
+for ty in 99 26; do
+    "$PY" -c '
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+n = b"per_layer_token_embd.weight"
+i = b.index(n) + len(n)
+i += 4 + 8 * int.from_bytes(b[i:i + 4], "little")
+b[i:i + 4] = int(sys.argv[3]).to_bytes(4, "little")
+open(sys.argv[2], "wb").write(b)' "$M" "$WORK/ple-type.gguf" $ty
+    "$NL" logits "$WORK/ple-type.gguf" "$SHORT" >/dev/null 2>"$WORK/ple-type.err" && bad "a PLE table of type $ty is taken"
+    grep -q "PLE table is of a type nurllama cannot decode" "$WORK/ple-type.err" && ok "a PLE table of type $ty is refused" || { bad "a PLE table of type $ty"; tail -2 "$WORK/ple-type.err"; }
+done
+rm -f "$WORK/ple-type.gguf"
 
 echo "[4/6] q8_0"
 Q="$WORK/tiny-q8_0.gguf"

@@ -17,6 +17,11 @@ Requires gguf 0.7.4, and NURL 0.106.0 for the disk's part of it.
   them, and the device dequantises them; a row asks for the page it is in
   (two, when it crosses into the next) and nothing around it.
 
+### Fixed
+
+- A Qwen4 file whose PLE table is of a type nurllama cannot decode is refused
+  as it loads. Its rows were read as zeros, and the replies were wrong.
+
 ### Measured
 
 Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts, over

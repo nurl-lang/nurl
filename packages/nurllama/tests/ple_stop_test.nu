@@ -42,8 +42,6 @@ $ `src/model.nu`
             ( llm_prefill m long )
             ( llm_abort_set F )
             : ( Vec f ) got ( logits_of m short )
-            // (whole, for the caller to see that it goes layer-major)
-            ( llm_prefill m long )
             : ~ i diff 0
             : ~ i k 0
             ~ < k ( vec_len [f] want ) {

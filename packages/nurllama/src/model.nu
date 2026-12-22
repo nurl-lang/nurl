@@ -3068,6 +3068,12 @@ $ `stdlib/core/slice.nu`
                 F → { = pok F }
             }
             ? | ! pok >= . m ple_L . m n_layer { ^ ( __lm_err `nurllama: qwen4exp model's PLE hyperparameters are missing or out of range` ) } {}
+            // (a row of zeros of the table's type decodes to a row: the type
+            // has a size, a decoder, and a row is whole blocks of it)
+            : i pgt . ( __lm_tensor gg . m ple_tab ) gtype
+            : ( Vec u ) row0 ( vec_zeroed [u] ( __lm_row_bytes pgt . m ple_hd ) )
+            : b dec ?? ( gguf_dequant_bytes pgt ( slice_from_vec [u] row0 ) ) { T fl → == ( vec_len [u] fl ) * . m ple_hd 4 F _ → F }
+            ? dec {} { ^ ( __lm_err `nurllama: qwen4exp model's PLE table is of a type nurllama cannot decode` ) }
             = . m ple hh
         } {}
     } {}
@@ -8711,6 +8717,7 @@ $ `stdlib/core/slice.nu`
         } )
         // (asked to stop: the rest unread, the store let go)
         ? & ok ( llm_aborted ) {
+            ? ( _lm_verbose ) { ( nurl_eprintln `[nurllama] layer-major prefill: stopped` ) } {}
             ( __lm_with h \ inout LlmImpl m → v { = . m lm_store ( gk_buf_none GK_F32 ) } )
             ^ T
         } {}
