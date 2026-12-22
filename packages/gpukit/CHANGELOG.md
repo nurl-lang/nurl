@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.6] — 2026-12-22
+
+Requires NURL 0.106.0 and gpu 0.19.5.
+
+### Added
+
+- `gk_pinned kit bytes`, `gk_xfer kit ups dns` and `gk_xfer_wait`
+  (AGORA-1429): gpu 0.19.5's page-locked memory and transfers over
+  `GkBuf`s and views of them. A transfer holds the pool blocks it copies
+  to and from: none is handed out again under it.
+
 ## [0.13.5] — 2026-12-22
 
 Requires NURL 0.91.0 and gpu 0.19.3.

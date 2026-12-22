@@ -1739,6 +1739,9 @@ jobs:
       - name: panic journal nested-scope and owner-model controls
         run: python3 tools/tests/test_panic_journal.py
 
+      - name: what a control group's memory limit leaves, wherever it is mounted
+        run: python3 tools/tests/test_cgroup_mem.py
+
       - name: string argument address and ownership controls
         run: python3 tools/tests/test_string_argument_ownership.py
 

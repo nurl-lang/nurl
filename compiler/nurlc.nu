@@ -2057,6 +2057,33 @@ unsafe @ __strip_spaces s t → s {
     ^ out
 }
 
+// The word at byte `pos` of the space-separated list `list` (`n` bytes long),
+// a fresh copy; `pos` moves past it and the space after it. The walk of a
+// list that grows with the program: `= rest ( str_skip_word rest )` copies
+// what is left of the list for every word, O(n²) bytes for n functions or
+// types (AGORA-1444). Walk a copy of the list where the loop may append to it.
+@ __next_word s list i n inout i pos → s {
+    : i e ( __word_end list n pos )
+    : s w ( __span_dup list pos e )
+    = pos + e 1
+    ^ w
+}
+
+// The same for a list whose items end at byte `sep` (`|`, `;`, a newline).
+@ __next_item s list i n i sep inout i pos → s {
+    : i e ( __item_end list n sep pos )
+    : s w ( __span_dup list pos e )
+    = pos + e 1
+    ^ w
+}
+
+unsafe @ __item_end s list i n i sep i pos → i {
+    : *u p # *u list
+    : ~ i k pos
+    ~ & < k n != sep # i . p k { = k + k 1 }
+    k
+}
+
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
 // ( IDENT T+ ) →  generic_inst [Group E, currently errors]
 // (AGORA-1372) The name written at column `col` of `line` - its
@@ -34185,11 +34212,11 @@ unsafe @ __ws_syncd s f i np → s {
 // binary runs that no statement of the IR shows: a reader that follows the
 // program from `main` alone has not seen it (AGORA-1068).
 @ core_print_inits → v {
-    : ~ s rest ( nurl_str_cat g_init_globals `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i semi ( nurl_str_find rest `;` )
-        : s ent ( nurl_str_slice rest 0 semi )
-        = rest ( nurl_str_slice rest + semi 1 - - ( nurl_str_len rest ) semi 1 )
+    : s rest ( nurl_str_cat g_init_globals `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s ent ( __next_item rest rest_n 59 rest_p )
         ( __core_o `init\t` ) ( __core_o ( str_first_word ent ) )
         ( __core_o `\t` ) ( __core_o ( str_first_word ( str_skip_word ent ) ) )
         ( __core_o `\t` ) ( __core_o ( str_skip_word ( str_skip_word ent ) ) )
@@ -34205,12 +34232,11 @@ unsafe @ __ws_syncd s f i np → s {
 // ledger's `unsafe-<n>` rows again from it, not from the ledger
 // (AGORA-1068, AGORA-1069 item 1).
 @ core_print_unsafe → v {
-    : ~ s rest ( nurl_str_cat g_unsafe_list `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i nl ( nurl_str_find rest `\n` )
-        : i cut ? < nl 0 ( nurl_str_len rest ) nl
-        ( __core_o `unsafe\t` ) ( __core_o ( nurl_str_slice rest 0 cut ) ) ( __core_o `\n` )
-        = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
+    : s rest ( nurl_str_cat g_unsafe_list `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        ( __core_o `unsafe\t` ) ( __core_o ( __next_item rest rest_n 10 rest_p ) ) ( __core_o `\n` )
     }
 }
 
@@ -38456,9 +38482,11 @@ unsafe @ __fn_lends_arg s fname s ai → b {
     : ~ b changed T
     ~ changed {
         = changed F
-        : ~ s fr ( nurl_str_cat fns `` )
-        ~ != 0 ( nurl_str_len fr ) {
-            : s fn ( str_first_word fr ) = fr ( str_skip_word fr )
+        : s fr ( nurl_str_cat fns `` )
+        : i fr_n ( nurl_str_len fr )
+        : ~ i fr_p 0
+        ~ < fr_p fr_n {
+            : s fn ( __next_word fr fr_n fr_p )
             : s pk ( nurl_str_cat `retpart##` fn )
             : ~ s er ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwd##` fn ) )
             ~ != 0 ( nurl_str_len er ) {
@@ -40128,20 +40156,23 @@ unsafe @ nurl_set_last_type s t → v {
 // The symbol table's hash. A compile asks it millions of times, mostly of
 // keys of 10-40 bytes that differ at the start, at the end or in length
 // (`<fn>__arity`, `retlend##<fn>`, `__last_call_guard__`). Byte-serial
-// FNV-1a was a multiply per byte on one dependency chain; this reads at
-// most three 8-byte windows — the first, the middle, the last — and mixes
-// them with the length: constant work per key. Keys equal in all of those
-// but not in between collide, which costs a compare on the chain, never a
-// wrong answer (lookups compare the whole name).
+// FNV-1a was a multiply per byte on one dependency chain; this reads the key
+// in windows of 8 bytes and mixes them with the length. A key of up to 24
+// bytes is at most three windows, the first, the middle and the last. The
+// windows between the first and the last of a longer one are folded into the
+// middle one (__sym_hash_long), so every byte of every key counts: while the
+// hash read three windows of any key, the names a compiler makes for a list
+// of types (`impl##Area##Shape1234##area`, a drop glue's marks) had one hash
+// between them, and n of them cost n compares per lookup (AGORA-1433).
 @ __sym_mix i n i a i b i c → i {
-    : ~ i h ^^ * n 6364136223846793005 a
-    = h * ^^ h >> h 29 2685821657736338717
-    = h ^^ h b
-    = h * ^^ h >> h 31 6364136223846793005
-    = h ^^ h c
-    = h * ^^ h >> h 30 2685821657736338717
-    = h ^^ h >> h 32
-    ^ & h 4294967295
+    : i h + + * ^^ a n 6364136223846793005 * b 2685821657736338717 * c -7046029254386353131
+    ^ & >> * ^^ h >> h 32 -2960836687051489901 32 4294967295
+}
+
+// The middle windows of a long key so far, before the next one is mixed in.
+inline @ __sym_fold i b → i {
+    : i h * b 6364136223846793005
+    ^ ^^ h >> h 29
 }
 
 // Bytes [off, off + cnt) of `p` (cnt <= 8) as a little-endian integer.
@@ -40201,14 +40232,41 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
     ^ | ( __sym_w8 base off k ) << ( __sym_w8 suffix 0 - cnt k ) * 8 k
 }
 
+// The hash of a key of more than 24 bytes: every window between the first
+// and the last one, folded in turn. (The last of them ends where the last
+// window starts, and overlaps the one before it.)
+@ __sym_hash_long s name i n → i {
+    : ~ i b ( __sym_w8 name 8 8 )
+    : ~ i off 16
+    ~ < off - n 16 {
+        = b ^^ ( __sym_fold b ) ( __sym_w8 name off 8 )
+        = off + off 8
+    }
+    ^ ( __sym_mix n ( __sym_w8 name 0 8 ) ^^ ( __sym_fold b ) ( __sym_w8 name - n 16 8 ) ( __sym_w8 name - n 8 8 ) )
+}
+
+// __sym_hash_long of base then suffix. The windows before the join are read
+// from the base alone.
+@ __sym_hash2_long s base i bl s suffix i sl → i {
+    : i n + bl sl
+    : ~ i b ( __sym_cw8 base bl suffix sl 8 8 )
+    : ~ i off 16
+    ~ & < off - n 16 <= + off 8 bl {
+        = b ^^ ( __sym_fold b ) ( __sym_w8 base off 8 )
+        = off + off 8
+    }
+    ~ < off - n 16 {
+        = b ^^ ( __sym_fold b ) ( __sym_cw8 base bl suffix sl off 8 )
+        = off + off 8
+    }
+    ^ ( __sym_mix n ( __sym_cw8 base bl suffix sl 0 8 ) ^^ ( __sym_fold b ) ( __sym_cw8 base bl suffix sl - n 16 8 ) ( __sym_cw8 base bl suffix sl - n 8 8 ) )
+}
+
 @ __sym_hash2 s base i bl s suffix i sl → i {
     : i n + bl sl
-    // (A window of a constant 8 is one load once inlined; a counted one
-    // is a byte loop — the first window takes the count only when short.)
-    : i a ? >= n 8 ( __sym_cw8 base bl suffix sl 0 8 ) ( __sym_cw8 base bl suffix sl 0 n )
-    : i c ? > n 8 ( __sym_cw8 base bl suffix sl - n 8 8 ) 0
-    : i b ? > n 16 ( __sym_cw8 base bl suffix sl - / n 2 4 8 ) 0
-    ^ ( __sym_mix n a b c )
+    ? > n 24 { ^ ( __sym_hash2_long base bl suffix sl ) } {}
+    ? < n 8 { ^ ( __sym_mix n ( __sym_cw8 base bl suffix sl 0 n ) 0 0 ) } {}
+    ^ ( __sym_mix n ( __sym_cw8 base bl suffix sl 0 8 ) ( __sym_cw8 base bl suffix sl - >> n 1 4 8 ) ( __sym_cw8 base bl suffix sl - n 8 8 ) )
 }
 
 @ __sym_hash s name → i {
@@ -40218,10 +40276,12 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
 // __sym_hash over the first `n` bytes of `name`, for a caller that has
 // already measured it.
 @ __sym_hash_n s name i n → i {
-    : i a ? >= n 8 ( __sym_w8 name 0 8 ) ( __sym_w8 name 0 n )
-    : i c ? > n 8 ( __sym_w8 name - n 8 8 ) 0
-    : i b ? > n 16 ( __sym_w8 name - / n 2 4 8 ) 0
-    ^ ( __sym_mix n a b c )
+    ? > n 24 { ^ ( __sym_hash_long name n ) } {}
+    ? < n 8 { ^ ( __sym_mix n ( __sym_w8 name 0 n ) 0 0 ) } {}
+    // (From 8 bytes on the three windows all lie inside the key, so no test
+    // asks which of them there are: the lengths of keys follow no pattern a
+    // processor can predict, and a load costs less than a wrong guess.)
+    ^ ( __sym_mix n ( __sym_w8 name 0 8 ) ( __sym_w8 name - >> n 1 4 8 ) ( __sym_w8 name - n 8 8 ) )
 }
 
 // ── Interned strings ──────────────────────────────────────────────
@@ -50174,22 +50234,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     // below uses — so a scalar or plain-struct local with a method's
     // name still dispatches. (The stored type is the LLVM spelling,
     // e.g. `{ void (i8*, i64)*, i8* }` for `( @ v i )`.)
-    : ~ s impl_key ( nurl_str_cat fname ( nurl_str_cat `##` first_arg_type ) )
-    : ~ s impl_mangle_key ? __callee_shadowed `` ( nurl_sym_get g_impl_name_syms impl_key )
-    // `inout` receiver: the first argument is passed as `%T*`, but impls
-    // are registered by the value type `%T` (g_impl_name_syms key
-    // `method##%T`). On a miss with a pointer-typed first arg, retry with
-    // the trailing `*` stripped so an `inout`/`sink` impl method still
-    // dispatches. (Without this, applying `inout` pointerised the arg and
-    // the dispatch fell through to an undefined bare `@method`.)
-    ? & & ! __callee_shadowed == 0 ( nurl_str_len impl_mangle_key )
-    & > ( nurl_str_len first_arg_type ) 1
-    == ( nurl_str_get first_arg_type - ( nurl_str_len first_arg_type ) 1 ) 42
-    { : s __fa_base ( nurl_str_slice first_arg_type 0 - ( nurl_str_len first_arg_type ) 1 )
-        = impl_key ( nurl_str_cat fname ( nurl_str_cat `##` __fa_base ) )
-        = impl_mangle_key ( nurl_sym_get g_impl_name_syms impl_key )
-    }
-    {}
+    // (`impl_key` is `` for a call that is no method call: __impl_key)
+    : s impl_key ( __impl_key fname first_arg_type __callee_shadowed )
+    : s impl_mangle_key ( nurl_sym_get g_impl_name_syms impl_key )
     // Method name known to impl dispatch (`__impl_seen`) but NO impl
     // exists for THIS receiver type, and nothing else defines the bare
     // name: the fall-through emitted `call @speak(%Cat …)` against an
@@ -58150,9 +58197,11 @@ unsafe @ __slice_len_comma s t → b {
 : ~ i g_elemdrop_n 0
 
 @ emit_pending_elem_drops i syms → v {
-    : ~ s rest ( str_skip_words ( nurl_sym_get g_impl_name_syms `__pending_elemdrops__` ) g_elemdrop_n )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s elem ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( str_skip_words ( nurl_sym_get g_impl_name_syms `__pending_elemdrops__` ) g_elemdrop_n ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s elem ( __unpark_ty ( __next_word rest rest_n rest_p ) )
         = g_elemdrop_n + g_elemdrop_n 1
         : s ll ( nurl_llty elem )
         // The element's own drop first: its definition must not land inside
@@ -58261,9 +58310,11 @@ unsafe @ __slice_len_comma s t → b {
 : ~ i g_slicedrop_n 0
 
 @ emit_pending_slice_drops i syms → v {
-    : ~ s rest ( str_skip_words ( nurl_sym_get g_impl_name_syms `__pending_slicedrops__` ) g_slicedrop_n )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s elem ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( str_skip_words ( nurl_sym_get g_impl_name_syms `__pending_slicedrops__` ) g_slicedrop_n ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s elem ( __unpark_ty ( __next_word rest rest_n rest_p ) )
         = g_slicedrop_n + g_slicedrop_n 1
         : s ll ( nurl_llty elem )
         // The element's own drop first: its definition must not land inside
@@ -62158,22 +62209,34 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ F
 }
 
-// The impl a method call's receiver type dispatches to statically, by its
-// function name (`speak__Dog`) — `` for an ordinary function, a receiver
-// with no impl (a `%dyn.` object, or a type gen_call reports), or a
-// callable binding that shadows the method. An `inout` receiver arrives as
-// `%T*`; impls are registered by `%T`.
-@ __static_impl_name s fname s recv b shadowed → s {
+// The key `<method>##<T>` of the impl a call of `fname` with a first argument
+// of type `recv` dispatches to — `` for an ordinary function, a receiver with
+// no impl (a `%dyn.` object, or a type gen_call reports), or a callable
+// binding that shadows the method. An `inout` receiver arrives as `%T*`;
+// impls are registered by `%T`.
+//
+// g_impl_name_syms also holds what the compiler notes of a type, under keys of
+// the same shape: the drop glue it makes (`drop##%T`), the answers it keeps
+// (`clonereq##%T`, `cccst##%T`). None of those is a method. The impl scan alone
+// writes g_impl_ret_syms, so a key is a method's when that table has it; a
+// program's own `@ drop T a` was called as the glue (AGORA-1437).
+@ __impl_key s fname s recv b shadowed → s {
     ? | shadowed == 0 ( nurl_sym_len2 g_impl_name_syms fname `__impl_seen` ) { ^ ( nurl_str_cat `` `` ) } {}
-    : ~ s mk ( nurl_sym_get g_impl_name_syms ( nurl_str_cat3 fname `##` recv ) )
+    : s key ( nurl_str_cat3 fname `##` recv )
+    ? != 0 ( nurl_sym_len g_impl_ret_syms key ) { ^ key } {}
     : i rn ( nurl_str_len recv )
-    ? & == 0 ( nurl_str_len mk ) > rn 1 {
-        ? == ( nurl_str_get recv - rn 1 ) 42 {
-            = mk ( nurl_sym_get g_impl_name_syms ( nurl_str_cat3 fname `##` ( nurl_str_slice recv 0 - rn 1 ) ) )
-        } {}
-    } {}
-    ? == 0 ( nurl_str_len mk ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( nurl_str_cat3 fname `__` mk )
+    ? | < rn 2 != ( nurl_str_get recv - rn 1 ) 42 { ^ ( nurl_str_cat `` `` ) } {}
+    : s base ( nurl_str_slice key 0 - ( nurl_str_len key ) 1 )
+    ? != 0 ( nurl_sym_len g_impl_ret_syms base ) { ^ base } {}
+    ^ ( nurl_str_cat `` `` )
+}
+
+// The impl a method call dispatches to statically, by its function name
+// (`speak__Dog`); `` where __impl_key finds none.
+@ __static_impl_name s fname s recv b shadowed → s {
+    : s key ( __impl_key fname recv shadowed )
+    ? == 0 ( nurl_str_len key ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat3 fname `__` ( nurl_sym_get g_impl_name_syms key ) )
 }
 
 // A callee whose summaries answer for a call: a user function, an instance
@@ -65240,10 +65303,12 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // and frees its node — the function's cleanup, after the defer chain, and
 // the panic journal's drain of a frame that is unwound.
 @ emit_pending_dkparks → v {
-    : ~ s rest ( nurl_sym_get g_impl_name_syms `__pending_dkparks__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vt ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
-        : s mangle ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_dkparks__` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vt ( __unpark_ty ( __next_word rest rest_n rest_p ) )
+        : s mangle ( __next_word rest rest_n rest_p )
         : s ll ( nurl_llty vt )
         ( nurl_print `define linkonce_odr void @__dkdrop_` ) ( nurl_print mangle ) ( nurl_print `(ptr %p) {\nentry:\n` )
         ( nurl_print ( __wide_load_ir `%v` ll `%p` ) ) ( nurl_print `  call void @` ) ( nurl_print ( llvm_source_fn ( nurl_str_cat `drop__` mangle ) ) )
@@ -65252,9 +65317,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     }
     // (A parked slice: its elements where they own something — a closure's
     // env, a String — then its buffer, as mem_emit_slice_free_at does.)
-    : ~ s srest ( nurl_sym_get g_impl_name_syms `__pending_dkparks_sl__` )
-    ~ != 0 ( nurl_str_len srest ) {
-        : s m ( str_first_word srest ) = srest ( str_skip_word srest )
+    : s srest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_dkparks_sl__` ) `` )
+    : i srest_n ( nurl_str_len srest )
+    : ~ i srest_p 0
+    ~ < srest_p srest_n {
+        : s m ( __next_word srest srest_n srest_p )
         : s ty ( nurl_sym_get2 g_impl_name_syms `dkparksl##` m )
         : s ll ( nurl_llty ty )
         : i tylen ( nurl_str_len ty )
@@ -65296,9 +65363,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 
 // Module end: one `__dropif_<m>` per type a gated drop used.
 @ emit_pending_dropifs → v {
-    : ~ s vrest ( nurl_sym_get g_impl_name_syms `__pending_dropifvs__` )
-    ~ != 0 ( nurl_str_len vrest ) {
-        : s vt ( __unpark_ty ( str_first_word vrest ) ) = vrest ( str_skip_word vrest )
+    : s vrest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_dropifvs__` ) `` )
+    : i vrest_n ( nurl_str_len vrest )
+    : ~ i vrest_p 0
+    ~ < vrest_p vrest_n {
+        : s vt ( __unpark_ty ( __next_word vrest vrest_n vrest_p ) )
         : s ll ( nurl_llty vt )
         ( nurl_print `define linkonce_odr void @__dropifv_` ) ( nurl_print ( __drop_mangle vt ) )
         ( nurl_print `(i1 %c, ` ) ( nurl_print ll ) ( nurl_print ` %v) alwaysinline {\nentry:\n  br i1 %c, label %d, label %x\nd:\n` )
@@ -65310,10 +65379,12 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         }
         ( nurl_print `  br label %x\nx:\n  ret void\n}\n` )
     }
-    : ~ s rest ( nurl_sym_get g_impl_name_syms `__pending_dropifs__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vt ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
-        : s mangle ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_dropifs__` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vt ( __unpark_ty ( __next_word rest rest_n rest_p ) )
+        : s mangle ( __next_word rest rest_n rest_p )
         : s ll ( nurl_llty vt )
         // alwaysinline: most conditions are module-end constants, so the
         // inlined branch folds away (a `vec_get`'s own parameter).
@@ -82972,9 +83043,11 @@ unsafe @ resolve_irealloc_summaries → v {
     : ~ b changed T
     ~ changed {
         = changed F
-        : ~ s rf ( nurl_str_cat g_irealloc_fns `` )
-        ~ != 0 ( nurl_str_len rf ) {
-            : s f ( str_first_word rf ) = rf ( str_skip_word rf )
+        : s rf ( nurl_str_cat g_irealloc_fns `` )
+        : i rf_n ( nurl_str_len rf )
+        : ~ i rf_p 0
+        ~ < rf_p rf_n {
+            : s f ( __next_word rf rf_n rf_p )
             : i fid ( __rpg_fn_id f )
             : ~ s es ( nurl_sym_get g_irealloc_edges f )
             ~ != 0 ( nurl_str_len es ) {
@@ -83193,29 +83266,37 @@ unsafe @ resolve_drop_summaries → v {
 // (__dyn_virtual_mut_edges). Without it a method that clears what the
 // object's share points at was a call that drops nothing (agora #738).
 unsafe @ __dyn_virtual_drop_edges → v {
-    : ~ s rest ( nurl_sym_get g_pending_impl `dynvirt` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vn ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vn ( __next_word rest rest_n rest_p )
         : s parts ( dyn_subst_parts ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvt##` vn ) ) ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvm##` vn ) ) `i64` )
         : i na ( __dyn_parts_arity parts )
-        : ~ s add ``
         // (…only where every impl has a drop summary: one in raw code is
         // answered by its mutation summary, as the virtual callee's own was —
         // taken for safe, its drops would be lost; agora #738's review.)
         : ~ b allsafe T
-        : ~ s fns ( __dyn_impl_fns vn )
-        ~ != 0 ( nurl_str_len fns ) {
-            : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
-            ? != 0 ( nurl_sym_len g_fn_safe fn ) {
+        : s fns ( __dyn_impl_fns vn )
+        : i fns_n ( nurl_str_len fns )
+        : ~ i fns_p 0
+        ~ & allsafe < fns_p fns_n {
+            ? == 0 ( nurl_sym_len g_fn_safe ( __next_word fns fns_n fns_p ) ) { = allsafe F } {}
+        }
+        ? & & allsafe > fns_n 0 > na 0 {
+            // (Appended in place: each impl is listed once, so its edges are
+            // new unless `vn` had some before.)
+            : b none == 0 ( nurl_sym_len g_drop_edges vn )
+            = fns_p 0
+            ~ < fns_p fns_n {
+                : s fn ( __next_word fns fns_n fns_p )
                 : ~ i k 0
                 ~ < k na {
-                    = add ( __word_union add ( nurl_str_cat4 ( nurl_str_int k ) `:` fn ( nurl_str_cat `:` ( nurl_str_int k ) ) ) )
+                    : s e ( nurl_str_cat4 ( nurl_str_int k ) `:` fn ( nurl_str_cat `:` ( nurl_str_int k ) ) )
+                    ? | none ! ( nurl_sym_has_word g_drop_edges vn e ) { ( nurl_sym_append_word g_drop_edges vn e ) } {}
                     = k + k 1
                 }
-            } { = allsafe F }
-        }
-        ? & allsafe != 0 ( nurl_str_len add ) {
-            ( nurl_sym_def g_drop_edges vn ( __word_union ( nurl_sym_get g_drop_edges vn ) add ) )
+            }
             ? == 0 ( nurl_sym_len g_fn_safe vn ) {
                 ( nurl_sym_def g_fn_safe vn `1` )
                 ( __fn_safe_list_add vn )
@@ -83438,9 +83519,11 @@ unsafe @ __sx_nroots s e b ns → s {
     : ~ b changed T
     ~ changed {
         = changed F
-        : ~ s fr ( nurl_str_cat fns `` )
-        ~ != 0 ( nurl_str_len fr ) {
-            : s f ( str_first_word fr ) = fr ( str_skip_word fr )
+        : s fr ( nurl_str_cat fns `` )
+        : i fr_n ( nurl_str_len fr )
+        : ~ i fr_p 0
+        ~ < fr_p fr_n {
+            : s f ( __next_word fr fr_n fr_p )
             : ~ s wr ( nurl_sym_get g_rck_pend f )
             ~ != 0 ( nurl_str_len wr ) {
                 : s w ( str_first_word wr ) = wr ( str_skip_word wr )
@@ -83541,9 +83624,11 @@ unsafe @ __sx_nroots s e b ns → s {
     ? == 0 ( nurl_sym_len g_cedges `#fns` ) { ^ v } {}
     = g_nroots_memo ( nurl_sym_new )
     : b trace ( __rpg_trace_on )
-    : ~ s fr ( nurl_str_cat ( nurl_sym_get g_cedges `#fns` ) `` )
-    ~ != 0 ( nurl_str_len fr ) {
-        : s f ( str_first_word fr ) = fr ( str_skip_word fr )
+    : s fr ( nurl_str_cat ( nurl_sym_get g_cedges `#fns` ) `` )
+    : i fr_n ( nurl_str_len fr )
+    : ~ i fr_p 0
+    ~ < fr_p fr_n {
+        : s f ( __next_word fr fr_n fr_p )
         : ~ s es ( nurl_str_cat ( nurl_sym_get g_cedges f ) `` )
         ~ != 0 ( nurl_str_len es ) {
             : s ek ( str_first_word es ) = es ( str_skip_word es )
@@ -105815,9 +105900,11 @@ unsafe @ str_has_index s list i k → b {
     : ~ b changed T
     ~ changed {
         = changed F
-        : ~ s rest ( nurl_str_cat g_io_fns `` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s f ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s rest ( nurl_str_cat g_io_fns `` )
+        : i rest_n ( nurl_str_len rest )
+        : ~ i rest_p 0
+        ~ < rest_p rest_n {
+            : s f ( __next_word rest rest_n rest_p )
             : s edges ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioedge##` f ) )
             : ~ s crest ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `iocand##` f ) ) `` )
             ~ != 0 ( nurl_str_len crest ) {
@@ -107308,34 +107395,41 @@ unsafe @ bck_scalar_lty s t → b {
 // summaries settle in too.
 @ __dyn_virtual_round → b {
     : ~ b changed F
-    : ~ s rest ( nurl_sym_get g_pending_impl `dynvirt` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : ~ s fns ( __dyn_impl_fns vn )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vn ( __next_word rest rest_n rest_p )
+        : s fns ( __dyn_impl_fns vn )
+        : i fns_n ( nurl_str_len fns )
+        : ~ i fns_p 0
         : ~ b first T
         : ~ s inter ``
-        ~ != 0 ( nurl_str_len fns ) {
-            : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
-            = changed | changed ( __words_union_into g_fn_sink vn fn )
-            = changed | changed ( __words_union_into g_fn_keeps vn fn )
-            = changed | changed ( __words_union_into g_fn_stores vn fn )
-            = changed | changed ( __words_union_into g_fn_handkeeps vn fn )
-            = changed | changed ( __words_union_into g_fn_escapes vn fn )
-            = changed | changed ( __words_union_into g_fn_ret_param vn fn )
-            = changed | changed ( __words_union_into g_fn_ret_alias vn fn )
-            = changed | changed ( __words_union_into g_fn_ret_view vn fn )
-            = changed | changed ( __words_union_into g_fn_unverified vn fn )
-            = changed | changed ( __words_union_into g_fn_mutates vn fn )
-            = changed | changed ( __words_union_into g_fn_reallocs vn fn )
-            = changed | changed ( __words_union_into g_fn_vcopies vn fn )
-            = changed | changed ( __keyed_union_into `retlend##` vn fn )
-            = changed | changed ( __keyed_union_into `retpart##` vn fn )
-            = changed | changed ( __keyed_union_into `retread##` vn fn )
-            = changed | changed ( __keyed_union_into `retvia##` vn fn )
-            = changed | changed ( __keyed_union_into `retptr##` vn fn )
-            = changed | changed ( __keyed_union_into `retpass##` vn fn )
-            = changed | changed ( __keyed_union_into `putback##` vn fn )
-            = changed | changed ( __keyed_union_into `retclo##` vn fn )
+        // (The union first: `|` does not ask its right operand once the
+        // left is true. With `changed` first a round took one change and
+        // skipped the rest — a round per method.)
+        ~ < fns_p fns_n {
+            : s fn ( __next_word fns fns_n fns_p )
+            = changed | ( __words_union_into g_fn_sink vn fn ) changed
+            = changed | ( __words_union_into g_fn_keeps vn fn ) changed
+            = changed | ( __words_union_into g_fn_stores vn fn ) changed
+            = changed | ( __words_union_into g_fn_handkeeps vn fn ) changed
+            = changed | ( __words_union_into g_fn_escapes vn fn ) changed
+            = changed | ( __words_union_into g_fn_ret_param vn fn ) changed
+            = changed | ( __words_union_into g_fn_ret_alias vn fn ) changed
+            = changed | ( __words_union_into g_fn_ret_view vn fn ) changed
+            = changed | ( __words_union_into g_fn_unverified vn fn ) changed
+            = changed | ( __words_union_into g_fn_mutates vn fn ) changed
+            = changed | ( __words_union_into g_fn_reallocs vn fn ) changed
+            = changed | ( __words_union_into g_fn_vcopies vn fn ) changed
+            = changed | ( __keyed_union_into `retlend##` vn fn ) changed
+            = changed | ( __keyed_union_into `retpart##` vn fn ) changed
+            = changed | ( __keyed_union_into `retread##` vn fn ) changed
+            = changed | ( __keyed_union_into `retvia##` vn fn ) changed
+            = changed | ( __keyed_union_into `retptr##` vn fn ) changed
+            = changed | ( __keyed_union_into `retpass##` vn fn ) changed
+            = changed | ( __keyed_union_into `putback##` vn fn ) changed
+            = changed | ( __keyed_union_into `retclo##` vn fn ) changed
             ? | != 0 ( nurl_sym_len2 g_root_syms fn `__ret_borrow` ) != 0 ( nurl_sym_len2 g_root_syms fn `__ret_borrow_x` ) {
                 ? == 0 ( nurl_sym_len2 g_root_syms vn `__ret_borrow` ) {
                     ( nurl_sym_def g_root_syms ( nurl_str_cat vn `__ret_borrow` ) `1` )
@@ -107367,18 +107461,22 @@ unsafe @ bck_scalar_lty s t → b {
 // field written through a struct's own `inout` parameter is the caller's
 // slot; through a trait object it is shared storage).
 unsafe @ __dyn_virtual_mut_edges → v {
-    : ~ s rest ( nurl_sym_get g_pending_impl `dynvirt` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vn ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vn ( __next_word rest rest_n rest_p )
         : s parts ( dyn_subst_parts ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvt##` vn ) ) ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvm##` vn ) ) `i64` )
         : s r1 ( pipe_rest parts )
         : s mode ( pipe_first r1 )
         ? ( seq mode `inout` ) { ( nurl_sym_def g_fn_mutates vn ( __word_union ( nurl_sym_get g_fn_mutates vn ) `0` ) ) } {}
         : i na ( __dyn_parts_arity parts )
         : i vf ( __rpg_fn_id vn )
-        : ~ s fns ( __dyn_impl_fns vn )
-        ~ != 0 ( nurl_str_len fns ) {
-            : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
+        : s fns ( __dyn_impl_fns vn )
+        : i fns_n ( nurl_str_len fns )
+        : ~ i fns_p 0
+        ~ < fns_p fns_n {
+            : s fn ( __next_word fns fns_n fns_p )
             : i ff ( __rpg_fn_id fn )
             : ~ i k 0
             ~ < k na { ( __rpg_edge_push vf k ff k ) = k + k 1 }
@@ -107387,14 +107485,18 @@ unsafe @ __dyn_virtual_mut_edges → v {
 }
 
 unsafe @ __dyn_virtual_repl_edges → v {
-    : ~ s rest ( nurl_sym_get g_pending_impl `dynvirt` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vn ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vn ( __next_word rest rest_n rest_p )
         : s parts ( dyn_subst_parts ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvt##` vn ) ) ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvm##` vn ) ) `i64` )
         : i na ( __dyn_parts_arity parts )
-        : ~ s fns ( __dyn_impl_fns vn )
-        ~ != 0 ( nurl_str_len fns ) {
-            : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
+        : s fns ( __dyn_impl_fns vn )
+        : i fns_n ( nurl_str_len fns )
+        : ~ i fns_p 0
+        ~ < fns_p fns_n {
+            : s fn ( __next_word fns fns_n fns_p )
             : ~ i k 0
             ~ < k na {
                 : s ks ( nurl_str_int k )
@@ -107425,12 +107527,16 @@ unsafe @ __dyn_parts_arity s parts → i {
 // which find those facts after the summaries above.
 @ __dyn_virtual_arg_round s prefix → b {
     : ~ b changed F
-    : ~ s rest ( nurl_sym_get g_pending_impl `dynvirt` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : ~ s fns ( __dyn_impl_fns vn )
-        ~ != 0 ( nurl_str_len fns ) {
-            : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vn ( __next_word rest rest_n rest_p )
+        : s fns ( __dyn_impl_fns vn )
+        : i fns_n ( nurl_str_len fns )
+        : ~ i fns_p 0
+        ~ < fns_p fns_n {
+            : s fn ( __next_word fns fns_n fns_p )
             : ~ i k 0
             ~ < k 16 {
                 : s add ( nurl_sym_get g_pending_impl ( nurl_str_cat4 prefix fn `##` ( nurl_str_int k ) ) )
@@ -107511,9 +107617,11 @@ unsafe @ __dyn_parts_arity s parts → i {
 // a receiver an impl keeps is still the object's (dropped with it while
 // kept). Reported at the first such call.
 @ __dyn_virtual_check → v {
-    : ~ s rest ( nurl_sym_get g_pending_impl `dynvirt` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s vn ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s vn ( __next_word rest rest_n rest_p )
         : s m ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvm##` vn ) )
         : s dt ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynvt##` vn ) )
         : s pos ( nurl_sym_get g_pending_impl ( nurl_str_cat `dynpos##` vn ) )
@@ -107527,9 +107635,11 @@ unsafe @ __dyn_parts_arity s parts → i {
             `' object only lends it: the object still owns that value and drops it while it is kept. Have the impl keep a copy, or call the method on the concrete type.` ) )
             = done T
         } {}
-        : ~ s fns ( __dyn_impl_fns vn )
-        ~ & ! done != 0 ( nurl_str_len fns ) {
-            : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
+        : s fns ( __dyn_impl_fns vn )
+        : i fns_n ( nurl_str_len fns )
+        : ~ i fns_p 0
+        ~ & ! done < fns_p fns_n {
+            : s fn ( __next_word fns fns_n fns_p )
             : s own ( __words_ownership fn )
             : s miss ( __word_drop_all all own )
             ? != 0 ( nurl_str_len miss ) {
@@ -107775,13 +107885,15 @@ unsafe @ __resolve_impl_round s key i dst i also i rule → b {
 // dangles.
 @ resolve_pending_ret_escapes → v {
     ? == g_borrowck 0 { ^ } {}
-    : ~ s rest ( nurl_sym_get g_pending_escape `r` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ai ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ln ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s file ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_escape `r` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s cn ( __next_word rest rest_n rest_p )
+        : s fn ( __next_word rest rest_n rest_p )
+        : s ai ( __next_word rest rest_n rest_p )
+        : s ln ( __next_word rest rest_n rest_p )
+        : s file ( __next_word rest rest_n rest_p )
         : ~ s rp ( nurl_sym_get g_fn_ret_param cn )
         ? == 0 ( nurl_str_len rp ) { = rp ( nurl_sym_get g_fn_ret_param fn ) } {}
         ? ( str_contains_word rp ai )
@@ -107890,9 +108002,11 @@ unsafe @ __rpg_mask_add i f s words i m → s {
 // what the forwarder lends, where resolve_retfwd_lends alone answered
 // only after the graph had closed without it (agora #594).
 unsafe @ __rpg_retfwd_records → v {
-    : ~ s fr ( nurl_sym_get g_pending_impl `retfwd_fns` )
-    ~ != 0 ( nurl_str_len fr ) {
-        : s fn ( str_first_word fr ) = fr ( str_skip_word fr )
+    : s fr ( nurl_str_cat ( nurl_sym_get g_pending_impl `retfwd_fns` ) `` )
+    : i fr_n ( nurl_str_len fr )
+    : ~ i fr_p 0
+    ~ < fr_p fr_n {
+        : s fn ( __next_word fr fr_n fr_p )
         : i f ( __rpg_fn_id fn )
         : ~ s er ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwd##` fn ) )
         ~ != 0 ( nurl_str_len er ) {
@@ -108099,14 +108213,18 @@ unsafe @ resolve_raw_provenance → v {
     : Tab dvm_tab @ Tab { ( nurl_sym_new ) }
     : i dvm . dvm_tab h
     ? != g_rpg_fid 0 {
-        : ~ s dvrest ( nurl_sym_get g_pending_impl `dynvirt` )
-        ~ != 0 ( nurl_str_len dvrest ) {
-            : s vn ( str_first_word dvrest ) = dvrest ( str_skip_word dvrest )
+        : s dvrest ( nurl_str_cat ( nurl_sym_get g_pending_impl `dynvirt` ) `` )
+        : i dvrest_n ( nurl_str_len dvrest )
+        : ~ i dvrest_p 0
+        ~ < dvrest_p dvrest_n {
+            : s vn ( __next_word dvrest dvrest_n dvrest_p )
             : i vi ( nurl_sym_int g_rpg_fid vn )
             ? >= vi 0 {
-                : ~ s fns ( __dyn_impl_fns vn )
-                ~ != 0 ( nurl_str_len fns ) {
-                    : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
+                : s fns ( __dyn_impl_fns vn )
+                : i fns_n ( nurl_str_len fns )
+                : ~ i fns_p 0
+                ~ < fns_p fns_n {
+                    : s fn ( __next_word fns fns_n fns_p )
                     ( nurl_sym_append_word dvm fn ( nurl_str_int vi ) )
                     // (…and what each lends by the summaries it has, as an
                     // asked callee's row 2 is seeded above.)
@@ -108470,9 +108588,11 @@ unsafe @ __unsync_round → b {
             } {}
             = i + i 1
         }
-        : ~ s rf ( nurl_str_cat g_irealloc_fns `` )
-        ~ != 0 ( nurl_str_len rf ) {
-            : s fnm ( str_first_word rf ) = rf ( str_skip_word rf )
+        : s rf ( nurl_str_cat g_irealloc_fns `` )
+        : i rf_n ( nurl_str_len rf )
+        : ~ i rf_p 0
+        ~ < rf_p rf_n {
+            : s fnm ( __next_word rf rf_n rf_p )
             : i fid ( nurl_sym_int g_rpg_fid fnm )
             ? & >= fid 0 < fid n {
                 : i fm ( __fn_sync_params fnm )
@@ -108648,9 +108768,11 @@ unsafe @ resolve_replaces → v {
                 // parameter itself: what the callee replaces of it, as is.
                 ? != 0 ( nurl_str_len f ) { = nw ( __repl_word_add nw k f ) } {
                     ? ( seq rj `*` ) { = nw ( __repl_word_add nw k `` ) } {
-                        : ~ s rr ( nurl_str_cat rj `` )
-                        ~ != 0 ( nurl_str_len rr ) {
-                            : s x ( str_first_word rr ) = rr ( str_skip_word rr )
+                        : s rr ( nurl_str_cat rj `` )
+                        : i rr_n ( nurl_str_len rr )
+                        : ~ i rr_p 0
+                        ~ < rr_p rr_n {
+                            : s x ( __next_word rr rr_n rr_p )
                             = nw ( __repl_word_add nw k x )
                         }
                     }
@@ -108666,14 +108788,16 @@ unsafe @ resolve_replaces → v {
 
 @ resolve_pending_iter_mut → v {
     ? == g_borrowck 0 { ^ } {}
-    : ~ s rest ( nurl_sym_get g_pending_escape `i` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ai ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ln ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s file ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_escape `i` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s cn ( __next_word rest rest_n rest_p )
+        : s fn ( __next_word rest rest_n rest_p )
+        : s ai ( __next_word rest rest_n rest_p )
+        : s nm ( __next_word rest rest_n rest_p )
+        : s ln ( __next_word rest rest_n rest_p )
+        : s file ( __next_word rest rest_n rest_p )
         : ~ s mut ( nurl_sym_get g_fn_mutates cn )
         ? == 0 ( nurl_str_len mut ) { = mut ( nurl_sym_get g_fn_mutates fn ) } {}
         // (…or takes it: released under the loop's cursor.)
@@ -108724,17 +108848,19 @@ unsafe @ resolve_replaces → v {
 // candidates, only whether a candidate is printed.
 @ resolve_pending_stale → v {
     ? == g_borrowck 0 { ^ } {}
-    : ~ s rest ( nurl_sym_get g_pending_escape `s` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ai ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ct ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s dl ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s ln ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s cl ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s file ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_escape `s` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s cn ( __next_word rest rest_n rest_p )
+        : s fn ( __next_word rest rest_n rest_p )
+        : s ai ( __next_word rest rest_n rest_p )
+        : s nm ( __next_word rest rest_n rest_p )
+        : s ct ( __next_word rest rest_n rest_p )
+        : s dl ( __next_word rest rest_n rest_p )
+        : s ln ( __next_word rest rest_n rest_p )
+        : s cl ( __next_word rest rest_n rest_p )
+        : s file ( __next_word rest rest_n rest_p )
         // Mangled name first, then the generic — the same two-step
         // lookup gen_call and resolve_pending_iter_mut do. A view ends
         // where its buffer may move or go (the reallocation summary).
@@ -108760,12 +108886,11 @@ unsafe @ resolve_replaces → v {
 // owner was dropped (parked by gen_ident): an error exactly when that
 // callee keeps the argument (its final keeps / escape summary).
 @ resolve_pending_owner_gone → v {
-    : ~ s rest ( nurl_sym_get g_pending_escape `og` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i nl ( nurl_str_find rest `\n` )
-        : s rec ? < nl 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 nl )
-        = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
-        : ~ s r ( nurl_str_cat rec `` )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_pending_escape `og` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : ~ s r ( __next_item rest rest_n 10 rest_p )
         : s cn ( str_first_word r ) = r ( str_skip_word r )
         : s ai ( str_first_word r ) = r ( str_skip_word r )
         : s file ( str_first_word r ) = r ( str_skip_word r )
@@ -108783,13 +108908,15 @@ unsafe @ resolve_replaces → v {
         ( resolve_replaces )
         ( resolve_pending_stale )
         ( resolve_pending_owner_gone )
-        : ~ s rest ( nurl_sym_get g_pending_escape `l` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
-            : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
-            : s ai ( str_first_word rest ) = rest ( str_skip_word rest )
-            : s ln ( str_first_word rest ) = rest ( str_skip_word rest )
-            : s file ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s rest ( nurl_str_cat ( nurl_sym_get g_pending_escape `l` ) `` )
+        : i rest_n ( nurl_str_len rest )
+        : ~ i rest_p 0
+        ~ < rest_p rest_n {
+            : s cn ( __next_word rest rest_n rest_p )
+            : s fn ( __next_word rest rest_n rest_p )
+            : s ai ( __next_word rest rest_n rest_p )
+            : s ln ( __next_word rest rest_n rest_p )
+            : s file ( __next_word rest rest_n rest_p )
             // Final escape summary, mangled name first then the generic
             // name (mirrors gen_call's callee_escapes lookup).
             : ~ s esc ( nurl_sym_get g_fn_escapes cn )
@@ -115998,11 +116125,12 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // one basic block.
 @ emit_owned_global_release → v {
     ? == 0 g_auto_drop_strings { ^ v } {}
-    : ~ s rest ( nurl_str_cat g_owned_globals `` )
+    : s rest ( nurl_str_cat g_owned_globals `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     : ~ i k 0
-    ~ != 0 ( nurl_str_len rest ) {
-        : s g ( str_first_word rest )
-        = rest ( str_skip_word rest )
+    ~ < rest_p rest_n {
+        : s g ( __next_word rest rest_n rest_p )
         : s n ( nurl_str_int k )
         = k + k 1
         ( nurl_print `  %_gf` ) ( nurl_print n )
@@ -116033,12 +116161,12 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // global again (gen_const_decl rejects `= g`), so every thread reads one
 // value that synchronises itself (a Locked, an Arc, a Channel, …).
 @ emit_global_inits → v {
-    : ~ s rest ( nurl_str_cat g_init_globals `` )
+    : s rest ( nurl_str_cat g_init_globals `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     : ~ i k 0
-    ~ != 0 ( nurl_str_len rest ) {
-        : i semi ( nurl_str_find rest `;` )
-        : s ent ( nurl_str_slice rest 0 semi )
-        = rest ( nurl_str_slice rest + semi 1 - - ( nurl_str_len rest ) semi 1 )
+    ~ < rest_p rest_n {
+        : s ent ( __next_item rest rest_n 59 rest_p )
         : s g ( str_first_word ent )
         : s fn ( str_first_word ( str_skip_word ent ) )
         : s ll ( str_skip_word ( str_skip_word ent ) )
@@ -118261,12 +118389,11 @@ unsafe @ __hmemo_close s key i mark b r → v {
 @ __dyn_drop_may_read_view s tname → b {
     : s m ( str_first_word ( nurl_sym_get2 g_trait_syms tname `__methods` ) )
     ? == 0 ( nurl_str_len m ) { ^ T } {}
-    : ~ s lls ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` tname `##` m ) )
-    ? == 0 ( nurl_str_len lls ) { ^ T } {}
-    ~ != 0 ( nurl_str_len lls ) {
-        : s ll ( str_first_word lls ) = lls ( str_skip_word lls )
-        ? ( __drop_may_read_view ll ) { ^ T } {}
-    }
+    : s lls ( nurl_str_cat ( nurl_sym_get g_impl_trait_syms ( nurl_str_cat4 `implsof##` tname `##` m ) ) `` )
+    : i lls_n ( nurl_str_len lls )
+    ? == 0 lls_n { ^ T } {}
+    : ~ i lls_p 0
+    ~ < lls_p lls_n { ? ( __drop_may_read_view ( __next_word lls lls_n lls_p ) ) { ^ T } {} }
     ^ F
 }
 
@@ -121502,9 +121629,11 @@ unsafe @ resolve_hold_routes → v {
     : ~ b grew T
     ~ grew {
         = grew F
-        : ~ s r ( nurl_str_cat ( nurl_sym_get g_pending_impl `hre_srcs` ) `` )
-        ~ != 0 ( nurl_str_len r ) {
-            : s src ( str_first_word r ) = r ( str_skip_word r )
+        : s r ( nurl_str_cat ( nurl_sym_get g_pending_impl `hre_srcs` ) `` )
+        : i r_n ( nurl_str_len r )
+        : ~ i r_p 0
+        ~ < r_p r_n {
+            : s src ( __next_word r r_n r_p )
             ? ! ( __hruns_is src ) {
                 : ~ s es ( nurl_sym_get g_pending_impl ( nurl_str_cat `hre##` src ) )
                 : ~ b hit F
@@ -122865,9 +122994,11 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
 
 // Module end: every trace and table the program asked for.
 @ emit_pending_cc i syms → v {
-    : ~ s orest ( nurl_sym_get g_impl_name_syms `__pending_ccops__` )
-    ~ != 0 ( nurl_str_len orest ) {
-        : s t ( __bar_first orest ) = orest ( __bar_rest orest )
+    : s orest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_ccops__` ) `` )
+    : i orest_n ( nurl_str_len orest )
+    : ~ i orest_p 0
+    ~ < orest_p orest_n {
+        : s t ( __next_item orest orest_n 124 orest_p )
         : s m ( __cc_mangle t )
         // The value's own drop function, which nothing else may have asked
         // for: the last handle releases it through the runtime
@@ -122892,9 +123023,11 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         } {}
         ( nurl_print `  ret void\n}\n` )
     }
-    : ~ s trest ( nurl_sym_get g_impl_name_syms `__pending_cctraces__` )
-    ~ != 0 ( nurl_str_len trest ) {
-        : s t ( __bar_first trest ) = trest ( __bar_rest trest )
+    : s trest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_cctraces__` ) `` )
+    : i trest_n ( nurl_str_len trest )
+    : ~ i trest_p 0
+    ~ < trest_p trest_n {
+        : s t ( __next_item trest trest_n 124 trest_p )
         ( emit_cc_trace_fn t syms )
     }
 }
@@ -123285,9 +123418,11 @@ unsafe @ __sk_walk_calc s ty i syms → b {
 // handle's `S_sendck` instance, written in the standard library, may ask
 // for more while it is instantiated — before this runs).
 @ emit_pending_sendck i syms → v {
-    : ~ s rest ( nurl_sym_get g_impl_name_syms `__pending_sendck__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s t ( __bar_first rest ) = rest ( __bar_rest rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_sendck__` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s t ( __next_item rest rest_n 124 rest_p )
         ( emit_sendck_fn t syms )
     }
 }
@@ -127246,9 +127381,11 @@ unsafe @ __jpb_note i cg s up → v {
 }
 
 @ emit_pending_clones i syms → v {
-    : ~ s rest ( nurl_sym_get g_impl_name_syms `__pending_clones__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ty ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_clones__` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s ty ( __unpark_ty ( __next_word rest rest_n rest_p ) )
         ( gen_clone_for_type ty syms )
         : s m ( __drop_mangle ty )
         : s ll ( nurl_llty ty )
@@ -133771,15 +133908,19 @@ unsafe @ dyn_method_decltrait s tname s m → s {
 // then their synthesized Drop functions.
 @ ensure_dyn_types_emitted i syms i cg → v {
     // Pass 1: type definitions.
-    : ~ s a ( nurl_str_cat g_dyn_needed `` )
-    ~ != 0 ( nurl_str_len a ) {
-        : s t ( str_first_word a ) = a ( str_skip_word a )
+    : s a ( nurl_str_cat g_dyn_needed `` )
+    : i a_n ( nurl_str_len a )
+    : ~ i a_p 0
+    ~ < a_p a_n {
+        : s t ( __next_word a a_n a_p )
         ( nurl_print `%dyn.` ) ( nurl_print t ) ( nurl_print ` = type { i8*, i8* }\n` )
     }
     // Pass 2: synthesized drop functions (reference the type defs above).
-    : ~ s b ( nurl_str_cat g_dyn_needed `` )
-    ~ != 0 ( nurl_str_len b ) {
-        : s t ( str_first_word b ) = b ( str_skip_word b )
+    : s b ( nurl_str_cat g_dyn_needed `` )
+    : i b_n ( nurl_str_len b )
+    : ~ i b_p 0
+    ~ < b_p b_n {
+        : s t ( __next_word b b_n b_p )
         ( emit_dyn_drop_fn t )
     }
 }
@@ -142716,9 +142857,11 @@ unsafe @ __sp_pin_simd i n → i {
     = g_sp_pin # i # s ( nurl_zalloc * n 8 )
     = g_sp_pq # i # s ( nurl_zalloc * n 8 )
     = g_sp_pqn 0
-    : ~ s names ( nurl_str_cat g_simd_fns `` )
-    ~ != 0 ( nurl_str_len names ) {
-        : s nm ( str_first_word names ) = names ( str_skip_word names )
+    : s names ( nurl_str_cat g_simd_fns `` )
+    : i names_n ( nurl_str_len names )
+    : ~ i names_p 0
+    ~ < names_p names_n {
+        : s nm ( __next_word names names_n names_p )
         ( __sp_pin_name nm )
         ( __sp_pin_name ( nurl_str_cat nm `.base` ) )
         ( __sp_pin_name ( nurl_str_cat nm `.x86v3` ) )

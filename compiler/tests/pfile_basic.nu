@@ -6,7 +6,8 @@
 // fresh-Vec read takes only what is there. Then four threads share one
 // handle: each writes its own 64 blocks of 512 bytes at interleaved
 // offsets and reads every block back — no thread's position can move
-// another's — and the whole file is checked from a fifth handle.
+// another's — and the whole file is checked from a fifth handle, then two
+// of its pages from a direct one.
 // requires: live
 
 $ `stdlib/core/vec.nu`
@@ -31,6 +32,12 @@ $ `stdlib/core/string.nu`
 @ bytes_of s text → ( Vec u ) {
     : ( Slice u ) b ( slice_of_str text )
     ^ ( slice_to_vec [u] b )
+}
+
+// The first byte of `v` that starts a page.
+unsafe @ page_start ( Vec u ) v → i {
+    : i a # i ( vec_data [u] v )
+    ^ % - PFILE_DIRECT_ALIGN % a PFILE_DIRECT_ALIGN PFILE_DIRECT_ALIGN
 }
 
 @ main → i {
@@ -111,6 +118,18 @@ $ `stdlib/core/string.nu`
         = no + no 1
     }
     ( show `wrong blocks:  ` wrong )
+    // Past the page cache (or through it where there is no such read): whole
+    // pages into page-aligned memory, the last one short.
+    : PFile d ?? ( pfile_open path PFILE_READ_DIRECT ) { T h → h F _ → { ( nurl_println `direct open failed` ) ^ 1 } }
+    : i pg PFILE_DIRECT_ALIGN
+    : ( Vec u ) mem ( vec_zeroed [u] * 3 pg )
+    : i at ( page_start mem )
+    : ( Slice u ) two ( slice_window [u] ( slice_from_vec [u] mem ) at * 2 pg )
+    ( show `direct read:   ` ?? ( pfile_read_at d two * 3 pg ) { T n → n F _ → -1 } )
+    ( show `direct block:  ` # i ( vec_at [u] mem + at 511 ) )
+    ?? ( pfile_set_len f - 131072 100 ) { T _ → {} F _ → { ( nurl_println `cut failed` ) } }
+    ( show `direct short:  ` ?? ( pfile_read_at d two - 131072 pg ) { T n → n F _ → -1 } )
+    ( show `direct write:  ` ?? ( pfile_write_at d ( slice_prefix [u] two 16 ) 0 ) { T _ → 1 F _ → 0 } )
     ( file_delete path )
     ^ 0
 }

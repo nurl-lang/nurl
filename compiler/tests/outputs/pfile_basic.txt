@@ -13,3 +13,7 @@ after cut:   3
 thread errors: 0
 final size:    131072
 wrong blocks:  0
+direct read:   8192
+direct block:  24
+direct short:  3996
+direct write:  0

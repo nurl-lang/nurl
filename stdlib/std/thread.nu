@@ -613,7 +613,8 @@ $ `stdlib/core/rcbox.nu`
         : ?R r ( f . p val )
         ( mem_send_check [A] . p val `locked_await` )
         = . h sticky F
-        ? . r 0 { ^ . r 1 } {}
+        // (matched, so that an answer that owns memory moves out of `r`)
+        ?? r { T x → { ^ x } F → {} }
         ( nurl_lk_await ( __lk [A] p ) 1 `locked_await` )
     }
 }

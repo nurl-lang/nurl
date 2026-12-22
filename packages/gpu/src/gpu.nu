@@ -31,6 +31,8 @@ $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/sysinfo.nu`
+$ `stdlib/std/sort.nu`
+$ `stdlib/std/pfile.nu`
 $ `cuda.nu`
 $ `cpu.nu`
 $ `stdlib/core/slice.nu`
@@ -174,6 +176,8 @@ raw @ __gpu_ctx_release i dev i backend i ctx → v {
 : i GPU_RES_EVENT 3  // a CUDA event (cuEventDestroy)
 : i GPU_RES_GRAPH 4  // an executable graph (cuGraphExecDestroy)
 : i GPU_RES_HOST 5  // host staging memory (the resource's own Vec)
+: i GPU_RES_PINNED 6  // page-locked host memory of the driver's (cuMemFreeHost)
+: i GPU_RES_LOCKED 7  // … of the resource's own Vec (cuMemHostUnregister)
 
 raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host }  // host: a GPU_RES_HOST buffer's memory
 
@@ -206,7 +210,10 @@ raw @ __gpu_res_release i kind i h i backend i ctx → v {
     : b _b2 ( cuda_ctx_bind ctx )
     ? == kind GPU_RES_MODULE { : i _u ( cuda_module_unload h ) ^ } {}
     ? == kind GPU_RES_EVENT { ( cuda_event_free h ) ^ } {}
-    ? == kind GPU_RES_GRAPH { ( cuda_graph_free h ) } {}
+    ? == kind GPU_RES_GRAPH { ( cuda_graph_free h ) ^ } {}
+    // (every transfer still running holds the memory: none is)
+    ? == kind GPU_RES_PINNED { : i _p ( cuda_host_free # *u h ) } {}
+    ? == kind GPU_RES_LOCKED { : i _l ( cuda_host_unregister # *u h ) } {}
 }
 
 // ── handle types ──────────────────────────────────────────────────
@@ -907,6 +914,318 @@ unsafe @ gpu_buffer_sub GpuBuffer b i off i bytes → GpuBuffer {
 
 // Let go of `b` now rather than at the end of its owner's scope.
 @ gpu_free sink GpuBuffer b → v {}
+
+// ── page-locked host memory and transfers that run beside kernels ────
+//
+// Memory the driver has page-locked is what the device's copy engines read
+// and write directly: a copy goes at the bus's rate with no pass through
+// the host's caches, and it can run while kernels do — one engine a
+// direction. A `GpuPinned` is such memory, freed with its last owner; a
+// `GpuXfer` is a set of copies between it and device buffers, started
+// together and finished by gpu_xfer_wait (or when it is dropped). A
+// transfer holds both sides of each of its copies, so nothing it reads or
+// writes is freed while it runs, whatever its starter lets go of.
+//
+// Page-locked memory is the host's: the system can neither swap it out nor
+// reclaim it. Take what sys_mem_available says there is room for, less a
+// margin, and give it back when that runs short.
+raw : GpuPinned { i base i bytes ? GpuRes own }
+
+// What a GpuPinned's memory starts on a multiple of, whatever the system's
+// page size: the unit of a direct read (stdlib/std/pfile.nu).
+: i GPU_PIN_ALIGN 4096  // PFILE_DIRECT_ALIGN
+
+// `bytes` of it (gpu_pinned_ok F: the driver refused, or the backend has
+// none — WebGPU). On the CPU backend it is plain memory, and the copies
+// are memcpys. Its contents start undefined on CUDA; nothing reads them
+// but copies to the device.
+unsafe @ gpu_pinned Gpu g i bytes → GpuPinned {
+    ? | | < bytes 1 > bytes - 9223372036854775807 GPU_PIN_ALIGN == __gpu_backend 3 { ^ ( gpu_pinned_none ) } {}
+    ? != __gpu_backend 0 {
+        : ( Vec u ) buf ( vec_zeroed [u] + bytes GPU_PIN_ALIGN )
+        : i p & + # i ( vec_data [u] buf ) - GPU_PIN_ALIGN 1 - 0 GPU_PIN_ALIGN
+        ^ @ GpuPinned { p bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST p __gpu_backend @ ?GpuCtx { F } buf } ) } } }
+    } {}
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ ( gpu_pinned_none ) }
+    // Memory of our own, its pages put in place by this thread and only then
+    // locked. The driver's allocator does both under its one lock: every
+    // other thread's CUDA calls wait, 0.35 s a GiB, where locking alone is
+    // 0.1 s. (In 4 KiB pages: huge ones take four times as long to lock.)
+    : ( Vec u ) own ( vec_zeroed [u] + bytes GPU_PIN_ALIGN )
+    : i a & + # i ( vec_data [u] own ) - GPU_PIN_ALIGN 1 - 0 GPU_PIN_ALIGN
+    : i32 _h ( madvise # *u a bytes # i32 15 )
+    // (a byte a page: `a` + bytes is within `own`, a page longer)
+    : *u page # *u a
+    : ~ i at 0
+    ~ < at bytes {
+        = . page at # u 0
+        = at + at 4096
+    }
+    ? == ( cuda_host_lock # *u a bytes ) 0 {
+        ^ @ GpuPinned { a bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_LOCKED a 0 . g own own } ) } } }
+    } {}
+    // (a system that will not lock it: the driver's own)
+    : i p # i ( cuda_host_alloc bytes )
+    ? == p 0 { ^ ( gpu_pinned_none ) } {}
+    ^ @ GpuPinned { p bytes ( __gpu_res g GPU_RES_PINNED p ) }
+}
+
+unsafe @ gpu_pinned_none → GpuPinned { ^ @ GpuPinned { 0 0 ( __gpu_nores ) } }
+
+@ gpu_pinned_ok GpuPinned h → b { ^ != . h base 0 }
+
+@ gpu_pinned_bytes GpuPinned h → i { ^ . h bytes }
+
+// The same memory, held once more.
+unsafe @ gpu_pinned_share GpuPinned h → GpuPinned {
+    ^ @ GpuPinned { . h base . h bytes ?? . h own { T r → @ ?GpuRes { T ( GpuRes_share r ) } F → @ ?GpuRes { F } } }
+}
+
+// One copy of a transfer: all of `dev` against the bytes of `host` from
+// `off` on.
+: GpuPinCopy { GpuBuffer dev GpuPinned host i off }
+
+raw : GpuXferImpl { i up i dn i ctx b ok ( Vec GpuPinCopy ) ups ( Vec GpuPinCopy ) dns }
+
+% Drop GpuXferImpl {
+    unsafe @ drop GpuXferImpl x → v {
+        // (waited for before the memory it holds goes: its fields are
+        // dropped after this)
+        : b _w ( __gpu_xfer_join . x up . x dn . x ctx . x ok )
+        // (events are CUDA's: without one, `ctx` need not be a context of
+        // the driver's)
+        ? & == . x up 0 == . x dn 0 { ^ } {}
+        : b _b ( cuda_ctx_bind . x ctx )
+        ( cuda_event_free . x up )
+        ( cuda_event_free . x dn )
+    }
+}
+
+: GpuXfer { ( Arc GpuXferImpl ) a }
+
+raw @ __gpu_xfer_join i up i dn i ctx b ok → b {
+    ? & == up 0 == dn 0 { ^ ok } {}
+    : b bound ( cuda_ctx_bind ctx )
+    : i ru ? == up 0 0 ( cuda_event_sync up )
+    : i rd ? == dn 0 0 ( cuda_event_sync dn )
+    ^ & & & ok bound == ru 0 == rd 0
+}
+
+// Every copy inside its two sides, on `g`'s device?
+@ __gpu_xfer_fits Gpu g ( Vec GpuPinCopy ) cs → b {
+    : ~ i k 0
+    ~ < k ( vec_len [GpuPinCopy] cs ) {
+        ?? ( vec_get [GpuPinCopy] cs k ) {
+            T c → {
+                ? | == . . c dev dptr 0 == . . c host base 0 { ^ F } {}
+                ? != . . c dev ctx . g ctx { ^ F } {}
+                ? | < . c off 0 > . . c dev bytes - . . c host bytes . c off { ^ F } {}
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ T
+}
+
+// A read of a file into page-locked memory: `n` bytes of `f` from offset
+// `off`, to the memory's byte `at`.
+: GpuPinRead { i at PFile f i off i n }
+
+// Every read of `rs`, up to `nt` of them under way at once: for each, how
+// many bytes the file had (fewer than asked only at its end), -1 when it
+// could not be read. They are in the order of their places in the memory and
+// share none of it — otherwise, or when one does not fit, all are -1 and
+// nothing is read — so that the threads write apart. A direct handle's rules
+// (PFILE_READ_DIRECT) are the caller's; the memory starts on a GPU_PIN_ALIGN. What a
+// transfer under way copies from here is not to be read over
+// (gpu_xfer_wait first).
+unsafe @ gpu_pinned_read GpuPinned h ( Vec GpuPinRead ) rs i nt → ( Vec i ) {
+    : i n ( vec_len [GpuPinRead] rs )
+    : ~ b fits != . h base 0
+    : ~ i end 0
+    : ~ i k 0
+    ~ & fits < k n {
+        : GpuPinRead r ( vec_at [GpuPinRead] rs k )
+        ? | | < . r at end < . r n 0 > . r n - . h bytes . r at { = fits F } { = end + . r at . r n }
+        = k + k 1
+    }
+    : ( Vec i ) none ( vec_new [i] )
+    = k 0
+    ~ < k n { ( vec_push [i] none -1 ) = k + k 1 }
+    ? fits {} { ^ none }
+    : ( Locked ( Vec i ) ) res ( locked_new [( Vec i )] none )
+    : i base . h base
+    : i lanes ? < nt n ? < nt 1 1 nt n
+    // every lanes-th read a thread's, its own list of them; the last here
+    : ( Vec Thread ) ts ( vec_new [Thread] )
+    : ~ i l 0
+    ~ < l lanes {
+        : ( Vec GpuPinRead ) mine ( __gpu_read_part rs l lanes )
+        : i first l
+        : i step lanes
+        ? == l - lanes 1 { ( __gpu_read_lane base mine first step res ) } {
+            : ( Locked ( Vec i ) ) out ( Locked_share [( Vec i )] res )
+            : ( @ v ) body \ → v { ( __gpu_read_lane base mine first step out ) }
+            ?? ( thread_spawn_owned body ) {
+                T t → { ( vec_push [Thread] ts t ) }
+                // (no thread to be had: read here)
+                F _ → { ( __gpu_read_lane base ( __gpu_read_part rs l lanes ) l lanes res ) }
+            }
+        }
+        = l + l 1
+    }
+    = k 0
+    ~ < k ( vec_len [Thread] ts ) { ?? ( vec_get [Thread] ts k ) { T t → { : i _j ( thread_join t ) } F → {} } = k + k 1 }
+    ^ ( locked_take [( Vec i )] res )
+}
+
+// Reads first, first + step, … of `rs`, a list of its own.
+@ __gpu_read_part ( Vec GpuPinRead ) rs i first i step → ( Vec GpuPinRead ) {
+    : ( Vec GpuPinRead ) out ( vec_new [GpuPinRead] )
+    : ~ i k first
+    ~ < k ( vec_len [GpuPinRead] rs ) {
+        : GpuPinRead r ( vec_at [GpuPinRead] rs k )
+        ( vec_push [GpuPinRead] out @ GpuPinRead { . r at ( PFile_share . r f ) . r off . r n } )
+        = k + k step
+    }
+    ^ out
+}
+
+// One thread's reads: counts to res[first], res[first + step], …
+raw @ __gpu_read_lane i base ( Vec GpuPinRead ) rs i first i step ( Locked ( Vec i ) ) res → v {
+    : ~ i j 0
+    ~ < j ( vec_len [GpuPinRead] rs ) {
+        : GpuPinRead r ( vec_at [GpuPinRead] rs j )
+        : i got ?? ( pfile_read_at . r f ( slice_from_raw [u] # *u + base . r at . r n ) . r off ) { T g → g F _ → -1 }
+        : i to + first * j step
+        ( locked_update [( Vec i )] res \ inout ( Vec i ) v → v { : b _s ( vec_set [i] v to got ) } )
+        = j + j 1
+    }
+}
+
+: GpuXferSpan { i at i end b up }
+
+// What the copies of one direction touch, on the device (host F) or in the
+// memory (T).
+@ __gpu_xfer_spans inout ( Vec GpuXferSpan ) sp ( Vec GpuPinCopy ) cs b up b host → v {
+    : ~ i k 0
+    ~ < k ( vec_len [GpuPinCopy] cs ) {
+        ?? ( vec_get [GpuPinCopy] cs k ) {
+            T c → {
+                : i at ? host + . . c host base . c off . . c dev dptr
+                ( vec_push [GpuXferSpan] sp @ GpuXferSpan { at + at . . c dev bytes up } )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+}
+
+// No byte there is both an upload's and a download's?
+@ __gpu_xfer_apart ( Vec GpuPinCopy ) ups ( Vec GpuPinCopy ) dns b host → b {
+    ? | == ( vec_len [GpuPinCopy] ups ) 0 == ( vec_len [GpuPinCopy] dns ) 0 { ^ T } {}
+    : ~ ( Vec GpuXferSpan ) sp ( vec_new [GpuXferSpan] )
+    ( __gpu_xfer_spans sp ups T host )
+    ( __gpu_xfer_spans sp dns F host )
+    ( sort_by [GpuXferSpan] sp \ GpuXferSpan a GpuXferSpan b → i { ^ ? < . a at . b at -1 ? > . a at . b at 1 0 } )
+    // how far each direction's spans so far reach: one that starts before
+    // the other's end shares bytes with it
+    : ~ i eu -1
+    : ~ i ed -1
+    : ~ i k 0
+    ~ < k ( vec_len [GpuXferSpan] sp ) {
+        : GpuXferSpan x ( vec_at [GpuXferSpan] sp k )
+        ? > . x end . x at {
+            ? < . x at ? . x up ed eu { ^ F } {}
+            ? . x up { ? > . x end eu { = eu . x end } {} } { ? > . x end ed { = ed . x end } {} }
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// Start the copies: `ups` to the device, `dns` from it, the two directions
+// at the same time and beside whatever kernels run. They begin after the
+// work already submitted to the device — so a download reads what that work
+// wrote — but nothing submitted later waits for them: gpu_xfer_wait before
+// launching a kernel that reads what an upload brings, before starting an
+// upload over what a download takes, and before a kernel writes it. F from
+// gpu_xfer_wait (and nothing started) when a copy does not fit its sides or
+// lives on another device than `g`, or when an upload and a download touch
+// the same bytes on either side: nothing orders the two directions.
+unsafe @ gpu_xfer Gpu g sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
+    : ~ b ok & ( __gpu_xfer_fits g ups ) ( __gpu_xfer_fits g dns )
+    ? ok { = ok & ( __gpu_xfer_apart ups dns F ) ( __gpu_xfer_apart ups dns T ) } {}
+    : ~ i eu 0
+    : ~ i ed 0
+    ? ok {
+        ? == __gpu_backend 0 {
+            = ok ( cuda_ctx_bind . g ctx )
+            ? & ok > ( vec_len [GpuPinCopy] ups ) 0 {
+                = eu ( cuda_event_create )
+                = ok & != eu 0 == ( __gpu_xfer_go ups 1 eu ) 0
+            } {}
+            ? & ok > ( vec_len [GpuPinCopy] dns ) 0 {
+                = ed ( cuda_event_create )
+                = ok & != ed 0 == ( __gpu_xfer_go dns 2 ed ) 0
+            } {}
+            // (one that failed part way: what did start has ended before
+            // the memory can go)
+            ? ok {} { : i _s ( cuda_sync ) }
+        } {
+            ( __gpu_xfer_host ups T )
+            ( __gpu_xfer_host dns F )
+        }
+    } {}
+    ^ @ GpuXfer { ( arc_new [GpuXferImpl] @ GpuXferImpl { eu ed . g ctx ok ups dns } ) }
+}
+
+// The CPU backend's transfer: done when it returns.
+raw @ __gpu_xfer_host ( Vec GpuPinCopy ) cs b up → v {
+    : ~ i k 0
+    ~ < k ( vec_len [GpuPinCopy] cs ) {
+        ?? ( vec_get [GpuPinCopy] cs k ) {
+            T c → {
+                : i h + . . c host base . c off
+                ? up { ( nurl_memcpy # *u . . c dev dptr # *u h . . c dev bytes ) } { ( nurl_memcpy # *u h # *u . . c dev dptr . . c dev bytes ) }
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+}
+
+// The copies of one direction (which: cuda_ctx_stream's) issued on its
+// stream behind the launch streams' work so far, `ev` recorded after them.
+raw @ __gpu_xfer_go ( Vec GpuPinCopy ) cs i which i ev → i {
+    : i st ( cuda_ctx_stream which )
+    ? == st 0 { ^ -1 } {}
+    : i gs ( cuda_ctx_stream 0 )
+    : ~ i rc ( cuda_event_record_on ev 0 )
+    ? == rc 0 { = rc ( cuda_stream_wait st ev ) } {}
+    ? & == rc 0 != gs 0 { = rc ( cuda_event_record_on ev gs ) } {}
+    ? & == rc 0 != gs 0 { = rc ( cuda_stream_wait st ev ) } {}
+    : ~ i k 0
+    ~ & == rc 0 < k ( vec_len [GpuPinCopy] cs ) {
+        ?? ( vec_get [GpuPinCopy] cs k ) {
+            T c → {
+                : i h + . . c host base . c off
+                = rc ? == which 1 ( cuda_htod_async . . c dev dptr # *u h . . c dev bytes st ) ( cuda_dtoh_async # *u h . . c dev dptr . . c dev bytes st )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ? == rc 0 { = rc ( cuda_event_record_on ev st ) } {}
+    ^ rc
+}
+
+// Every copy of `x` has finished: T, or F when one could not run.
+unsafe @ gpu_xfer_wait GpuXfer x → b {
+    : *GpuXferImpl p ( arc_ptr [GpuXferImpl] . x a )
+    ^ ( __gpu_xfer_join . p up . p dn . p ctx . p ok )
+}
 
 // ── pinned staging for large uploads (CUDA) ─────────────────────────
 //

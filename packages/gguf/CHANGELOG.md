@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.7.3] — 2026-12-22
+
+Requires NURL 0.106.0 (`PFILE_READ_DIRECT`, `file_map_stat`).
+
+### Changed
+
+- What a model file is (its size, inode and time) is asked of the handle its
+  bytes are mapped from; a pipe in its place is refused, where the open
+  waited for a writer.
+
+### Added
+
+- `gguf_tensor_direct g t` (AGORA-1429): the file tensor `t` is in, opened
+  for reads past the page cache, and `gguf_tensor_pos g t`: where in it the
+  tensor starts. For weights read once into device memory, or too large for
+  the cache to hold. The handle is given only while the path still names
+  the file that was mapped — same device, inode, size and time of change —
+  so a model replaced under a running reader cannot mix its bytes in.
+
 ## [0.7.2] — 2026-12-19
 
 Requires NURL 0.104.0.
