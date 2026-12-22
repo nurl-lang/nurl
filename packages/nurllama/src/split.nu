@@ -215,34 +215,67 @@ $ `store.nu`
     ^ @ !Gguf String { F ( string_from `nurllama: the split model's other files were not found` ) }
 }
 
-// Which files make one split model: hub's cache keeps each file by itself,
-// and `hub pull` of the first may bring one the others there do not belong
-// to — or the same one, where only the others are new. Once the others were
-// fetched with it (nl_fetch_parts), a record under the first one's digest
-// says so: when hub had last asked for the first one by then, and the
-// others' digests.
-@ __sp_set_path s first → String {
-    : String d ( path_join ( string_data ( nl_store_root ) ) `splits` )
-    ^ ( path_join ( string_data d ) first )
+// ── what nurllama knows of a ref's files ─────────────────────────────
+//
+// Hub's cache keeps each file by itself. Which ones make one split model,
+// and whether its repository was looked through for the files that go with
+// a model (its MTP block, its vision projector), is written down here, a
+// note a ref and a kind, and holds until the ref is fetched again: a `hub
+// pull` of a split model's first file may bring one the others there do not
+// belong to — or the same one, where only the others are new.
+
+// `ref` as hub names it in its own records.
+@ __sp_handle s ref → String {
+    : HubRef r ( hub_ref_parse ref )
+    ? . r is_url { ^ ( string_clone . r url ) } {}
+    : ~ String h ( string_clone . r repo )
+    ( string_push_char h 64 ) ( string_push_str h ( string_data . r rev ) )
+    ( string_push_char h 47 ) ( string_push_str h ( string_data . r subpath ) )
+    ^ h
 }
 
 // When hub last fetched, or found unchanged, the file `ref` names: its
 // manifest's time, "" without one.
 @ __sp_asked s ref → String {
-    : HubRef r ( hub_ref_parse ref )
-    : ~ String h ( string_clone . r url )
-    ? . r is_url {} {
-        = h ( string_clone . r repo )
-        ( string_push_char h 64 ) ( string_push_str h ( string_data . r rev ) )
-        ( string_push_char h 47 ) ( string_push_str h ( string_data . r subpath ) )
-    }
     : ~ String o ( string_new )
-    ?? ( fs_stat ( string_data ( hub_manifest_path ( hub_store_root ) ( string_data h ) ) ) ) {
+    ?? ( fs_stat ( string_data ( hub_manifest_path ( hub_store_root ) ( string_data ( __sp_handle ref ) ) ) ) ) {
         T st → { ( string_push_int o . st mtime ) ( string_push_char o 46 ) ( string_push_int o . st mtime_ns ) }
         F _ → {}
     }
     ^ o
 }
+
+@ __sp_note_dir → String { ^ ( path_join ( string_data ( nl_store_root ) ) `refs` ) }
+
+@ __sp_note_path s ref s kind → String {
+    : ~ String f ( path_basename ( string_data ( hub_manifest_path ( hub_store_root ) ( string_data ( __sp_handle ref ) ) ) ) )
+    ( string_push_char f 46 )
+    ( string_push_str f kind )
+    ^ ( path_join ( string_data ( __sp_note_dir ) ) ( string_data f ) )
+}
+
+@ __sp_noted s ref s kind String what → b {
+    ^ ?? ( read_file ( string_data ( __sp_note_path ref kind ) ) ) { T was → ( string_eq_raw was ( string_data what ) ) F _ → F }
+}
+
+// (not written, or half: the next start asks the hub again)
+@ __sp_note s ref s kind String what → v {
+    : !v IoErr _d ( dir_create_all ( string_data ( __sp_note_dir ) ) )
+    : !v IoErr _w ( write_file ( string_data ( __sp_note_path ref kind ) ) ( string_data what ) )
+}
+
+// Was the repository of `ref` looked through for its `kind` file (`mtp`,
+// `mmproj`) since hub last asked for `ref` itself, and what it has fetched?
+@ nl_looked s ref s kind → b {
+    : String asked ( __sp_asked ref )
+    ^ & > ( string_len asked ) 0 ( __sp_noted ref kind asked )
+}
+
+// It was, `at` being nl_looked_at from before the looking: a fetch of `ref`
+// meanwhile asks for another look.
+@ nl_looked_note s ref s kind String at → v { ( __sp_note ref kind at ) }
+
+@ nl_looked_at s ref → String { ^ ( __sp_asked ref ) }
 
 // The name ("sha256-<hex>") of the blob hub's cache holds for `ref`, "" when
 // it holds none.
@@ -254,10 +287,12 @@ $ `store.nu`
     ^ ( string_new )
 }
 
-// The record of a set: `asked` (the first one's time) and the others'
-// names, a line each; "" unless the cache holds them all.
-@ __sp_set_of String asked ( Vec String ) rs → String {
-    : ~ String o ( string_clone asked )
+// The note of a set: when hub last asked for the first one, its blob and
+// the others', a line each; "" unless the cache holds them all.
+@ __sp_set_of s ref ( Vec String ) rs → String {
+    : ~ String o ( __sp_asked ref )
+    ( string_push_char o 10 )
+    ( string_push_str o ( string_data ( __sp_blob_of ref ) ) )
     ( string_push_char o 10 )
     : ~ i k 0
     ~ < k ( vec_len [String] rs ) {
@@ -276,12 +311,9 @@ $ `store.nu`
 @ nl_hub_cached s ref → ?String {
     : ( Vec String ) rs ( nl_split_refs ref )
     ? > ( vec_len [String] rs ) 0 {
-        : String set ( __sp_set_of ( __sp_asked ref ) rs )
+        : String set ( __sp_set_of ref rs )
         ? == ( string_len set ) 0 { ^ @ ?String { F } } {}
-        ?? ( read_file ( string_data ( __sp_set_path ( string_data ( __sp_blob_of ref ) ) ) ) ) {
-            T was → { ? ( string_eq_raw was ( string_data set ) ) {} { ^ @ ?String { F } } }
-            F _ → { ^ @ ?String { F } }
-        }
+        ? ( __sp_noted ref `set` set ) {} { ^ @ ?String { F } }
     } {}
     ?? ( hub_path ref ) {
         T p → { ? ( file_exists ( string_data p ) ) { ^ @ ?String { T p } } {} }
@@ -303,6 +335,8 @@ $ `store.nu`
     // meanwhile, and its answer is then no part of this set)
     : ~ String set ( __sp_asked ref )
     ( string_push_char set 10 )
+    ( string_push_str set ( string_data ( path_basename ( string_data first ) ) ) )
+    ( string_push_char set 10 )
     : ~ i k 0
     ~ < k ( vec_len [String] rs ) {
         : s r ( string_data ( vec_at [String] rs k ) )
@@ -313,9 +347,6 @@ $ `store.nu`
         }
         = k + k 1
     }
-    // (not written, or half: the next start asks the hub again)
-    : String f ( __sp_set_path ( string_data ( path_basename ( string_data first ) ) ) )
-    : !v IoErr _d ( dir_create_all ( string_data ( path_join ( string_data ( nl_store_root ) ) `splits` ) ) )
-    : !v IoErr _w ( write_file ( string_data f ) ( string_data set ) )
+    ( __sp_note ref `set` set )
     ^ @ !v String { T }
 }

@@ -5718,9 +5718,11 @@ $ `stdlib/core/slice.nu`
         ^ T
     } {}
     ? > ( vec_len [PFile] . . . m xc xd files ) 0 {
-        : b okd ( __lm_xd_load m L es ss rd )
-        = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
-        ^ okd
+        ? ( __lm_xd_load m L es ss rd ) {
+            = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
+            ^ T
+        } {}
+        // (a read that failed: all of them through the mapping, below)
     } {}
     : GpuKit kit . m kit
     : i sst . . m xc sst

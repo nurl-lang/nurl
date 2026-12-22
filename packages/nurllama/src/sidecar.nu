@@ -211,6 +211,9 @@ $ `model.nu`
     ? q4 {} { ^ ( string_new ) }
     : ~ String have ( string_new )
     ?? ( nl_sidecar ref path `mtp-` have ) { T _f → { ^ ( string_new ) } F → {} }
+    // (looked for since the model was fetched: it has none, or none that fits)
+    ? ( nl_looked ref `mtp` ) { ^ ( string_new ) } {}
+    : String at ( nl_looked_at ref )
     ?? ( hub_hf_tree hr ) {
         T files → {
             // (a repository holding several models' blocks: the one named
@@ -229,7 +232,7 @@ $ `model.nu`
                 } {}
                 = k + k 1
             }
-            ? == ( string_len best ) 0 { ^ ( string_new ) } {}
+            ? == ( string_len best ) 0 { ( nl_looked_note ref `mtp` at ) ^ ( string_new ) } {}
             : String out ( string_clone . hr repo )
             ( string_push_char out 64 )
             ( string_push_str out ( string_data . hr rev ) )
@@ -252,6 +255,8 @@ $ `model.nu`
     ? | | . hr is_url == 0 ( string_len . hr repo ) == 0 ( string_len . hr subpath ) { ^ ( string_new ) } {}
     : ~ String have ( string_new )
     ?? ( nl_sidecar ref path `mmproj` have ) { T _f → { ^ ( string_new ) } F → {} }
+    ? ( nl_looked ref `mmproj` ) { ^ ( string_new ) } {}
+    : String at ( nl_looked_at ref )
     : String mdir ( __sc_dir ( string_data . hr subpath ) )
     ?? ( hub_hf_tree hr ) {
         T files → {
@@ -272,7 +277,7 @@ $ `model.nu`
                 } {}
                 = k + k 1
             }
-            ? == ( string_len best ) 0 { ^ ( string_new ) } {}
+            ? == ( string_len best ) 0 { ( nl_looked_note ref `mmproj` at ) ^ ( string_new ) } {}
             : String out ( string_clone . hr repo )
             ( string_push_char out 64 )
             ( string_push_str out ( string_data . hr rev ) )

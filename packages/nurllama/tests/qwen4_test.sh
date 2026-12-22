@@ -347,7 +347,7 @@ HREF=$(hfnl run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
 for f in tiny-F32 mtp-tiny-Q8_0; do cp "$WORK/hf/O/R/$f.gguf" "$WORK/$f.was"; printf 'another file by now' >> "$WORK/hf/O/R/$f.gguf"; done
 : > "$WORK/hf.log"
 HNOW=$(hfnl run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
-[ -n "$HREF" ] && [ "$HNOW" = "$HREF" ] && ! grep -q "/resolve/" "$WORK/hf.log" && ok "a cached hub ref is not fetched again when its repository changes" || { bad "a cached hub ref was fetched again"; grep "/resolve/" "$WORK/hf.log" | sort | uniq -c | head -3; }
+[ -n "$HREF" ] && [ "$HNOW" = "$HREF" ] && ! grep -q "/resolve/\|/api/models/" "$WORK/hf.log" && ok "a cached hub ref asks the hub for nothing when its repository changes" || { bad "a cached hub ref was fetched again"; grep "/resolve/" "$WORK/hf.log" | sort | uniq -c | head -3; }
 HOFF=$(HF_ENDPOINT="http://127.0.0.1:1" NURLLAMA_HOME="$WORK/store" NURL_MODELS="$WORK/hubc" "$NL" run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
 [ -n "$HREF" ] && [ "$HOFF" = "$HREF" ] && ok "a cached hub ref runs without the hub" || bad "a cached hub ref needs the hub"
 for f in tiny-F32 mtp-tiny-Q8_0; do mv "$WORK/$f.was" "$WORK/hf/O/R/$f.gguf"; done
@@ -397,6 +397,22 @@ PYEOF4
     HF_ENDPOINT="http://127.0.0.1:$HFPORT" NURL_MODELS="$WORK/hubc" "$WORK/hub" pull "O/S@main/$P1" >"$WORK/hub-pull.out" 2>&1
     S6=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
     [ -n "$G3" ] && [ "$G3" != "$G2" ] && [ "$S5" = "$G2" ] && [ "$S6" = "$G3" ] && ok "a release that changes only a later file comes with a pull of the first" || bad "a pull of an unchanged first file left the others old"
+    # a repository that gains a block after its model was fetched: looked for
+    # again when the model is, and not on every start
+    mkdir -p "$WORK/hf/O/T"; cp "$WORK/hf/O/R/tiny-F32.gguf" "$WORK/hf/O/T/"
+    hfnl run O/T@main/tiny-F32.gguf "$SHORT" -n 1 --temp 0 >/dev/null 2>&1
+    cp "$WORK/hf/O/R/mtp-tiny-Q8_0.gguf" "$WORK/hf/O/T/"
+    # (by what the model runs with: hub fetches no block whose bytes it has)
+    : > "$WORK/hf.log"
+    NURLLAMA_VERBOSE=1 hfnl run O/T@main/tiny-F32.gguf "$SHORT" -n 1 --temp 0 >/dev/null 2>"$WORK/gain1.err"
+    T1=$(grep -c "/O/T/" "$WORK/hf.log")
+    HF_ENDPOINT="http://127.0.0.1:$HFPORT" NURL_MODELS="$WORK/hubc" "$WORK/hub" pull O/T@main/tiny-F32.gguf >/dev/null 2>&1
+    NURLLAMA_VERBOSE=1 hfnl run O/T@main/tiny-F32.gguf "$SHORT" -n 1 --temp 0 >/dev/null 2>"$WORK/gain2.err"
+    : > "$WORK/hf.log"
+    hfnl run O/T@main/tiny-F32.gguf "$SHORT" -n 1 --temp 0 >/dev/null 2>&1
+    T3=$(grep -c "/O/T/" "$WORK/hf.log")
+    [ "$T1" = 0 ] && [ "$T3" = 0 ] && ! grep -q "the MTP block drafts" "$WORK/gain1.err" && grep -q "the MTP block drafts" "$WORK/gain2.err" \
+        && ok "a block the repository gained comes once the model is pulled again" || bad "the block a repository gained (requests: $T1 before the pull, $T3 on a start after it; $(grep -c "the MTP block drafts" "$WORK/gain1.err" "$WORK/gain2.err" | tr '\n' ' '))"
 else
     bad "no split model to test: $(tail -1 "$WORK/conv-split.log") $(tail -1 "$WORK/hub.log" 2>/dev/null)"
 fi

@@ -249,15 +249,15 @@ $ `stdlib/core/slice.nu`
 // Pull the MTP file a qwen4exp main file fetched from `ref` drafts with
 // (sidecar.nu: nl_mtp_ref) — a failure said, the model usable without it.
 @ __nl_fetch_mtp s ref String path → v {
+    : String at ( nl_looked_at ref )
     : String mref ( nl_mtp_ref ref path )
     ? == ( string_len mref ) 0 { ^ } {}
-    // (in the cache, and yet it does not fit: another would not either)
-    ?? ( nl_hub_cached ( string_data mref ) ) { T _p → { ^ } F → {} }
     : String msg ( string_from `nurllama: fetching its MTP file too: ` )
     ( string_push_str msg ( string_data mref ) )
     ( nurl_eprintln ( string_data msg ) )
     ?? ( hub_get ( string_data mref ) ) {
-        T _p → {}
+        // (whether it fits or not: until the model itself is fetched again)
+        T _p → { ( nl_looked_note ref `mtp` at ) }
         F e → {
             : String em ( string_from `nurllama: the MTP file did not download (the model runs without its drafts): ` )
             ( string_push_str em ( string_data e ) )
@@ -270,13 +270,14 @@ $ `stdlib/core/slice.nu`
 // keeps for it (sidecar.nu: nl_mmproj_ref) — a failure said, the model
 // usable without it (it reads no images then).
 @ __nl_fetch_mmproj s ref String path → v {
+    : String at ( nl_looked_at ref )
     : String vref ( nl_mmproj_ref ref path )
     ? == ( string_len vref ) 0 { ^ } {}
     : String msg ( string_from `nurllama: fetching its vision projector too: ` )
     ( string_push_str msg ( string_data vref ) )
     ( nurl_eprintln ( string_data msg ) )
     ?? ( hub_get ( string_data vref ) ) {
-        T _p → {}
+        T _p → { ( nl_looked_note ref `mmproj` at ) }
         F e → {
             : String em ( string_from `nurllama: the vision projector did not download (the model runs, but sees no images): ` )
             ( string_push_str em ( string_data e ) )
