@@ -60,7 +60,9 @@ specs = [('q2_k', 10, 84, 256, [80, 82], 768, 139),
          ('bf16', 30, 2, 1, [], 2304, 135),
          # (bf16 past f16's range — up to 2^17: the prefill GEMM must keep
          # them finite, as an f16 one would not)
-         ('bf16_wide', 30, 2, 1, [], 256, 129)]
+         ('bf16_wide', 30, 2, 1, [], 256, 129),
+         # (microscaling: a power-of-two exponent a block, then 32 nibbles)
+         ('mxfp4', 39, 17, 32, [], 1024, 300)]
 rng = np.random.default_rng(7)
 def s(x):
     b = x.encode(); return struct.pack('<Q', len(b)) + b
@@ -73,6 +75,9 @@ for name, ty, bsz, blk, doffs, cols, rows in specs:
         # that)
         u = rng.uniform(-1, 1, nb) * (131072.0 if name == 'bf16_wide' else 1.0)
         B = (u.astype('<f4').view('<u4') >> 16).astype('<u2').view(np.uint8).reshape(nb, 2)
+    if ty == 39:
+        # (exponents of weights' size, and a few blocks of zeros' own: e = 0)
+        B[:, 0] = np.where(rng.random(nb) < 0.02, 0, rng.integers(112, 124, nb))
     for o in doffs:
         B[:, o:o+2] = rng.uniform(-0.02, 0.02, nb).astype('<f2').view(np.uint8).reshape(nb, 2)
     data += b'\0' * ((-len(data)) % 32)

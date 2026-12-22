@@ -33,8 +33,8 @@ $ `stdlib/ext/env.nu`
 // A weight tensor on the device, in its GGUF form: `gt` the ggml type and
 // `q` its bytes (the quantised blocks — or, for the float types, the f32 /
 // f16 elements' bytes), and for the float types the same memory as f32
-// (`f`, gt 0) or halves (`h`, gt 1). Q8_0 is held in the SPLIT row layout
-// lk_q8_repack produces.
+// (`f`, gt 0) or halves (`h`, gt 1). Q8_0 and MXFP4 are held in the SPLIT row
+// layout lk_repack produces.
 // An EXL3 weight (gt ≥ LK_EXL3, see exl3.nu): `q` its trellis, `h` its
 // input then output sign vectors (suh | svh), `f` its codebook's value
 // table and `aux` the scratch its matvec rotates through — both shared by
@@ -3181,6 +3181,7 @@ if (tid == 0) {
     ? == gt 20 { = which 10 } {}
     ? == gt 23 { = which 11 } {}
     ? == gt 10 { = which 12 } {}
+    ? == gt 39 { = which 13 } {}
     ? < which 0 { ^ F } {}
     : ~ GkCall c ( gk_call_new )
     ? == which 0 { ( gk_call_dev_in c `W` . w f ) } ? == which 5 { ( gk_call_half_in c `W` . w h ) } { ( gk_call_bytes_in c `W` . w q ) }
@@ -3223,7 +3224,8 @@ if (tid == 0) {
     // a prefill chunk: the tensor-core GEMM (CUDA)
     // (from 128 rows: below one tile, a few blocks on a long K run alone —
     // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
-    ? & & & & & & warp >= g_lk_tc 1 >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+    ? & & & & & & warp >= g_lk_tc 1 >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | | == which 13 == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+        ? == which 13 { ^ ( __lk_gemm_rec kit c `nl_gemm_mxfp4` ( __lk_gemm_for kit 17 32 ( string_data ( __lk_gemm_dq_mx4 ) ) ) y yoff rows cols batch 32 sk nsm plan ) } {}
         : i ggrid * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
         ? == which 10 { ^ ( __lk_gemm_rec kit c `nl_gemm_iq4_nl` ( __lk_gemm_for kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) y yoff rows cols batch 32 sk nsm plan ) } {}
         ? == which 2 { ^ ( __lk_gemm_rec kit c `nl_gemm_q8_0` ( __lk_gemm_for kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) y yoff rows cols batch 32 sk nsm plan ) } {}
@@ -3292,6 +3294,7 @@ if (tid == 0) {
         ? == which 7 { ^ ( _lk_rec kit c `nl_mv_q5_1_w` ( string_data ( __lk_mv_q5_w T ) ) wg 128 plan ) } {}
         ? == which 9 { ^ ( _lk_rec kit c `nl_mv_q3_k_w` ( string_data ( __lk_mv_q3_k_w ) ) wg 128 plan ) } {}
         ? == which 12 { ^ ( _lk_rec kit c `nl_mv_q2_k_w` ( string_data ( __lk_mv_q2_k_w ) ) wg 128 plan ) } {}
+        ? == which 13 { ^ ( _lk_rec kit c `nl_mv_mxfp4_w` ( string_data ( __lk_mv_mx4_w ) ) wg 128 plan ) } {}
         ? & al == which 10 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_nl_w4` `nl_mv_iq4_nl_w2` ( string_data ( __lk_mv_iq4_nl_w2 w4 ) ) wgr wbs plan ) } {}
         ? == which 10 { ^ ( _lk_rec kit c `nl_mv_iq4_nl_w` ( string_data ( __lk_mv_iq4_nl_w ) ) wg 128 plan ) } {}
         ? & al == which 11 { ^ ( _lk_rec kit c ? w4 `nl_mv_iq4_xs_w4` `nl_mv_iq4_xs_w3` ( string_data ( __lk_mv_iq4_xs_w2 w4 ) ) wgr wbs plan ) } {}
@@ -3308,6 +3311,7 @@ if (tid == 0) {
         ^ ( _lk_rec kit c `nl_mv_f16_h` ( __lk_mv_f16_h ) grid 64 plan )
     } {}
     ? == which 2 { ^ ( _lk_rec kit c `nl_mv_q8_0_h` ( string_data ( __lk_mv_q8_0_h ) ) grid 64 plan ) } {}
+    ? == which 13 { ^ ( _lk_rec kit c `nl_mv_mxfp4` ( string_data ( __lk_mv_mx4 ) ) grid 64 plan ) } {}
     ? == which 3 { ^ ( _lk_rec kit c `nl_mv_q4_k_h` ( __lk_mv_q4_k_h ) grid 64 plan ) } {}
     ? == which 4 { ^ ( _lk_rec kit c `nl_mv_q6_k_h` ( __lk_mv_q6_k_h ) grid 64 plan ) } {}
     ? == which 6 { ^ ( _lk_rec kit c `nl_mv_q5_0_h` ( __lk_mv_q5_0_h ) grid 64 plan ) } {}
@@ -3991,6 +3995,139 @@ if (gid < rows) {
 }`
 }
 
+// ── MXFP4, in the split row layout (lk_repack) ───────────────────────
+//
+// A row of nb blocks is [nb exponents][nb × 16 nibble bytes], nb·17 bytes: with
+// nb a multiple of 4 (cols a multiple of 128) the nibbles are 4-byte aligned.
+// Byte k of a block holds elements k (low nibble) and k + 16 (high); a
+// nibble is a sign over an E2M1 float, and an element's value is twice
+// that float — an integer 0 1 2 3 4 6 8 12 — times 2^(e − 128).
+
+// The eight nibbles of word `v` as signed bytes: `lo` the low nibbles'
+// four, `hi` the high ones'. Byte selection does it: PERM picks by a
+// nibble's low 3 bits from the positive half of the table and from the
+// negative one, then by its top bit between the two, and twice more to
+// part low nibbles from high.
+@ _lk_mx4_nib s v s lo s hi → String {
+    : ~ String o ( string_from `    { unsigned int nv = ` )
+    ( string_push_str o v )
+    ( string_push_str o `;
+    unsigned int n0 = PERM(PERM(0x03020100u, 0x0C080604u, nv & 0x7777u), PERM(0xFDFEFF00u, 0xF4F8FAFCu, nv & 0x7777u), 0x3210u | ((nv & 0x8888u) >> 1));
+    unsigned int n1 = PERM(PERM(0x03020100u, 0x0C080604u, (nv >> 16) & 0x7777u), PERM(0xFDFEFF00u, 0xF4F8FAFCu, (nv >> 16) & 0x7777u), 0x3210u | (((nv >> 16) & 0x8888u) >> 1));
+    ` )
+    ( string_push_str o lo ) ( string_push_str o ` = PERM(n0, n1, 0x6420u); ` )
+    ( string_push_str o hi ) ( string_push_str o ` = PERM(n0, n1, 0x7531u); }
+` )
+    ^ o
+}
+
+// A block's scale from its exponent byte `e`: 2^(e − 128), its bits a
+// bfloat16's (the two smallest exponents are subnormal).
+@ _lk_mx4_scale s e → String {
+    ^ ( string_replace ( string_from `BF16((E) < 2u ? 32u << (E) : ((E) - 1u) << 7)` ) `E` e )
+}
+
+// One warp a row (CUDA): lane l takes every 32nd word of the row's
+// nibbles, eight elements each.
+@ __lk_mv_mx4_w → String {
+    : ~ String o ( string_from `    long long nb = cols / 32;
+    long long w0 = woff + r * nb * 17;
+    long long q0 = w0 + nb;
+    for (long long w = lane; w < nb * 4; w += 32) {
+        long long qa = q0 + 4 * w;
+        unsigned int v = (qa & 3) == 0 ? LD32(W, qa) : (LD(W, qa) | (LD(W, qa + 1) << 8) | (LD(W, qa + 2) << 16) | (LD(W, qa + 3) << 24));
+        unsigned int e = LD(W, w0 + (w >> 2));
+        float d = ` )
+    ( string_push_str o ( string_data ( _lk_mx4_scale `e` ) ) )
+    ( string_push_str o `;
+        long long xi = x0 + 32 * (w >> 2) + 4 * (w & 3);
+        unsigned int lo = 0u;
+        unsigned int hi = 0u;
+` )
+    ( string_push_str o ( string_data ( _lk_mx4_nib `v` `lo` `hi` ) ) )
+    ( string_push_str o `        float sub = 0.0f;
+        for (int k = 0; k < 4; k++) {
+            sub += (float)(signed char)((lo >> (8 * k)) & 255u) * LD(x, xi + k);
+            sub += (float)(signed char)((hi >> (8 * k)) & 255u) * LD(x, xi + 16 + k);
+        }
+        acc += d * sub;
+    }` )
+    ^ ( __lk_warp ( string_data o ) )
+}
+
+// The block loop of one row for a thread of its own (row r, its x from x0).
+@ __lk_mx4_row → String {
+    : ~ String o ( string_from `    long long nb = cols / 32;
+    long long w0 = woff + r * nb * 17;
+    for (long long blk = 0; blk < nb; blk++) {
+        unsigned int e = LD(W, w0 + blk);
+        float d = ` )
+    ( string_push_str o ( string_data ( _lk_mx4_scale `e` ) ) )
+    ( string_push_str o `;
+        WIN(qw, W, w0 + nb + 16 * blk, 16);
+        WIN(xw, x, x0 + 32 * blk, 32);
+        float sub = 0.0f;
+        for (int k = 0; k < LEN(qw); k++) {
+            int q = (int)LD(qw, k);
+            int a = q & 7;
+            int b = (q >> 4) & 7;
+            a = a < 4 ? a : (2 + (a & 1)) << ((a >> 1) - 1);
+            b = b < 4 ? b : (2 + (b & 1)) << ((b >> 1) - 1);
+            sub += (float)((q & 8) != 0 ? -a : a) * LD(xw, k);
+            sub += (float)((q & 128) != 0 ? -b : b) * LD(xw, k + 16);
+        }
+        acc += d * sub;
+    }` )
+    ^ o
+}
+
+// The dense matvec a thread an output (the portable form).
+@ __lk_mv_mx4 → String {
+    ^ ( __lk_cat3 `if (gid < rows * batch) {
+    long long b = gid / rows;
+    long long r = gid % rows;
+    long long x0 = xoff + b * cols;
+    float acc = 0.0f;
+` ( string_data ( __lk_mx4_row ) ) `
+    ST(y, yoff + b * rows + r, acc);
+}` )
+}
+
+// The GEMM's tile of an MXFP4 row: elements 16·dhf … 16·dhf + 15 of its
+// block `blk`.
+@ __lk_gemm_dq_mx4 → String {
+    : ~ String o ( string_from `    unsigned int ex = LD(W, rbase + blk);
+    float dsc = ` )
+    ( string_push_str o ( string_data ( _lk_mx4_scale `ex` ) ) )
+    ( string_push_str o `;
+    long long qo = rbase + nblk + 16 * blk;
+` )
+    : ~ i w 0
+    ~ < w 4 {
+        : String ws ( string_new )
+        ( string_push_int ws w )
+        : String t ( string_from `    unsigned int q@ = 0u;
+    {
+        unsigned int lo = 0u;
+        unsigned int hi = 0u;
+        unsigned int v = ((qo & 3) == 0) ? LD32(W, qo + 4 * @) : (LD(W, qo + 4 * @) | (LD(W, qo + 4 * @ + 1) << 8) | (LD(W, qo + 4 * @ + 2) << 16) | (LD(W, qo + 4 * @ + 3) << 24));
+` )
+        ( string_push_str t ( string_data ( _lk_mx4_nib `v` `lo` `hi` ) ) )
+        ( string_push_str t `        q@ = dhf != 0 ? hi : lo;
+    }
+` )
+        ( string_push_str o ( string_data ( string_replace t `@` ( string_data ws ) ) ) )
+        = w + w 1
+    }
+    : ~ i e 0
+    ~ < e 16 {
+        ( string_push_str o `    float v` ) ( string_push_int o e ) ( string_push_str o ` = dsc * (float)(signed char)((q` ) ( string_push_int o / e 4 ) ( string_push_str o ` >> ` ) ( string_push_int o * 8 % e 4 ) ( string_push_str o `) & 255u);
+` )
+        = e + e 1
+    }
+    ^ o
+}
+
 // ── Batched Mixture-of-Experts matvecs ──────────────────────────────
 //
 // The MoE FFN used to launch one batch-1 matvec per (position, expert) —
@@ -4059,7 +4196,7 @@ if (gid < rows) {
 }
 
 // True when the batched-expert matvec has a kernel for weight type `gt` on
-// this backend: F32 and Q8_0 everywhere; on the CPU backend every block
+// this backend: F32, Q8_0 and MXFP4 everywhere; on the CPU backend every block
 // format with a matvec body too (Q4_0, the K-quants, IQ4_NL / IQ4_XS) — a
 // GPU keeps those on the per-position loop in model.nu, whose warp
 // kernels its measurements favour.
@@ -4069,7 +4206,7 @@ if (gid < rows) {
 // a warp a (row, assignment) (__lk_warp_exp) — the per-position loop would
 // have the host route every layer and launch a matvec a (position, expert).
 @ lk_experts_supported GpuKit kit i gt → b {
-    ? | == gt 0 == gt 8 { ^ T } {}
+    ? | | == gt 0 == gt 8 == gt 39 { ^ T } {}
     ? == 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) {
         ^ & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
     } {}
@@ -4157,6 +4294,12 @@ if (ex >= 0) {
         ^ ( _lk_rec kit c `nl_mv_exp_iq4_xs_w` ( string_data ( __lk_warp_exp ( __lk_mv_iq4_xs_w2 F ) ) ) wg 128 plan )
     } {}
     ? == gt 0 { ^ ( _lk_rec kit c `nl_mv_exp_f32` ( string_data ( __lk_mv_exp_f32 ) ) grid 64 plan ) } {}
+    ? == gt 39 {
+        ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) { ^ ( _lk_rec kit c `nl_mv_exp_mxfp4_w` ( string_data ( __lk_warp_exp ( __lk_mv_mx4_w ) ) ) ( gk_grid * * rows n_assign 32 128 ) 128 plan ) } {}
+        ^ ( _lk_rec kit c `nl_mv_exp_mxfp4` ( string_data ( __lk_cat3 ( string_data ( __lk_exp_head `` ) ) ( string_data ( __lk_mx4_row ) ) `
+    ST(y, a * ys + rr, acc);
+}` ) ) grid 64 plan )
+    } {}
     // q8_0 on CUDA, a short batch (a decode step's eight assignments): a
     // warp a (row, assignment). A thread a row leaves the GPU nearly idle
     // there — 4096 threads walking 2 KB rows one block after another (85 µs
@@ -5150,8 +5293,17 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     ^ s
 }
 
+// The warps a KV head's query heads are shared out to: one, unless they are
+// more than a lane's registers hold — each keeps hd / 32 dims of its query
+// and of its sum — then one for every four (NemoChonk's 16 heads over one
+// KV head).
+@ __lk_fa_groups i nh i nkv → i {
+    : i g / nh nkv
+    ^ ? & > g 8 == 0 % g 4 / g 4 1
+}
+
 // The partial buffer lk_fattn needs, in floats.
-@ lk_fattn_part_len i batch i nh i nkv i hd → i { ^ * * * batch nh ( lk_fattn_splits batch nkv ) + hd 2 }
+@ lk_fattn_part_len i batch i nh i nkv i hd → i { ^ * * * batch nh ( lk_fattn_splits batch * nkv ( __lk_fa_groups nh nkv ) ) + hd 2 }
 
 // Attention as lk_attn computes it (causal / window / GQA, query scale),
 // without the score matrix: a warp (a block of 32) per (position, kv head,
@@ -5173,12 +5325,14 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 
 @ __lk_fattn_x GpuKit kit i kvt GkBuf q GkBuf kc GkBuf vc GkBuf out GkBuf part i nh i nkv i hd i npos0 i batch f qscale i window i causal GkBuf idx i lmax inout ( Vec GkLaunch ) plan → b {
     : b sel ( gk_buf_ok idx )
-    : i g / nh nkv
+    // (a warp's query heads: a KV head's, or every hg-th part of them)
+    : i hg ( __lk_fa_groups nh nkv )
+    : i g / nh * nkv hg
     : i dpl / hd 32
-    ? | | != * g nkv nh != * dpl 32 hd != % dpl 2 0 { ^ F } {}
+    ? | | != * * g nkv hg nh != * dpl 32 hd != % dpl 2 0 { ^ F } {}
     // the quantised rows: a lane's dims inside one 32-element group
     ? & != kvt 16 | != % 32 dpl 0 < dpl 4 { ^ F } {}
-    : i ns ( lk_fattn_splits batch nkv )
+    : i ns ( lk_fattn_splits batch * nkv hg )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `q` q )
     ( gk_call_bytes_in c `K` ( gk_bbuf_of kc 0 * 4 ( gk_buf_len kc ) ) ) ( gk_call_bytes_in c `V` ( gk_bbuf_of vc 0 * 4 ( gk_buf_len vc ) ) )
@@ -5193,8 +5347,9 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 int lane = (int)tid;
 long long s = w % nsplit;
 long long bk = w / nsplit;
-long long kh = bk % nkv;
-long long b = bk / nkv;
+long long kh = bk % (nkv * HG);
+long long kvh = kh / HG;
+long long b = bk / (nkv * HG);
 long long npos = causal != 0 ? npos0 + b : npos0;
 long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
 long long span = (npos - lo + nsplit - 1) / nsplit;
@@ -5227,7 +5382,7 @@ float l` ) ( string_push_int o j ) ( string_push_str o ` = 0.0f;
     }
     ? == kvt 16 {
         ( string_push_str o `for (long long t = t0; t < t1; t++) {
-    long long kb = 2 * (t * kvdim + kh * hd + d0);
+    long long kb = 2 * (t * kvdim + kvh * hd + d0);
 ` )
         : ~ i wq 0
         ~ < wq / dpl 2 {
@@ -5243,8 +5398,8 @@ float l` ) ( string_push_int o j ) ( string_push_str o ` = 0.0f;
     } {
         // group gi of the row (scale at 2·gi), the lane's dims at offset
         // `go` inside it
-        ( string_push_str o `long long gi = (kh * hd + d0) / 32;
-long long go = (kh * hd + d0) % 32;
+        ( string_push_str o `long long gi = (kvh * hd + d0) / 32;
+long long go = (kvh * hd + d0) % 32;
 long long ngr = kvdim / 32;
 for (long long t = t0; t < t1; t++) {
     long long rb = t * rowb;
@@ -5343,7 +5498,7 @@ for (long long t = t0; t < t1; t++) {
     }
     ( string_push_str o `}` )
     : String nm ( string_from `nl_fattn_g` )
-    ( string_push_int nm g ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
+    ( string_push_int nm g ) ( string_push_str nm ? > hg 1 `h` `` ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
     // (the key list: the splits divide the list, and the loop reads each
     // key's position from it)
     ? sel {
@@ -5360,8 +5515,10 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     long long t = cnt > 0 ? (long long)LD(IDX, b * (lmax + 1) + 1 + u) : lo + u;` )
         ( string_push_str nm `_sel` )
     } {}
-    : String op ( string_concat pnp o )
-    ? ( _lk_rec kit c ( string_data nm ) ( string_data op ) * * batch nkv ns 32 plan ) {} { ^ F }
+    : String hgs ( string_new )
+    ( string_push_int hgs hg )
+    : String op ( string_concat pnp ( string_replace o `HG` ( string_data hgs ) ) )
+    ? ( _lk_rec kit c ( string_data nm ) ( string_data op ) * * * batch nkv hg ns 32 plan ) {} { ^ F }
     // join the splits: a thread per (position, head, dim)
     : ~ GkCall c2 ( gk_call_new )
     ( gk_call_dev_in c2 `part` part ) ( gk_call_dev c2 `out` out )
@@ -6375,6 +6532,34 @@ if (ok) { ST(a, e, v); }
 }` ( gk_grid nblk 256 ) 256 plan )
 }
 
+// lk_q8_repack for MXFP4: ggml's 17-byte blocks ([e n0..n15] …) into rows
+// of [e0 … e_{nb-1}] [n-block0 … n-block_{nb-1}], the same nb·17 bytes a row.
+@ lk_mx4_repack GpuKit kit GkBBuf src GkBBuf dst i nb i nblk inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes_in c `src` src ) ( gk_call_bytes c `dst` dst ) ( gk_call_i64 c `nb` nb ) ( gk_call_i64 c `nblk` nblk )
+    ^ ( _lk_rec kit c `nl_mx4_repack` `if (gid < nblk) {
+    long long row = gid / nb;
+    long long blk = gid - row * nb;
+    long long drow = row * nb * 17;
+    WIN(sb, src, gid * 17, 17);
+    WIN(dq, dst, drow + nb + blk * 16, 16);
+    if (LEN(sb) == 17 && LEN(dq) == 16) {
+        ST(dst, drow + blk, LD(sb, 0));
+        for (int j = 0; j < 16; j++) { ST(dq, j, LD(sb, 1 + j)); }
+    }
+}` ( gk_grid nblk 256 ) 256 plan )
+}
+
+// Is a GGUF type held on the device in the split row layout, its rows
+// repacked there from ggml's blocks (rows of whole blocks only)?
+@ lk_repacked i gt → b { ^ | == gt 8 == gt 39 }
+
+// `nblk` blocks of such a type, rows of `nb`, from src into dst.
+@ lk_repack GpuKit kit i gt GkBBuf src GkBBuf dst i nb i nblk inout ( Vec GkLaunch ) plan → b {
+    ? == gt 39 { ^ ( lk_mx4_repack kit src dst nb nblk plan ) } {}
+    ^ ( lk_q8_repack kit src dst nb nblk plan )
+}
+
 // ── qwen4exp: hyper-connections, PLE, QSA ───────────────────────────
 //
 // Qwen4 keeps `hc` residual streams per position (count · hc · n rows of
@@ -6674,32 +6859,49 @@ if (live) {
 // for a prompt's chunk, 16 positions at once (nl_qsa_score_t), the same
 // scores bit for bit.
 @ lk_qsa_score GpuKit kit GkBuf iq GkBuf pool GkBuf isc i nhi i dhi i kp i topkb i pos0 i batch i maxblk inout ( Vec GkLaunch ) plan → b {
+    ^ ( lk_qsa_score_w kit iq ( gk_buf_none GK_F32 ) pool isc nhi dhi kp topkb pos0 0 batch maxblk plan )
+}
+
+// … for positions b0 … b0 + batch − 1 of a chunk at pos0, their scores in
+// rows 0 … of isc (a long context's rows come a part of the chunk at a time:
+// a chunk's are gigabytes); and with `wts`, a weight a (position, head):
+//   Σ_h wts[b, h] · relu(q[b, h] · pool[k]) / √(dhi·nhi)
+// With blocks of one position that is DeepSeek sparse attention's lightning
+// indexer (NemoChonk's attention).
+@ lk_qsa_score_w GpuKit kit GkBuf iq GkBuf wts GkBuf pool GkBuf isc i nhi i dhi i kp i topkb i pos0 i b0 i batch i maxblk inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
+    : b wd ( gk_buf_ok wts )
+    ? wd { ( gk_call_dev_in c `iw` wts ) } {}
+    ( gk_call_i64 c `b0` b0 )
     ( gk_call_dev_in c `iq` iq ) ( gk_call_dev_in c `pool` pool ) ( gk_call_dev c `isc` isc )
     ( gk_call_i64 c `nhi` nhi ) ( gk_call_i64 c `dhi` dhi ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk )
-    : String serial ( string_concat ppos ( string_from `if (gid < batch * maxblk) {
+    : ~ String serial ( string_concat ppos ( string_from `if (gid < batch * maxblk) {
     long long b = gid / maxblk;
     long long k = gid % maxblk;
-    long long ncb = (pos0 + b + 1) / kp;
+    long long ncb = (pos0 + b0 + b + 1) / kp;
     if (ncb > topkb && k < ncb) {
         WIN(kr, pool, k * dhi, dhi);
         float s = 0.0f;
         for (long long h = 0; h < nhi; h++) {
-            WIN(qr, iq, (b * nhi + h) * dhi, dhi);
+            WIN(qr, iq, ((b0 + b) * nhi + h) * dhi, dhi);
             float d = 0.0f;
             for (int j = 0; j < LEN(qr) && j < LEN(kr); j++) { d += LD(qr, j) * LD(kr, j); }
-            s += d > 0.0f ? d : 0.0f;
+            s += WTS(d > 0.0f ? d : 0.0f);
         }
-        ST(isc, gid, s / sqrtf((float)dhi));
+        ST(isc, gid, s / sqrtf((float)DEN));
     }
 }` ) )
+    // (the weight of head h, and what the sum is scaled by)
+    : s wtx `LD(iw, (b0 + b) * nhi + h) * (`
+    : s den ? wd `dhi * nhi` `dhi`
+    = serial ( string_replace ( string_replace serial `WTS(` ? wd wtx `(` ) `DEN` den )
     : b cuda != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` )
     ? & cuda ( __lk_qsa_tiles nhi dhi batch ) {
         : ~ String tag ( string_new )
-        ( string_push_int tag nhi ) ( string_push_char tag 46 ) ( string_push_int tag dhi ) ( string_push_str tag ( string_data ppos ) )
-        ^ ( _lk_rec_tag kit c `nl_qsa_score_t` ( string_data tag ) \ → String { ^ ( string_concat ppos ( __lk_qsa_tile_body nhi dhi ) ) }
+        ( string_push_int tag nhi ) ( string_push_char tag ? wd 119 46 ) ( string_push_int tag dhi ) ( string_push_str tag ( string_data ppos ) )
+        ^ ( _lk_rec_tag kit c `nl_qsa_score_t` ( string_data tag ) \ → String { ^ ( string_concat ppos ( __lk_qsa_tile_body nhi dhi wd ) ) }
         * / + batch 15 16 / + maxblk - QSA_RUN 1 QSA_RUN / 512 * QSA_TP QSA_TK plan )
     } {}
     ? & cuda <= * nhi dhi 4096 {
@@ -6716,14 +6918,14 @@ if (live) {
         // contiguous span a warp instead of one element a thread.
         : i wpb 8
         : i nblocks / + maxblk - wpb 1 wpb
-        ^ ( _lk_rec kit c `nl_qsa_score_w` ( string_data ( string_concat ppos ( string_from `SHARED_F(qs, 4096);
+        ^ ( _lk_rec kit c `nl_qsa_score_w` ( string_data ( string_concat ppos ( string_replace ( string_replace ( string_from `SHARED_F(qs, 4096);
 long long wpb = 8;
 long long nblocks = (maxblk + wpb - 1) / wpb;
 long long b = bid / nblocks;
 long long kb = (bid % nblocks) * wpb;
-long long ncb = (pos0 + b + 1) / kp;
+long long ncb = (pos0 + b0 + b + 1) / kp;
 long long nq = nhi * dhi;
-for (long long i = tid; i < nq && i < 4096; i += 256) { ST(qs, i, LD(iq, b * nq + i)); }
+for (long long i = tid; i < nq && i < 4096; i += 256) { ST(qs, i, LD(iq, (b0 + b) * nq + i)); }
 SYNC();
 long long w = tid >> 5;
 long long lane = tid & 31;
@@ -6736,10 +6938,10 @@ for (long long h = 0; h < nhi; h++) {
         for (long long j = lane; j < dhi && h * dhi + j < 4096; j += 32) { d += LD(qs, h * dhi + j) * LD(pool, k * dhi + j); }
     }
     for (int off = 16; off > 0; off >>= 1) { d += SHFL_DOWN(d, off); }
-    if (active && lane == 0) { s += d > 0.0f ? d : 0.0f; }
+    if (active && lane == 0) { s += WTS(d > 0.0f ? d : 0.0f); }
 }
-if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)dhi)); }
-` ) ) ) * batch nblocks 256 plan )
+if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)DEN)); }
+` ) `WTS(` ? wd wtx `(` ) `DEN` den ) ) ) * batch nblocks 256 plan )
     } {
         // the CPU backend, and indexer shapes past the shared cap, keep the
         // serial body
@@ -6765,25 +6967,26 @@ if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)dhi)); }
 // reversed: 0 16 8 24 4 …), with one partial sum a level of the tree. In
 // shared memory a row lies in that order, a lane's elements side by side. A
 // thread does so for QSA_TP positions and QSA_TK keys at once, every head.
-@ __lk_qsa_tile_body i nhi i dhi → String {
+@ __lk_qsa_tile_body i nhi i dhi b wd → String {
     : i nt / dhi 32
     : i nth / 512 * QSA_TP QSA_TK
     : ~ String o ( string_from `SHARED_F(qs, 8192);
 SHARED_F(ks, 4096);
 long long runs = (maxblk + 255) / 256;
-long long b0 = (bid / runs) * 16;
+long long bofs = b0;
+long long bt = (bid / runs) * 16;
 long long k0 = (bid % runs) * 256;
-long long lastb = b0 + 15 < batch ? b0 + 15 : batch - 1;
-long long most = (pos0 + lastb + 1) / kp;
+long long lastb = bt + 15 < batch ? bt + 15 : batch - 1;
+long long most = (pos0 + bofs + lastb + 1) / kp;
 if (most > topkb && k0 < most) {
     for (int i = (int)tid; i < 16 * NQ; i += NTID) {
         int j = i % DHI;
         int l = ((j & 1) << 4) | ((j & 2) << 2) | (j & 4) | ((j & 8) >> 2) | ((j & 16) >> 4);
-        ST(qs, i - j + l * (DHI / 32) + (j >> 5), LD(iq, b0 * NQ + i));
+        ST(qs, i - j + l * (DHI / 32) + (j >> 5), LD(iq, (bofs + bt) * NQ + i));
     }
     int pa = QTP * (int)(tid / (32 / QTK));
     int ca = QTK * (int)(tid % (32 / QTK));
-    float scale = sqrtf((float)DHI);
+    float scale = sqrtf((float)DEN);
     for (int run = 0; run < 8; run++) {
         long long kt = k0 + run * 32;
         if (kt < most) {
@@ -6862,16 +7065,18 @@ if (most > topkb && k0 < most) {
         : ~ i k 0
         ~ < k QSA_TK {
             ( string_push_str o `            {
-                long long p = b0 + pa + ` ) ( string_push_int o p ) ( string_push_str o `;
+                long long p = bt + pa + ` ) ( string_push_int o p ) ( string_push_str o `;
                 long long k = kt + ca + ` ) ( string_push_int o k ) ( string_push_str o `;
-                long long ncb = (pos0 + p + 1) / kp;
+                long long ncb = (pos0 + bofs + p + 1) / kp;
                 float s = 0.0f;
                ` )
             : ~ i h 0
             ~ < h nhi {
                 : String nm ( string_from `x0` )
                 ( __lk_qsa_pair nm p k h )
-                ( string_push_str o ` s += ` ) ( string_push_str o ( string_data nm ) ) ( string_push_str o ` > 0.0f ? ` ) ( string_push_str o ( string_data nm ) ) ( string_push_str o ` : 0.0f;` )
+                ( string_push_str o ` s += ` )
+                ? wd { ( string_push_str o `LD(iw, (bofs + p) * NHI + ` ) ( string_push_int o h ) ( string_push_str o `) * ` ) } {}
+                ( string_push_str o `(` ) ( string_push_str o ( string_data nm ) ) ( string_push_str o ` > 0.0f ? ` ) ( string_push_str o ( string_data nm ) ) ( string_push_str o ` : 0.0f);` )
                 = h + h 1
             }
             ( string_push_str o `
@@ -6897,6 +7102,9 @@ if (most > topkb && k0 < most) {
     ( string_push_int dh dhi )
     : String nq ( string_new )
     ( string_push_int nq * nhi dhi )
+    : String nh ( string_new )
+    ( string_push_int nh nhi )
+    = o ( string_replace ( string_replace o `DEN` ? wd `NQ` `DHI` ) `NHI` ( string_data nh ) )
     = o ( string_replace ( string_replace o `DHI` ( string_data dh ) ) `NQ` ( string_data nq ) )
     ^ ( string_replace ( string_replace ( string_replace o `QTP` ( string_data tp ) ) `QTK` ( string_data tk ) ) `NTID` ( string_data th ) )
 }
@@ -6945,18 +7153,26 @@ if (most > topkb && k0 < most) {
 // position (nl_qsa_select_w below), which picks the same set without any
 // serial pass over global memory.
 @ lk_qsa_select GpuKit kit GkBuf isc GkBuf scr GkBuf idx GkBuf sel i mask i kp i topkb i lmax i pos0 i batch i maxblk i maxpos inout ( Vec GkLaunch ) plan → b {
+    ^ ( lk_qsa_select_b kit isc scr idx sel mask kp topkb lmax pos0 0 batch maxblk maxpos plan )
+}
+
+// … for positions b0 … b0 + batch − 1 of a chunk at pos0 (lk_qsa_score_w):
+// their scores are rows 0 … of isc, their keys go to rows b0 … of idx (and
+// of sel).
+@ lk_qsa_select_b GpuKit kit GkBuf isc GkBuf scr GkBuf idx GkBuf sel i mask i kp i topkb i lmax i pos0 i b0 i batch i maxblk i maxpos inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
+    ( gk_call_i64 c `b0` b0 )
     ( gk_call_dev_in c `isc` isc ) ( gk_call_dev c `scr` scr ) ( gk_call_dev c `idx` idx ) ( gk_call_dev c `sel` sel )
     ( gk_call_i64 c `mask` mask ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `topkb` topkb ) ( gk_call_i64 c `lmax` lmax )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxblk` maxblk ) ( gk_call_i64 c `maxpos` maxpos )
     : String sel_serial ( string_concat ppos ( string_from `if (gid < batch) {
-    long long pos = pos0 + gid;
+    long long pos = pos0 + b0 + gid;
     long long ncb = (pos + 1) / kp;
-    long long ib = gid * (lmax + 1);
+    long long ib = (b0 + gid) * (lmax + 1);
     if (ncb <= topkb) {
         if (mask != 0) {
-            for (long long t = 0; t < maxpos; t++) { ST(sel, gid * maxpos + t, t <= pos ? 1.0f : 0.0f); }
+            for (long long t = 0; t < maxpos; t++) { ST(sel, (b0 + gid) * maxpos + t, t <= pos ? 1.0f : 0.0f); }
         } else {
             ST(idx, ib, 0.0f);
         }
@@ -7011,7 +7227,7 @@ if (most > topkb && k0 < most) {
         long long left = topkb - more;
         long long n = 0;
         if (mask != 0) {
-            for (long long t = 0; t < maxpos; t++) { ST(sel, gid * maxpos + t, 0.0f); }
+            for (long long t = 0; t < maxpos; t++) { ST(sel, (b0 + gid) * maxpos + t, 0.0f); }
         }
         for (int k = 0; k < LEN(sr); k++) {
             float sk = LD(sr, k);
@@ -7020,20 +7236,20 @@ if (most > topkb && k0 < most) {
             if (keep != 0) {
                 for (long long j = 0; j < kp; j++) {
                     long long t = (long long)k * kp + j;
-                    if (mask != 0) { ST(sel, gid * maxpos + t, 1.0f); } else { ST(idx, ib + 1 + n, (float)t); }
+                    if (mask != 0) { ST(sel, (b0 + gid) * maxpos + t, 1.0f); } else { ST(idx, ib + 1 + n, (float)t); }
                     n++;
                 }
             }
         }
         for (long long t = ncb * kp; t <= pos; t++) {
-            if (mask != 0) { ST(sel, gid * maxpos + t, 1.0f); } else { ST(idx, ib + 1 + n, (float)t); }
+            if (mask != 0) { ST(sel, (b0 + gid) * maxpos + t, 1.0f); } else { ST(idx, ib + 1 + n, (float)t); }
             n++;
         }
         if (mask == 0) { ST(idx, ib, (float)n); }
     }
 }` ) )
     : b fours & & == 0 % maxblk 4 == 0 % . isc dptr 16 == 0 % . scr dptr 16
-    ? | | | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 ! fours > maxblk QSA_SEL_MAX {
+    ? | | | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 ! fours > maxblk * 2 QSA_SEL_MAX {
         // the CPU backend and the f32 cache's sel mask keep the serial walk
         // (and rows that cannot be read four scores at a time — the caller
         // makes them so, __lm_qsa_blocks — or are longer than the counts
@@ -7046,7 +7262,8 @@ if (most > topkb && k0 < most) {
         // over global memory (__lk_qsa_sel_body). A step's position has the
         // device to itself: over a long row a block of 512 threads hides
         // more of memory's latency. A chunk's blocks hide each other's.
-        : i nt ? & < batch 16 > maxblk 32768 512 256
+        // (… and one of 512 counts rows twice as long)
+        : i nt ? | > maxblk QSA_SEL_MAX & < batch 16 > maxblk 32768 512 256
         : ~ String tag ( string_new )
         ( string_push_int tag nt ) ( string_push_char tag 46 ) ( string_push_int tag kp ) ( string_push_str tag ( string_data ppos ) )
         ^ ( _lk_rec_tag kit c `nl_qsa_select_w` ( string_data tag ) \ → String { ^ ( string_concat ppos ( __lk_qsa_sel_body nt kp ) ) } batch nt plan )
@@ -7069,9 +7286,9 @@ if (most > topkb && k0 < most) {
     ( string_push_int o + * 4 nw 16 )
     ( string_push_str o `);
 long long b = bid;
-long long pos = pos0 + b;
+long long pos = pos0 + b0 + b;
 int ncb = (int)((pos + 1) / KP);
-long long ib = b * (lmax + 1);
+long long ib = (b0 + b) * (lmax + 1);
 if (ncb <= topkb) {
     if (tid == 0) { ST(idx, ib, 0.0f); }
 } else {
@@ -7326,16 +7543,59 @@ if (ncb <= topkb) {
 // GEMM tiles before expert e's (tn assignments a tile). One block: the
 // assignments copied to shared memory, then a thread an expert counts and
 // places its own — no atomics, the same order every time. At most
-// LK_MOE_SORT_MAX assignments and 256 experts (lk_moe_sort_ok).
-: i LK_MOE_SORT_MAX 4096
+// LK_MOE_SORT_MAX assignments and 512 experts (lk_moe_sort_ok); past 4096
+// or 256 the tables are 32-bit (exact: every number is below 2^24) and a
+// thread has two experts.
+: i LK_MOE_SORT_MAX 8192
 
-@ lk_moe_sort_ok i nasn i n_expert → b { ^ & <= nasn LK_MOE_SORT_MAX <= n_expert 256 }
+@ lk_moe_sort_ok i nasn i n_expert → b { ^ & <= nasn LK_MOE_SORT_MAX <= n_expert 512 }
 
 @ lk_moe_sort GpuKit kit GkBuf expid GkBuf perm GkBuf seg GkBuf toff i nasn i n_expert i tn inout ( Vec GkLaunch ) plan → b {
     ? ( lk_moe_sort_ok nasn n_expert ) {} { ^ F }
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `expid` expid ) ( gk_call_dev c `perm` perm ) ( gk_call_dev c `seg` seg ) ( gk_call_dev c `toff` toff )
     ( gk_call_i64 c `nasn` nasn ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `tn` tn )
+    ? | > nasn 4096 > n_expert 256 {
+        ^ ( _lk_rec kit c `nl_moe_sort2` `SHARED_F(ex, 8192);
+SHARED_F(cnt, 512);
+SHARED_F(st, 513);
+SHARED_F(tt, 513);
+for (long long a = tid; a < nasn; a += 256) { ST(ex, a, (float)LD(expid, a)); }
+SYNC();
+for (int h = 0; h < 2; h++) {
+    long long e = tid + 256 * h;
+    float fe = (float)e;
+    long long n = 0;
+    for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == fe) { n++; } }
+    ST(cnt, e, e < n_expert ? (float)n : 0.0f);
+}
+SYNC();
+if (tid == 0) {
+    long long s = 0;
+    long long t = 0;
+    for (long long q = 0; q < n_expert; q++) {
+        long long n = (long long)LD(cnt, q);
+        ST(st, q, (float)s);
+        ST(tt, q, (float)t);
+        s += n;
+        t += (n + tn - 1) / tn;
+    }
+    ST(st, n_expert, (float)s);
+    ST(tt, n_expert, (float)t);
+}
+SYNC();
+if (tid == 0) { ST(seg, n_expert, (long long)LD(st, n_expert)); ST(toff, n_expert, (long long)LD(tt, n_expert)); }
+for (int h = 0; h < 2; h++) {
+    long long e = tid + 256 * h;
+    if (e < n_expert) {
+        float fe = (float)e;
+        long long w = (long long)LD(st, e);
+        ST(seg, e, w);
+        ST(toff, e, (long long)LD(tt, e));
+        for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == fe) { ST(perm, w, a); w++; } }
+    }
+}` 1 256 plan )
+    } {}
     ^ ( _lk_rec kit c `nl_moe_sort` `SHARED_L(ex, 4096);
 SHARED_L(cnt, 256);
 SHARED_L(st, 257);
@@ -7407,14 +7667,21 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     ^ ( lk_gemm_experts_sl kit w boff x xs y ys perm seg toff ( gk_buf_none GK_I64 ) rows rstride cols xk n_assign n_expert plan )
 }
 
+// Does lk_gemm_experts(_sl) take weights of type gt, `cols` wide, on this
+// kit?
+@ lk_gemm_experts_ok GpuKit kit i gt i cols → b {
+    ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {} { ^ F }
+    ? | | == gt 8 == gt 20 == gt 39 { ^ == 0 % cols 32 } {}
+    ^ & | | | == gt 12 == gt 13 == gt 14 == gt 23 == 0 % cols 256
+}
+
 // … over the expert cache's slots: `xslot` (i64, n_expert) names the slot
 // of each expert, its rows at slot · rstride of `w` (the slots' stack). No
 // slot table (gk_buf_none): the experts' own stack.
 @ lk_gemm_experts_sl GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i rstride i cols i xk i n_assign i n_expert inout ( Vec GkLaunch ) plan → b {
     ( _lk_env )
     : i gt . w gt
-    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) | | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 {} { ^ F }
-    ? | == gt 8 == gt 20 { ? == 0 % cols 32 {} { ^ F } } { ? == 0 % cols 256 {} { ^ F } }
+    ? ( lk_gemm_experts_ok kit gt cols ) {} { ^ F }
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes_in c `W` . w q )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
@@ -7426,6 +7693,7 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     : i tn ( lk_gemm_experts_tn kit )
     : i tiles + / + n_assign - tn 1 tn n_expert
     : i ggrid * / + rows 127 128 tiles
+    ? == gt 39 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_mxfp4` `nl_gemm_exp_mxfp4` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 17 32 ( string_data ( __lk_gemm_dq_mx4 ) ) ) sl ) ) ggrid 256 plan ) } {}
     ? == gt 8 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q8_0` `nl_gemm_exp_q8_0` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) sl ) ) ggrid 256 plan ) } {}
     ? == gt 12 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q4_k` `nl_gemm_exp_q4_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) sl ) ) ggrid 256 plan ) } {}
     ? == gt 13 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q5_k` `nl_gemm_exp_q5_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) sl ) ) ggrid 256 plan ) } {}

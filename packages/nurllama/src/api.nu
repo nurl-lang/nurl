@@ -159,7 +159,7 @@ $ `deps/hub/src/hub.nu`
 
 // Run `gen` — a generation, or a model load — under g_api_gen. An
 // evaluation the device failed is raised as a panic once the model's own
-// locks are back (model.nu __lm_give), and any other panic in a load or a
+// locks are back (model.nu __lm_with), and any other panic in a load or a
 // call into a model gives them back before it goes on (model.nu
 // LmGpuHold, __lm_with); it stops here, at the generation's boundary: the
 // API session it kept live is closed with no reply, g_api_gen is given
@@ -411,7 +411,7 @@ $ `deps/hub/src/hub.nu`
                 }
                 F → {}
             }
-            // a qwen4exp model's MTP block (its own file): --mtp's, the
+            // the MTP block of a model that has it apart: --mtp's, the
             // config's, else the one beside it or pulled with it
             : ~ String mtpdisp ( string_new )
             : String mtpf ( nl_mtp_for name path ( string_data . ncf mtp ) mtpdisp )
@@ -780,7 +780,7 @@ $ `deps/hub/src/hub.nu`
     i conv  // the web UI's conversation (API_WEB)
     i nprompt  // set by __api_generate
     i prompt_ms
-    // OpenAI tools: the reply's <tool_call> blocks are its tool_calls
+    // OpenAI tools: the function calls the reply writes are its tool_calls
     // (chat_parse_tools), held back from the streamed content; `prefill`
     // the text the prompt already began the reply with (chat_tool_prefill);
     // `parallel` F: only the first call is returned
@@ -925,7 +925,7 @@ $ `deps/hub/src/hub.nu`
 @ __api_reply_tools GenReq rq String answer → ToolParse {
     ? . rq tools_on {} { ^ @ ToolParse { ( string_clone answer ) ( vec_new [ToolCall] ) } }
     // (the answer already starts with a forced call's prefill: `full` does)
-    : ~ ToolParse tp ( chat_parse_tools answer . rq tools )
+    : ~ ToolParse tp ( chat_parse_tools . rq style answer . rq tools )
     : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
     : ~ i k 0
     ~ < k ( vec_len [ToolCall] . tp calls ) {
@@ -1190,21 +1190,21 @@ $ `deps/hub/src/hub.nu`
 }
 
 // Send what _api_ready says can go: the reasoning's piece, then the answer's.
-// `cap`: the answer ends where a <tool_call> begins — a call goes out as
+// `cap`: the answer ends where a call begins (chat_call_open) — it goes out as
 // tool_calls, not as text (and a possible start of one waits, as a stop
 // sequence's does).
 @ __api_flush TcpConn c GenReq rq String full b last b cap inout i rsent inout i csent → b {
     : ~ ( Vec String ) holds ( vec_new [String] )
     : ~ i k 0
     ~ < k ( vec_len [String] . rq stops ) { ( vec_push [String] holds ( string_clone ( vec_at [String] . rq stops k ) ) ) = k + k 1 }
-    ? cap { ( vec_push [String] holds ( string_from `<tool_call>` ) ) } {}
+    ? cap { ( vec_push [String] holds ( string_from ( chat_call_open . rq style ) ) ) } {}
     : ~ i rs2 rsent
     : ~ i cs2 csent
     : ~ Ready r ( _api_ready full . rq split . rq think_open . rq style holds last rs2 cs2 )
     ? cap {
         : ThinkSplit ts ( __api_think_split full . rq split . rq think_open . rq style )
         ? >= . ts cs 0 {
-            : i tc ( nurl_str_find_from ( string_data full ) . ts cs `<tool_call>` )
+            : i tc ( nurl_str_find_from ( string_data full ) . ts cs ( chat_call_open . rq style ) )
             // the content ends before a call and the white space before it
             // (the parse trims it); while the reply runs, trailing white
             // space waits — a call may follow it
@@ -1369,12 +1369,12 @@ $ `deps/hub/src/hub.nu`
     ^ o
 }
 
-// Where a choice's content ends in `full`: at its first <tool_call> when
+// Where a choice's content ends in `full`: at its first call when
 // the reply called (the call is not content), else at the end.
 @ __api_content_end GenReq rq String full i a b called → i {
     : i n ( string_len full )
     ? | ! called < a 0 { ^ n } {}
-    : i tc ( nurl_str_find_from ( string_data full ) a `<tool_call>` )
+    : i tc ( nurl_str_find_from ( string_data full ) a ( chat_call_open . rq style ) )
     ? < tc 0 { ^ n } {}
     // (the white space before the call is not content either: the parse trims it)
     : ~ i e tc
@@ -1399,12 +1399,12 @@ $ `deps/hub/src/hub.nu`
 }
 
 // The content a reply that called keeps past its calls — the parse's
-// content beyond the text before the first <tool_call>, which a stream has
+// content beyond the text before the first call, which a stream has
 // already sent.
 @ __api_after_calls GenReq rq String full → String {
     : String ans . ( _api_parts full . rq split . rq think_open . rq style ) answer
     : ToolParse tp ( __api_reply_tools rq ans )
-    : i first ( nurl_str_find ( string_data ans ) `<tool_call>` )
+    : i first ( nurl_str_find ( string_data ans ) ( chat_call_open . rq style ) )
     ? < first 0 { ^ ( string_new ) } {}
     : i sent ( string_len ( string_trim_end ( string_substr ans 0 first ) ) )
     : i n ( string_len . tp content )
@@ -4539,7 +4539,7 @@ $ `deps/hub/src/hub.nu`
 
 // The reasoning efforts model `name`'s chat template takes while it
 // thinks (the web chat's Effort menu, the default `high` among them):
-// Qwen4's low/high/xhigh, GLM-5.3's low/high/max; none for any other
+// Qwen4's low/high/xhigh, GLM-5.3's and Mistral's low/high/max; none for any other
 // template, whose thinking is only on or off. The resident model's are
 // its style's; another's are read from its metadata.
 @ __api_efforts s name → Json {
@@ -4554,7 +4554,7 @@ $ `deps/hub/src/hub.nu`
             F → {}
         }
     }
-    ? | == style CHAT_QWEN4 == style CHAT_GLM53 {
+    ? | | == style CHAT_QWEN4 == style CHAT_GLM53 == style CHAT_MISTRAL {
         : b _1 ( json_arr_push arr ( json_str_lit `low` ) )
         : b _2 ( json_arr_push arr ( json_str_lit `high` ) )
         : b _3 ( json_arr_push arr ( json_str_lit ? == style CHAT_QWEN4 `xhigh` `max` ) )
@@ -4686,7 +4686,7 @@ $ `deps/hub/src/hub.nu`
             ( __api_push_secs dm ( elapsed_ms_since t0 ) )
             ( string_push_str dm ` s` )
             ( weblog ( string_data dm ) )
-            // a qwen4exp model's MTP file comes along (its drafts); the
+            // a model's own MTP file comes along (its drafts); the
             // model is usable without it
             : String mref ( nl_mtp_ref ( string_data ref ) fpath )
             ? > ( string_len mref ) 0 {

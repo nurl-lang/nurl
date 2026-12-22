@@ -33,6 +33,17 @@ $ `../src/experts.nu`
     ( Vec i ) seen  // per expert: how often the file was read for it
     i bad
     i saves  // the copies to RAM begun
+    i dense  // bit L: layer L has no experts
+}
+
+@ __is_moe Sim w i L → b { ^ == 0 & >> . w dense L 1 }
+
+// How many of the first n layers have experts.
+@ __moe_before Sim w i n → i {
+    : ~ i k 0
+    : ~ i L 0
+    ~ < L n { ? ( __is_moe w L ) { = k + k 1 } {} = L + L 1 }
+    ^ k
 }
 
 @ __rnd inout i st i n → i {
@@ -279,7 +290,7 @@ $ `../src/experts.nu`
         } {}
         = j + j 1
     }
-    : i share / * ( xc_room c ) L NLAY
+    : i share / * ( xc_room c ) ( __moe_before w L ) ( __moe_before w NLAY )
     : ~ i held 0
     : ~ i gone 0  // of the layers run, those that go
     : ~ i rest 0  // of the layers ahead, those that stay
@@ -331,15 +342,17 @@ $ `../src/experts.nu`
 // The copies under way are over — or, `fails` times in a hundred, failed.
 @ __over inout LmExp c inout i st i fails → v { ( xc_ram_kept c >= ( __rnd st 100 ) fails ) }
 
-@ __traffic i slots i nmax i steps i seed i fails b lends → i {
+@ __traffic i slots i nmax i steps i seed i fails b lends i dense → i {
     : i nk * NEXP NLAY
     : ~ LmExp c ( xc_none )
     = . c on T
     ( xc_tables c slots nk )
     ( xc_layers c NEXP NLAY )
     ( xc_ram_tables c 64 nmax 8 nk )
-    : ~ Sim w @ Sim { ( vec_new [i] ) ( vec_new [i] ) ( vec_zeroed [i] nk ) 0 0 }
+    : ~ Sim w @ Sim { ( vec_new [i] ) ( vec_new [i] ) ( vec_zeroed [i] nk ) 0 0 dense }
     : ~ i k 0
+    ~ < k NLAY { ? ( __is_moe w k ) { ( xc_moe_layer c k ) } {} = k + k 1 }
+    = k 0
     ~ < k slots { ( vec_push [i] . w slot -1 ) = k + k 1 }
     = k 0
     ~ < k + nmax 8 { ( vec_push [i] . w place -1 ) = k + k 1 }
@@ -352,6 +365,7 @@ $ `../src/experts.nu`
         = . c stick . c tick
         : ~ i L 0
         ~ < L NLAY {
+            ? ( __is_moe w L ) {} { = L + L 1 continue }
             : ( Vec i ) es ( __picks st ? fill 14 4 )
             ( xc_next_pass c )
             = . c done ? fill * L NEXP -1
@@ -502,20 +516,24 @@ $ `../src/experts.nu`
     ~ <= seed 12 {
         // room for every expert, for all but a few, for hardly any, for each
         // twice over
-        = bad + bad ( __traffic 96 144 200 seed 0 F )
-        = bad + bad ( __traffic 96 80 200 seed 0 F )
-        = bad + bad ( __traffic 60 24 200 seed 0 F )
-        = bad + bad ( __traffic 40 192 200 seed 0 F )
+        = bad + bad ( __traffic 96 144 200 seed 0 F 0 )
+        = bad + bad ( __traffic 96 80 200 seed 0 F 0 )
+        = bad + bad ( __traffic 60 24 200 seed 0 F 0 )
+        = bad + bad ( __traffic 40 192 200 seed 0 F 0 )
         // (and with copies that fail: their places are free again, the
         // experts read from the file)
-        = bad + bad ( __traffic 96 144 200 seed 20 F )
-        = bad + bad ( __traffic 60 24 200 seed 20 F )
+        = bad + bad ( __traffic 96 144 200 seed 20 F 0 )
+        = bad + bad ( __traffic 60 24 200 seed 20 F 0 )
         // … and with slots lent and returned
-        = bad + bad ( __traffic 96 192 200 seed 0 T )
-        = bad + bad ( __traffic 96 80 200 seed 0 T )
-        = bad + bad ( __traffic 80 0 200 seed 0 T )
-        = bad + bad ( __traffic 96 80 200 seed 20 T )
-        = n + n 10
+        = bad + bad ( __traffic 96 192 200 seed 0 T 0 )
+        = bad + bad ( __traffic 96 80 200 seed 0 T 0 )
+        = bad + bad ( __traffic 80 0 200 seed 0 T 0 )
+        = bad + bad ( __traffic 96 80 200 seed 20 T 0 )
+        // … and where some layers have no experts: the first and one in the
+        // middle, the last two
+        = bad + bad ( __traffic 80 80 200 seed 0 F 9 )
+        = bad + bad ( __traffic 60 24 200 seed 0 T 48 )
+        = n + n 12
         = seed + seed 1
     }
     : String m ( string_from ? == bad 0 `PASS ` `FAIL ` )

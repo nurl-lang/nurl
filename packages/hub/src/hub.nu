@@ -291,6 +291,21 @@ $ `pull.nu`
         }
         F → {}
     }
+    // (no listing — no network, or a server that did not answer: the file
+    // is not known to have changed, and a copy at hand is not fetched again)
+    ? == ( string_len expected ) 0 {
+        ?? ( hub_path ref ) {
+            T p → {
+                ? ( file_exists ( string_data p ) ) {
+                    : String note ( string_from `hub: no answer from the repository — the cached file is used: ` )
+                    ( string_push_str note ref )
+                    ( nurl_eprintln ( string_data note ) )
+                    ^ @ !String String { T p }
+                } {}
+            }
+            F → {}
+        }
+    } {}
 
     : HubJob jb ( __hub_job root r ( string_data . r subpath ) ( string_data expected ) fsize )
     : String label ( path_basename ( string_data . r subpath ) )

@@ -1,7 +1,7 @@
 // packages/nurllama/src/sidecar.nu — the files a model file comes with.
 //
 // A converter writes some of a model apart from it: the vision projector
-// (mmproj-*.gguf) and qwen4exp's multi-token-prediction block
+// (mmproj-*.gguf) and the multi-token-prediction block of qwen4exp and nemochonk
 // (mtp-<name>-<quant>.gguf, the main file being converted --no-mtp).
 // They are found beside the model file or, for a model in hub's cache, in
 // the same repository and revision cached there; an MTP file is one that
@@ -17,7 +17,7 @@
 //                                         the file to use
 //   ( nl_mtp_ref ref path )               → String   the hub ref of the MTP
 //                                                    file to pull with a
-//                                                    qwen4exp main file ("")
+//                                                    main file ("")
 //   ( nl_mtp_ref_sha ref path sha )       → String   and its sha256 (sha)
 //   ( nl_mmproj_ref ref path )            → String   the hub ref of the vision
 //                                                    projector to fetch with a
@@ -176,8 +176,8 @@ $ `model.nu`
 
 // The MTP file model `name` at `path` opens with (`off`: none, as when the
 // one named does not exist): --mtp's file, else `cfgc` (the config's), else "" for a model with its block
-// inside, else the one found with it ("" none). Only a qwen4exp model reads
-// it (llm_set_mtp_file).
+// inside, else the one found with it ("" none). Only an architecture whose
+// block is apart (llm_mtp_apart) reads it (llm_set_mtp_file).
 @ nl_mtp_for s name String path s cfgc inout String disp → String {
     : ~ String c ( locked_get [String] g_nl_mtp )
     ? == ( string_len c ) 0 { = c ( string_from cfgc ) } {}
@@ -215,8 +215,8 @@ $ `model.nu`
 
 // The MTP file to pull with the main file `path` fetched from hub ref `ref`
 // (org/repo[@rev]/file.gguf): the best mtp-*.gguf of the same repository
-// and revision, as a ref of its own — "" when the model is not qwen4exp
-// (only it reads one), already has one, inside or beside it, or its
+// and revision, as a ref of its own — "" when the model has none apart
+// (llm_mtp_apart), already has one, inside or beside it, or its
 // repository holds none.
 @ nl_mtp_ref s ref String path → String {
     : ~ String sha ( string_new )
@@ -229,8 +229,8 @@ $ `model.nu`
     : HubRef hr ( hub_ref_parse ref )
     ? | | . hr is_url == 0 ( string_len . hr repo ) == 0 ( string_len . hr subpath ) { ^ ( string_new ) } {}
     : ~ ScModel mg ( __sc_model0 )
-    : b q4 & & ( __sc_open path mg ) != 0 ( nurl_str_eq ( gguf_kv_str_or . mg gg `general.architecture` `` ) `qwen4exp` ) ! ( llm_mtp_inside . mg gg )
-    ? q4 {} { ^ ( string_new ) }
+    : b apart & & ( __sc_open path mg ) ( llm_mtp_apart ( gguf_kv_str_or . mg gg `general.architecture` `` ) ) ! ( llm_mtp_inside . mg gg )
+    ? apart {} { ^ ( string_new ) }
     : ~ String have ( string_new )
     ?? ( __sc_find ref path `mtp-` mg have ) { T _f → { ^ ( string_new ) } F → {} }
     ?? ( hub_hf_tree hr ) {

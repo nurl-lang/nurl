@@ -45,6 +45,9 @@
 //                 turns of their own role; the generation prompt opens
 //                 <think> (closes it at once when the effort is off), so
 //                 the reply reasons from its first token.
+//   CHAT_MISTRAL  [INST]…[/INST] after a [MODEL_SETTINGS] with the
+//                 reasoning effort; [THINK]…[/THINK] opened by the model
+//                 itself, its own tool tags (Mistral's reasoning models)
 //   CHAT_PLAIN    no template — the messages are concatenated; a base
 //                 (non-chat) model gets its raw prompt, which is the
 //                 honest thing to do rather than inventing turns.
@@ -79,9 +82,11 @@ $ `deps/gguf/src/gguf.nu`
 : i CHAT_GLM53 9
 : i CHAT_GEMMA4 10
 : i CHAT_QWEN4 11
+: i CHAT_MISTRAL 12
 
 : i TOOLS_JSON 1
 : i TOOLS_XML 2
+: i TOOLS_MISTRAL 3
 
 // ChatOpts.force for tool_choice `required`: no function can be named it
 // (OpenAI's names are [A-Za-z0-9_-]), so a function called `required`
@@ -150,6 +155,8 @@ $ `deps/gguf/src/gguf.nu`
             ^ CHAT_CHATML
         } {}
         ? >= ( nurl_str_find tpl `<|start_header_id|>` ) 0 { ^ CHAT_LLAMA3 } {}
+        // Mistral's reasoning models before llama2, whose turn tags they share
+        ? >= ( nurl_str_find tpl `[MODEL_SETTINGS]` ) 0 { ^ CHAT_MISTRAL } {}
         ? >= ( nurl_str_find tpl `[INST]` ) 0 { ^ CHAT_LLAMA2 } {}
         ? >= ( nurl_str_find tpl `<start_of_turn>` ) 0 { ^ CHAT_GEMMA } {}
         ? >= ( nurl_str_find tpl `<|assistant|>` ) 0 { ^ CHAT_PHI3 } {}
@@ -166,8 +173,10 @@ $ `deps/gguf/src/gguf.nu`
 //               "arguments": {…}}\n</tool_call>, after the system prompt —
 //               and the form every other template is given, a convention
 //               instruction-tuned models follow
+//   TOOLS_MISTRAL  CHAT_MISTRAL's own: [TOOL_CALLS]NAME[ARGS]{…}, the tools in
+//               [AVAILABLE_TOOLS], a result in [TOOL_RESULTS]
 // A tool's result goes back as <tool_response>\n…\n</tool_response> in a
-// user turn, in both.
+// user turn, in the first two.
 
 // Whether the model's own template takes tools (it names them): a
 // template that does not was not trained to call any, and the web chat
@@ -181,6 +190,7 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_tool_fmt_of Gguf g → i {
     : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
     ? >= ( nurl_str_find tpl `<function=` ) 0 { ^ TOOLS_XML } {}
+    ? >= ( nurl_str_find tpl `[MODEL_SETTINGS]` ) 0 { ^ TOOLS_MISTRAL } {}
     ^ TOOLS_JSON
 }
 
@@ -346,10 +356,14 @@ $ `deps/gguf/src/gguf.nu`
 
 // The reasoning a reply writes between `chat_think_open` and
 // `chat_think_close` (ollama's thinking, OpenAI's reasoning_content):
-// gemma4's thought channel, every other dialect's <think> block.
-@ chat_think_open i style → s { ^ ? == style CHAT_GEMMA4 `<|channel>thought\n` `<think>` }
+// gemma4's thought channel, Mistral's [THINK] tags, every other dialect's
+// <think> block.
+@ chat_think_open i style → s { ^ ? == style CHAT_GEMMA4 `<|channel>thought\n` ? == style CHAT_MISTRAL `[THINK]` `<think>` }
 
-@ chat_think_close i style → s { ^ ? == style CHAT_GEMMA4 `<channel|>` `</think>` }
+@ chat_think_close i style → s { ^ ? == style CHAT_GEMMA4 `<channel|>` ? == style CHAT_MISTRAL `[/THINK]` `</think>` }
+
+// What a reply opens a function call with.
+@ chat_call_open i style → s { ^ ? == style CHAT_MISTRAL `[TOOL_CALLS]` `<tool_call>` }
 
 // Whether the prompt leaves the reply inside its reasoning (GLM's end with
 // <think>): the reply reasons from its first token.
@@ -576,6 +590,154 @@ $ `deps/gguf/src/gguf.nu`
     ^ out
 }
 
+// Mistral's reasoning effort: its template takes low, high or max and
+// refuses any other. An API request is answered instead: no thinking and
+// OpenAI's `none` and `minimal` are the least of them, `medium` is high,
+// `xhigh` max; `high` when none is given.
+@ __chat_mi_effort ChatOpts o → s {
+    ? == . o thinking 0 { ^ `low` } {}
+    : s e ( string_data . o effort )
+    ? | | | ( nurl_str_eq e `low` ) ( nurl_str_eq e `minimal` ) ( nurl_str_eq e `none` ) ( nurl_str_eq e `off` ) { ^ `low` } {}
+    ? | ( nurl_str_eq e `max` ) ( nurl_str_eq e `xhigh` ) { ^ `max` } {}
+    ^ `high`
+}
+
+// The tool list as Mistral's template gives it: each function's name,
+// description ("" when it has none) and parameters ({}), in this order.
+@ __chat_mi_tools ChatOpts o inout String out → v {
+    ( string_push_str out `[AVAILABLE_TOOLS][` )
+    : ~ i k 0
+    ~ < k ( json_arr_len . o tools ) {
+        ?? ( json_arr_get . o tools k ) {
+            T t → {
+                : Json f ?? ( json_obj_get t `function` ) { T x → x F → t }
+                ? > k 0 { ( string_push_str out `, ` ) } {}
+                ( string_push_str out `{"type": "function", "function": {"name": ` )
+                ?? ( json_obj_get f `name` ) { T v → { ( __chat_pyjson v out ) } F → { ( string_push_str out `""` ) } }
+                ( string_push_str out `, "description": ` )
+                : ~ b said F
+                ?? ( json_obj_get f `description` ) {
+                    T v → { ? & ( json_is_str v ) > ( nurl_str_len ( json_str_data v ) ) 0 { ( __chat_pyjson v out ) = said T } {} }
+                    F → {}
+                }
+                ? said {} { ( string_push_str out `""` ) }
+                ( string_push_str out `, "parameters": ` )
+                = said F
+                ?? ( json_obj_get f `parameters` ) {
+                    T v → { ? ( json_is_obj v ) { ( __chat_pyjson v out ) = said T } {} }
+                    F → {}
+                }
+                ? said {} { ( string_push_str out `{}` ) }
+                ( string_push_str out `}}` )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ( string_push_str out `][/AVAILABLE_TOOLS]` )
+}
+
+// Mistral's reasoning models (the tokenizer v15 template): each system
+// message in [SYSTEM_PROMPT] tags; before the first user turn the tools and
+// [MODEL_SETTINGS] with the effort; a run of user messages one
+// [INST]…[/INST], their texts a blank line apart; a run of assistant ones a
+// turn that ends with </s>, each message its reasoning in [THINK] tags and
+// its text, the run's calls after them; each tool result in [TOOL_RESULTS]
+// tags. The model opens its own reasoning: the prompt ends with the turn
+// before the reply. The template's bos_token is the tokenizer's (it adds
+// it), so it is not written here; results are kept in the order given (the
+// template sorts them by the calls' ids).
+@ __chat_mistral ( Vec ChatMsg ) msgs ChatOpts o → String {
+    : ~ String out ( string_new )
+    : i n ( vec_len [ChatMsg] msgs )
+    : ~ b set F
+    : ~ b text F  // the run has text the next message's is set apart from
+    : ~ i strip -1  // the assistant message whose trailing spaces go
+    : ~ i run 0  // where the run began
+    : ~ i k 0
+    ~ < k n {
+        : ChatMsg m ( vec_at [ChatMsg] msgs k )
+        : s role ( __chat_role m )
+        : b first | == k 0 ! ( __chat_is ( vec_at [ChatMsg] msgs - k 1 ) role )
+        : b last | == k - n 1 ! ( __chat_is ( vec_at [ChatMsg] msgs + k 1 ) role )
+        ? first { = run k = text F } {}
+        : b asst ( __chat_is m `assistant` )
+        ? | ( __chat_is m `system` ) ( __chat_is m `developer` ) {
+            ( string_push_str out `[SYSTEM_PROMPT]` )
+            ( string_push_str out ( __chat_text m ) )
+            ( string_push_str out `[/SYSTEM_PROMPT]` )
+        } {}
+        ? ( __chat_is m `tool` ) {
+            ( string_push_str out `[TOOL_RESULTS]` )
+            ( string_push_str out ( __chat_text m ) )
+            ( string_push_str out `[/TOOL_RESULTS]` )
+        } {}
+        ? ( __chat_is m `user` ) {
+            ? set {} {
+                = set T
+                ? > ( json_arr_len . o tools ) 0 { ( __chat_mi_tools o out ) } {}
+                ( string_push_str out `[MODEL_SETTINGS]{"reasoning_effort": "` )
+                ( string_push_str out ( __chat_mi_effort o ) )
+                ( string_push_str out `"}[/MODEL_SETTINGS]` )
+            }
+            ? first { ( string_push_str out `[INST]` ) } {}
+            ? > ( string_len . m content ) 0 {
+                ? text { ( string_push_str out `\n\n` ) } {}
+                ( string_push_str out ( __chat_text m ) )
+                = text T
+            } {}
+            ? last { ( string_push_str out `[/INST]` ) } {}
+        } {}
+        ? asst {
+            // a run without reasoning: its last text loses its trailing spaces
+            ? first {
+                = strip -1
+                : ~ b think F
+                : ~ i j k
+                ~ & < j n ( __chat_is ( vec_at [ChatMsg] msgs j ) `assistant` ) {
+                    : ChatMsg a ( vec_at [ChatMsg] msgs j )
+                    ? > ( string_len . a content ) 0 { = strip j } {}
+                    ? & . a has_reasoning > ( string_len . a reasoning ) 0 { = think T } {}
+                    = j + j 1
+                }
+                ? think { = strip -1 } {}
+            } {}
+            ? & . m has_reasoning > ( string_len . m reasoning ) 0 {
+                ( string_push_str out `[THINK]` )
+                ( string_push_str out ( string_data . m reasoning ) )
+                ( string_push_str out `[/THINK]` )
+                = text F
+            } {}
+            : ~ i cl ( string_len . m content )
+            ? > cl 0 {
+                ? text { ( string_push_str out `\n\n` ) } {}
+                ? == k strip { ~ & > cl 0 == ( string_get . m content - cl 1 ) 32 { = cl - cl 1 } } {}
+                ( string_push_str out ( string_data ( string_substr . m content 0 cl ) ) )
+                = text T
+            } {}
+            ? last {
+                : ~ i j run
+                ~ <= j k {
+                    : ChatMsg a ( vec_at [ChatMsg] msgs j )
+                    : ~ i c 0
+                    ~ < c ( vec_len [ToolCall] . a calls ) {
+                        : ToolCall tc ( vec_at [ToolCall] . a calls c )
+                        ( string_push_str out `[TOOL_CALLS]` )
+                        ( string_push_str out ( string_data . tc name ) )
+                        ( string_push_str out `[ARGS]` )
+                        ( string_push_str out ? > ( string_len . tc args ) 0 ( string_data . tc args ) `{}` )
+                        = c + c 1
+                    }
+                    = j + j 1
+                }
+                ( string_push_str out `</s>` )
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // Base model: no invented turns — system + user text, blank-line
 // separated, which is what a completion model actually expects.
 @ __chat_plain ( Vec ChatMsg ) msgs → String {
@@ -771,8 +933,8 @@ $ `deps/gguf/src/gguf.nu`
 
 // ── function calls (OpenAI tools) ────────────────────────────────────
 //
-// Every template but Qwen4's (which writes tools, calls and results in its
-// own turns: __chat_qwen4) gets them the same way: the messages are lowered to plain
+// Every template but Qwen4's and Mistral's (which write tools, calls and
+// results in their own turns: __chat_qwen4, __chat_mistral) gets them the same way: the messages are lowered to plain
 // system / user / assistant turns first — the tool list into the system
 // turn, an assistant turn's calls into its text, a run of tool results into
 // one user turn of <tool_response> blocks — and the dialect renders those.
@@ -998,6 +1160,13 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_tool_prefill ChatOpts o String prompt → String {
     : ~ String out ( string_new )
     ? == 0 ( string_len . o force ) { ^ out } {}
+    ? == . o tfmt TOOLS_MISTRAL {
+        ( string_push_str out `[TOOL_CALLS]` )
+        ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) { ^ out } {}
+        ( string_push_str out ( string_data . o force ) )
+        ( string_push_str out `[ARGS]` )
+        ^ out
+    } {}
     ? ( string_ends_with ( string_trim_end prompt ) `<think>` ) { ^ out } {}
     ( string_push_str out `<tool_call>\n` )
     ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) { ^ out } {}
@@ -1014,7 +1183,7 @@ $ `deps/gguf/src/gguf.nu`
 }
 
 // A reply's text split into its answer and its function calls: `content`
-// is the text before the first <tool_call> (trailing white space dropped),
+// is the text before the first call (trailing white space dropped),
 // `calls` the calls in order, each one's arguments a JSON object's text.
 // A parameter of the XML form is a string when the tool's schema says
 // string, else the JSON it reads as (a number, an object, …), else its text.
@@ -1175,9 +1344,63 @@ $ `deps/gguf/src/gguf.nu`
     ^ -1
 }
 
-@ chat_parse_tools String text Json tools → ToolParse {
+// Mistral's calls, `[TOOL_CALLS]NAME[ARGS]{…}` one after another, into `r`:
+// chat_parse_tools' rules — the text before the first is the answer, other
+// text joins it, and what is not a call stays in it.
+@ __chat_mi_parse String text inout ToolParse r → v {
+    : s ts ( string_data text )
+    : i n ( string_len text )
+    : ( Slice u ) tv ( slice_of_str ts )
+    : i open 12  // [TOOL_CALLS]
+    : ~ i at ( nurl_str_find ts `[TOOL_CALLS]` )
+    : ~ String content ? < at 0 ( string_clone text ) ( string_trim_end ( string_substr text 0 at ) )
+    ~ >= at 0 {
+        : i ns + at open
+        : i as ( nurl_str_find_from ts ns `[ARGS]` )
+        : i nx ( nurl_str_find_from ts ns `[TOOL_CALLS]` )
+        : ~ i upto ? < nx 0 n nx
+        : ~ b ok & >= as 0 < as upto
+        : ~ i je -1
+        ? ok {
+            : ~ i from + as 6
+            ~ & < from n != 0 ( is_space ( slice_byte tv from ) ) { = from + from 1 }
+            // (an argument may quote the call's own tags: the object's end,
+            // then the next call)
+            ? & < from n == ( slice_byte tv from ) 123 { = je ( __chat_json_end tv from ) } {}
+            ? >= je 0 {
+                ?? ( json_parse ( string_data ( string_substr text from - je from ) ) ) {
+                    T args → {
+                        : String name ( string_trim ( string_substr text ns - as ns ) )
+                        ? > ( string_len name ) 0 {
+                            ( vec_push [ToolCall] . r calls @ ToolCall { ( string_new ) name ( json_stringify args ) } )
+                        } { = ok F }
+                    }
+                    F _ → { = ok F }
+                }
+            } { = ok F }
+        } {}
+        : ~ i rest at
+        : ~ i next nx
+        ? ok {
+            = rest je
+            = next ( nurl_str_find_from ts je `[TOOL_CALLS]` )
+        } {}
+        = upto ? < next 0 n next
+        : String gap ( string_trim ( string_substr text rest - upto rest ) )
+        ? > ( string_len gap ) 0 {
+            ? > ( string_len content ) 0 { ( string_push_str content `\n\n` ) } {}
+            ( string_push_str content ( string_data gap ) )
+        } {}
+        = at next
+    }
+    = . r content content
+}
+
+// The calls of a reply in the dialect `style`.
+@ chat_parse_tools i style String text Json tools → ToolParse {
     : s ts ( string_data text )
     : ~ ToolParse r @ ToolParse { ( string_new ) ( vec_new [ToolCall] ) }
+    ? == style CHAT_MISTRAL { ( __chat_mi_parse text r ) ^ r } {}
     : i first ( nurl_str_find ts `<tool_call>` )
     ? < first 0 {
         = . r content ( string_clone text )
@@ -1232,8 +1455,9 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
-    // (Qwen4's template writes tools and their results itself)
+    // (these templates write tools and their results themselves)
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
+    ? == style CHAT_MISTRAL { ^ ( __chat_mistral msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
@@ -1265,7 +1489,8 @@ $ `deps/gguf/src/gguf.nu`
 // last assistant turn marker — so everything before it is history that the
 // next turn's prompt repeats token for token (the marker opens with a
 // special token, so the history's tokens do not merge into it). -1 for a
-// style without one.
+// style without one: all of the prompt is history (Mistral's reply follows
+// its last [/INST] directly).
 @ chat_history_end i style String prompt → i {
     : ~ s mk ``
     ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { = mk `<|im_start|>assistant` } {}
@@ -1292,7 +1517,7 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_stop_matches i style s piece → b {
     ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { ^ ? >= ( nurl_str_find piece `<|im_end|>` ) 0 T F } {}
     ? == style CHAT_LLAMA3 { ^ ? >= ( nurl_str_find piece `<|eot_id|>` ) 0 T F } {}
-    ? == style CHAT_LLAMA2 { ^ ? >= ( nurl_str_find piece `</s>` ) 0 T F } {}
+    ? | == style CHAT_LLAMA2 == style CHAT_MISTRAL { ^ ? >= ( nurl_str_find piece `</s>` ) 0 T F } {}
     ? == style CHAT_GEMMA { ^ ? >= ( nurl_str_find piece `<end_of_turn>` ) 0 T F } {}
     ? == style CHAT_GEMMA4 { ^ ? >= ( nurl_str_find piece `<turn|>` ) 0 T F } {}
     ? == style CHAT_PHI3 { ^ ? >= ( nurl_str_find piece `<|end|>` ) 0 T F } {}

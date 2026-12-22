@@ -1,0 +1,10 @@
+[
+ {"messages":[{"role":"user","content":"Hello"}]},
+ {"messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"Hello  "}],"reasoning_effort":"low"},
+ {"messages":[{"role":"user","content":"a"},{"role":"user","content":"b"},{"role":"assistant","content":"c  "},{"role":"assistant","content":"d  "},{"role":"user","content":"e"}],"reasoning_effort":"max"},
+ {"messages":[{"role":"user","content":"Q1"},{"role":"assistant","content":"A1  ","reasoning_content":"  why\n"},{"role":"user","content":"Q2 äö 漢字"}]},
+ {"messages":[{"role":"user","content":"Q1"},{"role":"assistant","content":"x  ","reasoning_content":"r1"},{"role":"assistant","content":"y  "},{"role":"system","content":"S2"},{"role":"system","content":"S3"},{"role":"user","content":""},{"role":"user","content":"Q2"}]},
+ {"messages":[{"role":"system","content":"Use tools."},{"role":"user","content":"Weather in Oulu?"}],"tools":[{"type":"function","function":{"name":"get_weather","description":"The weather \"now\", in °C","parameters":{"type":"object","properties":{"city":{"type":"string"},"days":{"type":"integer","default":1}},"required":["city"]}}},{"type":"function","function":{"name":"now"}}]},
+ {"messages":[{"role":"user","content":"Weather?"},{"role":"assistant","content":"","reasoning_content":"need two","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_weather","arguments":"{\"city\": \"Oulu\"}"}},{"id":"c2","type":"function","function":{"name":"now","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"-3 °C"},{"role":"tool","tool_call_id":"c2","content":"12:00"},{"role":"assistant","content":"Cold. "},{"role":"user","content":"Thanks"}],"tools":[{"type":"function","function":{"name":"now","description":"","parameters":{}}}]},
+ {"messages":[{"role":"user","content":"Go"},{"role":"assistant","content":"On it. ","tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{\"a\": [1, 2.5, null, true], \"b\": {\"c\": \"</s> [ARGS]\"}}"}}]},{"role":"tool","tool_call_id":"c1","content":""}]}
+]

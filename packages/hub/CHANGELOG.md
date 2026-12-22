@@ -1,5 +1,14 @@
 # hub changelog
 
+## [0.3.2] — 2026-12-23
+
+### Fixed
+
+- A file that is in the cache is used when the repository does not answer
+  (AGORA-1480). Without the listing its published sha256 is unknown, and
+  `hub file` / `hub_get` took the cached copy for no copy: it fetched the
+  whole file again, tens of gigabytes for a model. It says so on stderr.
+
 ## [0.3.1] — 2026-12-01
 
 ### Added

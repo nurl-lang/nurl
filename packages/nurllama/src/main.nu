@@ -159,7 +159,7 @@ $ `stdlib/core/slice.nu`
                 T _ → {}
                 F e → { ( nurl_eprintln ( string_data e ) ) ^ @ ?String { F } }
             }
-            // (a qwen4exp model's MTP file comes along: its drafts; and the
+            // (a model's own MTP file comes along: its drafts; and the
             // repository's vision projector: the images it is sent)
             ( __nl_fetch_mtp arg p )
             ( __nl_fetch_mmproj arg p )
@@ -169,7 +169,7 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// `nurllama pull` of hf.co/ORG/REPO/FILE.gguf: a qwen4exp model's MTP file
+// `nurllama pull` of hf.co/ORG/REPO/FILE.gguf: the MTP file of a model that has it apart
 // fetched too (or found in hub's cache) and recorded in the model's
 // manifest — a blob, no model of its own (sidecar.nu: nl_mtp_for finds it).
 @ __nl_pull_mtp String root s src String name → v {
@@ -235,7 +235,7 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// Pull the MTP file a qwen4exp main file fetched from `ref` drafts with
+// Pull the MTP file a main file fetched from `ref` drafts with
 // (sidecar.nu: nl_mtp_ref) — a failure said, the model usable without it.
 @ __nl_fetch_mtp s ref String path → v {
     : String mref ( nl_mtp_ref ref path )
@@ -273,7 +273,7 @@ $ `stdlib/core/slice.nu`
 }
 
 // The MTP file the model `name` (at `path`) opens with, for llm_open —
-// a qwen4exp model drafts with it (sidecar.nu: nl_mtp_for).
+// a model that has its MTP block apart drafts with it (sidecar.nu: nl_mtp_for).
 @ __nl_mtp_set s name s path → v {
     : ~ String disp ( string_new )
     : String f ( nl_mtp_for name ( string_from path ) `` disp )
@@ -574,7 +574,7 @@ $ `stdlib/core/slice.nu`
     // Writes a model file carrying tokenizer.chat_template and reads the
     // style back through the same path a downloaded model takes.
     : ~ i si 0
-    ~ < si 9 {
+    ~ < si 10 {
         : ~ s tpl ``
         : ~ i want CHAT_PLAIN
         ? == si 0 {
@@ -611,6 +611,11 @@ $ `stdlib/core/slice.nu`
         ? == si 8 {
             = tpl `{{- '<|im_start|>system\n' + 'Reasoning effort is set to ' + effort + '.' -}}{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>{% endfor %}`
             = want CHAT_QWEN4
+        } {}
+        // Mistral's reasoning models: llama2's turn tags, a template of its own
+        ? == si 9 {
+            = tpl `{{ '[MODEL_SETTINGS]' + (settings | tojson) + '[/MODEL_SETTINGS]' }}{% for m in messages %}[INST]{{ m.content }}[/INST]{% endfor %}`
+            = want CHAT_MISTRAL
         } {}
         // si == 7: no template at all → PLAIN
         ?? ( gw_new 32 ) {
@@ -766,7 +771,7 @@ $ `stdlib/core/slice.nu`
     ( args_opt p `temp` 0 `F` `run: temperature; 0 = greedy (default 0.8)` )
     ( args_opt p `topk` 0 `N` `run: top-k filter (default 40; 0 = off)` )
     ( args_opt p `draft` 0 `K` `run/spec/chat: tokens the MTP block drafts a step (default 3, 1 for a MoE block; NURLLAMA_DRAFT; 0 off)` )
-    ( args_opt p `mtp` 0 `FILE` `run/serve/spec/bench/chat: the MTP file a qwen4exp model drafts with (its repository's mtp-*.gguf) — default: the one beside the model or pulled with it; off: none` )
+    ( args_opt p `mtp` 0 `FILE` `run/serve/spec/bench/chat: the MTP file a qwen4exp or nemochonk model drafts with (its repository's mtp-*.gguf) — default: the one beside the model or pulled with it; off: none` )
     ( args_opt p `topp` 0 `F` `run: top-p nucleus (default 0.95; 1 = off)` )
     ( args_opt p `seed` 0 `N` `run: RNG seed (default 42)` )
     ( args_opt p `ctx` 0 `N` `run/serve/bench: context positions (default 4096; max = as large as the device holds, up to the model's own)` )
@@ -830,7 +835,7 @@ $ `stdlib/core/slice.nu`
     // (["R", reasoning piece] / ["C", answer piece]) and then what one
     // non-streamed reply gives (["END", has reasoning, reasoning, answer,
     // stopped]).
-    // `tool-parse TOOLS.json TEXT`: a reply's text through the OpenAI
+    // `tool-parse TOOLS.json TEXT [mistral]`: a reply's text through the OpenAI
     // tools parser (chat_parse_tools) — printed as {content, calls:[[name,
     // arguments]…]}; TOOLS.json the request's tools array (for the
     // parameters' schema types).
@@ -853,7 +858,9 @@ $ `stdlib/core/slice.nu`
             F → {}
         }
         : String text ?? ( vec_get [String] pos 2 ) { T c → ( string_clone c ) F → ( string_new ) }
-        : ToolParse tp ( chat_parse_tools text tools )
+        : String pdial ?? ( vec_get [String] pos 3 ) { T c → ( string_clone c ) F → ( string_new ) }
+        : i pstyle ? != 0 ( nurl_str_eq ( string_data pdial ) `mistral` ) CHAT_MISTRAL CHAT_CHATML
+        : ToolParse tp ( chat_parse_tools pstyle text tools )
         : Json o ( json_obj_new )
         : b _1 ( json_obj_set o `content` ( json_str_lit ( string_data . tp content ) ) )
         : Json arr ( json_arr_new )
@@ -958,6 +965,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq which `glm5` ) { = style CHAT_GLM5 } {}
         ? ( nurl_str_eq which `glm53` ) { = style CHAT_GLM53 } {}
         ? ( nurl_str_eq which `qwen4` ) { = style CHAT_QWEN4 = tfmt TOOLS_XML } {}
+        ? ( nurl_str_eq which `mistral` ) { = style CHAT_MISTRAL = tfmt TOOLS_MISTRAL } {}
         // a model (a GGUF file or a checkpoint directory): the style its
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {
@@ -1296,6 +1304,7 @@ $ `stdlib/core/slice.nu`
         }
         : i nm ( vec_len [i] mids )
         ? < nm 2 { ^ ( __nl_err ( string_from `nurllama: mtplogits needs at least 2 token ids` ) ) } {}
+        ( __nl_mtp_set mparg mparg )
         ?? ( llm_open mparg ? > nm 2000 + nm 48 2048 ) {
             T mm → {
                 ? ( llm_mtp_on mm ) {} { ^ ( __nl_err ( string_from `nurllama: mtplogits: the model has no MTP block loaded` ) ) }

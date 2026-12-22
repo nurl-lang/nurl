@@ -54,7 +54,7 @@ resident at a time.
 | | |
 |---|---|
 | `start [-y]` | interactive setup wizard → config + a **web chat server** (below). `-y` reuses the saved config. |
-| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` (`$HF_ENDPOINT` for a mirror) or any URL. Resumes an interrupted download. A Qwen4 model's MTP file comes along, recorded in N's manifest (not a model of its own; `rm N` removes it with N). |
+| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` (`$HF_ENDPOINT` for a mirror) or any URL. Resumes an interrupted download. A Qwen4 or NemoChonk model's MTP file comes along, recorded in N's manifest (not a model of its own; `rm N` removes it with N). |
 | `run <model> "<prompt>"` | `-n` tokens, `--temp` (0 = greedy), `--topk`, `--topp`, `--seed`, `--ctx` |
 | `chat <model>` | interactive; uses the model's own chat template |
 | `serve [model] [--host] [--port] [--weights F]` | ollama- and OpenAI-compatible APIs + web chat UI on 11434; `model` is the default the web UI and the APIs use |
@@ -243,7 +243,7 @@ opens uses these weights — serve one model when using it.
 
 ## What it runs
 
-**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
+**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `nemochonk`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
 metadata decides the details that actually change the output — get one
 wrong and the model still runs while quietly producing nonsense, so
 nurllama reads them from the file rather than guessing:
@@ -371,6 +371,31 @@ nurllama reads them from the file rather than guessing:
   multi-token-prediction block (`mtp-*.gguf`, a file of its own: see
   *Drafts* below); llama.cpp on the 4090 alone, four layers' experts on
   the CPU, measured 47–77 tok/s decode and ~1400 prefill.
+
+* **nemochonk** — Mistral's NemoChonk (NemoChonk-Nano-95B-A7B and its
+  finetunes), a hybrid whose experts come in a 4-bit floating-point type.
+  - The residual is three streams with constant weights: a block reads one
+    weighted sum of them, RMSNormed, and writes back through a small
+    mixing matrix (the output reads them the same way).
+  - Most layers mix tokens by a **Gated DeltaProduct**: qwen35's Gated
+    DeltaNet with three key/value pairs a position instead of one, applied
+    to the recurrent state in turn. One kernel pass does all three.
+  - The others are **multi-query attention** without a rotary, each
+    position attending the 2048 keys GLM-5's kind of lightning indexer ranks
+    highest: a position of context takes 12 KB over the whole model, 6 KB
+    with `q4` KV rows.
+  - The MoE (512 experts, 10 a token, sigmoid-routed) works in a **latent**
+    space a quarter of the residual's width, its activation a squared,
+    softly clamped ReLU without a gate. The router reads the streams *before*
+    the layer's token mixer, the shared expert after it.
+  - The published files hold the experts as **MXFP4** (GGUF type 39: an
+    exponent for 32 four-bit floats, decoded inside the matvec); 48 GB of
+    them stream through the expert cache (below), and the full 1 048 576
+    positions fit a 24 GB card beside it.
+  Its MTP block, `mtp-*.gguf`, drafts as Qwen4's does (*Drafts* below), and
+  its chat is Mistral's reasoning dialect, tools and effort included.
+  The vision projector its repositories carry is not read: an image sent
+  to the model is refused.
 
 * **llada2** — LLaDA2.x, a **diffusion** MoE, and a different *decode*,
   not just a different shape. Attention is bidirectional; generation
@@ -507,7 +532,7 @@ the same kernels run over the slots — only the expert table changes,
 expert → slot — so the **logits are those of the all-resident run, byte
 for byte**, with any number of slots: a prefill chunk whose experts are
 more than the slots runs them in rounds. Every way experts are stored
-streams: a GGUF's stacks (f32 and q8_0 through the batched expert matvec,
+streams: a GGUF's stacks (f32, q8_0 and mxfp4 through the batched expert matvec,
 the other types one matvec per position and expert, a type without a
 device kernel as f32), a checkpoint's per-expert or fused tensors, and
 **EXL3** tensor groups — whole, or cut by whole tiles into tensor-parallel
@@ -615,20 +640,20 @@ stay whole on their layers' devices (the expert cache streams through one).
 
 ### Drafts: the model's own multi-token-prediction block
 
-Qwen3.5/3.6/3.8 and Qwen4 carry a multi-token-prediction (MTP) block: one more
+Qwen3.5/3.6/3.8, Qwen4 and NemoChonk carry a multi-token-prediction (MTP) block: one more
 layer that reads the trunk's last hidden state and the next token and
 predicts the token after it. `run`, `chat`, `spec` and the server decode
 speculatively with it: each step the block drafts, the model verifies the
 drafts in one batch, and the rejection rule of speculative sampling keeps
 the model's own distribution — greedy text is the plain decode's byte for
 byte. A Qwen3.5 GGUF holds the block itself, and so do some of Qwen4's;
-other Qwen4 repositories ship it as a file of its own,
+other Qwen4 repositories and NemoChonk's ship it as a file of its own,
 `mtp-<model>-<quant>.gguf`. nurllama loads the file named by `--mtp FILE`
 (or the `mtp` key of `nurllama start`'s config), else the block inside the
 model's file, else the file pulled with a store name (recorded in its
 manifest), else one beside a local model file, else one hub has cached
 from the model's repository and revision — of the files that fit the
-model, Q8_0 first, then BF16, F16, F32. Fetching a Qwen4 GGUF that has no
+model, Q8_0 first, then BF16, F16, F32. Fetching such a GGUF that has no
 block inside, by its hub ref or with `nurllama pull hf.co/…`, fetches its
 MTP file too. The file's own output and token tables equal the model's up
 to rounding and are not loaded.
@@ -729,7 +754,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_DEVICE_MIB=N` | size the context and the expert cache as if the device had N MiB (tests) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
 | `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |
-| `--mtp FILE` | a Qwen4 model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |
+| `--mtp FILE` | a Qwen4 or NemoChonk model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |
 | `NURLLAMA_DRAFT=N` | drafts a step under speculative decoding (default 3, 1 for a MoE MTP block; 0 is off) |
 | `NURLLAMA_IMAGE_TOKENS=N` | the most tokens an image takes (default 1024) |
 | `NURL_GPU_CACHE=off` | disable the compiled-kernel cache |
@@ -975,8 +1000,8 @@ the last 40 sessions in memory.
 ## Chat templates
 
 The template comes from the model's own metadata
-(`tokenizer.chat_template` → ChatML, llama3, llama2, gemma, phi3,
-bailing or GLM; a ChatML template that thinks only when `enable_thinking` is
+(`tokenizer.chat_template` → ChatML, llama3, llama2, Mistral's reasoning
+dialect, gemma, phi3, bailing or GLM; a ChatML template that thinks only when `enable_thinking` is
 true — Qwen3.5's — gets its default empty `<think></think>` block). A model with no
 template is a **base** model, and nurllama will not invent turns for it
 — it completes your text, which is what such a model was trained to do.
@@ -988,6 +1013,14 @@ bare `</think>`). Both are checked byte for byte against HF's
 `apply_chat_template` on the models' own templates
 (`tests/glm_dsa_test.sh`), and both open the reply with `<think>` — the
 templates' default is to reason.
+
+Mistral's reasoning models (a template with `[MODEL_SETTINGS]`) get the
+system prompt, the tools and the reasoning effort in tags of their own; the
+model opens `[THINK]` itself, and its reasoning and `[TOOL_CALLS]` come out of
+the APIs as every other dialect's do. The template knows the efforts `low`,
+`high` (the default) and `max`: a request's `none`, `minimal` or thinking
+switched off is `low`, `medium` is `high`, `xhigh` is `max`. Checked byte
+for byte against the model's own template (`tests/nemochonk_test.sh`).
 
 A generation ends on any of the model's end-of-generation ids — its eos,
 and its end-of-turn and end-of-message ids where the GGUF states them
@@ -1104,6 +1137,14 @@ Not by trusting itself:
   `tests/qwen35_test.sh` checks the CPU backend's decode on every host). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
   greedy text, a 2980-token prompt with the indexer selecting blocks
   included.
+- The nemochonk path is checked against an independent numpy forward pass
+  (`tests/nemochonk_ref.py`, itself held to llama.cpp's logits) on a tiny
+  random model it writes: logits within 1e-5 of the span and the same
+  greedy text at f32 and at q8_0 with mxfp4 experts, inside the indexer's
+  budget and past it across a prefill chunk, streamed through 40 and 200
+  expert slots, on CUDA and the CPU backend, and the MTP block's logits
+  (`tests/nemochonk_test.sh`). The real NemoChonk-Nano-95B-A7B gives
+  llama.cpp's greedy text.
 - The qwen35moe path is checked against HF transformers' own
   Qwen3_5MoeForCausalLM the same way (`tests/qwen35moe_ref.py`,
   `tests/qwen35moe_test.sh`): f32 logits within 1e-5 of the span and
@@ -1131,6 +1172,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
                          # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
 ./tests/qwen35moe_test.sh # qwen35moe: the same against HF transformers' Qwen3_5Moe (QWEN35_TOKENIZER_DIR=…; QWEN35MOE_MODEL=… adds a real model's MTP drafts)
+./tests/nemochonk_test.sh # nemochonk: a tiny random model against numpy (PYTHON=…; NEMOCHONK_TEMPLATE=… or NURL_NET_TESTS=1 adds the chat template)
 ./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
 ./tests/vision_test.sh   # the vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=…, PYTHON=… with numpy, torch,
