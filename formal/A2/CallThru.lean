@@ -181,6 +181,28 @@ theorem pe_notT (h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.c
         exact hfree _ Eb hEb hl (by simpa using h1)
   · simp [Entry.vdeps, Mode.ownSlot] at hd
 
+/-- A `thru` argument, in the frame the call places the body in: bound, of
+    the parameter's type. -/
+theorem thru_frame (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty}
+    (hpt : fn.params[p]? = some (.inp, t)) (hp : p ∈ fn.thruOn) :
+    ∃ Ea, (callS Γ F fn args base x kv).Φ (args.getD p 0) = some Ea ∧ Ea.ty = t := by
+  have ha : args.getD p 0 ∈ thruArgsL fn args := thruArgsL_of hp
+  obtain ⟨hout, Ea0, hEa0, _, _⟩ := h.thru_facts ha
+  have hax : args.getD p 0 ≠ x := fun e => by rw [e, h.fresh] at hEa0; cases hEa0
+  have hplt : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
+  obtain ⟨Ea, hEa, _, hok, _⟩ := h.arg p hplt
+  rw [hEa0] at hEa; cases hEa
+  rw [List.getElem?_eq_getElem hplt] at hpt
+  have hok' : Ea0.ty = t := by
+    have := Option.some.inj hpt
+    rw [this] at hok; exact hok
+  obtain ⟨E1, h1⟩ : ∃ E1, callPost Γ fn args (args.getD p 0) = some E1 := by
+    have := h.postdt.1 (args.getD p 0); rw [hEa0] at this
+    exact Option.isSome_iff_exists.mp this
+  obtain ⟨E0, h0, _, ht⟩ := h.postdt.2 _ E1 h1
+  rw [hEa0] at h0; cases h0
+  exact ⟨E1.clean, by rw [h.frame_of hout hax, h1]; rfl, by rw [clean_ty, ht, hok']⟩
+
 /-- **The setting of a call with `thru` arguments is a setting.** -/
 theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x kv).OK :=
   { h.sOK with
@@ -449,5 +471,85 @@ theorem sigCtxT_noSelfDep (fn : Fn) (hn : fn.params.length < fn.nvars) : NoSelfD
     have hvl' : v < fn.params.length := hvl
     omega
   · cases hl
+
+
+namespace CallH
+
+variable {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {fn : Fn} {args : List Var} {base : Nat}
+  {kv : KeptV}
+
+/-- **The callee's view with `thru` parameters is a callee context as the
+    call sets it up** (`sig_abs`, with each `thru` region standing for its
+    argument, of the parameter's type). -/
+theorem sigT_abs (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) :
+    (callST Γ F fn args base x kv).AbsOK (sigCtxT fn) := by
+  have hab := h.sig_abs
+  have hn : fn.params.length < fn.nvars := h.fnok.2.1
+  have hlt : ∀ {v}, v ∈ fn.thruOn → v < fn.params.length := fun hm =>
+    (List.getElem?_eq_some_iff.mp (Fn.mem_thruOn hm).choose_spec).1
+  have hpe : ∀ v, v ∉ fn.thruOn → (callST Γ F fn args base x kv).pe v = (callS Γ F fn args base x kv).pe v :=
+    fun v hv => by rw [callST_pe, thruPe_not (by simpa using hv)]; rfl
+  refine ⟨fun v E hv hrb => ?_, fun v E b hv hm => ?_, fun v bh hb => ?_, fun v E hv => ?_,
+    fun v hp => ?_, hab.2.2.2.2.2⟩
+  · rcases sigCtxT_cases hv with ⟨hs, h1, _⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
+    · have hnt : v ∉ fn.thruOn := fun hm => h1 (hlt hm) hm
+      rw [hpe v hnt]; exact hab.1 v E hs hrb
+    · simp at hrb
+    · simp at hrb
+  · rcases sigCtxT_cases hv with ⟨hs, _, _⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
+    · exact hab.2.1 v E b hs hm
+    · simp at hm
+    · simp at hm
+  · obtain ⟨E, hs, hm, hty, hfx⟩ := hab.2.2.1 v bh hb
+    change bndOf fn.params v = some bh at hb
+    unfold bndOf at hb
+    split at hb
+    · rename_i b t hpv
+      have hvl : v < fn.params.length := (List.getElem?_eq_some_iff.mp hpv).1
+      have hnt : v ∉ fn.thruOn := fun hm' => by
+        obtain ⟨t', ht'⟩ := Fn.mem_thruOn hm'; rw [hpv] at ht'; cases ht'
+      exact ⟨E, by rw [sigCtxT_param hvl hnt]; exact hs, hm, hty, hfx⟩
+    · cases hb
+  · rcases sigCtxT_cases hv with ⟨hs, _, h2⟩ | ⟨hvl, _, rfl⟩ | ⟨hle, h', hvt, rfl⟩
+    · obtain ⟨hreg, hrok⟩ := hab.2.2.2.1 v E hs
+      refine ⟨hreg, fun hr => Or.inl ?_⟩
+      rcases hrok hr with ⟨hi, _⟩ | ⟨_, _, _, hrT, _⟩
+      · -- an ordinary region (at no `thru` parameter's index) stands for
+        -- frozen memory, no changed root
+        refine ⟨hi, fun d hd hT => ?_⟩
+        rcases mem_thruσ hd with ⟨hv1, hp, _⟩ | hd'
+        · exact h2 (Nat.le_trans (Nat.le_of_lt hn) hv1) hv1 hp
+        · exact h.thru_notR hT (RSetup.mem_allKinds (h.callS_σ_sub v hd'))
+      · simp [callS] at hrT
+    · refine ⟨⟨fun hr => (by cases hr), fun hr => ?_⟩, RSetup.RegOK.of_ne (by simp)⟩
+      obtain ⟨hle, _⟩ := isRegionIdx_iff.mp (hr : isRegionIdx fn v = true)
+      exact absurd (Nat.lt_of_lt_of_le hvl (Nat.le_trans (Nat.le_of_lt hn) hle)) (Nat.lt_irrefl _)
+    · refine ⟨⟨fun _ => isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hvt⟩, fun _ => by rfl⟩, fun _ => Or.inr ?_⟩
+      obtain ⟨t, hpt⟩ := Fn.mem_thruOn hvt
+      obtain ⟨Ea, hEa, hEt⟩ := h.thru_frame hpt hvt
+      have hte : (fn.params[v - fn.nvars]'h'.2).2 = t := by
+        rw [List.getElem?_eq_getElem h'.2] at hpt; rw [Option.some.inj hpt]
+      obtain ⟨t', ht', hown, _⟩ := hthr _ (List.mem_filter.mp hvt).1
+      rw [ht'] at hpt; cases hpt
+      refine ⟨isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hvt⟩, args.getD (v - fn.nvars) 0, ?_, thruArgsL_of hvt,
+        Ea, hEa, by rw [hEt]; exact hte.symm, ?_⟩
+      · show thruσ Γ F fn args base x kv v = _
+        unfold thruσ
+        rw [if_pos ⟨h'.1, by have := Nat.add_lt_add_left h'.2 fn.nvars; rwa [Nat.add_sub_cancel' h'.1] at this,
+          by simpa using hvt⟩]
+      · show (fn.params[v - fn.nvars]'h'.2).2 ≠ .int
+        rw [hte]; intro he; rw [he] at hown; simp [Ty.owning] at hown
+  · obtain ⟨hle, hvl, hrg⟩ := isRegionIdx_iff.mp (hp : isRegionIdx fn v = true)
+    by_cases hvt : v - fn.nvars ∈ fn.thruOn
+    · have := sigCtxT_thruRegion hn hvl hvt
+      rw [Nat.add_sub_cancel' hle] at this
+      exact ⟨_, this, rfl⟩
+    · obtain ⟨E, hs, hm⟩ := hab.2.2.2.2.1 v hp
+      refine ⟨E, ?_, hm⟩
+      have := sigCtxT_region hn hvl hvt
+      rw [Nat.add_sub_cancel' hle] at this
+      rw [this]; exact hs
+
+end CallH
 
 end A2
