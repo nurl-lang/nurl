@@ -133,9 +133,13 @@ land on one (at `.dropIn`):
 
 An argument `a` at a `thru` parameter is one of:
 
-1. an owner or an `inout` binding with `canDo E.mode .drop`, not in `F`.
-   The change lands in `a`'s own tree, and `callPost` kills `.drop` on `a`
-   as for `inout .drop`;
+1. an owner or an `inout` binding with `canDo E.mode .drop`, not in `F`,
+   with `DtorSafe Γ .drop false a` (no destructor binding views what the
+   change ends) and `E.dbind = false` (no `letd` binding is changed through
+   a borrow), as `CallDtorSafe` asks of an `inout .drop` argument. That
+   rule does not reach the `.inp` a `thru` parameter is, so the `thru`
+   clause states both. The change lands in `a`'s own tree, and `callPost`
+   kills `.drop` on `a` as for `inout .drop`;
 2. a borrow (`.bor`, `.dyn`, or a caller's own `thru` parameter) each of
    whose memory roots `r` of its path `ThruCanDo`s the effect there
    (`Edit.effAt` of the dependency's kind, as a `.trunc` through it
@@ -148,8 +152,8 @@ Call the changed roots `a` itself in case 1 and the memory roots of `a`'s
 path in case 2. In both cases no other argument of the call is a changed
 root or `a`, nor reaches a changed root (`roots (memDeps …)` of its
 entry), or a frozen `.inp` argument into the same tree would see the
-change. These checks, and case 1's `a ∉ F`, are explicit in the `thru`
-clause: `CallA.arg`'s identity, `F` and dependency clauses are gated on
+change. These checks, and case 1's `a ∉ F` and destructor checks, are
+explicit in the `thru` clause: `CallA.arg`'s identity, `F` and dependency clauses are gated on
 `fn.params[i].1.moves`, which is false for the `.inp` a `thru` parameter
 is. Each check closes a case the others miss:
 - an owner with no dependencies passed at both a `thru` and an `.inp`
