@@ -13,6 +13,10 @@ taken s 1
 local m 7
 taken n 1
 drop 3
+local l 3
+drop 3
+taken l 1
+drop 3
 local i 103
 drop 3
 local s 103
@@ -32,3 +36,7 @@ drop 3
 local m 200
 drop 3
 taken n 1
+drop 3
+local l 300
+drop 3
+taken l 1

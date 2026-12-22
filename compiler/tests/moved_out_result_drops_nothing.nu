@@ -2,10 +2,12 @@
 // one that drops nothing (AGORA-1392, AGORA-1446). All zeros are a result's
 // error arm: where the error has a destructor of its own, it ran on an error
 // nobody made (`drop 0`). The place is left as the success arm with nothing in
-// it. Each case runs with a success and with an error in the field, `drop 3`
-// once for the error: handed to a `sink` out of a local, a `sink` parameter
-// and an `inout` one, and taken over with mem_take through a pointer. The
-// nested ones: an option as the payload, a result as the error.
+// it, or, where the payload has a destructor of its own, as an error arm that
+// drops nothing. Each case runs with a success and with an error in the
+// field, `drop 3` once for each `E` made: handed to a `sink` out of a local, a
+// `sink` parameter and an `inout` one, and taken over with mem_take through a
+// pointer. The nested ones: an option as the payload, a result as the error,
+// and `L`, whose only empty value is an error that is a success of nothing.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -21,6 +23,8 @@ $ `stdlib/core/vec.nu`
 : N { ! ? i E r i k }
 
 : M { ! i ! i E r i k }
+
+: L { ! E ! i E r i k }
 
 @ mke → E { ^ @ E { 3 ( string_from `an error text long enough for the heap` ) } }
 
@@ -44,17 +48,26 @@ $ `stdlib/core/vec.nu`
     ^ @ M { @ !i ! i E { F @ !i E { F ( mke ) } } 1 }
 }
 
+@ mkl b ok → L {
+    ? ok { ^ @ L { @ !E ! i E { T ( mke ) } 1 } } {}
+    ^ @ L { @ !E ! i E { F @ !i E { F ( mke ) } } 1 }
+}
+
 @ eati sink ! i E x → i { ^ ?? x { T v → v F e → + 100 . e n } }
 
 @ eats sink ! String E x → i { ^ ?? x { T v → ( string_len v ) F e → + 100 . e n } }
 
 @ eatm sink ! i ! i E x → i { ^ ?? x { T v → v F y → 200 } }
 
+@ eatl sink ! E ! i E x → i { ^ ?? x { T v → . v n F y → 300 } }
+
 @ local_i b ok → i { : R r ( mkr ok ) ^ ( eati . r r ) }
 
 @ local_s b ok → i { : S r ( mks ok ) ^ ( eats . r r ) }
 
 @ local_m b ok → i { : M r ( mkm ok ) ^ ( eatm . r r ) }
+
+@ local_l b ok → i { : L r ( mkl ok ) ^ ( eatl . r r ) }
 
 @ param_i sink R r → i { ^ ( eati . r r ) }
 
@@ -82,6 +95,12 @@ unsafe @ take_n ( Vec N ) rs → v {
     ( mem_take x )
 }
 
+unsafe @ take_l ( Vec L ) rs → v {
+    : *L p ( vec_data [L] rs )
+    : !E ! i E x . p r
+    ( mem_take x )
+}
+
 @ taken_i b ok → i {
     : ( Vec R ) rs ( vec_new [R] )
     ( vec_push [R] rs ( mkr ok ) )
@@ -103,6 +122,13 @@ unsafe @ take_n ( Vec N ) rs → v {
     ^ ( vec_len [N] rs )
 }
 
+@ taken_l b ok → i {
+    : ( Vec L ) rs ( vec_new [L] )
+    ( vec_push [L] rs ( mkl ok ) )
+    ( take_l rs )
+    ^ ( vec_len [L] rs )
+}
+
 @ show s what i n → v { ( nurl_print what ) ( nurl_print ` ` ) ( nurl_println_int n ) }
 
 @ all b ok → v {
@@ -116,6 +142,8 @@ unsafe @ take_n ( Vec N ) rs → v {
     ( show `taken s` ( taken_s ok ) )
     ( show `local m` ( local_m ok ) )
     ( show `taken n` ( taken_n ok ) )
+    ( show `local l` ( local_l ok ) )
+    ( show `taken l` ( taken_l ok ) )
 }
 
 @ main → i {
