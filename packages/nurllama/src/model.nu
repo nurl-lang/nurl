@@ -1417,22 +1417,27 @@ $ `stdlib/core/slice.nu`
 
 // The context's buffers for `cap` positions in the expert cache's first
 // slots, their rows with them; F, everything as it was, when that leaves the
-// experts fewer slots than a step needs or the device fails — but for rows
-// that were moving over one another then: those are lost (ctx_lost).
-@ __lm_ctx_lend inout LlmImpl m i cap → b {
+// experts fewer slots than a step needs — or, not `tight`, than two layers
+// have experts — or the device fails; but for rows that were moving over one
+// another then: those are lost (ctx_lost).
+@ __lm_ctx_lend inout LlmImpl m i cap b tight → b {
     : i h0 . . m xc head
     : LmCtxLay to ( __lm_ctx_lay m cap )
-    // (a step's experts, and a layer's twice over where there are as many:
-    // a prompt's chunk replaces one layer's while it reads the next's)
+    // (two layers': a prompt's chunk replaces one's while it reads the
+    // next's; with fewer it goes in rounds)
     : ~ i least * + LM_MTP_MAX 1 . m n_expert_used
-    ? < least * 2 . m n_expert { = least * 2 . m n_expert } {}
+    ? & ! tight < least * 2 . m n_expert { = least * 2 . m n_expert } {}
     ? < - - . . m xc slots . . m xc tail . to slots least { ^ F } {}
     ? | == 0 ( vec_len [GkBuf] . . m xc pool ) == 0 ( vec_len [i] . m ctxkind ) { ^ F } {}
     // (had before any row moves)
     : GkBuf by ? > h0 0 ( gk_dbuf_new . m kit 4194304 GK_F32 ) ( gk_buf_none GK_F32 )
     ? & > h0 0 ! ( gk_buf_ok by ) { ^ F } {}
     : i h1 ? > . to slots h0 . to slots h0
-    ? > h1 h0 { ? ( __lm_xc_lend m h0 h1 ) {} { ^ F } } {}
+    ? > h1 h0 {
+        // (room in RAM for the experts these slots hold)
+        ( __lm_ram_size m * - . m n_layer . m first_dense . m n_expert - h1 h0 )
+        ? ( __lm_xc_lend m h0 h1 ) {} { ^ F }
+    } {}
     : LmCtxLay was ( __lm_ctx_lay m . m ctx_cap )
     : ~ b ok T
     : ~ i k - ( vec_len [i] . to n ) 1
@@ -1543,10 +1548,11 @@ $ `stdlib/core/slice.nu`
 
 // The context's buffers holding positions through `need` − 1: under a
 // growing context, ctx_cap doubled (up to n_ctx) when it is short, or — when
-// that does not fit — just `need`. The buffers grow into slots the expert
-// cache lends, whose experts move into colder ones: no expert that is used
-// is loaded again for it. The kept plans go (they hold the old addresses).
-// F, the context as it was, when even `need` positions do not fit.
+// that does not fit, or leaves the experts little — just `need`. The buffers
+// grow into slots the expert cache lends, whose experts move into colder
+// ones: no expert that is used is loaded again for it. The kept plans go
+// (they hold the old addresses). F, the context as it was, when even `need`
+// positions do not fit.
 @ __lm_ctx_ensure inout LlmImpl m i need → b {
     ? | ! . m ctx_grow <= need . m ctx_cap { ^ T } {}
     ? > need . m n_ctx { ^ F } {}
@@ -1557,7 +1563,7 @@ $ `stdlib/core/slice.nu`
     : ~ b grown F
     : ~ b more T
     ~ & more ! grown {
-        = grown & ( __lm_qsa_fit m cap ) | ( __lm_ctx_own m cap ) ( __lm_ctx_lend m cap )
+        = grown & ( __lm_qsa_fit m cap ) | ( __lm_ctx_own m cap ) ( __lm_ctx_lend m cap <= cap need )
         ? & ! grown > cap need { = cap need } { = more F }
     }
     ? & grown ( _lm_verbose ) {
@@ -8214,6 +8220,14 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
+// Would an evaluation from pos0 on read rows a failed growth lost
+// (ctx_lost: until one from 0 is through)? It fails then.
+@ __lm_rows_lost LlmImpl m i pos0 → b {
+    ? & . m ctx_lost > pos0 0 {} { ^ F }
+    ( __lm_fail `nurllama: the device failed while the context grew, and what it had read was lost — start again` )
+    ^ T
+}
+
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
     : i ne . m n_embd
@@ -8227,13 +8241,7 @@ $ `stdlib/core/slice.nu`
         ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` )
         ^
     }
-    ? . m ctx_lost {
-        ? > pos0 0 {
-            ( __lm_fail `nurllama: the device failed while the context grew, and what it had read was lost — start again` )
-            ^
-        } {}
-        ? < logits_mode 13 { = . m ctx_lost F } {}
-    } {}
+    ? & ! lpart ( __lm_rows_lost m pos0 ) { ^ } {}
     // (a layer-major prefill's store outlives it only between its passes —
     // its tails and its MTP block's rows: one that failed part way left it,
     // and any other evaluation of the main model lets it go)
@@ -8495,6 +8503,8 @@ $ `stdlib/core/slice.nu`
         ( __lm_fail `nurllama: the device failed in an evaluation (a launch, or the copy between a split's devices)` )
         ^
     } {}
+
+    ? & & == pos0 0 ! lpart < logits_mode 13 { = . m ctx_lost F } {}
 
     // what the mode asks back: the logits (one row or the window), or the
     // window's argmax ids and confidences — count·2 small values instead
@@ -8782,6 +8792,7 @@ $ `stdlib/core/slice.nu`
 // (layer, chunk), each chunk's residual left in the store. F on a failure.
 @ __lm_lm_layers inout LlmImpl m ( Vec i ) ids i first i count i pos0 → b {
     : i xw . m xw
+    ? ( __lm_rows_lost m pos0 ) { ^ F } {}
     ? ( __lm_store_take m count ) {} { ^ F }
     // the recurrent states: once for the range, as an evaluation of it all
     ? . m hybrid {
@@ -8843,6 +8854,7 @@ $ `stdlib/core/slice.nu`
     ( __lm_ram_join m )
     ( xc_pass_over . m xc )
     ? . m hybrid { = . m ssm_pos ? ok + pos0 count -1 } {}
+    ? & & ok == pos0 0 == L . m n_layer { = . m ctx_lost F } {}
     ( llm_stage_at + sbase count 0 0 )
     ^ ok
 }

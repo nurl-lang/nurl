@@ -55,7 +55,7 @@ Decode at 64k is 93 % of decode at 2k, at 80k 88 %.
 Worse:
 
 - The first reply after the context jumps (a 72k prompt after 2k ones)
-  decodes at 46 tok/s [33 … 51] where 0.45.3 did 65: some experts the prompt's
+  decodes at 33–60 tok/s where 0.45.3 did 65: some experts the prompt's
   store pushed out come from the disk again in its first 60 tokens. Prompt
   and reply together take 37 s instead of 49, since 0.45.3 read 20 GB from
   the disk before the first token.

@@ -705,7 +705,9 @@ whole machine's memory, and AWQ W4A16 (36 GB) with 14–16 GB of offload was
 killed for memory inside a 24 GB and then a 27 GB cgroup while it built the
 per-layer embedding tables in host memory. nurllama runs the larger Q8_0
 file. Nearly all the memory it takes is the experts' level in RAM, sized to
-what the machine has to spare and given back when other programs need it.
+what the machine has to spare. Every prompt looks at that again, and gives
+memory back when other programs have come to need it; an idle server keeps
+what it has.
 The bench decodes the same tokens over, so its decode column does not show
 what that level is for: on text the server has not seen, an expert comes
 from RAM instead of the disk, which doubled decode when it came (0.44.0).
