@@ -10,6 +10,10 @@
   `: H x . o 1  ( eat x )`, H a `% Drop` type, left `o` with the payload it
   had handed over: the destructor ran twice, a read after free where H holds
   heap memory. `x` now takes `o` along, as a match's payload does.
+- **A payload given a new field is released once** (AGORA-1496). A match's
+  payload of a type with no copy, under a `: ~` name, given a new field or
+  another value and then handed to a `sink` or a `Vec`, or returned, released
+  that field twice, or leaked a value. The fields now go with the value.
 
 ### Changed
 
@@ -23,3 +27,8 @@
   (`: ~ Q b c  : !String E v . b o  = . b o new`) was accepted where the same
   store into a `String` or an option field is refused: `c` goes on to release
   the value `v` took over.
+- **A payload read by position under a `: ~` name is lent** (AGORA-1496).
+  `: ~ H x . o 1`, H with no copy, can be read and given fields, but not
+  handed on: `o` still owns the payload, and both released it. Read it under
+  a plain name (`: H x . o 1`), or match `o`. Given a value of its own on
+  every path, `x` hands that one on.

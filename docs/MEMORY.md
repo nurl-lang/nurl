@@ -2608,7 +2608,12 @@ are dropped, moved and copied by the same rules:
   dropping: the struct still drops it, and a `% Drop` value has no empty
   state to leave in its place. The payload of an option or a result that a
   name holds whole goes with it: `: H x . o 1` or a match's `T x`, handed to
-  a `sink`, takes `o` along, which drops nothing from then on. A returned
+  a `sink`, takes `o` along, which drops nothing from then on. Under a
+  name that can be assigned again, `: ~ H x . o 1` only lends the payload:
+  `x` may be given a new field or another value while `o` keeps its own, and
+  it is handed on only where every path gave it a value of its own. A
+  match's payload goes on under such a name too (`T x → { : ~ H y x … }`),
+  with the fields it was given. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in.

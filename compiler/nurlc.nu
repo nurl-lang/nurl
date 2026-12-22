@@ -620,6 +620,7 @@ $ `stdlib/std/source.nu`
 : i ST_GONE 2  // the places a part was taken out of (a set)
 : i ST_DEFERS 3  // the `;` blocks armed, oldest first (a sequence of statement offsets)
 : i ST_PBD 4  // the parameters written back into their slots on this path (a set of indices; agora #870)
+: ~ i g_f_np 0  // 1: this function has a TG_NP loan
 : ~ i g_f_pbd 0  // 1: a path of this function recorded a write-back (ST_PBD): the joins meet the sets
 : i ST_COP 5  // the parts a `: ~` struct cursor was given through itself, owned by its copy (a set of places; check.py's cop)
 : i ST_ROOT 6  // the tree of the variables' values (a node's number + 1; 0: every variable holds none) - see st_av
@@ -697,6 +698,7 @@ $ `stdlib/std/source.nu`
 : i FX_CALL_LENT_ONLY 8388608  // a call's temporary whose callee lends one argument, whole, and nothing else (check.py's call_lent_only, AGORA-995)
 : i FX_LIT_TWICE 16777216  // a literal temporary naming one of its whole parameters more than once (check.py's lit_twice, AGORA-995)
 : i FX_CALL_TWICE 33554432  // a call's result whose callee names a parameter twice in a returned literal (check.py's call_twice, AGORA-995)
+: i FX_PART_NAME 134217728  // a binding (`: T x`, not `: ~`) of a part of a value read in place, `. o 1`, or a second name of one (AGORA-1496)
 : i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
 : ~ i g_fc_cap_n 0  // how many loans closures captured: g_el_cap's marks
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
@@ -882,6 +884,7 @@ $ `stdlib/std/source.nu`
 : i TG_MO 36  // a moved value's own loan of a part of itself, made at the move (AGORA-869)
 : i TG_PSELF 37  // a `sink` parameter's LK_PSELF stand-in (AGORA-869)
 : i TG_PO 38  // a view into an element's own heap block across the element's take: at the container, at the result (AGORA-869)
+: i TG_NP 40  // a part with no copy, read under a name that can be assigned again: lent there, not to be handed on (part_lent, AGORA-1496)
 : i TG_JT 39  // a loan ended on one path only, as the values of the other path hold it at a join: alive (AGORA-869)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
 : ~ i g_fc_dbefore -1  // an armed `;` block (its number) → the variables that had a value when it was armed + 1 (a set)
@@ -11123,6 +11126,13 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : ~ s __ffl_ptr ``
     ? & & != 0 g_ff_any ( is_ident_tok ret_first_tt ) == 0 g_bck_closure_depth {
         : s __frp ( mem_udrop_ptr_of syms ret_first_val )
+        ? != 0 ( nurl_sym_len2 syms __frp `__ffof` ) {
+            // (A second name of one, of a type with no copy: those fields go
+            // out with it, and where the value is only lent back it would
+            // have to be a copy, as for the first name. AGORA-1496.)
+            ? ! ( seq hbit `true` ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) ( nurl_sym_get syms ret_first_val ) ) } {}
+            ( __ffof_moved syms cg __frp `` )
+        } {}
         : ~ s __frr ( nurl_sym_get g_fn_escapes ( nurl_str_cat3 __frp `__ff` ( nurl_str_int g_ff_gen ) ) )
         ? & != 0 ( nurl_str_len __frp ) != 0 ( nurl_str_len __frr ) {
             : ~ s __fany `false`
@@ -11567,7 +11577,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         // already, which handed over what was to go: `settled`. A field
         // read out of it — `@ String { . buf ctl }` — moved nothing yet.)
         : b __ret_kept & == ret_first_tt TT_AT ( nurl_sym_has_word syms `__agg_kept__` ret_ident )
-        ( mem_udrop_alias_lend syms cg skip_user_ptr ? __ret_kept `settled` ? ret_pl_slot ( nurl_str_cat ret_pl_own `` ) `` )
+        ( mem_udrop_alias_lend syms cg skip_user_ptr ? __ret_kept `settled` ? ret_pl_slot ( nurl_str_cat ret_pl_own `` ) ( __nc_own_too syms cg skip_user_ptr `` ) )
         : ~ s __ra_rest ( nurl_sym_get2 syms skip_user_ptr `__alias` )
         ~ != 0 ( nurl_str_len __ra_rest ) {
             : s __ra_src ( str_first_word __ra_rest ) = __ra_rest ( str_skip_word __ra_rest )
@@ -15221,6 +15231,7 @@ unsafe @ eng_keep_fn → v {
     // (made on their first entry: most functions have none)
     ? >= g_f_held_at 0 { ( wv_drop g_f_held_at ) = g_f_held_at -1 } {}
     = g_f_pbd 0
+    = g_f_np 0
     ? >= g_f_gone_at 0 { ( wv_drop g_f_gone_at ) = g_f_gone_at -1 } {}
     ? >= g_f_took 0 { ( wv_drop g_f_took ) = g_f_took -1 } {}
     = g_av_none ( av_make OW_N 0 0 0 F )
@@ -20672,6 +20683,7 @@ unsafe @ eng_byte s w i k → i {
 // ends, it is "moved" from here on, and the value goes on as an owner.
 // A literal that showed bindings and is taken takes them with it.
 @ move_out i st i vid i line → i {
+    ? != 0 g_f_np { ( part_lent_gone st vid line ) } {}
     : i named ( wv_at g_fx_agg vid )
     ( wv_put g_fx_agg vid 0 )
     ? != named 0 {
@@ -20687,6 +20699,7 @@ unsafe @ eng_byte s w i k → i {
             : i fname / w 4294967296
             : i b % w 4294967296
             ? | == ( st_own st b ) OW_O & == ( st_own st b ) OW_P >= ( fv_pidx b ) 0 {
+                ? != 0 g_f_np { ( part_lent_gone st b line ) } {}
                 : ~ i bls ( av_loans ( st_av st b ) )
                 // (…in a literal handed back, or nested in one, which keeps
                 // its fields as lent, and of a type that cannot be copied.
@@ -21731,10 +21744,73 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
+// A `: ~` binding `vid` given `new`, a view (it has an alias) of a part of a
+// value, of a type with no copy: `: ~ H x . o 1`. It lends that part, as a
+// binding of a plain field does, and hands it on under no name: it may be
+// given another value, or a new field, while `o` keeps the part, and no second
+// value stands in for it. A loan of the part under TG_NP says so to whoever
+// takes the value on, by this name or a second one (take_payload, move_out).
+// A payload a `??` arm binds goes on through a `: ~` name of it: codegen
+// follows that one to its option.
+@ part_lent i st i vid i vty i rv i new → i {
+    ? || == vty ET_NONE || != ( fv_kind vid ) VK_LOCAL || ( et_is_view vty ) || == ( et_kind vty ) EK_CLOSURE || ! ( et_owning vty ) ( et_copyable vty ) { ^ new } {}
+    : i src ( rv_use_var rv )
+    : b part & == ( ec rv ) RV_USE < src 0
+    : b named | part & >= src 0 ( fx_has src FX_PART_NAME )
+    ? ! ( fv_mut vid ) {
+        ? named { ( fx_set vid FX_PART_NAME ) } {}
+        ^ new
+    } {}
+    : i al ( av_alias new )
+    : ~ i loans ( av_loans new )
+    : ~ i a 0
+    ~ < a ( sq_len al ) {
+        : i pl ( sq_at al a )
+        ? && != ( pl_path pl ) 0 || named ( path_of_field ( pl_path pl ) ) {
+            ( el_key3 TG_NP rv pl )
+            = loans ( sq_add loans ( eng_loan st pl LK_HANDLE ) )
+            = g_f_np 1
+        } {}
+        = a + a 1
+    }
+    ^ ( av_make ( av_own new ) loans al ( av_held new ) ( av_call new ) )
+}
+
+// Does `path` go through a field?
+@ path_of_field i path → b {
+    : ~ i q path
+    ~ != q 0 {
+        : i e ( ep_last q )
+        ? & != e EE_STAR ! ( ee_is_pay e ) { ^ T } {}
+        = q ( ep_parent q )
+    }
+    ^ F
+}
+
+// A binding gives its value up that is its own on some runs and such a part
+// on the others.
+@ part_lent_gone i st i vid i line → v {
+    ? ( av_part_lent ( st_av st vid ) ) {
+        ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_vname vid ) `: a borrowed value would have to be copied here, and it cannot be copied` ) ( eng_vname vid ) `` )
+    } {}
+}
+
+// May `av` be such a part?
+@ av_part_lent i av → b {
+    : i loans ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? & ( el_is_loan l ) == ( el_tag l ) TG_NP { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ take_payload i st i av i line b direct → b {
     : i alias ( av_alias av )
     : i n ( sq_len alias )
-    ? == n 0 { ^ F } {}
+    ? || == n 0 && != 0 g_f_np ( av_part_lent av ) { ^ F } {}
     : ~ i k 0
     ~ < k n {
         : i a ( sq_at alias k )
@@ -28601,6 +28677,7 @@ unsafe @ eng_byte s w i k → i {
         // no longer "what a call lent")
         = new ( av_make OW_L ( av_loans new ) ( av_alias new ) ( av_held new ) F )
     } {}
+    ? != ( av_alias new ) 0 { = new ( part_lent st vid vty rv new ) } {}
     : ~ i rnew ( eng_reroot st new vid 0 )
     ? & == rk RV_USE != ( av_held rnew ) 0 { = rnew ( part_move_reroot st rnew rv vid ) } {}
     ( st_put st vid rnew )
@@ -28816,6 +28893,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
         : ~ i new ( eng_rvalue st rv ln ddepth vty WK_VAR vid flags vid )
         ? != g_fc_unsup 0 { ^ } {}
+        ? != ( av_alias new ) 0 { = new ( part_lent st vid vty rv new ) } {}
         ? & & != ijalias 0 == ( av_own new ) OW_O == ( av_alias new ) 0 { = new ( av_make OW_O ( av_loans new ) ijalias ( av_held new ) ( av_call new ) ) } {}
         // a capture given what a call lends of what dies with the closure - a
         // local or a parameter of the closure: it is a place outside the
@@ -45333,6 +45411,11 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
         ? != 0 ( nurl_str_len uptr ) {
             ? ( str_has_index callee_sink arg_idx )
             { : s __own0 ( mem_cursor_own0 syms cg uptr )
+                // (…with the fields it was given since, and without what they
+                // replaced. A type with a copy is copied where the binding
+                // only borrows, and the fields stay the binding's:
+                // AGORA-1496.)
+                ? ( __nc_held_ty at ) { ( mem_ff_kept_moved syms cg uptr `` ) } {}
                 ( mem_udrop_flag_set syms cg uptr `0` ) ( mem_udrop_alias_move_copied syms cg uptr & & & & positional summary_callee ( str_has_index callee_sink arg_idx ) ( __clone_supported at syms ) ( __lent_by_call syms bck_arg_tt bck_arg_val ) __own0 )
                 // A local this scope owns outright, handed to a release
                 // function: a candidate for the redundant-free lint.
@@ -45352,6 +45435,8 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                 // value it owns moves on. Left set, its flag dropped it again
                 // under the callee, agora #265.)
                 : s __usb ( nurl_sym_get2 syms uptr `__sborrow` )
+                : s __own1 ( __nc_own_too syms cg uptr `` )
+                ( __nc_ff_moved_if syms cg uptr sflag )
                 ? | ! | | ( seq __usb `1` ) ( seq __usb `local` ) ( seq __usb `elem` ) ( __fview_may_own syms uptr )
                 { ( mem_udrop_flag_clear_if syms cg uptr sflag ) } {}
                 : s __oprm ( nurl_sym_get2 syms uptr `__optparam` )
@@ -45376,7 +45461,7 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                     // drops its own value - handed over too, the original
                     // was released by no one, as #824 found for a literal;
                     // agora #840.)
-                    ? | & positional ( __src_keeps syms uptr asrc ) & & ( seq __usb `1` ) ( __alias_whole_srcs_many syms uptr ) ( __clone_supported at syms ) {} { ( mem_udrop_flag_clear_if syms cg asrc sflag ) } } }
+                    ? | & positional ( __src_keeps syms uptr asrc ) & & ( seq __usb `1` ) ( __alias_whole_srcs_many syms uptr ) ( __clone_supported at syms ) {} { ( __src_clear_if syms cg asrc sflag __own1 ) } } }
         } {}
     } {}
 }
@@ -62814,6 +62899,7 @@ unsafe @ __src_has_raw_ptr s text → b {
         // <this>` released it under it — agora #792.)
         : b __self & != 0 ( nurl_str_len g_let_self_src ) ( seq ( nurl_sym_get2 syms rhs_val `__ptr` ) ptr )
         : s src ? __self ( mem_udrop_reg_of syms g_let_self_src ) ( mem_udrop_ptr_of syms rhs_val )
+        ? && != 0 g_ff_any && != 0 ( nurl_str_len src ) && ! ( seq src ptr ) ( __nc_drop_ty ty ) { ( __ffof_note syms ptr src ) } {}
         // A binding that borrowed a field (`: pl . frm payload`) handed to
         // one that outlives that struct: the field moves out, as for a
         // direct `= x . s f` (mem_udrop_field_move).
@@ -62836,7 +62922,7 @@ unsafe @ __src_has_raw_ptr s text → b {
                 ( mem_udrop_flag_set syms cg ptr f )
                 ( mem_udrop_flag_set syms cg src `0` )
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) fsrc )
-                ( __payload_cursor syms ptr ty fsrc )
+                ? != 0 ( nurl_sym_len2 syms src `__ostcur` ) { ( __payload_cursor syms ptr ty fsrc ) } {}
                 // (…and one a store replacing that field may have handed the old
                 // value to hands it on: its flag says which. Read as a plain
                 // view, `: String w v  ^ w` copied the value and dropped none.)
@@ -63456,8 +63542,12 @@ unsafe @ __src_has_raw_ptr s text → b {
 // the read's record): a cursor over `o`, as a match's payload is. Such a
 // payload leaves no empty state in its place, so whoever takes it over takes
 // `o` with it (AGORA-1465). An `inout` parameter's is the caller's: only lent.
+// (Not under a name that can be assigned again: it lends the payload, and the
+// ownership checks refuse to hand it on - part_lent.)
 @ __payload_cursor i syms s ptr s ty s rec → v {
-    ? ! ( __nc_drop_ty ty ) { ^ } {}
+    ? | ! ( __nc_drop_ty ty ) != 0 ( nurl_sym_len syms `__assign_name__` ) { ^ } {}
+    : s bn ( nurl_sym_get2 syms ptr `__bname` )
+    ? & != 0 ( nurl_str_len bn ) != 0 ( nurl_sym_len2 syms bn `__mutable` ) { ^ } {}
     : s o ( str_first_word rec )
     : s of ( str_skip_word rec )
     ? | | == 0 ( nurl_str_starts of `{i1,` ) >= ( nurl_str_find ( str_first_word ( str_skip_word of ) ) `,` ) 0 ( __is_inout_ptr syms o ) { ^ } {}
@@ -106417,8 +106507,66 @@ unsafe @ str_has_index s list i k → b {
     : s uptr ( mem_udrop_ptr_of syms name )
     ? != 0 ( nurl_str_len uptr )
     { ( mem_ff_kept_moved syms cg uptr copied )
-        ( mem_udrop_flag_set syms cg uptr `0` ) ( mem_udrop_alias_lend syms cg uptr copied )
+        : s left ( __nc_own_too syms cg uptr copied )
+        ( mem_udrop_flag_set syms cg uptr `0` ) ( mem_udrop_alias_lend syms cg uptr left )
         ? != 0 g_ff_any { ( nurl_sym_def syms ( nurl_str_cat uptr `__ffleave` ) `` ) } {} } {}
+}
+
+// The cursor `ptr`, its value of a type that has no copy, is about to be
+// handed on (`copied` as mem_note_kept has it): the runs its sources keep
+// what they hold. `copied`, and those where it was given a value of its own
+// (`: ~ H x . o 1  = x ( mk )`) - known by its flag alone where its type is
+// not its source's (an option's payload), which no identity of the two
+// answers (AGORA-1496). To be asked before that flag is cleared.
+@ __nc_own_too i syms i cg s ptr s copied → s {
+    ? | == 0 ( nurl_str_len ptr ) == 0 ( nurl_sym_len2 syms ptr `__alias` ) { ^ ( nurl_str_cat copied `` ) } {}
+    ? | & != 0 ( nurl_str_len copied ) != ( nurl_str_get copied 0 ) 37 ! ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ ( nurl_str_cat copied `` ) } {}
+    : s own ( mem_cursor_own0 syms cg ptr )
+    ? | == 0 ( nurl_str_len own ) == 0 ( nurl_str_len copied ) { ^ own } {}
+    ^ ( __or_i1 cg copied own )
+}
+
+// Source `src` of a cursor handed to a callee that may take it: it stops
+// owning its value where `kflag` says so - not on the runs the cursor held
+// one of its own (`own`, __nc_own_too).
+@ __src_clear_if i syms i cg s src s kflag s own → v {
+    ? == 0 ( nurl_str_len own ) { ( mem_udrop_flag_clear_if syms cg src kflag ) ^ v } {}
+    : s keep ( __and_i1 cg ( mem_udrop_flag_get syms cg src ) own )
+    ( mem_udrop_flag_clear_if syms cg src kflag )
+    ( mem_udrop_flag_set syms cg src ( __or_i1 cg ( mem_udrop_flag_get syms cg src ) keep ) )
+}
+
+// …and the fields such a cursor was given on its own go with it there
+// (mem_ff_kept_moved).
+@ __nc_ff_moved_if i syms i cg s ptr s kflag → v {
+    ? | == 0 g_ff_any ! ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ v } {}
+    ? & == 0 ( nurl_sym_len2 syms ptr `__ffof` ) == 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) ) { ^ v } {}
+    : s k ( nurl_cg_reg cg )
+    ( emit_sink_flag_load kflag k )
+    ( mem_ff_kept_moved syms cg ptr ( __not_i1 cg k ) )
+    ( nurl_sym_def syms ( nurl_str_cat ptr `__ffleave` ) `` )
+}
+
+// The binding `ptr` is given the value of `src`, one with no copy that owns
+// some fields on its own: `: H y x`. A second name of it - `src` keeps
+// those fields, and they go with whichever name is handed on (AGORA-1496).
+@ __ffof_note i syms s ptr s src → v {
+    ? & == 0 ( nurl_sym_len2 syms src `__ffof` ) == 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 src `__ff` ( nurl_str_int g_ff_gen ) ) ) { ^ v } {}
+    : s of ( nurl_sym_get2 syms ptr `__ffof` )
+    ? ( str_contains_word of src ) { ^ v } {}
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ffof` ) ? == 0 ( nurl_str_len of ) ( nurl_str_cat src `` ) ( nurl_str_cat3 of ` ` src ) )
+}
+
+// …where `ptr` is handed on: not on the runs it was given a value of its own
+// since. (Which of two names it was given, it cannot tell: that would take a
+// copy.)
+@ __ffof_moved i syms i cg s ptr s copied → v {
+    : s of ( nurl_sym_get2 syms ptr `__ffof` )
+    ? == 0 ( nurl_str_len of ) { ^ v } {}
+    ? != 0 ( nurl_str_len ( str_skip_word of ) ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) ( nurl_sym_get2 syms ptr `__udty` ) ) } {}
+    : s own ( mem_udrop_flag_get syms cg ptr )
+    ( mem_ff_kept_moved syms cg of ? == 0 ( nurl_str_len copied ) own ( __or_i1 cg copied own ) )
+    ( nurl_sym_def syms ( nurl_str_cat of `__ffleave` ) `` )
 }
 
 // A binding that owns some fields on its own (mem_ff_slot: a cursor given a
@@ -106433,6 +106581,7 @@ unsafe @ str_has_index s list i k → b {
 // fields were released by the binding and again by the literal (agora #840).
 @ mem_ff_kept_moved i syms i cg s ptr s copied → v {
     ? | == 0 g_ff_any != 0 g_bck_closure_depth { ^ v } {}
+    ? | == 0 ( nurl_str_len copied ) == ( nurl_str_get copied 0 ) 37 { ( __ffof_moved syms cg ptr copied ) } {}
     : ~ s rest ( nurl_sym_get g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
     : ~ s mv ( nurl_str_cat `true` `` )
@@ -106493,13 +106642,15 @@ unsafe @ str_has_index s list i k → b {
     { ( mem_udrop_flag_clear_if syms cg eo kflag ) } {}
     : s uptr ( mem_udrop_ptr_of syms name )
     ? != 0 ( nurl_str_len uptr ) {
+        : s own ( __nc_own_too syms cg uptr `` )
+        ( __nc_ff_moved_if syms cg uptr kflag )
         ( mem_udrop_flag_clear_if syms cg uptr kflag )
         : ~ s al ( nurl_sym_get2 syms uptr `__alias` )
         ~ != 0 ( nurl_str_len al ) {
             : s w ( str_first_word al ) = al ( str_skip_word al )
             ? != 0 ( nurl_sym_len2 syms w `__pname` ) { ( mem_udrop_alias_lend syms cg uptr `` ) }
             // (Not the whole the cursor's value is part of: __part_src.)
-            { ? ( __src_keeps syms uptr w ) {} { ( mem_udrop_flag_clear_if syms cg w kflag ) } }
+            { ? ( __src_keeps syms uptr w ) {} { ( __src_clear_if syms cg w kflag own ) } }
         }
     } {}
 }

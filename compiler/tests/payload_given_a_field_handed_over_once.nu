@@ -1,0 +1,117 @@
+// payload_given_a_field_handed_over_once.nu — a match's payload with no copy,
+// under a `: ~` name, is given a new field, a new value, or both, on every run
+// or on some, and then handed over: to a `sink`, to a Vec, into a literal, by a
+// second name, out of the function (AGORA-1496). The field it was given goes
+// with the value, the one that replaced is released once, and the option it
+// came from releases nothing it gave away. Every value and every text gets a
+// number when it is made; each route says how many values were made and
+// dropped. The same through `: ~ H x . o 1` is refused:
+// tools/fuzz/holes/payload_read_by_position_*.nu.
+
+$ `stdlib/core/string.nu`
+
+$ `stdlib/core/vec.nu`
+
+: ~ i made 0
+
+: ~ i dropped 0
+
+: H { i n String t }
+
+% Drop H { @ drop sink H h → v { = dropped + dropped 1 ( nurl_print `[drop ` ) ( nurl_print ( string_data . h t ) ) ( nurl_print `] ` ) } }
+
+@ tx i n → String { : ~ String v ( string_from `text ` ) ( string_push_int v n ) ^ v }
+
+@ mk i n → H { = made + made 1 ^ @ H { n ( tx n ) } }
+
+@ some i n → ?H { ^ @ ?H { T ( mk n ) } }
+
+@ num H h → i { ^ + * 100 . h n ( string_len . h t ) }
+
+@ eat sink H h → i { ^ ( num h ) }
+
+@ gid [A] sink A x → A { ^ x }
+
+@ field_then_sink b c → i { : ?H o ( some 1 ) ^ ?? o { T x → { : ~ H y x = . y t ( tx 22 ) ( eat y ) } F → 0 } }
+
+@ field_on_some_runs b c → i { : ?H o ( some 1 ) ^ ?? o { T x → { : ~ H y x ? c { = . y t ( tx 22 ) } {} ( eat y ) } F → 0 } }
+
+@ field_then_push b c → i {
+    : ?H o ( some 1 )
+    : ( Vec H ) v ( vec_new [H] )
+    ?? o { T x → { : ~ H y x = . y t ( tx 22 ) ( vec_push [H] v y ) } F → {} }
+    ^ ( vec_len [H] v )
+}
+
+@ field_then_kept b c → i { : ?H o ( some 1 ) ^ ?? o { T x → { : ~ H y x = . y t ( tx 22 ) : H z ( gid [H] y ) ( num z ) } F → 0 } }
+
+@ by_a_second_name b c → i { : ?H o ( some 1 ) ^ ?? o { T x → { : ~ H y x = . y t ( tx 22 ) : H z y ( eat z ) } F → 0 } }
+
+@ in_an_inner_block b c → i { : ?H o ( some 1 ) ^ ?? o { T x → { : ~ H y x = . y t ( tx 22 ) { : H z y ( eat z ) } } F → 0 } }
+
+@ value_then_literal b c → i {
+    : ?H o ( some 1 )
+    ^ ?? o { T x → { : ~ H y x = y ( mk 7 ) : ?H q @ ?H { T y } ?? q { T u → ( num u ) F → 0 } } F → 0 }
+}
+
+@ value_on_some_runs b c → i {
+    : ?H o ( some 1 )
+    : ( Vec H ) v ( vec_new [H] )
+    ?? o { T x → { : ~ H y x ? c { = y ( mk 7 ) } {} ( vec_push [H] v y ) } F → {} }
+    ^ ( vec_len [H] v )
+}
+
+@ value_and_field b c → i {
+    : ?H o ( some 1 )
+    : ( Vec H ) v ( vec_new [H] )
+    ?? o { T x → { : ~ H y x = y ( mk 7 ) = . y t ( tx 22 ) ( vec_push [H] v y ) } F → {} }
+    ^ ( vec_len [H] v )
+}
+
+@ out b c → H { : ?H o ( some 1 ) ?? o { T x → { : ~ H y x = y ( mk 7 ) ^ y } F → { ^ ( mk 3 ) } } }
+
+@ out_by_a_second_name b c → H {
+    : ?H o ( some 1 )
+    ?? o { T x → { : ~ H y x = y ( mk 7 ) : H z y ^ z } F → { ^ ( mk 3 ) } }
+}
+
+@ handed_out b c → i { : H y ( out c ) ^ ( num y ) }
+
+@ handed_out_twice_named b c → i { : H y ( out_by_a_second_name c ) ^ ( num y ) }
+
+// (read by position, it is lent: given a value of its own on every run, it
+// owns that one and hands it on)
+@ by_position b c → i { : ?H o ( some 1 ) : ~ H x . o 1 = x ( mk 7 ) = . x t ( tx 22 ) ^ ( eat x ) }
+
+// (…and read, not handed on, it may be given a field: `o` keeps its own)
+@ by_position_read b c → i { : ?H o ( some 1 ) : ~ H x . o 1 ? c { = . x t ( tx 22 ) } {} ^ + ( num x ) ?? o { T y → ( num y ) F → 0 } }
+
+@ show s name i r → v {
+    ( nurl_print `| ` )
+    ( nurl_print name )
+    ( nurl_print ` ` )
+    ( nurl_print ( nurl_str_int r ) )
+    ( nurl_print ? == made dropped ` once` ` WRONG` )
+    ( nurl_println `` )
+    = made 0
+    = dropped 0
+}
+
+@ both s name ( @ i b ) f → v { ( show name ( f T ) ) ( show name ( f F ) ) }
+
+@ main → i {
+    ( both `field_then_sink` \ b c → i { ^ ( field_then_sink c ) } )
+    ( both `field_on_some_runs` \ b c → i { ^ ( field_on_some_runs c ) } )
+    ( both `field_then_push` \ b c → i { ^ ( field_then_push c ) } )
+    ( both `field_then_kept` \ b c → i { ^ ( field_then_kept c ) } )
+    ( both `by_a_second_name` \ b c → i { ^ ( by_a_second_name c ) } )
+    ( both `in_an_inner_block` \ b c → i { ^ ( in_an_inner_block c ) } )
+    ( both `value_then_literal` \ b c → i { ^ ( value_then_literal c ) } )
+    ( both `value_on_some_runs` \ b c → i { ^ ( value_on_some_runs c ) } )
+    ( both `value_and_field` \ b c → i { ^ ( value_and_field c ) } )
+    ( both `handed_out` \ b c → i { ^ ( handed_out c ) } )
+    ( both `handed_out_twice_named` \ b c → i { ^ ( handed_out_twice_named c ) } )
+    ( both `by_position` \ b c → i { ^ ( by_position c ) } )
+    ( both `by_position_read` \ b c → i { ^ ( by_position_read c ) } )
+    ^ 0
+}
