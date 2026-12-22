@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+none other none
+one other one
+many other many
+a line of the program's own
