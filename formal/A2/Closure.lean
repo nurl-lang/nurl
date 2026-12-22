@@ -876,7 +876,7 @@ theorem ThruArgsOK.clean {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
     by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv hr => ?_, hne⟩
   obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
   rw [clean_live] at hlv
-  exact hno v E0 h0 hlv (List.map_subset _ (memDeps_mono (clean_vdeps_sub E0)) hr)
+  exact hno v E0 h0 hlv (List.map_subset _ (clean_vdeps_sub E0) hr)
 
 theorem CallDtorSafe.clean {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var}
     (h : CallDtorSafe Γ ps args) : CallDtorSafe (cleanC Γ) ps args :=

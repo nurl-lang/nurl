@@ -2168,7 +2168,7 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
       · cases hd
       · rename_i hint
         apply RSetup.mem_allKinds_iff.mpr
-        exact ⟨mem_callR.mpr ⟨_, ha, hint, coarseMem_roots hd⟩, coarseMem_notName hd, coarseMem_notIdx hd⟩
+        exact ⟨List.mem_append_left _ (mem_callR.mpr ⟨_, ha, hint, coarseMem_roots hd⟩), coarseMem_notName hd, coarseMem_notIdx hd⟩
     · cases hd
   σ_mem v d hd := by
     simp only [callS] at hd
@@ -2193,12 +2193,12 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
       have ha : args.getD (v - fn.nvars) 0 ∈ args := by simp [List.getD, List.getElem?_eq_getElem hlt]
       split at hd
       · cases hd
-      · rename_i hint; exact mem_argMem.mpr ⟨_, ha, hint, hd⟩
+      · rename_i hint; exact List.mem_append_left _ (mem_argMem.mpr ⟨_, ha, hint, hd⟩)
     · cases hd
   Rf_sub _ hd := argMemF_sub hd
-  Rout r hr := (h.R_facts hr).1
+  Rout r hr := (h.R_facts (by simpa [callS] using hr)).1
   Rroot r hr := by
-    obtain ⟨hout, Er, hEr, hro⟩ := h.R_facts hr
+    obtain ⟨hout, Er, hEr, hro⟩ := h.R_facts (by simpa [callS] using hr)
     exact h.frame_root hEr hro hout
   Fcout v := by
     show keptRen fn args base kv v ∉ F ++ zNk Γ fn args base kv
@@ -2477,7 +2477,8 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
       · have := (List.mem_filter.mp (zNk_sub hm)).2
         have hin : d.root ∈ roots (mutNames Γ args) := List.mem_map_of_mem hdm
         simp [hin] at this
-    · show d.root ∉ callR Γ args
+    · show d.root ∉ callR Γ args ++ []
+      rw [List.append_nil]
       intro hm
       obtain ⟨a, ha, hn, hrh⟩ := mem_callR.mp hm
       obtain ⟨d', hd', hr'⟩ := List.mem_map.mp hrh
@@ -3820,6 +3821,16 @@ theorem canon_inp (h : CallH P Γ F x fn args base kv) {k : Nat} {t : Ty}
         · rw [typedDeps_hasFn hf]
           simp [← memDeps_map_coarse, nameDeps, memDeps, List.filter_append, List.filter_filter]
 
+/-- With no `thru` root in the setting (`T = []`), what a region stands for
+    is frozen memory, as before AGORA-1316. -/
+theorem callS_σ_Rd (h : CallH P Γ F x fn args base kv) (v : Var) :
+    (callS Γ F fn args base x kv).σ v ⊆ (callS Γ F fn args base x kv).Rd := fun d hd => by
+  have := h.sOK.σ_Rd v hd; simpa [callS, allKinds] using this
+
+theorem callS_σ_sub (h : CallH P Γ F x fn args base kv) (v : Var) :
+    (callS Γ F fn args base x kv).σ v ⊆ allKinds (callR Γ args) := fun d hd => by
+  have := h.sOK.σ_sub v hd; simpa [callS] using this
+
 theorem sig_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv).AbsOK (sigCtx fn) := by
   obtain ⟨_, hnv, _, _, _, _, hpar, _⟩ := h.fnok
   -- AGORA-937: a region's index lies past the result slot, where the
@@ -4346,7 +4357,7 @@ theorem canon_rbq (h : CallH P Γ F x fn args base kv) {Δa : Ctx} (habΔ : (cal
         rcases (callS Γ F fn args base x kv).mem_subD hde with rfl | ⟨w, _, _, hσ⟩
         · have hp := (callS Γ F fn args base x kv).subD_kept h.sOK hde rfl
           rw [habΔ.2.2.2.2.2, hreg] at hp; simp [callS] at hp
-        · obtain ⟨_, Er, hEr, _⟩ := h.R_facts (RSetup.mem_allKinds (hσ.sub h.sOK))
+        · obtain ⟨_, Er, hEr, _⟩ := h.R_facts (by simpa [callS] using RSetup.mem_allKinds (hσ.sub h.sOK))
           exact ⟨h.domlt _ _ hEr, by rw [hEr]; rfl⟩
   · rw [hc] at hp; cases hp
   · rw [hc] at hp
@@ -4508,7 +4519,7 @@ theorem inout_end_live (h : CallH P Γ F x fn args base kv) {Δa : Ctx}
         · obtain ⟨_, Er, hEr, _⟩ := h.N_root hA; exact h.domlt _ _ hEr
     · left
       rw [he]
-      exact hRlt e0.root (RSetup.mem_allKinds (h.sOK.σ_sub w he0))
+      exact hRlt e0.root (by simpa [callS] using RSetup.mem_allKinds (h.sOK.σ_sub w he0))
   have hS : ∀ d ∈ ((callS Γ F fn args base x kv).subE ((callS Γ F fn args base x kv).liftE i Ei)).held,
       ∀ k (hk : k < fn.params.length), fn.params[k].1 = .sink → d.root ≠ base + 0 + k := by
     intro d hd k hk hks he
@@ -5069,7 +5080,7 @@ theorem lift_nosink_sub (h : CallH P Γ F x fn args base kv) {v : Var} {E : Entr
   obtain ⟨e, he', hde⟩ := List.mem_flatMap.mp hd
   rcases (callS Γ F fn args base x kv).mem_subD hde with rfl | ⟨w, _, _, hσ⟩
   · exact h.lift_nosink hrb hE d he' k t hk he
-  · have hr : d.root ∈ callR Γ args := RSetup.mem_allKinds (hσ.sub h.sOK)
+  · have hr : d.root ∈ callR Γ args := by simpa [callS] using RSetup.mem_allKinds (hσ.sub h.sOK)
     obtain ⟨_, Er, hEr, _⟩ := h.R_facts hr
     have hlt := vlt (h.domlt _ _ hEr)
     rw [he] at hlt
@@ -5081,7 +5092,7 @@ theorem lift_nosink_sub (h : CallH P Γ F x fn args base kv) {v : Var} {E : Entr
 theorem σ_held (h : CallH P Γ F x fn args base kv) (v : Var) :
     (callS Γ F fn args base x kv).σ v ⊆ heldOfArgs Γ args := by
   intro d hd
-  refine List.mem_append_left _ (mem_compAll.mpr ⟨d, h.sOK.σ_Rd v hd, .self, Or.inl rfl, ?_⟩)
+  refine List.mem_append_left _ (mem_compAll.mpr ⟨d, h.callS_σ_Rd v hd, .self, Or.inl rfl, ?_⟩)
   rw [comp_self_r]
 
 /-- AGORA-937 (3d): ... and so is what a region stands for, reached at any
@@ -5090,7 +5101,7 @@ theorem σC_held (h : CallH P Γ F x fn args base kv) {v : Var} {k : Kind} {d : 
     (hd : (callS Γ F fn args base x kv).σC v k d) : d ∈ heldOfArgs Γ args :=
   by
     obtain ⟨e0, he0, rfl, hk⟩ := hd
-    exact List.mem_append_left _ (mem_compAll.mpr ⟨e0, h.sOK.σ_Rd v he0, k.coarse,
+    exact List.mem_append_left _ (mem_compAll.mpr ⟨e0, h.callS_σ_Rd v he0, k.coarse,
       RSetup.kind4 (by simpa using hk) (Kind.coarse_isIdx k), rfl⟩)
 
 /-- AGORA-937 (turn-on 3): `lift_sub`, substituted, for a list of the
@@ -5112,7 +5123,7 @@ theorem lift_sub_sub (h : CallH P Γ F x fn args base kv) {L0 T X : List Dep}
     · -- a region's: what it stands for, the views its argument holds
       have hσ := RSetup.mem_subD_pi h.sOK (S := callS Γ F fn args base x kv) (w := d0.root)
         (by rw [callS_isPi]; exact hreg) hde
-      obtain ⟨_, Er, hEr, _⟩ := h.R_facts (RSetup.mem_allKinds (hσ.sub h.sOK))
+      obtain ⟨_, Er, hEr, _⟩ := h.R_facts (by simpa [callS] using RSetup.mem_allKinds (hσ.sub h.sOK))
       exact Or.inl ⟨by rw [hEr]; rfl, hR (h.σC_held hσ)⟩
     · have hkeep : (callS Γ F fn args base x kv).subD (d0.ren (keptRen fn args base kv)) =
           [d0.ren (keptRen fn args base kv)] :=
@@ -5740,7 +5751,7 @@ theorem fin_weaker (h : CallH P Γ F x fn args base none) {Δa : Ctx} (hdt : Dom
     memory, and then `callR` is not empty. -/
 theorem σ_nil_of_thru (h : CallH P Γ F x fn args base kv) (hR : callR Γ args = []) (v : Var) :
     (callS Γ F fn args base x kv).σ v = [] :=
-  RSetup.σ_nil_of_R h.sOK hR v
+  RSetup.σ_nil_of_R h.sOK hR rfl v
 
 /-- AGORA-937 (3d, route U): a call that passes views of memory its callee
     changes strictly inside the elements sets the body up ready for it. -/
@@ -5923,7 +5934,7 @@ theorem typedIn (h : CallH P Γ F x fn args base none) (hsr : SrcRel P) :
     ⟨Er, hEr, hErl, hErt, hErm, hErp, hErh, hEr0⟩, hio⟩ := h.fnok
   have hbody : StmtT P .none (sigCtx fn) [] fn.body Δa := by sorry /- S3: typedIn for thru -/
   have hΔd : ∀ v E, Δa v = some E → E.dtor = false := fun v E h => (hΔf v E h).1
-  obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK h.prog hbody hsrc h.sig_abs (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn) (sigCtx_freshOK fn)
+  obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK rfl h.prog hbody hsrc h.sig_abs (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn) (sigCtx_freshOK fn)
     (sigCtx_noSelfDep fn h.fnok.2.1) (fun ht => h.thruOrReady ht) (fun v hv => callS_isReg_lt (h.fnok.2.2.1 v hv))
   have hdt := StmtT.domTy hbody hsrc
   have hErv : ∀ d0 ∈ Er.vdeps, lendable fn d0.root ∨ fn.params.length ≤ d0.root := by

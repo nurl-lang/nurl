@@ -4224,15 +4224,15 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
     argument at each `thru` parameter of the callee. Stage 3 takes an owner
     (or an `inout` binding) that may undergo `.drop`, not lent out, unarmed,
-    no destructor's view of it, and on which no live binding depends in
-    memory (the caller ends such views first, by weakening, as nurlc ends
-    them): the callee changes its tree in place, up to `.drop`, through the
+    no destructor's view of it, and on which no live binding depends, in
+    memory or by name (the caller ends such views first, by weakening, as
+    nurlc ends them; no closure handed to the call changes it by name): the callee changes its tree in place, up to `.drop`, through the
     parameter's region, which the call substitutes by the argument itself
     (`callS`'s `σ`). No other argument is it. -/
 def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
     args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
-    (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots (memDeps E.vdeps)) ∧
+    (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots E.vdeps) ∧
     ∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
