@@ -301,13 +301,13 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 
 // A zeroed FileStat for the runtime to fill through `inout` (its 16
 // words in the order the runtime writes them).
-@ __fs_stat_zero → FileStat {
+@ _fs_stat_zero → FileStat {
     ^ @ FileStat { 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 }
 }
 
 @ __fs_stat_at s path i follow → !FileStat IoErr {
     ? == # i path 0 { ^ @ !FileStat IoErr { F @ IoErr { NotFound } } } {}
-    : ~ FileStat st ( __fs_stat_zero )
+    : ~ FileStat st ( _fs_stat_zero )
     : i rc ? != follow 0 ( nurl_stat_into path st ) ( nurl_lstat_into path st )
     ? != rc 0 {
         : IoErr e ( _io_err_of_kind ( errno_kind ) )
@@ -326,7 +326,7 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 @ fs_lstat s path → !FileStat IoErr { ^ ( __fs_stat_at path 0 ) }
 
 @ fs_fstat i fd → !FileStat IoErr {
-    : ~ FileStat st ( __fs_stat_zero )
+    : ~ FileStat st ( _fs_stat_zero )
     : i rc ( nurl_fstat_into fd st )
     ? != rc 0 {
         : IoErr e ( _io_err_of_kind ( errno_kind ) )

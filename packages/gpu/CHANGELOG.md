@@ -21,6 +21,8 @@ Requires NURL 0.106.0 (`PFILE_READ_DIRECT`).
   0.35 s, in which no other thread's launch gets through.
 - `gpu_pinned_read h reads nt`: ranges of files read into such memory by
   `nt` threads; reads that overlap, or do not fit, are refused.
+  `gpu_pinned_read_start` returns at once, `gpu_pinned_read_over` asks and
+  `gpu_pinned_read_wait` waits: a disk works beside the kernels.
 
 ## [0.19.4] — 2026-12-19
 

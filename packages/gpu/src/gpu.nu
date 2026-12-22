@@ -1032,53 +1032,75 @@ raw @ __gpu_xfer_join i up i dn i ctx b ok → b {
 // `off`, to the memory's byte `at`.
 : GpuPinRead { i at PFile f i off i n }
 
-// Every read of `rs`, up to `nt` of them under way at once: for each, how
-// many bytes the file had (fewer than asked only at its end), -1 when it
-// could not be read. They are in the order of their places in the memory and
-// share none of it — otherwise, or when one does not fit, all are -1 and
-// nothing is read — so that the threads write apart. A direct handle's rules
-// (PFILE_READ_DIRECT) are the caller's; the memory starts on a GPU_PIN_ALIGN. What a
-// transfer under way copies from here is not to be read over
-// (gpu_xfer_wait first).
-unsafe @ gpu_pinned_read GpuPinned h ( Vec GpuPinRead ) rs i nt → ( Vec i ) {
+// Reads under way (gpu_pinned_read_start): what each has got, and how many
+// threads are at them still.
+: GpuReadState { ( Vec i ) got i busy }
+
+: GpuReadingImpl { ( Locked GpuReadState ) box }
+
+% Drop GpuReadingImpl {
+    // (the memory is the owner's to use again only once nothing writes it)
+    @ drop GpuReadingImpl r → v { : ( Vec i ) _g ( __gpu_reading_join . r box ) }
+}
+
+: GpuReading { ( Arc GpuReadingImpl ) a }
+
+@ __gpu_reading_join ( Locked GpuReadState ) box → ( Vec i ) {
+    ^ ( locked_await [GpuReadState ( Vec i )] box \ inout GpuReadState r → ?( Vec i ) { ^ ? == . r busy 0 @ ?( Vec i ) { T ( mem_dup . r got ) } @ ?( Vec i ) { F } } )
+}
+
+// Start every read of `rs`, up to `nt` of them under way at once, and
+// return: several such sets side by side keep a disk's queue filled. The
+// reads are in the order of their places in the memory and share none of it
+// — otherwise, or when one does not fit, nothing is read and all have
+// failed — so that the threads write apart; two sets under way must not
+// share any either. A direct handle's rules (PFILE_READ_DIRECT) are the
+// caller's; the memory starts on a GPU_PIN_ALIGN. What a transfer under way
+// copies from here is not to be read over (gpu_xfer_wait first).
+unsafe @ gpu_pinned_read_start GpuPinned h ( Vec GpuPinRead ) rs i nt → GpuReading {
     : i n ( vec_len [GpuPinRead] rs )
     : ~ b fits != . h base 0
     : ~ i end 0
+    : ( Vec i ) none ( vec_new [i] )
     : ~ i k 0
-    ~ & fits < k n {
+    ~ < k n {
         : GpuPinRead r ( vec_at [GpuPinRead] rs k )
         ? | | < . r at end < . r n 0 > . r n - . h bytes . r at { = fits F } { = end + . r at . r n }
+        ( vec_push [i] none -1 )
         = k + k 1
     }
-    : ( Vec i ) none ( vec_new [i] )
-    = k 0
-    ~ < k n { ( vec_push [i] none -1 ) = k + k 1 }
-    ? fits {} { ^ none }
-    : ( Locked ( Vec i ) ) res ( locked_new [( Vec i )] none )
+    : i lanes ? & fits > n 0 ? < nt n ? < nt 1 1 nt n 0
+    : ( Locked GpuReadState ) box ( locked_new [GpuReadState] @ GpuReadState { none lanes } )
     : i base . h base
-    : i lanes ? < nt n ? < nt 1 1 nt n
-    // every lanes-th read a thread's, its own list of them; the last here
-    : ( Vec Thread ) ts ( vec_new [Thread] )
+    // every lanes-th read a thread's, its own list of them
     : ~ i l 0
     ~ < l lanes {
         : ( Vec GpuPinRead ) mine ( __gpu_read_part rs l lanes )
         : i first l
-        : i step lanes
-        ? == l - lanes 1 { ( __gpu_read_lane base mine first step res ) } {
-            : ( Locked ( Vec i ) ) out ( Locked_share [( Vec i )] res )
-            : ( @ v ) body \ → v { ( __gpu_read_lane base mine first step out ) }
-            ?? ( thread_spawn_owned body ) {
-                T t → { ( vec_push [Thread] ts t ) }
-                // (no thread to be had: read here)
-                F _ → { ( __gpu_read_lane base ( __gpu_read_part rs l lanes ) l lanes res ) }
-            }
+        : ( Locked GpuReadState ) out ( Locked_share [GpuReadState] box )
+        : GpuPinned keep ( gpu_pinned_share h )
+        : ( @ v ) body \ → v { ( __gpu_read_lane keep mine first lanes out ) }
+        ?? ( thread_spawn_owned body ) {
+            T t → { ( thread_detach t ) }
+            // (no thread to be had: read here)
+            F _ → { ( __gpu_read_lane h ( __gpu_read_part rs l lanes ) l lanes box ) }
         }
         = l + l 1
     }
-    = k 0
-    ~ < k ( vec_len [Thread] ts ) { ?? ( vec_get [Thread] ts k ) { T t → { : i _j ( thread_join t ) } F → {} } = k + k 1 }
-    ^ ( locked_take [( Vec i )] res )
+    ^ @ GpuReading { ( arc_new [GpuReadingImpl] @ GpuReadingImpl { box } ) }
 }
+
+// The reads of `r` have ended: for each, how many bytes the file had (fewer
+// than asked only at its end), -1 when it could not be read.
+@ gpu_pinned_read_wait GpuReading r → ( Vec i ) { ^ ( __gpu_reading_join . ( arc_get [GpuReadingImpl] . r a ) box ) }
+
+// Have they, already? (gpu_pinned_read_wait would not wait.)
+@ gpu_pinned_read_over GpuReading r → b {
+    ^ ( locked_apply [GpuReadState b] . ( arc_get [GpuReadingImpl] . r a ) box \ inout GpuReadState s → b { ^ == . s busy 0 } )
+}
+
+// The two in one.
+@ gpu_pinned_read GpuPinned h ( Vec GpuPinRead ) rs i nt → ( Vec i ) { ^ ( gpu_pinned_read_wait ( gpu_pinned_read_start h rs nt ) ) }
 
 // Reads first, first + step, … of `rs`, a list of its own.
 @ __gpu_read_part ( Vec GpuPinRead ) rs i first i step → ( Vec GpuPinRead ) {
@@ -1092,16 +1114,19 @@ unsafe @ gpu_pinned_read GpuPinned h ( Vec GpuPinRead ) rs i nt → ( Vec i ) {
     ^ out
 }
 
-// One thread's reads: counts to res[first], res[first + step], …
-raw @ __gpu_read_lane i base ( Vec GpuPinRead ) rs i first i step ( Locked ( Vec i ) ) res → v {
+// One thread's reads, into memory it keeps alive: their counts to got[first],
+// got[first + step], …
+unsafe @ __gpu_read_lane GpuPinned h ( Vec GpuPinRead ) rs i first i step ( Locked GpuReadState ) res → v {
+    : i base . h base
     : ~ i j 0
     ~ < j ( vec_len [GpuPinRead] rs ) {
         : GpuPinRead r ( vec_at [GpuPinRead] rs j )
         : i got ?? ( pfile_read_at . r f ( slice_from_raw [u] # *u + base . r at . r n ) . r off ) { T g → g F _ → -1 }
         : i to + first * j step
-        ( locked_update [( Vec i )] res \ inout ( Vec i ) v → v { : b _s ( vec_set [i] v to got ) } )
+        ( locked_update [GpuReadState] res \ inout GpuReadState v → v { : b _s ( vec_set [i] . v got to got ) } )
         = j + j 1
     }
+    ( locked_update [GpuReadState] res \ inout GpuReadState v → v { = . v busy - . v busy 1 } )
 }
 
 : GpuXferSpan { i at i end b up }

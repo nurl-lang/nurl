@@ -59,6 +59,60 @@ $ `src/dev.nu`
     ^ ( gk_xfer kit ( none ) ( one b keep 0 ) )
 }
 
+// Reads of pages [p0, p0 + np) of the file into the memory's, one after
+// another.
+@ pages PFile f i p0 i np → ( Vec GpuPinRead ) {
+    : i pg PFILE_DIRECT_ALIGN
+    : ( Vec GpuPinRead ) rs ( vec_new [GpuPinRead] )
+    : ~ i k 0
+    ~ < k np {
+        ( vec_push [GpuPinRead] rs @ GpuPinRead { * + p0 k pg ( PFile_share f ) * + p0 k pg pg } )
+        = k + k 1
+    }
+    ^ rs
+}
+
+@ all_whole ( Vec i ) got i np → b {
+    : ~ b ok == ( vec_len [i] got ) np
+    : ~ i k 0
+    ~ < k ( vec_len [i] got ) { = ok & ok == ( vec_at [i] got k ) PFILE_DIRECT_ALIGN = k + k 1 }
+    ^ ok
+}
+
+// A reading whose starter lets go of the memory at once.
+@ read_and_leave GpuKit kit PFile f i np → GpuReading {
+    : GpuPinned t ( gk_pinned kit * np PFILE_DIRECT_ALIGN )
+    ^ ( gpu_pinned_read_start t ( pages f 0 np ) 3 )
+}
+
+// Reads under way beside each other and beside a transfer.
+@ readings GpuKit kit GpuPinned h PFile f → v {
+    : i pg PFILE_DIRECT_ALIGN
+    : i w / pg 8
+    : GkBuf b ( gk_dbuf_new kit * 32 w GK_I64 )
+    : ~ b same T
+    : ~ i r 0
+    ~ < r 20 {
+        : GpuReading x ( gpu_pinned_read_start h ( pages f 0 32 ) 4 )
+        : GpuReading y ( gpu_pinned_read_start h ( pages f 32 32 ) 4 )
+        = same & same ( all_whole ( gpu_pinned_read_wait x ) 32 )
+        = same & same ( gpu_pinned_read_over x )
+        = same & same ( gk_xfer_wait ( gk_xfer kit ( one b h 0 ) ( none ) ) )
+        = same & same ( holds kit b ( seq * 32 w 0 9 ) )
+        = same & same ( all_whole ( gpu_pinned_read_wait y ) 32 )
+        = same & same ( all_whole ( gpu_pinned_read_wait y ) 32 )
+        = same & same ( gk_xfer_wait ( gk_xfer kit ( one b h * 32 pg ) ( none ) ) )
+        = same & same ( holds kit b ( seq * 32 w * 9 * 32 w 9 ) )
+        // (one nobody waits for, and one whose memory has no other owner)
+        : GpuReading _z ( gpu_pinned_read_start h ( pages f 64 32 ) 2 )
+        = same & same ( all_whole ( gpu_pinned_read_wait ( read_and_leave kit f 32 ) ) 32 )
+        = r + r 1
+    }
+    ( expect same `readings side by side` )
+    : GpuReading none ( gpu_pinned_read_start h ( vec_new [GpuPinRead] ) 4 )
+    ( expect ( gpu_pinned_read_over none ) `no reads are over at once` )
+}
+
 // A file read into the memory at once by several threads, and up.
 @ file_reads GpuKit kit GpuPinned h → v {
     : String path ?? ( env_get `XFER_TMP` ) { T d → d F → ( string_from `/tmp` ) }
@@ -105,6 +159,7 @@ $ `src/dev.nu`
                     = p + p 7
                 }
                 ( expect same `the file's bytes on the device` )
+                ( readings kit h f )
                 // refused whole: overlapping, out of order, past the end
                 : ( Vec GpuPinRead ) bad ( vec_new [GpuPinRead] )
                 ( vec_push [GpuPinRead] bad @ GpuPinRead { 0 ( PFile_share f ) 0 pg } )
