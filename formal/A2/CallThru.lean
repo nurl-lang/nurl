@@ -14,9 +14,10 @@ stands for the argument itself, `⟨args[p], .self⟩`: so the callee's borrow o
 change of the argument's tree. The argument is no frozen root (`R`): it is a
 root the call changes (`RSetup.T`), outside the frozen frame (`thruW`).
 
-`callST` is `callS` with that substitution and those roots. Its setting is a
-setting (`CallH.sOKT`): only the six clauses that read `σ` or `T` are proved
-anew, the rest are `callS`'s. -/
+`callS` makes that substitution and records those roots (`callST` names it
+here). What its setting asks of a changed root is proved from the call's
+`thru` premises (`CallH.thru_ent`); the callee's view `sigCtxT` is a callee
+context of it (`CallH.sigT_abs`). -/
 
 namespace A2
 
@@ -247,7 +248,8 @@ theorem post_src (h : CallH P Γ F x fn args base kv) {y : Var} {E1 : Entry}
 /-- **A `thru` argument in the frame the call places the body in**
     (`RSetup.OK.T_ent`): live, allowing `.drop`, holding no view of its own
     tree, and no binding but one already dead before the call reaches it.
-    Stage 3b's `CallH.sOKT` (`thruArgs`, `thruOK`). -/
+    What `CallH.sOK` will give for a call that reaches a `thru` parameter
+    (`thruArgs`, `thruOK`). -/
 theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Var}
     (hr : r ∈ thruArgsL fn args) :
     ∃ E, (callS Γ F fn args base x kv).Φ r = some E ∧ E.live = true ∧ canDo E.mode .drop ∧

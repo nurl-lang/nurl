@@ -12,8 +12,8 @@ its full proof, and none weakens a theorem. In place:
   as what its users need (a region's handles spared);
 - the lift of a callee body whose changes go through a `thru` region (stage
   3a, below): `RSetup.StmtT.ren` holds for a setting with changed roots
-  (`RSetup.T`), and `callST` is the setting of a call that hands owners to
-  `thru` parameters, a setting by `CallH.sOKT`;
+  (`RSetup.T`), and the call's setting `callS` substitutes each `thru` region
+  by its argument (`callST` is `callS`);
 - of stage 3b: `sigCtxT` is well formed (`sigCtxT_wf`, `sigCtxT_names`,
   `sigCtxT_freshOK`, `sigCtxT_noSelfDep`) and is the callee context `callST`
   sets up (`CallH.sigT_abs`); a `thru` argument is, in the frame, what
@@ -22,8 +22,9 @@ its full proof, and none weakens a theorem. In place:
 - no call reaches a `thru` parameter yet: `CallT` asks `fn.thruOn = []`, as
   do `DtorOK`, `Implements` and A3's `DupFn`/`LockFn`, and the checker's
   deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) refuse a `thru`
-  function. `ThruArgsOK` is what stage 3b's `CallT` will ask of each
-  argument. Nothing changes for any program today.
+  function. `ThruCallOK` is what stage 3b's `CallT` will ask of the callee
+  and each argument (`thruOK`, no route-U call, `ThruArgsOK`). Nothing
+  changes for any program today.
 
 ## The program A2 cannot type
 
