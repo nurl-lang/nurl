@@ -181,17 +181,18 @@ theorem Completes.fn_at {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f 
       rw [h1] at hg1; rw [h2] at hg2; cases hg1; cases hg2; exact hsig
     · have := hc.keep f hA; rw [h1, h2] at this; cases this; rfl
 
-/-- What a call asks of a callee's `thru` parameters reads its signature
-    only. -/
-theorem ThruCallOK.sig {f f' : Fn} (hs : SameSig f f') {Γ : Ctx} {F : List Var} {args : List Var}
-    (h : ThruCallOK Γ F f args) : ThruCallOK Γ F f' args := by
+/-- What a call asks of a callee's `thru` parameters reads its signature and
+    the callees of its body, which a completion keeps. -/
+theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f f' : Fn}
+    (hs : SameSig f f') (hcl : SameCalls f.body f'.body) {Γ : Ctx} {F : List Var} {args : List Var}
+    (h : ThruCallOK P Γ F f args) : ThruCallOK P' Γ F f' args := by
   have hsig : f.sig = f'.sig := hs
   have hth : f.thru = f'.thru := by have := congrArg Fn.thru hsig; simpa [Fn.sig] using this
   have hpar : f.params = f'.params := hs.params
   have ho : f.outHolds = f'.outHolds := by have := congrArg Fn.outHolds hsig; simpa [Fn.sig] using this
   refine ⟨fun hne => ?_, fun q hq => ?_⟩
-  · obtain ⟨h1, h2⟩ := h.1 (by rw [hs.thruOn]; exact hne)
-    refine ⟨fun r hr => ?_, fun o ho' => ?_⟩
+  · obtain ⟨⟨h1, h2⟩, h3⟩ := h.1 (by rw [hs.thruOn]; exact hne)
+    refine ⟨⟨fun r hr => ?_, fun o ho' => ?_⟩, fun g hg hgt => h3 g ((hcl.1 g).mpr hg) (ThruFn.uncomplete hc hgt)⟩
     · rw [← hpar]; exact h1 r (by rw [hth]; exact hr)
     · rw [← hth]; exact h2 o (by rw [ho]; exact ho')
   · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne, hpost⟩ := h.2 q (by rw [hs.thruOn]; exact hq)
@@ -206,7 +207,7 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   obtain ⟨fn', hf', hs, hsc⟩ := hc.fn_at hf
   refine ⟨fn', hf', ?_⟩
   rw [← hs.params, callRes_sig hs, callPost_sig hs]
-  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, ThruCallOK.sig hs hton⟩
+  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, ThruCallOK.complete hc hs hsc hton⟩
   rcases hthru (ThruFn.uncomplete hc ht) with hr | hk
   · exact Or.inl hr
   · exact Or.inr (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg) hk)

@@ -4282,14 +4282,17 @@ theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h 
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
 
 /-- AGORA-1316 (stage 3b): what a call asks of a callee with `thru`
-    parameters: its `thru` list well formed (`thruOK`), and each argument at a
-    `thru` parameter fit (`ThruArgsOK`). -/
-def ThruCallOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
-  (fn.thruOn ≠ [] → thruOK fn) ∧ ThruArgsOK Γ F fn args
+    parameters: its `thru` list well formed (`thruOK`), its body making no
+    call into through-changing code (where the call changes roots through
+    `thru` regions, the lift places no inner call of a `ThruFn`,
+    `RSetup.ThruOrReady`), and each argument at a `thru` parameter fit
+    (`ThruArgsOK`). -/
+def ThruCallOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
+  (fn.thruOn ≠ [] → thruOK fn ∧ ∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ ThruArgsOK Γ F fn args
 
 /-- A callee with no `thru` parameter asks nothing more. -/
-theorem ThruCallOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
-    (h : fn.thruOn = []) : ThruCallOK Γ F fn args :=
+theorem ThruCallOK.nil {P : Prog} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
+    (h : fn.thruOn = []) : ThruCallOK P Γ F fn args :=
   ⟨fun hne => absurd h hne, ThruArgsOK.nil h⟩
 
 /-- A call, checked against the callee's summary.  Each argument is live
@@ -4330,7 +4333,7 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
       CallThruOK P Γ F fn args) ∧
     -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a callee with `thru`
     -- parameters, and the owners handed to them
-    ThruCallOK Γ F fn args
+    ThruCallOK P Γ F fn args
 
 /-- AGORA-937: a call whose arguments hold no views meets `CallT`'s `ThruFn`
     premise, as before regions. -/

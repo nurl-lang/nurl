@@ -342,7 +342,7 @@ theorem sigT_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base
       obtain ⟨Ea, hEa, hEt⟩ := h.thru_frame hpt hvt
       have hte : (fn.params[v - fn.nvars]'h'.2).2 = t := by
         rw [List.getElem?_eq_getElem h'.2] at hpt; rw [Option.some.inj hpt]
-      have hthr : thruOK fn := h.thruCall.1 (fun he => by rw [he] at hvt; cases hvt)
+      have hthr : thruOK fn := (h.thruCall.1 (fun he => by rw [he] at hvt; cases hvt)).1
       obtain ⟨t', ht', hown, _⟩ := hthr.1 _ (List.mem_filter.mp hvt).1
       rw [ht'] at hpt; cases hpt
       refine ⟨isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hvt⟩, args.getD (v - fn.nvars) 0, ?_, thruArgsL_of hvt,

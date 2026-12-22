@@ -526,7 +526,7 @@ structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args :
   thru    : fn.body.Thru P → callR Γ args = [] ∨ CallThruOK P Γ F fn args
   /-- AGORA-1316: the callee's `thru` parameters and the owners handed to
       them (`CallT`'s last premise). -/
-  thruCall : ThruCallOK Γ F fn args
+  thruCall : ThruCallOK P Γ F fn args
 
 /-- AGORA-1077: the call's after-context holds nothing in memory rooted at
     its own binding. -/
@@ -3153,7 +3153,7 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
     -- (AGORA-1316: the call's `thru` premises, `ThruCallOK`)
     have hne : fn.thruOn ≠ [] := fun he => by
       obtain ⟨p, hp, _⟩ := List.mem_map.mp hr; rw [he] at hp; cases hp
-    exact h.thru_ent (h.thruCall.1 hne) hr
+    exact h.thru_ent (h.thruCall.1 hne).1 hr
 
 /-- AGORA-937: a parameter, or the result slot, is at no region's index
     (`FnOK`: the parameters and the result slot lie below `fn.nvars`). -/
