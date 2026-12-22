@@ -128,13 +128,22 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
     ^ ( slice_from_raw [u] . x p . x n )
 }
 
+// The bytes of a page of memory here: what the kernel reads a mapping in,
+// and what an advice about one starts at. 64 KiB, a whole number of pages
+// everywhere, where the platform does not say.
+@ __mf_page → i {
+    : i p ( posix_const `PAGESIZE` )
+    ^ ? < p 1 65536 p
+}
+
 // Ask for bytes [off, off + n) of the mapping before they are read
 // (madvise MADV_WILLNEED): the kernel starts reading them now, in the
 // background and at the device's queue depth, and the page faults of the
 // later read find them in memory — a loader that knows what it reads next
 // overlaps the disk with its work. A hint and nothing else: the range is
-// clamped to the mapping, its start rounded down to 64 KiB (page-aligned on
-// every platform), and where there is no such advice (Windows, wasm) or no
+// clamped to the mapping, its start rounded down to a page — a row of a
+// table too large for memory brings the page or two it lies in, no more —
+// and where there is no such advice (Windows, wasm) or no
 // mapping (a buffer, already in memory) nothing happens.
 //
 // Safe, both this and mapped_dontneed: the advice reaches only a mapping
@@ -156,7 +165,7 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
     ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
     : i hi ? > n1 - . x n lo0 . x n + lo0 n1
-    : i lo - lo0 % lo0 65536
+    : i lo - lo0 % lo0 ( __mf_page )
     ? <= hi lo { ^ } {}
     : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
 }
@@ -166,7 +175,7 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 // — a loader that copied them to a device — takes them out of its resident
 // set. The file's pages stay in the page cache for whoever reads them next,
 // and a later read here faults them back in. The range is clamped to the
-// mapping and narrowed to the whole 64 KiB granules inside it, so no byte
+// mapping and narrowed to the whole pages inside it, so no byte
 // outside it is dropped; where there is no such advice or no mapping nothing
 // happens.
 @ mapped_dontneed MappedFile m i off i n → v {
@@ -176,15 +185,16 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
     ? < adv 0 { ^ } {}
     // (no sum that can overflow: the start inside the mapping first, the
     // length then held to what is left of it; rounding up stays within
-    // 64 KiB of a start inside the mapping)
+    // a page of a start inside the mapping)
     ? | < n 1 >= off . x n { ^ } {}
     // (a start before the mapping: what of [off, off + n) is inside it)
     : i n1 ? < off 0 + n off n
     ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
     : i hi0 ? > n1 - . x n lo0 . x n + lo0 n1
-    : i lo ? == % lo0 65536 0 lo0 + - lo0 % lo0 65536 65536
-    : i hi ? == hi0 . x n hi0 - hi0 % hi0 65536
+    : i pg ( __mf_page )
+    : i lo ? == % lo0 pg 0 lo0 + - lo0 % lo0 pg pg
+    : i hi ? == hi0 . x n hi0 - hi0 % hi0 pg
     ? <= hi lo { ^ } {}
     : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
 }

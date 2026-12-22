@@ -1106,6 +1106,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
                          # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
 ./tests/qwen35moe_test.sh # qwen35moe: the same against HF transformers' Qwen3_5Moe (QWEN35_TOKENIZER_DIR=…; QWEN35MOE_MODEL=… adds a real model's MTP drafts)
+./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
 ./tests/vision_test.sh   # the vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=…, PYTHON=… with numpy, torch,
                          # Pillow and transformers, and gguf-py (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)
