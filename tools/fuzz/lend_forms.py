@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Every way a value comes to be lent, given to every way one is taken on.
+
+A value read out of something that goes on owning it - an element of a Vec,
+a payload of an enum or an option, a field, a parameter, a call's result over
+any of those - is a lend. Whatever takes it on for longer than its owner
+lives must copy it, or take it out of its owner, or be refused. SOURCES lists
+the ways to get such a value, TARGETS the ways to take one on, KINDS the types
+of the value; this builds each combination, in safe code only, and holds it
+to one of two verdicts:
+
+  refused  the compiler reports it, and lend_forms.refused lists it;
+  clean    it runs with nothing to report under ASan, LSan and UBSan, what it
+           took on holds what it was given, and every owner it was lent by
+           still holds its own.
+
+One function a combination, all of one kind and source in one program, so the
+whole table is a few hundred small programs.
+
+usage: lend_forms.py [--only REGEX] [--jobs N] [--keep DIR] [--write-refused]
+  --only REGEX      only the forms `kind.source.target` it matches
+  --keep DIR        leave the programs and their reports in DIR
+  --write-refused   rewrite lend_forms.refused from this run
+environment: NURLC (default build/nurlc), CLANG (default clang)
+exit status: the number of forms that fail, at most 255
+"""
+import argparse
+import collections
+import concurrent.futures
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+NURLC = os.environ.get("NURLC", os.path.join(ROOT, "build", "nurlc"))
+CLANG = os.environ.get("CLANG", "clang")
+REFUSED = os.path.join(HERE, "lend_forms.refused")
+
+# kind: the type, a value of it, an empty one, the length of `x`.
+KINDS = {
+    "str": ("String", "( txt )", "( string_new )", "^ ( string_len x )"),
+    "enu": ("Tr", "@ Tr { Node ( txt ) }", "@ Tr { Leaf 0 }",
+            "?? x { Leaf n → { ^ n } Node t → { ^ ( string_len t ) } Row a → { ^ ( vec_len [Tr] a ) } }"),
+    "stc": ("R", "@ R { 1 ( txt ) }", "@ R { 0 ( string_new ) }", "^ ( string_len . x s )"),
+    "vec": ("( Vec String )", "( mkvs )", "( vec_new [String] )",
+            "? == ( vec_len [String] x ) 0 { ^ 0 } { ^ ( string_len ( vec_at [String] x 0 ) ) }"),
+    "opt": ("?String", "@ ?String { T ( txt ) }", "@ ?String { F }",
+            "?? x { T t → { ^ ( string_len t ) } F → { ^ 0 } }"),
+}
+
+PRELUDE = """$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+: | Tr { Leaf i Node String Row ( Vec Tr ) }
+: R { i n String s }
+@ txt → String { ^ ( string_from `a text long enough for a block of its own` ) }
+@ mkvs → ( Vec String ) { : ( Vec String ) a ( vec_new [String] ) ( vec_push [String] a ( txt ) ) ^ a }
+: PV { i n V f }
+: QV { i n ( Vec V ) v }
+: | EV { None One V Two V V }
+: RV { i n PV p EV e ?V o }
+@ mk → V { ^ MK }
+@ nw → V { ^ NW }
+@ lenof V x → i { LEN }
+@ ate sink V x → i { ^ ( lenof x ) }
+@ mkv → ( Vec V ) { : ( Vec V ) a ( vec_new [V] ) ( vec_push [V] a ( mk ) ) ^ a }
+@ mkvv → ( Vec ( Vec V ) ) { : ( Vec ( Vec V ) ) a ( vec_new [( Vec V )] ) ( vec_push [( Vec V )] a ( mkv ) ) ^ a }
+@ mkvp → ( Vec PV ) { : ( Vec PV ) a ( vec_new [PV] ) ( vec_push [PV] a ( mkp ) ) ^ a }
+@ mkvr → ( Vec RV ) { : ( Vec RV ) a ( vec_new [RV] ) ( vec_push [RV] a @ RV { 1 ( mkp ) ( mke ) ( mko ) } ) ^ a }
+@ mkve → ( Vec EV ) { : ( Vec EV ) a ( vec_new [EV] ) ( vec_push [EV] a ( mke ) ) ^ a }
+@ mkp → PV { ^ @ PV { 1 ( mk ) } }
+@ mke → EV { ^ @ EV { Two ( mk ) ( mk ) } }
+@ mko → ?V { ^ @ ?V { T ( mk ) } }
+@ mkr → !V i { ^ @ !V i { T ( mk ) } }
+@ first ( Vec V ) v → V { ^ ( vec_at [V] v 0 ) }
+@ ident V x → V { ^ x }
+@ wrap V x → ?V { ^ @ ?V { T x } }
+@ wrapr V x i k → !V i { ? > k 5 { ^ @ !V i { F k } } {} ^ @ !V i { T x } }
+@ mix V x i k → !V i { ? > k 0 { ^ @ !V i { T ( mk ) } } {} ^ @ !V i { T x } }
+@ either V a V b i k → ?V { ? > k 0 { ^ @ ?V { T a } } {} ^ @ ?V { T b } }
+@ inner EV e → V { ?? e { None → {} One a → { ^ a } Two a b → { ^ b } } ^ ( nw ) }
+"""
+
+# source: a body in which `@@ x` is where the target takes the lent `x` on.
+# `pv` is a parameter, a Vec of one value, and `h` one, a value; both are the
+# caller's. Of two uses, two targets.
+SOURCES = {
+    # an element of a Vec
+    "loop": ": ( Vec V ) v ( mkv ) ~ s v { @@ s }",
+    "looptmp": "~ s ( mkv ) { @@ s }",
+    "loop2": ": ( Vec ( Vec V ) ) vv ( mkvv ) ~ r vv { ~ s r { @@ s } }",
+    "loopget": ": ( Vec ( Vec V ) ) vv ( mkvv ) ~ r vv { ?? ( vec_get [V] r 0 ) { T s → { @@ s } F → {} } }",
+    "loopfld": ": QV w @ QV { 1 ( mkv ) } ~ s . w v { @@ s }",
+    "looppf": ": ( Vec PV ) v ( mkvp ) ~ e v { @@ . e f }",
+    "loopid": ": ( Vec V ) v ( mkv ) ~ s v { : V q ( ident s ) @@ q }",
+    "get": ": ( Vec V ) v ( mkv ) ?? ( vec_get [V] v 0 ) { T s → { @@ s } F → {} }",
+    "at": ": ( Vec V ) v ( mkv ) : V s ( vec_at [V] v 0 ) @@ s",
+    "atat": ": ( Vec ( Vec V ) ) vv ( mkvv ) : ( Vec V ) a ( vec_at [( Vec V )] vv 0 ) : V s ( vec_at [V] a 0 ) @@ s",
+    "atpf": ": ( Vec PV ) v ( mkvp ) : PV e ( vec_at [PV] v 0 ) : V s . e f @@ s",
+    "fst": ": ( Vec V ) v ( mkv ) : V s ( first v ) @@ s",
+    # a value a join picks
+    "joinn": ": V a ( mk ) : V b ( mk ) : V s ? > k 0 a b @@ s",
+    "joinl": ": ( Vec V ) v ( mkv ) : V s ? > k 0 ( vec_at [V] v 0 ) ( mk ) @@ s",
+    # a payload
+    "pl2": ": EV e ( mke ) ?? e { None → {} One a → { @@ a } Two a b → { @@ b } }",
+    "pl2tmp": "?? ( mke ) { None → {} One a → { @@ a } Two a b → { @@ b } }",
+    "pl12": ": EV e ( mke ) ?? e { None → {} One a → { @@ a } Two a b → { { @@ a } { @@ b } } }",
+    "pl2q": ": EV e ( mke ) ?? e { None → {} One a → { @@ a } Two a b → { : V q b @@ q } }",
+    "plvec": ": ( Vec EV ) v ( mkve ) ~ e v { ?? e { None → {} One a → { @@ a } Two a b → { @@ b } } }",
+    "plat": ": ( Vec EV ) v ( mkve ) ?? ( vec_at [EV] v 0 ) { None → {} One a → { @@ a } Two a b → { @@ b } }",
+    "plcall": ": EV e ( mke ) : V s ( inner e ) @@ s",
+    "optb": ": ?V e ( mko ) ?? e { T s → { @@ s } F → {} }",
+    "optt": "?? ( mko ) { T s → { @@ s } F → {} }",
+    "rest": "?? ( mkr ) { T s → { @@ s } F x → {} }",
+    # what a call lends on one path and makes on the other
+    "mix": ": ( Vec V ) v ( mkv ) ?? ( mix ( vec_at [V] v 0 ) k ) { T s → { @@ s } F x → {} }",
+    "mixn": ": ( Vec V ) v ( mkv ) ?? ( mix ( vec_at [V] v 0 ) - 0 k ) { T s → { @@ s } F x → {} }",
+    "mixb": ": ( Vec V ) v ( mkv ) : !V i e ( mix ( vec_at [V] v 0 ) k ) ?? e { T s → { @@ s } F x → {} }",
+    "mixbn": ": ( Vec V ) v ( mkv ) : !V i e ( mix ( vec_at [V] v 0 ) - 0 k ) ?? e { T s → { @@ s } F x → {} }",
+    "nest": ": ( Vec V ) v ( mkv ) ?? ( wrap ( vec_at [V] v 0 ) ) { T s → { @@ s } F → {} }",
+    "nestn": ": ( Vec PV ) v ( mkvp ) ?? ( mix . ( vec_at [PV] v 0 ) f - 0 k ) { T s → { @@ s } F x → {} }",
+    "nestj": ": ( Vec V ) v ( mkv ) : V q ?? ( wrap ( vec_at [V] v 0 ) ) { T s → s F → ( nw ) } @@ q",
+    "mixj": ": ( Vec V ) v ( mkv ) : V q ?? ( mix ( vec_at [V] v 0 ) - 0 k ) { T s → s F x → ( nw ) } @@ q",
+    "nestc": ": ( Vec V ) v ( mkv ) : V q ( ident ( ident ( vec_at [V] v 0 ) ) ) @@ q",
+    # a field of what is lent on one path and owned on the other
+    "jpf": ": ( Vec PV ) v ( mkvp ) : PV e ? > k 0 ( vec_at [PV] v 0 ) ( mkp ) : V s . e f @@ s",
+    "jpfn": ": ( Vec PV ) v ( mkvp ) : PV e ? > k 0 ( mkp ) ( vec_at [PV] v 0 ) : V s . e f @@ s",
+    "jpfd": ": ( Vec PV ) v ( mkvp ) : PV e ? > k 0 ( mkp ) ( vec_at [PV] v 0 ) @@ . e f",
+    # a field of what a call lends
+    "tf": ": ( Vec PV ) v ( mkvp ) @@ . ( vec_at [PV] v 0 ) f",
+    "tfq": ": ( Vec PV ) v ( mkvp ) : V s . ( vec_at [PV] v 0 ) f @@ s",
+    "tff": ": ( Vec RV ) v ( mkvr ) @@ . . ( vec_at [RV] v 0 ) p f",
+    "tffq": ": ( Vec RV ) v ( mkvr ) : V s . . ( vec_at [RV] v 0 ) p f @@ s",
+    "tfm": ": ( Vec RV ) v ( mkvr ) ?? . ( vec_at [RV] v 0 ) e { None → {} One a → { @@ a } Two a b → { @@ b } }",
+    "tfo": ": ( Vec RV ) v ( mkvr ) ?? . ( vec_at [RV] v 0 ) o { T s → { @@ s } F → {} }",
+    "tfi": ": ( Vec PV ) v ( mkvp ) : V s ( ident . ( vec_at [PV] v 0 ) f ) @@ s",
+    # a field
+    "fld": ": PV p ( mkp ) @@ . p f",
+    "fldq": ": PV p ( mkp ) : V s . p f @@ s",
+    # part of a parameter
+    "par": "~ s pv { @@ s }",
+    "parget": "?? ( vec_get [V] pv 0 ) { T s → { @@ s } F → {} }",
+    "parq": ": V q ( vec_at [V] pv 0 ) @@ q",
+    # under a name that hides its owner's, or another binding's
+    "patget": ": ( Vec V ) s ( mkv ) ?? ( vec_get [V] s 0 ) { T s → { @@ s } F → {} }",
+    "letat": ": ( Vec V ) s ( mkv ) ? T { : V s ( vec_at [V] s 0 ) @@ s } {}",
+    "letfst": ": ( Vec V ) s ( mkv ) ? T { : V s ( first s ) @@ s } {}",
+    "loops": ": ( Vec V ) s ( mkv ) ~ s s { @@ s }",
+    "opts": ": ?V s ( mko ) ?? s { T s → { @@ s } F → {} }",
+    "flds": ": PV s ( mkp ) ? T { : V s . s f @@ s } {}",
+    "pls": ": EV s ( mke ) ?? s { None → {} One s → { @@ s } Two a s → { @@ s } }",
+    "patat": ": ( Vec EV ) s ( mkve ) ?? ( vec_at [EV] s 0 ) { None → {} One s → { @@ s } Two a s → { @@ s } }",
+    "loopgets": ": ( Vec ( Vec V ) ) s ( mkvv ) ~ s s { ?? ( vec_get [V] s 0 ) { T s → { @@ s } F → {} } }",
+    "otherout": ": PV s ( mkp ) ? T { : ( Vec V ) v ( mkv ) ~ s v { @@ s } } {}",
+    "otherarm": ": EV e ( mke ) : ( Vec V ) v ( mkv ) ?? e { None → {} One s → { @@ s } Two a s → { ? T { : V s ( vec_at [V] v 0 ) @@ s } {} } }",
+    "otherget": ": V s ( mk ) : ( Vec V ) v ( mkv ) ?? ( vec_get [V] v 0 ) { T s → { @@ s } F → {} }",
+    "swapint": ": ( Vec V ) v ( mkv ) ?? ( vec_get [V] v 0 ) { T s → { ? T { : i v 3 @@ s } {} } F → {} }",
+    "swap": ": ( Vec V ) v ( mkv ) ?? ( vec_get [V] v 0 ) { T s → { ? T { : ( Vec V ) v ( vec_new [V] ) @@ s } {} } F → {} }",
+    "same": ": ( Vec V ) v ( mkv ) ? T { : V s ( vec_at [V] v 0 ) ? T { : V s s @@ s } {} } {}",
+    "letid": ": V s ( mk ) ? T { : V s ( ident s ) @@ s } {}",
+    "letown": ": V s ( mk ) ? T { : V s s @@ s } {}",
+    "three": ": ( Vec ( Vec V ) ) s ( mkvv ) ?? ( vec_get [( Vec V )] s 0 ) { T s → { ?? ( vec_get [V] s 0 ) { T s → { @@ s } F → {} } } F → {} }",
+    "jpat": ": ( Vec V ) s ( mkv ) ? T { : V q ?? ( vec_get [V] s 0 ) { T s → s F → ( nw ) } @@ q } {}",
+    "jpatn": ": ( Vec V ) v ( mkv ) ? T { : V q ?? ( vec_get [V] v 0 ) { T s → s F → ( nw ) } @@ q } {}",
+    "jopt": ": ?V s ( mko ) ? T { : V q ?? s { T s → s F → ( nw ) } @@ q } {}",
+    "joptn": ": ?V e ( mko ) ? T { : V q ?? e { T s → s F → ( nw ) } @@ q } {}",
+    "parpat": "?? ( vec_get [V] pv 0 ) { T pv → { @@ pv } F → {} }",
+    "parloop": "~ pv pv { @@ pv }",
+    "parlet": "? T { : V pv ( vec_at [V] pv 0 ) @@ pv } {}",
+    # what a call hands back of the very binding it is stored in
+    "selfid": "{ : V s ( ident oo ) @@ s }",
+    "selfopt": "?? ( wrap oo ) { T s → { @@ s } F → {} }",
+    "selfoptb": ": ?V e ( wrap oo ) ?? e { T s → { @@ s } F → {} }",
+    "selfres": "?? ( wrapr oo k ) { T s → { @@ s } F x → {} }",
+    "selfresb": ": !V i e ( wrapr oo k ) ?? e { T s → { @@ s } F x → {} }",
+    "selfmix": "?? ( mix oo k ) { T s → { @@ s } F x → {} }",
+    "selfmixb": ": !V i e ( mix oo k ) ?? e { T s → { @@ s } F x → {} }",
+    "selfmixn": ": !V i e ( mix oo - 0 k ) ?? e { T s → { @@ s } F x → {} }",
+    "selfor": "?? ( either oo h k ) { T s → { @@ s } F → {} }",
+    "selforb": ": ?V e ( either h oo k ) ?? e { T s → { @@ s } F → {} }",
+    # a parameter, and a name that hides one
+    "hbase": "? T { @@ h } {}",
+    "hid": "? T { : V h ( ident h ) @@ h } {}",
+    "hbor": "? T { : V h h @@ h } {}",
+    "hown": "? T { : V h ( mk ) @@ h } {}",
+    "hpat": ": ( Vec V ) v ( mkv ) ?? ( vec_get [V] v 0 ) { T h → { @@ h } F → {} }",
+    "hloop": ": ( Vec V ) v ( mkv ) ~ h v { @@ h }",
+    "hat": ": ( Vec V ) v ( mkv ) ? T { : V h ( vec_at [V] v 0 ) @@ h } {}",
+    "hopt": ": ?V e ( mko ) ?? e { T h → { @@ h } F → {} }",
+    "hpl": ": EV e ( mke ) ?? e { None → {} One h → { @@ h } Two a h → { @@ h } }",
+    "hfld": ": PV p ( mkp ) ? T { : V h . p f @@ h } {}",
+    "hpar": "?? ( vec_get [V] pv 0 ) { T h → { @@ h } F → {} }",
+    "hparat": "? T { : V h ( vec_at [V] pv 0 ) @@ h } {}",
+    "hcall": ": EV e ( mke ) ? T { : V h ( inner e ) @@ h } {}",
+    "hjoin": ": ( Vec V ) v ( mkv ) ? T { : V h ?? ( vec_get [V] v 0 ) { T h → h F → ( nw ) } @@ h } {}",
+}
+
+# target: what `gg` or `go` returns, and its body. `[[ … X … ]]` goes where the
+# source has `@@ x`, with the lent `x` for X. NEW: `oo` starts empty; the others
+# that name it start it with a value of its own, kept where k is 0.
+NEW = ": ~ V oo ( nw ) "
+OWN = ": ~ V oo ( mk ) "
+TARGETS = {
+    # stored in a binding that outlives the owner
+    "arm": ("i", NEW + "? > k 0 { [[ = oo X ]] } {} ^ ( lenof oo )"),
+    "loopa": ("i", NEW + ": ~ i n 0 ~ < n 2 { [[ = oo X ]] = n + n 1 } ^ ( lenof oo )"),
+    "flat": ("i", NEW + "[[ = oo X ]] ^ ( lenof oo )"),
+    "ret": ("V", NEW + "[[ = oo X ]] ^ oo"),
+    "retblk": ("V", NEW + "{ [[ = oo X ]] } ^ oo"),
+    "eat": ("i", NEW + "{ [[ = oo X ]] } ^ ( ate oo )"),
+    "eatflat": ("i", NEW + "[[ = oo X ]] ^ ( ate oo )"),
+    "push": ("i", NEW + ": ( Vec V ) z ( vec_new [V] ) { [[ = oo X ( vec_push [V] z oo ) ]] } ^ ( lenof ( vec_at [V] z 0 ) )"),
+    "inout": ("io", "[[ = oo X ]]"),
+    "cap": ("i", NEW + ": ( @ v ) f \\ → v { [[ = oo X ]] } ( f ) ^ ( lenof oo )"),
+    "fset": ("i", ": ~ PV r @ PV { 1 ( nw ) } { [[ = . r f X ]] } ^ ( lenof . r f )"),
+    # given another name, and moved on
+    "leat": ("i", ": ~ i n 0 [[ : V zz X = n + n ( ate zz ) ]] ^ n"),
+    "lleat": ("i", ": ~ i n 0 [[ : V zz X : V yy zz = n + n ( ate yy ) ]] ^ n"),
+    "mleat": ("i", ": ~ i n 0 [[ : ~ V zz X = n + n ( ate zz ) ]] ^ n"),
+    "deat": ("i", ": ~ i n 0 [[ = n + n ( ate X ) ]] ^ n"),
+    "lpush": ("i", ": ( Vec V ) z ( vec_new [V] ) [[ : V zz X ( vec_push [V] z zz ) ]] ^ ( lenof ( vec_at [V] z 0 ) )"),
+    # handed back
+    "lret": ("V", "[[ : V zz X ^ zz ]] ^ ( nw )"),
+    "mlret": ("V", "[[ : ~ V zz X ^ zz ]] ^ ( nw )"),
+    "dret": ("V", "[[ ^ X ]] ^ ( nw )"),
+    "lit": ("PV", "[[ ^ @ PV { 1 X } ]] ^ @ PV { 0 ( nw ) }"),
+    "olit": ("?V", "[[ ^ @ ?V { T X } ]] ^ @ ?V { F }"),
+    "elit": ("EV", "[[ ^ @ EV { One X } ]] ^ @ EV { None }"),
+    # stored in a binding that has a value of its own on the other path
+    "mread": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} ^ ( lenof oo )"),
+    "mret": ("V", OWN + "? > k 0 { [[ = oo X ]] } {} ^ oo"),
+    "meat": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} ^ ( ate oo )"),
+    "mpush": ("i", ": ( Vec V ) z ( vec_new [V] ) " + OWN + "? > k 0 { [[ = oo X ]] } {} ( vec_push [V] z oo ) ^ ( lenof ( vec_at [V] z 0 ) )"),
+    "mlit": ("PV", OWN + "? > k 0 { [[ = oo X ]] } {} ^ @ PV { 1 oo }"),
+    "molit": ("?V", OWN + "? > k 0 { [[ = oo X ]] } {} ^ @ ?V { T oo }"),
+    "mre": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} = oo ( mk ) ^ ( lenof oo )"),
+    "mfs": ("i", ": ~ PV r ( mkp ) " + OWN + "? > k 0 { [[ = oo X ]] } {} = . r f oo ^ ( lenof . r f )"),
+    "mcap": ("i", OWN + ": ( @ v ) f \\ → v { ? > k 0 { [[ = oo X ]] } {} } ( f ) ( f ) ^ ( lenof oo )"),
+    "mflr": ("V", OWN + "[[ ? > k 0 { = oo X } {} ]] ^ oo"),
+    "mfle": ("i", OWN + "[[ ? > k 0 { = oo X } {} ]] ^ ( ate oo )"),
+    "mflp": ("PV", OWN + "[[ ? > k 0 { = oo X } {} ]] ^ @ PV { 1 oo }"),
+    "mloop": ("i", OWN + ": ~ i n 0 ~ < n 3 { ? == n k { [[ = oo X ]] } { ? == n 2 { = oo ( mk ) } {} } = n + n 1 } ^ ( ate oo )"),
+    "mloopr": ("V", OWN + ": ~ i n 0 ~ < n 3 { ? == n k { [[ = oo X ]] } { ? == n 2 { = oo ( mk ) } {} } = n + n 1 } ^ oo"),
+    "mq": ("V", OWN + "? > k 0 { [[ = oo X ]] } {} : V z oo ^ z"),
+    "mqe": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} : V z oo ^ ( ate z )"),
+    "mio": ("io", "? > k 0 { [[ = oo X ]] } {}"),
+}
+# (A `vec_get` payload given to a `sink` by its own name is taken out of its
+# slot, which is left empty: `pv` is read, not checked.)
+TAKEN = {(s, "deat") for s in ("parget", "parpat", "hpar")}
+# (Two uses in a row that each end in a return, or in a function's end.)
+SKIP = {("pl12", t) for t in ("lret", "mlret", "dret", "lit", "olit", "elit")}
+# (`oo` lent out of itself: where it has a value to begin with.)
+SKIP |= {(s, t) for s in SOURCES if s.startswith("self") for t in TARGETS if OWN not in TARGETS[t][1] and TARGETS[t][0] != "io"}
+
+PARAMS = "i k ( Vec V ) pv V h"
+ARGS = "k pv h"
+READ = {
+    "V": ": V r ( gg_# %s ) ^ ( lenof r )" % ARGS,
+    "io": ": ~ V r ( mk ) ( gg_# %s r ) ^ ( lenof r )" % ARGS,
+    "PV": ": PV r ( gg_# %s ) ^ ( lenof . r f )" % ARGS,
+    "?V": "?? ( gg_# %s ) { T r → { ^ ( lenof r ) } F → { ^ 0 } }" % ARGS,
+    "EV": "?? ( gg_# %s ) { None → { ^ 0 } One r → { ^ ( lenof r ) } Two a b → { ^ 0 } }" % ARGS,
+}
+
+
+def of_kind(text, kind):
+    v, mk, nw, ln = KINDS[kind]
+    text = text.replace("MK", mk).replace("NW", nw).replace("LEN", ln)
+    return re.sub(r"\bV\b", lambda _: v, text)
+
+
+def functions(source, target):
+    """The functions of one form, named for its target: `go_T`, maybe `gg_T`."""
+    ret, body = TARGETS[target]
+    use = re.search(r"\[\[ (.*) \]\]", body).group(1)
+    lent = r"@@ (\. \. \( [^()]* \) \w+ \w+|\. \( [^()]* \) \w+|\. \w+ \w+|\w+)"
+    taken = re.sub(lent, lambda m: re.sub(r"\bX\b", lambda _: m.group(1), use), SOURCES[source])
+    body = body.replace("[[ " + use + " ]]", taken)
+    if ret == "i":
+        return "@ go_# %s → i { %s }\n" % (PARAMS, body)
+    head = "@ gg_# %s%s → %s { %s }\n" % (
+        PARAMS, " inout V oo" if ret == "io" else "", "v" if ret == "io" else ret, body)
+    return head + "@ go_# %s → i { %s }\n" % (PARAMS, READ[ret])
+
+
+def runner(source, target):
+    """Calls the form. What it took on, and what lent it, must hold the text.
+    (With k 0, only one whose binding starts with a value has one then.)"""
+    paths = [1, 0, 1] if OWN in TARGETS[target][1] or target == "mio" else [1]
+    out = ["@ run_# → v { : V hh ( mk ) : ( Vec V ) pv ( mkv )"]
+    for k in paths:
+        out.append("( want `#` ( go_# %d pv hh ) )" % k)
+    pv = "( want `# pv` ( lenof ( vec_at [V] pv 0 ) ) )"
+    if (source, target) in TAKEN:
+        pv = "( nurl_eprintln_int ( lenof ( vec_at [V] pv 0 ) ) )"
+    out.append(pv + " ( want `# h` ( lenof hh ) ) }")
+    return " ".join(out) + "\n"
+
+
+WANT = "@ want s what i n → v { ? < n 41 { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprintln ` lost its value` ) } {} }\n"
+FINDING = re.compile(r"(?:Address|UndefinedBehavior)Sanitizer:? ?([\w-]+)|runtime error: (.{0,70})|(lend_forms: .*)")
+ENDED = "ended"
+NAMED = re.compile(r"\b(?:run|go|gg)_(\w+)")
+
+
+def check(kind, source, targets, out):
+    """The verdict of each target: `clean`, `refused …` or what went wrong.
+    A run that a fault ends goes on in a program without the one it was in."""
+    verdict, todo = {}, list(targets)
+    while todo:
+        got = run_program(kind, source, todo, out)
+        ended = [t for t in todo if got.get(t) == ENDED]
+        verdict.update((t, v) for t, v in got.items() if v != ENDED)
+        if len(ended) == len(todo):
+            verdict.update((t, "NO VERDICT, the run ended before it") for t in ended)
+            break
+        todo = ended
+    return verdict
+
+
+def run_program(kind, source, targets, out):
+    base = os.path.join(out, "%s.%s" % (kind, source))
+    verdict, todo = {}, list(targets)
+    while todo:
+        text = of_kind(PRELUDE + WANT, kind)
+        owner = {}
+        for t in todo:
+            part = of_kind(functions(source, t) + runner(source, t), kind).replace("#", t)
+            line = text.count("\n") + 1
+            for i in range(part.count("\n")):
+                owner[line + i] = t
+            text += part
+        text += "@ main → i {\n" + "".join("    ( nurl_eprintln `== %s` ) ( run_%s )\n" % (t, t) for t in todo) + "    ^ 0\n}\n"
+        with open(base + ".nu", "w") as f:
+            f.write(text)
+        with open(base + ".ll", "w") as f:
+            c = subprocess.run([NURLC, "--sanitize-address", base + ".nu"], cwd=ROOT, stdout=f,
+                               stderr=subprocess.PIPE, text=True, env=dict(os.environ, NURL_STDLIB=ROOT))
+        if c.returncode == 0:
+            break
+        said = {}
+        for m in re.finditer(re.escape(os.path.basename(base)) + r"\.nu:(\d+):\d+: error: (.*)", c.stderr):
+            said.setdefault(owner.get(int(m.group(1))), m.group(2))
+        said.pop(None, None)
+        if not said:
+            for t in todo:
+                verdict[t] = "NO VERDICT, the compiler said: " + c.stderr.strip()[:200].replace("\n", " ")
+            return verdict
+        for t, m in said.items():
+            verdict[t] = "refused " + m
+            todo.remove(t)
+    if not todo:
+        return verdict
+    ld = subprocess.run([CLANG, "-O0", "-fsanitize=address,undefined", "-fsanitize-recover=all", "-Wno-override-module",
+                         base + ".ll", RUNTIME, "-lm", "-lpthread", "-ldl", "-o", base + ".x"],
+                        capture_output=True, text=True)
+    if ld.returncode:
+        return dict(verdict, **{t: "NO VERDICT, clang said: " + ld.stderr[:200] for t in todo})
+    # (LSan's scan of the dead stack and the registers is off, as in
+    # holes/check.sh: a pointer left there hid a leak. A leak is told by the
+    # functions it was allocated under, so the unwinder is the slow one.)
+    env = dict(os.environ, LSAN_OPTIONS="use_stacks=0:use_registers=0",
+               ASAN_OPTIONS="halt_on_error=0:detect_leaks=1:detect_stack_use_after_return=1:fast_unwind_on_malloc=0")
+    r = subprocess.run([base + ".x"], env=env, capture_output=True, text=True, errors="replace", timeout=300)
+    with open(base + ".err", "w") as f:
+        f.write(r.stderr)
+    os.unlink(base + ".x")
+    run, _, leaks = r.stderr.partition("LeakSanitizer")
+    now = None
+    for line in run.split("\n"):
+        if line.startswith("== ") and line[3:] in todo:
+            now = line[3:]
+            verdict[now] = "clean"
+        m = FINDING.search(line)
+        if m and now and "SUMMARY" not in line and verdict[now] == "clean":
+            verdict[now] = m.group(1) or m.group(2) or m.group(3)
+    for block in re.split(r"\n(?=(?:Direct|Indirect) leak)", leaks):
+        if "leak of" not in block:
+            continue
+        m = NAMED.search(block)
+        t = m.group(1) if m else None
+        if t is None or verdict.get(t, "clean") == "clean":
+            verdict[t or "?"] = "leak"
+    for t in todo:
+        verdict.setdefault(t, ENDED)
+    return verdict
+
+
+def main():
+    global RUNTIME
+    ap = argparse.ArgumentParser(usage=__doc__)
+    ap.add_argument("--only", default="")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--keep")
+    ap.add_argument("--write-refused", action="store_true")
+    a = ap.parse_args()
+    groups = collections.defaultdict(list)
+    for k in KINDS:
+        for s in SOURCES:
+            for t in TARGETS:
+                if (s, t) not in SKIP and re.search(a.only, "%s.%s.%s" % (k, s, t)):
+                    groups[k, s].append(t)
+    # `source.target kind…`, one line for the kinds a form is refused in; a
+    # line `open source.target kind… : AGORA-N` is a form known to fail.
+    listed, known = set(), {}
+    if os.path.exists(REFUSED):
+        for line in open(REFUSED):
+            w = line.split("#")[0].split()
+            if w and w[0] == "open":
+                task = w[w.index(":") + 1]
+                known.update({(k, w[1]): task for k in w[2:w.index(":")]})
+            elif w:
+                listed.update((k, w[0]) for k in w[1:])
+    with tempfile.TemporaryDirectory() as tmp:
+        out = a.keep or tmp
+        os.makedirs(out, exist_ok=True)
+        out = os.path.realpath(out)
+        RUNTIME = os.path.join(out, "runtime_san.o")
+        subprocess.run([CLANG, "-c", "-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+                        os.path.join(ROOT, "stdlib", "runtime.c"), "-o", RUNTIME], check=True, cwd=ROOT)
+        with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+            jobs = {g: pool.submit(check, g[0], g[1], ts, out) for g, ts in groups.items()}
+            got = {(g[0], g[1] + "." + t): v for g, j in jobs.items() for t, v in j.result().items()}
+    count = collections.Counter()
+    bad = 0
+    for (k, f), v in sorted(got.items()):
+        kind = v.split()[0]
+        if kind == "refused":
+            wrong = "" if a.write_refused or (k, f) in listed else "newly refused: " + v[8:]
+        elif kind == "clean":
+            wrong = "no longer refused: take it out of lend_forms.refused" if (k, f) in listed and not a.write_refused else ""
+            if (k, f) in known:
+                wrong = "clean now: take it out of the open ones of %s in lend_forms.refused" % known[k, f]
+        else:
+            wrong = "" if (k, f) in known else v
+            kind = "open" if (k, f) in known else "FAIL"
+        count[kind] += 1
+        if wrong:
+            bad += 1
+            print("%s.%s: %s" % (k, f, wrong[:230]))
+    print("lend_forms: %d forms: %s" % (len(got), ", ".join("%d %s" % (n, k) for k, n in sorted(count.items()))))
+    if a.write_refused:
+        head = [l for l in open(REFUSED)] if os.path.exists(REFUSED) else []
+        keep = [l for l in head if l.startswith("#") or l.startswith("open ")]
+        forms = collections.defaultdict(list)
+        for (k, f), v in got.items():
+            if v.startswith("refused"):
+                forms[f].append(k)
+        with open(REFUSED, "w") as out_f:
+            out_f.writelines(keep)
+            for f in sorted(forms):
+                out_f.write("%s %s\n" % (f, " ".join(k for k in KINDS if k in forms[f])))
+    sys.exit(min(bad, 255))
+
+
+if __name__ == "__main__":
+    main()

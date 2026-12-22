@@ -1,0 +1,278 @@
+# The forms of tools/fuzz/lend_forms.py the compiler refuses, and the kinds it
+# refuses each in (`--write-refused` rewrites them). A form refused that is not
+# here, or here and no longer refused, fails the run.
+#
+# `open FORM KINDS : TASK`: a form that is neither refused nor clean yet.
+open hbase.lpush str enu stc vec opt : AGORA-1473
+open hbase.mflp str enu stc vec opt : AGORA-1473
+open hbase.mlit str enu stc vec opt : AGORA-1473
+open hbase.mpush str enu stc vec opt : AGORA-1473
+open hbase.push str enu stc vec opt : AGORA-1473
+open hbor.lpush str enu stc vec opt : AGORA-1473
+open hbor.mflp str enu stc vec opt : AGORA-1473
+open hbor.mlit str enu stc vec opt : AGORA-1473
+open hbor.molit str enu stc vec opt : AGORA-1473
+open hbor.mpush str enu stc vec opt : AGORA-1473
+open hbor.push str enu stc vec opt : AGORA-1473
+open hid.elit enu stc opt : AGORA-1473
+open hid.lpush str enu stc vec opt : AGORA-1473
+open hid.mflp str enu stc vec opt : AGORA-1473
+open hid.mlit str enu stc vec opt : AGORA-1473
+open hid.molit str enu stc vec opt : AGORA-1473
+open hid.mq str enu stc vec opt : AGORA-1473
+open selfor.mflp str enu stc vec opt : AGORA-1473
+open selfor.mlit str enu stc vec opt : AGORA-1473
+open selfor.molit str enu stc vec opt : AGORA-1473
+open selforb.mflp str enu stc vec opt : AGORA-1473
+open selforb.mlit str enu stc vec opt : AGORA-1473
+open selforb.molit str enu stc vec opt : AGORA-1473
+open selforb.mqe str enu stc vec opt : AGORA-1473
+at.mleat str enu stc vec opt
+atat.mleat str enu stc vec opt
+atpf.deat str enu stc vec opt
+fst.mleat str enu stc vec opt
+get.olit opt
+hat.mleat str enu stc vec opt
+hbase.deat str enu stc vec opt
+hbase.eat str enu stc vec opt
+hbase.eatflat str enu stc vec opt
+hbase.leat str enu stc vec opt
+hbase.lleat str enu stc vec opt
+hbase.meat str enu stc vec opt
+hbase.mfle str enu stc vec opt
+hbase.mleat str enu stc vec opt
+hbase.mloop str enu stc vec opt
+hbase.mqe str enu stc vec opt
+hbor.deat str enu stc vec opt
+hbor.eat str enu stc vec opt
+hbor.eatflat str enu stc vec opt
+hbor.leat str enu stc vec opt
+hbor.lleat str enu stc vec opt
+hbor.meat str enu stc vec opt
+hbor.mfle str enu stc vec opt
+hbor.mleat str enu stc vec opt
+hbor.mloop str enu stc vec opt
+hbor.mqe str enu stc vec opt
+hid.deat str enu stc vec opt
+hid.eat str enu stc vec opt
+hid.eatflat str enu stc vec opt
+hid.leat str enu stc vec opt
+hid.lleat str enu stc vec opt
+hid.meat str enu stc vec opt
+hid.mfle str enu stc vec opt
+hid.mleat str enu stc vec opt
+hid.mloop str enu stc vec opt
+hid.mqe str enu stc vec opt
+hjoin.mleat str enu stc vec opt
+hopt.olit opt
+hown.mleat str enu stc vec opt
+hparat.mleat str enu stc vec opt
+hpat.olit opt
+hpl.olit opt
+joinl.mleat str enu stc vec opt
+joinn.mleat str enu stc vec opt
+jopt.mleat str enu stc vec opt
+joptn.mleat str enu stc vec opt
+jpat.mleat str enu stc vec opt
+jpatn.mleat str enu stc vec opt
+jpfd.deat str enu stc vec opt
+letat.mleat str enu stc vec opt
+letfst.mleat str enu stc vec opt
+letid.deat str enu stc vec opt
+letid.mleat str enu stc vec opt
+letown.mleat str enu stc vec opt
+loop2.fset str enu stc vec opt
+loopget.fset str enu stc vec opt
+loopget.olit opt
+loopgets.deat str enu stc vec opt
+loopgets.olit opt
+loopid.deat str enu stc vec opt
+loopid.mleat str enu stc vec opt
+looppf.arm str vec
+looppf.cap str vec
+looppf.eat str vec
+looppf.loopa str vec
+looppf.mcap str vec
+looppf.meat str vec
+looppf.mfs str vec
+looppf.mlit str vec
+looppf.mloop str vec
+looppf.mloopr str vec
+looppf.molit str vec
+looppf.mpush str vec
+looppf.mq str vec
+looppf.mqe str vec
+looppf.mread str vec
+looppf.mret str vec
+looppf.olit opt
+looppf.retblk str vec
+loops.deat str enu stc vec opt
+looptmp.arm str enu stc vec opt
+looptmp.cap str enu stc vec opt
+looptmp.deat str enu stc vec opt
+looptmp.dret str enu stc vec opt
+looptmp.eat str enu stc vec opt
+looptmp.eatflat str enu stc vec opt
+looptmp.elit str enu stc vec opt
+looptmp.flat str enu stc vec opt
+looptmp.fset str enu stc vec opt
+looptmp.inout str enu stc vec opt
+looptmp.leat str enu stc vec opt
+looptmp.lit str enu stc vec opt
+looptmp.lleat str enu stc vec opt
+looptmp.loopa str enu stc vec opt
+looptmp.lpush str enu stc vec opt
+looptmp.lret str enu stc vec opt
+looptmp.mcap str enu stc vec opt
+looptmp.meat str enu stc vec opt
+looptmp.mfle str enu stc vec opt
+looptmp.mflp str enu stc vec opt
+looptmp.mflr str enu stc vec opt
+looptmp.mfs str enu stc vec opt
+looptmp.mio str enu stc vec opt
+looptmp.mleat str enu stc vec opt
+looptmp.mlit str enu stc vec opt
+looptmp.mloop str enu stc vec opt
+looptmp.mloopr str enu stc vec opt
+looptmp.mlret str enu stc vec opt
+looptmp.molit str enu stc vec opt
+looptmp.mpush str enu stc vec opt
+looptmp.mq str enu stc vec opt
+looptmp.mqe str enu stc vec opt
+looptmp.mre str enu stc vec opt
+looptmp.mread str enu stc vec opt
+looptmp.mret str enu stc vec opt
+looptmp.olit str enu stc vec opt
+looptmp.push str enu stc vec opt
+looptmp.ret str enu stc vec opt
+looptmp.retblk str enu stc vec opt
+mix.arm opt
+mix.mcap opt
+mix.meat opt
+mix.mfs opt
+mix.mio opt
+mix.mleat str enu stc vec opt
+mix.mlit opt
+mix.mloop opt
+mix.mloopr opt
+mix.molit opt
+mix.mpush opt
+mix.mq opt
+mix.mqe opt
+mix.mre opt
+mix.mread opt
+mix.mret opt
+mixj.mleat str enu stc vec opt
+mixn.arm opt
+mixn.mcap opt
+mixn.meat opt
+mixn.mfs opt
+mixn.mio opt
+mixn.mleat str enu stc vec opt
+mixn.mlit opt
+mixn.mloop opt
+mixn.mloopr opt
+mixn.molit opt
+mixn.mpush opt
+mixn.mq opt
+mixn.mqe opt
+mixn.mre opt
+mixn.mread opt
+mixn.mret opt
+nest.arm opt
+nest.deat str enu stc vec opt
+nest.leat str enu stc vec opt
+nest.lleat str enu stc vec opt
+nest.mcap opt
+nest.meat opt
+nest.mfs opt
+nest.mio opt
+nest.mleat str enu stc vec opt
+nest.mlit opt
+nest.mloop opt
+nest.mloopr opt
+nest.molit opt
+nest.mpush opt
+nest.mq opt
+nest.mqe opt
+nest.mre opt
+nest.mread opt
+nest.mret opt
+nestc.deat str enu stc vec opt
+nestc.mleat str enu stc vec opt
+nestj.mleat str enu stc vec opt
+nestn.mleat str enu stc vec opt
+optb.olit opt
+opts.olit opt
+optt.mleat str enu stc vec opt
+otherarm.mleat str enu stc vec opt
+otherarm.olit opt
+otherget.olit opt
+par.deat str enu stc vec opt
+par.leat str enu stc vec opt
+par.lleat str enu stc vec opt
+par.mleat str enu stc vec opt
+parlet.mleat str enu stc vec opt
+parloop.deat str enu stc vec opt
+parloop.leat str enu stc vec opt
+parloop.lleat str enu stc vec opt
+parloop.mleat str enu stc vec opt
+parq.mleat str enu stc vec opt
+patat.deat str enu stc vec opt
+patat.leat str enu stc vec opt
+patat.lleat str enu stc vec opt
+patat.mleat str enu stc vec opt
+patat.olit opt
+patget.olit opt
+pl2.olit opt
+pl2q.olit opt
+pl2tmp.mleat str enu stc vec opt
+plat.deat str enu stc vec opt
+plat.leat str enu stc vec opt
+plat.lleat str enu stc vec opt
+plat.mleat str enu stc vec opt
+plat.olit opt
+pls.olit opt
+rest.mleat str enu stc vec opt
+same.mleat str enu stc vec opt
+swap.olit opt
+swapint.olit opt
+tf.arm str vec
+tf.cap str vec
+tf.eat str vec
+tf.loopa str vec
+tf.mcap str vec
+tf.meat str vec
+tf.mfs str vec
+tf.mlit str vec
+tf.mloop str vec
+tf.mloopr str vec
+tf.molit str vec
+tf.mpush str vec
+tf.mq str vec
+tf.mqe str vec
+tf.mread str vec
+tf.mret str vec
+tf.retblk str vec
+tff.arm str vec
+tff.cap str vec
+tff.eat str vec
+tff.loopa str vec
+tff.mcap str vec
+tff.meat str vec
+tff.mfs str vec
+tff.mlit str vec
+tff.mloop str vec
+tff.mloopr str vec
+tff.molit str vec
+tff.mpush str vec
+tff.mq str vec
+tff.mqe str vec
+tff.mread str vec
+tff.mret str vec
+tff.retblk str vec
+tfi.deat str enu stc vec opt
+tfi.mleat str enu stc vec opt
+tfm.olit opt
+tfo.olit opt
+three.olit opt

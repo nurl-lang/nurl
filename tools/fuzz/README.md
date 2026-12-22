@@ -55,6 +55,16 @@ of real bugs lives in [`FINDINGS.json`](FINDINGS.json).
    holes it found (§ Bugs found 2026-08-26) had been silent for as long as
    the constructs existed.
 
+**Not random: `lend_forms.py`.** A table rather than a generator: every way a
+value comes to be borrowed (an element, a payload, a field, a parameter, what a
+call or a join lends, each also under a name that hides its owner's) by every
+way one is taken on (stored in a binding that outlives the owner, handed back,
+put in a literal, given to a `sink`, captured), for five kinds of value. Each
+combination must run clean under the sanitizers with its owner still whole, or
+be refused and listed in `lend_forms.refused`. It takes under a minute, so CI
+runs it on every change (`--only REGEX` for some of it, `--keep DIR` to look at
+the programs).
+
 2b. **Reducer** (`reduce.py`) — not a fuzzer: the thing that makes a finding
    usable. Called automatically by `fuzz.sh` on every finding; see
    [Reducing a finding](#reducing-a-finding-reducepy) below.

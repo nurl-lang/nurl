@@ -2544,6 +2544,13 @@ are dropped, moved and copied by the same rules:
   keeping parameter is deep-copied, so the new owner and the old never
   share a buffer. A literal returned as is lends instead, and so does a
   field written back where it was read.
+- **A borrowed value outlives its owner only as a copy.** `= out s`, where
+  `s` is borrowed from something bound in a scope that ends before `out`'s
+  (an element, a payload, a field, what a call lends out of one), copies it
+  in on the runs it is borrowed, and `out` owns the copy. A payload of a
+  value nothing but the match holds, `?? ( mk ) { One a → { = out a } … }`,
+  is moved out of it instead. Where the owner outlives `out`, `out` borrows
+  too: a walk, `= cur n`, copies nothing.
 - **A slice owns its elements.** An owned slice (a slice literal, a
   slice-returning call's result) whose element type owns something owns
   its elements as a `Vec` does, and as a slice of closures owns their
