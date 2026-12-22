@@ -2,7 +2,7 @@
 
 All notable changes to the `nurllama` package.
 
-## [0.45.3] — unreleased
+## [0.45.3] — 2026-12-22
 
 Requires gguf 0.7.4, and NURL 0.106.0 for the disk's part of it.
 

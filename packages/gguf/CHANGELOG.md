@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.7.4] — unreleased
+## [0.7.4] — 2026-12-22
 
 Requires NURL 0.106.0.
 
