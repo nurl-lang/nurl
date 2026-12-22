@@ -259,17 +259,17 @@ variable {K V : Type}
 
 /-- `__map_grow`'s loop over the old entries (in slot order) into `nt`;
     `hash_fn`'s answer for an entry is the oracle's at its call. -/
-def grow (orc : Nat → K → Nat) (t : Tab K V) : Tab K V → List (K × V) → Nat → Out (Tab K V)
+def grow (step : Nat → Nat) (orc : Nat → K → Nat) (t : Tab K V) : Tab K V → List (K × V) → Nat → Out (Tab K V)
   | nt, [], k => .ok nt k
   | _, _ :: _, 0 => .panic t
   | nt, e :: es, k + 1 =>
-    match moveIn (orc k) nt e with
+    match moveIn step (orc k) nt e with
     | none => .ok t k
-    | some nt1 => grow orc t nt1 es k
+    | some nt1 => grow step orc t nt1 es k
 
 /-- A `hash_fn` that panics, at any call, leaves the map as it was. -/
-theorem grow_panic (orc : Nat → K → Nat) (t : Tab K V) :
-    ∀ (es : List (K × V)) (nt : Tab K V) (k : Nat) (s : Tab K V), grow orc t nt es k = .panic s → s = t := by
+theorem grow_panic (step : Nat → Nat) (orc : Nat → K → Nat) (t : Tab K V) :
+    ∀ (es : List (K × V)) (nt : Tab K V) (k : Nat) (s : Tab K V), grow step orc t nt es k = .panic s → s = t := by
   intro es
   induction es with
   | nil => intro nt k s h; simp [grow] at h
@@ -283,9 +283,10 @@ theorem grow_panic (orc : Nat → K → Nat) (t : Tab K V) :
       · cases h
       · exact ih _ _ _ h
 
-theorem grow_moveAll (hash : K → Nat) (t : Tab K V) :
+theorem grow_moveAll (step : Nat → Nat) (hash : K → Nat) (t : Tab K V) :
     ∀ (es : List (K × V)) (nt : Tab K V) (k : Nat) (s : Tab K V) (k' : Nat),
-      grow (fun _ => hash) t nt es k = .ok s k' → moveAll hash nt es = some s ∨ moveAll hash nt es = none := by
+      grow step (fun _ => hash) t nt es k = .ok s k' →
+        moveAll step hash nt es = some s ∨ moveAll step hash nt es = none := by
   intro es
   induction es with
   | nil =>
@@ -308,15 +309,16 @@ theorem grow_moveAll (hash : K → Nat) (t : Tab K V) :
     (a function of the key) that panics at any call leaves the map as it
     was; a run that ends installs a table of `n` slots holding exactly the
     old entries, each once, and no tombstone (B4's `grow_ok`). -/
-theorem grow_safe (hash : K → Nat) (t : Tab K V) {n : Nat} (hroom : t.entries.length < n) (k : Nat) :
-    match grow (fun _ => hash) t (Tab.fresh n) t.entries k with
+theorem grow_safe {step : Nat → Nat} (hstep : ∀ h, step h % 2 = 1) (hash : K → Nat) (t : Tab K V) {n : Nat}
+    (hn : Cap n) (hroom : t.entries.length < n) (k : Nat) :
+    match grow step (fun _ => hash) t (Tab.fresh n) t.entries k with
     | .panic s => s = t
     | .ok s _ => s.cap = n ∧ s.entries.Perm t.entries ∧ ∀ i, i < s.cap → s.s i ≠ .tomb := by
   split
-  · next s h => exact grow_panic _ t _ _ _ _ h
+  · next s h => exact grow_panic _ _ t _ _ _ _ h
   · next s k' h =>
-    obtain ⟨t', he, hcap, hperm, hnt⟩ := grow_ok hash t hroom
-    rcases grow_moveAll hash t _ _ _ _ _ h with h1 | h1
+    obtain ⟨t', he, hcap, hperm, hnt⟩ := grow_ok hstep hash t hn hroom
+    rcases grow_moveAll step hash t _ _ _ _ _ h with h1 | h1
     · rw [he] at h1; cases h1; exact ⟨hcap, hperm, hnt⟩
     · rw [he] at h1; cases h1
 

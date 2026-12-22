@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 33, of which 26 hold raw code; with at least one named function: 31; with none: 2.
-- **Functions in those files**: 1435; named in `formal/B/`: 292.
+- **Files listed**: 35, of which 26 hold raw code; with at least one named function: 33; with none: 2.
+- **Functions in those files**: 1463; named in `formal/B/`: 296.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -39,7 +39,7 @@ function has no model at all.
 | `stdlib/std/float.nu` | no | 27 | 1 | 26 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
-| `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
+| `stdlib/std/hashmap.nu` | no | 30 | 7 | 23 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
 | `stdlib/std/mmap.nu` | yes | 12 | 12 | 0 |
 | `stdlib/std/net.nu` | yes | 153 | 8 | 145 |
@@ -48,6 +48,8 @@ function has no model at all.
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 6 | 50 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 17 | 1 |
+| `stdlib/std/set.nu` | no | 23 | 1 | 22 |
+| `stdlib/std/slots.nu` | no | 10 | 4 | 6 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
 | `stdlib/std/term.nu` | yes | 42 | 5 | 37 |
 | `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
@@ -170,9 +172,9 @@ Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `
 
 ## `stdlib/std/hashmap.nu`
 
-Named: `__map_probe_for`, `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`, `HashMap_drop`, `map_clone_with`.
+Named: `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`, `HashMap_drop`, `map_clone_with`.
 
-Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_frag`, `__map_occupied`, `__map_alloc_buffers`, `__map_probe_with`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`.
+Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`.
 
 ## `stdlib/std/mlkem.nu`
 
@@ -221,6 +223,18 @@ Not named: `_rm_tmp`, `__rm_get`, `__rm_zeros`, `__rm_copy_d`, `__rm_from_be`, `
 Named: `RwLocked_share`, `RwLocked_drop`, `RGuard_drop`, `WGuard_drop`, `rw_new`, `rw_read`, `rw_write`, `rw_try_read`, `rw_try_write`, `rguard_get`, `wguard_get`, `wguard_update`, `wguard_apply`, `rw_update`, `rw_apply`, `rw_get`, `rw_set`.
 
 Not named: `__rw_lock`.
+
+## `stdlib/std/set.nu`
+
+Named: `__set_grow`.
+
+Not named: `__set_ctl_new`, `set_new`, `set_with_cap`, `set_len`, `set_cap`, `set_is_empty`, `set_add`, `set_remove`, `set_contains`, `set_each`, `set_fold`, `__set_release`, `SetRelease_drop`, `Set_drop`, `Set_trace`, `Set_sendck`, `Set_clone`, `set_free`, `set_free_with`, `set_union`, `set_intersect`, `set_diff`.
+
+## `stdlib/std/slots.nu`
+
+Named: `_slots_step`, `_slots_find`, `_slots_free`, `_slots_room`.
+
+Not named: `_slots_state`, `__slots_at`, `__slots_next`, `_slots_claim`, `_slots_vacate`, `_slots_alike`.
 
 ## `stdlib/std/sort.nu`
 
