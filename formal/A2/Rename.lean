@@ -953,6 +953,16 @@ theorem liftE_vdeps_cases {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) {d : D
     (hd : d ∈ (S.liftE v E).vdeps) : (∃ d0 ∈ E.vdeps, d = d0.ren S.ρ) ∨ d ∈ S.A :=
   ((mem_liftE_vdeps hrb).mp hd).imp id (fun h => S.liftDeps_sub E h)
 
+/-- AGORA-1316: ... and its path and what it holds, whatever its mode. -/
+theorem liftE_ph_cases {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) {d : Dep}
+    (hd : d ∈ (S.liftE v E).path ++ (S.liftE v E).held) : (∃ d0 ∈ E.path ++ E.held, d = d0.ren S.ρ) ∨ d ∈ S.A := by
+  simp only [liftE, hrb, ↓reduceIte, List.mem_append] at hd
+  rcases hd with (h1 | h2) | (h3 | h4)
+  · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp h1; exact Or.inl ⟨d0, List.mem_append_left _ hd0, rfl⟩
+  · exact Or.inr (S.liftDeps_sub E (List.mem_append_left _ h2))
+  · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp h3; exact Or.inl ⟨d0, List.mem_append_right _ hd0, rfl⟩
+  · exact Or.inr (S.liftDeps_sub E (List.mem_append_right _ h4))
+
 theorem liftE_ty (v : Var) {E : Entry} (hrb : E.mode ≠ .rootb) : (S.liftE v E).ty = E.ty := by
   simp [liftE, hrb]
 

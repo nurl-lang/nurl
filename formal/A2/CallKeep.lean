@@ -103,7 +103,7 @@ theorem fin_key (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {Δ
         obtain ⟨E0, h0, hm0, ht0⟩ := hdt.2 v Ei hEi
         rw [sigOf_notGhost hng, sigCtx_of hvp] at h0; cases h0
         simp only [paramE, regionP_mode, regionP_ty] at hm0 ht0
-        obtain ⟨hat, hheld⟩ := h.inout_at hton hvp hEi hm0 (fun d hd => isOutRegion.of_nil hton (hEih d hd))
+        obtain ⟨hat, hheld⟩ := h.inout_at hvp hEi hm0 (fun d hd => isOutRegion.of_nil hton (hEih d hd))
         obtain ⟨Ea, hEa, hae⟩ := h.argE_eq hvl
         obtain ⟨_, h1, _, hok, hmv, _⟩ := h.arg v hvl
         rw [hEa] at h1; cases h1
@@ -629,14 +629,14 @@ theorem typedInK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base 
     · rcases hErh d0 hd with hr | hr
       · exact Or.inr (Nat.le_trans (Nat.le_of_lt hn) (isRegionIdx_ge hr))
       · exact Or.inl (hrholds _ hr).1
-  obtain ⟨hl', hm', ht', _, hh'⟩ := h.res_props hton hErl hErt hErm (fun d hd => isOutRegion.of_nil hton (hErp d hd))
+  obtain ⟨hl', hm', ht', _, hh'⟩ := h.res_props hErl hErt hErm (fun d hd => isOutRegion.of_nil hton (hErp d hd))
     (fun d hd => isOutRegion.of_nil hton (hErh d hd)) hEr0
   have hErdb : Er.dbind = false := (hΔf _ Er hEr).2
   have hrdb : (rrE fn.params base 0 (callPe Γ fn.params args)
       ((callS Γ F fn args base x (some (j, u', sv))).subE
         ((callS Γ F fn args base x (some (j, u', sv))).liftE fn.params.length Er))).dbind = false := by
     simp [rrE, RSetup.liftE, hErm, resMode_ne', hErdb]
-  have hres := h.res_at hton hEr hErm hErv
+  have hres := h.res_at hEr hErm hErv
   have hg := h.ghost_at hu hgΔ
   have hΔb : ∀ v E, Δa v = some E → E.dbind = true → E.mode.ownSlot = true →
       (E.ty ≠ .int ∨ E.mode = .rootb) → False := fun v E hv hd hos hn' => by
