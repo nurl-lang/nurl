@@ -699,6 +699,9 @@ $ `stdlib/core/slice.nu`
     // after the last; lm_L1 < 0: all of them, the whole forward
     i lm_L0
     i lm_L1
+    // the store of a layer-major prefill's residuals: slots the expert cache
+    // lends at its end for the pass, a chunk after another in the three
+    // blocks — or, from a cache too small for that, a buffer
     GkBuf lm_store
     // a context that grows (__lm_ctx_ensure): n_ctx positions the window,
     // ctx_cap of them the buffers hold now; each buffer's owner (ctxkind:
@@ -706,6 +709,9 @@ $ `stdlib/core/slice.nu`
     // bytes a position (ctxpb), or a pooled block's (ctxdiv positions)
     b ctx_grow
     i ctx_cap
+    // … the device failed while rows moved up in them: what they hold is
+    // no sequence's, until one starts from 0
+    b ctx_lost
     ( Vec i ) ctxkind
     ( Vec i ) ctxidx
     ( Vec i ) ctxpb
@@ -876,7 +882,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
-        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 } )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1295,57 +1301,217 @@ $ `stdlib/core/slice.nu`
 }
 
 // One projection's slots, `bytes` of them, as a buffer of its own (not the
-// arena's): a growing context gives the cache's memory back and takes it
-// again (__lm_ctx_ensure).
+// arena's).
 @ __lm_xc_vpool inout LlmImpl m i bytes → GkBuf {
     : GkBuf b ( gk_dbuf_new . m kit / + bytes 3 4 GK_F32 )
     ? ( gk_buf_ok b ) { = . m dev_bytes + . m dev_bytes * 4 ( gk_buf_len b ) } {}
     ^ b
 }
 
-// The expert cache's slots given back to the device: every expert off it,
-// its pools let go (their memory to the driver).
-@ __lm_xc_release inout LlmImpl m → v {
+// The expert cache's slots a … b − 1 emptied for somebody else: the experts
+// in them move into colder slots, on the device (xc_moves), and those that
+// lose theirs are copied out to RAM first, as for a load. F when the device
+// failed: the slots stay the cache's.
+@ __lm_xc_lend inout LlmImpl m i a i b → b {
     ( __lm_ram_join m )
-    : ~ i p 0
-    ~ < p ( vec_len [GkBuf] . . m xc pool ) {
-        = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len ( vec_at [GkBuf] . . m xc pool p ) )
-        = p + p 1
+    ( xc_next_pass . m xc )
+    ? & . . m xc batched ( gk_buf_ok . . m xc lastd ) {
+        : ( Vec i ) dl ( vec_zeroed [i] ( gk_buf_len . . m xc lastd ) )
+        ? ( gk_dbuf_download_i . m kit . . m xc lastd dl ) {} { ^ F }
+        ( xc_merge_last . m xc dl )
+    } {}
+    // (slots of one layout only: else the experts are loaded again)
+    : ( Vec i ) mv ? . . m xc batched ( xc_moves . m xc a b ) ( vec_new [i] )
+    : ( Vec i ) gone ( xc_gone . m xc a b mv )
+    : GkXfer out ( __lm_ram_start m gone ( vec_new [GkPinCopy] ) F )
+    ? ( __lm_ram_done m out ) {} { ^ F }
+    : ~ i j 0
+    ~ < j ( vec_len [i] mv ) {
+        : i s ( vec_at [i] mv j )
+        : i t ( vec_at [i] mv + j 1 )
+        : ~ b ok T
+        : ~ i p 0
+        ~ < p 3 {
+            : i sb ( vec_at [i] . . m xc stride p )
+            : GkBuf pool ( vec_at [GkBuf] . . m xc pool p )
+            = ok & ok ( gk_dbuf_copy . m kit ( gk_buf_view pool / * t sb 4 / sb 4 ) ( gk_buf_view pool / * s sb 4 / sb 4 ) )
+            : b _w ( vec_set [LkW] . . m xc slotw + * t 3 p ( __lm_w_at pool * t sb ( vec_at [i] . . m xc pgt p ) sb ) )
+            = p + p 1
+        }
+        ? ok {} {
+            // (part of one expert over another)
+            : ( Vec i ) tv ( vec_new [i] )
+            ( vec_push [i] tv t )
+            ( __lm_xc_drop m tv )
+            ^ F
+        }
+        ( xc_moved . m xc s t )
+        = j + j 2
     }
-    ( vec_clear [GkBuf] . . m xc pool )
-    ( vec_clear [LkW] . . m xc poolw )
-    ( vec_clear [LkW] . . m xc slotw )
-    ( gk_pool_release . m kit )
+    ( xc_lend . m xc a b )
+    : b ok ( __lm_xc_sync_at m )
+    ? ok {} { ( xc_return . m xc a b ) }
+    ^ ok
 }
 
-// The expert cache again, `slots` of it, nothing on it (types and strides
-// as before): F when the device will not hold them.
-@ __lm_xc_rebuild inout LlmImpl m i slots → b {
-    // (none fit: F, the count it had kept for a later try)
-    ? < slots 1 { ^ F } {}
-    : i nl . m n_layer
-    : i was . . m xc slots
-    ( xc_reset . m xc slots * nl . m n_expert )
+// Where the context's buffers lie in the slots lent to them, for `cap`
+// positions: buffer k at float off[k] of block pool[k], `slots` slots in
+// all. Which block a buffer is in, and their order in it, are the same for
+// every `cap`, so a buffer only ever moves up as the context grows.
+: LmCtxLay { ( Vec i ) pool ( Vec i ) off ( Vec i ) n i slots }
+
+// (each from a 256-byte line on: what a kernel may read in groups)
+@ __lm_line i nf → i { ^ * / + nf 63 64 64 }
+
+@ __lm_ctx_lay LlmImpl m i cap → LmCtxLay {
+    : ( Vec i ) pool ( vec_new [i] )
+    : ( Vec i ) off ( vec_new [i] )
+    : ( Vec i ) n ( vec_new [i] )
+    : ( Vec i ) used ( vec_zeroed [i] 3 )  // floats, for `cap`
+    : ( Vec i ) load ( vec_zeroed [i] 3 )  // bytes for 1024 positions
+    : ~ i k 0
+    ~ < k ( vec_len [i] . m ctxkind ) {
+        // (the block with the most slots left)
+        : ~ i p 0
+        : ~ i q 1
+        ~ < q 3 {
+            ? < * ( vec_at [i] load q ) ( vec_at [i] . . m xc stride p ) * ( vec_at [i] load p ) ( vec_at [i] . . m xc stride q ) { = p q } {}
+            = q + q 1
+        }
+        : i dv ( vec_at [i] . m ctxdiv k )
+        : i nf ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) dv cap )
+        ( vec_push [i] pool p )
+        ( vec_push [i] off ( vec_at [i] used p ) )
+        ( vec_push [i] n nf )
+        : b _u ( vec_set [i] used p + ( vec_at [i] used p ) ( __lm_line nf ) )
+        : b _l ( vec_set [i] load p + ( vec_at [i] load p ) / * 1024 ( vec_at [i] . m ctxpb k ) ? > dv 0 dv 1 )
+        = k + k 1
+    }
+    : ~ i slots 0
     : ~ i p 0
     ~ < p 3 {
         : i sb ( vec_at [i] . . m xc stride p )
-        : GkBuf blk ( __lm_xc_vpool m * slots sb )
-        ? ( gk_buf_ok blk ) {} {
-            ( __lm_xc_release m )
-            ( xc_reset . m xc was * nl . m n_expert )
-            ^ F
-        }
-        ( vec_push [LkW] . . m xc poolw ( __lm_w_at blk 0 ( vec_at [i] . . m xc pgt p ) * slots sb ) )
-        ( vec_push [GkBuf] . . m xc pool blk )
+        : i ns / + * 4 ( vec_at [i] used p ) - sb 1 sb
+        ? > ns slots { = slots ns } {}
         = p + p 1
     }
-    // batched: the device's per-slot last use from zero (made at load for
-    // its slots: a rebuild never has more, __lm_ctx_ensure)
-    ? & . . m xc batched ( gk_buf_ok . . m xc lastd ) {
-        ? > slots ( gk_buf_len . . m xc lastd ) { ^ F } {}
-        ? ( gk_dbuf_upload_i . m kit . . m xc lastd ( vec_zeroed [i] ( gk_buf_len . . m xc lastd ) ) ) {} { ^ F }
+    ^ @ LmCtxLay { pool off n slots }
+}
+
+// `n` floats of `buf` from o1 on moved to o2 ≥ o1 — by way of `by`, last
+// piece first, where the two overlap.
+@ __lm_move_up LlmImpl m GkBuf buf i o1 i o2 i n GkBuf by → b {
+    ? == o1 o2 { ^ T } {}
+    ? >= o2 + o1 n { ^ ( gk_dbuf_copy . m kit ( gk_buf_view buf o2 n ) ( gk_buf_view buf o1 n ) ) } {}
+    : i bn ( gk_buf_len by )
+    : ~ b ok T
+    : ~ i e n
+    ~ & ok > e 0 {
+        : i q ? < e bn e bn
+        = e - e q
+        = ok ( gk_dbuf_copy . m kit by ( gk_buf_view buf + o1 e q ) )
+        = ok & ok ( gk_dbuf_copy . m kit ( gk_buf_view buf + o2 e q ) ( gk_buf_view by 0 q ) )
+    }
+    ^ ok
+}
+
+// The context's buffers for `cap` positions in the expert cache's first
+// slots, their rows with them; F, everything as it was, when that leaves the
+// experts fewer slots than a step needs — or, not `tight`, than two layers
+// have experts — or the device fails; but for rows that were moving over one
+// another then: those are lost (ctx_lost).
+@ __lm_ctx_lend inout LlmImpl m i cap b tight → b {
+    : i h0 . . m xc head
+    : LmCtxLay to ( __lm_ctx_lay m cap )
+    // (two layers': a prompt's chunk replaces one's while it reads the
+    // next's; with fewer it goes in rounds)
+    : ~ i least * + LM_MTP_MAX 1 . m n_expert_used
+    ? & ! tight < least * 2 . m n_expert { = least * 2 . m n_expert } {}
+    ? < - - . . m xc slots . . m xc tail . to slots least { ^ F } {}
+    ? | == 0 ( vec_len [GkBuf] . . m xc pool ) == 0 ( vec_len [i] . m ctxkind ) { ^ F } {}
+    // (had before any row moves)
+    : GkBuf by ? > h0 0 ( gk_dbuf_new . m kit 4194304 GK_F32 ) ( gk_buf_none GK_F32 )
+    ? & > h0 0 ! ( gk_buf_ok by ) { ^ F } {}
+    : i h1 ? > . to slots h0 . to slots h0
+    ? > h1 h0 {
+        // (room in RAM for the experts these slots hold)
+        ( __lm_ram_size m * - . m n_layer . m first_dense . m n_expert - h1 h0 )
+        ? ( __lm_xc_lend m h0 h1 ) {} { ^ F }
     } {}
-    ^ ( __lm_xc_sync_at m )
+    : LmCtxLay was ( __lm_ctx_lay m . m ctx_cap )
+    : ~ b ok T
+    : ~ i k - ( vec_len [i] . to n ) 1
+    ~ & ok >= k 0 {
+        : GkBuf pool ( vec_at [GkBuf] . . m xc pool ( vec_at [i] . to pool k ) )
+        : GkBuf old ( __lm_ctx_get m k )
+        : i o2 ( vec_at [i] . to off k )
+        = ok ? > h0 0 ( __lm_move_up m pool ( vec_at [i] . was off k ) o2 ( gk_buf_len old ) by ) ( gk_dbuf_copy . m kit ( gk_buf_view pool o2 ( gk_buf_len old ) ) old )
+        = k - k 1
+    }
+    ? ok {} {
+        ( xc_return . m xc h0 h1 )
+        // (a snapshot's rows with them)
+        ? > h0 0 {
+            = . m ctx_lost T
+            = . m snap_pos -1
+        } {}
+        ^ F
+    }
+    = . . m xc head h1
+    = k 0
+    ~ < k ( vec_len [i] . to n ) {
+        // (buffers of their own go: the first time)
+        ? > h0 0 {} { = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len ( __lm_ctx_get m k ) ) }
+        ( __lm_ctx_put m k ( gk_buf_view ( vec_at [GkBuf] . . m xc pool ( vec_at [i] . to pool k ) ) ( vec_at [i] . to off k ) ( vec_at [i] . to n k ) ) )
+        = k + k 1
+    }
+    = . m ctx_cap cap
+    ^ T
+}
+
+// … or in buffers of their own, where the device has room for new and old
+// at once beside what is kept for everything else (a cache with few slots,
+// whose experts would not miss it).
+@ __lm_ctx_own inout LlmImpl m i cap → b {
+    : i free ( __lm_mem_free m )
+    : ~ i want 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] . m ctxkind ) {
+        = want + want * 4 ( __lm_ctx_floats ( vec_at [i] . m ctxpb k ) ( vec_at [i] . m ctxdiv k ) cap )
+        = k + k 1
+    }
+    ? > want - free ( __lm_xc_margin free ) { ^ F } {}
+    : ( Vec GkBuf ) nbs ( __lm_ctx_try m cap )
+    ? == ( vec_len [GkBuf] nbs ) ( vec_len [i] . m ctxkind ) {} { ^ F }
+    : b lent > . . m xc head 0
+    = k 0
+    ~ < k ( vec_len [GkBuf] nbs ) {
+        ? lent {} { = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len ( __lm_ctx_get m k ) ) }
+        ( __lm_ctx_put m k ( mem_dup ( vec_at [GkBuf] nbs k ) ) )
+        = k + k 1
+    }
+    ( xc_return . m xc 0 . . m xc head )
+    = . . m xc head 0
+    = . m ctx_cap cap
+    ^ T
+}
+
+// QSA's score buffers for `cap` positions (scratch: nothing to copy).
+@ __lm_qsa_fit inout LlmImpl m i cap → b {
+    ? & & . m q4 > . m qkp 0 ( gk_buf_ok . . m q4s qisc ) {} { ^ T }
+    : i nblk ( __lm_qsa_blocks_at m cap )
+    : i qold * 2 ( gk_buf_len . . m q4s qisc )
+    ? <= * 2 * LM_CHUNK nblk qold { ^ T } {}
+    : GkBuf qa ( __lm_qsa_buf m nblk )
+    : GkBuf qb ( __lm_qsa_buf m nblk )
+    ? & ( gk_buf_ok qa ) ( gk_buf_ok qb ) {} {
+        = . m dev_bytes - . m dev_bytes * 4 + ( gk_buf_len qa ) ( gk_buf_len qb )
+        ^ F
+    }
+    = . m dev_bytes - . m dev_bytes * 4 qold
+    = . . m q4s qisc qa
+    = . . m q4s qscr qb
+    ^ T
 }
 
 // The context's buffers for `cap` positions, each made anew with the rows
@@ -1380,112 +1546,36 @@ $ `stdlib/core/slice.nu`
     ( vec_clear [GkBuf] nbs )
 }
 
-// The expert cache's slots that fit in `free` bytes of the device (a tenth,
-// at least 512 MiB, kept back), no more than `want`.
-@ __lm_xc_fit inout LlmImpl m i free i want → i {
-    : i per + + ( vec_at [i] . . m xc stride 0 ) ( vec_at [i] . . m xc stride 1 ) ( vec_at [i] . . m xc stride 2 )
-    : i margin ? > / free 10 536870912 / free 10 536870912
-    : i fit ? & > per 0 > free margin / - free margin per 0
-    ^ ? < fit want fit want
-}
+// What a growing context leaves of `free` bytes of the device for
+// everything else: a tenth, at least 512 MiB.
+@ __lm_xc_margin i free → i { ^ ? > / free 10 536870912 / free 10 536870912 }
 
 // The context's buffers holding positions through `need` − 1: under a
 // growing context, ctx_cap doubled (up to n_ctx) when it is short, or — when
-// that does not fit — just `need`. The expert cache gives its memory up; the
-// buffers are made anew, larger, with their rows copied in, and take the old
-// ones' places only when all were made and the cache's fewest slots still
-// fit beside them; the cache then comes back in what is left (its experts
-// load again as steps ask for them). The kept plans go (they hold the old
-// addresses). F, the context as it was and the cache back, when even `need`
+// that does not fit, or leaves the experts little — just `need`. The buffers
+// grow into slots the expert cache lends, whose experts move into colder
+// ones: no expert that is used is loaded again for it. The kept plans go
+// (they hold the old addresses). F, the context as it was, when even `need`
 // positions do not fit.
 @ __lm_ctx_ensure inout LlmImpl m i need → b {
-    ? ! . m ctx_grow { ^ T } {}
-    // (a growth whose cache could not come back left it empty: try again)
-    ? & . . m xc on == 0 ( vec_len [GkBuf] . . m xc pool ) {
-        ? ( __lm_xc_rebuild m ( __lm_xc_fit m ( __lm_mem_free m ) . . m xc slots ) ) {} {
-            ( __lm_xc_release m )
-            ^ F
-        }
-    } {}
-    ? <= need . m ctx_cap { ^ T } {}
-    : ~ i cap ? > * . m ctx_cap 2 need * . m ctx_cap 2 need
-    ? > cap . m n_ctx { = cap . m n_ctx } {}
-    ? > need cap { ^ F } {}
+    ? | ! . m ctx_grow <= need . m ctx_cap { ^ T } {}
+    ? > need . m n_ctx { ^ F } {}
     : b _s ( gk_sync . m kit )
     ( vec_clear [LmPlan] . m plans )
-    : b xon . . m xc on
-    : i slots0 ? xon . . m xc slots 0
-    // the fewest slots a step needs — no more than it had (its slot tables
-    // were made for those at load)
-    : ~ i floor * + LM_MTP_MAX 1 . m n_expert_used
-    ? > floor slots0 { = floor slots0 } {}
-    ? xon { ( __lm_xc_release m ) } {}
+    : ~ i cap ? > * . m ctx_cap 2 need * . m ctx_cap 2 need
+    ? > cap . m n_ctx { = cap . m n_ctx } {}
     : ~ b grown F
     : ~ b more T
     ~ & more ! grown {
-        : ~ ( Vec GkBuf ) nbs ( __lm_ctx_try m cap )
-        ( gk_pool_release . m kit )
-        ? == ( vec_len [GkBuf] nbs ) ( vec_len [i] . m ctxkind ) {
-            : ~ i oldf 0
-            : ~ i k 0
-            ~ < k ( vec_len [GkBuf] nbs ) {
-                : GkBuf o ( __lm_ctx_get m k )
-                = oldf + oldf ( gk_buf_len o )
-                = k + k 1
-            }
-            // QSA's score buffers for the new positions (scratch: nothing
-            // to copy), made beside the others
-            : b qsa & & . m q4 > . m qkp 0 ( gk_buf_ok . . m q4s qisc )
-            : i qold ? qsa * 2 ( gk_buf_len . . m q4s qisc ) 0
-            : i nblk ? qsa ( __lm_qsa_blocks_at m cap ) 0
-            : GkBuf qa ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
-            : GkBuf qb ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
-            : b qok | ! qsa & ( gk_buf_ok qa ) ( gk_buf_ok qb )
-            // the old buffers go when the new ones take their places
-            ? & qok | ! xon >= ( __lm_xc_fit m ( __lm_mem_free_after m * 4 + oldf qold ) floor ) floor {
-                ? qsa {
-                    = . m dev_bytes - . m dev_bytes * 4 qold
-                    = . . m q4s qisc qa
-                    = . . m q4s qscr qb
-                } {}
-                = k 0
-                ~ < k ( vec_len [GkBuf] nbs ) {
-                    ( __lm_ctx_put m k ( mem_dup ( vec_at [GkBuf] nbs k ) ) )
-                    = k + k 1
-                }
-                = . m dev_bytes - . m dev_bytes * 4 oldf
-                = . m ctx_cap cap
-                = grown T
-            } { = . m dev_bytes - . m dev_bytes * 4 + ( gk_buf_len qa ) ( gk_buf_len qb ) }
-        } {}
-        ? grown {} { ( __lm_ctx_drop m nbs ) }
-        ? grown {} { ? > cap need { = cap need } { = more F } }
+        = grown & ( __lm_qsa_fit m cap ) | ( __lm_ctx_own m cap ) ( __lm_ctx_lend m cap <= cap need )
+        ? & ! grown > cap need { = cap need } { = more F }
     }
-    ( gk_pool_release . m kit )
-    // the cache in what is left — as many slots as before, or as fit
-    ? xon {
-        : i slots ( __lm_xc_fit m ( __lm_mem_free m ) slots0 )
-        : ~ b back & >= slots floor ( __lm_xc_rebuild m slots )
-        ? back {} {
-            // (part of it made: let that go, try the fewest)
-            ( __lm_xc_release m )
-            = back ( __lm_xc_rebuild m floor )
-        }
-        ? back {} {
-            ( __lm_xc_release m )
-            = . m alloc_failed T
-            ^ F
-        }
-    } {}
     ? & grown ( _lm_verbose ) {
         : String gm ( string_from `[nurllama] context grown to ` )
         ( string_push_int gm . m ctx_cap )
-        ( string_push_str gm ` positions` )
-        ? xon {
-            ( string_push_str gm `, ` )
-            ( string_push_int gm . . m xc slots )
-            ( string_push_str gm ` routed experts on the device` )
-        } {}
+        ( string_push_str gm ` positions, ` )
+        ( string_push_int gm ( xc_room . m xc ) )
+        ( string_push_str gm ` routed experts on the device` )
         ( nurl_eprintln ( string_data gm ) )
     } {}
     ^ grown
@@ -4277,7 +4367,7 @@ $ `stdlib/core/slice.nu`
 // model has none).
 @ llm_expert_slots Llm h → i {
     : ~ i r 0
-    ( __lm_with h \ inout LlmImpl m → v { = r ? . . m xc on . . m xc slots 0 } )
+    ( __lm_with h \ inout LlmImpl m → v { = r ? . . m xc on ( xc_room . m xc ) 0 } )
     ^ r
 }
 
@@ -4297,7 +4387,7 @@ $ `stdlib/core/slice.nu`
 
 @ llm_xc_stat Llm h → LmXcStat {
     : ~ LmXcStat r @ LmXcStat { 0 0 0 0 0 0 0 }
-    ( __lm_with h \ inout LlmImpl m → v { ? . . m xc on { = r @ LmXcStat { . . m xc slots . . m xc hits . . m xc loads . . . m xc ram ins . . . m xc ram outs . . m xc load_bytes . . m xc load_ns } } {} } )
+    ( __lm_with h \ inout LlmImpl m → v { ? . . m xc on { = r @ LmXcStat { ( xc_room . m xc ) . . m xc hits . . m xc loads . . . m xc ram ins . . . m xc ram outs . . m xc load_bytes . . m xc load_ns } } {} } )
     ^ r
 }
 
@@ -4637,16 +4727,6 @@ $ `stdlib/core/slice.nu`
     ^ ? < left fr left fr
 }
 
-// The same once `gone` more bytes are let go — under NURLLAMA_DEVICE_MIB not
-// clamped: a budget already overspent stays short (negative).
-@ __lm_mem_free_after inout LlmImpl m i gone → i {
-    : i fr + ( gk_mem_free . m kit ) gone
-    : i cap ( __lm_env_int `NURLLAMA_DEVICE_MIB` 0 )
-    ? == cap 0 { ^ fr } {}
-    : i left - * cap 1048576 - . m dev_bytes gone
-    ^ ? < left fr left fr
-}
-
 @ __lm_env_int s name i def → i {
     ?? ( env_get name ) {
         T v → {
@@ -4810,14 +4890,15 @@ $ `stdlib/core/slice.nu`
 }
 
 // What the routed experts may take of `free` bytes of the device: a tenth of
-// them stays, at least 512 MiB, and a vision tower's reserve
-// (llm_set_reserve: it goes on this device after the model). 0 free is a
+// them stays, at least 512 MiB (no more than that beside a context that
+// grows: what it or a prompt needs the cache lends), and a vision tower's
+// reserve (llm_set_reserve: it goes on this device after the model). 0 free is a
 // backend that cannot say how much it has (gpu_mem_free: wasm's CPU
 // backend): not "no room" but "do not second-guess the allocator", so every
 // expert goes up whole, as with any other weight.
-@ __lm_xp_budget i free → i {
+@ __lm_xp_budget i free b grow → i {
     ? <= free 0 { ^ 4611686018427387904 } {}
-    : i margin ? > / free 10 536870912 / free 10 536870912
+    : i margin ? | grow < / free 10 536870912 536870912 / free 10
     : i b - - free margin g_lm_reserve
     ^ ? < b 0 0 b
 }
@@ -4831,7 +4912,7 @@ $ `stdlib/core/slice.nu`
     ?? ( __lm_xc_shape m ) {
         T x → {
             ? | | == . x src XC_EXL3 > ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 ) 0 > ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 ) 0 { ^ T } {}
-            ^ > * all ( __lm_xc_per x ) ( __lm_xp_budget ( __lm_mem_free m ) )
+            ^ > * all ( __lm_xc_per x ) ( __lm_xp_budget ( __lm_mem_free m ) . m ctx_grow )
         }
         F _ → { ^ F }
     }
@@ -4855,7 +4936,7 @@ $ `stdlib/core/slice.nu`
     : i per ( __lm_xc_per x )
     : i all * nmoe ne
     : i free ( __lm_mem_free m )
-    : ~ i budget ( __lm_xp_budget free )
+    : ~ i budget ( __lm_xp_budget free . m ctx_grow )
     : i forced ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
     : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
     // (the expert cache is one device's: asked for beside a split the user
@@ -5152,7 +5233,7 @@ $ `stdlib/core/slice.nu`
         = p + p 1
     }
     ? < per 1 { ^ } {}
-    : i n ( __lm_ram_target m all per )
+    : i n ( __lm_ram_target m all per 0 )
     // (too few to keep a layer's loads clean: not worth its memory)
     ? < n * 2 ( __lm_ram_clean m ) { ^ } {}
     // (its memory comes in pieces of 64 MiB, or whole where that is less, no
@@ -5209,15 +5290,15 @@ $ `stdlib/core/slice.nu`
 @ __lm_ram_clean LlmImpl m → i { ^ + . m n_expert / . m n_expert 4 }
 
 // The places the level should have, of `per` bytes, for `all` experts and
-// the slots the device has now.
-@ __lm_ram_target LlmImpl m i all i per → i {
+// the slots the device has now less `lent`, about to go to something else.
+@ __lm_ram_target LlmImpl m i all i per i lent → i {
     : i avail ?? ( sys_mem_available ) { T x → x F → 0 }
     // (what it holds already is not in what is available)
     : ~ i room + ( vec_len [i] . . . m xc ram key ) / - avail ( __lm_ram_reserve ) per
     // (a size asked for is a bound, not a claim on memory others use)
     : i mib ( __lm_env_int0 `NURLLAMA_EXPERT_RAM` )
     ? & >= mib 0 < / * mib 1048576 per room { = room / * mib 1048576 per } {}
-    : i want ? >= room all all + - all . . m xc slots ( __lm_ram_clean m )
+    : i want ? >= room all all + - all - ( xc_room . m xc ) lent ( __lm_ram_clean m )
     : i n ? < want room want room
     ^ ? > n all all ? < n 0 0 n
 }
@@ -5266,11 +5347,12 @@ $ `stdlib/core/slice.nu`
 @ __lm_ram_tend inout LlmImpl m → v {
     : i all * - . m n_layer . m first_dense . m n_expert
     ? . . . m xc xd short { ( __lm_xd_setup m all ) } {}
-    ( __lm_ram_size m all )
+    ( __lm_ram_size m all 0 )
     ( __lm_xd_shed m / ( __lm_ram_reserve ) 2 )
 }
 
-@ __lm_ram_size inout LlmImpl m i all → v {
+// The second level sized again, `lent` of the device's slots about to go.
+@ __lm_ram_size inout LlmImpl m i all i lent → v {
     : i per . . . m xc ram per
     // (it has none yet: the machine had no memory to give when the model was
     // loaded, or the level is not for this model or not wanted)
@@ -5281,7 +5363,7 @@ $ `stdlib/core/slice.nu`
     : i low / ( __lm_ram_reserve ) 2
     : ~ i avail ?? ( sys_mem_available ) { T x → x F → low }
     ? >= avail low {
-        : i n ( __lm_ram_target m all per )
+        : i n ( __lm_ram_target m all per lent )
         : i g . . . m xc ram grain
         ? > n . . . m xc ram nmax { = . . . m xc ram nmax * / n g g } {}
         ( __lm_ram_fill m )
@@ -5316,36 +5398,33 @@ $ `stdlib/core/slice.nu`
 }
 
 // Before the slots of `ss` are loaded into: those whose expert has no copy
-// are copied out, as far as there are places for them (the most recently
-// used first), beside the uploads `ups`. Started only: `ups` are on the
-// device and the slots may be written once __lm_ram_done says T.
-@ __lm_ram_start inout LlmImpl m ( Vec i ) ss sink ( Vec GkPinCopy ) ups → GkXfer {
+// are copied out, as far as there are places worth giving them
+// (xc_ram_saves; `spare`: places nobody needs), beside the uploads `ups`.
+// Started only: `ups` are on the device and the slots may be written once
+// __lm_ram_done says T.
+@ __lm_ram_start inout LlmImpl m ( Vec i ) ss sink ( Vec GkPinCopy ) ups b spare → GkXfer {
     : ( Vec GkPinCopy ) dns ( vec_new [GkPinCopy] )
     ? > . . . m xc ram nmax 0 {
         : ( Vec i ) dirty ( vec_new [i] )
-        : ~ i old 0
         : ~ i j 0
         ~ < j ( vec_len [i] ss ) {
             : i s ( vec_at [i] ss j )
             : i k ( vec_at [i] . . m xc key s )
-            ? & >= k 0 == ( xc_ram_at . m xc k ) -1 {
-                ( vec_push [i] dirty s )
-                : i l ( vec_at [i] . . m xc last s )
-                ? | == old 0 < l old { = old l } {}
-            } {}
+            ? & >= k 0 == ( xc_ram_at . m xc k ) -1 { ( vec_push [i] dirty s ) } {}
             = j + j 1
         }
         : i nd ( vec_len [i] dirty )
         ? > nd 0 {
             : ~ b more T
             ~ & more < ( vec_len [i] . . . m xc ram free ) nd { = more ( __lm_ram_grow m ) }
-            : ( Vec i ) ps ( xc_ram_places . m xc nd old )
+            : ( Vec i ) sp ( xc_ram_saves . m xc dirty spare )
             = j 0
-            ~ & < j ( vec_len [i] ps ) < j nd {
-                : i s ( vec_at [i] dirty j )
-                ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) ( vec_at [i] ps j ) )
-                ( __lm_ram_pair m s ( vec_at [i] ps j ) dns )
-                = j + j 1
+            ~ < j ( vec_len [i] sp ) {
+                : i s ( vec_at [i] sp j )
+                : i p ( vec_at [i] sp + j 1 )
+                ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) p )
+                ( __lm_ram_pair m s p dns )
+                = j + j 2
             }
         } {}
     } {}
@@ -5359,6 +5438,21 @@ $ `stdlib/core/slice.nu`
         ( __lm_ram_join m )
     } {}
     ^ ok
+}
+
+// `n` experts of a layer-major prefill's layer L came to the device, and the
+// next layer will want about as many slots: what those hold is copied out
+// beside this layer's kernels (joined before slots are chosen again), not
+// between two layers with the device waiting.
+@ __lm_ram_ahead inout LlmImpl m i L i n → v {
+    ? | | == n 0 == . . . m xc ram nmax 0 >= + L 1 . m n_layer { ^ } {}
+    : ( Vec i ) sp ( xc_ahead . m xc n )
+    : ( Vec i ) vs ( vec_new [i] )
+    : ~ i j 0
+    ~ < j ( vec_len [i] sp ) { ( vec_push [i] vs ( vec_at [i] sp j ) ) = j + j 2 }
+    : GkXfer x ( __lm_ram_start m vs ( vec_new [GkPinCopy] ) T )
+    ? > ( vec_len [i] . . . m xc ram wbk ) 0 { ( vec_push [GkXfer] . . . m xc ram wb x ) } {}
+    ( xc_ahead_over . m xc sp )
 }
 
 // Experts `les` of layer L are on the device now, the last that will leave
@@ -5428,7 +5522,7 @@ $ `stdlib/core/slice.nu`
     }
     // (the disk reads while the bus is busy with the copies)
     ( __lm_xp_ask m L fe )
-    : GkXfer x0 ( __lm_ram_start m dirty now )
+    : GkXfer x0 ( __lm_ram_start m dirty now F )
     : ( Vec XcRead ) rd ( vec_new [XcRead] )
     ? > ( vec_len [PFile] . . . m xc xd files ) 0 { : i _j ( __lm_xd_more m L fe 0 ( vec_len [GpuPinned] . . . m xc xd buf ) rd ) } {}
     : ~ b ok ( __lm_ram_done m x0 )
@@ -5724,7 +5818,7 @@ $ `stdlib/core/slice.nu`
 // page cache, and a cache with room for them beside what they replace?
 @ __lm_xd_can LlmImpl m i L → b {
     ? | == ( vec_len [PFile] . . . m xc xd files ) 0 ! . . m xc batched { ^ F } {}
-    ^ & >= . . m xc slots * 2 . m n_expert > ( vec_len [GgufTensor] ( __lm_xp_q8 m L ) ) 0
+    ^ & >= ( xc_room . m xc ) * 2 . m n_expert > ( vec_len [GgufTensor] ( __lm_xp_q8 m L ) ) 0
 }
 
 // Batch `r` has been read: on its way (`up`, its copies `upx`) into slots
@@ -5740,7 +5834,7 @@ $ `stdlib/core/slice.nu`
         ( __lm_xc_drop m ss )
         ^
     }
-    : GkXfer x ( __lm_ram_start m ss ups )
+    : GkXfer x ( __lm_ram_start m ss ups F )
     : ~ i j 0
     ~ < j n { ( xc_vacate . m xc ( vec_at [i] ss j ) ) = j + j 1 }
     ( vec_push [XcLand] up @ XcLand { . r L ( mem_dup . r es ) ss rp } )
@@ -5775,7 +5869,6 @@ $ `stdlib/core/slice.nu`
 // to the caller's own load.)
 @ __lm_xd_want inout LlmImpl m i L ( Vec i ) state → v {
     ? ( __lm_xd_can m L ) {} { ^ }
-    ( __lm_ram_join m )
     : i t0 ( monotonic_ns )
     : ( Vec i ) want ( vec_new [i] )
     : ~ i e 0
@@ -5788,6 +5881,8 @@ $ `stdlib/core/slice.nu`
         = e + e 1
     }
     : i n ( vec_len [i] want )
+    ? == n 0 { ^ } {}
+    ( __lm_ram_join m )
     : i ld0 . . m xc loads
     : i nb ( vec_len [GpuPinned] . . . m xc xd buf )
     : ( Vec XcRead ) rd ( vec_new [XcRead] )
@@ -6093,7 +6188,7 @@ $ `stdlib/core/slice.nu`
         // a decode step replayed as graphs: the slots mapped on the device
         // (as many slots as the step has assignments at least: a step's
         // experts all on the device at once; fewer go in rounds, below)
-        ? & & & ( lk_prm_active ) ( gk_buf_ok . . m xc atd ) <= count + LM_MTP_MAX 1 >= . . m xc slots * count . m n_expert_used { ^ ( __lm_moe_drs m p L count dst ) } {}
+        ? & & & ( lk_prm_active ) ( gk_buf_ok . . m xc atd ) <= count + LM_MTP_MAX 1 >= ( xc_room . m xc ) * count . m n_expert_used { ^ ( __lm_moe_drs m p L count dst ) } {}
         // the device router writes the assignment table; the host reads its
         // experts, puts them in slots — in rounds when they are more than
         // the slots — and points the table at the slots. An assignment not
@@ -6108,16 +6203,19 @@ $ `stdlib/core/slice.nu`
         // (its slot in `slot`), 3 done
         : ( Vec i ) state ( vec_zeroed [i] . m n_expert )
         : ( Vec i ) slot ( vec_zeroed [i] . m n_expert )
+        : ( Vec i ) picks ( vec_zeroed [i] . m n_expert )
         : ~ i left 0
         : ~ i a 0
         ~ < a nasn {
             : i e ( vec_at [i] ids a )
+            : b _p ( vec_set [i] picks e + ( vec_at [i] picks e ) 1 )
             ? == ( vec_at [i] state e ) 0 {
                 : b _a ( vec_set [i] state e 1 )
                 = left + left 1
             } {}
             = a + a 1
         }
+        ( xc_count . m xc L picks count )
         ? >= . m lm_L1 0 { ( __lm_xd_want m L state ) } {}
         // a prefill chunk: every wanted expert into a slot (one round: the
         // slots outnumber a layer's experts), then each expert's rows one
@@ -6142,8 +6240,8 @@ $ `stdlib/core/slice.nu`
                 ? & == ( vec_at [i] state e ) 1 < ( vec_at [i] esl e ) 0 { ( vec_push [i] les e ) } {}
                 = e + e 1
             }
-            // (the last step's copies out: over long since)
-            ( __lm_ram_join m )
+            // (the copies out under way are of the slots to take now)
+            ? > ( vec_len [i] les ) 0 { ( __lm_ram_join m ) } {}
             : ( Vec i ) lss ( __lm_xc_victims m ( vec_len [i] les ) )
             = all == ( vec_len [i] lss ) ( vec_len [i] les )
             ? all {
@@ -6160,6 +6258,7 @@ $ `stdlib/core/slice.nu`
                         ( xc_bind . m xc ( vec_at [i] lss bj ) + * L . m n_expert ( vec_at [i] les bj ) )
                         = bj + bj 1
                     }
+                    ? >= . . m xc done 0 { ( __lm_ram_ahead m L ( vec_len [i] les ) ) } {}
                 } {
                     ( __lm_xc_drop m lss )
                     = ok F
@@ -8125,6 +8224,14 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
+// Would an evaluation from pos0 on read rows a failed growth lost
+// (ctx_lost: until one from 0 is through)? It fails then.
+@ __lm_rows_lost LlmImpl m i pos0 → b {
+    ? & . m ctx_lost > pos0 0 {} { ^ F }
+    ( __lm_fail `nurllama: the device failed while the context grew, and what it had read was lost — start again` )
+    ^ T
+}
+
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
     : i ne . m n_embd
@@ -8138,10 +8245,11 @@ $ `stdlib/core/slice.nu`
         ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` )
         ^
     }
+    ? & ! lpart ( __lm_rows_lost m pos0 ) { ^ } {}
     // (a layer-major prefill's store outlives it only between its passes —
     // its tails and its MTP block's rows: one that failed part way left it,
     // and any other evaluation of the main model lets it go)
-    ? & & ! lpart < logits_mode 13 ( gk_buf_ok . m lm_store ) { = . m lm_store ( gk_buf_none GK_F32 ) } {}
+    ? & & ! lpart < logits_mode 13 ( __lm_store_on m ) { ( __lm_store_drop m ) } {}
 
     // qwen35's DeltaNet states hold every position seen so far, and nothing
     // can take one back out: a sequence starts at 0 (the states reset — a
@@ -8400,6 +8508,8 @@ $ `stdlib/core/slice.nu`
         ^
     } {}
 
+    ? & & == pos0 0 ! lpart < logits_mode 13 { = . m ctx_lost F } {}
+
     // what the mode asks back: the logits (one row or the window), or the
     // window's argmax ids and confidences — count·2 small values instead
     // of count·vocab
@@ -8582,15 +8692,95 @@ $ `stdlib/core/slice.nu`
 // order, so the result is the chunk-major prefill's. The output, and the
 // MTP block's rows when it drafts, follow a chunk at a time.
 
-// The positions a layer-major prefill takes at once: what the store for
-// them leaves of the device's free memory (a quarter of it at most), in
-// whole chunks — 0 when not even two chunks fit (chunk-major then).
+// Slots a store of `nc` chunks takes: the chunks go round the three blocks,
+// each block's from a line on.
+@ __lm_store_slots LlmImpl m i nc → i {
+    : i cb * * 4 LM_CHUNK . m xw
+    : ~ i r 0
+    : ~ i p 0
+    ~ < p 3 {
+        : i sb ( vec_at [i] . . m xc stride p )
+        : i ns / + + * cb / + nc 2 3 256 - sb 1 sb
+        ? > ns r { = r ns } {}
+        = p + p 1
+    }
+    ^ r
+}
+
+// The most slots a pass may borrow: half of those the experts have, and a
+// layer's experts twice over left (one layer's are read while the last
+// one's are replaced).
+@ __lm_store_most LlmImpl m → i {
+    : i room ( xc_room . m xc )
+    : i a / room 2
+    : i b - room * 2 . m n_expert
+    ^ ? < a b a b
+}
+
+// The positions a layer-major prefill takes at once, in whole chunks: all
+// of them when the expert cache can lend their store (each pass more reads
+// every layer's experts again), else as many as it can, or as a quarter of
+// the device's free memory holds — 0 when not even two chunks fit
+// (chunk-major then).
 @ __lm_lm_cap inout LlmImpl m i count → i {
-    : i per * . m xw 4
-    : i room / ( __lm_mem_free m ) 4
-    : i n * / / room per LM_CHUNK LM_CHUNK
-    ? < n * 2 LM_CHUNK { ^ 0 } {}
-    ^ ? < count n count n
+    : i most ( __lm_store_most m )
+    : ~ i nc / + count - LM_CHUNK 1 LM_CHUNK
+    ? > ( __lm_store_slots m nc ) most {
+        // (the largest number that fits: slots only grow with it)
+        : ~ i lo 0
+        : ~ i hi nc
+        ~ > - hi lo 1 {
+            : i mid / + lo hi 2
+            ? > ( __lm_store_slots m mid ) most { = hi mid } { = lo mid }
+        }
+        = nc lo
+    } {}
+    : i own ( __lm_store_own m )
+    ? > own nc { = nc own } {}
+    ? < nc 2 { ^ 0 } {}
+    ^ ? < count * nc LM_CHUNK count * nc LM_CHUNK
+}
+
+// The chunks a buffer of the device's own holds: a quarter of what is free.
+@ __lm_store_own inout LlmImpl m → i { ^ / / ( __lm_mem_free m ) 4 * * 4 LM_CHUNK . m xw }
+
+// The store for `count` positions; F when the device failed.
+@ __lm_store_take inout LlmImpl m i count → b {
+    ( __lm_store_drop m )
+    : i nc / + count - LM_CHUNK 1 LM_CHUNK
+    : i r ( __lm_store_slots m nc )
+    ? <= r ( __lm_store_most m ) {
+        : i n . . m xc slots
+        // (what they hold goes to RAM: the level has the room for it, or a
+        // later prompt's will)
+        ( __lm_ram_size m * - . m n_layer . m first_dense . m n_expert r )
+        ? ( __lm_xc_lend m - n r n ) {} { ^ F }
+        = . . m xc tail r
+        ^ T
+    } {}
+    = . m lm_store ( gk_dbuf_new . m kit * * nc LM_CHUNK . m xw GK_F32 )
+    ^ ( gk_buf_ok . m lm_store )
+}
+
+@ __lm_store_on LlmImpl m → b { ^ | > . . m xc tail 0 ( gk_buf_ok . m lm_store ) }
+
+@ __lm_store_drop inout LlmImpl m → v {
+    ? > . . m xc tail 0 {
+        ( xc_return . m xc - . . m xc slots . . m xc tail . . m xc slots )
+        = . . m xc tail 0
+    } {}
+    ? ( gk_buf_ok . m lm_store ) { = . m lm_store ( gk_buf_none GK_F32 ) } {}
+}
+
+// The rows of the store's positions c … c + n − 1 (of one chunk).
+@ __lm_store_at LlmImpl m i c i n → GkBuf {
+    : i xw . m xw
+    ? ( gk_buf_ok . m lm_store ) { ^ ( gk_buf_view . m lm_store * c xw * n xw ) } {}
+    : i ci / c LM_CHUNK
+    : i p % ci 3
+    : i sb ( vec_at [i] . . m xc stride p )
+    : i base ( __lm_line / + * - . . m xc slots . . m xc tail sb 3 4 )
+    ^ ( gk_buf_view ( vec_at [GkBuf] . . m xc pool p ) + base * * / ci 3 LM_CHUNK xw * n xw )
 }
 
 // Does a prefill of `count` positions go layer-major?
@@ -8606,8 +8796,8 @@ $ `stdlib/core/slice.nu`
 // (layer, chunk), each chunk's residual left in the store. F on a failure.
 @ __lm_lm_layers inout LlmImpl m ( Vec i ) ids i first i count i pos0 → b {
     : i xw . m xw
-    = . m lm_store ( gk_dbuf_new . m kit * count xw GK_F32 )
-    ? ( gk_buf_ok . m lm_store ) {} { ^ F }
+    ? ( __lm_rows_lost m pos0 ) { ^ F } {}
+    ? ( __lm_store_take m count ) {} { ^ F }
     // the recurrent states: once for the range, as an evaluation of it all
     ? . m hybrid {
         ? == pos0 0 {
@@ -8649,7 +8839,7 @@ $ `stdlib/core/slice.nu`
         ~ & ok < c count {
             : i n ? < - count c LM_CHUNK - count c LM_CHUNK
             : GkBuf xv ( gk_buf_view . m xd 0 * n xw )
-            : GkBuf sv ( gk_buf_view . m lm_store * c xw * n xw )
+            : GkBuf sv ( __lm_store_at m c n )
             ? > L 0 { = ok & ok ( gk_dbuf_copy . m kit xv sv ) } {}
             = . m lm_L0 L
             = . m lm_L1 + L 1
@@ -8665,8 +8855,12 @@ $ `stdlib/core/slice.nu`
     = . m ple_rd ( ple_reader0 )
     = . m lm_L0 0
     = . m lm_L1 -1
-    = . . m xc done -1
-    ? . m hybrid { = . m ssm_pos ? ok + pos0 count -1 } {}
+    ( __lm_ram_join m )
+    ( xc_pass_over . m xc )
+    // (stopped, the states are of different positions: none)
+    : b whole & ok == L . m n_layer
+    ? . m hybrid { = . m ssm_pos ? whole + pos0 count -1 } {}
+    ? & whole == pos0 0 { = . m ctx_lost F } {}
     ( llm_stage_at + sbase count 0 0 )
     ^ ok
 }
@@ -8675,7 +8869,7 @@ $ `stdlib/core/slice.nu`
 // store): the logits (mode), the MTP block's rows.
 @ __lm_lm_tail inout LlmImpl m ( Vec i ) ids i first i n i pos0 i c i mode → v {
     : i xw . m xw
-    ? ( gk_dbuf_copy . m kit ( gk_buf_view . m xd 0 * n xw ) ( gk_buf_view . m lm_store * c xw * n xw ) ) {} {
+    ? ( gk_dbuf_copy . m kit ( gk_buf_view . m xd 0 * n xw ) ( __lm_store_at m c n ) ) {} {
         ( __lm_fail `nurllama: the device failed in a layer-major prefill` )
         ^
     }
@@ -8683,6 +8877,41 @@ $ `stdlib/core/slice.nu`
     = . m lm_L1 -1
     ( __lm_eval_core m ids first n pos0 0 T mode )
     = . m lm_L0 0
+}
+
+// Experts brought from RAM in one go (__lm_xc_refill).
+: i LM_REFILL 64
+
+// The slots a prompt's store gave back are empty: experts the prompt used
+// come to them from RAM, in batches, before the decode asks for them one by
+// one with its kernels waiting.
+@ __lm_xc_refill inout LlmImpl m → v {
+    ? == . . . m xc ram nmax 0 { ^ } {}
+    ( __lm_ram_join m )
+    : ( Vec i ) es ( vec_new [i] )
+    : ~ i s 0
+    ~ < s . . m xc slots {
+        ? & < ( vec_at [i] . . m xc key s ) 0 != ( vec_at [i] . . m xc pin s ) XC_LENT { ( vec_push [i] es s ) } {}
+        = s + s 1
+    }
+    : ( Vec i ) ks ( xc_absent . m xc ( vec_len [i] es ) )
+    : i n ( vec_len [i] ks )
+    : ~ b ok T
+    : ~ i j 0
+    ~ & ok < j n {
+        : i e ? < + j LM_REFILL n + j LM_REFILL n
+        : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+        : ~ i a j
+        ~ < a e {
+            ( __lm_ram_pair m ( vec_at [i] es a ) ( xc_ram_at . m xc ( vec_at [i] ks a ) ) ups )
+            = a + a 1
+        }
+        : GkXfer x ( gk_xfer . m kit ups ( vec_new [GkPinCopy] ) )
+        = ok ( gk_xfer_wait x )
+        = a j
+        ~ & ok < a e { ( xc_bring . m xc ( vec_at [i] es a ) ( vec_at [i] ks a ) ) = a + a 1 }
+        = j e
+    }
 }
 
 // ids[first .. first+count) at pos0…, layer-major (the store's worth of
@@ -8694,9 +8923,8 @@ $ `stdlib/core/slice.nu`
     : ~ i ld0 0
     : ~ b roomy T
     ( __lm_with h \ inout LlmImpl m → v {
-        // (a growing context grows for the whole prompt now, while the
-        // expert cache is about to be read anew anyway — not part way
-        // through, where it would be emptied and loaded again)
+        // (a growing context grows for the whole prompt now, not a step at a
+        // time part way through)
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
         = cap ( __lm_lm_cap m count )
         = ld0 . . m xc loads
@@ -8713,17 +8941,17 @@ $ `stdlib/core/slice.nu`
         ( __lm_with h \ inout LlmImpl m → v {
             = ok ( __lm_lm_layers m ids + first off take + pos0 off )
             // (released here: a failure is raised when this checkout ends)
-            ? ok {} { = . m lm_store ( gk_buf_none GK_F32 ) }
+            ? ok {} { ( __lm_store_drop m ) }
         } )
         // (asked to stop: the rest unread, the store let go)
         ? & ok ( llm_aborted ) {
             ? ( _lm_verbose ) { ( nurl_eprintln `[nurllama] layer-major prefill: stopped` ) } {}
-            ( __lm_with h \ inout LlmImpl m → v { = . m lm_store ( gk_buf_none GK_F32 ) } )
+            ( __lm_with h \ inout LlmImpl m → v { ( __lm_store_drop m ) } )
             ^ T
         } {}
         ? ok {} {
             ( __lm_with h \ inout LlmImpl m → v {
-                = . m lm_store ( gk_buf_none GK_F32 )
+                ( __lm_store_drop m )
                 ( __lm_fail `nurllama: the device failed in a layer-major prefill` )
             } )
             ^ T
@@ -8735,15 +8963,16 @@ $ `stdlib/core/slice.nu`
             ? | fill last {
                 ( __lm_with h \ inout LlmImpl m → v {
                     ( __lm_lm_tail m ids + + first off c n + + pos0 off c c ? last 1 0 )
-                    ? ( __lm_failing ) { = . m lm_store ( gk_buf_none GK_F32 ) } {}
+                    ? ( __lm_failing ) { ( __lm_store_drop m ) } {}
                 } )
             } {}
             ? fill { ( __lm_mtp_prefill h ids + + first off c n + + pos0 off c ) } {}
             = c + c n
         }
-        ( __lm_with h \ inout LlmImpl m → v { = . m lm_store ( gk_buf_none GK_F32 ) } )
+        ( __lm_with h \ inout LlmImpl m → v { ( __lm_store_drop m ) } )
         = off + off take
     }
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_xc_refill m ) } )
     ? ( _lm_verbose ) {
         : ~ i ld1 0
         ( __lm_with h \ inout LlmImpl m → v { = ld1 . . m xc loads } )
@@ -8863,10 +9092,11 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_snap_save inout LlmImpl m → i {
-    // (a pending rollback first; a failed one publishes no snapshot)
+    // (a pending rollback first; a failed one publishes no snapshot, nor
+    // does a sequence whose rows a failed growth lost)
     : b sin_ok ( __lm_sin_apply m )
     : ~ i r -1
-    ? & sin_ok . m hybrid {
+    ? & & sin_ok . m hybrid ! . m ctx_lost {
         // (no snapshot while it is being written: one that fails or
         // panics part way leaves none, not the last one half replaced)
         = . m snap_pos -1

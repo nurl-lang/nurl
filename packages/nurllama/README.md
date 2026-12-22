@@ -338,10 +338,10 @@ nurllama reads them from the file rather than guessing:
   The file's MTP block is a full-attention layer with that MoE, and
   drafts one token a step. Tokenizer, chat template and vision projector
   are qwen35's. Qwen3.6-35B-A3B at Q6_K (28.5 GB) does not fit an RTX
-  4090: its routed experts go through the expert cache (below), 7409 of
-  10240 resident (21.1 GB of device memory in all), and it decodes at ~14
-  tok/s, ~26 with the MTP drafts (0.93 kept a step), and prefills 512
-  tokens at ~830 tok/s. It gives llama.cpp's greedy text and top-5 on the
+  4090: its routed experts go through the expert cache (below), 8400 of
+  10240 resident under `--ctx max`, and over HTTP it answers a 2000-token
+  prompt at ~140 tok/s, ~180 with the MTP drafts (0.9 kept a step), the
+  first token after 2.4 s. It gives llama.cpp's greedy text and top-5 on the
   same file; a split over a second card does not help (a split keeps each
   device's experts whole, and the GTX 970 beside it holds too few).
 
@@ -361,9 +361,10 @@ nurllama reads them from the file rather than guessing:
   - The FFN is a softmax-routed MoE (256 experts, 8 a token, renormalised)
     with a sigmoid-gated shared expert.
   - Layer 1 adds **per-layer embeddings**: an n-gram hash of the recent
-    tokens picks rows of a 14 GB table that stays in host memory (only the
-    rows a chunk needs go up); they gate a value into every stream, and a
-    dilated convolution over the recent history adds local context.
+    tokens picks rows of a table (14 GB at Q4_K_M, 21 GB at Q8_0) that stays
+    in the file: a thread reads a prompt's rows ahead of it, page by page,
+    and the device dequantises them. They gate a value into every stream,
+    and a dilated convolution over the recent history adds local context.
   The tokenizer split is Qwen3.5's. On an RTX 4090 with the last layer on
   a GTX 970 (the Q4_K_M needs both cards' memory) it prefills at ~2370
   tok/s and decodes at ~130 tok/s, ~170 with the drafts of its
@@ -537,8 +538,18 @@ experts go through a queue: the next batches are read while one is on its way
 to the device.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
 experts on the device — answers 2000- and 16 000-token prompts it has not
-seen at 60–70 tok/s over HTTP once warm; `nurllama bench`, whose tokens
-repeat, reads 2190 tok/s of prefill at 2048 tokens and 90 of decode.
+seen at 75–85 tok/s over HTTP once warm:
+
+| prompt | time to first token | decode, tok/s | … with drafts |
+|---|---|---|---|
+| 2000 tokens | 2.0 s | 82 | 99 |
+| 16 000 | 7.8 s | 79 | 91 |
+| 64 000 | 27 s | 76 | 91 |
+| 128 000 | 53 s | 70 | |
+| follow-up question, short | 0.25 s | 86 | |
+
+`nurllama bench`, whose tokens repeat, reads 3300 tok/s of prefill at 2048
+tokens and 91 of decode.
 
 The cache takes what is free once the rest is up (less a margin) — the
 context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s
@@ -548,13 +559,18 @@ experts, whole, would leave less than 4096 positions gets a **context
 that grows**: on CUDA (f16 or quantised KV rows) its window is the
 model's own — Qwen4-35B-A3B's 1 048 576 positions — its buffers holding
 the first 4096 at first, and the cache gets the rest; a longer sequence
-doubles them, made anew with their rows copied in, the expert cache giving
-its memory for them and coming back in what is left (a prompt grows them
-before its prefill, while the cache is read anew anyway, with room for
-2048 positions of reply). Elsewhere the
+doubles them, made anew with their rows copied in. The expert cache **lends
+its slots**: a growth takes as many from one end as the new buffers need,
+their experts copied to RAM first where it has room, and the rest of the
+cache stays as it was; a prompt takes slots from the other end for its
+chunks' residuals, and they come back when it is over (a prompt grows the
+context before its prefill, with room for 2048 positions of reply). So the
+large window costs nothing until it is used: a short conversation has no
+fewer experts on the device than under a small `--ctx`. Elsewhere the
 context is reserved first, 32768 positions (or the model's own, if
 smaller), and the cache gets the rest; where that leaves too few slots,
-the context gives, down to 4096, and below that the load is refused. `nurllama serve` logs the split, for example `context 32768, experts
+the context gives, down to 4096, and below that the load is refused.
+`nurllama serve` logs the split, for example `context 32768, experts
 7375/10240 on the device` for a 35B-A3B Q6_K on a 24 GB card. A cache
 size set by hand keeps it: the context is then what is left beside it.
 `NURLLAMA_EXPERT_CACHE` (MiB) or `NURLLAMA_EXPERT_SLOTS` (experts) sets it,
@@ -636,7 +652,10 @@ A step drafts `NURLLAMA_DRAFT` tokens (`--draft N` for `run` and `spec`;
 verification batch of Qwen4-35B-A3B reads every position's own experts,
 so 4 positions cost ~2.1 single steps, and on an RTX 4090 one draft a step
 (~0.85 of them kept, greedy) gives ~170 tok/s against ~130 without, where
-three give no gain.
+three give no gain. With its experts streamed (Q8_0 on that card alone) a
+draft a step gives 99 tok/s against 82 after a 2000-token prompt and 91
+against 76 after a 64 000-token one, in a less even flow: the slowest
+hundredth of the tokens takes 35 ms instead of 23.
 
 ### Images: a vision projector beside the model
 
@@ -666,14 +685,15 @@ which is what `tests/vision_test.sh` compares with HF transformers.
 ## Against llama.cpp, ollama and vLLM
 
 Qwen4-35B-A3B Q8_0 (nokeepai/Qwen4-35B-A3B-Unbound-GGUF, 60 GB in two
-files) on one RTX 4090 (24 GB) with 31 GB of RAM and an i7-5930K, measured
-2026-12-18. The model is larger than the device: nurllama streams its routed
-experts through the expert cache.
+files) on one RTX 4090 (24 GB) with 31 GB of RAM and an i7-5930K; nurllama
+measured 2026-12-22, the others 2026-12-18. The model is larger than the
+device: nurllama streams its routed experts through the expert cache.
 
 | engine | context | pp2048 tok/s | tg128 tok/s | peak RSS |
 |---|---|---|---|---|
-| nurllama 0.41 (`--ctx max`) | 1 048 576 | 1290–1310 | 65 | ~3.8 GB |
-| nurllama 0.41 | 2184 | 1120–1170 | 65 | ~3.8 GB |
+| nurllama 0.45.4 (`--ctx max`) | 1 048 576 | 3180–3380 | 90–94 | ~17 GB |
+| nurllama 0.45.4 | 2184 | 2420–2460 | 88–93 | ~19 GB |
+| nurllama 0.45.4, no RAM level (`NURLLAMA_EXPERT_RAM=0`) | 1 048 576 | 1790–1880 | 88–93 | 0.9 GB |
 | llama.cpp (master, `-ncmoe 20 -ub 2048`, its best) | 2048 | 466–621 | 26–30 | 13–19 GB |
 | ollama 0.40.23 | 2048 | 118–273 | 24–27 | 20.2 GB (with its llama-server) |
 | vLLM 0.36 nightly | — | does not run | — | — |
@@ -684,8 +704,13 @@ loaded on this machine: NVFP4 (47 GB) with 26 GB of CPU offload took the
 whole machine's memory, and AWQ W4A16 (36 GB) with 14–16 GB of offload was
 killed for memory inside a 24 GB and then a 27 GB cgroup while it built the
 per-layer embedding tables in host memory. nurllama runs the larger Q8_0
-file with its weights mapped and only ~180 MB of its own memory beside the
-model's pages.
+file. Nearly all the memory it takes is the experts' level in RAM, sized to
+what the machine has to spare. Every prompt looks at that again, and gives
+memory back when other programs have come to need it; an idle server keeps
+what it has.
+The bench decodes the same tokens over, so its decode column does not show
+what that level is for: on text the server has not seen, an expert comes
+from RAM instead of the disk, which doubled decode when it came (0.44.0).
 
 ## Configuration
 
