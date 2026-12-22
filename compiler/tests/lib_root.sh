@@ -228,28 +228,46 @@ if [ "$(uname -s)" = Linux ] && command -v "${CC:-cc}" > /dev/null; then
     mkdir -p "$R/compiler" "$R/a:compiler/compiler"
     ln -s "$ROOT/stdlib" "$R/stdlib"
     ln -s "$ROOT/stdlib" "$R/a:compiler/stdlib"
-    printf '#include <stddef.h>\nchar *realpath(const char *p, char *r) { (void)p; (void)r; return NULL; }\n' > "$R/norp.c"
-    "${CC:-cc}" -shared -fPIC -o "$R/norp.so" "$R/norp.c"
+    # (It leaves a file behind: a preload that did not happen is seen.)
+    cat > "$R/norp.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+char *realpath(const char *p, char *r) {
+    (void)p; (void)r;
+    FILE *f = fopen(getenv("NORP_ASKED"), "w");
+    if (f) fclose(f);
+    return NULL;
+}
+EOF
     printf '@ parse_type i a → s { ^ `text` }\n@ main → i {\n    : ~ s x ( parse_type 1 )\n    = x ( parse_type 2 )\n    ( nurl_print x )\n    ^ 0\n}\n' > "$R/prog.nu"
-    # nr <root> <file>: its IR, realpath answering nothing.
-    nr() { (cd "$R" && NURL_STDLIB="$1" LD_PRELOAD="$R/norp.so" "$NURLC" "$2") 2> /dev/null; }
-    nr "" prog.nu > "$WORK/nr.ll"
-    # The control: at the compiler's own path the same text is its source.
+    # nr <root> <file> <out>: compiled, and realpath was asked and answered nothing.
+    nr() {
+        rm -f "$R/asked"
+        (cd "$R" && NURL_STDLIB="$1" NORP_ASKED="$R/asked" LD_PRELOAD="$R/norp.so" "$NURLC" "$2") > "$WORK/$3.ll" 2> "$WORK/$3.err" \
+            && [ -s "$WORK/$3.ll" ] && [ -e "$R/asked" ]
+    }
     cp "$R/prog.nu" "$R/compiler/nurlc.nu"
-    if [ -s "$WORK/nr.ll" ] && ! nr "" compiler/nurlc.nu | cmp -s - "$WORK/nr.ll"; then
-        ok "no realpath: compiler/nurlc.nu is the compiler's own source"
+    if ! "${CC:-cc}" -shared -fPIC -o "$R/norp.so" "$R/norp.c"; then
+        bad "no realpath: the library that takes it away" "does not build"
+    elif ! nr "" prog.nu nr; then
+        bad "no realpath: a program compiles" "$(head -1 "$WORK/nr.err")"
     else
-        bad "no realpath: compiler/nurlc.nu is the compiler's own source" "the control does not differ"
-    fi
-    for f in compiler/NURLC.nu 'compiler\nurlc.nu' 'a:compiler/compiler/NURLC.nu' 'a:compiler\compiler\nurlc.nu'; do
-        case "$f" in a:*) lib=a:compiler ;; *) lib= ;; esac
-        cp "$R/prog.nu" "$R/$f"
-        if nr "$lib" "$f" | cmp -s - "$WORK/nr.ll"; then
-            ok "no realpath: $f is a program's"
+        # The control: at the compiler's own path the same text is its source.
+        if nr "" compiler/nurlc.nu ctl && ! cmp -s "$WORK/ctl.ll" "$WORK/nr.ll"; then
+            ok "no realpath: compiler/nurlc.nu is the compiler's own source"
         else
-            bad "no realpath: $f is a program's" "compiled as the compiler's own source"
+            bad "no realpath: compiler/nurlc.nu is the compiler's own source" "does not compile, or as a program's"
         fi
-    done
+        for f in compiler/NURLC.nu 'compiler\nurlc.nu' 'a:compiler/compiler/NURLC.nu' 'a:compiler\compiler\nurlc.nu'; do
+            case "$f" in a:*) lib=a:compiler ;; *) lib= ;; esac
+            cp "$R/prog.nu" "$R/$f"
+            if nr "$lib" "$f" alike && cmp -s "$WORK/alike.ll" "$WORK/nr.ll"; then
+                ok "no realpath: $f is a program's"
+            else
+                bad "no realpath: $f is a program's" "does not compile, or as the compiler's own source"
+            fi
+        done
+    fi
 fi
 
 if [ "$fails" -eq 0 ]; then echo "lib_root: all assertions hold"; exit 0; fi
