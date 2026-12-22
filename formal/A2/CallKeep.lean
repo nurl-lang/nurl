@@ -608,7 +608,7 @@ theorem typedInK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base 
     simp only [Option.some.injEq, Prod.mk.injEq, Ty.vec.injEq, true_and] at hjp; exact hjp
   subst hu'
   have hΔd : ∀ v E, Δa v = some E → E.dtor = false := fun v E h => (hΔf v E h).1
-  obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK rfl h.prog hbody0 hsrc h.sigOf_abs h.sigOf_wf h.sigOf_names
+  obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK h.prog hbody0 hsrc h.sigOf_abs h.sigOf_wf h.sigOf_names
     h.sigOf_freshOK h.sigOf_noSelfDep (fun ht => h.thruOrReady ht) (fun v hv => callS_isReg_lt (hvars v hv))
   have hbr : fn.body.rename (callS Γ F fn args base x (some (j, u', sv))).ρ =
       fn.body.rename (callRen fn.params args base) :=
