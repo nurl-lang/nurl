@@ -2502,7 +2502,9 @@ yield are dropped when control flows out of that arm.
 A `% Drop` impl `@ drop T self → v { ... }` is recognised by
 convention: whenever an owned binding of type `T` reaches its
 scope-exit point, the compiler inserts a call to `drop__<T-mangle>(self)`
-before freeing any owned fields of `T`. User `drop` methods MUST NOT
+before freeing any owned fields of `T`. The signature is fixed: one
+parameter of the type itself, by value or `sink`, and no result; any
+other is a compile error. User `drop` methods MUST NOT
 panic and SHOULD NOT free the self pointer themselves — that
 responsibility belongs to the auto-drop machinery. Because the method
 runs at the drop, the drop is a use of the views the value holds (§9.14).

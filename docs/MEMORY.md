@@ -441,7 +441,10 @@ $ `stdlib/core/string.nu`
 The analysis follows the program's paths:
 
 - `break` and `continue` end their path: a value released before a
-  `break` is still readable after the loop on the other paths;
+  `break` is still readable after the loop on the other paths.
+  They also leave every block between them and their loop, and what
+  those blocks bound ends there, as at the block's own end: a view of it
+  kept past the loop is refused;
 - a binding declared in a loop body, the foreach element included, is a
   fresh binding in every iteration;
 - a closure that releases a capture does so when it runs, so the capture
