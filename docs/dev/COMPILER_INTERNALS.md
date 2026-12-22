@@ -1085,7 +1085,7 @@ generated from.
 | `g_fc_loophead` | :906 | `eng_check_fn` | …→ what holds at its head once its rounds settled + 1: the run that reports starts there (loop_head_memo) |
 | `g_fc_loopmemo` | :905 | `eng_check_fn` | (a loop, the state it was entered in, the loops walked around it) → the state it left + 1, for this run of … |
 | `g_fc_loopseen` | :916 | `eng_check_fn` | a loop met outside every loop's rounds → 1 once it was met in this run of the function (loop_memo_key) |
-| `g_fc_loops` | :869 | `eng_check_fn` | the loops being run, two vectors each: the states at its `break`s, and at its `continue`s |
+| `g_fc_loops` | :902 | `eng_check_fn` | the loops being run, three words each: how many scopes were open around it (g_fc_scopes), the states at its … |
 | `g_fc_moved_own` | :679 | `eng_check_fn`, `move_out`, `stmt_assign` |  |
 | `g_fc_moved_vid` | :678 | `closure_takes_over`, `eng_apply_call_do`, `eng_check_fn`, `eng_reroot` +5 | the last value moved that holds views of its own parts: the binding, and those loans (a set) |
 | `g_fc_mv_want` | :561 | `eng_check_module`, `eng_gone_msg`, `eng_moved_at` | 1: a finding of this run wanted g_mv_end, which it did not keep (g_fc_explain 0) |
@@ -1102,6 +1102,7 @@ generated from.
 | `g_fc_ret_ws` | :675 | `ret_watch_selected` | …the ones of them watched while the `;` blocks run (a set) |
 | `g_fc_rets` | :867 | `eng_check_fn` | the function's returns: the value handed back (an AV), and the state there (a vector) |
 | `g_fc_rets_ln` | :865 | `eng_check_fn` | per return in g_fc_rets: its line |
+| `g_fc_scopes` | :903 | `eng_check_fn` | the scopes being run, outermost first: where each stands in the IR |
 | `g_fc_selfread` | :912 | `eng_check_fn`, `sm_word` | 1: the walk of the function being checked read its own summary |
 | `g_fc_tails` | :685 | `eng_fn_begin` | a place → the shared handles it reaches through + 1 (shared_tails), for this function |
 | `g_fc_trusted` | :836 | `eng_select` | per function of the module: 1 a library function walked for its summary only (its findings are not reported) |

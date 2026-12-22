@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_drop_of_a_number.nu:4:1: error: '% Drop u32': a destructor belongs to a struct or an enum. A number, a pointer, a string, a slice, an option, a result or a closure has no release of its own to define. Put the value in a struct, ': Owner { … }', and write '% Drop Owner { @ drop Owner self → v { … } }'.
+% Drop u32 { @ drop u32 self → v {} }
+^

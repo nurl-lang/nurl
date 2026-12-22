@@ -398,9 +398,13 @@ def join_own(a, b):
     s = {a, b}
     if "U" in s:
         return (s - {"U"}).pop()
+    if "D" in s:
+        # (ended on one path: nothing reads it again there - its scope is
+        # over, and a `;` block armed there that reads it would have kept it)
+        return (s - {"D"}).pop()
     if s <= {"O", "L", "N"}:
         return "O" if "O" in s else "L"   # an owner on one path: dropped by flag
-    if s & {"M", "X", "D"}:
+    if s & {"M", "X"}:
         return "X"
     return "O" if "O" in s else a
 
@@ -541,7 +545,8 @@ class FnCheck:
         self.s_elems = set()
         self.rets = []
         self.exits = []
-        self.loop_stack = []
+        self.loop_stack = []     # per loop being run: the states its `break`s carry, those its `continue`s carry, how many scopes are open around it
+        self.scopes = []         # the statement lists of the scopes being run, outermost first
         self.end_loops = []      # per loop being run: the log's length when its round began, the records its `break`s and its `continue`s carry
         self.defer_bodies = []
         self.tails_memo = {}
@@ -6150,6 +6155,14 @@ class FnCheck:
             self.effect(st, (vid, tuple(p)), "replace", line)
         st.cop = frozenset(x for x in st.cop if x[0] != vid)
 
+    def loop_leave(self, st, line):
+        """A `break` or a `continue` leaves every scope opened inside its
+        loop, innermost first: what each bound ends there, as at the scope's
+        own end, before the path goes on."""
+        for body in reversed(self.scopes[self.loop_stack[-1][2]:]):
+            st = self.scope_end(st, body, line)
+        return st
+
     def scope_end(self, st, stmts, line):
         if st.bottom:
             return st
@@ -6829,7 +6842,9 @@ class FnCheck:
             return st
         if k == "scope":
             _, body, ln = s
+            self.scopes.append(body)
             st = self.run(st, body)
+            self.scopes.pop()
             return self.scope_end(st, body, ln)
         if k == "if":
             _, op, a, b, ln = s
@@ -7052,11 +7067,13 @@ class FnCheck:
             return State(bottom=True)
         if k == "break":
             if self.loop_stack:
+                st = self.loop_leave(st, s[1])
                 self.loop_stack[-1][0].append(st.copy())
             self.end_exit(1)
             return State(bottom=True)
         if k == "continue":
             if self.loop_stack:
+                st = self.loop_leave(st, s[1])
                 self.loop_stack[-1][1].append(st.copy())
             self.end_exit(2)
             return State(bottom=True)
@@ -7070,13 +7087,13 @@ class FnCheck:
         # (until a round adds nothing, however many that takes: an unsettled
         # head is no state the loop keeps - AGORA-1448)
         while True:
-            self.loop_stack.append(([], []))
+            self.loop_stack.append(([], [], len(self.scopes)))
             self.end_round(carry)
             c = self.run(head.copy(), cond)
             if not c.bottom:
                 self.read(c, cop, ln, ("wc", id(s)))
             b = self.run_arm(c.copy(), body)
-            _, conts = self.loop_stack.pop()
+            _, conts, _ = self.loop_stack.pop()
             carry = self.end_loops.pop()[2]
             nxt = join(head, b, self)
             for x in conts:
@@ -7085,13 +7102,13 @@ class FnCheck:
                 break
             head = nxt
         self.final = final
-        self.loop_stack.append(([], []))
+        self.loop_stack.append(([], [], len(self.scopes)))
         self.end_round(carry)
         c = self.run(head.copy(), cond)
         if not c.bottom:
             self.read(c, cop, ln, ("wc", id(s)))
         self.run_arm(c.copy(), body)
-        breaks, _ = self.loop_stack.pop()
+        breaks, _, _ = self.loop_stack.pop()
         _, eb, ec = self.end_loops.pop()
         # (after the loop: what the head held, then what each `break` carried)
         self.end_apply(ec)
@@ -7193,7 +7210,7 @@ class FnCheck:
         return (cv, cp)
 
     def _fe_round(self, head, s, vid, walk, elem_alias, src, body, ln, carry):
-        self.loop_stack.append(([], []))
+        self.loop_stack.append(([], [], len(self.scopes)))
         self.end_round(carry)
         cur = head.copy()
         if walk & cur.dead:
@@ -7212,7 +7229,7 @@ class FnCheck:
         self.fe_walking.append(vid)
         b = self.run_arm(cur, body)
         self.fe_walking.pop()
-        breaks, conts = self.loop_stack.pop()
+        breaks, conts, _ = self.loop_stack.pop()
         nxt = join(head, b, self)
         for x in conts:
             nxt = join(nxt, x, self)

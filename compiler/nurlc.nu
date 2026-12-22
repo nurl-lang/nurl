@@ -587,6 +587,8 @@ $ `stdlib/std/source.nu`
 : i EC_SCOPE 4  // a block's end, on its bindings
 : i EC_RET 5  // the function's exit, on its bindings
 : i EC_REL 6  // a release of a binding here
+: i EC_BRK 7  // a `break`, on the bindings of the blocks it leaves
+: i EC_CONT 8  // …a `continue`
 : i EN_DEEP 1  // the effect is inside the argument, not on it
 : i EN_SHARED 2  // the effect is inside a payload some other handle on the same shared value reaches
 : i EN_ELEMS 4  // …and on its elements (EN_DEEP), not a field of it
@@ -897,7 +899,8 @@ $ `stdlib/std/source.nu`
 : ~ i g_sm_lend_at -1  // (function, parameter) -> the line of a return that hands back what it lends of that parameter: a summary's finding about the lend names it (AGORA-1118)
 : ~ i g_fc_rets -1  // the function's returns: the value handed back (an AV), and the state there (a vector)
 : ~ i g_fc_exits -1  // …and its exits with no value: the state there
-: ~ i g_fc_loops -1  // the loops being run, two vectors each: the states at its `break`s, and at its `continue`s
+: ~ i g_fc_loops -1  // the loops being run, three words each: how many scopes were open around it (g_fc_scopes), the states at its `break`s, and at its `continue`s
+: ~ i g_fc_scopes -1  // the scopes being run, outermost first: where each stands in the IR
 : ~ i g_fc_first 0  // the offset of the body's first statement
 : ~ i g_sm_cur -1  // the summary record a call resolves to (eng_summary_of)
 : i WK_DROP 14  // "the drop of <variable>"
@@ -15396,16 +15399,20 @@ unsafe @ eng_keep_fn → v {
 @ av_held i av → i { ^ ( sq_at av 3 ) }
 
 // An owner on one path and a lend on another is an owner that is
-// released by a flag; moved on one path only is "moved on some".
+// released by a flag; moved on one path only is "moved on some". A
+// binding that ended on one path is what the other path has: nothing reads
+// it again on the first - its scope is over, and a `;` block armed there
+// that reads it would have kept it (scope_end). So a `continue` above a
+// `;` ends its round's binding, and the rounds past it keep theirs.
 @ own_join i a i b → i {
     ? == a b { ^ a } {}
-    ? == a OW_U { ^ b } {}
-    ? == b OW_U { ^ a } {}
+    ? | == a OW_U == a OW_D { ^ b } {}
+    ? | == b OW_U == b OW_D { ^ a } {}
     : b a_oln | | == a OW_O == a OW_L == a OW_N
     : b b_oln | | == b OW_O == b OW_L == b OW_N
     ? & a_oln b_oln { ^ ? | == a OW_O == b OW_O OW_O OW_L } {}
-    : b a_gone | | == a OW_M == a OW_X == a OW_D
-    : b b_gone | | == b OW_M == b OW_X == b OW_D
+    : b a_gone | == a OW_M == a OW_X
+    : b b_gone | == b OW_M == b OW_X
     ? | a_gone b_gone { ^ OW_X } {}
     ^ ? | == a OW_O == b OW_O OW_O a
 }
@@ -17461,6 +17468,8 @@ unsafe @ eng_byte s w i k → i {
     ? == ctx EC_CLO { ^ ( nurl_str_cat `a closure that runs here ` ( eng_eff_clo_does eff l on ) ) } {}
     ? & == ctx EC_ASSIGN == eff EF_REPLACE { ^ ( nurl_str_cat who ` was given a new value` ) } {}
     ? & == ctx EC_SCOPE | == eff EF_REPLACE == eff EF_END { ^ ( nurl_str_cat who ` went out of scope at the end of its block` ) } {}
+    ? & == ctx EC_BRK | == eff EF_REPLACE == eff EF_END { ^ ( nurl_str_cat who ` went out of scope as the 'break' left its block` ) } {}
+    ? & == ctx EC_CONT | == eff EF_REPLACE == eff EF_END { ^ ( nurl_str_cat who ` went out of scope as the 'continue' left its block` ) } {}
     ? & == ctx EC_RET | == eff EF_REPLACE == eff EF_END { ^ ( nurl_str_cat who ` was released as the function returned` ) } {}
     ? & == ctx EC_REL | == eff EF_REPLACE == eff EF_END { ^ ( nurl_str_cat who ` was released` ) } {}
     ^ ( eng_eff_did eff l on )
@@ -18461,7 +18470,7 @@ unsafe @ eng_byte s w i k → i {
     // struct may store the pointer back, and ends it - rawf_handover,
     // AGORA-1153)
     ? & != 0 g_eng_rawwalk & == ( pl_var q ) ( pl_var p ) | ( ep_prefix ( pl_path q ) ( pl_path p ) ) ( ep_prefix ( pl_path p ) ( pl_path q ) ) {
-        ? >= ( im_get g_el_hand l -1 ) 0 { ^ & & & == g_eff_const 0 != g_ek_ctx EC_SCOPE != g_ek_ctx EC_RET != g_ek_ctx EC_REL } {}
+        ? >= ( im_get g_el_hand l -1 ) 0 { ^ & == g_eff_const 0 < g_ek_ctx EC_SCOPE } {}
     } {}
     // (a stand-in ends as a view of the whole value would)
     : i k ? ( el_pself l ) LK_VIEW ( el_kind l )
@@ -19482,7 +19491,7 @@ unsafe @ eng_byte s w i k → i {
     : s src ( eng_pname ( el_place l ) )
     : s dn ( eng_vname vid )
     : i ctx % % ( wv_at g_el_end * l 3 ) 4096 16
-    : b order | == ctx EC_SCOPE == ctx EC_RET
+    : b order & >= ctx EC_SCOPE != ctx EC_REL
     : s m1 ( nurl_str_cat4 src ` ends here — ` ( eng_end_why l ) ( nurl_str_cat4 ` — while ` dn ` still holds ` ( eng_held_word ( el_kind l ) ) ) )
     : s m2 ( nurl_str_cat4 `it. ` dn ` is dropped later, and its type has a destructor (% Drop) that may read that view: a drop is a use, so it would read freed memory. Let ` dn )
     : s m3 ? order ( nurl_str_cat3 ` end first — declare it after ` src ` (values are dropped newest first), or in a block that closes before this line — or have it hold a copy that owns its data (string_from, slice_to_vec).` ) ( nurl_str_cat ` end first — in a block that closes before this line — or have it hold a copy that owns its data (string_from, slice_to_vec).` `` )
@@ -28180,9 +28189,10 @@ unsafe @ eng_byte s w i k → i {
     ^ -1
 }
 
-// A scope ends: what it bound and still owns is released, newest first,
+// A scope ends (`ctx`: at its own end, or left by a `break` or a
+// `continue`): what it bound and still owns is released, newest first,
 // and the bindings themselves are gone.
-@ scope_end i st i from i to i line → v {
+@ scope_end i st i from i to i line i ctx → v {
     ? ( st_bottom st ) { ^ } {}
     : i declared ( wv_new )
     : ~ i at from
@@ -28203,12 +28213,12 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k - ( wv_len declared ) 1
     // (the block's last line: what its end ends, ended there - the IR has
     // none for the closing brace)
-    : i tol ? > ( wv_len declared ) 0 ( eng_line to ) 0
+    : i tol ? & == ctx EC_SCOPE > ( wv_len declared ) 0 ( eng_line to ) 0
     ~ >= k 0 {
         : i vid ( wv_at declared k )
         : i av ( st_av st vid )
         ? & != av 0 ! ( sq_has kept vid ) {
-            ? != 0 ( wv_at st ST_COP ) { ( eng_cop_release st vid line EC_SCOPE tol ) } {}
+            ? != 0 ( wv_at st ST_COP ) { ( eng_cop_release st vid line ctx tol ) } {}
             : i own ( av_own av )
             ? | == own OW_O == own OW_X {
                 : i vty ( fv_ty vid )
@@ -28222,14 +28232,14 @@ unsafe @ eng_byte s w i k → i {
             } {}
             // (what it ends ended at the block's end: its last line - the
             // IR has none for the closing brace)
-            ? == own OW_O { ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE line EC_SCOPE tol ) } {}
+            ? == own OW_O { ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE line ctx tol ) } {}
             // (the binding itself is gone: what points at it ends)
-            ( eng_effect_as st ( pl_make vid 0 ) EF_END line EC_SCOPE tol )
+            ( eng_effect_as st ( pl_make vid 0 ) EF_END line ctx tol )
             ? != own OW_M {
                 ( st_put st vid ( av_make OW_D 0 0 0 F ) )
                 // (the record is kept only by the explaining run: the line is
                 // not looked up for the others)
-                ? != 0 g_fc_explain { ( mv_note vid tol MV_SCOPE 0 0 ) } {}
+                ? != 0 g_fc_explain { ( mv_note vid ? > tol 0 tol line MV_SCOPE 0 0 ) } {}
             } {}
         } {}
         = k - k 1
@@ -28257,6 +28267,27 @@ unsafe @ eng_byte s w i k → i {
         ( wv_put st ST_GONE left )
     } {}
     ( wv_drop declared )
+}
+
+// A loop is run: the states its `break`s and `continue`s carry go to
+// `breaks` and `conts`.
+@ loop_open i breaks i conts → v {
+    ( wv_push g_fc_loops ( wv_len g_fc_scopes ) ) ( wv_push g_fc_loops breaks ) ( wv_push g_fc_loops conts )
+}
+
+@ loop_close → v { ( wv_trunc g_fc_loops - ( wv_len g_fc_loops ) 3 ) }
+
+// A `break` or a `continue` (`ctx`) at line `ln` leaves every scope opened
+// inside the loop recorded at `rec`, innermost first: what each bound ends
+// there, as at the scope's own end, before the path goes on.
+@ loop_leave i st i rec i ln i ctx → v {
+    : i around ( wv_at g_fc_loops rec )
+    : ~ i k - ( wv_len g_fc_scopes ) 1
+    ~ >= k around {
+        : i at ( wv_at g_fc_scopes k )
+        ( scope_end st + at 1 ( wv_at g_ec_link at ) ln ctx )
+        = k - k 1
+    }
 }
 
 // Does nurlc's own summary say callee `name` (interned) may hand back what
@@ -29543,7 +29574,7 @@ unsafe @ eng_byte s w i k → i {
     : b known ( loop_head_memo head memo )
     : ~ b settled known
     ~ ! settled {
-        ( wv_push g_fc_loops breaks ) ( wv_push g_fc_loops conts )
+        ( loop_open breaks conts )
         ( el_round_begin eb ecs )
         : i c ( st_copy head )
         ( eng_run c + at 1 lc )
@@ -29552,7 +29583,7 @@ unsafe @ eng_byte s w i k → i {
         ( eng_run c + lc 2 end )
         ( el_arm_end c um )
         ( el_round_end )
-        ( wv_pop g_fc_loops ) ( wv_pop g_fc_loops )
+        ( loop_close )
         : i nxt ( st_copy head )
         ( st_join_into nxt c )
         ( st_free c )
@@ -29565,7 +29596,7 @@ unsafe @ eng_byte s w i k → i {
     }
     ? ! known { ( loop_head_put head memo ) } {}
     = g_fc_final final
-    ( wv_push g_fc_loops breaks ) ( wv_push g_fc_loops conts )
+    ( loop_open breaks conts )
     ( el_round_begin eb ecs )
     : i c ( st_copy head )
     ( eng_run c + at 1 lc )
@@ -29579,7 +29610,7 @@ unsafe @ eng_byte s w i k → i {
     // (after the loop: what the head held, then what each `break` carried)
     ( el_end_apply ecs ) ( el_end_apply eb )
     ( wv_drop eb ) ( wv_drop ecs )
-    ( wv_pop g_fc_loops ) ( wv_pop g_fc_loops )
+    ( loop_close )
     // (a condition that is a true literal never lets the loop end: what
     // holds after it is what held at a `break`)
     ? always { ( st_set_bottom c ) } {}
@@ -29755,7 +29786,7 @@ unsafe @ eng_byte s w i k → i {
     : i end ( wv_at g_ec_link at )
     : i breaks ( wv_new )
     : i conts ( wv_new )
-    ( wv_push g_fc_loops breaks ) ( wv_push g_fc_loops conts )
+    ( loop_open breaks conts )
     ( el_round_begin eb ecs )
     : i cur ( st_copy head )
     ? ( sq_meets walk ( st_dead cur ) ) { ( eng_err_named ln EG_LOOP `the loop's container was changed while the loop walks it` ( eng_dead_name walk ( st_dead cur ) ) `` ) } {}
@@ -29783,7 +29814,7 @@ unsafe @ eng_byte s w i k → i {
     ( el_arm_end cur um )
     ( el_round_end )
     ( wv_pop g_fe_walking )
-    ( wv_pop g_fc_loops ) ( wv_pop g_fc_loops )
+    ( loop_close )
     ( st_assign nxt head )
     ( st_join_into nxt cur )
     ( st_free cur )
@@ -29940,8 +29971,10 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ? == op CO_SCOPE {
         : i end ( wv_at g_ec_link at )
+        ( wv_push g_fc_scopes at )
         ( eng_run st + at 1 end )
-        ( scope_end st + at 1 end ln )
+        ( wv_pop g_fc_scopes )
+        ( scope_end st + at 1 end ln EC_SCOPE )
         ^ + end 1
     } {}
     ? == op CO_IF {
@@ -30028,14 +30061,14 @@ unsafe @ eng_byte s w i k → i {
     ? == op CO_RET { ( stmt_ret st at ln ) ^ ( eng_next at ) } {}
     ? == op CO_BREAK {
         : i nl ( wv_len g_fc_loops )
-        ? > nl 0 { ( wv_push ( wv_at g_fc_loops - nl 2 ) ( st_copy st ) ) } {}
+        ? > nl 0 { ( loop_leave st - nl 3 ln EC_BRK ) ( wv_push ( wv_at g_fc_loops - nl 2 ) ( st_copy st ) ) } {}
         ( el_end_exit 1 )
         ( st_set_bottom st )
         ^ ( eng_next at )
     } {}
     ? == op CO_CONTINUE {
         : i nl ( wv_len g_fc_loops )
-        ? > nl 0 { ( wv_push ( wv_at g_fc_loops - nl 1 ) ( st_copy st ) ) } {}
+        ? > nl 0 { ( loop_leave st - nl 3 ln EC_CONT ) ( wv_push ( wv_at g_fc_loops - nl 1 ) ( st_copy st ) ) } {}
         ( el_end_exit 2 )
         ( st_set_bottom st )
         ^ ( eng_next at )
@@ -31068,7 +31101,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_selfread 0 = g_fc_virt_used 0
     ? < g_fx 0 {
         = g_fx ( wv_new ) = g_fx_nocopy ( wv_new ) = g_fx_agg ( wv_new ) = g_fx_litp ( wv_new ) = g_fx_lent ( wv_new ) = g_fx_vsrc ( wv_new ) = g_fx_vpath ( wv_new ) = g_fx_fetaken ( wv_new ) = g_fe_reading ( wv_new )
-        = g_fc_rets ( wv_new ) = g_fc_exits ( wv_new ) = g_fc_loops ( wv_new ) = g_fc_defers ( wv_new )
+        = g_fc_rets ( wv_new ) = g_fc_exits ( wv_new ) = g_fc_loops ( wv_new ) = g_fc_scopes ( wv_new ) = g_fc_defers ( wv_new )
         = g_fc_rets_ln ( wv_new ) = g_sm_lend_at ( im_new )
         = g_fc_dfe ( wv_new ) = g_fe_walking ( wv_new )
     } {}
@@ -31077,7 +31110,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_dtor ? != 0 ( nurl_str_starts ( eng_str ( ef_at f EF_NAME ) ) `drop__` ) 1 0
     ( wv_fill g_fx g_f_nv 0 ) ( wv_fill g_fx_nocopy g_f_nv 0 ) ( wv_fill g_fx_agg g_f_nv 0 )
     ( wv_fill g_fx_litp g_f_nv 0 ) ( wv_fill g_fx_lent g_f_nv 0 ) ( wv_fill g_fx_vsrc g_f_nv 0 ) ( wv_fill g_fx_vpath g_f_nv 0 ) ( wv_fill g_fx_fetaken g_f_nv 0 )
-    ( wv_trunc g_fc_rets 0 ) ( wv_trunc g_fc_rets_ln 0 ) ( wv_trunc g_fc_exits 0 ) ( wv_trunc g_fc_loops 0 )
+    ( wv_trunc g_fc_rets 0 ) ( wv_trunc g_fc_rets_ln 0 ) ( wv_trunc g_fc_exits 0 ) ( wv_trunc g_fc_loops 0 ) ( wv_trunc g_fc_scopes 0 )
     ? >= g_fc_dvars 0 { ( wv_drop g_fc_dvars ) ( wv_drop g_fc_dbefore ) } {}
     = g_fc_dvars ( im_new )
     = g_fc_dbefore ( im_new )
@@ -133359,6 +133392,25 @@ unsafe @ __impl_sig_check i lex s tname s mname s impl_nurl s impl_llvm s ty s t
     {}
 }
 
+// The `drop` of a `% Drop`: the release glue calls it with the value that
+// is being released, whatever the program wrote, so it takes that value -
+// one parameter of the implementing type, not `inout` - and returns nothing.
+// That type is a struct or an enum: nothing else has a name the release
+// finds a `drop` by.
+@ __drop_sig_check i lex s impl_nurl s impl_llvm → v {
+    : s ty ? != 0 ( nurl_str_len impl_nurl ) ( nurl_str_cat impl_nurl `` ) ( llvm_to_nurl impl_llvm )
+    ? | != 0 ( nurl_str_starts impl_llvm `%Slice__` ) != ( nurl_str_get impl_llvm 0 ) 37 {
+        ( die lex ( nurl_str_cat3 `'% Drop ` ty `': a destructor belongs to a struct or an enum. A number, a pointer, a string, a slice, an option, a result or a closure has no release of its own to define. Put the value in a struct, ': Owner { … }', and write '% Drop Owner { @ drop Owner self → v { … } }'.` ) )
+        ^
+    } {}
+    : s key ( nurl_str_cat `drop##` impl_llvm )
+    ? & & ( seq ( nurl_sym_get2 g_impl_ret_syms key `__arity` ) `1` )
+    ( seq ( __ptypes_head ( nurl_sym_get2 g_impl_ret_syms key `__ptypes` ) ) impl_llvm )
+    ( seq ( nurl_sym_get g_impl_ret_syms key ) `void` ) { ^ } {}
+    ( die lex ( nurl_str_cat4 `the 'drop' of '% Drop ` ty `' has another signature than the one it is called with: where a value is released the compiler calls 'drop' with the value itself and takes no result. Write '@ drop `
+    ( nurl_str_cat ty ` self → v { … }': one parameter of the type itself (by value or 'sink', not 'inout'), and no result.` ) ) )
+}
+
 // check_impl_contract: an impl must satisfy the trait it names. Nothing did.
 // An impl that omitted a REQUIRED method compiled, though the grammar says
 // that is an error; and a method whose signature disagreed with the trait's
@@ -133369,8 +133421,10 @@ unsafe @ __impl_sig_check i lex s tname s mname s impl_nurl s impl_llvm s ty s t
 //
 // A trait that is not DECLARED anywhere is not an error: `Drop`, `Ord` and
 // `Show` are implemented with no declaration, which is how the built-in
-// protocols work. There is simply no contract to check for one.
+// protocols work. A `drop` has a contract all the same: the compiler calls
+// it itself (__drop_sig_check). For the others there is none to check.
 @ check_impl_contract i lex s tname s impl_nurl s impl_llvm s provided s bindings b malformed → v {
+    ? ( seq tname `Drop` ) { ? ( str_contains_word provided `drop` ) { ( __drop_sig_check lex impl_nurl impl_llvm ) } {} } {}
     ? == 0 ( nurl_sym_len2 g_trait_syms tname `__istrait` ) { ^ } {}
     : s ty ? != 0 ( nurl_str_len impl_nurl ) impl_nurl impl_llvm
     : s tparam ( nurl_sym_get2 g_trait_syms tname `__tparam` )
