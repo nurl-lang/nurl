@@ -1700,7 +1700,8 @@ def thruOKRB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List D
     | some Er =>
       (Er.live || decide (Er.mode = .region)) &&
       (canDoB2 Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ||
-        (decide (Er.mode = .region) && decide (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec = .dropIn))) &&
+        (decide (Er.mode = .region) && decide (Er.ty = .int) &&
+          decide (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec = .dropIn))) &&
       dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
       decide (d.kind.viaPay ≠ true) &&
       heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root &&
@@ -1722,10 +1723,17 @@ theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {P
     intro hr
     simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hr
     obtain ⟨⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩, hof⟩ := hr
-    refine ⟨Er, rfl, hl, ?_, dtorSafeT_sound hds, hsh, heldOKB_sound hho, ownFreeB_sound hof⟩
+    -- (a region the checker changes through is an ordinary one, of `.int`:
+    -- it decides no `thru` function)
+    have hti : Er.mode = .region → Er.ty = .int := fun hm => by
+      rcases hc with hc | hc
+      · exact absurd (canDoB2_sound hc).ownSlot (by rw [hm]; simp [Mode.ownSlot])
+      · exact hc.1.2
+    refine ⟨Er, rfl, hl, ?_, dtorSafeT_sound hds, hsh, heldOKB_sound hho, ownFreeB_sound hof,
+      fun hm ht => absurd (hti hm) ht⟩
     rcases hc with hc | hc
     · exact Or.inl (canDoB2_sound hc)
-    · exact Or.inr (Or.inl hc)
+    · exact Or.inr (Or.inl ⟨hc.1.1, hc.2⟩)
 
 /-- `EditArg`, decided: a push or an element set stores a live `y` of the
     element type, taken as `PushArg` takes it; a truncation takes an

@@ -2132,6 +2132,10 @@ structure Fn where
       in place). Each is reached through its region, `π p = nvars + p`,
       of the parameter's own type (`sigCtxT`). -/
   thru     : List Nat := []
+  /-- AGORA-1316 stage 4b: the `thru` parameters that may take a part of a
+      root (a part-lend, `⟨t, .inner⟩`): the argument ends at the call, and
+      the callee hands its parameters on only to such parameters. -/
+  thruPart : List Nat := []
 
 abbrev Prog := List Fn
 

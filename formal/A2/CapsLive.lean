@@ -1511,9 +1511,11 @@ theorem LiveBack.callPostAux {Γ0 : Ctx} {fn : Fn} {args : List Var} :
     · subst hva; exact ⟨E, hE, hl⟩
     · simp only [setE, upd_ne _ _ hva] at hv
       exact (h.trans (LiveBack.kill _ _ _ _)) v E1 hv hl1
-  | (.inp, _) :: _, _ :: _, _, _, h, ha => by
+  | (.inp, _) :: _, a :: _, _, _, h, ha => by
     simp only [A2.callPostAux]
-    exact LiveBack.callPostAux h fun a' h' => ha a' (by simp [h'])
+    split
+    · exact LiveBack.callPostAux (h.trans (LiveBack.kill _ _ _ _)) fun a' h' => ha a' (by simp [h'])
+    · exact LiveBack.callPostAux h fun a' h' => ha a' (by simp [h'])
 
 theorem LiveBack.callPost {Γ : Ctx} {fn : Fn} {args : List Var}
     (ha : ∀ a ∈ args, ∃ E, Γ a = some E ∧ E.live = true) : LiveBack Γ (A2.callPost Γ fn args) :=

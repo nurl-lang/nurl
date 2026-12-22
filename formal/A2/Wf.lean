@@ -823,7 +823,10 @@ theorem callPostAux_wf {Γ0 : Ctx} {fn : Fn} {args : List Var}
         fun j b t a' h1 h2 => hio (j + 1) b t a' (by simpa using h1) (by simpa using h2)
       have hargE : argE Γ0 a = E0 := by unfold argE; rw [h0]; rfl
       cases pm with
-      | inp => exact ih as (i + 1) Γ has' hio' hw hd
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ has' hio' (hw.kill _ _ _) (hd.kill _ _ _)
+        · exact ih as (i + 1) Γ has' hio' hw hd
       | sink =>
         refine ih as (i + 1) _ has' hio' ?_ ?_
         · have hdk := hd.kill .replace false a
@@ -1047,7 +1050,10 @@ theorem callPostAux_domMode {Γ0 : Ctx} {fn : Fn} {args : List Var} :
       have has' : ∀ a' ∈ as, ∃ E0, Γ0 a' = some E0 := fun a' h' => has a' (by simp [h'])
       have hargE : argE Γ0 a = E0 := by unfold argE; rw [h0]; rfl
       cases pm with
-      | inp => exact ih as (i + 1) Γ has' hd
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ has' (hd.kill _ _ _)
+        · exact ih as (i + 1) Γ has' hd
       | sink => exact ih as (i + 1) _ has' ((hd.kill _ _ _).setE ⟨E0, h0, by rw [hargE]⟩)
       | inout b => exact ih as (i + 1) _ has' ((hd.kill _ _ _).setE ⟨E0, h0, by rw [hargE]⟩)
 

@@ -37,7 +37,11 @@ theorem sigCtxT_fwd : sigCtxT fwd = sigCtxT add := rfl
 /-- `t`'s root, where `fwd` is typed: its region. -/
 theorem root_t : argRootOf (sigCtxT fwd) ([0].getD 0 0) = 3 := by
   rw [sigCtxT_fwd]
-  exact argRootOf_eq_of (by simp [argE, sig0, Ea]) (by simp [argE, sig0, Ea, memDeps, Kind.isName])
+  exact argRootOf_eq_of (k := .self) (by simp [argE, sig0, Ea]) (by simp [argE, sig0, Ea, memDeps, Kind.isName])
+
+theorem kind_t : argKindOf (sigCtxT fwd) ([0].getD 0 0) = .self := by
+  rw [sigCtxT_fwd]
+  exact argKindOf_eq_of (r := 3) (by simp [argE, sig0, Ea]) (by simp [argE, sig0, Ea, memDeps, Kind.isName])
 
 theorem argE_t : argE (sigCtxT fwd) 0 = Ea := by simp [argE, sigCtxT_fwd, sig0]
 
@@ -53,25 +57,41 @@ theorem callR_t : callR (sigCtxT fwd) [0] = [] := by
 theorem thruArgs_t : ThruArgsOK (sigCtxT fwd) [] add [0] := by
   intro p hp
   rw [add_thruOn] at hp; simp at hp; subst hp
-  rw [root_t, sigCtxT_fwd]
+  -- (`t` hands on its region, a `thru` region: a part where a call places
+  -- `fwd`'s body, so the end at it takes no other binding along)
+  have hpart : argPart (sigCtxT fwd) ([0].getD 0 0) :=
+    Or.inr ⟨by rw [root_t, sigCtxT_fwd]; simp [argE, sig3, Er], by rw [root_t, sigCtxT_fwd]; simp [argE, sig3, Er, vi]⟩
+  have hte : thruEff (sigCtxT add) 3 .drop = .replace := by simp [thruEff, argE, sig3, Er, vi]
+  have hk := kind_t
+  rw [root_t, sigCtxT_fwd, hte]
   refine ⟨Er, sig3, Or.inr rfl, Or.inr ⟨rfl, by simp [Er, vi]⟩, by simp, rfl,
-    fun w E hw _ _ => by have := calm_sig w E hw; simp_all, fun w E hw _ => ?_, fun j hj hjp _ _ => ?_,
-    fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_, ?_, ?_, ?_⟩
-  · rcases sig_cases w with ⟨h, rfl⟩ | ⟨h, rfl⟩ | ⟨h, rfl⟩ | h <;> rw [h] at hw <;> cases hw <;>
-      simp [hits, Ea, R0, Er, Entry.vdeps, Mode.ownSlot, Eff.kills]
+    fun w E hw _ _ => by have := calm_sig w E hw; simp_all, fun w E hw hl hex => ?_, fun j hj hjp _ _ => ?_,
+    fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_, ?_, ?_, ?_, fun h => absurd hk h, fun _ => ?_⟩
+  · rcases sig_cases w with ⟨h, rfl⟩ | ⟨h, rfl⟩ | ⟨h, rfl⟩ | h <;> rw [h] at hw <;> cases hw
+    · rcases hex with hex | hex
+      · exact absurd rfl hex
+      · exact absurd hpart hex
+    · simp [hits, R0, Entry.vdeps, Mode.ownSlot]
+    · simp [Er] at hl
   · simp at hj; omega
   · simp at hj; omega
   · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
   · rw [← sigCtxT_fwd, mutNames_t] at hd; cases hd
   · simp [argE, sig0, Ea, roots]
   · intro d hd hdr; simp [argE, sig0, Ea] at hd; subst hd; rfl
-  · exact Or.inr ⟨Ea, sig0, rfl, rfl, by simp [Ea, memDeps], by simp [Ea, vi]⟩
+  · exact Or.inr ⟨Ea, sig0, rfl, fun _ => rfl, by simp [Ea, memDeps], by simp [Ea, vi],
+      by rw [show argKindOf (sigCtxT add) ([0].getD 0 0) = .self from hk]; simp [Kind.viaPay]⟩
+  · -- (no borrowed parameter in `add`'s view)
+    intro q E hq hm
+    rcases sig_cases q with ⟨h, rfl⟩ | ⟨h, rfl⟩ | ⟨h, rfl⟩ | h <;> rw [h] at hq <;> cases hq <;>
+      simp [Ea, R0, Er] at hm
 
 /-- **`( add t )`, inside `fwd`, is well typed**: a `thru` parameter passed
     on to a `thru` function. -/
 theorem call_t : CallT P (sigCtxT fwd) [] 0 [0] (callRes (sigCtxT fwd) add [0]) (callPost (sigCtxT fwd) add [0]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
-    fun _ => Or.inl (callR_regions_of_nil callR_t), fun _ => ⟨add_thruOK, ?_, rfl, Or.inl rfl, callR_t⟩, thruArgs_t⟩
+    fun _ => Or.inl (callR_regions_of_nil callR_t),
+    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, callR_t⟩, thruArgs_t⟩
   · simp [add] at hi; subst hi
     exact ⟨Ea, by simp [sigCtxT_fwd, sig0], rfl, rfl, fun h => by simp [add, PMode.moves] at h,
       fun h => by simp [add] at h⟩
@@ -137,7 +157,8 @@ theorem fwd_thruOK : thruOK fwd := add_thruOK
 theorem call_fwd : CallT P K [] 1 [0] (callRes K fwd [0]) (callPost K fwd [0]) := by
   refine ⟨fwd, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
     fun _ => Or.inl (callR_regions_of_nil callR_K),
-    fun _ => ⟨fwd_thruOK, fun g hg _ => ?_, rfl, Or.inr ⟨0, by simp [fwd, Stmt.calls], ThruFn.here rfl rfl⟩, callR_K⟩,
+    fun _ => ⟨fwd_thruOK, fun g hg _ => ?_, rfl, by simp [fwd, add],
+      Or.inr ⟨0, by simp [fwd, Stmt.calls], ThruFn.here rfl rfl⟩, callR_K⟩,
     thruArgs_ok⟩
   · simp [fwd, add] at hi; subst hi
     exact ⟨Ev, rfl, rfl, rfl, fun h => by simp [fwd, add, PMode.moves] at h, fun h => by simp [fwd, add] at h⟩
@@ -145,6 +166,7 @@ theorem call_fwd : CallT P K [] 1 [0] (callRes K fwd [0]) (callPost K fwd [0]) :
   · refine ⟨fun i hi => ?_, fun d hd => (by rw [mutNames_K] at hd; cases hd), fun i hi b hb => ?_⟩
     · simp [fwd, add] at hi; subst hi; exact ⟨fun h => by simp [fwd, add] at h, fun b h => by simp [fwd, add] at h⟩
     · simp [fwd, add] at hi; subst hi; simp [fwd, add] at hb
-  · simp [fwd, Stmt.calls] at hg; subst hg; exact ⟨add, rfl, by simp [add_thruOn]⟩
+  · simp [fwd, Stmt.calls] at hg; subst hg
+    exact ⟨add, rfl, by simp [add_thruOn], fun h => by simp [fwd, add] at h⟩
 
 end A2.ThruFwdWitness

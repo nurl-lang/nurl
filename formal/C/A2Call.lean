@@ -402,7 +402,10 @@ theorem callPostAux2_supported {Γ0 : Ctx} {fn : Fn} {args : List Var} {D : List
     | cons a as =>
       obtain ⟨m, t⟩ := p
       cases m with
-      | inp => exact ih as (i + 1) Γ hs (fun x hx => hD x (by simp [hx]))
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ (supported2_kill hs _ _ _) (fun x hx => hD x (by simp [hx]))
+        · exact ih as (i + 1) Γ hs (fun x hx => hD x (by simp [hx]))
       | sink =>
         exact ih as (i + 1) _ (supported2_setE (supported2_kill hs _ _ _) (hD a (by simp)) _)
           (fun x hx => hD x (by simp [hx]))
@@ -459,7 +462,11 @@ def callPostAuxT (Γ0 : Ctx) (fn : Fn) (args : List Var) :
         ((killT b t.elem.holdsView a T).set a
           (some { argE Γ0 a with heldFresh := (if t.holdsView then false else (argE Γ0 a).heldFresh), held := if t.holdsView then
               (argE Γ0 a).held ++ outHeld Γ0 fn args i ++ heldOfArgs Γ0 args else (argE Γ0 a).held }))
-  | (.inp, _) :: ps, _ :: as, i, T => callPostAuxT Γ0 fn args ps as (i + 1) T
+  | (.inp, _) :: ps, a :: as, i, T =>
+      callPostAuxT Γ0 fn args ps as (i + 1)
+        (if fn.thruOn.contains i ∧ fn.thruPart.contains i then
+            killT (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) T
+          else T)
   | _, _, _, T => T
 
 theorem callPostAuxT_get (Γ0 : Ctx) (fn : Fn) (args : List Var) :
@@ -475,7 +482,10 @@ theorem callPostAuxT_get (Γ0 : Ctx) (fn : Fn) (args : List Var) :
     | cons a as =>
       obtain ⟨m, t⟩ := p
       cases m with
-      | inp => exact ih as (i + 1) T
+      | inp =>
+        simp only [callPostAuxT, callPostAux]; split
+        · rw [ih, killT_get]
+        · exact ih as (i + 1) T
       | sink =>
         simp only [callPostAuxT, callPostAux]
         rw [ih, set_get_eq_upd, killT_get]; rfl

@@ -56,7 +56,7 @@ theorem eff_dropIn : (Edit.set (.lit 0) 3).effAt .inner (decide (vstr = str)) E0
 theorem set_keeps_view {ξ : Exits} :
     ∃ Γ', StmtT P ξ G [] (.edit true 2 (.set (.lit 0) 3)) Γ' ∧ Γ' 1 = some Esw ∧ Γ' 0 = some E0 := by
   refine ⟨_, set_typed G_noRootb (x := 2) (f := 3) (E := Eb) rfl rfl rfl rfl (by decide) (by decide), ?_, ?_⟩ <;>
-  simp [A2.setE, upd, A2.killThru, A2.killNames, thruDeps, memDeps, argE, G, E0, Esw, Eb, Kind.isName,
+  simp [A2.setE, upd, A2.killThru, A2.killNames, thruDeps, thruEff, memDeps, argE, G, E0, Esw, Eb, Kind.isName,
     Kind.bound, A2.kill, killE, hits, Entry.vdeps, Mode.ownSlot, Eff.kills, Entry.rvec, Ty.isVec,
     vstr, Edit.effAt, Edit.inEff]
 

@@ -65,6 +65,7 @@ public import A2.ThruClosureWitness
 public import A2.ThruDtorWitness
 public import A2.ThruAddWitness
 public import A2.ThruFwdWitness
+public import A2.ThruPartWitness
 public import A2.ThruGlueWitness
 public import A2.ArcDtorWitness
 public import A2.ArcPanicWitness
