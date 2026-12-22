@@ -58,6 +58,21 @@ $ `stdlib/ext/env.nu`
     ^ T
 }
 
+// _lk_rec with the body made by `mk` only when the kernel is not known yet:
+// `tag` stands for it, and must say everything the body depends on. For the
+// launchers that assemble their source — on every launch it cost more than
+// the launch (the int8 GEMM: a quarter of a prompt's time).
+@ _lk_rec_tag GpuKit kit inout GkCall c s name s tag ( @ String ) mk i nblocks i block inout ( Vec GkLaunch ) plan → b {
+    : GkLaunch l ( gk_record_dev_tagged kit c name tag mk nblocks block )
+    ? ( gk_launch_ok l ) {} {
+        ( nurl_eprint `nurllama: kernel ` ) ( nurl_eprint name ) ( nurl_eprint `: ` )
+        ( nurl_eprintln ( gk_checked_error c ) )
+        ^ F
+    }
+    ( vec_push [GkLaunch] plan l )
+    ^ T
+}
+
 // ── per-replay scalars in device memory ─────────────────────────────
 //
 // A plan replayed as a CUDA graph cannot have its launches' arguments

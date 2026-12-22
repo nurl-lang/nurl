@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.13.7] — 2026-12-22
+
+### Added
+
+- `gk_record_dev_tagged kit call kname tag mk nblocks block` (AGORA-1458):
+  `gk_record_dev` with the body made by `mk` only when the kernel is not
+  known yet, as `gk_run_checked_dev_tagged` does for a direct launch. A
+  program that generates its kernels and records them anew over other
+  buffers no longer builds and hashes their source on every launch.
+
+### Changed
+
+- A tagged body may read device buffers with `LD4` and `LDQ`. The buffers'
+  alignments are part of its key, as they are for a body given as text; a
+  tag's body is asked once which of the two it uses. A tag that comes to
+  stand for a body with such reads where its first had none is refused.
+
 ## [0.13.6] — 2026-12-22
 
 Requires NURL 0.106.0 and gpu 0.19.5.

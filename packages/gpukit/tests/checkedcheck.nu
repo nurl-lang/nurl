@@ -879,9 +879,77 @@ ST(o, 0, (double)a);` 1 32 )
     : ~ ( Vec f ) gt ( vec_zeroed [f] 8 )
     : b _dt ( gk_dbuf_download kit o gt )
     ? & & == tg 3 ok2 & & == g_mk 2 == ( vec_at [f] gt 6 ) 7.0 == ( vec_at [f] gt 7 ) 10.0 { ( nurl_print `ok   a tagged kernel's body is made once per tag\n` ) } { ( nurl_print `FAIL tagged launches (bodies made: ` ) ( nurl_print_int g_mk ) ( nurl_print `)\n` ) = g_fail + g_fail 1 }
-    : ~ GkCall ct3 ( gk_call_new )
-    ( gk_call_dev_in ct3 `x` x ) ( gk_call_dev ct3 `o` o )
-    ? ( gk_run_checked_dev_tagged kit ct3 `tagged4` `t` \ → String { ^ ( string_from `float a, b, c, d; LD4(x, 0, a, b, c, d); ST(o, 0, a);` ) } 1 32 ) { ( nurl_print `FAIL a tagged kernel reading LD4 was launched\n` ) = g_fail + g_fail 1 } { ( nurl_print `ok   refuses LD4 in a tagged kernel\n` ) }
+    // a tagged body may read a buffer in groups (LD4): over one that allows
+    // it, and refused over one that does not, under the same tag
+    : GkBuf xf ( gk_dbuf_new kit 60 GK_F32 )
+    : b _uf ( gk_dbuf_upload kit xf xs )
+    : GkBuf xo ( gk_buf_view xf 1 8 )
+    : ~ i wide 0
+    : ~ i wk 0
+    ~ < wk 3 {
+        : ~ GkCall ct3 ( gk_call_new )
+        ? == wk 1 { ( gk_call_dev_in ct3 `x` xo ) } { ( gk_call_dev_in ct3 `x` xf ) }
+        ( gk_call_dev ct3 `o` o )
+        : b ran ( gk_run_checked_dev_tagged kit ct3 `tagged4` `t` \ → String { ^ ( string_from `if (gid == 0) { float a, b, c, d; LD4(x, 4, a, b, c, d); ST(o, 0, b + d); }` ) } 1 32 )
+        ? == ran != wk 1 { = wide + wide 1 } {}
+        = wk + wk 1
+    }
+    : ~ ( Vec f ) gw ( vec_zeroed [f] 8 )
+    : b _dw ( gk_dbuf_download kit o gw )
+    ? & == wide 3 == ( vec_at [f] gw 0 ) + ( vec_at [f] xs 5 ) ( vec_at [f] xs 7 ) { ( nurl_print `ok   LD4 in a tagged kernel follows the buffer's alignment\n` ) } { ( nurl_print `FAIL LD4 in a tagged kernel\n` ) = g_fail + g_fail 1 }
+
+    // the same of a byte buffer's groups (LDQ): 64 bytes allow it, 8 do not
+    : ~ ( Vec u ) qb ( vec_new [u] )
+    : ~ i qk 0
+    ~ < qk 64 { ( vec_push [u] qb # u qk ) = qk + qk 1 }
+    : GkBBuf ql ( gk_bbuf_new kit 64 )
+    : GkBBuf qs ( gk_bbuf_new kit 8 )
+    : b _ul ( gk_bbuf_upload_bytes kit ql ( slice_from_vec [u] qb ) )
+    : ~ i qw 0
+    = qk 0
+    ~ < qk 3 {
+        : ~ GkCall cq ( gk_call_new )
+        ? == qk 1 { ( gk_call_bytes_in cq `q` qs ) } { ( gk_call_bytes_in cq `q` ql ) }
+        ( gk_call_dev cq `o` o )
+        : b ran ( gk_run_checked_dev_tagged kit cq `taggedq` `t` \ → String { ^ ( string_from `if (gid == 0) { unsigned int a, b, c, d; LDQ(q, 20, a, b, c, d); ST(o, 1, (float)(b & 255u)); }` ) } 1 32 )
+        ? == ran != qk 1 { = qw + qw 1 } {}
+        = qk + qk 1
+    }
+    : ~ ( Vec f ) gq ( vec_zeroed [f] 8 )
+    : b _dq ( gk_dbuf_download kit o gq )
+    ? & == qw 3 == ( vec_at [f] gq 1 ) 20.0 { ( nurl_print `ok   LDQ in a tagged kernel follows the buffer's alignment\n` ) } { ( nurl_print `FAIL LDQ in a tagged kernel\n` ) = g_fail + g_fail 1 }
+
+    // an empty body is a body: made once for the first launch
+    = g_mk 0
+    : ~ GkCall ce ( gk_call_new )
+    ( gk_call_dev ce `o` o )
+    : b _re ( gk_run_checked_dev_tagged kit ce `taggede` `t` \ → String { = g_mk + g_mk 1 ^ ( string_new ) } 1 32 )
+    ? == g_mk 1 { ( nurl_print `ok   an empty tagged body is made once\n` ) } { ( nurl_print `FAIL an empty tagged body (bodies made: ` ) ( nurl_print_int g_mk ) ( nurl_print `)\n` ) = g_fail + g_fail 1 }
+
+    // a tag known for a body without such reads, now for one with them:
+    // refused (the scalar makes it another kernel)
+    : ~ GkCall ct4 ( gk_call_new )
+    ( gk_call_dev_in ct4 `x` xf ) ( gk_call_dev ct4 `o` o ) ( gk_call_i64 ct4 `n` 1 )
+    ? ( gk_run_checked_dev_tagged kit ct4 `tagged` `t1` \ → String { ^ ( string_from `float a, b, c, d; LD4(x, 0, a, b, c, d); ST(o, 0, a);` ) } 1 32 ) { ( nurl_print `FAIL one tag stood for two bodies\n` ) = g_fail + g_fail 1 } { ( nurl_print `ok   refuses a tag that stands for another body by now\n` ) }
+
+    // recorded by tag: made once, however often it is recorded
+    = g_mk 0
+    : ~ i rt 0
+    : ~ i rr 0
+    ~ < rr 3 {
+        : ~ GkCall ct5 ( gk_call_new )
+        ( gk_call_dev_in ct5 `x` xf ) ( gk_call_dev ct5 `o` o ) ( gk_call_i64 ct5 `at` rr )
+        : GkLaunch l ( gk_record_dev_tagged kit ct5 `taggedr` `r` \ → String {
+            = g_mk + g_mk 1
+            ^ ( string_from `if (gid == 0) { float a, b, c, d; LD4(x, 0, a, b, c, d); ST(o, at, c + (float)at); }` )
+        } 1 32 )
+        ? & ( gk_launch_ok l ) ( gk_replay l ) { = rt + rt 1 } {}
+        = rr + rr 1
+    }
+    : ~ ( Vec f ) gr ( vec_zeroed [f] 8 )
+    : b _dr ( gk_dbuf_download kit o gr )
+    : f x2v ( vec_at [f] xs 2 )
+    ? & & == rt 3 == g_mk 1 & & == ( vec_at [f] gr 0 ) x2v == ( vec_at [f] gr 1 ) + x2v 1.0 == ( vec_at [f] gr 2 ) + x2v 2.0 { ( nurl_print `ok   a tagged record's body is made once\n` ) } { ( nurl_print `FAIL tagged records (bodies made: ` ) ( nurl_print_int g_mk ) ( nurl_print `)\n` ) = g_fail + g_fail 1 }
 }
 
 // Windows into shared arrays: a tile written by rows and read back by
