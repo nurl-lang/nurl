@@ -5117,6 +5117,36 @@ theorem canonT_thru (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (hp 
   rw [RSetup.subE_path]
   exact List.mem_flatMap.mpr ⟨_, hd, he⟩
 
+/-- ... exactly: a live borrow of the argument itself and of what the
+    arguments hold (a borrow the callee did not make), holding that. -/
+theorem canonT_thru_eq (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (hp : p ∈ fn.thruOn)
+    (hpt : fn.params[p]? = some (.inp, t)) :
+    (callS Γ F fn args base x kv).canon (sigCtxT fn) ((callS Γ F fn args base x kv).ρ p) =
+      some ⟨t, .bor, true, ⟨args.getD p 0, .self⟩ :: (callS Γ F fn args base x kv).A, (callS Γ F fn args base x kv).A, false, false, false, false⟩ := by
+  have hpl : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
+  have hte : fn.params[p].2 = t := by rw [List.getElem?_eq_getElem hpl] at hpt; rw [Option.some.inj hpt]
+  rw [RSetup.canon_some h.sOK (sigCtxT_thru hpl hp) (h.isPi_sig (Nat.le_of_lt hpl))]
+  have hpi : (callS Γ F fn args base x kv).isPi (fn.nvars + p) = true := by
+    rw [callS_isPi]; exact isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpl, Or.inr (by simpa using hp)⟩
+  have hσ : (callS Γ F fn args base x kv).σ (fn.nvars + p) = [⟨args.getD p 0, .self⟩] := by
+    simp only [callS]
+    rw [if_pos ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hpl _⟩, if_pos (by simpa using hp)]
+    simp
+  have hreg : (callS Γ F fn args base x kv).subD ⟨(callS Γ F fn args base x kv).ρ (fn.nvars + p), .self⟩ = [⟨args.getD p 0, .self⟩] := by
+    unfold RSetup.subD
+    simp only [RSetup.inv_ρ h.sOK, hpi, ↓reduceIte, Kind.isName, Bool.false_eq_true, hσ, List.map_cons, List.map_nil]
+    simp [A2.comp, Kind.coarse]
+  have hA : ∀ L : List Dep, L ⊆ (callS Γ F fn args base x kv).A → L.flatMap (callS Γ F fn args base x kv).subD = L := by
+    intro L hL
+    induction L with
+    | nil => rfl
+    | cons d L ih =>
+      rw [List.flatMap_cons, RSetup.subD_keep h.sOK (Or.inl (RSetup.A_out h.sOK (hL List.mem_cons_self))),
+        ih (fun e he => hL (List.mem_cons_of_mem _ he))]
+      rfl
+  simp only [RSetup.liftE, rds, Dep.ren, List.map_cons, List.map_nil, RSetup.subE, hte]
+  simp [Mode.ownSlot, RSetup.heldA, ownHeld, hreg, hA _ (List.Subset.refl _), liftMode]
+
 /-- AGORA-1174: the kept signature is a callee context as the call sets it up. -/
 theorem sigOf_abs (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) : (callS Γ F fn args base x kv).AbsOK (sigOf fn kv) := by
   rcases kv with _ | ⟨j, u, sv⟩

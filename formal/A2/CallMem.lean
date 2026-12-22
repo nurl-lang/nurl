@@ -404,6 +404,26 @@ theorem ctx_cases' (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (y 
     ((callS Γ F fn args m.nv x).canon (sigCtx fn) y = none ∧ ∃ v, fn.params.length < v ∧ y = m.nv + v) :=
   h.ctx_cases y (fun k hk => by rw [hton] at hk; cases hk)
 
+/-- AGORA-1316: the bindings of the context the call sets up with `thru`
+    parameters: a `thru` parameter's slot, a borrow of its argument, or else
+    as without them (`ctx_cases`). -/
+theorem ctx_casesT (h : CallH P Γ F x fn args m.nv) (y : Var) :
+    (∃ (k : Nat) (t : Ty), fn.params[k]? = some (PMode.inp, t) ∧ k ∈ fn.thruOn ∧ y = m.nv + 0 + k ∧
+      (callS Γ F fn args m.nv x).canon (sigCtxT fn) y =
+        some ⟨t, .bor, true, ⟨args.getD k 0, .self⟩ :: (callS Γ F fn args m.nv x).A, (callS Γ F fn args m.nv x).A, false, false, false, false⟩) ∨
+    ((∀ k ∈ fn.thruOn, y ≠ m.nv + k) ∧ (callS Γ F fn args m.nv x).canon (sigCtxT fn) y = (callS Γ F fn args m.nv x).canon (sigCtx fn) y) := by
+  have hρ : ∀ {k t}, fn.params[k]? = some (PMode.inp, t) → (callS Γ F fn args m.nv x).ρ k = m.nv + k := fun {k t} hk => by
+    rw [h.ρ_le (Nat.le_of_lt (lt_of_get hk))]; unfold callRen; rw [hk]
+  by_cases hy : ∃ k ∈ fn.thruOn, y = m.nv + k
+  · obtain ⟨k, hk, rfl⟩ := hy
+    obtain ⟨t, hkt⟩ := Fn.mem_thruOn hk
+    refine Or.inl ⟨k, t, hkt, hk, by simp, ?_⟩
+    rw [← hρ hkt]; exact h.canonT_thru_eq hk hkt
+  · have hy0 : ∀ k ∈ fn.thruOn, y ≠ m.nv + k := fun k hk he => hy ⟨k, hk, he⟩
+    refine Or.inr ⟨hy0, h.canonT_off fun q hq he => ?_⟩
+    obtain ⟨tq, hqt⟩ := Fn.mem_thruOn hq
+    rw [hρ hqt] at he; exact hy0 q hq he.symm
+
 theorem frame_untouched (h : CallH P Γ F x fn args m.nv) {y : Var} (hy : ∀ v, callRen fn.params args m.nv v ≠ y)
     (hyx : y ≠ x) (hs : ∀ (k : Nat) (t : Ty), fn.params[k]? = some (PMode.sink, t) → args.getD k 0 ≠ y) :
     Untouched fn args m.nv x y := by
