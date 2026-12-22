@@ -15,7 +15,8 @@
 - **A result whose error has a `% Drop` leaves an empty place when it moves
   out** (AGORA-1392). The place was left as zeros, which read as the error
   arm, so the destructor ran on an error nobody made. Reached by taking a
-  field over with `mem_take` through a pointer.
+  field over with `mem_take` through a pointer. Not where both sides have a
+  destructor of their own (`!Db Db`): no value of that type drops nothing.
 
 ### Changed
 

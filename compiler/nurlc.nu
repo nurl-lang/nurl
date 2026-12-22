@@ -126329,14 +126329,28 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // What a place of LLVM type `fl` holds once its value has moved out: one
 // whose drop does nothing. All zeros, but for a result whose error has a
 // destructor: zeros are its error arm, and the destructor would run on an
-// error nobody made. Its success arm with nothing in it, then. (Where the
-// payload has a destructor too there is no such state: zeros again.)
+// error nobody made. Its success arm with nothing in it, then. (Where no
+// such value exists, both sides having a destructor: zeros again.)
 @ __empty_const s fl → s {
-    : s e ? != 0 ( nurl_str_starts fl `{ i1, ` ) ( __wrap_part fl 1 ) ``
-    ? | == 0 ( nurl_str_len e ) ! ( __nc_drop_ty e ) { ^ ( nurl_str_cat `zeroinitializer` `` ) } {}
-    : s p ( __wrap_part fl 0 )
-    ? | == 0 ( nurl_str_len p ) ( __nc_drop_ty p ) { ^ ( nurl_str_cat `zeroinitializer` `` ) } {}
-    ^ ( nurl_str_cat4 `{ i1 true, ` p ` zeroinitializer, ` ( nurl_str_cat e ` zeroinitializer }` ) )
+    : s c ? != 0 ( nurl_str_starts fl `{ i1, ` ) ( __empty_value fl ) ``
+    ^ ( nurl_str_cat ? == 0 ( nurl_str_len c ) `zeroinitializer` c `` )
+}
+
+// The value of type `ty` that drops nothing, `` where there is none: none
+// of a type with a destructor and no copy; `F` of an option; of a result
+// the arm that has one, `T` where the error has not, at any depth.
+@ __empty_value s ty → s {
+    ? ( __nc_drop_ty ty ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s fs ? != 0 ( nurl_str_starts ty `{ i1, ` ) ( __seplist_rest ( __agg_fields ty ) ) ``
+    : s e ( seplist_first ( __seplist_rest fs ) )
+    ? == 0 ( nurl_str_len e ) { ^ ( nurl_str_cat `zeroinitializer` `` ) } {}
+    : s ev ( __empty_value e )
+    ? ( seq ev `zeroinitializer` ) { ^ ev } {}
+    : s p ( seplist_first fs )
+    : s pv ( __empty_value p )
+    ? != 0 ( nurl_str_len pv ) { ^ ( nurl_str_cat ( nurl_str_cat4 `{ i1 true, ` p ` ` pv ) ( nurl_str_cat3 `, ` e ` zeroinitializer }` ) ) } {}
+    ? != 0 ( nurl_str_len ev ) { ^ ( nurl_str_cat ( nurl_str_cat4 `{ i1 false, ` p ` zeroinitializer, ` e ) ( nurl_str_cat3 ` ` ev ` }` ) ) } {}
+    ^ ( nurl_str_cat `` `` )
 }
 
 // `__nurl_zero_if.<n>(i1 c, ptr p)` empties the `fl` at `p` (__empty_const)

@@ -10,6 +10,8 @@ inout i 7
 inout s 31
 taken i 1
 taken s 1
+local m 7
+taken n 1
 drop 3
 local i 103
 drop 3
@@ -26,3 +28,7 @@ drop 3
 taken i 1
 drop 3
 taken s 1
+drop 3
+local m 200
+drop 3
+taken n 1

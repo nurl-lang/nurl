@@ -4,7 +4,8 @@
 // nobody made (`drop 0`). The place is left as the success arm with nothing in
 // it. Each case runs with a success and with an error in the field, `drop 3`
 // once for the error: handed to a `sink` out of a local, a `sink` parameter
-// and an `inout` one, and taken over with mem_take through a pointer.
+// and an `inout` one, and taken over with mem_take through a pointer. The
+// nested ones: an option as the payload, a result as the error.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -16,6 +17,10 @@ $ `stdlib/core/vec.nu`
 : R { ! i E r i k }
 
 : S { ! String E r i k }
+
+: N { ! ? i E r i k }
+
+: M { ! i ! i E r i k }
 
 @ mke → E { ^ @ E { 3 ( string_from `an error text long enough for the heap` ) } }
 
@@ -29,13 +34,27 @@ $ `stdlib/core/vec.nu`
     ^ @ S { @ !String E { F ( mke ) } 1 }
 }
 
+@ mkn b ok → N {
+    ? ok { ^ @ N { @ !?i E { T @ ?i { T 7 } } 1 } } {}
+    ^ @ N { @ !?i E { F ( mke ) } 1 }
+}
+
+@ mkm b ok → M {
+    ? ok { ^ @ M { @ !i ! i E { T 7 } 1 } } {}
+    ^ @ M { @ !i ! i E { F @ !i E { F ( mke ) } } 1 }
+}
+
 @ eati sink ! i E x → i { ^ ?? x { T v → v F e → + 100 . e n } }
 
 @ eats sink ! String E x → i { ^ ?? x { T v → ( string_len v ) F e → + 100 . e n } }
 
+@ eatm sink ! i ! i E x → i { ^ ?? x { T v → v F y → 200 } }
+
 @ local_i b ok → i { : R r ( mkr ok ) ^ ( eati . r r ) }
 
 @ local_s b ok → i { : S r ( mks ok ) ^ ( eats . r r ) }
+
+@ local_m b ok → i { : M r ( mkm ok ) ^ ( eatm . r r ) }
 
 @ param_i sink R r → i { ^ ( eati . r r ) }
 
@@ -57,6 +76,12 @@ unsafe @ take_s ( Vec S ) rs → v {
     ( mem_take x )
 }
 
+unsafe @ take_n ( Vec N ) rs → v {
+    : *N p ( vec_data [N] rs )
+    : !?i E x . p r
+    ( mem_take x )
+}
+
 @ taken_i b ok → i {
     : ( Vec R ) rs ( vec_new [R] )
     ( vec_push [R] rs ( mkr ok ) )
@@ -71,6 +96,13 @@ unsafe @ take_s ( Vec S ) rs → v {
     ^ ( vec_len [S] rs )
 }
 
+@ taken_n b ok → i {
+    : ( Vec N ) rs ( vec_new [N] )
+    ( vec_push [N] rs ( mkn ok ) )
+    ( take_n rs )
+    ^ ( vec_len [N] rs )
+}
+
 @ show s what i n → v { ( nurl_print what ) ( nurl_print ` ` ) ( nurl_println_int n ) }
 
 @ all b ok → v {
@@ -82,6 +114,8 @@ unsafe @ take_s ( Vec S ) rs → v {
     { : ~ S r ( mks ok ) ( show `inout s` ( inout_s r ) ) }
     ( show `taken i` ( taken_i ok ) )
     ( show `taken s` ( taken_s ok ) )
+    ( show `local m` ( local_m ok ) )
+    ( show `taken n` ( taken_n ok ) )
 }
 
 @ main → i {
