@@ -5001,6 +5001,21 @@ theorem canon_sigOfT (h : CallH P Γ F x fn args base kv) {y : Var}
   · rw [sigOfT_nil hton, sigCtxT_nil hton]; exact h.canon_sigOf hy
   · rw [h.kv_none hton]; rfl
 
+theorem sigOfT_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv).AbsOK (sigOfT fn kv) := by
+  by_cases hton : fn.thruOn = []
+  · rw [sigOfT_nil hton]; exact h.sigOf_abs hton
+  · have hk := h.kv_none hton; subst hk; exact h.sigT_abs
+
+theorem sigOfT_wf (h : CallH P Γ F x fn args base kv) : CtxWF (sigOfT fn kv) := by
+  by_cases hton : fn.thruOn = []
+  · rw [sigOfT_nil hton]; exact h.sigOf_wf
+  · rw [h.kv_none hton]; exact sigCtxT_wf fn h.fnok.2.1
+
+theorem sigOfT_names (h : CallH P Γ F x fn args base kv) : NameWF (sigOfT fn kv) := by
+  by_cases hton : fn.thruOn = []
+  · rw [sigOfT_nil hton]; exact h.sigOf_names
+  · rw [h.kv_none hton]; exact sigCtxT_names fn
+
 theorem x_notRen (h : CallH P Γ F x fn args base kv) (v : Nat) : keptRen fn args base kv v ≠ x := by
   intro hv
   rcases h.kren_dom hv h.xlt with ⟨b, t, hvp, hav⟩ | ⟨j, u, hk, _⟩
@@ -5696,20 +5711,20 @@ theorem typedIn_wrap_nil (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn 
   rw [Fn.wps_nil hton, h.pe_eq hton, sigOfT_nil hton] at this
   exact this
 
-theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
+theorem typedIn_of (h : CallH P Γ F x fn args base kv)
     {Δa : Ctx} (habΔ : (callS Γ F fn args base x kv).AbsOK Δa)
     (hioΔ : ∀ v ∈ inoutArgs fn.params args, ∃ E,
-      exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa) v = some E ∧
+      exitsP fn.wps base 0 (callS Γ F fn args base x kv).pe ((callS Γ F fn args base x kv).canon Δa) v = some E ∧
         E.mode.ownSlot = true ∧ E.live = true)
-    (hbody : StmtT P .none ((callS Γ F fn args base x kv).canon (sigOf fn kv)) (F ++ zNk Γ fn args base kv)
+    (hbody : StmtT P .none ((callS Γ F fn args base x kv).canon (sigOfT fn kv)) (F ++ zNk Γ fn args base kv)
       (fn.body.rename (callRen fn.params args base)) ((callS Γ F fn args base x kv).canon Δa))
     (hΔd : ∀ v E, Δa v = some E → E.dtor = false)
     (hΔb : ∀ v E, Δa v = some E → E.dbind = true → E.mode.ownSlot = true →
       (E.ty ≠ .int ∨ E.mode = .rootb) → False)
     -- (the body keeps what is outside it: for the result's destructor frame)
-    (hko : KeepOut ((callS Γ F fn args base x kv).canon (sigOf fn kv)) ((callS Γ F fn args base x kv).canon Δa) [])
+    (hko : KeepOut ((callS Γ F fn args base x kv).canon (sigOfT fn kv)) ((callS Γ F fn args base x kv).canon Δa) [])
     {Er' : Entry}
-    (hr : exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa)
+    (hr : exitsP fn.wps base 0 (callS Γ F fn args base x kv).pe ((callS Γ F fn args base x kv).canon Δa)
       (base + fn.params.length) = some Er')
     (hrl : Er'.live = true) (hrm : Er'.mode = resMode fn) (hrt : Er'.ty = fn.resTy)
     (hxr : x ∉ roots Er'.vdeps)
@@ -5718,16 +5733,16 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
     (hrr : ∀ d ∈ Er'.held, d.root ≠ base + fn.params.length)
     (hfin : ∀ Γ3, (Γ3 = setE (A2.kill .replace false x
           (if fn.resOwn then setE (A2.kill .replace false (base + fn.params.length)
-              (exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa)))
+              (exitsP fn.wps base 0 (callS Γ F fn args base x kv).pe ((callS Γ F fn args base x kv).canon Δa)))
             (base + fn.params.length) { Er' with live := false, dtor := false }
-           else exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa)))
+           else exitsP fn.wps base 0 (callS Γ F fn args base x kv).pe ((callS Γ F fn args base x kv).canon Δa)))
           x (if fn.resOwn then { (⟨Er'.ty, .own, true, [], Er'.held, false, false, false, false⟩ : Entry) with mode := resMode fn }
              else { Er' with mode := resMode fn, dtor := false, dbind := false })) →
       Weaker (exitScope (base + fn.params.length) Γ3) (setE (callPost Γ fn args) x (callRes Γ fn args))) :
-    StmtT P ξ ((callS Γ F fn args base x kv).canon (sigOf fn kv)) F (callIn fn args base x)
+    StmtT P ξ ((callS Γ F fn args base x kv).canon (sigOfT fn kv)) F (callIn fn args base x)
       (setE (callPost Γ fn args) x (callRes Γ fn args)) := by
-  obtain ⟨hfz, hQb, hDb, hBb, hKOb, hbx⟩ := h.typedIn_wrap_nil hton habΔ hioΔ hbody hΔd hΔb hko
-  generalize hΓb : exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa) = Γb
+  obtain ⟨hfz, hQb, hDb, hBb, hKOb, hbx⟩ := h.typedIn_wrap habΔ hioΔ hbody hΔd hΔb hko
+  generalize hΓb : exitsP fn.wps base 0 (callS Γ F fn args base x kv).pe ((callS Γ F fn args base x kv).canon Δa) = Γb
     at hfz hr hfin hQb hDb hBb hKOb hbx
   have hge : ¬ (base + fn.params.length < base ∧ (Γ (base + fn.params.length)).isSome) :=
     fun hq => absurd hq.1 (Nat.not_lt.mpr (Nat.le_add_right _ _))
@@ -5735,8 +5750,8 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
   have hrF : base + fn.params.length ∉ F := fun hm => by have := vlt (h.Flt _ hm); omega
   have hxr' : x ≠ base + fn.params.length := by
     intro he; have := vlt h.xlt; have := veq he; omega
-  have hseq : StmtT P .none ((callS Γ F fn args base x kv).canon (sigOf fn kv)) F
-      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+  have hseq : StmtT P .none ((callS Γ F fn args base x kv).canon (sigOfT fn kv)) F
+      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
         (.assign x (.var (base + fn.params.length))))
       (setE (A2.kill .replace false x
           (if fn.resOwn then setE (A2.kill .replace false (base + fn.params.length) Γb)
@@ -5768,18 +5783,22 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
         (hDb.dtorSafe hxq _ _) (by simp [callX])
       rw [Rhs.bindE_var_not (by simp [hm])] at ha
       exact StmtT.seq rfl hfz.ofNone ha
-  have hEinr : (callS Γ F fn args base x kv).canon (sigOf fn kv) (base + fn.params.length) =
+  have hEinr : (callS Γ F fn args base x kv).canon (sigOfT fn kv) (base + fn.params.length) =
       some ((callS Γ F fn args base x kv).liftE fn.params.length
         ⟨fn.resTy, resMode fn, false, [], [], false, false, false, false⟩) := by
-    rw [h.canon_sigOf (h.ge_notKept (Nat.le_add_right _ _))]
+    rw [h.canon_sigOfT (h.ge_notKept (Nat.le_add_right _ _)), h.canonT_off (fun q hq he => by
+      obtain ⟨tq, hqt⟩ := Fn.mem_thruOn hq
+      have hql : q < fn.params.length := lt_of_get hqt
+      rw [h.ρ_le (Nat.le_of_lt hql)] at he; unfold callRen at he; rw [hqt] at he
+      exact absurd (Nat.add_left_cancel (show base + q = base + fn.params.length from he) ▸ hql) (Nat.lt_irrefl _))]
     rw [show base + fn.params.length = callRen fn.params args base fn.params.length from
       (ren_res fn args base).symm, ← h.ρ_le (Nat.le_refl _)]
     exact h.canon_sig (sigCtx_res fn) (Nat.le_refl _) (fun hvl => absurd hvl (Nat.lt_irrefl _))
   have hEinm : ((callS Γ F fn args base x kv).liftE fn.params.length
       ⟨fn.resTy, resMode fn, false, [], [], false, false, false, false⟩).mode = resMode fn := by
     rw [RSetup.liftE_mode _ (resMode_ne' fn), RSetup.liftMode_resMode]
-  obtain ⟨Γ3, hΓ3, hseq3⟩ : ∃ Γ3, Γ3 = _ ∧ StmtT P .none ((callS Γ F fn args base x kv).canon (sigOf fn kv)) F
-      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+  obtain ⟨Γ3, hΓ3, hseq3⟩ : ∃ Γ3, Γ3 = _ ∧ StmtT P .none ((callS Γ F fn args base x kv).canon (sigOfT fn kv)) F
+      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
         (.assign x (.var (base + fn.params.length)))) Γ3 := ⟨_, rfl, hseq⟩
   have hRb3 : RbQ (fun r => r < base ∧ (Γ r).isSome) Γ3 := by
     rw [hΓ3]
@@ -5806,16 +5825,14 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
   have hend : EndOK Γ3 (base + fn.params.length) :=
     ⟨hRb3.noPin hge, hDt3.dtorSafe hge _ _, hDb3.dbindSafe hge⟩
   have hW := hfin Γ3 hΓ3
-  have hwfin := RSetup.canon_wf_sub h.sOK (h.sigOf_abs hton) h.sigOf_wf h.sigOf_names
-  have hnmin := RSetup.canon_names_sub h.sOK (h.sigOf_abs hton) h.sigOf_names
+  have hwfin := RSetup.canon_wf_sub h.sOK h.sigOfT_abs h.sigOfT_wf h.sigOfT_names
+  have hnmin := RSetup.canon_names_sub h.sOK h.sigOfT_abs h.sigOfT_names
   have hci : callIn fn args base x = resFrame fn (base + fn.params.length)
-      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
-        (.assign x (.var (base + fn.params.length)))) := by
-    show resFrame fn _ (.seq (.frozen _ _ (wrapParams fn.wps base 0 _)) _) = _
-    rw [Fn.wps_nil hton]; rfl
+      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
+        (.assign x (.var (base + fn.params.length)))) := rfl
   rw [hci]
   rcases resFrame_cases fn (base + fn.params.length)
-      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+      (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
         (.assign x (.var (base + fn.params.length)))) with hrf | ⟨g, t, ho, hty, hrf⟩
   · rw [hrf]
     exact StmtT.weakenOut hwfin hnmin
@@ -5843,9 +5860,9 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
   have hsrcR : (fn.body.rename (callRen fn.params args base)).src = true := by
     rw [RSetup.src_rename]; exact h.fnok.1
   have hsp : (Stmt.seq (.frozen (zOf fn args base) (inoutArgs fn.params args)
-      (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))).spine = wrapSpine fn.params base 0 := by
-    simp [Stmt.spine, spine_wrap, src_spine hsrcR]
+    simp [Stmt.spine, spine_wrap, src_spine hsrcR, Fn.wrapSpine_wps]
   -- the result slot after the move, and the final context
   have hwfb : CtxWF Γb := StmtT.wf h.prog hfz hwfin
   have hdb' : Er'.dbind = false := by
@@ -5907,7 +5924,7 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
       · have hew := (hW.1 v).2 _ E' (by rw [hne3 v hv, hE]; rfl) (by simpa [setE] using hE')
         exact (entryWeaker_killE (hfix v E hv hE)).trans hew
   -- what the body keeps
-  have hKO3 : KeepOut ((callS Γ F fn args base x kv).canon (sigOf fn kv)) Γ3 (wrapSpine fn.params base 0) := by
+  have hKO3 : KeepOut ((callS Γ F fn args base x kv).canon (sigOfT fn kv)) Γ3 (wrapSpine fn.params base 0) := by
     have h1 := hKOb.kill .replace false (x := base + fn.params.length)
       (fun q E hE hm d hd he => hge (he ▸ hQb q E hE hm d hd))
     have h2 := h1.setE (x := base + fn.params.length) (E := { Er' with live := false, dtor := false })
@@ -5978,6 +5995,43 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
       exact (h.postNoSelfDep.add hx1 (fun _ _ r hr => h.reswf r hr)).setE (fun hl => by simp at hl))
   rw [exitScope_setE_fresh hwfF hfr] at hsd
   exact hsd
+
+/-- ... where no parameter is a `thru` one, as before AGORA-1316. -/
+theorem typedIn_of_nil (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
+    {Δa : Ctx} (habΔ : (callS Γ F fn args base x kv).AbsOK Δa)
+    (hioΔ : ∀ v ∈ inoutArgs fn.params args, ∃ E,
+      exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa) v = some E ∧
+        E.mode.ownSlot = true ∧ E.live = true)
+    (hbody : StmtT P .none ((callS Γ F fn args base x kv).canon (sigOf fn kv)) (F ++ zNk Γ fn args base kv)
+      (fn.body.rename (callRen fn.params args base)) ((callS Γ F fn args base x kv).canon Δa))
+    (hΔd : ∀ v E, Δa v = some E → E.dtor = false)
+    (hΔb : ∀ v E, Δa v = some E → E.dbind = true → E.mode.ownSlot = true →
+      (E.ty ≠ .int ∨ E.mode = .rootb) → False)
+    -- (the body keeps what is outside it: for the result's destructor frame)
+    (hko : KeepOut ((callS Γ F fn args base x kv).canon (sigOf fn kv)) ((callS Γ F fn args base x kv).canon Δa) [])
+    {Er' : Entry}
+    (hr : exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa)
+      (base + fn.params.length) = some Er')
+    (hrl : Er'.live = true) (hrm : Er'.mode = resMode fn) (hrt : Er'.ty = fn.resTy)
+    (hxr : x ∉ roots Er'.vdeps)
+    -- (S2b: the result holds nothing rooted at its own slot, so the move into
+    -- `x` moves no dependency, `Rhs.bindE_of_not`)
+    (hrr : ∀ d ∈ Er'.held, d.root ≠ base + fn.params.length)
+    (hfin : ∀ Γ3, (Γ3 = setE (A2.kill .replace false x
+          (if fn.resOwn then setE (A2.kill .replace false (base + fn.params.length)
+              (exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa)))
+            (base + fn.params.length) { Er' with live := false, dtor := false }
+           else exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa)))
+          x (if fn.resOwn then { (⟨Er'.ty, .own, true, [], Er'.held, false, false, false, false⟩ : Entry) with mode := resMode fn }
+             else { Er' with mode := resMode fn, dtor := false, dbind := false })) →
+      Weaker (exitScope (base + fn.params.length) Γ3) (setE (callPost Γ fn args) x (callRes Γ fn args))) :
+    StmtT P ξ ((callS Γ F fn args base x kv).canon (sigOf fn kv)) F (callIn fn args base x)
+      (setE (callPost Γ fn args) x (callRes Γ fn args)) := by
+  have := h.typedIn_of (ξ := ξ) habΔ (by rw [Fn.wps_nil hton, h.pe_eq hton]; exact hioΔ) (by rw [sigOfT_nil hton]; exact hbody)
+    hΔd hΔb (by rw [sigOfT_nil hton]; exact hko) (by rw [Fn.wps_nil hton, h.pe_eq hton]; exact hr) hrl hrm hrt hxr hrr
+    (by rw [Fn.wps_nil hton, h.pe_eq hton]; exact hfin)
+  rw [sigOfT_nil hton] at this
+  exact this
 
 end CallH
 
@@ -7115,7 +7169,7 @@ theorem typedIn (h : CallH P Γ F x fn args base none) (hton : fn.thruOn = []) (
       · rw [hc] at hv; cases hv
       · rw [hc] at hv
         exact ⟨E', by rw [RSetup.canon_frame _ hfr]; exact hv⟩
-  refine (h.typedIn_of hton) habΔ (h.inout_end_live hton habΔ hio) (hren.mono (ξ' := .none) (fun _ _ h' => RSetup.liftX_none h')) hΔd hΔb hko (h.res_at hton hEr hErm hErv) hl' hm' ht' ?_
+  refine (h.typedIn_of_nil hton) habΔ (h.inout_end_live hton habΔ hio) (hren.mono (ξ' := .none) (fun _ _ h' => RSetup.liftX_none h')) hΔd hΔb hko (h.res_at hton hEr hErm hErv) hl' hm' ht' ?_
     (fun d hd => (h.dom_ne (hh' d hd).1).2)
     (fun Γ3 hΓ3 => (h.fin_weaker hton) hdt hErl hErt hErm hErp hErh hEr0 hio (hΔd _ Er hEr) hΔf Γ3 hΓ3)
   intro hx
