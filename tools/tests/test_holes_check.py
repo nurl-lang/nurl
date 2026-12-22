@@ -239,7 +239,10 @@ class OpenCheck(unittest.TestCase):
         self.assertEqual((rc, v), (1, {"t1": "UNCHECKED", "t2": "UNCHECKED"}), out)
 
     def test_a_limit_that_is_no_number_is_refused(self):
-        for bad in ("soon", "0", "-3", ""):
+        for good in ("5", "0.5m", "10s"):
+            rc, v, out = self.run_open({"t1.nu": "// right: 1"}, [1], timeout=good)
+            self.assertEqual((rc, v), (0, {"t1": "OPEN"}), out)
+        for bad in ("soon", "0", "0.0s", "-3", "5 m", ""):
             rc, v, out = self.run_open({"t1.nu": "// right: 1"}, [1], timeout=bad)
             # (An empty setting is the default.)
             self.assertEqual((rc, v), (0, {"t1": "OPEN"}) if bad == "" else (2, {}), out)

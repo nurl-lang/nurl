@@ -38,8 +38,10 @@ broke (`lower_snake_case.nu`). Its leading comment block ends with
 `// map: <rule> | <phase> | <nurlc> | - | <note>`, its row of
 `formal/corpus/map.tsv`; `tools/fuzz/holes/map.py --lint` checks the line.
 `check.sh` then holds it. `check.sh` compares no output, so a probe that runs
-clean and whose fault was in what it printed checks that itself: it counts,
-and prints `probe check failed: …` to stderr where the count is wrong.
+clean and whose fault was in what it printed checks that itself: it records
+each event (which destructor, on which value, in what order), compares the
+record with the right one, and prints `probe check failed: …` to stderr where
+they differ.
 
 ## Elaborated twins
 

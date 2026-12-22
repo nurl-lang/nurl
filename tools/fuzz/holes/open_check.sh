@@ -31,8 +31,11 @@ OPEN="$ROOT/tools/fuzz/holes/open"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 limit="${HOLES_TIMEOUT:-60}"
 # (`timeout` with a limit it cannot read runs nothing, and nothing printed
-# is not what a `// right:` line says.)
-[[ "$limit" =~ ^[1-9][0-9]*$ ]] || { echo "open_check.sh: HOLES_TIMEOUT is a number of seconds, not '$limit'" >&2; exit 2; }
+# is not what a `// right:` line says. The forms are timeout's, as check.sh
+# takes them.)
+if ! [[ "$limit" =~ ^[0-9]+(\.[0-9]+)?[smhd]?$ ]] || ! [[ "$limit" =~ [1-9] ]]; then
+    echo "open_check.sh: HOLES_TIMEOUT is a duration timeout(1) reads (60, 1.5m), not '$limit'" >&2; exit 2
+fi
 jobs="${HOLES_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 
 one() {
@@ -52,7 +55,7 @@ one() {
         timeout "$limit" "$b" >"$TMP/$n.out" 2>"$TMP/$n.err" </dev/null; rc=$?
     r="$(grep -m1 -oE '(Address|Leak|UndefinedBehavior)Sanitizer: ?[a-zA-Z-]*|runtime error' "$TMP/$n.err")"
     if [ -n "$r" ]; then echo "OPEN      $n: $r"; return; fi
-    if [ $rc -eq 124 ]; then echo "UNCHECKED $n: still running after $limit s"; return; fi
+    if [ $rc -eq 124 ]; then echo "UNCHECKED $n: still running after $limit"; return; fi
     if [ $rc -ne 0 ]; then echo "UNCHECKED $n: ended with status $rc and no sanitizer report: $(head -1 "$TMP/$n.err" | cut -c1-90)"; return; fi
     right="$(sed -n '1s|^// right: ||p' "$src")"
     got="$(paste -sd'|' "$TMP/$n.out" | sed 's/|/ | /g')"
