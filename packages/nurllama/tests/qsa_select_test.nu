@@ -39,12 +39,13 @@ $ `src/kernels.nu`
 }
 
 // How many of the row's ncb blocks beat block k: a higher score, or an
-// equal one at a lower index. k is kept when this is below topkb.
-@ rank ( Vec f32 ) sc i row i ncb i k → i {
+// equal one at a lower index — counted up to topkb: k is kept when this is
+// below it.
+@ rank ( Vec f32 ) sc i row i ncb i k i topkb → i {
     : f32 sk ( vec_at [f32] sc + row k )
     : ~ i beat 0
     : ~ i j 0
-    ~ < j ncb {
+    ~ & < j ncb < beat topkb {
         : f32 sj ( vec_at [f32] sc + row j )
         ? | > sj sk & == sj sk < j k { = beat + beat 1 } {}
         = j + j 1
@@ -124,7 +125,7 @@ $ `src/kernels.nu`
             : ( Vec i ) kept ( vec_new [i] )
             : ~ i k 0
             ~ < k ncb {
-                ? < ( rank sc * b maxblk ncb k ) topkb {
+                ? < ( rank sc * b maxblk ncb k topkb ) topkb {
                     ( vec_push [i] kept k )
                     : ~ i j 0
                     ~ < j kp { ( vec_push [i] toks + * k kp j ) = j + j 1 }
@@ -232,7 +233,9 @@ $ `src/kernels.nu`
         ? ( one kit 40003 1 4 512 d 0 ) {} { = fails + fails 1 }
         ? ( one kit 140002 1 4 512 d 0 ) {} { = fails + fails 1 }
         ? ( one kit 9000 40 4 512 d 0 ) {} { = fails + fails 1 }
-        = cases + cases 15
+        // the last position of a window of 1 048 576: the longest row there is
+        ? ( one kit 1048575 1 4 512 d 0 ) {} { = fails + fails 1 }
+        = cases + cases 16
         // mask 1, the f32 cache's sel row (the serial path on both backends)
         ? ( one kit 20 1 4 8 d 1 ) {} { = fails + fails 1 }
         ? ( one kit 35 2 4 8 d 1 ) {} { = fails + fails 1 }
