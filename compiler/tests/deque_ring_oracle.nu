@@ -1,6 +1,6 @@
 // deque_ring_oracle.nu — a Deque against a plain list, operation by
 // operation: pushes and pops at both ends drawn from a fixed sequence, so
-// the ring wraps, fills and grows with its head in every slot. After each
+// the ring wraps, fills and grows with its head at many places. After each
 // operation the ends and the length are compared, and now and then every
 // element, a clone and an emptied deque. The elements own memory: under the
 // sanitizers a slot read twice or left behind shows.
@@ -19,16 +19,26 @@ $ `stdlib/std/deque.nu`
 
 @ absent ? String got → b { ^ ?? got { T _x → F F → T } }
 
-// Every element of `d` against `list` from `from` on, and none past its ends.
-@ all_same ( Deque String ) d ( Vec i ) list i from → b {
+// `d` against `list` from `from` on: the length, the element at each end,
+// and none past them.
+@ ends_same ( Deque String ) d ( Vec i ) list i from → b {
     : i n - ( vec_len [i] list ) from
     ? != ( deque_len [String] d ) n { ^ F } {}
+    ? ! & ( absent ( deque_get [String] d -1 ) ) ( absent ( deque_get [String] d n ) ) { ^ F } {}
+    ? == n 0 { ^ & ( absent ( deque_front [String] d ) ) ( absent ( deque_back [String] d ) ) } {}
+    ^ & ( same ( deque_front [String] d ) ( vec_at [i] list from ) ) ( same ( deque_back [String] d ) ( vec_at [i] list + from - n 1 ) )
+}
+
+// …and every element between them.
+@ all_same ( Deque String ) d ( Vec i ) list i from → b {
+    ? ! ( ends_same d list from ) { ^ F } {}
+    : i n - ( vec_len [i] list ) from
     : ~ i k 0
     ~ < k n {
         ? ! ( same ( deque_get [String] d k ) ( vec_at [i] list + from k ) ) { ^ F } {}
         = k + k 1
     }
-    ^ & ( absent ( deque_get [String] d -1 ) ) ( absent ( deque_get [String] d n ) )
+    ^ T
 }
 
 @ main → i {
@@ -72,6 +82,7 @@ $ `stdlib/std/deque.nu`
                         : ?i _p ( vec_pop [i] list )
                     }
                 } }
+            ? ! ( ends_same d list from ) { = bad + bad 1 } {}
             ? == % step 23 0 {
                 ? ! ( all_same d list from ) { = bad + bad 1 } {}
                 : ( Deque String ) copy ( Deque_clone [String] d )
