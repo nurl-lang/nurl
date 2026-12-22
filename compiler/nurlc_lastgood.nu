@@ -47147,7 +47147,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ? ( str_contains_word ( nurl_sym_get2 syms call_name `__ffi_writes` ) ( nurl_str_int arg_idx ) ) { ( __rpg_write syms __rda `m` ) } {}
                 } {}
                 ? == arg_idx 0 {
-                    : s __me_base ( bck_generic_base call_name )
+                    : s __me_base ( bck_prim_name call_name )
                     ? ( __raw_writer __me_base ) { ( __rpg_write syms __rda `m` ) } {}
                     ? ( __raw_reallocator __me_base ) { ( __rpg_write syms __rda `r` ) } {}
                 } {}
@@ -68527,7 +68527,8 @@ unsafe @ __callee_decl_name s cn → s {
 }
 
 inline @ __bck_raw_call_rules i lex i syms s call_name → v {
-    : s base ( bck_generic_base call_name )
+    : s base ( bck_prim_name call_name )
+    : s shown ( bck_generic_base call_name )
     ? != 0 g_raw_fns {
         ? | != 0 ( nurl_sym_len g_raw_fns call_name ) != 0 ( nurl_sym_len g_raw_fns ( __callee_decl_name call_name ) ) {
             ( __raw_call_die lex ( nurl_str_cat3 `'` ( bck_fn_show call_name ) `' is declared 'raw': it trusts its caller for what its comment says it requires (a pointer that is live, a size that fits, code that is sound), which the compiler cannot check — so only an 'unsafe' function, vouching for that, may call it. Use the safe API its package offers around it, or, if this function genuinely needs it and you vouch for the call, declare it 'unsafe @ name …'.` ) )
@@ -68535,7 +68536,7 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
         } {}
     } {}
     ? | ( bck_raw_call base ) != 0 ( nurl_sym_len2 syms call_name `__rawcall` ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' handles raw memory, which only an 'unsafe' function may do: what it returns or takes is memory the compiler cannot follow, so a mistake there is a use-after-free, a double free or a leak no check can see. Use the owning types instead (String, Vec, HashMap, Box/Rc, a struct of them — they release themselves), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' handles raw memory, which only an 'unsafe' function may do: what it returns or takes is memory the compiler cannot follow, so a mistake there is a use-after-free, a double free or a leak no check can see. Use the owning types instead (String, Vec, HashMap, Box/Rc, a struct of them — they release themselves), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
         ^ v
     } {}
     // An Arc's payload is frozen once made (h213): replacing it in place
@@ -68550,11 +68551,11 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
         ^ v
     } {}
     ? & ( bck_raw_addr_call base ) ( __fn_from_stdlib base ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' takes a physical address as a plain integer, and the CPU or the device reads or writes memory there whatever the number is — only an 'unsafe' function, which vouches that the address is the device's own register block or a buffer it owns, may call it.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' takes a physical address as a plain integer, and the CPU or the device reads or writes memory there whatever the number is — only an 'unsafe' function, which vouches that the address is the device's own register block or a buffer it owns, may call it.` ) )
         ^ v
     } {}
     ? & ( bck_raw_stream_call base ) ( __fn_from_stdlib base ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' passes a C stream (a FILE*) as a string ('s'): read as text it is not one, and a string taken as a stream is closed as one when its File goes — memory the program does not own. Only an 'unsafe' function may call it. Use a File (file_open, file_create, file_close): it owns its stream, and closing it twice is harmless.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' passes a C stream (a FILE*) as a string ('s'): read as text it is not one, and a string taken as a stream is closed as one when its File goes — memory the program does not own. Only an 'unsafe' function may call it. Use a File (file_open, file_create, file_close): it owns its stream, and closing it twice is harmless.` ) )
         ^ v
     } {}
     ? | != 0 ( nurl_sym_len2 syms call_name `__ffi_raw` ) ( bck_raw_handle_call base ) {
@@ -68565,10 +68566,10 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
         ( __raw_call_die lex ( nurl_str_cat3 `'` call_name `' is a foreign (FFI) function declared outside the standard library: the compiler cannot see what it does with the memory it is handed. Call it only from an 'unsafe' function ('unsafe @ name …'), which vouches that the call is memory-safe, and give the rest of the program a safe wrapper around it.` ) )
     } {}
     ? ( __fn_raw_param syms call_name ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' takes a raw pointer ('*T') and reads or writes through it as far as its caller says, which only an 'unsafe' function may vouch for: a pointer carries no length, so the compiler cannot check that the memory is there. Use the safe API over the owning value (a Vec, a String, a Slice of a Vec), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' takes a raw pointer ('*T') and reads or writes through it as far as its caller says, which only an 'unsafe' function may vouch for: a pointer carries no length, so the compiler cannot check that the memory is there. Use the safe API over the owning value (a Vec, a String, a Slice of a Vec), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
     ? ( __fn_raw_ret syms call_name ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' hands back a raw pointer ('*T'), which only an 'unsafe' function may take: the compiler stops following what it points at once the address is out, so reading through it, keeping it, or passing it on as a string ('s') can reach freed memory or run past the buffer. Use the safe API over the owning value (vec_get or iteration for a Vec, a Slice of it, string_data for a String's text), or, if this function genuinely needs the raw pointer and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' hands back a raw pointer ('*T'), which only an 'unsafe' function may take: the compiler stops following what it points at once the address is out, so reading through it, keeping it, or passing it on as a string ('s') can reach freed memory or run past the buffer. Use the safe API over the owning value (vec_get or iteration for a Vec, a Slice of it, string_data for a String's text), or, if this function genuinely needs the raw pointer and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
     // (AGORA-1332: a helper that is safe code itself trusts nothing it is
     // handed: a safe call, __priv_helper_safe)
@@ -81790,6 +81791,15 @@ unsafe @ __bck_row_sl s rec → s {
     : i k ( nurl_str_find callee `__` )
     ? <= k 0 { ^ ( nurl_str_cat callee `` ) } {}
     ^ ( nurl_str_slice callee 0 k )
+}
+
+// The name by which the lists of raw-memory functions know a callee: the
+// generic it is an instance of, else its own. A runtime function is no
+// generic: a program's own `nurl_free__peek` is what its body is.
+@ bck_prim_name s callee → s {
+    : s g ( bck_generic_base callee )
+    ? != 0 ( nurl_sym_len2 g_generic_syms g `__tparams` ) { ^ g } {}
+    ^ ( nurl_str_cat callee `` )
 }
 
 // Does `callee` (an instance, or its generic) only ever invoke its closure
