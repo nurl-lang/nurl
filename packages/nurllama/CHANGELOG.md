@@ -23,7 +23,8 @@ Requires NURL 0.106.0, gpu 0.19.5, gpukit 0.13.6 and gguf 0.7.3.
 - **Experts are read past the page cache where RAM cannot hold them all**
   (CUDA, GGUF q8_0): the disk writes into the memory the device copies from.
   A prompt's missing experts go through a queue of four buffers, the next
-  ones being read while one is on its way to the device.
+  ones being read while one is on its way to the device. The buffers are
+  given back, too, when the machine runs short of memory.
   `NURLLAMA_EXPERT_DIRECT=1` or `0` decides it.
 - The server's log says for each request what the expert cache did, and
   `NURLLAMA_VERBOSE` how many experts came from RAM (`ram`), were copied

@@ -5180,13 +5180,20 @@ $ `stdlib/core/slice.nu`
 // (a diffusion model's blocks, diffuse.nu).
 @ llm_ram_tend Llm h → v { ( __lm_with h \ inout LlmImpl m → v { ( __lm_ram_tend m ) } ) }
 
-// Once a prompt, the level's size follows the machine's memory: given back a
-// chunk at a time while less than half of what the system should keep is
-// left — other programs came to need it — and allowed to grow again when
-// they are done with it.
+// Once a prompt, the page-locked memory follows the machine's: given back
+// while less than half of what the system should keep is left — other
+// programs came to need it — the second level's a chunk at a time, then the
+// direct reads' buffers; and had again, those first, when they are done
+// with it.
 @ __lm_ram_tend inout LlmImpl m → v {
-    : i per . . . m xc ram per
     : i all * - . m n_layer . m first_dense . m n_expert
+    ? . . . m xc xd short { ( __lm_xd_setup m all ) } {}
+    ( __lm_ram_size m all )
+    ( __lm_xd_shed m / ( __lm_ram_reserve ) 2 )
+}
+
+@ __lm_ram_size inout LlmImpl m i all → v {
+    : i per . . . m xc ram per
     // (it has none yet: the machine had no memory to give when the model was
     // loaded, or the level is not for this model or not wanted)
     ? == per 0 {
@@ -5382,7 +5389,9 @@ $ `stdlib/core/slice.nu`
 
 // Layer L's three expert stacks when they go up in batches, repacked on the
 // device into the layout every q8_0 kernel reads: a GGUF's q8_0 tensors,
-// one a projection. None otherwise.
+// one a projection. None otherwise. (Rows of whole blocks of 32 in all
+// three, and the down stack's rows are the others' columns: an expert's
+// bytes in a stack are 34 · 32 times something, whole floats.)
 @ __lm_xp_q8 LlmImpl m i L → ( Vec GgufTensor ) {
     : ~ ( Vec GgufTensor ) ts ( vec_new [GgufTensor] )
     ? | | != . . m xc src XC_GGUF . m xp_fused ! ( __lm_native 8 ) { ^ ts } {}
@@ -5415,7 +5424,8 @@ $ `stdlib/core/slice.nu`
 // the memory bus, and a core — while a direct read lands in page-locked
 // memory the device copies from. Where it can hold them, the cache makes
 // the next start quick, and the mapping is read. NURLLAMA_EXPERT_DIRECT = 1
-// or 0 decides instead.
+// or 0 decides instead. (The buffers come and go with the machine's memory
+// after that: __lm_ram_tend.)
 @ __lm_xd_setup inout LlmImpl m i all → v {
     : i say ( __lm_env_int0 `NURLLAMA_EXPERT_DIRECT` )
     ? == say 0 { ^ } {}
@@ -5440,7 +5450,11 @@ $ `stdlib/core/slice.nu`
         // (nor where its buffers, page-locked, would take what the system
         // should keep: the mapping's pages it can take back)
         ?? ( sys_mem_available ) {
-            T avail → { ? | >= avail * all per < - avail * LM_XD_BUFS bytes ( __lm_ram_reserve ) { ^ } {} }
+            T avail → {
+                ? >= avail * all per { ^ } {}
+                = . . . m xc xd short < - avail * LM_XD_BUFS bytes ( __lm_ram_reserve )
+                ? . . . m xc xd short { ^ } {}
+            }
             F → { ^ }
         }
     } {}
@@ -5488,6 +5502,17 @@ $ `stdlib/core/slice.nu`
         ( vec_clear [PFile] . . . m xc xd files )
         ( vec_clear [GpuPinned] . . . m xc xd buf )
     }
+}
+
+// The buffers of reads that were not asked for go back while the machine is
+// short of memory: the experts are read through the mapping from here on,
+// whose pages the system can take. (Between prompts no read is under way.)
+@ __lm_xd_shed inout LlmImpl m i low → v {
+    ? | == ( vec_len [PFile] . . . m xc xd files ) 0 >= ( __lm_env_int0 `NURLLAMA_EXPERT_DIRECT` ) 1 { ^ } {}
+    ? >= ?? ( sys_mem_available ) { T x → x F → low } low { ^ } {}
+    ( vec_clear [PFile] . . . m xc xd files )
+    ( vec_clear [GpuPinned] . . . m xc xd buf )
+    = . . . m xc xd short T
 }
 
 // Where expert e's bytes of stack `t` start in their file.

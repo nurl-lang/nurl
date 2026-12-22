@@ -112,11 +112,13 @@ $ `kernels.nu`
 // cache cannot hold them anyway: `files` per part of a split model (none:
 // they are read through the mapping), and the buffers a batch of
 // `piece`-byte places is read into, some filling while one goes to the
-// device.
+// device. `short`: there are none because the machine has not had the memory
+// to spare for them.
 : XcDirect {
     ( Vec PFile ) files
     ( Vec GpuPinned ) buf
     i piece
+    b short
     i queued  // experts a layer-major prefill's queue read (__lm_xd_want)
 }
 
@@ -128,7 +130,7 @@ $ `kernels.nu`
 // the repacks into them from the device's stage.
 : XcLand { i L ( Vec i ) es ( Vec i ) ss ( Vec GkLaunch ) rp }
 
-@ xc_direct_none → XcDirect { ^ @ XcDirect { ( vec_new [PFile] ) ( vec_new [GpuPinned] ) 0 0 } }
+@ xc_direct_none → XcDirect { ^ @ XcDirect { ( vec_new [PFile] ) ( vec_new [GpuPinned] ) 0 F 0 } }
 
 // ── the second level: page-locked RAM ────────────────────────────────
 //
