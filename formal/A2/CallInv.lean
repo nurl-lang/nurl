@@ -849,6 +849,7 @@ theorem callH_of {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {x : Var} 
     noSelf := hi.noSelf
     noInout := hi.noInout
     rbLive := hi.rootbLive
+    noRegion := hi.noRegion
     -- AGORA-937 (B3): the arguments are killable names of the `letcall`
     anch := RootbAnchS.toRS fun p E hp hm =>
       (hi.anch p E hp hm (by simp [Stmt.spine])).anti fun v hv => by simp [Stmt.killVars, hv]

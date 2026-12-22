@@ -2,7 +2,8 @@
 
 ## Status
 
-Stages 1, 2, 3a and 3b have landed (below); 4 and 5 are to come. Each
+Stages 1, 2, 3a, 3b and 4a have landed (below); the rest of 4, and 5, are
+to come. Each
 lands with its full proof, and none weakens a theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`: a `thru` parameter is lent, of an owning type that holds no
@@ -327,8 +328,30 @@ A part-lend gets a precise lift instead, as route U lifts an ordinary region
   `StmtT.editB` keeps the borrow it changes through (`MInv.editB_rest`).
 
 Steps:
-1. `ThruArgsOK` for a borrowed argument of the `⟨r, .self⟩` kind; `callS`
-   substitutes it; `callCase`'s `thru` slot holds the borrow.
+1. (4a, landed) A borrow of the whole of an owner. `ThruArgsOK` speaks of
+   each argument's root (`argRootOf`): the argument itself, or the owner a
+   borrow reaches by `.self`, its one dependency in memory. The borrow is
+   live, of its root's type (no integer), holds no memory, and depends on
+   its root by its path alone. `callS` substitutes the root (`thruArgsL`,
+   `σ`). Its `thru` slot holds the borrow (`lendSlot` of a borrow is the
+   borrow). The slot is valid through the root, from the borrow's validity
+   through its path (`ValOK.memDeps`: a `thru` parameter's type holds no
+   closure, `thruOK`), and kept through the call, the root untouched
+   (`CallH.thru_arg`, `slot_thru`). A `thru` callee changes something
+   through a borrow (`ThruCallOK`'s `hasThru`), so it is through-changing,
+   and the lift of a call into it adds no memory to a borrowed argument
+   (`callT_ren`, `S.R = []`). Witness: `A2/ThruAddWitness.lean`'s
+   `call_ok2`, `( add b )` with `b` a borrow of `v`.
+   A `thru` parameter passed on (also landed). Inside a `thru` callee the
+   argument's root is the parameter's `thru` region (`ThruRootDo`'s region
+   case). The lift (`callT_ren`) places it at the root the region stands for,
+   the caller's owner, from `T_ent` and `T_held` (it holds nothing, unarmed).
+   A `thru` callee may call through-changing code, in `thru` functions only.
+   A `thru` call passes no views (`ThruCallOK`'s `callR = []`, lifted by
+   `callR_canon_nil`). `ThruOrReady` allows an inner through-changing callee
+   that is a `thru` one. An owner root holds nothing (`ThruRootDo`). Witness:
+   `A2/ThruFwdWitness.lean`, `fwd` handing its `thru` parameter on to `add`
+   (`fwd_ok`, `call_fwd`).
 2. The ghost lift of a `thru` region for a part-lend; the frame's
    condition; the argument kept live after the call.
 3. The witness: `put` typed; `put` with a second live view of `t`'s

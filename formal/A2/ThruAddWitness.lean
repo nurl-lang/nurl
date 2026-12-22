@@ -114,17 +114,17 @@ theorem push_ok : ThruOKR G2 [] (.push 2) vi [⟨3, .self⟩] := by
   · simp [Edit.stored] at hy; subst hy; decide
   · refine Or.inr (Or.inr ⟨rfl, rfl, ?_, ?_⟩) <;> simp [Edit.effAt, Er, vi, Eff.le, Eff.leb]
 
-theorem body_typed : ∃ Δ, StmtT P .none (sigCtxT add) [] add.body Δ ∧
+theorem body_typed {Q : Prog} : ∃ Δ, StmtT Q .none (sigCtxT add) [] add.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := by
-  have hed := StmtT.editB (b := true) (P := P) (ξ := .none) (Γ := G2) (Γ1 := G2) (F := []) (x := 0)
+  have hed := StmtT.editB (b := true) (P := Q) (ξ := .none) (Γ := G2) (Γ1 := G2) (F := []) (x := 0)
     (op := .push 2) (Ex := Ea) (Ex1 := Ea) (t := .int) (D := []) (by simp [G2, A2.setE, upd, sig0]) rfl rfl rfl rfl
     (by simp) (EditArg.push (Ey := intE) (by simp [G2, A2.setE]) rfl rfl PushArg.int)
     (fun y hy => by simp [Edit.stored] at hy; subst hy; decide) (by simp [G2, A2.setE, upd, sig0]) rfl
     push_ok (fun h => by simp [Edit.drops] at h)
   have hD : Calm (A2.setE (A2.killThru (.push 2) vi [⟨3, .self⟩] G2) 0 Ea) :=
     (calm_G2.killThru _ _ _).setE (by simp [Ea])
-  have hl := StmtT.letv (P := P) (ξ := .none) (x := 2) (Γ := sigCtxT add) (Γ1 := sigCtxT add) (F := [])
+  have hl := StmtT.letv (P := Q) (ξ := .none) (x := 2) (Γ := sigCtxT add) (Γ1 := sigCtxT add) (F := [])
     (E := intE) (r := .expr (.lit 7)) (s := .edit true 0 (.push 2)) rfl sig2 (by simp) (RhsT.expr ExprT.lit) hed.ofNone (hD.endOK _)
     (fun h => by simp [intE] at h)
   have hG21 : G2 1 = some R0 := by simp [G2, A2.setE, upd, sig1]
@@ -133,7 +133,7 @@ theorem body_typed : ∃ Δ, StmtT P .none (sigCtxT add) [] add.body Δ ∧
   refine ⟨_, StmtT.seq rfl hl (assign_typed (hD.exitScope 2) h1), fun v E hv => ?_, by simp [A2.setE, upd]⟩
   exact (((hD.exitScope 2).kill _ _ _).setE (by simp [intE, R0]) v E hv).2
 
-theorem add_ok : FnOK P add := by
+theorem add_ok {Q : Prog} : FnOK Q add := by
   obtain ⟨Δ, hb, hfl, hr⟩ := body_typed
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [add], ?_, by simp [add], by simp [add],
     by simp [add], by simp [add], by simp [add], ?_, Δ, hb, hfl, ?_, ?_⟩
@@ -166,7 +166,7 @@ theorem callR_K : callR K [0] = [] := by
 /-- `add` is well formed for a `thru` call: `a` is lent, of an owning type
     that holds no views, and nothing stores or lends it. -/
 theorem add_thruOK : thruOK add :=
-  ⟨fun p hp => by simp [add] at hp; subst hp; exact ⟨vi, rfl, rfl, rfl⟩,
+  ⟨fun p hp => by simp [add] at hp; subst hp; exact ⟨vi, rfl, rfl, rfl, rfl⟩,
     fun o ho => by simp [add] at ho, fun jk hjk => by simp [add] at hjk⟩
 
 /-- What the call asks of `v` at the `thru` parameter: a live owner, not
@@ -174,12 +174,16 @@ theorem add_thruOK : thruOK add :=
 theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
   intro p hp
   rw [add_thruOn] at hp; simp at hp; subst hp
+  -- (`v` is an owner: its own root)
+  have hr0 : argRootOf K ([0].getD 0 0) = 0 := argRootOf_of_ne (by simp [argE_v, Ev])
+  rw [hr0]
   have hno : ∀ w E, K w = some E → E = Ev := fun w E hw => by
     simp only [K] at hw; split at hw <;> cases hw; rfl
-  refine ⟨Ev, rfl, rfl, Or.inl rfl, by simp, rfl, DtorSafe.of_none (fun w E hw => by rw [hno w E hw]; rfl) _ _ _,
-    fun w E hw _ => ?_, fun j hj Eb hEb => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_⟩
+  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl⟩, by simp, rfl, DtorSafe.of_none (fun w E hw => by rw [hno w E hw]; rfl) _ _ _,
+    fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
+    by simp [argE_v, Ev, roots], fun d hd => by simp [argE_v, Ev] at hd, Or.inl rfl⟩
   · rw [hno w E hw]; simp [hits, Ev, Entry.vdeps, Mode.ownSlot]
-  · rw [hno _ Eb hEb]; simp [Ev, Entry.vdeps, Mode.ownSlot, roots]
+  · simp at hj; omega
   · simp at hj; omega
   · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
   · rw [mutNames_K] at hd; cases hd
@@ -188,11 +192,68 @@ theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
     parameter (`ThruCallOK`). -/
 theorem call_ok : CallT P K [] 0 [0] (callRes K add [0]) (callPost K add [0]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
-    fun _ => Or.inl (callR_regions_of_nil callR_K), fun _ => ⟨add_thruOK, ?_, rfl⟩, thruArgs_ok⟩
+    fun _ => Or.inl (callR_regions_of_nil callR_K), fun _ => ⟨add_thruOK, ?_, rfl, Or.inl rfl, callR_K⟩, thruArgs_ok⟩
   · simp [add] at hi; subst hi
     exact ⟨Ev, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K] at hd; cases hd
   · refine ⟨fun i hi => ?_, fun d hd => (by rw [mutNames_K] at hd; cases hd), fun i hi b hb => ?_⟩
+    · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
+    · simp [add] at hi; subst hi; simp [add] at hb
+  · intro g hg; simp [add, Stmt.calls] at hg
+
+/-! ### The call `( add b )` on a borrow of the whole of an owner (stage 4a) -/
+
+/-- `b`: a live borrow of the whole of `v` (`⟨v, .self⟩`), holding nothing. -/
+def Eb : Entry := ⟨vi, .bor, true, [⟨0, .self⟩], [], false, false, false, false⟩
+
+def K2 : Ctx := fun w => if w = 0 then some Ev else if w = 1 then some Eb else none
+
+theorem argE_b : argE K2 1 = Eb := rfl
+theorem argE_v2 : argE K2 0 = Ev := rfl
+
+/-- `b`'s root is `v` (`argRootOf`). -/
+theorem root_b : argRootOf K2 ([1].getD 0 0) = 0 :=
+  argRootOf_eq_of (by simp [argE_b, Eb]) (by simp [argE_b, Eb, memDeps, Kind.isName])
+
+theorem mutNames_K2 : mutNames K2 [1] = [] := by
+  simp [mutNames, argNames, argE_b, Eb, Entry.vdeps, Mode.ownSlot, nameDeps, Kind.isName]
+
+theorem callR_K2 : callR K2 [1] = [] := by
+  simp [callR, argE_b, Eb, memDeps, roots]
+
+/-- What the call asks of `b` and its root `v`: `v` a live owner no live
+    binding a `.drop` of it ends (`b` depends on it by its handle alone), `b`
+    a live borrow of the whole of it, of its type, holding nothing. -/
+theorem thruArgs_ok2 : ThruArgsOK K2 [] add [1] := by
+  intro p hp
+  rw [add_thruOn] at hp; simp at hp; subst hp
+  rw [root_b]
+  have hcases : ∀ w E, K2 w = some E → E = Ev ∨ E = Eb := fun w E hw => by
+    simp only [K2] at hw; split at hw
+    · cases hw; exact Or.inl rfl
+    · split at hw
+      · cases hw; exact Or.inr rfl
+      · cases hw
+  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl⟩, by simp, rfl,
+    DtorSafe.of_none (fun w E hw => by rcases hcases w E hw with rfl | rfl <;> rfl) _ _ _,
+    fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
+    by simp [argE_b, Eb, roots], fun d hd hdr => ?_, Or.inr ⟨Eb, rfl, rfl, rfl, by simp [Eb, memDeps], by simp [Eb, vi]⟩⟩
+  · rcases hcases w E hw with rfl | rfl <;> simp [hits, Ev, Eb, Entry.vdeps, Mode.ownSlot, Eff.kills]
+  · simp at hj; omega
+  · simp at hj; omega
+  · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
+  · rw [mutNames_K2] at hd; cases hd
+  · simp [argE_b, Eb] at hd; subst hd; rfl
+
+/-- **`( add b )` is well typed**: `CallT` meets a borrow of the whole of an
+    owner at a `thru` parameter, the call changing the owner through it. -/
+theorem call_ok2 : CallT P K2 [] 0 [1] (callRes K2 add [1]) (callPost K2 add [1]) := by
+  refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
+    fun _ => Or.inl (callR_regions_of_nil callR_K2), fun _ => ⟨add_thruOK, ?_, rfl, Or.inl rfl, callR_K2⟩, thruArgs_ok2⟩
+  · simp [add] at hi; subst hi
+    exact ⟨Eb, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
+  · intro d hd; rw [mutNames_K2] at hd; cases hd
+  · refine ⟨fun i hi => ?_, fun d hd => (by rw [mutNames_K2] at hd; cases hd), fun i hi b hb => ?_⟩
     · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
     · simp [add] at hi; subst hi; simp [add] at hb
   · intro g hg; simp [add, Stmt.calls] at hg
