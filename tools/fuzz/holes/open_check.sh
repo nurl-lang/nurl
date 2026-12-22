@@ -14,9 +14,11 @@
 #   CLOSED     the compiler refuses it, or it runs clean and right: the change
 #              that closed it deletes the program, and the note with the last
 #              one, and adds its probe to tools/fuzz/holes/;
-#   UNCHECKED  no verdict: the build failed with no compile error;
+#   UNCHECKED  no verdict: the build failed with no compile error, or the
+#              program did not run to its end (status 0) and no sanitizer
+#              says why;
 #   UNPAIRED   a note with no program, or a program with no note.
-# Exit status 1 on any verdict but OPEN.
+# Exit status 1 on any verdict but OPEN, 2 on a setting it cannot use.
 #
 #   tools/fuzz/holes/open_check.sh             # every open hole
 #   tools/fuzz/holes/open_check.sh 1503 1508   # some tasks'
@@ -27,6 +29,10 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OPEN="$ROOT/tools/fuzz/holes/open"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+limit="${HOLES_TIMEOUT:-60}"
+# (`timeout` with a limit it cannot read runs nothing, and nothing printed
+# is not what a `// right:` line says.)
+[[ "$limit" =~ ^[1-9][0-9]*$ ]] || { echo "open_check.sh: HOLES_TIMEOUT is a number of seconds, not '$limit'" >&2; exit 2; }
 jobs="${HOLES_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 
 one() {
@@ -43,17 +49,18 @@ one() {
     fi
     # (LSan without its stack and register scan, as check.sh runs it.)
     LSAN_OPTIONS=use_stacks=0:use_registers=0 ASAN_OPTIONS=detect_stack_use_after_return=1 \
-        timeout "${HOLES_TIMEOUT:-60}" "$b" >"$TMP/$n.out" 2>"$TMP/$n.err" </dev/null; rc=$?
+        timeout "$limit" "$b" >"$TMP/$n.out" 2>"$TMP/$n.err" </dev/null; rc=$?
     r="$(grep -m1 -oE '(Address|Leak|UndefinedBehavior)Sanitizer: ?[a-zA-Z-]*|runtime error' "$TMP/$n.err")"
     if [ -n "$r" ]; then echo "OPEN      $n: $r"; return; fi
-    if [ $rc -eq 124 ]; then echo "UNCHECKED $n: still running after ${HOLES_TIMEOUT:-60} s"; return; fi
+    if [ $rc -eq 124 ]; then echo "UNCHECKED $n: still running after $limit s"; return; fi
+    if [ $rc -ne 0 ]; then echo "UNCHECKED $n: ended with status $rc and no sanitizer report: $(head -1 "$TMP/$n.err" | cut -c1-90)"; return; fi
     right="$(sed -n '1s|^// right: ||p' "$src")"
     got="$(paste -sd'|' "$TMP/$n.out" | sed 's/|/ | /g')"
     if [ -n "$right" ] && [ "$got" != "$right" ]; then echo "OPEN      $n: prints \"$got\", right is \"$right\""; return; fi
     echo "CLOSED    $n: runs clean"
 }
 export -f one
-export ROOT TMP
+export ROOT TMP limit
 
 bad=0
 srcs=()

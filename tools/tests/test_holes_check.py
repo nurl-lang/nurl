@@ -196,15 +196,19 @@ class OpenCheck(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tree)
 
-    def run_open(self, files, notes, *args):
+    def run_open(self, files, notes, *args, timeout=None):
         for name, first in files.items():
             with open(os.path.join(self.open, name), "w") as f:
                 f.write(f"{first}\n@ main → i {{ ^ 0 }}\n")
         for n in notes:
             with open(os.path.join(self.open, f"t{n}.md"), "w") as f:
                 f.write(f"**agora #{n}: a shape.** What happens. Until the fix ships, avoid it.\n")
+        env = dict(os.environ)
+        env.pop("HOLES_TIMEOUT", None)
+        if timeout is not None:
+            env["HOLES_TIMEOUT"] = str(timeout)
         p = subprocess.run(["bash", os.path.join(os.path.dirname(self.open), "open_check.sh"), *args],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, env=env, timeout=120)
         got = {}
         for line in p.stdout.splitlines():
             w = line.split()
@@ -228,6 +232,17 @@ class OpenCheck(unittest.TestCase):
     def test_no_binary_is_no_verdict(self):
         rc, v, out = self.run_open({"t1.nu": "// link", "t2.nu": "// no-asan"}, [1, 2])
         self.assertEqual((rc, v), (1, {"t1": "UNCHECKED", "t2": "UNCHECKED"}), out)
+
+    def test_a_run_that_did_not_end_shows_no_hole(self):
+        # An abort before the output is not the wrong output the note says.
+        rc, v, out = self.run_open({"t1.nu": "// panics", "t2.nu": "// slow"}, [1, 2], timeout=2)
+        self.assertEqual((rc, v), (1, {"t1": "UNCHECKED", "t2": "UNCHECKED"}), out)
+
+    def test_a_limit_that_is_no_number_is_refused(self):
+        for bad in ("soon", "0", "-3", ""):
+            rc, v, out = self.run_open({"t1.nu": "// right: 1"}, [1], timeout=bad)
+            # (An empty setting is the default.)
+            self.assertEqual((rc, v), (0, {"t1": "OPEN"}) if bad == "" else (2, {}), out)
 
     def test_notes_and_programs_come_in_pairs(self):
         rc, v, out = self.run_open({"t2.nu": "// hole", "t3_2.nu": "// hole"}, [1, 3])
