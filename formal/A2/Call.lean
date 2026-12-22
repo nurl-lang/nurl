@@ -276,11 +276,18 @@ theorem callX_vdeps (fn : Fn) : (callX fn).vdeps = [] := by
 def zOf (fn : Fn) (args : List Var) (base : Nat) : List Var :=
   (List.range base).filter (fun v => !(inoutArgs fn.params args).contains v)
 
+/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): the arguments at the
+    callee's `thru` parameters, which it changes in place. -/
+def thruArgsL (fn : Fn) (args : List Var) : List Var := fn.thruOn.map (args.getD · 0)
+
+@[simp] theorem thruArgsL_nil {fn : Fn} {args : List Var} (h : fn.thruOn = []) : thruArgsL fn args = [] := by
+  simp [thruArgsL, h]
+
 /-- AGORA-937 (3d, route U): the roots a body that changes elements through
     a borrow changes inside, through what the arguments hold views of
     (`CallThruOK`). Where the call passes no views, none. -/
 def thruW (Γ : Ctx) (fn : Fn) (args : List Var) : List Var :=
-  if fn.body.hasThru then callR Γ args else []
+  (if fn.body.hasThru then callR Γ args else []) ++ thruArgsL fn args
 
 /-- ... and the typing lends all of them but what the closures handed to the
     call may change, and (route U) the roots the callee changes inside. -/
@@ -295,8 +302,9 @@ theorem mem_zN {Γ : Ctx} {fn : Fn} {args : List Var} {base : Nat} {v : Var} :
       v ∈ zOf fn args base ∧ v ∉ roots (mutNames Γ args) ∧ v ∉ thruW Γ fn args := by
   simp [zN, List.mem_filter, Bool.and_eq_true, List.contains_eq_mem]
 
-theorem thruW_nil {Γ : Ctx} {fn : Fn} {args : List Var} (h : callR Γ args = []) : thruW Γ fn args = [] := by
-  unfold thruW; split <;> simp [h]
+theorem thruW_nil {Γ : Ctx} {fn : Fn} {args : List Var} (h : callR Γ args = []) (ht : fn.thruOn = []) :
+    thruW Γ fn args = [] := by
+  unfold thruW; split <;> simp [h, ht]
 
 
 def bndOf (ps : List (PMode × Ty)) (v : Var) : Option (Eff × Bool) :=
@@ -4264,11 +4272,17 @@ theorem wrapCond (h : CallH P Γ F x fn args base kv) :
       rw [hpv, ← hvd0]; simpa [Entry.vdeps, hm0, Mode.ownSlot] using hd
     by_cases hwt : d.root ∈ thruW Γ fn args
     · -- route U: the body changes through a borrow and the call passes views
+      by_cases hta : d.root ∈ thruArgsL fn args
+      · exact (by sorry /- S3: a lent parameter's dependency on a thru argument (sigCtxT sweep) -/)
+      have hwt' : d.root ∈ (if fn.body.hasThru then callR Γ args else []) := by
+        unfold thruW at hwt; rcases List.mem_append.mp hwt with h' | h'
+        · exact h'
+        · exact absurd h' hta
       have hht : fn.body.hasThru = true := by
-        unfold thruW at hwt; split at hwt
+        split at hwt'
         · assumption
-        · simp at hwt
-      have hwR : d.root ∈ callR Γ args := by simpa [thruW, hht] using hwt
+        · simp at hwt'
+      have hwR : d.root ∈ callR Γ args := by simpa [hht] using hwt'
       rcases h.thru (Or.inl hht) with hR | hc
       · rw [hR] at hwR; cases hwR
       · obtain ⟨h1, h2, Er, hEr, hv⟩ := h.held_anch hk hci0 hc hd hwR
