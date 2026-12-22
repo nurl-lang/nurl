@@ -3373,12 +3373,109 @@ long long nurl_host_os(void) {
 #endif
 }
 
-/* The host's physical memory in bytes: which 0 is what is available now
- * (Linux MemAvailable; Windows ullAvailPhys; the free + inactive (+
+#if defined(__linux__) && !(defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+/* A small file read whole (cut at n - 1 bytes) into buf, ended with a NUL;
+ * its length, -1 when it cannot be opened. open/read only: every Linux
+ * runtime this file is linked into supplies them. */
+static long long nurl__read_small(const char *path, char *buf, size_t n) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    size_t got = 0;
+    while (got < n - 1) {
+        long long r = (long long)read(fd, buf + got, n - 1 - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
+    buf[got] = 0;
+    return (long long)got;
+}
+
+/* The decimal at p past blanks; -1 when there is none ("max") or it does
+ * not fit ("no limit" in cgroup v1 is close to 2^63). */
+static long long nurl__dec_at(const char *p) {
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p < '0' || *p > '9') return -1;
+    long long v = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (v > (0x7fffffffffffffffLL - 9) / 10) return -1;
+        v = v * 10 + (*p++ - '0');
+    }
+    return v;
+}
+
+/* The decimal after `key` at the start of a line of buf, -1 without one. */
+static long long nurl__line_dec(const char *buf, const char *key) {
+    size_t kl = strlen(key);
+    for (const char *p = buf; *p; ) {
+        if (strncmp(p, key, kl) == 0) return nurl__dec_at(p + kl);
+        while (*p && *p != '\n') p++;
+        if (*p) p++;
+    }
+    return -1;
+}
+
+/* What the memory limits on this process's cgroup and those around it
+ * leave it: the least, over the levels that have a limit, of the limit
+ * less what is in use, the file cache (which the kernel drops first)
+ * counted as free. -1 when nothing limits it. A container sees its own
+ * cgroup as the root, whatever path /proc/self/cgroup names, so the walk
+ * goes up to the mount itself and skips what is not there. */
+static long long nurl__cgroup_mem_left(void) {
+    char cg[4096], path[4400], buf[4096];
+    if (nurl__read_small("/proc/self/cgroup", cg, sizeof cg) < 0) return -1;
+    long long left = -1;
+    for (int v2 = 0; v2 < 2; v2++) {
+        /* v2: "0::<path>"; v1: "<n>:memory:<path>" (its own controllers
+         * may be mounted together: "<n>:cpu,memory:<path>" is rare enough
+         * that only the mount itself is looked at then) */
+        const char *base = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
+        const char *tag = v2 ? "::" : ":memory:";
+        const char *at = strstr(cg, tag);
+        size_t bl = strlen(base), n = 0;
+        memcpy(path, base, bl);
+        if (at) {
+            at += strlen(tag);
+            while (at[n] && at[n] != '\n') n++;
+            memcpy(path + bl, at, n);
+        }
+        size_t end = bl + n;
+        for (;;) {
+            while (end > bl && path[end - 1] == '/') end--;
+            const char *lim = v2 ? "/memory.max" : "/memory.limit_in_bytes";
+            const char *cur = v2 ? "/memory.current" : "/memory.usage_in_bytes";
+            memcpy(path + end, lim, strlen(lim) + 1);
+            long long max = nurl__read_small(path, buf, sizeof buf) > 0 ? nurl__dec_at(buf) : -1;
+            if (max >= 0) {
+                memcpy(path + end, cur, strlen(cur) + 1);
+                long long used = nurl__read_small(path, buf, sizeof buf) > 0 ? nurl__dec_at(buf) : -1;
+                if (used >= 0) {
+                    memcpy(path + end, "/memory.stat", sizeof "/memory.stat");
+                    if (nurl__read_small(path, buf, sizeof buf) > 0) {
+                        long long a = nurl__line_dec(buf, v2 ? "active_file " : "total_active_file ");
+                        long long i = nurl__line_dec(buf, v2 ? "inactive_file " : "total_inactive_file ");
+                        if (a > 0) used -= a;
+                        if (i > 0) used -= i;
+                        if (used < 0) used = 0;
+                    }
+                    long long l = max > used ? max - used : 0;
+                    if (left < 0 || l < left) left = l;
+                }
+            }
+            if (end == bl) break;
+            while (end > bl && path[end - 1] != '/') end--;
+        }
+    }
+    return left;
+}
+#endif
+
+/* The host's physical memory in bytes: which 0 is what this process can
+ * have now (Linux MemAvailable, or what a cgroup's memory limit leaves
+ * where that is less; Windows ullAvailPhys; the free + inactive (+
  * purgeable) pages on macOS and FreeBSD, the ones the kernel hands out
- * without swapping), which 1 the total. -1 where the platform cannot say
- * (wasm, a freestanding guest). Linux reads /proc/meminfo with open/read,
- * which every Linux runtime this file is linked into supplies. */
+ * without swapping), which 1 the machine's total. -1 where the platform
+ * cannot say (wasm, a freestanding guest). */
 #if defined(__APPLE__)
 #  include <mach/mach_init.h>
 #  include <mach/mach_host.h>
@@ -3429,32 +3526,16 @@ long long nurl_host_mem(long long which) {
     if (sysctlbyname("vm.stats.vm.v_inactive_count", &inactive, &len, NULL, 0) != 0) return -1;
     return ((long long)free_pages + (long long)inactive) * (long long)getpagesize();
 #elif defined(__linux__)
-    int fd = open("/proc/meminfo", O_RDONLY);
-    if (fd < 0) return -1;
     char buf[4096];
-    long long got = 0;
-    while (got < (long long)sizeof buf - 1) {
-        long long r = (long long)read(fd, buf + got, sizeof buf - 1 - (size_t)got);
-        if (r <= 0) break;
-        got += r;
+    if (nurl__read_small("/proc/meminfo", buf, sizeof buf) < 0) return -1;
+    long long kb = nurl__line_dec(buf, which == 0 ? "MemAvailable:" : "MemTotal:");
+    if (kb < 0) return -1;
+    long long n = kb * 1024;
+    if (which == 0) {
+        long long l = nurl__cgroup_mem_left();
+        if (l >= 0 && l < n) n = l;
     }
-    close(fd);
-    buf[got] = 0;
-    const char *key = which == 0 ? "MemAvailable:" : "MemTotal:";
-    size_t kl = strlen(key);
-    for (const char *p = buf; *p; ) {
-        if (strncmp(p, key, kl) == 0) {
-            const char *q = p + kl;
-            while (*q == ' ' || *q == '\t') q++;
-            long long kb = 0;
-            int digits = 0;
-            while (*q >= '0' && *q <= '9') { kb = kb * 10 + (*q - '0'); q++; digits++; }
-            return digits ? kb * 1024 : -1;
-        }
-        while (*p && *p != '\n') p++;
-        if (*p) p++;
-    }
-    return -1;
+    return n;
 #else
     return -1;
 #endif
@@ -11165,6 +11246,12 @@ static long long nurl__native_constant_scan(const char *name) {
     if (strcmp(name, "FD_CLOEXEC")  == 0) return FD_CLOEXEC;
     if (strcmp(name, "F_DUPFD_CLOEXEC") == 0) return F_DUPFD_CLOEXEC;
     if (strcmp(name, "O_NONBLOCK")  == 0) return O_NONBLOCK;
+    /* Reads and writes past the page cache; not everywhere (macOS, the
+     * unikernel), and only under _GNU_SOURCE on Linux: the unknown name's
+     * -1 then. */
+#ifdef O_DIRECT
+    if (strcmp(name, "O_DIRECT")    == 0) return O_DIRECT;
+#endif
     /* The open(2) mode and creation flags. They are NOT the same numbers
      * on every platform this compiles for — O_CREAT is 0100 on Linux and
      * 0x0200 on macOS — so a caller that spelled them as literals would

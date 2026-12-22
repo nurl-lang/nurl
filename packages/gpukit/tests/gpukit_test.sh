@@ -315,6 +315,14 @@ else
     bad "ldqcheck build"; tail -4 "$WORK/ldqbuild.err"
 fi
 
+# Transfers between page-locked memory and buffers, both ways at once and
+# beside kernels, refused where a range does not fit; files read into it.
+if $NURL tests/xfercheck.nu "$WORK/xfercheck" >/dev/null 2>"$WORK/xferbuild.err"; then
+    XFER_TMP="$WORK" two_backends xfer "$WORK/xfercheck" "transfers beside kernels, file reads into page-locked memory"
+else
+    bad "xfercheck build"; tail -4 "$WORK/xferbuild.err"
+fi
+
 # PERM: byte selection from two words (__byte_perm), against a host
 # recomputation — the C build and the device.
 if $NURL tests/permcheck.nu "$WORK/permcheck" >/dev/null 2>"$WORK/permbuild.err"; then

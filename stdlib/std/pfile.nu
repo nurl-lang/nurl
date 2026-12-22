@@ -21,6 +21,16 @@
 //                     (O_NONBLOCK), for a caller that then checks what it
 //                     opened (pfile_stat). Reads of a regular file are
 //                     not affected.
+//        PFILE_READ_DIRECT  read only, past the page cache (O_DIRECT on
+//                     Linux and FreeBSD): the disk writes straight into
+//                     the caller's memory and nothing is kept — for reads
+//                     too large, or too seldom repeated, for a cache to be
+//                     worth its copy. The offset, the length and the
+//                     memory's address must each be a multiple of
+//                     PFILE_DIRECT_ALIGN (a read that reaches the end of
+//                     the file comes back short); one that is not may
+//                     fail. Where the platform or the file system has no
+//                     such reads the handle reads through the cache.
 //   ( pfile_read_at f dst off )       → !i IoErr   up to slice_len dst
 //                                      bytes into dst; fewer only at the
 //                                      end of the file (0 there)
@@ -102,6 +112,11 @@ $ `stdlib/std/fs.nu`
 : i PFILE_CREATE 2
 : i PFILE_TRUNC 3
 : i PFILE_READ_NOWAIT 4
+: i PFILE_READ_DIRECT 5
+
+// What a direct read's offset, length and address are multiples of: a
+// page, which every disk's sector divides.
+: i PFILE_DIRECT_ALIGN 4096
 
 // The descriptor: closed by the last owner. `sole`: opened sharing
 // nothing (pfile_try_hold on Windows), so a child that inherits it holds
@@ -139,7 +154,7 @@ $ `stdlib/std/fs.nu`
     : i rw ( posix_const `O_RDWR` )
     : i cr ( posix_const `O_CREAT` )
     : i tr ( posix_const `O_TRUNC` )
-    : b ro | == mode PFILE_READ == mode PFILE_READ_NOWAIT
+    : b ro | | == mode PFILE_READ == mode PFILE_READ_NOWAIT == mode PFILE_READ_DIRECT
     : ~ i flags ? ro rd rw
     ? == mode PFILE_READ_NOWAIT {
         // (-1 where there is no such flag: Windows and WASI never wait
@@ -156,7 +171,10 @@ $ `stdlib/std/fs.nu`
     // taken on it (pfile_try_lock), past the handle's owner.
     : i cx ( posix_const `O_CLOEXEC` )
     ? > cx 0 { = flags | flags cx } {}
-    : i32 fd0 ( nurl_fd_open path # i32 flags # i32 420 )
+    // (a file system without direct reads refuses the flag)
+    : i dr ? == mode PFILE_READ_DIRECT ( posix_const `O_DIRECT` ) -1
+    : i32 fdd ? > dr 0 ( nurl_fd_open path # i32 | flags dr # i32 420 ) # i32 -1
+    : i32 fd0 ? >= # i fdd 0 fdd ( nurl_fd_open path # i32 flags # i32 420 )
     ? < # i fd0 0 { ^ @ !PFile IoErr { F ( __pfile_err ) } } {}
     // Never 0, 1 or 2 (POSIX): a process started with a standard stream
     // closed gets the file there, and a child's standard streams are put

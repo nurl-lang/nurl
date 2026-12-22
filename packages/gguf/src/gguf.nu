@@ -38,6 +38,9 @@
 //                                       view held to `g`
 //   ( gguf_tensor_willneed g t off n ) → v  read bytes of t ahead (a hint)
 //   ( gguf_tensor_dontneed g t off n ) → v  drop them from the resident set
+//   ( gguf_tensor_direct g t )        → ?PFile  its file, for reads past
+//                                       the page cache; gguf_tensor_pos g t
+//                                       → i is where in it t starts
 //   ( gguf_tensor_ptr g t )           → *u  raw: their address
 //   ( gguf_type_name t ) ( gguf_type_blck t ) ( gguf_type_size t )
 //
@@ -59,6 +62,7 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/mmap.nu`
+$ `stdlib/std/pfile.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/set.nu`
@@ -196,7 +200,12 @@ $ `stdlib/std/set.nu`
     // each parsed and checked on its own; their tensors are in `tensors`
     // with `part` k reading the bytes of more[k-1]
     ( Vec Gguf ) more
+    // the file `file` maps, for reads past the mapping (gguf_direct): its
+    // path, and what it was when it was mapped (none for bytes in memory)
+    ( Vec GgufSrc ) src
 }
+
+: GgufSrc { String path FileStat st }
 
 // A Gguf is a handle on its state in an Arc (stdlib/std/arc.nu), frozen
 // once parsed: every copy is the same open file, and the last owner lets
@@ -210,7 +219,7 @@ $ `stdlib/std/set.nu`
 // A container with nothing in it: no metadata, no tensors, no bytes. What
 // an engine record holds before its model file is opened.
 @ gguf_empty → Gguf {
-    ^ @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { 0 0 ( vec_new [GgufKv] ) ( vec_new [GgufTensor] ) 0 0 ( mapped_of_bytes ( vec_new [u] ) ) ( vec_new [Gguf] ) } ) }
+    ^ @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { 0 0 ( vec_new [GgufKv] ) ( vec_new [GgufTensor] ) 0 0 ( mapped_of_bytes ( vec_new [u] ) ) ( vec_new [Gguf] ) ( vec_new [GgufSrc] ) } ) }
 }
 
 // ── bounded little-endian cursor over the mapping ───────────────────
@@ -453,7 +462,7 @@ $ `stdlib/std/set.nu`
 // ── the parser ──────────────────────────────────────────────────────
 // Parses the metadata + tensor table of the bytes `file` holds; the Gguf
 // keeps it for as long as the tensors are read.
-@ __gguf_parse sink MappedFile file → !Gguf String {
+@ __gguf_parse sink MappedFile file sink ( Vec GgufSrc ) src → !Gguf String {
     : ( Slice u ) p ( mapped_bytes file )
     : i n ( slice_len [u] p )
     ? < n 24 { ^ ( __g_errs `gguf: file too small to be GGUF (< 24 bytes)` ) } {}
@@ -640,7 +649,7 @@ $ `stdlib/std/set.nu`
         ^ @ !Gguf String { F m }
     } {}
 
-    : Gguf h @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { ver align kvs ts doff dsize file ( vec_new [Gguf] ) } ) }
+    : Gguf h @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { ver align kvs ts doff dsize file ( vec_new [Gguf] ) src } ) }
     ^ @ !Gguf String { T h }
 }
 
@@ -649,7 +658,7 @@ $ `stdlib/std/set.nu`
 // Parse an in-memory GGUF image. The Gguf keeps `data` (its tensors are
 // read out of it).
 @ gguf_parse_bytes sink ( Vec u ) data → !Gguf String {
-    ^ ( __gguf_parse ( mapped_of_bytes data ) )
+    ^ ( __gguf_parse ( mapped_of_bytes data ) ( vec_new [GgufSrc] ) )
 }
 
 // Let go of `g` now rather than at the end of its owner's scope; the last
@@ -826,6 +835,51 @@ $ `stdlib/std/set.nu`
     ( mapped_willneed . g file + + . g data_off . t offset off n )
 }
 
+// Two stats of one file, unchanged between them.
+@ __gg_same_file FileStat a FileStat b → b {
+    ^ & & == . a dev . b dev == . a ino . b ino & == . a size . b size & == . a mtime . b mtime == . a mtime_ns . b mtime_ns
+}
+
+// The file that holds tensor t's bytes, from gguf_tensor_pos on, opened for
+// reads past the page cache (stdlib/std/pfile.nu PFILE_READ_DIRECT: offsets,
+// lengths and memory in whole PFILE_DIRECT_ALIGNs) — for a loader whose
+// reads the cache would only copy. None when the file cannot be read again
+// as it was opened: its path names another file now, or a changed one, or
+// the container was parsed from bytes in memory.
+@ gguf_tensor_direct Gguf g__h GgufTensor t → ?PFile {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ? > . t part 0 {
+        : GgufTensor t0 @ GgufTensor { ( string_new ) 0 0 0 0 0 0 0 0 0 0 }
+        ^ ( gguf_tensor_direct ( vec_at [Gguf] . g more - . t part 1 ) t0 )
+    } {}
+    ?? ( vec_get [GgufSrc] . g src 0 ) {
+        T x → {
+            ?? ( pfile_open ( string_data . x path ) PFILE_READ_DIRECT ) {
+                T f → {
+                    ?? ( pfile_stat f ) {
+                        T now → { ? ( __gg_same_file . x st now ) { ^ @ ?PFile { T f } } {} }
+                        F _ → {}
+                    }
+                }
+                F _ → {}
+            }
+        }
+        F → {}
+    }
+    ^ @ ?PFile { F }
+}
+
+// Where tensor t's bytes start in its file (gguf_tensor_direct's; . t part
+// says which of a split model's).
+@ gguf_tensor_pos Gguf g__h GgufTensor t → i {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ? > . t part 0 {
+        : GgufImpl gp ( arc_get [GgufImpl] . ( vec_at [Gguf] . g more - . t part 1 ) a )
+        ^ + . gp data_off . t offset
+    } {}
+    ^ + . g data_off . t offset
+}
+
 // Done with bytes [off, off + n) of tensor t in this process (copied to a
 // device): out of its resident set, still in the page cache (stdlib
 // mapped_dontneed).
@@ -872,8 +926,22 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
 }
 
 @ __gguf_open1 s path → !Gguf String {
+    : ( Vec GgufSrc ) src ( vec_new [GgufSrc] )
+    : !FileStat IoErr was ( fs_stat path )
     ?? ( file_map path ) {
-        T m → { ^ ( __gguf_parse m ) }
+        T m → {
+            // (the same file before the mapping and after it: the mapped one)
+            ?? was {
+                T a → {
+                    ?? ( fs_stat path ) {
+                        T b → { ? ( __gg_same_file a b ) { ( vec_push [GgufSrc] src @ GgufSrc { ( string_from path ) a } ) } {} }
+                        F _ → {}
+                    }
+                }
+                F _ → {}
+            }
+            ^ ( __gguf_parse m src )
+        }
         F _ → {
             : String msg ( string_from `gguf: cannot open ` )
             ( string_push_str msg path )
@@ -990,7 +1058,7 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
         }
         F → {}
     }
-    ^ @ !Gguf String { T @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { . i0 version . i0 align ( gguf_kvs g0 ) ts . i0 data_off . i0 data_size . i0 file more } ) } }
+    ^ @ !Gguf String { T @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { . i0 version . i0 align ( gguf_kvs g0 ) ts . i0 data_off . i0 data_size . i0 file more . i0 src } ) } }
 }
 
 // Every tensor record of part `k`'s file `g`, copied onto `ts` with its

@@ -58,6 +58,19 @@ if timeout 60 "$GGUF" selftest | grep -q " 0 failed"; then ok "selftest bit-exac
 S="$WORK/sample.gguf"
 "$GGUF" gen "$S" || bad "gen"
 "$GGUF" info "$S" | grep -q "GGUF v3 — 14 kv, 6 tensors, align 32" && ok "info summary" || bad "info"
+
+# The files read past the page cache: the bytes the mapping shows, from every
+# part of a split model, and never from a file that took the model's place.
+if ! $NURL tests/direct_check.nu "$WORK/direct" >/dev/null 2>"$WORK/build.err"; then
+    bad "build direct_check"; tail -5 "$WORK/build.err"
+else
+    mkdir "$WORK/parts" && "$WORK/direct" --parts "$WORK/parts" || bad "write a split model"
+    [ "$("$WORK/direct" "$WORK/parts/m-00001-of-00002.gguf" 2>&1)" = "direct: 4 tensors, 0 wrong" ] \
+        && ok "direct reads of a split model" || bad "direct reads of a split model"
+    cp "$S" "$WORK/d1.gguf"; cp "$S" "$WORK/d2.gguf"
+    [ "$("$WORK/direct" "$WORK/d1.gguf" "$WORK/d2.gguf" 2>&1)" = "direct: 6 tensors, 0 wrong
+replaced: refused" ] && ok "direct reads, and none of a replaced file" || bad "direct reads of a replaced file"
+fi
 "$GGUF" dump "$S" > "$WORK/dump.txt" || bad "dump rc"
 grep -q "selftest.i32 = i32 -12345" "$WORK/dump.txt" && ok "dump i32" || bad "dump i32"
 grep -q "selftest.u64 = u64 8589934592" "$WORK/dump.txt" && ok "dump u64 > 32 bit" || bad "dump u64"
