@@ -3636,6 +3636,31 @@ theorem Edit.effAt_ne_replace (op : Edit) (k : Kind) (s rv : Bool) : op.effAt k 
 theorem Edit.effAt_ne_none (op : Edit) (k : Kind) (s rv : Bool) : op.effAt k s rv ≠ .none := by
   rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp
 
+theorem canDo_of_le {m : Mode} {e e' : Eff} (h : canDo m e') (hle : e.le e') : canDo m e := by
+  rcases h with h | ⟨b, h, hb⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨b, h, Eff.le_trans hle hb⟩
+
+/-- AGORA-1316: where a change is no change inside one element that spares
+    the others, it is the same at the dependency taken coarse. -/
+theorem Edit.effAt_coarse {op : Edit} {k : Kind} {s rv : Bool} (h : ∀ i, op.effAt k s rv ≠ .dropInAt i) :
+    op.effAt k.coarse s rv = op.effAt k s rv := by
+  cases k with
+  | innerAt i =>
+    cases op <;> cases rv <;> simp_all [Edit.effAt, Edit.inEff, Kind.coarse]
+  | _ => rfl
+
+/-- ... and what it ends at a dependency taken coarse, it ends at the
+    dependency. -/
+theorem Eff.kills_coarse {e : Eff} {hv : Bool} {k : Kind} (he : ∀ i, e ≠ .dropInAt i)
+    (h : e.kills hv k.coarse = true) : e.kills hv k = true := by
+  cases k <;> cases e <;> simp_all [Eff.kills, Kind.coarse]
+
+/-- What a change up to `.drop` ends, a `.drop` ends. -/
+theorem Eff.kills_drop {e : Eff} {hv : Bool} {k : Kind} (he : e.le .drop) (h : e.kills hv k = true) :
+    Eff.drop.kills hv k = true := by
+  cases e <;> cases k <;> simp_all [Eff.kills, Eff.le, Eff.leb]
+
 theorem Edit.effAt_le_drop (op : Edit) (k : Kind) (s rv : Bool) : (op.effAt k s rv).le .drop := by
   rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp [Eff.le, Eff.leb]
 

@@ -7417,6 +7417,59 @@ theorem mem_memDeps_subD_rds (h : S.OK) {L : List Dep}
     · refine ⟨⟨_, ⟨d0, hd0, rfl⟩, ?_⟩, by simpa using hn⟩
       unfold subD; simp [Dep.ren, inv_ρ h, hp, hn, hs, comp]
 
+/-- AGORA-1316: what a lifted binding depends on is what the binding
+    depended on, renamed, or lies outside the callee and the changed roots:
+    the arguments' frozen memory or names (`S.A`), or a borrowed parameter's
+    view of its argument (`S.pe`). -/
+theorem liftE_vdeps_src (h : S.OK) {w : Var} {E : Entry} {d1 : Dep} (hd1 : d1 ∈ (S.liftE w E).vdeps) :
+    (∃ d0 ∈ E.vdeps, d1 = d0.ren S.ρ) ∨
+      (d1.root ∉ S.T ∧ (d1.kind.isName = false → ∀ v, S.ρ v ≠ d1.root)) := by
+  by_cases hrb : E.mode = .rootb
+  · have hpm : (S.pe w).mode.ownSlot = false := by rw [h.pe_rb w]; rfl
+    simp only [liftE, hrb, ↓reduceIte, Entry.vdeps, hpm, Bool.false_eq_true, List.mem_append] at hd1
+    have hpe : ∀ d ∈ (S.pe w).vdeps, d.root ∉ S.T ∧ (d.kind.isName = false → ∀ v, S.ρ v ≠ d.root) :=
+      fun d hd => ⟨h.pe_T w d hd, fun hn => (h.pe_out w d hd hn).1⟩
+    have hpv : ∀ d ∈ (S.pe w).path, d ∈ (S.pe w).vdeps := fun d hd => by
+      simp [Entry.vdeps, hpm, hd]
+    have hph : ∀ d ∈ (S.pe w).held, d ∈ (S.pe w).vdeps := fun d hd => by
+      simp [Entry.vdeps, hpm, hd]
+    rcases hd1 with hd1 | hd1 | hd1
+    · exact Or.inr (hpe d1 (hpv d1 hd1))
+    · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd1
+      exact Or.inl ⟨d0, by unfold Entry.vdeps; exact List.mem_append_right _ (List.mem_filter.mp hd0).1, rfl⟩
+    · split at hd1
+      · exact Or.inr (hpe d1 (hph d1 (List.mem_filter.mp hd1).1))
+      · exact Or.inr (hpe d1 (hph d1 hd1))
+  · rcases (mem_liftE_vdeps hrb).mp hd1 with h1 | h1
+    · exact Or.inl h1
+    · rcases mem_A.mp (S.liftDeps_sub E h1) with hA | hA
+      · have hR := (S.compAll_Rd h (S.compAll_Rf h hA)).1
+        exact Or.inr ⟨fun hT => h.T_R _ hT hR, fun _ v => h.Rout _ (List.mem_append_left _ hR) v⟩
+      · exact Or.inr ⟨h.T_N _ hA, fun _ => (h.N_out _ hA).1⟩
+
+/-- AGORA-1316: a lifted binding depends on a root the call changes only
+    where the binding depended, in memory, on the region that stands for that
+    root: the same way, taken coarse. -/
+theorem mem_subE_liftE_T (h : S.OK) {w : Var} {E : Entry} {d : Dep}
+    (hd : d ∈ (S.subE (S.liftE w E)).vdeps) (hr : d.root ∈ S.T) :
+    ∃ d0 ∈ E.vdeps, S.isPi d0.root = true ∧ S.σ d0.root = [⟨d.root, .self⟩] ∧
+      d0.kind.isName = false ∧ d.kind = d0.kind.coarse := by
+  rw [subE_vdeps] at hd
+  obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
+  rcases S.mem_subD hdd with rfl | ⟨v, hv, hp, e0, he0, rfl, hk⟩
+  · exfalso
+    rcases S.liftE_vdeps_src h hd1 with ⟨d0, _, rfl⟩ | ⟨hnT, _⟩
+    · exact h.Rout _ (List.mem_append_right _ hr) d0.root rfl
+    · exact hnT hr
+  · have hρv := S.ρ_of_inv hv
+    rcases S.liftE_vdeps_src h hd1 with ⟨d0, hd0, rfl⟩ | ⟨_, hout⟩
+    · have hv0 : d0.root = v := h.inj _ _ hρv.symm
+      have hs := h.σ_T _ _ he0 hr
+      rw [hs, List.mem_singleton] at he0
+      refine ⟨d0, hd0, by rw [hv0]; exact hp, by rw [hv0]; exact hs, by simpa [Dep.ren] using hk, ?_⟩
+      rw [he0]; simp [comp, Dep.ren]
+    · exact absurd hρv (hout (by simpa using hk) v)
+
 /-- What a lifted borrow's substituted path reaches in memory: its own
     roots that are no region, renamed, when a region stands for nothing and
     the lift adds no memory (`S.A` holds only names when `S.R = []`). -/
