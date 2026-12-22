@@ -459,8 +459,7 @@ def main():
                 if (s, t) not in SKIP and re.search(a.only, "%s.%s.%s" % (k, s, t)):
                     groups[k, s].append(t)
     # `source.target kind…`, one line for the kinds a form is refused in; a
-    # line `open source.target kind… : AGORA-N` is a form known to fail, and
-    # `open source.* kind… : AGORA-N` a source some of whose forms do.
+    # line `open source.target kind… : AGORA-N` is a form known to fail.
     listed, known = set(), {}
     if os.path.exists(REFUSED):
         for line in open(REFUSED):
@@ -482,7 +481,6 @@ def main():
             got = {(g[0], g[1] + "." + t): v for g, j in jobs.items() for t, v in j.result().items()}
     count = collections.Counter()
     bad = 0
-    faults = {(k, f.split(".")[0] + ".*") for (k, f), v in got.items() if v.split()[0] not in ("clean", "refused")}
     for (k, f), v in sorted(got.items()):
         kind = v.split()[0]
         if kind == "refused":
@@ -494,18 +492,13 @@ def main():
         else:
             # (An open form is one with a known fault, not one that did not
             # build or run.)
-            waived = ((k, f) in known or (k, f.split(".")[0] + ".*") in known) and not v.startswith(("NO VERDICT", "stopped"))
+            waived = (k, f) in known and not v.startswith(("NO VERDICT", "stopped"))
             wrong = "" if waived else v
             kind = "open" if waived else "FAIL"
         count[kind] += 1
         if wrong:
             bad += 1
             print("%s.%s: %s" % (k, f, wrong[:230]))
-    if not a.only:
-        for k, f in sorted(set(known) - faults):
-            if f.endswith(".*"):
-                bad += 1
-                print("%s.%s: clean now: take it out of the open ones of %s in lend_forms.refused" % (k, f, known[k, f]))
     print("lend_forms: %d forms: %s" % (len(got), ", ".join("%d %s" % (n, k) for k, n in sorted(count.items()))))
     if a.write_refused:
         head = [l for l in open(REFUSED)] if os.path.exists(REFUSED) else []
