@@ -17,8 +17,8 @@
   (AGORA-1429): in a container or a `systemd-run -p MemoryMax=` scope it
   answered with the whole machine's free memory, and a program that sized a
   buffer by it was killed. It is now the least of MemAvailable and what
-  every group the process is in (cgroup v1 or v2, up to the root) has left,
-  file cache counted as free.
+  every group the process is in (cgroup v1 or v2, up to the root, wherever
+  mountinfo says it is mounted) has left, file cache counted as free.
 - **Windows: `fs_stat`, `fs_lstat`, `fs_fstat` and `pfile_stat` give the
   size of a file of 2 GB and more** (AGORA-1429). The C runtime's plain
   `struct stat` holds 32 bits of it: a 5 GB file was 1 GB, or an error.

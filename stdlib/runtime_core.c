@@ -3517,24 +3517,121 @@ static const char *nurl__cgroup_path(const char *cg, const char *name, size_t *n
     return NULL;
 }
 
+/* Is `name` in the comma-separated `list`? */
+static int nurl__list_has(const char *list, const char *name) {
+    size_t nl = strlen(name);
+    for (const char *p = list; *p; ) {
+        const char *w = p;
+        while (*p && *p != ',') p++;
+        if ((size_t)(p - w) == nl && strncmp(w, name, nl) == 0) return 1;
+        if (*p) p++;
+    }
+    return 0;
+}
+
+/* A field of mountinfo as the path it stands for: a blank, a tab, a newline
+ * and a backslash are written \ooo there. */
+static void nurl__mount_unescape(char *f) {
+    char *o = f;
+    for (char *p = f; *p; ) {
+        if (p[0] == '\\' && p[1] >= '0' && p[1] <= '3' && p[2] >= '0' && p[2] <= '7' && p[3] >= '0' && p[3] <= '7') {
+            *o++ = (char)(((p[1] - '0') << 6) | ((p[2] - '0') << 3) | (p[3] - '0'));
+            p += 4;
+        } else {
+            *o++ = *p++;
+        }
+    }
+    *o = 0;
+}
+
+/* One line of mountinfo, "<id> <parent> <dev> <root> <mount point>
+ * <options> [<tag> …] - <type> <source> <super options>", cut in place:
+ * is it where the memory controller is (v1), or the one hierarchy of v2? */
+static int nurl__cgroup_mount_line(char *p, int v2, char **root, char **mnt) {
+    char *f[6], *type, *opts;
+    for (int i = 0; i < 6; i++) {
+        f[i] = p;
+        if (!(p = strchr(p, ' '))) return 0;
+        *p++ = 0;
+    }
+    while (strncmp(p, "- ", 2) != 0) {
+        if (!(p = strchr(p, ' '))) return 0;
+        p++;
+    }
+    type = p + 2;
+    if (!(p = strchr(type, ' '))) return 0;
+    *p++ = 0;
+    if (!(opts = strchr(p, ' '))) return 0;
+    if (strcmp(type, v2 ? "cgroup2" : "cgroup") != 0) return 0;
+    if (!v2 && !nurl__list_has(opts + 1, "memory")) return 0;
+    nurl__mount_unescape(f[3]);
+    nurl__mount_unescape(f[4]);
+    *root = f[3];
+    *mnt = f[4];
+    return 1;
+}
+
+/* Where to look for the limits on the cgroup `at` (n bytes): its directory
+ * into path (cap bytes), its length returned and the mount point's in *bl.
+ * The mount whose root the cgroup is under — or, of a container that sees
+ * its own cgroup as the root whatever /proc/self/cgroup names, the first
+ * mount there is; the usual place where mountinfo names none. */
+static size_t nurl__cgroup_dir(const char *mounts, int v2, const char *at, size_t n,
+                               char *path, size_t cap, size_t *bl) {
+    char line[4096], buf[4096];
+    size_t ll = 0, end = 0;
+    int over = 0, exact = 0, fd = open(mounts, O_RDONLY);
+    long long got;
+    *bl = 0;
+    while (fd >= 0 && !exact && (got = (long long)read(fd, buf, sizeof buf)) > 0) {
+        for (long long i = 0; i < got && !exact; i++) {
+            char *root, *mnt;
+            if (buf[i] != '\n') {
+                /* (no cgroup's line is this long: another mount's) */
+                if (ll < sizeof line - 1) line[ll++] = buf[i]; else over = 1;
+                continue;
+            }
+            line[ll] = 0;
+            ll = 0;
+            if (over) { over = 0; continue; }
+            if (!nurl__cgroup_mount_line(line, v2, &root, &mnt)) continue;
+            size_t rl = strlen(root), ml = strlen(mnt);
+            while (rl > 0 && root[rl - 1] == '/') rl--;
+            while (ml > 0 && mnt[ml - 1] == '/') ml--;
+            int under = n >= rl && strncmp(at, root, rl) == 0 && (n == rl || at[rl] == '/');
+            if (!under) rl = 0;
+            if ((!under && *bl) || ml == 0 || ml + (n - rl) >= cap) continue;
+            memcpy(path, mnt, ml);
+            memcpy(path + ml, at + rl, n - rl);
+            *bl = ml;
+            end = ml + (n - rl);
+            exact = under;
+        }
+    }
+    if (fd >= 0) close(fd);
+    if (*bl) return end;
+    const char *base = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
+    *bl = strlen(base);
+    if (*bl + n >= cap) n = 0;
+    memcpy(path, base, *bl);
+    memcpy(path + *bl, at, n);
+    return *bl + n;
+}
+
 /* What the memory limits on this process's cgroup and those around it
  * leave it: the least, over the levels that have a limit, of the limit
  * less what is in use, the file cache (which the kernel drops first)
- * counted as free. -1 when nothing limits it. A container sees its own
- * cgroup as the root, whatever path /proc/self/cgroup names, so the walk
- * goes up to the mount itself and skips what is not there. */
-static long long nurl__cgroup_mem_left(void) {
+ * counted as free. -1 when nothing limits it. The walk goes up to the
+ * mount itself and skips what is not there. */
+static long long nurl__cgroup_mem_left(const char *cgroups, const char *mounts) {
     char cg[4096], path[4400], buf[4096];
-    if (nurl__read_small("/proc/self/cgroup", cg, sizeof cg) < 0) return -1;
+    if (nurl__read_small(cgroups, cg, sizeof cg) < 0) return -1;
     long long left = -1;
     for (int v2 = 0; v2 < 2; v2++) {
-        /* (v1 controllers mounted together keep a link of each name) */
-        const char *base = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
-        size_t bl = strlen(base), n = 0;
+        size_t bl = 0, n = 0;
         const char *at = nurl__cgroup_path(cg, v2 ? "" : "memory", &n);
-        memcpy(path, base, bl);
-        if (at) memcpy(path + bl, at, n);
-        size_t end = bl + n;
+        /* (room left for the longest file name below) */
+        size_t end = nurl__cgroup_dir(mounts, v2, at ? at : "", n, path, sizeof path - 64, &bl);
         for (;;) {
             while (end > bl && path[end - 1] == '/') end--;
             const char *lim = v2 ? "/memory.max" : "/memory.limit_in_bytes";
@@ -3627,7 +3724,7 @@ long long nurl_host_mem(long long which) {
     if (kb < 0) return -1;
     long long n = kb * 1024;
     if (which == 0) {
-        long long l = nurl__cgroup_mem_left();
+        long long l = nurl__cgroup_mem_left("/proc/self/cgroup", "/proc/self/mountinfo");
         if (l >= 0 && l < n) n = l;
     }
     return n;
