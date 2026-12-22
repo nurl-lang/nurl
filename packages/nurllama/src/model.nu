@@ -2316,6 +2316,10 @@ $ `stdlib/core/slice.nu`
     ^ & != 0 ( nurl_str_eq ( gguf_kv_str_or gg `general.architecture` `` ) `qwen4exp` ) == ( __lm_kv_i gg `qwen4exp` `nextn_predict_layers` 0 ) 1
 }
 
+// Did the load under way put a qwen4exp MTP block on the device
+// (__lm_q4_mtp_from)? Read and written under the device lock.
+: ~ b g_lm_mtp_up F
+
 // qwen4exp's MTP block — out of the file at `path` (the converter's
 // mtp-*.gguf, beside a main file converted --no-mtp), or with no path out
 // of the model's own: its blk.<n_layer> — a QSA layer with its indexer, its
@@ -2327,7 +2331,12 @@ $ `stdlib/core/slice.nu`
 // not match the model, or a block that does not load whole, leaves it off —
 // said on stderr — with nothing of it kept.
 @ __lm_q4_mtp_load inout LlmImpl m Gguf gg s path → v {
-    ? == 0 ( nurl_str_len path ) { ( __lm_q4_mtp_from m gg `the model's own` ) ^ } {}
+    ? == 0 ( nurl_str_len path ) {
+        : String why ( llm_mtp_misfit gg gg T )
+        ? > ( string_len why ) 0 { ( __lm_mtp_note `the model's own` ( string_data why ) ) ^ } {}
+        ( __lm_q4_mtp_from m gg `the model's own` )
+        ^
+    } {}
     ?? ( gguf_open path ) {
         T g2 → {
             : String why ( llm_mtp_misfit gg g2 ! ( __lm_has_st m ) )
@@ -2361,6 +2370,7 @@ $ `stdlib/core/slice.nu`
     // (its tensors are on the device now: the file's mapping goes
     // when this returns, its pages with it)
     ? mok {
+        = g_lm_mtp_up T
         ? ( _lm_verbose ) { ( __lm_mtp_note path `the MTP block drafts for this model` ) } {}
         ^
     } {}
@@ -2767,10 +2777,18 @@ $ `stdlib/core/slice.nu`
     // holds the process-wide device lock, as a model's taking does; a
     // panic in it gives the lock back too: LmGpuHold)
     : LmGpuHold _g ( __lm_gpu_hold )
-    ^ ( __llm_open_st1 path weights want_ctx )
+    = g_lm_mtp_up F
+    ?? ( __llm_open_st1 path weights want_ctx F ) {
+        T h → { ^ @ !Llm String { T h } }
+        F e → { ? g_lm_mtp_up {} { ^ @ !Llm String { F e } } }
+    }
+    // (drafts are an extra: a model whose context or experts did not fit
+    // beside the block loads without it)
+    ( nurl_eprintln `[nurllama] the model does not fit beside its MTP block: loaded again without it` )
+    ^ ( __llm_open_st1 path weights want_ctx T )
 }
 
-@ __llm_open_st1 s path s weights i want_ctx → !Llm String {
+@ __llm_open_st1 s path s weights i want_ctx b plain → !Llm String {
     ( __lm_lp_start )
     // a Hugging Face checkpoint directory: its metadata as a GGUF, its
     // shards as the tensor source (hfmodel.nu)
@@ -3242,7 +3260,7 @@ $ `stdlib/core/slice.nu`
     : ~ i arena_mode 3
     ?? ( env_get `NURLLAMA_ARENA` ) { T av → { ?? ( string_to_int av ) { T an → { = arena_mode an } F _ → {} } } F → {} }
     = . m chunk_len ? == 0 & arena_mode 2 -1 0
-    : b mtp_off ( __lm_mtp_off )
+    : b mtp_off | plain ( __lm_mtp_off )
     // tied: the output projection is the token table — neither source
     // carries one of its own (a checkpoint directory's GGUF holds metadata
     // alone: its lm_head, plain or an EXL3 trellis, is the safetensors')
@@ -4776,6 +4794,19 @@ $ `stdlib/core/slice.nu`
     ^ b
 }
 
+// What the routed experts may take of `free` bytes of the device: a tenth of
+// them stays, at least 512 MiB, and a vision tower's reserve
+// (llm_set_reserve: it goes on this device after the model). 0 free is a
+// backend that cannot say how much it has (gpu_mem_free: wasm's CPU
+// backend): not "no room" but "do not second-guess the allocator", so every
+// expert goes up whole, as with any other weight.
+@ __lm_xp_budget i free → i {
+    ? <= free 0 { ^ 4611686018427387904 } {}
+    : i margin ? > / free 10 536870912 / free 10 536870912
+    : i b - - free margin g_lm_reserve
+    ^ ? < b 0 0 b
+}
+
 // Will the routed experts be streamed through the expert cache — asked for,
 // or because they do not fit the memory that is free now, whatever else
 // takes some of it before they load?
@@ -4785,8 +4816,7 @@ $ `stdlib/core/slice.nu`
     ?? ( __lm_xc_shape m ) {
         T x → {
             ? | | == . x src XC_EXL3 > ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 ) 0 > ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 ) 0 { ^ T } {}
-            : i free ( __lm_mem_free m )
-            ^ & > free 0 > * all ( __lm_xc_per x ) free
+            ^ > * all ( __lm_xc_per x ) ( __lm_xp_budget ( __lm_mem_free m ) )
         }
         F _ → { ^ F }
     }
@@ -4810,15 +4840,7 @@ $ `stdlib/core/slice.nu`
     : i per ( __lm_xc_per x )
     : i all * nmoe ne
     : i free ( __lm_mem_free m )
-    : i margin ? > / free 10 536870912 / free 10 536870912
-    // (less a vision tower's reserve, llm_set_reserve: it goes on this
-    // device after the model)
-    : ~ i budget - - free margin g_lm_reserve
-    ? < budget 0 { = budget 0 } {}
-    // 0 is a backend that cannot say how much it has (gpu_mem_free: wasm's
-    // CPU backend): not "no room" but "do not second-guess the allocator",
-    // so every expert goes up whole, as with any other weight.
-    ? <= free 0 { = budget 4611686018427387904 } {}
+    : ~ i budget ( __lm_xp_budget free )
     : i forced ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
     : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
     // (the expert cache is one device's: asked for beside a split the user

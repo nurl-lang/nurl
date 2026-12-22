@@ -21,6 +21,14 @@ All notable changes to the `nurllama` package.
 - The separate MTP file of a model that also has the block inside was
   refused ("its block is not the one after the model's last"): the model's
   layer count includes the block, and the check counted it as a layer.
+- `--mtp FILE` (or the config's `mtp`) naming a file that does not exist
+  means no drafts, as its warning says: it does not turn to the block inside
+  the model, nor to another.
+
+### Changed
+
+- A model whose context or experts do not fit the device beside its MTP
+  block is loaded again without it, and says so; the load failed.
 
 ### Measured
 

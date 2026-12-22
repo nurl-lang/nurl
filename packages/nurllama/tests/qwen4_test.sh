@@ -31,7 +31,7 @@
 #       carry one): found beside the model (the best file that fits it,
 #       not the best named), named by --mtp, refused by --mtp off; or
 #       inside the model's own file; off under --ctx max but for streamed
-#       experts; pulled
+#       experts, and where the model does not fit beside it; pulled
 #       from a repository (a local stand-in for Hugging Face, $HF_ENDPOINT)
 #       with the model — the model's own block, recorded in its manifest,
 #       no model of its own: `rm` leaves a model named <name>.mtp, the
@@ -265,6 +265,19 @@ grep -q "MTP file .*mtp-tiny-Q8_0.gguf: the MTP block drafts" "$WORK/mtp-both.er
 "$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 --mtp off >/dev/null 2>"$WORK/mtp-ioff.err" && bad "--mtp off still drafts with the block inside"
 NURLLAMA_MTP=0 "$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 >/dev/null 2>"$WORK/mtp-ienv.err" && bad "NURLLAMA_MTP=0 still drafts with the block inside"
 grep -q "no MTP block" "$WORK/mtp-ioff.err" && grep -q "no MTP block" "$WORK/mtp-ienv.err" && ok "--mtp off and NURLLAMA_MTP=0 leave the block inside" || bad "the block inside, off: $(tail -1 "$WORK/mtp-ioff.err")"
+# a file named that is not there is a warning and no drafts: the block inside
+# is not what was asked for
+"$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 --mtp "$WORK/no-such.gguf" >/dev/null 2>"$WORK/mtp-gone.err" && bad "--mtp with no such file drafts with the block inside"
+grep -q "the MTP file names no file" "$WORK/mtp-gone.err" && grep -q "no MTP block" "$WORK/mtp-gone.err" && ok "--mtp with no such file: no drafts, and not the block inside" || bad "--mtp with no such file: $(tail -1 "$WORK/mtp-gone.err")"
+# a device with room for the model or the block, not both: the model loads,
+# without drafts (the least memory it runs in is where that shows)
+"$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx 2048 --mtp off 2>/dev/null >"$WORK/mtp-plain.txt"
+tight() { NURLLAMA_DEVICE_MIB=$1 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx 2048 >"$WORK/mtp-tight.txt" 2>"$WORK/mtp-tight.err"; }
+mib=520
+while [ $mib -lt 2000 ] && ! tight $mib; do mib=$((mib + 16)); done
+mib=$((mib - 14))
+while [ $mib -lt 2000 ] && ! tight $mib; do mib=$((mib + 2)); done
+grep -q "loaded again without it" "$WORK/mtp-tight.err" && [ -s "$WORK/mtp-tight.txt" ] && cmp -s "$WORK/mtp-tight.txt" "$WORK/mtp-plain.txt" && ok "no room beside the block: the model loads without it" || { bad "no room beside the block, at $mib MiB"; tail -2 "$WORK/mtp-tight.err"; }
 # --ctx max: the context takes the block's room, unless the experts are
 # streamed — then the expert cache gives it
 NURLLAMA_VERBOSE=1 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max 2>"$WORK/mtp-max.err" >"$WORK/mtp-max.txt"
