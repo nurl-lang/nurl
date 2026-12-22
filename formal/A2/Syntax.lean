@@ -2127,6 +2127,11 @@ structure Fn where
   nvars    : Nat
   keeps    : List Nat := []
   resDyn   : Bool := false
+  /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): the lent parameters the callee
+      changes through, up to `.drop` (NURL's plain handle parameter changed
+      in place). Each is reached through its region, `π p = nvars + p`,
+      of the parameter's own type (`sigCtxT`). -/
+  thru     : List Nat := []
 
 abbrev Prog := List Fn
 
@@ -2139,5 +2144,23 @@ def wrapParams : List (PMode × Ty) → Nat → Nat → Stmt → Stmt
   | (.inp, _) :: ps, base, i, s => .rbind (base + i) (wrapParams ps base (i + 1) s)
   | (.sink, _) :: ps, base, i, s => .scope (base + i) (wrapParams ps base (i + 1) s)
   | (.inout _, _) :: ps, base, i, s => wrapParams ps base (i + 1) s
+
+/-- AGORA-1316: the `thru` entries that name a lent parameter, the ones the
+    callee's view sets up (`sigCtxT`); with `thruOK`, all of them. -/
+def Fn.thruOn (fn : Fn) : List Nat :=
+  fn.thru.filter fun p => match fn.params[p]? with
+    | some (.inp, _) => true
+    | _ => false
+
+/-- A function none of whose parameters is lent sets none up. -/
+theorem Fn.thruOn_nil {fn : Fn} (hn : ∀ pt ∈ fn.params, pt.1 ≠ .inp) : fn.thruOn = [] := by
+  unfold Fn.thruOn
+  refine List.filter_eq_nil_iff.mpr fun p _ => ?_
+  cases h : fn.params[p]? with
+  | none => simp
+  | some pt =>
+    obtain ⟨pm, t⟩ := pt
+    have := hn _ (List.mem_of_getElem? h)
+    cases pm <;> simp_all
 
 end A2

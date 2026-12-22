@@ -31,6 +31,11 @@ def SameSig (f f' : Fn) : Prop := f.sig = f'.sig
 
 theorem SameSig.params {f f' : Fn} (h : SameSig f f') : f.params = f'.params :=
   by have := congrArg Fn.params (show f.sig = f'.sig from h); exact this
+theorem SameSig.thruOn {f f' : Fn} (h : SameSig f f') : f.thruOn = f'.thruOn := by
+  have h1 := congrArg Fn.params (show f.sig = f'.sig from h)
+  have h2 := congrArg Fn.thru (show f.sig = f'.sig from h)
+  simp only [Fn.sig] at h1 h2
+  unfold Fn.thruOn; rw [h1, h2]
 theorem SameSig.resTy {f f' : Fn} (h : SameSig f f') : f.resTy = f'.resTy :=
   by have := congrArg Fn.resTy (show f.sig = f'.sig from h); exact this
 theorem SameSig.resOwn {f f' : Fn} (h : SameSig f f') : f.resOwn = f'.resOwn :=
@@ -51,8 +56,8 @@ theorem SameSig.resDyn {f f' : Fn} (h : SameSig f f') : f.resDyn = f'.resDyn :=
 theorem SameSig.eq_with {f f' : Fn} (h : SameSig f f') : f' = { f with body := f'.body, nvars := f'.nvars } := by
   cases f; cases f'
   simp only [SameSig, Fn.sig, Fn.mk.injEq] at h
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9, h10⟩ := h
-  subst h1 h2 h3 h4 h5 h6 h9 h10; rfl
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9, h10, h11⟩ := h
+  subst h1 h2 h3 h4 h5 h6 h9 h10 h11; rfl
 
 theorem callRes_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f') :
     callRes Γ f' args = callRes Γ f args := by
@@ -181,11 +186,11 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
     {f : Nat} {args : List Var} {E : Entry} {Γ' : Ctx} :
     CallT P Γ F f args E Γ' → CallT P' Γ F f args E Γ' := by
   intro h
-  obtain ⟨fn, hf, hlen, hargs, hnf, hds, hE, hΓ, hthru⟩ := h
+  obtain ⟨fn, hf, hlen, hargs, hnf, hds, hE, hΓ, hthru, hton⟩ := h
   obtain ⟨fn', hf', hs, hsc⟩ := hc.fn_at hf
   refine ⟨fn', hf', ?_⟩
   rw [← hs.params, callRes_sig hs, callPost_sig hs]
-  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_⟩
+  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, hs.thruOn ▸ hton⟩
   rcases hthru (ThruFn.uncomplete hc ht) with hr | hk
   · exact Or.inl hr
   · exact Or.inr (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg) hk)
@@ -210,10 +215,10 @@ theorem Completes.same_of_shape {A : List Nat} {P P' : Prog} (hc : Completes A P
 
 theorem DtorOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} :
     DtorOK P f t → DtorOK P' f t := by
-  intro ⟨fn, hf, hp, hr, ho, hl, hrh, hoh, hth⟩
+  intro ⟨fn, hf, hp, hr, ho, hl, hrh, hoh, hth, hton⟩
   obtain ⟨fn', hf', hs, -⟩ := hc.fn_at hf
   exact ⟨fn', hf', hs.params ▸ hp, hs.resTy ▸ hr, hs.resOwn ▸ ho, hs.lends ▸ hl, hs.rholds ▸ hrh,
-    hs.outHolds ▸ hoh, fun h => hth (ThruFn.uncomplete hc h)⟩
+    hs.outHolds ▸ hoh, fun h => hth (ThruFn.uncomplete hc h), hs.thruOn ▸ hton⟩
 
 theorem GlueOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} :
     GlueOK P f t → GlueOK P' f t := by
@@ -363,11 +368,11 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
 
 theorem Implements.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {te : Ty}
     {cs : List (Var × PMode × Ty)} {σ : Nat} : Implements P f te cs σ → Implements P' f te cs σ := by
-  intro ⟨fn, sig, hf, hσ, hp, hrv, hr, ho, hl, hrh, hoh, hth⟩
+  intro ⟨fn, sig, hf, hσ, hp, hrv, hr, ho, hl, hrh, hoh, hth, hton⟩
   obtain ⟨fn', hf', hs, -⟩ := hc.fn_at hf
   obtain ⟨sig', hσ', hs', -⟩ := hc.fn_at hσ
   have hrecv : sig.recvMode = sig'.recvMode := by simp only [Fn.recvMode, hs'.params]
-  refine ⟨fn', sig', hf', hσ', ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun h => ?_⟩
+  refine ⟨fn', sig', hf', hσ', ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun h => ?_, hs.thruOn ▸ hton⟩
   · rw [← hs.params, ← hs'.params, ← hrecv]; exact hp
   · rw [← hrecv]; exact hrv
   · rw [← hs.resTy, ← hs'.resTy]; exact hr

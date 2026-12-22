@@ -386,7 +386,7 @@ theorem pick_not_thru : ¬ ThruFn P 0 := by
 theorem call_ok : CallT P K4 [] 0 [1, 2, 3] Ex K4 := by
   refine ⟨pick, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => by
       rcases v with _ | _ | _ | _ | v <;> simp [K4, A2.setE, upd] at hE <;> subst hE <;> exact ⟨rfl, rfl⟩) _ _,
-    callRes_eq.symm, callPost_eq.symm, fun h => absurd h pick_not_thru⟩
+    callRes_eq.symm, callPost_eq.symm, fun h => absurd h pick_not_thru, rfl⟩
   · intro i hi
     rcases i with _ | _ | _ | i
     · refine ⟨Ecl, by simp [K4, A2.setE, upd], rfl, ⟨rfl, Or.inl rfl, rfl⟩, fun _ => ?_,

@@ -2526,7 +2526,9 @@ def DtorOK (P : Prog) (f : Nat) (t : Ty) : Prop :=
     -- a destructor that changes elements through a borrow (Agora #295) is
     -- handed a value that holds no views, as any call into such code must
     -- be (`CallT`'s `ThruFn` premise): the value it runs on passes none
-    (ThruFn P f → t.holdsView = false)
+    (ThruFn P f → t.holdsView = false) ∧
+    -- (AGORA-1316: it changes nothing through its lent value, `Fn.thru`)
+    fn.thruOn = []
 
 /-- Agora #616: `f` is the drop glue of the struct `t`: a function that
     takes one value of the destructor type `Ty.dtor f t` *owned* (`sink`)
@@ -3510,7 +3512,8 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
   (∀ jk ∈ fn.lends ++ fn.rholds, kindFits fn jk.1 jk.2) ∧ (∀ o ∈ fn.outHolds, kindFits fn o.2.1 o.2.2) ∧
   -- A2-drop.3a: parameters and a result of a type holding a destructor
   DtorParamsOK P fn ∧
-  ∃ Δ, StmtT P .none (sigCtx fn) [] fn.body Δ ∧
+  -- (AGORA-1316: the callee's view, its `thru` parameters' regions set up)
+  ∃ Δ, StmtT P .none (sigCtxT fn) [] fn.body Δ ∧
     -- A2-drop.2: the body's own destructor bindings have ended, and no
     -- parameter or result runs a destructor
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
@@ -3538,7 +3541,8 @@ def FnOK0 (P : Prog) (fn : Fn) : Prop :=
   (∀ jk ∈ fn.lends ++ fn.rholds, kindFits fn jk.1 jk.2) ∧ (∀ o ∈ fn.outHolds, kindFits fn o.2.1 o.2.2) ∧
   -- A2-drop.3a: parameters and a result of a type holding a destructor
   DtorParamsOK P fn ∧
-  ∃ Δ, StmtT P .none (sigCtx fn) [] fn.body Δ ∧
+  -- (AGORA-1316: the callee's view, its `thru` parameters' regions set up)
+  ∃ Δ, StmtT P .none (sigCtxT fn) [] fn.body Δ ∧
     -- A2-drop.2: the body's own destructor bindings have ended, and no
     -- parameter or result runs a destructor
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
@@ -3686,7 +3690,10 @@ def Implements (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) (
     -- `StmtT.callcE`, goes to no such code); what it captures by name holds nothing
     -- (`CapsOK`), so every borrow its body changes through is rooted in its
     -- own frame or in what the call passed
-    (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp)
+    (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) ∧
+    -- (AGORA-1316, stage 2: it changes no lent parameter through, as no call
+    -- may hand one an argument, `CallT`)
+    fn.thruOn = []
 
 /-- A package's code implements its interfaces, method by method. -/
 def CodeOK (P : Prog) (fs : List Nat) (te : Ty) (ms : List Nat) (cs : List (Var × PMode × Ty)) : Prop :=

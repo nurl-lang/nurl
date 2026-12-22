@@ -2,8 +2,18 @@
 
 ## Status
 
-Design only, no rule change yet. Stages are below; each lands with its full
-proof, and none weakens a theorem.
+Stages 1 and 2 have landed (below); 3–5 are to come. Each lands with its
+full proof, and none weakens a theorem. In place:
+- `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
+  `thruOK`, the well-formedness stage 3's `FnOK` will ask;
+- the callee's view `sigCtxT` (`sigCtx` when `thruOn = []`, `sigCtxT_nil`),
+  in which `FnOK` types the body;
+- `ThruCanDo`'s case for a region of owning type, and `RegionSpared` stated
+  as what its users need (a region's handles spared);
+- no call reaches a `thru` parameter yet: `CallT` asks `fn.thruOn = []`, as
+  do `DtorOK`, `Implements` and A3's `DupFn`/`LockFn`, and the checker's
+  deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) refuse a `thru`
+  function. Nothing changes for any program today.
 
 ## The program A2 cannot type
 

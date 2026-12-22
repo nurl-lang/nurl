@@ -167,7 +167,7 @@ theorem prog_codes : ProgCodes P := by
     the environment. -/
 theorem code_impl : Implements P 1 sl [] 0 :=
   ⟨code, sig, rfl, rfl, rfl, fun h => absurd rfl h, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
-    fun h => absurd h code_not_thru⟩
+    fun h => absurd h code_not_thru, rfl⟩
 
 theorem pack_codes : CodeOK P [1] sl [0] [] := by
   refine ⟨rfl, fun j f σ hf hσ => ?_⟩
@@ -186,11 +186,12 @@ def main : Stmt :=
     nothing (it may hold views: the interface is not through-changing). -/
 theorem callT_recv {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {sig : Fn} {c : Var}
     {Ec : Entry} (hσ : P[σ]? = some sig) (hps : sig.params = [(.inp, Ec.ty)]) (hc : Γ c = some Ec)
-    (hl : Ec.live = true) (hmut : mutNames Γ [c] = []) (hR : ThruFn P σ → callR Γ [c] = []) :
+    (hl : Ec.live = true) (hmut : mutNames Γ [c] = []) (hR : ThruFn P σ → callR Γ [c] = [])
+    (hton : sig.thruOn = []) :
     CallT P Γ F σ [c] (callRes Γ sig [c]) Γ := by
   have hpost : callPost Γ sig [c] = Γ := by
     simp [callPost, hps, callPostAux, hmut, killNames]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun ht => Or.inl (callR_regions_of_nil (hR ht))⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun ht => Or.inl (callR_regions_of_nil (hR ht)), hton⟩
   · have hi' : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi'
     refine ⟨Ec, by simpa using hc, hl, ?_, fun h => ?_, fun h => ?_⟩
@@ -219,7 +220,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     callT_recv rfl rfl h32 rfl
       (by simp [mutNames, argNames, nameDeps, argE, h32, EC, EVw, EN0, derive, Mode.isRoot, rootKind,
         Entry.vdeps, Mode.ownSlot, capDeps, comp, Kind.isName])
-      (fun h => absurd h sig_not_thru)
+      (fun h => absurd h sig_not_thru) rfl
   let ER : Entry := recvRes 2 EC (callRes K3 sig [2])
   have hER : ER.mode ≠ .rootb ∧ ER.dtor = false ∧ ER.dbind = false := by
     simp [ER, recvRes, callRes, resMode, sig]

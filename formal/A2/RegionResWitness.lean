@@ -232,6 +232,7 @@ theorem view_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var}
     parameter. -/
 theorem idv_not_ok0 (rs : List (Nat × Kind)) : ¬ FnOK0 P { idv with rholds := rs } := by
   rintro ⟨_, _, _, _, _, _, _, _, hrs, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, _, hh, _⟩, _⟩
+  rw [sigCtxT_nil rfl] at hb
   have hsig : sigCtx { idv with rholds := rs } = sigCtx idv := rfl
   rw [hsig] at hb
   have hd := move_res hb (d := ⟨2, .self⟩) (by decide) (fun E' hE' _ => by
@@ -328,7 +329,7 @@ theorem mutNames_v : mutNames K [1] = [] := by
 theorem call_ok : CallT P K [] 0 [1] (callRes K idv [1]) (callPost K idv [1]) := by
   refine ⟨idv, rfl, rfl, fun i hi => ?_, fun d hd => ?_,
     CallDtorSafe.of_none (fun v E h => ⟨(K_flags v E h).1, (K_flags v E h).2.1⟩) _ _, rfl, rfl,
-    fun h => absurd h idv_not_thru⟩
+    fun h => absurd h idv_not_thru, rfl⟩
   · have hi' : i = 0 := by simpa [idv] using hi
     subst hi'
     refine ⟨Ev, by simp [K, setE, upd], rfl, ⟨rfl, rfl, rfl⟩, fun _ => ⟨by simp, ?_, fun _ => ?_, ?_, ?_⟩,
@@ -364,6 +365,7 @@ def vw (ls rs : List (Nat × Kind)) : Fn where
     parameter, and the region is not what it views. -/
 theorem vw_not_ok (ls rs : List (Nat × Kind)) : ¬ FnOK P (vw ls rs) := by
   rintro ⟨_, _, _, _, _, _, _, hls, _, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, hp, _, _⟩, _⟩
+  rw [sigCtxT_nil rfl] at hb
   obtain ⟨_, k, hk⟩ := view_res hb (fun E' hE' _ => by
     simp [sigCtx, regionP, regioned, paramE, vw, Ty.holdsView] at hE'; subst hE'; rfl) E hE hl
   rcases hp _ hk with hr | hr

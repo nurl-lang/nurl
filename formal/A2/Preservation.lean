@@ -259,13 +259,15 @@ theorem CtxRel.killNamesH {Γ : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) :
       ((hh d (by simp)).of_killNames ds))
 
 /-- AGORA-937 (item 3): a root a change may reach spares a borrowed
-    parameter's view of a region: it owns its slot, or it is a region whose
-    effect ends no view. -/
+    parameter's hold on a region: it owns its slot, or it is a region whose
+    effect ends no handle (AGORA-1316: a `thru` parameter's region, up to
+    `.drop`). -/
 theorem ThruCanDo.spared {Γ : Ctx} {r : Var} {Er : Entry} {e : Eff} (hEr : Γ r = some Er)
     (h : ThruCanDo Er e) : RegionSpared Γ e false r := by
-  rcases h with h | ⟨_, rfl⟩
+  rcases h with h | ⟨_, rfl⟩ | ⟨_, _, hle⟩
   · exact RegionSpared.of_ne hEr (fun hr => by have := h.ownSlot; rw [hr] at this; cases this) _ _
   · exact fun _ => rfl
+  · exact fun _ => by cases e <;> simp_all [Eff.kills, Eff.le, Eff.leb]
 
 /-- `StmtT.editB`'s context: every binding keeps its mode and type, and every
     borrowed parameter its entry. -/
@@ -2661,7 +2663,7 @@ theorem dtorCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
     (hlive : E.live = true) (hnn : ∀ d ∈ E.vdeps, d.kind.isName = false) (hfn : P[f]? = some fn)
     (hps : fn.params = [(.inp, E.ty)])
     (hro : fn.resOwn = false) (hxF : x ∉ F) (hnF : m.nv ∉ F) (hpin : EndOK Γ0 x)
-    (hnt : ¬ ThruFn P f) :
+    (hnt : ¬ ThruFn P f) (hth : fn.thruOn = []) :
     StmtT P ξ Γ0 F (.scope x (.letcall m.nv f [x] .skip)) (exitScope x Γ0) := by
   have hos : E.mode.ownSlot = true := by rw [hmo]; rfl
   have hmr : m.st m.nv = none := by
@@ -2677,7 +2679,7 @@ theorem dtorCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hcall : CallT P Γ0 F f [x] (callRes Γ0 fn [x]) Γ0 := by
     refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_,
       CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm).symm,
-      fun h => absurd h hnt⟩
+      fun h => absurd h hnt, hth⟩
     · have hi0 : i = 0 := by simp [hps] at hi; omega
       subst hi0
       refine ⟨E, by simp [hx], hlive, ?_, fun h => ?_, fun h => ?_⟩
@@ -2766,7 +2768,8 @@ theorem glueCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hpost : callPost Γ0 fn [x] = Γp := by
     simp [callPost, hnm, killNames, hps, callPostAux, argE, hx, Γp]
   have hcall : CallT P Γ0 F f [x] (callRes Γ0 fn [x]) Γp := by
-    refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun ht => Or.inl (callR_regions_of_nil (hthr ht))⟩
+    refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun ht => Or.inl (callR_regions_of_nil (hthr ht)),
+      Fn.thruOn_nil (by simp [hps])⟩
     · have hi0 : i = 0 := by simp [hps] at hi; omega
       subst hi0
       refine ⟨E, by simp [hx], hlive, ?_, fun _ => ⟨by simpa using hxF, by simpa using hmem,
@@ -5496,7 +5499,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         · rw [hv] at hnn; cases hnn
       have hsc : StmtT P ξ (setE Γ x (Ex.revive x)) F (.scope x (.letcall m.nv f [x] .skip)) (exitScope x Γ) := by
         rcases hdtor with ⟨hdt, _⟩ | hg
-        · obtain ⟨fn, hfn, hps, _, hro, _, _, _, hthr⟩ : DtorOK P f Ex.ty := by rw [htx']; exact hdt
+        · obtain ⟨fn, hfn, hps, _, hro, _, _, _, hthr, hth⟩ : DtorOK P f Ex.ty := by rw [htx']; exact hdt
           have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl) hself
           -- the destructor's result goes to a fresh variable
           have hxn : x < m.nv := hiS.nvS x (by simp [Stmt.vars])
@@ -5519,7 +5522,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               (setE Γ x (Ex.revive x)) := by
             refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_,
           CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm).symm,
-          fun h => ?_⟩
+          fun h => ?_, hth⟩
             · have hi0 : i = 0 := by simp [hps] at hi; omega
               subst hi0
               refine ⟨(Ex.revive x), by simp [setE], rfl, ?_, fun h => ?_, fun h => ?_⟩

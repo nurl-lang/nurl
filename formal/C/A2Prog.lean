@@ -305,7 +305,8 @@ def implementsB (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) 
     decide (fn.resTy = sig.resTy) && decide (fn.resOwn = sig.resOwn) &&
     fn.lends.all (fun x => decide (x ∈ sig.lends)) && fn.rholds.all (fun x => decide (x ∈ sig.rholds)) &&
     fn.outHolds.all (fun x => decide (x ∈ sig.outHolds)) &&
-    (noThruB P f || (decide (σ ∈ thruSet P) && !te.holdsView && decide (sig.recvMode = .inp)))
+    (noThruB P f || (decide (σ ∈ thruSet P) && !te.holdsView && decide (sig.recvMode = .inp))) &&
+    decide (fn.thruOn = [])
   | _, _ => false
 
 theorem implementsB_sound {P : Prog} {f : Nat} {te : Ty} {cs : List (Var × PMode × Ty)} {σ : Nat}
@@ -315,9 +316,9 @@ theorem implementsB_sound {P : Prog} {f : Nat} {te : Ty} {cs : List (Var × PMod
   · rename_i fn sig hf hσ
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, List.all_eq_true,
       List.isEmpty_iff, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨hp, hcs⟩, hr⟩, ho⟩, hl⟩, hh⟩, hoh⟩, hnt⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hcs⟩, hr⟩, ho⟩, hl⟩, hh⟩, hoh⟩, hnt⟩, hton⟩ := h
     refine ⟨fn, sig, hf, hσ, hp, fun hne => ?_, hr, ho, fun x hx => hl x hx, fun x hx => hh x hx,
-      fun x hx => hoh x hx, fun ht => ?_⟩
+      fun x hx => hoh x hx, fun ht => ?_, hton⟩
     · rcases hcs with h0 | h0
       · exact absurd h0 hne
       · exact h0
@@ -412,6 +413,9 @@ def fnOK2B (P : Prog) (f : Nat) (fn : Fn) : Bool :=
   (fn.lends ++ fn.rholds).all (fun jk => kindFitsB fn jk.1 jk.2) &&
   fn.outHolds.all (fun o => kindFitsB fn o.2.1 o.2.2) &&
   dtorParamsB P f fn &&
+  -- (AGORA-1316, stage 2: no `thru` parameter, so the body is checked in
+  -- `sigCtx`, `sigCtxT_nil`)
+  decide (fn.thruOn = []) &&
   (match checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
       (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtx fn) [] fn.body with
    | some r => r.E.isEmpty && noDtorEndB (fnDom fn) r.Δ && resEndB fn r.Δ && inoutEndB fn r.Δ
@@ -421,7 +425,7 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
     FnOK P fn := by
   simp only [fnOK2B, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true',
     List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsrc, hlen⟩, hvars⟩, hres⟩, hkeep⟩, hown⟩, hps⟩, hl⟩, hr⟩, ho⟩, hkf⟩, hkfo⟩, hdp⟩, hchk⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsrc, hlen⟩, hvars⟩, hres⟩, hkeep⟩, hown⟩, hps⟩, hl⟩, hr⟩, ho⟩, hkf⟩, hkfo⟩, hdp⟩, hton⟩, hchk⟩ := h
   refine ⟨hsrc, hlen, fun v hv => hvars v hv, hres, KeepOK.nil (by simpa using hkeep), fun e => ?_, fun pt hpt => ?_,
     fun jk hjk => ?_, fun jk hjk => ?_, fun o hoo => ?_,
     fun jk hjk => kindFitsB_sound (hkf jk hjk), fun o hoo => kindFitsB_sound (hkfo o hoo),
@@ -443,7 +447,8 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
     exact ⟨lendable2B_sound this.1, this.2⟩
   · have := ho o hoo
     exact ⟨lendable2B_sound this.1.1, this.1.2, of_decide_eq_false this.2⟩
-  · split at hchk
+  · rw [sigCtxT_nil hton]
+    split at hchk
     · rename_i r hr
       have hD : ∀ v ∈ fn.body.vars, v ∈ fnDom fn := fun v hv =>
         List.mem_range.mpr (Nat.lt_of_lt_of_le (hvars v hv) (Nat.le_add_right _ _))

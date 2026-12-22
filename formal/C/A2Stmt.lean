@@ -1543,7 +1543,8 @@ theorem thruViewB_sound {P : Prog} {f : Nat} {t : Ty} (h : thruViewB P f t = tru
 def dtorOKB (P : Prog) (f : Nat) (ty : Ty) : Bool :=
   match P[f]? with
   | some fn => decide (fn.params = [(.inp, ty)]) && decide (fn.resTy = .int) && !fn.resOwn &&
-      decide (fn.lends = []) && decide (fn.rholds = []) && decide (fn.outHolds = []) && thruViewB P f ty
+      decide (fn.lends = []) && decide (fn.rholds = []) && decide (fn.outHolds = []) && thruViewB P f ty &&
+      decide (fn.thruOn = [])
   | none => false
 
 theorem dtorOKB_sound {P : Prog} {f : Nat} {ty : Ty} (h : dtorOKB P f ty = true) : DtorOK P f ty := by
@@ -1554,8 +1555,8 @@ theorem dtorOKB_sound {P : Prog} {f : Nat} {ty : Ty} (h : dtorOKB P f ty = true)
   | some fn =>
     intro h
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨hp, hr⟩, ho⟩, hl⟩, hh⟩, hoh⟩, hv⟩ := h
-    exact ⟨fn, hf, hp, hr, ho, hl, hh, hoh, thruViewB_sound hv⟩
+    obtain ⟨⟨⟨⟨⟨⟨⟨hp, hr⟩, ho⟩, hl⟩, hh⟩, hoh⟩, hv⟩, hton⟩ := h
+    exact ⟨fn, hf, hp, hr, ho, hl, hh, hoh, thruViewB_sound hv, hton⟩
 
 /-- A nest of `Vec`s around `f`'s destructor type: its depth and struct. -/
 def nestDtor (f : Nat) : Ty → Option (Nat × Ty)
@@ -1724,7 +1725,7 @@ theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {P
     refine ⟨Er, rfl, hl, ?_, dtorSafeT_sound hds, hsh, heldOKB_sound hho, ownFreeB_sound hof⟩
     rcases hc with hc | hc
     · exact Or.inl (canDoB2_sound hc)
-    · exact Or.inr hc
+    · exact Or.inr (Or.inl hc)
 
 /-- `EditArg`, decided: a push or an element set stores a live `y` of the
     element type, taken as `PushArg` takes it; a truncation takes an
