@@ -76,6 +76,7 @@ $ `../src/experts.nu`
     ~ < k nk {
         : i ds ( vec_at [i] . c at k )
         ? & >= ds 0 != ( vec_at [i] . c key ds ) k { ( __fail w `the device's table names a slot of another expert` ) } {}
+        ? & == ( vec_at [i] np k ) 0 >= ( vec_at [i] . . c ram at k ) 0 { ( __fail w `RAM's table names a place of another expert` ) } {}
         ? | > ( vec_at [i] ns k ) 1 > ( vec_at [i] np k ) 1 { ( __fail w `an expert is held twice on a level` ) } {}
         = k + k 1
     }
@@ -168,7 +169,11 @@ $ `../src/experts.nu`
                             ( __over c st fails )
                             = s ( __any c )
                         } {}
-                        ? >= s 0 { ( xc_pin c s ) ( vec_push [i] ss s ) } {}
+                        ? >= s 0 {
+                            ? == ( vec_at [i] . c pin s ) . c pass { ( __fail w `a slot in use is given away` ) } {}
+                            ( xc_pin c s )
+                            ( vec_push [i] ss s )
+                        } {}
                         = j + j 1
                     }
                 }

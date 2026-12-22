@@ -5431,10 +5431,16 @@ $ `stdlib/core/slice.nu`
         = per + per nb
         = q + q 1
     }
+    // (a range's ends are rounded out to whole pages)
+    : i pg PFILE_DIRECT_ALIGN
+    : i piece * / + big - * 3 pg 1 pg pg
+    : i bytes * * 3 LM_XD_PER piece
     ? < say 1 {
         ? == 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` ) { ^ } {}
+        // (nor where its buffers, page-locked, would take what the system
+        // should keep: the mapping's pages it can take back)
         ?? ( sys_mem_available ) {
-            T avail → { ? >= avail * all per { ^ } {} }
+            T avail → { ? | >= avail * all per < - avail * LM_XD_BUFS bytes ( __lm_ram_reserve ) { ^ } {} }
             F → { ^ }
         }
     } {}
@@ -5463,12 +5469,9 @@ $ `stdlib/core/slice.nu`
         ? got {} { ^ }
         = part + part 1
     }
-    // (a range's ends are rounded out to whole pages)
-    : i pg PFILE_DIRECT_ALIGN
-    : i piece * / + big - * 3 pg 1 pg pg
     : ~ i h 0
     ~ < h LM_XD_BUFS {
-        : GpuPinned mem ( gk_pinned . m kit * * 3 LM_XD_PER piece )
+        : GpuPinned mem ( gk_pinned . m kit bytes )
         ? ( gpu_pinned_ok mem ) {} {
             ( vec_clear [GpuPinned] . . . m xc xd buf )
             ^
