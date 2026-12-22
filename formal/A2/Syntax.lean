@@ -2174,4 +2174,53 @@ theorem Fn.thruOn_nil {fn : Fn} (hn : ∀ pt ∈ fn.params, pt.1 ≠ .inp) : fn.
     have := hn _ (List.mem_of_getElem? h)
     cases pm <;> simp_all
 
+/-- AGORA-1316: the parameters as the call scopes their slots (`callIn`): a
+    `thru` parameter's slot is a borrow of its argument's tree, which the
+    callee changes through, no borrowed parameter's view, so it ends as a
+    plain scope (`.scope`, of a slot that owns nothing) where a borrowed
+    parameter's ends as `.rbind`. -/
+def Fn.wps (fn : Fn) : List (PMode × Ty) :=
+  fn.params.mapIdx fun i p => match p with
+    | (.inp, t) => if fn.thruOn.contains i then (.sink, t) else p
+    | _ => p
+
+@[simp] theorem Fn.length_wps (fn : Fn) : fn.wps.length = fn.params.length := by
+  simp [Fn.wps]
+
+theorem Fn.getElem?_wps (fn : Fn) (i : Nat) :
+    fn.wps[i]? = fn.params[i]?.map fun p => match p with
+      | (.inp, t) => if fn.thruOn.contains i then (.sink, t) else p
+      | _ => p := by
+  simp [Fn.wps, List.getElem?_mapIdx]
+
+/-- At a parameter that is no `thru` one, as it is ... -/
+theorem Fn.wps_not {fn : Fn} {i : Nat} (h : i ∉ fn.thruOn) : fn.wps[i]? = fn.params[i]? := by
+  rw [Fn.getElem?_wps]
+  cases hp : fn.params[i]? with
+  | none => rfl
+  | some p =>
+    obtain ⟨pm, t⟩ := p
+    cases pm <;> simp [List.contains_eq_mem, h]
+
+/-- ... and at a `thru` one, a scope. -/
+theorem Fn.wps_thru {fn : Fn} {i : Nat} {t : Ty} (h : i ∈ fn.thruOn) (ht : fn.params[i]? = some (.inp, t)) :
+    fn.wps[i]? = some (.sink, t) := by
+  rw [Fn.getElem?_wps, ht]
+  simp [List.contains_eq_mem, h]
+
+/-- With no `thru` parameter, the call scopes its parameters as they are. -/
+theorem Fn.wps_nil {fn : Fn} (h : fn.thruOn = []) : fn.wps = fn.params :=
+  List.ext_getElem? fun _ => Fn.wps_not (by rw [h]; simp)
+
+/-- The call's scopes change no parameter's mode but a `thru` one's, from
+    lent to a plain scope: one that is `inout` stays, and only it. -/
+theorem Fn.wps_inout {fn : Fn} {i : Nat} {b : Eff} {t : Ty} :
+    fn.wps[i]? = some (.inout b, t) ↔ fn.params[i]? = some (.inout b, t) := by
+  rw [Fn.getElem?_wps]
+  cases hp : fn.params[i]? with
+  | none => simp
+  | some p =>
+    obtain ⟨pm, u⟩ := p
+    cases pm <;> simp <;> split <;> simp
+
 end A2

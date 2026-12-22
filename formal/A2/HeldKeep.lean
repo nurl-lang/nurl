@@ -192,7 +192,8 @@ theorem held_ok (P : Prog) (hu : ElemOK u) : FnOK P (heldFn u) := by
     by simp [heldFn, Ty.owning], ?_, by simp [heldFn], by simp [heldFn], by simp [heldFn], by simp [heldFn],
     by simp [heldFn], ?_, D u (sigCtx (heldFn u)),
     held_body P hu h0 h1 (sig_noRootb hu) (sig_deps hu), (D_end hu (sig_noRootb hu)).1,
-    (D_end hu (sig_noRootb hu)).2.1, (D_end hu (sig_noRootb hu)).2.2⟩
+    by simpa only [isOutRegion_nil (show (heldFn u).thruOn = [] from rfl)] using (D_end hu (sig_noRootb hu)).2.1,
+    by simpa only [isOutRegion_nil (show (heldFn u).thruOn = [] from rfl)] using (D_end hu (sig_noRootb hu)).2.2⟩
   · simp [heldFn] at hj; subst hj; exact held_keeps P hu
   · intro pt hpt; simp [heldFn] at hpt; subst hpt; simp [Ty.owning, hu.ok]
   · refine ⟨fun i hi hs hd => ?_, fun i hi b hb _ => ?_, fun _ hd => ?_⟩
@@ -257,7 +258,7 @@ theorem held_not_thru : ¬ ThruFn P 0 := by
 /-- The call: `a` is handed over `sink`. -/
 theorem call_ok : CallT P K4 [] 0 [0] Eb (callPost K4 (heldFn .int) [0]) := by
   refine ⟨heldFn .int, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => (K4_noRootb v E hE).2) _ _,
-    callRes_eq.symm, rfl, fun h => absurd h held_not_thru, rfl⟩
+    callRes_eq.symm, rfl, fun h => absurd h held_not_thru, ThruCallOK.nil rfl⟩
   · intro i hi
     rcases i with _ | i
     · refine ⟨Ea .int, by simp [K4, K2, K1, setE, upd], rfl, ⟨rfl, rfl, rfl⟩, fun _ => ?_,
