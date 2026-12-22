@@ -14,5 +14,6 @@ $ `stdlib/core/string.nu`
         = sum + sum ( string_len keep )
         = j + j 1
     }
-    ^ - sum 23
+    ? != sum 23 { ( nurl_eprintln `probe check failed: a round read another value than the arm it selects` ) } {}
+    ^ 0
 }

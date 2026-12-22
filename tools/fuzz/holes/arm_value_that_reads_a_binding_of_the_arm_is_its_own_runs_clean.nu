@@ -38,5 +38,6 @@ $ `stdlib/core/string.nu`
 @ main → i {
     : i a + + ( field T ) ( call T ) ( named_first T )
     : i b + ( inner_join T T ) ( inner_join T F )
-    ^ - + a b 19
+    ? != + a b 19 { ( nurl_eprintln `probe check failed: the value differs from the binding it reads` ) } {}
+    ^ 0
 }

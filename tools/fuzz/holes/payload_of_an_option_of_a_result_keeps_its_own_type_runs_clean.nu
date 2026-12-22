@@ -16,4 +16,7 @@ $ `stdlib/core/string.nu`
     ?? r { T w → { ^ ( string_len w ) } F e → { ^ e } }
 }
 
-@ main → i { ^ - + + ( f 0 ) ( f 1 ) ( f 2 ) 12 }
+@ main → i {
+    ? != + + ( f 0 ) ( f 1 ) ( f 2 ) 12 { ( nurl_eprintln `probe check failed: the payload is not the result it was made of` ) } {}
+    ^ 0
+}

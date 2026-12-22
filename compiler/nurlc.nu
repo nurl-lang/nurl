@@ -19239,6 +19239,27 @@ unsafe @ eng_byte s w i k → i {
             = k + k 1
         }
     } {}
+    ? & & & == ( av_own av ) OW_O != eff EF_END != 0 ( av_loans av ) | ( ep_has_star path ) & != eff EF_REPLACE != eff EF_TAKE {
+        // …and what it holds a handle of without naming it: a value that
+        // moved here, or that a store handed over, reads on its other runs
+        // what it read before. A field given a new value there is the
+        // copy's own; what is done behind a pointer is done to both.
+        : i loans ( av_loans av )
+        : i al ( av_alias av )
+        : ~ i done al
+        : ~ i k 0
+        ~ < k ( sq_len loans ) {
+            : i l ( sq_at loans k )
+            ? & ( el_is_loan l ) == ( el_kind l ) LK_HANDLE {
+                : i a ( el_place l )
+                ? & & & >= ( pl_var a ) 0 != ( pl_var a ) vid ! ( sq_has done a ) ( eng_alias_is_value vid a ) {
+                    = done ( sq_add done a )
+                    ( eng_effect st ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) path ) ) eff line + depth 1 )
+                } {}
+            } {}
+            = k + k 1
+        }
+    } {}
     : i shown ( wv_at g_fx_agg vid )
     ? & & != shown 0 != path 0 != eff EF_END {
         // a field of a literal temporary that shows a binding: what is
@@ -21769,6 +21790,27 @@ unsafe @ eng_byte s w i k → i {
     }
     : i out ( sq_set_of_wv tmp )
     ( wv_drop tmp )
+    ^ out
+}
+
+// What the owners `places` names whole read on the runs they own nothing:
+// it goes with the value that is moved out of them.
+@ eng_taken_lends i st i places → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len places ) {
+        : i a ( sq_at places k )
+        ? & == ( pl_path a ) 0 == ( st_own st ( pl_var a ) ) OW_O {
+            : i loans ( av_loans ( st_av st ( pl_var a ) ) )
+            : ~ i j 0
+            ~ < j ( sq_len loans ) {
+                : i l ( sq_at loans j )
+                ? & ( el_is_loan l ) ! ( sq_has places ( pl_make ( pl_var ( el_place l ) ) 0 ) ) { = out ( sq_add out l ) } {}
+                = j + j 1
+            }
+        } {}
+        = k + k 1
+    }
     ^ out
 }
 
@@ -28508,6 +28550,7 @@ unsafe @ eng_byte s w i k → i {
             ? | | | != ( st_own st pv ) OW_O < ( fv_depth pv ) ( fv_depth vid ) ! ( eng_is_value_place vty ( sq_at al a ) T ) & != pp 0 ( eng_path_fields pp ) { = all F } {}
             = a + a 1
         }
+        : i went ? all ( eng_taken_lends st al ) 0
         ? & all ( take_payload st new ln T ) {
             // (where it owns its value on the other paths, what it selects
             // is moved on the paths that select it only)
@@ -28519,7 +28562,7 @@ unsafe @ eng_byte s w i k → i {
                     = a + a 1
                 }
             } {}
-            = new ( av_make OW_O 0 0 ( av_held new ) F )
+            = new ( av_make OW_O went 0 ( av_held new ) F )
         } {
             // (…and one whose other arms lend the caller's values - a
             // parameter, a part of one - moves the owners it selects on
@@ -28539,8 +28582,8 @@ unsafe @ eng_byte s w i k → i {
             : i owners ( sq_set_of_wv own_w )
             ( wv_drop own_w )
             ? & & ! all rest_params != owners 0 {
+                : ~ i lent ( eng_taken_lends st owners )
                 ? ( take_payload st ( av_make OW_L ( av_loans new ) owners ( av_held new ) F ) ln T ) {
-                    : ~ i lent 0
                     = a 0
                     ~ < a ( sq_len ( av_loans new ) ) {
                         : i l ( sq_at ( av_loans new ) a )
@@ -28825,9 +28868,9 @@ unsafe @ eng_byte s w i k → i {
             : i owners ( sq_set_of_wv ow )
             ( wv_drop ow )
             ? & != owners 0 ! ( av_call jav ) {
+                : ~ i lent ( eng_taken_lends st owners )
                 ? ( take_payload st ( av_make OW_L ( av_loans jav ) owners ( av_held jav ) F ) ln T ) {
                     : i jl ( av_loans jav )
-                    : ~ i lent 0
                     = a 0
                     ~ < a ( sq_len jl ) {
                         : i l ( sq_at jl a )

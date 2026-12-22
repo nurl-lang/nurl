@@ -20,9 +20,12 @@ $ `stdlib/core/string.nu`
 }
 
 @ main → i {
-    ? != ( nurl_str_len ( json_str_data ( made `a string on the heap` ) ) ) 20 { ^ 1 } {}
+    : ~ i bad 0
+    ? != ( nurl_str_len ( json_str_data ( made `a string on the heap` ) ) ) 20 { = bad 1 } {}
     : Json j ( made `a string of the caller's` )
-    ? != ( joined j T ) 24 { ^ 2 } {}
-    ? != ( joined j F ) 26 { ^ 3 } {}
-    ^ - ( field j ) 24
+    ? != ( joined j T ) 24 { = bad 2 } {}
+    ? != ( joined j F ) 26 { = bad 3 } {}
+    ? != ( field j ) 24 { = bad 4 } {}
+    ? != bad 0 { ( nurl_eprintln `probe check failed: a view read another text than its Json holds` ) } {}
+    ^ 0
 }

@@ -28,5 +28,6 @@ $ `stdlib/core/string.nu`
 @ main → i {
     : i a + ( other_arm_replaced T ) ( other_arm_replaced F )
     : i b + ( changed_in_place T ) ( changed_in_place F )
-    ^ - + a b 238
+    ? != + a b 238 { ( nurl_eprintln `probe check failed: the binding does not read what its arm names` ) } {}
+    ^ 0
 }

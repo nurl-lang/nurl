@@ -2663,9 +2663,12 @@ are dropped, moved and copied by the same rules:
   the chosen arm owned; an arm that yields an outer binding moves it into
   a `:` binding (§2.2) and lends it to anything else, and an arm that ends
   in a lending call lends what that call does — returned from a function,
-  the function lends it. What an arm binds itself ends with the arm,
-  whatever the arm yields: a value that reads one of those bindings (a
-  field of it, a call's lend of it) is copied where the arm ends. A join
+  the function lends it. What an arm binds itself is released where the
+  arm ends. A value that reads one of those bindings leaves first: a
+  field of a struct the arm made moves out of it, and anything else that
+  is only lent (a call's lend, a cursor) is copied. An arm that yields a
+  raw string releases nothing it bound, since the text may be a view of
+  it: what the arm made leaks there. A join
   at the end of an arm is judged with the arm: `? c { : String z ( mk )
   ? d z x } y` yields a value of its own where `d` holds, and `x` itself
   where it does not.

@@ -26,5 +26,6 @@ $ `stdlib/core/string.nu`
 @ main → i {
     : i a + + ( pick T T ) ( pick T F ) ( pick F T )
     : i b + + ( pick_option T T ) ( pick_option T F ) ( pick_option F T )
-    ^ - + a b 57
+    ? != + a b 57 { ( nurl_eprintln `probe check failed: the binding holds another value than the arm it selects` ) } {}
+    ^ 0
 }

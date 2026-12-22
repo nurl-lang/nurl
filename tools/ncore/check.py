@@ -1442,7 +1442,7 @@ class FnCheck:
                 # (…and in the payloads below the alias its cut left out, AGORA-1122)
                 self.effect_deep(st, self.av_deep_at(av, a), ap, eff, line, a)
             return
-        if (av.own == "O" and eff != "end" and av.alias
+        if (av.own == "O" and eff != "end" and (av.alias or av.loans)
                 and not (not path and eff in ("replace", "take"))):
             # a binding that owns its value on some paths and is a second
             # name of another value on the others (a `: ~` binding given a
@@ -1455,6 +1455,15 @@ class FnCheck:
                 if a[0] != vid:
                     self.effect(st, (a[0], a[1] + path), eff, line, depth + 1, weak)
                     self.effect_deep(st, self.av_deep_at(av, a), path, eff, line, a)
+            # (…and what it holds a handle of without naming it: a value that
+            # moved here, or that a store handed over, reads on its other
+            # runs what it read before. A field given a new value there is
+            # the copy's own; what is done behind a pointer is done to both)
+            if "*" in path or eff not in ("replace", "take"):
+                for a in sorted({self.loans[l][0] for l in av.loans if l in self.loans and self.loans[l][1] == "handle"}
+                                - set(av.alias), key=repr):
+                    if a[0] != vid and a[0] in self.fn.vars and self.is_value_place(self.fn.vars[vid].ty, a):
+                        self.effect(st, (a[0], a[1] + path), eff, line, depth + 1, weak)
         shown = self.agg_lends.get(vid)
         if shown and path and path[0] in shown and eff != "end":
             # a field of a literal temporary that shows a binding: what is
@@ -3918,6 +3927,17 @@ class FnCheck:
                     st.vals[vid] = AV(av.own, av.loans, av.alias, av.held - mine, av.call)
                     return True
         return first is not None
+
+    def taken_lends(self, st, places):
+        """What the owners `places` names whole read on the runs they own
+        nothing: it goes with the value that is moved out of them."""
+        out = set()
+        for a in places:
+            root = st.vals.get(a[0])
+            if a[1] or root is None or root.own != "O":
+                continue
+            out |= {l for l in root.loans if l in self.loans and (self.loans[l][0][0], ()) not in places}
+        return out
 
     def take_payload(self, st, av, line, direct=True):
         """A value read in place out of what owns it - a binding a cursor or
@@ -6392,6 +6412,7 @@ class FnCheck:
                     # struct's, so the binding borrows whatever it is given)
                     field = any(a[1] and "*" not in a[1] and not any(e.startswith("#") for e in a[1])
                                 for a in new.alias)
+                    went = self.taken_lends(st, new.alias)
                     if (not field and all(r is not None and r.own == "O" for r in roots)
                             and all(self.fn.vars[a[0]].depth >= v.depth for a in new.alias)
                             and all(self.is_value_place(v.ty, a, True) for a in new.alias)
@@ -6402,7 +6423,7 @@ class FnCheck:
                             for a in new.alias:
                                 if st.vals.get(a[0]) is not None and st.vals[a[0]].own == "M":
                                     st.vals[a[0]] = AV("X")
-                        new = AV("O", (), (), new.held)
+                        new = AV("O", went, (), new.held)
                 elif (not v.mut and v.kind == "local" and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
                       and self.fn.vars[rv[1][1]].kind == "temp" and new.own == "O" and new.loans and not new.call
                       and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"

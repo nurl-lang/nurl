@@ -12,4 +12,7 @@ $ `stdlib/core/string.nu`
     ^ + ( string_len keep ) ( string_len x )
 }
 
-@ main → i { ^ - + ( f T ) ( f F ) 42 }
+@ main → i {
+    ? != + ( f T ) ( f F ) 42 { ( nurl_eprintln `probe check failed: the block gave another value than the arm it selects` ) } {}
+    ^ 0
+}

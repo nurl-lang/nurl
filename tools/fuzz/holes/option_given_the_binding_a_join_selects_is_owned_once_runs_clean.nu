@@ -31,5 +31,7 @@ $ `stdlib/core/string.nu`
 }
 
 @ main → i {
-    ^ - + + + ( over_options T ) ( over_options F ) ( over_results T ) ( over_results F ) 30
+    : i got + + + ( over_options T ) ( over_options F ) ( over_results T ) ( over_results F )
+    ? != got 30 { ( nurl_eprintln `probe check failed: a join gave another value than the arm it selects` ) } {}
+    ^ 0
 }

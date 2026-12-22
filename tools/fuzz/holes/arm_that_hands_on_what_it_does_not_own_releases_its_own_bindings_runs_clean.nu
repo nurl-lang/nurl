@@ -38,5 +38,6 @@ $ `stdlib/core/string.nu`
 @ main → i {
     : i a + + ( outer_binding T ) ( outer_field T ) ( inner_join T T )
     : i b + + ( inner_join T F ) ( cursor T ) ( cursor F )
-    ^ - + a b 40
+    ? != + a b 40 { ( nurl_eprintln `probe check failed: an arm gave another value than the one it names` ) } {}
+    ^ 0
 }
