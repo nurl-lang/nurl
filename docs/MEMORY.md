@@ -2601,10 +2601,14 @@ are dropped, moved and copied by the same rules:
   whose own returns answer per call; from any other the caller gets a
   copy.
 - **Values that cannot be copied.** A `% Drop` value with no clone (a
-  sqlite `Database`, a `Statement`) read out of a parameter is lent, and
-  so is one read out of any field — of a local, or of the value a
-  destructor is dropping: the struct still drops it, and a `% Drop` value
-  has no empty state to leave in its place. A returned
+  sqlite `Database`, a `Statement`, a struct of plain numbers with a
+  destructor of its own, such as a file descriptor), or an option or a
+  result that holds one, read out of a parameter is lent, and so is one
+  read out of any field — of a local, or of the value a destructor is
+  dropping: the struct still drops it, and a `% Drop` value has no empty
+  state to leave in its place. The payload of an option or a result that a
+  name holds whole goes with it: `: H x . o 1` or a match's `T x`, handed to
+  a `sink`, takes `o` along, which drops nothing from then on. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in.

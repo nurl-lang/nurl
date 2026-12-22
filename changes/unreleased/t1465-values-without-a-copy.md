@@ -1,0 +1,25 @@
+### Fixed
+
+- **A type of plain numbers with a destructor is a resource** (AGORA-1465).
+  A `% Drop` type whose fields are only numbers, such as a file descriptor or
+  a handle number, counted as a number: read out of a field, bound to a second
+  name or pushed to a `Vec`, one value had two owners in safe code, and its
+  destructor ran twice. Such a value now has one owner, as one that holds a
+  `String` has.
+- **The payload of an option read by position drops once** (AGORA-1465).
+  `: H x . o 1  ( eat x )`, H a `% Drop` type, left `o` with the payload it
+  had handed over: the destructor ran twice, a read after free where H holds
+  heap memory. `x` now takes `o` along, as a match's payload does.
+
+### Changed
+
+- **What has no copy is refused inside an option or a result too**
+  (AGORA-1465). A result field whose payload or error has a `% Drop`, handed
+  to a `sink`, is refused as an option field is, and so is `( eat ? c a b )`
+  over two such options: both sides released the value. Match the value and
+  hand the payload over, or move the whole struct.
+- **A result field follows the rules of an option field** (AGORA-1465). A
+  result counted as owning nothing, so a store into a copy of a struct
+  (`: ~ Q b c  : !String E v . b o  = . b o new`) was accepted where the same
+  store into a `String` or an option field is refused: `c` goes on to release
+  the value `v` took over.

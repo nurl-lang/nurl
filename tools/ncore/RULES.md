@@ -158,6 +158,7 @@ summarised by the same analysis, to a fixpoint over the program.
 | A lend handed to a holder that outlives what it borrows is copied where it can be, refused where it cannot. A `: ~` cursor re-pointed at a lend by `=` is no such holder: it borrows what it is pointed at now, and a use of it after that ended is the error | §7.6, §2.10 | `transfer`, `rvalue` |
 | A value owned on some paths and lent on others is copied on the paths that lend it, for a holder that outlives the lender | §7.6 | `transfer` (`mixed`) |
 | A borrowed value stored into an owner is copied, with the views it holds; one that cannot be copied is refused | §7.6, §2.13 | `rvalue` (`agg`), `apply_call` stores |
+| A type with a destructor of its own (`% Drop`) is a resource whatever its fields hold: one of plain numbers has an owner, and no copy unless it has a `% Clone`. An option or a result owns what its payload or its error owns | §7.6 | `Types.drops`, `Types.owns_itself`, `Types.owning` (`ir.py`) |
 | A literal around a part of a parameter is a lend of the caller's value where it is handed back as it is. Taken by anything else, it is copied there, or refused where the part has no copy | §7.6 | `rvalue` (`agg`), `lit_nocopy`, `lit_lendcopy` |
 | A `sink` parameter is the function's own: handed to a new holder, it moves there | §2.1 | `transfer` |
 | `dyn Trait x`, x a value the caller keeps (a parameter, a field read): the box is given a copy, where one can be made | §1 Methods | `apply_call` (`copied`) |

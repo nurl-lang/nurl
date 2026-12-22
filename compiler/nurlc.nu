@@ -14479,7 +14479,9 @@ unsafe @ eng_keep_fn → v {
 }
 
 // A number, or a value made of numbers only (a pointer counts as one:
-// safe code has none to follow).
+// safe code has none to follow) - with no destructor of its own: that one
+// runs once per value, so a `% Drop` type of numbers has an owner
+// (AGORA-1465).
 @ __et_scalar i t → b {
     ? < t 0 { ^ T } {}
     : i kind ( et_kind t )
@@ -14498,7 +14500,10 @@ unsafe @ eng_keep_fn → v {
     ^ r
 }
 
-@ __et_scalar_named i t → b {
+@ __et_scalar_named i t → b { ^ & ! ( et_flag t ETF_DROPS ) ( __et_all_scalar t ) }
+
+// Are the fields (or the variants' payloads) of named type `t` all numbers?
+@ __et_all_scalar i t → b {
     ? ( et_flag t ETF_ENUM ) {
         ( wv_push g_et_seen t )
         : i n ( et_at t ET_V_N )
@@ -14547,12 +14552,23 @@ unsafe @ eng_keep_fn → v {
     ^ F
 }
 
+// Is a value of named type `t` something to release whatever its fields
+// hold: a destructor of its own, which runs once per value? It drops and has
+// no copy (codegen's __nc_drop_ty), or its fields are numbers only
+// (AGORA-1465).
+@ __et_owns_itself i t → b {
+    ? ! ( et_flag t ETF_DROPS ) { ^ F } {}
+    ^ | ! ( et_flag t ETF_CLONE ) ( __et_all_scalar t )
+}
+
 // Does a value of this type own heap memory when it is an owner?
 @ __et_owning i t → b {
     ? ( et_scalar t ) { ^ F } {}
     : i kind ( et_kind t )
     ? | | | | == kind EK_STRING == kind EK_VEC == kind EK_BOX == kind EK_SLICE == kind EK_S { ^ T } {}
     ? == kind EK_OPT { ^ ( __et_owning ( et_at t ET_E1 ) ) } {}
+    // (a result whose success or error payload owns: __et_owns_handle's rule)
+    ? == kind EK_RES { ^ | ( __et_owning ( et_at t ET_E1 ) ) ( __et_owning ( et_at t ET_E2 ) ) } {}
     ? != kind EK_NAMED { ^ F } {}
     ? ! ( et_flag t ETF_DROPS ) { ^ F } {}
     ? ( et_flag t ETF_HANDLE ) { ^ T } {}
@@ -14561,7 +14577,7 @@ unsafe @ eng_keep_fn → v {
     ? >= have 0 { ^ == have 1 } {}
     : i was ( __et_low_open )
     : i d ( wv_len g_et_seen )
-    : b r ( __et_owning_named t )
+    : b r | ( __et_owns_itself t ) ( __et_owning_named t )
     ( __et_low_close t ETM_OWNING d was r )
     ^ r
 }
@@ -14621,7 +14637,7 @@ unsafe @ eng_keep_fn → v {
         ? >= have 0 { ^ == have 1 } {}
         : i was ( __et_low_open )
         : i d ( wv_len g_et_seen )
-        : b r ( __et_owns_handle_named t )
+        : b r | ( __et_owns_itself t ) ( __et_owns_handle_named t )
         ( __et_low_close t ETM_OWNS_HANDLE d was r )
         ^ r
     } {}
@@ -32783,11 +32799,16 @@ unsafe @ eng_print_types → v {
             // (…not one it writes back into the slot it was read from,
             // mem_put_back: stored as it is, nothing handed over)
             : b v & | | ( sm_has sm SM_CONSUMES k ) ( s3_keeps_value sm k ) & sinks ( sm_has sm SM_HANDKEEPS k ) ! ( sm_has sm SM_PUTBACK k )
+            // (…and not where only a result lent on some paths and made on
+            // others may hold it: the summary has one row for both, and
+            // cannot tell the argument lent back from one kept. What
+            // codegen takes over at the call is in `consumes`)
+            : b unsure & & v ! ( sm_has sm SM_CONSUMES k ) ( __sm_lends_some sm k )
             // (…and not of a parameter whose type owns nothing: handing it
             // over or not releases nothing either way, and codegen's own
             // answer stands)
             : i pty ? < k ( ef_nparams f ) ( efp_ty f k ) ET_NONE
-            ? | == pty ET_NONE ( et_owning pty ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#` key ) ? v `1` `0` ) } {}
+            ? & ! unsure | == pty ET_NONE ( et_owning pty ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#` key ) ? v `1` `0` ) } {}
         } {}
     }
 }
@@ -38810,8 +38831,13 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
 
 // Is the result lent, on every path, out of the whole argument `k` - its
 // own handle?
-@ __sm_lends_whole i sm i k → b {
-    ? | != ( sm_word sm SM_RES ) RES_LENT != 0 ( sm_word sm SM_MIXED ) { ^ F } {}
+@ __sm_lends_whole i sm i k → b { ^ & == 0 ( sm_word sm SM_MIXED ) ( __sm_lends_arg sm k ) }
+
+// …or on some, and made by the call on others?
+@ __sm_lends_some i sm i k → b { ^ & != 0 ( sm_word sm SM_MIXED ) ( __sm_lends_arg sm k ) }
+
+@ __sm_lends_arg i sm i k → b {
+    ? != ( sm_word sm SM_RES ) RES_LENT { ^ F } {}
     : ~ i e 0
     ~ < e ( sm_n sm SM_LENDS ) {
         : i t ( sm_at sm SM_LENDS e )
@@ -48572,7 +48598,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ( nurl_print `  ` ) ( nurl_print __sjl ) ( nurl_print ` = xor i1 ` ) ( nurl_print arg_join_own ) ( nurl_print `, 1\n` )
                     = av ( mem_emit_cloneif cg at av __sjl )
                     = __arg_cp T
-                } { ? ( __nc_drop_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
+                } { ? ( __nc_held_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
             } {}
             // (…and one whose arms only lend — fields, views — on every path,
             // no ownership published and no binding selected: `( eat ? c . h
@@ -48583,13 +48609,13 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // over, as `( eat p )` takes it.)
             : b __sj_lends | & & & | == arg_eff_tt TT_QUEST == arg_eff_tt TT_QUESTQUEST == 0 ( nurl_str_len arg_join_own ) == 0 ( nurl_str_len arg_join_ids ) ! ( __any_inout syms ( nurl_sym_get syms `__last_join_tails__` ) ) & == arg_eff_tt TT_LBRACE ( __blk_arg_lends syms )
             ? __sj_lends {
-                ? ( __clone_supported at syms ) { = av ( mem_emit_cloneif cg at av `1` ) = __arg_cp T } { ? ( __nc_drop_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
+                ? ( __clone_supported at syms ) { = av ( mem_emit_cloneif cg at av `1` ) = __arg_cp T } { ? ( __nc_held_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
             } {}
             // (…and one whose arms lend bindings on every path — `( eat ? c
             // u t )`, u and t owners: no ownership of its own is published,
             // and the callee released the buffer its owner still drops.)
             ? & & & | == arg_eff_tt TT_QUEST == arg_eff_tt TT_QUESTQUEST == 0 ( nurl_str_len arg_join_own ) != 0 ( nurl_str_len arg_join_ids ) ! arg_join_io {
-                ? ( __clone_supported at syms ) { = av ( mem_emit_cloneif cg at av `1` ) = __arg_cp T } { ? ( __nc_drop_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
+                ? ( __clone_supported at syms ) { = av ( mem_emit_cloneif cg at av `1` ) = __arg_cp T } { ? ( __nc_held_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
             } {}
             // (…emptying that parameter's slot on the paths that select it,
             // as `( eat p )` empties it — where no copy went instead: its
@@ -62810,6 +62836,7 @@ unsafe @ __src_has_raw_ptr s text → b {
                 ( mem_udrop_flag_set syms cg ptr f )
                 ( mem_udrop_flag_set syms cg src `0` )
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) fsrc )
+                ( __payload_cursor syms ptr ty fsrc )
                 // (…and one a store replacing that field may have handed the old
                 // value to hands it on: its flag says which. Read as a plain
                 // view, `: String w v  ^ w` copied the value and dropped none.)
@@ -63263,6 +63290,7 @@ unsafe @ __src_has_raw_ptr s text → b {
         { ( __sb syms ptr `local` ) }
         // Read through a pointer (`: item . p k`): an element of a buffer.
         { ( __sb syms ptr ? & == rhs_tt TT_DOT == 0 ( nurl_str_len rfp ) `elem` `1` ) }
+        ? & == rhs_tt TT_DOT != 0 ( nurl_str_len rfp ) { ( __payload_cursor syms ptr ty ( nurl_sym_get syms `__last_field_read__` ) ) } {}
         // Whose field it is, for a consumer that takes it over.
         ? & == rhs_tt TT_DOT != 0 ( nurl_str_len rfp )
         { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) ( nurl_sym_get syms `__last_field_read__` ) )
@@ -63421,6 +63449,20 @@ unsafe @ __src_has_raw_ptr s text → b {
     ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, i8* ` ) ( nurl_print cown ) ( nurl_print `, 1\n` )
     ( __clo_tmp_set ( nurl_str_cat3 cval ` ` cown ) )
     ^ cval
+}
+
+// The binding `ptr` (type `ty`) reads a payload that cannot be copied out of an
+// option or a result a name of this function holds whole (`: H x . o 1`, `rec`
+// the read's record): a cursor over `o`, as a match's payload is. Such a
+// payload leaves no empty state in its place, so whoever takes it over takes
+// `o` with it (AGORA-1465). An `inout` parameter's is the caller's: only lent.
+@ __payload_cursor i syms s ptr s ty s rec → v {
+    ? ! ( __nc_drop_ty ty ) { ^ } {}
+    : s o ( str_first_word rec )
+    : s of ( str_skip_word rec )
+    ? | | == 0 ( nurl_str_starts of `{i1,` ) >= ( nurl_str_find ( str_first_word ( str_skip_word of ) ) `,` ) 0 ( __is_inout_ptr syms o ) { ^ } {}
+    ( mem_udrop_link_alias syms ptr o )
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ostcur` ) `1` )
 }
 
 // `. r 1` of an option or a result (`ot`) whose payload `ft` owns something:
