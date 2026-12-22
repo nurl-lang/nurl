@@ -33,8 +33,8 @@
   Programs of these forms that were refused for a borrow the compiler could not
   explain now compile too. `tools/fuzz/lend_forms.py` builds 17,835 ways to
   borrow a value and take it on, and CI holds each of them clean under the
-  sanitizers or refused, 118 forms of the known issue below excepted; before
-  this change 5,505 of them were neither.
+  sanitizers or refused, 121 forms of the known issue below excepted; before
+  this change 7,415 of them were neither.
   One form is newly refused: an option lent by a call given a call's lend, `??
   ( wrap ( vec_at v 0 ) ) { T o → … }`, handed to a `sink` by its name, as a
   value of any other type was. Hand it `( mem_dup o )`.

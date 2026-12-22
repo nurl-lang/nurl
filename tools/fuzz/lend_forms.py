@@ -12,9 +12,10 @@ of the value; this builds each combination, in safe code only, and holds it
 to one of two verdicts:
 
   refused  the compiler reports it, and lend_forms.refused lists it;
-  clean    it runs with nothing to report under ASan, LSan and UBSan, what it
-           took on holds what it was given, and every owner it was lent by
-           still holds its own.
+  clean    it runs to its end with nothing to report under ASan, LSan and
+           UBSan, what it took on is the very value it was given (each value
+           made has a number of its own), and the caller's two owners still
+           hold theirs - or a slot whose value was taken out is empty.
 
 One function a combination, all of one kind and source in one program, so the
 whole table is a few hundred small programs.
@@ -22,7 +23,7 @@ whole table is a few hundred small programs.
 usage: lend_forms.py [--only REGEX] [--jobs N] [--keep DIR] [--write-refused]
   --only REGEX      only the forms `kind.source.target` it matches
   --keep DIR        leave the programs and their reports in DIR
-  --write-refused   rewrite lend_forms.refused from this run
+  --write-refused   rewrite lend_forms.refused from this run (of all the forms)
 environment: NURLC (default build/nurlc), CLANG (default clang)
 exit status: the number of forms that fail, at most 255
 """
@@ -41,16 +42,17 @@ NURLC = os.environ.get("NURLC", os.path.join(ROOT, "build", "nurlc"))
 CLANG = os.environ.get("CLANG", "clang")
 REFUSED = os.path.join(HERE, "lend_forms.refused")
 
-# kind: the type, a value of it, an empty one, the length of `x`.
+# kind: the type, a value of it, an empty one, the number of `x` (an empty
+# one's is 0).
 KINDS = {
-    "str": ("String", "( txt )", "( string_new )", "^ ( string_len x )"),
+    "str": ("String", "( txt )", "( string_new )", "^ ( numof x )"),
     "enu": ("Tr", "@ Tr { Node ( txt ) }", "@ Tr { Leaf 0 }",
-            "?? x { Leaf n → { ^ n } Node t → { ^ ( string_len t ) } Row a → { ^ ( vec_len [Tr] a ) } }"),
-    "stc": ("R", "@ R { 1 ( txt ) }", "@ R { 0 ( string_new ) }", "^ ( string_len . x s )"),
+            "?? x { Leaf n → { ^ n } Node t → { ^ ( numof t ) } Row a → { ^ ( vec_len [Tr] a ) } }"),
+    "stc": ("R", "@ R { 1 ( txt ) }", "@ R { 0 ( string_new ) }", "^ ( numof . x s )"),
     "vec": ("( Vec String )", "( mkvs )", "( vec_new [String] )",
-            "? == ( vec_len [String] x ) 0 { ^ 0 } { ^ ( string_len ( vec_at [String] x 0 ) ) }"),
+            "? == ( vec_len [String] x ) 0 { ^ 0 } { ^ ( numof ( vec_at [String] x 0 ) ) }"),
     "opt": ("?String", "@ ?String { T ( txt ) }", "@ ?String { F }",
-            "?? x { T t → { ^ ( string_len t ) } F → { ^ 0 } }"),
+            "?? x { T t → { ^ ( numof t ) } F → { ^ 0 } }"),
 }
 
 PRELUDE = """$ `stdlib/core/vec.nu`
@@ -58,7 +60,16 @@ $ `stdlib/core/string.nu`
 
 : | Tr { Leaf i Node String Row ( Vec Tr ) }
 : R { i n String s }
-@ txt → String { ^ ( string_from `a text long enough for a block of its own` ) }
+: ~ i g_made 0
+: ~ i g_last 0
+: ~ i g_sum 0
+@ txt → String {
+    = g_made + g_made 1
+    : String t ( string_from `a text long enough for a block of its own ` )
+    ( string_push_int t g_made )
+    ^ t
+}
+@ numof String t → i { ^ ? < ( string_len t ) 43 0 ( nurl_str_to_int ( nurl_str_slice ( string_data t ) 42 - ( string_len t ) 42 ) ) }
 @ mkvs → ( Vec String ) { : ( Vec String ) a ( vec_new [String] ) ( vec_push [String] a ( txt ) ) ^ a }
 : PV { i n V f }
 : QV { i n ( Vec V ) v }
@@ -66,8 +77,9 @@ $ `stdlib/core/string.nu`
 : RV { i n PV p EV e ?V o }
 @ mk → V { ^ MK }
 @ nw → V { ^ NW }
-@ lenof V x → i { LEN }
-@ ate sink V x → i { ^ ( lenof x ) }
+@ num V x → i { LEN }
+@ saw V x → v { = g_last ( num x ) = g_sum + g_sum g_last }
+@ ate sink V x → i { ^ ( num x ) }
 @ mkv → ( Vec V ) { : ( Vec V ) a ( vec_new [V] ) ( vec_push [V] a ( mk ) ) ^ a }
 @ mkvv → ( Vec ( Vec V ) ) { : ( Vec ( Vec V ) ) a ( vec_new [( Vec V )] ) ( vec_push [( Vec V )] a ( mkv ) ) ^ a }
 @ mkvp → ( Vec PV ) { : ( Vec PV ) a ( vec_new [PV] ) ( vec_push [PV] a ( mkp ) ) ^ a }
@@ -201,29 +213,32 @@ SOURCES = {
 }
 
 # target: what `gg` or `go` returns, and its body. `[[ … X … ]]` goes where the
-# source has `@@ x`, with the lent `x` for X. NEW: `oo` starts empty; the others
-# that name it start it with a value of its own, kept where k is 0.
+# source has `@@ x`, with the lent `x` for X; the statement that takes it on is
+# told of it first, `( saw X )`. NEW: `oo` starts empty; the others that name it
+# start it with a value of its own, kept where k is 0. What `go` returns is the
+# number of the value it ends with, or the sum of those it gave to `ate`.
 NEW = ": ~ V oo ( nw ) "
-OWN = ": ~ V oo ( mk ) "
+OWN = ": ~ V oo ( mk ) ( saw oo ) "
+TAKES = re.compile(r"= oo X|= \. r f X|= n \+ n \( ate X|: ~? ?V zz X|\^ X|\^ @ \S+ { \w+ X")
 TARGETS = {
     # stored in a binding that outlives the owner
-    "arm": ("i", NEW + "? > k 0 { [[ = oo X ]] } {} ^ ( lenof oo )"),
-    "loopa": ("i", NEW + ": ~ i n 0 ~ < n 2 { [[ = oo X ]] = n + n 1 } ^ ( lenof oo )"),
-    "flat": ("i", NEW + "[[ = oo X ]] ^ ( lenof oo )"),
+    "arm": ("i", NEW + "? > k 0 { [[ = oo X ]] } {} ^ ( num oo )"),
+    "loopa": ("i", NEW + ": ~ i n 0 ~ < n 2 { [[ = oo X ]] = n + n 1 } ^ ( num oo )"),
+    "flat": ("i", NEW + "[[ = oo X ]] ^ ( num oo )"),
     "ret": ("V", NEW + "[[ = oo X ]] ^ oo"),
     "retblk": ("V", NEW + "{ [[ = oo X ]] } ^ oo"),
     "eat": ("i", NEW + "{ [[ = oo X ]] } ^ ( ate oo )"),
     "eatflat": ("i", NEW + "[[ = oo X ]] ^ ( ate oo )"),
-    "push": ("i", NEW + ": ( Vec V ) z ( vec_new [V] ) { [[ = oo X ( vec_push [V] z oo ) ]] } ^ ( lenof ( vec_at [V] z 0 ) )"),
+    "push": ("i", NEW + ": ( Vec V ) z ( vec_new [V] ) { [[ = oo X ( vec_push [V] z oo ) ]] } ^ ( num ( vec_at [V] z - ( vec_len [V] z ) 1 ) )"),
     "inout": ("io", "[[ = oo X ]]"),
-    "cap": ("i", NEW + ": ( @ v ) f \\ → v { [[ = oo X ]] } ( f ) ^ ( lenof oo )"),
-    "fset": ("i", ": ~ PV r @ PV { 1 ( nw ) } { [[ = . r f X ]] } ^ ( lenof . r f )"),
+    "cap": ("i", NEW + ": ( @ v ) f \\ → v { [[ = oo X ]] } ( f ) ^ ( num oo )"),
+    "fset": ("i", ": ~ PV r @ PV { 1 ( nw ) } { [[ = . r f X ]] } ^ ( num . r f )"),
     # given another name, and moved on
     "leat": ("i", ": ~ i n 0 [[ : V zz X = n + n ( ate zz ) ]] ^ n"),
     "lleat": ("i", ": ~ i n 0 [[ : V zz X : V yy zz = n + n ( ate yy ) ]] ^ n"),
     "mleat": ("i", ": ~ i n 0 [[ : ~ V zz X = n + n ( ate zz ) ]] ^ n"),
     "deat": ("i", ": ~ i n 0 [[ = n + n ( ate X ) ]] ^ n"),
-    "lpush": ("i", ": ( Vec V ) z ( vec_new [V] ) [[ : V zz X ( vec_push [V] z zz ) ]] ^ ( lenof ( vec_at [V] z 0 ) )"),
+    "lpush": ("i", ": ( Vec V ) z ( vec_new [V] ) [[ : V zz X ( vec_push [V] z zz ) ]] ^ ( num ( vec_at [V] z - ( vec_len [V] z ) 1 ) )"),
     # handed back
     "lret": ("V", "[[ : V zz X ^ zz ]] ^ ( nw )"),
     "mlret": ("V", "[[ : ~ V zz X ^ zz ]] ^ ( nw )"),
@@ -232,26 +247,26 @@ TARGETS = {
     "olit": ("?V", "[[ ^ @ ?V { T X } ]] ^ @ ?V { F }"),
     "elit": ("EV", "[[ ^ @ EV { One X } ]] ^ @ EV { None }"),
     # stored in a binding that has a value of its own on the other path
-    "mread": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} ^ ( lenof oo )"),
+    "mread": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} ^ ( num oo )"),
     "mret": ("V", OWN + "? > k 0 { [[ = oo X ]] } {} ^ oo"),
     "meat": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} ^ ( ate oo )"),
-    "mpush": ("i", ": ( Vec V ) z ( vec_new [V] ) " + OWN + "? > k 0 { [[ = oo X ]] } {} ( vec_push [V] z oo ) ^ ( lenof ( vec_at [V] z 0 ) )"),
+    "mpush": ("i", ": ( Vec V ) z ( vec_new [V] ) " + OWN + "? > k 0 { [[ = oo X ]] } {} ( vec_push [V] z oo ) ^ ( num ( vec_at [V] z 0 ) )"),
     "mlit": ("PV", OWN + "? > k 0 { [[ = oo X ]] } {} ^ @ PV { 1 oo }"),
     "molit": ("?V", OWN + "? > k 0 { [[ = oo X ]] } {} ^ @ ?V { T oo }"),
-    "mre": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} = oo ( mk ) ^ ( lenof oo )"),
-    "mfs": ("i", ": ~ PV r ( mkp ) " + OWN + "? > k 0 { [[ = oo X ]] } {} = . r f oo ^ ( lenof . r f )"),
-    "mcap": ("i", OWN + ": ( @ v ) f \\ → v { ? > k 0 { [[ = oo X ]] } {} } ( f ) ( f ) ^ ( lenof oo )"),
+    "mre": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} = oo ( mk ) ( saw oo ) ^ ( num oo )"),
+    "mfs": ("i", ": ~ PV r ( mkp ) " + OWN + "? > k 0 { [[ = oo X ]] } {} = . r f oo ^ ( num . r f )"),
+    "mcap": ("i", OWN + ": ( @ v ) f \\ → v { ? > k 0 { [[ = oo X ]] } {} } ( f ) ( f ) ^ ( num oo )"),
     "mflr": ("V", OWN + "[[ ? > k 0 { = oo X } {} ]] ^ oo"),
     "mfle": ("i", OWN + "[[ ? > k 0 { = oo X } {} ]] ^ ( ate oo )"),
     "mflp": ("PV", OWN + "[[ ? > k 0 { = oo X } {} ]] ^ @ PV { 1 oo }"),
-    "mloop": ("i", OWN + ": ~ i n 0 ~ < n 3 { ? == n k { [[ = oo X ]] } { ? == n 2 { = oo ( mk ) } {} } = n + n 1 } ^ ( ate oo )"),
-    "mloopr": ("V", OWN + ": ~ i n 0 ~ < n 3 { ? == n k { [[ = oo X ]] } { ? == n 2 { = oo ( mk ) } {} } = n + n 1 } ^ oo"),
+    "mloop": ("i", OWN + ": ~ i n 0 ~ < n 3 { ? == n k { [[ = oo X ]] } { ? == n 2 { = oo ( mk ) ( saw oo ) } {} } = n + n 1 } ^ ( ate oo )"),
+    "mloopr": ("V", OWN + ": ~ i n 0 ~ < n 3 { ? == n k { [[ = oo X ]] } { ? == n 2 { = oo ( mk ) ( saw oo ) } {} } = n + n 1 } ^ oo"),
     "mq": ("V", OWN + "? > k 0 { [[ = oo X ]] } {} : V z oo ^ z"),
     "mqe": ("i", OWN + "? > k 0 { [[ = oo X ]] } {} : V z oo ^ ( ate z )"),
     "mio": ("io", "? > k 0 { [[ = oo X ]] } {}"),
 }
 # (A `vec_get` payload given to a `sink` by its own name is taken out of its
-# slot, which is left empty: `pv` is read, not checked.)
+# slot, which is left empty.)
 TAKEN = {(s, "deat") for s in ("parget", "parpat", "hpar")}
 # (Two uses in a row that each end in a return, or in a function's end.)
 SKIP = {("pl12", t) for t in ("lret", "mlret", "dret", "lit", "olit", "elit")}
@@ -261,11 +276,11 @@ SKIP |= {(s, t) for s in SOURCES if s.startswith("self") for t in TARGETS if OWN
 PARAMS = "i k ( Vec V ) pv V h"
 ARGS = "k pv h"
 READ = {
-    "V": ": V r ( gg_# %s ) ^ ( lenof r )" % ARGS,
-    "io": ": ~ V r ( mk ) ( gg_# %s r ) ^ ( lenof r )" % ARGS,
-    "PV": ": PV r ( gg_# %s ) ^ ( lenof . r f )" % ARGS,
-    "?V": "?? ( gg_# %s ) { T r → { ^ ( lenof r ) } F → { ^ 0 } }" % ARGS,
-    "EV": "?? ( gg_# %s ) { None → { ^ 0 } One r → { ^ ( lenof r ) } Two a b → { ^ 0 } }" % ARGS,
+    "V": ": V r ( gg_# %s ) ^ ( num r )" % ARGS,
+    "io": ": ~ V r ( mk ) ( saw r ) ( gg_# %s r ) ^ ( num r )" % ARGS,
+    "PV": ": PV r ( gg_# %s ) ^ ( num . r f )" % ARGS,
+    "?V": "?? ( gg_# %s ) { T r → { ^ ( num r ) } F → { ^ 0 } }" % ARGS,
+    "EV": "?? ( gg_# %s ) { None → { ^ 0 } One r → { ^ ( num r ) } Two a b → { ^ 0 } }" % ARGS,
 }
 
 
@@ -278,10 +293,12 @@ def of_kind(text, kind):
 def functions(source, target):
     """The functions of one form, named for its target: `go_T`, maybe `gg_T`."""
     ret, body = TARGETS[target]
-    use = re.search(r"\[\[ (.*) \]\]", body).group(1)
+    marked = re.search(r"\[\[ (.*) \]\]", body).group(1)
+    use, n = TAKES.subn(lambda m: "( saw X ) " + m.group(0), marked, count=1)
+    assert n == 1, target
     lent = r"@@ (\. \. \( [^()]* \) \w+ \w+|\. \( [^()]* \) \w+|\. \w+ \w+|\w+)"
     taken = re.sub(lent, lambda m: re.sub(r"\bX\b", lambda _: m.group(1), use), SOURCES[source])
-    body = body.replace("[[ " + use + " ]]", taken)
+    body = body.replace("[[ " + marked + " ]]", taken)
     if ret == "i":
         return "@ go_# %s → i { %s }\n" % (PARAMS, body)
     head = "@ gg_# %s%s → %s { %s }\n" % (
@@ -290,37 +307,40 @@ def functions(source, target):
 
 
 def runner(source, target):
-    """Calls the form. What it took on, and what lent it, must hold the text.
+    """Calls the form. What it took on, and what lent it, must be what it was.
     (With k 0, only one whose binding starts with a value has one then.)"""
     paths = [1, 0, 1] if OWN in TARGETS[target][1] or target == "mio" else [1]
-    out = ["@ run_# → v { : V hh ( mk ) : ( Vec V ) pv ( mkv )"]
+    out = ["@ run_# → v { : V hh ( mk ) : ( Vec V ) pv ( mkv ) : i nh ( num hh ) : i np ( num ( vec_at [V] pv 0 ) )"]
     for k in paths:
-        out.append("( want `#` ( go_# %d pv hh ) )" % k)
-    pv = "( want `# pv` ( lenof ( vec_at [V] pv 0 ) ) )"
-    if (source, target) in TAKEN:
-        pv = "( nurl_eprintln_int ( lenof ( vec_at [V] pv 0 ) ) )"
-    out.append(pv + " ( want `# h` ( lenof hh ) ) }")
+        out.append("= g_sum 0 = g_last 0 ( want `#` ( go_# %d pv hh ) )" % k)
+    left = "0" if (source, target) in TAKEN else "np"
+    out.append("( still `# pv` ( num ( vec_at [V] pv 0 ) ) %s ) ( still `# h` ( num hh ) nh ) }" % left)
     return " ".join(out) + "\n"
 
 
-WANT = "@ want s what i n → v { ? < n 41 { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprintln ` lost its value` ) } {} }\n"
+WANT = """@ still s what i n i was → v {
+    ? != n was { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprint ` is not the value it was: ` ) ( nurl_eprint_int n ) ( nurl_eprint ` for ` ) ( nurl_eprintln_int was ) } {}
+}
+@ want s what i n → v { ( still what n ? == n g_sum g_sum g_last ) ? == n 0 { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprintln ` lost its value` ) } {} }
+"""
 FINDING = re.compile(r"(?:Address|UndefinedBehavior)Sanitizer:? ?([\w-]+)|runtime error: (.{0,70})|(lend_forms: .*)")
-ENDED = "ended"
+AGAIN = "again"
 NAMED = re.compile(r"\b(?:run|go|gg)_(\w+)")
 
 
 def check(kind, source, targets, out):
     """The verdict of each target: `clean`, `refused …` or what went wrong.
-    A run that a fault ends goes on in a program without the one it was in."""
+    A run that does not reach its end says nothing of the leaks of any form: the
+    others are run again without the one it stopped in."""
     verdict, todo = {}, list(targets)
     while todo:
         got = run_program(kind, source, todo, out)
-        ended = [t for t in todo if got.get(t) == ENDED]
-        verdict.update((t, v) for t, v in got.items() if v != ENDED)
-        if len(ended) == len(todo):
-            verdict.update((t, "NO VERDICT, the run ended before it") for t in ended)
+        again = [t for t in todo if got.get(t) == AGAIN]
+        verdict.update((t, v) for t, v in got.items() if v != AGAIN)
+        if len(again) == len(todo):
+            verdict.update((t, "NO VERDICT, the run did not reach its end") for t in again)
             break
-        todo = ended
+        todo = again
     return verdict
 
 
@@ -336,7 +356,7 @@ def run_program(kind, source, targets, out):
             for i in range(part.count("\n")):
                 owner[line + i] = t
             text += part
-        text += "@ main → i {\n" + "".join("    ( nurl_eprintln `== %s` ) ( run_%s )\n" % (t, t) for t in todo) + "    ^ 0\n}\n"
+        text += "@ main → i {\n" + "".join("    ( nurl_eprintln `== %s` ) ( run_%s )\n" % (t, t) for t in todo) + "    ( nurl_eprintln `== all` )\n    ^ 0\n}\n"
         with open(base + ".nu", "w") as f:
             f.write(text)
         with open(base + ".ll", "w") as f:
@@ -372,14 +392,25 @@ def run_program(kind, source, targets, out):
         f.write(r.stderr)
     os.unlink(base + ".x")
     run, _, leaks = r.stderr.partition("LeakSanitizer")
-    now = None
+    now, found = None, {}
     for line in run.split("\n"):
-        if line.startswith("== ") and line[3:] in todo:
+        if line == "== all":
+            now = "all"
+        elif line.startswith("== ") and line[3:] in todo:
             now = line[3:]
-            verdict[now] = "clean"
         m = FINDING.search(line)
-        if m and now and "SUMMARY" not in line and verdict[now] == "clean":
-            verdict[now] = m.group(1) or m.group(2) or m.group(3)
+        if m and now and "SUMMARY" not in line:
+            found.setdefault(now, m.group(1) or m.group(2) or m.group(3))
+    if now != "all":
+        # (No verdict for the rest but a finding: LSan reports at the end.)
+        last = [l for l in run.split("\n") if l.strip()][-1:]
+        verdict.update((t, found.get(t, AGAIN)) for t in todo)
+        if now:
+            verdict[now] = found.get(now, "stopped before its end, exit status %d: %s" % (r.returncode, " ".join(last)[:120]))
+        return verdict
+    verdict.update((t, found.get(t, "clean")) for t in todo)
+    if "all" in found:
+        verdict["?"] = found["all"]
     for block in re.split(r"\n(?=(?:Direct|Indirect) leak)", leaks):
         if "leak of" not in block:
             continue
@@ -387,8 +418,6 @@ def run_program(kind, source, targets, out):
         t = m.group(1) if m else None
         if t is None or verdict.get(t, "clean") == "clean":
             verdict[t or "?"] = "leak"
-    for t in todo:
-        verdict.setdefault(t, ENDED)
     return verdict
 
 
@@ -400,6 +429,8 @@ def main():
     ap.add_argument("--keep")
     ap.add_argument("--write-refused", action="store_true")
     a = ap.parse_args()
+    if a.write_refused and a.only:
+        ap.error("--write-refused writes the whole list: not with --only")
     groups = collections.defaultdict(list)
     for k in KINDS:
         for s in SOURCES:
@@ -438,8 +469,11 @@ def main():
             if (k, f) in known:
                 wrong = "clean now: take it out of the open ones of %s in lend_forms.refused" % known[k, f]
         else:
-            wrong = "" if (k, f) in known else v
-            kind = "open" if (k, f) in known else "FAIL"
+            # (An open form is one with a known fault, not one that did not
+            # build or run.)
+            waived = (k, f) in known and not v.startswith(("NO VERDICT", "stopped"))
+            wrong = "" if waived else v
+            kind = "open" if waived else "FAIL"
         count[kind] += 1
         if wrong:
             bad += 1

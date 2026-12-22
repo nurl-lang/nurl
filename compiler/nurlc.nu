@@ -7689,8 +7689,10 @@ unsafe @ __arg_param_lend_root i syms → s {
 // The binding a value given by name (`x`), or as a field of one (`. x f`), is
 // read out of, when that binding has no owner slot of its own; `` otherwise.
 @ __lend_src i syms i rhs_tt s rhs_val → s {
-    : s r ? ( is_ident_tok rhs_tt ) ( nurl_str_cat rhs_val `` ) ? == rhs_tt TT_DOT ( __path_root_name ( nurl_sym_get syms `__last_member_root__` ) ) ``
-    ^ ? | == 0 ( nurl_str_len r ) != 0 ( nurl_str_len ( mem_udrop_ptr_of syms r ) ) ( nurl_str_cat `` `` ) r
+    ? & ! ( is_ident_tok rhs_tt ) != rhs_tt TT_DOT { ^ ( nurl_str_cat `` `` ) } {}
+    : s r ( __path_root_name ? == rhs_tt TT_DOT ( nurl_sym_get syms `__last_member_root__` ) rhs_val )
+    ? != 0 ( nurl_str_len ( mem_udrop_ptr_of syms r ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ r
 }
 
 // Does one of the lines `z` name anything but parameters this function only
@@ -126883,8 +126885,10 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 
 // The parts of a value of type `ty` that say what it is, as `<path>|<type>;`
 // each: every byte of it but those that only pad it (`{ i1, %String }` has
-// seven, and what a store leaves in them is not defined). `g_vp_narrow`: one
-// of them is no eight bytes wide, so there may be padding at all.
+// seven, and what a store leaves in them is not defined). A struct with no
+// fields has no bytes and is no part: a size of zero ends the table.
+// `g_vp_narrow`: one of them is no eight bytes wide, so there may be padding at
+// all.
 : ~ i g_vp_narrow 0
 
 @ __value_parts s ty s path → s {
@@ -126894,6 +126898,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : i n ? wrap ( agg_field_count g_root_syms ll )
     ? | | == 0 ( nurl_str_len sn ) != 0 ( nurl_sym_len2 g_root_syms sn `__variants` ) ( seq sn `String` ) 0 ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sn `__field_count` ) )
     ? == 0 n {
+        ? & != 0 ( nurl_str_len sn ) ( seq ( nurl_sym_get2 g_root_syms sn `__field_count` ) `0` ) { ^ ( nurl_str_cat `` `` ) } {}
         ? | | | != 0 ( nurl_str_starts ll `i` ) ( seq ll `float` ) != 0 ( nurl_str_starts ll `<` ) != 0 ( nurl_str_starts ll `[` ) { ? & ! ( is_ptr_ty ll ) ! ( seq ll `i64` ) { = g_vp_narrow 1 } {} } {}
         ^ ( nurl_str_cat4 path `|` ll `;` )
     } {}

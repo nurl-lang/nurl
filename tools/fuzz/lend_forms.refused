@@ -8,6 +8,7 @@ open hbase.mflp str enu stc vec opt : AGORA-1473
 open hbase.mlit str enu stc vec opt : AGORA-1473
 open hbase.mpush str enu stc vec opt : AGORA-1473
 open hbase.push str enu stc vec opt : AGORA-1473
+open hbor.elit enu stc opt : AGORA-1473
 open hbor.lpush str enu stc vec opt : AGORA-1473
 open hbor.mflp str enu stc vec opt : AGORA-1473
 open hbor.mlit str enu stc vec opt : AGORA-1473

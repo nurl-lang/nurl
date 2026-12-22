@@ -13,7 +13,8 @@
 #  compiles one the reference graph did not find: a hook's callees.
 #
 #  POSITIVE half: a program that does copy one still gets the hook, and
-#  its copy is its own.
+#  the module defines it. (That the enum's copy is what the hook makes is
+#  enum_payload_copied_by_its_hook.nu.)
 #
 #  Exit 0 iff every assertion holds.
 # ============================================================
