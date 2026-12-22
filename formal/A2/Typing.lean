@@ -4272,31 +4272,73 @@ def thruOK (fn : Fn) : Prop :=
   (∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru) ∧
   ∀ jk ∈ fn.lends ++ fn.rholds, jk.1 ∉ fn.thru
 
-/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
-    argument at each `thru` parameter of the callee. Stage 3 takes an owner
-    (or an `inout` binding) that may undergo `.drop`, not lent out, unarmed,
-    no destructor's view of it, no live binding a `.drop` of it ends (what
-    depends on it by name, or on its handle alone, stays: the caller ends the
-    rest first, by weakening, as nurlc ends them), on which no argument
-    depends, and which no other argument is: the callee changes its tree in
-    place, up to `.drop`, through the parameter's region, which the call
-    substitutes by the argument itself (`callS`'s `σ`). What the call does
-    to the other arguments, and what the closures handed to it change by
-    name, end it not (`callPost`'s kills). -/
+/-- AGORA-1316 (stage 4a): the binding whose tree a `thru` argument hands
+    the callee: the argument itself, or, for a borrow of the whole of a
+    binding (`⟨r, .self⟩` its only dependency in memory), that binding. -/
+def argRootOf (Γ : Ctx) (a : Var) : Var :=
+  if (argE Γ a).mode = .bor then
+    match memDeps (argE Γ a).path with
+    | [⟨r, .self⟩] => r
+    | _ => a
+  else a
+
+/-- An argument that is no borrow is its own root. -/
+theorem argRootOf_of_ne {Γ : Ctx} {a : Var} (h : (argE Γ a).mode ≠ .bor) : argRootOf Γ a = a := by
+  unfold argRootOf; rw [if_neg h]
+
+/-- A borrow reaching one binding by `.self` alone has it as its root. -/
+theorem argRootOf_eq_of {Γ : Ctx} {a r : Var} (hb : (argE Γ a).mode = .bor)
+    (hm : memDeps (argE Γ a).path = [⟨r, .self⟩]) : argRootOf Γ a = r := by
+  unfold argRootOf; rw [if_pos hb, hm]
+
+/-- A borrow's root is what it reaches by `.self`, its one dependency in
+    memory, or itself. -/
+theorem argRootOf_cases (Γ : Ctx) (a : Var) :
+    argRootOf Γ a = a ∨ ((argE Γ a).mode = .bor ∧ memDeps (argE Γ a).path = [⟨argRootOf Γ a, .self⟩]) := by
+  unfold argRootOf
+  by_cases hb : (argE Γ a).mode = .bor
+  · rw [if_pos hb]
+    split
+    · rename_i r h; exact Or.inr ⟨hb, by rw [h]⟩
+    · exact Or.inl rfl
+  · rw [if_neg hb]; exact Or.inl rfl
+
+/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stages 3 and 4a): what a call asks
+    of the argument at each `thru` parameter of the callee, and of its root
+    `r` (`argRootOf`): the argument itself, or the binding a borrow of the
+    whole of it reaches. The root is an owner (or an `inout` binding) that
+    may undergo `.drop`, not lent out, unarmed, no destructor's view of it,
+    no live binding a `.drop` of it ends (what depends on it by name, or on
+    its handle alone, stays: the caller ends the rest first, by weakening, as
+    nurlc ends them), on which no other argument depends, and which no other
+    argument is: the callee changes its tree in place, up to `.drop`, through
+    the parameter's region, which the call substitutes by the root
+    (`callS`'s `σ`). What the call does to the other arguments, and what the
+    closures handed to it change by name, end it not (`callPost`'s kills).
+    A borrowed argument is of its root's type; the slot the callee gets
+    holds it, an `href` to the root's node (`lendSlot`). -/
 def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
-  ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
-    args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
+  ∀ p ∈ fn.thruOn, ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
+    argRootOf Γ (args.getD p 0) ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (argRootOf Γ (args.getD p 0)) ∧
     -- (no live binding is hit by a `.drop` of it: what depends on it by
-    -- name, or on its handle alone, stays; no argument depends on it at all)
-    (∀ v E, Γ v = some E → E.live = true → hits .drop false (args.getD p 0) E = false) ∧
-    (∀ j < args.length, ∀ Eb, Γ (args.getD j 0) = some Eb → args.getD p 0 ∉ roots Eb.vdeps) ∧
-    (∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0) ∧
+    -- name, or on its handle alone, stays; no other argument depends on it)
+    (∀ v E, Γ v = some E → E.live = true → hits .drop false (argRootOf Γ (args.getD p 0)) E = false) ∧
+    (∀ j < args.length, j ≠ p → ∀ Eb, Γ (args.getD j 0) = some Eb →
+      argRootOf Γ (args.getD p 0) ∉ roots Eb.vdeps) ∧
+    (∀ j < args.length, j ≠ p → args.getD j 0 ≠ argRootOf Γ (args.getD p 0) ∧
+      args.getD j 0 ≠ args.getD p 0) ∧
     -- (what the call does to the other arguments, and what the closures
     -- handed to it change, ends it not: `callPost`'s kills hit it not)
     (∀ i (hi : i < fn.params.length),
       (fn.params[i].1 = .sink → hits .replace false (args.getD i 0) Ea = false) ∧
       ∀ b, fn.params[i].1 = .inout b → hits b fn.params[i].2.elem.holdsView (args.getD i 0) Ea = false) ∧
-    ∀ d ∈ mutNames Γ args, hits d.kind.bound false d.root Ea = false
+    (∀ d ∈ mutNames Γ args, hits d.kind.bound false d.root Ea = false) ∧
+    -- (stage 4a) the argument: the root itself, or a live borrow of the
+    -- whole of it, of its type, depending on it by its path alone
+    argRootOf Γ (args.getD p 0) ∉ roots (argE Γ (args.getD p 0)).held ∧
+    (∀ d ∈ (argE Γ (args.getD p 0)).path, d.root = argRootOf Γ (args.getD p 0) → d.kind = .self) ∧
+    (argRootOf Γ (args.getD p 0) = args.getD p 0 ∨
+      ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧ Eb.ty = Ea.ty)
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
@@ -4306,10 +4348,14 @@ theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h 
     call into through-changing code (where the call changes roots through
     `thru` regions, the lift places no inner call of a `ThruFn`,
     `RSetup.ThruOrReady`), keeping no view of an argument it takes
-    (`keeps`: stage 3 sets up no kept view beside a `thru` region), and each
-    argument at a `thru` parameter fit (`ThruArgsOK`). -/
+    (`keeps`: stage 3 sets up no kept view beside a `thru` region), changing
+    something through a borrow (`hasThru`: a `thru` callee is through-changing,
+    `ThruFn`, so the lift of a call into it adds no memory to a borrowed
+    argument, stage 4a), and each argument at a `thru` parameter fit
+    (`ThruArgsOK`). -/
 def ThruCallOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
-  (fn.thruOn ≠ [] → thruOK fn ∧ (∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ fn.keeps = []) ∧
+  (fn.thruOn ≠ [] → thruOK fn ∧ (∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ fn.keeps = [] ∧
+    fn.body.hasThru = true) ∧
     ThruArgsOK Γ F fn args
 
 /-- A callee with no `thru` parameter asks nothing more. -/
