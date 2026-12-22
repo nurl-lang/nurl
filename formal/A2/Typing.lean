@@ -4331,10 +4331,9 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
     -- inside its elements, `CallThruOK`)
     (ThruFn P f → (∀ r ∈ callR Γ args, ∃ E, Γ r = some E ∧ E.mode = .region) ∨
       CallThruOK P Γ F fn args) ∧
-    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a call of a function with a
-    -- `thru` parameter is typed by a later stage (`ThruArgsOK` is what it
-    -- will ask of the arguments)
-    fn.thruOn = []
+    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a callee with `thru`
+    -- parameters, and the owners handed to them
+    ThruCallOK P Γ F fn args
 
 /-- AGORA-937: a call whose arguments hold no views meets `CallT`'s `ThruFn`
     premise, as before regions. -/
