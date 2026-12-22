@@ -2,6 +2,29 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.43.2] — 2026-12-22
+
+Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.
+
+### Fixed
+
+- **qwen4exp's per-layer embedding rows come off the disk side by side**
+  (AGORA-1438). A token picks 16 hashed 136-byte rows of a 21 GB host
+  table. A prompt's were asked for ahead by a thread of its own, but where
+  the reader got to a row first, or the page cache had let it go again, it
+  was a page fault in the reading thread: one at a time, each with the
+  mapping's 256 KiB read-around — and a decoded token's rows were never
+  asked for at all. A chunk's rows, and a token's, are now asked for right
+  before they are read. Qwen4-35B-A3B Q8_0 on a machine whose memory does
+  not hold the model (RTX 4090, 32 GB RAM, NVMe), five ~16k-token prompts
+  over HTTP, median [min … max], same text:
+
+  | | 0.43.1 | 0.43.2 |
+  |---|---|---|
+  | time to first token, s | 27.6 [26.4 … 43.4] | 25.1 [21.2 … 37.3] |
+  | decode, tok/s | 27.4 [25.1 … 28.4] | 31.4 [29.2 … 32.9] |
+  | inter-token p99, ms | 100 [88 … 116] | 88 [82 … 100] |
+
 ## [0.43.1] — 2026-12-21
 
 Requires NURL 0.104.0, gpu 0.19.3, gpukit 0.13.3 and gguf 0.7.1.

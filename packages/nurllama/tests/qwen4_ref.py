@@ -103,11 +103,12 @@ def make(outdir, tokdir):
     os.makedirs(outdir, exist_ok=True)
     m.save_pretrained(outdir, safe_serialization=True)
     # (the published GGUFs name the sparse layers' compress ratio; the
-    # converter finds them by HF's older name for the layer type)
+    # converter finds them by HF's older name for the layer type, which
+    # transformers calls qwen_sparse_attention, from 5.27 indexed_attention)
     import json
     cp = os.path.join(outdir, "config.json")
     c = json.load(open(cp))
-    c["layer_types"] = ["full_attention" if t == "qwen_sparse_attention" else t for t in c["layer_types"]]
+    c["layer_types"] = ["full_attention" if t in ("qwen_sparse_attention", "indexed_attention") else t for t in c["layer_types"]]
     json.dump(c, open(cp, "w"), indent=2)
     for f in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
         if os.path.exists(os.path.join(tokdir, f)):
