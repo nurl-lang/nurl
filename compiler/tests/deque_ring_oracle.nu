@@ -17,7 +17,9 @@ $ `stdlib/std/deque.nu`
     ^ ?? got { T x → != 0 ( nurl_str_eq ( string_data x ) ( nurl_str_int want ) ) F → F }
 }
 
-// Every element of `d` against `list` from `from` on.
+@ absent ? String got → b { ^ ?? got { T _x → F F → T } }
+
+// Every element of `d` against `list` from `from` on, and none past its ends.
 @ all_same ( Deque String ) d ( Vec i ) list i from → b {
     : i n - ( vec_len [i] list ) from
     ? != ( deque_len [String] d ) n { ^ F } {}
@@ -26,7 +28,7 @@ $ `stdlib/std/deque.nu`
         ? ! ( same ( deque_get [String] d k ) ( vec_at [i] list + from k ) ) { ^ F } {}
         = k + k 1
     }
-    ^ & ! ( same ( deque_get [String] d -1 ) 0 ) ! ( same ( deque_get [String] d n ) 0 )
+    ^ & ( absent ( deque_get [String] d -1 ) ) ( absent ( deque_get [String] d n ) )
 }
 
 @ main → i {
