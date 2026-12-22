@@ -571,6 +571,55 @@ theorem ownHeld_σA_sub {σm A L : List Dep} {t : Ty} {pm : PMode} :
   · simp only [Bool.not_eq_true] at hv
     simp only [hv, Bool.not_false, Bool.and_self, ↓reduceIte] at hd; cases hd
 
+/-- AGORA-1316: a `thru` parameter's slot holds its argument's value, lent,
+    valid through the argument itself (a view-free tree: `thruOK`). -/
+theorem slot_thru (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
+    (hb : BindParams m fn.params args m.nv 0 m1) {k : Nat} {t : Ty} (hk : fn.params[k]? = some (.inp, t))
+    (hkt : k ∈ fn.thruOn) :
+    ∃ v, (m.st (args.getD k 0)).bind lendSlot = some v ∧
+      ValOK (callMem m m1 fn x) t v (⟨args.getD k 0, .self⟩ :: (callS Γ F fn args m.nv x).A) (callS Γ F fn args m.nv x).A := by
+  have hkl := lt_of_get hk
+  have hne : fn.thruOn ≠ [] := fun he => by rw [he] at hkt; cases hkt
+  obtain ⟨t', ht', _, hhv⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
+  rw [hk] at ht'; cases ht'
+  obtain ⟨Ea, hEa, hl, hcan, _⟩ := h.thruArgs k hkt
+  obtain ⟨Eb, hEb, _, hok, _⟩ := h.arg k hkl
+  rw [hEa] at hEb; cases hEb
+  rw [get_of hk] at hok
+  simp only [paramOK] at hok
+  have hm : Ea.mode = .own := by
+    rcases hcan with hm | ⟨b, hm, _⟩
+    · exact hm
+    · exact absurd hm (h.noInout _ Ea b hEa)
+  obtain ⟨T, hT, hw, _⟩ := hi.own_val hEa hl (by rw [hm]; rfl)
+  rw [hok] at hw
+  have hnv : ∀ s v, ¬ ViewIn t T s v := fun s v hv => by
+    have := hv.holdsView; rw [hhv] at this; cases this
+  have hland : ∀ n, RootNode m (args.getD k 0) n → Landed m ⟨args.getD k 0, .self⟩ n :=
+    fun n hn => Or.inl ⟨n, hn, Or.inl ⟨rfl, rfl⟩⟩
+  have hv0 : ValOK m t (lendOf T) [⟨args.getD k 0, .self⟩] (callS Γ F fn args m.nv x).A :=
+    lend_valOK' hw (hi.pkgs _ _ T hT rfl)
+      (fun t c d es ht => ⟨_, List.mem_singleton_self _, hland _ (Or.inl ⟨T, hT, ht⟩)⟩)
+      (fun k q ht => ⟨_, List.mem_singleton_self _, Or.inl ⟨_, Or.inl ⟨T, hT, ht⟩, Or.inl ⟨rfl, rfl⟩⟩⟩)
+      (fun k ht => ⟨_, List.mem_singleton_self _, _, Or.inl ⟨T, hT, ht⟩, Or.inl ⟨rfl, rfl⟩⟩)
+      (fun s v hv => absurd hv (hnv s v)) (fun c hc => by rw [hw.names_nil hhv] at hc; cases hc)
+      (by rw [← hok]; exact hi.shares _ Ea _ T hEa hT rfl rfl)
+      (fun s hs => by rw [hs] at hhv; cases hhv)
+      (fun s d o l hv => absurd hv (hnv s _))
+  refine ⟨lendOf T, by rw [hT]; rfl, ?_⟩
+  -- the argument is untouched by the call, and what the arguments hold is kept
+  have hu : Untouched fn args m.nv x (args.getD k 0) :=
+    h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 fun k' t' hk' he => by
+      have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
+      subst this; rw [hk] at hk'; cases hk'
+  have hka := h.rootKeep hi hb hu
+  have hkeep : ∀ dep ∈ [(⟨args.getD k 0, .self⟩ : Dep)],
+      VKeep m (callMem m m1 fn x) dep ∧ HKeep m (callMem m m1 fn x) dep := by
+    intro dep hd; rw [List.mem_singleton] at hd; subst hd
+    exact ⟨hka.vkeep (BlkLe.of_eq hb.blk), hka.hkeep⟩
+  exact (hv0.keep hkeep (h.keep_A hi hb) hb.blk).mono (fun d hd => by
+    rw [List.mem_singleton] at hd; subst hd; exact List.mem_cons_self) (List.Subset.refl _)
+
 /-- The value an `in` parameter is bound to is valid through what its entry says. -/
 theorem slot_inp (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     (hb : BindParams m fn.params args m.nv 0 m1) {k : Nat} {t : Ty} (hk : fn.params[k]? = some (.inp, t)) :
