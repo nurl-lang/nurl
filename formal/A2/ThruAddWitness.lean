@@ -166,7 +166,7 @@ theorem callR_K : callR K [0] = [] := by
 /-- `add` is well formed for a `thru` call: `a` is lent, of an owning type
     that holds no views, and nothing stores or lends it. -/
 theorem add_thruOK : thruOK add :=
-  ⟨fun p hp => by simp [add] at hp; subst hp; exact ⟨vi, rfl, rfl, rfl⟩,
+  ⟨fun p hp => by simp [add] at hp; subst hp; exact ⟨vi, rfl, rfl, rfl, rfl⟩,
     fun o ho => by simp [add] at ho, fun jk hjk => by simp [add] at hjk⟩
 
 /-- What the call asks of `v` at the `thru` parameter: a live owner, not
@@ -174,12 +174,16 @@ theorem add_thruOK : thruOK add :=
 theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
   intro p hp
   rw [add_thruOn] at hp; simp at hp; subst hp
+  -- (`v` is an owner: its own root)
+  have hr0 : argRootOf K ([0].getD 0 0) = 0 := argRootOf_of_ne (by simp [argE_v, Ev])
+  rw [hr0]
   have hno : ∀ w E, K w = some E → E = Ev := fun w E hw => by
     simp only [K] at hw; split at hw <;> cases hw; rfl
   refine ⟨Ev, rfl, rfl, Or.inl rfl, by simp, rfl, DtorSafe.of_none (fun w E hw => by rw [hno w E hw]; rfl) _ _ _,
-    fun w E hw _ => ?_, fun j hj Eb hEb => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_⟩
+    fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
+    by simp [argE_v, Ev, roots], fun d hd => by simp [argE_v, Ev] at hd, Or.inl rfl⟩
   · rw [hno w E hw]; simp [hits, Ev, Entry.vdeps, Mode.ownSlot]
-  · rw [hno _ Eb hEb]; simp [Ev, Entry.vdeps, Mode.ownSlot, roots]
+  · simp at hj; omega
   · simp at hj; omega
   · simp [add] at hi; subst hi; exact ⟨fun h => by simp [add] at h, fun b h => by simp [add] at h⟩
   · rw [mutNames_K] at hd; cases hd
@@ -188,7 +192,7 @@ theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
     parameter (`ThruCallOK`). -/
 theorem call_ok : CallT P K [] 0 [0] (callRes K add [0]) (callPost K add [0]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
-    fun _ => Or.inl (callR_regions_of_nil callR_K), fun _ => ⟨add_thruOK, ?_, rfl⟩, thruArgs_ok⟩
+    fun _ => Or.inl (callR_regions_of_nil callR_K), fun _ => ⟨add_thruOK, ?_, rfl, rfl⟩, thruArgs_ok⟩
   · simp [add] at hi; subst hi
     exact ⟨Ev, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K] at hd; cases hd

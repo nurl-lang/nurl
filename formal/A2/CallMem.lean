@@ -571,72 +571,103 @@ theorem ownHeld_σA_sub {σm A L : List Dep} {t : Ty} {pm : PMode} :
   · simp only [Bool.not_eq_true] at hv
     simp only [hv, Bool.not_false, Bool.and_self, ↓reduceIte] at hd; cases hd
 
-/-- AGORA-1316: a `thru` parameter's argument: a live owner of the
-    parameter's type, which holds no view, its slot owning its tree. -/
-theorem thru_val (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t : Ty}
+/-- AGORA-1316 (stages 3 and 4a): a `thru` parameter's argument: of a type
+    holding no view and no closure; a live owner of the parameter's type, its
+    slot owning its tree; or a live borrow of the whole of one (`argRootOf`),
+    of that type, holding no memory, its value valid through its path. -/
+theorem thru_arg (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t : Ty}
     (hk : fn.params[k]? = some (.inp, t)) (hkt : k ∈ fn.thruOn) :
-    ∃ Ea V, Γ (args.getD k 0) = some Ea ∧ Ea.live = true ∧ Ea.mode = .own ∧ Ea.ty = t ∧
-      m.st (args.getD k 0) = some ⟨true, some V⟩ ∧ WFv t V ∧ t.holdsView = false := by
+    t.holdsView = false ∧ t.hasFn = false ∧
+    ((∃ Ea V, Γ (args.getD k 0) = some Ea ∧ Ea.live = true ∧ Ea.mode = .own ∧ Ea.ty = t ∧
+        m.st (args.getD k 0) = some ⟨true, some V⟩ ∧ WFv t V ∧ argRootOf Γ (args.getD k 0) = args.getD k 0) ∨
+      (∃ Eb v, Γ (args.getD k 0) = some Eb ∧ Eb.live = true ∧ Eb.mode = .bor ∧ Eb.ty = t ∧
+        memDeps Eb.path = [⟨argRootOf Γ (args.getD k 0), .self⟩] ∧ memDeps Eb.held = [] ∧
+        m.st (args.getD k 0) = some ⟨false, some v⟩ ∧ ValOK m t v Eb.path Eb.held)) := by
   have hkl := lt_of_get hk
   have hne : fn.thruOn ≠ [] := fun he => by rw [he] at hkt; cases hkt
   obtain ⟨t', ht', _, hhv, hfn⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
   rw [hk] at ht'; cases ht'
-  obtain ⟨Ea, hEa, hl, hcan, _⟩ := h.thruArgs k hkt
-  obtain ⟨Eb, hEb, _, hok, _⟩ := h.arg k hkl
-  rw [hEa] at hEb; cases hEb
+  refine ⟨hhv, hfn, ?_⟩
+  obtain ⟨Er, hEr, hl, hcan, _, _, _, _, _, _, _, _, _, _, hshape⟩ := h.thruArgs k hkt
+  obtain ⟨Ea, hEa, hla, hok, _⟩ := h.arg k hkl
   rw [get_of hk] at hok
   simp only [paramOK] at hok
-  have hm : Ea.mode = .own := by
-    rcases hcan with hm | ⟨b, hm, _⟩
-    · exact hm
-    · exact absurd hm (h.noInout _ Ea b hEa)
-  obtain ⟨T, hT, hw, _⟩ := hi.own_val hEa hl (by rw [hm]; rfl)
-  rw [hok] at hw
-  exact ⟨Ea, T, hEa, hl, hm, hok, hT, hw, hhv⟩
+  have hae : argE Γ (args.getD k 0) = Ea := by unfold argE; rw [hEa]; rfl
+  rcases argRootOf_cases Γ (args.getD k 0) with h1 | ⟨hmb, hmd⟩
+  · -- the argument is its own root: an owner
+    left
+    rw [h1] at hEr; rw [hEr] at hEa; cases hEa
+    have hm : Er.mode = .own := by
+      rcases hcan with hm | ⟨b, hm, _⟩
+      · exact hm
+      · exact absurd hm (h.noInout _ Er b hEr)
+    obtain ⟨T, hT, hw, _⟩ := hi.own_val hEr hl (by rw [hm]; rfl)
+    rw [hok] at hw
+    exact ⟨Er, T, hEr, hl, hm, hok, hT, hw, h1⟩
+  · -- a borrow of the whole of its root
+    right
+    rw [hae] at hmb hmd
+    have hmh : memDeps Ea.held = [] := by
+      rcases hshape with he | ⟨Eb, hEb, _, _, hmh, _⟩
+      · exfalso
+        rw [he, hEa] at hEr; cases hEr
+        have := hcan.ownSlot; rw [hmb] at this; cases this
+      · rw [hEa] at hEb; cases hEb; exact hmh
+    obtain ⟨v, hv, _⟩ := hi.bor_val hEa hla (by rw [hmb]; rfl) (by rw [hmb]; decide)
+    have hr := RhsT.copyBor (F := F) hEa hla hmb
+    obtain ⟨_, hout⟩ := rhs_pres hi (h.anch.toS hi.noRegion).toH hr (EvalR.copy hv)
+      (fun y hy hyF => NoHeld.of_anchS (h.anch.toS hi.noRegion) (by
+        simp only [Rhs.vars, Expr.vars, List.mem_singleton] at hy
+        rw [hy]; exact RSetup.getD_mem' (h.len ▸ hkl)) hyF)
+    exact ⟨Ea, v, hEa, hla, hmb, hok, hmd, hmh, hv, hok ▸ hout.valBor hmb⟩
 
 /-- AGORA-1316: a `thru` parameter's slot holds its argument's value, lent,
-    valid through the argument itself (a view-free tree: `thruOK`). -/
+    valid through the argument's root (a view-free tree: `thruOK`): an
+    owner's tree, or what a borrow of the whole of it holds (stage 4a). -/
 theorem slot_thru (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     (hb : BindParams m fn.params args m.nv 0 m1) {k : Nat} {t : Ty} (hk : fn.params[k]? = some (.inp, t))
     (hkt : k ∈ fn.thruOn) :
     ∃ v, (m.st (args.getD k 0)).bind lendSlot = some v ∧
-      ValOK (callMem m m1 fn x) t v (⟨args.getD k 0, .self⟩ :: (callS Γ F fn args m.nv x).A) (callS Γ F fn args m.nv x).A := by
+      ValOK (callMem m m1 fn x) t v (⟨argRootOf Γ (args.getD k 0), .self⟩ :: (callS Γ F fn args m.nv x).A)
+        (callS Γ F fn args m.nv x).A := by
   have hkl := lt_of_get hk
-  have hne : fn.thruOn ≠ [] := fun he => by rw [he] at hkt; cases hkt
-  obtain ⟨t', ht', _, hhv, hfn⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
-  rw [hk] at ht'; cases ht'
-  obtain ⟨Ea, hEa, hl, hcan, _⟩ := h.thruArgs k hkt
-  obtain ⟨Eb, hEb, _, hok, _⟩ := h.arg k hkl
-  rw [hEa] at hEb; cases hEb
-  rw [get_of hk] at hok
-  simp only [paramOK] at hok
-  have hm : Ea.mode = .own := by
-    rcases hcan with hm | ⟨b, hm, _⟩
-    · exact hm
-    · exact absurd hm (h.noInout _ Ea b hEa)
-  obtain ⟨T, hT, hw, _⟩ := hi.own_val hEa hl (by rw [hm]; rfl)
-  rw [hok] at hw
-  have hnv : ∀ s v, ¬ ViewIn t T s v := fun s v hv => by
-    have := hv.holdsView; rw [hhv] at this; cases this
-  have hland : ∀ n, RootNode m (args.getD k 0) n → Landed m ⟨args.getD k 0, .self⟩ n :=
-    fun n hn => Or.inl ⟨n, hn, Or.inl ⟨rfl, rfl⟩⟩
-  have hv0 : ValOK m t (lendOf T) [⟨args.getD k 0, .self⟩] (callS Γ F fn args m.nv x).A :=
-    lend_valOK' hw (hi.pkgs _ _ T hT rfl)
-      (fun t c d es ht => ⟨_, List.mem_singleton_self _, hland _ (Or.inl ⟨T, hT, ht⟩)⟩)
-      (fun k q ht => ⟨_, List.mem_singleton_self _, Or.inl ⟨_, Or.inl ⟨T, hT, ht⟩, Or.inl ⟨rfl, rfl⟩⟩⟩)
-      (fun k ht => ⟨_, List.mem_singleton_self _, _, Or.inl ⟨T, hT, ht⟩, Or.inl ⟨rfl, rfl⟩⟩)
-      (fun s v hv => absurd hv (hnv s v)) (fun c hc => by rw [hw.names_nil hhv] at hc; cases hc)
-      (by rw [← hok]; exact hi.shares _ Ea _ T hEa hT rfl rfl)
-      (fun s hs => by rw [hs] at hhv; cases hhv)
-      (fun s d o l hv => absurd hv (hnv s _))
-  refine ⟨lendOf T, by rw [hT]; rfl, ?_⟩
-  -- the argument is untouched by the call, and what the arguments hold is kept
-  have hu : Untouched fn args m.nv x (args.getD k 0) :=
-    h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 fun k' t' hk' he => by
-      have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
-      subst this; rw [hk] at hk'; cases hk'
+  obtain ⟨hhv, hfn, hcase⟩ := h.thru_arg hi hk hkt
+  -- the root: untouched by the call
+  obtain ⟨Er, hEr, _, _, _, _, _, _, _, hne, _⟩ := h.thruArgs k hkt
+  have hu : Untouched fn args m.nv x (argRootOf Γ (args.getD k 0)) :=
+    h.untouched_lt (h.domlt _ _ hEr) (fun e => by rw [e, h.fresh] at hEr; cases hEr) fun k' t' hk' he => by
+      have hk'l := lt_of_get hk'
+      by_cases hkk : k' = k
+      · subst hkk; rw [hk] at hk'; cases hk'
+      · exact (hne k' (by rw [h.len]; exact hk'l) hkk).1 he
+  -- the value, valid through the root before the call
+  obtain ⟨v, hv, hv0⟩ : ∃ v, (m.st (args.getD k 0)).bind lendSlot = some v ∧
+      ValOK m t v [⟨argRootOf Γ (args.getD k 0), .self⟩] (callS Γ F fn args m.nv x).A := by
+    rcases hcase with ⟨Ea, T, hEa, hl, hm, hok, hT, hw, h1⟩ | ⟨Eb, v, hEb, hlb, hmb, htb, hmd, hmh, hst, hok⟩
+    · rw [h1]
+      have hnv : ∀ s v, ¬ ViewIn t T s v := fun s v hv => by
+        have := hv.holdsView; rw [hhv] at this; cases this
+      have hland : ∀ n, RootNode m (args.getD k 0) n → Landed m ⟨args.getD k 0, .self⟩ n :=
+        fun n hn => Or.inl ⟨n, hn, Or.inl ⟨rfl, rfl⟩⟩
+      refine ⟨lendOf T, by rw [hT]; rfl, ?_⟩
+      exact lend_valOK' hw (hi.pkgs _ _ T hT rfl)
+        (fun t c d es ht => ⟨_, List.mem_singleton_self _, hland _ (Or.inl ⟨T, hT, ht⟩)⟩)
+        (fun k q ht => ⟨_, List.mem_singleton_self _, Or.inl ⟨_, Or.inl ⟨T, hT, ht⟩, Or.inl ⟨rfl, rfl⟩⟩⟩)
+        (fun k ht => ⟨_, List.mem_singleton_self _, _, Or.inl ⟨T, hT, ht⟩, Or.inl ⟨rfl, rfl⟩⟩)
+        (fun s v hv => absurd hv (hnv s v)) (fun c hc => by rw [hw.names_nil hhv] at hc; cases hc)
+        (by rw [← hok]; exact hi.shares _ Ea _ T hEa hT rfl rfl)
+        (fun s hs => by rw [hs] at hhv; cases hhv)
+        (fun s d o l hv => absurd hv (hnv s _))
+    · -- (stage 4a) a borrow of the whole of its root: what it holds, valid
+      -- through its path, whose memory is the root by its handle
+      refine ⟨v, by rw [hst]; rfl, ?_⟩
+      have := hok.memDeps hfn
+      rw [hmd, hmh] at this
+      exact this.mono (List.Subset.refl _) (List.nil_subset _)
+  refine ⟨v, hv, ?_⟩
+  -- the root is untouched by the call, and what the arguments hold is kept
   have hka := h.rootKeep hi hb hu
-  have hkeep : ∀ dep ∈ [(⟨args.getD k 0, .self⟩ : Dep)],
+  have hkeep : ∀ dep ∈ [(⟨argRootOf Γ (args.getD k 0), .self⟩ : Dep)],
       VKeep m (callMem m m1 fn x) dep ∧ HKeep m (callMem m m1 fn x) dep := by
     intro dep hd; rw [List.mem_singleton] at hd; subst hd
     exact ⟨hka.vkeep (BlkLe.of_eq hb.blk), hka.hkeep⟩
@@ -1385,7 +1416,7 @@ theorem canon_noSelf (h : CallH P Γ F x fn args m.nv) :
           rw [hEr]; rfl
       rcases hd with (rfl | hd) | hd
       · obtain ⟨_, Ea, hEa, _⟩ := h.thru_facts (thruArgsL_of (args := args) hkt)
-        show (Γ (args.getD k 0)).isSome = true; rw [hEa]; rfl
+        show (Γ (argRootOf Γ (args.getD k 0))).isSome = true; rw [hEa]; rfl
       · exact hA d hd
       · exact hA d hd
     exact hnone _ (hbig _ (by omega)) _ hcT d hd hnm hdom hrd
@@ -1602,10 +1633,14 @@ theorem minvT (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
   held y E sl T hy hl hst hT := by
     rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
     · rw [hcT] at hy; cases hy
-      obtain ⟨Ea, V, hEa, _, _, _, hsa, hw, hhv⟩ := h.thru_val hi hkT hktT
       rw [h.st_inp hb hkT] at hst; cases hst
-      simp only [hsa, Option.bind, lendSlot, Option.some.injEq] at hT; subst hT
-      intro c hc; have := names_lendOf V c hc; rw [hw.names_nil hhv] at this; cases this
+      obtain ⟨hhv, hfn, hcase⟩ := h.thru_arg hi hkT hktT
+      rcases hcase with ⟨Ea, V, hEa, _, _, _, hsa, hw, _⟩ | ⟨Eb, v, hEb, _, _, _, _, _, hsa, hok⟩
+      · simp only [hsa, Option.bind, lendSlot, Option.some.injEq] at hT; subst hT
+        intro c hc; have := names_lendOf V c hc; rw [hw.names_nil hhv] at this; cases this
+      · -- (stage 4a) a borrow's value, of a type holding no closure: no name
+        simp only [hsa, Option.bind, lendSlot, Option.some.injEq] at hT; subst hT
+        intro c hc; rw [hok.names_nil_fn hfn] at hc; cases hc
     rw [heT] at hy
     rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
@@ -1942,12 +1977,13 @@ theorem minvT (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
       rw [h.st_inp hb hkT] at hst
       simp only [Option.some.injEq, Slot.mk.injEq] at hst
       obtain ⟨-, hsv⟩ := hst
-      obtain ⟨Ea, V, hEa, hla, hm, hty, hsa, hw, hhv⟩ := h.thru_val hi hkT hktT
-      rw [hsa] at hsv; simp only [Option.bind, lendSlot, Option.some.injEq] at hsv; subst hsv
-      have hroots : ∀ d ∈ memDeps (⟨args.getD kT 0, .self⟩ :: (callS Γ F fn args m.nv x).A), (Γ d.root).isSome := by
+      obtain ⟨hhv, hfn, hcase⟩ := h.thru_arg hi hkT hktT
+      obtain ⟨Er, hEr, _⟩ := h.thruArgs kT hktT
+      have hroots : ∀ d ∈ memDeps (⟨argRootOf Γ (args.getD kT 0), .self⟩ :: (callS Γ F fn args m.nv x).A),
+          (Γ d.root).isSome := by
         intro d hd
         rcases List.mem_cons.mp (List.mem_filter.mp hd).1 with rfl | ha
-        · show (Γ (args.getD kT 0)).isSome = true; rw [hEa]; rfl
+        · show (Γ (argRootOf Γ (args.getD kT 0))).isSome = true; rw [hEr]; rfl
         · rcases RSetup.mem_A.mp ha with ha | ha
           · obtain ⟨_, Er, hEr, _⟩ := h.R_facts ((callS Γ F fn args m.nv x).compAll_Rd h.sOK ((callS Γ F fn args m.nv x).compAll_Rf h.sOK ha)).1
             rw [hEr]; rfl
@@ -1955,23 +1991,43 @@ theorem minvT (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
             rw [hEr]; rfl
       have hrootsA : ∀ d ∈ memDeps (callS Γ F fn args m.nv x).A, (Γ d.root).isSome := fun d hd =>
         hroots d (List.mem_filter.mpr ⟨List.mem_cons_of_mem _ (List.mem_filter.mp hd).1, (List.mem_filter.mp hd).2⟩)
-      have hnΓ : PkgNames m Γ ⟨tT, .bor, true, ⟨args.getD kT 0, .self⟩ :: (callS Γ F fn args m.nv x).A, (callS Γ F fn args m.nv x).A,
-          false, false, false, false⟩ (lendOf V) i :=
-        PkgNames.mapClean (fun h => by exact h) (fun h => by exact h)
-          (fun hc => h.cleanDeps_back hi hc hroots)
-          (fun hc => h.cleanDeps_back hi hc (fun d hd => by
-            rcases List.mem_append.mp (List.mem_filter.mp hd).1 with hd' | hd'
-            · exact hroots d (List.mem_filter.mpr ⟨hd', (List.mem_filter.mp hd).2⟩)
-            · exact hrootsA d (List.mem_filter.mpr ⟨hd', (List.mem_filter.mp hd).2⟩)))
-          (fun hc => h.cleanDeps_back hi hc hrootsA) hnm
-      refine hfr ?_
-      have hnh : ∀ c', ¬ Sub (.href c') V := fun _ => hw.noHref
-      exact lend_pkgNames hi.heap (Or.inl ⟨_, V, hsa, Sub.refl _⟩) hnh rfl
-        (fun _ ⟨_, hb'⟩ => PkgFreeAt.top hi.heap hsa (bare_lend_ids V hnh hb'))
-        (fun _ i o l hv => absurd hv (hw.noView hhv))
-        (fun _ i o l he => by subst he; exact absurd (Sub.refl _) (hw.noView hhv))
-        (fun _ d1 o' l' he => by subst he; exact absurd (Sub.refl _) (hw.noView hhv))
-        hnΓ
+      rcases hcase with ⟨Ea, V, hEa, hla, hm, hty, hsa, hw, h1⟩ | ⟨Eb, v, hEb, hlb, hmb, htb, hmd, hmh, hsa, hok⟩
+      · rw [hsa] at hsv; simp only [Option.bind, lendSlot, Option.some.injEq] at hsv; subst hsv
+        rw [h1] at hroots
+        have hnΓ : PkgNames m Γ ⟨tT, .bor, true, ⟨args.getD kT 0, .self⟩ :: (callS Γ F fn args m.nv x).A,
+            (callS Γ F fn args m.nv x).A, false, false, false, false⟩ (lendOf V) i := by
+          rw [h1] at hnm
+          exact PkgNames.mapClean (fun h => by exact h) (fun h => by exact h)
+            (fun hc => h.cleanDeps_back hi hc hroots)
+            (fun hc => h.cleanDeps_back hi hc (fun d hd => by
+              rcases List.mem_append.mp (List.mem_filter.mp hd).1 with hd' | hd'
+              · exact hroots d (List.mem_filter.mpr ⟨hd', (List.mem_filter.mp hd).2⟩)
+              · exact hrootsA d (List.mem_filter.mpr ⟨hd', (List.mem_filter.mp hd).2⟩)))
+            (fun hc => h.cleanDeps_back hi hc hrootsA) hnm
+        refine hfr ?_
+        have hnh : ∀ c', ¬ Sub (.href c') V := fun _ => hw.noHref
+        exact lend_pkgNames hi.heap (Or.inl ⟨_, V, hsa, Sub.refl _⟩) hnh rfl
+          (fun _ ⟨_, hb'⟩ => PkgFreeAt.top hi.heap hsa (bare_lend_ids V hnh hb'))
+          (fun _ i o l hv => absurd hv (hw.noView hhv))
+          (fun _ i o l he => by subst he; exact absurd (Sub.refl _) (hw.noView hhv))
+          (fun _ d1 o' l' he => by subst he; exact absurd (Sub.refl _) (hw.noView hhv))
+          hnΓ
+      · -- (stage 4a) a borrow of the whole of its root: what the slot names,
+        -- the borrow names (its memory is the root by its handle, it holds
+        -- none), and no package holds that (`pkgFree` of the borrow's)
+        rw [hsa] at hsv; simp only [Option.bind, lendSlot, Option.some.injEq] at hsv; subst hsv
+        have hsubP : ∀ d ∈ memDeps Eb.path, d ∈ ⟨argRootOf Γ (args.getD kT 0), .self⟩ :: (callS Γ F fn args m.nv x).A :=
+          fun d hd => by rw [hmd, List.mem_singleton] at hd; subst hd; exact List.mem_cons_self
+        have hsubPH : ∀ d ∈ memDeps (Eb.path ++ Eb.held),
+            d ∈ ⟨argRootOf Γ (args.getD kT 0), .self⟩ :: (callS Γ F fn args m.nv x).A := fun d hd => by
+          have : memDeps (Eb.path ++ Eb.held) = memDeps Eb.path ++ memDeps Eb.held := List.filter_append _ _
+          rw [this, hmh, List.append_nil] at hd; exact hsubP d hd
+        have hnΓ : PkgNames m Γ Eb v i :=
+          PkgNames.mapClean (fun _ => Or.inl hmb) (fun hc => by simp [Mode.ownSlot] at hc)
+            (fun hc => (h.cleanDeps_back hi hc hroots).subMem hsubP)
+            (fun hc => (h.cleanDeps_back hi hc.left hroots).subMem hsubPH)
+            (fun _ d hd => by rw [hmh] at hd; cases hd) hnm
+        exact hfr (hi.pkgFree _ Eb false v hEb (by simp [Alive, hlb]) hsa i hnΓ)
     rw [heT] at hy
     rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, w, hw, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)

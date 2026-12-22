@@ -2467,9 +2467,9 @@ theorem thru_frame (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty}
   have hok' : Ea0.ty = t := by
     obtain ⟨Er, hEr, _, _, _, _, _, _, _, _, _, _, _, _, hshape⟩ := h.thruArgs p hp
     rw [hEa0] at hEr; cases hEr
-    rcases hshape with he | ⟨Eb, hEb, _, htb⟩
+    rcases hshape with he | ⟨Eb, hEb, _, htb, _⟩
     · rw [he] at hEa0; rw [hEa0] at hEa; cases hEa; exact hok1
-    · rw [hEb] at hEa; cases hEa; rw [← htb.1]; exact hok1
+    · rw [hEb] at hEa; cases hEa; rw [← htb]; exact hok1
   obtain ⟨E1, h1⟩ : ∃ E1, callPost Γ fn args (argRootOf Γ (args.getD p 0)) = some E1 := by
     have := h.postdt.1 (argRootOf Γ (args.getD p 0)); rw [hEa0] at this
     exact Option.isSome_iff_exists.mp this
@@ -2690,9 +2690,9 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
     rw [List.getElem?_eq_getElem hplt] at hpt
     rw [Option.some.inj hpt] at hok
     -- (the argument is the root, or a borrow of the whole of it, of its type)
-    rcases hshape with he | ⟨Eb', hEb', _, htb⟩
+    rcases hshape with he | ⟨Eb', hEb', _, htb, _⟩
     · rw [← he, hEa] at hEb; cases hEb; exact hok
-    · rw [hEb'] at hEb; cases hEb; rw [← htb.1]; exact hok
+    · rw [hEb'] at hEb; cases hEb; rw [← htb]; exact hok
   have hnint : E1.ty ≠ .int := by
     obtain ⟨t', ht', hown, _⟩ := hthr.1 p hpthru
     rw [ht'] at hpt; cases hpt

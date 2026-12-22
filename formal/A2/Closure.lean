@@ -867,21 +867,59 @@ theorem DtorSafe.clean {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe 
   · exact Or.inl h1
   · exact Or.inr fun d hd => h1 d (clean_vdeps_sub _ hd)
 
+/-- AGORA-1316 (stage 4a): a `thru` argument's root is kept by cleaning: the
+    argument is its own root, or a live borrow of a type that is no integer,
+    which cleaning keeps. -/
+theorem argRootOf_cleanC {Γ : Ctx} {a : Var}
+    (h : argRootOf Γ a = a ∨ ∃ Eb, Γ a = some Eb ∧ Eb.live = true ∧ Eb.ty ≠ .int) :
+    argRootOf (cleanC Γ) a = argRootOf Γ a := by
+  rcases h with h1 | ⟨Eb, hEb, hlb, hnt⟩
+  · rw [h1]
+    rcases argRootOf_cases (cleanC Γ) a with h2 | ⟨_, hmd⟩
+    · exact h2
+    · -- a borrow reaching a root after cleaning had its path kept
+      rw [argE_clean] at hmd
+      have hkeep : (argE Γ a).clean = argE Γ a := by
+        unfold Entry.clean at hmd ⊢
+        split
+        · rename_i hc; rw [if_pos hc] at hmd; simp [memDeps] at hmd
+        · rfl
+      rw [argRootOf_congr ((argE_clean Γ a).trans hkeep), h1]
+  · apply argRootOf_congr
+    have hae : argE Γ a = Eb := by unfold argE; rw [hEb]; rfl
+    rw [argE_clean, hae]; exact clean_id (Or.inl hnt) hlb
+
 theorem ThruArgsOK.clean {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
     (h : ThruArgsOK Γ F fn args) : ThruArgsOK (cleanC Γ) F fn args := by
   intro p hp
-  obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut⟩ := h p hp
+  obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut, hsh, hsp, hshape⟩ := h p hp
+  have hra : argRootOf (cleanC Γ) (args.getD p 0) = argRootOf Γ (args.getD p 0) :=
+    argRootOf_cleanC (hshape.imp id fun ⟨Eb, hEb, hlb, _, _, hnt⟩ => ⟨Eb, hEb, hlb, hnt⟩)
+  have hce : (argE (cleanC Γ) (args.getD p 0)).path ⊆ (argE Γ (args.getD p 0)).path ∧
+      (argE (cleanC Γ) (args.getD p 0)).held ⊆ (argE Γ (args.getD p 0)).held := by
+    unfold argE cleanC
+    cases Γ (args.getD p 0) with
+    | none => exact ⟨List.Subset.refl _, List.Subset.refl _⟩
+    | some E => exact ⟨clean_path_sub E, clean_held_sub E⟩
+  rw [hra]
   refine ⟨Ea.clean, cleanC_of hEa, by rw [clean_live]; exact hl, by rw [clean_mode]; exact hcan, hF,
-    by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv => ?_, fun j hj Eb hEb hr => ?_, hne,
-    fun i hi => ?_, fun d hd => ?_⟩
+    by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv => ?_, fun j hj hjp Eb hEb hr => ?_, hne,
+    fun i hi => ?_, fun d hd => ?_, fun hr => hsh (List.map_subset _ hce.2 hr),
+    fun d hd hdr => hsp d (hce.1 hd) hdr, ?_⟩
   · obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
     rw [clean_live] at hlv
     rw [CallH.hits_clean hlv]; exact hno v E0 h0 hlv
   · obtain ⟨E0, h0, rfl⟩ := cleanC_some hEb
-    exact hargs j hj E0 h0 (List.map_subset _ (fun _ hd => Entry.clean_vdeps_sub hd) hr)
+    exact hargs j hj hjp E0 h0 (List.map_subset _ (fun _ hd => Entry.clean_vdeps_sub hd) hr)
   · obtain ⟨h1, h2⟩ := hsurv i hi
     exact ⟨fun hs => by rw [CallH.hits_clean hl]; exact h1 hs, fun b hb => by rw [CallH.hits_clean hl]; exact h2 b hb⟩
   · rw [CallH.hits_clean hl]; exact hmut d (mutNames_clean Γ args hd)
+  · rcases hshape with he | ⟨Eb, hEb, hlb, htb, hmh, hnt⟩
+    · exact Or.inl he
+    · refine Or.inr ⟨Eb.clean, cleanC_of hEb, by rw [clean_live]; exact hlb, ?_, ?_, ?_⟩
+      · rw [clean_id (Or.inl hnt) hlb, clean_ty, htb]
+      · rw [clean_id (Or.inl hnt) hlb]; exact hmh
+      · rw [clean_id (Or.inl hnt) hlb]; exact hnt
 
 theorem CallDtorSafe.clean {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var}
     (h : CallDtorSafe Γ ps args) : CallDtorSafe (cleanC Γ) ps args :=

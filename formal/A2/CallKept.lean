@@ -554,7 +554,7 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
     have hton : fn.thruOn = [] := by
       by_cases hne : fn.thruOn = []
       · exact hne
-      · have hk := (h0.thruCall.1 hne).2.2
+      · have hk := (h0.thruCall.1 hne).2.2.1
         rw [hk] at hjk; cases hjk
     have hsvlt : sv < m.nv := hi.nvSt sv (by rw [← hi.dom, hsv]; rfl)
     have h : CallH P Γ F x fn args m.nv (some (j, u, sv)) :=

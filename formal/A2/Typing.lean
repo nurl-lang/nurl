@@ -4289,6 +4289,10 @@ def argRootOf (Γ : Ctx) (a : Var) : Var :=
 theorem argRootOf_of_ne {Γ : Ctx} {a : Var} (h : (argE Γ a).mode ≠ .bor) : argRootOf Γ a = a := by
   unfold argRootOf; rw [if_neg h]
 
+/-- The root depends on the context only through the argument's entry. -/
+theorem argRootOf_congr {Γ Γ' : Ctx} {a : Var} (h : argE Γ a = argE Γ' a) : argRootOf Γ a = argRootOf Γ' a := by
+  unfold argRootOf; rw [h]
+
 /-- A borrow reaching one binding by `.self` alone has it as its root. -/
 theorem argRootOf_eq_of {Γ : Ctx} {a r : Var} (hb : (argE Γ a).mode = .bor)
     (hm : memDeps (argE Γ a).path = [⟨r, .self⟩]) : argRootOf Γ a = r := by
@@ -4341,7 +4345,8 @@ def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
     argRootOf Γ (args.getD p 0) ∉ roots (argE Γ (args.getD p 0)).held ∧
     (∀ d ∈ (argE Γ (args.getD p 0)).path, d.root = argRootOf Γ (args.getD p 0) → d.kind = .self) ∧
     (argRootOf Γ (args.getD p 0) = args.getD p 0 ∨
-      ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧ Eb.ty = Ea.ty ∧ memDeps Eb.held = [])
+      ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧ Eb.ty = Ea.ty ∧ memDeps Eb.held = [] ∧
+        Eb.ty ≠ .int)
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
