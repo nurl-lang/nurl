@@ -25,7 +25,8 @@ Requires NURL 0.106.0, gpu 0.19.5, gpukit 0.13.6 and gguf 0.7.3.
   A prompt's missing experts go through a queue of four buffers, the next
   ones being read while one is on its way to the device. The buffers are
   given back, too, when the machine runs short of memory.
-  `NURLLAMA_EXPERT_DIRECT=1` or `0` decides it.
+  `NURLLAMA_EXPERT_DIRECT=1` or `0` decides it (with `1` the buffers stay
+  whatever the memory).
 - The server's log says for each request what the expert cache did, and
   `NURLLAMA_VERBOSE` how many experts came from RAM (`ram`), were copied
   there (`saved`) and went through the queue (`queued`).

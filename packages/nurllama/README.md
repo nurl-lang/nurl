@@ -496,10 +496,10 @@ backend, and for EXL3 experts, the page cache is the second level.
 The file is read through its mapping when RAM could hold all the routed
 experts, and past the page cache when it could not (GGUF q8_0 on CUDA): a
 page kept would only push out another, and the disk writes straight into the
-memory the device copies from. Its buffers
-are given back when the machine runs short of memory, after the second
-level's, and the file is then read through its mapping.
-`NURLLAMA_EXPERT_DIRECT=1` or `0` decides it.
+memory the device copies from. The buffers for it are given back when the
+machine runs short of memory, after the second level's, and the file is then
+read through its mapping. `NURLLAMA_EXPERT_DIRECT=1` or `0` decides it
+instead; with `1` the buffers stay whatever the memory.
 
 A slot holds an expert exactly as the all-resident stack holds it, and
 the same kernels run over the slots — only the expert table changes,
