@@ -325,13 +325,17 @@ def functions(source, target):
 
 def runner(source, target):
     """Calls the form. What it took on, and what lent it, must be what it was.
-    (With k 0, only one whose binding starts with a value has one then.)"""
-    paths = [1, 0, 1] if OWN in TARGETS[target][1] or target == "mio" else [1]
+    (With k 0, only one whose binding starts with a value must have one then: the
+    others may have taken nothing. What takes the element out finds none the next
+    time.)"""
+    keeps = OWN in TARGETS[target][1] or target == "mio"
     out = ["@ run_# → v { : V hh ( mk ) : ( Vec V ) pv ( mkv ) : i nh ( num hh ) : i np ( num ( vec_at [V] pv 0 ) )"]
     made = "g_sum" if "= n + n ( ate" in TARGETS[target][1] else "g_last"
-    for k in paths:
-        out.append("= g_sum 0 = g_last 0 ( want `#` ( go_# %d pv hh ) %s )" % (k, made))
-    left = "0" if (source, target) in TAKEN else "np"
+    taken = (source, target) in TAKEN
+    for nth, k in enumerate((1, 0, 1)):
+        has = (k or keeps) and not (nth and taken)
+        out.append("= g_sum 0 = g_last 0 ( %s `#` ( go_# %d pv hh ) %s )" % ("want" if has else "still", k, made))
+    left = "0" if taken else "np"
     out.append("( still `# pv` ( num ( vec_at [V] pv 0 ) ) %s ) ( still `# h` ( num hh ) nh ) }" % left)
     return " ".join(out) + "\n"
 
@@ -432,6 +436,12 @@ def run_program(kind, source, targets, out):
     verdict.update((t, found.get(t, "clean")) for t in todo)
     if "all" in found:
         verdict["?"] = found["all"]
+    # (A scan for leaks that broke off, or an end nothing here explains, says
+    # nothing of a form without a finding of its own.)
+    if "encountered a fatal error" in leaks or r.returncode and not found and "leak of" not in leaks:
+        last = ([l for l in r.stderr.split("\n") if l.strip()] or [""])[-1]
+        verdict.update((t, "NO VERDICT, the scan for leaks did not end, exit status %d: %s" % (r.returncode, last[:120]))
+                       for t in todo if verdict[t] == "clean")
     for block in re.split(r"\n(?=(?:Direct|Indirect) leak)", leaks):
         if "leak of" not in block:
             continue

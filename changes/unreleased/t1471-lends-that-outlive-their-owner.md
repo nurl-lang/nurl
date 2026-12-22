@@ -1,8 +1,9 @@
 ### Fixed
 
-- **A borrowed value given to what outlives its owner is copied, whatever way
-  it was borrowed** (AGORA-1471). These compiled in safe code and read or
-  released freed memory, or leaked:
+- **A borrowed value given to what outlives its owner is copied where its type
+  can be copied, whatever way it was borrowed** (AGORA-1471); one that cannot
+  is refused, as before. These compiled in safe code and read or released freed
+  memory, or leaked:
   - a payload of an element, `?? ( vec_at v 0 ) { Node t → { ^ t } … }`, and a
     field of a loop's element or of what a call lends, `^ . ( vec_at v 0 ) f`,
     handed back out of the function whose value the Vec is;
