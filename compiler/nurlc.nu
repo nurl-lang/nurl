@@ -67432,17 +67432,18 @@ unsafe @ __sx_nested s sx → b {
 : ~ b g_lib_root_done F
 : ~ s g_lib_root ``  // `` = the working directory, else the root as $NURL_STDLIB gave it
 
-// Do two trust keys (__trust_key) name one directory? A POSIX key is
-// compared byte for byte. A Windows key (it does not start with `/`) is
-// compared without regard to ASCII case, as the file system compares
-// names: `c:\users\x\nurl` (a %~dp0 as typed) and `C:\Users\x\nurl`
-// (the working directory) are one directory.
+// Do two trust keys (__trust_key) name one file or directory? A POSIX key
+// is compared byte for byte — a relative one too, which is what a target
+// without realpath (wasm32-wasi) has. A Windows key (it starts with a
+// drive, `C:`) is compared without regard to ASCII case, as the file
+// system compares names: `c:\users\x\nurl` (a %~dp0 as typed) and
+// `C:\Users\x\nurl` (the working directory) are one directory.
 unsafe @ __trust_key_eq s a s b → b {
     : i n ( nurl_str_len a )
     ? != n ( nurl_str_len b ) { ^ F } {}
     : *u pa # *u a
     : *u pb # *u b
-    : b fold & > n 0 != & # i . pa 0 255 47
+    : b fold & > n 1 == & # i . pa 1 255 58
     : ~ i i 0
     ~ < i n {
         : ~ i ca & # i . pa i 255
@@ -67550,14 +67551,15 @@ unsafe @ __text_norm s p → s {
 // The key a path is trusted by: its canonical form, with Windows'
 // separator read as `/`. realpath there is _fullpath (runtime_core.c),
 // which answers `D:\a\stdlib\core\vec.nu`, and a Windows name cannot hold
-// a `\`, so the two separators are one. A POSIX canonical path starts with
-// `/` and is compared byte for byte: there `\` is an ordinary byte of a
-// name, and `stdlib\x.nu` is a file beside the tree, not inside it.
+// a `\`, so the two separators are one. Such a path starts with a drive
+// (`D:`) or a share (`\\host`). Any other key is POSIX and is compared byte
+// for byte: there `\` is an ordinary byte of a name, and `stdlib\x.nu` is a
+// file beside the tree, not inside it.
 unsafe @ __trust_key s path → s {
     : s k ( __canon_import_key path )
     : i n ( nurl_str_len k )
     : *u p # *u k
-    ? & > n 0 != & # i . p 0 255 47 {
+    ? & > n 1 | == & # i . p 1 255 58 & == & # i . p 0 255 92 == & # i . p 1 255 92 {
         : ~ i i 0
         ~ < i n {
             ? == & # i . p i 255 92 { = . p i # u 47 } {}
