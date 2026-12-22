@@ -316,6 +316,11 @@ $ `kernels.nu`
     ( vec_clear [i] . . c ram wbp )
 }
 
+// The experts copied to RAM since the model loaded, those on their way
+// included: a copy counts for the request that made it, not for the one that
+// comes to wait for it.
+@ xc_ram_saved LmExp c → i { ^ + . . c ram outs ( vec_len [i] . . c ram wbk ) }
+
 // Keep in rk / id the `n` smallest ranks seen, in order.
 @ __xc_keep inout ( Vec i ) rk inout ( Vec i ) id i n i r i v → v {
     : i len ( vec_len [i] rk )

@@ -215,138 +215,20 @@ $ `store.nu`
     ^ @ !Gguf String { F ( string_from `nurllama: the split model's other files were not found` ) }
 }
 
-// ── what nurllama knows of a ref's files ─────────────────────────────
-//
-// Hub's cache keeps each file by itself. Which ones make one split model,
-// and whether its repository was looked through for the files that go with
-// a model (its MTP block, its vision projector), is written down here, a
-// note a ref and a kind, and holds until the ref is fetched again: a `hub
-// pull` of a split model's first file may bring one the others there do not
-// belong to — or the same one, where only the others are new.
-
-// `ref` as hub names it in its own records.
-@ __sp_handle s ref → String {
-    : HubRef r ( hub_ref_parse ref )
-    ? . r is_url { ^ ( string_clone . r url ) } {}
-    : ~ String h ( string_clone . r repo )
-    ( string_push_char h 64 ) ( string_push_str h ( string_data . r rev ) )
-    ( string_push_char h 47 ) ( string_push_str h ( string_data . r subpath ) )
-    ^ h
-}
-
-// When hub last fetched, or found unchanged, the file `ref` names: its
-// manifest's time, "" without one.
-@ __sp_asked s ref → String {
-    : ~ String o ( string_new )
-    ?? ( fs_stat ( string_data ( hub_manifest_path ( hub_store_root ) ( string_data ( __sp_handle ref ) ) ) ) ) {
-        T st → { ( string_push_int o . st mtime ) ( string_push_char o 46 ) ( string_push_int o . st mtime_ns ) }
-        F _ → {}
-    }
-    ^ o
-}
-
-@ __sp_note_dir → String { ^ ( path_join ( string_data ( nl_store_root ) ) `refs` ) }
-
-@ __sp_note_path s ref s kind → String {
-    : ~ String f ( path_basename ( string_data ( hub_manifest_path ( hub_store_root ) ( string_data ( __sp_handle ref ) ) ) ) )
-    ( string_push_char f 46 )
-    ( string_push_str f kind )
-    ^ ( path_join ( string_data ( __sp_note_dir ) ) ( string_data f ) )
-}
-
-@ __sp_noted s ref s kind String what → b {
-    ^ ?? ( read_file ( string_data ( __sp_note_path ref kind ) ) ) { T was → ( string_eq_raw was ( string_data what ) ) F _ → F }
-}
-
-// (not written, or half: the next start asks the hub again)
-@ __sp_note s ref s kind String what → v {
-    : !v IoErr _d ( dir_create_all ( string_data ( __sp_note_dir ) ) )
-    : !v IoErr _w ( write_file ( string_data ( __sp_note_path ref kind ) ) ( string_data what ) )
-}
-
-// Was the repository of `ref` looked through for its `kind` file (`mtp`,
-// `mmproj`) since hub last asked for `ref` itself, and what it has fetched?
-@ nl_looked s ref s kind → b {
-    : String asked ( __sp_asked ref )
-    ^ & > ( string_len asked ) 0 ( __sp_noted ref kind asked )
-}
-
-// It was, `at` being nl_looked_at from before the looking: a fetch of `ref`
-// meanwhile asks for another look.
-@ nl_looked_note s ref s kind String at → v { ( __sp_note ref kind at ) }
-
-@ nl_looked_at s ref → String { ^ ( __sp_asked ref ) }
-
-// The name ("sha256-<hex>") of the blob hub's cache holds for `ref`, "" when
-// it holds none.
-@ __sp_blob_of s ref → String {
-    ?? ( hub_path ref ) {
-        T p → { ? ( file_exists ( string_data p ) ) { ^ ( path_basename ( string_data p ) ) } {} }
-        F → {}
-    }
-    ^ ( string_new )
-}
-
-// The note of a set: when hub last asked for the first one, its blob and
-// the others', a line each; "" unless the cache holds them all.
-@ __sp_set_of s ref ( Vec String ) rs → String {
-    : ~ String o ( __sp_asked ref )
-    ( string_push_char o 10 )
-    ( string_push_str o ( string_data ( __sp_blob_of ref ) ) )
-    ( string_push_char o 10 )
-    : ~ i k 0
-    ~ < k ( vec_len [String] rs ) {
-        : String b ( __sp_blob_of ( string_data ( vec_at [String] rs k ) ) )
-        ? == ( string_len b ) 0 { ^ b } {}
-        ( string_push_str o ( string_data b ) )
-        ( string_push_char o 10 )
-        = k + k 1
-    }
-    ^ o
-}
-
-// The file hub ref `ref` names, when hub's cache holds it — a split model's
-// first file: with the others that were fetched with it. The hub is not
-// asked whether it has another by now.
-@ nl_hub_cached s ref → ?String {
+// Fetch the other files of the split model whose first file is `ref`
+// (each through hub: kept when cached, resumed when partial); `say` is
+// told each before it is fetched. The first failure is the error.
+@ nl_fetch_parts s ref ( @ v s ) say → !v String {
     : ( Vec String ) rs ( nl_split_refs ref )
-    ? > ( vec_len [String] rs ) 0 {
-        : String set ( __sp_set_of ref rs )
-        ? == ( string_len set ) 0 { ^ @ ?String { F } } {}
-        ? ( __sp_noted ref `set` set ) {} { ^ @ ?String { F } }
-    } {}
-    ?? ( hub_path ref ) {
-        T p → { ? ( file_exists ( string_data p ) ) { ^ @ ?String { T p } } {} }
-        F → {}
-    }
-    ^ @ ?String { F }
-}
-
-// Fetch the other files of the split model whose first file is `ref`, just
-// fetched itself as `first` (each through hub: kept when it is the
-// repository's present one, resumed when partial), and write down that they
-// belong together; `say` is told each before it is fetched. The first
-// failure is the error.
-@ nl_fetch_parts s ref String first ( @ v s ) say → !v String {
-    : ( Vec String ) rs ( nl_split_refs ref )
-    ? == ( vec_len [String] rs ) 0 { ^ @ !v String { T } } {}
-    // (what is recorded is what was fetched here, and the first one's time
-    // from before the others were: another process may ask for any of them
-    // meanwhile, and its answer is then no part of this set)
-    : ~ String set ( __sp_asked ref )
-    ( string_push_char set 10 )
-    ( string_push_str set ( string_data ( path_basename ( string_data first ) ) ) )
-    ( string_push_char set 10 )
     : ~ i k 0
     ~ < k ( vec_len [String] rs ) {
         : s r ( string_data ( vec_at [String] rs k ) )
         ( say r )
         ?? ( hub_get r ) {
-            T p → { ( string_push_str set ( string_data ( path_basename ( string_data p ) ) ) ) ( string_push_char set 10 ) }
+            T _p → {}
             F e → { ^ @ !v String { F e } }
         }
         = k + k 1
     }
-    ( __sp_note ref `set` set )
     ^ @ !v String { T }
 }

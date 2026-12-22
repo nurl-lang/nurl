@@ -27,6 +27,7 @@ $ `../src/experts.nu`
     ( Vec i ) place  // per place: the same
     ( Vec i ) seen  // per expert: how often the file was read for it
     i bad
+    i saves  // the copies to RAM begun
 }
 
 @ __rnd inout i st i n → i {
@@ -64,6 +65,8 @@ $ `../src/experts.nu`
         } {}
         = p + p 1
     }
+    // (counted when they begin, waited for or not)
+    ? != ( xc_ram_saved c ) . w saves { ( __fail w `the copies to RAM are miscounted` ) } {}
     : ~ i j 0
     ~ < j ( vec_len [i] . . c ram free ) {
         ? >= ( vec_at [i] . . c ram key ( vec_at [i] . . c ram free j ) ) 0 { ( __fail w `a free place is not empty` ) } {}
@@ -91,6 +94,7 @@ $ `../src/experts.nu`
 @ __save inout LmExp c inout Sim w i s i p → v {
     ? >= ( vec_at [i] . . c ram key p ) 0 { ( __fail w `a copy goes over another` ) } {}
     ( xc_ram_leaving c ( vec_at [i] . c key s ) p )
+    = . w saves + . w saves 1
     : b _a ( vec_set [i] . w place p ( vec_at [i] . w slot s ) )
 }
 
@@ -119,7 +123,7 @@ $ `../src/experts.nu`
     ( xc_tables c slots nk )
     ( xc_layers c NEXP NLAY )
     ( xc_ram_tables c 64 nmax 8 nk )
-    : ~ Sim w @ Sim { ( vec_new [i] ) ( vec_new [i] ) ( vec_zeroed [i] nk ) 0 }
+    : ~ Sim w @ Sim { ( vec_new [i] ) ( vec_new [i] ) ( vec_zeroed [i] nk ) 0 0 }
     : ~ i k 0
     ~ < k slots { ( vec_push [i] . w slot -1 ) = k + k 1 }
     = k 0

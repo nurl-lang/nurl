@@ -4177,7 +4177,7 @@ $ `stdlib/core/slice.nu`
             ( string_push_str xm ` ram=` )
             ( string_push_int xm . . . m xc ram ins )
             ( string_push_str xm ` saved=` )
-            ( string_push_int xm . . . m xc ram outs )
+            ( string_push_int xm ( xc_ram_saved . m xc ) )
             // (and those a layer-major prefill read before it had to)
             ( string_push_str xm ` queued=` )
             ( string_push_int xm . . . m xc xd queued )
@@ -4239,7 +4239,7 @@ $ `stdlib/core/slice.nu`
 
 @ llm_xc_stat Llm h → LmXcStat {
     : ~ LmXcStat r @ LmXcStat { 0 0 0 0 0 0 0 }
-    ( __lm_with h \ inout LlmImpl m → v { ? . . m xc on { = r @ LmXcStat { . . m xc slots . . m xc hits . . m xc loads . . . m xc ram ins . . . m xc ram outs . . m xc load_bytes . . m xc load_ns } } {} } )
+    ( __lm_with h \ inout LlmImpl m → v { ? . . m xc on { = r @ LmXcStat { . . m xc slots . . m xc hits . . m xc loads . . . m xc ram ins ( xc_ram_saved . m xc ) . . m xc load_bytes . . m xc load_ns } } {} } )
     ^ r
 }
 
@@ -5186,11 +5186,17 @@ $ `stdlib/core/slice.nu`
 // they are done with it.
 @ __lm_ram_tend inout LlmImpl m → v {
     : i per . . . m xc ram per
-    ? == per 0 { ^ } {}
+    : i all * - . m n_layer . m first_dense . m n_expert
+    // (it has none yet: the machine had no memory to give when the model was
+    // loaded, or the level is not for this model or not wanted)
+    ? == per 0 {
+        ? . . m xc on { ( __lm_ram_setup m all ) } {}
+        ^
+    } {}
     : i low / ( __lm_ram_reserve ) 2
     : ~ i avail ?? ( sys_mem_available ) { T x → x F → low }
     ? >= avail low {
-        : i n ( __lm_ram_target m * - . m n_layer . m first_dense . m n_expert per )
+        : i n ( __lm_ram_target m all per )
         : i g . . . m xc ram grain
         ? > n . . . m xc ram nmax { = . . . m xc ram nmax * / n g g } {}
         ( __lm_ram_fill m )

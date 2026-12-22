@@ -495,14 +495,13 @@ $ `deps/hub/src/hub.nu`
     // (none at hand, and the model is a repository's: the projector it
     // keeps for it — at its root, for a repository of several
     // quantisations — fetched now, once; the model runs without it if not)
-    : String at ( nl_looked_at name )
     : String vref ( nl_mmproj_ref name path )
     ? == ( string_len vref ) 0 { ^ @ ?String { F } } {}
     : String vm ( string_from `fetching its vision projector: ` )
     ( string_push_str vm ( string_data vref ) )
     ( weblog ( string_data vm ) )
     ?? ( hub_get ( string_data vref ) ) {
-        T _p → { ( nl_looked_note name `mmproj` at ) }
+        T _p → {}
         F e → {
             : String ve ( string_from `the vision projector did not download (the model runs, but sees no images): ` )
             ( string_push_str ve ( string_data e ) )
@@ -4662,7 +4661,7 @@ $ `deps/hub/src/hub.nu`
     : !String String got ( hub_get ( string_data ref ) )
     // (a split model's other files: its tensors, part of the download)
     : !String String got2 ?? got {
-        T fp0 → ?? ( nl_fetch_parts ( string_data ref ) fp0 \ s r → v {
+        T fp0 → ?? ( nl_fetch_parts ( string_data ref ) \ s r → v {
             : String m ( string_from `downloading its other file: ` )
             ( string_push_str m r )
             ( weblog ( string_data m ) )
@@ -4689,14 +4688,13 @@ $ `deps/hub/src/hub.nu`
             ( weblog ( string_data dm ) )
             // a qwen4exp model's MTP file comes along (its drafts); the
             // model is usable without it
-            : String at ( nl_looked_at ( string_data ref ) )
             : String mref ( nl_mtp_ref ( string_data ref ) fpath )
             ? > ( string_len mref ) 0 {
                 : String mm ( string_from `downloading its MTP file: ` )
                 ( string_push_str mm ( string_data mref ) )
                 ( weblog ( string_data mm ) )
                 ?? ( hub_get ( string_data mref ) ) {
-                    T _p → { ( nl_looked_note ( string_data ref ) `mtp` at ) ( weblog `MTP file downloaded` ) }
+                    T _p → { ( weblog `MTP file downloaded` ) }
                     F e → {
                         : String me ( string_from `the MTP file did not download (the model runs without its drafts): ` )
                         ( string_push_str me ( string_data e ) )
@@ -4711,7 +4709,7 @@ $ `deps/hub/src/hub.nu`
                 ( string_push_str vm ( string_data vref ) )
                 ( weblog ( string_data vm ) )
                 ?? ( hub_get ( string_data vref ) ) {
-                    T _p → { ( nl_looked_note ( string_data ref ) `mmproj` at ) ( weblog `vision projector downloaded` ) }
+                    T _p → { ( weblog `vision projector downloaded` ) }
                     F e → {
                         : String ve ( string_from `the vision projector did not download (the model runs, but sees no images): ` )
                         ( string_push_str ve ( string_data e ) )

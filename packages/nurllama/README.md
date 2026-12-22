@@ -70,16 +70,12 @@ resident at a time.
 2. a **name** from the local store — `nurllama list`
 3. a **Hugging Face ref naming a `.gguf` file** —
    `Qwen/Qwen2.5-0.5B-Instruct-GGUF/qwen2.5-0.5b-instruct-q4_k_m.gguf`,
-   fetched on demand into the shared `~/.nurl/models` cache, and from then
-   on run from there: a file its repository replaces later is fetched by
-   `hub pull <ref>`, not by a start
+   fetched on demand into the shared `~/.nurl/models` cache
 
 A model split into several files (`NAME-00001-of-0000N.gguf` …, as
 llama.cpp's gguf-split writes a large one) is named by its first file:
 the others are found beside it, or — fetched from Hugging Face — in the
-cache, and a pull of the first fetches them too. Files that were fetched
-together run together: after `hub pull` of the first, the next start asks
-the hub for the others that go with it.
+cache, and a pull of the first fetches them too.
 
 A bare `org/repo` is **not** a model argument for run/chat/serve: that
 names a whole safetensors checkpoint repository, so nurllama refuses it
