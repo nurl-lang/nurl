@@ -2504,7 +2504,9 @@ convention: whenever an owned binding of type `T` reaches its
 scope-exit point, the compiler inserts a call to `drop__<T-mangle>(self)`
 before freeing any owned fields of `T`. The signature is fixed: one
 parameter of the type itself, by value or `sink`, and no result; any
-other is a compile error. User `drop` methods MUST NOT
+other is a compile error. So is a `% Drop` for a type that is no struct
+or enum: a number, a pointer, a string, a slice, an option, a result or a
+closure has no release of its own to define. User `drop` methods MUST NOT
 panic and SHOULD NOT free the self pointer themselves — that
 responsibility belongs to the auto-drop machinery. Because the method
 runs at the drop, the drop is a use of the views the value holds (§9.14).

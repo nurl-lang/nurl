@@ -133374,13 +133374,18 @@ unsafe @ __impl_sig_check i lex s tname s mname s impl_nurl s impl_llvm s ty s t
 // The `drop` of a `% Drop`: the release glue calls it with the value that
 // is being released, whatever the program wrote, so it takes that value -
 // one parameter of the implementing type, not `inout` - and returns nothing.
-// (The parameters are kept as LLVM spells them: a `u32` is an `i32` there.)
+// That type is a struct or an enum: nothing else has a name the release
+// finds a `drop` by.
 @ __drop_sig_check i lex s impl_nurl s impl_llvm → v {
+    : s ty ? != 0 ( nurl_str_len impl_nurl ) ( nurl_str_cat impl_nurl `` ) ( llvm_to_nurl impl_llvm )
+    ? | != 0 ( nurl_str_starts impl_llvm `%Slice__` ) != ( nurl_str_get impl_llvm 0 ) 37 {
+        ( die lex ( nurl_str_cat3 `'% Drop ` ty `': a destructor belongs to a struct or an enum. A number, a pointer, a string, a slice, an option, a result or a closure has no release of its own to define. Put the value in a struct, ': Owner { … }', and write '% Drop Owner { @ drop Owner self → v { … } }'.` ) )
+        ^
+    } {}
     : s key ( nurl_str_cat `drop##` impl_llvm )
     ? & & ( seq ( nurl_sym_get2 g_impl_ret_syms key `__arity` ) `1` )
-    ( seq ( __ptypes_head ( nurl_sym_get2 g_impl_ret_syms key `__ptypes` ) ) ( nurl_llty impl_llvm ) )
+    ( seq ( __ptypes_head ( nurl_sym_get2 g_impl_ret_syms key `__ptypes` ) ) impl_llvm )
     ( seq ( nurl_sym_get g_impl_ret_syms key ) `void` ) { ^ } {}
-    : s ty ? != 0 ( nurl_str_len impl_nurl ) ( nurl_str_cat impl_nurl `` ) ( llvm_to_nurl impl_llvm )
     ( die lex ( nurl_str_cat4 `the 'drop' of '% Drop ` ty `' has another signature than the one it is called with: where a value is released the compiler calls 'drop' with the value itself and takes no result. Write '@ drop `
     ( nurl_str_cat ty ` self → v { … }': one parameter of the type itself (by value or 'sink', not 'inout'), and no result.` ) ) )
 }
