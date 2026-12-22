@@ -4275,8 +4275,11 @@ def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
     (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots E.vdeps) ∧
     (∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0) ∧
     -- (what the call does to the other arguments, and what the closures
-    -- handed to it change, ends it not)
-    ∀ E', callPost Γ fn args (args.getD p 0) = some E' → E'.live = true
+    -- handed to it change, ends it not: `callPost`'s kills hit it not)
+    (∀ i (hi : i < fn.params.length),
+      (fn.params[i].1 = .sink → hits .replace false (args.getD i 0) Ea = false) ∧
+      ∀ b, fn.params[i].1 = .inout b → hits b fn.params[i].2.elem.holdsView (args.getD i 0) Ea = false) ∧
+    ∀ d ∈ mutNames Γ args, hits d.kind.bound false d.root Ea = false
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp

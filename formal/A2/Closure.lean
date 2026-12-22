@@ -867,6 +867,20 @@ theorem DtorSafe.clean {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe 
   · exact Or.inl h1
   · exact Or.inr fun d hd => h1 d (clean_vdeps_sub _ hd)
 
+theorem ThruArgsOK.clean {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
+    (h : ThruArgsOK Γ F fn args) : ThruArgsOK (cleanC Γ) F fn args := by
+  intro p hp
+  obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne, hsurv, hmut⟩ := h p hp
+  refine ⟨Ea.clean, cleanC_of hEa, by rw [clean_live]; exact hl, by rw [clean_mode]; exact hcan, hF,
+    by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv hr => ?_, hne, fun i hi => ?_,
+    fun d hd => ?_⟩
+  · obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
+    rw [clean_live] at hlv
+    exact hno v E0 h0 hlv (List.map_subset _ (clean_vdeps_sub E0) hr)
+  · obtain ⟨h1, h2⟩ := hsurv i hi
+    exact ⟨fun hs => by rw [CallH.hits_clean hl]; exact h1 hs, fun b hb => by rw [CallH.hits_clean hl]; exact h2 b hb⟩
+  · rw [CallH.hits_clean hl]; exact hmut d (mutNames_clean Γ args hd)
+
 theorem CallDtorSafe.clean {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var}
     (h : CallDtorSafe Γ ps args) : CallDtorSafe (cleanC Γ) ps args :=
   ⟨fun i hi => ⟨fun hs => ((h.1 i hi).1 hs).clean, fun b hb => ((h.1 i hi).2 b hb).clean⟩,
@@ -879,7 +893,7 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
     (hc : CallT P Γ F f args E Γ1) {fn : Fn} (hf : P[f]? = some fn)
     -- (a call through a package: its receiver is a closure, so route U's
     -- `CallThruOK` is not the call's premise)
-    (hrecv : ∃ a ∈ args, ∃ ms q, (argE Γ a).ty.undtor = .fn ms q) (hton0 : fn.thruOn = []) :
+    (hrecv : ∃ a ∈ args, ∃ ms q, (argE Γ a).ty.undtor = .fn ms q) :
     CallT P (cleanC Γ) F f args (callRes (cleanC Γ) fn args) (callPost (cleanC Γ) fn args) := by
   obtain ⟨fn', hf', hlen, hargs, hnf, hds, _, _, hg, hton⟩ := hc
   rw [hf] at hf'; cases hf'
@@ -887,7 +901,7 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
     fun ht => (hg ht).imp callR_clean_regions
       (fun hc => absurd hc fun hc => by
         obtain ⟨a, ha, ms, q, h⟩ := hrecv
-        exact hc.2.1 a ha ms q h), ThruCallOK.nil hton0⟩
+        exact hc.2.1 a ha ms q h), ⟨hton.1, hton.2.clean⟩⟩
   rotate_left
   · simp only [argE_clean, clean_mode, clean_ty]
     obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh, hpinR⟩ := hnf d (mutNames_clean Γ args hd)
@@ -3006,12 +3020,9 @@ theorem cloProgress {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x 
   have hlc := callT_recv_live hcT hc
   obtain ⟨o, fs, te, env, cs, hslot⟩ := pkg_slot hi.toMInv hc hlc htc
   obtain ⟨f, fn, hfs, hf, hps, _, _, _, _, _, hnt, hton⟩ := pkg_code hcd hslot hj hσ hhd
-  -- AGORA-1316 (stage 3b): an interface with `thru` parameters
-  by_cases hsg : sig.thruOn = []
-  case neg => exact (by sorry /- S3b: a closure call of an interface with a `thru` parameter -/)
   have hnint : Ec.ty ≠ .int := fun h => by rw [h] at htc; cases htc
   have hcc : cleanC Γ c = some Ec := by rw [cleanC_of hc, clean_id (Or.inl hnint) hlc]
-  obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩ hsg) hnz
+  obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩) hnz
     hi.clean cleanC_clean hslot hf hps hnt hton
   have hxlt : x < m.nv := hi.nvS x (by simp [Stmt.vars])
   have hxe : x ≠ m.nv := fun e => by have := vlt hxlt; have := veq e; omega
@@ -3083,10 +3094,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hic := hi.clean
     have hcc : cleanC Γ c = some Ec := by rw [cleanC_of hc, clean_id (Or.inl hnint) hlc]
     have hxc : cleanC Γ x = none := cleanC_none.mpr hx
-    -- AGORA-1316 (stage 3b): an interface with `thru` parameters
-    by_cases hsg : sig.thruOn = []
-    case neg => exact (by sorry /- S3b: a closure call of an interface with a `thru` parameter -/)
-    obtain ⟨hie, hZ, hcT'⟩ := open_pkg hP hxc hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩ hsg) hnzs hic
+    obtain ⟨hie, hZ, hcT'⟩ := open_pkg hP hxc hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩) hnzs hic
       cleanC_clean hslot hf hps0 hnt hton
     let Ee := envE c Ec te cs
     let Γe := setE (cleanC Γ) m.nv Ee

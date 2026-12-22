@@ -689,6 +689,45 @@ theorem callPostAux_frame {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
           unfold hits at this ⊢
           rwa [killE_ty, killE_mode, killE_vdeps] at this
 
+/-- AGORA-1316: `callPostAux_frame`'s converse: a binding the call neither
+    moves nor changes, live, and hit by none of the call's kills of the
+    arguments it moves or changes (`Survives`), is live after them, with
+    what it depends on. -/
+theorem callPostAux_frame_live {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx),
+      (∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y) →
+      ∀ E0, Γ y = some E0 → E0.live = true → Survives ps as E0 →
+        ∃ E, callPostAux Γ0 fn args ps as i Γ y = some E ∧ E.live = true ∧ E.vdeps = E0.vdeps := by
+  intro ps
+  induction ps with
+  | nil => intro as i Γ _ E0 h0 hl _; cases as <;> exact ⟨E0, by simpa [callPostAux] using h0, hl, rfl⟩
+  | cons p ps ih =>
+    intro as i Γ hy E0 h0 hl hs
+    obtain ⟨pm, t⟩ := p
+    cases as with
+    | nil => cases pm <;> exact ⟨E0, by simpa [callPostAux] using h0, hl, rfl⟩
+    | cons a as =>
+      have hy' : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y :=
+        fun pa hpa => hy pa (by simp [hpa])
+      have hs' : Survives ps as E0 := fun pa hpa => hs pa (by simp [hpa])
+      obtain ⟨hsk, hio⟩ := hs ((pm, t), a) (by simp)
+      cases pm with
+      | inp => exact ih as (i + 1) Γ hy' E0 h0 hl hs'
+      | sink =>
+        have hay : a ≠ y := hy ((.sink, t), a) (by simp) rfl
+        have hk : killE .replace false a E0 = E0 := by unfold killE; rw [hsk rfl]; rfl
+        have h0' : (setE (kill .replace false a Γ) a { argE Γ0 a with live := false, dtor := false }) y =
+            some E0 := by simp only [setE, upd_ne _ _ hay.symm, A2.kill, h0, Option.map_some, hk]
+        exact ih as (i + 1) _ hy' E0 h0' hl hs'
+      | inout b =>
+        have hay : a ≠ y := hy ((.inout b, t), a) (by simp) rfl
+        have hk : killE b t.elem.holdsView a E0 = E0 := by unfold killE; rw [hio b rfl]; rfl
+        have h0' : (setE (kill b t.elem.holdsView a Γ) a
+            { argE Γ0 a with heldFresh := (if t.holdsView then false else (argE Γ0 a).heldFresh), held := if t.holdsView then
+              (argE Γ0 a).held ++ outHeld Γ0 fn args i ++ heldOfArgs Γ0 args else (argE Γ0 a).held }) y =
+            some E0 := by simp only [setE, upd_ne _ _ hay.symm, A2.kill, h0, Option.map_some, hk]
+        exact ih as (i + 1) _ hy' E0 h0' hl hs'
+
 /-- ... and keeps its flags: a call changes them only where it moves a
     binding or hands it over. -/
 theorem callPostAux_frame_flags {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
@@ -2457,11 +2496,11 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
       HeldOK (callS Γ F fn args base x kv).Φ .drop r ∧
       ∀ y E', (callS Γ F fn args base x kv).Φ y = some E' → E'.live = true → r ∉ roots E'.vdeps := by
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
-  obtain ⟨Ea, hEa, hl, hcan, _, _, hds, hno, hne, hpost⟩ := h.thruArgs p hp
+  obtain ⟨Ea, hEa, hl, hcan, _, _, hds, hno, hne, hsurv, hmut⟩ := h.thruArgs p hp
   have hpthru : p ∈ fn.thru := (List.mem_filter.mp hp).1
   obtain ⟨t, hpt⟩ := Fn.mem_thruOn hp
   have hplt : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
-  generalize ha : args.getD p 0 = a at hEa hds hno hne hpost ⊢
+  generalize ha : args.getD p 0 = a at hEa hds hno hne ⊢
   have hfnok := h.fnok
   obtain ⟨_, _, _, _, _, _, _, _, _, houts, _⟩ := hfnok
   -- an argument the call hands reaches `a` in no way but by being it
@@ -2564,7 +2603,45 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
   have hax : a ≠ x := fun e => by rw [e, h.fresh] at hEa; cases hEa
   obtain ⟨E1, h1⟩ : ∃ E1, callPost Γ fn args a = some E1 := by
     have := h.postdt.1 a; rw [hEa] at this; exact Option.isSome_iff_exists.mp this
-  have hl1 : E1.live = true := hpost E1 h1
+  -- (`ThruArgsOK`: no kill of the call's hits it)
+  have hl1 : E1.live = true := by
+    have hnm : ∀ pa ∈ fn.params.zip args, pa.1.1.moves = true → pa.2 ≠ a := by
+      intro pa hpa hm he
+      obtain ⟨i, hi⟩ := List.getElem_of_mem hpa
+      obtain ⟨hi', rfl⟩ := hi
+      have hil : i < fn.params.length := by simp at hi'; omega
+      have hia : i < args.length := by simp at hi'; omega
+      have hip : i ≠ p := fun e => by
+        subst e
+        have hz : ((fn.params.zip args)[i]'hi').1 = fn.params[i] := by simp
+        rw [hz] at hm
+        rw [List.getElem?_eq_getElem hil] at hpt
+        rw [Option.some.inj hpt] at hm; cases hm
+      exact hne i hia hip (by simpa [List.getD, hia] using he)
+    have hsv : Survives fn.params args Ea := by
+      intro pa hpa
+      obtain ⟨i, hi⟩ := List.getElem_of_mem hpa
+      obtain ⟨hi', rfl⟩ := hi
+      have hil : i < fn.params.length := by simp at hi'; omega
+      have hia : i < args.length := by simp at hi'; omega
+      obtain ⟨h1', h2'⟩ := hsurv i hil
+      simp only [List.getElem_zip]
+      have hg : args[i] = args.getD i 0 := by simp [List.getD, hia]
+      rw [hg]; exact ⟨h1', h2'⟩
+    obtain ⟨E2, h2, hl2, hv2⟩ := callPostAux_frame_live (Γ0 := Γ) (fn := fn) (args := args) fn.params args 0 Γ
+      hnm Ea hEa hl hsv
+    obtain ⟨E2', h2', ht2, hm2, _, _, _⟩ := callPostAux_frame (Γ0 := Γ) (fn := fn) (args := args) fn.params args 0 Γ
+      hnm E2 h2
+    rw [hEa] at h2'; cases h2'
+    unfold callPost at h1; rw [RSetup.killNames_eq, h2] at h1
+    simp only [Option.map_some, Option.some.injEq] at h1; subst h1
+    unfold RSetup.killAll
+    rw [if_neg]
+    · exact hl2
+    · simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true]
+      intro d hd
+      have := hmut d hd
+      unfold hits at this ⊢; rw [ht2, hm2, hv2]; exact this
   obtain ⟨E0, h0, _, ht0⟩ := h.postdt.2 _ E1 h1
   rw [hEa] at h0; cases h0
   have hm1 : E1.mode = Ea.mode ∧ E1.held = Ea.held := by

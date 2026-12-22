@@ -5239,12 +5239,8 @@ theorem callc_open {P : Prog} (hP : ProgOK P) {m : Mem} (hcd : MemCodes P m)
     obtain ⟨f', fn', hfs', hf', hps, _, hro, _, _, _, hnt, hton⟩ := pkg_code hcd hc hj hσ hhd
     rw [hfs] at hfs'; cases hfs'; rw [hf] at hf'; cases hf'
     have hcc := (cleanC_of hcΓ).trans (congrArg some (clean_id (Or.inl (fun h => by rw [h] at htc; cases htc)) hlc))
-    -- AGORA-1316 (stage 3b): an interface with `thru` parameters
-    by_cases hsg : (P[σ]?.map Fn.thruOn) = some []
-    case neg => exact (by sorry /- S3b: a closure call of an interface with a `thru` parameter -/)
     obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd
-      (hcT.clean hσ ⟨c, List.mem_cons_self, _, _, by unfold argE; rw [hcΓ]; exact htc⟩
-        (by rw [hσ] at hsg; simpa using hsg)) hnz
+      (hcT.clean hσ ⟨c, List.mem_cons_self, _, _, by unfold argE; rw [hcΓ]; exact htc⟩) hnz
       hi.clean cleanC_clean hc hf hps hnt hton
     refine ⟨_, hσ, hps, hro, ?_, _, _, _, _, hie, hcT'⟩
     obtain ⟨sig', hσ', hlen, -⟩ := hcT
