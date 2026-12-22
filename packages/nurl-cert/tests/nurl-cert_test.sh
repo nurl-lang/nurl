@@ -3582,9 +3582,17 @@ EOF
     [[ "$(lnt without)" == *"panic journal invariant violated at a call that may panic, to @$ln"* ]] || lnok=0
     sed "s/call i64 @$ln(i64 %n)/call i64 @nurl_block_free(i64 %n)/" "$LN/without.ll" > "$LN/release.ll"
     [[ "$(lnt release)" == *"validated 1, unsupported 0, mismatch 0"* ]] || lnok=0
+    # Handed what the caller owns, such a function reads it; a real release
+    # there is one the model does not follow.
+    sed -i -e "s/@ $ln i n/@ $ln String s i n/" -e "s/( $ln n )/( $ln s n )/" "$LN/p.nu"
+    "$NURLC" -g --keep=$ln "$LN/p.nu" > "$LN/lent.ll" 2>/dev/null
+    "$NURLC" --emit-core --keep=$ln "$LN/p.nu" > "$LN/p.core" 2>/dev/null
+    sed "s/@$ln(/@nurl_block_free(/" "$LN/lent.ll" > "$LN/freed.ll"
+    [[ "$(lnt lent)" == *"validated 1, unsupported 0, mismatch 0"* ]] || lnok=0
+    [[ "$(lnt freed)" == *"unsupported: __nurl_fn.pick: a raw free, copy or destructor call on memory a tracked value owns"* ]] || lnok=0
 done
 rm -rf "$LN"
-if [ $lnok = 1 ]; then ok "tv: a function whose literal name begins like a runtime function's is prepared for as any other that may panic (AGORA-1385)"
+if [ $lnok = 1 ]; then ok "tv: a function whose literal name begins like a runtime function's is read as any other (AGORA-1385)"
 else bad "tv: a literal name that begins like a runtime function's (AGORA-1385)"; fi
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no

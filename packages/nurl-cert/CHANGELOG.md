@@ -10,7 +10,7 @@
 
 ### Fixed
 
-- **`tv` tells the runtime functions that cannot start a panic by their whole names** (AGORA-1385). A function of the program's own that keeps a literal name (`--keep`) beginning like one of them, `nurl_free_all` say, was taken for one as well, and a caller that did not prepare for its panic validated.
+- **`tv` tells the runtime functions that cannot start a panic by their whole names** (AGORA-1385). A function of the program's own that keeps a literal name (`--keep`) beginning like one of them, `nurl_free_all` say, was taken for one as well, and a caller that did not prepare for its panic validated. A raw release is told by its whole name too: a caller that handed such a function memory it owned was refused (`unsupported`).
 
 ## [0.18.3] — 2026-12-22
 

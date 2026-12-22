@@ -887,11 +887,8 @@ $ `shape.nu`
 }
 
 // A raw release: nurl_free, or nurl_block_free, which differs in what the
-// optimiser may do with the block's last contents and in nothing here. By
-// how the name begins: what is taken for a release is refused more, not less.
-@ _tv_raw_release s callee → b {
-    ^ | != 0 ( nurl_str_starts callee `@nurl_free` ) != 0 ( nurl_str_starts callee `@nurl_block_free` )
-}
+// optimiser may do with the block's last contents and in nothing here.
+@ _tv_raw_release s callee → b { ^ ( __tv_is_word `@nurl_free @nurl_free_nonnull @nurl_block_free` callee ) }
 
 // For a helper's body (the callee is bytes [q, e) of `t`, its `@` first): a
 // runtime callee that never starts a panic. Not the drop-if and clone-if

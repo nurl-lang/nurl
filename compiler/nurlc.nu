@@ -47147,7 +47147,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ? ( str_contains_word ( nurl_sym_get2 syms call_name `__ffi_writes` ) ( nurl_str_int arg_idx ) ) { ( __rpg_write syms __rda `m` ) } {}
                 } {}
                 ? == arg_idx 0 {
-                    : s __me_base ( bck_generic_base call_name )
+                    : s __me_base ( bck_prim_name call_name )
                     ? ( __raw_writer __me_base ) { ( __rpg_write syms __rda `m` ) } {}
                     ? ( __raw_reallocator __me_base ) { ( __rpg_write syms __rda `r` ) } {}
                 } {}
@@ -68527,7 +68527,7 @@ unsafe @ __callee_decl_name s cn → s {
 }
 
 inline @ __bck_raw_call_rules i lex i syms s call_name → v {
-    : s base ( bck_generic_base call_name )
+    : s base ( bck_prim_name call_name )
     ? != 0 g_raw_fns {
         ? | != 0 ( nurl_sym_len g_raw_fns call_name ) != 0 ( nurl_sym_len g_raw_fns ( __callee_decl_name call_name ) ) {
             ( __raw_call_die lex ( nurl_str_cat3 `'` ( bck_fn_show call_name ) `' is declared 'raw': it trusts its caller for what its comment says it requires (a pointer that is live, a size that fits, code that is sound), which the compiler cannot check — so only an 'unsafe' function, vouching for that, may call it. Use the safe API its package offers around it, or, if this function genuinely needs it and you vouch for the call, declare it 'unsafe @ name …'.` ) )
@@ -81790,6 +81790,15 @@ unsafe @ __bck_row_sl s rec → s {
     : i k ( nurl_str_find callee `__` )
     ? <= k 0 { ^ ( nurl_str_cat callee `` ) } {}
     ^ ( nurl_str_slice callee 0 k )
+}
+
+// The name by which the lists of raw-memory functions know a callee: the
+// generic it is an instance of, else its own. A runtime function is no
+// generic: a program's own `nurl_free__peek` is what its body is.
+@ bck_prim_name s callee → s {
+    : s g ( bck_generic_base callee )
+    ? != 0 ( nurl_sym_len2 g_generic_syms g `__tparams` ) { ^ g } {}
+    ^ ( nurl_str_cat callee `` )
 }
 
 // Does `callee` (an instance, or its generic) only ever invoke its closure
