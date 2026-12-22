@@ -26,7 +26,9 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
-CC="${CC:-cc}"
+# (the compiles run from the root: a relative override is the caller's path)
+case "$NURLC" in /*) ;; *) NURLC="$PWD/$NURLC" ;; esac
+CC="${CC:-${CLANG:-cc}}"
 
 [ -x "$NURLC" ] || { echo "compile_scaling: $NURLC not found — run ./build.sh" >&2; exit 2; }
 if [ "$(uname -s)" != Linux ] || ! command -v "$CC" > /dev/null; then

@@ -1459,6 +1459,7 @@ generated from.
 | `g_pl_seen` | :3500 | `gen_fn_decl_concrete`, `gen_foreach`, `mem_note_plend`, `mem_note_plroot` | …and whether a `??` payload or a `~` loop element has been bound in it (`__plend` / `__plroot` / `__econt`): … |
 | `g_place_got` | :2813 | `__gen_field_store_body`, `__gen_member_body`, `gen_ident` |  |
 | `g_place_want` | :2812 | `__gen_field_store_body`, `__gen_member_body`, `gen_ident` | A field read or written in place (__gen_member_body, __gen_field_store_body): set just before the object is … |
+| `g_plf_n` | :5254 | `gen_fn_decl_concrete`, `gen_match` | Payload bindings of an option field in the function being compiled (`__plfsrc`, gen_match): while 0, no name is … |
 | `g_plp_n` | :4744 | `__mem_udrop_bind_flag` | bindings __call_lends_params_only marked `__plp` in this module; 0: __plp_of looks nothing up |
 | `g_pmove_n` | :4960 | `__mem_udrop_bind_flag`, `gen_fn_decl_concrete` | How many bindings of the function being compiled took over a `% Drop` parameter's own value (`: R q p`, … |
 | `g_pp` | :786 | `__pp_init` | tuples kept for the module: pairs, 2 words each (a tuple of n is a pair of a tuple of n-1 and its last) |

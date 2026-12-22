@@ -1,0 +1,21 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+tmp_tag 1 1
+tmp_bind 1 1
+tmp_ret 1 1
+tmp_sink 1 1
+tmp_lent 1 1
+tmp_err 0 0
+bind_lent 1 1
+whole_lent 1 1
+arm_lent 1 1
+arm_ret 1 1
+arm_result T 1 1
+arm_result F 0 0
+lit_arg 1 1
+lit_none 0 0
+inout_lent 1 1
+replaced 2 2
+112
