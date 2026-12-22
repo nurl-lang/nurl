@@ -2839,19 +2839,8 @@ long long nurl_path_type_follow(const char *path) {
  * helpers below answer the question rather than exporting S_IFMT. */
 #define NURL_STAT_SLOTS 16
 
-/* Windows' plain struct stat has a 32-bit st_size: a file of 2 GB and more
- * has an error or a wrong size there. */
-#ifdef _WIN32
-typedef struct _stat64 nurl__stat_t;
-#  define nurl__stat(path, st) _stat64((path), (st))
-#  define nurl__fstat(fd, st) _fstat64((fd), (st))
-#else
-typedef struct stat nurl__stat_t;
-#  define nurl__stat(path, st) stat((path), (st))
-#  define nurl__fstat(fd, st) fstat((fd), (st))
-#endif
-
-static void nurl__stat_fill(const nurl__stat_t *st, long long *out) {
+#ifndef _WIN32
+static void nurl__stat_fill(const struct stat *st, long long *out) {
     int i;
     for (i = 0; i < NURL_STAT_SLOTS; i++) out[i] = 0;
     out[0]  = (long long)st->st_mode;
@@ -2863,12 +2852,10 @@ static void nurl__stat_fill(const nurl__stat_t *st, long long *out) {
     out[7]  = (long long)st->st_ino;
     out[8]  = (long long)st->st_dev;
     out[9]  = (long long)st->st_rdev;
-    out[12] = (long long)st->st_atime;
-    out[14] = (long long)st->st_ctime;
-#if !defined(_WIN32)
     out[10] = (long long)st->st_blocks;
     out[11] = (long long)st->st_blksize;
-#endif
+    out[12] = (long long)st->st_atime;
+    out[14] = (long long)st->st_ctime;
 #if defined(__linux__) || defined(__unix__)
 #  if defined(st_mtime) || defined(__USE_XOPEN2K8) || defined(_BSD_SOURCE) || defined(__linux__)
     out[3]  = (long long)st->st_mtim.tv_nsec;
@@ -2882,75 +2869,116 @@ static void nurl__stat_fill(const nurl__stat_t *st, long long *out) {
 #endif
 }
 
-#ifdef _WIN32
-/* What the C runtime's stat leaves out or rounds, asked of the handle: the
- * file's index and volume (st_ino is 0 there, st_dev a drive number), which
- * tell one file from another, and its times to 100 ns. The file's
- * attributes; 0 when the handle has no such answer. */
-static DWORD nurl__stat_handle(HANDLE h, long long *out) {
+#else
+static int nurl__fs_windows_error(DWORD error);
+
+/* A FILETIME (100 ns since 1601) as seconds and nanoseconds since 1970. */
+static void nurl__stat_time(FILETIME t, long long *s, long long *ns) {
+    const unsigned long long epoch = 116444736000000000ULL;
+    unsigned long long v = ((unsigned long long)t.dwHighDateTime << 32) | t.dwLowDateTime;
+    *s = v >= epoch ? (long long)((v - epoch) / 10000000) : 0;
+    *ns = v >= epoch ? (long long)((v - epoch) % 10000000) * 100 : 0;
+}
+
+/* Windows: every field from ONE open handle, so the record is of one file
+ * whatever its path names a moment before or after. The C runtime's own
+ * stat is not asked: its plain struct has 32 bits of the size, it knows no
+ * file index (st_ino 0) and calls the drive number st_dev — `ino` and `dev`
+ * are the file's index and its volume here, which tell one file from
+ * another. `ctime` is the creation time, as in the C runtime. `path`, when
+ * there is one, tells a program by its extension (the execute bits). On a
+ * failure -1 with errno, and `out` is as it was. */
+static int nurl__stat_handle(HANDLE h, const char *path, long long *out) {
     BY_HANDLE_FILE_INFORMATION f;
-    if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &f)) return 0;
-    unsigned long long m = ((unsigned long long)f.ftLastWriteTime.dwHighDateTime << 32) | f.ftLastWriteTime.dwLowDateTime;
-    unsigned long long a = ((unsigned long long)f.ftLastAccessTime.dwHighDateTime << 32) | f.ftLastAccessTime.dwLowDateTime;
-    const unsigned long long epoch = 116444736000000000ULL; /* 1601 → 1970 */
+    long long mode;
+    int i;
+    SetLastError(NO_ERROR);
+    DWORD type = GetFileType(h) & ~(DWORD)FILE_TYPE_REMOTE;
+    if (type == FILE_TYPE_CHAR || type == FILE_TYPE_PIPE) {
+        DWORD waiting = 0;
+        if (type == FILE_TYPE_PIPE && !PeekNamedPipe(h, NULL, 0, NULL, &waiting, NULL)) waiting = 0;
+        for (i = 0; i < NURL_STAT_SLOTS; i++) out[i] = 0;
+        out[0] = type == FILE_TYPE_CHAR ? _S_IFCHR : _S_IFIFO;
+        out[1] = (long long)waiting;
+        out[6] = 1;
+        return 0;
+    }
+    if (type != FILE_TYPE_DISK) {
+        DWORD e = GetLastError();
+        if (e == NO_ERROR || e == ERROR_INVALID_HANDLE) { errno = EBADF; return -1; }
+        return nurl__fs_windows_error(e);
+    }
+    if (!GetFileInformationByHandle(h, &f)) return nurl__fs_windows_error(GetLastError());
+    mode = (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? _S_IFDIR | _S_IEXEC : _S_IFREG;
+    mode |= (f.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? _S_IREAD : _S_IREAD | _S_IWRITE;
+    if (path) {
+        size_t n = strlen(path);
+        const char *x = n > 4 ? path + n - 4 : "";
+        if (!_stricmp(x, ".exe") || !_stricmp(x, ".com") || !_stricmp(x, ".bat") || !_stricmp(x, ".cmd"))
+            mode |= _S_IEXEC;
+    }
+    mode |= (mode & 0700) >> 3 | (mode & 0700) >> 6;
+    for (i = 0; i < NURL_STAT_SLOTS; i++) out[i] = 0;
+    out[0] = mode;
     out[1] = (long long)(((unsigned long long)f.nFileSizeHigh << 32) | f.nFileSizeLow);
-    if (m >= epoch) { out[2] = (long long)((m - epoch) / 10000000); out[3] = (long long)((m - epoch) % 10000000) * 100; }
-    if (a >= epoch) { out[12] = (long long)((a - epoch) / 10000000); out[13] = (long long)((a - epoch) % 10000000) * 100; }
+    nurl__stat_time(f.ftLastWriteTime, &out[2], &out[3]);
     out[6] = (long long)f.nNumberOfLinks;
     out[7] = (long long)(((unsigned long long)f.nFileIndexHigh << 32) | f.nFileIndexLow);
     out[8] = (long long)f.dwVolumeSerialNumber;
-    return f.dwFileAttributes;
+    nurl__stat_time(f.ftLastAccessTime, &out[12], &out[13]);
+    nurl__stat_time(f.ftCreationTime, &out[14], &out[15]);
+    return 0;
 }
 
-/* … of a path the C runtime's stat has answered for. */
-static void nurl__stat_named(const char *path, long long *out) {
+static int nurl__stat_named(const char *path, long long *out) {
+    int r;
     HANDLE h = CreateFileA(path, FILE_READ_ATTRIBUTES,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    if (h == INVALID_HANDLE_VALUE) return;
-    (void)nurl__stat_handle(h, out);
+    if (h == INVALID_HANDLE_VALUE) return nurl__fs_windows_error(GetLastError());
+    r = nurl__stat_handle(h, path, out);
     CloseHandle(h);
+    return r;
 }
 #endif
 
 long long nurl_stat_into(const char *path, long long *out) {
-    nurl__stat_t st;
     if (!path || !out) return -1;
-    if (nurl__stat(path, &st) != 0) return -1;
-    nurl__stat_fill(&st, out);
 #ifdef _WIN32
-    nurl__stat_named(path, out);
-#endif
+    return nurl__stat_named(path, out);
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    nurl__stat_fill(&st, out);
     return 0;
+#endif
 }
 
 /* The link itself, never what it points at. On Windows there is no
  * lstat(2) and this is stat(2) — the same degradation nurl_path_type
  * already documents. */
 long long nurl_lstat_into(const char *path, long long *out) {
-    nurl__stat_t st;
     if (!path || !out) return -1;
 #ifdef _WIN32
-    if (nurl__stat(path, &st) != 0) return -1;
+    return nurl__stat_named(path, out);
 #else
+    struct stat st;
     if (lstat(path, &st) != 0) return -1;
-#endif
     nurl__stat_fill(&st, out);
-#ifdef _WIN32
-    nurl__stat_named(path, out);
-#endif
     return 0;
+#endif
 }
 
 long long nurl_fstat_into(long long fd, long long *out) {
-    nurl__stat_t st;
     if (!out) return -1;
-    if (nurl__fstat((int)fd, &st) != 0) return -1;
-    nurl__stat_fill(&st, out);
 #ifdef _WIN32
-    (void)nurl__stat_handle((HANDLE)_get_osfhandle((int)fd), out);
-#endif
+    return nurl__stat_handle((HANDLE)_get_osfhandle((int)fd), NULL, out);
+#else
+    struct stat st;
+    if (fstat((int)fd, &st) != 0) return -1;
+    nurl__stat_fill(&st, out);
     return 0;
+#endif
 }
 
 /* Classify a raw st_mode. The S_IF* constants are not values NURL can
@@ -4170,13 +4198,11 @@ void *nurl_file_map_stat(const char *path, long long stream, long long *len, lon
     DWORD open_err = GetLastError();
     free(wpath);
     if (f == INVALID_HANDLE_VALUE) { nurl__fs_windows_error(open_err); return NULL; }
-    void *m = nurl__map_handle(f, stream, len);
+    long long was[NURL_STAT_SLOTS];
+    void *m = NULL;
+    if (!st || nurl__stat_handle(f, path, was) == 0) m = nurl__map_handle(f, stream, len);
     int e = errno;
-    if (st && *len >= 0) {
-        for (int i = 0; i < NURL_STAT_SLOTS; i++) st[i] = 0;
-        DWORD at = nurl__stat_handle(f, st);
-        st[0] = _S_IFREG | _S_IREAD | ((at & FILE_ATTRIBUTE_READONLY) ? 0 : _S_IWRITE);
-    }
+    if (st && *len >= 0) memcpy(st, was, sizeof was);
     CloseHandle(f);
     errno = e;
     return m;
