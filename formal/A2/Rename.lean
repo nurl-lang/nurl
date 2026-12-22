@@ -484,10 +484,10 @@ structure RSetup.OK (S : RSetup) : Prop where
   σ_T_inj : ∀ v w r, S.σ v = [⟨r, .self⟩] → S.σ w = [⟨r, .self⟩] → r ∈ S.T → v = w
   /-- ... and is a live binding of the frame that allows `.drop`, viewed by
       no destructor and held by no borrowed parameter a `.drop` ends, holding
-      no view of its own tree, and depended on by no live binding. -/
+      no view of its own tree, and hit by a `.drop` in no live binding. -/
   T_ent  : ∀ r ∈ S.T, ∃ E, S.Φ r = some E ∧ E.live = true ∧ canDo E.mode .drop ∧ OwnFree r E ∧
              DtorSafe S.Φ .drop false r ∧ HeldOK S.Φ .drop r ∧
-             ∀ y E', S.Φ y = some E' → E'.live = true → r ∉ roots E'.vdeps
+             ∀ y E', S.Φ y = some E' → E'.live = true → hits .drop false r E' = false
 
 /-- Agora #916: a lift adds nothing in memory to a held-fresh borrow. -/
 theorem RSetup.memDeps_heldA {S : RSetup} {E : Entry} (h : S.OK) (hp : RSetup.HeldP E) : memDeps (S.heldA E) = [] := by
@@ -7669,12 +7669,14 @@ theorem canon_kill_T (h : S.OK) {Γ : Ctx} (hab : S.AbsOK Γ) (hw : CtxWF Γ) (h
   have hw' := hw.kill e false q
   have hn' := hn.kill e false q
   obtain ⟨_, _, _, _, _, _, _, hfree⟩ := h.T_ent r hr
-  -- the frame: no live binding depends on `r`
+  -- the frame: no live binding is hit by a `.drop` of `r`, so by no change
+  -- up to it
   have hframe : ∀ y E, S.Φ y = some E → killE e false r E = E := fun y E hE => by
     refine killE_of_not ?_
     cases hl : E.live
     · exact Or.inl rfl
-    · refine Or.inr (hits_false_of fun d hd hdr => absurd (hdr ▸ List.mem_map_of_mem hd) (hfree y E hE hl))
+    · refine Or.inr (hits_of_drop ?_ (hfree y E hE hl))
+      cases e <;> simp_all [Eff.le, Eff.leb]
   refine ⟨fun y => ⟨?_, fun A B hA hB => ?_⟩, canon_wf_sub h hab' hw' hn', canon_names_sub h hab' hn',
     NewNoReach.of_le fun y B hB => ?_⟩
   · rcases canon_cases_sub h Γ y with ⟨v, rfl, hp, hc⟩ | ⟨v, rfl, hp, hc⟩ | ⟨hy, hc⟩

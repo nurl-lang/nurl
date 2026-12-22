@@ -870,13 +870,15 @@ theorem DtorSafe.clean {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe 
 theorem ThruArgsOK.clean {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
     (h : ThruArgsOK Γ F fn args) : ThruArgsOK (cleanC Γ) F fn args := by
   intro p hp
-  obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne, hsurv, hmut⟩ := h p hp
+  obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut⟩ := h p hp
   refine ⟨Ea.clean, cleanC_of hEa, by rw [clean_live]; exact hl, by rw [clean_mode]; exact hcan, hF,
-    by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv hr => ?_, hne, fun i hi => ?_,
-    fun d hd => ?_⟩
+    by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv => ?_, fun j hj Eb hEb hr => ?_, hne,
+    fun i hi => ?_, fun d hd => ?_⟩
   · obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
     rw [clean_live] at hlv
-    exact hno v E0 h0 hlv (List.map_subset _ (clean_vdeps_sub E0) hr)
+    rw [CallH.hits_clean hlv]; exact hno v E0 h0 hlv
+  · obtain ⟨E0, h0, rfl⟩ := cleanC_some hEb
+    exact hargs j hj E0 h0 (List.map_subset _ (fun _ hd => Entry.clean_vdeps_sub hd) hr)
   · obtain ⟨h1, h2⟩ := hsurv i hi
     exact ⟨fun hs => by rw [CallH.hits_clean hl]; exact h1 hs, fun b hb => by rw [CallH.hits_clean hl]; exact h2 b hb⟩
   · rw [CallH.hits_clean hl]; exact hmut d (mutNames_clean Γ args hd)

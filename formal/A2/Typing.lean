@@ -3661,6 +3661,15 @@ theorem Eff.kills_drop {e : Eff} {hv : Bool} {k : Kind} (he : e.le .drop) (h : e
     Eff.drop.kills hv k = true := by
   cases e <;> cases k <;> simp_all [Eff.kills, Eff.le, Eff.leb]
 
+/-- What a `.drop` hits not, a change up to `.drop` hits not. -/
+theorem hits_of_drop {e : Eff} {hv : Bool} {x : Var} {E : Entry} (he : e.le .drop)
+    (h : hits .drop hv x E = false) : hits e hv x E = false := by
+  unfold hits at h ⊢
+  simp only [Bool.and_eq_false_iff, List.any_eq_false, Bool.and_eq_true, beq_iff_eq, not_and] at h ⊢
+  rcases h with h | h
+  · exact Or.inl h
+  · exact Or.inr fun d hd hr hk => h d hd hr (Eff.kills_drop he hk)
+
 theorem Edit.effAt_le_drop (op : Edit) (k : Kind) (s rv : Bool) : (op.effAt k s rv).le .drop := by
   rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp [Eff.le, Eff.leb]
 
@@ -4272,7 +4281,10 @@ def thruOK (fn : Fn) : Prop :=
 def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
     args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
-    (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots E.vdeps) ∧
+    -- (no live binding is hit by a `.drop` of it: what depends on it by
+    -- name, or on its handle alone, stays; no argument depends on it at all)
+    (∀ v E, Γ v = some E → E.live = true → hits .drop false (args.getD p 0) E = false) ∧
+    (∀ j < args.length, ∀ Eb, Γ (args.getD j 0) = some Eb → args.getD p 0 ∉ roots Eb.vdeps) ∧
     (∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0) ∧
     -- (what the call does to the other arguments, and what the closures
     -- handed to it change, ends it not: `callPost`'s kills hit it not)

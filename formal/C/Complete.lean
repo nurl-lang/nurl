@@ -195,8 +195,8 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
     refine ⟨⟨fun r hr => ?_, fun o ho' => ?_⟩, fun g hg hgt => h3 g ((hcl.1 g).mpr hg) (ThruFn.uncomplete hc hgt)⟩
     · rw [← hpar]; exact h1 r (by rw [hth]; exact hr)
     · rw [← hth]; exact h2 o (by rw [ho]; exact ho')
-  · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne, hsurv, hmut⟩ := h.2 q (by rw [hs.thruOn]; exact hq)
-    refine ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne, fun i hi => ?_, hmut⟩
+  · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut⟩ := h.2 q (by rw [hs.thruOn]; exact hq)
+    refine ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, fun i hi => ?_, hmut⟩
     have hi' : i < f.params.length := by rw [hpar]; exact hi
     have he : f'.params[i] = f.params[i] := List.getElem_of_eq hpar.symm hi
     rw [he]; exact hsurv i hi'
