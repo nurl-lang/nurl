@@ -49,6 +49,9 @@ $ `stdlib/core/vec.nu`
 
 @ in_an_inner_block b c → i { : ?H o ( some 1 ) ^ ?? o { T x → { : ~ H y x = . y t ( tx 22 ) { : H z y ( eat z ) } } F → 0 } }
 
+// (the second name is given the field, and gives the value back)
+@ given_back b c → i { : ?H o ( some 1 ) ^ ?? o { T x → { : ~ H y x : ~ H z y ? c { = . z t ( tx 22 ) } {} = y z ( eat y ) } F → 0 } }
+
 @ value_then_literal b c → i {
     : ?H o ( some 1 )
     ^ ?? o { T x → { : ~ H y x = y ( mk 7 ) : ?H q @ ?H { T y } ?? q { T u → ( num u ) F → 0 } } F → 0 }
@@ -106,6 +109,7 @@ $ `stdlib/core/vec.nu`
     ( both `field_then_kept` \ b c → i { ^ ( field_then_kept c ) } )
     ( both `by_a_second_name` \ b c → i { ^ ( by_a_second_name c ) } )
     ( both `in_an_inner_block` \ b c → i { ^ ( in_an_inner_block c ) } )
+    ( both `given_back` \ b c → i { ^ ( given_back c ) } )
     ( both `value_then_literal` \ b c → i { ^ ( value_then_literal c ) } )
     ( both `value_on_some_runs` \ b c → i { ^ ( value_on_some_runs c ) } )
     ( both `value_and_field` \ b c → i { ^ ( value_and_field c ) } )

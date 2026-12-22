@@ -106550,11 +106550,27 @@ unsafe @ str_has_index s list i k → b {
 // The binding `ptr` is given the value of `src`, one with no copy that owns
 // some fields on its own: `: H y x`. A second name of it - `src` keeps
 // those fields, and they go with whichever name is handed on (AGORA-1496).
+// (Given back to the name it came from, `: ~ H z y  = y z`, it is that name's
+// own value: noted, the two would each be the other's source.)
 @ __ffof_note i syms s ptr s src → v {
     ? & == 0 ( nurl_sym_len2 syms src `__ffof` ) == 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 src `__ff` ( nurl_str_int g_ff_gen ) ) ) { ^ v } {}
     : s of ( nurl_sym_get2 syms ptr `__ffof` )
     ? ( str_contains_word of src ) { ^ v } {}
+    // (only a name that is a source already can close a ring)
+    ? && != 0 ( nurl_sym_len2 syms ptr `__ffsrc` ) ( __ffof_reaches syms src ptr ) { ^ v } {}
+    ( nurl_sym_set_deep syms ( nurl_str_cat src `__ffsrc` ) `1` )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ffof` ) ? == 0 ( nurl_str_len of ) ( nurl_str_cat src `` ) ( nurl_str_cat3 of ` ` src ) )
+}
+
+// Did `ptr` get its value from `want`, straight or through other names?
+@ __ffof_reaches i syms s ptr s want → b {
+    : ~ s of ( nurl_sym_get2 syms ptr `__ffof` )
+    ? ( str_contains_word of want ) { ^ T } {}
+    ~ != 0 ( nurl_str_len of ) {
+        ? ( __ffof_reaches syms ( str_first_word of ) want ) { ^ T } {}
+        = of ( str_skip_word of )
+    }
+    ^ F
 }
 
 // …where `ptr` is handed on: not on the runs it was given a value of its own

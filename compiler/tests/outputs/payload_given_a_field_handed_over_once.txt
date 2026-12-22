@@ -14,6 +14,8 @@ OUTPUT
 [drop text 22] | by_a_second_name 107 once
 [drop text 22] | in_an_inner_block 107 once
 [drop text 22] | in_an_inner_block 107 once
+[drop text 22] | given_back 107 once
+[drop text 1] | given_back 106 once
 [drop text 7] [drop text 1] | value_then_literal 706 once
 [drop text 7] [drop text 1] | value_then_literal 706 once
 [drop text 7] [drop text 1] | value_on_some_runs 1 once
