@@ -149,10 +149,7 @@ $ `stdlib/core/slice.nu`
                 } {}
                 : String se ( string_from ( output_stderr o ) )
                 // old-toolchain flag rejection → retry once without it.
-                // Pre-0.10.8 compilers answer either "cannot open
-                // '--ffi-host-imports'" (flag taken as a file) or a bare
-                // usage line, depending on vintage.
-                ? & with_flag | ( string_contains se `--ffi-host-imports` ) ( string_contains se `usage: nurlc` ) {
+                ? & with_flag ( __wb_flag_rejected se ) {
                     = with_flag F
                 } {
                     : String msg ( string_from `nurlc failed:\n` )
@@ -165,6 +162,16 @@ $ `stdlib/core/slice.nu`
         = attempt + attempt 1
     }
     ^ @ !String String { F ( string_from `nurlc failed` ) }
+}
+
+// Did nurlc refuse --ffi-host-imports? Pre-0.10.8 compilers answer either
+// "nurlc: cannot open '--ffi-host-imports'" (the flag taken as a file) or
+// a bare usage line, depending on vintage, and that answer is the first
+// line of stderr. Only the first line counts: a diagnostic's header comes
+// first and the source it echoes after it, so the caller's source (a
+// string that spells the flag) never reads as the refusal.
+@ __wb_flag_rejected String se → b {
+    ^ | ( string_starts_with se `nurlc: cannot open '--ffi-host-imports'` ) ( string_starts_with se `usage: nurlc` )
 }
 
 // Post-rewrite IR scan for canvas/audio host imports (same patterns as

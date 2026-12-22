@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here.
 
+## [0.3.11] — 2026-12-22
+
+### Fixed
+
+- A build fails with its own diagnostic when the source spells
+  `--ffi-host-imports` or `usage: nurlc`. wasmbuilder retries without
+  `--ffi-host-imports` when an old toolchain refuses the flag, and it took
+  any mention of either text in nurlc's stderr as that refusal, including
+  source lines that diagnostics echo. Then the caller got the retry's
+  diagnostic instead of the first attempt's. Only stderr's first line is
+  read now: a diagnostic's header comes first and its source echo after.
+
 ## [0.3.10] — 2026-12-15
 
 ### Fixed
