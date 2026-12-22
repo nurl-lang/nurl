@@ -709,6 +709,9 @@ $ `stdlib/core/slice.nu`
     // bytes a position (ctxpb), or a pooled block's (ctxdiv positions)
     b ctx_grow
     i ctx_cap
+    // … the device failed while rows moved up in them: what they hold is
+    // no sequence's, until one starts from 0
+    b ctx_lost
     ( Vec i ) ctxkind
     ( Vec i ) ctxidx
     ( Vec i ) ctxpb
@@ -879,7 +882,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
-        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 } )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1308,7 +1311,7 @@ $ `stdlib/core/slice.nu`
 // The expert cache's slots a … b − 1 emptied for somebody else: the experts
 // in them move into colder slots, on the device (xc_moves), and those that
 // lose theirs are copied out to RAM first, as for a load. F when the device
-// failed.
+// failed: the slots stay the cache's.
 @ __lm_xc_lend inout LlmImpl m i a i b → b {
     ( __lm_ram_join m )
     ( xc_next_pass . m xc )
@@ -1335,12 +1338,20 @@ $ `stdlib/core/slice.nu`
             : b _w ( vec_set [LkW] . . m xc slotw + * t 3 p ( __lm_w_at pool * t sb ( vec_at [i] . . m xc pgt p ) sb ) )
             = p + p 1
         }
-        ? ok {} { ^ F }
+        ? ok {} {
+            // (part of one expert over another)
+            : ( Vec i ) tv ( vec_new [i] )
+            ( vec_push [i] tv t )
+            ( __lm_xc_drop m tv )
+            ^ F
+        }
         ( xc_moved . m xc s t )
         = j + j 2
     }
     ( xc_lend . m xc a b )
-    ^ ( __lm_xc_sync_at m )
+    : b ok ( __lm_xc_sync_at m )
+    ? ok {} { ( xc_return . m xc a b ) }
+    ^ ok
 }
 
 // Where the context's buffers lie in the slots lent to them, for `cap`
@@ -1387,14 +1398,13 @@ $ `stdlib/core/slice.nu`
     ^ @ LmCtxLay { pool off n slots }
 }
 
-// `n` floats of `buf` from o1 on moved to o2 ≥ o1 — by way of another
-// buffer, last piece first, where the two overlap.
-@ __lm_move_up inout LlmImpl m GkBuf buf i o1 i o2 i n → b {
+// `n` floats of `buf` from o1 on moved to o2 ≥ o1 — by way of `by`, last
+// piece first, where the two overlap.
+@ __lm_move_up LlmImpl m GkBuf buf i o1 i o2 i n GkBuf by → b {
     ? == o1 o2 { ^ T } {}
     ? >= o2 + o1 n { ^ ( gk_dbuf_copy . m kit ( gk_buf_view buf o2 n ) ( gk_buf_view buf o1 n ) ) } {}
-    : i bn 4194304
-    : GkBuf by ( gk_dbuf_new . m kit ? < n bn n bn GK_F32 )
-    : ~ b ok ( gk_buf_ok by )
+    : i bn ( gk_buf_len by )
+    : ~ b ok T
     : ~ i e n
     ~ & ok > e 0 {
         : i q ? < e bn e bn
@@ -1407,7 +1417,8 @@ $ `stdlib/core/slice.nu`
 
 // The context's buffers for `cap` positions in the expert cache's first
 // slots, their rows with them; F, everything as it was, when that leaves the
-// experts fewer slots than a step needs.
+// experts fewer slots than a step needs or the device fails — but for rows
+// that were moving over one another then: those are lost (ctx_lost).
 @ __lm_ctx_lend inout LlmImpl m i cap → b {
     : i h0 . . m xc head
     : LmCtxLay to ( __lm_ctx_lay m cap )
@@ -1417,10 +1428,11 @@ $ `stdlib/core/slice.nu`
     ? < least * 2 . m n_expert { = least * 2 . m n_expert } {}
     ? < - - . . m xc slots . . m xc tail . to slots least { ^ F } {}
     ? | == 0 ( vec_len [GkBuf] . . m xc pool ) == 0 ( vec_len [i] . m ctxkind ) { ^ F } {}
-    ? > . to slots h0 {
-        ? ( __lm_xc_lend m h0 . to slots ) {} { = . m alloc_failed T ^ F }
-        = . . m xc head . to slots
-    } {}
+    // (had before any row moves)
+    : GkBuf by ? > h0 0 ( gk_dbuf_new . m kit 4194304 GK_F32 ) ( gk_buf_none GK_F32 )
+    ? & > h0 0 ! ( gk_buf_ok by ) { ^ F } {}
+    : i h1 ? > . to slots h0 . to slots h0
+    ? > h1 h0 { ? ( __lm_xc_lend m h0 h1 ) {} { ^ F } } {}
     : LmCtxLay was ( __lm_ctx_lay m . m ctx_cap )
     : ~ b ok T
     : ~ i k - ( vec_len [i] . to n ) 1
@@ -1428,14 +1440,22 @@ $ `stdlib/core/slice.nu`
         : GkBuf pool ( vec_at [GkBuf] . . m xc pool ( vec_at [i] . to pool k ) )
         : GkBuf old ( __lm_ctx_get m k )
         : i o2 ( vec_at [i] . to off k )
-        ? > h0 0 { = ok ( __lm_move_up m pool ( vec_at [i] . was off k ) o2 ( gk_buf_len old ) ) } {
-            = ok ( gk_dbuf_copy . m kit ( gk_buf_view pool o2 ( gk_buf_len old ) ) old )
-            = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len old )
-        }
-        ( __lm_ctx_put m k ( gk_buf_view pool o2 ( vec_at [i] . to n k ) ) )
+        = ok ? > h0 0 ( __lm_move_up m pool ( vec_at [i] . was off k ) o2 ( gk_buf_len old ) by ) ( gk_dbuf_copy . m kit ( gk_buf_view pool o2 ( gk_buf_len old ) ) old )
         = k - k 1
     }
-    ? ok {} { = . m alloc_failed T ^ F }
+    ? ok {} {
+        ( xc_return . m xc h0 h1 )
+        ? > h0 0 { = . m ctx_lost T } {}
+        ^ F
+    }
+    = . . m xc head h1
+    = k 0
+    ~ < k ( vec_len [i] . to n ) {
+        // (buffers of their own go: the first time)
+        ? > h0 0 {} { = . m dev_bytes - . m dev_bytes * 4 ( gk_buf_len ( __lm_ctx_get m k ) ) }
+        ( __lm_ctx_put m k ( gk_buf_view ( vec_at [GkBuf] . . m xc pool ( vec_at [i] . to pool k ) ) ( vec_at [i] . to off k ) ( vec_at [i] . to n k ) ) )
+        = k + k 1
+    }
     = . m ctx_cap cap
     ^ T
 }
@@ -1538,7 +1558,7 @@ $ `stdlib/core/slice.nu`
     : ~ b more T
     ~ & more ! grown {
         = grown & ( __lm_qsa_fit m cap ) | ( __lm_ctx_own m cap ) ( __lm_ctx_lend m cap )
-        ? | grown . m alloc_failed { = more F } { ? > cap need { = cap need } { = more F } }
+        ? & ! grown > cap need { = cap need } { = more F }
     }
     ? & grown ( _lm_verbose ) {
         : String gm ( string_from `[nurllama] context grown to ` )
@@ -8207,6 +8227,13 @@ $ `stdlib/core/slice.nu`
         ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` )
         ^
     }
+    ? . m ctx_lost {
+        ? > pos0 0 {
+            ( __lm_fail `nurllama: the device failed while the context grew, and what it had read was lost — start again` )
+            ^
+        } {}
+        ? < logits_mode 13 { = . m ctx_lost F } {}
+    } {}
     // (a layer-major prefill's store outlives it only between its passes —
     // its tails and its MTP block's rows: one that failed part way left it,
     // and any other evaluation of the main model lets it go)
