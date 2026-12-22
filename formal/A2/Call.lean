@@ -4653,13 +4653,26 @@ theorem canon_inp (h : CallH P Γ F x fn args base kv) {k : Nat} {t : Ty}
 
 /-- With no `thru` root in the setting (`T = []`), what a region stands for
     is frozen memory, as before AGORA-1316. -/
-theorem callS_σ_Rd (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (v : Var) :
+theorem callS_σ_Rd (h : CallH P Γ F x fn args base kv) (v : Var)
+    (hv : ¬ (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn)) :
     (callS Γ F fn args base x kv).σ v ⊆ (callS Γ F fn args base x kv).Rd := fun d hd => by
-  have := h.sOK.σ_Rd v hd; simpa [callS, allKinds, thruArgsL, hton] using this
+  rcases h.mem_thruσ hd with ⟨h1, h2, _⟩ | ⟨_, a, ha, hint, hd'⟩
+  · exact absurd ⟨h1, h2⟩ hv
+  · exact mem_argMem.mpr ⟨a, ha, hint, hd'⟩
 
-theorem callS_σ_sub (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (v : Var) :
+theorem callS_σ_sub (h : CallH P Γ F x fn args base kv) (v : Var)
+    (hv : ¬ (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn)) :
     (callS Γ F fn args base x kv).σ v ⊆ allKinds (callR Γ args) := fun d hd => by
-  have := h.sOK.σ_sub v hd; simpa [callS, thruArgsL, hton] using this
+  rcases h.mem_thruσ hd with ⟨h1, h2, _⟩ | ⟨_, a, ha, hint, hd'⟩
+  · exact absurd ⟨h1, h2⟩ hv
+  · exact RSetup.mem_allKinds_iff.mpr
+      ⟨mem_callR.mpr ⟨a, ha, hint, coarseMem_roots hd'⟩, coarseMem_notName hd', coarseMem_notIdx hd'⟩
+
+/-- A region a view may leave the call through is no `thru` one. -/
+theorem _root_.A2.isOutRegion.notThru {fn : Fn} {r : Nat} (h : isOutRegion fn r = true) :
+    ¬ (fn.nvars ≤ r ∧ r - fn.nvars ∈ fn.thruOn) := fun ⟨_, hm⟩ => by
+  unfold isOutRegion at h; simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+  rw [List.contains_eq_mem, decide_eq_false_iff_not] at h; exact h.2 hm
 
 theorem sig_abs (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) : (callS Γ F fn args base x kv).AbsOK (sigCtx fn) := by
   obtain ⟨_, hnv, _, _, _, _, hpar, _⟩ := h.fnok
@@ -5548,7 +5561,7 @@ theorem inout_end_live (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = 
     (habΔ : (callS Γ F fn args base x kv).AbsOK Δa)
     (hio : ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δa i = some Ei ∧ Ei.live = true ∧
-        (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
         (fn.params[i].2.holdsView = false → Ei.held = [])) :
     ∀ v ∈ inoutArgs fn.params args, ∃ E,
       exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa) v = some E ∧
@@ -5588,7 +5601,8 @@ theorem inout_end_live (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = 
       · obtain ⟨⟨r, k0⟩, hrk, rfl⟩ := List.mem_map.mp hd0
         rcases hheld _ hrk with hreg | hout
         · have hnp' := RSetup.subD_kept h.sOK hdd rfl
-          simp only [callS, keptRen_none] at hnp'; rw [hnp'] at hreg; cases hreg
+          simp only [callS, keptRen_none] at hnp'
+          have hreg' := isOutRegion.reg hreg; simp only at hreg'; rw [hnp'] at hreg'; cases hreg'
         · obtain ⟨⟨hrl, hrm⟩, _⟩ := (h.fnok.2.2.2.2.2.2.2.2.2.1 _ hout)
           simp only [Dep.ren, callS]
           rw [keptRen_param hrl]
@@ -6234,7 +6248,7 @@ theorem lift_nosink (h : CallH P Γ F x fn args base kv) {v : Var} {E : Entry} (
 
 /-- AGORA-937 (turn-on 3): ... nor, substituted: what a region stands for
     is the caller's. -/
-theorem lift_nosink_sub (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb)
+theorem lift_nosink_sub (h : CallH P Γ F x fn args base kv) {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb)
     (hE : ∀ d0 ∈ E.vdeps, lendable fn d0.root ∨ fn.params.length ≤ d0.root) :
     ∀ d ∈ ((callS Γ F fn args base x kv).subE ((callS Γ F fn args base x kv).liftE v E)).vdeps, ∀ k t,
       fn.params[k]? = some (.sink, t) → d.root ≠ base + 0 + k := by
@@ -6243,8 +6257,11 @@ theorem lift_nosink_sub (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn =
   obtain ⟨e, he', hde⟩ := List.mem_flatMap.mp hd
   rcases (callS Γ F fn args base x kv).mem_subD hde with rfl | ⟨w, _, _, hσ⟩
   · exact h.lift_nosink hrb hE d he' k t hk he
-  · have hr : d.root ∈ callR Γ args := by simpa [callS, thruArgsL, hton] using RSetup.mem_allKinds (hσ.sub h.sOK)
-    obtain ⟨_, Er, hEr, _⟩ := h.R_facts hr
+  · -- (what a region stands for: the caller's, a frozen root or a `thru` argument)
+    obtain ⟨Er, hEr⟩ : ∃ Er, Γ d.root = some Er := by
+      rcases List.mem_append.mp (RSetup.mem_allKinds (hσ.sub h.sOK)) with hr | hr
+      · obtain ⟨_, Er, hEr, _⟩ := h.R_facts hr; exact ⟨Er, hEr⟩
+      · obtain ⟨_, Er, hEr, _⟩ := h.thru_facts hr; exact ⟨Er, hEr⟩
     have hlt := vlt (h.domlt _ _ hEr)
     rw [he] at hlt
     exact absurd hlt (Nat.not_lt.mpr (Nat.le_trans (Nat.le_add_right _ 0) (Nat.le_add_right _ k)))
@@ -6252,26 +6269,27 @@ theorem lift_nosink_sub (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn =
 /-- AGORA-937 (turn-on 3): what a region stands for, the views its argument
     holds, is among what the arguments hold (`heldOfArgs`), which the
     caller's result and `inout` arguments hold after the call. -/
-theorem σ_held (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (v : Var) :
+theorem σ_held (h : CallH P Γ F x fn args base kv) (v : Var) (hv : ¬ (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn)) :
     (callS Γ F fn args base x kv).σ v ⊆ heldOfArgs Γ args := by
   intro d hd
-  refine List.mem_append_left _ (mem_compAll.mpr ⟨d, (h.callS_σ_Rd hton) v hd, .self, Or.inl rfl, ?_⟩)
+  refine List.mem_append_left _ (mem_compAll.mpr ⟨d, h.callS_σ_Rd v hv hd, .self, Or.inl rfl, ?_⟩)
   rw [comp_self_r]
 
 /-- AGORA-937 (3d): ... and so is what a region stands for, reached at any
     kind: the lift composes kinds. -/
-theorem σC_held (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {v : Var} {k : Kind} {d : Dep}
+theorem σC_held (h : CallH P Γ F x fn args base kv) {v : Var} (hv : ¬ (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn))
+    {k : Kind} {d : Dep}
     (hd : (callS Γ F fn args base x kv).σC v k d) : d ∈ heldOfArgs Γ args :=
   by
     obtain ⟨e0, he0, rfl, hk⟩ := hd
-    exact List.mem_append_left _ (mem_compAll.mpr ⟨e0, (h.callS_σ_Rd hton) v he0, k.coarse,
+    exact List.mem_append_left _ (mem_compAll.mpr ⟨e0, h.callS_σ_Rd v hv he0, k.coarse,
       RSetup.kind4 (by simpa using hk) (Kind.coarse_isIdx k), rfl⟩)
 
 /-- AGORA-937 (turn-on 3): `lift_sub`, substituted, for a list of the
     callee's dependencies on lendable parameters or on regions: a region's
     stands for what its argument holds views of (`σ_held`). -/
-theorem lift_sub_sub (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {L0 T X : List Dep}
-    (hL0 : ∀ d0 ∈ L0, isRegionIdx fn d0.root = true ∨
+theorem lift_sub_sub (h : CallH P Γ F x fn args base kv) {L0 T X : List Dep}
+    (hL0 : ∀ d0 ∈ L0, isOutRegion fn d0.root = true ∨
       (lendable fn d0.root ∧ argDeps Γ args (d0.root, d0.kind) ⊆ T ∧ d0.kind.isName = false ∧
         kindFits fn d0.root d0.kind))
     (hR : heldOfArgs Γ args ⊆ T) (hX : X ⊆ (callS Γ F fn args base x kv).A) :
@@ -6285,9 +6303,11 @@ theorem lift_sub_sub (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []
     rcases hL0 d0 hd0 with hreg | ⟨hlen, hsub, hkn, hfit⟩
     · -- a region's: what it stands for, the views its argument holds
       have hσ := RSetup.mem_subD_pi h.sOK (S := callS Γ F fn args base x kv) (w := d0.root)
-        (by rw [callS_isPi]; exact hreg) hde
-      obtain ⟨_, Er, hEr, _⟩ := h.R_facts (by simpa [callS, thruArgsL, hton] using RSetup.mem_allKinds (hσ.sub h.sOK))
-      exact Or.inl ⟨by rw [hEr]; rfl, hR (h.σC_held hton hσ)⟩
+        (by rw [callS_isPi]; exact isOutRegion.reg hreg) hde
+      obtain ⟨e0, he0, he, _⟩ := hσ
+      have hR0 := RSetup.mem_allKinds (h.callS_σ_sub _ (isOutRegion.notThru hreg) he0)
+      obtain ⟨_, Er, hEr, _⟩ := h.R_facts hR0
+      exact Or.inl ⟨by rw [he]; show (Γ e0.root).isSome = true; rw [hEr]; rfl, hR (h.σC_held (isOutRegion.notThru hreg) ⟨e0, he0, he, by assumption⟩)⟩
     · have hkeep : (callS Γ F fn args base x kv).subD (d0.ren (keptRen fn args base kv)) =
           [d0.ren (keptRen fn args base kv)] :=
         RSetup.subD_keep h.sOK (Or.inr ⟨d0.root, rfl, h.isPi_sig (Nat.le_of_lt hlen.1)⟩)
@@ -6317,7 +6337,7 @@ theorem res_at (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {Δa
       some (rrE fn.params base 0 (callPe Γ fn.params args)
         ((callS Γ F fn args base x kv).subE ((callS Γ F fn args base x kv).liftE fn.params.length Er))) := by
   have hrb : Er.mode ≠ .rootb := by rw [hErm]; exact resMode_ne' fn
-  refine exits_at h.pe_lt fn.params 0 _ ?_ (fun k p hkp _ he => ?_) (h.lift_nosink_sub hton hrb hErv)
+  refine exits_at h.pe_lt fn.params 0 _ ?_ (fun k p hkp _ he => ?_) (h.lift_nosink_sub hrb hErv)
   · rw [show base + fn.params.length = (callS Γ F fn args base x kv).ρ fn.params.length by
       rw [h.ρ_le (Nat.le_refl _), ren_res]]
     exact RSetup.canon_some h.sOK hEr (h.isPi_sig (Nat.le_refl _))
@@ -6327,8 +6347,8 @@ theorem res_at (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {Δa
 
 theorem res_props (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {Er : Entry} (hErl : Er.live = true)
     (hErt : Er.ty = fn.resTy) (hErm : Er.mode = resMode fn)
-    (hErp : ∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends)
-    (hErh : ∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds)
+    (hErp : ∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends)
+    (hErh : ∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds)
     (hEr0 : fn.resOwn = true → fn.resTy.holdsView = false → Er.held = []) :
     let Er' := rrE fn.params base 0 (callPe Γ fn.params args)
       ((callS Γ F fn args base x kv).subE ((callS Γ F fn args base x kv).liftE fn.params.length Er))
@@ -6346,7 +6366,7 @@ theorem res_props (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {
   · simp only [ho]
     -- AGORA-937 (turn-on 4): a borrow of a region stands for what its
     -- argument holds views of, which the result borrows (`heldOfArgs`)
-    exact (h.lift_sub_sub hton) (fun d0 hd0 => (hErp d0 hd0).imp id fun hr => ⟨(hlends _ hr).1, hl _ hr,
+    exact h.lift_sub_sub (fun d0 hd0 => (hErp d0 hd0).imp id fun hr => ⟨(hlends _ hr).1, hl _ hr,
       (hlends _ hr).2, hfits _ (List.mem_append_left _ hr)⟩)
       (fun d hd => List.mem_append_right _ hd) (by split <;> simp)
   · rw [RSetup.resMode_ownSlot, hErt]
@@ -6360,7 +6380,7 @@ theorem res_props (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {
       rw [hT]
       -- AGORA-937 (turn-on 3): a view of a region stands for what its
       -- argument holds views of, which the result holds (`heldOfArgs`)
-      exact (h.lift_sub_sub hton) (fun d0 hd0 => (hErh d0 hd0).imp id fun hr => ⟨(hrholds _ hr).1,
+      exact h.lift_sub_sub (fun d0 hd0 => (hErh d0 hd0).imp id fun hr => ⟨(hrholds _ hr).1,
         fun d hd => List.mem_append_left _ (List.mem_flatMap.mpr ⟨_, hr, hd⟩),
         (hrholds _ hr).2, hfits _ (List.mem_append_right _ hr)⟩)
         (fun d hd => List.mem_append_right _ hd) ((ownHeld_sub _ _ _).trans ((callS Γ F fn args base x kv).heldA_sub _))
@@ -6370,7 +6390,7 @@ theorem res_props (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {
     holds views of, which the argument holds after the call, `heldOfArgs`). -/
 theorem inout_at (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {Δa : Ctx} {i : Nat} {b : Eff} {t : Ty}
     (hip : fn.params[i]? = some (.inout b, t)) {Ei : Entry} (hEi : Δa i = some Ei) (hEim : Ei.mode = .inout b)
-    (hEih : ∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) :
+    (hEih : ∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) :
     exitsP fn.params base 0 (callPe Γ fn.params args) ((callS Γ F fn args base x kv).canon Δa) (args.getD i 0) =
       some (rrE fn.params base 0 (callPe Γ fn.params args)
         ((callS Γ F fn args base x kv).subE ((callS Γ F fn args base x kv).liftE i Ei))) ∧
@@ -6387,16 +6407,16 @@ theorem inout_at (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) {�
     have hh : d0 ∈ Ei.held := by
       unfold Entry.vdeps at hd0; rw [hEim] at hd0; simpa [Mode.ownSlot] using hd0
     rcases hEih d0 hh with hr | ho
-    · exact Or.inr (Nat.le_trans (Nat.le_of_lt hnv) (isRegionIdx_ge hr))
+    · exact Or.inr (Nat.le_trans (Nat.le_of_lt hnv) (isRegionIdx_ge (isOutRegion.reg hr)))
     · exact Or.inl (houts _ ho).1
-  refine ⟨exits_at h.pe_lt fn.params 0 _ ?_ (fun k p hkp _ he => ?_) (h.lift_nosink_sub hton hrb hvd), ?_⟩
+  refine ⟨exits_at h.pe_lt fn.params 0 _ ?_ (fun k p hkp _ he => ?_) (h.lift_nosink_sub hrb hvd), ?_⟩
   · rw [← hρ, ← h.ρ_le (Nat.le_of_lt hil)]; exact RSetup.canon_some h.sOK hEi (h.isPi_sig (Nat.le_of_lt hil))
   · have hlt := h.argLt hil
     rw [he] at hlt
     exact absurd hlt (Nat.not_lt.mpr (Nat.le_trans (Nat.le_add_right _ 0) (Nat.le_add_right _ k)))
   · simp only [rrE, RSetup.subE_held]
     simp only [liftE_eq _ hrb]
-    refine (h.lift_sub_sub hton) (fun d0 hd0 => (hEih d0 hd0).imp id fun ho => ⟨(houts _ ho).1, fun d hd => ?_,
+    refine h.lift_sub_sub (fun d0 hd0 => (hEih d0 hd0).imp id fun ho => ⟨(houts _ ho).1, fun d hd => ?_,
       (houts _ ho).2.1, hofits _ ho⟩)
       (fun d hd => List.mem_append_right _ hd) ((ownHeld_sub _ _ _).trans ((callS Γ F fn args base x kv).heldA_sub _))
     refine List.mem_append_left _ (List.mem_append_right _ ?_)
@@ -6624,12 +6644,12 @@ theorem post_rootb_anch (h : CallH P Γ F x fn args base kv) {q : Var} {E1 : Ent
     leave is at least as strong as the context the summary promises. -/
 theorem fin_weaker (h : CallH P Γ F x fn args base none) (hton : fn.thruOn = []) {Δa : Ctx} (hdt : DomTy (sigCtx fn) Δa) {Er : Entry}
     (hErl : Er.live = true) (hErt : Er.ty = fn.resTy) (hErm : Er.mode = resMode fn)
-    (hErp : ∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends)
-    (hErh : ∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds)
+    (hErp : ∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends)
+    (hErh : ∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds)
     (hEr0 : fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])
     (hio : ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δa i = some Ei ∧ Ei.live = true ∧
-        (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
         (fn.params[i].2.holdsView = false → Ei.held = []))
     (hErd : Er.dtor = false) (hΔf : ∀ v E, Δa v = some E → E.dtor = false ∧ E.dbind = false)
     (Γ3 : Ctx)
@@ -7108,15 +7128,6 @@ theorem typedIn (h : CallH P Γ F x fn args base none) (hton : fn.thruOn = []) (
       (setE (callPost Γ fn args) x (callRes Γ fn args)) := by
   obtain ⟨hsrc, _, _, _, _, _, _, hlends, hrholds, _, _, _, _, Δa, hbody, hΔf,
     ⟨Er, hEr, hErl, hErt, hErm, hErp, hErh, hEr0⟩, hio⟩ := h.fnok
-  replace hErp : ∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends :=
-    fun d hd => (hErp d hd).imp_left isOutRegion.reg
-  replace hErh : ∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds :=
-    fun d hd => (hErh d hd).imp_left isOutRegion.reg
-  replace hio : ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
-      ∃ Ei, Δa i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
-        (fn.params[i].2.holdsView = false → Ei.held = []) := fun i hi b hb => by
-    obtain ⟨Ei, h1, h2, h3, h4⟩ := hio i hi b hb
-    exact ⟨Ei, h1, h2, fun d hd => (h3 d hd).imp_left isOutRegion.reg, h4⟩
   rw [sigCtxT_nil hton] at hbody
   have hΔd : ∀ v E, Δa v = some E → E.dtor = false := fun v E h => (hΔf v E h).1
   obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK h.prog hbody hsrc (h.sig_abs hton) (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn) (sigCtx_freshOK fn)
@@ -7130,11 +7141,11 @@ theorem typedIn (h : CallH P Γ F x fn args base none) (hton : fn.thruOn = []) (
       · cases hd
       · rcases hErp d0 hd with hr | hr
         · -- AGORA-937 (turn-on 4): a borrow of a region
-          exact Or.inr (Nat.le_trans (Nat.le_of_lt h.fnok.2.1) (isRegionIdx_ge hr))
+          exact Or.inr (Nat.le_trans (Nat.le_of_lt h.fnok.2.1) (isRegionIdx_ge (isOutRegion.reg hr)))
         · exact Or.inl (hlends _ hr).1
     · rcases hErh d0 hd with hr | hr
       · -- AGORA-937 (turn-on 3): a view of a region
-        exact Or.inr (Nat.le_trans (Nat.le_of_lt h.fnok.2.1) (isRegionIdx_ge hr))
+        exact Or.inr (Nat.le_trans (Nat.le_of_lt h.fnok.2.1) (isRegionIdx_ge (isOutRegion.reg hr)))
       · exact Or.inl (hrholds _ hr).1
   obtain ⟨hl', hm', ht', hp', hh'⟩ := (h.res_props hton) hErl hErt hErm hErp hErh hEr0
   -- A2-drop.2: the body's own `letd` bindings have ended (`StmtT.dkeep`)

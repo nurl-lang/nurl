@@ -4640,6 +4640,10 @@ def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
 def isOutRegion (fn : Fn) (r : Nat) : Bool :=
   isRegionIdx fn r && !fn.thruOn.contains (r - fn.nvars)
 
+theorem isOutRegion.of_nil {fn : Fn} {r : Nat} {Q : Prop} (h : fn.thruOn = []) :
+    isRegionIdx fn r = true ∨ Q → isOutRegion fn r = true ∨ Q := by
+  unfold isOutRegion; rw [h]; simp
+
 theorem isOutRegion.reg {fn : Fn} {r : Nat} (h : isOutRegion fn r = true) : isRegionIdx fn r = true := by
   unfold isOutRegion at h; simp only [Bool.and_eq_true] at h; exact h.1
 

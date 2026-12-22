@@ -491,7 +491,7 @@ theorem slot_ownArg (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (h
     rcases List.mem_append.mp hd with hd | hd
     · obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
       rw [comp_self_r]
-      have hrd := (h.callS_σ_Rd hton) _ he
+      have hrd := h.callS_σ_Rd _ (by rw [hton]; simp) he
       exact (h.keep_R hi hb e ((callS Γ F fn args m.nv x).compAll_Rd_ak h.sOK
         (mem_compAll.mpr ⟨e, hrd, .self, Or.inl rfl, by rw [comp_self_r]⟩))).1
     · exact (h.keep_A hi hb dep hd).1
