@@ -776,8 +776,10 @@ step "publish compiler" publish_compiler
 run_checks_parallel() {
     local dir i rc=0 pids=() names=()
     dir=$(mktemp -d build/.checks.XXXXXX) || return 1
+    # (Each check honours NURLC from the environment when run on its own;
+    # here it checks the compiler this build made.)
     for t in "$@"; do
-        bash "compiler/tests/$t.sh" > "$dir/$t.log" 2>&1 &
+        NURLC="$SCRIPT_DIR/build/nurlc" bash "compiler/tests/$t.sh" > "$dir/$t.log" 2>&1 &
         pids+=($!); names+=("$t")
     done
     for i in "${!pids[@]}"; do

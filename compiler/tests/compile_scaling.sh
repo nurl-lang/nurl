@@ -33,7 +33,7 @@ if [ "$(uname -s)" != Linux ] || ! command -v "$CC" > /dev/null; then
     echo "compile_scaling: skipped (needs Linux and a C compiler)"; exit 0
 fi
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] || { echo "compile_scaling: no temporary directory" >&2; exit 2; }
 trap 'rm -rf "$WORK"' EXIT
 fails=0
 note() { printf '  %-58s %s\n' "$1" "$2"; }
@@ -110,13 +110,16 @@ LIMIT=440   # ratio × 100
 for kind in functions generics vecs lends impls drops objects; do
     read -r b1 c1 <<< "$(counts "$kind" "$N")"
     read -r b4 c4 <<< "$(counts "$kind" $((4 * N)))"
-    if [ -z "${b1:-}" ] || [ -z "${b4:-}" ]; then
+    if ! [[ "${b1:-} ${c1:-} ${b4:-} ${c4:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]; then
         bad "$kind: n=$N and 4n" "no count"
         continue
     fi
-    # (a compile asks for megabytes; less is a malloc this one does not reach)
+    # (a compile asks for megabytes; less is a malloc this one does not reach.
+    # What failed before is still a failure.)
     if [ "$b1" -lt 100000 ] || [ "$c1" -lt 1000 ]; then
-        echo "compile_scaling: skipped (the counting malloc does not reach $NURLC)"; exit 0
+        echo "compile_scaling: the counting malloc does not reach $NURLC"
+        [ "$fails" -eq 0 ] || break
+        echo "compile_scaling: skipped"; exit 0
     fi
     for what in "bytes allocated:$b1:$b4" "strings compared:$c1:$c4"; do
         IFS=: read -r name a b <<< "$what"
@@ -131,7 +134,7 @@ for kind in functions generics vecs lends impls drops objects; do
 done
 
 if [ "$fails" -ne 0 ]; then
-    echo "compile_scaling: $fails count(s) grow superlinearly"
+    echo "compile_scaling: $fails check(s) failed"
     exit 1
 fi
 echo "compile_scaling: all shapes linear"
