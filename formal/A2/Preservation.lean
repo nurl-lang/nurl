@@ -264,7 +264,7 @@ theorem CtxRel.killNamesH {Γ : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) :
     `.drop`). -/
 theorem ThruCanDo.spared {Γ : Ctx} {r : Var} {Er : Entry} {e : Eff} (hEr : Γ r = some Er)
     (h : ThruCanDo Er e) : RegionSpared Γ e false r := by
-  rcases h with h | ⟨_, rfl⟩ | ⟨_, _, hle⟩
+  rcases h with h | ⟨_, rfl⟩ | ⟨_, _, hle, _⟩
   · exact RegionSpared.of_ne hEr (fun hr => by have := h.ownSlot; rw [hr] at this; cases this) _ _
   · exact fun _ => rfl
   · exact fun _ => by cases e <;> simp_all [Eff.kills, Eff.le, Eff.leb]

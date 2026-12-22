@@ -3722,8 +3722,11 @@ def ThruCanDo (Er : Entry) (e : Eff) : Prop :=
   canDo Er.mode e ∨ (Er.mode = .region ∧ e = .dropIn) ∨
     -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md) the region of a lent parameter
     -- the callee changes through (`Fn.thru`): of the parameter's own type,
-    -- which is owning, where an ordinary region is `regionE`, of `.int`
-    (Er.mode = .region ∧ Er.ty.owning = true ∧ e.le .drop)
+    -- which is owning, where an ordinary region is `regionE`, of `.int`;
+    -- not a change inside one element that spares the others (`dropInAt`),
+    -- which the caller, seeing that element's index no more (`subD` takes
+    -- kinds coarse), would count as one inside every element
+    (Er.mode = .region ∧ Er.ty.owning = true ∧ e.le .drop ∧ ∀ i, e ≠ .dropInAt i)
 
 theorem ThruLive.live {Er : Entry} (h : ThruLive Er) (hnr : Er.mode ≠ .region) : Er.live = true :=
   h.resolve_right hnr

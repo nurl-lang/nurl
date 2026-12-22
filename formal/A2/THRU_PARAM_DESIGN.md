@@ -114,8 +114,11 @@ land on one (at `.dropIn`):
   parameter's own value. An ordinary region is always `regionE`, of type
   `.int`, a placeholder for the memory a parameter's views point into, of
   no one type. `Mode` is unchanged.
-- `ThruCanDo Er e` gains: `Er.mode = .region`, `Er.ty.owning`, and
-  `e.le .drop`. An ordinary region keeps exactly `.dropIn`, since a lent
+- `ThruCanDo Er e` gains: `Er.mode = .region`, `Er.ty.owning`,
+  `e.le .drop`, and `e` no `.dropInAt i`. The lift takes kinds coarse
+  (`subD`), so the caller sees a change inside one element as one inside
+  every element (`.dropIn`); where the callee's `.dropInAt i` spares a view
+  of another element, the caller's `.dropIn` would not. An ordinary region keeps exactly `.dropIn`, since a lent
   parameter's view of it is always live (`MInv.rootbLive`). Here the
   parameter reaches the region by its path, as an `href`, which no change
   up to `.drop` ends.
