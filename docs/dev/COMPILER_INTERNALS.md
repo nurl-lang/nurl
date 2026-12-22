@@ -115,7 +115,8 @@ layout, trait contract and dyn-trait requirement is in a table.
 - `llvm_linkage_init`: the LLVM names of source functions (below), and
   `--keep=` roots.
 - `lazy_reach`: library functions (`stdlib/`, `deps/`) that nothing
-  reaches are skipped by the walk. Only for a module with `main`, and off
+  reaches are skipped by the walk; a type's drop, clone, share and trace
+  hooks are reached with the type. Only for a module with `main`, and off
   under `--no-dce`, `--lint` and `-g`; `NURL_LAZY_TRACE` names what it
   keeps.
 - `read_type_layouts`: declared fields and enum payload storage.
