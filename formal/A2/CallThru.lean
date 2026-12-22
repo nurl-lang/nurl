@@ -393,4 +393,61 @@ theorem sigCtxT_wf (fn : Fn) (hn : fn.params.length < fn.nvars) : CtxWF (sigCtxT
     exact ⟨_, sigCtxT_thruRegion hn hvl hvt, rfl⟩
   · cases hl
 
+
+/-- What a live binding of the callee's view holds by name is an `inout`
+    parameter's symbolic name, bound and live. -/
+theorem sigCtxT_names (fn : Fn) : NameWF (sigCtxT fn) := by
+  intro v E hv hl hn d hd b t hk
+  rcases sigCtxT_cases hv with ⟨hs, _, _⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
+  · obtain ⟨Er, hEr, h1, h2, h3, h4, h5, h6⟩ := sigCtx_names fn v E hs hl hn d hd b t hk
+    -- (what is named is an `inout` parameter, no `thru` one)
+    rcases sigCtx_cases hEr with ⟨hwl, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩
+    · have hwt : d.root ∉ fn.thruOn := fun hm => by
+        obtain ⟨t', ht'⟩ := Fn.mem_thruOn hm
+        rw [List.getElem?_eq_getElem hwl] at ht'
+        rw [regionP_mode, Option.some.inj ht'] at h4
+        simp [paramE, Mode.ownSlot] at h4
+      exact ⟨_, by rw [sigCtxT_param hwl hwt]; exact hEr, h1, h2, h3, h4, h5, h6⟩
+    · simp at h1
+    · simp [regionE, Mode.ownSlot] at h4
+  · simp only [Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.append_nil,
+      List.mem_singleton] at hd
+    subst hd; cases hk
+  · cases hl
+
+theorem sigCtx_fresh {fn : Fn} {v : Nat} {E : Entry} (hv : sigCtx fn v = some E) : E.fresh = false := by
+  unfold sigCtx at hv
+  split at hv
+  · simp only [Option.some.injEq] at hv; subst hv
+    rw [regionP_fresh]; unfold paramE; split <;> (try split) <;> rfl
+  · split at hv
+    · simp only [Option.some.injEq] at hv; subst hv; rfl
+    · split at hv
+      · simp only [Option.some.injEq] at hv; subst hv; rfl
+      · cases hv
+
+/-- No binding of the callee's view is fresh. -/
+theorem sigCtxT_freshOK (fn : Fn) : FreshOK (sigCtxT fn) := by
+  refine FreshOK.of_none fun v E hv => ?_
+  rcases sigCtxT_cases hv with ⟨hs, _, _⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
+  · exact sigCtx_fresh hs
+  · rfl
+  · rfl
+
+/-- The callee's view holds nothing in memory rooted at the binding that
+    holds it: a `thru` parameter holds its region, past the variables. -/
+theorem sigCtxT_noSelfDep (fn : Fn) (hn : fn.params.length < fn.nvars) : NoSelfDep (sigCtxT fn) := by
+  intro v E hv hl hne d hd hnm hno
+  rcases sigCtxT_cases hv with ⟨hs, _, _⟩ | ⟨hvl, _, rfl⟩ | ⟨_, _, _, rfl⟩
+  · exact sigCtx_noSelfDep fn hn v E hs hl hne d hd hnm hno
+  · simp only [Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.append_nil,
+      List.mem_singleton] at hd
+    subst hd
+    intro he
+    have h1 : fn.nvars + v = 0 + v := by rw [Nat.zero_add]; exact he
+    have h2 := Nat.add_right_cancel h1
+    have hvl' : v < fn.params.length := hvl
+    omega
+  · cases hl
+
 end A2
