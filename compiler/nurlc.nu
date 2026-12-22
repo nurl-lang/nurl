@@ -128475,6 +128475,19 @@ unsafe @ __import_allowed s path → b {
 // pre-scans and gen_import_decl — calls this first: the diagnostic
 // lands on the `$` directive with the resolution order spelled out.
 @ __require_import_file i lex i iline i icol s path → v {
+    // No file is named with a line break, and one inside the path would
+    // split the diagnostic that quotes it across lines, where a reader of
+    // the output takes the rest for other lines.
+    : i pn ( nurl_str_len path )
+    : ~ i pk 0
+    ~ < pk pn {
+        : i pc ( nurl_str_get path pk )
+        ? | == pc 10 == pc 13 {
+            ( die_pos lex iline icol `an import path holds no line break — write the file's path on one line between the backticks` )
+            ^
+        } {}
+        = pk + pk 1
+    }
     // Under confinement a file outside the roots answers exactly as a
     // missing one does: a different message would tell the caller which
     // paths exist on the machine.
