@@ -105,7 +105,7 @@ unsafe @ __file_map s path b stream → !MappedFile IoErr {
 unsafe @ file_map_stat s path → !MappedStat IoErr {
     ? == # i path 0 { ^ @ !MappedStat IoErr { F @ IoErr { Other } } } {}
     : ( Vec i ) len ( vec_zeroed [i] 1 )
-    : ~ FileStat st ( __fs_stat_zero )
+    : ~ FileStat st ( _fs_stat_zero )
     : *u m ( nurl_file_map_stat path 0 ( vec_data [i] len ) st )
     : i n ( vec_at [i] len 0 )
     ? == n -1 { ^ @ !MappedStat IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
