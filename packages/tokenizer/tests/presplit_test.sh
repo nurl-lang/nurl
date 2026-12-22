@@ -10,6 +10,8 @@
 #            | ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
 #    llama3  qwen2's with \p{N}{1,3}
 #    qwen35  qwen2's with [\p{L}\p{M}] for \p{L}
+#    tekken  Mistral's: words split by case, a digit at a time
+#    tekken-num3  … digits in threes from the right
 #
 #  No download: the lines are below. A letter run may open with one
 #  character that is no letter, digit or newline, of any width: a CJK
@@ -44,7 +46,21 @@ The year 2025 had 365 days; 1234567 in all
 café naïve ë combining
 emoji 😀🎉 ok — 𝔘𝔫𝔦𝔠𝔬𝔡𝔢
 x = f(42) + 3.14159;
+camelCase HTTPServer iPhone XMLHttpRequest ABC aBC Ab A b
+中A文 中ABC, 日本Go言語 ЖизньМОЯ ǅungla Ǆ ʰʱ
+path/to/file.txt // comment /* x */ a/b
+́x ẍ A̧B ·́y
+1 12 123 1234 12345 1234567890 ٣٤٥٦ ½²³⁴
+ x　　y z ends in two  
 EOF
+# (and random lines over the characters the rules tell apart)
+python3 - >> "$WORK/lines.txt" <<'PYEOF'
+import random
+random.seed(1480)
+al = "aabcABCéÉß中文あʰǅ\u0301\u0327 \t\u3000\u00a0" + "0123456٣½" + "'.,/-_()\u201c\u20ac😀"
+for _ in range(400):
+    print("".join(random.choice(al) for _ in range(random.randint(1, 24))))
+PYEOF
 
 echo "[1/2] build tests/presplit_check.nu"
 if ! $NURL tests/presplit_check.nu "$WORK/pc" >/dev/null 2>"$WORK/build.err"; then
@@ -61,12 +77,19 @@ pats = [
     regex.compile(base.replace("WORD", r"\p{L}").replace("NUM", r"\p{N}{1,3}").replace("MARKS", "")),
     regex.compile(base.replace("WORD", r"[\p{L}\p{M}]").replace("NUM", r"\p{N}").replace("MARKS", r"\p{M}")),
 ]
-names = ["qwen2", "llama3", "qwen35"]
+U, L = r"[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]", r"[\p{Ll}\p{Lm}\p{Lo}\p{M}]"
+tekken = r"[^\r\n\p{L}\p{N}]?" + U + "*" + L + r"+|[^\r\n\p{L}\p{N}]?" + U + "+" + L + r"*|NUM| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+pats += [
+    regex.compile(tekken.replace("NUM", r"\p{N}")),
+    regex.compile(tekken.replace("NUM", r"\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}")),
+]
+names = ["qwen2", "llama3", "qwen35", "tekken", "tekken-num3"]
+NP = len(pats)
 lines = [l for l in open(sys.argv[1], encoding="utf-8").read().split("\n") if l]
 ours = open(sys.argv[2], encoding="utf-8").read().split("\n")
 bad = 0
 for i, l in enumerate(lines):
-    got = ours[3 * i:3 * i + 3]
+    got = ours[NP * i:NP * i + NP]
     for j, p in enumerate(pats):
         want = "|".join(p.findall(l))
         have = got[j] if j < len(got) else None
