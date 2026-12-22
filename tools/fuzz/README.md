@@ -61,7 +61,9 @@ call or a join lends, each also under a name that hides its owner's) by every
 way one is taken on (stored in a binding that outlives the owner, handed back,
 put in a literal, given to a `sink`, captured), for five kinds of value. Each
 combination must run clean under the sanitizers with its owner still whole, or
-be refused and listed in `lend_forms.refused`. It takes under a minute, so CI
+be refused and listed in `lend_forms.refused`. A form that is neither yet is
+listed there as `open`, with its task and the faults it is known for: it passes
+with those and with no other. It takes about a minute, so CI
 runs it on every change (`--only REGEX` for some of it, `--keep DIR` to look at
 the programs).
 

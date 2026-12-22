@@ -23,6 +23,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
+case "$NURLC" in /*) ;; *) NURLC="$PWD/$NURLC" ;; esac
 
 [ -x "$NURLC" ] || { echo "copy_hook_on_demand: $NURLC not found — run ./build.sh" >&2; exit 2; }
 

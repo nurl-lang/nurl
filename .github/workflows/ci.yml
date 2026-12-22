@@ -660,7 +660,8 @@ jobs:
       - name: Every way to borrow a value, given to every way to take one on
         # tools/fuzz/lend_forms.py: sources by targets by kinds of value, each
         # combination clean under ASan/LSan/UBSan with its owner still whole,
-        # or refused and listed. A minute on four cores.
+        # or refused and listed, or listed as open with the faults it is
+        # known for (no other fault of it passes). A minute on four cores.
         run: python3 tools/fuzz/lend_forms.py
 
       - name: A fiber's stack holds the deepest JSON in a plain -O0 build

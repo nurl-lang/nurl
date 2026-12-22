@@ -17,13 +17,18 @@ to one of two verdicts:
            made has a number of its own), and the caller's two owners still
            hold theirs - or a slot whose value was taken out is empty.
 
+A form that is neither yet is `open` in lend_forms.refused, with its task and
+the faults it is known for: those, and no other, are let pass.
+
 One function a combination, all of one kind and source in one program, so the
 whole table is a few hundred small programs.
 
 usage: lend_forms.py [--only REGEX] [--jobs N] [--keep DIR] [--write-refused]
   --only REGEX      only the forms `kind.source.target` it matches
   --keep DIR        leave the programs and their reports in DIR
-  --write-refused   rewrite lend_forms.refused from this run (of all the forms)
+  --write-refused   rewrite lend_forms.refused from this run of all the forms: the
+                    refused ones, and the faults of the open ones. Nothing is
+                    written while a form fails that is not open
 environment: NURLC (default build/nurlc), CLANG (default clang)
 exit status: the number of forms that fail, at most 255
 """
@@ -345,14 +350,17 @@ WANT = """@ still s what i n i was → v {
 }
 @ want s what i n i made → v { ( still what n made ) ? == n 0 { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprintln ` lost its value` ) } {} }
 """
-FINDING = re.compile(r"(?:Address|UndefinedBehavior)Sanitizer:? ?([\w-]+)|runtime error: (.{0,70})|(lend_forms: .*)")
+FINDING = re.compile(r"(?:Address|UndefinedBehavior)Sanitizer: (?!DEADLYSIGNAL|CHECK)([\w-]+)|(runtime error): |lend_forms: .* (is not the value|lost its value)")
+# A finding in one word, as lend_forms.refused lists it.
+FAULT = {"attempting": "double-free", "runtime error": "undefined", "is not the value": "changed", "lost its value": "lost"}
 AGAIN = "again"
-LIMIT = 300  # seconds one program may run
+LIMIT = 300  # seconds the compiler, the linker and a program may each run
 NAMED = re.compile(r"\b(?:run|go|gg)_(\w+)")
 
 
 def check(kind, source, targets, out):
-    """The verdict of each target: `clean`, `refused …` or what went wrong.
+    """The verdict of each target: `clean`, `refused …`, `faults …` with each
+    fault in a word, or why there is none.
     A run that does not reach its end says nothing of the leaks of any form: the
     others are run again without the one it stopped in."""
     verdict, todo = {}, list(targets)
@@ -382,9 +390,12 @@ def run_program(kind, source, targets, out):
         text += "@ main → i {\n" + "".join("    ( nurl_eprintln `== %s` ) ( run_%s )\n" % (t, t) for t in todo) + "    ( nurl_eprintln `== all` )\n    ^ 0\n}\n"
         with open(base + ".nu", "w") as f:
             f.write(text)
-        with open(base + ".ll", "w") as f:
-            c = subprocess.run([NURLC, "--sanitize-address", base + ".nu"], cwd=ROOT, stdout=f,
-                               stderr=subprocess.PIPE, text=True, env=dict(os.environ, NURL_STDLIB=ROOT))
+        try:
+            with open(base + ".ll", "w") as f:
+                c = subprocess.run([NURLC, "--sanitize-address", base + ".nu"], cwd=ROOT, stdout=f, timeout=LIMIT,
+                                   stderr=subprocess.PIPE, text=True, env=dict(os.environ, NURL_STDLIB=ROOT))
+        except subprocess.TimeoutExpired:
+            return dict(verdict, **{t: "NO VERDICT, the compiler did not end in %d s" % LIMIT for t in todo})
         if c.returncode == 0:
             break
         said = {}
@@ -400,9 +411,12 @@ def run_program(kind, source, targets, out):
             todo.remove(t)
     if not todo:
         return verdict
-    ld = subprocess.run([CLANG, "-O0", "-fsanitize=address,undefined", "-fsanitize-recover=all", "-Wno-override-module",
-                         base + ".ll", RUNTIME, "-lm", "-lpthread", "-ldl", "-o", base + ".x"],
-                        capture_output=True, text=True)
+    try:
+        ld = subprocess.run([CLANG, "-O0", "-fsanitize=address,undefined", "-fsanitize-recover=all", "-Wno-override-module",
+                             base + ".ll", RUNTIME, "-lm", "-lpthread", "-ldl", "-o", base + ".x"],
+                            capture_output=True, text=True, timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        return dict(verdict, **{t: "NO VERDICT, clang did not end in %d s" % LIMIT for t in todo})
     if ld.returncode:
         return dict(verdict, **{t: "NO VERDICT, clang said: " + ld.stderr[:200] for t in todo})
     # (LSan's scan of the dead stack and the registers is off, as in
@@ -421,7 +435,7 @@ def run_program(kind, source, targets, out):
     with open(base + ".err", errors="replace") as f:
         err = f.read()
     run, _, leaks = err.partition("LeakSanitizer")
-    now, found = None, {}
+    now, found = None, collections.defaultdict(set)
     for line in run.split("\n"):
         if line == "== all":
             now = "all"
@@ -429,34 +443,38 @@ def run_program(kind, source, targets, out):
             now = line[3:]
         m = FINDING.search(line)
         if m and now and "SUMMARY" not in line:
-            found.setdefault(now, m.group(1) or m.group(2) or m.group(3))
+            said = m.group(1) or m.group(2) or m.group(3)
+            found[now].add(FAULT.get(said, said))
     if now != "all":
         # (No verdict for the rest but a finding: LSan reports at the end.)
         last = ([l for l in run.split("\n") if l.strip()] or [""])[-1]
-        verdict.update((t, found.get(t, AGAIN)) for t in todo)
         # (The form it stopped in: the sanitizer's fault where that ended it, as
-        # a double free does. Whatever else did, a finding on the way there does
-        # not stand for the rest of the form's checks.)
-        if now and not (now in found and re.fullmatch(r"==\d+==ABORTING", last)):
-            verdict[now] = "stopped before its end, exit status %d: %s" % (r.returncode, found.get(now) or last[:120])
+        # a double free does, and `aborted`: the rest of its checks did not run.
+        # Whatever else did, a finding on the way there does not stand for them.)
+        if now and now in found and re.fullmatch(r"==\d+==ABORTING", last):
+            found[now].add("aborted")
+        verdict.update((t, faults(found[t]) if t in found else AGAIN) for t in todo)
+        if now and "aborted" not in found.get(now, ()):
+            verdict[now] = "stopped before its end, exit status %d: %s" % (r.returncode, " ".join(sorted(found.get(now, ()))) or last[:120])
         return verdict
-    verdict.update((t, found.get(t, "clean")) for t in todo)
-    if "all" in found:
-        verdict["?"] = found["all"]
     # (A scan for leaks that broke off, a signal, or an end nothing here explains
-    # says nothing of a form without a finding of its own.)
+    # says nothing of any form's leaks.)
     if "encountered a fatal error" in leaks or r.returncode < 0 or r.returncode and not found and "leak of" not in leaks:
         last = ([l for l in err.split("\n") if l.strip()] or [""])[-1]
-        verdict.update((t, "NO VERDICT, the scan for leaks did not end, exit status %d: %s" % (r.returncode, last[:120]))
-                       for t in todo if verdict[t] == "clean")
+        return dict(verdict, **{t: "NO VERDICT, the scan for leaks did not end, exit status %d: %s" % (r.returncode, last[:120])
+                                for t in todo})
     for block in re.split(r"\n(?=(?:Direct|Indirect) leak)", leaks):
-        if "leak of" not in block:
-            continue
-        m = NAMED.search(block)
-        t = m.group(1) if m else None
-        if t is None or verdict.get(t, "clean") == "clean":
-            verdict[t or "?"] = "leak"
+        if "leak of" in block:
+            m = NAMED.search(block)
+            found[m.group(1) if m else "all"].add("leak")
+    verdict.update((t, faults(found[t]) if t in found else "clean") for t in todo)
+    if "all" in found:
+        verdict["?"] = faults(found["all"])
     return verdict
+
+
+def faults(found):
+    return "faults " + " ".join(sorted(found))
 
 
 def main():
@@ -476,14 +494,15 @@ def main():
                 if (s, t) not in SKIP and re.search(a.only, "%s.%s.%s" % (k, s, t)):
                     groups[k, s].append(t)
     # `source.target kind…`, one line for the kinds a form is refused in; a
-    # line `open source.target kind… : AGORA-N` is a form known to fail.
+    # line `open source.target kind… : AGORA-N fault…` is a form known to fail
+    # so. (A fault is a word of `FAULT`, `leak` or a sanitizer's own.)
     listed, known = set(), {}
     if os.path.exists(REFUSED):
         for line in open(REFUSED):
             w = line.split("#")[0].split()
             if w and w[0] == "open":
-                task = w[w.index(":") + 1]
-                known.update({(k, w[1]): task for k in w[2:w.index(":")]})
+                at = w.index(":")
+                known.update({(k, w[1]): (w[at + 1], "faults " + " ".join(sorted(w[at + 2:]))) for k in w[2:at]})
             elif w:
                 listed.update((k, w[0]) for k in w[1:])
     with tempfile.TemporaryDirectory() as tmp:
@@ -500,34 +519,45 @@ def main():
     bad = 0
     for (k, f), v in sorted(got.items()):
         kind = v.split()[0]
+        task, usual = known.get((k, f), ("", ""))
+        wrong = ""
         if kind == "refused":
-            wrong = "" if a.write_refused or (k, f) in listed else "newly refused: " + v[8:]
+            if not a.write_refused and (k, f) not in listed:
+                wrong = "newly refused: " + v[8:]
+            elif not a.write_refused and task:
+                wrong = "refused and open (%s): lend_forms.refused has it twice" % task
         elif kind == "clean":
-            wrong = "no longer refused: take it out of lend_forms.refused" if (k, f) in listed and not a.write_refused else ""
-            if (k, f) in known:
-                wrong = "clean now: take it out of the open ones of %s in lend_forms.refused" % known[k, f]
+            if not a.write_refused and (k, f) in listed:
+                wrong = "no longer refused: take it out of lend_forms.refused"
+            elif not a.write_refused and task:
+                wrong = "clean now: take it out of the open ones of %s in lend_forms.refused" % task
+        elif kind == "faults" and task and (a.write_refused or v == usual):
+            kind = "open"
         else:
-            # (An open form is one with a known fault, not one that did not
-            # build or run.)
-            waived = (k, f) in known and not v.startswith(("NO VERDICT", "stopped"))
-            wrong = "" if waived else v
-            kind = "open" if waived else "FAIL"
+            wrong = v + (", and %s is open for %s" % (task, usual) if task else "")
+            kind = "FAIL"
         count[kind] += 1
         if wrong:
             bad += 1
             print("%s.%s: %s" % (k, f, wrong[:230]))
     print("lend_forms: %d forms: %s" % (len(got), ", ".join("%d %s" % (n, k) for k, n in sorted(count.items()))))
-    if a.write_refused:
-        head = [l for l in open(REFUSED)] if os.path.exists(REFUSED) else []
-        keep = [l for l in head if l.startswith("#") or l.startswith("open ")]
-        forms = collections.defaultdict(list)
-        for (k, f), v in got.items():
-            if v.startswith("refused"):
-                forms[f].append(k)
+    if a.write_refused and bad:
+        print("lend_forms: %s is left as it was" % os.path.relpath(REFUSED, ROOT))
+    elif a.write_refused:
+        forms, still = collections.defaultdict(list), collections.defaultdict(list)
+        for k in KINDS:
+            for (k2, f), v in got.items():
+                if k2 == k and v.startswith("refused"):
+                    forms[f].append(k)
+                elif k2 == k and v.startswith("faults"):
+                    still[f, known[k, f][0], v[7:]].append(k)
+        head = [l for l in open(REFUSED) if l.startswith("#")] if os.path.exists(REFUSED) else []
         with open(REFUSED, "w") as out_f:
-            out_f.writelines(keep)
+            out_f.writelines(head)
+            for (f, task, fault), ks in sorted(still.items()):
+                out_f.write("open %s %s : %s %s\n" % (f, " ".join(ks), task, fault))
             for f in sorted(forms):
-                out_f.write("%s %s\n" % (f, " ".join(k for k in KINDS if k in forms[f])))
+                out_f.write("%s %s\n" % (f, " ".join(forms[f])))
     sys.exit(min(bad, 255))
 
 

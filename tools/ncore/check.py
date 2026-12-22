@@ -5425,6 +5425,16 @@ class FnCheck:
         if src in self.call_mixed:
             self.call_mixed.add(vid)
 
+    def hands_back(self, op, vid):
+        """Is `op` the result of a call that hands the binding `vid` back
+        whole on every run, `( id o )`, `( id ( id o ) )`?"""
+        while (op[0] == "v" and not op[2] and self.call_lent_only.get(op[1])
+               and op[1] not in self.call_mixed):
+            op = self.call_lent[op[1]][0]
+            if op == ("v", vid, ()):
+                return True
+        return False
+
     def carry_bind_lent(self, vid, rv):
         """`: K k ( g x )`: a binding never given another value, of a call
         that lends `x` back whole and nothing else, is handed back as the
@@ -6606,7 +6616,10 @@ class FnCheck:
                         self.err(ln, f"{v.name} is given back what this call may lend out of itself "
                                      f"or out of another argument")
                     mixed = rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed
-                    if rest or any(pl[1] for pl in mine) or new.own == "O" or mixed:
+                    # (`= o ( id o )` hands o's value back whole, whoever lent
+                    # it that: `rest` is then what o borrowed before)
+                    other = rest and not (rv[0] == "use" and self.hands_back(rv[1], vid))
+                    if other or any(pl[1] for pl in mine) or new.own == "O" or mixed:
                         # On the runs X is anything but o's own value whole -
                         # another binding's, a part of o copied in, a fresh one
                         # (a join's arm, the payload of a result, a call that

@@ -7510,7 +7510,8 @@ unsafe @ __arg_param_lend_root i syms → s {
 }
 
 @ __recd_root i syms s r → s {
-    ? | == 0 ( nurl_str_len r ) != 0 ( nurl_str_starts r `__` ) { ^ ( nurl_str_cat r `` ) } {}
+    // (A stand-in stands for itself.)
+    ? | == 0 ( nurl_str_len r ) != 0 ( nurl_str_starts r `__sh#` ) { ^ ( nurl_str_cat r `` ) } {}
     : i at ( nurl_str_find r `@` )
     : s id ? < at 0 `` ( nurl_str_slice r + at 1 - - ( nurl_str_len r ) at 1 )
     : ~ s cur ? < at 0 ( nurl_str_cat r `` ) ( nurl_str_slice r 0 at )
@@ -29081,6 +29082,20 @@ unsafe @ eng_byte s w i k → i {
     ^ any
 }
 
+// Is temporary `src` (-1 for none) the result of a call that hands the binding
+// at `target` back whole on every run, `( id o )`, `( id ( id o ) )`?
+@ __hands_back i src i target → b {
+    : ~ i v src
+    ~ & & & >= v 0 == ( fv_kind v ) VK_TEMP ( fx_has v FX_CALL_LENT_ONLY ) ! ( fx_has v FX_CALL_MIXED ) {
+        : i lent ( wv_at g_fx_lent v )
+        ? != ( sq_len lent ) 1 { ^ F } {}
+        : i op ( sq_at lent 0 )
+        ? == op target { ^ T } {}
+        = v ? & ( op_is_place op ) == ( pl_path op ) 0 ( pl_var op ) -1
+    }
+    ^ F
+}
+
 // The `assign` at `at`, to a place.
 @ stmt_assign i st i at i target i ln → v {
     : i vid ( pl_var target )
@@ -29345,7 +29360,9 @@ unsafe @ eng_byte s w i k → i {
             // payload of a result, a call that answers so on some runs) - the
             // old one goes, nurlc tells them apart by key: what was lent out
             // of it ends; what it held it may still hold. AGORA-1481.
-            ? | | | != rest 0 part_l == nown OW_O & >= src 0 ( fx_has src FX_CALL_MIXED ) {
+            // (`= o ( id o )` hands o's value back whole, whoever lent it that:
+            // `rest` is then what o borrowed before.)
+            ? | | | & != rest 0 ! ( __hands_back src target ) part_l == nown OW_O & >= src 0 ( fx_has src FX_CALL_MIXED ) {
                 : i was_weak g_fc_weak
                 = g_fc_weak 1
                 ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE ln EC_ASSIGN 0 )
