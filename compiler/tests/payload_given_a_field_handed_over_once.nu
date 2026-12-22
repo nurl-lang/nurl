@@ -89,6 +89,50 @@ $ `stdlib/core/vec.nu`
 // (…and read, not handed on, it may be given a field: `o` keeps its own)
 @ by_position_read b c → i { : ?H o ( some 1 ) : ~ H x . o 1 ? c { = . x t ( tx 22 ) } {} ^ + ( num x ) ?? o { T y → ( num y ) F → 0 } }
 
+// (one of two names, each given a field: which one it is only the run knows. A
+// callee that reads it moves nothing, and each option drops its own - also one
+// whose body comes later. Handed to one that keeps it, it is refused:
+// payload_that_is_one_of_two_names_handed_to_a_callee_that_keeps_it.nu)
+@ one_of_two_read b c → i {
+    : ?H o ( some 1 )
+    : ?H p ( some 3 )
+    ^ ?? o {
+        T x → {
+            ?? p {
+                T w → {
+                    : ~ H y x
+                    = . y t ( tx 22 )
+                    : ~ H z w
+                    = . z t ( tx 333 )
+                    : ~ H u y
+                    ? c { = u z } {}
+                    + ( num u ) ( read_later u )
+                }
+                F → 0
+            }
+        }
+        F → 0
+    }
+}
+
+// (…and of two that are the same value)
+@ one_of_two_names_of_one b c → i {
+    : ?H o ( some 1 )
+    ^ ?? o {
+        T x → {
+            : ~ H y x
+            = . y t ( tx 22 )
+            : ~ H a y
+            : ~ H u a
+            ? c { = u y } {}
+            + ( num u ) ( read_later u )
+        }
+        F → 0
+    }
+}
+
+@ read_later H h → i { ^ ( num h ) }
+
 @ show s name i r → v {
     ( nurl_print `| ` )
     ( nurl_print name )
@@ -117,5 +161,7 @@ $ `stdlib/core/vec.nu`
     ( both `handed_out_twice_named` \ b c → i { ^ ( handed_out_twice_named c ) } )
     ( both `by_position` \ b c → i { ^ ( by_position c ) } )
     ( both `by_position_read` \ b c → i { ^ ( by_position_read c ) } )
+    ( both `one_of_two_read` \ b c → i { ^ ( one_of_two_read c ) } )
+    ( both `one_of_two_names_of_one` \ b c → i { ^ ( one_of_two_names_of_one c ) } )
     ^ 0
 }

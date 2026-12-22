@@ -2613,7 +2613,8 @@ are dropped, moved and copied by the same rules:
   `x` may be given a new field or another value while `o` keeps its own, and
   it is handed on only where every path gave it a value of its own. A
   match's payload goes on under such a name too (`T x → { : ~ H y x … }`),
-  with the fields it was given. A returned
+  with the fields it was given; a name that may be either of two payloads
+  given a field (`: ~ H u y  ? c { = u z } {}`) is only read. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in.

@@ -30,3 +30,7 @@ OUTPUT
 [drop text 22] [drop text 1] | by_position 707 once
 [drop text 1] | by_position_read 213 once
 [drop text 1] | by_position_read 212 once
+[drop text 3] [drop text 1] | one_of_two_read 616 once
+[drop text 3] [drop text 1] | one_of_two_read 214 once
+[drop text 1] | one_of_two_names_of_one 214 once
+[drop text 1] | one_of_two_names_of_one 214 once

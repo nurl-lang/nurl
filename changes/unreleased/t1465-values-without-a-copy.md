@@ -32,3 +32,8 @@
   handed on: `o` still owns the payload, and both released it. Read it under
   a plain name (`: H x . o 1`), or match `o`. Given a value of its own on
   every path, `x` hands that one on.
+- **A name that may be either of two payloads given a field can be read, not
+  kept** (AGORA-1496). `: ~ H u y  ? c { = u z } {}`, `y` and `z` each given a
+  field: a callee that keeps `u` is refused, as which field goes along is known
+  only at run time; it was released twice. Hand `y` and `z` over in the arms of
+  the condition instead.

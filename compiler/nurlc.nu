@@ -32760,6 +32760,7 @@ unsafe @ eng_print_types → v {
 // view (eans#vw#n). One pass over the text.
 @ eng_print_answered s text → v {
     : i n ( nurl_str_len text )
+    : b ncf ( __nc_flags_any )
     // (a cursor over its space-separated words, __word_end: a marker is the
     // start of one; each word is read once)
     : ~ i p 0
@@ -32781,6 +32782,7 @@ unsafe @ eng_print_types → v {
                 : s ea ( nurl_sym_get g_pending_impl ( nurl_str_cat `eans#` key ) )
                 = v ? != 0 ( nurl_str_len ea ) ( seq ea `1` ) == a 49
                 = tail + h 3
+                ? && ncf v { ( __nc_flag_true key ) } {}
             } {
                 : s ek ( nurl_sym_get g_pending_impl ( nurl_str_cat ? == kind 82 `eans#rl#` `eans#vw#` key ) )
                 = v ? ( seq ek `1` ) == b 49 == a 49
@@ -39135,6 +39137,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         ( nurl_print ? ( mem_consumer_arg_drop_safe syms callee ( nurl_str_to_int index ) ) `true` `false` )
         ( nurl_print `\n` )
     }
+    : b ncf ( __nc_flags_any )
     : s lends ( nurl_sym_get g_pending_impl `lends` )
     : i lends_n ( nurl_str_len lends )
     : ~ i lends_p 0
@@ -39147,6 +39150,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         // A generic instance's summaries are its own once compiled.
         : s who ? != 0 ( nurl_sym_len2 syms callee `__body_done` ) callee generic
         : i k ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) )
+        ? && ncf == k ? ( seq kind `one` ) 1 2 { ( __nc_flag_true ( nurl_str_cat4 `@.__nurl_lend` kind `.` number ) ) } {}
         ( nurl_print `@.__nurl_lend` ) ( nurl_print kind ) ( nurl_print `.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` )
         ( nurl_print ? == k ? ( seq kind `one` ) 1 2 `true` `false` )
@@ -106541,10 +106545,23 @@ unsafe @ str_has_index s list i k → b {
 @ __nc_ff_moved_if i syms i cg s ptr s kflag → v {
     ? | == 0 g_ff_any ! ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ v } {}
     ? & == 0 ( nurl_sym_len2 syms ptr `__ffof` ) == 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) ) { ^ v } {}
+    // (From one of two names: refused where the callee keeps it, known once
+    // every body is read. One that only reads it moves nothing.)
+    ? ( __ffof_split syms ptr ) { ( __nc_flag_park syms kflag ( nurl_sym_get2 syms ptr `__udty` ) ) ^ v } {}
     : s k ( nurl_cg_reg cg )
     ( emit_sink_flag_load kflag k )
     ( mem_ff_kept_moved syms cg ptr ( __not_i1 cg k ) )
     ( nurl_sym_def syms ( nurl_str_cat ptr `__ffleave` ) `` )
+}
+
+// Can the value of `ptr` be that of one of two names (__ffof_note)?
+@ __ffof_split i syms s ptr → b {
+    : ~ s of ( nurl_sym_get2 syms ptr `__ffof` )
+    ~ != 0 ( nurl_str_len of ) {
+        ? != 0 ( nurl_str_len ( str_skip_word of ) ) { ^ T } {}
+        = of ( nurl_sym_get2 syms of `__ffof` )
+    }
+    ^ F
 }
 
 // The binding `ptr` is given the value of `src`, one with no copy that owns
@@ -107763,6 +107780,7 @@ unsafe @ bck_scalar_lty s t → b {
 }
 
 @ emit_sink_flags → v {
+    : b ncf ( __nc_flags_any )
     // (Cursor walks: a first/skip_word step copied the whole rest of
     // the list, quadratic in its length — agora #237.)
     : s storeflags ( nurl_sym_get g_pending_impl `storeflags` )
@@ -107778,7 +107796,7 @@ unsafe @ bck_scalar_lty s t → b {
         ( nurl_print `@.__nurl_store.` ) ( nurl_print number ) ( nurl_print ` = private constant i1 ` )
         ( nurl_print ? ( str_contains_word st index ) `true` `false` ) ( nurl_print `\n` )
         ? != 0 g_s3_on { ( s3_note `store` callee generic index ( str_contains_word st index ) ) } {}
-        ? ( str_contains_word st index ) { ( __nc_store_check number ) } {}
+        ? ( str_contains_word st index ) { ( __nc_store_check number ) ? ncf { ( __nc_flag_true ( nurl_str_cat `@.__nurl_store.` number ) ) } {} } {}
     }
     : s sinkflags ( nurl_sym_get g_pending_impl `sinkflags` )
     : i sinkflags_n ( nurl_str_len sinkflags )
@@ -107797,7 +107815,10 @@ unsafe @ bck_scalar_lty s t → b {
         : b __sw | ( str_contains_word sinks index ) ( str_contains_word keeps index )
         // (…the engine's answer, where it gives one: a marker the engine
         // resolves once it has run, eng_print_answered)
-        ? != 0 g_eng_ans { ( nurl_print ( nurl_str_cat4 `#EA#S` flag `#` ? __sw `1#` `0#` ) ) } { ( nurl_print ? __sw `true` `false` ) }
+        ? != 0 g_eng_ans { ( nurl_print ( nurl_str_cat4 `#EA#S` flag `#` ? __sw `1#` `0#` ) ) } {
+            ? && ncf __sw { ( __nc_flag_true flag ) } {}
+            ( nurl_print ? __sw `true` `false` )
+        }
         ( nurl_print `\n` )
         ? != 0 g_s3_on { ( s3_note `sink` callee generic index | ( str_contains_word sinks index ) ( str_contains_word keeps index ) ) } {}
     }
@@ -124256,6 +124277,24 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : s r1 ( str_skip_word rec )
     ( own_die_file_pos ( str_first_word rec ) ( nurl_str_to_int ( str_first_word r1 ) ) ( nurl_str_to_int ( str_first_word ( str_skip_word r1 ) ) )
     ( nurl_str_cat3 `a borrowed '` ( llvm_to_nurl ty ) `' would have to be copied here, and it cannot be copied — pass or return the value its owner gives up (a 'sink' parameter, or the owner itself), not a borrow of it` ) )
+}
+
+// A value of `ty`, which has no copy, that must not be kept by the callee
+// asked about through the constant `flag`: refused at this statement if the
+// constant turns out true (__nc_flag_true, where it is written).
+@ __nc_flag_park i syms s flag s ty → v {
+    : s key ( nurl_str_cat `ncflag##` flag )
+    ? != 0 ( nurl_sym_len g_pending_impl key ) { ^ v } {}
+    ( nurl_sym_def g_pending_impl key ( nurl_str_cat3 ty ` ` ( __stmt_pos_rec ( nurl_sym_get syms `__fn_self_name__` ) ) ) )
+    ( nurl_sym_def g_pending_impl `ncflags` `1` )
+}
+
+// Is any flag parked? (Asked once per list of flags.)
+@ __nc_flags_any → b { ^ != 0 ( nurl_sym_len g_pending_impl `ncflags` ) }
+
+@ __nc_flag_true s flag → v {
+    : s rec ( nurl_sym_get g_pending_impl ( nurl_str_cat `ncflag##` flag ) )
+    ? != 0 ( nurl_str_len rec ) { ( __nc_copy_die_rec ( str_skip_word rec ) ( str_first_word rec ) ) } {}
 }
 
 // The current statement's position as a "<file> <line> <col>" record (for
