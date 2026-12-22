@@ -236,7 +236,8 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
   since nothing that outlives them depends on a `thru` slot.
 - `MInv` (`CallH.minvT`): a `thru` parameter's slot holds its argument's tree
   lent (`BindParams.inp`), valid through the argument (`CallH.slot_thru`);
-  its type holds no views, so the slot holds no names and no packages. After
+  its type holds no views, so the slot holds no names and no package that
+  captures a binding by name (`MInv.noPkg`). After
   a change through it, `Repl.keeps_enclosing` and `DataAt.keeps_enclosing`
   (AGORA-937 3c part 3) keep the node's control block and the parameter's
   landing. The rule allows nothing above `.drop`, so the node is never
