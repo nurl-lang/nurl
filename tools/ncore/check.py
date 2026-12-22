@@ -5427,10 +5427,11 @@ class FnCheck:
 
     def hands_back(self, op, vid):
         """Is `op` the result of a call that hands the binding `vid` back
-        whole on every run, `( id o )`, `( id ( id o ) )`?"""
-        while (op[0] == "v" and not op[2] and self.call_lent_only.get(op[1])
-               and op[1] not in self.call_mixed):
-            op = self.call_lent[op[1]][0]
+        whole on every run, `( id o )`, `( id ( id o ) )`, or a binding of
+        one, `: T n ( id o )`?"""
+        while (op[0] == "v" and not op[2] and op[1] not in self.call_mixed
+               and (self.call_lent_only.get(op[1]) or op[1] in self.bind_lent)):
+            op = (self.call_lent if self.call_lent_only.get(op[1]) else self.bind_lent)[op[1]][0]
             if op == ("v", vid, ()):
                 return True
         return False
@@ -6325,6 +6326,7 @@ class FnCheck:
                         if sv is not None and (sv.kind != "temp" or (sav is not None and sav.own == "L")):
                             self.enum_lent.add(vid)
             self.carry_call_lent(vid, rv)
+            self.carry_bind_lent(vid, rv)
             if (rv is not None and rv[0] == "use" and rv[1][0] == "v" and rv[1][2] and v.kind == "local"
                     and not v.mut):
                 # (a binding read out of a field of another: which one)
@@ -6519,7 +6521,6 @@ class FnCheck:
                                               and st.vals[x].own == "O" and not st.vals[x].loans)
                 psrc = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
                 self.carry_call_lent(vid, rv)
-                self.carry_bind_lent(vid, rv)
                 if (v.kind != "temp" and psrc is not None and self.fn.vars[psrc].kind == "local"
                         and not self.fn.vars[psrc].mut
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"

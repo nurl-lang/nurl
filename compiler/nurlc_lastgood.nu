@@ -29082,11 +29082,12 @@ unsafe @ eng_byte s w i k → i {
     ^ any
 }
 
-// Is temporary `src` (-1 for none) the result of a call that hands the binding
-// at `target` back whole on every run, `( id o )`, `( id ( id o ) )`?
+// Is `src` (-1 for none) the result of a call that hands the binding at
+// `target` back whole on every run, `( id o )`, `( id ( id o ) )`, or a
+// binding of one, `: T n ( id o )`?
 @ __hands_back i src i target → b {
     : ~ i v src
-    ~ & & & >= v 0 == ( fv_kind v ) VK_TEMP ( fx_has v FX_CALL_LENT_ONLY ) ! ( fx_has v FX_CALL_MIXED ) {
+    ~ & & & >= v 0 | == ( fv_kind v ) VK_TEMP == ( fv_kind v ) VK_LOCAL ( fx_has v FX_CALL_LENT_ONLY ) ! ( fx_has v FX_CALL_MIXED ) {
         : i lent ( wv_at g_fx_lent v )
         ? != ( sq_len lent ) 1 { ^ F } {}
         : i op ( sq_at lent 0 )

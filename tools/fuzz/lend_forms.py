@@ -27,8 +27,9 @@ usage: lend_forms.py [--only REGEX] [--jobs N] [--keep DIR] [--write-refused]
   --only REGEX      only the forms `kind.source.target` it matches
   --keep DIR        leave the programs and their reports in DIR
   --write-refused   rewrite lend_forms.refused from this run of all the forms: the
-                    refused ones, and the faults of the open ones. Nothing is
-                    written while a form fails that is not open
+                    refused ones, and the open ones that still fail as they are
+                    listed. Nothing is written while a form fails that is not
+                    open, or in another way: that line is for a person to change
 environment: NURLC (default build/nurlc), CLANG (default clang)
 exit status: the number of forms that fail, at most 255
 """
@@ -531,7 +532,7 @@ def main():
                 wrong = "no longer refused: take it out of lend_forms.refused"
             elif not a.write_refused and task:
                 wrong = "clean now: take it out of the open ones of %s in lend_forms.refused" % task
-        elif kind == "faults" and task and (a.write_refused or v == usual):
+        elif kind == "faults" and v == usual:
             kind = "open"
         else:
             wrong = v + (", and %s is open for %s" % (task, usual) if task else "")
