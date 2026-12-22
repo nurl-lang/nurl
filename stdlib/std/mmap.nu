@@ -1,6 +1,10 @@
 // stdlib/std/mmap.nu — a file's bytes, mapped read-only.
 //
 //   ( file_map path )               → !MappedFile IoErr   the whole file
+//   ( file_map_stat path )          → !MappedStat IoErr   the same, and
+//                                     what the file was (FileStat), asked
+//                                     of the handle the bytes are mapped
+//                                     from
 //   ( mapped_len MappedFile m )     → i
 //   ( mapped_bytes MappedFile m )   → ( Slice u )   a checked view of the
 //                                     bytes that lives no longer than `m`
@@ -75,6 +79,8 @@ unsafe @ file_map_stream s path → !MappedFile IoErr { ^ ( __file_map path T ) 
 // (nothing to map), -2 where the platform maps no files (wasm).
 & `c` @ nurl_file_map in s path i stream *i len → *u
 
+& `c` @ nurl_file_map_stat in s path i stream *i len inout FileStat st → *u
+
 & `c` @ nurl_file_unmap *u p i n → v
 
 unsafe @ __file_map s path b stream → !MappedFile IoErr {
@@ -89,6 +95,23 @@ unsafe @ __file_map s path b stream → !MappedFile IoErr {
         T data → { ^ @ !MappedFile IoErr { T ( __mf_of_vec data ) } }
         F e → { ^ @ !MappedFile IoErr { F e } }
     }
+}
+
+// A file's bytes and what the file was, both from one open of it: `st` is
+// about the bytes mapped, whatever the path names a moment later. F where
+// the platform maps no files (wasm): the bytes are then read, a second open.
+: MappedStat { MappedFile file ? FileStat st }
+
+unsafe @ file_map_stat s path → !MappedStat IoErr {
+    ? == # i path 0 { ^ @ !MappedStat IoErr { F @ IoErr { Other } } } {}
+    : ( Vec i ) len ( vec_zeroed [i] 1 )
+    : ~ FileStat st ( __fs_stat_zero )
+    : *u m ( nurl_file_map_stat path 0 ( vec_data [i] len ) st )
+    : i n ( vec_at [i] len 0 )
+    ? == n -1 { ^ @ !MappedStat IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
+    ? < n 0 { ^ @ !MappedStat IoErr { T @ MappedStat { \ ( file_map path ) @ ?FileStat { F } } } } {}
+    : MappedFile f ? > n 0 @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { m n T ( vec_new [u] ) } ) } ( __mf_of_vec ( vec_new [u] ) )
+    ^ @ !MappedStat IoErr { T @ MappedStat { f @ ?FileStat { T st } } }
 }
 
 // The same over bytes already in memory (a test, a download): the

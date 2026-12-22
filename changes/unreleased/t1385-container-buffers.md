@@ -6,6 +6,13 @@
   out, so memory that held a secret is still released with `nurl_free`, after
   its wipe. `RawBlock` releases its memory this way.
 
+### Fixed
+
+- **A new `Cell` holds zeros** (AGORA-1385). `cell_new` handed out memory as
+  the allocator returned it, and safe code could read what an earlier owner
+  had left there. `unsafe` code that writes every byte first can still take a
+  `raw_block`.
+
 ### Removed
 
 - The runtime function `nurl_oom` (AGORA-1385). It was `RawBlock`'s own; the

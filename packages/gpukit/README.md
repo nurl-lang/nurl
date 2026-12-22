@@ -5,7 +5,7 @@ cache and a memory pool, kernels a safe caller may write (checked
 kernels), device-resident buffers with a dtype-generic kernel library for
 CNN and transformer forward passes, and a per-kernel profiler.
 
-**Status:** stable. **Requires:** NURL 0.91.0 or later (through the `gpu`
+**Status:** stable. **Requires:** NURL 0.106.0 or later (through the `gpu`
 dependency).
 
 ## Install
@@ -121,6 +121,11 @@ on the device between kernels:
   a memory-mapped f32 checkpoint, with no conversion;
 - `gk_dbuf_upload_batch kit dsts srcs release` and `gk_upload_batch`: many
   views into many buffers in one staged pass;
+- `gk_pinned kit bytes` and `gk_xfer kit ups dns`: page-locked memory and
+  copies between it and buffers or views of them (`GkPinCopy { buf host
+  off }`), both directions at once and beside running kernels;
+  `gk_xfer_wait` finishes them, and a pool block a transfer uses goes back
+  to the pool only after it;
 - views that keep their block alive: `gk_buf_view b off n`,
   `gk_buf_view_as b byte_off n dtype`; `gk_buf_none dtype` (empty) and
   `gk_buf_wrap dptr n dtype` (`raw`, an unowned wrapper over foreign device

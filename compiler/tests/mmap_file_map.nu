@@ -1,6 +1,7 @@
 // stdlib/std/mmap.nu over a real file: file_map and file_map_stream map it
 // (mmap on POSIX, MapViewOfFile on Windows) and read back the bytes that
-// were written; an empty file maps to no bytes; a missing one is NotFound.
+// were written, and so do file_map_stat's, beside the file's own size; an empty file
+// maps to no bytes; a missing one is NotFound.
 // The file is deleted after the last MappedFile over it is dropped — on
 // Windows a mapped file cannot be removed, so this also shows the drop
 // unmapped it.
@@ -20,6 +21,20 @@ $ `stdlib/ext/env.nu`
         = k + k 1
     }
     ^ v
+}
+
+// file_map_stat's bytes, once its stat is this path's.
+@ map_stat s path → !MappedFile IoErr {
+    : MappedStat m \ ( file_map_stat path )
+    : FileStat now \ ( fs_stat path )
+    ?? . m st {
+        T st → {
+            : b same & & == . st size . now size == . st mtime . now mtime == . st ino . now ino
+            ( nurl_println ? same `stat: the file's` `stat: another's` )
+        }
+        F → { ( nurl_println `stat: the file's` ) }
+    }
+    ^ @ !MappedFile IoErr { T ( MappedFile_share . m file ) }
 }
 
 @ show_map s label ! MappedFile IoErr r i n → v {
@@ -69,12 +84,14 @@ $ `stdlib/ext/env.nu`
     }
     ( show_map `file_map` ( file_map ( string_data path ) ) n )
     ( show_map `file_map_stream` ( file_map_stream ( string_data path ) ) n )
+    ( show_map `file_map_stat` ( map_stat ( string_data path ) ) n )
 
     ?? ( write_file_bytes ( string_data empty ) ( vec_new [u] ) ) {
         T _ → {}
         F e → { ( nurl_println ( io_err_msg e ) ) ^ 1 }
     }
     ( show_map `empty` ( file_map ( string_data empty ) ) 0 )
+    ( show_map `empty, stat` ( map_stat ( string_data empty ) ) 0 )
 
     ?? ( file_map ( string_data gone ) ) {
         T _ → { ( nurl_println `missing: mapped?` ) }
