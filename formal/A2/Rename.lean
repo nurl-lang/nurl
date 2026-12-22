@@ -7585,6 +7585,130 @@ theorem weaker_killNames_region (h : S.OK) {Γ : Ctx} (hab : S.AbsOK Γ) (hw : C
     have ih := weaker_killNames_region h hab hw hn ds (fun d' hd' => hd d' (List.mem_cons_of_mem _ hd'))
     exact ih.trans (weaker_kill_region h (hab.killNames ds) ih.wf ih.names (hd d (by simp)).1 (hd d (by simp)).2)
 
+/-- A change other than a new value ends no view of a node itself, at a
+    binding not viewed as holding views (`hv = false`). -/
+theorem _root_.A2.Eff.kills_self_false {e : Eff} (he : e ≠ .replace) : e.kills false .self = false := by
+  cases e <;> simp_all [Eff.kills]
+
+/-- A kill of a binding already dead, or not hit, is no change. -/
+theorem _root_.A2.killE_of_not {e : Eff} {hv : Bool} {x : Var} {E : Entry}
+    (h : E.live = false ∨ hits e hv x E = false) : killE e hv x E = E := by
+  unfold killE
+  rcases h with h | h
+  · split
+    · cases E; simp_all
+    · rfl
+  · rw [h]; rfl
+
+/-- AGORA-1316: a change the caller makes to a root `r` a region `q`
+    stands for (`thru`) hits a lifted binding only where the change through
+    `q` hit the binding in the callee. -/
+theorem hits_subE_liftE_T (h : S.OK) {q r : Var} (hσ : S.σ q = [⟨r, .self⟩]) (hr : r ∈ S.T)
+    {e : Eff} (he : ∀ i, e ≠ .dropInAt i) {w : Var} {E : Entry}
+    (hhit : hits e false r (S.subE (S.liftE w E)) = true) : hits e false q E = true := by
+  unfold hits at hhit ⊢
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true] at hhit ⊢
+  obtain ⟨hg, d, hd, hdr, hk⟩ := hhit
+  refine ⟨?_, ?_⟩
+  · by_cases hrb : E.mode = .rootb
+    · exact Or.inr hrb
+    · refine Or.inl ?_
+      rcases hg with hg | hg
+      · rwa [subE_ty, liftE_ty w hrb] at hg
+      · exact absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hg)) hrb
+  · obtain ⟨d0, hd0, _, hσ0, _, hkd⟩ := S.mem_subE_liftE_T h hd (hdr ▸ hr)
+    rw [hdr] at hσ0
+    have hq : d0.root = q := h.σ_T_inj _ _ _ hσ0 hσ hr
+    exact ⟨d0, hd0, hq, Eff.kills_coarse he (hkd ▸ hk)⟩
+
+/-- **AGORA-1316: a change through a `thru` region, where the call places
+    it**: the caller's change of the root the region stands for ends, of what
+    the callee binds, no more than the change through the region did, and of
+    the frame nothing that lives (`T_ent`). -/
+theorem canon_kill_T (h : S.OK) {Γ : Ctx} (hab : S.AbsOK Γ) (hw : CtxWF Γ) (hn : NameWF Γ)
+    {q r : Var} (hσ : S.σ q = [⟨r, .self⟩]) (hr : r ∈ S.T) {e : Eff} (he : ∀ i, e ≠ .dropInAt i)
+    (hrp : e ≠ .replace) :
+    Weaker (A2.kill e false r (S.canon Γ)) (S.canon (A2.kill e false q Γ)) := by
+  have hab' := hab.kill e false q
+  have hw' := hw.kill e false q
+  have hn' := hn.kill e false q
+  obtain ⟨_, _, _, _, _, _, _, hfree⟩ := h.T_ent r hr
+  -- the frame: no live binding depends on `r`
+  have hframe : ∀ y E, S.Φ y = some E → killE e false r E = E := fun y E hE => by
+    refine killE_of_not ?_
+    cases hl : E.live
+    · exact Or.inl rfl
+    · refine Or.inr (hits_false_of fun d hd hdr => absurd (hdr ▸ List.mem_map_of_mem hd) (hfree y E hE hl))
+  refine ⟨fun y => ⟨?_, fun A B hA hB => ?_⟩, canon_wf_sub h hab' hw' hn', canon_names_sub h hab' hn',
+    NewNoReach.of_le fun y B hB => ?_⟩
+  · rcases canon_cases_sub h Γ y with ⟨v, rfl, hp, hc⟩ | ⟨v, rfl, hp, hc⟩ | ⟨hy, hc⟩
+    · rw [A2.kill, hc, canon_ρs h _ hp, A2.kill]; cases Γ v <;> simp
+    · rw [A2.kill, hc, canon_ρ_sub h, hp]; simp
+    · rw [A2.kill, hc, canon_frame _ hy]; cases S.Φ y <;> simp
+  · rcases canon_cases_sub h Γ y with ⟨v, rfl, hp, hc⟩ | ⟨v, rfl, hp, hc⟩ | ⟨hy, hc⟩
+    · rw [A2.kill, hc] at hA
+      rw [canon_ρs h _ hp, A2.kill] at hB
+      cases hE : Γ v with
+      | none => rw [hE] at hA; cases hA
+      | some E =>
+        rw [hE] at hA hB
+        simp only [Option.map_some, Option.some.injEq, Function.comp] at hA hB
+        subst hA hB
+        cases hh : hits e false r (S.subE (S.liftE v E))
+        · rw [killE_of_not (Or.inr hh)]
+          refine S.subE_weaker (liftE_weaker (entryWeaker_killE fun hf => killE_of_not (Or.inr ?_)))
+          -- (a fixed binding: a borrowed parameter views its region's node
+          -- itself, or an `inout` one holds nothing)
+          refine hits_false_of fun d hd _ => ?_
+          rcases hf with hrb | ⟨b, hm, _, _⟩
+          · obtain ⟨R, hR, hv⟩ := vdeps_rootb hab hE hrb
+            rw [hv] at hd
+            rcases List.mem_append.mp hd with hd | hd
+            · rw [(hR d hd).1]; exact Eff.kills_self_false hrp
+            · split at hd
+              · obtain ⟨w, b, t, rfl, _, _, _, _⟩ := h.sym_ok d hd
+                exact kills_isName hrp false rfl
+              · cases hd
+          · obtain ⟨_, hb⟩ := hab.2.1 v E b hE hm
+            obtain ⟨E0, h0, _, _, hfx⟩ := hab.2.2.1 v _ hb
+            rw [hE] at h0; cases h0
+            have hheld : E.held = [] := (hfx (Or.inr ⟨b, hm, by assumption, by assumption⟩)).2
+            have hos : E.mode.ownSlot = true := by rw [hm]; rfl
+            simp [Entry.vdeps, hos, hheld] at hd
+        · have hq := S.hits_subE_liftE_T h hσ hr he hh
+          have hk1 : killE e false r (S.subE (S.liftE v E)) = { S.subE (S.liftE v E) with live := false } := by
+            unfold killE; rw [hh]; rfl
+          have hk2 : killE e false q E = { E with live := false } := by unfold killE; rw [hq]; rfl
+          rw [hk1, hk2, liftE_dead]
+          exact EntryWeaker.refl _
+    · rw [A2.kill, hc] at hA; cases hA
+    · rw [A2.kill, hc] at hA
+      rw [canon_frame _ hy] at hB
+      cases hE : S.Φ y with
+      | none => rw [hE] at hA; cases hA
+      | some E =>
+        rw [hE] at hA hB
+        simp only [Option.map_some, Option.some.injEq] at hA hB
+        subst hA hB
+        rw [hframe y E hE]; exact EntryWeaker.refl _
+  · rcases canon_cases_sub h Γ y with ⟨v, rfl, hp, hc⟩ | ⟨v, rfl, hp, hc⟩ | ⟨hy, hc⟩
+    · rw [canon_ρs h _ hp, A2.kill] at hB
+      obtain ⟨E1, hE1, rfl⟩ := Option.map_eq_some_iff.mp hB
+      obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hE1
+      refine ⟨killE e false r (S.subE (S.liftE v E)), by rw [A2.kill, canon_ρs h _ hp, hE]; rfl, ?_⟩
+      intro d hd
+      have hlv : (S.liftE v (killE e false q E)).vdeps = (S.liftE v E).vdeps := by
+        unfold killE; split
+        · rw [liftE_dead]; rfl
+        · rfl
+      rw [killE_vdeps, subE_vdeps]
+      simp only [Function.comp] at hd
+      rw [subE_vdeps, hlv] at hd; exact hd
+    · rw [canon_ρ_sub h, hp] at hB; simp at hB
+    · rw [canon_frame _ hy] at hB
+      refine ⟨killE e false r B, by rw [A2.kill, canon_frame _ hy, hB]; rfl, ?_⟩
+      intro d hd; rwa [killE_vdeps]
+
 /-- AGORA-937 (item 3): a region binding, lifted and substituted, is a
     region, of the same type and as a root of a change the same. -/
 theorem subE_liftE_region {v : Var} {E : Entry} (hr : E.mode = .region) :
