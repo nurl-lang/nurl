@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.18.4] — 2026-12-22
+
+### Changed
+
+- **A release through `nurl_block_free` is read as a raw release** (AGORA-1385), as one through `nurl_free` is. A program whose own `unsafe` code releases memory a tracked value owns with it is refused (`unsupported`).
+
 ## [0.18.3] — 2026-12-22
 
 ### Fixed

@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# ============================================================
+#  compiler/tests/alloc_attrs.sh — what a module tells LLVM about the
+#  runtime's allocator (emit_header in compiler/nurlc.nu; AGORA-1385).
+#
+#  A call LLVM makes while it links finds its function. With
+#  "alloc-variant-zeroed" a block that is allocated and then cleared
+#  becomes one nurl_zalloc. Where the clearing comes from another module,
+#  the two meet only in the link's own optimisation, after the functions
+#  nothing names have been left out of the runtime: nurl_zalloc has to be
+#  there still, or a program that never called it does not link. The
+#  control links the same modules with an allocator that tells the two
+#  calls apart, so the case is known to reach the late one. (An LLVM before
+#  21 does not know the attribute and never makes the call.)
+#
+#  What is written to a block just before its release is written: a secret
+#  is wiped, though nothing in the program reads the zeros. The next block
+#  of that size is the one just released, and shows what was left in it
+#  past the allocator's own two words. LLVM drops the wipe if it is told
+#  that nurl_free_nonnull is a release (allockind("free")); the control
+#  tells it, and shows that the secret is then seen.
+#
+#  Exit 0 iff every assertion holds.
+# ============================================================
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+NURLC="${NURLC:-$ROOT/build/nurlc}"
+CLANG="${CLANG:-clang}"
+
+[ -x "$NURLC" ] || { echo "alloc_attrs: $NURLC not found — run ./build.sh" >&2; exit 2; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+fail() { echo "alloc_attrs: FAIL — $1"; exit 1; }
+
+printf '@ main → i { ^ 0 }\n' > "$WORK/empty.nu"
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/empty.nu") > "$WORK/empty.ll" 2> "$WORK/err" \
+    || { cat "$WORK/err"; fail "an empty program does not compile"; }
+grep -E '^declare .*@nurl_(alloc|free_nonnull)\(' "$WORK/empty.ll" > "$WORK/decls"
+[ "$(wc -l < "$WORK/decls")" = 2 ] || { cat "$WORK/decls"; fail "expected the declarations of nurl_alloc and nurl_free_nonnull"; }
+
+{ cat "$WORK/decls"; cat <<'IR'
+declare void @wipe(i8*)
+declare i32 @look(i8*)
+define i32 @main() {
+  %p = call i8* @nurl_alloc(i64 640)
+  call void @wipe(i8* %p)
+  %r = call i32 @look(i8* %p)
+  call void @nurl_free_nonnull(i8* %p)
+  ret i32 %r
+}
+IR
+} > "$WORK/a.ll"
+{ cat "$WORK/decls"; cat <<'IR'
+declare void @fill(i8*)
+declare i32 @sum(i8*)
+declare void @wipe64(i8*)
+declare i32 @left(i8*)
+define internal i32 @use_secret() noinline {
+  %p = call i8* @nurl_alloc(i64 64)
+  call void @fill(i8* %p)
+  %r = call i32 @sum(i8* %p)
+  call void @wipe64(i8* %p)
+  call void @nurl_free_nonnull(i8* %p)
+  ret i32 %r
+}
+define i32 @main() {
+  %a = call i32 @use_secret()
+  %b = call i32 @use_secret()
+  %s = add i32 %a, %b
+  %ok = icmp eq i32 %s, 21120
+  %q = call i8* @nurl_alloc(i64 64)
+  %n = call i32 @left(i8* %q)
+  call void @nurl_free_nonnull(i8* %q)
+  %x = select i1 %ok, i32 %n, i32 99
+  ret i32 %x
+}
+IR
+} > "$WORK/s.ll"
+# The control: the same module, its release declared as one.
+sed -E '/^declare .*@nurl_free_nonnull\(/s/.*/declare void @nurl_free_nonnull(i8* allocptr nocapture) allockind("free") "alloc-family"="nurl"/' "$WORK/s.ll" > "$WORK/sc.ll"
+cat > "$WORK/b.c" <<'C'
+void wipe(char *p) { __builtin_memset(p, 0, 640); }
+__attribute__((noinline)) int look(const char *p) {
+    int s = 0;
+    for (int i = 0; i < 640; i++) s |= p[i];
+    return s != 0;
+}
+void wipe64(char *p) { __builtin_memset(p, 0, 64); }
+void fill(unsigned char *p) { __builtin_memset(p, 165, 64); }
+int sum(const unsigned char *p) { int s = 0; for (int i = 0; i < 64; i++) s += p[i]; return s; }
+__attribute__((noinline)) int left(const unsigned char *p) {
+    int n = 0;
+    for (int i = 16; i < 64; i++) n += p[i] == 165;
+    return n;
+}
+C
+# The first control's allocator: a program that got its block from nurl_zalloc
+# exits with 7.
+cat > "$WORK/c.c" <<'C'
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+void *nurl_alloc(long long n) { return memset(malloc((size_t)n), 1, (size_t)n); }
+void *nurl_zalloc(long long n) { (void)n; _exit(7); }
+void nurl_free_nonnull(void *p) { free(p); }
+C
+
+cc() { "$CLANG" -O2 -Wno-override-module "$@" 2> "$WORK/err"; }
+major="$(echo __clang_major__ | "$CLANG" -E -P -x c - 2>/dev/null | tr -d '[:space:]')"
+libs=(-lm -lpthread)
+[ "$(uname -s)" = Linux ] && libs+=(-ldl)
+[ -f "$ROOT/stdlib/runtime.sqlite3" ] && libs+=(-lsqlite3)
+read -r -a flags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
+
+for lto in thin full; do
+    cc -flto=$lto -c "$WORK/a.ll" -o "$WORK/a.o" && cc -flto=$lto -c "$WORK/b.c" -o "$WORK/b.o" \
+        || { cat "$WORK/err"; fail "the modules do not compile (-flto=$lto)"; }
+    cc -c "$WORK/c.c" -o "$WORK/c.o" && cc -flto=$lto "$WORK/a.o" "$WORK/b.o" "$WORK/c.o" -o "$WORK/control" \
+        || { cat "$WORK/err"; fail "the control does not link (-flto=$lto)"; }
+    "$WORK/control"; got=$?
+    if [ "${major:-0}" -ge 21 ]; then
+        [ $got = 7 ] || fail "the control never reached nurl_zalloc (-flto=$lto, exit $got): the case no longer tests the late call"
+    fi
+    # A runtime of this compiler's own: stdlib/runtime.o may be bitcode of
+    # another LLVM.
+    cc -flto=$lto "${flags[@]}" -c "$ROOT/stdlib/runtime.c" -o "$WORK/rt.o" \
+        || { cat "$WORK/err"; fail "the runtime does not compile (-flto=$lto)"; }
+    cc -flto=$lto "$WORK/a.o" "$WORK/b.o" "$WORK/rt.o" -o "$WORK/prog" "${libs[@]}" \
+        || { cat "$WORK/err"; fail "the program does not link (-flto=$lto)"; }
+    "$WORK/prog" || fail "the block was not clear (-flto=$lto, exit $?)"
+    for m in s sc; do
+        cc -flto=$lto -c "$WORK/$m.ll" -o "$WORK/$m.o" && cc -flto=$lto "$WORK/$m.o" "$WORK/b.o" "$WORK/rt.o" -o "$WORK/$m" "${libs[@]}" \
+            || { cat "$WORK/err"; fail "the wipe case does not build (-flto=$lto)"; }
+    done
+    "$WORK/s" || fail "a secret wiped just before its block is released is left in it (-flto=$lto, exit $?)"
+    "$WORK/sc"; got=$?
+    # (Under full LTO the drop does not come about: thin LTO is the control.)
+    [ $lto = full ] || [ $got = 48 ] || fail "the control kept the wipe (-flto=$lto, exit $got): the case no longer tests it"
+done
+echo "alloc_attrs: ok (LLVM ${major:-?})"

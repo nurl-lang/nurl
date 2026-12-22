@@ -49,8 +49,8 @@ share a byte block. Each operation keeps it. As a result:
 
 The model assumes what `raw_block` now guarantees (`stdlib/core/mem.nu`):
 a `RawBlock` of `n > 0` bytes is a block of `n` bytes, never a null pointer
-with a size. Out of memory aborts the program first (`nurl_oom`). The
-contents of a `cell_new`'s bytes are whatever `malloc` left there, so
+with a size. Out of memory aborts the program first (`nurl_alloc`). The
+contents of a `cell_new`'s bytes are whatever `nurl_alloc` left there, so
 `cellMake` takes them as an argument `f`; `cell_zero` passes `0`.
 `cell_ptr` / `cell_ptr_as` hand the address to C (FFI), which is outside
 this model.

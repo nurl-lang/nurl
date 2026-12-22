@@ -857,11 +857,18 @@ $ `shape.nu`
 // the call parser reads it (no identifier character on either side, so a
 // tab after it counts, and `recall` does not)?
 // A callee, as the call names it (`@name`), that never starts a panic:
-// the runtime's journal, drop-if and clone-if helpers, intrinsics, free.
+// the runtime's journal, drop-if and clone-if helpers, intrinsics, the raw
+// releases.
 @ _tv_nopanic_callee s callee → b {
     ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
     | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
-    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
+    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) ( _tv_raw_release callee )
+}
+
+// A raw release: nurl_free, or nurl_block_free, which differs in what the
+// optimiser may do with the block's last contents and in nothing here.
+@ _tv_raw_release s callee → b {
+    ^ | != 0 ( nurl_str_starts callee `@nurl_free` ) != 0 ( nurl_str_starts callee `@nurl_block_free` )
 }
 
 // For a helper's body (the callee at byte `q`, its `@`, of `t`): a runtime
@@ -869,8 +876,8 @@ $ `shape.nu`
 // they run a destructor or a clone that may (review of github#2534). The
 // module defines them, so the fixpoint reads them by what they call.
 @ __tv_nopanic_callee_w ( Slice u ) t i q i e → b {
-    ^ | | | ( ll_at t q `@nurl_journal_` ) ( ll_at t q `@llvm.` )
-    ( ll_at t q `@nurl_vctl_` ) ( ll_at t q `@nurl_free` )
+    ^ | | | | ( ll_at t q `@nurl_journal_` ) ( ll_at t q `@llvm.` )
+    ( ll_at t q `@nurl_vctl_` ) ( ll_at t q `@nurl_free` ) ( ll_at t q `@nurl_block_free` )
 }
 
 @ __tv_win_call ( Slice u ) t i a i z → b {

@@ -856,8 +856,11 @@ if (( RUN_TESTS == 1 )); then
     # engine_state_scaling: the ownership engine's work on its states grows
     # linearly with a function's branches, loops and ways out - a count of
     # state words, not a clock (AGORA-1404, AGORA-1401).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling
+    # alloc_attrs: a block one module allocates and another clears becomes
+    # a nurl_zalloc while the program links, and the runtime still has it;
+    # a secret wiped just before its block is released is wiped (AGORA-1385).
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + allocator attributes" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling alloc_attrs
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

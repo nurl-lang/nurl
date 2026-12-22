@@ -19743,10 +19743,17 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
+// The runtime's two releases of a raw block. They differ in what the
+// optimiser may do with the block's last contents (see nurl_block_free's
+// definition in the module header), and in nothing the checker asks.
+@ is_raw_release s name → b {
+    ^ | ( seq name `nurl_free` ) ( seq name `nurl_block_free` )
+}
+
 // Does a call of `name` free the block its pointer argument points to?
 @ rawf_is_free i name → b {
     : s w ( eng_str name )
-    ^ | ( seq w `nurl_free` ) ( seq w `free` )
+    ^ | ( is_raw_release w ) ( seq w `free` )
 }
 
 // A raw free of a pointer of value `av`: for each loan it holds that a
@@ -25148,10 +25155,9 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = e + e 1
     }
-    // (…where the engine reads raw bodies, a raw free - `nurl_free`, libc's
-    // `free` - of a pointer read out of a sealed representation's
-    // raw-pointer field releases what the field points to: rawf_free,
-    // AGORA-1154)
+    // (…where the engine reads raw bodies, a raw free (rawf_is_free) of a
+    // pointer read out of a sealed representation's raw-pointer field
+    // releases what the field points to: rawf_free, AGORA-1154)
     ? & & != 0 g_eng_rawwalk > n 0 ( rawf_is_free name ) { ( rawf_free st ( wv_at avs 0 ) line ) } {}
     = g_fc_wbs 0
     ? != tkv 0 { ( eng_take_views_on st tkv dest avs ) } {}
@@ -46646,7 +46652,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ? == arg_idx 0 { ( __slice_view_write_check lex call_name at ) } {}
             // `( nurl_free # s st )`: a heap object released here (see
             // mem_settle_scratch).
-            ? ( seq call_name `nurl_free` )
+            ? ( is_raw_release call_name )
             { ( nurl_sym_def g_pending_impl ( nurl_str_cat4 `stfree##` ( nurl_sym_get syms `__fn_self_name__` ) `##`
                 ( nurl_sym_get syms `__last_ident_name__` ) ) `1` ) } {}
             // (A block whose tail is a call, or a join, hands on that one's
@@ -47509,7 +47515,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         } {}
         // §2.1b Freeing what the compiler already frees.
         //
-        // `nurl_free` is excluded from the destructor move rule above
+        // A raw release is excluded from the destructor move rule above
         // because it usually reclaims raw `nurl_alloc` memory that
         // nothing tracks. But when its argument names a binding the
         // auto-drop layer DID register — an owned string from
@@ -47534,7 +47540,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // rule was scoped out of closures while only the `^` exit did.
         // (Not a field read under the cast — `# s # *u . t host` frees the
         // buffer `t` points at, not `t`.)
-        ? & & & != g_borrowck 0 ( seq fname `nurl_free` ) == arg_idx 0 ! arg_had_fread
+        ? & & & != g_borrowck 0 == arg_idx 0 ( is_raw_release fname ) ! arg_had_fread
         { : s nf_id ( nurl_sym_get syms `__last_ident_name__` )
             ? != 0 ( nurl_str_len nf_id )
             { : s nf_ptr ( nurl_sym_get2 syms nf_id `__ptr` )
@@ -47556,7 +47562,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // hand-written `( nurl_free # s # *u f 1 )` — or the same through a
         // `: *u e # *u f 1` local — frees it twice. It was the documented
         // way to reclaim an escaped closure; now it is a double free.
-        ? & ( seq fname `nurl_free` ) == arg_idx 0
+        ? & == arg_idx 0 ( is_raw_release fname )
         { : s __nf_eo ( nurl_sym_get syms `__last_env_of__` )
             : s __nf_id ( nurl_sym_get syms `__last_ident_name__` )
             : s __nf_of ? != 0 ( nurl_str_len __nf_eo ) ( nurl_str_cat __nf_eo `` )
@@ -69370,7 +69376,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 //
 //   1. A bare-identifier argument passed to an explicit or inferred
 //      sink parameter. Names and return types never imply consumption.
-//      Raw `nurl_free` has its own allocation-provenance check.
+//      A raw release has its own allocation-provenance check.
 //
 //   2. A binding-to-binding copy `: T b a` of an owned heap value.
 //      `b` becomes the value's owner; `a` is moved. This makes the
@@ -131241,9 +131247,25 @@ unsafe @ __ir_calls_level s ir i set → i {
     // nurl_lex_filename, nurl_sym_*, nurl_cg_*, nurl_get_last_type
     // and _set_last_type are pure-NURL @-fns (see top of this file).
     ( __emit_rt_decl syms `declare i8*  @nurl_malloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare i8*  @nurl_alloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare i8*  @nurl_zalloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare i8*  @nurl_realloc(i8*, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
+    // The runtime's allocator, described to LLVM: what these return is fresh
+    // memory no other pointer reaches (noalias), of the size asked for. A
+    // loop over several blocks keeps their pointers apart, as it would for
+    // malloc's. A block the program clears right away becomes one
+    // nurl_zalloc ("alloc-variant-zeroed", LLVM 21 on; before that the
+    // attribute says nothing). Two things LLVM knows of malloc and free are
+    // left out on purpose:
+    //  - nurl_free_nonnull below is not called a release (allockind("free")).
+    //    LLVM would then drop what is written to a block just before it goes,
+    //    a secret's wipe first of all (std/hkdf, std/hash_sha256). Only
+    //    nurl_block_free says it, at its own call.
+    //  - nurl_alloc is not "uninitialized". A byte nobody wrote would then be
+    //    undefined, a different value at each look; it is some value
+    //    (formal/B/Cell.lean).
+    // The runtime keeps the bodies out of line (NURL_TLS_FN): a release reads
+    // the word before the block, which is outside of what the size describes.
+    ( __emit_rt_decl syms `declare noalias i8*  @nurl_alloc(i64) allockind("alloc") allocsize(0) "alloc-family"="nurl" "alloc-variant-zeroed"="nurl_zalloc" "nurl.value-only"="0" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare noalias i8*  @nurl_zalloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl" "nurl.value-only"="0" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare noalias i8*  @nurl_realloc(i8* allocptr nocapture, i64) allockind("realloc") allocsize(1) "alloc-family"="nurl" "nurl.value-only"="1" "nurl.raw"="1"` )
     // nurl_free is DEFINED here, like nurl_peek below, as its NULL test
     // in front of the runtime's release (nurl_free_nonnull). Most
     // releases are of NULL — a slot whose value moved on — and as a call
@@ -131254,7 +131276,7 @@ unsafe @ __ir_calls_level s ir i set → i {
     // for free: a full-LTO link keeps a thin runtime.o apart from the
     // module, and the paths without LTO (zig, wasm, the portable release
     // link) never inline a runtime function at all.
-    ( emit `declare void @nurl_free_nonnull(i8*)` )
+    ( emit `declare void @nurl_free_nonnull(i8* nocapture)` )
     // A named function's publish of its proof, made only where a caller
     // asks it (`%need`, its `@.__nurl_rosneed.N`; mem_publish_return_proof).
     // A direct call, inlined, so the panic graph (__mp_callee) still sees
@@ -131263,6 +131285,13 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( emit `define linkonce_odr i64 @__nurl_ret_owned_ask(i1 %ask) alwaysinline {\nentry:\n  br i1 %ask, label %get, label %done\nget:\n  %p = call i64 @nurl_ret_owned_get()\n  br label %done\ndone:\n  %r = phi i64 [ 0, %entry ], [ %p, %get ]\n  ret i64 %r\n}` )
     ( __emit_rt_decl_as syms `declare void @nurl_free(i8*) "nurl.raw"="1"`
     `define linkonce_odr void @nurl_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* %p)\n  br label %fr.done\nfr.done:\n  ret void\n}` )
+    // …and the release of a block whose contents end with it (RawBlock's
+    // drop): LLVM may leave out what was written to it last and nothing
+    // read, and a block nothing reads at all. A loop that works in a scratch
+    // block then keeps it in registers, and does not write them back at the
+    // end for a release to see.
+    ( __emit_rt_decl_as syms `declare void @nurl_block_free(i8*) "nurl.raw"="1"`
+    `define linkonce_odr void @nurl_block_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* allocptr %p) allockind("free") "alloc-family"="nurl"\n  br label %fr.done\nfr.done:\n  ret void\n}` )
     // CPU dispatch for the `simd` prefix (grammar v2.6). Cached in the
     // runtime and answered from a constructor, so the dispatcher a
     // marked function grows is a load, a test and a branch the predictor
@@ -132170,6 +132199,7 @@ unsafe @ __canon_import_key s path → s {
     ( nurl_sym_def syms `nurl_stdin_eof` `i64` )
     ( nurl_sym_def syms `free` `void` )
     ( nurl_sym_def syms `nurl_free` `void` )
+    ( nurl_sym_def syms `nurl_block_free` `void` )
     ( nurl_sym_def syms `nurl_closure_drop` `void` )
     ( nurl_sym_def syms `nurl_closure_clone` `i8*` )
     ( nurl_sym_def syms `nurl_closure_own` `i8*` )
@@ -132177,6 +132207,7 @@ unsafe @ __canon_import_key s path → s {
     // The raw allocator ABI consumes its buffer. This contract also seeds
     // transitive consumption through casts, aliases and forward helpers.
     ( nurl_sym_def g_fn_sink `nurl_free` `0` )
+    ( nurl_sym_def g_fn_sink `nurl_block_free` `0` )
     ( nurl_sym_def g_fn_sink `free` `0` )
     // nurl_map_* lives as the generic HashMap[K V] — see emit_preamble.
     ( nurl_sym_def syms `nurl_memcpy` `void` )

@@ -363,10 +363,6 @@ static void *nurl__xcalloc(size_t a, size_t b) {
     if (!p && a && b) nurl__oom((unsigned long long)a * b);
     return p;
 }
-/* Out of memory for NURL code that calls libc's allocator itself
- * (`RawBlock`, stdlib/core/mem.nu, keeps malloc's own result for the
- * optimiser's sake): the same report and abort as nurl_alloc's. */
-void nurl_oom(long long bytes) { nurl__oom((unsigned long long)bytes); }
 /* The owned empty string (§9a): nurl_strdup and nurl_strdup_n give every
  * empty copy this one immortal block instead of a fresh allocation, and
  * releasing it does nothing. Declared ahead of the libc wrappers so they
@@ -4378,10 +4374,9 @@ static inline int nurl__sc_floor_class(size_t n) {
  * usable size in bytes [8,16) — every class block is ≥ 16 bytes, and
  * caching the size means the alloc path never calls into libc's
  * usable-size query (a PLT call that showed up at ~7 % of an
- * allocation-heavy parse). */
-static inline void *nurl__sc_pop(size_t n) {
-    int c = nurl__sc_floor_class(n);
-    if (c < 0 || !nurl__sc_live()) return NULL;
+ * allocation-heavy parse). A block of at least n bytes, whose floor class
+ * is c; NULL when neither that class nor the next holds one. */
+static inline void *nurl__sc_take(int c, size_t n) {
     void *p = nurl__sc_head[c];
     /* The floor class holds blocks of usable size [2^k, 2^(k+1)) with
      * n in the same range, so the head merely MIGHT fit — check its
@@ -4397,6 +4392,10 @@ static inline void *nurl__sc_pop(size_t n) {
         return p;
     }
     return NULL;
+}
+static inline void *nurl__sc_pop(size_t n) {
+    int c = nurl__sc_floor_class(n);
+    return c < 0 || !nurl__sc_live() ? NULL : nurl__sc_take(c, n);
 }
 static inline int nurl__sc_push(void *p) {
     if (!nurl__sc_live()) return 0;
@@ -4420,10 +4419,17 @@ static inline int   nurl__sc_push(void *p)  { (void)p; return 0; }
 /* OOM aborts inside the checked wrappers at the top of this file (see
  * "OOM is fatal, loudly") — malloc/calloc here are already the checked
  * forms via the file-wide macros. */
+/* nurl_alloc, the block cleared. LLVM turns an allocation the program
+ * clears itself into this call ("alloc-variant-zeroed", emit_header in
+ * compiler/nurlc.nu), and may do so while it links, when a runtime function
+ * nothing names is already gone: `used` keeps this one. */
+__attribute__((used)) void *nurl_zalloc(long long bytes);
 #if defined(NURL__SC_ENABLED) && defined(NURL__SC_HDR_FAST)
 /* The general allocation — the first of a thread, a size past the
- * classes, the cache off — and a miss in the classes: out of line, so the
- * hit below makes no call that would need its registers saved. */
+ * classes — and a miss in the classes: out of line, so the hit below makes
+ * no call that would need its registers saved. The hit does not ask
+ * whether the cache is on: off, nothing was ever parked and every class
+ * is empty. */
 __attribute__((noinline))
 static void *nurl__alloc_general(long long bytes) {
     nurl__actr_bump(&nurl__actr_slot()->alloc);
@@ -4436,20 +4442,28 @@ NURL_TLS_FN void* nurl_alloc(long long bytes) {
     struct nurl__actr *a = nurl__actr_self;
     size_t n = (size_t)bytes;
     int c = nurl__sc_floor_class(n);
-    if (__builtin_expect((a == NULL) | (c < 0) | (nurl__sc_on <= 0), 0)) return nurl__alloc_general(bytes);
+    if (__builtin_expect((a == NULL) | (c < 0), 0)) return nurl__alloc_general(bytes);
     nurl__actr_bump(&a->alloc);
-    void *p = nurl__sc_head[c];
-    if (p && ((size_t*)p)[1] >= n) {
-        nurl__sc_head[c] = *(void**)p;
-        nurl__sc_count[c]--;
-        return p;
-    }
-    if (c + 1 < NURL__SC_CLASSES && (p = nurl__sc_head[c + 1]) != NULL) {
-        nurl__sc_head[c + 1] = *(void**)p;
-        nurl__sc_count[c + 1]--;
-        return p;
-    }
-    return nurl__alloc_miss(bytes);
+    void *p = nurl__sc_take(c, n);
+    return p ? p : nurl__alloc_miss(bytes);
+}
+__attribute__((noinline))
+static void *nurl__zalloc_general(long long bytes) {
+    nurl__actr_bump(&nurl__actr_slot()->alloc);
+    void *p = nurl__sc_pop((size_t)bytes);
+    if (p) { memset(p, 0, (size_t)bytes); return p; }
+    return calloc(1, (size_t)bytes);
+}
+__attribute__((noinline))
+static void *nurl__zalloc_miss(long long bytes) { return calloc(1, (size_t)bytes); }
+NURL_TLS_FN void* nurl_zalloc(long long bytes) {
+    struct nurl__actr *a = nurl__actr_self;
+    size_t n = (size_t)bytes;
+    int c = nurl__sc_floor_class(n);
+    if (__builtin_expect((a == NULL) | (c < 0), 0)) return nurl__zalloc_general(bytes);
+    nurl__actr_bump(&a->alloc);
+    void *p = nurl__sc_take(c, n);
+    return p ? memset(p, 0, n) : nurl__zalloc_miss(bytes);
 }
 #else
 NURL_TLS_FN void* nurl_alloc(long long bytes) {
@@ -4457,13 +4471,13 @@ NURL_TLS_FN void* nurl_alloc(long long bytes) {
     void *p = nurl__sc_pop((size_t)bytes);
     return p ? p : malloc((size_t)bytes);
 }
-#endif
 NURL_TLS_FN void* nurl_zalloc(long long bytes) {
     nurl__actr_bump(&nurl__actr_slot()->alloc);
     void *p = nurl__sc_pop((size_t)bytes);
     if (p) { memset(p, 0, (size_t)bytes); return p; }
     return calloc(1, (size_t)bytes);
 }
+#endif
 /* strdup on the cache. The copy is the runtime's — and the compiler's —
  * most common allocation by a wide margin, and every one of them is
  * released through nurl_free, which parks the block in the freelists
@@ -4503,6 +4517,9 @@ char *nurl_strdup_n(const char *s, long long n) {
 long long nurl_alloc_count(void)               { return (long long)nurl__actr_total(0); }
 long long nurl_free_count(void)                { return (long long)nurl__actr_total(1); }
 void* nurl_realloc(void *ptr, long long bytes) {
+    /* A block grown from nothing is an allocation: off the freelists its
+     * release fills, and counted as that release is. */
+    if (!ptr) return nurl_alloc(bytes);
     /* Growing the shared empty string starts a block of its own holding
      * its terminator — counted, as the nurl_free that releases it is. */
     if (ptr == (void *)nurl__empty_str) {
@@ -5399,10 +5416,10 @@ static void nurl__drain_unwind(int depth) {
  * its value moved on, or a slot's free-old before its first store; a
  * self-compile makes ~20M such calls against ~15M real frees. The body
  * saves five callee-saved registers before it could test the pointer, so
- * the test lives in a wrapper of its own that touches no thread-local
- * (free to inline under LTO) and tail-calls the body. The shared empty
- * string (§9a) is tested there too: it is never journaled and never
- * counted, so releasing it is the test alone. */
+ * the NULL test lives in a wrapper of its own that touches no thread-local
+ * and tail-calls the body. The shared empty string (§9a) is tested first:
+ * it is never journaled and never counted, so releasing it is the test
+ * alone. */
 /* A free during a drain: recorded and counted, once per block; the block
  * is kept until the drain ends, so that its address names it throughout
  * (see nurl__drain_depth). */
@@ -5411,6 +5428,19 @@ static void nurl__free_draining(void *ptr) {
     if (nurl__jrnl_cap) nurl__jrnl_forget_body(ptr);
     if (!nurl__drain_seen(ptr)) nurl__actr_bump(&nurl__actr_slot()->freed);
 }
+#if defined(NURL__SC_ENABLED) && defined(NURL__SC_HDR_FAST)
+/* The thread's counter slot, once the common free below may serve it: the
+ * thread counted, the cache on, the chunk header vouched for, the exit
+ * hook in place. None of the four is ever undone while the thread runs,
+ * so the common free asks this one pointer. */
+static __thread struct nurl__actr *nurl__free_slot = NULL;
+/* A push registers the thread, and it pushes only with the cache on. */
+static inline void nurl__free_slot_open(void) {
+    if (nurl__sc_registered && nurl__sc_hdr) nurl__free_slot = nurl__actr_self;
+}
+#else
+static inline void nurl__free_slot_open(void) {}
+#endif
 /* The general free: the first of a thread, the cache off or not yet
  * probed, a chunk header the probe did not vouch for. Out of line, so the
  * common free below saves no register for it. */
@@ -5418,18 +5448,17 @@ __attribute__((noinline))
 static void nurl__free_general(void *ptr) {
     nurl__actr_bump(&nurl__actr_slot()->freed);
     if (!nurl__sc_push(ptr)) free(ptr);
+    nurl__free_slot_open();
 }
 #if defined(NURL__SC_ENABLED) && defined(NURL__SC_HDR_FAST)
-/* The common free — the thread counted, the cache on, the chunk header
- * readable — is a freelist push that calls nothing: its class from the
+/* The common free is a freelist push that calls nothing: its class from the
  * size word before the block, and a block too big for the classes, or one
  * past its class budget, handed straight to libc. 0 hands it to the
  * general path. (The cache's invariants are sc_push's: this is that
  * function with the usable-size query known to be the header read.) */
 static inline int nurl__free_fast(void *ptr) {
-    struct nurl__actr *a = nurl__actr_self;
-    if (__builtin_expect((a == NULL) | (nurl__sc_on <= 0) | (nurl__sc_hdr == 0)
-                         | (nurl__sc_registered == 0), 0)) return 0;
+    struct nurl__actr *a = nurl__free_slot;
+    if (__builtin_expect(a == NULL, 0)) return 0;
     nurl__actr_bump(&a->freed);
     /* volatile: the word lies before the object malloc returned. */
     size_t h = *(volatile size_t *)((char *)ptr - sizeof(size_t));
@@ -5458,21 +5487,21 @@ NURL_TLS_FN static void nurl__free_journaled(void *ptr) {
     nurl__jrnl_forget_body(ptr);
     if (!nurl__free_fast(ptr)) nurl__free_general(ptr);
 }
-NURL_TLS_FN static void nurl__free_nonnull(void *ptr) {
-    if (nurl__jrnl_live) { nurl__free_journaled(ptr); return; }
-    if (!nurl__free_fast(ptr)) nurl__free_general(ptr);
-}
 void nurl_free(void *ptr) {
-    if (ptr && ptr != (void *)nurl__empty_str) nurl__free_nonnull(ptr);
+    if (ptr) nurl_free_nonnull(ptr);
 }
 /* nurl_free past its NULL test. A module carries nurl_free as an inline
  * NULL test that calls this (emit_header in compiler/nurlc.nu), so the
  * most common release — of NULL, a slot whose value moved on — is a
  * branch predicted at its own call site instead of a call into one
  * shared, unpredictable one: ~8% of a self-compile's time, with or
- * without link-time optimisation. */
-void nurl_free_nonnull(void *ptr) {
-    if (ptr != (void *)nurl__empty_str) nurl__free_nonnull(ptr);
+ * without link-time optimisation. Out of line itself: the module describes
+ * nurl_alloc's blocks to LLVM with their size (emit_header), and the
+ * release reads the word before one. */
+NURL_TLS_FN void nurl_free_nonnull(void *ptr) {
+    if (ptr == (void *)nurl__empty_str) return;
+    if (nurl__jrnl_live) { nurl__free_journaled(ptr); return; }
+    if (!nurl__free_fast(ptr)) nurl__free_general(ptr);
 }
 
 /* ── §9a′  Recycled control blocks ────────────────────────────────

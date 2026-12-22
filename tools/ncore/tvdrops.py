@@ -121,7 +121,7 @@ CALL_KW = re.compile(r"^\s*(?:%[\w.]+ = )?(?:(?:tail|musttail|notail) )?call\b")
 CALLEE = re.compile(r'[@%](?:[\w.$-]+|"[^"]*")')
 # calls that cannot panic: the journal's and the drops' own entry points,
 # LLVM intrinsics, the Vec control block's accessors (D1 asks nothing at them)
-NOPANIC = ("nurl_journal_", "__dropif", "llvm.", "nurl_vctl_", "__nurl_cloneif", "nurl_free")
+NOPANIC = ("nurl_journal_", "__dropif", "llvm.", "nurl_vctl_", "__nurl_cloneif", "nurl_free", "nurl_block_free")
 UNTRACKED = ("__nurl_clear_if", "__nurl_hown", "__nurl_set_if", "invoke ", "indirectbr", "resume ")
 # a per-call ownership answer whose key is a constant of the module (a
 # callee that answers statically): followed, not reported

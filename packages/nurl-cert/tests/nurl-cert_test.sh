@@ -3554,6 +3554,7 @@ tvj_rc() { local out rc; out=$("$C" tv "$1" --sums "$TJS" --verbose 2>&1); rc=$?
 if tvj_rc "$TP/tv_join_of_fresh_values_returned.llir" 0 "validated 1, unsupported 0, mismatch 0" \
     && tvj_rc "$TP/tv_join_reached_over_a_conditional_branch.llir" 0 "unsupported: __nurl_fn.pick: a join's phi reached over a conditional branch" \
     && tvj_rc "$TP/tv_join_of_a_freed_value.llir" 0 "unsupported: __nurl_fn.pick: a raw free, copy or destructor call on memory a tracked value owns" \
+    && tvj_rc "$TP/tv_join_of_a_block_freed_value.llir" 0 "unsupported: __nurl_fn.pick: a raw free, copy or destructor call on memory a tracked value owns" \
     && tvj_rc "$TP/tv_fresh_result_freed_then_returned.llir" 0 "unsupported: __nurl_fn.pick: a raw free, copy or destructor call on memory a tracked value owns" \
     && tvj_rc "$TP/tv_scalar_call_result_as_a_length.llir" 0 "validated 1, unsupported 0, mismatch 0"; then
     ok "tv: a value join's phi takes its arms' fresh values on their edges; over a conditional branch, or of a value freed raw, refused; a number a call hands back is no tracked memory (AGORA-1280)"

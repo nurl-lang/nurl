@@ -1,0 +1,28 @@
+### Added
+
+- **`nurl_block_free`, a second release for `unsafe` code** (AGORA-1385): it
+  frees a block as `nurl_free` does and tells the optimiser that the block's
+  contents end with it. What was written last and never read may then be left
+  out, so memory that held a secret is still released with `nurl_free`, after
+  its wipe. `RawBlock` releases its memory this way.
+
+### Removed
+
+- The runtime function `nurl_oom` (AGORA-1385). It was `RawBlock`'s own; the
+  allocator reports that it is out of memory and stops the program itself.
+
+### Performance
+
+- **Small maps and sets are made, filled and dropped in less than half the
+  time, a channel in 86 % of it** (AGORA-1385). A container's buffers come
+  from the runtime's cache of small blocks, as a String's and a Vec's do, a
+  buffer grown from nothing too, and an empty HashMap or Set allocates its
+  control record only, not two or three placeholder blocks beside it.
+- **Every small allocation and release costs a few instructions less**
+  (AGORA-1385): the compiler itself runs 1 % fewer. The compiler also tells
+  LLVM what `nurl_alloc`, `nurl_zalloc` and `nurl_realloc` return, fresh memory
+  of the size asked for, and a block that is cleared right away is asked for
+  cleared.
+- **Programs are smaller** (AGORA-1385). On Linux and the BSDs the linker
+  leaves out the runtime functions a program never reaches
+  (`--gc-sections`): a program that prints a number is 8 kB, not 12.

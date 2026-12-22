@@ -145,6 +145,7 @@ nurl_blk_flush	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_read	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_sector_count	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_write	device	reads or writes a block device (the unikernel's disk)
+nurl_block_free	mem	allocates, shares or releases memory of the process
 nurl_byte_substr	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_cc_buffered	mem	allocates, shares or releases memory of the process
 nurl_cc_collect	mem	allocates, shares or releases memory of the process
@@ -269,7 +270,6 @@ nurl_mutex_unlock	thread+panic	starts, joins, schedules or synchronises threads 
 nurl_native_constant	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_native_sizeof	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_once_slot	mem	allocates, shares or releases memory of the process
-nurl_oom	panic	stops with an error: writes a message to standard error, then ends the process (out of memory)
 nurl_panic	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index_u	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process

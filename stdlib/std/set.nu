@@ -90,7 +90,7 @@ $ `stdlib/std/slots.nu`
 }
 
 @ __set_ctl_new → ( Box SlotTab ) {
-    ^ ( box_new [SlotTab] @ SlotTab { ( raw_block 0 ) ( raw_block 0 ) 0 0 0 } )
+    ^ ( box_new [SlotTab] @ SlotTab { @ RawBlock { # s 0 0 } @ RawBlock { # s 0 0 } 0 0 0 } )
 }
 
 // ── Constructors ────────────────────────────────────────────────────
