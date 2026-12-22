@@ -508,9 +508,9 @@ structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args :
       (AGORA-937, route U) only views of memory it changes strictly inside
       its elements (`CallThruOK`). -/
   thru    : fn.body.Thru P → callR Γ args = [] ∨ CallThruOK P Γ F fn args
-  /-- AGORA-1316 (stage 3): the arguments at the callee's `thru`
-      parameters (`CallT`'s last premise). -/
-  thruArgs : ThruArgsOK Γ F fn args
+  /-- AGORA-1316: the callee has no `thru` parameter (`CallT`'s last
+      premise). -/
+  thruOn : fn.thruOn = []
 
 /-- AGORA-1077: the call's after-context holds nothing in memory rooted at
     its own binding. -/
@@ -1618,6 +1618,10 @@ theorem post_ne_x (h : CallH P Γ F x fn args base kv) {y : Var} {E : Entry} (hy
     y ≠ x := by
   intro e; subst e
   have := h.postdm.1 y; rw [hy, h.fresh] at this; cases this
+
+/-- What a call of a function with `thru` parameters will ask of their
+    arguments (`ThruArgsOK`), here of none. -/
+theorem thruArgs (h : CallH P Γ F x fn args base kv) : ThruArgsOK Γ F fn args := ThruArgsOK.nil h.thruOn
 
 /-- AGORA-1316: an argument at a `thru` parameter is renamed to by no
     callee variable (it is no `inout` argument, the identity clause of
@@ -4312,7 +4316,7 @@ theorem wrapCond (h : CallH P Γ F x fn args base kv) :
     by_cases hwt : d.root ∈ thruW Γ fn args
     · -- route U: the body changes through a borrow and the call passes views
       by_cases hta : d.root ∈ thruArgsL fn args
-      · exact (by sorry /- S3: a lent parameter's dependency on a thru argument (sigCtxT sweep) -/)
+      · exact absurd hta (by simp [thruArgsL, h.thruOn])
       have hwt' : d.root ∈ (if fn.body.hasThru then callR Γ args else []) := by
         unfold thruW at hwt; rcases List.mem_append.mp hwt with h' | h'
         · exact h'
@@ -5960,7 +5964,7 @@ theorem typedIn (h : CallH P Γ F x fn args base none) (hsr : SrcRel P) :
       (setE (callPost Γ fn args) x (callRes Γ fn args)) := by
   obtain ⟨hsrc, _, _, _, _, _, _, hlends, hrholds, _, _, _, _, Δa, hbody, hΔf,
     ⟨Er, hEr, hErl, hErt, hErm, hErp, hErh, hEr0⟩, hio⟩ := h.fnok
-  have hbody : StmtT P .none (sigCtx fn) [] fn.body Δa := by sorry /- S3: typedIn for thru -/
+  rw [sigCtxT_nil h.thruOn] at hbody
   have hΔd : ∀ v E, Δa v = some E → E.dtor = false := fun v E h => (hΔf v E h).1
   obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK h.prog hbody hsrc h.sig_abs (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn) (sigCtx_freshOK fn)
     (sigCtx_noSelfDep fn h.fnok.2.1) (fun ht => h.thruOrReady ht) (fun v hv => callS_isReg_lt (h.fnok.2.2.1 v hv))

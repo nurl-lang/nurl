@@ -279,7 +279,7 @@ theorem callPost_eq : callPost K7 g [4, 6] = K7 := by
 
 theorem call_ok : CallT P K7 [] 0 [4, 6] (callRes K7 g [4, 6]) K7 := by
   refine ⟨g, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => ⟨(K7_noRootb v E hE).2.1,
-      (K7_noRootb v E hE).2.2⟩) _ _, rfl, callPost_eq.symm, fun h => absurd h g_not_thru, ThruArgsOK.nil rfl⟩
+      (K7_noRootb v E hE).2.2⟩) _ _, rfl, callPost_eq.symm, fun h => absurd h g_not_thru, rfl⟩
   · intro i hi
     rcases i with _ | _ | i
     · refine ⟨Eo, K7_4, rfl, ⟨rfl, Or.inl rfl, rfl⟩, fun _ => ?_,

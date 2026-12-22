@@ -217,7 +217,7 @@ theorem g_not_thru : ¬ ThruFn P 0 := by
 theorem call_ok : CallT P K1 [] 0 [0] intE K1 := by
   refine ⟨g, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => by
       rcases v with _ | v <;> simp [K1, A2.setE, upd] at hE <;> subst hE <;> exact ⟨rfl, rfl⟩) _ _,
-    callRes_eq.symm, callPost_eq.symm, fun h => absurd h g_not_thru, ThruArgsOK.nil rfl⟩
+    callRes_eq.symm, callPost_eq.symm, fun h => absurd h g_not_thru, rfl⟩
   · intro i hi
     rcases i with _ | i
     · refine ⟨Ew, by simp [K1, A2.setE, upd], rfl, ⟨rfl, Or.inl rfl, rfl⟩, fun _ => ?_,

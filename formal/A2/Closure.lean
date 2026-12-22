@@ -898,7 +898,7 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
     fun ht => (hg ht).imp callR_clean_regions
       (fun hc => absurd hc fun hc => by
         obtain ⟨a, ha, ms, q, h⟩ := hrecv
-        exact hc.2.1 a ha ms q h), hton.clean⟩
+        exact hc.2.1 a ha ms q h), hton⟩
   rotate_left
   · simp only [argE_clean, clean_mode, clean_ty]
     obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh, hpinR⟩ := hnf d (mutNames_clean Γ args hd)
@@ -2613,7 +2613,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
       (((CallT.thru hcT0 hi.noRegion hσ (hthr ht).1)).resolve_right
         -- (route U's `CallThruOK` takes no closure argument, and the receiver is one)
         (fun hc => hc.2.1 c List.mem_cons_self _ _ (by rw [hae]; exact htc)))
-  refine ⟨hie, hZ, fn, hf, ?_, fun i hil => ?_, ?_, ?_, rfl, rfl, fun ht => Or.inl (callR_regions_of_nil (hthru ht)), (ThruArgsOK.nil hton)⟩
+  refine ⟨hie, hZ, fn, hf, ?_, fun i hil => ?_, ?_, ?_, rfl, rfl, fun ht => Or.inl (callR_regions_of_nil (hthru ht)), hton⟩
   · simp [hplen]; omega
   rotate_left
   · -- what the opened call's closures may change is changed by it

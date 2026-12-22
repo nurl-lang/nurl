@@ -984,7 +984,7 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
       d ∈ mutNames (kill .replace false c Γ) (c :: zs) :=
     mutNames_hand (by rw [hyE]; exact hEyt) (by rw [hck, killE_ty]; exact hτ)
       (by rw [hyE, hck, killE_vdeps]; exact hEyv) fun z hz => (hzM z hz).2.2.2
-  refine ⟨fn, hf, by simp [hps, hlenz], fun i hi' => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, (ThruArgsOK.nil hton)⟩
+  refine ⟨fn, hf, by simp [hps, hlenz], fun i hi' => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, hton⟩
   · rcases i with _ | j
     · -- the receiver: the environment's binding, handed over
       have hpi : fn.params[0]'hi' = (.inout b, te) := by simp [hps]
@@ -2082,7 +2082,7 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
     rw [this, hrooth.kill_fresh hΓy]
   have hcT' : CallT P Γh F f [m.nv] (callRes Γh fn [m.nv]) (callPost Γh fn [m.nv]) := by
     refine ⟨fn, hf, by simp [hps], fun i hlt => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt,
-      (ThruArgsOK.nil (Fn.thruOn_nil (by simp [hps])))⟩
+      (Fn.thruOn_nil (by simp [hps]))⟩
     · have hi0 : i = 0 := by simp [hps] at hlt; omega
       subst hi0
       refine ⟨compE Ec te, by simpa using hhy, by rw [hEy], ?_, fun _ => ⟨by simpa using hyF,

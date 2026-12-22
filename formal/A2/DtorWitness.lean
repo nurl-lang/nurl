@@ -794,7 +794,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
   have hcall : CallT P Kb [] 5 [2] (callRes Kb impl [2]) Kb := by
     refine ⟨impl, rfl, by simp [impl], fun i hi => ?_, fun d hd => ?_,
       CallDtorSafe.of_inp (by simp [impl]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm).symm,
-      fun h => absurd h impl_not_thru, ThruArgsOK.nil rfl⟩
+      fun h => absurd h impl_not_thru, rfl⟩
     · have hi0 : i = 0 := by simp [impl] at hi; omega
       subst hi0
       refine ⟨EW, by simp [hb2], by rw [hEW], ?_, fun h => ?_, fun h => ?_⟩
@@ -1483,7 +1483,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
   have hcall : CallT P Kb [] 10 [2] (callRes Kb implS [2]) Kb := by
     refine ⟨implS, rfl, by simp [implS], fun i hi => ?_, fun d hd => ?_,
       CallDtorSafe.of_inp (by simp [implS]) hnm, rfl, (callPost_dtor (t := GSD) rfl hnm).symm,
-      fun h => absurd h implS_not_thru, ThruArgsOK.nil rfl⟩
+      fun h => absurd h implS_not_thru, rfl⟩
     · have hi0 : i = 0 := by simp [implS] at hi; omega
       subst hi0
       refine ⟨EW, by simp [hb2], by rw [hEW], ?_, fun h => ?_, fun h => ?_⟩
@@ -1735,7 +1735,7 @@ theorem main2_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main2 Δ := by
     simp [callRes, mk, resMode, Ecr, heldOfArgs, ownHeld, argNames, argMem, coarseMem, compAll]
   have hc : CallT P (fun _ => none) [] 1 [] Ecr (fun _ => none) := by
     refine ⟨mk, rfl, rfl, fun i hi => by simp [mk] at hi, ?_, CallDtorSafe.of_none (fun _ _ h => by cases h) _ _,
-      hres.symm, hpost.symm, fun _ => by simp [callR], ThruArgsOK.nil rfl⟩
+      hres.symm, hpost.symm, fun _ => by simp [callR], rfl⟩
     intro d hd; simp [mutNames, argNames] at hd
   let K : Ctx := A2.setE (fun _ => none) 0 Ecr
   have hK : NoRootb K := noRootb_empty.setE (by simp [Ecr])

@@ -441,7 +441,7 @@ theorem dup_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : Va
   · simp [callRes, hle, hrh, hheld, hrt, ownHeld]
   · funext v
     simp [callPost, hmut, killNames, hps, callPostAux]
-  · refine ⟨fun _ => ?_, (ThruArgsOK.nil hton)⟩
+  · refine ⟨fun _ => ?_, hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, hh]
     split <;> simp [memDeps, roots]
 
@@ -809,7 +809,7 @@ theorem apply_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t R : Ty} {x 
     rw [hux.kill]
     have : ({ lockE t with held := [] } : Entry) = lockE t := by rw [hlk]
     rw [this, setE_self hx]
-  · refine ⟨fun _ => ?_, (ThruArgsOK.nil hton)⟩
+  · refine ⟨fun _ => ?_, hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, lockE_held]
     split <;> simp [memDeps, roots]
 
@@ -1199,7 +1199,7 @@ theorem lock_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : V
   · simp [callRes, outE, hle, hrh, hheld, ownHeld]
   · funext v
     simp [callPost, hmut, killNames, hps, callPostAux]
-  · refine ⟨fun _ => ?_, (ThruArgsOK.nil hton)⟩
+  · refine ⟨fun _ => ?_, hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, hh]
     split <;> simp [memDeps, roots]
 
@@ -1574,7 +1574,7 @@ theorem _root_.A2.callT_recv {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {si
       simp only [nameDeps, argE, hc, Option.getD_some, List.filter_eq_nil_iff]
       intro d hd; simp [hn d hd]
     simp [mutNames, argNames, this]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, (ThruArgsOK.nil hton)⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, hton⟩
   · have hi' : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi'
     refine ⟨Ec, by simpa using hc, hl, ?_, fun h => ?_, fun h => ?_⟩
@@ -2409,7 +2409,7 @@ theorem _root_.A2.callT_recv_inout {P : Prog} {Γ : Ctx} {F : List Var} {σ : Na
       simp only [nameDeps, argE, hΓk, Option.getD_some, List.filter_eq_nil_iff]
       intro d hd; simp [hn d hd]
     simp [mutNames, argNames, this]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, (ThruArgsOK.nil (Fn.thruOn_nil (by simp [hps])))⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, (Fn.thruOn_nil (by simp [hps]))⟩
   · have hi0 : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi0
     have hp0 : sig.params[0]'hi = (.inout b, Ec.ty) := by simp [hps]

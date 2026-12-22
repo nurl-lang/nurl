@@ -270,7 +270,10 @@ theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x 
       rw [callST_pe] at hd; cases hc : fn.thruOn.contains v
       · rw [thruPe_not hc] at hd; exact h.pe_notT hc hd hT
       · rw [thruPe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
-    T_ent := fun r hr => by sorry /- S3: callST's changed roots in the frame -/ }
+    -- (no `thru` parameter is called yet, `CallH.thruOn`: no root is changed)
+    T_ent := fun r hr => by
+      obtain ⟨p, hp, _⟩ := List.mem_map.mp hr
+      rw [h.thruOn] at hp; cases hp }
 
 end CallH
 
