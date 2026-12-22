@@ -213,7 +213,7 @@ theorem liveCaps (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hM :
   · -- a slot of the caller's: a live caller binding (an `inout` argument
     -- or an untouched one)
     have hvlt : v < m.nv := hM.nvSt v (by rw [h0]; rfl)
-    rcases h.ctx_cases hton v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, _, rfl, _⟩ | ⟨k', t, _, rfl, _⟩ |
+    rcases h.ctx_cases' hton v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, _, rfl, _⟩ | ⟨k', t, _, rfl, _⟩ |
         ⟨k', b', t, hk', rfl, _⟩ | ⟨_, _, hc'⟩ | ⟨hc', _⟩
     · have := hM.dom v; rw [h.fresh, h0] at this; cases this
     · have := vlt hvlt; omega
@@ -255,7 +255,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} 
     obtain ⟨Er, hEr, _⟩ := h.postwf.dtor v E1 h1 hd hos hn1 d (Entry.clean_vdeps_sub hdd) hnm
     exact h.not_spine (h.post_lt hEr) (h.post_ne_x hEr)
   pinOut p E hp hrb hns r hr hrs := by
-    rcases h.ctx_cases hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+    rcases h.ctx_cases' hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
         ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
     · exact absurd hrb (resMode_ne' fn)
     · exact absurd hrb (resMode_ne' fn)
@@ -297,7 +297,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} 
     · exact hlt _ (hi.nvS v (by simp [Stmt.vars, hk]))
   nvF v hv := Nat.lt_of_lt_of_le (hi.nvF v hv) (Nat.le_add_right _ _)
   anch p E hp hrb hns r hr := by
-    rcases h.ctx_cases hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+    rcases h.ctx_cases' hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
         ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
     · exact absurd hrb (resMode_ne' fn)
     · exact absurd hrb (resMode_ne' fn)
@@ -332,7 +332,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} 
           · exact absurd hk (Nat.not_le.mpr hlt)
           · exact hra (inoutArgs_sub _ _ h.len _ hk)
         · exact hnk (by simp [Stmt.killVars, hk])
-      · rcases h.ctx_cases hton r.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
+      · rcases h.ctx_cases' hton r.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
             ⟨k2, _, _, hk2, e, _⟩ | ⟨_, _, hc2⟩ | ⟨_, v, _, e⟩
         · exact absurd e hrx
         · exact absurd hlt (Nat.not_lt.mpr (by rw [e]; exact Nat.le_add_right _ _))
@@ -368,7 +368,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} 
     rcases List.mem_cons.mp hv with rfl | hv
     · exact ⟨_, h.canon_x _⟩
     rcases List.mem_cons.mp hv with rfl | hv
-    · rcases h.ctx_cases hton (m.nv + fn.params.length) with ⟨he, _⟩ | ⟨_, hc⟩ | _
+    · rcases h.ctx_cases' hton (m.nv + fn.params.length) with ⟨he, _⟩ | ⟨_, hc⟩ | _
       · have := vlt h.xlt; have := veq he; omega
       · exact ⟨_, hc⟩
       · rw [show m.nv + fn.params.length = (callS Γ F fn args m.nv x).ρ fn.params.length from
@@ -402,7 +402,7 @@ theorem keep (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat}
     · exact absurd (h.domlt v E hv) (Nat.not_lt.mpr hle)
   · have hvx : v ≠ x := fun e => by rw [e, h.fresh] at hv; cases hv
     have hvlt := h.domlt v E hv
-    rcases h.ctx_cases hton v with ⟨he, _⟩ | ⟨he, _⟩ | ⟨k', t, hk', he, _⟩ | ⟨k', t, hk', he, _⟩ |
+    rcases h.ctx_cases' hton v with ⟨he, _⟩ | ⟨he, _⟩ | ⟨k', t, hk', he, _⟩ | ⟨k', t, hk', he, _⟩ |
         ⟨k', b, t, hk', rfl, hc⟩ | ⟨hy', _, hc⟩ | ⟨_, w, _, he⟩
     · exact absurd he hvx
     · rw [he] at hvlt; exact absurd hvlt (Nat.not_lt.mpr (Nat.le_add_right _ _))
@@ -428,7 +428,7 @@ theorem keep (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat}
     · rw [he] at hvlt; exact absurd hvlt (Nat.not_lt.mpr (Nat.le_add_right _ _))
   · have hins : ∀ w, w ∈ (callStmt fn args m.nv x k).spine → v ≠ w := fun w hw e => hs (e ▸ hw)
     rw [callStmt_spine] at hins
-    rcases h.ctx_cases hton v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ |
+    rcases h.ctx_cases' hton v with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ | ⟨k', t, hk', rfl, _⟩ |
         ⟨k', b, t, hk', rfl, hc⟩ | ⟨hy', _, hc⟩ | ⟨hc, w, _, rfl⟩
     · exact absurd rfl (hins _ (List.mem_cons_self))
     · exact absurd rfl (hins _ (List.mem_cons_of_mem _ List.mem_cons_self))
@@ -655,7 +655,7 @@ theorem CallH.rootb_cases {m : Mem} (h : CallH P Γ F x fn args m.nv) (hton : fn
       (p < m.nv ∧ Γ p = some E) ∨
       (∃ k' t, fn.params[k']? = some (PMode.inp, t) ∧ p = m.nv + 0 + k' ∧ E = callPe Γ fn.params args k') := by
   intro p E hp hrb
-  rcases h.ctx_cases hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+  rcases h.ctx_cases' hton p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
       ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
   · exact absurd hrb (resMode_ne' fn)
   · exact absurd hrb (resMode_ne' fn)

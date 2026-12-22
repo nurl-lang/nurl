@@ -3547,7 +3547,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
               anch := fun p Ep hp hm hs => by
                 have hs' : p ≠ m.nv ∧ p ∉ (callStmt fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x k).spine := by
                   refine ⟨fun e => hs ((hssp p).mpr (Or.inl e)), fun h' => hs ((hssp p).mpr (Or.inr h'))⟩
-                rcases (h.ctx_cases hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+                rcases (h.ctx_cases' hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
                     ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
                 · exact absurd hm (resMode_ne' fn)
                 · exact absurd hm (resMode_ne' fn)
@@ -3612,7 +3612,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                       · obtain ⟨i, b, t, hpi, hai⟩ := inoutArgs_pos _ _ hal _ h2
                         exact hnio i b t hpi hai
                     · exact hrk h1
-                  · rcases (h.ctx_cases hton) d.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
+                  · rcases (h.ctx_cases' hton) d.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |
                         ⟨k2, b2, t2, hk2, e, _⟩ | ⟨_, _, hc2⟩ | ⟨_, v, _, e⟩
                     · exact absurd e hrx
                     · exact absurd hrlt (Nat.not_lt.mpr (by rw [e]; show m.nv ≤ m.nv + 1 + _; omega))
@@ -3654,7 +3654,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                 rcases (hssp r).mp hrs with hre | hrc
                 · -- the package's environment is bound after anything a borrowed
                   -- parameter outside the call depends on
-                  rcases (h.ctx_cases hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
+                  rcases (h.ctx_cases' hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ | ⟨k', t, hk', rfl, hc⟩ |
                       ⟨k', b', t, hk', rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;>
                       (try cases hp)
                   · exact absurd hm (resMode_ne' fn)
