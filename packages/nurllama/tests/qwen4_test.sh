@@ -383,6 +383,20 @@ PYEOF3
     : > "$WORK/hf.log"
     S4=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
     [ "$S4" = "$G2" ] && ! grep -q "/resolve/" "$WORK/hf.log" && ok "… and the new set runs from the cache" || bad "the new set was fetched again"
+    # (a release that changes a later file only: the first is found unchanged)
+    "$PY" - "$LLAMA_CPP/gguf-py" "$WORK/hf/O/S/$(ls "$WORK/hf/O/S" | tail -1)" <<'PYEOF4' >>"$WORK/gen2.log" 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from gguf import GGUFReader
+r = GGUFReader(sys.argv[2], 'r+')
+for t in r.tensors: t.data[...] = t.data * 1.5
+r.data.flush()
+PYEOF4
+    G3=$("$NL" logits "$WORK/hf/O/S/$P1" "$SHORT" 2>/dev/null)
+    S5=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
+    HF_ENDPOINT="http://127.0.0.1:$HFPORT" NURL_MODELS="$WORK/hubc" "$WORK/hub" pull "O/S@main/$P1" >"$WORK/hub-pull.out" 2>&1
+    S6=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
+    [ -n "$G3" ] && [ "$G3" != "$G2" ] && [ "$S5" = "$G2" ] && [ "$S6" = "$G3" ] && ok "a release that changes only a later file comes with a pull of the first" || bad "a pull of an unchanged first file left the others old"
 else
     bad "no split model to test: $(tail -1 "$WORK/conv-split.log") $(tail -1 "$WORK/hub.log" 2>/dev/null)"
 fi

@@ -93,6 +93,7 @@ $ `model.nu`
     : i eos ( tok_eos ( llm_tok m ) )
     : ( Vec i ) out ( vec_new [i] )
     ? < mask 0 { ^ out } {}
+    ( llm_ram_tend m )
     : ~ i bl block_len0
     ? < bl 1 { = bl 32 } {}
     ? > bl ( llm_chunk ) { = bl ( llm_chunk ) } {}

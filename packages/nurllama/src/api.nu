@@ -4661,7 +4661,7 @@ $ `deps/hub/src/hub.nu`
     : !String String got ( hub_get ( string_data ref ) )
     // (a split model's other files: its tensors, part of the download)
     : !String String got2 ?? got {
-        T fp0 → ?? ( nl_fetch_parts ( string_data ref ) \ s r → v {
+        T fp0 → ?? ( nl_fetch_parts ( string_data ref ) fp0 \ s r → v {
             : String m ( string_from `downloading its other file: ` )
             ( string_push_str m r )
             ( weblog ( string_data m ) )

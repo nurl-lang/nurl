@@ -5176,6 +5176,10 @@ $ `stdlib/core/slice.nu`
     ^ F
 }
 
+// … for a caller that reads its prompt another way than llm_prefill
+// (a diffusion model's blocks, diffuse.nu).
+@ llm_ram_tend Llm h → v { ( __lm_with h \ inout LlmImpl m → v { ( __lm_ram_tend m ) } ) }
+
 // Once a prompt, the level's size follows the machine's memory: given back a
 // chunk at a time while less than half of what the system should keep is
 // left — other programs came to need it — and allowed to grow again when
@@ -5471,7 +5475,10 @@ $ `stdlib/core/slice.nu`
     // (a file system that opens a file so and then reads it otherwise)
     : ( Vec i ) one ( vec_new [i] )
     ( vec_push [i] one 0 )
-    ? ( __lm_xd_got ( __lm_xd_begin m L0 one 0 ) ) {} { ( vec_clear [PFile] . . . m xc xd files ) }
+    ? ( __lm_xd_got ( __lm_xd_begin m L0 one 0 ) ) {} {
+        ( vec_clear [PFile] . . . m xc xd files )
+        ( vec_clear [GpuPinned] . . . m xc xd buf )
+    }
 }
 
 // Where expert e's bytes of stack `t` start in their file.
@@ -5669,6 +5676,7 @@ $ `stdlib/core/slice.nu`
         = e + e 1
     }
     : i n ( vec_len [i] want )
+    : i ld0 . . m xc loads
     : i nb ( vec_len [GpuPinned] . . . m xc xd buf )
     : ( Vec XcRead ) rd ( vec_new [XcRead] )
     : ( Vec XcLand ) up ( vec_new [XcLand] )
@@ -5680,9 +5688,10 @@ $ `stdlib/core/slice.nu`
         ?? ( vec_remove [XcRead] rd 0 ) { T r → { ( __lm_xd_up m r up upx ) } F → {} }
     }
     ( __lm_xd_down m up upx )
-    // (the caller finds them on the device: loaded, not hits)
-    = . . m xc hits - . . m xc hits n
-    = . . . m xc xd queued + . . . m xc xd queued n
+    // (the caller finds those that came on the device: loaded, not hits)
+    : i came - . . m xc loads ld0
+    = . . m xc hits - . . m xc hits came
+    = . . . m xc xd queued + . . . m xc xd queued came
     = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
 }
 

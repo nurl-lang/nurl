@@ -217,11 +217,31 @@ $ `store.nu`
 
 // Which files make one split model: hub's cache keeps each file by itself,
 // and `hub pull` of the first may bring one the others there do not belong
-// to. The digests of the others are written down under the first one's
-// once they were fetched together (nl_fetch_parts).
+// to — or the same one, where only the others are new. Once the others were
+// fetched with it (nl_fetch_parts), a record under the first one's digest
+// says so: when hub had last asked for the first one by then, and the
+// others' digests.
 @ __sp_set_path s first → String {
     : String d ( path_join ( string_data ( nl_store_root ) ) `splits` )
     ^ ( path_join ( string_data d ) first )
+}
+
+// When hub last fetched, or found unchanged, the file `ref` names: its
+// manifest's time, "" without one.
+@ __sp_asked s ref → String {
+    : HubRef r ( hub_ref_parse ref )
+    : ~ String h ( string_clone . r url )
+    ? . r is_url {} {
+        = h ( string_clone . r repo )
+        ( string_push_char h 64 ) ( string_push_str h ( string_data . r rev ) )
+        ( string_push_char h 47 ) ( string_push_str h ( string_data . r subpath ) )
+    }
+    : ~ String o ( string_new )
+    ?? ( fs_stat ( string_data ( hub_manifest_path ( hub_store_root ) ( string_data h ) ) ) ) {
+        T st → { ( string_push_int o . st mtime ) ( string_push_char o 46 ) ( string_push_int o . st mtime_ns ) }
+        F _ → {}
+    }
+    ^ o
 }
 
 // The name ("sha256-<hex>") of the blob hub's cache holds for `ref`, "" when
@@ -234,9 +254,11 @@ $ `store.nu`
     ^ ( string_new )
 }
 
-// The others' names, a line each; "" unless the cache holds them all.
-@ __sp_set_of ( Vec String ) rs → String {
-    : ~ String o ( string_new )
+// The record of a set: `asked` (the first one's time) and the others'
+// names, a line each; "" unless the cache holds them all.
+@ __sp_set_of String asked ( Vec String ) rs → String {
+    : ~ String o ( string_clone asked )
+    ( string_push_char o 10 )
     : ~ i k 0
     ~ < k ( vec_len [String] rs ) {
         : String b ( __sp_blob_of ( string_data ( vec_at [String] rs k ) ) )
@@ -254,7 +276,7 @@ $ `store.nu`
 @ nl_hub_cached s ref → ?String {
     : ( Vec String ) rs ( nl_split_refs ref )
     ? > ( vec_len [String] rs ) 0 {
-        : String set ( __sp_set_of rs )
+        : String set ( __sp_set_of ( __sp_asked ref ) rs )
         ? == ( string_len set ) 0 { ^ @ ?String { F } } {}
         ?? ( read_file ( string_data ( __sp_set_path ( string_data ( __sp_blob_of ref ) ) ) ) ) {
             T was → { ? ( string_eq_raw was ( string_data set ) ) {} { ^ @ ?String { F } } }
@@ -269,28 +291,31 @@ $ `store.nu`
 }
 
 // Fetch the other files of the split model whose first file is `ref`, just
-// fetched itself (each through hub: kept when it is the repository's
-// present one, resumed when partial), and write down that they belong
-// together; `say` is told each before it is fetched. The first failure is
-// the error.
-@ nl_fetch_parts s ref ( @ v s ) say → !v String {
+// fetched itself as `first` (each through hub: kept when it is the
+// repository's present one, resumed when partial), and write down that they
+// belong together; `say` is told each before it is fetched. The first
+// failure is the error.
+@ nl_fetch_parts s ref String first ( @ v s ) say → !v String {
     : ( Vec String ) rs ( nl_split_refs ref )
+    ? == ( vec_len [String] rs ) 0 { ^ @ !v String { T } } {}
+    // (what is recorded is what was fetched here, and the first one's time
+    // from before the others were: another process may ask for any of them
+    // meanwhile, and its answer is then no part of this set)
+    : ~ String set ( __sp_asked ref )
+    ( string_push_char set 10 )
     : ~ i k 0
     ~ < k ( vec_len [String] rs ) {
         : s r ( string_data ( vec_at [String] rs k ) )
         ( say r )
         ?? ( hub_get r ) {
-            T _p → {}
+            T p → { ( string_push_str set ( string_data ( path_basename ( string_data p ) ) ) ) ( string_push_char set 10 ) }
             F e → { ^ @ !v String { F e } }
         }
         = k + k 1
     }
-    : String set ( __sp_set_of rs )
-    ? > ( string_len set ) 0 {
-        // (not written, or half: the next start asks the hub again)
-        : String f ( __sp_set_path ( string_data ( __sp_blob_of ref ) ) )
-        : !v IoErr _d ( dir_create_all ( string_data ( path_join ( string_data ( nl_store_root ) ) `splits` ) ) )
-        : !v IoErr _w ( write_file ( string_data f ) ( string_data set ) )
-    } {}
+    // (not written, or half: the next start asks the hub again)
+    : String f ( __sp_set_path ( string_data ( path_basename ( string_data first ) ) ) )
+    : !v IoErr _d ( dir_create_all ( string_data ( path_join ( string_data ( nl_store_root ) ) `splits` ) ) )
+    : !v IoErr _w ( write_file ( string_data f ) ( string_data set ) )
     ^ @ !v String { T }
 }
