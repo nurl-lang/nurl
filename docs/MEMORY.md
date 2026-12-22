@@ -474,8 +474,10 @@ variants) is copied, never moved.
 
 A field moves the same way. `( take . h buf )`, where `take`'s parameter
 is a `sink`, takes the field's value and leaves the field empty where it
-lives. Until the field is given a value again (`= . h buf …`), these are
-errors:
+lives. A field that is an option or a result moves so too: whole, or its
+payload where a `??` over the field hands it on. A payload read by position
+(`^ . r 1`) leaves the option it was in. Until the field is given a value
+again (`= . h buf …`), these are errors:
 
 - reading `. h buf`, or a field under it — handing it back (`^ . h buf`)
   or building a literal of it (`@ Holder { . h buf }`) too;
