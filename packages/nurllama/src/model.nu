@@ -1278,10 +1278,12 @@ $ `stdlib/core/slice.nu`
 }
 
 // QSA's pooled blocks a position may score: the context's (a growing
-// one's present) positions over the block size.
-@ __lm_qsa_blocks inout LlmImpl m → i {
-    ^ + / ? . m ctx_grow . m ctx_cap . m n_ctx . m qkp 1
-}
+// one's present) positions over the block size — a row of scores, in whole
+// groups of four (lk_qsa_select reads them so).
+@ __lm_qsa_blocks inout LlmImpl m → i { ^ ( __lm_qsa_blocks_at m ? . m ctx_grow . m ctx_cap . m n_ctx ) }
+
+// … of a context of `cap` positions: what a growing one makes its buffers for.
+@ __lm_qsa_blocks_at LlmImpl m i cap → i { ^ * 4 / + / cap . m qkp 4 4 }
 
 // A QSA score buffer (LM_CHUNK × blocks floats): scratch, or — under a
 // growing context, which makes it anew as it grows — a buffer of its own.
@@ -1437,7 +1439,7 @@ $ `stdlib/core/slice.nu`
             // to copy), made beside the others
             : b qsa & & . m q4 > . m qkp 0 ( gk_buf_ok . . m q4s qisc )
             : i qold ? qsa * 2 ( gk_buf_len . . m q4s qisc ) 0
-            : i nblk ? qsa + / cap . m qkp 1 0
+            : i nblk ? qsa ( __lm_qsa_blocks_at m cap ) 0
             : GkBuf qa ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
             : GkBuf qb ? qsa ( __lm_qsa_buf m nblk ) ( gk_buf_none GK_F32 )
             : b qok | ! qsa & ( gk_buf_ok qa ) ( gk_buf_ok qb )
@@ -2310,61 +2312,84 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
-// qwen4exp's MTP block out of its own file (the converter's mtp-*.gguf:
-// the main file is converted --no-mtp): its blk.<n_layer> — a QSA layer
-// with its indexer, its MoE and stream mixers — and nextn's eh_proj, enorm,
-// hnorm and output mixer, as layer mtp_L. Its token table and output head
-// are the main model's: the same weights (the file carries its own copies
-// to be a draft model by itself), so they take no second gigabyte. The
-// block's routed experts go up whole whatever the main ones do. A file
-// that does not match the model, or a block that does not load whole,
-// leaves it off — said on stderr — with nothing of it kept.
+// Does a qwen4exp model's own file carry its MTP block (the converter
+// without --no-mtp)?
+@ llm_mtp_inside Gguf gg → b {
+    ^ & != 0 ( nurl_str_eq ( gguf_kv_str_or gg `general.architecture` `` ) `qwen4exp` ) == ( __lm_kv_i gg `qwen4exp` `nextn_predict_layers` 0 ) 1
+}
+
+// Did the load under way put a qwen4exp MTP block on the device
+// (__lm_q4_mtp_from)? Read and written under the device lock.
+: ~ b g_lm_mtp_up F
+
+// qwen4exp's MTP block — out of the file at `path` (the converter's
+// mtp-*.gguf, beside a main file converted --no-mtp), or with no path out
+// of the model's own: its blk.<n_layer> — a QSA layer with its indexer, its
+// MoE and stream mixers — and nextn's eh_proj, enorm, hnorm and output
+// mixer, as layer mtp_L. Its token table and output head are the main
+// model's: the same weights (an MTP file carries its own copies to be a
+// draft model by itself), so they take no second gigabyte. The block's
+// routed experts go up whole whatever the main ones do. A file that does
+// not match the model, or a block that does not load whole, leaves it off —
+// said on stderr — with nothing of it kept.
 @ __lm_q4_mtp_load inout LlmImpl m Gguf gg s path → v {
+    ? == 0 ( nurl_str_len path ) {
+        : String why ( llm_mtp_misfit gg gg T )
+        ? > ( string_len why ) 0 { ( __lm_mtp_note `the model's own` ( string_data why ) ) ^ } {}
+        ( __lm_q4_mtp_from m gg `the model's own` )
+        ^
+    } {}
     ?? ( gguf_open path ) {
         T g2 → {
             : String why ( llm_mtp_misfit gg g2 ! ( __lm_has_st m ) )
             ? > ( string_len why ) 0 { ( __lm_mtp_note path ( string_data why ) ) ^ } {}
-            = . m mtp_L . m n_layer
-            : i ML . m mtp_L
-            : b af0 . m alloc_failed
-            : i db0 . m dev_bytes
-            : ~ b mok ( __lm_q4_layer m g2 ML )
-            ? mok {
-                : b _g ( vec_set [LmW] . m gate_exps ML ( __lm_upload_layer m g2 ML `ffn_gate_exps.weight` ) )
-                : b _u ( vec_set [LmW] . m up_exps ML ( __lm_upload_layer m g2 ML `ffn_up_exps.weight` ) )
-                : b _d ( vec_set [LmW] . m down_exps ML ( __lm_upload_layer m g2 ML `ffn_down_exps.weight` ) )
-                = mok & & & mok ( __lm_w_ok ( vec_at [LmW] . m gate_exps ML ) ) ( __lm_w_ok ( vec_at [LmW] . m up_exps ML ) ) ( __lm_w_ok ( vec_at [LmW] . m down_exps ML ) )
-            } {}
-            = . m mtp_eh ( __lm_upload_layer m g2 ML `nextn.eh_proj.weight` )
-            = . m mtp_enorm ( __lm_upload_layer_f m g2 ML `nextn.enorm.weight` )
-            = . m mtp_hnorm ( __lm_upload_layer_f m g2 ML `nextn.hnorm.weight` )
-            = . m mtp_hcn ( __lm_upload_layer_f m g2 ML `nextn.hc_head_norm.weight` )
-            = . m mtp_hcd ( __lm_upload_layer m g2 ML `nextn.hc_head_down.weight` )
-            = . m mtp_hcu ( __lm_upload_layer m g2 ML `nextn.hc_head_up.weight` )
-            = mok & & & & & & mok ( __lm_w_ok . m mtp_eh ) ( gk_buf_ok . m mtp_enorm ) ( gk_buf_ok . m mtp_hnorm ) ( gk_buf_ok . m mtp_hcn ) ( __lm_w_ok . m mtp_hcd ) ( __lm_w_ok . m mtp_hcu )
-            // (its tensors are on the device now: the file's mapping goes
-            // when this returns, its pages with it)
-            ? mok {
-                ? ( _lm_verbose ) { ( __lm_mtp_note path `the MTP block drafts for this model` ) } {}
-                ^
-            } {}
-            // (what did load goes, and the main model's allocation status
-            // is as it was)
-            = . m mtp_L -1
-            ( __lm_drop_q4_from m ML )
-            = . m mtp_eh ( __lm_w_none )
-            = . m mtp_enorm ( gk_buf_none GK_F32 )
-            = . m mtp_hnorm ( gk_buf_none GK_F32 )
-            = . m mtp_hcn ( gk_buf_none GK_F32 )
-            = . m mtp_hcd ( __lm_w_none )
-            = . m mtp_hcu ( __lm_w_none )
-            : b nroom & . m alloc_failed ! af0
-            = . m alloc_failed af0
-            = . m dev_bytes db0
-            ( __lm_mtp_note path ? nroom `no room for its block on the device — left off` `a tensor of its block is missing — left off` )
+            ( __lm_q4_mtp_from m g2 path )
         }
         F e → { ( __lm_mtp_note path ( string_data e ) ) }
     }
+}
+
+// … out of `g2`, which is open and fits.
+@ __lm_q4_mtp_from inout LlmImpl m Gguf g2 s path → v {
+    = . m mtp_L . m n_layer
+    : i ML . m mtp_L
+    : b af0 . m alloc_failed
+    : i db0 . m dev_bytes
+    : ~ b mok ( __lm_q4_layer m g2 ML )
+    ? mok {
+        : b _g ( vec_set [LmW] . m gate_exps ML ( __lm_upload_layer m g2 ML `ffn_gate_exps.weight` ) )
+        : b _u ( vec_set [LmW] . m up_exps ML ( __lm_upload_layer m g2 ML `ffn_up_exps.weight` ) )
+        : b _d ( vec_set [LmW] . m down_exps ML ( __lm_upload_layer m g2 ML `ffn_down_exps.weight` ) )
+        = mok & & & mok ( __lm_w_ok ( vec_at [LmW] . m gate_exps ML ) ) ( __lm_w_ok ( vec_at [LmW] . m up_exps ML ) ) ( __lm_w_ok ( vec_at [LmW] . m down_exps ML ) )
+    } {}
+    = . m mtp_eh ( __lm_upload_layer m g2 ML `nextn.eh_proj.weight` )
+    = . m mtp_enorm ( __lm_upload_layer_f m g2 ML `nextn.enorm.weight` )
+    = . m mtp_hnorm ( __lm_upload_layer_f m g2 ML `nextn.hnorm.weight` )
+    = . m mtp_hcn ( __lm_upload_layer_f m g2 ML `nextn.hc_head_norm.weight` )
+    = . m mtp_hcd ( __lm_upload_layer m g2 ML `nextn.hc_head_down.weight` )
+    = . m mtp_hcu ( __lm_upload_layer m g2 ML `nextn.hc_head_up.weight` )
+    = mok & & & & & & mok ( __lm_w_ok . m mtp_eh ) ( gk_buf_ok . m mtp_enorm ) ( gk_buf_ok . m mtp_hnorm ) ( gk_buf_ok . m mtp_hcn ) ( __lm_w_ok . m mtp_hcd ) ( __lm_w_ok . m mtp_hcu )
+    // (its tensors are on the device now: the file's mapping goes
+    // when this returns, its pages with it)
+    ? mok {
+        = g_lm_mtp_up T
+        ? ( _lm_verbose ) { ( __lm_mtp_note path `the MTP block drafts for this model` ) } {}
+        ^
+    } {}
+    // (what did load goes, and the main model's allocation status
+    // is as it was)
+    = . m mtp_L -1
+    ( __lm_drop_q4_from m ML )
+    = . m mtp_eh ( __lm_w_none )
+    = . m mtp_enorm ( gk_buf_none GK_F32 )
+    = . m mtp_hnorm ( gk_buf_none GK_F32 )
+    = . m mtp_hcn ( gk_buf_none GK_F32 )
+    = . m mtp_hcd ( __lm_w_none )
+    = . m mtp_hcu ( __lm_w_none )
+    : b nroom & . m alloc_failed ! af0
+    = . m alloc_failed af0
+    = . m dev_bytes db0
+    ( __lm_mtp_note path ? nroom `no room for its block on the device — left off` `a tensor of its block is missing — left off` )
 }
 
 // Why the MTP file g2 does not fit the qwen4exp model file gg ("" when it
@@ -2376,7 +2401,8 @@ $ `stdlib/core/slice.nu`
 @ llm_mtp_misfit Gguf gg Gguf g2 b stacked → String {
     ? ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `qwen4exp` ) {} { ^ ( string_from `not a qwen4exp file` ) }
     ? ( nurl_str_eq ( gguf_kv_str_or gg `general.architecture` `` ) `qwen4exp` ) {} { ^ ( string_from `the model is not qwen4exp` ) }
-    : i nl ( __lm_kv_i gg `qwen4exp` `block_count` 0 )
+    // (the model's own layers: a file with its MTP block inside counts it)
+    : i nl - ( __lm_kv_i gg `qwen4exp` `block_count` 0 ) ( __lm_kv_i gg `qwen4exp` `nextn_predict_layers` 0 )
     ? == ( __lm_kv_i g2 `qwen4exp` `embedding_length` 0 ) ( __lm_kv_i gg `qwen4exp` `embedding_length` -1 ) {} { ^ ( string_from `another embedding width than the model's` ) }
     ? == ( __lm_kv_i g2 `qwen4exp` `block_count` 0 ) + nl 1 {} { ^ ( string_from `its block is not the one after the model's last` ) }
     ? == ( __lm_kv_i g2 `qwen4exp` `nextn_predict_layers` 0 ) 1 {} { ^ ( string_from `not one MTP block` ) }
@@ -2508,7 +2534,16 @@ $ `stdlib/core/slice.nu`
 
 : ( Locked String ) g_lm_mtp_file ( __lm_mtpf0 )
 
+// The MTP block a qwen4exp model drafts with: the file it is in, "" for the
+// one in the model's own file (none when it has none), `off` for none.
 @ llm_set_mtp_file s path → v { ( locked_set [String] g_lm_mtp_file ( string_from path ) ) }
+
+// Is no MTP block to be loaded, whatever a model carries (NURLLAMA_MTP=0,
+// --mtp off)?
+@ __lm_mtp_off → b {
+    ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { ^ T } {} } F → {} }
+    ^ ( string_eq_raw ( locked_get [String] g_lm_mtp_file ) `off` )
+}
 
 @ llm_set_kv_type i kvt → v { = g_lm_kvt ? | | == kvt 16 == kvt 8 == kvt 4 kvt 16 }
 
@@ -2744,10 +2779,18 @@ $ `stdlib/core/slice.nu`
     // holds the process-wide device lock, as a model's taking does; a
     // panic in it gives the lock back too: LmGpuHold)
     : LmGpuHold _g ( __lm_gpu_hold )
-    ^ ( __llm_open_st1 path weights want_ctx )
+    = g_lm_mtp_up F
+    ?? ( __llm_open_st1 path weights want_ctx F ) {
+        T h → { ^ @ !Llm String { T h } }
+        F e → { ? g_lm_mtp_up {} { ^ @ !Llm String { F e } } }
+    }
+    // (drafts are an extra: a model whose context or experts did not fit
+    // beside the block loads without it)
+    ( nurl_eprintln `[nurllama] the model does not fit beside its MTP block: loaded again without it` )
+    ^ ( __llm_open_st1 path weights want_ctx T )
 }
 
-@ __llm_open_st1 s path s weights i want_ctx → !Llm String {
+@ __llm_open_st1 s path s weights i want_ctx b plain → !Llm String {
     ( __lm_lp_start )
     // a Hugging Face checkpoint directory: its metadata as a GGUF, its
     // shards as the tensor source (hfmodel.nu)
@@ -3219,8 +3262,7 @@ $ `stdlib/core/slice.nu`
     : ~ i arena_mode 3
     ?? ( env_get `NURLLAMA_ARENA` ) { T av → { ?? ( string_to_int av ) { T an → { = arena_mode an } F _ → {} } } F → {} }
     = . m chunk_len ? == 0 & arena_mode 2 -1 0
-    : ~ b mtp_off F
-    ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mtp_off T } {} } F → {} }
+    : b mtp_off | plain ( __lm_mtp_off )
     // tied: the output projection is the token table — neither source
     // carries one of its own (a checkpoint directory's GGUF holds metadata
     // alone: its lm_head, plain or an EXL3 trellis, is the safetensors')
@@ -3231,7 +3273,9 @@ $ `stdlib/core/slice.nu`
     }
     // the devices, and across several each layer's (after the chunk mode:
     // every device's set starts with it)
-    ?? ( __lm_devplan m gg mtp_off tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx gords ) {
+    // (qwen4exp's MTP block is left off where the context takes the whole
+    // device, below: nothing to plan for)
+    ?? ( __lm_devplan m gg | mtp_off & is_q4 ctx_max tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx gords ) {
         T _ → {}
         F e → { ^ @ !Llm String { F e } }
     }
@@ -3467,8 +3511,7 @@ $ `stdlib/core/slice.nu`
     // (its verification keeps per-position DeltaNet states: the CUDA
     // deltanet's, dk 128)
     ? & & & ok . m hybrid . m warp ( lk_deltanet_sin_ok . m kit . m ssm_dk ) {
-        : ~ b want > ( __lm_kv_i gg arch `nextn_predict_layers` 0 ) 0
-        ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = want F } {} } F → {} }
+        : b want & ! mtp_off > ( __lm_kv_i gg arch `nextn_predict_layers` 0 ) 0
         ? want {
             = . m mtp_L . m n_layer
             : i ML . m mtp_L
@@ -3504,17 +3547,23 @@ $ `stdlib/core/slice.nu`
             }
         } {}
     } {}
-    // qwen4exp's MTP block, from the file given for it (llm_set_mtp_file):
-    // on CUDA, where a verification can keep every position's states. It
-    // goes in the room the model leaves at the context asked for, and
-    // never in a context sized to the device (--ctx max): there it would
-    // take ~80k positions' room, the whole context, or push layers to a
-    // slower device of a split, and either costs more than its drafts gain.
+    // The mapping stays open for the model's lifetime — the embedding
+    // rows are dequantised straight out of it per step (see llm_eval), and
+    // what its experts look like is asked of it from here on. The model's
+    // last owner unmaps it.
+    = . m gg ( Gguf_share gg )
+    // qwen4exp's MTP block, from the file given for it (llm_set_mtp_file)
+    // or the model's own: on CUDA, where a verification can keep every
+    // position's states. It goes in the room the model leaves at the context
+    // asked for. In a context sized to the device (--ctx max) it would take
+    // ~80k positions' room, the whole context, or push layers to a slower
+    // device of a split, and either costs more than its drafts gain — but
+    // for a model whose experts are streamed: the expert cache takes what
+    // the context leaves, and gives the block a tenth of its slots.
     ? & & & ok is_q4 . m warp ( lk_deltanet_sin_ok . m kit . m ssm_dk ) {
         : String mtpf ( locked_get [String] g_lm_mtp_file )
-        : ~ b mwant > ( string_len mtpf ) 0
-        ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mwant F } {} } F → {} }
-        ? & mwant ctx_max {
+        : ~ b mwant & ! mtp_off | > ( string_len mtpf ) 0 & ( llm_mtp_inside gg ) ! ( __lm_has_st m )
+        ? & & mwant ctx_max ! ( __lm_xp_streamed m ) {
             = mwant F
             ? ( _lm_verbose ) { ( __lm_mtp_note ( string_data mtpf ) `left off: --ctx max gives the context its room (an explicit --ctx loads it)` ) } {}
         } {}
@@ -3524,10 +3573,6 @@ $ `stdlib/core/slice.nu`
     // the router's logits (HF Qwen4ExpTextTopKRouter: softmax, top-k,
     // renormalised)
     = . m gating ? | | is_gemma4 is_q4 is_q35m 1 0
-    // The mapping stays open for the model's lifetime — the embedding
-    // rows are dequantised straight out of it per step (see llm_eval).
-    // The model's last owner unmaps it.
-    = . m gg gg
     ? ok {} {
         ? . m alloc_failed {
             ^ ( __lm_err `nurllama: out of device memory while loading the model — free GPU memory (close other GPU programs) or use a smaller quantisation` )
@@ -4751,6 +4796,34 @@ $ `stdlib/core/slice.nu`
     ^ b
 }
 
+// What the routed experts may take of `free` bytes of the device: a tenth of
+// them stays, at least 512 MiB, and a vision tower's reserve
+// (llm_set_reserve: it goes on this device after the model). 0 free is a
+// backend that cannot say how much it has (gpu_mem_free: wasm's CPU
+// backend): not "no room" but "do not second-guess the allocator", so every
+// expert goes up whole, as with any other weight.
+@ __lm_xp_budget i free → i {
+    ? <= free 0 { ^ 4611686018427387904 } {}
+    : i margin ? > / free 10 536870912 / free 10 536870912
+    : i b - - free margin g_lm_reserve
+    ^ ? < b 0 0 b
+}
+
+// Will the routed experts be streamed through the expert cache — asked for,
+// or because they do not fit the memory that is free now, whatever else
+// takes some of it before they load?
+@ __lm_xp_streamed inout LlmImpl m → b {
+    : i all * - . m n_layer . m first_dense . m n_expert
+    ? | < all 1 ( __lm_split m ) { ^ F } {}
+    ?? ( __lm_xc_shape m ) {
+        T x → {
+            ? | | == . x src XC_EXL3 > ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 ) 0 > ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 ) 0 { ^ T } {}
+            ^ > * all ( __lm_xc_per x ) ( __lm_xp_budget ( __lm_mem_free m ) )
+        }
+        F _ → { ^ F }
+    }
+}
+
 // The routed experts of every MoE layer: whole when they fit, else the
 // expert cache (see above). Runs once the rest of the model is up, so what
 // is free is what they can have.
@@ -4769,15 +4842,7 @@ $ `stdlib/core/slice.nu`
     : i per ( __lm_xc_per x )
     : i all * nmoe ne
     : i free ( __lm_mem_free m )
-    : i margin ? > / free 10 536870912 / free 10 536870912
-    // (less a vision tower's reserve, llm_set_reserve: it goes on this
-    // device after the model)
-    : ~ i budget - - free margin g_lm_reserve
-    ? < budget 0 { = budget 0 } {}
-    // 0 is a backend that cannot say how much it has (gpu_mem_free: wasm's
-    // CPU backend): not "no room" but "do not second-guess the allocator",
-    // so every expert goes up whole, as with any other weight.
-    ? <= free 0 { = budget 4611686018427387904 } {}
+    : ~ i budget ( __lm_xp_budget free )
     : i forced ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
     : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
     // (the expert cache is one device's: asked for beside a split the user

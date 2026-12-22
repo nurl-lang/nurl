@@ -29,7 +29,9 @@
 #    4. the tokenizer gives HF's ids (Qwen4's split is Qwen3.5's)
 #    5. the MTP block (a sidecar mtp-*.gguf, as the published repositories
 #       carry one): found beside the model (the best file that fits it,
-#       not the best named), named by --mtp, refused by --mtp off; pulled
+#       not the best named), named by --mtp, refused by --mtp off; or
+#       inside the model's own file; off under --ctx max but for streamed
+#       experts, and where the model does not fit beside it; pulled
 #       from a repository (a local stand-in for Hugging Face, $HF_ENDPOINT)
 #       with the model — the model's own block, recorded in its manifest,
 #       no model of its own: `rm` leaves a model named <name>.mtp, the
@@ -39,8 +41,8 @@
 #       prefill chunk, the greedy text is the plain decode's. The tiny
 #       block's drafts are random — every one rejected, every drafted
 #       position (the PLE conv's history among them) rolled back.
-#       QWEN4_MTP_MODEL=<a real qwen4exp GGUF, its MTP file beside it or
-#       pulled with it> adds the accepting side: the same identity with
+#       QWEN4_MTP_MODEL=<a real qwen4exp GGUF, its MTP block inside it,
+#       in a file beside it or pulled with it> adds the accepting side: the same identity with
 #       most drafts kept.
 #
 #  The CPU backend runs the logits of 1 here, not a greedy decode: its
@@ -134,8 +136,12 @@ for t in f32 q8_0; do
         echo "FAIL: llama.cpp could not convert ($t):"; tail -5 "$WORK/conv-$t.log"; exit 1
     fi
 done
+# (and with the block inside the model's own file, as others ship it)
+if ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$CONV" --outtype f32 --outfile "$WORK/tiny-inside.gguf") >"$WORK/conv-inside.log" 2>&1; then
+    echo "FAIL: llama.cpp could not convert (the MTP block inside):"; tail -5 "$WORK/conv-inside.log"; exit 1
+fi
 M="$WORK/tiny-f32.gguf"
-ok "made and converted (f32, q8_0, the MTP block)"
+ok "made and converted (f32, q8_0, the MTP block, the block inside)"
 
 # logits_close <ours> <ref> <tolerance, of the span>
 logits_close() {
@@ -247,6 +253,38 @@ ln -s "$M" "$WORK/fit/mtp-aaa-Q8_0.gguf"
 ln -s "$WORK/mtp/mtp-tiny-Q8_0.gguf" "$WORK/fit/mtp-tiny-F16.gguf"
 NURLLAMA_VERBOSE=1 "$NL" spec "$WORK/fit/tiny.gguf" "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-fit.err" >/dev/null
 grep -q "MTP file mtp-tiny-F16.gguf: the MTP block drafts" "$WORK/mtp-fit.err" && ok "a better-ranked file that is not the model's block is passed over" || { bad "the search did not take the fitting MTP file"; grep "MTP file" "$WORK/mtp-fit.err" | tail -2; }
+
+# the block inside the model's own file: it drafts with nothing named, the
+# repository's separate file of the same block fits it too, and --mtp off
+# and NURLLAMA_MTP=0 leave it
+MI="$WORK/tiny-inside.gguf"
+NURLLAMA_VERBOSE=1 "$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-inside.err" >/dev/null
+grep -q "MTP file the model's own: the MTP block drafts" "$WORK/mtp-inside.err" && ok "a block inside the model's file drafts" || { bad "the block inside the model's file is not used"; tail -3 "$WORK/mtp-inside.err"; }
+NURLLAMA_VERBOSE=1 "$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 --mtp "$WORK/mtp/mtp-tiny-Q8_0.gguf" 2>"$WORK/mtp-both.err" >/dev/null
+grep -q "MTP file .*mtp-tiny-Q8_0.gguf: the MTP block drafts" "$WORK/mtp-both.err" && ok "a separate file fits a model that has the block inside" || { bad "the separate file is refused"; grep "MTP file" "$WORK/mtp-both.err" | tail -2; }
+"$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 --mtp off >/dev/null 2>"$WORK/mtp-ioff.err" && bad "--mtp off still drafts with the block inside"
+NURLLAMA_MTP=0 "$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 >/dev/null 2>"$WORK/mtp-ienv.err" && bad "NURLLAMA_MTP=0 still drafts with the block inside"
+grep -q "no MTP block" "$WORK/mtp-ioff.err" && grep -q "no MTP block" "$WORK/mtp-ienv.err" && ok "--mtp off and NURLLAMA_MTP=0 leave the block inside" || bad "the block inside, off: $(tail -1 "$WORK/mtp-ioff.err")"
+# a file named that is not there is a warning and no drafts: the block inside
+# is not what was asked for
+"$NL" spec "$MI" "$SHORT" -n 4 --ctx 2048 --mtp "$WORK/no-such.gguf" >/dev/null 2>"$WORK/mtp-gone.err" && bad "--mtp with no such file drafts with the block inside"
+grep -q "the MTP file names no file" "$WORK/mtp-gone.err" && grep -q "no MTP block" "$WORK/mtp-gone.err" && ok "--mtp with no such file: no drafts, and not the block inside" || bad "--mtp with no such file: $(tail -1 "$WORK/mtp-gone.err")"
+# a device with room for the model or the block, not both: the model loads,
+# without drafts (the least memory it runs in is where that shows)
+"$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx 2048 --mtp off 2>/dev/null >"$WORK/mtp-plain.txt"
+tight() { NURLLAMA_DEVICE_MIB=$1 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx 2048 >"$WORK/mtp-tight.txt" 2>"$WORK/mtp-tight.err"; }
+mib=520
+while [ $mib -lt 2000 ] && ! tight $mib; do mib=$((mib + 16)); done
+mib=$((mib - 14))
+while [ $mib -lt 2000 ] && ! tight $mib; do mib=$((mib + 2)); done
+grep -q "loaded again without it" "$WORK/mtp-tight.err" && [ -s "$WORK/mtp-tight.txt" ] && cmp -s "$WORK/mtp-tight.txt" "$WORK/mtp-plain.txt" && ok "no room beside the block: the model loads without it" || { bad "no room beside the block, at $mib MiB"; tail -2 "$WORK/mtp-tight.err"; }
+# --ctx max: the context takes the block's room, unless the experts are
+# streamed — then the expert cache gives it
+NURLLAMA_VERBOSE=1 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max 2>"$WORK/mtp-max.err" >"$WORK/mtp-max.txt"
+grep -q "left off: --ctx max" "$WORK/mtp-max.err" && ok "--ctx max leaves the block off" || { bad "--ctx max: the block"; grep "MTP file" "$WORK/mtp-max.err" | tail -2; }
+NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=24 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max 2>"$WORK/mtp-maxs.err" >"$WORK/mtp-maxs.txt"
+grep -q "the MTP block drafts" "$WORK/mtp-maxs.err" && ok "--ctx max with the experts streamed drafts" || { bad "--ctx max, experts streamed: no drafts"; grep "MTP file" "$WORK/mtp-maxs.err" | tail -2; }
+[ -s "$WORK/mtp-max.txt" ] && cmp -s "$WORK/mtp-max.txt" "$WORK/mtp-maxs.txt" && ok "… and gives the same greedy text" || bad "--ctx max, experts streamed: another text"
 
 # pull from a repository: a local stand-in for Hugging Face ($HF_ENDPOINT)
 # holding the main file, its block and another model's (the main file
@@ -360,6 +398,7 @@ spec_same() {
 spec_same "short prompt" "$MM" "$SHORT" 24
 spec_same "mid prompt (past the QSA budget)" "$MM" "$MID" 24
 spec_same "big prompt (past a prefill chunk)" "$MM" "$BIG" 16
+spec_same "the block inside, mid prompt" "$MI" "$MID" 24
 if [ -n "${QWEN4_MTP_MODEL:-}" ]; then
     spec_same "QWEN4_MTP_MODEL" "$QWEN4_MTP_MODEL" "Write a Python function that checks whether a number is prime." 128
     A=$(grep -o '[0-9.]* drafts accepted a step' "$WORK/spec.err" | cut -d' ' -f1)

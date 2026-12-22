@@ -55,13 +55,28 @@ $ `model.nu`
     ^ 3
 }
 
-// Whether the candidate file `cand` fits the model the search is for: an
-// MTP block must be the model's own (`chk`: the model file `mg` was read);
-// the experts' layout is the loader's to check (llm_mtp_misfit's stacked).
-@ __sc_fits b chk Gguf mg s cand → b {
-    ? chk {} { ^ T }
+// The model file a search is for, opened when a candidate is held against
+// it: st 0 not yet, 1 open, 2 it does not open.
+: ScModel { i st Gguf gg }
+
+@ __sc_model0 → ScModel { ^ @ ScModel { 0 ( gguf_empty ) } }
+
+// The model at `path` open in `mg`; F when it does not open.
+@ __sc_open String path inout ScModel mg → b {
+    ? == . mg st 0 {
+        ?? ( gguf_open ( string_data path ) ) { T g → { = mg @ ScModel { 1 g } } F _ → { = . mg st 2 } }
+    } {}
+    ^ == . mg st 1
+}
+
+// Whether the candidate file `cand` fits the model at `path`: an MTP block
+// must be the model's own (when the model's file can be read); the experts'
+// layout is the loader's to check (llm_mtp_misfit's stacked).
+@ __sc_fits s prefix String path inout ScModel mg s cand → b {
+    ? == 0 ( nurl_str_starts prefix `mtp` ) { ^ T } {}
+    ? ( __sc_open path mg ) {} { ^ T }
     ?? ( gguf_open cand ) {
-        T g2 → { ^ == 0 ( string_len ( llm_mtp_misfit mg g2 F ) ) }
+        T g2 → { ^ == 0 ( string_len ( llm_mtp_misfit . mg gg g2 F ) ) }
         F _ → { ^ F }
     }
 }
@@ -77,13 +92,15 @@ $ `model.nu`
 
 // The best `prefix`*.gguf for model `name` at `path` (disp: its file name).
 @ nl_sidecar s name String path s prefix inout String disp → ?String {
+    : ~ ScModel mg ( __sc_model0 )
+    ^ ( __sc_find name path prefix mg disp )
+}
+
+// … with the model's file in `mg`, opened by now or when a candidate is
+// held against it.
+@ __sc_find s name String path s prefix inout ScModel mg inout String disp → ?String {
     : ~ String best ( string_new )
     : ~ i rank 99
-    : ~ Gguf mg ( gguf_empty )
-    : ~ b chk F
-    ? != 0 ( nurl_str_starts prefix `mtp` ) {
-        ?? ( gguf_open ( string_data path ) ) { T g → { = mg g = chk T } F _ → {} }
-    } {}
     : String dir ( path_dirname ( string_data path ) )
     ?? ( dir_list ( string_data dir ) ) {
         T names → {
@@ -93,7 +110,7 @@ $ `model.nu`
                 ? ( __sc_is prefix nm ) {
                     : i r ( __sc_rank prefix nm )
                     : String cp ( path_join ( string_data dir ) nm )
-                    ? & < r rank ( __sc_fits chk mg ( string_data cp ) ) { = rank r = best cp = disp ( string_from nm ) } {}
+                    ? & < r rank ( __sc_fits prefix path mg ( string_data cp ) ) { = rank r = best cp = disp ( string_from nm ) } {}
                 } {}
                 = k + k 1
             }
@@ -128,7 +145,7 @@ $ `model.nu`
                                                 ? & ( __sc_is prefix fpn ) > ( string_len sha ) 0 {
                                                     : String bp ( hub_blob_path root ( string_data sha ) )
                                                     : i r ( __sc_rank prefix fpn )
-                                                    ? & & < r rank ( file_exists ( string_data bp ) ) ( __sc_fits chk mg ( string_data bp ) ) { = rank r = best bp = disp ( string_from fpn ) } {}
+                                                    ? & & < r rank ( file_exists ( string_data bp ) ) ( __sc_fits prefix path mg ( string_data bp ) ) { = rank r = best bp = disp ( string_from fpn ) } {}
                                                 } {}
                                             }
                                             F → { = more F }
@@ -157,13 +174,14 @@ $ `model.nu`
 
 @ nl_set_mtp s choice → v { ( locked_set [String] g_nl_mtp ( string_from choice ) ) }
 
-// The MTP file model `name` at `path` opens with ("" none): --mtp's file,
-// else `cfgc` (the config's), none for `off`, else the one found with it.
-// Only a qwen4exp model reads it (llm_set_mtp_file).
+// The MTP file model `name` at `path` opens with (`off`: none, as when the
+// one named does not exist): --mtp's file, else `cfgc` (the config's), else "" for a model with its block
+// inside, else the one found with it ("" none). Only a qwen4exp model reads
+// it (llm_set_mtp_file).
 @ nl_mtp_for s name String path s cfgc inout String disp → String {
     : ~ String c ( locked_get [String] g_nl_mtp )
     ? == ( string_len c ) 0 { = c ( string_from cfgc ) } {}
-    ? ( nurl_str_eq ( string_data c ) `off` ) { ^ ( string_new ) } {}
+    ? ( nurl_str_eq ( string_data c ) `off` ) { ^ c } {}
     ? > ( string_len c ) 0 {
         ? ( file_exists ( string_data c ) ) {
             = disp ( path_basename ( string_data c ) )
@@ -172,8 +190,11 @@ $ `model.nu`
         : String wm ( string_from `nurllama: the MTP file names no file: ` )
         ( string_push_str wm ( string_data c ) )
         ( nurl_eprintln ( string_data wm ) )
-        ^ ( string_new )
+        // (no other block in its place)
+        ^ ( string_from `off` )
     } {}
+    : ~ ScModel mg ( __sc_model0 )
+    ? & ( __sc_open path mg ) ( llm_mtp_inside . mg gg ) { ^ ( string_new ) } {}
     // (the one `nurllama pull` fetched with a model of the local store:
     // its manifest's `mtp`, a blob of the store or of hub's cache)
     : String root ( nl_store_root )
@@ -186,7 +207,7 @@ $ `model.nu`
         ? ( file_exists ( string_data sb ) ) { = disp pd ^ sb } {}
         ? ( file_exists ( string_data hb ) ) { = disp pd ^ hb } {}
     } {}
-    ?? ( nl_sidecar name path `mtp-` disp ) {
+    ?? ( __sc_find name path `mtp-` mg disp ) {
         T f → { ^ f }
         F → { ^ ( string_new ) }
     }
@@ -195,7 +216,8 @@ $ `model.nu`
 // The MTP file to pull with the main file `path` fetched from hub ref `ref`
 // (org/repo[@rev]/file.gguf): the best mtp-*.gguf of the same repository
 // and revision, as a ref of its own — "" when the model is not qwen4exp
-// (only it reads one), already has one, or its repository holds none.
+// (only it reads one), already has one, inside or beside it, or its
+// repository holds none.
 @ nl_mtp_ref s ref String path → String {
     : ~ String sha ( string_new )
     ^ ( nl_mtp_ref_sha ref path sha )
@@ -206,11 +228,11 @@ $ `model.nu`
 @ nl_mtp_ref_sha s ref String path inout String sha → String {
     : HubRef hr ( hub_ref_parse ref )
     ? | | . hr is_url == 0 ( string_len . hr repo ) == 0 ( string_len . hr subpath ) { ^ ( string_new ) } {}
-    : ~ b q4 F
-    ?? ( gguf_open ( string_data path ) ) { T gg → { = q4 ( nurl_str_eq ( gguf_kv_str_or gg `general.architecture` `` ) `qwen4exp` ) } F _ → {} }
+    : ~ ScModel mg ( __sc_model0 )
+    : b q4 & & ( __sc_open path mg ) != 0 ( nurl_str_eq ( gguf_kv_str_or . mg gg `general.architecture` `` ) `qwen4exp` ) ! ( llm_mtp_inside . mg gg )
     ? q4 {} { ^ ( string_new ) }
     : ~ String have ( string_new )
-    ?? ( nl_sidecar ref path `mtp-` have ) { T _f → { ^ ( string_new ) } F → {} }
+    ?? ( __sc_find ref path `mtp-` mg have ) { T _f → { ^ ( string_new ) } F → {} }
     ?? ( hub_hf_tree hr ) {
         T files → {
             // (a repository holding several models' blocks: the one named

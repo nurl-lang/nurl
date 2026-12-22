@@ -2220,6 +2220,34 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     ^ ( __gkc_dev_build_g kit c kname body F \ → String { ^ ( string_from body ) } nblocks block )
 }
 
+// Which of the reads that depend on a buffer's alignment `body` makes: 1
+// for LD4, 2 for LDQ.
+@ __gkc_wide_reads s body → i { ^ + ? >= ( nurl_str_find body `LD4` ) 0 1 0 ? >= ( nurl_str_find body `LDQ` ) 0 2 0 }
+
+// The same for the body a tag stands for, asked of the body once: name and
+// tag → what it reads.
+@ __gkc_tags0 → ( Locked ( HashMap String i ) ) { ^ ( locked_new [( HashMap String i )] ( map_new [String i] ) ) }
+
+: ( Locked ( HashMap String i ) ) g_gkc_tags ( __gkc_tags0 )
+
+// (`made`: the body, when it had to be made to know, and `asked` is set:
+// a body may be empty)
+@ __gkc_tag_reads s kname s tag ( @ String ) mk inout String made inout b asked → i {
+    : ~ String k ( string_with_cap + + ( nurl_str_len kname ) ( nurl_str_len tag ) 1 )
+    ( string_push_str k kname ) ( string_push_char k 5 ) ( string_push_str k tag )
+    : i had ( locked_apply [( HashMap String i ) i] g_gkc_tags \ inout ( HashMap String i ) t → i {
+        ^ ?? ( map_get_with [String i s] t ( string_data k ) \ s x → i { ^ ( __gkc_hash x ) } \ String a s b → b { ^ ( __gkc_keq a b ) } ) { T v → v F → -1 }
+    } )
+    ? >= had 0 { ^ had } {}
+    = made ( mk )
+    = asked T
+    : i r ( __gkc_wide_reads ( string_data made ) )
+    ( locked_update [( HashMap String i )] g_gkc_tags \ inout ( HashMap String i ) t → v {
+        : ?i _o ( map_set [String i] t ( string_clone k ) r \ String x → i { ^ ( __gkc_hash ( string_data x ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+    } )
+    ^ r
+}
+
 // The build behind both: the key holds `ident` — the body itself, or
 // (tagged) the caller's tag for it — and `mk` makes the body on a miss.
 @ __gkc_dev_build_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block → ( Arc GkcBuilt ) {
@@ -2233,11 +2261,13 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     : ~ String key ( string_with_cap + + ( nurl_str_len kname ) ( nurl_str_len ident ) + 32 * nb 24 )
     ( string_push_char key 68 )
     ( string_push_str key kname )
-    // (a tagged body is not seen before the lookup, so it reads no device
-    // buffer with LD4 — the one thing a buffer's alignment, which then
-    // joins the key, changes)
-    : b ld4 & ! tagged >= ( nurl_str_find ident `LD4` ) 0
-    : b ldq & ! tagged >= ( nurl_str_find ident `LDQ` ) 0
+    // (a body that reads a device buffer with LD4 or LDQ: the buffers'
+    // alignments join the key — a tagged one is asked once, and remembered)
+    : ~ String made ( string_new )
+    : ~ b asked F
+    : i wide ? tagged ( __gkc_tag_reads kname ident mk made asked ) ( __gkc_wide_reads ident )
+    : b ld4 != 0 & wide 1
+    : b ldq != 0 & wide 2
     : ~ i k 0
     ~ < k nb {
         : s nm ( string_data ( vec_at [String] . c names k ) )
@@ -2294,8 +2324,11 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     ? == 0 ( string_len . ( arc_get [GkcBuilt] hit ) src ) {
         // (Checked once: the key holds the name, so a hit had it checked.)
         ? ( __gkc_name_ok kname ) {} { = . c err ( __gkc_why `kernel name` kname ) ^ ( __gkc_none ) }
-        : String bstr ( mk )
+        : String bstr ? asked made ( mk )
         : s body ( string_data bstr )
+        // (a tag that stood for a body without such reads, and now for one
+        // with them: the key does not hold what its check would rest on)
+        ? != 0 & ( __gkc_wide_reads body ) - 3 wide { = . c err ( __gkc_why `one tag for two bodies` ident ) ^ ( __gkc_none ) } {}
         : ( Vec String ) toks ( __gkc_toks body )
         : ~ ( Vec String ) shn ( vec_new [String] )
         : ~ ( Vec i ) sht ( vec_new [i] )
@@ -2315,10 +2348,8 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
             ? | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 { ( string_push_char bufs 32 ) ( string_push_str bufs nm ) } {}
             ? | == kd 9 == kd 14 { ( string_push_char outs 32 ) ( string_push_str outs nm ) } {}
             ? | == kd 13 == kd 14 { ( string_push_char wbufs 32 ) ( string_push_str wbufs nm ) } {}
-            // (a tagged kernel's key holds no alignment: LD4 reads only its
-            // shared arrays, which are aligned by declaration)
-            ? & & ! tagged | == kd 8 == kd 9 ( __gkc_aligned4 c k ) { ( string_push_char f4bufs 32 ) ( string_push_str f4bufs nm ) } {}
-            ? & ! tagged ( __gkc_alignedq c k ) { ( string_push_char qbufs 32 ) ( string_push_str qbufs nm ) } {}
+            ? & | == kd 8 == kd 9 ( __gkc_aligned4 c k ) { ( string_push_char f4bufs 32 ) ( string_push_str f4bufs nm ) } {}
+            ? ( __gkc_alignedq c k ) { ( string_push_char qbufs 32 ) ( string_push_str qbufs nm ) } {}
             = k + k 1
         }
         = k 0
@@ -2435,8 +2466,8 @@ unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i
 //
 // The tag must determine the body: a second body under the same tag runs
 // as the first. Memory safety does not rest on it — whatever runs was
-// checked against these very bindings. A tagged body reads only its
-// shared arrays with LD4, never a device buffer.
+// checked against these very bindings (a second body that reads with LD4
+// or LDQ where the first did not is refused).
 unsafe @ gk_run_checked_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ String ) mk i nblocks i block → b {
     : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname tag T mk nblocks block )
     : GkcBuilt hb ( arc_get [GkcBuilt] hit )
@@ -2482,8 +2513,20 @@ unsafe @ gk_launch_none GpuKit kit → GkLaunch {
 // Check `body` against `c`'s bindings and build it, as gk_run_checked_dev
 // does, and record the launch instead of making it: a record that is not
 // ok (gk_checked_error c says why) when it would have answered F.
-unsafe @ gk_record_dev GpuKit kit inout GkCall c s kname s body i nblocks i block → GkLaunch {
-    : ( Arc GkcBuilt ) hit ( __gkc_dev_build kit c kname body nblocks block )
+@ gk_record_dev GpuKit kit inout GkCall c s kname s body i nblocks i block → GkLaunch {
+    ^ ( __gkc_record_g kit c kname body F \ → String { ^ ( string_from body ) } nblocks block )
+}
+
+// gk_record_dev with the body made only when it is not cached yet: `tag`
+// stands for it, as in gk_run_checked_dev_tagged. For a program that
+// records its launches anew each round over other buffers and generates
+// their kernels: the source is built once, not on every launch.
+@ gk_record_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ String ) mk i nblocks i block → GkLaunch {
+    ^ ( __gkc_record_g kit c kname tag T mk nblocks block )
+}
+
+unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block → GkLaunch {
+    : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname ident tagged mk nblocks block )
     ? == 0 ( string_len . ( arc_get [GkcBuilt] hit ) src ) { ^ ( gk_launch_none kit ) } {}
     : ~ ( Vec GkBuf ) hold ( vec_new [GkBuf] )
     : ~ i k 0

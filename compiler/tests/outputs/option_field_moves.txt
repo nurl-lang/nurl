@@ -1,0 +1,32 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+payload long enough for the heap 1
+payload long enough for the heap 2
+payload long enough for the heap 3
+payload long enough for the heap 4
+payload long enough for the heap 5
+payload long enough for the heap 106
+34
+34
+1036
+34
+34
+34
+payload long enough for the heap 7
+payload long enough for the heap 8
+payload long enough for the heap 9
+34
+1036
+70
+payload long enough for the heap 2
+34
+70
+70
+34
+36
+35
+35
+34
+36

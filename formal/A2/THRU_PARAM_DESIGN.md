@@ -25,7 +25,8 @@ lands with its full proof, and none weakens a theorem. In place:
   checker's deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) still
   refuse a `thru` function, as `DtorOK`, `Implements` and A3's
   `DupFn`/`LockFn` ask `thruOn = []`, and the translator puts no parameter in
-  `thru`. Nothing changes for any program today.
+  `thru`. Nothing changes for any program today. The rule is met:
+  `A2/ThruAddWitness.lean` types `add` below and its call on an owner.
 
 ## The program A2 cannot type
 
@@ -235,7 +236,8 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
   since nothing that outlives them depends on a `thru` slot.
 - `MInv` (`CallH.minvT`): a `thru` parameter's slot holds its argument's tree
   lent (`BindParams.inp`), valid through the argument (`CallH.slot_thru`);
-  its type holds no views, so the slot holds no names and no packages. After
+  its type holds no views, so the slot holds no names and no package that
+  captures a binding by name (`MInv.noPkg`). After
   a change through it, `Repl.keeps_enclosing` and `DataAt.keeps_enclosing`
   (AGORA-937 3c part 3) keep the node's control block and the parameter's
   landing. The rule allows nothing above `.drop`, so the node is never
@@ -259,8 +261,10 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
      (`CallH.typedT`, `CallH.invT`), `T_ent` from `ThruArgsOK`. A `thru`
      callee calls no through-changing code and keeps no view (`ThruCallOK`),
      stores no view of a `thru` parameter and lends none (`thruOK`), and its
-     result and `inout` parameters keep none (`isOutRegion`). To come with
-     it: the witness, `add` above called on an owner.
+     result and `inout` parameters keep none (`isOutRegion`). The witness,
+     `A2/ThruAddWitness.lean`: `add` above is well typed (`add_ok`), its push
+     through `a` landing at `a`'s region, and `( add v )` on an owner meets
+     `CallT` (`call_ok`).
 4. **Callers handing a borrow** (case 2). The kinds-composed lift of the
    argument's path, the exit `killThru`. The witness: `put` above, typed,
    and `put` with a second live view of `t`'s element, refused.
@@ -269,6 +273,66 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
    a changed handle parameter in `thru` where nurlc's flags do not say
    `inout`, and translate its changes through a borrow (`__edit_through`).
    Examples measured: jira_manager, smtp_send, ws_deflate_echo.
+
+## Stage 4: a borrowed argument
+
+`put` hands `add` a borrow, not an owner: `arr` is lent out of `t`. Where the
+call places the callee, the `thru` region `π p` then stands for the
+argument's path, not for an owner's own tree.
+
+**A borrow of a whole owner (`⟨r, .self⟩`).** A borrow of an owner `r`
+reaches it by `.self`. The lift composes exactly (`comp .self k = k`), as
+for an owner: `σ (π p) = [⟨r, .self⟩]`, and `r` joins `T`. Where `r` is a
+live owner of the frame (a call as it runs: the store binds no region), the
+argument itself stays in the frame, and `T_ent` holds for it: it depends on
+`r` by `.self`, which a change up to `.drop` spares. The call's `thru` slot
+holds the borrow (`lendSlot` of a borrow is the borrow, an `href` to `r`'s
+node), as for an owner. This case needs no change to the callee's typing.
+
+**A `thru` parameter passed on** (`__jira_collect_issue_type` hands its own
+`statuses` and `transitions` on) is such a borrow where its callee is typed,
+but its root there is the parameter's `thru` region, which is no live
+binding, so `T_ent` does not hold for it as stated. Such a call is typed in a
+`thru` callee's body. The lift places it where the region stands for the
+caller's owner, and there it is the owner case above. What the callee's
+typing asks of a region root, and how the lift turns it into the caller's
+`T_ent`, is unresolved; so is a `thru` callee calling through-changing code
+at all (`ThruCallOK` asks none today).
+
+**A part-lend (`⟨t, .inner⟩`).** `arr` reaches `t` only as "inside its
+elements". Substituting `π p` by `⟨t, .inner⟩` maps every way the callee
+reaches its region to `⟨t, .inner⟩` (`comp .inner k`). The callee's
+reallocation through its parameter keeps its handle copies and its elements'
+nodes live, but the caller's change inside `t`'s elements (`.dropIn`) ends
+them all. So the lift of the body does not type. This is AGORA-933's over-kill
+(`A2/ThruLiftKinds.lean`: `comp_inner_push_overkills`), met here through a
+`thru` region.
+
+Making the callee kill as coarsely as the caller does not work. The
+translator lowers a change through `p` as
+`(.letv b (.borrow p) (.edit true b op))` (`C/Elab.lean`, `editS`), so a
+callee ending every dependency on its region at a change would end `p`
+itself. It could then change its parameter only once, which breaks
+usability. (Tried and withdrawn: AGORA-1316 stage 4, step 1 of
+github#3266, after review.)
+
+A part-lend gets a precise lift instead, as route U lifts an ordinary region
+(AGORA-937 stage 3, `ghostify`):
+- the `thru` region stays a binding of its own where the call places the
+  body, so the body types there unchanged;
+- the frame bears the change: no live binding but the argument is hit, at
+  `t`, by what a change inside `t`'s elements ends (the task's rule: never a
+  change through a lend that another live view shares);
+- the argument is valid after the call, its node changed in place, as
+  `StmtT.editB` keeps the borrow it changes through (`MInv.editB_rest`).
+
+Steps:
+1. `ThruArgsOK` for a borrowed argument of the `⟨r, .self⟩` kind; `callS`
+   substitutes it; `callCase`'s `thru` slot holds the borrow.
+2. The ghost lift of a `thru` region for a part-lend; the frame's
+   condition; the argument kept live after the call.
+3. The witness: `put` typed; `put` with a second live view of `t`'s
+   element refused.
 
 ## Open questions for review
 
