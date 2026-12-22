@@ -87,15 +87,15 @@ theorem noDtorEndB_sound {D : List Var} {Δ : Ctx} (hs : Supported2 Δ D) (h : n
 def resEndB (fn : Fn) (Δ : Ctx) : Bool :=
   match Δ fn.params.length with
   | some Er => Er.live && decide (Er.ty = fn.resTy) && decide (Er.mode = resMode fn) &&
-      Er.path.all (fun d => isRegionIdx fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
-      Er.held.all (fun d => isRegionIdx fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
+      Er.path.all (fun d => isOutRegion fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
+      Er.held.all (fun d => isOutRegion fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
       (!fn.resOwn || fn.resTy.holdsView || Er.held.isEmpty)
   | none => false
 
 theorem resEndB_sound {fn : Fn} {Δ : Ctx} (h : resEndB fn Δ = true) :
     ∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧ Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = []) := by
   unfold resEndB at h
   split at h
@@ -117,7 +117,7 @@ def inoutEndB (fn : Fn) (Δ : Ctx) : Bool :=
     match fn.params[i]? with
     | some (.inout _, t) => (match Δ i with
         | some Ei => Ei.live &&
-            Ei.held.all (fun d => isRegionIdx fn d.root || decide ((i, d.root, d.kind) ∈ fn.outHolds)) &&
+            Ei.held.all (fun d => isOutRegion fn d.root || decide ((i, d.root, d.kind) ∈ fn.outHolds)) &&
             (t.holdsView || Ei.held.isEmpty)
         | none => false)
     | _ => true
@@ -125,7 +125,7 @@ def inoutEndB (fn : Fn) (Δ : Ctx) : Bool :=
 theorem inoutEndB_sound {fn : Fn} {Δ : Ctx} (h : inoutEndB fn Δ = true) :
     ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧
-        (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
         (fn.params[i].2.holdsView = false → Ei.held = []) := by
   intro i hi b hb
   have := List.all_eq_true.mp h i (List.mem_range.mpr hi)

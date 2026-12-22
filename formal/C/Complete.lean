@@ -191,12 +191,15 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
   have hpar : f.params = f'.params := hs.params
   have ho : f.outHolds = f'.outHolds := by have := congrArg Fn.outHolds hsig; simpa [Fn.sig] using this
   refine ⟨fun hne => ?_, fun q hq => ?_⟩
-  · obtain ⟨⟨h1, h2⟩, h3, h4⟩ := h.1 (by rw [hs.thruOn]; exact hne)
+  · obtain ⟨⟨h1, h2, h5⟩, h3, h4⟩ := h.1 (by rw [hs.thruOn]; exact hne)
     have hk : f.keeps = f'.keeps := by have := congrArg Fn.keeps hsig; simpa [Fn.sig] using this
-    refine ⟨⟨fun r hr => ?_, fun o ho' => ?_⟩, fun g hg hgt => h3 g ((hcl.1 g).mpr hg) (ThruFn.uncomplete hc hgt),
-      by rw [← hk]; exact h4⟩
+    have hl : f.lends = f'.lends := by have := congrArg Fn.lends hsig; simpa [Fn.sig] using this
+    have hrh : f.rholds = f'.rholds := by have := congrArg Fn.rholds hsig; simpa [Fn.sig] using this
+    refine ⟨⟨fun r hr => ?_, fun o ho' => ?_, fun jk hjk => ?_⟩,
+      fun g hg hgt => h3 g ((hcl.1 g).mpr hg) (ThruFn.uncomplete hc hgt), by rw [← hk]; exact h4⟩
     · rw [← hpar]; exact h1 r (by rw [hth]; exact hr)
     · rw [← hth]; exact h2 o (by rw [ho]; exact ho')
+    · rw [← hth]; exact h5 jk (by rw [hl, hrh]; exact hjk)
   · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut⟩ := h.2 q (by rw [hs.thruOn]; exact hq)
     refine ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, fun i hi => ?_, hmut⟩
     have hi' : i < f.params.length := by rw [hpar]; exact hi

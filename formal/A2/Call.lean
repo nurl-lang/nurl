@@ -2525,7 +2525,7 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
     · obtain ⟨o, ho, hdo⟩ := List.mem_flatMap.mp hd
       have hoo := (List.mem_filter.mp ho).1
       obtain ⟨⟨hjl, _⟩, _, _⟩ := houts o hoo
-      have hjp : o.2.1 ≠ p := fun e => hthr.2 o hoo (e ▸ hpthru)
+      have hjp : o.2.1 ≠ p := fun e => hthr.2.1 o hoo (e ▸ hpthru)
       unfold argDeps at hdo
       split at hdo
       · cases hdo
@@ -7108,6 +7108,15 @@ theorem typedIn (h : CallH P Γ F x fn args base none) (hton : fn.thruOn = []) (
       (setE (callPost Γ fn args) x (callRes Γ fn args)) := by
   obtain ⟨hsrc, _, _, _, _, _, _, hlends, hrholds, _, _, _, _, Δa, hbody, hΔf,
     ⟨Er, hEr, hErl, hErt, hErm, hErp, hErh, hEr0⟩, hio⟩ := h.fnok
+  replace hErp : ∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends :=
+    fun d hd => (hErp d hd).imp_left isOutRegion.reg
+  replace hErh : ∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds :=
+    fun d hd => (hErh d hd).imp_left isOutRegion.reg
+  replace hio : ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
+      ∃ Ei, Δa i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (fn.params[i].2.holdsView = false → Ei.held = []) := fun i hi b hb => by
+    obtain ⟨Ei, h1, h2, h3, h4⟩ := hio i hi b hb
+    exact ⟨Ei, h1, h2, fun d hd => (h3 d hd).imp_left isOutRegion.reg, h4⟩
   rw [sigCtxT_nil hton] at hbody
   have hΔd : ∀ v E, Δa v = some E → E.dtor = false := fun v E h => (hΔf v E h).1
   obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK h.prog hbody hsrc (h.sig_abs hton) (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn) (sigCtx_freshOK fn)

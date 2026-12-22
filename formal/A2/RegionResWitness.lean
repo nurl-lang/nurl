@@ -106,7 +106,7 @@ theorem idv_ok : FnOK P idv := by
     by simp [idv], by simp [idv], by simp [idv], by simp [idv],
     dtorParamsOK_of (by simp [idv, vsi, Ty.holdsDtor]) (by simp [idv, vsi, Ty.holdsDtor]), _,
     body_typed, ?_, ⟨{ Er with mode := R1.mode }, rfl, rfl, rfl, rfl, by simp [Er],
-      fun d hd => Or.inl (res_region d hd), fun _ h => by simp [idv, vsi, Ty.holdsView] at h⟩,
+      fun d hd => Or.inl (by rw [isOutRegion_nil rfl]; exact res_region d hd), fun _ h => by simp [idv, vsi, Ty.holdsView] at h⟩,
     fun i hi b hb => ?_⟩
   · intro pt hpt; simp [idv] at hpt; subst hpt; exact ⟨rfl, fun _ => rfl, fun _ h => by cases h⟩
   · intro v E h
@@ -370,7 +370,7 @@ theorem vw_not_ok (ls rs : List (Nat × Kind)) : ¬ FnOK P (vw ls rs) := by
     simp [sigCtx, regionP, regioned, paramE, vw, Ty.holdsView] at hE'; subst hE'; rfl) E hE hl
   rcases hp _ hk with hr | hr
   · -- (turn-on 4: a borrow may be of a region, and `v` is none)
-    simp [isRegionIdx, Fn.thruOn, vw] at hr
+    simp [isOutRegion, isRegionIdx, Fn.thruOn, vw] at hr
   · obtain ⟨⟨hlt, hm⟩, _⟩ := hls _ hr
     simp [vw] at hm
 

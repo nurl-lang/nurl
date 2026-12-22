@@ -4267,8 +4267,10 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
     may name: lent parameters of owning types that hold no views. -/
 def thruOK (fn : Fn) : Prop :=
   (∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false) ∧
-  -- (the callee stores no view of a `thru` parameter into an `inout` one)
-  ∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru
+  -- (the callee stores no view of a `thru` parameter into an `inout` one,
+  -- nor returns one: stage 3)
+  (∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru) ∧
+  ∀ jk ∈ fn.lends ++ fn.rholds, jk.1 ∉ fn.thru
 
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
     argument at each `thru` parameter of the callee. Stage 3 takes an owner
@@ -4630,6 +4632,19 @@ def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
     (if h : r - fn.nvars < fn.params.length then
       -- (AGORA-1316: or a `thru` parameter's, A2/THRU_PARAM_DESIGN.md)
       regioned fn.params[r - fn.nvars] || fn.thruOn.contains (r - fn.nvars) else false)
+
+/-- AGORA-1316 (stage 3): a region a view may leave the call through, in
+    the callee's result or an `inout` parameter: a parameter's that is no
+    `thru` one (a `thru` region stands for the argument itself, which the
+    caller's view of the result, `callRes`, does not record). -/
+def isOutRegion (fn : Fn) (r : Nat) : Bool :=
+  isRegionIdx fn r && !fn.thruOn.contains (r - fn.nvars)
+
+theorem isOutRegion.reg {fn : Fn} {r : Nat} (h : isOutRegion fn r = true) : isRegionIdx fn r = true := by
+  unfold isOutRegion at h; simp only [Bool.and_eq_true] at h; exact h.1
+
+theorem isOutRegion_nil {fn : Fn} (h : fn.thruOn = []) (r : Nat) : isOutRegion fn r = isRegionIdx fn r := by
+  simp [isOutRegion, h]
 
 theorem isRegionIdx_iff {fn : Fn} {r : Nat} :
     isRegionIdx fn r = true ↔

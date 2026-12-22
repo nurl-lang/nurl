@@ -192,7 +192,8 @@ theorem held_ok (P : Prog) (hu : ElemOK u) : FnOK P (heldFn u) := by
     by simp [heldFn, Ty.owning], ?_, by simp [heldFn], by simp [heldFn], by simp [heldFn], by simp [heldFn],
     by simp [heldFn], ?_, D u (sigCtx (heldFn u)),
     held_body P hu h0 h1 (sig_noRootb hu) (sig_deps hu), (D_end hu (sig_noRootb hu)).1,
-    (D_end hu (sig_noRootb hu)).2.1, (D_end hu (sig_noRootb hu)).2.2⟩
+    by simpa only [isOutRegion_nil (show (heldFn u).thruOn = [] from rfl)] using (D_end hu (sig_noRootb hu)).2.1,
+    by simpa only [isOutRegion_nil (show (heldFn u).thruOn = [] from rfl)] using (D_end hu (sig_noRootb hu)).2.2⟩
   · simp [heldFn] at hj; subst hj; exact held_keeps P hu
   · intro pt hpt; simp [heldFn] at hpt; subst hpt; simp [Ty.owning, hu.ok]
   · refine ⟨fun i hi hs hd => ?_, fun i hi b hb _ => ?_, fun _ hd => ?_⟩
