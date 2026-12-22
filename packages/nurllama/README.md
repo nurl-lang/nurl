@@ -605,20 +605,25 @@ predicts the token after it. `run`, `chat`, `spec` and the server decode
 speculatively with it: each step the block drafts, the model verifies the
 drafts in one batch, and the rejection rule of speculative sampling keeps
 the model's own distribution — greedy text is the plain decode's byte for
-byte. A Qwen3.5 GGUF holds the block itself. Qwen4's repositories ship it
-as a file of its own, `mtp-<model>-<quant>.gguf`: nurllama loads the one
-named by `--mtp FILE` (or the `mtp` key of `nurllama start`'s config),
-else the one pulled with a store name (recorded in its manifest), else
-one beside a local model file, else one hub has cached from the model's
-repository and revision — of the files that fit the model, Q8_0 first,
-then BF16, F16, F32. Fetching a Qwen4 GGUF by
-its hub ref, or `nurllama pull hf.co/…`, fetches its MTP file too. The
-sidecar's own output and token tables equal the model's up to rounding and
-are not loaded; its block takes ~1.2 GB of device memory beside the model
+byte. A Qwen3.5 GGUF holds the block itself, and so do some of Qwen4's;
+other Qwen4 repositories ship it as a file of its own,
+`mtp-<model>-<quant>.gguf`. nurllama loads the file named by `--mtp FILE`
+(or the `mtp` key of `nurllama start`'s config), else the block inside the
+model's file, else the file pulled with a store name (recorded in its
+manifest), else one beside a local model file, else one hub has cached
+from the model's repository and revision — of the files that fit the
+model, Q8_0 first, then BF16, F16, F32. Fetching a Qwen4 GGUF that has no
+block inside, by its hub ref or with `nurllama pull hf.co/…`, fetches its
+MTP file too. The file's own output and token tables equal the model's up
+to rounding and are not loaded.
+
+The block takes 1.2 GB of device memory (~1.9 GB at Q8_0) beside the model
 and its context. Under `--ctx max` the context takes that room (the block
 would cost ~80k positions of Qwen4's, or push layers to a slower device of
 a split), so the block is left off: give an explicit `--ctx N` to draft
-with it. `--mtp off` (or `NURLLAMA_MTP=0`) runs without it.
+with it. A model whose routed experts are streamed drafts under `--ctx
+max` too, the expert cache giving the room. `--mtp off` (or
+`NURLLAMA_MTP=0`) runs without the block.
 
 Drafting runs on CUDA only: its verification keeps every drafted
 position's DeltaNet states, which only the CUDA kernels do. On the CPU

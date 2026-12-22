@@ -2,6 +2,44 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.45.0] — 2026-12-22
+
+### Added
+
+- **A Qwen4 model whose file carries its MTP block drafts with it**
+  (AGORA-1443). Repositories publish such files (`nextn_predict_layers` 1,
+  the block's tensors after the last layer), and nurllama took the block
+  only from a file of its own: the model ran without drafts. The block
+  inside is used unless `--mtp FILE` names another; `--mtp off` and
+  `NURLLAMA_MTP=0` leave it.
+- **Drafts under `--ctx max` for a model whose experts are streamed.** The
+  expert cache gives the block its room (560 of 5689 slots for
+  Qwen4-35B-A3B Q8_0). Elsewhere `--ctx max` leaves the block off as before.
+
+### Fixed
+
+- The separate MTP file of a model that also has the block inside was
+  refused ("its block is not the one after the model's last"): the model's
+  layer count includes the block, and the check counted it as a layer.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, over HTTP,
+greedy; median of five [min … max], the texts identical:
+
+| | no drafts | one draft a step |
+|---|---|---|
+| decode at 2k, tok/s | 70.4 [63.3 … 73.4] | 81.5 [71.6 … 85.3] |
+| decode at 16k, tok/s | 70.5 [67.1 … 71.1] | 81.8 [77.1 … 84.5] |
+| time to first token at 2k, s | 3.01 [2.85 … 12.2] | 3.13 [2.93 … 12.0] |
+| … at 16k, s | 15.5 [14.9 … 25.5] | 16.2 [13.4 … 25.2] |
+| inter-token p99 at 2k, ms | 27.1 | 45.5 |
+
+A kept draft arrives together with the token before it, and the pause before
+the pair is longer than one token's was: that is the p99. Two or three
+drafts a step stay within the spread of one (79–87 tok/s at 2k, 83–85 at
+16k) with a p99 of 55–66 ms, so the default for a MoE block stays one.
+
 ## [0.44.0] — 2026-12-22
 
 Requires NURL 0.106.0, gpu 0.19.5, gpukit 0.13.6 and gguf 0.7.3.
