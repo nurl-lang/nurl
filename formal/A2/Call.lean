@@ -2646,6 +2646,7 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
   T_R _ hr := by simp [callS] at hr
   T_Fc _ hr := by simp [callS] at hr
   T_N _ _ := by simp [callS]
+  pe_T _ _ _ hr := by simp [callS] at hr
   σ_T _ _ _ hr := by simp [callS] at hr
   σ_T_inj _ _ _ _ _ hr := by simp [callS] at hr
   T_ent _ hr := by simp [callS] at hr
@@ -3945,7 +3946,7 @@ theorem sig_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base 
     · rw [regionP_mode] at hr
       generalize fn.params[v] = pt at hr; obtain ⟨pm, t⟩ := pt; cases pm <;> simp [paramE] at hr
     · exact absurd hr (resMode_region fn)
-    · rfl
+    · exact Or.inl ⟨rfl, fun d _ h => by simp [callS] at h⟩
 
 /-- AGORA-1174: the kept signature is a callee context as the call sets it up. -/
 theorem sigOf_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv).AbsOK (sigOf fn kv) := by
@@ -5168,7 +5169,7 @@ theorem lift_sub_sub (h : CallH P Γ F x fn args base kv) {L0 T X : List Dep}
 
 theorem liftE_eq (S : RSetup) {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) :
     S.liftE v E = ⟨E.ty, liftMode E.mode, E.live,
-      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
+      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A),
       rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩ := by
   simp only [RSetup.liftE, hrb, ↓reduceIte]
 
@@ -5829,7 +5830,7 @@ theorem thruReady (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) (hc
     · cases he
     · rename_i hint
       exact mem_callR.mpr ⟨_, hmemA p hp, hint, List.mem_map_of_mem he⟩
-  refine ⟨List.eq_nil_iff_forall_not_mem.mpr fun d hd => ?_, fun u hu => ?_⟩
+  refine ⟨List.eq_nil_iff_forall_not_mem.mpr fun d hd => ?_, rfl, fun u hu => ?_⟩
   · obtain ⟨i, hi, hrg, hint, hdm⟩ := mem_argMemF.mp hd
     have hil : i < fn.params.length := h.len ▸ hi
     have hrf : fn.params[i].2.holdsView = false := by

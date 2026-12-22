@@ -174,7 +174,7 @@ def liftE (v : Var) (E : Entry) : Entry :=
     ⟨E.ty, liftMode E.mode, E.live,
      -- Agora #909: a fresh borrow, holding memory, reaches only the frame's own
      -- blocks (`FreshOK`), so nothing the arguments hold
-     rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
+     rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A),
      -- Agora #916: ... and a held-fresh borrow holds, in memory, only the frame's
      -- own blocks, so nothing the arguments hold in memory (their names it may)
      rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩
@@ -472,10 +472,12 @@ structure RSetup.OK (S : RSetup) : Prop where
                   Er.ty = t ∧
                   Er.mode.ownSlot = true ∧ (b = .none ∨ canDo Er.mode b) ∧ t.holdsView = false)
   /-- AGORA-1316: the roots the call changes through `thru` regions (`T`)
-      are frozen by none (`R`, `Fc`) and named by no argument (`N`) ... -/
+      are frozen by none (`R`, `Fc`), named by no argument (`N`), and in
+      nothing a borrowed parameter depends on (`pe`) ... -/
   T_R    : ∀ r ∈ S.T, r ∉ S.R
   T_Fc   : ∀ r ∈ S.T, r ∉ S.Fc
   T_N    : ∀ d ∈ S.N, d.root ∉ S.T
+  pe_T   : ∀ v, ∀ d ∈ (S.pe v).vdeps, d.root ∉ S.T
   /-- ... each stands for one region, which stands for it alone, as its own
       tree (`⟨r, .self⟩`) ... -/
   σ_T    : ∀ v d, d ∈ S.σ v → d.root ∈ S.T → S.σ v = [⟨d.root, .self⟩]
@@ -511,6 +513,32 @@ theorem RSetup.name_mem_heldA {S : RSetup} (hS : S.OK) {E : Entry} {d : Dep} (hd
 def RSetup.RegViews (S : RSetup) (R : List Dep) : Prop :=
   ∀ d ∈ R, d.kind = .self ∧ S.isReg d.root = true
 
+/-- A region binding holds an integer's place: nothing (`regionE`); or
+    (AGORA-1316) it stands for one root the call changes, of its type
+    (`thru`), and the lift substitutes it. Every step keeps a binding's mode
+    and type. -/
+def RSetup.RegOK (S : RSetup) (v : Var) (E : Entry) : Prop :=
+  E.mode = .region → (E.ty = .int ∧ ∀ d ∈ S.σ v, d.root ∉ S.T) ∨
+    S.isPi v = true ∧ ∃ r, S.σ v = [⟨r, .self⟩] ∧ r ∈ S.T ∧ ∃ Er, S.Φ r = some Er ∧ Er.ty = E.ty ∧ E.ty ≠ .int
+
+theorem RSetup.RegOK.of_ne {S : RSetup} {v : Var} {E : Entry} (h : E.mode ≠ .region) : S.RegOK v E :=
+  fun h' => absurd h' h
+
+/-- ... kept where mode and type are. -/
+theorem RSetup.RegOK.congr {S : RSetup} {v : Var} {E E' : Entry} (h : S.RegOK v E) (hm : E'.mode = E.mode)
+    (ht : E'.ty = E.ty) : S.RegOK v E' := fun hr => by rw [ht]; exact h (hm ▸ hr)
+
+theorem RSetup.RegOK.kill {S : RSetup} {v : Var} {E : Entry} (h : S.RegOK v E) (e : Eff) (hv : Bool) (x : Var) :
+    S.RegOK v (A2.killE e hv x E) :=
+  h.congr (by unfold A2.killE; split <;> rfl) (by unfold A2.killE; split <;> rfl)
+
+/-- An ordinary region (of `.int`) stands for no root the call changes. -/
+theorem RSetup.RegOK.int {S : RSetup} {v : Var} {E : Entry} (h : S.RegOK v E) (hr : E.mode = .region)
+    (hi : E.ty = .int) : ∀ d ∈ S.σ v, d.root ∉ S.T := by
+  rcases h hr with ⟨_, h'⟩ | ⟨_, _, _, _, _, _, _, hne⟩
+  · exact h'
+  · exact absurd hi hne
+
 /-- The callee's own contexts, as the call sets them up: a borrowed
     parameter depends on nothing it can see but its region's views (AGORA-937)
     and, when it may hold a closure, the `inout` parameters by their symbolic
@@ -524,10 +552,7 @@ def RSetup.AbsOK (S : RSetup) (Γa : Ctx) : Prop :=
   (∀ v bh, S.bnd v = some bh → ∃ E, Γa v = some E ∧ E.mode = .inout bh.1 ∧ E.ty = S.pty v ∧
      (E.fixed → E.live = true ∧ E.held = [])) ∧
   -- AGORA-937: a callee binding is a region exactly at a region's index ...
-  (∀ v E, Γa v = some E → (E.mode = .region ↔ S.isReg v = true) ∧
-     -- ... a region binding holds an integer's place: nothing (`regionE`);
-     -- every step keeps a binding's type
-     (E.mode = .region → E.ty = .int)) ∧
+  (∀ v E, Γa v = some E → (E.mode = .region ↔ S.isReg v = true) ∧ S.RegOK v E) ∧
   -- ... a region's index is always bound ...
   (∀ v, S.isReg v = true → ∃ E, Γa v = some E ∧ E.mode = .region) ∧
   -- ... and the lift substitutes a region exactly where it does not lift
@@ -536,6 +561,14 @@ def RSetup.AbsOK (S : RSetup) (Γa : Ctx) : Prop :=
 
 namespace RSetup
 variable {S : RSetup} {Γa : Ctx}
+
+/-- With no root changed through a region (`T = []`), a region is an
+    ordinary one: of `.int`. -/
+theorem AbsOK.region_int {Γa : Ctx} (hab : S.AbsOK Γa) {v : Var} {E : Entry} (hE : Γa v = some E)
+    (hr : E.mode = .region) (hT : S.T = []) : E.ty = .int := by
+  rcases (hab.2.2.2.1 v E hE).2 hr with ⟨hi, _⟩ | ⟨_, _, _, hrT, _⟩
+  · exact hi
+  · rw [hT] at hrT; cases hrT
 
 /-- AGORA-937: a callee binding that is no region is at no region's index. -/
 theorem AbsOK.notPi {Γa : Ctx} (hab : S.AbsOK Γa) {v : Var} {E : Entry} (hE : Γa v = some E)
@@ -888,7 +921,7 @@ theorem liftMode_rootb {m : Mode} : liftMode m = .rootb ↔ m = .rootb := by cas
     path, what the arguments hold (none to a fresh one's), and to `held`,
     `heldA`. -/
 def liftDeps (E : Entry) : List Dep :=
-  (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A) ++ ownHeld E.mode.ownSlot E.ty (S.heldA E)
+  (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A) ++ ownHeld E.mode.ownSlot E.ty (S.heldA E)
 
 theorem liftDeps_sub (E : Entry) : S.liftDeps E ⊆ S.A := by
   intro d hd
@@ -905,7 +938,7 @@ theorem liftDeps_own {E : Entry} (h : E.mode.ownSlot = true)
 theorem mem_liftE_vdeps {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) {d : Dep} :
     d ∈ (S.liftE v E).vdeps ↔ (∃ d0 ∈ E.vdeps, d = d0.ren S.ρ) ∨ d ∈ S.liftDeps E := by
   have hv : (S.liftE v E).vdeps = (if E.mode.ownSlot then [] else
-        rds S.ρ E.path ++ (if E.fresh && E.ty != .int && E.mode != .dyn then [] else S.A)) ++
+        rds S.ρ E.path ++ (if E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region then [] else S.A)) ++
       (rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E)) := by
     simp only [liftE, hrb, ↓reduceIte, Entry.vdeps, liftMode_ownSlot]
     cases E.mode.ownSlot <;> simp
@@ -926,7 +959,7 @@ theorem liftE_ty (v : Var) {E : Entry} (hrb : E.mode ≠ .rootb) : (S.liftE v E)
 /-- A lift of no borrowed parameter, in closed form: `liftE`'s second branch. -/
 theorem liftE_of_ne (v : Var) {E : Entry} (hrb : E.mode ≠ .rootb) :
     S.liftE v E = ⟨E.ty, liftMode E.mode, E.live,
-      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
+      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A),
       rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩ := by
   unfold liftE; split
   · exact absurd ‹_› hrb
@@ -1404,7 +1437,7 @@ theorem heldA_mono {E E' : Entry} (hw : EntryWeaker E E') : S.heldA E ⊆ S.held
     rw [S.heldA_P hp, S.heldA_P hE, hw.ty, hw.mode]; exact List.Subset.refl _
   · rw [S.heldA_notP hp]; exact S.heldA_sub E
 
-theorem liftE_weaker {v : Var} {E E' : Entry} (hw : EntryWeaker E E') (hnr : E.mode = .region → E.ty = .int) :
+theorem liftE_weaker {v : Var} {E E' : Entry} (hw : EntryWeaker E E') :
     EntryWeaker (S.liftE v E) (S.liftE v E') := by
   have hw0 := hw
   have hdb := hw.dbind
@@ -1455,16 +1488,17 @@ theorem liftE_weaker {v : Var} {E E' : Entry} (hw : EntryWeaker E E') (hnr : E.m
     refine ⟨by rw [liftE_live]; exact hl0, fun ho => ?_, ?_⟩
     · rw [liftE_mode v hrb, liftMode_ownSlot] at ho
       simp only [liftE, hrb, ↓reduceIte, hm, ho, Bool.false_or, ht]
-      by_cases hfl : (E'.fresh && E.ty != .int && E.mode != .dyn) = true
+      by_cases hfl : (E'.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) = true
       · simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hfl
-        -- (a region binding is an integer's place: it is no case here;
-        -- AGORA-1197: nor is a per-call result, whose lift takes the arguments)
+        -- (a region binding is no case here, AGORA-1316: the lift takes no
+        -- shortcut for it; AGORA-1197: nor is a per-call result, whose lift
+        -- takes the arguments)
         have hb0 : E'.mode = .bor := by
-          have hnr' : E.mode ≠ .region := fun hr => hfl.1.2 (hnr hr)
-          have hnd := hfl.2
+          have hnr' : E.mode ≠ .region := hfl.2
+          have hnd := hfl.1.2
           rw [hm]; revert ho hrb hnr' hnd; cases E.mode <;> simp [Mode.ownSlot]
-        obtain ⟨hfE, _⟩ := hwf hl' (by rw [ht]; exact hfl.1.2) hb0 hfl.1.1
-        simp [hfE, hfl.1.1, hfl.1.2, hfl.2]
+        obtain ⟨hfE, _⟩ := hwf hl' (by rw [ht]; exact hfl.1.1.2) hb0 hfl.1.1.1
+        simp [hfE, hfl.1.1.1, hfl.1.1.2, hfl.1.2, hfl.2]
         exact rds_subset (hp ho)
       · rw [ite_eq_right hfl]
         exact append_sub (rds_subset (hp ho)) (by split <;> simp)
@@ -2004,15 +2038,15 @@ theorem canon_weaker_sub (h : S.OK) {Γa Γa' : Ctx} (hab' : S.AbsOK Γa') (hw :
           simp only [Option.map_some, Option.some.injEq, Function.comp] at h1 h2
           subst h1 h2
           have hwe := (hw.1 v).2 E0 E0' hE hE'
-          exact S.subE_weaker (liftE_weaker hwe
-            (fun hr => by rw [← hwe.ty]; exact (hab'.2.2.2.1 v E0' hE').2 (by rw [hwe.mode]; exact hr)))
+          exact S.subE_weaker (liftE_weaker hwe)
     · rw [hc] at h1; cases h1
     · rw [hc] at h1; rw [canon_frame _ hy] at h2
       rw [h1] at h2; cases h2; exact EntryWeaker.refl _
 
 theorem AbsOK.weaker {Γa Γa' : Ctx} (hab : S.AbsOK Γa) (hw : Weaker Γa Γa') : S.AbsOK Γa' := by
   refine ⟨fun v E' hv hm => ?_, fun v E' b hv hm => ?_, fun v bh hb => ?_, fun v E' hv => by
-    obtain ⟨E, hE, hwe⟩ := hw.get' hv; rw [hwe.mode, hwe.ty]; exact hab.2.2.2.1 v E hE, fun v hp => by
+    obtain ⟨E, hE, hwe⟩ := hw.get' hv
+    exact ⟨by rw [hwe.mode]; exact (hab.2.2.2.1 v E hE).1, (hab.2.2.2.1 v E hE).2.congr hwe.mode hwe.ty⟩, fun v hp => by
     obtain ⟨E, hE, hm⟩ := hab.2.2.2.2.1 v hp; obtain ⟨E', hE', hwe⟩ := hw.get hE
     exact ⟨E', hE', by rw [hwe.mode]; exact hm⟩, hab.2.2.2.2.2⟩
   · obtain ⟨E, hE, hwe⟩ := hw.get' hv
@@ -2031,7 +2065,7 @@ theorem AbsOK.kill {Γa : Ctx} (hab : S.AbsOK Γa) (e : Eff) (hv : Bool) (x : Va
   refine ⟨fun v E' hv' hm => ?_, fun v E' b hv' hm => ?_, fun v bh hb => ?_, fun v E' hv' => by
     obtain ⟨E, hE, _, _⟩ := kill_cmode hv'
     simp only [A2.kill, hE, Option.map_some, Option.some.injEq] at hv'; subst hv'
-    rw [killE_mode, killE_ty]; exact hab.2.2.2.1 v E hE, fun v hp => by
+    exact ⟨by rw [killE_mode]; exact (hab.2.2.2.1 v E hE).1, (hab.2.2.2.1 v E hE).2.kill e hv x⟩, fun v hp => by
     obtain ⟨E, hE, hm⟩ := hab.2.2.2.2.1 v hp
     exact ⟨killE e hv x E, by simp [A2.kill, hE], by rw [killE_mode]; exact hm⟩, hab.2.2.2.2.2⟩
   · obtain ⟨E, hE, _, _⟩ := kill_cmode hv'
@@ -2052,7 +2086,7 @@ theorem AbsOK.setE {Γa : Ctx} (hab : S.AbsOK Γa) {x : Var} {E : Entry} (hrb : 
     (hbx : ∀ bh, S.bnd x = some bh → E.mode = .inout bh.1)
     (hbt : ∀ bh, S.bnd x = some bh → E.ty = S.pty x)
     (hfx : ∀ bh, S.bnd x = some bh → E.fixed → E.live = true ∧ E.held = [])
-    (hnr : (E.mode = .region ↔ S.isReg x = true) ∧ (E.mode = .region → E.ty = .int)) :
+    (hnr : (E.mode = .region ↔ S.isReg x = true) ∧ S.RegOK x E) :
     S.AbsOK (A2.setE Γa x E) := by
   refine ⟨fun v E' hv' hm => ?_, fun v E' b hv' hm => ?_, fun v bh hb => ?_, fun v E' hv' => by
     by_cases hvx : v = x
@@ -2663,11 +2697,12 @@ theorem projE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : �
         cases hm : Ey.mode <;> simp_all [liftMode, Mode.ownSlot]
       have hf : Ey.mode.ownSlot = false := by simpa using hos'
       intro d hd
-      have := (by simpa [liftE, hrb, this, hf] using hd :
-        d ∈ rds S.ρ Ey.path ∨ (Ey.fresh = true → ¬Ey.ty = Ty.int → Ey.mode = Mode.dyn) ∧ d ∈ S.A)
-      rcases this with h1 | h1
+      simp only [liftE, hrb, this, hf, ↓reduceIte, Bool.false_or, List.mem_append] at hd
+      rcases hd with h1 | h1
       · exact List.mem_append.mpr (Or.inl h1)
-      · exact List.mem_append.mpr (Or.inr h1.2)
+      · split at h1
+        · cases h1
+        · exact List.mem_append.mpr (Or.inr h1)
   -- (AGORA-937: the lift keeps whether the struct's slot owns its value,
   -- so the field depends on what the lifted struct holds where it did)
   have hosl : (S.liftE y Ey).mode.ownSlot = Ey.mode.ownSlot := by
@@ -2801,7 +2836,7 @@ theorem AbsOK.setE' {Γ0 Γ1 : Ctx} (hab : S.AbsOK Γ1) (hab0 : S.AbsOK Γ0) {x 
     (hfx : E.fixed → E.live = true ∧ E.held = []) :
     S.AbsOK (A2.setE Γ1 x E) := by
   refine hab.setE hrb (fun b hb => ?_) (fun bh hb => ?_) (fun bh hb => ?_) (fun _ _ => hfx)
-    (by rw [hm, ht]; exact hab0.2.2.2.1 x E0 hx)
+    ⟨by rw [hm]; exact (hab0.2.2.2.1 x E0 hx).1, (hab0.2.2.2.1 x E0 hx).2.congr hm ht⟩
   · rw [ht]; exact hab0.2.1 x E0 b hx (hm ▸ hb)
   · obtain ⟨E', hE', hm', _⟩ := hab0.2.2.1 x bh hb
     rw [hx] at hE'; cases hE'; rw [hm]; exact hm'
@@ -2828,7 +2863,8 @@ theorem AbsOK.add {Γ Γ1 : Ctx} (hab0 : S.AbsOK Γ) (hab : S.AbsOK Γ1) {x : Va
   have hbx := hab0.fresh hx
   have hnp := hab0.notRegFresh hx
   refine hab.setE (by rcases hm with hm | hm <;> rw [hm] <;> simp) (fun b hb => ?_) (fun bh hb => ?_)
-    (fun bh hb => ?_) (fun bh hb => ?_) (by rcases hm with hm | hm <;> rw [hm] <;> simp [hnp])
+    (fun bh hb => ?_) (fun bh hb => ?_)
+    ⟨by rcases hm with hm | hm <;> rw [hm] <;> simp [hnp], RSetup.RegOK.of_ne (by rcases hm with hm | hm <;> rw [hm] <;> simp)⟩
   · rcases hm with hm | hm <;> rw [hm] at hb <;> cases hb
   · rw [hbx] at hb; cases hb
   · rw [hbx] at hb; cases hb
@@ -6063,7 +6099,7 @@ theorem nnr_lift (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {C : Ctx} (hC : Reac
     and its regions (`liftE_rootb_dep`), a lifted entry what the callee's
     held, renamed (`subE_liftE_root_ne`). -/
 theorem canon_self_ne (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDep Γa) {v : Var}
-    {E : Entry} (hE : Γa v = some E) (hl : (S.subE (S.liftE v E)).live = true)
+    (hnp : S.isPi v = false) {E : Entry} (hE : Γa v = some E) (hl : (S.subE (S.liftE v E)).live = true)
     (hn : (S.subE (S.liftE v E)).ty ≠ .int ∨ (S.subE (S.liftE v E)).mode = .rootb)
     {d : Dep} (hd : d ∈ (S.subE (S.liftE v E)).vdeps) (hnm : d.kind.isName = false) :
     S.isReg v = false ∧ (d.kind ≠ .own → d.root ≠ S.ρ v) := by
@@ -6087,7 +6123,9 @@ theorem canon_self_ne (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDe
     have hnr : S.isReg v = false := by
       cases hr : S.isReg v
       · rfl
-      · exact absurd ((hab.2.2.2.1 v E hE).2 (hreg.mpr hr)) hn0
+      · rcases (hab.2.2.2.1 v E hE).2 (hreg.mpr hr) with ⟨hi, _⟩ | ⟨hp, _⟩
+        · exact absurd hi hn0
+        · rw [hnp] at hp; cases hp
     exact ⟨hnr, fun hk => S.subE_liftE_root_ne h hrb (fun d hd hnm => hsd v E hE hl0 (Or.inl hn0) d hd hnm) hd hnm hk⟩
 
 /-- AGORA-1159: **a lifted context depends on no binding of its own**
@@ -6095,13 +6133,13 @@ theorem canon_self_ne (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDe
 theorem canon_noSelfDep_of (h : S.OK) {Γa Δa : Ctx} (hab : S.AbsOK Δa) (hsd : NoSelfDep Δa)
     (hΦ : NoSelfDep (S.canon Γa)) : NoSelfDep (S.canon Δa) := by
   intro y E' hy hl hn d hd hnm
-  rcases canon_cases_sub h Δa y with ⟨v, rfl, _, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨hyo, hc⟩
+  rcases canon_cases_sub h Δa y with ⟨v, rfl, hnp, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨hyo, hc⟩
   · rw [hc] at hy
     cases hE : Δa v with
     | none => rw [hE] at hy; cases hy
     | some E =>
       rw [hE] at hy; simp only [Option.map_some, Option.some.injEq, Function.comp] at hy; subst hy
-      exact (canon_self_ne h hab hsd hE hl hn hd hnm).2
+      exact (canon_self_ne h hab hsd hnp hE hl hn hd hnm).2
   · rw [hc] at hy; cases hy
   · rw [hc] at hy
     exact hΦ y E' (by rw [canon_frame _ hyo]; exact hy) hl hn d hd hnm
@@ -6216,13 +6254,13 @@ theorem FrameSup.callT {P : Prog} {Γ Γ' : Ctx} {F : List Var} {f : Nat} {args 
 theorem canon_newNoReach_of (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDep Γa) {Γ : Ctx}
     (hfr : S.FrameSup Γ) : NewNoReach Γ (S.canon Γa) := by
   intro y E' hy hl hn d hd hnm hko
-  rcases canon_cases_sub h Γa y with ⟨v, rfl, _, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨hyo, hc⟩
+  rcases canon_cases_sub h Γa y with ⟨v, rfl, hnp, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨hyo, hc⟩
   · rw [hc] at hy
     cases hE : Γa v with
     | none => rw [hE] at hy; cases hy
     | some E =>
       rw [hE] at hy; simp only [Option.map_some, Option.some.injEq, Function.comp] at hy; subst hy
-      obtain ⟨hnr, hne⟩ := canon_self_ne h hab hsd hE hl hn hd hnm
+      obtain ⟨hnr, hne⟩ := canon_self_ne h hab hsd hnp hE hl hn hd hnm
       exact Or.inr (noReachX_canon h hab hnr (by
         by_cases hk : d.kind = .own
         · exact hko hk
@@ -7156,7 +7194,8 @@ theorem AbsOK.of_same {Γa Δa : Ctx} (hab : S.AbsOK Γa) (hdom : ∀ v, (Γa v)
     (hm : ∀ v E, Δa v = some E → ∃ E0, Γa v = some E0 ∧ E.mode = E0.mode ∧ E.ty = E0.ty ∧
       (E0.fixed → E = E0)) : S.AbsOK Δa := by
   refine ⟨fun v E hv hrb => ?_, fun v E b hv hio => ?_, fun v bh hb => ?_, fun v E hv => by
-    obtain ⟨E0, h0, hm0, ht0, _⟩ := hm v E hv; rw [hm0, ht0]; exact hab.2.2.2.1 v E0 h0, fun v hp => by
+    obtain ⟨E0, h0, hm0, ht0, _⟩ := hm v E hv
+    exact ⟨by rw [hm0]; exact (hab.2.2.2.1 v E0 h0).1, (hab.2.2.2.1 v E0 h0).2.congr hm0 ht0⟩, fun v hp => by
     obtain ⟨E0, h0, hm0⟩ := hab.2.2.2.2.1 v hp
     have hd := hdom v; rw [h0] at hd
     cases hΔ : Δa v with
@@ -7704,7 +7743,7 @@ theorem dtorSafe_region (h : S.OK) (hab : S.AbsOK Γa) {u r : Var} (hu : S.isPi 
     the root's elements (the call's entry kill); and the root is a live owned
     `Vec` of the frame, lent to no one. -/
 def ThruReady (S : RSetup) : Prop :=
-  S.Rf = [] ∧ ∀ u, S.isPi u = true →
+  S.Rf = [] ∧ S.T = [] ∧ ∀ u, S.isPi u = true →
     (∀ e ∈ S.σ u, e.kind = .view ∨ e.kind = .self) ∧
     ∀ e ∈ S.σ u, (∀ u', S.isPi u' = true → u' ≠ u → ∀ e' ∈ S.σ u', e'.root ≠ e.root) ∧
       (∀ w, ∀ d ∈ (S.pe w).vdeps, d.root = e.root → d.kind = .view ∨ d.kind = .self ∨ d.kind.isName = true) ∧
@@ -7729,7 +7768,7 @@ theorem canon_kill_region_all (h : S.OK) (ht : S.ThruReady) {u : Var} (hu : S.is
       A2.killNames (es.map regionKill) (S.canon Γa) = S.canon (kill .dropIn false u Γa)
   | [], hne, _, _, _ => absurd rfl hne
   | e :: es, _, hsub, Γa, hab => by
-    obtain ⟨hσk, hroots⟩ := ht.2 u hu
+    obtain ⟨hσk, hroots⟩ := ht.2.2 u hu
     have he : e ∈ S.σ u := hsub (List.mem_cons_self ..)
     obtain ⟨hoth, hpe, hΦ, _⟩ := hroots e he
     have hkr : S.canon (kill .dropIn false u Γa) = kill .dropIn false e.root (S.canon Γa) :=
@@ -7878,7 +7917,7 @@ theorem editB_ren_facts (h : S.OK) (hTn : S.T = []) (hab : S.AbsOK Γa)
       · exact hk
       · -- (AGORA-1316: the region of a `thru` parameter is of an owning
         -- type; the callee's own regions here are `regionE`, of `.int`)
-        exfalso; rw [(hab1.2.2.2.1 _ Er hEr).2 hr] at hown; cases hown
+        exfalso; rw [hab1.region_int hEr hr hTn] at hown; cases hown
   -- every root's effect is the same where the call places it
   have harge : ∀ d0 ∈ memDeps Ex1.path, S.isPi d0.root = false →
       (argE (S.canon Γa1) (S.ρ d0.root)).ty = (argE Γa1 d0.root).ty ∧
@@ -8062,7 +8101,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
       · exact hk
       · -- (AGORA-1316: the region of a `thru` parameter is of an owning
         -- type; the callee's own regions here are `regionE`, of `.int`)
-        exfalso; rw [(hab1.2.2.2.1 _ Er hEr).2 hr] at hown; cases hown
+        exfalso; rw [hab1.region_int hEr hr ht.2.1] at hown; cases hown
   -- every root's effect is the same where the call places it
   have harge : ∀ d0 ∈ memDeps Ex1.path, S.isPi d0.root = false →
       (argE (S.canon Γa1) (S.ρ d0.root)).ty = (argE Γa1 d0.root).ty ∧
@@ -8104,7 +8143,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
     have hr : Er.mode = .region := (hab1.2.2.2.1 d0.root Er hEr).1.mpr (by
       rw [hab1.2.2.2.2.2 d0.root] at hp0; simp at hp0; exact hp0.1)
     have hae : argE Γa1 d0.root = Er := by unfold argE; rw [hEr]; rfl
-    have hrv : Er.rvec = true := by simp [Entry.rvec, hr]
+    have hrv : Er.rvec = true := by simp [Entry.rvec, hr, hab1.region_int hEr hr ht.2.1]
     have hk := hreg hr
     rw [hae, hrv]
     rw [hrv] at hk
@@ -8141,7 +8180,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
         OwnFree e.root Er := by
     intro d0 hd0 hp0 e he
     obtain ⟨hki, _, _, _, _⟩ := hreg_in d0 hd0 hp0
-    obtain ⟨hσk, hroots⟩ := ht.2 d0.root hp0
+    obtain ⟨hσk, hroots⟩ := ht.2.2 d0.root hp0
     obtain ⟨_, _, _, _, _, Er, hEr, hErl, hErm, hErv, hErof⟩ := hroots e he
     have hck : comp e.kind d0.kind.coarse = .inner := by
       rw [hki]; rcases hσk e he with h' | h' <;> rw [h'] <;> rfl
@@ -8189,7 +8228,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
         · exact HeldOK.canon h (allowed_canDo_false hab1 hEr (hown hr).2) hho
     · -- what a region stands for: a live owned `Vec` of the frame's, changed inside its elements
       obtain ⟨_, heff, Eu, hEu, _⟩ := hreg_in d0 hd0 hp0
-      obtain ⟨hσk, hroots⟩ := ht.2 d0.root hp0
+      obtain ⟨hσk, hroots⟩ := ht.2.2 d0.root hp0
       obtain ⟨hoth, hpe, _, hΦd, hFc, _⟩ := hroots e he
       have hout := (S.σ_frame h he).1
       obtain ⟨hck, Er, hcan, hae, hErl, hErm, heffE, hErof⟩ := himg d0 hd0 hp0 e he
@@ -8460,7 +8499,7 @@ theorem liftE_hold_weaker {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) (hdb :
     (hos : E.mode.ownSlot = true)
     {D D' : List Dep} (hD : D' ⊆ rds S.ρ D ++ S.A) : EntryWeaker ((S.liftE v E).hold D') (S.liftE v (E.hold D)) := by
   have hl : ∀ E0 : Entry, E0.mode ≠ .rootb → S.liftE v E0 = ⟨E0.ty, liftMode E0.mode, E0.live,
-      rds S.ρ E0.path ++ (if E0.mode.ownSlot || (E0.fresh && E0.ty != .int && E0.mode != .dyn) then [] else S.A),
+      rds S.ρ E0.path ++ (if E0.mode.ownSlot || (E0.fresh && E0.ty != .int && E0.mode != .dyn && E0.mode != .region) then [] else S.A),
       rds S.ρ E0.held ++ ownHeld E0.mode.ownSlot E0.ty (S.heldA E0), E0.dtor, E0.dbind, E0.fresh,
       E0.heldFresh⟩ := fun E0 h0 => by
     simp only [RSetup.liftE, h0, ↓reduceIte]
@@ -9579,7 +9618,7 @@ theorem liftE_moveAll (h : S.OK) (v y x : Var) (E : Entry) :
     · exact (hpe _ (by unfold Entry.vdeps; exact List.subset_append_right _ _)).symm
   · simp only [liftE, Entry.moveAll, hrb, ↓reduceIte, rootTo_append, rds_rootTo h]
     congr 2
-    · by_cases hc : (m.ownSlot || fr && t != Ty.int && m != Mode.dyn) = true
+    · by_cases hc : (m.ownSlot || fr && t != Ty.int && m != Mode.dyn && m != Mode.region) = true
       · simp only [hc, ↓reduceIte]; rfl
       · simp only [hc, ↓reduceIte, Bool.false_eq_true]; exact (rootTo_A h y _ (List.Subset.refl _)).symm
     · exact (rootTo_A h y _ (fun d hd => S.heldA_sub _ (ownHeld_sub _ _ _ hd))).symm
@@ -9790,8 +9829,9 @@ theorem SelfView.ren (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y z : Var} {Ey 
     intro d hd
     simp only [subE, liftE, hrb, ↓reduceIte, hm, hf, ht, Mode.ownSlot] at hd
     have hbd : (Mode.bor != Mode.dyn) = true := rfl
+    have hbr : (Mode.bor != Mode.region) = true := rfl
     simp only [Bool.false_or, Bool.true_and, ne_eq, reduceCtorEq, not_false_eq_true, bne_iff_ne,
-      ↓reduceIte, List.append_nil, rds, List.flatMap_map, hbd, Bool.and_true] at hd
+      ↓reduceIte, List.append_nil, rds, List.flatMap_map, hbd, hbr, Bool.and_true] at hd
     obtain ⟨d0, hd0, he⟩ := List.mem_flatMap.mp hd
     rw [hsub d0 hd0, List.mem_singleton] at he
     exact ⟨d0, hd0, he⟩
@@ -10140,18 +10180,18 @@ theorem canon_arcTo_weaker (h : S.OK) {v y x : Var} (hpy : S.isPi y = false) (hp
     have : S.heldA (E.arcTo y x) = S.heldA E := by rw [e1]; unfold heldA; simp
     rw [this]; exact List.Subset.refl _
   have hp1 : (S.subE (S.liftE v (E.arcTo y x))).path = (rds S.ρ (E.path.map (Dep.arcTo y x)) ++
-      (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A)).flatMap S.subD := by
+      (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A)).flatMap S.subD := by
     rw [subE_path, liftE_of_ne v hrb1, e1]
   have hh1 : (S.subE (S.liftE v (E.arcTo y x))).held = (rds S.ρ (E.held.map (Dep.arcTo y x)) ++
       ownHeld E.mode.ownSlot E.ty (S.heldA (E.arcTo y x))).flatMap S.subD := by
     rw [subE_held, liftE_of_ne v hrb1]; simp [e1]
-  have hX : (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A) ⊆ S.A := by
+  have hX : (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A) ⊆ S.A := by
     split
     · exact List.nil_subset _
     · exact List.Subset.refl _
   have hY : ownHeld E.mode.ownSlot E.ty (S.heldA E) ⊆ S.A := fun d hd => S.heldA_sub _ (ownHeld_sub _ _ _ hd)
   have hp0 : ((S.subE (S.liftE v E)).arcTo (S.ρ y) (S.ρ x)).path = (rds S.ρ (E.path.map (Dep.arcTo y x)) ++
-      (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A)).flatMap S.subD := by
+      (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A)).flatMap S.subD := by
     rw [Entry.arcTo_path, subE_path, liftE_of_ne v hrb]; exact flatMap_subD_arcTo h hpy hpx _ hX
   have hh0 : ((S.subE (S.liftE v E)).arcTo (S.ρ y) (S.ρ x)).held = (rds S.ρ (E.held.map (Dep.arcTo y x)) ++
       ownHeld E.mode.ownSlot E.ty (S.heldA E)).flatMap S.subD := by
@@ -10262,7 +10302,7 @@ theorem AbsOK.arcPre (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y x : Var} {Ey 
     exact ⟨by simpa using hl, by rw [Entry.arcTo_held, hh]; rfl⟩
   · obtain ⟨E0, h0, ⟨rfl, _⟩ | ⟨rfl, _⟩⟩ := hget hv
     · exact hab.2.2.2.1 v E0 h0
-    · simpa using hab.2.2.2.1 v E0 h0
+    · exact ⟨by simpa using (hab.2.2.2.1 v E0 h0).1, (hab.2.2.2.1 v E0 h0).2.congr (by simp) (by simp)⟩
   · obtain ⟨E0, h0, hm⟩ := hab.2.2.2.2.1 v hp
     have hvy : v ≠ y := fun e => by rw [e] at hp; rw [hyr] at hp; cases hp
     exact ⟨E0.arcTo y x, by unfold A2.arcPre; rw [if_neg hvy, h0]; rfl, by simpa using hm⟩
@@ -11659,16 +11699,18 @@ theorem StmtT.ren (h : S.OK) (hTn : S.T = []) {P : Prog} (hP : ProgOK P) {Γa : 
         rw [this]; exact List.Subset.refl _
     have hf : S.liftE x { E with mode := Ex.mode } =
         ⟨E.ty, liftMode Ex.mode, E.live,
-         rds S.ρ E.path ++ (if Ex.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
+         rds S.ρ E.path ++ (if Ex.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A),
          rds S.ρ E.held ++ ownHeld Ex.mode.ownSlot E.ty (S.heldA { E with mode := Ex.mode }), E.dtor, E.dbind,
          E.fresh, E.heldFresh⟩ := by
       -- (the assigned and the given value have the same mode, so the same AGORA-1197 test)
       have hdd : (Ex.mode != .dyn) = (E.mode != .dyn) := by
         rcases hmodes with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] <;> rfl
-      simp only [liftE, hrbx, ↓reduceIte]; rw [hdd]
+      have hdr : (Ex.mode != .region) = (E.mode != .region) := by
+        rcases hmodes with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] <;> rfl
+      simp only [liftE, hrbx, ↓reduceIte]; rw [hdd, hdr]
     have hf' : S.liftE x E =
         ⟨E.ty, liftMode E.mode, E.live,
-         rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
+         rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn && E.mode != .region) then [] else S.A),
          rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩ := by
       simp only [liftE, hrbE, ↓reduceIte]
     rw [hf, hmx']
@@ -12145,15 +12187,19 @@ theorem OK.ghostify {S : RSetup} (h : S.OK) {R' : List Var} (hR : ∀ r ∈ R', 
   T_R := fun r hr hr' => h.T_R r hr (hR r hr')
   T_Fc := h.T_Fc
   T_N := h.T_N
+  pe_T := h.pe_T
   T_ent := h.T_ent
   σ_T := fun _ _ hd => by cases hd
   σ_T_inj := fun _ _ _ hv => by cases hv
 
 /-- ... and a context fit for `S`'s lift is fit for the ghost one's: no index
     is then a region's to substitute (`isPi` empty, `ghost`). -/
-theorem AbsOK.ghostify {S : RSetup} {Γa : Ctx} (hab : S.AbsOK Γa) (R' : List Var) :
+theorem AbsOK.ghostify {S : RSetup} {Γa : Ctx} (hab : S.AbsOK Γa) (hTn : S.T = []) (R' : List Var) :
     (S.ghostify R').AbsOK Γa :=
-  ⟨hab.1, hab.2.1, hab.2.2.1, hab.2.2.2.1, hab.2.2.2.2.1, fun v => by simp⟩
+  ⟨hab.1, hab.2.1, hab.2.2.1, fun v E hE => ⟨(hab.2.2.2.1 v E hE).1, fun hr => by
+    rcases (hab.2.2.2.1 v E hE).2 hr with ⟨hi, _⟩ | ⟨_, r, _, hrT, _⟩
+    · exact Or.inl ⟨hi, fun d hd => by cases hd⟩
+    · rw [hTn] at hrT; cases hrT⟩, hab.2.2.2.2.1, fun v => by simp⟩
 
 /-- **The renaming lemma applies to a ghost setting**: a callee statement
     typed in its own contexts is typed where a ghost setting places it, with
@@ -12169,7 +12215,7 @@ theorem StmtT.ren_ghost {S : RSetup} (h : S.OK) (hTn : S.T = []) {R' : List Var}
     (hvs : ∀ v ∈ s.vars, S.isReg v = false) :
     StmtT P ((S.ghostify R').liftX ξ) ((S.ghostify R').canon Γa) S.Fc (s.rename S.ρ)
       ((S.ghostify R').canon Δa) ∧ (S.ghostify R').AbsOK Δa :=
-  StmtT.ren (h.ghostify hR hpe) hTn hP hd hs (hab.ghostify R') hw hn hfo hsd (fun ht => Or.inl (hT ht)) hvs
+  StmtT.ren (h.ghostify hR hpe) hTn hP hd hs (hab.ghostify hTn R') hw hn hfo hsd (fun ht => Or.inl (hT ht)) hvs
 
 end RSetup
 

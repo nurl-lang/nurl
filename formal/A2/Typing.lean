@@ -102,11 +102,16 @@ def Entry.vdeps (E : Entry) : List Dep := (if E.mode.ownSlot then [] else E.path
 /-- AGORA-937: a root whose memory is one node, so what is reached `.inner`
     lies strictly inside its elements (`Edit.inEff`): a `Vec`, or a region,
     whose memory is the nodes its argument views (`RegionNode`, a `DataAt`
-    node). -/
-def Entry.rvec (E : Entry) : Bool := E.ty.isVec || E.mode == .region
+    node). A region that stands for one root of its own type (AGORA-1316,
+    `thru`, not of `.int`) is as that root. -/
+def Entry.rvec (E : Entry) : Bool := E.ty.isVec || (E.mode == .region && E.ty == .int)
 
 theorem Entry.rvec_of_ne {E : Entry} (h : E.mode ≠ .region) : E.rvec = E.ty.isVec := by
   unfold Entry.rvec; cases hm : E.mode <;> simp_all
+
+/-- ... and so is one not of `.int`. -/
+theorem Entry.rvec_of_nint {E : Entry} (h : E.ty ≠ .int) : E.rvec = E.ty.isVec := by
+  unfold Entry.rvec; simp [h]
 
 /-- A2-drop.2: the binding `letd` makes. It is armed, and remembered as
     `letd`'s, when its type holds views: its destructor reads them. (A

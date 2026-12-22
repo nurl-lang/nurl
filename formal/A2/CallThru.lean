@@ -31,15 +31,26 @@ noncomputable def thruσ (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (
     [⟨args.getD (v - fn.nvars) 0, .self⟩]
   else (callS Γ F fn args base x kv).σ v
 
+/-- A borrowed parameter's view of its argument (`callPe`); a `thru`
+    parameter is no borrowed parameter in the callee (`sigCtxT`: a borrow of
+    its region), and is given the view of nothing. -/
+def thruPe (Γ : Ctx) (fn : Fn) (args : List Var) (v : Var) : Entry :=
+  if fn.thruOn.contains v then ⟨.int, .rootb, true, [], [], false, false, false, false⟩
+  else callPe Γ fn.params args v
+
 /-- The setting of a call to a callee with `thru` parameters. -/
 noncomputable def callST (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (base : Nat) (x : Var)
     (kv : KeptV := none) : RSetup :=
-  { callS Γ F fn args base x kv with σ := thruσ Γ F fn args base x kv, T := thruArgsL fn args }
+  { callS Γ F fn args base x kv with
+    σ := thruσ Γ F fn args base x kv
+    T := thruArgsL fn args
+    pe := thruPe Γ fn args }
 
 /-- Without `thru` parameters it is the plain call's setting. -/
 theorem callST_nil (ht : fn.thruOn = []) : callST Γ F fn args base x kv = callS Γ F fn args base x kv := by
   have hT : thruArgsL fn args = [] := by simp [thruArgsL, ht]
-  unfold callST thruσ; simp only [ht, hT, List.contains_nil, Bool.false_eq_true, and_false, ↓reduceIte]
+  have hpe : thruPe Γ fn args = callPe Γ fn.params args := by funext v; simp [thruPe, ht]
+  unfold callST thruσ; simp only [ht, hT, hpe, List.contains_nil, Bool.false_eq_true, and_false, ↓reduceIte]
   rfl
 
 theorem mem_thruσ {v : Var} {d : Dep} (hd : d ∈ thruσ Γ F fn args base x kv v) :
@@ -65,6 +76,16 @@ theorem allKinds_append_left {rs ts : List Var} {d : Dep} (h : d ∈ allKinds rs
 
 theorem allKinds_append_right {rs ts : List Var} {d : Dep} (h : d ∈ allKinds ts) : d ∈ allKinds (rs ++ ts) := by
   unfold allKinds at h ⊢; rw [List.flatMap_append]; exact List.mem_append_right _ h
+
+theorem callST_pe (v : Var) : (callST Γ F fn args base x kv).pe v = thruPe Γ fn args v := rfl
+
+theorem thruPe_thru {v : Var} (hc : fn.thruOn.contains v = true) :
+    thruPe Γ fn args v = ⟨.int, .rootb, true, [], [], false, false, false, false⟩ := by
+  unfold thruPe; rw [if_pos hc]
+
+theorem thruPe_not {v : Var} (hc : fn.thruOn.contains v = false) :
+    thruPe Γ fn args v = callPe Γ fn.params args v := by
+  unfold thruPe; rw [if_neg (by rw [hc]; simp)]
 
 namespace CallH
 
@@ -122,6 +143,44 @@ theorem thruσ_T (h : CallH P Γ F x fn args base kv) {v : Var} {d : Dep}
     rw [if_pos hc]
   · exact absurd (RSetup.mem_allKinds (h.callS_σ_sub v hd)) (fun hr => h.thru_notR hT hr)
 
+/-- What a borrowed parameter that is no `thru` parameter sees of its
+    argument reaches no `thru` argument: it is another binding (`ThruArgsOK`),
+    and depends on none (`thru_free`). -/
+theorem pe_notT (h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.contains v = false) {d : Dep}
+    (hd : d ∈ (callPe Γ fn.params args v).vdeps) : d.root ∉ thruArgsL fn args := fun hT => by
+  obtain ⟨p, hp, hpe⟩ := List.mem_map.mp hT
+  unfold callPe at hd
+  split at hd
+  · rename_i t hv
+    have hvl : v < fn.params.length := (List.getElem?_eq_some_iff.mp hv).1
+    obtain ⟨Eb, hEb, hae⟩ := h.toCallA.argE_eq hvl
+    obtain ⟨_, h1, hl, _⟩ := h.arg v hvl
+    rw [hEb] at h1; cases h1
+    rw [hae] at hd
+    have hfree := h.thru_free hT
+    split at hd
+    · simp [Entry.vdeps, Mode.ownSlot] at hd
+    · simp only [Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.mem_append] at hd
+      rcases hd with hd | hd
+      · obtain ⟨d1, hd1, rfl⟩ := List.mem_map.mp (typedDeps_sub _ _ hd)
+        rw [Dep.coarse_root] at hpe
+        rcases roots_derive (List.mem_map_of_mem (f := Dep.root) hd1) with ⟨_, hb⟩ | ⟨ho, hr⟩
+        · -- the argument itself: another than the `thru` one
+          obtain ⟨_, _, _, _, _, _, _, _, hne⟩ := h.thruArgs p hp
+          have hvp : v ≠ p := fun e => by subst e; simp [List.contains_eq_mem, hp] at hc
+          exact hne v (by rw [h.len]; exact hvl) hvp (hb.symm.trans hpe.symm)
+        · refine hfree _ Eb hEb hl ?_
+          have h1 : d1.root ∈ roots Eb.vdeps := by
+            unfold Entry.vdeps; rw [ho]
+            simp only [Bool.false_eq_true, ↓reduceIte, roots, List.map_append, List.mem_append]
+            exact Or.inl hr
+          simpa using h1
+      · obtain ⟨d1, hd1, rfl⟩ := List.mem_map.mp (typedDeps_sub _ _ hd)
+        rw [Dep.coarse_root] at hpe
+        have h1 : d1.root ∈ roots Eb.vdeps := held_vdeps (List.mem_map_of_mem hd1)
+        exact hfree _ Eb hEb hl (by simpa using h1)
+  · simp [Entry.vdeps, Mode.ownSlot] at hd
+
 /-- **The setting of a call with `thru` arguments is a setting.** -/
 theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x kv).OK :=
   { h.sOK with
@@ -150,8 +209,13 @@ theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x 
       · obtain ⟨hout, Ea, hEa, hro, _⟩ := h.thru_facts hr
         exact h.frame_root hEa hro hout
     N_mut := fun d hd hb => by
-      obtain ⟨h1, h2, h3⟩ := h.sOK.N_mut d hd hb
-      refine ⟨h1, fun hm => ?_, h3⟩
+      obtain ⟨h1, h2, h3a, h3b, h3c⟩ := h.sOK.N_mut d hd hb
+      refine ⟨h1, fun hm => ?_, h3a, fun v d' hd' => ?_, h3c⟩
+      case refine_2 =>
+        rw [callST_pe] at hd'
+        cases hc : fn.thruOn.contains v
+        · rw [thruPe_not hc] at hd'; exact h3b v d' hd'
+        · rw [thruPe_thru hc] at hd'; simp [Entry.vdeps, Mode.ownSlot] at hd'
       rcases List.mem_append.mp hm with hm | hm
       · exact h2 (List.mem_append_left _ hm)
       · -- (a name an argument holds is of no `thru` argument: `ThruArgsOK`)
@@ -178,6 +242,34 @@ theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x 
       by_cases he : w - fn.nvars = v - fn.nvars
       · exact (Nat.sub_add_cancel hv1).symm.trans (by rw [← he]; exact Nat.sub_add_cancel hw1)
       · exact absurd (hrw.symm.trans hrv) (hne _ hwl he)
+    pe_rb := fun v => by
+      rw [callST_pe]; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc]; exact h.sOK.pe_rb v
+      · rw [thruPe_thru hc]
+    pe_out := fun v d hd hn => by
+      rw [callST_pe] at hd; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd; exact h.sOK.pe_out v d hd hn
+      · rw [thruPe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
+    pe_dtor := fun v => by
+      rw [callST_pe]; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc]; exact h.sOK.pe_dtor v
+      · rw [thruPe_thru hc]
+    pe_dbind := fun v => by
+      rw [callST_pe]; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc]; exact h.sOK.pe_dbind v
+      · rw [thruPe_thru hc]
+    pe_held := fun v d hd => by
+      rw [callST_pe] at hd ⊢; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd ⊢; exact h.sOK.pe_held v d hd
+      · rw [thruPe_thru hc] at hd; cases hd
+    pe_names := fun v d hd hn => by
+      rw [callST_pe] at hd ⊢; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd ⊢; exact h.sOK.pe_names v d hd hn
+      · rw [thruPe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
+    pe_T := fun v d hd hT => by
+      rw [callST_pe] at hd; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd; exact h.pe_notT hc hd hT
+      · rw [thruPe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
     T_ent := fun r hr => by sorry /- S3: callST's changed roots in the frame -/ }
 
 end CallH
