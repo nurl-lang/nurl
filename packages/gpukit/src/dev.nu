@@ -442,6 +442,57 @@ unsafe @ gk_upload_batch GpuKit kit ( Vec GkBuf ) dsts ( Vec ( Slice u ) ) srcs 
     ^ ok
 }
 
+// ── transfers beside the kernels ──────────────────────────────────────
+//
+// Copies between device buffers and page-locked host memory (gpu.nu:
+// GpuPinned) that run while kernels do, uploads and downloads at once — a
+// second level of storage under a device cache. `gk_xfer` starts them and
+// holds the buffers and the memory until they are done; `gk_xfer_wait`
+// waits. A kernel that reads what an upload brings, or writes what a
+// download takes, is launched after the wait.
+: GkPinCopy { GkBuf buf GpuPinned host i off }
+
+: GkXfer { GpuXfer x ( Vec GkPinCopy ) held }
+
+// (the copies are over before the buffers they use can go back to the pool)
+% Drop GkXfer { @ drop GkXfer x → v { : b _w ( gpu_xfer_wait . x x ) } }
+
+// `bytes` of page-locked memory (gpu_pinned_ok F: there is none).
+@ gk_pinned GpuKit kit i bytes → GpuPinned {
+    ? | ! ( _gk_ok kit ) ( _gk_census kit ) { ^ ( gpu_pinned_none ) } {}
+    ^ ( gpu_pinned ( gk_gpu kit ) bytes )
+}
+
+// Start copying: ups[k].host's bytes from `off` into all of ups[k].buf, and
+// all of dns[k].buf into dns[k].host from `off`. gk_xfer_wait answers F, and
+// nothing was copied, when a copy does not fit both its sides.
+unsafe @ gk_xfer GpuKit kit sink ( Vec GkPinCopy ) ups sink ( Vec GkPinCopy ) dns → GkXfer {
+    : ( Vec GpuPinCopy ) gu ( __gk_pin_copies kit ups )
+    : ( Vec GpuPinCopy ) gd ( __gk_pin_copies kit dns )
+    : GpuXfer x ( gpu_xfer ( gk_gpu kit ) gu gd )
+    ( vec_append [GkPinCopy] ups dns )
+    ^ @ GkXfer { x ups }
+}
+
+unsafe @ __gk_pin_copies GpuKit kit ( Vec GkPinCopy ) cs → ( Vec GpuPinCopy ) {
+    : ~ ( Vec GpuPinCopy ) q ( vec_new [GpuPinCopy] )
+    : ~ i k 0
+    ~ < k ( vec_len [GkPinCopy] cs ) {
+        ?? ( vec_get [GkPinCopy] cs k ) {
+            T c → {
+                // (a none buffer stays one: gpu_xfer refuses it)
+                : GpuBuffer d ( gpu_buffer_view ( _gk_buf_gpu . c buf kit ) . . c buf dptr ( _gk_p2 . . c buf n ( _gk_esz . . c buf dtype ) ) )
+                ( vec_push [GpuPinCopy] q @ GpuPinCopy { d ( gpu_pinned_share . c host ) . c off } )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ q
+}
+
+@ gk_xfer_wait GkXfer x → b { ^ ( gpu_xfer_wait . x x ) }
+
 // (`src` holds the buffer's bytes: checked by the caller above.)
 unsafe @ __gk_upload_view GpuKit kit GkBuf b ( Slice u ) src → b {
     ^ == ( gpu_upload ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * . b n ( _gk_esz . b dtype ) ) ( slice_data [u] src ) ) 0

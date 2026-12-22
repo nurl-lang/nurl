@@ -2839,6 +2839,7 @@ long long nurl_path_type_follow(const char *path) {
  * helpers below answer the question rather than exporting S_IFMT. */
 #define NURL_STAT_SLOTS 16
 
+#ifndef _WIN32
 static void nurl__stat_fill(const struct stat *st, long long *out) {
     int i;
     for (i = 0; i < NURL_STAT_SLOTS; i++) out[i] = 0;
@@ -2851,12 +2852,10 @@ static void nurl__stat_fill(const struct stat *st, long long *out) {
     out[7]  = (long long)st->st_ino;
     out[8]  = (long long)st->st_dev;
     out[9]  = (long long)st->st_rdev;
-    out[12] = (long long)st->st_atime;
-    out[14] = (long long)st->st_ctime;
-#if !defined(_WIN32)
     out[10] = (long long)st->st_blocks;
     out[11] = (long long)st->st_blksize;
-#endif
+    out[12] = (long long)st->st_atime;
+    out[14] = (long long)st->st_ctime;
 #if defined(__linux__) || defined(__unix__)
 #  if defined(st_mtime) || defined(__USE_XOPEN2K8) || defined(_BSD_SOURCE) || defined(__linux__)
     out[3]  = (long long)st->st_mtim.tv_nsec;
@@ -2870,35 +2869,116 @@ static void nurl__stat_fill(const struct stat *st, long long *out) {
 #endif
 }
 
+#else
+static int nurl__fs_windows_error(DWORD error);
+
+/* A FILETIME (100 ns since 1601) as seconds and nanoseconds since 1970. */
+static void nurl__stat_time(FILETIME t, long long *s, long long *ns) {
+    const unsigned long long epoch = 116444736000000000ULL;
+    unsigned long long v = ((unsigned long long)t.dwHighDateTime << 32) | t.dwLowDateTime;
+    *s = v >= epoch ? (long long)((v - epoch) / 10000000) : 0;
+    *ns = v >= epoch ? (long long)((v - epoch) % 10000000) * 100 : 0;
+}
+
+/* Windows: every field from ONE open handle, so the record is of one file
+ * whatever its path names a moment before or after. The C runtime's own
+ * stat is not asked: its plain struct has 32 bits of the size, it knows no
+ * file index (st_ino 0) and calls the drive number st_dev — `ino` and `dev`
+ * are the file's index and its volume here, which tell one file from
+ * another. `ctime` is the creation time, as in the C runtime. `path`, when
+ * there is one, tells a program by its extension (the execute bits). On a
+ * failure -1 with errno, and `out` is as it was. */
+static int nurl__stat_handle(HANDLE h, const char *path, long long *out) {
+    BY_HANDLE_FILE_INFORMATION f;
+    long long mode;
+    int i;
+    SetLastError(NO_ERROR);
+    DWORD type = GetFileType(h) & ~(DWORD)FILE_TYPE_REMOTE;
+    if (type == FILE_TYPE_CHAR || type == FILE_TYPE_PIPE) {
+        DWORD waiting = 0;
+        if (type == FILE_TYPE_PIPE && !PeekNamedPipe(h, NULL, 0, NULL, &waiting, NULL)) waiting = 0;
+        for (i = 0; i < NURL_STAT_SLOTS; i++) out[i] = 0;
+        out[0] = type == FILE_TYPE_CHAR ? _S_IFCHR : _S_IFIFO;
+        out[1] = (long long)waiting;
+        out[6] = 1;
+        return 0;
+    }
+    if (type != FILE_TYPE_DISK) {
+        DWORD e = GetLastError();
+        if (e == NO_ERROR || e == ERROR_INVALID_HANDLE) { errno = EBADF; return -1; }
+        return nurl__fs_windows_error(e);
+    }
+    if (!GetFileInformationByHandle(h, &f)) return nurl__fs_windows_error(GetLastError());
+    mode = (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? _S_IFDIR | _S_IEXEC : _S_IFREG;
+    mode |= (f.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? _S_IREAD : _S_IREAD | _S_IWRITE;
+    if (path) {
+        size_t n = strlen(path);
+        const char *x = n > 4 ? path + n - 4 : "";
+        if (!_stricmp(x, ".exe") || !_stricmp(x, ".com") || !_stricmp(x, ".bat") || !_stricmp(x, ".cmd"))
+            mode |= _S_IEXEC;
+    }
+    mode |= (mode & 0700) >> 3 | (mode & 0700) >> 6;
+    for (i = 0; i < NURL_STAT_SLOTS; i++) out[i] = 0;
+    out[0] = mode;
+    out[1] = (long long)(((unsigned long long)f.nFileSizeHigh << 32) | f.nFileSizeLow);
+    nurl__stat_time(f.ftLastWriteTime, &out[2], &out[3]);
+    out[6] = (long long)f.nNumberOfLinks;
+    out[7] = (long long)(((unsigned long long)f.nFileIndexHigh << 32) | f.nFileIndexLow);
+    out[8] = (long long)f.dwVolumeSerialNumber;
+    nurl__stat_time(f.ftLastAccessTime, &out[12], &out[13]);
+    nurl__stat_time(f.ftCreationTime, &out[14], &out[15]);
+    return 0;
+}
+
+static int nurl__stat_named(const char *path, long long *out) {
+    int r;
+    HANDLE h = CreateFileA(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return nurl__fs_windows_error(GetLastError());
+    r = nurl__stat_handle(h, path, out);
+    CloseHandle(h);
+    return r;
+}
+#endif
+
 long long nurl_stat_into(const char *path, long long *out) {
-    struct stat st;
     if (!path || !out) return -1;
+#ifdef _WIN32
+    return nurl__stat_named(path, out);
+#else
+    struct stat st;
     if (stat(path, &st) != 0) return -1;
     nurl__stat_fill(&st, out);
     return 0;
+#endif
 }
 
 /* The link itself, never what it points at. On Windows there is no
  * lstat(2) and this is stat(2) — the same degradation nurl_path_type
  * already documents. */
 long long nurl_lstat_into(const char *path, long long *out) {
-    struct stat st;
     if (!path || !out) return -1;
 #ifdef _WIN32
-    if (stat(path, &st) != 0) return -1;
+    return nurl__stat_named(path, out);
 #else
+    struct stat st;
     if (lstat(path, &st) != 0) return -1;
-#endif
     nurl__stat_fill(&st, out);
     return 0;
+#endif
 }
 
 long long nurl_fstat_into(long long fd, long long *out) {
-    struct stat st;
     if (!out) return -1;
+#ifdef _WIN32
+    return nurl__stat_handle((HANDLE)_get_osfhandle((int)fd), NULL, out);
+#else
+    struct stat st;
     if (fstat((int)fd, &st) != 0) return -1;
     nurl__stat_fill(&st, out);
     return 0;
+#endif
 }
 
 /* Classify a raw st_mode. The S_IF* constants are not values NURL can
@@ -3373,12 +3453,224 @@ long long nurl_host_os(void) {
 #endif
 }
 
-/* The host's physical memory in bytes: which 0 is what is available now
- * (Linux MemAvailable; Windows ullAvailPhys; the free + inactive (+
+#if defined(__linux__) && !(defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+/* A small file read whole (cut at n - 1 bytes) into buf, ended with a NUL;
+ * its length, -1 when it cannot be opened. open/read only: every Linux
+ * runtime this file is linked into supplies them. */
+static long long nurl__read_small(const char *path, char *buf, size_t n) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    size_t got = 0;
+    while (got < n - 1) {
+        long long r = (long long)read(fd, buf + got, n - 1 - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
+    buf[got] = 0;
+    return (long long)got;
+}
+
+/* The decimal at p past blanks; -1 when there is none ("max") or it does
+ * not fit ("no limit" in cgroup v1 is close to 2^63). */
+static long long nurl__dec_at(const char *p) {
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p < '0' || *p > '9') return -1;
+    long long v = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (v > (0x7fffffffffffffffLL - 9) / 10) return -1;
+        v = v * 10 + (*p++ - '0');
+    }
+    return v;
+}
+
+/* The decimal after `key` at the start of a line of buf, -1 without one. */
+static long long nurl__line_dec(const char *buf, const char *key) {
+    size_t kl = strlen(key);
+    for (const char *p = buf; *p; ) {
+        if (strncmp(p, key, kl) == 0) return nurl__dec_at(p + kl);
+        while (*p && *p != '\n') p++;
+        if (*p) p++;
+    }
+    return -1;
+}
+
+/* The path (n bytes long) of the line of /proc/self/cgroup, "<id>:<list>:
+ * <path>", whose comma-separated list has the controller `name`; v2's one
+ * line has an empty list. NULL without such a line. */
+static const char *nurl__cgroup_path(const char *cg, const char *name, size_t *n) {
+    size_t nl = strlen(name);
+    for (const char *p = cg; *p; ) {
+        while (*p && *p != ':' && *p != '\n') p++;
+        int has = 0;
+        while (*p == ':' || *p == ',') {
+            const char *w = ++p;
+            while (*p && *p != ':' && *p != ',' && *p != '\n') p++;
+            if ((size_t)(p - w) == nl && strncmp(w, name, nl) == 0) has = 1;
+            if (*p == ':') { p++; break; }
+        }
+        const char *at = p;
+        while (*p && *p != '\n') p++;
+        if (has) { *n = (size_t)(p - at); return at; }
+        if (*p) p++;
+    }
+    return NULL;
+}
+
+/* Is `name` in the comma-separated `list`? */
+static int nurl__list_has(const char *list, const char *name) {
+    size_t nl = strlen(name);
+    for (const char *p = list; *p; ) {
+        const char *w = p;
+        while (*p && *p != ',') p++;
+        if ((size_t)(p - w) == nl && strncmp(w, name, nl) == 0) return 1;
+        if (*p) p++;
+    }
+    return 0;
+}
+
+/* A field of mountinfo as the path it stands for: a blank, a tab, a newline
+ * and a backslash are written \ooo there. */
+static void nurl__mount_unescape(char *f) {
+    char *o = f;
+    for (char *p = f; *p; ) {
+        if (p[0] == '\\' && p[1] >= '0' && p[1] <= '3' && p[2] >= '0' && p[2] <= '7' && p[3] >= '0' && p[3] <= '7') {
+            *o++ = (char)(((p[1] - '0') << 6) | ((p[2] - '0') << 3) | (p[3] - '0'));
+            p += 4;
+        } else {
+            *o++ = *p++;
+        }
+    }
+    *o = 0;
+}
+
+/* One line of mountinfo, "<id> <parent> <dev> <root> <mount point>
+ * <options> [<tag> …] - <type> <source> <super options>", cut in place:
+ * is it where the memory controller is (v1), or the one hierarchy of v2? */
+static int nurl__cgroup_mount_line(char *p, int v2, char **root, char **mnt) {
+    char *f[6], *type, *opts;
+    for (int i = 0; i < 6; i++) {
+        f[i] = p;
+        if (!(p = strchr(p, ' '))) return 0;
+        *p++ = 0;
+    }
+    while (strncmp(p, "- ", 2) != 0) {
+        if (!(p = strchr(p, ' '))) return 0;
+        p++;
+    }
+    type = p + 2;
+    if (!(p = strchr(type, ' '))) return 0;
+    *p++ = 0;
+    if (!(opts = strchr(p, ' '))) return 0;
+    if (strcmp(type, v2 ? "cgroup2" : "cgroup") != 0) return 0;
+    if (!v2 && !nurl__list_has(opts + 1, "memory")) return 0;
+    nurl__mount_unescape(f[3]);
+    nurl__mount_unescape(f[4]);
+    *root = f[3];
+    *mnt = f[4];
+    return 1;
+}
+
+/* Where to look for the limits on the cgroup `at` (n bytes): its directory
+ * into path (cap bytes), its length returned and the mount point's in *bl.
+ * The mount whose root the cgroup is under, the one that shows the most
+ * groups around it where there are several — or, of a container that sees
+ * its own cgroup as the root whatever /proc/self/cgroup names, the first
+ * mount there is; the usual place where mountinfo names none. */
+static size_t nurl__cgroup_dir(const char *mounts, int v2, const char *at, size_t n,
+                               char *path, size_t cap, size_t *bl) {
+    char line[4096], buf[4096];
+    size_t ll = 0, end = 0, above = 0; /* (`above`: the taken mount's root, when `at` is under it) */
+    int over = 0, found = 0, fd = open(mounts, O_RDONLY);
+    long long got;
+    *bl = 0;
+    while (fd >= 0 && (got = (long long)read(fd, buf, sizeof buf)) > 0) {
+        for (long long i = 0; i < got; i++) {
+            char *root, *mnt;
+            if (buf[i] != '\n') {
+                /* (no cgroup's line is this long: another mount's) */
+                if (ll < sizeof line - 1) line[ll++] = buf[i]; else over = 1;
+                continue;
+            }
+            line[ll] = 0;
+            ll = 0;
+            if (over) { over = 0; continue; }
+            if (!nurl__cgroup_mount_line(line, v2, &root, &mnt)) continue;
+            size_t rl = strlen(root), ml = strlen(mnt);
+            while (rl > 0 && root[rl - 1] == '/') rl--;
+            while (ml > 0 && mnt[ml - 1] == '/') ml--;
+            int under = n >= rl && strncmp(at, root, rl) == 0 && (n == rl || at[rl] == '/');
+            if (!under) rl = 0;
+            if (under ? found && rl >= above : *bl != 0) continue;
+            if (ml == 0 || ml + (n - rl) >= cap) continue;
+            memcpy(path, mnt, ml);
+            memcpy(path + ml, at + rl, n - rl);
+            *bl = ml;
+            end = ml + (n - rl);
+            found = under;
+            above = rl;
+        }
+    }
+    if (fd >= 0) close(fd);
+    if (*bl) return end;
+    const char *base = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
+    *bl = strlen(base);
+    if (*bl + n >= cap) n = 0;
+    memcpy(path, base, *bl);
+    memcpy(path + *bl, at, n);
+    return *bl + n;
+}
+
+/* What the memory limits on this process's cgroup and those around it
+ * leave it: the least, over the levels that have a limit, of the limit
+ * less what is in use, the file cache (which the kernel drops first)
+ * counted as free. -1 when nothing limits it. The walk goes up to the
+ * mount itself and skips what is not there. */
+static long long nurl__cgroup_mem_left(const char *cgroups, const char *mounts) {
+    char cg[4096], path[4400], buf[4096];
+    if (nurl__read_small(cgroups, cg, sizeof cg) < 0) return -1;
+    long long left = -1;
+    for (int v2 = 0; v2 < 2; v2++) {
+        size_t bl = 0, n = 0;
+        const char *at = nurl__cgroup_path(cg, v2 ? "" : "memory", &n);
+        /* (room left for the longest file name below) */
+        size_t end = nurl__cgroup_dir(mounts, v2, at ? at : "", n, path, sizeof path - 64, &bl);
+        for (;;) {
+            while (end > bl && path[end - 1] == '/') end--;
+            const char *lim = v2 ? "/memory.max" : "/memory.limit_in_bytes";
+            const char *cur = v2 ? "/memory.current" : "/memory.usage_in_bytes";
+            memcpy(path + end, lim, strlen(lim) + 1);
+            long long max = nurl__read_small(path, buf, sizeof buf) > 0 ? nurl__dec_at(buf) : -1;
+            if (max >= 0) {
+                memcpy(path + end, cur, strlen(cur) + 1);
+                long long used = nurl__read_small(path, buf, sizeof buf) > 0 ? nurl__dec_at(buf) : -1;
+                if (used >= 0) {
+                    memcpy(path + end, "/memory.stat", sizeof "/memory.stat");
+                    if (nurl__read_small(path, buf, sizeof buf) > 0) {
+                        long long a = nurl__line_dec(buf, v2 ? "active_file " : "total_active_file ");
+                        long long i = nurl__line_dec(buf, v2 ? "inactive_file " : "total_inactive_file ");
+                        if (a > 0) used -= a;
+                        if (i > 0) used -= i;
+                        if (used < 0) used = 0;
+                    }
+                    long long l = max > used ? max - used : 0;
+                    if (left < 0 || l < left) left = l;
+                }
+            }
+            if (end == bl) break;
+            while (end > bl && path[end - 1] != '/') end--;
+        }
+    }
+    return left;
+}
+#endif
+
+/* The host's physical memory in bytes: which 0 is what this process can
+ * have now (Linux MemAvailable, or what a cgroup's memory limit leaves
+ * where that is less; Windows ullAvailPhys; the free + inactive (+
  * purgeable) pages on macOS and FreeBSD, the ones the kernel hands out
- * without swapping), which 1 the total. -1 where the platform cannot say
- * (wasm, a freestanding guest). Linux reads /proc/meminfo with open/read,
- * which every Linux runtime this file is linked into supplies. */
+ * without swapping), which 1 the machine's total. -1 where the platform
+ * cannot say (wasm, a freestanding guest). */
 #if defined(__APPLE__)
 #  include <mach/mach_init.h>
 #  include <mach/mach_host.h>
@@ -3429,32 +3721,16 @@ long long nurl_host_mem(long long which) {
     if (sysctlbyname("vm.stats.vm.v_inactive_count", &inactive, &len, NULL, 0) != 0) return -1;
     return ((long long)free_pages + (long long)inactive) * (long long)getpagesize();
 #elif defined(__linux__)
-    int fd = open("/proc/meminfo", O_RDONLY);
-    if (fd < 0) return -1;
     char buf[4096];
-    long long got = 0;
-    while (got < (long long)sizeof buf - 1) {
-        long long r = (long long)read(fd, buf + got, sizeof buf - 1 - (size_t)got);
-        if (r <= 0) break;
-        got += r;
+    if (nurl__read_small("/proc/meminfo", buf, sizeof buf) < 0) return -1;
+    long long kb = nurl__line_dec(buf, which == 0 ? "MemAvailable:" : "MemTotal:");
+    if (kb < 0) return -1;
+    long long n = kb * 1024;
+    if (which == 0) {
+        long long l = nurl__cgroup_mem_left("/proc/self/cgroup", "/proc/self/mountinfo");
+        if (l >= 0 && l < n) n = l;
     }
-    close(fd);
-    buf[got] = 0;
-    const char *key = which == 0 ? "MemAvailable:" : "MemTotal:";
-    size_t kl = strlen(key);
-    for (const char *p = buf; *p; ) {
-        if (strncmp(p, key, kl) == 0) {
-            const char *q = p + kl;
-            while (*q == ' ' || *q == '\t') q++;
-            long long kb = 0;
-            int digits = 0;
-            while (*q >= '0' && *q <= '9') { kb = kb * 10 + (*q - '0'); q++; digits++; }
-            return digits ? kb * 1024 : -1;
-        }
-        while (*p && *p != '\n') p++;
-        if (*p) p++;
-    }
-    return -1;
+    return n;
 #else
     return -1;
 #endif
@@ -3922,61 +4198,17 @@ long long nurl_dir_sync(const char *path) {
 #endif
 }
 
-/* A whole file, mapped read-only (stdlib/std/mmap.nu's file_map).
- *
- * Returns the mapping and writes its length to *len. On failure it
- * returns NULL with *len = -1 and errno set; an empty file is NULL with
- * *len = 0 (there is nothing to map, and mmap refuses length 0); a
- * platform that maps no files (wasm) is NULL with *len = -2, and the
- * caller reads the file instead. `stream` asks for the whole file to be
- * paged in ahead of one front-to-back sweep (a model's weights onto a
- * device): MAP_POPULATE + MADV_SEQUENTIAL on Linux, PrefetchVirtualMemory
- * on Windows; a hint the platform lacks is skipped.
- *
- * Windows maps with CreateFileMappingW / MapViewOfFile over a UTF-8 path
- * widened to UTF-16: the view keeps its section and file open, so both
- * handles close before returning and nurl_file_unmap needs only the
- * address. Sizes are 64-bit everywhere — the CRT's lseek is 32-bit on
- * Windows, which is why the open/lseek/mmap sequence lives here and not
- * in NURL. */
 #if defined(_WIN32)
 typedef struct { void *addr; SIZE_T bytes; } nurl__win_range;
 typedef BOOL (WINAPI *nurl__prefetch_fn)(HANDLE, ULONG_PTR, nurl__win_range *, ULONG);
-#endif
-void *nurl_file_map(const char *path, long long stream, long long *len) {
-    if (!len) { errno = EINVAL; return NULL; }
-    *len = -1;
-    if (!path || !*path) { errno = EINVAL; return NULL; }
-#if defined(_WIN32)
-    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    if (wn <= 0) { errno = EINVAL; return NULL; }
-    wchar_t *wpath = (wchar_t *)malloc((size_t)wn * sizeof(wchar_t));
-    if (!wpath) { errno = ENOMEM; return NULL; }
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wn);
-    HANDLE f = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL | (stream ? FILE_FLAG_SEQUENTIAL_SCAN : 0),
-                           NULL);
-    DWORD open_err = GetLastError();
-    free(wpath);
-    if (f == INVALID_HANDLE_VALUE) { nurl__fs_windows_error(open_err); return NULL; }
+/* An open file, mapped; the handle stays the caller's to close. */
+static void *nurl__map_handle(HANDLE f, long long stream, long long *len) {
     LARGE_INTEGER sz;
-    if (!GetFileSizeEx(f, &sz)) {
-        DWORD e = GetLastError();
-        CloseHandle(f);
-        nurl__fs_windows_error(e);
-        return NULL;
-    }
-    if (sz.QuadPart <= 0) { CloseHandle(f); *len = 0; return NULL; }
-    if ((unsigned long long)sz.QuadPart > (unsigned long long)SIZE_MAX) {
-        CloseHandle(f);
-        errno = EFBIG;
-        return NULL;
-    }
+    if (!GetFileSizeEx(f, &sz)) { nurl__fs_windows_error(GetLastError()); return NULL; }
+    if (sz.QuadPart <= 0) { *len = 0; return NULL; }
+    if ((unsigned long long)sz.QuadPart > (unsigned long long)SIZE_MAX) { errno = EFBIG; return NULL; }
     HANDLE sec = CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL);
-    DWORD sec_err = GetLastError();
-    CloseHandle(f);
-    if (!sec) { nurl__fs_windows_error(sec_err); return NULL; }
+    if (!sec) { nurl__fs_windows_error(GetLastError()); return NULL; }
     void *m = MapViewOfFile(sec, FILE_MAP_READ, 0, 0, 0);
     DWORD map_err = GetLastError();
     CloseHandle(sec);
@@ -4003,33 +4235,98 @@ void *nurl_file_map(const char *path, long long stream, long long *len) {
     }
     *len = (long long)sz.QuadPart;
     return m;
-#elif defined(__wasm__) || defined(__wasi__)
-    (void)stream;
-    *len = -2;
-    return NULL;
-#else
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return NULL;
-    long long sz = (long long)lseek(fd, 0, SEEK_END);
-    if (sz < 0) { int e = errno; close(fd); errno = e; return NULL; }
-    if (sz == 0) { close(fd); *len = 0; return NULL; }
+}
+#elif !defined(__wasm__) && !defined(__wasi__)
+/* `sz` bytes of an open file, mapped; the descriptor stays the caller's. */
+static void *nurl__map_fd(int fd, long long sz, long long stream, long long *len) {
+    if (sz == 0) { *len = 0; return NULL; }
     int flags = MAP_PRIVATE;
 #  ifdef MAP_POPULATE
     if (stream) flags |= MAP_POPULATE;
 #  endif
     void *m = mmap(NULL, (size_t)sz, PROT_READ, flags, fd, 0);
-    int e = errno;
-    close(fd);
-    if (m == MAP_FAILED) { errno = e; return NULL; }
+    if (m == MAP_FAILED) return NULL;
 #  ifdef MADV_SEQUENTIAL
     if (stream) (void)madvise(m, (size_t)sz, MADV_SEQUENTIAL);
 #  endif
     *len = sz;
     return m;
+}
+#endif
+
+/* A whole file, mapped read-only (stdlib/std/mmap.nu's file_map).
+ *
+ * Returns the mapping and writes its length to *len. On failure it
+ * returns NULL with *len = -1 and errno set; an empty file is NULL with
+ * *len = 0 (there is nothing to map, and mmap refuses length 0); a
+ * platform that maps no files (wasm) is NULL with *len = -2, and the
+ * caller reads the file instead. `stream` asks for the whole file to be
+ * paged in ahead of one front-to-back sweep (a model's weights onto a
+ * device): MAP_POPULATE + MADV_SEQUENTIAL on Linux, PrefetchVirtualMemory
+ * on Windows; a hint the platform lacks is skipped.
+ *
+ * Windows maps with CreateFileMappingW / MapViewOfFile over a UTF-8 path
+ * widened to UTF-16: the view keeps its section and file open, so both
+ * handles close before returning and nurl_file_unmap needs only the
+ * address. Sizes are 64-bit everywhere — the CRT's lseek is 32-bit on
+ * Windows, which is why the open/lseek/mmap sequence lives here and not
+ * in NURL. */
+void *nurl_file_map_stat(const char *path, long long stream, long long *len, long long *st);
+void *nurl_file_map(const char *path, long long stream, long long *len) {
+    return nurl_file_map_stat(path, stream, len, NULL);
+}
+
+/* The same, and into `st` (16 words, nurl_fstat_into's) what the file was:
+ * asked of the handle the bytes are mapped from, so it is about them,
+ * whatever the path names a moment before or after. Written only when
+ * *len ends >= 0. The open waits for no writer of a pipe: a pipe has no
+ * length and is refused. */
+void *nurl_file_map_stat(const char *path, long long stream, long long *len, long long *st) {
+    if (!len) { errno = EINVAL; return NULL; }
+    *len = -1;
+    if (!path || !*path) { errno = EINVAL; return NULL; }
+#if defined(_WIN32)
+    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (wn <= 0) { errno = EINVAL; return NULL; }
+    wchar_t *wpath = (wchar_t *)malloc((size_t)wn * sizeof(wchar_t));
+    if (!wpath) { errno = ENOMEM; return NULL; }
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wn);
+    HANDLE f = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | (stream ? FILE_FLAG_SEQUENTIAL_SCAN : 0),
+                           NULL);
+    DWORD open_err = GetLastError();
+    free(wpath);
+    if (f == INVALID_HANDLE_VALUE) { nurl__fs_windows_error(open_err); return NULL; }
+    long long was[NURL_STAT_SLOTS];
+    void *m = NULL;
+    if (!st || nurl__stat_handle(f, path, was) == 0) m = nurl__map_handle(f, stream, len);
+    int e = errno;
+    if (st && *len >= 0) memcpy(st, was, sizeof was);
+    CloseHandle(f);
+    errno = e;
+    return m;
+#elif defined(__wasm__) || defined(__wasi__)
+    (void)stream;
+    (void)st;
+    *len = -2;
+    return NULL;
+#else
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return NULL;
+    long long sz = (long long)lseek(fd, 0, SEEK_END);
+    long long was[NURL_STAT_SLOTS];
+    void *m = NULL;
+    if (sz >= 0 && (!st || nurl_fstat_into(fd, was) == 0)) m = nurl__map_fd(fd, sz, stream, len);
+    int e = errno;
+    if (st && *len >= 0) memcpy(st, was, sizeof was);
+    close(fd);
+    errno = e;
+    return m;
 #endif
 }
 
-/* Releases a mapping nurl_file_map made. */
+/* Releases a mapping nurl_file_map or nurl_file_map_stat made. */
 void nurl_file_unmap(void *p, long long n) {
     if (!p) return;
 #if defined(_WIN32)
@@ -11165,6 +11462,12 @@ static long long nurl__native_constant_scan(const char *name) {
     if (strcmp(name, "FD_CLOEXEC")  == 0) return FD_CLOEXEC;
     if (strcmp(name, "F_DUPFD_CLOEXEC") == 0) return F_DUPFD_CLOEXEC;
     if (strcmp(name, "O_NONBLOCK")  == 0) return O_NONBLOCK;
+    /* Reads and writes past the page cache; not everywhere (macOS, the
+     * unikernel), and only under _GNU_SOURCE on Linux: the unknown name's
+     * -1 then. */
+#ifdef O_DIRECT
+    if (strcmp(name, "O_DIRECT")    == 0) return O_DIRECT;
+#endif
     /* The open(2) mode and creation flags. They are NOT the same numbers
      * on every platform this compiles for — O_CREAT is 0100 on Linux and
      * 0x0200 on macOS — so a caller that spelled them as literals would
