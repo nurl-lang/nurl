@@ -2679,7 +2679,7 @@ theorem dtorCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hcall : CallT P Γ0 F f [x] (callRes Γ0 fn [x]) Γ0 := by
     refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_,
       CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm).symm,
-      fun h => absurd h hnt, hth⟩
+      fun h => absurd h hnt, ThruCallOK.nil hth⟩
     · have hi0 : i = 0 := by simp [hps] at hi; omega
       subst hi0
       refine ⟨E, by simp [hx], hlive, ?_, fun h => ?_, fun h => ?_⟩
@@ -2769,7 +2769,7 @@ theorem glueCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
     simp [callPost, hnm, killNames, hps, callPostAux, argE, hx, Γp]
   have hcall : CallT P Γ0 F f [x] (callRes Γ0 fn [x]) Γp := by
     refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun ht => Or.inl (callR_regions_of_nil (hthr ht)),
-      (Fn.thruOn_nil (by simp [hps]))⟩
+      ThruCallOK.nil (Fn.thruOn_nil (by simp [hps]))⟩
     · have hi0 : i = 0 := by simp [hps] at hi; omega
       subst hi0
       refine ⟨E, by simp [hx], hlive, ?_, fun _ => ⟨by simpa using hxF, by simpa using hmem,
@@ -5522,7 +5522,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               (setE Γ x (Ex.revive x)) := by
             refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_,
           CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm).symm,
-          fun h => ?_, hth⟩
+          fun h => ?_, ThruCallOK.nil hth⟩
             · have hi0 : i = 0 := by simp [hps] at hi; omega
               subst hi0
               refine ⟨(Ex.revive x), by simp [setE], rfl, ?_, fun h => ?_, fun h => ?_⟩

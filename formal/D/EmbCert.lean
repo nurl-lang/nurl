@@ -183,7 +183,7 @@ theorem handB_sound {res : D.Slot} {R : List D.Slot} {q : List D.JOp}
     parameters' scopes (`wrapParams`), so that a `sink` parameter's drop at
     the return is the end of a scope the body is in, and an `in`
     parameter's a borrow's. -/
-def fnRun (fn : Fn) : Stmt := wrapParams fn.params 0 0 fn.body
+def fnRun (fn : Fn) : Stmt := wrapParams fn.wps 0 0 fn.body
 
 /-- The first `k0` operations of the entry block, its parameters' arrival:
     a walk of the graph from the entry, with `n` moves, whose run from the

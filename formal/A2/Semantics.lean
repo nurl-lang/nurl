@@ -1291,7 +1291,7 @@ def callIn (fn : Fn) (args : List Var) (base : Nat) (x : Var) : Stmt :=
   let r := base + n
   let ρ := callRen fn.params args base
   let z := (List.range base).filter (fun v => !(inoutArgs fn.params args).contains v)
-  resFrame fn r (.seq (.frozen z (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename ρ))) (.assign x (.var r)))
+  resFrame fn r (.seq (.frozen z (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.body.rename ρ))) (.assign x (.var r)))
 
 /-- What a call becomes: `x` is bound for the continuation `k`, after the
     call's inside. -/

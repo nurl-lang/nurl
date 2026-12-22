@@ -853,26 +853,59 @@ $ `shape.nu`
     ^ F
 }
 
+// A callee, as the call names it (`@name`), that never starts a panic:
+// the runtime's own, drop-if and clone-if helpers, intrinsics.
+@ _tv_nopanic_callee s callee → b {
+    ? != 0 ( nurl_str_starts callee `@nurl_` ) { ^ ( _tv_nopanic_runtime callee ) } {}
+    ^ | | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@__dropif` )
+    != 0 ( nurl_str_starts callee `@__nurl_cloneif` )
+}
+
+// Is `w` one of `words`, which one space parts?
+@ __tv_is_word s words s w → b {
+    : ( Slice u ) t ( slice_of_str words )
+    : i n ( slice_len [u] t )
+    : i m ( nurl_str_len w )
+    : ~ i a 0
+    ~ < a n {
+        : ~ i e a
+        ~ & < e n != ( slice_byte t e ) 32 { = e + e 1 }
+        ? & == - e a m ( ll_at t a w ) { ^ T } {}
+        = a + e 1
+    }
+    ^ F
+}
+
+// The runtime functions that never start a panic: the journal's, the Vec
+// control block's and the raw releases. By their whole names: a module may
+// declare or define a function of its own whose literal name begins like
+// one of them, and what that one does its summary says.
+@ _tv_nopanic_runtime s callee → b {
+    ^ | | ( __tv_is_word `@nurl_journal_push @nurl_journal_push_drop @nurl_journal_push_drop2 @nurl_journal_push_slice` callee )
+    ( __tv_is_word `@nurl_journal_forget @nurl_journal_forget_slot @nurl_journal_disown` callee )
+    ( __tv_is_word `@nurl_vctl_get @nurl_vctl_data @nurl_vctl_set @nurl_free @nurl_free_nonnull @nurl_block_free` callee )
+}
+
+// A raw release: nurl_free, or nurl_block_free, which differs in what the
+// optimiser may do with the block's last contents and in nothing here.
+@ _tv_raw_release s callee → b { ^ ( __tv_is_word `@nurl_free @nurl_free_nonnull @nurl_block_free` callee ) }
+
+// For a helper's body (the callee is bytes [q, e) of `t`, its `@` first): a
+// runtime callee that never starts a panic. Not the drop-if and clone-if
+// wrappers: they run a destructor or a clone that may (review of
+// github#2534). The module defines them, so the fixpoint reads them by what
+// they call.
+@ __tv_nopanic_callee_w ( Slice u ) t i q i e → b {
+    ? ( ll_at t q `@llvm.` ) { ^ T } {}
+    ? ! ( ll_at t q `@nurl_` ) { ^ F } {}
+    : String name ( string_new )
+    ( string_push_window name t q - e q )
+    ^ ( _tv_nopanic_runtime ( string_data name ) )
+}
+
 // Is there a call in bytes [a, z) of `t`: the word `call` or `invoke`, as
 // the call parser reads it (no identifier character on either side, so a
 // tab after it counts, and `recall` does not)?
-// A callee, as the call names it (`@name`), that never starts a panic:
-// the runtime's journal, drop-if and clone-if helpers, intrinsics, free.
-@ _tv_nopanic_callee s callee → b {
-    ^ | | | != 0 ( nurl_str_starts callee `@nurl_journal_` ) != 0 ( nurl_str_starts callee `@__dropif` )
-    | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@nurl_vctl_` )
-    | != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) != 0 ( nurl_str_starts callee `@nurl_free` )
-}
-
-// For a helper's body (the callee at byte `q`, its `@`, of `t`): a runtime
-// callee that never starts a panic. Not the drop-if and clone-if wrappers:
-// they run a destructor or a clone that may (review of github#2534). The
-// module defines them, so the fixpoint reads them by what they call.
-@ __tv_nopanic_callee_w ( Slice u ) t i q i e → b {
-    ^ | | | ( ll_at t q `@nurl_journal_` ) ( ll_at t q `@llvm.` )
-    ( ll_at t q `@nurl_vctl_` ) ( ll_at t q `@nurl_free` )
-}
-
 @ __tv_win_call ( Slice u ) t i a i z → b {
     : ~ i k a
     ~ < k z {

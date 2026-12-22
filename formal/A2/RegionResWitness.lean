@@ -106,7 +106,7 @@ theorem idv_ok : FnOK P idv := by
     by simp [idv], by simp [idv], by simp [idv], by simp [idv],
     dtorParamsOK_of (by simp [idv, vsi, Ty.holdsDtor]) (by simp [idv, vsi, Ty.holdsDtor]), _,
     body_typed, ?_, ⟨{ Er with mode := R1.mode }, rfl, rfl, rfl, rfl, by simp [Er],
-      fun d hd => Or.inl (res_region d hd), fun _ h => by simp [idv, vsi, Ty.holdsView] at h⟩,
+      fun d hd => Or.inl (by rw [isOutRegion_nil rfl]; exact res_region d hd), fun _ h => by simp [idv, vsi, Ty.holdsView] at h⟩,
     fun i hi b hb => ?_⟩
   · intro pt hpt; simp [idv] at hpt; subst hpt; exact ⟨rfl, fun _ => rfl, fun _ h => by cases h⟩
   · intro v E h
@@ -329,7 +329,7 @@ theorem mutNames_v : mutNames K [1] = [] := by
 theorem call_ok : CallT P K [] 0 [1] (callRes K idv [1]) (callPost K idv [1]) := by
   refine ⟨idv, rfl, rfl, fun i hi => ?_, fun d hd => ?_,
     CallDtorSafe.of_none (fun v E h => ⟨(K_flags v E h).1, (K_flags v E h).2.1⟩) _ _, rfl, rfl,
-    fun h => absurd h idv_not_thru, rfl⟩
+    fun h => absurd h idv_not_thru, ThruCallOK.nil rfl⟩
   · have hi' : i = 0 := by simpa [idv] using hi
     subst hi'
     refine ⟨Ev, by simp [K, setE, upd], rfl, ⟨rfl, rfl, rfl⟩, fun _ => ⟨by simp, ?_, fun _ => ?_, ?_, ?_⟩,
@@ -370,7 +370,7 @@ theorem vw_not_ok (ls rs : List (Nat × Kind)) : ¬ FnOK P (vw ls rs) := by
     simp [sigCtx, regionP, regioned, paramE, vw, Ty.holdsView] at hE'; subst hE'; rfl) E hE hl
   rcases hp _ hk with hr | hr
   · -- (turn-on 4: a borrow may be of a region, and `v` is none)
-    simp [isRegionIdx, Fn.thruOn, vw] at hr
+    simp [isOutRegion, isRegionIdx, Fn.thruOn, vw] at hr
   · obtain ⟨⟨hlt, hm⟩, _⟩ := hls _ hr
     simp [vw] at hm
 

@@ -48,7 +48,7 @@ theorem nmx_callIn {fn : Fn} {args : List Var} {base : Nat} {x v : Var}
     (h : v ∈ (callIn fn args base x).nmx) : base ≤ v ∨ v = x := by
   have key : v ∈ (Stmt.seq (.frozen ((List.range base).filter
       (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))).nmx → base ≤ v ∨ v = x := by
     intro h
     simp only [Stmt.nmx, List.mem_append, List.mem_cons, Rhs.vars, List.not_mem_nil, or_false,

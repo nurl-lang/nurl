@@ -1,0 +1,19 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_raw_release_of_what_drops_itself.nu:11:19: error: 't' is auto-dropped at the end of its scope, so freeing it here frees it twice - delete this call. Only memory the compiler does NOT track (a raw 'nurl_alloc' buffer, an FFI pointer) needs a hand-written 'nurl_free'
+    ( nurl_free t )
+                  ^
+compiler/tests/diag_raw_release_of_what_drops_itself.nu:16:25: error: 't' is auto-dropped at the end of its scope, so freeing it here frees it twice - delete this call. Only memory the compiler does NOT track (a raw 'nurl_alloc' buffer, an FFI pointer) needs a hand-written 'nurl_free'
+    ( nurl_block_free t )
+                        ^
+compiler/tests/diag_raw_release_of_what_drops_itself.nu:21:34: error: 't' is auto-dropped at the end of its scope, so freeing it here frees it twice - delete this call. Only memory the compiler does NOT track (a raw 'nurl_alloc' buffer, an FFI pointer) needs a hand-written 'nurl_free'
+    ( nurl_block_free # s # *u t )
+                                 ^
+compiler/tests/diag_raw_release_of_what_drops_itself.nu:27:36: error: this frees the env of closure 'f', which is dropped automatically when the binding goes out of scope, so the env would be freed twice - delete this call. A closure owns its env wherever it is kept: a binding, a struct field, a returned value, a spawned fiber or thread (which runs on its own copy) - nothing needs a hand-written free (docs/MEMORY.md 7.4).
+    ( nurl_block_free # s # *u f 1 )
+                                   ^
+compiler/tests/diag_raw_release_of_what_drops_itself.nu:33:36: error: this frees the env of closure parameter 'f', which the caller owns and drops itself, so the env would be freed twice - delete this call. A function only borrows the closures it is passed; one that keeps a closure stores a copy (docs/MEMORY.md 7.4).
+    ( nurl_block_free # s # *u f 1 )
+                                   ^
+error: aborting due to 5 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

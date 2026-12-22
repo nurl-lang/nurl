@@ -3661,6 +3661,15 @@ theorem Eff.kills_drop {e : Eff} {hv : Bool} {k : Kind} (he : e.le .drop) (h : e
     Eff.drop.kills hv k = true := by
   cases e <;> cases k <;> simp_all [Eff.kills, Eff.le, Eff.leb]
 
+/-- What a `.drop` hits not, a change up to `.drop` hits not. -/
+theorem hits_of_drop {e : Eff} {hv : Bool} {x : Var} {E : Entry} (he : e.le .drop)
+    (h : hits .drop hv x E = false) : hits e hv x E = false := by
+  unfold hits at h ⊢
+  simp only [Bool.and_eq_false_iff, List.any_eq_false, Bool.and_eq_true, beq_iff_eq, not_and] at h ⊢
+  rcases h with h | h
+  · exact Or.inl h
+  · exact Or.inr fun d hd hr hk => h d hd hr (Eff.kills_drop he hk)
+
 theorem Edit.effAt_le_drop (op : Edit) (k : Kind) (s rv : Bool) : (op.effAt k s rv).le .drop := by
   rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp [Eff.le, Eff.leb]
 
@@ -4258,37 +4267,50 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
     may name: lent parameters of owning types that hold no views. -/
 def thruOK (fn : Fn) : Prop :=
   (∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false) ∧
-  -- (the callee stores no view of a `thru` parameter into an `inout` one)
-  ∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru
+  -- (the callee stores no view of a `thru` parameter into an `inout` one,
+  -- nor returns one: stage 3)
+  (∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru) ∧
+  ∀ jk ∈ fn.lends ++ fn.rholds, jk.1 ∉ fn.thru
 
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
     argument at each `thru` parameter of the callee. Stage 3 takes an owner
     (or an `inout` binding) that may undergo `.drop`, not lent out, unarmed,
-    no destructor's view of it, and on which no live binding depends, in
-    memory or by name (the caller ends such views first, by weakening, as
-    nurlc ends them; no closure handed to the call changes it by name): the callee changes its tree in place, up to `.drop`, through the
-    parameter's region, which the call substitutes by the argument itself
-    (`callS`'s `σ`). No other argument is it. -/
+    no destructor's view of it, no live binding a `.drop` of it ends (what
+    depends on it by name, or on its handle alone, stays: the caller ends the
+    rest first, by weakening, as nurlc ends them), on which no argument
+    depends, and which no other argument is: the callee changes its tree in
+    place, up to `.drop`, through the parameter's region, which the call
+    substitutes by the argument itself (`callS`'s `σ`). What the call does
+    to the other arguments, and what the closures handed to it change by
+    name, end it not (`callPost`'s kills). -/
 def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
     args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
-    (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots E.vdeps) ∧
+    -- (no live binding is hit by a `.drop` of it: what depends on it by
+    -- name, or on its handle alone, stays; no argument depends on it at all)
+    (∀ v E, Γ v = some E → E.live = true → hits .drop false (args.getD p 0) E = false) ∧
+    (∀ j < args.length, ∀ Eb, Γ (args.getD j 0) = some Eb → args.getD p 0 ∉ roots Eb.vdeps) ∧
     (∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0) ∧
     -- (what the call does to the other arguments, and what the closures
-    -- handed to it change, ends it not)
-    ∀ E', callPost Γ fn args (args.getD p 0) = some E' → E'.live = true
+    -- handed to it change, ends it not: `callPost`'s kills hit it not)
+    (∀ i (hi : i < fn.params.length),
+      (fn.params[i].1 = .sink → hits .replace false (args.getD i 0) Ea = false) ∧
+      ∀ b, fn.params[i].1 = .inout b → hits b fn.params[i].2.elem.holdsView (args.getD i 0) Ea = false) ∧
+    ∀ d ∈ mutNames Γ args, hits d.kind.bound false d.root Ea = false
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
 
 /-- AGORA-1316 (stage 3b): what a call asks of a callee with `thru`
     parameters: its `thru` list well formed (`thruOK`), its body making no
-    route-U call (where the call changes roots through `thru` regions, the
-    lift places no inner call that is handed views of the body's regions,
-    `RSetup.ThruOrReady`), and each argument at a `thru` parameter fit
-    (`ThruArgsOK`). -/
+    call into through-changing code (where the call changes roots through
+    `thru` regions, the lift places no inner call of a `ThruFn`,
+    `RSetup.ThruOrReady`), keeping no view of an argument it takes
+    (`keeps`: stage 3 sets up no kept view beside a `thru` region), and each
+    argument at a `thru` parameter fit (`ThruArgsOK`). -/
 def ThruCallOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
-  (fn.thruOn ≠ [] → thruOK fn ∧ ∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ ThruArgsOK Γ F fn args
+  (fn.thruOn ≠ [] → thruOK fn ∧ (∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ fn.keeps = []) ∧
+    ThruArgsOK Γ F fn args
 
 /-- A callee with no `thru` parameter asks nothing more. -/
 theorem ThruCallOK.nil {P : Prog} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
@@ -4331,10 +4353,9 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
     -- inside its elements, `CallThruOK`)
     (ThruFn P f → (∀ r ∈ callR Γ args, ∃ E, Γ r = some E ∧ E.mode = .region) ∨
       CallThruOK P Γ F fn args) ∧
-    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a call of a function with a
-    -- `thru` parameter is typed by a later stage (`ThruArgsOK` is what it
-    -- will ask of the arguments)
-    fn.thruOn = []
+    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a callee with `thru`
+    -- parameters, and the owners handed to them
+    ThruCallOK P Γ F fn args
 
 /-- AGORA-937: a call whose arguments hold no views meets `CallT`'s `ThruFn`
     premise, as before regions. -/
@@ -4614,6 +4635,23 @@ def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
     (if h : r - fn.nvars < fn.params.length then
       -- (AGORA-1316: or a `thru` parameter's, A2/THRU_PARAM_DESIGN.md)
       regioned fn.params[r - fn.nvars] || fn.thruOn.contains (r - fn.nvars) else false)
+
+/-- AGORA-1316 (stage 3): a region a view may leave the call through, in
+    the callee's result or an `inout` parameter: a parameter's that is no
+    `thru` one (a `thru` region stands for the argument itself, which the
+    caller's view of the result, `callRes`, does not record). -/
+def isOutRegion (fn : Fn) (r : Nat) : Bool :=
+  isRegionIdx fn r && !fn.thruOn.contains (r - fn.nvars)
+
+theorem isOutRegion.of_nil {fn : Fn} {r : Nat} {Q : Prop} (h : fn.thruOn = []) :
+    isRegionIdx fn r = true ∨ Q → isOutRegion fn r = true ∨ Q := by
+  unfold isOutRegion; rw [h]; simp
+
+theorem isOutRegion.reg {fn : Fn} {r : Nat} (h : isOutRegion fn r = true) : isRegionIdx fn r = true := by
+  unfold isOutRegion at h; simp only [Bool.and_eq_true] at h; exact h.1
+
+theorem isOutRegion_nil {fn : Fn} (h : fn.thruOn = []) (r : Nat) : isOutRegion fn r = isRegionIdx fn r := by
+  simp [isOutRegion, h]
 
 theorem isRegionIdx_iff {fn : Fn} {r : Nat} :
     isRegionIdx fn r = true ↔

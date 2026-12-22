@@ -456,8 +456,15 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
         (inferRhs2p_OK P _) (callB2T_OK P _) (sigCtx_supported2 hlen) hD hr
       simp only [Bool.and_eq_true, List.isEmpty_iff] at hchk
       obtain ⟨⟨⟨hE, hnd⟩, hre⟩, hie⟩ := hchk
-      exact ⟨r.Δ, ht .none (by rw [hE]; intro e he; cases he), noDtorEndB_sound hsΔ hnd, resEndB_sound hre,
-        inoutEndB_sound hie⟩
+      -- (a function with no `thru` parameter: a region a view leaves through is
+      -- any region, `isOutRegion_nil`)
+      obtain ⟨Er, h1, h2, h3, h4, h5, h6, h7⟩ := resEndB_sound hre
+      exact ⟨r.Δ, ht .none (by rw [hE]; intro e he; cases he), noDtorEndB_sound hsΔ hnd,
+        ⟨Er, h1, h2, h3, h4, fun d hd => isOutRegion.of_nil hton (h5 d hd),
+          fun d hd => isOutRegion.of_nil hton (h6 d hd), h7⟩,
+        fun i hi b hb => by
+          obtain ⟨Ei, a1, a2, a3, a4⟩ := inoutEndB_sound hie i hi b hb
+          exact ⟨Ei, a1, a2, fun d hd => isOutRegion.of_nil hton (a3 d hd), a4⟩⟩
     · cases hchk
 
 /-- `ProgOK` and `ProgCodes` (A2), decided function by function, each at

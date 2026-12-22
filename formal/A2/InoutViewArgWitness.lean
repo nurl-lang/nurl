@@ -273,7 +273,7 @@ theorem callPost_eq : callPost K3 g [0, 2] = K3 := by
     so passing the view `s` asks nothing (`callR` need not be empty). -/
 theorem call_ok : CallT P K3 [] 0 [0, 2] (callRes K3 g [0, 2]) K3 := by
   refine ⟨g, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => ⟨(K3_noRootb v E hE).2.1,
-      (K3_noRootb v E hE).2.2⟩) _ _, rfl, callPost_eq.symm, fun h => absurd h g_not_thru, rfl⟩
+      (K3_noRootb v E hE).2.2⟩) _ _, rfl, callPost_eq.symm, fun h => absurd h g_not_thru, ThruCallOK.nil rfl⟩
   · intro i hi
     rcases i with _ | _ | i
     · refine ⟨Evv, K3_0, rfl, ⟨rfl, Or.inl rfl, rfl⟩, fun _ => ?_,

@@ -758,8 +758,12 @@ esac
 # unknown flag rather than ignoring it, so a macOS host needs the ld64
 # name for the same behaviour: -dead_strip_dylibs prunes LC_LOAD_DYLIB
 # entries the program references no symbol from.
-AS_NEEDED="-Wl,--as-needed"
-case "$(uname -s)" in Darwin) AS_NEEDED="-Wl,-dead_strip_dylibs" ;; esac
+# `--gc-sections` leaves out the runtime functions the program never
+# reaches: link-time optimisation keeps some of them, because LLVM may
+# still make a call to them while it links (nurl_zalloc,
+# stdlib/runtime_core.c).
+LINK_LEAN="-Wl,--as-needed -Wl,--gc-sections"
+case "$(uname -s)" in Darwin) LINK_LEAN="-Wl,-dead_strip_dylibs" ;; esac
 if grep -qE '@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\b' "$LLFILE"; then
     CANVAS_O="$SCRIPT_DIR/stdlib/canvas.o"
     if [ ! -f "$CANVAS_O" ]; then
@@ -1275,7 +1279,7 @@ if [ "$CERTIFY" -eq 1 ] && [ "$USING_ZIG" != "1" ] && [ "$DEBUG_INFO" -eq 0 ] \
     # shellcheck disable=SC2086
     cc_run $CERT_CC_FLAGS -c -x ir - -o "$CERT_OBJ" < "$LLFILE"
     # shellcheck disable=SC2086
-    cc_run $OPT $LTO_FLAG $LTO_TUNE_FLAGS $AS_NEEDED $OPAQUE_FLAGS $QUIET_FLAGS "$CERT_OBJ" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+    cc_run $OPT $LTO_FLAG $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS "$CERT_OBJ" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
 elif [ "$SPLIT_N" -gt 0 ]; then
     # Lower the parts at once, then thin-link them. `-flto=thin` stands
     # in for `-flto`: runtime.o's bitcode still needs an LTO link, and
@@ -1308,7 +1312,7 @@ elif [ "$SPLIT_N" -gt 0 ]; then
         exit 1
     fi
     # shellcheck disable=SC2086
-    cc_run $OPT $ZIG_OPT_FIX -flto=thin $LTO_TUNE_FLAGS $AS_NEEDED $OPAQUE_FLAGS $QUIET_FLAGS "$@" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+    cc_run $OPT $ZIG_OPT_FIX -flto=thin $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS "$@" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
     # The parts are an artifact of how the link was parallelised; the
     # documented one is $LLFILE, which still holds the whole module.
     _k=0
@@ -1321,7 +1325,7 @@ elif [ -n "$OBJ_CACHE_DIR" ]; then
     # entirely on a rebuild.
     cc_c_cached "$LLFILE" "$OUTBASE.__cc.o"
     # shellcheck disable=SC2086
-    cc_run $OPT $ZIG_OPT_FIX $LTO_FLAG $LTO_TUNE_FLAGS $AS_NEEDED $OPAQUE_FLAGS $QUIET_FLAGS $DEBUG_FLAGS $SAN_LINK_FLAGS "$OUTBASE.__cc.o" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+    cc_run $OPT $ZIG_OPT_FIX $LTO_FLAG $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS $DEBUG_FLAGS $SAN_LINK_FLAGS "$OUTBASE.__cc.o" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
     rm -f "$OUTBASE.__cc.o"
 else
     # An LTO-flavoured link is required because stdlib/runtime.o is
@@ -1330,7 +1334,7 @@ else
     # shellcheck disable=SC2086
     LINK_INPUT="$LLFILE"
     if [ "$COVERAGE" -eq 1 ]; then LINK_INPUT="$LINK_STAGE/module.ll"; fi
-    cc_run $OPT $ZIG_OPT_FIX $LTO_FLAG $LTO_TUNE_FLAGS $AS_NEEDED $OPAQUE_FLAGS $QUIET_FLAGS $DEBUG_FLAGS $COVERAGE_FLAGS $SAN_LINK_FLAGS "$LINK_INPUT" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+    cc_run $OPT $ZIG_OPT_FIX $LTO_FLAG $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS $DEBUG_FLAGS $COVERAGE_FLAGS $SAN_LINK_FLAGS "$LINK_INPUT" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
 fi
 
 if [ ! -f "$LINK_OUTPUT" ] || [ ! -s "$LINK_OUTPUT" ] || [ ! -x "$LINK_OUTPUT" ]; then

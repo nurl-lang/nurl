@@ -39,43 +39,37 @@ unsafe @ mem_replace [T] inout T place sink T x → T {
 }
 
 // ── RawBlock: raw memory that releases itself ──────────────────────
-// `n` bytes from the C allocator (uninitialised, as malloc gives them),
+// `n` bytes from the allocator (uninitialised, as malloc gives them),
 // released when the block is dropped — for code that works through a typed
 // pointer into the memory and must not release it by hand:
 //
 //   : RawBlock xb ( raw_block * n 8 )
 //   : *f x # *f ( raw_block_ptr xb )
 //
-// The pointer is malloc's own result, which the optimiser knows is fresh
-// memory nothing else points into: a loop over several blocks keeps the
+// The pointer is the allocation's own result, which the optimiser knows is
+// fresh memory nothing else points into: a loop over several blocks keeps the
 // alias facts a Vec's data pointer — read back from its control block —
 // does not carry (bench/nbody.nu's seven arrays run 1.8x faster this way).
+// What was written to a block and never read may be left out when it is
+// dropped (nurl_block_free): a secret does not belong in one, since its wipe
+// is such a write.
 // The hook is `unsafe`, so the type is sealed: only `unsafe` code builds a
 // block or writes its fields.
 : RawBlock { s ptr i size }
 
-% Drop RawBlock { unsafe @ drop RawBlock b → v { ( free . b ptr ) } }
+% Drop RawBlock { unsafe @ drop RawBlock b → v { ( nurl_block_free . b ptr ) } }
 
 // A block of n > 0 bytes is a block, never a null pointer with a size,
 // which every user that checks an offset against the size would
-// dereference (`cell_read_u8`, Set's slots): out of memory aborts, as for
-// every other allocation (nurl_oom). The check comes after malloc's own
-// call, which keeps what the optimiser knows of its result.
-& `c` @ nurl_oom i bytes → v
-
+// dereference (`cell_read_u8`, Set's slots): the allocator aborts when it is
+// out of memory.
 unsafe inline @ raw_block i n → RawBlock {
-    : s p ( malloc ? > n 0 n 1 )
-    ? == 0 # i p { ( nurl_oom n ) } {}
-    ^ @ RawBlock { p n }
+    ^ @ RawBlock { ( nurl_alloc ? > n 0 n 1 ) n }
 }
 
-& `c` @ calloc i count i size → s
-
-// …zeroed, as calloc gives them.
+// …zeroed.
 unsafe inline @ raw_block_zero i n → RawBlock {
-    : s p ( calloc 1 ? > n 0 n 1 )
-    ? == 0 # i p { ( nurl_oom n ) } {}
-    ^ @ RawBlock { p n }
+    ^ @ RawBlock { ( nurl_zalloc ? > n 0 n 1 ) n }
 }
 
 unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }
@@ -87,9 +81,7 @@ unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }
 // copy and the old one's release need no such function, but hold both blocks
 // at once and move every byte.)
 unsafe @ raw_block_grow inout RawBlock b i n → v {
-    : s p ( nurl_realloc . b ptr ? > n 0 n 1 )
-    ? == 0 # i p { ( nurl_oom n ) } {}
-    = . b ptr p
+    = . b ptr ( nurl_realloc . b ptr ? > n 0 n 1 )
     = . b size n
 }
 

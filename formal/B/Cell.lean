@@ -49,9 +49,10 @@ share a byte block. Each operation keeps it. As a result:
 
 The model assumes what `raw_block` now guarantees (`stdlib/core/mem.nu`):
 a `RawBlock` of `n > 0` bytes is a block of `n` bytes, never a null pointer
-with a size. Out of memory aborts the program first (`nurl_oom`). The
-contents of a `cell_new`'s bytes are whatever `malloc` left there, so
-`cellMake` takes them as an argument `f`; `cell_zero` passes `0`.
+with a size. Out of memory aborts the program first (`nurl_alloc`).
+`cellMake` takes the contents of the bytes as an argument `f`: `0` for
+`cell_new`, `cell_zero` and `cell_for_native`, and whatever `nurl_alloc`
+left there for the cell `cell_clone` copies into.
 `cell_ptr` / `cell_ptr_as` hand the address to C (FFI), which is outside
 this model.
 -/
@@ -75,9 +76,9 @@ structure CellH where
   ptr : Nat
   bytes : Nat
 
-/-- `__cell_make n` (`cell_new`, and `cell_zero` with `f = 0`): for
-    `n > 0`, the byte block holding `f`'s bytes (`raw_block n`), then the
-    count block with one owner holding that `RawBlock` (`shared_new`). -/
+/-- `__cell_make n` (`cell_new`, `cell_zero`: `f = 0`): for `n > 0`, the
+    byte block holding `f`'s bytes (`raw_block n`), then the count block with
+    one owner holding that `RawBlock` (`shared_new`). -/
 def cellMake (h : Heap CellC) (n : Int) (f : Nat → Nat) : Heap CellC × CellH :=
   if n ≤ 0 then (h, ⟨none, 0, 0⟩) else
   ({ live := upd (upd h.live h.nid true) (h.nid + 1) true,

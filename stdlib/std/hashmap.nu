@@ -161,7 +161,7 @@ $ `stdlib/std/slots.nu`
 }
 
 @ __map_ctl_new → ( Box MapCtl ) {
-    ^ ( box_new [MapCtl] @ MapCtl { @ SlotTab { ( raw_block 0 ) ( raw_block 0 ) 0 0 0 } ( raw_block 0 ) } )
+    ^ ( box_new [MapCtl] @ MapCtl { @ SlotTab { @ RawBlock { # s 0 0 } @ RawBlock { # s 0 0 } 0 0 0 } @ RawBlock { # s 0 0 } } )
 }
 
 // ── Constructors ────────────────────────────────────────────────────

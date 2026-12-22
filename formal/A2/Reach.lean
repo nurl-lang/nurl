@@ -290,7 +290,7 @@ theorem callIn_fns {fn : Fn} (hfn : fn.fnsIn A) (args : List Var) (base : Nat) (
     (Stmt.fnsIn_rename _ _).mpr hfn.1
   have hin : (Stmt.seq (.frozen ((List.range base).filter
       (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-        (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+        (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))).fnsIn A :=
     ⟨wrapParams_fns hb _ _ _, trivial⟩
   unfold callIn resFrame

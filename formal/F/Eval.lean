@@ -237,7 +237,7 @@ theorem callStmtV_erase (fn : VFn) (args : List Var) (base : Nat) (x : Var) (k :
     rcases hr with h | h <;> simp [VFn.erase, h]
   simp only [callStmtV, callStmt, callIn, VStmt.erase, wrapParamsV_erase, VStmt.erase_rename]
   simp only [VFn.erase] at hf ⊢
-  rw [hf]
+  rw [hf, Fn.wps_nil rfl]
   rfl
 
 /-- What a run ends with. -/

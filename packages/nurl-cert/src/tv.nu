@@ -7079,7 +7079,7 @@ $ `tv_core.nu`
                     // A raw free, or a memory copy, of memory a tracked value
                     // owns is a release or a move the model does not read; and a
                     // destructor called outside `__dropif` is a release.
-                    : b raw_mem | | ( string_starts_with . pc callee `@nurl_free` ) ( string_starts_with . pc callee `@llvm.memcpy` )
+                    : b raw_mem | | ( _tv_raw_release ( string_data . pc callee ) ) ( string_starts_with . pc callee `@llvm.memcpy` )
                     | ( string_starts_with . pc callee `@llvm.memmove` ) ( string_starts_with . pc callee `@__drop_` )
                     ? raw_mem {
                         : ( Vec String ) mrg ( vec_new [String] )

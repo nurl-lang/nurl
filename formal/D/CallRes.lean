@@ -255,7 +255,7 @@ theorem XInv.end_flag_down {M : Mem} {x : Var} {fn : Fn} {m : Mem}
 theorem nmx_frozen_callIn {fn : Fn} {args : List Var} {base : Nat} {v : Var}
     (h : v ∈ (Stmt.frozen ((List.range base).filter
       (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))).nmx) :
+      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))).nmx) :
     base ≤ v := by
   simp only [Stmt.nmx, List.mem_filter, Bool.not_eq_true'] at h
   obtain ⟨h, hio⟩ := h
@@ -276,7 +276,7 @@ theorem XInv.start {M : Mem} {x : Var} {fn : Fn} {args : List Var} {base : Nat}
     Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hx (e ▸ Nat.le_add_right base fn.params.length))
   have hseq : XP M x M (.seq (.frozen ((List.range base).filter
       (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))) :=
     .seq (fun h => absurd (nmx_frozen_callIn h) (Nat.not_le.mpr hx))
       ⟨fun h => absurd h hio, .inr (cov_wrap _ _ _ _

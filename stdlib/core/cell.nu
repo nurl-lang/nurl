@@ -25,8 +25,8 @@
 //
 // API:
 //
-//   ( cell_new  i n )              → Cell      n bytes uninitialised
-//   ( cell_zero i n )              → Cell      n bytes zero-init
+//   ( cell_new  i n )              → Cell      n zero bytes
+//   ( cell_zero i n )              → Cell      the same
 //   ( cell_for_native s name )     → Cell      sized via nurl_native_sizeof
 //   ( cell_size Cell c )           → i         capacity in bytes
 //   ( cell_ptr  Cell c )           → *u        raw byte pointer (FFI)
@@ -46,6 +46,9 @@
 //     copy of a Cell is the same buffer, and the last owner frees it.
 //     The size is recorded so `cell_clone` knows how much to copy and
 //     `cell_read_u8` / `cell_write_u8` can bounds-check.
+//   * The bytes start as zeros. A Cell is read by safe code, which must
+//     not see what an earlier owner of the memory left in it; `unsafe`
+//     code that writes every byte first can take a `raw_block`.
 //   * `cell_ptr` returns a borrowed pointer; valid while the Cell is.
 //   * `cell_clone` is BITWISE — it copies the bytes verbatim. For
 //     FFI state that has been initialised via a C-side init function
@@ -97,7 +100,9 @@ $ `stdlib/core/rcbox.nu`
 
 // ── Constructors ────────────────────────────────────────────────────
 
-// `n` bytes, zeroed when `zero`, behind a one-owner count.
+// `n` bytes behind a one-owner count: zeros, or without `zero` whatever the
+// memory holds, for a caller that writes every byte before it hands the
+// Cell on.
 unsafe @ __cell_make i n b zero → Cell {
     ? <= n 0 { ^ @ Cell { ( shared_null [RawBlock] ) # s 0 0 } } {}
     : RawBlock rb ? zero ( raw_block_zero n ) ( raw_block n )
@@ -105,7 +110,7 @@ unsafe @ __cell_make i n b zero → Cell {
     ^ @ Cell { ( shared_new [RawBlock] rb ) p n }
 }
 
-@ cell_new i n → Cell { ^ ( __cell_make n F ) }
+@ cell_new i n → Cell { ^ ( __cell_make n T ) }
 
 @ cell_zero i n → Cell { ^ ( __cell_make n T ) }
 

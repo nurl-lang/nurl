@@ -681,7 +681,7 @@ theorem main2_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main2 Δ := by
     simp [callRes, rfn, resMode, intE, heldOfArgs, ownHeld, argNames, argMem, coarseMem, compAll]
   have hc : CallT P (fun _ => none) [] 2 [] intE (fun _ => none) := by
     refine ⟨rfn, rfl, rfl, fun i hi => by simp [rfn] at hi, ?_, CallDtorSafe.of_none (fun _ _ h => by cases h) _ _,
-      hres.symm, hpost.symm, fun _ => by simp [callR], rfl⟩
+      hres.symm, hpost.symm, fun _ => by simp [callR], ThruCallOK.nil rfl⟩
     intro d hd; simp [mutNames, argNames] at hd
   have hK : NoRootb (A2.setE (fun _ => none) 0 intE) := noRootb_empty.setE (by simp [intE])
   exact ⟨_, StmtT.letrec (P := P) (fn := rfn) rfl rfl (by simp) rfl rfl rfl rfl hc StmtT.skip (hK.endOK _)⟩
@@ -751,7 +751,7 @@ theorem main3_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main3 Δ := by
     simp [callRes, rfn3, resMode, intE, heldOfArgs, ownHeld, argNames, argMem, coarseMem, compAll]
   have hc : CallT P (fun _ => none) [] 3 [] intE (fun _ => none) := by
     refine ⟨rfn3, rfl, rfl, fun i hi => by simp [rfn3] at hi, ?_,
-      CallDtorSafe.of_none (fun _ _ h => by cases h) _ _, hres.symm, hpost.symm, fun _ => by simp [callR], rfl⟩
+      CallDtorSafe.of_none (fun _ _ h => by cases h) _ _, hres.symm, hpost.symm, fun _ => by simp [callR], ThruCallOK.nil rfl⟩
     intro d hd; simp [mutNames, argNames] at hd
   have hK : NoRootb (A2.setE (fun _ => none) 0 intE) := noRootb_empty.setE (by simp [intE])
   exact ⟨_, StmtT.letrec (P := P) (fn := rfn3) rfl rfl (by simp) rfl rfl rfl rfl hc StmtT.skip (hK.endOK _)⟩

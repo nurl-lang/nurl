@@ -206,11 +206,11 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
       startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
       D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args base v) ∧
       ∀ (_hP : ProgOK P) (_hPc : ProgCodes P) {t : Stmt} {K : Stmt → Stmt} {z io : List Var}
-        (_hR : Redex t K (.frozen z io (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))))
+        (_hR : Redex t K (.frozen z io (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))))
         {ξ Γ F Δ} {m m' : Mem}
         (_ht : StmtT P ξ Γ F t Δ) (_hi : A2.Inv m Γ F t) (_hc : Closed Γ t)
         (_hcd : MemCodes P m) (_hsc : t.codesOK P) (_hz : HZ m Γ t)
-        (_hrun : Steps P m (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))) (.ok m' .skip))
+        (_hrun : Steps P m (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))) (.ok m' .skip))
         (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st (callRen fn.params args base p) = some ⟨true, some v⟩ ∧
           ownOf E.own p = true ∧ ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
@@ -235,7 +235,7 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     (FnEmb.ok_sound hok).sim_ren hchk hl hβ
   have hsv : ∀ v ∈ s.ovars P, swps L v = σ v := fun v hv =>
     hL v (hst ▸ SK.vars_sub s v (SK.ovars_sub P s v hv))
-  have hbody : (fnRun fn).rename (swps L) = wrapParams fn.params base 0 (fn.body.rename σ) := by
+  have hbody : (fnRun fn).rename (swps L) = wrapParams fn.wps base 0 (fn.body.rename σ) := by
     rw [← fnRun_callRen, ← hst]
     exact SK.stmt_ren_congr s hmid (fun v hv => hL v (hst ▸ hv))
   have hsink : ∀ p ∈ sinksOf as, swps L p = σ p := fun p hp => by
@@ -244,11 +244,11 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
   refine ⟨s, f, sm, as, swps L, hs, hst, hf, hsm, hb, hstB, hβ.inj, hL, ?_⟩
   intro hP hPc t K z io hR ξ Γ F Δ m m' ht hi hc hcd hsc hz hrun hsk hdj hm hJ
   have hRc := Redex.inFrozen hR
-  have hK : K (.frozen z io (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))) = t := hR.eq.symm
+  have hK : K (.frozen z io (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))) = t := hR.eq.symm
   let S := (s.ovars P).map (swps L)
   have hS : ∀ y ∈ S, y < m.nv := by
     intro y hy
-    obtain ⟨ξ', Γ', F', Δ', -, hiB⟩ := (hRc (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))).typed ξ Γ F Δ (hK ▸ ht) (hK ▸ hi)
+    obtain ⟨ξ', Γ', F', Δ', -, hiB⟩ := (hRc (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))).typed ξ Γ F Δ (hK ▸ ht) (hK ▸ hi)
     refine hiB.nvS y ?_
     obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
     have : swps L y0 ∈ ((fnRun fn).rename (swps L)).vars := by
@@ -598,7 +598,7 @@ theorem callStmt_redex (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : S
     ∃ K0, Redex (callStmt fn args base x k) K0
       (.frozen ((List.range base).filter (fun v => !(inoutArgs fn.params args).contains v))
         (inoutArgs fn.params args)
-        (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))) := by
+        (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))) := by
   unfold callStmt callIn resFrame
   split
   · exact ⟨_, .scope (.seq (.scopeD (.seq .here)))⟩
@@ -767,7 +767,7 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
     (hcd : MemCodes P m) (hsc : t.codesOK P) (hz : HZ m Γ t)
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
     (hrun : Steps P (callStart m m1 fn x).sweepD
-      (wrapParams fn.params m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) (.ok m' .skip)) :
+      (wrapParams fn.wps m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) (.ok m' .skip)) :
     ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
       SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧
       cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
@@ -865,7 +865,7 @@ theorem FnEmb.ok_program {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap
       (∀ m2 s2, Settle P (callStart m1 mb fn x).sweepD (C (callStmt fn args m1.nv x k)) m2 s2 →
         m2 = (callStart m1 mb fn x).sweepD ∧ s2 = C (callStmt fn args m1.nv x k)) ∧
       ∀ m', Steps P (callStart m1 mb fn x).sweepD
-          (wrapParams fn.params m1.nv 0 (fn.body.rename (callRen fn.params args m1.nv)))
+          (wrapParams fn.wps m1.nv 0 (fn.body.rename (callRen fn.params args m1.nv)))
           (.ok m' .skip) →
         ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
           SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧

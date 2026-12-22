@@ -19842,10 +19842,17 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
+// The runtime's two releases of a raw block. They differ in what the
+// optimiser may do with the block's last contents (see nurl_block_free's
+// definition in the module header), and in nothing the checker asks.
+@ is_raw_release s name → b {
+    ^ | ( seq name `nurl_free` ) ( seq name `nurl_block_free` )
+}
+
 // Does a call of `name` free the block its pointer argument points to?
 @ rawf_is_free i name → b {
     : s w ( eng_str name )
-    ^ | ( seq w `nurl_free` ) ( seq w `free` )
+    ^ | ( is_raw_release w ) ( seq w `free` )
 }
 
 // A raw free of a pointer of value `av`: for each loan it holds that a
@@ -25305,10 +25312,9 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = e + e 1
     }
-    // (…where the engine reads raw bodies, a raw free - `nurl_free`, libc's
-    // `free` - of a pointer read out of a sealed representation's
-    // raw-pointer field releases what the field points to: rawf_free,
-    // AGORA-1154)
+    // (…where the engine reads raw bodies, a raw free (rawf_is_free) of a
+    // pointer read out of a sealed representation's raw-pointer field
+    // releases what the field points to: rawf_free, AGORA-1154)
     ? & & != 0 g_eng_rawwalk > n 0 ( rawf_is_free name ) { ( rawf_free st ( wv_at avs 0 ) line ) } {}
     = g_fc_wbs 0
     ? != tkv 0 { ( eng_take_views_on st tkv dest avs ) } {}
@@ -46861,7 +46867,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ? == arg_idx 0 { ( __slice_view_write_check lex call_name at ) } {}
             // `( nurl_free # s st )`: a heap object released here (see
             // mem_settle_scratch).
-            ? ( seq call_name `nurl_free` )
+            ? ( is_raw_release call_name )
             { ( nurl_sym_def g_pending_impl ( nurl_str_cat4 `stfree##` ( nurl_sym_get syms `__fn_self_name__` ) `##`
                 ( nurl_sym_get syms `__last_ident_name__` ) ) `1` ) } {}
             // (A block whose tail is a call, or a join, hands on that one's
@@ -47296,7 +47302,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ? ( str_contains_word ( nurl_sym_get2 syms call_name `__ffi_writes` ) ( nurl_str_int arg_idx ) ) { ( __rpg_write syms __rda `m` ) } {}
                 } {}
                 ? == arg_idx 0 {
-                    : s __me_base ( bck_generic_base call_name )
+                    : s __me_base ( bck_prim_name call_name )
                     ? ( __raw_writer __me_base ) { ( __rpg_write syms __rda `m` ) } {}
                     ? ( __raw_reallocator __me_base ) { ( __rpg_write syms __rda `r` ) } {}
                 } {}
@@ -47724,7 +47730,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         } {}
         // §2.1b Freeing what the compiler already frees.
         //
-        // `nurl_free` is excluded from the destructor move rule above
+        // A raw release is excluded from the destructor move rule above
         // because it usually reclaims raw `nurl_alloc` memory that
         // nothing tracks. But when its argument names a binding the
         // auto-drop layer DID register — an owned string from
@@ -47749,7 +47755,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // rule was scoped out of closures while only the `^` exit did.
         // (Not a field read under the cast — `# s # *u . t host` frees the
         // buffer `t` points at, not `t`.)
-        ? & & & != g_borrowck 0 ( seq fname `nurl_free` ) == arg_idx 0 ! arg_had_fread
+        ? & & & != g_borrowck 0 == arg_idx 0 ( is_raw_release fname ) ! arg_had_fread
         { : s nf_id ( nurl_sym_get syms `__last_ident_name__` )
             ? != 0 ( nurl_str_len nf_id )
             { : s nf_ptr ( nurl_sym_get2 syms nf_id `__ptr` )
@@ -47771,7 +47777,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // hand-written `( nurl_free # s # *u f 1 )` — or the same through a
         // `: *u e # *u f 1` local — frees it twice. It was the documented
         // way to reclaim an escaped closure; now it is a double free.
-        ? & ( seq fname `nurl_free` ) == arg_idx 0
+        ? & == arg_idx 0 ( is_raw_release fname )
         { : s __nf_eo ( nurl_sym_get syms `__last_env_of__` )
             : s __nf_id ( nurl_sym_get syms `__last_ident_name__` )
             : s __nf_of ? != 0 ( nurl_str_len __nf_eo ) ( nurl_str_cat __nf_eo `` )
@@ -68841,7 +68847,7 @@ unsafe @ bck_core_file_name s path → s {
 @ __bck_raw_call_l s base → b {
     // (`vec_set_len` declares raw writes initialised: the elements it
     // exposes are whatever the memory held.)
-    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
+    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
 }
 
 // A function that takes a raw pointer (`*T` in a parameter's type, outside
@@ -68952,7 +68958,8 @@ unsafe @ __callee_decl_name s cn → s {
 }
 
 inline @ __bck_raw_call_rules i lex i syms s call_name → v {
-    : s base ( bck_generic_base call_name )
+    : s base ( bck_prim_name call_name )
+    : s shown ( bck_generic_base call_name )
     ? != 0 g_raw_fns {
         ? | != 0 ( nurl_sym_len g_raw_fns call_name ) != 0 ( nurl_sym_len g_raw_fns ( __callee_decl_name call_name ) ) {
             ( __raw_call_die lex ( nurl_str_cat3 `'` ( bck_fn_show call_name ) `' is declared 'raw': it trusts its caller for what its comment says it requires (a pointer that is live, a size that fits, code that is sound), which the compiler cannot check — so only an 'unsafe' function, vouching for that, may call it. Use the safe API its package offers around it, or, if this function genuinely needs it and you vouch for the call, declare it 'unsafe @ name …'.` ) )
@@ -68960,7 +68967,7 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
         } {}
     } {}
     ? | ( bck_raw_call base ) != 0 ( nurl_sym_len2 syms call_name `__rawcall` ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' handles raw memory, which only an 'unsafe' function may do: what it returns or takes is memory the compiler cannot follow, so a mistake there is a use-after-free, a double free or a leak no check can see. Use the owning types instead (String, Vec, HashMap, Box/Rc, a struct of them — they release themselves), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' handles raw memory, which only an 'unsafe' function may do: what it returns or takes is memory the compiler cannot follow, so a mistake there is a use-after-free, a double free or a leak no check can see. Use the owning types instead (String, Vec, HashMap, Box/Rc, a struct of them — they release themselves), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
         ^ v
     } {}
     // An Arc's payload is frozen once made (h213): replacing it in place
@@ -68975,11 +68982,11 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
         ^ v
     } {}
     ? & ( bck_raw_addr_call base ) ( __fn_from_stdlib base ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' takes a physical address as a plain integer, and the CPU or the device reads or writes memory there whatever the number is — only an 'unsafe' function, which vouches that the address is the device's own register block or a buffer it owns, may call it.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' takes a physical address as a plain integer, and the CPU or the device reads or writes memory there whatever the number is — only an 'unsafe' function, which vouches that the address is the device's own register block or a buffer it owns, may call it.` ) )
         ^ v
     } {}
     ? & ( bck_raw_stream_call base ) ( __fn_from_stdlib base ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' passes a C stream (a FILE*) as a string ('s'): read as text it is not one, and a string taken as a stream is closed as one when its File goes — memory the program does not own. Only an 'unsafe' function may call it. Use a File (file_open, file_create, file_close): it owns its stream, and closing it twice is harmless.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' passes a C stream (a FILE*) as a string ('s'): read as text it is not one, and a string taken as a stream is closed as one when its File goes — memory the program does not own. Only an 'unsafe' function may call it. Use a File (file_open, file_create, file_close): it owns its stream, and closing it twice is harmless.` ) )
         ^ v
     } {}
     ? | != 0 ( nurl_sym_len2 syms call_name `__ffi_raw` ) ( bck_raw_handle_call base ) {
@@ -68990,10 +68997,10 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
         ( __raw_call_die lex ( nurl_str_cat3 `'` call_name `' is a foreign (FFI) function declared outside the standard library: the compiler cannot see what it does with the memory it is handed. Call it only from an 'unsafe' function ('unsafe @ name …'), which vouches that the call is memory-safe, and give the rest of the program a safe wrapper around it.` ) )
     } {}
     ? ( __fn_raw_param syms call_name ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' takes a raw pointer ('*T') and reads or writes through it as far as its caller says, which only an 'unsafe' function may vouch for: a pointer carries no length, so the compiler cannot check that the memory is there. Use the safe API over the owning value (a Vec, a String, a Slice of a Vec), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' takes a raw pointer ('*T') and reads or writes through it as far as its caller says, which only an 'unsafe' function may vouch for: a pointer carries no length, so the compiler cannot check that the memory is there. Use the safe API over the owning value (a Vec, a String, a Slice of a Vec), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
     ? ( __fn_raw_ret syms call_name ) {
-        ( __raw_call_die lex ( nurl_str_cat3 `'` base `' hands back a raw pointer ('*T'), which only an 'unsafe' function may take: the compiler stops following what it points at once the address is out, so reading through it, keeping it, or passing it on as a string ('s') can reach freed memory or run past the buffer. Use the safe API over the owning value (vec_get or iteration for a Vec, a Slice of it, string_data for a String's text), or, if this function genuinely needs the raw pointer and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+        ( __raw_call_die lex ( nurl_str_cat3 `'` shown `' hands back a raw pointer ('*T'), which only an 'unsafe' function may take: the compiler stops following what it points at once the address is out, so reading through it, keeping it, or passing it on as a string ('s') can reach freed memory or run past the buffer. Use the safe API over the owning value (vec_get or iteration for a Vec, a Slice of it, string_data for a String's text), or, if this function genuinely needs the raw pointer and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
     // (AGORA-1332: a helper that is safe code itself trusts nothing it is
     // handed: a safe call, __priv_helper_safe)
@@ -69872,7 +69879,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 //
 //   1. A bare-identifier argument passed to an explicit or inferred
 //      sink parameter. Names and return types never imply consumption.
-//      Raw `nurl_free` has its own allocation-provenance check.
+//      A raw release has its own allocation-provenance check.
 //
 //   2. A binding-to-binding copy `: T b a` of an owned heap value.
 //      `b` becomes the value's owner; `a` is moved. This makes the
@@ -82215,6 +82222,15 @@ unsafe @ __bck_row_sl s rec → s {
     : i k ( nurl_str_find callee `__` )
     ? <= k 0 { ^ ( nurl_str_cat callee `` ) } {}
     ^ ( nurl_str_slice callee 0 k )
+}
+
+// The name by which the lists of raw-memory functions know a callee: the
+// generic it is an instance of, else its own. A runtime function is no
+// generic: a program's own `nurl_free__peek` is what its body is.
+@ bck_prim_name s callee → s {
+    : s g ( bck_generic_base callee )
+    ? != 0 ( nurl_sym_len2 g_generic_syms g `__tparams` ) { ^ g } {}
+    ^ ( nurl_str_cat callee `` )
 }
 
 // Does `callee` (an instance, or its generic) only ever invoke its closure
@@ -108347,13 +108363,14 @@ unsafe @ __clo_mut_edge_note i k s callee i j → v {
 // A raw-memory primitive that moves or releases the block it is handed
 // first.
 @ __raw_reallocator s base → b {
-    ^ ( str_contains_word `nurl_free nurl_realloc free realloc` base )
+    ^ | ( is_raw_release base ) ( str_contains_word `nurl_realloc free realloc` base )
 }
 
 // A raw-memory primitive that writes through its first argument.
 @ __raw_writer s base → b {
     ? != 0 ( nurl_str_starts base `nurl_poke` ) { ^ T } {}
-    ^ ( str_contains_word `nurl_vctl_set nurl_memcpy nurl_memmove nurl_memset nurl_free nurl_realloc memcpy memmove memset free realloc` base )
+    ? ( is_raw_release base ) { ^ T } {}
+    ^ ( str_contains_word `nurl_vctl_set nurl_memcpy nurl_memmove nurl_memset nurl_realloc memcpy memmove memset free realloc` base )
 }
 
 // The parameter indices a summary's word list names, as bits.
@@ -131904,9 +131921,25 @@ unsafe @ __ir_calls_level s ir i set → i {
     // nurl_lex_filename, nurl_sym_*, nurl_cg_*, nurl_get_last_type
     // and _set_last_type are pure-NURL @-fns (see top of this file).
     ( __emit_rt_decl syms `declare i8*  @nurl_malloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare i8*  @nurl_alloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare i8*  @nurl_zalloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare i8*  @nurl_realloc(i8*, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
+    // The runtime's allocator, described to LLVM: what these return is fresh
+    // memory no other pointer reaches (noalias), of the size asked for. A
+    // loop over several blocks keeps their pointers apart, as it would for
+    // malloc's. A block the program clears right away becomes one
+    // nurl_zalloc ("alloc-variant-zeroed", LLVM 21 on; before that the
+    // attribute says nothing). Two things LLVM knows of malloc and free are
+    // left out on purpose:
+    //  - nurl_free_nonnull below is not called a release (allockind("free")).
+    //    LLVM would then drop what is written to a block just before it goes,
+    //    a secret's wipe first of all (std/hkdf, std/hash_sha256). Only
+    //    nurl_block_free says it, at its own call.
+    //  - nurl_alloc is not "uninitialized". A byte nobody wrote would then be
+    //    undefined, a different value at each look; it is some value
+    //    (formal/B/Cell.lean).
+    // The runtime keeps the bodies out of line (NURL_TLS_FN): a release reads
+    // the word before the block, which is outside of what the size describes.
+    ( __emit_rt_decl syms `declare noalias i8*  @nurl_alloc(i64) allockind("alloc") allocsize(0) "alloc-family"="nurl" "alloc-variant-zeroed"="nurl_zalloc" "nurl.value-only"="0" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare noalias i8*  @nurl_zalloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl" "nurl.value-only"="0" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare noalias i8*  @nurl_realloc(i8* allocptr nocapture, i64) allockind("realloc") allocsize(1) "alloc-family"="nurl" "nurl.value-only"="1" "nurl.raw"="1"` )
     // nurl_free is DEFINED here, like nurl_peek below, as its NULL test
     // in front of the runtime's release (nurl_free_nonnull). Most
     // releases are of NULL — a slot whose value moved on — and as a call
@@ -131917,7 +131950,7 @@ unsafe @ __ir_calls_level s ir i set → i {
     // for free: a full-LTO link keeps a thin runtime.o apart from the
     // module, and the paths without LTO (zig, wasm, the portable release
     // link) never inline a runtime function at all.
-    ( emit `declare void @nurl_free_nonnull(i8*)` )
+    ( emit `declare void @nurl_free_nonnull(i8* nocapture)` )
     // A named function's publish of its proof, made only where a caller
     // asks it (`%need`, its `@.__nurl_rosneed.N`; mem_publish_return_proof).
     // A direct call, inlined, so the panic graph (__mp_callee) still sees
@@ -131926,6 +131959,13 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( emit `define linkonce_odr i64 @__nurl_ret_owned_ask(i1 %ask) alwaysinline {\nentry:\n  br i1 %ask, label %get, label %done\nget:\n  %p = call i64 @nurl_ret_owned_get()\n  br label %done\ndone:\n  %r = phi i64 [ 0, %entry ], [ %p, %get ]\n  ret i64 %r\n}` )
     ( __emit_rt_decl_as syms `declare void @nurl_free(i8*) "nurl.raw"="1"`
     `define linkonce_odr void @nurl_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* %p)\n  br label %fr.done\nfr.done:\n  ret void\n}` )
+    // …and the release of a block whose contents end with it (RawBlock's
+    // drop): LLVM may leave out what was written to it last and nothing
+    // read, and a block nothing reads at all. A loop that works in a scratch
+    // block then keeps it in registers, and does not write them back at the
+    // end for a release to see.
+    ( __emit_rt_decl_as syms `declare void @nurl_block_free(i8*) "nurl.raw"="1"`
+    `define linkonce_odr void @nurl_block_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* allocptr %p) allockind("free") "alloc-family"="nurl"\n  br label %fr.done\nfr.done:\n  ret void\n}` )
     // CPU dispatch for the `simd` prefix (grammar v2.6). Cached in the
     // runtime and answered from a constructor, so the dispatcher a
     // marked function grows is a load, a test and a branch the predictor
@@ -132833,6 +132873,7 @@ unsafe @ __canon_import_key s path → s {
     ( nurl_sym_def syms `nurl_stdin_eof` `i64` )
     ( nurl_sym_def syms `free` `void` )
     ( nurl_sym_def syms `nurl_free` `void` )
+    ( nurl_sym_def syms `nurl_block_free` `void` )
     ( nurl_sym_def syms `nurl_closure_drop` `void` )
     ( nurl_sym_def syms `nurl_closure_clone` `i8*` )
     ( nurl_sym_def syms `nurl_closure_own` `i8*` )
@@ -132840,6 +132881,7 @@ unsafe @ __canon_import_key s path → s {
     // The raw allocator ABI consumes its buffer. This contract also seeds
     // transitive consumption through casts, aliases and forward helpers.
     ( nurl_sym_def g_fn_sink `nurl_free` `0` )
+    ( nurl_sym_def g_fn_sink `nurl_block_free` `0` )
     ( nurl_sym_def g_fn_sink `free` `0` )
     // nurl_map_* lives as the generic HashMap[K V] — see emit_preamble.
     ( nurl_sym_def syms `nurl_memcpy` `void` )
