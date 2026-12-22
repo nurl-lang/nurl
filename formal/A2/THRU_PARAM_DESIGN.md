@@ -23,10 +23,12 @@ lands with its full proof, and none weakens a theorem. In place:
   functions, no views passed, no kept view, `ThruArgsOK`), and preservation
   holds for such a call (`callCase`, with
   `CallH.typedT`, `CallH.invT`, `CallH.keepT` and `CallH.heldZT`). The
-  checker's deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) still
-  refuse a `thru` function, as `DtorOK`, `Implements` and A3's
-  `DupFn`/`LockFn` ask `thruOn = []`, and the translator puts no parameter in
-  `thru`. Nothing changes for any program today. The rule is met:
+  checker decides it (stage 5a): `fnOK2B` checks a `thru` function's body
+  in its view `sigCtxT`, `callB2` a call into one (`thruCallB`, `thruArgsB`),
+  and `thruOKRB` a change through a `thru` region. `implementsB` and
+  `dtorOKB` still refuse one, as `DtorOK`, `Implements` and A3's
+  `DupFn`/`LockFn` ask `thruOn = []`. The translator puts no parameter in
+  `thru` yet, so nothing changes for any program today. The rule is met:
   `A2/ThruAddWitness.lean` types `add` below and its call on an owner;
 - a part-lend at a part parameter (stage 4b, `Fn.thruPart`, below):
   `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner,
@@ -273,11 +275,26 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
 4. **Callers handing a borrow** (case 2). The kinds-composed lift of the
    argument's path, the exit `killThru`. The witness: `put` above, typed,
    and `put` with a second live view of `t`'s element, refused.
-5. **The checker and the translator.** `C.A2Call`'s decider for the
-   argument rule, with its soundness proof. The translator and C.Elab put
-   a changed handle parameter in `thru` where nurlc's flags do not say
-   `inout`, and translate its changes through a borrow (`__edit_through`).
-   Examples measured: jira_manager, smtp_send, ws_deflate_echo.
+5. **The checker and the translator.**
+   - (5a, landed) The deciders, each with its soundness proof:
+     - `thruArgsB` (`ThruArgsOK`) and `thruCallB` (`ThruCallOK`) in
+       `callB2`;
+     - `thruOKRB`'s `thru`-region case (`ThruCanDo`, `ThruFree`);
+     - `fnOK2B` checking the body in `sigCtxT`, with `isOutRegionB` at its
+       ends.
+     The plain view is chosen once per function, so the kernel's check of a
+     program with no `thru` function costs what it did. `C/ThruWitness.lean`:
+     the kernel accepts `add`, `fwd`, `put` and their calls, and refuses the
+     call beside a second live view.
+   - (5b) The translator and C.Elab:
+     - put a changed handle parameter in `thru` where some call hands it a
+       borrow; `jira_manager`'s `__jira_arr_add_unique` is handed a part of
+       `transitions`;
+     - set `thruPart` where some call hands a part, closed down the calls of
+       part functions;
+     - translate a change through a `thru` parameter directly (`.edit true p
+       op`).
+     Examples measured: jira_manager, smtp_send, ws_deflate_echo.
 
 ## Stage 4: a borrowed argument
 

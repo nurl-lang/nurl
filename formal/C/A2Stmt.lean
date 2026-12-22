@@ -1526,6 +1526,49 @@ theorem noThruB_sound {P : Prog} {σ : Nat} (h : noThruB P σ = true) : ¬ ThruF
   simp only [noThruB, Bool.and_eq_true, decide_eq_true_eq] at h
   exact fun ht => thruClosedB_sound h.2 ht h.1
 
+/-- One round of the through-changing set: every function whose body
+    changes elements through a borrow, or calls one of `S`. -/
+def thruStep (P : Prog) (S : List Nat) : List Nat :=
+  (List.range P.length).filter fun f => match P[f]? with
+    | some fn => fn.body.hasThru || fn.body.calls.any (· ∈ S)
+    | none => false
+
+/-- The through-changing set, grown round by round from nothing until a
+    round adds nothing (at most one round per function). A search of every
+    call chain (`n` calls deep from each function) was exponential in the
+    depth. -/
+def thruIter (P : Prog) : Nat → List Nat → List Nat
+  | 0, S => S
+  | n + 1, S => let S' := thruStep P S; if S' = S then S else thruIter P n S'
+
+def thruSet (P : Prog) : List Nat := thruIter P P.length []
+
+theorem thruStep_sound {P : Prog} {S : List Nat} (hS : ∀ g ∈ S, ThruFn P g) :
+    ∀ f ∈ thruStep P S, ThruFn P f := by
+  intro f hf
+  simp only [thruStep, List.mem_filter] at hf
+  obtain ⟨_, h⟩ := hf
+  split at h
+  · rename_i fn hfn
+    simp only [Bool.or_eq_true, List.any_eq_true, decide_eq_true_eq] at h
+    rcases h with h | ⟨g, hg, hgS⟩
+    · exact .here hfn h
+    · exact .call hfn hg (hS g hgS)
+  · cases h
+
+theorem thruIter_sound {P : Prog} : ∀ {n : Nat} {S : List Nat}, (∀ g ∈ S, ThruFn P g) →
+    ∀ f ∈ thruIter P n S, ThruFn P f
+  | 0, _, hS => hS
+  | n + 1, S, hS => by
+    simp only [thruIter]
+    split
+    · exact hS
+    · exact thruIter_sound (thruStep_sound hS)
+
+/-- `ThruFn P f`, found: `f` is in the through-changing set. -/
+theorem thruSet_sound {P : Prog} {f : Nat} (h : f ∈ thruSet P) : ThruFn P f :=
+  thruIter_sound (fun _ h => by cases h) f h
+
 /-- `ThruFn P f → t.holdsView = false`, decided: `t` holds no views, or `f`
     is in the closed thru-free set. -/
 def thruViewB (P : Prog) (f : Nat) (t : Ty) : Bool := !t.holdsView || noThruB P f
@@ -1701,11 +1744,20 @@ def thruOKRB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List D
       (Er.live || decide (Er.mode = .region)) &&
       (canDoB2 Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ||
         (decide (Er.mode = .region) && decide (Er.ty = .int) &&
-          decide (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec = .dropIn))) &&
+          decide (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec = .dropIn)) ||
+        -- (AGORA-1316 stage 5: a `thru` parameter's region, of its owning type)
+        (decide (Er.mode = .region) && Er.ty.owning &&
+          decide ((op.effAt d.kind (decide (Er.ty = tx)) Er.rvec).le .drop) &&
+          (match op.effAt d.kind (decide (Er.ty = tx)) Er.rvec with | .dropInAt _ => false | _ => true))) &&
       dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
       decide (d.kind.viaPay ≠ true) &&
       heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root &&
-      ownFreeB d.root Er
+      ownFreeB d.root Er &&
+      -- (... through which a change ends every dependency on it: none is a
+      -- borrowed parameter's, none a destructor's view, `ThruFree`)
+      (!(decide (Er.mode = .region) && decide (Er.ty ≠ .int)) ||
+        (allNaming d.root (fun E => !rootIn d.root E || !decide (E.mode = .rootb)) T1 &&
+          dtorSafeT T1 .replace false d.root))
     | none => false
 
 theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {Ps : List Dep}
@@ -1721,19 +1773,24 @@ theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {P
   | none => intro hr; cases hr
   | some Er =>
     intro hr
-    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hr
-    obtain ⟨⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩, hof⟩ := hr
-    -- (a region the checker changes through is an ordinary one, of `.int`:
-    -- it decides no `thru` function)
-    have hti : Er.mode = .region → Er.ty = .int := fun hm => by
-      rcases hc with hc | hc
-      · exact absurd (canDoB2_sound hc).ownSlot (by rw [hm]; simp [Mode.ownSlot])
-      · exact hc.1.2
+    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hr
+    obtain ⟨⟨⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩, hof⟩, hfree⟩ := hr
     refine ⟨Er, rfl, hl, ?_, dtorSafeT_sound hds, hsh, heldOKB_sound hho, ownFreeB_sound hof,
-      fun hm ht => absurd (hti hm) ht⟩
-    rcases hc with hc | hc
-    · exact Or.inl (canDoB2_sound hc)
-    · exact Or.inr (Or.inl ⟨hc.1.1, hc.2⟩)
+      fun hm ht => ?_⟩
+    · rcases hc with (hc | hc) | hc
+      · exact Or.inl (canDoB2_sound hc)
+      · exact Or.inr (Or.inl ⟨hc.1.1, hc.2⟩)
+      · refine Or.inr (Or.inr ⟨hc.1.1.1, hc.1.1.2, hc.1.2, fun i he => ?_⟩)
+        have := hc.2; rw [he] at this; cases this
+    · rcases hfree with hf | ⟨hnr, hdr⟩
+      · simp only [decide_eq_false_iff_not, Bool.and_eq_false_iff] at hf
+        rcases hf with hf | hf
+        · exact absurd hm (by simpa using hf)
+        · exact absurd ht (by simpa using hf)
+      · refine ⟨fun q E hq hrb d' hd' hdr => ?_, dtorSafeT_sound hdr⟩
+        have hp := allNaming_sound (fun E hr => by simp [hr]) hnr q E hq
+        have hri : rootIn d.root E = true := List.any_eq_true.mpr ⟨d', hd', by simp [hdr]⟩
+        simp [hrb, hri] at hp
 
 /-- `EditArg`, decided: a push or an element set stores a live `y` of the
     element type, taken as `PushArg` takes it; a truncation takes an
