@@ -128468,6 +128468,27 @@ unsafe @ __import_allowed s path → b {
     ^ ok
 }
 
+// The path of the `$` directive's string token at `lex`, normalized
+// (__norm_import_path). No file is named with a line break: one in the
+// token is refused at the `$` before normalization can drop it (`a` + a
+// line break + `/..` folds away), so every reader of an import agrees.
+// A path quoted across lines would also split the diagnostic that names
+// it, where a reader of nurlc's output takes the rest for other lines.
+@ __import_path_tok i lex i iline i icol → s {
+    : s raw ( nurl_lex_val lex )
+    : ( Slice u ) rv ( slice_of_str raw )
+    : i rn ( nurl_str_len raw )
+    : ~ i rk 0
+    ~ < rk rn {
+        : i rc ( slice_byte rv rk )
+        ? | == rc 10 == rc 13 {
+            ( die_pos lex iline icol `an import path holds no line break — write the file's path on one line between the backticks` )
+            = rk rn
+        } { = rk + rk 1 }
+    }
+    ^ ( __norm_import_path raw )
+}
+
 // A missing import file used to die inside the runtime's
 // nurl_read_file as a bare `nurlc: cannot open '<path>'` — no file,
 // line, or `error:` tag, so nothing (editor, agent, the multi-error
@@ -128475,20 +128496,6 @@ unsafe @ __import_allowed s path → b {
 // pre-scans and gen_import_decl — calls this first: the diagnostic
 // lands on the `$` directive with the resolution order spelled out.
 @ __require_import_file i lex i iline i icol s path → v {
-    // No file is named with a line break, and one inside the path would
-    // split the diagnostic that quotes it across lines, where a reader of
-    // the output takes the rest for other lines.
-    : ( Slice u ) pv ( slice_of_str path )
-    : i pn ( nurl_str_len path )
-    : ~ i pk 0
-    ~ < pk pn {
-        : i pc ( slice_byte pv pk )
-        ? | == pc 10 == pc 13 {
-            ( die_pos lex iline icol `an import path holds no line break — write the file's path on one line between the backticks` )
-            ^
-        } {}
-        = pk + pk 1
-    }
     // Under confinement a file outside the roots answers exactly as a
     // missing one does: a different message would tell the caller which
     // paths exist on the machine.
@@ -128523,7 +128530,7 @@ unsafe @ __import_allowed s path → b {
     : i __li_line ( nurl_lex_line lex )
     : i __li_col ( nurl_lex_col lex )
     ( nurl_lex_advance lex )  // consume '$'
-    : s path ( __norm_import_path ( nurl_lex_val lex ) )
+    : s path ( __import_path_tok lex __li_line __li_col )
     ( lint_note_import path __li_line __li_col )
     ( nurl_lex_advance lex )  // consume path STR
     : ~ s alias ``
@@ -134482,7 +134489,7 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
             : i __im_cl ( nurl_lex_col lex )
             ( nurl_lex_advance lex )
             ? == ( nurl_lex_type lex ) TT_STR {
-                : s path ( __norm_import_path ( nurl_lex_val lex ) )
+                : s path ( __import_path_tok lex __im_ln __im_cl )
                 ( nurl_lex_advance lex )
                 : s alias ? ( __import_alias_tok lex ) ( nurl_str_cat ( nurl_lex_val lex ) `` ) ``
                 ? != 0 ( nurl_str_len alias ) { ( nurl_lex_advance lex ) } {}
@@ -135092,7 +135099,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                     { : i __im_ln ( nurl_lex_line lex )
                         : i __im_cl ( nurl_lex_col lex )
                         ( nurl_lex_advance lex )  // skip '$'
-                        : s path ( __norm_import_path ( nurl_lex_val lex ) )
+                        : s path ( __import_path_tok lex __im_ln __im_cl )
                         ( nurl_lex_advance lex )  // skip path STR
                         : ~ s alias ``
                         ? ( __import_alias_tok lex )
@@ -135427,7 +135434,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                         : i __im_cl ( nurl_lex_col lex )
                         ( nurl_lex_advance lex )
                         ? == ( nurl_lex_type lex ) TT_STR
-                        { : s path ( __norm_import_path ( nurl_lex_val lex ) )
+                        { : s path ( __import_path_tok lex __im_ln __im_cl )
                             ( nurl_lex_advance lex )
                             : ~ s alias ``
                             ? ( __import_alias_tok lex )
