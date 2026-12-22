@@ -217,5 +217,40 @@ cp "$ROOT/tools/fuzz/holes/write_guard_payload_field_grown_twice_through_a_handl
     && ok "--engine-rawwalk from a package's root: the library's functions are its" \
     || bad "--engine-rawwalk from a package's root: the library's functions are its" "$(grep -m1 error "$WORK/rw.err")"
 
+# 13. Without realpath (wasm32-wasi has none; here a preloaded one answers
+#     nothing) a path is known by its text, byte for byte: only
+#     `compiler/nurlc.nu` under the root is the compiler's own source, whose
+#     `parse_type` hands back a fresh string. A program's file whose name
+#     differs in case, or holds a `\`, was taken for it, and the literal its
+#     `parse_type` returns was freed (AGORA-1436).
+if [ "$(uname -s)" = Linux ] && command -v "${CC:-cc}" > /dev/null; then
+    R="$WORK/noreal"
+    mkdir -p "$R/compiler" "$R/a:compiler/compiler"
+    ln -s "$ROOT/stdlib" "$R/stdlib"
+    ln -s "$ROOT/stdlib" "$R/a:compiler/stdlib"
+    printf '#include <stddef.h>\nchar *realpath(const char *p, char *r) { (void)p; (void)r; return NULL; }\n' > "$R/norp.c"
+    "${CC:-cc}" -shared -fPIC -o "$R/norp.so" "$R/norp.c"
+    printf '@ parse_type i a → s { ^ `text` }\n@ main → i {\n    : ~ s x ( parse_type 1 )\n    = x ( parse_type 2 )\n    ( nurl_print x )\n    ^ 0\n}\n' > "$R/prog.nu"
+    # nr <root> <file>: its IR, realpath answering nothing.
+    nr() { (cd "$R" && NURL_STDLIB="$1" LD_PRELOAD="$R/norp.so" "$NURLC" "$2") 2> /dev/null; }
+    nr "" prog.nu > "$WORK/nr.ll"
+    # The control: at the compiler's own path the same text is its source.
+    cp "$R/prog.nu" "$R/compiler/nurlc.nu"
+    if [ -s "$WORK/nr.ll" ] && ! nr "" compiler/nurlc.nu | cmp -s - "$WORK/nr.ll"; then
+        ok "no realpath: compiler/nurlc.nu is the compiler's own source"
+    else
+        bad "no realpath: compiler/nurlc.nu is the compiler's own source" "the control does not differ"
+    fi
+    for f in compiler/NURLC.nu 'compiler\nurlc.nu' 'a:compiler/compiler/NURLC.nu' 'a:compiler\compiler\nurlc.nu'; do
+        case "$f" in a:*) lib=a:compiler ;; *) lib= ;; esac
+        cp "$R/prog.nu" "$R/$f"
+        if nr "$lib" "$f" | cmp -s - "$WORK/nr.ll"; then
+            ok "no realpath: $f is a program's"
+        else
+            bad "no realpath: $f is a program's" "compiled as the compiler's own source"
+        fi
+    done
+fi
+
 if [ "$fails" -eq 0 ]; then echo "lib_root: all assertions hold"; exit 0; fi
 echo "lib_root: $fails assertion(s) FAILED"; exit 1
