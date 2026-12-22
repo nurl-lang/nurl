@@ -57,7 +57,7 @@ theorem sigCtx_spawn_none {fn : Fn} (hpar : ∀ pt ∈ fn.params, pt.1 = .sink �
     List.all_eq_true.mpr fun pt hpt => by simp [regioned, (hpar pt hpt).2]
   have h1 : ¬ v < fn.params.length := by omega
   have h2 : v ≠ fn.params.length := by omega
-  rw [sigCtx_noRegion hall]
+  rw [sigCtx_noRegion hall (Fn.thruOn_nil fun pt hpt h => by rw [(hpar pt hpt).1] at h; cases h)]
   simp [h1, h2]
 
 /-- The entries of a spawned function's own context: its parameters', and

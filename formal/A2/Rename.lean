@@ -6662,14 +6662,14 @@ theorem callThruOK_canon (h : S.OK) (hab : S.AbsOK Γa) (hR : S.R = []) {P : Pro
     (hexA : ∀ a ∈ args, ∃ Ea, Γa a = some Ea) (hvs : ∀ a ∈ args, S.isPi a = false)
     (hpost : PW (callPost (S.canon Γa) fn (args.map S.ρ)) (S.canon (callPost Γa fn args)))
     (hc : CallThruOK P Γa Fa fn args) : CallThruOK P (S.canon Γa) S.Fc fn (args.map S.ρ) := by
-  obtain ⟨hcalls, hnf, hnv, hvw, hio, hw⟩ := hc
+  obtain ⟨hcalls, hnf, hnv, hvw, hio, hw, hton⟩ := hc
   have hgi : ∀ i, i < fn.params.length → ∃ E, Γa (args.getD i 0) = some E ∧ S.isPi (args.getD i 0) = false ∧
       (args.map S.ρ).getD i 0 = S.ρ (args.getD i 0) := fun i hi => by
     have hia : i < args.length := hlen ▸ hi
     obtain ⟨E, hE⟩ := hexA _ (getD_mem' hia)
     exact ⟨E, hE, hvs _ (getD_mem' hia), getD_map hia _⟩
   have hae : ∀ {a : Var} {E : Entry}, Γa a = some E → argE Γa a = E := fun hE => by unfold argE; rw [hE]; rfl
-  refine ⟨hcalls, fun a' ha' ms q => ?_, fun i hi hhv => ?_, fun i hi hhv hty e he => ?_, hio, fun w' hw' => ?_⟩
+  refine ⟨hcalls, fun a' ha' ms q => ?_, fun i hi hhv => ?_, fun i hi hhv hty e he => ?_, hio, fun w' hw' => ?_, hton⟩
   · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ha'
     rw [argE_canon_ty h hab (hvs a ha)]; exact hnf a ha ms q
   · obtain ⟨E, hE, hnp, hg⟩ := hgi i hi

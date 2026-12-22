@@ -156,11 +156,11 @@ theorem dtor_body : ∃ Δ, StmtT P .none (sigCtx dtor) [] dtor.body Δ ∧
   let G := A2.setE (sigCtx dtor) 5 intE
   have hG : Calm G := calm_dtor.setE (by simp [intE])
   obtain ⟨Δ, ht, hcΔ, h1⟩ := thruL_typed (Q := P) hG (n := 5) (En := intE) (by simp [G, A2.setE]) rfl rfl (fun h => by simp [intE] at h)
-    (by decide) (by decide) (by decide) (by simp [G, A2.setE, sigCtx, isRegionIdx, dtor])
-    (by simp [G, A2.setE, sigCtx, isRegionIdx, dtor]) (by simp [G, A2.setE, sigCtx, isRegionIdx, dtor])
+    (by decide) (by decide) (by decide) (by simp [G, A2.setE, sigCtx, isRegionIdx, Fn.thruOn, dtor])
+    (by simp [G, A2.setE, sigCtx, isRegionIdx, Fn.thruOn, dtor]) (by simp [G, A2.setE, sigCtx, isRegionIdx, Fn.thruOn, dtor])
     (by simp [G, A2.setE, sigCtx, dtor, R0, resMode])
   refine ⟨_, StmtT.letv (P := P) (ξ := .none) (x := 5) (Γ := sigCtx dtor) (Γ1 := sigCtx dtor) (F := [])
-    (E := intE) rfl (by simp [sigCtx, isRegionIdx, dtor]) (by simp) (RhsT.expr ExprT.lit) ht.ofNone (hcΔ.endOK _)
+    (E := intE) rfl (by simp [sigCtx, isRegionIdx, Fn.thruOn, dtor]) (by simp) (RhsT.expr ExprT.lit) ht.ofNone (hcΔ.endOK _)
     (fun h => by simp [intE] at h), hcΔ.exitScope 5, ?_⟩
   simp [A2.exitScope, upd, A2.kill, h1, killE, hits, R0]
 

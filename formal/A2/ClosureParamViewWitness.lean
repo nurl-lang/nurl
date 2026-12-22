@@ -233,11 +233,11 @@ theorem sig_body : ∃ Δ, StmtT P .none (sigCtx sig) [] sig.body Δ ∧
   let G := A2.setE (sigCtx sig) 5 intE
   have hG : Calm G := calm_sig.setE (by simp [intE])
   obtain ⟨Δ, ht, hcΔ, h1'⟩ := thruL_typed (Q := P) hG (n := 5) (En := intE) (by simp [G, A2.setE]) rfl rfl (fun h => by simp [intE] at h)
-    (by decide) (by decide) (by decide) (by simp [G, A2.setE, sigCtx, isRegionIdx, sig])
-    (by simp [G, A2.setE, sigCtx, isRegionIdx, sig]) (by simp [G, A2.setE, sigCtx, isRegionIdx, sig])
+    (by decide) (by decide) (by decide) (by simp [G, A2.setE, sigCtx, isRegionIdx, Fn.thruOn, sig])
+    (by simp [G, A2.setE, sigCtx, isRegionIdx, Fn.thruOn, sig]) (by simp [G, A2.setE, sigCtx, isRegionIdx, Fn.thruOn, sig])
     (by simp [G, A2.setE, sigCtx, sig, R0, resMode])
   refine ⟨_, StmtT.letv (P := P) (ξ := .none) (x := 5) (Γ := sigCtx sig) (Γ1 := sigCtx sig) (F := [])
-    (E := intE) rfl (by simp [sigCtx, isRegionIdx, sig]) (by simp) (RhsT.expr ExprT.lit) ht.ofNone (hcΔ.endOK _)
+    (E := intE) rfl (by simp [sigCtx, isRegionIdx, Fn.thruOn, sig]) (by simp) (RhsT.expr ExprT.lit) ht.ofNone (hcΔ.endOK _)
     (fun h => by simp [intE] at h), hcΔ.exitScope 5, ?_⟩
   simp [A2.exitScope, upd, A2.kill, h1', killE, hits, R0]
 
@@ -245,8 +245,8 @@ theorem code_body : ∃ Δ, StmtT P .none (sigCtx code) [] code.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := by
   apply body_typed
-  exact storeE_typed (Q := P) calm_code (by simp [sigCtx, isRegionIdx, code]) (by simp [sigCtx, isRegionIdx, code])
-    (by simp [sigCtx, isRegionIdx, code]) (by simp [sigCtx, code, paramE, Es, sl, Ty.hasFn, regionP, regioned, Ty.holdsView])
+  exact storeE_typed (Q := P) calm_code (by simp [sigCtx, isRegionIdx, Fn.thruOn, code]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, code])
+    (by simp [sigCtx, isRegionIdx, Fn.thruOn, code]) (by simp [sigCtx, code, paramE, Es, sl, Ty.hasFn, regionP, regioned, Ty.holdsView])
     (by simp [sigCtx, code, R0, resMode])
 
 theorem code_ok : FnOK P code := by

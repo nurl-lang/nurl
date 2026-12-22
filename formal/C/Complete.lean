@@ -164,7 +164,7 @@ theorem CallThruOK.transfer {P P' : Prog} {Γ : Ctx} {F : List Var} {fn fn' : Fn
   intro h
   obtain ⟨h1, rest⟩ := h
   refine ⟨fun g hg ht => h1 g (hcalls g hg) (hthru g ht), ?_⟩
-  rw [← hs.params, callPost_sig hs]
+  rw [← hs.params, callPost_sig hs, ← hs.thruOn]
   exact rest
 
 /-- A function of `P` has, at its index in a completion, one of the same

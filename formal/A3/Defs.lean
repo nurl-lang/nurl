@@ -2613,7 +2613,10 @@ theorem sigCtx_plain {fn : Fn} (hio : ∀ pt ∈ fn.params, ∃ b, pt.1 = .inout
     simp only at hb; subst hb
     simp [paramE, hs, Entry.vdeps, Mode.ownSlot]
   · simp [Entry.vdeps, resMode]; split <;> simp [Mode.ownSlot]
-  · exact absurd hrg (by simp [regioned, hhv _ (List.getElem_mem hlt)])
+  · rcases hrg with hrg | hrg
+    · exact absurd hrg (by simp [regioned, hhv _ (List.getElem_mem hlt)])
+    · rw [Fn.thruOn_nil fun pt hpt h => by obtain ⟨b, hb⟩ := hio pt hpt; rw [hb] at h; cases h] at hrg
+      cases hrg
 
 /-- The accumulator's environment as its code changes it: the pair it
     replaces. -/
@@ -2632,9 +2635,9 @@ def accCtx4 : Ctx := setE (setE accCtx3 0 accEp) 1 intE
 theorem accCode_ok : FnOK accP accCode := by
   have h0 : PlainCtx (sigCtx accCode) := sigCtx_plain (fun pt hpt => by
     simp only [accCode, List.mem_singleton] at hpt; subst hpt; exact ⟨_, rfl⟩) (by decide) rfl
-  have hs0 : sigCtx accCode 0 = some accEp := by simp [↓sigCtx_noRegion (fn := accCode) (by decide), accCode, paramE, accEnv, Ty.hasFn, accEp]
+  have hs0 : sigCtx accCode 0 = some accEp := by simp [↓sigCtx_noRegion (fn := accCode) (by decide) rfl, accCode, paramE, accEnv, Ty.hasFn, accEp]
   have hs1 : sigCtx accCode 1 = some ⟨.int, .bor, false, [], [], false, false, false, false⟩ := by
-    simp [↓sigCtx_noRegion (fn := accCode) (by decide), accCode, resMode]
+    simp [↓sigCtx_noRegion (fn := accCode) (by decide) rfl, accCode, resMode]
   have hEp : accEp.vdeps = [] ∧ accEp.mode ≠ .rootb ∧ accEp.dtor = false ∧ accEp.dbind = false :=
     ⟨by simp [accEp, Entry.vdeps, Mode.ownSlot], by simp [accEp], rfl, rfl⟩
   have hp3 : PlainCtx accCtx3 :=
@@ -2661,7 +2664,7 @@ theorem accCode_ok : FnOK accP accCode := by
   have h4 : StmtT accP .none (setE (setE (sigCtx accCode) 2 intE) 3 intE) []
       (.letv 4 (.expr (.add (.var 2) (.lit 1))) (.seq (.assign 0 (.pair 4 3)) (.assign 1 (.var 4))))
       (A2.exitScope 4 accCtx4) :=
-    StmtT.letv (E := intE) rfl (by simp [setE, ↓sigCtx_noRegion (fn := accCode) (by decide), accCode]) (by simp)
+    StmtT.letv (E := intE) rfl (by simp [setE, ↓sigCtx_noRegion (fn := accCode) (by decide) rfl, accCode]) (by simp)
       (RhsT.expr (ExprT.add (ExprT.var (E := intE) (by simp [setE]) rfl rfl) ExprT.lit))
       (StmtT.seq rfl hA0.ofNone hA1.ofNone) (hp4.endOK 4)
   have hp5 := hp4.upd_none 4
@@ -2669,12 +2672,12 @@ theorem accCode_ok : FnOK accP accCode := by
       (.letv 3 (.snd 0) (.letv 4 (.expr (.add (.var 2) (.lit 1)))
         (.seq (.assign 0 (.pair 4 3)) (.assign 1 (.var 4)))))
       (A2.exitScope 3 (A2.exitScope 4 accCtx4)) :=
-    StmtT.letv (E := projE 0 accEp .int) rfl (by simp [setE, ↓sigCtx_noRegion (fn := accCode) (by decide), accCode]) (by simp)
+    StmtT.letv (E := projE 0 accEp .int) rfl (by simp [setE, ↓sigCtx_noRegion (fn := accCode) (by decide) rfl, accCode]) (by simp)
       (RhsT.snd_unfresh (b := .int) (by simp [setE, hs0]) rfl rfl) h4.ofNone (by rw [hp4.exitScope]; exact hp5.endOK 3)
   have hp6 := hp5.upd_none 3
   have h2 : StmtT accP .none (sigCtx accCode) [] accCode.body
       (A2.exitScope 2 (A2.exitScope 3 (A2.exitScope 4 accCtx4))) :=
-    StmtT.letv (E := projE 0 accEp .int) rfl (by simp [↓sigCtx_noRegion (fn := accCode) (by decide), accCode]) (by simp)
+    StmtT.letv (E := projE 0 accEp .int) rfl (by simp [↓sigCtx_noRegion (fn := accCode) (by decide) rfl, accCode]) (by simp)
       (RhsT.fst_unfresh (b := .int) hs0 rfl rfl) h3.ofNone (by rw [hp4.exitScope, hp5.exitScope]; exact hp6.endOK 2)
   have hΔ : A2.exitScope 2 (A2.exitScope 3 (A2.exitScope 4 accCtx4)) =
       upd (upd (upd accCtx4 4 none) 3 none) 2 none := by
@@ -2703,10 +2706,10 @@ theorem accSig_ok : FnOK accP accSig := by
   have h0 : PlainCtx (sigCtx accSig) := sigCtx_plain (fun pt hpt => by
     simp only [accSig, List.mem_singleton] at hpt; subst hpt; exact ⟨_, rfl⟩) (by decide) hsym
   have hs0 : sigCtx accSig 0 = some ⟨accTy, .inout .replace, true, [], [], false, false, false, false⟩ := by
-    simp only [↓sigCtx_noRegion (fn := accSig) (by decide), accSig, List.length_singleton, Nat.zero_lt_one]
+    simp only [↓sigCtx_noRegion (fn := accSig) (by decide) rfl, accSig, List.length_singleton, Nat.zero_lt_one]
     simp [paramE, accTy, Ty.hasFn, ← hsym, accSig]
   have hs1 : sigCtx accSig 1 = some ⟨.int, .bor, false, [], [], false, false, false, false⟩ := by
-    simp [↓sigCtx_noRegion (fn := accSig) (by decide), accSig, resMode]
+    simp [↓sigCtx_noRegion (fn := accSig) (by decide) rfl, accSig, resMode]
   have hA : StmtT accP .none (sigCtx accSig) [] accSig.body (setE (sigCtx accSig) 1 intE) := by
     have h := StmtT.assign (ξ := .none) (P := accP) (F := []) (x := 1) (r := .expr (.lit 0)) (Γ := sigCtx accSig)
       (Ex := ⟨.int, .bor, false, [], [], false, false, false, false⟩) hs1 (by simp) (Or.inr (Or.inr ⟨rfl, rfl⟩))

@@ -4203,7 +4203,7 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
   -- dependency to what it leaves: what is live after it was live before, with
   -- what it depended on)
   (∀ (i : Nat) (b : Eff) (t : Ty), fn.params[i]? = some (PMode.inout b, t) → t.holdsView = false) ∧
-  ∀ w ∈ callR Γ args,
+  (∀ w ∈ callR Γ args,
     w ∉ args ∧
     (∀ a ∈ args, ∀ d ∈ (argE Γ a).vdeps, d.root = w → d.kind = .view ∨ d.kind = .self) ∧
     (∀ a ∈ args, ∀ d ∈ (argE Γ a).path, d.root ≠ w) ∧
@@ -4217,7 +4217,9 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
       Er.ty = .vec t ∧ t.holdsView = false ∧
       -- AGORA-1179: the change inside its elements may free what its tree
       -- views of itself, so it holds no such view (`OwnFree`)
-      OwnFree w Er)
+      OwnFree w Er)) ∧
+  -- (AGORA-1316, first cut: route U for a callee with no `thru` parameter)
+  fn.thruOn = []
 
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
     argument at each `thru` parameter of the callee. Stage 3 takes an owner
@@ -4556,15 +4558,24 @@ def regioned (pt : PMode × Ty) : Bool :=
     a regioned parameter `p` (the call's `isPi`, `callS_isPi`). -/
 def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
   decide (fn.nvars ≤ r) &&
-    (if h : r - fn.nvars < fn.params.length then regioned fn.params[r - fn.nvars] else false)
+    (if h : r - fn.nvars < fn.params.length then
+      -- (AGORA-1316: or a `thru` parameter's, A2/THRU_PARAM_DESIGN.md)
+      regioned fn.params[r - fn.nvars] || fn.thruOn.contains (r - fn.nvars) else false)
 
 theorem isRegionIdx_iff {fn : Fn} {r : Nat} :
     isRegionIdx fn r = true ↔
-      fn.nvars ≤ r ∧ ∃ h : r - fn.nvars < fn.params.length, regioned fn.params[r - fn.nvars] = true := by
+      fn.nvars ≤ r ∧ ∃ h : r - fn.nvars < fn.params.length,
+        regioned fn.params[r - fn.nvars] = true ∨ r - fn.nvars ∈ fn.thruOn := by
   unfold isRegionIdx
   by_cases h : r - fn.nvars < fn.params.length
   · simp [h]
   · simp [h]
+
+/-- Without `thru` parameters, the regions of view-holding parameters. -/
+theorem isRegionIdx_iff_nil {fn : Fn} {r : Nat} (ht : fn.thruOn = []) :
+    isRegionIdx fn r = true ↔
+      fn.nvars ≤ r ∧ ∃ h : r - fn.nvars < fn.params.length, regioned fn.params[r - fn.nvars] = true := by
+  rw [isRegionIdx_iff, ht]; simp
 
 /-- ... so a region's index is past every parameter's (`fn.params.length <
     fn.nvars`, `FnOK`). -/
@@ -4652,7 +4663,8 @@ def sigCtxK (fn : Fn) (j : Nat) (u : Ty) : Ctx := upd (sigCtx fn) (keepIdx fn j)
 
 /-- AGORA-937: a signature with no regioned parameter binds what it bound
     before regions: its parameters, plainly, and its result slot. -/
-theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) = true) :
+theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) = true)
+    (ht : fn.thruOn = []) :
     sigCtx fn = fun v => if h : v < fn.params.length then some (paramE fn.params fn.params[v])
       else if v = fn.params.length then some ⟨fn.resTy, resMode fn, false, [], [], false, false, false, false⟩
       else none := by
@@ -4668,7 +4680,7 @@ theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) 
     · have h3 : isRegionIdx fn v = false := by
         unfold isRegionIdx
         by_cases h4 : v - fn.nvars < fn.params.length
-        · simp [h4, hr]
+        · simp [h4, hr, ht]
         · simp [h4]
       simp [h1, h2, h3]
 
