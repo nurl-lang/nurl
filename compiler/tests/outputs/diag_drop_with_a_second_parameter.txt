@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_drop_with_a_second_parameter.nu:7:1: error: the 'drop' of '% Drop D' has another signature than the one it is called with: where a value is released the compiler calls 'drop' with the value itself and takes no result. Write '@ drop D self → v { … }': one parameter of the type itself (by value or 'sink', not 'inout'), and no result.
+% Drop D { @ drop D d i why → v { ( nurl_println_int + . d id why ) } }
+^
