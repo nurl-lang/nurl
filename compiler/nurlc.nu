@@ -29508,10 +29508,14 @@ unsafe @ eng_byte s w i k → i {
     : i conts ( wv_new )
     : i eb ( wv_new )
     : i ecs ( wv_new )
-    : ~ i round 0
+    // (Until a round adds nothing, however many that takes: a round carries a
+    // fact one binding on, `= v2 v1  = v1 v0  = v0 view`, and a head that has
+    // not settled is no state the loop keeps. Stopping at 12 lost what the
+    // thirteenth binding held - AGORA-1448. It ends: a head only grows by its
+    // join, and the loans, places and paths there are of it are the text's.)
     : b known ( loop_head_memo head memo )
     : ~ b settled known
-    ~ & ! settled < round 12 {
+    ~ ! settled {
         ( wv_push g_fc_loops breaks ) ( wv_push g_fc_loops conts )
         ( el_round_begin eb ecs )
         : i c ( st_copy head )
@@ -29531,7 +29535,6 @@ unsafe @ eng_byte s w i k → i {
         ? ( st_eq nxt head ) { = settled T } {}
         ( st_assign head nxt )
         ( st_free nxt )
-        = round + round 1
     }
     ? ! known { ( loop_head_put head memo ) } {}
     = g_fc_final final
@@ -29795,14 +29798,13 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_final 0
     : i outer g_fc_walking
     = g_fc_walking ( sq_union g_fc_walking walk )
-    : ~ i round 0
+    // (until it settles, as the `~ cond` loop's: AGORA-1448)
     : b known ( loop_head_memo head memo )
     : ~ b settled known
-    ~ & ! settled < round 12 {
+    ~ ! settled {
         ( fe_round head at vid walk elem_alias src ln nxt out eb ecs )
         ? ( st_eq nxt head ) { = settled T } {}
         ( st_assign head nxt )
-        = round + round 1
     }
     ? ! known { ( loop_head_put head memo ) } {}
     = g_fc_final final
@@ -32193,9 +32195,11 @@ unsafe @ eng_byte s w i k → i {
         ? != 0 ( wv_at g_fc_walked f ) { ( eng_initial_summary f ) ( wv_put g_fc_dirty f 1 ) } {}
         = k + k 1
     }
-    : ~ i round 0
+    // (Until no function waits to be walked again: a summary only grows, and a
+    // recursion may carry a fact one function a round. Stopping at 64 rounds
+    // kept unfinished summaries - AGORA-1448.)
     : ~ b any T
-    ~ & & any < round 64 == g_eng_skip 0 {
+    ~ & any == g_eng_skip 0 {
         = any F
         = k 0
         ~ & < k n == g_eng_skip 0 {
@@ -32248,7 +32252,6 @@ unsafe @ eng_byte s w i k → i {
             } {}
             = k + k 1
         }
-        = round + round 1
     }
     ? != g_eng_skip 0 { ^ } {}
     = k 0
@@ -70771,7 +70774,7 @@ unsafe @ bck_stash_move s name i line s cause → v {
     ? ( __thr_xnode_ty syms rlt ) { ^ T } {}
     : ~ i j 0
     : ~ s t ( __semi_nth tys 0 )
-    ~ & != 0 ( nurl_str_len t ) < j 64 {
+    ~ != 0 ( nurl_str_len t ) {
         ? & != j k ( __thr_xnode_ty syms t ) { ^ T } {}
         = j + j 1
         = t ( __semi_nth tys j )
@@ -74924,9 +74927,7 @@ unsafe @ bck_check_moved_reads s reads i line s state → v {
     : ~ s out ``
     : ~ s todo ( __src_handles_only list )
     : ~ s seen ``
-    : ~ i guard 0
-    ~ & != 0 ( nurl_str_len todo ) < guard 64 {
-        = guard + guard 1
+    ~ != 0 ( nurl_str_len todo ) {
         : s w ( str_first_word todo ) = todo ( str_skip_word todo )
         : s id ( nurl_str_int ( bck_path_root ( nurl_str_to_int ( __src_hid w ) ) ) )
         ? ! ( str_contains_word seen id ) {
@@ -100761,9 +100762,7 @@ unsafe @ __bck_made_from s name → s {
     : ~ s out ``
     : ~ s todo ( nurl_str_cat caps `` )
     : ~ s seen ``
-    : ~ i guard 0
-    ~ & != 0 ( nurl_str_len todo ) < guard 512 {
-        = guard + guard 1
+    ~ != 0 ( nurl_str_len todo ) {
         : s v ( str_first_word todo ) = todo ( str_skip_word todo )
         ? ! ( str_contains_word seen v ) {
             = seen ( __words_join seen v )

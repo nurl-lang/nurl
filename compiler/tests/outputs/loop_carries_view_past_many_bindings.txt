@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+start, start, start
+end, text on the heap and more of it
+text on the heap, text on the heap, start
+end, text on the heap and more of it
+text on the heap, text on the heap, text on the heap
+end, text on the heap and more of it
