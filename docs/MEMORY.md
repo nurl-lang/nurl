@@ -915,8 +915,9 @@ Fetch the view again after the mutation. A view stays a view wherever it
 goes: held in a `Slice` (`slice_from_vec`, `slice_of_str`, a CSV cell
 from `csv_table_view`), a struct, an Option or a container, captured by a
 closure, stored in a global or returned from a function, it is still a
-view of its source and ends with it. Handed to a function that stores it
-into another of its arguments — the first, or one passed `inout`,
+view of its source and ends with it, however many bindings the rounds of
+a loop, or functions of a recursion, hand it along. Handed to a function
+that stores it into another of its arguments — the first, or one passed `inout`,
 wherever it sits (`( add h ( slice_from_vec [f] v ) )` with `add` pushing
 the slice into `. h fs`) — it makes that argument's value hold the view,
 as a `vec_push` written in place would. That argument may be a value lent
@@ -2684,7 +2685,9 @@ result lands in owns it, so nothing frees it by hand.
 (`( raw_block n )`, stdlib/core/mem.nu) is `n` bytes from the C
 allocator, released when the block is dropped; code works through a
 typed pointer into it (`# *f ( raw_block_ptr xb )`) and frees nothing by
-hand. Moved into a struct, it goes with the struct. The pointer is
+hand. `( raw_block_grow xb n )` makes it `n` bytes and keeps what it held;
+a pointer taken out of it before that is good no more. Moved into a
+struct, it goes with the struct. The pointer is
 malloc's own result, so a loop over several blocks keeps the alias facts
 a `Vec`'s data pointer, read back from its control block, does not carry.
 

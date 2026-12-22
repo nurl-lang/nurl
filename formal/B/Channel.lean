@@ -8,12 +8,12 @@ public import B.Vec
 # B6: `Channel`'s queue (AGORA-970)
 
 `stdlib/std/channel.nu` keeps a channel in a `Shared` block (B3): its lock,
-its queue `( Vec A )` (B1) and its `closed` flag. Every operation on the
+its queue `( Deque A )` (B15) and its `closed` flag. Every operation on the
 queue runs under the lock, so to the model it is one step:
 
 * `chan_send` refuses a closed channel (`F`: the value is dropped there) and
-  otherwise pushes the value to the back (`vec_push`);
-* `chan_recv` / `chan_try_recv` hand back the front (`vec_remove … 0`), or
+  otherwise pushes the value to the back (`deque_push_back`);
+* `chan_recv` / `chan_try_recv` hand back the front (`deque_pop_front`), or
   `none` on a closed and empty channel. A blocking receive on an open,
   empty channel waits, which here is a step that does not happen yet. (The
   model covers blocking receives: `chan_try_recv`'s `none` on an open,
@@ -28,8 +28,8 @@ received followed by the ones still queued. So every value that went in is
 handed out exactly once, in FIFO order, or dropped with the channel at the
 end: none lost, none duplicated. A refused send hands its value back to be
 dropped and adds nothing. The lock and the wait (pthread / fiber parking)
-are the runtime's and A3's; the queue itself is B1's `Vec`, whose
-`vec_push` / `vec_remove` are proven there.
+are the runtime's and A3's; the queue itself is B15's `Deque`, whose
+`deque_push_back` / `deque_pop_front` are proven there.
 -/
 
 namespace B
