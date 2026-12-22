@@ -6658,13 +6658,18 @@ if (live) {
     ^ ( _lk_rec kit c ? mt `nl_qsa_pool_mt` `nl_qsa_pool` ( string_data ( string_concat ppos body ) ) ( gk_grid + / batch kp 1 256 ) 256 plan )
 }
 
+// The pooled keys one block of a chunk's scores walks (nl_qsa_score_t).
+: i QSA_RUN 256
+
 // QSA's block scores, for the positions past their budget: position b
 // (pos0 + b) sees its ncb = (pos + 1) / kp complete blocks, and while ncb
 // ≤ topkb it attends every earlier position (nothing to score); past it
 // block k < ncb scores Σ_h relu(q[b, h] · pool[k]) / √dhi over the nhi
 // indexer heads (q, pool normed and rotated). A thread a (position, block)
 // on the CPU backend; on CUDA a 256-thread block a (position, 256-block
-// tile) with the position's queries in shared memory (nl_qsa_score_w).
+// tile) with the position's queries in shared memory (nl_qsa_score_w) — or,
+// for a prompt's chunk, 16 positions at once (nl_qsa_score_t), the same
+// scores bit for bit.
 @ lk_qsa_score GpuKit kit GkBuf iq GkBuf pool GkBuf isc i nhi i dhi i kp i topkb i pos0 i batch i maxblk inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `iq` iq ) ( gk_call_dev_in c `pool` pool ) ( gk_call_dev c `isc` isc )
@@ -6687,7 +6692,14 @@ if (live) {
         ST(isc, gid, s / sqrtf((float)dhi));
     }
 }` ) )
-    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= * nhi dhi 4096 {
+    : b cuda != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` )
+    ? & cuda ( __lk_qsa_tiles nhi dhi batch ) {
+        : ~ String tag ( string_new )
+        ( string_push_int tag nhi ) ( string_push_char tag 46 ) ( string_push_int tag dhi ) ( string_push_str tag ( string_data ppos ) )
+        ^ ( _lk_rec_tag kit c `nl_qsa_score_t` ( string_data tag ) \ → String { ^ ( string_concat ppos ( __lk_qsa_tile_body nhi dhi ) ) }
+        * / + batch 15 16 / + maxblk - QSA_RUN 1 QSA_RUN 256 plan )
+    } {}
+    ? & cuda <= * nhi dhi 4096 {
         // CUDA, and the indexer shape fits the shared cap: one 256-thread
         // block per position and 8 blocks k, 8 warps a block, each warp one
         // k. The position's nhi·dhi queries load into shared memory once a
@@ -6730,6 +6742,148 @@ if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)dhi)); }
         // serial body
         ^ ( __lk_ew kit c `nl_qsa_score` ( string_data serial ) * batch maxblk plan )
     }
+}
+
+// A chunk's scores as a product. Position by position every score reads its
+// pooled key from global memory: a chunk of 512 at 64k positions reads 8 MB
+// of keys 512 times over. Here a block takes 16 positions and QSA_RUN keys,
+// 32 of them at a time in shared memory beside the positions' queries, a
+// thread one position and two keys.
+// Do 16 positions' queries and 32 keys fit a block's shared memory, and is
+// the chunk worth a tile?
+@ __lk_qsa_tiles i nhi i dhi i batch → b {
+    ^ & & >= batch 16 <= * nhi dhi 512 & == 0 % dhi 32 <= dhi 128
+}
+
+// nl_qsa_score_w sums a dot product in 32 lanes — lane l the elements l,
+// l + 32, … — and folds the lanes with shuffles 16, 8, 4, 2, 1 apart. The
+// same sum, of the same roundings, for one thread: four neighbouring lanes
+// side by side, the eight groups of four in the order the folds' tree is
+// walked depth first (0 4 2 6 1 5 3 7), a partial sum a level.
+@ __lk_qsa_tile_body i nhi i dhi → String {
+    : ~ String o ( string_from `SHARED_F(qs, 8192);
+SHARED_F(ks, 4096);
+long long runs = (maxblk + 255) / 256;
+long long b0 = (bid / runs) * 16;
+long long k0 = (bid % runs) * 256;
+long long nq = nhi * dhi;
+long long lastb = b0 + 15 < batch ? b0 + 15 : batch - 1;
+long long most = (pos0 + lastb + 1) / kp;
+if (most > topkb && k0 < most) {
+    for (long long i = tid; i < 16 * nq; i += 256) { ST(qs, i, LD(iq, b0 * nq + i)); }
+    long long p = tid >> 4;
+    long long c0 = tid & 15;
+    long long ncb = (pos0 + b0 + p + 1) / kp;
+    bool mine = b0 + p < batch && ncb > topkb;
+    float scale = sqrtf((float)dhi);
+    for (int run = 0; run < 8; run++) {
+        long long kt = k0 + run * 32;
+        if (kt < most) {
+            for (long long i = tid; i < 32 * dhi; i += 256) { ST(ks, i, LD(pool, kt * dhi + i)); }
+            SYNC();
+            long long ka = c0 * dhi;
+            long long kb = (c0 + 16) * dhi;
+            float a0, a1, a2, a3, b0_, b1_, b2_, b3_, q0, q1, q2, q3;
+` )
+    // per head and key: the present group (x), the levels waiting (u, v, w)
+    : ~ i h 0
+    ~ < h nhi {
+        : ~ i y 0
+        ~ < y 2 {
+            ( __lk_qsa_decl o `x` h y ) ( __lk_qsa_decl o `u` h y ) ( __lk_qsa_decl o `v` h y ) ( __lk_qsa_decl o `w` h y )
+            = y + y 1
+        }
+        = h + h 1
+    }
+    : i nt / dhi 32
+    : ~ i step 0
+    ~ < step 8 {
+        // (3 bits reversed)
+        : i g + + * 4 & step 1 * 2 & >> step 1 1 & >> step 2 1
+        = h 0
+        ~ < h nhi { ( __lk_qsa_each o h `x@ = 0.0f; ` ) = h + h 1 }
+        : ~ i t 0
+        ~ < t nt {
+            : i j + * t 32 * g 4
+            ( string_push_str o `            LD4(ks, ka + ` ) ( string_push_int o j ) ( string_push_str o `, a0, a1, a2, a3); LD4(ks, kb + ` ) ( string_push_int o j ) ( string_push_str o `, b0_, b1_, b2_, b3_);\n` )
+            = h 0
+            ~ < h nhi {
+                ( string_push_str o `            LD4(qs, p * nq + ` ) ( string_push_int o + * h dhi j ) ( string_push_str o `, q0, q1, q2, q3);\n` )
+                : ~ i e 0
+                ~ < e 4 {
+                    ( __lk_qsa_var o `            x` h 0 e ) ( string_push_str o ` += q` ) ( string_push_int o e ) ( string_push_str o ` * a` ) ( string_push_int o e ) ( string_push_str o `;` )
+                    ( __lk_qsa_var o ` x` h 1 e ) ( string_push_str o ` += q` ) ( string_push_int o e ) ( string_push_str o ` * b` ) ( string_push_int o e ) ( string_push_str o `_;\n` )
+                    = e + e 1
+                }
+                = h + h 1
+            }
+            = t + t 1
+        }
+        = h 0
+        ~ < h nhi {
+            ( __lk_qsa_each o h ? == & step 1 0 `u@ = x@; ` ? == & step 2 0 `v@ = u@ + x@; ` ? == & step 4 0 `w@ = v@ + (u@ + x@); ` `x@ = w@ + (v@ + (u@ + x@)); ` )
+            = h + h 1
+        }
+        = step + step 1
+    }
+    : ~ i y 0
+    ~ < y 2 {
+        : s sn ? == y 0 `sa` `sb`
+        ( string_push_str o `            float ` ) ( string_push_str o sn ) ( string_push_str o ` = 0.0f;\n` )
+        = h 0
+        ~ < h nhi {
+            ( string_push_str o `            { float d = (` ) ( __lk_qsa_var o `x` h y 0 ) ( __lk_qsa_var o ` + x` h y 2 )
+            ( __lk_qsa_var o `) + (x` h y 1 ) ( __lk_qsa_var o ` + x` h y 3 ) ( string_push_str o `); ` )
+            ( string_push_str o sn ) ( string_push_str o ` += d > 0.0f ? d : 0.0f; }\n` )
+            = h + h 1
+        }
+        = y + y 1
+    }
+    ( string_push_str o `            if (mine) {
+                long long k = kt + c0;
+                if (k < ncb) { ST(isc, (b0 + p) * maxblk + k, sa / scale); }
+                if (k + 16 < ncb) { ST(isc, (b0 + p) * maxblk + k + 16, sb / scale); }
+            }
+            SYNC();
+        }
+    }
+}
+` )
+    ^ o
+}
+
+// <name><head><key>_<lane> …
+@ __lk_qsa_var String o s name i h i y i e → v {
+    ( string_push_str o name ) ( string_push_int o h ) ( string_push_char o + 97 y ) ( string_push_int o e )
+}
+
+// … declared, for the four lanes
+@ __lk_qsa_decl String o s name i h i y → v {
+    ( string_push_str o `            float ` )
+    : ~ i e 0
+    ~ < e 4 {
+        ( __lk_qsa_var o name h y e )
+        ( string_push_str o ? < e 3 `, ` `;\n` )
+        = e + e 1
+    }
+}
+
+// Statement `what` for head h's eight (key, lane) pairs, `@` standing for
+// each.
+@ __lk_qsa_each String o i h s what → v {
+    : String src ( string_from what )
+    : ~ i y 0
+    ~ < y 2 {
+        : ~ i e 0
+        ~ < e 4 {
+            : ~ String to ( string_new )
+            ( __lk_qsa_var to `` h y e )
+            ( string_push_str o ( string_data ( string_replace src `@` ( string_data to ) ) ) )
+            = e + e 1
+        }
+        = y + y 1
+    }
+    ( string_push_char o 10 )
 }
 
 // QSA's selection: for position b the keys it attends, as a row of

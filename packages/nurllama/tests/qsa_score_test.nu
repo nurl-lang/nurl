@@ -14,6 +14,11 @@
 // backends (the CPU backend runs the serial body, CUDA the shared-memory
 // block body).
 //
+// A chunk of 16 positions or more is scored as a product on CUDA
+// (nl_qsa_score_t), and that must be the other kernel's result to the bit:
+// each such case also scores its positions one launch each and compares the
+// words.
+//
 // Run from the package root:
 //   NURL_STDLIB=<repo> ../../nurl.sh tests/qsa_score_test.nu /tmp/qs && NURL_GPU=cpu /tmp/qs
 
@@ -156,6 +161,66 @@ $ `src/kernels.nu`
     ^ T
 }
 
+// `batch` positions from pos0 scored by one launch and by one launch each:
+// the same words everywhere, within the budget and past ncb too.
+@ same_bits GpuKit kit i pos0 i batch i nhi i dhi i kp i topkb → b {
+    : i maxblk + / + pos0 batch kp 1
+    : i nq * nhi dhi
+    : ( Vec u ) qraw ( vec_new [u] )
+    : ~ i i 0
+    ~ < i * batch nq { ( bytes_push_f32_le qraw # f32 / # f - ( rnd 2000001 ) 1000000 777777.0 ) = i + i 1 }
+    : ( Vec u ) praw ( vec_new [u] )
+    = i 0
+    ~ < i * maxblk dhi { ( bytes_push_f32_le praw # f32 / # f - ( rnd 2000001 ) 1000000 555555.0 ) = i + i 1 }
+    : ( Vec u ) sent ( vec_new [u] )
+    = i 0
+    ~ < i * batch maxblk { ( bytes_push_f32_le sent -777.0 ) = i + i 1 }
+    : GkBuf iq ( gk_dbuf_new kit * batch nq GK_F32 )
+    : GkBuf pool ( gk_dbuf_new kit * maxblk dhi GK_F32 )
+    : GkBuf one ( gk_dbuf_new kit * batch maxblk GK_F32 )
+    : GkBuf each ( gk_dbuf_new kit * batch maxblk GK_F32 )
+    : ~ b ok ( gk_dbuf_upload_bytes kit iq ( slice_from_vec [u] qraw ) )
+    = ok & ok ( gk_dbuf_upload_bytes kit pool ( slice_from_vec [u] praw ) )
+    = ok & ok ( gk_dbuf_upload_bytes kit one ( slice_from_vec [u] sent ) )
+    = ok & ok ( gk_dbuf_upload_bytes kit each ( slice_from_vec [u] sent ) )
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    = ok & ok ( lk_qsa_score kit iq pool one nhi dhi kp topkb pos0 batch maxblk p )
+    = i 0
+    ~ < i batch {
+        = ok & ok ( lk_qsa_score kit ( gk_buf_view iq * i nq nq ) pool ( gk_buf_view each * i maxblk maxblk ) nhi dhi kp topkb + pos0 i 1 maxblk p )
+        = i + i 1
+    }
+    = ok & ok ( lk_run p )
+    : ( Vec u ) g1 ( vec_zeroed [u] * * batch maxblk 4 )
+    : ( Vec u ) g2 ( vec_zeroed [u] * * batch maxblk 4 )
+    = ok & ok ( gk_dbuf_download_bytes kit one ( slice_from_vec [u] g1 ) )
+    = ok & ok ( gk_dbuf_download_bytes kit each ( slice_from_vec [u] g2 ) )
+    ? ok {} { ( nurl_println `  FAIL the kernels did not run` ) ^ F }
+    : ( Slice u ) v1 ( slice_from_vec [u] g1 )
+    : ( Slice u ) v2 ( slice_from_vec [u] g2 )
+    : ~ i diff 0
+    : ~ i scored 0
+    = i 0
+    ~ < i * batch maxblk {
+        : i w ( slice_u32_le v2 * 4 i )
+        ? == w ( slice_u32_le v1 * 4 i ) {} { = diff + diff 1 }
+        ? == w ( f32_to_bits # f32 -777.0 ) {} { = scored + scored 1 }
+        = i + i 1
+    }
+    : ~ i want 0
+    = i 0
+    ~ < i batch {
+        : i ncb / + + pos0 i 1 kp
+        ? > ncb topkb { = want + want ncb } {}
+        = i + i 1
+    }
+    ? & == diff 0 == scored want { ^ T } {}
+    ( nurl_print `  FAIL one launch against one each: pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` batch ` ) ( nurl_print_int batch )
+    ( nurl_print ` nhi ` ) ( nurl_print_int nhi ) ( nurl_print ` dhi ` ) ( nurl_print_int dhi )
+    ( nurl_print `: words that differ ` ) ( nurl_print_int diff ) ( nurl_print `, scored ` ) ( nurl_print_int scored ) ( nurl_print ` of ` ) ( nurl_print_int want ) ( nurl_println `` )
+    ^ F
+}
+
 @ main → i {
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ( nurl_eprintln `qsa_score_test: no compute device` ) ^ 2 }
@@ -193,6 +258,19 @@ $ `src/kernels.nu`
     // the warp-cooperative grid dimensions at scale
     ? ( one kit 65536 1 4 128 4 512 ) {} { = fails + fails 1 }
     = cases + cases 1
+    // a chunk against its positions one by one, to the bit: whole tiles and
+    // part ones of positions and of keys, a budget that ends inside the
+    // chunk, every shape a tile holds and one it does not
+    ? ( same_bits kit 5000 16 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 5000 37 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 16 64 4 128 4 8 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 1900 300 4 128 4 512 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 900 20 1 32 1 16 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 900 33 8 64 4 16 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 900 48 5 96 3 16 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 900 18 4 256 4 16 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 0 512 4 128 4 16 ) {} { = fails + fails 1 }
+    = cases + cases 9
     ( nurl_print `scores: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the host recomputation` )
     ^ ? == fails 0 0 1
 }
