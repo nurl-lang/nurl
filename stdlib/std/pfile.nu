@@ -30,7 +30,8 @@
 //                     PFILE_DIRECT_ALIGN (a read that reaches the end of
 //                     the file comes back short); one that is not may
 //                     fail. Where the platform or the file system has no
-//                     such reads the handle reads through the cache.
+//                     such reads the handle reads through the cache. The
+//                     open waits for no writer, as PFILE_READ_NOWAIT's.
 //   ( pfile_read_at f dst off )       → !i IoErr   up to slice_len dst
 //                                      bytes into dst; fewer only at the
 //                                      end of the file (0 there)
@@ -156,7 +157,7 @@ $ `stdlib/std/fs.nu`
     : i tr ( posix_const `O_TRUNC` )
     : b ro | | == mode PFILE_READ == mode PFILE_READ_NOWAIT == mode PFILE_READ_DIRECT
     : ~ i flags ? ro rd rw
-    ? == mode PFILE_READ_NOWAIT {
+    ? | == mode PFILE_READ_NOWAIT == mode PFILE_READ_DIRECT {
         // (-1 where there is no such flag: Windows and WASI never wait
         // on an open of a FIFO)
         : i nb ( posix_const `O_NONBLOCK` )

@@ -70,6 +70,12 @@ else
     cp "$S" "$WORK/d1.gguf"; cp "$S" "$WORK/d2.gguf"
     [ "$("$WORK/direct" "$WORK/d1.gguf" "$WORK/d2.gguf" 2>&1)" = "direct: 6 tensors, 0 wrong
 replaced: refused" ] && ok "direct reads, and none of a replaced file" || bad "direct reads of a replaced file"
+    # (a pipe nobody writes to in its place: refused, not waited for)
+    cp "$S" "$WORK/d1.gguf"
+    if mkfifo "$WORK/pipe" 2>/dev/null; then
+        [ "$(timeout 20 "$WORK/direct" "$WORK/d1.gguf" "$WORK/pipe" 2>&1 | tail -1)" = "replaced: refused" ] \
+            && ok "no wait on a pipe in its place" || bad "a pipe in the file's place"
+    fi
 fi
 "$GGUF" dump "$S" > "$WORK/dump.txt" || bad "dump rc"
 grep -q "selftest.i32 = i32 -12345" "$WORK/dump.txt" && ok "dump i32" || bad "dump i32"

@@ -6,6 +6,9 @@
   multiples of `PFILE_DIRECT_ALIGN`. Reading 12 GB in 1.1 MB ranges scattered
   over a file larger than memory: 2.2 GB/s and 5.5 s of CPU through a
   mapping with read-ahead hints, 2.5 GB/s and 1.6 s directly.
+- **`file_map_of f` maps a file that is already open** (std/mmap,
+  AGORA-1429): what was learned from the handle (`pfile_stat`, a lock) is
+  about the bytes mapped, whatever the path names by then.
 
 ### Fixed
 

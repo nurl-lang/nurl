@@ -935,10 +935,11 @@ raw : GpuPinned { i base i bytes ? GpuRes own }
 // are memcpys. Its contents start undefined on CUDA; nothing reads them
 // but copies to the device.
 unsafe @ gpu_pinned Gpu g i bytes → GpuPinned {
-    ? | < bytes 1 == __gpu_backend 3 { ^ ( gpu_pinned_none ) } {}
+    ? | | < bytes 1 > bytes - 9223372036854775807 4096 == __gpu_backend 3 { ^ ( gpu_pinned_none ) } {}
     ? != __gpu_backend 0 {
-        : ( Vec u ) buf ( vec_zeroed [u] bytes )
-        : i p # i ( vec_data [u] buf )
+        // (on a page here too: gpu_pinned_read's direct reads ask for it)
+        : ( Vec u ) buf ( vec_zeroed [u] + bytes 4096 )
+        : i p & + # i ( vec_data [u] buf ) 4095 -4096
         ^ @ GpuPinned { p bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST p __gpu_backend @ ?GpuCtx { F } buf } ) } } }
     } {}
     ? ( cuda_ctx_bind . g ctx ) {} { ^ ( gpu_pinned_none ) }

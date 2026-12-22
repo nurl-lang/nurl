@@ -926,28 +926,25 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
 }
 
 @ __gguf_open1 s path → !Gguf String {
-    : ( Vec GgufSrc ) src ( vec_new [GgufSrc] )
-    : !FileStat IoErr was ( fs_stat path )
-    ?? ( file_map path ) {
-        T m → {
-            // (the same file before the mapping and after it: the mapped one)
-            ?? was {
-                T a → {
-                    ?? ( fs_stat path ) {
-                        T b → { ? ( __gg_same_file a b ) { ( vec_push [GgufSrc] src @ GgufSrc { ( string_from path ) a } ) } {} }
-                        F _ → {}
-                    }
-                }
+    ?? ( pfile_open path PFILE_READ_NOWAIT ) {
+        T f → {
+            // (mapped from the handle it was looked at through: the file
+            // gguf_tensor_direct compares with is the mapped one)
+            : ( Vec GgufSrc ) src ( vec_new [GgufSrc] )
+            ?? ( pfile_stat f ) {
+                T st → { ( vec_push [GgufSrc] src @ GgufSrc { ( string_from path ) st } ) }
                 F _ → {}
             }
-            ^ ( __gguf_parse m src )
+            ?? ( file_map_of f ) {
+                T m → { ^ ( __gguf_parse m src ) }
+                F _ → {}
+            }
         }
-        F _ → {
-            : String msg ( string_from `gguf: cannot open ` )
-            ( string_push_str msg path )
-            ^ @ !Gguf String { F msg }
-        }
+        F _ → {}
     }
+    : String msg ( string_from `gguf: cannot open ` )
+    ( string_push_str msg path )
+    ^ @ !Gguf String { F msg }
 }
 
 // The name gguf-split gives file k (0-based) of n beside `path`, the

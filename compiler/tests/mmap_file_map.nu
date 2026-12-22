@@ -1,6 +1,7 @@
 // stdlib/std/mmap.nu over a real file: file_map and file_map_stream map it
 // (mmap on POSIX, MapViewOfFile on Windows) and read back the bytes that
-// were written; an empty file maps to no bytes; a missing one is NotFound.
+// were written, and so does file_map_of from an open handle; an empty file
+// maps to no bytes; a missing one is NotFound.
 // The file is deleted after the last MappedFile over it is dropped — on
 // Windows a mapped file cannot be removed, so this also shows the drop
 // unmapped it.
@@ -9,6 +10,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/mmap.nu`
+$ `stdlib/std/pfile.nu`
 $ `stdlib/ext/env.nu`
 
 // Bytes i*7+3 (mod 256), 1 MiB + 13: more than one page, an odd tail.
@@ -20,6 +22,12 @@ $ `stdlib/ext/env.nu`
         = k + k 1
     }
     ^ v
+}
+
+// The bytes of a handle that is closed by the time they are read.
+@ map_open s path → !MappedFile IoErr {
+    : PFile f \ ( pfile_open path PFILE_READ )
+    ^ ( file_map_of f )
 }
 
 @ show_map s label ! MappedFile IoErr r i n → v {
@@ -69,12 +77,14 @@ $ `stdlib/ext/env.nu`
     }
     ( show_map `file_map` ( file_map ( string_data path ) ) n )
     ( show_map `file_map_stream` ( file_map_stream ( string_data path ) ) n )
+    ( show_map `file_map_of` ( map_open ( string_data path ) ) n )
 
     ?? ( write_file_bytes ( string_data empty ) ( vec_new [u] ) ) {
         T _ → {}
         F e → { ( nurl_println ( io_err_msg e ) ) ^ 1 }
     }
     ( show_map `empty` ( file_map ( string_data empty ) ) 0 )
+    ( show_map `empty, open` ( map_open ( string_data empty ) ) 0 )
 
     ?? ( file_map ( string_data gone ) ) {
         T _ → { ( nurl_println `missing: mapped?` ) }

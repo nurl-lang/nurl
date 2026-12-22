@@ -3415,6 +3415,28 @@ static long long nurl__line_dec(const char *buf, const char *key) {
     return -1;
 }
 
+/* The path (n bytes long) of the line of /proc/self/cgroup, "<id>:<list>:
+ * <path>", whose comma-separated list has the controller `name`; v2's one
+ * line has an empty list. NULL without such a line. */
+static const char *nurl__cgroup_path(const char *cg, const char *name, size_t *n) {
+    size_t nl = strlen(name);
+    for (const char *p = cg; *p; ) {
+        while (*p && *p != ':' && *p != '\n') p++;
+        int has = 0;
+        while (*p == ':' || *p == ',') {
+            const char *w = ++p;
+            while (*p && *p != ':' && *p != ',' && *p != '\n') p++;
+            if ((size_t)(p - w) == nl && strncmp(w, name, nl) == 0) has = 1;
+            if (*p == ':') { p++; break; }
+        }
+        const char *at = p;
+        while (*p && *p != '\n') p++;
+        if (has) { *n = (size_t)(p - at); return at; }
+        if (*p) p++;
+    }
+    return NULL;
+}
+
 /* What the memory limits on this process's cgroup and those around it
  * leave it: the least, over the levels that have a limit, of the limit
  * less what is in use, the file cache (which the kernel drops first)
@@ -3426,19 +3448,12 @@ static long long nurl__cgroup_mem_left(void) {
     if (nurl__read_small("/proc/self/cgroup", cg, sizeof cg) < 0) return -1;
     long long left = -1;
     for (int v2 = 0; v2 < 2; v2++) {
-        /* v2: "0::<path>"; v1: "<n>:memory:<path>" (its own controllers
-         * may be mounted together: "<n>:cpu,memory:<path>" is rare enough
-         * that only the mount itself is looked at then) */
+        /* (v1 controllers mounted together keep a link of each name) */
         const char *base = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
-        const char *tag = v2 ? "::" : ":memory:";
-        const char *at = strstr(cg, tag);
         size_t bl = strlen(base), n = 0;
+        const char *at = nurl__cgroup_path(cg, v2 ? "" : "memory", &n);
         memcpy(path, base, bl);
-        if (at) {
-            at += strlen(tag);
-            while (at[n] && at[n] != '\n') n++;
-            memcpy(path + bl, at, n);
-        }
+        if (at) memcpy(path + bl, at, n);
         size_t end = bl + n;
         for (;;) {
             while (end > bl && path[end - 1] == '/') end--;
@@ -4003,61 +4018,17 @@ long long nurl_dir_sync(const char *path) {
 #endif
 }
 
-/* A whole file, mapped read-only (stdlib/std/mmap.nu's file_map).
- *
- * Returns the mapping and writes its length to *len. On failure it
- * returns NULL with *len = -1 and errno set; an empty file is NULL with
- * *len = 0 (there is nothing to map, and mmap refuses length 0); a
- * platform that maps no files (wasm) is NULL with *len = -2, and the
- * caller reads the file instead. `stream` asks for the whole file to be
- * paged in ahead of one front-to-back sweep (a model's weights onto a
- * device): MAP_POPULATE + MADV_SEQUENTIAL on Linux, PrefetchVirtualMemory
- * on Windows; a hint the platform lacks is skipped.
- *
- * Windows maps with CreateFileMappingW / MapViewOfFile over a UTF-8 path
- * widened to UTF-16: the view keeps its section and file open, so both
- * handles close before returning and nurl_file_unmap needs only the
- * address. Sizes are 64-bit everywhere — the CRT's lseek is 32-bit on
- * Windows, which is why the open/lseek/mmap sequence lives here and not
- * in NURL. */
 #if defined(_WIN32)
 typedef struct { void *addr; SIZE_T bytes; } nurl__win_range;
 typedef BOOL (WINAPI *nurl__prefetch_fn)(HANDLE, ULONG_PTR, nurl__win_range *, ULONG);
-#endif
-void *nurl_file_map(const char *path, long long stream, long long *len) {
-    if (!len) { errno = EINVAL; return NULL; }
-    *len = -1;
-    if (!path || !*path) { errno = EINVAL; return NULL; }
-#if defined(_WIN32)
-    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    if (wn <= 0) { errno = EINVAL; return NULL; }
-    wchar_t *wpath = (wchar_t *)malloc((size_t)wn * sizeof(wchar_t));
-    if (!wpath) { errno = ENOMEM; return NULL; }
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wn);
-    HANDLE f = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL | (stream ? FILE_FLAG_SEQUENTIAL_SCAN : 0),
-                           NULL);
-    DWORD open_err = GetLastError();
-    free(wpath);
-    if (f == INVALID_HANDLE_VALUE) { nurl__fs_windows_error(open_err); return NULL; }
+/* An open file, mapped; the handle stays the caller's to close. */
+static void *nurl__map_handle(HANDLE f, long long stream, long long *len) {
     LARGE_INTEGER sz;
-    if (!GetFileSizeEx(f, &sz)) {
-        DWORD e = GetLastError();
-        CloseHandle(f);
-        nurl__fs_windows_error(e);
-        return NULL;
-    }
-    if (sz.QuadPart <= 0) { CloseHandle(f); *len = 0; return NULL; }
-    if ((unsigned long long)sz.QuadPart > (unsigned long long)SIZE_MAX) {
-        CloseHandle(f);
-        errno = EFBIG;
-        return NULL;
-    }
+    if (!GetFileSizeEx(f, &sz)) { nurl__fs_windows_error(GetLastError()); return NULL; }
+    if (sz.QuadPart <= 0) { *len = 0; return NULL; }
+    if ((unsigned long long)sz.QuadPart > (unsigned long long)SIZE_MAX) { errno = EFBIG; return NULL; }
     HANDLE sec = CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL);
-    DWORD sec_err = GetLastError();
-    CloseHandle(f);
-    if (!sec) { nurl__fs_windows_error(sec_err); return NULL; }
+    if (!sec) { nurl__fs_windows_error(GetLastError()); return NULL; }
     void *m = MapViewOfFile(sec, FILE_MAP_READ, 0, 0, 0);
     DWORD map_err = GetLastError();
     CloseHandle(sec);
@@ -4084,6 +4055,64 @@ void *nurl_file_map(const char *path, long long stream, long long *len) {
     }
     *len = (long long)sz.QuadPart;
     return m;
+}
+#elif !defined(__wasm__) && !defined(__wasi__)
+/* `sz` bytes of an open file, mapped; the descriptor stays the caller's. */
+static void *nurl__map_fd(int fd, long long sz, long long stream, long long *len) {
+    if (sz == 0) { *len = 0; return NULL; }
+    int flags = MAP_PRIVATE;
+#  ifdef MAP_POPULATE
+    if (stream) flags |= MAP_POPULATE;
+#  endif
+    void *m = mmap(NULL, (size_t)sz, PROT_READ, flags, fd, 0);
+    if (m == MAP_FAILED) return NULL;
+#  ifdef MADV_SEQUENTIAL
+    if (stream) (void)madvise(m, (size_t)sz, MADV_SEQUENTIAL);
+#  endif
+    *len = sz;
+    return m;
+}
+#endif
+
+/* A whole file, mapped read-only (stdlib/std/mmap.nu's file_map).
+ *
+ * Returns the mapping and writes its length to *len. On failure it
+ * returns NULL with *len = -1 and errno set; an empty file is NULL with
+ * *len = 0 (there is nothing to map, and mmap refuses length 0); a
+ * platform that maps no files (wasm) is NULL with *len = -2, and the
+ * caller reads the file instead. `stream` asks for the whole file to be
+ * paged in ahead of one front-to-back sweep (a model's weights onto a
+ * device): MAP_POPULATE + MADV_SEQUENTIAL on Linux, PrefetchVirtualMemory
+ * on Windows; a hint the platform lacks is skipped.
+ *
+ * Windows maps with CreateFileMappingW / MapViewOfFile over a UTF-8 path
+ * widened to UTF-16: the view keeps its section and file open, so both
+ * handles close before returning and nurl_file_unmap needs only the
+ * address. Sizes are 64-bit everywhere — the CRT's lseek is 32-bit on
+ * Windows, which is why the open/lseek/mmap sequence lives here and not
+ * in NURL. */
+void *nurl_file_map(const char *path, long long stream, long long *len) {
+    if (!len) { errno = EINVAL; return NULL; }
+    *len = -1;
+    if (!path || !*path) { errno = EINVAL; return NULL; }
+#if defined(_WIN32)
+    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (wn <= 0) { errno = EINVAL; return NULL; }
+    wchar_t *wpath = (wchar_t *)malloc((size_t)wn * sizeof(wchar_t));
+    if (!wpath) { errno = ENOMEM; return NULL; }
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wn);
+    HANDLE f = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | (stream ? FILE_FLAG_SEQUENTIAL_SCAN : 0),
+                           NULL);
+    DWORD open_err = GetLastError();
+    free(wpath);
+    if (f == INVALID_HANDLE_VALUE) { nurl__fs_windows_error(open_err); return NULL; }
+    void *m = nurl__map_handle(f, stream, len);
+    int e = errno;
+    CloseHandle(f);
+    errno = e;
+    return m;
 #elif defined(__wasm__) || defined(__wasi__)
     (void)stream;
     *len = -2;
@@ -4092,25 +4121,38 @@ void *nurl_file_map(const char *path, long long stream, long long *len) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return NULL;
     long long sz = (long long)lseek(fd, 0, SEEK_END);
-    if (sz < 0) { int e = errno; close(fd); errno = e; return NULL; }
-    if (sz == 0) { close(fd); *len = 0; return NULL; }
-    int flags = MAP_PRIVATE;
-#  ifdef MAP_POPULATE
-    if (stream) flags |= MAP_POPULATE;
-#  endif
-    void *m = mmap(NULL, (size_t)sz, PROT_READ, flags, fd, 0);
+    void *m = sz < 0 ? NULL : nurl__map_fd(fd, sz, stream, len);
     int e = errno;
     close(fd);
-    if (m == MAP_FAILED) { errno = e; return NULL; }
-#  ifdef MADV_SEQUENTIAL
-    if (stream) (void)madvise(m, (size_t)sz, MADV_SEQUENTIAL);
-#  endif
-    *len = sz;
+    errno = e;
     return m;
 #endif
 }
 
-/* Releases a mapping nurl_file_map made. */
+/* The same for the file open at descriptor fd, which stays open and at its
+ * position: what the caller learned from the descriptor (fstat, a lock) is
+ * about the bytes it gets, whatever a path names by now. */
+void *nurl_fd_map(long long fd, long long stream, long long *len) {
+    if (!len) { errno = EINVAL; return NULL; }
+    *len = -1;
+#if defined(_WIN32)
+    HANDLE f = (HANDLE)_get_osfhandle((int)fd);
+    if (f == INVALID_HANDLE_VALUE) { errno = EBADF; return NULL; }
+    return nurl__map_handle(f, stream, len);
+#elif defined(__wasm__) || defined(__wasi__)
+    (void)fd;
+    (void)stream;
+    *len = -2;
+    return NULL;
+#else
+    struct stat st;
+    if (fstat((int)fd, &st) != 0) return NULL;
+    if (!S_ISREG(st.st_mode)) { errno = EINVAL; return NULL; }
+    return nurl__map_fd((int)fd, (long long)st.st_size, stream, len);
+#endif
+}
+
+/* Releases a mapping nurl_file_map or nurl_fd_map made. */
 void nurl_file_unmap(void *p, long long n) {
     if (!p) return;
 #if defined(_WIN32)
