@@ -93,7 +93,7 @@ namespace CallH
 theorem thru_free (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
     ∀ v E, Γ v = some E → E.live = true → a ∉ roots E.vdeps := by
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
-  obtain ⟨_, _, _, _, _, _, _, hno, _⟩ := h.thruArgs p hp
+  obtain ⟨_, _, _, _, _, _, _, hno, _, _⟩ := h.thruArgs p hp
   exact hno
 
 /-- ... so it is no root an argument lends (`R`) ... -/
@@ -166,7 +166,7 @@ theorem pe_notT (h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.c
         rw [Dep.coarse_root] at hpe
         rcases roots_derive (List.mem_map_of_mem (f := Dep.root) hd1) with ⟨_, hb⟩ | ⟨ho, hr⟩
         · -- the argument itself: another than the `thru` one
-          obtain ⟨_, _, _, _, _, _, _, _, hne⟩ := h.thruArgs p hp
+          obtain ⟨_, _, _, _, _, _, _, _, hne, _⟩ := h.thruArgs p hp
           have hvp : v ≠ p := fun e => by subst e; simp [List.contains_eq_mem, hp] at hc
           exact hne v (by rw [h.len]; exact hvl) hvp (hb.symm.trans hpe.symm)
         · refine hfree _ Eb hEb hl ?_
@@ -242,7 +242,7 @@ theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x 
       · exact h2 (List.mem_append_left _ hm)
       · -- (a name an argument holds is of no `thru` argument: `ThruArgsOK`)
         obtain ⟨p, hp, hpe⟩ := List.mem_map.mp hm
-        obtain ⟨_, _, _, _, _, _, _, hno, _⟩ := h.thruArgs p hp
+        obtain ⟨_, _, _, _, _, _, _, hno, _, _⟩ := h.thruArgs p hp
         have hdN : d ∈ argNames Γ args := (List.mem_filter.mp hd).1
         obtain ⟨j, _, Ea, hEa, hl, _, hdv, _⟩ := h.toCallA.argNames_mem hdN
         exact hno _ Ea hEa hl (by rw [hpe]; exact List.mem_map_of_mem hdv)
@@ -257,7 +257,7 @@ theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x 
         have := List.mem_singleton_self (⟨r, .self⟩ : Dep); rw [← hw] at this; exact this
       obtain ⟨hv1, hpv, _, hrv⟩ := h.thruσ_T hdv hT
       obtain ⟨hw1, hpw, _, hrw⟩ := h.thruσ_T hdw hT
-      obtain ⟨_, _, _, _, _, _, _, _, hne⟩ := h.thruArgs _ hpv
+      obtain ⟨_, _, _, _, _, _, _, _, hne, _⟩ := h.thruArgs _ hpv
       obtain ⟨tw, htw⟩ := Fn.mem_thruOn hpw
       have hwl : w - fn.nvars < args.length := by
         rw [h.len]; exact (List.getElem?_eq_some_iff.mp htw).1
@@ -529,7 +529,7 @@ theorem sigT_abs (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) :
       obtain ⟨Ea, hEa, hEt⟩ := h.thru_frame hpt hvt
       have hte : (fn.params[v - fn.nvars]'h'.2).2 = t := by
         rw [List.getElem?_eq_getElem h'.2] at hpt; rw [Option.some.inj hpt]
-      obtain ⟨t', ht', hown, _⟩ := hthr _ (List.mem_filter.mp hvt).1
+      obtain ⟨t', ht', hown, _⟩ := hthr.1 _ (List.mem_filter.mp hvt).1
       rw [ht'] at hpt; cases hpt
       refine ⟨isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hvt⟩, args.getD (v - fn.nvars) 0, ?_, thruArgsL_of hvt,
         Ea, hEa, by rw [hEt]; exact hte.symm, ?_⟩

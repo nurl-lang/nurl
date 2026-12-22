@@ -4266,15 +4266,13 @@ def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
     args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
     (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots E.vdeps) ∧
-    ∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0
+    (∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0) ∧
+    -- (what the call does to the other arguments, and what the closures
+    -- handed to it change, ends it not)
+    ∀ E', callPost Γ fn args (args.getD p 0) = some E' → E'.live = true
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
-
-/-- It reads the callee only through `thruOn`. -/
-theorem ThruArgsOK.of_thruOn {Γ : Ctx} {F : List Var} {fn fn' : Fn} {args : List Var}
-    (he : fn.thruOn = fn'.thruOn) (h : ThruArgsOK Γ F fn args) : ThruArgsOK Γ F fn' args :=
-  fun p hp => h p (he ▸ hp)
 
 /-- A call, checked against the callee's summary.  Each argument is live
     and of its parameter's type; one that moves or may change is not frozen
@@ -4660,7 +4658,9 @@ def sigCtx (fn : Fn) : Ctx := fun v =>
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): what a function's `thru` list
     may name: lent parameters of owning types that hold no views. -/
 def thruOK (fn : Fn) : Prop :=
-  ∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false
+  (∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false) ∧
+  -- (the callee stores no view of a `thru` parameter into an `inout` one)
+  ∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru
 
 /-- AGORA-1316: the callee's view of its parameters, with each `thru`
     parameter a live borrow of its region by its handle, and that region an

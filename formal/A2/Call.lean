@@ -1630,7 +1630,7 @@ theorem thruArgs (h : CallH P Γ F x fn args base kv) : ThruArgsOK Γ F fn args 
 theorem thru_facts (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
     (∀ w, keptRen fn args base kv w ≠ a) ∧ ∃ Ea, Γ a = some Ea ∧ Ea.mode.isRoot = true ∧ Ea.live = true := by
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
-  obtain ⟨Ea, hEa, hl, hcan, _, _, _, _, hne⟩ := h.thruArgs p hp
+  obtain ⟨Ea, hEa, hl, hcan, _, _, _, _, hne, _⟩ := h.thruArgs p hp
   obtain ⟨t, hpt⟩ := Fn.mem_thruOn hp
   have hplt : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
   have hro : Ea.mode.isRoot = true := by
