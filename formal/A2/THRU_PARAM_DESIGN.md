@@ -342,9 +342,16 @@ Steps:
    and the lift of a call into it adds no memory to a borrowed argument
    (`callT_ren`, `S.R = []`). Witness: `A2/ThruAddWitness.lean`'s
    `call_ok2`, `( add b )` with `b` a borrow of `v`.
-   Still to come in this step: a root that is a `thru` region (a `thru`
-   parameter passed on inside a `thru` callee), and a `thru` callee calling
-   through-changing code (`ThruCallOK` asks none today, `ThruOrReady`).
+   A `thru` parameter passed on (also landed). Inside a `thru` callee the
+   argument's root is the parameter's `thru` region (`ThruRootDo`'s region
+   case). The lift (`callT_ren`) places it at the root the region stands for,
+   the caller's owner, from `T_ent` and `T_held` (it holds nothing, unarmed).
+   A `thru` callee may call through-changing code, in `thru` functions only.
+   A `thru` call passes no views (`ThruCallOK`'s `callR = []`, lifted by
+   `callR_canon_nil`). `ThruOrReady` allows an inner through-changing callee
+   that is a `thru` one. An owner root holds nothing (`ThruRootDo`). Witness:
+   `A2/ThruFwdWitness.lean`, `fwd` handing its `thru` parameter on to `add`
+   (`fwd_ok`, `call_fwd`).
 2. The ghost lift of a `thru` region for a part-lend; the frame's
    condition; the argument kept live after the call.
 3. The witness: `put` typed; `put` with a second live view of `t`'s

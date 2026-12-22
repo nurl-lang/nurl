@@ -7358,7 +7358,7 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
     obtain ⟨Ea, hEa, hl, hcan, _, hdb, hdsa, hno, hargsT, hne, hsurv, hmut, hshape⟩ := hton.2 p hp
     have hton0 : fn.thruOn ≠ [] := fun he => by rw [he] at hp; cases hp
     -- (a call into a `thru` callee passes no views, `S.R = []`)
-    obtain ⟨hR0, _⟩ := hR (ThruFn.here hf (hton.1 hton0).2.2.2.1)
+    obtain ⟨hR0, _⟩ := hR (ThruFn.of_body hf (hton.1 hton0).2.2.2.1)
     have hpl : p < args.length := by
       obtain ⟨t, ht⟩ := Fn.mem_thruOn hp
       exact hlen ▸ (List.getElem?_eq_some_iff.mp ht).1
@@ -7663,7 +7663,7 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
       · exact Or.inl (by rw [he])
       · have hae : argE Γa a = Eb := by unfold argE; rw [hEb]; rfl
         have hrb : Eb.mode ≠ .rootb := by rw [← hae, hmb]; simp
-        obtain ⟨hR0, hT0⟩ := hR (ThruFn.here hf (hton.1 (fun he => by rw [he] at hp; cases hp)).2.2.2.1)
+        obtain ⟨hR0, hT0⟩ := hR (ThruFn.of_body hf (hton.1 (fun he => by rw [he] at hp; cases hp)).2.2.2.1)
         refine Or.inr ⟨_, canon_some h hEb hap, by rw [subE_live, liftE_live]; exact hlb, ?_,
           lift_held_mem_nil h hR0 hrb htb.2.1, by rw [subE_ty, liftE_ty _ hrb]; exact htb.2.2⟩
         rw [subE_ty, liftE_ty _ hrb, subE_ty, liftE_ty _ (hcanB hcan), htb.1]
@@ -7679,7 +7679,7 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
           rw [hf] at hfg; cases hfg
           exact Or.inl (callR_regions_of_nil (callR_canon_nil h hab hR1 (hton.1 hthr).2.2.2.2 hvs)),
         ⟨fun hne => ⟨(hton.1 hne).1, (hton.1 hne).2.1, (hton.1 hne).2.2.1, (hton.1 hne).2.2.2.1,
-          callR_canon_nil h hab (hR (ThruFn.here hf (hton.1 hne).2.2.2.1)).1 (hton.1 hne).2.2.2.2 hvs⟩,
+          callR_canon_nil h hab (hR (ThruFn.of_body hf (hton.1 hne).2.2.2.1)).1 (hton.1 hne).2.2.2.2 hvs⟩,
           hthruA⟩⟩, ?_,
     fun x => callRes_lift h hab hlr hex hvs x⟩
   · obtain ⟨Ea, hEa, hl, hok, hmv, _⟩ := hargs i hi
