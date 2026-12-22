@@ -4264,9 +4264,12 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
   fn.thruOn = []
 
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): what a function's `thru` list
-    may name: lent parameters of owning types that hold no views. -/
+    may name: lent parameters of owning types that hold no views and no
+    closures (stage 4a: a borrow handed to one is valid through its root
+    alone, `ValOK.memDeps`). -/
 def thruOK (fn : Fn) : Prop :=
-  (∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false) ∧
+  (∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false ∧
+    t.hasFn = false) ∧
   -- (the callee stores no view of a `thru` parameter into an `inout` one,
   -- nor returns one: stage 3)
   (∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru) ∧
@@ -4338,7 +4341,7 @@ def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
     argRootOf Γ (args.getD p 0) ∉ roots (argE Γ (args.getD p 0)).held ∧
     (∀ d ∈ (argE Γ (args.getD p 0)).path, d.root = argRootOf Γ (args.getD p 0) → d.kind = .self) ∧
     (argRootOf Γ (args.getD p 0) = args.getD p 0 ∨
-      ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧ Eb.ty = Ea.ty)
+      ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧ Eb.ty = Ea.ty ∧ memDeps Eb.held = [])
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp

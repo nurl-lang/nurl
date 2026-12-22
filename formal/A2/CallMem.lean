@@ -410,7 +410,7 @@ theorem ctx_cases' (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (y 
 theorem ctx_casesT (h : CallH P Γ F x fn args m.nv) (y : Var) :
     (∃ (k : Nat) (t : Ty), fn.params[k]? = some (PMode.inp, t) ∧ k ∈ fn.thruOn ∧ y = m.nv + 0 + k ∧
       (callS Γ F fn args m.nv x).canon (sigCtxT fn) y =
-        some ⟨t, .bor, true, ⟨args.getD k 0, .self⟩ :: (callS Γ F fn args m.nv x).A, (callS Γ F fn args m.nv x).A, false, false, false, false⟩) ∨
+        some ⟨t, .bor, true, ⟨argRootOf Γ (args.getD k 0), .self⟩ :: (callS Γ F fn args m.nv x).A, (callS Γ F fn args m.nv x).A, false, false, false, false⟩) ∨
     ((∀ k ∈ fn.thruOn, y ≠ m.nv + k) ∧ (callS Γ F fn args m.nv x).canon (sigCtxT fn) y = (callS Γ F fn args m.nv x).canon (sigCtx fn) y) := by
   have hρ : ∀ {k t}, fn.params[k]? = some (PMode.inp, t) → (callS Γ F fn args m.nv x).ρ k = m.nv + k := fun {k t} hk => by
     rw [h.ρ_le (Nat.le_of_lt (lt_of_get hk))]; unfold callRen; rw [hk]
@@ -579,7 +579,7 @@ theorem thru_val (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t
       m.st (args.getD k 0) = some ⟨true, some V⟩ ∧ WFv t V ∧ t.holdsView = false := by
   have hkl := lt_of_get hk
   have hne : fn.thruOn ≠ [] := fun he => by rw [he] at hkt; cases hkt
-  obtain ⟨t', ht', _, hhv⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
+  obtain ⟨t', ht', _, hhv, hfn⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
   rw [hk] at ht'; cases ht'
   obtain ⟨Ea, hEa, hl, hcan, _⟩ := h.thruArgs k hkt
   obtain ⟨Eb, hEb, _, hok, _⟩ := h.arg k hkl
@@ -603,7 +603,7 @@ theorem slot_thru (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
       ValOK (callMem m m1 fn x) t v (⟨args.getD k 0, .self⟩ :: (callS Γ F fn args m.nv x).A) (callS Γ F fn args m.nv x).A := by
   have hkl := lt_of_get hk
   have hne : fn.thruOn ≠ [] := fun he => by rw [he] at hkt; cases hkt
-  obtain ⟨t', ht', _, hhv⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
+  obtain ⟨t', ht', _, hhv, hfn⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
   rw [hk] at ht'; cases ht'
   obtain ⟨Ea, hEa, hl, hcan, _⟩ := h.thruArgs k hkt
   obtain ⟨Eb, hEb, _, hok, _⟩ := h.arg k hkl

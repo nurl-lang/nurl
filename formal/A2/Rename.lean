@@ -6965,6 +6965,29 @@ theorem liftE_vdeps_src (h : S.OK) {w : Var} {E : Entry} {d1 : Dep} (hd1 : d1 �
       · exact Or.inr ⟨h.T_N _ hA, fun _ => (h.N_out _ hA).1⟩
 
 
+/-- AGORA-1316 (stage 4a): where the call passes no views (`S.R = []`,
+    `S.T = []`), an entry holding no memory, lifted, holds none: the lift
+    adds names only. -/
+theorem lift_held_mem_nil (h : S.OK) (hR : S.R = []) (hT : S.T = []) {v : Var} {E : Entry}
+    (hrb : E.mode ≠ .rootb) (hn : memDeps E.held = []) : memDeps (S.subE (S.liftE v E)).held = [] := by
+  apply List.filter_eq_nil_iff.mpr
+  intro d hd hnm
+  rw [subE_held] at hd
+  obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
+  rcases S.mem_subD hdd with rfl | ⟨w, _, _, e0, he0, _⟩
+  · simp only [liftE, if_neg hrb] at hd1
+    rcases List.mem_append.mp hd1 with h1 | h1
+    · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h1
+      have : d0 ∈ memDeps E.held := List.mem_filter.mpr ⟨hd0, by simpa [Dep.ren] using hnm⟩
+      rw [hn] at this; cases this
+    · unfold ownHeld at h1
+      split at h1
+      · cases h1
+      · rcases S.mem_A.mp (S.heldA_sub _ h1) with ha | ha
+        · rw [S.Rf_nil h hR] at ha; simp [compAll] at ha
+        · simp [h.N_name _ ha] at hnm
+  · rw [σ_nil_of_R h hR hT] at he0; cases he0
+
 /-- AGORA-1316 (stage 4a): what an entry holds reaches a callee binding,
     where the call places the entry, only where it did. -/
 theorem lift_held_notRoot (h : S.OK) {v r : Var} {E : Entry} (hrb : E.mode ≠ .rootb)
@@ -7201,10 +7224,12 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
       · exact Or.inl (by rw [← hr, h1])
       rcases hshape with he | ⟨Eb, hEb, hlb, htb⟩
       · exact Or.inl (by rw [he])
-      · refine Or.inr ⟨_, canon_some h hEb hap, by rw [subE_live, liftE_live]; exact hlb, ?_⟩
-        have hae : argE Γa a = Eb := by unfold argE; rw [hEb]; rfl
+      · have hae : argE Γa a = Eb := by unfold argE; rw [hEb]; rfl
         have hrb : Eb.mode ≠ .rootb := by rw [← hae, hmb]; simp
-        rw [subE_ty, liftE_ty _ hrb, subE_ty, liftE_ty _ (hcanB hcan), htb]
+        obtain ⟨hR0, hT0⟩ := hR (ThruFn.here hf (hton.1 (fun he => by rw [he] at hp; cases hp)).2.2.2)
+        refine Or.inr ⟨_, canon_some h hEb hap, by rw [subE_live, liftE_live]; exact hlb, ?_,
+          lift_held_mem_nil h hR0 hT0 hrb htb.2⟩
+        rw [subE_ty, liftE_ty _ hrb, subE_ty, liftE_ty _ (hcanB hcan), htb.1]
   refine ⟨_, _, ⟨fn, hf, by simp [hlen], fun i hi => ?_, namesFree_lift h hab hexA hvs hnf,
     CallDtorSafe.canon h hab hexA hlen (fun i hi => by
       obtain ⟨Ea, hEa, _, hok, _⟩ := hargs i hi; exact ⟨Ea, hEa, hok⟩) hal hds hvs, rfl, rfl,
