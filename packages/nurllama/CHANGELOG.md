@@ -2,6 +2,30 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.45.1] — 2026-12-22
+
+Requires gpukit 0.13.7.
+
+### Changed
+
+- **A prompt over int8 experts no longer builds its kernels' source on every
+  launch** (AGORA-1458). The int8 matrix product's source is put together
+  from templates, and a launch did that again only to look the finished
+  kernel up by it: 29 % of the host's time in a prompt that found its
+  experts on the device, with the device waiting for the launches. The
+  kernels are now known by the few values their source depends on.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts,
+`nurllama bench` with the experts the prompt uses already loaded; median of
+three [min … max], tok/s:
+
+| prompt | 0.45.0 | 0.45.1 |
+|---|---|---|
+| 2 048 | 2101 [2094 … 2109] | 2947 [2938 … 2955] |
+| 16 384 | 1991 [1976 … 2020] | 2799 [2758 … 2803] |
+
 ## [0.45.0] — 2026-12-22
 
 ### Added
