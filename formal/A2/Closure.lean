@@ -3701,7 +3701,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                   fun h' => hvs ((hssp v).mpr (Or.inr h'))
                 rcases (hssp d.root).mp hrs with hre | hrc
                 · -- the environment is younger than all a caller binding views
-                  obtain ⟨_, _, E1, h1, rfl⟩ := (h.dbind_frame hton) hv hd
+                  obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hv) hd
                   rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
                   have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
                   obtain ⟨E0, h0, hd0, hos0, hn0, hs0⟩ := h.post_dkeep v E1 h1 hd hos hn1 (by simp)
@@ -3717,7 +3717,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                 · cases hd : E.dbind with
                   | false => rfl
                   | true =>
-                    obtain ⟨_, _, E1, h1, rfl⟩ := (h.dbind_frame hton) hE hd
+                    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hE) hd
                     rw [Entry.clean_dbind] at hd
                     obtain ⟨E0, h0, hd0⟩ := h.post_dbind h1 hd
                     rw [hEe] at h0; cases h0
@@ -3739,7 +3739,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     · -- a binding `letd` made is the caller's, viewing no more than before
       intro v E' hv hd hos hn hvs
       have hve : v ≠ m.nv := fun e => hvs ((hssp v).mpr (Or.inl e))
-      obtain ⟨_, _, E1, h1, rfl⟩ := (h.dbind_frame hton) hv hd
+      obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hv) hd
       rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
       have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
       obtain ⟨E0, h0, hd0, hos0, hn0, hs0⟩ := h.post_dkeep v E1 h1 hd hos hn1 (by simp)

@@ -136,7 +136,7 @@ theorem spine_dbind (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {k
   | false => rfl
   | true =>
     exfalso
-    obtain ⟨hren, hvx, _⟩ := h.dbind_frame hton hE hd
+    obtain ⟨hren, hvx, _⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hE) hd
     rw [callStmt_spine, h.body_spine, List.append_nil] at hv
     rcases List.mem_cons.mp hv with rfl | hv
     · exact hvx rfl
@@ -249,7 +249,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} 
   dtorIn := DtorPinOK.of_spine_dbind (h.spine_dbind hton)
   dtorOut v E hv hd hos hn _ d hdd hnm := by
     -- a caller binding: what it views in memory is bound in the caller
-    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hton hv hd
+    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hv) hd
     rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
     have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
     obtain ⟨Er, hEr, _⟩ := h.postwf.dtor v E1 h1 hd hos hn1 d (Entry.clean_vdeps_sub hdd) hnm
@@ -444,7 +444,7 @@ theorem keep (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat}
     · rw [hc] at hv; cases hv
   · -- a binding `letd` made is a caller's, viewing no more than before the call
     intro v E' hv hd hos hn _
-    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame hton hv hd
+    obtain ⟨_, _, E1, h1, rfl⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hv) hd
     rw [Entry.clean_dbind] at hd; rw [clean_mode] at hos
     have hn1 : E1.ty ≠ .int ∨ E1.mode = .rootb := by rwa [clean_ty, clean_mode] at hn
     obtain ⟨E0, h0, hd0, hos0, hn0, hs0⟩ := h.post_dkeep v E1 h1 hd hos hn1 (by simp)
@@ -931,7 +931,7 @@ theorem recCase {P : Prog} (hP : ProgOK P) : RecCase P := by
     have hDS : DStay ((callS Γ F fn [] m.nv x).canon (sigCtx fn)) (setE Γ x (callRes Γ fn []))
         (callIn fn [] m.nv x).spine := by
       intro v Ev hv hd hos _
-      obtain ⟨_, hvx, E1, h1, rfl⟩ := h.dbind_frame hton hv hd
+      obtain ⟨_, hvx, E1, h1, rfl⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hv) hd
       rw [hpost] at h1
       exact ⟨E1, by simp [setE, upd_ne _ _ hvx, h1], by rwa [Entry.clean_dbind] at hd,
         by rwa [clean_mode] at hos⟩
