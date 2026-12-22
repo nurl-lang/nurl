@@ -571,6 +571,29 @@ theorem ownHeld_σA_sub {σm A L : List Dep} {t : Ty} {pm : PMode} :
   · simp only [Bool.not_eq_true] at hv
     simp only [hv, Bool.not_false, Bool.and_self, ↓reduceIte] at hd; cases hd
 
+/-- AGORA-1316: a `thru` parameter's argument: a live owner of the
+    parameter's type, which holds no view, its slot owning its tree. -/
+theorem thru_val (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t : Ty}
+    (hk : fn.params[k]? = some (.inp, t)) (hkt : k ∈ fn.thruOn) :
+    ∃ Ea V, Γ (args.getD k 0) = some Ea ∧ Ea.live = true ∧ Ea.mode = .own ∧ Ea.ty = t ∧
+      m.st (args.getD k 0) = some ⟨true, some V⟩ ∧ WFv t V ∧ t.holdsView = false := by
+  have hkl := lt_of_get hk
+  have hne : fn.thruOn ≠ [] := fun he => by rw [he] at hkt; cases hkt
+  obtain ⟨t', ht', _, hhv⟩ := (h.thruCall.1 hne).1.1 k (List.mem_filter.mp hkt).1
+  rw [hk] at ht'; cases ht'
+  obtain ⟨Ea, hEa, hl, hcan, _⟩ := h.thruArgs k hkt
+  obtain ⟨Eb, hEb, _, hok, _⟩ := h.arg k hkl
+  rw [hEa] at hEb; cases hEb
+  rw [get_of hk] at hok
+  simp only [paramOK] at hok
+  have hm : Ea.mode = .own := by
+    rcases hcan with hm | ⟨b, hm, _⟩
+    · exact hm
+    · exact absurd hm (h.noInout _ Ea b hEa)
+  obtain ⟨T, hT, hw, _⟩ := hi.own_val hEa hl (by rw [hm]; rfl)
+  rw [hok] at hw
+  exact ⟨Ea, T, hEa, hl, hm, hok, hT, hw, hhv⟩
+
 /-- AGORA-1316: a `thru` parameter's slot holds its argument's value, lent,
     valid through the argument itself (a view-free tree: `thruOK`). -/
 theorem slot_thru (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
@@ -1095,10 +1118,10 @@ theorem _root_.A2.MInv.dom_roots {Γ : Ctx} {D : List Dep}
 /-- An owned parameter's tree is an owned argument's: through clean roots no
     package holds what it views (AGORA-937 3d: its entry holds what the
     argument holds in memory, its region's; `cleanDeps_back`, `MInv.pkgFree`). -/
-theorem own_param_free (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MInv m Γ) {j : Nat}
+theorem own_param_free (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {j : Nat}
     (_hj : j < fn.params.length) {Ea : Entry} (hEa : Γ (args.getD j 0) = some Ea) (hl : Ea.live = true)
     (hm : Ea.mode = .own) {T : Val} (hT : m.st (args.getD j 0) = some ⟨true, some T⟩) {X : List Dep}
-    (hc : CleanDeps ((callS Γ F fn args m.nv x).canon (sigCtx fn)) X)
+    (hc : CleanDeps ((callS Γ F fn args m.nv x).canon (sigCtxT fn)) X)
     (hX : Ea.ty.holdsView = true → ∀ d ∈ memDeps Ea.held, d.coarse ∈ X)
     {i o l : Nat} (hv : Sub (.view i o l) T) : PkgFreeId m i := by
   have hos : Ea.mode.ownSlot = true := by rw [hm]; rfl
@@ -1110,7 +1133,7 @@ theorem own_param_free (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = [])
     have hcl : CleanDeps Γ Ea.held := by
       -- (AGORA-374: what is clean reads a dependency's root and whether it is
       -- a share, which forgetting an index keeps)
-      refine h.cleanDeps_back' hton hi (D := Ea.held) (fun d hd => by
+      refine h.cleanDeps_back hi (D := Ea.held) (fun d hd => by
         obtain ⟨hs, hcl⟩ := hc d.coarse (List.mem_filter.mpr ⟨hX hhv d hd, by simpa using (List.mem_filter.mp hd).2⟩)
         refine ⟨?_, hcl⟩
         rcases hs with hs | hs
@@ -1419,12 +1442,15 @@ theorem canon_noSelf (h : CallH P Γ F x fn args m.nv) :
         rw [← hk, hbig _ (by omega)] at hEr; cases hEr
   · rw [hc] at hv; cases hv
 
-/-- The invariant of memory, in the context the call sets up. -/
-theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MInv m Γ) {m1 : Mem}
+/-- AGORA-1316: the call's memory with `thru` parameters (`sigCtxT`). -/
+theorem minvT (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     (hb : BindParams m fn.params args m.nv 0 m1) :
-    MInv (callMem m m1 fn x) ((callS Γ F fn args m.nv x).canon (sigCtx fn)) where
+    MInv (callMem m m1 fn x) ((callS Γ F fn args m.nv x).canon (sigCtxT fn)) where
   dom y := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT, h.st_inp hb hkT]; rfl
+    rw [heT]
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b, t, hk, rfl, hc⟩ | ⟨hy, hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc]
     · rw [h.st_x]; rfl
     · rw [st_r]; rfl
@@ -1449,7 +1475,13 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       | none => rfl
       | some sl => exact absurd (dom_lt hi h') (Nat.not_lt.mpr (Nat.le_add_right _ _))
   slot y E hy := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hy; cases hy
+      obtain ⟨vT, hvT, hokT⟩ := h.slot_thru hi hb hkT hktT
+      have htok : tT.ok = true := (h.fnok.2.2.2.2.2.2.1 _ (List.mem_of_getElem? hkT)).1
+      exact ⟨_, h.st_inp hb hkT, htok, SlotOK0.slotOK ⟨rfl, (by intro hos; cases hos), fun _ _ => ⟨vT, hvT, hokT⟩⟩⟩
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b, t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · obtain ⟨_, _, _, hok, _⟩ := h.fnok
       exact ⟨_, h.st_x m1, hok, slot_empty (by simp [callX, resMode_ownSlot]) rfl
@@ -1457,7 +1489,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
     · obtain ⟨_, _, _, hok, _⟩ := h.fnok
       exact ⟨_, st_r m1, hok, slot_empty (by simp [resMode_ownSlot]) rfl (fun ho => h.resTy_vec ho)⟩
     · obtain ⟨v, hv, hok⟩ := h.slot_inp hi hb hk
-      have hpm : (callPe Γ fn.params args k).mode = .rootb := by rw [← (h.pe_eq hton)]; exact h.sOK.pe_rb k
+      have hpm : (callPe Γ fn.params args k).mode = .rootb := by rw [← h.pe_not (by cases hcK : fn.thruOn.contains k with | false => rfl | true => exact absurd (by simp) (hy0T k (by simpa [List.contains_eq_mem] using hcK)))]; exact h.sOK.pe_rb k
       refine ⟨_, h.st_inp hb hk, ?_, SlotOK0.slotOK ⟨by rw [hpm]; rfl, fun hos => ?_, fun _ _ => ⟨v, hv, hok⟩⟩⟩
       · have hkl := lt_of_get hk
         obtain ⟨Ea, hEa, hae⟩ := h.argE_eq hkl
@@ -1471,7 +1503,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       rw [get_of hk] at hok
       obtain ⟨hty, hm, _⟩ := hok
       simp only at hty
-      obtain ⟨T, hT, hw, hv, _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hl hm
+      obtain ⟨T, hT, hw, hv, _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hl hm
       refine ⟨_, h.st_sink hb hk, by show t.ok = true; rw [← hty]; exact hi.tyok hEa,
         SlotOK0.slotOK ⟨rfl, fun _ => ⟨?_, ?_, ?_⟩, ?_⟩⟩
       · obtain ⟨_, hs⟩ := h.param_ok hk; exact hs (by simp)
@@ -1487,7 +1519,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
         rcases hcan with hm | ⟨b', hm, _⟩
         · exact hm
         · exact absurd hm (h.noInout _ Ea b' hEa)
-      obtain ⟨T, hT, hw, hv, _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hl hm
+      obtain ⟨T, hT, hw, hv, _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hl hm
       have hu := h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 (fun k' t' hk' he => by
         have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
         subst this; rw [hk] at hk'; cases hk')
@@ -1522,44 +1554,60 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
     rw [h.st_other hb hu] at hy
     exact Nat.lt_of_lt_of_le (hi.nvSt y hy) (Nat.le_add_right _ _)
   noInout y E b hy := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hy; cases hy; intro he; cases he
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · exact resMode_inout fn b
     · exact resMode_inout fn b
-    · have := (h.sOK.pe_rb k); rw [(h.pe_eq hton)] at this; rw [this]; simp
+    · have := (h.sOK.pe_rb k); rw [h.pe_not (by cases hcK : fn.thruOn.contains k with | false => rfl | true => exact absurd (by simp) (hy0T k (by simpa [List.contains_eq_mem] using hcK)))] at this; rw [this]; simp
     · simp
     · simp
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
       obtain ⟨E0, h0, hm⟩ := h.postdm.2 y E1' h1'
       rw [clean_mode, hm]; exact hi.noInout y E0 b h0
   noRegion y E hy := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hy; cases hy; intro he; cases he
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · exact resMode_region fn
     · exact resMode_region fn
-    · have := (h.sOK.pe_rb k); rw [(h.pe_eq hton)] at this; rw [this]; simp
+    · have := (h.sOK.pe_rb k); rw [h.pe_not (by cases hcK : fn.thruOn.contains k with | false => rfl | true => exact absurd (by simp) (hy0T k (by simpa [List.contains_eq_mem] using hcK)))] at this; rw [this]; simp
     · simp
     · simp
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
       obtain ⟨E0, h0, hm⟩ := h.postdm.2 y E1' h1'
       rw [clean_mode, hm]; exact hi.noRegion y E0 h0
   noDyn y E hy := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hy; cases hy; intro he; cases he
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · exact resMode_dyn fn
     · exact resMode_dyn fn
-    · have := (h.sOK.pe_rb k); rw [(h.pe_eq hton)] at this; rw [this]; simp
+    · have := (h.sOK.pe_rb k); rw [h.pe_not (by cases hcK : fn.thruOn.contains k with | false => rfl | true => exact absurd (by simp) (hy0T k (by simpa [List.contains_eq_mem] using hcK)))] at this; rw [this]; simp
     · simp
     · simp
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
       obtain ⟨E0, h0, hm⟩ := h.postdm.2 y E1' h1'
       rw [clean_mode, hm]; exact hi.noDyn y E0 h0
-  wf := RSetup.canon_wf_sub h.sOK (h.sig_abs hton) (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn)
-  names := RSetup.canon_names_sub h.sOK (h.sig_abs hton) (sigCtx_names fn)
-  fresh := by rw [← sigCtxT_nil hton]; exact h.fresh_canon
-  noSelf := by rw [← sigCtxT_nil hton]; exact h.canon_noSelf
+  wf := RSetup.canon_wf_sub h.sOK h.sigT_abs (sigCtxT_wf fn h.fnok.2.1) (sigCtxT_names fn)
+  names := RSetup.canon_names_sub h.sOK h.sigT_abs (sigCtxT_names fn)
+  fresh := h.fresh_canon
+  noSelf := h.canon_noSelf
   held y E sl T hy hl hst hT := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hy; cases hy
+      obtain ⟨Ea, V, hEa, _, _, _, hsa, hw, hhv⟩ := h.thru_val hi hkT hktT
+      rw [h.st_inp hb hkT] at hst; cases hst
+      simp only [hsa, Option.bind, lendSlot, Option.some.injEq] at hT; subst hT
+      intro c hc; have := names_lendOf V c hc; rw [hw.names_nil hhv] at this; cases this
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · simp [callX] at hl
     · simp at hl
@@ -1620,7 +1668,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       rw [get_of hk] at hok
       obtain ⟨hty, hm, _⟩ := hok
       simp only at hty
-      obtain ⟨T', hT', _, _, hn⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hla hm
+      obtain ⟨T', hT', _, _, hn⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hla hm
       have hTT : T' = T := by rw [hT'] at hT; simpa using hT
       subst hTT
       refine NamesIn.mono (H := rds _ (if t.hasFn then _ else []) ++ ownHeld true t _) ?_
@@ -1636,7 +1684,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
         rcases hcan with hm | ⟨b', hm, _⟩
         · exact hm
         · exact absurd hm (h.noInout _ Ea b' hEa)
-      obtain ⟨T', hT', _, _, hn⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hla hm
+      obtain ⟨T', hT', _, _, hn⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hla hm
       have hu := h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 (fun k' t' hk' he => by
         have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
         subst this; rw [hk] at hk'; cases hk')
@@ -1706,7 +1754,14 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
     exact hi.pkgs y sl T hst hT
   noPkg y E sl T hy hst hT hfn := by
     intro fs te ms e cs hs
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hy; cases hy
+      obtain ⟨vT, hvT, hokT⟩ := h.slot_thru hi hb hkT hktT
+      rw [h.st_inp hb hkT] at hst; cases hst
+      rw [hvT] at hT; cases hT
+      exact hokT.no_pkg hfn hs
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b, t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · rw [h.st_x m1] at hst; cases hst; cases hT
     · rw [st_r m1] at hst; cases hst; cases hT
@@ -1719,7 +1774,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       rw [get_of hk] at hok
       obtain ⟨hty, hm, _⟩ := hok
       simp only at hty
-      obtain ⟨T0, hT0, hw, _, _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hl hm
+      obtain ⟨T0, hT0, hw, _, _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hl hm
       rw [h.st_sink hb hk] at hst; cases hst
       simp only [hT0, Option.bind, Option.some.injEq] at hT; subst hT
       exact hw.no_pkg (by rw [hty]; exact hfn) hs
@@ -1732,7 +1787,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
         rcases hcan with hm | ⟨b', hm, _⟩
         · exact hm
         · exact absurd hm (h.noInout _ Ea b' hEa)
-      obtain ⟨T0, hT0, hw, _, _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hl hm
+      obtain ⟨T0, hT0, hw, _, _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hl hm
       have hu := h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 (fun k' t' hk' he => by
         have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
         subst this; rw [hk] at hk'; cases hk')
@@ -1741,7 +1796,10 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
       exact h.noPkg_frame hi hb hy' hyx h1' hst hT (by rw [clean_ty] at hfn; exact hfn) hs
   selfOwn y E T hy hT ho := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [h.st_inp hb hkT] at hT; cases hT
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b, t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · rw [h.st_x] at hT; simp at hT
     · rw [st_r] at hT; simp at hT
@@ -1751,7 +1809,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       obtain ⟨Ea, hEa, hl, hok, hmvs, _⟩ := h.arg k hkl
       rw [get_of hk] at hok
       obtain ⟨hty, hm, _⟩ := hok
-      obtain ⟨T0, hT0, _, _, _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hl hm
+      obtain ⟨T0, hT0, _, _, _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hl hm
       rw [h.st_sink hb hk] at hT
       simp only [hT0, Option.bind, Option.some.injEq] at hT; cases hT
       obtain ⟨_, _, hns, _⟩ := hmvs (by rw [get_of hk]; rfl)
@@ -1765,7 +1823,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
         rcases hcan with hm | ⟨b', hm, _⟩
         · exact hm
         · exact absurd hm (h.noInout _ Ea b' hEa)
-      obtain ⟨T0, hT0, _, _, _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hl hm
+      obtain ⟨T0, hT0, _, _, _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hl hm
       have hu := h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 (fun k' t' hk' he => by
         have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
         subst this; rw [hk] at hk'; cases hk')
@@ -1782,10 +1840,13 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
     cases hdb : E.dbind with
     | false => exact ArmOK.of_dbind hdb
     | true =>
-      obtain ⟨hren, hyx, E1, h1, rfl⟩ := h.dbind_frame (by rw [sigCtxT_nil hton]; exact hy) hdb
+      obtain ⟨hren, hyx, E1, h1, rfl⟩ := h.dbind_frame hy hdb
       exact h.armed_frame hi hb hren hyx h1 hsl
   shares y E sl T hy hst hown hT := by
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [h.st_inp hb hkT] at hst; cases hst; cases hown
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · rw [h.st_x] at hst; cases hst; cases hT
     · rw [st_r] at hst; cases hst; cases hT
@@ -1797,7 +1858,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       rw [get_of hk] at hok
       obtain ⟨hty, hm, _⟩ := hok
       simp only at hty
-      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hla hm
+      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hla hm
       rw [hT'] at hT; cases hT
       show SharesOK _ t _; rw [← hty]; exact (hi.shares _ Ea _ _ hEa hT' rfl rfl).of_blk hb.blk
     · -- an `inout` parameter: the argument itself
@@ -1810,7 +1871,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
         rcases hcan with hm | ⟨b', hm, _⟩
         · exact hm
         · exact absurd hm (h.noInout _ Ea b' hEa)
-      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hla hm
+      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hla hm
       have hu := h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 (fun k' t' hk' he => by
         have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
         subst this; rw [hk] at hk'; cases hk')
@@ -1830,7 +1891,10 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
     exact ⟨h1, h2.of_blk hb.blk, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk hb.blk⟩, h4⟩
   rootbLive p E hp hrb := by
-    rcases (h.ctx_cases' hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT p with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hp; cases hp; cases hrb
+    rw [heT] at hp
+    rcases h.ctx_cases p hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
     · exact absurd hrb (resMode_ne' fn)
     · exact absurd hrb (resMode_ne' fn)
@@ -1841,12 +1905,15 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       rw [clean_mode] at hrb
       rw [clean_live]; exact h.post_live_rootb h1' hrb
   rootbLt p E hp hrb r hr := by
-    rcases (h.ctx_cases' hton) p with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT p with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · rw [hcT] at hp; cases hp; cases hrb
+    rw [heT] at hp
+    rcases h.ctx_cases p hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hp <;> (try cases hp)
     · exact absurd hrb (resMode_ne' fn)
     · exact absurd hrb (resMode_ne' fn)
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
-      rcases RSetup.pe_dep h.sOK (by rw [(h.pe_eq hton)]; exact hd) with ⟨_, Er, hEr, _⟩ | ⟨hs, _⟩
+      rcases RSetup.pe_dep h.sOK (by rw [h.pe_not (by cases hcK : fn.thruOn.contains k with | false => rfl | true => exact absurd (by simp) (hy0T k (by simpa [List.contains_eq_mem] using hcK)))]; exact hd) with ⟨_, Er, hEr, _⟩ | ⟨hs, _⟩
       · exact Nat.lt_of_lt_of_le (h.frame_lt hEr) (Nat.le_add_right _ _)
       · obtain ⟨w, b, t, rfl, hbw, _⟩ := RSetup.sym_ren h.sOK hs
         simp only [callS, bndOf] at hbw
@@ -1869,7 +1936,44 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
     -- AGORA-901: what the callee names, the caller's bindings name
     have hfr := PkgFreeId.of_moved (h.own_back hi hb) (i := i)
     have hnm := PkgNames.of_moved (h.own_back hi hb) hn
-    rcases (h.ctx_cases' hton) y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+    rcases h.ctx_casesT y with ⟨kT, tT, hkT, hktT, rfl, hcT⟩ | ⟨hy0T, heT⟩
+    · -- AGORA-1316: a `thru` parameter: its argument's tree, lent
+      rw [hcT] at hy; cases hy
+      rw [h.st_inp hb hkT] at hst
+      simp only [Option.some.injEq, Slot.mk.injEq] at hst
+      obtain ⟨-, hsv⟩ := hst
+      obtain ⟨Ea, V, hEa, hla, hm, hty, hsa, hw, hhv⟩ := h.thru_val hi hkT hktT
+      rw [hsa] at hsv; simp only [Option.bind, lendSlot, Option.some.injEq] at hsv; subst hsv
+      have hroots : ∀ d ∈ memDeps (⟨args.getD kT 0, .self⟩ :: (callS Γ F fn args m.nv x).A), (Γ d.root).isSome := by
+        intro d hd
+        rcases List.mem_cons.mp (List.mem_filter.mp hd).1 with rfl | ha
+        · show (Γ (args.getD kT 0)).isSome = true; rw [hEa]; rfl
+        · rcases RSetup.mem_A.mp ha with ha | ha
+          · obtain ⟨_, Er, hEr, _⟩ := h.R_facts ((callS Γ F fn args m.nv x).compAll_Rd h.sOK ((callS Γ F fn args m.nv x).compAll_Rf h.sOK ha)).1
+            rw [hEr]; rfl
+          · obtain ⟨Er, hEr, _⟩ := h.argNames_rootE ((h.mem_N).mp ha).1
+            rw [hEr]; rfl
+      have hrootsA : ∀ d ∈ memDeps (callS Γ F fn args m.nv x).A, (Γ d.root).isSome := fun d hd =>
+        hroots d (List.mem_filter.mpr ⟨List.mem_cons_of_mem _ (List.mem_filter.mp hd).1, (List.mem_filter.mp hd).2⟩)
+      have hnΓ : PkgNames m Γ ⟨tT, .bor, true, ⟨args.getD kT 0, .self⟩ :: (callS Γ F fn args m.nv x).A, (callS Γ F fn args m.nv x).A,
+          false, false, false, false⟩ (lendOf V) i :=
+        PkgNames.mapClean (fun h => by exact h) (fun h => by exact h)
+          (fun hc => h.cleanDeps_back hi hc hroots)
+          (fun hc => h.cleanDeps_back hi hc (fun d hd => by
+            rcases List.mem_append.mp (List.mem_filter.mp hd).1 with hd' | hd'
+            · exact hroots d (List.mem_filter.mpr ⟨hd', (List.mem_filter.mp hd).2⟩)
+            · exact hrootsA d (List.mem_filter.mpr ⟨hd', (List.mem_filter.mp hd).2⟩)))
+          (fun hc => h.cleanDeps_back hi hc hrootsA) hnm
+      refine hfr ?_
+      have hnh : ∀ c', ¬ Sub (.href c') V := fun _ => hw.noHref
+      exact lend_pkgNames hi.heap (Or.inl ⟨_, V, hsa, Sub.refl _⟩) hnh rfl
+        (fun _ ⟨_, hb'⟩ => PkgFreeAt.top hi.heap hsa (bare_lend_ids V hnh hb'))
+        (fun _ i o l hv => absurd hv (hw.noView hhv))
+        (fun _ i o l he => by subst he; exact absurd (Sub.refl _) (hw.noView hhv))
+        (fun _ d1 o' l' he => by subst he; exact absurd (Sub.refl _) (hw.noView hhv))
+        hnΓ
+    rw [heT] at hy
+    rcases h.ctx_cases y hy0T with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, w, hw, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · rcases hal with h' | ⟨h', _⟩ <;> simp [callX] at h'
     · rcases hal with h' | ⟨h', _⟩ <;> simp at h'
@@ -1899,10 +2003,10 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
         have hnΓ : PkgNames m Γ ⟨Ea.ty, .rootb, true, derive (args.getD k 0) Ea .self, Ea.held, false, false, false, false⟩
             v i :=
           PkgNames.mapClean (fun h => by exact h) (fun h => by exact h)
-            (fun hc => h.cleanDeps_back' hton hi (CleanDeps.typed.mp hc).of_map_coarse hdD)
-            (fun hc => (h.cleanDeps_back' hton hi (CleanDeps.typed.mp hc.left).of_map_coarse hdD).append
-              (h.cleanDeps_back' hton hi (CleanDeps.typed.mp hc.right).of_map_coarse hdH))
-            (fun hc => h.cleanDeps_back' hton hi (CleanDeps.typed.mp hc).of_map_coarse hdH) hnm
+            (fun hc => h.cleanDeps_back hi (CleanDeps.typed.mp hc).of_map_coarse hdD)
+            (fun hc => (h.cleanDeps_back hi (CleanDeps.typed.mp hc.left).of_map_coarse hdD).append
+              (h.cleanDeps_back hi (CleanDeps.typed.mp hc.right).of_map_coarse hdH))
+            (fun hc => h.cleanDeps_back hi (CleanDeps.typed.mp hc).of_map_coarse hdH) hnm
         refine hfr ?_
         cases hsa : m.st (args.getD k 0) with
         | none => rw [hsa] at hsv; cases hsv
@@ -1952,14 +2056,14 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
       rw [get_of hk] at hok
       obtain ⟨hty, hm, _⟩ := hok
       simp only at hty
-      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hla hm
+      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hla hm
       rw [hT'] at hsv
       change some T' = some v at hsv; cases hsv
       obtain ⟨hc, o', l', hv⟩ := hnm.own rfl
       subst hty
-      exact hfr (h.own_param_free hton hi hkl hEa hla hm hT' hc (fun hhv d hd => List.mem_append_left _ (by
+      exact hfr (h.own_param_free hi hkl hEa hla hm hT' hc (fun hhv d hd => List.mem_append_left _ (by
         rw [ite_eq_left (show regioned _ = true by simpa [regioned] using hhv)]
-        exact h.σmap_mem hkl (by rw [hton]; simp) hEa (fun e => by rw [e] at hhv; cases hhv) (mem_coarseMem.mpr ⟨d, hd, rfl⟩))) hv)
+        exact h.σmap_mem hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa (fun e => by rw [e] at hhv; cases hhv) (mem_coarseMem.mpr ⟨d, hd, rfl⟩))) hv)
     · -- an `inout` parameter: the argument itself
       have hkl := lt_of_get hk
       obtain ⟨Ea, hEa, hla, hok, _⟩ := h.arg k hkl
@@ -1970,16 +2074,16 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
         rcases hcan with hm | ⟨b'', hm, _⟩
         · exact hm
         · exact absurd hm (h.noInout _ Ea b'' hEa)
-      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (by rw [hton]; simp) hEa hla hm
+      obtain ⟨T', hT', _⟩ := h.slot_ownArg hi hb hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa hla hm
       have hu := h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 (fun k' t' hk' he => by
         have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
         subst this; rw [hk] at hk'; cases hk')
       rw [h.st_other hb hu, hT'] at hst; cases hst
       obtain ⟨hc, o', l', hv⟩ := hnm.own rfl
       subst hty
-      exact hfr (h.own_param_free hton hi hkl hEa hla hm hT' hc (fun hhv d hd => List.mem_append_left _ (by
+      exact hfr (h.own_param_free hi hkl hEa hla hm hT' hc (fun hhv d hd => List.mem_append_left _ (by
         rw [ite_eq_left (show regioned _ = true by simpa [regioned] using hhv)]
-        exact h.σmap_mem hkl (by rw [hton]; simp) hEa (fun e => by rw [e] at hhv; cases hhv) (mem_coarseMem.mpr ⟨d, hd, rfl⟩))) hv)
+        exact h.σmap_mem hkl (fun hm => by obtain ⟨_, h'⟩ := Fn.mem_thruOn hm; rw [hk] at h'; cases h') hEa (fun e => by rw [e] at hhv; cases hhv) (mem_coarseMem.mpr ⟨d, hd, rfl⟩))) hv)
     · -- the frame: as the caller has it
       obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
       by_cases hs : ∃ (k : Nat) (t : Ty), fn.params[k]? = some (PMode.sink, t) ∧ args.getD k 0 = y
@@ -2026,11 +2130,11 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
           hdV d (List.mem_filter.mpr ⟨hD (List.mem_filter.mp hd).1, (List.mem_filter.mp hd).2⟩)
         refine hi.pkgFree y E0 _ _ h0 (Or.inl hl0') hst i (PkgNames.mapClean
           (by rw [hmE]; exact id) (by rw [hmE]; exact id)
-          (fun hc => h.cleanDeps_back' hton hi (D := E0.path) (by rw [← hpE]; exact hc)
+          (fun hc => h.cleanDeps_back hi (D := E0.path) (by rw [← hpE]; exact hc)
             (hdom _ (hvd ▸ List.subset_append_left _ _)))
-          (fun hc => h.cleanDeps_back' hton hi (D := E0.path ++ E0.held) (by rw [← hpE, ← hhE]; exact hc)
+          (fun hc => h.cleanDeps_back hi (D := E0.path ++ E0.held) (by rw [← hpE, ← hhE]; exact hc)
             (hdom _ (hvd ▸ List.Subset.refl _)))
-          (fun hc => h.cleanDeps_back' hton hi (D := E0.held) (by rw [← hhE]; exact hc)
+          (fun hc => h.cleanDeps_back hi (D := E0.held) (by rw [← hhE]; exact hc)
             (hdom _ (hvd ▸ List.subset_append_right _ _))) hnm)
       · -- an owner: what its tree stores, through what it holds
         have hos1 : E1'.clean.mode.ownSlot = true := by rw [clean_mode, hmE]; exact hos
@@ -2064,7 +2168,14 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MIn
               (by simpa using (List.mem_filter.mp hd).2)
             rw [hEr]; rfl
         exact hi.pkgFree y E0 o v h0 hal0 hst i (Or.inr (Or.inr (Or.inr
-          ⟨hos, h.cleanDeps_back' hton hi (hc.subMem hheld) hdom, o', l', hv⟩)))
+          ⟨hos, h.cleanDeps_back hi (hc.subMem hheld) hdom, o', l', hv⟩)))
+
+
+/-- The invariant of memory, in the context the call sets up. -/
+theorem minv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (hi : MInv m Γ) {m1 : Mem}
+    (hb : BindParams m fn.params args m.nv 0 m1) :
+    MInv (callMem m m1 fn x) ((callS Γ F fn args m.nv x).canon (sigCtx fn)) := by
+  rw [← sigCtxT_nil hton]; exact h.minvT hi hb
 
 end CallH
 
