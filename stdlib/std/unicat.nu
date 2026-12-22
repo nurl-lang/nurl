@@ -1,11 +1,31 @@
 // stdlib/std/unicat.nu — Unicode general categories a tokenizer's
 // pre-tokenizer asks about: is a codepoint a letter (\p{L}), a mark
-// (\p{M}), a number (\p{N}), white space (\s)? Generated from Unicode 15.0.0
-// (Python's unicodedata) by tools/gen_unicat.py: sorted [first, last]
-// ranges, built once at start and searched by halves.
+// (\p{M}), a number (\p{N}), white space (\s), and of the letters an
+// upper-case (\p{Lu}, \p{Lt}) or a lower-case one (\p{Ll})? Generated from
+// Unicode 15.0.0 (Python's unicodedata) by tools/gen_unicat.py: sorted
+// [first, last] ranges, built once at start and searched by halves.
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/core/slice.nu`
+
+// The `n` numbers `text` holds, a space or a newline between two.
+@ __uc_table i n s text → ( Arc ( Vec i ) ) {
+    : ( Slice u ) t ( slice_of_str text )
+    : i len ( slice_len [u] t )
+    : ( Vec i ) v ( vec_with_cap [i] n )
+    : ~ i x 0
+    : ~ i k 0
+    ~ < k len {
+        : i c ( slice_byte t k )
+        ? >= c 48 { = x + * x 10 - c 48 } {
+            ( vec_push [i] v x )
+            = x 0
+        }
+        = k + k 1
+    }
+    ( vec_push [i] v x )
+    ^ ( arc_new [( Vec i )] v )
+}
 
 // Is `c` inside one of the ranges `rs` holds (first, last, first, …)?
 @ __uc_in ( Vec i ) rs i c → b {
@@ -22,180 +42,277 @@ $ `stdlib/core/slice.nu`
     ^ F
 }
 
+// The same for ranges with a step (first, last, step, first, …): of
+// first … last every step-th codepoint.
+@ __uc_in_step ( Vec i ) rs i c → b {
+    : ( Slice i ) r ( slice_from_vec [i] rs )
+    : ~ i lo 0
+    : ~ i hi / ( slice_len [i] r ) 3
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i k * mid 3
+        ? < c ( slice_at [i] r k ) { = hi mid } {
+            ? > c ( slice_at [i] r + k 1 ) { = lo + mid 1 } { ^ == 0 % - c ( slice_at [i] r k ) ( slice_at [i] r + k 2 ) }
+        }
+    }
+    ^ F
+}
+
 @ __uc_l_make → ( Arc ( Vec i ) ) {
-    : ( Vec i ) v ( vec_with_cap [i] 1318 )
-    ( vec_push [i] v 65 ) ( vec_push [i] v 90 ) ( vec_push [i] v 97 ) ( vec_push [i] v 122 ) ( vec_push [i] v 170 ) ( vec_push [i] v 170 ) ( vec_push [i] v 181 ) ( vec_push [i] v 181 ) ( vec_push [i] v 186 ) ( vec_push [i] v 186 ) ( vec_push [i] v 192 ) ( vec_push [i] v 214 ) ( vec_push [i] v 216 ) ( vec_push [i] v 246 ) ( vec_push [i] v 248 ) ( vec_push [i] v 705 )
-    ( vec_push [i] v 710 ) ( vec_push [i] v 721 ) ( vec_push [i] v 736 ) ( vec_push [i] v 740 ) ( vec_push [i] v 748 ) ( vec_push [i] v 748 ) ( vec_push [i] v 750 ) ( vec_push [i] v 750 ) ( vec_push [i] v 880 ) ( vec_push [i] v 884 ) ( vec_push [i] v 886 ) ( vec_push [i] v 887 ) ( vec_push [i] v 890 ) ( vec_push [i] v 893 ) ( vec_push [i] v 895 ) ( vec_push [i] v 895 )
-    ( vec_push [i] v 902 ) ( vec_push [i] v 902 ) ( vec_push [i] v 904 ) ( vec_push [i] v 906 ) ( vec_push [i] v 908 ) ( vec_push [i] v 908 ) ( vec_push [i] v 910 ) ( vec_push [i] v 929 ) ( vec_push [i] v 931 ) ( vec_push [i] v 1013 ) ( vec_push [i] v 1015 ) ( vec_push [i] v 1153 ) ( vec_push [i] v 1162 ) ( vec_push [i] v 1327 ) ( vec_push [i] v 1329 ) ( vec_push [i] v 1366 )
-    ( vec_push [i] v 1369 ) ( vec_push [i] v 1369 ) ( vec_push [i] v 1376 ) ( vec_push [i] v 1416 ) ( vec_push [i] v 1488 ) ( vec_push [i] v 1514 ) ( vec_push [i] v 1519 ) ( vec_push [i] v 1522 ) ( vec_push [i] v 1568 ) ( vec_push [i] v 1610 ) ( vec_push [i] v 1646 ) ( vec_push [i] v 1647 ) ( vec_push [i] v 1649 ) ( vec_push [i] v 1747 ) ( vec_push [i] v 1749 ) ( vec_push [i] v 1749 )
-    ( vec_push [i] v 1765 ) ( vec_push [i] v 1766 ) ( vec_push [i] v 1774 ) ( vec_push [i] v 1775 ) ( vec_push [i] v 1786 ) ( vec_push [i] v 1788 ) ( vec_push [i] v 1791 ) ( vec_push [i] v 1791 ) ( vec_push [i] v 1808 ) ( vec_push [i] v 1808 ) ( vec_push [i] v 1810 ) ( vec_push [i] v 1839 ) ( vec_push [i] v 1869 ) ( vec_push [i] v 1957 ) ( vec_push [i] v 1969 ) ( vec_push [i] v 1969 )
-    ( vec_push [i] v 1994 ) ( vec_push [i] v 2026 ) ( vec_push [i] v 2036 ) ( vec_push [i] v 2037 ) ( vec_push [i] v 2042 ) ( vec_push [i] v 2042 ) ( vec_push [i] v 2048 ) ( vec_push [i] v 2069 ) ( vec_push [i] v 2074 ) ( vec_push [i] v 2074 ) ( vec_push [i] v 2084 ) ( vec_push [i] v 2084 ) ( vec_push [i] v 2088 ) ( vec_push [i] v 2088 ) ( vec_push [i] v 2112 ) ( vec_push [i] v 2136 )
-    ( vec_push [i] v 2144 ) ( vec_push [i] v 2154 ) ( vec_push [i] v 2160 ) ( vec_push [i] v 2183 ) ( vec_push [i] v 2185 ) ( vec_push [i] v 2190 ) ( vec_push [i] v 2208 ) ( vec_push [i] v 2249 ) ( vec_push [i] v 2308 ) ( vec_push [i] v 2361 ) ( vec_push [i] v 2365 ) ( vec_push [i] v 2365 ) ( vec_push [i] v 2384 ) ( vec_push [i] v 2384 ) ( vec_push [i] v 2392 ) ( vec_push [i] v 2401 )
-    ( vec_push [i] v 2417 ) ( vec_push [i] v 2432 ) ( vec_push [i] v 2437 ) ( vec_push [i] v 2444 ) ( vec_push [i] v 2447 ) ( vec_push [i] v 2448 ) ( vec_push [i] v 2451 ) ( vec_push [i] v 2472 ) ( vec_push [i] v 2474 ) ( vec_push [i] v 2480 ) ( vec_push [i] v 2482 ) ( vec_push [i] v 2482 ) ( vec_push [i] v 2486 ) ( vec_push [i] v 2489 ) ( vec_push [i] v 2493 ) ( vec_push [i] v 2493 )
-    ( vec_push [i] v 2510 ) ( vec_push [i] v 2510 ) ( vec_push [i] v 2524 ) ( vec_push [i] v 2525 ) ( vec_push [i] v 2527 ) ( vec_push [i] v 2529 ) ( vec_push [i] v 2544 ) ( vec_push [i] v 2545 ) ( vec_push [i] v 2556 ) ( vec_push [i] v 2556 ) ( vec_push [i] v 2565 ) ( vec_push [i] v 2570 ) ( vec_push [i] v 2575 ) ( vec_push [i] v 2576 ) ( vec_push [i] v 2579 ) ( vec_push [i] v 2600 )
-    ( vec_push [i] v 2602 ) ( vec_push [i] v 2608 ) ( vec_push [i] v 2610 ) ( vec_push [i] v 2611 ) ( vec_push [i] v 2613 ) ( vec_push [i] v 2614 ) ( vec_push [i] v 2616 ) ( vec_push [i] v 2617 ) ( vec_push [i] v 2649 ) ( vec_push [i] v 2652 ) ( vec_push [i] v 2654 ) ( vec_push [i] v 2654 ) ( vec_push [i] v 2674 ) ( vec_push [i] v 2676 ) ( vec_push [i] v 2693 ) ( vec_push [i] v 2701 )
-    ( vec_push [i] v 2703 ) ( vec_push [i] v 2705 ) ( vec_push [i] v 2707 ) ( vec_push [i] v 2728 ) ( vec_push [i] v 2730 ) ( vec_push [i] v 2736 ) ( vec_push [i] v 2738 ) ( vec_push [i] v 2739 ) ( vec_push [i] v 2741 ) ( vec_push [i] v 2745 ) ( vec_push [i] v 2749 ) ( vec_push [i] v 2749 ) ( vec_push [i] v 2768 ) ( vec_push [i] v 2768 ) ( vec_push [i] v 2784 ) ( vec_push [i] v 2785 )
-    ( vec_push [i] v 2809 ) ( vec_push [i] v 2809 ) ( vec_push [i] v 2821 ) ( vec_push [i] v 2828 ) ( vec_push [i] v 2831 ) ( vec_push [i] v 2832 ) ( vec_push [i] v 2835 ) ( vec_push [i] v 2856 ) ( vec_push [i] v 2858 ) ( vec_push [i] v 2864 ) ( vec_push [i] v 2866 ) ( vec_push [i] v 2867 ) ( vec_push [i] v 2869 ) ( vec_push [i] v 2873 ) ( vec_push [i] v 2877 ) ( vec_push [i] v 2877 )
-    ( vec_push [i] v 2908 ) ( vec_push [i] v 2909 ) ( vec_push [i] v 2911 ) ( vec_push [i] v 2913 ) ( vec_push [i] v 2929 ) ( vec_push [i] v 2929 ) ( vec_push [i] v 2947 ) ( vec_push [i] v 2947 ) ( vec_push [i] v 2949 ) ( vec_push [i] v 2954 ) ( vec_push [i] v 2958 ) ( vec_push [i] v 2960 ) ( vec_push [i] v 2962 ) ( vec_push [i] v 2965 ) ( vec_push [i] v 2969 ) ( vec_push [i] v 2970 )
-    ( vec_push [i] v 2972 ) ( vec_push [i] v 2972 ) ( vec_push [i] v 2974 ) ( vec_push [i] v 2975 ) ( vec_push [i] v 2979 ) ( vec_push [i] v 2980 ) ( vec_push [i] v 2984 ) ( vec_push [i] v 2986 ) ( vec_push [i] v 2990 ) ( vec_push [i] v 3001 ) ( vec_push [i] v 3024 ) ( vec_push [i] v 3024 ) ( vec_push [i] v 3077 ) ( vec_push [i] v 3084 ) ( vec_push [i] v 3086 ) ( vec_push [i] v 3088 )
-    ( vec_push [i] v 3090 ) ( vec_push [i] v 3112 ) ( vec_push [i] v 3114 ) ( vec_push [i] v 3129 ) ( vec_push [i] v 3133 ) ( vec_push [i] v 3133 ) ( vec_push [i] v 3160 ) ( vec_push [i] v 3162 ) ( vec_push [i] v 3165 ) ( vec_push [i] v 3165 ) ( vec_push [i] v 3168 ) ( vec_push [i] v 3169 ) ( vec_push [i] v 3200 ) ( vec_push [i] v 3200 ) ( vec_push [i] v 3205 ) ( vec_push [i] v 3212 )
-    ( vec_push [i] v 3214 ) ( vec_push [i] v 3216 ) ( vec_push [i] v 3218 ) ( vec_push [i] v 3240 ) ( vec_push [i] v 3242 ) ( vec_push [i] v 3251 ) ( vec_push [i] v 3253 ) ( vec_push [i] v 3257 ) ( vec_push [i] v 3261 ) ( vec_push [i] v 3261 ) ( vec_push [i] v 3293 ) ( vec_push [i] v 3294 ) ( vec_push [i] v 3296 ) ( vec_push [i] v 3297 ) ( vec_push [i] v 3313 ) ( vec_push [i] v 3314 )
-    ( vec_push [i] v 3332 ) ( vec_push [i] v 3340 ) ( vec_push [i] v 3342 ) ( vec_push [i] v 3344 ) ( vec_push [i] v 3346 ) ( vec_push [i] v 3386 ) ( vec_push [i] v 3389 ) ( vec_push [i] v 3389 ) ( vec_push [i] v 3406 ) ( vec_push [i] v 3406 ) ( vec_push [i] v 3412 ) ( vec_push [i] v 3414 ) ( vec_push [i] v 3423 ) ( vec_push [i] v 3425 ) ( vec_push [i] v 3450 ) ( vec_push [i] v 3455 )
-    ( vec_push [i] v 3461 ) ( vec_push [i] v 3478 ) ( vec_push [i] v 3482 ) ( vec_push [i] v 3505 ) ( vec_push [i] v 3507 ) ( vec_push [i] v 3515 ) ( vec_push [i] v 3517 ) ( vec_push [i] v 3517 ) ( vec_push [i] v 3520 ) ( vec_push [i] v 3526 ) ( vec_push [i] v 3585 ) ( vec_push [i] v 3632 ) ( vec_push [i] v 3634 ) ( vec_push [i] v 3635 ) ( vec_push [i] v 3648 ) ( vec_push [i] v 3654 )
-    ( vec_push [i] v 3713 ) ( vec_push [i] v 3714 ) ( vec_push [i] v 3716 ) ( vec_push [i] v 3716 ) ( vec_push [i] v 3718 ) ( vec_push [i] v 3722 ) ( vec_push [i] v 3724 ) ( vec_push [i] v 3747 ) ( vec_push [i] v 3749 ) ( vec_push [i] v 3749 ) ( vec_push [i] v 3751 ) ( vec_push [i] v 3760 ) ( vec_push [i] v 3762 ) ( vec_push [i] v 3763 ) ( vec_push [i] v 3773 ) ( vec_push [i] v 3773 )
-    ( vec_push [i] v 3776 ) ( vec_push [i] v 3780 ) ( vec_push [i] v 3782 ) ( vec_push [i] v 3782 ) ( vec_push [i] v 3804 ) ( vec_push [i] v 3807 ) ( vec_push [i] v 3840 ) ( vec_push [i] v 3840 ) ( vec_push [i] v 3904 ) ( vec_push [i] v 3911 ) ( vec_push [i] v 3913 ) ( vec_push [i] v 3948 ) ( vec_push [i] v 3976 ) ( vec_push [i] v 3980 ) ( vec_push [i] v 4096 ) ( vec_push [i] v 4138 )
-    ( vec_push [i] v 4159 ) ( vec_push [i] v 4159 ) ( vec_push [i] v 4176 ) ( vec_push [i] v 4181 ) ( vec_push [i] v 4186 ) ( vec_push [i] v 4189 ) ( vec_push [i] v 4193 ) ( vec_push [i] v 4193 ) ( vec_push [i] v 4197 ) ( vec_push [i] v 4198 ) ( vec_push [i] v 4206 ) ( vec_push [i] v 4208 ) ( vec_push [i] v 4213 ) ( vec_push [i] v 4225 ) ( vec_push [i] v 4238 ) ( vec_push [i] v 4238 )
-    ( vec_push [i] v 4256 ) ( vec_push [i] v 4293 ) ( vec_push [i] v 4295 ) ( vec_push [i] v 4295 ) ( vec_push [i] v 4301 ) ( vec_push [i] v 4301 ) ( vec_push [i] v 4304 ) ( vec_push [i] v 4346 ) ( vec_push [i] v 4348 ) ( vec_push [i] v 4680 ) ( vec_push [i] v 4682 ) ( vec_push [i] v 4685 ) ( vec_push [i] v 4688 ) ( vec_push [i] v 4694 ) ( vec_push [i] v 4696 ) ( vec_push [i] v 4696 )
-    ( vec_push [i] v 4698 ) ( vec_push [i] v 4701 ) ( vec_push [i] v 4704 ) ( vec_push [i] v 4744 ) ( vec_push [i] v 4746 ) ( vec_push [i] v 4749 ) ( vec_push [i] v 4752 ) ( vec_push [i] v 4784 ) ( vec_push [i] v 4786 ) ( vec_push [i] v 4789 ) ( vec_push [i] v 4792 ) ( vec_push [i] v 4798 ) ( vec_push [i] v 4800 ) ( vec_push [i] v 4800 ) ( vec_push [i] v 4802 ) ( vec_push [i] v 4805 )
-    ( vec_push [i] v 4808 ) ( vec_push [i] v 4822 ) ( vec_push [i] v 4824 ) ( vec_push [i] v 4880 ) ( vec_push [i] v 4882 ) ( vec_push [i] v 4885 ) ( vec_push [i] v 4888 ) ( vec_push [i] v 4954 ) ( vec_push [i] v 4992 ) ( vec_push [i] v 5007 ) ( vec_push [i] v 5024 ) ( vec_push [i] v 5109 ) ( vec_push [i] v 5112 ) ( vec_push [i] v 5117 ) ( vec_push [i] v 5121 ) ( vec_push [i] v 5740 )
-    ( vec_push [i] v 5743 ) ( vec_push [i] v 5759 ) ( vec_push [i] v 5761 ) ( vec_push [i] v 5786 ) ( vec_push [i] v 5792 ) ( vec_push [i] v 5866 ) ( vec_push [i] v 5873 ) ( vec_push [i] v 5880 ) ( vec_push [i] v 5888 ) ( vec_push [i] v 5905 ) ( vec_push [i] v 5919 ) ( vec_push [i] v 5937 ) ( vec_push [i] v 5952 ) ( vec_push [i] v 5969 ) ( vec_push [i] v 5984 ) ( vec_push [i] v 5996 )
-    ( vec_push [i] v 5998 ) ( vec_push [i] v 6000 ) ( vec_push [i] v 6016 ) ( vec_push [i] v 6067 ) ( vec_push [i] v 6103 ) ( vec_push [i] v 6103 ) ( vec_push [i] v 6108 ) ( vec_push [i] v 6108 ) ( vec_push [i] v 6176 ) ( vec_push [i] v 6264 ) ( vec_push [i] v 6272 ) ( vec_push [i] v 6276 ) ( vec_push [i] v 6279 ) ( vec_push [i] v 6312 ) ( vec_push [i] v 6314 ) ( vec_push [i] v 6314 )
-    ( vec_push [i] v 6320 ) ( vec_push [i] v 6389 ) ( vec_push [i] v 6400 ) ( vec_push [i] v 6430 ) ( vec_push [i] v 6480 ) ( vec_push [i] v 6509 ) ( vec_push [i] v 6512 ) ( vec_push [i] v 6516 ) ( vec_push [i] v 6528 ) ( vec_push [i] v 6571 ) ( vec_push [i] v 6576 ) ( vec_push [i] v 6601 ) ( vec_push [i] v 6656 ) ( vec_push [i] v 6678 ) ( vec_push [i] v 6688 ) ( vec_push [i] v 6740 )
-    ( vec_push [i] v 6823 ) ( vec_push [i] v 6823 ) ( vec_push [i] v 6917 ) ( vec_push [i] v 6963 ) ( vec_push [i] v 6981 ) ( vec_push [i] v 6988 ) ( vec_push [i] v 7043 ) ( vec_push [i] v 7072 ) ( vec_push [i] v 7086 ) ( vec_push [i] v 7087 ) ( vec_push [i] v 7098 ) ( vec_push [i] v 7141 ) ( vec_push [i] v 7168 ) ( vec_push [i] v 7203 ) ( vec_push [i] v 7245 ) ( vec_push [i] v 7247 )
-    ( vec_push [i] v 7258 ) ( vec_push [i] v 7293 ) ( vec_push [i] v 7296 ) ( vec_push [i] v 7304 ) ( vec_push [i] v 7312 ) ( vec_push [i] v 7354 ) ( vec_push [i] v 7357 ) ( vec_push [i] v 7359 ) ( vec_push [i] v 7401 ) ( vec_push [i] v 7404 ) ( vec_push [i] v 7406 ) ( vec_push [i] v 7411 ) ( vec_push [i] v 7413 ) ( vec_push [i] v 7414 ) ( vec_push [i] v 7418 ) ( vec_push [i] v 7418 )
-    ( vec_push [i] v 7424 ) ( vec_push [i] v 7615 ) ( vec_push [i] v 7680 ) ( vec_push [i] v 7957 ) ( vec_push [i] v 7960 ) ( vec_push [i] v 7965 ) ( vec_push [i] v 7968 ) ( vec_push [i] v 8005 ) ( vec_push [i] v 8008 ) ( vec_push [i] v 8013 ) ( vec_push [i] v 8016 ) ( vec_push [i] v 8023 ) ( vec_push [i] v 8025 ) ( vec_push [i] v 8025 ) ( vec_push [i] v 8027 ) ( vec_push [i] v 8027 )
-    ( vec_push [i] v 8029 ) ( vec_push [i] v 8029 ) ( vec_push [i] v 8031 ) ( vec_push [i] v 8061 ) ( vec_push [i] v 8064 ) ( vec_push [i] v 8116 ) ( vec_push [i] v 8118 ) ( vec_push [i] v 8124 ) ( vec_push [i] v 8126 ) ( vec_push [i] v 8126 ) ( vec_push [i] v 8130 ) ( vec_push [i] v 8132 ) ( vec_push [i] v 8134 ) ( vec_push [i] v 8140 ) ( vec_push [i] v 8144 ) ( vec_push [i] v 8147 )
-    ( vec_push [i] v 8150 ) ( vec_push [i] v 8155 ) ( vec_push [i] v 8160 ) ( vec_push [i] v 8172 ) ( vec_push [i] v 8178 ) ( vec_push [i] v 8180 ) ( vec_push [i] v 8182 ) ( vec_push [i] v 8188 ) ( vec_push [i] v 8305 ) ( vec_push [i] v 8305 ) ( vec_push [i] v 8319 ) ( vec_push [i] v 8319 ) ( vec_push [i] v 8336 ) ( vec_push [i] v 8348 ) ( vec_push [i] v 8450 ) ( vec_push [i] v 8450 )
-    ( vec_push [i] v 8455 ) ( vec_push [i] v 8455 ) ( vec_push [i] v 8458 ) ( vec_push [i] v 8467 ) ( vec_push [i] v 8469 ) ( vec_push [i] v 8469 ) ( vec_push [i] v 8473 ) ( vec_push [i] v 8477 ) ( vec_push [i] v 8484 ) ( vec_push [i] v 8484 ) ( vec_push [i] v 8486 ) ( vec_push [i] v 8486 ) ( vec_push [i] v 8488 ) ( vec_push [i] v 8488 ) ( vec_push [i] v 8490 ) ( vec_push [i] v 8493 )
-    ( vec_push [i] v 8495 ) ( vec_push [i] v 8505 ) ( vec_push [i] v 8508 ) ( vec_push [i] v 8511 ) ( vec_push [i] v 8517 ) ( vec_push [i] v 8521 ) ( vec_push [i] v 8526 ) ( vec_push [i] v 8526 ) ( vec_push [i] v 8579 ) ( vec_push [i] v 8580 ) ( vec_push [i] v 11264 ) ( vec_push [i] v 11492 ) ( vec_push [i] v 11499 ) ( vec_push [i] v 11502 ) ( vec_push [i] v 11506 ) ( vec_push [i] v 11507 )
-    ( vec_push [i] v 11520 ) ( vec_push [i] v 11557 ) ( vec_push [i] v 11559 ) ( vec_push [i] v 11559 ) ( vec_push [i] v 11565 ) ( vec_push [i] v 11565 ) ( vec_push [i] v 11568 ) ( vec_push [i] v 11623 ) ( vec_push [i] v 11631 ) ( vec_push [i] v 11631 ) ( vec_push [i] v 11648 ) ( vec_push [i] v 11670 ) ( vec_push [i] v 11680 ) ( vec_push [i] v 11686 ) ( vec_push [i] v 11688 ) ( vec_push [i] v 11694 )
-    ( vec_push [i] v 11696 ) ( vec_push [i] v 11702 ) ( vec_push [i] v 11704 ) ( vec_push [i] v 11710 ) ( vec_push [i] v 11712 ) ( vec_push [i] v 11718 ) ( vec_push [i] v 11720 ) ( vec_push [i] v 11726 ) ( vec_push [i] v 11728 ) ( vec_push [i] v 11734 ) ( vec_push [i] v 11736 ) ( vec_push [i] v 11742 ) ( vec_push [i] v 11823 ) ( vec_push [i] v 11823 ) ( vec_push [i] v 12293 ) ( vec_push [i] v 12294 )
-    ( vec_push [i] v 12337 ) ( vec_push [i] v 12341 ) ( vec_push [i] v 12347 ) ( vec_push [i] v 12348 ) ( vec_push [i] v 12353 ) ( vec_push [i] v 12438 ) ( vec_push [i] v 12445 ) ( vec_push [i] v 12447 ) ( vec_push [i] v 12449 ) ( vec_push [i] v 12538 ) ( vec_push [i] v 12540 ) ( vec_push [i] v 12543 ) ( vec_push [i] v 12549 ) ( vec_push [i] v 12591 ) ( vec_push [i] v 12593 ) ( vec_push [i] v 12686 )
-    ( vec_push [i] v 12704 ) ( vec_push [i] v 12735 ) ( vec_push [i] v 12784 ) ( vec_push [i] v 12799 ) ( vec_push [i] v 13312 ) ( vec_push [i] v 19903 ) ( vec_push [i] v 19968 ) ( vec_push [i] v 42124 ) ( vec_push [i] v 42192 ) ( vec_push [i] v 42237 ) ( vec_push [i] v 42240 ) ( vec_push [i] v 42508 ) ( vec_push [i] v 42512 ) ( vec_push [i] v 42527 ) ( vec_push [i] v 42538 ) ( vec_push [i] v 42539 )
-    ( vec_push [i] v 42560 ) ( vec_push [i] v 42606 ) ( vec_push [i] v 42623 ) ( vec_push [i] v 42653 ) ( vec_push [i] v 42656 ) ( vec_push [i] v 42725 ) ( vec_push [i] v 42775 ) ( vec_push [i] v 42783 ) ( vec_push [i] v 42786 ) ( vec_push [i] v 42888 ) ( vec_push [i] v 42891 ) ( vec_push [i] v 42954 ) ( vec_push [i] v 42960 ) ( vec_push [i] v 42961 ) ( vec_push [i] v 42963 ) ( vec_push [i] v 42963 )
-    ( vec_push [i] v 42965 ) ( vec_push [i] v 42969 ) ( vec_push [i] v 42994 ) ( vec_push [i] v 43009 ) ( vec_push [i] v 43011 ) ( vec_push [i] v 43013 ) ( vec_push [i] v 43015 ) ( vec_push [i] v 43018 ) ( vec_push [i] v 43020 ) ( vec_push [i] v 43042 ) ( vec_push [i] v 43072 ) ( vec_push [i] v 43123 ) ( vec_push [i] v 43138 ) ( vec_push [i] v 43187 ) ( vec_push [i] v 43250 ) ( vec_push [i] v 43255 )
-    ( vec_push [i] v 43259 ) ( vec_push [i] v 43259 ) ( vec_push [i] v 43261 ) ( vec_push [i] v 43262 ) ( vec_push [i] v 43274 ) ( vec_push [i] v 43301 ) ( vec_push [i] v 43312 ) ( vec_push [i] v 43334 ) ( vec_push [i] v 43360 ) ( vec_push [i] v 43388 ) ( vec_push [i] v 43396 ) ( vec_push [i] v 43442 ) ( vec_push [i] v 43471 ) ( vec_push [i] v 43471 ) ( vec_push [i] v 43488 ) ( vec_push [i] v 43492 )
-    ( vec_push [i] v 43494 ) ( vec_push [i] v 43503 ) ( vec_push [i] v 43514 ) ( vec_push [i] v 43518 ) ( vec_push [i] v 43520 ) ( vec_push [i] v 43560 ) ( vec_push [i] v 43584 ) ( vec_push [i] v 43586 ) ( vec_push [i] v 43588 ) ( vec_push [i] v 43595 ) ( vec_push [i] v 43616 ) ( vec_push [i] v 43638 ) ( vec_push [i] v 43642 ) ( vec_push [i] v 43642 ) ( vec_push [i] v 43646 ) ( vec_push [i] v 43695 )
-    ( vec_push [i] v 43697 ) ( vec_push [i] v 43697 ) ( vec_push [i] v 43701 ) ( vec_push [i] v 43702 ) ( vec_push [i] v 43705 ) ( vec_push [i] v 43709 ) ( vec_push [i] v 43712 ) ( vec_push [i] v 43712 ) ( vec_push [i] v 43714 ) ( vec_push [i] v 43714 ) ( vec_push [i] v 43739 ) ( vec_push [i] v 43741 ) ( vec_push [i] v 43744 ) ( vec_push [i] v 43754 ) ( vec_push [i] v 43762 ) ( vec_push [i] v 43764 )
-    ( vec_push [i] v 43777 ) ( vec_push [i] v 43782 ) ( vec_push [i] v 43785 ) ( vec_push [i] v 43790 ) ( vec_push [i] v 43793 ) ( vec_push [i] v 43798 ) ( vec_push [i] v 43808 ) ( vec_push [i] v 43814 ) ( vec_push [i] v 43816 ) ( vec_push [i] v 43822 ) ( vec_push [i] v 43824 ) ( vec_push [i] v 43866 ) ( vec_push [i] v 43868 ) ( vec_push [i] v 43881 ) ( vec_push [i] v 43888 ) ( vec_push [i] v 44002 )
-    ( vec_push [i] v 44032 ) ( vec_push [i] v 55203 ) ( vec_push [i] v 55216 ) ( vec_push [i] v 55238 ) ( vec_push [i] v 55243 ) ( vec_push [i] v 55291 ) ( vec_push [i] v 63744 ) ( vec_push [i] v 64109 ) ( vec_push [i] v 64112 ) ( vec_push [i] v 64217 ) ( vec_push [i] v 64256 ) ( vec_push [i] v 64262 ) ( vec_push [i] v 64275 ) ( vec_push [i] v 64279 ) ( vec_push [i] v 64285 ) ( vec_push [i] v 64285 )
-    ( vec_push [i] v 64287 ) ( vec_push [i] v 64296 ) ( vec_push [i] v 64298 ) ( vec_push [i] v 64310 ) ( vec_push [i] v 64312 ) ( vec_push [i] v 64316 ) ( vec_push [i] v 64318 ) ( vec_push [i] v 64318 ) ( vec_push [i] v 64320 ) ( vec_push [i] v 64321 ) ( vec_push [i] v 64323 ) ( vec_push [i] v 64324 ) ( vec_push [i] v 64326 ) ( vec_push [i] v 64433 ) ( vec_push [i] v 64467 ) ( vec_push [i] v 64829 )
-    ( vec_push [i] v 64848 ) ( vec_push [i] v 64911 ) ( vec_push [i] v 64914 ) ( vec_push [i] v 64967 ) ( vec_push [i] v 65008 ) ( vec_push [i] v 65019 ) ( vec_push [i] v 65136 ) ( vec_push [i] v 65140 ) ( vec_push [i] v 65142 ) ( vec_push [i] v 65276 ) ( vec_push [i] v 65313 ) ( vec_push [i] v 65338 ) ( vec_push [i] v 65345 ) ( vec_push [i] v 65370 ) ( vec_push [i] v 65382 ) ( vec_push [i] v 65470 )
-    ( vec_push [i] v 65474 ) ( vec_push [i] v 65479 ) ( vec_push [i] v 65482 ) ( vec_push [i] v 65487 ) ( vec_push [i] v 65490 ) ( vec_push [i] v 65495 ) ( vec_push [i] v 65498 ) ( vec_push [i] v 65500 ) ( vec_push [i] v 65536 ) ( vec_push [i] v 65547 ) ( vec_push [i] v 65549 ) ( vec_push [i] v 65574 ) ( vec_push [i] v 65576 ) ( vec_push [i] v 65594 ) ( vec_push [i] v 65596 ) ( vec_push [i] v 65597 )
-    ( vec_push [i] v 65599 ) ( vec_push [i] v 65613 ) ( vec_push [i] v 65616 ) ( vec_push [i] v 65629 ) ( vec_push [i] v 65664 ) ( vec_push [i] v 65786 ) ( vec_push [i] v 66176 ) ( vec_push [i] v 66204 ) ( vec_push [i] v 66208 ) ( vec_push [i] v 66256 ) ( vec_push [i] v 66304 ) ( vec_push [i] v 66335 ) ( vec_push [i] v 66349 ) ( vec_push [i] v 66368 ) ( vec_push [i] v 66370 ) ( vec_push [i] v 66377 )
-    ( vec_push [i] v 66384 ) ( vec_push [i] v 66421 ) ( vec_push [i] v 66432 ) ( vec_push [i] v 66461 ) ( vec_push [i] v 66464 ) ( vec_push [i] v 66499 ) ( vec_push [i] v 66504 ) ( vec_push [i] v 66511 ) ( vec_push [i] v 66560 ) ( vec_push [i] v 66717 ) ( vec_push [i] v 66736 ) ( vec_push [i] v 66771 ) ( vec_push [i] v 66776 ) ( vec_push [i] v 66811 ) ( vec_push [i] v 66816 ) ( vec_push [i] v 66855 )
-    ( vec_push [i] v 66864 ) ( vec_push [i] v 66915 ) ( vec_push [i] v 66928 ) ( vec_push [i] v 66938 ) ( vec_push [i] v 66940 ) ( vec_push [i] v 66954 ) ( vec_push [i] v 66956 ) ( vec_push [i] v 66962 ) ( vec_push [i] v 66964 ) ( vec_push [i] v 66965 ) ( vec_push [i] v 66967 ) ( vec_push [i] v 66977 ) ( vec_push [i] v 66979 ) ( vec_push [i] v 66993 ) ( vec_push [i] v 66995 ) ( vec_push [i] v 67001 )
-    ( vec_push [i] v 67003 ) ( vec_push [i] v 67004 ) ( vec_push [i] v 67072 ) ( vec_push [i] v 67382 ) ( vec_push [i] v 67392 ) ( vec_push [i] v 67413 ) ( vec_push [i] v 67424 ) ( vec_push [i] v 67431 ) ( vec_push [i] v 67456 ) ( vec_push [i] v 67461 ) ( vec_push [i] v 67463 ) ( vec_push [i] v 67504 ) ( vec_push [i] v 67506 ) ( vec_push [i] v 67514 ) ( vec_push [i] v 67584 ) ( vec_push [i] v 67589 )
-    ( vec_push [i] v 67592 ) ( vec_push [i] v 67592 ) ( vec_push [i] v 67594 ) ( vec_push [i] v 67637 ) ( vec_push [i] v 67639 ) ( vec_push [i] v 67640 ) ( vec_push [i] v 67644 ) ( vec_push [i] v 67644 ) ( vec_push [i] v 67647 ) ( vec_push [i] v 67669 ) ( vec_push [i] v 67680 ) ( vec_push [i] v 67702 ) ( vec_push [i] v 67712 ) ( vec_push [i] v 67742 ) ( vec_push [i] v 67808 ) ( vec_push [i] v 67826 )
-    ( vec_push [i] v 67828 ) ( vec_push [i] v 67829 ) ( vec_push [i] v 67840 ) ( vec_push [i] v 67861 ) ( vec_push [i] v 67872 ) ( vec_push [i] v 67897 ) ( vec_push [i] v 67968 ) ( vec_push [i] v 68023 ) ( vec_push [i] v 68030 ) ( vec_push [i] v 68031 ) ( vec_push [i] v 68096 ) ( vec_push [i] v 68096 ) ( vec_push [i] v 68112 ) ( vec_push [i] v 68115 ) ( vec_push [i] v 68117 ) ( vec_push [i] v 68119 )
-    ( vec_push [i] v 68121 ) ( vec_push [i] v 68149 ) ( vec_push [i] v 68192 ) ( vec_push [i] v 68220 ) ( vec_push [i] v 68224 ) ( vec_push [i] v 68252 ) ( vec_push [i] v 68288 ) ( vec_push [i] v 68295 ) ( vec_push [i] v 68297 ) ( vec_push [i] v 68324 ) ( vec_push [i] v 68352 ) ( vec_push [i] v 68405 ) ( vec_push [i] v 68416 ) ( vec_push [i] v 68437 ) ( vec_push [i] v 68448 ) ( vec_push [i] v 68466 )
-    ( vec_push [i] v 68480 ) ( vec_push [i] v 68497 ) ( vec_push [i] v 68608 ) ( vec_push [i] v 68680 ) ( vec_push [i] v 68736 ) ( vec_push [i] v 68786 ) ( vec_push [i] v 68800 ) ( vec_push [i] v 68850 ) ( vec_push [i] v 68864 ) ( vec_push [i] v 68899 ) ( vec_push [i] v 69248 ) ( vec_push [i] v 69289 ) ( vec_push [i] v 69296 ) ( vec_push [i] v 69297 ) ( vec_push [i] v 69376 ) ( vec_push [i] v 69404 )
-    ( vec_push [i] v 69415 ) ( vec_push [i] v 69415 ) ( vec_push [i] v 69424 ) ( vec_push [i] v 69445 ) ( vec_push [i] v 69488 ) ( vec_push [i] v 69505 ) ( vec_push [i] v 69552 ) ( vec_push [i] v 69572 ) ( vec_push [i] v 69600 ) ( vec_push [i] v 69622 ) ( vec_push [i] v 69635 ) ( vec_push [i] v 69687 ) ( vec_push [i] v 69745 ) ( vec_push [i] v 69746 ) ( vec_push [i] v 69749 ) ( vec_push [i] v 69749 )
-    ( vec_push [i] v 69763 ) ( vec_push [i] v 69807 ) ( vec_push [i] v 69840 ) ( vec_push [i] v 69864 ) ( vec_push [i] v 69891 ) ( vec_push [i] v 69926 ) ( vec_push [i] v 69956 ) ( vec_push [i] v 69956 ) ( vec_push [i] v 69959 ) ( vec_push [i] v 69959 ) ( vec_push [i] v 69968 ) ( vec_push [i] v 70002 ) ( vec_push [i] v 70006 ) ( vec_push [i] v 70006 ) ( vec_push [i] v 70019 ) ( vec_push [i] v 70066 )
-    ( vec_push [i] v 70081 ) ( vec_push [i] v 70084 ) ( vec_push [i] v 70106 ) ( vec_push [i] v 70106 ) ( vec_push [i] v 70108 ) ( vec_push [i] v 70108 ) ( vec_push [i] v 70144 ) ( vec_push [i] v 70161 ) ( vec_push [i] v 70163 ) ( vec_push [i] v 70187 ) ( vec_push [i] v 70207 ) ( vec_push [i] v 70208 ) ( vec_push [i] v 70272 ) ( vec_push [i] v 70278 ) ( vec_push [i] v 70280 ) ( vec_push [i] v 70280 )
-    ( vec_push [i] v 70282 ) ( vec_push [i] v 70285 ) ( vec_push [i] v 70287 ) ( vec_push [i] v 70301 ) ( vec_push [i] v 70303 ) ( vec_push [i] v 70312 ) ( vec_push [i] v 70320 ) ( vec_push [i] v 70366 ) ( vec_push [i] v 70405 ) ( vec_push [i] v 70412 ) ( vec_push [i] v 70415 ) ( vec_push [i] v 70416 ) ( vec_push [i] v 70419 ) ( vec_push [i] v 70440 ) ( vec_push [i] v 70442 ) ( vec_push [i] v 70448 )
-    ( vec_push [i] v 70450 ) ( vec_push [i] v 70451 ) ( vec_push [i] v 70453 ) ( vec_push [i] v 70457 ) ( vec_push [i] v 70461 ) ( vec_push [i] v 70461 ) ( vec_push [i] v 70480 ) ( vec_push [i] v 70480 ) ( vec_push [i] v 70493 ) ( vec_push [i] v 70497 ) ( vec_push [i] v 70656 ) ( vec_push [i] v 70708 ) ( vec_push [i] v 70727 ) ( vec_push [i] v 70730 ) ( vec_push [i] v 70751 ) ( vec_push [i] v 70753 )
-    ( vec_push [i] v 70784 ) ( vec_push [i] v 70831 ) ( vec_push [i] v 70852 ) ( vec_push [i] v 70853 ) ( vec_push [i] v 70855 ) ( vec_push [i] v 70855 ) ( vec_push [i] v 71040 ) ( vec_push [i] v 71086 ) ( vec_push [i] v 71128 ) ( vec_push [i] v 71131 ) ( vec_push [i] v 71168 ) ( vec_push [i] v 71215 ) ( vec_push [i] v 71236 ) ( vec_push [i] v 71236 ) ( vec_push [i] v 71296 ) ( vec_push [i] v 71338 )
-    ( vec_push [i] v 71352 ) ( vec_push [i] v 71352 ) ( vec_push [i] v 71424 ) ( vec_push [i] v 71450 ) ( vec_push [i] v 71488 ) ( vec_push [i] v 71494 ) ( vec_push [i] v 71680 ) ( vec_push [i] v 71723 ) ( vec_push [i] v 71840 ) ( vec_push [i] v 71903 ) ( vec_push [i] v 71935 ) ( vec_push [i] v 71942 ) ( vec_push [i] v 71945 ) ( vec_push [i] v 71945 ) ( vec_push [i] v 71948 ) ( vec_push [i] v 71955 )
-    ( vec_push [i] v 71957 ) ( vec_push [i] v 71958 ) ( vec_push [i] v 71960 ) ( vec_push [i] v 71983 ) ( vec_push [i] v 71999 ) ( vec_push [i] v 71999 ) ( vec_push [i] v 72001 ) ( vec_push [i] v 72001 ) ( vec_push [i] v 72096 ) ( vec_push [i] v 72103 ) ( vec_push [i] v 72106 ) ( vec_push [i] v 72144 ) ( vec_push [i] v 72161 ) ( vec_push [i] v 72161 ) ( vec_push [i] v 72163 ) ( vec_push [i] v 72163 )
-    ( vec_push [i] v 72192 ) ( vec_push [i] v 72192 ) ( vec_push [i] v 72203 ) ( vec_push [i] v 72242 ) ( vec_push [i] v 72250 ) ( vec_push [i] v 72250 ) ( vec_push [i] v 72272 ) ( vec_push [i] v 72272 ) ( vec_push [i] v 72284 ) ( vec_push [i] v 72329 ) ( vec_push [i] v 72349 ) ( vec_push [i] v 72349 ) ( vec_push [i] v 72368 ) ( vec_push [i] v 72440 ) ( vec_push [i] v 72704 ) ( vec_push [i] v 72712 )
-    ( vec_push [i] v 72714 ) ( vec_push [i] v 72750 ) ( vec_push [i] v 72768 ) ( vec_push [i] v 72768 ) ( vec_push [i] v 72818 ) ( vec_push [i] v 72847 ) ( vec_push [i] v 72960 ) ( vec_push [i] v 72966 ) ( vec_push [i] v 72968 ) ( vec_push [i] v 72969 ) ( vec_push [i] v 72971 ) ( vec_push [i] v 73008 ) ( vec_push [i] v 73030 ) ( vec_push [i] v 73030 ) ( vec_push [i] v 73056 ) ( vec_push [i] v 73061 )
-    ( vec_push [i] v 73063 ) ( vec_push [i] v 73064 ) ( vec_push [i] v 73066 ) ( vec_push [i] v 73097 ) ( vec_push [i] v 73112 ) ( vec_push [i] v 73112 ) ( vec_push [i] v 73440 ) ( vec_push [i] v 73458 ) ( vec_push [i] v 73474 ) ( vec_push [i] v 73474 ) ( vec_push [i] v 73476 ) ( vec_push [i] v 73488 ) ( vec_push [i] v 73490 ) ( vec_push [i] v 73523 ) ( vec_push [i] v 73648 ) ( vec_push [i] v 73648 )
-    ( vec_push [i] v 73728 ) ( vec_push [i] v 74649 ) ( vec_push [i] v 74880 ) ( vec_push [i] v 75075 ) ( vec_push [i] v 77712 ) ( vec_push [i] v 77808 ) ( vec_push [i] v 77824 ) ( vec_push [i] v 78895 ) ( vec_push [i] v 78913 ) ( vec_push [i] v 78918 ) ( vec_push [i] v 82944 ) ( vec_push [i] v 83526 ) ( vec_push [i] v 92160 ) ( vec_push [i] v 92728 ) ( vec_push [i] v 92736 ) ( vec_push [i] v 92766 )
-    ( vec_push [i] v 92784 ) ( vec_push [i] v 92862 ) ( vec_push [i] v 92880 ) ( vec_push [i] v 92909 ) ( vec_push [i] v 92928 ) ( vec_push [i] v 92975 ) ( vec_push [i] v 92992 ) ( vec_push [i] v 92995 ) ( vec_push [i] v 93027 ) ( vec_push [i] v 93047 ) ( vec_push [i] v 93053 ) ( vec_push [i] v 93071 ) ( vec_push [i] v 93760 ) ( vec_push [i] v 93823 ) ( vec_push [i] v 93952 ) ( vec_push [i] v 94026 )
-    ( vec_push [i] v 94032 ) ( vec_push [i] v 94032 ) ( vec_push [i] v 94099 ) ( vec_push [i] v 94111 ) ( vec_push [i] v 94176 ) ( vec_push [i] v 94177 ) ( vec_push [i] v 94179 ) ( vec_push [i] v 94179 ) ( vec_push [i] v 94208 ) ( vec_push [i] v 100343 ) ( vec_push [i] v 100352 ) ( vec_push [i] v 101589 ) ( vec_push [i] v 101632 ) ( vec_push [i] v 101640 ) ( vec_push [i] v 110576 ) ( vec_push [i] v 110579 )
-    ( vec_push [i] v 110581 ) ( vec_push [i] v 110587 ) ( vec_push [i] v 110589 ) ( vec_push [i] v 110590 ) ( vec_push [i] v 110592 ) ( vec_push [i] v 110882 ) ( vec_push [i] v 110898 ) ( vec_push [i] v 110898 ) ( vec_push [i] v 110928 ) ( vec_push [i] v 110930 ) ( vec_push [i] v 110933 ) ( vec_push [i] v 110933 ) ( vec_push [i] v 110948 ) ( vec_push [i] v 110951 ) ( vec_push [i] v 110960 ) ( vec_push [i] v 111355 )
-    ( vec_push [i] v 113664 ) ( vec_push [i] v 113770 ) ( vec_push [i] v 113776 ) ( vec_push [i] v 113788 ) ( vec_push [i] v 113792 ) ( vec_push [i] v 113800 ) ( vec_push [i] v 113808 ) ( vec_push [i] v 113817 ) ( vec_push [i] v 119808 ) ( vec_push [i] v 119892 ) ( vec_push [i] v 119894 ) ( vec_push [i] v 119964 ) ( vec_push [i] v 119966 ) ( vec_push [i] v 119967 ) ( vec_push [i] v 119970 ) ( vec_push [i] v 119970 )
-    ( vec_push [i] v 119973 ) ( vec_push [i] v 119974 ) ( vec_push [i] v 119977 ) ( vec_push [i] v 119980 ) ( vec_push [i] v 119982 ) ( vec_push [i] v 119993 ) ( vec_push [i] v 119995 ) ( vec_push [i] v 119995 ) ( vec_push [i] v 119997 ) ( vec_push [i] v 120003 ) ( vec_push [i] v 120005 ) ( vec_push [i] v 120069 ) ( vec_push [i] v 120071 ) ( vec_push [i] v 120074 ) ( vec_push [i] v 120077 ) ( vec_push [i] v 120084 )
-    ( vec_push [i] v 120086 ) ( vec_push [i] v 120092 ) ( vec_push [i] v 120094 ) ( vec_push [i] v 120121 ) ( vec_push [i] v 120123 ) ( vec_push [i] v 120126 ) ( vec_push [i] v 120128 ) ( vec_push [i] v 120132 ) ( vec_push [i] v 120134 ) ( vec_push [i] v 120134 ) ( vec_push [i] v 120138 ) ( vec_push [i] v 120144 ) ( vec_push [i] v 120146 ) ( vec_push [i] v 120485 ) ( vec_push [i] v 120488 ) ( vec_push [i] v 120512 )
-    ( vec_push [i] v 120514 ) ( vec_push [i] v 120538 ) ( vec_push [i] v 120540 ) ( vec_push [i] v 120570 ) ( vec_push [i] v 120572 ) ( vec_push [i] v 120596 ) ( vec_push [i] v 120598 ) ( vec_push [i] v 120628 ) ( vec_push [i] v 120630 ) ( vec_push [i] v 120654 ) ( vec_push [i] v 120656 ) ( vec_push [i] v 120686 ) ( vec_push [i] v 120688 ) ( vec_push [i] v 120712 ) ( vec_push [i] v 120714 ) ( vec_push [i] v 120744 )
-    ( vec_push [i] v 120746 ) ( vec_push [i] v 120770 ) ( vec_push [i] v 120772 ) ( vec_push [i] v 120779 ) ( vec_push [i] v 122624 ) ( vec_push [i] v 122654 ) ( vec_push [i] v 122661 ) ( vec_push [i] v 122666 ) ( vec_push [i] v 122928 ) ( vec_push [i] v 122989 ) ( vec_push [i] v 123136 ) ( vec_push [i] v 123180 ) ( vec_push [i] v 123191 ) ( vec_push [i] v 123197 ) ( vec_push [i] v 123214 ) ( vec_push [i] v 123214 )
-    ( vec_push [i] v 123536 ) ( vec_push [i] v 123565 ) ( vec_push [i] v 123584 ) ( vec_push [i] v 123627 ) ( vec_push [i] v 124112 ) ( vec_push [i] v 124139 ) ( vec_push [i] v 124896 ) ( vec_push [i] v 124902 ) ( vec_push [i] v 124904 ) ( vec_push [i] v 124907 ) ( vec_push [i] v 124909 ) ( vec_push [i] v 124910 ) ( vec_push [i] v 124912 ) ( vec_push [i] v 124926 ) ( vec_push [i] v 124928 ) ( vec_push [i] v 125124 )
-    ( vec_push [i] v 125184 ) ( vec_push [i] v 125251 ) ( vec_push [i] v 125259 ) ( vec_push [i] v 125259 ) ( vec_push [i] v 126464 ) ( vec_push [i] v 126467 ) ( vec_push [i] v 126469 ) ( vec_push [i] v 126495 ) ( vec_push [i] v 126497 ) ( vec_push [i] v 126498 ) ( vec_push [i] v 126500 ) ( vec_push [i] v 126500 ) ( vec_push [i] v 126503 ) ( vec_push [i] v 126503 ) ( vec_push [i] v 126505 ) ( vec_push [i] v 126514 )
-    ( vec_push [i] v 126516 ) ( vec_push [i] v 126519 ) ( vec_push [i] v 126521 ) ( vec_push [i] v 126521 ) ( vec_push [i] v 126523 ) ( vec_push [i] v 126523 ) ( vec_push [i] v 126530 ) ( vec_push [i] v 126530 ) ( vec_push [i] v 126535 ) ( vec_push [i] v 126535 ) ( vec_push [i] v 126537 ) ( vec_push [i] v 126537 ) ( vec_push [i] v 126539 ) ( vec_push [i] v 126539 ) ( vec_push [i] v 126541 ) ( vec_push [i] v 126543 )
-    ( vec_push [i] v 126545 ) ( vec_push [i] v 126546 ) ( vec_push [i] v 126548 ) ( vec_push [i] v 126548 ) ( vec_push [i] v 126551 ) ( vec_push [i] v 126551 ) ( vec_push [i] v 126553 ) ( vec_push [i] v 126553 ) ( vec_push [i] v 126555 ) ( vec_push [i] v 126555 ) ( vec_push [i] v 126557 ) ( vec_push [i] v 126557 ) ( vec_push [i] v 126559 ) ( vec_push [i] v 126559 ) ( vec_push [i] v 126561 ) ( vec_push [i] v 126562 )
-    ( vec_push [i] v 126564 ) ( vec_push [i] v 126564 ) ( vec_push [i] v 126567 ) ( vec_push [i] v 126570 ) ( vec_push [i] v 126572 ) ( vec_push [i] v 126578 ) ( vec_push [i] v 126580 ) ( vec_push [i] v 126583 ) ( vec_push [i] v 126585 ) ( vec_push [i] v 126588 ) ( vec_push [i] v 126590 ) ( vec_push [i] v 126590 ) ( vec_push [i] v 126592 ) ( vec_push [i] v 126601 ) ( vec_push [i] v 126603 ) ( vec_push [i] v 126619 )
-    ( vec_push [i] v 126625 ) ( vec_push [i] v 126627 ) ( vec_push [i] v 126629 ) ( vec_push [i] v 126633 ) ( vec_push [i] v 126635 ) ( vec_push [i] v 126651 ) ( vec_push [i] v 131072 ) ( vec_push [i] v 173791 ) ( vec_push [i] v 173824 ) ( vec_push [i] v 177977 ) ( vec_push [i] v 177984 ) ( vec_push [i] v 178205 ) ( vec_push [i] v 178208 ) ( vec_push [i] v 183969 ) ( vec_push [i] v 183984 ) ( vec_push [i] v 191456 )
-    ( vec_push [i] v 194560 ) ( vec_push [i] v 195101 ) ( vec_push [i] v 196608 ) ( vec_push [i] v 201546 ) ( vec_push [i] v 201552 ) ( vec_push [i] v 205743 )
-    ^ ( arc_new [( Vec i )] v )
+    ^ ( __uc_table 1318 `65 90 97 122 170 170 181 181 186 186 192 214 216 246 248 705
+710 721 736 740 748 748 750 750 880 884 886 887 890 893 895 895
+902 902 904 906 908 908 910 929 931 1013 1015 1153 1162 1327 1329 1366
+1369 1369 1376 1416 1488 1514 1519 1522 1568 1610 1646 1647 1649 1747 1749 1749
+1765 1766 1774 1775 1786 1788 1791 1791 1808 1808 1810 1839 1869 1957 1969 1969
+1994 2026 2036 2037 2042 2042 2048 2069 2074 2074 2084 2084 2088 2088 2112 2136
+2144 2154 2160 2183 2185 2190 2208 2249 2308 2361 2365 2365 2384 2384 2392 2401
+2417 2432 2437 2444 2447 2448 2451 2472 2474 2480 2482 2482 2486 2489 2493 2493
+2510 2510 2524 2525 2527 2529 2544 2545 2556 2556 2565 2570 2575 2576 2579 2600
+2602 2608 2610 2611 2613 2614 2616 2617 2649 2652 2654 2654 2674 2676 2693 2701
+2703 2705 2707 2728 2730 2736 2738 2739 2741 2745 2749 2749 2768 2768 2784 2785
+2809 2809 2821 2828 2831 2832 2835 2856 2858 2864 2866 2867 2869 2873 2877 2877
+2908 2909 2911 2913 2929 2929 2947 2947 2949 2954 2958 2960 2962 2965 2969 2970
+2972 2972 2974 2975 2979 2980 2984 2986 2990 3001 3024 3024 3077 3084 3086 3088
+3090 3112 3114 3129 3133 3133 3160 3162 3165 3165 3168 3169 3200 3200 3205 3212
+3214 3216 3218 3240 3242 3251 3253 3257 3261 3261 3293 3294 3296 3297 3313 3314
+3332 3340 3342 3344 3346 3386 3389 3389 3406 3406 3412 3414 3423 3425 3450 3455
+3461 3478 3482 3505 3507 3515 3517 3517 3520 3526 3585 3632 3634 3635 3648 3654
+3713 3714 3716 3716 3718 3722 3724 3747 3749 3749 3751 3760 3762 3763 3773 3773
+3776 3780 3782 3782 3804 3807 3840 3840 3904 3911 3913 3948 3976 3980 4096 4138
+4159 4159 4176 4181 4186 4189 4193 4193 4197 4198 4206 4208 4213 4225 4238 4238
+4256 4293 4295 4295 4301 4301 4304 4346 4348 4680 4682 4685 4688 4694 4696 4696
+4698 4701 4704 4744 4746 4749 4752 4784 4786 4789 4792 4798 4800 4800 4802 4805
+4808 4822 4824 4880 4882 4885 4888 4954 4992 5007 5024 5109 5112 5117 5121 5740
+5743 5759 5761 5786 5792 5866 5873 5880 5888 5905 5919 5937 5952 5969 5984 5996
+5998 6000 6016 6067 6103 6103 6108 6108 6176 6264 6272 6276 6279 6312 6314 6314
+6320 6389 6400 6430 6480 6509 6512 6516 6528 6571 6576 6601 6656 6678 6688 6740
+6823 6823 6917 6963 6981 6988 7043 7072 7086 7087 7098 7141 7168 7203 7245 7247
+7258 7293 7296 7304 7312 7354 7357 7359 7401 7404 7406 7411 7413 7414 7418 7418
+7424 7615 7680 7957 7960 7965 7968 8005 8008 8013 8016 8023 8025 8025 8027 8027
+8029 8029 8031 8061 8064 8116 8118 8124 8126 8126 8130 8132 8134 8140 8144 8147
+8150 8155 8160 8172 8178 8180 8182 8188 8305 8305 8319 8319 8336 8348 8450 8450
+8455 8455 8458 8467 8469 8469 8473 8477 8484 8484 8486 8486 8488 8488 8490 8493
+8495 8505 8508 8511 8517 8521 8526 8526 8579 8580 11264 11492 11499 11502 11506 11507
+11520 11557 11559 11559 11565 11565 11568 11623 11631 11631 11648 11670 11680 11686 11688 11694
+11696 11702 11704 11710 11712 11718 11720 11726 11728 11734 11736 11742 11823 11823 12293 12294
+12337 12341 12347 12348 12353 12438 12445 12447 12449 12538 12540 12543 12549 12591 12593 12686
+12704 12735 12784 12799 13312 19903 19968 42124 42192 42237 42240 42508 42512 42527 42538 42539
+42560 42606 42623 42653 42656 42725 42775 42783 42786 42888 42891 42954 42960 42961 42963 42963
+42965 42969 42994 43009 43011 43013 43015 43018 43020 43042 43072 43123 43138 43187 43250 43255
+43259 43259 43261 43262 43274 43301 43312 43334 43360 43388 43396 43442 43471 43471 43488 43492
+43494 43503 43514 43518 43520 43560 43584 43586 43588 43595 43616 43638 43642 43642 43646 43695
+43697 43697 43701 43702 43705 43709 43712 43712 43714 43714 43739 43741 43744 43754 43762 43764
+43777 43782 43785 43790 43793 43798 43808 43814 43816 43822 43824 43866 43868 43881 43888 44002
+44032 55203 55216 55238 55243 55291 63744 64109 64112 64217 64256 64262 64275 64279 64285 64285
+64287 64296 64298 64310 64312 64316 64318 64318 64320 64321 64323 64324 64326 64433 64467 64829
+64848 64911 64914 64967 65008 65019 65136 65140 65142 65276 65313 65338 65345 65370 65382 65470
+65474 65479 65482 65487 65490 65495 65498 65500 65536 65547 65549 65574 65576 65594 65596 65597
+65599 65613 65616 65629 65664 65786 66176 66204 66208 66256 66304 66335 66349 66368 66370 66377
+66384 66421 66432 66461 66464 66499 66504 66511 66560 66717 66736 66771 66776 66811 66816 66855
+66864 66915 66928 66938 66940 66954 66956 66962 66964 66965 66967 66977 66979 66993 66995 67001
+67003 67004 67072 67382 67392 67413 67424 67431 67456 67461 67463 67504 67506 67514 67584 67589
+67592 67592 67594 67637 67639 67640 67644 67644 67647 67669 67680 67702 67712 67742 67808 67826
+67828 67829 67840 67861 67872 67897 67968 68023 68030 68031 68096 68096 68112 68115 68117 68119
+68121 68149 68192 68220 68224 68252 68288 68295 68297 68324 68352 68405 68416 68437 68448 68466
+68480 68497 68608 68680 68736 68786 68800 68850 68864 68899 69248 69289 69296 69297 69376 69404
+69415 69415 69424 69445 69488 69505 69552 69572 69600 69622 69635 69687 69745 69746 69749 69749
+69763 69807 69840 69864 69891 69926 69956 69956 69959 69959 69968 70002 70006 70006 70019 70066
+70081 70084 70106 70106 70108 70108 70144 70161 70163 70187 70207 70208 70272 70278 70280 70280
+70282 70285 70287 70301 70303 70312 70320 70366 70405 70412 70415 70416 70419 70440 70442 70448
+70450 70451 70453 70457 70461 70461 70480 70480 70493 70497 70656 70708 70727 70730 70751 70753
+70784 70831 70852 70853 70855 70855 71040 71086 71128 71131 71168 71215 71236 71236 71296 71338
+71352 71352 71424 71450 71488 71494 71680 71723 71840 71903 71935 71942 71945 71945 71948 71955
+71957 71958 71960 71983 71999 71999 72001 72001 72096 72103 72106 72144 72161 72161 72163 72163
+72192 72192 72203 72242 72250 72250 72272 72272 72284 72329 72349 72349 72368 72440 72704 72712
+72714 72750 72768 72768 72818 72847 72960 72966 72968 72969 72971 73008 73030 73030 73056 73061
+73063 73064 73066 73097 73112 73112 73440 73458 73474 73474 73476 73488 73490 73523 73648 73648
+73728 74649 74880 75075 77712 77808 77824 78895 78913 78918 82944 83526 92160 92728 92736 92766
+92784 92862 92880 92909 92928 92975 92992 92995 93027 93047 93053 93071 93760 93823 93952 94026
+94032 94032 94099 94111 94176 94177 94179 94179 94208 100343 100352 101589 101632 101640 110576 110579
+110581 110587 110589 110590 110592 110882 110898 110898 110928 110930 110933 110933 110948 110951 110960 111355
+113664 113770 113776 113788 113792 113800 113808 113817 119808 119892 119894 119964 119966 119967 119970 119970
+119973 119974 119977 119980 119982 119993 119995 119995 119997 120003 120005 120069 120071 120074 120077 120084
+120086 120092 120094 120121 120123 120126 120128 120132 120134 120134 120138 120144 120146 120485 120488 120512
+120514 120538 120540 120570 120572 120596 120598 120628 120630 120654 120656 120686 120688 120712 120714 120744
+120746 120770 120772 120779 122624 122654 122661 122666 122928 122989 123136 123180 123191 123197 123214 123214
+123536 123565 123584 123627 124112 124139 124896 124902 124904 124907 124909 124910 124912 124926 124928 125124
+125184 125251 125259 125259 126464 126467 126469 126495 126497 126498 126500 126500 126503 126503 126505 126514
+126516 126519 126521 126521 126523 126523 126530 126530 126535 126535 126537 126537 126539 126539 126541 126543
+126545 126546 126548 126548 126551 126551 126553 126553 126555 126555 126557 126557 126559 126559 126561 126562
+126564 126564 126567 126570 126572 126578 126580 126583 126585 126588 126590 126590 126592 126601 126603 126619
+126625 126627 126629 126633 126635 126651 131072 173791 173824 177977 177984 178205 178208 183969 183984 191456
+194560 195101 196608 201546 201552 205743` )
 }
 
 : ( Arc ( Vec i ) ) g_uc_l ( __uc_l_make )
 
 @ __uc_m_make → ( Arc ( Vec i ) ) {
-    : ( Vec i ) v ( vec_with_cap [i] 620 )
-    ( vec_push [i] v 768 ) ( vec_push [i] v 879 ) ( vec_push [i] v 1155 ) ( vec_push [i] v 1161 ) ( vec_push [i] v 1425 ) ( vec_push [i] v 1469 ) ( vec_push [i] v 1471 ) ( vec_push [i] v 1471 ) ( vec_push [i] v 1473 ) ( vec_push [i] v 1474 ) ( vec_push [i] v 1476 ) ( vec_push [i] v 1477 ) ( vec_push [i] v 1479 ) ( vec_push [i] v 1479 ) ( vec_push [i] v 1552 ) ( vec_push [i] v 1562 )
-    ( vec_push [i] v 1611 ) ( vec_push [i] v 1631 ) ( vec_push [i] v 1648 ) ( vec_push [i] v 1648 ) ( vec_push [i] v 1750 ) ( vec_push [i] v 1756 ) ( vec_push [i] v 1759 ) ( vec_push [i] v 1764 ) ( vec_push [i] v 1767 ) ( vec_push [i] v 1768 ) ( vec_push [i] v 1770 ) ( vec_push [i] v 1773 ) ( vec_push [i] v 1809 ) ( vec_push [i] v 1809 ) ( vec_push [i] v 1840 ) ( vec_push [i] v 1866 )
-    ( vec_push [i] v 1958 ) ( vec_push [i] v 1968 ) ( vec_push [i] v 2027 ) ( vec_push [i] v 2035 ) ( vec_push [i] v 2045 ) ( vec_push [i] v 2045 ) ( vec_push [i] v 2070 ) ( vec_push [i] v 2073 ) ( vec_push [i] v 2075 ) ( vec_push [i] v 2083 ) ( vec_push [i] v 2085 ) ( vec_push [i] v 2087 ) ( vec_push [i] v 2089 ) ( vec_push [i] v 2093 ) ( vec_push [i] v 2137 ) ( vec_push [i] v 2139 )
-    ( vec_push [i] v 2200 ) ( vec_push [i] v 2207 ) ( vec_push [i] v 2250 ) ( vec_push [i] v 2273 ) ( vec_push [i] v 2275 ) ( vec_push [i] v 2307 ) ( vec_push [i] v 2362 ) ( vec_push [i] v 2364 ) ( vec_push [i] v 2366 ) ( vec_push [i] v 2383 ) ( vec_push [i] v 2385 ) ( vec_push [i] v 2391 ) ( vec_push [i] v 2402 ) ( vec_push [i] v 2403 ) ( vec_push [i] v 2433 ) ( vec_push [i] v 2435 )
-    ( vec_push [i] v 2492 ) ( vec_push [i] v 2492 ) ( vec_push [i] v 2494 ) ( vec_push [i] v 2500 ) ( vec_push [i] v 2503 ) ( vec_push [i] v 2504 ) ( vec_push [i] v 2507 ) ( vec_push [i] v 2509 ) ( vec_push [i] v 2519 ) ( vec_push [i] v 2519 ) ( vec_push [i] v 2530 ) ( vec_push [i] v 2531 ) ( vec_push [i] v 2558 ) ( vec_push [i] v 2558 ) ( vec_push [i] v 2561 ) ( vec_push [i] v 2563 )
-    ( vec_push [i] v 2620 ) ( vec_push [i] v 2620 ) ( vec_push [i] v 2622 ) ( vec_push [i] v 2626 ) ( vec_push [i] v 2631 ) ( vec_push [i] v 2632 ) ( vec_push [i] v 2635 ) ( vec_push [i] v 2637 ) ( vec_push [i] v 2641 ) ( vec_push [i] v 2641 ) ( vec_push [i] v 2672 ) ( vec_push [i] v 2673 ) ( vec_push [i] v 2677 ) ( vec_push [i] v 2677 ) ( vec_push [i] v 2689 ) ( vec_push [i] v 2691 )
-    ( vec_push [i] v 2748 ) ( vec_push [i] v 2748 ) ( vec_push [i] v 2750 ) ( vec_push [i] v 2757 ) ( vec_push [i] v 2759 ) ( vec_push [i] v 2761 ) ( vec_push [i] v 2763 ) ( vec_push [i] v 2765 ) ( vec_push [i] v 2786 ) ( vec_push [i] v 2787 ) ( vec_push [i] v 2810 ) ( vec_push [i] v 2815 ) ( vec_push [i] v 2817 ) ( vec_push [i] v 2819 ) ( vec_push [i] v 2876 ) ( vec_push [i] v 2876 )
-    ( vec_push [i] v 2878 ) ( vec_push [i] v 2884 ) ( vec_push [i] v 2887 ) ( vec_push [i] v 2888 ) ( vec_push [i] v 2891 ) ( vec_push [i] v 2893 ) ( vec_push [i] v 2901 ) ( vec_push [i] v 2903 ) ( vec_push [i] v 2914 ) ( vec_push [i] v 2915 ) ( vec_push [i] v 2946 ) ( vec_push [i] v 2946 ) ( vec_push [i] v 3006 ) ( vec_push [i] v 3010 ) ( vec_push [i] v 3014 ) ( vec_push [i] v 3016 )
-    ( vec_push [i] v 3018 ) ( vec_push [i] v 3021 ) ( vec_push [i] v 3031 ) ( vec_push [i] v 3031 ) ( vec_push [i] v 3072 ) ( vec_push [i] v 3076 ) ( vec_push [i] v 3132 ) ( vec_push [i] v 3132 ) ( vec_push [i] v 3134 ) ( vec_push [i] v 3140 ) ( vec_push [i] v 3142 ) ( vec_push [i] v 3144 ) ( vec_push [i] v 3146 ) ( vec_push [i] v 3149 ) ( vec_push [i] v 3157 ) ( vec_push [i] v 3158 )
-    ( vec_push [i] v 3170 ) ( vec_push [i] v 3171 ) ( vec_push [i] v 3201 ) ( vec_push [i] v 3203 ) ( vec_push [i] v 3260 ) ( vec_push [i] v 3260 ) ( vec_push [i] v 3262 ) ( vec_push [i] v 3268 ) ( vec_push [i] v 3270 ) ( vec_push [i] v 3272 ) ( vec_push [i] v 3274 ) ( vec_push [i] v 3277 ) ( vec_push [i] v 3285 ) ( vec_push [i] v 3286 ) ( vec_push [i] v 3298 ) ( vec_push [i] v 3299 )
-    ( vec_push [i] v 3315 ) ( vec_push [i] v 3315 ) ( vec_push [i] v 3328 ) ( vec_push [i] v 3331 ) ( vec_push [i] v 3387 ) ( vec_push [i] v 3388 ) ( vec_push [i] v 3390 ) ( vec_push [i] v 3396 ) ( vec_push [i] v 3398 ) ( vec_push [i] v 3400 ) ( vec_push [i] v 3402 ) ( vec_push [i] v 3405 ) ( vec_push [i] v 3415 ) ( vec_push [i] v 3415 ) ( vec_push [i] v 3426 ) ( vec_push [i] v 3427 )
-    ( vec_push [i] v 3457 ) ( vec_push [i] v 3459 ) ( vec_push [i] v 3530 ) ( vec_push [i] v 3530 ) ( vec_push [i] v 3535 ) ( vec_push [i] v 3540 ) ( vec_push [i] v 3542 ) ( vec_push [i] v 3542 ) ( vec_push [i] v 3544 ) ( vec_push [i] v 3551 ) ( vec_push [i] v 3570 ) ( vec_push [i] v 3571 ) ( vec_push [i] v 3633 ) ( vec_push [i] v 3633 ) ( vec_push [i] v 3636 ) ( vec_push [i] v 3642 )
-    ( vec_push [i] v 3655 ) ( vec_push [i] v 3662 ) ( vec_push [i] v 3761 ) ( vec_push [i] v 3761 ) ( vec_push [i] v 3764 ) ( vec_push [i] v 3772 ) ( vec_push [i] v 3784 ) ( vec_push [i] v 3790 ) ( vec_push [i] v 3864 ) ( vec_push [i] v 3865 ) ( vec_push [i] v 3893 ) ( vec_push [i] v 3893 ) ( vec_push [i] v 3895 ) ( vec_push [i] v 3895 ) ( vec_push [i] v 3897 ) ( vec_push [i] v 3897 )
-    ( vec_push [i] v 3902 ) ( vec_push [i] v 3903 ) ( vec_push [i] v 3953 ) ( vec_push [i] v 3972 ) ( vec_push [i] v 3974 ) ( vec_push [i] v 3975 ) ( vec_push [i] v 3981 ) ( vec_push [i] v 3991 ) ( vec_push [i] v 3993 ) ( vec_push [i] v 4028 ) ( vec_push [i] v 4038 ) ( vec_push [i] v 4038 ) ( vec_push [i] v 4139 ) ( vec_push [i] v 4158 ) ( vec_push [i] v 4182 ) ( vec_push [i] v 4185 )
-    ( vec_push [i] v 4190 ) ( vec_push [i] v 4192 ) ( vec_push [i] v 4194 ) ( vec_push [i] v 4196 ) ( vec_push [i] v 4199 ) ( vec_push [i] v 4205 ) ( vec_push [i] v 4209 ) ( vec_push [i] v 4212 ) ( vec_push [i] v 4226 ) ( vec_push [i] v 4237 ) ( vec_push [i] v 4239 ) ( vec_push [i] v 4239 ) ( vec_push [i] v 4250 ) ( vec_push [i] v 4253 ) ( vec_push [i] v 4957 ) ( vec_push [i] v 4959 )
-    ( vec_push [i] v 5906 ) ( vec_push [i] v 5909 ) ( vec_push [i] v 5938 ) ( vec_push [i] v 5940 ) ( vec_push [i] v 5970 ) ( vec_push [i] v 5971 ) ( vec_push [i] v 6002 ) ( vec_push [i] v 6003 ) ( vec_push [i] v 6068 ) ( vec_push [i] v 6099 ) ( vec_push [i] v 6109 ) ( vec_push [i] v 6109 ) ( vec_push [i] v 6155 ) ( vec_push [i] v 6157 ) ( vec_push [i] v 6159 ) ( vec_push [i] v 6159 )
-    ( vec_push [i] v 6277 ) ( vec_push [i] v 6278 ) ( vec_push [i] v 6313 ) ( vec_push [i] v 6313 ) ( vec_push [i] v 6432 ) ( vec_push [i] v 6443 ) ( vec_push [i] v 6448 ) ( vec_push [i] v 6459 ) ( vec_push [i] v 6679 ) ( vec_push [i] v 6683 ) ( vec_push [i] v 6741 ) ( vec_push [i] v 6750 ) ( vec_push [i] v 6752 ) ( vec_push [i] v 6780 ) ( vec_push [i] v 6783 ) ( vec_push [i] v 6783 )
-    ( vec_push [i] v 6832 ) ( vec_push [i] v 6862 ) ( vec_push [i] v 6912 ) ( vec_push [i] v 6916 ) ( vec_push [i] v 6964 ) ( vec_push [i] v 6980 ) ( vec_push [i] v 7019 ) ( vec_push [i] v 7027 ) ( vec_push [i] v 7040 ) ( vec_push [i] v 7042 ) ( vec_push [i] v 7073 ) ( vec_push [i] v 7085 ) ( vec_push [i] v 7142 ) ( vec_push [i] v 7155 ) ( vec_push [i] v 7204 ) ( vec_push [i] v 7223 )
-    ( vec_push [i] v 7376 ) ( vec_push [i] v 7378 ) ( vec_push [i] v 7380 ) ( vec_push [i] v 7400 ) ( vec_push [i] v 7405 ) ( vec_push [i] v 7405 ) ( vec_push [i] v 7412 ) ( vec_push [i] v 7412 ) ( vec_push [i] v 7415 ) ( vec_push [i] v 7417 ) ( vec_push [i] v 7616 ) ( vec_push [i] v 7679 ) ( vec_push [i] v 8400 ) ( vec_push [i] v 8432 ) ( vec_push [i] v 11503 ) ( vec_push [i] v 11505 )
-    ( vec_push [i] v 11647 ) ( vec_push [i] v 11647 ) ( vec_push [i] v 11744 ) ( vec_push [i] v 11775 ) ( vec_push [i] v 12330 ) ( vec_push [i] v 12335 ) ( vec_push [i] v 12441 ) ( vec_push [i] v 12442 ) ( vec_push [i] v 42607 ) ( vec_push [i] v 42610 ) ( vec_push [i] v 42612 ) ( vec_push [i] v 42621 ) ( vec_push [i] v 42654 ) ( vec_push [i] v 42655 ) ( vec_push [i] v 42736 ) ( vec_push [i] v 42737 )
-    ( vec_push [i] v 43010 ) ( vec_push [i] v 43010 ) ( vec_push [i] v 43014 ) ( vec_push [i] v 43014 ) ( vec_push [i] v 43019 ) ( vec_push [i] v 43019 ) ( vec_push [i] v 43043 ) ( vec_push [i] v 43047 ) ( vec_push [i] v 43052 ) ( vec_push [i] v 43052 ) ( vec_push [i] v 43136 ) ( vec_push [i] v 43137 ) ( vec_push [i] v 43188 ) ( vec_push [i] v 43205 ) ( vec_push [i] v 43232 ) ( vec_push [i] v 43249 )
-    ( vec_push [i] v 43263 ) ( vec_push [i] v 43263 ) ( vec_push [i] v 43302 ) ( vec_push [i] v 43309 ) ( vec_push [i] v 43335 ) ( vec_push [i] v 43347 ) ( vec_push [i] v 43392 ) ( vec_push [i] v 43395 ) ( vec_push [i] v 43443 ) ( vec_push [i] v 43456 ) ( vec_push [i] v 43493 ) ( vec_push [i] v 43493 ) ( vec_push [i] v 43561 ) ( vec_push [i] v 43574 ) ( vec_push [i] v 43587 ) ( vec_push [i] v 43587 )
-    ( vec_push [i] v 43596 ) ( vec_push [i] v 43597 ) ( vec_push [i] v 43643 ) ( vec_push [i] v 43645 ) ( vec_push [i] v 43696 ) ( vec_push [i] v 43696 ) ( vec_push [i] v 43698 ) ( vec_push [i] v 43700 ) ( vec_push [i] v 43703 ) ( vec_push [i] v 43704 ) ( vec_push [i] v 43710 ) ( vec_push [i] v 43711 ) ( vec_push [i] v 43713 ) ( vec_push [i] v 43713 ) ( vec_push [i] v 43755 ) ( vec_push [i] v 43759 )
-    ( vec_push [i] v 43765 ) ( vec_push [i] v 43766 ) ( vec_push [i] v 44003 ) ( vec_push [i] v 44010 ) ( vec_push [i] v 44012 ) ( vec_push [i] v 44013 ) ( vec_push [i] v 64286 ) ( vec_push [i] v 64286 ) ( vec_push [i] v 65024 ) ( vec_push [i] v 65039 ) ( vec_push [i] v 65056 ) ( vec_push [i] v 65071 ) ( vec_push [i] v 66045 ) ( vec_push [i] v 66045 ) ( vec_push [i] v 66272 ) ( vec_push [i] v 66272 )
-    ( vec_push [i] v 66422 ) ( vec_push [i] v 66426 ) ( vec_push [i] v 68097 ) ( vec_push [i] v 68099 ) ( vec_push [i] v 68101 ) ( vec_push [i] v 68102 ) ( vec_push [i] v 68108 ) ( vec_push [i] v 68111 ) ( vec_push [i] v 68152 ) ( vec_push [i] v 68154 ) ( vec_push [i] v 68159 ) ( vec_push [i] v 68159 ) ( vec_push [i] v 68325 ) ( vec_push [i] v 68326 ) ( vec_push [i] v 68900 ) ( vec_push [i] v 68903 )
-    ( vec_push [i] v 69291 ) ( vec_push [i] v 69292 ) ( vec_push [i] v 69373 ) ( vec_push [i] v 69375 ) ( vec_push [i] v 69446 ) ( vec_push [i] v 69456 ) ( vec_push [i] v 69506 ) ( vec_push [i] v 69509 ) ( vec_push [i] v 69632 ) ( vec_push [i] v 69634 ) ( vec_push [i] v 69688 ) ( vec_push [i] v 69702 ) ( vec_push [i] v 69744 ) ( vec_push [i] v 69744 ) ( vec_push [i] v 69747 ) ( vec_push [i] v 69748 )
-    ( vec_push [i] v 69759 ) ( vec_push [i] v 69762 ) ( vec_push [i] v 69808 ) ( vec_push [i] v 69818 ) ( vec_push [i] v 69826 ) ( vec_push [i] v 69826 ) ( vec_push [i] v 69888 ) ( vec_push [i] v 69890 ) ( vec_push [i] v 69927 ) ( vec_push [i] v 69940 ) ( vec_push [i] v 69957 ) ( vec_push [i] v 69958 ) ( vec_push [i] v 70003 ) ( vec_push [i] v 70003 ) ( vec_push [i] v 70016 ) ( vec_push [i] v 70018 )
-    ( vec_push [i] v 70067 ) ( vec_push [i] v 70080 ) ( vec_push [i] v 70089 ) ( vec_push [i] v 70092 ) ( vec_push [i] v 70094 ) ( vec_push [i] v 70095 ) ( vec_push [i] v 70188 ) ( vec_push [i] v 70199 ) ( vec_push [i] v 70206 ) ( vec_push [i] v 70206 ) ( vec_push [i] v 70209 ) ( vec_push [i] v 70209 ) ( vec_push [i] v 70367 ) ( vec_push [i] v 70378 ) ( vec_push [i] v 70400 ) ( vec_push [i] v 70403 )
-    ( vec_push [i] v 70459 ) ( vec_push [i] v 70460 ) ( vec_push [i] v 70462 ) ( vec_push [i] v 70468 ) ( vec_push [i] v 70471 ) ( vec_push [i] v 70472 ) ( vec_push [i] v 70475 ) ( vec_push [i] v 70477 ) ( vec_push [i] v 70487 ) ( vec_push [i] v 70487 ) ( vec_push [i] v 70498 ) ( vec_push [i] v 70499 ) ( vec_push [i] v 70502 ) ( vec_push [i] v 70508 ) ( vec_push [i] v 70512 ) ( vec_push [i] v 70516 )
-    ( vec_push [i] v 70709 ) ( vec_push [i] v 70726 ) ( vec_push [i] v 70750 ) ( vec_push [i] v 70750 ) ( vec_push [i] v 70832 ) ( vec_push [i] v 70851 ) ( vec_push [i] v 71087 ) ( vec_push [i] v 71093 ) ( vec_push [i] v 71096 ) ( vec_push [i] v 71104 ) ( vec_push [i] v 71132 ) ( vec_push [i] v 71133 ) ( vec_push [i] v 71216 ) ( vec_push [i] v 71232 ) ( vec_push [i] v 71339 ) ( vec_push [i] v 71351 )
-    ( vec_push [i] v 71453 ) ( vec_push [i] v 71467 ) ( vec_push [i] v 71724 ) ( vec_push [i] v 71738 ) ( vec_push [i] v 71984 ) ( vec_push [i] v 71989 ) ( vec_push [i] v 71991 ) ( vec_push [i] v 71992 ) ( vec_push [i] v 71995 ) ( vec_push [i] v 71998 ) ( vec_push [i] v 72000 ) ( vec_push [i] v 72000 ) ( vec_push [i] v 72002 ) ( vec_push [i] v 72003 ) ( vec_push [i] v 72145 ) ( vec_push [i] v 72151 )
-    ( vec_push [i] v 72154 ) ( vec_push [i] v 72160 ) ( vec_push [i] v 72164 ) ( vec_push [i] v 72164 ) ( vec_push [i] v 72193 ) ( vec_push [i] v 72202 ) ( vec_push [i] v 72243 ) ( vec_push [i] v 72249 ) ( vec_push [i] v 72251 ) ( vec_push [i] v 72254 ) ( vec_push [i] v 72263 ) ( vec_push [i] v 72263 ) ( vec_push [i] v 72273 ) ( vec_push [i] v 72283 ) ( vec_push [i] v 72330 ) ( vec_push [i] v 72345 )
-    ( vec_push [i] v 72751 ) ( vec_push [i] v 72758 ) ( vec_push [i] v 72760 ) ( vec_push [i] v 72767 ) ( vec_push [i] v 72850 ) ( vec_push [i] v 72871 ) ( vec_push [i] v 72873 ) ( vec_push [i] v 72886 ) ( vec_push [i] v 73009 ) ( vec_push [i] v 73014 ) ( vec_push [i] v 73018 ) ( vec_push [i] v 73018 ) ( vec_push [i] v 73020 ) ( vec_push [i] v 73021 ) ( vec_push [i] v 73023 ) ( vec_push [i] v 73029 )
-    ( vec_push [i] v 73031 ) ( vec_push [i] v 73031 ) ( vec_push [i] v 73098 ) ( vec_push [i] v 73102 ) ( vec_push [i] v 73104 ) ( vec_push [i] v 73105 ) ( vec_push [i] v 73107 ) ( vec_push [i] v 73111 ) ( vec_push [i] v 73459 ) ( vec_push [i] v 73462 ) ( vec_push [i] v 73472 ) ( vec_push [i] v 73473 ) ( vec_push [i] v 73475 ) ( vec_push [i] v 73475 ) ( vec_push [i] v 73524 ) ( vec_push [i] v 73530 )
-    ( vec_push [i] v 73534 ) ( vec_push [i] v 73538 ) ( vec_push [i] v 78912 ) ( vec_push [i] v 78912 ) ( vec_push [i] v 78919 ) ( vec_push [i] v 78933 ) ( vec_push [i] v 92912 ) ( vec_push [i] v 92916 ) ( vec_push [i] v 92976 ) ( vec_push [i] v 92982 ) ( vec_push [i] v 94031 ) ( vec_push [i] v 94031 ) ( vec_push [i] v 94033 ) ( vec_push [i] v 94087 ) ( vec_push [i] v 94095 ) ( vec_push [i] v 94098 )
-    ( vec_push [i] v 94180 ) ( vec_push [i] v 94180 ) ( vec_push [i] v 94192 ) ( vec_push [i] v 94193 ) ( vec_push [i] v 113821 ) ( vec_push [i] v 113822 ) ( vec_push [i] v 118528 ) ( vec_push [i] v 118573 ) ( vec_push [i] v 118576 ) ( vec_push [i] v 118598 ) ( vec_push [i] v 119141 ) ( vec_push [i] v 119145 ) ( vec_push [i] v 119149 ) ( vec_push [i] v 119154 ) ( vec_push [i] v 119163 ) ( vec_push [i] v 119170 )
-    ( vec_push [i] v 119173 ) ( vec_push [i] v 119179 ) ( vec_push [i] v 119210 ) ( vec_push [i] v 119213 ) ( vec_push [i] v 119362 ) ( vec_push [i] v 119364 ) ( vec_push [i] v 121344 ) ( vec_push [i] v 121398 ) ( vec_push [i] v 121403 ) ( vec_push [i] v 121452 ) ( vec_push [i] v 121461 ) ( vec_push [i] v 121461 ) ( vec_push [i] v 121476 ) ( vec_push [i] v 121476 ) ( vec_push [i] v 121499 ) ( vec_push [i] v 121503 )
-    ( vec_push [i] v 121505 ) ( vec_push [i] v 121519 ) ( vec_push [i] v 122880 ) ( vec_push [i] v 122886 ) ( vec_push [i] v 122888 ) ( vec_push [i] v 122904 ) ( vec_push [i] v 122907 ) ( vec_push [i] v 122913 ) ( vec_push [i] v 122915 ) ( vec_push [i] v 122916 ) ( vec_push [i] v 122918 ) ( vec_push [i] v 122922 ) ( vec_push [i] v 123023 ) ( vec_push [i] v 123023 ) ( vec_push [i] v 123184 ) ( vec_push [i] v 123190 )
-    ( vec_push [i] v 123566 ) ( vec_push [i] v 123566 ) ( vec_push [i] v 123628 ) ( vec_push [i] v 123631 ) ( vec_push [i] v 124140 ) ( vec_push [i] v 124143 ) ( vec_push [i] v 125136 ) ( vec_push [i] v 125142 ) ( vec_push [i] v 125252 ) ( vec_push [i] v 125258 ) ( vec_push [i] v 917760 ) ( vec_push [i] v 917999 )
-    ^ ( arc_new [( Vec i )] v )
+    ^ ( __uc_table 620 `768 879 1155 1161 1425 1469 1471 1471 1473 1474 1476 1477 1479 1479 1552 1562
+1611 1631 1648 1648 1750 1756 1759 1764 1767 1768 1770 1773 1809 1809 1840 1866
+1958 1968 2027 2035 2045 2045 2070 2073 2075 2083 2085 2087 2089 2093 2137 2139
+2200 2207 2250 2273 2275 2307 2362 2364 2366 2383 2385 2391 2402 2403 2433 2435
+2492 2492 2494 2500 2503 2504 2507 2509 2519 2519 2530 2531 2558 2558 2561 2563
+2620 2620 2622 2626 2631 2632 2635 2637 2641 2641 2672 2673 2677 2677 2689 2691
+2748 2748 2750 2757 2759 2761 2763 2765 2786 2787 2810 2815 2817 2819 2876 2876
+2878 2884 2887 2888 2891 2893 2901 2903 2914 2915 2946 2946 3006 3010 3014 3016
+3018 3021 3031 3031 3072 3076 3132 3132 3134 3140 3142 3144 3146 3149 3157 3158
+3170 3171 3201 3203 3260 3260 3262 3268 3270 3272 3274 3277 3285 3286 3298 3299
+3315 3315 3328 3331 3387 3388 3390 3396 3398 3400 3402 3405 3415 3415 3426 3427
+3457 3459 3530 3530 3535 3540 3542 3542 3544 3551 3570 3571 3633 3633 3636 3642
+3655 3662 3761 3761 3764 3772 3784 3790 3864 3865 3893 3893 3895 3895 3897 3897
+3902 3903 3953 3972 3974 3975 3981 3991 3993 4028 4038 4038 4139 4158 4182 4185
+4190 4192 4194 4196 4199 4205 4209 4212 4226 4237 4239 4239 4250 4253 4957 4959
+5906 5909 5938 5940 5970 5971 6002 6003 6068 6099 6109 6109 6155 6157 6159 6159
+6277 6278 6313 6313 6432 6443 6448 6459 6679 6683 6741 6750 6752 6780 6783 6783
+6832 6862 6912 6916 6964 6980 7019 7027 7040 7042 7073 7085 7142 7155 7204 7223
+7376 7378 7380 7400 7405 7405 7412 7412 7415 7417 7616 7679 8400 8432 11503 11505
+11647 11647 11744 11775 12330 12335 12441 12442 42607 42610 42612 42621 42654 42655 42736 42737
+43010 43010 43014 43014 43019 43019 43043 43047 43052 43052 43136 43137 43188 43205 43232 43249
+43263 43263 43302 43309 43335 43347 43392 43395 43443 43456 43493 43493 43561 43574 43587 43587
+43596 43597 43643 43645 43696 43696 43698 43700 43703 43704 43710 43711 43713 43713 43755 43759
+43765 43766 44003 44010 44012 44013 64286 64286 65024 65039 65056 65071 66045 66045 66272 66272
+66422 66426 68097 68099 68101 68102 68108 68111 68152 68154 68159 68159 68325 68326 68900 68903
+69291 69292 69373 69375 69446 69456 69506 69509 69632 69634 69688 69702 69744 69744 69747 69748
+69759 69762 69808 69818 69826 69826 69888 69890 69927 69940 69957 69958 70003 70003 70016 70018
+70067 70080 70089 70092 70094 70095 70188 70199 70206 70206 70209 70209 70367 70378 70400 70403
+70459 70460 70462 70468 70471 70472 70475 70477 70487 70487 70498 70499 70502 70508 70512 70516
+70709 70726 70750 70750 70832 70851 71087 71093 71096 71104 71132 71133 71216 71232 71339 71351
+71453 71467 71724 71738 71984 71989 71991 71992 71995 71998 72000 72000 72002 72003 72145 72151
+72154 72160 72164 72164 72193 72202 72243 72249 72251 72254 72263 72263 72273 72283 72330 72345
+72751 72758 72760 72767 72850 72871 72873 72886 73009 73014 73018 73018 73020 73021 73023 73029
+73031 73031 73098 73102 73104 73105 73107 73111 73459 73462 73472 73473 73475 73475 73524 73530
+73534 73538 78912 78912 78919 78933 92912 92916 92976 92982 94031 94031 94033 94087 94095 94098
+94180 94180 94192 94193 113821 113822 118528 118573 118576 118598 119141 119145 119149 119154 119163 119170
+119173 119179 119210 119213 119362 119364 121344 121398 121403 121452 121461 121461 121476 121476 121499 121503
+121505 121519 122880 122886 122888 122904 122907 122913 122915 122916 122918 122922 123023 123023 123184 123190
+123566 123566 123628 123631 124140 124143 125136 125142 125252 125258 917760 917999` )
 }
 
 : ( Arc ( Vec i ) ) g_uc_m ( __uc_m_make )
 
 @ __uc_n_make → ( Arc ( Vec i ) ) {
-    : ( Vec i ) v ( vec_with_cap [i] 274 )
-    ( vec_push [i] v 48 ) ( vec_push [i] v 57 ) ( vec_push [i] v 178 ) ( vec_push [i] v 179 ) ( vec_push [i] v 185 ) ( vec_push [i] v 185 ) ( vec_push [i] v 188 ) ( vec_push [i] v 190 ) ( vec_push [i] v 1632 ) ( vec_push [i] v 1641 ) ( vec_push [i] v 1776 ) ( vec_push [i] v 1785 ) ( vec_push [i] v 1984 ) ( vec_push [i] v 1993 ) ( vec_push [i] v 2406 ) ( vec_push [i] v 2415 )
-    ( vec_push [i] v 2534 ) ( vec_push [i] v 2543 ) ( vec_push [i] v 2548 ) ( vec_push [i] v 2553 ) ( vec_push [i] v 2662 ) ( vec_push [i] v 2671 ) ( vec_push [i] v 2790 ) ( vec_push [i] v 2799 ) ( vec_push [i] v 2918 ) ( vec_push [i] v 2927 ) ( vec_push [i] v 2930 ) ( vec_push [i] v 2935 ) ( vec_push [i] v 3046 ) ( vec_push [i] v 3058 ) ( vec_push [i] v 3174 ) ( vec_push [i] v 3183 )
-    ( vec_push [i] v 3192 ) ( vec_push [i] v 3198 ) ( vec_push [i] v 3302 ) ( vec_push [i] v 3311 ) ( vec_push [i] v 3416 ) ( vec_push [i] v 3422 ) ( vec_push [i] v 3430 ) ( vec_push [i] v 3448 ) ( vec_push [i] v 3558 ) ( vec_push [i] v 3567 ) ( vec_push [i] v 3664 ) ( vec_push [i] v 3673 ) ( vec_push [i] v 3792 ) ( vec_push [i] v 3801 ) ( vec_push [i] v 3872 ) ( vec_push [i] v 3891 )
-    ( vec_push [i] v 4160 ) ( vec_push [i] v 4169 ) ( vec_push [i] v 4240 ) ( vec_push [i] v 4249 ) ( vec_push [i] v 4969 ) ( vec_push [i] v 4988 ) ( vec_push [i] v 5870 ) ( vec_push [i] v 5872 ) ( vec_push [i] v 6112 ) ( vec_push [i] v 6121 ) ( vec_push [i] v 6128 ) ( vec_push [i] v 6137 ) ( vec_push [i] v 6160 ) ( vec_push [i] v 6169 ) ( vec_push [i] v 6470 ) ( vec_push [i] v 6479 )
-    ( vec_push [i] v 6608 ) ( vec_push [i] v 6618 ) ( vec_push [i] v 6784 ) ( vec_push [i] v 6793 ) ( vec_push [i] v 6800 ) ( vec_push [i] v 6809 ) ( vec_push [i] v 6992 ) ( vec_push [i] v 7001 ) ( vec_push [i] v 7088 ) ( vec_push [i] v 7097 ) ( vec_push [i] v 7232 ) ( vec_push [i] v 7241 ) ( vec_push [i] v 7248 ) ( vec_push [i] v 7257 ) ( vec_push [i] v 8304 ) ( vec_push [i] v 8304 )
-    ( vec_push [i] v 8308 ) ( vec_push [i] v 8313 ) ( vec_push [i] v 8320 ) ( vec_push [i] v 8329 ) ( vec_push [i] v 8528 ) ( vec_push [i] v 8578 ) ( vec_push [i] v 8581 ) ( vec_push [i] v 8585 ) ( vec_push [i] v 9312 ) ( vec_push [i] v 9371 ) ( vec_push [i] v 9450 ) ( vec_push [i] v 9471 ) ( vec_push [i] v 10102 ) ( vec_push [i] v 10131 ) ( vec_push [i] v 11517 ) ( vec_push [i] v 11517 )
-    ( vec_push [i] v 12295 ) ( vec_push [i] v 12295 ) ( vec_push [i] v 12321 ) ( vec_push [i] v 12329 ) ( vec_push [i] v 12344 ) ( vec_push [i] v 12346 ) ( vec_push [i] v 12690 ) ( vec_push [i] v 12693 ) ( vec_push [i] v 12832 ) ( vec_push [i] v 12841 ) ( vec_push [i] v 12872 ) ( vec_push [i] v 12879 ) ( vec_push [i] v 12881 ) ( vec_push [i] v 12895 ) ( vec_push [i] v 12928 ) ( vec_push [i] v 12937 )
-    ( vec_push [i] v 12977 ) ( vec_push [i] v 12991 ) ( vec_push [i] v 42528 ) ( vec_push [i] v 42537 ) ( vec_push [i] v 42726 ) ( vec_push [i] v 42735 ) ( vec_push [i] v 43056 ) ( vec_push [i] v 43061 ) ( vec_push [i] v 43216 ) ( vec_push [i] v 43225 ) ( vec_push [i] v 43264 ) ( vec_push [i] v 43273 ) ( vec_push [i] v 43472 ) ( vec_push [i] v 43481 ) ( vec_push [i] v 43504 ) ( vec_push [i] v 43513 )
-    ( vec_push [i] v 43600 ) ( vec_push [i] v 43609 ) ( vec_push [i] v 44016 ) ( vec_push [i] v 44025 ) ( vec_push [i] v 65296 ) ( vec_push [i] v 65305 ) ( vec_push [i] v 65799 ) ( vec_push [i] v 65843 ) ( vec_push [i] v 65856 ) ( vec_push [i] v 65912 ) ( vec_push [i] v 65930 ) ( vec_push [i] v 65931 ) ( vec_push [i] v 66273 ) ( vec_push [i] v 66299 ) ( vec_push [i] v 66336 ) ( vec_push [i] v 66339 )
-    ( vec_push [i] v 66369 ) ( vec_push [i] v 66369 ) ( vec_push [i] v 66378 ) ( vec_push [i] v 66378 ) ( vec_push [i] v 66513 ) ( vec_push [i] v 66517 ) ( vec_push [i] v 66720 ) ( vec_push [i] v 66729 ) ( vec_push [i] v 67672 ) ( vec_push [i] v 67679 ) ( vec_push [i] v 67705 ) ( vec_push [i] v 67711 ) ( vec_push [i] v 67751 ) ( vec_push [i] v 67759 ) ( vec_push [i] v 67835 ) ( vec_push [i] v 67839 )
-    ( vec_push [i] v 67862 ) ( vec_push [i] v 67867 ) ( vec_push [i] v 68028 ) ( vec_push [i] v 68029 ) ( vec_push [i] v 68032 ) ( vec_push [i] v 68047 ) ( vec_push [i] v 68050 ) ( vec_push [i] v 68095 ) ( vec_push [i] v 68160 ) ( vec_push [i] v 68168 ) ( vec_push [i] v 68221 ) ( vec_push [i] v 68222 ) ( vec_push [i] v 68253 ) ( vec_push [i] v 68255 ) ( vec_push [i] v 68331 ) ( vec_push [i] v 68335 )
-    ( vec_push [i] v 68440 ) ( vec_push [i] v 68447 ) ( vec_push [i] v 68472 ) ( vec_push [i] v 68479 ) ( vec_push [i] v 68521 ) ( vec_push [i] v 68527 ) ( vec_push [i] v 68858 ) ( vec_push [i] v 68863 ) ( vec_push [i] v 68912 ) ( vec_push [i] v 68921 ) ( vec_push [i] v 69216 ) ( vec_push [i] v 69246 ) ( vec_push [i] v 69405 ) ( vec_push [i] v 69414 ) ( vec_push [i] v 69457 ) ( vec_push [i] v 69460 )
-    ( vec_push [i] v 69573 ) ( vec_push [i] v 69579 ) ( vec_push [i] v 69714 ) ( vec_push [i] v 69743 ) ( vec_push [i] v 69872 ) ( vec_push [i] v 69881 ) ( vec_push [i] v 69942 ) ( vec_push [i] v 69951 ) ( vec_push [i] v 70096 ) ( vec_push [i] v 70105 ) ( vec_push [i] v 70113 ) ( vec_push [i] v 70132 ) ( vec_push [i] v 70384 ) ( vec_push [i] v 70393 ) ( vec_push [i] v 70736 ) ( vec_push [i] v 70745 )
-    ( vec_push [i] v 70864 ) ( vec_push [i] v 70873 ) ( vec_push [i] v 71248 ) ( vec_push [i] v 71257 ) ( vec_push [i] v 71360 ) ( vec_push [i] v 71369 ) ( vec_push [i] v 71472 ) ( vec_push [i] v 71483 ) ( vec_push [i] v 71904 ) ( vec_push [i] v 71922 ) ( vec_push [i] v 72016 ) ( vec_push [i] v 72025 ) ( vec_push [i] v 72784 ) ( vec_push [i] v 72812 ) ( vec_push [i] v 73040 ) ( vec_push [i] v 73049 )
-    ( vec_push [i] v 73120 ) ( vec_push [i] v 73129 ) ( vec_push [i] v 73552 ) ( vec_push [i] v 73561 ) ( vec_push [i] v 73664 ) ( vec_push [i] v 73684 ) ( vec_push [i] v 74752 ) ( vec_push [i] v 74862 ) ( vec_push [i] v 92768 ) ( vec_push [i] v 92777 ) ( vec_push [i] v 92864 ) ( vec_push [i] v 92873 ) ( vec_push [i] v 93008 ) ( vec_push [i] v 93017 ) ( vec_push [i] v 93019 ) ( vec_push [i] v 93025 )
-    ( vec_push [i] v 93824 ) ( vec_push [i] v 93846 ) ( vec_push [i] v 119488 ) ( vec_push [i] v 119507 ) ( vec_push [i] v 119520 ) ( vec_push [i] v 119539 ) ( vec_push [i] v 119648 ) ( vec_push [i] v 119672 ) ( vec_push [i] v 120782 ) ( vec_push [i] v 120831 ) ( vec_push [i] v 123200 ) ( vec_push [i] v 123209 ) ( vec_push [i] v 123632 ) ( vec_push [i] v 123641 ) ( vec_push [i] v 124144 ) ( vec_push [i] v 124153 )
-    ( vec_push [i] v 125127 ) ( vec_push [i] v 125135 ) ( vec_push [i] v 125264 ) ( vec_push [i] v 125273 ) ( vec_push [i] v 126065 ) ( vec_push [i] v 126123 ) ( vec_push [i] v 126125 ) ( vec_push [i] v 126127 ) ( vec_push [i] v 126129 ) ( vec_push [i] v 126132 ) ( vec_push [i] v 126209 ) ( vec_push [i] v 126253 ) ( vec_push [i] v 126255 ) ( vec_push [i] v 126269 ) ( vec_push [i] v 127232 ) ( vec_push [i] v 127244 )
-    ( vec_push [i] v 130032 ) ( vec_push [i] v 130041 )
-    ^ ( arc_new [( Vec i )] v )
+    ^ ( __uc_table 274 `48 57 178 179 185 185 188 190 1632 1641 1776 1785 1984 1993 2406 2415
+2534 2543 2548 2553 2662 2671 2790 2799 2918 2927 2930 2935 3046 3058 3174 3183
+3192 3198 3302 3311 3416 3422 3430 3448 3558 3567 3664 3673 3792 3801 3872 3891
+4160 4169 4240 4249 4969 4988 5870 5872 6112 6121 6128 6137 6160 6169 6470 6479
+6608 6618 6784 6793 6800 6809 6992 7001 7088 7097 7232 7241 7248 7257 8304 8304
+8308 8313 8320 8329 8528 8578 8581 8585 9312 9371 9450 9471 10102 10131 11517 11517
+12295 12295 12321 12329 12344 12346 12690 12693 12832 12841 12872 12879 12881 12895 12928 12937
+12977 12991 42528 42537 42726 42735 43056 43061 43216 43225 43264 43273 43472 43481 43504 43513
+43600 43609 44016 44025 65296 65305 65799 65843 65856 65912 65930 65931 66273 66299 66336 66339
+66369 66369 66378 66378 66513 66517 66720 66729 67672 67679 67705 67711 67751 67759 67835 67839
+67862 67867 68028 68029 68032 68047 68050 68095 68160 68168 68221 68222 68253 68255 68331 68335
+68440 68447 68472 68479 68521 68527 68858 68863 68912 68921 69216 69246 69405 69414 69457 69460
+69573 69579 69714 69743 69872 69881 69942 69951 70096 70105 70113 70132 70384 70393 70736 70745
+70864 70873 71248 71257 71360 71369 71472 71483 71904 71922 72016 72025 72784 72812 73040 73049
+73120 73129 73552 73561 73664 73684 74752 74862 92768 92777 92864 92873 93008 93017 93019 93025
+93824 93846 119488 119507 119520 119539 119648 119672 120782 120831 123200 123209 123632 123641 124144 124153
+125127 125135 125264 125273 126065 126123 126125 126127 126129 126132 126209 126253 126255 126269 127232 127244
+130032 130041` )
 }
 
 : ( Arc ( Vec i ) ) g_uc_n ( __uc_n_make )
 
 @ __uc_s_make → ( Arc ( Vec i ) ) {
-    : ( Vec i ) v ( vec_with_cap [i] 20 )
-    ( vec_push [i] v 9 ) ( vec_push [i] v 13 ) ( vec_push [i] v 28 ) ( vec_push [i] v 32 ) ( vec_push [i] v 133 ) ( vec_push [i] v 133 ) ( vec_push [i] v 160 ) ( vec_push [i] v 160 ) ( vec_push [i] v 5760 ) ( vec_push [i] v 5760 ) ( vec_push [i] v 8192 ) ( vec_push [i] v 8202 ) ( vec_push [i] v 8232 ) ( vec_push [i] v 8233 ) ( vec_push [i] v 8239 ) ( vec_push [i] v 8239 )
-    ( vec_push [i] v 8287 ) ( vec_push [i] v 8287 ) ( vec_push [i] v 12288 ) ( vec_push [i] v 12288 )
-    ^ ( arc_new [( Vec i )] v )
+    ^ ( __uc_table 20 `9 13 28 32 133 133 160 160 5760 5760 8192 8202 8232 8233 8239 8239
+8287 8287 12288 12288` )
 }
 
 : ( Arc ( Vec i ) ) g_uc_s ( __uc_s_make )
+
+@ __uc_u_make → ( Arc ( Vec i ) ) {
+    ^ ( __uc_table 504 `65 90 1 192 214 1 216 222 1 256 310 2 313 327 2 330
+374 2 376 377 1 379 381 2 385 386 1 388 388 1 390 391
+1 393 395 1 398 401 1 403 404 1 406 408 1 412 413 1
+415 416 1 418 420 2 422 423 1 425 425 1 428 428 1 430
+431 1 433 435 1 437 437 1 439 440 1 444 444 1 452 453
+1 455 456 1 458 459 1 461 475 2 478 494 2 497 498 1
+500 500 1 502 504 1 506 562 2 570 571 1 573 574 1 577
+577 1 579 582 1 584 590 2 880 882 2 886 886 1 895 895
+1 902 902 1 904 906 1 908 908 1 910 911 1 913 929 1
+931 939 1 975 975 1 978 980 1 984 1006 2 1012 1012 1 1015
+1015 1 1017 1018 1 1021 1071 1 1120 1152 2 1162 1214 2 1216 1217
+1 1219 1229 2 1232 1326 2 1329 1366 1 4256 4293 1 4295 4295 1
+4301 4301 1 5024 5109 1 7312 7354 1 7357 7359 1 7680 7828 2 7838
+7934 2 7944 7951 1 7960 7965 1 7976 7983 1 7992 7999 1 8008 8013
+1 8025 8031 2 8040 8047 1 8072 8079 1 8088 8095 1 8104 8111 1
+8120 8124 1 8136 8140 1 8152 8155 1 8168 8172 1 8184 8188 1 8450
+8450 1 8455 8455 1 8459 8461 1 8464 8466 1 8469 8469 1 8473 8477
+1 8484 8488 2 8490 8493 1 8496 8499 1 8510 8511 1 8517 8517 1
+8579 8579 1 11264 11311 1 11360 11360 1 11362 11364 1 11367 11371 2 11373
+11376 1 11378 11378 1 11381 11381 1 11390 11392 1 11394 11490 2 11499 11501
+2 11506 11506 1 42560 42604 2 42624 42650 2 42786 42798 2 42802 42862 2
+42873 42875 2 42877 42878 1 42880 42886 2 42891 42893 2 42896 42898 2 42902
+42920 2 42922 42926 1 42928 42932 1 42934 42946 2 42948 42951 1 42953 42953
+1 42960 42960 1 42966 42968 2 42997 42997 1 65313 65338 1 66560 66599 1
+66736 66771 1 66928 66938 1 66940 66954 1 66956 66962 1 66964 66965 1 68736
+68786 1 71840 71871 1 93760 93791 1 119808 119833 1 119860 119885 1 119912 119937
+1 119964 119964 1 119966 119967 1 119970 119970 1 119973 119974 1 119977 119980 1
+119982 119989 1 120016 120041 1 120068 120069 1 120071 120074 1 120077 120084 1 120086
+120092 1 120120 120121 1 120123 120126 1 120128 120132 1 120134 120134 1 120138 120144
+1 120172 120197 1 120224 120249 1 120276 120301 1 120328 120353 1 120380 120405 1
+120432 120457 1 120488 120512 1 120546 120570 1 120604 120628 1 120662 120686 1 120720
+120744 1 120778 120778 1 125184 125217 1` )
+}
+
+: ( Arc ( Vec i ) ) g_uc_u ( __uc_u_make )
+
+@ __uc_w_make → ( Arc ( Vec i ) ) {
+    ^ ( __uc_table 540 `97 122 1 181 181 1 223 246 1 248 255 1 257 309 2 311
+312 1 314 326 2 328 329 1 331 375 2 378 380 2 382 384
+1 387 389 2 392 392 1 396 397 1 402 402 1 405 405 1
+409 411 1 414 414 1 417 421 2 424 424 1 426 427 1 429
+429 1 432 432 1 436 438 2 441 442 1 445 447 1 454 454
+1 457 457 1 460 474 2 476 477 1 479 493 2 495 496 1
+499 501 2 505 561 2 563 569 1 572 572 1 575 576 1 578
+578 1 583 589 2 591 659 1 661 687 1 881 883 2 887 887
+1 891 893 1 912 912 1 940 974 1 976 977 1 981 983 1
+985 1005 2 1007 1011 1 1013 1013 1 1016 1016 1 1019 1020 1 1072
+1119 1 1121 1153 2 1163 1215 2 1218 1228 2 1230 1231 1 1233 1327
+2 1376 1416 1 4304 4346 1 4349 4351 1 5112 5117 1 7296 7304 1
+7424 7467 1 7531 7543 1 7545 7578 1 7681 7827 2 7829 7837 1 7839
+7933 2 7935 7943 1 7952 7957 1 7968 7975 1 7984 7991 1 8000 8005
+1 8016 8023 1 8032 8039 1 8048 8061 1 8064 8071 1 8080 8087 1
+8096 8103 1 8112 8116 1 8118 8119 1 8126 8126 1 8130 8132 1 8134
+8135 1 8144 8147 1 8150 8151 1 8160 8167 1 8178 8180 1 8182 8183
+1 8458 8458 1 8462 8463 1 8467 8467 1 8495 8495 1 8500 8500 1
+8505 8505 1 8508 8509 1 8518 8521 1 8526 8526 1 8580 8580 1 11312
+11359 1 11361 11361 1 11365 11366 1 11368 11372 2 11377 11377 1 11379 11380
+1 11382 11387 1 11393 11489 2 11491 11492 1 11500 11502 2 11507 11507 1
+11520 11557 1 11559 11559 1 11565 11565 1 42561 42605 2 42625 42651 2 42787
+42797 2 42799 42801 1 42803 42863 2 42865 42872 1 42874 42876 2 42879 42887
+2 42892 42894 2 42897 42897 1 42899 42901 1 42903 42921 2 42927 42927 1
+42933 42947 2 42952 42954 2 42961 42969 2 42998 42998 1 43002 43002 1 43824
+43866 1 43872 43880 1 43888 43967 1 64256 64262 1 64275 64279 1 65345 65370
+1 66600 66639 1 66776 66811 1 66967 66977 1 66979 66993 1 66995 67001 1
+67003 67004 1 68800 68850 1 71872 71903 1 93792 93823 1 119834 119859 1 119886
+119892 1 119894 119911 1 119938 119963 1 119990 119993 1 119995 119995 1 119997 120003
+1 120005 120015 1 120042 120067 1 120094 120119 1 120146 120171 1 120198 120223 1
+120250 120275 1 120302 120327 1 120354 120379 1 120406 120431 1 120458 120485 1 120514
+120538 1 120540 120545 1 120572 120596 1 120598 120603 1 120630 120654 1 120656 120661
+1 120688 120712 1 120714 120719 1 120746 120770 1 120772 120777 1 120779 120779 1
+122624 122633 1 122635 122654 1 122661 122666 1 125218 125251 1` )
+}
+
+: ( Arc ( Vec i ) ) g_uc_w ( __uc_w_make )
 
 // A letter: general category L (Lu Ll Lt Lm Lo).
 @ uc_is_letter i c → b {
     ? < c 128 { ^ | & >= c 65 <= c 90 & >= c 97 <= c 122 } {}
     ^ ( __uc_in ( arc_get [( Vec i )] g_uc_l ) c )
+}
+
+// An upper-case or title-case letter: general categories Lu and Lt.
+@ uc_is_upper i c → b {
+    ? < c 128 { ^ & >= c 65 <= c 90 } {}
+    ^ ( __uc_in_step ( arc_get [( Vec i )] g_uc_u ) c )
+}
+
+// A lower-case letter: general category Ll. (A letter that is neither —
+// Lm, Lo: a CJK ideograph, an Arabic letter — has no case.)
+@ uc_is_lower i c → b {
+    ? < c 128 { ^ & >= c 97 <= c 122 } {}
+    ^ ( __uc_in_step ( arc_get [( Vec i )] g_uc_w ) c )
 }
 
 // A mark: general category M (Mn Mc Me): a combining accent, a vowel

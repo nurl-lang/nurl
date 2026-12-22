@@ -5,8 +5,8 @@ multilingual-e5, …) that reads a Hugging Face model directory and serves
 embeddings over HTTP, with the same API as the reference FastAPI
 embedding service.
 
-**Status:** stable. **Requires:** NURL 0.91.0 or later (through the `gpu`
-dependency).
+**Status:** stable. **Requires:** NURL 0.106.0 or later (through the
+`tokenizer` dependency).
 
 ## Install
 
