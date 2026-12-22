@@ -2882,11 +2882,45 @@ static void nurl__stat_fill(const nurl__stat_t *st, long long *out) {
 #endif
 }
 
+#ifdef _WIN32
+/* What the C runtime's stat leaves out or rounds, asked of the handle: the
+ * file's index and volume (st_ino is 0 there, st_dev a drive number), which
+ * tell one file from another, and its times to 100 ns. The file's
+ * attributes; 0 when the handle has no such answer. */
+static DWORD nurl__stat_handle(HANDLE h, long long *out) {
+    BY_HANDLE_FILE_INFORMATION f;
+    if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &f)) return 0;
+    unsigned long long m = ((unsigned long long)f.ftLastWriteTime.dwHighDateTime << 32) | f.ftLastWriteTime.dwLowDateTime;
+    unsigned long long a = ((unsigned long long)f.ftLastAccessTime.dwHighDateTime << 32) | f.ftLastAccessTime.dwLowDateTime;
+    const unsigned long long epoch = 116444736000000000ULL; /* 1601 → 1970 */
+    out[1] = (long long)(((unsigned long long)f.nFileSizeHigh << 32) | f.nFileSizeLow);
+    if (m >= epoch) { out[2] = (long long)((m - epoch) / 10000000); out[3] = (long long)((m - epoch) % 10000000) * 100; }
+    if (a >= epoch) { out[12] = (long long)((a - epoch) / 10000000); out[13] = (long long)((a - epoch) % 10000000) * 100; }
+    out[6] = (long long)f.nNumberOfLinks;
+    out[7] = (long long)(((unsigned long long)f.nFileIndexHigh << 32) | f.nFileIndexLow);
+    out[8] = (long long)f.dwVolumeSerialNumber;
+    return f.dwFileAttributes;
+}
+
+/* … of a path the C runtime's stat has answered for. */
+static void nurl__stat_named(const char *path, long long *out) {
+    HANDLE h = CreateFileA(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    (void)nurl__stat_handle(h, out);
+    CloseHandle(h);
+}
+#endif
+
 long long nurl_stat_into(const char *path, long long *out) {
     nurl__stat_t st;
     if (!path || !out) return -1;
     if (nurl__stat(path, &st) != 0) return -1;
     nurl__stat_fill(&st, out);
+#ifdef _WIN32
+    nurl__stat_named(path, out);
+#endif
     return 0;
 }
 
@@ -2902,6 +2936,9 @@ long long nurl_lstat_into(const char *path, long long *out) {
     if (lstat(path, &st) != 0) return -1;
 #endif
     nurl__stat_fill(&st, out);
+#ifdef _WIN32
+    nurl__stat_named(path, out);
+#endif
     return 0;
 }
 
@@ -2910,6 +2947,9 @@ long long nurl_fstat_into(long long fd, long long *out) {
     if (!out) return -1;
     if (nurl__fstat((int)fd, &st) != 0) return -1;
     nurl__stat_fill(&st, out);
+#ifdef _WIN32
+    (void)nurl__stat_handle((HANDLE)_get_osfhandle((int)fd), out);
+#endif
     return 0;
 }
 
@@ -4130,13 +4170,14 @@ void *nurl_file_map_stat(const char *path, long long stream, long long *len, lon
     DWORD open_err = GetLastError();
     free(wpath);
     if (f == INVALID_HANDLE_VALUE) { nurl__fs_windows_error(open_err); return NULL; }
-    /* (a descriptor of the handle: what fstat takes, and what closes it) */
-    int fd = _open_osfhandle((intptr_t)f, _O_RDONLY);
-    if (fd < 0) { CloseHandle(f); errno = EMFILE; return NULL; }
-    void *m = NULL;
-    if (!st || nurl_fstat_into(fd, st) == 0) m = nurl__map_handle(f, stream, len);
+    void *m = nurl__map_handle(f, stream, len);
     int e = errno;
-    _close(fd);
+    if (st && *len >= 0) {
+        for (int i = 0; i < NURL_STAT_SLOTS; i++) st[i] = 0;
+        DWORD at = nurl__stat_handle(f, st);
+        st[0] = _S_IFREG | _S_IREAD | ((at & FILE_ATTRIBUTE_READONLY) ? 0 : _S_IWRITE);
+    }
+    CloseHandle(f);
     errno = e;
     return m;
 #elif defined(__wasm__) || defined(__wasi__)
@@ -4148,9 +4189,11 @@ void *nurl_file_map_stat(const char *path, long long stream, long long *len, lon
     int fd = open(path, O_RDONLY | O_NONBLOCK);
     if (fd < 0) return NULL;
     long long sz = (long long)lseek(fd, 0, SEEK_END);
+    long long was[NURL_STAT_SLOTS];
     void *m = NULL;
-    if (sz >= 0 && (!st || nurl_fstat_into(fd, st) == 0)) m = nurl__map_fd(fd, sz, stream, len);
+    if (sz >= 0 && (!st || nurl_fstat_into(fd, was) == 0)) m = nurl__map_fd(fd, sz, stream, len);
     int e = errno;
+    if (st && *len >= 0) memcpy(st, was, sizeof was);
     close(fd);
     errno = e;
     return m;

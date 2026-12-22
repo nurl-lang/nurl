@@ -22,3 +22,5 @@
 - **Windows: `fs_stat`, `fs_lstat`, `fs_fstat` and `pfile_stat` give the
   size of a file of 2 GB and more** (AGORA-1429). The C runtime's plain
   `struct stat` holds 32 bits of it: a 5 GB file was 1 GB, or an error.
+  `ino` and `dev` are the file's index and its volume there, no longer 0 and
+  a drive number, and the times have their fraction of a second.
