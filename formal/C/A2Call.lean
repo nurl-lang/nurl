@@ -259,15 +259,16 @@ def callThruOKB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (fn : Fn) (a
   (List.range fn.params.length).all (ctoNoViewB Γ fn args) &&
   (List.range fn.params.length).all (ctoViewB Γ fn args) &&
   ctoInoutB fn &&
-  (callR Γ args).all (ctoRootB D Γ F fn args)
+  (callR Γ args).all (ctoRootB D Γ F fn args) &&
+  decide (fn.thruOn = [])
 
 theorem callThruOKB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
     (hs : Supported2 Γ D) (h : callThruOKB P D Γ F fn args = true) : CallThruOK P Γ F fn args := by
   unfold callThruOKB at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hc, hf⟩, hnv⟩, hv⟩, hio⟩, hr⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨hc, hf⟩, hnv⟩, hv⟩, hio⟩, hr⟩, hton⟩ := h
   refine ⟨fun g hg => noThruB_sound (hc g hg), fun a ha ms q he => ?_, fun i hi hhv => ?_,
-    fun i hi hhv hint e he => ?_, fun i b t hp => ?_, fun w hw => ?_⟩
+    fun i hi hhv hint e he => ?_, fun i b t hp => ?_, fun w hw => ?_, by simpa using hton⟩
   · have := hf a ha; rw [he] at this; cases this
   · have := hnv i (List.mem_range.mpr hi)
     unfold ctoNoViewB at this; rw [List.getElem?_eq_getElem hi] at this

@@ -2152,6 +2152,17 @@ def Fn.thruOn (fn : Fn) : List Nat :=
     | some (.inp, _) => true
     | _ => false
 
+/-- An index `thruOn` names is a lent parameter's. -/
+theorem Fn.mem_thruOn {fn : Fn} {p : Nat} (h : p ∈ fn.thruOn) : ∃ t, fn.params[p]? = some (.inp, t) := by
+  unfold Fn.thruOn at h
+  obtain ⟨_, hm⟩ := List.mem_filter.mp h
+  revert hm
+  cases hp : fn.params[p]? with
+  | none => simp
+  | some pt =>
+    obtain ⟨pm, t⟩ := pt
+    cases pm <;> simp
+
 /-- A function none of whose parameters is lent sets none up. -/
 theorem Fn.thruOn_nil {fn : Fn} (hn : ∀ pt ∈ fn.params, pt.1 ≠ .inp) : fn.thruOn = [] := by
   unfold Fn.thruOn

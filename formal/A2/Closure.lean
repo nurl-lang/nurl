@@ -867,6 +867,17 @@ theorem DtorSafe.clean {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe 
   · exact Or.inl h1
   · exact Or.inr fun d hd => h1 d (clean_vdeps_sub _ hd)
 
+/-- AGORA-1316: the arguments at `thru` parameters, after the clean-up. -/
+theorem ThruArgsOK.clean {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
+    (h : ThruArgsOK Γ F fn args) : ThruArgsOK (cleanC Γ) F fn args := by
+  intro p hp
+  obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hne⟩ := h p hp
+  refine ⟨Ea.clean, cleanC_of hEa, by rw [clean_live]; exact hl, by rw [clean_mode]; exact hcan, hF,
+    by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv hr => ?_, hne⟩
+  obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
+  rw [clean_live] at hlv
+  exact hno v E0 h0 hlv (List.map_subset _ (clean_vdeps_sub E0) hr)
+
 theorem CallDtorSafe.clean {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var}
     (h : CallDtorSafe Γ ps args) : CallDtorSafe (cleanC Γ) ps args :=
   ⟨fun i hi => ⟨fun hs => ((h.1 i hi).1 hs).clean, fun b hb => ((h.1 i hi).2 b hb).clean⟩,

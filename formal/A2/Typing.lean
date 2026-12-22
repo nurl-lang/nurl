@@ -102,11 +102,16 @@ def Entry.vdeps (E : Entry) : List Dep := (if E.mode.ownSlot then [] else E.path
 /-- AGORA-937: a root whose memory is one node, so what is reached `.inner`
     lies strictly inside its elements (`Edit.inEff`): a `Vec`, or a region,
     whose memory is the nodes its argument views (`RegionNode`, a `DataAt`
-    node). -/
-def Entry.rvec (E : Entry) : Bool := E.ty.isVec || E.mode == .region
+    node). A region that stands for one root of its own type (AGORA-1316,
+    `thru`, not of `.int`) is as that root. -/
+def Entry.rvec (E : Entry) : Bool := E.ty.isVec || (E.mode == .region && E.ty == .int)
 
 theorem Entry.rvec_of_ne {E : Entry} (h : E.mode ≠ .region) : E.rvec = E.ty.isVec := by
   unfold Entry.rvec; cases hm : E.mode <;> simp_all
+
+/-- ... and so is one not of `.int`. -/
+theorem Entry.rvec_of_nint {E : Entry} (h : E.ty ≠ .int) : E.rvec = E.ty.isVec := by
+  unfold Entry.rvec; simp [h]
 
 /-- A2-drop.2: the binding `letd` makes. It is armed, and remembered as
     `letd`'s, when its type holds views: its destructor reads them. (A
@@ -3631,6 +3636,31 @@ theorem Edit.effAt_ne_replace (op : Edit) (k : Kind) (s rv : Bool) : op.effAt k 
 theorem Edit.effAt_ne_none (op : Edit) (k : Kind) (s rv : Bool) : op.effAt k s rv ≠ .none := by
   rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp
 
+theorem canDo_of_le {m : Mode} {e e' : Eff} (h : canDo m e') (hle : e.le e') : canDo m e := by
+  rcases h with h | ⟨b, h, hb⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨b, h, Eff.le_trans hle hb⟩
+
+/-- AGORA-1316: where a change is no change inside one element that spares
+    the others, it is the same at the dependency taken coarse. -/
+theorem Edit.effAt_coarse {op : Edit} {k : Kind} {s rv : Bool} (h : ∀ i, op.effAt k s rv ≠ .dropInAt i) :
+    op.effAt k.coarse s rv = op.effAt k s rv := by
+  cases k with
+  | innerAt i =>
+    cases op <;> cases rv <;> simp_all [Edit.effAt, Edit.inEff, Kind.coarse]
+  | _ => rfl
+
+/-- ... and what it ends at a dependency taken coarse, it ends at the
+    dependency. -/
+theorem Eff.kills_coarse {e : Eff} {hv : Bool} {k : Kind} (he : ∀ i, e ≠ .dropInAt i)
+    (h : e.kills hv k.coarse = true) : e.kills hv k = true := by
+  cases k <;> cases e <;> simp_all [Eff.kills, Kind.coarse]
+
+/-- What a change up to `.drop` ends, a `.drop` ends. -/
+theorem Eff.kills_drop {e : Eff} {hv : Bool} {k : Kind} (he : e.le .drop) (h : e.kills hv k = true) :
+    Eff.drop.kills hv k = true := by
+  cases e <;> cases k <;> simp_all [Eff.kills, Eff.le, Eff.leb]
+
 theorem Edit.effAt_le_drop (op : Edit) (k : Kind) (s rv : Bool) : (op.effAt k s rv).le .drop := by
   rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp [Eff.le, Eff.leb]
 
@@ -3722,8 +3752,11 @@ def ThruCanDo (Er : Entry) (e : Eff) : Prop :=
   canDo Er.mode e ∨ (Er.mode = .region ∧ e = .dropIn) ∨
     -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md) the region of a lent parameter
     -- the callee changes through (`Fn.thru`): of the parameter's own type,
-    -- which is owning, where an ordinary region is `regionE`, of `.int`
-    (Er.mode = .region ∧ Er.ty.owning = true ∧ e.le .drop)
+    -- which is owning, where an ordinary region is `regionE`, of `.int`;
+    -- not a change inside one element that spares the others (`dropInAt`),
+    -- which the caller, seeing that element's index no more (`subD` takes
+    -- kinds coarse), would count as one inside every element
+    (Er.mode = .region ∧ Er.ty.owning = true ∧ e.le .drop ∧ ∀ i, e ≠ .dropInAt i)
 
 theorem ThruLive.live {Er : Entry} (h : ThruLive Er) (hnr : Er.mode ≠ .region) : Er.live = true :=
   h.resolve_right hnr
@@ -4203,7 +4236,7 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
   -- dependency to what it leaves: what is live after it was live before, with
   -- what it depended on)
   (∀ (i : Nat) (b : Eff) (t : Ty), fn.params[i]? = some (PMode.inout b, t) → t.holdsView = false) ∧
-  ∀ w ∈ callR Γ args,
+  (∀ w ∈ callR Γ args,
     w ∉ args ∧
     (∀ a ∈ args, ∀ d ∈ (argE Γ a).vdeps, d.root = w → d.kind = .view ∨ d.kind = .self) ∧
     (∀ a ∈ args, ∀ d ∈ (argE Γ a).path, d.root ≠ w) ∧
@@ -4217,7 +4250,31 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
       Er.ty = .vec t ∧ t.holdsView = false ∧
       -- AGORA-1179: the change inside its elements may free what its tree
       -- views of itself, so it holds no such view (`OwnFree`)
-      OwnFree w Er)
+      OwnFree w Er)) ∧
+  -- (AGORA-1316, first cut: route U for a callee with no `thru` parameter)
+  fn.thruOn = []
+
+/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
+    argument at each `thru` parameter of the callee. Stage 3 takes an owner
+    (or an `inout` binding) that may undergo `.drop`, not lent out, unarmed,
+    no destructor's view of it, and on which no live binding depends, in
+    memory or by name (the caller ends such views first, by weakening, as
+    nurlc ends them; no closure handed to the call changes it by name): the callee changes its tree in place, up to `.drop`, through the
+    parameter's region, which the call substitutes by the argument itself
+    (`callS`'s `σ`). No other argument is it. -/
+def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
+  ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
+    args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
+    (∀ v E, Γ v = some E → E.live = true → args.getD p 0 ∉ roots E.vdeps) ∧
+    ∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0
+
+theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
+    ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
+
+/-- It reads the callee only through `thruOn`. -/
+theorem ThruArgsOK.of_thruOn {Γ : Ctx} {F : List Var} {fn fn' : Fn} {args : List Var}
+    (he : fn.thruOn = fn'.thruOn) (h : ThruArgsOK Γ F fn args) : ThruArgsOK Γ F fn' args :=
+  fun p hp => h p (he ▸ hp)
 
 /-- A call, checked against the callee's summary.  Each argument is live
     and of its parameter's type; one that moves or may change is not frozen
@@ -4255,8 +4312,9 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
     -- inside its elements, `CallThruOK`)
     (ThruFn P f → (∀ r ∈ callR Γ args, ∃ E, Γ r = some E ∧ E.mode = .region) ∨
       CallThruOK P Γ F fn args) ∧
-    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 2): no call hands a `thru`
-    -- parameter an argument yet
+    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a call of a function with a
+    -- `thru` parameter is typed by a later stage (`ThruArgsOK` is what it
+    -- will ask of the arguments)
     fn.thruOn = []
 
 /-- AGORA-937: a call whose arguments hold no views meets `CallT`'s `ThruFn`
@@ -4534,15 +4592,24 @@ def regioned (pt : PMode × Ty) : Bool :=
     a regioned parameter `p` (the call's `isPi`, `callS_isPi`). -/
 def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
   decide (fn.nvars ≤ r) &&
-    (if h : r - fn.nvars < fn.params.length then regioned fn.params[r - fn.nvars] else false)
+    (if h : r - fn.nvars < fn.params.length then
+      -- (AGORA-1316: or a `thru` parameter's, A2/THRU_PARAM_DESIGN.md)
+      regioned fn.params[r - fn.nvars] || fn.thruOn.contains (r - fn.nvars) else false)
 
 theorem isRegionIdx_iff {fn : Fn} {r : Nat} :
     isRegionIdx fn r = true ↔
-      fn.nvars ≤ r ∧ ∃ h : r - fn.nvars < fn.params.length, regioned fn.params[r - fn.nvars] = true := by
+      fn.nvars ≤ r ∧ ∃ h : r - fn.nvars < fn.params.length,
+        regioned fn.params[r - fn.nvars] = true ∨ r - fn.nvars ∈ fn.thruOn := by
   unfold isRegionIdx
   by_cases h : r - fn.nvars < fn.params.length
   · simp [h]
   · simp [h]
+
+/-- Without `thru` parameters, the regions of view-holding parameters. -/
+theorem isRegionIdx_iff_nil {fn : Fn} {r : Nat} (ht : fn.thruOn = []) :
+    isRegionIdx fn r = true ↔
+      fn.nvars ≤ r ∧ ∃ h : r - fn.nvars < fn.params.length, regioned fn.params[r - fn.nvars] = true := by
+  rw [isRegionIdx_iff, ht]; simp
 
 /-- ... so a region's index is past every parameter's (`fn.params.length <
     fn.nvars`, `FnOK`). -/
@@ -4630,7 +4697,8 @@ def sigCtxK (fn : Fn) (j : Nat) (u : Ty) : Ctx := upd (sigCtx fn) (keepIdx fn j)
 
 /-- AGORA-937: a signature with no regioned parameter binds what it bound
     before regions: its parameters, plainly, and its result slot. -/
-theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) = true) :
+theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) = true)
+    (ht : fn.thruOn = []) :
     sigCtx fn = fun v => if h : v < fn.params.length then some (paramE fn.params fn.params[v])
       else if v = fn.params.length then some ⟨fn.resTy, resMode fn, false, [], [], false, false, false, false⟩
       else none := by
@@ -4646,7 +4714,7 @@ theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) 
     · have h3 : isRegionIdx fn v = false := by
         unfold isRegionIdx
         by_cases h4 : v - fn.nvars < fn.params.length
-        · simp [h4, hr]
+        · simp [h4, hr, ht]
         · simp [h4]
       simp [h1, h2, h3]
 

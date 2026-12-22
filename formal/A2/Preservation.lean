@@ -264,7 +264,7 @@ theorem CtxRel.killNamesH {Γ : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) :
     `.drop`). -/
 theorem ThruCanDo.spared {Γ : Ctx} {r : Var} {Er : Entry} {e : Eff} (hEr : Γ r = some Er)
     (h : ThruCanDo Er e) : RegionSpared Γ e false r := by
-  rcases h with h | ⟨_, rfl⟩ | ⟨_, _, hle⟩
+  rcases h with h | ⟨_, rfl⟩ | ⟨_, _, hle, _⟩
   · exact RegionSpared.of_ne hEr (fun hr => by have := h.ownSlot; rw [hr] at this; cases this) _ _
   · exact fun _ => rfl
   · exact fun _ => by cases e <;> simp_all [Eff.kills, Eff.le, Eff.leb]
@@ -2769,7 +2769,7 @@ theorem glueCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
     simp [callPost, hnm, killNames, hps, callPostAux, argE, hx, Γp]
   have hcall : CallT P Γ0 F f [x] (callRes Γ0 fn [x]) Γp := by
     refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun ht => Or.inl (callR_regions_of_nil (hthr ht)),
-      Fn.thruOn_nil (by simp [hps])⟩
+      (Fn.thruOn_nil (by simp [hps]))⟩
     · have hi0 : i = 0 := by simp [hps] at hi; omega
       subst hi0
       refine ⟨E, by simp [hx], hlive, ?_, fun _ => ⟨by simpa using hxF, by simpa using hmem,

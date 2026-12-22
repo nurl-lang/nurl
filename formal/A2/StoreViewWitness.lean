@@ -264,8 +264,8 @@ theorem dtor_body : ∃ Δ, StmtT P .none (sigCtx dtor) [] dtor.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := by
   apply body_typed
-  exact storeV_typed (Q := P) calm_dtor (by simp [sigCtx, isRegionIdx, dtor]) (by simp [sigCtx, isRegionIdx, dtor]) (by simp [sigCtx, isRegionIdx, dtor])
-    (by simp [sigCtx, isRegionIdx, dtor]) (by simp [sigCtx, isRegionIdx, dtor]) (by simp [sigCtx, dtor, R0, resMode])
+  exact storeV_typed (Q := P) calm_dtor (by simp [sigCtx, isRegionIdx, Fn.thruOn, dtor]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, dtor]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, dtor])
+    (by simp [sigCtx, isRegionIdx, Fn.thruOn, dtor]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, dtor]) (by simp [sigCtx, dtor, R0, resMode])
 
 theorem dtor_fnok : FnOK P dtor := by
   obtain ⟨Δ, hb, hfl, hr⟩ := dtor_body

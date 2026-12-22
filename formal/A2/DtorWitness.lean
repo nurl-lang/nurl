@@ -376,15 +376,15 @@ def Epar : Entry := ⟨DT, .rootb, true, [], [], false, false, false, false⟩
 
 theorem dfn_body : StmtT P ξ (sigCtx dfn) [] dfn.body
     (setE (kill .replace false 1 (sigCtx dfn)) 1 { intE with mode := R0.mode }) := by
-  have hc : sigCtx dfn 1 = some R0 := by simp [↓sigCtx_noRegion (fn := dfn) (by decide), dfn, R0, resMode]
+  have hc : sigCtx dfn 1 = some R0 := by simp [↓sigCtx_noRegion (fn := dfn) (by decide) rfl, dfn, R0, resMode]
   have hflags : ∀ v E, sigCtx dfn v = some E → E.dtor = false ∧ E.dbind = false := by
     intro v E h
-    rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := dfn) (by decide), dfn, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩
+    rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := dfn) (by decide) rfl, dfn, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩
   exact StmtT.assign (Ex := R0) (E := intE) hc (by simp) (Or.inr (Or.inr ⟨rfl, rfl⟩))
     (RhsT.expr ExprT.lit) rfl (by simp [intE, roots, Entry.vdeps, Mode.ownSlot]) (by simp [hc])
     (by
       intro p E hp hm d hd _
-      rcases p with _ | _ | p <;> simp [↓sigCtx_noRegion (fn := dfn) (by decide), dfn, paramE, resMode, DT, T, Ty.hasFn] at hp <;> subst hp <;>
+      rcases p with _ | _ | p <;> simp [↓sigCtx_noRegion (fn := dfn) (by decide) rfl, dfn, paramE, resMode, DT, T, Ty.hasFn] at hp <;> subst hp <;>
         simp [Entry.vdeps, Mode.ownSlot] at hd <;> simp at hm)
     (DtorSafe.of_none (fun v E h => (hflags v E h).1) _ _ _) rfl
 
@@ -396,7 +396,7 @@ theorem dfn_ok : FnOK P dfn := by
     · simp [dfn] at hi; subst hi; simp [dfn] at hs
     · simp [dfn] at hi; subst hi; simp [dfn] at hb
   · intro v E h
-    rcases v with _ | _ | v <;> simp [setE, upd, kill, killE, ↓sigCtx_noRegion (fn := dfn) (by decide), dfn, paramE, intE] at h <;>
+    rcases v with _ | _ | v <;> simp [setE, upd, kill, killE, ↓sigCtx_noRegion (fn := dfn) (by decide) rfl, dfn, paramE, intE] at h <;>
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn], by simp [intE], by simp [intE],
       by simp [dfn]⟩
@@ -412,7 +412,7 @@ theorem EDd_eq : EDd = ⟨DT, .own, true, [], [], false, false, false, false⟩ 
   simp [EDd, EP, Entry.arm, DT, T, Ty.dtorViews, Ty.holdsView]
 
 theorem sig_mk : sigCtx mk = A2.setE (fun _ => none) 0 Rr := by
-  funext v; rcases v with _ | v <;> simp [↓sigCtx_noRegion (fn := mk) (by decide), mk, resMode, Rr, A2.setE, upd]
+  funext v; rcases v with _ | v <;> simp [↓sigCtx_noRegion (fn := mk) (by decide) rfl, mk, resMode, Rr, A2.setE, upd]
 
 theorem mk_typed : ∃ Δ, StmtT P ξ (sigCtx mk) [] mk.body Δ ∧ NoRootb Δ ∧
     Δ 0 = some ⟨DT, .own, true, [], [], false, false, false, false⟩ := by
@@ -479,14 +479,14 @@ def EG : Entry := ⟨GDT, .own, true, [], [], false, false, false, false⟩
 theorem glue_body : ∃ Δ, StmtT P ξ (sigCtx glue) [] glue.body Δ ∧
     (∀ v E, Δ v = some E → E.mode ≠ .rootb ∧ E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := by
-  have h0 : sigCtx glue 0 = some EG := by simp [↓sigCtx_noRegion (fn := glue) (by decide), glue, paramE, EG, GDT, GT, DT, T, Ty.hasFn]
-  have h1 : sigCtx glue 1 = some R0 := by simp [↓sigCtx_noRegion (fn := glue) (by decide), glue, R0, resMode]
+  have h0 : sigCtx glue 0 = some EG := by simp [↓sigCtx_noRegion (fn := glue) (by decide) rfl, glue, paramE, EG, GDT, GT, DT, T, Ty.hasFn]
+  have h1 : sigCtx glue 1 = some R0 := by simp [↓sigCtx_noRegion (fn := glue) (by decide) rfl, glue, R0, resMode]
   have hS : NoRootb (sigCtx glue) := by
     intro v E h
     rcases v with _ | _ | v
     · rw [h0] at h; cases h; simp [EG]
     · rw [h1] at h; cases h; simp [R0]
-    · simp [↓sigCtx_noRegion (fn := glue) (by decide), glue] at h
+    · simp [↓sigCtx_noRegion (fn := glue) (by decide) rfl, glue] at h
   let Ka : Ctx := A2.setE (A2.setE (A2.setE (kill .replace false 0 (sigCtx glue)) 0
     { EG with live := false, dtor := false }) 2 (compE EG DT)) 3 (compE EG .int)
   have hKa : NoRootb Ka :=
@@ -514,13 +514,13 @@ theorem glue_body : ∃ Δ, StmtT P ξ (sigCtx glue) [] glue.body Δ ∧
       (hKc.noPin _) (DtorSafe.of_none (fun v E h => (hKc v E h).2.1) _ _ _) rfl
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := Ka) (Γ1 := Kb) (F := []) (x := 4) (f := 0) (r := .var 2)
     (s := .assign 1 (.expr (.lit 0))) (t := T) (H := (compE EG DT).held) (τ := DT) rfl
-    (by simp [Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glue) (by decide), glue]) (by simp) hmv rfl
+    (by simp [Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glue) (by decide) rfl, glue]) (by simp) hmv rfl
     (Or.inl ⟨rfl, Or.inr ⟨0, by rw [hEx]; rfl⟩⟩) rfl rfl (letd_fn drop_ok) (HeldUp.refl _ _) hasg.ofNone (hKd.endOK _)
     (by simp [Stmt.assigns])
   have hun := StmtT.unpair (ξ := .none) (P := P) (Γ := sigCtx glue) (F := []) (y := 0) (x := 2) (z := 3)
     (s := .letd 4 0 (.var 2) (.assign 1 (.expr (.lit 0)))) (E := EG) (a := DT) (b := .int)
     rfl h0 rfl (Or.inl rfl) (Or.inr ⟨4, rfl, glue_glueOK⟩) (by simp)
-    (by simp [↓sigCtx_noRegion (fn := glue) (by decide), glue]) (by simp [↓sigCtx_noRegion (fn := glue) (by decide), glue]) (by decide) (by simp) (by simp) hlet.ofNone
+    (by simp [↓sigCtx_noRegion (fn := glue) (by decide) rfl, glue]) (by simp [↓sigCtx_noRegion (fn := glue) (by decide) rfl, glue]) (by decide) (by simp) (by simp) hlet.ofNone
     (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
     ((hKd.exitScope 4).endOK _) (((hKd.exitScope 4).exitScope 3).endOK _)
     (fun _ => by simp [Stmt.movedFirst, Stmt.assigns]) (fun h => by simp [Ty.holdsDtor] at h)
@@ -561,14 +561,14 @@ def EGV : Entry := ⟨GVD, .own, true, [], [], false, false, false, false⟩
 theorem glueV_body : ∃ Δ, StmtT P ξ (sigCtx glueV) [] glueV.body Δ ∧
     (∀ v E, Δ v = some E → E.mode ≠ .rootb ∧ E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := by
-  have h0 : sigCtx glueV 0 = some EGV := by simp [↓sigCtx_noRegion (fn := glueV) (by decide), glueV, paramE, EGV, GVD, GV, DT, T, Ty.hasFn]
-  have h1 : sigCtx glueV 1 = some R0 := by simp [↓sigCtx_noRegion (fn := glueV) (by decide), glueV, R0, resMode]
+  have h0 : sigCtx glueV 0 = some EGV := by simp [↓sigCtx_noRegion (fn := glueV) (by decide) rfl, glueV, paramE, EGV, GVD, GV, DT, T, Ty.hasFn]
+  have h1 : sigCtx glueV 1 = some R0 := by simp [↓sigCtx_noRegion (fn := glueV) (by decide) rfl, glueV, R0, resMode]
   have hS : NoRootb (sigCtx glueV) := by
     intro v E h
     rcases v with _ | _ | v
     · rw [h0] at h; cases h; simp [EGV]
     · rw [h1] at h; cases h; simp [R0]
-    · simp [↓sigCtx_noRegion (fn := glueV) (by decide), glueV] at h
+    · simp [↓sigCtx_noRegion (fn := glueV) (by decide) rfl, glueV] at h
   let Ka : Ctx := A2.setE (A2.setE (A2.setE (kill .replace false 0 (sigCtx glueV)) 0
     { EGV with live := false, dtor := false }) 2 (compE EGV (.vec DT))) 3 (compE EGV .int)
   have hKa : NoRootb Ka :=
@@ -596,13 +596,13 @@ theorem glueV_body : ∃ Δ, StmtT P ξ (sigCtx glueV) [] glueV.body Δ ∧
       (hKc.noPin _) (DtorSafe.of_none (fun v E h => (hKc v E h).2.1) _ _ _) rfl
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := Ka) (Γ1 := Kb) (F := []) (x := 4) (f := 0) (r := .var 2)
     (s := .assign 1 (.expr (.lit 0))) (t := T) (H := (compE EGV (.vec DT)).held) (τ := .vec DT) rfl
-    (by simp [Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glueV) (by decide), glueV]) (by simp) hmv rfl
+    (by simp [Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glueV) (by decide) rfl, glueV]) (by simp) hmv rfl
     (Or.inr ⟨0, rfl, by rw [hEx]⟩) rfl rfl (letd_fn drop_ok) (HeldUp.refl _ _) hasg.ofNone (hKd.endOK _)
     (by simp [Stmt.assigns])
   have hun := StmtT.unpair (ξ := .none) (P := P) (Γ := sigCtx glueV) (F := []) (y := 0) (x := 2) (z := 3)
     (s := .letd 4 0 (.var 2) (.assign 1 (.expr (.lit 0)))) (E := EGV) (a := .vec DT) (b := .int)
     rfl h0 rfl (Or.inl rfl) (Or.inr ⟨7, rfl, glueV_glueOK⟩) (by simp)
-    (by simp [↓sigCtx_noRegion (fn := glueV) (by decide), glueV]) (by simp [↓sigCtx_noRegion (fn := glueV) (by decide), glueV]) (by decide) (by simp) (by simp) hlet.ofNone
+    (by simp [↓sigCtx_noRegion (fn := glueV) (by decide) rfl, glueV]) (by simp [↓sigCtx_noRegion (fn := glueV) (by decide) rfl, glueV]) (by decide) (by simp) (by simp) hlet.ofNone
     (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
     ((hKd.exitScope 4).endOK _) (((hKd.exitScope 4).exitScope 3).endOK _)
     (fun _ => by simp [Stmt.movedFirst, Stmt.assigns]) (fun h => by simp [Ty.holdsDtor] at h)
@@ -685,13 +685,13 @@ theorem glueS_body : ∃ Δ, StmtT P ξ (sigCtx glueS) [] glueS.body Δ ∧
       (hKc.noPin _) (DtorSafe.of_none (fun v E h => (hKc v E h).2.1) _ _ _) rfl
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := Ka) (Γ1 := Kb) (F := []) (x := 4) (f := 0) (r := .var 2)
     (s := .assign 1 (.expr (.lit 0))) (t := T) (H := (compE EGS DT).held) (τ := DT) rfl
-    (by simp [Ka, A2.setE, upd, A2.kill, sigCtx, isRegionIdx, glueS]) (by simp) hmv rfl
+    (by simp [Ka, A2.setE, upd, A2.kill, sigCtx, isRegionIdx, Fn.thruOn, glueS]) (by simp) hmv rfl
     (Or.inl ⟨rfl, Or.inr ⟨0, by rw [hEx]; rfl⟩⟩) rfl rfl (letd_fn drop_ok) (HeldUp.refl _ _) hasg.ofNone (hKd.endOK _)
     (by simp [Stmt.assigns])
   have hun := StmtT.unpair (ξ := .none) (P := P) (Γ := sigCtx glueS) (F := []) (y := 0) (x := 2) (z := 3)
     (s := .letd 4 0 (.var 2) (.assign 1 (.expr (.lit 0)))) (E := EGS) (a := DT) (b := .slice .int)
     rfl h0 rfl (Or.inl rfl) (Or.inr ⟨8, rfl, glueS_glueOK⟩) (by simp)
-    (by simp [sigCtx, isRegionIdx, glueS]) (by simp [sigCtx, isRegionIdx, glueS]) (by decide) (by simp) (by simp) hlet.ofNone
+    (by simp [sigCtx, isRegionIdx, Fn.thruOn, glueS]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, glueS]) (by decide) (by simp) (by simp) hlet.ofNone
     (hS.noPin _) (DtorSafe.of_none (fun v E h => (hS v E h).2.1) _ _ _)
     ((hKd.exitScope 4).endOK _) (((hKd.exitScope 4).exitScope 3).endOK _)
     (fun _ => by simp [Stmt.movedFirst, Stmt.assigns]) (fun h => by simp [Ty.holdsDtor] at h)
@@ -724,15 +724,15 @@ theorem impl_dtorOK : DtorOK P 5 GDT :=
 
 theorem impl_body : StmtT P ξ (sigCtx impl) [] impl.body
     (setE (kill .replace false 1 (sigCtx impl)) 1 { intE with mode := R0.mode }) := by
-  have hc : sigCtx impl 1 = some R0 := by simp [↓sigCtx_noRegion (fn := impl) (by decide), impl, R0, resMode]
+  have hc : sigCtx impl 1 = some R0 := by simp [↓sigCtx_noRegion (fn := impl) (by decide) rfl, impl, R0, resMode]
   have hflags : ∀ v E, sigCtx impl v = some E → E.dtor = false ∧ E.dbind = false := by
     intro v E h
-    rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := impl) (by decide), impl, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩
+    rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := impl) (by decide) rfl, impl, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩
   exact StmtT.assign (Ex := R0) (E := intE) hc (by simp) (Or.inr (Or.inr ⟨rfl, rfl⟩))
     (RhsT.expr ExprT.lit) rfl (by simp [intE, roots, Entry.vdeps, Mode.ownSlot]) (by simp [hc])
     (by
       intro p E hp hm d hd _
-      rcases p with _ | _ | p <;> simp [↓sigCtx_noRegion (fn := impl) (by decide), impl, paramE, resMode, GDT, GT, DT, T, Ty.hasFn] at hp <;>
+      rcases p with _ | _ | p <;> simp [↓sigCtx_noRegion (fn := impl) (by decide) rfl, impl, paramE, resMode, GDT, GT, DT, T, Ty.hasFn] at hp <;>
         subst hp <;> simp [Entry.vdeps, Mode.ownSlot] at hd <;> simp at hm)
     (DtorSafe.of_none (fun v E h => (hflags v E h).1) _ _ _) rfl
 
@@ -744,7 +744,7 @@ theorem impl_ok : FnOK P impl := by
     · simp [impl] at hi; subst hi; simp [impl] at hs
     · simp [impl] at hi; subst hi; simp [impl] at hb
   · intro v E h
-    rcases v with _ | _ | v <;> simp [setE, upd, kill, killE, ↓sigCtx_noRegion (fn := impl) (by decide), impl, paramE, intE] at h <;>
+    rcases v with _ | _ | v <;> simp [setE, upd, kill, killE, ↓sigCtx_noRegion (fn := impl) (by decide) rfl, impl, paramE, intE] at h <;>
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, impl], rfl, rfl, by simp [R0, resMode, impl],
       by simp [intE], by simp [intE], by simp [impl]⟩
@@ -771,14 +771,14 @@ def ES2 : Entry := ⟨SDT2, .own, true, [], [], false, false, false, false⟩
 theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
     (∀ v E, Δ v = some E → E.mode ≠ .rootb ∧ E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := by
-  have h0 : sigCtx glue2 0 = some ES2 := by simp [↓sigCtx_noRegion (fn := glue2) (by decide), glue2, paramE, ES2, SDT2, GT, DT, T, Ty.hasFn]
-  have h1 : sigCtx glue2 1 = some R0 := by simp [↓sigCtx_noRegion (fn := glue2) (by decide), glue2, R0, resMode]
+  have h0 : sigCtx glue2 0 = some ES2 := by simp [↓sigCtx_noRegion (fn := glue2) (by decide) rfl, glue2, paramE, ES2, SDT2, GT, DT, T, Ty.hasFn]
+  have h1 : sigCtx glue2 1 = some R0 := by simp [↓sigCtx_noRegion (fn := glue2) (by decide) rfl, glue2, R0, resMode]
   have hS : NoRootb (sigCtx glue2) := by
     intro v E h
     rcases v with _ | _ | v
     · rw [h0] at h; cases h; simp [ES2]
     · rw [h1] at h; cases h; simp [R0]
-    · simp [↓sigCtx_noRegion (fn := glue2) (by decide), glue2] at h
+    · simp [↓sigCtx_noRegion (fn := glue2) (by decide) rfl, glue2] at h
   let Ka : Ctx := A2.setE (kill .replace false 0 (sigCtx glue2)) 0 { ES2 with live := false, dtor := false }
   have hKa : NoRootb Ka := (hS.kill _ _ _).setE (by simp [ES2])
   have hmv : RhsT (sigCtx glue2) [] (.var 0) ⟨ES2.ty, .own, true, [], ES2.held, false, false, false, false⟩ Ka :=
@@ -815,12 +815,12 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
       (RhsT.expr ExprT.lit) rfl (by simp [intE, roots, Entry.vdeps, Mode.ownSlot]) (by simp [hc1])
       (hKc.noPin _) (DtorSafe.of_none (fun v E h => (hKc v E h).2.1) _ _ _) rfl
   have hlc := StmtT.letcall (ξ := .none) (P := P) (Γ := Kb) (F := []) (x := 3) (f := 5) (args := [2])
-    (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glue2) (by decide), glue2]) (by simp)
+    (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glue2) (by decide) rfl, glue2]) (by simp)
     hcall hasg.ofNone (hKd.endOK _)
     (fun fn' hf' ho _ => by simp [P] at hf'; subst hf'; simp [impl] at ho)
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := sigCtx glue2) (Γ1 := Ka) (F := []) (x := 2) (f := 4) (r := .var 0)
     (s := .letcall 3 5 [2] (.assign 1 (.expr (.lit 0)))) (t := GT) (H := ES2.held) (τ := GDT) rfl
-    (by simp [↓sigCtx_noRegion (fn := glue2) (by decide), glue2]) (by simp) hmv rfl
+    (by simp [↓sigCtx_noRegion (fn := glue2) (by decide) rfl, glue2]) (by simp) hmv rfl
     (Or.inl ⟨rfl, Or.inr ⟨6, rfl⟩⟩) rfl rfl
     ⟨⟨gluedrop_ok, fun g hg _ => by
       have hg6 : g = 6 := (Ty.dtor.inj hg).1.symm
@@ -866,12 +866,12 @@ theorem ofn_body : ∃ Δ, StmtT P ξ (sigCtx ofn) [] ofn.body Δ ∧
     Δ 1 = some { intE with mode := R0.mode } := by
   let E0 : Entry := ⟨ODT, .own, true, [], [], false, false, false, false⟩
   let I : Entry := { intE with mode := R0.mode }
-  have h0 : sigCtx ofn 0 = some E0 := by simp [↓sigCtx_noRegion (fn := ofn) (by decide), ofn, paramE, E0, ODT, OT, DT, T, Ty.hasFn]
-  have h1 : sigCtx ofn 1 = some R0 := by simp [↓sigCtx_noRegion (fn := ofn) (by decide), ofn, R0, resMode]
+  have h0 : sigCtx ofn 0 = some E0 := by simp [↓sigCtx_noRegion (fn := ofn) (by decide) rfl, ofn, paramE, E0, ODT, OT, DT, T, Ty.hasFn]
+  have h1 : sigCtx ofn 1 = some R0 := by simp [↓sigCtx_noRegion (fn := ofn) (by decide) rfl, ofn, R0, resMode]
   have h2 : ∀ v : Nat, v ≠ 0 → v ≠ 1 → sigCtx ofn v = none := by
     intro v hv0 hv1
     have hlt : ¬ v < 1 := fun h => hv0 (Nat.lt_one_iff.mp h)
-    simp [↓sigCtx_noRegion (fn := ofn) (by decide), ofn, hlt, hv1]
+    simp [↓sigCtx_noRegion (fn := ofn) (by decide) rfl, ofn, hlt, hv1]
   have hS : NoRootb (sigCtx ofn) := by
     intro v E h
     rcases v with _ | _ | v
@@ -1015,12 +1015,12 @@ theorem gfn_body : ∃ Δ, StmtT P ξ (sigCtx gfn) [] gfn.body Δ ∧
     Δ 1 = some { intE with mode := R0.mode } := by
   let E0 : Entry := ⟨SDT, .own, true, [], [], false, false, false, false⟩
   let I : Entry := { intE with mode := R0.mode }
-  have h0 : sigCtx gfn 0 = some E0 := by simp [↓sigCtx_noRegion (fn := gfn) (by decide), gfn, paramE, E0, SDT, ST, AT, DT, T, Ty.hasFn]
-  have h1 : sigCtx gfn 1 = some R0 := by simp [↓sigCtx_noRegion (fn := gfn) (by decide), gfn, R0, resMode]
+  have h0 : sigCtx gfn 0 = some E0 := by simp [↓sigCtx_noRegion (fn := gfn) (by decide) rfl, gfn, paramE, E0, SDT, ST, AT, DT, T, Ty.hasFn]
+  have h1 : sigCtx gfn 1 = some R0 := by simp [↓sigCtx_noRegion (fn := gfn) (by decide) rfl, gfn, R0, resMode]
   have h2 : ∀ v : Nat, v ≠ 0 → v ≠ 1 → sigCtx gfn v = none := by
     intro v hv0 hv1
     have hlt : ¬ v < 1 := fun h => hv0 (Nat.lt_one_iff.mp h)
-    simp [↓sigCtx_noRegion (fn := gfn) (by decide), gfn, hlt, hv1]
+    simp [↓sigCtx_noRegion (fn := gfn) (by decide) rfl, gfn, hlt, hv1]
   have hS : NoRootb (sigCtx gfn) := by
     intro v E h
     rcases v with _ | _ | v
@@ -1172,7 +1172,7 @@ theorem ofnV_body : ∃ Δ, StmtT P ξ (sigCtx ofnV) [] ofnV.body Δ ∧
     simp [sigCtx, ofnV, paramE, E0, OVD, OV, DT, T, Ty.hasFn, regionP, regioned, Ty.holdsView]
   have h1 : sigCtx ofnV 1 = some R0 := by simp [sigCtx, ofnV, R0, resMode]
   have h3 : sigCtx ofnV 3 = some regionE := by
-    simp [sigCtx, isRegionIdx, ofnV, regioned, OVD, OV, Ty.holdsView]
+    simp [sigCtx, isRegionIdx, Fn.thruOn, ofnV, regioned, OVD, OV, Ty.holdsView]
   have h2 : ∀ v : Nat, v ≠ 0 → v ≠ 1 → v ≠ 3 → sigCtx ofnV v = none := by
     intro v hv0 hv1 hv3
     cases h : sigCtx ofnV v with
@@ -1508,13 +1508,13 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
       (RhsT.expr ExprT.lit) rfl (by simp [intE, roots, Entry.vdeps, Mode.ownSlot]) (by simp [hc1])
       (hKcD.noPin _) (hKcD.dtorSafe _ _ (by decide)) rfl
   have hlc := StmtT.letcall (ξ := .none) (P := P) (Γ := Kb) (F := []) (x := 3) (f := 10) (args := [2])
-    (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, sigCtx, isRegionIdx, glueS2]) (by simp)
+    (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, sigCtx, isRegionIdx, Fn.thruOn, glueS2]) (by simp)
     hcall hasg.ofNone (hKdD.endOK (by decide))
     (fun fn' hf' ho _ => by simp [P] at hf'; subst hf'; simp [implS] at ho)
     (fun d hd => by rw [hnm] at hd; cases hd)
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := sigCtx glueS2) (Γ1 := Ka) (F := []) (x := 2) (f := 8) (r := .var 0)
     (s := .letcall 3 10 [2] (.assign 1 (.expr (.lit 0)))) (t := GS) (H := ES3.held) (τ := GSD) rfl
-    (by simp [sigCtx, isRegionIdx, glueS2]) (by simp) hmv rfl
+    (by simp [sigCtx, isRegionIdx, Fn.thruOn, glueS2]) (by simp) hmv rfl
     (Or.inl ⟨rfl, Or.inr ⟨11, rfl⟩⟩) rfl rfl
     ⟨⟨gsdrop_ok, fun g hg _ => by
       have hg11 : g = 11 := (Ty.dtor.inj hg).1.symm
@@ -1578,12 +1578,12 @@ theorem ofnR_body : ∃ Δ, StmtT P ξ (sigCtx ofnR) [] ofnR.body Δ ∧
     Δ 1 = some { intE with mode := R0.mode } := by
   let E0 : Entry := ⟨RDT, .own, true, [], [], false, false, false, false⟩
   let I : Entry := { intE with mode := R0.mode }
-  have h0 : sigCtx ofnR 0 = some E0 := by simp [↓sigCtx_noRegion (fn := ofnR) (by decide), ofnR, paramE, E0, RDT, RT, DT, T, Ty.hasFn]
-  have h1 : sigCtx ofnR 1 = some R0 := by simp [↓sigCtx_noRegion (fn := ofnR) (by decide), ofnR, R0, resMode]
+  have h0 : sigCtx ofnR 0 = some E0 := by simp [↓sigCtx_noRegion (fn := ofnR) (by decide) rfl, ofnR, paramE, E0, RDT, RT, DT, T, Ty.hasFn]
+  have h1 : sigCtx ofnR 1 = some R0 := by simp [↓sigCtx_noRegion (fn := ofnR) (by decide) rfl, ofnR, R0, resMode]
   have h2 : ∀ v : Nat, v ≠ 0 → v ≠ 1 → sigCtx ofnR v = none := by
     intro v hv0 hv1
     have hlt : ¬ v < 1 := fun h => hv0 (Nat.lt_one_iff.mp h)
-    simp [↓sigCtx_noRegion (fn := ofnR) (by decide), ofnR, hlt, hv1]
+    simp [↓sigCtx_noRegion (fn := ofnR) (by decide) rfl, ofnR, hlt, hv1]
   have hS : NoRootb (sigCtx ofnR) := by
     intro v E h
     rcases v with _ | _ | v

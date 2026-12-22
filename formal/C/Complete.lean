@@ -164,7 +164,7 @@ theorem CallThruOK.transfer {P P' : Prog} {Γ : Ctx} {F : List Var} {fn fn' : Fn
   intro h
   obtain ⟨h1, rest⟩ := h
   refine ⟨fun g hg ht => h1 g (hcalls g hg) (hthru g ht), ?_⟩
-  rw [← hs.params, callPost_sig hs]
+  rw [← hs.params, callPost_sig hs, ← hs.thruOn]
   exact rest
 
 /-- A function of `P` has, at its index in a completion, one of the same
@@ -190,7 +190,7 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   obtain ⟨fn', hf', hs, hsc⟩ := hc.fn_at hf
   refine ⟨fn', hf', ?_⟩
   rw [← hs.params, callRes_sig hs, callPost_sig hs]
-  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, hs.thruOn ▸ hton⟩
+  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, hs.thruOn.symm.trans hton⟩
   rcases hthru (ThruFn.uncomplete hc ht) with hr | hk
   · exact Or.inl hr
   · exact Or.inr (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg) hk)

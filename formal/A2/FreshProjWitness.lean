@@ -78,7 +78,7 @@ theorem sig_eq : sigCtx g = ctx R0 := by
   funext v
   rcases v with _ | _ | _ | _ | _ | _ | _ | v
   iterate 7
-    simp [sigCtx, isRegionIdx, ctx, g, paramE, resMode, Ep, Es, R0, bag, vi, sl, Ty.hasFn, regionP,
+    simp [sigCtx, isRegionIdx, Fn.thruOn, ctx, g, paramE, resMode, Ep, Es, R0, bag, vi, sl, Ty.hasFn, regionP,
       regioned, Ty.holdsView, regionE]
   · have hgt : g.params.length < v + 7 := by simp [g]
     have hr : isRegionIdx g (v + 7) = false := by

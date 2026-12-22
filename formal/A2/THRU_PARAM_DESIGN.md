@@ -2,18 +2,23 @@
 
 ## Status
 
-Stages 1 and 2 have landed (below); 3–5 are to come. Each lands with its
-full proof, and none weakens a theorem. In place:
+Stages 1, 2 and 3a have landed (below); 3b–5 are to come. Each lands with
+its full proof, and none weakens a theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`, the well-formedness stage 3's `FnOK` will ask;
 - the callee's view `sigCtxT` (`sigCtx` when `thruOn = []`, `sigCtxT_nil`),
   in which `FnOK` types the body;
 - `ThruCanDo`'s case for a region of owning type, and `RegionSpared` stated
   as what its users need (a region's handles spared);
+- the lift of a callee body whose changes go through a `thru` region (stage
+  3a, below): `RSetup.StmtT.ren` holds for a setting with changed roots
+  (`RSetup.T`), and `callST` is the setting of a call that hands owners to
+  `thru` parameters, a setting by `CallH.sOKT`;
 - no call reaches a `thru` parameter yet: `CallT` asks `fn.thruOn = []`, as
   do `DtorOK`, `Implements` and A3's `DupFn`/`LockFn`, and the checker's
   deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) refuse a `thru`
-  function. Nothing changes for any program today.
+  function. `ThruArgsOK` is what stage 3b's `CallT` will ask of each
+  argument. Nothing changes for any program today.
 
 ## The program A2 cannot type
 
@@ -114,8 +119,11 @@ land on one (at `.dropIn`):
   parameter's own value. An ordinary region is always `regionE`, of type
   `.int`, a placeholder for the memory a parameter's views point into, of
   no one type. `Mode` is unchanged.
-- `ThruCanDo Er e` gains: `Er.mode = .region`, `Er.ty.owning`, and
-  `e.le .drop`. An ordinary region keeps exactly `.dropIn`, since a lent
+- `ThruCanDo Er e` gains: `Er.mode = .region`, `Er.ty.owning`,
+  `e.le .drop`, and `e` no `.dropInAt i`. The lift takes kinds coarse
+  (`subD`), so the caller sees a change inside one element as one inside
+  every element (`.dropIn`); where the callee's `.dropInAt i` spares a view
+  of another element, the caller's `.dropIn` would not. An ordinary region keeps exactly `.dropIn`, since a lent
   parameter's view of it is always live (`MInv.rootbLive`). Here the
   parameter reaches the region by its path, as an `href`, which no change
   up to `.drop` ends.
@@ -178,21 +186,34 @@ is. Each check closes a case the others miss:
 ### The call's proof
 
 A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
-`CallH.typedIn`). This is route U's setting (AGORA-937 stage 3,
-THRU_STAGE3_DESIGN.md) with one more kind of region:
+`CallH.typedIn`). The lift substitutes each region by what it stands for
+(`RSetup.σ`, `subD`), and a `thru` region stands for its argument:
 
-- The region `π p` of a `thru` parameter is lifted as a ghost binding, as
-  route U lifts a view-holding parameter's region (`RSetup.isReg`). A callee
-  change through it becomes a caller-level change through a borrow whose
-  memory roots are the argument's roots (case 2) or the argument itself
-  (case 1). `editB`/`editBV` type that change at the caller, which is why
-  the caller rule is `ThruOKR` of a truncation through the argument.
-- The changed roots are excluded from the frozen roots `RSetup.R`, as route
-  U excludes `thruW` (`zN`).
-- The kill is exact under the kinds-composed lift (`subDc`, `comp_assoc`,
-  `subDc_derive`, AGORA-937 3c): the argument reaches its roots by a path
-  dependency (`.self`, `.inner`, `.innerAt`), and `comp` through it ends a
-  lifted view exactly when the callee's kill ends it.
+- `callST` sets `σ (π p) = [⟨args[p], .self⟩]` for each `thru` index `p`, and
+  records the arguments as the roots the call changes, `RSetup.T`, apart
+  from the frozen roots `R` (`thruW` keeps them out of the frozen frame,
+  `zN`). A `thru` parameter gets no borrowed-parameter view (`thruPe`): in
+  the callee it is a borrow, not a `.rootb` root.
+- `RSetup.OK` says what a changed root is: frozen by none, named by no
+  argument and by no borrowed parameter's view, a live frame binding that
+  allows `.drop`, viewed by no destructor, held by no borrowed parameter a
+  `.drop` ends, and depended on by no live binding (`T_ent`); each stands
+  for one region, which stands for it alone (`σ_T`, `σ_T_inj`).
+- `AbsOK` says what a region binding is (`RegOK`): an ordinary one, of
+  `.int`, that stands for no changed root, or a `thru` one, substituted, of
+  its argument's type. `Entry.rvec` counts a `thru` region as its type does
+  (a region of `.int` as a `Vec`), so a change's effect at the region is
+  the effect at the argument.
+- A change through a `thru` region lifts to the same change of the
+  argument (`editB_ren_facts`): the lifted path reaches the argument where
+  it reached the region (`mem_memDeps_subE_liftE_borT`), and the caller's
+  kill of the argument ends no more than the callee's kill through the
+  region (`canon_kill_T`, `hits_subE_liftE_T`). The lift takes kinds coarse
+  (`.innerAt i` becomes `.inner`), so `ThruCanDo`'s `thru` case leaves out
+  `.dropInAt`, the change that spares the other elements.
+- A route-U inner call (a `ThruFn` callee handed views of the body's
+  regions) is lifted only where no root is changed through a `thru` region
+  (`ThruOrReady`): a `thru` callee makes no such call (stage 3b's `FnOK`).
 - `MInv`: a `thru` parameter's slot is a borrowed slot whose `href c` lands
   where its path says (`RootNode`, `bor_lands_vec`). After a change through
   it, `Repl.keeps_enclosing` and `DataAt.keeps_enclosing` (AGORA-937 3c
@@ -209,9 +230,16 @@ THRU_STAGE3_DESIGN.md) with one more kind of region:
    argument at a `thru` parameter (`thru` entries name no call yet), so the
    call case is untouched. Proved: the `ThruCanDo` users in EditB, EditBV
    and TakeB, which today take a region only under `MInv.noRegion`.
-3. **Callers handing an owner** (case 1). The ghost lift of the region,
-   `R` without the changed root, `callPost`'s kill. The witness: `add`
-   above called on an owner.
+3. **Callers handing an owner** (case 1).
+   - 3a (landed): the lift of a body that changes through a `thru` region
+     (`callST`, `RSetup.T`, `RegOK`, `canon_kill_T`), above.
+   - 3b: `CallT` asks `ThruArgsOK` in place of `thruOn = []`, and the call's
+     proof runs in `callST` (`typedIn` with the body in `sigCtxT`, the
+     after-context, `T_ent` from `ThruArgsOK`, with a clause that the
+     closures handed to the call end no `thru` argument). `FnOK` asks
+     `thruOK`, which gains that a `thru` callee makes no route-U call and
+     stores no view of a `thru` parameter (`outHolds`). The witness: `add`
+     above called on an owner.
 4. **Callers handing a borrow** (case 2). The kinds-composed lift of the
    argument's path, the exit `killThru`. The witness: `put` above, typed,
    and `put` with a second live view of `t`'s element, refused.

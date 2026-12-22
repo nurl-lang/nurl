@@ -123,12 +123,12 @@ theorem calm_code : Calm (sigCtx code) := by
 theorem sig_body : ∃ Δ, StmtT P .none (sigCtx sig) [] sig.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := fbody_typed (fn := sig) rfl calm_sig (by simp [sigCtx, sig, R0, resMode])
-  (by simp [sigCtx, isRegionIdx, sig]) (by simp [sigCtx, isRegionIdx, sig]) (by simp [sigCtx, isRegionIdx, sig]) (by simp [sigCtx, isRegionIdx, sig])
+  (by simp [sigCtx, isRegionIdx, Fn.thruOn, sig]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, sig]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, sig]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, sig])
 
 theorem code_body : ∃ Δ, StmtT P .none (sigCtx code) [] code.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } := fbody_typed (fn := code) rfl calm_code (by simp [sigCtx, code, R0, resMode])
-  (by simp [sigCtx, isRegionIdx, code]) (by simp [sigCtx, isRegionIdx, code]) (by simp [sigCtx, isRegionIdx, code]) (by simp [sigCtx, isRegionIdx, code])
+  (by simp [sigCtx, isRegionIdx, Fn.thruOn, code]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, code]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, code]) (by simp [sigCtx, isRegionIdx, Fn.thruOn, code])
 
 theorem code_ok : FnOK P code := by
   obtain ⟨Δ, hb, hfl, hr⟩ := code_body

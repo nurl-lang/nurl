@@ -822,6 +822,7 @@ theorem CallH.widen {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {fn : Fn} {ba
     (hxG : x ∉ G) : CallH P Γ (F ++ G) x fn [] base :=
   { h with
     arg := fun i hi => absurd hi (by simp [hp])
+    thruOn := Fn.thruOn_nil (by simp [hp])
     xF := fun hm => by
       rcases List.mem_append.mp hm with hm | hm
       · exact h.xF hm

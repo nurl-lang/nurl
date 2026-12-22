@@ -88,7 +88,7 @@ theorem held_body (P : Prog) (hu : ElemOK u) {Γ0 : Ctx} (h0 : Γ0 0 = some (Ea 
 /-- The signature binds the parameter and the result slot, nothing else. -/
 theorem sig_eq (hu : ElemOK u) :
     sigCtx (heldFn u) = fun v => if v = 0 then some (Ea u) else if v = 1 then some (Er u) else none := by
-  rw [sigCtx_noRegion (by simp [heldFn, regioned, Ty.holdsView, hu.view])]
+  rw [sigCtx_noRegion (by simp [heldFn, regioned, Ty.holdsView, hu.view]) rfl]
   funext v
   rcases Nat.lt_trichotomy v 1 with h | rfl | h
   · have : v = 0 := by omega

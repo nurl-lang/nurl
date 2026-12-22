@@ -63,7 +63,7 @@ theorem sig_eq : sigCtx idv = fun v =>
     if v = 0 then some E0 else if v = 1 then some R1 else if v = 2 then some regionE else none := by
   funext v
   rcases v with _ | _ | _ | v <;>
-    simp [sigCtx, isRegionIdx, regionP, regioned, paramE, idv, vsi, Ty.holdsView, Ty.hasFn, resMode, E0, R1]
+    simp [sigCtx, isRegionIdx, Fn.thruOn, regionP, regioned, paramE, idv, vsi, Ty.holdsView, Ty.hasFn, resMode, E0, R1]
 
 theorem sig_flags : ∀ v E, sigCtx idv v = some E → E.dtor = false ∧ E.dbind = false ∧ E.mode ≠ .rootb := by
   intro v E h
@@ -261,7 +261,7 @@ theorem vat_sig_eq : sigCtx vat = fun v =>
     if v = 0 then some E0 else if v = 1 then some R2 else if v = 2 then some regionE else none := by
   funext v
   rcases v with _ | _ | _ | v <;>
-    simp [sigCtx, isRegionIdx, regionP, regioned, paramE, vat, vsi, Ty.holdsView, Ty.hasFn, resMode, E0, R2]
+    simp [sigCtx, isRegionIdx, Fn.thruOn, regionP, regioned, paramE, vat, vsi, Ty.holdsView, Ty.hasFn, resMode, E0, R2]
 
 theorem vat_sig_flags : ∀ v E, sigCtx vat v = some E → E.dtor = false ∧ E.dbind = false ∧ E.mode ≠ .rootb := by
   intro v E h
@@ -370,7 +370,7 @@ theorem vw_not_ok (ls rs : List (Nat × Kind)) : ¬ FnOK P (vw ls rs) := by
     simp [sigCtx, regionP, regioned, paramE, vw, Ty.holdsView] at hE'; subst hE'; rfl) E hE hl
   rcases hp _ hk with hr | hr
   · -- (turn-on 4: a borrow may be of a region, and `v` is none)
-    simp [isRegionIdx, vw] at hr
+    simp [isRegionIdx, Fn.thruOn, vw] at hr
   · obtain ⟨⟨hlt, hm⟩, _⟩ := hls _ hr
     simp [vw] at hm
 
@@ -410,7 +410,7 @@ theorem ftr_sig0 : sigCtx ftr 0 = some Ep := by
   simp [sigCtx, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, Ep]
 
 theorem ftr_sig2 : sigCtx ftr 2 = some regionE := by
-  simp [sigCtx, isRegionIdx, regioned, ftr, pvt, vsi, Ty.holdsView]
+  simp [sigCtx, isRegionIdx, Fn.thruOn, regioned, ftr, pvt, vsi, Ty.holdsView]
 
 /-- **A borrow of the first field depends on the struct alone**: what the
     second field's views point into is no part of it (`projHeld`). -/
@@ -429,10 +429,10 @@ theorem fst_trunc_ok : ThruOK (sigCtx ftr) [] (.trunc (.lit 0)) (.vec .int) (pro
     DtorSafe.of_none (fun v E h => ?_) _ _ _, (by decide), HeldOK.of_noRootb (fun v E h hm => ?_) _ _,
     by own_free⟩
   · rcases v with _ | _ | _ | v <;>
-      simp [sigCtx, isRegionIdx, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, resMode] at h <;>
+      simp [sigCtx, isRegionIdx, Fn.thruOn, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, resMode] at h <;>
       subst h <;> rfl
   · rcases v with _ | _ | _ | v <;>
-      simp [sigCtx, isRegionIdx, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, resMode] at h <;>
+      simp [sigCtx, isRegionIdx, Fn.thruOn, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, resMode] at h <;>
       subst h <;> simp_all [regionE]
 
 /-- **Before, it did not**: the field's path carried the struct's held view of

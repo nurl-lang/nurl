@@ -2082,7 +2082,7 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
     rw [this, hrooth.kill_fresh hΓy]
   have hcT' : CallT P Γh F f [m.nv] (callRes Γh fn [m.nv]) (callPost Γh fn [m.nv]) := by
     refine ⟨fn, hf, by simp [hps], fun i hlt => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt,
-      Fn.thruOn_nil (by simp [hps])⟩
+      (Fn.thruOn_nil (by simp [hps]))⟩
     · have hi0 : i = 0 := by simp [hps] at hlt; omega
       subst hi0
       refine ⟨compE Ec te, by simpa using hhy, by rw [hEy], ?_, fun _ => ⟨by simpa using hyF,

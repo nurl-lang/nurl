@@ -297,10 +297,10 @@ theorem code_body : ∃ Δ, StmtT P .none (sigCtx code) [] code.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     Δ 1 = some { intE with mode := R0.mode } :=
   body_typed (thru_typed calm_code (En := ⟨.int, .rootb, true, [], [], false, false, false, false⟩)
-    (by simp [↓sigCtx_noRegion (fn := code) (by decide), code, paramE, Ty.hasFn]) rfl rfl (fun _ => rfl)
+    (by simp [↓sigCtx_noRegion (fn := code) (by decide) rfl, code, paramE, Ty.hasFn]) rfl rfl (fun _ => rfl)
     (by decide) (by decide) (by decide)
-    (by simp [↓sigCtx_noRegion (fn := code) (by decide), code]) (by simp [↓sigCtx_noRegion (fn := code) (by decide), code]) (by simp [↓sigCtx_noRegion (fn := code) (by decide), code])
-    (by simp [↓sigCtx_noRegion (fn := code) (by decide), code, R0, resMode]))
+    (by simp [↓sigCtx_noRegion (fn := code) (by decide) rfl, code]) (by simp [↓sigCtx_noRegion (fn := code) (by decide) rfl, code]) (by simp [↓sigCtx_noRegion (fn := code) (by decide) rfl, code])
+    (by simp [↓sigCtx_noRegion (fn := code) (by decide) rfl, code, R0, resMode]))
 
 theorem sig_body : ∃ Δ, StmtT P .none (sigCtx sig) [] sig.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧

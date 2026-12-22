@@ -1,0 +1,280 @@
+module
+
+public import A2.Call
+
+@[expose] public section
+
+/-! A2 — AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): the setting of a
+call that hands owners to its callee's `thru` parameters.
+
+A `thru` parameter `p` is reached in the callee through its region
+`π p = nvars + p` (`sigCtxT`). Where the call places the body, that region
+stands for the argument itself, `⟨args[p], .self⟩`: so the callee's borrow of
+`p` is, at the caller, a borrow of the argument, and a change through it is a
+change of the argument's tree. The argument is no frozen root (`R`): it is a
+root the call changes (`RSetup.T`), outside the frozen frame (`thruW`).
+
+`callST` is `callS` with that substitution and those roots. Its setting is a
+setting (`CallH.sOKT`): only the six clauses that read `σ` or `T` are proved
+anew, the rest are `callS`'s. -/
+
+namespace A2
+
+variable {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {fn : Fn} {args : List Var} {base : Nat}
+  {kv : KeptV}
+
+/-- What a region of the callee stands for at the caller, with each `thru`
+    parameter's region standing for its argument. -/
+noncomputable def thruσ (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (base : Nat) (x : Var)
+    (kv : KeptV) (v : Var) : List Dep :=
+  if fn.nvars ≤ v ∧ v < fn.nvars + fn.params.length ∧ fn.thruOn.contains (v - fn.nvars) then
+    [⟨args.getD (v - fn.nvars) 0, .self⟩]
+  else (callS Γ F fn args base x kv).σ v
+
+/-- A borrowed parameter's view of its argument (`callPe`); a `thru`
+    parameter is no borrowed parameter in the callee (`sigCtxT`: a borrow of
+    its region), and is given the view of nothing. -/
+def thruPe (Γ : Ctx) (fn : Fn) (args : List Var) (v : Var) : Entry :=
+  if fn.thruOn.contains v then ⟨.int, .rootb, true, [], [], false, false, false, false⟩
+  else callPe Γ fn.params args v
+
+/-- The setting of a call to a callee with `thru` parameters. -/
+noncomputable def callST (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (base : Nat) (x : Var)
+    (kv : KeptV := none) : RSetup :=
+  { callS Γ F fn args base x kv with
+    σ := thruσ Γ F fn args base x kv
+    T := thruArgsL fn args
+    pe := thruPe Γ fn args }
+
+/-- Without `thru` parameters it is the plain call's setting. -/
+theorem callST_nil (ht : fn.thruOn = []) : callST Γ F fn args base x kv = callS Γ F fn args base x kv := by
+  have hT : thruArgsL fn args = [] := by simp [thruArgsL, ht]
+  have hpe : thruPe Γ fn args = callPe Γ fn.params args := by funext v; simp [thruPe, ht]
+  unfold callST thruσ; simp only [ht, hT, hpe, List.contains_nil, Bool.false_eq_true, and_false, ↓reduceIte]
+  rfl
+
+theorem mem_thruσ {v : Var} {d : Dep} (hd : d ∈ thruσ Γ F fn args base x kv v) :
+    (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn ∧ d = ⟨args.getD (v - fn.nvars) 0, .self⟩) ∨
+      d ∈ (callS Γ F fn args base x kv).σ v := by
+  unfold thruσ at hd
+  split at hd
+  · rename_i hc
+    obtain ⟨h1, _, h3⟩ := hc
+    simp only [List.mem_singleton] at hd
+    exact Or.inl ⟨h1, by simpa using h3, hd⟩
+  · exact Or.inr hd
+
+/-- A `thru` index's argument is a root the call changes. -/
+theorem thruArgsL_of {p : Nat} (hp : p ∈ fn.thruOn) : args.getD p 0 ∈ thruArgsL fn args :=
+  List.mem_map.mpr ⟨p, hp, rfl⟩
+
+theorem allKinds_self {rs : List Var} {r : Var} (hr : r ∈ rs) : (⟨r, .self⟩ : Dep) ∈ allKinds rs := by
+  unfold allKinds; exact List.mem_flatMap.mpr ⟨r, hr, by simp⟩
+
+theorem allKinds_append_left {rs ts : List Var} {d : Dep} (h : d ∈ allKinds rs) : d ∈ allKinds (rs ++ ts) := by
+  unfold allKinds at h ⊢; rw [List.flatMap_append]; exact List.mem_append_left _ h
+
+theorem allKinds_append_right {rs ts : List Var} {d : Dep} (h : d ∈ allKinds ts) : d ∈ allKinds (rs ++ ts) := by
+  unfold allKinds at h ⊢; rw [List.flatMap_append]; exact List.mem_append_right _ h
+
+theorem callST_pe (v : Var) : (callST Γ F fn args base x kv).pe v = thruPe Γ fn args v := rfl
+
+theorem thruPe_thru {v : Var} (hc : fn.thruOn.contains v = true) :
+    thruPe Γ fn args v = ⟨.int, .rootb, true, [], [], false, false, false, false⟩ := by
+  unfold thruPe; rw [if_pos hc]
+
+theorem thruPe_not {v : Var} (hc : fn.thruOn.contains v = false) :
+    thruPe Γ fn args v = callPe Γ fn.params args v := by
+  unfold thruPe; rw [if_neg (by rw [hc]; simp)]
+
+namespace CallH
+
+/-- A `thru` argument is depended on by no live binding (`ThruArgsOK`). -/
+theorem thru_free (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
+    ∀ v E, Γ v = some E → E.live = true → a ∉ roots E.vdeps := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+  obtain ⟨_, _, _, _, _, _, _, hno, _⟩ := h.thruArgs p hp
+  exact hno
+
+/-- ... so it is no root an argument lends (`R`) ... -/
+theorem thru_notR (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
+    a ∉ callR Γ args := fun hr => by
+  obtain ⟨b, hb, _, hrh⟩ := mem_callR.mp hr
+  obtain ⟨j, hj, rfl⟩ := mem_args hb
+  have hjp : j < fn.params.length := h.len ▸ hj
+  obtain ⟨Eb, hEb, hae⟩ := h.toCallA.argE_eq hjp
+  obtain ⟨_, h1, hl, _⟩ := h.arg j hjp
+  rw [hEb] at h1; cases h1
+  rw [hae] at hrh
+  exact h.thru_free ha _ Eb hEb hl (held_vdeps (roots_memDeps hrh))
+
+/-- ... no frozen binding (`Fc`) ... -/
+theorem thru_notFc (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
+    a ∉ F ++ zNk Γ fn args base kv := fun hm => by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+  obtain ⟨_, _, _, _, hF, _⟩ := h.thruArgs p hp
+  rcases List.mem_append.mp hm with hm | hm
+  · exact hF hm
+  · have hz : args.getD p 0 ∈ zN Γ fn args base := by
+      cases kv with
+      | none => exact hm
+      | some k => obtain ⟨_, _, sv⟩ := k; exact (List.mem_filter.mp hm).1
+    exact (mem_zN.mp hz).2.2 (List.mem_append_right _ ha)
+
+/-- ... and no root of a name an argument holds (`N`). -/
+theorem thru_notN (h : CallH P Γ F x fn args base kv) {d : Dep} (hd : d ∈ argNames Γ args) :
+    d.root ∉ thruArgsL fn args := fun ha => by
+  obtain ⟨_, _, Ea, hEa, hl, _, hdv, _⟩ := h.toCallA.argNames_mem hd
+  exact h.thru_free ha _ Ea hEa hl (List.mem_map_of_mem hdv)
+
+/-- What a region stands for in `callST`: a `thru` region its argument alone. -/
+theorem thruσ_T (h : CallH P Γ F x fn args base kv) {v : Var} {d : Dep}
+    (hd : d ∈ thruσ Γ F fn args base x kv v) (hT : d.root ∈ thruArgsL fn args) :
+    fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn ∧ thruσ Γ F fn args base x kv v = [⟨d.root, .self⟩] ∧
+      d.root = args.getD (v - fn.nvars) 0 := by
+  rcases mem_thruσ hd with ⟨hv, hp, rfl⟩ | hd
+  · obtain ⟨t, ht⟩ := Fn.mem_thruOn hp
+    have hlt : v - fn.nvars < fn.params.length := (List.getElem?_eq_some_iff.mp ht).1
+    refine ⟨hv, hp, ?_, rfl⟩
+    unfold thruσ
+    have hc : fn.nvars ≤ v ∧ v < fn.nvars + fn.params.length ∧ fn.thruOn.contains (v - fn.nvars) = true :=
+      ⟨hv, by have h2 := Nat.add_lt_add_left hlt fn.nvars; rwa [Nat.add_sub_cancel' hv] at h2,
+        by simpa using hp⟩
+    rw [if_pos hc]
+  · exact absurd (RSetup.mem_allKinds (h.callS_σ_sub v hd)) (fun hr => h.thru_notR hT hr)
+
+/-- What a borrowed parameter that is no `thru` parameter sees of its
+    argument reaches no `thru` argument: it is another binding (`ThruArgsOK`),
+    and depends on none (`thru_free`). -/
+theorem pe_notT (h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.contains v = false) {d : Dep}
+    (hd : d ∈ (callPe Γ fn.params args v).vdeps) : d.root ∉ thruArgsL fn args := fun hT => by
+  obtain ⟨p, hp, hpe⟩ := List.mem_map.mp hT
+  unfold callPe at hd
+  split at hd
+  · rename_i t hv
+    have hvl : v < fn.params.length := (List.getElem?_eq_some_iff.mp hv).1
+    obtain ⟨Eb, hEb, hae⟩ := h.toCallA.argE_eq hvl
+    obtain ⟨_, h1, hl, _⟩ := h.arg v hvl
+    rw [hEb] at h1; cases h1
+    rw [hae] at hd
+    have hfree := h.thru_free hT
+    split at hd
+    · simp [Entry.vdeps, Mode.ownSlot] at hd
+    · simp only [Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.mem_append] at hd
+      rcases hd with hd | hd
+      · obtain ⟨d1, hd1, rfl⟩ := List.mem_map.mp (typedDeps_sub _ _ hd)
+        rw [Dep.coarse_root] at hpe
+        rcases roots_derive (List.mem_map_of_mem (f := Dep.root) hd1) with ⟨_, hb⟩ | ⟨ho, hr⟩
+        · -- the argument itself: another than the `thru` one
+          obtain ⟨_, _, _, _, _, _, _, _, hne⟩ := h.thruArgs p hp
+          have hvp : v ≠ p := fun e => by subst e; simp [List.contains_eq_mem, hp] at hc
+          exact hne v (by rw [h.len]; exact hvl) hvp (hb.symm.trans hpe.symm)
+        · refine hfree _ Eb hEb hl ?_
+          have h1 : d1.root ∈ roots Eb.vdeps := by
+            unfold Entry.vdeps; rw [ho]
+            simp only [Bool.false_eq_true, ↓reduceIte, roots, List.map_append, List.mem_append]
+            exact Or.inl hr
+          simpa using h1
+      · obtain ⟨d1, hd1, rfl⟩ := List.mem_map.mp (typedDeps_sub _ _ hd)
+        rw [Dep.coarse_root] at hpe
+        have h1 : d1.root ∈ roots Eb.vdeps := held_vdeps (List.mem_map_of_mem hd1)
+        exact hfree _ Eb hEb hl (by simpa using h1)
+  · simp [Entry.vdeps, Mode.ownSlot] at hd
+
+/-- **The setting of a call with `thru` arguments is a setting.** -/
+theorem sOKT (h : CallH P Γ F x fn args base kv) : (callST Γ F fn args base x kv).OK :=
+  { h.sOK with
+    σ_sub := fun v d hd => by
+      rcases mem_thruσ hd with ⟨_, hp, rfl⟩ | hd
+      · exact allKinds_append_right (allKinds_self (thruArgsL_of hp))
+      · have := h.sOK.σ_sub v hd
+        simp only [callS, List.append_nil] at this
+        exact allKinds_append_left this
+    σ_mem := fun v d hd => by
+      rcases mem_thruσ hd with ⟨_, _, rfl⟩ | hd
+      · rfl
+      · exact h.sOK.σ_mem v d hd
+    σ_Rd := fun v d hd => by
+      rcases mem_thruσ hd with ⟨_, hp, rfl⟩ | hd
+      · exact List.mem_append_right _ (allKinds_self (thruArgsL_of hp))
+      · exact List.mem_append_left _ (h.callS_σ_Rd v hd)
+    Rout := fun r hr => by
+      rcases List.mem_append.mp hr with hr | hr
+      · exact (h.R_facts hr).1
+      · exact (h.thru_facts hr).1
+    Rroot := fun r hr => by
+      rcases List.mem_append.mp hr with hr | hr
+      · obtain ⟨hout, Er, hEr, hro⟩ := h.R_facts hr
+        exact h.frame_root hEr hro hout
+      · obtain ⟨hout, Ea, hEa, hro, _⟩ := h.thru_facts hr
+        exact h.frame_root hEa hro hout
+    N_mut := fun d hd hb => by
+      obtain ⟨h1, h2, h3a, h3b, h3c⟩ := h.sOK.N_mut d hd hb
+      refine ⟨h1, fun hm => ?_, h3a, fun v d' hd' => ?_, h3c⟩
+      case refine_2 =>
+        rw [callST_pe] at hd'
+        cases hc : fn.thruOn.contains v
+        · rw [thruPe_not hc] at hd'; exact h3b v d' hd'
+        · rw [thruPe_thru hc] at hd'; simp [Entry.vdeps, Mode.ownSlot] at hd'
+      rcases List.mem_append.mp hm with hm | hm
+      · exact h2 (List.mem_append_left _ hm)
+      · -- (a name an argument holds is of no `thru` argument: `ThruArgsOK`)
+        obtain ⟨p, hp, hpe⟩ := List.mem_map.mp hm
+        obtain ⟨_, _, _, _, _, _, _, hno, _⟩ := h.thruArgs p hp
+        have hdN : d ∈ argNames Γ args := (List.mem_filter.mp hd).1
+        obtain ⟨j, _, Ea, hEa, hl, _, hdv, _⟩ := h.toCallA.argNames_mem hdN
+        exact hno _ Ea hEa hl (by rw [hpe]; exact List.mem_map_of_mem hdv)
+    T_R := fun r hr => h.thru_notR hr
+    T_Fc := fun r hr => h.thru_notFc hr
+    T_N := fun d hd => h.thru_notN (List.mem_filter.mp hd).1
+    σ_T := fun v d hd hT => (h.thruσ_T hd hT).2.2.1
+    σ_T_inj := fun v w r hv hw hT => by
+      have hdv : (⟨r, .self⟩ : Dep) ∈ thruσ Γ F fn args base x kv v := by
+        have := List.mem_singleton_self (⟨r, .self⟩ : Dep); rw [← hv] at this; exact this
+      have hdw : (⟨r, .self⟩ : Dep) ∈ thruσ Γ F fn args base x kv w := by
+        have := List.mem_singleton_self (⟨r, .self⟩ : Dep); rw [← hw] at this; exact this
+      obtain ⟨hv1, hpv, _, hrv⟩ := h.thruσ_T hdv hT
+      obtain ⟨hw1, hpw, _, hrw⟩ := h.thruσ_T hdw hT
+      obtain ⟨_, _, _, _, _, _, _, _, hne⟩ := h.thruArgs _ hpv
+      obtain ⟨tw, htw⟩ := Fn.mem_thruOn hpw
+      have hwl : w - fn.nvars < args.length := by
+        rw [h.len]; exact (List.getElem?_eq_some_iff.mp htw).1
+      by_cases he : w - fn.nvars = v - fn.nvars
+      · exact (Nat.sub_add_cancel hv1).symm.trans (by rw [← he]; exact Nat.sub_add_cancel hw1)
+      · exact absurd (hrw.symm.trans hrv) (hne _ hwl he)
+    pe_rb := fun v => by
+      rw [callST_pe]; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc]; exact h.sOK.pe_rb v
+      · rw [thruPe_thru hc]
+    pe_out := fun v d hd hn => by
+      rw [callST_pe] at hd; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd; exact h.sOK.pe_out v d hd hn
+      · rw [thruPe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
+    pe_dtor := fun v => by
+      rw [callST_pe]; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc]; exact h.sOK.pe_dtor v
+      · rw [thruPe_thru hc]
+    pe_dbind := fun v => by
+      rw [callST_pe]; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc]; exact h.sOK.pe_dbind v
+      · rw [thruPe_thru hc]
+    pe_held := fun v d hd => by
+      rw [callST_pe] at hd ⊢; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd ⊢; exact h.sOK.pe_held v d hd
+      · rw [thruPe_thru hc] at hd; cases hd
+    pe_names := fun v d hd hn => by
+      rw [callST_pe] at hd ⊢; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd ⊢; exact h.sOK.pe_names v d hd hn
+      · rw [thruPe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
+    pe_T := fun v d hd hT => by
+      rw [callST_pe] at hd; cases hc : fn.thruOn.contains v
+      · rw [thruPe_not hc] at hd; exact h.pe_notT hc hd hT
+      · rw [thruPe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
+    -- (no `thru` parameter is called yet, `CallH.thruOn`: no root is changed)
+    T_ent := fun r hr => by
+      obtain ⟨p, hp, _⟩ := List.mem_map.mp hr
+      rw [h.thruOn] at hp; cases hp }
+
+end CallH
+
+end A2
