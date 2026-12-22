@@ -153,7 +153,7 @@ summarised by the same analysis, to a fixpoint over the program.
 | A store replacing a place hands its old value to the binding that read that very place: the first one; a later reader of the same place borrows from it. An option's or a result's payload goes over only to a `??` cursor over it, never to a binding of a call's lend of the payload (`: String s ( pay o )`), whose loan ends at the store instead | §7.6 | `handover` |
 | A `: ~` cursor of a binding kept by value (pushed, stored into a literal) hands the binding on: the binding is moved through it, and the cursor reads the value where it went | §7.6 | `apply_call` stores, `rvalue` (`agg`) |
 | What was lent out of a temporary follows it into the binding it moves to | §1 Temporaries | `rehome` |
-| `= o ( f o … )`: a binding given a part of its own value keeps it | §7.6 | `own_parts` |
+| `= o ( f o … )`: a binding given a part of its own value keeps it; the views of its old value stay only where it is given that value whole on every run | §7.6, §2.10 | `own_parts` |
 | `= o ( f o other )`, the call handed the binding itself and another argument it may hand back: an option or a result owner is refused (no run-time key says which came back), a handle is told apart by its buffer | §7.6 | `call_lent`, `stmt` (`assign`) |
 | A lend handed to a holder that outlives what it borrows is copied where it can be, refused where it cannot. A `: ~` cursor re-pointed at a lend by `=` is no such holder: it borrows what it is pointed at now, and a use of it after that ended is the error | §7.6, §2.10 | `transfer`, `rvalue` |
 | A value owned on some paths and lent on others is copied on the paths that lend it, for a holder that outlives the lender | §7.6 | `transfer` (`mixed`) |

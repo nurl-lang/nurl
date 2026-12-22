@@ -6605,11 +6605,14 @@ class FnCheck:
                         # value over: agora #412, #425.)
                         self.err(ln, f"{v.name} is given back what this call may lend out of itself "
                                      f"or out of another argument")
-                    if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed:
-                        # (…on the calls it answers with a value of its own,
-                        # the old one goes - nurlc tells them apart by key:
-                        # what was lent out of it ends; what it held it may
-                        # still hold)
+                    mixed = rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed
+                    if rest or any(pl[1] for pl in mine) or new.own == "O" or mixed:
+                        # On the runs X is anything but o's own value whole -
+                        # another binding's, a part of o copied in, a fresh one
+                        # (a join's arm, the payload of a result, a call that
+                        # answers so on some runs) - the old one goes, nurlc
+                        # tells them apart by key: what was lent out of it
+                        # ends; what it held it may still hold (AGORA-1481)
                         self.effect(st, (vid, ()), "replace", ln, weak=True)
                     st.vals[vid] = AV(cur.own, () if cur.own == "P" else rest, frozenset(),
                                       cur.held | new.held | (hfrom(rest) if cur.own == "P" else frozenset()))

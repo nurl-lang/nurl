@@ -564,7 +564,8 @@ the same way: an owner moves, a borrow is copied.
   `: ~ ( Vec i ) r p` is: it owns none of the value, so a loop over it
   cannot move its elements out (§2.5). A join that hands a binding its
   own value back (`= x ? c x ( f )`) copies the value in where the join
-  lends.
+  lends, and ends the views of `x` as any other new value does (§2.10):
+  only what hands `x` back whole on every run, `= x ( id x )`, keeps them.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners.

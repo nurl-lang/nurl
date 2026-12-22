@@ -29322,10 +29322,12 @@ unsafe @ eng_byte s w i k → i {
                 // result has no such key.)
                 ( eng_err_named ln EG_LENDBACK ( nurl_str_cat ( eng_vname vid ) ` is given back what this call may lend out of itself or out of another argument` ) ( eng_vname vid ) `` )
             } {}
-            ? & >= src 0 ( fx_has src FX_CALL_MIXED ) {
-                // (…on the calls it answers with a value of its own, the old
-                // one goes - nurlc tells them apart by key: what was lent out
-                // of it ends; what it held it may still hold)
+            // On the runs X is anything but o's own value whole - another
+            // binding's, a part of o copied in, a fresh one (a join's arm, the
+            // payload of a result, a call that answers so on some runs) - the
+            // old one goes, nurlc tells them apart by key: what was lent out
+            // of it ends; what it held it may still hold. AGORA-1481.
+            ? | | | != rest 0 part_l == nown OW_O & >= src 0 ( fx_has src FX_CALL_MIXED ) {
                 : i was_weak g_fc_weak
                 = g_fc_weak 1
                 ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE ln EC_ASSIGN 0 )
