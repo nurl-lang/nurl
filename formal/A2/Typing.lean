@@ -4254,6 +4254,13 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
   -- (AGORA-1316, first cut: route U for a callee with no `thru` parameter)
   fn.thruOn = []
 
+/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): what a function's `thru` list
+    may name: lent parameters of owning types that hold no views. -/
+def thruOK (fn : Fn) : Prop :=
+  (∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false) ∧
+  -- (the callee stores no view of a `thru` parameter into an `inout` one)
+  ∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru
+
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
     argument at each `thru` parameter of the callee. Stage 3 takes an owner
     (or an `inout` binding) that may undergo `.drop`, not lent out, unarmed,
@@ -4273,6 +4280,20 @@ def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
+
+/-- AGORA-1316 (stage 3b): what a call asks of a callee with `thru`
+    parameters: its `thru` list well formed (`thruOK`), its body making no
+    route-U call (where the call changes roots through `thru` regions, the
+    lift places no inner call that is handed views of the body's regions,
+    `RSetup.ThruOrReady`), and each argument at a `thru` parameter fit
+    (`ThruArgsOK`). -/
+def ThruCallOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
+  (fn.thruOn ≠ [] → thruOK fn ∧ ∀ g ∈ fn.body.calls, ¬ ThruFn P g) ∧ ThruArgsOK Γ F fn args
+
+/-- A callee with no `thru` parameter asks nothing more. -/
+theorem ThruCallOK.nil {P : Prog} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
+    (h : fn.thruOn = []) : ThruCallOK P Γ F fn args :=
+  ⟨fun hne => absurd h hne, ThruArgsOK.nil h⟩
 
 /-- A call, checked against the callee's summary.  Each argument is live
     and of its parameter's type; one that moves or may change is not frozen
@@ -4654,13 +4675,6 @@ def sigCtx (fn : Fn) : Ctx := fun v =>
   else if v = fn.params.length then some ⟨fn.resTy, resMode fn, false, [], [], false, false, false, false⟩
   else if isRegionIdx fn v then some regionE
   else none
-
-/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): what a function's `thru` list
-    may name: lent parameters of owning types that hold no views. -/
-def thruOK (fn : Fn) : Prop :=
-  (∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false) ∧
-  -- (the callee stores no view of a `thru` parameter into an `inout` one)
-  ∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru
 
 /-- AGORA-1316: the callee's view of its parameters, with each `thru`
     parameter a live borrow of its region by its handle, and that region an
