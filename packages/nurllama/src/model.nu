@@ -1450,7 +1450,11 @@ $ `stdlib/core/slice.nu`
     }
     ? ok {} {
         ( xc_return . m xc h0 h1 )
-        ? > h0 0 { = . m ctx_lost T } {}
+        // (a snapshot's rows with them)
+        ? > h0 0 {
+            = . m ctx_lost T
+            = . m snap_pos -1
+        } {}
         ^ F
     }
     = . . m xc head h1
@@ -8853,8 +8857,10 @@ $ `stdlib/core/slice.nu`
     = . m lm_L1 -1
     ( __lm_ram_join m )
     ( xc_pass_over . m xc )
-    ? . m hybrid { = . m ssm_pos ? ok + pos0 count -1 } {}
-    ? & & ok == pos0 0 == L . m n_layer { = . m ctx_lost F } {}
+    // (stopped, the states are of different positions: none)
+    : b whole & ok == L . m n_layer
+    ? . m hybrid { = . m ssm_pos ? whole + pos0 count -1 } {}
+    ? & whole == pos0 0 { = . m ctx_lost F } {}
     ( llm_stage_at + sbase count 0 0 )
     ^ ok
 }
@@ -9086,10 +9092,11 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_snap_save inout LlmImpl m → i {
-    // (a pending rollback first; a failed one publishes no snapshot)
+    // (a pending rollback first; a failed one publishes no snapshot, nor
+    // does a sequence whose rows a failed growth lost)
     : b sin_ok ( __lm_sin_apply m )
     : ~ i r -1
-    ? & sin_ok . m hybrid {
+    ? & & sin_ok . m hybrid ! . m ctx_lost {
         // (no snapshot while it is being written: one that fails or
         // panics part way leaves none, not the last one half replaced)
         = . m snap_pos -1
