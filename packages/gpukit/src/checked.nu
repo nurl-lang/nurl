@@ -2230,8 +2230,9 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
 
 : ( Locked ( HashMap String i ) ) g_gkc_tags ( __gkc_tags0 )
 
-// (`made`: the body, when it had to be made to know)
-@ __gkc_tag_reads s kname s tag ( @ String ) mk inout String made → i {
+// (`made`: the body, when it had to be made to know, and `asked` is set:
+// a body may be empty)
+@ __gkc_tag_reads s kname s tag ( @ String ) mk inout String made inout b asked → i {
     : ~ String k ( string_with_cap + + ( nurl_str_len kname ) ( nurl_str_len tag ) 1 )
     ( string_push_str k kname ) ( string_push_char k 5 ) ( string_push_str k tag )
     : i had ( locked_apply [( HashMap String i ) i] g_gkc_tags \ inout ( HashMap String i ) t → i {
@@ -2239,6 +2240,7 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     } )
     ? >= had 0 { ^ had } {}
     = made ( mk )
+    = asked T
     : i r ( __gkc_wide_reads ( string_data made ) )
     ( locked_update [( HashMap String i )] g_gkc_tags \ inout ( HashMap String i ) t → v {
         : ?i _o ( map_set [String i] t ( string_clone k ) r \ String x → i { ^ ( __gkc_hash ( string_data x ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
@@ -2262,7 +2264,8 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     // (a body that reads a device buffer with LD4 or LDQ: the buffers'
     // alignments join the key — a tagged one is asked once, and remembered)
     : ~ String made ( string_new )
-    : i wide ? tagged ( __gkc_tag_reads kname ident mk made ) ( __gkc_wide_reads ident )
+    : ~ b asked F
+    : i wide ? tagged ( __gkc_tag_reads kname ident mk made asked ) ( __gkc_wide_reads ident )
     : b ld4 != 0 & wide 1
     : b ldq != 0 & wide 2
     : ~ i k 0
@@ -2321,7 +2324,7 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     ? == 0 ( string_len . ( arc_get [GkcBuilt] hit ) src ) {
         // (Checked once: the key holds the name, so a hit had it checked.)
         ? ( __gkc_name_ok kname ) {} { = . c err ( __gkc_why `kernel name` kname ) ^ ( __gkc_none ) }
-        : String bstr ? > ( string_len made ) 0 made ( mk )
+        : String bstr ? asked made ( mk )
         : s body ( string_data bstr )
         // (a tag that stood for a body without such reads, and now for one
         // with them: the key does not hold what its check would rest on)

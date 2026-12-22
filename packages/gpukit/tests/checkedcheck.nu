@@ -898,6 +898,34 @@ ST(o, 0, (double)a);` 1 32 )
     : b _dw ( gk_dbuf_download kit o gw )
     ? & == wide 3 == ( vec_at [f] gw 0 ) + ( vec_at [f] xs 5 ) ( vec_at [f] xs 7 ) { ( nurl_print `ok   LD4 in a tagged kernel follows the buffer's alignment\n` ) } { ( nurl_print `FAIL LD4 in a tagged kernel\n` ) = g_fail + g_fail 1 }
 
+    // the same of a byte buffer's groups (LDQ): 64 bytes allow it, 8 do not
+    : ~ ( Vec u ) qb ( vec_new [u] )
+    : ~ i qk 0
+    ~ < qk 64 { ( vec_push [u] qb # u qk ) = qk + qk 1 }
+    : GkBBuf ql ( gk_bbuf_new kit 64 )
+    : GkBBuf qs ( gk_bbuf_new kit 8 )
+    : b _ul ( gk_bbuf_upload_bytes kit ql ( slice_from_vec [u] qb ) )
+    : ~ i qw 0
+    = qk 0
+    ~ < qk 3 {
+        : ~ GkCall cq ( gk_call_new )
+        ? == qk 1 { ( gk_call_bytes_in cq `q` qs ) } { ( gk_call_bytes_in cq `q` ql ) }
+        ( gk_call_dev cq `o` o )
+        : b ran ( gk_run_checked_dev_tagged kit cq `taggedq` `t` \ → String { ^ ( string_from `if (gid == 0) { unsigned int a, b, c, d; LDQ(q, 20, a, b, c, d); ST(o, 1, (float)(b & 255u)); }` ) } 1 32 )
+        ? == ran != qk 1 { = qw + qw 1 } {}
+        = qk + qk 1
+    }
+    : ~ ( Vec f ) gq ( vec_zeroed [f] 8 )
+    : b _dq ( gk_dbuf_download kit o gq )
+    ? & == qw 3 == ( vec_at [f] gq 1 ) 20.0 { ( nurl_print `ok   LDQ in a tagged kernel follows the buffer's alignment\n` ) } { ( nurl_print `FAIL LDQ in a tagged kernel\n` ) = g_fail + g_fail 1 }
+
+    // an empty body is a body: made once for the first launch
+    = g_mk 0
+    : ~ GkCall ce ( gk_call_new )
+    ( gk_call_dev ce `o` o )
+    : b _re ( gk_run_checked_dev_tagged kit ce `taggede` `t` \ → String { = g_mk + g_mk 1 ^ ( string_new ) } 1 32 )
+    ? == g_mk 1 { ( nurl_print `ok   an empty tagged body is made once\n` ) } { ( nurl_print `FAIL an empty tagged body (bodies made: ` ) ( nurl_print_int g_mk ) ( nurl_print `)\n` ) = g_fail + g_fail 1 }
+
     // a tag known for a body without such reads, now for one with them:
     // refused (the scalar makes it another kernel)
     : ~ GkCall ct4 ( gk_call_new )
