@@ -25,7 +25,8 @@ lands with its full proof, and none weakens a theorem. In place:
   checker's deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) still
   refuse a `thru` function, as `DtorOK`, `Implements` and A3's
   `DupFn`/`LockFn` ask `thruOn = []`, and the translator puts no parameter in
-  `thru`. Nothing changes for any program today.
+  `thru`. Nothing changes for any program today. The rule is met:
+  `A2/ThruAddWitness.lean` types `add` below and its call on an owner.
 
 ## The program A2 cannot type
 
@@ -259,8 +260,10 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
      (`CallH.typedT`, `CallH.invT`), `T_ent` from `ThruArgsOK`. A `thru`
      callee calls no through-changing code and keeps no view (`ThruCallOK`),
      stores no view of a `thru` parameter and lends none (`thruOK`), and its
-     result and `inout` parameters keep none (`isOutRegion`). To come with
-     it: the witness, `add` above called on an owner.
+     result and `inout` parameters keep none (`isOutRegion`). The witness,
+     `A2/ThruAddWitness.lean`: `add` above is well typed (`add_ok`), its push
+     through `a` landing at `a`'s region, and `( add v )` on an owner meets
+     `CallT` (`call_ok`).
 4. **Callers handing a borrow** (case 2). The kinds-composed lift of the
    argument's path, the exit `killThru`. The witness: `put` above, typed,
    and `put` with a second live view of `t`'s element, refused.
