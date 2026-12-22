@@ -4275,11 +4275,14 @@ def thruOK (fn : Fn) : Prop :=
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): what a call asks of the
     argument at each `thru` parameter of the callee. Stage 3 takes an owner
     (or an `inout` binding) that may undergo `.drop`, not lent out, unarmed,
-    no destructor's view of it, and on which no live binding depends, in
-    memory or by name (the caller ends such views first, by weakening, as
-    nurlc ends them; no closure handed to the call changes it by name): the callee changes its tree in place, up to `.drop`, through the
-    parameter's region, which the call substitutes by the argument itself
-    (`callS`'s `σ`). No other argument is it. -/
+    no destructor's view of it, no live binding a `.drop` of it ends (what
+    depends on it by name, or on its handle alone, stays: the caller ends the
+    rest first, by weakening, as nurlc ends them), on which no argument
+    depends, and which no other argument is: the callee changes its tree in
+    place, up to `.drop`, through the parameter's region, which the call
+    substitutes by the argument itself (`callS`'s `σ`). What the call does
+    to the other arguments, and what the closures handed to it change by
+    name, end it not (`callPost`'s kills). -/
 def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   ∀ p ∈ fn.thruOn, ∃ Ea, Γ (args.getD p 0) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
     args.getD p 0 ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (args.getD p 0) ∧
