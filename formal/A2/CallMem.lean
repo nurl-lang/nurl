@@ -289,7 +289,8 @@ theorem with_live_fresh (E : Entry) (h : E.live = true) (hf : E.fresh = false) (
   cases E; simp_all
 
 @[simp] theorem callS_R : (callS Γ F fn args base x).R = callR Γ args := rfl
-@[simp] theorem callS_pe : (callS Γ F fn args base x).pe = callPe Γ fn.params args := rfl
+theorem callS_pe (ht : fn.thruOn = []) : (callS Γ F fn args base x).pe = callPe Γ fn.params args :=
+  thruPe_nil ht
 
 /-- AGORA-937 (3d): a lent parameter where the call places it is its
     argument's entry, exactly (`canon_inp`: its region, substituted, gives
@@ -303,12 +304,12 @@ theorem canon_inp_eq (h : CallH P Γ F x fn args base) {k : Nat} {t : Ty}
   rw [hE'] at hE; cases hE
   rw [hE']; congr 1
   have hlp : ((callS Γ F fn args base x).liftE k (paramE fn.params (.inp, t))).path =
-      (callPe Γ fn.params args k).path := by simp [RSetup.liftE, paramE]
+      (callPe Γ fn.params args k).path := by simp [RSetup.liftE, paramE, h.pe_eq]
   dsimp only at hvd
   rw [hlp] at hvd
   have hheld := List.append_cancel_left hvd
   rw [hheld]
-  simp only [RSetup.liftE, paramE, ↓reduceIte, callS_pe]
+  simp only [RSetup.liftE, paramE, ↓reduceIte, h.pe_eq]
   exact with_live_fresh _ (callPe_live _ _ _ _) (callPe_fresh _ _ _ _) (callPe_heldFresh _ _ _ _)
 
 /-- The bindings of the context the call sets up. -/
@@ -458,11 +459,7 @@ theorem σmap_mem (_h : CallH P Γ F x fn args m.nv) {j : Nat} (hj : j < fn.para
     d ∈ ((callS Γ F fn args m.nv x).σ (fn.nvars + j)).map (fun e => ⟨e.root, comp e.kind .self⟩) := by
   have hae : argE Γ (args.getD j 0) = Ea := by unfold argE; rw [hEa]; rfl
   have hσ : (callS Γ F fn args m.nv x).σ (fn.nvars + j) = coarseMem Ea.held := by
-    show (if fn.nvars ≤ fn.nvars + j ∧ fn.nvars + j < fn.nvars + fn.params.length then
-      (if (argE Γ (args.getD (fn.nvars + j - fn.nvars) 0)).ty = .int then []
-        else coarseMem (argE Γ (args.getD (fn.nvars + j - fn.nvars) 0)).held) else []) = _
-    rw [ite_eq_left (⟨Nat.le_add_right _ _, Nat.add_lt_add_left hj _⟩ : _ ∧ _), Nat.add_sub_cancel_left, hae,
-      ite_eq_right hn]
+    rw [_h.σ_param hj, hae, ite_eq_right hn]
   rw [hσ]; exact List.mem_map.mpr ⟨d, hd, by rw [comp_self_r]⟩
 
 /-- A moved or changed argument's tree, now holding what the call may hold. -/
@@ -486,11 +483,7 @@ theorem slot_ownArg (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem
     intro d hd
     have hae : argE Γ (args.getD j 0) = Ea := by unfold argE; rw [hEa]; rfl
     have hσ : (callS Γ F fn args m.nv x).σ (fn.nvars + j) = coarseMem Ea.held := by
-      show (if fn.nvars ≤ fn.nvars + j ∧ fn.nvars + j < fn.nvars + fn.params.length then
-        (if (argE Γ (args.getD (fn.nvars + j - fn.nvars) 0)).ty = .int then []
-          else coarseMem (argE Γ (args.getD (fn.nvars + j - fn.nvars) 0)).held) else []) = _
-      rw [ite_eq_left (⟨Nat.le_add_right _ _, Nat.add_lt_add_left hj _⟩ : _ ∧ _), Nat.add_sub_cancel_left, hae,
-        ite_eq_right hn]
+      rw [h.σ_param hj, hae, ite_eq_right hn]
     rw [hσ]; exact List.mem_map.mpr ⟨d, hd, by rw [comp_self_r]⟩
   have hkeep : ∀ dep ∈ ((callS Γ F fn args m.nv x).σ (fn.nvars + j)).map (fun e => ⟨e.root, comp e.kind .self⟩) ++
       (callS Γ F fn args m.nv x).A, VKeep m (callMem m m1 fn x) dep := by
@@ -1146,7 +1139,7 @@ theorem param_held (h : CallH P Γ F x fn args m.nv) {k : Nat} {pm : PMode} {t :
     · obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
       have hσ : (callS Γ F fn args m.nv x).σ (fn.nvars + k) =
           if (argE Γ (args.getD k 0)).ty = .int then [] else coarseMem (argE Γ (args.getD k 0)).held := by
-        simp [callS, hkl]
+        exact h.σ_param hkl
       rw [hσ] at he
       split at he
       · cases he
@@ -1324,7 +1317,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     · obtain ⟨_, _, _, hok, _⟩ := h.fnok
       exact ⟨_, st_r m1, hok, slot_empty (by simp [resMode_ownSlot]) rfl (fun ho => h.resTy_vec ho)⟩
     · obtain ⟨v, hv, hok⟩ := h.slot_inp hi hb hk
-      have hpm : (callPe Γ fn.params args k).mode = .rootb := h.sOK.pe_rb k
+      have hpm : (callPe Γ fn.params args k).mode = .rootb := by rw [← h.pe_eq]; exact h.sOK.pe_rb k
       refine ⟨_, h.st_inp hb hk, ?_, SlotOK0.slotOK ⟨by rw [hpm]; rfl, fun hos => ?_, fun _ _ => ⟨v, hv, hok⟩⟩⟩
       · have hkl := lt_of_get hk
         obtain ⟨Ea, hEa, hae⟩ := h.argE_eq hkl
@@ -1393,7 +1386,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · exact resMode_inout fn b
     · exact resMode_inout fn b
-    · have := (h.sOK.pe_rb k); simp only [callS] at this; rw [this]; simp
+    · have := (h.sOK.pe_rb k); rw [h.pe_eq] at this; rw [this]; simp
     · simp
     · simp
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
@@ -1404,7 +1397,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · exact resMode_region fn
     · exact resMode_region fn
-    · have := (h.sOK.pe_rb k); simp only [callS] at this; rw [this]; simp
+    · have := (h.sOK.pe_rb k); rw [h.pe_eq] at this; rw [this]; simp
     · simp
     · simp
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
@@ -1415,7 +1408,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
         ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
     · exact resMode_dyn fn
     · exact resMode_dyn fn
-    · have := (h.sOK.pe_rb k); simp only [callS] at this; rw [this]; simp
+    · have := (h.sOK.pe_rb k); rw [h.pe_eq] at this; rw [this]; simp
     · simp
     · simp
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
@@ -1713,7 +1706,7 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     · exact absurd hrb (resMode_ne' fn)
     · exact absurd hrb (resMode_ne' fn)
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
-      rcases RSetup.pe_dep h.sOK hd with ⟨_, Er, hEr, _⟩ | ⟨hs, _⟩
+      rcases RSetup.pe_dep h.sOK (by rw [h.pe_eq]; exact hd) with ⟨_, Er, hEr, _⟩ | ⟨hs, _⟩
       · exact Nat.lt_of_lt_of_le (h.frame_lt hEr) (Nat.le_add_right _ _)
       · obtain ⟨w, b, t, rfl, hbw, _⟩ := RSetup.sym_ren h.sOK hs
         simp only [callS, bndOf] at hbw
