@@ -34,7 +34,10 @@ Requires NURL 0.106.0, gpu 0.19.5, gpukit 0.13.6 and gguf 0.7.3.
 - A Hugging Face ref whose files are in the cache runs from there. Each
   start asked the hub, and a repository that had replaced its file made a
   server's restart fetch the whole model again. `hub pull <ref>` fetches
-  the newer one.
+  the newer one. A split model runs from the cache when its files were
+  fetched together (a record nurllama keeps from this version on: a set
+  cached before it is asked for once more); after `hub pull` of its first
+  file the next start fetches the others that go with it.
 
 ### Measured
 

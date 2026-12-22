@@ -1943,6 +1943,9 @@ $ `deps/hub/src/hub.nu`
         : ~ i dz_ns 0
         ? diffusion {
             ( __api_prefix_clear )
+            // (its reply counts from here: there is no prompt before it)
+            = xs0 ( llm_xc_stat m )
+            = xs1 xs0
             = gen ( dz_generate m ids limit 32 0.7 0.5 16 . rq temp rng )
             = dz_ns - ( monotonic_ns ) t0
         } {

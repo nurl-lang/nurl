@@ -5077,10 +5077,12 @@ $ `stdlib/core/slice.nu`
     : i n ( __lm_ram_target m all per )
     // (too few to keep a layer's loads clean: not worth its memory)
     ? < n * 2 ( __lm_ram_clean m ) { ^ } {}
-    // (its memory comes in pieces of 64 MiB, or whole where that is less:
-    // the first now, the rest from a thread while the model gets to work)
+    // (its memory comes in pieces of 64 MiB, or whole where that is less, no
+    // piece past the size it may have: the first now, the rest from a
+    // thread while the model gets to work)
     : i grain / 67108864 per
-    ( xc_ram_tables . m xc per n ? < grain n grain n * . m n_layer . m n_expert )
+    : i g ? < grain n ? < grain 1 1 grain n
+    ( xc_ram_tables . m xc per * / n g g g * . m n_layer . m n_expert )
     : GpuPinned mem ( gk_pinned . m kit * . . . m xc ram grain per )
     ? ( gpu_pinned_ok mem ) { ( xc_ram_chunk . m xc mem ) } {
         = . . . m xc ram nmax 0
@@ -5102,7 +5104,8 @@ $ `stdlib/core/slice.nu`
         F → {}
     }
     ( vec_clear [XcFill] . . . m xc ram fill )
-    : i n / + more - grain 1 grain
+    : i n / more grain
+    ? < n 1 { ^ } {}
     : i bytes * grain . . . m xc ram per
     : i keep ( __lm_ram_reserve )
     : ( Vec GpuKit ) kits ( vec_new [GpuKit] )
@@ -5184,7 +5187,8 @@ $ `stdlib/core/slice.nu`
     : ~ i avail ?? ( sys_mem_available ) { T x → x F → low }
     ? >= avail low {
         : i n ( __lm_ram_target m * - . m n_layer . m first_dense . m n_expert per )
-        ? > n . . . m xc ram nmax { = . . . m xc ram nmax n } {}
+        : i g . . . m xc ram grain
+        ? > n . . . m xc ram nmax { = . . . m xc ram nmax * / n g g } {}
         ( __lm_ram_fill m )
         ^
     } {}
@@ -8629,7 +8633,6 @@ $ `stdlib/core/slice.nu`
         // (a growing context grows for the whole prompt now, while the
         // expert cache is about to be read anew anyway — not part way
         // through, where it would be emptied and loaded again)
-        ( __lm_ram_tend m )
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
         = cap ( __lm_lm_cap m count )
         = ld0 . . m xc loads
@@ -8701,7 +8704,10 @@ $ `stdlib/core/slice.nu`
 @ llm_prefill_range Llm h ( Vec i ) ids i first i count i pos0 → v {
     : b fill ( __lm_mtp_filling h )
     : ~ b lm F
-    ( __lm_with h \ inout LlmImpl m → v { = lm ( __lm_lm_on m count ) } )
+    ( __lm_with h \ inout LlmImpl m → v {
+        ( __lm_ram_tend m )
+        = lm ( __lm_lm_on m count )
+    } )
     ? lm {
         ? ( __lm_prefill_lm h ids first count pos0 fill ) { ^ } {}
     } {}
@@ -9015,7 +9021,10 @@ $ `stdlib/core/slice.nu`
 @ llm_prefill Llm h ( Vec i ) ids → v {
     : i n ( vec_len [i] ids )
     : ~ b lm F
-    ( __lm_with h \ inout LlmImpl m → v { = lm ( __lm_lm_on m n ) } )
+    ( __lm_with h \ inout LlmImpl m → v {
+        ( __lm_ram_tend m )
+        = lm ( __lm_lm_on m n )
+    } )
     ? lm {
         ? ( __lm_prefill_lm h ids 0 n 0 ( __lm_mtp_filling h ) ) { ^ } {}
     } {}

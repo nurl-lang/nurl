@@ -77,7 +77,9 @@ resident at a time.
 A model split into several files (`NAME-00001-of-0000N.gguf` …, as
 llama.cpp's gguf-split writes a large one) is named by its first file:
 the others are found beside it, or — fetched from Hugging Face — in the
-cache, and a pull of the first fetches them too.
+cache, and a pull of the first fetches them too. Files that were fetched
+together run together: after `hub pull` of the first, the next start asks
+the hub for the others that go with it.
 
 A bare `org/repo` is **not** a model argument for run/chat/serve: that
 names a whole safetensors checkpoint repository, so nurllama refuses it

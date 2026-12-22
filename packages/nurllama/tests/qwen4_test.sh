@@ -351,6 +351,41 @@ HNOW=$(hfnl run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
 HOFF=$(HF_ENDPOINT="http://127.0.0.1:1" NURLLAMA_HOME="$WORK/store" NURL_MODELS="$WORK/hubc" "$NL" run O/R@main/tiny-F32.gguf "$SHORT" -n 8 --temp 0 2>/dev/null)
 [ -n "$HREF" ] && [ "$HOFF" = "$HREF" ] && ok "a cached hub ref runs without the hub" || bad "a cached hub ref needs the hub"
 for f in tiny-F32 mtp-tiny-Q8_0; do mv "$WORK/$f.was" "$WORK/hf/O/R/$f.gguf"; done
+# … and a split one, as long as its files were fetched together: its first
+# file pulled anew by itself, the next start fetches the others with it
+mkdir -p "$WORK/hf/O/S" "$WORK/gen2"
+if (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$CONV" --no-mtp --outtype f32 --split-max-tensors 60 --outfile "$WORK/hf/O/S/part.gguf") >"$WORK/conv-split.log" 2>&1 \
+        && "$NURL" ../hub/src/main.nu "$WORK/hub" >"$WORK/hub.log" 2>&1; then
+    P1=$(cd "$WORK/hf/O/S" && ls part-00001-of-*.gguf)
+    NP=$(ls "$WORK/hf/O/S" | wc -l)
+    cp "$WORK/hf/O/S/"*.gguf "$WORK/gen2/"
+    # (the repository's next release: every file's weights another's)
+    "$PY" - "$LLAMA_CPP/gguf-py" "$WORK/gen2/"*.gguf <<'PYEOF3' >"$WORK/gen2.log" 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+from gguf import GGUFReader
+for f in sys.argv[2:]:
+    r = GGUFReader(f, 'r+')
+    for t in r.tensors:
+        if t.name.endswith('attn_output.weight') or t.name.endswith('ffn_down_shexp.weight'): t.data[...] = t.data * 1.5
+    r.data.flush()
+PYEOF3
+    G2=$("$NL" logits "$WORK/gen2/$P1" "$SHORT" 2>/dev/null)
+    S1=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
+    [ -n "$S1" ] && [ -n "$G2" ] && [ "$S1" != "$G2" ] || bad "the two releases of the split model do not differ: $(tail -1 "$WORK/gen2.log")"
+    : > "$WORK/hf.log"
+    S2=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
+    [ "$NP" -gt 1 ] && [ -n "$S1" ] && [ "$S2" = "$S1" ] && ! grep -q "/resolve/" "$WORK/hf.log" && ok "a cached split model ($NP files) runs as cached" || { bad "a cached split model was fetched again"; sort "$WORK/hf.log" | uniq -c | head -3; }
+    cp "$WORK/gen2/"*.gguf "$WORK/hf/O/S/"
+    HF_ENDPOINT="http://127.0.0.1:$HFPORT" NURL_MODELS="$WORK/hubc" "$WORK/hub" pull "O/S@main/$P1" >"$WORK/hub-pull.out" 2>&1
+    S3=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
+    [ -n "$G2" ] && [ "$S3" = "$G2" ] && ok "its first file pulled anew brings the others that go with it" || { bad "two releases of a split model were mixed"; tail -2 "$WORK/hub-pull.out"; }
+    : > "$WORK/hf.log"
+    S4=$(hfnl logits "O/S@main/$P1" "$SHORT" 2>/dev/null)
+    [ "$S4" = "$G2" ] && ! grep -q "/resolve/" "$WORK/hf.log" && ok "… and the new set runs from the cache" || bad "the new set was fetched again"
+else
+    bad "no split model to test: $(tail -1 "$WORK/conv-split.log") $(tail -1 "$WORK/hub.log" 2>/dev/null)"
+fi
 NURLLAMA_VERBOSE=1 hfnl spec q5 "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-q5.err" >/dev/null
 grep -q "the MTP block drafts" "$WORK/mtp-q5.err" && ok "the model drafts with the block hub's cache holds" || bad "the cached block is not used"
 kill $HFPID 2>/dev/null; HFPID=""

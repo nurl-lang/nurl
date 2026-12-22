@@ -215,12 +215,52 @@ $ `store.nu`
     ^ @ !Gguf String { F ( string_from `nurllama: the split model's other files were not found` ) }
 }
 
+// Which files make one split model: hub's cache keeps each file by itself,
+// and `hub pull` of the first may bring one the others there do not belong
+// to. The digests of the others are written down under the first one's
+// once they were fetched together (nl_fetch_parts).
+@ __sp_set_path s first → String {
+    : String d ( path_join ( string_data ( nl_store_root ) ) `splits` )
+    ^ ( path_join ( string_data d ) first )
+}
+
+// The name ("sha256-<hex>") of the blob hub's cache holds for `ref`, "" when
+// it holds none.
+@ __sp_blob_of s ref → String {
+    ?? ( hub_path ref ) {
+        T p → { ? ( file_exists ( string_data p ) ) { ^ ( path_basename ( string_data p ) ) } {} }
+        F → {}
+    }
+    ^ ( string_new )
+}
+
+// The others' names, a line each; "" unless the cache holds them all.
+@ __sp_set_of ( Vec String ) rs → String {
+    : ~ String o ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [String] rs ) {
+        : String b ( __sp_blob_of ( string_data ( vec_at [String] rs k ) ) )
+        ? == ( string_len b ) 0 { ^ b } {}
+        ( string_push_str o ( string_data b ) )
+        ( string_push_char o 10 )
+        = k + k 1
+    }
+    ^ o
+}
+
 // The file hub ref `ref` names, when hub's cache holds it — a split model's
-// first file: with all the others. The hub is not asked whether it has
-// another by now.
+// first file: with the others that were fetched with it. The hub is not
+// asked whether it has another by now.
 @ nl_hub_cached s ref → ?String {
     : ( Vec String ) rs ( nl_split_refs ref )
-    ? == ( vec_len [String] ( __sp_hub_parts ref + ( vec_len [String] rs ) 1 ) ) ( vec_len [String] rs ) {} { ^ @ ?String { F } }
+    ? > ( vec_len [String] rs ) 0 {
+        : String set ( __sp_set_of rs )
+        ? == ( string_len set ) 0 { ^ @ ?String { F } } {}
+        ?? ( read_file ( string_data ( __sp_set_path ( string_data ( __sp_blob_of ref ) ) ) ) ) {
+            T was → { ? ( string_eq_raw was ( string_data set ) ) {} { ^ @ ?String { F } } }
+            F _ → { ^ @ ?String { F } }
+        }
+    } {}
     ?? ( hub_path ref ) {
         T p → { ? ( file_exists ( string_data p ) ) { ^ @ ?String { T p } } {} }
         F → {}
@@ -228,9 +268,11 @@ $ `store.nu`
     ^ @ ?String { F }
 }
 
-// Fetch the other files of the split model whose first file is `ref`
-// (each through hub: kept when cached, resumed when partial); `say` is
-// told each before it is fetched. The first failure is the error.
+// Fetch the other files of the split model whose first file is `ref`, just
+// fetched itself (each through hub: kept when it is the repository's
+// present one, resumed when partial), and write down that they belong
+// together; `say` is told each before it is fetched. The first failure is
+// the error.
 @ nl_fetch_parts s ref ( @ v s ) say → !v String {
     : ( Vec String ) rs ( nl_split_refs ref )
     : ~ i k 0
@@ -243,5 +285,12 @@ $ `store.nu`
         }
         = k + k 1
     }
+    : String set ( __sp_set_of rs )
+    ? > ( string_len set ) 0 {
+        // (not written, or half: the next start asks the hub again)
+        : String f ( __sp_set_path ( string_data ( __sp_blob_of ref ) ) )
+        : !v IoErr _d ( dir_create_all ( string_data ( path_join ( string_data ( nl_store_root ) ) `splits` ) ) )
+        : !v IoErr _w ( write_file ( string_data f ) ( string_data set ) )
+    } {}
     ^ @ !v String { T }
 }
