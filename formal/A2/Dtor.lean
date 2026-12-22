@@ -313,7 +313,7 @@ theorem glue_takes_apart {P : Prog} (hP : ProgOK P) {f : Nat} {a b : Ty} (h : Gl
   obtain ⟨fn, a', b', hfn, hab, hps, _, _, _, _, _, _, x, z, s, hbody, hpure⟩ := h
   cases hab
   obtain ⟨Δ, hb, _⟩ := (hP fn (List.mem_of_getElem? hfn)).2.2.2.2.2.2.2.2.2.2.2.2.2
-  rw [hbody] at hb
+  rw [hbody, sigCtxT_nil (Fn.thruOn_nil (by simp [hps]))] at hb
   obtain ⟨E, a1, b1, hy, hty, hdx, hdz⟩ := unpair_typed hb
   have hE : E.ty = .dtor f (.prod a b) := by
     rw [sigCtx_of (show fn.params[0]? = some (.sink, .dtor f (.prod a b)) by rw [hps]; rfl)] at hy

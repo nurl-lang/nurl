@@ -338,7 +338,7 @@ theorem dfn_not_thru : ¬ ThruFn P 0 := by
   | call hf hg _ => simp [P] at hf; subst hf; simp [dfn, Stmt.calls] at hg
 
 theorem dtor_ok : DtorOK P 0 DT :=
-  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru⟩
+  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru, rfl⟩
 
 theorem drop_ok : DropFnOK P 0 T := Or.inl ⟨dtor_ok, by decide⟩
 
@@ -720,7 +720,7 @@ theorem impl_not_thru : ¬ ThruFn P 5 := by
   | call hf hg _ => simp [P] at hf; subst hf; simp [impl, Stmt.calls] at hg
 
 theorem impl_dtorOK : DtorOK P 5 GDT :=
-  ⟨impl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h impl_not_thru⟩
+  ⟨impl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h impl_not_thru, rfl⟩
 
 theorem impl_body : StmtT P ξ (sigCtx impl) [] impl.body
     (setE (kill .replace false 1 (sigCtx impl)) 1 { intE with mode := R0.mode }) := by
@@ -794,7 +794,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
   have hcall : CallT P Kb [] 5 [2] (callRes Kb impl [2]) Kb := by
     refine ⟨impl, rfl, by simp [impl], fun i hi => ?_, fun d hd => ?_,
       CallDtorSafe.of_inp (by simp [impl]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm).symm,
-      fun h => absurd h impl_not_thru⟩
+      fun h => absurd h impl_not_thru, rfl⟩
     · have hi0 : i = 0 := by simp [impl] at hi; omega
       subst hi0
       refine ⟨EW, by simp [hb2], by rw [hEW], ?_, fun h => ?_, fun h => ?_⟩
@@ -1382,7 +1382,7 @@ theorem implS_not_thru : ¬ ThruFn P 10 := by
   | call hf hg _ => simp [P] at hf; subst hf; simp [implS, Stmt.calls] at hg
 
 theorem implS_dtorOK : DtorOK P 10 GSD :=
-  ⟨implS, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h implS_not_thru⟩
+  ⟨implS, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h implS_not_thru, rfl⟩
 
 theorem implS_body : StmtT P ξ (sigCtx implS) [] implS.body
     (setE (kill .replace false 1 (sigCtx implS)) 1 { intE with mode := R0.mode }) := by
@@ -1483,7 +1483,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
   have hcall : CallT P Kb [] 10 [2] (callRes Kb implS [2]) Kb := by
     refine ⟨implS, rfl, by simp [implS], fun i hi => ?_, fun d hd => ?_,
       CallDtorSafe.of_inp (by simp [implS]) hnm, rfl, (callPost_dtor (t := GSD) rfl hnm).symm,
-      fun h => absurd h implS_not_thru⟩
+      fun h => absurd h implS_not_thru, rfl⟩
     · have hi0 : i = 0 := by simp [implS] at hi; omega
       subst hi0
       refine ⟨EW, by simp [hb2], by rw [hEW], ?_, fun h => ?_, fun h => ?_⟩
@@ -1735,7 +1735,7 @@ theorem main2_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main2 Δ := by
     simp [callRes, mk, resMode, Ecr, heldOfArgs, ownHeld, argNames, argMem, coarseMem, compAll]
   have hc : CallT P (fun _ => none) [] 1 [] Ecr (fun _ => none) := by
     refine ⟨mk, rfl, rfl, fun i hi => by simp [mk] at hi, ?_, CallDtorSafe.of_none (fun _ _ h => by cases h) _ _,
-      hres.symm, hpost.symm, fun _ => by simp [callR]⟩
+      hres.symm, hpost.symm, fun _ => by simp [callR], rfl⟩
     intro d hd; simp [mutNames, argNames] at hd
   let K : Ctx := A2.setE (fun _ => none) 0 Ecr
   have hK : NoRootb K := noRootb_empty.setE (by simp [Ecr])

@@ -3719,14 +3719,18 @@ def ThruLive (Er : Entry) : Prop := Er.live = true ∨ Er.mode = .region
     one. (AGORA-1037: exactly `.dropIn`: a region is reached in the four
     memory ways, so never inside one element by index, `.dropInAt`.) -/
 def ThruCanDo (Er : Entry) (e : Eff) : Prop :=
-  canDo Er.mode e ∨ (Er.mode = .region ∧ e = .dropIn)
+  canDo Er.mode e ∨ (Er.mode = .region ∧ e = .dropIn) ∨
+    -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md) the region of a lent parameter
+    -- the callee changes through (`Fn.thru`): of the parameter's own type,
+    -- which is owning, where an ordinary region is `regionE`, of `.int`
+    (Er.mode = .region ∧ Er.ty.owning = true ∧ e.le .drop)
 
 theorem ThruLive.live {Er : Entry} (h : ThruLive Er) (hnr : Er.mode ≠ .region) : Er.live = true :=
   h.resolve_right hnr
 
 theorem ThruCanDo.toCanDo {Er : Entry} {e : Eff} (h : ThruCanDo Er e) (hnr : Er.mode ≠ .region) :
     canDo Er.mode e :=
-  h.resolve_right fun ⟨hr, _⟩ => hnr hr
+  h.resolve_right fun h' => h'.elim (fun ⟨hr, _⟩ => hnr hr) (fun ⟨hr, _⟩ => hnr hr)
 
 theorem ThruCanDo.of_canDo {Er : Entry} {e : Eff} (h : canDo Er.mode e) : ThruCanDo Er e := Or.inl h
 
@@ -4250,7 +4254,10 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
     -- (AGORA-937, route U: or it passes views of real memory, changed only
     -- inside its elements, `CallThruOK`)
     (ThruFn P f → (∀ r ∈ callR Γ args, ∃ E, Γ r = some E ∧ E.mode = .region) ∨
-      CallThruOK P Γ F fn args)
+      CallThruOK P Γ F fn args) ∧
+    -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 2): no call hands a `thru`
+    -- parameter an argument yet
+    fn.thruOn = []
 
 /-- AGORA-937: a call whose arguments hold no views meets `CallT`'s `ThruFn`
     premise, as before regions. -/
@@ -4582,6 +4589,30 @@ def sigCtx (fn : Fn) : Ctx := fun v =>
   else if v = fn.params.length then some ⟨fn.resTy, resMode fn, false, [], [], false, false, false, false⟩
   else if isRegionIdx fn v then some regionE
   else none
+
+/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): what a function's `thru` list
+    may name: lent parameters of owning types that hold no views. -/
+def thruOK (fn : Fn) : Prop :=
+  ∀ p ∈ fn.thru, ∃ t, fn.params[p]? = some (.inp, t) ∧ t.owning = true ∧ t.holdsView = false
+
+/-- AGORA-1316: the callee's view of its parameters, with each `thru`
+    parameter a live borrow of its region by its handle, and that region an
+    entry of the parameter's own type (an ordinary region is `regionE`, of
+    `.int`). Without `thru` parameters, `sigCtx`. -/
+def sigCtxT (fn : Fn) : Ctx :=
+  if fn.thruOn = [] then sigCtx fn else fun v =>
+  if h : v < fn.params.length then
+    (if fn.thruOn.contains v then
+      some ⟨fn.params[v].2, .bor, true, [⟨fn.nvars + v, .self⟩], [], false, false, false, false⟩
+    else sigCtx fn v)
+  else if h' : fn.nvars ≤ v ∧ v - fn.nvars < fn.params.length then
+    (if fn.thruOn.contains (v - fn.nvars) then
+      some ⟨(fn.params[v - fn.nvars]'h'.2).2, .region, false, [], [], false, false, false, false⟩
+    else sigCtx fn v)
+  else sigCtx fn v
+
+theorem sigCtxT_nil {fn : Fn} (h : fn.thruOn = []) : sigCtxT fn = sigCtx fn := by
+  unfold sigCtxT; simp [h]
 
 /-- AGORA-1174: the index of the ghost view of a kept parameter `j`: above
     every body variable (`fn.nvars`) and every parameter's region. -/

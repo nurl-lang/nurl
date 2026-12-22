@@ -351,7 +351,8 @@ theorem pkg_code_recv {P : Prog} {m : Mem} (hcd : MemCodes P m) {c : Var} {o : B
       (sig.recvMode ≠ .inp → cs = []) ∧
       fn.resTy = sig.resTy ∧ fn.resOwn = sig.resOwn ∧ fn.lends ⊆ sig.lends ∧
       fn.rholds ⊆ sig.rholds ∧ fn.outHolds ⊆ sig.outHolds ∧
-      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) := by
+      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) ∧
+      fn.thruOn = [] := by
   obtain ⟨hlen, himpl⟩ := hcd.1 c o _ fs te ms env cs hslot (Sub.refl _)
   have hjl : j < fs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hj).1
   have hfs : fs[j]? = some fs[j] := List.getElem?_eq_getElem hjl
@@ -370,7 +371,8 @@ theorem pkg_code {P : Prog} {m : Mem} (hcd : MemCodes P m) {c : Var} {o : Bool} 
       fn.params = (.inp, te) :: sig.params.tail ++ cs.map (·.2) ∧
       fn.resTy = sig.resTy ∧ fn.resOwn = sig.resOwn ∧ fn.lends ⊆ sig.lends ∧
       fn.rholds ⊆ sig.rholds ∧ fn.outHolds ⊆ sig.outHolds ∧
-      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) := by
+      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) ∧
+      fn.thruOn = [] := by
   obtain ⟨f, fn, hfs, hf, hps, _, h⟩ := pkg_code_recv hcd hslot hj hσ
   rw [Fn.recvMode_of_head hhd (by simp)] at hps
   exact ⟨f, fn, hfs, hf, hps, h⟩
@@ -879,13 +881,13 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
     -- `CallThruOK` is not the call's premise)
     (hrecv : ∃ a ∈ args, ∃ ms q, (argE Γ a).ty.undtor = .fn ms q) :
     CallT P (cleanC Γ) F f args (callRes (cleanC Γ) fn args) (callPost (cleanC Γ) fn args) := by
-  obtain ⟨fn', hf', hlen, hargs, hnf, hds, _, _, hg⟩ := hc
+  obtain ⟨fn', hf', hlen, hargs, hnf, hds, _, _, hg, hton⟩ := hc
   rw [hf] at hf'; cases hf'
   refine ⟨fn, hf, hlen, fun i hi => ?_, fun d hd => ?_, hds.clean, rfl, rfl,
     fun ht => (hg ht).imp callR_clean_regions
       (fun hc => absurd hc fun hc => by
         obtain ⟨a, ha, ms, q, h⟩ := hrecv
-        exact hc.2.1 a ha ms q h)⟩
+        exact hc.2.1 a ha ms q h), hton⟩
   rotate_left
   · simp only [argE_clean, clean_mode, clean_ty]
     obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh, hpinR⟩ := hnf d (mutNames_clean Γ args hd)
@@ -2237,7 +2239,7 @@ theorem CallT.thru {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List V
     {Γ' : Ctx} (h : CallT P Γ F f args E Γ') (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region)
     {fn : Fn} (hf : P[f]? = some fn) :
     ThruFn P f → callR Γ args = [] ∨ CallThruOK P Γ F fn args := by
-  obtain ⟨fn', hf', _, _, _, _, _, _, h⟩ := h
+  obtain ⟨fn', hf', _, _, _, _, _, _, h, _⟩ := h
   rw [hf] at hf'; cases hf'
   exact fun ht => (h ht).imp_left (callR_nil_of_regions hnr)
 
@@ -2294,7 +2296,8 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     (hslot : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩)
     {f : Nat} {fn : Fn} (hf : P[f]? = some fn)
     (hps : fn.params = (.inp, te) :: sig.params.tail ++ cs.map (·.2))
-    (hthr : ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) :
+    (hthr : ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp)
+    (hton : fn.thruOn = []) :
     MInv (envMem m env) (setE Γ m.nv (envE c Ec te cs)) ∧
     (∀ d ∈ (envE c Ec te cs).vdeps, d.kind.bound = .none →
       d.root ∈ heldN (setE Γ m.nv (envE c Ec te cs)) fn.params (m.nv :: zs ++ cs.map (·.1)) m.nv x) ∧
@@ -2599,7 +2602,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
       (((CallT.thru hcT0 hi.noRegion hσ (hthr ht).1)).resolve_right
         -- (route U's `CallThruOK` takes no closure argument, and the receiver is one)
         (fun hc => hc.2.1 c List.mem_cons_self _ _ (by rw [hae]; exact htc)))
-  refine ⟨hie, hZ, fn, hf, ?_, fun i hil => ?_, ?_, ?_, rfl, rfl, fun ht => Or.inl (callR_regions_of_nil (hthru ht))⟩
+  refine ⟨hie, hZ, fn, hf, ?_, fun i hil => ?_, ?_, ?_, rfl, rfl, fun ht => Or.inl (callR_regions_of_nil (hthru ht)), hton⟩
   · simp [hplen]; omega
   rotate_left
   · -- what the opened call's closures may change is changed by it
@@ -3002,11 +3005,11 @@ theorem cloProgress {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x 
     ∃ s, Step P m (.callc x c j σ zs k) s := by
   have hlc := callT_recv_live hcT hc
   obtain ⟨o, fs, te, env, cs, hslot⟩ := pkg_slot hi.toMInv hc hlc htc
-  obtain ⟨f, fn, hfs, hf, hps, _, _, _, _, _, hnt⟩ := pkg_code hcd hslot hj hσ hhd
+  obtain ⟨f, fn, hfs, hf, hps, _, _, _, _, _, hnt, hton⟩ := pkg_code hcd hslot hj hσ hhd
   have hnint : Ec.ty ≠ .int := fun h => by rw [h] at htc; cases htc
   have hcc : cleanC Γ c = some Ec := by rw [cleanC_of hc, clean_id (Or.inl hnint) hlc]
   obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩) hnz
-    hi.clean cleanC_clean hslot hf hps hnt
+    hi.clean cleanC_clean hslot hf hps hnt hton
   have hxlt : x < m.nv := hi.nvS x (by simp [Stmt.vars])
   have hxe : x ≠ m.nv := fun e => by have := vlt hxlt; have := veq e; omega
   have hx' : setE (cleanC Γ) m.nv (envE c Ec te cs) x = none := by
@@ -3029,7 +3032,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     obtain ⟨_, _, _, _, _, hslot'⟩ := pkg_slot hi.toMInv hc (callT_recv_live hcT hc) htc
     rw [hslot] at hslot'; cases hslot'
     -- the code, implementing the method's interface
-    obtain ⟨f', fn', hfs', hf', hps0, hty, hown, hl, hr, ho, hnt⟩ := pkg_code hcd hslot hj hσ hhd
+    obtain ⟨f', fn', hfs', hf', hps0, hty, hown, hl, hr, ho, hnt, hton⟩ := pkg_code hcd hslot hj hσ hhd
     rw [hfs] at hfs'; cases hfs'; rw [hf] at hf'; cases hf'
     obtain ⟨rest, hsp⟩ : ∃ rest, sig.params = (.inp, Ec.ty) :: rest := by
       cases h : sig.params with
@@ -3078,7 +3081,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hcc : cleanC Γ c = some Ec := by rw [cleanC_of hc, clean_id (Or.inl hnint) hlc]
     have hxc : cleanC Γ x = none := cleanC_none.mpr hx
     obtain ⟨hie, hZ, hcT'⟩ := open_pkg hP hxc hcc htc hσ hhd (hcT.clean hσ ⟨c, List.mem_cons_self, ms, q, by unfold argE; rw [hc]; exact htc⟩) hnzs hic
-      cleanC_clean hslot hf hps0 hnt
+      cleanC_clean hslot hf hps0 hnt hton
     let Ee := envE c Ec te cs
     let Γe := setE (cleanC Γ) m.nv Ee
     -- what the typing lends: what the run-time form holds still, but what

@@ -698,9 +698,12 @@ theorem killE_rootb {Γ : Ctx} {F : List Var}
   rw [this]; rfl
 
 /-- AGORA-937: what a kill of `x` asks to spare a borrowed parameter's
-    views of a region: `x` is no region, or the effect ends no view. -/
+    hold on a region (its handle, `regionP`): `x` is no region, or the
+    effect ends no handle. (AGORA-1316: a `thru` parameter's region is
+    changed up to `.drop`, which ends the views of its buffer and keeps the
+    handles, `A2/THRU_PARAM_DESIGN.md`.) -/
 def RegionSpared (Γ : Ctx) (e : Eff) (hv : Bool) (x : Var) : Prop :=
-  (∃ Ex, Γ x = some Ex ∧ Ex.mode = .region) → e.kills hv .view = false
+  (∃ Ex, Γ x = some Ex ∧ Ex.mode = .region) → e.kills hv .self = false
 
 /-- An effect that spares a view spares the handle too (AGORA-937: a lent
     parameter holds its region by its handle, `regionP`). -/
@@ -746,7 +749,7 @@ theorem killE_rootbRH {Γ : Ctx} {F : List Var}
     by_cases hb : dep.kind.bound = .none
     · rcases hanch v E hE hrb dep hd hb with h | ⟨hk, Er, hEr, hreg⟩ | ha
       · exact absurd (hr ▸ h) hxF
-      · rw [hk]; exact Eff.kills_self_of_view (hxr ⟨Er, hr ▸ hEr, hreg⟩)
+      · rw [hk]; exact hxr ⟨Er, hr ▸ hEr, hreg⟩
       · exact hxh v E hE hrb dep hd hr ha
     · cases hk : e.kills hv dep.kind
       · rfl
@@ -762,7 +765,7 @@ theorem HeldSpared.of_anchR {Γ : Ctx} {F : List Var} (hanch : RootbAnchR Γ F) 
   have hb : d.kind.bound = .none := by rcases ha.2.2.2 with h' | h' <;> rw [h'] <;> rfl
   rcases hanch p E hp hm d hd hb with h | ⟨hk, Er, hEr, hreg⟩
   · exact absurd (hr ▸ h) hxF
-  · rw [hk]; exact Eff.kills_self_of_view (hxr ⟨Er, hr ▸ hEr, hreg⟩)
+  · rw [hk]; exact hxr ⟨Er, hr ▸ hEr, hreg⟩
 
 theorem killE_rootbR {Γ : Ctx} {F : List Var}
     (hanch : RootbAnchR Γ F)

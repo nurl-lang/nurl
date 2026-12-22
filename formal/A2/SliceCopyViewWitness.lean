@@ -86,7 +86,7 @@ theorem dupFn_not_thru : ¬ ThruFn P 0 := by
 /-- **The copy is a call A2 types**: of the temporary `t`, which holds views
     of `a`, with nothing frozen. -/
 theorem copy_call : CallT P Kt [] 0 [1] Eb (callPost Kt dupFn [1]) := by
-  refine ⟨dupFn, rfl, rfl, ?_, ?_, ?_, rfl, rfl, fun h => absurd h dupFn_not_thru⟩
+  refine ⟨dupFn, rfl, rfl, ?_, ?_, ?_, rfl, rfl, fun h => absurd h dupFn_not_thru, rfl⟩
   · intro i hi
     obtain rfl : i = 0 := by simp [dupFn] at hi; omega
     refine ⟨Et, rfl, rfl, rfl, fun h => by simp [dupFn, PMode.moves] at h, fun h => ?_⟩
