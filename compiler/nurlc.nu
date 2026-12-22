@@ -65915,7 +65915,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // while generic instances are still being collected: a result of
     // `!( Pooled A E ) E` guarded here was the program's only drop of a
     // Pooled, and its `Pooled_drop` instance was never written.)
-    ( __libh_walk lt g_root_syms )
+    ( __libh_walk lt F g_root_syms )
     ( __handle_drop_ensure vt )
     ? ( __is_handle_ty vt ) { ^ ( __hjdrop_fn vt ) } {}
     : s impl_mangle ( nurl_sym_get2 g_impl_name_syms `drop##` vt )
@@ -66105,7 +66105,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     : i gn ? != 0 ( nurl_str_len gfc ) ( nurl_str_to_int gfc ) 0
     : ~ i gi 0
     ~ < gi gn {
-        ( __libh_walk ( nurl_sym_get g_root_syms ( nurl_str_cat3 gm `__idx_` ( nurl_str_cat ( nurl_str_int gi ) `__type` ) ) ) g_root_syms )
+        ( __libh_walk ( nurl_sym_get g_root_syms ( nurl_str_cat3 gm `__idx_` ( nurl_str_cat ( nurl_str_int gi ) `__type` ) ) ) F g_root_syms )
         = gi + gi 1
     }
     // (…or an enum's payloads.)
@@ -66118,7 +66118,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : i gpn ? != 0 ( nurl_str_len gpc ) ( nurl_str_to_int gpc ) 0
         : ~ i gpi 0
         ~ < gpi gpn {
-            ( __libh_walk ( nurl_sym_get g_root_syms ( nurl_str_cat3 gvn `__payload__` ( nurl_str_int gpi ) ) ) g_root_syms )
+            ( __libh_walk ( nurl_sym_get g_root_syms ( nurl_str_cat3 gvn `__payload__` ( nurl_str_int gpi ) ) ) F g_root_syms )
             = gpi + gpi 1
         }
     }
@@ -118196,27 +118196,28 @@ unsafe @ __hmemo_close s key i mark b r → v {
 }
 
 // Every library handle a type reaches (through Vec elements, fields,
-// payloads, option parts) gets its drop — and, when it copies, its copy —
-// instantiated now, while generic instances are still being collected:
-// the drop graphs that call them are written after the last one is.
-@ __libh_walk s ty i syms → v {
+// payloads, option parts) gets its drop — and, where a value of the type is
+// copied (`copied`), its copy — instantiated now, while generic instances
+// are still being collected: the drop and copy graphs that call them are
+// written after the last one is.
+@ __libh_walk s ty b copied i syms → v {
     : i n ( nurl_str_len ty )
     ? | < n 2 == ( nurl_str_get ty - n 1 ) 42 { ^ v } {}
-    : s key ( nurl_str_cat `libhw##` ty )
+    : s key ( nurl_str_cat ? copied `libhwc##` `libhw##` ty )
     ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ v } {}
     ( nurl_sym_def g_impl_name_syms key `1` )
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
-        ( __libh_walk ( __wrap_part ty 0 ) syms )
-        ( __libh_walk ( __wrap_part ty 1 ) syms )
+        ( __libh_walk ( __wrap_part ty 0 ) copied syms )
+        ( __libh_walk ( __wrap_part ty 1 ) copied syms )
         ^ v
     } {}
     ? != ( nurl_str_get ty 0 ) 37 { ^ v } {}
     ? ( __is_libh ty ) {
         ( __libh_defer ty `drop` )
-        ? ( __libh_clone_ok ty syms ) { ( __libh_defer ty ( __libh_copy_op ty ) ) } {}
+        ? & copied ( __libh_clone_ok ty syms ) { ( __libh_defer ty ( __libh_copy_op ty ) ) } {}
         ^ v
     } {}
-    ? != 0 ( __vec_sp ty ) { ( __libh_walk ( __vec_elem_llvm ty ) syms ) ^ v } {}
+    ? != 0 ( __vec_sp ty ) { ( __libh_walk ( __vec_elem_llvm ty ) copied syms ) ^ v } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
@@ -118227,7 +118228,7 @@ unsafe @ __hmemo_close s key i mark b r → v {
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
             : ~ i pi 0
             ~ < pi pc {
-                ( __libh_walk ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) ) syms )
+                ( __libh_walk ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) ) copied syms )
                 = pi + pi 1
             }
         }
@@ -118236,7 +118237,7 @@ unsafe @ __hmemo_close s key i mark b r → v {
     : i fc ( nurl_str_to_int ( nurl_sym_get2 syms sname `__field_count` ) )
     : ~ i fi 0
     ~ < fi fc {
-        ( __libh_walk ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) syms )
+        ( __libh_walk ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) copied syms )
         = fi + fi 1
     }
 }
@@ -118878,7 +118879,7 @@ unsafe @ __holds_user_drop s ty i depth → b {
         ^ v
     } {}
     ? ! ( __is_handle_ty ty ) { ^ v } {}
-    ( __libh_walk ty g_root_syms )
+    ( __libh_walk ty F g_root_syms )
     : s key ( nurl_str_cat `drop##` ty )
     ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ v } {}
     ( nurl_sym_def g_impl_name_syms key ( __drop_mangle ty ) )
@@ -119870,7 +119871,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
 @ queue_drop_for_type s ty → v {
     : s key ( nurl_str_cat `dropqueued##` ty )
     ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ v } {}
-    ( __libh_walk ty g_root_syms )
+    ( __libh_walk ty F g_root_syms )
     ( nurl_sym_def g_impl_name_syms key `1` )
     ( __park_append g_impl_name_syms `__pending_drop_types__` ( __park_ty ty ) )
 }
@@ -127408,7 +127409,7 @@ unsafe @ __jpb_note i cg s up → v {
     ? | == 0 ( nurl_str_len ty ) == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ v } {}
     : s key ( nurl_str_cat `clonereq##` ty )
     ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ v } {}
-    ( __libh_walk ty g_root_syms )
+    ( __libh_walk ty T g_root_syms )
     ( nurl_sym_def g_impl_name_syms key `1` )
     ( __park_append g_impl_name_syms `__pending_clones__` ( __park_ty ty ) )
 }
