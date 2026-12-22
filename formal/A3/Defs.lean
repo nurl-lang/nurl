@@ -440,7 +440,7 @@ theorem dup_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : Va
   · intro d hd; rw [hmut] at hd; cases hd
   · simp [callRes, hle, hrh, hheld, hrt, ownHeld]
   · funext v
-    simp [callPost, hmut, killNames, hps, callPostAux]
+    simp [callPost, hmut, killNames, hps, callPostAux, hton]
   · refine ⟨fun _ => ?_, ThruCallOK.nil hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, hh]
     split <;> simp [memDeps, roots]
@@ -1198,7 +1198,7 @@ theorem lock_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : V
   · intro d hd; rw [hmut] at hd; cases hd
   · simp [callRes, outE, hle, hrh, hheld, ownHeld]
   · funext v
-    simp [callPost, hmut, killNames, hps, callPostAux]
+    simp [callPost, hmut, killNames, hps, callPostAux, hton]
   · refine ⟨fun _ => ?_, ThruCallOK.nil hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, hh]
     split <;> simp [memDeps, roots]
@@ -1586,8 +1586,8 @@ theorem _root_.A2.callT_recv {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {si
 
 /-- An `inp`-only call kills nothing. -/
 theorem _root_.A2.callPost_recv {Γ : Ctx} {sig : Fn} {c : Var} {t : Ty} (hps : sig.params = [(.inp, t)])
-    (hmut : mutNames Γ [c] = []) : callPost Γ sig [c] = Γ := by
-  simp [callPost, hps, callPostAux, hmut, killNames]
+    (hmut : mutNames Γ [c] = []) (hton : sig.thruOn = []) : callPost Γ sig [c] = Γ := by
+  simp [callPost, hps, callPostAux, hmut, killNames, hton]
 
 /-- **The call through a closure an `Arc` lends** (h342's fix: a handler kept
     in an `Arc`, run by every worker), typed by A2's `callc`, unchanged: the
@@ -1609,7 +1609,7 @@ theorem _root_.A2.StmtT.callc_recv {P : Prog} {Γ Δ : Ctx} {F : List Var} {x c 
       simp only [nameDeps, argE, hc, Option.getD_some, List.filter_eq_nil_iff]
       intro d hd; simp [hn d hd]
     simp [mutNames, argNames, this]
-  have hpost := callPost_recv (Γ := Γ) (c := c) hps hmut
+  have hpost := callPost_recv (Γ := Γ) (c := c) hps hmut hton
   rw [hpost] at hcT
   exact StmtT.callc hks hx hxF hc (by rw [hty]; rfl) hj hσ (by rw [hps, hty]; rfl) hout hcT (fun _ h => by cases h) hk hend
     hdk

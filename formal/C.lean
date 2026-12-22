@@ -28,6 +28,7 @@ public import C.ElabWitness
 public import C.Complete
 public import C.Complete3
 public import C.CompleteWitness
+public import C.ThruWitness
 public import C.Caps
 public import C.CapsWitness
 public import C.ResultWitness

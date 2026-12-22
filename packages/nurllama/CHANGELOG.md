@@ -2,6 +2,106 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.45.4] — 2026-12-22
+
+### Changed
+
+- **A growing context no longer empties the expert cache** (AGORA-1462).
+  Under `--ctx max` each doubling gave the whole cache back to the device
+  and read it anew: 18 GB and 8–9 s for a model whose experts do not all
+  fit. The cache now lends the slots the new buffers need, from one end, and
+  keeps the others with what they hold.
+- **A long prompt goes through the layers in one pass.** Its chunks'
+  residuals took memory beside the cache, less of it prompt after prompt, so
+  that a 16k prompt was cut in two and loaded 9–14 thousand experts where one
+  pass loads 4200. They now borrow slots from the cache's other end, for as
+  long as the prompt runs.
+- **What a prompt leaves on the device is what the reply uses.** A layer that
+  has run keeps its most used experts in its share of the slots, and a slot
+  whose expert RAM has a copy of is taken before one that must be copied out
+  first. What the next layer will want copied out goes beside the running
+  one's kernels, into places nobody needs.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090 with 31 GB of RAM, `--ctx max`, q4 KV
+cache, no drafts, over HTTP, real text, 256 tokens, the texts identical.
+Median [min … max] of twelve (2k), eight (follow-up), two (four at once) and,
+at 16k and up, three runs of 0.45.3 and six of 0.45.4:
+
+| prompt | | 0.45.3 | 0.45.4 |
+|---|---|---|---|
+| 2k | time to first token, s | 2.12 [2.03 … 10.79] | 1.96 [1.92 … 2.50] |
+| | decode, tok/s | 71.4 [64.1 … 75.3] | 82.6 [76.6 … 87.2] |
+| | inter-token p99, ms | 29.9 [24.3 … 45.0] | 23.4 [18.5 … 36.0] |
+| 16k | time to first token, s | 17.45 [8.63 … 17.70] | 7.82 [7.35 … 8.12] |
+|  | decode, tok/s | 73.1 [69.2 … 73.5] | 79.0 [76.0 … 80.7] |
+|  | inter-token p99, ms | 29.0 [25.8 … 33.4] | 25.4 [19.8 … 38.9] |
+|  | read from disk, MB | 18266 [515 … 18849] | 667 [415 … 852] |
+| 64k | time to first token, s | 38.2 [34.3 … 41.7] | 27.3 [25.0 … 29.9] |
+|  | decode, tok/s | 72.5 [68.6 … 75.2] | 76.4 [73.9 … 80.2] |
+|  | inter-token p99, ms | 26.5 [24.1 … 33.4] | 23.9 [18.7 … 29.1] |
+|  | read from disk, MB | 1684 [1293 … 18941] | 1752 [1302 … 2708] |
+| 128k | time to first token, s | 70.0 [69.0 … 84.9] | 52.9 [50.8 … 54.7] |
+|  | decode, tok/s | 67.2 [66.3 … 68.0] | 69.7 [68.5 … 70.0] |
+|  | inter-token p99, ms | 30.3 [29.6 … 43.2] | 31.4 [26.1 … 37.0] |
+|  | read from disk, MB | 2258 [1583 … 17859] | 3514 [1872 … 5363] |
+| follow-up of a chat, long | time to first token, s | 1.39 [1.35 … 1.47] | 1.35 [1.28 … 1.43] |
+| | decode, tok/s | 68.9 [62.6 … 73.5] | 83.5 [77.3 … 85.8] |
+| four 2k prompts at once | tok/s in all | 36.5 [35.8 … 37.2] | 39.7 [39.6 … 39.9] |
+
+Decode at 64k is 93 % of decode at 2k, at 80k 88 %.
+
+Worse:
+
+- The first reply after the context jumps (a 72k prompt after 2k ones)
+  decodes at 33–60 tok/s where 0.45.3 did 65: some experts the prompt's
+  store pushed out come from the disk again in its first 60 tokens. Prompt
+  and reply together take 37 s instead of 49, since 0.45.3 read 20 GB from
+  the disk before the first token.
+- A warm 128k prompt reads about 1 GB more from the disk in the median (why
+  is not known); it is 17 s faster all the same.
+
+## [0.45.3] — 2026-12-22
+
+Requires gguf 0.7.4, and NURL 0.106.0 for the disk's part of it.
+
+### Changed
+
+- **The PLE rows of a Qwen4 prompt no longer hold it up** (AGORA-1467). A
+  position reads 16 rows of 136 bytes anywhere in a 21 GB table that stays
+  in the file. They were dequantised one by one on the thread that launches
+  the kernels, 14 ms a chunk of 512 positions, and each brought 64 KiB from
+  the disk. Now a thread of its own hashes, asks for and gathers a prompt's
+  rows ahead of it (at most 256 MiB of them), they go up as the file has
+  them, and the device dequantises them; a row asks for the page it is in
+  (two, when it crosses into the next) and nothing around it.
+
+### Fixed
+
+- A Qwen4 file whose PLE table is of a type nurllama cannot decode is refused
+  as it loads. Its rows were read as zeros, and the replies were wrong.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts, over
+HTTP, real text, 256 tokens; median of three [min … max], the texts
+identical. The first 64k and 128k prompt each follow a growth of the
+context, which empties the expert cache: theirs is the most of the disk
+column.
+
+| prompt | | 0.45.2 | 0.45.3 |
+|---|---|---|---|
+| 2k | time to first token, s | 2.45 [2.41 … 3.00] | 2.13 [2.11 … 2.71] |
+| | decode, tok/s | 71.2 [63.9 … 74.4] | 72.9 [64.7 … 75.5] |
+| | read from disk, MB | 831 [794 … 1699] | 515 [449 … 1364] |
+| 64k | time to first token, s | 45.4 [43.9 … 49.4] | 38.2 [34.3 … 41.7] |
+| | decode, tok/s | 69.1 [67.6 … 75.5] | 72.5 [68.6 … 75.2] |
+| | read from disk, MB | 8648 [8041 … 27205] | 1684 [1293 … 18941] |
+| 128k | time to first token, s | 91.4 [84.2 … 104.7] | 70.1 [69.0 … 84.9] |
+| | decode, tok/s | 65.2 [63.4 … 67.2] | 67.2 [66.3 … 68.0] |
+| | read from disk, MB | 22424 [18586 … 34569] | 2258 [1583 … 17859] |
+
 ## [0.45.2] — 2026-12-22
 
 ### Changed

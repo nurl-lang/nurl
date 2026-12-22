@@ -62,7 +62,7 @@ theorem thru_region : ThruOKR K [] (.push 4) Ee.ty Ee.path := by
     unfold K at hE
     repeat' split at hE
     all_goals (cases hE <;> simp_all [Evv, Ee, intE, regionE])
-  · exact ⟨by rw [eff_dropIn]; exact HeldOK.of_kills _ rfl rfl, by own_free⟩
+  · exact ⟨by rw [eff_dropIn]; exact HeldOK.of_kills _ rfl rfl, by own_free, fun _ h => absurd rfl h⟩
 
 /-- **`( vec_push e 7 )` is typed**, through the region. -/
 theorem push_typed {P : Prog} {ξ : Exits} :
@@ -76,7 +76,7 @@ theorem push_typed {P : Prog} {ξ : Exits} :
 /-- **... and the lent parameter `vv` stays as it was**: the change ends no
     view of the region. -/
 theorem push_keeps_vv : A2.setE (A2.killThru (.push 4) Ee.ty Ee.path K) 3 Ee 0 = some Evv := by
-  simp [A2.setE, upd, A2.killThru, A2.killNames, thruDeps, memDeps, Ee, Kind.isName, argE, K, regionE,
+  simp [A2.setE, upd, A2.killThru, A2.killNames, thruDeps, thruEff, memDeps, Ee, Kind.isName, argE, K, regionE,
     Kind.bound, A2.kill, killE, hits, Evv, Entry.vdeps, Mode.ownSlot, Eff.kills, Entry.rvec, Ty.isVec,
     Edit.effAt, Edit.inEff, vvi]
 

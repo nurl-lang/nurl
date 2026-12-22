@@ -698,12 +698,13 @@ theorem killE_rootb {Γ : Ctx} {F : List Var}
   rw [this]; rfl
 
 /-- AGORA-937: what a kill of `x` asks to spare a borrowed parameter's
-    hold on a region (its handle, `regionP`): `x` is no region, or the
-    effect ends no handle. (AGORA-1316: a `thru` parameter's region is
-    changed up to `.drop`, which ends the views of its buffer and keeps the
-    handles, `A2/THRU_PARAM_DESIGN.md`.) -/
+    hold on a region (its handle, `regionP`): `x` is no such region
+    (`regionE`, of `.int`), or the effect ends no handle. (AGORA-1316: a
+    `thru` parameter's region is of the parameter's own owning type, and no
+    borrowed parameter holds it: a change through it ends every dependency
+    on it, `thruEff`, `A2/THRU_PARAM_DESIGN.md`.) -/
 def RegionSpared (Γ : Ctx) (e : Eff) (hv : Bool) (x : Var) : Prop :=
-  (∃ Ex, Γ x = some Ex ∧ Ex.mode = .region) → e.kills hv .self = false
+  (∃ Ex, Γ x = some Ex ∧ Ex.mode = .region ∧ Ex.ty = .int) → e.kills hv .self = false
 
 /-- An effect that spares a view spares the handle too (AGORA-937: a lent
     parameter holds its region by its handle, `regionP`). -/
@@ -712,15 +713,15 @@ theorem Eff.kills_self_of_view {e : Eff} {hv : Bool} (h : e.kills hv .view = fal
   cases e <;> cases hv <;> simp_all [Eff.kills]
 
 theorem RegionSpared.of_ne {Γ : Ctx} {x : Var} {Ex : Entry} (hx : Γ x = some Ex) (hm : Ex.mode ≠ .region)
-    (e : Eff) (hv : Bool) : RegionSpared Γ e hv x := fun ⟨E, h, hr⟩ => by
+    (e : Eff) (hv : Bool) : RegionSpared Γ e hv x := fun ⟨E, h, hr, _⟩ => by
   rw [hx] at h; cases h; exact absurd hr hm
 
 /-- A kill keeps every binding's mode, so what is a region stays one. -/
 theorem RegionSpared.of_kill {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : RegionSpared Γ e hv x)
-    (e' : Eff) (hv' : Bool) (y : Var) : RegionSpared (A2.kill e' hv' y Γ) e hv x := fun ⟨Ex, hx, hr⟩ => by
+    (e' : Eff) (hv' : Bool) (y : Var) : RegionSpared (A2.kill e' hv' y Γ) e hv x := fun ⟨Ex, hx, hr, ht⟩ => by
   simp only [A2.kill] at hx
   obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hx
-  exact h ⟨E0, h0, by rwa [killE_mode] at hr⟩
+  exact h ⟨E0, h0, by rwa [killE_mode] at hr, by rwa [killE_ty] at ht⟩
 
 theorem RegionSpared.of_killNames {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : RegionSpared Γ e hv x) :
     ∀ ds, RegionSpared (A2.killNames ds Γ) e hv x
