@@ -167,6 +167,7 @@ number. Everything else is safe to call.
 | `gpu_pinned g bytes → GpuPinned` | page-locked host memory the device copies to and from by itself (plain memory on the CPU backend); `gpu_pinned_ok` / `gpu_pinned_bytes` / `gpu_pinned_share` / `gpu_pinned_none`. The system can neither swap it out nor reclaim it: ask `sys_mem_available` first |
 | `gpu_xfer g ups dns → GpuXfer` | copies between it and device buffers (`GpuPinCopy { dev host off }`), up and down at the same time and beside running kernels, started behind the work already submitted; `gpu_xfer_wait` finishes them (so does the last owner). A transfer keeps both sides of its copies alive; one that does not fit, or an upload and a download that share bytes, refuses the whole set |
 | `gpu_pinned_read h reads nt → ( Vec i )` | a file read into it by `nt` threads (`GpuPinRead { at f off n }`, a `PFile` range each): the bytes each read got, -1 for a failure; reads that overlap or do not fit are refused |
+| `gpu_pinned_read_start h reads nt → GpuReading` | `gpu_pinned_read` that returns at once; `gpu_pinned_read_over` asks, `gpu_pinned_read_wait` waits (so does the last owner) |
 | `gpu_dtod dst src` (`raw`) | device to device, peer to peer across devices |
 | `gpu_host_register p bytes` / `gpu_host_unregister p` | page-lock one host range (a mapped file) for direct DMA |
 | `gpu_arg_buffer` / `gpu_arg_i32` / `gpu_arg_i64` / `gpu_arg_f32` | encode one kernel argument |
