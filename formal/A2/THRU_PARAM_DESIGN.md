@@ -94,10 +94,13 @@ caller's memory and allows the change. AGORA-937's regions are exactly
 roots that stand for caller memory, and `ThruCanDo` already lets a change
 land on one (at `.dropIn`):
 
-- A `thru` parameter `p` gets a region `π p`, as a view-holding parameter
-  does (`isRegionIdx` also answers for `fn.thru`'s indices; a `thru`
-  parameter's type holds no views, so the two never meet).
-- `p`'s own entry in the callee (`sigCtx`) is a borrow of that region,
+- A `thru` parameter `p` gets a region at the index a view-holding
+  parameter's would have, `π p = nvars + p`. `sigCtxT` makes it from
+  `thruOn` directly. `isRegionIdx` still answers only for view-holding
+  parameters (it tests `holdsView`), and a `thru` parameter's type holds
+  none (`thruOK`), so the two never meet. Whether `isRegionIdx` should also
+  answer for `thru` indices is stage 3's call, where the lift reads it.
+- `p`'s own entry in the callee (`sigCtxT`) is a borrow of that region,
   `⟨t, .bor, true, [⟨π p, .self⟩], [], …⟩`, not a `.rootb` root. A borrow of
   `p` then derives its path through `p`'s (a `.bor` is no root), so its
   memory roots are `π p`, where `ThruCanDo` answers. A `.rootb` entry would

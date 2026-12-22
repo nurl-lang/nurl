@@ -354,8 +354,9 @@ theorem prog_codes : ProgCodes P := by
 /-- **AGORA-395: through-changing code implements a through-changing
     interface.**  The code changes elements through a borrow (`ThruFn P 1`),
     and so does its interface (`ThruFn P 0`); the environment, an integer,
-    holds no views, and the interface takes the receiver lent: the last
-    conjunct of `Implements` holds with its premise true. -/
+    holds no views, and the interface takes the receiver lent: the
+    conjunct of `Implements` on through-changing code holds with its
+    premise true. -/
 theorem code_impl : Implements P 1 .int [] 0 :=
   ⟨code, sig, rfl, rfl, rfl, fun h => absurd rfl h, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
     fun _ => ⟨sig_thru, rfl, rfl⟩, rfl⟩
