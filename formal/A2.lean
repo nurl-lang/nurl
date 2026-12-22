@@ -63,6 +63,7 @@ public import A2.SelfKeep
 public import A2.ClosureDropWitness
 public import A2.ThruClosureWitness
 public import A2.ThruDtorWitness
+public import A2.ThruAddWitness
 public import A2.ThruGlueWitness
 public import A2.ArcDtorWitness
 public import A2.ArcPanicWitness
