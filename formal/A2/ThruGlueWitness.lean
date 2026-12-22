@@ -305,7 +305,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
   -- `letd` the glue rebound the struct under, holds no views (`callR = []`)
   have hcall : CallT P Kb [] 2 [2] (callRes Kb implT [2]) Kb := by
     refine ⟨implT, rfl, by simp [implT], fun i hi => ?_, fun d hd => ?_,
-      CallDtorSafe.of_inp (by simp [implT]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm).symm,
+      CallDtorSafe.of_inp (by simp [implT]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm rfl).symm,
       fun _ => by simp [callR, argE, hb2, hEW, memDeps, roots], ThruCallOK.nil rfl⟩
     · have hi0 : i = 0 := by simp [implT] at hi; omega
       subst hi0

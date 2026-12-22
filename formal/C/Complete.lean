@@ -31,6 +31,9 @@ def SameSig (f f' : Fn) : Prop := f.sig = f'.sig
 
 theorem SameSig.params {f f' : Fn} (h : SameSig f f') : f.params = f'.params :=
   by have := congrArg Fn.params (show f.sig = f'.sig from h); exact this
+theorem SameSig.thruPart {f f' : Fn} (h : SameSig f f') : f.thruPart = f'.thruPart :=
+  by have := congrArg Fn.thruPart (show f.sig = f'.sig from h); exact this
+
 theorem SameSig.thruOn {f f' : Fn} (h : SameSig f f') : f.thruOn = f'.thruOn := by
   have h1 := congrArg Fn.params (show f.sig = f'.sig from h)
   have h2 := congrArg Fn.thru (show f.sig = f'.sig from h)
@@ -56,8 +59,8 @@ theorem SameSig.resDyn {f f' : Fn} (h : SameSig f f') : f.resDyn = f'.resDyn :=
 theorem SameSig.eq_with {f f' : Fn} (h : SameSig f f') : f' = { f with body := f'.body, nvars := f'.nvars } := by
   cases f; cases f'
   simp only [SameSig, Fn.sig, Fn.mk.injEq] at h
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9, h10, h11⟩ := h
-  subst h1 h2 h3 h4 h5 h6 h9 h10 h11; rfl
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9, h10, h11, h12⟩ := h
+  subst h1 h2 h3 h4 h5 h6 h9 h10 h11 h12; rfl
 
 theorem callRes_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f') :
     callRes Γ f' args = callRes Γ f args := by
@@ -67,7 +70,8 @@ theorem outHeld_congr {Γ : Ctx} {f f' : Fn} {args : List Var} {i : Nat} (h : f.
     outHeld Γ f args i = outHeld Γ f' args i := by
   simp only [outHeld, h]
 
-theorem callPostAux_congr {Γ0 : Ctx} {f f' : Fn} {args : List Var} (h : f.outHolds = f'.outHolds) :
+theorem callPostAux_congr {Γ0 : Ctx} {f f' : Fn} {args : List Var} (h : f.outHolds = f'.outHolds)
+    (ht : f.thruOn = f'.thruOn) (hp : f.thruPart = f'.thruPart) :
     ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx),
       callPostAux Γ0 f args ps as i Γ = callPostAux Γ0 f' args ps as i Γ := by
   intro ps
@@ -82,11 +86,12 @@ theorem callPostAux_congr {Γ0 : Ctx} {f f' : Fn} {args : List Var} (h : f.outHo
       cases m with
       | sink => simp only [callPostAux]; exact ih _ _ _
       | inout b => simp only [callPostAux, outHeld_congr (Γ := Γ0) (args := args) (i := i) h]; exact ih _ _ _
-      | inp => simp only [callPostAux]; exact ih _ _ _
+      | inp => simp only [callPostAux, ht, hp]; exact ih _ _ _
 
 theorem callPost_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f') :
     callPost Γ f' args = callPost Γ f args := by
-  simp only [callPost, h.params, callPostAux_congr (Γ0 := Γ) (args := args) h.outHolds.symm]
+  simp only [callPost, h.params, callPostAux_congr (Γ0 := Γ) (args := args) h.outHolds.symm h.thruOn.symm
+    h.thruPart.symm]
 
 /-- The facts about a body that other functions' typing reads: whom it
     calls, and whether it changes elements through a borrow itself. -/
@@ -191,12 +196,12 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
   have hpar : f.params = f'.params := hs.params
   have ho : f.outHolds = f'.outHolds := by have := congrArg Fn.outHolds hsig; simpa [Fn.sig] using this
   refine ⟨fun hne => ?_, fun q hq => ?_⟩
-  · obtain ⟨⟨h1, h2, h5⟩, h3, h4, h6⟩ := h.1 (by rw [hs.thruOn]; exact hne)
+  · obtain ⟨⟨h1, h2, h5⟩, h3, h4, hsub, h6⟩ := h.1 (by rw [hs.thruOn]; exact hne)
     have hk : f.keeps = f'.keeps := by have := congrArg Fn.keeps hsig; simpa [Fn.sig] using this
     have hl : f.lends = f'.lends := by have := congrArg Fn.lends hsig; simpa [Fn.sig] using this
     have hrh : f.rholds = f'.rholds := by have := congrArg Fn.rholds hsig; simpa [Fn.sig] using this
     refine ⟨⟨fun r hr => ?_, fun o ho' => ?_, fun jk hjk => ?_⟩,
-      fun g hg hgt => ?_, by rw [← hk]; exact h4,
+      fun g hg hgt => ?_, by rw [← hk]; exact h4, by rw [← hs.thruPart, ← hs.thruOn]; exact hsub,
       h6.1.imp (fun ht => by rw [← hcl.2]; exact ht) (fun ⟨g, hg, hgt⟩ => ⟨g, (hcl.1 g).mp hg, ThruFn.complete hc hgt⟩),
       h6.2⟩
     · rw [← hpar]; exact h1 r (by rw [hth]; exact hr)
@@ -207,11 +212,13 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
       by_cases hA : g ∈ A
       · obtain ⟨f1, f1', hf1, hf1', hs1, _, _⟩ := hc.stub g hA
         rw [hfg] at hf1; cases hf1
-        exact ⟨f1', hf1', by rw [← hs1.thruOn]; exact hth⟩
-      · exact ⟨fg, by rw [hc.keep g hA]; exact hfg, hth⟩
-  · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut, hsh, hsp, hshape⟩ :=
+        exact ⟨f1', hf1', by rw [← hs1.thruOn]; exact hth.1, fun hne' => by
+          rw [← hs1.thruPart, ← hs1.thruOn]; exact hth.2 (by rw [hs.thruPart]; exact hne')⟩
+      · exact ⟨fg, by rw [hc.keep g hA]; exact hfg, hth.1, fun hne' => hth.2 (by rw [hs.thruPart]; exact hne')⟩
+  · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut, hsh, hsp, hshape, hpart, hnrb⟩ :=
       h.2 q (by rw [hs.thruOn]; exact hq)
-    refine ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, fun i hi => ?_, hmut, hsh, hsp, hshape⟩
+    refine ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, fun i hi => ?_, hmut, hsh, hsp, hshape,
+      fun hk => by rw [← hs.thruPart]; exact hpart hk, hnrb⟩
     have hi' : i < f.params.length := by rw [hpar]; exact hi
     have he : f'.params[i] = f.params[i] := List.getElem_of_eq hpar.symm hi
     rw [he]; exact hsurv i hi'

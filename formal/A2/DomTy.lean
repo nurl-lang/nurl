@@ -143,7 +143,10 @@ theorem callPostAux_domTy {Γ0 : Ctx} {fn : Fn} {args : List Var} :
       have has' : ∀ a' ∈ as, ∃ E0, Γ0 a' = some E0 := fun a' h' => has a' (by simp [h'])
       have hargE : argE Γ0 a = E0 := by unfold argE; rw [h0]; rfl
       cases pm with
-      | inp => exact ih as (i + 1) Γ has' hd
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ has' (hd.kill _ _ _)
+        · exact ih as (i + 1) Γ has' hd
       | sink => exact ih as (i + 1) _ has' ((hd.kill _ _ _).setE ⟨E0, h0, by rw [hargE], by rw [hargE]⟩)
       | inout b => exact ih as (i + 1) _ has' ((hd.kill _ _ _).setE ⟨E0, h0, by rw [hargE], by rw [hargE]⟩)
 

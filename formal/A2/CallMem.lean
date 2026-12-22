@@ -410,7 +410,8 @@ theorem ctx_cases' (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) (y 
 theorem ctx_casesT (h : CallH P Γ F x fn args m.nv) (y : Var) :
     (∃ (k : Nat) (t : Ty), fn.params[k]? = some (PMode.inp, t) ∧ k ∈ fn.thruOn ∧ y = m.nv + 0 + k ∧
       (callS Γ F fn args m.nv x).canon (sigCtxT fn) y =
-        some ⟨t, .bor, true, ⟨argRootOf Γ (args.getD k 0), .self⟩ :: (callS Γ F fn args m.nv x).A, (callS Γ F fn args m.nv x).A, false, false, false, false⟩) ∨
+        some ⟨t, .bor, true, ⟨argRootOf Γ (args.getD k 0), (argKindOf Γ (args.getD k 0)).coarse⟩ ::
+          (callS Γ F fn args m.nv x).A, (callS Γ F fn args m.nv x).A, false, false, false, false⟩) ∨
     ((∀ k ∈ fn.thruOn, y ≠ m.nv + k) ∧ (callS Γ F fn args m.nv x).canon (sigCtxT fn) y = (callS Γ F fn args m.nv x).canon (sigCtx fn) y) := by
   have hρ : ∀ {k t}, fn.params[k]? = some (PMode.inp, t) → (callS Γ F fn args m.nv x).ρ k = m.nv + k := fun {k t} hk => by
     rw [h.ρ_le (Nat.le_of_lt (lt_of_get hk))]; unfold callRen; rw [hk]
@@ -581,7 +582,7 @@ theorem thru_arg (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t
     ((∃ Ea V, Γ (args.getD k 0) = some Ea ∧ Ea.live = true ∧ Ea.mode = .own ∧ Ea.ty = t ∧
         m.st (args.getD k 0) = some ⟨true, some V⟩ ∧ WFv t V ∧ argRootOf Γ (args.getD k 0) = args.getD k 0) ∨
       (∃ Eb v, Γ (args.getD k 0) = some Eb ∧ Eb.live = true ∧ Eb.mode = .bor ∧ Eb.ty = t ∧
-        memDeps Eb.path = [⟨argRootOf Γ (args.getD k 0), .self⟩] ∧ memDeps Eb.held = [] ∧
+        memDeps Eb.path = [⟨argRootOf Γ (args.getD k 0), argKindOf Γ (args.getD k 0)⟩] ∧ memDeps Eb.held = [] ∧
         m.st (args.getD k 0) = some ⟨false, some v⟩ ∧ ValOK m t v Eb.path Eb.held)) := by
   have hkl := lt_of_get hk
   have hne : fn.thruOn ≠ [] := fun he => by rw [he] at hkt; cases hkt
@@ -593,7 +594,7 @@ theorem thru_arg (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t
   rw [get_of hk] at hok
   simp only [paramOK] at hok
   have hae : argE Γ (args.getD k 0) = Ea := by unfold argE; rw [hEa]; rfl
-  rcases argRootOf_cases Γ (args.getD k 0) with h1 | ⟨hmb, hmd⟩
+  rcases argRootOf_cases Γ (args.getD k 0) with ⟨h1, _⟩ | ⟨hmb, hmd⟩
   · -- the argument is its own root: an owner
     left
     rw [h1] at hEr; rw [hEr] at hEa; cases hEa
@@ -610,7 +611,7 @@ theorem thru_arg (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t
     have hmh : memDeps Ea.held = [] := by
       rcases hshape with he | ⟨Eb, hEb, _, _, hmh, _⟩
       · exfalso
-        rw [he, hEa] at hEr; cases hEr
+        rw [he.1, hEa] at hEr; cases hEr
         have := hcan.ownSlot; rw [hmb] at this; cases this
       · rw [hEa] at hEb; cases hEb; exact hmh
     obtain ⟨v, hv, _⟩ := hi.bor_val hEa hla (by rw [hmb]; rfl) (by rw [hmb]; decide)
@@ -628,7 +629,7 @@ theorem slot_thru (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     (hb : BindParams m fn.params args m.nv 0 m1) {k : Nat} {t : Ty} (hk : fn.params[k]? = some (.inp, t))
     (hkt : k ∈ fn.thruOn) :
     ∃ v, (m.st (args.getD k 0)).bind lendSlot = some v ∧
-      ValOK (callMem m m1 fn x) t v (⟨argRootOf Γ (args.getD k 0), .self⟩ :: (callS Γ F fn args m.nv x).A)
+      ValOK (callMem m m1 fn x) t v (⟨argRootOf Γ (args.getD k 0), (argKindOf Γ (args.getD k 0)).coarse⟩ :: (callS Γ F fn args m.nv x).A)
         (callS Γ F fn args m.nv x).A := by
   have hkl := lt_of_get hk
   obtain ⟨hhv, hfn, hcase⟩ := h.thru_arg hi hk hkt
@@ -642,9 +643,15 @@ theorem slot_thru (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
       · exact (hne k' (by rw [h.len]; exact hk'l) hkk).1 he
   -- the value, valid through the root before the call
   obtain ⟨v, hv, hv0⟩ : ∃ v, (m.st (args.getD k 0)).bind lendSlot = some v ∧
-      ValOK m t v [⟨argRootOf Γ (args.getD k 0), .self⟩] (callS Γ F fn args m.nv x).A := by
+      ValOK m t v [⟨argRootOf Γ (args.getD k 0), (argKindOf Γ (args.getD k 0)).coarse⟩] (callS Γ F fn args m.nv x).A := by
     rcases hcase with ⟨Ea, T, hEa, hl, hm, hok, hT, hw, h1⟩ | ⟨Eb, v, hEb, hlb, hmb, htb, hmd, hmh, hst, hok⟩
     · rw [h1]
+      have hks : argKindOf Γ (args.getD k 0) = .self := by
+        rcases argRootOf_cases Γ (args.getD k 0) with ⟨_, h2⟩ | ⟨hmb, _⟩
+        · exact h2
+        · exfalso; unfold argE at hmb; rw [hEa] at hmb; simp only [Option.getD_some] at hmb
+          rw [hm] at hmb; cases hmb
+      rw [hks]
       have hnv : ∀ s v, ¬ ViewIn t T s v := fun s v hv => by
         have := hv.holdsView; rw [hhv] at this; cases this
       have hland : ∀ n, RootNode m (args.getD k 0) n → Landed m ⟨args.getD k 0, .self⟩ n :=
@@ -661,13 +668,13 @@ theorem slot_thru (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     · -- (stage 4a) a borrow of the whole of its root: what it holds, valid
       -- through its path, whose memory is the root by its handle
       refine ⟨v, by rw [hst]; rfl, ?_⟩
-      have := hok.memDeps hfn
+      have := (hok.memDeps hfn).coarse
       rw [hmd, hmh] at this
       exact this.mono (List.Subset.refl _) (List.nil_subset _)
   refine ⟨v, hv, ?_⟩
   -- the root is untouched by the call, and what the arguments hold is kept
   have hka := h.rootKeep hi hb hu
-  have hkeep : ∀ dep ∈ [(⟨argRootOf Γ (args.getD k 0), .self⟩ : Dep)],
+  have hkeep : ∀ dep ∈ [(⟨argRootOf Γ (args.getD k 0), (argKindOf Γ (args.getD k 0)).coarse⟩ : Dep)],
       VKeep m (callMem m m1 fn x) dep ∧ HKeep m (callMem m m1 fn x) dep := by
     intro dep hd; rw [List.mem_singleton] at hd; subst hd
     exact ⟨hka.vkeep (BlkLe.of_eq hb.blk), hka.hkeep⟩
@@ -866,7 +873,7 @@ theorem slot_frame (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
       refine (fun hk => ⟨hk.vkeep (BlkLe.of_eq hb.blk), hk.hkeep⟩) (h.rootKeep hi hb ?_)
       refine h.untouched_lt (h.domlt _ _ hEr) (fun e => by rw [e, h.fresh] at hEr; cases hEr) ?_
       intro k t hk he
-      have hsk := ((hsv (hl2 hl).1).2 ((.sink, t), args.getD k 0)
+      have hsk := ((hsv (hl2 hl).1).2.1 ((.sink, t), args.getD k 0)
         (mem_zip_of hk (h.len ▸ lt_of_get hk))).1 rfl
       have := hits_false_dep hsk hn dep hd0 he.symm
       cases dep.kind <;> simp [Eff.kills] at this
@@ -1979,7 +1986,7 @@ theorem minvT (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
       obtain ⟨-, hsv⟩ := hst
       obtain ⟨hhv, hfn, hcase⟩ := h.thru_arg hi hkT hktT
       obtain ⟨Er, hEr, _⟩ := h.thruArgs kT hktT
-      have hroots : ∀ d ∈ memDeps (⟨argRootOf Γ (args.getD kT 0), .self⟩ :: (callS Γ F fn args m.nv x).A),
+      have hroots : ∀ d ∈ memDeps (⟨argRootOf Γ (args.getD kT 0), (argKindOf Γ (args.getD kT 0)).coarse⟩ :: (callS Γ F fn args m.nv x).A),
           (Γ d.root).isSome := by
         intro d hd
         rcases List.mem_cons.mp (List.mem_filter.mp hd).1 with rfl | ha
@@ -1993,7 +2000,13 @@ theorem minvT (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
         hroots d (List.mem_filter.mpr ⟨List.mem_cons_of_mem _ (List.mem_filter.mp hd).1, (List.mem_filter.mp hd).2⟩)
       rcases hcase with ⟨Ea, V, hEa, hla, hm, hty, hsa, hw, h1⟩ | ⟨Eb, v, hEb, hlb, hmb, htb, hmd, hmh, hsa, hok⟩
       · rw [hsa] at hsv; simp only [Option.bind, lendSlot, Option.some.injEq] at hsv; subst hsv
-        rw [h1] at hroots
+        have hks : argKindOf Γ (args.getD kT 0) = .self := by
+          rcases argRootOf_cases Γ (args.getD kT 0) with ⟨_, h2⟩ | ⟨hmb', _⟩
+          · exact h2
+          · exfalso; unfold argE at hmb'; rw [hEa] at hmb'; simp only [Option.getD_some] at hmb'
+            rw [hm] at hmb'; cases hmb'
+        rw [h1, hks] at hroots
+        rw [hks] at hnm
         have hnΓ : PkgNames m Γ ⟨tT, .bor, true, ⟨args.getD kT 0, .self⟩ :: (callS Γ F fn args m.nv x).A,
             (callS Γ F fn args m.nv x).A, false, false, false, false⟩ (lendOf V) i := by
           rw [h1] at hnm
@@ -2016,16 +2029,22 @@ theorem minvT (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
         -- the borrow names (its memory is the root by its handle, it holds
         -- none), and no package holds that (`pkgFree` of the borrow's)
         rw [hsa] at hsv; simp only [Option.bind, lendSlot, Option.some.injEq] at hsv; subst hsv
-        have hsubP : ∀ d ∈ memDeps Eb.path, d ∈ ⟨argRootOf Γ (args.getD kT 0), .self⟩ :: (callS Γ F fn args m.nv x).A :=
-          fun d hd => by rw [hmd, List.mem_singleton] at hd; subst hd; exact List.mem_cons_self
-        have hsubPH : ∀ d ∈ memDeps (Eb.path ++ Eb.held),
-            d ∈ ⟨argRootOf Γ (args.getD kT 0), .self⟩ :: (callS Γ F fn args m.nv x).A := fun d hd => by
+        -- (its memory is the root, the way it reaches it: coarse, in the slot)
+        have hcm : ∀ D : List Dep, memDeps D = [⟨argRootOf Γ (args.getD kT 0), argKindOf Γ (args.getD kT 0)⟩] →
+            ∀ d ∈ memDeps (D.map Dep.coarse), d ∈ ⟨argRootOf Γ (args.getD kT 0), (argKindOf Γ (args.getD kT 0)).coarse⟩ ::
+              (callS Γ F fn args m.nv x).A := fun D hD d hd => by
+          obtain ⟨hd1, hd2⟩ := List.mem_filter.mp hd
+          obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd1
+          have : d0 ∈ memDeps D := List.mem_filter.mpr ⟨hd0, by simpa [Dep.coarse_kind] using hd2⟩
+          rw [hD, List.mem_singleton] at this; subst this; exact List.mem_cons_self
+        have hsubP := hcm Eb.path hmd
+        have hsubPH := hcm (Eb.path ++ Eb.held) (by
           have : memDeps (Eb.path ++ Eb.held) = memDeps Eb.path ++ memDeps Eb.held := List.filter_append _ _
-          rw [this, hmh, List.append_nil] at hd; exact hsubP d hd
+          rw [this, hmh, List.append_nil, hmd])
         have hnΓ : PkgNames m Γ Eb v i :=
           PkgNames.mapClean (fun _ => Or.inl hmb) (fun hc => by simp [Mode.ownSlot] at hc)
-            (fun hc => (h.cleanDeps_back hi hc hroots).subMem hsubP)
-            (fun hc => (h.cleanDeps_back hi hc.left hroots).subMem hsubPH)
+            (fun hc => CleanDeps.of_map_coarse ((h.cleanDeps_back hi hc hroots).subMem hsubP))
+            (fun hc => CleanDeps.of_map_coarse ((h.cleanDeps_back hi hc.left hroots).subMem hsubPH))
             (fun _ d hd => by rw [hmh] at hd; cases hd) hnm
         exact hfr (hi.pkgFree _ Eb false v hEb (by simp [Alive, hlb]) hsa i hnΓ)
     rw [heT] at hy

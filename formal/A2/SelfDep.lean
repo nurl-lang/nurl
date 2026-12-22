@@ -131,7 +131,10 @@ theorem callPostAux_noSelfDep {Γ0 : Ctx} {fn : Fn} {args : List Var} (h0 : NoSe
       obtain ⟨E0, h0a⟩ := hdom a (by simp)
       have hargE : argE Γ0 a = E0 := by unfold argE; rw [h0a]; rfl
       cases pm with
-      | inp => exact ih as (i + 1) Γ hdom' hio' h
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ hdom' hio' (h.kill _ _ _)
+        · exact ih as (i + 1) Γ hdom' hio' h
       | sink => exact ih as (i + 1) _ hdom' hio' ((h.kill _ _ _).setE fun hl => absurd hl (by simp))
       | inout b =>
         refine ih as (i + 1) _ hdom' hio' ((h.kill _ _ _).setE fun hl hn d hd hnm => ?_)
