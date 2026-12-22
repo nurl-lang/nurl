@@ -25,6 +25,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHECK = os.path.join(ROOT, "tools", "fuzz", "holes", "check.sh")
 MAP = os.path.join(ROOT, "tools", "fuzz", "holes", "map.sh")
+OPEN_CHECK = os.path.join(ROOT, "tools", "fuzz", "holes", "open_check.sh")
 
 STANDIN = r"""#!/bin/bash
 # nurl.sh SRC OUT, as check.sh calls it; the probe's first line decides.
@@ -177,6 +178,66 @@ class HolesCheck(unittest.TestCase):
         rc, v, out = self.run_check("clean", map_line=False)
         self.assertEqual((rc, v), (1, ["UNCHECKED", "ACCEPTED"]), out)
         self.assertIn("map.sh failed", out)
+
+
+class OpenCheck(unittest.TestCase):
+    """open_check.sh: a hole listed as open must still be one (AGORA-1514)."""
+
+    def setUp(self):
+        self.tree = tempfile.mkdtemp(prefix="open-check-")
+        self.open = os.path.join(self.tree, "tools", "fuzz", "holes", "open")
+        os.makedirs(self.open)
+        shutil.copy(OPEN_CHECK, os.path.dirname(self.open))
+        nurl = os.path.join(self.tree, "nurl.sh")
+        with open(nurl, "w") as f:
+            f.write(STANDIN)
+        os.chmod(nurl, os.stat(nurl).st_mode | stat.S_IXUSR)
+
+    def tearDown(self):
+        shutil.rmtree(self.tree)
+
+    def run_open(self, files, notes, *args):
+        for name, first in files.items():
+            with open(os.path.join(self.open, name), "w") as f:
+                f.write(f"{first}\n@ main → i {{ ^ 0 }}\n")
+        for n in notes:
+            with open(os.path.join(self.open, f"t{n}.md"), "w") as f:
+                f.write(f"**agora #{n}: a shape.** What happens. Until the fix ships, avoid it.\n")
+        p = subprocess.run(["bash", os.path.join(os.path.dirname(self.open), "open_check.sh"), *args],
+                           capture_output=True, text=True, timeout=120)
+        got = {}
+        for line in p.stdout.splitlines():
+            w = line.split()
+            if w and w[0] in ("OPEN", "CLOSED", "UNCHECKED", "UNPAIRED"):
+                got[w[1].rstrip(":")] = w[0]
+        return p.returncode, got, p.stdout
+
+    def test_a_faulting_program_is_open(self):
+        rc, v, out = self.run_open({"t1.nu": "// hole", "t1_2.nu": "// stack-overflow"}, [1])
+        self.assertEqual((rc, v), (0, {"t1": "OPEN", "t1_2": "OPEN"}), out)
+
+    def test_wrong_output_is_open_and_right_output_is_closed(self):
+        # (The stand-in's program prints nothing.)
+        rc, v, out = self.run_open({"t1.nu": "// right: drop 1 | 1"}, [1])
+        self.assertEqual((rc, v), (0, {"t1": "OPEN"}), out)
+
+    def test_a_refused_or_clean_program_is_closed(self):
+        rc, v, out = self.run_open({"t1.nu": "// rejected", "t2.nu": "// clean", "t3.nu": "// hole"}, [1, 2, 3])
+        self.assertEqual((rc, v), (1, {"t1": "CLOSED", "t2": "CLOSED", "t3": "OPEN"}), out)
+
+    def test_no_binary_is_no_verdict(self):
+        rc, v, out = self.run_open({"t1.nu": "// link", "t2.nu": "// no-asan"}, [1, 2])
+        self.assertEqual((rc, v), (1, {"t1": "UNCHECKED", "t2": "UNCHECKED"}), out)
+
+    def test_notes_and_programs_come_in_pairs(self):
+        rc, v, out = self.run_open({"t2.nu": "// hole", "t3_2.nu": "// hole"}, [1, 3])
+        self.assertEqual((rc, v), (1, {"t1.md": "UNPAIRED", "t2.nu": "UNPAIRED", "t2": "OPEN", "t3_2": "OPEN"}), out)
+
+    def test_named_tasks_only(self):
+        rc, v, out = self.run_open({"t1.nu": "// hole", "t2.nu": "// clean"}, [1, 2], "1")
+        self.assertEqual((rc, v), (0, {"t1": "OPEN"}), out)
+        rc, v, out = self.run_open({}, [], "77")
+        self.assertEqual((rc, v), (1, {}), out)
 
 
 if __name__ == "__main__":

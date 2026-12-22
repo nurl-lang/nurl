@@ -1,14 +1,20 @@
 # tools/fuzz/holes/open — soundness holes known open
 
-**One file per hole known open**, `t<N>.md` after its Agora task: one
+**One note per hole known open**, `t<N>.md` after its Agora task: one
 paragraph, `**agora #N: <shape>.** <what happens>. Until the fix ships,
-<how to stay clear of it>.` A PR that finds a hole it does not fix adds
-the file, and the PR that closes the hole deletes it, so no two PRs edit
-the same file (Agora #136). `open_list.py --write` turns them into the
-list in [`docs/LIMITATIONS.md`](../../../../docs/LIMITATIONS.md) at release time
-(RELEASING.md step 2), and release.yml checks the list on the tag. The
-probes live in the tasks until the fix lands them in `tools/fuzz/holes/`
-as named probes (`// map:` line).
+<how to stay clear of it>.` Beside it the hole as a safe program, `t<N>.nu`,
+and further shapes of it as `t<N>_2.nu`, `t<N>_3.nu`. A program whose fault
+no sanitizer sees (a destructor run twice, or on a value nobody made) says on
+its first line what it should print: `// right: drop 1 | 1`.
+
+A PR that finds a hole it does not fix adds the files, and the PR that closes
+the hole deletes them, so no two PRs edit the same file.
+[`../open_check.sh`](../open_check.sh) runs every program in CI and fails on
+one that is no hole any more, so the list cannot outlive the holes.
+`open_list.py --write` turns the notes into the list in
+[`docs/LIMITATIONS.md`](../../../../docs/LIMITATIONS.md) at release time
+(RELEASING.md step 2), and release.yml checks the list on the tag. A fix
+lands its probes in `tools/fuzz/holes/` as named ones (`// map:` line).
 
 **Elaborated twins** ([`twins.txt`](twins.txt)): `check.sh` also runs each
 probe's elaborated twin (`elab.py`), its producer form bound by `:` first
