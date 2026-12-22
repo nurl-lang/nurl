@@ -13,6 +13,6 @@ $ `stdlib/core/string.nu`
 }
 
 @ main → i {
-    ? != + ( f T ) ( f F ) 42 { ( nurl_eprintln `probe check failed: the block gave another value than the arm it selects` ) } {}
+    ? | != ( f T ) 18 != ( f F ) 24 { ( nurl_eprintln `probe check failed: the block gave another value than the arm it selects` ) } {}
     ^ 0
 }

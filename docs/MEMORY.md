@@ -572,8 +572,9 @@ the same way: an owner moves, a borrow is copied.
   paths that select it. The other paths keep their own owners. It does so
   wherever the join stands in what the binding is given: alone, as an arm
   of another join, or at the end of an arm or of a value block.
-  Where an arm reads a field (`? flag . t name a`) nothing moves: the
-  field is its struct's, and the binding borrows whatever it is given.
+  An arm that reads a field (`? flag . t name a`) moves nothing: the
+  field stays in its struct, and the binding borrows it on that path. The
+  other arm still moves the owner it selects.
 - A call whose callee takes one of its arguments over to return it takes
   that argument as `sink` (§1), so the caller's binding is consumed rather
   than aliased. A callee that only hands an `in` argument back — `^ p`, or
@@ -2611,10 +2612,11 @@ are dropped, moved and copied by the same rules:
   has no empty state to leave in its place. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
-  in. An option or a result of one does have such a state, a `F` or the
-  side with no destructor, and moves out of a field as a String does; a
-  result with a destructor on both sides has none, and stays in its
-  field.
+  in. An option or a result of one does have such a state, a `F` or a
+  side that has one (`!Conn String`: an empty String), and moves out of a
+  field as a String does. A result neither of whose sides has one (`!Conn
+  Fault`, both with a `% Drop` and no copy) stays in its field, as a plain
+  field of such a type does.
 - **Views.** A `~` loop's element, a binding of a field read
   (`: D e . h inner`), a binding of a binding that owns nothing
   (`: D e p`) and a `??` payload of any of them are views: the value

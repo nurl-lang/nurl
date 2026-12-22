@@ -22179,13 +22179,16 @@ unsafe @ eng_byte s w i k → i {
     // took it out of the slot - agora #598 - and keeps it, below)
     : i pk ( fv_pidx pv )
     : b iop & & & == pp 0 >= pk g_f_ncap == ( fv_kind pv ) VK_PARAM == ( fp_mode pk ) PM_INOUT
-    : ~ i first -1
+    // (the bindings that may have taken it over, as whole places: each that
+    // read the place, up to the first that reads nothing else)
+    : ~ i takers 0
+    : ~ b sure F
     // (no value names a place of the variable: no binding reads it; one
     // does only if it was given such a value in this function, in the
     // order of the variables)
-    // (The walk below adds no new reader of `pv`: the one reader it gives
-    // a value naming a place - of `first`, a reader of `pv` - is itself a
-    // reader of `pv`. So the vector it walks does not change under it.)
+    // (The walk below adds no new reader of `pv`: a reader it gives a value
+    // naming a place - of a taker, a reader of `pv` - is itself a reader of
+    // `pv`. So the vector it walks does not change under it.)
     : i rd ( av_var_readers pv )
     : i rv ? < rd -1 - -2 rd -1
     : i nrd ? == rd -1 g_f_nv ? >= rv 0 ( wv_len rv ) ( sq_len rd )
@@ -22202,11 +22205,12 @@ unsafe @ eng_byte s w i k → i {
                 // (one of the places it may name is that place: which one it
                 // holds is told at run time by the handle's identity)
                 : ~ b ok F
+                : ~ b only == own OW_L
                 : ~ i k 0
-                ~ & ! ok < k ( sq_len alias ) {
+                ~ && || only ! ok < k ( sq_len alias ) {
                     : i a ( sq_at alias k )
                     : i ap ( pl_path a )
-                    ? & == ( pl_var a ) pv | | == ap pp == ap t0 == ap f0 { = ok T } {}
+                    ? & == ( pl_var a ) pv | | == ap pp == ap t0 == ap f0 { = ok T } { = only F }
                     = k + k 1
                 }
                 // (a later reader the hand-over made a borrow of the first
@@ -22235,16 +22239,22 @@ unsafe @ eng_byte s w i k → i {
                             ? ! & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) pv | | == lp pp == lp t0 == lp f0 { = keep ( sq_add keep l ) } {}
                             = k + k 1
                         }
-                        ? | < first 0 == own OW_O {
-                            // (the first binding that read it: one value has one owner)
-                            ? < first 0 { = first vid } {}
-                            ( st_put st vid ( av_make OW_O keep 0 ( av_held av ) F ) )
-                        } {
-                            // (a later reader of the same place borrows from the first)
-                            : i at ( pl_make first 0 )
-                            ( el_key3 TG_HO vid first )
-                            ( st_put st vid ( av_make OW_L ( sq_add keep ( eng_loan st at LK_HANDLE ) ) ( sq_add 0 at ) ( av_held av ) F ) )
+                        // (the first binding that read it: one value has one
+                        // owner. A later reader of the same place borrows from
+                        // the one that took it: from the first, or, on the runs
+                        // that one reads another place, from the next. Where
+                        // each of those may read another place, it takes the
+                        // value itself on the runs they do)
+                        = k 0
+                        ~ < k ( sq_len takers ) {
+                            : i at ( sq_at takers k )
+                            ( el_key3 TG_HO vid ( pl_var at ) )
+                            = keep ( sq_add keep ( eng_loan st at LK_HANDLE ) )
+                            = k + k 1
                         }
+                        ( st_put st vid ( av_make ? sure OW_L OW_O keep takers ( av_held av ) F ) )
+                        ? ! sure { = takers ( sq_add takers ( pl_make vid 0 ) ) } {}
+                        = sure | sure only
                     } {}
                 } {}
             } {}
@@ -22255,11 +22265,10 @@ unsafe @ eng_byte s w i k → i {
     // holds: with no such loan made - the walk above makes its loans on the
     // first reader - there is nothing)
     ? ! ( __el_handle_on place ) { ^ } {}
-    ? >= first 0 {
+    ? != takers 0 {
         // (a closure that captured a reader of the place holds the reader's
         // copy of the handle: the old value, which the reader owns now - its
         // handle of the place is one of the reader's)
-        : i at ( pl_make first 0 )
         = vid ( st_nextv st 0 )
         ~ < vid ( st_nv st ) {
             : i av ( st_nav st vid )
@@ -22277,8 +22286,13 @@ unsafe @ eng_byte s w i k → i {
                         ~ != q 0 { ? ( ee_is_cap ( ep_last q ) ) { = cap T } {} = q ( ep_parent q ) }
                     } {}
                     ? cap {
-                        ( el_key3 TG_HO vid first )
-                        ( wv_push tmp ( he_make ( he_path he ) ( eng_loan st at LK_HANDLE ) ) )
+                        : ~ i tk 0
+                        ~ < tk ( sq_len takers ) {
+                            : i at ( sq_at takers tk )
+                            ( el_key3 TG_HO vid ( pl_var at ) )
+                            ( wv_push tmp ( he_make ( he_path he ) ( eng_loan st at LK_HANDLE ) ) )
+                            = tk + tk 1
+                        }
                         = any T
                     } { ( wv_push tmp he ) }
                     = k + k 1
@@ -63879,6 +63893,9 @@ unsafe @ __src_has_raw_ptr s text → b {
     : s fsty ( str_first_word f ) = f ( str_skip_word f )
     : s fidx ( str_first_word f ) = f ( str_skip_word f )
     : s ffty f
+    // (A result with nothing to leave in its place stays in its field, as a
+    // value with a `% Drop` of its own does.)
+    ? ( __no_empty ffty ) { ( __nc_outlive_die syms ptr ffty ) } {}
     ( mem_udrop_takeover_opt syms cg fp g_stmt_line )
     : s c ( mem_udrop_flag_get syms cg fp )
     ( mem_zero_field cg fp fsty fidx ffty c )
@@ -98223,7 +98240,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         : ~ s __fld_rreg ``
         ? ( is_ident_tok fld_first_tt )
         { = g_lc_want 1
-            = fld_lent ( mem_lent_cond syms cg ( nurl_sym_get syms fld_first_val ) fld_first_tt fld_first_val )
+            = fld_lent ( __kept_lent_cond syms cg ( nurl_sym_get syms fld_first_val ) fld_first_tt fld_first_val )
             ? == g_lc_at g_lc_seq { = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ( nurl_sym_get syms `__last_lc_pair__` ) } {}
             // (A view that cannot be copied, in a literal built as a call's
             // argument, is shown to the callee with the literal, as the
@@ -98683,6 +98700,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // the literal's own field type.)
             : s fs_fty ? | ( __is_closure_llty fty ) != 0 ( nurl_str_starts fty `{ i1, ` ) ( nurl_str_cat fty `` ) ( str_first_word fs )
             : b fs_h ( __is_handle_ty ( __udrop_regty fs_fty ) )
+            // (A result with nothing to leave behind cannot be taken out.)
+            ? & ( __no_empty fs_fty ) ( __fn_owns_struct syms fs_ptr ) { ( __nc_ret_check lex syms fs_fty TT_DOT fld_first_val agg_line ) } {}
             // Under a `;` defer, which runs after the return value is made
             // and may still use the field, the literal takes a copy and the
             // struct keeps its own (h189).
@@ -124915,10 +124934,11 @@ unsafe @ __sx_names_capture i syms s sx → b {
         ? | ( bck_unsafe_ctx ) ( is_ptr_ty ( nurl_sym_get syms root ) ) { ^ v } {}
         : b param >= ( nurl_sym_word_index syms `__fn_param_names__` root ) 0
         // A function's parameter is its caller's: the field is lent back.
-        ? & ! clo & param ! ( __is_clo_param syms root ) { ^ v } {}
+        // (Not a `sink` one, which this function drops on the way out.)
+        ? & & ! clo param & ! ( __is_clo_param syms root ) ( __borrowed_param_name syms root ) { ^ v } {}
         : s whose ? ( __is_clo_param syms root ) `a parameter of this closure, which its caller keeps`
         ? ( __is_clo_capture syms root ) `captured by this closure, which keeps it for its next call`
-        ? param `a parameter of this closure's function`
+        ? & param clo `a parameter of this closure's function`
         ? != 0 ( nurl_sym_len2 syms root `__global` ) `a module global, which keeps it`
         `dropped, fields and all, on the way out`
         ( own_die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 ( nurl_str_cat3 `this hands back a field of '` root `', which is ` )
@@ -126361,11 +126381,25 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 }
 
 // mem_lent_cond for a value a literal or a field keeps: an option or a result
-// read out of a field that holds a value with no copy is lent as that value
-// is (an argument's store is judged at module end: mem_emit_cloneif_k).
+// that holds a value with no copy is lent as that value is, read out of a
+// field or by a name (`: ! A B x . h f  @ H { x }`; an argument's store is
+// judged at module end: mem_emit_cloneif_k).
 @ __kept_lent_cond i syms i cg s ty i tt s val → s {
-    ? & & == tt TT_DOT != 0 ( nurl_str_starts ty `{ i1, ` ) ( __nc_held_ty ty ) { ^ ( nurl_str_cat `1` `` ) } {}
+    ? & & | == tt TT_DOT ( is_ident_tok tt ) != 0 ( nurl_str_starts ty `{ i1, ` ) ( __nc_held_ty ty ) {
+        ? || == tt TT_DOT ( __nc_name_lent syms val ) { ^ ( nurl_str_cat `1` `` ) } {}
+    } {}
     ^ ( mem_lent_cond syms cg ty tt val )
+}
+
+// Does the name `val`, of a type that cannot be copied, only borrow what it
+// shows? A closure's own parameter does, its caller keeps it, and so does a
+// view - a `~` loop's element, a binding of a field read or of a binding that
+// owns nothing: the value is where it is, and its holder still drops it.
+@ __nc_name_lent i syms s val → b {
+    : s up ( mem_udrop_ptr_of syms val )
+    ? == 0 ( nurl_str_len up ) { ^ || ( __is_clo_param syms val ) && != 0 g_lview_n != 0 ( nurl_str_len ( __lent_view_root syms val T ) ) } {}
+    : s sb ( nurl_sym_get2 syms up `__sborrow` )
+    ^ || || ( seq sb `1` ) ( seq sb `local` ) ( seq sb `elem` )
 }
 
 // Lentness of a value about to be stored, from how it was spelled: `` —
@@ -126396,18 +126430,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     // field whole, zeroed at the source — h264 — says so where it zeroes
     // it.)
     ? ( __clone_supported ty syms ) {} { ? ( __nc_drop_ty ty ) {
-            ? ( is_ident_tok tt ) {
-                : s up ( mem_udrop_ptr_of syms val )
-                ? & == 0 ( nurl_str_len up ) ( __is_clo_param syms val ) { ^ ( nurl_str_cat `1` `` ) } {}
-                // (A view — a `~` loop's element, a binding of a field read
-                // or of a binding that owns nothing — is the value where it
-                // is, which its holder still drops: agora #635.)
-                ? & & == 0 ( nurl_str_len up ) != 0 g_lview_n != 0 ( nurl_str_len ( __lent_view_root syms val T ) ) { ^ ( nurl_str_cat `1` `` ) } {}
-                ? == 0 ( nurl_str_len up ) { ^ ( nurl_str_cat `` `` ) } {}
-                : s sb ( nurl_sym_get2 syms up `__sborrow` )
-                ? | | ( seq sb `1` ) ( seq sb `local` ) ( seq sb `elem` ) { ^ ( nurl_str_cat `1` `` ) } {}
-                ^ ( nurl_str_cat `` `` )
-            } {}
+            ? ( is_ident_tok tt ) { ^ ( nurl_str_cat ? ( __nc_name_lent syms val ) `1` `` `` ) } {}
             ? == tt TT_DOT { ^ ( nurl_str_cat `1` `` ) } {}
             ^ ( nurl_str_cat `` `` )
         } {}
