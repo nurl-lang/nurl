@@ -3193,14 +3193,14 @@ class FnCheck:
                         # outside still holds the field, and releases it
                         # again (nurlc's `pendfc` row)
                         self.err(line, f"{name} takes a field of {self.vname(op[1])}, a capture this closure holds by value")
-                    elif (op[2] and op[1] in self.fe_outside
+                    elif (op[1] in self.fe_outside
                           and k < len(sm["modes"]) and sm["modes"][k] == "sink"):
-                        # a field of a loop's element, in a `;` block armed
-                        # in a round, which runs outside every round: the
-                        # element is a view of the container's there, its
-                        # field not its to hand to a `sink`, as a `vec_at`
+                        # a loop's element, or a field of it, in a `;` block
+                        # armed in a round, which runs once, outside every
+                        # round: the element is a view of the container's
+                        # there, not its to hand to a `sink`, as a `vec_at`
                         # copy's is not (agora #672)
-                        self.err(line, f"{name} takes a field of {self.vname(op[1])}, a loop's element read outside its round, which is a borrow")
+                        self.err(line, f"{name} takes {self.pname((op[1], op[2]))}, a loop's element read outside its round, which is a borrow")
                     elif (self.T.copyable(ty) and avs[k].alias
                           and all(a[1] and a[0] in self.pidx
                                   and (self.fn.modes[self.pidx[a[0]]] == "inout" or "*" in a[1])
