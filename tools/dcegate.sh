@@ -103,6 +103,16 @@ for lib in core/vec core/string std/hashmap std/set ext/regex; do
     n_beside=$(grep -c '^@.*private' "$tmp/beside.ll" || true)
     [ "$n_beside" -eq "$n_alone" ] || note "an empty main beside stdlib/$lib.nu compiled library functions it does not reach ($((n_beside - n_alone)) constants of theirs in the module)"
 done
+#    (std/thread's `% Drop` impls are compiled wherever it is imported; a
+#    channel, its marker impls and the `select` functions add nothing.)
+for lib in std/thread std/channel; do
+    printf '$ `stdlib/%s.nu`\n@ main → i { ^ 0 }\n' "$lib" > "$tmp/beside.nu"
+    "$NURLC" "$tmp/beside.nu" > "$tmp/beside.ll" || { echo "dcegate: nurlc failed beside $lib" >&2; exit 1; }
+    n_beside=$(grep -c '^@.*private' "$tmp/beside.ll" || true)
+    [ "$lib" = std/channel ] || n_thread=$n_beside
+done
+[ "$n_beside" -eq "$n_thread" ] || note "an empty main beside stdlib/std/channel.nu compiled channel functions it does not reach ($((n_beside - n_thread)) constants of theirs in the module)"
+[ "$n_thread" -lt $((n_alone + 10)) ] || note "an empty main beside stdlib/std/thread.nu compiled more than its impls' destructors ($((n_thread - n_alone)) constants in the module)"
 
 if [ "$fail" -ne 0 ]; then exit 1; fi
 echo "dcegate: OK — $n_full functions emitted, $n_dce reachable from main; both builds behave identically"

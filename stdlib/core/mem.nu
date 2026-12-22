@@ -80,6 +80,19 @@ unsafe inline @ raw_block_zero i n → RawBlock {
 
 unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }
 
+// The block made `n` bytes, where it stands when the allocator can: it keeps
+// what it held, up to the smaller size, and is one block, released once, as
+// it was before. A pointer taken out of it before the call is good no more.
+// (`unsafe`: only the block's own code can write its pointer. A new block, a
+// copy and the old one's release need no such function, but hold both blocks
+// at once and move every byte.)
+unsafe @ raw_block_grow inout RawBlock b i n → v {
+    : s p ( nurl_realloc . b ptr ? > n 0 n 1 )
+    ? == 0 # i p { ( nurl_oom n ) } {}
+    = . b ptr p
+    = . b size n
+}
+
 // ── A release a panic can go on with ───────────────────────────────
 // A container that releases its entries by hand (a HashMap's slots, a
 // Deque's two runs, a BTree's nodes) drops each one through a destructor
