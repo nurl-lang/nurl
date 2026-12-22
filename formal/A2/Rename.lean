@@ -7502,6 +7502,41 @@ theorem memDeps_subE_liftE_bor (h : S.OK) {x : Var} {E : Entry} (hmx : E.mode = 
   intro d _
   simp [Function.comp, Dep.ren, Bool.and_comm]
 
+/-- AGORA-1316: `memDeps_subE_liftE_bor`, where a region on the path may
+    stand for a root the call changes: the path's own roots that are no
+    region, renamed, and for each region that stands for a changed root, that
+    root, reached the same way (coarse). -/
+theorem mem_memDeps_subE_liftE_borT (h : S.OK) {x : Var} {E : Entry} (hmx : E.mode = .bor)
+    (hA : (E.fresh && E.ty != .int) = true ∨ S.R = [])
+    (hσ : ∀ d0 ∈ E.path, S.isPi d0.root = true → d0.kind.isName = false → S.σ d0.root ⊆ allKinds S.T)
+    {d : Dep} :
+    d ∈ memDeps (S.subE (S.liftE x E)).path ↔
+      (∃ d0 ∈ memDeps E.path, S.isPi d0.root = false ∧ d = d0.ren S.ρ) ∨
+      (∃ d0 ∈ memDeps E.path, S.isPi d0.root = true ∧ ∃ r, S.σ d0.root = [⟨r, .self⟩] ∧ r ∈ S.T ∧
+        d = ⟨r, d0.kind.coarse⟩) := by
+  have hpath : (S.liftE x E).path = rds S.ρ E.path ++ (if E.fresh && E.ty != .int then [] else S.A) := by
+    simp [liftE, hmx, Mode.ownSlot]
+  have hAm : memDeps ((if E.fresh && E.ty != .int then [] else S.A).flatMap S.subD) = [] := by
+    split
+    · rfl
+    · rename_i hnf
+      have hR : S.R = [] := hA.resolve_left hnf
+      unfold memDeps
+      apply List.filter_eq_nil_iff.mpr
+      intro d hd
+      obtain ⟨a, ha, hda⟩ := List.mem_flatMap.mp hd
+      have hna : a.kind.isName = true := by
+        unfold RSetup.A at ha; rw [S.Rf_nil h hR] at ha
+        simp only [compAll, List.flatMap_nil, List.nil_append] at ha
+        exact h.N_name a ha
+      rw [S.mem_subD_name hna hda]; simp [hna]
+  have hsplit : memDeps (S.subE (S.liftE x E)).path = memDeps ((rds S.ρ E.path).flatMap S.subD) := by
+    rw [subE_path, hpath, List.flatMap_append]
+    unfold memDeps at hAm ⊢
+    rw [List.filter_append, hAm, List.append_nil]
+  rw [hsplit]
+  exact S.mem_memDeps_subD_rds h hσ
+
 theorem kill_killNames_comm (e : Eff) (hv : Bool) (x : Var) : ∀ (ds : List Dep) (Γ : Ctx),
     A2.kill e hv x (A2.killNames ds Γ) = A2.killNames ds (A2.kill e hv x Γ)
   | [], _ => rfl
@@ -7708,6 +7743,61 @@ theorem canon_kill_T (h : S.OK) {Γ : Ctx} (hab : S.AbsOK Γ) (hw : CtxWF Γ) (h
     · rw [canon_frame _ hy] at hB
       refine ⟨killE e false r B, by rw [A2.kill, canon_frame _ hy, hB]; rfl, ?_⟩
       intro d hd; rwa [killE_vdeps]
+
+/-- What a list of changes ends, where the contexts stand weaker. -/
+theorem _root_.A2.Weaker.killNames {Γ Γ' : Ctx} (hw : Weaker Γ Γ') : ∀ L : List Dep,
+    Weaker (A2.killNames L Γ) (A2.killNames L Γ')
+  | [] => hw
+  | d :: L => (Weaker.killNames hw L).kill _ _ _
+
+/-- The root a `thru` region stands for (its argument). -/
+def thruRoot (S : RSetup) (d : Dep) : Dep := ⟨((S.σ d.root).headD d).root, d.kind⟩
+
+/-- **AGORA-1316: changes through `thru` regions, where the call places
+    them** (`canon_kill_T`, over a list). -/
+theorem canon_killNames_T (h : S.OK) : ∀ (L : List Dep) {Γ : Ctx}, S.AbsOK Γ → CtxWF Γ → NameWF Γ →
+    (∀ d ∈ L, (∃ r, S.σ d.root = [⟨r, .self⟩] ∧ r ∈ S.T) ∧ (∀ i, d.kind.bound ≠ .dropInAt i) ∧
+      d.kind.bound ≠ .replace) →
+    Weaker (A2.killNames (L.map S.thruRoot) (S.canon Γ)) (S.canon (A2.killNames L Γ))
+  | [], Γ, hab, hw, hn, _ => Weaker.refl (canon_wf_sub h hab hw hn) (canon_names_sub h hab hn)
+  | d :: L, Γ, hab, hw, hn, hL => by
+    have ih := canon_killNames_T h L hab hw hn (fun d' hd' => hL d' (List.mem_cons_of_mem _ hd'))
+    obtain ⟨⟨r, hσ, hr⟩, hat, hrp⟩ := hL d (by simp)
+    have hth : (S.thruRoot d).root = r := by simp [thruRoot, hσ]
+    show Weaker (A2.kill (S.thruRoot d).kind.bound false (S.thruRoot d).root
+        (A2.killNames (L.map S.thruRoot) (S.canon Γ))) (S.canon (A2.kill d.kind.bound false d.root (A2.killNames L Γ)))
+    rw [hth]
+    exact (ih.kill _ _ _).trans (canon_kill_T h (hab.killNames L) (hw.killNames L) (hn.killNames L) hσ hr hat hrp)
+
+/-- `hits_subE_liftE_T`, of what a binding depends on in memory. -/
+theorem hitsMem_subE_liftE_T (h : S.OK) {q r : Var} (hσ : S.σ q = [⟨r, .self⟩]) (hr : r ∈ S.T)
+    {e : Eff} (he : ∀ i, e ≠ .dropInAt i) {w : Var} {E : Entry}
+    (hhit : hitsMem e false r (S.subE (S.liftE w E)) = true) : hitsMem e false q E = true := by
+  unfold hitsMem at hhit ⊢
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true,
+    Bool.not_eq_true'] at hhit ⊢
+  obtain ⟨hg, d, hd, ⟨hdr, hnm⟩, hk⟩ := hhit
+  refine ⟨?_, ?_⟩
+  · by_cases hrb : E.mode = .rootb
+    · exact Or.inr hrb
+    · refine Or.inl ?_
+      rcases hg with hg | hg
+      · rwa [subE_ty, liftE_ty w hrb] at hg
+      · exact absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hg)) hrb
+  · obtain ⟨d0, hd0, _, hσ0, hn0, hkd⟩ := S.mem_subE_liftE_T h hd (hdr ▸ hr)
+    rw [hdr] at hσ0
+    have hq : d0.root = q := h.σ_T_inj _ _ _ hσ0 hσ hr
+    exact ⟨d0, hd0, ⟨hq, hn0⟩, Eff.kills_coarse he (hkd ▸ hk)⟩
+
+/-- What a change up to `.drop` hits in memory, a `.drop` hits. -/
+theorem _root_.A2.hitsMem_drop {e : Eff} {hv : Bool} {x : Var} {E : Entry} (he : e.le .drop)
+    (h : hitsMem Eff.drop hv x E = false) : hitsMem e hv x E = false := by
+  unfold hitsMem at h ⊢
+  simp only [Bool.and_eq_false_iff, List.any_eq_false, Bool.and_eq_true, beq_iff_eq,
+    Bool.not_eq_true', not_and] at h ⊢
+  rcases h with h | h
+  · exact Or.inl h
+  · exact Or.inr fun d hd hr hk => h d hd hr (Eff.kills_drop he hk)
 
 /-- AGORA-937 (item 3): a region binding, lifted and substituted, is a
     region, of the same type and as a root of a change the same. -/
