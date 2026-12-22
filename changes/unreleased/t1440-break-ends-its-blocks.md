@@ -8,4 +8,5 @@
   does where the body runs to its end; the message names the `break` or
   the `continue`. A program that is refused read freed memory on that
   path: read the value before the exit, copy it, or give the outer
-  binding a new value first.
+  binding a new value first. A binding a `;` defer reads lives until the
+  defer runs, so a view of it is still accepted.
