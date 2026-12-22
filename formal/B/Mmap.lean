@@ -25,7 +25,8 @@ The bytes are made in one of two ways:
   `mapped` set and `owned` the empty `vec_new`, which has no buffer
   (`mfMap`). `file_map` and `file_map_stream` are `__file_map` with its
   read-ahead hint off and on, which changes how the pages come in, not
-  which block they are;
+  which block they are. `file_map_stat` maps the same
+  way (`nurl_file_map_stat`: the same fresh block, and the file's stat);
 * `__mf_of_vec v` (the empty file, a platform that maps no files, and
   `mapped_of_bytes`) takes `p` and `n` from a `Vec` the call is handed
   (`vec_data`, `vec_len`) and moves the `Vec` into `owned`. The move copies

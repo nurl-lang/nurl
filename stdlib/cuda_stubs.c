@@ -63,6 +63,7 @@ int cuMemcpyDtoH_v2()        { return CUDA_ERROR_NO_DEVICE; }
 int cuMemcpyDtoD_v2()        { return CUDA_ERROR_NO_DEVICE; }
 int cuMemcpyPeer()           { return CUDA_ERROR_NO_DEVICE; }
 int cuMemcpyHtoDAsync_v2()   { return CUDA_ERROR_NO_DEVICE; }
+int cuMemcpyDtoHAsync_v2()   { return CUDA_ERROR_NO_DEVICE; }
 
 /* ── pinned / registered host memory ─────────────────────────── */
 int cuMemHostAlloc(void *pp) { if (pp) *(void **)pp = 0; return CUDA_ERROR_NO_DEVICE; }
@@ -73,6 +74,7 @@ int cuMemHostUnregister()    { return CUDA_ERROR_NO_DEVICE; }
 /* ── streams ─────────────────────────────────────────────────── */
 int cuStreamCreate(void *o)  { if (o) *(void **)o = 0; return CUDA_ERROR_NO_DEVICE; }
 int cuStreamSynchronize()    { return CUDA_ERROR_NO_DEVICE; }
+int cuStreamWaitEvent()      { return CUDA_ERROR_NO_DEVICE; }
 int cuStreamBeginCapture_v2(){ return CUDA_ERROR_NO_DEVICE; }
 int cuStreamEndCapture(void *s, void *g) { (void)s; if (g) *(void **)g = 0; return CUDA_ERROR_NO_DEVICE; }
 

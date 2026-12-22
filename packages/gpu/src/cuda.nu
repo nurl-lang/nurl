@@ -23,9 +23,9 @@ $ `stdlib/std/thread.nu`
 
 // Each context's graph stream (see __cuda_gstream): two parallel columns,
 // context and stream, behind a lock.
-: CudaGs { ( Vec i ) ctx ( Vec i ) st }
+: CudaGs { ( Vec i ) ctx ( Vec i ) st ( Vec i ) up ( Vec i ) dn }
 
-@ __cuda_gs0 → ( Locked CudaGs ) { ^ ( locked_new [CudaGs] @ CudaGs { ( vec_new [i] ) ( vec_new [i] ) } ) }
+@ __cuda_gs0 → ( Locked CudaGs ) { ^ ( locked_new [CudaGs] @ CudaGs { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } ) }
 
 : ( Locked CudaGs ) g_cuda_gs ( __cuda_gs0 )
 
@@ -91,7 +91,11 @@ $ `stdlib/std/thread.nu`
 
 & `cuda` @ cuMemcpyHtoDAsync_v2 i dst in *u src i n i stream → i32
 
+& `cuda` @ cuMemcpyDtoHAsync_v2 *u dst i src i n i stream → i32
+
 & `cuda` @ cuStreamSynchronize i stream → i32
+
+& `cuda` @ cuStreamWaitEvent i stream i hev i32 flags → i32
 
 & `cuda` @ cuStreamCreate inout i out i32 flags → i32
 
@@ -267,7 +271,7 @@ raw @ cuda_ctx_destroy_dev i dev i ctx → i {
         : ~ CudaGs t ( locked_take [CudaGs] g_cuda_gs )
         : ~ i k 0
         ~ < k ( vec_len [i] . t ctx ) {
-            ? == ( vec_at [i] . t ctx k ) ctx { ( vec_set [i] . t ctx k 0 ) ( vec_set [i] . t st k 0 ) } {}
+            ? == ( vec_at [i] . t ctx k ) ctx { ( vec_set [i] . t ctx k 0 ) ( vec_set [i] . t st k 0 ) ( vec_set [i] . t up k 0 ) ( vec_set [i] . t dn k 0 ) } {}
             = k + k 1
         }
         ( locked_restore [CudaGs] g_cuda_gs t )
@@ -415,9 +419,16 @@ unsafe @ cuda_host_free sink * u p → i { ^ # i ( cuMemFreeHost p ) }
 // for every device's context. `p` must be page-aligned (mmap is).
 unsafe @ cuda_host_register * u p i bytes → i { ^ # i ( cuMemHostRegister_v2 p bytes 9 ) }
 
+// Page-lock plain memory of the process, read and written by the device:
+// `p` page-aligned and its pages in place already (what is not is faulted
+// in under the driver's lock, every other thread's calls waiting).
+unsafe @ cuda_host_lock * u p i bytes → i { ^ # i ( cuMemHostRegister_v2 p bytes # i32 1 ) }
+
 unsafe @ cuda_host_unregister * u p → i { ^ # i ( cuMemHostUnregister p ) }
 
 raw @ cuda_htod_async i dptr * u host i bytes i stream → i { ^ # i ( cuMemcpyHtoDAsync_v2 dptr host bytes stream ) }
+
+raw @ cuda_dtoh_async * u host i dptr i bytes i stream → i { ^ # i ( cuMemcpyDtoHAsync_v2 host dptr bytes stream ) }
 
 raw @ cuda_stream_sync i stream → i { ^ # i ( cuStreamSynchronize stream ) }
 
@@ -476,19 +487,36 @@ raw @ cuda_event_free sink i ev → v { ? != ev 0 { : i32 _r ( cuEventDestroy_v2
 // has its own, found by the context current when it is asked for (every
 // caller has bound the one it means): two parallel columns, behind a lock.
 
-unsafe @ __cuda_gstream → i {
+unsafe @ __cuda_gstream → i { ^ ( cuda_ctx_stream 0 ) }
+
+// The current context's own stream for graphs (which 0), for copies to the
+// device (1) or for copies from it (2) — made on first use, 0 when there is
+// no context or the driver refuses one. A stream a direction is what lets
+// an upload, a download and a kernel run at the same time.
+unsafe @ cuda_ctx_stream i which → i {
     : ~ i cur 0
     ? | != # i ( cuCtxGetCurrent cur ) 0 == cur 0 { ^ 0 } {}
     : ~ CudaGs t ( locked_take [CudaGs] g_cuda_gs )
-    : ~ i found 0
+    : ~ i at -1
     : ~ i free_at -1
     : ~ i k 0
-    ~ & == found 0 < k ( vec_len [i] . t ctx ) {
+    ~ & < at 0 < k ( vec_len [i] . t ctx ) {
         : i c ( vec_at [i] . t ctx k )
-        ? == c cur { = found ( vec_at [i] . t st k ) } {}
+        ? == c cur { = at k } {}
         ? & == c 0 < free_at 0 { = free_at k } {}
         = k + k 1
     }
+    ? < at 0 {
+        ? >= free_at 0 { = at free_at } {
+            = at ( vec_len [i] . t ctx )
+            ( vec_push [i] . t ctx 0 )
+            ( vec_push [i] . t st 0 )
+            ( vec_push [i] . t up 0 )
+            ( vec_push [i] . t dn 0 )
+        }
+        ( vec_set [i] . t ctx at cur )
+    } {}
+    : ~ i found ? == which 0 ( vec_at [i] . t st at ) ? == which 1 ( vec_at [i] . t up at ) ( vec_at [i] . t dn at )
     ? == found 0 {
         : ~ i st 0
         // CU_STREAM_NON_BLOCKING: a blocking stream forms implicit
@@ -498,18 +526,18 @@ unsafe @ __cuda_gstream → i {
         // coupling.
         ? == # i ( cuStreamCreate st # i32 1 ) 0 {
             = found st
-            ? >= free_at 0 {
-                ( vec_set [i] . t ctx free_at cur )
-                ( vec_set [i] . t st free_at st )
-            } {
-                ( vec_push [i] . t ctx cur )
-                ( vec_push [i] . t st st )
-            }
+            ? == which 0 { ( vec_set [i] . t st at st ) } ? == which 1 { ( vec_set [i] . t up at st ) } { ( vec_set [i] . t dn at st ) }
         } {}
     } {}
     ( locked_restore [CudaGs] g_cuda_gs t )
     ^ found
 }
+
+// `ev` recorded on `stream`; work submitted to `stream` from here on waits
+// for `ev` on the device (the host does not).
+raw @ cuda_event_record_on i ev i stream → i { ^ # i ( cuEventRecord ev stream ) }
+
+raw @ cuda_stream_wait i stream i ev → i { ^ # i ( cuStreamWaitEvent stream ev # i32 0 ) }
 
 // Held across a begin's check, the driver's begin and the publish of its
 // stream, and across an end's close: one capture slot, taken as one step.

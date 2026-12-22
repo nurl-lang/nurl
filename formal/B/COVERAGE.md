@@ -15,15 +15,15 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 35, of which 26 hold raw code; with at least one named function: 33; with none: 2.
-- **Functions in those files**: 1463; named in `formal/B/`: 296.
+- **Files listed**: 35, of which 25 hold raw code; with at least one named function: 33; with none: 2.
+- **Functions in those files**: 1465; named in `formal/B/`: 299.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
 | `stdlib/core/box.nu` | yes | 17 | 12 | 5 |
 | `stdlib/core/builtins.nu` | yes | 0 | 0 | 0 |
 | `stdlib/core/cell.nu` | yes | 15 | 15 | 0 |
-| `stdlib/core/mem.nu` | yes | 7 | 4 | 3 |
+| `stdlib/core/mem.nu` | yes | 8 | 5 | 3 |
 | `stdlib/core/rcbox.nu` | yes | 16 | 7 | 9 |
 | `stdlib/core/slice.nu` | no | 34 | 6 | 28 |
 | `stdlib/core/string.nu` | yes | 77 | 33 | 44 |
@@ -35,13 +35,13 @@ function has no model at all.
 | `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
-| `stdlib/std/deque.nu` | yes | 23 | 18 | 5 |
+| `stdlib/std/deque.nu` | no | 23 | 19 | 4 |
 | `stdlib/std/float.nu` | no | 27 | 1 | 26 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 30 | 7 | 23 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
-| `stdlib/std/mmap.nu` | yes | 12 | 12 | 0 |
+| `stdlib/std/mmap.nu` | yes | 13 | 13 | 0 |
 | `stdlib/std/net.nu` | yes | 153 | 8 | 145 |
 | `stdlib/std/pfile.nu` | yes | 19 | 4 | 15 |
 | `stdlib/std/random.nu` | no | 5 | 1 | 4 |
@@ -76,7 +76,7 @@ Not named: none.
 
 ## `stdlib/core/mem.nu`
 
-Named: `alloc`, `mem_replace`, `raw_block`, `raw_block_zero`.
+Named: `alloc`, `mem_replace`, `raw_block`, `raw_block_zero`, `raw_block_grow`.
 
 Not named: `zalloc`, `raw_block_ptr`, `mem_release_rest`.
 
@@ -148,9 +148,9 @@ Not named: `chan_len`, `chan_is_closed`, `Channel_drop`, `chan_free`, `select_wa
 
 ## `stdlib/std/deque.nu`
 
-Named: `__dq_ensure`, `deque_new`, `deque_push_back`, `deque_push_front`, `deque_pop_front`, `deque_pop_back`, `deque_get`, `deque_front`, `deque_back`, `__dq_release`, `deque_clear`, `__dq_release_moved`, `Deque_drop`, `Deque_trace`, `Deque_sendck`, `Deque_clone`, `deque_free`, `deque_free_with`.
+Named: `__dq_wrap`, `__dq_grow`, `deque_new`, `deque_push_back`, `deque_push_front`, `deque_pop_front`, `deque_pop_back`, `deque_get`, `deque_front`, `deque_back`, `__dq_release`, `deque_clear`, `__dq_release_moved`, `Deque_drop`, `Deque_trace`, `Deque_sendck`, `Deque_clone`, `deque_free`, `deque_free_with`.
 
-Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`, `__dq_len_at`.
+Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`.
 
 ## `stdlib/std/float.nu`
 
@@ -184,7 +184,7 @@ Not named: `__mlkem_params`, `mlkem_ek_len`, `mlkem_dk_len`, `mlkem_ct_len`, `__
 
 ## `stdlib/std/mmap.nu`
 
-Named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_willneed`, `mapped_dontneed`, `mapped_ptr`.
+Named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `file_map_stat`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_willneed`, `mapped_dontneed`, `mapped_ptr`.
 
 Not named: none.
 

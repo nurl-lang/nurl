@@ -17,8 +17,8 @@
 // of "unlock then park" is closed by the runtime.
 //
 // Element type `A` is whatever scalar, pointer, or single-handle struct
-// you instantiate the channel with. Multi-field structs work too — Vec
-// stores them in-place via vec_push/vec_remove. For ownership-sensitive
+// you instantiate the channel with. Multi-field structs work too — the
+// queue, a Deque, stores them in place. For ownership-sensitive
 // payloads, the sender hands ownership over on `chan_send`; if the
 // channel is later closed and `chan_recv` returns None after drain, no
 // items remain pending. Sending into a closed channel (chan_send
@@ -75,6 +75,7 @@
 
 $ `stdlib/std/thread.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/deque.nu`
 
 // ── Fiber FFI bridge — pulled from the standalone `_ffi` module so
 //    both `stdlib/std/async.nu` (the wrapper API) and this file can
@@ -96,9 +97,9 @@ $ `stdlib/core/box.nu`
 : ChImpl [A] {
     Mutex m
     Cond c
-    ( Vec A ) q  // FIFO: push back, pop front
+    ( Deque A ) q  // FIFO: push back, pop front
     i closed  // 0 = open, 1 = closed
-    ( Vec i ) recv_fibers  // parked fiber handles awaiting recv (FIFO)
+    ( Deque i ) recv_fibers  // parked fiber handles awaiting recv (FIFO)
     ( Vec ( Shared SelectWaiter ) ) select_waiters  // one share of each armed `?? {}` select waiter
 }
 
@@ -109,9 +110,9 @@ $ `stdlib/core/box.nu`
     i owners  // copies of the handle alive (the Shared count)
     Mutex m
     Cond c
-    ( Vec A ) q  // FIFO: push back, pop front
+    ( Deque A ) q  // FIFO: push back, pop front
     i closed  // 0 = open, 1 = closed
-    ( Vec i ) recv_fibers  // parked fiber handles awaiting recv (FIFO)
+    ( Deque i ) recv_fibers  // parked fiber handles awaiting recv (FIFO)
     ( Vec ( Shared SelectWaiter ) ) select_waiters  // one share of each armed `?? {}` select waiter
 }
 
@@ -128,15 +129,15 @@ $ `stdlib/core/box.nu`
 % Sync Channel {}
 
 // Type-erased view of ChannelImpl[A]. Every field of ChannelImpl[A] is
-// exactly one machine word — Mutex / Cond / Vec are single-pointer
+// exactly one machine word — Mutex / Cond / Deque / Vec are single-pointer
 // handles, `closed` is an i64 — so the struct layout is INDEPENDENT of
 // the element type A. The select machinery is driven by the compiler
 // with the element type erased to a raw `ctl` pointer; it reads the
 // queue depth, the closed flag, and the waiter list through this view
-// without knowing A. `q` / `recv_fibers` are declared `( Vec i )` here
-// purely as layout placeholders — select never touches element bytes,
-// only the queue's length word (vec_len reads it type-agnostically from
-// the control block).
+// without knowing A. `q` is declared `( Deque i )` here purely as a layout
+// placeholder — select never touches element bytes, only the queue's
+// length word (deque_len reads it type-agnostically from the control
+// block).
 //
 // INVARIANT: ChannelRaw's field order + count MUST mirror
 // ChannelImpl[A] exactly. The select_basic test catches drift.
@@ -144,9 +145,9 @@ $ `stdlib/core/box.nu`
     i owners
     Mutex m
     Cond c
-    ( Vec i ) q
+    ( Deque i ) q
     i closed
-    ( Vec i ) recv_fibers
+    ( Deque i ) recv_fibers
     ( Vec ( Shared SelectWaiter ) ) select_waiters
 }
 
@@ -162,7 +163,7 @@ $ `stdlib/core/box.nu`
 // ── Constructor ────────────────────────────────────────────────────
 
 @ chan_new [A] → ( Channel A ) {
-    ^ @ ( Channel A ) { ( shared_new [( ChImpl A )] @ ( ChImpl A ) { ( mutex_new ) ( cond_new ) ( vec_new [A] ) 0 ( vec_new [i] ) ( vec_new [( Shared SelectWaiter )] ) } ) }
+    ^ @ ( Channel A ) { ( shared_new [( ChImpl A )] @ ( ChImpl A ) { ( mutex_new ) ( cond_new ) ( deque_new [A] ) 0 ( deque_new [i] ) ( vec_new [( Shared SelectWaiter )] ) } ) }
 }
 
 // ── Send / receive ─────────────────────────────────────────────────
@@ -181,7 +182,7 @@ $ `stdlib/core/box.nu`
         ( mutex_unlock . impl m )
         ^ F
     } {}
-    ( vec_push [A] . impl q v )
+    ( deque_push_back [A] . impl q v )
     // Wake any selecting thread parked in a `?? {}` over this channel.
     // Done under the mutex so a concurrent selector that has registered
     // its waiter (also under the mutex) is guaranteed visible. Lock
@@ -191,13 +192,10 @@ $ `stdlib/core/box.nu`
     // the OS thread, so they're cheaper than a cond_signal that
     // would force a pthread context switch. Then signal a pthread
     // waiter in case both kinds are queued.
-    ? > ( vec_len [i] . impl recv_fibers ) 0 {
-        : ?i opt ( vec_remove [i] . impl recv_fibers 0 )
-        ?? opt {
-            T fh → { ( nurl_fiber_unpark fh ) }
-            F → {}
-        }
-    } {}
+    ?? ( deque_pop_front [i] . impl recv_fibers ) {
+        T fh → { ( nurl_fiber_unpark fh ) }
+        F → {}
+    }
     ( cond_signal . impl c )
     ( mutex_unlock . impl m )
     ^ T
@@ -213,14 +211,14 @@ $ `stdlib/core/box.nu`
 @ chan_recv [A] ( Channel A ) ch → ?A {
     : *( ChannelImpl A ) impl # *( ChannelImpl A ) . . ch ctl ctl
     ( mutex_lock . impl m )
-    ~ & == ( vec_len [A] . impl q ) 0 == . impl closed 0 {
+    ~ & == ( deque_len [A] . impl q ) 0 == . impl closed 0 {
         : i fcur ( nurl_fiber_current )
         ? != fcur 0 {
             // On a fiber — push handle, park atomically with mutex
             // release. The worker loop releases . impl m AFTER our
             // swap-out completes, so a concurrent sender sees the
             // queued waiter on a stable PARKED state.
-            ( vec_push [i] . impl recv_fibers fcur )
+            ( deque_push_back [i] . impl recv_fibers fcur )
             // The pthread_mutex_t itself — the C side casts it back.
             : *u mptr ( mutex_raw . impl m )
             : i mraw # i mptr
@@ -233,12 +231,12 @@ $ `stdlib/core/box.nu`
             ( cond_wait . impl c . impl m )
         }
     }
-    ? == ( vec_len [A] . impl q ) 0 {
+    ? == ( deque_len [A] . impl q ) 0 {
         // Closed AND empty.
         ( mutex_unlock . impl m )
         ^ @ ?A { F # A 0 }
     } {}
-    : ?A opt ( vec_remove [A] . impl q 0 )
+    : ?A opt ( deque_pop_front [A] . impl q )
     ( mutex_unlock . impl m )
     ^ opt
 }
@@ -249,11 +247,11 @@ $ `stdlib/core/box.nu`
 @ chan_try_recv [A] ( Channel A ) ch → ?A {
     : *( ChannelImpl A ) impl # *( ChannelImpl A ) . . ch ctl ctl
     ( mutex_lock . impl m )
-    ? == ( vec_len [A] . impl q ) 0 {
+    ? == ( deque_len [A] . impl q ) 0 {
         ( mutex_unlock . impl m )
         ^ @ ?A { F # A 0 }
     } {}
-    : ?A opt ( vec_remove [A] . impl q 0 )
+    : ?A opt ( deque_pop_front [A] . impl q )
     ( mutex_unlock . impl m )
     ^ opt
 }
@@ -269,9 +267,8 @@ $ `stdlib/core/box.nu`
     ( __chan_fire_select_waiters . impl select_waiters )
     // Wake every parked fiber receiver — they re-check the predicate,
     // see closed, and return None.
-    ~ > ( vec_len [i] . impl recv_fibers ) 0 {
-        : ?i opt ( vec_remove [i] . impl recv_fibers 0 )
-        ?? opt {
+    ~ > ( deque_len [i] . impl recv_fibers ) 0 {
+        ?? ( deque_pop_front [i] . impl recv_fibers ) {
             T fh → { ( nurl_fiber_unpark fh ) }
             F → {}
         }
@@ -283,7 +280,7 @@ $ `stdlib/core/box.nu`
 @ chan_len [A] ( Channel A ) ch → i {
     : *( ChannelImpl A ) impl # *( ChannelImpl A ) . . ch ctl ctl
     ( mutex_lock . impl m )
-    : i n ( vec_len [A] . impl q )
+    : i n ( deque_len [A] . impl q )
     ( mutex_unlock . impl m )
     ^ n
 }
@@ -435,7 +432,7 @@ $ `stdlib/core/box.nu`
 @ __chan_raw_poll i ctl → i {
     : *ChannelRaw impl # *ChannelRaw ctl
     ( mutex_lock . impl m )
-    : i ql ( vec_len [i] . impl q )
+    : i ql ( deque_len [i] . impl q )
     : ~ i r 0
     ? > ql 0 { = r 1 } { ? != 0 . impl closed { = r 2 } {} }
     ( mutex_unlock . impl m )

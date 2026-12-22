@@ -1367,10 +1367,13 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     ^ F
 }
 
+// (The call comes first in `= ch | ( … ) ch`: `|` does not ask its right side
+// once the left is T, and the assignments after the first change would wait
+// for the next walk, one name per walk.)
 @ __gkc_assigns ( Vec String ) t i lo i hi b ctx inout GkcU u → b {
     : ~ b ch F
     : ~ i k lo
-    ~ < k hi { = ch | ch ( __gkc_assign_at t k ctx u ) = k + k 1 }
+    ~ < k hi { = ch | ( __gkc_assign_at t k ctx u ) ch = k + k 1 }
     ^ ch
 }
 
@@ -1394,7 +1397,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
         ? | == kk 1 == kk 2 {
             : i he ( vec_at [i] . u e1 k )
             : b hc & ctx == elseu 1
-            = ch | ch ( __gkc_assigns t + k 2 he hc u )
+            = ch | ( __gkc_assigns t + k 2 he hc u ) ch
             : b cu & == elseu 1 ( __gkc_uni t + k 2 he u )
             = pend ? cu 1 0
             = pendif ? == kk 1 1 0
@@ -1406,9 +1409,9 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
             : i he ( vec_at [i] . u e1 k )
             : i s1 ( vec_at [i] . u e2 k )
             : i s2 ( vec_at [i] . u e3 k )
-            = ch | ch ( __gkc_assigns t + k 2 s1 ctx u )
+            = ch | ( __gkc_assigns t + k 2 s1 ctx u ) ch
             : b cu ( __gkc_uni t + s1 1 s2 u )
-            = ch | ch ( __gkc_assigns t + s2 1 he & ctx cu u )
+            = ch | ( __gkc_assigns t + s2 1 he & ctx cu u ) ch
             = pend ? cu 1 0
             = pendif 0
             = k + he 1
@@ -1445,7 +1448,7 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
             = err ( __gkc_why `SYNC() (or a shared array or a warp shuffle) where the threads of a block may part: every if / for / while around it must decide the same for the whole block` ( __gkc_ti t k ) )
             ^ F
         } {}
-        = ch | ch ( __gkc_assign_at t k ctx u )
+        = ch | ( __gkc_assign_at t k ctx u ) ch
         = k + k 1
     }
     ^ ch
@@ -1494,12 +1497,13 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     ( string_push_str nu ( string_data ( __gkc_ld4_targets t ) ) )
     ( string_push_str nu ( string_data ( __gkc_window_names t ) ) )
     : ~ String err ( string_new )
-    : ~ i rounds 0
     // (a window's loads are per thread, as a written buffer's are)
     : ~ String wr2 ( string_from writable )
     ( string_push_str wr2 ( string_data ( __gkc_window_names t ) ) )
     : ~ GkcU u ( __gkc_u_new t ( string_data nu ) ( string_data wr2 ) )
-    ~ & < rounds 256 ( __gkc_uwalk t u F err ) { = rounds + rounds 1 }
+    // Until a walk marks no name: what a barrier stands under is read from the
+    // finished answer only. Every walk but the last marks one, so it ends.
+    ~ ( __gkc_uwalk t u F err ) {}
     : b _f ( __gkc_uwalk t u T err )
     ^ err
 }

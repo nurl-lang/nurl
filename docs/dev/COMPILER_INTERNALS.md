@@ -116,7 +116,9 @@ layout, trait contract and dyn-trait requirement is in a table.
   `--keep=` roots.
 - `lazy_reach`: library functions (`stdlib/`, `deps/`) that nothing
   reaches are skipped by the walk; a type's drop, clone, share and trace
-  hooks are reached with the type. Only for a module with `main`, and off
+  hooks are reached with the type, and the functions a `select` calls with
+  a body that has one. A `%` block that holds nothing (`% Sync T {}`)
+  reaches nothing. Only for a module with `main`, and off
   under `--no-dce`, `--lint` and `-g`; `NURL_LAZY_TRACE` names what it
   keeps.
 - `read_type_layouts`: declared fields and enum payload storage.

@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.19.5] — 2026-12-22
+
+Requires NURL 0.106.0 (`PFILE_READ_DIRECT`).
+
+### Added
+
+- **Transfers that run beside the kernels** (AGORA-1429). `gpu_pinned g
+  bytes` is page-locked host memory; `gpu_xfer g ups dns` starts copies
+  between it and device buffers, up and down at the same time, behind the
+  work already submitted and beside what is submitted next;
+  `gpu_xfer_wait` finishes them. Every range is checked against both sides
+  before anything is submitted, an upload and a download that share bytes
+  are refused (nothing orders the two), and a transfer keeps the memory and the
+  buffers of its copies alive until it is over, so no copy runs into memory
+  that was let go. On a PCIe 3.0 x16 link: 12.3 GB/s up, 11.9 down, 17.2
+  both at once. On the CPU backend the copies are done by the call.
+  The memory is faulted in as the process's own and then registered: the
+  driver's lock is held 0.1 s a GiB, where `cuMemHostAlloc` held it for
+  0.35 s, in which no other thread's launch gets through.
+- `gpu_pinned_read h reads nt`: ranges of files read into such memory by
+  `nt` threads; reads that overlap, or do not fit, are refused.
+
 ## [0.19.4] — 2026-12-19
 
 Requires NURL 0.91.0.

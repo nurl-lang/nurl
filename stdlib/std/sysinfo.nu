@@ -70,15 +70,17 @@ $ `stdlib/core/string.nu`
 //
 //   ( sys_os )              → i    one of SYS_OS_*: what this program was
 //                                  compiled for (a link-time constant)
-//   ( sys_mem_available )   → ?i   bytes the host can hand out now without
+//   ( sys_mem_available )   → ?i   bytes this process can have now without
 //                                  swapping
-//   ( sys_mem_total )       → ?i   bytes of physical memory
+//   ( sys_mem_total )       → ?i   bytes of physical memory in the machine
 //
 // A host command line, a file suffix or a cache directory that differs by
 // platform asks sys_os rather than reading $OS. Memory is None where the
 // platform cannot say (wasm, the unikernel); "available" is Linux's
-// MemAvailable, Windows' ullAvailPhys, and the free plus inactive pages on
-// macOS and FreeBSD.
+// MemAvailable — or what a container's memory limit (cgroup v1 or v2, the
+// tightest of the levels around the process) leaves, file cache counted as
+// free, where that is less — Windows' ullAvailPhys, and the free plus
+// inactive pages on macOS and FreeBSD.
 
 & `c` @ nurl_host_os → i
 

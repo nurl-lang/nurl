@@ -4,7 +4,7 @@ Read, verify, write and dequantise GGUF, the tensor container of
 llama.cpp, whisper.cpp and stable-diffusion.cpp, in pure NURL with no
 dependencies beyond the standard library.
 
-**Status:** stable. **Requires:** NURL 0.104.0 or later.
+**Status:** stable. **Requires:** NURL 0.106.0 or later.
 
 ## Install
 
@@ -89,6 +89,7 @@ file).
 | `gguf_find_kv` / `gguf_kv_int_or` / `gguf_kv_f_or` / `gguf_kv_str_or` / `gguf_kv_int_at` | metadata lookups with a default |
 | `gguf_find_tensor` / `gguf_tensor_bytes` | locate a tensor; its bytes as a view into the mapping |
 | `gguf_tensor_willneed` / `gguf_tensor_dontneed` | page-cache hints for a byte range of a tensor |
+| `gguf_tensor_direct` / `gguf_tensor_pos` | the file a tensor is in, opened for reads past the page cache (`PFILE_READ_DIRECT`), and where in it the tensor starts; none when the path no longer names the file that was mapped |
 | `gguf_type_name` / `gguf_type_blck` / `gguf_type_size` | ggml type facts |
 | `gguf_dequant g i` | whole tensor → little-endian f32 |
 | `gguf_dequant_range g i first count` | a block-aligned slice — one row of a 4 GB table |

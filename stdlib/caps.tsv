@@ -217,6 +217,7 @@ nurl_fiber_wake	thread	starts, joins, schedules or synchronises threads and fibe
 nurl_fiber_worker_id	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_yield	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_file_map	fs.read	opens or reads a file or the system's certificate store
+nurl_file_map_stat	fs.read+fs.meta	opens or reads a file or the system's certificate store; reads names and metadata of files and directories, or watches them
 nurl_file_sync	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_file_truncate	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_file_unmap	fs.read	opens or reads a file or the system's certificate store
