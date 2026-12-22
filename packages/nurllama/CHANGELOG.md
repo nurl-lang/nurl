@@ -2,6 +2,28 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.45.2] — unreleased
+
+### Changed
+
+- **Block-sparse attention (QSA) no longer slows a long context down**
+  (AGORA-1466). Every position past the budget scores all blocks before it,
+  and the scores were the largest item of a 64k prompt's device time: each
+  position read the whole table of block keys from the device's memory. A
+  prompt's chunk is now scored 16 positions at a time against 256 blocks as
+  one product of tiles, the keys read once for all 16; the scores are the
+  same bits.
+- **The selection of the best blocks reads 16 scores at a time**, keeps only
+  those still in question after half of its passes, and stops counting when
+  a pass cuts off exactly the budget. A step's selection at 64k takes 31 µs
+  instead of 176, and the set it keeps is the same.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts,
+`nurllama bench` with the experts the prompt uses already loaded, tok/s;
+@@MEAS@@
+
 ## [0.45.1] — 2026-12-22
 
 Requires gpukit 0.13.7.

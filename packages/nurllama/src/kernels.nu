@@ -6926,6 +6926,10 @@ if (most > topkb && k0 < most) {
     ( string_push_char o 10 )
 }
 
+// The longest row the block selection counts: a warp's keys by their part of
+// the range in 16 bits, eight warps a block (__lk_qsa_sel_body).
+: i QSA_SEL_MAX 524280
+
 // QSA's selection: for position b the keys it attends, as a row of
 // `lmax + 1` floats in `idx` — idx[0] the count, 0 when the position is
 // within its budget (it attends every earlier position: the dense path),
@@ -7027,10 +7031,11 @@ if (most > topkb && k0 < most) {
     }
 }` ) )
     : b fours & & == 0 % maxblk 4 == 0 % . isc dptr 16 == 0 % . scr dptr 16
-    ? | | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 ! fours {
+    ? | | | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 ! fours > maxblk QSA_SEL_MAX {
         // the CPU backend and the f32 cache's sel mask keep the serial walk
-        // (and rows that cannot be read four scores at a time: the caller
-        // makes them so, __lm_qsa_blocks)
+        // (and rows that cannot be read four scores at a time — the caller
+        // makes them so, __lm_qsa_blocks — or are longer than the counts
+        // hold)
         ^ ( __lk_ew kit c `nl_qsa_select` ( string_data sel_serial ) batch plan )
     } {
         // CUDA with a quantised cache: a 256-thread block a position. The
