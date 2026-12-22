@@ -1,5 +1,6 @@
 // shadowing_owner_dies_at_block_end: an inner binding shadows an outer one of the same name; a borrow of the inner one outlives its block.
-// map: exitScope | A1 | rejected | h91 | borrow of shadowing inner Vec's element outlives its block
+// The outer binding gets a copy (docs/MEMORY.md §2.2).
+// map: exitScope | A1 | runs-clean | h91 | borrow of shadowing inner Vec's element given to an outer binding, copied in
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 

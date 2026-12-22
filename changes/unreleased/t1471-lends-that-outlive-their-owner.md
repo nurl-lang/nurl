@@ -15,9 +15,15 @@
     parameter's, `: String s ( vec_at [String] s 0 )`;
   - a binding that holds a borrowed value on one path and one of its own on
     another, given to a `sink`, stored or returned;
+  - in a closure's body, a field of a capture, or one of two captures, under a
+    name and given to a `sink`: `: String s . b s ( eat s )`,
+    `: String s ? c x z ( eat s )`;
   - an option parameter handed back inside an option, `^ @ ??T { T o }`;
   - a `vec_get` payload of a type with padding, `{ b ok String s }`, given to a
     `sink`: the Vec released it a second time.
+
+  The payload of a captured enum given to a `sink` by a returned closure was
+  copied twice, and one copy leaked.
 
   A field read straight out of a call's result, `. ( f w ) s`, leaked where it
   was stored in a field, put in a returned literal, or read out of a struct with

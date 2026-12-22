@@ -48603,13 +48603,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         ? & & & & & & summary_callee != 0 g_bck_closure_depth == 0 g_clo_ret_body ( is_ident_tok bck_arg_tt ) ( str_has_index callee_sink arg_idx ) ( __type_needs_drop at syms ) ! ( __is_clo_capture syms bck_arg_val ) {
             : s __ctr ( __clo_nc_derived syms bck_arg_val )
             ? & != 0 ( nurl_str_len __ctr ) ( __is_clo_capture syms __ctr ) {
-                // (Only the payload of an option capture matched as it is,
-                // `?? x { T s → … }`: a field's is part of a struct the env
-                // keeps whole.)
-                : s __cct ( nurl_sym_get syms __ctr )
-                ? & & ( seq ( __recd syms bck_arg_val `__plroot` ) __ctr ) != 0 ( nurl_str_starts __cct `{ i1, ` ) ( seq ( __wrap_part __cct 0 ) at ) {
-                    ( __clo_payload_taken syms cg __ctr )
-                } {}
+                ? ( __clo_pay_capture syms bck_arg_val ) { ( __clo_payload_taken syms cg __ctr ) } {}
             } {}
         } {}
         ? & & != 0 g_lm_depth ( is_ident_tok bck_arg_tt ) ! __callee_shadowed {
@@ -49074,7 +49068,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // An enum's payload, which the arm only borrows: a copy goes
             // over; one that cannot be copied is rejected (h231). (Other
             // borrowing bindings are cursors a `sink` takes over.)
-            ? & & ( is_ident_tok bck_arg_tt ) ( seq arg_lent `1` ) ( seq ( nurl_sym_get2 syms bck_arg_val `__enum_pl` ) `1` ) {
+            ? & & & ! __crcp ( is_ident_tok bck_arg_tt ) ( seq arg_lent `1` ) ( seq ( nurl_sym_get2 syms bck_arg_val `__enum_pl` ) `1` ) {
                 ? ( __clone_supported at syms ) { = av ( mem_emit_cloneif cg at av arg_lent ) } {
                     ? ( __nc_drop_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {}
                 }
@@ -124622,6 +124616,9 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 // the handover clears any flag. (AGORA-1471.)
 @ __sink_lend_cond i syms i cg s val s lent → s {
     ? | | == 0 ( nurl_str_len lent ) ( __vget_live syms val ) != 0 ( nurl_sym_len2 syms val `__eslot` ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (A closure's capture, or the payload of an option capture: the env gives
+    // it up, __clo_payload_taken.)
+    ? | ( __is_clo_capture syms val ) ( __clo_pay_capture syms val ) { ^ ( nurl_str_cat `` `` ) } {}
     : s up ( mem_udrop_ptr_of syms val )
     ? == 0 ( nurl_str_len up ) {
         // (An enum's payload is copied by its own rule.)
@@ -124882,6 +124879,15 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : s p ( nurl_sym_get2 syms name `__ptr` )
     ? == 0 ( nurl_str_len p ) { ^ F } {}
     ^ ( str_contains_word ( nurl_sym_get syms `__clo_cap_ptrs__` ) p )
+}
+
+// Is `name` the payload of an option capture matched as it is, `?? x { T s →
+// … }`? A field's is part of a struct the env keeps whole.
+@ __clo_pay_capture i syms s name → b {
+    : s r ( __recd syms name `__plroot` )
+    ? | == 0 ( nurl_str_len r ) ! ( __is_clo_capture syms r ) { ^ F } {}
+    : s rt ( nurl_sym_get syms r )
+    ^ & != 0 ( nurl_str_starts rt `{ i1, ` ) ( seq ( __wrap_part rt 0 ) ( nurl_sym_get syms name ) )
 }
 
 // Does source expression `sx`, in a closure body, name one of the
