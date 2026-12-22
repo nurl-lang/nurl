@@ -31,10 +31,10 @@
   (AGORA-1456).
 
   Programs of these forms that were refused for a borrow the compiler could not
-  explain now compile too. `tools/fuzz/lend_forms.py` builds 17,835 ways to
+  explain now compile too. `tools/fuzz/lend_forms.py` builds 20,175 ways to
   borrow a value and take it on, and CI holds each of them clean under the
-  sanitizers or refused, 121 forms of the known issue below excepted; before
-  this change 7,415 of them were neither.
+  sanitizers or refused, except the forms of the two known issues below: 121 of
+  the first and 224 of the second.
   One form is newly refused: an option lent by a call given a call's lend, `??
   ( wrap ( vec_at v 0 ) ) { T o → … }`, handed to a `sink` by its name, as a
   value of any other type was. Hand it `( mem_dup o )`.
@@ -49,3 +49,6 @@
 - A parameter given a second name and then stored, `: String t p` and
   `( vec_push v t )` with `p` a parameter, is released twice or leaks in some
   forms (AGORA-1473). Declare `p` as `sink`, or store `( mem_dup p )`.
+- A struct with a field that is an option of an option, `? ?String`, never
+  releases that field, and one read out of it and kept can be read after it was
+  freed (AGORA-1493). Give the inner option a struct of its own.
