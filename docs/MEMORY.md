@@ -2681,7 +2681,9 @@ result lands in owns it, so nothing frees it by hand.
 (`( raw_block n )`, stdlib/core/mem.nu) is `n` bytes from the C
 allocator, released when the block is dropped; code works through a
 typed pointer into it (`# *f ( raw_block_ptr xb )`) and frees nothing by
-hand. Moved into a struct, it goes with the struct. The pointer is
+hand. `( raw_block_grow xb n )` makes it `n` bytes and keeps what it held;
+a pointer taken out of it before that is good no more. Moved into a
+struct, it goes with the struct. The pointer is
 malloc's own result, so a loop over several blocks keeps the alias facts
 a `Vec`'s data pointer, read back from its control block, does not carry.
 

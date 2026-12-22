@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+queued: 2000000
+out of order: 0
+refused after the close
+out of order while it grows: 0
+after the last: -1
+left to the last handle: 66

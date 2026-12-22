@@ -113265,9 +113265,10 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // The program's reference graph, collected while scan_fn_sigs walks every
 // file (0 when lazy compilation cannot run): a function's name → the types
 // its signature names and the identifiers its body spells, a type's → those
-// its fields or variants spell and its hooks, `__roots__` → the functions
-// that compile whatever is referenced and the identifiers of every `%` block
-// and of every global.
+// its fields or variants spell and its hooks, `??{` (a `select` over
+// channels, noted where a body has one) → the functions its lowering calls,
+// `__roots__` → the functions that compile whatever is referenced and the
+// identifiers of every `%` block that holds something and of every global.
 : ~ i g_lazy_edges 0
 // The functions lazy_reach found reachable from the roots: compiled in place.
 : ~ i g_lazy_live 0
@@ -113276,6 +113277,18 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // next '{' to its match), and put the lexer back.
 @ __lazy_collect i lex s owner → v {
     : b _ran ( __lazy_collect_at lex owner T )
+}
+
+// The `%` block starting here: what it spells is reached always. One that
+// holds nothing (`% Sync T {}`) compiles nothing, so what it names is not:
+// a type it marks is reached where code names it.
+@ __lazy_collect_impl i lex → v {
+    ? == g_lazy_edges 0 { ^ } {}
+    : i save ( nurl_lex_cur_start lex )
+    ~ & != ( nurl_lex_type lex ) TT_LBRACE != ( nurl_lex_type lex ) TT_EOF { ( nurl_lex_advance lex ) }
+    : b holds != ( nurl_lex_peek_type lex ) TT_RBRACE
+    ( nurl_lex_set_pos lex save )
+    ? holds { ( __lazy_collect lex `__roots__` ) } {}
 }
 
 // The same walk for a caller that would skip the body next: the lexer is
@@ -113297,11 +113310,16 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
         = at ( nurl_lex_cur_start lex )
         ( nurl_lex_advance lex )
         : ~ i depth 1
+        : ~ i before TT_LBRACE
         ~ & != depth 0 != ( nurl_lex_type lex ) TT_EOF {
             : i tt ( nurl_lex_type lex )
-            ? == tt TT_LBRACE { = depth + depth 1 } {}
+            ? == tt TT_LBRACE {
+                = depth + depth 1
+                ? == before TT_QUESTQUEST { ( nurl_sym_append_word g_lazy_edges owner `??{` ) } {}
+            } {}
             ? == tt TT_RBRACE { = depth - depth 1 } {}
             ? ( is_ident_tok tt ) { ( __lazy_note owner ( nurl_lex_val lex ) ) } {}
+            = before tt
             ( nurl_lex_advance lex )
         }
         ( __body_end_note lex at ( nurl_lex_cur_start lex ) )
@@ -113411,10 +113429,10 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     : Tab q @ Tab { ( nurl_sym_new ) }
     : ~ i qn 0
     : ~ i qi 0
-    // (…and the library functions the compiler's own desugarings call by
-    // name: a `select` over channels.)
-    : ~ s cur ( nurl_str_cat ( nurl_sym_get g_lazy_edges `__roots__` )
-    ` select_waiter_new select_waiter_prepare select_waiter_wait SelWaiter_drop chan_select_arm chan_select_disarm chan_select_poll chan_try_recv` )
+    // (…and the library functions a `select` over channels calls, by name:
+    // gen_select's text.)
+    ( nurl_sym_def g_lazy_edges `??{` `select_waiter_new select_waiter_prepare select_waiter_wait SelWaiter_drop chan_select_arm chan_select_disarm chan_select_poll chan_try_recv` )
+    : ~ s cur ( nurl_str_cat ( nurl_sym_get g_lazy_edges `__roots__` ) `` )
     : ~ b first T
     ~ | first < qi qn {
         ? first { = first F } {
@@ -134963,7 +134981,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                         {}
                     }
                     { ? == tt TT_PERCENT
-                        { ( __lazy_collect lex `__roots__` ) = g_impl_unsafe ? decl_unsafe 1 0 ( scan_impl_decl lex syms ) }
+                        { ( __lazy_collect_impl lex ) = g_impl_unsafe ? decl_unsafe 1 0 ( scan_impl_decl lex syms ) }
                         {
                             // (A global's type is read whole: the `@` of a
                             // closure type in it, `: ~ ( @ i %Show ) g 0`, is no
