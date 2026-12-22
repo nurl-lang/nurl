@@ -58,7 +58,7 @@ theorem dfn_not_thru : ¬ ThruFn P 0 := by
   | call hf hg _ => simp [P] at hf; subst hf; simp [dfn, Stmt.calls] at hg
 
 theorem dtor_ok : DtorOK P 0 DT :=
-  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru⟩
+  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru, rfl⟩
 
 theorem drop_ok : DropFnOK P 0 T := Or.inl ⟨dtor_ok, by decide⟩
 

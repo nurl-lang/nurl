@@ -7205,14 +7205,20 @@ $ `stdlib/core/slice.nu`
     : GgufTensor t ( __lm_tensor gg . m ple_tab )
     : i rbq ( __lm_row_bytes . t gtype . m ple_hd )
     : ( Vec i ) rids ( __lm_ple_row_ids m pos0 count )
-    : ( @ v ) body \ → v {
-        : ~ i k 0
-        ~ < k ( vec_len [i] rids ) {
-            ( gguf_tensor_willneed gg t * ( vec_at [i] rids k ) rbq rbq )
-            = k + k 1
-        }
-    }
+    : ( @ v ) body \ → v { ( __lm_ple_ask gg t rids rbq ) }
     ?? ( thread_spawn_owned body ) { T th → { ( thread_detach th ) } F _ → {} }
+}
+
+// The table's rows `rids` (`rbq` bytes each) on their way into the page
+// cache, all at once: returns when they are asked for, not when they are
+// there. A row read before it was asked for costs a wait for the disk of its
+// own, and a mapping's read-around: 256 KiB for 136 bytes.
+@ __lm_ple_ask Gguf gg GgufTensor t ( Vec i ) rids i rbq → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i] rids ) {
+        ( gguf_tensor_willneed gg t * ( vec_at [i] rids k ) rbq rbq )
+        = k + k 1
+    }
 }
 
 // `seq`: the tokens join the sequence; `up`: their rows go up (a layer-major
@@ -7234,6 +7240,11 @@ $ `stdlib/core/slice.nu`
     : i hd . m ple_hd
     : i rb * hd 4
     : ( Vec i ) rids ( __lm_ple_row_ids m pos0 count )
+    // (whether __lm_ple_prefetch got this far or not, and whether what it
+    // read is still there: the rows are the disk's to fetch side by side)
+    : Gguf gg ( Gguf_share . m gg )
+    : GgufTensor tt ( __lm_tensor gg . m ple_tab )
+    ( __lm_ple_ask gg tt rids ( __lm_row_bytes . tt gtype hd ) )
     : ~ ( Vec u ) rows ( vec_with_cap [u] * * count nph rb )
     : ~ i k 0
     ~ < k ( vec_len [i] rids ) {

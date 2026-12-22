@@ -286,7 +286,7 @@ theorem prog_codes : ProgCodes P := by
     the environment. -/
 theorem code_impl : Implements P 1 sl [] 0 :=
   ⟨code, sig, rfl, rfl, rfl, fun h => absurd rfl h, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
-    fun h => absurd h code_not_thru⟩
+    fun h => absurd h code_not_thru, rfl⟩
 
 theorem pack_codes : CodeOK P [1] sl [0] [] := by
   refine ⟨rfl, fun j f σ hf hσ => ?_⟩
@@ -320,7 +320,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     callT_recv rfl rfl h32 rfl
       (by simp [mutNames, argNames, nameDeps, argE, h32, EC, EVw, EN0, derive, Mode.isRoot, rootKind,
         Entry.vdeps, Mode.ownSlot, capDeps, comp, Kind.isName])
-      (fun h => absurd h sig_not_thru)
+      (fun h => absurd h sig_not_thru) rfl
   let ER : Entry := recvRes 2 EC (callRes K3 sig [2])
   have hER : ER.mode ≠ .rootb ∧ ER.dtor = false ∧ ER.dbind = false := by
     simp [ER, recvRes, callRes, resMode, sig]

@@ -6790,7 +6790,7 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
     (hR : ThruFn P f → S.R = []) (hvs : ∀ a ∈ args, S.isPi a = false) :
     ∃ E' Γ', CallT P (S.canon Γa) S.Fc f (args.map S.ρ) E' Γ' ∧ PW Γ' (S.canon Γa1) ∧
       ∀ x, EntryWeaker E' (S.subE (S.liftE x E)) := by
-  obtain ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩ := hc
+  obtain ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg, hton⟩ := hc
   have hfn : FnOK P fn := hP fn (List.mem_of_getElem? hf)
   obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
   have hex : ∀ j < args.length, ∃ Ea, Γa (args.getD j 0) = some Ea := by
@@ -6863,7 +6863,7 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
     CallDtorSafe.canon h hab hexA hlen (fun i hi => by
       obtain ⟨Ea, hEa, _, hok, _⟩ := hargs i hi; exact ⟨Ea, hEa, hok⟩) hal hds hvs, rfl, rfl,
       fun ht => (hg ht).imp (fun hg' => callR_canon h hab (hR ht) hg' hvs)
-        (fun hc' => callThruOK_canon h hab (hR ht) hlen hexA hvs hpost hc')⟩, ?_,
+        (fun hc' => callThruOK_canon h hab (hR ht) hlen hexA hvs hpost hc'), hton⟩, ?_,
     fun x => callRes_lift h hab hlr hex hvs x⟩
   · obtain ⟨Ea, hEa, hl, hok, hmv, _⟩ := hargs i hi
     have hia : i < args.length := hlen ▸ hi
@@ -7798,12 +7798,16 @@ theorem editB_ren_facts (h : S.OK) (hab : S.AbsOK Γa)
     intro d0 hd0
     obtain ⟨_, _, Er, hEr, hlv, hcan, _, _⟩ := hthru d0 hd0
     refine ⟨Er, hEr, ?_, fun hnr => ⟨hlv.live hnr, hcan.toCanDo hnr⟩, fun hr => ?_⟩
-    · rcases hcan with h' | ⟨h', _⟩
+    · rcases hcan with h' | ⟨h', _⟩ | ⟨h', _, _⟩
       · rcases h' with h' | ⟨b, h', _⟩ <;> rw [h'] <;> simp
       · rw [h']; simp
-    · rcases hcan with h' | ⟨_, hk⟩
+      · rw [h']; simp
+    · rcases hcan with h' | ⟨_, hk⟩ | ⟨_, hown, _⟩
       · exfalso; have := h'.ownSlot; rw [hr] at this; cases this
       · exact hk
+      · -- (AGORA-1316: the region of a `thru` parameter is of an owning
+        -- type; the callee's own regions here are `regionE`, of `.int`)
+        exfalso; rw [(hab1.2.2.2.1 _ Er hEr).2 hr] at hown; cases hown
   -- every root's effect is the same where the call places it
   have harge : ∀ d0 ∈ memDeps Ex1.path, S.isPi d0.root = false →
       (argE (S.canon Γa1) (S.ρ d0.root)).ty = (argE Γa1 d0.root).ty ∧
@@ -7861,7 +7865,7 @@ theorem editB_ren_facts (h : S.OK) (hab : S.AbsOK Γa)
         (S.subE (S.liftE d0.root Er)).rvec)
       rw [hte, hve, hty1, Edit.effAt_rename]
       by_cases hr : Er.mode = .region
-      · exact Or.inr ⟨(subE_liftE_region hr).1, hreg hr⟩
+      · exact Or.inr (Or.inl ⟨(subE_liftE_region hr).1, hreg hr⟩)
       · refine Or.inl ?_
         rw [subE_mode, liftE_mode _ hrbr]; exact canDo_lift (hown hr).2
     · show DtorSafe _ ((op.rename S.ρ).effAt d0.kind (decide ((S.subE (S.liftE d0.root Er)).ty = (S.liftE x Ex1).ty))
@@ -7978,12 +7982,16 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
     intro d0 hd0
     obtain ⟨_, _, Er, hEr, hlv, hcan, _, _⟩ := hthru d0 hd0
     refine ⟨Er, hEr, ?_, fun hnr => ⟨hlv.live hnr, hcan.toCanDo hnr⟩, fun hr => ?_⟩
-    · rcases hcan with h' | ⟨h', _⟩
+    · rcases hcan with h' | ⟨h', _⟩ | ⟨h', _, _⟩
       · rcases h' with h' | ⟨b, h', _⟩ <;> rw [h'] <;> simp
       · rw [h']; simp
-    · rcases hcan with h' | ⟨_, hk⟩
+      · rw [h']; simp
+    · rcases hcan with h' | ⟨_, hk⟩ | ⟨_, hown, _⟩
       · exfalso; have := h'.ownSlot; rw [hr] at this; cases this
       · exact hk
+      · -- (AGORA-1316: the region of a `thru` parameter is of an owning
+        -- type; the callee's own regions here are `regionE`, of `.int`)
+        exfalso; rw [(hab1.2.2.2.1 _ Er hEr).2 hr] at hown; cases hown
   -- every root's effect is the same where the call places it
   have harge : ∀ d0 ∈ memDeps Ex1.path, S.isPi d0.root = false →
       (argE (S.canon Γa1) (S.ρ d0.root)).ty = (argE Γa1 d0.root).ty ∧
@@ -8093,7 +8101,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
           (S.subE (S.liftE d0.root Er)).rvec)
         rw [hte, hve, hty1, Edit.effAt_rename]
         by_cases hr : Er.mode = .region
-        · exact Or.inr ⟨(subE_liftE_region hr).1, hreg hr⟩
+        · exact Or.inr (Or.inl ⟨(subE_liftE_region hr).1, hreg hr⟩)
         · refine Or.inl ?_
           rw [subE_mode, liftE_mode _ hrbr]; exact canDo_lift (hown hr).2
       · show DtorSafe _ ((op.rename S.ρ).effAt d0.kind (decide ((S.subE (S.liftE d0.root Er)).ty = (S.liftE x Ex1).ty))

@@ -336,7 +336,9 @@ def callB2 (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (args :
         -- (CallT asks the region premise of a through-changing callee only:
         -- one in the thru-free set, `noThruB`, needs none)
         -- (AGORA-1316: or route U's CallThruOK, `callThruOKB`)
-        (noThruB P f || regionsB Γ args || callThruOKB P D Γ F fn args) then
+        (noThruB P f || regionsB Γ args || callThruOKB P D Γ F fn args) ∧
+        -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md stage 2: no `thru` parameter)
+        fn.thruOn = [] then
       some (callRes Γ fn args, callPost Γ fn args)
     else none
   | none => none
@@ -349,7 +351,7 @@ theorem callB2_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f : Na
   · rename_i fn hfn
     split at h
     · rename_i hc
-      obtain ⟨hlen, hall, hnf, hcd, hrg⟩ := hc
+      obtain ⟨hlen, hall, hnf, hcd, hrg, hton⟩ := hc
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨⟨fn, hfn, hlen, fun i hi => ?_, namesFreeB_sound hs hnf, callDtorSafeB_sound hs hcd, rfl, rfl,
@@ -358,7 +360,7 @@ theorem callB2_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f : Na
           rcases hrg with (h0 | h0) | h0
           · exact absurd ht (noThruB_sound h0)
           · exact Or.inl (regionsB_sound h0)
-          · exact Or.inr (callThruOKB_sound hs h0))⟩, fn, hfn, rfl⟩
+          · exact Or.inr (callThruOKB_sound hs h0)), hton⟩, fn, hfn, rfl⟩
       have ha := List.all_eq_true.mp hall i (List.mem_range.mpr hi)
       unfold argOK2 at ha
       rw [List.getElem?_eq_getElem hi] at ha

@@ -406,7 +406,9 @@ theorem rguard_no_change {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {g : V
     so a deep copy of it depends on nothing it was copied from; the program's
     typing checks the function's body against this summary (`ProgOK`). -/
 def DupFn (P : Prog) (f : Nat) (t : Ty) : Prop :=
-  ∃ fn, P[f]? = some fn ∧ fn.params = [(.inp, t)] ∧ fn.resTy = t ∧ fn.lends = [] ∧ fn.rholds = []
+  ∃ fn, P[f]? = some fn ∧ fn.params = [(.inp, t)] ∧ fn.resTy = t ∧ fn.lends = [] ∧ fn.rholds = [] ∧
+    -- (AGORA-1316: it changes nothing through its lent value)
+    fn.thruOn = []
 
 /-- **The copy depends on nothing**: `mem_dup` called on a lend `x` of the
     payload (`rguard_get`'s, which depends on the guard through a share and
@@ -417,7 +419,7 @@ theorem dup_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : Va
     (hd : DupFn P f t) (hx : Γ x = some Ex) (hl : Ex.live = true) (ht : Ex.ty = t) (hh : Ex.held = [])
     (hn : ∀ d ∈ Ex.vdeps, d.kind.isName = false) :
     ∃ fn, P[f]? = some fn ∧ CallT P Γ F f [x] ⟨t, resMode fn, true, [], [], false, false, false, false⟩ Γ := by
-  obtain ⟨fn, hf, hps, hrt, hle, hrh⟩ := hd
+  obtain ⟨fn, hf, hps, hrt, hle, hrh, hton⟩ := hd
   have hargE : argE Γ x = Ex := by simp [argE, hx]
   have hnm : argNames Γ [x] = [] := by
     simp only [argNames, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE]
@@ -439,7 +441,7 @@ theorem dup_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : Va
   · simp [callRes, hle, hrh, hheld, hrt, ownHeld]
   · funext v
     simp [callPost, hmut, killNames, hps, callPostAux]
-  · intro _
+  · refine ⟨fun _ => ?_, hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, hh]
     split <;> simp [memDeps, roots]
 
@@ -765,6 +767,7 @@ theorem apply_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t R : Ty} {x 
     (hto : t.owning = true) (hxF : x ∉ F) (hux : Unnamed Γ x) :
     ∃ fn, P[f]? = some fn ∧ CallT P Γ F f [x] (outE R (resMode fn)) Γ := by
   obtain ⟨fn, b, hf, hps, hrt, hle, hrh⟩ := hd
+  have hton : fn.thruOn = [] := Fn.thruOn_nil (by simp [hps])
   have hti : t ≠ .int := fun h => by subst h; cases hto
   have hlk : lockE t = ⟨t, .own, true, [], [], false, false, false, false⟩ := by simp [lockE, hti]
   have hargE : argE Γ x = lockE t := by simp [argE, hx]
@@ -806,7 +809,7 @@ theorem apply_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t R : Ty} {x 
     rw [hux.kill]
     have : ({ lockE t with held := [] } : Entry) = lockE t := by rw [hlk]
     rw [this, setE_self hx]
-  · intro _
+  · refine ⟨fun _ => ?_, hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, lockE_held]
     split <;> simp [memDeps, roots]
 
@@ -1162,7 +1165,9 @@ theorem _root_.A2.StmtT.withLockField {P : Prog} {Γ Δs Δ : Ctx} {F : List Var
     `locked_update l f` takes `l`), and whose result borrows from and holds
     nothing of it. -/
 def LockFn (P : Prog) (f : Nat) (t : Ty) : Prop :=
-  ∃ fn, P[f]? = some fn ∧ fn.params = [(.inp, .lk t)] ∧ fn.lends = [] ∧ fn.rholds = []
+  ∃ fn, P[f]? = some fn ∧ fn.params = [(.inp, .lk t)] ∧ fn.lends = [] ∧ fn.rholds = [] ∧
+    -- (AGORA-1316: it changes nothing through its lent value)
+    fn.thruOn = []
 
 /-- **A lock reached through any borrow is handed to a function that takes it
     `in`**: a field read out of a borrowed struct, an element lent — any live
@@ -1172,7 +1177,7 @@ theorem lock_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : V
     (hd : LockFn P f t) (hx : Γ x = some Ex) (hl : Ex.live = true) (ht : Ex.ty = .lk t) (hh : Ex.held = [])
     (hn : ∀ d ∈ Ex.vdeps, d.kind.isName = false) :
     ∃ fn, P[f]? = some fn ∧ CallT P Γ F f [x] (outE fn.resTy (resMode fn)) Γ := by
-  obtain ⟨fn, hf, hps, hle, hrh⟩ := hd
+  obtain ⟨fn, hf, hps, hle, hrh, hton⟩ := hd
   have hargE : argE Γ x = Ex := by simp [argE, hx]
   have hnm : argNames Γ [x] = [] := by
     simp only [argNames, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE]
@@ -1194,7 +1199,7 @@ theorem lock_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : V
   · simp [callRes, outE, hle, hrh, hheld, ownHeld]
   · funext v
     simp [callPost, hmut, killNames, hps, callPostAux]
-  · intro _
+  · refine ⟨fun _ => ?_, hton⟩
     simp only [callR, List.flatMap_cons, List.flatMap_nil, List.append_nil, hargE, hh]
     split <;> simp [memDeps, roots]
 
@@ -1469,7 +1474,7 @@ theorem _root_.A2.Implements.env_recv {P : Prog} {f : Nat} {te : Ty} {cs : List 
     {σ : Nat} (h : Implements P f te cs σ) : ∃ fn sig, P[f]? = some fn ∧ P[σ]? = some sig ∧
       fn.params.head? = some (sig.recvMode, te) ∧
       (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) := by
-  obtain ⟨fn, sig, hf, hσ, hps, _, _, _, _, _, _, hnt⟩ := h
+  obtain ⟨fn, sig, hf, hσ, hps, _, _, _, _, _, _, hnt, _⟩ := h
   exact ⟨fn, sig, hf, hσ, by rw [hps]; rfl, hnt⟩
 
 /-- ... lent (`inp`) where the interface lends it: the code reads it.  (A2-envhand:
@@ -1561,14 +1566,15 @@ theorem arcGet_sync {Γ : Ctx} {F : List Var} {a : Var} {Ea : Entry} {ms : List 
     only read the payload (A3.1's argument). -/
 theorem _root_.A2.callT_recv {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {sig : Fn} {c : Var}
     {Ec : Entry} (hσ : P[σ]? = some sig) (hps : sig.params = [(.inp, Ec.ty)]) (hc : Γ c = some Ec)
-    (hl : Ec.live = true) (hn : ∀ d ∈ Ec.vdeps, d.kind.isName = false) (hnt : ¬ ThruFn P σ) :
+    (hl : Ec.live = true) (hn : ∀ d ∈ Ec.vdeps, d.kind.isName = false) (hnt : ¬ ThruFn P σ)
+    (hton : sig.thruOn = []) :
     CallT P Γ F σ [c] (callRes Γ sig [c]) (callPost Γ sig [c]) := by
   have hmut : mutNames Γ [c] = [] := by
     have : nameDeps (argE Γ c).vdeps = [] := by
       simp only [nameDeps, argE, hc, Option.getD_some, List.filter_eq_nil_iff]
       intro d hd; simp [hn d hd]
     simp [mutNames, argNames, this]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, hton⟩
   · have hi' : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi'
     refine ⟨Ec, by simpa using hc, hl, ?_, fun h => ?_, fun h => ?_⟩
@@ -1592,11 +1598,12 @@ theorem _root_.A2.StmtT.callc_recv {P : Prog} {Γ Δ : Ctx} {F : List Var} {x c 
     (hks : k.src = true) (hx : Γ x = none) (hxF : x ∉ F) (hc : Γ c = some Ec) (hl : Ec.live = true)
     (hty : Ec.ty = .fn ms q) (hj : ms[j]? = some σ) (hσ : P[σ]? = some sig)
     (hps : sig.params = [(.inp, .fn ms q)]) (hout : ∀ o ∈ sig.outHolds, o.2.1 ≠ 0) (hnt : ¬ ThruFn P σ)
+    (hton : sig.thruOn = [])
     (hn : ∀ d ∈ Ec.vdeps, d.kind.isName = false)
     (hk : StmtT P (ξ.under x) (setE Γ x (recvRes c Ec (callRes Γ sig [c]))) F k Δ) (hend : EndOK Δ x)
     (hdk : sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) :
     StmtT P ξ Γ F (.callc x c j σ [] k) (exitScope x Δ) := by
-  have hcT := callT_recv (F := F) hσ (by rw [hps, hty]) hc hl hn hnt
+  have hcT := callT_recv (F := F) hσ (by rw [hps, hty]) hc hl hn hnt hton
   have hmut : mutNames Γ [c] = [] := by
     have : nameDeps (argE Γ c).vdeps = [] := by
       simp only [nameDeps, argE, hc, Option.getD_some, List.filter_eq_nil_iff]
@@ -1622,7 +1629,7 @@ theorem _root_.A2.StmtT.arcCall {P : Prog} {Γ Δ : Ctx} {F : List Var} {a g x :
     (ha : Γ a = some ⟨.arc (.fn ms .sync), .own, true, [], [], false, false, false, false⟩) (hks : k.src = true)
     (hg : Γ g = none) (hgF : g ∉ F) (hx : Γ x = none) (hxF : x ∉ F) (hxg : x ≠ g)
     (hj : ms[j]? = some σ) (hσ : P[σ]? = some sig) (hps : sig.params = [(.inp, .fn ms .sync)])
-    (hout : ∀ o ∈ sig.outHolds, o.2.1 ≠ 0) (hnt : ¬ ThruFn P σ)
+    (hout : ∀ o ∈ sig.outHolds, o.2.1 ≠ 0) (hnt : ¬ ThruFn P σ) (hton : sig.thruOn = [])
     (hk : StmtT P ((ξ.under g).under x) (setE (setE Γ g (getE a ⟨.arc (.fn ms .sync), .own, true, [], [], false, false, false, false⟩ (.fn ms .sync))) x
       (recvRes g (getE a ⟨.arc (.fn ms .sync), .own, true, [], [], false, false, false, false⟩ (.fn ms .sync))
         (callRes (setE Γ g (getE a ⟨.arc (.fn ms .sync), .own, true, [], [], false, false, false, false⟩ (.fn ms .sync)))
@@ -1632,7 +1639,7 @@ theorem _root_.A2.StmtT.arcCall {P : Prog} {Γ Δ : Ctx} {F : List Var} {a g x :
     StmtT P ξ Γ F (.letv g (.arcGet a) (.callc x g j σ [] k)) (exitScope g (exitScope x Δ)) :=
   StmtT.letv hks hg hgF (arcGet_sync ha rfl rfl)
     (StmtT.callc_recv hks (by simp [setE, upd_ne _ _ hxg, hx]) hxF (upd_same _ _ _) rfl rfl hj hσ hps hout
-      hnt getE_own_noName hk hend hdk) hendg
+      hnt hton getE_own_noName hk hend hdk) hendg
 
 /-! ### A3.5b: subsumption between closure classes
 
@@ -1733,7 +1740,7 @@ theorem _root_.A2.StmtT.arcCallUp {P : Prog} {Γ Δ : Ctx} {F : List Var} {a g g
     (hg : Γ g = none) (hgF : g ∉ F) (hg' : Γ g' = none) (hg'F : g' ∉ F) (hgg : g' ≠ g)
     (hx : Γ x = none) (hxF : x ∉ F) (hxg : x ≠ g) (hxg' : x ≠ g') (hle : Cross.sync.Le q)
     (hj : ms[j]? = some σ) (hσ : P[σ]? = some sig) (hps : sig.params = [(.inp, .fn ms q)])
-    (hout : ∀ o ∈ sig.outHolds, o.2.1 ≠ 0) (hnt : ¬ ThruFn P σ)
+    (hout : ∀ o ∈ sig.outHolds, o.2.1 ≠ 0) (hnt : ¬ ThruFn P σ) (hton : sig.thruOn = [])
     (hk : StmtT P (((ξ.under g).under g').under x)
       (setE (setE (setE Γ g (getE a ⟨.arc (.fn ms .sync), .own, true, [], [], false, false, false, false⟩ (.fn ms .sync))) g'
           { getE a ⟨.arc (.fn ms .sync), .own, true, [], [], false, false, false, false⟩ (.fn ms .sync) with
@@ -1751,7 +1758,7 @@ theorem _root_.A2.StmtT.arcCallUp {P : Prog} {Γ Δ : Ctx} {F : List Var} {a g g
   refine StmtT.callcUp (upd_same _ _ _) rfl rfl rfl hle hks (by simp [setE, upd_ne _ _ hgg, hg'])
     hg'F ?_ hendg'
   refine StmtT.callc_recv hks (by simp [setE, upd_ne _ _ hxg', upd_ne _ _ hxg, hx]) hxF (upd_same _ _ _) rfl rfl
-    hj hσ hps hout hnt ?_ hk hend hdk
+    hj hσ hps hout hnt hton ?_ hk hend hdk
   exact getE_own_noName
 
 /-! A3.5b: a closure that changes a capture it moved in (an accumulator).  The
@@ -2402,7 +2409,7 @@ theorem _root_.A2.callT_recv_inout {P : Prog} {Γ : Ctx} {F : List Var} {σ : Na
       simp only [nameDeps, argE, hΓk, Option.getD_some, List.filter_eq_nil_iff]
       intro d hd; simp [hn d hd]
     simp [mutNames, argNames, this]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, rfl, fun h => absurd h hnt, Fn.thruOn_nil (by simp [hps])⟩
   · have hi0 : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi0
     have hp0 : sig.params[0]'hi = (.inout b, Ec.ty) := by simp [hps]
@@ -2514,7 +2521,7 @@ theorem accP_noThru (f : Nat) : ¬ ThruFn accP f := by
     interface's bound — the environment handed over, which it changes. -/
 theorem accum_impl : Implements accP 1 accEnv [] 0 :=
   ⟨accCode, accSig, rfl, rfl, by simp [Fn.recvMode, accCode, accSig], fun _ => rfl, rfl, rfl,
-    List.Subset.refl _, List.Subset.refl _, List.Subset.refl _, fun ht => absurd ht (accP_noThru 1)⟩
+    List.Subset.refl _, List.Subset.refl _, List.Subset.refl _, fun ht => absurd ht (accP_noThru 1), rfl⟩
 
 theorem accum_codes : CodeOK accP [1] accEnv [0] [] := by
   refine ⟨rfl, fun j f σ hf hσ => ?_⟩

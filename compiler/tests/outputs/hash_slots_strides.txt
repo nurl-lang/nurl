@@ -1,0 +1,29 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+groups read per 100 keys, found/missing, at n = 750, 3000, 12000
+hash_int
+  k            0/63  0/225  0/63; keys compared 100/7
+  k << 3       82/100  82/100  82/100; keys compared 100/0
+  k << 12      246/392  249/416  242/390; keys compared 111/22
+  k << 20      242/386  251/435  248/410; keys compared 116/23
+  k << 32      229/380  234/390  233/390; keys compared 107/10
+  k << 48      280/530  238/402  234/403; keys compared 136/172
+  k * 1000000  198/273  201/288  200/288; keys compared 103/15
+  k * 1597     0/76  0/63  0/63; keys compared 100/0
+  -(k << 16)   247/399  246/415  248/419; keys compared 114/22
+  row, column  203/318  204/251  206/246; keys compared 103/17
+  doubles      237/362  237/398  263/387; keys compared 109/18
+the key itself
+  k            0/410  0/475  0/557; keys compared 100/34
+  k << 3       82/100  82/100  82/100; keys compared 100/0
+  k << 12      243/393  250/434  244/385; keys compared 111/24
+  k << 20      246/383  250/404  253/439; keys compared 112/21
+  k << 32      244/489  250/528  242/404; keys compared 107/65
+  k << 48      230/388  236/393  233/395; keys compared 120/38
+  k * 1000000  199/280  200/288  201/286; keys compared 120/41
+  k * 1597     0/63  0/117  0/349; keys compared 100/3
+  -(k << 16)   242/382  246/420  249/416; keys compared 111/24
+  row, column  202/253  206/247  207/247; keys compared 108/14
+  doubles      244/373  252/415  238/395; keys compared 108/13

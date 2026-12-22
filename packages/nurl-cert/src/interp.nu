@@ -1365,12 +1365,15 @@ $ `llvm_ir.nu`
 // A call of `callee` on `args`: a function of the IR, or a runtime
 // printer of numbers. Its value in st.rv.
 @ _ix_call CoreIR ir s callee ( Vec i ) args ( Vec String ) atys inout IState st → i {
-    : i na ( vec_len [i] args )
+    // (a function the IR defines is its body, under whatever name: the
+    // runtime's own, modelled here, have none in the IR — `rn` arguments)
+    : i fi ( ll_map_get . st fidx callee )
+    : i rn ? < fi 0 ( vec_len [i] args ) -1
     // (this call's `inout` values only: a printer has none, and an earlier
     // call's are no one's now)
     = . st outi ( vec_new [i] )
     = . st outv ( vec_new [i] )
-    ? & == na 1 | | != 0 ( nurl_str_eq callee `nurl_print` ) != 0 ( nurl_str_eq callee `nurl_println` ) != 0 ( nurl_str_eq callee `puts` ) {
+    ? & == rn 1 | | != 0 ( nurl_str_eq callee `nurl_print` ) != 0 ( nurl_str_eq callee `nurl_println` ) != 0 ( nurl_str_eq callee `puts` ) {
         : i si ( vec_at [i] args 0 )
         ? | < si 0 >= si ( vec_len [String] . st strs ) { ^ ( _ix_unsup2 st `a text the interpreter did not make, printed by ` callee ) } {}
         ( string_push_str . st out ( string_data ( vec_at [String] . st strs si ) ) )
@@ -1378,25 +1381,25 @@ $ `llvm_ir.nu`
         = . st rv 0
         ^ IX_NEXT
     } {}
-    ? & == na 1 | != 0 ( nurl_str_eq callee `nurl_print_int` ) != 0 ( nurl_str_eq callee `nurl_println_int` ) {
+    ? & == rn 1 | != 0 ( nurl_str_eq callee `nurl_print_int` ) != 0 ( nurl_str_eq callee `nurl_println_int` ) {
         ( string_push_int . st out ( vec_at [i] args 0 ) )
         ? != 0 ( nurl_str_eq callee `nurl_println_int` ) { ( string_push_str . st out `\n` ) } {}
         = . st rv 0
         ^ IX_NEXT
     } {}
     // (AGORA-1108) the runtime's raw-text functions, by what C says they do
-    ? & == na 1 != 0 ( nurl_str_eq callee `nurl_str_int` ) {
+    ? & == rn 1 != 0 ( nurl_str_eq callee `nurl_str_int` ) {
         : String t ( string_new )
         ( string_push_int t ( vec_at [i] args 0 ) )
         = . st rv ( _ix_text st t )
         ^ IX_NEXT
     } {}
-    ? & == na 1 != 0 ( nurl_str_eq callee `strlen` ) {
+    ? & == rn 1 != 0 ( nurl_str_eq callee `strlen` ) {
         : String t ?? ( _ix_cstr st ( vec_at [i] args 0 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
         = . st rv ( string_len t )
         ^ IX_NEXT
     } {}
-    ? & == na 2 != 0 ( nurl_str_eq callee `strcmp` ) {
+    ? & == rn 2 != 0 ( nurl_str_eq callee `strcmp` ) {
         : String a ?? ( _ix_cstr st ( vec_at [i] args 0 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
         : String b ?? ( _ix_cstr st ( vec_at [i] args 1 ) ) { T x → x F → { ^ ( _ix_unsup2 st `a text the interpreter did not make, given to ` callee ) } }
         // (0 for equal texts; for texts that differ C fixes only the
@@ -1405,7 +1408,6 @@ $ `llvm_ir.nu`
         = . st rv 0
         ^ IX_NEXT
     } {}
-    : i fi ( ll_map_get . st fidx callee )
     ? < fi 0 { ^ ( _ix_unsup2 st `a call of a function the interpreter has no model of: ` callee ) } {}
     // (AGORA-1108) a library call run at its API
     : i api ( vec_at [i] . st fapi fi )

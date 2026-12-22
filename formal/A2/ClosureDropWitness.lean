@@ -108,7 +108,7 @@ theorem glue_not_thru : ¬ ThruFn Pc 2 := by
   | call hf hg _ => simp [Pc] at hf; subst hf; simp [glue, Stmt.calls] at hg
 
 theorem dtor_ok : DtorOK Pc 0 DT :=
-  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru⟩
+  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru, rfl⟩
 
 theorem drop_ok : DropFnOK Pc 0 T := Or.inl ⟨dtor_ok, by decide⟩
 
@@ -125,7 +125,7 @@ theorem cdrop_ok : DropFnOK Pc 2 CT := Or.inr (Or.inr (Or.inr (Or.inr glue_calls
     environment owned where the interface takes the receiver owned. -/
 theorem code_impl : Implements Pc 1 DT [] 2 :=
   ⟨code, glue, rfl, rfl, rfl, fun _ => rfl, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
-    fun ht => absurd ht code_not_thru⟩
+    fun ht => absurd ht code_not_thru, rfl⟩
 
 theorem pack_codes : CodeOK Pc [1] DT [2] [] := by
   refine ⟨rfl, fun j f σ hf hσ => ?_⟩
@@ -268,7 +268,7 @@ theorem glue_body : ∃ Δ, StmtT Pc ξ (sigCtx glue) [] glue.body Δ ∧
     rw [hSd.kill_eq]
     refine ⟨glue, rfl, rfl, fun i hi => ?_, fun d hd => (by rw [hmn] at hd; cases hd),
       CallDtorSafe.of_none (fun v E h => ⟨(hS v E h).2.1, (hS v E h).2.2⟩) _ _, hres.symm, hpost.symm,
-      fun ht => absurd ht glue_not_thru⟩
+      fun ht => absurd ht glue_not_thru, rfl⟩
     have hi0 : i = 0 := by simpa [glue] using hi
     subst hi0
     refine ⟨ECD, h0, rfl, ⟨rfl, rfl, rfl⟩, fun _ => ⟨by simp, ?_, fun _ => ?_, fun b hb => by simp [glue] at hb,
@@ -498,7 +498,7 @@ theorem callSig_not_thru2 : ¬ ThruFn Pd 4 := by
   | call hf hg _ => simp [Pd] at hf; subst hf; simp [callSig, Stmt.calls] at hg
 
 theorem dtor_ok2 : DtorOK Pd 0 DT :=
-  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru2⟩
+  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru2, rfl⟩
 
 theorem drop_ok2 : DropFnOK Pd 0 T := Or.inl ⟨dtor_ok2, by decide⟩
 
@@ -515,13 +515,13 @@ theorem cdrop_ok2 : DropFnOK Pd 2 CT2 := Or.inr (Or.inr (Or.inr (Or.inr glue_cal
     environment owned where the interface takes the receiver owned. -/
 theorem code_impl2 : Implements Pd 1 DT [] 2 :=
   ⟨code, glueD, rfl, rfl, rfl, fun _ => rfl, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
-    fun ht => absurd ht code_not_thru2⟩
+    fun ht => absurd ht code_not_thru2, rfl⟩
 
 /-- The method's code implements its interface: it takes the environment
     lent where the interface takes the receiver lent, at the binding's type. -/
 theorem call_impl2 : Implements Pd 3 DT [] 4 :=
   ⟨callCode, callSig, rfl, rfl, rfl, fun h => absurd rfl h, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
-    fun ht => absurd ht callCode_not_thru2⟩
+    fun ht => absurd ht callCode_not_thru2, rfl⟩
 
 theorem pack_codes2 : CodeOK Pd [1, 3] DT [2, 4] [] := by
   refine ⟨rfl, fun j f σ hf hσ => ?_⟩
@@ -652,7 +652,7 @@ theorem glue_body2 : ∃ Δ, StmtT Pd ξ (sigCtx glueD) [] glueD.body Δ ∧
     rw [hSd.kill_eq]
     refine ⟨glueD, rfl, rfl, fun i hi => ?_, fun d hd => (by rw [hmn] at hd; cases hd),
       CallDtorSafe.of_none (fun v E h => ⟨(hS v E h).2.1, (hS v E h).2.2⟩) _ _, hres.symm, hpost.symm,
-      fun ht => absurd ht glue_not_thru2⟩
+      fun ht => absurd ht glue_not_thru2, rfl⟩
     have hi0 : i = 0 := by simpa [glueD] using hi
     subst hi0
     refine ⟨ECD2, h0, rfl, ⟨rfl, rfl, rfl⟩, fun _ => ⟨by simp, ?_, fun _ => ?_, fun b hb => by simp [glueD] at hb,
@@ -781,13 +781,13 @@ def main2 : Stmt :=
     nothing (`A3`'s `callT_recv`, which this file cannot import). -/
 theorem callT_lent {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {sig : Fn} {c : Var}
     {Ec : Entry} (hσ : P[σ]? = some sig) (hps : sig.params = [(.inp, Ec.ty)]) (hc : Γ c = some Ec)
-    (hl : Ec.live = true) (hn : Ec.vdeps = []) (hnt : ¬ ThruFn P σ) :
+    (hl : Ec.live = true) (hn : Ec.vdeps = []) (hnt : ¬ ThruFn P σ) (hton : sig.thruOn = []) :
     CallT P Γ F σ [c] (callRes Γ sig [c]) Γ := by
   have hmut : mutNames Γ [c] = [] := by
     simp [mutNames, argNames, nameDeps, argE, hc, hn]
   have hpost : callPost Γ sig [c] = Γ := by
     simp [callPost, hps, callPostAux, hmut, killNames]
-  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun h => absurd h hnt⟩
+  refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun h => absurd h hnt, hton⟩
   · have hi' : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi'
     refine ⟨Ec, by simpa using hc, hl, ?_, fun h => ?_, fun h => ?_⟩
@@ -837,7 +837,7 @@ theorem main2_typed : ∃ Δ, StmtT Pd ξ (fun _ => none) [] main2 Δ := by
   -- Agora #651: the call through the binding, the receiver lent at `CDT2`
   have hcT : CallT Pd K6 [] 4 [3] (callRes K6 callSig [3]) K6 :=
     callT_lent (σ := 4) rfl hps h63 (by rw [hECe]) (by rw [hECe]; simp [Entry.vdeps, Mode.ownSlot])
-      callSig_not_thru2
+      callSig_not_thru2 rfl
   let ER : Entry := recvRes 3 ECa (callRes K6 callSig [3])
   have hER : ER.mode ≠ .rootb ∧ ER.dtor = false ∧ ER.dbind = false := by
     simp [ER, recvRes, callRes, resMode, callSig]

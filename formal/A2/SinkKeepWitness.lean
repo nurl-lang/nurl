@@ -252,7 +252,7 @@ theorem wrap_not_thru : ¬ ThruFn P 0 := by
 /-- The call: `a` is handed over `sink`. -/
 theorem call_ok : CallT P K4 [] 0 [0] Ew (callPost K4 wrap [0]) := by
   refine ⟨wrap, rfl, rfl, ?_, ?_, CallDtorSafe.of_none (fun v E hE => (K4_noRootb v E hE).2) _ _,
-    callRes_eq.symm, rfl, fun h => absurd h wrap_not_thru⟩
+    callRes_eq.symm, rfl, fun h => absurd h wrap_not_thru, rfl⟩
   · intro i hi
     rcases i with _ | i
     · refine ⟨Ea, by simp [K4, K2, K1, setE, upd], rfl, ⟨rfl, rfl, rfl⟩, fun _ => ?_,

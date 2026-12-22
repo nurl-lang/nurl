@@ -5236,12 +5236,12 @@ theorem callc_open {P : Prog} (hP : ProgOK P) {m : Mem} (hcd : MemCodes P m)
     have hlc := callT_recv_live hcT hcΓ
     obtain ⟨o0, fs0, te0, env0, cs0, hslot⟩ := pkg_slot hi.toMInv hcΓ hlc htc
     rw [hc] at hslot; cases hslot
-    obtain ⟨f', fn', hfs', hf', hps, _, hro, _, _, _, hnt⟩ := pkg_code hcd hc hj hσ hhd
+    obtain ⟨f', fn', hfs', hf', hps, _, hro, _, _, _, hnt, hton⟩ := pkg_code hcd hc hj hσ hhd
     rw [hfs] at hfs'; cases hfs'; rw [hf] at hf'; cases hf'
     have hcc := (cleanC_of hcΓ).trans (congrArg some (clean_id (Or.inl (fun h => by rw [h] at htc; cases htc)) hlc))
     obtain ⟨hie, _, hcT'⟩ := open_pkg hP (cleanC_none.mpr hx) hcc htc hσ hhd
       (hcT.clean hσ ⟨c, List.mem_cons_self, _, _, by unfold argE; rw [hcΓ]; exact htc⟩) hnz
-      hi.clean cleanC_clean hc hf hps hnt
+      hi.clean cleanC_clean hc hf hps hnt hton
     refine ⟨_, hσ, hps, hro, ?_, _, _, _, _, hie, hcT'⟩
     obtain ⟨sig', hσ', hlen, -⟩ := hcT
     obtain rfl := Option.some.inj (hσ.symm.trans hσ')

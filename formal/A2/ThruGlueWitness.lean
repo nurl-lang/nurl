@@ -112,7 +112,7 @@ theorem dfn_not_thru : ¬ ThruFn P 0 := by
   | call hf hg _ => simp [P] at hf; subst hf; simp [dfn, Stmt.calls] at hg
 
 theorem dtor_ok : DtorOK P 0 DT :=
-  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru⟩
+  ⟨dfn, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd h dfn_not_thru, rfl⟩
 
 theorem drop_ok : DropFnOK P 0 T := Or.inl ⟨dtor_ok, by decide⟩
 
@@ -229,7 +229,7 @@ theorem implT_thru : ThruFn P 2 := ThruFn.here rfl rfl
 /-- **The impl is a destructor of the struct at its fields' glue type**:
     through-changing, on a type that holds no views. -/
 theorem implT_dtorOK : DtorOK P 2 GDT :=
-  ⟨implT, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+  ⟨implT, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl⟩
 
 theorem calm_implT : Calm (sigCtx implT) := by
   intro v E h
@@ -306,7 +306,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
   have hcall : CallT P Kb [] 2 [2] (callRes Kb implT [2]) Kb := by
     refine ⟨implT, rfl, by simp [implT], fun i hi => ?_, fun d hd => ?_,
       CallDtorSafe.of_inp (by simp [implT]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm).symm,
-      fun _ => by simp [callR, argE, hb2, hEW, memDeps, roots]⟩
+      fun _ => by simp [callR, argE, hb2, hEW, memDeps, roots], rfl⟩
     · have hi0 : i = 0 := by simp [implT] at hi; omega
       subst hi0
       refine ⟨EW, by simp [hb2], by rw [hEW], ?_, fun h => ?_, fun h => ?_⟩

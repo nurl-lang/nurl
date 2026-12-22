@@ -9609,13 +9609,13 @@ def fnBeq (f g : Fn) : Bool :=
   decide (f.lends = g.lends) && decide (f.rholds = g.rholds) &&
   decide (f.outHolds = g.outHolds) && stmtBeq f.body g.body && f.nvars == g.nvars &&
   decide (f.keeps = g.keeps) &&
-  f.resDyn == g.resDyn
+  f.resDyn == g.resDyn && decide (f.thru = g.thru)
 
 theorem fnBeq_sound (f g : Fn) (h : fnBeq f g = true) : f = g := by
   cases f; cases g
   simp only [fnBeq, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩ := h
-  subst h1 h2 h3 h4 h5 h6 h8 h9 h10
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩ := h
+  subst h1 h2 h3 h4 h5 h6 h8 h9 h10 h11
   rw [stmtBeq_sound _ _ h7]
 
 def progBeq : Prog → Prog → Bool

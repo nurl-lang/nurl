@@ -69,7 +69,7 @@ theorem dtor_thru : ThruFn P 0 := ThruFn.here rfl rfl
 
 /-- **It is a destructor for `DT`**: through-changing, on a type that holds
     no views. -/
-theorem dtor_ok : DtorOK P 0 DT := ⟨dtor, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+theorem dtor_ok : DtorOK P 0 DT := ⟨dtor, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl⟩
 
 theorem drop_ok : DropFnOK P 0 T := Or.inl ⟨dtor_ok, by decide⟩
 
