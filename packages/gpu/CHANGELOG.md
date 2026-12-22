@@ -11,7 +11,8 @@ Requires NURL 0.106.0 (`PFILE_READ_DIRECT`).
   between it and device buffers, up and down at the same time, behind the
   work already submitted and beside what is submitted next;
   `gpu_xfer_wait` finishes them. Every range is checked against both sides
-  before anything is submitted, and a transfer keeps the memory and the
+  before anything is submitted, an upload and a download that share bytes
+  are refused (nothing orders the two), and a transfer keeps the memory and the
   buffers of its copies alive until it is over, so no copy runs into memory
   that was let go. On a PCIe 3.0 x16 link: 12.3 GB/s up, 11.9 down, 17.2
   both at once. On the CPU backend the copies are done by the call.

@@ -2839,7 +2839,19 @@ long long nurl_path_type_follow(const char *path) {
  * helpers below answer the question rather than exporting S_IFMT. */
 #define NURL_STAT_SLOTS 16
 
-static void nurl__stat_fill(const struct stat *st, long long *out) {
+/* Windows' plain struct stat has a 32-bit st_size: a file of 2 GB and more
+ * has an error or a wrong size there. */
+#ifdef _WIN32
+typedef struct _stat64 nurl__stat_t;
+#  define nurl__stat(path, st) _stat64((path), (st))
+#  define nurl__fstat(fd, st) _fstat64((fd), (st))
+#else
+typedef struct stat nurl__stat_t;
+#  define nurl__stat(path, st) stat((path), (st))
+#  define nurl__fstat(fd, st) fstat((fd), (st))
+#endif
+
+static void nurl__stat_fill(const nurl__stat_t *st, long long *out) {
     int i;
     for (i = 0; i < NURL_STAT_SLOTS; i++) out[i] = 0;
     out[0]  = (long long)st->st_mode;
@@ -2871,9 +2883,9 @@ static void nurl__stat_fill(const struct stat *st, long long *out) {
 }
 
 long long nurl_stat_into(const char *path, long long *out) {
-    struct stat st;
+    nurl__stat_t st;
     if (!path || !out) return -1;
-    if (stat(path, &st) != 0) return -1;
+    if (nurl__stat(path, &st) != 0) return -1;
     nurl__stat_fill(&st, out);
     return 0;
 }
@@ -2882,10 +2894,10 @@ long long nurl_stat_into(const char *path, long long *out) {
  * lstat(2) and this is stat(2) — the same degradation nurl_path_type
  * already documents. */
 long long nurl_lstat_into(const char *path, long long *out) {
-    struct stat st;
+    nurl__stat_t st;
     if (!path || !out) return -1;
 #ifdef _WIN32
-    if (stat(path, &st) != 0) return -1;
+    if (nurl__stat(path, &st) != 0) return -1;
 #else
     if (lstat(path, &st) != 0) return -1;
 #endif
@@ -2894,9 +2906,9 @@ long long nurl_lstat_into(const char *path, long long *out) {
 }
 
 long long nurl_fstat_into(long long fd, long long *out) {
-    struct stat st;
+    nurl__stat_t st;
     if (!out) return -1;
-    if (fstat((int)fd, &st) != 0) return -1;
+    if (nurl__fstat((int)fd, &st) != 0) return -1;
     nurl__stat_fill(&st, out);
     return 0;
 }
@@ -4091,7 +4103,17 @@ static void *nurl__map_fd(int fd, long long sz, long long stream, long long *len
  * address. Sizes are 64-bit everywhere — the CRT's lseek is 32-bit on
  * Windows, which is why the open/lseek/mmap sequence lives here and not
  * in NURL. */
+void *nurl_file_map_stat(const char *path, long long stream, long long *len, long long *st);
 void *nurl_file_map(const char *path, long long stream, long long *len) {
+    return nurl_file_map_stat(path, stream, len, NULL);
+}
+
+/* The same, and into `st` (16 words, nurl_fstat_into's) what the file was:
+ * asked of the handle the bytes are mapped from, so it is about them,
+ * whatever the path names a moment before or after. Written only when
+ * *len ends >= 0. The open waits for no writer of a pipe: a pipe has no
+ * length and is refused. */
+void *nurl_file_map_stat(const char *path, long long stream, long long *len, long long *st) {
     if (!len) { errno = EINVAL; return NULL; }
     *len = -1;
     if (!path || !*path) { errno = EINVAL; return NULL; }
@@ -4108,20 +4130,26 @@ void *nurl_file_map(const char *path, long long stream, long long *len) {
     DWORD open_err = GetLastError();
     free(wpath);
     if (f == INVALID_HANDLE_VALUE) { nurl__fs_windows_error(open_err); return NULL; }
-    void *m = nurl__map_handle(f, stream, len);
+    /* (a descriptor of the handle: what fstat takes, and what closes it) */
+    int fd = _open_osfhandle((intptr_t)f, _O_RDONLY);
+    if (fd < 0) { CloseHandle(f); errno = EMFILE; return NULL; }
+    void *m = NULL;
+    if (!st || nurl_fstat_into(fd, st) == 0) m = nurl__map_handle(f, stream, len);
     int e = errno;
-    CloseHandle(f);
+    _close(fd);
     errno = e;
     return m;
 #elif defined(__wasm__) || defined(__wasi__)
     (void)stream;
+    (void)st;
     *len = -2;
     return NULL;
 #else
-    int fd = open(path, O_RDONLY);
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
     if (fd < 0) return NULL;
     long long sz = (long long)lseek(fd, 0, SEEK_END);
-    void *m = sz < 0 ? NULL : nurl__map_fd(fd, sz, stream, len);
+    void *m = NULL;
+    if (sz >= 0 && (!st || nurl_fstat_into(fd, st) == 0)) m = nurl__map_fd(fd, sz, stream, len);
     int e = errno;
     close(fd);
     errno = e;
@@ -4129,30 +4157,7 @@ void *nurl_file_map(const char *path, long long stream, long long *len) {
 #endif
 }
 
-/* The same for the file open at descriptor fd, which stays open and at its
- * position: what the caller learned from the descriptor (fstat, a lock) is
- * about the bytes it gets, whatever a path names by now. */
-void *nurl_fd_map(long long fd, long long stream, long long *len) {
-    if (!len) { errno = EINVAL; return NULL; }
-    *len = -1;
-#if defined(_WIN32)
-    HANDLE f = (HANDLE)_get_osfhandle((int)fd);
-    if (f == INVALID_HANDLE_VALUE) { errno = EBADF; return NULL; }
-    return nurl__map_handle(f, stream, len);
-#elif defined(__wasm__) || defined(__wasi__)
-    (void)fd;
-    (void)stream;
-    *len = -2;
-    return NULL;
-#else
-    struct stat st;
-    if (fstat((int)fd, &st) != 0) return NULL;
-    if (!S_ISREG(st.st_mode)) { errno = EINVAL; return NULL; }
-    return nurl__map_fd((int)fd, (long long)st.st_size, stream, len);
-#endif
-}
-
-/* Releases a mapping nurl_file_map or nurl_fd_map made. */
+/* Releases a mapping nurl_file_map or nurl_file_map_stat made. */
 void nurl_file_unmap(void *p, long long n) {
     if (!p) return;
 #if defined(_WIN32)

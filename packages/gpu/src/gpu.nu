@@ -31,6 +31,7 @@ $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/sysinfo.nu`
+$ `stdlib/std/sort.nu`
 $ `stdlib/std/pfile.nu`
 $ `cuda.nu`
 $ `cpu.nu`
@@ -930,16 +931,19 @@ unsafe @ gpu_buffer_sub GpuBuffer b i off i bytes → GpuBuffer {
 // margin, and give it back when that runs short.
 raw : GpuPinned { i base i bytes ? GpuRes own }
 
+// What a GpuPinned's memory starts on a multiple of, whatever the system's
+// page size: the unit of a direct read (stdlib/std/pfile.nu).
+: i GPU_PIN_ALIGN 4096  // PFILE_DIRECT_ALIGN
+
 // `bytes` of it (gpu_pinned_ok F: the driver refused, or the backend has
 // none — WebGPU). On the CPU backend it is plain memory, and the copies
 // are memcpys. Its contents start undefined on CUDA; nothing reads them
 // but copies to the device.
 unsafe @ gpu_pinned Gpu g i bytes → GpuPinned {
-    ? | | < bytes 1 > bytes - 9223372036854775807 4096 == __gpu_backend 3 { ^ ( gpu_pinned_none ) } {}
+    ? | | < bytes 1 > bytes - 9223372036854775807 GPU_PIN_ALIGN == __gpu_backend 3 { ^ ( gpu_pinned_none ) } {}
     ? != __gpu_backend 0 {
-        // (on a page here too: gpu_pinned_read's direct reads ask for it)
-        : ( Vec u ) buf ( vec_zeroed [u] + bytes 4096 )
-        : i p & + # i ( vec_data [u] buf ) 4095 -4096
+        : ( Vec u ) buf ( vec_zeroed [u] + bytes GPU_PIN_ALIGN )
+        : i p & + # i ( vec_data [u] buf ) - GPU_PIN_ALIGN 1 - 0 GPU_PIN_ALIGN
         ^ @ GpuPinned { p bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST p __gpu_backend @ ?GpuCtx { F } buf } ) } } }
     } {}
     ? ( cuda_ctx_bind . g ctx ) {} { ^ ( gpu_pinned_none ) }
@@ -947,8 +951,8 @@ unsafe @ gpu_pinned Gpu g i bytes → GpuPinned {
     // locked. The driver's allocator does both under its one lock: every
     // other thread's CUDA calls wait, 0.35 s a GiB, where locking alone is
     // 0.1 s. (In 4 KiB pages: huge ones take four times as long to lock.)
-    : ( Vec u ) own ( vec_zeroed [u] + bytes 4096 )
-    : i a & + # i ( vec_data [u] own ) 4095 -4096
+    : ( Vec u ) own ( vec_zeroed [u] + bytes GPU_PIN_ALIGN )
+    : i a & + # i ( vec_data [u] own ) - GPU_PIN_ALIGN 1 - 0 GPU_PIN_ALIGN
     : i32 _h ( madvise # *u a bytes # i32 15 )
     // (a byte a page: `a` + bytes is within `own`, a page longer)
     : *u page # *u a
@@ -1033,7 +1037,7 @@ raw @ __gpu_xfer_join i up i dn i ctx b ok → b {
 // could not be read. They are in the order of their places in the memory and
 // share none of it — otherwise, or when one does not fit, all are -1 and
 // nothing is read — so that the threads write apart. A direct handle's rules
-// (PFILE_READ_DIRECT) are the caller's; the memory starts on a page. What a
+// (PFILE_READ_DIRECT) are the caller's; the memory starts on a GPU_PIN_ALIGN. What a
 // transfer under way copies from here is not to be read over
 // (gpu_xfer_wait first).
 unsafe @ gpu_pinned_read GpuPinned h ( Vec GpuPinRead ) rs i nt → ( Vec i ) {
@@ -1100,6 +1104,47 @@ raw @ __gpu_read_lane i base ( Vec GpuPinRead ) rs i first i step ( Locked ( Vec
     }
 }
 
+: GpuXferSpan { i at i end b up }
+
+// What the copies of one direction touch, on the device (host F) or in the
+// memory (T).
+@ __gpu_xfer_spans inout ( Vec GpuXferSpan ) sp ( Vec GpuPinCopy ) cs b up b host → v {
+    : ~ i k 0
+    ~ < k ( vec_len [GpuPinCopy] cs ) {
+        ?? ( vec_get [GpuPinCopy] cs k ) {
+            T c → {
+                : i at ? host + . . c host base . c off . . c dev dptr
+                ( vec_push [GpuXferSpan] sp @ GpuXferSpan { at + at . . c dev bytes up } )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+}
+
+// No byte there is both an upload's and a download's?
+@ __gpu_xfer_apart ( Vec GpuPinCopy ) ups ( Vec GpuPinCopy ) dns b host → b {
+    ? | == ( vec_len [GpuPinCopy] ups ) 0 == ( vec_len [GpuPinCopy] dns ) 0 { ^ T } {}
+    : ~ ( Vec GpuXferSpan ) sp ( vec_new [GpuXferSpan] )
+    ( __gpu_xfer_spans sp ups T host )
+    ( __gpu_xfer_spans sp dns F host )
+    ( sort_by [GpuXferSpan] sp \ GpuXferSpan a GpuXferSpan b → i { ^ ? < . a at . b at -1 ? > . a at . b at 1 0 } )
+    // how far each direction's spans so far reach: one that starts before
+    // the other's end shares bytes with it
+    : ~ i eu -1
+    : ~ i ed -1
+    : ~ i k 0
+    ~ < k ( vec_len [GpuXferSpan] sp ) {
+        : GpuXferSpan x ( vec_at [GpuXferSpan] sp k )
+        ? > . x end . x at {
+            ? < . x at ? . x up ed eu { ^ F } {}
+            ? . x up { ? > . x end eu { = eu . x end } {} } { ? > . x end ed { = ed . x end } {} }
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // Start the copies: `ups` to the device, `dns` from it, the two directions
 // at the same time and beside whatever kernels run. They begin after the
 // work already submitted to the device — so a download reads what that work
@@ -1107,9 +1152,11 @@ raw @ __gpu_read_lane i base ( Vec GpuPinRead ) rs i first i step ( Locked ( Vec
 // launching a kernel that reads what an upload brings, before starting an
 // upload over what a download takes, and before a kernel writes it. F from
 // gpu_xfer_wait (and nothing started) when a copy does not fit its sides or
-// lives on another device than `g`.
+// lives on another device than `g`, or when an upload and a download touch
+// the same bytes on either side: nothing orders the two directions.
 unsafe @ gpu_xfer Gpu g sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
     : ~ b ok & ( __gpu_xfer_fits g ups ) ( __gpu_xfer_fits g dns )
+    ? ok { = ok & ( __gpu_xfer_apart ups dns F ) ( __gpu_xfer_apart ups dns T ) } {}
     : ~ i eu 0
     : ~ i ed 0
     ? ok {

@@ -926,19 +926,15 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
 }
 
 @ __gguf_open1 s path → !Gguf String {
-    ?? ( pfile_open path PFILE_READ_NOWAIT ) {
-        T f → {
-            // (mapped from the handle it was looked at through: the file
-            // gguf_tensor_direct compares with is the mapped one)
+    ?? ( file_map_stat path ) {
+        T m → {
+            // (the mapped file's own: what gguf_tensor_direct compares with)
             : ( Vec GgufSrc ) src ( vec_new [GgufSrc] )
-            ?? ( pfile_stat f ) {
+            ?? . m st {
                 T st → { ( vec_push [GgufSrc] src @ GgufSrc { ( string_from path ) st } ) }
-                F _ → {}
+                F → {}
             }
-            ?? ( file_map_of f ) {
-                T m → { ^ ( __gguf_parse m src ) }
-                F _ → {}
-            }
+            ^ ( __gguf_parse ( MappedFile_share . m file ) src )
         }
         F _ → {}
     }

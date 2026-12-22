@@ -182,7 +182,7 @@ Not named: `__mlkem_params`, `mlkem_ek_len`, `mlkem_dk_len`, `mlkem_ct_len`, `__
 
 ## `stdlib/std/mmap.nu`
 
-Named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `file_map_of`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_willneed`, `mapped_dontneed`, `mapped_ptr`.
+Named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `file_map_stat`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_willneed`, `mapped_dontneed`, `mapped_ptr`.
 
 Not named: none.
 

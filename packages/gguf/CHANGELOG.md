@@ -2,12 +2,13 @@
 
 ## [0.7.3] — 2026-12-22
 
-Requires NURL 0.106.0 (`PFILE_READ_DIRECT`, `file_map_of`).
+Requires NURL 0.106.0 (`PFILE_READ_DIRECT`, `file_map_stat`).
 
 ### Changed
 
-- A model file is opened once, looked at through that handle and mapped from
-  it; a pipe in its place is refused, where the open waited for a writer.
+- What a model file is (its size, inode and time) is asked of the handle its
+  bytes are mapped from; a pipe in its place is refused, where the open
+  waited for a writer.
 
 ### Added
 
