@@ -273,6 +273,14 @@
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_free s ptr → v
 
+// nurl_free for a block whose contents end with it (a scratch block, a
+// container's buffer): the optimiser may leave out what was written to it
+// last and nothing read. A secret's wipe is such a write, so memory that
+// held one is released with nurl_free. Each module defines it itself, as
+// it does nurl_free.
+// (Raw memory: only an `unsafe` function may call it.)
+& `c` @ nurl_block_free s ptr → v
+
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_malloc i bytes → s
 

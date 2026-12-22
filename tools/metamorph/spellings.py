@@ -86,7 +86,7 @@ ESC_MKREF = ("    : ~ Counter c @ Counter { 0 10 }\n"
 # primitives) is allowed only in `unsafe` functions. A spelling that uses
 # it is about what the checker says of the pointer, not about the
 # boundary, so its functions are declared `unsafe`.
-RAW = re.compile(r"vec_data|nurl_free|nurl_alloc|# \*|# \w+\*|: (~ )?\* ?\w")
+RAW = re.compile(r"vec_data|nurl_free|nurl_block_free|nurl_alloc|# \*|# \w+\*|: (~ )?\* ?\w")
 
 
 def as_written(src):

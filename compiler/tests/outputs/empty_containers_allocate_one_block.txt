@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+an empty map, 1 block: ok
+a map of one entry, 4 blocks: ok
+an empty set, 1 block: ok
+a set of one element, 3 blocks: ok
+an empty deque, 1 block: ok
+a deque of one element, 2 blocks: ok

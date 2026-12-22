@@ -529,9 +529,9 @@ $ `stdlib/core/vec.nu`
 
 ### 2.1b Releasing what the compiler releases
 
-Inside an `unsafe` function, `nurl_free` on a binding the compiler already
-drops (an owned string, slice, `Drop` value or owning struct) would free
-it twice, and is an error:
+Inside an `unsafe` function, `nurl_free` (or `nurl_block_free`) on a binding
+the compiler already drops (an owned string, slice, `Drop` value or owning
+struct) would free it twice, and is an error:
 
 ```text
 error: 'piece' is auto-dropped at the end of its scope, so freeing it
@@ -1451,7 +1451,7 @@ A panic is not outside the model: what a panic abandons is reclaimed
 |---|---|
 | Use after move, maybe-moved read | §2.1 |
 | Double release (two owners of one buffer) | §2.1, §2.2, §2.12 |
-| `nurl_free` of a compiler-dropped value | §2.1b |
+| `nurl_free` or `nurl_block_free` of a compiler-dropped value | §2.1b |
 | Stack reference escaping its frame | §2.3, §2.7, §2.8 |
 | Aliased `inout` argument | §2.4 |
 | Mutating a container while iterating it | §2.5 |
@@ -2220,7 +2220,10 @@ shows the pattern).
 
 The compiler does not track memory allocated as raw bytes (`nurl_alloc`
 behind a `*T`) or a value given up with `mem_forget`. Both are possible
-only in `unsafe` code, which releases them with `nurl_free`. Nothing else
+only in `unsafe` code, which releases them with `nurl_free`, or, where
+nothing written to the block matters any more, with `nurl_block_free`: the
+optimiser may then leave out what was written last and never read, so memory
+that held a secret is released with `nurl_free`, after its wipe. Nothing else
 is managed by hand: `string_free`, `vec_free` and the other release calls
 on compiler-managed values and handles are optional early releases.
 
@@ -2683,14 +2686,17 @@ allocated declares its result `→ sink s` (spec §7.2): the binding the
 result lands in owns it, so nothing frees it by hand.
 
 **Raw memory that releases itself.** A `RawBlock`
-(`( raw_block n )`, stdlib/core/mem.nu) is `n` bytes from the C
+(`( raw_block n )`, stdlib/core/mem.nu) is `n` bytes from the runtime's
 allocator, released when the block is dropped; code works through a
 typed pointer into it (`# *f ( raw_block_ptr xb )`) and frees nothing by
 hand. `( raw_block_grow xb n )` makes it `n` bytes and keeps what it held;
 a pointer taken out of it before that is good no more. Moved into a
 struct, it goes with the struct. The pointer is
-malloc's own result, so a loop over several blocks keeps the alias facts
+the allocation's own result, so a loop over several blocks keeps the alias facts
 a `Vec`'s data pointer, read back from its control block, does not carry.
+A block's contents end with it: what was written last and never read may be
+left out when it is dropped. The wipe of a secret is such a write, so a secret
+belongs in a `Vec`, whose release leaves every write in place.
 
 **Containers drop their elements.** `vec_free` and `vec_clear` drop the
 elements, and `vec_append` moves them from one `Vec` to another
