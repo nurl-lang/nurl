@@ -28,11 +28,14 @@
 //   ( xc_pin c s )                              a device-side hit: kept
 //   ( xc_merge_last c dl )                      the device's uses, in the LRU
 //   ( xc_unbind c s )                           a failed load: s holds nothing
-//   ( xc_reset c slots nkeys )                  made anew, nothing on it
+//   ( xc_room c )                   → i         the slots experts have
+//   ( xc_moves c a b )              → Vec i     slots a … b emptied: from, to
+//   ( xc_lend c a b ) ( xc_return c a b )       … and somebody else's memory
 //   ( xc_victims c n )              → Vec i     n slots to load into at once
 //   ( xc_ram_* )                                the second level's tables
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/sort.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/sysinfo.nu`
 $ `stdlib/std/pfile.nu`
@@ -84,13 +87,13 @@ $ `kernels.nu`
     GkBuf missd
     GkBuf esld  // a prefill chunk's layer: each expert's slot (the grouped GEMM's XSLOT)
     b dirty
-    // a layer-major prefill's victims (model.nu: __lm_lm_layers): the slots
-    // of keys below `done` first — the layers it has run, whose experts it
-    // will not read again — and the layers ahead keep theirs (-1: plain LRU)
+    // the first key of the layer a layer-major prefill runs (model.nu:
+    // __lm_lm_layers): it will not read the experts of those before it
+    // again (__xc_pass_victims); -1: none runs, plain LRU
     i done
-    // per key: how often it was routed (a done layer gives up its least used
-    // first); per layer: the slots it holds, and the fair share of them
-    // (slots / layers) a done layer keeps for the decode that follows
+    // per key: its picks in the prompts so far, half as much for every 512
+    // positions since (xc_count) — what a decode after them is most likely
+    // to ask for; per layer: the slots it holds
     ( Vec i ) cnt
     ( Vec i ) lres
     i nexp
@@ -101,6 +104,10 @@ $ `kernels.nu`
     i load_ns
     i load_bytes
     XcRam ram  // the second level
+    // slots lent as memory to others: the first `head`, to a context that
+    // grew; the last `tail`, to a layer-major prefill (xc_lend)
+    i head
+    i tail
     ( Vec i ) vq  // a decode step's victims, coldest last (xc_step_queues) …
     ( Vec i ) dq  // … and its coldest slots without a copy in RAM
     i qtick  // the step they are of
@@ -168,6 +175,9 @@ $ `kernels.nu`
 // `at` of an expert whose copy is being written: its slot is neither clean
 // nor anybody's victim until the transfer is done.
 : i XC_LEAVING -2
+
+// The pass a lent slot is pinned in: one that never ends (xc_lend).
+: i XC_LENT 4611686018427387904
 
 // Chunks of memory readied by a thread of their own: putting 16 GiB of
 // pages in place takes seconds, which a prompt does not wait for. Dropped,
@@ -318,6 +328,9 @@ $ `kernels.nu`
     ( vec_clear [i] . . c ram wbp )
 }
 
+// What lies between two classes of victims: more than any clock or count.
+: i XC_CLASS 72057594037927936
+
 // Keep in rk / id the `n` smallest ranks seen, in order.
 @ __xc_keep inout ( Vec i ) rk inout ( Vec i ) id i n i r i v → v {
     : i len ( vec_len [i] rk )
@@ -336,64 +349,153 @@ $ `kernels.nu`
 }
 
 // `n` slots to load into at once, none used by the pass being recorded:
-// empty ones, then clean ones, then — a layer-major prefill's — those of
-// the layers it has run beyond their share, least routed first, then the
-// least recently used. Fewer when there are not so many.
+// empty ones, then clean ones, then the others, each least recently used
+// first; in a layer-major prefill by when their experts are read again
+// (__xc_pass_victims). Fewer when there are not so many.
 @ xc_victims LmExp c i n → ( Vec i ) {
     : ~ ( Vec i ) rk ( vec_new [i] )
     : ~ ( Vec i ) out ( vec_new [i] )
     ? < n 1 { ^ out } {}
+    ? >= . c done 0 { ^ ( __xc_pass_victims c n ) } {}
     : ~ i s 0
     ~ < s . c slots {
-        ? != ( vec_at [i] . c pin s ) . c pass {
+        ? < ( vec_at [i] . c pin s ) . c pass {
             : i k ( vec_at [i] . c key s )
+            : i h ( xc_ram_at c k )
             ? < k 0 { ( __xc_keep rk out n -1 s ) } {
-                ? >= ( xc_ram_at c k ) 0 { ( __xc_keep rk out n ( vec_at [i] . c last s ) s ) } {}
+                ? == h XC_LEAVING {} { ( __xc_keep rk out n + ( vec_at [i] . c last s ) ? >= h 0 0 XC_CLASS s ) }
             }
         } {}
         = s + s 1
     }
-    ? < ( vec_len [i] out ) n { ( __xc_dirty_victims c n out ) } {}
     ^ out
 }
 
-// … and up to `n` in `out` with slots whose expert has no copy in RAM.
-@ __xc_dirty_victims LmExp c i n ( Vec i ) out → v {
+// A layer-major prefill's victims while it runs layer `done` / nexp. It will
+// not read the experts of the layers before that one again, and the decode
+// after it wants the most used of all layers: those layers keep together the
+// share of the slots that is theirs by number, their best. So: empty slots;
+// what they hold beyond the share — first what RAM has a copy of, since
+// copying the others out takes RAM bandwidth from the loads (keeping the
+// more used at that price made prompt and reply slower) — the least used
+// first; the experts of the layers ahead, the last layer's first — each is
+// one load more in this pass, that of the layer farthest away last of all;
+// then the share; and only then this layer's own, which the next chunk reads.
+@ __xc_pass_victims LmExp c i n → ( Vec i ) {
     : i nl ( vec_len [i] . c lres )
-    : i share ? > nl 0 / . c slots nl 0
-    : ( Vec i ) over ( vec_new [i] )
+    : i now / . c done . c nexp
+    : ~ i over - 0 ? > nl 0 / * ( xc_room c ) now nl 0
     : ~ i L 0
-    ~ < L nl { ( vec_push [i] over - ( vec_at [i] . c lres L ) share ) = L + L 1 }
-    : ~ ( Vec i ) rd ( vec_new [i] )  // the done layers', least routed first
+    ~ < L now { = over + over ( vec_at [i] . c lres L ) = L + L 1 }
+    : ~ ( Vec i ) rd ( vec_new [i] )  // empty slots and the layers run
     : ~ ( Vec i ) dn ( vec_new [i] )
-    : ~ ( Vec i ) ro ( vec_new [i] )  // any, least recently used first (some of them the same)
+    : ~ ( Vec i ) ro ( vec_new [i] )  // the others
     : ~ ( Vec i ) ot ( vec_new [i] )
     : ~ i s 0
     ~ < s . c slots {
         : i k ( vec_at [i] . c key s )
-        ? & & >= k 0 != ( vec_at [i] . c pin s ) . c pass == ( xc_ram_at c k ) -1 {
-            ? & < k . c done > ( vec_at [i] over / k . c nexp ) 0 { ( __xc_keep rd dn n ( vec_at [i] . c cnt k ) s ) } {}
-            ( __xc_keep ro ot * 2 n ( vec_at [i] . c last s ) s )
+        ? & < ( vec_at [i] . c pin s ) . c pass != ( xc_ram_at c k ) XC_LEAVING {
+            ? < k . c done { ( __xc_keep rd dn n ? < k 0 -1 + ( vec_at [i] . c cnt k ) ? >= ( xc_ram_at c k ) 0 0 XC_CLASS s ) } { ( __xc_keep ro ot n ( __xc_worth c k ( vec_at [i] . c last s ) ) s ) }
         } {}
         = s + s 1
     }
-    : ( Vec i ) took ( vec_zeroed [i] . c slots )
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i a 0
+    ~ & & < a ( vec_len [i] dn ) < ( vec_len [i] out ) n | < ( vec_at [i] rd a ) 0 > over 0 {
+        ? < ( vec_at [i] rd a ) 0 {} { = over - over 1 }
+        ( vec_push [i] out ( vec_at [i] dn a ) )
+        = a + a 1
+    }
+    : ~ i b 0
+    ~ & & < b ( vec_len [i] ot ) < ( vec_len [i] out ) n < ( vec_at [i] ro b ) * 2 XC_CLASS {
+        ( vec_push [i] out ( vec_at [i] ot b ) )
+        = b + b 1
+    }
+    ~ & < a ( vec_len [i] dn ) < ( vec_len [i] out ) n { ( vec_push [i] out ( vec_at [i] dn a ) ) = a + a 1 }
+    ~ & < b ( vec_len [i] ot ) < ( vec_len [i] out ) n { ( vec_push [i] out ( vec_at [i] ot b ) ) = b + b 1 }
+    ^ out
+}
+
+// The slots a layer-major prefill's next layer takes for `n` experts, as far
+// as that can be told while this one runs, and what each was pinned at: slot,
+// pin, slot, pin … Until xc_ahead_over the tables are as in that layer: the
+// slots are pinned as its pass will pin them, so that xc_ram_saves gives up
+// no copy of theirs for another's; those the running kernels read count as
+// any other (such a slot may be copied out, and a copy of what it holds may
+// go); and what a copy is worth is what it is to that layer. No kernel is
+// recorded in between.
+@ xc_ahead inout LmExp c i n → ( Vec i ) {
+    = . c done + . c done . c nexp
+    = . c pass + . c pass 1
+    : ( Vec i ) v ( xc_victims c n )
+    : ( Vec i ) out ( vec_new [i] )
     : ~ i j 0
-    ~ & < j ( vec_len [i] dn ) < ( vec_len [i] out ) n {
-        : i v ( vec_at [i] dn j )
-        : i Lv / ( vec_at [i] . c key v ) . c nexp
-        : i o ( vec_at [i] over Lv )
-        ? > o 0 {
-            : b _o ( vec_set [i] over Lv - o 1 )
-            : b _t ( vec_set [i] took v 1 )
-            ( vec_push [i] out v )
-        } {}
+    ~ < j ( vec_len [i] v ) {
+        : i s ( vec_at [i] v j )
+        ( vec_push [i] out s )
+        ( vec_push [i] out ( vec_at [i] . c pin s ) )
+        ( xc_pin c s )
         = j + j 1
     }
-    = j 0
-    ~ & < j ( vec_len [i] ot ) < ( vec_len [i] out ) n {
-        : i v ( vec_at [i] ot j )
-        ? == ( vec_at [i] took v ) 0 { ( vec_push [i] out v ) } {}
+    ^ out
+}
+
+@ xc_ahead_over inout LmExp c ( Vec i ) sp → v {
+    = . c done - . c done . c nexp
+    = . c pass - . c pass 1
+    : ~ i j 0
+    ~ < j ( vec_len [i] sp ) {
+        : b _p ( vec_set [i] . c pin ( vec_at [i] sp j ) ( vec_at [i] sp + j 1 ) )
+        = j + j 2
+    }
+}
+
+// What it is worth to have expert `key`, last used at `t`, at hand — the
+// least goes first. Outside a layer-major prefill, how lately it was used.
+// In one, of the layers it has run how much it was used in the prompt; of
+// those ahead more, the nearer the layer; most of all the layer it runs.
+@ __xc_worth LmExp c i key i t → i {
+    ? < . c done 0 { ^ t } {}
+    : i L / key . c nexp
+    : i now / . c done . c nexp
+    ? < L now { ^ ( vec_at [i] . c cnt key ) } {}
+    ^ ? == L now + * 2 XC_CLASS t + XC_CLASS - ( vec_len [i] . c lres ) L
+}
+
+// `picks` of each expert of layer L in a chunk of `n` positions, on the
+// running count of them (. c cnt): 512 positions halve what it had.
+@ xc_count inout LmExp c i L ( Vec i ) picks i n → v {
+    : i w ? < n 512 n 512
+    : ~ i e 0
+    ~ < e ( vec_len [i] picks ) {
+        : i k + * L . c nexp e
+        : i o ( vec_at [i] . c cnt k )
+        : b _a ( vec_set [i] . c cnt k + - o / * o w 1024 * 1024 ( vec_at [i] picks e ) )
+        = e + e 1
+    }
+}
+
+// A layer-major prefill is over. It went through the layers in turn, and
+// the order of their last uses says nothing to the decode after it: the
+// experts on the device and in RAM get theirs by how much the prompt used
+// them, its end above all.
+@ xc_pass_over inout LmExp c → v {
+    = . c done -1
+    : i keys 16777216
+    : ( Vec i ) ord ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [i] . c cnt ) {
+        ? | >= ( vec_at [i] . c at k ) 0 >= ( xc_ram_at c k ) 0 { ( vec_push [i] ord + * ( vec_at [i] . c cnt k ) keys k ) } {}
+        = k + k 1
+    }
+    ( sort_by [i] ord \ i a i b → i { ^ ? < a b -1 ? > a b 1 0 } )
+    : ~ i j 0
+    ~ < j ( vec_len [i] ord ) {
+        : i q % ( vec_at [i] ord j ) keys
+        : i s ( vec_at [i] . c at q )
+        = . c tick + . c tick 1
+        ? >= s 0 { : b _a ( vec_set [i] . c last s . c tick ) } {}
+        ( __xc_ram_cold c q . c tick )
         = j + j 1
     }
 }
@@ -413,9 +515,9 @@ $ `kernels.nu`
         : i k ( vec_at [i] . c key s )
         : i h ( xc_ram_at c k )
         : i l ( vec_at [i] . c last s )
-        ? | < k 0 >= h 0 { ( __xc_keep rk id XC_QUEUE ? < k 0 -1 l s ) } {
-            ? == h XC_LEAVING {} { ( __xc_keep dk dd XC_QUEUE l s ) }
-        }
+        ? | == ( vec_at [i] . c pin s ) XC_LENT == h XC_LEAVING {} { ? | < k 0 >= h 0 { ( __xc_keep rk id XC_QUEUE ? < k 0 -1 l s ) } {
+                ( __xc_keep dk dd XC_QUEUE l s )
+            } }
         = s + s 1
     }
     ( vec_reverse [i] id )
@@ -431,7 +533,7 @@ $ `kernels.nu`
     ~ > ( vec_len [i] . c vq ) 0 {
         : i s ?? ( vec_pop [i] . c vq ) { T x → x F → -1 }
         // (one an earlier layer of the step filled is not the coldest now)
-        ? & >= s 0 & != ( vec_at [i] . c pin s ) . c pass < ( vec_at [i] . c last s ) . c qtick {
+        ? & >= s 0 & < ( vec_at [i] . c pin s ) . c pass < ( vec_at [i] . c last s ) . c qtick {
             : i k ( vec_at [i] . c key s )
             ? | < k 0 >= ( xc_ram_at c k ) 0 { ^ s } {}
         } {}
@@ -444,7 +546,7 @@ $ `kernels.nu`
 @ xc_step_dirty inout LmExp c → i {
     ~ > ( vec_len [i] . c dq ) 0 {
         : i s ?? ( vec_pop [i] . c dq ) { T x → x F → -1 }
-        ? & >= s 0 & != ( vec_at [i] . c pin s ) . c pass < ( vec_at [i] . c last s ) . c qtick {
+        ? & >= s 0 & < ( vec_at [i] . c pin s ) . c pass < ( vec_at [i] . c last s ) . c qtick {
             : i k ( vec_at [i] . c key s )
             ? & >= k 0 == ( xc_ram_at c k ) -1 { ^ s } {}
         } {}
@@ -452,9 +554,11 @@ $ `kernels.nu`
     ^ -1
 }
 
-// Expert `key` is about to be loaded from its copy: xc_ram_places leaves it
+: i XC_WANTED 4611686018427387904
+
+// Expert `key` is about to be loaded from its copy: xc_ram_saves leaves it
 // alone.
-@ xc_ram_wanted inout LmExp c i key → v { ( __xc_ram_cold c key 4611686018427387904 ) }
+@ xc_ram_wanted inout LmExp c i key → v { ( __xc_ram_cold c key XC_WANTED ) }
 
 // The place of expert `key`, taken from it for another's copy (the device
 // holds it: it is only no longer clean). -1 when it has none.
@@ -464,42 +568,62 @@ $ `kernels.nu`
     ^ p
 }
 
-// Up to `n` places for the copies of experts about to be overwritten on the
-// device, last used at `l` or later: ones that hold nothing, then copies of
-// experts the device holds (the most recently used first), then the ones
-// not used for longer than `l`. Each holds nothing when this returns.
-@ xc_ram_places inout LmExp c i n i l → ( Vec i ) {
-    : ( Vec i ) out ( vec_new [i] )
-    ~ & < ( vec_len [i] out ) n > ( vec_len [i] . . c ram free ) 0 {
-        ?? ( vec_pop [i] . . c ram free ) { T p → { ( vec_push [i] out p ) } F → {} }
+// The slots of `dirty`, experts about to be overwritten on the device
+// without a copy, that are worth one, each followed by its place: slot,
+// place, slot, place … Places that hold nothing go first, then those of
+// experts the device holds (the most recently used first), then those of
+// experts worth less than the one that comes (__xc_worth) — not those when
+// the slots are not given up yet (`spare`: a copy made early is not worth
+// the only one of another). Each holds nothing when this returns.
+@ xc_ram_saves inout LmExp c ( Vec i ) dirty b spare → ( Vec i ) {
+    : i nd ( vec_len [i] dirty )
+    // the dirty, the most worth first
+    : ~ ( Vec i ) dw ( vec_new [i] )
+    : ~ ( Vec i ) ds ( vec_new [i] )
+    : ~ i j 0
+    ~ < j nd {
+        : i s ( vec_at [i] dirty j )
+        ( __xc_keep dw ds nd - 0 ( __xc_worth c ( vec_at [i] . c key s ) ( vec_at [i] . c last s ) ) s )
+        = j + j 1
     }
-    : i more - n ( vec_len [i] out )
-    ? < more 1 { ^ out } {}
-    : i cls 72057594037927936
+    : i more - nd ( vec_len [i] . . c ram free )
     : ~ ( Vec i ) rk ( vec_new [i] )
     : ~ ( Vec i ) id ( vec_new [i] )
     : ~ i p 0
-    ~ < p ( vec_len [i] . . c ram key ) {
+    ~ & > more 0 < p ( vec_len [i] . . c ram key ) {
         : i k ( vec_at [i] . . c ram key p )
         ? >= k 0 {
             : i s ( vec_at [i] . c at k )
             ? >= s 0 {
                 // (one the pass uses, or a victim-to-be, is left clean)
-                ? != ( vec_at [i] . c pin s ) . c pass { ( __xc_keep rk id more - cls ( vec_at [i] . c last s ) p ) } {}
+                ? < ( vec_at [i] . c pin s ) . c pass { ( __xc_keep rk id more - - 0 XC_CLASS ( vec_at [i] . c last s ) p ) } {}
             } {
-                : i u ( vec_at [i] . . c ram cold k )
-                ? < u l { ( __xc_keep rk id more + cls u p ) } {}
+                // (one about to be loaded stays until it is on the device)
+                : i cd ( vec_at [i] . . c ram cold k )
+                ? & ! spare < cd XC_WANTED { ( __xc_keep rk id more ( __xc_worth c k cd ) p ) } {}
             }
         } {}
         = p + p 1
     }
-    : ~ i j 0
-    ~ < j ( vec_len [i] id ) {
-        : i q ( vec_at [i] id j )
-        ? < ( vec_at [i] . c at ( vec_at [i] . . c ram key q ) ) 0 { = . . c ram drops + . . c ram drops 1 } {}
-        ( __xc_ram_void c q )
-        ( vec_push [i] out q )
-        = j + j 1
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i q 0
+    : ~ b go T
+    = j 0
+    ~ & go < j nd {
+        : ~ i pl ?? ( vec_pop [i] . . c ram free ) { T x → x F → -1 }
+        ? & < pl 0 < q ( vec_len [i] id ) {
+            ? < ( vec_at [i] rk q ) - 0 ( vec_at [i] dw j ) {
+                = pl ( vec_at [i] id q )
+                ? < ( vec_at [i] . c at ( vec_at [i] . . c ram key pl ) ) 0 { = . . c ram drops + . . c ram drops 1 } {}
+                ( __xc_ram_void c pl )
+                = q + q 1
+            } {}
+        } {}
+        ? < pl 0 { = go F } {
+            ( vec_push [i] out ( vec_at [i] ds j ) )
+            ( vec_push [i] out pl )
+            = j + j 1
+        }
     }
     ^ out
 }
@@ -507,7 +631,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) T -1 ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 ( xc_ram_none ) ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) T -1 ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
@@ -552,12 +676,7 @@ $ `kernels.nu`
         ( __xc_use c s )
         = . c hits + . c hits 1
     } {}
-    ( __xc_count c key )
     ^ s
-}
-
-@ __xc_count inout LmExp c i key → v {
-    ? < key ( vec_len [i] . c cnt ) { : b _a ( vec_set [i] . c cnt key + ( vec_at [i] . c cnt key ) 1 ) } {}
 }
 
 @ __xc_lres inout LmExp c i key i d → v {
@@ -565,62 +684,9 @@ $ `kernels.nu`
     ? & >= key 0 < L ( vec_len [i] . c lres ) { : b _a ( vec_set [i] . c lres L + ( vec_at [i] . c lres L ) d ) } {}
 }
 
-// A slot to load into: an empty one, else the least recently used one the
-// pass being recorded has not used; -1 when it has used them all (run what
-// is recorded, xc_next_pass, ask again).
-@ xc_victim LmExp c → i {
-    ? >= . c done 0 {
-        : i v ( __xc_victim_done c )
-        ? >= v 0 { ^ v } {}
-    } {}
-    ^ ( __xc_victim_lru c )
-}
-
-// A layer-major prefill's victim: an empty slot, else of the layers it has
-// run (keys below `done`) one holding more than its share, its least routed
-// expert — the layers ahead keep theirs, and each one run keeps its most
-// used for the decode after. -1 when none qualifies.
-@ __xc_victim_done LmExp c → i {
-    : i nl ( vec_len [i] . c lres )
-    : i share ? > nl 0 / . c slots nl 0
-    : ~ i best -1
-    : ~ i bc 0
-    : ~ i s 0
-    ~ < s . c slots {
-        : i k ( vec_at [i] . c key s )
-        ? & < k 0 != ( vec_at [i] . c pin s ) . c pass { ^ s } {}
-        ? & & < k . c done != ( vec_at [i] . c pin s ) . c pass > ( vec_at [i] . c lres / k . c nexp ) share {
-            : i u ( vec_at [i] . c cnt k )
-            ? | < best 0 < u bc {
-                = best s
-                = bc u
-            } {}
-        } {}
-        = s + s 1
-    }
-    ^ best
-}
-
-// An empty slot, else the least recently used one — of those the pass has
-// not used (pinned: a slot chosen for a load is pinned until it is bound).
-@ __xc_victim_lru LmExp c → i {
-    : ~ i best -1
-    : ~ i bl 0
-    : ~ i s 0
-    ~ < s . c slots {
-        : i k ( vec_at [i] . c key s )
-        ? & < k 0 != ( vec_at [i] . c pin s ) . c pass { ^ s } {}
-        ? != ( vec_at [i] . c pin s ) . c pass {
-            : i l ( vec_at [i] . c last s )
-            ? | < best 0 < l bl {
-                = best s
-                = bl l
-            } {}
-        } {}
-        = s + s 1
-    }
-    ^ best
-}
+// A slot to load into (xc_victims); -1 when the pass being recorded uses
+// them all (run what is recorded, xc_next_pass, ask again).
+@ xc_victim LmExp c → i { ^ ?? ( vec_get [i] ( xc_victims c 1 ) 0 ) { T s → s F → -1 } }
 
 // Slot `s` now holds `key` — whatever it held is gone — marked used.
 @ xc_bind inout LmExp c i s i key → v {
@@ -681,28 +747,117 @@ $ `kernels.nu`
     ( xc_unbind c s )
 }
 
-// The cache made anew for `slots` slots and `nkeys` keys, nothing on it (a
-// growing context gave its memory away and takes what is left: model.nu,
-// __lm_ctx_ensure). The device's copy of `at` is stale until written.
-@ xc_reset inout LmExp c i slots i nkeys → v {
-    : ~ i s0 0
-    ~ < s0 ( vec_len [i] . c key ) {
-        : i k0 ( vec_at [i] . c key s0 )
-        ? >= k0 0 { ( __xc_ram_cold c k0 ( vec_at [i] . c last s0 ) ) } {}
-        = s0 + s0 1
+// Up to `n` experts a prompt used lately that are in RAM and not on the
+// device, the most used first.
+@ xc_absent LmExp c i n → ( Vec i ) {
+    : i keys 16777216
+    : ( Vec i ) ord ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [i] . c cnt ) {
+        ? & & < ( vec_at [i] . c at k ) 0 >= ( xc_ram_at c k ) 0 >= ( vec_at [i] . c cnt k ) 512 { ( vec_push [i] ord + * ( vec_at [i] . c cnt k ) keys k ) } {}
+        = k + k 1
     }
-    ( vec_clear [i] . c vq )
-    ( vec_clear [i] . c dq )
-    = . c qtick -1
-    ( vec_clear [LkW] . c slotw )
-    ( vec_clear [i] . c key )
-    ( vec_clear [i] . c last )
-    ( vec_clear [i] . c pin )
-    ( vec_clear [i] . c at )
-    ( vec_clear [i] . c cnt )
-    : ~ i L 0
-    ~ < L ( vec_len [i] . c lres ) { : b _z ( vec_set [i] . c lres L 0 ) = L + L 1 }
-    = . c pass + . c pass 1
+    ( sort_by [i] ord \ i a i b → i { ^ ? > a b -1 ? < a b 1 0 } )
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i j 0
+    ~ & < j ( vec_len [i] ord ) < j n { ( vec_push [i] out % ( vec_at [i] ord j ) keys ) = j + j 1 }
+    ^ out
+}
+
+// Expert `key` came to slot `s` before it was asked for: its last use is
+// the one its copy has.
+@ xc_bring inout LmExp c i s i key → v {
+    ( xc_bind c s key )
+    = . c loads - . c loads 1
+    : b _a ( vec_set [i] . c last s ( vec_at [i] . . c ram cold key ) )
+}
+
+// ── slots lent ───────────────────────────────────────────────────────
+//
+// The cache holds what the device has left, so whoever needs memory for a
+// while takes it from there: a context that grows, a prompt's residuals. The
+// slots are one block a projection, so a range of them at either end is
+// memory in one piece in each of the three. A lent slot holds no expert and
+// is pinned (XC_LENT) until it is returned, which every search for a victim
+// respects.
+
+// The slots that hold experts, or may.
+@ xc_room LmExp c → i { ^ - - . c slots . c head . c tail }
+
+// What emptying slots a … b − 1 asks for: from, to, from, to … — the experts
+// in them, last used first, each into the least recently used slot of the
+// others. One used no later than the experts in all of those stays, and is
+// gone when its slot is lent. (No pass is being recorded.)
+@ xc_moves LmExp c i a i b → ( Vec i ) {
+    : i n . c slots
+    : ( Vec i ) from ( vec_new [i] )
+    : ( Vec i ) to ( vec_new [i] )
+    : ~ i s 0
+    ~ < s n {
+        : i u ? < ( vec_at [i] . c key s ) 0 -1 ( vec_at [i] . c last s )
+        ? != ( vec_at [i] . c pin s ) XC_LENT {
+            ? & >= s a < s b { ? >= u 0 { ( vec_push [i] from + * u n s ) } {} } { ( vec_push [i] to + * + u 1 n s ) }
+        } {}
+        = s + s 1
+    }
+    ( sort_by [i] from \ i x i y → i { ^ - y x } )
+    ( sort_by [i] to \ i x i y → i { ^ - x y } )
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i j 0
+    ~ & & < j ( vec_len [i] from ) < j ( vec_len [i] to ) > / ( vec_at [i] from j ) n - / ( vec_at [i] to j ) n 1 {
+        ( vec_push [i] out % ( vec_at [i] from j ) n )
+        ( vec_push [i] out % ( vec_at [i] to j ) n )
+        = j + j 1
+    }
+    ^ out
+}
+
+// The slots whose experts such a move leaves without one.
+@ xc_gone LmExp c i a i b ( Vec i ) mv → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec i ) moves ( vec_zeroed [i] . c slots )
+    : ~ i j 0
+    ~ < j ( vec_len [i] mv ) {
+        : i t ( vec_at [i] mv + j 1 )
+        ? >= ( vec_at [i] . c key t ) 0 { ( vec_push [i] out t ) } {}
+        : b _m ( vec_set [i] moves ( vec_at [i] mv j ) 1 )
+        = j + j 2
+    }
+    : ~ i s a
+    ~ < s b {
+        ? & >= ( vec_at [i] . c key s ) 0 == ( vec_at [i] moves s ) 0 { ( vec_push [i] out s ) } {}
+        = s + s 1
+    }
+    ^ out
+}
+
+// Slot `s`'s expert is in slot `t` now, and what `t` held is gone.
+@ xc_moved inout LmExp c i s i t → v {
+    : i k ( vec_at [i] . c key s )
+    ( xc_vacate c t )
+    : b _a ( vec_set [i] . c key s -1 )
+    : b _b ( vec_set [i] . c key t k )
+    : b _c ( vec_set [i] . c at k t )
+    : b _d ( vec_set [i] . c last t ( vec_at [i] . c last s ) )
     = . c dirty T
-    ( xc_tables c slots nkeys )
+}
+
+// Slots a … b − 1 are somebody else's until they are returned.
+@ xc_lend inout LmExp c i a i b → v {
+    : ~ i s a
+    ~ < s b {
+        ( xc_vacate c s )
+        : b _p ( vec_set [i] . c pin s XC_LENT )
+        = s + s 1
+    }
+}
+
+// … and the cache's again: they hold nothing.
+@ xc_return inout LmExp c i a i b → v {
+    : ~ i s a
+    ~ < s b {
+        : b _p ( vec_set [i] . c pin s 0 )
+        : b _l ( vec_set [i] . c last s 0 )
+        = s + s 1
+    }
 }

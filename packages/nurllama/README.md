@@ -537,7 +537,7 @@ experts go through a queue: the next batches are read while one is on its way
 to the device.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
 experts on the device — answers 2000- and 16 000-token prompts it has not
-seen at 60–70 tok/s over HTTP once warm; `nurllama bench`, whose tokens
+seen at 75–85 tok/s over HTTP once warm, 64 000-token ones at 74–79; `nurllama bench`, whose tokens
 repeat, reads 2190 tok/s of prefill at 2048 tokens and 90 of decode.
 
 The cache takes what is free once the rest is up (less a margin) — the
@@ -548,10 +548,12 @@ experts, whole, would leave less than 4096 positions gets a **context
 that grows**: on CUDA (f16 or quantised KV rows) its window is the
 model's own — Qwen4-35B-A3B's 1 048 576 positions — its buffers holding
 the first 4096 at first, and the cache gets the rest; a longer sequence
-doubles them, made anew with their rows copied in, the expert cache giving
-its memory for them and coming back in what is left (a prompt grows them
-before its prefill, while the cache is read anew anyway, with room for
-2048 positions of reply). Elsewhere the
+doubles them, made anew with their rows copied in. The expert cache **lends
+its slots**: a growth takes as many from one end as the new buffers need,
+their experts copied to RAM first where it has room, and the rest of the
+cache stays as it was; a prompt takes slots from the other end for its
+chunks' residuals, and they come back when it is over (a prompt grows the
+context before its prefill, with room for 2048 positions of reply). Elsewhere the
 context is reserved first, 32768 positions (or the model's own, if
 smaller), and the cache gets the rest; where that leaves too few slots,
 the context gives, down to 4096, and below that the load is refused. `nurllama serve` logs the split, for example `context 32768, experts

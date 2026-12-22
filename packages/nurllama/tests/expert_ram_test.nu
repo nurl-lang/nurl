@@ -13,6 +13,11 @@
 // pass is given away; no two slots, and no two places, hold one expert; no
 // place is both free and full; and with places for every expert the device
 // does not hold, none is ever read from the file twice.
+//
+// Between steps the cache lends slots at its two ends and gets them back,
+// more and fewer (model.nu: __lm_xc_lend): a lent slot holds no expert and
+// is never a victim, and an expert that had to go was colder than every one
+// that stayed.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
@@ -48,6 +53,10 @@ $ `../src/experts.nu`
     : ~ i s 0
     ~ < s . c slots {
         : i k ( vec_at [i] . c key s )
+        ? == ( vec_at [i] . c pin s ) XC_LENT {
+            ? >= k 0 { ( __fail w `a lent slot holds an expert` ) } {}
+            ? & >= s . c head < s - . c slots . c tail { ( __fail w `a slot outside the lent ranges is lent` ) } {}
+        } { ? | < s . c head >= s - . c slots . c tail { ( __fail w `a slot of the lent ranges is not lent` ) } {} }
         ? >= k 0 {
             ? != ( vec_at [i] . w slot s ) k { ( __fail w `a slot holds another expert's bytes` ) } {}
             ? != ( vec_at [i] . c at k ) s { ( __fail w `at and key disagree` ) } {}
@@ -101,6 +110,144 @@ $ `../src/experts.nu`
     : b _a ( vec_set [i] . w place p ( vec_at [i] . w slot s ) )
 }
 
+// The experts of `dirty` that are worth a place copied out. None of those
+// is given up for one worth less: in a prefill no copy of the layer being
+// run, and none of a layer ahead for an expert of a layer already run.
+@ __saves inout LmExp c inout Sim w ( Vec i ) dirty ( Vec i ) les b early → v {
+    : ( Vec i ) was ( mem_dup . . c ram at )
+    // (the copies nobody needs now: the device has the expert, no launch
+    // uses it and it is not about to go)
+    : ~ i spare ( vec_len [i] . . c ram free )
+    : ~ i a 0
+    ~ < a . c slots {
+        : i ka ( vec_at [i] . c key a )
+        ? & & >= ka 0 < ( vec_at [i] . c pin a ) . c pass >= ( xc_ram_at c ka ) 0 { = spare + spare 1 } {}
+        = a + a 1
+    }
+    : ( Vec i ) sp ( xc_ram_saves c dirty early )
+    : i nd ( vec_len [i] dirty )
+    ? & early > / ( vec_len [i] sp ) 2 spare { ( __fail w `an early copy takes the only one of another expert` ) } {}
+    ? < / ( vec_len [i] sp ) 2 ? < nd spare nd spare { ( __fail w `an expert is lost though the device has another of which RAM has a copy` ) } {}
+    // (`les` are loaded next, from their copies where they have one)
+    : ~ i lj 0
+    ~ < lj ( vec_len [i] les ) {
+        : i lk ( vec_at [i] les lj )
+        ? & >= ( vec_at [i] was lk ) 0 != ( xc_ram_at c lk ) ( vec_at [i] was lk ) { ( __fail w `a copy about to be loaded is given up` ) } {}
+        = lj + lj 1
+    }
+    : i now ? < . c done 0 -1 / . c done NEXP
+    : ~ i worst -1  // the most urgent layer ahead among the saved
+    : ~ i j 0
+    ~ < j ( vec_len [i] sp ) {
+        : i Lk / ( vec_at [i] . c key ( vec_at [i] sp j ) ) NEXP
+        ? & >= now 0 > Lk now { = worst ? | < worst 0 < Lk worst Lk worst } {}
+        = j + j 2
+    }
+    : ~ i k 0
+    ~ < k ( vec_len [i] was ) {
+        ? & & & >= now 0 >= ( vec_at [i] was k ) 0 == ( xc_ram_at c k ) -1 < ( vec_at [i] . c at k ) 0 {
+            ? == / k NEXP now { ( __fail w `a copy the layer being run may read is dropped` ) } {}
+            ? & > / k NEXP now | < worst 0 < / k NEXP worst { ( __fail w `a copy a layer ahead will read is dropped for less` ) } {}
+        } {}
+        = k + k 1
+    }
+    = j 0
+    ~ < j ( vec_len [i] sp ) { ( __save c w ( vec_at [i] sp j ) ( vec_at [i] sp + j 1 ) ) = j + j 2 }
+}
+
+// A prefill's end: the experts at hand in the order of their use in the
+// prompt, and the empty slots taken by the most used that RAM has.
+@ __pass_over inout LmExp c inout Sim w → v {
+    ( xc_pass_over c )
+    : ~ i a 0
+    ~ < a . c slots {
+        : i ka ( vec_at [i] . c key a )
+        : ~ i b 0
+        ~ & >= ka 0 < b . c slots {
+            : i kb ( vec_at [i] . c key b )
+            ? & & >= kb 0 < ( vec_at [i] . c cnt ka ) ( vec_at [i] . c cnt kb ) > ( vec_at [i] . c last a ) ( vec_at [i] . c last b ) { ( __fail w `an expert used less in the prompt counts as used later` ) } {}
+            = b + b 1
+        }
+        = a + a 1
+    }
+    : ( Vec i ) es ( vec_new [i] )
+    = a 0
+    ~ < a . c slots {
+        ? & < ( vec_at [i] . c key a ) 0 != ( vec_at [i] . c pin a ) XC_LENT { ( vec_push [i] es a ) } {}
+        = a + a 1
+    }
+    : ( Vec i ) ks ( xc_absent c ( vec_len [i] es ) )
+    = a 0
+    ~ < a ( vec_len [i] ks ) {
+        ? < ( xc_ram_at c ( vec_at [i] ks a ) ) 0 { ( __fail w `an expert to be brought is not in RAM` ) } {}
+        ( __load c w ( vec_at [i] ks a ) ( vec_at [i] es a ) )
+        ( xc_bring c ( vec_at [i] es a ) ( vec_at [i] ks a ) )
+        = a + a 1
+    }
+    ( __check c w )
+}
+
+// Slots a … b − 1 lent, as __lm_xc_lend does it.
+@ __lend inout LmExp c inout Sim w i nmax i a i b → v {
+    ( xc_ram_kept c T )
+    ( xc_next_pass c )
+    : ( Vec i ) mv ( xc_moves c a b )
+    : ( Vec i ) gone ( xc_gone c a b mv )
+    // the last use of the hottest that goes, of the coldest that stays
+    : ( Vec i ) goes ( vec_zeroed [i] . c slots )
+    : ( Vec i ) dirty ( vec_new [i] )
+    : ~ i hot -1
+    : ~ i j 0
+    ~ < j ( vec_len [i] gone ) {
+        : i s ( vec_at [i] gone j )
+        : i l ( vec_at [i] . c last s )
+        : b _g ( vec_set [i] goes s 1 )
+        ? > l hot { = hot l } {}
+        ? == ( xc_ram_at c ( vec_at [i] . c key s ) ) -1 { ( vec_push [i] dirty s ) } {}
+        = j + j 1
+    }
+    : ~ i s 0
+    ~ < s . c slots {
+        ? & >= ( vec_at [i] . c key s ) 0 & == ( vec_at [i] goes s ) 0 < ( vec_at [i] . c last s ) hot { ( __fail w `an expert went and a colder one stayed` ) } {}
+        = s + s 1
+    }
+    ~ & < ( vec_len [i] . . c ram free ) ( vec_len [i] dirty ) < ( vec_len [i] . . c ram key ) nmax { ( xc_ram_chunk c ( gpu_pinned_none ) ) }
+    ( __saves c w dirty ( vec_new [i] ) F )
+    ( xc_ram_kept c T )
+    = j 0
+    ~ < j ( vec_len [i] mv ) {
+        : i f ( vec_at [i] mv j )
+        : i t ( vec_at [i] mv + j 1 )
+        ? & >= t a < t b { ( __fail w `an expert moves into the range being emptied` ) } {}
+        ? == ( vec_at [i] . c pin t ) XC_LENT { ( __fail w `an expert moves into a lent slot` ) } {}
+        : b _b ( vec_set [i] . w slot t ( vec_at [i] . w slot f ) )
+        ( xc_moved c f t )
+        = j + j 2
+    }
+    ( xc_lend c a b )
+}
+
+// The two ends lent anew: the context's only grows until it is let go, a
+// prompt's store comes and goes.
+@ __lends inout LmExp c inout Sim w i nmax inout i st → v {
+    : i most / . c slots 4
+    : i h ( __rnd st + most 1 )
+    ? > h . c head {
+        ( __lend c w nmax . c head h )
+        = . c head h
+    } { ? == h 0 { ( xc_return c 0 . c head ) = . c head 0 } {} }
+    ( __check c w )
+    ? > . c tail 0 {
+        ( xc_return c - . c slots . c tail . c slots )
+        = . c tail 0
+    } {
+        : i r ( __rnd st + most 1 )
+        ( __lend c w nmax - . c slots r . c slots )
+        = . c tail r
+    }
+    ( __check c w )
+}
+
 // A layer's picks: skewed (a quarter of the experts take most).
 @ __picks inout i st i n → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
@@ -114,6 +261,68 @@ $ `../src/experts.nu`
     ^ out
 }
 
+// A prefill layer's victims: none of the layer's own while another layer's
+// could go, none of a layer ahead while the layers already run hold more
+// than their share, and of theirs the least used.
+@ __order LmExp c inout Sim w ( Vec i ) ss i L → v {
+    : ( Vec i ) goes ( vec_zeroed [i] . c slots )
+    : ~ i own 0
+    : ~ i ahead 0
+    : ~ i j 0
+    ~ < j ( vec_len [i] ss ) {
+        : i s ( vec_at [i] ss j )
+        : i k ( vec_at [i] . c key s )
+        : b _g ( vec_set [i] goes s 1 )
+        ? >= k 0 {
+            ? == / k NEXP L { = own + own 1 } {}
+            ? > / k NEXP L { = ahead + ahead 1 } {}
+        } {}
+        = j + j 1
+    }
+    : i share / * ( xc_room c ) L NLAY
+    : ~ i held 0
+    : ~ i gone 0  // of the layers run, those that go
+    : ~ i rest 0  // of the layers ahead, those that stay
+    : ~ i other 0
+    // of the layers run, those RAM has a copy of (0) and those it has not
+    // (1): the best that goes, the worst that stays
+    : ( Vec i ) most ( vec_new [i] )
+    ( vec_push [i] most -1 )
+    ( vec_push [i] most -1 )
+    : ( Vec i ) least ( vec_new [i] )
+    ( vec_push [i] least -1 )
+    ( vec_push [i] least -1 )
+    : ~ i s 0
+    ~ < s . c slots {
+        : i k ( vec_at [i] . c key s )
+        ? & >= k 0 < ( vec_at [i] . c pin s ) . c pass {
+            : b go == ( vec_at [i] goes s ) 1
+            ? & ! go != / k NEXP L { = other + other 1 } {}
+            ? & & ! go > / k NEXP L != ( xc_ram_at c k ) XC_LEAVING { = rest + rest 1 } {}
+            ? < / k NEXP L {
+                : i u ( vec_at [i] . c cnt k )
+                : i cl ? >= ( xc_ram_at c k ) 0 0 1
+                ? go { = gone + gone 1 ? > u ( vec_at [i] most cl ) { : b _m ( vec_set [i] most cl u ) } {} } {
+                    = held + held 1
+                    ? & != ( xc_ram_at c k ) XC_LEAVING | < ( vec_at [i] least cl ) 0 < u ( vec_at [i] least cl ) { : b _l ( vec_set [i] least cl u ) } {}
+                }
+            } {}
+        } {}
+        = s + s 1
+    }
+    ? & > own 0 > other 0 { ( __fail w `the layer's own expert goes though another could` ) } {}
+    ? & & > gone 0 < held share > rest 0 { ( __fail w `a layer done gives up its share before one still to be read` ) } {}
+    ? & > ahead 0 > held share { ( __fail w `an expert still to be read goes before one of a layer done` ) } {}
+    : ~ i cl 0
+    ~ < cl 2 {
+        : i lo ( vec_at [i] least cl )
+        ? & >= lo 0 > ( vec_at [i] most cl ) lo { ( __fail w `an expert the prompt used more goes before one it used less` ) } {}
+        = cl + cl 1
+    }
+    // (one RAM has a copy of stays only when none is copied out)
+    ? & >= ( vec_at [i] least 0 ) 0 >= ( vec_at [i] most 1 ) 0 { ( __fail w `an expert is copied out though another has its copy` ) } {}
+}
+
 @ __any LmExp c → i {
     : ( Vec i ) v ( xc_victims c 1 )
     ^ ? > ( vec_len [i] v ) 0 ( vec_at [i] v 0 ) -1
@@ -122,7 +331,7 @@ $ `../src/experts.nu`
 // The copies under way are over — or, `fails` times in a hundred, failed.
 @ __over inout LmExp c inout i st i fails → v { ( xc_ram_kept c >= ( __rnd st 100 ) fails ) }
 
-@ __traffic i slots i nmax i steps i seed i fails → i {
+@ __traffic i slots i nmax i steps i seed i fails b lends → i {
     : i nk * NEXP NLAY
     : ~ LmExp c ( xc_none )
     = . c on T
@@ -138,6 +347,7 @@ $ `../src/experts.nu`
     : ~ i t 0
     ~ < t steps {
         : b fill == 0 % t 7
+        ? & lends == 0 % t 5 { ( __lends c w nmax st ) } {}
         = . c tick + . c tick 1
         = . c stick . c tick
         : ~ i L 0
@@ -145,6 +355,12 @@ $ `../src/experts.nu`
             : ( Vec i ) es ( __picks st ? fill 14 4 )
             ( xc_next_pass c )
             = . c done ? fill * L NEXP -1
+            ? fill {
+                : ( Vec i ) picks ( vec_zeroed [i] NEXP )
+                : ~ i q 0
+                ~ < q ( vec_len [i] es ) { : b _p ( vec_set [i] picks ( vec_at [i] es q ) + 1 ( __rnd st 40 ) ) = q + q 1 }
+                ( xc_count c L picks 512 )
+            } {}
             : ( Vec i ) les ( vec_new [i] )
             : ~ i j 0
             ~ < j ( vec_len [i] es ) {
@@ -155,8 +371,15 @@ $ `../src/experts.nu`
             ? > ( vec_len [i] les ) 0 {
                 : ~ ( Vec i ) ss ( vec_new [i] )
                 ? fill {
-                    ( __over c st fails )
+                    // (with the last copies out under way, half the time;
+                    // over when their slots are needed: __lm_xc_victims)
+                    ? == ( __rnd st 2 ) 0 { ( __over c st fails ) } {}
                     = ss ( xc_victims c ( vec_len [i] les ) )
+                    ? < ( vec_len [i] ss ) ( vec_len [i] les ) {
+                        ( __over c st fails )
+                        = ss ( xc_victims c ( vec_len [i] les ) )
+                    } {}
+                    ( __order c w ss L )
                 } {
                     ? != . c qtick . c stick { ( __over c st fails ) ( xc_step_queues c ) } {}
                     = j 0
@@ -182,30 +405,25 @@ $ `../src/experts.nu`
                 = j 0
                 ~ < j ( vec_len [i] ss ) {
                     : i s ( vec_at [i] ss j )
+                    ? >= ( vec_at [i] . c pin s ) XC_LENT { ( __fail w `a lent slot is given away` ) } {}
                     ? fill { ? == ( vec_at [i] . c pin s ) . c pass { ( __fail w `a slot in use is given away` ) } {} ( xc_pin c s ) } {}
                     = j + j 1
                 }
                 // what is wanted from RAM stays there; the dirty go out
                 : ( Vec i ) dirty ( vec_new [i] )
-                : ~ i old 0
                 = j 0
                 ~ < j ( vec_len [i] ss ) {
                     : i s ( vec_at [i] ss j )
                     : i dk ( vec_at [i] . c key s )
                     ? >= ( xc_ram_at c ( vec_at [i] les j ) ) 0 { ( xc_ram_wanted c ( vec_at [i] les j ) ) } {}
                     ? == ( xc_ram_at c dk ) XC_LEAVING { ( __fail w `a slot on its way out is given away` ) } {}
-                    ? & >= dk 0 < ( xc_ram_at c dk ) 0 {
-                        ( vec_push [i] dirty s )
-                        : i l ( vec_at [i] . c last s )
-                        ? | == old 0 < l old { = old l } {}
-                    } {}
+                    ? & >= dk 0 < ( xc_ram_at c dk ) 0 { ( vec_push [i] dirty s ) } {}
                     = j + j 1
                 }
+                ? fill { ( __over c st fails ) } {}
                 ? > ( vec_len [i] dirty ) 0 {
                     ~ & < ( vec_len [i] . . c ram free ) ( vec_len [i] dirty ) < ( vec_len [i] . . c ram key ) nmax { ( xc_ram_chunk c ( gpu_pinned_none ) ) }
-                    : ( Vec i ) ps ( xc_ram_places c ( vec_len [i] dirty ) old )
-                    = j 0
-                    ~ < j ( vec_len [i] ps ) { ( __save c w ( vec_at [i] dirty j ) ( vec_at [i] ps j ) ) = j + j 1 }
+                    ( __saves c w dirty les F )
                     ( __over c st fails )
                 } {}
                 = j 0
@@ -214,6 +432,30 @@ $ `../src/experts.nu`
                     ( xc_bind c ( vec_at [i] ss j ) ( vec_at [i] les j ) )
                     = j + j 1
                 }
+                // a prefill's: the next layer's slots are copied out while
+                // this one runs (under way until slots are chosen again)
+                ? & fill < L - NLAY 1 {
+                    : i ps . c pass
+                    : ( Vec i ) pins ( mem_dup . c pin )
+                    : ( Vec i ) sp ( xc_ahead c ( vec_len [i] les ) )
+                    : ( Vec i ) dt ( vec_new [i] )
+                    = j 0
+                    ~ < j ( vec_len [i] sp ) {
+                        : i s ( vec_at [i] sp j )
+                        ? >= ( vec_at [i] sp + j 1 ) XC_LENT { ( __fail w `a lent slot is copied out` ) } {}
+                        : i dk ( vec_at [i] . c key s )
+                        ? & >= dk 0 == ( xc_ram_at c dk ) -1 { ( vec_push [i] dt s ) } {}
+                        = j + j 2
+                    }
+                    ? > ( vec_len [i] dt ) 0 { ( __saves c w dt ( vec_new [i] ) T ) } {}
+                    ( xc_ahead_over c sp )
+                    ? != ps . c pass { ( __fail w `the pass moved on` ) } {}
+                    = j 0
+                    ~ < j . c slots {
+                        ? != ( vec_at [i] pins j ) ( vec_at [i] . c pin j ) { ( __fail w `a slot stays pinned for a pass not run` ) } {}
+                        = j + j 1
+                    }
+                } {}
                 // a decode step's: the places of the loaded to the coldest
                 // (their copies under way until the next step)
                 ? fill {} {
@@ -233,6 +475,7 @@ $ `../src/experts.nu`
             } {}
             = L + L 1
         }
+        ? fill { ( __pass_over c w ) } {}
         = t + t 1
     }
     ( __over c st fails )
@@ -259,15 +502,20 @@ $ `../src/experts.nu`
     ~ <= seed 12 {
         // room for every expert, for all but a few, for hardly any, for each
         // twice over
-        = bad + bad ( __traffic 96 144 200 seed 0 )
-        = bad + bad ( __traffic 96 80 200 seed 0 )
-        = bad + bad ( __traffic 60 24 200 seed 0 )
-        = bad + bad ( __traffic 40 192 200 seed 0 )
+        = bad + bad ( __traffic 96 144 200 seed 0 F )
+        = bad + bad ( __traffic 96 80 200 seed 0 F )
+        = bad + bad ( __traffic 60 24 200 seed 0 F )
+        = bad + bad ( __traffic 40 192 200 seed 0 F )
         // (and with copies that fail: their places are free again, the
         // experts read from the file)
-        = bad + bad ( __traffic 96 144 200 seed 20 )
-        = bad + bad ( __traffic 60 24 200 seed 20 )
-        = n + n 6
+        = bad + bad ( __traffic 96 144 200 seed 20 F )
+        = bad + bad ( __traffic 60 24 200 seed 20 F )
+        // … and with slots lent and returned
+        = bad + bad ( __traffic 96 192 200 seed 0 T )
+        = bad + bad ( __traffic 96 80 200 seed 0 T )
+        = bad + bad ( __traffic 80 0 200 seed 0 T )
+        = bad + bad ( __traffic 96 80 200 seed 20 T )
+        = n + n 10
         = seed + seed 1
     }
     : String m ( string_from ? == bad 0 `PASS ` `FAIL ` )
