@@ -1619,6 +1619,26 @@ theorem post_ne_x (h : CallH P Γ F x fn args base kv) {y : Var} {E : Entry} (hy
   intro e; subst e
   have := h.postdm.1 y; rw [hy, h.fresh] at this; cases this
 
+/-- AGORA-1316: an argument at a `thru` parameter is renamed to by no
+    callee variable (it is no `inout` argument, the identity clause of
+    `ThruArgsOK`, and no kept view), and the caller binds it as a live
+    root. -/
+theorem thru_facts (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
+    (∀ w, keptRen fn args base kv w ≠ a) ∧ ∃ Ea, Γ a = some Ea ∧ Ea.mode.isRoot = true ∧ Ea.live = true := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+  obtain ⟨Ea, hEa, hl, hcan, _, _, _, _, hne⟩ := h.thruArgs p hp
+  obtain ⟨t, hpt⟩ := Fn.mem_thruOn hp
+  have hplt : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
+  have hro : Ea.mode.isRoot = true := by
+    rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> rfl
+  refine ⟨fun w hw => ?_, Ea, hEa, hro, hl⟩
+  rcases h.kren_dom hw (h.domlt _ Ea hEa) with ⟨b, t', hwp, hwe⟩ | ⟨j, u, hk, _⟩
+  · have hwp' : w ≠ p := fun e => by subst e; rw [hpt] at hwp; cases hwp
+    have hwl : w < args.length := by rw [h.len]; exact (List.getElem?_eq_some_iff.mp hwp).1
+    exact hne w hwl hwp' hwe
+  · obtain ⟨_, _, _, _, _, hsa, _⟩ := h.kept_get hk
+    exact hsa (by simp [List.getD, show p < args.length by rw [h.len]; exact hplt])
+
 theorem frame_root (h : CallH P Γ F x fn args base kv) {r : Var} {Er : Entry} (hr : Γ r = some Er)
     (hro : Er.mode.isRoot = true) (hout : ∀ v, keptRen fn args base kv v ≠ r) :
     ∃ E, (callS Γ F fn args base x kv).Φ r = some E ∧ E.mode.isRoot = true := by
