@@ -106562,12 +106562,19 @@ unsafe @ str_has_index s list i k → b {
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ffof` ) ? == 0 ( nurl_str_len of ) ( nurl_str_cat src `` ) ( nurl_str_cat3 of ` ` src ) )
 }
 
-// Did `ptr` get its value from `want`, straight or through other names?
+// Did `ptr` get its value from `want`, straight or through other names? Each
+// name is asked once (`stamp`, __seen_begin): names of two sources each, one
+// over the other, have a path for every choice.
 @ __ffof_reaches i syms s ptr s want → b {
+    ^ ( __ffof_walk syms ( __seen_begin ) ptr want )
+}
+
+@ __ffof_walk i syms s stamp s ptr s want → b {
+    ? ! ( __seen_add stamp ( nurl_str_cat ptr `__ffof` ) ) { ^ F } {}
     : ~ s of ( nurl_sym_get2 syms ptr `__ffof` )
     ? ( str_contains_word of want ) { ^ T } {}
     ~ != 0 ( nurl_str_len of ) {
-        ? ( __ffof_reaches syms ( str_first_word of ) want ) { ^ T } {}
+        ? ( __ffof_walk syms stamp ( str_first_word of ) want ) { ^ T } {}
         = of ( str_skip_word of )
     }
     ^ F
