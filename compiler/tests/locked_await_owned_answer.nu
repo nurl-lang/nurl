@@ -72,17 +72,27 @@ $ `stdlib/std/thread.nu`
             = n + n 1
         }
     } )
-    : ~ i sum + z z2
-    : ~ i chars 0
-    : ~ i got 0
-    ~ < got 200 {
-        : Job j ( take d asked + got 1 )
-        = sum + sum + + ( vec_at [i] . j xs 0 ) ( vec_at [i] . j xs 1 ) ( churn )
-        = chars + chars ( string_len . j name )
-        = got + got 1
+    ?? r {
+        T producer → {
+            : ~ i sum + z z2
+            : ~ i named 0
+            : ~ i got 0
+            ~ < got 200 {
+                : Job j ( take d asked + got 1 )
+                = sum + sum + + ( vec_at [i] . j xs 0 ) ( vec_at [i] . j xs 1 ) ( churn )
+                : String want ( string_from `job ` )
+                ( string_push_int want + got 1 )
+                ? != 0 ( nurl_str_eq ( string_data . j name ) ( string_data want ) ) { = named + named 1 } {}
+                = got + got 1
+            }
+            ( thread_join producer )
+            ( nurl_print `sum:   ` ) ( nurl_println_int sum )
+            ( nurl_print `named: ` ) ( nurl_println_int named )
+            ^ 0
+        }
+        F _ → {
+            ( nurl_println `no thread to be had` )
+            ^ 1
+        }
     }
-    ?? r { T t → { ( thread_join t ) } F _ → {} }
-    ( nurl_print `sum:   ` ) ( nurl_println_int sum )
-    ( nurl_print `chars: ` ) ( nurl_println_int chars )
-    ^ 0
 }

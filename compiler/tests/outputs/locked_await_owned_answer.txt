@@ -5,4 +5,4 @@ OUTPUT
 copy: 78
 text: text of its own
 sum:   221100
-chars: 1292
+named: 200
