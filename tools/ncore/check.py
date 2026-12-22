@@ -3855,7 +3855,9 @@ class FnCheck:
         binding (MEMORY.md §7.6, agora #265): it owns it from here on.  A
         binding that owned its value on other paths already (a join) owns
         it on every path then.  Answers whether it handed the old value to
-        someone: then the store releases nothing, and runs no `% Drop`."""
+        someone on every path: then the store releases nothing, and runs no
+        `% Drop`.  A binding that may read another place instead takes it on
+        some runs only, and on the others the store releases it."""
         # (an `inout` parameter given a new value hands its old one to no
         # binding that reads it: codegen has no drop flag of its own to hand
         # over from and frees it outright, agora #886.)
@@ -3863,7 +3865,7 @@ class FnCheck:
         # the slot, agora #598, and keeps it: below)
         iop = (not place[1] and place[0] in self.pidx and self.fn.vars[place[0]].kind == "param"
                and self.fn.modes[self.pidx[place[0]]] == "inout")
-        first = None
+        first, sure = None, False
         for vid, av in sorted(st.vals.items()):
             if iop or av.own not in ("L", "O") or not av.alias or self.fn.vars[vid].kind == "temp":
                 continue
@@ -3907,6 +3909,7 @@ class FnCheck:
             if any(self.ty_of_place(a) != ty for a in here):
                 continue
             keep = {l for l in av.loans if self.loans.get(l, (None,))[0] not in here}
+            sure = sure or (av.own == "L" and here == set(av.alias))
             if first is None or av.own == "O":
                 # (the first binding that read it: one value has one owner)
                 first = vid if first is None else first
@@ -3926,7 +3929,7 @@ class FnCheck:
                 if mine and av.own in ("O", "P"):
                     st.vals[vid] = AV(av.own, av.loans, av.alias, av.held - mine, av.call)
                     return True
-        return first is not None
+        return sure
 
     def taken_lends(self, st, places):
         """What the owners `places` names whole read on the runs they own

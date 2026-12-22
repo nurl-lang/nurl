@@ -50979,8 +50979,14 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         : s src ( str_first_word al ) = al ( str_skip_word al )
         : s sn ( nurl_sym_get2 syms src `__bname` )
         ? | == 0 ( nurl_str_len sn ) ! ( seq ( mem_udrop_ptr_of syms sn ) src ) { ^ ( nurl_str_cat `` `` ) } {}
-        = acc ( __outs_all cg acc ( __bind_out syms cg sn scope ) )
-        ? == 0 ( nurl_str_len acc ) { ^ acc } {}
+        // (Each name once for the arm value mem_arm_out asks about: a
+        // cursor's sources are listed with their own.)
+        : s seen ( nurl_sym_get syms `__out_seen__` )
+        ? ! ( str_contains_word seen sn ) {
+            ( nurl_sym_def syms `__out_seen__` ( nurl_str_cat3 seen ` ` sn ) )
+            = acc ( __outs_all cg acc ( __bind_out syms cg sn scope ) )
+            ? == 0 ( nurl_str_len acc ) { ^ acc } {}
+        } {}
     }
     ~ != 0 ( nurl_str_len ks ) {
         : i kn ( nurl_str_find ks `\n` )
@@ -51034,6 +51040,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     ? | | only ( seq hown `true` ) ! ( __ty_owns ty syms ) { ^ ( nurl_str_cat `true` `` ) } {}
     : i ht ( __arm_eff_tt syms tt0 )
     : ~ s og ``
+    ( nurl_sym_def syms `__out_seen__` `` )
     ? ( is_ident_tok ht ) { = og ( __bind_out syms cg ? ( is_ident_tok tt0 ) v0 ( nurl_sym_get syms `__tail_first_val__` ) scope ) } {}
     ? & == ht TT_DOT != 0 ( nurl_str_len froot ) { = og ( __bind_out syms cg froot scope ) } {}
     ? == ht TT_LPAREN { = og ( mem_arm_outer_lend syms cg scope ) } {}
