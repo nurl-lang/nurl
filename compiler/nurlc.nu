@@ -20237,13 +20237,13 @@ unsafe @ eng_byte s w i k → i {
 }
 
 // Does value `av` hold the borrow the field hand-over made of the first
-// reader at `place` (TG_HO, eng_handover)?
+// reader at `place` (TG_HO, eng_handover) - at any place, for -1?
 @ eng_ho_on i av i place → b {
     : i loans ( av_loans av )
     : ~ i k 0
     ~ < k ( sq_len loans ) {
         : i l ( sq_at loans k )
-        ? & & ( el_is_loan l ) == ( el_tag l ) TG_HO == ( el_place l ) place { ^ T } {}
+        ? & & ( el_is_loan l ) == ( el_tag l ) TG_HO | == place -1 == ( el_place l ) place { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -20715,6 +20715,37 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
+// A later reader that owns its value on some runs is given to what keeps
+// it: on the runs it reads a binding that took a field's old value, that
+// binding's value goes with it.
+@ eng_ho_goes i st i vid i line → v {
+    : i av ( st_av st vid )
+    ? ! ( eng_ho_on av -1 ) { ^ } {}
+    : i loans ( av_loans av )
+    : ~ i rest 0
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? & ( el_is_loan l ) == ( el_tag l ) TG_HO {
+            : i tv ( pl_var ( el_place l ) )
+            ? == ( st_own st tv ) OW_O {
+                ( eng_effect st ( pl_make tv 0 ) EF_REPLACE line 0 )
+                ( st_put st tv ( av_make OW_X 0 0 0 F ) )
+                ( mv_note tv line MV_TAKE 0 0 )
+            } {}
+        } { = rest ( sq_add rest l ) }
+        = k + k 1
+    }
+    : i al ( av_alias av )
+    : ~ i names 0
+    = k 0
+    ~ < k ( sq_len al ) {
+        ? != ( st_own st ( pl_var ( sq_at al k ) ) ) OW_X { = names ( sq_add names ( sq_at al k ) ) } {}
+        = k + k 1
+    }
+    ( st_put st vid ( av_make ( av_own av ) rest names ( av_held av ) ( av_call av ) ) )
+}
+
 // A binding or a temporary gives its value up: what was lent out of it
 // ends, it is "moved" from here on, and the value goes on as an owner.
 // A literal that showed bindings and is taken takes them with it.
@@ -20734,6 +20765,7 @@ unsafe @ eng_byte s w i k → i {
             : i fname / w 4294967296
             : i b % w 4294967296
             ? | == ( st_own st b ) OW_O & == ( st_own st b ) OW_P >= ( fv_pidx b ) 0 {
+                ? == ( st_own st b ) OW_O { ( eng_ho_goes st b line ) } {}
                 : ~ i bls ( av_loans ( st_av st b ) )
                 // (…in a literal handed back, or nested in one, which keeps
                 // its fields as lent, and of a type that cannot be copied.
@@ -21175,6 +21207,9 @@ unsafe @ eng_byte s w i k → i {
             }
             = av ( av_make OW_O rest 0 ( av_held av ) F )
         } {}
+    } {}
+    ? & & & stored whole == ( av_own av ) OW_O == ( fv_kind ovid ) VK_LOCAL {
+        ? ( eng_ho_on av -1 ) { ( eng_ho_goes st ovid line ) = av ( st_av st ovid ) } {}
     } {}
     ? & whole | == ( av_own av ) OW_O == ( av_own av ) OW_P {
         : i vid ovid
@@ -22216,14 +22251,16 @@ unsafe @ eng_byte s w i k → i {
                 // (a later reader the hand-over made a borrow of the first
                 // one, `ho`: what replacing the first one releases is the
                 // value it was handed, which nurlc hands to no one - the
-                // borrow ends there, agora #387)
+                // borrow ends there, agora #387. And where another place it
+                // may read is replaced: nurlc links it to the binding that
+                // took the field's old value alone)
                 // (…nor a binding codegen never linked to the place's
                 // variable before this statement - one `=` gave a call's
                 // lend of it, `= o ( id other )`, however often it is given
                 // back to itself after: `= other` frees the old value under
                 // it. Its loan ends there instead, as the walk has it -
                 // agora #881, #886)
-                ? & & & ok ! ( eng_ho_on av place ) ! & == own OW_O == ( av_loans av ) 0 ( __eng_linked vid pv sat ) {
+                ? & & & ok ! ( eng_ho_on av -1 ) ! & == own OW_O == ( av_loans av ) 0 ( __eng_linked vid pv sat ) {
                     : i ty ( fv_ty vid )
                     // (…nor a binding of another type than the place it
                     // reads - an option a call wrapped the place's value in,
@@ -22253,7 +22290,17 @@ unsafe @ eng_byte s w i k → i {
                             = keep ( sq_add keep ( eng_loan st at LK_HANDLE ) )
                             = k + k 1
                         }
-                        ( st_put st vid ( av_make ? & sure != own OW_O OW_L OW_O keep takers ( av_held av ) F ) )
+                        // (a later reader goes on naming what else it may
+                        // read: what is done through it is done there)
+                        : ~ i names takers
+                        = k ? == takers 0 ( sq_len alias ) 0
+                        ~ < k ( sq_len alias ) {
+                            : i a ( sq_at alias k )
+                            : i ap ( pl_path a )
+                            ? & == ( pl_var a ) pv | | == ap pp == ap t0 == ap f0 {} { = names ( sq_add names a ) }
+                            = k + k 1
+                        }
+                        ( st_put st vid ( av_make ? & sure != own OW_O OW_L OW_O keep names ( av_held av ) F ) )
                         ? ! sure { = takers ( sq_add takers ( pl_make vid 0 ) ) } {}
                         = sure | sure only
                     } {}
@@ -23222,8 +23269,13 @@ unsafe @ eng_byte s w i k → i {
         ? == ( tp_at ( smw_at wr e ) 4 1 ) k { ^ T } {}
         = e + e 1
     }
+    ^ ( smb_stores_arg b k )
+}
+
+// …in another argument alone?
+@ smb_stores_arg i b i k → b {
     : i ws ( smb b SM_STORES )
-    = e 0
+    : ~ i e 0
     ~ < e ( smw_n ws ) {
         ? == ( tp_at ( smw_at ws e ) 5 2 ) k { ^ T } {}
         = e + e 1
@@ -24879,6 +24931,35 @@ unsafe @ eng_byte s w i k → i {
                 : i hpi ( fv_pidx ( pl_var hop ) )
                 ? >= hpi 0 { = g_s_handkeeps ( sq_add g_s_handkeeps hpi ) } {}
             } {}
+        } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e n {
+        : i op ( wv_at ops e )
+        : b loc & & ( op_is_place op ) == ( pl_path op ) 0 == ( fv_kind ( pl_var op ) ) VK_LOCAL
+        ? & loc ( eng_ho_on ( wv_at avs e ) -1 ) {
+            // a later reader of a replaced field: on the runs it reads a
+            // binding that took the old value, it is a second name of that
+            // binding's value. A `sink` that releases it would release the
+            // owner's; one that keeps it takes the owner over through it, as
+            // below, where it borrows on every run
+            : i ov ( pl_var op )
+            : i hav ( wv_at avs e )
+            ? & == ( smb_mode sb e ) PM_SINK ! ( smb_keeps_arg sb e ) {
+                : i al ( av_alias hav )
+                : ~ b part == ( av_own hav ) OW_O
+                : ~ i a 0
+                ~ < a ( sq_len al ) { ? != ( pl_path ( sq_at al a ) ) 0 { = part T } {} = a + a 1 }
+                ? part {
+                    ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes ` ( eng_vname ov ) ) `, which is a borrow of another binding's value` ) ( eng_vname ov ) ( eng_fname name ) )
+                } {}
+            } {
+                ? & == ( av_own hav ) OW_O | ( smw_has ( smb sb SM_CONSUMES ) e ) ( smb_stores_arg sb e ) {
+                    ( eng_ho_goes st ov line )
+                    ( wv_put avs e ( st_av st ov ) )
+                } {}
+            }
         } {}
         = e + e 1
     }

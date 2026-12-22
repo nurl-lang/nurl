@@ -1996,6 +1996,8 @@ class FnCheck:
                     # Anywhere else the literal is given a copy where the
                     # binding lent - nurlc's gen_agg_lit, `cloneif` on the
                     # field's lent flag - and holds only what the copy views.)
+                    if cur.own == "O" and self.ho_on(cur):
+                        cur = self.ho_goes(st, b, line)
                     if cur.loans:
                         fty = self.ty_at(self.fn.vars[vid].ty, (fname,))
                         if vid in self.ret_aggs or fty is None or not self.T.copyable(fty):
@@ -2103,6 +2105,8 @@ class FnCheck:
                 # its statement ends (MEMORY.md §7.5 table, h323)
                 mine = {l for l in av.loans if self.loans.get(l, (None,))[0] == (op[1], op[2])}
                 av = AV("O", av.loans - mine, (), av.held)
+        if stored and op[0] == "v" and not op[2] and av.own == "O" and self.ho_on(av) and self.fn.vars[op[1]].kind == "local":
+            av = self.ho_goes(st, op[1], line)
         if op[0] == "v" and not op[2] and av.own in ("O", "P"):
             vid = op[1]
             src = st.vals[vid]
@@ -2949,6 +2953,20 @@ class FnCheck:
             if hit is not None:
                 self.err(line, f"{name}: argument {k + 1} is handed over to be changed (`inout`), "
                                f"and the closure in argument {hit + 1} captured it too")
+        for k, op in enumerate(ops):
+            # (a later reader of a replaced field: on the runs it reads a
+            # binding that took the old value, it is a second name of that
+            # binding's value. A `sink` that releases it would release the
+            # owner's; one that keeps it takes the owner over through it, as
+            # below, where it borrows on every run)
+            if op[0] != "v" or op[2] or self.fn.vars[op[1]].kind != "local" or not self.ho_on(avs[k]):
+                continue
+            kept = any(r[1] == k for r in sm.get("rholds", ())) or any(x[2] == k for x in sm.get("stores", ()))
+            if k < len(sm["modes"]) and sm["modes"][k] == "sink" and not kept:
+                if avs[k].own == "O" or any(a[1] for a in avs[k].alias):
+                    self.err(line, f"{name} takes {self.vname(op[1])}, which is a borrow of another binding's value")
+            elif avs[k].own == "O" and (k in sm["consumes"] or any(x[2] == k for x in sm.get("stores", ()))):
+                avs[k] = self.ho_goes(st, op[1], line)
         # consumed arguments
         copied = set()
         # (…and the ones moved into it here: what they held is in `avs`)
@@ -3843,11 +3861,26 @@ class FnCheck:
             return AV("L", loans, alias, held, call=True)
         return NONE
 
-    def ho_on(self, av, place):
+    def ho_on(self, av, place=None):
         """Does `av` hold the borrow the field hand-over made of the first
-        reader at `place` (`ho`)?"""
+        reader at `place` (`ho`) - at any place, without one?"""
         return any(isinstance(l, tuple) and isinstance(l[0], tuple) and l[0] and l[0][0] == "ho"
-                   and self.loans.get(l, (None,))[0] == place for l in av.loans)
+                   and (place is None or self.loans.get(l, (None,))[0] == place) for l in av.loans)
+
+    def ho_goes(self, st, vid, line):
+        """A later reader that owns its value on some runs is given to what
+        keeps it: on the runs it reads a binding that took a field's old
+        value, that binding's value goes with it."""
+        av = st.vals[vid]
+        ho = {l for l in av.loans if isinstance(l, tuple) and isinstance(l[0], tuple) and l[0] and l[0][0] == "ho"
+              and l in self.loans}
+        for t in sorted({self.loans[l][0][0] for l in ho}):
+            if st.vals.get(t) is not None and st.vals[t].own == "O":
+                self.effect(st, (t, ()), "replace", line)
+                st.vals[t] = AV("X")
+        st.vals[vid] = AV(av.own, av.loans - ho, {a for a in av.alias if st.vals.get(a[0]) is None or st.vals[a[0]].own != "X"},
+                          av.held, av.call)
+        return st.vals[vid]
 
     def handover(self, st, place):
         """A store replacing a place whose old value a binding reads - the
@@ -3890,7 +3923,9 @@ class FnCheck:
             # (a later reader the hand-over made a borrow of the first one:
             # replacing the first releases the value it was handed, which
             # codegen hands to no one - the borrow ends there, agora #387)
-            if self.ho_on(av, place):
+            # (…and where another place it may read is replaced: codegen links
+            # it to the binding that took the field's old value alone)
+            if self.ho_on(av):
                 continue
             # (…nor a binding codegen never linked to the place's variable
             # before this statement - one `=` gave a call's lend of it, `= o
@@ -3921,7 +3956,10 @@ class FnCheck:
                 # do, and runs its `% Drop` when it ends; and so does one that
                 # owns another value on some runs, `? p ( mk ) . h t`)
                 ho = {self.loan(st, ("ho", vid, t), (t, ()), "handle") for t in takers}
-                st.vals[vid] = AV("L" if sure and av.own != "O" else "O", keep | ho, {(t, ()) for t in takers}, av.held)
+                # (…and it goes on naming what else it may read: what is done
+                # through it is done there)
+                st.vals[vid] = AV("L" if sure and av.own != "O" else "O", keep | ho,
+                                  {(t, ()) for t in takers} | (set(av.alias) - here), av.held)
             if not sure:
                 takers.append(vid)
             sure = sure or (av.own == "L" and here == set(av.alias))
