@@ -8041,7 +8041,8 @@ unsafe @ __arg_param_lend_root i syms → s {
     ? == 0 ( nurl_str_len rec ) {
         ? ! ( __payload_lent_of_frame syms nm ) { ^ ( nurl_str_cat `` `` ) } {}
         : s kf ( __payload_keeper_flag syms cg nm )
-        ^ ? == 0 ( nurl_str_len kf ) ( nurl_str_cat `1` `` ) kf
+        ? == 0 ( nurl_str_len kf ) { ^ ( nurl_str_cat `1` `` ) } {}
+        ^ kf
     } {}
     : s slot ( str_first_word rec )
     // (A cursor over an option binding's payload: the option's flag.)
@@ -54347,7 +54348,7 @@ unsafe @ gen_match i lex i syms i cg → s {
             : ~ s __arm_bind ( nurl_str_cat __arm_pvs `` )
             ~ != 0 ( nurl_str_len __arm_bind ) {
                 : s __abw ( str_first_word __arm_bind ) = __arm_bind ( str_skip_word __arm_bind )
-                ? ! ( seq __abw `_` ) { ( __shadow_alias syms __abw ) } {}
+                ? ! ( seq __abw `_` ) { : s __abh ( __shadow_alias syms __abw ) } {}
             }
             : s __arm_var ( __sh_out syms match_var_name __arm_pvs )
             : s __arm_root ( __sh_out syms __m_proot __arm_pvs )
