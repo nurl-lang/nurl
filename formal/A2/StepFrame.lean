@@ -20,6 +20,26 @@ def wrapSpine : List (PMode × Ty) → Nat → Nat → List Var
   | (.inout _, _) :: ps, base, i => wrapSpine ps base (i + 1)
   | _ :: ps, base, i => (base + i) :: wrapSpine ps base (i + 1)
 
+/-- AGORA-1316: the scopes a call opens are the same whether a parameter
+    is lent or a plain scope: only an `inout` one opens none. -/
+theorem wrapSpine_mapIdx : ∀ (ps : List (PMode × Ty)) (f : Nat → PMode × Ty → PMode × Ty) (base i : Nat),
+    (∀ j p, (∃ b, (f j p).1 = .inout b) ↔ (∃ b, p.1 = .inout b)) →
+    wrapSpine (ps.mapIdx f) base i = wrapSpine ps base i
+  | [], _, _, _, _ => rfl
+  | (pm, t) :: ps, f, base, i, hf => by
+    rw [List.mapIdx_cons]
+    have ih := wrapSpine_mapIdx ps (fun j => f (j + 1)) base (i + 1) (fun j p => hf (j + 1) p)
+    have h0 := hf 0 (pm, t)
+    generalize f 0 (pm, t) = q at h0
+    obtain ⟨qm, u⟩ := q
+    cases pm <;> cases qm <;> simp_all [wrapSpine]
+
+theorem Fn.wrapSpine_wps (fn : Fn) (base : Nat) : wrapSpine fn.wps base 0 = wrapSpine fn.params base 0 := by
+  unfold Fn.wps
+  refine wrapSpine_mapIdx _ _ base 0 fun j p => ?_
+  obtain ⟨pm, t⟩ := p
+  cases pm <;> simp <;> split <;> simp
+
 theorem spine_wrap (s : Stmt) : ∀ (ps : List (PMode × Ty)) (base i : Nat),
     (wrapParams ps base i s).spine = wrapSpine ps base i ++ s.spine := by
   intro ps
@@ -86,7 +106,7 @@ theorem wrapSpine_nodup : ∀ (ps : List (PMode × Ty)) (base i : Nat), (wrapSpi
 
 theorem callIn_spine (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
     (callIn fn args base x).spine =
-      (base + fn.params.length) :: (wrapSpine fn.params base 0 ++
+      (base + fn.params.length) :: (wrapSpine fn.wps base 0 ++
         (fn.body.rename (callRen fn.params args base)).spine) := by
   simp [callIn, Stmt.spine, spine_wrap]
 
@@ -279,7 +299,7 @@ theorem step_new {P : Prog} {m m' : Mem} {s s' : Stmt} (hst : Step P m s (.ok m'
     by_cases hvr : v = m.nv + fn.params.length
     · subst hvr; simp
     simp only [Mem.set_st, upd_ne _ _ hvr, upd_ne _ _ hvx] at h'
-    exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ (bind_new hb v h h')))
+    exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ (by rw [Fn.wrapSpine_wps]; exact bind_new hb v h h')))
   | @letrec x _ _ fn _ _ _ =>
     cases hr; intro v h h'
     rw [recStmt, Stmt.spine, Stmt.spine, Stmt.spine, callIn_spine]
@@ -346,7 +366,7 @@ theorem step_new {P : Prog} {m m' : Mem} {s s' : Stmt} (hst : Step P m s (.ok m'
     simp only [Mem.set_st, upd_ne _ _ hvr, upd_ne _ _ hvx] at h'
     have h0 : (envMem m env).st v = none := by simp [envMem, Mem.set, upd_ne _ _ hve, h]
     exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
-      (List.mem_append_left _ (bind_new hb v h0 h'))))
+      (List.mem_append_left _ (by rw [Fn.wrapSpine_wps]; exact bind_new hb v h0 h'))))
   | @callcE x c _ _ _ _ _ _ _ _ _ hc _ _ _ =>
     cases hr; intro v h h'
     simp only [handStmt, Stmt.spine, List.mem_cons]

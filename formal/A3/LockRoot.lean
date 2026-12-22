@@ -221,7 +221,7 @@ theorem nm_callIn {fn : Fn} {args : List Var} {base : Nat} {x v : Var}
     base ≤ v ∨ v = x ∨ ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
   have key : v ∈ (Stmt.seq (.frozen ((List.range base).filter
       (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))).nm → base ≤ v ∨ v = x ∨
       ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
     intro h

@@ -3375,7 +3375,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
       · obtain ⟨k', _, _, _, rfl⟩ := mem_wrapSpine hv; omega
     have hcsp : (callStmt fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x k).spine =
         x :: (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x).spine := by
-      rw [callStmt_spine, callIn_spine]
+      rw [callStmt_spine, callIn_spine, Fn.wrapSpine_wps]
     have hssp : ∀ v, v ∈ (Stmt.scope x (.seq (.frozen H0 [] (.rbind m.nv
           (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x))) k)).spine ↔
         v = m.nv ∨ v ∈ (callStmt fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x k).spine := by
@@ -3513,7 +3513,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
           · simp only [Z1, hpe, ↓reduceIte] at hpz
             exact Nat.lt_irrefl _ (hz.bound p E (hrbe p E h0 hm hpe) hm _ hpz)
         · apply hpb
-          rw [callIn_spine]
+          rw [callIn_spine, Fn.wrapSpine_wps]
           exact List.mem_cons_of_mem _ (List.mem_append_left _
             (mem_wrapSpine_of (base := (envMem m env).nv) (i := 0) hk' (fun b h => by cases h))))
     have hkeep := h.keep (f := f) hton (k := k)

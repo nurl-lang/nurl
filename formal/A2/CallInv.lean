@@ -17,13 +17,13 @@ theorem callStmt_spine (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : S
     (callStmt fn args base x k).spine =
       x :: (base + fn.params.length) :: (wrapSpine fn.params base 0 ++
         (fn.body.rename (callRen fn.params args base)).spine) := by
-  simp [callStmt, callIn, Stmt.spine, spine_wrap]
+  simp [callStmt, callIn, Stmt.spine, spine_wrap, Fn.wrapSpine_wps]
 
 theorem callStmt_vars (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : Stmt) :
     (callStmt fn args base x k).vars =
       x :: ((base + fn.params.length) :: (zOf fn args base ++ (wrapSpine fn.params base 0 ++
         fn.body.vars.map (callRen fn.params args base))) ++ [x, base + fn.params.length]) ++ k.vars := by
-  simp [callStmt, callIn, Stmt.vars, Rhs.vars, vars_wrap, Stmt.vars_rename, zOf]
+  simp [callStmt, callIn, Stmt.vars, Rhs.vars, vars_wrap, Stmt.vars_rename, zOf, Fn.wrapSpine_wps]
 
 /-- A call's parameter depends on nothing bound after it, and every frame
     opened inside it is bound after it. -/
@@ -168,7 +168,7 @@ theorem covers (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) (hc : Covers m
 theorem catchOK (h : CallH P Γ F x fn args m.nv) (m' : Mem) (k : Stmt) :
     CatchOK m' (callStmt fn args m.nv x k) := by
   have he : CatchOK m' (callStmt fn args m.nv x k) =
-      CatchOK m' (wrapParams fn.params m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) :=
+      CatchOK m' (wrapParams fn.wps m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) :=
     resFrame_catchOK m' fn _ _
   rw [he, catchOK_wrap]
   exact catchOK_src (by rw [RSetup.src_rename]; exact h.fnok.1)
@@ -242,7 +242,7 @@ theorem inv (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {f : Nat} 
   pinIn := by
     have he : PinOK ((callS Γ F fn args m.nv x).canon (sigCtx fn)) (callStmt fn args m.nv x k) =
         PinOK ((callS Γ F fn args m.nv x).canon (sigCtx fn))
-          (wrapParams fn.params m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) :=
+          (wrapParams fn.wps m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) :=
       resFrame_pinOK _ fn _ _
     rw [he]
     exact pinOK_wrap (h.minv hton hi.toMInv hb).rootbLt (PinOK.of_spine_nil h.body_spine) h.body_spine _ _ _
@@ -618,7 +618,7 @@ theorem callStmt_under (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : S
     (hp : p ∈ wrapSpine fn.params base 0) :
     ∀ v ∈ ((callStmt fn args base x k).under p).killVars, base ≤ v ∨ v ∈ inoutArgs fn.params args := by
   intro v hv
-  have hW : ∀ v ∈ ((wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))).under p).killVars,
+  have hW : ∀ v ∈ ((wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))).under p).killVars,
       base ≤ v ∨ v ∈ inoutArgs fn.params args := by
     intro v hv
     rcases killVars_wrap _ _ _ _ v (Stmt.under_kv_sub p _ v hv) with h | hv
@@ -627,10 +627,10 @@ theorem callStmt_under (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : S
     obtain ⟨w, -, rfl⟩ := List.mem_map.mp hv
     exact callRen_mem fn.params args base w
   apply hW
-  have hpW : p ∈ (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))).spine := by
-    rw [spine_wrap]; exact List.mem_append_left _ hp
+  have hpW : p ∈ (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))).spine := by
+    rw [spine_wrap, Fn.wrapSpine_wps]; exact List.mem_append_left _ hp
   have hpF : p ∈ (Stmt.frozen ((List.range base).filter (fun v => !(inoutArgs fn.params args).contains v))
-      (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))).spine := hpW
+      (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))).spine := hpW
   unfold callStmt callIn resFrame at hv
   split at hv <;> simp only [Stmt.under, Stmt.spine, List.mem_cons, hpW, hpF, or_true, ↓reduceIte] at hv <;> exact hv
 
@@ -904,7 +904,7 @@ theorem recCase {P : Prog} (hP : ProgOK P) : RecCase P := by
         · have hrx : r ≠ x := fun e => hrV (by simp [e])
           simp [setE, upd_ne _ _ hrx, hr]
     have hsp : (callIn fn [] m.nv x).spine = [m.nv + fn.params.length] := by
-      rw [callIn_spine, h.body_spine]; simp [hp, wrapSpine]
+      rw [callIn_spine, h.body_spine]; simp [hp, wrapSpine, Fn.wps]
     have hKO : KeepOut ((callS Γ F fn [] m.nv x).canon (sigCtx fn)) (setE Γ x (callRes Γ fn []))
         (callIn fn [] m.nv x).spine := by
       refine ⟨fun v Ev hv hvs => ?_, fun v Ev hv => ?_⟩
@@ -950,7 +950,7 @@ theorem recCase {P : Prog} (hP : ProgOK P) : RecCase P := by
       have hsp : (recStmt fn m.nv x m0 k).spine = [x, m.nv + fn.params.length] := by
         unfold recStmt callIn resFrame
         have hbody' : (fn.body.rename (callRen [] [] m.nv)).spine = [] := by rw [← hp]; exact hbody
-        split <;> simp [Stmt.spine, spine_wrap, hbody', hp, wrapSpine]
+        split <;> simp [Stmt.spine, spine_wrap, hbody', hp, wrapSpine, Fn.wps]
       rw [hsp] at hm'
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hm'
       rcases hm' with rfl | rfl

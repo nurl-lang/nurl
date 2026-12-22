@@ -224,7 +224,7 @@ theorem wrapParams_dFrames (B : Stmt) : ∀ (ps : List (PMode × Ty)) (base i : 
 
 theorem callIn_spined {fn : Fn} (hb : fn.body.src = true) (args : List Var) (base : Nat) (x : Var) :
     (callIn fn args base x).spined = true := by
-  have hB : (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))).spined = true := by
+  have hB : (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))).spined = true := by
     rw [wrapParams_spined]; exact Stmt.spined_of_src (by rw [Stmt.src_rename']; exact hb)
   unfold callIn resFrame; split <;> simp [Stmt.spined, Stmt.src, hB]
 
@@ -233,8 +233,8 @@ theorem callIn_spined {fn : Fn} (hb : fn.body.src = true) (args : List Var) (bas
 theorem callIn_dFrames {fn : Fn} (hb : fn.body.src = true) (args : List Var) (base : Nat) (x : Var) :
     ∀ p ∈ (callIn fn args base x).dFrames,
       fn.resOwn = true ∧ fn.resTy.dhead = some p.2 ∧ p.1 = base + fn.params.length := by
-  have hB : (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))).collect dFrameAt = [] := by
-    have := wrapParams_dFrames (fn.body.rename (callRen fn.params args base)) fn.params base 0
+  have hB : (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))).collect dFrameAt = [] := by
+    have := wrapParams_dFrames (fn.body.rename (callRen fn.params args base)) fn.wps base 0
     simp only [Stmt.dFrames] at this; rw [this]
     exact collect_dFrameAt_src (by rw [Stmt.src_rename']; exact hb)
   intro p hp

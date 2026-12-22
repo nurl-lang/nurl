@@ -5321,7 +5321,9 @@ theorem typedIn_of (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = [])
   have hnmin := RSetup.canon_names_sub h.sOK (h.sigOf_abs hton) h.sigOf_names
   have hci : callIn fn args base x = resFrame fn (base + fn.params.length)
       (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
-        (.assign x (.var (base + fn.params.length)))) := rfl
+        (.assign x (.var (base + fn.params.length)))) := by
+    show resFrame fn _ (.seq (.frozen _ _ (wrapParams fn.wps base 0 _)) _) = _
+    rw [Fn.wps_nil hton]; rfl
   rw [hci]
   rcases resFrame_cases fn (base + fn.params.length)
       (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))

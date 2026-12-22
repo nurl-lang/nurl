@@ -102,7 +102,7 @@ theorem covA_callIn {any : Bool} {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.s
     (hk : KOA any (M.st y) (m.st y)) : CovA any M y m (callIn fn args base x) := by
   have h : CovA any M y m (.seq (.frozen ((List.range base).filter
       (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
+      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))) :=
     .inr ⟨hio, .inr (covA_wrap _ _ _ _ (covA_of_src (by rw [RSetup.src_rename]; exact hb) hk))⟩
   unfold callIn resFrame; split <;> exact h

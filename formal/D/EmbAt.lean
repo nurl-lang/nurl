@@ -1023,31 +1023,50 @@ theorem getElem?_of_drop {α : Type} {l : List α} {i : Nat} {a : α} {t : List 
 
 /-- What a call runs of its callee is the body in its parameters' scopes,
     renamed: `fnRun`, renamed by `callRen`. -/
-theorem wrapParams_callRen (ps : List (PMode × Ty)) (args : List Var) (base : Nat) (b : Stmt) :
-    ∀ (qs : List (PMode × Ty)) (i : Nat), ps.drop i = qs →
+theorem wrapParams_callRen (ps ws : List (PMode × Ty)) (args : List Var) (base : Nat) (b : Stmt)
+    -- (AGORA-1316: the scopes may be other than the parameters, `Fn.wps`,
+    -- where an `inout` parameter stays one)
+    (hw : ∀ (j : Nat) (b' : Eff) (t : Ty), ps[j]? = some (PMode.inout b', t) → ws[j]? = some (PMode.inout b', t)) :
+    ∀ (qs : List (PMode × Ty)) (i : Nat), ws.drop i = qs →
       (wrapParams qs 0 i b).rename (callRen ps args base) =
         wrapParams qs base i (b.rename (callRen ps args base))
   | [], _, _ => rfl
   | (.inp, t) :: qs, i, h => by
-    have hi : ps[i]? = some (.inp, t) := getElem?_of_drop h
-    have h' : ps.drop (i + 1) = qs := by rw [← List.drop_drop, h]; rfl
-    simp only [wrapParams, Stmt.rename, Nat.zero_add, wrapParams_callRen ps args base b qs (i + 1) h']
+    have hi : ws[i]? = some (.inp, t) := getElem?_of_drop h
+    have h' : ws.drop (i + 1) = qs := by rw [← List.drop_drop, h]; rfl
+    have hc : callRen ps args base i = base + i := by
+      unfold callRen
+      cases hp : ps[i]? with
+      | none => rfl
+      | some p =>
+        obtain ⟨pm, t'⟩ := p
+        cases pm with
+        | inout b' => have := hw i b' t' hp; rw [hi] at this; cases this
+        | _ => rfl
+    simp only [wrapParams, Stmt.rename, Nat.zero_add, wrapParams_callRen ps ws args base b hw qs (i + 1) h']
     congr 1
-    simp [callRen, hi]
   | (.sink, t) :: qs, i, h => by
-    have hi : ps[i]? = some (.sink, t) := getElem?_of_drop h
-    have h' : ps.drop (i + 1) = qs := by rw [← List.drop_drop, h]; rfl
-    simp only [wrapParams, Stmt.rename, Nat.zero_add, wrapParams_callRen ps args base b qs (i + 1) h']
+    have hi : ws[i]? = some (.sink, t) := getElem?_of_drop h
+    have h' : ws.drop (i + 1) = qs := by rw [← List.drop_drop, h]; rfl
+    have hc : callRen ps args base i = base + i := by
+      unfold callRen
+      cases hp : ps[i]? with
+      | none => rfl
+      | some p =>
+        obtain ⟨pm, t'⟩ := p
+        cases pm with
+        | inout b' => have := hw i b' t' hp; rw [hi] at this; cases this
+        | _ => rfl
+    simp only [wrapParams, Stmt.rename, Nat.zero_add, wrapParams_callRen ps ws args base b hw qs (i + 1) h']
     congr 1
-    simp [callRen, hi]
   | (.inout _, _) :: qs, i, h => by
-    have h' : ps.drop (i + 1) = qs := by rw [← List.drop_drop, h]; rfl
-    exact wrapParams_callRen ps args base b qs (i + 1) h'
+    have h' : ws.drop (i + 1) = qs := by rw [← List.drop_drop, h]; rfl
+    exact wrapParams_callRen ps ws args base b hw qs (i + 1) h'
 
 theorem fnRun_callRen (fn : Fn) (args : List Var) (base : Nat) :
     (fnRun fn).rename (callRen fn.params args base) =
-      wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)) :=
-  wrapParams_callRen fn.params args base fn.body fn.params 0 rfl
+      wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)) :=
+  wrapParams_callRen fn.params fn.wps args base fn.body (fun _ _ _ h => Fn.wps_inout.mpr h) fn.wps 0 rfl
 
 /-- **A certificate's record, run at a call.** What A2 runs of a call of `fn`
     on `args` at frame `base` is its body in its parameters' scopes, renamed
@@ -1071,9 +1090,9 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args base v) ∧
       ∀ (_hP : ProgOK P) (_hPc : ProgCodes P) {ξ Γ F Δ} {m m' : Mem}
-        (_ht : StmtT P ξ Γ F (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))) Δ) (_hi : A2.Inv m Γ F (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))) (_hc : Closed Γ (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
-        (_hcd : MemCodes P m) (_hsc : (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))).codesOK P) (_hz : HZ m Γ (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
-        (_hrun : Steps P m (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))) (.ok m' .skip))
+        (_ht : StmtT P ξ Γ F (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))) Δ) (_hi : A2.Inv m Γ F (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))) (_hc : Closed Γ (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
+        (_hcd : MemCodes P m) (_hsc : (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))).codesOK P) (_hz : HZ m Γ (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
+        (_hrun : Steps P m (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))) (.ok m' .skip))
         (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st (callRen fn.params args base p) = some ⟨true, some v⟩ ∧
           ownOf E.own p = true ∧ ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
@@ -1098,7 +1117,7 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
     FnEmb.ok_run_at hok hchk hl hβ
   have hsv : ∀ v ∈ s.ovars P, swps L v = σ v := fun v hv =>
     hL v (hst ▸ SK.vars_sub s v (SK.ovars_sub P s v hv))
-  have hbody : (fnRun fn).rename (swps L) = wrapParams fn.params base 0 (fn.body.rename σ) := by
+  have hbody : (fnRun fn).rename (swps L) = wrapParams fn.wps base 0 (fn.body.rename σ) := by
     rw [← fnRun_callRen, ← hst]
     exact SK.stmt_ren_congr s hmid (fun v hv => hL v (hst ▸ hv))
   have hsink : ∀ p ∈ sinksOf as, swps L p = σ p := fun p hp => by
