@@ -5,8 +5,8 @@
 // map: §2.2 | A3 | rejected | - | a field of a `sink` parameter is dropped with it, and cannot be handed back
 $ `stdlib/core/string.nu`
 
-: Conn { i n }
-: Fault { i n }
+: Conn { String s i n }
+: Fault { String s i n }
 
 % Drop Conn { @ drop Conn r → v { ( nurl_println_int . r n ) } }
 
@@ -17,6 +17,6 @@ $ `stdlib/core/string.nu`
 @ again sink Held h → Held { ^ @ Held { . h f 2 } }
 
 @ main → i {
-    : Held r ( again @ Held { @ !Conn Fault { T @ Conn { 5 } } 1 } )
+    : Held r ( again @ Held { @ !Conn Fault { T @ Conn { ( string_from `a text of its own` ) 5 } } 1 } )
     ^ . r k
 }

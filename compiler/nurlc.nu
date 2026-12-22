@@ -22244,7 +22244,8 @@ unsafe @ eng_byte s w i k → i {
                         // the one that took it: from the first, or, on the runs
                         // that one reads another place, from the next. Where
                         // each of those may read another place, it takes the
-                        // value itself on the runs they do)
+                        // value itself on the runs they do; and what it owns on
+                        // some runs, a join's fresh arm, it goes on owning)
                         = k 0
                         ~ < k ( sq_len takers ) {
                             : i at ( sq_at takers k )
@@ -22252,7 +22253,7 @@ unsafe @ eng_byte s w i k → i {
                             = keep ( sq_add keep ( eng_loan st at LK_HANDLE ) )
                             = k + k 1
                         }
-                        ( st_put st vid ( av_make ? sure OW_L OW_O keep takers ( av_held av ) F ) )
+                        ( st_put st vid ( av_make ? & sure != own OW_O OW_L OW_O keep takers ( av_held av ) F ) )
                         ? ! sure { = takers ( sq_add takers ( pl_make vid 0 ) ) } {}
                         = sure | sure only
                     } {}
@@ -98700,8 +98701,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // the literal's own field type.)
             : s fs_fty ? | ( __is_closure_llty fty ) != 0 ( nurl_str_starts fty `{ i1, ` ) ( nurl_str_cat fty `` ) ( str_first_word fs )
             : b fs_h ( __is_handle_ty ( __udrop_regty fs_fty ) )
-            // (A result with nothing to leave behind cannot be taken out.)
-            ? & ( __no_empty fs_fty ) ( __fn_owns_struct syms fs_ptr ) { ( __nc_ret_check lex syms fs_fty TT_DOT fld_first_val agg_line ) } {}
+            // (A result with nothing to leave behind cannot be taken out: of
+            // the struct a name for it was read from, whatever has been read
+            // since.)
+            ? & ( __no_empty fs_fty ) ( __fn_owns_struct syms fs_ptr ) {
+                ? ( is_ident_tok fld_first_tt ) { ( nurl_sym_def syms `__last_member_root__` ( nurl_sym_get2 syms fs_ptr ? == 0 ( nurl_sym_len2 syms fs_ptr `__pname` ) `__bname` `__pname` ) ) } {}
+                ( __nc_ret_check lex syms fs_fty TT_DOT fld_first_val agg_line )
+            } {}
             // Under a `;` defer, which runs after the return value is made
             // and may still use the field, the literal takes a copy and the
             // struct keeps its own (h189).

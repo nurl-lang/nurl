@@ -3918,9 +3918,10 @@ class FnCheck:
                 # another place, from the next - so from each up to the first
                 # that reads nothing else. Where every one of those may read
                 # another place, this one takes the old value on the runs they
-                # do, and runs its `% Drop` when it ends)
+                # do, and runs its `% Drop` when it ends; and so does one that
+                # owns another value on some runs, `? p ( mk ) . h t`)
                 ho = {self.loan(st, ("ho", vid, t), (t, ()), "handle") for t in takers}
-                st.vals[vid] = AV("L" if sure else "O", keep | ho, {(t, ()) for t in takers}, av.held)
+                st.vals[vid] = AV("L" if sure and av.own != "O" else "O", keep | ho, {(t, ()) for t in takers}, av.held)
             if not sure:
                 takers.append(vid)
             sure = sure or (av.own == "L" and here == set(av.alias))
