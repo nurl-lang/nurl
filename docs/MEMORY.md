@@ -2611,7 +2611,10 @@ are dropped, moved and copied by the same rules:
   has no empty state to leave in its place. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
-  in.
+  in. An option or a result of one does have such a state, a `F` or the
+  side with no destructor, and moves out of a field as a String does; a
+  result with a destructor on both sides has none, and stays in its
+  field.
 - **Views.** A `~` loop's element, a binding of a field read
   (`: D e . h inner`), a binding of a binding that owns nothing
   (`: D e p`) and a `??` payload of any of them are views: the value
@@ -2655,7 +2658,8 @@ are dropped, moved and copied by the same rules:
   a `% Drop` of its own, or the field cannot be copied — gets an owner of
   its own for the rest of the scope, which drops it, and the field is lent
   out of it as a local's is; a field a read can take apart leaves the
-  temporary instead.
+  temporary instead, and a literal or a field that keeps it takes it as it
+  is, where the call hands its result over.
   Where a copy would be needed (stored into an owner, handed to a keeping
   callee), compilation stops with an error naming the type.
 - **A slice a call made, read for a field** (`. ( mk ) 1`, `. ( mk )

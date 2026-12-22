@@ -48742,7 +48742,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ? ( __nc_drop_ty at ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {}
                 }
             } {}
-            ? & & == bck_arg_tt TT_DOT ( __nc_drop_ty at ) == 0 ( nurl_str_len arg_faddr ) {
+            // (So is a result both of whose sides are such values: nothing
+            // it could be left holding drops nothing, __empty_value.)
+            ? & & == bck_arg_tt TT_DOT | ( __nc_drop_ty at ) & == 0 ( nurl_str_len arg_ofcall ) ( __no_empty at ) == 0 ( nurl_str_len arg_faddr ) {
                 ( own_die lex ( nurl_str_cat3 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                 ( nurl_str_cat3 `' moves a '` ( llvm_to_nurl at ) `' out of a field, and it cannot be copied — the struct it is a field of still drops it, so it would be released twice. ` )
                 `Move the whole struct, take the value out by replacing the field (keep it in a binding of its own), or lend it (drop 'sink').` ) )
@@ -94561,7 +94563,12 @@ unsafe @ gen_assign i lex i syms i cg → v {
     // this function's took (__cursor_lent_local, agora #824).)
     : b __fs_dlocal & & & != 0 ( nurl_str_len __fs_obj0 ) < ( nurl_sym_word_index syms `__fn_param_names__` __fs_obj0 ) 0 == 0 ( nurl_sym_len2 syms __fs_obj0 `__global` ) ( is_ident_tok __fs_tt )
     ? & & & ! manual ! __fs_wb ! __fs_moved ! __fs_param_copy
-    { = __fs_copied ( __kept_lent_cond syms cg __fs_ty __fs_eff_tt __fs_val )
+    {  // (A field taken out of a call's result is a value of its own where
+        // the call handed its result over: it moves in, as a literal's does.)
+        : s __fs_tfo ? == __fs_eff_tt TT_DOT ( nurl_sym_get syms `__last_tmp_field_own__` ) ``
+        = __fs_copied ? ( __nc_tmp_read_kept syms lex __fs_ty __fs_tfo ) ( nurl_str_cat `` `` )
+        ? & != 0 ( nurl_str_len __fs_tfo ) ( __clone_supported __fs_ty syms ) ? ( seq __fs_tfo `true` ) ( nurl_str_cat `` `` ) ( __not_i1 cg __fs_tfo )
+        ( __kept_lent_cond syms cg __fs_ty __fs_eff_tt __fs_val )
         ? & & __fs_dlocal ! indirect ! __fs_putback {
             : s __fs_cl ( __cursor_lent_local syms cg __fs_val )
             ? != 0 ( nurl_str_len __fs_cl ) { = __fs_copied __fs_cl = g_cur_lent_local 1 } {}
@@ -98639,7 +98646,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         ? & == fld_first_tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) {
             : s __tfo ( nurl_sym_get syms `__last_tmp_field_own__` )
             = __fld_tfo ( nurl_str_cat __tfo `` )
-            ? ( seq __tfo `true` ) { = fld_lent `` } {
+            ? | ( seq __tfo `true` ) ( __nc_tmp_read_kept syms lex fty __tfo ) { = fld_lent `` } {
                 = fld_lent ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print fld_lent ) ( nurl_print ` = xor i1 ` ) ( nurl_print __tfo ) ( nurl_print `, 1\n` )
             }
@@ -126330,6 +126337,21 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__mlent` ) `1` )
 }
 
+// A value that cannot be copied, an option or a result of one, read out of a
+// call's result (`. ( mk ) 1`, `own` the read's `__last_tmp_field_own__`) and
+// kept by a literal or a field: it left that result with the read, and moves
+// in. Where the call lent its result it is still the lender's, which only the
+// callee's final summary says: judged at module end, as the call's own result
+// kept there is (resolve_nc_lent_stores). Not one whose absence, all zeros,
+// is a value with a destructor (__empty_value): a read of the side that is
+// not there would keep one nobody made.
+@ __nc_tmp_read_kept i syms i lex s ty s own → b {
+    ? || == 0 ( nurl_str_len own ) == 0 ( nurl_str_starts ty `{ i1, ` ) { ^ F } {}
+    ? || ( __clone_supported ty syms ) || ! ( __nc_held_ty ty ) ! ( seq ( __empty_value ty ) `zeroinitializer` ) { ^ F } {}
+    ? ! ( seq own `true` ) { ( __park_nc_lent_store syms lex ty `@` 0 `` ) } {}
+    ^ T
+}
+
 @ __mlent_of i syms s ptr → b {
     ? == 0 ( nurl_sym_len2 syms ptr `__mlent` ) {
         ? == g_mlent_n 0 { ^ F } {}
@@ -126746,6 +126768,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : s c ? != 0 ( nurl_str_starts fl `{ i1, ` ) ( __empty_value fl ) ``
     ^ ( nurl_str_cat ? == 0 ( nurl_str_len c ) `zeroinitializer` c `` )
 }
+
+// Is `ty` a result no value of which drops nothing (`!A B`, both of them with
+// a destructor and no copy)? Moved out of a place that still drops what it
+// holds, it leaves nothing that place could hold instead.
+@ __no_empty s ty → b { ^ && != 0 ( nurl_str_starts ty `{ i1, ` ) == 0 ( nurl_str_len ( __empty_value ty ) ) }
 
 // The value of type `ty` that drops nothing, `` where there is none: none
 // of a type with a destructor and no copy; `F` of an option; of a result
