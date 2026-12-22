@@ -354,5 +354,17 @@ theorem sigT_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base
       · show (fn.params[v - fn.nvars]'h'.2).2 ≠ .int
         rw [hte]; intro he; rw [he] at hown; simp [Ty.owning] at hown
 
+/-- **A call whose callee changes through its body is ready for the lift**
+    (`ThruOrReady`), whether it reaches a `thru` parameter or not: route U
+    reaches none (`CallThruOK`), so a call that does passes no views, and its
+    callee calls no through-changing code (`ThruCallOK`). -/
+theorem thruOrReadyT (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) :
+    (callS Γ F fn args base x kv).ThruOrReady P fn.body := by
+  by_cases hton : fn.thruOn = []
+  · exact h.thruOrReady hton ht
+  · rcases h.thru ht with hR | hc
+    · exact Or.inl ⟨hR, fun g hg hgt => absurd hgt ((h.thruCall.1 hton).2 g hg)⟩
+    · exact absurd hc.2.2.2.2.2.2 hton
+
 end CallH
 end A2
