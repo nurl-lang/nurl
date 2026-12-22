@@ -12,6 +12,8 @@
 #    qwen35  qwen2's with [\p{L}\p{M}] for \p{L}
 #    tekken  Mistral's: words split by case, a digit at a time
 #    tekken-num3  … digits in threes from the right
+#    gpt2    's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+
+#            |\s+(?!\S)|\s+
 #
 #  No download: the lines are below. A letter run may open with one
 #  character that is no letter, digit or newline, of any width: a CJK
@@ -83,7 +85,8 @@ pats += [
     regex.compile(tekken.replace("NUM", r"\p{N}")),
     regex.compile(tekken.replace("NUM", r"\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}")),
 ]
-names = ["qwen2", "llama3", "qwen35", "tekken", "tekken-num3"]
+pats.append(regex.compile(r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"))
+names = ["qwen2", "llama3", "qwen35", "tekken", "tekken-num3", "gpt2"]
 NP = len(pats)
 lines = [l for l in open(sys.argv[1], encoding="utf-8").read().split("\n") if l]
 ours = open(sys.argv[2], encoding="utf-8").read().split("\n")

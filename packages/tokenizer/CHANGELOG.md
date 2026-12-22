@@ -1,8 +1,9 @@
 # Changelog
 
-## [0.6.5] — 2026-12-23
+## [0.7.0] — 2026-12-23
 
-Requires NURL 0.106.0 (`uc_is_upper`, `uc_is_lower`).
+Requires NURL 0.106.0 (`uc_is_upper`, `uc_is_lower`); an older toolchain keeps
+0.6.4, which `^0.6` goes on selecting.
 
 ### Added
 
@@ -16,8 +17,8 @@ Requires NURL 0.106.0 (`uc_is_upper`, `uc_is_lower`).
 
 ### Fixed
 
-- White space of more than one byte (U+3000, U+00A0) before a word: the
-  split cut the last byte off the run, in the middle of the character, where
+- White space of more than one byte (U+3000, U+00A0) before a word: every
+  pre-split cut the last byte off the run, in the middle of the character, where
   the regex leaves the whole last character to the word.
 
 ### Changed

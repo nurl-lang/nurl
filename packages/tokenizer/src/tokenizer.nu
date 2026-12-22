@@ -715,7 +715,11 @@ $ `stdlib/std/unicat.nu`
 //      \p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))  what leaves threes to its right
 //   4   ?[^\s\p{L}\p{N}]+[\r\n/]*
 //   5  \s*[\r\n]+|\s+(?!\S)|\s+
-@ __tk_pretoken_len_tekken ( Slice u ) text_v i p i n b num3 → i {
+//
+// `digits`: how many digits the run at p has, where a group before p counted
+// them (0: not known) — a caller that walks a text passes the same one on,
+// and a long run is counted once, not once a group.
+@ __tk_pretoken_len_tekken ( Slice u ) text_v i p i n b num3 inout i digits → i {
     : i b0 ( slice_byte text_v p )
     : b dig ( __tk_digit_at text_v p n )
     // 1, 2 — each with a lead character first, where the character at p can
@@ -738,13 +742,15 @@ $ `stdlib/std/unicat.nu`
     ? dig {
         : i one ( __tk_cp_len text_v p n )
         ? num3 {} { ^ one }
-        : ~ i r + p one
-        : ~ i nd 1
-        ~ & < r n ( __tk_digit_at text_v r n ) {
-            = r + r ( __tk_cp_len text_v r n )
-            = nd + nd 1
-        }
-        : ~ i take ? == 0 % nd 3 3 % nd 3
+        : ~ i r p
+        ? == digits 0 {
+            ~ & < r n ( __tk_digit_at text_v r n ) {
+                = r + r ( __tk_cp_len text_v r n )
+                = digits + digits 1
+            }
+        } {}
+        : ~ i take ? == 0 % digits 3 3 % digits 3
+        = digits - digits take
         = r p
         ~ > take 0 { = r + r ( __tk_cp_len text_v r n ) = take - take 1 }
         ^ - r p
@@ -783,12 +789,16 @@ $ `stdlib/std/unicat.nu`
     // 6: a run followed by a non-space yields all but its last char —
     // a word rule (or the punctuation one) picks that one up as its
     // leading character
-    ? < r n {
-        : i lastc ( __tk_cp_start text_v - r 1 p )
-        ? > lastc p { ^ - lastc p } {}
-    } {}
-    // 7
-    ^ - r p
+    // 7: else all of it
+    ^ - ( __tk_ws_back text_v r p n ) p
+}
+
+// Where a white-space run [p, r) ends as a pre-token: before its last
+// character when a non-space follows and it has another, else at r.
+@ __tk_ws_back ( Slice u ) t i r i p i n → i {
+    ? >= r n { ^ r } {}
+    : i lastc ( __tk_cp_start t - r 1 p )
+    ^ ? > lastc p lastc r
 }
 
 // The byte the character byte r belongs to starts at (not before p).
@@ -856,8 +866,7 @@ $ `stdlib/std/unicat.nu`
         // double space came along.)
         : ~ i r q
         ~ & < r n ( __tk_ws_at text_v r n ) { = r + r 1 }
-        ? & < r n > - r q 1 { ^ - - r q 1 } {}
-        ^ - r q
+        ^ - ( __tk_ws_back text_v r q n ) q
     } {}
     // punct run: neither ws nor letterish nor digit
     : ~ i r q
@@ -971,8 +980,9 @@ $ `stdlib/std/unicat.nu`
     : b num3 == . t pre PRE_TEKKEN3
     : b tk | num3 == . t pre PRE_TEKKEN
     : ~ i p 0
+    : ~ i digits 0
     ~ < p n {
-        : i len ? tk ( __tk_pretoken_len_tekken text_v p n num3 ) ? q2
+        : i len ? tk ( __tk_pretoken_len_tekken text_v p n num3 digits ) ? q2
         ( __tk_pretoken_len_qwen2 text_v p n marks ? == . t pre PRE_LLAMA3 3 1 ) ( __tk_pretoken_len text_v p n )
         ( __tk_bpe_word t text_v p ? < len 1 1 len out )
         = p + p ? < len 1 1 len

@@ -1,8 +1,8 @@
 // tests/presplit_check.nu — the byte-level BPE pre-split of each line of a
-// file, five lines out per line in: the pre-tokens joined by `|`, by
+// file, six lines out per line in: the pre-tokens joined by `|`, by
 // qwen2's split, llama3's (digits in threes), qwen35's (marks in the
-// word class), and Mistral's two (tekken: a digit at a time, and in threes
-// from the right). tests/presplit_test.sh holds it against the
+// word class), Mistral's two (tekken: a digit at a time, and in threes
+// from the right) and GPT-2's. tests/presplit_test.sh holds it against the
 // same regexes run by Python's `regex` module.
 //   presplit_check <lines.txt>
 $ `stdlib/core/io.nu`
@@ -25,8 +25,19 @@ $ `src/tokenizer.nu`
 
 @ split_tekken String out ( Slice u ) d_v i ls i le b num3 → v {
     : ~ i p ls
+    : ~ i digits 0
     ~ < p le {
-        : i k ( __tk_pretoken_len_tekken d_v p le num3 )
+        : i k ( __tk_pretoken_len_tekken d_v p le num3 digits )
+        ? > p ls { ( string_push_str out `|` ) } {}
+        ( string_push_window out d_v p k )
+        = p + p k
+    }
+}
+
+@ split_gpt2 String out ( Slice u ) d_v i ls i le → v {
+    : ~ i p ls
+    ~ < p le {
+        : i k ( __tk_pretoken_len d_v p le )
         ? > p ls { ( string_push_str out `|` ) } {}
         ( string_push_window out d_v p k )
         = p + p k
@@ -61,6 +72,9 @@ $ `src/tokenizer.nu`
                         : String e ( string_new )
                         ( split_tekken e d_v ls p T )
                         ( nurl_println ( string_data e ) )
+                        : String g ( string_new )
+                        ( split_gpt2 g d_v ls p )
+                        ( nurl_println ( string_data g ) )
                     } {}
                     = ls + p 1
                 } {}

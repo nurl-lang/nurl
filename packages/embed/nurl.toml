@@ -1,12 +1,12 @@
 [package]
 name = "embed"
-version = "0.6.6"
-nurl-version = "0.91.0"
+version = "0.6.7"
+nurl-version = "0.106.0"
 description = "An embedding server in pure NURL for XLM-RoBERTa-family text encoders (BGE-M3, multilingual-e5, ...): reads config.json, tokenizer.json (Unigram, through the tokenizer package) and f32 model.safetensors from a Hugging Face model directory or fetches a Hugging Face reference through the hub package, runs the encoder on gpukit kernels (CUDA or the CPU backend) with padded, batched forwards, and serves the reference FastAPI embedding service's API (POST/GET /create_embedding, /health, bearer-token auth). `embed text` embeds one text from the command line; --unload-after releases the weights while idle. Requires NURL 0.91.0."
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-tokenizer = { path = "../tokenizer", version = "^0.6" }
+tokenizer = { path = "../tokenizer", version = "^0.7" }
 safetensor = { path = "../safetensor", version = "^0.6" }
 gpukit = { path = "../gpukit", version = "^0.13" }
 gpu = { path = "../gpu", version = "^0.19" }

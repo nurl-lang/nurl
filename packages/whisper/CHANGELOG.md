@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.4.5] — 2026-12-23
+
+### Changed
+
+- Requires tokenizer 0.7, and with it NURL 0.106.0: the program links in
+  seconds, not minutes, and a word after multibyte white space (U+3000,
+  U+00A0) is split where the reference splits it. No code changed in this
+  package.
+
 ## [3.4.4] — 2026-12-07
 
 ### Changed
