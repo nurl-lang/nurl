@@ -43,7 +43,7 @@ backends="cpu"
 for be in $backends; do
     if [ "$be" = cpu ]; then out=$(env -u LD_LIBRARY_PATH NURL_GPU=cpu "$WORK/qsa" 2>&1); rc=$?; else out=$(env -u LD_LIBRARY_PATH "$WORK/qsa" 2>&1); rc=$?; fi
     echo "$out" | sed 's/^/    /'
-    if [ $rc -eq 0 ] && grep -q "of 60 cases as the rule" <<<"$out" && grep -q "selections: 60 of 60" <<<"$out"; then
+    if [ $rc -eq 0 ] && grep -q "of 78 cases as the rule" <<<"$out" && grep -q "selections: 78 of 78" <<<"$out"; then
         echo "  PASS $be"; PASS=$((PASS+1))
     else
         echo "  FAIL $be (exit $rc)"; FAIL=$((FAIL+1))

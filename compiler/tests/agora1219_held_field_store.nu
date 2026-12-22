@@ -6,14 +6,11 @@
 // (E-DROP 0 below), and a zero option is `none`, so the write-back dropped
 // nothing and the real payload leaked (leaked: 2 below).
 //
-// The zero was sound only for handle-typed fields, where the reader takes
-// the old value over through a runtime identity comparison
-// (__fs_viewers_take at the store, mem_take's mem_zero_field) — a handle's
-// pointer key makes that comparison sound. An option or a result field has
-// no identity to compare (two independent results can be bitwise equal),
-// so no reader takes its old value over and the replaced value must be
-// remembered as it stands. The orig-slot save is now gated on the field
-// being handle-typed; handle-field IR is unchanged.
+// A zero is right only where the binding takes the old value over
+// (__fs_viewers_take at the store): a handle's field, by the handle's key.
+// An option's or a result's is taken over by its payload's key, and only
+// where the struct itself would drop it (AGORA-1446), not out of a copy
+// that borrows, as here: the replaced value is remembered as it stands.
 //
 // The result-field shapes need the raw-pointer route: a borrow-copy of a
 // struct holding a result with a % Drop payload is refused (it cannot be

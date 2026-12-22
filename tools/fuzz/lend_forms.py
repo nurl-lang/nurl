@@ -75,6 +75,7 @@ $ `stdlib/core/string.nu`
 : QV { i n ( Vec V ) v }
 : | EV { None One V Two V V }
 : RV { i n PV p EV e ?V o }
+: SV { i n ?PV o }
 @ mk → V { ^ MK }
 @ nw → V { ^ NW }
 @ num V x → i { LEN }
@@ -83,7 +84,9 @@ $ `stdlib/core/string.nu`
 @ mkv → ( Vec V ) { : ( Vec V ) a ( vec_new [V] ) ( vec_push [V] a ( mk ) ) ^ a }
 @ mkvv → ( Vec ( Vec V ) ) { : ( Vec ( Vec V ) ) a ( vec_new [( Vec V )] ) ( vec_push [( Vec V )] a ( mkv ) ) ^ a }
 @ mkvp → ( Vec PV ) { : ( Vec PV ) a ( vec_new [PV] ) ( vec_push [PV] a ( mkp ) ) ^ a }
-@ mkvr → ( Vec RV ) { : ( Vec RV ) a ( vec_new [RV] ) ( vec_push [RV] a @ RV { 1 ( mkp ) ( mke ) ( mko ) } ) ^ a }
+@ mkvr → ( Vec RV ) { : ( Vec RV ) a ( vec_new [RV] ) ( vec_push [RV] a ( mkrv ) ) ^ a }
+@ mkrv → RV { ^ @ RV { 1 ( mkp ) ( mke ) ( mko ) } }
+@ mksv → SV { ^ @ SV { 1 @ ?PV { T ( mkp ) } } }
 @ mkve → ( Vec EV ) { : ( Vec EV ) a ( vec_new [EV] ) ( vec_push [EV] a ( mke ) ) ^ a }
 @ mkp → PV { ^ @ PV { 1 ( mk ) } }
 @ mke → EV { ^ @ EV { Two ( mk ) ( mk ) } }
@@ -154,6 +157,20 @@ SOURCES = {
     # a field
     "fld": ": PV p ( mkp ) @@ . p f",
     "fldq": ": PV p ( mkp ) : V s . p f @@ s",
+    # a payload of an option in such a field, by a match or by its place; the
+    # option bound first; a field of the payload
+    "ofl": ": RV w ( mkrv ) ?? . w o { T s → { @@ s } F → {} }",
+    "ofq": ": RV w ( mkrv ) ?? . w o { T s → { : V q s @@ q } F → {} }",
+    "ofb": ": RV w ( mkrv ) : ?V e . w o ?? e { T s → { @@ s } F → {} }",
+    "ofj": ": RV w ( mkrv ) : V q ?? . w o { T s → s F → ( nw ) } @@ q",
+    "off": ": SV w ( mksv ) ?? . w o { T s → { @@ . s f } F → {} }",
+    "ofel": ": ( Vec RV ) v ( mkvr ) : RV w ( vec_at [RV] v 0 ) ?? . w o { T s → { @@ s } F → {} }",
+    "oflo": ": ( Vec RV ) v ( mkvr ) ~ w v { ?? . w o { T s → { @@ s } F → {} } }",
+    "ofelq": ": ( Vec RV ) v ( mkvr ) : RV w ( vec_at [RV] v 0 ) : ?V e . w o ?? e { T s → { @@ s } F → {} }",
+    "ofat": ": RV w ( mkrv ) @@ . . w o 1",
+    "opat": ": ?V e ( mko ) @@ . e 1",
+    "opatf": ": SV w ( mksv ) @@ . . . w o 1 f",
+    "opatt": ": V s . ( mko ) 1 @@ s",
     # part of a parameter
     "par": "~ s pv { @@ s }",
     "parget": "?? ( vec_get [V] pv 0 ) { T s → { @@ s } F → {} }",
@@ -296,7 +313,7 @@ def functions(source, target):
     marked = re.search(r"\[\[ (.*) \]\]", body).group(1)
     use, n = TAKES.subn(lambda m: "( saw X ) " + m.group(0), marked, count=1)
     assert n == 1, target
-    lent = r"@@ (\. \. \( [^()]* \) \w+ \w+|\. \( [^()]* \) \w+|\. \w+ \w+|\w+)"
+    lent = r"@@ (\. \. \. \w+ \w+ \w+ \w+|\. \. \w+ \w+ \w+|\. \. \( [^()]* \) \w+ \w+|\. \( [^()]* \) \w+|\. \w+ \w+|\w+)"
     taken = re.sub(lent, lambda m: re.sub(r"\bX\b", lambda _: m.group(1), use), SOURCES[source])
     body = body.replace("[[ " + marked + " ]]", taken)
     if ret == "i":
@@ -442,7 +459,8 @@ def main():
                 if (s, t) not in SKIP and re.search(a.only, "%s.%s.%s" % (k, s, t)):
                     groups[k, s].append(t)
     # `source.target kind…`, one line for the kinds a form is refused in; a
-    # line `open source.target kind… : AGORA-N` is a form known to fail.
+    # line `open source.target kind… : AGORA-N` is a form known to fail, and
+    # `open source.* kind… : AGORA-N` a source some of whose forms do.
     listed, known = set(), {}
     if os.path.exists(REFUSED):
         for line in open(REFUSED):
@@ -464,6 +482,7 @@ def main():
             got = {(g[0], g[1] + "." + t): v for g, j in jobs.items() for t, v in j.result().items()}
     count = collections.Counter()
     bad = 0
+    faults = {(k, f.split(".")[0] + ".*") for (k, f), v in got.items() if v.split()[0] not in ("clean", "refused")}
     for (k, f), v in sorted(got.items()):
         kind = v.split()[0]
         if kind == "refused":
@@ -475,13 +494,18 @@ def main():
         else:
             # (An open form is one with a known fault, not one that did not
             # build or run.)
-            waived = (k, f) in known and not v.startswith(("NO VERDICT", "stopped"))
+            waived = ((k, f) in known or (k, f.split(".")[0] + ".*") in known) and not v.startswith(("NO VERDICT", "stopped"))
             wrong = "" if waived else v
             kind = "open" if waived else "FAIL"
         count[kind] += 1
         if wrong:
             bad += 1
             print("%s.%s: %s" % (k, f, wrong[:230]))
+    if not a.only:
+        for k, f in sorted(set(known) - faults):
+            if f.endswith(".*"):
+                bad += 1
+                print("%s.%s: clean now: take it out of the open ones of %s in lend_forms.refused" % (k, f, known[k, f]))
     print("lend_forms: %d forms: %s" % (len(got), ", ".join("%d %s" % (n, k) for k, n in sorted(count.items()))))
     if a.write_refused:
         head = [l for l in open(REFUSED)] if os.path.exists(REFUSED) else []

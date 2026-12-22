@@ -2,7 +2,8 @@
 # refuses each in (`--write-refused` rewrites them). A form refused that is not
 # here, or here and no longer refused, fails the run.
 #
-# `open FORM KINDS : TASK`: a form that is neither refused nor clean yet.
+# `open FORM KINDS : TASK`: a form that is neither refused nor clean yet;
+# `open SOURCE.* KINDS : TASK`: some forms of a source are not.
 open hbase.lpush str enu stc vec opt : AGORA-1473
 open hbase.mflp str enu stc vec opt : AGORA-1473
 open hbase.mlit str enu stc vec opt : AGORA-1473
@@ -28,6 +29,13 @@ open selforb.mflp str enu stc vec opt : AGORA-1473
 open selforb.mlit str enu stc vec opt : AGORA-1473
 open selforb.molit str enu stc vec opt : AGORA-1473
 open selforb.mqe str enu stc vec opt : AGORA-1473
+open ofat.* opt : AGORA-1493
+open ofb.* opt : AGORA-1493
+open ofel.* opt : AGORA-1493
+open ofelq.* opt : AGORA-1493
+open ofj.* opt : AGORA-1493
+open ofl.* opt : AGORA-1493
+open ofq.* opt : AGORA-1493
 at.mleat str enu stc vec opt
 atat.mleat str enu stc vec opt
 atpf.deat str enu stc vec opt
@@ -203,6 +211,31 @@ nestc.deat str enu stc vec opt
 nestc.mleat str enu stc vec opt
 nestj.mleat str enu stc vec opt
 nestn.mleat str enu stc vec opt
+ofat.olit opt
+ofb.olit opt
+ofel.olit opt
+ofelq.olit opt
+off.arm str vec
+off.cap str vec
+off.eat str vec
+off.loopa str vec
+off.mcap str vec
+off.meat str vec
+off.mfs str vec
+off.mlit str vec
+off.mloop str vec
+off.mloopr str vec
+off.molit str vec
+off.mpush str vec
+off.mq str vec
+off.mqe str vec
+off.mread str vec
+off.mret str vec
+off.retblk str vec
+ofj.mleat str enu stc vec opt
+ofl.olit opt
+ofq.olit opt
+opatt.mleat str enu stc vec opt
 optb.olit opt
 opts.olit opt
 optt.mleat str enu stc vec opt

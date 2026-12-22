@@ -2,6 +2,63 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.45.2] — 2026-12-22
+
+### Changed
+
+- **Block-sparse attention (QSA) no longer slows a long context down**
+  (AGORA-1466). Every position past the budget scores all blocks before it,
+  and the scores were the largest item of a 64k prompt's device time: each
+  position read the whole table of block keys from the device's memory. A
+  prompt's chunk is now scored 16 positions at a time against 256 blocks as
+  one product of tiles, the keys read once for all 16; the scores are the
+  same bits.
+- **The selection of the best blocks reads 16 scores at a time**, keeps only
+  those still in question after half of its passes, and stops counting when
+  a pass cuts off exactly the budget. A step's selection at 64k takes 31 µs
+  instead of 176, and the set it keeps is the same.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts,
+`nurllama bench` with the experts the prompt uses already loaded, tok/s;
+median of three [min … max], at 262 144 one run each:
+
+| positions | | 0.45.1 | 0.45.2 |
+|---|---|---|---|
+| 16 384 | prefill | 2818 [2797 … 2825] | 2972 [2953 … 2974] |
+| | decode after it | 96.3 [91.5 … 96.5] | 98.8 [98.7 … 98.9] |
+| 65 536 | prefill | 2224 [2222 … 2232] | 2660 [2612 … 2668] |
+| | decode after it | 77.0 [62.7 … 77.6] | 89.1 [85.5 … 89.4] |
+| 131 072 | prefill | 1835 [1831 … 1835] | 2528 [2526 … 2529] |
+| | decode after it | 67.4 [64.8 … 68.6] | 78.8 [78.6 … 82.1] |
+| 262 144 | prefill | 1304 | 2226 |
+| | decode after it | 51.0 | 68.1 |
+
+## [0.45.1] — 2026-12-22
+
+Requires gpukit 0.13.7.
+
+### Changed
+
+- **A prompt over int8 experts no longer builds its kernels' source on every
+  launch** (AGORA-1458). The int8 matrix product's source is put together
+  from templates, and a launch did that again only to look the finished
+  kernel up by it: 29 % of the host's time in a prompt that found its
+  experts on the device, with the device waiting for the launches. The
+  kernels are now known by the few values their source depends on.
+
+### Measured
+
+Qwen4-35B-A3B Q8_0 on an RTX 4090, `--ctx max`, q4 KV cache, no drafts,
+`nurllama bench` with the experts the prompt uses already loaded; median of
+three [min … max], tok/s:
+
+| prompt | 0.45.0 | 0.45.1 |
+|---|---|---|
+| 2 048 | 2101 [2094 … 2109] | 2947 [2938 … 2955] |
+| 16 384 | 1991 [1976 … 2020] | 2799 [2758 … 2803] |
+
 ## [0.45.0] — 2026-12-22
 
 ### Added

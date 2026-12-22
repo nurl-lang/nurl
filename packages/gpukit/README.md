@@ -247,7 +247,11 @@ also be bound as views of the caller's storage, without a copy
 ### On device buffers
 
 `gk_run_checked_dev` (and `gk_record_dev` / `gk_replay`, which bind and
-check once and then only launch) take device-resident bindings:
+check once and then only launch) take the kernel's source as text;
+`gk_run_checked_dev_tagged` and `gk_record_dev_tagged` take a short tag and
+a closure that makes the source the first time — for a kernel that is
+generated, the tag naming everything the source depends on. They take
+device-resident bindings:
 `gk_call_dev_in` / `gk_call_dev` for f32/f64/i64 `GkBuf`s,
 `gk_call_half_in` for half or bfloat16 `GkHBuf`s, and
 `gk_call_bytes_in` / `gk_call_bytes` for `GkBBuf` byte buffers. On a byte
