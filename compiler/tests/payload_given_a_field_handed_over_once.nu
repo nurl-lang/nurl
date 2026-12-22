@@ -131,6 +131,23 @@ $ `stdlib/core/vec.nu`
     }
 }
 
+// (…and given a new value on every path after that, it hands that one on)
+@ one_of_two_names_then_new b c → i {
+    : ?H o ( some 1 )
+    ^ ?? o {
+        T x → {
+            : ~ H y x
+            = . y t ( tx 22 )
+            : ~ H a y
+            : ~ H u a
+            ? c { = u y } {}
+            = u ( mk 7 )
+            ( eat u )
+        }
+        F → 0
+    }
+}
+
 @ read_later H h → i { ^ ( num h ) }
 
 @ show s name i r → v {
@@ -163,5 +180,6 @@ $ `stdlib/core/vec.nu`
     ( both `by_position_read` \ b c → i { ^ ( by_position_read c ) } )
     ( both `one_of_two_read` \ b c → i { ^ ( one_of_two_read c ) } )
     ( both `one_of_two_names_of_one` \ b c → i { ^ ( one_of_two_names_of_one c ) } )
+    ( both `one_of_two_names_then_new` \ b c → i { ^ ( one_of_two_names_then_new c ) } )
     ^ 0
 }

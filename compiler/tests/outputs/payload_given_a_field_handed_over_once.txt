@@ -34,3 +34,5 @@ OUTPUT
 [drop text 3] [drop text 1] | one_of_two_read 214 once
 [drop text 1] | one_of_two_names_of_one 214 once
 [drop text 1] | one_of_two_names_of_one 214 once
+[drop text 7] [drop text 1] | one_of_two_names_then_new 706 once
+[drop text 7] [drop text 1] | one_of_two_names_then_new 706 once

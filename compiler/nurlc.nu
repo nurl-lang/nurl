@@ -62895,6 +62895,7 @@ unsafe @ __src_has_raw_ptr s text → b {
     // (`: R s ( pick a )`): given on by `=`, an owner answers per call by its
     // flag, as for `= r a` - __src_lends_param, AGORA-1239.)
     ? & == rhs_tt TT_LPAREN ( __call_lends_params_only syms ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__plp` ) `1` ) = g_plp_n + g_plp_n 1 } {}
+    ? && != 0 g_ff_any == rhs_tt TT_AT { ( __ffof_fresh syms ptr ) } {}
     ? & ( is_ident_tok rhs_tt ) != 0 ( nurl_sym_len2 syms rhs_val `__ptr` )
     {  // (`: T s s`: by name, the right-hand side is this binding itself; its
         // source is the one it shadows, whose slot gen_let_or_struct read
@@ -93972,6 +93973,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
         ? != 0 ( nurl_str_len __ud_ro_new ) {
             ( mem_udrop_flag_set syms cg __ud_ptr __ud_ro_new )
             ( nurl_sym_set_deep syms ( nurl_str_cat __ud_ptr `__sborrow` ) `` )
+            ? != 0 g_ff_any { ( __ffof_fresh syms __ud_ptr ) } {}
             // (…and on the runs it lent, the binding holds the lend: what
             // moves it on copies it there, __mlent_note.)
             ( __mlent_note syms __ud_ptr __ud_ro_new T )
@@ -106577,6 +106579,17 @@ unsafe @ str_has_index s list i k → b {
     ? && != 0 ( nurl_sym_len2 syms ptr `__ffsrc` ) ( __ffof_reaches syms src ptr ) { ^ v } {}
     ( nurl_sym_set_deep syms ( nurl_str_cat src `__ffsrc` ) `1` )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ffof` ) ? == 0 ( nurl_str_len of ) ( nurl_str_cat src `` ) ( nurl_str_cat3 of ` ` src ) )
+}
+
+// …and given a new one, a literal or the result of a call that cannot hand its
+// own back, in the block that declares it, so on every path: what it was a
+// second name of is nothing to its hand-over from here on. (Not where it is a
+// source itself: the name it gave its old value to asks through it. Nor where
+// its names lead to two options: its hand-over reaches for both, AGORA-1510.)
+@ __ffof_fresh i syms s ptr → v {
+    ? | == 0 ( nurl_sym_len2 syms ptr `__ffof` ) != 0 ( nurl_sym_len2 syms ptr `__ffsrc` ) { ^ v } {}
+    ? ( __alias_whole_srcs_many syms ptr ) { ^ v } {}
+    ? == ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) ) ( nurl_sym_depth syms ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ffof` ) `` ) } {}
 }
 
 // Did `ptr` get its value from `want`, straight or through other names? Each
