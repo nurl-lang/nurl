@@ -280,15 +280,24 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
 call places the callee, the `thru` region `π p` then stands for the
 argument's path, not for an owner's own tree.
 
-**A borrow of a whole owner (`⟨r, .self⟩`).** A `thru` parameter passed on
-(`__jira_collect_issue_type` hands its own `statuses` and `transitions` on),
-or a borrow of an owner, reaches its root `r` by `.self`. The lift composes
-exactly (`comp .self k = k`), as for an owner: `σ (π p) = [⟨r, .self⟩]`, and
-`r` joins `T`. The argument itself stays in the frame, and `T_ent` holds for
-it: it depends on `r` by `.self`, which a change up to `.drop` spares. The
-call's `thru` slot holds the borrow (`lendSlot` of a borrow is the borrow, an
-`href` to `r`'s node), as for an owner. This case needs no change to the
-callee's typing.
+**A borrow of a whole owner (`⟨r, .self⟩`).** A borrow of an owner `r`
+reaches it by `.self`. The lift composes exactly (`comp .self k = k`), as
+for an owner: `σ (π p) = [⟨r, .self⟩]`, and `r` joins `T`. Where `r` is a
+live owner of the frame (a call as it runs: the store binds no region), the
+argument itself stays in the frame, and `T_ent` holds for it: it depends on
+`r` by `.self`, which a change up to `.drop` spares. The call's `thru` slot
+holds the borrow (`lendSlot` of a borrow is the borrow, an `href` to `r`'s
+node), as for an owner. This case needs no change to the callee's typing.
+
+**A `thru` parameter passed on** (`__jira_collect_issue_type` hands its own
+`statuses` and `transitions` on) is such a borrow where its callee is typed,
+but its root there is the parameter's `thru` region, which is no live
+binding, so `T_ent` does not hold for it as stated. Such a call is typed in a
+`thru` callee's body. The lift places it where the region stands for the
+caller's owner, and there it is the owner case above. What the callee's
+typing asks of a region root, and how the lift turns it into the caller's
+`T_ent`, is unresolved; so is a `thru` callee calling through-changing code
+at all (`ThruCallOK` asks none today).
 
 **A part-lend (`⟨t, .inner⟩`).** `arr` reaches `t` only as "inside its
 elements". Substituting `π p` by `⟨t, .inner⟩` maps every way the callee
