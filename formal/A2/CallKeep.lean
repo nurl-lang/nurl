@@ -678,9 +678,10 @@ theorem typedInK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base 
       · rw [hc] at hv; cases hv
       · rw [hc] at hv
         exact ⟨E', by rw [RSetup.canon_frame _ hfr]; exact hv⟩
-  have hioΔ := h.inout_end_live hton habΔ (fun i hi b hb => by
+  have hioΔ := h.inout_end_live habΔ (fun i hi b hb => by
     obtain ⟨Ei, a1, a2, a3, a4⟩ := hio i hi b hb
     exact ⟨Ei, a1, a2, fun d hd => isOutRegion.of_nil hton (a3 d hd), a4⟩)
+  rw [Fn.wps_nil hton, h.pe_eq hton] at hioΔ
   have hbody := hren.mono (ξ' := .none) (fun _ _ h' => RSetup.liftX_none h')
   have hbx := (h.typedIn_wrap_nil hton habΔ hioΔ hbody hΔd hΔb hko).2.2.2.2.2
   generalize hE' : rrE fn.params base 0 (callPe Γ fn.params args)
