@@ -347,6 +347,7 @@ WANT = """@ still s what i n i was → v {
 """
 FINDING = re.compile(r"(?:Address|UndefinedBehavior)Sanitizer:? ?([\w-]+)|runtime error: (.{0,70})|(lend_forms: .*)")
 AGAIN = "again"
+LIMIT = 300  # seconds one program may run
 NAMED = re.compile(r"\b(?:run|go|gg)_(\w+)")
 
 
@@ -409,11 +410,17 @@ def run_program(kind, source, targets, out):
     # functions it was allocated under, so the unwinder is the slow one.)
     env = dict(os.environ, LSAN_OPTIONS="use_stacks=0:use_registers=0",
                ASAN_OPTIONS="halt_on_error=0:detect_leaks=1:detect_stack_use_after_return=1:fast_unwind_on_malloc=0")
-    r = subprocess.run([base + ".x"], env=env, capture_output=True, text=True, errors="replace", timeout=300)
-    with open(base + ".err", "w") as f:
-        f.write(r.stderr)
-    os.unlink(base + ".x")
-    run, _, leaks = r.stderr.partition("LeakSanitizer")
+    # (A file, not a pipe: what a run cut off had said is kept.)
+    try:
+        with open(base + ".err", "w") as f:
+            r = subprocess.run([base + ".x"], env=env, stdout=subprocess.DEVNULL, stderr=f, timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        return dict(verdict, **{t: "NO VERDICT, the run did not end in %d s" % LIMIT for t in todo})
+    finally:
+        os.unlink(base + ".x")
+    with open(base + ".err", errors="replace") as f:
+        err = f.read()
+    run, _, leaks = err.partition("LeakSanitizer")
     now, found = None, {}
     for line in run.split("\n"):
         if line == "== all":
@@ -436,10 +443,10 @@ def run_program(kind, source, targets, out):
     verdict.update((t, found.get(t, "clean")) for t in todo)
     if "all" in found:
         verdict["?"] = found["all"]
-    # (A scan for leaks that broke off, or an end nothing here explains, says
-    # nothing of a form without a finding of its own.)
-    if "encountered a fatal error" in leaks or r.returncode and not found and "leak of" not in leaks:
-        last = ([l for l in r.stderr.split("\n") if l.strip()] or [""])[-1]
+    # (A scan for leaks that broke off, a signal, or an end nothing here explains
+    # says nothing of a form without a finding of its own.)
+    if "encountered a fatal error" in leaks or r.returncode < 0 or r.returncode and not found and "leak of" not in leaks:
+        last = ([l for l in err.split("\n") if l.strip()] or [""])[-1]
         verdict.update((t, "NO VERDICT, the scan for leaks did not end, exit status %d: %s" % (r.returncode, last[:120]))
                        for t in todo if verdict[t] == "clean")
     for block in re.split(r"\n(?=(?:Direct|Indirect) leak)", leaks):
