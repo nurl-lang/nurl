@@ -311,8 +311,9 @@ def runner(source, target):
     (With k 0, only one whose binding starts with a value has one then.)"""
     paths = [1, 0, 1] if OWN in TARGETS[target][1] or target == "mio" else [1]
     out = ["@ run_# → v { : V hh ( mk ) : ( Vec V ) pv ( mkv ) : i nh ( num hh ) : i np ( num ( vec_at [V] pv 0 ) )"]
+    made = "g_sum" if "= n + n ( ate" in TARGETS[target][1] else "g_last"
     for k in paths:
-        out.append("= g_sum 0 = g_last 0 ( want `#` ( go_# %d pv hh ) )" % k)
+        out.append("= g_sum 0 = g_last 0 ( want `#` ( go_# %d pv hh ) %s )" % (k, made))
     left = "0" if (source, target) in TAKEN else "np"
     out.append("( still `# pv` ( num ( vec_at [V] pv 0 ) ) %s ) ( still `# h` ( num hh ) nh ) }" % left)
     return " ".join(out) + "\n"
@@ -321,7 +322,7 @@ def runner(source, target):
 WANT = """@ still s what i n i was → v {
     ? != n was { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprint ` is not the value it was: ` ) ( nurl_eprint_int n ) ( nurl_eprint ` for ` ) ( nurl_eprintln_int was ) } {}
 }
-@ want s what i n → v { ( still what n ? == n g_sum g_sum g_last ) ? == n 0 { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprintln ` lost its value` ) } {} }
+@ want s what i n i made → v { ( still what n made ) ? == n 0 { ( nurl_eprint `lend_forms: ` ) ( nurl_eprint what ) ( nurl_eprintln ` lost its value` ) } {} }
 """
 FINDING = re.compile(r"(?:Address|UndefinedBehavior)Sanitizer:? ?([\w-]+)|runtime error: (.{0,70})|(lend_forms: .*)")
 AGAIN = "again"
@@ -403,10 +404,13 @@ def run_program(kind, source, targets, out):
             found.setdefault(now, m.group(1) or m.group(2) or m.group(3))
     if now != "all":
         # (No verdict for the rest but a finding: LSan reports at the end.)
-        last = [l for l in run.split("\n") if l.strip()][-1:]
+        last = ([l for l in run.split("\n") if l.strip()] or [""])[-1]
         verdict.update((t, found.get(t, AGAIN)) for t in todo)
-        if now:
-            verdict[now] = found.get(now, "stopped before its end, exit status %d: %s" % (r.returncode, " ".join(last)[:120]))
+        # (The form it stopped in: the sanitizer's fault where that ended it, as
+        # a double free does. Whatever else did, a finding on the way there does
+        # not stand for the rest of the form's checks.)
+        if now and not (now in found and re.fullmatch(r"==\d+==ABORTING", last)):
+            verdict[now] = "stopped before its end, exit status %d: %s" % (r.returncode, found.get(now) or last[:120])
         return verdict
     verdict.update((t, found.get(t, "clean")) for t in todo)
     if "all" in found:
