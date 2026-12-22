@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+spread by hash_int   : live 369, wrong answers 0
+the key itself       : live 356, wrong answers 0
+equal low bits       : live 372, wrong answers 0
+sixteen hashes       : live 92, wrong answers 0
+one hash for all     : live 14, wrong answers 0
+negative hashes      : live 383, wrong answers 0

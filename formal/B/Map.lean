@@ -18,11 +18,15 @@ Keys are compared by structural equality here: the theorems cover a map
 whose equality callback agrees with it on the keys stored (and whose hash
 is compatible with it); a coarser equality callback is outside the model.
 
-This file models the table as its `cap` slots and the code of
-`__map_probe_for`, `map_set`'s insert and `map_remove`. It proves:
+The probing is `stdlib/std/slots.nu`'s, which `stdlib/std/set.nu` uses too: a
+`Set` is this table with nothing for its values. This file models the table
+as its `cap` slots and the code of `_slots_find` and `_slots_free`,
+`map_set`'s insert and `map_remove`. It proves:
 
 * every slot the code touches is below `cap` (`idx & mask` is
   `idx % cap` for the power-of-two capacities `alloc_grow_pow2` makes);
+* a probe's order (`slotAt`: the home slot, then group after group of eight,
+  an odd step apart) names every slot (`slotAt_covers`);
 * a probe's answer is sound. `found i` names a slot holding the key, and
   an insert slot is empty or a tombstone. So `map_set` never writes over
   an occupied slot's key and value (which would leak them, or drop them
@@ -36,9 +40,16 @@ This file models the table as its `cap` slots and the code of
 * `map_remove` takes the entry out once: its slot becomes a tombstone and
   the count of entries goes down by one.
 
-The state byte's `frag` (seven bits of the hash) only spares a key
-comparison. A slot holding the key always has the key's frag, so the model
-compares keys directly. `__map_grow`'s rehash is covered too (`grow_ok`):
+The state byte's tag (seven bits of the hash) only spares a key comparison.
+A slot holding the key always has the key's tag, so the model compares keys
+directly. The code reads a group's eight state bytes as one word and takes
+from it what a walk over the eight slots in order finds: the entries before
+the group's first empty slot, or its first free one. The model is that walk.
+It finds the key and the slot to insert at together; the code asks for the
+key first (`_slots_find`) and, when it is not there, for the slot
+(`_slots_free`), which is the model's (`probe_insert_free`).
+
+`__map_grow`'s rehash is covered too (`grow_ok`):
 the new table holds exactly the old entries, each once; and a `hash_fn`
 that panics part-way leaves the map as it was (`B/Callback.lean`). `HashMap_drop`'s release loop
 is covered too (`release_ok`).
@@ -59,34 +70,124 @@ structure Tab (K V : Type) where
   cap : Nat
   s   : Nat → Slot K V
 
-/-- What `__map_probe_for` answers: the key's slot, a slot to insert at,
-    or `-1` (no slot). -/
+/-- What a probe answers: the key's slot, a slot to insert at, or no
+    slot. -/
 inductive PRes where
   | found (i : Nat)
   | insert (i : Nat)
   | none
 
-/-- `__map_probe_for`'s loop from probe `p` with `n` probes left and the
-    first free slot seen so far `ff`. The slot is `(start + p) % cap`. -/
-def probeLoop (t : Tab K V) (key : K) (start : Nat) : Nat → Nat → Option Nat → PRes
+/-- The slot of a hash's probe `p` in a table of `cap` slots: its home
+    first, then the slots of the home's group of eight, and of the group
+    `step` groups further each time. -/
+def slotAt (cap h step : Nat) : Nat → Nat
+  | 0 => h % cap
+  | p + 1 => (h / 8 + p / 8 * step) % (cap / 8) * 8 + p % 8
+
+/-- The probe's loop from probe `p` with `n` probes left and the first
+    free slot seen so far `ff`; probe `p` is at slot `sq p`. -/
+def probeLoop (t : Tab K V) (key : K) (sq : Nat → Nat) : Nat → Nat → Option Nat → PRes
   | _, 0, ff => match ff with
     | some i => .insert i
     | none => .none
   | p, n + 1, ff =>
-    match t.s ((start + p) % t.cap) with
-    | .empty => .insert (ff.getD ((start + p) % t.cap))
-    | .tomb => probeLoop t key start (p + 1) n (ff <|> some ((start + p) % t.cap))
-    | .full k _ => if k = key then .found ((start + p) % t.cap) else probeLoop t key start (p + 1) n ff
+    match t.s (sq p) with
+    | .empty => .insert (ff.getD (sq p))
+    | .tomb => probeLoop t key sq (p + 1) n (ff <|> some (sq p))
+    | .full k _ => if k = key then .found (sq p) else probeLoop t key sq (p + 1) n ff
 
-/-- The probe for `key` with hash `h`: from slot `h % cap`, `cap` probes. -/
-def probe (t : Tab K V) (key : K) (h : Nat) : PRes := probeLoop t key h 0 t.cap none
+/-- The probe for `key` with hash `h`: the home slot, then every group. -/
+def probe (t : Tab K V) (key : K) (h step : Nat) : PRes :=
+  probeLoop t key (slotAt t.cap h step) 0 (t.cap + 1) none
+
+/-! ### The probe's order: inside the table, and all of it -/
+
+/-- A capacity the table grows to: 8 doubled `k` times (`alloc_grow_pow2`
+    from 8). -/
+def Cap (cap : Nat) : Prop := ∃ k, cap = 2 ^ k * 8
+
+theorem Cap.pos {cap : Nat} (h : Cap cap) : 0 < cap := by
+  obtain ⟨k, rfl⟩ := h
+  exact Nat.mul_pos (Nat.two_pow_pos k) (by decide)
+
+/-- `alloc_grow_pow2`'s loop, `n` doublings of `c` at most: `c` doubled
+    until it holds `need`. -/
+def growPow2 (need : Nat) : Nat → Nat → Nat
+  | c, 0 => c
+  | c, n + 1 => if c < need then growPow2 need (c * 2) n else c
+
+/-- What the table grows to is a capacity of that form, whether it grows from
+    nothing (8 slots first) or from such a capacity. -/
+theorem growPow2_cap {need : Nat} : ∀ n c, Cap c → Cap (growPow2 need c n) := by
+  intro n
+  induction n with
+  | zero => intro c h; exact h
+  | succ n ih =>
+    intro c h
+    unfold growPow2
+    split
+    · obtain ⟨k, rfl⟩ := h
+      exact ih _ ⟨k + 1, by rw [Nat.pow_succ]; omega⟩
+    · exact h
+
+theorem Cap.first : Cap 8 := ⟨0, rfl⟩
+
+theorem slotAt_lt {cap : Nat} (hc : Cap cap) (h step p : Nat) : slotAt cap h step p < cap := by
+  have hp := hc.pos
+  cases p with
+  | zero => exact Nat.mod_lt _ hp
+  | succ p =>
+    obtain ⟨k, rfl⟩ := hc
+    have hg : (h / 8 + p / 8 * step) % (2 ^ k) < 2 ^ k := Nat.mod_lt _ (Nat.two_pow_pos k)
+    simp only [slotAt, Nat.mul_div_cancel _ (show 0 < 8 by decide)]
+    omega
+
+/-- `_slots_step` ends in `| 1 …`: the step between groups is odd. -/
+theorem or_one_odd (x : Nat) : (x ||| 1) % 2 = 1 := by
+  rw [Nat.or_mod_two_eq_one]; exact Or.inr rfl
+
+/-- The groups of a probe, an odd step apart, are all of them: a group found
+    modulo `2^k` is the one wanted modulo `2^(k+1)`, or the one `2^k` steps
+    further is. -/
+theorem groups_cover {step : Nat} (hs : step % 2 = 1) (g0 : Nat) :
+    ∀ k g, g < 2 ^ k → ∃ i, i < 2 ^ k ∧ (g0 + i * step) % 2 ^ k = g := by
+  intro k
+  induction k with
+  | zero => intro g hg; exact ⟨0, by decide, by simp at hg ⊢; omega⟩
+  | succ k ih =>
+    intro g hg
+    have hpos : 0 < 2 ^ k := Nat.two_pow_pos k
+    rw [Nat.pow_succ] at hg
+    obtain ⟨i, hi, hig⟩ := ih (g % 2 ^ k) (Nat.mod_lt _ hpos)
+    have hgs : g % 2 ^ k + 2 ^ k * (g / 2 ^ k % 2) = g := by
+      rw [← Nat.mod_mul, Nat.mod_eq_of_lt hg]
+    by_cases hb : (g0 + i * step) / 2 ^ k % 2 = g / 2 ^ k % 2
+    · refine ⟨i, by rw [Nat.pow_succ]; omega, ?_⟩
+      rw [Nat.pow_succ, Nat.mod_mul, hig, hb, hgs]
+    · refine ⟨i + 2 ^ k, by rw [Nat.pow_succ]; omega, ?_⟩
+      have he : g0 + (i + 2 ^ k) * step = g0 + i * step + 2 ^ k * step := by
+        rw [Nat.add_mul]; omega
+      have hf : (g0 + i * step + 2 ^ k * step) / 2 ^ k % 2 = g / 2 ^ k % 2 := by
+        rw [Nat.add_mul_div_left _ _ hpos]; omega
+      rw [he, Nat.pow_succ, Nat.mod_mul, Nat.add_mul_mod_self_left, hig, hf, hgs]
+
+/-- Every slot of the table is some probe of the order. -/
+theorem slotAt_covers {cap h step e : Nat} (hc : Cap cap) (hs : step % 2 = 1) (he : e < cap) :
+    ∃ d, d < cap + 1 ∧ slotAt cap h step d = e := by
+  obtain ⟨k, rfl⟩ := hc
+  obtain ⟨i, hi, hig⟩ := groups_cover hs (h / 8) k (e / 8) (by omega)
+  refine ⟨i * 8 + e % 8 + 1, by omega, ?_⟩
+  have h1 : (i * 8 + e % 8) / 8 = i := by omega
+  have h2 : (i * 8 + e % 8) % 8 = e % 8 := by omega
+  simp only [slotAt, Nat.mul_div_cancel _ (show 0 < 8 by decide), h1, h2, hig]
+  omega
 
 /-! ### Soundness: what a probe names is what the code then takes it for -/
 
-theorem probeLoop_sound {t : Tab K V} {key : K} {start : Nat} (hc : 0 < t.cap) :
+theorem probeLoop_sound {t : Tab K V} {key : K} {sq : Nat → Nat} (hsq : ∀ p, sq p < t.cap) :
     ∀ n p ff, (∀ i, ff = some i → i < t.cap ∧ t.s i = .tomb) →
-      (∀ i, probeLoop t key start p n ff = .found i → i < t.cap ∧ ∃ v, t.s i = .full key v) ∧
-      (∀ i, probeLoop t key start p n ff = .insert i → i < t.cap ∧ (t.s i = .empty ∨ t.s i = .tomb)) := by
+      (∀ i, probeLoop t key sq p n ff = .found i → i < t.cap ∧ ∃ v, t.s i = .full key v) ∧
+      (∀ i, probeLoop t key sq p n ff = .insert i → i < t.cap ∧ (t.s i = .empty ∨ t.s i = .tomb)) := by
   intro n
   induction n with
   | zero =>
@@ -100,8 +201,8 @@ theorem probeLoop_sound {t : Tab K V} {key : K} {start : Nat} (hc : 0 < t.cap) :
         exact ⟨(hff _ rfl).1, Or.inr (hff _ rfl).2⟩
   | succ n ih =>
     intro p ff hff
-    have hlt : (start + p) % t.cap < t.cap := Nat.mod_lt _ hc
-    cases hs : t.s ((start + p) % t.cap) with
+    have hlt : sq p < t.cap := hsq p
+    cases hs : t.s (sq p) with
     | empty =>
       refine ⟨fun i h => by simp [probeLoop, hs] at h, fun i h => ?_⟩
       simp only [probeLoop, hs, PRes.insert.injEq] at h
@@ -109,7 +210,7 @@ theorem probeLoop_sound {t : Tab K V} {key : K} {start : Nat} (hc : 0 < t.cap) :
       | none => simp at h; subst h; exact ⟨hlt, Or.inl hs⟩
       | some j => simp at h; subst h; exact ⟨(hff _ rfl).1, Or.inr (hff _ rfl).2⟩
     | tomb =>
-      have hff' : ∀ i, (ff <|> some ((start + p) % t.cap)) = some i → i < t.cap ∧ t.s i = .tomb := by
+      have hff' : ∀ i, (ff <|> some (sq p)) = some i → i < t.cap ∧ t.s i = .tomb := by
         intro i hi
         cases ff with
         | none => simp at hi; subst hi; exact ⟨hlt, hs⟩
@@ -126,31 +227,30 @@ theorem probeLoop_sound {t : Tab K V} {key : K} {start : Nat} (hc : 0 < t.cap) :
       · exact ⟨fun i h => h1 i (by simpa [probeLoop, hs, hk] using h),
                fun i h => h2 i (by simpa [probeLoop, hs, hk] using h)⟩
 
-theorem probe_found {t : Tab K V} {key : K} {h i : Nat} (hc : 0 < t.cap) (hp : probe t key h = .found i) :
-    i < t.cap ∧ ∃ v, t.s i = .full key v :=
-  (probeLoop_sound hc t.cap 0 none (fun _ e => by cases e)).1 i hp
+theorem probe_found {t : Tab K V} {key : K} {h step i : Nat} (hc : Cap t.cap)
+    (hp : probe t key h step = .found i) : i < t.cap ∧ ∃ v, t.s i = .full key v :=
+  (probeLoop_sound (slotAt_lt hc h step) (t.cap + 1) 0 none (fun _ e => by cases e)).1 i hp
 
-theorem probe_insert {t : Tab K V} {key : K} {h i : Nat} (hc : 0 < t.cap) (hp : probe t key h = .insert i) :
-    i < t.cap ∧ (t.s i = .empty ∨ t.s i = .tomb) :=
-  (probeLoop_sound hc t.cap 0 none (fun _ e => by cases e)).2 i hp
+theorem probe_insert {t : Tab K V} {key : K} {h step i : Nat} (hc : Cap t.cap)
+    (hp : probe t key h step = .insert i) : i < t.cap ∧ (t.s i = .empty ∨ t.s i = .tomb) :=
+  (probeLoop_sound (slotAt_lt hc h step) (t.cap + 1) 0 none (fun _ e => by cases e)).2 i hp
 
 /-! ### Totality: an empty slot is always reached -/
 
 /-- From probe `p`, with `n` probes left, an empty slot met at some probe
     `p + d` with `d < n` ends the loop with an answer. -/
-theorem probeLoop_total {t : Tab K V} {key : K} {start : Nat} :
-    ∀ n p ff d, d < n → t.s ((start + (p + d)) % t.cap) = .empty →
-      probeLoop t key start p n ff ≠ .none := by
+theorem probeLoop_total {t : Tab K V} {key : K} {sq : Nat → Nat} :
+    ∀ n p ff d, d < n → t.s (sq (p + d)) = .empty → probeLoop t key sq p n ff ≠ .none := by
   intro n
   induction n with
   | zero => intro _ _ _ hd; omega
   | succ n ih =>
     intro p ff d hd he
-    cases hs : t.s ((start + p) % t.cap) with
+    cases hs : t.s (sq p) with
     | empty => simp [probeLoop, hs]
     | tomb =>
       have hd0 : d ≠ 0 := by intro e; subst e; rw [Nat.add_zero, hs] at he; cases he
-      have := ih (p + 1) (ff <|> some ((start + p) % t.cap)) (d - 1) (by omega)
+      have := ih (p + 1) (ff <|> some (sq p)) (d - 1) (by omega)
         (by rw [show p + 1 + (d - 1) = p + d by omega]; exact he)
       simpa [probeLoop, hs] using this
     | full k v =>
@@ -161,21 +261,10 @@ theorem probeLoop_total {t : Tab K V} {key : K} {start : Nat} :
           (by rw [show p + 1 + (d - 1) = p + d by omega]; exact he)
         simpa [probeLoop, hs, hk] using this
 
-/-- Every slot below `cap` is some probe of the sequence from `start`. -/
-theorem probe_covers {cap start e : Nat} (hc : 0 < cap) (he : e < cap) :
-    ∃ d, d < cap ∧ (start + d) % cap = e := by
-  refine ⟨(e + (cap - start % cap)) % cap, Nat.mod_lt _ hc, ?_⟩
-  have hs : start % cap < cap := Nat.mod_lt _ hc
-  rw [Nat.add_mod_mod]
-  have hdm := Nat.div_add_mod start cap
-  have : start + (e + (cap - start % cap)) = e + cap * (start / cap + 1) := by
-    rw [Nat.mul_succ]; omega
-  rw [this, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt he]
-
-theorem probe_total {t : Tab K V} {key : K} {h e : Nat} (hc : 0 < t.cap) (he : e < t.cap)
-    (hemp : t.s e = .empty) : probe t key h ≠ .none := by
-  obtain ⟨d, hd, hde⟩ := probe_covers (start := h) hc he
-  exact probeLoop_total t.cap 0 none d hd (by rw [Nat.zero_add, hde]; exact hemp)
+theorem probe_total {t : Tab K V} {key : K} {h step e : Nat} (hc : Cap t.cap) (hs : step % 2 = 1)
+    (he : e < t.cap) (hemp : t.s e = .empty) : probe t key h step ≠ .none := by
+  obtain ⟨d, hd, hde⟩ := slotAt_covers (h := h) hc hs he
+  exact probeLoop_total (t.cap + 1) 0 none d hd (by rw [Nat.zero_add, hde]; exact hemp)
 
 /-! ### The count of slots in use, and the load factor -/
 
@@ -204,13 +293,14 @@ theorem exists_empty {t : Tab K V} (hu : t.used < t.cap) : ∃ e, e < t.cap ∧ 
     rw [List.countP_eq_length.mpr (by simpa using hall), List.length_range]
   omega
 
-/-- `map_set`'s check: after it (growing when `(len + tomb + 1)·4 ≥ cap·3`),
-    `(used + 1)·4 < cap·3`. Then the probe for any key answers. The table
-    is never full, and `-1` never reaches the insert. -/
-theorem set_probe_answers {t : Tab K V} {key : K} {h : Nat} (hc : 0 < t.cap)
-    (hload : (t.used + 1) * 4 < t.cap * 3) : probe t key h ≠ .none := by
+/-- `map_set`'s check (`_slots_room`): after it (growing when
+    `(len + tomb + 1)·4 ≥ cap·3`), `(used + 1)·4 < cap·3`. Then the probe for
+    any key answers. The table is never full, and "no slot" never reaches the
+    insert. -/
+theorem set_probe_answers {t : Tab K V} {key : K} {h step : Nat} (hc : Cap t.cap) (hs : step % 2 = 1)
+    (hload : (t.used + 1) * 4 < t.cap * 3) : probe t key h step ≠ .none := by
   obtain ⟨e, he, hemp⟩ := exists_empty (t := t) (by omega)
-  exact probe_total hc he hemp
+  exact probe_total hc hs he hemp
 
 /-- `idx & mask` with `mask = cap - 1` is `idx % cap` for the
     power-of-two capacities the map grows to (`alloc_grow_pow2`), so every
@@ -374,36 +464,89 @@ theorem entries_put_empty {t : Tab K V} {i : Nat} {e : K × V} (hi : i < t.cap) 
     (t.put i (.full e.1 e.2)).entries.Perm (e :: t.entries) :=
   entriesUpTo_put_empty hs t.cap hi
 
-/-- The rehash's search: the first empty slot from `start`, `n` probes. -/
-def findEmpty (t : Tab K V) (start : Nat) : Nat → Nat → Option Nat
+/-- `_slots_free`: the first slot of a probe's order that holds no key, empty
+    or a tombstone, `n` probes from probe `p`. -/
+def findFree (t : Tab K V) (sq : Nat → Nat) : Nat → Nat → Option Nat
   | _, 0 => none
   | p, n + 1 =>
-    match t.s ((start + p) % t.cap) with
-    | .empty => some ((start + p) % t.cap)
-    | _ => findEmpty t start (p + 1) n
+    match t.s (sq p) with
+    | .full _ _ => findFree t sq (p + 1) n
+    | _ => some (sq p)
+
+theorem probeLoop_insert_free {t : Tab K V} {key : K} {sq : Nat → Nat} :
+    ∀ n p ff i, probeLoop t key sq p n ff = .insert i → (ff <|> findFree t sq p n) = some i := by
+  intro n
+  induction n with
+  | zero =>
+    intro p ff i h
+    cases ff with
+    | none => simp [probeLoop] at h
+    | some j => simpa [probeLoop] using h
+  | succ n ih =>
+    intro p ff i h
+    cases hs : t.s (sq p) with
+    | empty => cases ff <;> simpa [probeLoop, findFree, hs] using h
+    | tomb =>
+      have := ih (p + 1) _ i (by simpa only [probeLoop, hs] using h)
+      cases ff <;> simpa [findFree, hs] using this
+    | full k v =>
+      by_cases hk : k = key
+      · simp [probeLoop, hs, hk] at h
+      · have := ih (p + 1) ff i (by simpa [probeLoop, hs, hk] using h)
+        simpa [findFree, hs] using this
+
+/-- Where a probe that does not find the key says to insert is the slot
+    `_slots_free` finds: the code's two walks are the model's one. -/
+theorem probe_insert_free {t : Tab K V} {key : K} {h step i : Nat} (hp : probe t key h step = .insert i) :
+    findFree t (slotAt t.cap h step) 0 (t.cap + 1) = some i := by
+  simpa using probeLoop_insert_free _ _ none i hp
+
+/-- The rehash's search: the first empty slot of a probe's order, `n` probes
+    from probe `p`. It is `_slots_free`'s in a table without tombstones
+    (`findFree_eq_findEmpty`), and the new table has none: its slots start
+    empty and only entries go in. -/
+def findEmpty (t : Tab K V) (sq : Nat → Nat) : Nat → Nat → Option Nat
+  | _, 0 => none
+  | p, n + 1 =>
+    match t.s (sq p) with
+    | .empty => some (sq p)
+    | _ => findEmpty t sq (p + 1) n
 
 omit [DecidableEq K] in
-theorem findEmpty_sound {t : Tab K V} {start : Nat} (hc : 0 < t.cap) :
-    ∀ n p i, findEmpty t start p n = some i → i < t.cap ∧ t.s i = .empty := by
+theorem findFree_eq_findEmpty {t : Tab K V} {sq : Nat → Nat} (ht : ∀ i, t.s i ≠ .tomb) :
+    ∀ n p, findFree t sq p n = findEmpty t sq p n := by
+  intro n
+  induction n with
+  | zero => intro _; rfl
+  | succ n ih =>
+    intro p
+    cases hs : t.s (sq p) with
+    | empty => simp [findFree, findEmpty, hs]
+    | tomb => exact absurd hs (ht _)
+    | full _ _ => simpa [findFree, findEmpty, hs] using ih (p + 1)
+
+omit [DecidableEq K] in
+theorem findEmpty_sound {t : Tab K V} {sq : Nat → Nat} (hsq : ∀ p, sq p < t.cap) :
+    ∀ n p i, findEmpty t sq p n = some i → i < t.cap ∧ t.s i = .empty := by
   intro n
   induction n with
   | zero => intro _ _ h; cases h
   | succ n ih =>
     intro p i h
-    cases hs : t.s ((start + p) % t.cap) with
-    | empty => simp [findEmpty, hs] at h; subst h; exact ⟨Nat.mod_lt _ hc, hs⟩
+    cases hs : t.s (sq p) with
+    | empty => simp [findEmpty, hs] at h; subst h; exact ⟨hsq p, hs⟩
     | tomb => exact ih (p + 1) i (by simpa [findEmpty, hs] using h)
     | full _ _ => exact ih (p + 1) i (by simpa [findEmpty, hs] using h)
 
 omit [DecidableEq K] in
-theorem findEmpty_total {t : Tab K V} {start : Nat} :
-    ∀ n p d, d < n → t.s ((start + (p + d)) % t.cap) = .empty → findEmpty t start p n ≠ none := by
+theorem findEmpty_total {t : Tab K V} {sq : Nat → Nat} :
+    ∀ n p d, d < n → t.s (sq (p + d)) = .empty → findEmpty t sq p n ≠ none := by
   intro n
   induction n with
   | zero => intro _ _ hd; omega
   | succ n ih =>
     intro p d hd he
-    cases hs : t.s ((start + p) % t.cap) with
+    cases hs : t.s (sq p) with
     | empty => simp [findEmpty, hs]
     | tomb =>
       have hd0 : d ≠ 0 := by intro e; subst e; rw [Nat.add_zero, hs] at he; cases he
@@ -414,16 +557,17 @@ theorem findEmpty_total {t : Tab K V} {start : Nat} :
       have := ih (p + 1) (d - 1) (by omega) (by rw [show p + 1 + (d - 1) = p + d by omega]; exact he)
       simpa [findEmpty, hs] using this
 
-/-- Move one entry into the new table: its first empty slot from its hash. -/
-def moveIn (hash : K → Nat) (t : Tab K V) (e : K × V) : Option (Tab K V) :=
-  (findEmpty t (hash e.1) 0 t.cap).map fun i => t.put i (.full e.1 e.2)
+/-- Move one entry into the new table: the first empty slot of its key's
+    probe. `step` gives a hash its step between groups. -/
+def moveIn (step : Nat → Nat) (hash : K → Nat) (t : Tab K V) (e : K × V) : Option (Tab K V) :=
+  (findEmpty t (slotAt t.cap (hash e.1) (step (hash e.1))) 0 (t.cap + 1)).map fun i => t.put i (.full e.1 e.2)
 
 /-- The rehash loop over the old entries in slot order. -/
-def moveAll (hash : K → Nat) : Tab K V → List (K × V) → Option (Tab K V)
+def moveAll (step : Nat → Nat) (hash : K → Nat) : Tab K V → List (K × V) → Option (Tab K V)
   | t, [] => some t
-  | t, e :: es => match moveIn hash t e with
+  | t, e :: es => match moveIn step hash t e with
     | none => none
-    | some t1 => moveAll hash t1 es
+    | some t1 => moveAll step hash t1 es
 
 omit [DecidableEq K] in
 /-- A table with no tombstones (the fresh one and every one the rehash
@@ -453,10 +597,10 @@ omit [DecidableEq K] in
 /-- The rehash into a table with no tombstones, with room for every entry
     (`entries + es < cap`): it succeeds, and its entries are the old ones
     and `es`, each once. -/
-theorem moveAll_ok (hash : K → Nat) :
-    ∀ (es : List (K × V)) (t : Tab K V), 0 < t.cap → (∀ i, i < t.cap → t.s i ≠ .tomb) →
+theorem moveAll_ok {step : Nat → Nat} (hstep : ∀ h, step h % 2 = 1) (hash : K → Nat) :
+    ∀ (es : List (K × V)) (t : Tab K V), Cap t.cap → (∀ i, i < t.cap → t.s i ≠ .tomb) →
       t.entries.length + es.length < t.cap + 1 → t.entries.length + es.length ≤ t.cap →
-      ∃ t', moveAll hash t es = some t' ∧ t'.cap = t.cap ∧ t'.entries.Perm (es.reverse ++ t.entries) ∧
+      ∃ t', moveAll step hash t es = some t' ∧ t'.cap = t.cap ∧ t'.entries.Perm (es.reverse ++ t.entries) ∧
         (∀ i, i < t'.cap → t'.s i ≠ .tomb) := by
   intro es
   induction es with
@@ -467,10 +611,11 @@ theorem moveAll_ok (hash : K → Nat) :
     have hu : t.used < t.cap := by
       rw [used_eq_len_of_no_tomb hnt, len_eq_entries_length]; simp at hroom; omega
     obtain ⟨x, hx, hxe⟩ := exists_empty hu
-    obtain ⟨d, hd, hde⟩ := probe_covers (start := hash e.1) hc hx
-    have hf := findEmpty_total (t := t) (start := hash e.1) t.cap 0 d hd (by rw [Nat.zero_add, hde]; exact hxe)
+    obtain ⟨d, hd, hde⟩ := slotAt_covers (h := hash e.1) hc (hstep (hash e.1)) hx
+    have hf := findEmpty_total (t := t) (sq := slotAt t.cap (hash e.1) (step (hash e.1))) (t.cap + 1) 0 d hd
+      (by rw [Nat.zero_add, hde]; exact hxe)
     obtain ⟨i, hi⟩ := Option.ne_none_iff_exists'.mp hf
-    obtain ⟨hil, hie⟩ := findEmpty_sound hc t.cap 0 i hi
+    obtain ⟨hil, hie⟩ := findEmpty_sound (slotAt_lt hc (hash e.1) (step (hash e.1))) (t.cap + 1) 0 i hi
     let t1 := t.put i (.full e.1 e.2)
     have hp := entries_put_empty (e := e) hil hie
     have hnt1 : ∀ j, j < t1.cap → t1.s j ≠ .tomb := by
@@ -502,16 +647,16 @@ theorem fresh_entries (n : Nat) : (Tab.fresh n : Tab K V).entries = [] := by
   | succ m ih => simp only [entriesUpTo, ih]; rfl
 
 omit [DecidableEq K] in
-/-- `__map_grow` into `new_cap` slots, more than the old table has
-    entries: when every `hash_fn` call returns, the new table holds exactly
+/-- `__map_grow` into `new_cap` slots, a capacity `alloc_grow_pow2` makes
+    (`growPow2_cap`) and more than the old table has entries: when every `hash_fn` call returns, the new table holds exactly
     the old entries, each once, with no tombstones. A `hash_fn` that panics
     at any call leaves the map as it was: the new buffers are installed
     only once every entry is in (B11, `B.CB.grow_safe`, AGORA-1063). -/
-theorem grow_ok (hash : K → Nat) (t : Tab K V) {n : Nat} (hroom : t.entries.length < n) :
-    ∃ t', moveAll hash (Tab.fresh n) t.entries = some t' ∧ t'.cap = n ∧ t'.entries.Perm t.entries ∧
+theorem grow_ok {step : Nat → Nat} (hstep : ∀ h, step h % 2 = 1) (hash : K → Nat) (t : Tab K V) {n : Nat}
+    (hn : Cap n) (hroom : t.entries.length < n) :
+    ∃ t', moveAll step hash (Tab.fresh n) t.entries = some t' ∧ t'.cap = n ∧ t'.entries.Perm t.entries ∧
       ∀ i, i < t'.cap → t'.s i ≠ .tomb := by
-  have hc : 0 < n := by omega
-  obtain ⟨t', he, hcap, hperm, hnt⟩ := moveAll_ok hash t.entries (Tab.fresh n) hc
+  obtain ⟨t', he, hcap, hperm, hnt⟩ := moveAll_ok hstep hash t.entries (Tab.fresh n) hn
     (fun _ _ h => by cases h) (by rw [fresh_entries]; simp; show _ < n + 1; omega)
     (by rw [fresh_entries]; simp; show _ ≤ n; omega)
   refine ⟨t', he, hcap, ?_, hnt⟩
