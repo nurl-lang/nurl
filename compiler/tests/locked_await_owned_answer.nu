@@ -21,8 +21,18 @@ $ `stdlib/std/thread.nu`
     ^ @ Job { name xs }
 }
 
-@ take ( Locked Desk ) d → Job {
-    ^ ( locked_await [Desk Job] d \ inout Desk k → ?Job { ^ ( vec_pop [Job] . k jobs ) } )
+// Job `n`, which is put on the desk only once `asked` says a run of this wait
+// found the desk without it: the answer is a later run's, every time.
+@ take ( Locked Desk ) d ( Locked i ) asked i n → Job {
+    ^ ( locked_await [Desk Job] d \ inout Desk k → ?Job {
+        ?? ( vec_pop [Job] . k jobs ) {
+            T j → { ^ @ ?Job { T j } }
+            F → {
+                ( locked_set [i] asked n )
+                ^ @ ?Job { F }
+            }
+        }
+    } )
 }
 
 // What a freed answer's memory would be given out for.
@@ -51,10 +61,13 @@ $ `stdlib/std/thread.nu`
     // answered by a later run: jobs another thread puts there
     : ( Locked Desk ) d ( locked_new [Desk] @ Desk { ( vec_new [Job] ) 0 } )
     : ( Locked Desk ) theirs ( Locked_share [Desk] d )
+    : ( Locked i ) asked ( locked_new [i] 0 )
+    : ( Locked i ) heard ( Locked_share [i] asked )
     : !Thread ThreadErr r ( thread_spawn_owned \ → v {
         : ~ i n 1
         ~ <= n 200 {
             : i k n
+            : i _a ( locked_await [i i] heard \ inout i a → ?i { ^ ? >= a k @ ?i { T a } @ ?i { F } } )
             ( locked_update [Desk] theirs \ inout Desk q → v { ( vec_push [Job] . q jobs ( job k ) ) } )
             = n + n 1
         }
@@ -63,7 +76,7 @@ $ `stdlib/std/thread.nu`
     : ~ i chars 0
     : ~ i got 0
     ~ < got 200 {
-        : Job j ( take d )
+        : Job j ( take d asked + got 1 )
         = sum + sum + + ( vec_at [i] . j xs 0 ) ( vec_at [i] . j xs 1 ) ( churn )
         = chars + chars ( string_len . j name )
         = got + got 1
