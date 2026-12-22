@@ -4275,6 +4275,13 @@ def thruOK (fn : Fn) : Prop :=
   (∀ o ∈ fn.outHolds, o.2.1 ∉ fn.thru) ∧
   ∀ jk ∈ fn.lends ++ fn.rholds, jk.1 ∉ fn.thru
 
+/-- AGORA-1316 (stage 4a): a root a `thru` argument hands over: an owner
+    (or an `inout` binding) that may undergo `.drop` and holds nothing, or,
+    where a `thru` callee is typed, a `thru` region (of an owning type): a
+    `thru` parameter passed on, which the lift places at its caller's root. -/
+def ThruRootDo (Ea : Entry) : Prop :=
+  (canDo Ea.mode .drop ∧ Ea.held = []) ∨ (Ea.mode = .region ∧ Ea.ty ≠ .int)
+
 /-- AGORA-1316 (stage 4a): the binding whose tree a `thru` argument hands
     the callee: the argument itself, or, for a borrow of the whole of a
     binding (`⟨r, .self⟩` its only dependency in memory), that binding. -/
@@ -4325,7 +4332,7 @@ theorem argRootOf_cases (Γ : Ctx) (a : Var) :
     A borrowed argument is of its root's type; the slot the callee gets
     holds it, an `href` to the root's node (`lendSlot`). -/
 def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
-  ∀ p ∈ fn.thruOn, ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
+  ∀ p ∈ fn.thruOn, ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ ThruLive Ea ∧ ThruRootDo Ea ∧
     argRootOf Γ (args.getD p 0) ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (argRootOf Γ (args.getD p 0)) ∧
     -- (no live binding is hit by a `.drop` of it: what depends on it by
     -- name, or on its handle alone, stays; no other argument depends on it)

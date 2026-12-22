@@ -889,6 +889,16 @@ theorem argRootOf_cleanC {Γ : Ctx} {a : Var}
     have hae : argE Γ a = Eb := by unfold argE; rw [hEb]; rfl
     rw [argE_clean, hae]; exact clean_id (Or.inl hnt) hlb
 
+/-- Cleaning an entry only drops dependencies: it is hit by no more. -/
+theorem hits_clean_le {e : Eff} {hv : Bool} {r : Var} {E : Entry} (h : hits e hv r E = false) :
+    hits e hv r E.clean = false := by
+  unfold hits at h ⊢
+  simp only [Bool.and_eq_false_iff, List.any_eq_false, Bool.and_eq_true, beq_iff_eq, not_and] at h ⊢
+  rw [clean_ty, clean_mode]
+  rcases h with h | h
+  · exact Or.inl h
+  · exact Or.inr fun d hd hr hk => h d (Entry.clean_vdeps_sub hd) hr hk
+
 theorem ThruArgsOK.clean {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
     (h : ThruArgsOK Γ F fn args) : ThruArgsOK (cleanC Γ) F fn args := by
   intro p hp
@@ -902,18 +912,21 @@ theorem ThruArgsOK.clean {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
     | none => exact ⟨List.Subset.refl _, List.Subset.refl _⟩
     | some E => exact ⟨clean_path_sub E, clean_held_sub E⟩
   rw [hra]
-  refine ⟨Ea.clean, cleanC_of hEa, by rw [clean_live]; exact hl, by rw [clean_mode]; exact hcan, hF,
+  refine ⟨Ea.clean, cleanC_of hEa, by unfold ThruLive; rw [clean_live, clean_mode]; exact hl, ?_, hF,
     by rw [Entry.clean_dbind]; exact hdb, hds.clean, fun v E hv hlv => ?_, fun j hj hjp Eb hEb hr => ?_, hne,
     fun i hi => ?_, fun d hd => ?_, fun hr => hsh (List.map_subset _ hce.2 hr),
     fun d hd hdr => hsp d (hce.1 hd) hdr, ?_⟩
+  · rcases hcan with ⟨hc, hh⟩ | ⟨hm, ht⟩
+    · exact Or.inl ⟨by rw [clean_mode]; exact hc, clean_held_nil hh⟩
+    · exact Or.inr ⟨by rw [clean_mode]; exact hm, by rw [clean_ty]; exact ht⟩
   · obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
     rw [clean_live] at hlv
     rw [CallH.hits_clean hlv]; exact hno v E0 h0 hlv
   · obtain ⟨E0, h0, rfl⟩ := cleanC_some hEb
     exact hargs j hj hjp E0 h0 (List.map_subset _ (fun _ hd => Entry.clean_vdeps_sub hd) hr)
   · obtain ⟨h1, h2⟩ := hsurv i hi
-    exact ⟨fun hs => by rw [CallH.hits_clean hl]; exact h1 hs, fun b hb => by rw [CallH.hits_clean hl]; exact h2 b hb⟩
-  · rw [CallH.hits_clean hl]; exact hmut d (mutNames_clean Γ args hd)
+    exact ⟨fun hs => hits_clean_le (h1 hs), fun b hb => hits_clean_le (h2 b hb)⟩
+  · exact hits_clean_le (hmut d (mutNames_clean Γ args hd))
   · rcases hshape with he | ⟨Eb, hEb, hlb, htb, hmh, hnt⟩
     · exact Or.inl he
     · refine Or.inr ⟨Eb.clean, cleanC_of hEb, by rw [clean_live]; exact hlb, ?_, ?_, ?_⟩

@@ -179,7 +179,7 @@ theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
   rw [hr0]
   have hno : ∀ w E, K w = some E → E = Ev := fun w E hw => by
     simp only [K] at hw; split at hw <;> cases hw; rfl
-  refine ⟨Ev, rfl, rfl, Or.inl rfl, by simp, rfl, DtorSafe.of_none (fun w E hw => by rw [hno w E hw]; rfl) _ _ _,
+  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl⟩, by simp, rfl, DtorSafe.of_none (fun w E hw => by rw [hno w E hw]; rfl) _ _ _,
     fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
     by simp [argE_v, Ev, roots], fun d hd => by simp [argE_v, Ev] at hd, Or.inl rfl⟩
   · rw [hno w E hw]; simp [hits, Ev, Entry.vdeps, Mode.ownSlot]
@@ -234,7 +234,7 @@ theorem thruArgs_ok2 : ThruArgsOK K2 [] add [1] := by
     · split at hw
       · cases hw; exact Or.inr rfl
       · cases hw
-  refine ⟨Ev, rfl, rfl, Or.inl rfl, by simp, rfl,
+  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl⟩, by simp, rfl,
     DtorSafe.of_none (fun w E hw => by rcases hcases w E hw with rfl | rfl <;> rfl) _ _ _,
     fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
     by simp [argE_b, Eb, roots], fun d hd hdr => ?_, Or.inr ⟨Eb, rfl, rfl, rfl, by simp [Eb, memDeps], by simp [Eb, vi]⟩⟩

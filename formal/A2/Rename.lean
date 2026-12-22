@@ -7113,6 +7113,14 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
   have hthruA : ThruArgsOK (S.canon Γa) S.Fc fn (args.map S.ρ) := by
     intro p hp
     obtain ⟨Ea, hEa, hl, hcan, _, hdb, hdsa, hno, hargsT, hne, hsurv, hmut, hshape⟩ := hton.2 p hp
+    have hton0 : fn.thruOn ≠ [] := fun he => by rw [he] at hp; cases hp
+    obtain ⟨hR0', hT0'⟩ := hR (ThruFn.here hf (hton.1 hton0).2.2.2)
+    -- (a root that is a `thru` region is none here: this lift changes no root
+    -- through one, `T = []`, so its regions are ordinary ones)
+    rcases hcan with ⟨hcan, hheld⟩ | ⟨hreg, hnint⟩
+    rotate_right
+    · exact absurd (hab.region_int hEa hreg hT0') hnint
+    have hl : Ea.live = true := hl.live (hcanR hcan)
     have hpl : p < args.length := by
       obtain ⟨t, ht⟩ := Fn.mem_thruOn hp
       exact hlen ▸ (List.getElem?_eq_some_iff.mp ht).1
@@ -7145,14 +7153,30 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
         rw [hce, subE_mode, liftE_mode _ (show Eb.mode ≠ .rootb by rw [hmb]; simp), hmb]; rfl
     rw [hrr]
     generalize hr : argRootOf Γa a = r at hEa hdsa hno hargsT hne hshape hrr
+    -- (the root's type, the parameter's, holds no view)
+    have hvf : Ea.ty.holdsView = false := by
+      obtain ⟨t, ht⟩ := Fn.mem_thruOn hp
+      obtain ⟨t', ht', _, hhv, _⟩ := (hton.1 hton0).1.1 p (List.mem_filter.mp hp).1
+      rw [ht] at ht'; cases ht'
+      obtain ⟨Ex, hEx, _, hok, _⟩ := hargs p (hlen ▸ hpl)
+      rw [ha] at hEx
+      have hpe : fn.params[p]'(hlen ▸ hpl) = (.inp, t) := by
+        rw [List.getElem?_eq_getElem (hlen ▸ hpl)] at ht; exact Option.some.inj ht
+      rw [hpe] at hok
+      rcases hshape.2.2 with he | ⟨Eb, hEb, _, htb, _⟩
+      · rw [← he, hEa] at hEx; cases hEx; rw [hok]; exact hhv
+      · rw [hEb] at hEx; cases hEx; rw [← htb, hok]; exact hhv
     have hrp : S.isPi r = false := hab.notPi hEa (hcanR hcan)
     have harg : S.isReg r = false := hnreg _ _ hEa (hcanR hcan)
     have hal0 : Allowed S .drop false r := allowed_canDo_false hab hEa hcan
-    refine ⟨_, canon_some h hEa hrp, by rw [subE_live, liftE_live]; exact hl, ?_, h.Fcout _,
+    refine ⟨_, canon_some h hEa hrp, Or.inl (by rw [subE_live, liftE_live]; exact hl), Or.inl ⟨?_, ?_⟩, h.Fcout _,
       by rw [subE_dbind, liftE_dbind h, if_neg (hcanB hcan)]; exact hdb, DtorSafe.canon h hal0 hdsa,
       fun y E' hy hl' => ?_, fun j hj hjp Eb hEb hr' => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_, ?_⟩
     · rw [subE_mode, liftE_mode _ (hcanB hcan)]
       rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> exact Or.inl rfl
+    · -- (it holds nothing: of a type holding no view, the lift adds nothing)
+      have hos : Ea.mode.ownSlot = true := hcan.ownSlot
+      simp [liftE, if_neg (hcanB hcan), hheld, rds, ownHeld, hos, hvf]
     · -- no live binding is hit by a `.drop` of it
       rcases canon_cases_sub h Γa y with ⟨v, rfl, hpv, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨_, hc⟩
       · rw [hc] at hy

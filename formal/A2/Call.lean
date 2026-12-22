@@ -543,6 +543,8 @@ structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args :
   /-- AGORA-1316: the callee's `thru` parameters and the owners handed to
       them (`CallT`'s last premise). -/
   thruCall : ThruCallOK P Γ F fn args
+  /-- The store binds no region (`MInv.noRegion`): a call as it runs. -/
+  noRegion : ∀ v E, Γ v = some E → E.mode ≠ .region
 
 /-- AGORA-1077: the call's after-context holds nothing in memory rooted at
     its own binding. -/
@@ -1692,7 +1694,37 @@ theorem post_ne_x (h : CallH P Γ F x fn args base kv) {y : Var} {E : Entry} (hy
 
 /-- What a call of a function with `thru` parameters will ask of their
     arguments (`ThruArgsOK`), here of none. -/
-theorem thruArgs (h : CallH P Γ F x fn args base kv) : ThruArgsOK Γ F fn args := h.thruCall.2
+theorem thruArgsOK (h : CallH P Γ F x fn args base kv) : ThruArgsOK Γ F fn args := h.thruCall.2
+
+/-- ... where the call runs, each root a live owner that may undergo
+    `.drop` and holds nothing (no region is bound). -/
+theorem thruArgs (h : CallH P Γ F x fn args base kv) (p : Nat) (hp : p ∈ fn.thruOn) :
+    ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
+      argRootOf Γ (args.getD p 0) ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (argRootOf Γ (args.getD p 0)) ∧
+      (∀ v E, Γ v = some E → E.live = true → hits .drop false (argRootOf Γ (args.getD p 0)) E = false) ∧
+      (∀ j < args.length, j ≠ p → ∀ Eb, Γ (args.getD j 0) = some Eb →
+        argRootOf Γ (args.getD p 0) ∉ roots Eb.vdeps) ∧
+      (∀ j < args.length, j ≠ p → args.getD j 0 ≠ argRootOf Γ (args.getD p 0) ∧
+        args.getD j 0 ≠ args.getD p 0) ∧
+      (∀ i (hi : i < fn.params.length),
+        (fn.params[i].1 = .sink → hits .replace false (args.getD i 0) Ea = false) ∧
+        ∀ b, fn.params[i].1 = .inout b → hits b fn.params[i].2.elem.holdsView (args.getD i 0) Ea = false) ∧
+      (∀ d ∈ mutNames Γ args, hits d.kind.bound false d.root Ea = false) ∧
+      argRootOf Γ (args.getD p 0) ∉ roots (argE Γ (args.getD p 0)).held ∧
+      (∀ d ∈ (argE Γ (args.getD p 0)).path, d.root = argRootOf Γ (args.getD p 0) → d.kind = .self) ∧
+      (argRootOf Γ (args.getD p 0) = args.getD p 0 ∨
+        ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧ Eb.ty = Ea.ty ∧ memDeps Eb.held = [] ∧
+          Eb.ty ≠ .int) := by
+  obtain ⟨Ea, hEa, hl, hc, hrest⟩ := h.thruCall.2 p hp
+  have hnr := h.noRegion _ _ hEa
+  exact ⟨Ea, hEa, hl.live hnr, (hc.resolve_right fun ⟨hm, _⟩ => hnr hm).1, hrest⟩
+
+/-- ... and holds nothing. -/
+theorem thruRoot_held (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.thruOn) :
+    ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.held = [] := by
+  obtain ⟨Ea, hEa, _, hc, _⟩ := h.thruCall.2 p hp
+  have hnr := h.noRegion _ _ hEa
+  exact ⟨Ea, hEa, (hc.resolve_right fun ⟨hm, _⟩ => hnr hm).2⟩
 
 /-- A borrowed parameter's view of its argument, at a parameter that is no
     `thru` one ... -/
