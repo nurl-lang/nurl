@@ -478,9 +478,28 @@ When the routed experts do not fit the device beside everything else,
 nurllama does not refuse the model: it keeps as many of them on the device
 as fit — the **expert cache**, least recently used out first — and loads
 the ones a layer's router picks from the file when they are not there
-(`src/experts.nu`). The file is mapped, so the host's page cache sits in
-between: RAM holds the experts it has room for, the disk the rest. The
-attention, the shared experts and every other weight stay resident.
+(`src/experts.nu`). The attention, the shared experts and every other
+weight stay resident.
+
+On CUDA a **second level in RAM** sits between the device and the file:
+page-locked memory the device copies to and from beside its kernels. An
+expert the device gives up is kept there, so its next use costs a copy over
+the bus and not a read of the disk — where RAM has room for the experts the
+device does not hold, the disk is read once an expert. (The page cache
+alone keeps the opposite: what was read last, which is what the device
+holds.) It takes what it can use of the memory the machine has available,
+leaves an eighth of the machine's (at least 2 GiB) to everything else,
+looks again at every prompt and gives memory back when other programs need
+it. `NURLLAMA_EXPERT_RAM` bounds it in MiB; 0 turns it off. On the CPU
+backend, and for EXL3 experts, the page cache is the second level.
+
+The file is read through its mapping when RAM could hold all the routed
+experts, and past the page cache when it could not (GGUF q8_0 on CUDA): a
+page kept would only push out another, and the disk writes straight into the
+memory the device copies from. The buffers for it are given back when the
+machine runs short of memory, after the second level's, and the file is then
+read through its mapping. `NURLLAMA_EXPERT_DIRECT=1` or `0` decides it
+instead; with `1` the buffers stay whatever the memory.
 
 A slot holds an expert exactly as the all-resident stack holds it, and
 the same kernels run over the slots — only the expert table changes,
@@ -509,14 +528,17 @@ the graphs the host only reads how many of the step's experts are missing
 layer's expert matvecs run. And a prompt longer than a prefill chunk goes
 **layer-major**: every chunk through a layer before the next layer, the
 chunks' residuals kept on the device in between, so each layer's experts
-load once for the whole prompt rather than once a chunk (a layer that has
-run gives up its least-used experts first and keeps its share for the
-decode after); the result is the chunk-by-chunk prefill's, byte for byte,
-which `NURLLAMA_LAYER_MAJOR=0` runs instead. Loads go in batches through
-pinned staging, their file ranges asked for before the copies read them.
+load once for the whole prompt rather than once a chunk (experts with a
+copy in RAM make way first, then a layer that has run gives up its
+least-used ones and keeps its share for the decode after); the result is the
+chunk-by-chunk prefill's, byte for byte, which `NURLLAMA_LAYER_MAJOR=0` runs
+instead. Where the file is read past the page cache, a layer's missing
+experts go through a queue: the next batches are read while one is on its way
+to the device.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
-experts on the device — prefills a 2048-token prompt at ~1600 tok/s and
-decodes at ~65 tok/s once warm.
+experts on the device — answers 2000- and 16 000-token prompts it has not
+seen at 60–70 tok/s over HTTP once warm; `nurllama bench`, whose tokens
+repeat, reads 2190 tok/s of prefill at 2048 tokens and 90 of decode.
 
 The cache takes what is free once the rest is up (less a margin) — the
 context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s
@@ -537,9 +559,11 @@ the context gives, down to 4096, and below that the load is refused. `nurllama s
 size set by hand keeps it: the context is then what is left beside it.
 `NURLLAMA_EXPERT_CACHE` (MiB) or `NURLLAMA_EXPERT_SLOTS` (experts) sets it,
 and `NURLLAMA_VERBOSE=1` / `NURLLAMA_PROF=1` report it — slots, loads,
-hits, and the bytes and time read. `tests/expert_stream_test.sh` holds every
-form to its all-resident run at 8, 3 and 1 slots, on CUDA and on the CPU
-backend, and the EXL3 experts to transformers.
+hits, the loads that came from RAM and the experts copied back there, and
+the bytes and time read; the server's log says so for each request.
+`tests/expert_stream_test.sh` holds every form to its all-resident run at 8,
+3 and 1 slots, with the level in RAM and without, read either way, on CUDA
+and on the CPU backend, and the EXL3 experts to transformers.
 
 ### Several GPUs: one model across devices
 
@@ -670,6 +694,8 @@ model's pages.
 | `NURLLAMA_VERBOSE=1` | report device memory at load (and the expert cache) |
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
+| `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
+| `NURLLAMA_EXPERT_DIRECT=0\|1` | read the experts' file through the page cache, or past it (by default: past it when RAM cannot hold them) |
 | `NURLLAMA_DEVICE_MIB=N` | size the context and the expert cache as if the device had N MiB (tests) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
 | `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |

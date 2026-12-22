@@ -202,6 +202,29 @@ for MX in "$M" "$Q"; do
     done
 done
 
+# The file read past the page cache, a layer's misses through the queue: the
+# same logits and text, whatever the RAM level holds, and the counters say it
+# was done.
+NEXP=16  # (the tiny checkpoint's, a layer)
+for BE in default cpu; do
+    if [ $BE = default ]; then unset NURL_GPU; else export NURL_GPU=$BE; fi
+    "$NL" logits "$Q" "$BIG" > "$WORK/whole.logits"
+    WT=$("$NL" run "$Q" "$BIG" -n 16 --temp 0 --draft 0 2>/dev/null)
+    for S in $((2 * NEXP)) $((2 * NEXP + 1)) $((3 * NEXP)); do
+        for R in 0 1 64; do
+            NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_DIRECT=1 NURLLAMA_EXPERT_RAM=$R NURLLAMA_EXPERT_SLOTS=$S "$NL" logits "$Q" "$BIG" > "$WORK/slots.logits" 2>"$WORK/slots.err"
+            ST=$(NURLLAMA_EXPERT_DIRECT=1 NURLLAMA_EXPERT_RAM=$R NURLLAMA_EXPERT_SLOTS=$S "$NL" run "$Q" "$BIG" -n 16 --temp 0 --draft 0 2>/dev/null)
+            QD=$(sed -n 's/.*\[experts\].* queued=\([0-9]*\).*/\1/p' "$WORK/slots.err" | tail -1)
+            if ! grep -q "routed experts: $S of " "$WORK/slots.err"; then bad "direct reads, $BE, $S slots, $R MiB: the expert cache did not run"
+            elif [ "${QD:-0}" -lt 1 ]; then bad "direct reads, $BE, $S slots, $R MiB: nothing was queued"; tail -2 "$WORK/slots.err"
+            elif ! cmp -s "$WORK/whole.logits" "$WORK/slots.logits"; then bad "direct reads, $BE, $S slots, $R MiB: logits differ from the all-resident run"
+            elif [ -z "$WT" ] || [ "$ST" != "$WT" ]; then bad "direct reads, $BE, $S slots, $R MiB: greedy text differs"
+            else ok "direct reads, $BE, $S slots, $R MiB of RAM: the all-resident run's logits and text ($QD queued)"; fi
+        done
+    done
+done
+unset NURL_GPU
+
 echo "[6/8] more experts than 256 (Qwen3.5-397B-A17B has 512)"
 # (the router once held 256 scores a position: past them its picks were
 # wrong — a checked kernel stores nothing out of range, and reads clamp)
