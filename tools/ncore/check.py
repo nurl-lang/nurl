@@ -6861,6 +6861,12 @@ class FnCheck:
             return self.foreach(st, s, vid, sop, body, ln)
         if k == "defer":
             _, body, ln = s
+            # (a `;` is armed once: met again in a later round of a loop, it
+            # is armed already, and the block runs once, at the function's
+            # exit - MEMORY.md §7.1, nurlc's CO_DEFER. Armed anew each round,
+            # it kept a loop's head from ever settling.)
+            if any(self.defer_bodies[d] is body for d in st.defers):
+                return st
             self.defer_bodies.append(body)
             st.defers = st.defers + (len(self.defer_bodies) - 1,)
             self.defer_before[len(self.defer_bodies) - 1] = frozenset(st.vals)
