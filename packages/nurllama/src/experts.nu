@@ -296,6 +296,9 @@ $ `kernels.nu`
     : b _a ( vec_set [i] . . c ram at key XC_LEAVING )
     ( vec_push [i] . . c ram wbk key )
     ( vec_push [i] . . c ram wbp p )
+    // (counted here: for the request that asks for it, not the one that
+    // comes to wait for it)
+    = . . c ram outs + . . c ram outs 1
 }
 
 // The copies under way have ended: `ok`, and each is where it was going —
@@ -306,20 +309,12 @@ $ `kernels.nu`
         : i k ( vec_at [i] . . c ram wbk j )
         : i p ( vec_at [i] . . c ram wbp j )
         : b _a ( vec_set [i] . . c ram at k ? ok p -1 )
-        ? ok {
-            : b _b ( vec_set [i] . . c ram key p k )
-            = . . c ram outs + . . c ram outs 1
-        } { ( vec_push [i] . . c ram free p ) }
+        ? ok { : b _b ( vec_set [i] . . c ram key p k ) } { ( vec_push [i] . . c ram free p ) }
         = j + j 1
     }
     ( vec_clear [i] . . c ram wbk )
     ( vec_clear [i] . . c ram wbp )
 }
-
-// The experts copied to RAM since the model loaded, those on their way
-// included: a copy counts for the request that made it, not for the one that
-// comes to wait for it.
-@ xc_ram_saved LmExp c → i { ^ + . . c ram outs ( vec_len [i] . . c ram wbk ) }
 
 // Keep in rk / id the `n` smallest ranks seen, in order.
 @ __xc_keep inout ( Vec i ) rk inout ( Vec i ) id i n i r i v → v {

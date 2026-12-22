@@ -66,7 +66,7 @@ $ `../src/experts.nu`
         = p + p 1
     }
     // (counted when they begin, waited for or not)
-    ? != ( xc_ram_saved c ) . w saves { ( __fail w `the copies to RAM are miscounted` ) } {}
+    ? != . . c ram outs . w saves { ( __fail w `the copies to RAM are miscounted` ) } {}
     : ~ i j 0
     ~ < j ( vec_len [i] . . c ram free ) {
         ? >= ( vec_at [i] . . c ram key ( vec_at [i] . . c ram free j ) ) 0 { ( __fail w `a free place is not empty` ) } {}
@@ -74,6 +74,8 @@ $ `../src/experts.nu`
     }
     : ~ i k 0
     ~ < k nk {
+        : i ds ( vec_at [i] . c at k )
+        ? & >= ds 0 != ( vec_at [i] . c key ds ) k { ( __fail w `the device's table names a slot of another expert` ) } {}
         ? | > ( vec_at [i] ns k ) 1 > ( vec_at [i] np k ) 1 { ( __fail w `an expert is held twice on a level` ) } {}
         = k + k 1
     }
@@ -116,7 +118,10 @@ $ `../src/experts.nu`
     ^ ? > ( vec_len [i] v ) 0 ( vec_at [i] v 0 ) -1
 }
 
-@ __traffic i slots i nmax i steps i seed → i {
+// The copies under way are over — or, `fails` times in a hundred, failed.
+@ __over inout LmExp c inout i st i fails → v { ( xc_ram_kept c >= ( __rnd st 100 ) fails ) }
+
+@ __traffic i slots i nmax i steps i seed i fails → i {
     : i nk * NEXP NLAY
     : ~ LmExp c ( xc_none )
     = . c on T
@@ -149,10 +154,10 @@ $ `../src/experts.nu`
             ? > ( vec_len [i] les ) 0 {
                 : ~ ( Vec i ) ss ( vec_new [i] )
                 ? fill {
-                    ( xc_ram_kept c T )
+                    ( __over c st fails )
                     = ss ( xc_victims c ( vec_len [i] les ) )
                 } {
-                    ? != . c qtick . c stick { ( xc_ram_kept c T ) ( xc_step_queues c ) } {}
+                    ? != . c qtick . c stick { ( __over c st fails ) ( xc_step_queues c ) } {}
                     = j 0
                     ~ < j ( vec_len [i] les ) {
                         : ~ i s ( xc_step_victim c )
@@ -160,7 +165,7 @@ $ `../src/experts.nu`
                         // are on their way out, once they have left)
                         ? < s 0 { = s ( __any c ) } {}
                         ? < s 0 {
-                            ( xc_ram_kept c T )
+                            ( __over c st fails )
                             = s ( __any c )
                         } {}
                         ? >= s 0 { ( xc_pin c s ) ( vec_push [i] ss s ) } {}
@@ -196,7 +201,7 @@ $ `../src/experts.nu`
                     : ( Vec i ) ps ( xc_ram_places c ( vec_len [i] dirty ) old )
                     = j 0
                     ~ < j ( vec_len [i] ps ) { ( __save c w ( vec_at [i] dirty j ) ( vec_at [i] ps j ) ) = j + j 1 }
-                    ( xc_ram_kept c T )
+                    ( __over c st fails )
                 } {}
                 = j 0
                 ~ < j ( vec_len [i] les ) {
@@ -225,12 +230,12 @@ $ `../src/experts.nu`
         }
         = t + t 1
     }
-    ( xc_ram_kept c T )
+    ( __over c st fails )
     // room for all: the file is read once an expert
     : ~ i twice 0
     = k 0
     ~ < k nk { ? > ( vec_at [i] . w seen k ) 1 { = twice + twice 1 } {} = k + k 1 }
-    ? & >= + slots nmax + nk + NEXP / NEXP 4 > twice 0 { ( __fail w `an expert was read from the file twice though RAM had room` ) } {}
+    ? & & == fails 0 >= + slots nmax + nk + NEXP / NEXP 4 > twice 0 { ( __fail w `an expert was read from the file twice though RAM had room` ) } {}
     // memory given back: what is left is still true
     ~ > ( vec_len [i] . . c ram key ) 0 { ( xc_ram_unchunk c ) ( __check c w ) }
     ? > . w bad 0 {
@@ -249,11 +254,15 @@ $ `../src/experts.nu`
     ~ <= seed 12 {
         // room for every expert, for all but a few, for hardly any, for each
         // twice over
-        = bad + bad ( __traffic 96 144 200 seed )
-        = bad + bad ( __traffic 96 80 200 seed )
-        = bad + bad ( __traffic 60 24 200 seed )
-        = bad + bad ( __traffic 40 192 200 seed )
-        = n + n 4
+        = bad + bad ( __traffic 96 144 200 seed 0 )
+        = bad + bad ( __traffic 96 80 200 seed 0 )
+        = bad + bad ( __traffic 60 24 200 seed 0 )
+        = bad + bad ( __traffic 40 192 200 seed 0 )
+        // (and with copies that fail: their places are free again, the
+        // experts read from the file)
+        = bad + bad ( __traffic 96 144 200 seed 20 )
+        = bad + bad ( __traffic 60 24 200 seed 20 )
+        = n + n 6
         = seed + seed 1
     }
     : String m ( string_from ? == bad 0 `PASS ` `FAIL ` )

@@ -4177,7 +4177,7 @@ $ `stdlib/core/slice.nu`
             ( string_push_str xm ` ram=` )
             ( string_push_int xm . . . m xc ram ins )
             ( string_push_str xm ` saved=` )
-            ( string_push_int xm ( xc_ram_saved . m xc ) )
+            ( string_push_int xm . . . m xc ram outs )
             // (and those a layer-major prefill read before it had to)
             ( string_push_str xm ` queued=` )
             ( string_push_int xm . . . m xc xd queued )
@@ -4239,7 +4239,7 @@ $ `stdlib/core/slice.nu`
 
 @ llm_xc_stat Llm h → LmXcStat {
     : ~ LmXcStat r @ LmXcStat { 0 0 0 0 0 0 0 }
-    ( __lm_with h \ inout LlmImpl m → v { ? . . m xc on { = r @ LmXcStat { . . m xc slots . . m xc hits . . m xc loads . . . m xc ram ins ( xc_ram_saved . m xc ) . . m xc load_bytes . . m xc load_ns } } {} } )
+    ( __lm_with h \ inout LlmImpl m → v { ? . . m xc on { = r @ LmXcStat { . . m xc slots . . m xc hits . . m xc loads . . . m xc ram ins . . . m xc ram outs . . m xc load_bytes . . m xc load_ns } } {} } )
     ^ r
 }
 

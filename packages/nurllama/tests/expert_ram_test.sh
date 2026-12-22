@@ -33,8 +33,8 @@ if ! env -u LD_LIBRARY_PATH $NURL tests/expert_ram_test.nu "$WORK/er" >/dev/null
 fi
 out=$(env -u LD_LIBRARY_PATH "$WORK/er" 2>&1); rc=$?
 echo "$out" | sed 's/^/    /' | tail -12
-if [ $rc -eq 0 ] && grep -q "^PASS 48 runs" <<<"$out"; then
-    echo "  PASS the tables of 48 runs"; PASS=1
+if [ $rc -eq 0 ] && grep -q "^PASS 72 runs" <<<"$out"; then
+    echo "  PASS the tables of 72 runs"; PASS=1
 else
     echo "  FAIL the tables (exit $rc)"; FAIL=1
 fi
