@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_bool_plus_bool.nu:6:11: error: operator '+' applied to two bools — a bool is T or F, not a number. Combine bools with '&' (and), '|' (or), '^^' (xor) and '!' (not), compare with '==' / '!=', or convert to a number with '# i expr'.
+compiler/tests/diag_bool_plus_bool.nu:6:11: error: '+' takes two numbers, and these are both 'b'. Bools are joined by '&' (and), '|' (or) and '^^' (xor). Write '+ # i a # i b'.
     : b c + a b
           ^
 error: aborting due to 1 previous error

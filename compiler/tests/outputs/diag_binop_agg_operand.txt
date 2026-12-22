@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_binop_agg_operand.nu:12:11: error: operator applied to an aggregate operand: left is 'i', right is '?i' — an option/result/slice/struct value has no arithmetic or ordering; destructure with '??' (or read a field with '. value field') and combine the payload. If the aggregate is a whole '??'/'?' expression you meant as the NEXT statement, this operator is one operand short and swallowed it: every NURL operator has fixed arity and no closing bracket, so count the operands.
+compiler/tests/diag_binop_agg_operand.nu:12:11: error: '+' takes two operands of one type, and these are 'i' and '?i' (an option). An operator works on numbers. If the second one is meant as the next statement, '+' is one operand short: n operands are joined by n-1 operators.
     = cnt + cnt
           ^
 error: aborting due to 1 previous error

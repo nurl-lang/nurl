@@ -428,7 +428,7 @@ $ `stdlib/core/box.nu`
     : ~ i k 0
     ~ < k n {
         : s mp ?? ( vec_get [s] ms k ) { T x → x F → # s 0 }
-        ? != # i mp entry_ptr {
+        ? != # i mp # i entry_ptr {
             ? != keep k { : b _sw ( vec_swap [s] ms keep k ) } {}
             = keep + keep 1
         } {}
@@ -445,7 +445,7 @@ $ `stdlib/core/box.nu`
     : ~ b have F : ~ i k 0
     ~ & ! have < k n {
         : s mp ?? ( vec_get [s] . g members k ) { T x → x F → # s 0 }
-        ? == # i mp entry_ptr { = have T } {}
+        ? == # i mp # i entry_ptr { = have T } {}
         = k + k 1
     }
     ? ! have { ( vec_push [s] . g members entry_ptr ) } {}
@@ -480,7 +480,7 @@ $ `stdlib/core/box.nu`
     : ~ i k 0
     ~ < k n {
         : s mp ?? ( vec_get [s] . g members k ) { T x → x F → # s 0 }
-        ? & != # i mp 0 != # i mp sender_ptr {
+        ? & != # i mp 0 != # i mp # i sender_ptr {
             : *RelayEntry de # *RelayEntry mp
             ? == . de live 1 {
                 : ( Vec u ) out ( relay_build_deliver . se pubkey payload )

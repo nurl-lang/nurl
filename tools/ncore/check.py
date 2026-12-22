@@ -783,6 +783,16 @@ class FnCheck:
     def ty_at(self, ty, path):
         return self.T.at(ty, path)
 
+    def in_slice(self, place):
+        """Is `place` an element of a slice, or a part of one?"""
+        vid, path = place
+        for k, e in enumerate(path):
+            if e == "*":
+                ty = self.ty_at(self.fn.vars[vid].ty, tuple(path[:k]))
+                if ty is not None and ty[0] == "slice":
+                    return True
+        return False
+
     def store_tshared(self, ty, path, tshare):
         """Is a value stored at `path` below a value of type `ty` where
         another thread may take it out: a step of the path, or where it
@@ -3074,6 +3084,17 @@ class FnCheck:
                     self.err(line, f"{name} takes a borrowed value that cannot be copied")
                 copied.add(k)
                 continue
+            if (avs[k].own == "L" and not avs[k].call and op[0] == "v" and op[1] not in self.fe_vars
+                    and avs[k].alias and all(self.in_slice(a) for a in avs[k].alias)):
+                # an element of a slice, or a part of one: the slice keeps it
+                # and releases it, and a callee that takes it is handed a
+                # copy (MEMORY.md §7.6; nurlc's eng_of_slice_elements)
+                ty = self.ty_of_place((op[1], op[2]))
+                if ty is not None and self.T.owns_handle(ty):
+                    if not self.T.copyable(ty):
+                        self.err(line, f"{name} takes a borrowed value that cannot be copied")
+                    copied.add(k)
+                    continue
             if avs[k].own == "L" and name == "dyn" and op[0] == "v":
                 ty = self.ty_of_place((op[1], op[2]))
                 if ty is not None and self.T.copyable(ty):

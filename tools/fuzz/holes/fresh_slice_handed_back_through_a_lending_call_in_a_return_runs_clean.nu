@@ -16,8 +16,8 @@ $ `stdlib/core/slice.nu`
     : [i x ( f )
     : [i d ( direct )
     : [i y ( g a fresh )
-    ( nurl_println_int . x 1 )
-    ( nurl_println_int . d 1 )
-    ( nurl_println_int . y 1 )
+    ( nurl_println_int . x length )
+    ( nurl_println_int . d length )
+    ( nurl_println_int . y length )
 }
 @ main → i { ( run T ) ( run F ) ^ 0 }

@@ -8,7 +8,7 @@
     : ( @ [i [i b ) f \ [i a b c → [i { ? c { ^ a } {} ^ [i | 1 2 3] }
     : [i x ( f ( mk ) T )
     : [i y ( f ( mk ) F )
-    ( nurl_println_int . x 1 )
-    ( nurl_println_int . y 1 )
+    ( nurl_println_int . x length )
+    ( nurl_println_int . y length )
     ^ 0
 }

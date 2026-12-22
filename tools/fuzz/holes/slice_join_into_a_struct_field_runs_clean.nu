@@ -3,6 +3,6 @@
 // main 85a31ca: LeakSanitizer reported the slice never released.
 // map: §7.6 | A2 | runs-clean | - | agora #903: : P p @ P { ? c ( mk ) a 3 }: the join's fresh slice is the struct's
 @ mk → [i { ^ [i | 7 8 9] }
-@ ln [i a → i { ^ . a 1 }
+@ ln [i a → i { ^ . a length }
 : P { [i s i n }
-@ main → i { : [i a [i | 1 2] : b c T : P p @ P { ? c ( mk ) a 3 } ( nurl_println_int . . p s 1 ) ^ 0 }
+@ main → i { : [i a [i | 1 2] : b c T : P p @ P { ? c ( mk ) a 3 } ( nurl_println_int . . p s length ) ^ 0 }

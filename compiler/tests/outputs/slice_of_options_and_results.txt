@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+13
+16
+0
+right
+wrong
+14
+40
+one
+three
+3
+7
+no numbers

@@ -6,4 +6,4 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
 @ id [i a → [i { ^ a }
-@ main → i { : ~ [i x [i | 5 6] = x ( id x ) ( nurl_println_int . x 1 ) ^ 0 }
+@ main → i { : ~ [i x [i | 5 6] = x ( id x ) ( nurl_println_int . x length ) ^ 0 }

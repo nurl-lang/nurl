@@ -5,4 +5,4 @@
 @ mk → [i { ^ [i | 7 8 9] }
 : P { [i s i n }
 @ wrap [i a → ?[i { ^ @ ?[i { T a } }
-@ main → i { : [i a [i | 1 2] : [i b [i | 4 5 6 7] : b c F : P p @ P { ? c a b 3 } : P q @ P { ? c ( mk ) a 3 } : P r @ P { ? T ( mk ) a 3 } ( nurl_println_int . . p s 1 ) ( nurl_println_int . . q s 1 ) ( nurl_println_int . . r s 1 ) ( nurl_println_int . a 1 ) ( nurl_println_int . b 1 ) ^ 0 }
+@ main → i { : [i a [i | 1 2] : [i b [i | 4 5 6 7] : b c F : P p @ P { ? c a b 3 } : P q @ P { ? c ( mk ) a 3 } : P r @ P { ? T ( mk ) a 3 } ( nurl_println_int . . p s length ) ( nurl_println_int . . q s length ) ( nurl_println_int . . r s length ) ( nurl_println_int . a length ) ( nurl_println_int . b length ) ^ 0 }

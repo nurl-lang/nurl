@@ -44,13 +44,12 @@ def expected(path):
 
 # What marks a diagnostic of the fused walk that the ownership engine does
 # not replace (docs/spec.md §3.3d, MEMORY.md §6.5's Send / Sync, typing).
-WALK_RULES = ("gives its tag only", "that spelling is the compiler's own", "passed where parameter expects",
-              "passed where the parameter is",
+WALK_RULES = ("gives its tag only", "that spelling is the compiler's own", "and the parameter is '",
               "raw memory", "only an 'unsafe' function", "which only an 'unsafe'", "is not Send", "is not Sync",
               "not Send:", "is set at start", "is declared 'raw'", "runtime handle", "FFI parameter",
               "expects type", "undefined identifier", "internal to the standard library",
               "takes a raw pointer", "hands back a raw pointer", "the standard library's address",
-              "a number passed where", "is left out of this literal", "carries a payload, and a bare variant",
+              "is left out of this literal", "carries a payload, and a bare variant",
               "was bound inside the value block", "fills its value with zero bytes", "cannot assign to immutable",
               "and every thread can", "a number cannot become", "passes a C stream", "would copy a '",
               "where several threads may run", "asserts that '")

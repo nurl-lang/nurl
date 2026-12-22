@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_field_int_to_ptr.nu:13:19: error: field 0 of struct literal 'P' expects type '*i' but the value has type 'i' — NURL has no implicit integer-to-pointer conversion; give the field a pointer-typed value, or cast an address intentionally with '# T expr' (the null pointer is '# T 0' for a pointer type T)
+compiler/tests/diag_field_int_to_ptr.nu:13:17: error: field 0 ('q') of struct literal 'P' is '*i' (a pointer), and the value is 'i'. A '*i' is the address of one, and this is the value itself: a place declared 'i', without the '*', holds it.
     : P a @ P { 0 }
-                  ^
+                ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

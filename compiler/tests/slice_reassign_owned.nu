@@ -17,13 +17,13 @@ unsafe @ main → i {
     : b c T
     : ~ rs [i | 1 2 3]
     = rs ? c [i | 10 20] [i | 30 40]
-    : *i p . rs 0
+    : *i p . rs ptr
     = acc + acc . p 0  // +10
 
     // reassign with a fresh match RHS: frees the [10 20], stores [7 7]
     : ?i o @ ?i { T 5 }
     = rs ?? o { T v → [i | 7 7] F → [i | 9 9] }
-    : *i p2 . rs 0
+    : *i p2 . rs ptr
     = acc + acc . p2 0  // +7
 
     // bare-identifier slice MOVE: zs's buffer goes to ys, freed once (a
@@ -31,7 +31,7 @@ unsafe @ main → i {
     : ~ ys [i | 100 200]
     : zs [i | 3 4]
     = ys zs
-    : *i p3 . ys 0
+    : *i p3 . ys ptr
     = acc + acc . p3 0  // +3
 
     // 10 + 7 + 3 = 20

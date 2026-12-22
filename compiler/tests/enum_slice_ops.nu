@@ -8,7 +8,7 @@
 
 @ main → i {
     : [Color cs [Color | Red Green Blue]
-    : i n . cs 1
+    : i n . cs length
     ( nurl_print ( nurl_str_int n ) ) ( nurl_print `\n` )
     : ~ i greens 0
     ~ val cs {

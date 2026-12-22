@@ -7,6 +7,6 @@ $ `stdlib/core/slice.nu`
 
 : Bag { [i s i n }
 @ pick [i a b fresh → [i { ? fresh { ^ [i | 7 8 9] } {} ^ a }
-@ use [i a b fresh → i { : Bag g @ Bag { ( pick a fresh ) 2 } ^ . . g s 1 }
-@ run b fresh → v { : [i a [i | 1 2] ( nurl_println_int ( use a fresh ) ) ( nurl_println_int . a 1 ) }
+@ use [i a b fresh → i { : Bag g @ Bag { ( pick a fresh ) 2 } ^ . . g s length }
+@ run b fresh → v { : [i a [i | 1 2] ( nurl_println_int ( use a fresh ) ) ( nurl_println_int . a length ) }
 @ main → i { ( run T ) ( run F ) ^ 0 }

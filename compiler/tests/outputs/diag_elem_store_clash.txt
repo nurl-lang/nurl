@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_elem_store_clash.nu:7:5: error: cannot store a value of type 'f' into an element of type 'i' — the element type differs and NURL has no implicit conversions. Convert the value explicitly, or declare the container with the type you mean to store in it.
-    ^ 0
-    ^
+compiler/tests/diag_elem_store_clash.nu:6:14: error: cannot store a value of type 'f' in an element of type 'i'. Write '# i 1.5' (it truncates toward zero).
+    = . xs 0 1.5
+             ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

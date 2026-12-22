@@ -20,6 +20,9 @@ name: fuzz
 #      the diagnostic that violation deserves. A missed rejection is the one
 #      failure mode nothing else catches — the program compiles, runs, and
 #      corrupts the heap.
+#   2c. TYPE MATRIX (tools/fuzz/typematrix.py): every construct with a value
+#      of every type in each of its places. What nurlc accepts, LLVM must;
+#      what it refuses, the code its message says to write must mend.
 #   3. mutational parser fuzzer (tools/fuzz/fuzz_parsers.sh): mutate seeds for
 #      the untrusted-input parsers against an ASan+UBSan+LSan harness; any
 #      crash / OOB / UB / leak / oversized allocation / hang is a finding.
@@ -199,6 +202,13 @@ jobs:
           FUZZ_GEN=reject \
           FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/reject.json" \
             ./tools/fuzz/fuzz.sh "$SEED_START" "$SEEDS" 0 "$DEPTH"
+
+      - name: Type matrix (every construct, every type)
+        if: success() || failure()
+        # The whole matrix ci.yml takes a 1/23 of: what nurlc accepts,
+        # llvm-as and clang must; what it refuses, the code its message says
+        # to write must mend. A finding's program is in the artifact.
+        run: python3 tools/fuzz/typematrix.py --cures --backend
 
       - name: Parser fuzzer (ASan + UBSan)
         if: success() || failure()

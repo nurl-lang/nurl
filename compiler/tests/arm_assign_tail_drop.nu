@@ -40,7 +40,7 @@ unsafe @ main → i {
     : ~ b flag F
     ? > acc 0 {
         : xs [i | 10 20 30]
-        : *i p . xs 0
+        : *i p . xs ptr
         ?? ( maybe acc ) {
             T _ → {}
             F e → {

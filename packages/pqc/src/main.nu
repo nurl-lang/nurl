@@ -451,7 +451,7 @@ $ `stdlib/core/slice.nu`
     : b okrt ( bytes_eq ss ( mlkem_ss en ) )
     : ( Vec u ) bad ( bytes_slice ( mlkem_ct en ) 0 ( vec_len [u] ( mlkem_ct en ) ) )
     : ( Slice u ) bp ( slice_from_vec [u] bad )
-    ( slice_put [u] bp 0 # u ^^ # i . bp 0 1 )
+    ( slice_put [u] bp 0 # u ^^ # i ( slice_at [u] bp 0 ) 1 )
     : ( Vec u ) rej ( mlkem_decaps level ( mlkem_dk ks ) bad )
     : b okrej & ! ( bytes_eq rej ss ) == ( vec_len [u] rej ) 32
 

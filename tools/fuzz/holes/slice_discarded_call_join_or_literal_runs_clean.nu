@@ -8,5 +8,5 @@ $ `stdlib/core/slice.nu`
 @ mk → [i { ^ [i | 7 8 9] }
 @ id [i a → [i { ^ a }
 @ pick [i a b k → [i { ? k { ^ a } { ^ [i | 4 5] } }
-@ run b c b k → v { : [i a [i | 1 2] ( mk ) ? c ( mk ) a [i | 3 3] ( id a ) ( pick a k ) ? c ( pick a k ) a : ~ i n 0 ~ < n 3 { ( mk ) = n + n 1 } ( nurl_println_int . a 1 ) }
+@ run b c b k → v { : [i a [i | 1 2] ( mk ) ? c ( mk ) a [i | 3 3] ( id a ) ( pick a k ) ? c ( pick a k ) a : ~ i n 0 ~ < n 3 { ( mk ) = n + n 1 } ( nurl_println_int . a length ) }
 @ main → i { ( run T T ) ( run T F ) ( run F T ) ( run F F ) ^ 0 }

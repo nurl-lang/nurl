@@ -3,4 +3,4 @@
 // main 58ab303: LeakSanitizer reported both slices never released.
 // map: §7.6 | A2 | runs-clean | - | agora #925: ( n . ( mk ) 1 ) and ( n . ( mk ) length ): the slice mk made is released after the read
 @ mk → [i { ^ [i | 7 8 9] }
-@ main → i { ( nurl_println_int . ( mk ) 1 ) ( nurl_println_int . ( mk ) length ) ^ 0 }
+@ main → i { ( nurl_println_int . ( mk ) length ) ( nurl_println_int . ( mk ) length ) ^ 0 }

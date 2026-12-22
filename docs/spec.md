@@ -1842,7 +1842,9 @@ two pointer or string operands are a compile error (join text with
 combine only with `&`, `|`, `&&`, `||`, `^^` and equality; arithmetic,
 shifts and ordering on two bools are a compile error. Ordering two
 pointers compares their addresses; compare the text of two strings with
-`nurl_str_cmp`.
+`nurl_str_cmp`. `==` and `!=` compare a pointer with another pointer or
+with the literal `0`; beside any other number the address is converted
+first, `== # i p n`. A shift takes integers.
 
 For an n-ary chain write n-1 operators:
 
@@ -2166,13 +2168,17 @@ The compilation rule is chosen by the LLVM type of `obj`:
 | raw pointer `T*` | expr | array slot, computed index (inside `unsafe` only) |
 | `{ i1, T }` (opt `?T`) | 0 / 1 | tag / payload |
 | `{ i1, T, E }` (res `!T E`) | 0 / 1 / 2 | tag / Ok payload / Err payload |
-| slice `{ T*, i64 }` | 0 / 1, `ptr` / `length` | data ptr / length |
-| slice `{ T*, i64 }` | IDENT (an index binding) | the element at that index, checked against the length: an index past it, or below 0, panics as `slice_at` does |
+| slice `{ T*, i64 }` | INT, or IDENT (an index binding) | the element at that index, checked against the length: an index past it, or below 0, panics as `slice_at` does |
+| slice `{ T*, i64 }` | `ptr` / `length` | data ptr / length |
 | named struct `%T` | IDENT | extractvalue by registered field idx |
-| enum value `%T` | 0 | whole value (for `??` match input) |
 
 An element store into a slice, `= . s k v`, takes an integer literal or
 an expression for `k` and checks it the same way before it writes.
+
+Everything else is a compile error that names what the object is and how
+it is read: a struct's field by a number, a closure (it is called), an
+enum value (it is matched; `# i e` is its tag), a trait object (its
+methods are called).
 
 ### 6.7 Cast `#`
 
@@ -2249,8 +2255,8 @@ single byte.
 with the variant name: `@ Json { JNum 42 }`.
 
 `[ T | v0 v1 v2 ]` allocates a heap array of 3 T values and returns a
-slice owning the buffer. Layout: field 0 = `T*` data, field 1 = `i64`
-length.
+slice owning the buffer: `{ T*, i64 }`, the data pointer (`. s ptr`) and
+the length (`. s length`).
 
 ### 6.10 Channel select
 

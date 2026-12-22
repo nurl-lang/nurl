@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_generic_instance_late_line.nu:89:29: error: argument 1 to 'string_len': a number passed where the parameter is a 'String' — no number converts into a struct, and for a String, a Vec or a library handle the number would be its control block's address. Pass a value of the declared type (its constructor: string_new, vec_new, …).
+compiler/tests/diag_generic_instance_late_line.nu:89:27: error: argument 1 ('str') to 'string_len' is 'i', and the parameter is 'String'. Write '( string_from ( nurl_str_int x ) )'.
     ^ + base ( string_len x )
-                            ^
+                          ^
 compiler/tests/diag_generic_instance_late_line.nu:93:7: note: in 'measure [T = i]', instantiated here — the error may depend on these type arguments

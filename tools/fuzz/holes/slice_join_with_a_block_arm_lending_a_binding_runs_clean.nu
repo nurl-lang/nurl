@@ -3,5 +3,5 @@
 // main 85a31ca: LeakSanitizer reported a slice never released.
 // map: §7.6 | A2 | runs-clean | - | agora #903: ? c { a } { ( mk ) } bound and handed straight to a call: the fresh arm's slice is released, the binding stays its owner's
 @ mk → [i { ^ [i | 7 8 9] }
-@ ln [i a → i { ^ . a 1 }
-@ main → i { : [i a [i | 1 2] : b c F : [i x ? c { a } { ( mk ) } ( nurl_println_int . x 1 ) : [i y ? c { ( mk ) } { a } ( nurl_println_int . y 1 ) ( nurl_println_int ( ln ? T { a } { ( mk ) } ) ) ( nurl_println_int . a 1 ) ^ 0 }
+@ ln [i a → i { ^ . a length }
+@ main → i { : [i a [i | 1 2] : b c F : [i x ? c { a } { ( mk ) } ( nurl_println_int . x length ) : [i y ? c { ( mk ) } { a } ( nurl_println_int . y length ) ( nurl_println_int ( ln ? T { a } { ( mk ) } ) ) ( nurl_println_int . a length ) ^ 0 }

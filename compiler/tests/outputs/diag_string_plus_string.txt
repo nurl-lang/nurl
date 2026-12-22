@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_string_plus_string.nu:5:11: error: operator '+' applied to two pointer/string operands: left is 's', right is 's' — arithmetic and bitwise operators take numbers (or bools), not addresses. To join text use ( nurl_str_cat a b ) for raw strings ('s') or ( string_concat a b ) for String, both from stdlib/core/string.nu; compare text with ( nurl_str_eq a b ).
+compiler/tests/diag_string_plus_string.nu:5:11: error: '+' takes two numbers, and these are both 's' (a raw string). Write '( nurl_str_cat a `bar` )'. 'nurl_str_cat' is not imported here. It is defined in stdlib/core/string.nu — add this line at the top of the file:  $ `stdlib/core/string.nu`
     : s b + a `bar`
           ^
 error: aborting due to 1 previous error

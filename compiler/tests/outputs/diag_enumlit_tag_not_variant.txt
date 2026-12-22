@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_enumlit_tag_not_variant.nu:19:17: error: field 0 of this enum literal is the variant TAG, but this value has type 'f'. A literal names its variant first ('@ Color { Red }', '@ Node { NText payload }') — if the payload is there but the variant name is not, every value has shifted one slot left.
+compiler/tests/diag_enumlit_tag_not_variant.nu:19:17: error: an enum literal names its variant first, and what stands there is 'f'. No such variant is in 'N'. Its variants are: NA NB NC. 'N' is written '@ N { NA <i> }' or '@ N { NB <s> }' or '@ N { NC }'. If the payload is there but the variant's name is not, every value has shifted one place left.
     : N n @ N { 1.5 5 }
                 ^
 error: aborting due to 1 previous error

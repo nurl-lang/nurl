@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_pointer_minus_pointer.nu:7:15: error: operator '-' applied to two pointer/string operands: left is '*i', right is '*i' — arithmetic and bitwise operators take numbers (or bools), not addresses. Index a pointer with '. ptr idx', or convert explicitly with '# i expr'.
+compiler/tests/diag_pointer_minus_pointer.nu:7:15: error: '-' takes two numbers, and these are both '*i' (a pointer). Write '- # i q # i p'.
     : i d # i - q p
               ^
 error: aborting due to 1 previous error

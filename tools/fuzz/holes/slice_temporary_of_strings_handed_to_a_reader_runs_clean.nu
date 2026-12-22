@@ -7,5 +7,5 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 
 @ mks → [String { ^ [String | ( string_from `an element string long enough for a heap buffer` ) ( string_from `b` )] }
-@ lns [String a → i { ^ . a 1 }
+@ lns [String a → i { ^ . a length }
 @ main → i { ( nurl_println_int ( lns ( mks ) ) ) ^ 0 }

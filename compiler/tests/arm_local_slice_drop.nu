@@ -18,7 +18,7 @@ unsafe @ main → i {
     // ? arm, inferred let — freed at the arm's fall-through
     ? 1 {
         : xs [i | 1 2 3]
-        : *i p . xs 0
+        : *i p . xs ptr
         = acc . p 0
         ( nurl_print `then-arm ok\n` )
     } {}
@@ -28,7 +28,7 @@ unsafe @ main → i {
     ?? o {
         T v → {
             : [i ys [i | 4 5]
-            : *i q . ys 0
+            : *i q . ys ptr
             = acc + acc + . q 0 v
             ( nurl_print `match-arm ok\n` )
         }
@@ -39,7 +39,7 @@ unsafe @ main → i {
     : ~ i k 0
     ~ < k 10 {
         : zs [i | 7 8 9]
-        : *i r . zs 0
+        : *i r . zs ptr
         = acc + acc . r 2
         = k + k 1
     }
@@ -48,20 +48,20 @@ unsafe @ main → i {
     : ws [i | 1 2]
     ~ w ws {
         : vs [i | 6]
-        : *i s2 . vs 0
+        : *i s2 . vs ptr
         = acc + acc . s2 0
     }
 
     // rule 3: reassignment with a fresh literal frees the OLD buffer
     : ~ rs [i | 10 20]
     = rs [i | 30 40 50]
-    : *i rp . rs 0
+    : *i rp . rs ptr
     = acc + acc . rp 0
 
     // arm-reassign of an OUTER binding: the new buffer must survive the
     // arm (reading it later would UAF if the arm dropped it)
     ? 1 { = rs [i | 7] } {}
-    : *i up . rs 0
+    : *i up . rs ptr
     = acc + acc . up 0
 
     // 1 + 9 + 90 + 12 + 30 + 7 = 149

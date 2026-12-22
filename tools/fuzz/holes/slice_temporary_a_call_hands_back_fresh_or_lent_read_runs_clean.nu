@@ -6,6 +6,6 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
 @ pick [i a b fresh → [i { ? fresh { ^ [i | 7 8 9] } {} ^ a }
-@ ln [i a → i { ^ . a 1 }
+@ ln [i a → i { ^ . a length }
 @ run b fresh → v { : [i a [i | 1 2] ( nurl_println_int ( ln ( pick a fresh ) ) ) }
 @ main → i { ( run T ) ( run F ) ^ 0 }

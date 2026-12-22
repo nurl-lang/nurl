@@ -112,7 +112,7 @@ unsafe @ main → i {
     : MaybeJson m3 @ MaybeJson { MNothing }
 
     ( puts `nested: ` )
-    ?? . m1 0 {
+    ?? m1 {
         MNothing → ( puts `outer-none` )
         MJust opt → {
             ( puts `outer-some ` )
@@ -128,7 +128,7 @@ unsafe @ main → i {
     ( puts `\n` )
 
     ( puts `nested: ` )
-    ?? . m2 0 {
+    ?? m2 {
         MNothing → ( puts `outer-none` )
         MJust opt → {
             ( puts `outer-some ` )
@@ -144,7 +144,7 @@ unsafe @ main → i {
     ( puts `\n` )
 
     ( puts `nested: ` )
-    ?? . m3 0 {
+    ?? m3 {
         MNothing → ( puts `outer-none` )
         MJust opt → {
             ( puts `outer-some ` )

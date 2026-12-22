@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_option_operand_twin.nu:10:7: error: operator applied to an aggregate operand: left is '?i', right is '?i' — an option/result/slice/struct value has no arithmetic or ordering; destructure with '??' (or read a field with '. value field') and combine the payload. 'vec_get' returns '?i'; 'vec_at' returns the element itself, bounds-checked (it panics past the end) — use it, or destructure the option with '??'.
+compiler/tests/diag_option_operand_twin.nu:10:7: error: '+' takes two numbers, and these are both '?i' (an option). Write '+ ?? ( vec_get [i] v 0 ) { T v → v F → 0 } ?? ( vec_get [i] v 1 ) { T v → v F → 0 }' (what the F arm gives is yours to choose). 'vec_get' returns '?i'; 'vec_at' returns the element itself, bounds-checked (it panics past the end) — use it, or destructure the option with '??'.
     ^ + ( vec_get [i] v 0 ) ( vec_get [i] v 1 )
       ^
 error: aborting due to 1 previous error

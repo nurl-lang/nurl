@@ -6,7 +6,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
 @ mkc → [( @ i ) { : i q 4 ^ [( @ i ) | \ → i { ^ q }] }
-@ lnc [( @ i ) a → i { ^ . a 1 }
+@ lnc [( @ i ) a → i { ^ . a length }
 @ mkv → [( Vec i ) { : ( Vec i ) v ( vec_new [i] ) ( vec_push [i] v 3 ) ^ [( Vec i ) | v] }
-@ lnv [( Vec i ) a → i { ^ . a 1 }
+@ lnv [( Vec i ) a → i { ^ . a length }
 @ main → i { ( nurl_println_int ( lnc ( mkc ) ) ) ( nurl_println_int ( lnv ( mkv ) ) ) ^ 0 }

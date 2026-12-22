@@ -6,6 +6,6 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
 @ mk → [i { ^ [i | 7 8 9] }
-@ ln2 [i a [i b → i { ^ + . a 1 . b 1 }
+@ ln2 [i a [i b → i { ^ + . a length . b length }
 @ snd [i a [i b → [i { ^ b }
-@ main → i { ( nurl_println_int ( ln2 ( mk ) ( mk ) ) ) : [i x ( snd ( mk ) ( mk ) ) ( nurl_println_int . x 1 ) ^ 0 }
+@ main → i { ( nurl_println_int ( ln2 ( mk ) ( mk ) ) ) : [i x ( snd ( mk ) ( mk ) ) ( nurl_println_int . x length ) ^ 0 }

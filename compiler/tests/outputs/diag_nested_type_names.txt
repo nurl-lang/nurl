@@ -1,0 +1,28 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_nested_type_names.nu:10:11: error: value of type '( Vec ?i )' cannot initialise / assign a binding of type 'i'. Write '( vec_len [?i] v )'.
+    : i r v
+          ^
+compiler/tests/diag_nested_type_names.nu:16:11: error: value of type '( Vec ?String )' cannot initialise / assign a binding of type 'i'. Write '( vec_len [?String] v )'.
+    : i r v
+          ^
+compiler/tests/diag_nested_type_names.nu:22:11: error: value of type '( Vec ( Pair2 ( Vec i ) ( Pair2 s ( Vec String ) ) ) )' cannot initialise / assign a binding of type 'i'. Write '( vec_len [( Pair2 ( Vec i ) ( Pair2 s ( Vec String ) ) )] v )'.
+    : i r v
+          ^
+compiler/tests/diag_nested_type_names.nu:28:11: error: value of type '( Vec ( @ i i ) )' cannot initialise / assign a binding of type 'i'. Write '( vec_len [( @ i i )] v )'.
+    : i r v
+          ^
+compiler/tests/diag_nested_type_names.nu:34:11: error: value of type '?( Pair2 ( Vec i ) i )' (an option) cannot initialise / assign a binding of type 'i'. Write '?? v { T v → . v second F → 0 }' (what the F arm gives is yours to choose).
+    : i r v
+          ^
+compiler/tests/diag_nested_type_names.nu:40:11: error: value of type '( Vec ?( Vec i ) )' cannot initialise / assign a binding of type 'i'. Write '( vec_len [?( Vec i )] v )'.
+    : i r v
+          ^
+compiler/tests/diag_nested_type_names.nu:45:11: error: value of type '( Pair2 ( @ ( Vec i ) s ( Vec String ) ) u )' (a struct) cannot initialise / assign a binding of type 'i'. Nothing converts '( Pair2 ( @ ( Vec i ) s ( Vec String ) ) u )' into 'i'.
+    : i r v
+          ^
+compiler/tests/diag_nested_type_names.nu:51:9: error: 'h' is moved into field 1 of '@ ( Pair2 ( Vec i ) ( Vec i ) )' and handed on by field 2 as well — the literal and that other owner would both release it. Give one of them a copy (clone it, or share a handle), or put the value in only once.
+    : z @ ( Pair2 ( Vec i ) ( Vec i ) ) { h h }
+        ^
+error: aborting due to 8 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
