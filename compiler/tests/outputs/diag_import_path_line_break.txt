@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_import_path_line_break.nu:5:1: error: an import path holds no line break — write the file's path on one line between the backticks
+$ `missing
+^
