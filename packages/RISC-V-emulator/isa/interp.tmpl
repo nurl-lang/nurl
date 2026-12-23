@@ -1,0 +1,123 @@
+@@ The interpreter's loop. tools/gen.nu copies the text up to @arms, writes one
+@@ arm per operation from the @arm of its class, and goes on after @arms.
+@@
+@@ In an arm: $x $y the values of rs1 and rs2, $d the register written, $imm
+@@ the immediate, $rs1 $rs2 $rs3 $rm the bare fields, $sem the table's
+@@ expression, $1 $2 $3 the class parameters, $len the instruction's length.
+@@ `@arm CLASS far` is the form whose target lies on another page. A jump
+@@ that uses up the budget does not look its target up: whether the next
+@@ instruction can be fetched is the next run's question.
+$ `../mem.nu`
+$ `../code.nu`
+$ `../ops_int.nu`
+
+// Run from H_PC until H_CNT instructions have retired or something needs
+// the caller: then H_PC is exact and H_STOP says why.
+@ interp_loop Machine m → v {
+    : Cells h . m hart
+    : Cells c . m code
+    : Win w . m win
+    : ~ i cnt ( cg h H_CNT )
+    // the record of the instruction at pc, and what turns it into a pc
+    // (-1: nowhere; with no instruction left, nothing is fetched)
+    : ~ i rp ? > cnt 0 ( code_enter m ( cg h H_PC ) ) -1
+    : ~ i pcb - ( cg h H_PC ) rp
+    ~ & > cnt 0 >= rp 0 {
+        : i w0 ( cg c rp )
+        : i w1 ( cg c + rp 1 )
+        ?? & w0 65535 {
+            0 → {  // seen for the first time
+                ( code_fill m rp + rp pcb )
+                continue
+            }
+@arms
+            _ → {  // the page ends, or the record is not an operation's
+                ( cs h H_PC + rp pcb )
+                = rp ( code_odd m w0 )
+                = pcb - ( cg h H_PC ) rp
+                continue
+            }
+        }
+        = cnt - cnt 1
+    }
+    ? >= rp 0 { ( cs h H_PC + rp pcb ) } {}
+    ( cs h H_CNT cnt )
+}
+@end
+@arm const
+( cs h $d $imm )
+= rp + rp $len
+@arm pcrel
+( cs h $d + + rp pcb $imm )
+= rp + rp $len
+@arm alu
+: i x $x
+: i y $y
+( cs h $d $sem )
+= rp + rp $len
+@arm aluw
+: i x $x
+: i y $y
+( cs h $d $sem )
+= rp + rp $len
+@arm alui
+: i x $x
+: i imm $imm
+( cs h $d $sem )
+= rp + rp $len
+@arm aluwi
+: i x $x
+: i imm $imm
+( cs h $d $sem )
+= rp + rp $len
+@arm branch
+: i x $x
+: i y $y
+? $sem { = rp + rp $imm } { = rp + rp $len }
+@arm branch far
+: i x $x
+: i y $y
+? $sem {
+    ( cs h H_PC + + rp pcb $imm )
+    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
+    = pcb - ( cg h H_PC ) rp
+} { = rp + rp & >> w0 48 255 }
+@arm jal
+( cs h $d + + rp pcb $len )
+= rp + rp $imm
+@arm jal far
+( cs h $d + + rp pcb & >> w0 48 255 )
+( cs h H_PC + + rp pcb $imm )
+= rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
+= pcb - ( cg h H_PC ) rp
+@arm jalr
+: i t & + $x $imm -2
+( cs h $d + + rp pcb $len )
+( cs h H_PC t )
+= rp ? > cnt 1 ( code_enter m t ) -1
+= pcb - t rp
+@arm load
+: i ea + $x $imm
+: i t ( tlb_find h H_TLB_R ea $1 )
+? >= t 0 { ( cs h $d ( win_ld$1$2 w t ) ) } {
+    : i got ( load_slow m ea $1 )
+    ? != ( cg h H_STOP ) 0 { break } {}
+    ( cs h $d ( ext$1$2 got ) )
+}
+= rp + rp $len
+@arm store
+: i ea + $x $imm
+: i t ( tlb_find h H_TLB_W ea $1 )
+? >= t 0 { ( win_st$1 w t $y ) } {
+    ( store_slow m ea $1 $y )
+    ? != ( cg h H_STOP ) 0 { break } {}
+}
+= rp + rp $len
+@arm fence
+= rp + rp $len
+@arm ecall
+( cs h H_STOP STOP_ECALL )
+break
+@arm ebreak
+( cs h H_STOP STOP_EBREAK )
+break

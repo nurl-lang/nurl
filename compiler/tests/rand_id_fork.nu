@@ -10,7 +10,12 @@ $ `stdlib/std/random.nu`
 unsafe @ main → i {
     : i _first ( rand_id64 )
     : *i fds ( zalloc [i] 1 )
-    ? != # i ( pipe # *u fds ) 0 { ^ 1 } {}
+    // (Windows has neither.)
+    ? != # i ( pipe # *u fds ) 0 {
+        ( nurl_free # s fds )
+        ( nurl_println `no pipe, no fork` )
+        ^ 0
+    } {}
     : i both . fds 0
     : i32 from # i32 & both 4294967295
     : i32 to # i32 >> both 32

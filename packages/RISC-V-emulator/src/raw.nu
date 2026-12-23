@@ -1,0 +1,188 @@
+// src/raw.nu — the emulator's raw memory, all of it.
+//
+// Two blocks, each a power of two in size, each reached only through
+// accessors that mask the index into it. An accessor is therefore safe for
+// every index a caller can pass, a guest-controlled one included: the worst
+// a wrong index does is name another cell of the same block. Everything
+// above this file is safe code.
+//
+//   Cells   64-bit words: the hart, the page words, the decoded code
+//   Win     bytes: the guest's memory
+//
+// A block is an untouched reservation where the host has one to give (the
+// pages then cost nothing until they are used) and zeroed heap memory
+// elsewhere.
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+& `c` @ nurl_vmem_reserve i span → *u
+
+& `c` @ nurl_vmem_commit *u base i old i new → i
+
+& `c` @ nurl_vmem_release *u base i span → v
+
+& `c` @ nurl_vmem_discard *u base i off i len → i
+
+// `span` is the reservation's size in bytes, 0 for heap memory.
+raw : Cells { * i p i mask i span }
+
+raw : Win { * u p i mask i span }
+
+// Does the host give out an address space without memory behind it? Asked
+// with the size a user-mode machine wants: a host may refuse only the large
+// ones (a limit on address space, strict overcommit).
+unsafe @ host_reserves → b {
+    : i n << 1 39
+    : *u r ( nurl_vmem_reserve n )
+    ? == # i r 0 { ^ F } {}
+    : i rc ( nurl_vmem_commit r 0 n )
+    ( nurl_vmem_release r n )
+    ^ == rc 0
+}
+
+// A zeroed block of `bytes` + 64 bytes (the slack keeps an access at the
+// last masked index inside it), and in `span` how it is to be released.
+raw @ __block i bytes inout i span → *u {
+    : i n + bytes 4096
+    : *u r ( nurl_vmem_reserve n )
+    ? != # i r 0 {
+        ? == ( nurl_vmem_commit r 0 n ) 0 { = span n ^ r } {}
+        ( nurl_vmem_release r n )
+    } {}
+    = span 0
+    ^ # *u ( nurl_zalloc + bytes 64 )
+}
+
+raw @ __unblock * u p i span → v {
+    ? == # i p 0 { ^ v } {}
+    ? > span 0 { ( nurl_vmem_release p span ) } { ( nurl_free # s p ) }
+}
+
+% Drop Cells { unsafe @ drop Cells self → v { ( __unblock # *u . self p . self span ) } }
+
+% Drop Win { unsafe @ drop Win self → v { ( __unblock . self p . self span ) } }
+
+// 2^log2 words, all zero (log2 from 3 to 40)
+unsafe @ cells_new i log2 → Cells {
+    : i n << 1 ? < log2 3 3 ? > log2 40 40 log2
+    : ~ i span 0
+    : *u p ( __block * n 8 span )
+    ^ @ Cells { # *i p - n 1 span }
+}
+
+// 2^log2 bytes, all zero (log2 from 12 to 46)
+unsafe @ win_new i log2 → Win {
+    : i n << 1 ? < log2 12 12 ? > log2 46 46 log2
+    : ~ i span 0
+    : *u p ( __block n span )
+    ^ @ Win { p - n 1 span }
+}
+
+// ── words ───────────────────────────────────────────────────────
+
+unsafe inline @ cg Cells c i k → i { ^ . . c p & k . c mask }
+
+unsafe inline @ cs Cells c i k i x → v { = . . c p & k . c mask x }
+
+// n words from index k on set to x; a range that runs past the block's end
+// goes on at its start, as the accessors' masks do
+unsafe @ cells_fill Cells c i k i n i x → v {
+    : ~ i j 0
+    ~ < j n { = . . c p & + k j . c mask x = j + j 1 }
+}
+
+// ── bytes ───────────────────────────────────────────────────────
+// Little-endian, at any alignment: a wider access is put together from
+// bytes, which the compiler turns into the one instruction the host has for
+// it. The slack after the block takes an access whose first byte is the
+// block's last.
+
+unsafe inline @ __win_at Win w i o → *u { ^ # *u + # i . w p & o . w mask }
+
+unsafe inline @ win_ld1u Win w i o → i { ^ # i . . w p & o . w mask }
+
+unsafe inline @ win_ld2u Win w i o → i {
+    : *u q ( __win_at w o )
+    ^ | # i . q 0 << # i . q 1 8
+}
+
+unsafe inline @ win_ld4u Win w i o → i {
+    : *u q ( __win_at w o )
+    ^ | | # i . q 0 << # i . q 1 8 | << # i . q 2 16 << # i . q 3 24
+}
+
+unsafe inline @ win_ld8s Win w i o → i {
+    : *u q ( __win_at w o )
+    : i lo | | # i . q 0 << # i . q 1 8 | << # i . q 2 16 << # i . q 3 24
+    : i hi | | # i . q 4 << # i . q 5 8 | << # i . q 6 16 << # i . q 7 24
+    ^ | lo << hi 32
+}
+
+inline @ win_ld1s Win w i o → i { ^ >> << ( win_ld1u w o ) 56 56 }
+
+inline @ win_ld2s Win w i o → i { ^ >> << ( win_ld2u w o ) 48 48 }
+
+inline @ win_ld4s Win w i o → i { ^ >> << ( win_ld4u w o ) 32 32 }
+
+unsafe inline @ win_st1 Win w i o i x → v { = . . w p & o . w mask # u & x 255 }
+
+unsafe inline @ win_st2 Win w i o i x → v {
+    : *u q ( __win_at w o )
+    = . q 0 # u & x 255
+    = . q 1 # u & >> x 8 255
+}
+
+unsafe inline @ win_st4 Win w i o i x → v {
+    : *u q ( __win_at w o )
+    = . q 0 # u & x 255
+    = . q 1 # u & >> x 8 255
+    = . q 2 # u & >> x 16 255
+    = . q 3 # u & >> x 24 255
+}
+
+unsafe inline @ win_st8 Win w i o i x → v {
+    : *u q ( __win_at w o )
+    = . q 0 # u & x 255
+    = . q 1 # u & >> x 8 255
+    = . q 2 # u & >> x 16 255
+    = . q 3 # u & >> x 24 255
+    = . q 4 # u & >> x 32 255
+    = . q 5 # u & >> x 40 255
+    = . q 6 # u & >> x 48 255
+    = . q 7 # u & >> x 56 255
+}
+
+// how many of n bytes at o lie inside the window
+@ __win_room i mask i o i n → i {
+    ? | | < o 0 < n 0 > o mask { ^ 0 } {}
+    : i room - + mask 1 o
+    ^ ? > n room room n
+}
+
+// Give the host back the memory behind whole pages of the window, which are
+// then zero. F, and nothing changes, where the host has no such thing.
+unsafe @ win_discard Win w i o i n → b {
+    ? | | | == . w span 0 < o 0 < n 0 > o - + . w mask 1 n { ^ F } {}
+    ^ == ( nurl_vmem_discard . w p o n ) 0
+}
+
+// n zero bytes at o, cut at the window's end
+unsafe @ win_zero Win w i o i n → v {
+    : i m ( __win_room . w mask o n )
+    ? > m 0 { ( nurl_memset # s + # i . w p o 0 m ) } {}
+}
+
+// the bytes at o appended to a Vec, cut at the window's end
+unsafe @ win_read Win w i o i n ( Vec u ) out → v {
+    : i m ( __win_room . w mask o n )
+    ? > m 0 { ( vec_extend [u] out ( vec_borrow_raw [u] # *u + # i . w p o m ) ) } {}
+}
+
+// bytes [from, from + n) of src to o, cut at either's end
+unsafe @ win_write Win w i o ( Slice u ) src i from i n → v {
+    ? | < from 0 > from ( slice_len [u] src ) { ^ v } {}
+    : i have - ( slice_len [u] src ) from
+    : i m ( __win_room . w mask o ? > n have have n )
+    ? > m 0 { ( nurl_memcpy # s + # i . w p o # s + # i ( slice_data [u] src ) from m ) } {}
+}

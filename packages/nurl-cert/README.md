@@ -40,7 +40,8 @@ accepted
   one `enc-…` row per encoding of the core IR the term uses). Certify tries it for an
   accepted program whose term `elabIR` could build (numbers, raw text,
   Strings, Vecs of numbers and of raw strings, views, slices of Vecs of
-  numbers, `foreach` over a Vec of numbers, closures over numbers and
+  numbers, slices of numbers (`[i`) made, returned, joined, looped over,
+  viewed and taken over by a `sink`, `foreach` over a Vec of numbers, closures over numbers and
   buffers of numbers, options and structs of those types, read and built
   field by field, and structs with a `% Drop` of the program's own of
   those fields but closures, raw text a view, each value bound in a function's
