@@ -216,6 +216,8 @@ struct NbCoro {
                                    * 0 once an unlock has granted it    */
     NbRwHolder  *rwh;             /* the RwLocked locks it reads (§9b),
                                    * allocated on its first             */
+    void        *locals;          /* the context-local values it carries
+                                   * (runtime_core.c §20b), NULL: none  */
     void        *rctx[NURL_RCTX_WORDS];  /* recover chain + journal    */
 };
 
@@ -227,6 +229,11 @@ struct NbCoro {
  * because this file has no libc to include it from. */
 extern void *nurl_closure_own_copy(void *env);
 extern void  nurl_closure_drop(void *env);
+
+/* Context-local values (runtime_core.c §20b). */
+extern void *nurl_locals_copy(void);
+extern void  nurl_locals_drop(void *block);
+extern void  nurl_locals_end(void);
 
 /* Defined in §8 — named here because §7's scheduler step performs the
  * parked-with-mutex handoff. A forward declaration, not an `extern`
@@ -427,6 +434,13 @@ static void nb_park(void) {
 
 /* ── §6  Coroutine lifecycle ──────────────────────────────────────── */
 
+/* The running context's local values: the coroutine's, or the main
+ * context's. */
+void **nurl__locals_home(void) {
+    static void *on_main;
+    return nb_current ? &nb_current->locals : &on_main;
+}
+
 static void nb_entry(void *arg) {
     NbCoro *c = (NbCoro *)arg;
 #ifdef NURL_BARE_ASAN
@@ -439,6 +453,7 @@ static void nb_entry(void *arg) {
      * heap environment nobody else holds, so "nobody frees it" is one
      * leak per request. */
     if (c->owns_env && c->env) { nurl_closure_drop(c->env); c->env = 0; }
+    nurl_locals_end();
     c->finished = 1;
     c->state = NB_DONE;
 #ifdef NURL_BARE_ASAN
@@ -501,6 +516,7 @@ static NbCoro *nb_coro_new(void *fn, void *env, int joinable) {
     c->env          = env;
     c->state        = NB_RUNNABLE;
     c->joinable     = joinable;
+    c->locals       = nurl_locals_copy();
     nurl_ctx_init(&c->ctx, c->stack_lo, usable, nb_entry, c);
     nurl__bare_live_coros++;
     return c;
@@ -524,6 +540,7 @@ static void nb_coro_free(NbCoro *c) {
 static void nb_abandoned_free(NbCoro *c) {
     if (c->started) return;
     if (c->owns_env && c->env) { nurl_closure_drop(c->env); c->env = 0; }
+    nurl_locals_drop(c->locals);
     nb_coro_free(c);
 }
 

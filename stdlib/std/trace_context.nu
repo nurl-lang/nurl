@@ -1,0 +1,338 @@
+// stdlib/std/trace_context.nu — W3C Trace Context: the name a request keeps
+// on its way through many services.
+//
+// Every service that handles a request adds a span to its trace and hands
+// the trace on in two HTTP headers (https://www.w3.org/TR/trace-context-2/,
+// which reads every header a level 1 service writes):
+//
+//   traceparent: 00-<32 hex: trace id>-<16 hex: span id>-<2 hex: flags>
+//   tracestate:  vendor=opaque,other=opaque
+//
+// A `SpanContext` is what the two carry: the trace, the span that called,
+// whether it is sampled, and the vendors' state, kept as it came. It is a
+// value; nothing here changes one in place.
+//
+//   ( span_context_none )              → SpanContext   no trace at all
+//   ( span_context_root )              → SpanContext   a new trace, sampled
+//   ( span_context_child c )           → SpanContext   the same trace, a new span id
+//   ( span_context_valid c )           → b             it names a trace and a span
+//   ( span_context_sampled c )         → b
+//   ( span_context_remote c )          → b             it came from another service
+//   ( span_context_same a b )          → b             the same trace and span
+//   ( trace_id_hex c )                 → String        32 digits
+//   ( span_id_hex c )                  → String        16 digits
+//
+//   ( traceparent_parse v )            → ?SpanContext  F: malformed
+//   ( traceparent_push out c )         → v             the header's value
+//   ( trace_context_parse parent state ) → SpanContext none when parent is malformed
+//   ( trace_context_push_headers out c ) → v           both header lines, CRLF each
+//
+//   ( tracestate_parse v )             → TraceState    empty when malformed
+//   ( tracestate_text t )              → s
+//   ( tracestate_get t key )           → ?String
+//   ( tracestate_put t key value )     → TraceState    first in the list, as W3C asks
+//   ( tracestate_del t key )           → TraceState
+//
+// Reading is strict, as the specification is: a traceparent with an upper
+// case digit, a wrong length or an all-zero id names no trace, and a
+// tracestate with one bad member is dropped whole while its traceparent
+// stands. The input is a stranger's, so neither is ever an error to report.
+// A traceparent of a later version is read by the fields this one has.
+
+$ `stdlib/core/rcbox.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/random.nu`
+
+// ── flags ──────────────────────────────────────────────────────────
+// The header's own bits (sampled; the trace id's last 56 bits are random:
+// Trace Context level 2) and one of ours, with the value OTLP gives it.
+: i TRACE_SAMPLED 1
+: i TRACE_RANDOM 2
+: i TRACE_REMOTE 512
+
+// ── tracestate ─────────────────────────────────────────────────────
+
+: i TRACESTATE_MAX_MEMBERS 32
+: i TRACESTATE_MAX_BYTES 8192
+
+// A checked list, shared by every span of the trace that did not change it.
+// No block: the empty list, which most traces carry.
+: TraceStateText { String text }
+
+: TraceState { ( Shared TraceStateText ) ctl }
+
+// The text is written once, before the handle exists.
+% Send TraceState {}
+
+% Sync TraceState {}
+
+@ TraceState_share TraceState t → TraceState { ^ @ TraceState { ( shared_clone [TraceStateText] . t ctl ) } }
+
+@ TraceState_drop sink TraceState t → v {}
+
+@ tracestate_none → TraceState { ^ @ TraceState { ( shared_null [TraceStateText] ) } }
+
+@ tracestate_is_empty TraceState t → b { ^ == 0 ( shared_addr [TraceStateText] . t ctl ) }
+
+@ __ts TraceState t → *TraceStateText { ^ ( shared_ptr [TraceStateText] . t ctl ) }
+
+@ tracestate_text TraceState t → s {
+    ? ( tracestate_is_empty t ) { ^ `` } {}
+    ^ ( string_data . ( __ts t ) text )
+}
+
+@ __ts_make sink String text → TraceState {
+    ? == 0 ( string_len text ) { ^ ( tracestate_none ) } {}
+    ^ @ TraceState { ( shared_new [TraceStateText] @ TraceStateText { text } ) }
+}
+
+@ __ts_lower_digit i c → b { ^ | & >= c 97 <= c 122 & >= c 48 <= c 57 }
+
+@ __ts_key_byte i c → b { ^ | | | | | ( __ts_lower_digit c ) == c 95 == c 45 == c 42 == c 47 == c 64 }
+
+// key = ( lcalpha / DIGIT ) 0*255keychar
+@ __ts_key_ok ( Slice u ) v i from i to → b {
+    : i n - to from
+    ? | | < n 1 > n 256 ! ( __ts_lower_digit ( slice_byte v from ) ) { ^ F } {}
+    : ~ i k from
+    ~ < k to {
+        ? ! ( __ts_key_byte ( slice_byte v k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// value = 0*255chr nblk-chr: printable ASCII but `,` and `=`, not ending in
+// a space.
+@ __ts_value_ok ( Slice u ) v i from i to → b {
+    : i n - to from
+    ? | < n 1 > n 256 { ^ F } {}
+    : ~ i k from
+    ~ < k to {
+        : i c ( slice_byte v k )
+        ? | | < c 32 > c 126 | == c 44 == c 61 { ^ F } {}
+        = k + k 1
+    }
+    ^ != 32 ( slice_byte v - to 1 )
+}
+
+@ __ts_byte_index ( Slice u ) v i from i to i want → i {
+    : ~ i k from
+    ~ & < k to != want ( slice_byte v k ) { = k + k 1 }
+    ^ k
+}
+
+@ __ts_blank i c → b { ^ | == c 32 == c 9 }
+
+// The members of a tracestate header, or of several joined with commas.
+// Blank around a member and empty members are not part of the list.
+@ tracestate_parse ( Slice u ) v → TraceState {
+    : i n . v len
+    ? | == n 0 > n TRACESTATE_MAX_BYTES { ^ ( tracestate_none ) } {}
+    : String out ( string_with_cap n )
+    : ~ i members 0
+    : ~ i at 0
+    ~ < at n {
+        : i comma ( __ts_byte_index v at n 44 )
+        : ~ i from at
+        : ~ i to comma
+        ~ & < from to ( __ts_blank ( slice_byte v from ) ) { = from + from 1 }
+        ~ & < from to ( __ts_blank ( slice_byte v - to 1 ) ) { = to - to 1 }
+        ? < from to {
+            : i eq ( __ts_byte_index v from to 61 )
+            = members + members 1
+            ? | | > members TRACESTATE_MAX_MEMBERS ! ( __ts_key_ok v from eq ) ! ( __ts_value_ok v + eq 1 to ) {
+                ^ ( tracestate_none )
+            } {}
+            ? > members 1 { ( string_push_char out 44 ) } {}
+            ( string_push_window out v from - to from )
+        } {}
+        = at + comma 1
+    }
+    ^ ( __ts_make out )
+}
+
+// Where the member `key` begins in a checked list, or -1.
+@ __ts_find ( Slice u ) v ( Slice u ) key → i {
+    : i n . v len
+    : ~ i at 0
+    ~ < at n {
+        : i eq ( __ts_byte_index v at n 61 )
+        ? & == - eq at . key len ( slice_bytes_eq ( slice_window [u] v at . key len ) key ) { ^ at } {}
+        = at + 1 ( __ts_byte_index v at n 44 )
+    }
+    ^ -1
+}
+
+@ tracestate_get TraceState t s key → ?String {
+    : ( Slice u ) v ( slice_of_str ( tracestate_text t ) )
+    : i at ( __ts_find v ( slice_of_str key ) )
+    ? < at 0 { ^ @ ?String { F } } {}
+    : i from + + at ( nurl_str_len key ) 1
+    ^ @ ?String { T ( string_from_slice v from - ( __ts_byte_index v from . v len 44 ) from ) }
+}
+
+// `out` gets the members of `v` but `key`'s, at most `room` of them, each
+// after a comma where something is there already.
+@ __ts_push_others String out ( Slice u ) v ( Slice u ) key i room → v {
+    : i skip ( __ts_find v key )
+    : ~ i left room
+    : ~ i at 0
+    ~ & < at . v len > left 0 {
+        : i end ( __ts_byte_index v at . v len 44 )
+        ? != at skip {
+            ? > ( string_len out ) 0 { ( string_push_char out 44 ) } {}
+            ( string_push_window out v at - end at )
+            = left - left 1
+        } {}
+        = at + end 1
+    }
+}
+
+// The list with `key` first, its old value gone. A key or a value the
+// format does not allow changes nothing; a 33rd member pushes the last out.
+@ tracestate_put TraceState t s key s value → TraceState {
+    : ( Slice u ) k ( slice_of_str key )
+    : ( Slice u ) x ( slice_of_str value )
+    ? | ! ( __ts_key_ok k 0 . k len ) ! ( __ts_value_ok x 0 . x len ) { ^ ( TraceState_share t ) } {}
+    : ( Slice u ) v ( slice_of_str ( tracestate_text t ) )
+    : String out ( string_with_cap + + . v len . k len + . x len 2 )
+    ( string_push_str out key )
+    ( string_push_char out 61 )
+    ( string_push_str out value )
+    ( __ts_push_others out v k - TRACESTATE_MAX_MEMBERS 1 )
+    ^ ( __ts_make out )
+}
+
+@ tracestate_del TraceState t s key → TraceState {
+    : ( Slice u ) v ( slice_of_str ( tracestate_text t ) )
+    : ( Slice u ) k ( slice_of_str key )
+    ? < ( __ts_find v k ) 0 { ^ ( TraceState_share t ) } {}
+    : String out ( string_with_cap . v len )
+    ( __ts_push_others out v k TRACESTATE_MAX_MEMBERS )
+    ^ ( __ts_make out )
+}
+
+// ── the context ────────────────────────────────────────────────────
+
+// A trace id (two halves, the first digits in `hi`), the id of a span in
+// it, TRACE_* flags and the vendors' state. All zero: no trace.
+: SpanContext { u64 hi u64 lo u64 span i flags TraceState state }
+
+@ span_context_none → SpanContext { ^ @ SpanContext { # u64 0 # u64 0 # u64 0 0 ( tracestate_none ) } }
+
+@ span_context_root → SpanContext {
+    ^ @ SpanContext {
+        # u64 ( rand_id ) # u64 ( rand_id ) # u64 ( rand_id )
+        | TRACE_SAMPLED TRACE_RANDOM
+        ( tracestate_none )
+    }
+}
+
+@ span_context_child SpanContext c → SpanContext {
+    ^ @ SpanContext { . c hi . c lo # u64 ( rand_id ) & . c flags | TRACE_SAMPLED TRACE_RANDOM . c state }
+}
+
+@ span_context_valid SpanContext c → b { ^ & | != # i . c hi 0 != # i . c lo 0 != # i . c span 0 }
+
+@ span_context_sampled SpanContext c → b { ^ != 0 & . c flags TRACE_SAMPLED }
+
+@ span_context_remote SpanContext c → b { ^ != 0 & . c flags TRACE_REMOTE }
+
+@ span_context_same SpanContext a SpanContext b → b {
+    ^ & & == . a hi . b hi == . a lo . b lo == . a span . b span
+}
+
+// ── hex ────────────────────────────────────────────────────────────
+
+@ __hex_push String out u64 v i digits → v {
+    : ~ i shift * 4 - digits 1
+    ~ >= shift 0 {
+        : i d # i & >> v shift # u64 15
+        ( string_push_char out ? < d 10 + 48 d + 87 d )
+        = shift - shift 4
+    }
+}
+
+@ __hex_digit i c → i {
+    ? & >= c 48 <= c 57 { ^ - c 48 } {}
+    ? & >= c 97 <= c 102 { ^ - c 87 } {}
+    ^ -1
+}
+
+// The number that `n` lower-case hex digits at `off` spell.
+@ __hex_at ( Slice u ) v i off i n → ?u64 {
+    : ~ u64 x # u64 0
+    : ~ i k 0
+    ~ < k n {
+        : i d ( __hex_digit ( slice_byte v + off k ) )
+        ? < d 0 { ^ @ ?u64 { F } } {}
+        = x | << x 4 # u64 d
+        = k + k 1
+    }
+    ^ @ ?u64 { T x }
+}
+
+@ trace_id_hex SpanContext c → String {
+    : String out ( string_with_cap 32 )
+    ( __hex_push out . c hi 16 )
+    ( __hex_push out . c lo 16 )
+    ^ out
+}
+
+@ span_id_hex SpanContext c → String {
+    : String out ( string_with_cap 16 )
+    ( __hex_push out . c span 16 )
+    ^ out
+}
+
+// ── headers ────────────────────────────────────────────────────────
+
+: i __TP_LEN 55
+
+@ traceparent_parse ( Slice u ) v → ?SpanContext {
+    : i n . v len
+    ? | | | < n __TP_LEN != 45 ( slice_byte v 2 ) != 45 ( slice_byte v 35 ) != 45 ( slice_byte v 52 ) { ^ @ ?SpanContext { F } } {}
+    : i version # i \ ( __hex_at v 0 2 )
+    ? == version 255 { ^ @ ?SpanContext { F } } {}
+    // Version 0 ends here; a later one may go on, after a dash.
+    ? > n __TP_LEN { ? | == version 0 != 45 ( slice_byte v __TP_LEN ) { ^ @ ?SpanContext { F } } {} } {}
+    : u64 hi \ ( __hex_at v 3 16 )
+    : u64 lo \ ( __hex_at v 19 16 )
+    : u64 span \ ( __hex_at v 36 16 )
+    : i flags # i \ ( __hex_at v 53 2 )
+    : SpanContext c @ SpanContext { hi lo span | & flags | TRACE_SAMPLED TRACE_RANDOM TRACE_REMOTE ( tracestate_none ) }
+    ? ! ( span_context_valid c ) { ^ @ ?SpanContext { F } } {}
+    ^ @ ?SpanContext { T c }
+}
+
+@ traceparent_push String out SpanContext c → v {
+    ( string_push_str out `00-` )
+    ( __hex_push out . c hi 16 )
+    ( __hex_push out . c lo 16 )
+    ( string_push_char out 45 )
+    ( __hex_push out . c span 16 )
+    ( string_push_char out 45 )
+    ( __hex_push out # u64 & . c flags | TRACE_SAMPLED TRACE_RANDOM 2 )
+}
+
+// What the two headers' values name. An absent header is an empty slice; a
+// traceparent that names nothing takes its tracestate with it.
+@ trace_context_parse ( Slice u ) parent ( Slice u ) state → SpanContext {
+    ^ ?? ( traceparent_parse parent ) {
+        T c → @ SpanContext { . c hi . c lo . c span . c flags ( tracestate_parse state ) }
+        F → ( span_context_none )
+    }
+}
+
+@ trace_context_push_headers String out SpanContext c → v {
+    ( string_push_str out `traceparent: ` )
+    ( traceparent_push out c )
+    ( string_push_str out `\r\n` )
+    ? ( tracestate_is_empty . c state ) {} {
+        ( string_push_str out `tracestate: ` )
+        ( string_push_str out ( tracestate_text . c state ) )
+        ( string_push_str out `\r\n` )
+    }
+}

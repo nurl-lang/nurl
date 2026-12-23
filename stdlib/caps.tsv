@@ -228,6 +228,11 @@ nurl_float_parse_strict	compute	computes on its arguments and memory the program
 nurl_float_scanned	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_flush_stderr	stdio.err	writes to the process's standard error
 nurl_flush_stdout	stdio.out	writes to the process's standard output
+nurl_local_at	mem	allocates, shares or releases memory of the process
+nurl_local_key	mem+panic	allocates, shares or releases memory of the process; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_local_place	mem	allocates, shares or releases memory of the process
+nurl_local_unset	mem	allocates, shares or releases memory of the process
+nurl_rand_id	random+panic	reads the operating system's randomness; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_stdout_ok	stdio.out	writes to the process's standard output
 nurl_free	mem	allocates, shares or releases memory of the process
 nurl_fs_rename	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)

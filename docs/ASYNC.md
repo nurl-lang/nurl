@@ -256,6 +256,13 @@ itself.
   change lives in a `( Locked T )`, an `( RwLocked T )` or an `Atomic`, or
   goes through a `Channel`, and an `Arc` shares a value nobody changes ([`MEMORY.md` §6.5](MEMORY.md); see
   [Operational caveats](#operational-caveats)).
+- **A value can follow a fiber.** A `( Local T )` (`stdlib/std/local.nu`)
+  has one value per fiber, and one per thread outside fibers; a fiber or
+  thread starts with a copy of its starter's. `local_with` sets it for the
+  length of a closure and puts the old value back on every way out, a panic
+  included. The current trace (`stdlib/std/trace.nu`) is one. The values
+  belong to the fiber, so a switch does not move them, and a program that
+  makes no `Local` pays nothing.
 - **A fiber that waits parks; its worker runs on.** Every blocking wait
   in `std/thread.nu` and `std/channel.nu` — a `Cond`, so a `Locked`
   whose value another fiber has checked out (`locked_take`),

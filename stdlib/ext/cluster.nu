@@ -71,6 +71,7 @@ $ `stdlib/std/net.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/rng.nu`
 $ `stdlib/std/trace.nu`
+$ `stdlib/ext/http_trace.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/msgpack.nu`
 $ `stdlib/ext/http.nu`
@@ -305,26 +306,11 @@ $ `stdlib/core/rcbox.nu`
     ^ ( response_json status env )
 }
 
-// Adopt an incoming W3C traceparent (if present) as the current trace, so
-// any call the handler makes propagates the same trace id.
-@ __apply_incoming_trace HttpRequest req → v {
-    : ?String tph ( header_get . req headers `traceparent` )
-    ?? tph {
-        T h → {
-            : TraceParsed p ( traceparent_parse ( string_data h ) )
-            ? != 0 . p ok { ( trace_set . p trace . p span ) } {}
-        }
-        F h → {}
-    }
-}
-
 @ registry_handler Registry r → ( @ HttpResponse HttpRequest ) {
     ^ \ HttpRequest req → HttpResponse {
-        // Save + adopt the incoming trace context; restore it after dispatch
-        // so the worker fiber's trace state doesn't leak between requests.
-        : i __st ( trace_current_trace )
-        : i __ss ( trace_current_span )
-        ( __apply_incoming_trace req )
+        // The handler works for the caller's trace, and so do the calls it
+        // makes and the fibers it starts.
+        : TraceScope _trace ( trace_enter ( http_trace_context . req headers ) )
         : b mp ( __req_is_msgpack req )
         : ?Json reqj ( __req_decode mp req )
         : HttpResponse resp ?? reqj {
@@ -339,7 +325,6 @@ $ `stdlib/core/rcbox.nu`
                 rp
             }
         }
-        ( trace_set __st __ss )
         ^ resp
     }
 }
@@ -547,19 +532,15 @@ $ `stdlib/core/rcbox.nu`
 
 @ cluster_wire_is_msgpack → b { ^ != g_cluster_wire 0 }
 
-// Build the request headers blob: Content-Type, plus a W3C `traceparent`
-// carrying the current trace id (a fresh child span per call) when a trace
-// is active — so a fan-out's hops share one trace id for log correlation.
+// The request's header lines: Content-Type, and the W3C trace headers when
+// the caller works for a trace, with a span id of the call's own — so a
+// fan-out's hops share one trace.
 @ __rpc_headers s content_type → String {
     : String h ( string_from `Content-Type: ` )
     ( string_push_str h content_type )
     ( string_push_str h `\r\n` )
-    ? ( trace_active ) {
-        ( string_push_str h `traceparent: ` )
-        : String tp ( traceparent_format ( trace_current_trace ) ( trace_new_span ) )
-        ( string_push_str h ( string_data tp ) )
-        ( string_push_str h `\r\n` )
-    } {}
+    : SpanContext now ( trace_current )
+    ? ( span_context_valid now ) { ( trace_context_push_headers h ( span_context_child now ) ) } {}
     ^ h
 }
 

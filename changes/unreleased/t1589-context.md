@@ -1,0 +1,33 @@
+### Added
+
+- **A value per fiber: `stdlib/std/local.nu`** (AGORA-1589). A `( Local T )`
+  is one name with a value of its own in every fiber, and in every thread
+  outside fibers. What a fiber or thread starts begins with a copy of its
+  value; `local_with` and `local_enter` put the old value back on every way
+  out, a panic included. It may be a global set at start. A program that makes
+  none runs the same instructions as before.
+- **W3C Trace Context: `stdlib/std/trace_context.nu`** (AGORA-1589). A
+  `SpanContext` holds the 128-bit trace id, the span id, the sampled and
+  random flags and the vendors' tracestate. `stdlib/ext/http_trace.nu` reads
+  it from HTTP headers and writes it to them. The W3C's own test suite passes
+  (`tools/w3c_trace_gate.sh`, 41 of 41, level 2 and strict).
+- **`rand_id`** (`stdlib/std/random.nu`): a random 64-bit identifier from a
+  pool each thread draws from the operating system 1 KB at a time, so it costs
+  a few nanoseconds instead of a system call.
+
+### Changed
+
+- **Breaking: `stdlib/std/trace.nu`** (AGORA-1589) holds the current
+  `SpanContext` of the running fiber or thread: `trace_current`,
+  `trace_enter`, `trace_with`. `trace_start`, `trace_set`, `trace_clear`,
+  `trace_current_trace`, `trace_current_span`, `trace_new_span`,
+  `trace_hex16`, `traceparent_format` and the 64-bit `TraceParsed` are gone.
+
+### Fixed
+
+- **Two requests at once no longer share one trace** (AGORA-1589). The
+  current trace was one pair of numbers for the whole process, so a request
+  served beside another read and overwrote its ids. An incoming trace id also
+  lost its upper 64 bits, its flags were always written as sampled, and
+  tracestate was dropped, which cut the trace for every service after a NURL
+  one. `stdlib/ext/cluster.nu` hands the caller's context on as it came.

@@ -6621,13 +6621,18 @@ int nurl_fcond_broadcast(void *c)          { (void)c; return 0; }
  * to call: wasm type-checks call_indirect exactly, and the SysV targets
  * discard the return through a throwaway slot on join.
  */
-typedef struct { void (*fn)(void *); void *env; } NurlThrOwned;
+typedef struct { void (*fn)(void *); void *env; void *locals; } NurlThrOwned;
+/* The block of context-local values (runtime_core.c §20b) of a thread
+ * outside fibers. */
+static __thread void *nurl__thread_locals;
 
 static void nurl__thr_owned_tramp(void *p) {
     NurlThrOwned b = *(NurlThrOwned *)p;
     free(p);
+    nurl__thread_locals = b.locals;
     b.fn(b.env);
     if (b.env) nurl_closure_drop(b.env);
+    nurl__locals_ended();
     nurl_cc_context_end();   /* the thread's refcount cycles, if any */
     nurl__journal_thread_exit();
     nurl__panic_thread_exit();
@@ -6641,8 +6646,9 @@ int nurl_pthread_create_owned(void *t, void *fn, void *env) {
     if (!b) return 11;  /* EAGAIN */
     b->fn  = (void (*)(void *))fn;
     b->env = nurl_closure_own_copy(env);
+    b->locals = nurl__locals_for_new();
     int rc = pthread_create(t, NULL, (void *(*)(void *))nurl__thr_owned_tramp, b);
-    if (rc != 0) { nurl_closure_drop(b->env); free(b); }
+    if (rc != 0) { nurl_closure_drop(b->env); nurl_locals_drop(b->locals); free(b); }
     return rc;
 }
 
@@ -7362,6 +7368,9 @@ typedef struct NurlFiber {
      * inline closure (one fiber per accepted connection, say) leaked
      * its env per spawn with no correct place to free it. */
     int              own_env;
+    /* The block of context-local values it carries (runtime_core.c §20b),
+     * NULL while it carries none. */
+    void            *locals;
     int              done_taken;     /* set after join freed it */
     /* Set (under join_m) by the worker once it is through with a finished
      * fiber — after it has swapped the fiber's recovery state back out. A
@@ -7492,6 +7501,12 @@ static pthread_mutex_t nurl__sched_life = PTHREAD_MUTEX_INITIALIZER;
 static __thread NurlWorker *nurl__tls_worker = NULL;
 /* An RwLocked holder is the running fiber when there is one (§19b). */
 static int nurl__rw_in_fiber(void) { NurlWorker *w = nurl__tls_worker; return w && w->current; }
+/* The running context's local values: the fiber's, or the thread's. */
+NURL_TLS_FN void **nurl__locals_home(void) {
+    NurlWorker *w = nurl__tls_worker;
+    NurlFiber *f = w ? w->current : NULL;
+    return f ? &f->locals : &nurl__thread_locals;
+}
 
 /* ── Context switching ───────────────────────────────────────────────
  *
@@ -7940,6 +7955,7 @@ static void nurl__fiber_entry(void *arg) {
 #endif
     if (f && f->fn) f->fn(f->env);
     if (f && f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
+    nurl__locals_ended();
     nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
     if (f) f->state = NF_DONE;
 #if defined(_WIN32) && defined(__x86_64__)
@@ -7969,6 +7985,7 @@ static void nurl__fiber_entry(unsigned hi, unsigned lo) {
     NurlFiber *f = (NurlFiber*)p;
     if (f && f->fn) f->fn(f->env);
     if (f && f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
+    nurl__locals_ended();
     nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
     if (f) f->state = NF_DONE;
     NurlWorker *w = nurl__tls_worker;
@@ -8317,6 +8334,7 @@ long long nurl_fiber_spawn(void *fn, void *env) {
     NurlFiber *f = nurl__fiber_alloc(fn, nurl_closure_own_copy(env), 0);
     if (!f) nurl__fiber_spawn_failed();
     f->own_env = 1;
+    f->locals = nurl__locals_for_new();
     nurl__enqueue_new(f);
     return (long long)(uintptr_t)f;
 }
@@ -8339,6 +8357,7 @@ long long nurl_fiber_spawn_joinable(void *fn, void *env) {
     NurlFiber *f = nurl__fiber_alloc(fn, nurl_closure_own_copy(env), 1);
     if (!f) nurl__fiber_spawn_failed();
     f->own_env = 1;
+    f->locals = nurl__locals_for_new();
     nurl__enqueue_new(f);
     return (long long)(uintptr_t)f;
 }
@@ -9075,6 +9094,7 @@ void      nurl_runtime_shutdown(void) {}
 #ifndef NURL_HAVE_FIBERS
 /* No fiber migrates between threads here: a lock's holder is the thread. */
 static int nurl__rw_in_fiber(void) { return 0; }
+NURL_TLS_FN void **nurl__locals_home(void) { return &nurl__thread_locals; }
 #endif
 
 /* ── §25  I/O reactor + timer wheel ─────────────────────────────── */

@@ -62,7 +62,8 @@ by threads), `mmap.nu` (`file_map` read-only memory-mapped file views),
 ## Time and concurrency
 
 `time.nu`, `thread.nu` (incl. `Locked [T]`), `atomic.nu` (`Atomic`),
-`rwlock.nu` (`RwLocked [T]`), `channel.nu`, `async.nu`, `async_ffi.nu` — see
+`rwlock.nu` (`RwLocked [T]`), `local.nu` (`Local [T]`: a value per fiber),
+`channel.nu`, `async.nu`, `async_ffi.nu` — see
 [Concurrency](./concurrency) for the full picture.
 
 ## Networking
@@ -119,7 +120,8 @@ the pieces `nurlpkg` is built from. See
 
 ## Diagnostics and dev tools
 
-`bench.nu`, `log.nu`, `trace.nu`, `panic.nu` (see
+`bench.nu`, `log.nu`, `trace.nu` and `trace_context.nu` (W3C Trace Context),
+`panic.nu` (see
 [Error handling](./error-handling)), `sort.nu`, `cmp.nu`, `random.nu`,
 `rng.nu`, `lifeguard.nu` (false-positive suppression for failure
 detectors), `dos.nu` (abuse-resistance limits), `nurldoc.nu`.
