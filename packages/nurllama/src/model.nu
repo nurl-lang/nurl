@@ -9879,8 +9879,10 @@ $ `stdlib/core/slice.nu`
 @ __lm_flow_sizes LlmImpl m i nc i grp → ( Vec i ) {
     : i pk * LM_CHUNK . m n_expert_used
     : ( Vec i ) sz ( vec_new [i] )
+    // (whole groups: no more than the window has, or the pass's last not full)
     : i w ( __lm_flow_win m nc )
-    ( vec_push [i] sz * * * grp / + w - grp 1 grp LM_CHUNK . m moe_d )
+    : i gs ? < w nc / w grp / + w - grp 1 grp
+    ( vec_push [i] sz * * * grp gs LM_CHUNK . m moe_d )
     ( vec_push [i] sz * nc pk )
     ( vec_push [i] sz * * 2 nc pk )
     ( vec_push [i] sz * * 2 nc pk )
