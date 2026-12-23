@@ -4,6 +4,7 @@
 // slots, or a table in one: no index can stop the program. A read outside
 // the Vec is 0, a write outside it does nothing.
 
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/net/dnswire.nu`
 
@@ -16,6 +17,14 @@ $ `stdlib/net/dnswire.nu`
     ( vec_clear [i] v )
     : ~ i k 0
     ~ < k n { ( vec_push [i] v 0 ) = k + k 1 }
+}
+
+// The bytes of a text at the end of `to`.
+@ text_bytes s text ( Vec u ) to → v {
+    : ( Slice u ) v ( slice_of_str text )
+    : i n ( slice_len [u] v )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] to # u ( slice_byte v k ) ) = k + k 1 }
 }
 
 // `n` bytes of `from`, from `at` on, at the end of `to`.
