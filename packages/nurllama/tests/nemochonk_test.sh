@@ -139,11 +139,19 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
         b=$(env "${F32X[@]}" "$NL" run "$WORK/q.gguf" "$P" -n 48 --temp 0 --ctx 2048 --mtp "$WORK/mtp.gguf" 2>"$WORK/err")
         [ -n "$a" ] && [ "$a" = "$b" ] && grep -q 'MTP drafts kept' "$WORK/err" && ok "drafting, $w prompt: the plain decode's text" || bad "drafting, $w prompt"
     done
-    # (four positions a step, their experts read past the page cache in
-    # batches beside the mixer)
-    a=$(env "${F32X[@]}" "$NL" run "$WORK/q.gguf" "$SHORT" -n 48 --temp 0 --ctx 1024 --mtp off 2>/dev/null)
-    b=$(env "${F32X[@]}" NURLLAMA_EXPERT_DIRECT=1 NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_SLOTS=40 "$NL" run "$WORK/q.gguf" "$SHORT" -n 48 --temp 0 --ctx 1024 --draft 3 --mtp "$WORK/mtp.gguf" 2>/dev/null)
-    [ -n "$a" ] && [ "$a" = "$b" ] && ok "three drafts a step, experts read directly: the plain decode's text" || bad "three drafts a step, experts read directly"
+    # (the default kernels, a step replayed as graphs and the missing experts
+    # loaded beside the mixer: the text of the experts all resident, with one
+    # position a step and with four, from RAM and read past the page cache;
+    # slots for all the prompt's picks, which else go through other kernels)
+    for d in "--mtp off" "--draft 3 --mtp $WORK/mtp.gguf"; do
+        a=$("$NL" run "$WORK/q.gguf" "$SHORT" -n 64 --temp 0 --ctx 1024 $d 2>/dev/null)
+        n=0
+        for e in NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_SLOTS=200 "NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_SLOTS=120 NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_DIRECT=1"; do
+            b=$(env $e "$NL" run "$WORK/q.gguf" "$SHORT" -n 64 --temp 0 --ctx 1024 $d 2>"$WORK/err")
+            [ -n "$a" ] && [ "$a" = "$b" ] && n=$((n+1)) || { echo "    $e $d: another text"; grep panic "$WORK/err"; }
+        done
+        [ $n = 4 ] && ok "a decode step's graphs, experts streamed four ways, ${d%% --mtp*}: the resident run's text" || bad "a decode step's graphs, experts streamed (${d%% --mtp*})"
+    done
     # (a block with another latent width)
     "$PY" - "$WORK/mtp.gguf" "$WORK/mtp-other.gguf" <<'PYEOF'
 import sys
