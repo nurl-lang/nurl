@@ -1,0 +1,89 @@
+name: nwasm
+
+# The WebAssembly runtime (packages/nwasm): its unit suites on every engine,
+# random programs against the reference wasmtime, and nurlc.wasm compiling
+# programs of the compiler's own corpus (packages/nwasm/tests/run.sh). Runs
+# when the package changes, and every night against main, where it reports
+# what a change elsewhere did to it and blocks nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/nwasm/**'
+      - '!packages/nwasm/**.md'
+      - '.github/workflows/nwasm.yml'
+  pull_request:
+    branches: [main]
+    # (the push's paths above)
+    paths:
+      - 'packages/nwasm/**'
+      - '!packages/nwasm/**.md'
+      - '.github/workflows/nwasm.yml'
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzz_n:
+        description: structured fuzz programs
+        default: '4000'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: nwasm tests
+    # the plain runner: it pulls no image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps (FFI libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config zstd \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+            libpq-dev zlib1g-dev libzstd-dev
+      - name: Install clang (LLVM release, pinned)
+        run: |
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+          clang --version
+      - name: Install zig, wasmtime and wasm-tools (pinned by content)
+        # zig and wasmtime as fuzz.yml pins them
+        run: |
+          mkdir -p "$HOME/zig" "$HOME/bin" /tmp/dl
+          get() { # url sha256 file
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "/tmp/dl/$3" "$1"
+            echo "$2  /tmp/dl/$3" | sha256sum -c -
+          }
+          get https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz \
+            3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a zig.tar.xz
+          tar -xf /tmp/dl/zig.tar.xz -C "$HOME/zig" --strip-components=1
+          get https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.2/wasmtime-v48.0.2-x86_64-linux.tar.xz \
+            f2b0ad1ce9253f2f9a38793c2c42cd1cba4e90b27dc40d685eaf723dc8438d94 wasmtime.tar.xz
+          tar -xf /tmp/dl/wasmtime.tar.xz -C "$HOME/bin" --strip-components=1
+          get https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz \
+            cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1 wasm-tools.tar.gz
+          tar -xf /tmp/dl/wasm-tools.tar.gz -C "$HOME/bin" --strip-components=1
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          echo "$HOME/zig" >> "$GITHUB_PATH"
+          echo "NURL_ZIG=$HOME/zig/zig" >> "$GITHUB_ENV"
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      - name: Test
+        env:
+          NWASM_FUZZ_N: ${{ inputs.fuzz_n || (github.event_name == 'schedule' && '40000') || '4000' }}
+        run: packages/nwasm/tests/run.sh
+      - name: Keep the programs that diverged
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nwasm-diverged
+          path: build/nwasm-tests/bad
+          if-no-files-found: ignore

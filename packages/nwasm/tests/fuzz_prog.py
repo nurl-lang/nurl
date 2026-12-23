@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""Differential fuzz for nwasm with structured programs.
+
+  tests/fuzz_prog.py <nwasm-binary> [--n 400] [--seed 1] [--jobs 4] [--keep DIR]
+
+tests/fuzz_diff.sh feeds random bytes to `wasm-tools smith`: any instruction,
+little structure. This one writes the code compilers write, and more of it
+than there are registers: functions that call each other with values waiting
+on the operand stack, nested counted loops over many live locals, loop
+counters compared against spilled bounds, selects, br_table, bulk memory,
+indirect calls. Every module exports `run`, which folds each function's
+results, the globals and the memory into one i64; that number must be the
+same on tier 8, tier 8 without BMI2, tier 7, tier 7 with bounds checks, the
+interpreter and wasmtime (a trap must be a trap everywhere).
+
+Needs wasm-tools and wasmtime on PATH.
+"""
+import argparse
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+INTS = ("i32", "i64")
+FLOATS = ("f32", "f64")
+BITS = {"i32": 32, "i64": 64}
+EDGE = {
+    32: [0, 1, 2, 3, 7, 8, 10, 31, 32, 33, 63, 127, 128, 255, 256, 65535, 65536,
+         0x7FFFFFFF, -1, -2, -8, -128, -129, -65536, -0x80000000],
+    64: [0, 1, 2, 3, 7, 8, 10, 31, 32, 63, 64, 255, 65535, 0x7FFFFFFF, 0x80000000,
+         0xFFFFFFFF, 0x100000000, 0x7FFFFFFFFFFFFFFF, -1, -2, -128, -0x80000000,
+         -0x80000001, -0x8000000000000000],
+}
+FEDGE = ["0", "-0", "1", "-1", "0.5", "1.5", "2.5", "-3.75", "1e10", "-1e10", "3.4e37",
+         "inf", "-inf", "1e-30", "255", "4294967296"]
+CMPS = ("eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u")
+PAGE = 65536
+
+
+class Func:
+    def __init__(self, idx, params, results):
+        self.idx, self.params, self.results = idx, params, results
+        self.locals = []
+        self.cost = 0
+        self.rec = False    # calls itself while its first parameter, an i32, is above 0
+
+
+class Gen:
+    """One module. Statements are lists of WAT lines; cost is an upper bound
+    on the instructions executed, so loops and calls cannot blow up."""
+
+    def __init__(self, seed):
+        self.r = random.Random(seed)
+        self.funcs = []
+        self.out = []
+        self.nglob = self.r.randint(1, 4)
+        self.gty = [self.r.choice(INTS) for _ in range(self.nglob)]
+        self.fp = self.r.random() < 0.45          # floats in this module at all
+        self.types = INTS + (FLOATS if self.fp else ())
+        self.calls = self.r.random() < 0.85
+        self.risky = self.r.random() < 0.12       # may trap: unmasked divisors, addresses, conversions
+        self.budget = 400_000
+
+    # ── expressions ─────────────────────────────────────────────
+    def const(self, t):
+        r = self.r
+        if t in INTS:
+            b = BITS[t]
+            if r.random() < 0.7:
+                v = r.choice(EDGE[b])
+            else:
+                v = r.getrandbits(b) - (1 << (b - 1))
+            return [f"{t}.const {v}"]
+        return [f"{t}.const {r.choice(FEDGE)}"]
+
+    def leaf(self, t):
+        r = self.r
+        mine = [k for k, x in enumerate(self.f.locals) if x == t]
+        if mine and r.random() < 0.85:
+            return [f"local.get {r.choice(mine)}"]
+        gs = [k for k, x in enumerate(self.gty) if x == t]
+        if gs and r.random() < 0.3:
+            return [f"global.get {r.choice(gs)}"]
+        return self.const(t)
+
+    def addr(self, d):
+        mask = self.r.choice([0xFF8, 0xFFF, 0x7FF0, 0x3C])
+        if self.risky and self.r.random() < 0.05:
+            return self.expr("i32", d - 1) + [f"i32.const {0x1FFFF}", "i32.and"]
+        a = self.expr("i32", d - 1) + [f"i32.const {mask}", "i32.and"]
+        if self.r.random() < 0.3:    # base + index, as an array access has it
+            a += self.expr("i32", 0) + ["i32.const 1020", "i32.and", "i32.add"]
+        return a
+
+    def off(self):
+        return self.r.choice(["", "", " offset=8", " offset=16", " offset=1", f" offset={self.r.randrange(4096)}"])
+
+    def cond(self, d):
+        r = self.r
+        k = r.random()
+        ints = [(q, x) for q, x in enumerate(self.f.locals) if x in INTS and q not in self.busy]
+        if k < 0.15 and ints:
+            # x = a + b, compared as it is made: the sum's web may start where the
+            # compared value's ends (and sometimes the sum is compared with itself)
+            q, t = r.choice(ints)
+            rhs = [f"local.get {q}"] if r.random() < 0.1 else self.leaf(t)
+            y = self.const(t) if r.random() < 0.5 else self.leaf(t)
+            return self.leaf(t) + y + [f"{t}.add", f"local.tee {q}"] + rhs + [f"{t}.{r.choice(CMPS)}"]
+        if k < 0.6:
+            t = r.choice(self.types)
+            a, b = self.expr(t, d - 1), self.expr(t, d - 1)
+            op = r.choice(CMPS) if t in INTS else r.choice(("eq", "ne", "lt", "gt", "le", "ge"))
+            return a + b + [f"{t}.{op}"]
+        t = r.choice(INTS)
+        if k < 0.7:
+            return self.expr(t, d - 1) + [f"{t}.eqz"]
+        if k < 0.8:
+            return self.expr(t, d - 1) + [f"{t}.eqz", "i32.eqz"]
+        if k < 0.9:
+            return self.expr("i32", d - 1) + [f"i32.const {1 << r.randrange(31)}", "i32.and"]
+        return self.expr("i32", d - 1)
+
+    def call(self, want, d):
+        """A call whose one result has type `want`, or None."""
+        r = self.r
+        if not self.calls:
+            return None
+        room = self.budget // max(1, self.mult)
+        c = [g for g in self.funcs if g.results == [want] and g.cost < room - self.f.cost // max(1, self.mult)]
+        if not c:
+            return None
+        g = r.choice(c)
+        self.charge(g.cost + 4)
+        a = []
+        for k, t in enumerate(g.params):
+            a += self.expr(t, d - 1) + (["i32.const 3", "i32.and"] if g.rec and k == 0 else [])
+        if r.random() < 0.2:
+            return a + [f"i32.const {g.idx}", f"call_indirect (type $t{g.idx})"]
+        return a + [f"call $f{g.idx}"]
+
+    def charge(self, n):
+        self.f.cost += n * self.mult
+
+    def expr(self, t, d):
+        r = self.r
+        self.charge(1)
+        if d <= 0 or r.random() < 0.15:
+            return self.leaf(t)
+        k = r.random()
+        if k < 0.14:
+            c = self.call(t, d)
+            if c:
+                return c
+        if k < 0.24:
+            return self.expr(t, d - 1) + self.expr(t, d - 1) + self.cond(d - 1) + ["select"]
+        if k < 0.28:
+            return self.cond(d - 1) + [f"if (result {t})"] + self.expr(t, d - 1) + ["else"] + self.expr(t, d - 1) + ["end"]
+        if t in FLOATS:
+            return self.fexpr(t, d, k)
+        b = BITS[t]
+        if k < 0.40:
+            ld = r.choice(["load", "load8_u", "load8_s", "load16_u", "load16_s"] + (["load32_u", "load32_s"] if b == 64 else []))
+            return self.addr(d) + [f"{t}.{ld}{self.off()}"]
+        if k < 0.46:
+            o = "i64" if t == "i32" else "i32"
+            cv = ["i32.wrap_i64"] if t == "i32" else [r.choice(["i64.extend_i32_s", "i64.extend_i32_u"])]
+            return self.expr(o, d - 1) + cv
+        if k < 0.50:
+            op = r.choice(["clz", "ctz", "popcnt", "extend8_s", "extend16_s"] + (["extend32_s"] if b == 64 else []))
+            return self.expr(t, d - 1) + [f"{t}.{op}"]
+        if k < 0.54:
+            if t == "i32":
+                return self.cond(d - 1)
+            if self.fp:
+                f = r.choice(FLOATS)
+                sat = "" if self.risky and r.random() < 0.3 else "_sat"
+                return self.expr(f, d - 1) + [f"i64.trunc{sat}_{f}_{r.choice('su')}"]
+        if k < 0.60:
+            op = r.choice(["div_s", "div_u", "rem_s", "rem_u"])
+            if r.random() < 0.6:
+                kq = r.choice([x for x in EDGE[b] if x not in (0, -1)])
+                return self.expr(t, d - 1) + [f"{t}.const {kq}", f"{t}.{op}"]
+            if self.risky and r.random() < 0.2:
+                return self.expr(t, d - 1) + self.expr(t, d - 1) + [f"{t}.{op}"]
+            return self.expr(t, d - 1) + self.expr(t, d - 1) + [f"{t}.const 1", f"{t}.or", f"{t}.const {(1 << (b - 1)) - 1}", f"{t}.and", f"{t}.{op}"]
+        op = r.choice(["add"] * 5 + ["sub"] * 2 + ["mul"] * 3 + ["and", "or", "xor"] * 2 + ["shl", "shr_s", "shr_u", "rotl", "rotr"])
+        x = self.expr(t, d - 1)
+        y = self.const(t) if r.random() < 0.4 else self.expr(t, d - 1)
+        return x + y + [f"{t}.{op}"]
+
+    def fexpr(self, t, d, k):
+        r = self.r
+        if k < 0.38:
+            return self.addr(d) + [f"{t}.load{self.off()}"] + self.canon(t)
+        if k < 0.46:
+            i = r.choice(INTS)
+            return self.expr(i, d - 1) + [f"{t}.convert_{i}_{r.choice('su')}"]
+        if k < 0.50:
+            o = "f32" if t == "f64" else "f64"
+            return self.expr(o, d - 1) + ["f64.promote_f32" if t == "f64" else "f32.demote_f64"]
+        if k < 0.60:
+            return self.expr(t, d - 1) + [f"{t}.{r.choice(['sqrt', 'abs', 'neg', 'ceil', 'floor', 'trunc', 'nearest'])}"]
+        op = r.choice(["add", "sub", "mul"] * 3 + ["div", "min", "max"])
+        return self.expr(t, d - 1) + self.expr(t, d - 1) + [f"{t}.{op}"]
+
+    def canon(self, t):
+        # a NaN's sign and payload are the engine's choice: make it one
+        return [f"call $canon_{t}"]
+
+    # ── statements ──────────────────────────────────────────────
+    def assign(self, d):
+        r = self.r
+        free = [k for k in range(len(self.f.locals)) if k not in self.busy]
+        if not free:
+            return []
+        k = r.choice(free)
+        return self.expr(self.f.locals[k], d) + [f"local.set {k}"]
+
+    def shuffle(self):
+        """Rotate a few locals of one type: a parallel copy in disguise."""
+        r = self.r
+        t = r.choice(self.types)
+        ks = [k for k, x in enumerate(self.f.locals) if x == t and k not in self.busy]
+        r.shuffle(ks)
+        ks = ks[: r.randint(2, 8)]
+        if len(ks) < 2:
+            return []
+        self.charge(2 * len(ks))
+        if r.random() < 0.5:
+            return [f"local.get {k}" for k in ks] + [f"local.set {k}" for k in ks]
+        out = []
+        for a, b in zip(ks, ks[1:]):
+            out += [f"local.get {b}", f"local.set {a}"]
+        return out
+
+    def store(self, d):
+        r = self.r
+        t = r.choice(self.types)
+        if t in FLOATS:
+            return self.addr(d) + self.expr(t, d) + self.canon(t) + [f"{t}.store{self.off()}"]
+        st = r.choice(["store", "store", "store8", "store16"] + (["store32"] if t == "i64" else []))
+        return self.addr(d) + self.expr(t, d) + [f"{t}.{st}{self.off()}"]
+
+    def loop(self, depth):
+        r = self.r
+        cs = [k for k, x in enumerate(self.f.locals) if x in INTS and k not in self.busy]
+        if len(cs) < 3 or self.mult > 4000:
+            return self.assign(2)
+        c = r.choice(cs)
+        t = self.f.locals[c]
+        n = r.randint(1, 9)
+        step = r.choice([1, 1, 1, 2, 4, 8])
+        self.busy.add(c)
+        held = {c}
+        # the bound: a constant, or a local that is as long-lived as the loop
+        bs = [k for k in cs if k != c and self.f.locals[k] == t]
+        head = [f"{t}.const 0", f"local.set {c}"]
+        if bs and r.random() < 0.6:
+            b = r.choice(bs)
+            self.busy.add(b)
+            held.add(b)
+            head += [f"{t}.const {n * step}", f"local.set {b}"]
+            bound = [f"local.get {b}"]
+        else:
+            bound = [f"{t}.const {n * step}"]
+        old = self.mult
+        self.mult *= n
+        self.charge(6)
+        lab = f"$l{self.nlab}"
+        ex = f"$x{self.nlab}"
+        self.nlab += 1
+        self.brk.append((ex, self.mult))
+        body = self.block(r.randint(1, 5), depth + 1)
+        self.brk.pop()
+        inc = [f"local.get {c}", f"{t}.const {step}", f"{t}.add"]
+        form = r.random()
+        if form < 0.65:
+            tail = inc + [f"local.tee {c}"] + bound + [f"{t}.{r.choice(['lt_s', 'lt_u', 'ne'])}", f"br_if {lab}"]
+        elif form < 0.8:
+            tail = inc + [f"local.set {c}"] + bound + [f"local.get {c}", f"{t}.gt_u", f"br_if {lab}"]
+        else:   # tested at the top
+            body = [f"local.get {c}"] + bound + [f"{t}.ge_u", f"br_if {ex}"] + body
+            tail = inc + [f"local.set {c}", f"br {lab}"]
+        self.mult = old
+        self.busy -= held
+        return head + [f"block {ex}", f"loop {lab}"] + body + tail + ["end", "end"]
+
+    def stmt(self, depth):
+        r = self.r
+        k = r.random()
+        self.charge(2)
+        if k < 0.42:
+            return self.assign(r.randint(1, 4))
+        if k < 0.50:
+            return self.store(r.randint(1, 3))
+        if k < 0.56:
+            g = r.randrange(self.nglob)
+            return self.expr(self.gty[g], 2) + [f"global.set {g}"]
+        if k < 0.62:
+            return self.shuffle()
+        if k < 0.74 and depth < 4:
+            return self.loop(depth)
+        if k < 0.84 and depth < 5:
+            c = self.cond(2)
+            a = self.block(r.randint(1, 3), depth + 1)
+            if r.random() < 0.5:
+                return c + ["if"] + a + ["else"] + self.block(r.randint(1, 3), depth + 1) + ["end"]
+            return c + ["if"] + a + ["end"]
+        if k < 0.88 and self.brk:
+            return self.cond(2) + [f"br_if {r.choice(self.brk)[0]}"]
+        if k < 0.92 and depth < 4:
+            n = r.randint(2, 4)
+            labs = [f"$s{self.nlab}_{j}" for j in range(n)]
+            self.nlab += 1
+            t = r.choice(self.types)
+            vals = r.random() < 0.4       # the table's branches carry a value
+            kk = [q for q, x in enumerate(self.f.locals) if x == t and q not in self.busy]
+            vals = vals and bool(kk)
+            res = f" (result {t})" if vals else ""
+            out = [f"block {x}{res}" for x in reversed(labs)]
+            if vals:
+                out += self.expr(t, 2)
+            out += self.expr("i32", 2) + [f"i32.const {n + 1}", "i32.rem_u", "br_table " + " ".join(labs) + f" {labs[0]}"]
+            for x in labs:
+                out += ["end"]
+                if vals:
+                    out += [f"local.set {r.choice(kk)}"]
+                out += self.assign(2)
+                if vals and x != labs[-1]:
+                    out += self.expr(t, 1)
+            return out
+        if k < 0.95:
+            self.charge(80)
+            n = ["i32.const 63", "i32.and"]
+            if r.random() < 0.5:
+                return self.addr(1) + self.addr(1) + self.expr("i32", 1) + n + ["memory.copy"]
+            return self.addr(1) + self.expr("i32", 1) + self.expr("i32", 1) + n + ["memory.fill"]
+        # an expression statement that leaves several values over calls
+        t = r.choice(INTS)
+        m = r.randint(2, 6)
+        out = []
+        for _ in range(m):
+            out += self.expr(t, 2)
+        out += [f"{t}.{r.choice(['add', 'xor', 'sub', 'mul'])}" for _ in range(m - 1)]
+        ks = [q for q, x in enumerate(self.f.locals) if x == t and q not in self.busy]
+        return out + ([f"local.set {r.choice(ks)}"] if ks else ["drop"])
+
+    def block(self, n, depth):
+        out = []
+        for _ in range(n):
+            if self.f.cost > self.budget:
+                break
+            out += self.stmt(depth)
+        return out
+
+    # ── functions ───────────────────────────────────────────────
+    def fold(self, t):
+        """i64 bits of the value of type t on the stack."""
+        if t == "i64":
+            return []
+        if t == "i32":
+            return ["i64.extend_i32_s"]
+        c = [f"call $canon_{t}"]
+        return c + (["i32.reinterpret_f32", "i64.extend_i32_u"] if t == "f32" else ["i64.reinterpret_f64"])
+
+    def func(self, idx):
+        r = self.r
+        np = r.choice([0, 1, 1, 2, 2, 3, 4, 5, 5, 6, 8])
+        nr = r.choice([1] * 8 + [0, 2])
+        f = Func(idx, [r.choice(self.types) for _ in range(np)], [r.choice(self.types) for _ in range(nr)])
+        nl = r.choice([1, 3, 6, 12, 20, 30])
+        f.locals = f.params + [r.choice(self.types) for _ in range(nl)]
+        f.rec = self.calls and np > 0 and f.params[0] == "i32" and r.random() < 0.5
+        self.f, self.mult, self.busy, self.brk, self.nlab = f, 4 if f.rec else 1, {0} if f.rec else set(), [], 0
+        body = self.block(r.randint(1, 9 if nl > 6 else 5), 0)
+        if f.rec:
+            body += ["local.get 0", "i32.const 0", "i32.gt_s", "if"]
+            body += ["local.get 0", "i32.const 1", "i32.sub"]
+            for t in f.params[1:]:
+                body += self.expr(t, 2)
+            body += [f"call $f{idx}"]
+            for t in reversed(f.results):
+                ks = [q for q, x in enumerate(f.locals) if x == t and q != 0]
+                body += [f"local.set {r.choice(ks)}"] if ks else ["drop"]
+            body += ["end"] + self.block(r.randint(0, 3), 0)
+        sig = "".join(f" (param {t})" for t in f.params) + "".join(f" (result {t})" for t in f.results)
+        self.out.append(f"(type $t{idx} (func{sig}))")
+        lines = [f"(func $f{idx} (type $t{idx})" + "".join(f" (local {t})" for t in f.locals[np:])] + body
+        # every local reaches a global, so no wrong value stays unseen
+        lines += ["global.get $chk"]
+        for k, t in enumerate(f.locals):
+            lines += ["i64.const 6364136223846793005", "i64.mul", f"local.get {k}"] + self.fold(t) + ["i64.xor"]
+        lines += ["global.set $chk"]
+        for t in f.results:
+            lines += self.expr(t, 3)
+        lines += [")"]
+        self.out += lines
+        self.funcs.append(f)
+
+    def module(self):
+        r = self.r
+        nf = r.randint(2, 7)
+        for k in range(nf):
+            self.func(k)
+        main = ['(func (export "run") (result i64)']
+        for g in self.funcs:
+            for _ in range(2 if g.cost < 100_000 else 1):
+                for k, t in enumerate(g.params):
+                    main += ["i32.const 3"] if g.rec and k == 0 else self.const(t)
+                main += [f"call $f{g.idx}"]
+                for t in reversed(g.results):
+                    main += self.fold(t) + ["global.get $chk", "i64.const 31", "i64.mul", "i64.add", "global.set $chk"]
+        for k, t in enumerate(self.gty):
+            main += [f"global.get {k}"] + self.fold(t) + ["global.get $chk", "i64.const 31", "i64.mul", "i64.add", "global.set $chk"]
+        main += ["(local.set $p (i32.const 0))", "loop $m", "global.get $chk", "i64.const 1099511628211", "i64.mul",
+                 "local.get $p", "i64.load", "i64.xor", "global.set $chk", "local.get $p", "i32.const 8", "i32.add",
+                 "local.tee $p", f"i32.const {PAGE}", "i32.lt_u", "br_if $m", "end", "global.get $chk", ")"]
+        main[0] += " (local $p i32)"
+        r2 = random.Random(r.random())
+        data = "".join(f"\\{r2.randrange(256):02x}" for _ in range(256))
+        head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf} funcref)",
+                "(elem (i32.const 0) " + " ".join(f"$f{k}" for k in range(nf)) + ")"]
+        head += [f"(global (mut {t}) ({t}.const {k + 3}))" for k, t in enumerate(self.gty)]
+        head += ["(global $chk (mut i64) (i64.const 14695981039346656))"]
+        for t in FLOATS:
+            head += [f"(func $canon_{t} (param {t}) (result {t}) ({t}.const 7) (local.get 0) "
+                     f"({t}.ne (local.get 0) (local.get 0)) select)"]
+        return "\n".join(head + self.out + main + [")"])
+
+
+ENGINES = (("rjit", {}), ("rjit-nobmi", {"NURL_NWASM_BMI2": "0"}), ("tmpl", {"NURL_NWASM_RJIT": "0"}),
+           ("tmpl-checks", {"NURL_NWASM_GUARD": "0"}), ("interp", {"NURL_NWASM_JIT": "0"}))
+
+
+def run(cmd, env=None):
+    try:
+        p = subprocess.run(cmd, env=dict(os.environ, **(env or {})), capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT", ""
+    if p.returncode == 0:
+        return "V:" + p.stdout.strip(), ""
+    return ("CRASH" if p.returncode < 0 or "panic" in p.stderr else "T"), p.stderr.strip()[-300:]
+
+
+def one(seed, nwasm, work, keep):
+    wat = Gen(seed).module()
+    base = os.path.join(work, f"p{seed}")
+    with open(base + ".wat", "w") as f:
+        f.write(wat)
+    p = subprocess.run(["wasm-tools", "parse", base + ".wat", "-o", base + ".wasm"], capture_output=True, text=True)
+    p = p if p.returncode else subprocess.run(["wasm-tools", "validate", base + ".wasm"], capture_output=True, text=True)
+    if p.returncode:
+        return seed, "GENERATOR", p.stderr[:400]
+    ref, rmsg = run(["wasmtime", "run", "-C", "cache=n", "--invoke", "run", base + ".wasm"])
+    got = {n: run([nwasm, "run", "--invoke", "run", base + ".wasm"], e) for n, e in ENGINES}
+    bad = {n: v for n, v in got.items() if v[0] != ref}
+    if bad:
+        if keep:
+            os.makedirs(keep, exist_ok=True)
+            for x in (".wat", ".wasm"):
+                os.replace(base + x, os.path.join(keep, f"p{seed}{x}"))
+        return seed, "DIVERGE", f"ref={ref} {rmsg} " + " ".join(f"{n}={v[0]} {v[1]}" for n, v in got.items())
+    for x in (".wat", ".wasm"):
+        os.unlink(base + x)
+    return seed, "ok", ref
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("nwasm")
+    ap.add_argument("--n", type=int, default=400)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--keep", help="directory for modules that diverge")
+    ap.add_argument("--print", action="store_true", help="print the program of --seed and stop")
+    a = ap.parse_args()
+    if a.print:
+        print(Gen(a.seed).module())
+        return 0
+    nbad = ntrap = 0
+    with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(a.jobs) as ex:
+        for seed, st, msg in ex.map(lambda s: one(s, a.nwasm, work, a.keep), range(a.seed, a.seed + a.n)):
+            if st == "ok":
+                ntrap += msg == "T"
+            else:
+                nbad += 1
+                print(f"{st} seed={seed} {msg}", flush=True)
+    print(f"programs={a.n} value={a.n - ntrap - nbad} trap={ntrap} bad={nbad}")
+    if nbad == 0:
+        print("FUZZ-CLEAN")
+    return 1 if nbad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

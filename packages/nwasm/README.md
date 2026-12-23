@@ -443,26 +443,31 @@ src/main.nu     CLI: WASI command mode (run _start) and direct --invoke mode
 ## Tests
 
 ```sh
-NURL_STDLIB=<repo> ../../nurl.sh tests/interp_test.nu /tmp/it && /tmp/it
-NURL_STDLIB=<repo> ../../nurl.sh tests/wasi_test.nu  /tmp/nwasm && /tmp/nwasm
-# (also: mem_test, table_test, float_test, semantics_test, hardening_test,
-#  atomics_test)
-
-# End-to-end: the same NURL program built native and as wasm, both talking
-# to real sockets, output compared. Needs ../wasmbuilder.
-./tests/net_test.sh
-
-# Same idea for wasi-threads: four threads over one shared heap.
-./tests/threads_test.sh
-
-# Every suite above also runs under NURL_NWASM_RJIT=0 (tier 7),
-# NURL_NWASM_JIT=0 (the interpreter) and NURL_NWASM_BMI2=0; tier 8 alone:
-NURL_STDLIB=<repo> ../../nurl.sh tests/rjit_smoke.nu /tmp/rs && /tmp/rs
-
-# Differential against the reference wasmtime (needs wasm-tools, wasmtime):
-./tests/fuzz_diff.sh <nwasm-binary> 400        # random modules, every engine
-./tests/divconst_diff.sh <nwasm-binary>        # division by constants
+tests/run.sh          # everything below
+tests/run.sh quick    # the unit suites alone, no other tool needed
 ```
+
+It runs from any directory of a NURL checkout after `./build.sh`; all but
+`quick` also need `wasm-tools`, `wasmtime` and `zig` on the path.
+
+- **The unit suites** (`tests/*_test.nu`), each on tier 8, tier 8 without BMI2,
+  tier 7, tier 7 without pins, tier 7 with bounds checks and the interpreter.
+  One alone: `NURL_STDLIB=<repo> ../../nurl.sh tests/interp_test.nu /tmp/it &&
+  /tmp/it`, with `NURL_NWASM_RJIT=0` (tier 7), `NURL_NWASM_JIT=0` (the
+  interpreter), `NURL_NWASM_PIN=0`, `NURL_NWASM_GUARD=0` or
+  `NURL_NWASM_BMI2=0` in its environment.
+- **Random programs against the reference wasmtime**, on every engine:
+  `tests/fuzz_prog.py <nwasm-binary> --n 4000` writes structured programs with
+  more live values than registers, `tests/fuzz_diff.sh <nwasm-binary> 400`
+  random instructions, `tests/divconst_diff.sh <nwasm-binary>` divisions by
+  constants.
+- **The NURL compiler as a guest**: `nurlc.wasm` compiles programs of the
+  compiler's own corpus, and the IR must be the native compiler's.
+- **Host imports**: `tests/net_test.sh` runs one socket program native and as
+  wasm and compares the output.
+
+`tests/threads_test.sh`, which `run.sh` leaves out, does the same for four
+threads over one shared heap.
 
 ## License
 

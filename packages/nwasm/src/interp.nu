@@ -5220,6 +5220,10 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                                 = pwk + pwk 1
                                             }
                                             ? != 0 pinw { ( __jit_sync_pins buf pins 0 ) } { ( __jit_sync_pins buf pins 4 ) }
+                                            // a one-parameter callee takes arg0 in rdx on the direct
+                                            // path (the memory copy still backs the call-out fallback):
+                                            // read here, while r9 / r10 still hold their pins
+                                            ? & & == op 50 >= a nimp == wargs 1 { ( __jit_ldrdx_m buf pmap xmap cvals b raxslot ) } {}
                                             ? != 0 hasup10 { ( __jit_b buf 76 ) ( __jit_b buf 139 ) ( __jit_b buf 87 ) ( __jit_b buf 16 ) } {}  // mov r10,[rdi+16] — the callee expects the invariant
                                             ? != 0 hasup9 { ( __jit_b buf 76 ) ( __jit_b buf 139 ) ( __jit_b buf 79 ) ( __jit_b buf 24 ) } {}  // mov r9,[rdi+24]
                                             ( __jit_sync_xpins buf xpins )
@@ -5238,13 +5242,6 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                                 : ~ i jz_at -1
                                                 : ~ i jok_at -1
                                                 ? >= a nimp {
-                                                    // a one-parameter callee takes arg0 in rdx on the direct
-                                                    // path (the memory copy still backs the call-out fallback)
-                                                    : s ct9 ( _module_func_type m a )
-                                                    ? != # i ct9 0 {
-                                                        : *FuncType ctt9 # *FuncType ct9
-                                                        ? == 1 ( vec_len [i] . ctt9 params ) { ( __jit_ldrdx_m buf pmap xmap cvals b raxslot ) } {}
-                                                    } {}
                                                     ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * . pf nslots 8 )  // lea rcx,[rbx+nslots*8] — the callee's frame base
                                                     : i fto + 16 * - a nimp 8  // anchor offset of ftab[di]
                                                     ? <= fto 127 { ( __jit_b buf 73 ) ( __jit_b buf 139 ) ( __jit_b buf 64 ) ( __jit_b buf fto ) } {  // mov rax,[r8+fto]
