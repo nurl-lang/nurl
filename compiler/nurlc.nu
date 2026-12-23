@@ -123156,8 +123156,10 @@ unsafe @ __holds_user_drop s ty i depth → b {
 }
 
 // An owned slice type's name in drop and copy function names: `sl.` and
-// its spelling with `{` `L`, `}` `R`, `,` `_`, `*` `P`, `(` `$`, `)` `-`,
-// `%` and blanks dropped — an identifier, which `{ T*, i64 }` is not. Read
+// its spelling with `{` `L`, `}` `R`, `,` `_`, `*` `P`, `(` and
+// `)` `$` (a `)` is the one a `*` follows), `%` and blanks dropped — a name of
+// the bytes the IR passes read one in (__dce_ident_byte), which
+// `{ T*, i64 }` is not. Read
 // back through `slicelit##` (__park_ty / __unpark_ty). (A slice of
 // closures has parentheses in its spelling: kept, its drop's name was no
 // LLVM identifier, agora #891.)
@@ -123168,7 +123170,7 @@ unsafe @ __slice_mangle s ty → s {
     : ~ i k 0
     ~ < k n {
         : i ch ( nurl_str_at p n k )
-        = out ( nurl_str_cat out ? == ch 42 `P` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? == ch 40 `$` ? == ch 41 `-` ? | == ch 32 == ch 37 `` ( nurl_str_slice ty k 1 ) )
+        = out ( nurl_str_cat out ? == ch 42 `P` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? | == ch 40 == ch 41 `$` ? | == ch 32 == ch 37 `` ( nurl_str_slice ty k 1 ) )
         = k + k 1
     }
     ? == 0 ( nurl_sym_len2 g_impl_name_syms `slicelit##` out ) { ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `slicelit##` out ) ty ) } {}
