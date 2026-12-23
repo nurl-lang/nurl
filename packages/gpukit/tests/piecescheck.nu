@@ -6,6 +6,8 @@
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/std/pfile.nu`
 $ `src/dev.nu`
 
 : ~ i g_bad 0
@@ -26,6 +28,26 @@ $ `src/dev.nu`
     : GpuPinned h ( gk_pinned kit * 8 words )
     : ~ i j 0
     ~ & ( gpu_pinned_ok h ) < j words { ( gpu_pinned_put_i64 h * 8 j ( word_of k j ) ) = j + j 1 }
+    ^ h
+}
+
+// `n` bytes, byte j holding j: read from a file, which can end anywhere.
+@ counted GpuKit kit i n → GpuPinned {
+    : GpuPinned h ( gk_pinned kit n )
+    : ( Vec u ) raw ( vec_new [u] )
+    : ~ i j 0
+    ~ < j n { ( vec_push [u] raw # u j ) = j + j 1 }
+    : String path ?? ( fs_tempfile `/tmp` `pieces` ) { T p → p F _ → ( string_from `pieces.tmp` ) }
+    ?? ( write_file_bytes ( string_data path ) raw ) { T _ → {} F _ → { ( expect F `a file to read` ) } }
+    ?? ( pfile_open ( string_data path ) PFILE_READ ) {
+        T f → {
+            : ( Vec GpuPinRead ) rs ( vec_new [GpuPinRead] )
+            ( vec_push [GpuPinRead] rs @ GpuPinRead { 0 f 0 n } )
+            ( expect == n ( vec_at [i] ( gpu_pinned_read h rs 1 ) 0 ) `its bytes` )
+        }
+        F _ → { ( expect F `open it` ) }
+    }
+    ?? ( file_delete ( string_data path ) ) { T _ → {} F _ → {} }
     ^ h
 }
 
@@ -79,6 +101,30 @@ $ `src/dev.nu`
         ( expect same `every word where it was put, zeros elsewhere` )
         = turn + turn 1
     }
+
+    // one whose end is no whole word: each load reads as far as its own width
+    // goes, and an index that counts counts once
+    : GpuPinned odd ( counted kit 14 )
+    : GkPieces u ( gk_pieces kit 1 14 )
+    ( expect ( gk_pieces_put u 0 odd ) `a piece of 14 bytes` )
+    : ~ GkCall o ( gk_call_new )
+    ( gk_call_pieces_in o `P` u ) ( gk_call_dev o `y` y )
+    ( expect ( gk_run_checked_dev kit o `pieces_odd` `if (gid < 1) {
+    long long j = 12;
+    ST(y, 0, (long long)LD(P, j++));
+    ST(y, 1, j);
+    ST(y, 2, (long long)LD(P, 13));
+    ST(y, 3, (long long)LD(P, 14));
+    ST(y, 4, (long long)LD16(P, 12));
+    ST(y, 5, (long long)LD16(P, 14));
+    ST(y, 6, (long long)LD32(P, 8));
+    ST(y, 7, (long long)LD32(P, 12));
+}` 1 64 ) `read it at every width` )
+    : ( Vec i ) go ( vec_zeroed [i] n )
+    ( expect ( gk_dbuf_download_i kit y go ) `read them back` )
+    ( expect & & == ( vec_at [i] go 0 ) 12 == ( vec_at [i] go 1 ) 13 & == ( vec_at [i] go 2 ) 13 == ( vec_at [i] go 3 ) 0 `its last bytes, one by one` )
+    ( expect & == ( vec_at [i] go 4 ) 3340 == ( vec_at [i] go 5 ) 0 `its last two` )
+    ( expect & == ( vec_at [i] go 6 ) 185207048 == ( vec_at [i] go 7 ) 0 `its last whole word, and none past it` )
 
     // no windows into them
     : ~ GkCall w ( gk_call_new )

@@ -198,8 +198,13 @@ $ `kernels.nu`
             ( vec_push [i] out s )
         } {}
     }
-    ? >= . . c late qh ( vec_len [i] . . c late q ) {
-        ( vec_clear [i] . . c late q )
+    // (what has been handed out goes, once it is the most of it)
+    : i nq ( vec_len [i] . . c late q )
+    ? & > . . c late qh 0 >= * 2 . . c late qh nq {
+        : ( Vec i ) rest ( vec_new [i] )
+        : ~ i j . . c late qh
+        ~ < j nq { ( vec_push [i] rest ( vec_at [i] . . c late q j ) ) = j + j 1 }
+        = . . c late q rest
         = . . c late qh 0
     } {}
     ^ out

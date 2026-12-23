@@ -778,19 +778,21 @@ static __device__ inline unsigned int __gk_ldu32_32(const unsigned char* p, long
 // to its piece, then an address and a length for each. A piece that is not
 // there has the address 0, and is read as zeros.
 #ifdef __CUDACC__
-static __device__ inline
+#define __GK_PIECE_FN static __device__ inline
 #else
-static inline
+#define __GK_PIECE_FN static inline
 #endif
-unsigned int __gk_ldp32(const unsigned char* p, long long n, long long i) {
+// (where byte i lies, aligned to its load of w bytes; 0: no piece has all w)
+__GK_PIECE_FN unsigned long long __gk_piece(const unsigned char* p, long long n, long long i, unsigned long long w) {
     const unsigned long long* t = (const unsigned long long*)p;
-    unsigned long long u = (unsigned long long)i & ~3ULL, s = t[0], k = u >> s;
+    unsigned long long u = (unsigned long long)i & ~(w - 1), s = t[0], k = u >> s;
     if (k >= ((unsigned long long)n - 8) / 16) return 0;
     unsigned long long a = t[1 + 2 * k], b = t[2 + 2 * k], o = u - (k << s);
-    return a != 0 && o + 4 <= b ? *(const unsigned int*)(a + o) : 0;
+    return a != 0 && o + w <= b ? a + o : 0;
 }
-#define __gk_ldp16(p, n, i) ((__gk_ldp32(p, n, i) >> (8 * ((i) & 2))) & 65535u)
-#define __gk_ldp8(p, n, i) ((__gk_ldp32(p, n, i) >> (8 * ((i) & 3))) & 255u)
+__GK_PIECE_FN unsigned int __gk_ldp32(const unsigned char* p, long long n, long long i) { unsigned long long a = __gk_piece(p, n, i, 4); return a != 0 ? *(const unsigned int*)a : 0; }
+__GK_PIECE_FN unsigned int __gk_ldp16(const unsigned char* p, long long n, long long i) { unsigned long long a = __gk_piece(p, n, i, 2); return a != 0 ? *(const unsigned short*)a : 0; }
+__GK_PIECE_FN unsigned int __gk_ldp8(const unsigned char* p, long long n, long long i) { unsigned long long a = __gk_piece(p, n, i, 1); return a != 0 ? *(const unsigned char*)a : 0; }
 // A byte window's word (w = 2 or 4 bytes): the aligned word holding window
 // byte i when the whole word lies inside the window [wo, wo + wl); else the
 // window's first whole word; a window with none (or a strided one) reads

@@ -96,6 +96,15 @@ for be in $BACKENDS; do for m in f32 q; do for w in short long; do
     env "$(on $be)" "${F32X[@]}" "$NL" logits "$WORK/$m.gguf" "$P" --ctx 2048 > "$WORK/o" 2>"$WORK/err" || tail -2 "$WORK/err"
     close "$WORK/o" "$WORK/$m.$w" 2e-5 && ok "$m, $w prompt, $be" || bad "$m, $w prompt, $be"
 done; done; done
+# (layers whose experts are of two types, out of a cache: a slot holds each as
+# its own — every float product exact, for with x in int8 another expert may win)
+for x in 1 2; do
+    "$PY" $REF make "$WORK/mix$x.gguf" q "" n_exp=64 latent=256 ff_exp=512 mix=$x && "$PY" $REF logits "$WORK/mix$x.gguf" "$IL" > "$WORK/mix$x.long"
+    for be in $BACKENDS; do for r in 0 64; do
+        env "$(on $be)" "${F32X[@]}" NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=$r "$NL" logits "$WORK/mix$x.gguf" "$LONG" --ctx 2048 > "$WORK/o" 2>"$WORK/err" || tail -2 "$WORK/err"
+        close "$WORK/o" "$WORK/mix$x.long" 2e-5 && ok "experts of two types ($x), 130 slots, $r MiB in RAM, $be" || bad "experts of two types ($x), 130 slots, $r MiB in RAM, $be"
+    done; done
+done
 # (dense layers narrower than the experts, and a latent width whose mxfp4
 # rows are not whole words: those go up as f32)
 "$PY" $REF make "$WORK/odd.gguf" q "" n_ff=128 ff_exp=256 latent=64 && "$PY" $REF logits "$WORK/odd.gguf" "$IL" > "$WORK/odd.long"
@@ -187,10 +196,14 @@ if [ "$BACKENDS" != cpu ]; then
     # in RAM are — with places for all of them, and with fewer than it needs)
     "$PY" $REF make "$WORK/cols.gguf" q "" n_exp=64 latent=256 ff_exp=512
     wide=$(MODEL=cols TOKENS=60 prompts NURLLAMA_EXPERT_CACHE=0)
+    # (the layout is one for tensor cores: elsewhere nothing is read in RAM)
+    dev=$(sed -n 's/^\[nurllama\] device: //p' "$WORK/srv" | head -1)
+    cap=$(nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader 2>/dev/null | grep -F "$dev," | head -1 | sed 's/.*, *//')
+    awk -v c="${cap:-0}" 'BEGIN { exit !(c >= 8) }' && far=1 || { far=0; echo "  SKIP down projections read in RAM: ${dev:-the device} has no tensor cores (${cap:-unknown})"; }
     for e in "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=28" "NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=0"; do
         got=$(MODEL=cols TOKENS=60 prompts $e)
         f=$(sed -n 's/.*reply .* copied back), \([0-9]*\) used from RAM.*/\1/p' "$WORK/srv" | awk '{ n += $1 } END { print n + 0 }')
-        case $e in *RAM=0) g=$([ "$f" = 0 ] && echo 1) ;; *) g=$([ "$f" -gt 20 ] && echo 1) ;; esac
+        case $far$e in 0*|*RAM=0) g=$([ "$f" = 0 ] && echo 1) ;; *) g=$([ "$f" -gt 20 ] && echo 1) ;; esac
         # (an expert is 2 x 256 x 512 weights of 17/32 bytes: each load counts it once, whether it came whole or in halves)
         b=$(sed -n 's/.*reply [0-9]* hits, \([0-9]*\) loads .* \([0-9]*\) MiB in .*/\1 \2/p' "$WORK/srv" | awk '{ n += $1; b += $2 } END { print (b <= n * 139264 / 1048576 + 1) ? 1 : 0, b "MiB_for_" n }')
         [ "${b% *}" = 1 ] || bad "down projections by columns, $e: bytes counted twice (${b#* })"

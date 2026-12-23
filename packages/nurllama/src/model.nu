@@ -6004,17 +6004,21 @@ $ `stdlib/core/slice.nu`
         : GkBuf stg . . m xc stage
         ? ( gk_hbuf_upload_bytes kit ( gk_hbuf_of stg 0 / nbe 2 F ) bytes ) {} { ^ F }
         : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
-        : b ok & ( lk_repack kit ( vec_at [i] . . m xc pgt p ) ( gk_bbuf_of stg 0 nbe ) ( gk_bbuf_of pool off nbe ) / cols 32 / nbe ( gguf_type_size gt ) rp ) ( lk_run rp )
+        : b ok & ( lk_repack kit ( __lm_xc_type m p gt ) ( gk_bbuf_of stg 0 nbe ) ( gk_bbuf_of pool off nbe ) / cols 32 / nbe ( gguf_type_size gt ) rp ) ( lk_run rp )
         : b _s ( gk_sync kit )
         ? ok {} { ^ F }
     } {
         ? ( gk_hbuf_upload_bytes kit ( gk_hbuf_of pool off / nbe 2 F ) bytes ) {} { ^ F }
     }
-    : b _w ( vec_set [LkW] . . m xc slotw + * s 3 p ( __lm_w_at pool off ? == ( vec_at [i] . . m xc pgt p ) LK_MX4_COLS LK_MX4_COLS gt nbe ) )
+    : b _w ( vec_set [LkW] . . m xc slotw + * s 3 p ( __lm_w_at pool off ( __lm_xc_type m p gt ) nbe ) )
     // (on the device: the expert's pages leave the resident set)
     ( gguf_tensor_dontneed gg t + * e nbx ? & fz == p 1 nbe 0 nbe )
     ^ T
 }
+
+// How a slot holds projection `p` of an expert the file has as `gt`: that
+// (layers need not agree), or by columns, which every layer's is then.
+@ __lm_xc_type LlmImpl m i p i gt → i { ^ ? == ( vec_at [i] . . m xc pgt p ) LK_MX4_COLS LK_MX4_COLS gt }
 
 // Slots ss after a failed load into them: whatever they held is gone (the
 // load may have written part of the new expert), so nothing maps to them.
@@ -6176,10 +6180,14 @@ $ `stdlib/core/slice.nu`
     ( xc_ram_chunk . m xc mem )
 }
 
-// The last one's memory given back: no slot is late (__lm_ram_join).
-@ __lm_ram_unchunk inout LlmImpl m → v {
-    ? . . . m xc late on { : b _p ( gk_pieces_put ( vec_at [GkPieces] . . . m xc late pcs 0 ) - ( vec_len [GpuPinned] . . . m xc ram mem ) 1 ( gpu_pinned_none ) ) } {}
+// The last one's memory given back: no slot is late (__lm_ram_join). F, and
+// it stays, when the device still finds it.
+@ __lm_ram_unchunk inout LlmImpl m → b {
+    ? . . . m xc late on {
+        ? ( gk_pieces_put ( vec_at [GkPieces] . . . m xc late pcs 0 ) - ( vec_len [GpuPinned] . . . m xc ram mem ) 1 ( gpu_pinned_none ) ) {} { ^ F }
+    } {}
     ( xc_ram_unchunk . m xc )
+    ^ T
 }
 
 // A chunk more of places, if one is ready (__lm_ram_fill); F when not.
@@ -6239,9 +6247,10 @@ $ `stdlib/core/slice.nu`
     } {}
     ( vec_clear [XcFill] . . . m xc ram fill )
     ( __lm_ram_join m )
-    ~ & < avail low > ( vec_len [GpuPinned] . . . m xc ram mem ) 0 {
-        ( __lm_ram_unchunk m )
-        = avail + avail * . . . m xc ram grain per
+    : ~ b gone T
+    ~ & & gone < avail low > ( vec_len [GpuPinned] . . . m xc ram mem ) 0 {
+        = gone ( __lm_ram_unchunk m )
+        ? gone { = avail + avail * . . . m xc ram grain per } {}
     }
     = . . . m xc ram nmax ( vec_len [i] . . . m xc ram key )
 }
@@ -6678,8 +6687,8 @@ $ `stdlib/core/slice.nu`
             ( vec_push [GkPinCopy] ups @ GkPinCopy { ( gk_buf_view stg / * k sst 4 / nbx 4 ) ( gpu_pinned_share ( vec_at [GpuPinned] . . . m xc xd buf . r h ) ) + * k piece % ( __lm_xd_pos m t ( vec_at [i] . r es j ) ) PFILE_DIRECT_ALIGN } )
             : GkBuf pool ( vec_at [GkBuf] . . m xc pool q )
             : i off * s sb
-            ? ( lk_repack kit ( vec_at [i] . . m xc pgt q ) ( gk_bbuf_of stg * k sst nbx ) ( gk_bbuf_of pool off nbx ) / ( __lm_xp_cols m q ) 32 / nbx ( gguf_type_size . t gtype ) rp ) {} { ^ F }
-            : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( __lm_w_at pool off ( vec_at [i] . . m xc pgt q ) nbx ) )
+            ? ( lk_repack kit ( __lm_xc_type m q . t gtype ) ( gk_bbuf_of stg * k sst nbx ) ( gk_bbuf_of pool off nbx ) / ( __lm_xp_cols m q ) 32 / nbx ( gguf_type_size . t gtype ) rp ) {} { ^ F }
+            : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( __lm_w_at pool off ( __lm_xc_type m q . t gtype ) nbx ) )
             = . . m xc load_bytes + . . m xc load_bytes nbx
             = q + q 1
         }
@@ -6888,8 +6897,8 @@ $ `stdlib/core/slice.nu`
                 ( vec_push [( Slice u )] srcs ( slice_window [u] ( gguf_tensor_bytes gg t ) * e nbx nbx ) )
                 : GkBuf pool ( vec_at [GkBuf] . . m xc pool q )
                 : i off * s sb
-                ? ( lk_repack kit ( vec_at [i] . . m xc pgt q ) ( gk_bbuf_of stg r nbx ) ( gk_bbuf_of pool off nbx ) / ( __lm_xp_cols m q ) 32 / nbx ( gguf_type_size . t gtype ) rp ) {} { ^ F }
-                : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( __lm_w_at pool off ( vec_at [i] . . m xc pgt q ) nbx ) )
+                ? ( lk_repack kit ( __lm_xc_type m q . t gtype ) ( gk_bbuf_of stg r nbx ) ( gk_bbuf_of pool off nbx ) / ( __lm_xp_cols m q ) 32 / nbx ( gguf_type_size . t gtype ) rp ) {} { ^ F }
+                : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( __lm_w_at pool off ( __lm_xc_type m q . t gtype ) nbx ) )
                 = . . m xc load_bytes + . . m xc load_bytes nbx
                 = q + q 1
             }

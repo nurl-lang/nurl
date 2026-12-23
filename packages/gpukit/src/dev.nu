@@ -493,12 +493,25 @@ unsafe @ gk_pieces GpuKit kit i n i bytes → GkPieces {
     ^ @ GkPieces { ( arc_new [GkPiecesImpl] @ GkPiecesImpl { ( GpuKit_share kit ) tab n s held } ) }
 }
 
+// Pieces whose table could not be cleared: a launch recorded over it could
+// still read them, so they stay for as long as the process does.
+: ( Locked ( Vec GpuPinned ) ) g_gk_kept ( __gk_kept0 )
+
+@ __gk_kept0 → ( Locked ( Vec GpuPinned ) ) { ^ ( locked_new [( Vec GpuPinned )] ( vec_new [GpuPinned] ) ) }
+
 // (a launch recorded over them may outlive them: it finds nothing there)
 % Drop GkPiecesImpl {
     unsafe @ drop GkPiecesImpl x → v {
         ? ( gk_buf_ok . x tab ) {} { ^ }
-        : b _s ( gk_sync . x kit )
-        : b _u ( gk_dbuf_upload_i . x kit ( gk_buf_view . x tab 1 * 2 ? < . x n 1 1 . x n ) ( vec_zeroed [i] * 2 ? < . x n 1 1 . x n ) )
+        : i nw * 2 ? < . x n 1 1 . x n
+        ? & ( gk_sync . x kit ) ( gk_dbuf_upload_i . x kit ( gk_buf_view . x tab 1 nw ) ( vec_zeroed [i] nw ) ) { ^ } {}
+        : ~ ( Vec GpuPinned ) left ( vec_new [GpuPinned] )
+        : ~ i k 0
+        ~ < k ( vec_len [GpuPinned] . x held ) {
+            ? ( gpu_pinned_ok ( vec_at [GpuPinned] . x held k ) ) { ( vec_push [GpuPinned] left ( gpu_pinned_share ( vec_at [GpuPinned] . x held k ) ) ) } {}
+            = k + k 1
+        }
+        ( locked_update [( Vec GpuPinned )] g_gk_kept \ inout ( Vec GpuPinned ) v → v { ( vec_append [GpuPinned] v left ) } )
     }
 }
 
@@ -509,7 +522,8 @@ unsafe @ gk_pieces_at GkPieces t i k i off → i { ^ + << k . ( arc_get [GkPiece
 
 // Piece `k` is `h` from here on, or nothing (gpu_pinned_none): what was
 // launched so far has ended, so the memory it was can go. F, and nothing
-// there, when `h` is longer than a piece or the device does not see it.
+// there, when `h` is longer than a piece or the device does not see it; F,
+// and the piece as it was, when the device does not take the change.
 unsafe @ gk_pieces_put GkPieces t i k GpuPinned h → b {
     : *GkPiecesImpl p ( arc_ptr [GkPiecesImpl] . t a )
     ? | | ! ( gk_buf_ok . p tab ) < k 0 >= k . p n { ^ F } {}
@@ -519,8 +533,7 @@ unsafe @ gk_pieces_put GkPieces t i k GpuPinned h → b {
     ( vec_push [i] e at )
     ( vec_push [i] e ? == at 0 0 bytes )
     // (the upload comes behind the graphs started, and gk_sync behind the rest)
-    : b _s ( gk_sync . p kit )
-    ? ( gk_dbuf_upload_i . p kit ( gk_buf_view . p tab + 1 * 2 k 2 ) e ) {} { ^ F }
+    ? & ( gk_sync . p kit ) ( gk_dbuf_upload_i . p kit ( gk_buf_view . p tab + 1 * 2 k 2 ) e ) {} { ^ F }
     ( vec_set [GpuPinned] . p held k ? == at 0 ( gpu_pinned_none ) ( gpu_pinned_share h ) )
     ^ | != at 0 ! ( gpu_pinned_ok h )
 }
