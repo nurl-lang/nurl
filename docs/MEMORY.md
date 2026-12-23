@@ -2567,8 +2567,9 @@ are dropped, moved and copied by the same rules:
 - **A borrowed value outlives its owner only as a copy.** `= out s`, where
   `s` is borrowed from something bound in a scope that ends before `out`'s
   (an element, a payload, a field, what a call lends out of one), copies it
-  in on the runs it is borrowed, and `out` owns the copy. A payload of a
-  value nothing but the match holds, `?? ( mk ) { One a → { = out a } … }`,
+  in on the runs it is borrowed, and `out` owns the copy. (A `: ~` binding
+  that holds a borrow already goes on borrowing: read after what it borrows
+  ended, it is refused.) A payload of a value nothing but the match holds, `?? ( mk ) { One a → { = out a } … }`,
   is moved out of it instead. Where the owner outlives `out`, `out` borrows
   too: a walk, `= cur n`, copies nothing.
 - **A slice owns its elements.** An owned slice (a slice literal, a

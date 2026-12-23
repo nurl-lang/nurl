@@ -1889,15 +1889,6 @@ class FnCheck:
                 if gv == vid and (prefix(gp, path) or prefix(path, gp)):
                     self.err(line, f"{self.pname((vid, gp))} is used after it was taken out of {name}")
                     return NONE
-                # (…nor through a second name of the owner. Not an element:
-                # which one a name reads is not known; nor by a name of the
-                # part itself, whose handle ends with the take, or of what
-                # the part became)
-                if gv != vid and "*" not in gp and any(
-                        a[0] == gv and a[1] != gp and prefix(a[1], gp)
-                        and (prefix(gp, a[1] + path) or prefix(a[1] + path, gp)) for a in av.alias):
-                    self.err(line, f"{name} reads {self.pname((gv, gp))}, which was taken out of {self.vname(gv)}")
-                    return NONE
         ty = self.ty_of_place((vid, path))
         if ty is not None and self.T.is_scalar(ty):
             if path:
@@ -3445,7 +3436,7 @@ class FnCheck:
             self.take_views_on(st, tkv, dest_vid, avs)
         for (k, path) in sm.get("gone", ()):
             if k < len(ops) and ops[k][0] == "v":
-                st.gone = st.gone | {(ops[k][1], ops[k][2] + tuple(path))}
+                self.part_gone(st, (ops[k][1], ops[k][2] + tuple(path)))
         # what the callee may do inside a shared payload, whichever handle it
         # reaches it through
         for (ty, tail, eff) in sm.get("regions", ()):
@@ -3897,7 +3888,7 @@ class FnCheck:
                     # taken out of it: the result owns the part, the rest
                     # goes with the temporary (MEMORY.md §1, Temporaries)
                     held |= hsub(av.held, tuple(path))
-                    st.gone = st.gone | {(ops[k][1], tuple(path))}
+                    self.part_gone(st, (ops[k][1], tuple(path)))
                     part = True
                     continue
                 loans |= av.loans
@@ -4192,8 +4183,22 @@ class FnCheck:
                 # and so is an enum's payload slot; an option's payload has
                 # no empty state, the option still says it is there
                 # (agora #170).
-                st.gone = st.gone | {(vid, path)}
+                self.part_gone(st, (vid, path))
         return True
+
+    def part_gone(self, st, place):
+        """Part `place` was taken out of its owner: it is gone by each second
+        name of the owner too, until that name is given a new one.  (Not a
+        part of an element, for which one a name reads is not known; nor by a
+        name of the part itself, whose handle ends with the take.)"""
+        gv, gp = place
+        add = {place}
+        if gp and "*" not in gp:
+            for r, av in st.vals.items():
+                if r != gv:
+                    add |= {(r, gp[len(a[1]):]) for a in av.alias
+                            if a[0] == gv and a[1] != gp and prefix(a[1], gp)}
+        st.gone = st.gone | add
 
     def store_sibling_view(self, st, vid, add):
         """What `add` holds, stored into `vid`, that views inside the
@@ -4835,7 +4840,7 @@ class FnCheck:
             for (k, path) in sm.get("gone", ()):
                 if k < ncap:
                     for place in caps.get(k, ()):
-                        st.gone = st.gone | {(place[0], tuple(place[1]) + tuple(path))}
+                        self.part_gone(st, (place[0], tuple(place[1]) + tuple(path)))
             for pj, add, lk in cap_stores:
                 if lk is not None:
                     j, k, src, kind, dpath = lk
@@ -5907,7 +5912,7 @@ class FnCheck:
                     # held of the field it moved into - AGORA-869)
                     held |= self.reroot_part(st, hroot(hsub(st.vals[op[1]].held, tuple(op[2])), fp), op, dest_vid, fp)
                     self.effect(st, (op[1], tuple(op[2])), "take", line)
-                    st.gone = st.gone | {(op[1], tuple(op[2])[:PATH_MAX])}
+                    self.part_gone(st, (op[1], tuple(op[2])[:PATH_MAX]))
                     continue
                 self.moved_from = None
                 was = cur.own if cur is not None else None
@@ -7052,6 +7057,8 @@ class FnCheck:
                     # (the value stored is the copy's own: released with it)
                     st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
                 st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path))
+                if st.gone:
+                    st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))
                 return st
             # (…and a field's old value, `= . h x v`: its `% Drop` runs)
             if not self.handover(st, (vid, path)):
@@ -7413,7 +7420,7 @@ class FnCheck:
             # taken, as by a consuming callee
             cv, cp = took
             if cp:
-                out.gone = out.gone | {(cv, tuple(cp))}
+                self.part_gone(out, (cv, tuple(cp)))
             elif out.vals.get(cv) is not None and out.vals[cv].own not in ("M", "X", "D", "U"):
                 if cv in self.fe_walking:
                     # (an enclosing loop's element: that loop moved it out)

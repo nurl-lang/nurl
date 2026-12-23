@@ -16,6 +16,9 @@
   (AGORA-1504). `: W q ( id m )  ( eat . m a )  ( show q )` compiled and
   read freed memory. Refused now, as `( show m )` there is. Migration:
   read `q` before the take, or give the taker a copy, `( mem_dup . m a )`.
+- **A field handed to a `sink` through a second name of a parameter is
+  released once** (AGORA-1504). `: ~ W c p  ( string_free . c a )  = . c a v`
+  emptied the field in `c` and left it in `p`, whose release freed it again.
 
 ### Changed
 

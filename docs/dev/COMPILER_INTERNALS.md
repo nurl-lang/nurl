@@ -1333,7 +1333,7 @@ generated from.
 | `g_join_lent` | :5197 | `__vb_tail_takes`, `gen_cond`, `gen_match` | Did an arm of the join that last published its ownership (`__last_join_own__`) lend what it yields — the … |
 | `g_join_pkept` | :5338 | `__arm_flends`, `__gen_ret`, `__mem_udrop_bind_flag`, `gen_fn_decl_concrete` | 1 once an arm of the join being compiled yielded such a payload (__arm_flends): the `:` binding the join's … |
 | `g_join_rdepth` | :5125 | `__gen_ret`, `__jpb_begin`, `gen_assign`, `gen_block_expr` +2 | The scope depth of the binding the next `?` / `??` hands its value to, when that binding is assigned (`= t ? … |
-| `g_jpb_any` | :5164 | `__jpb_attach` | 1 once a `:` binding of a join took an owner over: `__jpb_settle` and its kin ask nothing before. |
+| `g_jpb_any` | :5165 | `__jpb_attach`, `gen_fn_decl_concrete` | 1 once a `:` binding of a join took an owner over in the function being compiled: `__jpb_settle` and its kin ask nothing before. |
 | `g_jpb_depth0` | :5158 | `__jpb_begin`, `gen_let_or_struct` |  |
 | `g_jpb_last` | :5161 | `gen_let_or_struct` | What the `:` binding being made took over from its join, while it is registered: those owners are its own … |
 | `g_jpb_list` | :5157 | `__jpb_begin`, `__jpb_note`, `gen_let_or_struct` |  |
