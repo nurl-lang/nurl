@@ -37,5 +37,13 @@ $ `stdlib/std/time.nu`
     } )
     ( runtime_run )
     ( nurl_println_int ( atomic_load n ) )
+    // Asked for before anybody waits: runtime_run finishes that stop and
+    // starts nothing in its place. The next spawn does. (No workers are left
+    // then; a target with one thread always counts one.)
+    ( spawn_owned \ → v { ( runtime_shutdown ) ( atomic_add n 1000 ) } )
+    ~ < ( atomic_load n ) 1000 { ( sleep_ms 1 ) }
+    ( runtime_run )
+    ( nurl_println ? <= ( runtime_worker_count ) 1 `stopped` `running again` )
+    ( nurl_println ? ( slept n ) `slept` `did not sleep` )
     ^ 0
 }

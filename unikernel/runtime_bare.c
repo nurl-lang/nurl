@@ -1257,24 +1257,28 @@ void nurl_runtime_shutdown(void) {
      * would cost more than it returns. The hosted runtime abandons
      * both classes as well; the difference is only that this one says
      * so. */
+    /* What is left to run after this: the caller, if a coroutine asked for
+     * the stop, and the joinable ones put back on the queue. Those that wait
+     * on an object are abandoned, and counted no more. */
+    long long live   = nb_current ? 1 : 0;
+    long long fibers = nb_current && nb_current->is_fiber ? 1 : 0;
     NbCoro *c, *keep = 0;
     while ((c = nb_rq_pop()) != 0) {
         if (c->joinable) { c->next = keep; keep = c; }
         else             nb_coro_free(c);
     }
-    while (keep) { c = keep; keep = keep->next; nb_rq_push(c); }
+    while (keep) { c = keep; keep = keep->next; live++; fibers += c->is_fiber ? 1 : 0; nb_rq_push(c); }
     NbCoro *t = nb_timers;
     nb_timers = 0;
     while (t) {
         NbCoro *n = t->tnext;
         t->tnext = 0;
-        if (t->joinable) nb_rq_push(t);
+        if (t->joinable) { live++; fibers += t->is_fiber ? 1 : 0; nb_rq_push(t); }
         else             nb_coro_free(t);
         t = n;
     }
-    /* (A coroutine that asked for the stop is live until it ends.) */
-    nb_live = nb_current ? 1 : 0;
-    nb_fibers_live = nb_current && nb_current->is_fiber ? 1 : 0;
+    nb_live = live;
+    nb_fibers_live = fibers;
     nb_initialized = 0;
 }
 

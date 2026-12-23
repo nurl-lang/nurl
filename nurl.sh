@@ -1028,7 +1028,8 @@ runtime_sources() {
     _rt_c=$(sed -n 's/^#include "\([A-Za-z0-9_]*\.c\)".*/\1/p' "$SCRIPT_DIR/stdlib/runtime.c")
     echo "$_rt_c"
     for _rt_s in $_rt_c; do
-        sed -n 's/^#include "\([A-Za-z0-9_]*\.h\)".*/\1/p' "$SCRIPT_DIR/stdlib/$_rt_s"
+        # ("#    include" too: an include under an #if is indented)
+        sed -n 's/^#[[:space:]]*include[[:space:]]*"\([A-Za-z0-9_]*\.h\)".*/\1/p' "$SCRIPT_DIR/stdlib/$_rt_s"
     done
 }
 runtime_stale() {

@@ -49,9 +49,9 @@ fi
 # main then: that is the machine, not a finding, so it runs with the
 # randomisation off where setarch can do that.
 run_tsan() {
-    TSAN_OPTIONS="exitcode=66:second_deadlock_stack=1${TSAN_OPTIONS:+:$TSAN_OPTIONS}" timeout "$LIMIT" "$@" </dev/null >"$OUT" 2>"$ERR"; local rc=$?
+    TSAN_OPTIONS="exitcode=66:second_deadlock_stack=1${TSAN_OPTIONS:+:$TSAN_OPTIONS}" timeout -k 5 "$LIMIT" "$@" </dev/null >"$OUT" 2>"$ERR"; local rc=$?
     if [ $rc -ne 0 ] && grep -qE 'incompatible memory layout|unexpected memory mapping' "$ERR" && command -v setarch >/dev/null 2>&1; then
-        TSAN_OPTIONS="exitcode=66:second_deadlock_stack=1${TSAN_OPTIONS:+:$TSAN_OPTIONS}" timeout "$LIMIT" setarch "$(uname -m)" -R "$@" </dev/null >"$OUT" 2>"$ERR"; rc=$?
+        TSAN_OPTIONS="exitcode=66:second_deadlock_stack=1${TSAN_OPTIONS:+:$TSAN_OPTIONS}" timeout -k 5 "$LIMIT" setarch "$(uname -m)" -R "$@" </dev/null >"$OUT" 2>"$ERR"; rc=$?
     fi
     return $rc
 }
@@ -69,8 +69,12 @@ one() {
     if grep -q 'ThreadSanitizer' "$ERR"; then
         echo "FAIL $n: $(grep -hE '^SUMMARY: ThreadSanitizer|ThreadSanitizer:DEADLYSIGNAL|FATAL: ThreadSanitizer' "$ERR" | sort -u | head -4 | cut -c1-160 | paste -sd';')"
         cp "$ERR" "$WORK/../tsan-$n.txt" 2>/dev/null
-    elif [ $rc -eq 124 ]; then echo "FAIL $n: still running after $LIMIT s"
+    elif [ $rc -eq 124 ] || [ $rc -eq 137 ]; then echo "FAIL $n: still running after $LIMIT s"
     elif [ $rc -gt 128 ]; then echo "FAIL $n: signal $((rc-128)): $(head -1 "$ERR" | cut -c1-120)"
+    # (A program that stops early has not run what it is here for. What it
+    # exits with is in its golden.)
+    elif [ $rc -ne "$(sed -n 's/^EXIT //p' "compiler/tests/outputs/$n.txt" 2>/dev/null | grep -m1 . || echo 0)" ]; then
+        echo "FAIL $n: exit $rc: $(tail -1 "$OUT" | cut -c1-120)"
     else echo "ok   $n"; fi
     rm -rf "$b" "$b.ll" "$b.dir"
 }

@@ -8800,6 +8800,13 @@ void nurl_runtime_init(long long worker_count) {
  * Workers stay alive between calls; only runtime_shutdown exits them. */
 void nurl_runtime_run(void) {
     if (nurl__tls_worker) nurl_panic("runtime_run called inside a fiber: it waits until every fiber has ended, the caller too");
+    /* A fiber asked for the stop before this was called: finished here, and
+     * nothing is started. The next spawn, or runtime_init, starts anew. */
+    pthread_mutex_lock(&nurl__sched_life);
+    int stopped = nurl__sched.initialized && NURL_SCHED_STOPPING();
+    if (stopped) nurl__sched_stop();
+    pthread_mutex_unlock(&nurl__sched_life);
+    if (stopped) return;
     nurl__sched_ensure();
     pthread_mutex_lock(&nurl__sched.pending_lock);
     while (nurl__sched.pending > 0 && !NURL_SCHED_STOPPING()) {
@@ -9192,8 +9199,13 @@ static void nurl__np_open(void) {
     fcntl(nurl__np.kq, F_SETFD, FD_CLOEXEC);
     struct kevent ev;
     EV_SET(&ev, 0, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
-    if (kevent(nurl__np.kq, &ev, 1, NULL, 0, NULL) == 0)
+    if (kevent(nurl__np.kq, &ev, 1, NULL, 0, NULL) == 0) {
         __atomic_store_n(&nurl__np.started, 1, __ATOMIC_RELEASE);
+        return;
+    }
+    /* (not started: the next wait tries again, with a kqueue of its own) */
+    close(nurl__np.kq);
+    nurl__np.kq = -1;
 }
 #else
 static void nurl__np_open(void) {
@@ -9203,9 +9215,15 @@ static void nurl__np_open(void) {
         struct epoll_event ev;
         ev.events = EPOLLIN;
         ev.data.fd = nurl__np.evfd;
-        if (epoll_ctl(nurl__np.ep, EPOLL_CTL_ADD, nurl__np.evfd, &ev) == 0)
+        if (epoll_ctl(nurl__np.ep, EPOLL_CTL_ADD, nurl__np.evfd, &ev) == 0) {
             __atomic_store_n(&nurl__np.started, 1, __ATOMIC_RELEASE);
+            return;
+        }
     }
+    /* (not started: the next wait tries again, with an epoll set of its own;
+     * the eventfd is kept, as it is over a stop) */
+    if (nurl__np.ep >= 0) close(nurl__np.ep);
+    nurl__np.ep = -1;
 }
 #endif
 
@@ -10607,7 +10625,10 @@ static void nurl__reactor_init_once(void) {
     if (pthread_create(&nurl__reactor.thread, NULL,
                        nurl__reactor_loop, NULL) == 0) {
         __atomic_store_n(&nurl__reactor.started, 1, __ATOMIC_RELEASE);
+        return;
     }
+    /* (not started: the next wait tries again, with a channel of its own) */
+    nurl__signal_close(nurl__reactor.wake_pipe[0], nurl__reactor.wake_pipe[1]);
 }
 
 static void nurl__reactor_start_if_needed(void) {
