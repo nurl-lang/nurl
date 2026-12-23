@@ -50,7 +50,7 @@ unsafe @ live → i { ^ - ( nurl_alloc_count ) ( nurl_free_count ) }
 }
 
 @ spawn_join ( @ v ) body → v {
-    ?? ( thread_spawn body ) { T t → { ( thread_join t ) } F _ → {} }
+    ?? ( thread_spawn body ) { T t → { ( thread_join t ) } F _ → ( nurl_panic `no thread` ) }
 }
 
 @ counters → ( Dict PNCounter ) {

@@ -105,9 +105,8 @@ $ `stdlib/std/floatbits.nu`
             : ~ i k 0
             : ~ i rc 0
             ~ & < k n == rc 0 {
-                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
-                ( __mp_enc_str . e key out )
-                = rc ( __mp_enc . e val out + depth 1 )
+                ( __mp_enc_str ( dict_key_at [Json] v k ) out )
+                = rc ( __mp_enc ( dict_val_at [Json] v k ) out + depth 1 )
                 = k + k 1
             }
             rc

@@ -22,8 +22,7 @@ $ `stdlib/std/panic.nu`
     : ~ i k 0
     ~ < k n {
         : String name ( key k )
-        : ( DictEntry i ) e ( dict_entry_at [i] d k )
-        ? | ! ( string_eq . e key name ) != . e val + k add { ^ F } {}
+        ? | ! ( string_eq ( dict_key_at [i] d k ) name ) != ( dict_val_at [i] d k ) + k add { ^ F } {}
         ? != ?? ( dict_get [i] d ( string_data name ) ) { T v → v F _ → -1 } + k add { ^ F } {}
         ? ! ( dict_has [i] d ( string_data name ) ) { ^ F } {}
         = k + k 1
@@ -78,7 +77,7 @@ $ `stdlib/std/panic.nu`
         : String name ( key k )
         ? != ?? ( dict_get [i] d ( string_data name ) ) { T x → x F _ → -1 } * 2 k { ^ F } {}
         ? ( dict_set [i] d ( string_data name ) -2 ) { ^ F } {}
-        ? | != . ( dict_entry_at [i] d * 2 k ) val -2 != . ( dict_entry_at [i] d + 1 * 2 k ) val + 1 * 2 k { ^ F } {}
+        ? | != ( dict_val_at [i] d * 2 k ) -2 != ( dict_val_at [i] d + 1 * 2 k ) + 1 * 2 k { ^ F } {}
         = k + k 1
     }
     ^ T
@@ -95,7 +94,7 @@ $ `stdlib/std/panic.nu`
     : ( Dict i ) d ( dict_from_entries [i] v )
     ? ( dict_has [i] d `a` ) { ^ F } {}
     ? ! ( dict_set [i] d `a` 8 ) { ^ F } {}
-    ^ & == . ( dict_entry_at [i] d 0 ) val 7 == . ( dict_entry_at [i] d n ) val 8
+    ^ & == ( dict_val_at [i] d 0 ) 7 == ( dict_val_at [i] d n ) 8
 }
 
 : Holder { i tag ( Dict i ) names }

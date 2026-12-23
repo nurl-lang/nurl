@@ -20,3 +20,4 @@ a name that repeats, few members: ok
 a name that repeats, many: ok
 a zero byte in a name, few members: ok
 a zero byte in a name, many: ok
+a zero byte tells two names apart: ok

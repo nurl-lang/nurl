@@ -18,8 +18,10 @@
 //
 // Ownership: a Dict owns its keys and values and is dropped with them by its
 // owner at scope exit, like a Vec (docs/MEMORY.md §7.6). A copy owns copies
-// of both. `dict_get` and `dict_entry_at` lend. Reading a Dict changes
-// nothing in it, so threads that share a frozen one may read it at once.
+// of both. `dict_get` and the three `…_at` lend. A key is not to be changed in
+// place, as in any map: it would be looked for where its old bytes put it.
+// Reading a Dict changes nothing in it, so threads that share a frozen one may
+// read it at once.
 //
 // API:
 //   ( dict_new          [V] )             → ( Dict V )
@@ -29,7 +31,9 @@
 //   ( dict_get          [V] d key )       → ? V          the first entry with that key
 //   ( dict_has          [V] d key )       → b
 //   ( dict_set          [V] d key val )   → b            T: a new key, at the end; F: replaced in place
-//   ( dict_entry_at     [V] d k )         → ( DictEntry V )   entry k in order; `. e key`, `. e val`
+//   ( dict_key_at       [V] d k )         → String       the key of entry k, in order
+//   ( dict_val_at       [V] d k )         → V            its value
+//   ( dict_entry_at     [V] d k )         → ( DictEntry V )   both, with one check: `. e key`, `. e val`
 //   ( dict_clone        [V] d )           → ( Dict V )
 
 $ `stdlib/core/mem.nu`
@@ -58,12 +62,19 @@ $ `stdlib/std/hash_keyed.nu`
     ^ # *( DictEntry V ) + # i ( vec_data [( DictEntry V )] v ) * k Z ( DictEntry V )
 }
 
+// What can stop a Dict from having `n` entries, and chains: more of them than
+// a link can name, or no randomness for the process's key. Asked before the
+// entry goes in, so that a Dict a panic left is one that finds what it holds.
+@ _dict_may_chain i n → v {
+    ? > n 0xFFFFFFFF { ( nurl_panic `dict: more entries than a link can name` ) } {}
+    : i _drawn ( hash_untrusted_bytes ( slice_empty [u] ) )
+}
+
 // Put the entries from `from` on into their chains; from 0, every link is
 // made anew. From the last entry to the first, so that of equal keys the
 // first is found first.
 @ _dict_index [V] ( Vec ( DictEntry V ) ) v i from → v {
     : i n ( vec_len [( DictEntry V )] v )
-    ? >= n 0xFFFFFFFF { ( nurl_panic `dict: more entries than a link can name` ) } {}
     : i mask ( _dict_mask n )
     : ~ i k ? == from 0 0 n
     ~ < k n {
@@ -115,7 +126,8 @@ $ `stdlib/std/hash_keyed.nu`
 
 // The Dict of the entries in `v`, taken as they are, equal keys included.
 @ dict_from_entries [V] sink ( Vec ( DictEntry V ) ) v → ( Dict V ) {
-    ? >= ( vec_len [( DictEntry V )] v ) _DICT_SCAN { ( _dict_index [V] v 0 ) } {}
+    : i n ( vec_len [( DictEntry V )] v )
+    ? >= n _DICT_SCAN { ( _dict_may_chain n ) ( _dict_index [V] v 0 ) } {}
     ^ @ ( Dict V ) { v }
 }
 
@@ -147,12 +159,14 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ dict_entry_at [V] ( Dict V ) d i k → ( DictEntry V ) { ^ ( vec_at [( DictEntry V )] . d entries k ) }
 
-@ _dict_value [V] ( Dict V ) d i at → V { ^ . ( vec_at [( DictEntry V )] . d entries at ) val }
+@ dict_key_at [V] ( Dict V ) d i k → String { ^ . ( vec_at [( DictEntry V )] . d entries k ) key }
+
+@ dict_val_at [V] ( Dict V ) d i k → V { ^ . ( vec_at [( DictEntry V )] . d entries k ) val }
 
 @ dict_get [V] ( Dict V ) d s key → ?V {
     : i at ( _dict_find [V] d key )
     ? < at 0 { ^ @ ?V { F # V 0 } } {}
-    : V val ( _dict_value [V] d at )
+    : V val ( dict_val_at [V] d at )
     ^ @ ?V { T val }
 }
 
@@ -166,8 +180,11 @@ $ `stdlib/std/hash_keyed.nu`
         = . e val val
         ^ F
     } {}
+    // The links are made anew at every power of two.
+    : i n + ( vec_len [( DictEntry V )] v ) 1
+    : b anew & >= n _DICT_SCAN == & n - n 1 0
+    ? anew { ( _dict_may_chain n ) } {}
     ( vec_push [( DictEntry V )] v ( dict_entry [V] ( string_from key ) val ) )
-    : i n ( vec_len [( DictEntry V )] v )
-    ? >= n _DICT_SCAN { ( _dict_index [V] v ? == & n - n 1 0 0 - n 1 ) } {}
+    ? >= n _DICT_SCAN { ( _dict_index [V] v ? anew 0 - n 1 ) } {}
     ^ T
 }

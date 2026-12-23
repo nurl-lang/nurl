@@ -111,6 +111,18 @@ $ `stdlib/ext/yaml.nu`
     }
 }
 
+// And unequal to "a", as a name and as a text.
+@ zero_byte_unequal → b {
+    : Json names ( parsed `[{"a":1},{"a\\u0000b":1}]` )
+    : Json texts ( parsed `["a","a\\u0000b"]` )
+    : b ok & ! ( json_eq ( item names 0 ) ( item names 1 ) ) ! ( json_eq ( item texts 0 ) ( item texts 1 ) )
+    ^ & ok & ( json_eq names ( json_clone names ) ) ( json_eq texts ( json_clone texts ) )
+}
+
+@ parsed s text → Json { ^ ?? ( json_parse text ) { T j → j F _ → @ Json { JNull } } }
+
+@ item Json arr i k → Json { ^ ?? arr { JArr v → ( vec_at [Json] v k ) _ → @ Json { JNull } } }
+
 @ main → i {
     ( through_formats 12 )
     ( through_formats 3000 )
@@ -118,5 +130,6 @@ $ `stdlib/ext/yaml.nu`
     ( check `a name that repeats, many` ( repeated 300 ) )
     ( check `a zero byte in a name, few members` ( zero_byte 3 ) )
     ( check `a zero byte in a name, many` ( zero_byte 300 ) )
+    ( check `a zero byte tells two names apart` ( zero_byte_unequal ) )
     ^ 0
 }

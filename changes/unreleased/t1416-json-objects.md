@@ -1,21 +1,22 @@
 ### Added
 
 - **`stdlib/std/dict.nu`: `Dict[V]`, values under text keys in insertion
-  order** (AGORA-1416). One allocation however many keys there are; a lookup
-  among fewer than thirty-two compares them, one among more goes through hash
-  chains kept in the entries themselves, under the process's random key
-  (`stdlib/std/hash_keyed.nu`).
+  order** (AGORA-1416). The entries lie in one buffer. A lookup among fewer than
+  thirty-two compares the keys, one among more goes through hash chains kept in
+  the entries themselves, with no buckets beside them, under the process's
+  random key (`stdlib/std/hash_keyed.nu`).
 
 ### Changed
 
 - **A JSON object is a `( Dict Json )`** (AGORA-1416), where it was a
   `( Vec Json )` of keys and values in turn. Code that matches `JObj v`
-  walks it with `dict_len [Json] v` and `dict_entry_at [Json] v k`, whose
-  `. e key` is a `String` and `. e val` the value; `json_obj` takes a Dict
+  walks it with `dict_len [Json] v`, `dict_key_at [Json] v k` (a `String`) and
+  `dict_val_at [Json] v k`; `json_obj` takes a Dict
   (`dict_new`, `dict_set`, or `dict_from_entries` for a Vec of entries).
   The functions that take a `Json` are the same.
-- **`json_obj_get` compares whole keys** (AGORA-1416). It stopped at the first
-  zero byte, so asking for `a` found a member named `a\u0000b`.
+- **`json_obj_get` and `json_eq` compare whole keys, and `json_eq` whole
+  strings** (AGORA-1416). They stopped at the first zero byte, so asking for `a`
+  found a member named `a\u0000b`, and the two names were equal.
 
 ### Performance
 

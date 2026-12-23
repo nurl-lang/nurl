@@ -1380,8 +1380,7 @@ inline @ __jp_value inout JsonParser p → Json {
             : i n ( dict_len [Json] v )
             : ~ i k 0
             ~ < k n {
-                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
-                ( f ( string_data . e key ) . e val )
+                ( f ( string_data ( dict_key_at [Json] v k ) ) ( dict_val_at [Json] v k ) )
                 = k + k 1
             }
         }
@@ -1426,8 +1425,7 @@ inline @ __jp_value inout JsonParser p → Json {
             : i n ( dict_len [Json] v )
             : ~ i k 0
             ~ < k n {
-                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
-                ( vec_push [String] out ( string_clone . e key ) )
+                ( vec_push [String] out ( string_clone ( dict_key_at [Json] v k ) ) )
                 = k + k 1
             }
         }
@@ -1502,16 +1500,12 @@ inline @ __jp_value inout JsonParser p → Json {
 // `json_num_as_f` and compare doubles. JObj equality is order-sensitive:
 // `{"a":1,"b":2}` ≠ `{"b":2,"a":1}`.
 
-@ __js_str_eq String a String b → b {
-    ^ != 0 ( nurl_str_eq ( string_data a ) ( string_data b ) )
-}
-
 @ json_eq Json a Json b → b {
     ^ ?? a {
         JNull → ?? b { JNull → T _ → F }
         JBool x → ?? b { JBool y → == x y _ → F }
-        JNum sx → ?? b { JNum sy → ( __js_str_eq sx sy ) _ → F }
-        JStr sx → ?? b { JStr sy → ( __js_str_eq sx sy ) _ → F }
+        JNum sx → ?? b { JNum sy → ( string_eq sx sy ) _ → F }
+        JStr sx → ?? b { JStr sy → ( string_eq sx sy ) _ → F }
         JArr vx → ?? b {
             JArr vy → {
                 : i nx ( vec_len [Json] vx )
@@ -1545,7 +1539,7 @@ inline @ __jp_value inout JsonParser p → Json {
                 ~ < k n {
                     : ( DictEntry Json ) ex ( dict_entry_at [Json] vx k )
                     : ( DictEntry Json ) ey ( dict_entry_at [Json] vy k )
-                    ? ! ( __js_str_eq . ex key . ey key ) { ^ F } {}
+                    ? ! ( string_eq . ex key . ey key ) { ^ F } {}
                     ? ! ( json_eq . ex val . ey val ) { ^ F } {}
                     = k + k 1
                 }
