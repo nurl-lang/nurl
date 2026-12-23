@@ -10586,9 +10586,10 @@ static void nurl__reactor_wake(void) {
 void nurl__reactor_wake_if_started(void) {
     /* (Under the lock a stop closes the channel under: from a thread outside
      * the runtime, the byte would go into whatever got its number next. The
-     * write does not block.) */
+     * write does not block. Acquire: the start publishes the channel with
+     * `started`, under a lock of its own.) */
     pthread_mutex_lock(&nurl__reactor.lock);
-    if (nurl__reactor.started) nurl__reactor_wake();
+    if (__atomic_load_n(&nurl__reactor.started, __ATOMIC_ACQUIRE)) nurl__reactor_wake();
     pthread_mutex_unlock(&nurl__reactor.lock);
 }
 
