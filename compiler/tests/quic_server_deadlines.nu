@@ -3,7 +3,8 @@
 // what the connections it touches cost.
 //
 // 400 clients send their first datagram and nothing more, every fourth
-// sends it again later, so the deadlines are neither equal nor in order.
+// sends it again some clients later, so the deadlines are neither equal nor
+// in order.
 // Each connection goes at its idle timeout, once, and the heap is checked
 // from inside the loop at every one of them: a parent is never due after
 // its children, and each connection knows its place.
@@ -49,12 +50,15 @@ $ `stdlib/ext/http3_server.nu`
         ( quic_conn_send_into c ( monotonic_ms ) d )
         ?? ( udp_send_addr sock d to ) { T _ → {} F _ → {} }
         ? == 0 % k 4 { ( vec_push [( Vec u )] again d ) } {}
-        // (the server handles one while the next is made: no socket buffer fills)
-        ? == 0 % k 20 { ( sleep_ms 5 ) } {}
+        // (the server handles one while the next is made: no socket buffer
+        // fills; what is sent again finds its connection alive)
+        ? == 19 % k 20 {
+            ( sleep_ms 5 )
+            ~ d again { ?? ( udp_send_addr sock d to ) { T _ → {} F _ → {} } }
+            ( vec_clear [( Vec u )] again )
+        } {}
         = k + k 1
     }
-    ( sleep_ms 100 )
-    ~ d again { ?? ( udp_send_addr sock d to ) { T _ → {} F _ → {} } }
 }
 
 @ main → i {
