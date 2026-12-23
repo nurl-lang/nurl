@@ -2,6 +2,19 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.9] — 2026-12-23
+
+### Performance
+
+- A prompt's keys in a long context are scored 1.6 times as fast, to the same
+  bits (AGORA-1578). The threads of a warp read their keys from one bank of the
+  shared memory and waited for each other; the rows are turned against each
+  other now. A run of keys is also read from the device's memory once for all
+  positions a block takes, not once for sixteen. 512 positions against 65 000
+  keys, RTX 4090: 1.43 ms for 2.29. NemoChonk-Nano-95B, time to first token,
+  the same text: 84.2 s for 90.0 after 245 000 tokens, 37.5 for 38.3 after
+  128 000.
+
 ## [0.46.8] — 2026-12-23
 
 ### Performance
