@@ -378,7 +378,8 @@ $ `../src/encode.nu`
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     ( mem_write . p m DATA ( slice_from_vec [u] ( bytes_from_str `tests/env/user/riscv_test.h` ) ) T )
     ( eq t `no directory, no file` ( call p 56 -100 DATA 0 ) -2 )
-    ( proc_allow_dir p `tests/env` )
+    ( check t `a directory that is not there` ! ( proc_allow_dir p `tests/nowhere` ) )
+    ( check t `one that is` ( proc_allow_dir p `tests/env` ) )
     : i fd ( call p 56 -100 DATA 0 )
     ( eq t `below the directory` fd 3 )
     ( eq t `read` ( call p 63 fd + DATA 1024 10 ) 10 )
@@ -400,7 +401,7 @@ $ `../src/encode.nu`
     : String in ( string_concat dir ( string_from `/in` ) )
     : String away ?? ( fs_tempdir `` `rv` ) { T d → ( string_concat d ( string_from `/secret` ) ) F _ → { ( check t `another directory` F ) ^ v } }
     ? ! & & & ( made t here `0123456789` ) ( made t away `secret` ) ( linked t `inside` in ) ( linked t ( string_data away ) out ) { ^ v } {}
-    ( proc_allow_dir p ( string_data dir ) )
+    ( check t `another directory` ( proc_allow_dir p ( string_data dir ) ) )
     ( put_name p out )
     ( eq t `a link that leads outside` ( call p 56 -100 DATA 0 ) -2 )
     ( eq t `its status` ( call p 79 -100 DATA + DATA 512 ) -2 )
@@ -441,6 +442,14 @@ $ `../src/encode.nu`
     : i seen ( map_file p 0 4096 1 a 0 )
     ( eq t `what others see may not` ( call p 226 seen 4096 3 ) -13 )
     ( eq t `only be read` ( call p 226 seen 4096 1 ) 0 )
+
+    // another directory under the old one's name is not the one it was given
+    : String aside ( string_concat dir ( string_from `.old` ) )
+    ( check t `moved away` ?? ( fs_rename ( string_data dir ) ( string_data aside ) ) { T _ → T F _ → F } )
+    ( check t `another in its place` ?? ( dir_create ( string_data dir ) ) { T _ → T F _ → F } )
+    ? ! ( made t here `other` ) { ^ v } {}
+    ( put_name p here )
+    ( eq t `is not allowed` ( call p 56 -100 DATA 0 ) -2 )
 }
 
 // A file that can be read up to a point and not from there on: memory of
@@ -457,7 +466,7 @@ $ `../src/encode.nu`
         } {}
     }
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
-    ( proc_allow_dir p `/proc/self` )
+    ( check t `the process's own` ( proc_allow_dir p `/proc/self` ) )
     ( put_name p ( string_from `/proc/self/mem` ) )
     : i fd ( call p 56 -100 DATA 0 )
     ( check t `a file that breaks off` >= fd 3 )

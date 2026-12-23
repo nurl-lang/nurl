@@ -2,6 +2,8 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/std/path.nu`
 $ `stdlib/std/pfile.nu`
 $ `stdlib/std/rng.nu`
 $ `run.nu`
@@ -19,11 +21,15 @@ $ `run.nu`
 // how many descriptors a process may have open
 : i FD_MAX 256
 
+// a directory: its path without links, ending in `/`, and which one it was
+// when the process got it
+: Root { String path i dev i ino }
+
 : Proc {
     Machine m
     ( Vec i ) st  // the words below
     ( Vec GFile ) files
-    ( Vec String ) roots  // the directories the process may read
+    ( Vec Root ) roots  // the directories the process may read
     ( Vec i ) unknown  // numbers of the system calls nobody answered
     Rng rng  // entropy when time and entropy are not the host's
     // What the program reads from descriptor 0 comes from here: append up to so
@@ -75,12 +81,21 @@ $ `run.nu`
     ( vec_push [GFile] files ( std_stream FD_IN ) )
     ( vec_push [GFile] files ( std_stream FD_OUT ) )
     ( vec_push [GFile] files ( std_stream FD_ERR ) )
-    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [String] ) ( vec_new [i] ) ( rng_seed 1 ) input output }
+    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [Root] ) ( vec_new [i] ) ( rng_seed 1 ) input output }
 }
 
 // Let the process read what lies under a directory. Without one it can open
 // no file at all.
-@ proc_allow_dir Proc p s dir → v { ( vec_push [String] . p roots ( string_from dir ) ) }
+// Let the process read what lies under a directory. F, with nothing allowed,
+// when there is none of that name.
+@ proc_allow_dir Proc p s dir → b {
+    : String path ?? ( path_canonical ( path_new dir ) ) { T c → ( string_from ( path_str c ) ) F _ → { ^ F } }
+    : FileStat st ?? ( fs_stat ( string_data path ) ) { T x → x F _ → { ^ F } }
+    ? ! ( stat_is_dir st ) { ^ F } {}
+    ? ! ( string_ends_with path `/` ) { ( string_push_str path `/` ) } {}
+    ( vec_push [Root] . p roots @ Root { path . st dev . st ino } )
+    ^ T
+}
 
 // Take clocks and random bytes from the host. A process that does not is
 // deterministic.

@@ -150,24 +150,29 @@ $ `proc.nu`
 // followed first. Only `/` separates names: a file `data\x` is not in `data`.
 @ path_allowed Proc p s path → b {
     : String at ?? ( path_canonical ( path_new path ) ) { T c → ( string_from ( path_str c ) ) F _ → { ^ F } }
-    ~ r . p roots {
-        ?? ( path_canonical ( path_new ( string_data r ) ) ) {
-            T c → {
-                : String root ( string_from ( path_str c ) )
-                ? ( string_eq root at ) { ^ T } {}
-                ? ! ( string_ends_with root `/` ) { ( string_push_str root `/` ) } {}
-                ? ( string_starts_with at ( string_data root ) ) { ^ T } {}
-            }
-            F _ → {}
-        }
+    ( string_push_str at `/` )
+    : i n ( vec_len [Root] . p roots )
+    : ~ i k 0
+    ~ < k n {
+        ? & ( string_starts_with at ( string_data . ( vec_at [Root] . p roots k ) path ) ) ( __root_stands p k ) { ^ T } {}
+        = k + k 1
     }
     ^ F
 }
 
+// Is directory k still the one the process got, and not another that has
+// taken its name since?
+@ __root_stands Proc p i k → b {
+    ^ ?? ( fs_stat ( string_data . ( vec_at [Root] . p roots k ) path ) ) {
+        T st → & == . st dev . ( vec_at [Root] . p roots k ) dev == . st ino . ( vec_at [Root] . p roots k ) ino
+        F _ → F
+    }
+}
+
 // Open what a path names, for reading, when it lies under an allowed
-// directory; so the guest hears of no file it could not read either. The path is looked at first, so that nothing outside is even
-// opened; but a name can lead elsewhere a moment later, so what counts is
-// where the opened file is.
+// directory; so the guest hears of no file it could not read either. The path
+// is looked at first, so that nothing outside is even opened; but a name can
+// lead elsewhere a moment later, so what counts is where the opened file is.
 @ __open_allowed Proc p s name → !PFile i {
     ? ! ( path_allowed p name ) { ^ @ !PFile i { F - 0 ENOENT } } {}
     : PFile f ?? ( pfile_open name PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }

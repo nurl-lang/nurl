@@ -123,7 +123,12 @@ $ `host.nu`
     : ~ i k . o first
     ~ < k ( vec_len [String] argv ) { ( vec_push [String] guest ( string_clone ( vec_at [String] argv k ) ) ) = k + k 1 }
     : Proc p ( proc_new ( machine_new ( machine_user_bits ) 1048576 ) ( host_input ) ( host_output ) )
-    ~ d . o dirs { ( proc_allow_dir p ( string_data d ) ) }
+    ~ d . o dirs {
+        ? ! ( proc_allow_dir p ( string_data d ) ) {
+            ( say `no such directory: ` ( string_data d ) )
+            ^ 126
+        } {}
+    }
     ? ! . o fixed { ( proc_use_host p ) } {}
     : ProcEnd e ?? ( proc_load p ( slice_from_vec [u] file ) guest . o env ) {
         T _ → ( proc_run p . o fuel )
