@@ -1,0 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+-1111111 nothing left
+1121000 nothing left
+2245446 nothing left

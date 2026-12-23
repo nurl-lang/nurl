@@ -54724,7 +54724,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     ( nurl_sym_def syms `__last_call_res_t_llvm__` `` )
     ( nurl_sym_def syms `__last_call_res_e_llvm__` `` )
     ( nurl_sym_def syms `__last_call_opt_nurl_t__` `` )
-    : i match_first_tt ( nurl_lex_type lex )
+    : ~ i match_first_tt ( nurl_lex_type lex )
     : i __msxn0 g_sx_n
     // (The values holding an Arc that the scrutinee's calls take, gen_call:
     // what a payload they lend may be a part of — the arms' `=` mark.)
@@ -54741,6 +54741,12 @@ unsafe @ gen_match i lex i syms i cg → s {
     = g_member_path ``
     : s match_val ( gen_operand lex syms cg )
     = g_member_path_on __m_mp0
+    // (`?? \ ( f … )`: the try hands on what the call gave, owned or lent,
+    // as mem_udrop_bind_flag reads it for a binding. Taken for neither, an
+    // option or an enum the call had handed over was released by nobody.)
+    ? & & == match_first_tt TT_BACKSLASH ( seq ( nurl_sym_get syms `__last_backslash_try__` ) `1` )
+    ( seq ( nurl_sym_get syms `__last_try_inner_tt__` ) ( nurl_str_int TT_LPAREN ) )
+    { = match_first_tt TT_LPAREN } {}
     : s __m_spath ? & & == match_first_tt TT_DOT == 0 g_member_path_raw > ( nurl_str_find g_member_path `.` ) 0 ( nurl_str_cat g_member_path `` ) ``
     : i __cm_op ? == 1 g_core_live ( core_pop ) 0
     : s __m_heldtys ( nurl_str_cat g_m_heldtys `` )
@@ -129768,6 +129774,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         // parameter): a store keeps it (g_fn_keeps), so its caller hands
         // the value over — it moves in rather than being copied.
         ? & == 0 ( nurl_str_len up ) >= ( __param_index syms val ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+        // (An option or a result of numbers has no flag because there is
+        // nothing to own, not because another owns it: `^ @ !?i E { T n }`
+        // told its caller the whole result was lent, and an error the same
+        // function handed on beside it was released by nobody.)
+        ? && == 0 ( nurl_str_len up ) && ! ( __type_needs_drop ty syms ) ! ( __ty_holds_view_p ty ) { ^ ( nurl_str_cat `` `` ) } {}
         ? == 0 ( nurl_str_len up ) { ^ ( nurl_str_cat `1` `` ) } {}
         : s sb ( nurl_sym_get2 syms up `__sborrow` )
         : s fl ( __fview_lent syms cg up )
