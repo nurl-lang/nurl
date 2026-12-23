@@ -104,10 +104,12 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 // (stdlib/runtime_core.c, docs/MEMORY.md §7.7).
 & `c` @ nurl_cc_reclaim_fds → i32
 
-// `fopen`, retried once when the process had run out of descriptors and
+// `fopen`, made again when a signal interrupted it (a FIFO's sleeps, a file
+// on NFS), and once more when the process had run out of descriptors and
 // collecting unreachable cycles freed some.
 @ __fs_fopen s path s mode → s {
-    : s fp ( fopen path mode )
+    : ~ s fp ( fopen path mode )
+    ~ & == 0 # i fp == ( nurl_errno_get ) ( posix_const `EINTR` ) { = fp ( fopen path mode ) }
     ? == 0 # i fp { ? != 0 ( nurl_cc_reclaim_fds ) { ^ ( fopen path mode ) } {} } {}
     ^ fp
 }
@@ -646,7 +648,7 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
     : *u p ( vec_data [u] v )
     : ~ i off 0
     ~ < off n {
-        : i k ( write # i32 fd # *u + # i p off - n off )
+        : i k ( nurl_fd_write # i32 fd # *u + # i p off - n off )
         ? <= k 0 { ^ -1 } {}
         = off + off k
     }

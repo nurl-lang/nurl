@@ -883,10 +883,11 @@ static void nurl__con_ungetc(void) { if (g_con_in_pos > 0) g_con_in_pos--; }
  * whitespace, takes an optional sign, accumulates digits, and pushes the
  * first non-digit back so the next read sees it — exactly as scanf leaves it.
  * Returns 0 when no digits are present. */
+static int nurl__stdin_getc(void);
 #ifdef _WIN32
 /* A console's bytes come from nurl__con_getc (UTF-8, see above); any
  * other stdin's from its C stream. */
-#  define NURL__IN_GETC(con)   ((con) ? nurl__con_getc(con) : getchar())
+#  define NURL__IN_GETC(con)   ((con) ? nurl__con_getc(con) : nurl__stdin_getc())
 #  define NURL__IN_UNGETC(con, c) \
        do { if (con) nurl__con_ungetc(); else ungetc((c), stdin); } while (0)
 #  define NURL__IN_BEGIN(con) \
@@ -895,7 +896,7 @@ static void nurl__con_ungetc(void) { if (g_con_in_pos > 0) g_con_in_pos--; }
 #  define NURL__IN_END(con) \
        do { if (con) ReleaseSRWLockExclusive(&g_con_in_lock); } while (0)
 #else
-#  define NURL__IN_GETC(con)      getchar()
+#  define NURL__IN_GETC(con)      nurl__stdin_getc()
 #  define NURL__IN_UNGETC(con, c) ungetc((c), stdin)
 #  define NURL__IN_BEGIN(con)     int con = 0
 #  define NURL__IN_END(con)       ((void)(con))
@@ -948,6 +949,24 @@ const char* nurl_read_line(void) {
 }
 
 long long nurl_stdin_eof(void) { return g_stdin_eof_flag ? 1 : 0; }
+
+/* A call a signal interrupted has not answered, and is made again: the
+ * runtime never passes EINTR on. The handlers it installs restart a sleeping
+ * read or write by themselves (SA_RESTART, nurl__signal_arm); what is left is
+ * a file on NFS or FUSE, a handler some C library installed, and the calls
+ * that no handler restarts. (close is not one of these: after EINTR the
+ * descriptor may be another thread's already.) */
+#define NURL__AGAIN(r, call) do { (r) = (call); } while ((r) < 0 && errno == EINTR)
+
+/* The next byte of stdin, or EOF at its end or on an error. */
+static int nurl__stdin_getc(void) {
+    int c = getchar();
+    while (c == EOF && ferror(stdin) && !feof(stdin) && errno == EINTR) {
+        clearerr(stdin);
+        c = getchar();
+    }
+    return c;
+}
 
 /* A signal may interrupt fread after it has already copied a prefix. Keep
  * those bytes and retry only EINTR; callers inspect ferror for other errors. */
@@ -3900,7 +3919,9 @@ long long nurl_file_sync(void *h) {
 #elif defined(__wasi__)
     return 0;   /* no durability barrier to reach for */
 #else
-    return fsync(fileno(f)) == 0 ? 0 : -1;
+    int rc;
+    NURL__AGAIN(rc, fsync(fileno(f)));
+    return rc == 0 ? 0 : -1;
 #endif
 }
 
@@ -3986,7 +4007,33 @@ int nurl_fd_open(const char *path, int flags, int mode) {
     if (fd < 0) { CloseHandle(h); errno = EMFILE; return -1; }
     return fd;
 #else
-    return open(path, flags, (mode_t)mode);
+    int fd;
+    NURL__AGAIN(fd, open(path, flags, (mode_t)mode));
+    return fd;
+#endif
+}
+
+/* read(2) and write(2), as they are but for EINTR: a write may take fewer
+ * bytes than it was given. */
+long long nurl_fd_read(int fd, void *buf, long long n) {
+    if (!buf || n < 0) { errno = EINVAL; return -1; }
+#ifdef _WIN32
+    return (long long)_read(fd, buf, n > 0x7fffffffLL ? 0x7fffffffu : (unsigned)n);
+#else
+    long long r;
+    NURL__AGAIN(r, (long long)read(fd, buf, (size_t)n));
+    return r;
+#endif
+}
+
+long long nurl_fd_write(int fd, const void *buf, long long n) {
+    if (!buf || n < 0) { errno = EINVAL; return -1; }
+#ifdef _WIN32
+    return (long long)_write(fd, buf, n > 0x7fffffffLL ? 0x7fffffffu : (unsigned)n);
+#else
+    long long r;
+    NURL__AGAIN(r, (long long)write(fd, buf, (size_t)n));
+    return r;
 #endif
 }
 
@@ -4006,7 +4053,9 @@ long long nurl_pread(int fd, void *buf, long long n, long long off) {
     if (lseek(fd, (off_t)off, SEEK_SET) < 0) return -1;
     return (long long)read(fd, buf, (size_t)n);
 #else
-    return (long long)pread(fd, buf, (size_t)n, (off_t)off);
+    long long r;
+    NURL__AGAIN(r, (long long)pread(fd, buf, (size_t)n, (off_t)off));
+    return r;
 #endif
 }
 
@@ -4024,7 +4073,9 @@ long long nurl_pwrite(int fd, const void *buf, long long n, long long off) {
     if (lseek(fd, (off_t)off, SEEK_SET) < 0) return -1;
     return (long long)write(fd, buf, (size_t)n);
 #else
-    return (long long)pwrite(fd, buf, (size_t)n, (off_t)off);
+    long long r;
+    NURL__AGAIN(r, (long long)pwrite(fd, buf, (size_t)n, (off_t)off));
+    return r;
 #endif
 }
 
@@ -4037,7 +4088,9 @@ long long nurl_fd_sync(int fd) {
     (void)fd;
     return 0;
 #else
-    return fsync(fd) == 0 ? 0 : -1;
+    int rc;
+    NURL__AGAIN(rc, fsync(fd));
+    return rc == 0 ? 0 : -1;
 #endif
 }
 
@@ -4048,7 +4101,9 @@ long long nurl_fd_sync(int fd) {
  * is nurl_fd_sync. */
 long long nurl_fd_datasync(int fd) {
 #if defined(__linux__) && !defined(__wasi__)
-    return fdatasync(fd) == 0 ? 0 : -1;
+    int rc;
+    NURL__AGAIN(rc, fdatasync(fd));
+    return rc == 0 ? 0 : -1;
 #else
     return nurl_fd_sync(fd);
 #endif
@@ -4068,7 +4123,9 @@ long long nurl_fd_truncate(int fd, long long len) {
     eof.EndOfFile.QuadPart = (LONGLONG)len;
     return SetFileInformationByHandle(h, FileEndOfFileInfo, &eof, sizeof eof) ? 0 : -1;
 #else
-    return ftruncate(fd, (off_t)len) == 0 ? 0 : -1;
+    int rc;
+    NURL__AGAIN(rc, ftruncate(fd, (off_t)len));
+    return rc == 0 ? 0 : -1;
 #endif
 }
 
@@ -4113,7 +4170,9 @@ long long nurl_fd_try_lock(int fd) {
     (void)fd;
     return 0;
 #else
-    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return 0;
+    int rc;
+    NURL__AGAIN(rc, flock(fd, LOCK_EX | LOCK_NB));
+    if (rc == 0) return 0;
     return errno == EWOULDBLOCK ? 1 : -1;
 #endif
 }
@@ -4203,7 +4262,9 @@ long long nurl_file_truncate(const char *path, long long len) {
     (void)len;
     return -1;
 #else
-    return truncate(path, (off_t)len) == 0 ? 0 : -1;
+    int rc;
+    NURL__AGAIN(rc, truncate(path, (off_t)len));
+    return rc == 0 ? 0 : -1;
 #endif
 }
 
@@ -4219,9 +4280,10 @@ long long nurl_dir_sync(const char *path) {
     return 0;   /* no directory handle to sync through the CRT */
 #else
     if (!path) return -1;
-    int fd = open(path, O_RDONLY);
+    int fd, rc;
+    NURL__AGAIN(fd, open(path, O_RDONLY));
     if (fd < 0) return -1;
-    int rc = fsync(fd);
+    NURL__AGAIN(rc, fsync(fd));
     close(fd);
     return rc == 0 ? 0 : -1;
 #endif
@@ -4341,7 +4403,8 @@ void *nurl_file_map_stat(const char *path, long long stream, long long *len, lon
     *len = -2;
     return NULL;
 #else
-    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    int fd;
+    NURL__AGAIN(fd, open(path, O_RDONLY | O_NONBLOCK));
     if (fd < 0) return NULL;
     long long sz = (long long)lseek(fd, 0, SEEK_END);
     long long was[NURL_STAT_SLOTS];
@@ -11626,6 +11689,9 @@ static long long nurl__native_constant_scan(const char *name) {
     if (strcmp(name, "ESRCH")       == 0) return ESRCH;
     if (strcmp(name, "EEXIST")      == 0) return EEXIST;
     if (strcmp(name, "EINTR")       == 0) return EINTR;
+#ifdef EISCONN
+    if (strcmp(name, "EISCONN")     == 0) return EISCONN;
+#endif
     if (strcmp(name, "EAGAIN")      == 0) return EAGAIN;
     if (strcmp(name, "EWOULDBLOCK") == 0) return EWOULDBLOCK;
     if (strcmp(name, "EPIPE")       == 0) return EPIPE;
@@ -11840,6 +11906,19 @@ long long nurl_realtime_ns(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
     return (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec;
+}
+
+/* waitpid(2), as it is but for EINTR (NURL__AGAIN). */
+int nurl_waitpid(int pid, void *status, int options) {
+#ifdef __wasi__
+    (void)pid; (void)status; (void)options;
+    errno = ENOSYS;
+    return -1;
+#else
+    int r;
+    NURL__AGAIN(r, (int)waitpid(pid, (int *)status, options));
+    return r;
+#endif
 }
 
 /* waitpid status decoders — the W* macros are preprocessor bit-twiddles

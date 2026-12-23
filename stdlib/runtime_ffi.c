@@ -6993,10 +6993,13 @@ static int nurl__signal_arm(int signum) {
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = nurl__signal_os_handler;
     sigemptyset(&sa.sa_mask);
-    /* No SA_RESTART: NURL programs that are blocked in accept(),
-     * read(), select(), etc. must observe EINTR so they can pick up
-     * the pending flag rather than transparently resuming. */
-    sa.sa_flags = 0;
+    /* SA_RESTART: a read, write, open or wait that sleeps goes on after the
+     * handler. Without it any of them failed with EINTR, in every C library
+     * of the process too: stdout lost the block it was writing to a full
+     * pipe, and a line being typed came as two, or as the end of the input.
+     * A thread that waits for the signal itself polls the self-pipe; poll,
+     * epoll and the listener's accept wake either way. */
+    sa.sa_flags = SA_RESTART;
     return sigaction(signum, &sa, NULL);
 #  endif
 }

@@ -270,17 +270,14 @@ raw : __CProcResult { i res }
         : i want ( __min_i ( __max_i len 4096 ) 65536 )
         ( vec_reserve [u] buf want )
         : s at # s + # i ( vec_data [u] buf ) len
-        : i rd ( read fd # *u at want )
+        : i rd ( nurl_fd_read fd # *u at want )
         ? > rd 0 {
             : b _grown ( vec_set_len [u] buf + len rd )
         } {
             ? == rd 0 { ^ -1 } {}
             : i e ( nurl_errno_get )
-            ? == e ( posix_const `EINTR` ) {} {
-                ? == e ( posix_const `EAGAIN` ) { ^ 0 } {}
-                ? == e ( posix_const `EWOULDBLOCK` ) { ^ 0 } {}
-                ^ -1
-            }
+            ? | == e ( posix_const `EAGAIN` ) == e ( posix_const `EWOULDBLOCK` ) { ^ 0 } {}
+            ^ -1
         }
     }
     ^ 0
@@ -298,13 +295,8 @@ raw : __CProcResult { i res }
     ~ == done 0 {
         ? >= got 4 { = done 1 } {
             : s slice # s + # i up got
-            : i rd ( read fd # *u slice - 4 got )
-            ? > rd 0 { = got + got rd } {
-                ? == rd 0 { = done 1 } {
-                    : i e ( nurl_errno_get )
-                    ? == e ( posix_const `EINTR` ) {} { = done 1 }
-                }
-            }
+            : i rd ( nurl_fd_read fd # *u slice - 4 got )
+            ? > rd 0 { = got + got rd } { = done 1 }
         }
     }
     ^ ( __le32_read up 0 )
@@ -315,7 +307,7 @@ raw : __CProcResult { i res }
     : ( Vec i ) bv ( vec_zeroed [i] 1 )
     : *u up # *u ( vec_data [i] bv )
     ( __le32_write up 0 errno_val )
-    ( write fd up 4 )
+    ( nurl_fd_write fd up 4 )
 }
 
 // Map a child-side exec errno to NurlProcResult err_kind.
@@ -520,11 +512,11 @@ raw : __CProcResult { i res }
                             // as much of the input as the pipe takes now; the
                             // rest when poll says it has room again
                             : s slice # s + # i # *u stdin_str in_off
-                            : i wr ( write fd # *u slice - stdin_len in_off )
+                            : i wr ( nurl_fd_write fd # *u slice - stdin_len in_off )
                             ? > wr 0 { = in_off + in_off wr } {
                                 : i we ( nurl_errno_get )
                                 // a child that closed its stdin (EPIPE) has all it wanted
-                                ? | == we ( posix_const `EINTR` ) == we ( posix_const `EAGAIN` ) {} { = in_off stdin_len }
+                                ? == we ( posix_const `EAGAIN` ) {} { = in_off stdin_len }
                             }
                             ? >= in_off stdin_len { ( __run_close_in r ) } {}
                         } {
@@ -574,13 +566,11 @@ raw : __CProcResult { i res }
     ? . r kill_failed { = . r deadline_ns + ( monotonic_ns ) 200000000 } {}
     ~ T {
         : b watch & > . r deadline_ns 0 | ! . r timed_out . r kill_failed
-        : i w ( waitpid . r pid status_p ? watch ( posix_const `WNOHANG` ) 0 )
+        : i w ( nurl_waitpid . r pid status_p ? watch ( posix_const `WNOHANG` ) 0 )
         ? > w 0 { ^ ( __le32_read status_p 0 ) } {}
         ? < w 0 {
-            ? == ( nurl_errno_get ) ( posix_const `EINTR` ) {} {
-                = . r io_err 1
-                ^ 0
-            }
+            = . r io_err 1
+            ^ 0
         } {
             // still running (only WNOHANG answers 0)
             : i left_ns - . r deadline_ns ( monotonic_ns )
@@ -1026,7 +1016,7 @@ raw : ProcChildImpl {
         ( close sin_wfd ) ( close sout_rfd )
         : ( Vec i ) status_v ( vec_zeroed [i] 1 )
         : *u status_p # *u ( vec_data [i] status_v )
-        ( waitpid pid status_p 0 )
+        ( nurl_waitpid pid status_p 0 )
         ^ ( __proc_spawn_dispatch ( __pc_new 0 ( __map_exec_errno child_errno ) child_errno ) )
     } {}
 
@@ -1048,15 +1038,12 @@ raw : ProcChildImpl {
     : ~ i total 0
     ~ < total n {
         : s slice # s + # i # *u buf total
-        : i w ( write fd_in # *u slice - n total )
+        : i w ( nurl_fd_write fd_in # *u slice - n total )
         ? > w 0 { = total + total w } {
             ? < w 0 {
-                : i e ( nurl_errno_get )
-                ? == e ( posix_const `EINTR` ) {} {
-                    = . c last_io_err e
-                    ( signal ( posix_const `SIGPIPE` ) old_pipe )
-                    ^ -1
-                }
+                = . c last_io_err ( nurl_errno_get )
+                ( signal ( posix_const `SIGPIPE` ) old_pipe )
+                ^ -1
             } { = total n }  // w == 0: break
         }
     }
@@ -1090,13 +1077,16 @@ raw : ProcChildImpl {
     : i pollhup ( posix_const `POLLHUP` )
     : i pollerr ( posix_const `POLLERR` )
 
+    // One deadline for the whole line: neither a signal nor a part of a line
+    // starts the wait over.
+    : i until ? > timeout_ms 0 + ( monotonic_ns ) * timeout_ms 1000000 0
     ~ T {
         ( posix_pollfd_set # *u pollfds 0 fd_out pollin )
-        : i wait_for ? > timeout_ms 0 timeout_ms -1
         : ~ i pr 0
         : ~ i poll_done 0
         ~ == poll_done 0 {
-            = pr ( poll # *u pollfds 1 wait_for )
+            : i left ? > timeout_ms 0 / + - until ( monotonic_ns ) 999999 1000000 0
+            = pr ( poll # *u pollfds 1 ? > timeout_ms 0 ( __max_i left 0 ) -1 )
             ? >= pr 0 { = poll_done 1 } {
                 : i pe ( nurl_errno_get )
                 ? != pe ( posix_const `EINTR` ) { = poll_done 1 } {}
@@ -1115,7 +1105,7 @@ raw : ProcChildImpl {
             // Drain everything currently buffered.
             : ~ i drain_done 0
             ~ == drain_done 0 {
-                : i rd ( read fd_out chunk 4096 )
+                : i rd ( nurl_fd_read fd_out chunk 4096 )
                 ? > rd 0 {
                     ( vec_extend_range [u] . c scratch . c io 8 rd )
                 } {
@@ -1126,14 +1116,10 @@ raw : ProcChildImpl {
                         = drain_done 1
                     } {
                         : i re ( nurl_errno_get )
-                        ? == re ( posix_const `EINTR` ) {} {
-                            ? == re ( posix_const `EAGAIN` ) { = drain_done 1 } {
-                                ? == re ( posix_const `EWOULDBLOCK` ) { = drain_done 1 } {
-                                    = . c err_kind 3
-                                    = . c last_io_err re
-                                    ^ ``
-                                }
-                            }
+                        ? | == re ( posix_const `EAGAIN` ) == re ( posix_const `EWOULDBLOCK` ) { = drain_done 1 } {
+                            = . c err_kind 3
+                            = . c last_io_err re
+                            ^ ``
                         }
                     }
                 }
@@ -1199,7 +1185,7 @@ raw : ProcChildImpl {
         // 3. One read(2) — POLLIN and POLLHUP both resolve here.
         : ( Vec u ) buf ( vec_with_cap [u] max )
         : *u dst ( vec_data [u] buf )
-        : i rd ( read fd_out dst max )
+        : i rd ( nurl_fd_read fd_out dst max )
         ? > rd 0 {
             : b _ok ( vec_set_len [u] buf rd )
             ^ @ !( Vec u ) ProcessErr { T buf }
@@ -1211,14 +1197,12 @@ raw : ProcChildImpl {
             ^ @ !( Vec u ) ProcessErr { T buf }  // empty ⇒ EOF
         } {}
         : i re ( nurl_errno_get )
-        ? == re ( posix_const `EINTR` ) {} {
-            ? || == re ( posix_const `EAGAIN` ) == re ( posix_const `EWOULDBLOCK` ) {} {
-                = . c err_kind 3  // Io
-                = . c last_io_err re
-                ^ @ !( Vec u ) ProcessErr { F # ProcessErr ProcessIo }
-            }
+        ? || == re ( posix_const `EAGAIN` ) == re ( posix_const `EWOULDBLOCK` ) {} {
+            = . c err_kind 3  // Io
+            = . c last_io_err re
+            ^ @ !( Vec u ) ProcessErr { F # ProcessErr ProcessIo }
         }
-        // EINTR / spurious EAGAIN: poll again.
+        // spurious EAGAIN: poll again.
     }
     ^ @ !( Vec u ) ProcessErr { T ( vec_new [u] ) }
 }
@@ -1229,19 +1213,10 @@ raw : ProcChildImpl {
     ? <= pid 0 { ^ -1 } {}
     : ( Vec i ) status_v ( vec_zeroed [i] 1 )
     : *u status_p # *u ( vec_data [i] status_v )
-    : ~ i w 0
-    : ~ i wait_done 0
-    ~ == wait_done 0 {
-        = w ( waitpid pid status_p 0 )
-        ? >= w 0 { = wait_done 1 } {
-            : i e ( nurl_errno_get )
-            ? != e ( posix_const `EINTR` ) {
-                = wait_done 1
-                = . c last_io_err e
-                ^ -1
-            } {}
-        }
-    }
+    ? < # i ( nurl_waitpid pid status_p 0 ) 0 {
+        = . c last_io_err ( nurl_errno_get )
+        ^ -1
+    } {}
     : i raw_status ( __le32_read status_p 0 )
     : ~ i ec -1
     ? == 1 ( nurl_wait_is_exited raw_status ) {
@@ -1278,7 +1253,7 @@ raw : ProcChildImpl {
         : ~ i tries 0
         : ~ i reaped 0
         ~ < tries 50 {
-            : i w ( waitpid pid status_p ( posix_const `WNOHANG` ) )
+            : i w ( nurl_waitpid pid status_p ( posix_const `WNOHANG` ) )
             ? == w pid { = reaped 1 = tries 50 } {
                 ? < w 0 { = tries 50 } {}
             }
@@ -1293,7 +1268,7 @@ raw : ProcChildImpl {
         }
         ? == reaped 0 {
             ( kill pid ( posix_const `SIGKILL` ) )
-            ( waitpid pid status_p 0 )
+            ( nurl_waitpid pid status_p 0 )
         } {}
     }
 }
@@ -1375,7 +1350,8 @@ raw : ProcChildImpl {
 // Read one '\n'-delimited line from the child's stdout. Returns:
 //   * Some(String)  — a fresh OWNED line (newline stripped).
 //   * None on timeout (proc_eof = false) OR EOF (proc_eof = true).
-// `timeout_ms <= 0` blocks until a full line arrives or EOF/error.
+// `timeout_ms` is for the whole line, however many parts it comes in;
+// `<= 0` blocks until a full line arrives or EOF/error.
 @ proc_read_line ProcChild p i timeout_ms → ?String {
     ? != ( posix_const `O_NONBLOCK` ) -1 {
         : *ProcChildImpl c ( __proc_st p )
@@ -1440,13 +1416,7 @@ raw : ProcChildImpl {
     ? <= pid 0 { ^ @ ?i { F } } {}
     : ( Vec i ) status_v ( vec_zeroed [i] 1 )
     : *u status_p # *u ( vec_data [i] status_v )
-    : ~ i w -1
-    : ~ b again T
-    ~ again {
-        = w ( waitpid pid status_p ( posix_const `WNOHANG` ) )
-        = again F
-        ? < w 0 { ? == ( nurl_errno_get ) ( posix_const `EINTR` ) { = again T } {} } {}
-    }
+    : i w ( nurl_waitpid pid status_p ( posix_const `WNOHANG` ) )
     // (0: it still runs; an error: no child to ask of, not an ended one)
     ? != w pid { ^ @ ?i { F } } {}
     : i raw_status ( __le32_read status_p 0 )
@@ -1552,7 +1522,7 @@ raw : ProcChildImpl {
 // signal number when a signal ended it, -1 when `pid` is not a child.
 @ posix_wait_exit i pid → i {
     : ( Vec i32 ) status ( vec_zeroed [i32] 2 )
-    ? < # i ( waitpid # i32 pid # *u ( vec_data [i32] status ) # i32 0 ) 0 { ^ -1 } {}
+    ? < # i ( nurl_waitpid # i32 pid # *u ( vec_data [i32] status ) # i32 0 ) 0 { ^ -1 } {}
     ^ ( nurl_wait_exit_status & # i ( vec_at [i32] status 0 ) 65535 )
 }
 
@@ -1581,7 +1551,7 @@ raw : ProcChildImpl {
     ? <= max 0 { ^ 0 } {}
     : i len ( vec_len [u] buf )
     ( vec_reserve [u] buf max )
-    : i got ( read # i32 fd # *u + # i ( vec_data [u] buf ) len max )
+    : i got ( nurl_fd_read # i32 fd # *u + # i ( vec_data [u] buf ) len max )
     ? > got 0 { : b _l ( vec_set_len [u] buf + len got ) } {}
     ^ got
 }
