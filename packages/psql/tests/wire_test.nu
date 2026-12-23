@@ -312,6 +312,12 @@ $ `stdlib/core/slice.nu`
 
     // ── text forms ──
     ( ok `parse_int` ( opt_i_is ( pgw_parse_int ( slice_of_str `-42` ) ) -42 ) )
+    ( ok `parse_int: the largest` ( opt_i_is ( pgw_parse_int ( slice_of_str `+9223372036854775807` ) ) 9223372036854775807 ) )
+    ( ok `parse_int: the smallest` ( opt_i_is ( pgw_parse_int ( slice_of_str `-9223372036854775808` ) ) - -9223372036854775807 1 ) )
+    ( ok `parse_int: leading zeros` ( opt_i_is ( pgw_parse_int ( slice_of_str `000000000000000000000000007` ) ) 7 ) )
+    ( ok `parse_int rejects 2^63` ?? ( pgw_parse_int ( slice_of_str `9223372036854775808` ) ) { T _ → F F → T } )
+    ( ok `parse_int rejects -2^63 - 1` ?? ( pgw_parse_int ( slice_of_str `-9223372036854775809` ) ) { T _ → F F → T } )
+    ( ok `parse_int rejects 2^64 + 1` ?? ( pgw_parse_int ( slice_of_str `18446744073709551617` ) ) { T _ → F F → T } )
     ( ok `parse_int rejects 12a` ?? ( pgw_parse_int ( slice_of_str `12a` ) ) { T _ → F F → T } )
     ( ok `parse_int rejects a bare sign` ?? ( pgw_parse_int ( slice_of_str `-` ) ) { T _ → F F → T } )
     ( ok `parse_float` ?? ( pgw_parse_float ( slice_of_str `2.5e3` ) ) { T x → == x 2500.0 F → F } )

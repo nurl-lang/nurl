@@ -11,6 +11,7 @@ Requires NURL 0.78.0.
 
 ### Fixed
 
+- `pg_row_i` answers F for a text or `numeric` cell whose number does not fit 64 bits. It returned a wrong number: 1 for `18446744073709551617`.
 - README: requests from several fibers on one connection are pipelined (Limitations said they take turns); the quick start is a program that runs as written; a server that asks for a client certificate cannot be connected to over TLS, which is now stated.
 
 ## [0.6.0]
