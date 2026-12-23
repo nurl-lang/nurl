@@ -145,6 +145,11 @@ $ `stdlib/std/trace.nu`
     : String front ( string_new )
     ( add front `a` 129 ) ( add front `b` 128 ) ( add front `c` 128 ) ( add front `d` 128 )
     ( members `the first one long:` ( parsed front ) )
+    // (The longest member there may be is one byte too long to be alone.)
+    : String one ( repeated `k` 256 )
+    ( string_push_char one 61 )
+    ( string_append one ( repeated `v` 256 ) )
+    ( yes `one of 513 bytes, an empty list:` ( tracestate_is_empty ( parsed one ) ) )
 
     // An entry changed goes first; a bad one changes nothing.
     : TraceState t ( tracestate_parse ( slice_of_str `a=1,b=2,c=3` ) )

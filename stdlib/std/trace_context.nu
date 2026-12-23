@@ -90,8 +90,9 @@ $ `stdlib/std/random.nu`
 }
 
 @ __ts_make sink String text → TraceState {
-    ? == 0 ( string_len text ) { ^ ( tracestate_none ) } {}
-    ^ @ TraceState { ( shared_new [TraceStateText] @ TraceStateText { ( __ts_cut text ) } ) }
+    : String t ( __ts_cut text )
+    ? == 0 ( string_len t ) { ^ ( tracestate_none ) } {}
+    ^ @ TraceState { ( shared_new [TraceStateText] @ TraceStateText { t } ) }
 }
 
 // A list that is too long loses whole members, as the format has it: first
