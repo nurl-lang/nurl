@@ -1,12 +1,19 @@
 # Changelog
 
-## [0.19.1] — 2026-12-23
+## [0.19.2] — 2026-12-23
 
 Requires NURL 0.107.0.
 
 ### Fixed
 
 - **The built-in table of runtime functions that may stop knows three more** (AGORA-1589): `nurl_rand_id`, `nurl_local_key`, and `nurl_pthread_create_owned`, which runs the copy hooks of what a thread begins with.
+
+## [0.19.1] — 2026-12-23
+
+Requires NURL 0.107.0.
+
+### Fixed
+
 - **`tests/coverage.sh` counts on 10 GB for a program of the tests corpus** (AGORA-1563), not 3: checking `net_frames` takes 9.8. It starts no more of them at once than the memory holds.
 - **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.
 - **An assumed function's stub says that a push into a field, a payload or an element is a change through a borrow** (AGORA-1351), as its body would. It said there was none, so the certificate's premise did not fit the function.
