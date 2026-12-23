@@ -534,6 +534,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_chain_scopes 0  // …the offsets their scopes start at (scope_end's `from`)
 : ~ i g_chain_kept 0  // …the bindings kept, released after the chain
 : ~ i g_hw_memo 0  // held set → its widened form + 1, for the function being read (held_widen)
+: ~ i g_jn_head 0  // 1: the join being made is a loop head's with a round (av_join, held_new)
 : ~ i g_ewl_memo -1  // callee name → eng_walk_lends' answer + 1, for the module (the walk's tables are final)
 : i PV_BIAS 1048576  // a place is a word: (variable + PV_BIAS) * 2^32 + path
 : ~ i g_fv_ty -1  // the function being read: each variable's type
@@ -15470,9 +15471,46 @@ unsafe @ eng_keep_fn → v {
 
 @ av_join i a i b → i {
     ? == a b { ^ a } {}
+    : i hb ? != 0 g_jn_head ( held_new ( av_held a ) ( av_held b ) ) ( av_held b )
     ^ ( av_make ( own_join ( av_own a ) ( av_own b ) ) ( sq_union ( av_loans a ) ( av_loans b ) )
-    ( sq_union ( av_alias a ) ( av_alias b ) ) ( sq_union ( av_held a ) ( av_held b ) )
+    ( sq_union ( av_alias a ) ( av_alias b ) ) ( sq_union ( av_held a ) hb )
     | ( av_call a ) ( av_call b ) )
+}
+
+// Of `b`, what a round of a loop holds, all that is new to its head's `a`:
+// not a loan the head holds at a place above, which is to hold it at every
+// place below (held_widen). A head that had widened a loan's places to the
+// one above them was given them back by the next round, until they were too
+// many again: it went to and fro between the two and never settled
+// (AGORA-1548).
+@ held_new i a i b → i {
+    ? | | == a 0 == b 0 == a b { ^ b } {}
+    : ~ i old -1
+    : i n ( sq_len b )
+    : ~ i k 0
+    ~ < k n {
+        : i he ( sq_at b k )
+        : ~ b under F
+        ? ! ( sq_has a he ) {
+            : i l ( he_loan he )
+            : i p ( he_path he )
+            : ~ i j 0
+            ~ & ! under < j ( sq_len a ) {
+                : i ha ( sq_at a j )
+                ? & == ( he_loan ha ) l ( ep_prefix ( he_path ha ) p ) { = under T } {}
+                = j + j 1
+            }
+        } {}
+        ? under {
+            ? < old 0 { = old ( wv_new ) } {}
+            ( wv_push old he )
+        } {}
+        = k + k 1
+    }
+    ? < old 0 { ^ b } {}
+    : i gone ( sq_set_of_wv old )
+    ( wv_drop old )
+    ^ ( sq_minus b gone )
 }
 
 // ── Ownership engine: a state's variables ────────────────────────────
@@ -29726,7 +29764,8 @@ unsafe @ eng_byte s w i k → i {
     // fact one binding on, `= v2 v1  = v1 v0  = v0 view`, and a head that has
     // not settled is no state the loop keeps. Stopping at 12 lost what the
     // thirteenth binding held - AGORA-1448. It ends: a head only grows by its
-    // join, and the loans, places and paths there are of it are the text's.)
+    // join (held_new), and the loans, places and paths there are of it are the
+    // text's.)
     : b known ( loop_head_memo head memo )
     : ~ b settled known
     ~ ! settled {
@@ -29741,10 +29780,12 @@ unsafe @ eng_byte s w i k → i {
         ( el_round_end )
         ( loop_close )
         : i nxt ( st_copy head )
+        = g_jn_head 1
         ( st_join_into nxt c )
         ( st_free c )
         : ~ i k 0
         ~ < k ( wv_len conts ) { ( st_join_into nxt ( wv_at conts k ) ) = k + k 1 }
+        = g_jn_head 0
         ( eng_free_states breaks ) ( eng_free_states conts )
         ? ( st_eq nxt head ) { = settled T } {}
         ( st_assign head nxt )
@@ -29972,10 +30013,12 @@ unsafe @ eng_byte s w i k → i {
     ( wv_pop g_fe_walking )
     ( loop_close )
     ( st_assign nxt head )
+    = g_jn_head 1
     ( st_join_into nxt cur )
     ( st_free cur )
     = k 0
     ~ < k ( wv_len conts ) { ( st_join_into nxt ( wv_at conts k ) ) = k + k 1 }
+    = g_jn_head 0
     ( st_assign out nxt )
     = k 0
     ~ < k ( wv_len breaks ) { ( st_join_into out ( wv_at breaks k ) ) = k + k 1 }
