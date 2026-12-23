@@ -839,7 +839,10 @@ $ `hf.nu`
             ? written {} { = torn T }
             // With a published sha256 the next run resumes, and it is found
             // out; without one the file would be taken for good.
-            ? & torn != ( nurl_str_len expected ) 64 { ( file_delete part ) } {}
+            // (What this stream counted as had and as received goes with it.)
+            ? & torn != ( nurl_str_len expected ) 64 {
+                ?? ( file_delete part ) { T _ → { : i _t ( atomic_add dropped done_bytes ) } F _ → {} }
+            } {}
             ? | failed written {} {
                 = failed T
                 = ferr ( string_from `hub: disk write failed at the end of the download` )

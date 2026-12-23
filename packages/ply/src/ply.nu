@@ -147,8 +147,11 @@ $ `stdlib/std/thread.nu`
 }
 
 @ __ply_flush inout PlyWImpl w → b {
-    : b ok ( __ply_flush_bufs . w f . w ascii . w abuf . w bbuf )
-    ? ! ok { = . w lost T } {}
+    // (A writer finished already takes nothing more, and what it said of its
+    // file stands.)
+    : b open ( file_is_open . w f )
+    : b ok & open ( __ply_flush_bufs . w f . w ascii . w abuf . w bbuf )
+    ? & open ! ok { = . w lost T } {}
     // the buffer keeps its capacity for the next PLY_FLUSH_AT bytes
     ? != . w ascii 0 { ( string_clear . w abuf ) } { ( vec_clear [u] . w bbuf ) }
     ^ ok
