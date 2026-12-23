@@ -127,9 +127,6 @@ raw : Fiber { s raw b joinable }
 // completion; `fiber_join` takes it, waits for completion and releases
 // the control block. A handle dropped without a join detaches the fiber:
 // it runs on, and its block is released when it ends.
-// Calling `fiber_join` from a fiber currently blocks the worker
-// thread — a fiber-to-fiber park lands in Phase 4 alongside the
-// channel work.
 @ spawn_joinable ( @ v ) body → Fiber {
     ( mem_send_check [( @ v )] body `spawn_joinable` )
     : *u fnp # *u body 0
@@ -139,10 +136,11 @@ raw : Fiber { s raw b joinable }
     ^ @ Fiber { rp T }
 }
 
-// Block (Phase 3: at the pthread level) until `f` has finished
-// running, then free its control block. Joining a non-joinable
-// fiber is a silent no-op. The join takes the handle: joining it
-// again is a use after move.
+// Wait until `f` has ended. A fiber that joins parks, and its worker runs
+// others meanwhile; a thread blocks. A fiber that runtime_shutdown
+// abandoned never ends: the join of one returns then. Joining a
+// non-joinable fiber is a silent no-op. The join takes the handle: joining
+// it again is a use after move.
 @ fiber_join sink Fiber f → v {
     ? . f joinable { ( nurl_fiber_join # i . f raw ) } {}
     // Joined: the handle's drop has nothing left to release.
@@ -204,7 +202,8 @@ raw : Fiber { s raw b joinable }
 
 // Stop the runtime: each worker leaves when the fiber it runs yields, parks
 // or ends, and a runtime_run that waits returns. A fiber that has not ended
-// is abandoned where it stands. Outside a fiber the call returns when the
+// is abandoned where it stands: nothing runs it again, neither what it waits
+// for nor a runtime started later. Outside a fiber the call returns when the
 // workers have left. Inside one it only asks for the stop, and the
 // runtime_run that waits finishes it.
 @ runtime_shutdown → v {

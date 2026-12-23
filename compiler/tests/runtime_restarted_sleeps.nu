@@ -9,6 +9,13 @@ $ `stdlib/std/atomic.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/time.nu`
 
+// A failed check is told by the exit status too: a sanitized run is judged by
+// it (tools/tsan_gate.sh).
+@ said Atomic bad b ok s yes s no → v {
+    ? ok {} { ( atomic_add bad 1 ) }
+    ( nurl_println ? ok yes no )
+}
+
 @ slept Atomic n → b {
     : i t0 ( monotonic_ms )
     ( spawn_owned \ → v { ( sleep_ms 40 ) ( atomic_add n 1 ) } )
@@ -18,19 +25,20 @@ $ `stdlib/std/time.nu`
 
 @ main → i {
     : Atomic n ( atomic_new 0 )
+    : Atomic bad ( atomic_new 0 )
     : ~ i r 0
     ~ < r 3 {
         = r + r 1
-        ( nurl_println ? ( slept n ) `slept` `did not sleep` )
+        ( said bad ( slept n ) `slept` `did not sleep` )
         ( runtime_shutdown )
     }
     // Stopped from inside.
     ( spawn_owned \ → v { ( runtime_shutdown ) ( atomic_add n 10 ) } )
     ( runtime_run )
-    ( nurl_println ? ( slept n ) `slept after a fiber's stop` `did not sleep` )
+    ( said bad ( slept n ) `slept after a fiber's stop` `did not sleep` )
     ( spawn_owned \ → v {
         ?? ( recover \ → v { ( runtime_run ) } ) {
-            T u → { ( nurl_println `runtime_run returned` ) }
+            T u → { ( said bad F `` `runtime_run returned` ) }
             F e → { ( nurl_println ( string_data . e msg ) ) }
         }
         ( atomic_add n 100 )
@@ -44,7 +52,7 @@ $ `stdlib/std/time.nu`
     ( spawn_owned \ → v { ( runtime_shutdown ) ( atomic_add n 1000 ) } )
     ~ < ( atomic_load n ) 1000 { ( sleep_ms 1 ) }
     ( runtime_run )
-    ( nurl_println ? == ( runtime_worker_count ) ? != 0 ( nurl_runtime_is_cooperative ) 1 0 `stopped` `running again` )
-    ( nurl_println ? ( slept n ) `slept` `did not sleep` )
-    ^ 0
+    ( said bad == ( runtime_worker_count ) ? != 0 ( nurl_runtime_is_cooperative ) 1 0 `stopped` `running again` )
+    ( said bad ( slept n ) `slept` `did not sleep` )
+    ^ ( atomic_load bad )
 }

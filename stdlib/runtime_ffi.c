@@ -6528,11 +6528,12 @@ void nurl_fiber_park_with_mutex(long long mutex_h) {
     (void)mutex_h;
 }
 
-void nurl_fiber_unpark(long long fiber) {
+long long nurl_fiber_unpark(long long fiber) {
     NurlWasmFiber *f = (NurlWasmFiber*)(uintptr_t)fiber;
-    if (!f) return;
+    if (!f) return 0;
     atomic_store(&f->parked, 0);
     nurl__wake(&f->parked, -1);
+    return 1;
 }
 
 void nurl_runtime_init(long long worker_count) { (void)worker_count; }
@@ -7175,7 +7176,7 @@ void      nurl_fiber_yield(void);
 long long nurl_fiber_current(void);
 long long nurl_fiber_worker_id(void);
 void      nurl_fiber_park_with_mutex(long long mutex_h);
-void      nurl_fiber_unpark(long long fiber);
+long long nurl_fiber_unpark(long long fiber);
 void      nurl_runtime_init(long long worker_count);
 void      nurl_runtime_run(void);
 void      nurl_runtime_shutdown(void);
@@ -7355,6 +7356,14 @@ typedef struct NurlFiber {
     /* Set (under join_m) by nurl_fiber_detach: no join will come, so
      * whichever of the worker and the detach is second frees the fiber. */
     int              detached;
+    /* The run of the runtime it was spawned in (NurlScheduler.run), written
+     * before it is first queued. */
+    unsigned long long run;
+    /* Joined by a fiber: who parks until this one is through (under join_m).
+     * Joined by a thread: its place among the fibers threads wait for
+     * (nurl__joined, under pending_lock). */
+    struct NurlFiber *joiner;
+    struct NurlFiber *joined_prev, *joined_next;
     pthread_mutex_t  join_m;
     pthread_cond_t   join_c;
     /* Park-with-unlock: worker releases this mutex AFTER swap-out so
@@ -7426,7 +7435,13 @@ typedef struct NurlScheduler {
     unsigned long long global_head_rseq;
     unsigned long long rseq_clock;   /* __atomic_*: last stamp handed out */
     pthread_mutex_t  global_lock;
-    long long        pending;        /* live fibers (spawned, not freed); as global_len, under pending_lock */
+    long long        pending;        /* live fibers of this run (spawned, not ended); as global_len, under pending_lock */
+    /* Which run of the runtime this is. A stop abandons the fibers that have
+     * not ended, and moves on to the next number: a fiber of an earlier one
+     * is over, wherever a waker, a joiner or a timer still finds it. Written
+     * under global_lock and pending_lock both, on a stop, when no worker is
+     * left; read under either, or by a worker (__atomic_*). */
+    unsigned long long run;
     pthread_mutex_t  pending_lock;
     pthread_cond_t   pending_zero;   /* signalled when pending → 0 */
     pthread_mutex_t  idle_lock;
@@ -7536,10 +7551,20 @@ static void nurl__swap_to_fiber(NurlWorker *w, NurlFiber *f) {
 
 /* ── Pending counter ──────────────────────────────────────────────── */
 
-static void nurl__pending_inc(void) {
+/* A new fiber, counted into the run that is on (or, with none on, the next). */
+static void nurl__pending_inc(NurlFiber *f) {
     pthread_mutex_lock(&nurl__sched.pending_lock);
+    f->run = nurl__sched.run;
     NURL_SCHED_PUT(nurl__sched.pending, nurl__sched.pending + 1);
     pthread_mutex_unlock(&nurl__sched.pending_lock);
+}
+
+/* Was `f` abandoned by a stop? Nothing runs it again, then: its run's
+ * workers are gone, and it is counted in no other. Asked on a worker, or
+ * with global_lock or pending_lock held, the answer holds until the caller
+ * is through with it. */
+static int nurl__fiber_over(const NurlFiber *f) {
+    return f->run != __atomic_load_n(&nurl__sched.run, __ATOMIC_RELAXED);
 }
 
 static void nurl__pending_dec(void) {
@@ -7686,16 +7711,33 @@ static NurlFiber *nurl__rq_steal_from(NurlWorker *victim, NurlWorker *thief) {
 /* ── Global runqueue (spawn-from-non-fiber, overflow) ──────────── */
 
 /* Stamped under global_lock, so the global queue is in stamp order even
- * when several threads push at once. */
-static void nurl__rq_push_global(NurlFiber *f) {
+ * when several threads push at once. (Lock held.) */
+static void nurl__global_append(NurlFiber *f) {
     f->next = NULL;
-    pthread_mutex_lock(&nurl__sched.global_lock);
     f->rseq = nurl__rseq_next();
     if (nurl__sched.global_tail) nurl__sched.global_tail->next = f;
     else                         NURL_SCHED_PUT(nurl__sched.global_head, f);
     nurl__sched.global_tail = f;
     NURL_SCHED_PUT(nurl__sched.global_len, nurl__sched.global_len + 1);
     nurl__global_head_publish();
+}
+
+/* A fiber that waited goes back to run: 1, or 0 when a stop has abandoned
+ * it since. */
+static int nurl__rq_push_global(NurlFiber *f) {
+    pthread_mutex_lock(&nurl__sched.global_lock);
+    int over = nurl__fiber_over(f);
+    if (!over) { f->state = NF_RUNNABLE; nurl__global_append(f); }
+    pthread_mutex_unlock(&nurl__sched.global_lock);
+    return !over;
+}
+
+/* A new one, spawned off a worker: counted and queued as one step, so that
+ * a stop finds it in both or in neither. */
+static void nurl__rq_push_global_new(NurlFiber *f) {
+    pthread_mutex_lock(&nurl__sched.global_lock);
+    nurl__pending_inc(f);
+    nurl__global_append(f);
     pthread_mutex_unlock(&nurl__sched.global_lock);
 }
 
@@ -7719,8 +7761,10 @@ static void nurl__rq_push_global_chain(NurlFiber *head, NurlFiber *tail, int n) 
  * oldest: the next worker to look runs it before anything it holds.
  * (The poll(2) reactor's path; the netpoller runs it at once.) */
 static void nurl__rq_push_global_front(NurlFiber *f) {
-    f->rseq = NURL_RSEQ_ADMIT;
     pthread_mutex_lock(&nurl__sched.global_lock);
+    if (nurl__fiber_over(f)) { pthread_mutex_unlock(&nurl__sched.global_lock); return; }
+    f->state = NF_RUNNABLE;
+    f->rseq = NURL_RSEQ_ADMIT;
     f->next = nurl__sched.global_head;
     NURL_SCHED_PUT(nurl__sched.global_head, f);
     if (!nurl__sched.global_tail) nurl__sched.global_tail = f;
@@ -8141,10 +8185,9 @@ static void nurl__fiber_free(NurlFiber *f) {
 /* Enqueue a fresh fiber — local queue if on a worker, else global.
  * Bumps pending and wakes one idle worker. */
 static void nurl__enqueue_new(NurlFiber *f) {
-    nurl__pending_inc();
     NurlWorker *w = nurl__tls_worker;
-    if (w) nurl__rq_push_local(w, f);
-    else   nurl__rq_push_global(f);
+    if (w) { nurl__pending_inc(f); nurl__rq_push_local(w, f); }
+    else   nurl__rq_push_global_new(f);
     nurl__wake_one();
 }
 
@@ -8276,16 +8319,25 @@ void nurl_fiber_park_with_mutex(long long mutex_h) {
  * queue holds more (stealing takes from a queue of two or more). Woken
  * from off a worker (a plain thread, a signal), it goes to the global
  * queue as before. noinline: it reads the __thread worker (see the spawn
- * family's note). */
+ * family's note).
+ *
+ * 1 when the fiber will run, 0 when it never will: a stop abandoned it
+ * where it waits (nurl__fiber_over), and a waker with others to choose from
+ * goes on to the next one. Put back on a queue, the fiber ran in the next
+ * run of the runtime, which had not counted it: runtime_run returned with
+ * fibers still running. */
 __attribute__((noinline))
-void nurl_fiber_unpark(long long fiber_h) {
+long long nurl_fiber_unpark(long long fiber_h) {
     NurlFiber *f = (NurlFiber*)(uintptr_t)fiber_h;
-    if (!f) return;
-    f->state = NF_RUNNABLE;
+    if (!f) return 0;
     NurlWorker *w = nurl__tls_worker;
-    if (w) nurl__rq_push_local(w, f);
-    else   nurl__rq_push_global(f);
+    if (w) {
+        if (nurl__fiber_over(f)) return 0;
+        f->state = NF_RUNNABLE;
+        nurl__rq_push_local(w, f);
+    } else if (!nurl__rq_push_global(f)) return 0;
     nurl__wake_one();
+    return 1;
 }
 
 #if !defined(NURL_NETPOLLER)
@@ -8293,20 +8345,69 @@ void nurl_fiber_unpark(long long fiber_h) {
  * (Admission, under "Service order"). */
 static void nurl__fiber_unpark_admit(NurlFiber *f) {
     if (!f) return;
-    f->state = NF_RUNNABLE;
     nurl__rq_push_global_front(f);
     nurl__wake_one();
 }
 #endif
 
-/* Block until the target fiber's body returns, then free it. A handle
- * is joined or detached once (std/async.nu's Fiber is move-only). */
+/* The fibers a thread waits for in a join, under pending_lock: a stop that
+ * abandons one of them ends its join (nurl__wake_waiting_threads). */
+static NurlFiber *nurl__joined;
+static void nurl__sched_finish_stop(void);
+
+/* Wait until the target fiber is through, then free it. A handle is joined
+ * or detached once (std/async.nu's Fiber is move-only). A fiber that joins
+ * parks, and its worker runs others meanwhile — the target among them: a
+ * worker that blocked here waited for a fiber no worker was left to run.
+ * A target that a stop has abandoned never ends: the join returns, and the
+ * fiber stays where it stands, for what it waits on may still name it.
+ * noinline: it reads the __thread worker (see the spawn family's note). */
+__attribute__((noinline))
 void nurl_fiber_join(long long fiber) {
     NurlFiber *f = (NurlFiber*)(uintptr_t)fiber;
     if (!f || !f->joinable) return;
-    pthread_mutex_lock(&f->join_m);
-    while (!f->released) {
-        pthread_cond_wait(&f->join_c, &f->join_m);
+    NurlWorker *w = nurl__tls_worker;
+    NurlFiber *me = w ? w->current : NULL;
+    if (me) {
+        if (nurl__fiber_over(f)) return;
+        pthread_mutex_lock(&f->join_m);
+        while (!f->released) {
+            f->joiner = me;
+            nurl_fiber_park_with_mutex((long long)(uintptr_t)&f->join_m);
+            pthread_mutex_lock(&f->join_m);
+        }
+    } else {
+        pthread_mutex_lock(&nurl__sched.pending_lock);
+        int over = nurl__fiber_over(f);
+        if (!over) {
+            f->joined_prev = NULL;
+            f->joined_next = nurl__joined;
+            if (nurl__joined) nurl__joined->joined_prev = f;
+            nurl__joined = f;
+        }
+        pthread_mutex_unlock(&nurl__sched.pending_lock);
+        if (over) {
+            /* (It may have ended before the stop.) */
+            pthread_mutex_lock(&f->join_m);
+            if (!f->released) { pthread_mutex_unlock(&f->join_m); return; }
+        } else {
+            pthread_mutex_lock(&f->join_m);
+            while (!f->released && !nurl__fiber_over(f)) {
+                if (!NURL_SCHED_STOPPING()) { pthread_cond_wait(&f->join_c, &f->join_m); continue; }
+                pthread_mutex_unlock(&f->join_m);
+                nurl__sched_finish_stop();
+                pthread_mutex_lock(&f->join_m);
+            }
+            int released = f->released;
+            pthread_mutex_unlock(&f->join_m);
+            pthread_mutex_lock(&nurl__sched.pending_lock);
+            if (f->joined_prev) f->joined_prev->joined_next = f->joined_next;
+            else                nurl__joined = f->joined_next;
+            if (f->joined_next) f->joined_next->joined_prev = f->joined_prev;
+            pthread_mutex_unlock(&nurl__sched.pending_lock);
+            if (!released) return;
+            pthread_mutex_lock(&f->join_m);
+        }
     }
     f->done_taken = 1;
     pthread_mutex_unlock(&f->join_m);
@@ -8630,10 +8731,13 @@ static void *nurl__worker_loop(void *arg) {
                 pthread_mutex_lock(&f->join_m);
                 f->released = 1;
                 int detached = f->detached;
+                NurlFiber *joiner = f->joiner;
+                f->joiner = NULL;
                 pthread_cond_broadcast(&f->join_c);
                 pthread_mutex_unlock(&f->join_m);
                 /* The joiner does the free — or, detached, nobody will. */
                 if (detached) nurl__fiber_free(f);
+                else if (joiner) nurl_fiber_unpark((long long)(uintptr_t)joiner);
             } else {
                 nurl__fiber_free(f);
             }
@@ -8734,12 +8838,23 @@ static void nurl__sched_start(long long worker_count) {
     }
 }
 
+/* Every thread that waits for fibers looks again: those in runtime_run, and
+ * those that join one. pending_lock held. */
+static void nurl__wake_waiting_threads(void) {
+    pthread_cond_broadcast(&nurl__sched.pending_zero);
+    for (NurlFiber *f = nurl__joined; f; f = f->joined_next) {
+        pthread_mutex_lock(&f->join_m);
+        pthread_cond_broadcast(&f->join_c);
+        pthread_mutex_unlock(&f->join_m);
+    }
+}
+
 /* Tell the workers to leave and every runtime_run to return. */
 static void nurl__sched_signal_stop(void) {
     NURL_SCHED_PUT(nurl__sched.shutdown, 1);
     nurl__wake_all();
     pthread_mutex_lock(&nurl__sched.pending_lock);
-    pthread_cond_broadcast(&nurl__sched.pending_zero);
+    nurl__wake_waiting_threads();
     pthread_mutex_unlock(&nurl__sched.pending_lock);
 }
 
@@ -8747,8 +8862,6 @@ static void nurl__sched_signal_stop(void) {
  * runtime running, and not on one of its workers. */
 static void nurl__sched_stop(void) {
     nurl__sched_signal_stop();
-    /* Stop the reactor first — it may hold refs to fibers the workers
-     * are about to free. */
     nurl__reactor_shutdown();
     /* Workers must be joined before scheduler state is torn down — ALL of
      * them before any run-queue lock goes: a worker not yet joined may
@@ -8763,8 +8876,8 @@ static void nurl__sched_stop(void) {
         if (w->started) pthread_join(w->thread, NULL);
         w->started = 0;
     }
-    /* Post-join half of the netpoller teardown (Linux frees its state
-     * here — a worker could still be inside it before the join). */
+    /* The poller goes when no worker is left: until then a fiber can still
+     * reach it, park in it, and be the first to start it. */
     nurl__reactor_cleanup();
     for (int i = 0; i < nurl__sched.worker_count; i++) {
         NurlWorker *w = &nurl__sched.workers[i];
@@ -8772,7 +8885,8 @@ static void nurl__sched_stop(void) {
         pthread_mutex_destroy(&w->rq_lock);
     }
     /* The fibers still queued are abandoned, as those that wait are: what
-     * their frames and closures hold cannot be dropped from here. */
+     * their frames and closures hold cannot be dropped from here. This run
+     * is over with them (nurl__fiber_over). */
     pthread_mutex_lock(&nurl__sched.global_lock);
     NURL_SCHED_PUT(nurl__sched.global_head, NULL);
     nurl__sched.global_tail = NULL;
@@ -8780,6 +8894,8 @@ static void nurl__sched_stop(void) {
     nurl__global_head_publish();
     pthread_mutex_lock(&nurl__sched.pending_lock);
     NURL_SCHED_PUT(nurl__sched.pending, 0);
+    NURL_SCHED_PUT(nurl__sched.run, nurl__sched.run + 1);
+    nurl__wake_waiting_threads();
     pthread_mutex_unlock(&nurl__sched.pending_lock);
     pthread_mutex_unlock(&nurl__sched.global_lock);
     nurl__sched.idle_waiters = 0;
@@ -8796,7 +8912,16 @@ void nurl_runtime_init(long long worker_count) {
     pthread_mutex_unlock(&nurl__sched_life);
 }
 
-/* Block until pending fibers reach zero, or the runtime is stopped.
+/* A fiber asked for the stop, and cannot wait for its own worker: a thread
+ * that waits for fibers does it. */
+static void nurl__sched_finish_stop(void) {
+    pthread_mutex_lock(&nurl__sched_life);
+    if (nurl__sched.initialized && NURL_SCHED_STOPPING()) nurl__sched_stop();
+    pthread_mutex_unlock(&nurl__sched_life);
+}
+
+/* Block until pending fibers reach zero, or the run of the runtime this was
+ * called in is stopped (another may be on by the time this thread wakes).
  * Workers stay alive between calls; only runtime_shutdown exits them. */
 void nurl_runtime_run(void) {
     if (nurl__tls_worker) nurl_panic("runtime_run called inside a fiber: it waits until every fiber has ended, the caller too");
@@ -8806,18 +8931,15 @@ void nurl_runtime_run(void) {
     int stopped = nurl__sched.initialized && NURL_SCHED_STOPPING();
     if (stopped) nurl__sched_stop();
     else if (!nurl__sched.initialized) nurl__sched_start(0);
+    unsigned long long run = nurl__sched.run;
     pthread_mutex_unlock(&nurl__sched_life);
     if (stopped) return;
     pthread_mutex_lock(&nurl__sched.pending_lock);
-    while (nurl__sched.pending > 0 && !NURL_SCHED_STOPPING()) {
+    while (nurl__sched.pending > 0 && nurl__sched.run == run && !NURL_SCHED_STOPPING()) {
         pthread_cond_wait(&nurl__sched.pending_zero, &nurl__sched.pending_lock);
     }
     pthread_mutex_unlock(&nurl__sched.pending_lock);
-    if (!NURL_SCHED_STOPPING()) return;
-    /* Stopped by a fiber, which cannot wait for its own worker: done here. */
-    pthread_mutex_lock(&nurl__sched_life);
-    if (nurl__sched.initialized && NURL_SCHED_STOPPING()) nurl__sched_stop();
-    pthread_mutex_unlock(&nurl__sched_life);
+    if (NURL_SCHED_STOPPING()) nurl__sched_finish_stop();
 }
 
 void nurl_runtime_shutdown(void) {
@@ -8849,7 +8971,7 @@ void      nurl_fiber_yield(void) {}
 long long nurl_fiber_current(void) { return 0; }
 long long nurl_fiber_worker_id(void) { return -1; }
 void      nurl_fiber_park_with_mutex(long long mutex_h) { (void)mutex_h; }
-void      nurl_fiber_unpark(long long fiber) { (void)fiber; }
+long long nurl_fiber_unpark(long long fiber) { (void)fiber; return 0; }
 void      nurl_runtime_init(long long worker_count) { (void)worker_count; }
 long long nurl_runtime_worker_count(void) { return 1; }
 void      nurl_runtime_run(void) {}
@@ -10208,8 +10330,7 @@ long long nurl_fiber_wake(long long fiber_h) {
     nurl__np.freelist = wt;
     pthread_mutex_unlock(&nurl__np.lock);
     f->last_park_result = io ? 2 : 1;
-    nurl_fiber_unpark((long long)(uintptr_t)f);
-    return 1;
+    return nurl_fiber_unpark((long long)(uintptr_t)f);
 }
 
 void nurl__reactor_wake_if_started(void) {
@@ -10350,8 +10471,18 @@ void nurl__reactor_read_shut(long long fd) {
 }
 #endif
 
+/* The wait of a fiber the stop abandons: a waker that finds the fiber later
+ * finds no wait of it to claim (nurl_fiber_wake). */
+static void nurl__np_abandon(NurlReactorWait *w) {
+    if (w->mutex_park && w->fiber) w->fiber->timed_park = NULL;
+    free(w);
+}
+
 void nurl__reactor_cleanup(void) {
     if (!NURL_NP_STARTED()) return;
+    /* (Under the lock: a thread outside the runtime may be waking a fiber
+     * parked here, nurl_fiber_wake, or closing a socket.) */
+    pthread_mutex_lock(&nurl__np.lock);
     __atomic_store_n(&nurl__np.started, 0, __ATOMIC_RELAXED);
 #if defined(_WIN32)
     CloseHandle(nurl__np.iocp);
@@ -10373,10 +10504,10 @@ void nurl__reactor_cleanup(void) {
      * timer-only ones; the chains free the rest. (Read after the chains,
      * a socket wait with a deadline was read after its free.) */
     for (int i = 0; i < nurl__np.heap_len; i++)
-        if (nurl__np.heap[i]->fd < 0) free(nurl__np.heap[i]);
+        if (nurl__np.heap[i]->fd < 0) nurl__np_abandon(nurl__np.heap[i]);
     for (int fd = 0; fd < nurl__np.byfd_cap; fd++) {
         NurlReactorWait *w = nurl__np.byfd[fd].chain;
-        while (w) { NurlReactorWait *n = w->fd_next; free(w); w = n; }
+        while (w) { NurlReactorWait *n = w->fd_next; nurl__np_abandon(w); w = n; }
     }
     free(nurl__np.byfd);
     nurl__np.byfd = NULL;
@@ -10387,6 +10518,7 @@ void nurl__reactor_cleanup(void) {
     NurlReactorWait *w = nurl__np.freelist;
     while (w) { NurlReactorWait *n = w->free_next; free(w); w = n; }
     nurl__np.freelist = NULL;
+    pthread_mutex_unlock(&nurl__np.lock);
 }
 
 #else /* !NURL_NETPOLLER — the portable poll(2) reactor thread */
@@ -10446,7 +10578,7 @@ static void nurl__reactor_wake(void) {
 }
 
 void nurl__reactor_wake_if_started(void) {
-    if (nurl__reactor.started) nurl__reactor_wake();
+    if (__atomic_load_n(&nurl__reactor.started, __ATOMIC_ACQUIRE)) nurl__reactor_wake();
 }
 
 /* Reactor loop: build pollfd[], compute min-deadline, poll, wake
@@ -10462,7 +10594,7 @@ static void *nurl__reactor_loop(void *arg) {
     NurlReactorWait **batch = (NurlReactorWait **)malloc((size_t)cap * sizeof *batch);
     if (!fds || !batch) abort();
     for (;;) {
-        if (nurl__reactor.shutdown) break;
+        if (__atomic_load_n(&nurl__reactor.shutdown, __ATOMIC_ACQUIRE)) break;
 
         pthread_mutex_lock(&nurl__reactor.lock);
         int want = 1;
@@ -10860,28 +10992,41 @@ long long nurl_fiber_wake(long long fiber_h) {
     nurl__reactor.freelist = wt;
     pthread_mutex_unlock(&nurl__reactor.lock);
     f->last_park_result = io ? 2 : 1;
-    nurl_fiber_unpark((long long)(uintptr_t)f);
-    return 1;
+    return nurl_fiber_unpark((long long)(uintptr_t)f);
 }
 
-void nurl__reactor_shutdown(void) {
+/* The reactor's thread serves until no worker is left, and is joined then.
+ * (Joined before them, it left a worker that was parking a fiber with a
+ * freed entry, and one whose fiber waited next started another thread,
+ * which outlived the stop.) What it wakes meanwhile is queued, and goes
+ * with the queues. */
+void nurl__reactor_cleanup(void) {
     if (!nurl__reactor.started) return;
-    nurl__reactor.shutdown = 1;
+    __atomic_store_n(&nurl__reactor.shutdown, 1, __ATOMIC_RELEASE);
     nurl__reactor_wake();
     pthread_join(nurl__reactor.thread, NULL);
-    nurl__reactor.started = 0;
+    __atomic_store_n(&nurl__reactor.started, 0, __ATOMIC_RELEASE);
     nurl__signal_close(nurl__reactor.wake_pipe[0], nurl__reactor.wake_pipe[1]);
+    /* (Under the lock: a thread outside the runtime may be waking a fiber
+     * parked here, nurl_fiber_wake. Its entry goes, and the fiber's word for
+     * it.) */
+    pthread_mutex_lock(&nurl__reactor.lock);
     NurlReactorWait *w = nurl__reactor.waits;
-    while (w) { NurlReactorWait *n = w->next; free(w); w = n; }
+    while (w) {
+        NurlReactorWait *n = w->next;
+        if (w->mutex_park && w->fiber) w->fiber->timed_park = NULL;
+        free(w);
+        w = n;
+    }
     nurl__reactor.waits = NULL;
     w = nurl__reactor.freelist;
     while (w) { NurlReactorWait *n = w->next; free(w); w = n; }
     nurl__reactor.freelist = NULL;
+    pthread_mutex_unlock(&nurl__reactor.lock);
 }
 
-
-void nurl__reactor_cleanup(void) {}
-void nurl__reactor_shutdown_signal(void) {}   /* its thread serves until it is joined */
+void nurl__reactor_shutdown(void) {}
+void nurl__reactor_shutdown_signal(void) {}
 void nurl__reactor_rearm(void) {}
 
 #endif /* NURL_NETPOLLER */

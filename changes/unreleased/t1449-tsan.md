@@ -6,6 +6,8 @@
 
 - **Threads that spawn their first fiber at the same time start one runtime** (AGORA-1515). Each could start its own over the other's: 3 in 100 runs of such a program hung, crashed or lost a fiber.
 - **A fiber runtime started again after `runtime_shutdown` sleeps and waits** (AGORA-1515). Every `sleep_ms` and socket wait in it returned at once.
+- **A fiber that `runtime_shutdown` abandoned stays ended** (AGORA-1515). A channel send, a signal or a closed channel put it back to run in the next runtime, which had not counted it, so `runtime_run` returned with fibers still running; one that waited with a deadline was reached through freed memory. Such a wake goes to the next waiter now, and joining the fiber returns instead of waiting for good. A stop on the unikernel no longer ends detached threads, nor cuts a sleeping thread's sleep short.
+- **`fiber_join` inside a fiber parks it** (AGORA-1515). It blocked the worker, so a fiber that joined another on the only worker waited for good.
 - **`runtime_run` inside a fiber is a panic that says so**, and `runtime_shutdown` inside a fiber asks for the stop that `runtime_run` then finishes (AGORA-1515). The first hung; the second took the runtime down under the fiber that called it.
 - **The library's shared tables (SHA-2, SHA-3, X25519, P-256, ML-KEM, CRC, base64) and the TLS session cache are read in order on ARM64** (AGORA-1515). Each kept its address in a global, whose accesses are relaxed, so a thread could see a table before what was written into it.
 - **Output captured on two threads at once stays whole** (AGORA-1449). `nurl_print_buf_start` and `nurl_print_buf_stop` changed the capture buffer beside the print lock: text was lost, or written to stdout, or the program ended up "out of" capture frames.

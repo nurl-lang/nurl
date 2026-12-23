@@ -146,10 +146,10 @@ $ `stdlib/std/async.nu`
 |---|---|
 | `runtime_init i workers → v` | start the pool (0 ⇒ `$NURL_WORKERS`, default cores) |
 | `runtime_run → v` | block until the pending-fiber count reaches 0 or the runtime is stopped; inside a fiber it panics |
-| `runtime_shutdown → v` | stop: wake the workers and join them; inside a fiber it asks for the stop, and `runtime_run` finishes it. The next `spawn` starts the runtime anew |
+| `runtime_shutdown → v` | stop: wake the workers and join them, and abandon the fibers that have not ended; inside a fiber it asks for the stop, and `runtime_run` (or a thread's `fiber_join`) finishes it. The next `spawn` starts the runtime anew |
 | `spawn ( @ v ) body → Fiber` | fire-and-forget fiber |
 | `spawn_joinable ( @ v ) body → Fiber` | fiber whose completion can be awaited; a handle dropped unjoined detaches it |
-| `fiber_join sink Fiber f → v` | park until a joinable fiber finishes; takes the handle |
+| `fiber_join sink Fiber f → v` | wait until a joinable fiber finishes, or a stop abandons it; a fiber parks meanwhile, a thread blocks; takes the handle |
 | `yield → v` | cooperative reschedule point |
 | `fiber_current → ?Fiber` | the running fiber, `None` outside fiber context |
 | `fiber_worker_id → i` | index of the worker executing this fiber |
@@ -241,6 +241,11 @@ itself.
   count; every completed fiber decrements it. A server's accept fiber
   keeps the count non-zero on purpose — stop it via `server_stop` /
   `runtime_shutdown`.
+- **A stop ends its fibers for good.** `runtime_shutdown` abandons a fiber
+  that has not ended where it stands, and nothing runs it again: a channel
+  send, a signal or a deadline passes it by and goes to the next waiter, a
+  join of it returns, and a runtime started later neither runs it nor waits
+  for it. What its frames own is not released.
 - **Spawn is not a thread.** The closure runs on some worker's fiber; a
   CPU-bound fiber that never yields occupies its worker until it does.
   `yield` inside long computations keeps latency flat.
