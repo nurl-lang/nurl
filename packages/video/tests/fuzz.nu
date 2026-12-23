@@ -184,8 +184,15 @@ $ `../src/video.nu`
     ( string_push_str name `-` )
     ( string_push_int name round )
     : String path ( path_join dir ( string_data name ) )
-    ?? ( write_file_bytes ( string_data path ) bytes ) { T _ → {} F _ → {} }
+    ( save ( string_data path ) bytes )
     ( nurl_print `FAIL ` ) ( nurl_print ( string_data path ) ) ( nurl_print `\n` )
+}
+
+@ save s path ( Vec u ) bytes → v {
+    ?? ( write_file_bytes path bytes ) {
+        T _ → {}
+        F _ → { ( nurl_print `cannot write ` ) ( nurl_print path ) ( nurl_print `\n` ) ( nurl_exit 2 ) }
+    }
 }
 
 @ main → i {
@@ -206,6 +213,7 @@ $ `../src/video.nu`
         }
         = a + a 1
     }
+    : String running ( path_join dir `running` )
     : ~ i bad 0
     : ~ i alive 0
     : ~ i slowest 0
@@ -213,6 +221,9 @@ $ `../src/video.nu`
     ~ & < k rounds < bad 10 {
         : i which ( rng_below r ( vec_len [( Vec u )] files ) )
         : ( Vec u ) bytes ( damage r ( vec_at [( Vec u )] files which ) ( vec_at [( Vec i )] places which ) )
+        // A sanitizer or a signal ends the program at once: what did it is
+        // on disk before it is tried.
+        ( save ( string_data running ) bytes )
         : i t0 ( monotonic_ns )
         : ~ i got 0
         : !v PanicInfo end ( recover \ → v { = got ( use bytes ) } )
@@ -232,6 +243,7 @@ $ `../src/video.nu`
         }
         = k + k 1
     }
+    ?? ( file_delete ( string_data running ) ) { T _ → {} F _ → {} }
     ( nurl_print ( nurl_str_int k ) ) ( nurl_print ` rounds, ` )
     ( nurl_print ( nurl_str_int alive ) ) ( nurl_print ` still gave packets or frames, slowest ` )
     ( nurl_print ( nurl_str_int slowest ) ) ( nurl_print ` ms, ` )

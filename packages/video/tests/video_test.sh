@@ -38,7 +38,7 @@ skip() { echo "  SKIP $1"; SKIP=$((SKIP+1)); }
 [ -e deps/image ] || { mkdir -p deps && ln -s ../../image deps/image; }
 
 echo "[1/9] everything builds"
-for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump tests/fuzz.nu:fuzz; do
+for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump; do
     if ! $NURL "${p%%:*}" "$WORK/${p##*:}" >/dev/null 2>"$WORK/build.err"; then
         bad "${p%%:*}"; tail -6 "$WORK/build.err"
         echo; echo "$PASS passed, $FAIL failed, $SKIP skipped"; exit 1
@@ -166,11 +166,11 @@ if [ -n "$PY" ]; then
 else skip "needs python"; fi
 
 echo "[9/9] damaged files, under the sanitizers"
-FUZZ="$WORK/fuzz"
-NURL_SAN=1 $NURL tests/fuzz.nu "$WORK/fuzz_san" >/dev/null 2>&1 && FUZZ="$WORK/fuzz_san"
 mkdir -p "$WORK/keep"
-if ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=use_stacks=0 \
-    "$FUZZ" "${VIDEO_FUZZ_ROUNDS:-1500}" "${VIDEO_FUZZ_SEED:-1}" "$WORK/keep" $CLIPS > "$WORK/fuzz.txt" 2>&1; then
+if ! NURL_SAN=1 $NURL tests/fuzz.nu "$WORK/fuzz_san" >/dev/null 2>"$WORK/build.err"; then
+    bad "tests/fuzz.nu with the sanitizers"; tail -6 "$WORK/build.err"
+elif ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=use_stacks=0 \
+    "$WORK/fuzz_san" "${VIDEO_FUZZ_ROUNDS:-1500}" "${VIDEO_FUZZ_SEED:-1}" "$WORK/keep" $CLIPS > "$WORK/fuzz.txt" 2>&1; then
     ok "$(tail -1 "$WORK/fuzz.txt")"
 else
     bad "fuzz"; tail -20 "$WORK/fuzz.txt"

@@ -85,7 +85,7 @@ $ `err.nu`
     ( Vec u ) page
     i at  // where the page starts in the source
     i have  // bytes of it that are there
-    b failed  // a read failed: what was read since is zeros
+    b failed  // a read failed or fell short: what was read since is zeros
 }
 
 @ vid_pager_new → VidPager { ^ @ VidPager { ( vec_zeroed [u] VID_PAGE ) 0 0 F } }
@@ -96,8 +96,13 @@ $ `err.nu`
     : i from ? < off 64 0 - off 64
     = . p at from
     = . p have 0
+    : i left - ( vid_source_size src ) from
     ?? ( vid_source_read src ( slice_from_vec [u] . p page ) from ) {
-        T n → { = . p have n }
+        T n → {
+            = . p have n
+            // a file that became shorter since it was opened
+            ? < n ? < left VID_PAGE left VID_PAGE { = . p failed T } {}
+        }
         F _ → { = . p failed T }
     }
 }

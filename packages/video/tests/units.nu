@@ -6,6 +6,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/front.nu`
+$ `stdlib/std/fs.nu`
 $ `deps/image/src/core.nu`
 $ `../src/err.nu`
 $ `../src/timebase.nu`
@@ -14,6 +15,8 @@ $ `../src/sparse.nu`
 $ `../src/demux.nu`
 $ `../src/frame.nu`
 $ `../src/convert.nu`
+$ `../src/reader.nu`
+$ `../src/mjpeg.nu`
 
 : Tally { i bad }
 
@@ -119,6 +122,51 @@ $ `../src/convert.nu`
     }
 }
 
+// A source that became shorter than it was when its size was asked.
+: Shrunk { i size }
+
+% VidSource Shrunk {
+    @ vid_source_size Shrunk self → i { ^ . self size }
+    @ vid_source_read Shrunk self ( Slice u ) dst i off → !i VideoErr {
+        : i left - 100 off
+        ^ @ !i VideoErr { T ? < left 0 0 ? < left ( slice_len [u] dst ) left ( slice_len [u] dst ) }
+    }
+}
+
+@ shrinking inout Tally t → v {
+    ( nurl_print `files that are not whole\n` )
+    : ~ VidPager p ( vid_pager_new )
+    : %VidSource whole ( dyn VidSource @ Shrunk { 100 } )
+    : i _a ( vid_pager_u32be p whole 90 )
+    ( is t `a short last page is no failure` ? . p failed 1 0 0 )
+    : %VidSource cut ( dyn VidSource @ Shrunk { 10000 } )
+    : ~ VidPager q ( vid_pager_new )
+    : i _b ( vid_pager_u32be q cut 5000 )
+    ( is t `bytes that went away are one` ? . q failed 1 0 1 )
+
+    // An AVI that does not say how long it is, cut off in the middle: its
+    // length cannot be told, and what there is can still be read.
+    : ( Vec u ) clip ?? ( read_file_bytes `tests/data/mjpeg_422.avi` ) { T b → b F _ → ( vec_new [u] ) }
+    : ~ i at 0
+    ~ & < at 4096 != ( _vd_be32 ( slice_from_vec [u] clip ) at ) ( _vd_fourcc `strh` ) { = at + at 1 }
+    : ~ i k 0
+    ~ < k 4 { ( vec_put [u] clip + + at 40 k # u 0 ) = k + k 1 }
+    ( vec_truncate [u] clip 12000 )
+    : ~ VidCodecs all ( vid_codecs_new )
+    ( vid_codecs_add all ( vid_mjpeg_codec ) )
+    ?? ( vid_reader ( vid_source_bytes clip ) all 1 ) {
+        F _ → { ( is t `the cut AVI opens` 0 1 ) }
+        T got → {
+            : ~ VidReader r got
+            ( is t `no length` ?? ( vid_length r ) { T n → n F _ → -1 } -1 )
+            : ~ i n 0
+            : ~ b more T
+            ~ more { ?? ( vid_next r ) { T f → { ?? f { T _ → { = n + n 1 } F → { = more F } } } F _ → { = more F } } }
+            ( is t `its first frames all the same` ? > n 3 1 0 1 )
+        }
+    }
+}
+
 @ frames inout Tally t → v {
     ( nurl_print `frames\n` )
     : VidFrame f ( deep )
@@ -149,6 +197,7 @@ $ `../src/convert.nu`
     ( times t )
     ( indexes t )
     ( sources t )
+    ( shrinking t )
     ( frames t )
     ^ ? > . t bad 0 1 0
 }

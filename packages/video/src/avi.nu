@@ -48,15 +48,17 @@ $ `demux.nu`
     VidPager idx_page
 }
 
+// Tags are compared without regard to case: MJPG and mjpg are both about.
+@ __avi_fold i tag → i { ^ & tag 3755991007 }
+
+@ __avi_named i tag s name → b { ^ == ( __avi_fold tag ) ( __avi_fold ( _vd_fourcc name ) ) }
+
 @ __avi_codec i tag → s {
-    // compared without regard to case: MJPG and mjpg are both about
-    : i up & tag 3755991007
-    ? | | == up ( _vd_fourcc `MJPG` ) == up ( _vd_fourcc `AVRN` ) == up ( _vd_fourcc `LJPG` ) { ^ `mjpeg` } {}
-    ? | | == up ( _vd_fourcc `H264` ) == up ( _vd_fourcc `X264` ) == up & ( _vd_fourcc `AVC1` ) 3755991007 { ^ `h264` } {}
-    ? | | == up ( _vd_fourcc `HEVC` ) == up & ( _vd_fourcc `HVC1` ) 3755991007 == up ( _vd_fourcc `H265` ) { ^ `hevc` } {}
-    ? | | == up ( _vd_fourcc `XVID` ) == up & ( _vd_fourcc `DX50` ) 3755991007 == up ( _vd_fourcc `DIVX` ) { ^ `mpeg4` } {}
-    ? == up & ( _vd_fourcc `MP4V` ) 3755991007 { ^ `mpeg4` } {}
-    ? | == tag 0 == up & ( _vd_fourcc `DIB ` ) 3755991007 { ^ `rawvideo` } {}
+    ? | | ( __avi_named tag `MJPG` ) ( __avi_named tag `AVRN` ) ( __avi_named tag `LJPG` ) { ^ `mjpeg` } {}
+    ? | | ( __avi_named tag `H264` ) ( __avi_named tag `X264` ) ( __avi_named tag `AVC1` ) { ^ `h264` } {}
+    ? | | ( __avi_named tag `HEVC` ) ( __avi_named tag `HVC1` ) ( __avi_named tag `H265` ) { ^ `hevc` } {}
+    ? | | | ( __avi_named tag `XVID` ) ( __avi_named tag `DX50` ) ( __avi_named tag `DIVX` ) ( __avi_named tag `MP4V` ) { ^ `mpeg4` } {}
+    ? | == tag 0 ( __avi_named tag `DIB ` ) { ^ `rawvideo` } {}
     ^ ``
 }
 
@@ -191,7 +193,7 @@ $ `demux.nu`
         } {}
         : i id ( vid_pager_u32be . a page . a src . c off )
         : i len ( vid_pager_u32le . a page . a src + . c off 4 )
-        ? . . a page failed { ^ @ !?VidPacket VideoErr { F @ VideoErr { VideoIo ( string_from `cannot read the video` ) } } } {}
+        ? . . a page failed { ^ ( __avi_unread ) } {}
         // a 'rec ' list groups chunks: step inside it
         ? == id ( _vd_fourcc `LIST` ) { = . c off + . c off 12 continue } {}
         : i body + . c off 8
@@ -211,12 +213,17 @@ $ `demux.nu`
             : i pts . c n
             = . c n + . c n lasts
             : b key | all_key ( __avi_is_key a k want pts c )
+            ? . . a idx_page failed { ^ ( __avi_unread ) } {}
             ? > len 0 {
                 ^ ( vid_some_packet @ VidPacket { k body len pts pts lasts key F } )
             } {}
         } {}
     }
     ^ ( vid_no_packet )
+}
+
+@ __avi_unread → !?VidPacket VideoErr {
+    ^ @ !?VidPacket VideoErr { F @ VideoErr { VideoIo ( string_from `cannot read the video` ) } }
 }
 
 // Whether idx1 marks the packet the cursor just passed as a key packet: the

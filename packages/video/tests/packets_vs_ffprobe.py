@@ -43,10 +43,10 @@ def main():
         b = theirs(path)
         why = err if a is None else ""
         n = 0
-        for k in sorted(b):
+        for k in sorted(set(a or {}) | set(b)):
             if why:
                 break
-            x, y = a.get(k, []), b[k]
+            x, y = a.get(k, []), b.get(k, [])
             n += len(y)
             if len(x) != len(y):
                 why = "stream %d: %d packets, ffprobe %d" % (k, len(x), len(y))

@@ -36,7 +36,7 @@ $ `deps/video/src/video.nu`
         ?? \ ( vid_next r ) {
             F → { ^ @ !i VideoErr { T n } }
             T f → {
-                : Image im ( vid_frame_image f 1024 )  // RGB, long side ≤ 1024
+                : Image im ( vid_frame_image f 1024 )  // upright, long side ≤ 1024
                 = n + n 1
             }
         }
@@ -60,7 +60,8 @@ $ `deps/video/src/video.nu`
   `vid_ts_to_ns`, `vid_ts_from_ns` and `vid_ts_rescale` convert it.
 - **A selection decodes what it must.** The reader looks ahead over packet
   headers, jumps to the key packet before a wanted frame, and leaves out
-  packets no other needs. The frames are the ones a full decode shows.
+  packets no other needs. The frames are the ones a full decode shows, also
+  where some of the video cannot be decoded.
 - **Memory does not grow with the video.** The index is a bounded list of
   cursors; the first seek past what is known walks headers once, later ones
   jump.
@@ -74,7 +75,7 @@ it copies no sample, and the buffer returns to a pool with the last holder.
 
 | Call | |
 | --- | --- |
-| `( vid_frame_image f maxside )` → `Image` | RGB, upright, the long side at most `maxside` (0: any) |
+| `( vid_frame_image f maxside )` → `Image` | upright, the long side at most `maxside` (0: any); RGB, or one channel where the video is grey |
 | `( vid_frame_luma f w h )` → `( Vec u )` | the brightness averaged down to w × h |
 | `( vid_frame_view f )`, `( vid_frame_plane v k )` → `( Slice u )` | the samples of plane k as decoded, read-only; stride and size in `. f layout` |
 

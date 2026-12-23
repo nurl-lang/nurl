@@ -472,7 +472,13 @@ $ `convert.nu`
 @ vid_extract_count s path i count i maxside s outdir i fallback_fps i verbose → !i String {
     ? > count 0 {
         ?? ( vid_open path ) {
-            T r → { ^ ( __vd_spread r path count maxside outdir verbose ) }
+            T r → {
+                ?? ( __vd_spread r path count maxside outdir verbose ) {
+                    T n → { ^ @ !i String { T n } }
+                    // such as a codec of JPEG that is not decoded here
+                    F _ → {}
+                }
+            }
             F _ → {}
         }
     } {}

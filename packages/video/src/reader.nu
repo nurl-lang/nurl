@@ -24,7 +24,9 @@
 // to the key packet before it unless it is already past that, leaves out
 // the packets no other needs, and goes on from where it is when the next
 // wanted frame is in the same stretch. Which frame that is follows from the
-// timestamps alone, so it is the one a full decode would show.
+// timestamps, so it is the one a full decode would show. Where the decoder
+// makes nothing of it, so is the one served in its place: then what was left
+// out before it is decoded after all, once a stretch.
 //
 // Damage does not end the video. A packet that cannot be decoded is stepped
 // over, its frame missing or marked `damaged`, and the first reason kept.
@@ -60,12 +62,17 @@ $ `probe.nu`
     b ended  // no packet is left
     b drained  // and the decoder knows
     i from  // frames shown before this are not wanted
+    b sought  // it was just sought, and has not come yet
     i lead  // packets shown before the key packet decoding began at: they
     // need pictures that were never decoded
     // when only some frames are wanted
     b picking
     ( Vec VidWant ) wants  // the next one last
     ( Vec VidFrame ) held  // decoded on the way, later than the last one given
+    ? VidFrame before  // the last one decoded that is shown before the target
+    i begun  // the key packet decoding began at
+    i whole  // the key packet from which on nothing was left out
+    i known  // what is on screen up to this time has been answered
     i gop  // the key packet the decoder last passed, VID_TS_NONE before one
     i served  // the last frame given
     String trouble
@@ -79,8 +86,8 @@ $ `probe.nu`
     : %VidDecoder dec \ ( vid_codecs_open codecs info threads )
     : VidSeeker seeker ( vid_seeker_new dmx k )
     ^ @ !VidReader VideoErr { T @ VidReader {
-            dmx k info dec seeker F F VID_TS_NONE VID_TS_NONE
-            F ( vec_new [VidWant] ) ( vec_new [VidFrame] ) VID_TS_NONE VID_TS_NONE ( string_new )
+            dmx k info dec seeker F F VID_TS_NONE F VID_TS_NONE
+            F ( vec_new [VidWant] ) ( vec_new [VidFrame] ) @ ?VidFrame { F } VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE ( string_new )
         } }
 }
 
@@ -108,15 +115,15 @@ $ `probe.nu`
     }
 }
 
-// Hand the decoder a packet, unless its own frame is not wanted and no other
-// needs it. `only` is the one frame wanted, VID_TS_NONE for all.
+// Hand the decoder a packet, unless no other needs it and its own frame is
+// shown before `only`, the first one wanted (VID_TS_NONE: all are).
 @ __rd_feed inout VidReader r VidPacket p i only → v {
     ? . p key { = . r gop . p pts = . r lead . p pts } {}
     ? & & ! . p key != . p pts VID_TS_NONE & != . r lead VID_TS_NONE < . p pts . r lead { ^ } {}
     ?? ( vid_demux_read . r dmx p ) {
         F e → { ( __rd_note r e ) }
         T data → {
-            ? & & != only VID_TS_NONE != . p pts only ( vid_decode_spare . r dec ( slice_from_vec [u] data ) ) { ^ } {}
+            ? & & != only VID_TS_NONE < . p pts only ( vid_decode_spare . r dec ( slice_from_vec [u] data ) ) { ^ } {}
             ?? ( vid_decode_feed . r dec p data ) { T _ → {} F e → { ( __rd_note r e ) } }
         }
     }
@@ -144,6 +151,9 @@ $ `probe.nu`
     = . r gop VID_TS_NONE
     = . r lead VID_TS_NONE
     ( vec_clear [VidFrame] . r held )
+    = . r before @ ?VidFrame { F }
+    = . r begun key
+    = . r whole VID_TS_NONE
     ^ @ !i VideoErr { T key }
 }
 
@@ -153,7 +163,8 @@ $ `probe.nu`
 // VID_TS_NONE when there is none. The cursor is left where the walk ended.
 @ __rd_find inout VidReader r VidWant w → !i VideoErr {
     : ~ i best VID_TS_NONE
-    : ~ i past 0
+    : ~ i past 0  // packets shown later than `at`: those before the best
+    // and those behind it
     : ~ b more T
     ~ more {
         ?? \ ( vid_demux_next . r dmx . r stream ) {
@@ -165,7 +176,8 @@ $ `probe.nu`
                 : i limit ? . w first best . w at
                 ? & & != . p dts VID_TS_NONE != limit VID_TS_NONE > . p dts limit { = more F } {}
                 ? & ! . p hidden != t VID_TS_NONE {
-                    ? ( __rd_better w t best ) { = best t = past 0 } { ? > t . w at { = past + past 1 } {} }
+                    ? ( __rd_better w t best ) { = best t } {}
+                    ? > t . w at { = past + past 1 } {}
                 } {}
                 ? & >= past VID_REORDER | ! . w first != best VID_TS_NONE { = more F } {}
             }
@@ -181,11 +193,10 @@ $ `probe.nu`
     ^ & <= t . w at | == best VID_TS_NONE > t best
 }
 
-// Serve one want: the frame, or F when it is the one given last or there is
-// none in its part.
-@ __rd_serve inout VidReader r VidWant w → !?VidFrame VideoErr {
-    // Where the frame is, looking ahead from the key packet before it, or
-    // from here when decoding is already past that one.
+// The time of the packet `w` asks for, and the reader where decoding goes on
+// to it: ahead of here when that is nearer than the key packet before it.
+// VID_TS_NONE when there is none, or when it is the frame given last.
+@ __rd_aim inout VidReader r VidWant w → !i VideoErr {
     : VidPlace here ( vid_demux_tell . r dmx . r stream )
     : i key \ ( vid_seeker_go . r seeker . r dmx . w at )
     : b onward & != . r gop VID_TS_NONE | == key VID_TS_NONE <= key . r gop
@@ -193,36 +204,75 @@ $ `probe.nu`
     : ~ i target \ ( __rd_find r w )
     // Already decoded, being stored earlier than it is shown?
     ? onward {
-        : ~ i k 0
-        ~ < k ( vec_len [VidFrame] . r held ) {
-            : i t . ( vec_at [VidFrame] . r held k ) pts
-            ? ( __rd_better w t target ) { = target t } {}
-            = k + k 1
-        }
+        ~ f . r held { ? ( __rd_better w . f pts target ) { = target . f pts } {} }
         // …or is it the one given last?
         ? & != . r served VID_TS_NONE ( __rd_better w . r served target ) { = target . r served } {}
-        ( vid_demux_go . r dmx . r stream here )
     } {}
     ? | == target VID_TS_NONE | == target . r served & . w first >= target . w end {
-        ? ! onward { ( vid_demux_go . r dmx . r stream here ) } {}
-        ^ @ !?VidFrame VideoErr { T @ ?VidFrame { F } }
+        ( vid_demux_go . r dmx . r stream here )
+        ^ @ !i VideoErr { T VID_TS_NONE }
     } {}
-    ? ! onward { : i _k \ ( __rd_jump r target ) } {}
-    ( __rd_until r target )
-    = . r served target
-    ^ @ !?VidFrame VideoErr { T ( __rd_take_held r target ) }
+    ? onward { ( vid_demux_go . r dmx . r stream here ) } { : i _k \ ( __rd_jump r target ) }
+    ^ @ !i VideoErr { T target }
+}
+
+// Serve one want: the frame, or F when it is the one given last or there is
+// none in its part.
+@ __rd_serve inout VidReader r VidWant want → !?VidFrame VideoErr {
+    : ?VidFrame none @ ?VidFrame { F }
+    : i known . r known
+    = . r known . want at
+    : ~ i at . want at
+    ~ T {
+        : i target \ ( __rd_aim r @ VidWant { at . want end . want first } )
+        ? == target VID_TS_NONE { ^ @ !?VidFrame VideoErr { T none } } {}
+        ( __rd_until r target F )
+        ?? ( __rd_take_held r target ) {
+            T f → {
+                = . r served target
+                ^ @ !?VidFrame VideoErr { T @ ?VidFrame { T f } }
+            }
+            F → {}
+        }
+        // The decoder made nothing of it. The first of a part is then the
+        // next one…
+        ? . want first { = at + target 1 continue } {}
+        // …and on screen is still what was there before: maybe one that was
+        // left out.
+        ? | == . r whole VID_TS_NONE != . r whole . r gop {
+            : i _k \ ( __rd_jump r target )
+            ( __rd_until r target T )
+            = . r whole . r gop
+        } {}
+        ?? . r before {
+            T f → {
+                ? == . f pts . r served { ^ @ !?VidFrame VideoErr { T none } } {}
+                = . r served . f pts
+                ^ @ !?VidFrame VideoErr { T @ ?VidFrame { T f } }
+            }
+            F → {}
+        }
+        // Nothing since the key packet: go back past it, but not to what the
+        // want before this one has answered.
+        ? == . r begun VID_TS_NONE { ^ @ !?VidFrame VideoErr { T none } } {}
+        = at - . r begun 1
+        = . r gop VID_TS_NONE
+        ? <= at known { ^ @ !?VidFrame VideoErr { T none } } {}
+    }
+    ^ @ !?VidFrame VideoErr { T none }
 }
 
 // Decode up to the packet shown at `target` and hold what comes out from
-// there on.
-@ __rd_until inout VidReader r i target → v {
+// there on. `all`: leave nothing out on the way.
+@ __rd_until inout VidReader r i target b all → v {
     ~ f . r held { ? == . f pts target { ^ } {} }
     : ~ b more T
     ~ more {
         ?? ( __rd_packet r ) {
             F → { = more F }
             T p → {
-                ( __rd_feed r p target )
+                : b each | all & != . r whole VID_TS_NONE == . r whole . r gop
+                ( __rd_feed r p ? each VID_TS_NONE target )
                 ? == . p pts target { = more F } {}
             }
         }
@@ -236,24 +286,35 @@ $ `probe.nu`
     : ~ b more T
     ~ more {
         ?? ( vid_decode_next . r dec ) {
-            T f → { ? >= . f pts target { ( vec_push [VidFrame] . r held f ) } {} }
+            T f → { ( __rd_hold r f target ) }
             F → { = more F }
         }
     }
 }
 
+// Keep a frame that came out on the way to `target`.
+@ __rd_hold inout VidReader r VidFrame f i target → v {
+    ? < . f pts target { ( __rd_passed r f ) ^ } {}
+    // More than any format stores out of order comes from a damaged file.
+    ? < ( vec_len [VidFrame] . r held ) VID_REORDER { ( vec_push [VidFrame] . r held f ) } {}
+}
+
+// Of the frames shown before the target the last one is remembered.
+@ __rd_passed inout VidReader r VidFrame f → v {
+    : i last ?? . r before { T b → . b pts F → VID_TS_NONE }
+    ? >= . f pts last { = . r before @ ?VidFrame { T f } } {}
+}
+
 // The held frame shown at `target`; those before it are let go.
 @ __rd_take_held inout VidReader r i target → ?VidFrame {
     : ~ ? VidFrame out @ ?VidFrame { F }
-    : ( Vec VidFrame ) keep ( vec_new [VidFrame] )
     : ( Vec VidFrame ) held . r held
     = . r held ( vec_new [VidFrame] )
     ~ f held {
         ? == . f pts target { = out @ ?VidFrame { T f } } {
-            ? > . f pts target { ( vec_push [VidFrame] keep f ) } {}
+            ? > . f pts target { ( vec_push [VidFrame] . r held f ) } { ( __rd_passed r f ) }
         }
     }
-    = . r held keep
     ^ out
 }
 
@@ -273,14 +334,35 @@ $ `probe.nu`
         }
     } {}
     ~ T {
-        ?? ( __rd_any r ) {
-            F → { ^ @ !?VidFrame VideoErr { T @ ?VidFrame { F } } }
-            T f → {
-                ? & ! . f hidden | == . r from VID_TS_NONE >= . f pts . r from { ^ @ !?VidFrame VideoErr { T @ ?VidFrame { T f } } } {}
-            }
-        }
+        : ?VidFrame got ( __rd_any r )
+        : i at ?? got { T f → ? . f hidden VID_TS_NONE . f pts F → VID_TS_NONE }
+        : b ended ?? got { T _ → F F → T }
+        ? & . r sought | ended > at . r from {
+            // the frame sought could not be decoded
+            \ ( __rd_sought r at )
+            continue
+        } {}
+        ? ended { ^ @ !?VidFrame VideoErr { T got } } {}
+        : b hidden ?? got { T f → . f hidden F → F }
+        ? & ! hidden | == . r from VID_TS_NONE >= at . r from {
+            = . r sought F
+            ^ @ !?VidFrame VideoErr { T got }
+        } {}
     }
     ^ @ !?VidFrame VideoErr { T @ ?VidFrame { F } }
+}
+
+// Instead of the frame sought, which does not decode, reading goes on from
+// the one a full decode has on screen there, or else from the one at `next`.
+@ __rd_sought inout VidReader r i next → !v VideoErr {
+    = . r sought F
+    = . r served VID_TS_NONE
+    = . r known VID_TS_NONE
+    = . r gop VID_TS_NONE
+    : ?VidFrame shown \ ( __rd_serve r @ VidWant { . r from 0 F } )
+    : i to ?? shown { T f → . f pts F → next }
+    ? != to VID_TS_NONE { : i _k \ ( __rd_jump r to ) = . r from to } {}
+    ^ @ !v VideoErr { T 0 }
 }
 
 // Go to the frame on screen at `pts` (the first one, before any), and on
@@ -295,6 +377,7 @@ $ `probe.nu`
     } {}
     : i _j \ ( __rd_jump r ? == target VID_TS_NONE pts target )
     = . r from target
+    = . r sought != target VID_TS_NONE
     ^ @ !v VideoErr { T 0 }
 }
 
@@ -306,6 +389,7 @@ $ `probe.nu`
     = . r wants turned
     = . r picking T
     = . r served VID_TS_NONE
+    = . r known VID_TS_NONE
     = . r gop VID_TS_NONE
     ( vec_clear [VidFrame] . r held )
 }
@@ -349,20 +433,27 @@ $ `probe.nu`
 @ vid_length inout VidReader r → !i VideoErr {
     ? > . . r info duration 0 { ^ @ !i VideoErr { T . . r info duration } } {}
     : VidPlace here ( vid_demux_tell . r dmx . r stream )
+    : !i VideoErr found ( __rd_end r )
+    // Reading goes on where it was, whatever came of it.
+    ( vid_demux_go . r dmx . r stream here )
+    : i end \ found
+    : i length - end . . r info start
+    = . . r info duration length
+    ^ @ !i VideoErr { T length }
+}
+
+// Walk to the end from the last key packet known; when the last frame ends.
+@ __rd_end inout VidReader r → !i VideoErr {
     : i _k \ ( vid_seeker_go . r seeker . r dmx 9223372036854775807 )
     : ~ i end . . r info start
-    : ~ b more T
-    ~ more {
+    ~ T {
         ?? \ ( vid_demux_next . r dmx . r stream ) {
-            F → { = more F }
+            F → { ^ @ !i VideoErr { T end } }
             T p → {
                 : i e ? == . p pts VID_TS_NONE end + . p pts . p dur
                 ? & ! . p hidden > e end { = end e } {}
             }
         }
     }
-    ( vid_demux_go . r dmx . r stream here )
-    : i length - end . . r info start
-    = . . r info duration length
-    ^ @ !i VideoErr { T length }
+    ^ @ !i VideoErr { T end }
 }
