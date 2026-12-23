@@ -143,14 +143,15 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
     # loaded beside the mixer: the text of the experts all resident, with one
     # position a step and with four, from RAM and read past the page cache;
     # slots for all the prompt's picks, which else go through other kernels)
-    for d in "--mtp off" "--draft 3 --mtp $WORK/mtp.gguf"; do
-        a=$("$NL" run "$WORK/q.gguf" "$SHORT" -n 64 --temp 0 --ctx 1024 $d 2>/dev/null)
+    for d in 0 3; do
+        args=(--mtp off); [ $d = 0 ] || args=(--draft $d --mtp "$WORK/mtp.gguf")
+        a=$("$NL" run "$WORK/q.gguf" "$SHORT" -n 64 --temp 0 --ctx 1024 "${args[@]}" 2>/dev/null)
         n=0
         for e in NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_SLOTS=200 "NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_SLOTS=120 NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_DIRECT=1"; do
-            b=$(env $e "$NL" run "$WORK/q.gguf" "$SHORT" -n 64 --temp 0 --ctx 1024 $d 2>"$WORK/err")
-            [ -n "$a" ] && [ "$a" = "$b" ] && n=$((n+1)) || { echo "    $e $d: another text"; grep panic "$WORK/err"; }
+            b=$(env $e "$NL" run "$WORK/q.gguf" "$SHORT" -n 64 --temp 0 --ctx 1024 "${args[@]}" 2>"$WORK/err")
+            [ -n "$a" ] && [ "$a" = "$b" ] && n=$((n+1)) || { echo "    $e, $d drafts: another text"; grep panic "$WORK/err"; }
         done
-        [ $n = 4 ] && ok "a decode step's graphs, experts streamed four ways, ${d%% --mtp*}: the resident run's text" || bad "a decode step's graphs, experts streamed (${d%% --mtp*})"
+        [ $n = 4 ] && ok "a decode step's graphs, experts streamed four ways, $d drafts: the resident run's text" || bad "a decode step's graphs, experts streamed, $d drafts"
     done
     # (a block with another latent width)
     "$PY" - "$WORK/mtp.gguf" "$WORK/mtp-other.gguf" <<'PYEOF'
