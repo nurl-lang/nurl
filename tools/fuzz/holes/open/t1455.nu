@@ -1,13 +1,14 @@
 $ `stdlib/core/string.nu`
 
-: FF { String ff i n }
+: W { String a String b i n }
 
-@ g → String {
-    : FF z @ FF { ( string_from `a long string on the heap` ) 1 }
-    : String x ( string_from `x long string on the heap` )
-    : ~ String w x
-    = w . z ff
-    ^ w
+@ t s x → String { ^ ( string_from ( nurl_str_cat x ` and more text that is on the heap` ) ) }
+
+@ main → i {
+    : ~ W m @ W { ( t `a` ) ( t `b` ) 1 }
+    : ~ W c m
+    = . c a ( t `c` )
+    = m @ W { ( t `d` ) ( t `e` ) 1 }
+    ( nurl_println ( string_data . c b ) )
+    ^ 0
 }
-
-@ main → i { : String k ( g ) ( nurl_println ( string_data k ) ) ^ 0 }

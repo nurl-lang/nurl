@@ -9,7 +9,6 @@ open hbase.mflp str enu stc vec opt : AGORA-1473 leak
 open hbase.mlit str enu stc vec opt : AGORA-1473 leak
 open hbase.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbase.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
-open hbor.elit enu stc opt : AGORA-1473 leak
 open hbor.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mflp str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mlit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
@@ -18,16 +17,7 @@ open hbor.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-fre
 open hbor.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hid.elit enu stc opt : AGORA-1473 leak
 open hid.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
-open hid.mflp str enu stc vec opt : AGORA-1473 leak
-open hid.mlit str enu stc vec opt : AGORA-1473 leak
 open hid.molit str enu stc vec opt : AGORA-1473 leak
-open hid.mq str enu stc vec opt : AGORA-1473 leak
-open selfor.mflp str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selfor.mlit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selfor.molit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selforb.mflp str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selforb.mlit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selforb.molit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 at.mleat str enu stc vec opt
 atat.mleat str enu stc vec opt
 atpf.deat str enu stc vec opt
