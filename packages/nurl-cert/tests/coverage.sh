@@ -23,7 +23,7 @@
 #  Needs: build/nurlc, Lean, formal/ built (as nurl-cert_test.sh).
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
 #         JOBS       parallel certify runs (default: nproc, at most one per
-#                    3 GB of available memory)
+#                    3 GB of available memory, 10 GB for tests)
 #         COV_OUT    keep the bundles here (default: a temporary directory);
 #                    a program whose bundle is there already is not certified
 #                    again, so a corpus can be run in parts and resumed
@@ -33,17 +33,20 @@ cd "$ROOT"
 export NURL_STDLIB="$ROOT"
 NURLC="$ROOT/build/nurlc"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
-# (Lean takes up to about 2.5 GB for one program: no more runs at once than
-# the available memory holds at 3 GB each, nor than there are cores)
-if [ -z "${JOBS:-}" ]; then
-    JOBS="$(nproc 2>/dev/null || echo 4)"
+# (jobs_for GB: no more runs at once than the available memory holds at GB
+# each, Lean's peak for one program, nor than there are cores)
+jobs_for() {
+    [ -n "${JOBS:-}" ] && { echo "$JOBS"; return; }
+    local n avail_kb by_mem
+    n="$(nproc 2>/dev/null || echo 4)"
     avail_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null)"
     if [ -n "$avail_kb" ]; then
-        by_mem=$(( avail_kb / (3 * 1024 * 1024) ))
+        by_mem=$(( avail_kb / ($1 * 1024 * 1024) ))
         [ "$by_mem" -lt 1 ] && by_mem=1
-        [ "$by_mem" -lt "$JOBS" ] && JOBS="$by_mem"
+        [ "$by_mem" -lt "$n" ] && n="$by_mem"
     fi
-fi
+    echo "$n"
+}
 readme=0
 corpora=()
 for a in "$@"; do
@@ -129,11 +132,13 @@ for c in "${corpora[@]}"; do
     mkdir -p "$OUT/$c"
     roots=""
     [ "$c" = packages ] && { pkg_roots; roots="$OUT/roots"; }
+    # (the net_* tests take up to 9.8 GB each, and sort side by side)
+    gb=3; [ "$c" = tests ] && gb=10
     # (xargs appends `<name> <source>` as $6 and $7: names of the checkout's
     # files, with no space. A program is certified from $5/<name> when $5 is
     # given (a package's own root), else from the checkout, $4. The
     # directories are fixed arguments, so a space in them stays in one.)
-    programs "$c" | xargs -P "$JOBS" -L 1 sh -c \
+    programs "$c" | xargs -P "$(jobs_for "$gb")" -L 1 sh -c \
         '[ -f "$1/$6.cert/manifest.json" ] || { if [ -n "$5" ]; then cd "$5/$6"; else cd "$4"; fi && "$0" certify "$7" --out "$1/$6.cert" --nurlc "$2" --formal "$3"; } > "$1/$6.log" 2>&1; :' \
         "$CERT" "$OUT/$c" "$NURLC" "$ROOT/formal" "$ROOT" "$roots" 2>/dev/null || true
     "$CERT" coverage "$OUT/$c" | sed "1s|^### .*|### $c|" >> "$table"

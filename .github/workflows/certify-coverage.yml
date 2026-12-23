@@ -17,9 +17,17 @@ on:
 
 jobs:
   coverage:
-    name: certificate coverage over the four corpora
+    name: certificate coverage (${{ matrix.corpora }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # The tests run apart: some take 10 GB, so coverage.sh runs them one at a
+    # time, and all four corpora in a row would not fit the limit.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: rest, corpora: certify holes examples packages}
+          - {part: tests, corpora: tests}
     container:
       image: nurllang/ci:ubuntu24-20261109
       credentials:
@@ -66,11 +74,11 @@ jobs:
         # bash runs with -o pipefail: under the container's sh a failing
         # coverage.sh read as green through the tee (it never ran: mode 644).
         shell: bash
-        run: packages/nurl-cert/tests/coverage.sh certify all | tee build/coverage.md | tee -a "$GITHUB_STEP_SUMMARY"
+        run: packages/nurl-cert/tests/coverage.sh ${{ matrix.corpora }} | tee build/coverage.md | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the table
         if: ${{ !cancelled() && hashFiles('build/coverage.md') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: certificate-coverage
+          name: certificate-coverage-${{ matrix.part }}
           path: build/coverage.md
           retention-days: 30
