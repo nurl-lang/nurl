@@ -669,6 +669,28 @@ $ `hf.nu`
 
 // ---- a single stream -------------------------------------------------
 
+// The server has nothing past the end of the staging file (HTTP 416): is
+// that all of it? A published sha256 answers; without one, the length the
+// server gives (`Content-Range: bytes */N`). Its content address, if so.
+@ __hub_part_is_whole s part s expected String range → ?String {
+    ?? ( hub_hash_file part ) {
+        T hex → {
+            : b whole ? == ( nurl_str_len expected ) 64 ( nurl_str_eq ( string_data hex ) expected ) {
+                ?? ( string_index_of range `*/` ) {
+                    T at → ?? ( string_to_int ( string_substr range + at 2 - - ( string_len range ) at 2 ) ) {
+                        T n → == n ( __hub_size_or0 part )
+                        F _ → F
+                    }
+                    F → F
+                }
+            }
+            ? whole { ^ @ ?String { T hex } } {}
+        }
+        F _ → {}
+    }
+    ^ @ ?String { F }
+}
+
 // Feed the existing .part through the hasher (resume path).
 @ __hub_rehash_part Sha256 h s path → !i String {
     : !File IoErr fr ( file_open path )
@@ -725,6 +747,21 @@ $ `hf.nu`
             : i status ( http_stream_pump_headers st )
             : ~ b resume F
             ? == status 206 { = resume T } {}
+            ? & == status 416 > off 0 {
+                // An earlier run got to the end and no further: the staging
+                // file is the file, or it is none and the next try starts over.
+                : String range ( __hub_find_header st `content-range` )
+                ( http_stream_close st )
+                ?? ( __hub_part_is_whole part expected range ) {
+                    T hex → { ^ ( __hub_publish root part ( string_data map ) hex expected ) }
+                    F → {}
+                }
+                ? ! ?? ( file_delete part ) { T _ → T F _ → F } {
+                    ^ @ !String String { F ( string_from `hub: cannot remove a staging file the server does not continue` ) }
+                } {}
+                : i _d ( atomic_add dropped off )
+                ^ ( __hub_fetch_stream root url part `` expected got stop dropped )
+            } {}
             ? | == status 200 == status 206 {} {
                 ( http_stream_close st )
                 ^ @ !String String { F ( __hub_msg `hub: download failed (HTTP ` status `)` ) }
@@ -741,6 +778,7 @@ $ `hf.nu`
             : Sha256 h ( sha256_init )
             : ~ i done_bytes 0
             : ~ b failed F
+            : ~ b torn F  // a write failed: nobody knows what the file holds
             : ~ String ferr ( string_new )
 
             // The staging file, once it is open (its last owner closes it).
@@ -785,6 +823,7 @@ $ `hf.nu`
                                 : i _g ( atomic_add got pn )
                             } {
                                 = failed T
+                                = torn T
                                 = more F
                                 = ferr ( string_from `hub: disk write failed mid-download` )
                             }
@@ -797,6 +836,10 @@ $ `hf.nu`
             // The hash is of what came, not of what is on the disk: the last
             // bytes may be in the file's buffer, and a full disk shows here.
             : b written ?? fo { T f → ?? ( file_close f ) { T _ → T F _ → F } F → T }
+            ? written {} { = torn T }
+            // With a published sha256 the next run resumes, and it is found
+            // out; without one the file would be taken for good.
+            ? & torn != ( nurl_str_len expected ) 64 { ( file_delete part ) } {}
             ? | failed written {} {
                 = failed T
                 = ferr ( string_from `hub: disk write failed at the end of the download` )

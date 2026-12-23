@@ -42,7 +42,7 @@ $ `stdlib/std/thread.nu`
     i n
     i ascii
     i cnt_off  // where the count field starts, for the patch at the end
-    b lost  // a write on the way failed: the file is short, whatever comes after
+    b lost  // a write failed, on the way or at the end: the file is not to be trusted
     String abuf
     ( Vec u ) bbuf
 }
@@ -170,9 +170,9 @@ $ `stdlib/std/thread.nu`
 }
 
 // Flush what is buffered, rewind to the count field, overwrite it in
-// place, close. Nothing to do for a writer finished already.
+// place, close. A writer finished already is as it was finished.
 @ __ply_close File f i ascii String abuf ( Vec u ) bbuf i cnt_off i n b lost → b {
-    ? ( file_is_open f ) {} { ^ T }
+    ? ( file_is_open f ) {} { ^ ! lost }
     : ~ b ok & ! lost ( __ply_flush_bufs f ascii abuf bbuf )
     ? ok {
         ?? ( file_seek f cnt_off 0 ) {
@@ -231,9 +231,10 @@ $ `stdlib/std/thread.nu`
 // Flush, rewind to the count field, overwrite it in place, close. The
 // buffers go with the handle's last owner.
 @ ply_finish PlyW w__h → b {
-    : PlyWImpl w ( locked_take [PlyWImpl] . w__h st )
+    : ~ PlyWImpl w ( locked_take [PlyWImpl] . w__h st )
     // Closes the file: the writer's drop then finds nothing left to do.
     : b ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n . w lost )
+    = . w lost ! ok  // (asked again, by whoever shares it: the same answer)
     ( locked_restore [PlyWImpl] . w__h st w )
     ^ ok
 }
