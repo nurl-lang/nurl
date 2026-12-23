@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+[<a> x </a>]
+[<p>one <b>two</b> three</p>]
+[<p>
+	line
+</p>]
+[<a><b/><c/></a>]
+[<a> x</a>]
+[<a> &lt; </a>]

@@ -116,7 +116,21 @@ $ `stdlib/core/rcbox.nu`
 // Let go of `r` now rather than at the end of its owner's scope.
 @ csv_reader_free sink CSVReader r → v {}
 
-@ csv_reader_next CSVReader r__h → ?( Vec String ) { ^ ( __csv_reader_next ( __CSVReader_ptr r__h ) ) }
+@ csv_reader_next CSVReader r__h → ?( Vec String ) {
+    : *CSVReaderImpl r ( __CSVReader_ptr r__h )
+    ( __csv_skip_blank r )
+    ^ ( __csv_reader_next r )
+}
+
+// A line with nothing in it is no row. (`""` is one: a cell, empty.)
+@ __csv_skip_blank * CSVReaderImpl r → v {
+    : i n ( string_len . r content )
+    : ~ b blank T
+    ~ & blank < . r pos n {
+        : i c ( string_get . r content . r pos )
+        ? | == c 10 == c 13 { = . r pos + . r pos 1 } { = blank F }
+    }
+}
 
 @ __csv_reader_next * CSVReaderImpl r → ?( Vec String ) {
     : i clen ( string_len . r content )
@@ -184,11 +198,13 @@ $ `stdlib/core/rcbox.nu`
         }
 
         : ~ b sep_found F
+        : ~ b after_delim F
         ~ & ! sep_found < p clen {
             : i c # i . cd p
             ? == c delim {
                 = p + p 1
                 = sep_found T
+                = after_delim T
             } {
                 ? == c 10 {
                     = p + p 1
@@ -207,18 +223,14 @@ $ `stdlib/core/rcbox.nu`
                 }
             }
         }
-        ? >= p clen { = in_row F } {}
+        ? >= p clen {
+            // (The text ends in a delimiter: the cell after it is empty.)
+            ? after_delim { ( vec_push [String] row ( string_new ) ) } {}
+            = in_row F
+        } {}
     }
 
     = . r pos p
-    // Drop solitary empty trailing record
-    ? == ( vec_len [String] row ) 1 {
-        : *String rp ( vec_data [String] row )
-        ? == ( string_len . rp 0 ) 0 {
-            ^ ( __csv_reader_next r )
-        } {}
-    } {}
-
     ^ @ ?( Vec String ) { T row }
 }
 
@@ -355,6 +367,8 @@ $ `stdlib/core/rcbox.nu`
     : i n ( vec_len [String] row )
     : i delim . w delimiter
     : i quote . w quote_char
+    // One empty cell alone would be a blank line, which is no row.
+    ? & & == n 1 != quote 0 == 0 ( string_len ( vec_at [String] row 0 ) ) { ( nurl_file_write_byte file quote ) ( nurl_file_write_byte file quote ) } {}
     : ~ i i 0
     ~ < i n {
         : ?String s ( vec_get [String] row i )
@@ -890,11 +904,13 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
             // Advance past separator. Bonus bytes between a closing
             // quote and the next separator are silently consumed.
             : ~ b sep_found F
+            : ~ b after_delim F
             ~ & ! sep_found < p clen {
                 : i c # i . cd p
                 ? == c delim {
                     = p + p 1
                     = sep_found T
+                    = after_delim T
                 } {
                     ? == c 10 {
                         = p + p 1
@@ -913,14 +929,16 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
                     }
                 }
             }
-            ? >= p clen { = in_row F } {}
+            // (A text that ends in a delimiter has one cell more, empty.)
+            ? >= p clen { = in_row after_delim } {}
         }
 
         : i n_cells / - wi row_first_i64 2
-        : b is_phantom & == n_cells 1 == . fcp + row_first_i64 1 0
+        // A blank line is no row, as to the reader; `""` is one, its cell empty.
+        : b is_blank & & == n_cells 1 == . fcp + row_first_i64 1 0 != # i . cd pos quote
 
-        ? & is_phantom >= p clen {
-            // drop phantom — don't commit
+        ? is_blank {
+            // not committed
             = pos p
         } {
             ? first_row {

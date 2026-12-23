@@ -697,15 +697,16 @@ $ `stdlib/std/async_ffi.nu`
                 : i om ( __take_ndigits p k 2 n )
                 ? < om 0 { ^ @ !i ParseErr { F @ ParseErr { BadFormat } } } {}
                 = k + k 2
+                ? | > oh 23 > om 59 { ^ @ !i ParseErr { F @ ParseErr { BadFormat } } } {}
                 = offset_min * sign + * oh 60 om
             } { ^ @ !i ParseErr { F @ ParseErr { BadFormat } } }
         }
     } {}
     ? != k n { ^ @ !i ParseErr { F @ ParseErr { TrailingGarbage } } } {}
 
-    : i unix_local ( time_to_unix @ Time { y mo d hh mm ss 0 0 } )
-    : i unix_utc - unix_local * offset_min 60
-    ^ @ !i ParseErr { T unix_utc }
+    // (time_make: a day the month does not have is no other day)
+    : i unix_local \ ( time_make y mo d hh mm ss )
+    ^ @ !i ParseErr { T - unix_local * offset_min 60 }
 }
 
 // ── §12c HTTP-date / RFC 2822 date parsing ───────────────────────────
@@ -860,7 +861,7 @@ $ `stdlib/std/async_ffi.nu`
                             : i sign ? == c0 45 -1 1
                             : i oh ( __take_ndigits p + st 1 2 n )
                             : i om ( __take_ndigits p + st 3 2 n )
-                            ? | < oh 0 < om 0 { = bad T } {
+                            ? | | | < oh 0 < om 0 > oh 23 > om 59 { = bad T } {
                                 = off_min * sign + * oh 60 om = have_zone T
                             }
                         } {
@@ -1045,9 +1046,14 @@ $ `stdlib/std/async_ffi.nu`
     ? ! d3 { ^ @ __TzRule { 0 0 0 7200 p 0 } } {}
     : ~ i tsec 7200
     ? & < p n == ( nurl_str_at buf n p ) 47 {  // '/'
-        = p + p 1
+        // (A time before midnight or past 24 h, `/-1` or `/50`, is a day
+        // before or after: zones with a fixed instant for all of Europe.)
+        : b before == ( nurl_str_at buf n + p 1 ) 45
+        = p + p ? | before == ( nurl_str_at buf n + p 1 ) 43 2 1
         : __TzOff th ( __tz_parse_hms buf p )
-        ? != . th endpos p { = tsec . th secs = p . th endpos } {}
+        ? == . th endpos p { ^ @ __TzRule { 0 0 0 7200 p 0 } } {}
+        = tsec ? before - 0 . th secs . th secs
+        = p . th endpos
     } {}
     ? | | | < mon 1 > mon 12 | < week 1 > week 5 | < dow 0 > dow 6 {
         ^ @ __TzRule { 0 0 0 7200 p 0 }

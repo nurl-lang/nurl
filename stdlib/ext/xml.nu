@@ -585,10 +585,12 @@ $ `stdlib/core/vec.nu`
     ? == ( nurl_str_at src n p ) 60 {  // '<' → element
         ^ ( __xml_parse_element src p n depth )
     } {}
-    // text run up to the next '<'
+    // text run up to the next '<', with the white space it begins with
+    : ~ i from p
+    ~ & > from pos ( __xml_is_space ( nurl_str_at src n - from 1 ) ) { = from - from 1 }
     : i lt ( __xml_find_lit src p n `<` )
     : i tend ? < lt 0 n lt
-    : String txt ( __xml_decode_text src p - tend p )
+    : String txt ( __xml_decode_text src from - tend from )
     ^ @ __XmlNode { ( __xml_mk_text txt ) tend 1 }
 }
 

@@ -1,0 +1,65 @@
+// AGORA-1569: the empty cells of a CSV text: a row that is one empty quoted
+// cell is a row, a delimiter at the end of the text has a cell after it, and
+// blank lines, however many, are none.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/ext/csv.nu`
+
+@ cell s t → v { ( nurl_print `<` ) ( nurl_print t ) ( nurl_print `>` ) }
+
+@ show s text → v {
+    : CSVReader r ( csv_reader_new ( string_from text ) )
+    : ~ b more T
+    ~ more {
+        ?? ( csv_reader_next r ) {
+            T row → { ~ c row { ( cell ( string_data c ) ) } ( nurl_print ` ` ) }
+            F → { = more F }
+        }
+    }
+    ( nurl_print `| ` )
+    : CSVTable t ( csv_table_from_string ( string_from text ) )
+    : ( Vec String ) hs ( csv_table_headers t )
+    ~ h hs { ( cell ( string_data h ) ) }
+    ( nurl_print ` ` )
+    : ~ i r 0
+    ~ < r ( csv_table_n_rows t ) {
+        : ~ i c 0
+        ~ < c ( csv_table_n_cells_in_row t r ) {
+            ?? ( csv_table_get t r c ) { T x → { ( cell ( string_data x ) ) } F → { ( nurl_print `?` ) } }
+            = c + c 1
+        }
+        ( nurl_print ` ` )
+        = r + r 1
+    }
+    ( nurl_println `` )
+}
+
+@ main → i {
+    ( show `a\n""\nb\n` )
+    ( show `a,b\nc,` )
+    ( show `a,b\n"",` )
+    ( show `a,b\n,` )
+    ( show `a\n""` )
+    ( show `\n\na,b\n\n1,2\n\n\n` )
+    : String blank ( string_new )
+    : ~ i k 0
+    ~ < k 200000 { ( string_push_char blank 10 ) = k + k 1 }
+    ( string_push_str blank `x,y\n` )
+    : CSVReader r ( csv_reader_new blank )
+    ?? ( csv_reader_next r ) { T row → { ( nurl_println_int ( vec_len [String] row ) ) } F → { ( nurl_println `none` ) } }
+    // a table of one column keeps its empty cells on the way to disk and back
+    : s path `csv_empty_cells.tmp`
+    : CSVWriter w ( csv_writer_new path )
+    : ( Vec String ) row ( vec_new [String] )
+    ( vec_push [String] row ( string_new ) )
+    ( csv_writer_writerow w row )
+    ( csv_writer_writerow w row )
+    ( vec_clear [String] row )
+    ( vec_push [String] row ( string_from `b` ) )
+    ( csv_writer_writerow w row )
+    ( nurl_println ? ( csv_writer_close w ) `written` `not written` )
+    ?? ( read_file path ) { T t → { ( show ( string_data t ) ) } F _ → { ( nurl_println `no file` ) } }
+    ?? ( file_delete path ) { T _ → {} F _ → {} }
+    ^ 0
+}

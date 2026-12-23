@@ -1686,6 +1686,13 @@ jobs:
         # limit, and this one has room.
         run: FUZZ_MINUTES=0.05 FUZZ_JOBS=4 ./tools/fuzz/fuzz_parsers.sh 1 0 8
 
+      - name: The library against other implementations (libdiff, sanitized)
+        # Numbers, dates, encodings, formats and containers next to Python's
+        # answers (AGORA-1569): 20 000 cases in seconds behind a build of one
+        # program. The seed is fixed, so a pull request is not refused for a
+        # fault that was there before; the weekly run takes others.
+        run: python3 tools/fuzz/libdiff.py --seed 1 --n 250
+
       - name: Instrumented installed LSP and compiler stdin controls
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1

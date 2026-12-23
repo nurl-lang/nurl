@@ -253,8 +253,7 @@ $ `stdlib/std/bytes.nu`
     : String s ( string_with_cap + n 1 )
     : ~ i k 0
     ~ < k n { ( string_push_char s ( __cd_u8 p ) ) = k + k 1 }
-    : Json j ( json_str_lit ( string_data s ) )
-    ^ @ !Json CborErr { T j }
+    ^ @ !Json CborErr { T @ Json { JStr s } }
 }
 
 @ __cd_array inout CborDec p i n i depth → !Json CborErr {
@@ -283,7 +282,10 @@ $ `stdlib/std/bytes.nu`
                 }
                 : !Json CborErr vv ( __cd_value p + depth 1 )
                 ?? vv {
-                    T val → { : b _ok ( json_obj_set obj ( json_str_data key ) val ) }
+                    // (as they come, without a look at the keys before: a map
+                    // may be long, and its sender a stranger. A key sent twice
+                    // is there twice, as in JSON.)
+                    T val → { ?? obj { JObj v → { ( vec_push [Json] v key ) ( vec_push [Json] v val ) } _ → {} } }
                     F er → { ^ @ !Json CborErr { F er } }
                 }
             }

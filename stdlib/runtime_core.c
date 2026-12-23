@@ -1887,8 +1887,8 @@ const char* nurl_str_float(double d) {
      * low -e2 bits are zero, and it is below 2^53 exactly when e2 <= 0 —
      * at e2 > 0 even the smallest mantissa already reaches 2^53. A shift
      * of 64 or more is undefined, and every such value is a subnormal, so
-     * only zero can be integral there. -0.0 prints as "0", the same text
-     * the old (long long) cast produced. */
+     * only zero can be integral there. -0.0 prints as "-0": the text reads
+     * back as the value it was. */
     e2 = biased_exp == 0 ? (1 - 1023 - 52)
                          : ((int32_t)biased_exp - 1023 - 52);
     if (biased_exp != 0) mant |= 1ULL << 52;
@@ -1899,7 +1899,7 @@ const char* nurl_str_float(double d) {
         do { digits[len++] = (char)('0' + (int)(umag % 10)); umag /= 10; } while (umag);
         r = (char *)nurl_alloc(len + 2);
         ei = 0;
-        if (neg && !(len == 1 && digits[0] == '0')) r[ei++] = '-';
+        if (neg) r[ei++] = '-';
         while (len > 0) r[ei++] = digits[--len];
         r[ei] = '\0';
         return r;
@@ -2418,16 +2418,14 @@ done:
      * produced it, so every path — including the exact big-integer
      * search — reports it without a second place to keep in step.
      *
-     * The condition is strtod's, not the obvious one: a decimal with a
-     * nonzero digit that lands on ±inf overflowed, and one that lands
-     * anywhere BELOW the smallest normal underflowed — a subnormal is
-     * an underflow that kept some bits, and glibc sets ERANGE for it.
-     * Answering only on a flush to zero would quietly widen what
-     * stdlib/std/float.nu accepts. */
+     * A decimal with a nonzero digit that lands on ±inf overflowed, and
+     * one that lands on zero underflowed. (strtod sets ERANGE for a
+     * subnormal too; but nurl_str_float writes them, and what it writes
+     * is read back.) */
     if (range && nonzero) {
         uint64_t ob;
         memcpy(&ob, &out, 8);
-        if (ob >= 0x7ff0000000000000ULL || ob < 0x0010000000000000ULL)
+        if (ob >= 0x7ff0000000000000ULL || ob == 0)
             *range = 1;
     }
     return neg ? -out : out;

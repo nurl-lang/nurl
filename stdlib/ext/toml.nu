@@ -23,12 +23,16 @@
 //   * Array-of-tables `[[name]]` (used by `nurl.lock`'s `[[package]]`).
 //   * `#` comments to end of line.
 //
+// A key given twice and a table opened twice are errors, as TOML has it.
+//
 // AST mirrors JSON's tagged-union shape so callers familiar with
 // `stdlib/ext/json.nu` find the API instantly recognisable.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 
 : TomlEntry {
     String key
@@ -134,6 +138,113 @@ $ `stdlib/std/float.nu`
         }
     }
     ^ p
+}
+
+// ── What the document has defined ────────────────────────────────
+//
+// Every table and every array of tables is a node with a number, the root 0,
+// and every key of every table has one slot in the index (hashed under a key
+// of the process: the document is a stranger's). A key given twice, or a
+// table opened twice, is an error: one of two values would be lost, or two
+// tables would become one, without a word. The nodes become one value at the
+// end (__t_assemble): a pair goes straight to its table, however deep.
+
+: i T_CLOSED 0  // a value; also the tables and arrays a pair wrote
+: i T_IMPLIED 1  // a table no header has opened, `a` of `[a.b]`
+: i T_OPENED 2
+: i T_ARRAY 3  // an array of tables
+
+: __TSlot {
+    i node  // of a table: its number; of an array of tables: the last one's
+    i array  // of an array of tables: the array's own number
+    i kind  // T_*; -1: the key is not there
+}
+
+: __TNode {
+    ( Vec TomlEntry ) entries  // a table's
+    ( Vec TomlValue ) items  // an array's, last one first
+    b is_array
+    i up  // the node it is in
+    i at  // …and the entry it is the value of, in a table
+}
+
+: __TIndex {
+    ( HashMap String __TSlot ) slots
+    i tables  // how many inline tables have a number
+}
+
+@ __t_slot_key i table String key → String {
+    : String k ( string_new )
+    ( string_push_int k table )
+    ( string_push_char k 46 )
+    ( string_append k key )
+    ^ k
+}
+
+@ __t_slot inout __TIndex idx i table String key → __TSlot {
+    ^ ?? ( map_get [String __TSlot] . idx slots ( __t_slot_key table key ) \ String k → i { ^ ( hash_untrusted ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+        T at → at
+        F → @ __TSlot { -1 -1 -1 }
+    }
+}
+
+@ __t_slot_set inout __TIndex idx i table String key __TSlot at → v {
+    ( map_set [String __TSlot] . idx slots ( __t_slot_key table key ) at \ String k → i { ^ ( hash_untrusted ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+}
+
+// Takes `key` of table `table` for a value; F when it is taken already.
+@ __t_claim inout __TIndex idx i table String key → b {
+    ? >= . ( __t_slot idx table key ) kind 0 { ^ F } {}
+    ( __t_slot_set idx table key @ __TSlot { -1 -1 T_CLOSED } )
+    ^ T
+}
+
+@ __t_node ( Vec __TNode ) nodes b is_array i up i at → i {
+    ( vec_push [__TNode] nodes @ __TNode { ( vec_new [TomlEntry] ) ( vec_new [TomlValue] ) is_array up at } )
+    ^ - ( vec_len [__TNode] nodes ) 1
+}
+
+// An entry of table `up` whose value is node `up`'s next child: it gets its
+// value when the nodes are put together.
+@ __t_child ( Vec __TNode ) nodes i up String key b is_array → i {
+    : i at ( vec_len [TomlEntry] . ( vec_at [__TNode] nodes up ) entries )
+    ( vec_push [TomlEntry] . ( vec_at [__TNode] nodes up ) entries @ TomlEntry { ( string_clone key ) @ TomlValue { TBool F } } )
+    ^ ( __t_node nodes is_array up at )
+}
+
+// The nodes as one value. A node's number is above the one it is in, so from
+// the last one down each is whole when its turn comes.
+@ __t_assemble sink ( Vec __TNode ) nodes → TomlValue {
+    ~ > ( vec_len [__TNode] nodes ) 1 {
+        ?? ( vec_pop [__TNode] nodes ) {
+            T x → {
+                : i up . x up
+                : i at . x at
+                : TomlValue v ( __t_node_value x )
+                ? . ( vec_at [__TNode] nodes up ) is_array {
+                    ( vec_push [TomlValue] . ( vec_at [__TNode] nodes up ) items v )
+                } {
+                    : String key ( string_clone . ( vec_at [TomlEntry] . ( vec_at [__TNode] nodes up ) entries at ) key )
+                    : b _s ( vec_set [TomlEntry] . ( vec_at [__TNode] nodes up ) entries at @ TomlEntry { key v } )
+                }
+            }
+            F → {}
+        }
+    }
+    ^ ?? ( vec_pop [__TNode] nodes ) {
+        T x → ( __t_node_value x )
+        F → @ TomlValue { TTable ( vec_new [TomlEntry] ) }
+    }
+}
+
+@ __t_node_value sink __TNode x → TomlValue {
+    ? . x is_array {
+        ( vec_reverse [TomlValue] . x items )
+        : TomlValue arr @ TomlValue { TArr . x items }
+        ^ arr
+    } {}
+    : TomlValue table @ TomlValue { TTable . x entries }
+    ^ table
 }
 
 // ── Result shapes ────────────────────────────────────────────────
@@ -259,7 +370,8 @@ $ `stdlib/std/float.nu`
     : ~ TomlErr ek # TomlErr TomlSyntax
     : ~ i cur p
     ~ ! done {
-        ? >= cur n {
+        // (a string ends on its line: a forgotten quote takes no other line)
+        ? | >= cur n == ( __t_get src cur n ) 10 {
             = err T = ek # TomlErr TomlUnterminated = done T
         } {
             : i c ( nurl_str_at src n cur )
@@ -300,7 +412,7 @@ $ `stdlib/std/float.nu`
 
 // ── Value parser ─────────────────────────────────────────────────
 
-@ __t_parse_value s src i n i pos → ValueResult {
+@ __t_parse_value inout __TIndex idx s src i n i pos → ValueResult {
     : i p ( __t_skip_inline src n pos )
     ? >= p n {
         ^ ( __valresult_err # TomlErr TomlSyntax p )
@@ -341,11 +453,11 @@ $ `stdlib/std/float.nu`
     } {}
     // Array.
     ? == c 91 {
-        ^ ( __t_parse_array src n p )
+        ^ ( __t_parse_array idx src n p )
     } {}
     // Inline table.
     ? == c 123 {
-        ^ ( __t_parse_inline_table src n p )
+        ^ ( __t_parse_inline_table idx src n p )
     } {}
     ^ ( __valresult_err # TomlErr TomlSyntax p )
 }
@@ -395,6 +507,10 @@ $ `stdlib/std/float.nu`
         = k + k 1
     } {}
 
+    // (No zero before other digits: `022` is 18 to one reader, 22 to another.)
+    ? & == ( __t_get src k n ) 48 ( __t_is_digit ( __t_get src + k 1 n ) ) {
+        ^ ( __valresult_err # TomlErr TomlSyntax pos )
+    } {}
     = k ( __t_digits src n txt k )
     ? < k 0 {
         ^ ( __valresult_err # TomlErr TomlSyntax pos )
@@ -444,7 +560,7 @@ $ `stdlib/std/float.nu`
     }
 }
 
-@ __t_parse_array s src i n i pos → ValueResult {
+@ __t_parse_array inout __TIndex idx s src i n i pos → ValueResult {
     : i p + pos 1
     : ( Vec TomlValue ) items ( vec_new [TomlValue] )
     : ~ b done F
@@ -461,7 +577,7 @@ $ `stdlib/std/float.nu`
                 = cur + cur 1
                 = done T
             } {
-                : ValueResult vr ( __t_parse_value src n cur )
+                : ValueResult vr ( __t_parse_value idx src n cur )
                 ? . vr ok {
                     ( vec_push [TomlValue] items . vr value )
                     = cur ( __t_skip_all src n . vr pos )
@@ -493,9 +609,11 @@ $ `stdlib/std/float.nu`
     ^ ( __valresult_ok @ TomlValue { TArr items } cur )
 }
 
-@ __t_parse_inline_table s src i n i pos → ValueResult {
+@ __t_parse_inline_table inout __TIndex idx s src i n i pos → ValueResult {
     : i p + pos 1
     : ( Vec TomlEntry ) entries ( vec_new [TomlEntry] )
+    = . idx tables + . idx tables 1
+    : i table - 0 . idx tables  // (inline: a number below 0, no node)
     : ~ b done F
     : ~ b err F
     : ~ TomlErr ek # TomlErr TomlSyntax
@@ -514,8 +632,9 @@ $ `stdlib/std/float.nu`
                     = err T = done T
                 } {
                     = cur + cur 1
-                    : ValueResult vr ( __t_parse_value src n cur )
+                    : ValueResult vr ( __t_parse_value idx src n cur )
                     ? . vr ok {
+                        ? ! ( __t_claim idx table . kr key ) { ^ ( __valresult_err # TomlErr TomlSyntax cur ) } {}
                         ( vec_push [TomlEntry] entries @ TomlEntry { . kr key . vr value } )
                         = cur ( __t_skip_inline src n . vr pos )
                         : i nc ( __t_get src cur n )
@@ -550,137 +669,38 @@ $ `stdlib/std/float.nu`
     ^ ( __valresult_ok @ TomlValue { TTable entries } cur )
 }
 
-// Does `arr`'s last element hold a table (an array-of-tables)?
-@ __t_arr_ends_in_table ( Vec TomlValue ) arr → b {
-    : i n ( vec_len [TomlValue] arr )
-    ?? ( vec_get [TomlValue] arr - n 1 ) {
-        T v → { ?? v { TTable _ → { ^ T } _ → {} } }
-        F → {}
-    }
-    ^ F
-}
-
-// The table in `arr`'s last element, lent from `arr`; `fallback` when it
-// holds none (callers check __t_arr_ends_in_table first).
-@ __t_arr_last_tbl ( Vec TomlValue ) arr ( Vec TomlEntry ) fallback → ( Vec TomlEntry ) {
-    : i n ( vec_len [TomlValue] arr )
-    ?? ( vec_get [TomlValue] arr - n 1 ) {
-        T v → { ?? v { TTable t → { ^ t } _ → {} } }
-        F → {}
-    }
-    ^ fallback
-}
-
-// The table the entry just pushed onto `cur` opens — its own table, or
-// the last table of its array-of-tables — lent from `cur`.
-@ __t_last_tbl ( Vec TomlEntry ) cur → ( Vec TomlEntry ) {
-    : i n ( vec_len [TomlEntry] cur )
-    ?? ( vec_get [TomlEntry] cur - n 1 ) {
-        T e → {
-            ?? . e value {
-                TTable t → { ^ t }
-                TArr a → { ^ ( __t_arr_last_tbl a cur ) }
-                _ → {}
-            }
-        }
-        F → {}
-    }
-    ^ cur
-}
-
-// ── Section helper: walk dotted path, inserting tables as needed.
+// ── Section helper: the table a header opens ─────────────────────
 //
-// `target` is the current top-level TTable's Vec[TomlEntry]. `path` is
-// a Vec[String] of header components. Returns the Vec[TomlEntry] of
-// the leaf table — caller appends KV pairs onto that. For
-// `[[name]]` array-of-tables (`as_array = T`), the leaf path
-// component becomes a TArr whose elements are TTable; this fn appends
-// a fresh TTable and returns its entry vec.
+// `path` is the header's keys. Returns the number of the table the header
+// opens; the pairs that follow go into it. `[[name]]` (`as_array`) appends a
+// fresh table to the array of tables under `name`.
 
-@ __t_descend ( Vec TomlEntry ) target ( Vec String ) path b as_array → !( Vec TomlEntry ) TomlErr {
+@ __t_open inout __TIndex idx ( Vec __TNode ) nodes ( Vec String ) path b as_array → !i TomlErr {
     : i depth ( vec_len [String] path )
-    : ~ ( Vec TomlEntry ) cur target
+    : ~ i table 0
     : ~ i d 0
     ~ < d depth {
-        : ?String key_o ( vec_get [String] path d )
-        : ~ ( Vec TomlEntry ) next_tbl cur
-        ?? key_o {
-            T key → {
-                : i cn ( vec_len [TomlEntry] cur )
-                : ~ i found - 0 1
-                : ~ i k 0
-                ~ & < found 0 < k cn {
-                    : ?TomlEntry ek ( vec_get [TomlEntry] cur k )
-                    ?? ek {
-                        T ev → {
-                            ? ( nurl_str_eq ( string_data . ev key ) ( string_data key ) ) {
-                                = found k
-                            } {}
-                        }
-                        F _ → {}
-                    }
-                    = k + k 1
-                }
-                ? & == d - depth 1 as_array {
-                    // Allocate only after proving the new table will be owned
-                    // by the root. A scalar/table collision must not detach it.
-                    ? >= found 0 {
-                        ?? ( vec_get [TomlEntry] cur found ) {
-                            T old → {
-                                ?? . old value {
-                                    TArr arr → {
-                                        : i count ( vec_len [TomlValue] arr )
-                                        ? == count 0 { ^ @ !( Vec TomlEntry ) TomlErr { F TomlSyntax } } {}
-                                        ? ! ( __t_arr_ends_in_table arr ) { ^ @ !( Vec TomlEntry ) TomlErr { F TomlSyntax } } {}
-                                        // The new table goes straight to its owner;
-                                        // the cursor borrows it back from there.
-                                        ( vec_push [TomlValue] arr @ TomlValue { TTable ( vec_new [TomlEntry] ) } )
-                                        = next_tbl ( __t_arr_last_tbl arr cur )
-                                    }
-                                    _ → { ^ @ !( Vec TomlEntry ) TomlErr { F TomlSyntax } }
-                                }
-                            }
-                            F → {}
-                        }
-                    } {
-                        : ( Vec TomlValue ) arr ( vec_new [TomlValue] )
-                        ( vec_push [TomlValue] arr @ TomlValue { TTable ( vec_new [TomlEntry] ) } )
-                        ( vec_push [TomlEntry] cur @ TomlEntry { ( string_from ( string_data key ) ) @ TomlValue { TArr arr } } )
-                        = next_tbl ( __t_last_tbl cur )
-                    }
-                } {
-                    // Plain descent — find or create TTable child.
-                    ? >= found 0 {
-                        : ?TomlEntry old_o ( vec_get [TomlEntry] cur found )
-                        ?? old_o {
-                            T old → {
-                                ?? . old value {
-                                    TTable t → = next_tbl t
-                                    TArr arr → {
-                                        // A nested section of an array-of-tables
-                                        // belongs to the most recently declared table.
-                                        : i count ( vec_len [TomlValue] arr )
-                                        ? == count 0 { ^ @ !( Vec TomlEntry ) TomlErr { F TomlSyntax } } {}
-                                        ? ! ( __t_arr_ends_in_table arr ) { ^ @ !( Vec TomlEntry ) TomlErr { F TomlSyntax } } {}
-                                        = next_tbl ( __t_arr_last_tbl arr cur )
-                                    }
-                                    _ → { ^ @ !( Vec TomlEntry ) TomlErr { F TomlSyntax } }
-                                }
-                            }
-                            F _ → {}
-                        }
-                    } {
-                        ( vec_push [TomlEntry] cur @ TomlEntry { ( string_from ( string_data key ) ) @ TomlValue { TTable ( vec_new [TomlEntry] ) } } )
-                        = next_tbl ( __t_last_tbl cur )
-                    }
-                }
-            }
-            F _ → {}
-        }
-        = cur next_tbl
+        : String key ( vec_at [String] path d )
+        : b leaf == d - depth 1
+        : i as ? ! leaf T_IMPLIED ? as_array T_ARRAY T_OPENED
+        : __TSlot was ( __t_slot idx table key )
+        : i kind . was kind
+        // A table is opened once; one that came into being on the way to
+        // another may still be. What a pair wrote is closed.
+        ? | == kind T_CLOSED & & leaf >= kind 0 != kind ? as_array T_ARRAY T_IMPLIED {
+            ^ @ !i TomlErr { F TomlSyntax }
+        } {}
+        : ~ i array . was array
+        : ~ i node . was node
+        ? & < array 0 == as T_ARRAY { = array ( __t_child nodes table key T ) } {}
+        ? | < kind 0 == as T_ARRAY {
+            = node ? == as T_ARRAY ( __t_node nodes F array 0 ) ( __t_child nodes table key F )
+        } {}
+        ? | leaf < kind 0 { ( __t_slot_set idx table key @ __TSlot { node array as } ) } {}
+        = table node
         = d + d 1
     }
-    ^ @ !( Vec TomlEntry ) TomlErr { T cur }
+    ^ @ !i TomlErr { T table }
 }
 
 // ── Section header parser ────────────────────────────────────────
@@ -749,8 +769,9 @@ $ `stdlib/std/float.nu`
 
 @ toml_parse s src → !TomlValue TomlErr {
     : i n ( nurl_str_len src )
-    : ~ ( Vec TomlEntry ) root ( vec_new [TomlEntry] )
-    : ~ ( Vec TomlEntry ) current root
+    : ( Vec __TNode ) nodes ( vec_new [__TNode] )
+    : ~ i table ( __t_node nodes F -1 0 )
+    : ~ __TIndex idx @ __TIndex { ( map_new [String __TSlot] ) 0 }
     : ~ i pos 0
     : ~ b err F
     : ~ TomlErr ek # TomlErr TomlOther
@@ -762,16 +783,13 @@ $ `stdlib/std/float.nu`
             ? == c 91 {
                 : HeaderResult hr ( __t_parse_header src n pos )
                 ? . hr ok {
-                    // (A failed descent ends the parse here: `current`, a
-                    // cursor into `root`, is not used after a call that may
-                    // have changed what `root` holds.)
-                    ?? ( __t_descend root . hr path . hr as_array ) {
-                        T table → = current table
+                    ?? ( __t_open idx nodes . hr path . hr as_array ) {
+                        T opened → { = table opened }
                         F error → { ^ @ !TomlValue TomlErr { F error } }
                     }
                 } { = err T = ek # TomlErr TomlSyntax }
                 // Both branches own hr.path, even the empty failure payload.
-                = pos . hr pos
+                = pos ( __t_skip_inline src n . hr pos )
             } {
                 : KeyResult kr ( __t_parse_key src n pos )
                 ? . kr ok {
@@ -779,10 +797,12 @@ $ `stdlib/std/float.nu`
                     ? != ( __t_get src ap n ) 61 {
                         = err T = ek # TomlErr TomlSyntax = pos ap
                     } {
-                        : ValueResult vr ( __t_parse_value src n + ap 1 )
+                        : ValueResult vr ( __t_parse_value idx src n + ap 1 )
                         ? . vr ok {
-                            ( vec_push [TomlEntry] current @ TomlEntry { . kr key . vr value } )
-                            = pos . vr pos
+                            ? ( __t_claim idx table . kr key ) {
+                                ( vec_push [TomlEntry] . ( vec_at [__TNode] nodes table ) entries @ TomlEntry { . kr key . vr value } )
+                            } { = err T = ek # TomlErr TomlSyntax }
+                            = pos ( __t_skip_inline src n . vr pos )
                         } {
                             = err T = ek . vr err = pos . vr pos
                         }
@@ -791,12 +811,14 @@ $ `stdlib/std/float.nu`
                     = err T = ek . kr err = pos . kr pos
                 }
             }
+            // (One pair or header to a line.)
+            ? & & ! err < pos n != ( nurl_str_at src n pos ) 10 { = err T = ek # TomlErr TomlSyntax } {}
         }
     }
     ? err {
         ^ @ !TomlValue TomlErr { F ek }
     } {}
-    ^ @ !TomlValue TomlErr { T @ TomlValue { TTable root } }
+    ^ @ !TomlValue TomlErr { T ( __t_assemble nodes ) }
 }
 
 // ── Query helpers ────────────────────────────────────────────────
@@ -907,7 +929,7 @@ $ `stdlib/std/float.nu`
             ~ < k n {
                 ?? ( vec_get [TomlEntry] entries k ) {
                     T e → {
-                        ( __toml_emit_key out ( string_data . e key ) )
+                        ( __toml_emit_key out . e key )
                         ( string_push_str out ` = ` )
                         ( __toml_emit_value out . e value )
                         ( string_push_char out 10 )
@@ -943,7 +965,7 @@ $ `stdlib/std/float.nu`
 // Emit one value in its inline form.
 @ __toml_emit_value String out TomlValue v → v {
     ?? v {
-        TStr s → ( toml_append_quoted out ( string_data s ) )
+        TStr s → ( __toml_quote out ( string_bytes s ) )
         TInt n → ( string_push_int out n )
         TFloat x → ( __toml_emit_float out x )
         TBool x → {
@@ -971,7 +993,7 @@ $ `stdlib/std/float.nu`
                 ? > k 0 { ( string_push_str out `, ` ) } {}
                 ?? ( vec_get [TomlEntry] entries k ) {
                     T e → {
-                        ( __toml_emit_key out ( string_data . e key ) )
+                        ( __toml_emit_key out . e key )
                         ( string_push_str out ` = ` )
                         ( __toml_emit_value out . e value )
                     }
@@ -986,19 +1008,27 @@ $ `stdlib/std/float.nu`
 
 // Emit a quoted TOML basic string. Bytes are pushed directly to avoid
 // any ambiguity over escape handling in NURL string literals.
-@ toml_append_quoted String out s text → v {
+@ toml_append_quoted String out s text → v { ( __toml_quote out ( slice_of_str text ) ) }
+
+// (a value's text by its length: `\u0000` is a character like another)
+@ __toml_quote String out ( Slice u ) text → v {
     ( string_push_char out 34 )
-    : i n ( nurl_str_len text )
-    : *u p # *u text
+    : i n ( slice_len [u] text )
     : ~ i k 0
     ~ < k n {
-        : i c & 255 # i . p k
+        : i c # i ( slice_at [u] text k )
         ? == c 34 { ( string_push_char out 92 ) ( string_push_char out 34 ) } {
             ? == c 92 { ( string_push_char out 92 ) ( string_push_char out 92 ) } {
                 ? == c 10 { ( string_push_char out 92 ) ( string_push_char out 110 ) } {
                     ? == c 13 { ( string_push_char out 92 ) ( string_push_char out 114 ) } {
                         ? == c 9 { ( string_push_char out 92 ) ( string_push_char out 116 ) } {
-                            ( string_push_char out c )
+                            // (a control character may not stand as itself)
+                            ? | < c 32 == c 127 {
+                                ( string_push_str out `\u00` )
+                                ( string_push_char out + 48 / c 16 )
+                                : i lo % c 16
+                                ( string_push_char out ? < lo 10 + 48 lo + 55 lo )
+                            } { ( string_push_char out c ) }
                         }
                     }
                 }
@@ -1011,14 +1041,14 @@ $ `stdlib/std/float.nu`
 
 // A non-empty key of only bare-key characters is emitted as-is; any
 // other key (empty, spaces, dots) becomes a quoted key.
-@ __toml_emit_key String out s key → v {
-    : i n ( nurl_str_len key )
-    : ~ b bare ? > n 0 { T } { F }
-    : *u p # *u key
+@ __toml_emit_key String out String name → v {
+    : ( Slice u ) key ( string_bytes name )
+    : i n ( slice_len [u] key )
+    : ~ b bare > n 0
     : ~ i k 0
     ~ & < k n bare {
-        ? ( __t_is_bare & 255 # i . p k ) {} { = bare F }
+        = bare ( __t_is_bare # i ( slice_at [u] key k ) )
         = k + k 1
     }
-    ? bare { ( string_push_str out key ) } { ( toml_append_quoted out key ) }
+    ? bare { ( string_push_str out ( string_data name ) ) } { ( __toml_quote out key ) }
 }
