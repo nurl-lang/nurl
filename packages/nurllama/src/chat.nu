@@ -1384,31 +1384,11 @@ $ `deps/gguf/src/gguf.nu`
     ^ -1
 }
 
-// The next call at or after `from`, -1 when there is none. text[from … cut)
-// is what is left of the arguments of a call that did not parse, `from`
-// outside their strings: a tag in one of those begins no call. Past them any
-// tag does.
-@ __chat_mi_next String text i from i cut → i {
-    : ( Slice u ) tv ( slice_of_str ( string_data text ) )
-    : ~ i mk ( nurl_str_find_from ( string_data text ) from `[TOOL_CALLS]` )
-    : ~ b instr F
-    : ~ b esc F
-    : ~ i k from
-    ~ & >= mk 0 < k cut {
-        ? == k mk {
-            ? instr {} { ^ k }
-            = mk ( nurl_str_find_from ( string_data text ) + k 1 `[TOOL_CALLS]` )
-        } {}
-        : i c ( slice_byte tv k )
-        ? esc { = esc F } { ? & instr == c 92 { = esc T } { ? == c 34 { = instr ! instr } {} } }
-        = k + k 1
-    }
-    ^ mk
-}
-
 // Mistral's calls, `[TOOL_CALLS]NAME[ARGS]{…}` one after another, into `r`:
 // chat_parse_tools' rules — the text before the first is the answer, other
-// text joins it, and what is not a call stays in it.
+// text joins it, and what is not a call stays in it. Arguments that are no
+// JSON object end the reading: where they stop is anyone's guess, and a tag
+// after them may be text of theirs — no call is made up from it.
 @ __chat_mi_parse String text inout ToolParse r → v {
     : s ts ( string_data text )
     : i n ( string_len text )
@@ -1416,15 +1396,13 @@ $ `deps/gguf/src/gguf.nu`
     : i open 12  // [TOOL_CALLS]
     : ~ i at ( nurl_str_find ts `[TOOL_CALLS]` )
     : ~ String content ? < at 0 ( string_clone text ) ( string_trim_end ( string_substr text 0 at ) )
-    // how far the arguments of the calls that did not parse reach (to the
-    // text's end when they do not close)
-    : ~ i cut 0
     ~ >= at 0 {
         : i ns + at open
         : i as ( nurl_str_find_from ts ns `[ARGS]` )
         : i nx ( nurl_str_find_from ts ns `[TOOL_CALLS]` )
         : ~ i upto ? < nx 0 n nx
         : ~ b ok & >= as 0 < as upto
+        : ~ b lost F
         : ~ i je -1
         ? ok {
             : ~ i from + as 6
@@ -1440,18 +1418,13 @@ $ `deps/gguf/src/gguf.nu`
                             ( vec_push [ToolCall] . r calls @ ToolCall { ( string_new ) name ( json_stringify args ) } )
                         } { = ok F }
                     }
-                    F _ → { = ok F }
+                    F _ → { = lost T }
                 }
-            } { = ok F }
+            } { = lost T }
         } {}
         : ~ i rest at
-        : b args & >= as 0 < as upto
-        ? & ! ok args {
-            : i e ? >= je 0 je n
-            ? > e cut { = cut e } {}
-        } {}
-        ? ok { = rest je } {}
-        : i next ( __chat_mi_next text ? ok je ? args + as 6 ns cut )
+        ? & ok ! lost { = rest je } {}
+        : i next ? lost -1 ( nurl_str_find_from ts ? >= je 0 je ns `[TOOL_CALLS]` )
         = upto ? < next 0 n next
         : String gap ( string_trim ( string_substr text rest - upto rest ) )
         ? > ( string_len gap ) 0 {
