@@ -15781,13 +15781,6 @@ unsafe @ eng_keep_fn → v {
 // own parts (LK_PSELF)?
 @ el_pself i l → b { ^ >= ( el_kind l ) LK_PSELF }
 
-// A loan `nl` made for `l` where the value that holds `l` goes: a
-// stand-in that ended is ended there too (where a real loan that ended is
-// refused at the read that moves it).
-@ pself_carry i st i l i nl → v {
-    ? & ( el_pself l ) ( sq_has ( st_dead st ) l ) { ( wv_put st ST_DEAD ( sq_add ( st_dead st ) nl ) ) } {}
-}
-
 // The loans held in `held`, but for the `sink` parameters' stand-ins
 // (LK_PSELF).
 @ held_loans_real i held → i {
@@ -18174,22 +18167,24 @@ unsafe @ eng_byte s w i k → i {
 @ eng_loan_x i st i place i kind i xdt b exact → i {
     : b cut > ( ep_len ( pl_path place ) ) PATH_MAX
     : i pl ? cut ( pl_make ( pl_var place ) ( ep_take ( pl_path place ) PATH_MAX ) ) place
-    : ~ i dt xdt
-    ? & cut exact {
-        : b anch ( dt_has_anchor xdt )
-        // (the real end: the summary anchor's, where there is one)
-        : ~ i end ( eng_ty_of place )
-        : ~ i k 0
-        ~ < k ( sq_len xdt ) { ? ( dt_anchor ( sq_at xdt k ) ) { = end ( dt_end ( sq_at xdt k ) ) } {} = k + k 1 }
-        = dt ( sq_union dt ( cut_tails place PATH_MAX end ) )
-        ? ! anch { = dt ( sq_add dt ( dt_anchor_of end ) ) } {}
-    } {}
+    : i dt ? & cut exact ( cut_deep place xdt ) xdt
     ? != dt 0 { ( wv_push g_el_key dt ) } {}
     : i l ( __el_keyed pl kind )
     ( el_add_deep l dt )
     ? ! ( sq_has ( st_dead st ) l ) { ^ l } {}
     ( wv_put st ST_DEAD ( eng_loan_revive st ( st_dead st ) l ) )
     ^ l
+}
+
+// The deep tails of a loan on `place`, which is cut PATH_MAX deep, that
+// keeps `dt` already: with what the cut leaves out, and an anchor unless
+// `dt` has one, whose end is then the real one.
+@ cut_deep i place i dt → i {
+    : ~ i end ( eng_ty_of place )
+    : ~ i k 0
+    ~ < k ( sq_len dt ) { ? ( dt_anchor ( sq_at dt k ) ) { = end ( dt_end ( sq_at dt k ) ) } {} = k + k 1 }
+    : i out ( sq_union dt ( cut_tails place PATH_MAX end ) )
+    ^ ? ( dt_has_anchor dt ) out ( sq_add out ( dt_anchor_of end ) )
 }
 
 // Loan `l`, ended (in `dead`, the dead loans of `st` as the caller has
@@ -18199,44 +18194,186 @@ unsafe @ eng_byte s w i k → i {
 // returned, with the stand-in for `l`. A holder never takes an ended loan
 // as a live one.
 @ eng_loan_revive i st i dead i l → i {
+    : i stale ( el_stale l )
+    // (the stand-in ended where the old one did)
+    ( el_end_copy l stale )
+    ( eng_swap_held st l stale )
+    ^ ( sq_add ( sq_del dead l ) stale )
+}
+
+// The stand-in for loan `l`, ended, once `l` is live again
+// (eng_loan_revive). It lies where `l` does, inside the same element.
+@ el_stale i l → i {
     ( el_key2 TG_STALE l )
-    // (the stand-in lies where `l` does, inside the same element)
     : i sx g_el_newidx
     = g_el_newidx ( el_idx l )
     : i stale ( __el_keyed ( el_place l ) ( el_kind l ) )
     = g_el_newidx sx
     ( el_add_deep stale ( el_deep l ) )
-    // (the stand-in ended where the old one did)
-    ( el_end_copy l stale )
+    ^ stale
+}
+
+// `av` with loan `l2` wherever it is `l` or holds it: `av` itself where it
+// does neither. (How the value is owned, its `call` mark too, stays.)
+@ av_swap i av i l i l2 → i {
+    : i loans0 ( av_loans av )
+    : i held0 ( av_held av )
+    : i loans ? ( sq_has loans0 l ) ( sq_add ( sq_del loans0 l ) l2 ) loans0
+    : ~ i held held0
+    : i n ? == held0 0 0 ( sq_len held0 )
+    : ~ i at 0
+    ~ & < at n != ( he_loan ( sq_at held0 at ) ) l { = at + at 1 }
+    ? < at n {
+        : i tmp ( wv_new )
+        : ~ i k 0
+        ~ < k n {
+            : i he ( sq_at held0 k )
+            ( wv_push tmp ? == ( he_loan he ) l ( he_make ( he_path he ) l2 ) he )
+            = k + k 1
+        }
+        = held ( sq_set_of_wv tmp )
+        ( wv_drop tmp )
+    } {}
+    ? & == loans loans0 == held held0 { ^ av } {}
+    ^ ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) )
+}
+
+// …every value of `st`.
+@ eng_swap_held i st i l i l2 → v {
     : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
         : i av ( st_nav st v )
         ? != av 0 {
-            : b in_loans ( sq_has ( av_loans av ) l )
-            : b in_held ( sq_has ( held_loans ( av_held av ) ) l )
-            ? | in_loans in_held {
-                : i loans ? in_loans ( sq_add ( sq_del ( av_loans av ) l ) stale ) ( av_loans av )
-                : ~ i held ( av_held av )
-                ? in_held {
-                    : i tmp ( wv_new )
-                    : i n ( sq_len held )
-                    : ~ i k 0
-                    ~ < k n {
-                        : i he ( sq_at held k )
-                        ( wv_push tmp ? == ( he_loan he ) l ( he_make ( he_path he ) stale ) he )
-                        = k + k 1
-                    }
-                    = held ( sq_set_of_wv tmp )
-                    ( wv_drop tmp )
-                } {}
-                // (a loan swapped for its stand-in: how the value is owned,
-                // its `call` mark too, stays)
-                ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) )
-            } {}
+            : i nav ( av_swap av l l2 )
+            ? != nav av { ( st_put st v nav ) } {}
         } {}
         = v ( st_nextv st + v 1 )
     }
-    ^ ( sq_add ( sq_del dead l ) stale )
+}
+
+// ── Ownership engine: the loans of a value that moves ────────────────
+// A move moves a value's handles and none of the blocks they own. So what
+// the value holds of its own parts (a field viewing its sibling's buffer),
+// and what others hold of a part whose block goes along, is from the move
+// on a loan of the same block, where the value went.
+//
+// Such a loan is made under what the loan it follows was first made as
+// (el_origin) and where the value went, never under that loan itself: a
+// value given its own old value round after round of a loop - `cur` wrapped
+// in a new `cur` - would hold a new loan each round, and the loop's head
+// would never settle (AGORA-1568). Two loans of one origin on one place are
+// one borrow to every effect there is: what ends one ends the other.
+
+// The loan `l` was first made as: `l` itself, or, for one that follows a
+// moved value (el_went) or stands in for another loan, that other's.
+@ el_origin i l → i {
+    : ~ i o l
+    ~ ( el_of_loan o ) { = o ( sq_at ( wv_at g_el + * o 3 2 ) 1 ) }
+    ^ o
+}
+
+// Is `l` made of another loan, the second word of its key? (A capture
+// taken by pointer has a TG_STALE loan of its own, of a binding: LK_STALE.)
+@ el_of_loan i l → b {
+    ? ! ( el_is_loan l ) { ^ F } {}
+    : i t ( el_tag l )
+    ? | | | == t TG_RR == t TG_RH | == t TG_RB == t TG_MO | == t TG_PO == t TG_JT { ^ T } {}
+    ? == t TG_STALE { ^ != ( el_kind l ) LK_STALE } {}
+    ^ | | == t TG_IXSHIFT == t TG_IXRELY == t TG_HAND
+}
+
+// Loan `l`, of the part `rest` of a value that moved, where the value is
+// now: the part `rest` of `went`. `tag` says what kind of move made it. A
+// place cut here keeps what the cut leaves out, as eng_loan_x does.
+@ el_went i tag i l i went i rest → i {
+    ( el_key3 tag ( el_origin l ) went )
+    : i path ( ep_cat ( pl_path went ) rest )
+    : i full ( pl_make ( pl_var went ) path )
+    : b cut > ( ep_len path ) PATH_MAX
+    : i nl ( __el_keyed ? cut ( pl_make ( pl_var went ) ( ep_take path PATH_MAX ) ) full ( el_kind l ) )
+    ( el_add_deep nl ? cut ( cut_deep full ( el_deep l ) ) ( el_deep l ) )
+    ^ nl
+}
+
+// The loans `from` of a value that moved, ascending, are `to` where it went
+// (el_went, one for one), and are live there in `st`. One that an earlier
+// round of a loop made, and ended, is made live again as eng_loan makes
+// one: what still holds it holds its ended stand-in instead, and so does
+// `av`, a value on its way to the binding that is given it (0: none),
+// which is handed back. A `sink` parameter's stand-in (LK_PSELF) that had
+// ended by `pre` is ended where the value went, too.
+@ loans_arrive i st i from i to i pre i av → i {
+    : i n ( wv_len from )
+    : ~ i out av
+    : ~ i gone 0
+    : ~ i k 0
+    ~ < k n {
+        : i l ( wv_at from k )
+        : i nl ( wv_at to k )
+        ? & ( el_pself l ) ( sq_has pre l ) { = gone ( sq_add gone nl ) } {
+            ? ( sq_has ( st_dead st ) nl ) {
+                ( wv_put st ST_DEAD ( eng_loan_revive st ( st_dead st ) nl ) )
+                ? != out 0 { = out ( av_swap out nl ( el_stale nl ) ) } {}
+            } {}
+        }
+        = k + k 1
+    }
+    ? != gone 0 { ( wv_put st ST_DEAD ( sq_union ( st_dead st ) gone ) ) } {}
+    ^ out
+}
+
+// Loan `l` is `nl` where its value went: put in its place in `from` and
+// `to`, unless it is there.
+@ went_add i from i to i l i nl → v {
+    : i n ( wv_len from )
+    ? >= ( went_of from to l ) 0 { ^ } {}
+    ( wv_push from l ) ( wv_push to nl )
+    : ~ i k n
+    ~ && > k 0 > ( wv_at from - k 1 ) l {
+        ( wv_put from k ( wv_at from - k 1 ) ) ( wv_put to k ( wv_at to - k 1 ) )
+        = k - k 1
+    }
+    ( wv_put from k l ) ( wv_put to k nl )
+}
+
+// What loan `l` of `from` (ascending) is in `to`: -1 if it is none of them.
+@ went_of i from i to i l → i {
+    : ~ i lo 0
+    : ~ i hi ( wv_len from )
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < ( wv_at from mid ) l { = lo + mid 1 } { = hi mid }
+    }
+    ^ ? && < lo ( wv_len from ) == ( wv_at from lo ) l ( wv_at to lo ) -1
+}
+
+// `loans` with each loan of `from` as its loan of `to`.
+@ loans_went i loans i from i to → i {
+    : ~ i out loans
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        : i nl ( went_of from to l )
+        ? >= nl 0 { = out ( sq_add ( sq_del out l ) nl ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// `held` with each loan of `from` as its loan of `to`.
+@ held_went i held i from i to → i {
+    ? | == held 0 == 0 ( wv_len from ) { ^ held } {}
+    : i tmp ( wv_new )
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i nl ( went_of from to ( he_loan he ) )
+        ( wv_push tmp ? < nl 0 he ( he_make ( he_path he ) nl ) )
+        = k + k 1
+    }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ out
 }
 
 // AGORA-1120: a loan on `place` inside element `n` of the Vec or slice
@@ -18332,32 +18469,7 @@ unsafe @ eng_byte s w i k → i {
 // (eng_loan_revive), so that no holder takes an ended loan as its live one.
 @ eng_loan_swap i st i dead i l i l2 → i {
     : i out ? ( sq_has dead l2 ) ( eng_loan_revive st dead l2 ) dead
-    : ~ i v ( st_nextv st 0 )
-    ~ < v ( st_nv st ) {
-        : i av ( st_nav st v )
-        ? != av 0 {
-            : b in_loans ( sq_has ( av_loans av ) l )
-            : b in_held ( sq_has ( held_loans ( av_held av ) ) l )
-            ? | in_loans in_held {
-                : i loans ? in_loans ( sq_add ( sq_del ( av_loans av ) l ) l2 ) ( av_loans av )
-                : ~ i held ( av_held av )
-                ? in_held {
-                    : i tmp ( wv_new )
-                    : i n ( sq_len held )
-                    : ~ i k 0
-                    ~ < k n {
-                        : i he ( sq_at held k )
-                        ( wv_push tmp ? == ( he_loan he ) l ( he_make ( he_path he ) l2 ) he )
-                        = k + k 1
-                    }
-                    = held ( sq_set_of_wv tmp )
-                    ( wv_drop tmp )
-                } {}
-                ( st_put st v ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) )
-            } {}
-        } {}
-        = v ( st_nextv st + v 1 )
-    }
+    ( eng_swap_held st l l2 )
     ? ( el_cap l ) { ( el_cap_add l2 ) } {}
     ? ( sq_has g_fc_walking l ) { = g_fc_walking ( sq_add g_fc_walking l2 ) } {}
     ^ out
@@ -21017,57 +21129,48 @@ unsafe @ eng_byte s w i k → i {
     : i own g_fc_moved_own
     = g_fc_moved_vid -1
     ? < mv 0 { ^ av } {}
-    : i held ( av_held av )
-    : i tmp ( wv_new )
+    : i from ( wv_new )
+    : i to ( wv_new )
     : ~ i k 0
-    ~ < k ( sq_len held ) {
-        : i he ( sq_at held k )
-        : i l ( he_loan he )
-        ? ( sq_has own l ) {
-            ( el_key4 TG_RR l dest base )
-            : i nl ( __el_keyed ( pl_make dest ( ep_cat base ( pl_path ( el_place l ) ) ) ) ( el_kind l ) )
-            ( el_add_deep nl ( el_deep l ) )
-            ( pself_carry st l nl )
-            ( rr_mark nl )
-            ( wv_push tmp ( he_make ( he_path he ) nl ) )
-        } { ( wv_push tmp he ) }
+    ~ < k ( sq_len own ) {
+        : i l ( sq_at own k )
+        : i nl ( el_went TG_RR l ( pl_make dest base ) ( pl_path ( el_place l ) ) )
+        ( wv_push from l ) ( wv_push to nl )
+        ( rr_mark nl )
         = k + k 1
     }
-    : i out ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( sq_set_of_wv tmp ) ( av_call av ) )
-    ( wv_drop tmp )
+    : i cur ( loans_arrive st from to ( st_dead st ) av )
+    : i out ( av_make ( av_own cur ) ( av_loans cur ) ( av_alias cur ) ( held_went ( av_held cur ) from to ) ( av_call cur ) )
+    ( wv_drop from ) ( wv_drop to )
     ^ out
 }
 
 // The payload `tag` of the temporary `tmp`, taken out of it into `dest`:
 // what it holds of itself (a tokenizer's piece table viewing its own
 // buffer) is held of `dest` from here on - the temporary is released with
-// its statement, the payload is not.
-@ rebase_self i held i tmp i tag i dest → i {
-    : i tmp_w ( wv_new )
+// its statement, the payload is not. One that had ended stays ended.
+@ rebase_self i st i held i tmp i tag i dest → i {
+    : i from ( wv_new )
+    : i to ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len held ) {
-        : i he ( sq_at held k )
-        : i l ( he_loan he )
-        : ~ b done F
+        : i l ( he_loan ( sq_at held k ) )
         // (a `sink` parameter's stand-in stays as it is: the payload taken
         // out is a part, no whole value the caller's views go with)
-        ? & ( el_is_loan l ) ! ( el_pself l ) {
+        ? & & ( el_is_loan l ) ! ( el_pself l ) ! ( sq_has ( st_dead st ) l ) {
             : i pl ( el_place l )
             : i pp ( pl_path pl )
             ? & & == ( pl_var pl ) tmp != pp 0 == ( ep_at pp 0 ) tag {
-                ( el_key3 TG_RB l dest )
-                : i nl ( __el_keyed ( pl_make dest ( ep_take ( ep_drop pp 1 ) PATH_MAX ) ) ( el_kind l ) )
-                ( el_add_deep nl ( el_deep l ) )
+                : i nl ( el_went TG_RB l ( pl_make dest 0 ) ( ep_drop pp 1 ) )
+                ( went_add from to l nl )
                 ( rr_mark nl )
-                ( wv_push tmp_w ( he_make ( he_path he ) nl ) )
-                = done T
             } {}
         } {}
-        ? ! done { ( wv_push tmp_w he ) } {}
         = k + k 1
     }
-    : i out ( sq_set_of_wv tmp_w )
-    ( wv_drop tmp_w )
+    ( loans_arrive st from to 0 0 )
+    : i out ( held_went held from to )
+    ( wv_drop from ) ( wv_drop to )
     ^ out
 }
 
@@ -21146,21 +21249,20 @@ unsafe @ eng_byte s w i k → i {
     : i to ( wv_new )
     ( rehome_plan src went pre ? mine g_mo_own 0 from to )
     ? == ( wv_len from ) 0 { ( wv_drop from ) ( wv_drop to ) ^ held } {}
+    : i hav0 ? == held 0 0 ( av_make OW_O 0 0 held F )
+    : i hav ( loans_arrive st from to 0 hav0 )
     : i tmp ( wv_new )
     : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
         : i av ( st_nav st v )
         ? != av 0 {
-            : i nav ( rehome_av st av src went from to tmp )
+            : i nav ( rehome_av av src went from to tmp )
             ? != nav 0 { ( st_put st v nav ) } {}
         } {}
         = v ( st_nextv st + v 1 )
     }
-    : ~ i out held
-    ? != held 0 {
-        : i hav ( rehome_av st ( av_make OW_O 0 0 held F ) src went from to tmp )
-        ? != hav 0 { = out ( av_held hav ) } {}
-    } {}
+    : i nav ? == hav 0 0 ( rehome_av hav src went from to tmp )
+    : i out ? != nav 0 ( av_held nav ) ? == hav hav0 held ( av_held hav )
     ( wv_drop tmp ) ( wv_drop from ) ( wv_drop to )
     ^ out
 }
@@ -21178,37 +21280,24 @@ unsafe @ eng_byte s w i k → i {
         = k - k 1
         : i l ( wv_at lst k )
         ? & & & == ( el_kind l ) LK_VIEW == ( pl_var ( el_place l ) ) src ! ( sq_has pre l ) ! ( sq_has own l ) {
-            : i p ( pl_path ( el_place l ) )
-            ( el_key3 TG_RH l went )
-            : ~ i nl 0
-            ? == p 0 {
-                = nl ( __el_keyed went LK_VIEW )
-                ( el_add_deep nl ( el_deep l ) )
-            } {
-                : i nfull ( pl_make ( pl_var went ) ( ep_cat ( pl_path went ) p ) )
-                = nl ( __el_keyed ( pl_make ( pl_var went ) ( ep_take ( pl_path nfull ) PATH_MAX ) ) LK_VIEW )
-                ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
-            }
-            ( wv_push from l ) ( wv_push to nl )
+            ( wv_push from l ) ( wv_push to ( el_went TG_RH l went ( pl_path ( el_place l ) ) ) )
         } {}
     }
     ( wv_drop lst )
 }
 
-// `av` with the loans of `from` it is or holds each `to`'s instead (alive),
-// and the places it names in `src` named where `src` went: 0 where it holds
+// `av` with the loans of `from` it is or holds each `to`'s instead, and
+// the places it names in `src` named where `src` went: 0 where it holds
 // none of them.
-@ rehome_av i st i av i src i went i from i to i tmp → i {
+@ rehome_av i av i src i went i from i to i tmp → i {
     : i nf ( wv_len from )
     : ~ i loans ( av_loans av )
     : ~ i held ( av_held av )
     : ~ b hit F
-    : ~ i dead ( st_dead st )
     : ~ i k 0
     ~ < k nf {
         : i a ( wv_at from k )
-        : i b ( wv_at to k )
-        ? ( sq_has loans a ) { = loans ( sq_add ( sq_del loans a ) b ) = hit T = dead ( sq_del dead b ) } {}
+        ? ( sq_has loans a ) { = loans ( sq_add ( sq_del loans a ) ( wv_at to k ) ) = hit T } {}
         = k + k 1
     }
     ? != held 0 {
@@ -21219,14 +21308,13 @@ unsafe @ eng_byte s w i k → i {
             : i he ( sq_at held j )
             : ~ i nl ( he_loan he )
             = k 0
-            ~ < k nf { ? == ( wv_at from k ) nl { = nl ( wv_at to k ) = hh T = dead ( sq_del dead nl ) } {} = k + k 1 }
+            ~ < k nf { ? == ( wv_at from k ) nl { = nl ( wv_at to k ) = hh T } {} = k + k 1 }
             ( wv_push tmp ( he_make ( he_path he ) nl ) )
             = j + j 1
         }
         ? hh { = held ( sq_set_of_wv tmp ) = hit T } {}
     } {}
     ? ! hit { ^ 0 } {}
-    ( wv_put st ST_DEAD dead )
     // (the places it names in the binding are where it went)
     : i al ( av_alias av )
     : ~ i alias al
@@ -21259,17 +21347,14 @@ unsafe @ eng_byte s w i k → i {
         : i l ( sq_at live k )
         ? & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) src ! ( sq_has pre l ) {
             ( wv_push from l )
-            ( el_key3 TG_RH l dest )
-            : i nl ( __el_keyed ( pl_make dest ( pl_path ( el_place l ) ) ) ( el_kind l ) )
-            ( el_add_deep nl ( el_deep l ) )
-            ( wv_push to nl )
+            ( wv_push to ( el_went TG_RH l ( pl_make dest 0 ) ( pl_path ( el_place l ) ) ) )
         } {}
         = k + k 1
     }
     : i nf ( wv_len from )
     ? == nf 0 { ( wv_drop from ) ( wv_drop to ) ^ } {}
+    ( loans_arrive st from to pre 0 )
     : i tmp ( wv_new )
-    : ~ i dead ( st_dead st )
     : ~ i v ( st_nextv st 0 )
     ~ < v ( st_nv st ) {
         : i av ( st_nav st v )
@@ -21311,9 +21396,6 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = v ( st_nextv st + v 1 )
     }
-    = k 0
-    ~ < k nf { = dead ( sq_del dead ( wv_at to k ) ) = k + k 1 }
-    ( wv_put st ST_DEAD dead )
     ( wv_drop tmp ) ( wv_drop from ) ( wv_drop to )
 }
 
@@ -21437,20 +21519,21 @@ unsafe @ eng_byte s w i k → i {
                     ? & ( el_is_loan l ) == ( pl_var ( el_place l ) ) b { = bown ( sq_add bown l ) } {}
                     = j + j 1
                 }
+                : i bfrom ( wv_new )
+                : i bto ( wv_new )
                 = j 0
                 ~ < j ( sq_len held0 ) {
                     : i l ( he_loan ( sq_at held0 j ) )
                     ? & & & ( el_is_loan l ) ! ( sq_has gone l ) == ( pl_var ( el_place l ) ) b == 0 ( im_get moved l 0 ) {
-                        ( el_key4 TG_RR l vid ( ep_child 0 fname ) )
-                        : i nfull ( pl_make vid ( ep_cat ( ep_child 0 fname ) ( pl_path ( el_place l ) ) ) )
-                        : i nl ( __el_keyed ( pl_make vid ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
-                        ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+                        : i nl ( el_went TG_RR l ( pl_make vid ( ep_child 0 fname ) ) ( pl_path ( el_place l ) ) )
                         ( im_put moved l + nl 1 )
-                        ( pself_carry st l nl )
+                        ( wv_push bfrom l ) ( wv_push bto nl )
                     } {}
                     = j + j 1
                 }
                 : i bpre ( st_dead st )
+                ( loans_arrive st bfrom bto bpre 0 )
+                ( wv_drop bfrom ) ( wv_drop bto )
                 ( eng_effect st want EF_REPLACE line 0 )
                 = g_mo_vid b = g_mo_pre bpre = g_mo_own bown
                 ( st_put st b ( av_make OW_M 0 0 0 F ) )
@@ -21502,31 +21585,25 @@ unsafe @ eng_byte s w i k → i {
     // view of the moved value does: the binding it was read from is gone,
     // and so is what the value it went to may do to its parts. Only the
     // value that goes on holds its own parts - AGORA-869)
+    // (alive from the move on, whatever an earlier round of a loop did to
+    // the ones it made here: loans_arrive)
     : ~ i nown 0
-    : ~ i pdead 0
     : ~ i nheld held
     ? != own 0 {
-        : i tmp ( wv_new )
+        : i from ( wv_new )
+        : i to ( wv_new )
         = k 0
-        ~ < k ( sq_len held ) {
-            : i he ( sq_at held k )
-            : i l ( he_loan he )
-            ? ( sq_has own l ) {
-                ( el_key3 TG_MO l vid )
-                : i nl ( __el_keyed ( el_place l ) ( el_kind l ) )
-                ( el_add_deep nl ( el_deep l ) )
-                = nown ( sq_add nown nl )
-                // (a `sink` parameter's stand-in that ended before the
-                // move is ended in the value that goes on, too)
-                ? & ( el_pself l ) ( sq_has dead0 l ) { = pdead ( sq_add pdead nl ) } {}
-                ( wv_push tmp ( he_make ( he_path he ) nl ) )
-            } { ( wv_push tmp he ) }
+        ~ < k ( sq_len own ) {
+            : i l ( sq_at own k )
+            : i nl ( el_went TG_MO l ( pl_make vid 0 ) ( pl_path ( el_place l ) ) )
+            ( wv_push from l ) ( wv_push to nl )
+            = nown ( sq_add nown nl )
             = k + k 1
         }
-        = nheld ( sq_set_of_wv tmp )
-        ( wv_drop tmp )
+        ( loans_arrive st from to dead0 0 )
+        = nheld ( held_went held from to )
+        ( wv_drop from ) ( wv_drop to )
     } {}
-    ( wv_put st ST_DEAD ( sq_union ( sq_minus ( st_dead st ) nown ) pdead ) )
     = g_mo_vid vid = g_mo_pre dead0 = g_mo_own own
     ( st_put st vid ( av_make OW_M 0 0 0 F ) )
     ? != own 0 { = g_fc_moved_vid vid = g_fc_moved_own nown } { = g_fc_moved_vid -1 }
@@ -22351,29 +22428,24 @@ unsafe @ eng_byte s w i k → i {
     : i pv ( pl_var part )
     : i pp ( pl_path part )
     : i np ( ep_len pp )
-    : i tmp ( wv_new )
+    : i from ( wv_new )
+    : i to ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len held ) {
-        : i he ( sq_at held k )
-        : i l ( he_loan he )
-        : ~ b done F
+        : i l ( he_loan ( sq_at held k ) )
         ? & & & ( el_is_loan l ) ! ( el_pself l ) == ( pl_var ( el_place l ) ) pv ! ( sq_has ( st_dead st ) l ) {
             : i q ( el_place l )
             ? & ( ep_prefix pp ( pl_path q ) ) | != ( el_kind l ) LK_VIEW ( pl_into_heap q ) {
-                ( el_key4 TG_RR l dest fp )
-                : i nfull ( pl_make dest ( ep_cat fp ( ep_drop ( pl_path q ) np ) ) )
-                : i nl ( __el_keyed ( pl_make dest ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
-                ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+                : i nl ( el_went TG_RR l ( pl_make dest fp ) ( ep_drop ( pl_path q ) np ) )
+                ( went_add from to l nl )
                 ( rr_mark nl )
-                ( wv_push tmp ( he_make ( he_path he ) nl ) )
-                = done T
             } {}
         } {}
-        ? ! done { ( wv_push tmp he ) } {}
         = k + k 1
     }
-    : i out ( sq_set_of_wv tmp )
-    ( wv_drop tmp )
+    ( loans_arrive st from to 0 0 )
+    : i out ( held_went held from to )
+    ( wv_drop from ) ( wv_drop to )
     ^ out
 }
 
@@ -22408,32 +22480,27 @@ unsafe @ eng_byte s w i k → i {
     : i pp ( pl_path part )
     : i np ( ep_len pp )
     : i rt ( fv_ty pv )
-    : i tmp ( wv_new )
+    : i from ( wv_new )
+    : i to ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len held ) {
-        : i he ( sq_at held k )
-        : i l ( he_loan he )
-        : ~ b done F
+        : i l ( he_loan ( sq_at held k ) )
         ? & & & ( el_is_loan l ) ! ( el_pself l ) == ( pl_var ( el_place l ) ) pv ! ( sq_has ( st_dead st ) l ) {
             : i q ( el_place l )
             // (a view into the heap of a shared handle the place is - cut
             // there, at PATH_MAX - is one into its payload too)
             : i qp ( pl_path q )
             ? & ( ep_prefix pp qp ) | ( ep_shared_star rt qp np ) & == ( el_kind l ) LK_VIEW ( ty_shared_handle ( eng_ty_at rt qp ) ) {
-                ( el_key4 TG_RR l dest fp )
-                : i nfull ( pl_make dest ( ep_cat fp ( ep_drop qp np ) ) )
-                : i nl ( __el_keyed ( pl_make dest ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
-                ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
+                : i nl ( el_went TG_RR l ( pl_make dest fp ) ( ep_drop qp np ) )
+                ( went_add from to l nl )
                 ( rr_mark nl )
-                ( wv_push tmp ( he_make ( he_path he ) nl ) )
-                = done T
             } {}
         } {}
-        ? ! done { ( wv_push tmp he ) } {}
         = k + k 1
     }
-    : i out ( sq_set_of_wv tmp )
-    ( wv_drop tmp )
+    ( loans_arrive st from to 0 0 )
+    : i out ( held_went held from to )
+    ( wv_drop from ) ( wv_drop to )
     ^ out
 }
 
@@ -24964,9 +25031,9 @@ unsafe @ eng_byte s w i k → i {
     : i mo g_call_mo
     ? == mo 0 { ^ av } {}
     : i at g_call_mo_at
-    : ~ i held ( av_held av )
-    : ~ i loans ( av_loans av )
-    : ~ i dd ( st_dead st )
+    : ~ i cur av
+    : i from ( wv_new )
+    : i to ( wv_new )
     : ~ i e 0
     ~ < e ( sq_len mo ) {
         : i t ( sq_at mo e )
@@ -24983,94 +25050,63 @@ unsafe @ eng_byte s w i k → i {
             ? == ( tp_at ta 3 0 ) ck { = np + np 1 = p ( tp_at ta 3 1 ) = kall ( tp_at ta 3 2 ) } {}
             = a + a 1
         }
-        ? & == np 1 >= dest 0 {
-            : i moved ( im_new )
+        : b goes & == np 1 >= dest 0
+        : i went ( pl_make dest p )
+        ( wv_trunc from 0 ) ( wv_trunc to 0 )
+        ? goes {
             = a 0
             ~ < a ( sq_len own ) {
                 : i l ( sq_at own a )
-                ( el_key4 TG_RR l dest p )
-                : i nfull ( pl_make dest ( ep_cat p ( pl_path ( el_place l ) ) ) )
-                : i nl ( __el_keyed ( pl_make dest ( ep_take ( pl_path nfull ) PATH_MAX ) ) ( el_kind l ) )
-                ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails nfull PATH_MAX ET_NONE ) ) )
-                ( im_put moved l + nl 1 )
-                // (a stand-in that ended is ended there too)
-                = dd ? & ( el_pself l ) ( sq_has dd l ) ( sq_add dd nl ) ( sq_del dd nl )
+                ( wv_push from l ) ( wv_push to ( el_went TG_RR l went ( pl_path ( el_place l ) ) ) )
                 = a + a 1
             }
-            // (…and what else held them - a view copied out of the value
-            // and stored elsewhere by the callee - holds them ended: only the
-            // value that went on holds its own parts, as at a move)
-            : i et1 g_ek_top
-            = g_ek_top ( pl_make ov 0 )
-            = a 0
-            ~ < a ( sq_len own ) {
-                : i l ( sq_at own a )
-                ? ! ( sq_has dd l ) {
-                    = dd ( sq_add dd l )
-                    ( el_end_note l line EF_REPLACE ( pl_make ov 0 ) 0 )
-                } {}
-                = a + a 1
-            }
-            = g_ek_top et1
-            : i tmp ( wv_new )
-            = a 0
-            ~ < a ( sq_len held ) {
-                : i he ( sq_at held a )
-                : i nl ( im_get moved ( he_loan he ) 0 )
-                ( wv_push tmp ? != nl 0 ( he_make ( he_path he ) - nl 1 ) he )
-                = a + a 1
-            }
-            = held ( sq_set_of_wv tmp )
-            ( wv_trunc tmp 0 )
-            = a 0
-            ~ < a ( sq_len loans ) {
-                : i l ( sq_at loans a )
-                : i nl ( im_get moved l 0 )
-                ( wv_push tmp ? != nl 0 - nl 1 l )
-                = a + a 1
-            }
-            = loans ( sq_set_of_wv tmp )
+            = cur ( loans_arrive st from to ( st_dead st ) cur )
+        } {}
+        // (…and what else held them - a view copied out of the value and
+        // stored elsewhere by the callee - holds them ended: only the value
+        // that went on holds its own parts, as at a move)
+        : i et g_ek_top
+        = g_ek_top ( pl_make ov 0 )
+        : ~ i dd ( st_dead st )
+        = a 0
+        ~ < a ( sq_len own ) {
+            : i l ( sq_at own a )
+            ? ! ( sq_has dd l ) {
+                = dd ( sq_add dd l )
+                ( el_end_note l line EF_REPLACE ( pl_make ov 0 ) 0 )
+            } {}
+            = a + a 1
+        }
+        = g_ek_top et
+        ( wv_put st ST_DEAD dd )
+        ? goes {
+            = cur ( av_make ( av_own cur ) ( loans_went ( av_loans cur ) from to ) ( av_alias cur ) ( held_went ( av_held cur ) from to ) ( av_call cur ) )
             // (…and the views other values held of it that were views when
             // it moved go on as views of that part of the result: re-homed
             // there, as at a move into a binding, rehome_views)
-            ( wv_put st ST_DEAD dd )
-            : i from ( wv_new )
-            : i to ( wv_new )
-            ? kall { ( rehome_plan ov ( pl_make dest p ) skip own from to ) } {}
+            ( wv_trunc from 0 ) ( wv_trunc to 0 )
+            ? kall { ( rehome_plan ov went skip own from to ) } {}
             ? != ( wv_len from ) 0 {
+                = cur ( loans_arrive st from to 0 cur )
+                : i tmp ( wv_new )
                 : ~ i v ( st_nextv st 0 )
                 ~ < v ( st_nv st ) {
                     : i sv ( st_nav st v )
                     ? != sv 0 {
-                        : i nav ( rehome_av st sv ov ( pl_make dest p ) from to tmp )
+                        : i nav ( rehome_av sv ov went from to tmp )
                         ? != nav 0 { ( st_put st v nav ) } {}
                     } {}
                     = v ( st_nextv st + v 1 )
                 }
-                : i oav ( rehome_av st ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) ) ov ( pl_make dest p ) from to tmp )
-                ? != oav 0 { = loans ( av_loans oav ) = held ( av_held oav ) } {}
-                = dd ( st_dead st )
+                : i nav ( rehome_av cur ov went from to tmp )
+                ? != nav 0 { = cur ( av_make ( av_own cur ) ( av_loans nav ) ( av_alias cur ) ( av_held nav ) ( av_call cur ) ) } {}
+                ( wv_drop tmp )
             } {}
-            ( wv_drop from ) ( wv_drop to )
-            ( wv_drop tmp ) ( wv_drop moved )
-        } {
-            : i et0 g_ek_top
-            = g_ek_top ( pl_make ov 0 )
-            = a 0
-            ~ < a ( sq_len own ) {
-                : i l ( sq_at own a )
-                ? ! ( sq_has dd l ) {
-                    = dd ( sq_add dd l )
-                    ( el_end_note l line EF_REPLACE ( pl_make ov 0 ) 0 )
-                } {}
-                = a + a 1
-            }
-            = g_ek_top et0
-        }
+        } {}
         = e + e 1
     }
-    ( wv_put st ST_DEAD dd )
-    ^ ( av_make ( av_own av ) loans ( av_alias av ) held ( av_call av ) )
+    ( wv_drop from ) ( wv_drop to )
+    ^ cur
 }
 
 // A core library function that takes one element of a container whole into
@@ -25151,39 +25187,46 @@ unsafe @ eng_byte s w i k → i {
     : i from ( wv_new )
     : i to1 ( wv_new )
     : i to2 ( wv_new )
-    : ~ i dead ( st_dead st )
     : ~ i cv -1
     : ~ i e 0
     ~ < e ( sq_len tkv ) {
         : i t ( sq_at tkv e )
         : i l ( tp_at t 4 0 )
         = cv ( tp_at t 4 3 )
-        ? ( sq_has dead l ) {
-            ( el_key3 TG_PO l 1 )
-            : i l1 ( __el_keyed ( el_place l ) ( el_kind l ) )
-            ( el_add_deep l1 ( el_deep l ) )
-            ( el_key3 TG_PO l 2 )
-            : i full ( pl_make dest ( ep_cat ( tp_at t 4 1 ) ( tp_at t 4 2 ) ) )
-            : i l2 ( __el_keyed ( pl_make dest ( ep_take ( pl_path full ) PATH_MAX ) ) ( el_kind l ) )
-            ( el_add_deep l2 ( sq_union ( el_deep l ) ( cut_tails full PATH_MAX ET_NONE ) ) )
-            = dead ( sq_del ( sq_del dead l1 ) l2 )
-            ( wv_push from l ) ( wv_push to1 l1 ) ( wv_push to2 l2 )
+        ? ( sq_has ( st_dead st ) l ) {
+            ( wv_push from l )
+            ( wv_push to1 ( el_went TG_PO l ( pl_make ( pl_var ( el_place l ) ) 0 ) ( pl_path ( el_place l ) ) ) )
+            ( wv_push to2 ( el_went TG_PO l ( pl_make dest ( tp_at t 4 1 ) ) ( tp_at t 4 2 ) ) )
         } {}
         = e + e 1
     }
     : i nf ( wv_len from )
     ? > nf 0 {
-        ( wv_put st ST_DEAD dead )
+        : i ended ( sq_set_of_wv from )
+        ( __tkv_arrive st to1 ended avs )
+        ( __tkv_arrive st to2 ended avs )
         : i tmp ( wv_new )
+        : i vs ( wv_new )
         : ~ i v ( st_nextv st 0 )
         ~ < v ( st_nv st ) {
             : i av ( st_nav st v )
             ? & != av 0 ! & ( fv_mut v ) ( eng_names_var av cv ) {
                 : i nav ( __tkv_swap av from to1 to2 tmp )
-                ? != nav av { ( st_put st v nav ) } {}
+                ? != nav av { ( wv_push vs v ) ( wv_push vs nav ) } {}
             } {}
             = v ( st_nextv st + v 1 )
         }
+        // (a view an earlier take left as one of the container's elements
+        // is itself again after this one: live, but in the cursors, which
+        // hold it ended)
+        = e 0
+        ~ < e nf {
+            : i l1 ( wv_at to1 e )
+            ? ( sq_has ( st_dead st ) l1 ) { ( wv_put st ST_DEAD ( eng_loan_revive st ( st_dead st ) l1 ) ) } {}
+            = e + e 1
+        }
+        = e 0
+        ~ < e ( wv_len vs ) { ( st_put st ( wv_at vs e ) ( wv_at vs + e 1 ) ) = e + e 2 }
         // (…and the arguments' values as the call read them: what the
         // result holds of an element is read from there - a value that
         // views its own fields, popped whole, AGORA-869)
@@ -25193,9 +25236,28 @@ unsafe @ eng_byte s w i k → i {
             ? != av 0 { ( wv_put avs v ( __tkv_swap av from to1 to2 tmp ) ) } {}
             = v + v 1
         }
-        ( wv_drop tmp )
+        ( wv_drop tmp ) ( wv_drop vs )
     } {}
     ( wv_drop from ) ( wv_drop to1 ) ( wv_drop to2 )
+}
+
+// The loans `to` of a take, but for those among `ended`, the views it
+// ended, are live (loans_arrive), in `st` and in the values `avs`.
+@ __tkv_arrive i st i to i ended i avs → v {
+    : ~ i e 0
+    ~ < e ( wv_len to ) {
+        : i nl ( wv_at to e )
+        ? & ( sq_has ( st_dead st ) nl ) ! ( sq_has ended nl ) {
+            ( wv_put st ST_DEAD ( eng_loan_revive st ( st_dead st ) nl ) )
+            : ~ i v 0
+            ~ < v ( wv_len avs ) {
+                : i av ( wv_at avs v )
+                ? != av 0 { ( wv_put avs v ( av_swap av nl ( el_stale nl ) ) ) } {}
+                = v + v 1
+            }
+        } {}
+        = e + e 1
+    }
 }
 
 // `av` with each loan in `from` (as a loan it is, or held) replaced by
@@ -26549,6 +26611,10 @@ unsafe @ eng_byte s w i k → i {
                                 : i ty ? isv ( eng_ty_of op ) ET_NONE
                                 : b own_ty & & != ty ET_NONE ( et_owning ty ) ! ( et_is_view ty )
                                 : i al ( av_alias src )
+                                // (what the value holds of itself goes where
+                                // it is stored, eng_held_of_own)
+                                : i pre ( st_dead st )
+                                : i home ( eng_store_target st ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) dpath ) ) )
                                 : ~ b did F
                                 ? & & & & & own_ty ! ( av_call src ) whole ( fv_mut sv ) == ( fv_kind sv ) VK_LOCAL != al 0 {
                                     : ~ b all T
@@ -26563,10 +26629,11 @@ unsafe @ eng_byte s w i k → i {
                                         // value it copies the handle of: the binding
                                         // is moved through it, and the cursor reads
                                         // the value where it went
-                                        = add ( held_root ( av_held src ) dpath )
+                                        : i own ( eng_held_of_own st src home pre )
+                                        = add ( held_root own dpath )
                                         : i went ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) dpath ) )
                                         ( el_key4 TG_CM2 site j sk )
-                                        ( st_put st sv ( av_make OW_L ( sq_add 0 ( eng_loan st went LK_HANDLE ) ) ( sq_add 0 went ) ( av_held src ) F ) )
+                                        ( st_put st sv ( av_make OW_L ( sq_add 0 ( eng_loan st went LK_HANDLE ) ) ( sq_add 0 went ) own F ) )
                                         = did T
                                     } {}
                                 } {}
@@ -26586,7 +26653,7 @@ unsafe @ eng_byte s w i k → i {
                                         // kept by value is taken out of it: the
                                         // function owns the parameter from here, and
                                         // the caller's argument moves into the call
-                                        = add ( held_root ( av_held src ) dpath )
+                                        = add ( held_root ( eng_held_of_own st src home pre ) dpath )
                                         = did T
                                     } {}
                                 } {}
@@ -26603,7 +26670,7 @@ unsafe @ eng_byte s w i k → i {
                                     ? & all ( take_payload st src line T ) {
                                         // a second name of an owner kept by value:
                                         // the owner is taken over through it
-                                        = add ( held_root ( av_held src ) dpath )
+                                        = add ( held_root ( eng_held_of_own st src home pre ) dpath )
                                         = did T
                                     } {}
                                 } {}
@@ -29073,7 +29140,7 @@ unsafe @ eng_byte s w i k → i {
         // (…not of one with a destructor of its own: it runs on the whole
         // value, payloads and all - a payload is a lend of it)
         ? & & & whole == ( fv_kind ( pl_var op ) ) VK_TEMP == ( av_own av ) OW_O ! ( eng_own_dtor ( fv_ty ( pl_var op ) ) ) {
-            : i sub2 ? >= dest 0 ( rebase_self sub ( pl_var op ) tag dest ) sub
+            : i sub2 ? >= dest 0 ( rebase_self st sub ( pl_var op ) tag dest ) sub
             // (…of a call's temporary that is its own on some calls and a lend
             // on the others: the payload is that lend on those calls, agora
             // #679 - a second name of the payload of what the call lent, so
@@ -29747,7 +29814,8 @@ unsafe @ eng_byte s w i k → i {
             // (the option is moved on that path, read after it is a
             // possibly-moved value)
             : i pav ( st_av st psrc )
-            ? ( take_payload st pav ln T ) { ( st_put st psrc ( av_make OW_O 0 0 ( eng_held_of_own pav psrc ) F ) ) } {}
+            : i pre ( st_dead st )
+            ? ( take_payload st pav ln T ) { ( st_put st psrc ( av_make OW_O 0 0 ( eng_held_of_own st pav ( pl_make psrc 0 ) pre ) F ) ) } {}
         } {}
         ? & & & & != kind VK_TEMP >= psrc 0 == ( fv_kind psrc ) VK_LOCAL ! ( fv_mut psrc ) & & != vty ET_NONE ! ( et_is_view vty ) & != ( et_kind vty ) EK_CLOSURE ( et_owning vty ) {
             : i fav ( st_av st psrc )
@@ -29756,6 +29824,7 @@ unsafe @ eng_byte s w i k → i {
                 // option a local owns, given to an owner: the field goes over
                 // with its option, as the walk moves it
                 : i fal ( av_alias fav )
+                : i pre ( st_dead st )
                 : ~ b took T
                 : ~ i fa 0
                 ~ & took < fa ( sq_len fal ) {
@@ -29763,7 +29832,7 @@ unsafe @ eng_byte s w i k → i {
                     = took ? ( fx_has fv FX_PAYLOAD ) ( take_payload st ( st_av st fv ) ln T ) ( take_payload st ( st_av st psrc ) ln T )
                     = fa + fa 1
                 }
-                ? took { ( st_put st psrc ( av_make OW_O 0 0 ( eng_held_of_own ( st_av st psrc ) psrc ) F ) ) } {}
+                ? took { ( st_put st psrc ( av_make OW_O 0 0 ( eng_held_of_own st ( st_av st psrc ) ( pl_make psrc 0 ) pre ) F ) ) } {}
             } {}
         } {}
         ? & & & == kind VK_TEMP ( fx_has vid FX_BLOCK_TEMP ) >= psrc 0 == ( fv_kind psrc ) VK_TEMP {
@@ -30092,7 +30161,8 @@ unsafe @ eng_byte s w i k → i {
         // (as into a literal handed back)
         : i sav ( st_av st src )
         ? | ! ( et_copyable fty ) ( eng_holds_its_source sav ) {
-            ? ( take_payload st sav ln T ) { ( st_put st src ( av_make OW_O 0 0 ( eng_held_of_own sav src ) F ) ) } {}
+            : i pre ( st_dead st )
+            ? ( take_payload st sav ln T ) { ( st_put st src ( av_make OW_O 0 0 ( eng_held_of_own st sav ( pl_make src 0 ) pre ) F ) ) } {}
         } {}
     } {}
     : i was ? >= src 0 ( st_own st src ) OW_NONE
@@ -32347,38 +32417,53 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
-// What the payload `av`, taken out of its option into `vid`, holds: its
-// views of the payload itself are views of `vid`'s parts from here on (they
-// move with it, eng_reroot).
-@ eng_held_of_own i av i vid → i {
+// What the value `av`, taken through a name of it - a payload out of its
+// option, a binding through a cursor - and put at `went`, holds: its views
+// of itself are views of the part of `went` from here on (they move with
+// it, eng_reroot). One that had ended by `pre`, before the value was taken,
+// stays ended.
+@ eng_held_of_own i st i av i went i pre → i {
     : i held ( av_held av )
     : i al ( av_alias av )
-    : i tmp ( wv_new )
+    : i from ( wv_new )
+    : i to ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len held ) {
-        : i he ( sq_at held k )
-        : i l ( he_loan he )
-        : ~ i hit -1
-        ? & ( el_is_loan l ) ! ( el_pself l ) {
+        : i l ( he_loan ( sq_at held k ) )
+        ? & & ( el_is_loan l ) ! ( el_pself l ) ! ( sq_has pre l ) {
             : i q ( el_place l )
+            : ~ i hit -1
             : ~ i a 0
             ~ & < hit 0 < a ( sq_len al ) {
                 : i pa ( sq_at al a )
                 ? & == ( pl_var q ) ( pl_var pa ) ( ep_prefix ( pl_path pa ) ( pl_path q ) ) { = hit ( ep_drop ( pl_path q ) ( ep_len ( pl_path pa ) ) ) } {}
                 = a + a 1
             }
+            ? >= hit 0 {
+                : i nl ( el_went TG_RB l went hit )
+                ( went_add from to l nl )
+                ( rr_mark nl )
+            } {}
         } {}
-        ? < hit 0 { ( wv_push tmp he ) } {
-            ( el_key3 TG_RB l vid )
-            : i nl ( __el_keyed ( pl_make vid ( ep_take hit PATH_MAX ) ) ( el_kind l ) )
-            ( el_add_deep nl ( sq_union ( el_deep l ) ( cut_tails ( pl_make vid hit ) PATH_MAX ET_NONE ) ) )
-            ( wv_push tmp ( he_make ( he_path he ) nl ) )
-        }
         = k + k 1
     }
-    : i out ( sq_set_of_wv tmp )
-    ( wv_drop tmp )
+    ( loans_arrive st from to 0 0 )
+    : i out ( held_went held from to )
+    ( wv_drop from ) ( wv_drop to )
     ^ out
+}
+
+// The place a value stored into `target` lands in: that of a `: ~` cursor's
+// own target where it is one (a lend of a single place). What is held there
+// ends when that place changes, not only the cursor (agora #840).
+@ eng_store_target i st i target → i {
+    : i av ( st_av st ( pl_var target ) )
+    ? | == av 0 != ( av_own av ) OW_L { ^ target } {}
+    : i al ( av_alias av )
+    ? != ( sq_len al ) 1 { ^ target } {}
+    : i a ( sq_at al 0 )
+    ? ( ep_has_star ( pl_path a ) ) { ^ target } {}
+    ^ ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) ( pl_path target ) ) )
 }
 
 // Is `av` - not a call's lend - the payload of an option or a result that

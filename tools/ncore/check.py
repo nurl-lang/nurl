@@ -313,6 +313,19 @@ def hsub(held, path):
     return frozenset(out)
 
 
+# The keys of the loans made of another one, their second word: one that
+# follows a moved value (FnCheck.went) or stands in for the other.
+OF_LOAN = ("rr", "rh", "rb", "mo", "po", "stale", "jt", "ixshift", "ixrely")
+
+
+def swap_av(av, sub):
+    """`av` with each loan of `sub` it is or holds as `sub` has it."""
+    if not (av.loans & sub.keys() or hloans(av.held) & sub.keys()):
+        return av
+    return AV(av.own, {sub.get(l, l) for l in av.loans}, av.alias,
+              {(p, sub.get(l, l)) for p, l in av.held}, call=av.call)
+
+
 def hroot(held, path):
     return frozenset(((path + hp)[:HELD_MAX], l) for hp, l in held)
 
@@ -439,11 +452,24 @@ class State:
                 tuple(sorted(((k, v.key()) for k, v in self.vals.items()), key=repr)))
 
 
-def join(a, b, fc=None):
+def held_new(a, b):
+    """Of `b`, what a round of a loop holds, all that is new to its head's
+    `a`: not a loan the head holds at a place above, which is to hold it at
+    every place below (widen_held). Given those back, a head that had
+    widened them would go to and fro between the two and never settle
+    (nurlc's held_new, AGORA-1548)."""
+    at = {}
+    for hp, l in a:
+        at.setdefault(l, []).append(hp)
+    return frozenset((hp, l) for hp, l in b if (hp, l) in a or not any(prefix(p, hp) for p in at.get(l, ())))
+
+
+def join(a, b, fc=None, head=False):
     """`fc` (the function's checker): a loan ended on one path only stays
     ended, but a value that differs between the paths holds, from the path
     where the loan is alive, its twin (FnCheck.jt_av; nurlc's
-    st_join_into, AGORA-869)."""
+    st_join_into, AGORA-869). `head`: `a` is what holds at a loop's head, `b`
+    what a round of it leaves (held_new)."""
     if a.bottom:
         return b.copy()
     if b.bottom:
@@ -464,8 +490,8 @@ def join(a, b, fc=None):
         if x is None or y is None:
             vals[k] = x or y
             continue
-        vals[k] = AV(join_own(x.own, y.own), x.loans | y.loans, x.alias | y.alias, x.held | y.held,
-                     x.call or y.call)
+        vals[k] = AV(join_own(x.own, y.own), x.loans | y.loans, x.alias | y.alias,
+                     x.held | (held_new(x.held, y.held) if head else y.held), x.call or y.call)
     # a block armed on one path may run: it is checked as if it does
     defers = a.defers + tuple(d for d in b.defers if d not in a.defers)
     return State(vals, a.dead | b.dead, defers=defers, gone=a.gone | b.gone, pb=a.pb | b.pb, pbd=a.pbd & b.pbd,
@@ -587,6 +613,7 @@ class FnCheck:
         # (the binding the last move moved, until an effect on it, and the
         # loans that had ended before that move: rehome_views)
         self.mo_pre = None
+        self.take_pre = None
         self.moved_from = None   # the last value moved that holds views of its own parts     # the loans of the loops being walked: their containers' buffers     # a temporary -> its value is what a call made and handed over
         self.s_invokes = set()
         self.rc_depth = 0
@@ -893,11 +920,8 @@ class FnCheck:
         holds the old one holds a dead stand-in instead, ended where `lid`
         did. A holder never takes an ended loan as a live one."""
         stale = ("stale", lid)
-        sw = lambda l: stale if l == lid else l
         for vid, av in list(st.vals.items()):
-            if lid in av.loans or lid in hloans(av.held):
-                st.vals[vid] = AV(av.own, {sw(l) for l in av.loans}, av.alias,
-                                  {(p, sw(l)) for p, l in av.held}, call=av.call)
+            st.vals[vid] = swap_av(av, {lid: stale})
         st.dead = (st.dead - {lid}) | {stale}
         self.loans[stale] = self.loans[lid]
         self.add_deep(stale, self.deep.get(lid, frozenset()))
@@ -905,6 +929,58 @@ class FnCheck:
             self.loan_ix[stale] = self.loan_ix[lid]
         # (with no record, the stand-in's earlier one is cleared)
         self.end_set(stale, self.ended.get(lid))
+
+    # -- the loans of a value that moves
+    # A move moves a value's handles and none of the blocks they own: what
+    # the value holds of its own parts, and what others hold of a part whose
+    # block goes along, is from the move on a loan of the same block, where
+    # the value went. Such a loan is made under what the loan it follows was
+    # first made as (origin) and where the value went, never under that loan
+    # itself: a value given its own old value round after round of a loop
+    # would hold a new loan each round, and the head would never settle
+    # (AGORA-1568; nurlc's el_origin, el_went, loans_arrive).
+    @staticmethod
+    def origin(l):
+        while isinstance(l, tuple) and l and l[0] in OF_LOAN:
+            l = l[1]
+        return l
+
+    def went(self, tag, l, at, rest):
+        """Loan `l`, of the part `rest` of a value that moved, where the value
+        is now: the part `rest` of `at`. `tag`: what kind of move made it. A
+        place cut here keeps what the cut leaves out, as `loan` does."""
+        kind = self.loans[l][1]
+        at = (at[0], tuple(at[1]))
+        full = (at[0], at[1] + tuple(rest))
+        place = (full[0], full[1][:PATH_MAX])
+        dt = self.deep.get(l) or frozenset()
+        if len(full[1]) > PATH_MAX:
+            anch = [d[2] for d in dt if d[0] is None]
+            end = anch[-1] if anch else self.ty_of_place(full)
+            dt = dt | self.cut_tails(full, PATH_MAX, end)
+            if not anch:
+                dt = dt | {(None, (), end)}
+        nl = (tag, self.origin(l), at, place, kind)
+        self.loans[nl] = (place, kind)
+        self.add_deep(nl, dt)
+        return nl
+
+    def arrive(self, st, sub, pre=frozenset(), avs=()):
+        """The loans of `sub` (old -> new, `went`) are live where the value
+        went. One an earlier round of a loop made, and ended, is made live
+        again as `loan` makes one (revive), and the values `avs`, on their
+        way to a binding, hold its stand-in where they held it, too. A
+        `sink` parameter's stand-in that had ended by `pre` is ended there
+        too."""
+        avs = list(avs)
+        gone = {nl for l, nl in sub.items() if l in PSELF and l in pre}
+        for l, nl in sub.items():
+            if not (l in PSELF and l in pre) and nl in st.dead:
+                self.revive(st, nl)
+                avs = [swap_av(av, {nl: ("stale", nl)}) for av in avs]
+        if gone:
+            st.dead = frozenset(st.dead) | gone
+        return avs
 
     def end_set(self, l, rec):
         """Loan `l` ended where and why `rec` says (None: no record), the
@@ -1062,19 +1138,11 @@ class FnCheck:
         `fp` of `dest`: its live loans of the part's own heap blocks are
         loans of the same blocks where it went (nurlc's reroot_part)."""
         np = len(part[2])
-        out = set()
-        for hp, l in held:
-            if self.part_own_loan(st, l, part):
-                (v, p), kind = self.loans[l]
-                full = tuple(fp) + tuple(p)[np:]
-                nl = ("rr", l, dest, tuple(fp))
-                self.loans[nl] = ((dest, full[:PATH_MAX]), kind)
-                self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((dest, full), PATH_MAX, None))
-                self.rr_now.add(nl)
-                out.add((hp, nl))
-            else:
-                out.add((hp, l))
-        return out
+        sub = {l: self.went("rr", l, (dest, fp), self.loans[l][0][1][np:])
+               for l in hloans(held) if self.part_own_loan(st, l, part)}
+        self.rr_now |= set(sub.values())
+        self.arrive(st, sub)
+        return {(hp, sub.get(l, l)) for hp, l in held}
 
     def shared_star(self, ty, path, frm):
         """Does `path`, past its first `frm` elements, enter the payload of a
@@ -1104,23 +1172,18 @@ class FnCheck:
         pv, pp = part[1], tuple(part[2])
         rt = self.fn.vars[pv].ty
         shared = getattr(self.prog, "shared", None) or ()
-        out = set()
-        for hp, l in held:
+        sub = {}
+        for l in hloans(held):
             if l in self.loans and l not in PSELF and l not in st.dead:
                 (v, p), kind = self.loans[l]
                 p = tuple(p)
                 if v == pv and p[:np] == pp:
                     qt = self.ty_at(rt, p) if rt is not None else None
                     if self.shared_star(rt, p, np) or (kind == "view" and qt is not None and qt[0] == "named" and qt[1] in shared):
-                        full = tuple(fp) + p[np:]
-                        nl = ("rr", l, dest, tuple(fp))
-                        self.loans[nl] = ((dest, full[:PATH_MAX]), kind)
-                        self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((dest, full), PATH_MAX, None))
-                        self.rr_now.add(nl)
-                        out.add((hp, nl))
-                        continue
-            out.add((hp, l))
-        return out
+                        sub[l] = self.went("rr", l, (dest, fp), p[np:])
+        self.rr_now |= set(sub.values())
+        self.arrive(st, sub)
+        return {(hp, sub.get(l, l)) for hp, l in held}
 
     def part_move_reroot(self, st, av, rv, vid):
         """`: g . o f` / `= g . o f`: a field of an owned local read into a
@@ -1195,11 +1258,8 @@ class FnCheck:
         round of a loop, and ended there - is made live again first."""
         if l2 in st.dead:
             self.revive(st, l2)
-        sw = lambda x: l2 if x == l else x
         for v, av in list(st.vals.items()):
-            if l in av.loans or l in hloans(av.held):
-                st.vals[v] = AV(av.own, {sw(x) for x in av.loans}, av.alias,
-                                {(hp, sw(x)) for hp, x in av.held}, call=av.call)
+            st.vals[v] = swap_av(av, {l: l2})
         if l in self.cap_loans:
             self.cap_loans.add(l2)
         if l in self.walking:
@@ -1727,29 +1787,25 @@ class FnCheck:
                 return a, tuple(p) + tuple(base)
         return vid, tuple(base)
 
-    def held_of_own(self, av, vid, base=()):
+    def held_of_own(self, st, av, vid, base=()):
         """What the payload `av`, taken out of its option into `vid` (at
         `base` inside it), holds: its views of the payload itself are views
-        of `vid`'s parts from here on (they move with it, `reroot`)."""
-        out = set()
-        for hp, l in av.held:
-            hit = None
+        of `vid`'s parts from here on (they move with it, `reroot`). One that
+        had ended before the payload was taken (take_pre) stays ended."""
+        pre = st.dead if self.take_pre is None else self.take_pre
+        sub = {}
+        for l in hloans(av.held):
             # (a `sink` parameter's stand-in stays as it is: the payload
             # taken out is a part, no whole value the caller's views go with)
-            if l in self.loans and l not in PSELF:
+            if l in self.loans and l not in PSELF and l not in pre:
                 q, qp = self.loans[l][0]
                 for a in av.alias:
                     if q == a[0] and prefix(a[1], qp):
-                        hit = qp[len(a[1]):]
+                        sub[l] = self.went("rb", l, (vid, base), qp[len(a[1]):])
                         break
-            if hit is None:
-                out.add((hp, l))
-            else:
-                nl = ("rb", l, vid, tuple(base))
-                self.loans[nl] = ((vid, (tuple(base) + hit)[:PATH_MAX]), self.loans[l][1])
-                self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((vid, tuple(base) + tuple(hit)), PATH_MAX, None))
-                out.add((hp, nl))
-        return frozenset(out)
+        self.rr_now |= set(sub.values())
+        self.arrive(st, sub)
+        return frozenset((hp, sub.get(l, l)) for hp, l in av.held)
 
     def own_payload(self, st, av):
         """Is `av` - not a call's lend - the payload of an option or a result
@@ -1953,13 +2009,6 @@ class FnCheck:
             # the rest: on those it is owned by nothing either)
             self.err(line, f"the string handed to {where} may be a fresh one, owned by nothing")
 
-    def pself_carry(self, st, l, nl):
-        """A loan `nl` made for `l` where the value that holds `l` goes: a
-        stand-in that ended is ended there too (where a real loan that
-        ended is refused at the read that moves it)."""
-        if l in PSELF and l in st.dead:
-            st.dead = st.dead | {nl}
-
     def reroot(self, st, av, dest, base=()):
         """The value just moved into `dest` (at path `base`) holds views of
         its own parts: they are views of `dest`'s parts now."""
@@ -1967,36 +2016,23 @@ class FnCheck:
         if not mf:
             return av
         src, own = mf
-        held = set()
-        for hp, l in av.held:
-            if l in own:
-                place, kind = self.loans[l]
-                nl = ("rr", l, dest, base)
-                self.loans[nl] = ((dest, base + place[1]), kind)
-                self.add_deep(nl, self.deep.get(l))
-                self.pself_carry(st, l, nl)
-                self.rr_now.add(nl)
-                held.add((hp, nl))
-            else:
-                held.add((hp, l))
-        return AV(av.own, av.loans, av.alias, held, av.call)
+        sub = {l: self.went("rr", l, (dest, base), self.loans[l][0][1]) for l in own}
+        self.rr_now |= set(sub.values())
+        av, = self.arrive(st, sub, st.dead, [av])
+        return AV(av.own, av.loans, av.alias, {(hp, sub.get(l, l)) for hp, l in av.held}, av.call)
 
-    def rebase_self(self, held, tmp, tag, dest):
+    def rebase_self(self, st, held, tmp, tag, dest):
         """The payload `tag` of the temporary `tmp`, taken out of it into
         `dest`: what it holds of itself (a tokenizer's piece table viewing
         its own buffer, `selfholds`) is held of `dest` from here on - the
-        temporary is released with its statement, the payload is not."""
-        out = set()
-        for hp, l in held:
-            if l in self.loans and l not in PSELF and self.loans[l][0][0] == tmp and self.loans[l][0][1][:1] == (tag,):
-                nl = ("rb", l, dest)
-                self.loans[nl] = ((dest, self.loans[l][0][1][1:][:PATH_MAX]), self.loans[l][1])
-                self.add_deep(nl, self.deep.get(l))
-                self.rr_now.add(nl)
-                out.add((hp, nl))
-            else:
-                out.add((hp, l))
-        return frozenset(out)
+        temporary is released with its statement, the payload is not. One
+        that had ended stays ended."""
+        sub = {l: self.went("rb", l, (dest, ()), self.loans[l][0][1][1:]) for l in hloans(held)
+               if l in self.loans and l not in PSELF and l not in st.dead
+               and self.loans[l][0][0] == tmp and self.loans[l][0][1][:1] == (tag,)}
+        self.rr_now |= set(sub.values())
+        self.arrive(st, sub)
+        return frozenset((hp, sub.get(l, l)) for hp, l in held)
 
     def lent_part(self, av):
         """A part read out of a value that holds it as a lend - a field the
@@ -2064,13 +2100,10 @@ class FnCheck:
                     gone |= {l for hp, l in src.held if l in self.loans and self.loans[l] == ((b, ()), "handle")}
                     # (what the binding holds of its own parts goes with it:
                     # held of the field it moved into, as `reroot` does)
-                    for hp, l in src.held:
-                        if l in self.loans and l not in gone and self.loans[l][0][0] == b:
-                            nl = ("rr", l, vid, (fname,))
-                            self.loans[nl] = ((vid, ((fname,) + self.loans[l][0][1])[:PATH_MAX]), self.loans[l][1])
-                            self.add_deep(nl, self.deep.get(l, frozenset()) | self.cut_tails((vid, (fname,) + tuple(self.loans[l][0][1])), PATH_MAX, None))
-                            self.pself_carry(st, l, nl)
-                            moved[l] = nl
+                    sub = {l: self.went("rr", l, (vid, (fname,)), self.loans[l][0][1]) for l in hloans(src.held)
+                           if l in self.loans and l not in gone and l not in moved and self.loans[l][0][0] == b}
+                    self.arrive(st, sub, st.dead)
+                    moved.update(sub)
                     # (its own: not what the literal's other fields view of
                     # it, a view another binding may hold too, re-homed)
                     bown = {l for hp, l in cur.held if l in self.loans and self.loans[l][0][0] == b}
@@ -2097,21 +2130,12 @@ class FnCheck:
         # another field - and those end with the move, as every view of the
         # moved value does. Only the value that goes on holds its own parts -
         # AGORA-869)
-        nown, nheld, pdead = set(), set(), set()
-        for hp, l in src.held:
-            if l in own:
-                nl = ("mo", l, vid)
-                self.loans[nl] = self.loans[l]
-                self.add_deep(nl, self.deep.get(l))
-                nown.add(nl)
-                # (a `sink` parameter's stand-in that ended before the move
-                # is ended in the value that goes on, too)
-                if l in PSELF and l in dead0:
-                    pdead.add(nl)
-                nheld.add((hp, nl))
-            else:
-                nheld.add((hp, l))
-        st.dead = (st.dead - nown) | pdead
+        # (alive from the move on, whatever an earlier round of a loop did to
+        # the ones it made here: arrive)
+        sub = {l: self.went("mo", l, (vid, ()), self.loans[l][0][1]) for l in own}
+        nown = set(sub.values())
+        self.arrive(st, sub, dead0)
+        nheld = {(hp, sub.get(l, l)) for hp, l in src.held}
         self.mo_pre = (vid, dead0, own)
         st.vals[vid] = AV("M")
         self.moved_from = (vid, nown) if own else None
@@ -2729,49 +2753,32 @@ class FnCheck:
         move, as every view of a moved owner does (A2). AGORA-869."""
         if not self.call_mo or av is None:
             return av
-        held, loans = set(av.held), set(av.loans)
         for (k, ov, own, skip) in self.call_mo:
             ps = [(p, kall) for (kk, p, kall) in self.call_mo_at if kk == k]
-            if len(ps) == 1 and dest is not None:
-                p, kall = ps[0]
-                moved = {}
-                for l in own:
-                    place, kind = self.loans[l]
-                    nl = ("rr", l, dest, p)
-                    full = (dest, p + place[1])
-                    self.loans[nl] = ((dest, full[1][:PATH_MAX]), kind)
-                    self.add_deep(nl, (self.deep.get(l) or frozenset()) | self.cut_tails(full, PATH_MAX, None))
-                    moved[l] = nl
-                    # (a stand-in that ended is ended there too)
-                    if l in PSELF and l in st.dead:
-                        st.dead = st.dead | {nl}
-                    else:
-                        st.dead = st.dead - {nl}
-                # (…and what else held them - a view copied out of the value
-                # and stored elsewhere by the callee - holds them ended: only
-                # the value that went on holds its own parts, as at a move)
-                for l in own:
-                    if l not in st.dead:
-                        st.dead = st.dead | {l}
-                        self.end_set(l, (line, "replace"))
-                held = {(hp, moved.get(l, l)) for hp, l in held}
-                loans = {moved.get(l, l) for l in loans}
+            goes = len(ps) == 1 and dest is not None
+            if goes:
+                went = (dest, tuple(ps[0][0]))
+                # (a stand-in that ended is ended there too)
+                sub = {l: self.went("rr", l, went, self.loans[l][0][1]) for l in own}
+                av, = self.arrive(st, sub, st.dead, [av])
+            # (…and what else held them - a view copied out of the value and
+            # stored elsewhere by the callee - holds them ended: only the
+            # value that went on holds its own parts, as at a move)
+            for l in own:
+                if l not in st.dead:
+                    st.dead = st.dead | {l}
+                    self.end_set(l, (line, "replace"))
+            if goes:
+                av = swap_av(av, sub)
                 # (…and the views other values held of it that were views
                 # when it moved go on as views of that part of the result:
                 # re-homed there, as at a move into a binding, rehome_views)
-                out = AV(av.own, frozenset(loans), av.alias, frozenset(held), av.call)
-                sub = self.rehome_plan(st, ov, (dest, tuple(p)), skip, own, [out]) if kall else {}
+                sub = self.rehome_plan(st, ov, went, skip, own, [av]) if ps[0][1] else {}
                 if sub:
-                    self.rehome_apply(st, ov, (dest, tuple(p)), sub)
-                    out = self.rehome_av(out, ov, (dest, tuple(p)), sub) or out
-                    held, loans = set(out.held), set(out.loans)
-                    av = AV(av.own, av.loans, out.alias, av.held, av.call)
-            else:
-                for l in own:
-                    if l not in st.dead:
-                        st.dead = st.dead | {l}
-                        self.end_set(l, (line, "replace"))
-        return AV(av.own, frozenset(loans), av.alias, frozenset(held), av.call)
+                    av, = self.arrive(st, sub, avs=[av])
+                    self.rehome_apply(st, ov, went, sub)
+                    av = self.rehome_av(av, ov, went, sub) or av
+        return av
 
     def apply_call_(self, st, rv, line, dest_vid=None):
         _, name, ops, site = rv
@@ -3655,10 +3662,11 @@ class FnCheck:
                         # copies the handle of: the binding is moved through
                         # it (MEMORY.md §7.6), and the cursor reads the
                         # value where it went
-                        add = hroot(src.held, dpath)
+                        # (its views of itself move with it: held_of_own)
+                        own = self.held_of_own(st, src, *self.store_target(st, ops[j][1], ops[j][2] + dpath))
+                        add = hroot(own, dpath)
                         went = (ops[j][1], ops[j][2] + dpath)
-                        st.vals[op[1]] = AV("L", {self.loan(st, (site, "cm", j, k), went, "handle")}, {went},
-                                            src.held)
+                        st.vals[op[1]] = AV("L", {self.loan(st, (site, "cm", j, k), went, "handle")}, {went}, own)
                     elif (ty is not None and self.T.owns_handle(ty) and ty[0] not in VIEW_TYPES and not src.call
                           and src.alias
                           and all(a[1] and "*" not in a[1] and st.vals.get(a[0]) is not None
@@ -3674,7 +3682,7 @@ class FnCheck:
                         # (MEMORY.md §7.6, h389-h404, h421-h423) - and so is
                         # a local option's payload; its views of itself move
                         # with it (held_of_own, agora #840)
-                        add = hroot(self.held_of_own(src, *self.store_target(st, ops[j][1], ops[j][2] + dpath)), dpath)
+                        add = hroot(self.held_of_own(st, src, *self.store_target(st, ops[j][1], ops[j][2] + dpath)), dpath)
                     elif (ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and not src.call
                           and src.alias
                           and all(a[1] and all(e.startswith("#") for e in a[1])
@@ -3687,7 +3695,7 @@ class FnCheck:
                         # `?? o { T x → { : ~ cur x  @ H { cur 0 } } }`
                         # moves o (MEMORY.md §7.6, agora #840); its views
                         # of itself move with it (held_of_own)
-                        add = hroot(self.held_of_own(src, *self.store_target(st, ops[j][1], ops[j][2] + dpath)), dpath)
+                        add = hroot(self.held_of_own(st, src, *self.store_target(st, ops[j][1], ops[j][2] + dpath)), dpath)
                     elif ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and self.T.copyable(ty):
                         # a lend stored as an owner is copied, with the views it holds
                         add = hroot(src.held, dpath)
@@ -3696,8 +3704,9 @@ class FnCheck:
                           and self.take_payload(st, src, line)):
                         # a second name of an owner (a parameter renamed, a
                         # cursor of a binding) kept by value: the owner is
-                        # taken over through it (MEMORY.md §7.6)
-                        add = hroot(src.held, dpath)
+                        # taken over through it (MEMORY.md §7.6), and its
+                        # views of itself with it (held_of_own)
+                        add = hroot(self.held_of_own(st, src, *self.store_target(st, ops[j][1], ops[j][2] + dpath)), dpath)
                     else:
                         if ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES:
                             self.err(line, f"{name} keeps a borrowed value that would have to be copied, "
@@ -4147,6 +4156,8 @@ class FnCheck:
                     return False
             roots.append((vid, path, root))
         sure = len(roots) == 1
+        if self.take_pre is None:
+            self.take_pre = st.dead
         for vid, path, root in roots:
             # (an element taken leaves its slot empty: what was lent out of
             # the elements before ends, as after a vec_remove - §2.5. A
@@ -4408,20 +4419,16 @@ class FnCheck:
         for vid, av in st.vals.items():
             for l in av.loans | hloans(av.held):
                 if l in self.loans and self.loans[l][0][0] == src and l not in sub and l not in pre:
-                    place, kind = self.loans[l]
-                    nl = ("rh", l, dest)
-                    self.loans[nl] = ((dest, place[1]), kind)
-                    self.add_deep(nl, self.deep.get(l))
-                    sub[l] = nl
+                    sub[l] = self.went("rh", l, (dest, ()), self.loans[l][0][1])
         if not sub:
             return
+        self.arrive(st, sub)
         for vid, av in list(st.vals.items()):
             if not (av.loans & sub.keys() or hloans(av.held) & sub.keys()):
                 continue
             st.vals[vid] = AV(av.own, {sub.get(l, l) for l in av.loans},
                               {(dest, a[1]) if a[0] == src else a for a in av.alias},
                               {(hp, sub.get(l, l)) for hp, l in av.held}, av.call)
-        st.dead = frozenset(st.dead) - set(sub.values())
 
     def drop_reads(self, tname):
         """The fields of its receiver a program's `% Drop` for `tname` reads
@@ -4479,11 +4486,12 @@ class FnCheck:
         extra = [AV("O", frozenset(), frozenset(), frozenset(held))] if held else []
         sub = self.rehome_plan(st, src, went, pre, self.mo_pre[2] if mine else set(), extra)
         if sub:
-            self.rehome_apply(st, src, went, sub)
             # (…and in `held`, the held set of a literal being built, which
             # is no binding's value yet)
+            extra = self.arrive(st, sub, avs=extra)
+            self.rehome_apply(st, src, went, sub)
             if held:
-                held = {(hp, sub.get(l, l)) for hp, l in held}
+                held = {(hp, sub.get(l, l)) for hp, l in extra[0].held}
         return held
 
     def rehome_plan(self, st, src, went, pre, own, extra):
@@ -4494,16 +4502,7 @@ class FnCheck:
             for l in av.loans | hloans(av.held):
                 if (l in self.loans and l not in sub and l not in pre and l not in own
                         and self.loans[l][1] == "view" and self.loans[l][0][0] == src):
-                    p = tuple(self.loans[l][0][1])
-                    nl = ("rh", l, went)
-                    if not p:
-                        self.loans[nl] = (went, "view")
-                        self.add_deep(nl, self.deep.get(l))
-                    else:
-                        full = (went[0], tuple(went[1]) + p)
-                        self.loans[nl] = ((went[0], full[1][:PATH_MAX]), "view")
-                        self.add_deep(nl, (self.deep.get(l) or frozenset()) | self.cut_tails(full, PATH_MAX, None))
-                    sub[l] = nl
+                    sub[l] = self.went("rh", l, went, self.loans[l][0][1])
         return sub
 
     def take_views(self, st, name, sm, ops, dest):
@@ -4553,16 +4552,15 @@ class FnCheck:
         for (l, rp, below, cv) in tkv:
             if l not in st.dead:
                 continue
-            pl, kind = self.loans[l]
-            d = self.deep.get(l, frozenset())
-            l1 = self.loan(st, ("po", l, 1), pl, kind, xdt=d, exact=False)
-            full = (dest, rp + below)
-            dt2 = d | self.cut_tails(full, PATH_MAX, None)
-            l2 = self.loan(st, ("po", l, 2), (dest, full[1][:PATH_MAX]), kind, xdt=dt2, exact=False)
-            sub[l] = (l1, l2)
+            pl = self.loans[l][0]
+            sub[l] = (self.went("po", l, (pl[0], ()), pl[1]), self.went("po", l, (dest, rp), below))
         if not sub:
             return
-        st.dead = frozenset(st.dead) - {x for pr in sub.values() for x in pr}
+        made = {x for pr in sub.values() for x in pr}
+        navs = [av for av in avs or () if av is not None]
+        navs = iter(self.arrive(st, {x: x for x in made if x not in sub}, avs=navs))
+        if avs is not None:
+            avs[:] = [av if av is None else next(navs) for av in avs]
         def swap(av):
             if not (av.loans & sub.keys() or hloans(av.held) & sub.keys()):
                 return av
@@ -4574,10 +4572,13 @@ class FnCheck:
                 for x in sub.get(l, (l,)):
                     held.add((hp, x))
             return AV(av.own, loans, av.alias, held, av.call)
-        for vid, av in list(st.vals.items()):
-            if self.fn.vars[vid].mut and any(a[0] == cv for a in av.alias):
-                continue
-            st.vals[vid] = swap(av)
+        new = {vid: swap(av) for vid, av in st.vals.items()
+               if not (self.fn.vars[vid].mut and any(a[0] == cv for a in av.alias))}
+        # (a view an earlier take left as one of the container's elements is
+        # itself again after this one: live, but in the cursors, which hold
+        # it ended)
+        self.arrive(st, {x: x for x in made if x in sub})
+        st.vals.update(new)
         # (…and the arguments' values as the call read them: what the result
         # holds of an element is read from there - a value that views its
         # own fields, popped whole, AGORA-869)
@@ -4598,7 +4599,6 @@ class FnCheck:
             nav = self.rehome_av(av, src, went, sub)
             if nav is not None:
                 st.vals[vid] = nav
-        st.dead = frozenset(st.dead) - set(sub.values())
 
     def named_directly(self, av, place):
         """Is `place` one the value names itself (`? c a b`: the binding
@@ -5952,7 +5952,7 @@ class FnCheck:
                         # { : ~ cur x  @ H { cur 0 } } }`; MEMORY.md §7.6,
                         # agora #840)
                         # (its views of itself move with it: held_of_own)
-                        held |= (hroot(self.held_of_own(av, dest_vid, fp), fp) if dest_vid is not None
+                        held |= (hroot(self.held_of_own(st, av, dest_vid, fp), fp) if dest_vid is not None
                                  else hroot(av.held, fp))
                         continue
                     if (fty is not None and self.T.owning(fty) and fty[0] not in VIEW_TYPES
@@ -6086,7 +6086,7 @@ class FnCheck:
                 # whole value, payloads and all - a payload is a lend of it,
                 # agora #641)
                 if dest_vid is not None:
-                    sub = self.rebase_self(sub, op[1], tag, dest_vid)
+                    sub = self.rebase_self(st, sub, op[1], tag, dest_vid)
                 # (…of a call's temporary that is its own on some calls and a
                 # lend on the others: the payload is that lend there, #679 -
                 # a second name of the payload of what the call lent, so what
@@ -6454,6 +6454,7 @@ class FnCheck:
         # statement that moved: only a later statement can give the moved
         # binding a new value - rehome_views)
         self.mo_pre = None
+        self.take_pre = None
         self.rr_now = set()
         at = self.order.get(id(s))
         if at is not None:
@@ -6767,7 +6768,7 @@ class FnCheck:
                     # option a local owns, given to an owner: the field goes
                     # over with its option, as nurlc moves it (the option is
                     # moved on that path; agora #336)
-                    st.vals[psrc] = AV("O", (), (), self.held_of_own(st.vals[psrc], psrc))
+                    st.vals[psrc] = AV("O", (), (), self.held_of_own(st, st.vals[psrc], psrc))
                 if (v.kind == "temp" and psrc is not None and psrc in self.payload_bound
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"
                         and self.T.owning(v.ty) and self.own_payload(st, st.vals.get(psrc))
@@ -6776,7 +6777,7 @@ class FnCheck:
                     # by a value `??`: it goes over with its option - nurlc
                     # moves it (the option is moved on that path, read after
                     # it is a possibly-moved value; agora #175)
-                    st.vals[psrc] = AV("O", (), (), self.held_of_own(st.vals[psrc], psrc))
+                    st.vals[psrc] = AV("O", (), (), self.held_of_own(st, st.vals[psrc], psrc))
                 src_var = self.fn.vars.get(rv[1][1]) if (rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]) else None
                 # (a binding codegen gave a value of its own - the copy-in or
                 # the keyed takeover it marks cpcopy, read just below - is
@@ -6972,7 +6973,7 @@ class FnCheck:
                 # tokenizer whose closure reads its own tables): it goes
                 # over with its option, which is not read after (as into a
                 # literal handed back)
-                st.vals[src] = AV("O", (), (), self.held_of_own(st.vals[src], src))
+                st.vals[src] = AV("O", (), (), self.held_of_own(st, st.vals[src], src))
             was = st.vals[src].own if src is not None and st.vals.get(src) is not None else None
             if was is not None and fty is not None and fty[0] == "s":
                 # (a fresh raw string stored into a field: a raw string a
@@ -7356,9 +7357,9 @@ class FnCheck:
             b = self.run_arm(c.copy(), body)
             _, conts, _ = self.loop_stack.pop()
             carry = self.end_loops.pop()[2]
-            nxt = join(head, b, self)
+            nxt = join(head, b, self, head=True)
             for x in conts:
-                nxt = join(nxt, x, self)
+                nxt = join(nxt, x, self, head=True)
             if nxt.key() == head.key():
                 break
             head = nxt
@@ -7491,9 +7492,9 @@ class FnCheck:
         b = self.run_arm(cur, body)
         self.fe_walking.pop()
         breaks, conts, _ = self.loop_stack.pop()
-        nxt = join(head, b, self)
+        nxt = join(head, b, self, head=True)
         for x in conts:
-            nxt = join(nxt, x, self)
+            nxt = join(nxt, x, self, head=True)
         out = nxt
         for x in breaks:
             out = join(out, x, self)

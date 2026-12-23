@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+x
+7
+1
+4
+1
+6
+36
+3
+7
+7
+37
+37
