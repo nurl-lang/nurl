@@ -33,6 +33,10 @@ $ `stdlib/std/thread.nu`
 // (their marks: CudaGs.run) — what an operation asks first, every time.
 : ~ i g_cuda_running 0
 
+// The number of the last graph started, whatever its context: a mark is the
+// number of its context's last, 0 when all of them are over.
+: ~ i g_cuda_started 0
+
 // ── CUDA Driver API ───────────────────────────────────────────────
 & `cuda` @ cuInit i32 flags → i32
 
@@ -278,7 +282,7 @@ raw @ cuda_ctx_destroy_dev i dev i ctx → i {
         : ~ i k 0
         ~ < k ( vec_len [i] . t ctx ) {
             ? == ( vec_at [i] . t ctx k ) ctx {
-                = g_cuda_running - g_cuda_running ( vec_at [i] . t run k )
+                ? != ( vec_at [i] . t run k ) 0 { = g_cuda_running - g_cuda_running 1 } {}
                 ( vec_set [i] . t run k 0 ) ( vec_set [i] . t ctx k 0 ) ( vec_set [i] . t st k 0 ) ( vec_set [i] . t up k 0 ) ( vec_set [i] . t dn k 0 ) } {}
             = k + k 1
         }
@@ -595,7 +599,7 @@ raw @ cuda_event_mark i ev → i {
         ( locked_update [CudaGs] g_cuda_gs \ inout CudaGs t → v {
             : ~ i k 0
             ~ < k ( vec_len [i] . t ctx ) {
-                ? & == ( vec_at [i] . t ctx k ) cur == ( vec_at [i] . t run k ) 1 { = st ( vec_at [i] . t st k ) } {}
+                ? & == ( vec_at [i] . t ctx k ) cur != ( vec_at [i] . t run k ) 0 { = st ( vec_at [i] . t st k ) } {}
                 = k + k 1
             }
         } )
@@ -679,14 +683,15 @@ raw @ cuda_graph_launch i exec → i {
     ^ ? != rc 0 rc ( cuda_settle )
 }
 
-// The graph stream `st` has work under way.
+// A graph was started on the graph stream `st`.
 @ __cuda_running i st → v {
     ( locked_update [CudaGs] g_cuda_gs \ inout CudaGs t → v {
+        = g_cuda_started + g_cuda_started 1
         : ~ i k 0
         ~ < k ( vec_len [i] . t st ) {
-            ? & == ( vec_at [i] . t st k ) st == ( vec_at [i] . t run k ) 0 {
-                ( vec_set [i] . t run k 1 )
-                = g_cuda_running + g_cuda_running 1
+            ? == ( vec_at [i] . t st k ) st {
+                ? == ( vec_at [i] . t run k ) 0 { = g_cuda_running + g_cuda_running 1 } {}
+                ( vec_set [i] . t run k g_cuda_started )
             } {}
             = k + k 1
         }
@@ -701,20 +706,35 @@ unsafe @ cuda_settle → i {
     ^ ( __cuda_settle_ctx cur )
 }
 
+// (The mark goes once the stream has been waited for, not before: another
+// thread that settles meanwhile finds it and waits as well. One that a graph
+// started since has moved on stays.)
 unsafe @ __cuda_settle_ctx i ctx → i {
     : ~ i st 0
+    : ~ i was 0
     ( locked_update [CudaGs] g_cuda_gs \ inout CudaGs t → v {
         : ~ i k 0
         ~ < k ( vec_len [i] . t ctx ) {
-            ? & == ( vec_at [i] . t ctx k ) ctx == ( vec_at [i] . t run k ) 1 {
-                ( vec_set [i] . t run k 0 )
-                = g_cuda_running - g_cuda_running 1
+            ? & == ( vec_at [i] . t ctx k ) ctx != ( vec_at [i] . t run k ) 0 {
                 = st ( vec_at [i] . t st k )
+                = was ( vec_at [i] . t run k )
             } {}
             = k + k 1
         }
     } )
-    ^ ? == st 0 0 # i ( cuStreamSynchronize st )
+    ? == st 0 { ^ 0 } {}
+    : i rc # i ( cuStreamSynchronize st )
+    ( locked_update [CudaGs] g_cuda_gs \ inout CudaGs t → v {
+        : ~ i k 0
+        ~ < k ( vec_len [i] . t ctx ) {
+            ? & == ( vec_at [i] . t ctx k ) ctx == ( vec_at [i] . t run k ) was {
+                ( vec_set [i] . t run k 0 )
+                = g_cuda_running - g_cuda_running 1
+            } {}
+            = k + k 1
+        }
+    } )
+    ^ rc
 }
 
 // Every context's (a copy from one device to another touches two).

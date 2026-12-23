@@ -7,6 +7,8 @@
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/arc.nu`
+$ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
 $ `src/dev.nu`
 
@@ -118,6 +120,28 @@ $ `src/dev.nu`
         ( expect ( all_are kit d n 3000011 ) `a download waits for the graphs started` )
         ( expect ( all_are kit c n 77 ) `the transfer's bytes` )
         ( expect ( gpu_graph_wait g ) `nothing left to wait for` )
+        // … and one on another thread, while this one waits as well: neither
+        // reads before the graphs are over
+        : ~ b both T
+        : ~ i r 0
+        ~ < r 6 {
+            ( expect & == 0 ( gpu_graph_start g slow ) == 0 ( gpu_graph_start g more ) `start two for two threads` )
+            : ( Arc ( Locked i ) ) seen ( arc_new [( Locked i )] ( locked_new [i] 0 ) )
+            : ( Arc ( Locked i ) ) theirs ( arc_clone [( Locked i )] seen )
+            : GpuKit k2 ( GpuKit_share kit )
+            : GkBuf d2 ( mem_dup d )
+            ?? ( thread_spawn \ → v { ( locked_set [i] ( arc_get [( Locked i )] theirs ) ? ( all_are k2 d2 4096 3000011 ) 1 2 ) } ) {
+                T t → {
+                    = both & both ( all_are kit d n 3000011 )
+                    : i _j ( thread_join t )
+                }
+                F _ → { = both F }
+            }
+            = both & both == 1 ( locked_get [i] ( arc_get [( Locked i )] seen ) )
+            : b _z ( gk_dbuf_upload_i kit d ( vec_zeroed [i] n ) )
+            = r + r 1
+        }
+        ( expect both `two threads each wait for the graphs` )
         // … a launch too, and an upload
         ( expect == 0 ( gpu_graph_start g slow ) `start it again` )
         ( expect ( gk_replay ( count_rec kit b c n 1 ) ) `a launch behind it` )

@@ -5947,6 +5947,14 @@ $ `stdlib/core/slice.nu`
     }
 }
 
+// The repacks of experts just staged. From here on the turn's transfers go
+// behind the work submitted: the next batch's upload is over the block these
+// read.
+@ __lm_repack_run inout LlmImpl m ( Vec GkLaunch ) rp → b {
+    = . . m xc beside F
+    ^ ( lk_run rp )
+}
+
 // A transfer of the host's turn: behind the work submitted so far, or — the
 // device busy with a layer's mixer (`beside`), which touches no slot —
 // behind the layer's answer alone.
@@ -6361,7 +6369,7 @@ $ `stdlib/core/slice.nu`
                     : GkXfer x ( __lm_xfer m ups ( vec_new [GkPinCopy] ) )
                     = jr ( __lm_xd_more m L es jr - nb 1 rd )
                     = ok & ( gk_xfer_wait x ) ok
-                    ? ok { = ok ( lk_run rp ) } {}
+                    ? ok { = ok ( __lm_repack_run m rp ) } {}
                     = j0 + j0 rn
                 } {}
             }
@@ -6523,7 +6531,7 @@ $ `stdlib/core/slice.nu`
             = j + j 1
         }
         ? ( gk_dbuf_upload_batch kit dsts srcs F ) {} { ^ F }
-        ? ( lk_run rp ) {} { ^ F }
+        ? ( __lm_repack_run m rp ) {} { ^ F }
         // (copied out: the experts' pages leave the resident set — the
         // page cache keeps them for their next load)
         : ~ i jd j0
