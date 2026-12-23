@@ -921,12 +921,14 @@ theorem callBackAt_sound {P : Prog} {D : List Var} {T0 : CtxT Entry} {F : List V
     · cases h
   · cases h
 
-/-- Does a parameter take its argument over or change it? A call of a
-    function none does leaves the caller's context as it is. -/
-def _root_.A2.Fn.takesB (fn : Fn) : Bool :=
-  fn.params.any fun p => match p.1 with
+/-- May the call change the caller's context (`callPostT`)? Where it takes an
+    argument over or changes one, changes something through a borrow
+    (`Fn.thru`), or is handed a closure that may change what it captured by
+    name (`mutNames`). Any other hands back the caller's tree as it is. -/
+def callChangesB (Γ : Ctx) (fn : Fn) (args : List Var) : Bool :=
+  (fn.params.any fun p => match p.1 with
     | .inp => false
-    | _ => true
+    | _ => true) || !fn.thru.isEmpty || !(mutNames Γ args).isEmpty
 
 /-- A2's calls decided on the tree: `callB2`'s verdict and result, the
     context after the call as a tree. Only a direct call that changes something
@@ -935,7 +937,7 @@ def _root_.A2.Fn.takesB (fn : Fn) : Bool :=
 def callB2T (P : Prog) (D : List Var) : CallDec := fun pre T F f args =>
   match P[f]? with
   | some fn =>
-    if fn.thru.isEmpty || !pre then forceAns fn.takesB (callB2At P D T F f fn args)
+    if fn.thru.isEmpty || !pre then forceAns (callChangesB T.get fn args) (callB2At P D T F f fn args)
     else forceAns true (callBackAt P D (preThruT T fn args) F f fn args)
   | none => none
 

@@ -1,7 +1,9 @@
 // A reader of the usual shape: a loop with an arm for each kind of token, each
 // arm changing the reader (an `inout` struct) and what it reads into through a
-// borrow, and going round again. The kernel's check of it grows with the arms,
-// not with their product: each arm's context is handed on built (AGORA-1599).
+// borrow, and going round again. The kernel checks each arm on a context that
+// is built, where it reduced the one before it again for every read
+// (AGORA-1599). The arms' exits are still compared with each other, so the
+// check grows faster than the arms.
 $ `stdlib/core/vec.nu`
 
 : Reader { i at i kind i depth i seen }
