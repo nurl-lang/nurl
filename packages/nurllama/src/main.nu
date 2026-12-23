@@ -1239,7 +1239,7 @@ $ `stdlib/core/slice.nu`
             // __nl_resolve_or_fetch already reported why
             ^ 1
         }
-        ( __nl_mtp_set carg ( string_data cres ) F )
+        ( __nl_mtp_set carg ( string_data cres ) ( args_present p `draft` ) )
         : i rc ( __nl_chat ( string_data cres ) p )
         ^ rc
     } {}

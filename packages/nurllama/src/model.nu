@@ -4163,9 +4163,11 @@ $ `stdlib/core/slice.nu`
             = mwant F
             ? ( _lm_verbose ) { ( __lm_mtp_note ( string_data mtpf ) `left off: --ctx max gives the context its room (an explicit --ctx loads it)` ) } {}
         } {}
-        ? & mwant ! ( __lm_drafts_pay m ) {
+        // (what makes the context of streamed experts one that grows, below)
+        : b grows & & & ctx_max . m warp ! ( __lm_kv32 m ) != 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` )
+        ? & mwant ! ( __lm_drafts_pay m ( __lm_drafts_later m gg ( string_data mtpf ) ctx_max grows ) grows ) {
             = mwant F
-            ( __lm_mtp_note ? > ( string_len mtpf ) 0 ( string_data mtpf ) `the model's own` `left off: less than half of the experts fit the device, and a draft's would cost more than it gains (--mtp FILE loads it all the same)` )
+            ( __lm_mtp_note ? > ( string_len mtpf ) 0 ( string_data mtpf ) `the model's own` `left off: less than half of the experts fit the device, and a draft's would cost more than it gains (--mtp FILE or --draft loads it all the same)` )
         } {}
         ? mwant { ( __lm_mtp_load m gg ( string_data mtpf ) ) } {}
     } {}
@@ -5479,20 +5481,62 @@ $ `stdlib/core/slice.nu`
 // that is cheap beside a step of its own; where they are not, the step waits
 // for twice the loads: Qwen4-35B-A3B Q8_0 with 57 % of its experts resident
 // decodes a fifth faster with drafts, NemoChonk-Nano-95B with 35 % a fifth
-// slower. So: when half of them fit what is free now, or are not streamed.
-@ __lm_drafts_pay inout LlmImpl m → b {
-    ? | g_lm_mtp_asked ! ( __lm_xp_streamed m ) { ^ T } {}
+// slower. So: when half of them will fit, beside the `later` bytes that are
+// to go onto the device before them (__lm_drafts_later) and a context that
+// `grows` or not.
+@ __lm_drafts_pay inout LlmImpl m i later b grows → b {
+    : i all * . m n_moe . m n_expert
+    ? | | g_lm_mtp_asked < all 1 ( __lm_split m ) { ^ T } {}
     ?? ( __lm_xc_shape m ) {
         T x → {
             // (as many slots as __lm_experts will make, or was told to)
             : i forced ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
+            ? > forced 0 { ^ >= * 2 forced all } {}
             : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
-            : i room ? > mib 0 * mib 1048576 ( __lm_xp_budget ( __lm_mem_free m ) . m ctx_grow )
-            : i fit ? > forced 0 forced / room ( __lm_xc_per x )
-            ^ >= * 2 fit * . m n_moe . m n_expert
+            : i free ( __lm_mem_free m )
+            // (a backend that cannot say how much is free holds them whole;
+            // and where `later`, a bound, takes everything, it tells
+            // nothing: the load finds out, and does without the block if it
+            // must)
+            ? & == mib 0 <= free later { ^ T } {}
+            : i room ? > mib 0 * mib 1048576 ( __lm_xp_budget - free later grows )
+            : i fit / room ( __lm_xc_per x )
+            ? ( _lm_verbose ) {
+                : String fm ( string_from `[nurllama] experts beside an MTP block: about ` )
+                ( string_push_int fm fit ) ( string_push_str fm ` of ` ) ( string_push_int fm all )
+                ( nurl_eprintln ( string_data fm ) )
+            } {}
+            ^ >= * 2 fit all
         }
         F _ → { ^ T }
     }
+}
+
+// What goes onto the device between the MTP block's turn and the experts':
+// the block — of the file `mtpf`, or the model's own — the context's rows (as
+// f16: a bound for q8 and q4), the activations of a prefill chunk.
+@ __lm_drafts_later inout LlmImpl m Gguf gg s mtpf b ctx_max b grows → i {
+    : ~ i b * 640 1048576
+    ? > ( nurl_str_len mtpf ) 0 { ?? ( gguf_open mtpf ) { T g → { = b + b ( __lm_layers_bytes g 0 ) } F _ → {} } } { = b + b ( __lm_layers_bytes gg . m n_layer ) }
+    : i pos ? grows LM_CTX_GROW0 ? ctx_max LM_XC_CTX . m n_ctx
+    : ~ i L 0
+    ~ < L . m n_layer {
+        ? ( __lm_lin m L ) {} { = b + b * * 4 pos ( __lm_l_kvd m L ) }
+        = L + L 1
+    }
+    ^ b
+}
+
+// The bytes of the tensors of `gg`'s layers from `L0` on.
+@ __lm_layers_bytes Gguf gg i L0 → i {
+    : ~ i b 0
+    : ~ i j 0
+    ~ < j ( gguf_n_tensors gg ) {
+        : GgufTensor t ( __lm_tensor gg j )
+        ? >= ( __lm_tensor_layer . t name ) L0 { = b + b ? > . t nbytes 0 . t nbytes 0 } {}
+        = j + j 1
+    }
+    ^ b
 }
 
 // The routed experts of every MoE layer: whole when they fit, else the

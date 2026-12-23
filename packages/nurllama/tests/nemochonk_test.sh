@@ -156,7 +156,7 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
     # (found beside the model: used when half of the experts fit, left off
     # when fewer do — unless it is named, or drafts are asked for)
     mkdir "$WORK/beside"; ln -s "$WORK/q.gguf" "$WORK/beside/tiny-Q8_0.gguf"; ln -s "$WORK/mtp.gguf" "$WORK/beside/mtp-tiny-Q8_0.gguf"
-    drafts() { env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$1 "$NL" run "$WORK/beside/tiny-Q8_0.gguf" "$SHORT" -n 2 --temp 0 --ctx max "${@:2}" 2>&1 >/dev/null | grep -c 'the MTP block drafts for this model'; }
+    drafts() { env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$1 "$NL" run "$WORK/beside/tiny-Q8_0.gguf" "$SHORT" -n 2 --temp 0 --ctx max "${@:2}" >/dev/null 2>"$WORK/err" || { printf 'rc%s' $?; return; }; grep -c 'the MTP block drafts for this model' "$WORK/err"; }
     r="$(drafts 700)$(drafts 500)$(drafts 500 --mtp "$WORK/mtp.gguf")$(drafts 500 --draft 1)"
     [ "$r" = 1011 ] && ok "a block found is used when half of the experts fit; one named, or drafts asked for, always" || bad "drafts by the experts that fit: $r"
     # (a block with another latent width)
