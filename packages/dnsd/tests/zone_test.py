@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 AA_NOERROR, SERVFAIL, REFUSED = 0x8400, 0x8002, 0x8005
 A, NS, CNAME, SOA, PTR, MX, TXT, AAAA, SRV, NAPTR, DS, SSHFP, DNSKEY, TLSA, OPENPGPKEY, CAA = (
@@ -82,6 +83,7 @@ RECORDS = [
     ("w21", TXT, 'TXT "' + "x" * 255 + '"', 3600, b"\xff" + b"x" * 255),
     ("_sip._tcp", SRV, "SRV 1 2 5060 ns.example.net.", 3600, struct.pack("!3H", 1, 2, 5060) + ns),
     ("w22", CAA, 'CAA 128 issue "ca.example.net; a=b"', 3600, b"\x80\5issueca.example.net; a=b"),
+    ("w45", CAA, 'CAA 0 abcdefghijklmnop0 ""', 3600, b"\0\x11abcdefghijklmnop0"),
     ("w23", CAA, 'CAA 0 iodef ""', 3600, b"\0\5iodef"),
     ("w24", NAPTR, 'NAPTR 100 50 "s" "http+I2L" "" _http._tcp.example.net.', 3600,
      struct.pack("!2H", 100, 50) + b"\1s\x08http+I2L\0" + wire("_http._tcp.example.net")),
@@ -199,6 +201,51 @@ def names(engine):
          (error(0x8600, n, t)[:10] + b"\0\1" + error(0x8600, n, t)[12:] + opt).hex())
 
 
+# --- sets: what is the same record, how many there may be
+def sets(engine):
+    net = lambda t: wire(t + ".example.net")
+    zone = HEAD + """
+s SRV 1 2 3 a.example.net.
+s SRV 1 2 3 A.Example.NET.
+s SRV 1 2 3 b.example.net.
+n NAPTR 1 2 "u" "x" "!a!b!" .
+n NAPTR 1 2 "u" "x" "!A!b!" .
+n NAPTR 1 2 "u" "x" "!a!b!" .
+r RP a.example.net. b.example.net.
+r RP A.example.net. B.example.net.
+g TYPE33 \\# 21 0001 0002 0003 0141 076578616d706c65 036e6574 00
+g SRV 1 2 3 a.example.net.
+o TYPE999 \\# 1 41
+o TYPE999 \\# 1 61
+"""
+    naptr = lambda x: struct.pack("!2H", 1, 2) + b"\1u\1x\5" + x + b"\0"
+    q = [("names in the data are the same in either case, the first stays", "s", SRV,
+          [struct.pack("!3H", 1, 2, 3) + net("a"), struct.pack("!3H", 1, 2, 3) + net("b")]),
+         ("text beside a name is not", "n", NAPTR, [naptr(b"!a!b!"), naptr(b"!A!b!")]),
+         ("two names", "r", 17, [net("a") + net("b")]),
+         ("a record in either form", "g", SRV, [struct.pack("!3H", 1, 2, 3) + wire("A.example.net")]),
+         ("data of an unknown type is bytes", "o", 999, [b"A", b"a"])]
+    code, err, got = run(engine, [("example.com", zone)], [("t", request(n + ".example.com", t)) for _, n, t, _ in q])
+    hold("the zone of sets is taken", (code, err, len(got)), (0, "", len(q)))
+    for (what, n, t, data), a in zip(q, got):
+        hold(f"the same record: {what}", a.hex(), answer(n + ".example.com", t, 3600, data).hex())
+    # a large set of one long name: a pointer to it each time but the first
+    far = ".".join(["x" * 63] * 3 + ["y" * 55]) + "."
+    mx = "".join(f"m MX {k} {far}\n" for k in range(4000))
+    code, err, got = run(engine, [("example.com", HEAD + mx)], [("t", request("m.example.com", MX))])
+    hold("4000 records with one long name fit, compressed", (code, err, got and (got[0][2:4], struct.unpack("!H", got[0][6:8])[0])), (0, "", (b"\x84\0", 4000)))
+    many = "".join(f"m MX 1 h{k}.{'z' * 40}{k}.\n" for k in range(1200))
+    code, err, _ = run(engine, [("example.com", HEAD + many)])
+    hold("1200 with a long name each do not", (code, "a record set larger than a response can be" in err), (1, True))
+    # a name with very many types
+    t0 = time.time()
+    types = "".join(f"t TYPE{k} \\# 0\n" for k in range(60000, 1000, -2))
+    code, err, got = run(engine, [("example.com", HEAD + types)], [("t", request("t.example.com", 1002)), ("t", request("t.example.com", 60000))])
+    hold("29,500 types at one name", [code, err] + [a.hex() for a in got],
+         [0, "", answer("t.example.com", 1002, 3600, [b""]).hex(), answer("t.example.com", 60000, 3600, [b""]).hex()])
+    hold("in reasonable time", time.time() - t0 < 5, True)
+
+
 # --- more than one zone
 def zones(engine):
     inner = HEAD.replace("example.com.", "in.example.com.").replace("3600", "7") + "w A 192.0.2.7\n"
@@ -261,6 +308,11 @@ VERDICTS = [
     ("a parenthesis that did not start", HEAD + "w TXT a )\n", "5: a parenthesis with no other half"),
     ("RFC 3597 data shorter than it says", HEAD + "w TYPE999 \\# 3 0102\n", "5: the record's data is not"),
     ("an address of three bytes", HEAD + "w TYPE1 \\# 3 010203\n", "5: the record's data is not"),
+    ("a key of no bytes, in RFC 3597's form", HEAD + "w DS \\# 4 00010501\n", "5: the record's data is not"),
+    ("a CAA tag of other than letters and digits", HEAD + 'w CAA 0 a-b "x"\n', "5: not a string"),
+    ("the same in RFC 3597's form", HEAD + "w CAA \\# 5 0003612d62\n", "5: the record's data is not"),
+    ("a CAA record with no tag", HEAD + "w CAA \\# 2 0000\n", "5: the record's data is not"),
+    ("a URI of no bytes", HEAD + 'w URI 1 1 ""\n', "5: not a string"),
     ("half a byte", HEAD + "w TYPE999 \\# 1 0\n", "5: not hexadecimal"),
     ("broken base64", HEAD + "w DNSKEY 1 3 5 A=BC\n", "5: not base64"),
     ("a type with no text form here", HEAD + "w TYPE65 1 . alpn=h2\n", "5: the data of this type must be written"),
@@ -284,7 +336,10 @@ def verdicts(engine):
 
 records(sys.argv[1])
 names(sys.argv[1])
+sets(sys.argv[1])
 zones(sys.argv[1])
 verdicts(sys.argv[1])
+r = subprocess.run([sys.argv[1], "example.com"], capture_output=True, text=True)
+hold("a zone without its file", (r.returncode, r.stdout), (2, ""))
 print(f"{bad} failures")
 sys.exit(1 if bad else 0)

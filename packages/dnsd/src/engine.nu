@@ -92,6 +92,10 @@ $ `answer.nu`
 }
 
 @ main → i {
+    ? == 0 & ( nurl_argv_count ) 1 {
+        ( nurl_eprintln `engine: every zone needs its file: engine [<zone> <file>]...` )
+        ^ 2
+    } {}
     : ( Vec i ) bad ( vec_new [i] )
     : Zone z ( zones_of_args bad )
     ? > ( vec_len [i] bad ) 0 { ^ 1 } {}

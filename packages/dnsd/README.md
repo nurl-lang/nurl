@@ -26,7 +26,7 @@ writes the response:
 | a name in no zone, a class other than IN and ANY, a zone transfer (AXFR, IXFR) | REFUSED |
 | a question type that is none: OPT, TKEY, TSIG | FORMERR |
 | MAILA, MAILB | NOTIMP |
-| a name and a type the zone holds | the records, with AA set |
+| a name and a type the zone holds | the records; with AA set, unless the class is ANY (RFC 1035 §6.2) |
 | any other name or type in a zone, and all from a zone cut down | SERVFAIL |
 
 Names in a response are compressed. A response larger than the client takes,

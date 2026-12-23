@@ -28,7 +28,8 @@ $ `zonefile.nu`
 : i D_HEX 11  // to the end
 : i D_BASE64 12  // to the end
 : i D_TAG 13  // CAA's property tag (RFC 8659 §4.1)
-: i D_TEXT 14  // bytes with no length before them, to the end
+: i D_TEXT 14  // bytes with no length before them, to the end; maybe none
+: i D_URI 15  // the same, at least one (RFC 7553 §4.4)
 
 // ── types ───────────────────────────────────────────────────────
 
@@ -92,7 +93,7 @@ $ `zonefile.nu`
     ? == type 35 { ^ ? <= k 1 D_U16 ? <= k 4 D_STRING ? == k 5 D_PLAIN D_END } {}
     ? | == type 48 == type 60 { ^ ? == k 0 D_U16 ? <= k 2 D_U8 ? == k 3 D_BASE64 D_END } {}
     ? == type 61 { ^ ? == k 0 D_BASE64 D_END } {}
-    ? == type 256 { ^ ? <= k 1 D_U16 ? == k 2 D_TEXT D_END } {}
+    ? == type 256 { ^ ? <= k 1 D_U16 ? == k 2 D_URI D_END } {}
     ^ D_NONE
 }
 
@@ -198,16 +199,21 @@ $ `zonefile.nu`
     ^ E_NONE
 }
 
-// CAA's tag: 1 to 15 ASCII letters and digits after their count.
+// Is `c` a letter or a digit (RFC 8659 §4.1: what a CAA tag is made of)?
+@ _tag_byte i c → b {
+    : i f ( dns_fold c )
+    ^ | >= ( _digit c ) 0 & >= f 97 <= f 122
+}
+
+// CAA's tag: 1 to 255 letters and digits after their count.
 @ _put_tag ( Vec u ) t ( Vec i ) l ( Vec u ) out → i {
     : i n - ( num l L_END ) ( num l L_AT )
-    ? | < n 1 > n 15 { ^ E_STRING } {}
+    ? | < n 1 > n 255 { ^ E_STRING } {}
     ( vec_push [u] out # u n )
     : ~ i k 0
     ~ < k n {
         : i c ( dns_byte t + ( num l L_AT ) k )
-        : i f ( dns_fold c )
-        ? ! | >= ( _digit c ) 0 & >= f 97 <= f 122 { ^ E_STRING } {}
+        ? ! ( _tag_byte c ) { ^ E_STRING } {}
         ( vec_push [u] out # u c )
         = k + k 1
     }
@@ -320,6 +326,7 @@ $ `zonefile.nu`
         ^ E_NONE
     } {}
     ? == form D_TEXT { ^ ? < ( bytes_of t l out ) 0 E_STRING E_NONE } {}
+    ? == form D_URI { ^ ? < ( bytes_of t l out ) 1 E_STRING E_NONE } {}
     ? != kind K_WORD { ^ E_RDATA } {}
     ? == form D_A {
         : i a ( ipv4 t ( num l L_AT ) ( num l L_END ) )
@@ -372,6 +379,12 @@ $ `zonefile.nu`
     ^ E_RDATA_END
 }
 
+@ _tag_ok ( Vec u ) gen i at i n → b {
+    : ~ i k 0
+    ~ & < k n ( _tag_byte ( dns_byte gen + at k ) ) { = k + k 1 }
+    ^ & > n 0 == k n
+}
+
 // How many of the bytes of `gen` from `at` on field `form` takes; -1 when
 // they are not one.
 @ _wire_len ( Vec u ) gen i at i form → i {
@@ -383,7 +396,7 @@ $ `zonefile.nu`
     ? | == form D_STRING == form D_TAG {
         : i n ( dns_byte gen at )
         ? | < n 0 > + n 1 left { ^ -1 } {}
-        ? & == form D_TAG == n 0 { ^ -1 } {}
+        ? & == form D_TAG ! ( _tag_ok gen + at 1 n ) { ^ -1 } {}
         ^ + n 1
     } {}
     ? == form D_STRINGS {
@@ -395,7 +408,27 @@ $ `zonefile.nu`
         : i e ( dns_label_name gen at ( vec_len [u] gen ) )
         ^ ? < e 0 -1 - e at
     } {}
-    ^ left
+    // to the end: hex, base64 or text, of which only CAA's may be nothing
+    ^ ? | > left 0 == form D_TEXT left -1
+}
+
+// How many bytes of a record's data, the last in `rdata` and starting at
+// `at`, come before the names a response may not compress; all of them when
+// it has none. (Every type that has such names ends with them.)
+@ plain_from ( Vec u ) rdata i at i type → i {
+    : i n - ( vec_len [u] rdata ) at
+    : ~ i off 0
+    : ~ i k 0
+    ~ < k 8 {
+        : i form ( rdata_form type k )
+        ? == form D_PLAIN { ^ off } {}
+        ? | | == form D_NONE == form D_END == form D_NAME { ^ n } {}
+        : i took ( _wire_len rdata + at off form )
+        ? < took 0 { ^ n } {}
+        = off + off took
+        = k + k 1
+    }
+    ^ n
 }
 
 // The data as `\# <length> <hex>`, its `\#` read. `gen` holds it on the

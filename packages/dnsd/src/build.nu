@@ -48,7 +48,7 @@ $ `zone.nu`
 
 : i REC 10  // numbers a record has while a zone is read
 : i C_NODE 0
-: i C_TYPE 1  // -1 once its set is written
+: i C_TYPE 1
 : i C_TTL 2
 : i C_AT 3  // its data in `rdata`: without the names a response may compress
 : i C_PRE 4  // bytes before the first name; the whole data for a record with none
@@ -58,9 +58,9 @@ $ `zone.nu`
 : i C_NEXT 8  // the owner's next record, -1 for the last
 : i C_LINE 9
 
-// The largest set a response over TCP can hold beside the header, the
-// question and an OPT record (RFC 1035 §4.2.2: 65535 bytes).
-: i SET_MAX - 65535 + + 12 259 11
+// What a response over TCP (RFC 1035 §4.2.2: 65535 bytes) can hold beside
+// the header, the question's type and class, and an OPT record.
+: i ROOM - 65535 + + 12 4 11
 
 // ── growing tables ──────────────────────────────────────────────
 
@@ -170,9 +170,16 @@ $ `zone.nu`
 
 @ rec_get ( Vec i ) recs i r i f → i { ^ ( num recs + * r REC f ) }
 
-// Do two records hold the same data? (Names compare as nodes, so without
-// regard to case.)
-@ _rec_same ( Vec i ) recs ( Vec u ) rdata i a i b → b {
+// Byte `k` of the data at `at`, a letter of a name without its case: those
+// from `fold` on are names.
+@ _data_byte ( Vec u ) rdata i at i k i fold → i {
+    : i c ( dns_byte rdata + at k )
+    ^ ? < k fold c ( dns_fold c )
+}
+
+// Do two records hold the same data? Names compare without regard to case:
+// those a response compresses as nodes, the others from byte `fold` on.
+@ _rec_same ( Vec i ) recs ( Vec u ) rdata i a i b i fold → b {
     : i pre ( rec_get recs a C_PRE )
     : i tail ( rec_get recs a C_TAIL )
     ? != pre ( rec_get recs b C_PRE ) { ^ F } {}
@@ -183,14 +190,14 @@ $ `zone.nu`
     : i bt ( rec_get recs b C_AT )
     : ~ i k 0
     ~ < k + pre tail {
-        ? != ( dns_byte rdata + at k ) ( dns_byte rdata + bt k ) { ^ F } {}
+        ? != ( _data_byte rdata at k fold ) ( _data_byte rdata bt k fold ) { ^ F } {}
         = k + k 1
     }
     ^ T
 }
 
 // The hash of record `r` (its last one, just pushed), for `dups`.
-@ _rec_hash ( Vec i ) recs ( Vec u ) rdata i r → i {
+@ _rec_hash ( Vec i ) recs ( Vec u ) rdata i r i fold → i {
     : ~ i h HASH_SEED
     = h * ^^ h ( rec_get recs r C_NODE ) HASH_MUL
     = h * ^^ h ( rec_get recs r C_TYPE ) HASH_MUL
@@ -200,7 +207,7 @@ $ `zone.nu`
     : i n + ( rec_get recs r C_PRE ) ( rec_get recs r C_TAIL )
     : ~ i k 0
     ~ < k n {
-        = h * ^^ h ( dns_byte rdata + at k ) HASH_MUL
+        = h * ^^ h ( _data_byte rdata at k fold ) HASH_MUL
         = k + k 1
     }
     ^ h
@@ -208,7 +215,7 @@ $ `zone.nu`
 
 // Is record `r` there already (RFC 2181 §5: a set holds no record twice)?
 // `dups` is a table as `table`, of records by _rec_hash.
-@ _rec_known ( Vec i ) recs ( Vec u ) rdata ( Vec i ) dups i h i r → b {
+@ _rec_known ( Vec i ) recs ( Vec u ) rdata ( Vec i ) dups i h i r i fold → b {
     : i mask - ( vec_len [i] dups ) 1
     : i tag ( hash_tag h )
     : ~ i slot & ( hash_slot h ) mask
@@ -219,7 +226,7 @@ $ `zone.nu`
         : i o - & e 0xFFFFFFFF 1
         ? & & == >> e 32 tag == ( rec_get recs o C_NODE ) ( rec_get recs r C_NODE )
         == ( rec_get recs o C_TYPE ) ( rec_get recs r C_TYPE ) {
-            ? ( _rec_same recs rdata o r ) { ^ T } {}
+            ? ( _rec_same recs rdata o r fold ) { ^ T } {}
         } {}
         = slot & + slot 1 mask
         = left - left 1
@@ -227,9 +234,10 @@ $ `zone.nu`
     ^ F
 }
 
-// Take the record whose data was just written to `rdata` from `at` on.
-// One the set holds already is dropped.
-@ rec_add ( Vec i ) nodes ( Vec i ) recs ( Vec u ) rdata ( Vec i ) dups ( Vec i ) dhashes i node i type i ttl i at i pre i name i name2 i line → v {
+// Take the record whose data was just written to `rdata` from `at` on; from
+// its byte `fold` on it is names (rdata.nu's plain_from). One the set holds
+// already is dropped.
+@ rec_add ( Vec i ) nodes ( Vec i ) recs ( Vec u ) rdata ( Vec i ) dups ( Vec i ) dhashes i node i type i ttl i at i pre i name i name2 i line i fold → v {
     : i r / ( vec_len [i] recs ) REC
     ( vec_push [i] recs node )
     ( vec_push [i] recs type )
@@ -241,8 +249,8 @@ $ `zone.nu`
     ( vec_push [i] recs - - ( vec_len [u] rdata ) at pre )
     ( vec_push [i] recs -1 )
     ( vec_push [i] recs line )
-    : i h ( _rec_hash recs rdata r )
-    ? ( _rec_known recs rdata dups h r ) {
+    : i h ( _rec_hash recs rdata r fold )
+    ? ( _rec_known recs rdata dups h r fold ) {
         : b _r ( vec_truncate [i] recs * r REC )
         : b _d ( vec_truncate [u] rdata at )
         ^
@@ -270,52 +278,157 @@ $ `zone.nu`
     ^ -1
 }
 
-// The set of the records of type `t` at a node, from record `from` on. Each
-// record is taken off the list. E_NONE, or E_SET_SIZE.
-@ _write_set ( Vec i ) nodes ( Vec i ) recs ( Vec u ) rdata i from i t ( Vec i ) sets ( Vec u ) data ( Vec i ) refs → i {
-    : i ttl ( rec_get recs from C_TTL )
-    : b plain < ( rec_get recs from C_NAME ) 0
-    : i start ( vec_len [u] data )
-    : i first / ( vec_len [i] refs ) REF
-    : ~ i count 0
-    : ~ i size 0
-    : ~ i r from
+@ _swap ( Vec i ) v i a i b → v {
+    : i x ( num v a )
+    ( put v a ( num v b ) )
+    ( put v b x )
+}
+
+// The number at `at` of a heap of the first `end` numbers goes down to where
+// none below it is larger.
+@ _sift ( Vec i ) v i from i end → v {
+    : ~ i at from
+    ~ < + * 2 at 1 end {
+        : i left + * 2 at 1
+        : i child ? & < + left 1 end < ( num v left ) ( num v + left 1 ) + left 1 left
+        ? < ( num v at ) ( num v child ) { ( _swap v at child ) } {}
+        = at child
+    }
+}
+
+@ _sort ( Vec i ) v → v {
+    : i n ( vec_len [i] v )
+    : ~ i k >> n 1
+    ~ > k 0 {
+        = k - k 1
+        ( _sift v k n )
+    }
+    = k n
+    ~ > k 1 {
+        = k - k 1
+        ( _swap v 0 k )
+        ( _sift v 0 k )
+    }
+}
+
+// A node's records into `order`, the first of them `head`: `type << 32 |
+// record`, so by their types, and those of a type as they came.
+@ _by_type ( Vec i ) recs i head ( Vec i ) order → v {
+    ( vec_clear [i] order )
+    : ~ i r head
     ~ >= r 0 {
-        ? == ( rec_get recs r C_TYPE ) t {
-            : i at ( rec_get recs r C_AT )
-            : i pre ( rec_get recs r C_PRE )
-            : i tail ( rec_get recs r C_TAIL )
-            : i n1 ( rec_get recs r C_NAME )
-            : i n2 ( rec_get recs r C_NAME2 )
-            ? plain {
-                // the owner: a pointer to the question's name
-                ( vec_push [u] data 192 )
-                ( vec_push [u] data # u DNS_HEADER )
-            } {
-                ( vec_push [i] refs ( vec_len [u] data ) )
-                ( vec_push [i] refs pre )
-                ( vec_push [i] refs n1 )
-                ( vec_push [i] refs n2 )
-                ( vec_push [i] refs tail )
-                = size + size + ( num nodes + * n1 NODE N_LEN ) ( num nodes + * n2 NODE N_LEN )
-            }
-            ( dns_put_u16 data t )
-            ( dns_put_u16 data DNS_CLASS_IN )
-            ( dns_put_u32 data ttl )
-            ? plain { ( dns_put_u16 data + pre tail ) } {}
-            ( copy_bytes rdata at + pre tail data )
-            = size + size + + pre tail 12
-            = count + count 1
-            ( put recs + * r REC C_TYPE -1 )
-        } {}
+        ( vec_push [i] order | << ( rec_get recs r C_TYPE ) 32 r )
         = r ( rec_get recs r C_NEXT )
     }
+    ( _sort order )
+}
+
+// Where in `order` the records of the type at `from` end.
+@ _run_end ( Vec i ) order i from → i {
+    : i n ( vec_len [i] order )
+    : i t >> ( num order from ) 32
+    : ~ i k from
+    ~ & < k n == >> ( num order k ) 32 t { = k + k 1 }
+    ^ k
+}
+
+// How many bytes the name of node `id` takes in a response that has written
+// the names in `seen` (answer.nu's put_name, `size` bytes into the answer).
+@ _name_size ( Vec i ) nodes i id i size ( Vec i ) seen → i {
+    : ~ i n id
+    : ~ i bytes 0
+    ~ > ( num nodes + * n NODE N_LEN ) 1 {
+        ? ( _is_in seen n ) { ^ + bytes 2 } {}
+        ? & < ( vec_len [i] seen ) 32 < + size bytes 16000 { ( vec_push [i] seen n ) } {}
+        : i up ( num nodes + * n NODE N_PARENT )
+        = bytes + bytes - ( num nodes + * n NODE N_LEN ) ( num nodes + * up NODE N_LEN )
+        = n up
+    }
+    ^ + bytes 1
+}
+
+@ _is_in ( Vec i ) v i x → b {
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( num v k ) x { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The bytes of `count` records of `refs` from `first` on in an answer for
+// the name of node `owner`, compressed. `seen` is scratch.
+@ _packed_size ( Vec i ) nodes ( Vec i ) refs i first i count i owner ( Vec i ) seen → i {
+    ( vec_clear [i] seen )
+    : i _o ( _name_size nodes owner 0 seen )
+    : ~ i size 0
+    : ~ i r first
+    ~ < r + first count {
+        = size + size + + 12 ( num refs + * r REF R_PRE ) ( num refs + * r REF R_TAIL )
+        = size + size ( _name_size nodes ( num refs + * r REF R_NAME ) size seen )
+        : i second ( num refs + * r REF R_NAME2 )
+        ? >= second 0 { = size + size ( _name_size nodes second size seen ) } {}
+        = r + r 1
+    }
+    ^ size
+}
+
+// The records `from` to `end` of `order`, all of one type, as a set of node
+// `owner`'s. Its size in a response.
+@ _write_set ( Vec i ) nodes ( Vec i ) recs ( Vec u ) rdata ( Vec i ) order i from i end i owner ( Vec i ) sets ( Vec u ) data ( Vec i ) refs ( Vec i ) seen → i {
+    : i head & ( num order from ) 0xFFFFFFFF
+    : i t ( rec_get recs head C_TYPE )
+    : i ttl ( rec_get recs head C_TTL )
+    : b plain < ( rec_get recs head C_NAME ) 0
+    : i start ( vec_len [u] data )
+    : i first / ( vec_len [i] refs ) REF
+    : ~ i k from
+    ~ < k end {
+        : i r & ( num order k ) 0xFFFFFFFF
+        : i at ( rec_get recs r C_AT )
+        : i pre ( rec_get recs r C_PRE )
+        : i tail ( rec_get recs r C_TAIL )
+        ? plain {
+            // the owner: a pointer to the question's name
+            ( vec_push [u] data 192 )
+            ( vec_push [u] data # u DNS_HEADER )
+        } {
+            ( vec_push [i] refs ( vec_len [u] data ) )
+            ( vec_push [i] refs pre )
+            ( vec_push [i] refs ( rec_get recs r C_NAME ) )
+            ( vec_push [i] refs ( rec_get recs r C_NAME2 ) )
+            ( vec_push [i] refs tail )
+        }
+        ( dns_put_u16 data t )
+        ( dns_put_u16 data DNS_CLASS_IN )
+        ( dns_put_u32 data ttl )
+        ? plain { ( dns_put_u16 data + pre tail ) } {}
+        ( copy_bytes rdata at + pre tail data )
+        = k + k 1
+    }
+    : i size - ( vec_len [u] data ) start
     ( vec_push [i] sets t )
     ( vec_push [i] sets ttl )
-    ( vec_push [i] sets count )
+    ( vec_push [i] sets - end from )
     ( vec_push [i] sets ? plain start first )
-    ( vec_push [i] sets ? plain - ( vec_len [u] data ) start -1 )
-    ^ ? > size SET_MAX E_SET_SIZE E_NONE
+    ( vec_push [i] sets ? plain size -1 )
+    ^ ? plain size ( _packed_size nodes refs first - end from owner seen )
+}
+
+// Every set of node `n`, whose records `order` holds. The first record of a
+// set that no response can hold, or -1.
+@ _write_sets ( Vec u ) names ( Vec i ) nodes ( Vec i ) recs ( Vec u ) rdata ( Vec i ) order i n ( Vec i ) sets ( Vec u ) data ( Vec i ) refs ( Vec i ) seen → i {
+    // a wildcard's records answer for names of any length
+    : i room - ROOM ? ( _is_wild names nodes n ) 255 ( num nodes + * n NODE N_LEN )
+    : i count ( vec_len [i] order )
+    : ~ i k 0
+    ~ < k count {
+        : i end ( _run_end order k )
+        ? > ( _write_set nodes recs rdata order k end n sets data refs seen ) room { ^ & ( num order k ) 0xFFFFFFFF } {}
+        = k end
+    }
+    ^ -1
 }
 
 // What may not stand together at one name. E_NONE, or why; `line` is a
@@ -382,6 +495,8 @@ $ `zone.nu`
     ? >= soa2 0 { ( vec_push [i] w ( rec_get recs soa2 C_LINE ) ) ^ E_SOA_TWICE } {}
     ? < ( _next_of recs ( num nodes + * apex NODE N_SET ) DNS_TYPE_NS ) 0 { ^ E_NO_NS } {}
     ( _shape names nodes recs n0 n1 apex )
+    : ( Vec i ) order ( vec_new [i] )
+    : ( Vec i ) seen ( vec_new [i] )
     : ~ i n n0
     ~ < n n1 {
         : i head ( num nodes + * n NODE N_SET )
@@ -389,15 +504,9 @@ $ `zone.nu`
         ? >= head 0 {
             : i bad ( _check_node names nodes recs n apex )
             ? != bad E_NONE { ( vec_push [i] w ( rec_get recs head C_LINE ) ) ^ bad } {}
-            : ~ i r head
-            ~ >= r 0 {
-                : i t ( rec_get recs r C_TYPE )
-                ? >= t 0 {
-                    : i e ( _write_set nodes recs rdata r t sets data refs )
-                    ? != e E_NONE { ( vec_push [i] w ( rec_get recs r C_LINE ) ) ^ e } {}
-                } {}
-                = r ( rec_get recs r C_NEXT )
-            }
+            ( _by_type recs head order )
+            : i large ( _write_sets names nodes recs rdata order n sets data refs seen )
+            ? >= large 0 { ( vec_push [i] w ( rec_get recs large C_LINE ) ) ^ E_SET_SIZE } {}
         } {}
         ( put nodes + * n NODE N_SET first )
         ( put nodes + * n NODE N_SETS - / ( vec_len [i] sets ) SET first )

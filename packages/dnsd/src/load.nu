@@ -167,7 +167,7 @@ $ `rdata.nu`
     : i de ( _read_data t l type names nodes table hashes zi origin nm gen w rdata )
     ? != de E_NONE { ^ de } {}
     : i pre ? < ( num l L_NAME ) 0 - ( vec_len [u] rdata ) at ( num l L_PRE )
-    ( rec_add nodes recs rdata dups dhashes owner type ttl at pre ( num l L_NAME ) ( num l L_NAME2 ) line )
+    ( rec_add nodes recs rdata dups dhashes owner type ttl at pre ( num l L_NAME ) ( num l L_NAME2 ) line ( plain_from rdata at type ) )
     ^ E_NONE
 }
 
