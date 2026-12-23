@@ -15449,6 +15449,16 @@ unsafe @ eng_keep_fn → v {
     ( __et_asked was )
 }
 
+// Does a value of type `t` hold a handle whose payload another may share?
+@ __shares_payload i t → b {
+    ? < t 0 { ^ T } {}
+    : i sh ( wv_new )
+    ( et_shared_in t sh )
+    : b any > ( wv_len sh ) 0
+    ( wv_drop sh )
+    ^ any
+}
+
 @ et_reaches_shared i t i sh → b {
     : i was ( __et_ask )
     : b r ( __et_reaches t sh )
@@ -20137,8 +20147,9 @@ unsafe @ eng_byte s w i k → i {
         ^ ( nurl_str_cat4
         ( nurl_str_cat4 what ` holds ` src `, which it, or a closure it holds, took over when it was made ` )
         ( nurl_str_cat3 `and gave away when it ran at line ` ( nurl_str_int ( el_end_line l ) ) `: another run has none to give. ` )
-        ( nurl_str_cat3 `Run ` what ` once, or let the closure whose body gives it away give a copy` )
-        ? == 0 ( nurl_str_len b ) `.` ( nurl_str_cat3 `: ( mem_dup ` b ` ).` ) )
+        ? ( et_copyable ( eng_ty_of ( el_place l ) ) )
+        ( nurl_str_cat4 `Run ` what ` once, or let the closure whose body gives it away give a copy` ? == 0 ( nurl_str_len b ) ( nurl_str_cat `.` `` ) ( nurl_str_cat3 `: ( mem_dup ` b ` ).` ) )
+        ( nurl_str_cat3 `Run ` what ` once: its type has no copy. A closure to run more often makes the value in its body.` ) `` )
     } {}
     : s ended ( nurl_str_cat4 ` ended at line ` ( nurl_str_int ( el_end_line l ) ) ` — ` ( eng_end_why l ) )
     ? held {
@@ -23886,8 +23897,9 @@ unsafe @ eng_byte s w i k → i {
                     ~ < k ( wv_len caps ) {
                         // (what the env took over is its own: the body
                         // changes that, and nothing of the binding it came
-                        // from, whose views ended with the move)
-                        ? & == ( wv_at caps k ) pk != ( el_kind ( wv_at capl / k 2 ) ) LK_SHARE {
+                        // from, whose views ended with the move. Not a payload
+                        // that another handle may reach)
+                        ? && == ( wv_at caps k ) pk || != ( el_kind ( wv_at capl / k 2 ) ) LK_SHARE ( __shares_payload ( eng_ty_of ( wv_at caps + k 1 ) ) ) {
                             : i place ( wv_at caps + k 1 )
                             : i cv ( pl_var place )
                             : i cav ( st_av st cv )
@@ -24050,7 +24062,10 @@ unsafe @ eng_byte s w i k → i {
                         : i he ( sq_at held k )
                         : i hp ( he_path he )
                         : i l ( he_loan he )
-                        ? & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base == ( ee_cap_no ( ep_last hp ) ) pk ( el_is_loan l ) {
+                        // (what the env took over is its own, and none of the
+                        // binding it came from: run_closures. Not a payload
+                        // that another handle reaches too: that one goes on)
+                        ? && & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base == ( ee_cap_no ( ep_last hp ) ) pk ( el_is_loan l ) || != ( el_kind l ) LK_SHARE ( __shares_payload ( eng_ty_of ( el_place l ) ) ) {
                             : i place ( el_place l )
                             ( wv_push out ( pl_make ( pl_var place ) ( ep_cat ( pl_path place ) ( tp_at t 3 1 ) ) ) )
                             ( wv_push out ( tp_at t 3 2 ) )

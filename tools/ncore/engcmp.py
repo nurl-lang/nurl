@@ -177,7 +177,7 @@ def _verdict_job(job):
 def verdicts(results, jobs):
     """The engine's verdict on every program of a `run.py` results
     file against the reference's verdict in it."""
-    ref = {}
+    ref, marks = {}, {}
     made = None
     for line in open(results, encoding="utf-8"):
         f = line.rstrip("\n").split("\t")
@@ -185,6 +185,7 @@ def verdicts(results, jobs):
             made = f[1]
         if len(f) < 3:
             continue
+        marks[f[0]] = f[-1]
         ref[f[0]] = "runs-clean" if f[2] == "runs-clean" else ("skip" if f[1] == "skip" else "rejected")
     if made != fromnurlc.made_by():
         # (a verdict of another reference checker, or on another nurlc's IR,
@@ -192,14 +193,18 @@ def verdicts(results, jobs):
         print(f"engcmp: {results} was not made by this nurlc and this tools/ncore: run tools/ncore/run.py first")
         return 2
     holes = os.path.join(ROOT, "tools", "fuzz", "holes")
-    work = []
+    work, changed = [], []
     for name in sorted(ref):
         path = name if os.path.isabs(name) else os.path.join(holes, name)
         for sub in (("compiler", "tests"), ("examples",)):
             if not os.path.exists(path):
                 path = os.path.join(ROOT, *sub, name)
-        work.append((name, path))
-    same, differ, norun = 0, [], []
+        if os.path.exists(path) and fromnurlc.program_mark(path) != marks[name]:
+            changed.append(name)
+        else:
+            work.append((name, path))
+    # (a verdict on another text of the program is none on this one)
+    same, differ, norun = 0, [], [(name, "the program changed since run.py ran") for name in changed]
     with ProcessPoolExecutor(max_workers=jobs) as ex:
         for name, verdict, errs in ex.map(_verdict_job, work):
             if verdict.startswith(NORUN):

@@ -44,7 +44,15 @@ def made_by():
             h.update(src.read())
     with open(nurlc_binary(), "rb") as src:
         h.update(src.read())
+    for mode in ("NCORE_WALK", "NCORE_DERIVE"):
+        h.update(b"1" if os.environ.get(mode) == "1" else b"0")
     return h.hexdigest()
+
+
+def program_mark(path):
+    """What tells the text of the program at `path` from another's."""
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()[:16]
 
 
 KINDS = {0: "param", 1: "local", 2: "temp", 3: "param"}

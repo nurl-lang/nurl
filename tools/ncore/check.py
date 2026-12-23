@@ -4967,9 +4967,12 @@ class FnCheck:
                     for place, pdt, cl in zip(caps.get(k, ()), capdeep.get(k, ()), caploans.get(k, ())):
                         # (what the env took over is its own: the body changes
                         # that, and nothing of the binding it came from, whose
-                        # views ended with the move)
+                        # views ended with the move. Not a payload that
+                        # another handle may reach)
                         if self.loans[cl][1] == "share":
-                            continue
+                            ty = self.ty_of_place(place)
+                            if ty is not None and not self.T.shared_in(ty):
+                                continue
                         cur = st.vals.get(place[0])
                         if (eff == "replace" and not path and not place[1] and cur is not None and cur.own == "L"
                                 and self.fn.vars[place[0]].kind == "local"):
@@ -5501,6 +5504,13 @@ class FnCheck:
                 for hp, l in av.held:
                     if hp[:n] == base and len(hp) == n + 1 and hp[n] == f"^{k}" and l in self.loans:
                         place = self.loans[l][0]
+                        # (what the env took over is its own, and none of the
+                        # binding it came from: run_closures. Not a payload
+                        # that another handle reaches too: that one goes on)
+                        if self.loans[l][1] == "share":
+                            ty = self.ty_of_place(place)
+                            if ty is not None and not self.T.shared_in(ty):
+                                continue
                         out.append(((place[0], place[1] + tuple(path)), eff))
         return out
 

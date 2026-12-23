@@ -16,8 +16,9 @@
   a slice's callee got an empty slice.
 - **A closure hands over a copy of an `inout` parameter** (AGORA-1526) of
   the function that made it: the value is the caller's. It was released
-  twice, or never. One that cannot be copied is refused, and so is a
-  captured slice handed to a `sink`: hand it over outside the closure.
+  twice, or never. One that cannot be copied is refused, unless it has a
+  `% Drop` and the function takes it over; so is a captured slice handed to
+  a `sink`: hand it over outside the closure.
 
 ### Changed
 

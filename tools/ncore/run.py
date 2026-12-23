@@ -249,6 +249,7 @@ def main(argv):
     # (what the verdicts are of, read before the first and after the last: a
     # build that replaces nurlc in between leaves verdicts of two compilers)
     made = fromnurlc.made_by() if len(files) > 3 else None
+    marks = {os.path.basename(f): fromnurlc.program_mark(f) for f in files} if len(files) > 3 else {}
     work = files
     if jobs > 1 and len(files) > 3:
         import multiprocessing
@@ -299,7 +300,7 @@ def main(argv):
         try:
             with open(fd, "w", encoding="utf-8") as f:
                 f.write(f"#made-by\t{made}\n")
-                f.write("".join(f"{n}\t{st}\t{err if err else detail}\n" for n, st, detail, err in done))
+                f.write("".join(f"{n}\t{st}\t{err if err else detail}\t{marks[n]}\n" for n, st, detail, err in done))
             os.replace(tmp, os.path.join(HERE, out))
         except BaseException:
             os.unlink(tmp)

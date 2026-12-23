@@ -2438,7 +2438,8 @@ fixed:
   value until the closure runs;
 - an `inout` parameter of the function that makes the closure stays the
   caller's: what the body hands on of it is a copy, so the closure may run
-  again, and one with no copy is refused;
+  again, and one with no copy is refused (one with a `% Drop` that the
+  function takes over is the function's own, §7.6, and moves);
 - a captured slice (`[T`) is a view of what made the closure: handing it
   to a `sink` is refused;
 - releasing a parameter inside the body is a compile error.
