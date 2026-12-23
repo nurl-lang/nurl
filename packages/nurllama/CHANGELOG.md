@@ -2,6 +2,20 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.12] — 2026-12-23
+
+### Performance
+
+- A decode step of NemoChonk's streamed experts waits for their up projections
+  only (AGORA-1576). A ReLU² leaves 85 % of an expert's hidden units at zero,
+  and of the down projection only the columns of the others are needed: those a
+  step reads over the bus, from the copy in RAM. The down projections come to
+  their slots in turns that have nothing to load. They lie by columns there
+  now, in RAM as on the device, which also makes a step's product (20 µs for 33,
+  ten experts) and a prompt's (516 for 549) faster. Same text to the letter.
+  RTX 4090, 31 GB of RAM, 2000 tokens in, 300 out: 58.6 tok/s for 56.2, and 33
+  ms for 38 between the slowest hundredth of the tokens.
+
 ## [0.46.11] — 2026-12-23
 
 ### Performance

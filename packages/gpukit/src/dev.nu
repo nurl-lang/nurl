@@ -476,6 +476,61 @@ unsafe @ gk_pinned_buf GpuKit kit GpuPinned h i off i n i dtype → GkBuf {
     ^ @ GkBuf { + at off n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { + at off ( GpuKit_share kit ) ( vec_new [u] ) ( gpu_pinned_share h ) } ) } } }
 }
 
+// Room for `n` pieces of page-locked memory, `bytes` at most in each, that
+// kernels read over the bus as one row of bytes (gk_call_pieces_in): what the
+// host puts there needs no upload, and memory that comes and goes with what
+// the machine has to give needs no new kernel. None has a piece yet.
+unsafe @ gk_pieces GpuKit kit i n i bytes → GkPieces {
+    : ~ i s 3
+    ~ & < << 1 s bytes < s 48 { = s + s 1 }
+    : ~ ( Vec GpuPinned ) held ( vec_new [GpuPinned] )
+    : ( Vec i ) t ( vec_zeroed [i] + 1 * 2 ? < n 1 1 n )
+    : b _s ( vec_set [i] t 0 s )
+    : ~ i k 0
+    ~ < k n { ( vec_push [GpuPinned] held ( gpu_pinned_none ) ) = k + k 1 }
+    : ~ GkBuf tab ( gk_dbuf_new kit ( vec_len [i] t ) GK_I64 )
+    ? ( gk_buf_ok tab ) { ? ( gk_dbuf_upload_i kit tab t ) {} { = tab ( gk_buf_none GK_I64 ) } } {}
+    ^ @ GkPieces { ( arc_new [GkPiecesImpl] @ GkPiecesImpl { ( GpuKit_share kit ) tab n s held } ) }
+}
+
+// (a launch recorded over them may outlive them: it finds nothing there)
+% Drop GkPiecesImpl {
+    unsafe @ drop GkPiecesImpl x → v {
+        ? ( gk_buf_ok . x tab ) {} { ^ }
+        : b _s ( gk_sync . x kit )
+        : b _u ( gk_dbuf_upload_i . x kit ( gk_buf_view . x tab 1 * 2 ? < . x n 1 1 . x n ) ( vec_zeroed [i] * 2 ? < . x n 1 1 . x n ) )
+    }
+}
+
+unsafe @ gk_pieces_ok GkPieces t → b { ^ ( gk_buf_ok . ( arc_get [GkPiecesImpl] . t a ) tab ) }
+
+// Byte `off` of piece `k`, as the kernels count.
+unsafe @ gk_pieces_at GkPieces t i k i off → i { ^ + << k . ( arc_get [GkPiecesImpl] . t a ) shift off }
+
+// Piece `k` is `h` from here on, or nothing (gpu_pinned_none): what was
+// launched so far has ended, so the memory it was can go. F, and nothing
+// there, when `h` is longer than a piece or the device does not see it.
+unsafe @ gk_pieces_put GkPieces t i k GpuPinned h → b {
+    : *GkPiecesImpl p ( arc_ptr [GkPiecesImpl] . t a )
+    ? | | ! ( gk_buf_ok . p tab ) < k 0 >= k . p n { ^ F } {}
+    : i bytes ( gpu_pinned_bytes h )
+    : i at ? | ! ( gpu_pinned_ok h ) > bytes << 1 . p shift 0 ( gpu_pinned_addr ( gk_gpu . p kit ) h )
+    : ( Vec i ) e ( vec_new [i] )
+    ( vec_push [i] e at )
+    ( vec_push [i] e ? == at 0 0 bytes )
+    // (the upload comes behind the graphs started, and gk_sync behind the rest)
+    : b _s ( gk_sync . p kit )
+    ? ( gk_dbuf_upload_i . p kit ( gk_buf_view . p tab + 1 * 2 k 2 ) e ) {} { ^ F }
+    ( vec_set [GpuPinned] . p held k ? == at 0 ( gpu_pinned_none ) ( gpu_pinned_share h ) )
+    ^ | != at 0 ! ( gpu_pinned_ok h )
+}
+
+// (for checked.nu: the table as the buffer a call binds)
+unsafe @ _gk_pieces_tab GkPieces t → GkBBuf {
+    : GkBuf b ( mem_dup . ( arc_get [GkPiecesImpl] . t a ) tab )
+    ^ ( gk_bbuf_of b 0 * 8 ( gk_buf_len b ) )
+}
+
 // The point behind everything launched on the kit so far (gpu.nu: GpuMark);
 // gpu_mark_wait waits for it.
 @ gk_mark GpuKit kit → GpuMark { ^ ( gpu_mark ( gk_gpu kit ) ) }

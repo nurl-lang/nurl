@@ -53,7 +53,9 @@ $ `devbuf.nu`
 // One binding: kind 0 f64 input, 1 f64 output, 2 i64 input, 3 i64 output,
 // 4 i64 scalar, 5 f64 scalar, 6 f64 input view, 7 i64 input view, 8 device
 // buffer read, 9 device buffer read and written, 10 f64 output view, 11 i64
-// output view, 12 16-bit float device buffer read (as floats). `slot` indexes fv / iv for a buffer and holds
+// output view, 12 16-bit float device buffer read (as floats), 13 byte
+// buffer read, 14 read and written, 15 bytes in pieces read (the buffer is
+// their table). `slot` indexes fv / iv for a buffer and holds
 // the value (an f64's bits) for a scalar.
 : GkCall {
     ( Vec String ) names
@@ -162,6 +164,14 @@ $ `devbuf.nu`
 @ gk_call_bytes_in inout GkCall c s name GkBBuf q → v {
     ( __gkc_add c name 13 ( vec_len [GkBBuf] . c qb ) )
     ( vec_push [GkBBuf] . c qb ( _gk_bbuf_share q ) )
+}
+
+// Bytes that lie in pieces (dev.nu: GkPieces) the kernel reads: LD32 gives the
+// aligned word holding byte i, LD16 and LD a part of it, byte i being
+// gk_pieces_at's; 0 where there is no piece. No windows.
+@ gk_call_pieces_in inout GkCall c s name GkPieces t → v {
+    ( __gkc_add c name 15 ( vec_len [GkBBuf] . c qb ) )
+    ( vec_push [GkBBuf] . c qb ( _gk_pieces_tab t ) )
 }
 
 // A byte buffer the kernel reads and writes: as gk_call_bytes_in, and
@@ -764,6 +774,23 @@ static __device__ inline unsigned int __gk_ldu32_32(const unsigned char* p, long
 #define __gk_ldu16_32 __gk_ldu16
 #define __gk_ldu32_32 __gk_ldu32
 #endif
+// Bytes in pieces: p is their table, n its bytes — the shift from a byte
+// to its piece, then an address and a length for each. A piece that is not
+// there has the address 0, and is read as zeros.
+#ifdef __CUDACC__
+static __device__ inline
+#else
+static inline
+#endif
+unsigned int __gk_ldp32(const unsigned char* p, long long n, long long i) {
+    const unsigned long long* t = (const unsigned long long*)p;
+    unsigned long long u = (unsigned long long)i & ~3ULL, s = t[0], k = u >> s;
+    if (k >= ((unsigned long long)n - 8) / 16) return 0;
+    unsigned long long a = t[1 + 2 * k], b = t[2 + 2 * k], o = u - (k << s);
+    return a != 0 && o + 4 <= b ? *(const unsigned int*)(a + o) : 0;
+}
+#define __gk_ldp16(p, n, i) ((__gk_ldp32(p, n, i) >> (8 * ((i) & 2))) & 65535u)
+#define __gk_ldp8(p, n, i) ((__gk_ldp32(p, n, i) >> (8 * ((i) & 3))) & 255u)
 // A byte window's word (w = 2 or 4 bytes): the aligned word holding window
 // byte i when the whole word lies inside the window [wo, wo + wl); else the
 // window's first whole word; a window with none (or a strided one) reads
@@ -1647,13 +1674,13 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     ? ( _gk_census kit ) { ^ T } {}
     : i want . ( gk_gpu kit ) ctx
     : i kd ( vec_at [i] . c kinds k )
-    ? | == kd 13 == kd 14 { ^ == . ( _gk_bbuf_gpu ( __gkc_bbuf c k ) kit ) ctx want } {}
+    ? | | == kd 13 == kd 14 == kd 15 { ^ == . ( _gk_bbuf_gpu ( __gkc_bbuf c k ) kit ) ctx want } {}
     ? == kd 12 { ^ == . ( _gk_hbuf_gpu ( __gkc_hbuf c k ) kit ) ctx want } {}
     ^ == . ( _gk_buf_gpu ( __gkc_dbuf c k ) kit ) ctx want
 }
 
 @ __gkc_live GkCall c i k → b {
-    ? | == ( vec_at [i] . c kinds k ) 13 == ( vec_at [i] . c kinds k ) 14 {
+    ? | | == ( vec_at [i] . c kinds k ) 13 == ( vec_at [i] . c kinds k ) 14 == ( vec_at [i] . c kinds k ) 15 {
         : GkBBuf q ( __gkc_bbuf c k )
         ^ & ( gk_bbuf_ok q ) >= . q n 4
     } {}
@@ -1719,12 +1746,13 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     ? == ( vec_at [i] . c kinds k ) 12 { ^ ? . ( __gkc_hbuf c k ) bf 98 104 } {}
     ? == ( vec_at [i] . c kinds k ) 13 { ^ 113 } {}
     ? == ( vec_at [i] . c kinds k ) 14 { ^ 81 } {}
+    ? == ( vec_at [i] . c kinds k ) 15 { ^ 112 } {}
     ^ + 48 . ( __gkc_dbuf c k ) dtype
 }
 
 // Binding `k`'s device byte range [lo, hi) (a device or half buffer).
 @ __gkc_drange GkCall c i k inout i lo inout i hi → v {
-    ? | == ( vec_at [i] . c kinds k ) 13 == ( vec_at [i] . c kinds k ) 14 {
+    ? | | == ( vec_at [i] . c kinds k ) 13 == ( vec_at [i] . c kinds k ) 14 == ( vec_at [i] . c kinds k ) 15 {
         : GkBBuf q ( __gkc_bbuf c k )
         = lo . q dptr
         = hi + lo . q n
@@ -2108,6 +2136,19 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
                 = w8 + w8 1
             }
         } {}
+        ? == kd 15 {
+            : s nm ( string_data ( vec_at [String] . c names k ) )
+            : ~ i w8 0
+            ~ < w8 3 {
+                : s pre ? == w8 0 `LD_` ? == w8 1 `LD16_` `LD32_`
+                : s fn ? == w8 0 `(i) __gk_ldp8(__gk_p` ? == w8 1 `(i) __gk_ldp16(__gk_p` `(i) __gk_ldp32(__gk_p`
+                ( string_push_str src `#undef __GK_` ) ( string_push_str src pre ) ( string_push_str src nm )
+                ( string_push_str src `\n#define __GK_` ) ( string_push_str src pre ) ( string_push_str src nm )
+                ( string_push_str src fn ) ( string_push_int src k )
+                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+                = w8 + w8 1
+            }
+        } {}
         = k + k 1
     }
     ( __gkc_local_src src lcn lct lcz )
@@ -2153,7 +2194,7 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
         } ? == kd 12 {
             ( string_push_str src `const unsigned short* __restrict__ __gk_p` ) ( string_push_int src k )
             ( __gkc_nparam src k . c exact )
-        } ? == kd 13 {
+        } ? | == kd 13 == kd 15 {
             ( string_push_str src `const unsigned char* __restrict__ __gk_p` ) ( string_push_int src k )
             ( __gkc_nparam src k . c exact )
         } ? == kd 14 {
@@ -2188,7 +2229,7 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
             : ~ i ln -1
             ? | == kd 8 == kd 9 { = ln . ( __gkc_dbuf c k ) n } {}
             ? == kd 12 { = ln . ( __gkc_hbuf c k ) n } {}
-            ? | == kd 13 == kd 14 { = ln . ( __gkc_bbuf c k ) n } {}
+            ? | | == kd 13 == kd 14 == kd 15 { = ln . ( __gkc_bbuf c k ) n } {}
             ? >= ln 0 {
                 ( string_push_str src `const long long __gk_n` ) ( string_push_int src k ) ( string_push_str src ` = ` ) ( string_push_int src ln )
                 ( string_push_str src `LL; (void)__gk_n` ) ( string_push_int src k ) ( string_push_str src `_;
@@ -2272,9 +2313,9 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     ~ < k nb {
         : s nm ( string_data ( vec_at [String] . c names k ) )
         : i kd ( vec_at [i] . c kinds k )
-        ? | | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 | == kd 4 == kd 5 {} { = . c err ( __gkc_why `gk_run_checked_dev takes device buffers and scalars` nm ) ^ ( __gkc_none ) }
+        ? | | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 | | == kd 4 == kd 5 == kd 15 {} { = . c err ( __gkc_why `gk_run_checked_dev takes device buffers and scalars` nm ) ^ ( __gkc_none ) }
         ( string_push_char key 1 ) ( string_push_str key nm ) ( string_push_char key + 48 kd )
-        ? | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 {
+        ? | | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 == kd 15 {
             ? ( __gkc_live c k ) {} { = . c err ( __gkc_why `an empty or failed device buffer` nm ) ^ ( __gkc_none ) }
             ? ( __gkc_ondev kit c k ) {} { = . c err ( __gkc_why `a buffer on another device than the kit's` nm ) ^ ( __gkc_none ) }
             ( string_push_char key ( __gkc_dtch c k ) )
@@ -2285,7 +2326,7 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
         } {}
         // What the kernel only reads stays put while it runs: no buffer it
         // writes overlaps it.
-        ? | | == kd 8 == kd 12 == kd 13 {
+        ? | | | == kd 8 == kd 12 == kd 13 == kd 15 {
             : ~ i lo 0
             : ~ i hi 0
             ( __gkc_drange c k lo hi )
@@ -2311,7 +2352,7 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
         : ~ i ln 1
         ? | == kd 8 == kd 9 { = ln . ( __gkc_dbuf c k ) n } {}
         ? == kd 12 { = ln . ( __gkc_hbuf c k ) n } {}
-        ? | == kd 13 == kd 14 { = ln . ( __gkc_bbuf c k ) n } {}
+        ? | | == kd 13 == kd 14 == kd 15 { = ln . ( __gkc_bbuf c k ) n } {}
         ? | == ln 0 > ln 4294967295 { = narrow F } {}
         ? . c exact { ( string_push_char key 4 ) ( string_push_int key ln ) } {}
         = k + k 1
@@ -2345,9 +2386,9 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
             : s nm ( string_data ( vec_at [String] . c names k ) )
             ? ( __gkc_name_ok nm ) {} { = . c err ( __gkc_why `binding name` nm ) ^ ( __gkc_none ) }
             : i kd ( vec_at [i] . c kinds k )
-            ? | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 { ( string_push_char bufs 32 ) ( string_push_str bufs nm ) } {}
+            ? | | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 == kd 15 { ( string_push_char bufs 32 ) ( string_push_str bufs nm ) } {}
             ? | == kd 9 == kd 14 { ( string_push_char outs 32 ) ( string_push_str outs nm ) } {}
-            ? | == kd 13 == kd 14 { ( string_push_char wbufs 32 ) ( string_push_str wbufs nm ) } {}
+            ? | | == kd 13 == kd 14 == kd 15 { ( string_push_char wbufs 32 ) ( string_push_str wbufs nm ) } {}
             ? & | == kd 8 == kd 9 ( __gkc_aligned4 c k ) { ( string_push_char f4bufs 32 ) ( string_push_str f4bufs nm ) } {}
             ? ( __gkc_alignedq c k ) { ( string_push_char qbufs 32 ) ( string_push_str qbufs nm ) } {}
             = k + k 1
@@ -2436,7 +2477,7 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
             : GkHBuf hk ( __gkc_hbuf c k )
             ( vec_push [i] args . hk dptr )
             ( vec_push [i] args ( gpu_arg_i64 . hk n ) )
-        } ? | == kd 13 == kd 14 {
+        } ? | | == kd 13 == kd 14 == kd 15 {
             : GkBBuf qk ( __gkc_bbuf c k )
             ( vec_push [i] args . qk dptr )
             ( vec_push [i] args ( gpu_arg_i64 . qk n ) )
@@ -2548,7 +2589,7 @@ unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ S
     = k 0
     ~ < k ( vec_len [String] . c names ) {
         : i kd ( vec_at [i] . c kinds k )
-        ? | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 { = wd + wd 2 } {
+        ? | | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 == kd 15 { = wd + wd 2 } {
             ( vec_push [String] snames ( string_from ( string_data ( vec_at [String] . c names k ) ) ) )
             ( vec_push [i] sword wd )
             = wd + wd 1

@@ -158,7 +158,7 @@ if [ "$BACKENDS" != cpu ]; then
         local i
         local r
         for i in 0 700 1400; do
-            r=$(curl -s -m 60 "http://127.0.0.1:$1/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}")
+            r=$(curl -s -m 60 "http://127.0.0.1:$1/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":${TOKENS:-16},\"temperature\":0}")
             # (no text, or none to speak of: like nothing else)
             case $r in *'"text":""'*) echo "empty $(date +%s%N)" ;; *'"text":'*) sed 's/.*"text"://; s/"finish_reason.*//' <<<"$r" ;; *) echo "no text $(date +%s%N)" ;; esac
         done
@@ -182,6 +182,20 @@ if [ "$BACKENDS" != cpu ]; then
     "$PY" $REF make "$WORK/long.gguf" q "" n_exp=64 ctx=65536
     long=$(MODEL=long CTX=65536 prompts); got=$(MODEL=long CTX=65536 prompts NURLLAMA_GRAPH=0)
     [ -n "$long" ] && [ "$long" = "$got" ] && ok "a window of 65536: the same texts with graphs and without" || bad "a window of 65536: other texts without graphs"
+    # (experts as wide as a down projection laid out by columns takes: a
+    # reply waits for up projections alone and reads the rest where the copies
+    # in RAM are — with places for all of them, and with fewer than it needs)
+    "$PY" $REF make "$WORK/cols.gguf" q "" n_exp=64 latent=256 ff_exp=512
+    wide=$(MODEL=cols TOKENS=60 prompts NURLLAMA_EXPERT_CACHE=0)
+    for e in "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=28" "NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=0"; do
+        got=$(MODEL=cols TOKENS=60 prompts $e)
+        f=$(sed -n 's/.*reply .* copied back), \([0-9]*\) used from RAM.*/\1/p' "$WORK/srv" | awk '{ n += $1 } END { print n + 0 }')
+        case $e in *RAM=0) g=$([ "$f" = 0 ] && echo 1) ;; *) g=$([ "$f" -gt 20 ] && echo 1) ;; esac
+        # (an expert is 2 x 256 x 512 weights of 17/32 bytes: each load counts it once, whether it came whole or in halves)
+        b=$(sed -n 's/.*reply [0-9]* hits, \([0-9]*\) loads .* \([0-9]*\) MiB in .*/\1 \2/p' "$WORK/srv" | awk '{ n += $1; b += $2 } END { print (b <= n * 139264 / 1048576 + 1) ? 1 : 0, b "MiB_for_" n }')
+        [ "${b% *}" = 1 ] || bad "down projections by columns, $e: bytes counted twice (${b#* })"
+        [ -n "$wide" ] && [ "$wide" = "$got" ] && [ -n "$g" ] && ok "down projections by columns, $e: the resident server's texts ($f of them read in RAM)" || bad "down projections by columns, $e: $f of them read in RAM"
+    done
     # (`start` loads the model as it starts and fills the cache while nobody
     # asks: the first prompt reads nothing from the file; what the prompts
     # used goes into a file and is what the next start fills it with first)
