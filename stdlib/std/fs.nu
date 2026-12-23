@@ -35,8 +35,10 @@
 //   ( file_open path )           → ! File IoErr     open a file for binary reading
 //   ( file_read_chunk f n )      → ! ( Vec u ) IoErr  up to n bytes; empty Vec at EOF
 //   ( file_eof f )               → b                T once the stream is drained
-//   ( file_close f )             → v                close now (optional: the
-//                                                    last owner closes it)
+//   ( file_close f )             → ! v IoErr        close now (optional: the
+//                                                    last owner closes it); F when
+//                                                    not all that was written
+//                                                    reached the file
 //
 // Examples:
 //   : ! String IoErr r ( read_file `data.txt` )
@@ -104,10 +106,12 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 // (stdlib/runtime_core.c, docs/MEMORY.md §7.7).
 & `c` @ nurl_cc_reclaim_fds → i32
 
-// `fopen`, retried once when the process had run out of descriptors and
+// `fopen`, made again when a signal interrupted it (a FIFO's sleeps, a file
+// on NFS), and once more when the process had run out of descriptors and
 // collecting unreachable cycles freed some.
 @ __fs_fopen s path s mode → s {
-    : s fp ( fopen path mode )
+    : ~ s fp ( fopen path mode )
+    ~ & == 0 # i fp == ( nurl_errno_get ) ( posix_const `EINTR` ) { = fp ( fopen path mode ) }
     ? == 0 # i fp { ? != 0 ( nurl_cc_reclaim_fds ) { ^ ( fopen path mode ) } {} } {}
     ^ fp
 }
@@ -646,7 +650,7 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
     : *u p ( vec_data [u] v )
     : ~ i off 0
     ~ < off n {
-        : i k ( write # i32 fd # *u + # i p off - n off )
+        : i k ( nurl_fd_write # i32 fd # *u + # i p off - n off )
         ? <= k 0 { ^ -1 } {}
         = off + off k
     }
@@ -719,8 +723,14 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
     ^ # *v h
 }
 
-@ nurl_file_close * v h → v {
-    ? != 0 # i h { : i32 _ ( fclose # s h ) } {}
+// fclose: 0 when all that was written reached the file, -1 when a write of
+// it failed, the last one here or an earlier one (nurl_file_write* cannot
+// say so: libc keeps the stream's mark). 0 for a null handle.
+@ nurl_file_close * v h → i {
+    ? == 0 # i h { ^ 0 } {}
+    : b lost != 0 # i ( ferror # *u h )
+    : i32 rc ( fclose # s h )
+    ^ ? | lost != 0 # i rc -1 0
 }
 
 // fputs the NUL-terminated `str` to `h`. NULL-safe on both args.
@@ -997,14 +1007,17 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
 }
 
 // Close the file now (optional: the last owner closes it). Every copy of
-// `f` sees it closed.
-@ file_close File f → v {
-    ? == 0 # i . f ctl { ^ } {}
+// `f` sees it closed. file_write_chunk leaves what it writes in a buffer, so
+// a full disk may show here first: a file whose bytes matter is closed (or
+// flushed) and the answer looked at. T for one that is closed already.
+@ file_close File f → !v IoErr {
+    ? == 0 # i . f ctl { ^ @ !v IoErr { T 0 } } {}
     : *FileImpl p ( shared_ptr [FileImpl] . f ctl )
-    ? != 0 # i . p fp {
-        ( nurl_file_close . p fp )
-        = . p fp # *v 0
-    } {}
+    ? == 0 # i . p fp { ^ @ !v IoErr { T 0 } } {}
+    : i rc ( nurl_file_close . p fp )
+    = . p fp # *v 0
+    ? == 0 rc { ^ @ !v IoErr { T 0 } } {}
+    ^ @ !v IoErr { F @ IoErr { WriteFailed } }
 }
 
 // ── Handle-based streaming writes + seeking ─────────────────────────

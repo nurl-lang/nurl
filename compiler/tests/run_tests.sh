@@ -36,6 +36,8 @@
 #    run_tests.sh --update        # (re)write goldens from actual
 #    run_tests.sh --update NAME…  # update only the named tests
 #    NURL_TEST_JOBS=N             # parallelism (default: nproc)
+#    NURL_TEST_FAULTS="eintr:1 …" # a program that passes runs again under each
+#                                 # (tools/fuzz/faults.sh sets it)
 #
 #  Artifacts are retained under a unique build/tests/run.* directory, printed
 #  at startup; the newest $NURL_TEST_KEEP_RUNS (default 3) earlier runs are
@@ -185,6 +187,33 @@ strip_root() {
         "$1" > "$1.sr" && mv -f "$1.sr" "$1"
 }
 
+# The program `bin` of test `name`, its output to `out`; its exit status. What
+# follows is set in its environment. Each run has its OWN scratch dir so
+# relative-path file side effects (a test writing `out.txt`, creating `pkg/`,
+# …) can never collide with a sibling running concurrently. The binary is
+# hard-linked in and invoked as `./$name` so argv[0] stays exactly `./$name`
+# (some tests print it) — a copy-free link, falling back to cp across
+# filesystems.
+# -k: plain `timeout` only sends SIGTERM, which a test spinning in a tight
+# loop can ignore indefinitely — such leftovers have been found burning a core
+# each 12 hours after their run. Declaring a hang is not the same as ending it.
+# The program's stderr joins its stdout in `$out`; `timeout`'s own does not: on
+# a host that dumps core (a container's piped core_pattern ignores `ulimit -c`)
+# it adds "the monitored command dumped core" after a test that aborts (oom_*:
+# the runtime's out-of-memory report), whose record is EXIT 134 and the
+# program's output on every host. (`exec` keeps argv[0] `./$name` and the
+# process timeout signals the test's own.)
+run_program() {  # name bin out [VAR=value…]
+    local name="$1" bin="$2" out="$3" rundir="$WORKDIR/run/$1" code
+    shift 3
+    rm -rf "$rundir"; mkdir -p "$rundir"
+    ln "$bin" "$rundir/$name" 2>/dev/null || cp "$bin" "$rundir/$name"
+    ( cd "$rundir" && $TIMEOUT_CMD ${TIMEOUT_CMD:+-k 5s "${TIMEOUT}s"} /bin/sh -c 'p="$0"; exec ${1:+env "$@"} "$p" 2>&1' "./$name" "$@" > "$out" ) 2>/dev/null
+    code=$?
+    rm -rf "$rundir"
+    return "$code"
+}
+
 # ── run_one <name> ──────────────────────────────────────────────
 #   Produces $WORKDIR/$name.actual (the record) and prints a single
 #   verdict token to stdout: PASS | FAIL | MISSING | UPDATED | SKIP.
@@ -230,29 +259,8 @@ run_one() {
             strip_root "$err"
             { echo "COMPILE OK"; echo "LINK FAIL"; } > "$act"; append_capped "$act" "$err"
         else
-            # Each test runs in its OWN scratch dir so relative-path file
-            # side effects (a test writing `out.txt`, creating `pkg/`, …)
-            # can never collide with a sibling running concurrently. The
-            # binary is hard-linked in and invoked as `./$name` so argv[0]
-            # stays exactly `./$name` (some tests print it) — a copy-free
-            # link, falling back to cp across filesystems.
-            local rundir="$WORKDIR/run/$name"
-            rm -rf "$rundir"; mkdir -p "$rundir"
-            ln "$bin" "$rundir/$name" 2>/dev/null || cp "$bin" "$rundir/$name"
-            # -k: plain `timeout` only sends SIGTERM, which a test spinning in
-            # a tight loop can ignore indefinitely — such leftovers have been
-            # found burning a core each 12 hours after their run. Declaring a
-            # hang is not the same as ending it.
-            # The program's stderr joins its stdout in `$out`; `timeout`'s
-            # own does not: on a host that dumps core (a container's piped
-            # core_pattern ignores `ulimit -c`) it adds "the monitored
-            # command dumped core" after a test that aborts (oom_*: the
-            # runtime's out-of-memory report), whose record is EXIT 134 and
-            # the program's output on every host. (`exec` keeps argv[0]
-            # `./$name` and the process timeout signals the test's own.)
-            ( cd "$rundir" && $TIMEOUT_CMD ${TIMEOUT_CMD:+-k 5s "${TIMEOUT}s"} /bin/sh -c 'exec "$0" 2>&1' "./$name" > "$out" ) 2>/dev/null
+            run_program "$name" "$bin" "$out"
             code=$?
-            rm -rf "$rundir"
             if [[ "$code" == 124 || "$code" == 137 ]]; then
                 echo "Runtime timed out or was killed; see $out" > "$WORKDIR/$name.diff"
                 echo FAIL; return
@@ -281,15 +289,34 @@ run_one() {
     sed 's/\r$//' "$act" > "$act.nrm" && mv -f "$act.nrm" "$act"
     if [[ "$UPDATE" == "1" ]]; then publish_test_golden "$act" "$gold" || return 1; echo UPDATED; return; fi
     if [[ ! -f "$gold" ]]; then echo MISSING; return; fi
-    if cmp -s "$act" "$gold"; then echo PASS; else
+    if ! cmp -s "$act" "$gold"; then
         diff -u "$gold" "$act" > "$WORKDIR/$name.diff" 2>/dev/null
-        echo FAIL
+        echo FAIL; return
     fi
+    # Once more under each of NURL_TEST_FAULTS (tools/fuzz/faults.sh): the
+    # kernel's rare answers must not change what the program says.
+    if [[ "$mode" == run && -n "${NURL_TEST_FAULTS:-}" ]]; then
+        local f
+        for f in $NURL_TEST_FAULTS; do
+            run_program "$name" "$bin" "$out" "FAULT=${f%%:*}" "FAULT_SEED=${f#*:}" "LD_PRELOAD=$NURL_TEST_FAULT_LIB"
+            code=$?
+            strip_root "$out"
+            # (what comes before the run is the golden's own)
+            { sed '/^LINK OK\r*$/,$d' "$gold"; echo "LINK OK"; printf 'EXIT %d\n' "$code"; echo "OUTPUT"; } > "$act"
+            append_capped "$act" "$out"
+            sed 's/\r$//' "$act" > "$act.nrm" && mv -f "$act.nrm" "$act"
+            if ! cmp -s "$act" "$gold"; then
+                { echo "under fault $f:"; diff -u "$gold" "$act"; } > "$WORKDIR/$name.diff" 2>/dev/null
+                echo FAIL; return
+            fi
+        done
+    fi
+    echo PASS
 }
 # is_skipped and its helpers are exported by test_skips.sh itself, so a
 # runner cannot half-export the predicate set and gate differently in
 # the workers than in the parent.
-export -f run_one append_capped strip_root
+export -f run_one run_program append_capped strip_root
 export NURLC RUNTIME OUTDIR WORKDIR SCRIPT_DIR ROOT_DIR CLANG LINK_LIBS TIMEOUT_CMD OPAQUE_FLAGS
 export MAX_OUT_LINES TIMEOUT UPDATE
 

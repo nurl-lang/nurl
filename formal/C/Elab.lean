@@ -2246,6 +2246,14 @@ def holdsOf (ps : List Nat) (modes : List PMode) (shift : Nat) : List (Nat × Na
 def outHoldsOf (sm : Summary) (ps : List (PMode × Ty)) (shift : Nat) : List (Nat × Nat × Kind) :=
   holdsOf (holdPairsOf sm ps.length) (ps.map (·.1)) shift
 
+/-- What a result of type `rt` holds, `hs` what its summary says it lends:
+    a borrowed one of a type that holds no view holds none (`A2.Fn.resFree`,
+    `__free_holds`; AGORA-1351): what it borrows, its path says. -/
+def freeHolds (own : Bool) (rt : Ty) (hs : List (Nat × Kind)) : List (Nat × Kind) :=
+  match hs with
+  | [] => []
+  | hs => if !own && (match rt with | .int => false | t => !t.holdsView) then [] else hs
+
 /-- What a code's summary says it does to its parameter `j`
     (`__clo_unions`): 1 drops, 2 reallocs, 4 ireallocs, 8 mutates. -/
 def codeBits (sm : Summary) (j : Nat) : Nat :=
@@ -4724,6 +4732,39 @@ def wrapCopies (cps : List (Nat × Rhs × Stmt)) (st : Stmt) : Stmt :=
     | .skip => .letv q.1 q.2.1 acc
     | lp => .letv q.1 q.2.1 (.seq lp acc)) st
 
+/-- (AGORA-1351) The pushes into `x` in a statement, as changes through the
+    borrow `x` is. -/
+def pushThru (x : Nat) : Stmt → Stmt
+  | .push p y => if p == x then .edit true x (.push y) else .push p y
+  | .letv b r k => .letv b r (pushThru x k)
+  | .letd b f r k => .letd b f r (pushThru x k)
+  | .letcall b f as k => .letcall b f as (pushThru x k)
+  | .callc b c j σ zs k => .callc b c j σ zs (pushThru x k)
+  | .callcE b c j zs k => .callcE b c j zs (pushThru x k)
+  | .letrec b f k => .letrec b f (pushThru x k)
+  | .seq a b => .seq (pushThru x a) (pushThru x b)
+  | .ite c a b => .ite c (pushThru x a) (pushThru x b)
+  | .block a => .block (pushThru x a)
+  | .loop a => .loop (pushThru x a)
+  | .while c a => .while c (pushThru x a)
+  | .unpair y a b k => .unpair y a b (pushThru x k)
+  | .withLock a b k => .withLock a b (pushThru x k)
+  | .withElem v i b k => .withElem v i b (pushThru x k)
+  | .takeB a i b k => .takeB a i b (pushThru x k)
+  | s => s
+
+/-- (AGORA-1351) The rest `r` of a binding of `k` to `rv`: where that is a
+    borrow (a payload a match lends, a cursor over another binding) of a
+    `Vec`, a push into it is a change through a borrow (the translator's
+    `__bound_lent`). Read off the binding, which is exact, and at the few
+    that are one: a push that looked for its variable's `let` cost the kernel
+    a walk of the function each. -/
+def restOf (c : Ctx) (k : Nat) (rv : Rhs) (r : Stmt) : Stmt :=
+  match rv with
+  | .getl _ | .getr _ | .fst _ | .snd _ | .borrow _ =>
+    if startsW (tyD c.rvars k kEmpty) vecTyB then pushThru (c.var k) r else r
+  | _ => r
+
 /-- `let k r` (not a call's, a closure literal's or a closure call's: `go`),
     over the rest `r`: a `letd` for a destructor type (`dt`), the copies
     around it. (Out of `go`, which the kernel unfolds once a statement.) -/
@@ -4738,7 +4779,7 @@ def letS (c : Ctx) (ws : List W) (k : Nat) (dt : Option Nat) (r : Stmt) : M Stmt
     let (pre, rv) ← rhsS c ws (some k) false
     match dt with
     | some fi => pure (wrapPre pre (.letd (c.var k) fi rv r))
-    | none => pure (wrapPre pre (.letv (c.var k) rv r))
+    | none => pure (wrapPre pre (.letv (c.var k) rv (restOf c k rv r)))
 
 /-- `assign y r` (AGORA-1009): a store, or a cursor given a value of its
     own (`sp`, `splitS`), whose rest of its list reads a fresh variable
@@ -7634,7 +7675,7 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   let (inner, s) ← go { g.c with resOpt := rt == .sum .int .int } (4 * fn.body.length + 4) true items tail s0
   if !s.lits.isEmpty then none
   let (binds, s') ← if g.tk then pure (g.caps2.map (fun k => (g.c.var k, Rhs.take 0)), s) else capBinds g.c 0 g.caps2 s
-  pure ({ params := g.params, resTy := rt, resOwn := own, lends := lends, rholds := lends,
+  pure ({ params := g.params, resTy := rt, resOwn := own, lends := lends, rholds := freeHolds own rt lends,
           outHolds := g.outHolds, body := .block (wrapPre binds inner), nvars := s'.next + 1 }, s'.wsig)
 
 /-- Is every word of `v` a parameter index below `n` (`__sum_words_below`)? -/
@@ -7984,7 +8025,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     if !s.lits.isEmpty then none
     -- (what the result holds: what it lends first, `__rholds`)
     pure ({ params := params, resTy := rt, resOwn := own, lends := lends,
-            rholds := lends ++ retHolds sm params rt ++ svrHolds sm fn rt,
+            rholds := freeHolds own rt (lends ++ retHolds sm params rt ++ svrHolds sm fn rt),
             outHolds := outHoldsOf sm params 0, body := .block inner, nvars := s.next + 1 }, s.wsig)
 
 /-! ### Conditional stubs (AGORA-1036; docs/dev/CERTIFICATE.md, "Conditional certificates") -/
@@ -8084,6 +8125,57 @@ def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
              t == kString || t == kI8p || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)))
         | none => false
 
+/-- (AGORA-1351) Is the variable `o` given a value by an `assign`? -/
+def assignedB (body : List (List W)) (o : W) : Bool :=
+  body.any fun l => match l with
+    | w0 :: w1 :: _ => w1 == o && w0 == kAssign
+    | _ => false
+
+/-- (AGORA-1351) Is a push into `o` a change through a borrow in the body a
+    stub stands for (the translator's `__push_lent`): `o` a field of a
+    struct, or a local bound to one, to a payload a match lends, to what a
+    call lends, to a cursor over another binding (`rhsUse`'s `.borrow`, the
+    same conditions), or (`d`) to a temporary of one of them? The stub's
+    `hasThru` must be the body's (`C.Completes`). -/
+def stubPushB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn)
+    (views : List Nat) : Nat → W → Bool
+  | d, o =>
+    if hasSlash o then true else
+    match vref o with
+    | none => false
+    | some k =>
+      if k < fn.np then false else
+      match fn.body.find? (fun l => match l with | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && w1 == o / 256 | _ => false) with
+      | some (_ :: _ :: w2 :: w3 :: rest) =>
+        if w2 == kCall then
+          -- (a struct holding views of raw text it was handed is owned)
+          prefixN vecAtB (wordOf w3) || prefixN boxGetB (wordOf w3) ||
+            (borrowedB (sumOf tops w3) && !svrCalleeB tops prog w3)
+        else if w2 != kPayload && w2 != kUse then false
+        else if hasSlash w3 then true
+        else match vref w3 with
+        | none => false
+        | some y =>
+          if w2 == kPayload then
+            (match rest with
+             | [w4, w5] => !(w4 == kT && w5 == kZero && fn.np ≤ y &&
+                payloadTakenB prog tops cl.tyls fn.rvars fn.body k)
+             | _ => false)
+          else match lastVar fn.rvars y, lastVar fn.rvars k with
+          | some (_, ky, fl0, ty0), some (_, kd, fld, _) =>
+            match d with
+            | d' + 1 => if fn.np ≤ y && ky == 2 then stubPushB tops prog cl fn views d' w3 else
+                rest.isEmpty && cur y ky fl0 ty0 kd fld
+            | 0 => rest.isEmpty && cur y ky fl0 ty0 kd fld
+          | _, _ => false
+      | _ => false
+where
+  /-- A cursor over `y`: a borrow of it. -/
+  cur (y ky fl0 : Nat) (ty0 : W) (kd fld : Nat) : Bool :=
+    let fy := if y < fn.np && sinkP (sumOf tops fn.name) y && !bitB fl0 1 && !bitB fl0 2 then fl0 + 4 else fl0
+    kd == 1 && !intTy ty0 && ((bitB fld 0 && (ky == 0 || ky == 1) && !views.contains y) ||
+      (ky == 0 && bitB fy 1 && !bitB fy 2))
+
 def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) (rw : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
@@ -8103,7 +8195,18 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
             | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
             | none => false)
           | _ => false
-        stubCall tops names f callees thru own
+        let r := stubCall tops names f callees thru own
+        -- (AGORA-1351) a push into a borrow is a change through it
+        if prefixN vecPushB (wordOf f) && (indexOf names f).isNone then
+          match rest' with
+          | _ :: o :: _ =>
+            -- (into a borrow's variable given a value of its own somewhere,
+            -- it depends on where: no guess)
+            if stubPushB tops prog cl fn views 1 o then
+              (if (vref o).isSome && assignedB fn.body o then none else r.map fun q => (q.1, true))
+            else r
+          | _ => r
+        else r
       | [] => none
     else none
 
@@ -8371,7 +8474,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     | .skip => .letcall 0 g [] .skip
     | _ => .seq (.letcall 0 g [] .skip) acc) s0
   pure ({ params := params, resTy := rt, resOwn := own, lends := lends,
-          rholds := lends ++ retHolds sm params rt ++ svrHolds sm fn rt,
+          rholds := freeHolds own rt (lends ++ retHolds sm params rt ++ svrHolds sm fn rt),
           outHolds := oh, body := .seq s .panic, nvars := 0 }, [])
 
 /-- Drop exactly `n` elements, or fail if there are fewer. -/
@@ -8838,11 +8941,8 @@ def markBody (ps : List Nat) (b : Stmt) : Stmt :=
       .seq (match s with | .skip => e | s => .seq s e) .panic
   | b => markS ps b
 
-/-- Function `fn` with its parameters `ps` marked, or none of them; and, in
-    a program with a mark, a borrowed result of a type that holds no view
-    holds none (`Fn.resFree`): what it borrows, its path says. -/
+/-- Function `fn` with its parameters `ps` marked, or none of them. -/
 def markFn (ps : List Nat) (fn : Fn) : Option Fn :=
-  let fn := if fn.resFree then { fn with rholds := [] } else fn
   if ps.isEmpty then some fn
   else if ps.all fun p => match fn.params[p]? with
     | some (.inout e, _) => decide (e ≠ .replace)

@@ -63,6 +63,13 @@
 //       (ii) `select`/`poll` on `signal_pipe_fd` and dispatch when
 //            the FD becomes readable.
 //
+//   * A signal does not end what the program is waiting for: a
+//     `read_line`, a read, a write or a `proc_wait` that sleeps goes on
+//     after the OS handler. A program that waits for input and must act
+//     on a signal meanwhile does (ii) with standard input beside the
+//     pipe, or watches the pending bits from another thread. (An
+//     `accept` on the listener of `signal_install_shutdown` does end.)
+//
 //   * Synchronous fault signals (SIGSEGV/SIGBUS/SIGFPE/SIGILL)
 //     can be registered but the NURL handler is NOT guaranteed to
 //     run — if the faulting frame can't be returned-from, the

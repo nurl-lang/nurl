@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.2] — 2026-12-23
+
+### Fixed
+
+- **`ply_finish` answers F when any of the file did not reach the disk** (AGORA-1567). The last bytes were still in the file's buffer, and a full disk went unsaid; a write that failed on the way, while vertices were added, was forgotten. Asked again, or through another copy of the writer, it gives the same answer.
+
 ## [0.4.1] — 2026-11-24
 
 ### Added
