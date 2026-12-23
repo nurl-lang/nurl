@@ -9,25 +9,33 @@ $ `stdlib/core/string.nu`
 
 @ mk s x → String { ^ ( string_from x ) }
 
-@ other_arm_replaced b c → i {
+@ want i got i is s what → v {
+    ? != got is { ( nurl_eprint `probe check failed: another value than expected of: ` ) ( nurl_eprintln what ) } {}
+}
+
+@ other_arm_replaced b c i is → v {
     : Tag t @ Tag { ( mk `field` ) 1 }
     : ~ String y ( mk `the outer y` )
     : String keep ? c . t name y
     = y ( mk `new` )
-    ^ + + ( string_len keep ) ( string_len y ) ( string_len . t name )
+    ( want ( string_len keep ) is `the binding, the other arm's owner replaced` )
+    ( want ( string_len y ) 3 `the owner replaced` )
+    ( want ( string_len . t name ) 5 `the field` )
 }
 
-@ changed_in_place b c → i {
+@ changed_in_place b c i is → v {
     : Tag t @ Tag { ( mk `field` ) 1 }
     : ~ String y ( mk `the outer y` )
     : String keep ? c . t name y
     ( string_push_str y ` and a text long enough to grow it past its first buffer` )
-    ^ + ( string_len keep ) ( string_len y )
+    ( want ( string_len keep ) is `the binding, the other arm's owner changed` )
+    ( want ( string_len y ) 67 `the owner changed` )
 }
 
 @ main → i {
-    : i a + ( other_arm_replaced T ) ( other_arm_replaced F )
-    : i b + ( changed_in_place T ) ( changed_in_place F )
-    ? != + a b 238 { ( nurl_eprintln `probe check failed: the binding does not read what its arm names` ) } {}
+    ( other_arm_replaced T 5 )
+    ( other_arm_replaced F 11 )
+    ( changed_in_place T 5 )
+    ( changed_in_place F 67 )
     ^ 0
 }

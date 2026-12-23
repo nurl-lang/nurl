@@ -2958,14 +2958,16 @@ class FnCheck:
             # binding that took the old value, it is a second name of that
             # binding's value. A `sink` that releases it would release the
             # owner's; one that keeps it takes the owner over through it, as
-            # below, where it borrows on every run)
+            # below, where it borrows on every run. Its value, that is: a
+            # view of it kept leaves the value, and the owner, where they are)
             if op[0] != "v" or op[2] or self.fn.vars[op[1]].kind != "local" or not self.ho_on(avs[k]):
                 continue
             kept = any(r[1] == k for r in sm.get("rholds", ())) or any(x[2] == k for x in sm.get("stores", ()))
             if k < len(sm["modes"]) and sm["modes"][k] == "sink" and not kept:
                 if avs[k].own == "O" or any(a[1] for a in avs[k].alias):
                     self.err(line, f"{name} takes {self.vname(op[1])}, which is a borrow of another binding's value")
-            elif avs[k].own == "O" and (k in sm["consumes"] or any(x[2] == k for x in sm.get("stores", ()))):
+            elif avs[k].own == "O" and (k in sm["consumes"] or any(x[2] == k and not x[3] and x[4] == "value"
+                                                                   for x in sm.get("stores", ()))):
                 avs[k] = self.ho_goes(st, op[1], line)
         # consumed arguments
         copied = set()

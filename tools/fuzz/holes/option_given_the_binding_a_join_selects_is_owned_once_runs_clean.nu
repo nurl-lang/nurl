@@ -30,8 +30,14 @@ $ `stdlib/core/string.nu`
     ^ ( rsize keep )
 }
 
+@ want i got i is s what → v {
+    ? != got is { ( nurl_eprint `probe check failed: a join gave another value than the arm it selects: ` ) ( nurl_eprintln what ) } {}
+}
+
 @ main → i {
-    : i got + + + ( over_options T ) ( over_options F ) ( over_results T ) ( over_results F )
-    ? != got 30 { ( nurl_eprintln `probe check failed: a join gave another value than the arm it selects` ) } {}
+    ( want ( over_options T ) 5 `an option, first arm` )
+    ( want ( over_options F ) 10 `an option, second arm` )
+    ( want ( over_results T ) 5 `a result, first arm` )
+    ( want ( over_results F ) 10 `a result, second arm` )
     ^ 0
 }

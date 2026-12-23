@@ -16,7 +16,13 @@ $ `stdlib/core/string.nu`
     ?? r { T w → { ^ ( string_len w ) } F e → { ^ e } }
 }
 
+@ want i got i is s what → v {
+    ? != got is { ( nurl_eprint `probe check failed: the payload is not the result it was made of: ` ) ( nurl_eprintln what ) } {}
+}
+
 @ main → i {
-    ? != + + ( f 0 ) ( f 1 ) ( f 2 ) 12 { ( nurl_eprintln `probe check failed: the payload is not the result it was made of` ) } {}
+    ( want ( f 0 ) 1 `none` )
+    ( want ( f 1 ) 7 `an error` )
+    ( want ( f 2 ) 4 `a value` )
     ^ 0
 }

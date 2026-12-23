@@ -13,31 +13,41 @@ $ `stdlib/core/string.nu`
 @ first String a String b → String { ? > ( string_len a ) 0 { ^ a } {} ^ b }
 
 @ field b c → i {
-    : String y ( string_from `outer y` )
+    : String y ( string_from `the outer y` )
     : String keep ? c { : Tag t ( tag `field` ) . t name } y
     ^ ( show keep )
 }
 
 @ call b c → i {
-    : String y ( string_from `outer y` )
+    : String y ( string_from `the outer y` )
     ^ ( show ? c { : String z ( string_from `z` ) ( first z y ) } y )
 }
 
 @ named_first b c → i {
-    : String y ( string_from `outer y` )
+    : String y ( string_from `the outer y` )
     ^ ( show ? c { : Tag t ( tag `field` ) : String w . t name w } y )
 }
 
 @ inner_join b c b d → i {
     : String x ( string_from `outer x` )
-    : String y ( string_from `outer y` )
+    : String y ( string_from `the outer y` )
     : String keep ? c { : String z ( string_from `z` ) ? d z x } y
     ^ ( show keep )
 }
 
+@ want i got i is s what → v {
+    ? != got is { ( nurl_eprint `probe check failed: the value differs from the binding it reads: ` ) ( nurl_eprintln what ) } {}
+}
+
 @ main → i {
-    : i a + + ( field T ) ( call T ) ( named_first T )
-    : i b + ( inner_join T T ) ( inner_join T F )
-    ? != + a b 19 { ( nurl_eprintln `probe check failed: the value differs from the binding it reads` ) } {}
+    ( want ( field T ) 5 `a field` )
+    ( want ( field F ) 11 `the arm beside the field` )
+    ( want ( call T ) 1 `a call` )
+    ( want ( call F ) 11 `the arm beside the call` )
+    ( want ( named_first T ) 5 `a name of a field` )
+    ( want ( named_first F ) 11 `the arm beside the name` )
+    ( want ( inner_join T T ) 1 `a join of the arm's binding` )
+    ( want ( inner_join T F ) 7 `a join of an outer one` )
+    ( want ( inner_join F T ) 11 `the arm beside the join` )
     ^ 0
 }
