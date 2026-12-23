@@ -11,11 +11,13 @@ msgpack. The program is built with AddressSanitizer and UBSan unless told
 otherwise, so an input that corrupts memory is a finding too.
 
     python3 tools/fuzz/libdiff.py                      # seed 1, every group
-    python3 tools/fuzz/libdiff.py --seed 7 --n 2000 --only toml,zones
+    python3 tools/fuzz/libdiff.py --seed 7 --n 2000 --only toml_text,zones
     python3 tools/fuzz/libdiff.py --show 20            # findings per operation
     python3 tools/fuzz/libdiff.py --list
 
-Exit: 0 all agree, 1 a finding, 2 setup error.
+Exit: 0 all agree, 1 a finding, 2 setup error. The requests that went wrong are
+saved under tools/fuzz/failures/, one a line as the program reads them, the
+whole batch where the program itself failed or did not end in time.
 --summary FILE, or FUZZ_SUMMARY, writes what tools/fuzz/report.py reads.
 
 What it does NOT say anything about: inputs no group generates (each one's
@@ -293,9 +295,9 @@ def big_numbers(g):
             return re.fullmatch(r"-?\d+(\.\d+)?", t) is not None and D(t) == want and not (want == 0 and t.startswith("-"))
         return check
 
-    def near(x, places):
+    def near(x, places, modes):
         q = D(1).scaleb(-places)
-        ok = {x.quantize(q, m) for m in (decimal.ROUND_HALF_EVEN, decimal.ROUND_HALF_UP, decimal.ROUND_DOWN)}
+        ok = {x.quantize(q, m) for m in modes}
         return lambda a: D(got(a).decode()) in ok
     for _ in range(g.n):
         a, b = whole(), whole()
@@ -321,8 +323,8 @@ def big_numbers(g):
         g.add("dcmp", [s, t], "#%d" % ((x > y) - (x < y)))
         g.add("dparse", [s], value(x))
         p = r.randrange(8)
-        g.add("dround", [s, p], near(x, p))
-        if y: g.add("ddiv", [s, t, p], near(x / y, p))
+        g.add("dround", [s, p], near(x, p, [decimal.ROUND_HALF_EVEN]))
+        if y: g.add("ddiv", [s, t, p], near(x / y, p, [decimal.ROUND_HALF_EVEN, decimal.ROUND_HALF_UP, decimal.ROUND_DOWN]))
 
 
 # ── time ─────────────────────────────────────────────────────────────────
@@ -341,7 +343,7 @@ def dates(g):
         t = max(-62135596800, min(253402300799 - 86400, t))
         d = zero + datetime.timedelta(seconds=t)
         g.add("tiso", [t], eq(d.isoformat() + "Z"))
-        g.add("tyday", [t], lambda a, n=d.timetuple().tm_yday: a in ("#%d" % n, "#%d" % (n - 1)), t)
+        g.add("tyday", [t], "#%d" % d.timetuple().tm_yday, t)
         if d.year < 1000: continue
         f = "%Y-%m-%d %H:%M:%S %j %y %a %A %b %B %% %I %p"
         g.add("tfmt", [f, t], eq(d.strftime(f)))
@@ -708,26 +710,30 @@ def build(out, sanitize):
         sys.exit(2)
 
 
-def run(program, name, cases):
-    """findings as (operation, note, answer), and how many cases were answered"""
+def run(program, name, cases, limit):
+    """findings as (operation, note, answer, its requests), and how many cases were answered"""
     env = {"PATH": os.environ.get("PATH", ""), "LSAN_OPTIONS": "use_stacks=0:use_registers=0"}
     text_in = "".join(line + "\n" for _, line, _, _ in cases)
-    p = subprocess.run([program], input=text_in.encode(), capture_output=True, env=env)
+    try:
+        p = subprocess.run([program], input=text_in.encode(), capture_output=True, env=env, timeout=limit)
+    except subprocess.TimeoutExpired as e:
+        done = max(0, (e.stdout or b"").count(b"\n"))
+        return [(name, "the program did not end within %d s" % limit, "%d answers to %d cases" % (done, len(cases)), text_in)], done
     answers = p.stdout.decode(errors="replace").split("\n")
     found = []
     if len(answers) != len(cases) + 1 and not (p.returncode or p.stderr):
-        found.append((name, "the program ended without a word", "%d answers to %d cases" % (len(answers) - 1, len(cases))))
+        found.append((name, "the program ended without a word", "%d answers to %d cases" % (len(answers) - 1, len(cases)), text_in))
     if p.returncode or p.stderr:
         # (the program ended at the case whose answer is the first one missing)
         at = min(len(answers) - 1, len(cases) - 1)
-        found.append((name, "the program ended with %d, near: %s" % (p.returncode, cases[at][1][:300]), p.stderr.decode(errors="replace")[:1500]))
+        found.append((name, "the program ended with %d, near: %s" % (p.returncode, cases[at][1][:300]), p.stderr.decode(errors="replace")[:1500], text_in))
         cases = cases[:at]
-    for (op, _, want, note), a in zip(cases, answers):
+    for (op, request, want, note), a in zip(cases, answers):
         try:
             ok = a == want if isinstance(want, str) else want(a)
         except Exception as e:  # the answer is not of the form a check reads
             ok, a = False, "%s  (%s: %s)" % (a[:200], type(e).__name__, str(e)[:80])
-        if not ok: found.append((op, note, a))
+        if not ok: found.append((op, note, a, request + "\n"))
     return found, min(len(cases), len(answers) - 1)
 
 
@@ -747,6 +753,8 @@ def main():
     ap.add_argument("--program", help="a built libdiff.nu, not built here")
     ap.add_argument("--no-sanitize", action="store_true")
     ap.add_argument("--summary", default=os.environ.get("FUZZ_SUMMARY"), help="write the counts here, as JSON")
+    ap.add_argument("--timeout", type=int, default=300, help="seconds a group's program may take")
+    ap.add_argument("--out", default=str(ROOT / "tools/fuzz/failures"), help="where the requests that went wrong are saved")
     ap.add_argument("--list", action="store_true", help="the groups")
     a = ap.parse_args()
     if a.list:
@@ -762,13 +770,20 @@ def main():
         for name in names:
             g = Gen("%d/%s" % (a.seed, name), a.n)
             GROUPS[name](g)
-            found, done = run(program, name, g.cases)
+            found, done = run(program, name, g.cases, a.timeout)
+            wrong = collections.OrderedDict()
+            for op, _, _, requests in found: wrong.setdefault(op, []).append(requests)
+            for op, requests in wrong.items():
+                pathlib.Path(a.out).mkdir(parents=True, exist_ok=True)
+                saved = pathlib.Path(a.out) / ("libdiff_s%d_%s_%s.txt" % (a.seed, name, re.sub(r"\W", "_", op)))
+                saved.write_text("".join(requests))
+                print("%-13s saved %s" % ("", saved))
             answered += done
             counts[name] = len(g.cases)
             findings += found
             print("%-13s %7d cases  %s" % (name, len(g.cases), "%d WRONG" % len(found) if found else "ok"), flush=True)
     by_op = collections.OrderedDict()
-    for op, note, answer in findings: by_op.setdefault(op, []).append((note, answer))
+    for op, note, answer, _ in findings: by_op.setdefault(op, []).append((note, answer))
     for op, xs in by_op.items():
         xs.sort(key=lambda x: len(str(x[0])))
         print("\n%s: %d" % (op, len(xs)))

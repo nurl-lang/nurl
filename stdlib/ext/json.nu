@@ -1333,6 +1333,7 @@ $ `stdlib/std/utf8.nu`
     ^ ?? j {
         JObj v → {
             : i n ( vec_len [Json] v )
+            : i kn ( nurl_str_len key )
             : ~ i k 0
             : ~ ? Json found @ ?Json { F @ Json { JNull } }
             : ~ b stop F
@@ -1342,7 +1343,9 @@ $ `stdlib/std/utf8.nu`
                     T jk → {
                         ?? jk {
                             JStr ks → {
-                                ? != 0 ( nurl_str_eq ( string_data ks ) key ) {
+                                // (…a key with a zero byte is longer than its
+                                // text up to there.)
+                                ? & == ( string_len ks ) kn != 0 ( nurl_str_eq ( string_data ks ) key ) {
                                     : ?Json ev ( vec_get [Json] v + k 1 )
                                     = found ev
                                     = stop T
@@ -1491,6 +1494,7 @@ $ `stdlib/std/utf8.nu`
             // Find the key's slot first, then hand `val` over at exactly
             // one place: the walk proves one owner per path, and a store
             // inside the search loop it could not tell from a second one.
+            : i kn ( nurl_str_len key )
             : ~ i found -1
             : ~ i k 0
             ~ & < found 0 < k n {
@@ -1498,7 +1502,7 @@ $ `stdlib/std/utf8.nu`
                 ?? ek {
                     T jk → {
                         ?? jk {
-                            JStr ks → { ? != 0 ( nurl_str_eq ( string_data ks ) key ) { = found k } {} }
+                            JStr ks → { ? & == ( string_len ks ) kn != 0 ( nurl_str_eq ( string_data ks ) key ) { = found k } {} }
                             _ → {}
                         }
                     }
@@ -1660,16 +1664,12 @@ $ `stdlib/std/utf8.nu`
 // store and avoids the cost of order-independent comparison; build a
 // HashMap if you need set semantics.
 
-@ __js_str_eq String a String b → b {
-    ^ != 0 ( nurl_str_eq ( string_data a ) ( string_data b ) )
-}
-
 @ json_eq Json a Json b → b {
     ^ ?? a {
         JNull → ?? b { JNull → T _ → F }
         JBool x → ?? b { JBool y → == x y _ → F }
-        JNum sx → ?? b { JNum sy → ( __js_str_eq sx sy ) _ → F }
-        JStr sx → ?? b { JStr sy → ( __js_str_eq sx sy ) _ → F }
+        JNum sx → ?? b { JNum sy → ( string_eq sx sy ) _ → F }
+        JStr sx → ?? b { JStr sy → ( string_eq sx sy ) _ → F }
         JArr vx → ?? b {
             JArr vy → {
                 : i nx ( vec_len [Json] vx )
