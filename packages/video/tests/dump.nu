@@ -2,20 +2,30 @@
 // the test scripts compare with ffprobe, with a full decode or with an
 // official checksum.
 //
-//   dump packets <file>            stream pts dts dur size key hidden
+//   dump streams <file>            what each stream says of itself: kind
+//                                  codec tick start length setup, then for
+//                                  video WxH turn mirror pixel colour, for
+//                                  sound rate channels bits
+//   dump packets <file>            stream pts dts dur size, the CRC-32 of
+//                                  the bytes, key hidden
+//   dump places  <file>            codec, then where each packet of the video
+//                                  begins in the file and its size
 //   dump info    <file>            start length num den: the video's first
 //                                  time and length in ticks of num/den s
 //   dump frames  <file>            pts key damaged and the MD5 of the
 //                                  visible samples, one line a frame
-//   dump seek    <file> <pts>      the same, from the frame shown at pts on
+//   dump seek    <file> <pts> …    the same, from the frame shown at pts on,
+//                                  after a look at the ones before it
 //   dump at      <file> <pts> …    …only the frames shown at these times
 //   dump spread  <file> <n>        …n frames spread over the video
+//   dump rate    <file> <n> <d>    …n frames in d seconds
 //   dump raw     <file> <out>      every frame's visible samples, plane
 //                                  after plane, as `-f rawvideo` writes them
 //   dump rgb     <file> <maxside> <out>   the first frame as a PPM
 //
 // The first line of the frame modes is `size WxH turn R mirror M`; what was
-// wrong on the way comes last, after `trouble`.
+// wrong on the way comes last, after `trouble`. VIDEO_THREADS=<n> decodes
+// with so many threads.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -23,6 +33,8 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/hash.nu`
+$ `stdlib/std/deflate.nu`
+$ `stdlib/ext/env.nu`
 $ `deps/image/src/core.nu`
 $ `../src/err.nu`
 $ `../src/timebase.nu`
@@ -38,6 +50,39 @@ $ `../src/video.nu`
 
 @ put_ts i t → v { ? == t VID_TS_NONE { ( nurl_print `N/A ` ) } { ( put_i t ) } }
 
+@ put_crc i x → v {
+    : ( Vec u ) four ( vec_new [u] )
+    : ~ i k 24
+    ~ >= k 0 { ( vec_push [u] four # u & >> x k 255 ) = k - k 8 }
+    : String h ( bytes_to_hex four )
+    ( nurl_print ( string_data h ) ) ( nurl_print ` ` )
+}
+
+@ streams s path → !i VideoErr {
+    : %VidDemuxer d \ ( vid_demux_open \ ( vid_source_file path ) )
+    : ~ i k 0
+    ~ < k ( vid_demux_streams d ) {
+        : VidStream f ( vid_demux_info d k )
+        : s kind ?? . f kind { VidIsVideo → `video` VidIsAudio → `audio` _ → `other` }
+        ( nurl_print kind ) ( nurl_print ` ` )
+        ( nurl_print ? == 0 ( string_len . f codec ) `?` ( string_data . f codec ) ) ( nurl_print ` ` )
+        ( put_i . . f tb num ) ( put_i . . f tb den ) ( put_i . f start ) ( put_i . f duration ) ( put_i ( vec_len [u] . f setup ) )
+        ?? . f kind {
+            VidIsVideo → {
+                ( put_i . f width ) ( put_i . f height ) ( put_i . f rotation ) ( put_i ? . f mirror 1 0 )
+                ( put_i . f sar_num ) ( put_i . f sar_den )
+                ( put_i . . f colour matrix ) ( put_i . . f colour primaries ) ( put_i . . f colour transfer ) ( put_i ? . . f colour full 1 0 )
+                ( nurl_print ? . f cover `cover` `` )
+            }
+            VidIsAudio → { ( put_i . f rate ) ( put_i . f channels ) ( put_i . f bits ) }
+            _ → {}
+        }
+        ( nurl_print `\n` )
+        = k + k 1
+    }
+    ^ @ !i VideoErr { T 0 }
+}
+
 @ packets s path → !i VideoErr {
     : ~ % VidDemuxer d \ ( vid_demux_open \ ( vid_source_file path ) )
     : ~ i k 0
@@ -49,6 +94,8 @@ $ `../src/video.nu`
                 F → { = more F }
                 T p → {
                     ( put_i k ) ( put_ts . p pts ) ( put_ts . p dts ) ( put_i . p dur ) ( put_i . p size )
+                    : ( Vec u ) data \ ( vid_demux_read d p )
+                    ( put_crc ( crc32 data ) )
                     ( nurl_print ? . p key `K` `_` )
                     ( nurl_print ? . p hidden ` hidden\n` `\n` )
                     = total + total 1
@@ -58,6 +105,19 @@ $ `../src/video.nu`
         = k + k 1
     }
     ^ @ !i VideoErr { T total }
+}
+
+@ places s path → !i VideoErr {
+    : ~ % VidDemuxer d \ ( vid_demux_open \ ( vid_source_file path ) )
+    : i k ( vid_demux_video d )
+    ( nurl_print ( string_data . ( vid_demux_info d k ) codec ) ) ( nurl_print `\n` )
+    ~ T {
+        ?? \ ( vid_demux_next d k ) {
+            F → { ^ @ !i VideoErr { T 0 } }
+            T p → { ( put_i . p off ) ( put_i . p size ) ( nurl_print `\n` ) }
+        }
+    }
+    ^ @ !i VideoErr { T 0 }
 }
 
 // The visible samples of every plane, rows packed.
@@ -128,11 +188,19 @@ $ `../src/video.nu`
     }
 }
 
+@ reader_of s path i threads → !VidReader VideoErr {
+    ? < threads 1 { ^ ( vid_open path ) } {}
+    ^ ( vid_reader \ ( vid_source_file path ) ( vid_codecs ) threads )
+}
+
 @ run → !i VideoErr {
     : s what ( nurl_argv 1 )
     : s path ( nurl_argv 2 )
+    ? != 0 ( nurl_str_eq what `streams` ) { ^ ( streams path ) } {}
     ? != 0 ( nurl_str_eq what `packets` ) { ^ ( packets path ) } {}
-    : ~ VidReader r \ ( vid_open path )
+    ? != 0 ( nurl_str_eq what `places` ) { ^ ( places path ) } {}
+    : i threads ?? ( env_get `VIDEO_THREADS` ) { T v → ( nurl_str_to_int ( string_data v ) ) F → 0 }
+    : ~ VidReader r \ ( reader_of path threads )
     ? != 0 ( nurl_str_eq what `info` ) {
         : i length \ ( vid_length r )
         : VidStream f ( vid_info r )
@@ -153,8 +221,16 @@ $ `../src/video.nu`
             }
         }
     } {}
-    ? != 0 ( nurl_str_eq what `seek` ) { \ ( vid_seek r ( nurl_str_to_int ( nurl_argv 3 ) ) ) } {}
+    ? != 0 ( nurl_str_eq what `seek` ) {
+        : ~ i k 3
+        ~ < k ( nurl_argc ) {
+            ? > k 3 { : ?VidFrame _before \ ( vid_next r ) } {}
+            \ ( vid_seek r ( nurl_str_to_int ( nurl_argv k ) ) )
+            = k + k 1
+        }
+    } {}
     ? != 0 ( nurl_str_eq what `spread` ) { \ ( vid_spread r ( nurl_str_to_int ( nurl_argv 3 ) ) ) } {}
+    ? != 0 ( nurl_str_eq what `rate` ) { \ ( vid_rate r ( nurl_str_to_int ( nurl_argv 3 ) ) ( nurl_str_to_int ( nurl_argv 4 ) ) ) } {}
     ? != 0 ( nurl_str_eq what `at` ) {
         : ( Vec i ) times ( vec_new [i] )
         : ~ i k 3
@@ -171,7 +247,7 @@ $ `../src/video.nu`
 }
 
 @ main → i {
-    ? < ( nurl_argc ) 3 { ( nurl_print `dump packets|frames|seek|at|spread|raw|rgb <file> …\n` ) ^ 2 } {}
+    ? < ( nurl_argc ) 3 { ( nurl_print `dump streams|packets|places|info|frames|seek|at|spread|rate|raw|rgb <file> …\n` ) ^ 2 } {}
     ?? ( run ) {
         T _ → { ^ 0 }
         F e → {

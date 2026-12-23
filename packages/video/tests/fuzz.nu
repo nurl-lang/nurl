@@ -29,6 +29,8 @@ $ `../src/err.nu`
 $ `../src/timebase.nu`
 $ `../src/source.nu`
 $ `../src/demux.nu`
+$ `../src/mp4.nu`
+$ `../src/mkv.nu`
 $ `../src/probe.nu`
 $ `../src/frame.nu`
 $ `../src/decode.nu`
@@ -43,7 +45,82 @@ $ `../src/video.nu`
 @ fields ( Slice u ) d → ( Vec i ) {
     : ( Vec i ) at ( vec_new [i] )
     ? == ( _vd_be32 d 0 ) ( _vd_fourcc `RIFF` ) { ( riff_fields d at ) } {}
+    ? ( vid_is_mp4 d ) { ( box_fields d at 0 ( slice_len [u] d ) ) } {}
+    ? ( vid_is_mkv d ) { ( ebml_fields d at 0 ( slice_len [u] d ) ) } {}
     ^ at
+}
+
+// The bytes of a number that says its own length, 0 when it is not one.
+@ num_width ( Slice u ) d i p → i {
+    : i first ( slice_byte d p )
+    ? == first 0 { ^ 0 } {}
+    : ~ i n 1
+    ~ == 0 & first >> 256 n { = n + n 1 }
+    ^ n
+}
+
+// Every element's ID, size and first bytes, and those of what it holds.
+@ ebml_fields ( Slice u ) d ( Vec i ) at i from i end → v {
+    : ~ i p from
+    ~ & < + p 2 end < ( vec_len [i] at ) 4000 {
+        : i w ( num_width d p )
+        ? | == w 0 > w 4 { ^ } {}
+        : ~ i id 0
+        : ~ i k 0
+        ~ < k w { = id | << id 8 ( slice_byte d + p k ) = k + k 1 }
+        : i sw ( num_width d + p w )
+        ? == sw 0 { ^ } {}
+        : ~ i size & ( slice_byte d + p w ) - >> 256 sw 1
+        = k 1
+        ~ < k sw { = size | << size 8 ( slice_byte d + + p w k ) = k + k 1 }
+        ( vec_push [i] at p )
+        ( vec_push [i] at + p w )
+        : i body + + p w sw
+        : i to ? | < size 0 > size - end body end + body size
+        ( vec_push [i] at body )
+        ? ( ebml_holds id ) { ( ebml_fields d at body to ) } { ( vec_push [i] at + body 4 ) }
+        = p to
+    }
+}
+
+@ ebml_holds i id → b {
+    // Segment, SeekHead, Seek, Info, Tracks, TrackEntry, Cluster, BlockGroup
+    ? | | == id 408125543 == id 290298740 | == id 19899 == id 357149030 { ^ T } {}
+    ? | | == id 374648427 == id 174 | == id 524531317 == id 160 { ^ T } {}
+    // Video, Audio, Colour, the encodings, Cues, CuePoint, CueTrackPositions
+    ? | | == id 224 == id 225 | == id 21936 == id 28032 { ^ T } {}
+    ? | | == id 25152 == id 20532 | == id 475249515 == id 187 { ^ T } {}
+    ^ == id 183
+}
+
+// Boxes that hold boxes, and how many bytes they have before the first.
+@ box_head i name → i {
+    ? | | == name ( _vd_fourcc `moov` ) == name ( _vd_fourcc `trak` ) | == name ( _vd_fourcc `mdia` ) == name ( _vd_fourcc `minf` ) { ^ 0 } {}
+    ? | | == name ( _vd_fourcc `stbl` ) == name ( _vd_fourcc `edts` ) | == name ( _vd_fourcc `mvex` ) == name ( _vd_fourcc `moof` ) { ^ 0 } {}
+    ? == name ( _vd_fourcc `traf` ) { ^ 0 } {}
+    ? == name ( _vd_fourcc `stsd` ) { ^ 8 } {}
+    ? | == name ( _vd_fourcc `jpeg` ) | == name ( _vd_fourcc `mp4v` ) == name ( _vd_fourcc `avc1` ) { ^ 78 } {}
+    ? == name ( _vd_fourcc `mp4a` ) { ^ 28 } {}
+    ^ -1
+}
+
+// Every box's size and name, and the words of the boxes that hold none.
+@ box_fields ( Slice u ) d ( Vec i ) at i from i end → v {
+    : ~ i p from
+    ~ & <= + p 8 end < ( vec_len [i] at ) 4000 {
+        : i size ( _vd_be32 d p )
+        : i name ( _vd_be32 d + p 4 )
+        : i to ? | < size 8 > size - end p end + p size
+        ( vec_push [i] at p )
+        ( vec_push [i] at + p 4 )
+        : i head ( box_head name )
+        ? >= head 0 { ( box_fields d at + + p 8 head to ) } {
+            : i words ? == name ( _vd_fourcc `mdat` ) 2 40
+            : ~ i k 0
+            ~ & < k words <= + + p 12 * k 4 to { ( vec_push [i] at + + p 8 * k 4 ) = k + k 1 }
+        }
+        = p to
+    }
 }
 
 @ riff_fields ( Slice u ) d ( Vec i ) at → v {
@@ -174,6 +251,14 @@ $ `../src/video.nu`
             : VidStream f ( vid_info r )
             ?? ( vid_seek r + . f start / . f duration 2 ) { T _ → { = got + got ( drink r 3 ) } F _ → {} }
             ?? ( vid_spread r 5 ) { T _ → { = got + got ( drink r 5 ) } F _ → {} }
+            // every frame there is, or one a second, for as long as the file
+            // says it is
+            ?? ( vid_rate r ? > ( vec_len [u] bytes ) 20000 1 500 1 ) { T _ → { = got + got ( drink r 60 ) } F _ → {} }
+            : ( Vec i ) times ( vec_new [i] )
+            : ~ i k 0
+            ~ < k 40 { ( vec_push [i] times + . f start / * k ? > . f duration 0 . f duration 100000 40 ) = k + k 1 }
+            ( vid_at r times )
+            = got + got ( drink r 40 )
         }
     }
     ^ got

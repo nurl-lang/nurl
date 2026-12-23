@@ -53,7 +53,8 @@ $ `demux.nu`
 
 @ __avi_named i tag s name → b { ^ == ( __avi_fold tag ) ( __avi_fold ( _vd_fourcc name ) ) }
 
-@ __avi_codec i tag → s {
+// (Matroska has the same codes inside a bitmap header.)
+@ _vd_avi_codec i tag → s {
     ? | | ( __avi_named tag `MJPG` ) ( __avi_named tag `AVRN` ) ( __avi_named tag `LJPG` ) { ^ `mjpeg` } {}
     ? | | ( __avi_named tag `H264` ) ( __avi_named tag `X264` ) ( __avi_named tag `AVC1` ) { ^ `h264` } {}
     ? | | ( __avi_named tag `HEVC` ) ( __avi_named tag `HVC1` ) ( __avi_named tag `H265` ) { ^ `hevc` } {}
@@ -94,7 +95,7 @@ $ `demux.nu`
         = . f height ? < h 0 - 0 h h
         : i tag ( _vd_be32 strf 16 )
         = . f tag ( _vd_fourcc_text tag )
-        = . f codec ( string_from ( __avi_codec tag ) )
+        = . f codec ( string_from ( _vd_avi_codec tag ) )
         ? > ( slice_len [u] strf ) 40 { = . f setup ( slice_to_vec [u] ( slice_window [u] strf 40 - ( slice_len [u] strf ) 40 ) ) } {}
     } {}
     ? sound {
@@ -109,8 +110,12 @@ $ `demux.nu`
         = align ( _vd_le16 strf 12 )
     } {}
     : b alone != 0 ( nurl_str_eq ( string_data . f codec ) `mjpeg` )
+    = . f counted & video ! alone
     ^ @ VidAviStream { f block align | ! video alone }
 }
+
+// Whether a file that begins with `head`, 12 bytes or more, is an AVI.
+@ vid_is_avi ( Slice u ) head → b { ^ & == ( _vd_be32 head 0 ) ( _vd_fourcc `RIFF` ) == ( _vd_be32 head 8 ) ( _vd_fourcc `AVI ` ) }
 
 @ __avi_no s m → !VidAviFile VideoErr { ^ @ !VidAviFile VideoErr { F ( vid_err_damaged m ) } }
 
@@ -213,9 +218,9 @@ $ `demux.nu`
             : i pts . c n
             = . c n + . c n lasts
             : b key | all_key ( __avi_is_key a k want pts c )
-            ? . . a idx_page failed { ^ ( __avi_unread ) } {}
+            ? & ! all_key . . a idx_page failed { ^ ( __avi_unread ) } {}
             ? > len 0 {
-                ^ ( vid_some_packet @ VidPacket { k body len pts pts lasts key F } )
+                ^ ( vid_some_packet @ VidPacket { k body len pts pts lasts key F F 0 } )
             } {}
         } {}
     }
@@ -244,21 +249,24 @@ $ `demux.nu`
     @ vid_demux_name VidAviFile self → s { ^ `avi` }
     @ vid_demux_streams VidAviFile self → i { ^ ( vec_len [VidAviStream] . self streams ) }
     @ vid_demux_info VidAviFile self i k → VidStream { ^ . ( vec_at [VidAviStream] . self streams k ) info }
+    @ vid_demux_setup VidAviFile self i k i n → VidStream { ^ . ( vec_at [VidAviStream] . self streams k ) info }
     @ vid_demux_next inout VidAviFile self i k → !?VidPacket VideoErr {
         : ~ VidAviCursor c ( vec_at [VidAviCursor] . self at k )
         : !?VidPacket VideoErr r ( __avi_step self k c )
         // after a failed read the packet is still to come
-        ? & ! . . self page failed ! . . self idx_page failed { ( vec_put [VidAviCursor] . self at k c ) } {}
+        : b unread ?? r { T _ → F F e → ?? e { VideoIo _ → T _ → F } }
+        ? ! unread { ( vec_put [VidAviCursor] . self at k c ) } {}
         ^ r
     }
     @ vid_demux_tell VidAviFile self i k → VidPlace {
         : VidAviCursor c ( vec_at [VidAviCursor] . self at k )
-        ^ @ VidPlace { . c span . c off . c n . c idx 0 0 0 0 0 0 }
+        ^ @ VidPlace { . c span . c off . c n . c idx 0 0 0 0 0 0 0 0 }
     }
     @ vid_demux_go inout VidAviFile self i k VidPlace p → v {
         ( vid_pager_retry . self page )
         ( vid_pager_retry . self idx_page )
         ( vec_put [VidAviCursor] . self at k @ VidAviCursor { . p a . p b . p c . p d } )
     }
+    @ vid_demux_index inout VidAviFile self i k i pts → ?VidPlace { ^ @ ?VidPlace { F } }
     @ vid_demux_read inout VidAviFile self VidPacket p → !( Vec u ) VideoErr { ^ ( vid_source_take . self src . p off . p size ) }
 }

@@ -45,6 +45,8 @@ $ `source.nu`
     i sar_num  // the shape of a pixel, 1:1 when not said
     i sar_den
     VidColour colour
+    b counted  // the container knows no times: a packet's is its number, and
+    // a picture stored before one shown earlier has a number too low
     b cover  // a still that belongs to the file, not a moving picture
     // audio
     i rate
@@ -55,7 +57,7 @@ $ `source.nu`
 @ vid_stream_new VidStreamKind kind VidTimebase tb → VidStream {
     ^ @ VidStream {
         kind ( string_new ) ( string_new ) ( vec_new [u] ) tb 0 0 0
-        0 0 0 F 1 1 ( vid_colour_unknown ) F
+        0 0 0 F 1 1 ( vid_colour_unknown ) F F
         0 0 0
     }
 }
@@ -69,23 +71,34 @@ $ `source.nu`
     i dur
     b key  // decoding can start here
     b hidden  // decoded for others' sake, outside what an edit list shows
+    b cut  // not what follows the packet before it: the decoder starts anew
+    i setup  // which of the stream's setups it was coded with (vid_demux_setup)
 }
 
 // A cursor, in numbers whose meaning is the container's own.
-: VidPlace { i a i b i c i d i e i f i g i h i j i k }
+: VidPlace { i a i b i c i d i e i f i g i h i j i k i l i m }
 
-@ vid_place_zero → VidPlace { ^ @ VidPlace { 0 0 0 0 0 0 0 0 0 0 } }
+@ vid_place_zero → VidPlace { ^ @ VidPlace { 0 0 0 0 0 0 0 0 0 0 0 0 } }
 
 % VidDemuxer [T] : Send {
     @ vid_demux_name T self → s
     @ vid_demux_streams T self → i
     @ vid_demux_info T self i k → VidStream
-    // The next packet of stream k; F after its last.
+    // Stream k as its packets of setup `n` have it. Nearly every file has one
+    // setup, 0, which is what vid_demux_info tells.
+    @ vid_demux_setup T self i k i n → VidStream
+    // The next packet of stream k; F after its last. After an error that
+    // is about damage the next call goes on behind the damage, or answers F.
     @ vid_demux_next inout T self i k → !?VidPacket VideoErr
     // Where stream k's cursor stands, and back to there. A Place is only
     // good for the stream and the demuxer it came from.
     @ vid_demux_tell T self i k → VidPlace
     @ vid_demux_go inout T self i k VidPlace at → v
+    // A place before a key packet of stream k that is shown at or before
+    // `pts`, a late one, by the index the file itself has; F when it has
+    // none worth asking. What a file says need not be so: whoever goes there
+    // looks at the packet.
+    @ vid_demux_index inout T self i k i pts → ?VidPlace
     @ vid_demux_read inout T self VidPacket p → !( Vec u ) VideoErr
 }
 
