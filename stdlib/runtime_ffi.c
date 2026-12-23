@@ -2780,14 +2780,19 @@ static int nurl__accept_reclaim(NurlTcp *l) {
  * is stopped or broken:
  *   NURL_ACCEPT_NEXT  it was one connection's own (reset or refused while it
  *                     waited, its network gone): that connection is off the
- *                     queue, and the next accept is the next one's;
+ *                     queue, and the next accept is the next one's. Not
+ *                     every one of these is: EPERM is a firewall's word on
+ *                     one connection and a seccomp filter's on accept(2)
+ *                     itself. So after NURL_ACCEPT_NEXT_MAX in a row the
+ *                     accept waits as if it were full;
  *   NURL_ACCEPT_FULL  no descriptor or memory for the connection, which
  *                     stays in the queue until something is released;
  *   NURL_ACCEPT_WAIT  nothing to accept (a sibling was faster);
  *   NURL_ACCEPT_FAIL  the listener itself. */
 enum { NURL_ACCEPT_FAIL, NURL_ACCEPT_NEXT, NURL_ACCEPT_FULL, NURL_ACCEPT_WAIT };
+#define NURL_ACCEPT_NEXT_MAX 64
 
-static int nurl__accept_verdict(int e) {
+static int nurl__accept_errno_verdict(int e) {
     switch (e) {
 #ifdef _WIN32
     case WSAEWOULDBLOCK:  return NURL_ACCEPT_WAIT;
@@ -2824,6 +2829,15 @@ static int nurl__accept_verdict(int e) {
 #endif
     default:              return NURL_ACCEPT_FAIL;
     }
+}
+
+/* The verdict on `e`; `passed` counts the connections passed over in a row. */
+static int nurl__accept_verdict(int e, int *passed) {
+    int v = nurl__accept_errno_verdict(e);
+    if (v != NURL_ACCEPT_NEXT) return v;
+    if (++*passed <= NURL_ACCEPT_NEXT_MAX) return v;
+    *passed = 0;
+    return NURL_ACCEPT_FULL;
 }
 
 /* The blocking path's wait while the process is full: a moment, or the
@@ -2870,6 +2884,7 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
 #endif
     memset(&peer, 0, sizeof(peer));
     nurl_sockfd_t fd = NURL_INVALID_SOCK;
+    int passed = 0;
 #ifdef _WIN32
     /* The POSIX shape below, in Winsock's words. The fiber path does ONE
      * accept on the non-blocking listener and leaves WSAEWOULDBLOCK to its
@@ -2884,7 +2899,7 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
             fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
             if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
             if (fd != NURL_INVALID_SOCK) break;
-            int e = WSAGetLastError(), v = nurl__accept_verdict(e);
+            int e = WSAGetLastError(), v = nurl__accept_verdict(e, &passed);
             if (v == NURL_ACCEPT_NEXT) continue;
             c->err_kind = v == NURL_ACCEPT_FULL ? NURL_NET_ERR_ACCEPT_FULL
                                                 : nurl__net_map_wsa(e, NURL_NET_ERR_ACCEPT);
@@ -2923,7 +2938,7 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
         fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
         if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
         if (fd == NURL_INVALID_SOCK) {
-            int we = WSAGetLastError(), v = nurl__accept_verdict(we);
+            int we = WSAGetLastError(), v = nurl__accept_verdict(we, &passed);
             if (v == NURL_ACCEPT_FULL) nurl__accept_wait_full(l);
             if (v != NURL_ACCEPT_FAIL) continue;
             c->err_kind = nurl__net_map_wsa(we, NURL_NET_ERR_ACCEPT);
@@ -2965,7 +2980,7 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
             }
 #  endif
             if (fd != NURL_INVALID_SOCK) break;
-            int e = errno, v = nurl__accept_verdict(e);
+            int e = errno, v = nurl__accept_verdict(e, &passed);
             if (v == NURL_ACCEPT_NEXT) continue;
             c->err_kind = v == NURL_ACCEPT_FULL ? NURL_NET_ERR_ACCEPT_FULL
                                                 : nurl__net_map_errno(e, NURL_NET_ERR_ACCEPT);
@@ -3016,7 +3031,7 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
         if (fd == NURL_INVALID_SOCK) {
             /* (A blocking listener without a wakeup pipe never reports
              * EAGAIN, so polling again cannot spin there.) */
-            int e = errno, v = nurl__accept_verdict(e);
+            int e = errno, v = nurl__accept_verdict(e, &passed);
             if (v == NURL_ACCEPT_FULL) nurl__accept_wait_full(l);
             if (v != NURL_ACCEPT_FAIL) continue;
             c->err_kind = nurl__net_map_errno(e, NURL_NET_ERR_ACCEPT);
