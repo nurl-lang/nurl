@@ -1,18 +1,22 @@
 // packages/video/src/main.nu — the `video` CLI.
 //
 //   video frames <file> [--fps n] [--out dir] [--quiet]
-//   video probe  <file.avi>
+//   video probe  <file>
 //
-// `frames` extracts JPEG frames from a video — MJPEG AVI in pure NURL,
-// anything else through ffmpeg when it is installed. `probe` opens an
-// AVI and reports what the extractor would see: the frame rate, the
-// video stream, where the movi payload sits.
+// `frames` extracts JPEG frames from a video, in pure NURL where the
+// package reads the file and through ffmpeg when it is installed where it
+// does not. `probe` opens a file and says what is in it.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `stdlib/std/process.nu`
+$ `err.nu`
+$ `timebase.nu`
+$ `source.nu`
+$ `demux.nu`
+$ `probe.nu`
 $ `video.nu`
 
 // Kept in step with nurl.toml by the test suite, which compares the two.
@@ -21,18 +25,18 @@ $ `video.nu`
 @ __vc_usage → i {
     ( nurl_print `video — extract frames from a video file\n\n` )
     ( nurl_print `usage: video frames <file> [--fps n] [--out dir] [--quiet]\n` )
-    ( nurl_print `       video probe  <file.avi>\n\n` )
+    ( nurl_print `       video probe  <file>\n\n` )
     ( nurl_print `  frames   write every sampled frame as a JPEG, 000000.jpg on,\n` )
     ( nurl_print `           into --out (default: <video>_frames/ next to the file)\n` )
-    ( nurl_print `  probe    say what the AVI parser sees: fps, streams, movi\n\n` )
+    ( nurl_print `  probe    say what is in the file: streams, codecs, size, rate, length\n\n` )
     ( nurl_print `options:\n` )
     ( nurl_print `  --fps <n>    frames per second to keep (default 10)\n` )
     ( nurl_print `  --out <dir>  where the frames go\n` )
     ( nurl_print `  --quiet, -q  no progress line\n` )
     ( nurl_print `  --version    print the version\n` )
     ( nurl_print `  --help, -h   this\n\n` )
-    ( nurl_print `MJPEG AVI is parsed in pure NURL and needs nothing installed;\n` )
-    ( nurl_print `every other container is handed to ffmpeg when it is on PATH.\n` )
+    ( nurl_print `Motion JPEG in AVI needs nothing installed; any other video is\n` )
+    ( nurl_print `handed to ffmpeg when it is on PATH.\n` )
     ^ 2
 }
 
@@ -105,6 +109,61 @@ $ `video.nu`
     ^ rc
 }
 
+@ __vc_line s label String text → v {
+    ( nurl_print label )
+    ( nurl_print ( string_data text ) )
+    ( nurl_print `\n` )
+}
+
+// ticks as seconds with three decimals
+@ __vc_seconds i ticks VidTimebase tb → String {
+    : i ms ( vid_ts_rescale ticks tb @ VidTimebase { 1 1000 } )
+    : String t ( string_new )
+    ( string_push_int t / ms 1000 )
+    ( string_push_str t `.` )
+    : i frac % ms 1000
+    ? < frac 100 { ( string_push_str t `0` ) } {}
+    ? < frac 10 { ( string_push_str t `0` ) } {}
+    ( string_push_int t frac )
+    ^ t
+}
+
+@ __vc_stream i k VidStream f → v {
+    : String t ( string_new )
+    ( string_push_int t k )
+    ( string_push_str t ?? . f kind { VidIsVideo → ` video ` VidIsAudio → ` audio ` VidIsOther → ` other ` } )
+    ( string_push_str t ? == 0 ( string_len . f codec ) `unknown` ( string_data . f codec ) )
+    ? > ( string_len . f tag ) 0 {
+        ( string_push_str t ` (` )
+        ( string_push_str t ( string_data . f tag ) )
+        ( string_push_str t `)` )
+    } {}
+    ? > . f width 0 {
+        ( string_push_str t ` ` )
+        ( string_push_int t . f width )
+        ( string_push_str t `x` )
+        ( string_push_int t . f height )
+    } {}
+    ? > . f rate 0 {
+        ( string_push_str t ` ` )
+        ( string_push_int t . f rate )
+        ( string_push_str t ` Hz, ` )
+        ( string_push_int t . f channels )
+        ( string_push_str t ? == . f channels 1 ` channel` ` channels` )
+    } {}
+    ? != . f rotation 0 {
+        ( string_push_str t `, turned ` )
+        ( string_push_int t * . f rotation 90 )
+        ( string_push_str t ` degrees` )
+    } {}
+    ? > . f duration 0 {
+        ( string_push_str t `, ` )
+        ( string_push_str t ( string_data ( __vc_seconds . f duration . f tb ) ) )
+        ( string_push_str t ` s` )
+    } {}
+    ( __vc_line `stream     ` t )
+}
+
 @ __vc_probe → i {
     ? < ( nurl_argc ) 3 {
         ( nurl_print `video: which file? — video probe walk.avi\n` )
@@ -112,10 +171,6 @@ $ `video.nu`
     } {}
     : s file ( nurl_argv 2 )
     ?? ( vid_avi_open file ) {
-        F e → {
-            ( nurl_print `video: ` ) ( nurl_print ( string_data e ) ) ( nurl_print `\n` )
-            ^ 1
-        }
         T av → {
             ( nurl_print `container  RIFF/AVI\n` )
             ( nurl_print `fps        ` )
@@ -123,14 +178,29 @@ $ `video.nu`
             ( nurl_print ` (` ) ( nurl_print ( nurl_str_int ( vid_avi_fps_num av ) ) )
             ( nurl_print `/` ) ( nurl_print ( nurl_str_int ( vid_avi_fps_den av ) ) )
             ( nurl_print `)\n` )
-            ( nurl_print `stream     ` ) ( nurl_print ( nurl_str_int ( vid_avi_vstream av ) ) )
-            ( nurl_print ` (vids)\n` )
             ( nurl_print `movi       ` ) ( nurl_print ( nurl_str_int ( vid_avi_movi_off av ) ) )
             ( nurl_print ` .. ` ) ( nurl_print ( nurl_str_int ( vid_avi_movi_end av ) ) )
             ( nurl_print `\n` )
-            ^ 0
+        }
+        F _ → {}
+    }
+    ^ ?? ( __vc_streams file ) {
+        T _ → 0
+        F e → {
+            ( __vc_line `video: ` ( vid_err_text e ) )
+            1
         }
     }
+}
+
+@ __vc_streams s file → !i VideoErr {
+    : %VidDemuxer d \ ( vid_demux_open \ ( vid_source_file file ) )
+    : ~ i k 0
+    ~ < k ( vid_demux_streams d ) {
+        ( __vc_stream k ( vid_demux_info d k ) )
+        = k + k 1
+    }
+    ^ @ !i VideoErr { T k }
 }
 
 @ main → i {

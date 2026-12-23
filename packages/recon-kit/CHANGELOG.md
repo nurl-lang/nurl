@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3] — 2026-12-23
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- Requires video 0.4 and image 0.8. Scoring the candidate frames for sharpness and loading the kept ones take about an eighth of the JPEG decoding time.
+
 ## [0.1.2] — 2026-12-23
 
 ### Fixed

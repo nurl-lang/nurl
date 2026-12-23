@@ -1,52 +1,134 @@
 # video
 
-Turn a video file into ordered JPEG frames — MJPEG AVI in pure NURL,
-everything else through ffmpeg when it is installed.
+Video files as frames, in pure NURL: a pull API that hands out decoded
+pictures from memory, upright and in the right colours, and a command that
+writes them as JPEG files.
 
 ```
 video frames walk.avi --fps 10        # -> walk_frames/000000.jpg ...
-video frames trip.mp4 --out frames/   # any container, via ffmpeg
-video probe  walk.avi                 # what the AVI parser sees
+video frames trip.mp4 --out frames/   # through ffmpeg, see below
+video probe  walk.avi                 # what is in the file
 video walk.avi                        # shorthand for `frames`, fps 10
 ```
 
-## Why MJPEG is special
+## What it reads
 
-An AVI is a RIFF tree, and an MJPEG frame chunk **is** a complete JPEG.
-Extraction is therefore parsing, not decoding: walk `hdrl`/`strl` for the
-frame rate and the video stream index, walk `movi` for the `NNdc` chunks,
-write the sampled ones to numbered files. No codec, no ffmpeg, no
-dependency. Cameras, OBS (`ffmpeg -c:v mjpeg`) and phone apps can all
-record MJPEG.
+| | itself | through ffmpeg |
+| --- | --- | --- |
+| AVI | yes | |
+| Motion JPEG | yes | |
+| any other container or codec | | `vid_extract`, `vid_extract_count` and the CLI, when `ffmpeg` is on PATH |
 
-Every other container (H.264/MP4, HEVC, VP9, MKV, WebM) needs a real
-decoder, and that is ffmpeg's fight; when it is on PATH it is used with
-the same fps sampling, and when it is not the error says what to install
-or how to record instead.
+What it reads itself needs nothing installed. For anything else the calls
+that write files run `ffmpeg`; without it the error says what the file is
+and what to install.
 
-## Library
+## Frames in memory
 
-```text
+```nurl
 $ `deps/video/src/video.nu`
 
+@ first_views s path → !i VideoErr {
+    : ~ VidReader r \ ( vid_open path )
+    \ ( vid_spread r 24 )                       // 24 frames over all of it
+    : ~ i n 0
+    ~ T {
+        ?? \ ( vid_next r ) {
+            F → { ^ @ !i VideoErr { T n } }
+            T f → {
+                : Image im ( vid_frame_image f 1024 )  // RGB, long side ≤ 1024
+                = n + n 1
+            }
+        }
+    }
+    ^ @ !i VideoErr { T n }
+}
+```
+
+| Call | |
+| --- | --- |
+| `( vid_open path )` → `!VidReader VideoErr` | the first moving picture of a file |
+| `( vid_info r )` → `VidStream` | codec, size, timebase, length, rotation, colour |
+| `( vid_next r )` → `!?VidFrame VideoErr` | the next frame in the order they are shown, `F` after the last |
+| `( vid_seek r pts )` | go on from the frame on screen at `pts` |
+| `( vid_at r times )` | from now on only the frames on screen at these times |
+| `( vid_spread r n )` | from now on only `n` frames: the first in each nth part of the video |
+| `( vid_length r )` → `!i VideoErr` | the length in ticks |
+| `( vid_trouble r )` → `s` | the first thing that was wrong on the way, empty when nothing was |
+
+- **Time is exact.** A timestamp is a whole number of the stream's ticks;
+  `vid_ts_to_ns`, `vid_ts_from_ns` and `vid_ts_rescale` convert it.
+- **A selection decodes what it must.** The reader looks ahead over packet
+  headers, jumps to the key packet before a wanted frame, and leaves out
+  packets no other needs. The frames are the ones a full decode shows.
+- **Memory does not grow with the video.** The index is a bounded list of
+  cursors; the first seek past what is known walks headers once, later ones
+  jump.
+- **Damage does not end the video.** What can be decoded is handed out, a
+  frame partly made up is marked `damaged`, and `vid_trouble` says why.
+
+### A frame
+
+A `VidFrame` is a small value holding a share of its samples: copying or sending
+it copies no sample, and the buffer returns to a pool with the last holder.
+
+| Call | |
+| --- | --- |
+| `( vid_frame_image f maxside )` → `Image` | RGB, upright, the long side at most `maxside` (0: any) |
+| `( vid_frame_luma f w h )` → `( Vec u )` | the brightness averaged down to w × h |
+| `( vid_frame_view f )`, `( vid_frame_plane v k )` → `( Slice u )` | the samples of plane k as decoded, read-only; stride and size in `. f layout` |
+
+The type holds 8 to 16 bits a sample and any chroma subsampling.
+
+### Codecs
+
+Each codec is a module of its own. `vid_open` knows all the package has; a
+program that wants fewer lists them itself, and links only those:
+
+```nurl
+$ `deps/video/src/reader.nu`
+$ `deps/video/src/mjpeg.nu`
+
+@ open_mjpeg s path → !VidReader VideoErr {
+    : ~ VidCodecs c ( vid_codecs_new )
+    ( vid_codecs_add c ( vid_mjpeg_codec ) )
+    : %VidSource src \ ( vid_source_file path )
+    ^ ( vid_reader src c 1 )
+}
+```
+
+A new codec implements `VidDecoder` and `VidCodec` (`src/decode.nu`), a new
+container `VidDemuxer` (`src/demux.nu`); neither knows the other. Audio streams
+appear in the demuxer beside the video, packets and all.
+
+## Frames as files
+
+```text
+( vid_extract path fps outdir verbose )   → !i String   frames kept
+( vid_extract_count path count maxside outdir fallback_fps verbose )
+                                          → !i String   frames kept
+( vid_duration_s path )                   → f        seconds, -1.0 unknown
 ( vid_is_video path )                     → b        the extension is a video's
 ( vid_frames_dir path )                   → String   <dir>/<stem>_frames
-( vid_extract path fps outdir verbose )   → !i String   frames kept
 ( vid_avi_open path )                     → !VidAvi String
 ( vid_avi_fps_num v ) / ( vid_avi_fps_den v )   → i   the declared frame rate
 ( vid_avi_vstream v )                     → i        the video stream's index
-( vid_avi_movi_off v ) / ( vid_avi_movi_end v ) → i  the movi payload
+( vid_avi_movi_off v ) / ( vid_avi_movi_end v ) → i  the first movi payload
 ( vid_avi_extract v outdir stride )       → !i String
-( vid_avi_close v )                       → v        early release (optional)
 ```
 
-A `VidAvi` is a handle: every copy is the same open file, and the last
-owner closes it. Nothing is released by hand.
+`vid_extract` creates `outdir`, removes exactly the frames a previous
+extraction left there (six digits + `.jpg`/`.png`, nothing else), and keeps
+every `round(rate / fps)`-th frame of an MJPEG AVI, each JPEG as it was
+recorded. `vid_extract_count` writes frames spread over the whole video, the
+long side at most `maxside`.
 
-`vid_extract` is the front door: it creates `outdir`, removes exactly the
-frames a previous extraction left there (six digits + `.jpg`/`.png`,
-nothing else — a shorter run must not inherit a longer run's tail), and
-keeps every `round(src_fps / fps)`-th frame.
+## Damaged and hostile files
+
+Every size, count and offset in a file is checked before it is used, and
+nothing is allocated for bytes that are not there. `tests/fuzz.nu` damages
+files with knowledge of their structure and runs under AddressSanitizer,
+UndefinedBehaviorSanitizer and LeakSanitizer.
 
 ## Tests
 
@@ -54,6 +136,6 @@ keeps every `round(src_fps / fps)`-th frame.
 ./tests/video_test.sh
 ```
 
-The fixture generator (`tests/make_avi.py`, Pillow + struct, no ffmpeg
-and no cv2) doubles as documentation of the exact container layout the
-parser reads.
+Fixtures are made on the spot (`tests/make_avi.py`, and ffmpeg where it is
+installed). Packets are compared with ffprobe's, and every way to pick frames
+with a full decode.

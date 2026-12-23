@@ -1,0 +1,63 @@
+// packages/video/src/seek.nu — to the key packet before a time.
+//
+// Containers differ in what index they carry, and some carry none. This
+// needs only what every demuxer has: walk the packets, and go back to a
+// place seen before. A VidSeeker remembers the places of key packets as walks
+// pass them, a bounded number of them (sparse.nu). The first seek past what
+// is known walks on from there over packet headers, once; after that a seek
+// is a jump and a short walk, however long the video is.
+
+$ `stdlib/core/vec.nu`
+$ `err.nu`
+$ `timebase.nu`
+$ `sparse.nu`
+$ `demux.nu`
+
+: VidSeeker {
+    i stream
+    VidPlace first  // before the first packet
+    ( VidSparse VidPlace ) keys  // by the key packets' timestamps
+    // once a walk has reached the end: the last key packet of all
+    b ended
+    VidPlace last
+    i last_pts
+}
+
+// For stream `k`, whose cursor has not moved yet.
+@ vid_seeker_new %VidDemuxer d i k → VidSeeker {
+    ^ @ VidSeeker { k ( vid_demux_tell d k ) ( vid_sparse_new [VidPlace] ) F ( vid_place_zero ) VID_TS_NONE }
+}
+
+// Put the stream's cursor before the last key packet shown at or before
+// `pts`, or before the first packet of all. Answers that packet's time,
+// VID_TS_NONE when there was no key packet that early.
+@ vid_seeker_go inout VidSeeker s inout %VidDemuxer d i pts → !i VideoErr {
+    ? & . s ended >= pts . s last_pts {
+        ( vid_demux_go d . s stream . s last )
+        ^ @ !i VideoErr { T . s last_pts }
+    } {}
+    : ~ VidPlace best . s first
+    : ~ i best_pts VID_TS_NONE
+    ( vid_demux_go d . s stream ?? ( vid_sparse_find [VidPlace] . s keys pts ) { T p → p F → best } )
+    : ~ b more T
+    ~ more {
+        : VidPlace before ( vid_demux_tell d . s stream )
+        ?? \ ( vid_demux_next d . s stream ) {
+            F → {
+                = more F
+                ? != best_pts VID_TS_NONE { = . s ended T = . s last best = . s last_pts best_pts } {}
+            }
+            T p → {
+                ? & . p key != . p pts VID_TS_NONE {
+                    ? > . p pts pts { = more F } {
+                        = best before
+                        = best_pts . p pts
+                        ( vid_sparse_note [VidPlace] . s keys . p pts before )
+                    }
+                } {}
+            }
+        }
+    }
+    ( vid_demux_go d . s stream best )
+    ^ @ !i VideoErr { T best_pts }
+}
