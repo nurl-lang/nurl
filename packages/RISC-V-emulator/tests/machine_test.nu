@@ -123,6 +123,44 @@ $ `../src/encode.nu`
     ( check t `single steps` same )
     ( eq t `the ecall is next` ( machine_run c 1 ) STOP_ECALL )
     ( eq t `a run of nothing` ( machine_run c 0 ) STOP_LIMIT )
+
+    // the budget is asked first: an address that cannot be fetched from is
+    // no fault until an instruction may run there
+    : Machine d ( small ( vec4 ( encode OP_JALR 1 10 0 0 ) ( encode OP_JAL 0 0 0 8192 ) ( encode OP_BEQ 0 0 0 -4096 ) 0 ) ( RX ) )
+    ( reg_set d 10 DATA )
+    : ~ i at 0
+    ~ < at 3 {
+        ( reg_pc_set d + CODE * at 4 )
+        ( eq t `a jump away uses the last instruction` ( machine_run d 1 ) STOP_LIMIT )
+        ( eq t `nothing runs there yet` ( machine_run d 0 ) STOP_LIMIT )
+        ( eq t `a negative budget is none` ( machine_run d -5 ) STOP_LIMIT )
+        ( eq t `then the fetch faults` ( machine_run d 1 ) STOP_TRAP )
+        ( trap_is t `the jump's target` d EXC_FETCH_PAGE ( reg_pc d ) ?? at { 0 → DATA 1 → + CODE 8196 _ → - CODE 4088 } )
+        = at + at 1
+    }
+}
+
+// every width at every alignment
+@ test_alignment Tally t → v {
+    : Machine m ( small ( vec4 0 0 0 0 ) ( RX ) )
+    : ( Vec i ) stores ( vec4 OP_SB OP_SH OP_SW OP_SD )
+    : ( Vec i ) loads ( vec4 OP_LBU OP_LHU OP_LWU OP_LD )
+    : i val 1311768467463790320
+    : ~ b same T
+    : ~ i k 0
+    ~ < k 64 {
+        : i w & k 3
+        : i at + + DATA 4080 >> k 2
+        ( put_words m CODE ( vec4 ( encode ( vec_at [i] stores w ) 0 10 11 0 ) ( encode ( vec_at [i] loads w ) 7 10 0 0 ) ( encode OP_ECALL 0 0 0 0 ) 0 ) )
+        ( reg_set m 10 at ) ( reg_set m 11 val ) ( reg_pc_set m CODE )
+        : i n << 1 w
+        : b fits <= + at n + DATA 4096
+        : i want ? == n 8 val & val - << 1 * n 8 1
+        : i why ( machine_run m 10 )
+        ? fits { ? | != why STOP_ECALL != ( reg_get m 7 ) want { = same F } {} } { ? != why STOP_TRAP { = same F } {} }
+        = k + k 1
+    }
+    ( check t `every width at every alignment` same )
 }
 
 @ test_self_modifying Tally t → v {
@@ -199,6 +237,25 @@ $ `../src/encode.nu`
     ( eq t `every page ran twice` ( reg_get m 7 ) * 2 pages )
 }
 
+// system calls with arguments made to break them
+@ test_calls Tally t → v {
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) )
+    ( pset p P_BRK + DATA 8192 )
+    ( pset p P_BRK_MIN + DATA 8192 )
+    ( eq t `brk past everything` ( call p 214 9223372036854775807 0 0 ) + DATA 8192 )
+    ( eq t `brk grows after that` ( call p 214 + DATA 12000 0 0 ) + DATA 12000 )
+    ( eq t `writev to no descriptor` ( call p 66 99 0 0 ) -9 )
+    ( eq t `write from nowhere` ( call p 64 1 8 8 ) -14 )
+    ( eq t `write of a negative length` ( call p 64 1 DATA -1 ) -22 )
+    ( eq t `a call nobody knows` ( call p 9999 0 0 0 ) -38 )
+}
+
+@ call Proc p i nr i a i c i d → i {
+    ( reg_set . p m 17 nr ) ( reg_set . p m 10 a ) ( reg_set . p m 11 c ) ( reg_set . p m 12 d )
+    ( proc_syscall p )
+    ^ ( reg_get . p m 10 )
+}
+
 @ header → ( Vec u ) {
     : ( Vec u ) o ( vec_new [u] )
     ( bytes_push_u32_le o # u32 1179403647 ) ( bytes_push_u32_le o # u32 65794 ) ( bytes_push_u64_le o # u64 0 )
@@ -250,12 +307,38 @@ $ `../src/encode.nu`
         = n + n 1
     }
     ( check t `bent files` T )
+
+    // a refused file leaves the machine as it was
+    : Machine m ( machine_new 30 1024 )
+    : ( Vec u ) half ( with_segment 0 CODE 120 120 )
+    // a second segment that lies outside the file
+    ( vec_put [u] half 56 # u 2 )
+    ( bytes_push_u32_le half # u32 1 ) ( bytes_push_u32_le half # u32 5 )
+    ( bytes_push_u64_le half # u64 4096 ) ( bytes_push_u64_le half # u64 DATA ) ( bytes_push_u64_le half # u64 DATA )
+    ( bytes_push_u64_le half # u64 8 ) ( bytes_push_u64_le half # u64 8 ) ( bytes_push_u64_le half # u64 4096 )
+    ( check t `the second segment is refused` ?? ( elf_load m ( slice_from_vec [u] half ) 0 ) { T _ → F F e → T } )
+    ( eq t `and the first is taken back` ( ctl m M_MAPPED ) 0 )
+    ( check t `then a sound file loads` ?? ( elf_load m ( slice_from_vec [u] whole ) 0 ) { T _ → T F e → F } )
+    ( check t `but not on top of another` ?? ( elf_load m ( slice_from_vec [u] whole ) 0 ) { T _ → F F e → T } )
+    // more program headers than fit in a page
+    : ( Vec u ) many ( header )
+    ( vec_put [u] many 56 # u 74 )
+    : ~ i h 0
+    ~ < h 74 {
+        ( bytes_push_u32_le many # u32 1 ) ( bytes_push_u32_le many # u32 5 )
+        ( bytes_push_u64_le many # u64 0 ) ( bytes_push_u64_le many # u64 CODE ) ( bytes_push_u64_le many # u64 CODE )
+        ( bytes_push_u64_le many # u64 0 ) ( bytes_push_u64_le many # u64 4096 ) ( bytes_push_u64_le many # u64 4096 )
+        = h + h 1
+    }
+    ( check t `more headers than a page holds` ! ( loads many ) )
 }
 
 @ main → i {
     : Tally t @ Tally { ( vec_zeroed [i] 2 ) }
     ( test_traps t )
     ( test_limits t )
+    ( test_alignment t )
+    ( test_calls t )
     ( test_self_modifying t )
     ( test_pages t )
     ( test_code_pool t )

@@ -34,15 +34,16 @@ $ `elf.nu`
 : i P_WORDS 8
 
 : i ENOSYS 38
+: i EIO 5
 : i EBADF 9
 : i EFAULT 14
 : i EINVAL 22
 
 @ proc_new Machine m → Proc { ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) ( vec_new [i] ) } }
 
-@ __st Proc p i k → i { ^ ( vec_at [i] . p st k ) }
+@ pst Proc p i k → i { ^ ( vec_at [i] . p st k ) }
 
-@ __st_set Proc p i k i x → v { ( vec_put [i] . p st k x ) }
+@ pset Proc p i k i x → v { ( vec_put [i] . p st k x ) }
 
 // ── start ───────────────────────────────────────────────────────
 
@@ -61,8 +62,8 @@ $ `elf.nu`
 @ proc_load Proc p ( Slice u ) elf ( Vec String ) argv ( Vec String ) envp → !v ElfErr {
     : Machine m . p m
     : ElfImage img \ ( elf_load m elf 1073741824 )
-    ( __st_set p P_BRK . img top )
-    ( __st_set p P_BRK_MIN . img top )
+    ( pset p P_BRK . img top )
+    ( pset p P_BRK_MIN . img top )
     // one page is left free at the top of the address space
     : i top - << 1 & ( ctl m M_BITS ) 63 PAGE_SIZE
     ? ! ( mem_map m - top STACK_SIZE STACK_SIZE | PG_R PG_W ) { ^ @ !v ElfErr { F @ ElfErr { TooBig } } } {}
@@ -77,7 +78,7 @@ $ `elf.nu`
     ( vec_push [i] frame 0 )
     : [i aux [i |
     3 . img phdr 4 . img phent 5 . img phnum 6 PAGE_SIZE 7 0 8 0 9 . img entry
-    11 1000 12 1000 13 1000 14 1000 16 1053 17 100 23 0 25 random 0 0]
+    11 1000 12 1000 13 1000 14 1000 16 256 17 100 23 0 25 random 0 0]
     ~ x aux { ( vec_push [i] frame x ) }
     : i sp & - at * 8 ( vec_len [i] frame ) -16
     : ( Vec u ) raw ( vec_new [u] )
@@ -105,7 +106,7 @@ $ `elf.nu`
         214 → ( __sys_brk p ( __arg p 0 ) )
         _ → ( __sys_unknown p nr )
     }
-    ? != ( __st p P_DONE ) 0 { ^ F } {}
+    ? != ( pst p P_DONE ) 0 { ^ F } {}
     ( reg_set m 10 r )
     ( reg_pc_set m + ( reg_pc m ) 4 )
     ^ T
@@ -119,8 +120,8 @@ $ `elf.nu`
 }
 
 @ __sys_exit Proc p i code → i {
-    ( __st_set p P_EXIT & code 255 )
-    ( __st_set p P_DONE 1 )
+    ( pset p P_EXIT & code 255 )
+    ( pset p P_DONE 1 )
     ^ 0
 }
 
@@ -134,11 +135,19 @@ $ `elf.nu`
     : i k ? > n IO_CHUNK IO_CHUNK n
     : ( Vec u ) bytes ( vec_new [u] )
     ? ! ( mem_read . p m buf k bytes ) { ^ - 0 EFAULT } {}
-    ? < ( fd_write_all fd bytes ) 0 { ^ - 0 EBADF } {}
-    ^ k
+    // as many bytes as the host took: a short write is an answer
+    : i done ( __host_write fd bytes )
+    ^ ? < done 0 - 0 EIO done
 }
 
+unsafe @ __host_write i fd ( Vec u ) bytes → i {
+    ^ ( nurl_fd_write # i32 fd ( vec_data [u] bytes ) ( vec_len [u] bytes ) )
+}
+
+& `c` @ nurl_fd_write i32 fd in * u buf i n → i
+
 @ __sys_writev Proc p i fd i iov i cnt → i {
+    ? & != fd 1 != fd 2 { ^ - 0 EBADF } {}
     ? | < cnt 0 > cnt 1024 { ^ - 0 EINVAL } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m iov * cnt 16 raw ) { ^ - 0 EFAULT } {}
@@ -159,13 +168,14 @@ $ `elf.nu`
 }
 
 @ __sys_brk Proc p i want → i {
-    : i cur ( __st p P_BRK )
-    ? < want ( __st p P_BRK_MIN ) { ^ cur } {}
+    : i cur ( pst p P_BRK )
+    // below the program, or past the address space
+    ? | < want ( pst p P_BRK_MIN ) ! ( va_ok . p m want ) { ^ cur } {}
     : i old & + cur PAGE_MASK -4096
     : i new & + want PAGE_MASK -4096
     ? > new old { ? ! ( __brk_grow p old new ) { ^ cur } {} } {}
     ? < new old { ( mem_unmap . p m new - old new ) } {}
-    ( __st_set p P_BRK want )
+    ( pset p P_BRK want )
     ^ want
 }
 
@@ -185,7 +195,7 @@ $ `elf.nu`
     ~ T {
         : i left - stop_at ( machine_retired m )
         : i why ( machine_run m left )
-        ? == why STOP_ECALL { ? ! ( proc_syscall p ) { ^ @ ProcEnd { Exited ( __st p P_EXIT ) } } {} continue } {}
+        ? == why STOP_ECALL { ? ! ( proc_syscall p ) { ^ @ ProcEnd { Exited ( pst p P_EXIT ) } } {} continue } {}
         ? == why STOP_EBREAK { ^ @ ProcEnd { Faulted EXC_BREAKPOINT ( reg_pc m ) ( reg_pc m ) } } {}
         ? == why STOP_TRAP { ^ @ ProcEnd { Faulted ( trap_cause m ) ( trap_value m ) ( reg_pc m ) } } {}
         ^ @ ProcEnd { OutOfFuel }

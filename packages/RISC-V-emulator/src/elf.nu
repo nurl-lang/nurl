@@ -15,6 +15,7 @@ $ `mem.nu`
     NotStatic  // needs a dynamic linker, or is not a program
     BadLayout  // a header or segment that lies outside the file or the address space
     TooBig  // more memory than the machine may map
+    InUse  // the machine already has something mapped
 }
 
 @ elf_err_text ElfErr e → s {
@@ -24,6 +25,7 @@ $ `mem.nu`
         NotStatic → `not a statically linked program`
         BadLayout → `the file's headers do not make sense`
         TooBig → `the program needs more memory than the machine has`
+        InUse → `the machine already holds a program`
     }
 }
 
@@ -49,9 +51,28 @@ $ `mem.nu`
 // unsigned 64-bit numbers in the file; one with the top bit set is not.)
 @ __inside i o i n i size → b { ^ & & >= o 0 >= n 0 & <= n size <= o - size n }
 
-// Load the program at `base` (0 unless it is position-independent), its
-// segments mapped with the permissions they ask for.
+// Load a program into a machine that has nothing mapped, a
+// position-independent one at `pie_base`, its segments with the permissions
+// they ask for. A file that is refused leaves the machine as it was.
 @ elf_load Machine m ( Slice u ) f i pie_base → !ElfImage ElfErr {
+    ? != ( ctl m M_MAPPED ) 0 { ^ @ !ElfImage ElfErr { F @ ElfErr { InUse } } } {}
+    // where each segment went: address, length
+    : ( Vec i ) done ( vec_new [i] )
+    ?? ( __load m f pie_base done ) {
+        T img → { ^ @ !ElfImage ElfErr { T img } }
+        F e → {
+            : ~ i k 0
+            ~ < k ( vec_len [i] done ) { ( mem_unmap m ( vec_at [i] done k ) ( vec_at [i] done + k 1 ) ) = k + k 2 }
+            ^ @ !ElfImage ElfErr { F e }
+        }
+    }
+}
+
+// The program headers fit in one page, as Linux asks: that bounds how often
+// a file can have the same pages gone over.
+: i PHDR_MAX 4096
+
+@ __load Machine m ( Slice u ) f i pie_base ( Vec i ) done → !ElfImage ElfErr {
     : i size ( slice_len [u] f )
     ? < size 64 { ^ @ !ElfImage ElfErr { F @ ElfErr { NotElf } } } {}
     ? != ( __u32 f 0 ) 1179403647 { ^ @ !ElfImage ElfErr { F @ ElfErr { NotElf } } } {}  // 7f 'E' 'L' 'F'
@@ -62,7 +83,7 @@ $ `mem.nu`
     : i phoff ( __u64 f 32 )
     : i phent ( __u16 f 54 )
     : i phnum ( __u16 f 56 )
-    ? | != phent 56 ! ( __inside phoff * phent phnum size ) { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
+    ? | | != phent 56 > * phent phnum PHDR_MAX ! ( __inside phoff * phent phnum size ) { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
     : ~ i top 0
     : ~ i phdr 0
     : ~ i k 0
@@ -86,6 +107,8 @@ $ `mem.nu`
         : i hi & + + va memsz PAGE_MASK -4096
         // PF_X 1, PF_W 2, PF_R 4
         : i prot | | ? != & flags 4 0 PG_R 0 ? != & flags 2 0 PG_W 0 ? != & flags 1 0 PG_X 0
+        ( vec_push [i] done lo )
+        ( vec_push [i] done - hi lo )
         : i shared ( __map_segment m lo hi prot )
         ? < shared 0 { ^ @ !ElfImage ElfErr { F @ ElfErr { TooBig } } } {}
         ? > filesz 0 {
@@ -111,12 +134,15 @@ $ `mem.nu`
     : ~ i shared 0
     : ~ i va lo
     ~ < va hi {
-        : i old ( cg . m pages >> va PAGE_LOG2 )
+        // as far as the pages are alike
+        : i old & ( cg . m pages >> va PAGE_LOG2 ) 15
+        : ~ i end + va PAGE_SIZE
+        ~ & < end hi == & ( cg . m pages >> end PAGE_LOG2 ) 15 old { = end + end PAGE_SIZE }
         ? != & old PG_MAP 0 {
-            ? ! ( mem_protect m va PAGE_SIZE | & old 7 prot ) { ^ -1 } {}
-            = shared + va PAGE_SIZE
-        } { ? ! ( mem_map m va PAGE_SIZE prot ) { ^ -1 } {} }
-        = va + va PAGE_SIZE
+            ? ! ( mem_protect m va - end va | & old 7 prot ) { ^ -1 } {}
+            = shared end
+        } { ? ! ( mem_map m va - end va prot ) { ^ -1 } {} }
+        = va end
     }
     ^ shared
 }

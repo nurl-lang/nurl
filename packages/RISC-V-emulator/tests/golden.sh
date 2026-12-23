@@ -13,5 +13,6 @@ for ((k = 1; k <= 200; k++)); do
     n=$((100 + k % 20 * 50))
     "$GEN" "$k" "$n" "$WORK/p"
     chmod +x "$WORK/p"
-    echo "$k $n $(qemu-riscv64 "$WORK/p" | sha256sum | cut -d' ' -f1)"
+    qemu-riscv64 "$WORK/p" > "$WORK/out" || { echo "golden.sh: qemu-riscv64 failed on seed $k" >&2; exit 1; }
+    echo "$k $n $(sha256sum < "$WORK/out" | cut -d' ' -f1)"
 done

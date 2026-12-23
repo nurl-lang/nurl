@@ -141,7 +141,8 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         = k + k 1
     }
     ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh )
-    ( tlb_clear_all m )
+    // the TLB never holds a page that is not mapped
+    ? != fresh n { ( tlb_clear_all m ) } {}
     ^ T
 }
 

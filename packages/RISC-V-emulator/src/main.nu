@@ -1,8 +1,9 @@
 // src/main.nu — riscv-emulator on the command line.
 //
-//   riscv-emulator [--fuel N] [--count] PROGRAM [ARG…]
+//   riscv-emulator [--env NAME[=VALUE]] [--fuel N] [--count] PROGRAM [ARG…]
 //
-// Runs a static RV64 Linux program. The exit status is the program's own;
+// Runs a static RV64 Linux program. It sees no environment but what --env
+// gives it: NAME=VALUE, or NAME for the value it has here. The exit status is the program's own;
 // 128 + the signal Linux would have sent when it faults, 124 when the fuel
 // runs out, 126 when the file cannot be loaded.
 
@@ -13,10 +14,10 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `linux.nu`
 
-: Options { i fuel b count i first }
+: Options { i fuel b count i first ( Vec String ) env }
 
 @ usage → i {
-    ( nurl_eprint `usage: riscv-emulator [--fuel N] [--count] PROGRAM [ARG...]\n` )
+    ( nurl_eprint `usage: riscv-emulator [--env NAME[=VALUE]] [--fuel N] [--count] PROGRAM [ARG...]\n` )
     ^ 2
 }
 
@@ -24,11 +25,16 @@ $ `linux.nu`
 // option, so its options are never taken for ours. `first` is -1 on an
 // error.
 @ parse ( Vec String ) argv → Options {
-    : ~ Options o @ Options { 9223372036854775807 F -1 }
+    : ~ Options o @ Options { 9223372036854775807 F -1 ( vec_new [String] ) }
     : ~ i k 1
     ~ < k ( vec_len [String] argv ) {
         : s a ( string_data ( vec_at [String] argv k ) )
         ? != 0 ( nurl_str_eq a `--count` ) { = . o count T = k + k 1 continue } {}
+        ? & != 0 ( nurl_str_eq a `--env` ) < + k 1 ( vec_len [String] argv ) {
+            ( add_env . o env ( vec_at [String] argv + k 1 ) )
+            = k + k 2
+            continue
+        } {}
         ? & != 0 ( nurl_str_eq a `--fuel` ) < + k 1 ( vec_len [String] argv ) {
             ?? ( string_to_int ( vec_at [String] argv + k 1 ) ) { T n → { = . o fuel n } F e → { ^ o } }
             = k + k 2
@@ -39,6 +45,19 @@ $ `linux.nu`
         ^ o
     }
     ^ o
+}
+
+@ add_env ( Vec String ) env String spec → v {
+    ? ( string_contains spec `=` ) { ( vec_push [String] env ( string_clone spec ) ) ^ v } {}
+    ?? ( env_get ( string_data spec ) ) {
+        T val → {
+            : String e ( string_clone spec )
+            ( string_push_str e `=` )
+            ( string_append e val )
+            ( vec_push [String] env e )
+        }
+        F _ → {}
+    }
 }
 
 @ say s a s c → v { ( nurl_eprint ( nurl_str_cat4 `riscv-emulator: ` a c `\n` ) ) }
@@ -89,7 +108,7 @@ $ `linux.nu`
     : ~ i k . o first
     ~ < k ( vec_len [String] argv ) { ( vec_push [String] guest ( string_clone ( vec_at [String] argv k ) ) ) = k + k 1 }
     : Proc p ( proc_new ( machine_new ( machine_user_bits ) 1048576 ) )
-    : ProcEnd e ?? ( proc_load p ( slice_from_vec [u] file ) guest ( env_list ) ) {
+    : ProcEnd e ?? ( proc_load p ( slice_from_vec [u] file ) guest . o env ) {
         T _ → ( proc_run p . o fuel )
         F err → @ ProcEnd { Unloadable err }
     }

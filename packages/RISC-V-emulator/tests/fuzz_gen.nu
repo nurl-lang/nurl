@@ -194,7 +194,9 @@ $ `../src/encode.nu`
     : ( Vec String ) a ( env_args_list )
     ? < ( vec_len [String] a ) 4 { ( nurl_eprint `usage: fuzz_gen SEED COUNT OUT\n` ) ^ 2 } {}
     : Gen g @ Gen { ( vec_zeroed [i] 1 ) ( vec_new [u] ) }
-    ( vec_put [i] . g seed 0 + * ( arg a 1 ) 7046029254386353131 88172645463325252 )
+    : i mixed + * ( arg a 1 ) 7046029254386353131 88172645463325252
+    // the one state xorshift never leaves
+    ( vec_put [i] . g seed 0 ? == mixed 0 1 mixed )
     : ~ i warm 0
     ~ < warm 8 { ( rnd g ) = warm + warm 1 }
 

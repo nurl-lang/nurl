@@ -16,10 +16,10 @@ mkdir -p "$WORK"
 bad=0
 for ((k = SEED; k < SEED + N; k++)); do
     p="$WORK/p$k"
-    "$GEN" "$k" "$COUNT" "$p" || { echo "FAIL: no program for seed $k"; exit 1; }
+    timeout 60 "$GEN" "$k" "$COUNT" "$p" || { echo "FAIL: no program for seed $k"; exit 1; }
     chmod +x "$p"
     timeout 60 qemu-riscv64 "$p" > "$p.want" 2>&1; wrc=$?
-    timeout 60 $EMU "$p" > "$p.got" 2> "$p.err"; grc=$?
+    timeout 60 "$EMU" "$p" > "$p.got" 2> "$p.err"; grc=$?
     if [ $wrc != 0 ]; then
         echo "FAIL: seed $k: qemu itself ended with $wrc"; bad=$((bad + 1))
     elif [ $grc != 0 ] || ! cmp -s "$p.want" "$p.got"; then

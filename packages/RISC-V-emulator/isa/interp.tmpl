@@ -4,7 +4,9 @@
 @@ In an arm: $x $y the values of rs1 and rs2, $d the register written, $imm
 @@ the immediate, $rs1 $rs2 $rs3 $rm the bare fields, $sem the table's
 @@ expression, $1 $2 $3 the class parameters, $len the instruction's length.
-@@ `@arm CLASS far` is the form whose target lies on another page.
+@@ `@arm CLASS far` is the form whose target lies on another page. A jump
+@@ that uses up the budget does not look its target up: whether the next
+@@ instruction can be fetched is the next run's question.
 $ `../mem.nu`
 $ `../code.nu`
 $ `../ops_int.nu`
@@ -17,7 +19,8 @@ $ `../ops_int.nu`
     : Win w . m win
     : ~ i cnt ( cg h H_CNT )
     // the record of the instruction at pc, and what turns it into a pc
-    : ~ i rp ( code_enter m ( cg h H_PC ) )
+    // (-1: nowhere; with no instruction left, nothing is fetched)
+    : ~ i rp ? > cnt 0 ( code_enter m ( cg h H_PC ) ) -1
     : ~ i pcb - ( cg h H_PC ) rp
     ~ & > cnt 0 >= rp 0 {
         : i w0 ( cg c rp )
@@ -76,7 +79,7 @@ $ `../ops_int.nu`
 : i y $y
 ? $sem {
     ( cs h H_PC + + rp pcb $imm )
-    = rp ( code_enter m ( cg h H_PC ) )
+    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
     = pcb - ( cg h H_PC ) rp
 } { = rp + rp & >> w0 48 255 }
 @arm jal
@@ -85,13 +88,13 @@ $ `../ops_int.nu`
 @arm jal far
 ( cs h $d + + rp pcb & >> w0 48 255 )
 ( cs h H_PC + + rp pcb $imm )
-= rp ( code_enter m ( cg h H_PC ) )
+= rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
 = pcb - ( cg h H_PC ) rp
 @arm jalr
 : i t & + $x $imm -2
 ( cs h $d + + rp pcb $len )
 ( cs h H_PC t )
-= rp ( code_enter m t )
+= rp ? > cnt 1 ( code_enter m t ) -1
 = pcb - t rp
 @arm load
 : i ea + $x $imm

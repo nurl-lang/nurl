@@ -14,7 +14,8 @@ $ `../ops_int.nu`
     : Win w . m win
     : ~ i cnt ( cg h H_CNT )
     // the record of the instruction at pc, and what turns it into a pc
-    : ~ i rp ( code_enter m ( cg h H_PC ) )
+    // (-1: nowhere; with no instruction left, nothing is fetched)
+    : ~ i rp ? > cnt 0 ( code_enter m ( cg h H_PC ) ) -1
     : ~ i pcb - ( cg h H_PC ) rp
     ~ & > cnt 0 >= rp 0 {
         : i w0 ( cg c rp )
@@ -39,14 +40,14 @@ $ `../ops_int.nu`
             53 → {  // jal
                 ( cs h & >> w0 16 63 + + rp pcb & >> w0 48 255 )
                 ( cs h H_PC + + rp pcb w1 )
-                = rp ( code_enter m ( cg h H_PC ) )
+                = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
                 = pcb - ( cg h H_PC ) rp
             }
             4 → {  // jalr
                 : i t & + ( cg h & >> w0 24 31 ) w1 -2
                 ( cs h & >> w0 16 63 + + rp pcb 4 )
                 ( cs h H_PC t )
-                = rp ( code_enter m t )
+                = rp ? > cnt 1 ( code_enter m t ) -1
                 = pcb - t rp
             }
             5 → {  // beq
@@ -59,7 +60,7 @@ $ `../ops_int.nu`
                 : i y ( cg h & >> w0 32 31 )
                 ? == x y {
                     ( cs h H_PC + + rp pcb w1 )
-                    = rp ( code_enter m ( cg h H_PC ) )
+                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
                     = pcb - ( cg h H_PC ) rp
                 } { = rp + rp & >> w0 48 255 }
             }
@@ -73,7 +74,7 @@ $ `../ops_int.nu`
                 : i y ( cg h & >> w0 32 31 )
                 ? != x y {
                     ( cs h H_PC + + rp pcb w1 )
-                    = rp ( code_enter m ( cg h H_PC ) )
+                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
                     = pcb - ( cg h H_PC ) rp
                 } { = rp + rp & >> w0 48 255 }
             }
@@ -87,7 +88,7 @@ $ `../ops_int.nu`
                 : i y ( cg h & >> w0 32 31 )
                 ? < x y {
                     ( cs h H_PC + + rp pcb w1 )
-                    = rp ( code_enter m ( cg h H_PC ) )
+                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
                     = pcb - ( cg h H_PC ) rp
                 } { = rp + rp & >> w0 48 255 }
             }
@@ -101,7 +102,7 @@ $ `../ops_int.nu`
                 : i y ( cg h & >> w0 32 31 )
                 ? >= x y {
                     ( cs h H_PC + + rp pcb w1 )
-                    = rp ( code_enter m ( cg h H_PC ) )
+                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
                     = pcb - ( cg h H_PC ) rp
                 } { = rp + rp & >> w0 48 255 }
             }
@@ -115,7 +116,7 @@ $ `../ops_int.nu`
                 : i y ( cg h & >> w0 32 31 )
                 ? < # u64 x # u64 y {
                     ( cs h H_PC + + rp pcb w1 )
-                    = rp ( code_enter m ( cg h H_PC ) )
+                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
                     = pcb - ( cg h H_PC ) rp
                 } { = rp + rp & >> w0 48 255 }
             }
@@ -129,7 +130,7 @@ $ `../ops_int.nu`
                 : i y ( cg h & >> w0 32 31 )
                 ? >= # u64 x # u64 y {
                     ( cs h H_PC + + rp pcb w1 )
-                    = rp ( code_enter m ( cg h H_PC ) )
+                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
                     = pcb - ( cg h H_PC ) rp
                 } { = rp + rp & >> w0 48 255 }
             }

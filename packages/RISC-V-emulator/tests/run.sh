@@ -51,8 +51,9 @@ bad=0 n=0
 while read -r seed count want; do
     n=$((n + 1))
     "$OUT/fuzz_gen" "$seed" "$count" "$OUT/p" || { bad=$((bad + 1)); continue; }
-    got=$("$EMU" "$OUT/p" 2> "$OUT/p.err" | sha256sum | cut -d' ' -f1)
-    [ "$got" = "$want" ] || { bad=$((bad + 1)); echo "seed $seed differs from the recorded output: $(head -c 200 "$OUT/p.err")"; }
+    "$EMU" "$OUT/p" > "$OUT/p.out" 2> "$OUT/p.err"; rc=$?
+    got=$(sha256sum < "$OUT/p.out" | cut -d' ' -f1)
+    [ $rc = 0 ] && [ "$got" = "$want" ] || { bad=$((bad + 1)); echo "seed $seed: exit $rc, output $got, want $want: $(head -c 200 "$OUT/p.err")"; }
 done < tests/golden/fuzz.txt
 [ $bad = 0 ] && [ $n -gt 0 ] && pass "$n recorded random programs" || fail "$bad of $n recorded random programs"
 

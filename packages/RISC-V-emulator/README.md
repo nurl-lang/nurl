@@ -8,7 +8,11 @@ nurlpkg install riscv-emulator
 riscv-emulator ./program arg1 arg2
 riscv-emulator --count ./program        # also print the instructions retired
 riscv-emulator --fuel 1000000 ./program # stop after a million of them
+riscv-emulator --env TERM --env LANG=C ./program
 ```
+
+The program sees no environment but what `--env` gives it: `NAME=VALUE`, or
+`NAME` for the value it has here.
 
 The exit status is the program's own. When the program faults it is 128 plus
 the number of the signal Linux would have sent, 124 when the fuel runs out,
@@ -42,7 +46,7 @@ number of them live in one process and share nothing.
 | `( machine_run m limit )` → `i` | run until `limit` instructions have retired or the machine needs its host, and say why: `STOP_LIMIT`, `STOP_ECALL`, `STOP_EBREAK`, `STOP_TRAP` |
 | `( trap_cause m )`, `( trap_value m )` | which exception it was; pc is the faulting instruction's |
 | `( machine_retired m )` → `i` | instructions retired so far |
-| `( proc_new m )`, `( proc_load p elf argv envp )`, `( proc_run p limit )` | the same machine as a Linux process |
+| `( proc_new m )`, `( proc_load p elf argv envp )`, `( proc_run p limit )` | the same machine as a Linux process; it is loaded once, into a machine with nothing mapped, and a file that is refused leaves the machine as it was |
 | `( disasm raw pc )`, `( encode op rd rs1 rs2 imm )` | one instruction as text, and back into bits |
 
 A run is deterministic: the same machine and the same input give the same

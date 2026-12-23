@@ -91,30 +91,65 @@ unsafe @ cells_fill Cells c i k i n i x → v {
 }
 
 // ── bytes ───────────────────────────────────────────────────────
-// Little-endian, at any alignment. The slack after the block takes an
-// access whose first byte is the block's last.
+// Little-endian, at any alignment: a wider access is put together from
+// bytes, which the compiler turns into the one instruction the host has for
+// it. The slack after the block takes an access whose first byte is the
+// block's last.
 
-unsafe inline @ win_ld1s Win w i o → i { ^ # i . # *i8 # *u + # i . w p & o . w mask 0 }
+unsafe inline @ __win_at Win w i o → *u { ^ # *u + # i . w p & o . w mask }
 
-unsafe inline @ win_ld1u Win w i o → i { ^ & 255 # i . . w p & o . w mask }
+unsafe inline @ win_ld1u Win w i o → i { ^ # i . . w p & o . w mask }
 
-unsafe inline @ win_ld2s Win w i o → i { ^ # i . # *i16 # *u + # i . w p & o . w mask 0 }
+unsafe inline @ win_ld2u Win w i o → i {
+    : *u q ( __win_at w o )
+    ^ | # i . q 0 << # i . q 1 8
+}
 
-unsafe inline @ win_ld2u Win w i o → i { ^ & 65535 # i . # *i16 # *u + # i . w p & o . w mask 0 }
+unsafe inline @ win_ld4u Win w i o → i {
+    : *u q ( __win_at w o )
+    ^ | | # i . q 0 << # i . q 1 8 | << # i . q 2 16 << # i . q 3 24
+}
 
-unsafe inline @ win_ld4s Win w i o → i { ^ # i . # *i32 # *u + # i . w p & o . w mask 0 }
+unsafe inline @ win_ld8s Win w i o → i {
+    : *u q ( __win_at w o )
+    : i lo | | # i . q 0 << # i . q 1 8 | << # i . q 2 16 << # i . q 3 24
+    : i hi | | # i . q 4 << # i . q 5 8 | << # i . q 6 16 << # i . q 7 24
+    ^ | lo << hi 32
+}
 
-unsafe inline @ win_ld4u Win w i o → i { ^ & 4294967295 # i . # *i32 # *u + # i . w p & o . w mask 0 }
+inline @ win_ld1s Win w i o → i { ^ >> << ( win_ld1u w o ) 56 56 }
 
-unsafe inline @ win_ld8s Win w i o → i { ^ . # *i # *u + # i . w p & o . w mask 0 }
+inline @ win_ld2s Win w i o → i { ^ >> << ( win_ld2u w o ) 48 48 }
+
+inline @ win_ld4s Win w i o → i { ^ >> << ( win_ld4u w o ) 32 32 }
 
 unsafe inline @ win_st1 Win w i o i x → v { = . . w p & o . w mask # u & x 255 }
 
-unsafe inline @ win_st2 Win w i o i x → v { = . # *i16 # *u + # i . w p & o . w mask 0 # i16 x }
+unsafe inline @ win_st2 Win w i o i x → v {
+    : *u q ( __win_at w o )
+    = . q 0 # u & x 255
+    = . q 1 # u & >> x 8 255
+}
 
-unsafe inline @ win_st4 Win w i o i x → v { = . # *i32 # *u + # i . w p & o . w mask 0 # i32 x }
+unsafe inline @ win_st4 Win w i o i x → v {
+    : *u q ( __win_at w o )
+    = . q 0 # u & x 255
+    = . q 1 # u & >> x 8 255
+    = . q 2 # u & >> x 16 255
+    = . q 3 # u & >> x 24 255
+}
 
-unsafe inline @ win_st8 Win w i o i x → v { = . # *i # *u + # i . w p & o . w mask 0 x }
+unsafe inline @ win_st8 Win w i o i x → v {
+    : *u q ( __win_at w o )
+    = . q 0 # u & x 255
+    = . q 1 # u & >> x 8 255
+    = . q 2 # u & >> x 16 255
+    = . q 3 # u & >> x 24 255
+    = . q 4 # u & >> x 32 255
+    = . q 5 # u & >> x 40 255
+    = . q 6 # u & >> x 48 255
+    = . q 7 # u & >> x 56 255
+}
 
 // how many of n bytes at o lie inside the window
 @ __win_room i mask i o i n → i {
