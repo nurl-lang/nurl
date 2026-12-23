@@ -400,6 +400,7 @@ class Reader:
             v.handon = bool(flags & 128)   # the literal a `\` try hands its failure on in (codegen hands it on whole)
             v.agglend = bool(flags & 1024)  # a returned literal codegen made without copying a lent field: a lend of what it borrows (agora #907)
             v.unlinked = bool(flags & 4096)  # a binding of a call's result codegen linked to no owner: no store hands it an old value (AGORA-1005)
+            v.kept = bool(flags & 16384)   # a call's temporary codegen keeps to the end of the scope: a field with no copy read out of it is a lend of it (AGORA-1475)
             v.cpcopy = bool(flags & 512)   # a value codegen copied into a by-pointer capture where its call lent (agora #872, #884); a raw string binding codegen gave a copy of its own (AGORA-953)
             v.slot = bool(flags & 256)     # a call's option temporary whose payload codegen takes out of the slot it read (vec_get)
             v.owned_slice = isinstance(ty, str) and ty.startswith("{") and v.ty is not None and v.ty[0] == "slice"  # `[T`, not a `( Slice T )` view (AGORA-877)

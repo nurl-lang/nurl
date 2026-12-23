@@ -2272,7 +2272,7 @@ which drops it:
 | a closure or call result passed straight to a call | the call site, right after the call, unless it went into an aggregate literal first |
 | a statement whose value is discarded | that statement |
 | a function result | the caller |
-| a closure field read out of a call's result (`. ( mk ) cb`) | whatever takes the read — the field leaves the temporary, whose rest is dropped there |
+| a closure field read out of a call's result (`. ( mk ) cb`) | whatever takes the read — the field leaves the temporary, whose rest is dropped there (§7.6) |
 | a struct field | the struct, with its other fields; copying the struct copies the environment |
 | a slice of closures | the slice, element by element |
 | a container whose element type is a closure (`( Vec ( @ i i ) )`, a map's values, an `Rc`, a generic struct's field) | the container, element by element; copying the container copies each environment |
@@ -2601,10 +2601,20 @@ are dropped, moved and copied by the same rules:
   whose own returns answer per call; from any other the caller gets a
   copy.
 - **Values that cannot be copied.** A `% Drop` value with no clone (a
-  sqlite `Database`, a `Statement`) read out of a parameter is lent, and
-  so is one read out of any field — of a local, or of the value a
-  destructor is dropping: the struct still drops it, and a `% Drop` value
-  has no empty state to leave in its place. A returned
+  sqlite `Database`, a `Statement`, a struct of plain numbers with a
+  destructor of its own, such as a file descriptor), or an option or a
+  result that holds one, read out of a parameter is lent, and so is one
+  read out of any field — of a local, or of the value a destructor is
+  dropping: the struct still drops it, and a `% Drop` value has no empty
+  state to leave in its place. The payload of an option or a result that a
+  name holds whole goes with it: `: H x . o 1` or a match's `T x`, handed to
+  a `sink`, takes `o` along, which drops nothing from then on. Under a
+  name that can be assigned again, `: ~ H x . o 1` only lends the payload:
+  `x` may be given a new field or another value while `o` keeps its own, and
+  it is handed on only where every path gave it a value of its own. A
+  match's payload goes on under such a name too (`T x → { : ~ H y x … }`),
+  with the fields it was given; a name that may be either of two payloads
+  given a field (`: ~ H u y  ? c { = u z } {}`) is only read. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in.
@@ -2618,8 +2628,12 @@ are dropped, moved and copied by the same rules:
   names the parameter, so the caller's binding borrows from its own
   argument. Out of anything else (a local or a `sink` parameter, released
   on the way out) the caller gets a copy, and for a value that cannot be
-  copied the `^` is an error. Stored into another owner, a view that
-  cannot be copied is an error too.
+  copied the `^` is an error. Stored into another owner — a literal, a
+  container, a field (`= . y f p`) — a view that cannot be copied is an
+  error too, and so is a parameter the caller keeps. A closure whose body
+  hands on what it captured needs a binding that owns its value: a view that
+  cannot be copied, or an option or a result holding such a value, is an
+  error where the closure is made.
 - **A literal handed back with a borrowed field beside a field of its
   own** (`^ @ P { . h name ( string_from … ) }`) copies the borrowed
   field, so the literal owns every field; with every field borrowed it
@@ -2647,13 +2661,16 @@ are dropped, moved and copied by the same rules:
   already and lends on every return, or answers per call. It does not
   apply under a `;` block, which still reads `s`, or in a closure's
   body.
-- **A call's result read for a field it cannot give up** — the struct has
-  a `% Drop` of its own, or the field cannot be copied — gets an owner of
-  its own for the rest of the scope, which drops it, and the field is lent
-  out of it as a local's is; a field a read can take apart leaves the
-  temporary instead.
-  Where a copy would be needed (stored into an owner, handed to a keeping
-  callee), compilation stops with an error naming the type.
+- **A field read out of a call's result** (`. ( mk ) f`) leaves the
+  temporary, and the temporary's other fields are dropped there: whatever
+  takes the read owns the field, one that cannot be copied too
+  (`: D x . ( mk ) f  ( eat x )`). A struct with a `% Drop` of its own runs
+  it on the whole value, so a field that owns something stays: the temporary
+  gets an owner for the rest of the scope, which drops it, and the field is
+  lent out of it. So is a field that cannot be copied and may hold a view: it
+  may view another field of the result. Handed on or stored, a lent field is
+  copied, and one that cannot be copied is an error; so is one of a result the
+  call only lent.
 - **A slice a call made, read for a field** (`. ( mk ) 1`, `. ( mk )
   length`, `. ( mk ) k`), is released after the read where the call's own
   answer says the slice is the caller's. A read of a String or Vec

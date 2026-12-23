@@ -1,3 +1,6 @@
+// closure_that_hands_on_a_captured_field_with_no_copy: AGORA-1492: `: H x . r h  : ( @ i ) g \ → i { ^ ( eat x ) }`, H with a destructor and no copy
+// The closure handed on what `r` still holds: a use after free. `( eat x )` alone was refused.
+// map: §7.5 | A2 | rejected | - | AGORA-1492: a closure that hands a captured view of a field with no copy to a `sink`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
