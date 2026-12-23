@@ -13,7 +13,10 @@
   caller** (AGORA-1525), as a String is. `( eat z )  = z …` released the
   old value again; a value handed over on one path only leaked on the
   other; `( vec_push v z )` pushed an empty value and lost the real one;
-  a slice's callee got an empty slice.
+  a slice's callee got an empty slice. A result both of whose arms have a
+  `% Drop` and no copy, `!D D`, cannot be emptied: the function that hands
+  it on takes it over, as it does a `D`, and the caller gives its binding a
+  new value before it reads it. (The caller's `D` was released twice.)
 - **A closure hands over a copy of an `inout` parameter** (AGORA-1526) of
   the function that made it: the value is the caller's. It was released
   twice, or never. One that cannot be copied is refused, unless it has a

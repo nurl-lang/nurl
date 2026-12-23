@@ -2058,7 +2058,7 @@ class FnCheck:
         if ty[0] in VIEW_TYPES:
             # (a slice `[T` is a view of its buffer, and the binding's own)
             return ty[0] == "slice" and getattr(self.fn.vars[vid], "owned_slice", False)
-        return self.T.copyable(ty) or (ty[0] in ("opt", "res") and self.T.owning(ty))
+        return self.T.copyable(ty) or (ty[0] in ("opt", "res") and self.T.owning(ty) and self.T.has_empty(ty))
 
     def maybe_lent(self, st, vid, always=False):
         """Does `vid`, a binding of a value with no copy, hold on some paths
@@ -5209,6 +5209,11 @@ class FnCheck:
             caps = {}
             for hp, l in cav.held:
                 if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] != "^f" and l in self.loans:
+                    # (…not what the env took over: the body changes its own,
+                    # and the binding it came from holds a new value, unless
+                    # both reach one shared payload)
+                    if self.loans[l][1] == "share" and not self.T.shared_in(self.ty_of_place(self.loans[l][0])):
+                        continue
                     caps.setdefault(int(hp[n][1:]), []).append(self.loans[l][0])
             hit = False
             capl = [p for ps in caps.values() for p in ps]

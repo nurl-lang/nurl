@@ -274,6 +274,16 @@ class Types:
             return True       # a trait object: its box is its own (AGORA-877)
         return False
 
+    def has_empty(self, ty):
+        """Is there a value of this type that drops nothing (nurlc's
+        __empty_value)?  None of a type with a destructor and no copy; `F` of
+        an option; of a result, one arm's."""
+        if ty is None or self.is_scalar(ty) or ty[0] == "opt":
+            return True
+        if ty[0] == "res":
+            return self.has_empty(ty[1]) or self.has_empty(ty[2])
+        return self.copyable(ty) or not self.owning(ty)
+
     def owns_handle(self, ty, seen=()):
         """Does a value of this type hold a handle of its own - not only
         views (`s`, a slice), which a copy shares?"""

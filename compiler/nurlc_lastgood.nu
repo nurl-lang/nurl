@@ -27692,7 +27692,12 @@ unsafe @ eng_byte s w i k → i {
                 : i hp ( he_path he )
                 : i l ( he_loan he )
                 ? & & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN ( el_is_loan l ) {
-                    ( wv_push caps ( ee_cap_no ( ep_last hp ) ) ) ( wv_push caps ( el_place l ) )
+                    // (…not what the env took over: the body changes its own,
+                    // and the binding it came from holds a new value, unless
+                    // both reach one shared payload)
+                    ? || != ( el_kind l ) LK_SHARE ( __shares_payload ( eng_ty_of ( el_place l ) ) ) {
+                        ( wv_push caps ( ee_cap_no ( ep_last hp ) ) ) ( wv_push caps ( el_place l ) )
+                    } {}
                 } {}
                 = k + k 1
             }
@@ -109608,8 +109613,11 @@ unsafe @ str_has_index s list i k → b {
 // value of its `inout` parameter: a handle, an option or a result that owns
 // one (its own twin is not what the place is declared as, AGORA-1525), or a
 // slice (its caller emptied its own place before the call, and the function
-// handed on nothing)?
-@ __place_empties s ty → b { ^ || || ( __is_handle_ty ty ) ( __owned_slice_ty ty ) != 0 ( nurl_str_len ( __wrap_twin ty ) ) }
+// handed on nothing)? Not a result with no value that drops nothing (`!D D`,
+// D with a destructor and no copy): a place emptied of one would hold a D
+// that nobody made, and drop it. A function that hands one on takes it over,
+// as it does a D.
+@ __place_empties s ty → b { ^ || || ( __is_handle_ty ty ) ( __owned_slice_ty ty ) && != 0 ( nurl_str_len ( __wrap_twin ty ) ) ! ( __no_empty ty ) }
 
 @ bck_record_inferred_sink i syms s arg_name0 → v {
     : s arg_name ( __pmove_param syms arg_name0 )
@@ -120169,12 +120177,17 @@ unsafe @ __note_ioh_params i syms s fname → v {
         // value leaked (agora #849).
         // (Its binding's type is the pointer it is passed as.)
         : s iot ? == 0 ( nurl_sym_len2 syms name `__inout` ) `` ? != 0 ( nurl_str_ends ty `*` ) ( nurl_str_slice ty 0 - ( nurl_str_len ty ) 1 ) ty
+        // (…and one of a result no value of which drops nothing, `!D D`: it
+        // cannot be emptied either, __place_empties.)
+        : b iow ( __no_empty iot )
+        : s iort ? iow ( __udrop_regty iot ) ( nurl_str_cat iot `` )
+        ? iow { ( __handle_drop_ensure iort ) } {}
         ? & & & & ! __is_dtor != 0 ( nurl_str_len iot ) ! ( __is_handle_ty iot ) ! ( __is_autodrop_enum iot syms )
-        != 0 ( nurl_sym_len2 g_impl_name_syms `drop##` iot ) {
+        != 0 ( nurl_sym_len2 g_impl_name_syms `drop##` iort ) {
             : s iop ( nurl_str_cat `%` name )
-            ( mem_own_add_user_drop syms cg iop iot )
+            ( mem_own_add_user_drop syms cg iop iort )
             ( nurl_sym_def syms ( nurl_str_cat iop `__sinkflag` ) ( consume_flag fname fname index ) )
-            ( mem_journal_push_userdrop syms cg iop iot )
+            ( mem_journal_push_userdrop syms cg iop iort )
         } {}
         = index + index 1
     }
@@ -129657,10 +129670,13 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
     // borrow it may still be, what takes the value from here takes a copy.)
     ? ! sure { ( mem_udrop_flag_set syms cg ptr ( __or_i1 cg own lent ) ) ^ v } {}
     ( mem_udrop_flag_set syms cg ptr `1` )
+    // (The closure may be made on one path only, `? c { : g \ → i { … } } {}`:
+    // on the others the binding still holds the lend. What it is from here is
+    // its flag's to say, not that of a mark that speaks for every path.)
+    ( __mlent_note syms ptr `0` T )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__sborrow` ) `` )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) `` )
-    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__alias` ) `` )
 }
 
 // What tells whether a closure of this function gives away the binding with
