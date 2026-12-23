@@ -4,3 +4,5 @@ EXIT 0
 OUTPUT
 no line in time
 xxxxxxxx
+1000 lines
+0 lines, in time

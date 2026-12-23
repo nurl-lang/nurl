@@ -2,7 +2,7 @@
 
 - **A signal the program handles changes nothing of what it reads and writes** (AGORA-1555). Any call that slept when the signal came failed: `read_line` reported the end of the input, or gave a line typed in two parts as two lines; `nurl_read_int` stopped in the middle of a number; what stdout was writing to a full pipe was lost (12 of 280 KB in the test); `read_file` of a FIFO failed; `process_run_inherit` gave -1 for a child that ended well. The handlers are installed with `SA_RESTART` now, which covers every C library in the process, and the calls on files, pipes and children are made again.
 - **An interrupted or partial read or write of a file is no error** (AGORA-1555), as NFS and FUSE answer now and then: `pfile_open`, `file_sync`, `dir_sync`, `file_map`, `fd_write_all`, the Unix sockets of `std/unixsock.nu`, and the file-backed block device, which took a short read for a broken disk.
-- **`proc_read_line`'s timeout is for the whole line** (AGORA-1555). Each part of a line, and each signal, started it over, so a child that wrote a byte now and then held the caller for good.
+- **`proc_read_line`'s timeout is for the whole line, and it is kept** (AGORA-1555), on Windows too. Each part of a line, and each signal, started it over, so a child that wrote a byte now and then held the caller; and while a child wrote without a pause (`yes`) the call looked neither at the clock nor for the line it had, and went on filling memory. A long line is read in linear time.
 - **nurlc no longer ends with 0 when half its module is written** (AGORA-1567). On a disk that filled up it noticed only a failure of the very last flush.
 - **`csv_table_write` answers F when the disk is full** (AGORA-1567); it looked at the open alone.
 

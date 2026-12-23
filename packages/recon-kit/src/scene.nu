@@ -101,8 +101,7 @@ $ `stdlib/std/floatbits.nu`
     : ~ b ok . sw ok
     ?? ( file_write_chunk . sw f b ) { T _ → {} F _e → { = ok F } }
     // (a full disk may show here first, in what the file still buffers)
-    ?? ( file_flush . sw f ) { T _ → {} F _ → { = ok F } }
-    ( file_close . sw f )
+    ?? ( file_close . sw f ) { T _ → {} F _ → { = ok F } }
     ^ ok
 }
 

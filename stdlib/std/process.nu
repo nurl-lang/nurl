@@ -867,6 +867,7 @@ raw : ProcChildImpl {
     i fd_in  // -1 once closed
     i fd_out  // -1 once closed
     ( Vec u ) scratch  // bytes read, not yet handed out
+    i scanned  // how many of them are known to hold no '\n'
     ( Vec u ) line  // the most recent line, then a NUL
     ( Vec u ) io  // poll entry (8 bytes) + read chunk (4 KiB), made on the first read
 }
@@ -901,7 +902,7 @@ raw : ProcChildImpl {
 // A child with nothing started yet: `ek` / `errno` say why (0 when it is
 // about to be filled in).
 @ __pc_new i craw i ek i errno → ProcChildImpl {
-    ^ @ ProcChildImpl { craw ek errno -1 0 0 0 -1 -1 ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) }
+    ^ @ ProcChildImpl { craw ek errno -1 0 0 0 -1 -1 ( vec_new [u] ) 0 ( vec_new [u] ) ( vec_new [u] ) }
 }
 
 @ __proc_spawn_dispatch sink ProcChildImpl c → !ProcChild ProcessErr {
@@ -958,6 +959,7 @@ raw : ProcChildImpl {
         ( nurl_memmove base tail rem )
     } {}
     : b _t ( vec_truncate [u] . c scratch ? > rem 0 rem 0 )
+    = . c scanned 0
 }
 
 // Try to extract the first '\n'-terminated line from scratch into the
@@ -967,7 +969,7 @@ raw : ProcChildImpl {
     : i n ( vec_len [u] . c scratch )
     ? == n 0 { ^ 0 } {}
     : *u sp ( vec_data [u] . c scratch )
-    : ~ i i 0
+    : ~ i i . c scanned
     ~ < i n {
         ? == & 255 # i . sp i 10 {  // '\n'
             : ~ i take i
@@ -980,6 +982,7 @@ raw : ProcChildImpl {
         } {}
         = i + i 1
     }
+    = . c scanned n
     ^ 0
 }
 
@@ -989,6 +992,7 @@ raw : ProcChildImpl {
     ? > sc_len 0 {
         ( __pc_set_line c ( vec_data [u] . c scratch ) sc_len )
         ( vec_clear [u] . c scratch )
+        = . c scanned 0
         ^ ( __pc_line_view c )
     } {}
     ^ ``
@@ -1074,68 +1078,45 @@ raw : ProcChildImpl {
     : s pollfds ( __pc_io c )
     : *u chunk # *u + # i pollfds 8
     : i pollin ( posix_const `POLLIN` )
-    : i pollhup ( posix_const `POLLHUP` )
-    : i pollerr ( posix_const `POLLERR` )
 
     // One deadline for the whole line: neither a signal nor a part of a line
-    // starts the wait over.
+    // starts the wait over, and a child that writes without a pause does not
+    // hold the caller past it.
     : i until ? > timeout_ms 0 + ( monotonic_ns ) * timeout_ms 1000000 0
     ~ T {
-        ( posix_pollfd_set # *u pollfds 0 fd_out pollin )
-        : ~ i pr 0
-        : ~ i poll_done 0
-        ~ == poll_done 0 {
-            : i left ? > timeout_ms 0 / + - until ( monotonic_ns ) 999999 1000000 0
-            = pr ( poll # *u pollfds 1 ? > timeout_ms 0 ( __max_i left 0 ) -1 )
-            ? >= pr 0 { = poll_done 1 } {
-                : i pe ( nurl_errno_get )
-                ? != pe ( posix_const `EINTR` ) { = poll_done 1 } {}
-            }
-        }
-        ? == pr 0 {
-            ^ ``  // timeout
-        } {}
-        ? < pr 0 {
-            = . c err_kind 3  // Io
-            = . c last_io_err ( nurl_errno_get )
-            ^ ``
-        } {}
-        : i rev ( posix_pollfd_revents # *u pollfds 0 )
-        ? != & rev pollin 0 {
-            // Drain everything currently buffered.
-            : ~ i drain_done 0
-            ~ == drain_done 0 {
-                : i rd ( nurl_fd_read fd_out chunk 4096 )
-                ? > rd 0 {
-                    ( vec_extend_range [u] . c scratch . c io 8 rd )
-                } {
-                    ? == rd 0 {
-                        ( close fd_out )
-                        = . c fd_out -1
-                        = . c eof 1
-                        = drain_done 1
-                    } {
-                        : i re ( nurl_errno_get )
-                        ? | == re ( posix_const `EAGAIN` ) == re ( posix_const `EWOULDBLOCK` ) { = drain_done 1 } {
-                            = . c err_kind 3
-                            = . c last_io_err re
-                            ^ ``
-                        }
-                    }
-                }
-            }
+        : i rd ( nurl_fd_read fd_out chunk 4096 )
+        ? > rd 0 {
+            ( vec_extend_range [u] . c scratch . c io 8 rd )
             ? == 1 ( __pc_drain_line c ) { ^ ( __pc_line_view c ) } {}
-            // EOF without trailing '\n': flush tail.
-            ? != . c eof 0 { ^ ( __pc_flush_tail c ) } {}
+            ? & > timeout_ms 0 >= ( monotonic_ns ) until { ^ `` } {}
+            continue
         } {}
-        ? != & rev | pollhup pollerr 0 {
+        ? == rd 0 {
             ( close fd_out )
             = . c fd_out -1
             = . c eof 1
-            ? == 1 ( __pc_drain_line c ) { ^ ( __pc_line_view c ) } {}
+            // EOF without trailing '\n': flush tail.
             ^ ( __pc_flush_tail c )
         } {}
-        // Loop — still no '\n' yet.
+        : i re ( nurl_errno_get )
+        ? & != re ( posix_const `EAGAIN` ) != re ( posix_const `EWOULDBLOCK` ) {
+            = . c err_kind 3  // Io
+            = . c last_io_err re
+            ^ ``
+        } {}
+        // Nothing there: wait for more, for the end, or for the deadline.
+        : ~ i pr -1
+        ~ < pr 0 {
+            ( posix_pollfd_set # *u pollfds 0 fd_out pollin )
+            : i left ? > timeout_ms 0 / + - until ( monotonic_ns ) 999999 1000000 0
+            = pr ( poll # *u pollfds 1 ? > timeout_ms 0 ( __max_i left 0 ) -1 )
+            ? & < pr 0 != ( nurl_errno_get ) ( posix_const `EINTR` ) {
+                = . c err_kind 3  // Io
+                = . c last_io_err ( nurl_errno_get )
+                ^ ``
+            } {}
+        }
+        ? == pr 0 { ^ `` } {}  // timeout
     }
     ^ ``
 }

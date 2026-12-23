@@ -22,7 +22,7 @@ static char big[3 * NL_BUFSZ + 1];
 static int one(const char *what, int by_fputs, nl_size_t n) {
     FILE *f = fopen("/dev/full", "w");
     int bad;
-    if (!f) { printf("stdio_error: no /dev/full, SKIP\n"); return 0; }
+    if (!f) { printf("%s of %d bytes: /dev/full does not open\n", what, (int)n); return 1; }
     big[n] = 0;
     if (by_fputs) (void)fputs(big, f);
     else (void)fwrite(big, 1, n, f);

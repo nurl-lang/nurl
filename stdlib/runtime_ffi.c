@@ -895,7 +895,7 @@ typedef struct NurlProcChild {
     long long  line_buf;       /* slot 12 — char* widened */
     long long  line_len;       /* slot 13 */
     long long  line_cap;       /* slot 14 */
-    long long  _reserved;      /* slot 15 — round to 128 bytes */
+    long long  scanned;        /* slot 15 — bytes of scratch known to hold no '\n' */
 #if defined(_WIN32) && !defined(__wasi__)
     /* Win32-only tail. It sits PAST slot 15 on purpose: the 16-slot
      * prefix above is the contract with the pure-NURL POSIX backend,
@@ -1028,7 +1028,7 @@ static int nurl__pc_line_reserve(NurlProcChild *c, long long want) {
 static int nurl__pc_drain_line(NurlProcChild *c) {
     char *sp = (char*)(uintptr_t)c->scratch;
     if (!sp) return 0;
-    for (long long i = 0; i < c->scratch_len; i++) {
+    for (long long i = c->scanned; i < c->scratch_len; i++) {
         if (sp[i] != '\n') continue;
         long long take = i;
         if (take > 0 && sp[take - 1] == '\r') take--;
@@ -1040,8 +1040,10 @@ static int nurl__pc_drain_line(NurlProcChild *c) {
         long long rem = c->scratch_len - (i + 1);
         if (rem > 0) memmove(sp, sp + i + 1, (size_t)rem);  /* overlaps */
         c->scratch_len = rem;
+        c->scanned = 0;
         return 1;
     }
+    c->scanned = c->scratch_len;
     return 0;
 }
 
@@ -1057,6 +1059,7 @@ static int nurl__pc_flush_tail(NurlProcChild *c) {
     lp[take] = 0;
     c->line_len    = take;
     c->scratch_len = 0;
+    c->scanned = 0;
     return 1;
 }
 
@@ -1219,7 +1222,8 @@ const char* nurl_proc_spawn_read_line(long long h, long long timeout_ms) {
     if (nurl__pc_drain_line(c)) return (const char*)(uintptr_t)c->line_buf;
     if (!c->h_out) { c->eof = 1; return ""; }
 
-    /* One deadline for the line, however many parts it comes in. */
+    /* One deadline for the line, however many parts it comes in, and
+     * though the child writes without a pause. */
     ULONGLONG began = GetTickCount64();
     for (;;) {
         DWORD nread   = 0;
@@ -1290,6 +1294,8 @@ const char* nurl_proc_spawn_read_line(long long h, long long timeout_ms) {
                 c->scratch_len += (long long)nread;
                 if (nurl__pc_drain_line(c))
                     return (const char*)(uintptr_t)c->line_buf;
+                if (timeout_ms > 0 && GetTickCount64() - began >= (ULONGLONG)timeout_ms)
+                    return "";   /* what came is there for the next call */
             }
         }
 
