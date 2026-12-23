@@ -236,6 +236,39 @@ unsafe @ dump_part ( Vec MultipartPart ) parts i k → v {
     ( multipart_parts_free parts )
 }
 
+@ form String boundary s filename → ( Vec u ) {
+    : ~ String b ( string_from `--` )
+    ( string_push_str b ( string_data boundary ) )
+    ( string_push_str b `\r\nContent-Disposition: form-data; name="f"; filename=` )
+    ( string_push_str b filename )
+    ( string_push_str b `\r\n\r\nDATA\r\n--` )
+    ( string_push_str b ( string_data boundary ) )
+    ( string_push_str b `--\r\n` )
+    ^ ( slice_to_vec [u] ( string_bytes b ) )
+}
+
+@ run_filename s filename → v {
+    : String boundary ( string_from `XX` )
+    : ( Vec MultipartPart ) parts ( parse_multipart_form ( form boundary filename ) `XX` )
+    ~ p parts {
+        ( nurl_print `filename ` )
+        ( nurl_print ( string_data . p filename ) )
+        ( nurl_print ` (` )
+        ( nurl_print_int ( vec_len [u] . p data ) )
+        ( nurl_println ` bytes)` )
+    }
+}
+
+@ run_boundary_of i n → v {
+    : ~ String boundary ( string_new )
+    : ~ i k 0
+    ~ < k n { ( string_push_char boundary 45 ) = k + k 1 }
+    ( nurl_print `boundary of ` )
+    ( nurl_print_int n )
+    ( nurl_print `: parts=` )
+    ( nurl_println_int ( vec_len [MultipartPart] ( parse_multipart_form ( form boundary `x` ) ( string_data boundary ) ) ) )
+}
+
 @ main → i {
     : ( Vec u ) b1 ( build_two_text_fields )
     ( run_case `two_text_fields` b1 `----B` )
@@ -299,6 +332,14 @@ unsafe @ dump_part ( Vec MultipartPart ) parts i k → v {
     ( vec_free [u] bb6 )
 
     ( run_find_first )
+
+    // A quoted value goes to its closing quote, `;` and `\\"` inside it
+    // included; a boundary has 70 characters at most (RFC 2046 §5.1.1).
+    ( run_filename `"report;final.pdf"` )
+    ( run_filename `"a \\"b;c\\" d.txt"` )
+    ( run_filename `plain.txt; size=4` )
+    ( run_boundary_of 70 )
+    ( run_boundary_of 71 )
 
     ^ 0
 }

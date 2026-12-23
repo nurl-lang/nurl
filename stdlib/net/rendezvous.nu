@@ -40,6 +40,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/async.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/lru.nu`
 $ `stdlib/core/rcbox.nu`
 
 & `libc` @ nurl_tcp_connect in s host i port → i
@@ -53,6 +54,17 @@ $ `stdlib/core/rcbox.nu`
 @ rz_record → i { ^ 4 }
 
 @ __rz_max → i { ^ 65536 }
+
+// What a record may hold, and how many the server keeps. Anyone who can
+// reach the port can register, so a full directory forgets the record that
+// was registered or looked up longest ago.
+: i RZ_PK_LEN 32
+
+: i RZ_MAX_ENDPOINTS 64
+
+: i RZ_MAX_HOST 255
+
+: i RZ_MAX_RECORDS 16384
 
 // ── data model ───────────────────────────────────────────────────
 
@@ -156,13 +168,8 @@ $ `stdlib/core/rcbox.nu`
 }
 
 // Cursor-based reader: the buffer plus an offset the readers advance in
-// place (`inout`) — nothing to allocate, nothing to release.
-@ __rz_u8 ( Vec u ) buf inout i off → i {
-    : i v ?? ( vec_get [u] buf off ) { T x → # i x F → 0 }
-    = off + off 1
-    ^ v
-}
-
+// place (`inout`) — nothing to allocate, nothing to release. A read past
+// the end leaves the offset past the end: __rz_get_record asks once an item.
 @ __rz_u16 ( Vec u ) buf inout i off → i {
     : i v ?? ( bytes_read_u16_be buf off ) { T x → # i x F → 0 }
     = off + off 2
@@ -170,42 +177,43 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ __rz_take ( Vec u ) buf inout i off i n → ( Vec u ) {
-    : ( Vec u ) o ( vec_with_cap [u] n )
-    : ~ i k 0
-    ~ < k n { ?? ( vec_get [u] buf + off k ) { T b → ( vec_push [u] o b ) F → {} } = k + k 1 }
+    : ( Vec u ) o ( bytes_slice buf off + off n )
     = off + off n
     ^ o
 }
 
 @ __rz_str ( Vec u ) buf inout i off → String {
     : i n ( __rz_u16 buf off )
-    : String s ( string_with_cap n )
-    : ~ i k 0
-    ~ < k n { ( string_push_char s ( __rz_u8 buf off ) ) = k + k 1 }
+    : String s ( string_with_cap ? < n RZ_MAX_HOST n RZ_MAX_HOST )
+    ? <= + off n ( vec_len [u] buf ) { ( string_push_window s ( slice_from_vec [u] buf ) off n ) } {}
+    = off + off n
     ^ s
 }
 
-// Decode a record at `off` in `buf`.
-@ __rz_get_record ( Vec u ) buf inout i off → PeerRecord {
-    : ( Shared PeerRecordImpl ) r__box ( shared_zero [PeerRecordImpl] )
-    : *PeerRecordImpl r ( shared_ptr [PeerRecordImpl] r__box )
-    = . r pubkey ( __rz_take buf off 32 )
-    = . r relay_host ( __rz_str buf off )
-    = . r relay_port ( __rz_u16 buf off )
+// Decode a record at `off` in `buf`: none when it ends early, or holds more
+// than a record may.
+@ __rz_get_record ( Vec u ) buf inout i off → ?PeerRecord {
+    : i len ( vec_len [u] buf )
+    : ( Vec u ) pk ( __rz_take buf off RZ_PK_LEN )
+    : String relay ( __rz_str buf off )
+    : i relay_port ( __rz_u16 buf off )
     : i n ( __rz_u16 buf off )
-    = . r endpoints ( vec_new [Endpoint] )
+    ? | | > off len > n RZ_MAX_ENDPOINTS > ( string_len relay ) RZ_MAX_HOST { ^ @ ?PeerRecord { F } } {}
+    : PeerRecord r ( peer_record_new pk ( string_data relay ) relay_port )
     : ~ i k 0
     ~ < k n {
         : String host ( __rz_str buf off )
         : i port ( __rz_u16 buf off )
-        ( vec_push [Endpoint] . r endpoints @ Endpoint { host port } )
+        ? | > off len > ( string_len host ) RZ_MAX_HOST { ^ @ ?PeerRecord { F } } {}
+        ( peer_record_add_endpoint r ( string_data host ) port )
         = k + k 1
     }
-    ^ @ PeerRecord { r__box }
+    ^ @ ?PeerRecord { T r }
 }
 
-// Decode a standalone record buffer (whole buffer is one record).
-@ rz_record_decode ( Vec u ) buf → PeerRecord {
+// Decode a standalone record buffer (whole buffer is one record); none when
+// it is not one.
+@ rz_record_decode ( Vec u ) buf → ?PeerRecord {
     : ~ i off 0
     ^ ( __rz_get_record buf off )
 }
@@ -265,10 +273,7 @@ $ `stdlib/core/rcbox.nu`
     : i len ?? ( bytes_read_u32_be buf 1 ) { T x → # i x F → -1 }
     ? > len ( __rz_max ) { ^ @ ?RzFrame { F # RzFrame 0 } } {}
     ? < n + 5 len { ^ @ ?RzFrame { F # RzFrame 0 } } {}
-    : ( Vec u ) body ( vec_with_cap [u] len )
-    : ~ i k 0
-    ~ < k len { ?? ( vec_get [u] buf + 5 k ) { T b → ( vec_push [u] body b ) F → {} } = k + k 1 }
-    ^ @ ?RzFrame { T @ RzFrame { ftype body } }
+    ^ @ ?RzFrame { T @ RzFrame { ftype ( bytes_slice buf 5 + 5 len ) } }
 }
 
 // ── streaming frame reader (TcpConn) ─────────────────────────────
@@ -320,7 +325,7 @@ $ `stdlib/core/rcbox.nu`
 // under `lock`. Each conn writes only its own socket, outside the lock.
 : RzServerImpl {
     TcpListener lst
-    ( Vec PeerRecord ) records
+    ( LruCache PeerRecord ) records  // by the pubkey in hex
     Mutex lock
 }
 
@@ -332,79 +337,79 @@ $ `stdlib/core/rcbox.nu`
 
 @ RzServer_drop sink RzServer h → v {}
 
+// The directory is read and written under its lock, so a copy may stop the
+// server that another thread runs.
+% Sync RzServer {}
+
 @ __RzServer_ptr RzServer h → *RzServerImpl { ^ ( shared_ptr [RzServerImpl] . h ctl ) }
 
 @ rz_server_start s host i port → !RzServer NetErr {
     : !TcpListener NetErr lr ( tcp_listen host port )
     : !RzServer NetErr out ?? lr {
-        T l → @ !RzServer NetErr { T @ RzServer { ( shared_new [RzServerImpl] @ RzServerImpl { l ( vec_new [PeerRecord] ) ( mutex_new ) } ) } }
+        T l → @ !RzServer NetErr { T @ RzServer { ( shared_new [RzServerImpl] @ RzServerImpl { l ( lru_new [PeerRecord] RZ_MAX_RECORDS ) ( mutex_new ) } ) } }
         F e → @ !RzServer NetErr { F e }
     }
     ^ out
 }
 
-@ __rz_veq ( Vec u ) a ( Vec u ) b → b {
-    : i n ( vec_len [u] a )
-    ? != n ( vec_len [u] b ) { ^ F } {}
-    : ~ b e T : ~ i k 0
-    ~ & e < k n {
-        : i x ?? ( vec_get [u] a k ) { T t → # i t F → -1 }
-        : i y ?? ( vec_get [u] b k ) { T t → # i t F → -2 }
-        ? != x y { = e F } {}
-        = k + k 1
-    }
-    ^ e
+// The records it holds now, and the port it listens on (the one the system
+// chose for port 0).
+@ rz_server_records RzServer rs__h → i {
+    : *RzServerImpl rs ( __RzServer_ptr rs__h )
+    ( mutex_lock . rs lock )
+    : i n ( lru_len [PeerRecord] . rs records )
+    ( mutex_unlock . rs lock )
+    ^ n
 }
 
-// Index of the record for `pk`, or -1. Caller holds the lock.
-@ __rz_find * RzServerImpl rs ( Vec u ) pk → i {
-    : i n ( vec_len [PeerRecord] . rs records )
-    : ~ i found -1
-    : ~ i k 0
-    ~ & < found 0 < k n {
-        ?? ( vec_get [PeerRecord] . rs records k ) {
-            T r → { ? ( __rz_veq ( peer_record_pubkey r ) pk ) { = found k } {} }
-            F → {}
-        }
-        = k + k 1
-    }
-    ^ found
+@ rz_server_port RzServer rs__h → i {
+    : *RzServerImpl rs ( __RzServer_ptr rs__h )
+    ^ ( tcp_local_port . rs lst )
 }
 
 // Insert or replace the record for a pubkey (latest registration wins); the
-// replaced record goes with its slot. Caller holds the lock.
-@ __rz_upsert * RzServerImpl rs PeerRecord newrec → v {
-    : i k ( __rz_find rs ( peer_record_pubkey newrec ) )
-    ? >= k 0 { ( vec_set [PeerRecord] . rs records k newrec ) } { ( vec_push [PeerRecord] . rs records newrec ) }
+// replaced record goes with its slot.
+@ __rz_register * RzServerImpl rs sink PeerRecord r → v {
+    : String key ( bytes_to_hex ( peer_record_pubkey r ) )
+    ( mutex_lock . rs lock )
+    : ?PeerRecord _old ( lru_put [PeerRecord] . rs records ( string_data key ) r )
+    ( mutex_unlock . rs lock )
+}
+
+// The answer to a LOOKUP.
+@ __rz_answer * RzServerImpl rs ( Vec u ) pk → ( Vec u ) {
+    : String key ( bytes_to_hex pk )
+    ( mutex_lock . rs lock )
+    : ( Vec u ) resp ?? ( lru_get [PeerRecord] . rs records ( string_data key ) ) {
+        T r → ( rz_build_record_found r )
+        F → ( rz_build_record_notfound )
+    }
+    ( mutex_unlock . rs lock )
+    ^ resp
+}
+
+// One connection. A frame that is no REGISTER or LOOKUP of a peer's name
+// ends it.
+@ __rz_serve * RzServerImpl rs TcpConn c RzFrame f → b {
+    ? == . f ftype ( rz_register ) {
+        ?? ( rz_record_decode . f body ) {
+            T r → {
+                ( __rz_register rs r )
+                ^ ?? ( tcp_write_all c ( rz_build_ok ) ) { T _ → T F _ → F }
+            }
+            F → { ^ F }
+        }
+    } {}
+    ? & == . f ftype ( rz_lookup ) == RZ_PK_LEN ( vec_len [u] . f body ) {
+        ^ ?? ( tcp_write_all c ( __rz_answer rs . f body ) ) { T _ → T F _ → F }
+    } {}
+    ^ F
 }
 
 @ __rz_handle_conn * RzServerImpl rs TcpConn c → v {
-    : ~ b done F
-    ~ ! done {
-        : ?RzFrame fr ( rz_read_frame c )
-        ?? fr {
-            T f → {
-                ? == . f ftype ( rz_register ) {
-                    : PeerRecord nr ( rz_record_decode . f body )
-                    ( mutex_lock . rs lock )
-                    ( __rz_upsert rs nr )
-                    ( mutex_unlock . rs lock )
-                    : ( Vec u ) ack ( rz_build_ok )
-                    ?? ( tcp_write_all c ack ) { T _ → {} F _ → { = done T } }
-                } {}
-                ? == . f ftype ( rz_lookup ) {
-                    ( mutex_lock . rs lock )
-                    : i found ( __rz_find rs . f body )
-                    : ( Vec u ) resp ?? ( vec_get [PeerRecord] . rs records found ) {
-                        T r → ( rz_build_record_found r )
-                        F → ( rz_build_record_notfound )
-                    }
-                    ( mutex_unlock . rs lock )
-                    ?? ( tcp_write_all c resp ) { T _ → {} F _ → { = done T } }
-                } {}
-            }
-            F → { = done T }
-        }
+    : ~ b more T
+    ~ more {
+        = more ?? ( rz_read_frame c ) { T f → ( __rz_serve rs c f ) F → F }
     }
     ( tcp_close_conn c )
 }
@@ -485,7 +490,7 @@ $ `stdlib/core/rcbox.nu`
                         ? == found 1 {
                             // record body sits after the 1-byte found flag
                             : ~ i off 1
-                            = out @ ?PeerRecord { T ( __rz_get_record . fr body off ) }
+                            = out ( __rz_get_record . fr body off )
                         } {}
                     } {}
                 }

@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+random streams, wrong: 0
+pieces kept: 1024
+joined
+4001

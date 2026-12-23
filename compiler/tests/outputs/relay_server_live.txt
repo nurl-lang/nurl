@@ -1,0 +1,38 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+three registered: yes
+b hears: a to b
+a hears: b to a
+b hears: b joined
+c hears: c joined
+b hears: to all
+c hears: to all
+a hears: a's own
+groups: 1
+c hears: c left
+b hears: to the rest
+c hears: only c
+b2 registered: yes
+b hears: to the first b
+b gone: yes
+b2 hears: to the other b
+b2 hears: renamed
+clients: 3
+nobody left: yes
+no group left: yes
+a key is full: yes
+one more hears: nothing
+still: 16
+all gone: yes
+a short key hears: nothing
+many hears: in every group
+groups: 256
+many hears: nothing
+gone with its groups: yes
+a hears: all sent
+b got some: yes
+and not all: yes
+both gone: yes
+stopped
