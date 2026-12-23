@@ -35,6 +35,8 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/std/lifeguard.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/std/atomic.nu`
@@ -74,6 +76,14 @@ $ `stdlib/core/marker.nu`
     ^ o
 }
 
+// Members come from other nodes' gossip, and whoever is in the overlay can
+// gossip about members nobody has: the table holds PK_MAX_MEMBERS at most. A
+// new member takes the place of a dead one then, and is not taken where none
+// is dead. A name is a public key; PK_MAX_KEY bytes is the longest taken.
+: i PK_MAX_MEMBERS 8192
+
+: i PK_MAX_KEY 64
+
 @ __pk_veq ( Vec u ) a ( Vec u ) b → b {
     : i n ( vec_len [u] a )
     ? != n ( vec_len [u] b ) { ^ F } {}
@@ -93,6 +103,10 @@ $ `stdlib/core/marker.nu`
     ( Vec u ) self_pk
     Atomic self_incarnation  // shared with pktable_liveness's holders
     ( Vec PkMember ) members  // excludes self
+    ( HashMap ( Vec u ) i ) index  // a member's place in `members`, which it keeps
+    ( Vec i ) dead_at  // the places of the dead, and of some who came back
+    ( Vec b ) dead_listed  // is a place in `dead_at`
+    i gossip_at  // where the next gossip starts
     LocalHealth health
     i suspect_min_ns  // Lifeguard suspicion floor (corroborated)
     i suspect_max_ns  // Lifeguard suspicion ceiling (lone)
@@ -121,6 +135,10 @@ $ `stdlib/core/marker.nu`
     = . t self_pk ( __pk_cpy self_pk )
     = . t self_incarnation ( atomic_new 0 )
     = . t members ( vec_new [PkMember] )
+    = . t index ( map_new [( Vec u ) i] )
+    = . t dead_at ( vec_new [i] )
+    = . t dead_listed ( vec_new [b] )
+    = . t gossip_at 0
     = . t health ( local_health_new lhm_max )
     = . t suspect_min_ns suspect_min_ns
     = . t suspect_max_ns suspect_max_ns
@@ -142,17 +160,58 @@ $ `stdlib/core/marker.nu`
     ^ ( lh_value . t health )
 }
 
+@ __pk_hash ( Vec u ) k → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] k ) ) }
+
 // Index of the member with pubkey pk, or -1.
 @ __pk_find * PkMemberTableImpl t ( Vec u ) pk → i {
-    : i n ( vec_len [PkMember] . t members )
-    : ~ i found -1
-    : ~ i k 0
-    ~ & < found 0 < k n {
-        : *PkMember m ( __pk_at . t members k )
-        ? ( __pk_veq . m pubkey pk ) { = found k } {}
-        = k + k 1
+    ^ ?? ( map_get [( Vec u ) i] . t index pk \ ( Vec u ) x → i { ^ ( __pk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __pk_veq x y ) } ) {
+        T at → at
+        F → -1
     }
-    ^ found
+}
+
+// The member at `at` is dead: its place may be another's. Listed once, so
+// the list is no longer than the table however often one dies.
+@ __pk_note_dead * PkMemberTableImpl t i at → v {
+    ? ( vec_at [b] . t dead_listed at ) { ^ } {}
+    ( vec_set [b] . t dead_listed at T )
+    ( vec_push [i] . t dead_at at )
+}
+
+// A state changes in one place, which knows the dead.
+@ __pk_set_state * PkMemberTableImpl t i at i st → v {
+    : *PkMember m ( __pk_at . t members at )
+    = . m state st
+    ? == st 2 { ( __pk_note_dead t at ) } {}
+}
+
+// The place of a dead member, off the list, or -1.
+@ __pk_take_dead * PkMemberTableImpl t → i {
+    ~ T {
+        : i at ?? ( vec_pop [i] . t dead_at ) { T x → x F → { ^ -1 } }
+        ( vec_set [b] . t dead_listed at F )
+        : *PkMember m ( __pk_at . t members at )
+        ? == . m state 2 { ^ at } {}
+    }
+    ^ -1
+}
+
+// Take a member nobody knew. F where the table is full of living ones.
+@ __pk_add * PkMemberTableImpl t sink PkMember m → b {
+    : i n ( vec_len [PkMember] . t members )
+    : ~ i at n
+    ? >= n PK_MAX_MEMBERS {
+        = at ( __pk_take_dead t )
+        ? < at 0 { ^ F } {}
+        ( map_remove [( Vec u ) i] . t index . ( __pk_at . t members at ) pubkey
+        \ ( Vec u ) x → i { ^ ( __pk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __pk_veq x y ) } )
+    } {}
+    : b is_dead == . m state 2
+    ( map_set [( Vec u ) i] . t index ( __pk_cpy . m pubkey ) at
+    \ ( Vec u ) x → i { ^ ( __pk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __pk_veq x y ) } )
+    ? == at n { ( vec_push [PkMember] . t members m ) ( vec_push [b] . t dead_listed F ) } { ( vec_set [PkMember] . t members at m ) }
+    ? is_dead { ( __pk_note_dead t at ) } {}
+    ^ T
 }
 
 // Look up a member's current state (-1 if unknown / self).
@@ -167,27 +226,28 @@ $ `stdlib/core/marker.nu`
 // Merge a (gossiped or observed) member fact with SWIM precedence:
 //   * a strictly higher incarnation always wins (and resets suspicion);
 //   * at equal incarnation, a WORSE state wins (alive < suspect < dead).
-// Self facts are ignored here (handled via refutation). Returns T if changed.
+// Self facts are ignored here (handled via refutation), and so is a state
+// that is none of the three. Returns T if changed.
 @ pktable_apply PkMemberTable t__h ( Vec u ) pk i nst i inc i now_ns → b {
     : *PkMemberTableImpl t ( __PkMemberTable_ptr t__h )
-    ? ( __pk_veq pk . t self_pk ) { ^ F } {}
+    ? | ( __pk_veq pk . t self_pk ) | < nst 0 > nst 2 { ^ F } {}
     : i idx ( __pk_find t pk )
     ? < idx 0 {
+        ? > ( vec_len [u] pk ) PK_MAX_KEY { ^ F } {}
         : i susp ? == nst 1 now_ns 0
-        ( vec_push [PkMember] . t members @ PkMember { ( __pk_cpy pk ) nst inc now_ns susp 0 } )
-        ^ T
+        ^ ( __pk_add t @ PkMember { ( __pk_cpy pk ) nst inc now_ns susp 0 } )
     } {}
     : *PkMember m ( __pk_at . t members idx )
     : ~ b changed F
     ? > inc . m incarnation {
         = . m incarnation inc
-        = . m state nst
+        ( __pk_set_state t idx nst )
         = . m last_ns now_ns
         ? == nst 1 { = . m susp_start_ns now_ns = . m susp_confirms 0 } { = . m susp_start_ns 0 = . m susp_confirms 0 }
         = changed T
     } {
         ? & == inc . m incarnation > nst . m state {
-            = . m state nst
+            ( __pk_set_state t idx nst )
             = . m last_ns now_ns
             ? == nst 1 { = . m susp_start_ns now_ns = . m susp_confirms 0 } {}
             = changed T
@@ -203,7 +263,7 @@ $ `stdlib/core/marker.nu`
     ? < idx 0 { ^ F } {}
     : *PkMember m ( __pk_at . t members idx )
     ? == . m state 0 {
-        = . m state 1
+        ( __pk_set_state t idx 1 )
         = . m susp_start_ns now_ns
         = . m susp_confirms 0
         ^ T
@@ -240,7 +300,7 @@ $ `stdlib/core/marker.nu`
     : *PkMember m ( __pk_at . t members idx )
     = . m last_ns now_ns
     ? == . m state 1 {
-        = . m state 0
+        ( __pk_set_state t idx 0 )
         = . m susp_start_ns 0
         = . m susp_confirms 0
         ^ T
@@ -326,7 +386,7 @@ $ `stdlib/core/marker.nu`
         ? == . m state 1 {
             : Suspicion s ( __pk_suspicion t m )
             ? ( suspicion_expired s now_ns ) {
-                = . m state 2
+                ( __pk_set_state t k 2 )
                 ( vec_push [PkMember] dead ( __pk_snap m ) )
             } {}
         } {}
@@ -427,8 +487,9 @@ $ `stdlib/core/marker.nu`
     ^ b
 }
 
-// Readers over `b` at the cursor `off`, which they advance; a read past the
-// end yields 0 (a take, the bytes that are there).
+// Readers over `b` at the cursor `off`, which they advance. A read past the
+// end says so by leaving `off` past the end, whatever it returns: the caller
+// asks once, when it has read what it wants.
 @ __pkc_u8 ( Vec u ) b inout i off → i { : i v ?? ( vec_get [u] b off ) { T x → # i x F → 0 } = off + off 1 ^ v }
 
 @ __pkc_u16 ( Vec u ) b inout i off → i { : i v ?? ( bytes_read_u16_be b off ) { T x → # i x F → 0 } = off + off 2 ^ v }
@@ -436,37 +497,42 @@ $ `stdlib/core/marker.nu`
 @ __pkc_u32 ( Vec u ) b inout i off → i { : i v ?? ( bytes_read_u32_be b off ) { T x → # i x F → 0 } = off + off 4 ^ v }
 
 @ __pkc_take ( Vec u ) b inout i off i n → ( Vec u ) {
-    : ( Vec u ) o ( vec_with_cap [u] n )
-    ( vec_extend_range [u] o b off n )
+    : ( Vec u ) o ( bytes_slice b off + off n )
     = off + off n
     ^ o
 }
 
-@ pkmsg_decode ( Vec u ) buf → PkMsg {
+// The message in `buf`; none when it ends early. Bytes from another node:
+// a message with zeros where its end is missing used to put members with an
+// empty name in the table, as many as its count promised.
+@ pkmsg_decode ( Vec u ) buf → ?PkMsg {
+    : i len ( vec_len [u] buf )
     : ~ i off 0
     : i mtype ( __pkc_u8 buf off )
     : i seq ( __pkc_u32 buf off )
     : i tlen ( __pkc_u16 buf off )
     : ( Vec u ) target ( __pkc_take buf off tlen )
     : i gn ( __pkc_u16 buf off )
-    // An entry is at least 7 bytes on the wire: a count the rest of the
-    // buffer cannot hold reserves no more than it could.
-    : i room / - ( vec_len [u] buf ) off 7
-    : ( Vec PkMember ) gossip ( vec_with_cap [PkMember] ? < room gn room gn )
+    // An entry is 7 bytes on the wire at least.
+    ? > * gn 7 - len off { ^ @ ?PkMsg { F } } {}
+    : ( Vec PkMember ) gossip ( vec_with_cap [PkMember] gn )
     : ~ i k 0
     ~ < k gn {
         : i plen ( __pkc_u16 buf off )
         : ( Vec u ) pk ( __pkc_take buf off plen )
         : i st ( __pkc_u8 buf off )
         : i inc ( __pkc_u32 buf off )
+        ? > off len { ^ @ ?PkMsg { F } } {}
         ( vec_push [PkMember] gossip @ PkMember { pk st inc 0 0 0 } )
         = k + k 1
     }
-    ^ @ PkMsg { mtype seq target gossip }
+    ^ @ ?PkMsg { T @ PkMsg { mtype seq target gossip } }
 }
 
 // Build a gossip snapshot of up to `max` members (owned copies; put it in a
-// PkMsg). Each entry carries pubkey/state/incarnation.
+// PkMsg). Each entry carries pubkey/state/incarnation. Each snapshot goes on
+// where the last one ended, so every member is told about, however many
+// there are.
 @ pktable_gossip PkMemberTable t__h i max → ( Vec PkMember ) {
     : *PkMemberTableImpl t ( __PkMemberTable_ptr t__h )
     : i n ( vec_len [PkMember] . t members )
@@ -475,10 +541,11 @@ $ `stdlib/core/marker.nu`
     : ( Vec PkMember ) g ( vec_with_cap [PkMember] gn )
     : ~ i k 0
     ~ < k gn {
-        : *PkMember m ( __pk_at . t members k )
+        : *PkMember m ( __pk_at . t members % + . t gossip_at k n )
         ( vec_push [PkMember] g ( __pk_fact . m pubkey . m state . m incarnation ) )
         = k + k 1
     }
+    ? > n 0 { = . t gossip_at % + . t gossip_at gn n } {}
     ^ g
 }
 

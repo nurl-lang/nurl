@@ -2,6 +2,26 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.6] — 2026-12-23
+
+### Performance
+
+- `nurllama start` loads its model when it starts, not at the first request,
+  and fills the cache of a model that streams its experts while nobody asks
+  (AGORA-1556): the device's slots and the RAM level, in steps of a tenth of a
+  second between requests. What the prompts used of the experts is kept from
+  one run to the next (`$NURLLAMA_HOME/heat`), and the most used come first.
+  NemoChonk-Nano-95B on an RTX 4090 with 31 GB of RAM, the first 2000-token
+  prompt after a start: 26 s to its first token before; 2.5 s once the cache is
+  full, half a minute after the start; asked earlier, about 30 s after the
+  start, as before. `"preload": false` in the config leaves both to the first
+  request; `serve` does.
+
+### Fixed
+
+- A disk that fills up on the last bytes of a download fails the download. The
+  short file went into the store under the name of the whole one (AGORA-1567).
+
 ## [0.46.5] — 2026-12-23
 
 ### Performance

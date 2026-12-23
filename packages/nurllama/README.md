@@ -814,6 +814,14 @@ The wizard's answers are written to `$NURLLAMA_HOME/config.json`. A second
 without asking. Everything the wizard asks — model, bind scope, access,
 port — you can also just edit in the JSON.
 
+The server loads the model as it starts. One that streams its routed experts
+also has their cache filled while no request runs — the device's slots and the
+RAM level, the experts the last run's prompts used most first (counted in
+`$NURLLAMA_HOME/heat`) — so that the first prompt does not wait for the disk:
+NemoChonk-Nano-95B answers it in 2.5 s instead of 26, from half a minute after
+the start on. `"preload": false` leaves the device and the RAM alone until the
+first request.
+
 The model list holds `.gguf` files **and** Hugging Face checkpoint
 *directories* (a folder with `config.json` and `*.safetensors`). A bare
 `.safetensors` file is not listed on its own — it carries only tensors,

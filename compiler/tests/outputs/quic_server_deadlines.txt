@@ -1,0 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+accepted: 400
+gone at their timeout: 400
+heap out of order: 0

@@ -400,10 +400,7 @@ unsafe @ __fz_fd TcpConn conn → i { ^ ( nurl_tcp_get_fd ( tcp_conn_fd conn ) )
             ( tcp_set_timeout conn 20000 )
             // A connected client (CONNACK already behind it): keep-alive off,
             // so no PINGREQ timer fires mid-read.
-            // ctl = [keep-alive deadline, next packet id] (mqtt.nu's MQTT_CTL_*).
-            : ( Vec i ) ctl ( vec_new [i] )
-            ( vec_push [i] ctl 0 )
-            ( vec_push [i] ctl 1 )
+            : ( Vec i ) ctl ( __mqtt_ctl_new 0 )
             : MqttClient cl @ MqttClient { conn ( vec_new [u] ) ctl 0 ( vec_new [i] ) F }
             : ~ b go T
             ~ go {

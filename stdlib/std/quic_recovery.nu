@@ -218,12 +218,16 @@ raw : QuicRecoveryImpl {
 
 @ quic_rec_on_sent QuicRecovery r__h i space i pn i now i size i ack_eliciting sink ( Vec u ) frames → v {
     : ~ * QuicRecoveryImpl r ( __QuicRecovery_ptr r__h )
-    // Only ack-eliciting packets count as in flight (§2 / §7.2): a peer
-    // never has to acknowledge an ACK-only packet, so counting one would
-    // fill the congestion window with bytes that are never released.
-    : i in_flight ? != ack_eliciting 0 1 0
-    ( vec_push [QuicSentPkt] ( __qr_sent . r 0 space ) @ QuicSentPkt { pn now size ack_eliciting in_flight frames } )
-    ? != ack_eliciting 0 { = . r bytes_in_flight + . r bytes_in_flight size } {}
+    // Only ack-eliciting packets count as in flight (§2 / §7.2), and only
+    // they are logged: a peer never has to acknowledge an ACK-only packet, so
+    // counting one would fill the congestion window with bytes that are never
+    // released, and logging them would grow the log for as long as a download
+    // lasts. Nothing asks about one afterwards: there is nothing in it to
+    // send again, and it gives no RTT sample.
+    ? != ack_eliciting 0 {
+        ( vec_push [QuicSentPkt] ( __qr_sent . r 0 space ) @ QuicSentPkt { pn now size ack_eliciting 1 frames } )
+        = . r bytes_in_flight + . r bytes_in_flight size
+    } {}
     ? == space 0 { = . r largest_sent0 pn } {}
     ? == space 1 { = . r largest_sent1 pn } {}
     ? == space 2 { = . r largest_sent2 pn } {}
@@ -369,21 +373,21 @@ raw : QuicRecoveryImpl {
     : i prev_largest ( __qr_largest_acked r space )
     ? > largest prev_largest { ( __qr_set_largest_acked r space largest ) } {}
     // Walk the sent log once; newly acked packets leave it (the rest are
-    // compacted to the front in order, the acked ones dropped past `w`).
+    // compacted to the front in order, the acked ones dropped past `w`). The
+    // log rises by packet number and the ranges fall, so the range to ask
+    // about, `j`, only ever moves towards the first one: a step a packet and
+    // a step a range, however many ranges the peer sends.
     : ( Vec QuicSentPkt ) l ( __qr_sent r space )
     : ~ i newly_ae 0
     : ~ i largest_pkt_time -1
     : ~ i largest_pkt_ae 0
     : ~ i w 0
+    : ~ i j - ( vec_len [i] rng ) 2
     = k 0
     ~ < k ( vec_len [QuicSentPkt] l ) {
         : *QuicSentPkt p ( __qr_pkt l k )
-        : ~ b acked F
-        : ~ i j 0
-        ~ & ! acked < j ( vec_len [i] rng ) {
-            ? & >= . p pn ( __qr_ri rng j ) <= . p pn ( __qr_ri rng + j 1 ) { = acked T } {}
-            = j + j 2
-        }
+        ~ & > j 0 > . p pn ( __qr_ri rng + j 1 ) { = j - j 2 }
+        : b acked & >= . p pn ( __qr_ri rng j ) <= . p pn ( __qr_ri rng + j 1 )
         ? acked {
             ? == . p pn largest { = largest_pkt_time . p time_ms = largest_pkt_ae . p ack_eliciting } {}
             ? != . p ack_eliciting 0 { = newly_ae 1 } {}
