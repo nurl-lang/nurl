@@ -1943,6 +1943,21 @@ $ `marks.nu`
     ^ @ !String String { F ( __f1 `type %, recursive` t2 ) }
 }
 
+// (AGORA-1416) Is struct `t2` met again inside its own expansion with no data
+// enum begun since? With one, the expansion ends there: that enum met again is
+// its own `rv` (__enum_rv). `( Dict Json )` holds a `Json`, whose object holds a
+// `( Dict Json )`.
+@ __expanding_since_enum TlMod m inout TlSt t s t2 → b {
+    : ~ i k - ( vec_len [String] . t expanding ) 1
+    ~ >= k 0 {
+        : s e ( string_data ( vec_at [String] . t expanding k ) )
+        ? ( __eq e t2 ) { ^ T } {}
+        ? >= ( __denum m e ) 0 { ^ F } {}
+        = k - k 1
+    }
+    ^ F
+}
+
 // (AGORA-1187) Plain data of a recursive type's body (A2's `Ty.plainR`):
 // numbers, `Vec`s, pairs, sums and `rv`, read off its text.
 @ __plain_r s x → b {
@@ -2197,7 +2212,7 @@ $ `marks.nu`
         ^ @ !String String { T ( __f2 `(.dtor % %)` ( string_data ( __ns f ) ) ( string_data u ) ) }
     } {}
     : i fs ( __sfields m t2 )
-    ? & >= fs 0 ( __expanding t t2 ) { ^ @ !String String { F ( __f1 `type %, recursive` t2 ) } } {}
+    ? & >= fs 0 ( __expanding_since_enum m t t2 ) { ^ @ !String String { F ( __f1 `type %, recursive` t2 ) } } {}
     ? >= fs 0 {
         : i nf ( __nf m fs )
         // (a raw string held in a struct field is a view of the text it was

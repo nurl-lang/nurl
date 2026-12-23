@@ -1775,7 +1775,9 @@ class FnCheck:
             if e.startswith("#"):
                 # (a payload: of an enum, an option, a result, a bool only)
                 if k in ("vec", "slice", "box", "String", "s") or k in SCALARS and k != "b" \
-                        or (k == "named" and ty[1] in structs):
+                        or (k == "named" and ty[1] in structs) \
+                        or (k == "named" and ty[1] in getattr(self.prog, "handle_elem", ()) and ty[1] not in self.prog.enums):
+                    # (a library handle is no enum either: a HashMap, a Dict)
                     return True
             elif e != "*":
                 # (a field: of a struct only)
@@ -3034,8 +3036,9 @@ class FnCheck:
                 avs[k] = self.ho_goes(st, op[1], line)
         # consumed arguments
         copied = set()
-        # (…and the ones moved into it here: what they held is in `avs`)
-        cmoved = set()
+        # (…and the ones moved into it here: what they held is in `avs`; what
+        # each came out as, with the views of its own parts, for a store below)
+        cmoved = {}
         for k in sm["consumes"]:
             if k >= len(ops):
                 continue
@@ -3146,7 +3149,6 @@ class FnCheck:
                                 self.effect(st, (a[0], ()), "replace", line)
                                 st.vals[a[0]] = AV("X")
                     moved = self.move_out(st, op[1], line)
-                    cmoved.add(k)
                     # (what the value holds of its own parts goes into the
                     # call with it: re-rooted at the result where the callee
                     # hands it back whole, ended elsewhere - call_mo, A2,
@@ -3157,6 +3159,7 @@ class FnCheck:
                     # its views of its own parts too, which view what goes
                     # on there untouched)
                     mown = self.moved_from[1] if self.moved_from else set()
+                    cmoved[k] = (moved, self.moved_from)
                     if self.mo_pre is not None and self.mo_pre[0] == op[1]:
                         self.call_mo.append((k, op[1], mown, self.mo_pre[1] | mown))
                     self.moved_from = None
@@ -3631,7 +3634,12 @@ class FnCheck:
                     add = hroot(self.closure_owned(src.held), dpath)
                 elif src.own in ("O", "P") and op[0] == "v" and not op[2]:
                     self.fresh_string_kept(st, op, src, line, f"{name}, which keeps it")
-                    moved = self.move_out(st, op[1], line)
+                    if k in cmoved:
+                        # (…already gone into the call, which takes it as well
+                        # as stores it: as it was then)
+                        moved, self.moved_from = cmoved[k]
+                    else:
+                        moved = self.move_out(st, op[1], line)
                     moved = self.reroot(st, moved, ops[j][1], ops[j][2] + dpath)
                     self.rehome_views(st, op[1], (ops[j][1], (ops[j][2] + dpath)[:PATH_MAX]))
                     add = hroot(self.closure_owned(moved.held), dpath)
@@ -7002,6 +7010,14 @@ class FnCheck:
                 # taken over through it, as `= . dst items v` takes it: the
                 # walk's __cursor_param_kept, MEMORY.md §7.6. Into a local's
                 # field it is copied, as the parameter itself is)
+                new = AV("O", (), (), new.held)
+            if (new.own == "L" and v.kind == "local" and fcopy and self.T.owning(fty) and not new.call and new.alias
+                    and all(not a[1] and a[0] in self.pidx and self.pidx[a[0]] >= self.ncap
+                            and self.fn.vars[a[0]].kind == "param"
+                            and self.fn.modes[self.pidx[a[0]]] == "in"
+                            and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "P" for a in new.alias)):
+                # (…and the copy is the field's own: what the local is stored
+                # in after holds nothing of the caller's argument, AGORA-1490)
                 new = AV("O", (), (), new.held)
             if was == "O" and st.vals[src].own == "M" and self.fn.vars[src].kind != "temp":
                 self.rehome_views(st, src, (vid, tuple(path)[:PATH_MAX]))

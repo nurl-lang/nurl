@@ -1,0 +1,122 @@
+// An object of thousands of members is built, read back from each format a
+// Json is written in, copied, compared and changed: the members stay in the
+// order they were set in, a name finds the first member it has, and it is
+// compared whole.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/ext/json.nu`
+$ `stdlib/ext/cbor.nu`
+$ `stdlib/ext/msgpack.nu`
+$ `stdlib/ext/yaml.nu`
+
+@ check s label b ok → v {
+    ( nurl_print label )
+    ( nurl_print ? ok `: ok\n` `: FAILED\n` )
+}
+
+@ name i k → String { ^ ( string_from ( nurl_str_cat `member-` ( nurl_str_int k ) ) ) }
+
+@ built i n → Json {
+    : Json o ( json_obj_new )
+    : ~ i k 0
+    ~ < k n {
+        : String m ( name k )
+        : b _set ( json_obj_set o ( string_data m ) ( json_int k ) )
+        = k + k 1
+    }
+    ^ o
+}
+
+@ value_of Json o s m → i { ^ ?? ( json_obj_get o m ) { T v → ( json_as_int v ) F _ → -1 } }
+
+// The members of `o` are those of `( built n )`: in order, and by name.
+@ holds Json o i n → b {
+    : ( Vec String ) names ( json_obj_keys o )
+    ? != ( vec_len [String] names ) n { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        : String m ( name k )
+        ? ! ( string_eq m ( vec_at [String] names k ) ) { ^ F } {}
+        ? != ( value_of o ( string_data m ) ) k { ^ F } {}
+        = k + k 1
+    }
+    ^ & ! ( json_obj_has o `member-` ) ! ( json_obj_has o `` )
+}
+
+@ through_formats i n → v {
+    : Json o ( built n )
+    ( check `built` ( holds o n ) )
+    : String text ( json_stringify o )
+    ?? ( json_parse ( string_data text ) ) { T j → ( check `JSON` & ( holds j n ) ( json_eq j o ) ) F _ → ( check `JSON` F ) }
+    : String pretty ( json_pretty o )
+    ?? ( json_parse ( string_data pretty ) ) { T j → ( check `JSON, indented` ( holds j n ) ) F _ → ( check `JSON, indented` F ) }
+    ?? ( cbor_encode o ) {
+        T bytes → ?? ( cbor_decode bytes ) { T j → ( check `CBOR` ( json_eq j o ) ) F _ → ( check `CBOR` F ) }
+        F _ → ( check `CBOR` F )
+    }
+    ?? ( msgpack_encode o ) {
+        T bytes → ?? ( msgpack_decode bytes ) { T j → ( check `MessagePack` ( json_eq j o ) ) F _ → ( check `MessagePack` F ) }
+        F _ → ( check `MessagePack` F )
+    }
+    : String yaml ( yaml_stringify o )
+    ?? ( yaml_parse ( string_data yaml ) ) { T j → ( check `YAML` ( json_eq j o ) ) F _ → ( check `YAML` F ) }
+    : Json copy ( json_clone o )
+    : b _set ( json_obj_set copy `member-0` ( json_str_lit `changed` ) )
+    : Json was ?? ( json_obj_get copy `member-0` ) { T v → v F _ → ( json_null ) }
+    ( check `a copy is its own` & & ( holds o n ) ! ( json_eq copy o ) ( json_is_str was ) )
+}
+
+// The first of several members of one name, wherever the others are; one
+// that is set again keeps its place.
+@ repeated i more → b {
+    : String t ( string_from `{"a":1,"b":2,"a":3` )
+    : ~ i k 0
+    ~ < k more {
+        ( string_push_str t `,"` )
+        ( string_push_str t ( string_data ( name k ) ) )
+        ( string_push_str t `":0` )
+        = k + k 1
+    }
+    ( string_push_str t `,"a":4}` )
+    ?? ( json_parse ( string_data t ) ) {
+        T o → {
+            : b first & == ( value_of o `a` ) 1 == ( value_of o `b` ) 2
+            : b _set ( json_obj_set o `a` ( json_int 9 ) )
+            : String back ( json_stringify o )
+            ^ & & first ( string_starts_with back `{"a":9,"b":2,"a":3` ) ( string_ends_with back `,"a":4}` )
+        }
+        F _ → { ^ F }
+    }
+}
+
+// `"a\u0000b"` is a member of its own, not "a".
+@ zero_byte i more → b {
+    : String t ( string_from `{"a\\u0000b":7` )
+    : ~ i k 0
+    ~ < k more {
+        ( string_push_str t `,"` )
+        ( string_push_str t ( string_data ( name k ) ) )
+        ( string_push_str t `":0` )
+        = k + k 1
+    }
+    ( string_push_str t `}` )
+    ?? ( json_parse ( string_data t ) ) {
+        T o → {
+            ? ( json_obj_has o `a` ) { ^ F } {}
+            : b _set ( json_obj_set o `a` ( json_int 8 ) )
+            ^ & == ( value_of o `a` ) 8 ( string_starts_with ( json_stringify o ) `{"a\\u0000b":7` )
+        }
+        F _ → { ^ F }
+    }
+}
+
+@ main → i {
+    ( through_formats 12 )
+    ( through_formats 3000 )
+    ( check `a name that repeats, few members` ( repeated 3 ) )
+    ( check `a name that repeats, many` ( repeated 300 ) )
+    ( check `a zero byte in a name, few members` ( zero_byte 3 ) )
+    ( check `a zero byte in a name, many` ( zero_byte 300 ) )
+    ^ 0
+}

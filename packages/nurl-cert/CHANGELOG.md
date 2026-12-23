@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.2] — 2026-12-23
+
+Requires NURL 0.107.0.
+
+### Fixed
+
+- **A value of a recursive type reached through a struct is translated** (AGORA-1416): `( Dict Json )`, a dictionary of values that may hold such a dictionary. A program that called a function of one was `unsupported`.
+
 ## [0.19.1] — 2026-12-23
 
 Requires NURL 0.107.0.

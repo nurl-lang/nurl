@@ -100,14 +100,22 @@ $ `stdlib/std/floatbits.nu`
             ( __mp_enc_elems v out depth )
         }
         JObj v → {
-            ( __mp_enc_map_header / ( vec_len [Json] v ) 2 out )
-            ( __mp_enc_elems v out depth )
+            : i n ( dict_len [Json] v )
+            ( __mp_enc_map_header n out )
+            : ~ i k 0
+            : ~ i rc 0
+            ~ & < k n == rc 0 {
+                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+                ( __mp_enc_str . e key out )
+                = rc ( __mp_enc . e val out + depth 1 )
+                = k + k 1
+            }
+            rc
         }
     }
 }
 
-// Encode every element of `v` in order. For a JObj the Vec already
-// alternates key, value, key, value — exactly a msgpack map body.
+// Encode every element of `v` in order.
 @ __mp_enc_elems ( Vec Json ) v ( Vec u ) out i depth → i {
     : i n ( vec_len [Json] v )
     : ~ i k 0
@@ -420,27 +428,21 @@ $ `stdlib/std/floatbits.nu`
 }
 
 @ __md_read_map inout MsgpackDec p i count i depth → !Json MsgpackErr {
-    : ( Vec Json ) elems ( vec_new [Json] )
+    : ( Vec ( DictEntry Json ) ) members ( vec_new [( DictEntry Json )] )
     : ~ i k 0
     : ~ b failed F
     : ~ MsgpackErr err MsgpackOther
     ~ & < k count == failed F {
         ?? ( __md_value p + depth 1 ) {
             T jk → {
-                ? ( json_is_str jk ) {
-                    ?? ( __md_value p + depth 1 ) {
-                        T jv → {
-                            ( vec_push [Json] elems jk )
-                            ( vec_push [Json] elems jv )
-                        }
-                        F e → {
-                            = failed T
-                            = err e
+                ?? jk {
+                    JStr key → {
+                        ?? ( __md_value p + depth 1 ) {
+                            T jv → ( vec_push [( DictEntry Json )] members ( dict_entry [Json] key jv ) )
+                            F e → { = failed T = err e }
                         }
                     }
-                } {
-                    = failed T
-                    = err @ MsgpackErr { MsgpackUnsupported }
+                    _ → { = failed T = err @ MsgpackErr { MsgpackUnsupported } }
                 }
             }
             F e → { = failed T = err e }
@@ -450,7 +452,7 @@ $ `stdlib/std/floatbits.nu`
     ? failed {
         ^ @ !Json MsgpackErr { F err }
     } {}
-    ^ @ !Json MsgpackErr { T @ Json { JObj elems } }
+    ^ @ !Json MsgpackErr { T ( json_obj ( dict_from_entries [Json] members ) ) }
 }
 
 @ __md_read_map_n inout MsgpackDec p i lenbytes i depth → !Json MsgpackErr {

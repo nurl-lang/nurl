@@ -2,12 +2,12 @@ COMPILE OK
 LINK OK
 EXIT 0
 OUTPUT
-["tag3", "tag5"]  made / kept / left: 4 / 3 / 0
-{"id":17,"tags":["a","b"],"r":{}}  made / kept / left: 10 / 9 / 0
-[]  made / kept / left: 2 / 1 / 0
-"x"  made / kept / left: 2 / 1 / 0
-[[[[1]]]]  made / kept / left: 6 / 5 / 0
-[1,  made / kept / left: 2 / -1 / 0
+["tag3", "tag5"]  made / kept / left: 5 / 3 / 0
+{"id":17,"tags":["a","b"],"r":{}}  made / kept / left: 11 / 9 / 0
+[]  made / kept / left: 3 / 1 / 0
+"x"  made / kept / left: 3 / 1 / 0
+[[[[1]]]]  made / kept / left: 7 / 5 / 0
+[1,  made / kept / left: 3 / -1 / 0
 taken apart: [0,1,2,3,4]
 json_arr_push onto a parsed array: ok
 …and again, past its room: ok

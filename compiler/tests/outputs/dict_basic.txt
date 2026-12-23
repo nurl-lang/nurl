@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+every size from none to 140: ok
+equal keys, scanned: ok
+equal keys, in chains: ok
+a zero byte in a key, scanned: ok
+a zero byte in a key, in chains: ok
+copies of a small one: ok
+copies of a large one: ok
+twenty thousand keys: ok
+dropped one
+dropped thirteen
+panicked: unlucky
+2
+dropped two
+dropped three

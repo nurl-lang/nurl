@@ -14,7 +14,7 @@
 //     JNum  String      // raw textual digits (no precision loss either way)
 //     JStr  String      // unescaped UTF-8 content
 //     JArr  ( Vec Json )
-//     JObj  ( Vec Json ) // alternating: even idx = JStr key, odd = value
+//     JObj  ( Dict Json ) // members in order, found by key (std/dict.nu)
 //   }
 //
 // JNum stores the original textual form (`-3.14`, `42`, `1e10`, …). Use
@@ -24,13 +24,12 @@
 // non-conforming numbers (RFC 8259: leading zeros like `01` → BadFormat),
 // so the serializer's output is guaranteed valid JSON.
 //
-// JObj is a Vec of alternating key-value entries. Keys are JStr (always),
-// values can be any Json. Lookup is O(n) — fine for LLM-typical payloads
-// (tens of fields). If you need O(1) probe, copy into a HashMap[s i] or
-// similar — left to the caller. Duplicate keys are preserved as-is by
-// the parser (the JSON spec allows but does not mandate handling); the
-// accessor `json_obj_get` returns the first match in source order, and
-// `json_obj_set` replaces the first match in source order.
+// JObj keeps its members in the order they were written or first set, and
+// finds one by its key in constant time however many there are. Keys are
+// compared whole, a zero byte (`"a\u0000b"`) included. Duplicate keys are
+// preserved as-is by the parser (the JSON spec allows but does not mandate
+// handling); the accessor `json_obj_get` returns the first match in source
+// order, and `json_obj_set` replaces the first match in source order.
 //
 // ── Errors ──────────────────────────────────────────────────────────
 //
@@ -58,7 +57,7 @@
 //   ( json_arr_new )                  → Json    empty []
 //   ( json_obj_new )                  → Json    empty {}
 //   ( json_arr v )                    → Json    takes ownership of Vec
-//   ( json_obj v )                    → Json    takes ownership of Vec
+//   ( json_obj d )                    → Json    takes ownership of the ( Dict Json )
 //
 // Predicates / typing:
 //   ( json_is_null j ) / _bool / _num / _str / _arr / _obj  → b
@@ -130,7 +129,6 @@
 //     means array index — there is no escape syntax to reach a numeric
 //     key in an object via path; use `json_obj_get` directly for those.
 //   - Duplicate object keys are preserved; first-match wins for lookup.
-//     If you need set semantics, project into a HashMap.
 
 $ `stdlib/core/errors.nu`
 $ `stdlib/core/string.nu`
@@ -138,6 +136,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/utf8.nu`
+$ `stdlib/std/dict.nu`
 
 : | Json {
     JNull
@@ -145,7 +144,7 @@ $ `stdlib/std/utf8.nu`
     JNum String
     JStr String
     JArr ( Vec Json )
-    JObj ( Vec Json )
+    JObj ( Dict Json )
 }
 
 : JsonError {
@@ -210,16 +209,15 @@ $ `stdlib/std/utf8.nu`
 }
 
 @ json_obj_new → Json {
-    : ( Vec Json ) v ( vec_new [Json] )
-    ^ @ Json { JObj v }
+    ^ ( json_obj ( dict_new [Json] ) )
 }
 
 @ json_arr sink ( Vec Json ) v → Json {
     ^ @ Json { JArr v }
 }
 
-@ json_obj sink ( Vec Json ) v → Json {
-    ^ @ Json { JObj v }
+@ json_obj sink ( Dict Json ) d → Json {
+    ^ @ Json { JObj d }
 }
 
 // ── Predicates ───────────────────────────────────────────────────────
@@ -268,38 +266,33 @@ $ `stdlib/std/utf8.nu`
 
 // ── Parser state ─────────────────────────────────────────────────────
 //
-// The parser lives in json_parse_n's frame; every step reaches it through
-// its place (`*JsonParser`) and answers whether it succeeded, a `b`:
+// The parser lives in json_parse_slice's frame; every step reaches it
+// through its place (`*JsonParser`) and hands back the `Json` it read, in
+// registers:
 //
-//   - A value a step parses goes onto `stack`: the values read and not
-//     yet in their container. An array or object notes where its members
-//     start on the stack, and at its closing bracket moves them into a
-//     Vec of exactly their count whose buffer shares its handle's
-//     allocation (vec_split_off_packed): one allocation per container
-//     and no spare room. Growing each container from a guess cost two
-//     allocations and its slack, and a reallocation past eight members.
-//     The stack itself is one allocation for the whole parse, room for
-//     sixteen values in its handle's own block (vec_with_cap_packed),
-//     released with the parser.
+//   - `stack` holds the elements read of the arrays still open, `members`
+//     the members of the objects still open. A container notes where its
+//     own start, and at its closing bracket moves them into a Vec of
+//     exactly their count whose buffer shares its handle's allocation
+//     (vec_split_off_packed): one allocation per container and no spare
+//     room. Both stacks are one allocation for the whole parse until they
+//     outgrow their first room, in their handles' own blocks
+//     (vec_with_cap_packed), and are released with the parser.
 //   - A failure records its kind and the byte it points at (`ekind`,
-//     `epos`, __jp_fail) and answers F, which every caller hands straight
-//     up. The line and column are worked out once, at the root. A
-//     `!Json JsonError` per step carried a value and an error side by
-//     side, written whole at every return and copied at every level:
-//     most of what a small document cost.
+//     `epos`, __jp_fail). `epos` is -1 until then, so that is what a
+//     caller asks after a step; what a failed step hands back is null, and
+//     goes no further. The line and column are worked out once, at the
+//     root.
 //
 // `depth` is bumped/decremented around array/object recursion to enforce
 // a hard cap (`JSON_MAX_DEPTH`) and prevent stack overflow from hostile
 // payloads like `[[[[[[...]]]]]]`. Every walk of a Json recurses once per
-// level: this parser (64 bytes a level), json_stringify / json_write /
-// json_pretty (__json_emit, 128) and the value's drop (64, nurl_vec_drop).
-// The cap is what keeps them inside the stack they run on, and a fiber's
-// is 64 KB (an async HTTP server's handler parses its body on one): 256
-// levels is 32 KB at the worst, the rest left to the handler. Under the
-// old cap of 1024, a body of 250 `[` then 250 `]` crashed the whole
-// server: a SIGSEGV on the fiber's guard page, in the parse while it took
-// 352 bytes a level, and in json_stringify from 550 levels after that
-// (agora #297; compiler/tests/json_deep_fiber.nu).
+// level: this parser (48 bytes a level), json_eq (80), json_stringify /
+// json_write / json_pretty (112), the value's drop (128) and a copy (176).
+// The cap is what keeps them inside the stack they run on, and a fiber's is
+// 64 KB (an async HTTP server's handler parses its body on one): 256 levels
+// are 28 KB of it for a value parsed and written out, 44 KB for one that is
+// copied (compiler/tests/json_deep_fiber.nu).
 
 : i JSON_MAX_DEPTH 256
 
@@ -308,6 +301,7 @@ $ `stdlib/std/utf8.nu`
     i pos
     i depth
     ( Vec Json ) stack
+    ( Vec ( DictEntry Json ) ) members
     ParseErr ekind
     i epos
 }
@@ -319,12 +313,8 @@ $ `stdlib/std/utf8.nu`
 // Read byte at absolute offset `k`. Returns -1 when out of range so
 // the parser's main loop can distinguish "EOF" from "literal NUL byte"
 // (the latter would be a parse error anyway, but callers test against
-// -1, not 0). Reads the view `. p src` the root measured once (`slice_byte`,
-// O(1)); the historical `nurl_str_get` route incurred a fresh
-// `strlen` of the whole input on every single byte (O(n²) parse over
-// a 64 KB JSON spent gigabytes of bandwidth in `strlen` alone — fixed
-// 2026-05-25, dropped end-to-end json_parse time ~30× on the
-// `bench/json_parse` payload).
+// -1, not 0). Reads the view `. p src` the root measured once
+// (`slice_byte`, O(1)).
 @ __jp_byte_at inout JsonParser p i k → i {
     ? >= # u64 k # u64 ( slice_len [u] . p src ) { ^ -1 } {}
     ^ ( slice_byte . p src k )
@@ -335,17 +325,22 @@ $ `stdlib/std/utf8.nu`
     ^ ( slice_byte . p src . p pos )
 }
 
-@ __jp_skip_ws inout JsonParser p → v {
+// Move to the first byte that is not whitespace, and answer it: -1 at the
+// end of the text.
+@ __jp_token inout JsonParser p → i {
     : i n ( slice_len [u] . p src )
     : ~ i k . p pos
     ~ < # u64 k # u64 n {
         : i c ( slice_byte . p src k )
         // Most calls start on a token (compact JSON has no whitespace at
         // all): one compare finds that.
-        ? > c 32 { break } {}
-        ? | | | == c 32 == c 9 == c 10 == c 13 { = k + k 1 } { break }
+        ? & <= c 32 | | | == c 32 == c 9 == c 10 == c 13 { = k + k 1 } {
+            = . p pos k
+            ^ c
+        }
     }
     = . p pos k
+    ^ -1
 }
 
 // Match a literal keyword `n` bytes long (`null`, `true`, `false`), its
@@ -374,11 +369,12 @@ $ `stdlib/std/utf8.nu`
 // there are no globals, so nested or threaded parses don't clobber each
 // other.
 
-// Record a failure at byte `at` and answer F, for the caller to return.
-@ __jp_fail inout JsonParser p i at ParseErr kind → b {
+// Record a failure at byte `at`. What it answers, for the caller to hand
+// up, is not a value of the document: `epos` tells.
+@ __jp_fail inout JsonParser p i at ParseErr kind → Json {
     = . p ekind kind
     = . p epos at
-    ^ F
+    ^ @ Json { JNull }
 }
 
 @ __jp_err_at inout JsonParser p i pos_override ParseErr kind → JsonError {
@@ -412,7 +408,7 @@ $ `stdlib/std/utf8.nu`
 // reformatting. The error position points at the first digit so that
 // the diagnostic highlights the offending token, not a trailing byte.
 
-@ __jp_number inout JsonParser p → b {
+@ __jp_number inout JsonParser p → Json {
     // A local cursor over the view: past its end `slice_byte` reads 0,
     // which no test below takes (a digit, `.`, `e`, a sign), so the scan
     // stops there with no test of its own for the end.
@@ -462,8 +458,7 @@ $ `stdlib/std/utf8.nu`
     } {}
 
     = . p pos k
-    ( vec_push [Json] . p stack @ Json { JNum ( string_from_slice . p src token_start - k token_start ) } )
-    ^ T
+    ^ @ Json { JNum ( string_from_slice . p src token_start - k token_start ) }
 }
 
 // ── String ───────────────────────────────────────────────────────────
@@ -560,13 +555,16 @@ $ `stdlib/std/utf8.nu`
     ^ | | q bs ( nurl_v128_sltmask8 blk ( nurl_v128_bcast8 32 ) )
 }
 
-// The string at pos, pushed onto the stack as a JStr: a value, or an
-// object's key (its entry before the value's).
-@ __jp_string inout JsonParser p → b {
+@ __jp_no_string inout JsonParser p i at → ?String {
+    = . p ekind @ ParseErr { BadFormat }
+    = . p epos at
+    ^ @ ?String { F ( string_new ) }
+}
+
+// The string whose opening quote is at pos: a value's text, or an object's
+// key.
+@ __jp_string inout JsonParser p → ?String {
     : i token_start . p pos
-    ? != ( __jp_peek p ) 34 {
-        ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
-    } {}
     = . p pos + . p pos 1
 
     // Fast path: scan forward for the closing quote OR an escape. If we
@@ -587,8 +585,7 @@ $ `stdlib/std/utf8.nu`
     ? >= stop 0 {
         ? == 34 ( slice_byte . p src + body_start stop ) {
             = . p pos + + body_start stop 1
-            ( vec_push [Json] . p stack @ Json { JStr ( string_from_slice . p src body_start stop ) } )
-            ^ T
+            ^ @ ?String { T ( string_from_slice . p src body_start stop ) }
         } {}
     } {}
     // Else a backslash, a raw control byte or EOF before any close: the
@@ -599,7 +596,7 @@ $ `stdlib/std/utf8.nu`
     : ~ b done F
     ~ ! done {
         ? ( __jp_eof p ) {
-            ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
+            ^ ( __jp_no_string p token_start )
         } {}
         : i c ( __jp_peek p )
         ? == c 34 {
@@ -609,7 +606,7 @@ $ `stdlib/std/utf8.nu`
             ? == c 92 {
                 = . p pos + . p pos 1
                 ? ( __jp_eof p ) {
-                    ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
+                    ^ ( __jp_no_string p token_start )
                 } {}
                 : i esc ( __jp_peek p )
                 = . p pos + . p pos 1
@@ -640,7 +637,7 @@ $ `stdlib/std/utf8.nu`
                                                     // pairs the clef. The i_ conformance class pins the policy.
                                                     : i h ( __jp_read_hex4 p )
                                                     ? < h 0 {
-                                                        ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
+                                                        ^ ( __jp_no_string p token_start )
                                                     } {}
                                                     : ~ i cur h
                                                     : ~ b done F
@@ -651,7 +648,7 @@ $ `stdlib/std/utf8.nu`
                                                             = . p pos + . p pos 2
                                                             : i l ( __jp_read_hex4 p )
                                                             ? < l 0 {
-                                                                ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
+                                                                ^ ( __jp_no_string p token_start )
                                                             } {}
                                                             ? & >= l 56320 <= l 57343 {
                                                                 ( __jp_push_utf8 out + + 65536 << - cur 55296 10 - l 56320 )
@@ -666,67 +663,63 @@ $ `stdlib/std/utf8.nu`
                                                         }
                                                     }
                                                 } {
-                                                    ^ ( __jp_fail p token_start @ ParseErr { BadFormat } )
+                                                    ^ ( __jp_no_string p token_start )
                                                 } } } } } } } } }
             } {
                 // The other half of the §7 check: a string that DOES
                 // carry an escape falls through to this loop, so the
                 // fast path's scan never sees it.
                 ? < c 32 {
-                    ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } )
+                    ^ ( __jp_no_string p . p pos )
                 } {}
                 ( string_push_char out c )
                 = . p pos + . p pos 1
             }
         }
     }
-    ( vec_push [Json] . p stack @ Json { JStr out } )
-    ^ T
+    ^ @ ?String { T out }
 }
 
 // ── Top-level dispatch (forward declaration via mutual recursion) ────
 
-// One value at pos (after any whitespace), pushed onto the stack.
-@ __jp_value inout JsonParser p → b {
-    ( __jp_skip_ws p )
-    : i c ( __jp_peek p )  // -1 at the end
-    ? == c 34 { ^ ( __jp_string p ) } {}
-    ? == c 91 { ^ ( __jp_array p ) } {}
+// One value at pos (after any whitespace). Small on purpose: it is inlined
+// where a container reads its members, so that a level of nesting is one
+// frame, the container's, and a member that nests nothing is one call.
+inline @ __jp_value inout JsonParser p → Json {
+    : i c ( __jp_token p )
     ? == c 123 { ^ ( __jp_object p ) } {}
-    ? | == c 45 & >= c 48 <= c 57 { ^ ( __jp_number p ) } {}
-    ? & == c 110 ( __jp_match_kw p 1819047278 4 ) {
-        ( vec_push [Json] . p stack @ Json { JNull } )
-        ^ T
-    } {}
-    ? & == c 116 ( __jp_match_kw p 1702195828 4 ) {
-        ( vec_push [Json] . p stack @ Json { JBool T } )
-        ^ T
-    } {}
-    ? & == c 102 ( __jp_match_kw p 435728179558 5 ) {
-        ( vec_push [Json] . p stack @ Json { JBool F } )
-        ^ T
-    } {}
-    ? < c 0 { ^ ( __jp_fail p . p pos @ ParseErr { Empty } ) } {}
-    ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } )
+    ? == c 91 { ^ ( __jp_array p ) } {}
+    ^ ( __jp_scalar p c )
 }
 
-// An array or object closes: the members it pushed since `base` move
-// into a Vec of exactly their count (one allocation, core/vec.nu), and the
-// container takes their place on the stack.
-@ __jp_array inout JsonParser p → b {
+// A value that nests nothing and starts with byte `c`.
+@ __jp_scalar inout JsonParser p i c → Json {
+    ? == c 34 {
+        ?? ( __jp_string p ) {
+            T text → { ^ @ Json { JStr text } }
+            F _ → { ^ @ Json { JNull } }
+        }
+    } {}
+    ? | == c 45 & >= c 48 <= c 57 { ^ ( __jp_number p ) } {}
+    ? & == c 110 ( __jp_match_kw p 1819047278 4 ) { ^ @ Json { JNull } } {}
+    ? & == c 116 ( __jp_match_kw p 1702195828 4 ) { ^ @ Json { JBool T } } {}
+    ? & == c 102 ( __jp_match_kw p 435728179558 5 ) { ^ @ Json { JBool F } } {}
+    ^ ( __jp_fail p . p pos ? < c 0 @ ParseErr { Empty } @ ParseErr { BadFormat } )
+}
+
+@ __jp_array inout JsonParser p → Json {
     ? >= . p depth JSON_MAX_DEPTH { ^ ( __jp_fail p . p pos @ ParseErr { Overflow } ) } {}
     = . p depth + . p depth 1
     = . p pos + . p pos 1  // consume '['
     : i base ( vec_len [Json] . p stack )
-    ( __jp_skip_ws p )
-    : i first ( __jp_peek p )
+    : i first ( __jp_token p )
     ? < first 0 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}
     ? != first 93 {
         : ~ b more T
         ~ more {
-            ? ! ( __jp_value p ) { ^ F } {}
-            ( __jp_skip_ws p )
-            : i nc ( __jp_peek p )
+            ( vec_push [Json] . p stack ( __jp_value p ) )
+            ? >= . p epos 0 { ^ @ Json { JNull } } {}
+            : i nc ( __jp_token p )
             ? == nc 44 { = . p pos + . p pos 1 } {
                 ? != nc 93 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}
                 = more F
@@ -735,32 +728,33 @@ $ `stdlib/std/utf8.nu`
     } {}
     = . p pos + . p pos 1  // consume ']'
     = . p depth - . p depth 1
-    ( vec_push [Json] . p stack @ Json { JArr ( vec_split_off_packed [Json] . p stack base ) } )
-    ^ T
+    ^ @ Json { JArr ( vec_split_off_packed [Json] . p stack base ) }
 }
 
-// The members alternate on the stack, key (a JStr) then value — JObj's
-// own layout, so closing the object is the array's move.
-@ __jp_object inout JsonParser p → b {
+// A member goes onto `members` when its value has been read: whatever the
+// value held on `members` itself has left it by then.
+@ __jp_object inout JsonParser p → Json {
     ? >= . p depth JSON_MAX_DEPTH { ^ ( __jp_fail p . p pos @ ParseErr { Overflow } ) } {}
     = . p depth + . p depth 1
     = . p pos + . p pos 1  // consume '{'
-    : i base ( vec_len [Json] . p stack )
-    ( __jp_skip_ws p )
-    : i first ( __jp_peek p )
+    : i base ( vec_len [( DictEntry Json )] . p members )
+    : i first ( __jp_token p )
     ? < first 0 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}
     ? != first 125 {
         : ~ b more T
         ~ more {
-            ( __jp_skip_ws p )
-            // The key: anything but a string fails there, BadFormat at pos.
-            ? ! ( __jp_string p ) { ^ F } {}
-            ( __jp_skip_ws p )
-            ? != ( __jp_peek p ) 58 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}  // ':'
-            = . p pos + . p pos 1
-            ? ! ( __jp_value p ) { ^ F } {}
-            ( __jp_skip_ws p )
-            : i nc ( __jp_peek p )
+            ? != ( __jp_token p ) 34 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}
+            ?? ( __jp_string p ) {
+                T key → {
+                    ? != ( __jp_token p ) 58 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}  // ':'
+                    = . p pos + . p pos 1
+                    : Json val ( __jp_value p )
+                    ? >= . p epos 0 { ^ @ Json { JNull } } {}
+                    ( vec_push [( DictEntry Json )] . p members ( dict_entry [Json] key val ) )
+                }
+                F _ → { ^ @ Json { JNull } }
+            }
+            : i nc ( __jp_token p )
             ? == nc 44 { = . p pos + . p pos 1 } {
                 ? != nc 125 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}
                 = more F
@@ -769,8 +763,7 @@ $ `stdlib/std/utf8.nu`
     } {}
     = . p pos + . p pos 1  // consume '}'
     = . p depth - . p depth 1
-    ( vec_push [Json] . p stack @ Json { JObj ( vec_split_off_packed [Json] . p stack base ) } )
-    ^ T
+    ^ ( json_obj ( dict_from_entries [Json] ( vec_split_off_packed [( DictEntry Json )] . p members base ) ) )
 }
 
 // Byte-buffer entry: parse exactly the buffer's bytes (a network
@@ -821,24 +814,19 @@ $ `stdlib/std/utf8.nu`
         0
         0
         ( vec_with_cap_packed [Json] 16 )
+        ( vec_with_cap_packed [( DictEntry Json )] 8 )
         @ ParseErr { BadFormat }
-        0
+        -1
     }
     ^ ( __jp_parse_root jp )
 }
 
 @ __jp_parse_root inout JsonParser p → !Json JsonError {
-    : ~ b ok ( __jp_value p )
-    ? ok {
-        ( __jp_skip_ws p )
-        ? < . p pos ( slice_len [u] . p src ) { = ok ( __jp_fail p . p pos @ ParseErr { TrailingGarbage } ) } {}
-    } {}
-    ? ok {
-        // The one value left on the stack is the document.
-        ?? ( vec_pop [Json] . p stack ) {
-            T j → { ^ @ !Json JsonError { T j } }
-            F _ → {}
-        }
+    : Json doc ( __jp_value p )
+    ? < . p epos 0 {
+        ? < ( __jp_token p ) 0 { ^ @ !Json JsonError { T doc } } {}
+        = . p ekind @ ParseErr { TrailingGarbage }
+        = . p epos . p pos
     } {}
     ^ @ !Json JsonError { F ( __jp_err_at p . p epos . p ekind ) }
 }
@@ -1025,24 +1013,15 @@ $ `stdlib/std/utf8.nu`
         }
         JObj v → {
             ( vec_push [u] out # u 123 )
-            : i n ( vec_len [Json] v )
+            : i n ( dict_len [Json] v )
             : ~ i k 0
             ~ < k n {
                 ? > k 0 { ( vec_push [u] out # u 44 ) } {}
-                : ?Json ek ( vec_get [Json] v k )
-                ?? ek {
-                    T jk → ( __json_emit out jk )
-                    F → {}
-                }
-                ? < + k 1 n {
-                    ( vec_push [u] out # u 58 )
-                    : ?Json ev ( vec_get [Json] v + k 1 )
-                    ?? ev {
-                        T jv → ( __json_emit out jv )
-                        F → {}
-                    }
-                } {}
-                = k + k 2
+                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+                ( __json_escape out ( string_bytes . e key ) )
+                ( vec_push [u] out # u 58 )
+                ( __json_emit out . e val )
+                = k + k 1
             }
             ( vec_push [u] out # u 125 )
         }
@@ -1101,7 +1080,7 @@ $ `stdlib/std/utf8.nu`
             }
         }
         JObj v → {
-            : i n ( vec_len [Json] v )
+            : i n ( dict_len [Json] v )
             ? == n 0 {
                 ( bytes_extend_str out `{}` )
             } {
@@ -1109,23 +1088,13 @@ $ `stdlib/std/utf8.nu`
                 : ~ i k 0
                 ~ < k n {
                     ( __json_indent out + depth 1 )
-                    : ?Json ek ( vec_get [Json] v k )
-                    ?? ek {
-                        T jk → ( __json_emit_pretty out jk + depth 1 )
-                        F → {}
-                    }
-                    ? < + k 1 n {
-                        ( bytes_extend_str out `: ` )
-                        : ?Json ev ( vec_get [Json] v + k 1 )
-                        ?? ev {
-                            T jv → ( __json_emit_pretty out jv + depth 1 )
-                            F → {}
-                        }
-                    } {}
-                    // A comma between entries (every other index).
-                    ? < + k 2 n { ( vec_push [u] out # u 44 ) } {}
+                    : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+                    ( __json_escape out ( string_bytes . e key ) )
+                    ( bytes_extend_str out `: ` )
+                    ( __json_emit_pretty out . e val + depth 1 )
+                    ? < + k 1 n { ( vec_push [u] out # u 44 ) } {}
                     ( vec_push [u] out # u 10 )
-                    = k + k 2
+                    = k + k 1
                 }
                 ( __json_indent out depth )
                 ( vec_push [u] out # u 125 )
@@ -1331,32 +1300,7 @@ $ `stdlib/std/utf8.nu`
 
 @ json_obj_get Json j s key → ?Json {
     ^ ?? j {
-        JObj v → {
-            : i n ( vec_len [Json] v )
-            : ~ i k 0
-            : ~ ? Json found @ ?Json { F @ Json { JNull } }
-            : ~ b stop F
-            ~ & ! stop < k n {
-                : ?Json ek ( vec_get [Json] v k )
-                ?? ek {
-                    T jk → {
-                        ?? jk {
-                            JStr ks → {
-                                ? != 0 ( nurl_str_eq ( string_data ks ) key ) {
-                                    : ?Json ev ( vec_get [Json] v + k 1 )
-                                    = found ev
-                                    = stop T
-                                } {}
-                            }
-                            _ → {}
-                        }
-                    }
-                    F → {}
-                }
-                = k + k 2
-            }
-            ^ found
-        }
+        JObj v → ( dict_get [Json] v key )
         _ → @ ?Json { F @ Json { JNull } }
     }
 }
@@ -1433,28 +1377,12 @@ $ `stdlib/std/utf8.nu`
 @ json_obj_each Json j ( @ v s Json ) f → v {
     ?? j {
         JObj v → {
-            : i n ( vec_len [Json] v )
+            : i n ( dict_len [Json] v )
             : ~ i k 0
             ~ < k n {
-                : ?Json ek ( vec_get [Json] v k )
-                ?? ek {
-                    T jk → {
-                        ?? jk {
-                            JStr ks → {
-                                ? < + k 1 n {
-                                    : ?Json ev ( vec_get [Json] v + k 1 )
-                                    ?? ev {
-                                        T jv → ( f ( string_data ks ) jv )
-                                        F → {}
-                                    }
-                                } {}
-                            }
-                            _ → {}
-                        }
-                    }
-                    F → {}
-                }
-                = k + k 2
+                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+                ( f ( string_data . e key ) . e val )
+                = k + k 1
             }
         }
         _ → {}
@@ -1463,7 +1391,7 @@ $ `stdlib/std/utf8.nu`
 
 // ── Mutation helpers (build-style) ──────────────────────────────────
 //
-// JArr and JObj wrap a Vec[Json] heap handle. Both `json_arr_push` and
+// JArr and JObj wrap a handle, a Vec and a Dict. Both `json_arr_push` and
 // `json_obj_set` mutate that backing buffer in-place — there is no
 // rebind / no Json* needed; the user passes `j` by value, the handle
 // inside reaches the same heap, and changes are visible at the call
@@ -1486,39 +1414,7 @@ $ `stdlib/std/utf8.nu`
 // raw pointer is borrowed only.
 @ json_obj_set Json j s key Json val → b {
     ^ ?? j {
-        JObj v → {
-            : i n ( vec_len [Json] v )
-            // Find the key's slot first, then hand `val` over at exactly
-            // one place: the walk proves one owner per path, and a store
-            // inside the search loop it could not tell from a second one.
-            : ~ i found -1
-            : ~ i k 0
-            ~ & < found 0 < k n {
-                : ?Json ek ( vec_get [Json] v k )
-                ?? ek {
-                    T jk → {
-                        ?? jk {
-                            JStr ks → { ? != 0 ( nurl_str_eq ( string_data ks ) key ) { = found k } {} }
-                            _ → {}
-                        }
-                    }
-                    F → {}
-                }
-                = k + k 2
-            }
-            ? >= found 0 {
-                // Key match: the new value replaces the old at slot k+1
-                // (vec_set drops the old one); an odd-sized, malformed
-                // object gets it appended, restoring the alternating shape.
-                : i k_v + found 1
-                ? < k_v n { ( vec_set [Json] v k_v val ) } { ( vec_push [Json] v val ) }
-            } {
-                // No match → append fresh pair.
-                ( vec_push [Json] v @ Json { JStr ( string_from key ) } )
-                ( vec_push [Json] v val )
-            }
-            ^ T
-        }
+        JObj v → { ( dict_set [Json] v key val ) ^ T }
         _ → F
     }
 }
@@ -1527,29 +1423,12 @@ $ `stdlib/std/utf8.nu`
     : ( Vec String ) out ( vec_new [String] )
     ?? j {
         JObj v → {
-            : i n ( vec_len [Json] v )
+            : i n ( dict_len [Json] v )
             : ~ i k 0
             ~ < k n {
-                : ?Json ek ( vec_get [Json] v k )
-                ?? ek {
-                    T jk → {
-                        ?? jk {
-                            JStr ks → {
-                                : i klen ( string_len ks )
-                                : String copy ( _string_with_room klen )
-                                : ~ i ci 0
-                                ~ < ci klen {
-                                    ( string_push_char copy ( string_get ks ci ) )
-                                    = ci + ci 1
-                                }
-                                ( vec_push [String] out copy )
-                            }
-                            _ → {}
-                        }
-                    }
-                    F → {}
-                }
-                = k + k 2
+                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+                ( vec_push [String] out ( string_clone . e key ) )
+                = k + k 1
             }
         }
         _ → {}
@@ -1612,42 +1491,7 @@ $ `stdlib/std/utf8.nu`
     }
 }
 
-@ json_clone Json j → Json {
-    ^ ?? j {
-        JNull → @ Json { JNull }
-        JBool b → @ Json { JBool b }
-        JNum s → @ Json { JNum ( __js_clone_string s ) }
-        JStr s → @ Json { JStr ( __js_clone_string s ) }
-        JArr v → {
-            : i n ( vec_len [Json] v )
-            : ( Vec Json ) dup ( vec_with_cap [Json] n )
-            : ~ i k 0
-            ~ < k n {
-                : ?Json e ( vec_get [Json] v k )
-                ?? e {
-                    T jv → ( vec_push [Json] dup ( json_clone jv ) )
-                    F → {}
-                }
-                = k + k 1
-            }
-            ^ @ Json { JArr dup }
-        }
-        JObj v → {
-            : i n ( vec_len [Json] v )
-            : ( Vec Json ) dup ( vec_with_cap [Json] n )
-            : ~ i k 0
-            ~ < k n {
-                : ?Json e ( vec_get [Json] v k )
-                ?? e {
-                    T jv → ( vec_push [Json] dup ( json_clone jv ) )
-                    F → {}
-                }
-                = k + k 1
-            }
-            ^ @ Json { JObj dup }
-        }
-    }
-}
+@ json_clone Json j → Json { ^ ( mem_dup j ) }
 
 // ── Structural equality ─────────────────────────────────────────────
 //
@@ -1656,9 +1500,7 @@ $ `stdlib/std/utf8.nu`
 // text — `1.0` ≠ `1.00` ≠ `1`, by design (the parser preserves source
 // text). For numeric equality after parse, project both sides via
 // `json_num_as_f` and compare doubles. JObj equality is order-sensitive:
-// `{"a":1,"b":2}` ≠ `{"b":2,"a":1}`. This matches the Vec backing
-// store and avoids the cost of order-independent comparison; build a
-// HashMap if you need set semantics.
+// `{"a":1,"b":2}` ≠ `{"b":2,"a":1}`.
 
 @ __js_str_eq String a String b → b {
     ^ != 0 ( nurl_str_eq ( string_data a ) ( string_data b ) )
@@ -1697,26 +1539,17 @@ $ `stdlib/std/utf8.nu`
         }
         JObj vx → ?? b {
             JObj vy → {
-                : i nx ( vec_len [Json] vx )
-                : i ny ( vec_len [Json] vy )
-                ? != nx ny { ^ F } {}
+                : i n ( dict_len [Json] vx )
+                ? != n ( dict_len [Json] vy ) { ^ F } {}
                 : ~ i k 0
-                : ~ b ok T
-                ~ & ok < k nx {
-                    : ?Json ex ( vec_get [Json] vx k )
-                    : ?Json ey ( vec_get [Json] vy k )
-                    ?? ex {
-                        T jx → {
-                            ?? ey {
-                                T jy → { ? ! ( json_eq jx jy ) { = ok F } {} }
-                                F → { = ok F }
-                            }
-                        }
-                        F → { = ok F }
-                    }
+                ~ < k n {
+                    : ( DictEntry Json ) ex ( dict_entry_at [Json] vx k )
+                    : ( DictEntry Json ) ey ( dict_entry_at [Json] vy k )
+                    ? ! ( __js_str_eq . ex key . ey key ) { ^ F } {}
+                    ? ! ( json_eq . ex val . ey val ) { ^ F } {}
                     = k + k 1
                 }
-                ^ ok
+                ^ T
             }
             _ → F
         }
