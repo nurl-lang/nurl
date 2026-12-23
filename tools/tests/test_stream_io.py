@@ -138,6 +138,18 @@ class StreamIOTest(unittest.TestCase):
                     run = self.run_probe(*args, data=data)
                     self.assertEqual((run.returncode, run.stdout, run.stderr), (0, text, b''))
 
+    def test_example_reads_lines_until_eof(self):
+        binary = self.root / 'find_clone'
+        built = subprocess.run([str(ROOT / 'nurl.sh'), '-O1', str(ROOT / 'examples/find_clone.nu'),
+                                str(binary)], cwd=ROOT, capture_output=True, env=self.env, timeout=60)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        for data, want in [(b'', (1, b'')), (b'a\n\nba\nc\n', (0, b'<stdin>:1:a\n<stdin>:3:ba\n')),
+                           (b'b\na', (0, b'<stdin>:2:a\n'))]:
+            with self.subTest(data=data):
+                run = subprocess.run([str(binary), 'a'], input=data, capture_output=True,
+                                     env=self.env, timeout=10)
+                self.assertEqual((run.returncode, run.stdout, run.stderr), (*want, b''))
+
     def test_short_reads_continue_until_zero(self):
         run = self.run_probe('short')
         self.assertEqual((run.returncode, run.stdout, run.stderr),
