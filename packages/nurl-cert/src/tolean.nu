@@ -72,6 +72,7 @@ $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/panic.nu`
 $ `util.nu`
 $ `coreir.nu`
+$ `marks.nu`
 
 // ── Text ─────────────────────────────────────────────────────────────
 
@@ -11460,8 +11461,6 @@ $ `coreir.nu`
             = oh ( __holds_of ( vec_at [( Vec i )] . m cu_pair ci ) cms 1 )
         } {}
     }
-    : ~ String sig ( __f4 `params := [%], resTy := %, resOwn := %, lends := [%]` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) )
-    ? > ( string_len oh ) 0 { ( string_push_str sig ( string_data ( __f1 `, outHolds := [%]` ( string_data oh ) ) ) ) } {}
     : String cstr ( string_new )
     : i nc ( vec_len [String] callee_names )
     : ~ i ci 0
@@ -11470,7 +11469,8 @@ $ `coreir.nu`
         ( string_push_str cstr ( string_data ( vec_at [String] callee_names ci ) ) )
         = ci + ci 1
     }
-    ( vec_push [TlStub] stubs @ TlStub { p ( string_from ( __name m p ) ) sig cstr has_thru ( string_from why ) } )
+    // (its signature is read off the term once the parameters are marked, `__emit`)
+    ( vec_push [TlStub] stubs @ TlStub { p ( string_from ( __name m p ) ) ( string_new ) cstr has_thru ( string_from why ) } )
     ^ ( __ok ( __f3 `%    outHolds := [%], body := %, nvars := 0 }` ( string_data a ) ( string_data oh ) ( string_data body ) ) )
 }
 
@@ -12462,13 +12462,15 @@ $ `coreir.nu`
     : ~ b failed F
     : ~ b stub_ok all
     : ( Vec i ) assumed ( vec_new [i] )
+    // each function's term, its text
+    : ( Vec String ) texts ( vec_new [String] )
     // (AGORA-1187) each function's `ThruFn` facts (`__thr_scan`): its own
     // change through a borrow, its calls, and the packages it makes
     : ( Vec b ) thr_own ( vec_new [b] )
     : ( Vec ( Vec i ) ) thr_calls ( vec_new [( Vec i )] )
     : ( Vec i ) thr_packs ( vec_new [i] )
     : ~ i tq 0
-    ~ < tq nfn { ( vec_push [b] thr_own F ) ( vec_push [( Vec i )] thr_calls ( vec_new [i] ) ) = tq + tq 1 }
+    ~ < tq nfn { ( vec_push [String] texts ( string_new ) ) ( vec_push [b] thr_own F ) ( vec_push [( Vec i )] thr_calls ( vec_new [i] ) ) = tq + tq 1 }
     // (AGORA-1305: reading library bodies, the first function missed ends
     // it, `__translate`)
     ~ & < p nfn & | all ! failed ! & g_tl_bodies failed {
@@ -12481,16 +12483,7 @@ $ `coreir.nu`
         ( vec_clear [String] cur )
         ( vec_push [String] cur ( string_from ( __name mm p ) ) )
         ?? ( __fn_lean_lib mm t p ) {
-            T l → {
-                ( string_push_str out `def fn` )
-                ( string_push_int out p )
-                ( string_push_str out ` : Fn :=\n  ` )
-                ( string_push_str out ( string_data l ) )
-                ( string_push_char out 10 )
-                : ( Vec i ) tc ( vec_new [i] )
-                ( vec_put [b] thr_own p ( __thr_scan ( string_data l ) tc thr_packs ) )
-                ( vec_set [( Vec i )] thr_calls p tc )
-            }
+            T l → { ( vec_set [String] texts p ( string_clone l ) ) }
             F e → {
                 : b _a ( vec_truncate [String] . t clo_list nclo0 )
                 : b _b ( vec_truncate [String] . t expanding nexp0 )
@@ -12508,15 +12501,8 @@ $ `coreir.nu`
                     ( __clo_meet mm t p )
                     ?? ( __fn_stub mm t p ( string_data e ) stubs ) {
                         T sl → {
-                            ( string_push_str out `def fn` )
-                            ( string_push_int out p )
-                            ( string_push_str out ` : Fn :=\n  ` )
-                            ( string_push_str out ( string_data sl ) )
-                            ( string_push_char out 10 )
+                            ( vec_set [String] texts p ( string_clone sl ) )
                             ( vec_push [i] assumed p )
-                            : ( Vec i ) tc ( vec_new [i] )
-                            ( vec_put [b] thr_own p ( __thr_scan ( string_data sl ) tc thr_packs ) )
-                            ( vec_set [( Vec i )] thr_calls p tc )
                         }
                         F _se → {
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
@@ -12555,6 +12541,31 @@ $ `coreir.nu`
         ^ @ !String String { F first }
     } {}
     = g_tl_cloval F
+    // (AGORA-1316) the lent parameters they change in place through what a
+    // caller holds no owner of (marks.nu); the values mode runs the term,
+    // and its value layer reads the modes as the translation gave them
+    ? ! g_tl_vals { ( cert_mark_params texts ) } {}
+    // (each stub's record says what its term does)
+    = tq 0
+    ~ < tq ( vec_len [TlStub] stubs ) {
+        : TlStub sb ( vec_at [TlStub] stubs tq )
+        : String tx ( vec_at [String] texts . sb idx )
+        ( vec_set [TlStub] stubs tq @ TlStub { . sb idx ( string_clone . sb name ) ( cert_stub_sig ( string_bytes tx ) ) ( string_clone . sb callees ) ( string_contains tx `(.edit true ` ) ( string_clone . sb why ) } )
+        = tq + tq 1
+    }
+    = tq 0
+    ~ < tq nfn {
+        : s tx ( string_data ( vec_at [String] texts tq ) )
+        ( string_push_str out `def fn` )
+        ( string_push_int out tq )
+        ( string_push_str out ` : Fn :=\n  ` )
+        ( string_push_str out tx )
+        ( string_push_char out 10 )
+        : ( Vec i ) tc ( vec_new [i] )
+        ( vec_put [b] thr_own tq ( __thr_scan tx tc thr_packs ) )
+        ( vec_set [( Vec i )] thr_calls tq tc )
+        = tq + tq 1
+    }
     // (AGORA-1187) A2's `ThruFn` over the functions, the interfaces and
     // the spawn wrappers after them: a function or a wrapper changes
     // elements through a borrow itself or calls one that may (`Stmt.calls`:

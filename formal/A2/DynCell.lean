@@ -365,7 +365,7 @@ theorem K4_noRootb : NoRootb K4 :=
 
 theorem callRes_eq : callRes K4 pick [1, 2, 3] = Ex := by
   simp [callRes, pick, argDeps, argE, K4, A2.setE, upd, derive, Mode.isRoot, Ecl, Enew, intE, rootKind,
-    heldOfArgs, argMem, coarseMem, Dep.coarse, Kind.coarse, compAll, comp, memDeps, argNames, nameDeps, Entry.vdeps, Mode.ownSlot, opt, str,
+    heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, Dep.coarse, Kind.coarse, compAll, comp, memDeps, argNames, nameDeps, Entry.vdeps, Mode.ownSlot, opt, str,
     ownHeld, resMode, Ex]
 
 theorem callPost_eq : callPost K4 pick [1, 2, 3] = K4 := by

@@ -153,8 +153,8 @@ theorem D_end (hu : ElemOK u) {Γ0 : Ctx} (h : NoRootb Γ0) :
     (∀ v E, D u Γ0 v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, D u Γ0 (heldFn u).params.length = some Er ∧ Er.live = true ∧ Er.ty = (heldFn u).resTy ∧
       Er.mode = resMode (heldFn u) ∧
-      (∀ d ∈ Er.path, isRegionIdx (heldFn u) d.root ∨ (d.root, d.kind) ∈ (heldFn u).lends) ∧
-      (∀ d ∈ Er.held, isRegionIdx (heldFn u) d.root ∨ (d.root, d.kind) ∈ (heldFn u).rholds) ∧
+      (∀ d ∈ Er.path, isResRegion (heldFn u) d.root ∨ (d.root, d.kind) ∈ (heldFn u).lends) ∧
+      (∀ d ∈ Er.held, isResRegion (heldFn u) d.root ∨ (d.root, d.kind) ∈ (heldFn u).rholds) ∧
       ((heldFn u).resOwn = true → (heldFn u).resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < (heldFn u).params.length) b, (heldFn u).params[i].1 = .inout b →
       ∃ Ei, D u Γ0 i = some Ei ∧ Ei.live = true ∧
@@ -235,7 +235,7 @@ def K4 : Ctx := setE K2 2 (ghostE .int 0)
 def Eb : Entry := Ea .int
 
 theorem callRes_eq : callRes K4 (heldFn .int) [0] = Eb := by
-  simp [callRes, heldFn, argE, K4, K2, K1, setE, upd, heldOfArgs, argMem, coarseMem, compAll, comp, memDeps,
+  simp [callRes, heldFn, argE, K4, K2, K1, setE, upd, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps,
     argNames, nameDeps, Entry.vdeps, Mode.ownSlot, ownHeld, resMode, Eb, Ea]
 
 theorem K4_noRootb : NoRootb K4 :=

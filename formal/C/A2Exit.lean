@@ -818,7 +818,7 @@ def callcPreXT (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List
               (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
               (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
             if recvApartB zs Ec && noReplB T.get zs then
-              match C T F σ (c :: zs) with
+              match C false T F σ (c :: zs) with
               | some (E, T1) => some (.inr (settleT (x :: c :: zs) (T1.set x (some (recvRes c Ec E)))))
               | none => none
             else none
@@ -961,7 +961,7 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
     else none
   | T, F, .letcall x f args s =>
     if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s ∧ noReplB T.get args then
-      match C T F f args with
+      match C true T F f args with
       | some (E, T1) =>
         match checkXTc chk P RT C D (settleT (x :: args) (T1.set x (some E))) F s with
         | some rs =>
@@ -1429,7 +1429,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
             split at h
             · rename_i TΔ' hstep
               simp only [Option.some.injEq] at h; subst h
-              obtain ⟨hct, hs1⟩ := hC T F f args E T1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
+              obtain ⟨Γ0, hpre, _, hct, hs1⟩ := hC true T F f args E T1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
               have hself : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
               have hs2 : Supported2 (T1.set x (some E)).get D := by
                 rw [hself]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
@@ -1446,7 +1446,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
               obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
               unfold XSoundT; simp only [hΔ]
               refine ⟨supported2_exitScope s0 x, heE',
-                fun ξ hξ => .letcall hsrc hx hF hct (settle (t0 _ (hokE' ξ hξ))) hend
+                fun ξ hξ => stmtT_letcallPre hpre hsrc hx hF hct (settle (t0 _ (hokE' ξ hξ))) hend
                   (dtorHeadB_sound hdk) (noReplB_sound hnrB), fun n Te' ht => ?_⟩
               obtain ⟨⟨Te, hrt0⟩, hfx, rfl⟩ := tailUnderT_some ht
               obtain ⟨_, wT, eT, mT, hre⟩ := tl0 n Te hrt0
@@ -1455,7 +1455,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
               refine ⟨s', w', hΔ, m', fun Δ' hp ξ hξ => ?_⟩
               obtain ⟨hp', hend', hex⟩ := hk Δ' hp
               replace hp' : PanicPrem Te.get (tailCtx rs.Δ.get Δ' x) := by rw [eT]; exact hp'
-              have t2 := StmtT.letcall (ξ := ξ) hsrc hx hF hct
+              have t2 := stmtT_letcallPre (ξ := ξ) hpre hsrc hx hF hct
                 (settle (hre _ hp' _ (hokE' ξ hξ))) hend' (dtorHeadB_sound hdk) (noReplB_sound hnrB)
               rwa [hex] at t2
             · cases h
@@ -1507,7 +1507,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
                         split at h
                         · rename_i TΔ' hstep
                           simp only [Option.some.injEq] at h; subst h
-                          obtain ⟨hct, hs1⟩ := hC T F σ (c :: zs) E T1 hs
+                          obtain ⟨hct, hs1⟩ := hC.plain hs
                             (fun a ha => hD a (by simp [Stmt.vars] at ha ⊢; rcases ha with ha | ha <;> simp [ha])) hcall
                           have hself : (T1.set x (some (recvRes c Ec E))).get = setE T1.get x (recvRes c Ec E) :=
                             set_get_eq_upd

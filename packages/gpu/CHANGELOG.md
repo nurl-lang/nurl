@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.19.6] — 2026-12-23
+
+Requires NURL 0.106.0 (a CUDA stub for `cuMemHostGetDevicePointer`).
+
+### Added
+
+- **Graphs the host does not wait for** (AGORA-1523). `gpu_graph_start g x`
+  launches a captured graph and returns; it runs behind the graphs started
+  before it. Whatever else is done on the device — an upload, a download, a
+  copy, a launch, a capture, a free, `gpu_sync` — waits for them first by
+  itself, so a program that starts instead of launching reads the same results.
+  `gpu_graph_wait` waits and nothing else. `gpu_graph_launch` is the two in one,
+  as before.
+- **Marks**: `gpu_mark g` is a point behind the work submitted so far, started
+  graphs included; `gpu_mark_wait` waits for it while the device goes on with
+  what came after. `gpu_xfer_after g mark ups dns` is a `gpu_xfer` that begins at
+  the mark instead of behind everything submitted: copies beside kernels that
+  are already under way.
+- `gpu_pinned_addr g h`: where kernels find page-locked memory. They read it
+  at the rate of a copy (12.2 GB/s on a PCIe 3.0 x16 link). `gpu_pinned_i64` and
+  `gpu_pinned_put_i64` read and write a word of it from the host, checked.
+
 ## [0.19.5] — 2026-12-22
 
 Requires NURL 0.106.0 (`PFILE_READ_DIRECT`).

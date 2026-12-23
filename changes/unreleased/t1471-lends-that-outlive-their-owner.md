@@ -72,19 +72,6 @@
   be copied handed back what `w` released on the way out; it is refused, as the
   same with `?H` was.
 
-- **A field that cannot be copied leaves its struct only where it can be left
-  empty** (AGORA-1499). With `D` a type with a `% Drop`, a field `?D`, `!i D` or
-  `!D String` goes to a `sink` as a `String` field does: by its path, `( eat . w
-  r )`, through a name, `: ?D o . w r  ( eat o )`, out of a struct in a struct, an
-  option's payload or a call's result. An option was refused there. A side that is
-  a struct of options, results or Vecs can be left empty too (`!Conf X` with `:
-  Conf { ?D d }`); it was left all zeros, and `X`'s destructor ran on them. What
-  the struct cannot be left without is refused: a result neither side of which
-  can be empty (`!D X`); and a field read through a join or a value block, `( eat ? c .
-  w r . u r )`, out of what a call lent, `( eat . ( same w ) r )`, or out of the
-  payload of an enum. Each of these released the value twice. Hand over the whole
-  struct, or match the field in place.
-
 - **An error in one function says nothing of another's** (AGORA-1471). After a
   declaration with an operand missing, an error further down could name that
   operator, or say that a binding of a different function had swallowed its

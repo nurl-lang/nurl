@@ -51,6 +51,18 @@ $ `src/gemm8.nu`
 
 @ __check2 GpuKit kit Gguf gg i ti b warp i batch b x8 → v { ( __check3 kit gg ti warp batch x8 F ) }
 
+// Tensor t's bytes into bq the way model.nu uploads a weight: as its GGUF
+// blocks, or in the split row layout its type is held in (lk_repacked).
+@ __up GpuKit kit Gguf gg GgufTensor t GkBuf bq → b {
+    : i nb . t nbytes
+    ? ( lk_repacked . t gtype ) {} { ^ ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) }
+    : GkBuf stg ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
+    : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
+    : b us ( gk_hbuf_upload_bytes kit ( gk_hbuf_of stg 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+    : b rr ( lk_repack kit . t gtype ( gk_bbuf_of stg 0 nb ) ( gk_bbuf_of bq 0 nb ) / . t d0 32 / nb ( gguf_type_size . t gtype ) rp )
+    ^ & & us rr ( lk_run rp )
+}
+
 // x8: the integer batched matvec (lk_matvec_x8: x as int8 in groups of 32),
 // or — where it does not apply — no check at all. split: lk_matvec_sk with
 // a scratch for the K splits (a prefill GEMM of few tiles takes them).
@@ -72,7 +84,7 @@ $ `src/gemm8.nu`
     }
     // the weight up as its GGUF bytes, the way model.nu uploads one
     : GkBuf bq ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
-    : b up ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+    : b up ( __up kit gg t bq )
     // (bf16: its halves too, read as bfloat16 — as model.nu's __lm_w_of)
     : LkW w @ LkW { . t gtype ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ? == . t gtype 30 ( gk_hbuf_of bq 0 / nb 2 T ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
     : GkBuf xb ( gk_dbuf_new kit * batch cols GK_F32 )
@@ -136,7 +148,7 @@ $ `src/gemm8.nu`
     : i gt . t gtype
     // (as lk_matvec picks it: lk_gemm_min+ positions — NURLLAMA_GEMM_MIN,
     // 9 by default — 128+ rows)
-    : b gemm & & & & warp >= g_lk_tc 1 >= batch ( lk_gemm_min ) >= rows 128 | | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
+    : b gemm & & & & warp >= g_lk_tc 1 >= batch ( lk_gemm_min ) >= rows 128 | | | | | | | == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30 == gt 39
     // so does the skinny one at 5..8 positions (not Q3_K), where the device
     // has tensor cores
     : b skinny & & & & & warp ( gk_tensor_cores kit ) >= g_lk_tc 1 > batch 4 <= batch 8 | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
@@ -197,7 +209,7 @@ $ `src/gemm8.nu`
     ( slice_put_u32_le ev 0 1 )
     ( slice_put_u32_le ev 16 1 )
     : GkBuf bq ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
-    : b upw ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+    : b upw ( __up kit gg t bq )
     : LkW w @ LkW { gt ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
     : GkBuf xb ( gk_dbuf_new kit * nx xs GK_F32 )
     : GkBuf yb ( gk_dbuf_new kit * nasn ff GK_F32 )
@@ -302,13 +314,7 @@ $ `src/gemm8.nu`
     }
     : GkBuf bq ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
     : ~ b up F
-    ? == gt 8 {
-        : GkBuf stg ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
-        : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
-        : b us ( gk_hbuf_upload_bytes kit ( gk_hbuf_of stg 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
-        : b rr ( lk_q8_repack kit ( gk_bbuf_of stg 0 nb ) ( gk_bbuf_of bq 0 nb ) / cols 32 / nb 34 rp )
-        = up & & us rr ( lk_run rp )
-    } { = up ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) }
+    = up ( __up kit gg t bq )
     : LkW w @ LkW { gt ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
     : GkBuf xb ( gk_dbuf_new kit * batch cols GK_F32 )
     : GkBuf yb ( gk_dbuf_new kit * batch rows GK_F32 )
@@ -404,13 +410,7 @@ $ `src/gemm8.nu`
     // the grouped GEMM's decoding reads — as __check_g8 does; a split row
     // is as long as a block row, so the experts' views are where they were)
     : ~ b upw F
-    ? == gt 8 {
-        : GkBuf stg ( gk_dbuf_new kit / + nb 3 4 GK_F32 )
-        : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
-        : b us ( gk_hbuf_upload_bytes kit ( gk_hbuf_of stg 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
-        : b rr ( lk_q8_repack kit ( gk_bbuf_of stg 0 nb ) ( gk_bbuf_of bq 0 nb ) / cols 32 / nb 34 rp )
-        = upw & & us rr ( lk_run rp )
-    } { = upw ( gk_hbuf_upload_bytes kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) }
+    = upw ( __up kit gg t bq )
     : LkW w @ LkW { gt ( gk_bbuf_of bq 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
     : GkBuf xb ( gk_dbuf_new kit * nx cols GK_F32 )
     : GkBuf yb ( gk_dbuf_new kit * nasn ff GK_F32 )

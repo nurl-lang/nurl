@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.8] — 2026-12-23
+
+Requires NURL 0.106.0 and gpu 0.19.6.
+
+### Added
+
+- `gk_pinned_buf kit h off n dtype` (AGORA-1523): page-locked memory as a
+  buffer that checked kernels read and write over the bus. What the host puts
+  there needs no upload, and an answer needs no download: `gk_mark kit` and
+  `gpu_mark_wait` say when the kernel that wrote it is over.
+- `gk_xfer_after kit mark ups dns`: `gk_xfer` that begins at a mark, beside the
+  kernels launched since.
+
 ## [0.13.7] — 2026-12-22
 
 ### Added

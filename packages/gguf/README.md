@@ -101,7 +101,7 @@ file).
 **Formats.** GGUF versions 2 and 3. Metadata: all 13 value types,
 arrays included. Tensors: every ggml type id is named and sized;
 dequantisation covers F32, F64, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0,
-the K-quants Q2_K, Q3_K, Q4_K, Q5_K and Q6_K, and IQ4_NL and IQ4_XS. A
+the K-quants Q2_K, Q3_K, Q4_K, Q5_K and Q6_K, IQ4_NL and IQ4_XS, and MXFP4. A
 tensor of another type is listed and verified, and dequantising it is an
 error naming the type.
 

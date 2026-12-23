@@ -3614,6 +3614,40 @@ if tvr_rc "$TP/tv_ret_owned_bit_published_zero.llir" 0 "validated 3, unsupported
     && tvr_rc "$TP/tv_ret_owned_bit_cast_callee_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
     ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, a second return or a last call (a carriage return in it, a cast callee) that publishes 1, does (AGORA-1251)"
 else bad "tv: the run-time ownership bit a callee publishes (AGORA-1251)"; fi
+# (AGORA-1461) a Set grown under a recover: which runtime functions may stop
+# is nurlc's to answer, and the built-in table's where nurlc does not start,
+# which says so. (Before, every one might, and right code was a mismatch.)
+SG="$TMP/setgrow"; mkdir -p "$SG"
+cat > "$SG/p.nu" <<'EOF9'
+$ `stdlib/std/set.nu`
+$ `stdlib/std/panic.nu`
+@ main → i {
+    : ( Set i ) s ( set_new [i] )
+    ( recover \ → v { ( set_add [i] s 4 \ i x → i { ^ x } \ i a i b → b { ^ == a b } ) } )
+    ^ - ( set_len [i] s ) 1
+}
+EOF9
+"$NURLC" -g "$SG/p.nu" > "$SG/p.ll" 2> /dev/null && "$NURLC" --emit-core "$SG/p.nu" > "$SG/p.core" 2> /dev/null
+"$C" tv "$SG/p.ll" --core "$SG/p.core" --journal --verbose --nurlc "$NURLC" > "$SG/with.out" 2>&1; wrc=$?
+"$C" tv "$SG/p.ll" --core "$SG/p.core" --journal --verbose --nurlc "$SG/no-such-nurlc" > "$SG/without.out" 2>&1; nrc=$?
+if [ "$wrc" = 0 ] && [ "$nrc" = 0 ] && grep -q "mismatch 0" "$SG/with.out" && grep -q "mismatch 0" "$SG/without.out" \
+    && grep -q "using the built-in table" "$SG/without.out" && ! grep -q "using the built-in table" "$SG/with.out"; then
+    ok "tv: a Set grown under a recover validates, with nurlc and with none to ask (AGORA-1461)"
+else bad "tv: a Set grown under a recover (with nurlc $wrc, without $nrc)"; grep -h mismatch "$SG"/*.out | head -4 | sed 's/^/        /'; fi
+# … and the table says what nurlc says, of every runtime function's name:
+# one it takes for a function that cannot stop, and that can, would leave a
+# journal check out of certify and verify, which use the table.
+grep -rhoE --include='*.nu' --include='*.c' '\bnurl_[A-Za-z0-9_]+' stdlib compiler/nurlc.nu | sort -u > "$SG/names"
+"$NURLC" --may-panic="$(paste -sd, "$SG/names")" 2> /dev/null | sed 's/ T$/ 1/; s/ F$/ 0/; s/ ?$/ -1/' > "$SG/nurlc.ans"
+{ echo '$ `stdlib/core/string.nu`'
+  awk '/^@ __tv_rt_may_panic /{p=1} p{print} p&&/^}/{exit}' packages/nurl-cert/src/tv_core.nu
+  echo '@ main → i {'
+  sed 's/.*/    ( nurl_print `& ` ) ( nurl_println_int ( __tv_rt_may_panic `&` ) )/' "$SG/names"
+  echo '    ^ 0'; echo '}'; } > "$SG/table.nu"
+if "$ROOT/nurl.sh" -O0 "$SG/table.nu" "$SG/table" > "$SG/table.log" 2>&1 && "$SG/table" > "$SG/table.ans" \
+    && [ "$(wc -l < "$SG/table.ans")" -gt 1000 ] && cmp -s "$SG/nurlc.ans" "$SG/table.ans"; then
+    ok "the table of runtime functions that may stop is nurlc's --may-panic, name by name (AGORA-1461)"
+else bad "the table of runtime functions that may stop differs from nurlc's --may-panic"; diff "$SG/nurlc.ans" "$SG/table.ans" | head -6 | sed 's/^/        /'; fi
 # (AGORA-1281) nurlc's closure frame table registered with the panic journal
 # (a recover program): read as each binding registered under its owner slot,
 # forgotten before its release and registered again after, as the table's
@@ -5560,6 +5594,42 @@ else bad "a refused bundle's report claims nothing above open"; sed 's/^/       
 if "$C" report "$FM/fm.cert" > "$R/fm.md" 2> /dev/null && grep -qF -- '- **F.model** (proved' "$R/fm.md"; then
     ok "a bundle with --model reports F.model proved"
 else bad "a bundle with --model reports F.model proved"; fi
+
+echo "== 5z. a lent parameter changed in place (AGORA-1316)"
+MK="$TMP/marks"; mkdir -p "$MK"
+# A payload handed to a function that pushes into it: its parameter is
+# marked, so is the one it hands its own on to, and Cert.elab is about the
+# marked term. `fill`'s own, which only owners are handed to, stays inout.
+"$C" certify tools/ncore/elab/payload_changed_by_a_function_it_is_handed_to.nu "${CA[@]}" --out "$MK/p.cert" > "$MK/cert.out" 2>&1; crc=$?
+"$C" verify "$MK/p.cert" --formal "$ROOT/formal" --rebuild --nurlc "$NURLC" --stdlib "$ROOT" > "$MK/ver.out" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/cert.out" && grep -q "M.leak proved" "$MK/cert.out" \
+    && [ "$(grep -c 'thru := \[0\], thruPart := \[0\]' "$MK/p.cert/Program.lean")" = 2 ] \
+    && grep -q '(.inout .drop), (.sum .int (.vec .int))' "$MK/p.cert/Program.lean" \
+    && grep -q "C.Elab.elabIRMarked ir \[\] false (C.Elab.marksOf P)" "$MK/p.cert/Elab.lean"; then
+    ok "a part handed to a function that changes it: accepted, its parameter marked, Cert.elab proved"
+else bad "a part handed to a function that changes it (certify $crc, verify $vrc)"; tail -5 "$MK/cert.out" "$MK/ver.out" | sed 's/^/        /'; fi
+# A mark of the term's own the words do not bear out (on a parameter only
+# read), the manifest's hash made to agree: it is no term of elabIRMarked,
+# so Lean refuses Cert.elab.
+cp -r "$MK/p.cert" "$MK/bad.cert" \
+    && sed -i 's/thru := \[0\], thruPart := \[0\]/thru := [1], thruPart := [1]/' "$MK/bad.cert/Program.lean" \
+    && python3 - "$MK/bad.cert" <<'EOF9'
+import hashlib, json, sys
+d = sys.argv[1]; m = json.load(open(d + "/manifest.json"))
+m["hashes"]["program_lean"] = hashlib.sha256(open(d + "/Program.lean", "rb").read()).hexdigest()
+open(d + "/manifest.json", "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF9
+"$C" verify "$MK/bad.cert" --formal "$ROOT/formal" > "$MK/bad.out" 2>&1; brc=$?
+if [ "$brc" != 0 ] && grep -q "FAIL  Lean proves Cert.elab.*error: Tactic .decide. " "$MK/bad.out" && ! grep -q "FAIL.*hash" "$MK/bad.out"; then
+    ok "another parameter marked in Program.lean: Lean refuses Cert.elab"
+else bad "another parameter marked in Program.lean (verify $brc)"; grep FAIL "$MK/bad.out" | head -4 | sed 's/^/        /'; fi
+# An assumed function whose inout parameters are left holding something:
+# verify reads its signature as certify wrote it.
+"$C" certify tools/fuzz/holes/inout_struct_of_views_field_kept_in_a_second_holder.nu "${CA[@]}" --out "$MK/oh.cert" > "$MK/oh.out" 2>&1
+if grep -q 'outHolds := \[(' "$MK/oh.cert/Program.lean" \
+    && "$C" verify "$MK/oh.cert" --formal "$ROOT/formal" > "$MK/ohv.out" 2>&1; then
+    ok "an assumed function's outHolds: the refused program's bundle verifies"
+else bad "an assumed function's outHolds: the refused program's bundle verifies"; grep FAIL "$MK/ohv.out" | sed 's/^/        /'; fi
 
 echo "== 6. the architecture map and graph.json (AGORA-1012, level 2)"
 G="$TMP/graph"; mkdir -p "$G"

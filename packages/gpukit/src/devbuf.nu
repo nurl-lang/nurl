@@ -52,10 +52,12 @@ raw : GkBBuf {
 // The owner of one pooled block: its device pointer and the kit whose
 // pool it came from (held, so the kit — and its device — outlive it).
 // A census kit's block is `host` itself — bytes this owner holds, given
-// back to no pool.
-raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host }
+// back to no pool — and a gk_pinned_buf's the page-locked memory `pin`.
+raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host GpuPinned pin }
 
-% Drop GkMemImpl { @ drop GkMemImpl x → v { ? == 0 ( vec_len [u] . x host ) { ( _gk_pool_give . x kit . x dptr ) } {} } }
+% Drop GkMemImpl {
+    @ drop GkMemImpl x → v { ? & == 0 ( vec_len [u] . x host ) ! ( gpu_pinned_ok . x pin ) { ( _gk_pool_give . x kit . x dptr ) } {} }
+}
 
 : GkMem { ( Arc GkMemImpl ) a }
 

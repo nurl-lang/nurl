@@ -97,10 +97,11 @@ theorem s2_inner : (⟨0, .inner⟩ : Dep) ∈ (argE K 2).vdeps := by
     (`CallThruOK`) asks every argument to reach `w` at a view, its handle or
     by name, which `s2`, a view inside `w`'s elements, does not. -/
 theorem call_refused (E : Entry) (Γ' : Ctx) : ¬ CallT P K [] 0 [1, 2] E Γ' := fun h => by
-  rcases CallT.thru h K_noRegion rfl f_thru with hm | hc
+  rcases CallT.thru h K_noRegion rfl f_thru with hm | hc | hn
   · have := callR_vv_s2; rw [hm] at this; cases this
   · have := (hc.2.2.2.2.2.1 0 callR_vv_s2).2.1 2 (by simp) _ s2_inner rfl
     simp [Kind.isName] at this
+  · exact hn rfl
 
 /-- `s2` is live after `( f1 vv )` and ends where `w`'s elements change. -/
 theorem s2_hit : callPost K f1 [1] 2 = some Es2 ∧ Es2.live = true ∧ hits .dropIn false 0 Es2 = true := by
@@ -114,11 +115,12 @@ theorem s2_hit : callPost K f1 [1] 2 = some Es2 ∧ Es2.live = true ∧ hits .dr
     nurlc does, takes `s2` ended first (weakening), as the call's typing
     with `s2` dead shows below. -/
 theorem call_alone_refused (E : Entry) (Γ' : Ctx) : ¬ CallT P K [] 1 [1] E Γ' := fun h => by
-  rcases CallT.thru h K_noRegion rfl f1_thru with hm | hc
+  rcases CallT.thru h K_noRegion rfl f1_thru with hm | hc | hn
   · have := callR_vv; rw [hm] at this; cases this
   · obtain ⟨-, hl, hh⟩ := s2_hit
     have := (hc.2.2.2.2.2.1 0 callR_vv).2.2.2.2.1 2 Es2 (by simp [K]) hl
     rw [hh] at this; cases this
+  · exact hn rfl
 
 /-! ### AGORA-937 stage 3a: the call's entry kill
 
@@ -192,7 +194,7 @@ theorem mutNames_K2 : mutNames K2 [1] = [] := by
     passes a view of a real memory root to a callee that changes it only
     inside its elements. -/
 theorem call_ok : CallT P K2 [] 1 [1] (callRes K2 f1 [1]) (callPost K2 f1 [1]) := by
-  refine ⟨f1, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl, fun _ => Or.inr thru_ok, ThruCallOK.nil rfl⟩
+  refine ⟨f1, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl, fun _ => Or.inr (Or.inl thru_ok), ThruCallOK.nil rfl⟩
   · simp [f1] at hi; subst hi
     refine ⟨Evv, rfl, rfl, rfl, fun h => by simp [f1, PMode.moves] at h, fun h => by simp [f1] at h⟩
   · intro d hd; rw [mutNames_K2] at hd; cases hd

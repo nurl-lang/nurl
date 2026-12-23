@@ -1577,6 +1577,7 @@ $ `shape.nu`
 // Pure-NURL fallback matching `nurlc --may-panic=` (`__mp_query` /
 // `rt_starts_panic` in compiler/nurlc.nu) so `certify` and `verify`
 // require no `nurlc` subprocess even for programs that use `recover`.
+// (nurl-cert_test.sh compares the two over every runtime function's name.)
 // Returns -1 for `?` (thunked / closure-env), 1 for `T`, 0 for `F`.
 @ __tv_rt_may_panic s nm → i {
     // (A drop / clone walk runs the thunk it is handed: a Vec's, and an
@@ -1584,7 +1585,8 @@ $ `shape.nu`
     // __mp_walk_name answers; review of github#2697.)
     ? | | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) != 0 ( nurl_str_eq nm `nurl_slice_drop_dtor` ) { ^ -1 } {}
     ? != 0 ( nurl_str_starts nm `nurl_closure_` ) {
-        ? | | | | | | != 0 ( nurl_str_eq nm `nurl_closure_drop` )
+        ? | | | | | | | != 0 ( nurl_str_eq nm `nurl_closure_drop` )
+        != 0 ( nurl_str_eq nm `nurl_closure_drop_nonnull` )
         != 0 ( nurl_str_eq nm `nurl_closure_slice_drop` )
         != 0 ( nurl_str_eq nm `nurl_closure_clone` )
         != 0 ( nurl_str_eq nm `nurl_closure_adopt` )
@@ -1592,7 +1594,8 @@ $ `shape.nu`
         != 0 ( nurl_str_eq nm `nurl_closure_own` )
         != 0 ( nurl_str_eq nm `nurl_closure_send_check` ) { ^ -1 } {}
     } {}
-    ? | | | != 0 ( nurl_str_eq nm `nurl_panic` ) != 0 ( nurl_str_eq nm `nurl_panic_index` ) != 0 ( nurl_str_eq nm `nurl_panic_index_u` ) != 0 ( nurl_str_eq nm `nurl_sendck_end` ) { ^ 1 } {}
+    // (`nurl_inline_check`: the core IR's name for a check codegen writes inline)
+    ? | | | | != 0 ( nurl_str_eq nm `nurl_inline_check` ) != 0 ( nurl_str_eq nm `nurl_panic` ) != 0 ( nurl_str_eq nm `nurl_panic_index` ) != 0 ( nurl_str_eq nm `nurl_panic_index_u` ) != 0 ( nurl_str_eq nm `nurl_sendck_end` ) { ^ 1 } {}
     ? & != 0 ( nurl_str_starts nm `nurl_cpu_` ) != 0 ( nurl_str_ends nm `_missing` ) { ^ 1 } {}
     ? != 0 ( nurl_str_starts nm `nurl_rwlock_` ) {
         ^ ? | != 0 ( nurl_str_eq nm `nurl_rwlock_rdlock` ) != 0 ( nurl_str_eq nm `nurl_rwlock_wrlock` ) 1 0
@@ -1737,6 +1740,10 @@ $ `shape.nu`
     : ( HashMap String i ) ans ( map_new [String i] )
     : i next ( vec_len [String] ext )
     ? > next 0 {
+        // (AGORA-1461: a compiler that does not start answers nothing. Then
+        // every runtime function was one that may panic, and right code a
+        // mismatch: the table answers, as with none given)
+        : ~ b asked F
         ? > ( string_len nurlc ) 0 {
             ( nc_sort ext )
             : String flag ( string_from `--may-panic=` )
@@ -1749,7 +1756,8 @@ $ `shape.nu`
             : ( Vec String ) args ( vec_new [String] )
             ( vec_push [String] args flag )
             : Run r ( nc_run ( string_data nurlc ) args )
-            ? . r started {
+            ? & . r started == 0 . r code {
+                = asked T
                 : ( Vec String ) ols ( nc_lines ( string_data . r out ) )
                 : i nol ( vec_len [String] ols )
                 : ~ i oi 0
@@ -1765,8 +1773,13 @@ $ `shape.nu`
                     } {}
                     = oi + oi 1
                 }
-            } {}
-        } {
+            } {
+                ( nurl_eprint `nurl-cert: could not ask ` )
+                ( nurl_eprint ( string_data nurlc ) )
+                ( nurl_eprintln ` --may-panic which runtime functions may stop: using the built-in table (--nurlc PATH names the compiler)` )
+            }
+        } {}
+        ? ! asked {
             : ~ i ei 0
             ~ < ei next {
                 : s en ( string_data ( vec_at [String] ext ei ) )
@@ -1774,7 +1787,7 @@ $ `shape.nu`
                 ? >= v 0 { ( ll_map_set ans en v ) } {}
                 = ei + ei 1
             }
-        }
+        } {}
     } {}
     // Seed mp and known
     : ( HashMap String i ) mp ( map_new [String i] )

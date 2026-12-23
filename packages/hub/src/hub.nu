@@ -272,8 +272,10 @@ $ `pull.nu`
     : ~ String expected ( string_new )
     : ~ i fsize 0
     : ~ b lfs F
+    : ~ b listed F
     ?? ( hub_hf_tree r ) {
         T files → {
+            = listed T
             : ~ i k 0
             ~ < k ( vec_len [HubFile] files ) {
                 ?? ( vec_get [HubFile] files k ) {
@@ -291,6 +293,21 @@ $ `pull.nu`
         }
         F → {}
     }
+    // (no listing — no network, or a server that did not answer: the file
+    // is not known to have changed, and a copy at hand is not fetched again)
+    ? listed {} {
+        ?? ( hub_path ref ) {
+            T p → {
+                ? ( file_exists ( string_data p ) ) {
+                    : String note ( string_from `hub: no answer from the repository — the cached file is used: ` )
+                    ( string_push_str note ref )
+                    ( nurl_eprintln ( string_data note ) )
+                    ^ @ !String String { T p }
+                } {}
+            }
+            F → {}
+        }
+    } {}
 
     : HubJob jb ( __hub_job root r ( string_data . r subpath ) ( string_data expected ) fsize )
     : String label ( path_basename ( string_data . r subpath ) )
@@ -393,6 +410,11 @@ $ `pull.nu`
     : String handle ( __hub_handle r )
     ?? ( hub_manifest_read root ( string_data handle ) ) {
         T j → {
+            // (a manifest's file name is its handle with `/` as `_`: two
+            // handles can share one, and only the one it names is cached)
+            : ~ b own F
+            ?? ( json_obj_get j `name` ) { T v → { = own & ( json_is_str v ) != 0 ( nurl_str_eq ( json_str_data v ) ( string_data handle ) ) } F → {} }
+            ? own {} { ^ @ ?String { F } }
             : ~ s kind ``
             ?? ( json_obj_get j `kind` ) { T v → { = kind ( json_str_data v ) } F → {} }
             ? ( nurl_str_eq kind `repo` ) {
