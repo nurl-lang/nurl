@@ -144,6 +144,13 @@ if [ "$BACKENDS" != cpu ]; then
         elif grep -q 'loaded one after another' "$WORK/err"; then bad "2053 positions, $sl slots, $e: a load failed and was repaired"
         else ok "2053 positions, $sl slots, $e: the resident run's logits, $W routings waited for"; fi
     done; done
+    # (… its keys scored for a few positions at a time, as on a device with
+    # little memory left)
+    "$NL" logits "$WORK/q.gguf" "$LETTERS" --ctx 4096 > "$WORK/s0" 2>/dev/null
+    for r in 16 100; do
+        NURLLAMA_SCORE_ROWS=$r "$NL" logits "$WORK/q.gguf" "$LETTERS" --ctx 4096 > "$WORK/s1" 2>/dev/null
+        [ -s "$WORK/s0" ] && cmp -s "$WORK/s0" "$WORK/s1" && ok "keys scored $r positions at a time: the same logits" || bad "keys scored $r positions at a time: other logits"
+    done
     # (… and prompt after prompt through one server, more experts than slots,
     # the later prompts' out of the RAM level the earlier ones filled)
     "$PY" $REF make "$WORK/few.gguf" q "" n_exp=64
