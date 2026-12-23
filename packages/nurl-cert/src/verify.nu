@@ -246,7 +246,7 @@ $ `summaries.nu`
     : String core_u ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
     : ( Vec String ) core_urows ( cert_core_unsafe_rows ( string_data core_u ) )
     ( __vf_check t ( cert_core_version_ok ( string_data core_u ) ) `Program.core is of the core IR's format 2 (its init and unsafe records are there)` `` )
-    ( __vf_structure t m ( string_data prof ) threads cond elab enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows )
+    ( __vf_structure t m ( string_data prof ) threads cond elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows )
 
     // The sources, by their names under the program's root (--root, else
     // the working directory; the library's from --stdlib unless the root
@@ -486,7 +486,7 @@ $ `summaries.nu`
             ( __vf_hash t m bundle `Elab.lean` `elab_lean` )
             : String core_text ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
             : String ehave ?? ( nc_read ( string_data elab_path ) ) { T x → x F → ( string_new ) }
-            : b esame ?? ( cert_elab_lean core_text threads cond ( cert_rec_depth ptext ) libs ) { T w → ( string_eq w ehave ) F → F }
+            : b esame ?? ( cert_elab_lean core_text threads cond ( cert_marked ( string_data ptext ) ) ( cert_rec_depth ptext ) libs ) { T w → ( string_eq w ehave ) F → F }
             ( __vf_check t esame `Elab.lean is Program.core's words and the template, byte for byte`
             `its words, statement or proof are not what nurl-cert makes of Program.core` )
         } {}
@@ -1079,7 +1079,7 @@ $ `summaries.nu`
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
-@ __vf_structure inout Tally t Json m s prof b threads b cond b elab ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows → v {
+@ __vf_structure inout Tally t Json m s prof b threads b cond b elab b marked ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows → v {
     // the top-level members, exactly
     : ( Vec String ) keys ( json_obj_keys m )
     : String wbase ( string_from `schema tool profile program claims coverage hashes versions ledger` )
@@ -1312,7 +1312,7 @@ $ `summaries.nu`
     ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.sentence.fi` ) ) ) ( cert_model_fi model ) ) { = claims_ok F } {}
     ( __vf_check t claims_ok `the claims are the template's: ids, theorems, sentences, premises` `` )
     // the ledger, as certify writes it, its `unsafe-<n>` rows Program.core's
-    : Json lw ( cert_ledger prof core_urows threads elab enc assumed_rows lib_sums caps drops model )
+    : Json lw ( cert_ledger prof core_urows threads elab marked enc assumed_rows lib_sums caps drops model )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )

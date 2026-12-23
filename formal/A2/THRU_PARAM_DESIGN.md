@@ -2,8 +2,8 @@
 
 ## Status
 
-Stages 1, 2, 3a, 3b, 4a, 4b, 4c and 5a have landed (below); 5b
-is to come. Each lands with its full proof, and none weakens a theorem. In place:
+Stages 1, 2, 3a, 3b, 4a, 4b, 4c, 5a and 5b have landed (below); 4d is to
+come. Each lands with its full proof, and none weakens a theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`: a `thru` parameter is lent, of an owning type that holds no
   views, stored into no `inout` parameter (`outHolds`) and lent by no result
@@ -27,9 +27,9 @@ is to come. Each lands with its full proof, and none weakens a theorem. In place
   in its view `sigCtxT`, `callB2` a call into one (`thruCallB`, `thruArgsB`),
   and `thruOKRB` a change through a `thru` region. `implementsB` and
   `dtorOKB` still refuse one, as `DtorOK`, `Implements` and A3's
-  `DupFn`/`LockFn` ask `thruOn = []`. The translator puts no parameter in
-  `thru` yet, so nothing changes for any program today. The rule is met:
-  `A2/ThruAddWitness.lean` types `add` below and its call on an owner;
+  `DupFn`/`LockFn` ask `thruOn = []`. The translator marks the parameters (stage 5b).
+  Witness: `A2/ThruAddWitness.lean` types `add` below and its call on an
+  owner;
 - a part-lend at a part parameter (stage 4b, `Fn.thruPart`, below):
   `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner,
   after which the part is dead;
@@ -291,15 +291,19 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
      program with no `thru` function costs what it did. `C/ThruWitness.lean`:
      the kernel accepts `add`, `fwd`, `put` and their calls, and refuses a
      second view of the changed value read after the call.
-   - (5b) The translator and C.Elab:
-     - put a changed handle parameter in `thru` where some call hands it a
-       borrow; `jira_manager`'s `__jira_arr_add_unique` is handed a part of
-       `transitions`;
-     - set `thruPart` where some call hands a part, closed down the calls of
-       part functions;
-     - translate a change through a `thru` parameter directly (`.edit true p
-       op`).
-     Examples measured: jira_manager, smtp_send, ws_deflate_echo.
+   - (5b, landed) The translator and C.Elab. nurl-cert infers the marks
+     from the finished term (`packages/nurl-cert/src/marks.nu`): a parameter
+     the summary says is changed in place (`.inout e`, not a declared
+     `inout`), of a type with no view and no closure, is marked where a call
+     hands it a borrow (a payload, a field, an element, a lent result) or
+     another marked parameter, closed over the calls. A marked parameter is
+     `.inp`, in `thru` and `thruPart`; a change through it is `.edit true p
+     op`; and a borrowed result of a type that holds no view has `rholds =
+     []`. A program with no such call keeps its term. `C.Elab` infers
+     nothing: `markFn` puts the term's own marks (`marksOf`) on the one the
+     core IR's words build, and `Cert.elab` is about that
+     (`elabIRMarked`). `jira_manager` is accepted. `smtp_send` and
+     `ws_deflate_echo` are refused, each for one function (stage 4d, below).
 
 ## Stage 4: a borrowed argument
 
@@ -451,6 +455,19 @@ Steps:
      changed root out of it, and the lift needs `S.Rf = []` where it asked
      `S.R = []`. A closure's interface that changes through a borrow has no
      `thru` parameter (`Implements`).
+
+5. (4d, to come) **The argument lives on.** A call ends the part it was
+   handed: `arr` is dead after `( put arr )`, and a `thru` parameter handed
+   on is dead in its function (`callPost`'s end at a part parameter's root,
+   which spares no way of reaching it but the root's handle). So a function
+   may hand a part on once. `smtp_send`'s `run` hands its connection, a
+   match's payload, to eight functions in turn, and is refused. An edit
+   through a borrow keeps that borrow (`StmtT.editB`'s `setE … x Ex1`), and a
+   call may keep its argument the same way, where the callee's typing ends
+   with the parameter live (`FnOK`'s final context): its handle is then
+   still the node the argument reaches. `ws_deflate_echo` asks something
+   else beside: a closure's code hands on a parameter its interface takes
+   `.inp`.
 
 ## Open questions for review
 
