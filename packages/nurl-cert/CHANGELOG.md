@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **A slice of numbers (`[i`) is an owned value** (AGORA-1573): made by a literal, handed back by a function, bound, given to a variable that held another, chosen by `? c a b`, viewed, looped over, and taken over by a `sink` parameter. Its term is A2's owned `.vec .int`, and `C.Elab` builds the same one, so `Cert.elab` holds for it. A number of one (an element, its length) may be bound, computed with, handed back or handed to a function, though not yet to a closure, and one may be stored into it, also through a parameter that lends it. Before, only a literal that stayed where it was bound had a term. Not translated yet, as before: a slice that is only lent (a parameter handed back, or copied into a struct's field), and a call's slice given straight to a struct's field.
+
+### Fixed
+
+- **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
+- **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.
+- **`vterm` refuses a loop over a Vec or a slice by name** (AGORA-1573): `foreach (values)`. It printed Lean text that does not elaborate, and exited 0.
+
 ## [0.19.1] — 2026-12-23
 
 Requires NURL 0.107.0.

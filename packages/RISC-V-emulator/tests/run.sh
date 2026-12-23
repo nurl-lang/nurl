@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# The emulator's tests.
+#
+#   tests/run.sh            everything
+#   NURL_SAN=1 tests/run.sh the same under AddressSanitizer and UBSan
+#
+# Needs the NURL toolchain (./build.sh) and a clang that can target RISC-V.
+# With qemu-riscv64 on the path the fuzzer also runs new programs; without
+# it the recorded ones (tests/golden/) stand in for QEMU.
+set -uo pipefail
+PKG=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$PKG/../.." && pwd)
+cd "$PKG"
+export NURL_STDLIB=${NURL_STDLIB:-$ROOT}
+OUT=${RV_TEST_OUT:-$ROOT/build/riscv-emulator${NURL_SAN:+-san}}
+CLANG=${CLANG:-clang}
+mkdir -p "$OUT"
+fails=0
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1"; fails=$((fails + 1)); }
+
+build() { # source output
+    local log="$OUT/build.log"
+    if ! NURL_SPLIT=0 "$ROOT/nurl.sh" "$1" "$2" > "$log" 2>&1; then
+        cat "$log"; echo "FAIL $1 does not build"; exit 1
+    fi
+}
+build tools/gen.nu "$OUT/gen"
+build src/main.nu "$OUT/riscv-emulator"
+build tests/machine_test.nu "$OUT/machine_test"
+build tests/fuzz_gen.nu "$OUT/fuzz_gen"
+EMU="$OUT/riscv-emulator"
+
+"$OUT/gen" . --check && pass "src/gen is what isa/ says" || fail "src/gen is not what isa/ says"
+"$OUT/machine_test" && pass "machine_test" || fail "machine_test"
+
+# Guest programs, compared with their recorded output and exit status.
+RVI="--target=riscv64-unknown-elf -march=rv64i -mabi=lp64 -mno-relax -O2 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -Wno-unused-command-line-argument"
+for want in tests/guest/*.out; do
+    name=$(basename "$want" .out)
+    # shellcheck disable=SC2086
+    if ! "$CLANG" $RVI tests/guest/start.S "tests/guest/$name.c" -o "$OUT/$name.elf" > "$OUT/build.log" 2>&1; then
+        cat "$OUT/build.log"; fail "guest $name does not build"; continue
+    fi
+    got=$("$EMU" "$OUT/$name.elf" one two; echo "exit $?")
+    [ "$got" = "$(cat "$want")" ] && pass "guest $name" || { fail "guest $name"; diff <(echo "$got") "$want" | head; }
+done
+
+# A guest that writes to a pipe nobody reads any more: the emulator outlives
+# it, and the guest is told EPIPE, which is 32.
+# shellcheck disable=SC2086
+if "$CLANG" $RVI tests/guest/start.S tests/guest/pipe.c -o "$OUT/pipe.elf" > "$OUT/build.log" 2>&1; then
+    { "$EMU" "$OUT/pipe.elf"; echo $? > "$OUT/pipe.rc"; } | head -c 2 > /dev/null
+    [ "$(cat "$OUT/pipe.rc")" = 32 ] && pass "a closed pipe" || fail "a closed pipe: the guest ended with $(cat "$OUT/pipe.rc")"
+else
+    cat "$OUT/build.log"; fail "guest pipe does not build"
+fi
+
+# Random programs whose output QEMU's user mode was recorded printing.
+bad=0 n=0
+while read -r seed count want; do
+    n=$((n + 1))
+    "$OUT/fuzz_gen" "$seed" "$count" "$OUT/p" || { bad=$((bad + 1)); continue; }
+    "$EMU" "$OUT/p" > "$OUT/p.out" 2> "$OUT/p.err"; rc=$?
+    got=$(sha256sum < "$OUT/p.out" | cut -d' ' -f1)
+    [ $rc = 0 ] && [ "$got" = "$want" ] || { bad=$((bad + 1)); echo "seed $seed: exit $rc, output $got, want $want: $(head -c 200 "$OUT/p.err")"; }
+done < tests/golden/fuzz.txt
+[ $bad = 0 ] && [ $n -gt 0 ] && pass "$n recorded random programs" || fail "$bad of $n recorded random programs"
+
+if command -v qemu-riscv64 > /dev/null; then
+    seed=${RV_FUZZ_SEED:-$((RANDOM * 32768 + RANDOM))}
+    FUZZ_WORK="$OUT/fuzz" tests/fuzz.sh "$EMU" "$OUT/fuzz_gen" "${RV_FUZZ_N:-200}" "$seed" 500 && pass "fresh random programs" || fail "fresh random programs"
+fi
+[ $fails = 0 ] && echo "riscv-emulator: all tests pass" || echo "riscv-emulator: $fails failed"
+[ $fails = 0 ]

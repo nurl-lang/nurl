@@ -14180,6 +14180,17 @@ long long nurl_vmem_commit(void *base, long long old_bytes, long long new_bytes)
 void nurl_vmem_release(void *base, long long span) {
     if (base) munmap(base, (size_t)span);
 }
+/* Give the memory behind [base + off, base + off + len) back to the host.
+ * The range stays reserved with the access it had and reads as zeros. -1
+ * where the host cannot promise that; nothing has changed then. */
+long long nurl_vmem_discard(void *base, long long off, long long len) {
+#ifdef __linux__
+    return madvise((char *)base + off, (size_t)len, MADV_DONTNEED) == 0 ? 0 : -1;
+#else
+    (void)base; (void)off; (void)len;
+    return -1;
+#endif
+}
 
 long long nurl_guard_mem_add(void *base, long long span) {
     nurl__guard_lock();
@@ -14253,6 +14264,9 @@ long long nurl_vmem_commit(void *base, long long old_bytes, long long new_bytes)
     (void)base; (void)old_bytes; (void)new_bytes; return -1;
 }
 void nurl_vmem_release(void *base, long long span) { (void)base; (void)span; }
+long long nurl_vmem_discard(void *base, long long off, long long len) {
+    (void)base; (void)off; (void)len; return -1;
+}
 long long nurl_guard_mem_add(void *base, long long span) {
     (void)base; (void)span; return -1;
 }
