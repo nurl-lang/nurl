@@ -10,13 +10,15 @@ $ `stdlib/core/vec.nu`
 & `c` @ nurl_fd_read i32 fd *u buf i n → i
 
 // An `input` for proc_new: the host's standard input.
-@ host_input → ( @ ( Vec u ) i ) { ^ \ i n → ( Vec u ) { ( __host_read n ) } }
+@ host_input → ( @ i i ( Vec u ) ) { ^ \ i n ( Vec u ) out → i { ( __host_read n out ) } }
 
-unsafe @ __host_read i n → ( Vec u ) {
-    : ( Vec u ) out ( vec_zeroed [u] n )
-    : i got ( nurl_fd_read # i32 0 ( vec_data [u] out ) n )
-    ( vec_truncate [u] out ? < got 0 0 got )
-    ^ out
+unsafe @ __host_read i n ( Vec u ) out → i {
+    : ( Vec u ) got ( vec_zeroed [u] n )
+    : i done ( nurl_fd_read # i32 0 ( vec_data [u] got ) n )
+    ? < done 0 { ^ - 0 ( __linux_error ( nurl_errno_get ) ) } {}
+    ( vec_truncate [u] got done )
+    ( vec_extend [u] out got )
+    ^ done
 }
 
 // An `output` for proc_new: the host's standard output and standard error.

@@ -2,12 +2,13 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
-$ `stdlib/std/fs.nu`
+$ `stdlib/std/pfile.nu`
 $ `stdlib/std/rng.nu`
 $ `run.nu`
 
-// An open file description. The three standard streams are the embedder's.
-: GFile { i kind File f i pos i size }
+// An open file description, with a file only for FD_FILE: the three standard
+// streams are the embedder's.
+: GFile { i kind ? PFile f i pos }
 
 : i FD_FREE 0
 : i FD_IN 1
@@ -25,9 +26,9 @@ $ `run.nu`
     ( Vec String ) roots  // the directories the process may read
     ( Vec i ) unknown  // numbers of the system calls nobody answered
     Rng rng  // entropy when time and entropy are not the host's
-    // What the program reads from descriptor 0 comes from here: up to so many
-    // bytes, none at the end.
-    ( @ ( Vec u ) i ) input
+    // What the program reads from descriptor 0 comes from here: append up to so
+    // many bytes, and return how many, 0 at the end, or a negative error number.
+    ( @ i i ( Vec u ) ) input
     // What it writes to 1 or 2 goes here, with that number. Returns how many
     // bytes were taken, or a negative error number.
     ( @ i i ( Vec u ) ) output
@@ -62,13 +63,13 @@ $ `run.nu`
 : i EAGAIN 11
 : i ENOSYS 38
 
-@ __std i kind → GFile { ^ @ GFile { kind ( file_none ) 0 0 } }
+@ std_stream i kind → GFile { ^ @ GFile { kind @ ?PFile { F } 0 } }
 
-@ proc_new Machine m ( @ ( Vec u ) i ) input ( @ i i ( Vec u ) ) output → Proc {
+@ proc_new Machine m ( @ i i ( Vec u ) ) input ( @ i i ( Vec u ) ) output → Proc {
     : ( Vec GFile ) files ( vec_new [GFile] )
-    ( vec_push [GFile] files ( __std FD_IN ) )
-    ( vec_push [GFile] files ( __std FD_OUT ) )
-    ( vec_push [GFile] files ( __std FD_ERR ) )
+    ( vec_push [GFile] files ( std_stream FD_IN ) )
+    ( vec_push [GFile] files ( std_stream FD_OUT ) )
+    ( vec_push [GFile] files ( std_stream FD_ERR ) )
     ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [String] ) ( vec_new [i] ) ( rng_seed 1 ) input output }
 }
 

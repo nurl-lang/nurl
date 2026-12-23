@@ -41,6 +41,8 @@ $ `layout.nu`
 // the host memory behind the page has been used and is still there, so
 // mapping it again clears it first
 : i PG_USED 16
+// the page began as a copy of a part of a file
+: i PG_FILE 64
 
 : i PG_FLAGS 255
 

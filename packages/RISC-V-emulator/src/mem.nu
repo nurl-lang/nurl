@@ -138,13 +138,18 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ^ & & & & >= va 0 > len 0 == & | va len PAGE_MASK 0 <= len top <= va - top len
 }
 
+// A page that may be written or executed may be read, as Linux has it on
+// every hart that translates addresses.
+@ __full_prot i prot → i { ^ & 7 | prot ? != 0 & prot | PG_W PG_X PG_R 0 }
+
 // Map whole pages with the permissions `prot` (PG_R | PG_W | PG_X), zeroed.
 // F when the range is not in the address space or the machine may not hold
 // that many pages; then nothing has changed.
-@ mem_map Machine m i va i len i prot → b {
+@ mem_map Machine m i va i len i prot0 → b {
     ? ! ( range_ok m va len ) { ^ F } {}
     : i first >> va PAGE_LOG2
     : i n >> len PAGE_LOG2
+    : i prot ( __full_prot prot0 )
     : Cells pages . m pages
     ? > n ( ctl m M_PAGE_LIMIT ) { ^ F } {}
     : ~ i fresh 0
@@ -155,7 +160,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ~ < k n {
         : i old ( cg pages + first k )
         ? != & old PG_USED 0 { ( win_zero . m win << + first k PAGE_LOG2 PAGE_SIZE ) } {}
-        ( cs pages + first k | & prot 7 | PG_MAP PG_USED )
+        ( cs pages + first k | prot | PG_MAP PG_USED )
         = k + k 1
     }
     ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh )
@@ -251,17 +256,33 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ^ T
 }
 
+// How many bytes from va on, up to n, lie in pages that allow `need`?
+@ mem_reach Machine m i va i n i need → i {
+    : ~ i done 0
+    ~ & < done n ( mem_allows m + va done 1 need ) { = done + done - PAGE_SIZE & + va done PAGE_MASK }
+    ^ ? < done n done n
+}
+
+// Set a flag of PG_* on mapped pages.
+@ mem_mark Machine m i va i len i flag → v {
+    ? ! ( mem_allows m va len PG_MAP ) { ^ v } {}
+    : ~ i pg >> va PAGE_LOG2
+    : i end + pg >> len PAGE_LOG2
+    ~ < pg end { ( cs . m pages pg | flag ( cg . m pages pg ) ) = pg + pg 1 }
+}
+
 // Give mapped pages other permissions. F, with nothing changed, when a page
 // of the range is not mapped.
-@ mem_protect Machine m i va i len i prot → b {
+@ mem_protect Machine m i va i len i prot0 → b {
     ? ! ( range_ok m va len ) { ^ F } {}
     : i first >> va PAGE_LOG2
     : i n >> len PAGE_LOG2
+    : i prot ( __full_prot prot0 )
     : ~ i k 0
     ~ < k n { ? == & ( cg . m pages + first k ) PG_MAP 0 { ^ F } {} = k + k 1 }
     = k 0
     ~ < k n {
-        ( cs . m pages + first k | & prot 7 & ( cg . m pages + first k ) -8 )
+        ( cs . m pages + first k | prot & ( cg . m pages + first k ) -8 )
         = k + k 1
     }
     ( tlb_clear_all m )

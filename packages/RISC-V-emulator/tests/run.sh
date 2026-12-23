@@ -14,7 +14,7 @@ cd "$PKG"
 export NURL_STDLIB=${NURL_STDLIB:-$ROOT}
 OUT=${RV_TEST_OUT:-$ROOT/build/riscv-emulator${NURL_SAN:+-san}}
 CLANG=${CLANG:-clang}
-mkdir -p "$OUT"
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -51,6 +51,7 @@ done
 ZIG=${NURL_ZIG:-$(command -v zig || echo /opt/zig/zig)}
 if [ -x "$ZIG" ]; then
     names=$(cut -f1 tests/golden/bench.txt)
+    [ -n "$names" ] || { echo "FAIL tests/golden/bench.txt names no programs"; exit 1; }
     # the sanitizers make a run a hundred times longer
     [ -z "${NURL_SAN:-}" ] || names="json_parse collatz bloom_filter"
     mkdir -p "$OUT/bench"

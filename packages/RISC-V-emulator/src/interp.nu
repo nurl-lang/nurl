@@ -110,10 +110,16 @@ $ `gen/exec.nu`
     : i t ( amo_at m ea n lr )
     ? < t 0 { ^ v } {}
     ? | lr ! ( code_in_page m t ) { ^ v } {}
+    // finding the record may clear the TLB, so that comes first
     : i pc ( hg . m hart H_PC )
-    ( tlb_put m H_TLB_W ea & t -4096 )
-    : i rp ( code_enter m pc )
+    : ~ i rp ( code_enter m pc )
     ? == & ( cg . m code rp ) 65535 0 { ( code_fill m rp pc ) } {}
+    ? == & ( cg . m code rp ) 65535 CODE_CROSS {
+        // the instruction goes on in the next page: its record is slot 0's
+        ? ! ( code_fill_astride m pc ) { ^ v } {}
+        = rp 0
+    } {}
+    ( tlb_put m H_TLB_W ea & t -4096 )
     ( __one m rp - pc rp )
     ( tlb_clear m H_TLB_W TLB_WORDS )
     ( code_changed m t n )

@@ -15,9 +15,12 @@ riscv-emulator --deterministic ./program
 
 The program sees no environment but what `--env` gives it: `NAME=VALUE`, or
 `NAME` for the value it has here. It can open files for reading, and only
-those that lie under a `--dir`; links and `..` are followed before that is
-decided. With `--deterministic` its clocks count instructions and its random
+those that lie under a `--dir`: what counts is where the opened file is, after
+links and `..` have been followed. With `--deterministic` its clocks count instructions and its random
 bytes come from a fixed seed, so every run is the same.
+
+`--fuel` counts instructions, not time: a program that sleeps or waits for its
+input uses none. Under `--deterministic` it does not sleep.
 
 The exit status is the program's own. When the program faults it is 128 plus
 the number of the signal Linux would have sent, 124 when the fuel runs out,
@@ -55,7 +58,7 @@ number of them live in one process and share nothing.
 | `( machine_run m limit )` → `i` | run until `limit` instructions have retired or the machine needs its host, and say why: `STOP_LIMIT`, `STOP_ECALL`, `STOP_EBREAK`, `STOP_TRAP` |
 | `( trap_cause m )`, `( trap_value m )` | which exception it was; pc is the faulting instruction's |
 | `( machine_retired m )` → `i` | instructions retired so far |
-| `( proc_new m input output )` → `Proc` | the same machine as a Linux process; `input n` is asked for up to n bytes when it reads its standard input, `output fd bytes` is called with what it writes and returns how much was taken, both on the thread that runs the machine. `( host_input )` and `( host_output )` are the host's own streams; a host that uses them on a pipe calls `( host_outlives_pipes )` once, or a reader that goes away ends it with SIGPIPE |
+| `( proc_new m input output )` → `Proc` | the same machine as a Linux process; `input n out` appends up to n bytes to `out` when it reads its standard input and returns how many, 0 at the end; `output fd bytes` is called with what it writes and returns how much was taken. Either may return a negative Linux error number, and both run on the thread that runs the machine. `( host_input )` and `( host_output )` are the host's own streams; a host that uses them on a pipe calls `( host_outlives_pipes )` once, or a reader that goes away ends it with SIGPIPE |
 | `( proc_load p elf argv envp )`, `( proc_run p limit )` | load a program, once, into a machine with nothing mapped; run it. A file that is no program for the machine leaves it as it was, a program with no room left for its stack does not |
 | `( disasm raw pc )`, `( encode op rd rs1 rs2 imm )` | one instruction as text, and back into bits |
 

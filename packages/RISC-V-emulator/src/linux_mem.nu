@@ -76,6 +76,7 @@ $ `linux_file.nu`
     : b fixed != & flags | MAP_FIXED MAP_FIXED_NOREPLACE 0
     : b anon != & flags MAP_ANONYMOUS 0
     ? & ! anon ! ( file_open_at p fd ) { ^ - 0 EBADF } {}
+    ? & ! anon | < off 0 != & off PAGE_MASK 0 { ^ - 0 EINVAL } {}
     ? & fixed != & addr PAGE_MASK 0 { ^ - 0 EINVAL } {}
     : ~ i va addr
     ? fixed {
@@ -95,6 +96,7 @@ $ `linux_file.nu`
         // a private copy of the file's bytes
         : i got ( file_read_into p fd off va len T )
         ? < got 0 { ( mem_unmap . p m va len ) ^ got } {}
+        ( mem_mark . p m va len PG_FILE )
     } {}
     ^ va
 }
@@ -110,7 +112,19 @@ $ `linux_file.nu`
     ^ ? ( mem_protect . p m va ( page_up len ) ( prot_flags prot ) ) 0 - 0 ENOMEM
 }
 
-// mremap: shrink in place, or move to a new range (MREMAP_MAYMOVE 1).
+// Does a page of [va, va + len) come from a file?
+@ __of_a_file Proc p i va i len → b {
+    : ~ i pg >> va PAGE_LOG2
+    : i end + pg >> len PAGE_LOG2
+    ~ < pg end {
+        ? != 0 & ( cg . . p m pages pg ) PG_FILE { ^ T } {}
+        = pg + pg 1
+    }
+    ^ F
+}
+
+// mremap: shrink in place, or move to a new range (MREMAP_MAYMOVE 1). A copy
+// of a file does not grow: which part comes next is known to nobody.
 @ sys_mremap Proc p i va i old0 i new0 i flags → i {
     ? | | != & va PAGE_MASK 0 <= new0 0 <= old0 0 { ^ - 0 EINVAL } {}
     ? | > new0 ( pst p P_MAP_MAX ) > old0 ( pst p P_MAP_MAX ) { ^ - 0 ENOMEM } {}
@@ -121,6 +135,7 @@ $ `linux_file.nu`
         ? < new old { ( mem_unmap . p m + va new - old new ) } {}
         ^ va
     } {}
+    ? ( __of_a_file p va old ) { ^ - 0 ENOMEM } {}
     : i prot & ( cg . . p m pages >> va PAGE_LOG2 ) 7
     ? ( range_free p + va old - new old ) {
         ^ ? ( mem_map . p m + va old - new old prot ) va - 0 ENOMEM

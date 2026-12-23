@@ -35,7 +35,7 @@ expression from the table's last column.
 | `branch` | condition | jump when the expression holds |
 | `jal`, `jalr` | | jump and link |
 | `lr`, `sc` | bytes | load reserved, store conditional |
-| `amo` | bytes, operation | rd ← memory ← an expression of memory (x) and rs2 (y) |
+| `amo` | bytes, operation | rd ← what memory held (x), sign-extended; memory ← an expression of x and rs2 (y) |
 | `csr`, `csri` | `rw`, `rs`, `rc` | read and write a control register |
 | `fence`, `fence_i`, `ecall`, `ebreak` | | |
 | `fload`, `fstore` | bytes | a floating-point register and memory |

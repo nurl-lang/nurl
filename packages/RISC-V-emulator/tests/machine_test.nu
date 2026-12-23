@@ -1,6 +1,8 @@
 // tests/machine_test.nu — the machine as a library: exact traps, limits,
 // self-modifying code, pages, hostile files. Exit 1 when a check fails.
 
+$ `stdlib/std/rc.nu`
+$ `stdlib/std/fs.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -181,6 +183,24 @@ $ `../src/encode.nu`
     ( reg_pc_set a CODE )
     ( machine_run a 100 )
     ( eq t `modified by the host` ( reg_get a 7 ) 55 )
+
+    // an atomic access that lies astride a page boundary and changes the
+    // instruction after it, on a page that holds decoded code
+    : i nop ( encode OP_ADDI 0 0 0 0 )
+    : Machine c ( small ( vec4 nop nop nop nop ) ( RWX ) )
+    ( put_words c + CODE 4090 ( vec4 nop ( encode OP_AMOSWAP_W 5 10 11 0 ) nop nop ) )
+    // c.nop, so that what follows is a whole word
+    ( store_bytes c + CODE 4098 2 1 )
+    ( put_words c + CODE 4100 ( vec4 ( encode OP_ADDI 7 0 0 1 ) ( encode OP_ECALL 0 0 0 0 ) nop nop ) )
+    ( reg_set c 10 + CODE 4100 )
+    ( reg_set c 11 ( encode OP_ADDI 7 0 0 33 ) )
+    : ~ i round 0
+    ~ < round 3 {
+        ( reg_pc_set c + CODE 4090 )
+        ( eq t `an atomic astride a page` ( machine_run c 100 ) STOP_ECALL )
+        = round + round 1
+    }
+    ( eq t `what it swapped in ran` ( reg_get c 7 ) 33 )
 }
 
 @ test_pages Tally t → v {
@@ -206,6 +226,8 @@ $ `../src/encode.nu`
     ( check t `unmapping gives pages back` & ( mem_unmap c 0 4096 ) ( mem_map c 16384 4096 PG_R ) )
     ( check t `not outside the address space` ! ( mem_map c 16773120 8192 PG_R ) )
     ( check t `not at a negative address` ! ( mem_map c -4096 4096 PG_R ) )
+    // what may be written may be read, by an atomic access too
+    ( check t `readable` ( mem_allows c 4096 4096 PG_R ) )
     // a page that was used comes back empty
     ( mem_map c 4096 4096 | PG_R PG_W )
     ( store_bytes c 4096 8 -1 )
@@ -367,6 +389,100 @@ $ `../src/encode.nu`
     ( mem_write . p m DATA ( slice_from_vec [u] ( bytes_from_str `tests/env/../run.sh` ) ) T )
     ( store_bytes . p m + DATA 19 1 0 )
     ( eq t `not beside it` ( call p 56 -100 DATA 0 ) -2 )
+
+    // a link inside that leads outside, and one that stays
+    : String dir ?? ( fs_tempdir `` `rv` ) { T d → d F _ → { ( check t `a temporary directory` F ) ^ v } }
+    : String here ( string_concat dir ( string_from `/inside` ) )
+    : String out ( string_concat dir ( string_from `/out` ) )
+    : String in ( string_concat dir ( string_from `/in` ) )
+    ?? ( write_file ( string_data here ) `0123456789` ) { T _ → {} F _ → {} }
+    ?? ( fs_symlink `/etc/passwd` ( string_data out ) ) { T _ → {} F _ → {} }
+    ?? ( fs_symlink `inside` ( string_data in ) ) { T _ → {} F _ → {} }
+    ( proc_allow_dir p ( string_data dir ) )
+    ( put_name p out )
+    ( eq t `a link that leads outside` ( call p 56 -100 DATA 0 ) -2 )
+    ( eq t `its status` ( call p 79 -100 DATA + DATA 512 ) -2 )
+    ( put_name p in )
+    : i a ( call p 56 -100 DATA 0 )
+    ( eq t `a link that stays inside` a 3 )
+
+    // what fstat says is the file's own, and as it is now
+    ( eq t `fstat` ( call p 80 a + DATA 512 0 ) 0 )
+    : FileStat st ?? ( fs_stat ( string_data here ) ) { T s1 → s1 F _ → ( _fs_stat_zero ) }
+    ( eq t `the file's number` ( load_bytes . p m + DATA 520 8 ) . st ino )
+    ( eq t `the file's size` ( load_bytes . p m + DATA 560 8 ) 10 )
+    ?? ( write_file ( string_data here ) `0123456789abcdef` ) { T _ → {} F _ → {} }
+    ( call p 80 a + DATA 512 0 )
+    ( eq t `the file has grown` ( load_bytes . p m + DATA 560 8 ) 16 )
+    ( eq t `its new end` ( call p 62 a 0 2 ) 16 )
+
+    // a mapping of it: a bad offset changes nothing, and it does not grow
+    ( pset p P_MAP_MAX 8388608 )
+    ( pset p P_MAP_TOP 8388608 )
+    ( eq t `offset -1` ( map_file p DATA 4096 | MAP_FIXED 2 a -1 ) -22 )
+    ( eq t `offset inside a page` ( map_file p DATA 4096 | MAP_FIXED 2 a 8 ) -22 )
+    ( check t `the old mapping stays` ( mem_allows . p m DATA 4096 PG_W ) )
+    : i at ( map_file p 0 4096 2 a 0 )
+    ( eq t `its bytes` ( load_bytes . p m + at 10 2 ) 25185 )
+    ( eq t `it does not grow` ( call4 p 216 at 4096 8192 1 ) -12 )
+    ( eq t `it shrinks` ( call4 p 216 at 4096 4096 1 ) at )
+}
+
+// mmap with PROT_READ
+@ map_file Proc p i va i len i flags i fd i off → i {
+    ( reg_set . p m 14 fd )
+    ( reg_set . p m 15 off )
+    ^ ( call4 p 222 va len 1 flags )
+}
+
+@ call4 Proc p i nr i a i c i d i e → i {
+    ( reg_set . p m 13 e )
+    ^ ( call p nr a c d )
+}
+
+// a path, with its zero, at DATA
+@ put_name Proc p String name → v {
+    ( mem_write . p m DATA ( slice_from_vec [u] ( bytes_from_str ( string_data name ) ) ) T )
+    ( store_bytes . p m + DATA ( string_len name ) 1 0 )
+}
+
+// what a process reads comes from its embedder
+@ test_input Tally t → v {
+    : ( Rc ( Vec i ) ) asked ( rc_new [( Vec i )] ( vec_new [i] ) )
+    : ( Rc ( Vec i ) ) seen ( rc_clone [( Vec i )] asked )
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) )
+    \ i n ( Vec u ) out → i {
+        ( vec_push [i] ( rc_get [( Vec i )] asked ) n )
+        ? > ( vec_len [i] ( rc_get [( Vec i )] asked ) ) 1 { ^ -11 } {}
+        ( vec_push [u] out # u 88 )
+        ^ 1
+    }
+    ( half_taken ) )
+    ( eq t `nowhere to put it` ( call p 63 0 8 100 ) -14 )
+    ( eq t `nobody was asked` ( vec_len [i] ( rc_get [( Vec i )] seen ) ) 0 )
+    ( eq t `one byte` ( call p 63 0 + DATA 4090 100 ) 1 )
+    ( eq t `as much as there is room for` ( vec_at [i] ( rc_get [( Vec i )] seen ) 0 ) 6 )
+    ( eq t `the byte` ( load_bytes . p m + DATA 4090 1 ) 88 )
+    ( eq t `an error is not the end` ( call p 63 0 DATA 100 ) -11 )
+}
+
+// sleeping until a time that has passed is no sleep at all
+@ test_sleep Tally t → v {
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_use_host p )
+    : i t0 ( monotonic_ns )
+    ( store_bytes . p m DATA 8 1000 )
+    ( store_bytes . p m + DATA 8 8 0 )
+    ( eq t `until 1970` ( call p 115 0 1 DATA ) 0 )
+    // ten milliseconds from now
+    : i then + ( nurl_realtime_ns ) 10000000
+    ( store_bytes . p m DATA 8 / then 1000000000 )
+    ( store_bytes . p m + DATA 8 8 % then 1000000000 )
+    ( eq t `until soon` ( call p 115 0 1 DATA ) 0 )
+    : i took - ( monotonic_ns ) t0
+    ( check t `it slept that long` & >= took 9000000 < took 5000000000 )
+    ( store_bytes . p m + DATA 8 8 1000000000 )
+    ( eq t `no such time` ( call p 115 0 0 DATA ) -22 )
 }
 
 // system calls with arguments made to break them
@@ -388,7 +504,7 @@ $ `../src/encode.nu`
 // an output that takes half of what it is given, and nothing on descriptor 2
 @ half_taken → ( @ i i ( Vec u ) ) { ^ \ i fd ( Vec u ) bytes → i { ? == fd 2 -5 / ( vec_len [u] bytes ) 2 } }
 
-@ no_input → ( @ ( Vec u ) i ) { ^ \ i n → ( Vec u ) { ( vec_new [u] ) } }
+@ no_input → ( @ i i ( Vec u ) ) { ^ \ i n ( Vec u ) out → i { 0 } }
 
 @ call Proc p i nr i a i c i d → i {
     ( reg_set . p m 17 nr ) ( reg_set . p m 10 a ) ( reg_set . p m 11 c ) ( reg_set . p m 12 d )
@@ -512,6 +628,8 @@ $ `../src/encode.nu`
     ( test_extensions t )
     ( test_files t )
     ( test_calls t )
+    ( test_input t )
+    ( test_sleep t )
     ( test_self_modifying t )
     ( test_pages t )
     ( test_give_back t )

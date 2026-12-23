@@ -4,6 +4,7 @@
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/path.nu`
+$ `stdlib/std/fs.nu`
 $ `proc.nu`
 
 // One call moves at most this many bytes, so a guest's length never becomes
@@ -32,22 +33,28 @@ $ `proc.nu`
 }
 
 // Read up to n bytes of a file at `off` to guest address `buf`; the count,
-// or a negative error. `force` writes to pages the guest may not.
+// or a negative error. `force` writes to pages the guest may not. An error
+// after some of it is a short read; the next one finds it again.
 @ file_read_into Proc p i fd i off i buf i n b force → i {
     ? < off 0 { ^ - 0 EINVAL } {}
-    : ~ i done 0
-    ~ < done n {
-        : i k ? > - n done IO_CHUNK IO_CHUNK - n done
-        : ( Vec u ) got ?? ( file_read_at . ( vec_at [GFile] . p files fd ) f + off done k ) {
-            T bytes → bytes
-            F e → { ^ - 0 EIO }
+    ?? . ( vec_at [GFile] . p files fd ) f {
+        T file → {
+            : ~ i done 0
+            ~ < done n {
+                : i k ? > - n done IO_CHUNK IO_CHUNK - n done
+                : ( Vec u ) got ?? ( pfile_read_vec_at file + off done k ) {
+                    T bytes → bytes
+                    F _ → { ^ ? > done 0 done - 0 EIO }
+                }
+                : i len ( vec_len [u] got )
+                ? == len 0 { ^ done } {}
+                ? ! ( mem_write . p m + buf done ( slice_from_vec [u] got ) force ) { ^ ? > done 0 done - 0 EFAULT } {}
+                = done + done len
+            }
+            ^ done
         }
-        : i len ( vec_len [u] got )
-        ? == len 0 { ^ done } {}
-        ? ! ( mem_write . p m + buf done ( slice_from_vec [u] got ) force ) { ^ ? > done 0 done - 0 EFAULT } {}
-        = done + done len
+        F _ → { ^ - 0 EBADF }
     }
-    ^ done
 }
 
 @ sys_read Proc p i fd i buf i n → i {
@@ -60,17 +67,23 @@ $ `proc.nu`
         ^ got
     } {}
     ? != kind FD_IN { ^ - 0 EBADF } {}
-    : ( @ ( Vec u ) i ) input . p input
-    : i most ? > n IO_CHUNK IO_CHUNK n
-    : ( Vec u ) bytes ( input most )
+    ? == n 0 { ^ 0 } {}
+    // nothing is taken from the stream that there is no place for
+    : i most ( mem_reach . p m buf ? > n IO_CHUNK IO_CHUNK n PG_W )
+    ? == most 0 { ^ - 0 EFAULT } {}
+    : ( @ i i ( Vec u ) ) input . p input
+    : ( Vec u ) bytes ( vec_new [u] )
+    : i got ( input most bytes )
+    ? < got 0 { ^ got } {}
     ? > ( vec_len [u] bytes ) most { ( vec_truncate [u] bytes most ) } {}
-    ? ! ( mem_write . p m buf ( slice_from_vec [u] bytes ) F ) { ^ - 0 EFAULT } {}
+    ( mem_write . p m buf ( slice_from_vec [u] bytes ) F )
     ^ ( vec_len [u] bytes )
 }
 
+// The stored position is all of a description that changes.
 @ __set_pos Proc p i fd i pos → v {
-    : GFile g ( vec_at [GFile] . p files fd )
-    ( vec_put [GFile] . p files fd @ GFile { . g kind . g f pos . g size } )
+    : ?GFile old ( vec_replace [GFile] . p files fd ( std_stream FD_FREE ) )
+    ?? old { T g → { ( vec_put [GFile] . p files fd @ GFile { . g kind . g f pos } ) } F _ → {} }
 }
 
 @ sys_pread Proc p i fd i buf i n i off → i {
@@ -103,8 +116,8 @@ $ `proc.nu`
 
 @ sys_lseek Proc p i fd i off i whence → i {
     ? ! ( file_open_at p fd ) { ^ ? == ( fd_kind p fd ) FD_FREE - 0 EBADF - 0 ESPIPE } {}
-    : GFile g ( vec_at [GFile] . p files fd )
-    : i base ?? whence { 0 → 0 1 → . g pos 2 → . g size _ → -1 }
+    : i pos . ( vec_at [GFile] . p files fd ) pos
+    : i base ?? whence { 0 → 0 1 → pos 2 → . ( __stat_of p fd ) size _ → -1 }
     ? | < base 0 & > off 0 > base - 9223372036854775807 off { ^ - 0 EINVAL } {}
     ? < + base off 0 { ^ - 0 EINVAL } {}
     ( __set_pos p fd + base off )
@@ -113,7 +126,7 @@ $ `proc.nu`
 
 @ sys_close Proc p i fd → i {
     ? == ( fd_kind p fd ) FD_FREE { ^ - 0 EBADF } {}
-    ( vec_put [GFile] . p files fd @ GFile { FD_FREE ( file_none ) 0 0 } )
+    ( vec_put [GFile] . p files fd ( std_stream FD_FREE ) )
     ^ 0
 }
 
@@ -131,64 +144,95 @@ $ `proc.nu`
     ^ @ ?String { F }
 }
 
-// May the process read this path? Links and `..` are followed first.
+// Does the path lead to somewhere the process may read? Links and `..` are
+// followed first.
 @ path_allowed Proc p s path → b {
     ~ r . p roots { ? ( path_within ( string_data r ) path ) { ^ T } {} }
     ^ F
+}
+
+// Open what a path names, for reading, when it lies under an allowed
+// directory. The path is looked at first, so that nothing outside is even
+// opened; but a name can lead elsewhere a moment later, so what counts is
+// where the opened file is.
+@ __open_allowed Proc p s name → !PFile i {
+    ? ! ( path_allowed p name ) { ^ @ !PFile i { F - 0 ENOENT } } {}
+    : PFile f ?? ( pfile_open name PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
+    ? ! ( __is_allowed p name f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
+    ^ @ !PFile i { T f }
+}
+
+@ __is_allowed Proc p s name PFile f → b {
+    : String self ( string_from `/proc/self/fd/` )
+    ( string_push_int self ( _pfile_fd f ) )
+    ?? ( fs_lstat ( string_data self ) ) {
+        // the host says where the descriptor leads
+        T _ → { ^ ( path_allowed p ( string_data self ) ) }
+        F _ → {}
+    }
+    // One without /proc: the name, looked at again, still leads inside and to
+    // the very file that was opened.
+    ? ! ( path_allowed p name ) { ^ F } {}
+    : FileStat a ?? ( pfile_stat f ) { T st → st F _ → { ^ F } }
+    ^ ?? ( fs_stat name ) { T c → & == . a dev . c dev == . a ino . c ino F _ → F }
 }
 
 @ sys_openat Proc p i dir i path i flags → i {
     : String name ?? ( guest_string p path ) { T t → t F _ → { ^ - 0 EFAULT } }
     // O_ACCMODE: only reading
     ? != & flags 3 0 { ^ - 0 EACCES } {}
-    ? ! ( path_allowed p ( string_data name ) ) { ^ - 0 ENOENT } {}
-    ? > ( vec_len [GFile] . p files ) FD_MAX { ^ - 0 EMFILE } {}
-    : i size ?? ( fs_stat ( string_data name ) ) {
-        T st → ? ( stat_is_file st ) . st size -1
-        F e → -1
-    }
-    ? < size 0 { ^ - 0 EACCES } {}
-    : File f ?? ( file_open ( string_data name ) ) { T got → got F e → { ^ - 0 EACCES } }
-    : GFile g @ GFile { FD_FILE f 0 size }
     : ~ i fd 0
     ~ & < fd ( vec_len [GFile] . p files ) != ( fd_kind p fd ) FD_FREE { = fd + fd 1 }
     ? >= fd FD_MAX { ^ - 0 EMFILE } {}
+    : PFile f ?? ( __open_allowed p ( string_data name ) ) { T got → got F e → { ^ e } }
+    : b plain ?? ( pfile_stat f ) { T st → ( stat_is_file st ) F _ → F }
+    ? ! plain { ^ - 0 EACCES } {}
+    : GFile g @ GFile { FD_FILE @ ?PFile { T f } 0 }
     ? == fd ( vec_len [GFile] . p files ) { ( vec_push [GFile] . p files g ) } { ( vec_put [GFile] . p files fd g ) }
     ^ fd
 }
 
-// struct stat of the generic 64-bit system call interface
-@ __put_stat Proc p i buf i mode i size → i {
+: i S_IFCHR 8192
+: i S_IFDIR 16384
+: i S_IFREG 32768
+
+// struct stat of the generic 64-bit system call interface: what kind of file
+// it is, which one, and how long; that it may be read; not whose it is.
+@ __put_stat Proc p i buf i mode FileStat st → i {
     : ( Vec u ) o ( vec_new [u] )
-    ( bytes_push_u64_le o # u64 1 ) ( bytes_push_u64_le o # u64 1 )
+    ( bytes_push_u64_le o # u64 . st dev ) ( bytes_push_u64_le o # u64 . st ino )
     ( bytes_push_u32_le o # u32 mode ) ( bytes_push_u32_le o # u32 1 )
     ( bytes_push_u32_le o # u32 1000 ) ( bytes_push_u32_le o # u32 1000 )
     ( bytes_push_u64_le o # u64 0 ) ( bytes_push_u64_le o # u64 0 )
-    ( bytes_push_u64_le o # u64 size )
+    ( bytes_push_u64_le o # u64 . st size )
     ( bytes_push_u32_le o # u32 4096 ) ( bytes_push_u32_le o # u32 0 )
-    ( bytes_push_u64_le o # u64 / + size 511 512 )
+    ( bytes_push_u64_le o # u64 / + . st size 511 512 )
     : ~ i k 0
     ~ < k 7 { ( bytes_push_u64_le o # u64 0 ) = k + k 1 }
     ^ ? ( mem_write . p m buf ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
 }
 
-: i S_IFCHR 8192
-: i S_IFREG 32768
+// what the host says of an open file now, all zero for a stream
+@ __stat_of Proc p i fd → FileStat {
+    ?? . ( vec_at [GFile] . p files fd ) f {
+        T f → { ^ ?? ( pfile_stat f ) { T st → st F _ → ( _fs_stat_zero ) } }
+        F _ → { ^ ( _fs_stat_zero ) }
+    }
+}
 
 @ sys_fstat Proc p i fd i buf → i {
     : i kind ( fd_kind p fd )
     ? == kind FD_FREE { ^ - 0 EBADF } {}
-    ? == kind FD_FILE { ^ ( __put_stat p buf | S_IFREG 292 . ( vec_at [GFile] . p files fd ) size ) } {}
-    ^ ( __put_stat p buf | S_IFCHR 400 0 )
+    ^ ( __put_stat p buf ? == kind FD_FILE | S_IFREG 292 | S_IFCHR 400 ( __stat_of p fd ) )
 }
 
 @ sys_fstatat Proc p i dir i path i buf i flags → i {
     : String name ?? ( guest_string p path ) { T t → t F _ → { ^ - 0 EFAULT } }
     // AT_EMPTY_PATH: the descriptor itself
     ? & == ( string_len name ) 0 != & flags 4096 0 { ^ ( sys_fstat p dir buf ) } {}
-    ? ! ( path_allowed p ( string_data name ) ) { ^ - 0 ENOENT } {}
-    ^ ?? ( fs_stat ( string_data name ) ) {
-        T st → ( __put_stat p buf ? ( stat_is_file st ) | S_IFREG 292 | 16384 365 . st size )
-        F e → - 0 ENOENT
+    : PFile f ?? ( __open_allowed p ( string_data name ) ) { T got → got F e → { ^ e } }
+    ^ ?? ( pfile_stat f ) {
+        T st → ? ( stat_is_file st ) ( __put_stat p buf | S_IFREG 292 st ) ? ( stat_is_dir st ) ( __put_stat p buf | S_IFDIR 365 st ) - 0 EACCES
+        F _ → - 0 ENOENT
     }
 }

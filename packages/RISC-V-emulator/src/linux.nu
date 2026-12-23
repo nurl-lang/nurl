@@ -121,13 +121,22 @@ $ `linux_file.nu`
     ^ ? ( mem_write . p m buf ( slice_from_vec [u] ( entropy p k ) ) F ) k - 0 EFAULT
 }
 
-@ __sys_sleep Proc p i req → i {
+// seconds, near 285 years: what fits in 64 bits of nanoseconds
+: i SLEEP_MOST 9000000000
+
+// Sleep for a time, or, with `until`, till the clock it names shows it. A
+// process without the host's clock does not wait.
+@ __sys_sleep Proc p i req i clock b until → i {
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m req 16 raw ) { ^ - 0 EFAULT } {}
     : i sec ( slice_u64_le ( slice_from_vec [u] raw ) 0 )
     : i ns ( slice_u64_le ( slice_from_vec [u] raw ) 8 )
     ? | | < sec 0 < ns 0 >= ns 1000000000 { ^ - 0 EINVAL } {}
-    ? != ( pst p P_HOST ) 0 { ( sleep_ms + * ? > sec 1000000 1000000 sec 1000 / + ns 999999 1000000 ) } {}
+    ? == ( pst p P_HOST ) 0 { ^ 0 } {}
+    // later than any clock comes to is as good as never
+    : i want + * ? > sec SLEEP_MOST SLEEP_MOST sec 1000000000 ns
+    : i left ? until - want ( clock_ns p clock ) want
+    ? > left 0 { ( sleep_ms / + left 999999 1000000 ) } {}
     ^ 0
 }
 
@@ -165,10 +174,10 @@ $ `linux_file.nu`
         96 → 1  // set_tid_address: the one thread's id
         98 → ( __sys_futex p a c d )
         99 → 0  // set_robust_list
-        101 → ( __sys_sleep p a )
+        101 → ( __sys_sleep p a 1 F )
         113 → ( __put_time p c ( clock_ns p a ) 1 )
         114 → ( __put_time p c 1 1 )  // clock_getres
-        115 → ( __sys_sleep p d )
+        115 → ( __sys_sleep p d a != & c 1 0 )  // TIMER_ABSTIME
         123 → ( __sys_affinity p c d )
         124 → 0  // sched_yield
         129 → ( __sys_kill p a c )
