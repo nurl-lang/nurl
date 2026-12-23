@@ -793,7 +793,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
     simp [mutNames, argNames, argE, hb2, hEW, Entry.vdeps, nameDeps, Mode.ownSlot]
   have hcall : CallT P Kb [] 5 [2] (callRes Kb impl [2]) Kb := by
     refine ⟨impl, rfl, by simp [impl], fun i hi => ?_, fun d hd => ?_,
-      CallDtorSafe.of_inp (by simp [impl]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm).symm,
+      CallDtorSafe.of_inp (by simp [impl]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm rfl).symm,
       fun h => absurd h impl_not_thru, ThruCallOK.nil rfl⟩
     · have hi0 : i = 0 := by simp [impl] at hi; omega
       subst hi0
@@ -1482,7 +1482,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
     simp [mutNames, argNames, argE, hb2, hEW, Entry.vdeps, nameDeps, Mode.ownSlot, Kind.isName]
   have hcall : CallT P Kb [] 10 [2] (callRes Kb implS [2]) Kb := by
     refine ⟨implS, rfl, by simp [implS], fun i hi => ?_, fun d hd => ?_,
-      CallDtorSafe.of_inp (by simp [implS]) hnm, rfl, (callPost_dtor (t := GSD) rfl hnm).symm,
+      CallDtorSafe.of_inp (by simp [implS]) hnm, rfl, (callPost_dtor (t := GSD) rfl hnm rfl).symm,
       fun h => absurd h implS_not_thru, ThruCallOK.nil rfl⟩
     · have hi0 : i = 0 := by simp [implS] at hi; omega
       subst hi0

@@ -22,7 +22,8 @@ Hello there
   ties), `<0xNN>` byte fallback, UNK.
 * **byte-level BPE** for gpt2-family ones: the GPT-2 byte→unicode remap,
   the contraction/letter/digit/punct/whitespace pre-split (with the qwen2
-  variant, and qwen35's, whose words take combining marks too),
+  variant, qwen35's, whose words take combining marks too, and
+  Mistral's tekken, whose words also split by case),
   lowest-merge-rank pairing.
 * **Unigram** for Hugging Face `tokenizer.json` models (XLM-RoBERTa /
   BGE / multilingual-e5 family, `src/unigram.nu`): the sentencepiece

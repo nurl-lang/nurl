@@ -9,8 +9,10 @@ problem, #211). Now a hole is a file:
 
   * a PR that finds a hole it does not fix adds tools/fuzz/holes/open/t<N>.md
     (N = its Agora task): one paragraph, `**agora #N: <shape>.** <what
-    happens>. Until the fix ships, <how to stay clear of it>.`;
-  * the PR that closes it deletes that file.
+    happens>. Until the fix ships, <how to stay clear of it>.`, and the
+    hole as a program beside it, t<N>.nu (more shapes: t<N>_2.nu, …);
+  * the PR that closes it deletes those files. open_check.sh (CI) runs the
+    programs and fails on one that is no hole any more.
 
 No two PRs touch the same file. The list in docs/LIMITATIONS.md (between
 the BEGIN/END markers) is generated from the files at release time, like
@@ -60,7 +62,7 @@ def render(items):
     verb = "hole is" if n == 1 else "holes are"
     head = (f"**{count} soundness {verb} known open** ([`MEMORY.md` §6.2](MEMORY.md)).\n"
             "Each is a safe program the compiler accepts that uses freed or moved-out\n"
-            "memory or leaks, with a fix in progress:")
+            "memory, leaks, or runs a destructor on a value that is not there to end:")
     bullets = []
     for text in items:
         lines = text.split("\n")
@@ -87,7 +89,7 @@ def known_issues(closed):
         parts = [f"#{k} ({s})" for k, s in items]
         parts[0] = "agora " + parts[0]
         lst = parts[0] if n == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-        head = f"- **{count} soundness {verb} open, each with a fix in progress**:"
+        head = f"- **{count} soundness {verb} open**:"
         body = (f" {lst}. `docs/LIMITATIONS.md` gives each one's shape and how to"
                 " stay clear of it.")
     tail = f" Closed in this release: {closed}." if closed else ""

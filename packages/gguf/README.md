@@ -93,6 +93,7 @@ file).
 | `gguf_type_name` / `gguf_type_blck` / `gguf_type_size` | ggml type facts |
 | `gguf_dequant g i` | whole tensor → little-endian f32 |
 | `gguf_dequant_range g i first count` | a block-aligned slice — one row of a 4 GB table |
+| `gguf_dequant_bytes gt src` | whole blocks of type `gt` out of a byte slice — rows a caller gathered |
 | `gw_new` / `gw_kv_*` / `gw_tensor` / `gw_write` | build and emit a spec-exact GGUF v3 file |
 | `gws_create` / `gws_kv_*` / `gws_tensor` / `gws_begin_data` / `gws_data` / `gws_finish` | the STREAMING writer: declare metadata + shapes, then stream payloads straight to disk — constant memory, any file size |
 | `gq_f16_encode` / `gq_bf16_encode` / `gq_q8_0_encode` | f32-LE → tensor payload bytes (ggml reference quantisers, verified against the dequant oracle) |

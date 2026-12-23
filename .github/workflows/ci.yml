@@ -664,6 +664,12 @@ jobs:
         # known for (no other fault of it passes). A minute on four cores.
         run: python3 tools/fuzz/lend_forms.py
 
+      - name: Every hole listed as open still is one
+        # tools/fuzz/holes/open: docs/LIMITATIONS.md's list is written from
+        # the notes there. A change that closes a hole deletes its note and
+        # its program; this names the ones it forgot (7 s for 67 programs).
+        run: ./tools/fuzz/holes/open_check.sh
+
       - name: A fiber's stack holds the deepest JSON in a plain -O0 build
         # -O0 colours no stack slot, so walking a JSON document at
         # JSON_MAX_DEPTH needs ~256 KB of stack there: four times what a

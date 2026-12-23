@@ -6,6 +6,7 @@ file_map len=1048589 same=yes wrong=0 sum=133694025
 file_map_stream len=1048589 same=yes wrong=0 sum=133694025
 stat: the file's
 file_map_stat len=1048589 same=yes wrong=0 sum=133694025
+hinted len=1048589 same=yes wrong=0 sum=133694025
 empty len=0 same=yes wrong=0 sum=0
 stat: the file's
 empty, stat len=0 same=yes wrong=0 sum=0

@@ -52,7 +52,7 @@ theorem HeldAnch.bound_none {E : Entry} {d : Dep} (h : HeldAnch E d) : d.kind.bo
 theorem RootbAnchRS.noHeld {Γ : Ctx} {F V : List Var} (h : RootbAnchRS Γ F V) {x : Var} (hxV : x ∈ V)
     (hxF : x ∉ F) (hxr : ∀ Ex, Γ x = some Ex → Ex.mode ≠ .region) : NoHeld Γ x :=
   fun p E hp hm d hd hr ha => by
-    rcases h p E hp hm d hd ha.bound_none with h1 | ⟨_, Er, hEr, hreg⟩ | ⟨_, h2, _⟩
+    rcases h p E hp hm d hd ha.bound_none with h1 | ⟨_, Er, hEr, hreg, _⟩ | ⟨_, h2, _⟩
     · exact hxF (hr ▸ h1)
     · rw [hr] at hEr; exact hxr Er hEr hreg
     · exact h2 (hr ▸ hxV)
@@ -62,7 +62,7 @@ theorem RootbAnchRS.noHeld_hv {Γ : Ctx} {F V : List Var} (h : RootbAnchRS Γ F 
     (hxe : Γ x = some Ex) (hv : Ex.ty.holdsView = true) (hxF : x ∉ F) (hxr : Ex.mode ≠ .region) :
     NoHeld Γ x :=
   fun p E hp hm d hd hr ha => by
-    rcases h p E hp hm d hd ha.bound_none with h1 | ⟨_, Er, hEr, hreg⟩ | ⟨_, _, Er, hEr, hnv⟩
+    rcases h p E hp hm d hd ha.bound_none with h1 | ⟨_, Er, hEr, hreg, _⟩ | ⟨_, _, Er, hEr, hnv⟩
     · exact hxF (hr ▸ h1)
     · rw [hr, hxe] at hEr; cases hEr; exact hxr hreg
     · rw [hr, hxe] at hEr; cases hEr; rw [hv] at hnv; cases hnv
@@ -82,14 +82,14 @@ theorem CtxRel.anchRS {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F V : List Var} (hanch
   rw [hp] at h1
   cases h1
   intro d hd hb
-  rcases hanch p _ h0 hm d hd hb with h' | ⟨hk, Er, hEr, hr⟩ | ⟨ha, hn, Er, hEr, hv⟩
+  rcases hanch p _ h0 hm d hd hb with h' | ⟨hk, Er, hEr, hr, ht⟩ | ⟨ha, hn, Er, hEr, hv⟩
   · exact Or.inl h'
   · have hs := h.dom d.root
     rw [hEr] at hs
     obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs
-    obtain ⟨E0', h0', hm1, _⟩ := h.mode d.root E1 h1
+    obtain ⟨E0', h0', hm1, ht1⟩ := h.mode d.root E1 h1
     rw [hEr] at h0'; cases h0'
-    exact Or.inr (Or.inl ⟨hk, E1, h1, hm1.trans hr⟩)
+    exact Or.inr (Or.inl ⟨hk, E1, h1, hm1.trans hr, ht1.trans ht⟩)
   · have hs := h.dom d.root
     rw [hEr] at hs
     obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs
@@ -124,7 +124,7 @@ theorem CtxRel.bindS {Γ Γ1 Δ : Ctx} {F V : List Var} {x : Var} {E : Entry}
     obtain ⟨E0, h0, hm0, _⟩ := h2.mode x Ex hEx
     simp only [A2.setE, upd_same, Option.some.injEq] at h0; subst h0
     exact hEr (hm0.symm.trans hr)
-  have hxr : RegionSpared Δ .replace false x := fun ⟨Ex, hEx, hr⟩ => absurd hr (hxm Ex hEx)
+  have hxr : RegionSpared Δ .replace false x := fun ⟨Ex, hEx, hr, _⟩ => absurd hr (hxm Ex hEx)
   have hanchΔ := h2.anchRS hanch1
   exact CtxRel.exitScope_freshS hx hxF h1 h2 hanchΔ.toRH hpin hxr (hanchΔ.noHeld hxV hxF hxm)
 
@@ -209,8 +209,8 @@ theorem RhsT.ctxRelS {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry}
 theorem CallT.toA {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
     {Γ' : Ctx} (hc : CallT P Γ F f args E Γ') (hn : NameWF Γ) (hanch : RootbAnchRS Γ F args) :
     ∃ fn, P[f]? = some fn ∧ CallA Γ F fn args ∧ E = callRes Γ fn args ∧ Γ' = callPost Γ fn args := by
-  obtain ⟨fn, hf, hlen, harg, hnf, _, hE, hΓ, _⟩ := hc
-  exact ⟨fn, hf, ⟨hlen, harg, hnf, hn, hanch⟩, hE, hΓ⟩
+  obtain ⟨fn, hf, hlen, harg, hnf, _, hE, hΓ, _, hton⟩ := hc
+  exact ⟨fn, hf, ⟨hlen, harg, hnf, hn, hanch, fun _ _ hp hrb hl _ hj => hton.2.rootb hp hrb hl hj⟩, hE, hΓ⟩
 
 /-- A weaker context keeps a fixed entry, so a borrowed parameter's. -/
 theorem CtxRel.weaker {Γ Γ' : Ctx} (hw : Weaker Γ Γ') : CtxRel Γ Γ' := by
@@ -224,16 +224,16 @@ theorem CtxRel.weaker {Γ Γ' : Ctx} (hw : Weaker Γ Γ') : CtxRel Γ Γ' := by
 /-- AGORA-937: what is no region in `Γ` is none after a step that keeps
     every binding's mode. -/
 theorem RegionSpared.of_rel {Γ Γ' : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : CtxRel Γ Γ')
-    (hs : RegionSpared Γ e hv x) : RegionSpared Γ' e hv x := fun ⟨Ex, hx, hr⟩ => by
-  obtain ⟨E0, h0, hm, _⟩ := h.mode x Ex hx
-  exact hs ⟨E0, h0, hm ▸ hr⟩
+    (hs : RegionSpared Γ e hv x) : RegionSpared Γ' e hv x := fun ⟨Ex, hx, hr, ht⟩ => by
+  obtain ⟨E0, h0, hm, hty⟩ := h.mode x Ex hx
+  exact hs ⟨E0, h0, hm ▸ hr, hty ▸ ht⟩
 
 theorem RegionSpared.of_setE {Γ : Ctx} {e : Eff} {hv : Bool} {x y : Var} {E : Entry}
     (hs : RegionSpared Γ e hv x) (hE : E.mode ≠ .region) : RegionSpared (A2.setE Γ y E) e hv x :=
-  fun ⟨Ex, hx, hr⟩ => by
+  fun ⟨Ex, hx, hr, ht⟩ => by
     by_cases hxy : x = y
     · subst hxy; simp only [A2.setE, upd_same, Option.some.injEq] at hx; subst hx; exact absurd hr hE
-    · simp only [A2.setE, upd_ne _ _ hxy] at hx; exact hs ⟨Ex, hx, hr⟩
+    · simp only [A2.setE, upd_ne _ _ hxy] at hx; exact hs ⟨Ex, hx, hr, ht⟩
 
 /-- A call's typing, without the anchoring `CallA` asks: its callee, result
     and post-context. -/

@@ -1,0 +1,167 @@
+// ple.nu — the rows of qwen4exp's PLE table that a sequence's n-grams pick.
+//
+// The table is larger than the model's weights without it (150 M rows of 136
+// bytes: 21 GB) and stays in the file. A position reads a row of it for each
+// hash head — 16 of them, anywhere in the table — so its rows are the disk's
+// smallest unit each, and what matters is that they are asked for all at
+// once and early:
+//
+//   ( ple_row_ids h toks at n )    → Vec i   which rows positions at … read
+//   ( ple_gather gg tab ids rb )   → Vec u   their bytes, as the file has them
+//   ( ple_reader … )               → PleReader   a prompt's, read ahead by a
+//                                    thread of its own, chunk after chunk
+//   ( ple_take r at )              → ?Vec u  the chunk at `at`, waited for
+//                                    (F: it will not come)
+//
+// Dropped, a reader stops: the chunk its thread is at is the last.
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/channel.nu`
+$ `deps/gguf/src/gguf.nu`
+
+// The hash: `ng` − 1 gram sizes (2 … ng tokens) of `hpg` heads each; a
+// multiplier a token, and a head's range of the table (off, vs). A token
+// `eos` cuts the gram: it and what is before it read as eos.
+: PleHash { i ng i hpg i eos ( Vec i ) mul ( Vec i ) off ( Vec i ) vs }
+
+@ ple_hash0 → PleHash { ^ @ PleHash { 0 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } }
+
+// Rows a position reads.
+@ ple_heads PleHash h → i { ^ * - . h ng 1 . h hpg }
+
+// The table rows of positions at … at + n − 1 of the tokens `toks` (those
+// before them read out of it too, as far as there are any), position by
+// position: for each gram size its heads' hashed rows.
+@ ple_row_ids PleHash h ( Vec i ) toks i at i n → ( Vec i ) {
+    : i ng . h ng
+    : i hpg . h hpg
+    : i eos . h eos
+    : ( Vec i ) out ( vec_with_cap [i] * n ( ple_heads h ) )
+    : ~ ( Vec i ) ctx ( vec_zeroed [i] ng )
+    : ~ i t 0
+    ~ < t n {
+        : i pos + at t
+        : b _c ( vec_set [i] ctx 0 ( vec_at [i] toks pos ) )
+        : ~ b cut F
+        : ~ i s 1
+        ~ < s ng {
+            : i pp - pos s
+            : i tk ? | cut < pp 0 -1 ( vec_at [i] toks pp )
+            = cut | | cut < tk 0 == tk eos
+            : b _d ( vec_set [i] ctx s ? cut eos tk )
+            = s + s 1
+        }
+        : ~ i g 2
+        : ~ i mixed * ( vec_at [i] ctx 0 ) ( vec_at [i] . h mul 0 )
+        ~ <= g ng {
+            = mixed ^^ mixed * ( vec_at [i] ctx - g 1 ) ( vec_at [i] . h mul - g 1 )
+            : ~ i k 0
+            ~ < k hpg {
+                : i hd + * - g 2 hpg k
+                ( vec_push [i] out + % mixed ( vec_at [i] . h vs hd ) ( vec_at [i] . h off hd ) )
+                = k + k 1
+            }
+            = g + g 1
+        }
+        = t + t 1
+    }
+    ^ out
+}
+
+// Rows `ids` of tensor `tab`, `rb` bytes each, one after another. Asked for
+// all at once before the first is read: the disk then reads them at its
+// queue depth, where a row read unasked is a wait of its own and the
+// mapping's read-around (256 KiB for 136 bytes). A row outside the table is
+// zeros.
+@ ple_gather Gguf gg i tab ( Vec i ) ids i rb → ( Vec u ) {
+    : i n ( vec_len [i] ids )
+    : ~ ( Vec u ) out ( vec_with_cap [u] + * n rb 4 )
+    ?? ( gguf_tensor_at gg tab ) {
+        T t → {
+            : ( Slice u ) tb ( gguf_tensor_bytes gg t )
+            : i nrow / ( slice_len [u] tb ) rb
+            : ~ i k 0
+            ~ < k n { ( gguf_tensor_willneed gg t * ( vec_at [i] ids k ) rb rb ) = k + k 1 }
+            = k 0
+            ~ < k n {
+                : i r ( vec_at [i] ids k )
+                ? & >= r 0 < r nrow { ( bytes_extend_slice out ( slice_window [u] tb * r rb rb ) ) } { : b _z ( vec_resize_zeroed [u] out + ( vec_len [u] out ) rb ) }
+                = k + k 1
+            }
+        }
+        F → { : b _z ( vec_resize_zeroed [u] out * n rb ) }
+    }
+    ^ out
+}
+
+// The bytes a reader holds ahead of the one who takes them.
+: i PLE_AHEAD 268435456
+
+// A thread's chunks of rows, in order: `next` the position the one to come
+// starts at (-1: none will), `room` a permit for each it may have ready.
+: PleReader { ( Channel ( Vec u ) ) ch Semaphore room i next i chunk }
+
+@ ple_reader0 → PleReader { ^ @ PleReader { ( chan_new [( Vec u )] ) ( sem_new 0 ) -1 1 } }
+
+% Drop PleReader {
+    @ drop PleReader r → v {
+        // (its next send fails; a permit, should it wait for one)
+        ( chan_close [( Vec u )] . r ch )
+        ( sem_release . r room )
+    }
+}
+
+// The rows of positions at … at + n − 1, `chunk` of them at a time, read by
+// a thread of its own (none to be had: a reader nothing comes from).
+@ ple_reader Gguf gg i tab PleHash h ( Vec i ) toks i at i n i chunk i rb → PleReader {
+    : ( Channel ( Vec u ) ) ch ( chan_new [( Vec u )] )
+    : ( Channel ( Vec u ) ) out ( Channel_share [( Vec u )] ch )
+    : i most / PLE_AHEAD * * chunk ( ple_heads h ) rb
+    : Semaphore room ( sem_new ? > most 1 most 1 )
+    : Semaphore has ( Semaphore_share room )
+    // (the thread's own: the tokens the range reads, the hash, the file)
+    : i lo ? > at . h ng - at . h ng 0
+    : ( Vec i ) tk ( vec_with_cap [i] - + at n lo )
+    ( vec_extend_range [i] tk toks lo - + at n lo )
+    : PleHash hh ( mem_dup h )
+    : Gguf g ( Gguf_share gg )
+    : ( @ v ) body \ → v {
+        : ~ i c 0
+        : ~ b go T
+        ~ & go < c n {
+            : i take ? < - n c chunk - n c chunk
+            ( sem_acquire has )
+            = go & ! ( chan_is_closed [( Vec u )] out ) ( chan_send [( Vec u )] out ( ple_gather g tab ( ple_row_ids hh tk - + at c lo take ) rb ) )
+            = c + c take
+        }
+        ( chan_close [( Vec u )] out )
+    }
+    ?? ( thread_spawn_owned body ) {
+        T th → {
+            ( thread_detach th )
+            ^ @ PleReader { ch room at chunk }
+        }
+        F _ → {}
+    }
+    ^ ( ple_reader0 )
+}
+
+// The chunk of rows that starts at position `at`, waited for; those before
+// it are let go. F: it does not come from here.
+@ ple_take inout PleReader r i at → ?( Vec u ) {
+    ~ & >= . r next 0 <= . r next at {
+        : i was . r next
+        ?? ( chan_recv [( Vec u )] . r ch ) {
+            T raw → {
+                ( sem_release . r room )
+                = . r next + was . r chunk
+                ? == was at { ^ @ ?( Vec u ) { T raw } } {}
+            }
+            F → { = . r next -1 }
+        }
+    }
+    ^ @ ?( Vec u ) { F }
+}

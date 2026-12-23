@@ -383,7 +383,7 @@ theorem callT_recv {P : Prog} {Γ : Ctx} {F : List Var} {σ : Nat} {sig : Fn} {c
   have hmut : mutNames Γ [c] = [] := by
     simp [mutNames, argNames, nameDeps, argE, hc, hn]
   have hpost : callPost Γ sig [c] = Γ := by
-    simp [callPost, hps, callPostAux, hmut, killNames]
+    simp [callPost, hps, callPostAux, hmut, killNames, hton]
   refine ⟨sig, hσ, by simp [hps], fun i hi => ?_, fun d hd => ?_, ?_, rfl, hpost.symm, fun _ => Or.inl (callR_regions_of_nil hR), ThruCallOK.nil hton⟩
   · have hi' : i = 0 := by rw [hps] at hi; simpa using hi
     subst hi'

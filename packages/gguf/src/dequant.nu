@@ -160,11 +160,8 @@ inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
     ^ ( __gg_dequant g idx 0 ne )
 }
 
-// The decoder. `first`/`count` are block-aligned element bounds,
-// validated by the public entries above. Every block is read through a
-// window of its own fixed size and written through one of 4·block bytes,
-// so each index inside is provably in range: one check per block, not
-// per byte.
+// `first`/`count` are block-aligned element bounds, validated by the public
+// entries above.
 @ __gg_dequant Gguf g i idx i first i count → !( Vec u ) String {
     : ~ i gt -1
     : ~ i nb -1
@@ -186,9 +183,28 @@ inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
     // of fixed-size blocks, so the offset is exact.
     : i blk0 ( gguf_type_blck gt )
     : i esz ( gguf_type_size gt )
-    : i ne count
-    : ( Slice u ) P ( slice_window [u] T0 * / first blk0 esz * / count blk0 esz )
+    ^ ( __gg_decode gt ( slice_window [u] T0 * / first blk0 esz * / count blk0 esz ) count )
+}
 
+// Blocks of type `gt` that are at hand, rows a caller gathered out of a
+// tensor (gguf_tensor_bytes) say: their elements as f32, whole blocks only.
+@ gguf_dequant_bytes i gt ( Slice u ) src → !( Vec u ) String {
+    : i blk ( gguf_type_blck gt )
+    : i esz ( gguf_type_size gt )
+    ? | < blk 1 < esz 1 {
+        : String m ( string_from `gguf: cannot dequantise blocks of unsized type ` )
+        ( string_push_int m gt )
+        ^ @ !( Vec u ) String { F m }
+    } {}
+    ? != % ( slice_len [u] src ) esz 0 { ^ @ !( Vec u ) String { F ( string_from `gguf: dequant bytes end inside a block` ) } } {}
+    ^ ( __gg_decode gt src * / ( slice_len [u] src ) esz blk )
+}
+
+// The decoder: `ne` elements out of P, whole blocks of type `gt`. Every
+// block is read through a window of its own fixed size and written through
+// one of 4·block bytes, so each index inside is provably in range: one
+// check per block, not per byte.
+@ __gg_decode i gt ( Slice u ) P i ne → !( Vec u ) String {
     // F32: verbatim copy.
     ? == gt 0 { ^ @ !( Vec u ) String { T ( slice_to_vec [u] P ) } } {}
 

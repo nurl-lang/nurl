@@ -276,18 +276,22 @@ theorem callX_vdeps (fn : Fn) : (callX fn).vdeps = [] := by
 def zOf (fn : Fn) (args : List Var) (base : Nat) : List Var :=
   (List.range base).filter (fun v => !(inoutArgs fn.params args).contains v)
 
-/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stage 3): the arguments at the
-    callee's `thru` parameters, which it changes in place. -/
-def thruArgsL (fn : Fn) (args : List Var) : List Var := fn.thruOn.map (args.getD · 0)
+/-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stages 3 and 4a): the roots of the
+    arguments at the callee's `thru` parameters, which it changes in place:
+    each argument, or the owner a borrow of the whole of it reaches
+    (`argRootOf`). -/
+def thruArgsL (Γ : Ctx) (fn : Fn) (args : List Var) : List Var :=
+  fn.thruOn.map fun p => argRootOf Γ (args.getD p 0)
 
-@[simp] theorem thruArgsL_nil {fn : Fn} {args : List Var} (h : fn.thruOn = []) : thruArgsL fn args = [] := by
+@[simp] theorem thruArgsL_nil {Γ : Ctx} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
+    thruArgsL Γ fn args = [] := by
   simp [thruArgsL, h]
 
 /-- AGORA-937 (3d, route U): the roots a body that changes elements through
     a borrow changes inside, through what the arguments hold views of
     (`CallThruOK`). Where the call passes no views, none. -/
 def thruW (Γ : Ctx) (fn : Fn) (args : List Var) : List Var :=
-  (if fn.body.hasThru then callR Γ args else []) ++ thruArgsL fn args
+  (if fn.body.hasThru then callR Γ args else []) ++ thruArgsL Γ fn args
 
 /-- ... and the typing lends all of them but what the closures handed to the
     call may change, and (route U) the roots the callee changes inside. -/
@@ -429,8 +433,10 @@ noncomputable def callS (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (b
   N := (argNames Γ args).filter (fun d => !(inoutArgs fn.params args).contains d.root)
   sym := symNames fn.params
   σ := fun v => if fn.nvars ≤ v ∧ v < fn.nvars + fn.params.length then
-      -- (AGORA-1316: a `thru` parameter's region stands for its argument)
-      (if fn.thruOn.contains (v - fn.nvars) then [⟨args.getD (v - fn.nvars) 0, .self⟩]
+      -- (AGORA-1316: a `thru` parameter's region stands for its argument's
+      -- root, stage 4a)
+      (if fn.thruOn.contains (v - fn.nvars) then
+        [⟨argRootOf Γ (args.getD (v - fn.nvars) 0), (argKindOf Γ (args.getD (v - fn.nvars) 0)).coarse⟩]
       else if (argE Γ (args.getD (v - fn.nvars) 0)).ty = .int then []
         else coarseMem (argE Γ (args.getD (v - fn.nvars) 0)).held)
     else []
@@ -440,7 +446,7 @@ noncomputable def callS (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (b
   Rf := argMemF Γ fn.params args
   peReg := fun v => (fn.params[v]?.map regioned).getD false
   -- (AGORA-1316: the arguments at `thru` parameters, which the call changes)
-  T := thruArgsL fn args
+  T := thruArgsL Γ fn args
 
 /-- AGORA-937: a callee variable below `fn.nvars` (a parameter, the result
     slot, a body variable) is at no region's index: a parameter's region is
@@ -483,6 +489,10 @@ structure CallA (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop whe
   /-- AGORA-937: regions allowed, as in a callee's body (`RootbAnchR`); and
       (B3) held anchors of roots that are no argument and hold no views. -/
   anch    : RootbAnchRS Γ F args
+  /-- AGORA-1316 (stage 4b): the end at a part parameter's argument's root
+      spares every live borrowed parameter (`ThruArgsOK.rootb`). -/
+  thruRb  : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → Ep.live = true → ∀ j ∈ fn.thruOn,
+              hits (thruEff Γ (argRootOf Γ (args.getD j 0)) .drop) false (argRootOf Γ (args.getD j 0)) Ep = false
 
 /-- AGORA-1100: a call's `inout` arguments are not lent: each is an argument
     the call changes, which `CallT` keeps out of the frame list. -/
@@ -538,6 +548,8 @@ structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args :
   /-- AGORA-1316: the callee's `thru` parameters and the owners handed to
       them (`CallT`'s last premise). -/
   thruCall : ThruCallOK P Γ F fn args
+  /-- The store binds no region (`MInv.noRegion`): a call as it runs. -/
+  noRegion : ∀ v E, Γ v = some E → E.mode ≠ .region
 
 /-- AGORA-1077: the call's after-context holds nothing in memory rooted at
     its own binding. -/
@@ -625,45 +637,98 @@ end CallH
 
 /-! ### The context after the call, at the bindings it does not touch -/
 
-def Survives (ps : List (PMode × Ty)) (as : List Var) (E : Entry) : Prop :=
-  ∀ pa ∈ ps.zip as, (pa.1.1 = .sink → hits .replace false pa.2 E = false) ∧
-    (∀ b, pa.1.1 = .inout b → hits b pa.1.2.elem.holdsView pa.2 E = false)
+def Survives (Γ0 : Ctx) (fn : Fn) (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (E : Entry) : Prop :=
+  (∀ pa ∈ ps.zip as, (pa.1.1 = .sink → hits .replace false pa.2 E = false) ∧
+    (∀ b, pa.1.1 = .inout b → hits b pa.1.2.elem.holdsView pa.2 E = false)) ∧
+  -- (AGORA-1316 stage 4b) nor the end at a part parameter's argument's root
+  ∀ k a t, as[k]? = some a → ps[k]? = some (.inp, t) → fn.thruOn.contains (i + k) = true →
+    fn.thruPart.contains (i + k) = true →
+    hits (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) E = false
+
+/-- ... read at the next parameter. -/
+theorem Survives.tail {Γ0 : Ctx} {fn : Fn} {p : PMode × Ty} {ps : List (PMode × Ty)} {a : Var} {as : List Var}
+    {i : Nat} {E : Entry} (h : Survives Γ0 fn (p :: ps) (a :: as) i E) : Survives Γ0 fn ps as (i + 1) E :=
+  ⟨fun pa hpa => h.1 pa (by simp [hpa]), fun k a' t ha hp h1 h2 =>
+    h.2 (k + 1) a' t (by simpa using ha) (by simpa using hp) (by rwa [show i + (k + 1) = i + 1 + k by omega])
+      (by rwa [show i + (k + 1) = i + 1 + k by omega])⟩
+
+theorem Survives.cons {Γ0 : Ctx} {fn : Fn} {pm : PMode} {t : Ty} {ps : List (PMode × Ty)} {a : Var}
+    {as : List Var} {i : Nat} {E : Entry} (h1 : pm = .sink → hits .replace false a E = false)
+    (h2 : ∀ b, pm = .inout b → hits b t.elem.holdsView a E = false)
+    (h0 : pm = .inp → fn.thruOn.contains i = true → fn.thruPart.contains i = true →
+      hits (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) E = false)
+    (h : Survives Γ0 fn ps as (i + 1) E) : Survives Γ0 fn ((pm, t) :: ps) (a :: as) i E := by
+  refine ⟨fun pa hpa => ?_, fun k a' t' ha hp hk1 hk2 => ?_⟩
+  · simp only [List.zip_cons_cons, List.mem_cons] at hpa
+    rcases hpa with rfl | hpa
+    · exact ⟨h1, h2⟩
+    · exact h.1 pa hpa
+  · cases k with
+    | zero =>
+      simp at ha hp; subst ha
+      exact h0 (by rw [hp.1]) hk1 hk2
+    | succ k =>
+      exact h.2 k a' t' (by simpa using ha) (by simpa using hp) (by rwa [show i + 1 + k = i + (k + 1) by omega])
+        (by rwa [show i + 1 + k = i + (k + 1) by omega])
+
+/-- A kill keeps what it hits not. -/
+theorem killE_hits_eq {e e' : Eff} {hv hv' : Bool} {x x' : Var} {E : Entry} :
+    hits e' hv' x' (killE e hv x E) = hits e' hv' x' E := by
+  unfold hits; rw [killE_ty, killE_mode, killE_vdeps]
 
 theorem callPostAux_frame {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
     ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx),
       (∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y) →
       ∀ E, callPostAux Γ0 fn args ps as i Γ y = some E →
         ∃ E0, Γ y = some E0 ∧ E.ty = E0.ty ∧ E.mode = E0.mode ∧ E.path = E0.path ∧ E.held = E0.held ∧
-          (E.live = true → E0.live = true ∧ Survives ps as E0) := by
+          (E.live = true → E0.live = true ∧ Survives Γ0 fn ps as i E0) := by
   intro ps
   induction ps with
   | nil =>
     intro as i Γ _ E hE
     cases as <;> exact ⟨E, by simpa [callPostAux] using hE, rfl, rfl, rfl, rfl,
-      fun hl => ⟨hl, fun pa hpa => by simp at hpa⟩⟩
+      fun hl => ⟨hl, fun pa hpa => by simp at hpa, fun k a t h1 h2 => by simp at h1 h2⟩⟩
   | cons p ps ih =>
     intro as i Γ hy E hE
     obtain ⟨pm, t⟩ := p
     cases as with
     | nil =>
       cases pm <;> exact ⟨E, by simpa [callPostAux] using hE, rfl, rfl, rfl, rfl,
-        fun hl => ⟨hl, fun pa hpa => by simp at hpa⟩⟩
+        fun hl => ⟨hl, fun pa hpa => by simp at hpa, fun k a t h1 h2 => by simp at h1 h2⟩⟩
     | cons a as =>
       have hy' : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y :=
         fun pa hpa => hy pa (by simp [hpa])
       have hsurv : ∀ E0, (pm = .sink → hits .replace false a E0 = false) →
-          (∀ b, pm = .inout b → hits b t.elem.holdsView a E0 = false) → Survives ps as E0 →
-          Survives ((pm, t) :: ps) (a :: as) E0 := by
-        intro E0 h1 h2 h3 pa hpa
-        simp only [List.zip_cons_cons, List.mem_cons] at hpa
-        rcases hpa with rfl | hpa
-        · exact ⟨h1, h2⟩
-        · exact h3 pa hpa
+          (∀ b, pm = .inout b → hits b t.elem.holdsView a E0 = false) →
+          (pm = .inp → fn.thruOn.contains i = true → fn.thruPart.contains i = true →
+            hits (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) E0 = false) →
+          Survives Γ0 fn ps as (i + 1) E0 → Survives Γ0 fn ((pm, t) :: ps) (a :: as) i E0 :=
+        fun E0 h1 h2 h0 h3 => Survives.cons h1 h2 h0 h3
       cases pm with
       | inp =>
-        obtain ⟨E0, h0, h1, h2, h3, h4, h5⟩ := ih as (i + 1) Γ hy' E hE
-        exact ⟨E0, h0, h1, h2, h3, h4, fun hl => ⟨(h5 hl).1,
-          hsurv E0 (fun h => by cases h) (fun _ h => by cases h) (h5 hl).2⟩⟩
+        simp only [callPostAux] at hE
+        by_cases hc : fn.thruOn.contains i = true ∧ fn.thruPart.contains i = true
+        · rw [if_pos hc] at hE
+          obtain ⟨E1, h0, h1, h2, h3, h4, h5⟩ := ih as (i + 1) _ hy' E hE
+          simp only [A2.kill] at h0
+          cases hE0 : Γ y with
+          | none => rw [hE0] at h0; cases h0
+          | some E0 =>
+            rw [hE0] at h0; simp only [Option.map_some, Option.some.injEq] at h0; subst h0
+            refine ⟨E0, rfl, by rw [h1, killE_ty], by rw [h2, killE_mode], by rw [h3, killE_path],
+              by rw [h4, killE_held], fun hl => ?_⟩
+            obtain ⟨hl1, hs⟩ := h5 hl
+            rw [killE_live] at hl1
+            simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hl1
+            exact ⟨hl1.1, hsurv E0 (fun h => by cases h) (fun _ h => by cases h) (fun _ _ _ => hl1.2)
+              ⟨fun pa hpa => by have := hs.1 pa hpa; simpa only [killE_hits_eq] using this,
+               fun k a' t' h1' h2' h3' h4' => by
+                 have := hs.2 k a' t' h1' h2' h3' h4'; simpa only [killE_hits_eq] using this⟩⟩
+        · rw [if_neg hc] at hE
+          obtain ⟨E0, h0, h1, h2, h3, h4, h5⟩ := ih as (i + 1) Γ hy' E hE
+          exact ⟨E0, h0, h1, h2, h3, h4, fun hl => ⟨(h5 hl).1,
+            hsurv E0 (fun h => by cases h) (fun _ h => by cases h) (fun _ h1' h2' => absurd ⟨h1', h2'⟩ hc)
+              (h5 hl).2⟩⟩
       | sink =>
         have hay : a ≠ y := hy ((.sink, t), a) (by simp) rfl
         obtain ⟨E1, h0, h1, h2, h3, h4, h5⟩ := ih as (i + 1) _ hy' E hE
@@ -677,10 +742,10 @@ theorem callPostAux_frame {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
           obtain ⟨hl1, hs⟩ := h5 hl
           rw [killE_live] at hl1
           simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hl1
-          refine ⟨hl1.1, hsurv E0 (fun _ => hl1.2) (fun _ h => by cases h) (fun pa hpa => ?_)⟩
-          have := hs pa hpa
-          unfold hits at this ⊢
-          rwa [killE_ty, killE_mode, killE_vdeps] at this
+          refine ⟨hl1.1, hsurv E0 (fun _ => hl1.2) (fun _ h => by cases h) (fun h => by cases h)
+            ⟨fun pa hpa => ?_, fun k a' t' h1' h2' h3' h4' => ?_⟩⟩
+          · have := hs.1 pa hpa; simpa only [killE_hits_eq] using this
+          · have := hs.2 k a' t' h1' h2' h3' h4'; simpa only [killE_hits_eq] using this
       | inout b =>
         have hay : a ≠ y := hy ((.inout b, t), a) (by simp) rfl
         obtain ⟨E1, h0, h1, h2, h3, h4, h5⟩ := ih as (i + 1) _ hy' E hE
@@ -694,11 +759,10 @@ theorem callPostAux_frame {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
           obtain ⟨hl1, hs⟩ := h5 hl
           rw [killE_live] at hl1
           simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hl1
-          refine ⟨hl1.1, hsurv E0 (fun h => by cases h) (fun b' h => by cases h; exact hl1.2)
-            (fun pa hpa => ?_)⟩
-          have := hs pa hpa
-          unfold hits at this ⊢
-          rwa [killE_ty, killE_mode, killE_vdeps] at this
+          refine ⟨hl1.1, hsurv E0 (fun h => by cases h) (fun b' h => by cases h; exact hl1.2) (fun h => by cases h)
+            ⟨fun pa hpa => ?_, fun k a' t' h1' h2' h3' h4' => ?_⟩⟩
+          · have := hs.1 pa hpa; simpa only [killE_hits_eq] using this
+          · have := hs.2 k a' t' h1' h2' h3' h4'; simpa only [killE_hits_eq] using this
 
 /-- AGORA-1316: `callPostAux_frame`'s converse: a binding the call neither
     moves nor changes, live, and hit by none of the call's kills of the
@@ -707,7 +771,7 @@ theorem callPostAux_frame {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
 theorem callPostAux_frame_live {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
     ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx),
       (∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y) →
-      ∀ E0, Γ y = some E0 → E0.live = true → Survives ps as E0 →
+      ∀ E0, Γ y = some E0 → E0.live = true → Survives Γ0 fn ps as i E0 →
         ∃ E, callPostAux Γ0 fn args ps as i Γ y = some E ∧ E.live = true ∧ E.vdeps = E0.vdeps := by
   intro ps
   induction ps with
@@ -720,10 +784,18 @@ theorem callPostAux_frame_live {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var}
     | cons a as =>
       have hy' : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y :=
         fun pa hpa => hy pa (by simp [hpa])
-      have hs' : Survives ps as E0 := fun pa hpa => hs pa (by simp [hpa])
-      obtain ⟨hsk, hio⟩ := hs ((pm, t), a) (by simp)
+      have hs' : Survives Γ0 fn ps as (i + 1) E0 := hs.tail
+      obtain ⟨hsk, hio⟩ := hs.1 ((pm, t), a) (by simp)
       cases pm with
-      | inp => exact ih as (i + 1) Γ hy' E0 h0 hl hs'
+      | inp =>
+        simp only [callPostAux]
+        by_cases hc : fn.thruOn.contains i = true ∧ fn.thruPart.contains i = true
+        · rw [if_pos hc]
+          have hk := hs.2 0 a t rfl rfl (by simpa using hc.1) (by simpa using hc.2)
+          have h0' : (kill (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) Γ) y = some E0 := by
+            simp only [A2.kill, h0, Option.map_some, Option.some.injEq]; unfold killE; rw [hk]; rfl
+          exact ih as (i + 1) _ hy' E0 h0' hl hs'
+        · rw [if_neg hc]; exact ih as (i + 1) Γ hy' E0 h0 hl hs'
       | sink =>
         have hay : a ≠ y := hy ((.sink, t), a) (by simp) rfl
         have hk : killE .replace false a E0 = E0 := by unfold killE; rw [hsk rfl]; rfl
@@ -760,7 +832,13 @@ theorem callPostAux_frame_flags {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var
       have hy' : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y :=
         fun pa hpa => hy pa (by simp [hpa])
       cases pm with
-      | inp => exact ih as (i + 1) Γ hy' E hE
+      | inp =>
+        simp only [callPostAux] at hE; split at hE
+        · obtain ⟨E1, h0, h1, h2⟩ := ih as (i + 1) _ hy' E hE
+          simp only [A2.kill] at h0
+          obtain ⟨E0, hE0, rfl⟩ := Option.map_eq_some_iff.mp h0
+          exact ⟨E0, hE0, by rw [h1, killE_dtor], by rw [h2, killE_dbind]⟩
+        · exact ih as (i + 1) Γ hy' E hE
       | sink =>
         have hay : a ≠ y := hy ((.sink, t), a) (by simp) rfl
         obtain ⟨E1, h0, h1, h2⟩ := ih as (i + 1) _ hy' E hE
@@ -808,10 +886,10 @@ theorem callPostAux_armed {Γ0 : Ctx} {fn : Fn} {args : List Var}
         have := hv (j + 1) (by simp; omega) b (by simpa using hb) Ea (by simpa using ha) hd
         simpa using this
       -- killing keeps what this asks of an entry
-      have hk : ∀ e hv0 y E1, A2.kill e hv0 a Γ y = some E1 → E1.dtor = true → ∃ E0, Γ0 y = some E0 ∧
+      have hk : ∀ e hv0 x y E1, A2.kill e hv0 x Γ y = some E1 → E1.dtor = true → ∃ E0, Γ0 y = some E0 ∧
           E0.dtor = true ∧ E1.mode = E0.mode ∧ E1.ty = E0.ty ∧
           ∀ d ∈ E1.vdeps, d.kind.isName = false → d ∈ E0.vdeps := by
-        intro e hv0 y E1 hy hd
+        intro e hv0 x y E1 hy hd
         simp only [A2.kill] at hy
         obtain ⟨E2, h2, rfl⟩ := Option.map_eq_some_iff.mp hy
         rw [killE_dtor] at hd
@@ -819,13 +897,16 @@ theorem callPostAux_armed {Γ0 : Ctx} {fn : Fn} {args : List Var}
         exact ⟨E0, h0, hd0, by rw [killE_mode]; exact hm0, by rw [killE_ty]; exact ht0,
           fun d hdd hnm => hs0 d (by rwa [killE_vdeps] at hdd) hnm⟩
       cases pm with
-      | inp => simpa [callPostAux] using ih as (i + 1) Γ h hv'
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ (hk _ _ _) hv'
+        · exact ih as (i + 1) Γ h hv'
       | sink =>
         simp only [callPostAux]
         refine ih as (i + 1) _ (fun y E1 hy hd => ?_) hv'
         by_cases hya : y = a
         · subst hya; simp only [setE, upd_same, Option.some.injEq] at hy; subst hy; simp at hd
-        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ y E1 hy hd
+        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ _ y E1 hy hd
       | inout b =>
         simp only [callPostAux]
         refine ih as (i + 1) _ (fun y E1 hy hd => ?_) hv'
@@ -838,7 +919,7 @@ theorem callPostAux_armed {Γ0 : Ctx} {fn : Fn} {args : List Var}
             have ht : t.holdsView = false := hv 0 (by simp) b rfl Ea (by simpa using ha) (harm y Ea ha hd)
             exact ⟨Ea, rfl, hd, by simp [argE, ha], by simp [argE, ha],
               fun d hdd _ => by simpa [Entry.vdeps, argE, ha, ht] using hdd⟩
-        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ y E1 hy hd
+        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ _ y E1 hy hd
 
 theorem killNames_flags : ∀ (ds : List Dep) {Γ : Ctx} {y : Var} {E1 : Entry}, killNames ds Γ y = some E1 →
     ∃ E2, Γ y = some E2 ∧ E1.dtor = E2.dtor ∧ E1.mode = E2.mode ∧ E1.ty = E2.ty ∧ E1.vdeps = E2.vdeps ∧
@@ -887,7 +968,10 @@ theorem callPostAux_noRoot {Γ0 : Ctx} {fn : Fn} {args : List Var} {s : Var}
     | nil => cases pm <;> exact h
     | cons a as =>
       cases pm with
-      | inp => exact ih as (i + 1) Γ hio' h
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ hio' (hk Γ h _ _ _)
+        · exact ih as (i + 1) Γ hio' h
       | sink =>
         refine ih as (i + 1) _ hio' (fun v E hE => ?_)
         by_cases hva : v = a
@@ -1001,7 +1085,10 @@ theorem callPostAux_base {Γ0 : Ctx} {fn : Fn} {args : List Var} :
       have has' : ∀ a' ∈ as, ∃ E0, Γ0 a' = some E0 := fun a' h' => has a' (by simp [h'])
       have hae : argE Γ0 a = E0 := by unfold argE; rw [h0]; rfl
       cases pm with
-      | inp => exact ih as (i + 1) Γ hio' has' hb
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ hio' has' (hk _ _ _)
+        · exact ih as (i + 1) Γ hio' has' hb
       | sink =>
         refine ih as (i + 1) _ hio' has' (fun y E hy => ?_)
         by_cases hya : y = a
@@ -1053,9 +1140,9 @@ theorem callPostAux_dbind {Γ0 : Ctx} {fn : Fn} {args : List Var} :
     cases as with
     | nil => cases pm <;> simpa [callPostAux] using h
     | cons a as =>
-      have hk : ∀ e hv0 y E1, A2.kill e hv0 a Γ y = some E1 → E1.dbind = true →
+      have hk : ∀ e hv0 x y E1, A2.kill e hv0 x Γ y = some E1 → E1.dbind = true →
           ∃ E0, Γ0 y = some E0 ∧ E0.dbind = true := by
-        intro e hv0 y E1 hy hd
+        intro e hv0 x y E1 hy hd
         simp only [A2.kill] at hy
         obtain ⟨E2, h2, rfl⟩ := Option.map_eq_some_iff.mp hy
         rw [killE_dbind] at hd; exact h y E2 h2 hd
@@ -1069,19 +1156,22 @@ theorem callPostAux_dbind {Γ0 : Ctx} {fn : Fn} {args : List Var} :
           simp only [argE, ha, Option.getD_some] at he
           rw [← he]; exact hd
       cases pm with
-      | inp => simpa [callPostAux] using ih as (i + 1) Γ h
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ (hk _ _ _)
+        · exact ih as (i + 1) Γ h
       | sink =>
         simp only [callPostAux]
         refine ih as (i + 1) _ (fun y E1 hy hd => ?_)
         by_cases hya : y = a
         · subst hya; simp only [setE, upd_same, Option.some.injEq] at hy; subst hy; exact harg _ rfl hd
-        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ y E1 hy hd
+        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ _ y E1 hy hd
       | inout b =>
         simp only [callPostAux]
         refine ih as (i + 1) _ (fun y E1 hy hd => ?_)
         by_cases hya : y = a
         · subst hya; simp only [setE, upd_same, Option.some.injEq] at hy; subst hy; exact harg _ rfl hd
-        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ y E1 hy hd
+        · simp only [setE, upd_ne _ _ hya] at hy; exact hk _ _ _ y E1 hy hd
 
 /-- What the context after the call says of a moved or changed argument. -/
 def postEnt (Γ0 : Ctx) (fn : Fn) (args : List Var) (i : Nat) (a : Var) (t : Ty) : PMode → Entry
@@ -1134,7 +1224,7 @@ theorem callPostAux_at {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
         have := fun Γ' => ih as (i + 1) k Γ' ha hu' hp hm E
         rw [show i + (k + 1) = i + 1 + k by omega]
         cases pm0 with
-        | inp => exact this Γ hE
+        | inp => simp only [callPostAux] at hE; split at hE <;> exact this _ hE
         | sink => exact this _ hE
         | inout b => exact this _ hE
 
@@ -1158,7 +1248,13 @@ theorem callPostAux_frame_hf {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
       have hy' : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y :=
         fun pa hpa => hy pa (by simp [hpa])
       cases pm with
-      | inp => exact ih as (i + 1) Γ hy' E hE
+      | inp =>
+        simp only [callPostAux] at hE; split at hE
+        · obtain ⟨E1, h0, h1⟩ := ih as (i + 1) _ hy' E hE
+          simp only [A2.kill] at h0
+          obtain ⟨E0, hE0, rfl⟩ := Option.map_eq_some_iff.mp h0
+          exact ⟨E0, hE0, by rw [h1, killE_heldFresh]⟩
+        · exact ih as (i + 1) Γ hy' E hE
       | sink =>
         have hay : a ≠ y := hy ((.sink, t), a) (by simp) rfl
         obtain ⟨E1, h0, h1⟩ := ih as (i + 1) _ hy' E hE
@@ -1208,7 +1304,7 @@ theorem callPostAux_at_hf {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
           have := hu (k' + 1) (by omega); simpa using this
         have := fun Γ' => ih as (i + 1) k Γ' ha hu' hp htv E
         cases pm0 with
-        | inp => exact this Γ hE
+        | inp => simp only [callPostAux] at hE; split at hE <;> exact this _ hE
         | sink => exact this _ hE
         | inout b => exact this _ hE
 
@@ -1456,7 +1552,7 @@ theorem callPost_noSelf {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var}
   have hpv : fn.params[i] = (.inout b, t) := (List.getElem?_eq_some_iff.mp hp).2
   obtain ⟨Ea, hEa, _, hok, hmvs, _⟩ := hargs i hvl
   have hnF := (hmvs (by rw [hpv]; rfl)).1
-  rcases hanch q E0 h0 hm0 d hd0 hb with hF | ⟨_, Er, hEr, hmr⟩ | ⟨_, hna, _⟩
+  rcases hanch q E0 h0 hm0 d hd0 hb with hF | ⟨_, Er, hEr, hmr, _⟩ | ⟨_, hna, _⟩
   · exact hnF (hv ▸ hF)
   · rw [← hv, hEa] at hEr; cases hEr
     rw [hpv] at hok; obtain ⟨_, hcd, _⟩ := hok
@@ -1687,7 +1783,148 @@ theorem post_ne_x (h : CallH P Γ F x fn args base kv) {y : Var} {E : Entry} (hy
 
 /-- What a call of a function with `thru` parameters will ask of their
     arguments (`ThruArgsOK`), here of none. -/
-theorem thruArgs (h : CallH P Γ F x fn args base kv) : ThruArgsOK Γ F fn args := h.thruCall.2
+theorem thruArgsOK (h : CallH P Γ F x fn args base kv) : ThruArgsOK Γ F fn args := h.thruCall.2
+
+/-- ... where the call runs, each root a live owner that may undergo
+    `.drop` and holds nothing (no region is bound). -/
+theorem thruArgs (h : CallH P Γ F x fn args base kv) (p : Nat) (hp : p ∈ fn.thruOn) :
+    ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.live = true ∧ canDo Ea.mode .drop ∧
+      argRootOf Γ (args.getD p 0) ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (argRootOf Γ (args.getD p 0)) ∧
+      (∀ v E, Γ v = some E → E.live = true → (v ≠ args.getD p 0 ∨ ¬ argPart Γ (args.getD p 0)) →
+        hits .drop false (argRootOf Γ (args.getD p 0)) E = false) ∧
+      (∀ j < args.length, j ≠ p → ∀ Eb, Γ (args.getD j 0) = some Eb →
+        argRootOf Γ (args.getD p 0) ∉ roots Eb.vdeps) ∧
+      (∀ j < args.length, j ≠ p → args.getD j 0 ≠ argRootOf Γ (args.getD p 0) ∧
+        args.getD j 0 ≠ args.getD p 0) ∧
+      (∀ i (hi : i < fn.params.length),
+        (fn.params[i].1 = .sink → hits .replace false (args.getD i 0) Ea = false) ∧
+        ∀ b, fn.params[i].1 = .inout b → hits b fn.params[i].2.elem.holdsView (args.getD i 0) Ea = false) ∧
+      (∀ d ∈ mutNames Γ args, hits d.kind.bound false d.root Ea = false) ∧
+      argRootOf Γ (args.getD p 0) ∉ roots (argE Γ (args.getD p 0)).held ∧
+      (∀ d ∈ (argE Γ (args.getD p 0)).path, d.root = argRootOf Γ (args.getD p 0) → d.kind.isName = false) ∧
+      ((argRootOf Γ (args.getD p 0) = args.getD p 0 ∧ argKindOf Γ (args.getD p 0) = .self) ∨
+        ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧
+          (argKindOf Γ (args.getD p 0) = .self → Eb.ty = Ea.ty) ∧ memDeps Eb.held = [] ∧
+          Eb.ty ≠ .int ∧ (argKindOf Γ (args.getD p 0)).viaPay ≠ true) ∧
+      (argKindOf Γ (args.getD p 0) ≠ .self → p ∈ fn.thruPart) := by
+  obtain ⟨Ea, hEa, hl, hc, hF, hdb, hds, hno, h8, h9, hsv, hmut, hsh, hsp, hshape, hpart, _⟩ := h.thruCall.2 p hp
+  have hnr := h.noRegion _ _ hEa
+  have hte : thruEff Γ (argRootOf Γ (args.getD p 0)) .drop = .drop := by
+    unfold thruEff; rw [if_neg]; intro ⟨hm, _⟩
+    have : argE Γ (argRootOf Γ (args.getD p 0)) = Ea := by unfold argE; rw [hEa]; rfl
+    rw [this] at hm; exact hnr hm
+  rw [hte] at hds hno
+  exact ⟨Ea, hEa, hl.live hnr, (hc.resolve_right fun ⟨hm, _⟩ => hnr hm).1, hF, hdb, hds, hno, h8, h9, hsv,
+    hmut, hsh, hsp, hshape, hpart⟩
+
+/-- ... at an owner: no region at run time, so the change at it is `.drop`. -/
+theorem thruEff_root (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.thruOn) (e : Eff) :
+    thruEff Γ (argRootOf Γ (args.getD p 0)) e = e := by
+  obtain ⟨Ea, hEa, _⟩ := h.thruCall.2 p hp
+  have hnr := h.noRegion _ _ hEa
+  unfold thruEff; rw [if_neg]; intro ⟨hm, _⟩
+  have : argE Γ (argRootOf Γ (args.getD p 0)) = Ea := by unfold argE; rw [hEa]; rfl
+  rw [this] at hm; exact hnr hm
+
+/-- ... and holds nothing. -/
+theorem thruRoot_held (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.thruOn) :
+    ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.held = [] := by
+  obtain ⟨Ea, hEa, _, hc, _⟩ := h.thruCall.2 p hp
+  have hnr := h.noRegion _ _ hEa
+  exact ⟨Ea, hEa, (hc.resolve_right fun ⟨hm, _⟩ => hnr hm).2.1⟩
+
+/-- AGORA-1316 (stage 4b): the way a `thru` argument reaches its root is no
+    name ... -/
+theorem thruKind_notName (h : CallH P Γ F x fn args base kv) {p : Nat} (_hp : p ∈ fn.thruOn) :
+    (argKindOf Γ (args.getD p 0)).isName = false := by
+  rcases argRootOf_cases Γ (args.getD p 0) with ⟨_, hk⟩ | ⟨_, hmd⟩
+  · rw [hk]; rfl
+  · have : (⟨argRootOf Γ (args.getD p 0), argKindOf Γ (args.getD p 0)⟩ : Dep) ∈
+        memDeps (argE Γ (args.getD p 0)).path := by rw [hmd]; simp
+    simpa using (List.mem_filter.mp this).2
+
+/-- ... and goes through no share. -/
+theorem thruKind_viaPay (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.thruOn) :
+    (argKindOf Γ (args.getD p 0)).viaPay ≠ true := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hshape, _⟩ := h.thruCall.2 p hp
+  rcases hshape with ⟨_, hk⟩ | ⟨_, _, _, _, _, _, hkvp⟩
+  · rw [hk]; simp [Kind.viaPay]
+  · exact hkvp
+
+/-- ... of a type that is no integer and holds no view. -/
+theorem thruRoot_ty (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.thruOn) :
+    ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.ty ≠ .int ∧ Ea.ty.holdsView = false := by
+  obtain ⟨Ea, hEa, _, hc, _⟩ := h.thruCall.2 p hp
+  have hnr := h.noRegion _ _ hEa
+  obtain ⟨_, _, hvf, hne⟩ := hc.resolve_right fun ⟨hm, _⟩ => hnr hm
+  exact ⟨Ea, hEa, hne, hvf⟩
+
+/-- AGORA-1316 (stage 4b): at run time an argument that is a part
+    (`argPart`) is a part-lend, of a kind other than the whole, at a part
+    parameter ... -/
+theorem part_kind (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.thruOn)
+    (hpa : argPart Γ (args.getD p 0)) : argKindOf Γ (args.getD p 0) ≠ .self ∧ p ∈ fn.thruPart := by
+  obtain ⟨Ea, hEa, _⟩ := h.thruCall.2 p hp
+  have hk : argKindOf Γ (args.getD p 0) ≠ .self := by
+    rcases hpa with hk | ⟨hm, _⟩
+    · exact hk
+    · exfalso
+      have : argE Γ (argRootOf Γ (args.getD p 0)) = Ea := by unfold argE; rw [hEa]; rfl
+      rw [this] at hm; exact h.noRegion _ _ hEa hm
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hpart⟩ := h.thruArgs p hp
+  exact ⟨hk, hpart hk⟩
+
+/-- ... so the end at its root ends it: it is dead after the call. -/
+theorem part_dead (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.thruOn)
+    (hpa : argPart Γ (args.getD p 0)) {E : Entry} (hE : callPost Γ fn args (args.getD p 0) = some E) :
+    E.live = false := by
+  obtain ⟨hk, hpp⟩ := h.part_kind hp hpa
+  obtain ⟨Er, hEr, _, _, _, _, _, _, _, hne, _, _, _, hsp, hshape, _⟩ := h.thruArgs p hp
+  obtain ⟨t, hpt⟩ := Fn.mem_thruOn hp
+  have hplt : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
+  have hpa' : p < args.length := h.len ▸ hplt
+  cases hl : E.live
+  · rfl
+  · exfalso
+    obtain ⟨E2, h2, _, _, _, _, hl2⟩ := killNames_get _ hE
+    -- the argument is moved by no other parameter
+    have hmv : ∀ pa ∈ fn.params.zip args, pa.1.1.moves = true → pa.2 ≠ args.getD p 0 := by
+      intro pa hpa0 hm he
+      obtain ⟨k, hk', hka, rfl⟩ := RSetup.mem_zip_getD hpa0
+      by_cases hkp : k = p
+      · subst hkp
+        simp only at hm; rw [List.getElem?_eq_getElem hk'] at hpt
+        rw [Option.some.inj hpt] at hm; cases hm
+      · exact (hne k hka hkp).2 he
+    obtain ⟨E0, h0, _, hm0, hp0, _, h5⟩ := callPostAux_frame fn.params args 0 Γ hmv E2 h2
+    have hs := (h5 (hl2 hl).1).2.2 p (args.getD p 0) t (by simp [List.getD, hpa'])
+      (by simpa using hpt) (by simpa using hp) (by simpa using hpp)
+    rw [h.thruEff_root hp] at hs
+    -- ... but it reaches its root otherwise than whole: a `.drop` there hits it
+    have hra : ¬ (argRootOf Γ (args.getD p 0) = args.getD p 0 ∧ argKindOf Γ (args.getD p 0) = .self) :=
+      fun ⟨_, h2'⟩ => hk h2'
+    obtain ⟨Eb, hEb, _, _, _, hntb, hkvp⟩ := hshape.resolve_left hra
+    rw [hEb] at h0; cases h0
+    have hae : argE Γ (args.getD p 0) = E0 := by unfold argE; rw [hEb]; rfl
+    obtain ⟨hmb, hmd⟩ : E0.mode = .bor ∧
+        memDeps E0.path = [⟨argRootOf Γ (args.getD p 0), argKindOf Γ (args.getD p 0)⟩] := by
+      rcases argRootOf_cases Γ (args.getD p 0) with h1 | ⟨hmb, hmd⟩
+      · exact absurd h1.2 hk
+      · rw [hae] at hmb hmd; exact ⟨hmb, hmd⟩
+    have hin : (⟨argRootOf Γ (args.getD p 0), argKindOf Γ (args.getD p 0)⟩ : Dep) ∈ E0.path :=
+      (List.mem_filter.mp (by rw [hmd]; simp : _ ∈ memDeps E0.path)).1
+    have hkn : (argKindOf Γ (args.getD p 0)).isName = false := by
+      have := (List.mem_filter.mp (by rw [hmd]; simp :
+        (⟨argRootOf Γ (args.getD p 0), argKindOf Γ (args.getD p 0)⟩ : Dep) ∈ memDeps E0.path)).2
+      simpa using this
+    have hhit : hits .drop false (argRootOf Γ (args.getD p 0)) E0 = true := by
+      unfold hits
+      simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.any_eq_true]
+      refine ⟨Or.inl hntb, ⟨argRootOf Γ (args.getD p 0), argKindOf Γ (args.getD p 0)⟩, ?_, rfl,
+        Eff.drop_kills_of hk hkn hkvp⟩
+      simp only [Entry.vdeps, hmb, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte]
+      exact List.mem_append_left _ hin
+    rw [hhit] at hs; cases hs
 
 /-- A borrowed parameter's view of its argument, at a parameter that is no
     `thru` one ... -/
@@ -1715,13 +1952,13 @@ theorem σ_param (_h : CallH P Γ F x fn args base kv) {j : Nat} (hj : j < fn.pa
   simp [hnt, Nat.add_sub_cancel_left]
 
 /-- The roots the call changes through `thru` regions. -/
-theorem T_eq (_h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv).T = thruArgsL fn args := rfl
+theorem T_eq (_h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv).T = thruArgsL Γ fn args := rfl
 
 /-- AGORA-1316: an argument at a `thru` parameter is renamed to by no
     callee variable (it is no `inout` argument, the identity clause of
     `ThruArgsOK`, and no kept view), and the caller binds it as a live
     root. -/
-theorem thru_facts (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
+theorem thru_facts (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL Γ fn args) :
     (∀ w, keptRen fn args base kv w ≠ a) ∧ ∃ Ea, Γ a = some Ea ∧ Ea.mode.isRoot = true ∧ Ea.live = true := by
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
   obtain ⟨Ea, hEa, hl, hcan, _, _, _, _, _, hne, _⟩ := h.thruArgs p hp
@@ -1733,9 +1970,10 @@ theorem thru_facts (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ th
   rcases h.kren_dom hw (h.domlt _ Ea hEa) with ⟨b, t', hwp, hwe⟩ | ⟨j, u, hk, _⟩
   · have hwp' : w ≠ p := fun e => by subst e; rw [hpt] at hwp; cases hwp
     have hwl : w < args.length := by rw [h.len]; exact (List.getElem?_eq_some_iff.mp hwp).1
-    exact hne w hwl hwp' hwe
-  · obtain ⟨_, _, _, _, _, hsa, _⟩ := h.kept_get hk
-    exact hsa (by simp [List.getD, show p < args.length by rw [h.len]; exact hplt])
+    exact (hne w hwl hwp').1 hwe
+  · -- (a `thru` callee keeps no view, `ThruCallOK`)
+    exact absurd (h.kept_get hk).1 (by
+      rw [(h.thruCall.1 (fun he => by rw [he] at hp; cases hp)).2.2.1]; simp)
 
 theorem frame_root (h : CallH P Γ F x fn args base kv) {r : Var} {Er : Entry} (hr : Γ r = some Er)
     (hro : Er.mode.isRoot = true) (hout : ∀ v, keptRen fn args base kv v ≠ r) :
@@ -1976,16 +2214,25 @@ theorem callPostAux_rootb {Γ0 : Ctx} {fn : Fn} {args : List Var} {p : Var} {Ep 
     ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx),
       (∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ p ∧
         ∀ d ∈ Ep.vdeps, d.root = pa.2 → d.kind.isName = true ∧ ∃ b, pa.1.1 = .inout b ∧ b ≠ .replace) →
+      -- (AGORA-1316 stage 4b) nor the end at a part parameter's argument's root
+      (Ep.live = true → ∀ k a t, as[k]? = some a → ps[k]? = some (.inp, t) → fn.thruOn.contains (i + k) = true →
+        fn.thruPart.contains (i + k) = true →
+        hits (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) Ep = false) →
       Γ p = some Ep → callPostAux Γ0 fn args ps as i Γ p = some Ep := by
   intro ps
   induction ps with
-  | nil => intro as i Γ _ hp; cases as <;> exact hp
+  | nil => intro as i Γ _ _ hp; cases as <;> exact hp
   | cons q ps ih =>
-    intro as i Γ hz hp
+    intro as i Γ hz hT hp
     obtain ⟨pm, t⟩ := q
     cases as with
     | nil => cases pm <;> exact hp
     | cons a as =>
+      have hT' : Ep.live = true → ∀ k a' t', as[k]? = some a' → ps[k]? = some (.inp, t') →
+          fn.thruOn.contains (i + 1 + k) = true → fn.thruPart.contains (i + 1 + k) = true →
+          hits (thruEff Γ0 (argRootOf Γ0 a') .drop) false (argRootOf Γ0 a') Ep = false :=
+        fun hl k a' t' h1 h2 h3 h4 => hT hl (k + 1) a' t' (by simpa using h1) (by simpa using h2)
+          (by rwa [show i + (k + 1) = i + 1 + k by omega]) (by rwa [show i + (k + 1) = i + 1 + k by omega])
       have hz' : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ p ∧
           ∀ d ∈ Ep.vdeps, d.root = pa.2 → d.kind.isName = true ∧ ∃ b, pa.1.1 = .inout b ∧ b ≠ .replace :=
         fun pa hpa => hz pa (by simp [hpa])
@@ -1994,16 +2241,24 @@ theorem callPostAux_rootb {Γ0 : Ctx} {fn : Fn} {args : List Var} {p : Var} {Ep 
         intro e hv hno
         simp [A2.kill, hp, killE, RSetup.hits_false_of hno]
       cases pm with
-      | inp => exact ih as (i + 1) Γ hz' hp
+      | inp =>
+        simp only [callPostAux]; split
+        · rename_i hc
+          apply ih as (i + 1) _ hz' hT'
+          cases hl : Ep.live
+          · simp [A2.kill, hp, killE_of_not (Or.inl hl)]
+          · have hn := hT hl 0 a t rfl rfl (by simpa using hc.1) (by simpa using hc.2)
+            simp [A2.kill, hp, killE, hn]
+        · exact ih as (i + 1) Γ hz' hT' hp
       | sink =>
         obtain ⟨hap, hd⟩ := hz ((.sink, t), a) (by simp) rfl
-        apply ih as (i + 1) _ hz'
+        apply ih as (i + 1) _ hz' hT'
         simp only [setE, upd_ne _ _ hap.symm]
         exact hk .replace false (fun d hd' hr => by
           obtain ⟨_, b, hb, _⟩ := hd d hd' hr; cases hb)
       | inout b =>
         obtain ⟨hap, hd⟩ := hz ((.inout b, t), a) (by simp) rfl
-        apply ih as (i + 1) _ hz'
+        apply ih as (i + 1) _ hz' hT'
         simp only [setE, upd_ne _ _ hap.symm]
         exact hk _ _ (fun d hd' hr => by
           obtain ⟨hn, b', hb, hbr⟩ := hd d hd' hr
@@ -2022,7 +2277,11 @@ theorem _root_.A2.CallA.post_rootb (h : CallA Γ F fn args) {p : Var} {Ep : Entr
     (hrb : Ep.mode = .rootb) : callPost Γ fn args p = some Ep := by
   have hanch := h.anch p Ep hp hrb
   have haux : callPostAux Γ fn args fn.params args 0 Γ p = some Ep := by
-    refine callPostAux_rootb fn.params args 0 Γ (fun pa hpa hm => ?_) hp
+    refine callPostAux_rootb fn.params args 0 Γ (fun pa hpa hm => ?_)
+      (fun hl k a t h1 h2 h3 _ => by
+        have hk : k < args.length := (List.getElem?_eq_some_iff.mp h1).1
+        have ha : args.getD k 0 = a := by simp [List.getD, h1]
+        rw [← ha]; exact h.thruRb p Ep hp hrb hl k (by simpa using h3)) hp
     obtain ⟨k, hk, _, rfl⟩ := RSetup.mem_zip_getD hpa
     obtain ⟨Ea, hEa, _, hok, hmv, hpin⟩ := h.arg k hk
     simp only at hm ⊢
@@ -2039,7 +2298,7 @@ theorem _root_.A2.CallA.post_rootb (h : CallA Γ F fn args) {p : Var} {Ep : Entr
         rcases hcan with hm' | ⟨b', hm', _⟩ <;> rw [hrb] at hm' <;> cases hm'
     refine ⟨hne, fun d hd hr => ?_⟩
     by_cases hb : d.kind.bound = .none
-    · rcases hanch d hd hb with h' | ⟨_, Er, hEr, hreg⟩ | ⟨_, harg, _⟩
+    · rcases hanch d hd hb with h' | ⟨_, Er, hEr, hreg, _⟩ | ⟨_, harg, _⟩
       · exact absurd (hr ▸ h') haF
       rotate_right
       · -- AGORA-937 (B3): a held anchor's root is no argument
@@ -2077,7 +2336,7 @@ theorem _root_.A2.CallA.post_rootb (h : CallA Γ F fn args) {p : Var} {Ep : Entr
   have hb' : d.kind.bound ≠ .none := by simpa using hb
   have hno : hits d.kind.bound false d.root Ep = false := RSetup.hits_false_of (fun d' hd' hr => by
     by_cases hb0 : d'.kind.bound = .none
-    · rcases hanch d' hd' hb0 with h' | ⟨_, Er, hEr, hreg⟩ | ⟨hha, _⟩
+    · rcases hanch d' hd' hb0 with h' | ⟨_, Er, hEr, hreg, _⟩ | ⟨hha, _⟩
       · exact absurd (hr ▸ h') hF
       rotate_right
       · -- AGORA-937 (B3): the change by name spares a held view (`NamesFree`)
@@ -2106,7 +2365,8 @@ theorem post_named (_h : CallH P Γ F x fn args base kv) {p : Var} {Ep : Entry} 
     (hn : Ep.named) (hnm : ∀ k (hk : k < fn.params.length), fn.params[k].1.moves = true → args.getD k 0 ≠ p) :
     callPost Γ fn args p = some Ep := by
   have haux : callPostAux Γ fn args fn.params args 0 Γ p = some Ep := by
-    refine callPostAux_rootb fn.params args 0 Γ (fun pa hpa hm => ⟨?_, fun d hd => ?_⟩) hp
+    refine callPostAux_rootb fn.params args 0 Γ (fun pa hpa hm => ⟨?_, fun d hd => ?_⟩)
+      (fun _ k a t _ _ _ _ => by unfold hits; rw [hn.vdeps]; simp) hp
     · obtain ⟨k, hk, _, rfl⟩ := RSetup.mem_zip_getD hpa
       exact hnm k hk hm
     · rw [hn.vdeps] at hd; cases hd
@@ -2266,7 +2526,7 @@ theorem frame_sat (h : CallH P Γ F x fn args base kv) :
   obtain ⟨E0, h0, ht0, hm0, hp0, hh0, hsv⟩ := callPostAux_frame fn.params args 0 Γ hmv E2 h2
   rw [← ht2] at ht0; rw [← hm2] at hm0; rw [← hp2] at hp0; rw [← hh2] at hh0
   replace hl := (hl2 hl).1
-  have hs := ((hsv hl).2 ((.inout b, t), args.getD v 0)
+  have hs := ((hsv hl).2.1 ((.inout b, t), args.getD v 0)
     (mem_zip_of hvp (h.len ▸ lt_of_get hvp))).2 b rfl
   have hn0 : E0.ty ≠ .int ∨ E0.mode = .rootb := by rwa [← ht0, ← hm0]
   have hd0 : d ∈ E0.vdeps := by unfold Entry.vdeps at hd ⊢; rwa [← hm0, ← hp0, ← hh0]
@@ -2285,11 +2545,12 @@ noncomputable abbrev callST (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var
     (kv : KeptV := none) : RSetup :=
   callS Γ F fn args base x kv
 
-/-- What a region stands for: a `thru` region its argument; any other what
-    the arguments hold in memory. -/
+/-- What a region stands for: a `thru` region its argument's root; any
+    other what the arguments hold in memory. -/
 theorem CallH.mem_thruσ (h : CallH P Γ F x fn args base kv) {v : Var} {d : Dep}
     (hd : d ∈ thruσ Γ F fn args base x kv v) :
-    (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn ∧ d = ⟨args.getD (v - fn.nvars) 0, .self⟩) ∨
+    (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn ∧
+      d = ⟨argRootOf Γ (args.getD (v - fn.nvars) 0), (argKindOf Γ (args.getD (v - fn.nvars) 0)).coarse⟩) ∨
       (¬ (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn) ∧
         ∃ a ∈ args, (argE Γ a).ty ≠ .int ∧ d ∈ coarseMem (argE Γ a).held) := by
   simp only [thruσ, callS] at hd
@@ -2310,8 +2571,8 @@ theorem CallH.mem_thruσ (h : CallH P Γ F x fn args base kv) {v : Var} {d : Dep
         exact Or.inr ⟨fun ⟨_, hm⟩ => hc (by simpa using hm), _, ha, hint, hd⟩
   · cases hd
 
-/-- A `thru` index's argument is a root the call changes. -/
-theorem thruArgsL_of {p : Nat} (hp : p ∈ fn.thruOn) : args.getD p 0 ∈ thruArgsL fn args :=
+/-- A `thru` index's argument's root is a root the call changes. -/
+theorem thruArgsL_of {p : Nat} (hp : p ∈ fn.thruOn) : argRootOf Γ (args.getD p 0) ∈ thruArgsL Γ fn args :=
   List.mem_map.mpr ⟨p, hp, rfl⟩
 
 theorem allKinds_self {rs : List Var} {r : Var} (hr : r ∈ rs) : (⟨r, .self⟩ : Dep) ∈ allKinds rs := by
@@ -2334,15 +2595,31 @@ theorem thruPe_not {v : Var} (hc : fn.thruOn.contains v = false) :
 
 namespace CallH
 
-/-- A `thru` argument is depended on by no argument (`ThruArgsOK`). -/
-theorem thru_free (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
-    ∀ j < args.length, ∀ Eb, Γ (args.getD j 0) = some Eb → a ∉ roots Eb.vdeps := by
+/-- A root the call changes through a `thru` region is held by no argument,
+    and reached by none but by its handle (`ThruArgsOK`: by the borrow of the
+    whole of it that hands it over, stage 4a). -/
+theorem thru_free (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL Γ fn args) :
+    ∀ j < args.length, ∀ Eb, Γ (args.getD j 0) = some Eb →
+      a ∉ roots Eb.held ∧ ∀ d ∈ Eb.vdeps, d.root = a → d.kind.isName = false := by
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
-  obtain ⟨_, _, _, _, _, _, _, _, hargs, _⟩ := h.thruArgs p hp
-  exact hargs
+  obtain ⟨_, _, _, _, _, _, _, _, hargs, _, _, _, hsh, hsp, _⟩ := h.thruArgs p hp
+  intro j hj Eb hEb
+  by_cases hjp : j = p
+  · subst hjp
+    have hae : argE Γ (args.getD j 0) = Eb := by unfold argE; rw [hEb]; rfl
+    rw [hae] at hsh hsp
+    refine ⟨hsh, fun d hd hdr => ?_⟩
+    unfold Entry.vdeps at hd
+    rcases List.mem_append.mp hd with hd | hd
+    · split at hd
+      · cases hd
+      · exact hsp d hd hdr
+    · exact absurd (hdr ▸ List.mem_map_of_mem hd) hsh
+  · have hn := hargs j hj hjp Eb hEb
+    exact ⟨fun hr => hn (held_vdeps hr), fun d hd hdr => absurd (hdr ▸ List.mem_map_of_mem hd) hn⟩
 
 /-- ... so it is no root an argument lends (`R`) ... -/
-theorem thru_notR (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
+theorem thru_notR (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL Γ fn args) :
     a ∉ callR Γ args := fun hr => by
   obtain ⟨b, hb, _, hrh⟩ := mem_callR.mp hr
   obtain ⟨j, hj, rfl⟩ := mem_args hb
@@ -2351,16 +2628,16 @@ theorem thru_notR (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thr
   obtain ⟨_, h1, hl, _⟩ := h.arg j hjp
   rw [hEb] at h1; cases h1
   rw [hae] at hrh
-  exact h.thru_free ha j hj Eb hEb (held_vdeps (roots_memDeps hrh))
+  exact (h.thru_free ha j hj Eb hEb).1 (roots_memDeps hrh)
 
 /-- ... no frozen binding (`Fc`) ... -/
-theorem thru_notFc (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL fn args) :
+theorem thru_notFc (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ thruArgsL Γ fn args) :
     a ∉ F ++ zNk Γ fn args base kv := fun hm => by
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
   obtain ⟨_, _, _, _, hF, _⟩ := h.thruArgs p hp
   rcases List.mem_append.mp hm with hm | hm
   · exact hF hm
-  · have hz : args.getD p 0 ∈ zN Γ fn args base := by
+  · have hz : argRootOf Γ (args.getD p 0) ∈ zN Γ fn args base := by
       cases kv with
       | none => exact hm
       | some k => obtain ⟨_, _, sv⟩ := k; exact (List.mem_filter.mp hm).1
@@ -2368,19 +2645,22 @@ theorem thru_notFc (h : CallH P Γ F x fn args base kv) {a : Var} (ha : a ∈ th
 
 /-- ... and no root of a name an argument holds (`N`). -/
 theorem thru_notN (h : CallH P Γ F x fn args base kv) {d : Dep} (hd : d ∈ argNames Γ args) :
-    d.root ∉ thruArgsL fn args := fun ha => by
-  obtain ⟨j, hj, Ea, hEa, _, _, hdv, _⟩ := h.toCallA.argNames_mem hd
-  exact h.thru_free ha j (by rw [h.len]; exact hj) Ea hEa (List.mem_map_of_mem hdv)
+    d.root ∉ thruArgsL Γ fn args := fun ha => by
+  obtain ⟨j, hj, Ea, hEa, _, _, hdv, hnm⟩ := h.toCallA.argNames_mem hd
+  have := (h.thru_free ha j (by rw [h.len]; exact hj) Ea hEa).2 d hdv rfl
+  rw [this] at hnm; cases hnm
 
-/-- What a region stands for in `callST`: a `thru` region its argument alone. -/
+/-- What a region stands for in `callST`: a `thru` region its argument's
+    root alone. -/
 theorem thruσ_T (h : CallH P Γ F x fn args base kv) {v : Var} {d : Dep}
-    (hd : d ∈ thruσ Γ F fn args base x kv v) (hT : d.root ∈ thruArgsL fn args) :
-    fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn ∧ thruσ Γ F fn args base x kv v = [⟨d.root, .self⟩] ∧
-      d.root = args.getD (v - fn.nvars) 0 := by
+    (hd : d ∈ thruσ Γ F fn args base x kv v) (hT : d.root ∈ thruArgsL Γ fn args) :
+    fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn ∧ thruσ Γ F fn args base x kv v = [d] ∧
+      d.root = argRootOf Γ (args.getD (v - fn.nvars) 0) ∧
+      d.kind = (argKindOf Γ (args.getD (v - fn.nvars) 0)).coarse := by
   rcases h.mem_thruσ hd with ⟨hv, hp, rfl⟩ | ⟨_, a, ha, _, hd⟩
   · obtain ⟨t, ht⟩ := Fn.mem_thruOn hp
     have hlt : v - fn.nvars < fn.params.length := (List.getElem?_eq_some_iff.mp ht).1
-    refine ⟨hv, hp, ?_, rfl⟩
+    refine ⟨hv, hp, ?_, rfl, rfl⟩
     have hc : fn.nvars ≤ v ∧ v < fn.nvars + fn.params.length :=
       ⟨hv, by have h2 := Nat.add_lt_add_left hlt fn.nvars; rwa [Nat.add_sub_cancel' hv] at h2⟩
     simp only [thruσ, callS]
@@ -2391,7 +2671,7 @@ theorem thruσ_T (h : CallH P Γ F x fn args base kv) {v : Var} {d : Dep}
     argument reaches no `thru` argument: it is another binding (`ThruArgsOK`),
     and depends on none (`thru_free`). -/
 theorem pe_notT (h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.contains v = false) {d : Dep}
-    (hd : d ∈ (callPe Γ fn.params args v).vdeps) : d.root ∉ thruArgsL fn args := fun hT => by
+    (hd : d ∈ (callPe Γ fn.params args v).vdeps) : d.root ∉ thruArgsL Γ fn args := fun hT => by
   obtain ⟨p, hp, hpe⟩ := List.mem_map.mp hT
   unfold callPe at hd
   split at hd
@@ -2401,7 +2681,9 @@ theorem pe_notT (h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.c
     obtain ⟨_, h1, hl, _⟩ := h.arg v hvl
     rw [hEb] at h1; cases h1
     rw [hae] at hd
-    have hfree := h.thru_free hT v (by rw [h.len]; exact hvl)
+    have hvp : v ≠ p := fun e => by subst e; simp [List.contains_eq_mem, hp] at hc
+    obtain ⟨_, _, _, _, _, _, _, _, hargs, hne, _⟩ := h.thruArgs p hp
+    have hfree := hargs v (by rw [h.len]; exact hvl) hvp
     split at hd
     · simp [Entry.vdeps, Mode.ownSlot] at hd
     · simp only [Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.mem_append] at hd
@@ -2409,39 +2691,43 @@ theorem pe_notT (h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.c
       · obtain ⟨d1, hd1, rfl⟩ := List.mem_map.mp (typedDeps_sub _ _ hd)
         rw [Dep.coarse_root] at hpe
         rcases roots_derive (List.mem_map_of_mem (f := Dep.root) hd1) with ⟨_, hb⟩ | ⟨ho, hr⟩
-        · -- the argument itself: another than the `thru` one
-          obtain ⟨_, _, _, _, _, _, _, _, _, hne, _⟩ := h.thruArgs p hp
-          have hvp : v ≠ p := fun e => by subst e; simp [List.contains_eq_mem, hp] at hc
-          exact hne v (by rw [h.len]; exact hvl) hvp (hb.symm.trans hpe.symm)
+        · -- the argument itself: another than the `thru` one's root
+          exact (hne v (by rw [h.len]; exact hvl) hvp).1 (hb.symm.trans hpe.symm)
         · refine hfree Eb hEb ?_
           have h1 : d1.root ∈ roots Eb.vdeps := by
             unfold Entry.vdeps; rw [ho]
             simp only [Bool.false_eq_true, ↓reduceIte, roots, List.map_append, List.mem_append]
             exact Or.inl hr
-          simpa using h1
+          rw [hpe]; exact h1
       · obtain ⟨d1, hd1, rfl⟩ := List.mem_map.mp (typedDeps_sub _ _ hd)
         rw [Dep.coarse_root] at hpe
         have h1 : d1.root ∈ roots Eb.vdeps := held_vdeps (List.mem_map_of_mem hd1)
-        exact hfree Eb hEb (by simpa using h1)
+        exact hfree Eb hEb (by rw [hpe]; exact h1)
   · simp [Entry.vdeps, Mode.ownSlot] at hd
 
-/-- A `thru` argument, in the frame the call places the body in: bound, of
-    the parameter's type. -/
+/-- A `thru` argument's root, in the frame the call places the body in:
+    bound, of the parameter's type. -/
 theorem thru_frame (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty}
-    (hpt : fn.params[p]? = some (.inp, t)) (hp : p ∈ fn.thruOn) :
-    ∃ Ea, (callS Γ F fn args base x kv).Φ (args.getD p 0) = some Ea ∧ Ea.ty = t := by
-  have ha : args.getD p 0 ∈ thruArgsL fn args := thruArgsL_of hp
+    (hpt : fn.params[p]? = some (.inp, t)) (hp : p ∈ fn.thruOn) (hk : argKindOf Γ (args.getD p 0) = .self) :
+    ∃ Ea, (callS Γ F fn args base x kv).Φ (argRootOf Γ (args.getD p 0)) = some Ea ∧ Ea.ty = t := by
+  have ha : argRootOf Γ (args.getD p 0) ∈ thruArgsL Γ fn args := thruArgsL_of hp
   obtain ⟨hout, Ea0, hEa0, _, _⟩ := h.thru_facts ha
-  have hax : args.getD p 0 ≠ x := fun e => by rw [e, h.fresh] at hEa0; cases hEa0
+  have hax : argRootOf Γ (args.getD p 0) ≠ x := fun e => by rw [e, h.fresh] at hEa0; cases hEa0
   have hplt : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
   obtain ⟨Ea, hEa, _, hok, _⟩ := h.arg p hplt
-  rw [hEa0] at hEa; cases hEa
   rw [List.getElem?_eq_getElem hplt] at hpt
-  have hok' : Ea0.ty = t := by
+  have hok1 : Ea.ty = t := by
     have := Option.some.inj hpt
     rw [this] at hok; exact hok
-  obtain ⟨E1, h1⟩ : ∃ E1, callPost Γ fn args (args.getD p 0) = some E1 := by
-    have := h.postdt.1 (args.getD p 0); rw [hEa0] at this
+  -- (the argument is the root, or a borrow of the whole of it, of its type)
+  have hok' : Ea0.ty = t := by
+    obtain ⟨Er, hEr, _, _, _, _, _, _, _, _, _, _, _, _, hshape⟩ := h.thruArgs p hp
+    rw [hEa0] at hEr; cases hEr
+    rcases hshape with he | ⟨Eb, hEb, _, htb, _⟩
+    · rw [he.1] at hEa0; rw [hEa0] at hEa; cases hEa; exact hok1
+    · rw [hEb] at hEa; cases hEa; rw [← htb hk]; exact hok1
+  obtain ⟨E1, h1⟩ : ∃ E1, callPost Γ fn args (argRootOf Γ (args.getD p 0)) = some E1 := by
+    have := h.postdt.1 (argRootOf Γ (args.getD p 0)); rw [hEa0] at this
     exact Option.isSome_iff_exists.mp this
   obtain ⟨E0, h0, _, ht⟩ := h.postdt.2 _ E1 h1
   rw [hEa0] at h0; cases h0
@@ -2495,29 +2781,74 @@ theorem post_src (h : CallH P Γ F x fn args base kv) {y : Var} {E1 : Entry}
     refine Or.inl ⟨E0, h0, km.trans hm0, kp.trans hp0, kh.trans hh0, kd.trans hd0,
       fun hl => (hl0 (kl hl)).1, fun i hi hm he => hmv ⟨i, hi, hm, he⟩⟩
 
+/-- AGORA-1316 (stage 4b): a root the call changes, in the frame, is of a
+    type that holds no view and is no integer. -/
+theorem thru_vf (h : CallH P Γ F x fn args base kv) {r : Var} (hr : r ∈ thruArgsL Γ fn args) :
+    ∀ E, (callS Γ F fn args base x kv).Φ r = some E → E.ty.holdsView = false ∧ E.ty ≠ .int := by
+  intro E hE
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+  obtain ⟨Ea, hEa, hne, hvf⟩ := h.thruRoot_ty hp
+  obtain ⟨_, E2, h2, rfl⟩ := h.frame_some hE
+  have hax : argRootOf Γ (args.getD p 0) ≠ x := fun e => by rw [e, h.fresh] at hEa; cases hEa
+  simp only [setE, upd_ne _ _ hax] at h2
+  obtain ⟨E0, h0, _, ht⟩ := h.postdt.2 _ E2 h2
+  rw [hEa] at h0; cases h0
+  rw [clean_ty, ht]; exact ⟨hvf, hne⟩
+
+/-- AGORA-1316 (stage 4a): a root the call changes through a `thru` region
+    is bound in the frame, holding nothing, unarmed (`ThruArgsOK`), as it
+    was before the call. -/
+theorem thru_held (h : CallH P Γ F x fn args base kv) {r : Var} (hr : r ∈ thruArgsL Γ fn args) :
+    ∃ E, (callS Γ F fn args base x kv).Φ r = some E ∧ E.held = [] ∧ E.dbind = false := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+  obtain ⟨Ea, hEa, _, _, _, hdb, _, _, _, hne, _⟩ := h.thruArgs p hp
+  obtain ⟨Ea', hEa', hh⟩ := h.thruRoot_held hp
+  rw [hEa] at hEa'; cases hEa'
+  have hout := (h.thru_facts hr).1
+  have hax : argRootOf Γ (args.getD p 0) ≠ x := fun e => by rw [e, h.fresh] at hEa; cases hEa
+  obtain ⟨E1, h1⟩ : ∃ E1, callPost Γ fn args (argRootOf Γ (args.getD p 0)) = some E1 := by
+    have := h.postdt.1 (argRootOf Γ (args.getD p 0)); rw [hEa] at this
+    exact Option.isSome_iff_exists.mp this
+  have hh1 : E1.held = [] := by
+    rcases h.post_src h1 with ⟨E0, h0, _, _, hh0, _⟩ | ⟨k, hk, hmv, hka, _⟩
+    · rw [hEa] at h0; cases h0; rw [hh0]; exact hh
+    · exfalso
+      obtain ⟨t, hpt⟩ := Fn.mem_thruOn hp
+      by_cases hkp : k = p
+      · subst hkp; rw [List.getElem?_eq_getElem hk] at hpt
+        rw [Option.some.inj hpt] at hmv; cases hmv
+      · exact (hne k (by rw [h.len]; exact hk) hkp).1 hka
+  have hd1 : E1.dbind = false := by
+    cases hd : E1.dbind
+    · rfl
+    · obtain ⟨E0, h0, hd0⟩ := h.post_dbind h1 hd
+      rw [hEa] at h0; cases h0; rw [hdb] at hd0; cases hd0
+  refine ⟨E1.clean, by rw [h.frame_of hout hax, h1]; rfl, by unfold Entry.clean; split <;> simp [hh1, memDeps], by rw [Entry.clean_dbind]; exact hd1⟩
+
 /-- **A `thru` argument in the frame the call places the body in**
     (`RSetup.OK.T_ent`): live, allowing `.drop`, holding no view of its own
     tree, and no live binding a `.drop` of it hits.
     What `CallH.sOK` will give for a call that reaches a `thru` parameter
     (`thruArgs`, `thruOK`). -/
 theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Var}
-    (hr : r ∈ thruArgsL fn args) :
+    (hr : r ∈ thruArgsL Γ fn args) :
     ∃ E, (callS Γ F fn args base x kv).Φ r = some E ∧ E.live = true ∧ canDo E.mode .drop ∧
       OwnFree r E ∧ DtorSafe (callS Γ F fn args base x kv).Φ .drop false r ∧
       HeldOK (callS Γ F fn args base x kv).Φ .drop r ∧
       ∀ y E', (callS Γ F fn args base x kv).Φ y = some E' → E'.live = true → hits .drop false r E' = false := by
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
-  obtain ⟨Ea, hEa, hl, hcan, _, _, hds, hno, hargs, hne, hsurv, hmut⟩ := h.thruArgs p hp
+  obtain ⟨Ea, hEa, hl, hcan, _, _, hds, hno, hargs, hne, hsurv, hmut, _, _, hshape⟩ := h.thruArgs p hp
   have hpthru : p ∈ fn.thru := (List.mem_filter.mp hp).1
   obtain ⟨t, hpt⟩ := Fn.mem_thruOn hp
   have hplt : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
-  generalize ha : args.getD p 0 = a at hEa hds hno hargs hne ⊢
+  have hrT : argRootOf Γ (args.getD p 0) ∈ thruArgsL Γ fn args := thruArgsL_of hp
+  generalize ha : argRootOf Γ (args.getD p 0) = a at hEa hds hno hargs hne hshape hrT ⊢
   have hfnok := h.fnok
   obtain ⟨_, _, _, _, _, _, _, _, _, houts, _⟩ := hfnok
   -- an argument the call hands reaches `a` in no way but by being it
   have hargNo : ∀ j (hj : j < fn.params.length), j ≠ p → ∀ Eb, Γ (args.getD j 0) = some Eb →
       args.getD j 0 ≠ a ∧ a ∉ roots Eb.vdeps := fun j hj hjp Eb hEb => by
-    exact ⟨hne j (by rw [h.len]; exact hj) hjp, hargs j (by rw [h.len]; exact hj) Eb hEb⟩
+    exact ⟨(hne j (by rw [h.len]; exact hj) hjp).1, hargs j (by rw [h.len]; exact hj) hjp Eb hEb⟩
   -- what the call adds to an argument it changes reaches no `thru` argument
   have hextra : ∀ k d, d ∈ outHeld Γ fn args k ++ heldOfArgs Γ args → d.root ≠ a := by
     intro k d hd hda
@@ -2550,10 +2881,11 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
         have hjp : j < fn.params.length := h.len ▸ hj
         obtain ⟨Eb, hEb, hae⟩ := h.toCallA.argE_eq hjp
         rw [hae] at hhe
-        have := held_vdeps (roots_memDeps (coarseMem_roots hhe))
-        exact hargs j hj Eb hEb (by rw [← hda]; simpa using this)
-      · obtain ⟨j, hj, Eb, hEb, _, _, hdv, _⟩ := h.toCallA.argNames_mem hd
-        exact hargs j (by rw [h.len]; exact hj) Eb hEb (by rw [← hda]; exact List.mem_map_of_mem hdv)
+        have := roots_memDeps (coarseMem_roots hhe)
+        exact (h.thru_free hrT j hj Eb hEb).1 (by rw [← hda]; simpa using this)
+      · obtain ⟨j, hj, Eb, hEb, _, _, hdv, hnm⟩ := h.toCallA.argNames_mem hd
+        have := (h.thru_free hrT j (by rw [h.len]; exact hj) Eb hEb).2 _ hdv hda
+        rw [this] at hnm; cases hnm
   -- after the call, a binding that reaches `a` is one of the frame's, as it was
   have hpostT : ∀ y E1, callPost Γ fn args y = some E1 → a ∈ roots E1.vdeps →
       ∃ E0, Γ y = some E0 ∧ (E1.live = true → E0.live = true) ∧ E1.vdeps = E0.vdeps ∧
@@ -2618,17 +2950,21 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
         rw [hz] at hm
         rw [List.getElem?_eq_getElem hil] at hpt
         rw [Option.some.inj hpt] at hm; cases hm
-      exact hne i hia hip (by simpa [List.getD, hia] using he)
-    have hsv : Survives fn.params args Ea := by
-      intro pa hpa
-      obtain ⟨i, hi⟩ := List.getElem_of_mem hpa
-      obtain ⟨hi', rfl⟩ := hi
-      have hil : i < fn.params.length := by simp at hi'; omega
-      have hia : i < args.length := by simp at hi'; omega
-      obtain ⟨h1', h2'⟩ := hsurv i hil
-      simp only [List.getElem_zip]
-      have hg : args[i] = args.getD i 0 := by simp [List.getD, hia]
-      rw [hg]; exact ⟨h1', h2'⟩
+      exact (hne i hia hip).1 (by simpa [List.getD, hia] using he)
+    have hsv : Survives Γ fn fn.params args 0 Ea := by
+      refine ⟨fun pa hpa => ?_, fun k a' t' _ _ _ _ => ?_⟩
+      · obtain ⟨i, hi⟩ := List.getElem_of_mem hpa
+        obtain ⟨hi', rfl⟩ := hi
+        have hil : i < fn.params.length := by simp at hi'; omega
+        have hia : i < args.length := by simp at hi'; omega
+        obtain ⟨h1', h2'⟩ := hsurv i hil
+        simp only [List.getElem_zip]
+        have hg : args[i] = args.getD i 0 := by simp [List.getD, hia]
+        rw [hg]; exact ⟨h1', h2'⟩
+      · -- (the root holds nothing, and owns its slot: it depends on nothing)
+        obtain ⟨Ea', hEa', hh'⟩ := h.thruRoot_held hp
+        rw [ha, hEa] at hEa'; cases hEa'
+        unfold hits; rw [show Ea.vdeps = [] by simp [Entry.vdeps, hcan.ownSlot, hh']]; simp
     obtain ⟨E2, h2, hl2, hv2⟩ := callPostAux_frame_live (Γ0 := Γ) (fn := fn) (args := args) fn.params args 0 Γ
       hnm Ea hEa hl hsv
     obtain ⟨E2', h2', ht2, hm2, _, _, _⟩ := callPostAux_frame (Γ0 := Γ) (fn := fn) (args := args) fn.params args 0 Γ
@@ -2652,16 +2988,12 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
       by_cases hkp : k = p
       · subst hkp; rw [List.getElem?_eq_getElem hk] at hpt
         rw [Option.some.inj hpt] at hmv; cases hmv
-      · exact hne k (by rw [h.len]; exact hk) hkp hka
-  have hty : Ea.ty = t := by
-    obtain ⟨Eb, hEb, _, hok, _⟩ := h.arg p hplt
-    rw [ha, hEa] at hEb; cases hEb
-    rw [List.getElem?_eq_getElem hplt] at hpt
-    rw [Option.some.inj hpt] at hok; exact hok
-  have hnint : E1.ty ≠ .int := by
-    obtain ⟨t', ht', hown, _⟩ := hthr.1 p hpthru
-    rw [ht'] at hpt; cases hpt
-    rw [ht0, hty]; intro he; rw [he] at hown; simp [Ty.owning] at hown
+      · exact (hne k (by rw [h.len]; exact hk) hkp).1 hka
+  -- (the root's type is no integer, `ThruRootDo`)
+  have hnintA : Ea.ty ≠ .int := by
+    obtain ⟨Ea', hEa', hne', _⟩ := h.thruRoot_ty hp
+    rw [ha, hEa] at hEa'; cases hEa'; exact hne'
+  have hnint : E1.ty ≠ .int := by rw [ht0]; exact hnintA
   have hΦa : (callS Γ F fn args base x kv).Φ a = some E1 := by
     rw [h.frame_of hout hax, h1]; simp [clean_id (Or.inl hnint) hl1]
   -- no live binding of the frame is hit by a `.drop` of `a`: as it was
@@ -2680,7 +3012,13 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
         obtain ⟨E0, h0, hl0, hv, _, hm⟩ := hpostT y E2 h2 hra
         obtain ⟨E0', h0', _, ht0'⟩ := h.postdt.2 _ E2 h2
         rw [h0] at h0'; cases h0'
-        have := hno y E0 h0 (hl0 hl')
+        have := hno y E0 h0 (hl0 hl') (by
+          by_cases hpa : argPart Γ (args.getD p 0)
+          · refine Or.inl fun he => ?_
+            rw [he] at h2
+            have := h.part_dead hp hpa h2
+            rw [this] at hl'; cases hl'
+          · exact Or.inr hpa)
         unfold hits at this ⊢; rw [ht0', hm, hv]; exact this
     · cases hh : hits .drop false a E2
       · rfl
@@ -2690,9 +3028,22 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
         exact hra (hdr ▸ List.mem_map_of_mem hd)
   refine ⟨E1, hΦa, hl1, by rw [hm1.1]; exact hcan, fun d hd _ hdr => ?_, fun y E hy hdt hos => ?_,
     fun q E hq hrb d hd hdr _ => ?_, hfree⟩
-  · rw [hm1.2] at hd
-    exact hargs p (by rw [h.len]; exact hplt) Ea (by rw [ha]; exact hEa)
-      (by rw [← hdr]; exact held_vdeps (List.mem_map_of_mem hd))
+  · -- (no view of its own tree: a `.drop` of it would end one, `ThruArgsOK`)
+    rw [hm1.2] at hd
+    have hh := hno a Ea hEa hl (by
+      by_cases hpa : argPart Γ (args.getD p 0)
+      · refine Or.inl fun he => ?_
+        have hm := argPart_mode hpa
+        rw [← he] at hm; unfold argE at hm; rw [hEa] at hm
+        simp only [Option.getD_some] at hm
+        rcases hcan with hc | ⟨_, hc, _⟩ <;> rw [hc] at hm <;> simp at hm
+      · exact Or.inr hpa)
+    have hos : Ea.mode.ownSlot = true := hcan.ownSlot
+    unfold hits at hh
+    simp only [Bool.and_eq_false_iff, List.any_eq_false, Bool.and_eq_true, beq_iff_eq, not_and] at hh
+    rcases hh with hg | hn
+    · simp [hnintA] at hg
+    · exact hn d (by simp [Entry.vdeps, hos, hd]) hdr (by rw [‹d.kind = .own›]; rfl)
   · obtain ⟨_, E2, h2, rfl⟩ := h.frame_some hy
     rw [Entry.clean_dtor] at hdt
     rw [clean_mode] at hos
@@ -2746,15 +3097,18 @@ variable {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {fn : Fn} {args : List V
 theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv).OK where
   inj := h.kren_inj
   σ_sub v d hd := by
-    show d ∈ allKinds (callR Γ args ++ thruArgsL fn args)
+    show d ∈ allKinds (callR Γ args ++ thruArgsL Γ fn args)
     rcases h.mem_thruσ hd with ⟨_, hp, rfl⟩ | ⟨_, a, ha, hint, hd'⟩
-    · -- (AGORA-1316: a `thru` region stands for its argument, a root of `T`)
-      exact allKinds_append_right (allKinds_self (thruArgsL_of hp))
+    · -- (AGORA-1316: a `thru` region stands for its argument's root, a root
+      -- of `T`, by the argument's way to it, coarse)
+      refine allKinds_append_right (RSetup.mem_allKinds_iff.mpr ⟨thruArgsL_of hp, ?_, Kind.coarse_isIdx _⟩)
+      rw [Kind.coarse_isName]; exact h.thruKind_notName hp
     · exact allKinds_append_left (RSetup.mem_allKinds_iff.mpr
         ⟨mem_callR.mpr ⟨a, ha, hint, coarseMem_roots hd'⟩, coarseMem_notName hd', coarseMem_notIdx hd'⟩)
   σ_mem v d hd := by
-    rcases h.mem_thruσ hd with ⟨_, _, rfl⟩ | ⟨_, _, _, _, hd'⟩
-    · rfl
+    rcases h.mem_thruσ hd with ⟨_, hp, rfl⟩ | ⟨_, _, _, _, hd'⟩
+    · show (argKindOf Γ _).coarse.isName = false
+      rw [Kind.coarse_isName]; exact h.thruKind_notName hp
     · exact coarseMem_notName hd'
   Rd_sub d hd := by
     obtain ⟨a, ha, hni, hm⟩ := mem_argMem.mp hd
@@ -2763,9 +3117,10 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
     obtain ⟨_, _, _, hm⟩ := mem_argMem.mp hd
     exact coarseMem_notIdx hm
   σ_Rd v d hd := by
-    show d ∈ argMem Γ args ++ allKinds (thruArgsL fn args)
+    show d ∈ argMem Γ args ++ allKinds (thruArgsL Γ fn args)
     rcases h.mem_thruσ hd with ⟨_, hp, rfl⟩ | ⟨_, a, ha, hint, hd'⟩
-    · exact List.mem_append_right _ (allKinds_self (thruArgsL_of hp))
+    · refine List.mem_append_right _ (RSetup.mem_allKinds_iff.mpr ⟨thruArgsL_of hp, ?_, Kind.coarse_isIdx _⟩)
+      rw [Kind.coarse_isName]; exact h.thruKind_notName hp
     · exact List.mem_append_left _ (mem_argMem.mpr ⟨a, ha, hint, hd'⟩)
   Rf_sub _ hd := argMemF_sub hd
   Rout r hr := by
@@ -3074,7 +3429,7 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
       · have := (List.mem_filter.mp (zNk_sub hm)).2
         have hin : d.root ∈ roots (mutNames Γ args) := List.mem_map_of_mem hdm
         simp [hin] at this
-    · show d.root ∉ callR Γ args ++ thruArgsL fn args
+    · show d.root ∉ callR Γ args ++ thruArgsL Γ fn args
       intro hm
       rcases List.mem_append.mp hm with hm | hm
       case inr => exact h.thru_notN hd hm
@@ -3169,7 +3524,7 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
       have hpv : fn.params[v] = (.inout b, t) := (List.getElem?_eq_some_iff.mp hp).2
       obtain ⟨Ea, hEa, _, hok, hmvs, _⟩ := h.arg v hvl
       have hnF := (hmvs (by rw [hpv]; rfl)).1
-      rcases h.anch y E0 h0 hm0' d hd0 hb with hF | ⟨_, Er, hEr, hmr⟩ | ⟨_, hna, _⟩
+      rcases h.anch y E0 h0 hm0' d hd0 hb with hF | ⟨_, Er, hEr, hmr, _⟩ | ⟨_, hna, _⟩
       · exact hnF (hv ▸ hF)
       · rw [← hv, hEa] at hEr; cases hEr
         rw [hpv] at hok; obtain ⟨_, hcd, _⟩ := hok
@@ -3232,20 +3587,46 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
     · rw [h.pe_not hc] at hd; exact h.pe_notT hc hd hT
     · rw [h.pe_thru hc] at hd; simp [Entry.vdeps, Mode.ownSlot] at hd
   σ_T v d hd hT := (h.thruσ_T hd hT).2.2.1
-  σ_T_inj v w r hv hw hT := by
-    have hdv : (⟨r, .self⟩ : Dep) ∈ thruσ Γ F fn args base x kv v := by
-      have := List.mem_singleton_self (⟨r, .self⟩ : Dep); rw [← hv] at this; exact this
-    have hdw : (⟨r, .self⟩ : Dep) ∈ thruσ Γ F fn args base x kv w := by
-      have := List.mem_singleton_self (⟨r, .self⟩ : Dep); rw [← hw] at this; exact this
-    obtain ⟨hv1, hpv, _, hrv⟩ := h.thruσ_T hdv hT
-    obtain ⟨hw1, hpw, _, hrw⟩ := h.thruσ_T hdw hT
-    obtain ⟨_, _, _, _, _, _, _, _, _, hne, _⟩ := h.thruArgs _ hpv
+  σ_T_inj v w a b hv hw hab hT := by
+    have hdv : a ∈ thruσ Γ F fn args base x kv v := by
+      have := List.mem_singleton_self a; rw [← hv] at this; exact this
+    have hdw : b ∈ thruσ Γ F fn args base x kv w := by
+      have := List.mem_singleton_self b; rw [← hw] at this; exact this
+    obtain ⟨hv1, hpv, _, hrv, _⟩ := h.thruσ_T hdv hT
+    obtain ⟨hw1, hpw, _, hrw, _⟩ := h.thruσ_T hdw (hab ▸ hT)
+    obtain ⟨_, _, _, _, _, _, _, _, hargs, hne, _⟩ := h.thruArgs _ hpv
     obtain ⟨tw, htw⟩ := Fn.mem_thruOn hpw
     have hwl : w - fn.nvars < args.length := by
       rw [h.len]; exact (List.getElem?_eq_some_iff.mp htw).1
     by_cases he : w - fn.nvars = v - fn.nvars
     · exact (Nat.sub_add_cancel hv1).symm.trans (by rw [← he]; exact Nat.sub_add_cancel hw1)
-    · exact absurd (hrw.symm.trans hrv) (hne _ hwl he)
+    · -- (two `thru` arguments share no root: an owner is no other argument,
+      -- and a borrow depends on its root, which no other argument does)
+      exfalso
+      have hrr : argRootOf Γ (args.getD (w - fn.nvars) 0) = argRootOf Γ (args.getD (v - fn.nvars) 0) :=
+        hrw.symm.trans (hab.symm.trans hrv)
+      rcases argRootOf_cases Γ (args.getD (w - fn.nvars) 0) with h1 | ⟨hmb, hmd⟩
+      · exact (hne _ hwl he).1 (h1.1.symm.trans hrr)
+      · obtain ⟨Eb, hEb, hae⟩ := h.toCallA.argE_eq (h.len ▸ hwl)
+        rw [hae] at hmb hmd
+        refine hargs _ hwl he Eb hEb ?_
+        rw [← hrr]
+        have hm : (⟨argRootOf Γ (args.getD (w - fn.nvars) 0), argKindOf Γ (args.getD (w - fn.nvars) 0)⟩ : Dep) ∈
+            memDeps Eb.path := by
+          rw [hmd]; simp
+        have : (⟨argRootOf Γ (args.getD (w - fn.nvars) 0), argKindOf Γ (args.getD (w - fn.nvars) 0)⟩ : Dep) ∈
+            Eb.vdeps := by
+          unfold Entry.vdeps; rw [hmb]
+          exact List.mem_append_left _ (List.mem_filter.mp hm).1
+        exact List.mem_map_of_mem (f := Dep.root) this
+  σ_T_pay v a hv hT := by
+    have hdv : a ∈ thruσ Γ F fn args base x kv v := by
+      have := List.mem_singleton_self a; rw [← hv] at this; exact this
+    obtain ⟨_, hp, _, _, hk⟩ := h.thruσ_T hdv hT
+    rw [hk, Kind.coarse_isName]
+    exact ⟨coarse_viaPay (h.thruKind_viaPay hp), h.thruKind_notName hp⟩
+  T_vf r hr := h.thru_vf hr
+  T_held r hr := h.thru_held hr
   T_ent r hr := by
     -- (AGORA-1316: the call's `thru` premises, `ThruCallOK`)
     have hne : fn.thruOn ≠ [] := fun he => by
@@ -4245,7 +4626,7 @@ theorem sigCtx_anch (fn : Fn) (hn : fn.params.length < fn.nvars) : RootbAnchR (s
       | sink => simp [paramE] at hm
     · -- AGORA-937: a lent parameter's view of its region is anchored by the region
       right
-      refine ⟨rfl, regionE, ?_, rfl⟩
+      refine ⟨rfl, regionE, ?_, rfl, rfl⟩
       have hreg' : isRegionIdx fn (fn.nvars + p) = true :=
         isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpv, Or.inl (by simpa using hreg)⟩
       rw [sigCtx_gt (v := fn.nvars + p) (by omega)]; simp [hreg']
@@ -4375,7 +4756,7 @@ theorem sigCtxK_anch (fn : Fn) (j : Nat) (u : Ty) (hn : fn.params.length < fn.nv
   intro p E hp hm
   rcases sigCtxK_cases hp with ⟨_, rfl⟩ | ⟨_, hp⟩
   · simp [ghostE] at hm
-  · exact (sigCtx_anch fn hn p E hp hm).of_regions fun v Er hv hr => ⟨Er, sigCtxK_of hn hv, hr⟩
+  · exact (sigCtx_anch fn hn p E hp hm).of_regions fun v Er hv hr ht => ⟨Er, sigCtxK_of hn hv, hr, ht⟩
 
 /-! ... and either signature, as the call's kept view says. -/
 
@@ -4616,7 +4997,7 @@ theorem sigCtxT_anch (fn : Fn) (hn : fn.params.length < fn.nvars) : RootbAnchR (
       | inout b => simp [paramE] at hm
       | sink => simp [paramE] at hm
     · right
-      refine ⟨rfl, regionE, ?_, rfl⟩
+      refine ⟨rfl, regionE, ?_, rfl, rfl⟩
       have hreg' : isRegionIdx fn (fn.nvars + p) = true :=
         isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpv, Or.inl (by simpa using hreg)⟩
       rw [sigCtxT_region hn h (hpt h), sigCtx_gt (v := fn.nvars + p) (by omega)]; simp [hreg']
@@ -5056,23 +5437,29 @@ theorem sigT_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base
       refine ⟨⟨fun hr => (by cases hr), fun hp => ?_⟩, RSetup.RegOK.of_ne (by simp)⟩
       obtain ⟨hle, _⟩ := isRegionIdx_iff.mp (hp : isRegionIdx fn v = true)
       exact absurd (Nat.lt_of_lt_of_le hvl (Nat.le_trans (Nat.le_of_lt hn) hle)) (Nat.lt_irrefl _)
-    · -- a `thru` parameter's region: it stands for its argument, of its type
+    · -- a `thru` parameter's region: it stands for its argument's root, of its type
       refine ⟨⟨fun _ => isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hvt⟩, fun _ => rfl⟩, fun _ => Or.inr ?_⟩
       obtain ⟨t, hpt⟩ := Fn.mem_thruOn hvt
-      obtain ⟨Ea, hEa, hEt⟩ := h.thru_frame hpt hvt
+      have hpt0 := hpt
       have hte : (fn.params[v - fn.nvars]'h'.2).2 = t := by
         rw [List.getElem?_eq_getElem h'.2] at hpt; rw [Option.some.inj hpt]
       have hthr : thruOK fn := (h.thruCall.1 (fun he => by rw [he] at hvt; cases hvt)).1
       obtain ⟨t', ht', hown, _⟩ := hthr.1 _ (List.mem_filter.mp hvt).1
       rw [ht'] at hpt; cases hpt
-      refine ⟨isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hvt⟩, args.getD (v - fn.nvars) 0, ?_, thruArgsL_of hvt,
-        Ea, hEa, by rw [hEt]; exact hte.symm, ?_⟩
+      refine ⟨isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hvt⟩,
+        ⟨argRootOf Γ (args.getD (v - fn.nvars) 0), (argKindOf Γ (args.getD (v - fn.nvars) 0)).coarse⟩, ?_,
+        thruArgsL_of hvt, ?_, fun hk => ?_⟩
       · show (callS Γ F fn args base x kv).σ v = _
         simp only [callS]
         rw [if_pos ⟨h'.1, by have := Nat.add_lt_add_left h'.2 fn.nvars; rwa [Nat.add_sub_cancel' h'.1] at this⟩,
           if_pos (by simpa using hvt)]
       · show (fn.params[v - fn.nvars]'h'.2).2 ≠ .int
         rw [hte]; intro he; rw [he] at hown; simp [Ty.owning] at hown
+      · -- (the whole of its argument's root: of its type)
+        have hk' : argKindOf Γ (args.getD (v - fn.nvars) 0) = .self := by
+          revert hk; cases argKindOf Γ (args.getD (v - fn.nvars) 0) <;> simp [Kind.coarse]
+        obtain ⟨Ea, hEa, hEt⟩ := h.thru_frame hpt0 hvt hk'
+        exact ⟨Ea, hEa, by rw [hEt]; exact hte.symm⟩
 
 /-- AGORA-1316: where the call places the body, the callee's view with
     `thru` parameters is the plain one but at the `thru` parameters' slots. -/
@@ -5093,14 +5480,14 @@ theorem canonT_off (h : CallH P Γ F x fn args base kv) {y : Var}
 theorem canonT_thru (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (hp : p ∈ fn.thruOn)
     (hpt : fn.params[p]? = some (.inp, t)) :
     ∃ E, (callS Γ F fn args base x kv).canon (sigCtxT fn) ((callS Γ F fn args base x kv).ρ p) = some E ∧
-      E.mode = .bor ∧ E.live = true ∧ E.ty = t ∧ ⟨args.getD p 0, .self⟩ ∈ E.path := by
+      E.mode = .bor ∧ E.live = true ∧ E.ty = t ∧ ⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩ ∈ E.path := by
   have hpl : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
   have hte : fn.params[p].2 = t := by rw [List.getElem?_eq_getElem hpl] at hpt; rw [Option.some.inj hpt]
   refine ⟨_, RSetup.canon_some h.sOK (sigCtxT_thru hpl hp) (h.isPi_sig (Nat.le_of_lt hpl)),
     by simp [RSetup.liftE, liftMode], by simp [RSetup.liftE], by simp [RSetup.liftE, hte], ?_⟩
   have hpi : (callS Γ F fn args base x kv).isPi (fn.nvars + p) = true := by
     rw [callS_isPi]; exact isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpl, Or.inr (by simpa using hp)⟩
-  have hσ : (callS Γ F fn args base x kv).σ (fn.nvars + p) = [⟨args.getD p 0, .self⟩] := by
+  have hσ : (callS Γ F fn args base x kv).σ (fn.nvars + p) = [⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩] := by
     simp only [callS]
     rw [if_pos ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hpl _⟩, if_pos (by simpa using hp)]
     simp
@@ -5108,12 +5495,12 @@ theorem canonT_thru (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (hp 
       ((callS Γ F fn args base x kv).liftE p
         ⟨fn.params[p].2, .bor, true, [⟨fn.nvars + p, .self⟩], [], false, false, false, false⟩).path := by
     simp [RSetup.liftE, rds, Dep.ren]
-  have he : (⟨args.getD p 0, .self⟩ : Dep) ∈
+  have he : (⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩ : Dep) ∈
       (callS Γ F fn args base x kv).subD ⟨(callS Γ F fn args base x kv).ρ (fn.nvars + p), .self⟩ := by
     unfold RSetup.subD
     simp only [RSetup.inv_ρ h.sOK, hpi, ↓reduceIte, Kind.isName, Bool.false_eq_true, hσ, List.map_cons, List.map_nil,
       List.mem_singleton]
-    simp [A2.comp, Kind.coarse]
+    simp [Kind.coarse, comp_self_r]
   rw [RSetup.subE_path]
   exact List.mem_flatMap.mpr ⟨_, hd, he⟩
 
@@ -5122,20 +5509,22 @@ theorem canonT_thru (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (hp 
 theorem canonT_thru_eq (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (hp : p ∈ fn.thruOn)
     (hpt : fn.params[p]? = some (.inp, t)) :
     (callS Γ F fn args base x kv).canon (sigCtxT fn) ((callS Γ F fn args base x kv).ρ p) =
-      some ⟨t, .bor, true, ⟨args.getD p 0, .self⟩ :: (callS Γ F fn args base x kv).A, (callS Γ F fn args base x kv).A, false, false, false, false⟩ := by
+      some ⟨t, .bor, true, ⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩ :: (callS Γ F fn args base x kv).A,
+        (callS Γ F fn args base x kv).A, false, false, false, false⟩ := by
   have hpl : p < fn.params.length := (List.getElem?_eq_some_iff.mp hpt).1
   have hte : fn.params[p].2 = t := by rw [List.getElem?_eq_getElem hpl] at hpt; rw [Option.some.inj hpt]
   rw [RSetup.canon_some h.sOK (sigCtxT_thru hpl hp) (h.isPi_sig (Nat.le_of_lt hpl))]
   have hpi : (callS Γ F fn args base x kv).isPi (fn.nvars + p) = true := by
     rw [callS_isPi]; exact isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpl, Or.inr (by simpa using hp)⟩
-  have hσ : (callS Γ F fn args base x kv).σ (fn.nvars + p) = [⟨args.getD p 0, .self⟩] := by
+  have hσ : (callS Γ F fn args base x kv).σ (fn.nvars + p) = [⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩] := by
     simp only [callS]
     rw [if_pos ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hpl _⟩, if_pos (by simpa using hp)]
     simp
-  have hreg : (callS Γ F fn args base x kv).subD ⟨(callS Γ F fn args base x kv).ρ (fn.nvars + p), .self⟩ = [⟨args.getD p 0, .self⟩] := by
+  have hreg : (callS Γ F fn args base x kv).subD ⟨(callS Γ F fn args base x kv).ρ (fn.nvars + p), .self⟩ =
+      [⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩] := by
     unfold RSetup.subD
     simp only [RSetup.inv_ρ h.sOK, hpi, ↓reduceIte, Kind.isName, Bool.false_eq_true, hσ, List.map_cons, List.map_nil]
-    simp [A2.comp, Kind.coarse]
+    simp only [Kind.coarse, comp_self_r]
   have hA : ∀ L : List Dep, L ⊆ (callS Γ F fn args base x kv).A → L.flatMap (callS Γ F fn args base x kv).subD = L := by
     intro L hL
     induction L with
@@ -5204,7 +5593,7 @@ theorem canon_sigOf (h : CallH P Γ F x fn args base kv) {y : Var}
 theorem kv_none (h : CallH P Γ F x fn args base kv) (hne : fn.thruOn ≠ []) : kv = none := by
   rcases kv with _ | ⟨j, u, sv⟩
   · rfl
-  · have hk := (h.thruCall.1 hne).2.2
+  · have hk := (h.thruCall.1 hne).2.2.1
     have hj := (h.kept_get rfl).1
     rw [hk] at hj; cases hj
 
@@ -5619,7 +6008,7 @@ theorem wrapCond (h : CallH P Γ F x fn args base kv) :
       rw [hpv, ← hvd0]; simpa [Entry.vdeps, hm0, Mode.ownSlot] using hd
     by_cases hwt : d.root ∈ thruW Γ fn args
     · -- route U: the body changes through a borrow and the call passes views
-      by_cases hta : d.root ∈ thruArgsL fn args
+      by_cases hta : d.root ∈ thruArgsL Γ fn args
       · exact absurd hta (h.pe_notT hc' hd')
       have hwt' : d.root ∈ (if fn.body.hasThru then callR Γ args else []) := by
         unfold thruW at hwt; rcases List.mem_append.mp hwt with h' | h'
@@ -7120,7 +7509,7 @@ theorem anch_ne (h : CallH P Γ F x fn args base kv) {q : Var} {E0 : Entry}
     have hpv : fn.params[i] = (.inout b, t) := (List.getElem?_eq_some_iff.mp hp).2
     obtain ⟨Ea, hEa, _, hok, hmvs, _⟩ := h.arg i hvl
     have hnF := (hmvs (by rw [hpv]; rfl)).1
-    rcases h.anch q E0 h0 hm0 d hd0 hb with hF | ⟨_, Er, hEr, hmr⟩ | ⟨_, hna, _⟩
+    rcases h.anch q E0 h0 hm0 d hd0 hb with hF | ⟨_, Er, hEr, hmr, _⟩ | ⟨_, hna, _⟩
     · exact hnF (hv ▸ hF)
     · rw [← hv, hEa] at hEr; cases hEr
       rw [hpv] at hok; obtain ⟨_, hcd, _⟩ := hok
@@ -7701,18 +8090,29 @@ theorem thruReady (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (
 /-- ... so the rename's `ThruOrReady` holds for the body. -/
 theorem thruOrReady (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (ht : fn.body.Thru P) :
     (callS Γ F fn args base x kv).ThruOrReady P fn.body :=
-  (h.thru ht).imp (fun hR => ⟨hR, fun _ _ _ => (show (callS Γ F fn args base x kv).T = [] by simp [callS, thruArgsL, hton])⟩) fun hc => ⟨(h.thruReady hton) ht hc, hc.1⟩
+  (h.thru ht).imp (fun hR => ⟨hR, fun _ _ _ => Or.inl (show (callS Γ F fn args base x kv).T = [] by simp [callS, thruArgsL, hton])⟩) fun hc => ⟨(h.thruReady hton) ht hc, hc.1⟩
 
 /-- **A call whose callee changes through its body is ready for the lift**
     (`ThruOrReady`), whether it reaches a `thru` parameter or not: route U
     reaches none (`CallThruOK`), so a call that does passes no views, and its
-    callee calls no through-changing code (`ThruCallOK`). -/
+    callee calls through-changing code only in `thru` functions
+    (`ThruCallOK`, stage 4a). -/
 theorem thruOrReadyT (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) :
     (callS Γ F fn args base x kv).ThruOrReady P fn.body := by
   by_cases hton : fn.thruOn = []
   · exact h.thruOrReady hton ht
   · rcases h.thru ht with hR | hc
-    · exact Or.inl ⟨hR, fun g hg hgt => absurd hgt ((h.thruCall.1 hton).2.1 g hg)⟩
+    · refine Or.inl ⟨hR, fun g hg hgt => Or.inr ?_⟩
+      obtain ⟨fg, hfg, hne, hpt⟩ := (h.thruCall.1 hton).2.1 g hg hgt
+      refine ⟨fg, hfg, hne, fun hpart => hpt ?_⟩
+      -- (a part substituted: a part-lend at a part parameter)
+      obtain ⟨q, a, hσ, hT, hk⟩ := hpart
+      have hdq : a ∈ thruσ Γ F fn args base x kv q := by
+        have := List.mem_singleton_self a; rw [← hσ] at this; exact this
+      obtain ⟨_, hp, _, _, hka⟩ := h.thruσ_T hdq hT
+      have hk' : argKindOf Γ (args.getD (q - fn.nvars) 0) ≠ .self := fun he => hk (by rw [hka, he]; rfl)
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hpart'⟩ := h.thruArgs _ hp
+      exact List.ne_nil_of_mem (hpart' hk')
     · exact absurd hc.2.2.2.2.2.2 hton
 
 /-- The inside of the call is well-typed where the call was. -/

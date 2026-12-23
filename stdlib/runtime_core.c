@@ -11708,6 +11708,11 @@ static long long nurl__native_constant_scan(const char *name) {
     if (strcmp(name, "O_RDONLY")        == 0) return O_RDONLY;
     if (strcmp(name, "PROT_READ")       == 0) return PROT_READ;
     if (strcmp(name, "MAP_PRIVATE")     == 0) return MAP_PRIVATE;
+    /* the running machine's: 4 KiB on x86, 16 KiB on Apple's ARM, up to
+     * 64 KiB on Linux's */
+#  ifdef _SC_PAGESIZE
+    if (strcmp(name, "PAGESIZE")        == 0) return (long long)sysconf(_SC_PAGESIZE);
+#  endif
 #  ifdef MADV_SEQUENTIAL
     if (strcmp(name, "MADV_SEQUENTIAL") == 0) return MADV_SEQUENTIAL;
 #  endif
