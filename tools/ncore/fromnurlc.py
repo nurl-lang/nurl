@@ -35,24 +35,31 @@ SHARED_HANDLES = {"Rc", "Arc", "Shared"}
 HANDLES_OF_ONE = SHARED_HANDLES | {"Channel", "Locked", "RwLocked", "Deque", "Set"}
 
 def made_by():
-    """What a results file of run.py holds the verdicts of: this reference
-    checker on this nurlc's IR, as one hash."""
+    """The reference checker whose verdicts a results file of run.py holds:
+    its sources and its modes, as one hash. (What it judged is each row's own:
+    ir_mark.)"""
     here = os.path.dirname(os.path.abspath(__file__))
     h = hashlib.sha256()
     for f in ("ir.py", "fromnurlc.py", "derive.py", "check.py", "run.py"):
         with open(os.path.join(here, f), "rb") as src:
             h.update(src.read())
-    with open(nurlc_binary(), "rb") as src:
-        h.update(src.read())
     for mode in ("NCORE_WALK", "NCORE_DERIVE"):
         h.update(b"1" if os.environ.get(mode) == "1" else b"0")
     return h.hexdigest()
 
 
-def program_mark(path):
-    """What tells the text of the program at `path` from another's."""
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()[:16]
+def ir_mark(text):
+    """The core IR a verdict is on, as a hash: the program, what it imports
+    and the compiler that lowered it are all in it. (Without the `ety` and
+    `eng` lines that `--engine` adds.)"""
+    h = hashlib.sha256()
+    for line in text.split("\n"):
+        if not line.startswith(("ety\t", "eng\t")):
+            h.update(line.encode("utf-8", "replace") + b"\n")
+    return h.hexdigest()[:16]
+
+
+IR_MARK = "-"  # ir_mark of the program read last (read_program)
 
 
 KINDS = {0: "param", 1: "local", 2: "temp", 3: "param"}
@@ -562,5 +569,7 @@ class Reader:
 
 def read_program(path):
     """The program at `path` as nurlc lowers it: (Reader, gaps, exit code)."""
+    global IR_MARK
     text, gaps, rc, err = emit_core(path)
+    IR_MARK = ir_mark(text)
     return Reader(text), gaps, rc, err

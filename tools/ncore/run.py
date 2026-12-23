@@ -174,7 +174,13 @@ def _timed_out(signum, frame):
 
 
 def one(job):
-    """One probe's outcome: (name, status, detail, first error)."""
+    """One probe's outcome: (name, status, detail, first error, the IR it is
+    the verdict on)."""
+    fromnurlc.IR_MARK = "-"
+    return outcome(job) + (fromnurlc.IR_MARK,)
+
+
+def outcome(job):
     path = job
     exp = expected(path)
     name = os.path.basename(path)
@@ -246,10 +252,7 @@ def main(argv):
     if not (os.path.isfile(nc) and os.access(nc, os.X_OK)):
         print(f"run.py: no nurlc at {nc}: build it (./build.sh) or set NURLC=<binary>", file=sys.stderr)
         return 2
-    # (what the verdicts are of, read before the first and after the last: a
-    # build that replaces nurlc in between leaves verdicts of two compilers)
-    made = fromnurlc.made_by() if len(files) > 3 else None
-    marks = {os.path.basename(f): fromnurlc.program_mark(f) for f in files} if len(files) > 3 else {}
+    made = fromnurlc.made_by()
     work = files
     if jobs > 1 and len(files) > 3:
         import multiprocessing
@@ -257,6 +260,8 @@ def main(argv):
             done = pool.map(one, work, chunksize=8)
     else:
         done = [one(w) for w in work]
+    marks = {row[0]: row[4] for row in done}
+    done = [row[:4] for row in done]
     counts = collections.Counter()
     skips = collections.Counter()
     mism = {"false_accept": [], "false_reject": []}
@@ -292,9 +297,6 @@ def main(argv):
         # (results_nurlc.tsv is the full sweep's: engcmp.py --verdicts reads
         # it as the reference, so a run over some probes writes its own)
         out = "results_clean.tsv" if CLEAN else "results_nurlc.tsv" if whole else "results_subset.tsv"
-        if fromnurlc.made_by() != made:
-            print(f"run.py: nurlc or tools/ncore changed during the run: {out} is left as it was", file=sys.stderr)
-            return 2
         # (a file of its own beside the old one: two sweeps may end at once)
         fd, tmp = tempfile.mkstemp(prefix=out + ".", dir=HERE)
         try:

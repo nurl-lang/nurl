@@ -43,7 +43,12 @@ TIMEOUT = int(os.environ.get("NCORE_ENGCMP_TIMEOUT") or "300")
 def emit(path):
     r = subprocess.run([fromnurlc.nurlc_binary(), "--emit-core", "--engine", path], cwd=ROOT, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=TIMEOUT)
+    global IR_MARK
+    IR_MARK = fromnurlc.ir_mark(r.stdout)
     return r.returncode, r.stdout, r.stderr
+
+
+IR_MARK = "-"  # fromnurlc.ir_mark of what emit read last
 
 
 # A verdict that is none: the engine did not finish the program.
@@ -171,7 +176,9 @@ def engine_verdict(path):
 
 def _verdict_job(job):
     name, path = job
-    return (name,) + engine_verdict(path)
+    global IR_MARK
+    IR_MARK = "-"
+    return (name,) + engine_verdict(path) + (IR_MARK,)
 
 
 def verdicts(results, jobs):
@@ -188,34 +195,29 @@ def verdicts(results, jobs):
         marks[f[0]] = f[-1]
         ref[f[0]] = "runs-clean" if f[2] == "runs-clean" else ("skip" if f[1] == "skip" else "rejected")
     if made != fromnurlc.made_by():
-        # (a verdict of another reference checker, or on another nurlc's IR,
-        # says nothing of this one)
-        print(f"engcmp: {results} was not made by this nurlc and this tools/ncore: run tools/ncore/run.py first")
+        # (a verdict of another reference checker says nothing of this one)
+        print(f"engcmp: {results} was not made by this tools/ncore: run tools/ncore/run.py first")
         return 2
     holes = os.path.join(ROOT, "tools", "fuzz", "holes")
-    work, changed = [], []
+    work = []
     for name in sorted(ref):
         path = name if os.path.isabs(name) else os.path.join(holes, name)
         for sub in (("compiler", "tests"), ("examples",)):
             if not os.path.exists(path):
                 path = os.path.join(ROOT, *sub, name)
-        if os.path.exists(path) and fromnurlc.program_mark(path) != marks[name]:
-            changed.append(name)
-        else:
-            work.append((name, path))
-    # (a verdict on another text of the program is none on this one)
-    same, differ, norun = 0, [], [(name, "the program changed since run.py ran") for name in changed]
+        work.append((name, path))
+    same, differ, norun = 0, [], []
     with ProcessPoolExecutor(max_workers=jobs) as ex:
-        for name, verdict, errs in ex.map(_verdict_job, work):
+        for name, verdict, errs, mark in ex.map(_verdict_job, work):
             if verdict.startswith(NORUN):
                 norun.append((name, verdict[len(NORUN):]))
+            elif mark != marks[name]:
+                # (a verdict on another IR is none on this one)
+                norun.append((name, "its core IR is not the one run.py judged: the program, an import or nurlc is another"))
             elif verdict == ref[name]:
                 same += 1
             else:
                 differ.append((name, ref[name], verdict, errs[:1]))
-    if made != fromnurlc.made_by():
-        print("engcmp: nurlc or tools/ncore changed during the run: run it again")
-        return 2
     for name, want, got, errs in sorted(differ):
         print(f"{name}: reference {want}, engine {got} {errs[0] if errs else ''}")
     for name, why in sorted(norun):
