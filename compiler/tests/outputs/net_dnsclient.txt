@@ -14,6 +14,7 @@ case-folded match:      YES
 wrong id:               YES
 CNAME chased to A:      YES
 stray A ignored:        YES
+lookalike names ignored:YES
 TC bit is an error:     YES
 NXDOMAIN reported:      YES
 question refused:       YES

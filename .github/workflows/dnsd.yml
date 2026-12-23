@@ -1,0 +1,116 @@
+name: dnsd
+
+# packages/dnsd, the DNS server with a certificate: what its engine answers,
+# and that its certificate says exactly what the package's README says of it
+# (tests/certify_test.sh: M.safe, M.leak and N.cap proved, the kernel builds
+# the term, every function proved, nothing assumed, `nurl verify` passes).
+# Runs when the package, the part of the standard library it is made of, or
+# the chain that makes the certificate changes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/dnsd/**'
+      - '!packages/dnsd/**.md'
+      - 'stdlib/net/dnswire.nu'
+      - 'stdlib/core/vec.nu'
+      - 'stdlib/caps.tsv'
+      - 'packages/nurl-cert/src/**'
+      - 'formal/**.lean'
+      - 'compiler/nurlc.nu'
+      - '.github/workflows/dnsd.yml'
+  pull_request:
+    branches: [main]
+    # (the push's paths above)
+    paths:
+      - 'packages/dnsd/**'
+      - '!packages/dnsd/**.md'
+      - 'stdlib/net/dnswire.nu'
+      - 'stdlib/core/vec.nu'
+      - 'stdlib/caps.tsv'
+      - 'packages/nurl-cert/src/**'
+      - 'formal/**.lean'
+      - 'compiler/nurlc.nu'
+      - '.github/workflows/dnsd.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    name: the engine's answers and its certificate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      # The image certify.yml uses (containers/ci/Dockerfile).
+      image: nurllang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
+        # As certify.yml: bumping lean-toolchain means bumping this too.
+        env:
+          LEAN_VERSION: "4.35.0"
+          LEAN_SHA256: "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
+        run: |
+          want="leanprover/lean4:v${LEAN_VERSION}"
+          have="$(tr -d '[:space:]' < formal/lean-toolchain)"
+          if [ "$have" != "$want" ]; then
+            echo "formal/lean-toolchain says $have; this step pins $want: update LEAN_VERSION and LEAN_SHA256" >&2
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/lean.tar.zst \
+            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux.tar.zst"
+          echo "${LEAN_SHA256}  /tmp/lean.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/lean" "$HOME/leanbin"
+          tar --zstd -xf /tmp/lean.tar.zst -C "$HOME/lean"
+          for t in lake lean; do
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$HOME/lean/lean-${LEAN_VERSION}-linux/bin/$t" > "$HOME/leanbin/$t"
+            chmod +x "$HOME/leanbin/$t"
+          done
+          echo "$HOME/leanbin" >> "$GITHUB_PATH"
+      # (main's build, as certify.yml restores it; lake builds what changed)
+      - name: Restore formal/'s Lake build
+        uses: actions/cache/restore@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Drop the build of a module with no source
+        shell: bash
+        run: tools/formal_cache_prune.sh
+      - name: Build the checker's modules
+        working-directory: formal
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      - name: Build nurl-cert
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - name: The certificate (tests/certify_test.sh)
+        shell: bash
+        env:
+          OUT: ${{ github.workspace }}/build/dnsd
+        run: packages/dnsd/tests/certify_test.sh
+      - name: Requests and their responses, byte for byte (tests/engine_test.py)
+        run: python3 packages/dnsd/tests/engine_test.py build/dnsd/engine
+      - name: Keep the bundle
+        if: ${{ !cancelled() && hashFiles('build/dnsd/engine.cert/manifest.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnsd-engine-certificate
+          path: |
+            build/dnsd/engine
+            build/dnsd/engine.cert
+          retention-days: 30
+          if-no-files-found: error

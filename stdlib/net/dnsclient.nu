@@ -15,9 +15,12 @@
 //   - CNAME chains are followed WITHIN the one response message, up to
 //     a small bound — a resolver that answers "www.x is an alias and I
 //     did not include the address" answers nothing.
-//   - Compression pointers are followed with a hop budget, because a
+//   - Compression pointers are followed only backwards, because a
 //     pointer loop in a hostile response must be an error, not a hang
 //     (the same rule net_tcp_fuzz pins for TCP options).
+//
+// The wire format itself (bounds-checked reads, names, the header) is
+// net/dnswire.nu, which a DNS server shares.
 //
 // Every reader here treats the response as HOSTILE: lengths are
 // checked before every read, pointers are bounded, and label lengths
@@ -25,7 +28,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
-$ `stdlib/std/bytes.nu`
+$ `stdlib/net/dnswire.nu`
 
 : | DnsErr {
     DnsBadName  // the queried name cannot be encoded (empty / too long)
@@ -52,11 +55,11 @@ $ `stdlib/std/bytes.nu`
 }
 
 // qtype/qclass constants — the two this module speaks.
-@ dns_qtype_a → i { ^ 1 }
+@ dns_qtype_a → i { ^ DNS_TYPE_A }
 
-@ dns_qtype_cname → i { ^ 5 }
+@ dns_qtype_cname → i { ^ DNS_TYPE_CNAME }
 
-@ dns_class_in → i { ^ 1 }
+@ dns_class_in → i { ^ DNS_CLASS_IN }
 
 // ── the question ────────────────────────────────────────────────
 
@@ -91,93 +94,16 @@ $ `stdlib/std/bytes.nu`
 // resolver is for.
 @ dns_build_query i id s name → !( Vec u ) DnsErr {
     : ( Vec u ) out ( vec_new [u] )
-    ( bytes_push_u16_be out # u16 id )
-    ( bytes_push_u16_be out # u16 256 )  // flags: RD
-    ( bytes_push_u16_be out # u16 1 )  // QDCOUNT
-    ( bytes_push_u16_be out # u16 0 )  // ANCOUNT
-    ( bytes_push_u16_be out # u16 0 )  // NSCOUNT
-    ( bytes_push_u16_be out # u16 0 )  // ARCOUNT
+    ( dns_put_header out id DNS_RD 1 0 0 0 )
     ? ! ( __dns_push_qname out name ) {
         ^ @ !( Vec u ) DnsErr { F # DnsErr DnsBadName }
     } {}
-    ( bytes_push_u16_be out # u16 ( dns_qtype_a ) )
-    ( bytes_push_u16_be out # u16 ( dns_class_in ) )
+    ( dns_put_u16 out DNS_TYPE_A )
+    ( dns_put_u16 out DNS_CLASS_IN )
     ^ @ !( Vec u ) DnsErr { T out }
 }
 
 // ── the response ────────────────────────────────────────────────
-
-@ __dns_u16 ( Vec u ) v i off → i {
-    ^ ?? ( bytes_read_u16_be v off ) { T x → # i x F → -1 }
-}
-
-// Skip a (possibly compressed) name starting at `off`; return the
-// offset of the first byte AFTER it in the record stream, or -1.
-// A pointer ends the in-stream name (2 bytes), whatever it points at.
-@ __dns_skip_name ( Vec u ) v i off → i {
-    : i n ( vec_len [u] v )
-    : ~ i k off
-    : ~ i out -1
-    : ~ b run T
-    ~ run {
-        ? >= k n { = run F } {
-            : i len ?? ( vec_get [u] v k ) { T x → # i x F → 0 }
-            ? == len 0 { = out + k 1 = run F } {
-                ? == & len 192 192 { = out + k 2 = run F } {
-                    ? > len 63 { = run F } {
-                        = k + + k 1 len
-                    }
-                }
-            }
-        }
-    }
-    ? > out n { ^ -1 } {}
-    ^ out
-}
-
-// Decode the name at `off` into lowercase text, following compression
-// pointers with a hop budget. Returns "" on any malformation.
-@ __dns_read_name ( Vec u ) v i off → String {
-    : String out ( string_new )
-    : i n ( vec_len [u] v )
-    : ~ i k off
-    : ~ i hops 0
-    : ~ b run T
-    : ~ b bad F
-    ~ run {
-        ? | >= k n > hops 40 { = bad T = run F } {
-            : i len ?? ( vec_get [u] v k ) { T x → # i x F → 0 }
-            ? == len 0 { = run F } {
-                ? == & len 192 192 {
-                    // pointer: 14-bit offset — bounded hops, so a loop
-                    // is an error rather than forever
-                    ? >= + k 1 n { = bad T = run F } {
-                        : i lo ?? ( vec_get [u] v + k 1 ) { T x → # i x F → 0 }
-                        = k | << & len 63 8 lo
-                        = hops + hops 1
-                    }
-                } {
-                    ? | > len 63 >= + k len n { = bad T = run F } {
-                        ? > ( string_len out ) 0 { ( string_push_char out 46 ) } {}
-                        : ~ i j 1
-                        ~ <= j len {
-                            : ~ i c ?? ( vec_get [u] v + k j ) { T x → # i x F → 0 }
-                            // names compare case-insensitively (RFC 1035
-                            // §2.3.3); fold here so callers use nurl_str_eq
-                            ? && >= c 65 <= c 90 { = c + c 32 } {}
-                            ( string_push_char out c )
-                            = j + j 1
-                        }
-                        = k + + k 1 len
-                        ? > ( string_len out ) 253 { = bad T = run F } {}
-                    }
-                }
-            }
-        }
-    }
-    ? bad { ^ ( string_new ) } {}
-    ^ out
-}
 
 // Parse a response to `dns_build_query id name`: verify the envelope,
 // then walk the answer records collecting A addresses for `name`,
@@ -185,20 +111,20 @@ $ `stdlib/std/bytes.nu`
 // addresses as u32s (host order), in answer order.
 @ dns_parse_a ( Vec u ) resp i id s qname → !( Vec i ) DnsErr {
     : i n ( vec_len [u] resp )
-    ? < n 12 { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsShort } } {}
-    ? != ( __dns_u16 resp 0 ) id { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsWrongId } } {}
-    : i flags ( __dns_u16 resp 2 )
-    ? == & flags 32768 0 { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsNotResponse } } {}
-    ? != & flags 512 0 { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsTruncated } } {}
+    ? < n DNS_HEADER { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsShort } } {}
+    ? != ( dns_u16 resp 0 ) id { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsWrongId } } {}
+    : i flags ( dns_u16 resp 2 )
+    ? == & flags DNS_QR 0 { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsNotResponse } } {}
+    ? != & flags DNS_TC 0 { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsTruncated } } {}
     ? != & flags 15 0 { ^ @ !( Vec i ) DnsErr { F # DnsErr DnsRcode } } {}
-    : i qd ( __dns_u16 resp 4 )
-    : i an ( __dns_u16 resp 6 )
+    : i qd ( dns_u16 resp 4 )
+    : i an ( dns_u16 resp 6 )
     // past the question section
-    : ~ i off 12
+    : ~ i off DNS_HEADER
     : ~ i qi 0
     : ~ b bad F
     ~ && < qi qd ! bad {
-        = off ( __dns_skip_name resp off )
+        = off ( dns_name_skip resp off n )
         ? < off 0 { = bad T } { = off + off 4 }
         = qi + qi 1
     }
@@ -208,13 +134,12 @@ $ `stdlib/std/bytes.nu`
     : ~ String want ( string_new )
     {
         // lowercase the query name once, so every comparison below is
-        // the case-folded one __dns_read_name already produces
+        // the case-folded one dns_name_text already produces
         : i qn ( nurl_str_len qname )
         : ~ i qk 0
         ~ < qk qn {
-            : ~ i c ( nurl_str_at qname qn qk )
-            ? && >= c 65 <= c 90 { = c + c 32 } {}
-            ( string_push_char want c )
+            : i c ( nurl_str_at qname qn qk )
+            ( string_push_char want ( dns_fold c ) )
             = qk + qk 1
         }
     }
@@ -226,21 +151,21 @@ $ `stdlib/std/bytes.nu`
     : ~ i ai 0
     : ~ b fail F
     ~ && < ai an ! fail {
-        : String rname ( __dns_read_name resp off )
+        : String rname ( dns_name_text resp off )
         ? == ( string_len rname ) 0 { = fail T } {
-            = off ( __dns_skip_name resp off )
+            = off ( dns_name_skip resp off n )
             ? | < off 0 > + off 10 n { = fail T } {
-                : i rtype ( __dns_u16 resp off )
-                : i rdlen ( __dns_u16 resp + off 8 )
+                : i rtype ( dns_u16 resp off )
+                : i rdlen ( dns_u16 resp + off 8 )
                 : i rdoff + off 10
                 = off + rdoff rdlen
                 ? | < rdlen 0 > off n { = fail T } {
                     ? ( nurl_str_eq ( string_data rname ) ( string_data want ) ) {
                         ? && == rtype ( dns_qtype_a ) == rdlen 4 {
-                            ( vec_push [i] out ?? ( bytes_read_u32_be resp rdoff ) { T x → # i x F → 0 } )
+                            ( vec_push [i] out ( dns_u32 resp rdoff ) )
                         } {
                             ? == rtype ( dns_qtype_cname ) {
-                                : String target ( __dns_read_name resp rdoff )
+                                : String target ( dns_name_text resp rdoff )
                                 ? > ( string_len target ) 0 {
                                     = want target
                                 } {}
