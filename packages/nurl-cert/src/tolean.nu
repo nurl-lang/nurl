@@ -2920,6 +2920,52 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-1351) Is a push into `op` a change through a borrow in a body the
+// translation leaves out: `op` a field of a struct, or a local bound to
+// one, to a payload a match lends, to what a call lends, to a cursor over
+// another binding (__cursor), or (`d`) to a temporary of one of them? The
+// stub's `hasThru` must be the body's (formal/C/Complete.lean). (C.Elab's
+// stubPushB.)
+@ __push_lent TlMod m TlSt t s op i d → b {
+    ? ( __has op `/` ) { ^ T } {}
+    ? ! ( __vref op ) { ^ F } {}
+    : i p . t p
+    : i k ( __pint_from op 1 )
+    ? < k ( __np m p ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & > ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
+            : s w2 ( __wd m p l 2 )
+            : s w3 ( __wd m p l 3 )
+            ? ( __eq w2 `call` ) {
+                ^ | | ( __sw w3 `vec_at__` ) ( __sw w3 `box_get__` ) ( __borrowed m w3 )
+            } {}
+            ? ! | ( __eq w2 `payload` ) ( __eq w2 `use` ) { ^ F } {}
+            ? ( __has w3 `/` ) { ^ T } {}
+            ? ( __eq w2 `payload` ) { ^ ( __bound_lent m t op ) } {}
+            ? ! ( __vref w3 ) { ^ F } {}
+            : i y ( __pint_from w3 1 )
+            ? & & > d 0 >= y ( __np m p ) == ( __vkind m p y ) 2 { ^ ( __push_lent m t w3 0 ) } {}
+            ^ ( __cursor m t k y )
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
+// (AGORA-1351) Is the variable `op` given a value by an `assign`? (C.Elab's
+// assignedB.)
+@ __assigned TlMod m i p s op → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `assign` ) ( __eq ( __wd m p l 1 ) op ) { ^ T } {}
+        = l + l 1
+    }
+    ^ F
+}
+
 // (AGORA-1351) What a result of A2 type `rt` holds, `hs` what its summary
 // says it lends: a borrowed one (`own` false) of a type that holds no view
 // holds none (A2's `Fn.resFree`): what it borrows, its path says. (C.Elab's
@@ -11192,6 +11238,15 @@ $ `marks.nu`
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_nonthru_intr f ) {
+            // (AGORA-1351) a push into a borrow is a change through it, as
+            // it is in the body (__push_lent); into a borrow's variable
+            // given a value of its own somewhere, it depends on where: no
+            // guess
+            : s op0 ? < + off 3 nw ( __wd m p l + off 3 ) ``
+            ? & ( __sw f `vec_push__` ) ( __push_lent m t op0 1 ) {
+                ? & ( __vref op0 ) ( __assigned m p op0 ) { ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: a push into %, a borrow given another value` op0 ) ) ) } } {}
+                = has_thru T
+            } {}
             ^ @ !v String { T }
         } {}
         // A stdlib function whose core summary finished its body and neither

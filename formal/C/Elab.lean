@@ -8125,6 +8125,55 @@ def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
              t == kString || t == kI8p || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)))
         | none => false
 
+/-- (AGORA-1351) Is the variable `o` given a value by an `assign`? -/
+def assignedB (body : List (List W)) (o : W) : Bool :=
+  body.any fun l => match l with
+    | w0 :: w1 :: _ => w1 == o && w0 == kAssign
+    | _ => false
+
+/-- (AGORA-1351) Is a push into `o` a change through a borrow in the body a
+    stub stands for (the translator's `__push_lent`): `o` a field of a
+    struct, or a local bound to one, to a payload a match lends, to what a
+    call lends, to a cursor over another binding (`rhsUse`'s `.borrow`, the
+    same conditions), or (`d`) to a temporary of one of them? The stub's
+    `hasThru` must be the body's (`C.Completes`). -/
+def stubPushB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn)
+    (views : List Nat) : Nat → W → Bool
+  | d, o =>
+    if hasSlash o then true else
+    match vref o with
+    | none => false
+    | some k =>
+      if k < fn.np then false else
+      match fn.body.find? (fun l => match l with | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && w1 == o / 256 | _ => false) with
+      | some (_ :: _ :: w2 :: w3 :: rest) =>
+        if w2 == kCall then
+          prefixN vecAtB (wordOf w3) || prefixN boxGetB (wordOf w3) || borrowedB (sumOf tops w3)
+        else if w2 != kPayload && w2 != kUse then false
+        else if hasSlash w3 then true
+        else match vref w3 with
+        | none => false
+        | some y =>
+          if w2 == kPayload then
+            (match rest with
+             | [w4, w5] => !(w4 == kT && w5 == kZero && fn.np ≤ y &&
+                payloadTakenB prog tops cl.tyls fn.rvars fn.body k)
+             | _ => false)
+          else match lastVar fn.rvars y, lastVar fn.rvars k with
+          | some (_, ky, fl0, ty0), some (_, kd, fld, _) =>
+            match d with
+            | d' + 1 => if fn.np ≤ y && ky == 2 then stubPushB tops prog cl fn views d' w3 else
+                rest.isEmpty && cur y ky fl0 ty0 kd fld
+            | 0 => rest.isEmpty && cur y ky fl0 ty0 kd fld
+          | _, _ => false
+      | _ => false
+where
+  /-- A cursor over `y`: a borrow of it. -/
+  cur (y ky fl0 : Nat) (ty0 : W) (kd fld : Nat) : Bool :=
+    let fy := if y < fn.np && sinkP (sumOf tops fn.name) y && !bitB fl0 1 && !bitB fl0 2 then fl0 + 4 else fl0
+    kd == 1 && !intTy ty0 && ((bitB fld 0 && (ky == 0 || ky == 1) && !views.contains y) ||
+      (ky == 0 && bitB fy 1 && !bitB fy 2))
+
 def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) (tv : List Nat) (rw : List W) (callees : List Nat) (thru : Bool) :
     Option (List Nat × Bool) :=
@@ -8144,7 +8193,18 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
             | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
             | none => false)
           | _ => false
-        stubCall tops names f callees thru own
+        let r := stubCall tops names f callees thru own
+        -- (AGORA-1351) a push into a borrow is a change through it
+        if prefixN vecPushB (wordOf f) && (indexOf names f).isNone then
+          match rest' with
+          | _ :: o :: _ =>
+            -- (into a borrow's variable given a value of its own somewhere,
+            -- it depends on where: no guess)
+            if stubPushB tops prog cl fn views 1 o then
+              (if (vref o).isSome && assignedB fn.body o then none else r.map fun q => (q.1, true))
+            else r
+          | _ => r
+        else r
       | [] => none
     else none
 

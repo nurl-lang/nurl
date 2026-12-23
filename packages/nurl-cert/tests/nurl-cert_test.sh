@@ -5631,6 +5631,14 @@ if [ "$crc" = 0 ] && grep -q "M.safe proved" "$MK/two.out" && grep -q "M.leak pr
     && [ "$(grep -oE '\(\.letv [0-9]+ \(\.borrow [0-9]+\) \(\.letcall' "$MK/two.cert/Program.lean" | wc -l)" = 3 ]; then
     ok "a part handed on twice, and an owner lent to the same function: accepted, Cert.elab proved"
 else bad "a part handed on twice, and an owner lent to the same function (certify $crc)"; tail -5 "$MK/two.out" | sed 's/^/        /'; fi
+# (AGORA-1351) A function the translation leaves out that pushes into a
+# payload a match lends: its stub changes elements through a borrow, as its
+# body does (C.Completes asks the two the same).
+"$C" certify tools/fuzz/holes/option_field_payload_view_kept_past_a_growing_callee.nu "${CA[@]}" --out "$MK/stub.cert" > "$MK/stub.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$MK/stub.out" && grep -q '^def assumed : List Nat := \[1, 2\]' "$MK/stub.cert/Program.lean" \
+    && grep -A2 '^def fn1 ' "$MK/stub.cert/Program.lean" | grep -q '(.edit true 0 (.trunc (.lit 0)))'; then
+    ok "a left-out function that pushes into a payload: its stub says so, Cert.elab proved (AGORA-1351)"
+else bad "a left-out function that pushes into a payload (AGORA-1351, certify $crc)"; tail -5 "$MK/stub.out" | sed 's/^/        /'; fi
 # A mark of the term's own the words do not bear out (on a parameter only
 # read), the manifest's hash made to agree: it is no term of elabIRMarked,
 # so Lean refuses Cert.elab.
