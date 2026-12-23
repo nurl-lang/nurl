@@ -9879,10 +9879,10 @@ $ `stdlib/core/slice.nu`
 @ __lm_flow_sizes LlmImpl m i nc i grp → ( Vec i ) {
     : i pk * LM_CHUNK . m n_expert_used
     : ( Vec i ) sz ( vec_new [i] )
-    // (whole groups: no more than the window has, or the pass's last not full)
+    // (whole groups, the last one not full: never less for more chunks, which
+    // __lm_lm_cap's search goes by)
     : i w ( __lm_flow_win m nc )
-    : i gs ? < w nc / w grp / + w - grp 1 grp
-    ( vec_push [i] sz * * * grp gs LM_CHUNK . m moe_d )
+    ( vec_push [i] sz * * * grp / + w - grp 1 grp LM_CHUNK . m moe_d )
     ( vec_push [i] sz * nc pk )
     ( vec_push [i] sz * * 2 nc pk )
     ( vec_push [i] sz * * 2 nc pk )
@@ -9927,7 +9927,9 @@ $ `stdlib/core/slice.nu`
     : i pk * LM_CHUNK . m n_expert_used
     = . . . m xc flow down ( gk_buf_view ( vec_at [GkBuf] mem 0 ) 0 * * grp pk . m moe_d )
     = . . . m xc flow lat ( gk_buf_view b 0 ( vec_at [i] sz 0 ) )
-    = . . . m xc flow win / ( vec_at [i] sz 0 ) * LM_CHUNK . m moe_d
+    // (whole groups: no more than the window has, or the pass's last not full)
+    : i w ( __lm_flow_win m nc )
+    = . . . m xc flow win * grp ? < w nc / w grp / + w - grp 1 grp
     = . . . m xc flow wts ( gk_buf_view b ( vec_at [i] at 1 ) * nc pk )
     = . . . m xc flow ids ( gk_buf_view_as b * 4 ( vec_at [i] at 2 ) * nc pk GK_I64 )
     = . . . m xc flow perm ( gk_buf_view_as b * 4 ( vec_at [i] at 3 ) * nc pk GK_I64 )
