@@ -74,6 +74,7 @@ EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_
     pushed_through_a_cursor
     slice_handed_back_joined_and_taken_over slice_measured_after_a_call_took_it_refused
     slice_written_through_a_parameter bool_matched_by_its_two_values
+    payload_taken_over_by_the_call_it_is_handed_to payload_read_after_a_call_took_it_refused
     view_taken_after_the_pushes view_kept_across_a_realloc_refused
     view_kept_across_pushes_in_a_loop_refused view_kept_across_a_clear_refused
     view_kept_across_a_reserve_refused string_copied_from_a_view_of_a_freed_string_refused
