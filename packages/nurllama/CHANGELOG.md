@@ -2,6 +2,22 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.1] — 2026-12-23
+
+Requires gpu 0.19.6 and gpukit 0.13.8.
+
+### Performance
+
+- A decode step of streamed experts no longer waits for the host (AGORA-1523).
+  Graphs are started, not launched and waited for; a layer's picks and the
+  expert → slot table are in memory the device and the host both read and
+  write, where they were copies through a drained queue; NemoChonk's missing
+  experts load while its mixer and shared expert run. The routing of a sigmoid
+  router (NemoChonk, GLM) takes 8 µs a layer for 18, and NemoChonk's
+  stream reads 5 for 8. On an RTX 4090 with 31 GB of RAM, warm, the same text
+  to the letter: NemoChonk-Nano-95B 46.3 → 61.7 tok/s (38.5 → 47.4 with
+  drafts), Qwen4-35B Q8_0 85.6 → 92.2.
+
 ## [0.46.0] — 2026-12-23
 
 Requires gguf 0.7.5 and hub 0.3.2.

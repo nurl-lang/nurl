@@ -323,6 +323,14 @@ else
     bad "xfercheck build"; tail -4 "$WORK/xferbuild.err"
 fi
 
+# The host going on while graphs run: marks, transfers behind them, and
+# page-locked memory that kernels read and write.
+if $NURL tests/besidecheck.nu "$WORK/besidecheck" >/dev/null 2>"$WORK/besidebuild.err"; then
+    two_backends beside "$WORK/besidecheck" "graphs started and not waited for, marks, page-locked memory as buffers"
+else
+    bad "besidecheck build"; tail -4 "$WORK/besidebuild.err"
+fi
+
 # PERM: byte selection from two words (__byte_perm), against a host
 # recomputation — the C build and the device.
 if $NURL tests/permcheck.nu "$WORK/permcheck" >/dev/null 2>"$WORK/permbuild.err"; then
