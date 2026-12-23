@@ -18,10 +18,12 @@ family=4
 the sender's port: yes
 answered=2
 a batch is answered once=0
-got=3
-got=5
+the first gets ONE
+the second gets nothing
+the third gets empty
 the fourth=1
 too long an answer=0
+its client gets nothing
 a slot of 0=-2
 a slot larger than the buffer=-2
 close=0

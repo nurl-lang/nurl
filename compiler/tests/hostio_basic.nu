@@ -58,6 +58,26 @@ $ `stdlib/core/vec.nu`
     ^ ? > n 0 ( number events 0 ) 0
 }
 
+@ client → UdpSocket {
+    : UdpSocket c ?? ( udp_bind `127.0.0.1` 0 ) { T x → x F _ → ( udp_socket_none ) }
+    ( udp_set_timeout c 300 )
+    ^ c
+}
+
+// What client `c` is sent, if anything comes in time.
+@ gets s who UdpSocket c → v {
+    ( nurl_print who )
+    ?? ( udp_recv_from c 100 ) {
+        T p → {
+            : String t ( string_new )
+            ~ x . p data { ( string_push_char t # i x ) }
+            ( nurl_print ` gets ` )
+            ( nurl_println ( string_data t ) )
+        }
+        F _ → { ( nurl_println ` gets nothing` ) }
+    }
+}
+
 @ datagrams → v {
     ( nurl_println `-- datagrams` )
     : i sk ( host_udp_open `127.0.0.1` 0 F )
@@ -72,46 +92,37 @@ $ `stdlib/core/vec.nu`
     : ( Vec i ) lens ( numbers 3 0 )
     : ( Vec u ) peers ( bytes 72 )
     ( say `nothing there` ( host_udp_recv sk buf 50 lens peers ) )
-    : !UdpSocket NetErr cr ( udp_bind `127.0.0.1` 0 )
-    ?? cr {
-        T c → {
-            : !i NetErr s1 ( udp_send_str_to c `one` `127.0.0.1` port )
-            : !i NetErr s2 ( udp_send_str_to c `two two` `127.0.0.1` port )
-            : !i NetErr s3 ( udp_send_str_to c `` `127.0.0.1` port )
-            : !i NetErr s4 ( udp_send_str_to c `four` `127.0.0.1` port )
-            ( say `ready` ( wait sk 1 ) )
-            // three places, so the fourth waits
-            ( say `batch` ( host_udp_recv sk buf 50 lens peers ) )
-            ( say `length 0` ( number lens 0 ) )
-            ( say `length 1` ( number lens 1 ) )
-            ( say `length 2` ( number lens 2 ) )
-            ( say `first byte of 1` ( byte buf 50 ) )
-            ( say `family` ( udp_addr_family peers ) )
-            ( yes `the sender's port` == ( udp_addr_port peers ) ( udp_local_port c ) )
-            // answers: the first and the third, none for the second
-            : ( Vec u ) out ( bytes_of `ONEempty` )
-            : b _a ( vec_set [i] lens 0 3 )
-            : b _b ( vec_set [i] lens 1 0 )
-            : b _c ( vec_set [i] lens 2 5 )
-            ( say `answered` ( host_udp_reply sk out lens ) )
-            ( say `a batch is answered once` ( host_udp_reply sk out lens ) )
-            : ~ i k 0
-            ~ < k 2 {
-                ?? ( udp_recv_from c 100 ) {
-                    T p → {
-                        ( say `got` ( vec_len [u] . p data ) )
-                    }
-                    F e → { ( nurl_println `no answer` ) }
-                }
-                = k + k 1
-            }
-            ( say `the fourth` ( host_udp_recv sk buf 50 lens peers ) )
-            // lengths past what `out` holds: nothing is sent
-            : b _d ( vec_set [i] lens 0 9 )
-            ( say `too long an answer` ( host_udp_reply sk out lens ) )
-        }
-        F e → { ( nurl_println `no client` ) }
-    }
+    : UdpSocket a ( client )
+    : UdpSocket c ( client )
+    : UdpSocket d ( client )
+    : !i NetErr s1 ( udp_send_str_to a `one` `127.0.0.1` port )
+    : !i NetErr s2 ( udp_send_str_to c `two two` `127.0.0.1` port )
+    : !i NetErr s3 ( udp_send_str_to d `` `127.0.0.1` port )
+    : !i NetErr s4 ( udp_send_str_to a `four` `127.0.0.1` port )
+    ( say `ready` ( wait sk 1 ) )
+    // three places, so the fourth waits
+    ( say `batch` ( host_udp_recv sk buf 50 lens peers ) )
+    ( say `length 0` ( number lens 0 ) )
+    ( say `length 1` ( number lens 1 ) )
+    ( say `length 2` ( number lens 2 ) )
+    ( say `first byte of 1` ( byte buf 50 ) )
+    ( say `family` ( udp_addr_family peers ) )
+    ( yes `the sender's port` == ( udp_addr_port peers ) ( udp_local_port a ) )
+    // answers: to the first and the third, none to the second
+    : ( Vec u ) out ( bytes_of `ONEempty` )
+    : b _a ( vec_set [i] lens 0 3 )
+    : b _b ( vec_set [i] lens 1 0 )
+    : b _c ( vec_set [i] lens 2 5 )
+    ( say `answered` ( host_udp_reply sk out lens ) )
+    ( say `a batch is answered once` ( host_udp_reply sk out lens ) )
+    ( gets `the first` a )
+    ( gets `the second` c )
+    ( gets `the third` d )
+    ( say `the fourth` ( host_udp_recv sk buf 50 lens peers ) )
+    // lengths past what `out` holds: nothing is sent
+    : b _d ( vec_set [i] lens 0 9 )
+    ( say `too long an answer` ( host_udp_reply sk out lens ) )
+    ( gets `its client` a )
     ( say `a slot of 0` ( host_udp_recv sk buf 0 lens peers ) )
     ( say `a slot larger than the buffer` ( host_udp_recv sk buf 201 lens peers ) )
     ( say `close` ( host_close sk ) )

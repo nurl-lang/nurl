@@ -8395,6 +8395,14 @@ def stubNonThruB (f : W) : Bool :=
 def stubAdd (cs : List Nat) (g : Nat) : List Nat :=
   if cs.contains g then cs else cs ++ [g]
 
+/-- The operands a library call of a stub changes through a borrow
+    (`__stub_changed`): of a host call the `Vec`s it writes over, of another
+    its first. -/
+def stubChanged (f : W) (ops : List W) : List W :=
+  match hostCallB.find? (·.1 == wordOf f) with
+  | some e => ((e.2.zip ops).filter (·.1 == .fill)).map (·.2)
+  | none => ops.take 1
+
 /-- A call through a closure value `c0` (`callind _ c0 ...`), in a stub's
     body: its interface is among the callees (`stubRv`). -/
 def stubCallind (cl : CloTab) (fn : CoreFn) (views : List Nat) (tv : List Nat) (rest : List W)
@@ -8418,8 +8426,8 @@ def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat
   | some fi => some (stubAdd callees fi, thru)
   | none =>
     -- (AGORA-1298) a change of the frame's own buffer (`own`: `ownFreshCore`
-    -- of its first operand) is `edit false` in the body: no change through
-    -- a borrow, as the stub's `hasThru` must be the body's
+    -- of each operand it changes, `stubChanged`) is `edit false` in the body:
+    -- no change through a borrow, as the stub's `hasThru` must be the body's
     if stubThruB f then some (callees, if own then thru else true)
     else if stubNonThruB f then some (callees, thru)
     else
@@ -8520,11 +8528,11 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
     else if k == kCall then
       match rest with
       | f :: rest' =>
-        let own := match rest' with
-          | _ :: o :: _ => (match vref o with
+        let own := match stubChanged f (rest'.drop 1) with
+          | [] => false
+          | ch => ch.all fun o => match vref o with
             | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
-            | none => false)
-          | _ => false
+            | none => false
         let r := stubCall tops names f callees thru own
         -- (AGORA-1351) a push into a borrow is a change through it
         if prefixN vecPushB (wordOf f) && (indexOf names f).isNone then

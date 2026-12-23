@@ -7300,6 +7300,13 @@ static NurlHostEnt *nurl__host_get(long long id, int kinds) {
     return NULL;
 }
 
+/* Every address of its family? */
+static int nurl__host_any(const struct sockaddr *a) {
+    if (a->sa_family == AF_INET) return ((const struct sockaddr_in *)a)->sin_addr.s_addr == htonl(INADDR_ANY);
+    if (a->sa_family == AF_INET6) return IN6_IS_ADDR_UNSPECIFIED(&((const struct sockaddr_in6 *)a)->sin6_addr);
+    return 0;
+}
+
 static int nurl__host_nonblock(int fd) {
     int fl = fcntl(fd, F_GETFL);
     return fl < 0 ? -1 : fcntl(fd, F_SETFL, fl | O_NONBLOCK);
@@ -7331,7 +7338,7 @@ static int nurl__host_bind(const char *addr, long long port, int type, long long
             if (flags & NURL_LISTEN_REUSEPORT) setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
 #endif
             if (bind(fd, ai->ai_addr, ai->ai_addrlen) == 0) {
-                if (type == SOCK_DGRAM && any) {
+                if (type == SOCK_DGRAM && nurl__host_any(ai->ai_addr)) {
 #if defined(IPV6_RECVPKTINFO)
                     if (ai->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on, sizeof on);
 #endif
@@ -7585,7 +7592,8 @@ long long nurl_host_accept(long long id, char *peer, long long npeer) {
     return nurl__host_add(fd, NURL_HOST_CONN);
 }
 
-/* A regular file, to be read. */
+/* A regular file, to be read. (O_NONBLOCK: the open of a FIFO, refused
+ * below, would wait for its writer; of a file it changes nothing.) */
 long long nurl_host_file_open(const char *path) {
     if (!path || !*path) return NURL_HOST_ERR;
     int fd;
@@ -7696,6 +7704,7 @@ long long nurl_host_poll(const long long *ids, long long nids, long long *events
  * an error, not SIGPIPE. */
 long long nurl_host_catch_signals(void) {
     nurl__signal_pipe_lazy_init();
+    if (g_signal_pipe[0] < 0) return NURL_HOST_ERR;  /* no signal could wake nurl_host_poll */
     signal(SIGPIPE, SIG_IGN);
     return nurl__signal_arm(SIGINT) | nurl__signal_arm(SIGTERM) | nurl__signal_arm(SIGHUP) ? NURL_HOST_ERR : 0;
 }

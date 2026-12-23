@@ -41,10 +41,11 @@
 //   ( host_run_as       s user )                      → i  0: the process is that user for good
 //   ( host_random )                                   → i  a number nobody outside can guess, at least 0
 //
-// No call waits but host_poll. HOST_AGAIN (-1): nothing now. HOST_ERR (-2):
-// it failed, or the number names nothing open. A buffer keeps its length: a
-// call writes over what is there. Windows and WASI have none of this: every
-// opening call says so.
+// No call waits for a peer but host_poll. Reading a file waits for its disk,
+// so a server's loop is no place for it. HOST_AGAIN (-1): nothing now.
+// HOST_ERR (-2): it failed, or the number names nothing open. A buffer keeps
+// its length: a call writes over what is there. Windows and WASI have none of
+// this: every opening call says so.
 
 $ `stdlib/core/vec.nu`
 

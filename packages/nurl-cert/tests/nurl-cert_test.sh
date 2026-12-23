@@ -2380,6 +2380,17 @@ if [ "$crc" = 0 ] && head -1 "$NC/lbca.out" | grep -q "^accepted" && grep -q "M.
     && [ ! -e "$NC/library_body_calls_another.cert.new" ]
 then ok "a library body calling another: slot maps numbered as the term, main's graph embedded; a stale work directory cleared (AGORA-1305)"
 else bad "library body calling another (AGORA-1305, certify rc $crc)"; head -3 "$NC/lbca.out"; fi
+# (AGORA-1615) An assumed function's stub counts a host call as a change
+# through a borrow by every Vec the call writes over, wherever it stands
+# among the operands: over the function's own buffer it is none, over its
+# parameter's it is one, as C.Elab says of the body, so the kernel builds the
+# term (before: by the first operand, a number, and no Cert.elab).
+cp packages/nurl-cert/tests/host_calls_in_assumed_functions.nu "$NC/"
+"$C" certify "$NC/host_calls_in_assumed_functions.nu" "${CA[@]}" > "$NC/hcaf.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "assumed: 2 function(s)" "$NC/hcaf.out" && grep -q "M.safe assumed" "$NC/hcaf.out" \
+    && grep -q "term: Cert.elab" "$NC/hcaf.out"
+then ok "host calls over an assumed function's own buffer and over its parameter's: the kernel builds the stubs (AGORA-1615)"
+else bad "host calls in assumed functions (AGORA-1615, certify rc $crc)"; head -8 "$NC/hcaf.out"; fi
 # (AGORA-1307) A library function whose only foreign calls are of foreign
 # functions of numbers alone (libm's, the C runtime's clocks: each a row of
 # B.summaryTable, recorded `lib-summary:` in the ledger) holds its body

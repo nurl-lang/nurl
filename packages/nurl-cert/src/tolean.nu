@@ -11496,6 +11496,25 @@ $ `marks.nu`
 // itself (its result bound to the binding, not to a temporary): tv's test.
 @ tolean_lib_call s f → b { ^ ( __lib_call_name f ) }
 
+// Is every operand that library call `f` (its operands from word `off` on)
+// changes through a borrow the frame's own buffer (`__own_fresh`)? Of a
+// host call those are the Vecs it writes over, of another its first
+// operand. (C.Elab's `stubChanged`.)
+@ __stub_changes_own TlMod m i p i l i off s f → b {
+    : i nw ( __nw m p l )
+    : s hk ( __host_call f )
+    ? == ( nurl_str_len hk ) 0 { ^ & < off nw ( __own_fresh m p ( __wd m p l off ) ) } {}
+    : ( Slice u ) kv ( slice_of_str hk )
+    : ~ b own T
+    : ~ i j 1
+    ~ < j ( slice_len [u] kv ) {
+        : i at - + off j 1
+        ? == ( slice_byte kv j ) 119 { = own & own & < at nw ( __own_fresh m p ( __wd m p l at ) ) } {}
+        = j + j 1
+    }
+    ^ own
+}
+
 // Classify rvalue at word offset `off` of line `l` in function `p` for a stub:
 // records own callees / closure interfaces in `callees` and sets `has_thru`
 // when an intrinsic changes elements through a borrow. Refuses (F) any
@@ -11533,11 +11552,10 @@ $ `marks.nu`
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_thru_intr f ) {
-            // (AGORA-1298) a change of the frame's own buffer (`__own_fresh`
-            // of its first operand) is `edit false` in the body: no change
-            // through a borrow, as the stub's `hasThru` must be the body's
-            : s op0 ? < + off 3 nw ( __wd m p l + off 3 ) ``
-            ? ! ( __own_fresh m p op0 ) { = has_thru T } {}
+            // (AGORA-1298) a change of the frame's own buffer is `edit false`
+            // in the body: no change through a borrow, as the stub's
+            // `hasThru` must be the body's
+            ? ! ( __stub_changes_own m p l + off 3 f ) { = has_thru T } {}
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_nonthru_intr f ) {
