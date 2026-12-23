@@ -509,6 +509,59 @@ $ `../src/experts.nu`
     ^ . w bad
 }
 
+@ __has ( Vec i ) v i x → b {
+    : ~ i j 0
+    ~ < j ( vec_len [i] v ) { ? == ( vec_at [i] v j ) x { ^ T } {} = j + j 1 }
+    ^ F
+}
+
+// The queue of late down projections (XcLate): slots given to one expert
+// after another, some of them sent for (`send` in a hundred turns), some sends
+// failing. Whoever is handed out is late, not on its way, and one slot; the
+// queue stays near the slots' number however long none is sent for; and every
+// late slot comes out in the end.
+@ __late_queue i slots i turns i seed i send → i {
+    : ~ i st seed
+    : ~ i bad 0
+    : ~ LmExp c ( xc_none )
+    ( xc_tables c slots * NEXP NLAY )
+    = . . c late on T
+    : ~ i s 0
+    ~ < s slots { ( vec_push [i] . . c late at -1 ) ( vec_push [b] . . c late fly F ) = s + s 1 }
+    : ~ ( Vec i ) out ( vec_new [i] )
+    : ~ i t 0
+    ~ < t turns {
+        // (three slots, none of them on its way, get another expert)
+        : ~ i j 0
+        ~ < j 3 {
+            = s ( __rnd st slots )
+            ? ( vec_at [b] . . c late fly s ) {} { ( xc_late_whole c s ) ( xc_late_add c s j ) }
+            = j + j 1
+        }
+        ? < ( __rnd st 100 ) send {
+            : ( Vec i ) got ( xc_late_next c 2 )
+            = j 0
+            ~ < j ( vec_len [i] got ) {
+                = s ( vec_at [i] got j )
+                ? | ! ( xc_is_late c s ) ( __has out s ) { = bad + bad 1 } {}
+                ( vec_push [i] out s )
+                = j + j 1
+            }
+        } {}
+        ? & > ( vec_len [i] out ) 0 < ( __rnd st 100 ) 30 {
+            = s ?? ( vec_remove [i] out 0 ) { T x → x F → 0 }
+            ? < ( __rnd st 100 ) 20 { ( xc_late_again c s ) } { ( xc_late_whole c s ) }
+        } {}
+        ? > ( vec_len [i] . . c late q ) + 20 * 2 slots { = bad + bad 1 } {}
+        = t + t 1
+    }
+    ~ > ( vec_len [i] out ) 0 { ( xc_late_whole c ?? ( vec_pop [i] out ) { T x → x F → 0 } ) }
+    : ( Vec i ) rest ( xc_late_next c * 2 slots )
+    ? != ( vec_len [i] rest ) . . c late n { = bad + bad 1 } {}
+    ? > bad 0 { ( nurl_eprintln `the queue of late down projections` ) } {}
+    ^ bad
+}
+
 @ main → i {
     : ~ i bad 0
     : ~ i n 0
@@ -533,7 +586,11 @@ $ `../src/experts.nu`
         // middle, the last two
         = bad + bad ( __traffic 80 80 200 seed 0 F 9 )
         = bad + bad ( __traffic 60 24 200 seed 0 T 48 )
-        = n + n 12
+        // the late down projections' queue: none sent for, a few, most
+        = bad + bad ( __late_queue 10 2000 seed 0 )
+        = bad + bad ( __late_queue 10 2000 seed 20 )
+        = bad + bad ( __late_queue 60 2000 seed 90 )
+        = n + n 15
         = seed + seed 1
     }
     : String m ( string_from ? == bad 0 `PASS ` `FAIL ` )

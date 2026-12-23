@@ -8,7 +8,9 @@ random model this script writes itself.
                                     q (projections q8_0, experts mxfp4, as
                                     the published files are); with a second
                                     path, its MTP block in a file of its own;
-                                    KEY=N changes the shape (CFG below)
+                                    KEY=N changes the shape (CFG below);
+                                    mix=1 or 2: every other layer's experts
+                                    q8_0, the odd or the even ones
     logits MODEL "id id …"          the last position's logits, one a line
     greedy MODEL "id id …" N        N greedy ids
     mtplogits MODEL MTP "id … idn"  the MTP block's logits: the trunk reads
@@ -41,7 +43,7 @@ import kquant_ref  # noqa: E402
 # than one warp takes, a budget a short prompt is past)
 CFG = dict(n_embd=256, layers=['M-', 'ME', '*E', 'M', 'ME', '*E', 'M-'], n_head=12, head_dim=128, n_ff=512,
            n_exp=300, n_used=5, ff_exp=128, latent=128, scale=1.7, idx_h=4, idx_d=64, topk=24,
-           groups=2, dk=128, dv=64, r=3, kconv=4, hc=3, ctx=8192, clamp=16.0, eps=1e-5, idx_eps=1e-6)
+           groups=2, dk=128, dv=64, r=3, kconv=4, hc=3, ctx=8192, mix=0, clamp=16.0, eps=1e-5, idx_eps=1e-6)
 SPECIAL = ['<unk>', '<s>', '</s>', '[INST]', '[/INST]', '[AVAILABLE_TOOLS]', '[/AVAILABLE_TOOLS]', '[TOOL_RESULTS]',
            '[/TOOL_RESULTS]', '[TOOL_CALLS]', '[IMG]', '<pad>', '[IMG_BREAK]', '[IMG_END]', '[SYSTEM_PROMPT]',
            '[/SYSTEM_PROMPT]', '[ARGS]', '[THINK]', '[/THINK]', '[MODEL_SETTINGS]', '[/MODEL_SETTINGS]']
@@ -261,7 +263,7 @@ def make(path, kind, mtp=None):
     w.tensor('output_norm.weight', rng.normal(1, 0.1, n), 0)
     w.tensor('hc_head_read.weight', 1 / (1 + np.exp(-rng.normal(0, 1, c['hc']))), 0)
     for L, k in enumerate(c['layers']):
-        layer(w, rng, c, L, k, ty, tx)
+        layer(w, rng, c, L, k, ty, 8 if c['mix'] and tx and L % 2 == c['mix'] % 2 else tx)
     w.save(path)
     if mtp:
         w = Writer()
