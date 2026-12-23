@@ -4409,7 +4409,9 @@ def callOpsOf : List W → Option (W × List W)
     `some true` taken over (a `sink`, declared or by the walk's summary and
     not `inout`: `sinkParamB`'s answer, the translator's `__vflags` bit 4),
     `some false` lent (neither `sink` nor `inout`), none for an `inout`
-    one, one past its parameters, or a function not in the program. -/
+    one, or one past its parameters. Of a function not in the program its
+    summary says what it takes over (a `sink`, a value it keeps) and by its
+    silence, or where it has none, what it only reads or changes in place. -/
 def argTakenB (prog : List CoreFn) (tops : List (List W)) (f : W) (j : Nat) : Option Bool :=
   match prog.find? (·.name == f) with
   | some cf =>
@@ -4420,7 +4422,7 @@ def argTakenB (prog : List CoreFn) (tops : List (List W)) (f : W) (j : Nat) : Op
       if bitB fl 2 || (sinkP (sumOf tops cf.name) j && !bitB fl 1) then some true
       else if bitB fl 1 then none else some false
     else none
-  | none => none
+  | none => some (sinkP (sumOf tops f) j)
 
 /-- (AGORA-1326) The number of arguments of call statement `l` that name
     variable `k`, when each is the whole variable (`vk`, no field path)
@@ -4484,14 +4486,17 @@ def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List
 /-- (AGORA-1187, the translator's `__payload_lent`) Is variable `k` an
     option's or a result's payload a match lends: bound by `let k payload vY
     T 0` (its first such `let`), and not taken out of its enum
-    (`payloadTakenB`)? -/
-def payloadLentB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
+    (`payloadTakenB`), which only a local's may be, no parameter's (`np` of
+    them)? -/
+def payloadLentB (np : Nat) (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
     (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
   match body.find? (fun l => match l with
       | [w0, w1, w2, _, _, _] => w0 == kLet && idOf w1 == some k && w2 == kPayload
       | _ => false) with
   | some [_, _, _, w3, w4, w5] =>
-    w4 == kT && w5 == kZero && (vref w3).isSome && !payloadTakenB prog tops tyls rvars body k
+    w4 == kT && w5 == kZero && match vref w3 with
+      | some y => y < np || !payloadTakenB prog tops tyls rvars body k
+      | none => false
   | _ => false
 
 /-- (AGORA-1187, the translator's `__unnamed`) Is variable `k` named by no
@@ -4597,12 +4602,15 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
       then ([], .taker (c.var y)) else ([], .getr (c.var y))) else M.fail
   else if vn == kF then
     -- (step 10) a result's error, its first variant's payload, lent (in
-    -- any program since AGORA-1187, as the translator reads it)
+    -- any program since AGORA-1187, as the translator reads it), or taken
+    -- out of a local binding's, as a `T` arm's is (`.takel`)
     if z == kZero then
       match vref w with
       | some y =>
         let cs := wordOf (tyD c.rvars y kEmpty)
-        if isResultB cs then pure ([], .getl (c.var y))
+        if isResultB cs then
+          if c.np ≤ y && (match dest with | some d => payloadTakenB c.prog c.tops c.cl.tyls c.rvars c.body d | none => false)
+          then pure ([], .takel (c.var y)) else pure ([], .getl (c.var y))
         -- (AGORA-1187) an option's `None` arm: no value, but nurlc binds
         -- its `_` to the payload's slot, named nowhere else (`payloadNoneB`):
         -- the `None` side, a number, lent (the translator's same rule)
@@ -5721,7 +5729,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
       | some (.cell .int) =>
         if cur || o1 == kC then M.fail
         else if (match vref o1 with
-            | some k => payloadLentB c.prog c.tops c.cl.tyls c.rvars c.body k
+            | some k => payloadLentB c.np c.prog c.tops c.cl.tyls c.rvars c.body k
             | none => false) then do
           let cv ← M.fresh
           pure ([], .letv cv (.cellClone y) (seqS (.push v cv) rest))
@@ -8496,7 +8504,7 @@ def stubPushB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : Co
         | some y =>
           if w2 == kPayload then
             (match rest with
-             | [w4, w5] => !(w4 == kT && w5 == kZero && fn.np ≤ y &&
+             | [w4, w5] => !((w4 == kT || w4 == kF && isResultB (wordOf (tyD fn.rvars y kEmpty))) && w5 == kZero && fn.np ≤ y &&
                 payloadTakenB prog tops cl.tyls fn.rvars fn.body k)
              | _ => false)
           else match lastVar fn.rvars y, lastVar fn.rvars k with

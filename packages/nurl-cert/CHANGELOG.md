@@ -12,6 +12,7 @@ Requires NURL 0.107.0.
 
 ### Fixed
 
+- **A payload an arm hands to a call that takes it over is taken out of its option or result** (AGORA-1618): a result's error too (`.takel`), and by a library function whose summary says it takes or keeps it (`string_free`, `vec_free`, `vec_push`), not only by a `sink` of the program's own. The term lent it, and the checker refused the call.
 - **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
 - **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.
 - **`vterm` refuses a loop over a Vec or a slice by name** (AGORA-1573): `foreach (values)`. It printed Lean text that does not elaborate, and exited 0.

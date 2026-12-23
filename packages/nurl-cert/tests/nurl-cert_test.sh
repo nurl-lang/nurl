@@ -175,6 +175,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     vec_numbers_stored_by_index \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter bool_matched_by_its_two_values \
+    payload_taken_over_by_the_call_it_is_handed_to \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -208,8 +209,8 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     literal_in_a_function_that_calls_itself_twice \
     host_answers_a_batch_of_datagrams \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 82 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 82 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 83 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 83 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -2592,17 +2593,17 @@ then ok "enigma: every function proved (AGORA-1187)"
 else bad "enigma fully proved (AGORA-1187, certify rc $crc)"; head -3 "$NC/eng.out"; fi
 # (AGORA-1187) find: certified, conditionally. Its helpers that push only into
 # their own Strings change nothing through a borrow (print_match,
-# join_path); regex_compile's raw-text pattern is read only; a Regex a match
-# lends is pushed as a share of its own (`.cellClone`, decided by the
-# checker's chanRhs); nurl_path_type is a foreign function of a text.
+# join_path); regex_compile's raw-text pattern is read only; a Regex an arm
+# pushes is taken out of its result (`.taker`, AGORA-1618), as nurlc moves
+# it; nurl_path_type is a foreign function of a text.
 # make_literal_matcher and make_regex_matcher (lending captures of a Vec)
 # stay assumed (before: unsupported).
 cp examples/find.nu "$NC/"
 "$C" certify "$NC/find.nu" "${CA[@]}" > "$NC/fnd.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/fnd.out" | grep -q "^accepted" \
-    && grep -q "(.cellClone " "$NC/find.cert/Program.lean" \
+    && grep -q "(.taker " "$NC/find.cert/Program.lean" && ! grep -q "(.cellClone " "$NC/find.cert/Program.lean" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" and f.get("join_path")=="conditional" and f.get("make_literal_matcher")=="unsupported" else 1)' "$NC/find.cert/manifest.json"
-then ok "find: accepted, conditionally; a lent Regex pushed as a share of its own (AGORA-1187)"
+then ok "find: accepted, conditionally; a Regex pushed by an arm taken out of its result (AGORA-1187, AGORA-1618)"
 else bad "find accepted (AGORA-1187, certify rc $crc)"; head -3 "$NC/fnd.out"; fi
 # (AGORA-1187) claude_agent: certified, conditionally. json_arr_push and
 # json_obj_set change the Json they are handed in place: their caller's
@@ -3440,7 +3441,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 82, f"expected 82 accepted certify programs, got {acc}"
+assert acc == 83, f"expected 83 accepted certify programs, got {acc}"
 assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
@@ -3448,8 +3449,10 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209,
 # which an immutable raw alias's slot is too, AGORA-1254)
 # (AGORA-1573) …and slice_handed_back_joined_and_taken_over's pick, whose
-# join nurlc releases by a bit it reads at run time: the 13th
-assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
+# join nurlc releases by a bit it reads at run time: the 13th; (AGORA-1618)
+# payload_taken_over_by_the_call_it_is_handed_to's main, results whose
+# payload an arm takes, in slots with no drop flag: the 14th
+assert own_unsup <= 14, f"expected <= 14 unsupported own functions, got {own_unsup}"
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
 u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
 assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
@@ -3465,7 +3468,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 82 accepted certify programs verified (>=58 own proved-path-model, <=13 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 83 accepted certify programs verified (>=58 own proved-path-model, <=14 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
