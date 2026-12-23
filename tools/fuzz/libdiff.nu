@@ -267,6 +267,10 @@ $ `stdlib/ext/yaml.nu`
             ( table t )
         }
     } {}
+    // (rows written into a text)
+    ? ( is o `cout` ) {
+        ?? ( csv_parse x ) { T rows → { ( st ( csv_write rows ) ) } F _ → { ( bad ) } }
+    } {}
     // (the first column alone, twice)
     ? ( is o `csel` ) {
         : CSVTable t ( csv_table_from_string x )

@@ -68,6 +68,8 @@ $ `stdlib/ext/csv.nu`
     ( nurl_println_int ( csv_table_n_rows one ) )
     ( nurl_println ? ( csv_table_write one path ( csv_dialect_default ) ) `written` `not written` )
     ?? ( read_file path ) { T t → { ( show ( string_data t ) ) } F _ → { ( nurl_println `no file` ) } }
+    // …and so do rows written into a text
+    ?? ( csv_parse ( string_from `a\n""\nb\n"x,1",\n` ) ) { T rows → { ( nurl_print ( string_data ( csv_write rows ) ) ) } F _ → {} }
     // a dialect without a quote says what it cannot hold
     ( nurl_println ? ( csv_table_write one path ( csv_dialect_unquoted ) ) `written` `not written` )
     ( nurl_println ? ( csv_table_write t path ( csv_dialect_unquoted ) ) `written` `not written` )

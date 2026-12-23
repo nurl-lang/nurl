@@ -613,6 +613,7 @@ def csv_text(g):
             if r.random() < 0.4: t = t[:-len(end)]
             read = [row for row in csv.reader(io.StringIO(t, newline="")) if row]
             g.add(op, [t], show(read))
+            g.add("cout", [t], lambda a, read=read: list(csv.reader(io.StringIO(got(a).decode(), newline=""))) == read, t)
             # (its first column alone; a second column of that name is not the first)
             if op == "ctab" and read: g.add("csel", [t], show([row[0]] for row in read))
 

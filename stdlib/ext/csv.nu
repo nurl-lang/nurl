@@ -1055,17 +1055,25 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
 
 // ── Writing ────────────────────────────────────────────────────────
 
-// Internal: write a single cell to `fh`, quoted (RFC 4180) if it holds the
-// delimiter, the quote, CR or LF, or is empty and `lone` - all of its row: a
-// blank line is no row. Is it there to be read back? Not if the dialect has no
-// quote (0) and the cell needs one: it is written as it is.
-@ __csv_write_cell * v fh * u src i len i delim i quote b lone → b {
-    : ~ b plain ! & lone == len 0
+// Does a cell read back as itself without a quote? Not (RFC 4180) if it holds
+// the delimiter, the quote, CR or LF, or is empty and `lone` - all of its row: a
+// blank line is no row. Every writer here asks this.
+@ __csv_plain * u src i len i delim i quote b lone → b {
+    ? & lone == len 0 { ^ F } {}
     : ~ i j 0
-    ~ & plain < j len {
+    ~ < j len {
         : i c # i . src j
-        ? | | == c delim == c 10 | == c 13 & == c quote != quote 0 { = plain F } { = j + j 1 }
+        ? | | == c delim == c 10 | == c 13 & == c quote != quote 0 { ^ F } {}
+        = j + j 1
     }
+    ^ T
+}
+
+// Internal: write a single cell to `fh`, quoted if it has to be. Is it there
+// to be read back? Not if the dialect has no quote (0) and the cell needs one:
+// it is written as it is.
+@ __csv_write_cell * v fh * u src i len i delim i quote b lone → b {
+    : b plain ( __csv_plain src len delim quote lone )
     ? | plain == quote 0 {
         ( nurl_file_write_range fh # s src len )
         ^ plain
@@ -1716,14 +1724,12 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         : i sc . ip hi
         : ?String h_opt ( vec_get [String] hs sc )
         ?? h_opt {
-            T h → ( __csv_buf_write_cell buf ( string_data h ) ( string_len h ) delim quote )
+            T h → ( __csv_buf_write_cell buf ( string_data h ) ( string_len h ) delim quote == nidx 1 )
             F → {}
         }
         ? < hi - nidx 1 { ( string_push_char buf delim ) } {}
         = hi + hi 1
     }
-    // (One empty cell alone is written `""`: a blank line is no row.)
-    ? & & == nidx 1 != quote 0 == 0 ( string_len buf ) { ( string_push_char buf quote ) ( string_push_char buf quote ) } {}
     ( string_push_char buf 10 )
 
     : i nr ( __csv_n_rows src )
@@ -1736,7 +1742,6 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
     ~ < ri nr {
         : i row_first . rsp ri
         : i row_count . rlp ri
-        : i row_at ( string_len buf )
         : ~ i j 0
         ~ < j nidx {
             : i sc . ip j
@@ -1747,12 +1752,11 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
                 : ~ * u sp # *u 0
                 ? >= off 0 { = sp # *u + # i cd off }
                 { = sp # *u + # i eb - 0 + off 1 }
-                ( __csv_buf_write_cell buf # s sp len delim quote )
-            } {}
+                ( __csv_buf_write_cell buf # s sp len delim quote == nidx 1 )
+            } { ( __csv_buf_write_cell buf `` 0 delim quote == nidx 1 ) }
             ? < j - nidx 1 { ( string_push_char buf delim ) } {}
             = j + j 1
         }
-        ? & & == nidx 1 != quote 0 == row_at ( string_len buf ) { ( string_push_char buf quote ) ( string_push_char buf quote ) } {}
         ( string_push_char buf 10 )
         = ri + ri 1
     }
@@ -1760,40 +1764,20 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
     ^ ( csv_table_from_string buf )
 }
 
-// Internal: append one cell to a String buffer, applying RFC 4180
-// quoting when needed. Mirrors __csv_write_cell but writes into a
-// growable String instead of a FILE*.
-@ __csv_buf_write_cell String out s data i len i delim i quote → v {
-    ? == quote 0 {
-        ( __csv_buf_push_range out data len )
-    } {
-        : *u src # *u data
-        : ~ b needs_quote F
-        : ~ i j 0
-        ~ & ! needs_quote < j len {
-            : i c # i . src j
-            ? == c delim { = needs_quote T } {
-                ? == c quote { = needs_quote T } {
-                    ? == c 10 { = needs_quote T } {
-                        ? == c 13 { = needs_quote T } { = j + j 1 }
-                    }
-                }
-            }
-        }
-        ? ! needs_quote {
-            ( __csv_buf_push_range out data len )
-        } {
-            ( string_push_char out quote )
-            : ~ i k 0
-            ~ < k len {
-                : i c # i . src k
-                ? == c quote { ( string_push_char out quote ) } {}
-                ( string_push_char out c )
-                = k + k 1
-            }
-            ( string_push_char out quote )
-        }
+// Internal: append one cell to a String, as __csv_write_cell writes one to
+// a FILE*.
+@ __csv_buf_write_cell String out s data i len i delim i quote b lone → v {
+    : *u src # *u data
+    ? | == quote 0 ( __csv_plain src len delim quote lone ) { ( __csv_buf_push_range out data len ) ^ } {}
+    ( string_push_char out quote )
+    : ~ i k 0
+    ~ < k len {
+        : i c # i . src k
+        ? == c quote { ( string_push_char out quote ) } {}
+        ( string_push_char out c )
+        = k + k 1
     }
+    ( string_push_char out quote )
 }
 
 @ __csv_buf_push_range String out s data i len → v {
@@ -1841,7 +1825,8 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
     ^ @ !( Vec ( Vec String ) ) ParseErr { T rows }
 }
 
-// Write a nested vector of rows into a single CSV String.
+// Write a nested vector of rows into a single CSV String. (With a dialect that
+// has no quote, a cell that needs one is written as it is: csv_dialect_unquoted.)
 @ csv_write ( Vec ( Vec String ) ) rows → String {
     ^ ( csv_write_dialect rows ( csv_dialect_default ) )
 }
@@ -1861,11 +1846,8 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
                 : i nc ( vec_len [String] row )
                 : ~ i j 0
                 ~ < j nc {
-                    : ?String s_opt ( vec_get [String] row j )
-                    ?? s_opt {
-                        T s → ( __csv_format_field out ( string_data s ) delim quote )
-                        F → {}
-                    }
+                    : String cell ( vec_at [String] row j )
+                    ( __csv_buf_write_cell out ( string_data cell ) ( string_len cell ) delim quote == nc 1 )
                     ? < j - nc 1 { ( string_push_char out delim ) } {}
                     = j + j 1
                 }
@@ -1876,32 +1858,4 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         = i + i 1
     }
     ^ out
-}
-
-@ __csv_format_field String out s data i delim i quote → v {
-    : ~ b need_quote F
-    ? != quote 0 {
-        : i len ( nurl_str_len data )
-        : ~ i i 0
-        ~ & ! need_quote < i len {
-            : i c ( nurl_str_at data len i )
-            ? | | | == c delim == c quote == c 10 == c 13 { = need_quote T } {}
-            = i + i 1
-        }
-    } {}
-
-    ? need_quote {
-        ( string_push_char out quote )
-        : i len ( nurl_str_len data )
-        : ~ i i 0
-        ~ < i len {
-            : i c ( nurl_str_at data len i )
-            ? == c quote { ( string_push_char out quote ) } {}
-            ( string_push_char out c )
-            = i + i 1
-        }
-        ( string_push_char out quote )
-    } {
-        ( string_push_str out data )
-    }
 }
