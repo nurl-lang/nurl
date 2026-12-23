@@ -5494,11 +5494,13 @@ $ `stdlib/core/slice.nu`
             ? > forced 0 { ^ >= * 2 forced all } {}
             : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
             : i free ( __lm_mem_free m )
-            // (a backend that cannot say how much is free holds them whole;
-            // and where `later`, a bound, takes everything, it tells
-            // nothing: the load finds out, and does without the block if it
-            // must)
-            ? & == mib 0 <= free later { ^ T } {}
+            // (a backend that cannot say how much is free holds them whole)
+            ? & == mib 0 <= free 0 { ^ T } {}
+            // (`later` is a bound: where it takes everything, experts that
+            // fit what is free now may still go up whole — the load finds
+            // out, and does without the block if it must — but streamed ones
+            // have no room worth the block)
+            ? & == mib 0 <= free later { ^ <= * all ( __lm_xc_per x ) free } {}
             : i room ? > mib 0 * mib 1048576 ( __lm_xp_budget - free later grows )
             : i fit / room ( __lm_xc_per x )
             ? ( _lm_verbose ) {
