@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.5] — 2026-12-23
+
+Requires NURL 0.106.0.
+
+### Added
+
+- MXFP4 (type 39, AGORA-1480), the OCP microscaling 4-bit float: a block of
+  32 values is an exponent byte and 32 nibbles, a sign and one of 0, 1, 2, 3,
+  4, 6, 8, 12 each. Named, sized and dequantised as every other type.
+
 ## [0.7.4] — 2026-12-22
 
 Requires NURL 0.106.0.

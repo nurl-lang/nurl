@@ -96,6 +96,8 @@ $ `kernels.nu`
     // to ask for; per layer: the slots it holds
     ( Vec i ) cnt
     ( Vec i ) lres
+    // per layer: the MoE layers before it (and their number, past the last)
+    ( Vec i ) lmoe
     i nexp
     i sst  // the device staging block's bytes a projection (`stage` holds LM_XC_STAGE)
     // what it did (NURLLAMA_PROF / NURLLAMA_VERBOSE)
@@ -384,7 +386,8 @@ $ `kernels.nu`
 @ __xc_pass_victims LmExp c i n → ( Vec i ) {
     : i nl ( vec_len [i] . c lres )
     : i now / . c done . c nexp
-    : ~ i over - 0 ? > nl 0 / * ( xc_room c ) now nl 0
+    : i nmoe ( vec_at [i] . c lmoe nl )
+    : ~ i over - 0 ? > nmoe 0 / * ( xc_room c ) ( vec_at [i] . c lmoe ? < now nl now nl ) nmoe 0
     : ~ i L 0
     ~ < L now { = over + over ( vec_at [i] . c lres L ) = L + L 1 }
     : ~ ( Vec i ) rd ( vec_new [i] )  // empty slots and the layers run
@@ -631,7 +634,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) T -1 ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) T -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
@@ -659,7 +662,17 @@ $ `kernels.nu`
 @ xc_layers inout LmExp c i nexp i nlayer → v {
     = . c nexp ? < nexp 1 1 nexp
     : ~ i L 0
-    ~ < L nlayer { ( vec_push [i] . c lres 0 ) = L + L 1 }
+    ~ < L nlayer { ( vec_push [i] . c lres 0 ) ( vec_push [i] . c lmoe 0 ) = L + L 1 }
+    ( vec_push [i] . c lmoe 0 )
+}
+
+// Layer L has experts (told of each such layer once).
+@ xc_moe_layer inout LmExp c i L → v {
+    : ~ i k + L 1
+    ~ < k ( vec_len [i] . c lmoe ) {
+        : b _a ( vec_set [i] . c lmoe k + ( vec_at [i] . c lmoe k ) 1 )
+        = k + k 1
+    }
 }
 
 // Slot `s` is used now, by the pass being recorded.

@@ -2,6 +2,42 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.0] — 2026-12-23
+
+Requires gguf 0.7.5 and hub 0.3.2.
+
+### Added
+
+- The `nemochonk` architecture (AGORA-1480): Mistral's NemoChonk, a hybrid of a
+  recurrent mixer with three delta rules a position (the Gated DeltaProduct)
+  and multi-query attention over the keys a lightning indexer picks, on three
+  residual streams, with 512 experts a layer in a latent space. Its MTP file
+  drafts for it. NemoChonk-Nano-95B-A7B, 53 GB of files, runs on an RTX 4090
+  with 31 GB of RAM at its full 1 048 576 positions and gives llama.cpp's
+  greedy text; the tests hold it to an independent numpy forward pass on CUDA
+  and the CPU backend. Its images are refused: the projector is not read.
+- The MXFP4 weight type (GGUF 39): matvecs, the prefill GEMMs and the batched
+  expert kernels on CUDA and the CPU backend, streamed experts included.
+- Mistral's reasoning chat dialect: `[THINK]` reasoning, `[TOOL_CALLS]` with
+  the tools in `[AVAILABLE_TOOLS]`, and the efforts `low`, `high` and `max` —
+  byte for byte the model's own template. Tokenizers `tekken` and
+  `tekken-num3`.
+- Flash attention with more than eight query heads a KV head.
+
+### Changed
+
+- The expert code is one for every architecture: gated and gateless experts,
+  of the residual's width or a latent one, and MoE layers at any place in the
+  model.
+- The model is worked on in place where it was moved out of its lock and back
+  for every call: a release build is shorter by a third.
+
+### Fixed
+
+- A streamed Qwen4 at q8_0 on the CPU backend: a prompt of nine tokens or
+  more asked for the grouped expert GEMM, which only CUDA has, and ended in
+  `the device failed in an evaluation`.
+
 ## [0.45.5] — 2026-12-23
 
 ### Changed

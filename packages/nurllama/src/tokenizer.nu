@@ -98,13 +98,16 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // tags are control tokens (`special` in its tokenizer.json), and a
     // reply's </think> and <tool_call> must reach the text the reasoning
     // split and the call parser read (llama.cpp's server keeps them as its
-    // template's preserved tokens). Typed user-defined instead, each still
-    // encodes as its one token and decodes as its text.
+    // template's preserved tokens); Mistral's [THINK] and [TOOL_CALLS] are
+    // the same. Typed user-defined instead, each still encodes as its one
+    // token and decodes as its text.
     : ~ i pk 0
     ~ < pk ( vec_len [i] types ) {
         ? == ( vec_at [i] types pk ) TT_CONTROL {
             : s pt ( string_data ( vec_at [String] pieces pk ) )
-            ? | | | ( nurl_str_eq pt `<think>` ) ( nurl_str_eq pt `</think>` ) ( nurl_str_eq pt `<tool_call>` ) ( nurl_str_eq pt `</tool_call>` ) {
+            : b xml | | | ( nurl_str_eq pt `<think>` ) ( nurl_str_eq pt `</think>` ) ( nurl_str_eq pt `<tool_call>` ) ( nurl_str_eq pt `</tool_call>` )
+            : b mistral | | | ( nurl_str_eq pt `[THINK]` ) ( nurl_str_eq pt `[/THINK]` ) ( nurl_str_eq pt `[TOOL_CALLS]` ) ( nurl_str_eq pt `[ARGS]` )
+            ? | xml mistral {
                 : b _ok ( vec_set [i] types pk TT_USER )
             } {}
         } {}
@@ -155,15 +158,18 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // these names as, and what their tokenizer.json files say. (A llama3
     // GGUF was split the gpt2 way before.)
     : b pre_glm | | != 0 ( nurl_str_eq pre `glm4` ) != 0 ( nurl_str_eq pre `glm5` ) != 0 ( nurl_str_eq pre `llama-bpe` )
-    // (gemma4 always opens with <bos>: llama.cpp forces add_bos, whatever
-    // the file says — the model was trained so)
+    // Mistral's: tekken, and tekken-num3 with digits in threes from the right
+    : b pre_tk3 != 0 ( nurl_str_eq pre `tekken-num3` )
+    : b pre_tk | != 0 ( nurl_str_eq pre `tekken` ) != 0 ( nurl_str_eq pre `pixtral` )
+    // (gemma4 and Mistral's always open with <bos>: llama.cpp forces
+    // add_bos, whatever the file says — the models were trained so)
     : TokSpec spec @ TokSpec {
         mode
-        ? g4 PRE_GEMMA4 ? pre_glm PRE_LLAMA3 ? pre_q4 PRE_QWEN4 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
+        ? g4 PRE_GEMMA4 ? pre_tk3 PRE_TEKKEN3 ? pre_tk PRE_TEKKEN ? pre_glm PRE_LLAMA3 ? pre_q4 PRE_QWEN4 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
         ( gguf_kv_int_or g `tokenizer.ggml.bos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.eos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.unknown_token_id` -1 )
-        ? | g4 != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_bos_token` ? == mode TOK_SPM 1 0 ) T F
+        ? | | | g4 pre_tk pre_tk3 != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_bos_token` ? == mode TOK_SPM 1 0 ) T F
         ? != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_eos_token` 0 ) T F
         ? != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_space_prefix` ? == mode TOK_SPM 1 0 ) T F
     }
