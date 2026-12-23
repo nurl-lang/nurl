@@ -169,9 +169,30 @@ $ `kernels.nu`
     = . . c late on T
 }
 
+// The queue without what is not late any more, or stands there twice (a slot
+// given to one expert after another, and none sent for): its last place counts.
+@ __xc_late_tidy inout LmExp c → v {
+    : ( Vec b ) seen ( vec_new [b] )
+    : ~ i s 0
+    ~ < s . c slots { ( vec_push [b] seen F ) = s + s 1 }
+    : ( Vec i ) back ( vec_new [i] )
+    : ~ i j - ( vec_len [i] . . c late q ) 1
+    ~ >= j . . c late qh {
+        = s ( vec_at [i] . . c late q j )
+        ? | | ( vec_at [b] seen s ) < ( vec_at [i] . . c late at s ) 0 ( vec_at [b] . . c late fly s ) {} { ( vec_push [i] back s ) }
+        ( vec_set [b] seen s T )
+        = j - j 1
+    }
+    ( vec_clear [i] . . c late q )
+    = . . c late qh 0
+    = j - ( vec_len [i] back ) 1
+    ~ >= j 0 { ( vec_push [i] . . c late q ( vec_at [i] back j ) ) = j - j 1 }
+}
+
 // Slot `s`, just bound, has its up projection only.
 @ xc_late_add inout LmExp c i s i place → v {
     ( vec_set [i] . . c late at s place )
+    ? > ( vec_len [i] . . c late q ) + 16 * 2 . c slots { ( __xc_late_tidy c ) } {}
     ( vec_push [i] . . c late q s )
     = . . c late n + . . c late n 1
     ( __xc_chg c ( vec_at [i] . c key s ) )

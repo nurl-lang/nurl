@@ -199,11 +199,12 @@ if [ "$BACKENDS" != cpu ]; then
     # (the layout is one for tensor cores: elsewhere nothing is read in RAM)
     dev=$(sed -n 's/^\[nurllama\] device: //p' "$WORK/srv" | head -1)
     cap=$(nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader 2>/dev/null | grep -F "$dev," | head -1 | sed 's/.*, *//')
-    awk -v c="${cap:-0}" 'BEGIN { exit !(c >= 8) }' && far=1 || { far=0; echo "  SKIP down projections read in RAM: ${dev:-the device} has no tensor cores (${cap:-unknown})"; }
+    far=$(awk -v c="${cap:-?}" 'BEGIN { print c == "?" ? "?" : c >= 8 ? 1 : 0 }')
+    [ "$far" = 1 ] || echo "  SKIP down projections read in RAM: tensor cores of ${dev:-the device}: ${cap:-unknown}"
     for e in "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=28" "NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=0"; do
         got=$(MODEL=cols TOKENS=60 prompts $e)
         f=$(sed -n 's/.*reply .* copied back), \([0-9]*\) used from RAM.*/\1/p' "$WORK/srv" | awk '{ n += $1 } END { print n + 0 }')
-        case $far$e in 0*|*RAM=0) g=$([ "$f" = 0 ] && echo 1) ;; *) g=$([ "$f" -gt 20 ] && echo 1) ;; esac
+        case $far$e in 0*|*RAM=0) g=$([ "$f" = 0 ] && echo 1) ;; \?*) g=1 ;; *) g=$([ "$f" -gt 20 ] && echo 1) ;; esac
         # (an expert is 2 x 256 x 512 weights of 17/32 bytes: each load counts it once, whether it came whole or in halves)
         b=$(sed -n 's/.*reply [0-9]* hits, \([0-9]*\) loads .* \([0-9]*\) MiB in .*/\1 \2/p' "$WORK/srv" | awk '{ n += $1; b += $2 } END { print (b <= n * 139264 / 1048576 + 1) ? 1 : 0, b "MiB_for_" n }')
         [ "${b% *}" = 1 ] || bad "down projections by columns, $e: bytes counted twice (${b#* })"

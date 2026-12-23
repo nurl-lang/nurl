@@ -88,6 +88,9 @@ raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host GpuPinned pin }
     }
 }
 
+// Does it lie in the host's page-locked memory (gk_pinned_buf)?
+@ _gk_mem_pinned ? GkMem m → b { ?? m { T x → { ^ ( gpu_pinned_ok . ( arc_get [GkMemImpl] . x a ) pin ) } F → { ^ F } } }
+
 @ _gk_buf_gpu GkBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }
 
 @ _gk_hbuf_gpu GkHBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }

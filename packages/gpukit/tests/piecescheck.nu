@@ -126,6 +126,20 @@ $ `src/dev.nu`
     ( expect & == ( vec_at [i] go 4 ) 3340 == ( vec_at [i] go 5 ) 0 `its last two` )
     ( expect & == ( vec_at [i] go 6 ) 185207048 == ( vec_at [i] go 7 ) 0 `its last whole word, and none past it` )
 
+    // none of their memory written by the kernel that reads them, nor any
+    // other that is page-locked: which is theirs can change after the check
+    : GpuPinned both ( piece kit 0 W )
+    ( expect ( gk_pieces_put t 0 ( gpu_pinned_share both ) ) `a piece that is a buffer as well` )
+    : GkBuf alias ( gk_pinned_buf kit both 0 W GK_I64 )
+    ( expect ( gk_buf_ok alias ) `the buffer` )
+    : ~ GkCall v ( gk_call_new )
+    ( gk_call_pieces_in v `P` t ) ( gk_call_dev v `a` alias )
+    ( expect ! ( gk_run_checked_dev kit v `pieces_alias` `if (gid < 1) { ST(a, 0, (long long)LD(P, 0) + 1); }` 1 64 ) `a write to it beside them is refused` )
+    : ~ GkCall r ( gk_call_new )
+    ( gk_call_pieces_in r `P` t ) ( gk_call_dev_in r `a` alias ) ( gk_call_dev r `y` y )
+    ( expect ( gk_run_checked_dev kit r `pieces_beside` `if (gid < 1) { ST(y, 0, (long long)LD32(P, 0) - (LD(a, 0) & 4294967295LL)); }` 1 64 ) `a read of it is not` )
+    ( expect & ( gk_dbuf_download_i kit y go ) == ( vec_at [i] go 0 ) 0 `and both read the same` )
+
     // no windows into them
     : ~ GkCall w ( gk_call_new )
     ( gk_call_pieces_in w `P` t ) ( gk_call_dev w `y` y )

@@ -168,7 +168,8 @@ $ `devbuf.nu`
 
 // Bytes that lie in pieces (dev.nu: GkPieces) the kernel reads: LD32 gives the
 // aligned word holding byte i, LD16 and LD a part of it, byte i being
-// gk_pieces_at's; 0 where there is no piece. No windows.
+// gk_pieces_at's; 0 where there is no piece. No windows, and a launch with
+// them writes to no page-locked memory (gk_pinned_buf): it could be theirs.
 @ gk_call_pieces_in inout GkCall c s name GkPieces t → v {
     ( __gkc_add c name 15 ( vec_len [GkBBuf] . c qb ) )
     ( vec_push [GkBBuf] . c qb ( _gk_pieces_tab t ) )
@@ -2335,6 +2336,9 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
             : ~ i j 0
             ~ < j nb {
                 ? | == ( vec_at [i] . c kinds j ) 9 == ( vec_at [i] . c kinds j ) 14 {
+                    // (pieces come and go: which memory they are is not known
+                    // here, only that it is page-locked)
+                    ? & == kd 15 ( _gk_mem_pinned ? == ( vec_at [i] . c kinds j ) 9 . ( __gkc_dbuf c j ) mem . ( __gkc_bbuf c j ) mem ) { = . c err ( __gkc_why `a kernel that reads pieces writes to no page-locked memory` ( string_data ( vec_at [String] . c names j ) ) ) ^ ( __gkc_none ) } {}
                     : ~ i lo2 0
                     : ~ i hi2 0
                     ( __gkc_drange c j lo2 hi2 )
