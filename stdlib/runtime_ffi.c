@@ -895,7 +895,7 @@ typedef struct NurlProcChild {
     long long  line_buf;       /* slot 12 — char* widened */
     long long  line_len;       /* slot 13 */
     long long  line_cap;       /* slot 14 */
-    long long  _reserved;      /* slot 15 — round to 128 bytes */
+    long long  scanned;        /* slot 15 — bytes of scratch known to hold no '\n' */
 #if defined(_WIN32) && !defined(__wasi__)
     /* Win32-only tail. It sits PAST slot 15 on purpose: the 16-slot
      * prefix above is the contract with the pure-NURL POSIX backend,
@@ -1028,7 +1028,7 @@ static int nurl__pc_line_reserve(NurlProcChild *c, long long want) {
 static int nurl__pc_drain_line(NurlProcChild *c) {
     char *sp = (char*)(uintptr_t)c->scratch;
     if (!sp) return 0;
-    for (long long i = 0; i < c->scratch_len; i++) {
+    for (long long i = c->scanned; i < c->scratch_len; i++) {
         if (sp[i] != '\n') continue;
         long long take = i;
         if (take > 0 && sp[take - 1] == '\r') take--;
@@ -1040,8 +1040,10 @@ static int nurl__pc_drain_line(NurlProcChild *c) {
         long long rem = c->scratch_len - (i + 1);
         if (rem > 0) memmove(sp, sp + i + 1, (size_t)rem);  /* overlaps */
         c->scratch_len = rem;
+        c->scanned = 0;
         return 1;
     }
+    c->scanned = c->scratch_len;
     return 0;
 }
 
@@ -1057,6 +1059,7 @@ static int nurl__pc_flush_tail(NurlProcChild *c) {
     lp[take] = 0;
     c->line_len    = take;
     c->scratch_len = 0;
+    c->scanned = 0;
     return 1;
 }
 
@@ -1219,6 +1222,9 @@ const char* nurl_proc_spawn_read_line(long long h, long long timeout_ms) {
     if (nurl__pc_drain_line(c)) return (const char*)(uintptr_t)c->line_buf;
     if (!c->h_out) { c->eof = 1; return ""; }
 
+    /* One deadline for the line, however many parts it comes in, and
+     * though the child writes without a pause. */
+    ULONGLONG began = GetTickCount64();
     for (;;) {
         DWORD nread   = 0;
         int   hit_eof = 0;
@@ -1245,8 +1251,14 @@ const char* nurl_proc_spawn_read_line(long long h, long long timeout_ms) {
         }
 
         if (!hit_eof && c->read_pending) {
-            DWORD w = WaitForSingleObject(
-                c->h_ev, timeout_ms > 0 ? (DWORD)timeout_ms : INFINITE);
+            DWORD left = INFINITE;
+            if (timeout_ms > 0) {
+                ULONGLONG gone = GetTickCount64() - began;
+                left = gone >= (ULONGLONG)timeout_ms ? 0
+                     : (ULONGLONG)timeout_ms - gone >= INFINITE ? INFINITE - 1
+                     : (DWORD)((ULONGLONG)timeout_ms - gone);
+            }
+            DWORD w = WaitForSingleObject(c->h_ev, left);
             if (w == WAIT_TIMEOUT) return "";   /* read stays in flight */
             if (w != WAIT_OBJECT_0) {
                 c->err_kind    = NURL_PROC_ERR_IO;
@@ -1282,6 +1294,8 @@ const char* nurl_proc_spawn_read_line(long long h, long long timeout_ms) {
                 c->scratch_len += (long long)nread;
                 if (nurl__pc_drain_line(c))
                     return (const char*)(uintptr_t)c->line_buf;
+                if (timeout_ms > 0 && GetTickCount64() - began >= (ULONGLONG)timeout_ms)
+                    return "";   /* what came is there for the next call */
             }
         }
 
@@ -2040,7 +2054,7 @@ static void nurl__signal_raise(nurl_sockfd_t rd, nurl_sockfd_t wr) {
     send(wr, "w", 1, 0);
 #else
     unsigned long long one = 1;
-    ssize_t w = write(wr, &one, wr == rd ? sizeof one : 1);
+    ssize_t w = write(wr, &one, wr == rd ? sizeof one : 1);  /* raw: does not block */
     (void)w;
 #endif
 }
@@ -2051,7 +2065,7 @@ static void nurl__signal_drain(nurl_sockfd_t rd) {
 #if defined(_WIN32)
     while (recv(rd, buf, sizeof buf, 0) > 0) {}
 #else
-    while (read(rd, buf, sizeof buf) > 0) {}
+    while (read(rd, buf, sizeof buf) > 0) {}  /* raw: does not block */
 #endif
 }
 
@@ -6930,7 +6944,7 @@ static void nurl__signal_os_handler(int sig) {
         /* Pipe is non-blocking; EAGAIN means the reader hasn't
          * drained yet but the pending flag still records the
          * signal, so a missed pipe byte is harmless. */
-        ssize_t r = write(g_signal_pipe[1], &b, 1);
+        ssize_t r = write(g_signal_pipe[1], &b, 1);  /* raw: does not block */
         (void)r;
     }
 #  endif
@@ -6993,10 +7007,13 @@ static int nurl__signal_arm(int signum) {
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = nurl__signal_os_handler;
     sigemptyset(&sa.sa_mask);
-    /* No SA_RESTART: NURL programs that are blocked in accept(),
-     * read(), select(), etc. must observe EINTR so they can pick up
-     * the pending flag rather than transparently resuming. */
-    sa.sa_flags = 0;
+    /* SA_RESTART: a read, write, open or wait that sleeps goes on after the
+     * handler. Without it any of them failed with EINTR, in every C library
+     * of the process too: stdout lost the block it was writing to a full
+     * pipe, and a line being typed came as two, or as the end of the input.
+     * A thread that waits for the signal itself polls the self-pipe; poll,
+     * epoll and the listener's accept wake either way. */
+    sa.sa_flags = SA_RESTART;
     return sigaction(signum, &sa, NULL);
 #  endif
 }
@@ -7082,7 +7099,7 @@ void nurl_signal_dispatch(void) {
     /* Drain any queued wake bytes — the flags have been observed. */
     if (g_signal_pipe[0] >= 0) {
         char buf[64];
-        while (read(g_signal_pipe[0], buf, sizeof buf) > 0) {}
+        while (read(g_signal_pipe[0], buf, sizeof buf) > 0) {}  /* raw: does not block */
     }
 #  endif
 }
@@ -9367,7 +9384,7 @@ static void nurl__np_poke(void) {
 static void nurl__np_poke(void) {
     if (nurl__np.evfd >= 0) {
         unsigned long long one = 1;
-        ssize_t r = write(nurl__np.evfd, &one, sizeof one);
+        ssize_t r = write(nurl__np.evfd, &one, sizeof one);  /* raw: does not block */
         (void)r;
     }
 }
@@ -10042,7 +10059,7 @@ static NurlFiber *nurl__np_poll_at(NurlWorker *w, int *held, int block) {
             int fd = evs[i].data.fd;
             if (fd == nurl__np.evfd) {
                 unsigned long long junk;
-                while (read(nurl__np.evfd, &junk, sizeof junk) > 0) {}
+                while (read(nurl__np.evfd, &junk, sizeof junk) > 0) {}  /* raw: does not block */
                 continue;
             }
             unsigned got = evs[i].events;

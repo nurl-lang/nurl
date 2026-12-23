@@ -127,6 +127,9 @@ $ `stdlib/core/cell.nu`
 // pid on success, 0 on WNOHANG-with-no-state-change, -1 on error.
 & `c` @ waitpid i32 pid *u status_buf i32 options → i32
 
+// waitpid(2) made again when a signal interrupted it: what the library calls.
+& `c` @ nurl_waitpid i32 pid *u status_buf i32 options → i32
+
 // kill(2): send `sig` to `pid`. 0-signal probes for existence.
 // Returns 0 on success, -1 with errno on failure.
 & `c` @ kill i32 pid i32 sig → i32
@@ -181,6 +184,14 @@ $ `stdlib/core/cell.nu`
 & `c` @ read i32 fd *u buf i n → i
 
 & `c` @ write i32 fd in *u buf i n → i
+
+// read(2) / write(2) made again when a signal interrupted them: what the
+// library calls (tools/check_restarted_calls.sh). The raw two above can
+// fail with EINTR, which says nothing about the descriptor. A write may
+// still take fewer bytes than it was given.
+& `c` @ nurl_fd_read i32 fd *u buf i n → i
+
+& `c` @ nurl_fd_write i32 fd in *u buf i n → i
 
 // Buffered binary read from stdin (NURL runtime `fread(stdin)`). Shares
 // nurl_read_line's stdio buffer so framed stdio protocols (LSP/DAP) can

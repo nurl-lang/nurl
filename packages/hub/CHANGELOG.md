@@ -1,5 +1,13 @@
 # hub changelog
 
+## [0.3.3] — 2026-12-23
+
+### Fixed
+
+- **A download whose last bytes did not reach the disk is an error** (AGORA-1567). The hash is of what came over the network, so a disk that filled up at the end left a short file in the store under the right name.
+- **A rerun gets past a staging file that is whole, or longer than the file.** The server answers 416 to a request to go on from there, and every rerun failed with it. hub checks what it has now, by the published sha256 or the length the server gives, and takes it or starts over.
+- A staging file a write failed on is kept only where a published sha256 can tell whether it is sound.
+
 ## [0.3.2] — 2026-12-23
 
 ### Fixed

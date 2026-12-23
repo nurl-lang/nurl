@@ -16,6 +16,8 @@
 #                     in every block, re-checked on every touch. Built
 #                     -nostdlib, because ASan cannot supervise an
 #                     allocator it has replaced.
+#    stdio_error      a write that failed leaves the stream's error mark,
+#                     through the buffer or past it (/dev/full).
 #    sched_gate       the cooperative scheduler's SCHEDULE, asserted as
 #                     a trace string, plus the four deadlock scenarios
 #                     and the stack guard page — each of which must end
@@ -90,6 +92,10 @@ done
 $CC $FREE -c "$ROOT/unikernel/tests/malloc_fuzz.c" -o "$OUT/malloc_fuzz.o" || exit 2
 $CC -nostdlib -static -o "$OUT/malloc_fuzz" "$OUT/malloc_fuzz.o" "$OUT"/nl_*.o || exit 2
 step malloc_fuzz "$OUT/malloc_fuzz"
+# shellcheck disable=SC2086
+$CC $FREE -c "$ROOT/unikernel/tests/stdio_error.c" -o "$OUT/stdio_error.o" || exit 2
+$CC -nostdlib -static -o "$OUT/stdio_error" "$OUT/stdio_error.o" "$OUT"/nl_*.o || exit 2
+step stdio_error "$OUT/stdio_error"
 
 # 3b. the page allocator under that allocator — the guest's mmap and
 # munmap. Ordinary hosted C: it is portable by construction, and the

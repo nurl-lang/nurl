@@ -810,6 +810,30 @@ jobs:
         # globally unique.
         run: ./tools/check_stdlib_symbols.sh
 
+      - name: no raw call that a signal can interrupt in the library
+        run: ./tools/check_restarted_calls.sh
+
+      - name: signals during input and output
+        # A handled signal must not end a read_line, cut a printed text or
+        # fail a read (AGORA-1555): real signals, 20 s.
+        run: python3 tools/tests/test_signals_io.py
+
+      - name: a full disk is heard
+        # A program whose output did not all reach standard output ends with
+        # 1 and says so, nurlc too; every write of the library that fails has
+        # an answer (AGORA-1567). 10 s.
+        run: python3 tools/tests/test_full_disk.py
+
+      - name: hub goes on from any staging file
+        # Half a file, a whole one, one too long (HTTP 416): against a server
+        # of the test's own, no network (AGORA-1567). 15 s.
+        run: python3 packages/hub/tests/resume_test.py
+
+      - name: file, pipe and process tests while the kernel gives its rare answers
+        # A part of a read or a write, a call a signal interrupted
+        # (tools/fuzz/faults.c); the weekly run does the network tests too.
+        run: ./tools/fuzz/faults.sh --seeds 1
+
       - name: every stdlib foreign function has a capability row
         # A certificate's N.cap claim classes what a program can do by the
         # runtime functions its calls reach (stdlib/caps.tsv, AGORA-1013).

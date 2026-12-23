@@ -121,7 +121,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ __pg_write s raw → v {
     : i n ( nurl_str_len raw )
-    ? > n 0 { : i _w ( write 2 # *u raw n ) } {}
+    ? > n 0 { : i _w ( nurl_fd_write 2 # *u raw n ) } {}
 }
 
 @ __pg_render * ProgressImpl p b final → v {

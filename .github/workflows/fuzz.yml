@@ -247,6 +247,12 @@ jobs:
         # that imports a concurrent module.
         run: ./tools/tsan_gate.sh --all
 
+      - name: Tests of files, processes and sockets while the kernel gives its rare answers
+        # A part of a read or a write, a call a signal interrupted
+        # (AGORA-1555); each pull request runs the file and process ones.
+        if: ${{ !cancelled() }}
+        run: ./tools/fuzz/faults.sh --all --seeds "1 2 3 4"
+
       - name: Render FUZZRESULTS.md
         if: always()
         run: |

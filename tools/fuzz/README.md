@@ -284,6 +284,19 @@ python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
 Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
 `seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
 
+## Fault injection (`faults.sh`)
+
+`tools/fuzz/faults.sh [--all] [--seeds "1 2 3"] [NAME…]` runs tests of the
+corpus with `faults.c` preloaded, which gives one call in three an answer the
+kernel may give but seldom does: a part of a read or a write (`short`), EINTR
+from a call that sleeps on a socket, a pipe or a terminal (`eintr`), the same
+from a file as on NFS or FUSE (`slowfs`). The oracle is the test's own golden.
+Only legal answers count, or a failure proves nothing: the head of `faults.c`
+lists what is left alone and why. libc's own calls (`printf`, `getline`) do not
+pass through a preloaded library; `tools/tests/test_signals_io.py` sends real
+signals to programs asleep in those. Not covered: failed calls (a full disk, no
+memory) and other systems than Linux with glibc.
+
 ## Probe dimensions
 
 - Integer expression trees: `+ - * / % & | ^^ << >>` and `# T` width casts.
