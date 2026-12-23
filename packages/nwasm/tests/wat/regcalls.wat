@@ -1,6 +1,6 @@
 ;; Values on the operand stack across register-argument calls, entry values
 ;; of a one-parameter function with two results, and a sum compared with the
-;; local it was just written to. Every expectation from the reference wasmtime.
+;; local it was just written to, and a frameless leaf's dead sum. Every expectation from the reference wasmtime.
 (module
   (func $inc (param i32) (result i32) (i32.add (local.get 0) (i32.const 1)))
   ;; eight results of a register-argument call wait on the operand stack
@@ -62,4 +62,35 @@
       local.set 2
     end
     local.get 2)
+  ;; a leaf without a frame whose loop condition is a sum nobody else reads:
+  ;; its slot number is one the caller below keeps in memory
+  (func $leaf (param i32 i32 i32) (result i32) (local i32 i32 i32)
+    loop $l
+      local.get 0
+      i32.const 3
+      i32.add
+      local.set 0
+      local.get 0
+      local.get 1
+      i32.add
+      local.get 2
+      i32.lt_s
+      br_if $l
+    end
+    local.get 0)
+  (func (export "deadsum") (param i32) (result i32) (local i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
+    (local.set 10 (i32.mul (local.get 0) (i32.const 3)))
+    (local.set 9 (i32.mul (local.get 0) (i32.const 5)))
+    (local.set 8 (i32.mul (local.get 0) (i32.const 7)))
+    (local.set 7 (i32.mul (local.get 0) (i32.const 11)))
+    (local.set 6 (i32.mul (local.get 0) (i32.const 13)))
+    (local.set 5 (i32.mul (local.get 0) (i32.const 17)))
+    (local.set 4 (i32.mul (local.get 0) (i32.const 19)))
+    (local.set 3 (i32.mul (local.get 0) (i32.const 23)))
+    (local.set 2 (i32.mul (local.get 0) (i32.const 29)))
+    (local.set 1 (i32.add (call $leaf (i32.const 1) (local.get 0) (i32.const 1000))
+                          (call $leaf (i32.const 2) (local.get 0) (i32.const 900))))
+    (i32.add (local.get 1) (i32.xor (local.get 10) (i32.xor (local.get 9) (i32.xor (local.get 8) (i32.xor (local.get 7)
+      (i32.xor (local.get 6) (i32.xor (local.get 5) (i32.xor (local.get 4) (i32.xor (local.get 3) (local.get 2))))))))))
+  )
 )

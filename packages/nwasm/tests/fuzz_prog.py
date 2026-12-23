@@ -108,6 +108,10 @@ class Gen:
             rhs = [f"local.get {q}"] if r.random() < 0.1 else self.leaf(t)
             y = self.const(t) if r.random() < 0.5 else self.leaf(t)
             return self.leaf(t) + y + [f"{t}.add", f"local.tee {q}"] + rhs + [f"{t}.{r.choice(CMPS)}"]
+        if k < 0.25 and ints:
+            t = r.choice(ints)[1]    # a sum only this compare reads
+            y = self.const(t) if r.random() < 0.3 else self.leaf(t)
+            return self.leaf(t) + y + [f"{t}.add"] + self.leaf(t) + [f"{t}.{r.choice(CMPS)}"]
         if k < 0.6:
             t = r.choice(self.types)
             a, b = self.expr(t, d - 1), self.expr(t, d - 1)
@@ -367,14 +371,16 @@ class Gen:
 
     def func(self, idx):
         r = self.r
+        leaf = r.random() < 0.3      # small, and nothing but its result comes out: often frameless
         np = r.choice([0, 1, 1, 2, 2, 3, 4, 5, 5, 6, 8])
         nr = r.choice([1] * 8 + [0, 2])
         f = Func(idx, [r.choice(self.types) for _ in range(np)], [r.choice(self.types) for _ in range(nr)])
-        nl = r.choice([1, 3, 6, 12, 20, 30])
+        nl = r.choice([1, 2, 3, 4, 8]) if leaf else r.choice([1, 3, 6, 12, 20, 30])
         f.locals = f.params + [r.choice(self.types) for _ in range(nl)]
-        f.rec = self.calls and np > 0 and f.params[0] == "i32" and r.random() < 0.5
+        f.rec = self.calls and not leaf and np > 0 and f.params[0] == "i32" and r.random() < 0.5
         self.f, self.mult, self.busy, self.brk, self.nlab = f, 4 if f.rec else 1, {0} if f.rec else set(), [], 0
-        body = self.block(r.randint(1, 9 if nl > 6 else 5), 0)
+        calls, self.calls = self.calls, self.calls and not leaf
+        body = self.block(r.randint(1, 3) if leaf else r.randint(1, 9 if nl > 6 else 5), 0)
         if f.rec:
             body += ["local.get 0", "i32.const 0", "i32.gt_s", "if"]
             body += ["local.get 0", "i32.const 1", "i32.sub"]
@@ -389,13 +395,15 @@ class Gen:
         self.out.append(f"(type $t{idx} (func{sig}))")
         lines = [f"(func $f{idx} (type $t{idx})" + "".join(f" (local {t})" for t in f.locals[np:])] + body
         # every local reaches a global, so no wrong value stays unseen
-        lines += ["global.get $chk"]
-        for k, t in enumerate(f.locals):
-            lines += ["i64.const 6364136223846793005", "i64.mul", f"local.get {k}"] + self.fold(t) + ["i64.xor"]
-        lines += ["global.set $chk"]
+        if not leaf:
+            lines += ["global.get $chk"]
+            for k, t in enumerate(f.locals):
+                lines += ["i64.const 6364136223846793005", "i64.mul", f"local.get {k}"] + self.fold(t) + ["i64.xor"]
+            lines += ["global.set $chk"]
         for t in f.results:
             lines += self.expr(t, 3)
         lines += [")"]
+        self.calls = calls
         self.out += lines
         self.funcs.append(f)
 

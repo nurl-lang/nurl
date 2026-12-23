@@ -20,6 +20,12 @@ Requires NURL 0.75.0.
   bound kept in memory and read through a borrowed register could share that
   register with the sum compared against it (3.1.3 fixed the same for a bound
   with a register of its own). `x = a + b` compared with `x` read the old `x`.
+- **Tier 8 stored through its caller's frame pointer.** A function that needs
+  no frame has no frame pointer of its own, but a loop condition that is a sum
+  nobody else reads (`br_if` on `a + b < c`) was still stored to the function's
+  frame home: into the caller's frame, or, when the runtime itself made the
+  call, into its own memory. The sum now stays in its register. Every version
+  since 2.1.0 is affected; `NURL_NWASM_RJIT=0` avoids it.
 - **Tier 7 passed the memory size as the argument** of a one-parameter call
   whose argument it kept in r10.
 
@@ -29,8 +35,8 @@ Requires NURL 0.75.0.
   other with values waiting on the operand stack, counted loops over more live
   locals than registers, parallel copies, `br_table` with values, recursion,
   bulk memory, indirect calls — on every engine and the reference wasmtime.
-  About 80 programs a second. All of the above came from it, or are found by
-  it when the fix is taken out.
+  About 80 programs a second. It finds each of the above when its fix is taken
+  out.
 - `tests/run.sh`: every suite on every engine, both fuzzers, and `nurlc.wasm`
   compiling programs of the compiler's corpus, whose IR must be the native
   compiler's. The package's own workflow runs it when the package changes and

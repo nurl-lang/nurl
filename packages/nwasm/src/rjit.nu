@@ -3282,7 +3282,9 @@ $ `stdlib/core/vec.nu`
     : i o2 ( rj_u c r 1 )
     : i orh ( rj_u c r 2 )
     : i od ( rj_dd c r 0 )
-    : i dl ? ( rj_dlive c od ) ( rj_dloc c od ) ( rjl_mem )
+    // a sum only the compare reads is made in rax and stored nowhere: a
+    // frameless function has no frame home to store it to
+    : i dl ? ( rj_dlive c od ) ( rj_dloc c od ) 0
     : i cop >> ( rj_rw c r 5 ) 21
     : i cc ( rj_cmpcc cop )
     // == / != 0 needs no cmp: the add's own ZF says it (an lea would set none)
