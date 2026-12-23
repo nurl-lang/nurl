@@ -23,11 +23,15 @@ $ `stdlib/std/thread.nu`
 
 // Each context's graph stream (see __cuda_gstream): two parallel columns,
 // context and stream, behind a lock.
-: CudaGs { ( Vec i ) ctx ( Vec i ) st ( Vec i ) up ( Vec i ) dn }
+: CudaGs { ( Vec i ) ctx ( Vec i ) st ( Vec i ) up ( Vec i ) dn ( Vec i ) run }
 
-@ __cuda_gs0 → ( Locked CudaGs ) { ^ ( locked_new [CudaGs] @ CudaGs { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } ) }
+@ __cuda_gs0 → ( Locked CudaGs ) { ^ ( locked_new [CudaGs] @ CudaGs { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } ) }
 
 : ( Locked CudaGs ) g_cuda_gs ( __cuda_gs0 )
+
+// How many contexts have a graph started that nothing has waited for yet
+// (their marks: CudaGs.run) — what an operation asks first, every time.
+: ~ i g_cuda_running 0
 
 // ── CUDA Driver API ───────────────────────────────────────────────
 & `cuda` @ cuInit i32 flags → i32
@@ -86,6 +90,8 @@ $ `stdlib/std/thread.nu`
 & `cuda` @ cuMemFreeHost *u p → i32
 
 & `cuda` @ cuMemHostRegister_v2 *u p i bytes i32 flags → i32
+
+& `cuda` @ cuMemHostGetDevicePointer_v2 inout i dptr *u p i32 flags → i32
 
 & `cuda` @ cuMemHostUnregister *u p → i32
 
@@ -271,7 +277,9 @@ raw @ cuda_ctx_destroy_dev i dev i ctx → i {
         : ~ CudaGs t ( locked_take [CudaGs] g_cuda_gs )
         : ~ i k 0
         ~ < k ( vec_len [i] . t ctx ) {
-            ? == ( vec_at [i] . t ctx k ) ctx { ( vec_set [i] . t ctx k 0 ) ( vec_set [i] . t st k 0 ) ( vec_set [i] . t up k 0 ) ( vec_set [i] . t dn k 0 ) } {}
+            ? == ( vec_at [i] . t ctx k ) ctx {
+                = g_cuda_running - g_cuda_running ( vec_at [i] . t run k )
+                ( vec_set [i] . t run k 0 ) ( vec_set [i] . t ctx k 0 ) ( vec_set [i] . t st k 0 ) ( vec_set [i] . t up k 0 ) ( vec_set [i] . t dn k 0 ) } {}
             = k + k 1
         }
         ( locked_restore [CudaGs] g_cuda_gs t )
@@ -281,7 +289,11 @@ raw @ cuda_ctx_destroy_dev i dev i ctx → i {
 
 raw @ cuda_ctx_destroy i ctx → i { ^ # i ( cuCtxDestroy_v2 ctx ) }
 
-unsafe @ cuda_sync → i { ^ # i ( cuCtxSynchronize ) }
+unsafe @ cuda_sync → i {
+    : i rs ( cuda_settle )
+    : i rc # i ( cuCtxSynchronize )
+    ^ ? != rs 0 rs rc
+}
 
 // ── NVRTC: compile CUDA-C source → PTX text ───────────────────────
 // nvrtcVersion answers with the library's version; the fallback stubs
@@ -384,17 +396,28 @@ unsafe @ cuda_malloc i bytes → i {
     ^ dptr
 }
 
-raw @ cuda_free sink i dptr → i { ^ # i ( cuMemFree_v2 dptr ) }
+raw @ cuda_free sink i dptr → i {
+    : i _s ( cuda_settle )
+    ^ # i ( cuMemFree_v2 dptr )
+}
 
-raw @ cuda_htod i dptr * u host i bytes → i { ^ # i ( cuMemcpyHtoD_v2 dptr host bytes ) }
+raw @ cuda_htod i dptr * u host i bytes → i {
+    : i rs ( cuda_settle )
+    ^ ? != rs 0 rs # i ( cuMemcpyHtoD_v2 dptr host bytes )
+}
 
-raw @ cuda_dtoh * u host i dptr i bytes → i { ^ # i ( cuMemcpyDtoH_v2 host dptr bytes ) }
+raw @ cuda_dtoh * u host i dptr i bytes → i {
+    : i rs ( cuda_settle )
+    ^ ? != rs 0 rs # i ( cuMemcpyDtoH_v2 host dptr bytes )
+}
 
 // `src` (in context sctx) → `dst` (in dctx). Within one context a plain
 // device copy; across two, cuMemcpyPeer, which the driver serialises with
 // all work pending and to come in both contexts (and stages through the
 // host when the devices have no peer access).
 raw @ cuda_dtod i dst i dctx i src i sctx i bytes → i {
+    : i rs ? == dctx sctx ( cuda_settle ) ( __cuda_settle_all )
+    ? != rs 0 { ^ rs } {}
     ? == dctx sctx { ^ # i ( cuMemcpyDtoD_v2 dst src bytes ) } {}
     ^ # i ( cuMemcpyPeer dst dctx src sctx bytes )
 }
@@ -410,7 +433,10 @@ unsafe @ cuda_host_alloc i bytes → *u {
     ^ # *u p
 }
 
-unsafe @ cuda_host_free sink * u p → i { ^ # i ( cuMemFreeHost p ) }
+unsafe @ cuda_host_free sink * u p → i {
+    : i _s ( cuda_settle )
+    ^ # i ( cuMemFreeHost p )
+}
 
 // Page-lock an EXISTING host range (e.g. an mmap'd model file) so HtoD
 // copies out of it are direct DMA instead of driver-staged. Flag 8 =
@@ -424,11 +450,26 @@ unsafe @ cuda_host_register * u p i bytes → i { ^ # i ( cuMemHostRegister_v2 p
 // in under the driver's lock, every other thread's calls waiting).
 unsafe @ cuda_host_lock * u p i bytes → i { ^ # i ( cuMemHostRegister_v2 p bytes # i32 1 ) }
 
-unsafe @ cuda_host_unregister * u p → i { ^ # i ( cuMemHostUnregister p ) }
+unsafe @ cuda_host_unregister * u p → i {
+    : i _s ( cuda_settle )
+    ^ # i ( cuMemHostUnregister p )
+}
 
-raw @ cuda_htod_async i dptr * u host i bytes i stream → i { ^ # i ( cuMemcpyHtoDAsync_v2 dptr host bytes stream ) }
+// Where the device sees page-locked memory at `p` (0: it does not).
+unsafe @ cuda_host_dptr * u p → i {
+    : ~ i d 0
+    ^ ? == # i ( cuMemHostGetDevicePointer_v2 d p # i32 0 ) 0 d 0
+}
 
-raw @ cuda_dtoh_async * u host i dptr i bytes i stream → i { ^ # i ( cuMemcpyDtoHAsync_v2 host dptr bytes stream ) }
+raw @ cuda_htod_async i dptr * u host i bytes i stream → i {
+    : i rs ? == stream 0 ( cuda_settle ) 0
+    ^ ? != rs 0 rs # i ( cuMemcpyHtoDAsync_v2 dptr host bytes stream )
+}
+
+raw @ cuda_dtoh_async * u host i dptr i bytes i stream → i {
+    : i rs ? == stream 0 ( cuda_settle ) 0
+    ^ ? != rs 0 rs # i ( cuMemcpyDtoHAsync_v2 host dptr bytes stream )
+}
 
 raw @ cuda_stream_sync i stream → i { ^ # i ( cuStreamSynchronize stream ) }
 
@@ -441,7 +482,8 @@ raw @ cuda_stream_sync i stream → i { ^ # i ( cuStreamSynchronize stream ) }
 : ~ i g_cuda_stream 0
 
 raw @ cuda_launch i func i grid i block * u params → i {
-    ^ # i ( cuLaunchKernel func # i32 grid 1 1 # i32 block 1 1 0 g_cuda_stream params 0 )
+    : i rs ? == g_cuda_stream 0 ( cuda_settle ) 0
+    ^ ? != rs 0 rs # i ( cuLaunchKernel func # i32 grid 1 1 # i32 block 1 1 0 g_cuda_stream params 0 )
 }
 
 // CUresult code → driver error-name string (e.g. "CUDA_ERROR_INVALID_VALUE").
@@ -463,7 +505,10 @@ unsafe @ cuda_event_create → i {
     ^ ev
 }
 
-raw @ cuda_event_record i ev → i { ^ # i ( cuEventRecord ev g_cuda_stream ) }
+raw @ cuda_event_record i ev → i {
+    : i rs ? == g_cuda_stream 0 ( cuda_settle ) 0
+    ^ ? != rs 0 rs # i ( cuEventRecord ev g_cuda_stream )
+}
 
 raw @ cuda_event_sync i ev → i { ^ # i ( cuEventSynchronize ev ) }
 
@@ -513,6 +558,7 @@ unsafe @ cuda_ctx_stream i which → i {
             ( vec_push [i] . t st 0 )
             ( vec_push [i] . t up 0 )
             ( vec_push [i] . t dn 0 )
+            ( vec_push [i] . t run 0 )
         }
         ( vec_set [i] . t ctx at cur )
     } {}
@@ -539,6 +585,24 @@ raw @ cuda_event_record_on i ev i stream → i { ^ # i ( cuEventRecord ev stream
 
 raw @ cuda_stream_wait i stream i ev → i { ^ # i ( cuStreamWaitEvent stream ev # i32 0 ) }
 
+// `ev` recorded behind the current context's work so far: the graphs
+// started, or — none under way — the legacy stream's.
+raw @ cuda_event_mark i ev → i {
+    : ~ i cur 0
+    ? | != # i ( cuCtxGetCurrent cur ) 0 == cur 0 { ^ 1 } {}
+    : ~ i st 0
+    ? > g_cuda_running 0 {
+        ( locked_update [CudaGs] g_cuda_gs \ inout CudaGs t → v {
+            : ~ i k 0
+            ~ < k ( vec_len [i] . t ctx ) {
+                ? & == ( vec_at [i] . t ctx k ) cur == ( vec_at [i] . t run k ) 1 { = st ( vec_at [i] . t st k ) } {}
+                = k + k 1
+            }
+        } )
+    } {}
+    ^ # i ( cuEventRecord ev st )
+}
+
 // Held across a begin's check, the driver's begin and the publish of its
 // stream, and across an end's close: one capture slot, taken as one step.
 : Mutex g_cuda_cap ( mutex_new )
@@ -552,6 +616,8 @@ raw @ cuda_stream_wait i stream i ev → i { ^ # i ( cuStreamWaitEvent stream ev
 // two devices cannot both pass the check and both open a capture; a begin
 // the driver refuses publishes nothing.
 unsafe @ cuda_graph_begin → i {
+    : i rs ( cuda_settle )
+    ? != rs 0 { ^ rs } {}
     ( mutex_lock g_cuda_cap )
     : ~ i rc 1
     ? == g_cuda_stream 0 {
@@ -590,17 +656,84 @@ unsafe @ cuda_graph_end → i {
     ^ 0
 }
 
-// Launch the captured sequence and wait for it. 0 = ok.
+// Launch the captured sequence and return: it runs behind the graphs
+// started before it, while the host goes on. 0 = ok. Whatever this layer does
+// next on the legacy stream — a copy, a launch, a free — waits for it first
+// (cuda_settle); copies on the streams beside (cuda_ctx_stream 1, 2) do not.
 // (The graph's stream is non-blocking: nothing orders it after work on
 // the legacy stream — an upload the graph reads, whose pageable copy may
 // return before its DMA lands. So that stream is drained first; with the
 // device idle between replays this costs microseconds.)
-raw @ cuda_graph_launch i exec → i {
+raw @ cuda_graph_start i exec → i {
     : i st ( __cuda_gstream )
     : i rc0 # i ( cuStreamSynchronize 0 )
     ? == rc0 0 {} { ^ rc0 }
     : i rc # i ( cuGraphLaunch exec st )
-    ? == rc 0 { ^ # i ( cuStreamSynchronize st ) } {}
+    ? == rc 0 { ( __cuda_running st ) } {}
+    ^ rc
+}
+
+// The same, waited for.
+raw @ cuda_graph_launch i exec → i {
+    : i rc ( cuda_graph_start exec )
+    ^ ? != rc 0 rc ( cuda_settle )
+}
+
+// The graph stream `st` has work under way.
+@ __cuda_running i st → v {
+    ( locked_update [CudaGs] g_cuda_gs \ inout CudaGs t → v {
+        : ~ i k 0
+        ~ < k ( vec_len [i] . t st ) {
+            ? & == ( vec_at [i] . t st k ) st == ( vec_at [i] . t run k ) 0 {
+                ( vec_set [i] . t run k 1 )
+                = g_cuda_running + g_cuda_running 1
+            } {}
+            = k + k 1
+        }
+    } )
+}
+
+// The current context's graphs started so far are over. 0 = ok.
+unsafe @ cuda_settle → i {
+    ? == g_cuda_running 0 { ^ 0 } {}
+    : ~ i cur 0
+    ? | != # i ( cuCtxGetCurrent cur ) 0 == cur 0 { ^ 0 } {}
+    ^ ( __cuda_settle_ctx cur )
+}
+
+unsafe @ __cuda_settle_ctx i ctx → i {
+    : ~ i st 0
+    ( locked_update [CudaGs] g_cuda_gs \ inout CudaGs t → v {
+        : ~ i k 0
+        ~ < k ( vec_len [i] . t ctx ) {
+            ? & == ( vec_at [i] . t ctx k ) ctx == ( vec_at [i] . t run k ) 1 {
+                ( vec_set [i] . t run k 0 )
+                = g_cuda_running - g_cuda_running 1
+                = st ( vec_at [i] . t st k )
+            } {}
+            = k + k 1
+        }
+    } )
+    ^ ? == st 0 0 # i ( cuStreamSynchronize st )
+}
+
+// Every context's (a copy from one device to another touches two).
+unsafe @ __cuda_settle_all → i {
+    ? == g_cuda_running 0 { ^ 0 } {}
+    : ~ i cur 0
+    ? != # i ( cuCtxGetCurrent cur ) 0 { ^ 1 } {}
+    : ( Vec i ) cs ( locked_apply [CudaGs ( Vec i )] g_cuda_gs \ inout CudaGs t → ( Vec i ) { ^ ( vec_clone [i] . t ctx ) } )
+    : ~ i rc 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] cs ) {
+        : i c ( vec_at [i] cs k )
+        ? & != c 0 == # i ( cuCtxSetCurrent c ) 0 {
+            : i r ( __cuda_settle_ctx c )
+            ? != r 0 { = rc r } {}
+        } {}
+        = k + k 1
+    }
+    ? != cur 0 { : i32 _b ( cuCtxSetCurrent cur ) } {}
     ^ rc
 }
 

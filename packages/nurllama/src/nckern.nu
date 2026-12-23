@@ -33,24 +33,27 @@ $ `kernels.nu`
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev_in c `g` g ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `woff` woff ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `count` count )
-    // CUDA: a block of 256 a position
-    ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+    // CUDA: a block a position, its values fetched by 1024 threads at once
+    // and their squares summed by 256
+    ? & <= n 4096 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
         ^ ( _lk_rec kit c `nl_hc_read_b` `SHARED_F(red, 8);
+SHARED_F(vs, 4096);
 long long p = bid;
-float ss = 0.0f;
-for (long long i = tid; i < n; i += 256) {
+for (long long i = tid; i < n; i += 1024) {
     float v = 0.0f;
     for (long long s = 0; s < hc; s++) { v += LD(w, woff + s) * LD(x, (p * hc + s) * n + i); }
-    ST(y, p * n + i, v);
-    ss += v * v;
+    ST(vs, i, v);
 }
+SYNC();
+float ss = 0.0f;
+if (tid < 256) { for (long long i = tid; i < n; i += 256) { float v = LD(vs, i); ss += v * v; } }
 for (int off = 16; off > 0; off >>= 1) { ss += SHFL_DOWN(ss, off); }
-if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
+if (tid < 256 && (tid & 31) == 0) { ST(red, tid >> 5, ss); }
 SYNC();
 float tot = 0.0f;
 for (int k = 0; k < 8; k++) { tot += LD(red, k); }
 float inv = rsqrtf(tot / n + (float)eps);
-for (long long i = tid; i < n; i += 256) { ST(y, p * n + i, LD(y, p * n + i) * inv * LD(g, i)); }` count 256 plan )
+for (long long i = tid; i < n; i += 1024) { ST(y, p * n + i, LD(vs, i) * inv * LD(g, i)); }` count 1024 plan )
     } {}
     ^ ( _lk_ew kit c `nl_hc_read` `if (gid < count) {
     WIN(gr, g, 0, n);

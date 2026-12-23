@@ -1,0 +1,134 @@
+// tests/besidecheck.nu — the host going on while the device works: graphs
+// started without waiting (gpu_graph_start), marks between them (gk_mark),
+// transfers behind a mark (gk_xfer_after) and page-locked memory as a
+// kernel's buffer (gk_pinned_buf). Every ordinary operation waits for the
+// graphs started before it; a transfer behind a mark does not.
+//   besidecheck  → "beside|ok …" (or what failed), SKIP with no device
+$ `stdlib/core/io.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/time.nu`
+$ `src/dev.nu`
+
+: ~ i g_bad 0
+: ~ i g_n 0
+
+@ expect b ok s what → v {
+    = g_n + g_n 1
+    ? ok {} {
+        = g_bad + g_bad 1
+        ( nurl_print `FAIL ` ) ( nurl_print what ) ( nurl_print `\n` )
+    }
+}
+
+@ filled GpuKit kit i n i x → GkBuf {
+    : GkBuf b ( gk_dbuf_new kit n GK_I64 )
+    : ( Vec i ) v ( vec_new [i] )
+    : ~ i j 0
+    ~ < j n { ( vec_push [i] v x ) = j + j 1 }
+    : b _u ( gk_dbuf_upload_i kit b v )
+    ^ b
+}
+
+@ all_are GpuKit kit GkBuf b i n i want → b {
+    : ( Vec i ) got ( vec_zeroed [i] n )
+    ? ( gk_dbuf_download_i kit b got ) {} { ^ F }
+    : ~ i j 0
+    ~ < j n { ? != ( vec_at [i] got j ) want { ^ F } {} = j + j 1 }
+    ^ T
+}
+
+// y[k] ← x[k] + `turns`, one at a time: `turns` sets how long it takes.
+@ count_rec GpuKit kit GkBuf x GkBuf y i n i turns → GkLaunch {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `turns` turns )
+    ^ ( gk_record_dev kit c `beside_count` `if (gid < n) {
+    long long v = LD(x, gid);
+    float f = 1.0f;
+    for (long long t = 0; t < turns; t++) { f = sqrtf(f + (float)t); v = v + (f > 0.0f ? 1 : 2); }
+    ST(y, gid, v);
+}` ( gk_grid n 64 ) 64 )
+}
+
+@ graph_of GpuKit kit GkLaunch l → GpuGraph {
+    ? ( gpu_graph_begin ( gk_gpu kit ) ) {} { ^ ( gpu_graph_none ) }
+    : b ok ( gk_replay l )
+    : GpuGraph g ( gpu_graph_end ( gk_gpu kit ) )
+    ^ ? ok g ( gpu_graph_none )
+}
+
+@ main → i {
+    : GpuKit kit ( gk_open_best )
+    ? ( gk_ok kit ) {} { ( nurl_println `beside|SKIP no device` ) ^ 0 }
+    : b cuda != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` )
+    : i n 4096
+    : GpuPinned h ( gk_pinned kit * 8 * 3 n )
+    ? ( gpu_pinned_ok h ) {} { ( nurl_println `beside|SKIP no page-locked memory` ) ^ 0 }
+
+    // the host's memory as a kernel's: read, and written
+    : GkBuf hin ( gk_pinned_buf kit h 0 n GK_I64 )
+    : GkBuf hout ( gk_pinned_buf kit h * 8 n n GK_I64 )
+    ( expect & ( gk_buf_ok hin ) ( gk_buf_ok hout ) `buffers of page-locked memory` )
+    ( expect ! ( gk_buf_ok ( gk_pinned_buf kit h * 8 * 2 n + n 1 GK_I64 ) ) `one past its end is none` )
+    ( expect ! ( gk_buf_ok ( gk_pinned_buf kit h 4 1 GK_I64 ) ) `one off a word is none` )
+    ( expect ! ( gk_buf_ok ( gk_pinned_buf kit h -8 1 GK_I64 ) ) `one before its start is none` )
+    ( expect ! ( gk_buf_ok ( gk_pinned_buf kit ( gpu_pinned_none ) 0 1 GK_I64 ) ) `one of no memory is none` )
+    : ~ i j 0
+    ~ < j n { ( gpu_pinned_put_i64 h * 8 j * 3 j ) ( gpu_pinned_put_i64 h * 8 + n j -1 ) = j + j 1 }
+    ( expect ( gk_replay ( count_rec kit hin hout n 5 ) ) `launch over the host's memory` )
+    ( expect ( gpu_mark_wait ( gk_mark kit ) ) `mark it and wait` )
+    : ~ b same T
+    = j 0
+    ~ < j n { ? != ( gpu_pinned_i64 h * 8 + n j ) + * 3 j 5 { = same F } {} = j + j 1 }
+    ( expect same `the kernel read what the host put, and the host reads what it wrote` )
+
+    ? cuda {
+        : GkBuf a ( filled kit n 10 )
+        : GkBuf b ( filled kit n 0 )
+        : GkBuf c ( filled kit n 0 )
+        : GkBuf d ( filled kit n 0 )
+        ( gk_async kit T )
+        : GpuGraph quick ( graph_of kit ( count_rec kit a hout n 7 ) )  // the answer: 17
+        : GpuGraph slow ( graph_of kit ( count_rec kit a b n 3000000 ) )
+        : GpuGraph more ( graph_of kit ( count_rec kit b d n 1 ) )
+        ( gk_async kit F )
+        ( expect & & ( gpu_graph_ok quick ) ( gpu_graph_ok slow ) ( gpu_graph_ok more ) `three graphs` )
+        : Gpu g ( gk_gpu kit )
+        // how long the slow one takes
+        : i t0 ( monotonic_ns )
+        ( expect == 0 ( gpu_graph_launch g slow ) `the slow graph, waited for` )
+        : i whole - ( monotonic_ns ) t0
+        ( expect ( all_are kit b n 3000010 ) `its result` )
+        // started: the host goes on, the answer comes at the mark, a
+        // transfer runs behind the mark, all while the slow one works
+        = j 0
+        ~ < j n { ( gpu_pinned_put_i64 h * 8 + n j -1 ) ( gpu_pinned_put_i64 h * 8 + * 2 n j 77 ) = j + j 1 }
+        : i t1 ( monotonic_ns )
+        ( expect == 0 ( gpu_graph_start g quick ) `start the quick graph` )
+        : GpuMark m ( gk_mark kit )
+        ( expect & == 0 ( gpu_graph_start g slow ) == 0 ( gpu_graph_start g more ) `start two more behind it` )
+        ( expect ( gpu_mark_wait m ) `wait for the mark` )
+        ( expect & == ( gpu_pinned_i64 h * 8 n ) 17 == ( gpu_pinned_i64 h * 8 - * 2 n 1 ) 17 `the answer is there` )
+        : ( Vec GkPinCopy ) up ( vec_new [GkPinCopy] )
+        ( vec_push [GkPinCopy] up @ GkPinCopy { ( mem_dup c ) ( gpu_pinned_share h ) * 16 n } )
+        ( expect ( gk_xfer_wait ( gk_xfer_after kit m up ( vec_new [GkPinCopy] ) ) ) `a transfer behind the mark` )
+        : i early - ( monotonic_ns ) t1
+        ( expect < early / whole 2 `all that before the slow graph is over` )
+        // an ordinary operation waits: d has both graphs' work
+        ( expect ( all_are kit d n 3000011 ) `a download waits for the graphs started` )
+        ( expect ( all_are kit c n 77 ) `the transfer's bytes` )
+        ( expect ( gpu_graph_wait g ) `nothing left to wait for` )
+        // … a launch too, and an upload
+        ( expect == 0 ( gpu_graph_start g slow ) `start it again` )
+        ( expect ( gk_replay ( count_rec kit b c n 1 ) ) `a launch behind it` )
+        ( expect ( all_are kit c n 3000011 ) `read the graph's result` )
+        ( expect == 0 ( gpu_graph_start g slow ) `and again` )
+        : GkBuf z ( filled kit n 5 )
+        ( expect & ( gk_dbuf_copy kit b z ) ( all_are kit b n 5 ) `a copy over its output comes after it` )
+        ( expect ( gpu_graph_wait g ) `wait` )
+    } {}
+    ? == g_bad 0 {
+        ( nurl_print `beside|ok ` ) ( nurl_print ( gk_backend kit ) ) ( nurl_print ` ` ) ( nurl_print ( nurl_str_int g_n ) ) ( nurl_print ` checks\n` )
+    } {}
+    ^ ? == g_bad 0 0 1
+}

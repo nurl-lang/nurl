@@ -4496,6 +4496,57 @@ if (gid < count) {
     ( gk_call_i64 c `gating` gating )
     ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `n_group` n_group ) ( gk_call_i64 c `topk_group` topk_group )
     ( gk_call_i64 c `n_used` n_used ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `norm` norm ) ( gk_call_i64 c `count` count )
+    // CUDA, a sigmoid's scores, no expert groups: a thread an expert, each
+    // round's best found a warp at a time by shuffles and then among the
+    // warps' — two barriers a round, not sixteen: a tenth of the time of the
+    // forms below, their choice and their weights to the bit
+    ? & & batched == gating 0 <= n_expert 1024 {
+        : i nt ? <= n_expert 128 128 ? <= n_expert 256 256 ? <= n_expert 512 512 1024
+        : String nm ( string_from `nl_moe_route_s` )
+        ( string_push_int nm nt )
+        ^ ( _lk_rec kit c ( string_data nm ) `SHARED_F(rv, 32);
+SHARED_F(ri, 32);
+SHARED_F(cs, 32);
+SHARED_L(ci, 32);
+long long p = bid;
+int e = (int)tid;
+int nw = (int)((n_expert + 31) / 32);
+float sco = 0.0f;
+float b = -3e38f;
+if (e < n_expert) {
+    sco = 1.0f / (1.0f + expf(-LD(logits, p * n_expert + e)));
+    b = sco + LD(bias, boff + e);
+    if (!(b == b)) { b = -3e38f; }
+}
+for (int r = 0; r < n_used; r++) {
+    float a = b;
+    float ai = (float)e;
+    for (int m = 16; m > 0; m >>= 1) {
+        float oa = SHFL_XOR(a, m);
+        float oi = SHFL_XOR(ai, m);
+        if (oa > a || (oa == a && oi < ai)) { a = oa; ai = oi; }
+    }
+    if ((tid & 31) == 0) { ST(rv, tid >> 5, a); ST(ri, tid >> 5, ai); }
+    SYNC();
+    float ba = -2e38f;
+    float bi = -1.0f;
+    for (int w = 0; w < nw; w++) { if (LD(rv, w) > ba) { ba = LD(rv, w); bi = LD(ri, w); } }
+    if (bi < 0.0f) { if (tid == 0) { ST(ci, r, -1); ST(cs, r, 0.0f); } }
+    else if (e == (int)bi) { ST(ci, r, e); ST(cs, r, sco); b = -3e38f; }
+    SYNC();
+}
+if (tid < n_used) {
+    float wsum = 0.0f;
+    for (int q = 0; q < n_used; q++) { if (LD(ci, q) >= 0) { wsum += LD(cs, q); } }
+    long long ce = LD(ci, tid);
+    float w = LD(cs, tid);
+    if (norm != 0) { w = w / (wsum + 1e-20f); }
+    w *= (float)scale;
+    if (ce >= 0) { w *= LD(escale, boff + ce); }
+    ST(expid, p * n_used + tid, (ce >= 0) ? ce : 0);
+    ST(wts, p * n_used + tid, w);
+}` count nt plan )
+    } {}
     // CUDA, no expert groups, 256 experts at most: a block a position and
     // a thread an expert (one thread walking 256 experts n_used times took
     // 470 µs a layer — most of Qwen4-35B-A3B's decode step). The same
@@ -4665,31 +4716,28 @@ if (t == 0) {
 // ── routed experts through the expert cache, on the device ─────────
 //
 // A decode step's (a few positions') assignments mapped to the cache's
-// slots on the device, so the step replays as graphs with no host turn
-// unless an expert is missing: slot[a] = at[boff + expid[a]] — the slot
-// holding the expert, -1 when it is not on the device — and each slot
-// used marked with `tick` (the host's LRU clock: PRM[3] while PRM is on).
-// miss[L] = how many of the assignments are not on the device: the host
-// reads it between the graphs (model.nu: __lm_xc_step) and loads those
-// experts before the expert matvecs, which skip a -1. One thread: a step
-// has count · K assignments, a few dozen at most.
-@ lk_moe_slotmap GpuKit kit GkBuf expid GkBuf at i boff GkBuf slot GkBuf last GkBuf miss i L i nasn i tick inout ( Vec GkLaunch ) plan → b {
+// slots, so the step replays as graphs: slot[a] = at[boff + expid[a]] — the
+// slot holding the expert, -1 when it is not on the device — and ids[a] =
+// expid[a]. All three are the host's memory (gk_pinned_buf): it keeps `at`,
+// reads the answer once the kernel is over, and puts the slots of what it
+// loaded in place of the -1s (model.nu: __lm_xc_step). A thread an
+// assignment: each is a read over the bus.
+@ lk_moe_slotmap GpuKit kit GkBuf expid GkBuf at i boff GkBuf ids GkBuf slot i nasn inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev_in c `at` at ) ( gk_call_dev c `slot` slot )
-    ( gk_call_dev c `last` last ) ( gk_call_dev c `miss` miss )
-    ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `L` L ) ( gk_call_i64 c `nasn` nasn )
-    : String tk ( _lk_pscalar c `tick` tick 3 1 )
-    : ~ String body ( string_clone tk )
-    ( string_push_str body `if (gid == 0) {
-    long long nm = 0;
-    for (long long a = 0; a < nasn; a++) {
-        long long s = LD(at, boff + LD(expid, a));
-        ST(slot, a, s);
-        if (s < 0) { nm = nm + 1; } else { ST(last, s, tick); }
-    }
-    ST(miss, L, nm);
-}` )
-    ^ ( _lk_rec kit c `nl_moe_slotmap` ( string_data body ) 1 32 plan )
+    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev_in c `at` at ) ( gk_call_dev c `ids` ids ) ( gk_call_dev c `slot` slot )
+    ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `nasn` nasn )
+    ^ ( _lk_rec kit c `nl_moe_slotmap` `if (gid < nasn) {
+    long long e = LD(expid, gid);
+    ST(ids, gid, e);
+    ST(slot, gid, LD(at, boff + e));
+}` ( gk_grid nasn 32 ) 32 plan )
+}
+
+// y ← x, n integers (either side may be the host's memory).
+@ lk_copy_i GpuKit kit GkBuf x GkBuf y i n inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_i64 c `n` n )
+    ^ ( _lk_rec kit c `nl_copy_i` `if (gid < n) { ST(y, gid, LD(x, gid)); }` ( gk_grid n 32 ) 32 plan )
 }
 
 // ── Greedy argmax + confidence, on device ──────────────────────────

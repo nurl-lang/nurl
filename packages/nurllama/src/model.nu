@@ -1403,11 +1403,6 @@ $ `stdlib/core/slice.nu`
 @ __lm_xc_lend inout LlmImpl m i a i b → b {
     ( __lm_ram_join m )
     ( xc_next_pass . m xc )
-    ? & . . m xc batched ( gk_buf_ok . . m xc lastd ) {
-        : ( Vec i ) dl ( vec_zeroed [i] ( gk_buf_len . . m xc lastd ) )
-        ? ( gk_dbuf_download_i . m kit . . m xc lastd dl ) {} { ^ F }
-        ( xc_merge_last . m xc dl )
-    } {}
     // (slots of one layout only: else the experts are loaded again)
     : ( Vec i ) mv ? . . m xc batched ( xc_moves . m xc a b ) ( vec_new [i] )
     : ( Vec i ) gone ( xc_gone . m xc a b mv )
@@ -1437,9 +1432,8 @@ $ `stdlib/core/slice.nu`
         = j + j 2
     }
     ( xc_lend . m xc a b )
-    : b ok ( __lm_xc_sync_at m )
-    ? ok {} { ( xc_return . m xc a b ) }
-    ^ ok
+    ( __lm_xc_sync_at m )
+    ^ T
 }
 
 // Where the context's buffers lie in the slots lent to them, for `cap`
@@ -5568,17 +5562,20 @@ $ `stdlib/core/slice.nu`
     }
     = . c stage ( __lm_block m * LM_XC_STAGE ( __lm_xc_stage x ) )
     = . c sst ( __lm_xc_stage x )
-    // batched: the device's copy of the expert → slot table, for a decode
-    // step's slot mapping on the device (__lm_moe_drs)
+    // batched: the expert → slot table in memory the host writes and the
+    // kernels read, and each layer's answer in a decode step (__lm_moe_drs)
     ? . c batched {
         : i nk * nl ne
         : i nsa * + LM_MTP_MAX 1 . m n_expert_used
-        = . c atd ( gk_buf_view_as ( __lm_block m * nk 8 ) 0 nk GK_I64 )
-        = . c lastd ( gk_buf_view_as ( __lm_block m * slots 8 ) 0 slots GK_I64 )
-        = . c missd ( gk_buf_view_as ( __lm_block m * nl 8 ) 0 nl GK_I64 )
+        ? != 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` ) {
+            = . c askh ( gk_pinned . m kit * 8 + nk * 2 * nl nsa )
+            = . c atd ( gk_pinned_buf . m kit . c askh 0 nk GK_I64 )
+            = . c idsh ( gk_pinned_buf . m kit . c askh * 8 nk * nl nsa GK_I64 )
+            = . c sloth ( gk_pinned_buf . m kit . c askh * 8 + nk * nl nsa * nl nsa GK_I64 )
+        } {}
         = . c slotd ( gk_buf_view_as ( __lm_block m * nsa 8 ) 0 nsa GK_I64 )
         = . c esld ( gk_buf_view_as ( __lm_block m * ne 8 ) 0 ne GK_I64 )
-        ? & ( gk_buf_ok . c lastd ) ( gk_dbuf_upload_i . m kit . c lastd ( vec_zeroed [i] slots ) ) {} { = . c atd ( gk_buf_none GK_I64 ) }
+        ? & ( gk_buf_ok . c idsh ) ( gk_buf_ok . c sloth ) {} { = . c atd ( gk_buf_none GK_I64 ) }
     } {}
     ? == src XC_EXL3 {
         ? . m exl3_on {} {
@@ -5751,7 +5748,7 @@ $ `stdlib/core/slice.nu`
 @ __lm_xc_drop inout LlmImpl m ( Vec i ) ss → v {
     : ~ i k 0
     ~ < k ( vec_len [i] ss ) { ( xc_unbind . m xc ( vec_at [i] ss k ) ) = k + k 1 }
-    ? ( gk_buf_ok . . m xc atd ) { : b _u ( __lm_xc_sync_at m ) } {}
+    ? ( gk_buf_ok . . m xc atd ) { ( __lm_xc_sync_at m ) } {}
 }
 
 // ── the experts' second level in RAM (experts.nu: XcRam) ─────────────────
@@ -5950,6 +5947,15 @@ $ `stdlib/core/slice.nu`
     }
 }
 
+// A transfer of the host's turn: behind the work submitted so far, or — the
+// device busy with a layer's mixer (`beside`), which touches no slot —
+// behind the layer's answer alone.
+@ __lm_xfer inout LlmImpl m sink ( Vec GkPinCopy ) ups sink ( Vec GkPinCopy ) dns → GkXfer {
+    ? . . m xc beside {} { ^ ( gk_xfer . m kit ups dns ) }
+    : GpuMark k ?? ( vec_get [GpuMark] . . m xc ask 0 ) { T k0 → ( gpu_mark_share k0 ) F → ( gk_mark . m kit ) }
+    ^ ( gk_xfer_after . m kit k ups dns )
+}
+
 // Before the slots of `ss` are loaded into: those whose expert has no copy
 // are copied out, as far as there are places worth giving them
 // (xc_ram_saves; `spare`: places nobody needs), beside the uploads `ups`.
@@ -5981,7 +5987,7 @@ $ `stdlib/core/slice.nu`
             }
         } {}
     } {}
-    ^ ( gk_xfer . m kit ups dns )
+    ^ ( __lm_xfer m ups dns )
 }
 
 @ __lm_ram_done inout LlmImpl m sink GkXfer x → b {
@@ -6033,7 +6039,7 @@ $ `stdlib/core/slice.nu`
         = a + a 1
     }
     ? == ( vec_len [GkPinCopy] dns ) 0 { ^ } {}
-    ( vec_push [GkXfer] . . . m xc ram wb ( gk_xfer . m kit ( vec_new [GkPinCopy] ) dns ) )
+    ( vec_push [GkXfer] . . . m xc ram wb ( __lm_xfer m ( vec_new [GkPinCopy] ) dns ) )
 }
 
 // Experts `es` of layer L into slots `ss` (pinned, unbound): from their
@@ -6080,7 +6086,7 @@ $ `stdlib/core/slice.nu`
     ? > ( vec_len [PFile] . . . m xc xd files ) 0 { : i _j ( __lm_xd_more m L fe 0 ( vec_len [GpuPinned] . . . m xc xd buf ) rd ) } {}
     : ~ b ok ( __lm_ram_done m x0 )
     ? & ok > ( vec_len [GkPinCopy] later ) 0 {
-        : GkXfer x ( gk_xfer . m kit later ( vec_new [GkPinCopy] ) )
+        : GkXfer x ( __lm_xfer m later ( vec_new [GkPinCopy] ) )
         = ok ( gk_xfer_wait x )
     } {}
     = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
@@ -6352,7 +6358,7 @@ $ `stdlib/core/slice.nu`
                     = ok ( __lm_xd_place m r rss ups rp )
                     // (behind the last batch's repacks, which read the same
                     // stage)
-                    : GkXfer x ( gk_xfer . m kit ups ( vec_new [GkPinCopy] ) )
+                    : GkXfer x ( __lm_xfer m ups ( vec_new [GkPinCopy] ) )
                     = jr ( __lm_xd_more m L es jr - nb 1 rd )
                     = ok & ( gk_xfer_wait x ) ok
                     ? ok { = ok ( lk_run rp ) } {}
@@ -6720,6 +6726,13 @@ $ `stdlib/core/slice.nu`
     . m n_expert . m n_group . m n_group_used . m n_expert_used . m route_scale ? . m weights_norm 1 0 count p )
 }
 
+// The host's turns in a decode step (__lm_moe_drs): all of it, or its two halves.
+: i XC_TURN 0
+
+: i XC_ASK 1
+
+: i XC_SERVE 2
+
 // A decode step's routed experts through the cache with no host turn
 // unless one is missing: the router and the slot mapping on the device
 // (lk_moe_slotmap), then the host's turn — a cut of the plan, taken between
@@ -6727,33 +6740,67 @@ $ `stdlib/core/slice.nu`
 // the slots. The plan is kept and replayed: what changes from step to step
 // is in device memory (the assignments, the slot table, the LRU clock in
 // PRM[3]).
+//
+// A layer whose router reads what is there before its token mixer
+// (nemochonk) takes the turn in two: the device answers (XC_ASK) and goes
+// on with the mixer while the host finds and loads what is missing, and
+// waits (XC_SERVE) only for what is not there when the mixer is done.
 @ __lm_moe_drs inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf dst → b {
-    : GpuKit kit . m kit
-    : i K . m n_expert_used
-    : i nasn * count K
+    ^ & ( __lm_drs_map m p L count XC_TURN ) ( __lm_drs_run m p L count dst )
+}
+
+// Can layer L's routed experts go through __lm_moe_drs: a decode step (or a
+// draft's verification) replayed as graphs, as many slots as it has
+// assignments at least — a step's experts all on the device at once?
+@ __lm_drs_ok LlmImpl m i L i count → b {
+    ^ & & & & & . . m xc on < L . m n_layer . . m xc batched & ( lk_prm_active ) ( gk_buf_ok . . m xc atd ) <= count + LM_MTP_MAX 1 >= ( xc_room . m xc ) * count . m n_expert_used
+}
+
+// The router and the slot mapping, and the host's turn `kind` after them.
+@ __lm_drs_map inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i kind → b {
+    : i nasn * count . m n_expert_used
     : ~ b ok ( __lm_route_dev m L count p )
-    = ok & ok ( lk_moe_slotmap kit . m moe_expid . . m xc atd * L . m n_expert . . m xc slotd . . m xc lastd . . m xc missd L nasn . . m xc tick p )
-    ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
-    ( vec_push [i] . m pl_cdev ( __lm_hcut L count ) )
-    ( vec_push [GkBuf] . m pl_csrc ( gk_buf_none GK_F32 ) )
-    ( vec_push [GkBuf] . m pl_cdst ( gk_buf_none GK_F32 ) )
-    : GkBuf sl ( gk_buf_view . . m xc slotd 0 nasn )
-    = ok & ok ( __lm_xp_mlp m ( __lm_xp_pools m ) sl . m moe_ff nasn p )
-    = ok & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts dst K . m moe_d count p )
+    : i nsa * + LM_MTP_MAX 1 . m n_expert_used
+    = ok & ok ( lk_moe_slotmap . m kit . m moe_expid . . m xc atd * L . m n_expert ( gk_buf_view . . m xc idsh * L nsa nasn ) ( gk_buf_view . . m xc sloth * L nsa nasn ) nasn p )
+    ( __lm_hcut m p L count kind )
     ^ ok
 }
 
-// A plan's cut that is the host's turn for layer L's experts (count
-// positions), told from a device change (cdev ≥ 0) by its sign.
-@ __lm_hcut i L i count → i { ^ - -1 + * L 256 count }
+// The experts, over the slots the host's turn left in the layer's answer.
+@ __lm_drs_run inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf dst → b {
+    : i K . m n_expert_used
+    : i nasn * count K
+    : i nsa * + LM_MTP_MAX 1 K
+    : GkBuf sl ( gk_buf_view . . m xc slotd 0 nasn )
+    : ~ b ok ( lk_copy_i . m kit ( gk_buf_view . . m xc sloth * L nsa nasn ) sl nasn p )
+    = ok & ok ( __lm_xp_mlp m ( __lm_xp_pools m ) sl . m moe_ff nasn p )
+    ^ & ok ( lk_moe_scatter . m kit . m moe_downb . m moe_wts dst K . m moe_d count p )
+}
 
-// The device copy of the expert → slot table brought up to date.
-@ __lm_xc_sync_at inout LlmImpl m → b {
-    ? & . . m xc dirty ( gk_buf_ok . . m xc atd ) {
-        ? ( gk_dbuf_upload_i . m kit . . m xc atd . . m xc at ) {} { ^ F }
-        = . . m xc dirty F
-    } {}
-    ^ T
+// A cut of the plan that is the host's turn for layer L's experts (count
+// positions), told from a device change (cdev ≥ 0) by its sign.
+@ __lm_hcut inout LlmImpl m ( Vec GkLaunch ) p i L i count i kind → v {
+    ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
+    ( vec_push [i] . m pl_cdev - -1 + * + * L 256 count 4 kind )
+    ( vec_push [GkBuf] . m pl_csrc ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m pl_cdst ( gk_buf_none GK_F32 ) )
+}
+
+// The kernels' expert → slot table brought up to date: what changed of it,
+// or all. It is the host's memory (LmExp.askh): there is nothing to copy.
+// No kernel under way may be reading it — a layer's mapping has run when
+// its turn begins, and the next one is not launched yet.
+@ __lm_xc_sync_at inout LlmImpl m → v {
+    ? ( gk_buf_ok . . m xc atd ) {} { ^ }
+    : i n ? . . m xc dirty ( vec_len [i] . . m xc at ) ( vec_len [i] . . m xc chg )
+    : ~ i j 0
+    ~ < j n {
+        : i k ? . . m xc dirty j ( vec_at [i] . . m xc chg j )
+        ( gpu_pinned_put_i64 . . m xc askh * 8 k ( vec_at [i] . . m xc at k ) )
+        = j + j 1
+    }
+    = . . m xc dirty F
+    ( vec_clear [i] . . m xc chg )
 }
 
 // A slot to load into outside the step's queue; -1 when every one is used
@@ -6773,42 +6820,54 @@ $ `stdlib/core/slice.nu`
     ^ ( xc_victims . m xc n )
 }
 
-// The host's turn in a decode step, layer L (nasn assignments): nothing
-// when the device found every expert in a slot; else the missing ones are
-// loaded into the least recently used slots (the device's uses merged into
-// the LRU clock first, this step's hits kept) and the assignments pointed
-// at them, before the expert matvecs run.
-@ __lm_xc_step inout LlmImpl m i L i nasn → b {
+// The first half of the host's turn: the point the device answers at. What
+// it does next, it does while the host waits for that point (__lm_xc_step).
+@ __lm_xc_ask inout LlmImpl m → v {
+    ( vec_clear [GpuMark] . . m xc ask )
+    ( vec_push [GpuMark] . . m xc ask ( gk_mark . m kit ) )
+}
+
+// The host's turn in a decode step, layer L (nasn assignments), once the
+// device has answered which experts it picked and which slots they are in:
+// nothing but their uses noted when every one is in a slot; else the
+// missing ones are loaded into the least recently used slots and the
+// assignments pointed at them, before the expert matvecs run. `beside`: the
+// device is busy with other work meanwhile (__lm_xc_ask came before it).
+@ __lm_xc_step inout LlmImpl m i L i nasn b beside → b {
+    = . . m xc beside beside
+    : b ok ( __lm_xc_step1 m L nasn )
+    = . . m xc beside F
+    ^ ok
+}
+
+@ __lm_xc_step1 inout LlmImpl m i L i nasn → b {
     : GpuKit kit . m kit
-    : ( Vec i ) mv ( vec_zeroed [i] 1 )
-    ? ( gk_dbuf_download_i kit ( gk_buf_view_as . . m xc missd * L 8 1 GK_I64 ) mv ) {} { ^ F }
-    ? == ( vec_at [i] mv 0 ) 0 {
-        = . . m xc hits + . . m xc hits nasn
-        ^ T
-    } {}
-    : ( Vec i ) ids ( vec_zeroed [i] nasn )
-    ? ( gk_dbuf_download_i kit ( gk_buf_view . m moe_expid 0 nasn ) ids ) {} { ^ F }
+    ?? ( vec_get [GpuMark] . . m xc ask 0 ) { T k → { ? ( gpu_mark_wait k ) {} { ^ F } } F → { ^ F } }
+    : i ne . m n_expert
+    // where the layer's answer is: its assignments, and their slots
+    : i nsa * + LM_MTP_MAX 1 . m n_expert_used
+    : i io * 8 + * . m n_layer ne * L nsa
+    : i so + io * 8 * . m n_layer nsa
+    : ( Vec i ) ids ( vec_new [i] )
+    : ~ i miss 0
+    ( xc_next_pass . m xc )
+    : ~ i a 0
+    ~ < a nasn {
+        : i e ( gpu_pinned_i64 . . m xc askh + io * 8 a )
+        ? | < e 0 >= e ne { ^ F } {}
+        ( vec_push [i] ids e )
+        : i s0 ( vec_at [i] . . m xc at + * L ne e )
+        ? >= s0 0 { ( xc_mark . m xc s0 ) = . . m xc hits + . . m xc hits 1 } { = miss + miss 1 }
+        = a + a 1
+    }
+    ? == miss 0 { ^ T } {}
     : b ram > . . . m xc ram nmax 0
-    // the step's first miss: the uses the device marked since the last one,
-    // in the LRU, and the slots this step's misses will take
+    // the step's first miss: the slots its misses will take
     ? != . . m xc qtick . . m xc stick {
-        // (the device's table is as long as the cache was made: a growing
-        // context may have given slots back since)
-        : ( Vec i ) dl ( vec_zeroed [i] ( gk_buf_len . . m xc lastd ) )
-        ? ( gk_dbuf_download_i kit . . m xc lastd dl ) {} { ^ F }
-        ( xc_merge_last . m xc dl )
         // (the last step's copies out: over long since)
         ( __lm_ram_join m )
         ? ram { ( xc_step_queues . m xc ) } { = . . m xc qtick . . m xc stick }
     } {}
-    ( xc_next_pass . m xc )
-    : i ne . m n_expert
-    : ~ i a 0
-    ~ < a nasn {
-        : i s0 ( vec_at [i] . . m xc at + * L ne ( vec_at [i] ids a ) )
-        ? >= s0 0 { ( xc_pin . m xc s0 ) = . . m xc hits + . . m xc hits 1 } {}
-        = a + a 1
-    }
     : ( Vec i ) sl ( vec_zeroed [i] nasn )
     : ( Vec i ) les ( vec_new [i] )
     : ( Vec i ) lss ( vec_new [i] )
@@ -6848,8 +6907,10 @@ $ `stdlib/core/slice.nu`
         = a + a 1
     }
     ? ram { ( __lm_ram_swap m L les ) } {}
-    ? ( gk_dbuf_upload_i kit ( gk_buf_view . . m xc slotd 0 nasn ) sl ) {} { ^ F }
-    ^ ( __lm_xc_sync_at m )
+    = a 0
+    ~ < a nasn { ( gpu_pinned_put_i64 . . m xc askh + so * 8 a ( vec_at [i] sl a ) ) = a + a 1 }
+    ( __lm_xc_sync_at m )
+    ^ T
 }
 
 // Layer L's routed experts through the cache, the router logits for the
@@ -6866,7 +6927,7 @@ $ `stdlib/core/slice.nu`
         // a decode step replayed as graphs: the slots mapped on the device
         // (as many slots as the step has assignments at least: a step's
         // experts all on the device at once; fewer go in rounds, below)
-        ? & & & ( lk_prm_active ) ( gk_buf_ok . . m xc atd ) <= count + LM_MTP_MAX 1 >= ( xc_room . m xc ) * count . m n_expert_used { ^ ( __lm_moe_drs m p L count dst ) } {}
+        ? ( __lm_drs_ok m L count ) { ^ ( __lm_moe_drs m p L count dst ) } {}
         // the device router writes the assignment table; the host reads its
         // experts, puts them in slots — in rounds when they are more than
         // the slots — and points the table at the slots. An assignment not
@@ -7771,7 +7832,10 @@ $ `stdlib/core/slice.nu`
                     ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {} { = . q gtry F }
                 } {}
                 ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {
-                    ? == 0 ( gpu_graph_launch sgpu ( vec_at [GpuGraph] . q grs sg ) ) {} { ^ F }
+                    // (the host goes on: what it does next on the device
+                    // waits for it — but the answers and the experts that
+                    // come beside a layer's mixer, __lm_xc_ask)
+                    ? == 0 ( gpu_graph_start sgpu ( vec_at [GpuGraph] . q grs sg ) ) {} { ^ F }
                 } {
                     ? ( __lm_run_range . q l from to ) {} { ^ F }
                 }
@@ -7782,7 +7846,11 @@ $ `stdlib/core/slice.nu`
             = from to
             = sg + sg 1
         }
-        ^ T
+        // (one that failed on the device says so here)
+        : ~ b over T
+        : ~ i d 0
+        ~ < d ( vec_len [Gpu] dgpu ) { = over & over ( gpu_graph_wait ( vec_at [Gpu] dgpu d ) ) = d + d 1 }
+        ^ over
     } {}
     : ~ b ok T
     : ~ i j 0
@@ -7831,7 +7899,11 @@ $ `stdlib/core/slice.nu`
 @ __lm_cut_take inout LlmImpl m i cd GkBuf dst GkBuf src → b {
     ? < cd 0 {
         : i v - -1 cd
-        ^ ( __lm_xc_step m / v 256 * % v 256 . m n_expert_used )
+        : i kind % v 4
+        : i L / v 1024
+        : i nasn * % / v 4 256 . m n_expert_used
+        ? == kind XC_SERVE {} { ( __lm_xc_ask m ) }
+        ^ | == kind XC_ASK ( __lm_xc_step m L nasn == kind XC_SERVE )
     } {}
     ^ ( gk_dbuf_copy . m kit dst src )
 }
@@ -8505,31 +8577,48 @@ $ `stdlib/core/slice.nu`
 // logits, the way into the latent space, the experts, their sum's norm and
 // the way out, into nco.
 @ __lm_nc_experts inout LlmImpl m inout ( Vec GkLaunch ) p i L i count inout b keep → b {
-    : GpuKit kit . m kit
+    : ~ b ok ( __lm_nc_route m p L count )
+    = ok & ok ( __lm_moe_routed m p L count ( mem_dup . m moe_y ) keep )
+    ^ & ok ( __lm_nc_out m p L count )
+}
+
+// … the first two of these: the logits in rlogitsd, the experts' input in
+// tn2d, and moe_y cleared for their sum.
+@ __lm_nc_route inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
     : i ne . m n_embd
     : i d . m moe_d
     : ~ b ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . . m nc lat_d L ) 0 . m xnd 0 . m tn2d d ne count p )
-    = ok & ok ( lk_zero kit . m moe_y * d count p )
-    = ok & ok ( __lm_moe_routed m p L count ( mem_dup . m moe_y ) keep )
-    = ok & ok ( lk_rmsnorm kit . m moe_y ( vec_at [GkBuf] . . m nc lat_n L ) . m tn2d d . m eps count p )
-    ^ & ok ( __lm_mv m ( vec_at [LmW] . . m nc lat_u L ) 0 . m tn2d 0 . m nco ne d count p )
+    ^ & ok ( lk_zero . m kit . m moe_y * d count p )
+}
+
+// … and the last two, from moe_y into nco.
+@ __lm_nc_out inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
+    : i d . m moe_d
+    : b ok ( lk_rmsnorm . m kit . m moe_y ( vec_at [GkBuf] . . m nc lat_n L ) . m tn2d d . m eps count p )
+    ^ & ok ( __lm_mv m ( vec_at [LmW] . . m nc lat_u L ) 0 . m tn2d 0 . m nco . m n_embd d count p )
 }
 
 // A nemochonk layer: the mixer, then the FFN if it has one, each reading a
 // weighted sum of the streams and written back through a mixing matrix. A
 // MoE layer's routed experts read the streams as they are before the mixer;
-// its shared expert reads them after, as a dense FFN does.
+// its shared expert reads them after, as a dense FFN does. In a decode step
+// of streamed experts the routing comes first and the experts last: what is
+// missing of them loads while the mixer and the shared expert run.
 @ __lm_nc_block inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 inout b keep → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i hc . m hc
     : GkBuf w ( mem_dup ( vec_at [GkBuf] . . m nc hcw L ) )
     : b moe ( __lm_is_moe m L )
+    : b late & moe ( __lm_drs_ok m L count )
     : ~ b ok T
     ? moe {
         = ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_M ) ( vec_at [GkBuf] . m moe_pre_norm L ) . m xnd ne hc . m eps count p )
-        = ok & ok ( __lm_nc_experts m p L count keep )
+        ? late {
+            = ok & ok ( __lm_nc_route m p L count )
+            = ok & ok ( __lm_drs_map m p L count XC_ASK )
+        } { = ok & ok ( __lm_nc_experts m p L count keep ) }
     } {}
     = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_A ) ( vec_at [GkBuf] . m attn_norm L ) . m xnd ne hc . m eps count p )
     = ok & ok ? ( __lm_lin m L ) ( __lm_nc_gdp m p L count ) ( __lm_nc_attn m p L count pos0 )
@@ -8538,6 +8627,11 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_F ) ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne hc . m eps count p )
     ? moe {
         = ok & ok ( __lm_nc_ffn m p ( vec_at [LmW] . m up_shexp L ) ( vec_at [LmW] . m down_shexp L ) . m shexp_ff count )
+        ? late {
+            ( __lm_hcut m p L count XC_SERVE )
+            = ok & ok ( __lm_drs_run m p L count ( mem_dup . m moe_y ) )
+            = ok & ok ( __lm_nc_out m p L count )
+        } {}
         = ok & ok ( lk_addv kit . m tmpd . m nco * ne count p )
     } { = ok & ok ( __lm_nc_ffn m p ( vec_at [LmW] . m w_up L ) ( vec_at [LmW] . m w_down L ) ( vec_at [i] . . m nc ff L ) count ) }
     ^ & ok ( lk_hc_write kit . m xd . m tmpd w ( __lm_nc_at m NC_MIX_F ) ( __lm_nc_at m NC_WRITE_F ) ne hc count p )
@@ -9230,7 +9324,7 @@ $ `stdlib/core/slice.nu`
         // device-side slot mapping marks its slots with)
         = . . m xc tick + . . m xc tick 1
         = . . m xc stick . . m xc tick
-        ? . . m xc on { = prm_up & prm_up ( __lm_xc_sync_at m ) } {}
+        ? . . m xc on { ( __lm_xc_sync_at m ) } {}
         : ~ ( Vec u ) pv ( vec_with_cap [u] 32 )
         ( bytes_push_u64_le pv # u64 pos0 ) ( bytes_push_u64_le pv # u64 npos0 ) ( bytes_push_u64_le pv # u64 . m spec_sin ) ( bytes_push_u64_le pv # u64 . . m xc tick )
         ? ( __lm_split m ) {

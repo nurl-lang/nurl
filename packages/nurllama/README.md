@@ -548,10 +548,13 @@ $ nurllama run <Base directory> "…" --weights <Experts directory>
 
 Two things keep a streamed model fast. A **decode step replays as CUDA
 graphs**: each layer's router and the mapping of its picks to the slots
-run on the device (the expert → slot table is mirrored there), and between
-the graphs the host only reads how many of the step's experts are missing
-— none, once the cache is warm — and loads those that are before the
-layer's expert matvecs run. And a prompt longer than a prefill chunk goes
+run on the device, and between the graphs the host only sees to the experts
+that are in no slot. The two talk through page-locked memory that both read
+and write — the expert → slot table, a layer's picks, their slots — so no
+copy stands between them, and the device is never drained for an answer.
+NemoChonk's router reads what is there before the layer's token mixer: it
+runs first, and the missing experts load while the device does the mixer and
+the shared expert. And a prompt longer than a prefill chunk goes
 **layer-major**: every chunk through a layer before the next layer, the
 chunks' residuals kept on the device in between, so each layer's experts
 load once for the whole prompt rather than once a chunk (experts with a

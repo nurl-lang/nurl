@@ -26,7 +26,7 @@
 //   ( xc_next_pass c )                          what was recorded has run
 //   ( xc_layers c nexp nlayer )                 the per-layer tables
 //   ( xc_pin c s )                              a device-side hit: kept
-//   ( xc_merge_last c dl )                      the device's uses, in the LRU
+//   ( xc_mark c s )                             a decode step's hit, in the LRU
 //   ( xc_unbind c s )                           a failed load: s holds nothing
 //   ( xc_room c )                   → i         the slots experts have
 //   ( xc_moves c a b )              → Vec i     slots a … b emptied: from, to
@@ -77,16 +77,22 @@ $ `kernels.nu`
     ( Vec i ) at  // per L · n_expert + e: its slot, -1 = not on the device
     i tick
     i pass
-    // the device's copy of `at` (i64, one entry a key) and the decode
-    // step's slot mapping (kernels.nu: lk_moe_slotmap): each slot's last
-    // use on the device, the assignments' slots, the misses a layer; `dirty`
-    // when `at` changed since the device's copy was written
+    // what a decode step's kernels and the host tell each other in the host's
+    // memory (kernels.nu: lk_moe_slotmap): `at` as the kernels read it (i64,
+    // one entry a key), and a layer's assignments and their slots, a row of
+    // (LM_MTP_MAX + 1) · n_expert_used a layer; `slotd` the row being run, on
+    // the device. `chg`: the keys whose slot changed since `atd` was written,
+    // `dirty`: all of it to be written again
     GkBuf atd
-    GkBuf lastd
+    GkBuf idsh
+    GkBuf sloth
+    GpuPinned askh  // … the memory of these three
     GkBuf slotd
-    GkBuf missd
+    ( Vec GpuMark ) ask  // where the device answered last (one at most: __lm_xc_ask)
+    b beside  // the host's turn under way runs beside kernels (__lm_xc_step, asked)
     GkBuf esld  // a prefill chunk's layer: each expert's slot (the grouped GEMM's XSLOT)
     b dirty
+    ( Vec i ) chg
     // the first key of the layer a layer-major prefill runs (model.nu:
     // __lm_lm_layers): it will not read the experts of those before it
     // again (__xc_pass_victims); -1: none runs, plain LRU
@@ -113,7 +119,7 @@ $ `kernels.nu`
     ( Vec i ) vq  // a decode step's victims, coldest last (xc_step_queues) …
     ( Vec i ) dq  // … and its coldest slots without a copy in RAM
     i qtick  // the step they are of
-    i stick  // the step being run: the tick the device marks its uses with
+    i stick  // the step being run: the tick its uses are marked with
     XcDirect xd  // the file read past the page cache
 }
 
@@ -503,8 +509,7 @@ $ `kernels.nu`
     }
 }
 
-// A decode step's queues, once a step (its first miss; `last` merged with
-// the device's uses before): the clean slots coldest first, and the coldest
+// A decode step's queues, once a step (its first miss): the clean slots coldest first, and the coldest
 // without a copy — both popped from their ends.
 : i XC_QUEUE 64
 
@@ -634,7 +639,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) T -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
@@ -701,6 +706,15 @@ $ `kernels.nu`
 // them all (run what is recorded, xc_next_pass, ask again).
 @ xc_victim LmExp c → i { ^ ?? ( vec_get [i] ( xc_victims c 1 ) 0 ) { T s → s F → -1 } }
 
+// The keys told one by one (__xc_chg); more than these, and the whole table
+// goes to the device.
+: i XC_CHG 256
+
+@ __xc_chg inout LmExp c i key → v {
+    ? | . c dirty < key 0 { ^ } {}
+    ? >= ( vec_len [i] . c chg ) XC_CHG { = . c dirty T } { ( vec_push [i] . c chg key ) }
+}
+
 // Slot `s` now holds `key` — whatever it held is gone — marked used.
 @ xc_bind inout LmExp c i s i key → v {
     : i old ( vec_at [i] . c key s )
@@ -712,7 +726,8 @@ $ `kernels.nu`
     ( __xc_lres c key 1 )
     : b _b ( vec_set [i] . c key s key )
     : b _c ( vec_set [i] . c at key s )
-    = . c dirty T
+    ( __xc_chg c old )
+    ( __xc_chg c key )
     = . c loads + . c loads 1
     ( __xc_use c s )
 }
@@ -730,14 +745,10 @@ $ `kernels.nu`
     : b _a ( vec_set [i] . c pin s . c pass )
 }
 
-// The device's uses (lastd, in the same clock) merged into the LRU order.
-@ xc_merge_last inout LmExp c ( Vec i ) dl → v {
-    : ~ i s 0
-    ~ < s . c slots {
-        : i d ( vec_at [i] dl s )
-        ? > d ( vec_at [i] . c last s ) { : b _a ( vec_set [i] . c last s d ) } {}
-        = s + s 1
-    }
+// … by the decode step being run: used now, for the LRU too.
+@ xc_mark inout LmExp c i s → v {
+    ( xc_pin c s )
+    : b _a ( vec_set [i] . c last s . c stick )
 }
 
 // Slot `s` holds nothing any more (a load into it failed part way: its
@@ -748,7 +759,7 @@ $ `kernels.nu`
         : b _a ( vec_set [i] . c at old -1 )
         ( __xc_lres c old -1 )
         : b _b ( vec_set [i] . c key s -1 )
-        = . c dirty T
+        ( __xc_chg c old )
     } {}
 }
 
@@ -852,7 +863,7 @@ $ `kernels.nu`
     : b _b ( vec_set [i] . c key t k )
     : b _c ( vec_set [i] . c at k t )
     : b _d ( vec_set [i] . c last t ( vec_at [i] . c last s ) )
-    = . c dirty T
+    ( __xc_chg c k )
 }
 
 // Slots a … b − 1 are somebody else's until they are returned.
