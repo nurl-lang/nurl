@@ -1003,11 +1003,11 @@ theorem CallT.wf {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : N
       · simp only [callRes] at hd
         rcases List.mem_append.mp hd with hd | hd
         · exact Or.inl hd
-        · exact Or.inr (Or.inl hd)
+        · exact Or.inr (Or.inl (heldOfRes_sub hd))
     · simp only [callRes] at hd
       rcases List.mem_append.mp (ownHeld_sub _ _ _ hd) with hd | hd
       · exact Or.inr (Or.inr hd)
-      · exact Or.inr (Or.inl hd)
+      · exact Or.inr (Or.inl (heldOfRes_sub hd))
   obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
   rcases hsub d hd with h' | h' | h'
   · exact hlist _ (fun jk h => (hlends jk h).1) _ (List.mem_map_of_mem h')

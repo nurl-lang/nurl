@@ -239,6 +239,13 @@ for P in "$MID" "$LONG"; do
     "$NL" logits "$Q" "$P" > "$WORK/q8g.logits"
     logits_close "$WORK/q8g.logits" "$WORK/ref.logits" 1e-3 && ok "q8_0 ($(ntok "$P") tokens): the default path's logits too" || bad "q8_0 default path ($(ntok "$P") tokens)"
 done
+# (the CPU backend's experts streamed: a prompt's go an assignment at a
+# time there, not through CUDA's grouped GEMM)
+want=$(NURL_GPU=cpu "$NL" run "$Q" "$MID" -n 8 --temp 0 --ctx 512 2>/dev/null)
+for sl in 6 20; do
+    got=$(NURL_GPU=cpu NURLLAMA_EXPERT_SLOTS=$sl "$NL" run "$Q" "$MID" -n 8 --temp 0 --ctx 512 2>"$WORK/q8s.err")
+    [ -n "$want" ] && [ "$got" = "$want" ] && ok "q8_0 on the CPU, $sl expert slots: the resident run's text" || { bad "q8_0 on the CPU, $sl expert slots"; grep panic "$WORK/q8s.err"; }
+done
 
 echo "[5/6] the tokenizer vs HF"
 if "$PY" -c 'import tokenizers' >/dev/null 2>&1; then
@@ -306,7 +313,7 @@ grep -q "loaded again without it" "$WORK/mtp-tight.err" && [ -s "$WORK/mtp-tight
 # streamed — then the expert cache gives it
 NURLLAMA_VERBOSE=1 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max 2>"$WORK/mtp-max.err" >"$WORK/mtp-max.txt"
 grep -q "left off: --ctx max" "$WORK/mtp-max.err" && ok "--ctx max leaves the block off" || { bad "--ctx max: the block"; grep "MTP file" "$WORK/mtp-max.err" | tail -2; }
-NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=24 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max 2>"$WORK/mtp-maxs.err" >"$WORK/mtp-maxs.txt"
+NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=24 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max --draft 1 2>"$WORK/mtp-maxs.err" >"$WORK/mtp-maxs.txt"
 grep -q "the MTP block drafts" "$WORK/mtp-maxs.err" && ok "--ctx max with the experts streamed drafts" || { bad "--ctx max, experts streamed: no drafts"; grep "MTP file" "$WORK/mtp-maxs.err" | tail -2; }
 [ -s "$WORK/mtp-max.txt" ] && cmp -s "$WORK/mtp-max.txt" "$WORK/mtp-maxs.txt" && ok "… and gives the same greedy text" || bad "--ctx max, experts streamed: another text"
 

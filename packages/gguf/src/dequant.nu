@@ -15,7 +15,8 @@
 // Q8_0, the K-quants Q2_K / Q3_K / Q4_K / Q5_K / Q6_K (the formats modern
 // llama.cpp models actually ship in — a Q4_K_M file mixes Q4_K and
 // Q6_K tensors) and the non-linear IQ4_NL / IQ4_XS that importance-
-// matrix mixes (unsloth's UD-Q4_K_XL, for one) put beside them.
+// matrix mixes (unsloth's UD-Q4_K_XL, for one) put beside them, and MXFP4
+// (the 4-bit floats some MoE models' experts are trained in).
 // Anything else is a clean error naming the type — never a wrong
 // answer. Layouts follow ggml exactly:
 //   Q4_0: 18-byte block = f16 scale d + 16 nibble bytes; elements
@@ -24,6 +25,9 @@
 //   Q4_1: 20-byte block = f16 d + f16 min m + 16 nibble bytes;
 //         value = d * q + m (same nibble order).
 //   Q8_0: 34-byte block = f16 d + 32 signed bytes; value = d * q.
+//   MXFP4: 17-byte block = an 8-bit exponent e + 16 nibble bytes (Q4_0's
+//         order); a nibble is a sign over an E2M1 float, value = twice that
+//         float (0 1 2 3 4 6 8 12) * 2^(e - 128).
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -97,6 +101,18 @@ inline @ __gg_iq4nl i v → i {
     ? == v 13 { ^ 69 } {}
     ? == v 14 { ^ 89 } {}
     ^ 113
+}
+
+// MXFP4: twice the value of nibble v's E2M1 float, and 2^(e - 128) as f32
+// bits (as ggml has them: the two smallest exponents are subnormal).
+inline @ __gg_mxfp4 i v → i {
+    : i e & >> v 1 3
+    : i a ? == e 0 & v 1 << | 2 & v 1 - e 1
+    ^ ? >= v 8 - 0 a a
+}
+
+inline @ __gg_e8m0_half i e → f {
+    ^ # f ( bits_to_f32 ? < e 2 << 2097152 e << - e 1 23 )
 }
 
 // Q3_K packs sixteen 6-bit scales into 12 bytes: scale `is` takes its low
@@ -293,6 +309,26 @@ inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
             : ~ i j 0
             ~ < j 32 {
                 ( __gg_put W j * d # f ( __gg_i8 B + 2 j ) )
+                = j + j 1
+            }
+            = b + b 1
+        }
+        ^ @ !( Vec u ) String { T outv }
+    } {}
+
+    // MXFP4
+    ? == gt 39 {
+        : i nblk / ne 32
+        : ~ i b 0
+        ~ < b nblk {
+            : ( Slice u ) B ( slice_window [u] P * b 17 17 )
+            : ( Slice u ) W ( slice_window [u] O * b 128 128 )
+            : f d ( __gg_e8m0_half ( __gg_b B 0 ) )
+            : ~ i j 0
+            ~ < j 16 {
+                : i x ( __gg_b B + 1 j )
+                ( __gg_put W j * d # f ( __gg_mxfp4 & x 15 ) )
+                ( __gg_put W + j 16 * d # f ( __gg_mxfp4 & >> x 4 15 ) )
                 = j + j 1
             }
             = b + b 1

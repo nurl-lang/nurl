@@ -8789,6 +8789,68 @@ def thruRound (fs : List Fn) (pk : List (Nat × Nat)) (nf ni : Nat) (S : List Bo
       | some fn => fn.body.calls.any fun g => S.getD g false
       | none => false
 
+/-! #### Lent parameters changed in place (AGORA-1316, A2/THRU_PARAM_DESIGN.md stage 5b)
+
+A parameter whose handle the function changes through is `.inout e` in the
+term (`modeOf`, by the summary `e`): the caller lends an owner. Where some
+caller holds no owner to lend (a payload, an element, a lent result), the
+parameter is a `thru` one: lent, and changed through the borrow. Which are,
+the translator infers from the calls (nurl-cert's `marks.nu`), and the term
+says (`Fn.thru`, `marksOf`). Here the marks are put on the term the words
+build. A mark is no part of what the program does: at run time both are
+the caller's handle. It is refused on any other parameter: one taken over,
+one the source declares `inout` (`.replace`), or one only read. -/
+
+/-- The marks a term carries: each function's `thru` list, where it has one. -/
+def marksOf (P : Prog) : List (Nat × List Nat) :=
+  (idxFrom 0 P).filterMap fun e => if e.2.thru.isEmpty then none else some (e.1, e.2.thru)
+
+/-- A change through a marked parameter: `editS`'s fresh borrow and the edit
+    through it, or a `push`, is an edit through the parameter itself. -/
+def markS (ps : List Nat) : Stmt → Stmt
+  | .letv b r k => match r, k with
+    | .borrow p, .edit t b' op => if ps.contains p && b == b' then .edit true p op else .letv b r (.edit t b' op)
+    | r, k => .letv b r (markS ps k)
+  | .push p y => if ps.contains p then .edit true p (.push y) else .push p y
+  | .seq a b => .seq (markS ps a) (markS ps b)
+  | .letcall x f as k => .letcall x f as (markS ps k)
+  | .ite c a b => .ite c (markS ps a) (markS ps b)
+  | .block a => .block (markS ps a)
+  | .loop a => .loop (markS ps a)
+  | .callc x c j σ zs k => .callc x c j σ zs (markS ps k)
+  | .callcE x c j zs k => .callcE x c j zs (markS ps k)
+  | .letd x f r k => .letd x f r (markS ps k)
+  | .unpair y x z k => .unpair y x z (markS ps k)
+  | s => s
+
+/-- A marked function's body. A stub (`.seq s .panic`, `s` its calls), its
+    statements left out, says that it changes elements through a borrow. -/
+def markBody (ps : List Nat) (b : Stmt) : Stmt :=
+  match b with
+  | .seq s .panic => if s.hasThru then .seq (markS ps s) .panic else
+      let e : Stmt := .edit true (ps.headD 0) (.trunc (.lit 0))
+      .seq (match s with | .skip => e | s => .seq s e) .panic
+  | b => markS ps b
+
+/-- Function `fn` with its parameters `ps` marked, or none of them; and, in
+    a program with a mark, a borrowed result of a type that holds no view
+    holds none (`Fn.resFree`): what it borrows, its path says. -/
+def markFn (ps : List Nat) (fn : Fn) : Option Fn :=
+  let fn := if fn.resFree then { fn with rholds := [] } else fn
+  if ps.isEmpty then some fn
+  else if ps.all fun p => match fn.params[p]? with
+    | some (.inout e, _) => decide (e ≠ .replace)
+    | _ => false then
+    some { fn with
+      params := (idxFrom 0 fn.params).map fun q => if ps.contains q.1 then (.inp, q.2.2) else q.2
+      body := markBody ps fn.body, thru := ps, thruPart := ps }
+  else none
+
+/-- The program's functions with the marks `T`; with none, as they are. -/
+def markP (T : List (Nat × List Nat)) (fs : List Fn) : Option (List Fn) :=
+  if T.isEmpty then some fs
+  else (idxFrom 0 fs).mapM fun e => markFn ((T.lookup e.1).getD []) e.2
+
 /-- (AGORA-1187) `thruRound`, round by round until a round adds nothing
     (`__emit`'s, which grows it in place: the same least set). -/
 def thruFix (fs : List Fn) (pk : List (Nat × Nat)) (nf ni : Nat) : Nat → List Bool → List Bool
@@ -9346,7 +9408,8 @@ example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "retlend=0"]] (
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] := by decide +kernel
 
-def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bool × Prog × List Nat × Stmt) := do
+def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) (T : List (Nat × List Nat) := []) :
+    Option (Bool × Prog × List Nat × Stmt) := do
   -- (AGORA-1187) each function's top-level deferred blocks in place
   -- (AGORA-1315) …and each copy nurlc never makes a `use` (`copyifUse`)
   let tops := headNF (topLines ls false)
@@ -9427,9 +9490,11 @@ def elabLTA (ls : Lines) (A : List Nat) (cond : Bool := !A.isEmpty) : Option (Bo
     wrapperFn σ wtake
   -- (AGORA-1187) an interface a through-changing code is packed with says so
   -- (a code that spawns one that does is one: its spawn calls the wrapper)
-  let I := thruIfaces (PW.map (·.1)) I0 W
+  -- (AGORA-1316) with the parameters `T` marks (`markP`)
+  let Fs ← markP T (PW.map (·.1))
+  let I := thruIfaces Fs I0 W
   let wb := cl.base + cl.tys.length
-  pure (thr, PW.map (·.1) ++ I ++ W, (List.range spawned.length).map (wb + ·), .letcall 0 mi [] .skip)
+  pure (thr, Fs ++ I ++ W, (List.range spawned.length).map (wb + ·), .letcall 0 mi [] .skip)
 
 def elabLT (ls : Lines) : Option (Bool × Prog × List Nat × Stmt) := elabLTA ls []
 
@@ -9470,6 +9535,12 @@ def elabIRCond (ir : IR) (A : List Nat) : Option (Prog × Stmt) := elabLCond ir 
 
 /-- (AGORA-1036) Threaded conditional elaboration from the IR's words. -/
 def elabIR3Cond (ir : IR) (A : List Nat) : Option (Prog × List Nat × Stmt) := elabL3Cond ir A
+
+/-- (AGORA-1316) The same with the parameters `T` marked (`markP`), of a
+    program with some: whether it spawns, the program, its spawn wrappers
+    and its entry statement; conditional where `cond`, with stubs at `A`. -/
+def elabIRMarked (ir : IR) (A : List Nat) (cond : Bool) (T : List (Nat × List Nat)) :
+    Option (Bool × Prog × List Nat × Stmt) := elabLTA ir A cond T
 
 /-! ### Comparing terms
 
@@ -9697,6 +9768,24 @@ theorem elabIsCond_sound (ir : IR) (A : List Nat) (P : Prog) (e : Stmt)
   · rename_i Q e' heq
     simp only [Bool.and_eq_true] at h
     rw [heq, progBeq_sound _ _ h.1, stmtBeq_sound _ _ h.2]
+  · simp at h
+
+/-- (AGORA-1316) `elabIs` for a term with marked parameters, its own marks
+    (`marksOf`) put on the term the words build. -/
+@[irreducible] def elabIsMarked (ir : IR) (A : List Nat) (cond thr : Bool) (P : Prog) (sp : List Nat) (e : Stmt) : Bool :=
+  match elabIRMarked ir A cond (marksOf P) with
+  | some (t, Q, sq, e') => t == thr && progBeq Q P && sq == sp && stmtBeq e' e
+  | none => false
+
+theorem elabIsMarked_sound (ir : IR) (A : List Nat) (cond thr : Bool) (P : Prog) (sp : List Nat) (e : Stmt)
+    (h : elabIsMarked ir A cond thr P sp e = true) :
+    elabIRMarked ir A cond (marksOf P) = some (thr, P, sp, e) := by
+  unfold elabIsMarked at h
+  split at h
+  · rename_i t Q sq e' heq
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨h0, h1⟩, h2⟩, h3⟩ := h
+    rw [heq, h0, progBeq_sound _ _ h1, h2, stmtBeq_sound _ _ h3]
   · simp at h
 
 /-- (AGORA-1036) `elabIs3` for a threaded conditional certificate (stubs at `A`). -/

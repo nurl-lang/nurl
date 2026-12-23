@@ -624,13 +624,13 @@ theorem typedInK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base 
     · split at hd
       · cases hd
       · rcases hErp d0 hd with hr | hr
-        · exact Or.inr (Nat.le_trans (Nat.le_of_lt hn) (isRegionIdx_ge hr))
+        · exact Or.inr (Nat.le_trans (Nat.le_of_lt hn) (isRegionIdx_ge (isOutRegion.reg (isResRegion.out hr))))
         · exact Or.inl (hlends _ hr).1
     · rcases hErh d0 hd with hr | hr
-      · exact Or.inr (Nat.le_trans (Nat.le_of_lt hn) (isRegionIdx_ge hr))
+      · exact Or.inr (Nat.le_trans (Nat.le_of_lt hn) (isRegionIdx_ge (isOutRegion.reg (isResRegion.out hr))))
       · exact Or.inl (hrholds _ hr).1
-  obtain ⟨hl', hm', ht', _, hh'⟩ := h.res_props hErl hErt hErm (fun d hd => isOutRegion.of_nil hton (hErp d hd))
-    (fun d hd => isOutRegion.of_nil hton (hErh d hd)) hEr0
+  obtain ⟨hl', hm', ht', _, hh'⟩ := h.res_props hErl hErt hErm hErp
+    hErh hEr0
   have hErdb : Er.dbind = false := (hΔf _ Er hEr).2
   have hrdb : (rrE fn.params base 0 (callPe Γ fn.params args)
       ((callS Γ F fn args base x (some (j, u', sv))).subE

@@ -59,11 +59,13 @@ theorem sig_off {v : Var} (h0 : v ≠ 0) (h3 : v ≠ 3) : sigCtxT add v = sigCtx
   sigCtxT_off (fun hvl hm => by
       have : v = 0 := by simpa [add] using hvl
       exact h0 this)
-    (fun hle hvl hm => by
+    (Bool.eq_false_iff.mpr fun hr => by
+      obtain ⟨hle, hvl, _⟩ := isRegionIdx_iff.mp hr
       have hle' : 3 ≤ v := hle
       have hvl' : v - 3 < 1 := hvl
       have h0 : v - 3 = 0 := Nat.lt_one_iff.mp hvl'
       exact h3 (Nat.le_antisymm (Nat.sub_eq_zero_iff_le.mp h0) hle'))
+    (by decide)
 theorem sig1 : sigCtxT add 1 = some R0 := by
   rw [sig_off (by decide) (by decide)]; simp [sigCtx, add, R0, resMode]
 theorem sig2 : sigCtxT add 2 = none := by
@@ -198,7 +200,7 @@ theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
 theorem call_ok : CallT P K [] 0 [0] (callRes K add [0]) (callPost K add [0]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
     fun _ => Or.inl (callR_regions_of_nil callR_K),
-    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, callR_K⟩, thruArgs_ok⟩
+    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, argMemF_nil callR_K⟩, thruArgs_ok⟩
   · simp [add] at hi; subst hi
     exact ⟨Ev, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K] at hd; cases hd
@@ -261,7 +263,7 @@ theorem thruArgs_ok2 : ThruArgsOK K2 [] add [1] := by
 theorem call_ok2 : CallT P K2 [] 0 [1] (callRes K2 add [1]) (callPost K2 add [1]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
     fun _ => Or.inl (callR_regions_of_nil callR_K2),
-    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, callR_K2⟩, thruArgs_ok2⟩
+    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, argMemF_nil callR_K2⟩, thruArgs_ok2⟩
   · simp [add] at hi; subst hi
     exact ⟨Eb, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K2] at hd; cases hd

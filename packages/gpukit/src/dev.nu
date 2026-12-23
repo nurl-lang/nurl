@@ -234,14 +234,14 @@ unsafe @ __gk_census_buf GpuKit h i n i dtype → GkBuf {
     ? < bytes 1 { ^ ( gk_buf_none dtype ) } {}
     : ( Vec u ) host ( vec_zeroed [u] bytes )
     : i dptr # i ( vec_data [u] host )
-    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) host } ) } } }
+    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) host ( gpu_pinned_none ) } ) } } }
 }
 
 // The GkBuf over the pool block at `dptr`, `n` elements of `dtype`, that
 // gk_dbuf_new just took for it: its owner gives the block back to `h`'s
 // pool.
 unsafe @ __gk_owned_buf GpuKit h i dptr i n i dtype → GkBuf {
-    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) ( vec_new [u] ) } ) } } }
+    ^ @ GkBuf { dptr n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { dptr ( GpuKit_share h ) ( vec_new [u] ) ( gpu_pinned_none ) } ) } } }
 }
 
 // A block of `bytes` for a new buffer — a block this size an earlier
@@ -463,6 +463,23 @@ unsafe @ gk_upload_batch GpuKit kit ( Vec GkBuf ) dsts ( Vec ( Slice u ) ) srcs 
     ^ ( gpu_pinned ( gk_gpu kit ) bytes )
 }
 
+// `n` elements of type `dtype` of page-locked memory, from its byte `off`
+// (8-aligned) on, as a buffer kernels read and write over the bus: what the
+// host put there with no copy to wait for, answers it can read once the
+// kernel that wrote them is over (gk_mark). It holds the memory. None when
+// they are not inside it, or the device does not see it.
+unsafe @ gk_pinned_buf GpuKit kit GpuPinned h i off i n i dtype → GkBuf {
+    : i bytes ( _gk_p2 n ( _gk_esz dtype ) )
+    ? | | | | ! ( _gk_ok kit ) < off 0 != % off 8 0 < bytes 1 > bytes - ( gpu_pinned_bytes h ) off { ^ ( gk_buf_none dtype ) } {}
+    : i at ( gpu_pinned_addr ( gk_gpu kit ) h )
+    ? == at 0 { ^ ( gk_buf_none dtype ) } {}
+    ^ @ GkBuf { + at off n dtype @ ?GkMem { T @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { + at off ( GpuKit_share kit ) ( vec_new [u] ) ( gpu_pinned_share h ) } ) } } }
+}
+
+// The point behind everything launched on the kit so far (gpu.nu: GpuMark);
+// gpu_mark_wait waits for it.
+@ gk_mark GpuKit kit → GpuMark { ^ ( gpu_mark ( gk_gpu kit ) ) }
+
 // Start copying: ups[k].host's bytes from `off` into all of ups[k].buf, and
 // all of dns[k].buf into dns[k].host from `off`. gk_xfer_wait answers F, and
 // nothing was copied, when a copy does not fit both its sides.
@@ -470,6 +487,17 @@ unsafe @ gk_xfer GpuKit kit sink ( Vec GkPinCopy ) ups sink ( Vec GkPinCopy ) dn
     : ( Vec GpuPinCopy ) gu ( __gk_pin_copies kit ups )
     : ( Vec GpuPinCopy ) gd ( __gk_pin_copies kit dns )
     : GpuXfer x ( gpu_xfer ( gk_gpu kit ) gu gd )
+    ( vec_append [GkPinCopy] ups dns )
+    ^ @ GkXfer { x ups }
+}
+
+// The same behind the mark `m` alone, not behind what was launched since:
+// the copies run beside those kernels, which must neither read nor write
+// what is copied.
+unsafe @ gk_xfer_after GpuKit kit GpuMark m sink ( Vec GkPinCopy ) ups sink ( Vec GkPinCopy ) dns → GkXfer {
+    : ( Vec GpuPinCopy ) gu ( __gk_pin_copies kit ups )
+    : ( Vec GpuPinCopy ) gd ( __gk_pin_copies kit dns )
+    : GpuXfer x ( gpu_xfer_after ( gk_gpu kit ) m gu gd )
     ( vec_append [GkPinCopy] ups dns )
     ^ @ GkXfer { x ups }
 }

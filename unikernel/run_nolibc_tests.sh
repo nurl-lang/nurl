@@ -127,9 +127,11 @@ one() {
     #   http_server_drain times shutdown(2) against a peer blocked in
     #     the host kernel and expects a closed listener to refuse;
     #   net_listen_opts binds two listeners with SO_REUSEPORT, which the
-    #     socket layer does not have (one owner per port).
+    #     socket layer does not have (one owner per port);
+    #   fdlimit_accept runs accept(2) out of file descriptors, and the
+    #     sockets here are none.
     case "$name" in
-        http_response_recycle|http_server_drain|net_listen_opts)
+        http_response_recycle|http_server_drain|net_listen_opts|fdlimit_accept)
             echo "SKIP $name (pins the host kernel's TCP)"; return 0 ;;
     esac
     # A deadline against a peer that never answers: the NURL socket layer

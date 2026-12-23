@@ -865,17 +865,42 @@ abbrev RhsDec := Ctx → List Var → Rhs → Option (Entry × Ctx)
     after the call as a tree (AGORA-1075): a call that changes no binding
     hands the tree back as it is, where a decider over function contexts
     made the statement checker read the answer back into a tree over the
-    whole domain, every variable of the function, at every call. -/
-abbrev CallDec := CtxT Entry → List Var → Nat → List Var → Option (Entry × CtxT Entry)
+    whole domain, every variable of the function, at every call. The flag says
+    whether the call may be typed from a weaker context (`CallPre`). -/
+abbrev CallDec := Bool → CtxT Entry → List Var → Nat → List Var → Option (Entry × CtxT Entry)
 
 /-- The decider's contract: sound and keeping the domain. -/
 def RhsDec.OK (D : List Var) (R : RhsDec) : Prop :=
   ∀ Γ F r E Γ1, Supported2 Γ D → (∀ v ∈ r.vars, v ∈ D) → R Γ F r = some (E, Γ1) →
     RhsT Γ F r E Γ1 ∧ Supported2 Γ1 D
 
+/-- AGORA-1316 (stage 4c): the context a call is typed from: the caller's own,
+    or a weaker one, in which the borrows the callee's change through a borrow
+    ends have ended already (`preThruT`). What the arguments hold by name is
+    the same. -/
+def CallPre (Γ Γ0 : Ctx) (args : List Var) : Prop :=
+  Γ0 = Γ ∨ (Weaker Γ Γ0 ∧ mutNames Γ0 args = mutNames Γ args)
+
 def CallDec.OK (P : Prog) (D : List Var) (C : CallDec) : Prop :=
-  ∀ T F f args E T1, Supported2 T.get D → (∀ a ∈ args, a ∈ D) → C T F f args = some (E, T1) →
-    CallT P T.get F f args E T1.get ∧ Supported2 T1.get D
+  ∀ pre T F f args E T1, Supported2 T.get D → (∀ a ∈ args, a ∈ D) → C pre T F f args = some (E, T1) →
+    ∃ Γ0, CallPre T.get Γ0 args ∧ (pre = false → Γ0 = T.get) ∧ CallT P Γ0 F f args E T1.get ∧ Supported2 T1.get D
+
+/-- A call typed from the caller's own context. -/
+theorem CallDec.OK.plain {P : Prog} {D : List Var} {C : CallDec} (hC : C.OK P D) {T : CtxT Entry} {F : List Var}
+    {f : Nat} {args : List Var} {E : Entry} {T1 : CtxT Entry} (hs : Supported2 T.get D) (ha : ∀ a ∈ args, a ∈ D)
+    (h : C false T F f args = some (E, T1)) : CallT P T.get F f args E T1.get ∧ Supported2 T1.get D := by
+  obtain ⟨Γ0, _, h0, h1, h2⟩ := hC _ T F f args E T1 hs ha h
+  cases h0 rfl; exact ⟨h1, h2⟩
+
+/-- `StmtT.letcall`, from the context the call was typed from. -/
+theorem stmtT_letcallPre {P : Prog} {ξ : Exits} {Γ Γ0 Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat}
+    {args : List Var} {s : Stmt} {E : Entry} (hp : CallPre Γ Γ0 args) (h1 : s.src = true) (h2 : Γ x = none)
+    (h3 : x ∉ F) (h4 : CallT P Γ0 F f args E Γ1) (h5 : StmtT P (ξ.under x) (setE Γ1 x E) F s Δ) (h6 : EndOK Δ x)
+    (hdk : ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true → x ∈ s.movedFirst ∧ x ∉ s.assigns)
+    (hnr : NoRepl Γ args) : StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ) := by
+  rcases hp with rfl | ⟨hw, hm⟩
+  · exact .letcall h1 h2 h3 h4 h5 h6 hdk hnr
+  · exact .sub hw (.letcall h1 ((hw.1 x).1.mp h2) h3 h4 h5 h6 hdk (by unfold NoRepl; rw [hm]; exact hnr)) (Or.inl rfl)
 
 theorem inferRhs2_OK (D : List Var) : RhsDec.OK D (inferRhs2 D) :=
   fun _ _ _ _ _ hs hD h => ⟨inferRhs2_sound hs h, inferRhs2_supported hs hD h⟩
@@ -1779,7 +1804,7 @@ theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {P
       fun hm ht => ?_⟩
     · rcases hc with (hc | hc) | hc
       · exact Or.inl (canDoB2_sound hc)
-      · exact Or.inr (Or.inl ⟨hc.1.1, hc.2⟩)
+      · exact Or.inr (Or.inl ⟨hc.1.1, hc.1.2, hc.2⟩)
       · refine Or.inr (Or.inr ⟨hc.1.1.1, hc.1.1.2, hc.1.2, fun i he => ?_⟩)
         have := hc.2; rw [he] at this; cases this
     · rcases hfree with hf | ⟨hnr, hdr⟩
@@ -2551,7 +2576,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
     else none
   | T, F, .letcall x f args s =>
     if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ dtorHeadB P f x s ∧ noReplB T.get args then
-      match C T F f args with
+      match C true T F f args with
       | some (E, T1) =>
         match checkStmt2Tc chk P RT C D (settleT (x :: args) (T1.set x (some E))) F s with
         | some TΔ => exitScopeTree TΔ x
@@ -2643,7 +2668,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
     match P[f]? with
     | some fn =>
       if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ fn.params = [] ∧ fn.resTy = .int ∧ fn.resOwn = false then
-        match C T F f [] with
+        match C false T F f [] with
         | some (E, T1) =>
           match checkStmt2Tc chk P RT C D (T1.set x (some E)) F s with
           | some TΔ => exitScopeTree TΔ x
@@ -2743,7 +2768,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
               (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
               (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
             if recvApartB zs Ec && noReplB T.get zs then
-              match C T F σ (c :: zs) with
+              match C false T F σ (c :: zs) with
               | some (E, T1) =>
                 match checkStmt2Tc chk P RT C D (settleT (x :: c :: zs) (T1.set x (some (recvRes c Ec E)))) F k with
                 | some TΔ => exitScopeTree TΔ x
@@ -2770,7 +2795,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
                   noReplB (killT .replace false c T).get (c :: zs) && ownFreeB c Ec then
                 match callcEArgB T.get Ec ms q sig zs with
                 | some _ =>
-                  match C (killT .replace false c T) F σ (c :: zs) with
+                  match C false (killT .replace false c T) F σ (c :: zs) with
                   | some (E, T1) =>
                     match checkStmt2Tc chk P RT C D (settleT (x :: zs) (killT .replace false c (T1.set x (some E)))) F k with
                     | some TΔ => exitScopeTree TΔ x
@@ -2914,7 +2939,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
       · rename_i E T1 hcall
         split at h
         · rename_i T0 h0
-          obtain ⟨hct, hs1⟩ := hC T F f args E T1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
+          obtain ⟨Γ0, hpre, _, hct, hs1⟩ := hC true T F f args E T1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
           have hself : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
           have hs2 : Supported2 (T1.set x (some E)).get D := by
             rw [hself]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
@@ -2924,7 +2949,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
           rw [hself] at t1
           obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
           rw [hΔ]
-          exact ⟨.letcall hsrc hx hF hct t1 he (dtorHeadB_sound hdk) (noReplB_sound hnrB),
+          exact ⟨stmtT_letcallPre hpre hsrc hx hF hct t1 he (dtorHeadB_sound hdk) (noReplB_sound hnrB),
             supported2_exitScope s0 x⟩
         · cases h
       · cases h
@@ -3178,7 +3203,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
         · rename_i E T1 hcall
           split at h
           · rename_i T0 h0
-            obtain ⟨hct, hs1⟩ := hC T F f [] E T1 hs (fun a ha => by simp at ha) hcall
+            obtain ⟨hct, hs1⟩ := hC.plain hs (fun a ha => by simp at ha) hcall
             have hs2 := supported2_setE hs1 (hD x (by simp [Stmt.vars])) E
             have hself : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
             obtain ⟨t0, s0⟩ := ih (ξ := ξ.under x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (by rwa [hself])
@@ -3396,7 +3421,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               · rename_i E T1 hcall
                 split at h
                 · rename_i T0 h0
-                  obtain ⟨hct, hs1⟩ := hC T F σ (c :: zs) E T1 hs
+                  obtain ⟨hct, hs1⟩ := hC.plain hs
                     (fun a ha => hD a (by simp [Stmt.vars] at ha ⊢; rcases ha with ha | ha <;> simp [ha])) hcall
                   have hself : (T1.set x (some (recvRes c Ec E))).get = setE T1.get x (recvRes c Ec E) :=
                     set_get_eq_upd
@@ -3445,7 +3470,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                       have hcD : c ∈ D := hD c (by simp [Stmt.vars])
                       have hxD : x ∈ D := hD x (by simp [Stmt.vars])
                       have hk : (killT .replace false c T).get = kill .replace false c T.get := killT_get
-                      obtain ⟨hct, hs1⟩ := hC _ F σ (c :: zs) E T1 (by rw [hk]; exact supported2_kill hs .replace false c)
+                      obtain ⟨hct, hs1⟩ := hC.plain (by rw [hk]; exact supported2_kill hs .replace false c)
                         (fun a ha => hD a (by simp [Stmt.vars] at ha ⊢; rcases ha with ha | ha <;> simp [ha])) hcall
                       rw [hk] at hct
                       have hself : (killT .replace false c (T1.set x (some E))).get =

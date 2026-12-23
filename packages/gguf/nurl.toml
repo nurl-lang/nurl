@@ -1,6 +1,6 @@
 [package]
 name = "gguf"
-version = "0.7.4"
+version = "0.7.5"
 nurl-version = "0.106.0"
 description = "GGUF container toolkit in pure NURL for the ggml tensor format (llama.cpp, whisper.cpp, stable-diffusion.cpp): a parser that validates every count, length and offset against the file size before allocating or reading, memory-mapped and lazy (tensor bytes read in place), split models (gguf-split) joined into one tensor table, a GGUF v3 writer and a streaming writer for files larger than memory, F16/BF16/Q8_0 quantisation encoders, host-side dequantisation of F32, F64, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K-Q6_K, IQ4_NL and IQ4_XS, and a CLI: gguf info, dump, kv, tensors, verify, export, gen, selftest. Requires NURL 0.106.0."
 license = "MIT OR Apache-2.0"

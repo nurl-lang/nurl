@@ -1,0 +1,69 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+N: read 1 made 3 left 0
+N: sink 1 made 3 left 0
+N: bound 1 made 3 left 0
+N: bound_mut 1 made 3 left 0
+N: only_bound 1 made 3 left 0
+N: literal 1 made 4 left 0
+N: field 1 made 6 left 0
+N: loop 2 made 9 left 0
+N: pushed 1 made 3 left 0
+N: closure 1 made 3 left 0
+N: returned 1 made 3 left 0
+H: read 1 made 3 left 0
+H: sink 1 made 3 left 0
+H: bound 1 made 3 left 0
+H: bound_mut 1 made 3 left 0
+H: only_bound 1 made 3 left 0
+H: literal 1 made 4 left 0
+H: field 1 made 6 left 0
+H: loop 2 made 9 left 0
+H: pushed 1 made 3 left 0
+H: closure 1 made 3 left 0
+H: returned 1 made 3 left 0
+?N: read 1 made 3 left 0
+?N: sink 1 made 3 left 0
+?N: bound 1 made 3 left 0
+?N: bound_mut 1 made 3 left 0
+?N: only_bound 1 made 3 left 0
+?N: literal 1 made 4 left 0
+?N: field 1 made 6 left 0
+?N: loop 2 made 9 left 0
+?N: pushed 1 made 3 left 0
+?N: matched 1 made 3 left 0
+?N: returned 1 made 3 left 0
+?H: read 1 made 3 left 0
+?H: sink 1 made 3 left 0
+?H: bound 1 made 3 left 0
+?H: bound_mut 1 made 3 left 0
+?H: only_bound 1 made 3 left 0
+?H: literal 1 made 4 left 0
+?H: field 1 made 6 left 0
+?H: loop 2 made 9 left 0
+?H: pushed 1 made 3 left 0
+?H: matched 1 made 3 left 0
+?H: returned 1 made 3 left 0
+!H N: read 1 made 3 left 0
+!H N: sink 1 made 3 left 0
+!H N: bound 1 made 3 left 0
+!H N: bound_mut 1 made 3 left 0
+!H N: only_bound 1 made 3 left 0
+!H N: literal 1 made 4 left 0
+!H N: field 1 made 6 left 0
+!H N: loop 2 made 9 left 0
+!H N: matched 1 made 3 left 0
+!H N: returned 1 made 3 left 0
+!i N: read 1 made 3 left 0
+!i N: sink 1 made 3 left 0
+!i N: bound 1 made 3 left 0
+!i N: bound_mut 1 made 3 left 0
+!i N: only_bound 1 made 3 left 0
+!i N: literal 1 made 4 left 0
+!i N: field 1 made 6 left 0
+!i N: loop 2 made 9 left 0
+!i N: matched 1 made 3 left 0
+!i N: returned 1 made 3 left 0
+kept by its destructor 4 made 4 left 0

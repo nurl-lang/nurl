@@ -3445,12 +3445,138 @@ theorem recvDeps_root {c : Var} {Ec : Entry} {d : Dep} (hd : d ∈ recvDeps c Ec
     simp only at hn ⊢
     rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
+/-- AGORA-1316 (stage 4c): a text: a view of numbers alone. No value with
+    memory of its own that holds no view lies in what it reaches. -/
+def Ty.isText : Ty → Bool
+  | .slice .int => true
+  | _ => false
+
+/-- A closure is no text. -/
+theorem Ty.isText_of_undtor_fn {t : Ty} {ms : List Nat} {q : Cross} (h : t.undtor = .fn ms q) : t.isText = false := by
+  unfold Ty.isText; split
+  · cases h
+  · rfl
+
+/-- AGORA-1316 (stage 4c): a function's result is a borrow of a value with
+    memory that holds no view (a `Json`, a `Vec` of numbers). A number is none:
+    it may be read out of a text. (An owned one needs no rule: it borrows
+    nothing, and holds nothing, `ownHeld`.) -/
+def Fn.resFree (fn : Fn) : Bool := !fn.resOwn && match fn.resTy with | .int => false | t => !t.holdsView
+
+/-- Does the summary lend the result out of parameter `i`? -/
+def Fn.lendsAt (fn : Fn) (i : Nat) : Bool := (fn.lends ++ fn.rholds).any fun jk => jk.1 == i
+
+theorem Fn.lendsAt_of {fn : Fn} {jk : Nat × Kind} (h : jk ∈ fn.lends ++ fn.rholds) : fn.lendsAt jk.1 = true :=
+  List.any_eq_true.mpr ⟨jk, h, by simp⟩
+
+/-- Is parameter `i` a text (`Ty.isText`)? -/
+def Fn.textAt (fn : Fn) (i : Nat) : Bool := (fn.params[i]?.map (·.2.isText)).getD false
+
+/-- AGORA-1316 (stage 4c): the arguments whose memory a call's result may
+    reach: every one, but for a borrowed result that holds no view
+    (`Fn.resFree`), which is no part of what a text views, unless the summary
+    lends it out of that very one. Which are texts is read off the signature
+    (an argument is of its parameter's type), so no argument is looked up. -/
+def resArgsAux (fn : Fn) : Nat → List (PMode × Ty) → List Var → List Var
+  | _, _, [] => []
+  | _, [], as => as
+  | i, pt :: ps, a :: as => if pt.2.isText && !fn.lendsAt i then resArgsAux fn (i + 1) ps as
+      else a :: resArgsAux fn (i + 1) ps as
+
+def resArgs (fn : Fn) (args : List Var) : List Var :=
+  if fn.resFree then resArgsAux fn 0 fn.params args else args
+
+theorem resArgsAux_congr {fn fn' : Fn} (hl : fn'.lendsAt = fn.lendsAt) :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat), resArgsAux fn' i ps as = resArgsAux fn i ps as
+  | _, [], _ => by simp only [resArgsAux]
+  | [], _ :: _, _ => by simp only [resArgsAux]
+  | _ :: ps, _ :: as, i => by simp only [resArgsAux]; rw [hl, resArgsAux_congr hl ps as (i + 1)]
+
+theorem resArgsAux_map (fn : Fn) (ρ : Var → Var) :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat), resArgsAux fn i ps (as.map ρ) = (resArgsAux fn i ps as).map ρ
+  | _, [], _ => by simp only [resArgsAux, List.map_nil]
+  | [], _ :: _, _ => by simp only [resArgsAux, List.map_cons]
+  | _ :: ps, _ :: as, i => by
+    simp only [resArgsAux, List.map_cons]; rw [resArgsAux_map fn ρ ps as (i + 1)]; split <;> rfl
+
+theorem resArgs_map (fn : Fn) (ρ : Var → Var) (as : List Var) : resArgs fn (as.map ρ) = (resArgs fn as).map ρ := by
+  unfold resArgs; split
+  · exact resArgsAux_map ..
+  · rfl
+
+theorem mem_resArgsAux {fn : Fn} {a : Var} : ∀ {ps : List (PMode × Ty)} {as : List Var} {i : Nat},
+    a ∈ resArgsAux fn i ps as ↔
+      ∃ j, as[j]? = some a ∧ ((ps[j]?.map (·.2.isText)).getD false && !fn.lendsAt (i + j)) = false
+  | _, [], i => by simp [resArgsAux]
+  | [], b :: as, i => by simp [resArgsAux, List.mem_iff_getElem?]
+  | pt :: ps, b :: as, i => by
+    have ih := mem_resArgsAux (fn := fn) (a := a) (ps := ps) (as := as) (i := i + 1)
+    have hsh : ∀ j, i + 1 + j = i + (j + 1) := fun j => by omega
+    unfold resArgsAux
+    split
+    · rename_i hb
+      rw [ih]
+      constructor
+      · rintro ⟨j, h1, h2⟩
+        exact ⟨j + 1, by simpa using h1, by rw [← hsh, List.getElem?_cons_succ]; exact h2⟩
+      · rintro ⟨j, h1, h2⟩
+        cases j with
+        | zero => simp only [List.getElem?_cons_zero, Option.map_some, Option.getD_some, Nat.add_zero, hb] at h2; cases h2
+        | succ j => exact ⟨j, by simpa using h1, by rw [hsh]; rw [List.getElem?_cons_succ] at h2; exact h2⟩
+    · rename_i hb
+      rw [List.mem_cons, ih]
+      constructor
+      · rintro (rfl | ⟨j, h1, h2⟩)
+        · exact ⟨0, rfl, by simpa using hb⟩
+        · exact ⟨j + 1, by simpa using h1, by rw [← hsh, List.getElem?_cons_succ]; exact h2⟩
+      · rintro ⟨j, h1, h2⟩
+        cases j with
+        | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at h1; exact Or.inl h1.symm
+        | succ j => exact Or.inr ⟨j, by simpa using h1, by rw [hsh]; rw [List.getElem?_cons_succ] at h2; exact h2⟩
+
+theorem mem_resArgs_iff {fn : Fn} {args : List Var} {a : Var} : a ∈ resArgs fn args ↔
+    ∃ j, args[j]? = some a ∧ (fn.textAt j && (fn.resFree && !fn.lendsAt j)) = false := by
+  unfold resArgs Fn.textAt
+  split
+  · rename_i h; rw [mem_resArgsAux, h]; simp only [Nat.zero_add, Bool.true_and]
+  · rename_i h
+    rw [Bool.not_eq_true] at h
+    simp only [h, Bool.false_and, Bool.and_false, and_true]
+    exact List.mem_iff_getElem?
+
+theorem resArgs_sub (fn : Fn) (args : List Var) : resArgs fn args ⊆ args := fun _ h => by
+  obtain ⟨j, hj, _⟩ := mem_resArgs_iff.mp h; exact List.mem_of_getElem? hj
+
+/-- What the arguments held that the result may reach: `heldOfArgs`, of the
+    memory of `resArgs` (`heldOfRes_eq`). Where the rule leaves no argument out
+    it is `heldOfArgs` itself, which the checker has evaluated for the call's
+    `inout` arguments. -/
+def heldOfRes (Γ : Ctx) (fn : Fn) (args : List Var) : List Dep :=
+  if fn.resFree then compAll (argMem Γ (resArgsAux fn 0 fn.params args)) ++ argNames Γ args else heldOfArgs Γ args
+
+theorem heldOfRes_eq (Γ : Ctx) (fn : Fn) (args : List Var) :
+    heldOfRes Γ fn args = compAll (argMem Γ (resArgs fn args)) ++ argNames Γ args := by
+  unfold heldOfRes resArgs heldOfArgs
+  cases fn.resFree <;> rfl
+
+theorem heldOfRes_sub {Γ : Ctx} {fn : Fn} {args : List Var} : heldOfRes Γ fn args ⊆ heldOfArgs Γ args := by
+  intro d hd
+  rw [heldOfRes_eq] at hd; unfold heldOfArgs
+  rcases List.mem_append.mp hd with hd | hd
+  · refine List.mem_append_left _ (compAll_mono (fun e he => ?_) hd)
+    obtain ⟨a, ha, he⟩ := List.mem_flatMap.mp he
+    exact List.mem_flatMap.mpr ⟨a, resArgs_sub _ _ ha, he⟩
+  · exact List.mem_append_right _ hd
+
+theorem heldOfRes_nil {Γ : Ctx} {fn : Fn} {args : List Var} (h : heldOfArgs Γ args = []) :
+    heldOfRes Γ fn args = [] := List.eq_nil_of_subset_nil (h ▸ heldOfRes_sub)
+
 /-- The call's result: it borrows what the summary says it borrows, and
-    may hold whatever the arguments held. -/
+    may hold whatever the arguments held that it may reach (`heldOfRes`). -/
 def callRes (Γ : Ctx) (fn : Fn) (args : List Var) : Entry :=
   ⟨fn.resTy, resMode fn, true,
-   fn.lends.flatMap (argDeps Γ args) ++ heldOfArgs Γ args,
-   ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args), false, false, false, false⟩
+   fn.lends.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args,
+   ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args), false, false, false, false⟩
 
 @[simp] theorem callRes_dtor (Γ : Ctx) (fn : Fn) (args : List Var) : (callRes Γ fn args).dtor = false := rfl
 @[simp] theorem recvRes_dtor (c : Var) (Ec E : Entry) : (recvRes c Ec E).dtor = E.dtor := rfl
@@ -3925,7 +4051,8 @@ def ThruLive (Er : Entry) : Prop := Er.live = true ∨ Er.mode = .region
     one. (AGORA-1037: exactly `.dropIn`: a region is reached in the four
     memory ways, so never inside one element by index, `.dropInAt`.) -/
 def ThruCanDo (Er : Entry) (e : Eff) : Prop :=
-  canDo Er.mode e ∨ (Er.mode = .region ∧ e = .dropIn) ∨
+  -- (AGORA-1316, stage 4c: a sealed region, `regionS`, is changed by nothing)
+  canDo Er.mode e ∨ (Er.mode = .region ∧ Er.ty = .int ∧ e = .dropIn) ∨
     -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md) the region of a lent parameter
     -- the callee changes through (`Fn.thru`): of the parameter's own type,
     -- which is owning, where an ordinary region is `regionE`, of `.int`;
@@ -3940,6 +4067,15 @@ theorem ThruLive.live {Er : Entry} (h : ThruLive Er) (hnr : Er.mode ≠ .region)
 theorem ThruCanDo.toCanDo {Er : Entry} {e : Eff} (h : ThruCanDo Er e) (hnr : Er.mode ≠ .region) :
     canDo Er.mode e :=
   h.resolve_right fun h' => h'.elim (fun ⟨hr, _⟩ => hnr hr) (fun ⟨hr, _⟩ => hnr hr)
+
+/-- AGORA-1316 (stage 4c): a region of no owning type that a change reaches
+    is an ordinary one, of `.int` (`regionE`): a sealed one is reached by none. -/
+theorem ThruCanDo.ordinary {Er : Entry} {e : Eff} (h : ThruCanDo Er e) (hr : Er.mode = .region)
+    (ho : Er.ty.owning = false) : Er.ty = .int := by
+  rcases h with h | ⟨_, hi, _⟩ | ⟨_, h', _⟩
+  · have := h.ownSlot; rw [hr] at this; cases this
+  · exact hi
+  · rw [ho] at h'; cases h'
 
 theorem ThruCanDo.of_canDo {Er : Entry} {e : Eff} (h : canDo Er.mode e) : ThruCanDo Er e := Or.inl h
 
@@ -4468,7 +4604,7 @@ def thruOK (fn : Fn) : Prop :=
     `thru` parameter passed on, which the lift places at its caller's root. -/
 def ThruRootDo (Ea : Entry) : Prop :=
   (canDo Ea.mode .drop ∧ Ea.held = [] ∧ Ea.ty.holdsView = false ∧ Ea.ty ≠ .int) ∨
-    (Ea.mode = .region ∧ Ea.ty ≠ .int)
+    (Ea.mode = .region ∧ Ea.ty.owning = true)
 
 /-- AGORA-1316 (stage 4b): a `.drop` ends every way of reaching a root but
     its handle, by name, or through a share. -/
@@ -4555,6 +4691,48 @@ theorem ThruArgsOK.rootb {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (
     rw [← he]; unfold argE; rw [hp]; exact hrb
   · exact Or.inr hpa
 
+/-- AGORA-937: a parameter with a region: one of a type that holds views, lent
+    (item 2) or owning its slot (`sink`, `inout`). What those views point into is its
+    caller's memory, which the callee sees as the region `π p`
+    (`fn.nvars + p`, past every body variable). -/
+def regioned (pt : PMode × Ty) : Bool :=
+  pt.2.holdsView
+
+/-- AGORA-937 (3d): what the arguments to parameters with no region hold
+    in memory: the memory a call freezes (the callee does not track it;
+    a region's comes back through the substitution). -/
+def argMemF (Γ : Ctx) (ps : List (PMode × Ty)) (args : List Var) : List Dep :=
+  (List.range args.length).flatMap fun i =>
+    if (ps[i]?.map regioned).getD false then []
+    else if (argE Γ (args.getD i 0)).ty = .int then [] else coarseMem (argE Γ (args.getD i 0)).held
+
+theorem mem_argMemF {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var} {d : Dep} :
+    d ∈ argMemF Γ ps args ↔ ∃ i < args.length, (ps[i]?.map regioned).getD false = false ∧
+      (argE Γ (args.getD i 0)).ty ≠ .int ∧ d ∈ coarseMem (argE Γ (args.getD i 0)).held := by
+  unfold argMemF; simp only [List.mem_flatMap, List.mem_range]
+  constructor
+  · rintro ⟨i, hi, hd⟩
+    split at hd
+    · cases hd
+    · rename_i hr; split at hd
+      · cases hd
+      · rename_i hn; exact ⟨i, hi, by simpa using hr, hn, hd⟩
+  · rintro ⟨i, hi, hr, hn, hd⟩
+    exact ⟨i, hi, by rw [ite_eq_right (by simp [hr]), ite_eq_right hn]; exact hd⟩
+
+/-- A call whose arguments hold no views freezes nothing. -/
+theorem argMemF_nil {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var} (h : callR Γ args = []) :
+    argMemF Γ ps args = [] := List.eq_nil_iff_forall_not_mem.mpr fun d hd => by
+  obtain ⟨i, hi, _, hn, hd⟩ := mem_argMemF.mp hd
+  obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+  have : d0.root ∈ callR Γ args := mem_callR.mpr ⟨_, by simp [List.getD, hi], hn, List.mem_map_of_mem hd0⟩
+  rw [h] at this; cases this
+
+theorem argMemF_sub {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var} : argMemF Γ ps args ⊆ argMem Γ args := by
+  intro d hd
+  obtain ⟨i, hi, _, hn, hd⟩ := mem_argMemF.mp hd
+  exact mem_argMem.mpr ⟨_, by simp [List.getD, hi], hn, hd⟩
+
 /-- AGORA-1316 (stage 3b): what a call asks of a callee with `thru`
     parameters: its `thru` list well formed (`thruOK`), its body making no
     call into through-changing code (where the call changes roots through
@@ -4563,13 +4741,15 @@ theorem ThruArgsOK.rootb {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (
     (`keeps`: stage 3 sets up no kept view beside a `thru` region), changing
     something through a borrow or calling what does (`Stmt.Thru`: a `thru`
     callee is through-changing, `ThruFn`, so the lift of a call into it adds
-    no memory to a borrowed argument, stage 4a), passed no views, and each
+    no memory to a borrowed argument, stage 4a), handed views only at the
+    parameters of types that hold them, whose regions are sealed in the callee
+    (`regionS`, stage 4c: a text; nothing is frozen, `argMemF`), and each
     argument at a `thru` parameter fit (`ThruArgsOK`). -/
 def ThruCallOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   (fn.thruOn ≠ [] → thruOK fn ∧
     (∀ g ∈ fn.body.calls, ThruFn P g → ∃ fg, P[g]? = some fg ∧ fg.thruOn ≠ [] ∧
       (fn.thruPart ≠ [] → fg.thruPart = fg.thruOn)) ∧ fn.keeps = [] ∧ fn.thruPart ⊆ fn.thruOn ∧
-    fn.body.Thru P ∧ callR Γ args = []) ∧
+    fn.body.Thru P ∧ argMemF Γ fn.params args = []) ∧
     ThruArgsOK Γ F fn args
 
 /-- A callee with no `thru` parameter asks nothing more. -/
@@ -4612,7 +4792,10 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
     -- (AGORA-937, route U: or it passes views of real memory, changed only
     -- inside its elements, `CallThruOK`)
     (ThruFn P f → (∀ r ∈ callR Γ args, ∃ E, Γ r = some E ∧ E.mode = .region) ∨
-      CallThruOK P Γ F fn args) ∧
+      CallThruOK P Γ F fn args ∨
+      -- (AGORA-1316, stage 4c: or it changes nothing through what they view,
+      -- whose regions are sealed in it, `ThruCallOK`)
+      fn.thruOn ≠ []) ∧
     -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a callee with `thru`
     -- parameters, and the owners handed to them
     ThruCallOK P Γ F fn args
@@ -4881,13 +5064,6 @@ def PMode.isInp : PMode → Bool
   | .inp => true
   | _ => false
 
-/-- AGORA-937: a parameter with a region: one of a type that holds views, lent
-    (item 2) or owning its slot (`sink`, `inout`). What those views point into is its
-    caller's memory, which the callee sees as the region `π p`
-    (`fn.nvars + p`, past every body variable). -/
-def regioned (pt : PMode × Ty) : Bool :=
-  pt.2.holdsView
-
 /-- AGORA-937 (turn-on 3): `r` is a region's index: `π p = fn.nvars + p` of
     a regioned parameter `p` (the call's `isPi`, `callS_isPi`). -/
 def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
@@ -4902,6 +5078,19 @@ def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
     caller's view of the result, `callRes`, does not record). -/
 def isOutRegion (fn : Fn) (r : Nat) : Bool :=
   isRegionIdx fn r && !fn.thruOn.contains (r - fn.nvars)
+
+/-- AGORA-1316 (stage 4c): a region a view may leave the call through in the
+    result: a text's only for a result that may reach one (`resArgs`). -/
+def isResRegion (fn : Fn) (r : Nat) : Bool :=
+  isOutRegion fn r && !(fn.textAt (r - fn.nvars) &&
+    (fn.resFree && !fn.lendsAt (r - fn.nvars)))
+
+theorem isResRegion.out {fn : Fn} {r : Nat} (h : isResRegion fn r = true) : isOutRegion fn r = true := by
+  unfold isResRegion at h; simp only [Bool.and_eq_true] at h; exact h.1
+
+/-- ... every region there is, where the result may reach a text's. -/
+theorem isResRegion_eq {fn : Fn} (hf : fn.resFree = false) (r : Nat) : isResRegion fn r = isOutRegion fn r := by
+  simp [isResRegion, hf]
 
 theorem isOutRegion.of_nil {fn : Fn} {r : Nat} {Q : Prop} (h : fn.thruOn = []) :
     isRegionIdx fn r = true ∨ Q → isOutRegion fn r = true ∨ Q := by
@@ -4933,9 +5122,19 @@ theorem isRegionIdx_iff_nil {fn : Fn} {r : Nat} (ht : fn.thruOn = []) :
 theorem isRegionIdx_ge {fn : Fn} {r : Nat} (h : isRegionIdx fn r = true) : fn.nvars ≤ r :=
   (isRegionIdx_iff.mp h).1
 
+theorem isRegionIdx_lt {fn : Fn} {r : Nat} (h : isRegionIdx fn r = true) : r - fn.nvars < fn.params.length :=
+  (isRegionIdx_iff.mp h).2.1
+
 /-- ... its entry: a root of the callee's typing only, holding nothing, never
     live and never named by the body. -/
 def regionE : Entry := ⟨.int, .region, false, [], [], false, false, false, false⟩
+
+/-- AGORA-1316 (stage 4c): ... sealed: an ordinary region in a function with
+    `thru` parameters. Of a type that is no `.int` (an ordinary region's) and
+    not owning (a `thru` one's), so no change goes through it (`ThruCanDo`):
+    the call may hand the parameter views of memory it does not let the
+    callee change. -/
+def regionS : Entry := ⟨.slice .int, .region, false, [], [], false, false, false, false⟩
 
 /-- ... and its parameter holds it, by its handle (AGORA-937 3d: `.self`,
     so that the lift, composing kinds, gives back each dependency of the
@@ -4976,8 +5175,8 @@ def sigCtx (fn : Fn) : Ctx := fun v =>
 
 /-- AGORA-1316: the callee's view of its parameters, with each `thru`
     parameter a live borrow of its region by its handle, and that region an
-    entry of the parameter's own type (an ordinary region is `regionE`, of
-    `.int`). Without `thru` parameters, `sigCtx`. -/
+    entry of the parameter's own type. An ordinary region is sealed there
+    (`regionS`). Without `thru` parameters, `sigCtx`. -/
 def sigCtxT (fn : Fn) : Ctx :=
   if fn.thruOn = [] then sigCtx fn else fun v =>
   if h : v < fn.params.length then
@@ -4987,7 +5186,7 @@ def sigCtxT (fn : Fn) : Ctx :=
   else if h' : fn.nvars ≤ v ∧ v - fn.nvars < fn.params.length then
     (if fn.thruOn.contains (v - fn.nvars) then
       some ⟨(fn.params[v - fn.nvars]'h'.2).2, .region, false, [], [], false, false, false, false⟩
-    else sigCtx fn v)
+    else if isRegionIdx fn v then some regionS else none)
   else sigCtx fn v
 
 theorem sigCtxT_nil {fn : Fn} (h : fn.thruOn = []) : sigCtxT fn = sigCtx fn := by

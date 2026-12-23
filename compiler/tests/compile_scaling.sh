@@ -7,15 +7,19 @@
 #
 #  Generated programs, each at n and 4n: n functions, n instances of a
 #  generic, n element types of a Vec, n structs lent out of, n impls of one
-#  trait, n destructors, n traits called through an object.
+#  trait, n destructors, n traits called through an object, a match over an
+#  enum of n variants, structs nested n deep, and the same through a Vec, all
+#  declared first, with a function for each level.
 #
-#  Two counts, taken by a preloaded malloc and strcmp, so the gate depends
-#  on no clock and no machine: the bytes the compile asks malloc for, and
-#  the strings it compares. A list walked by copying what is left of it, or
-#  rebuilt at every item, shows in the first (AGORA-1444); a symbol table
-#  whose keys share a hash in the second (AGORA-1433). At 4n a linear
-#  compile does at most 4x the work; a copy of the list per item tends to
-#  16x.
+#  Three counts, taken by a preloaded malloc, strcmp and strlen, so the gate
+#  depends on no clock and no machine: the bytes the compile asks malloc for,
+#  the strings it compares, and the bytes it reads to measure a string. A list
+#  walked by copying what is left of it, or rebuilt at every item, shows in the
+#  first (AGORA-1444), and so does a type walked to its bottom at each of its
+#  levels (AGORA-1432); a symbol table whose keys share a hash in the second
+#  (AGORA-1433); a list measured at every item in the third (AGORA-1409). At 4n
+#  a linear compile does at most 4x the work; a copy of the list per item tends
+#  to 16x.
 #
 #  Linux with a C compiler; elsewhere, and where the counts do not reach
 #  the compiler (a sanitizer's own malloc), it says so and passes.
@@ -47,7 +51,7 @@ cat > "$WORK/count.c" <<'EOF'
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
-static unsigned long long bytes, cmps;
+static unsigned long long bytes, cmps, measured;
 static void *(*real_malloc)(size_t);
 static void *(*real_realloc)(void *, size_t);
 static void find(void) {
@@ -61,10 +65,16 @@ int strcmp(const char *a, const char *b) {
     while (*a && *a == *b) { a++; b++; }
     return (unsigned char)*a - (unsigned char)*b;
 }
+size_t strlen(const char *s) {
+    const char *e = s;
+    while (*e) e++;
+    measured += (size_t)(e - s) + 1;
+    return (size_t)(e - s);
+}
 __attribute__((destructor)) static void done(void) {
     const char *f = getenv("COUNT_TO");
     FILE *o = f ? fopen(f, "w") : NULL;
-    if (o) { fprintf(o, "%llu %llu\n", bytes, cmps); fclose(o); }
+    if (o) { fprintf(o, "%llu %llu %llu\n", bytes, cmps, measured); fclose(o); }
 }
 EOF
 "$CC" -O1 -fno-builtin -shared -fPIC -o "$WORK/count.so" "$WORK/count.c" -ldl || { echo "compile_scaling: the counting library does not build" >&2; exit 1; }
@@ -80,8 +90,13 @@ gen() {
         functions) echo '@ f0 i x → i { ^ x }' ;;
         generics) echo '@ id [T] T x → T { ^ x }' ;;
         vecs) echo '$ `stdlib/core/vec.nu`' ;;
+        levels) echo '$ `stdlib/core/vec.nu`'; echo ': S0 { String a }' ;;
         impls) echo '% Tr [T] { @ m T self i x → i }' ;;
         drops) echo '% Drop [T] { @ drop sink T x → v }' ;;
+        nested) echo ': S0 { String a }' ;;
+        arms)
+            printf ': | E {'; for ((k = 1; k <= n; k++)); do printf ' V%d i' "$k"; done; echo ' }'
+            printf '@ ev E e → i { ?? e {'; for ((k = 1; k <= n; k++)); do printf ' V%d x → { ^ + x %d }' "$k" "$k"; done; echo ' } }' ;;
     esac
     for ((k = 1; k <= n; k++)); do
         case "$kind" in
@@ -91,13 +106,20 @@ gen() {
             lends) echo ": S$k { String a i b } @ g$k S$k x → s { ^ ( string_data . x a ) } @ f$k S$k x → i { : s q ( g$k x ) ^ ( nurl_str_len q ) }" ;;
             impls) echo ": S$k { String a i b } % Tr S$k { @ m S$k d i x → i { ^ + . d b x } }" ;;
             drops) echo ": S$k { i a } % Drop S$k { @ drop sink S$k x → v { } }" ;;
+            nested) echo ": S$k { S$((k - 1)) a i b }" ;;
+            levels) echo ": S$k { ( Vec S$((k - 1)) ) a i b }" ;;
             objects) echo "% Tr$k [T] { @ m$k T self i x → i } : D$k { String a i b } % Tr$k D$k { @ m$k D$k d i x → i { ^ + . d b x } } @ f$k %Tr$k o → i { ^ ( m$k o 1 ) }" ;;
         esac
     done
+    # (the functions after the types: a declaration between them makes the
+    # compiler forget what it answered about types, AGORA-1539)
+    [ "$kind" != levels ] || for ((k = 1; k <= n; k++)); do echo "@ f$k S$k v → i { ^ . v b }"; done
+    [ "$kind" != nested ] || echo "@ use S$n v → i { ^ . v b } @ mk → S0 { ^ @ S0 { ( string_from \`a\` ) } }"
     echo '@ main → i { ^ 0 }'
 }
 
-# counts KIND N: "<bytes> <strings compared>", nothing when it does not compile.
+# counts KIND N: "<bytes> <strings compared> <bytes measured>", nothing when it
+# does not compile.
 counts() {
     gen "$1" "$2" > "$WORK/$1_$2.nu"
     rm -f "$WORK/count"
@@ -109,21 +131,21 @@ counts() {
 
 N=250
 LIMIT=440   # ratio × 100
-for kind in functions generics vecs lends impls drops objects; do
-    read -r b1 c1 <<< "$(counts "$kind" "$N")"
-    read -r b4 c4 <<< "$(counts "$kind" $((4 * N)))"
-    if ! [[ "${b1:-} ${c1:-} ${b4:-} ${c4:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]; then
+for kind in functions generics vecs lends impls drops objects arms nested levels; do
+    read -r b1 c1 m1 <<< "$(counts "$kind" "$N")"
+    read -r b4 c4 m4 <<< "$(counts "$kind" $((4 * N)))"
+    if ! [[ "${b1:-} ${c1:-} ${m1:-} ${b4:-} ${c4:-} ${m4:-}" =~ ^[0-9]+(\ [0-9]+){5}$ ]]; then
         bad "$kind: n=$N and 4n" "no count"
         continue
     fi
     # (a compile asks for megabytes; less is a malloc this one does not reach.
     # What failed before is still a failure.)
-    if [ "$b1" -lt 100000 ] || [ "$c1" -lt 1000 ]; then
+    if [ "$b1" -lt 100000 ] || [ "$c1" -lt 1000 ] || [ "$m1" -lt 1000 ]; then
         echo "compile_scaling: the counting malloc does not reach $NURLC"
         [ "$fails" -eq 0 ] || break
         echo "compile_scaling: skipped"; exit 0
     fi
-    for what in "bytes allocated:$b1:$b4" "strings compared:$c1:$c4"; do
+    for what in "bytes allocated:$b1:$b4" "strings compared:$c1:$c4" "bytes measured:$m1:$m4"; do
         IFS=: read -r name a b <<< "$what"
         r=$(( b * 100 / a ))
         x="×$((r / 100)).$(printf '%02d' $((r % 100)))"

@@ -201,6 +201,7 @@ temporary of the value block it was bound in, -1 for none. `<flags>`
 | 2048 | a handle capture of a closure returned where it is made (`^ \ …`), owned by the env: moved in from its binding, or a copy where the binding borrows (`core_capture_envown`). The engine does not read it |
 | 4096 | a `:` binding of a call's result that codegen linked to no owner, because the callee is not compiled yet (defined below, a generic instance) |
 | 8192 | a capture of a value its binding owns that cannot be copied, by a closure that stays in the frame: the env carries the binding's drop flag, so the body takes the value over only where it moves it out, the frame releases it otherwise, and releasing the closure releases nothing of it |
+| 16384 | a call's temporary codegen gives an owner to the end of the scope, so no `drop` ends it: its type has a destructor of its own, or the field read out of it has no copy and may view another field. A field with no copy read out of it is a lend of it |
 
 ### The `ty` line
 

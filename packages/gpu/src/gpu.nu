@@ -508,6 +508,26 @@ unsafe @ gpu_graph_launch Gpu g GpuGraph x → i {
     ^ ( cuda_graph_launch . x exec )
 }
 
+// The same without waiting: the graph runs behind those started before it
+// while the host goes on. Every other operation on the device waits for it
+// first — an upload, a download, a launch, a capture, gpu_sync — but a
+// transfer that runs beside the kernels (gpu_xfer_after); gpu_graph_wait
+// waits and nothing else. 0 = started.
+unsafe @ gpu_graph_start Gpu g GpuGraph x → i {
+    ? | != __gpu_backend 0 == . x exec 0 { ^ 1 } {}
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ 1 }
+    ^ ( cuda_graph_start . x exec )
+}
+
+// Every graph started on `g` is over: T, or F when one failed.
+@ gpu_graph_wait Gpu g → b {
+    ? != __gpu_backend 0 { ^ T } {}
+    ^ ( __gpu_settle . g ctx )
+}
+
+// (`ctx` is the Gpu's own.)
+unsafe @ __gpu_settle i ctx → b { ^ & ( cuda_ctx_bind ctx ) == ( cuda_settle ) 0 }
+
 // Let go of `x` now rather than at the end of its owner's scope.
 @ gpu_graph_free sink GpuGraph x → v {}
 
@@ -976,10 +996,68 @@ unsafe @ gpu_pinned_none → GpuPinned { ^ @ GpuPinned { 0 0 ( __gpu_nores ) } }
 
 @ gpu_pinned_bytes GpuPinned h → i { ^ . h bytes }
 
+// The i64 at byte `off` of it (8-aligned, inside it: a panic otherwise) —
+// what a transfer from the device brought, once gpu_xfer_wait has it — and
+// one written there for a transfer to the device to take.
+@ gpu_pinned_i64 GpuPinned h i off → i {
+    ? | | < off 0 != % off 8 0 > off - . h bytes 8 { ( nurl_panic `gpu_pinned_i64: outside the memory` ) } {}
+    ^ ( __gpu_pinned_word h off )
+}
+
+// (`off` is checked by the caller above.)
+unsafe @ __gpu_pinned_word GpuPinned h i off → i { ^ . # *i + . h base off 0 }
+
+@ gpu_pinned_put_i64 GpuPinned h i off i x → v {
+    ? | | < off 0 != % off 8 0 > off - . h bytes 8 { ( nurl_panic `gpu_pinned_put_i64: outside the memory` ) } {}
+    ( __gpu_pinned_word_put h off x )
+}
+
+unsafe @ __gpu_pinned_word_put GpuPinned h i off i x → v { = . # *i + . h base off 0 x }
+
 // The same memory, held once more.
 unsafe @ gpu_pinned_share GpuPinned h → GpuPinned {
     ^ @ GpuPinned { . h base . h bytes ?? . h own { T r → @ ?GpuRes { T ( GpuRes_share r ) } F → @ ?GpuRes { F } } }
 }
+
+// Where kernels of `g` find the memory: they read and write it over the
+// bus, at the rate of a copy when they go through it in order. 0: they
+// cannot. (An address; gpukit's gk_pinned_buf hands out the buffer.)
+unsafe @ gpu_pinned_addr Gpu g GpuPinned h → i {
+    ? == . h base 0 { ^ 0 } {}
+    ? == __gpu_backend 3 { ^ 0 } {}
+    ? != __gpu_backend 0 { ^ . h base } {}
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ 0 }
+    ^ ( cuda_host_dptr # *u . h base )
+}
+
+// ── marks ───────────────────────────────────────────────────────────
+//
+// A point behind the work submitted to a device so far — graphs that were
+// only started included. The host can wait for it while the device goes on
+// with what was submitted after it, and a transfer can begin there.
+raw : GpuMark { i ev i ctx b ok ? GpuRes own }
+
+unsafe @ gpu_mark Gpu g → GpuMark {
+    ? != __gpu_backend 0 { ^ @ GpuMark { 0 0 T ( __gpu_nores ) } } {}
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ @ GpuMark { 0 . g ctx F ( __gpu_nores ) } }
+    : i ev ( cuda_event_create )
+    : b ok & != ev 0 == ( cuda_event_mark ev ) 0
+    ^ @ GpuMark { ev . g ctx ok ( __gpu_res g GPU_RES_EVENT ev ) }
+}
+
+// The same mark, held once more.
+unsafe @ gpu_mark_share GpuMark m → GpuMark {
+    ^ @ GpuMark { . m ev . m ctx . m ok ?? . m own { T r → @ ?GpuRes { T ( GpuRes_share r ) } F → @ ?GpuRes { F } } }
+}
+
+// Everything before the mark is over: T (F: it could not be told).
+@ gpu_mark_wait GpuMark m → b {
+    ? | ! . m ok == . m ev 0 { ^ . m ok } {}
+    ^ ( __gpu_mark_sync . m ctx . m ev )
+}
+
+// (both are the mark's own.)
+unsafe @ __gpu_mark_sync i ctx i ev → b { ^ & ( cuda_ctx_bind ctx ) == ( cuda_event_sync ev ) 0 }
 
 // One copy of a transfer: all of `dev` against the bytes of `host` from
 // `off` on.
@@ -1180,6 +1258,19 @@ unsafe @ __gpu_read_lane GpuPinned h ( Vec GpuPinRead ) rs i first i step ( Lock
 // lives on another device than `g`, or when an upload and a download touch
 // the same bytes on either side: nothing orders the two directions.
 unsafe @ gpu_xfer Gpu g sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
+    ^ ( __gpu_xfer_start g 0 ups dns )
+}
+
+// The same behind the mark `m` alone, not behind what was submitted since:
+// the copies run beside kernels already under way. Those must neither read
+// nor write what is copied — nothing orders them.
+unsafe @ gpu_xfer_after Gpu g GpuMark m sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
+    ? & . m ok | != __gpu_backend 0 & != . m ev 0 == . m ctx . g ctx {} { ^ @ GpuXfer { ( arc_new [GpuXferImpl] @ GpuXferImpl { 0 0 . g ctx F ups dns } ) } }
+    ^ ( __gpu_xfer_start g . m ev ups dns )
+}
+
+// (after: the event they begin behind; 0: the launch streams' work so far)
+unsafe @ __gpu_xfer_start Gpu g i after sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
     : ~ b ok & ( __gpu_xfer_fits g ups ) ( __gpu_xfer_fits g dns )
     ? ok { = ok & ( __gpu_xfer_apart ups dns F ) ( __gpu_xfer_apart ups dns T ) } {}
     : ~ i eu 0
@@ -1189,11 +1280,11 @@ unsafe @ gpu_xfer Gpu g sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns 
             = ok ( cuda_ctx_bind . g ctx )
             ? & ok > ( vec_len [GpuPinCopy] ups ) 0 {
                 = eu ( cuda_event_create )
-                = ok & != eu 0 == ( __gpu_xfer_go ups 1 eu ) 0
+                = ok & != eu 0 == ( __gpu_xfer_go ups 1 eu after ) 0
             } {}
             ? & ok > ( vec_len [GpuPinCopy] dns ) 0 {
                 = ed ( cuda_event_create )
-                = ok & != ed 0 == ( __gpu_xfer_go dns 2 ed ) 0
+                = ok & != ed 0 == ( __gpu_xfer_go dns 2 ed after ) 0
             } {}
             // (one that failed part way: what did start has ended before
             // the memory can go)
@@ -1222,15 +1313,17 @@ raw @ __gpu_xfer_host ( Vec GpuPinCopy ) cs b up → v {
 }
 
 // The copies of one direction (which: cuda_ctx_stream's) issued on its
-// stream behind the launch streams' work so far, `ev` recorded after them.
-raw @ __gpu_xfer_go ( Vec GpuPinCopy ) cs i which i ev → i {
+// stream — behind the event `after`, or (0) the launch streams' work so
+// far — `ev` recorded after them.
+raw @ __gpu_xfer_go ( Vec GpuPinCopy ) cs i which i ev i after → i {
+    : b free != after 0
     : i st ( cuda_ctx_stream which )
     ? == st 0 { ^ -1 } {}
     : i gs ( cuda_ctx_stream 0 )
-    : ~ i rc ( cuda_event_record_on ev 0 )
-    ? == rc 0 { = rc ( cuda_stream_wait st ev ) } {}
-    ? & == rc 0 != gs 0 { = rc ( cuda_event_record_on ev gs ) } {}
-    ? & == rc 0 != gs 0 { = rc ( cuda_stream_wait st ev ) } {}
+    : ~ i rc ? free ( cuda_stream_wait st after ) ( cuda_event_record_on ev 0 )
+    ? & ! free == rc 0 { = rc ( cuda_stream_wait st ev ) } {}
+    ? & & ! free == rc 0 != gs 0 { = rc ( cuda_event_record_on ev gs ) } {}
+    ? & & ! free == rc 0 != gs 0 { = rc ( cuda_stream_wait st ev ) } {}
     : ~ i k 0
     ~ & == rc 0 < k ( vec_len [GpuPinCopy] cs ) {
         ?? ( vec_get [GpuPinCopy] cs k ) {

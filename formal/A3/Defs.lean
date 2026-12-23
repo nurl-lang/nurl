@@ -438,7 +438,7 @@ theorem dup_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : Va
     refine ⟨Ex, by simpa using hx, hl, by simp [hps, paramOK, ht], fun h => (by simp [hps, PMode.moves] at h),
       fun h => (by simp [hps] at h)⟩
   · intro d hd; rw [hmut] at hd; cases hd
-  · simp [callRes, hle, hrh, hheld, hrt, ownHeld]
+  · simp [callRes, hle, hrh, heldOfRes_nil hheld, hrt, ownHeld]
   · funext v
     simp [callPost, hmut, killNames, hps, callPostAux, hton]
   · refine ⟨fun _ => ?_, ThruCallOK.nil hton⟩
@@ -803,7 +803,7 @@ theorem apply_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t R : Ty} {x 
   · intro i hi b' _ Ea hEa
     simp only [hps, List.length_singleton, Nat.lt_one_iff] at hi; subst hi
     simp at hEa; rw [hx] at hEa; cases hEa; exact lockE_dbind t
-  · simp [callRes, outE, hle, hrh, hheld, hrt, ownHeld]
+  · simp [callRes, outE, hle, hrh, heldOfRes_nil hheld, hrt, ownHeld]
   · rw [callPost, hmut, hps]
     simp only [killNames, List.foldr_nil, callPostAux, hargE, htv, Bool.false_eq_true, ↓reduceIte, lockE_held]
     rw [hux.kill]
@@ -1196,7 +1196,7 @@ theorem lock_call {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {t : Ty} {x : V
     refine ⟨Ex, by simpa using hx, hl, by simp [hps, paramOK, ht], fun h => (by simp [hps, PMode.moves] at h),
       fun h => (by simp [hps] at h)⟩
   · intro d hd; rw [hmut] at hd; cases hd
-  · simp [callRes, outE, hle, hrh, hheld, ownHeld]
+  · simp [callRes, outE, hle, hrh, heldOfRes_nil hheld, ownHeld]
   · funext v
     simp [callPost, hmut, killNames, hps, callPostAux, hton]
   · refine ⟨fun _ => ?_, ThruCallOK.nil hton⟩
@@ -1473,7 +1473,7 @@ theorem spawn_not_any {P : Prog} {spawn : Nat → Bool} (hS : SpawnOK P spawn) {
 theorem _root_.A2.Implements.env_recv {P : Prog} {f : Nat} {te : Ty} {cs : List (Var × PMode × Ty)}
     {σ : Nat} (h : Implements P f te cs σ) : ∃ fn sig, P[f]? = some fn ∧ P[σ]? = some sig ∧
       fn.params.head? = some (sig.recvMode, te) ∧
-      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) := by
+      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp ∧ sig.thruOn = []) := by
   obtain ⟨fn, sig, hf, hσ, hps, _, _, _, _, _, _, hnt, _⟩ := h
   exact ⟨fn, sig, hf, hσ, by rw [hps]; rfl, hnt⟩
 
@@ -1921,7 +1921,7 @@ theorem _root_.A2.CodeOK.env_recv {P : Prog} {fs : List Nat} {te : Ty} {ms : Lis
       (ThruFn P f → te.holdsView = false ∧ pm = .inp) := by
   have hj : j < ms.length := h.1 ▸ (List.getElem?_eq_some_iff.mp hf).1
   obtain ⟨fn, sig, hfn, _, hhd, hnt⟩ := (h.2 j f ms[j] hf (List.getElem?_eq_getElem hj)).env_recv
-  exact ⟨fn, sig.recvMode, hfn, hhd, fun ht => (hnt ht).2⟩
+  exact ⟨fn, sig.recvMode, hfn, hhd, fun ht => ⟨(hnt ht).2.1, (hnt ht).2.2.1⟩⟩
 
 /-- An impl's code fixes the type of the box it is packed with: its first
     method takes it, as its receiver. -/
@@ -2793,7 +2793,7 @@ theorem accMain_typed : ∃ Δ, StmtT accP ξ (fun _ => none) [] accMain Δ := b
         accCloE, accTy, Ty.holdsView, Ty.elem, Entry.vdeps, Mode.ownSlot]
     rw [h, hp4.kill]
   have hcr : callRes accMainCtx accSig [3] = intE := by
-    simp [callRes, accSig, heldOfArgs, argMem, coarseMem, compAll, argNames, nameDeps, memDeps, argE, accMainCtx, setE,
+    simp [callRes, accSig, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, compAll, argNames, nameDeps, memDeps, argE, accMainCtx, setE,
       accCloE, accTy, Entry.vdeps, Mode.ownSlot, ownHeld, resMode, intE]
   have hpc : PlainCtx (setE (setE accMainCtx 3 accCloE) 4 intE) := (hp4.setE hcE).setE (x := 4) intE_plain
   have hΔc : A2.kill .replace false 3 (setE (callPost (A2.kill .replace false 3 accMainCtx) accSig [3]) 4
