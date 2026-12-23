@@ -97616,15 +97616,19 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             = __tf_taken T
                             ( nurl_sym_def syms `__last_tmp_field_own__` tro2 )
                             ( nurl_sym_def syms `__last_tmp_field_rk__` ? == __mb_tt TT_LPAREN ( nurl_sym_get syms `__last_retown_const__` ) __mb_inner_rk )
-                            : s rest ( nurl_cg_reg cg )
-                            ( nurl_print `  ` ) ( nurl_print rest ) ( nurl_print ` = insertvalue ` ) ( nurl_print ( nurl_llty ot ) )
-                            ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ftype ) )
-                            ( nurl_print ` zeroinitializer, ` ) ( nurl_print ( nurl_str_int fidx ) ) ( nurl_print `\n` )
-                            ( __udrop_release_tmp syms ot )
-                            ( __handle_drop_ensure ot )
-                            ( __dropifv_request ot )
-                            ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ot ) ) ( nurl_print `(i1 ` ) ( nurl_print tro2 )
-                            ( nurl_print `, ` ) ( nurl_print ( nurl_llty ot ) ) ( nurl_print ` ` ) ( nurl_print rest ) ( nurl_print `)` ) ( emit_dbg_eol )
+                            // (Where another field's destructor may panic, the
+                            // glue that releases the field taken on the unwind.)
+                            ? ( __glue_needs_cont sname fidx syms ) { ( __emit_drop_but syms cg ot fidx ov tro2 ) } {
+                                : s rest ( nurl_cg_reg cg )
+                                ( nurl_print `  ` ) ( nurl_print rest ) ( nurl_print ` = insertvalue ` ) ( nurl_print ( nurl_llty ot ) )
+                                ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ftype ) )
+                                ( nurl_print ` zeroinitializer, ` ) ( nurl_print ( nurl_str_int fidx ) ) ( nurl_print `\n` )
+                                ( __udrop_release_tmp syms ot )
+                                ( __handle_drop_ensure ot )
+                                ( __dropifv_request ot )
+                                ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ot ) ) ( nurl_print `(i1 ` ) ( nurl_print tro2 )
+                                ( nurl_print `, ` ) ( nurl_print ( nurl_llty ot ) ) ( nurl_print ` ` ) ( nurl_print rest ) ( nurl_print `)` ) ( emit_dbg_eol )
+                            }
                         } {}
                     } {}
                     // …and a closure (`: ( @ i i ) f . ( mk ) cb`): the same,
@@ -120127,6 +120131,21 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ( __emit_drop_fields_from fname sname 0 skip syms )
 }
 
+// The field `skip` a read took has no owner of its own while the others are
+// dropped: where one of their destructors panics, it goes with the fields after
+// that one. `<fname>.unw<k>(i8* %p)`: that field, then the stages from `k` on of
+// a glue without it (`<fname>.rest`).
+@ __emit_drop_but_unwind s fname s sname i k i skip i syms → v {
+    : s rest ( nurl_str_cat fname `.rest` )
+    : ~ i ctr 0
+    ( nurl_print `define void @` ) ( nurl_print ( llvm_source_fn fname ) ) ( nurl_print `.unw` ) ( nurl_print ( nurl_str_int k ) )
+    ( nurl_print `(i8* %p) {\nentry:\n  call void @nurl_journal_push_drop2(ptr %p, ptr null, ptr @` ) ( nurl_print ( __glue_from_name rest k ) ) ( nurl_print `)\n` )
+    : s fv ( __dr ctr )
+    ( nurl_print ( __wide_load_ir fv ( nurl_str_cat `%` sname ) `%p` ) )
+    ( __emit_drop_field sname skip ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int skip ) `__type` ) ) ) fv ctr syms )
+    ( nurl_print `  call void @nurl_journal_forget_slot(ptr %p)\n  musttail call void @` ) ( nurl_print ( __glue_from_name rest k ) ) ( nurl_print `(i8* %p)\n  ret void\n}\n` )
+}
+
 // Does a field of type `ft` own something the glue releases?
 @ __glue_field_drops s ft i syms → b {
     ^ | | | ( __type_needs_drop ft syms ) != 0 ( nurl_str_len ( __nc_opt_payload ft ) ) ( __is_closure_llty ft ) ( __owned_slice_ty ft )
@@ -120144,6 +120163,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
 @ __glue_field_needs_cont s sname i i i fc i skip i syms → b {
     ? == i skip { ^ F } {}
     ? ! ( __glue_field_runs ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) ) ) { ^ F } {}
+    ? >= skip 0 { ^ T } {}
     : ~ i j + i 1
     ~ < j fc {
         ? && != j skip ( __glue_field_drops ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int j ) `__type` ) ) ) syms ) { ^ T } {}
@@ -120152,6 +120172,8 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ^ F
 }
 
+// (…and field `skip`, which a read took, is released on the unwind: any other
+// that runs code asks for a continuation.)
 @ __glue_needs_cont s sname i skip i syms → b {
     : s fcs ( nurl_sym_get2 syms sname `__field_count` )
     : i fc ? != 0 ( nurl_str_len fcs ) ( nurl_str_to_int fcs ) 0
@@ -120178,12 +120200,15 @@ unsafe @ __type_needs_drop s ty i syms → b {
     : i fc ? != 0 ( nurl_str_len fcs ) ( nurl_str_to_int fcs ) 0
     : ~ i i k
     : ~ i cont -1
+    // (`<fname>.rest`'s own stages: the field skipped is gone.)
+    : b taken & >= skip 0 == 0 ( nurl_str_ends fname `.rest` )
     ~ & < i fc < cont 0 {
         : s ft ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
         ? && != i skip ( __glue_field_drops ft syms ) {
             : b later ( __glue_field_needs_cont sname i fc skip syms )
             ? later {
-                ( nurl_print `  call void @nurl_journal_push_drop2(ptr %p, ptr null, ptr @` ) ( nurl_print ( __glue_from_name fname + i 1 ) ) ( nurl_print `)\n` )
+                ( nurl_print `  call void @nurl_journal_push_drop2(ptr %p, ptr null, ptr @` )
+                ( nurl_print ? taken ( nurl_str_cat3 ( llvm_source_fn fname ) `.unw` ( nurl_str_int + i 1 ) ) ( __glue_from_name fname + i 1 ) ) ( nurl_print `)\n` )
             } {}
             : s fv ( __dr ctr )
             ( nurl_print ( __wide_load_ir fv ( nurl_str_cat `%` sname ) `%p` ) )
@@ -120197,7 +120222,14 @@ unsafe @ __type_needs_drop s ty i syms → b {
         = i + i 1
     }
     ( nurl_print `  ret void\n}\n` )
-    ? >= cont 0 { ( __emit_drop_fields_from fname sname cont skip syms ) } {}
+    ? >= cont 0 {
+        ( __emit_drop_fields_from fname sname cont skip syms )
+        ? taken {
+            ( __emit_drop_but_unwind fname sname cont skip syms )
+            // (…its stages, once: they stop at the same fields)
+            ? == k 0 { ( __emit_drop_fields_from ( nurl_str_cat fname `.rest` ) sname cont skip syms ) } {}
+        } {}
+    } {}
 }
 
 // The drop of field `i` (type `ft`) of the struct value `src`.

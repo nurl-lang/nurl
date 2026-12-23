@@ -1,3 +1,6 @@
+// closure_that_hands_on_a_captured_payload_with_no_copy: AGORA-1492: `?? o { T x → { : ( @ i ) g \ → i { ^ ( eat x ) } ^ ( g ) } … }`, a payload with a destructor and no copy
+// The closure handed on the payload and `o` dropped it again: a use after free.
+// map: §7.5 | A2 | rejected | - | AGORA-1492: a closure that hands a captured payload with no copy to a `sink`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

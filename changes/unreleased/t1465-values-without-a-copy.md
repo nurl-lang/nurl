@@ -15,6 +15,15 @@
   another value and then handed to a `sink` or a `Vec`, or returned, released
   that field twice, or leaked a value. The fields now go with the value.
 
+- **A field read straight out of a call's result has one owner** (AGORA-1475).
+  `: H x . ( mk ) o  ( eat x )`, H with a `% Drop` and no copy, ran the
+  destructor twice, a read after free where H holds heap memory. The field now
+  leaves the result, so it can be handed on, stored or returned directly too,
+  also inside an option or a result. A `String` field stored so (`= . z s .
+  ( mk ) s`) no longer leaks.
+- **A field of a call's result read in a loop** (AGORA-1486), an option or a
+  field of a struct with a `% Drop`, no longer frees the round before twice.
+
 ### Changed
 
 - **What has no copy is refused inside an option or a result too**
@@ -27,6 +36,12 @@
   (`: ~ Q b c  : !String E v . b o  = . b o new`) was accepted where the same
   store into a `String` or an option field is refused: `c` goes on to release
   the value `v` took over.
+- **A borrowed value that has no copy is not stored or captured away**
+  (AGORA-1465, AGORA-1492). `@ f H a → i { … = . y f a … }` stored the
+  caller's value into a local, and `: H x . r h  : ( @ i ) g \ → i { ^ ( eat
+  x ) }` handed on what `r` still held: both released one value twice, and
+  both are refused now, as `@ B { a 1 }` and `( eat x )` were. Take the
+  parameter as a `sink`, or hand over the owner itself.
 - **A payload read by position under a `: ~` name is lent** (AGORA-1496).
   `: ~ H x . o 1`, H with no copy, can be read and given fields, but not
   handed on: `o` still owns the payload, and both released it. Read it under
