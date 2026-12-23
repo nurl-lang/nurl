@@ -332,6 +332,11 @@ $ `zone.nu`
     ^ k
 }
 
+// Where in an answer a name must start for a pointer to reach it, whatever
+// the question: 14 bits (RFC 1035 §4.1.4) less the header and the longest
+// question.
+: i REACH - 16384 + + 12 255 4
+
 // How many bytes the name of node `id` takes in a response that has written
 // the names in `seen` (answer.nu's put_name, `size` bytes into the answer).
 @ _name_size ( Vec i ) nodes i id i size ( Vec i ) seen → i {
@@ -339,7 +344,7 @@ $ `zone.nu`
     : ~ i bytes 0
     ~ > ( num nodes + * n NODE N_LEN ) 1 {
         ? ( _is_in seen n ) { ^ + bytes 2 } {}
-        ? & < ( vec_len [i] seen ) 32 < + size bytes 16000 { ( vec_push [i] seen n ) } {}
+        ? & < ( vec_len [i] seen ) 32 < + size bytes REACH { ( vec_push [i] seen n ) } {}
         : i up ( num nodes + * n NODE N_PARENT )
         = bytes + bytes - ( num nodes + * n NODE N_LEN ) ( num nodes + * up NODE N_LEN )
         = n up
@@ -365,10 +370,11 @@ $ `zone.nu`
     : ~ i size 0
     : ~ i r first
     ~ < r + first count {
-        = size + size + + 12 ( num refs + * r REF R_PRE ) ( num refs + * r REF R_TAIL )
+        = size + size + 12 ( num refs + * r REF R_PRE )
         = size + size ( _name_size nodes ( num refs + * r REF R_NAME ) size seen )
         : i second ( num refs + * r REF R_NAME2 )
         ? >= second 0 { = size + size ( _name_size nodes second size seen ) } {}
+        = size + size ( num refs + * r REF R_TAIL )
         = r + r 1
     }
     ^ size
