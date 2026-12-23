@@ -1384,17 +1384,17 @@ $ `deps/gguf/src/gguf.nu`
     ^ -1
 }
 
-// Where a call can begin again at or after `from` (inside a call's
-// arguments, that did not parse): the next [TOOL_CALLS] that no JSON string
-// holds; -1 when there is none.
-@ __chat_mi_again String text i from → i {
+// The next call at or after `from`, -1 when there is none. text[from … cut)
+// is what is left of the arguments of a call that did not parse, `from`
+// outside their strings: a tag in one of those begins no call. Past them any
+// tag does.
+@ __chat_mi_next String text i from i cut → i {
     : ( Slice u ) tv ( slice_of_str ( string_data text ) )
-    : i n ( string_len text )
     : ~ i mk ( nurl_str_find_from ( string_data text ) from `[TOOL_CALLS]` )
     : ~ b instr F
     : ~ b esc F
     : ~ i k from
-    ~ & >= mk 0 < k n {
+    ~ & >= mk 0 < k cut {
         ? == k mk {
             ? instr {} { ^ k }
             = mk ( nurl_str_find_from ( string_data text ) + k 1 `[TOOL_CALLS]` )
@@ -1403,7 +1403,7 @@ $ `deps/gguf/src/gguf.nu`
         ? esc { = esc F } { ? & instr == c 92 { = esc T } { ? == c 34 { = instr ! instr } {} } }
         = k + k 1
     }
-    ^ -1
+    ^ mk
 }
 
 // Mistral's calls, `[TOOL_CALLS]NAME[ARGS]{…}` one after another, into `r`:
@@ -1416,9 +1416,9 @@ $ `deps/gguf/src/gguf.nu`
     : i open 12  // [TOOL_CALLS]
     : ~ i at ( nurl_str_find ts `[TOOL_CALLS]` )
     : ~ String content ? < at 0 ( string_clone text ) ( string_trim_end ( string_substr text 0 at ) )
-    // (once one did not parse, what follows may still be its arguments: a
-    // tag in a string of theirs begins no call)
-    : ~ b cut F
+    // how far the arguments of the calls that did not parse reach (to the
+    // text's end when they do not close)
+    : ~ i cut 0
     ~ >= at 0 {
         : i ns + at open
         : i as ( nurl_str_find_from ts ns `[ARGS]` )
@@ -1445,14 +1445,13 @@ $ `deps/gguf/src/gguf.nu`
             } { = ok F }
         } {}
         : ~ i rest at
-        // (after one that is not a call, where the next can begin: outside
-        // the strings of its arguments)
-        : ~ i next ? & >= as 0 < as upto ( __chat_mi_again text + as 6 ) nx
-        ? ok {} { = cut T }
-        ? ok {
-            = rest je
-            = next ? cut ( __chat_mi_again text je ) ( nurl_str_find_from ts je `[TOOL_CALLS]` )
+        : b args & >= as 0 < as upto
+        ? & ! ok args {
+            : i e ? >= je 0 je n
+            ? > e cut { = cut e } {}
         } {}
+        ? ok { = rest je } {}
+        : i next ( __chat_mi_next text ? ok je ? args + as 6 ns cut )
         = upto ? < next 0 n next
         : String gap ( string_trim ( string_substr text rest - upto rest ) )
         ? > ( string_len gap ) 0 {
