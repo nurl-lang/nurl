@@ -570,8 +570,8 @@ chunks need them — the disk read, the copies up and the copies out all under
 way together — while the mixers of up to 32 chunks run, which need none of
 them (`NURLLAMA_EXPERT_WINDOW`: another number); then a chunk's experts wait
 for their own weights only. NemoChonk-Nano-95B, 39 % of its experts on that
-card, reads a 2000-token prompt in 2.7 s, 16 000 tokens in 9 s and 64 000 in
-32 s.
+card, reads a 2000-token prompt in 2.5 s, 16 000 tokens in 8 s and 64 000 in
+28 s.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
 experts on the device — answers 2000- and 16 000-token prompts it has not
 seen at 75–85 tok/s over HTTP once warm:

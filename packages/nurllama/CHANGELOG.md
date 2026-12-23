@@ -2,6 +2,28 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.4] — 2026-12-23
+
+### Performance
+
+- Three kernels of a prefill chunk, the same bits as before (AGORA-1541). A f32
+  matrix times 8 positions or more — NemoChonk's router, 512 × 3072 — takes a
+  warp for four rows by eight positions instead of one a sum: 111 µs for 690 on
+  512 positions. The sort of a chunk's picks by expert (every MoE's) takes a
+  thread a pick instead of one block: 38 µs for 571. NemoChonk's recurrent
+  mixer finds first, for all positions at once, what does not depend on its
+  state: 885 µs for 1160. NemoChonk-Nano-95B on an RTX 4090, warm, time to
+  first token over HTTP, the same text to the letter:
+
+  | prompt | 0.46.3 | 0.46.4 |
+  |---|---|---|
+  | 700 tokens | 1.89 s | 1.75 s |
+  | 2000 | 2.70 s | 2.50 s |
+  | 8000 | 5.09 s | 4.49 s |
+  | 16 000 | 9.07 s | 7.80 s |
+  | 64 000 | 32.4 s | 27.9 s |
+  | 128 000 (one run) | 66.6 s | 58.4 s |
+
 ## [0.46.3] — 2026-12-23
 
 ### Performance
