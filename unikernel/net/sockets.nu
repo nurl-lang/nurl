@@ -96,7 +96,7 @@ $ `stdlib/hal/mmio.nu`
 // wakeable one (runtime_bare.c nurl_fiber_park_io_with_mutex_ms): 1 yes.
 & `c` @ nurl_bare_io_woken → i
 
-& `c` @ nurl_fiber_unpark i handle → v
+& `c` @ nurl_fiber_unpark i handle → i
 
 // …and to the head of the run queue, for a waiter in an accept
 // (Admission: nurl_reactor_wait_accept below).
@@ -559,7 +559,7 @@ unsafe @ __wake_ready → v {
             : i wr ?? ( vec_get [i] . sh w_wr k ) { T x → x F → 0 }
             ? ( __ready fd wr ) {
                 : i adm ?? ( vec_get [i] . sh w_adm k ) { T x → x F → 0 }
-                ? != adm 0 { ( nurl_bare_unpark_admit coro ) } { ( nurl_fiber_unpark coro ) }
+                ? != adm 0 { ( nurl_bare_unpark_admit coro ) } { : i _w ( nurl_fiber_unpark coro ) }
             } {}
         } {}
         = k + k 1

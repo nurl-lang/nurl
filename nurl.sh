@@ -95,6 +95,10 @@
 #                        diagnostics on NURL's cross-module function-pointer
 #                        patterns. Set automatically by `./build.sh --san`.
 #                        Combine with ASAN_OPTIONS / UBSAN_OPTIONS at runtime.
+#    NURL_SAN=thread     Instrument generated code and the C runtime with
+#                        ThreadSanitizer instead: a data race between threads
+#                        or fibers is reported at run time
+#                        (stdlib/runtime_tsan.o; TSAN_OPTIONS).
 #
 #  Examples:
 #    ./nurl.sh hello.nu             → ./hello
@@ -117,6 +121,13 @@
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# Which sanitizer build this is: 0 none, 1 ASan + UBSan, thread TSan.
+SAN="${NURL_SAN:-0}"
+case "$SAN" in
+    0 | 1 | thread) ;;
+    *) echo "ERROR: NURL_SAN is 1 (AddressSanitizer + UBSan) or thread (ThreadSanitizer), not '$SAN'" >&2; exit 1 ;;
+esac
 
 # The library is this driver's own toolchain's: the stdlib/runtime.o it
 # links lies beside it, so the stdlib/ it compiles against must too.
@@ -396,7 +407,7 @@ fi
 # NURL_SPLIT_MIN=BYTES moves the per-part floor.
 SPLIT_N=0
 if [ $EMIT_IR -eq 0 ] && [ $EMIT_ASM -eq 0 ] && [ $DEBUG_INFO -eq 0 ] \
-   && [ $COVERAGE -eq 0 ] && [ "${NURL_SAN:-0}" != "1" ] && [ $CERTIFY -eq 0 ]; then
+   && [ $COVERAGE -eq 0 ] && [ "$SAN" = 0 ] && [ $CERTIFY -eq 0 ]; then
     case "${CLI_OPT:-${NURL_OPT:--O2}}" in
         -O0) ;;
         *)
@@ -444,7 +455,7 @@ case "$(uname -m)" in
     *) NURLC_CPU="--no-cpu-dispatch" ;;
 esac
 NURLC_SAN=""
-if [ "${NURL_SAN:-0}" = 1 ]; then NURLC_SAN="--sanitize-address"; fi
+case "$SAN" in 1) NURLC_SAN="--sanitize-address" ;; thread) NURLC_SAN="--sanitize-thread" ;; esac
 # Only the fixed, whitespace-free switches may be expanded as flag strings.
 # A split prefix is a path; preserve it as one positional argument.
 # shellcheck disable=SC2086
@@ -543,8 +554,8 @@ resolve_clang() {
         fi
     done
     {
-        if [ "${NURL_SAN:-0}" = "1" ]; then
-            echo "ERROR: NURL_SAN=1 needs a system clang with compiler-rt (the"
+        if [ "$SAN" != 0 ]; then
+            echo "ERROR: NURL_SAN=$SAN needs a system clang with compiler-rt (the"
             echo "       AddressSanitizer runtime), and none was found."
             if [ -x "$ZIG_BIN" ]; then
                 echo "       The bundled zig ($ZIG_BIN) has no AddressSanitizer"
@@ -564,7 +575,7 @@ resolve_clang() {
         echo "         FreeBSD:        sudo pkg install -y llvm   # clang is in base on 14+"
         echo "         macOS:          xcode-select --install   # or: brew install llvm"
         echo "       Or set CLANG=/path/to/clang if it is installed under another name."
-        if [ "${NURL_SAN:-0}" = "1" ]; then
+        if [ "$SAN" != 0 ]; then
             echo "       The ASan runtime: libclang-rt-dev (Debian/Ubuntu), compiler-rt"
             echo "       (Fedora/RHEL, Alpine, Arch); FreeBSD and macOS clang carry it."
         fi
@@ -653,7 +664,7 @@ probe_cache_init() {
 # A sanitized build needs a clang with compiler-rt; resolve_clang stops
 # with that message when there is none.
 USING_ZIG=0
-if [ -x "$ZIG_BIN" ] && [ "${NURL_SAN:-0}" != "1" ]; then
+if [ -x "$ZIG_BIN" ] && [ "$SAN" = 0 ]; then
     USING_ZIG=1
     cc_run() { "$ZIG_BIN" cc "$@"; }
     probe_cache_init "$ZIG_BIN"
@@ -1017,7 +1028,8 @@ runtime_sources() {
     _rt_c=$(sed -n 's/^#include "\([A-Za-z0-9_]*\.c\)".*/\1/p' "$SCRIPT_DIR/stdlib/runtime.c")
     echo "$_rt_c"
     for _rt_s in $_rt_c; do
-        sed -n 's/^#include "\([A-Za-z0-9_]*\.h\)".*/\1/p' "$SCRIPT_DIR/stdlib/$_rt_s"
+        # ("#    include" too: an include under an #if is indented)
+        sed -n 's/^#[[:space:]]*include[[:space:]]*"\([A-Za-z0-9_]*\.h\)".*/\1/p' "$SCRIPT_DIR/stdlib/$_rt_s"
     done
 }
 runtime_stale() {
@@ -1034,7 +1046,26 @@ runtime_stale() {
 has_asan() {
     grep -q __asan_init "$1" 2>/dev/null
 }
-if [ "${NURL_SAN:-0}" = "1" ]; then
+if [ "$SAN" = thread ]; then
+    # No UBSan beside it: a TSan report stays about threads. `-pthread` is
+    # the runtime's own; TSan needs its libc interceptors linked first.
+    LTO_FLAG=""
+    SAN_LINK_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
+    SAN_RUNTIME="$SCRIPT_DIR/stdlib/runtime_tsan.o"
+    if runtime_stale "$SAN_RUNTIME"; then
+        echo "[runtime-tsan] rebuilding stdlib/runtime_tsan.o (non-LTO, with TSan)"
+        CFLAGS_SAN="-O1 -g -fsanitize=thread -fno-omit-frame-pointer"
+        for sentinel_flag in NURL_HAVE_SQLITE3:sqlite3; do
+            d="${sentinel_flag%%:*}"; p="${sentinel_flag##*:}"
+            if pkg-config --exists "$p" 2>/dev/null; then
+                CFLAGS_SAN="$CFLAGS_SAN -D$d $(pkg-config --cflags "$p")"
+            fi
+        done
+        # shellcheck disable=SC2086
+        cc_run $CFLAGS_SAN -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$SAN_RUNTIME"
+    fi
+    RUNTIME_TO_LINK="$SAN_RUNTIME"
+elif [ "$SAN" = 1 ]; then
     LTO_FLAG=""
     SAN_LINK_FLAGS="-fsanitize=address,undefined -fsanitize-address-use-after-scope -fno-omit-frame-pointer -fno-sanitize-recover=all"
     SAN_RUNTIME="$SCRIPT_DIR/stdlib/runtime_san.o"
@@ -1270,7 +1301,7 @@ CERT_OBJ=""
 CERT_CC_BASE=""
 CERT_CC_FLAGS=""
 if [ "$CERTIFY" -eq 1 ] && [ "$USING_ZIG" != "1" ] && [ "$DEBUG_INFO" -eq 0 ] \
-   && [ "$COVERAGE" -eq 0 ] && [ "${NURL_SAN:-0}" != "1" ] && [ -z "$NURLC_DIAG" ]; then
+   && [ "$COVERAGE" -eq 0 ] && [ "$SAN" = 0 ] && [ -z "$NURLC_DIAG" ]; then
     # B.bind (AGORA-1017): compile the single LLVM IR module deterministically
     # via stdin (`-x ir -`) into an object file whose sha256 `nurl-cert verify
     # --binary` can reproduce byte for byte from the bundle's `Program.ll`.

@@ -139143,8 +139143,11 @@ unsafe @ __dce_index i mlen → i {
     ^ n
 }
 
-// Emission policy, set by main's --sanitize-address flag.
+// Emission policy, set by main's --sanitize-address (1) and --sanitize-thread
+// (2) flags: which sanitizer every generated function is marked for.
 : ~ i g_sanitize_address 0
+
+@ __san_attr → s { ^ ? == g_sanitize_address 2 ` sanitize_thread` ` sanitize_address` }
 
 // Does the module's writer fold the flag constants (__ir_fold_range)? It
 // does on every path but the one that prints the module as it stands:
@@ -142317,6 +142320,8 @@ unsafe @ __fold_byte i p → i {
     // wait parks a fiber, too.
     ? != 0 ( nurl_str_starts nm `nurl_lk_` ) { ^ | | ( seq nm `nurl_lk_enter` ) ( seq nm `nurl_lk_take` ) ( seq nm `nurl_lk_await` ) } {}
     ? | ( seq nm `nurl_mutex_lock` ) ( seq nm `nurl_mutex_unlock` ) { ^ T } {}
+    // runtime_run inside a fiber (stdlib/runtime_ffi.c).
+    ? ( seq nm `nurl_runtime_run` ) { ^ T } {}
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }
 
@@ -142981,7 +142986,7 @@ unsafe @ __ext_precise_roots i n → b {
             : i st ( nurl_peek # s g_dce_start fi )
             : i en ( nurl_peek # s g_dce_end fi )
             ? | >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover(` 14 ) 0
-            & != 0 g_sanitize_address >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover_lean(` 19 ) 0 {
+            & == 1 g_sanitize_address >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover_lean(` 19 ) 0 {
                 ? != 0 ( nurl_peek # s g_at fi ) { = ok F } {}
                 ( nurl_sym_def . wset h ( nurl_str_int fi ) `1` )
                 // What the wrapper itself hands on runs inside.
@@ -143064,7 +143069,7 @@ unsafe @ __ext_compute i n b lib → v {
             : i en ( nurl_peek # s g_dce_end fi )
             // (A lean extent journals only under a sanitized runtime.)
             = rec | >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover(` 14 ) 0
-            & != 0 g_sanitize_address >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover_lean(` 19 ) 0
+            & == 1 g_sanitize_address >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover_lean(` 19 ) 0
         } {}
         = fi + fi 1
     }
@@ -144704,7 +144709,7 @@ unsafe @ __ir_fold_range i st i en i part → v {
     : s tail ? ( seq ret `void` )
     ( nurl_str_cat3 `  call void ` call `\n  ret void\n` )
     ( nurl_str_cat4 `  %ret.vc = call ` ret ` ` ( nurl_str_cat4 call `\n  ret ` ret ` %ret.vc\n` ) )
-    : s san ? != 0 g_sanitize_address ` sanitize_address` ``
+    : s san ? != 0 g_sanitize_address ( __san_attr ) ``
     // In the whole module, `linkonce_odr`: once it is inlined into every
     // call it is gone, no copy of it compiled. Not in a split part, whose
     // copy another part's calls name: a module drops a `linkonce_odr`
@@ -144883,7 +144888,7 @@ unsafe @ __ir_write_function i st i en i part → v {
             // wrote that ahead of the header, `st` past `define `)
             ? ! ( __fold_at st `define ` 7 ) { ( __ir_puts `define linkonce_odr ` part ) } {}
             ( __ir_puts ( __vctl_body_head hd which ) part )
-            ? != 0 g_sanitize_address { ( __ir_puts ` sanitize_address` part ) } {}
+            ? != 0 g_sanitize_address { ( __ir_puts ( __san_attr ) part ) } {}
             ( __ir_write_range p + q 9 part )
             ( __ir_puts ( __vctl_rebuild hd which ) part )
             = g_vctl_as ( __vctl_assume hd which )
@@ -144894,7 +144899,7 @@ unsafe @ __ir_write_function i st i en i part → v {
         ? == 0 g_sanitize_address { ( __ir_fold_range st en part ) ^ v } {}
     } {}
     ( __ir_write_range st p part )
-    ( __ir_puts ` sanitize_address` part )
+    ( __ir_puts ( __san_attr ) part )
     ( __ir_fold_range p en part )
 }
 
@@ -146145,6 +146150,7 @@ unsafe @ split_emit_module i n i mlen → v {
     ( nurl_print `                      ownership engine became the default (docs/MEMORY.md)\n` )
     ( nurl_print `  --stdin             read source from stdin; <file.nu> keeps its logical path\n` )
     ( nurl_print `  --sanitize-address  mark every generated function for AddressSanitizer\n` )
+    ( nurl_print `  --sanitize-thread   mark every generated function for ThreadSanitizer\n` )
     ( nurl_print `  --lint              run lint-only diagnostics: unused symbols and imports,\n` )
     ( nurl_print `                      a redundant release call ([redundant-free])\n` )
     ( nurl_print `  --no-borrowck       deprecated: disable the borrow-checker pass (report a false positive as a bug instead)\n` )
@@ -146637,7 +146643,7 @@ unsafe @ main → i {
         // their registrations) or `name F`. tools/check_may_panic.py holds
         // it against the runtime's own call graph (agora #537).
         ? != 0 ( nurl_str_starts a `--may-panic=` ) { ( __mp_query ( nurl_str_slice a 12 - ( nurl_str_len a ) 12 ) ) ^ 0 } {}
-        ? ( seq a `--sanitize-address` ) { = g_sanitize_address 1 } {
+        ? | ( seq a `--sanitize-address` ) ( seq a `--sanitize-thread` ) { = g_sanitize_address ? ( seq a `--sanitize-thread` ) 2 1 } {
             ? | ( seq a `--version` ) ( seq a `-v` )
             { ( nurl_print ( nurl_version ) ) ( nurl_print `\n` ) ^ 0 }
             { ? | ( seq a `--help` ) ( seq a `-h` )
@@ -146688,7 +146694,7 @@ unsafe @ main → i {
     // walk alone, as before.
     ? == 0 g_mode_set { = g_walk_raw_only 1 = g_core_on 1 = g_core_asked 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 } {}
     ? | != path_count 1 == 0 ( nurl_str_len path )
-    { ( nurl_eprintln `usage: nurlc [--version] [--g] [--check] [--stdin] [--sanitize-address] [--lint] [--no-borrowck | --strict-borrowck] [--no-strict-arity] [--ffi-host-imports] [--no-cpu-dispatch | --cpu-dispatch | --target=ARCH] [--no-dce] [--keep=a,b] [--split=N --split-out=PREFIX] [--max-nesting=N | --max-nesting-fixed=N] [--] <file.nu>` ) ^ 1 }
+    { ( nurl_eprintln `usage: nurlc [--version] [--g] [--check] [--stdin] [--sanitize-address | --sanitize-thread] [--lint] [--no-borrowck | --strict-borrowck] [--no-strict-arity] [--ffi-host-imports] [--no-cpu-dispatch | --cpu-dispatch | --target=ARCH] [--no-dce] [--keep=a,b] [--split=N --split-out=PREFIX] [--max-nesting=N | --max-nesting-fixed=N] [--] <file.nu>` ) ^ 1 }
     {}
     // A program reads these outputs byte for byte (nurl-cert: the source
     // records and their lengths, the core IR, the LLVM IR and the unsafe

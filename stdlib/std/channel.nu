@@ -192,9 +192,14 @@ $ `stdlib/core/box.nu`
     // the OS thread, so they're cheaper than a cond_signal that
     // would force a pthread context switch. Then signal a pthread
     // waiter in case both kinds are queued.
-    ?? ( deque_pop_front [i] . impl recv_fibers ) {
-        T fh → { ( nurl_fiber_unpark fh ) }
-        F → {}
+    // One that a runtime_shutdown abandoned here receives nothing: the wake
+    // is the next one's.
+    : ~ b woke F
+    ~ & ! woke > ( deque_len [i] . impl recv_fibers ) 0 {
+        ?? ( deque_pop_front [i] . impl recv_fibers ) {
+            T fh → { = woke != 0 ( nurl_fiber_unpark fh ) }
+            F → {}
+        }
     }
     ( cond_signal . impl c )
     ( mutex_unlock . impl m )
@@ -269,7 +274,7 @@ $ `stdlib/core/box.nu`
     // see closed, and return None.
     ~ > ( deque_len [i] . impl recv_fibers ) 0 {
         ?? ( deque_pop_front [i] . impl recv_fibers ) {
-            T fh → { ( nurl_fiber_unpark fh ) }
+            T fh → { : i _w ( nurl_fiber_unpark fh ) }
             F → {}
         }
     }

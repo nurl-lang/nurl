@@ -2,4 +2,4 @@ COMPILE OK
 LINK OK
 EXIT 0
 OUTPUT
-rounds finished whole: 30
+every round finished whole

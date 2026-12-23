@@ -127,9 +127,6 @@ raw : Fiber { s raw b joinable }
 // completion; `fiber_join` takes it, waits for completion and releases
 // the control block. A handle dropped without a join detaches the fiber:
 // it runs on, and its block is released when it ends.
-// Calling `fiber_join` from a fiber currently blocks the worker
-// thread — a fiber-to-fiber park lands in Phase 4 alongside the
-// channel work.
 @ spawn_joinable ( @ v ) body → Fiber {
     ( mem_send_check [( @ v )] body `spawn_joinable` )
     : *u fnp # *u body 0
@@ -139,10 +136,11 @@ raw : Fiber { s raw b joinable }
     ^ @ Fiber { rp T }
 }
 
-// Block (Phase 3: at the pthread level) until `f` has finished
-// running, then free its control block. Joining a non-joinable
-// fiber is a silent no-op. The join takes the handle: joining it
-// again is a use after move.
+// Wait until `f` has ended. A fiber that joins parks, and its worker runs
+// others meanwhile; a thread blocks. A fiber that runtime_shutdown
+// abandoned never ends: the join of one returns then. Joining a
+// non-joinable fiber is a silent no-op. The join takes the handle: joining
+// it again is a use after move.
 @ fiber_join sink Fiber f → v {
     ? . f joinable { ( nurl_fiber_join # i . f raw ) } {}
     // Joined: the handle's drop has nothing left to release.
@@ -180,10 +178,11 @@ raw : Fiber { s raw b joinable }
 
 // ── runtime lifecycle ──────────────────────────────────────────────
 
-// Initialise the scheduler. Idempotent — safe to call multiple times.
-// Phase 1: `workers` is ignored (single-thread). Phase 3 will read
-// it as the worker-pool size; pass 0 to mean
-// `min(nproc, NURL_WORKERS env)`.
+// Start the scheduler with `workers` worker threads; 0 is one per CPU the
+// process may use, or what the NURL_WORKERS environment variable says. The
+// first `spawn` of the program starts it so when nothing has, from whichever
+// threads come first; a call while it runs does nothing. After
+// runtime_shutdown it starts anew.
 @ runtime_init i workers → v {
     ( nurl_runtime_init workers )
 }
@@ -194,18 +193,19 @@ raw : Fiber { s raw b joinable }
     ^ ( nurl_runtime_worker_count )
 }
 
-// Drain the scheduler — runs every runnable fiber to completion or
-// until `runtime_shutdown` is called. From outside a fiber this
-// blocks the calling thread; from inside a fiber it is undefined
-// behaviour (don't call `runtime_run` recursively).
+// Wait until every fiber has ended, or the runtime is stopped. Blocks the
+// calling thread. Inside a fiber it panics: the caller is one of the fibers
+// it would wait for.
 @ runtime_run → v {
     ( nurl_runtime_run )
 }
 
-// Signal the scheduler to stop. After the currently running fiber
-// yields or completes, `runtime_run` returns even if other fibers
-// are still runnable. Phase 4 will additionally unpark every parked
-// fiber with a cancellation flag.
+// Stop the runtime: each worker leaves when the fiber it runs yields, parks
+// or ends, and a runtime_run that waits returns. A fiber that has not ended
+// is abandoned where it stands: nothing runs it again, neither what it waits
+// for nor a runtime started later. Outside a fiber the call returns when the
+// workers have left. Inside one it only asks for the stop, and the
+// runtime_run that waits finishes it.
 @ runtime_shutdown → v {
     ( nurl_runtime_shutdown )
 }

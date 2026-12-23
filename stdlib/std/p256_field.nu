@@ -1717,18 +1717,17 @@ inline @ __p256_comb_nw → i { ^ 37 }
     ^ tbl
 }
 
-: ~ i g_p256_comb_tbl 0
-
 // The comb table, built by the first caller; two first callers may both
 // build, publish-once slot 5 keeps one (registry: stdlib/std/tls_server.nu)
 // and the other copy is dropped. The winner lives for the rest of the
-// program, through the global — callers BORROW it and must not free it.
+// program — callers BORROW it and must not free it.
 @ __p256_comb_tbl → ( Vec i ) {
-    ? == g_p256_comb_tbl 0 {
+    : ~ i w ( once_published 5 )
+    ? == w 0 {
         : ( Vec i ) tbl ( __p256_comb_build )
-        = g_p256_comb_tbl ( vec_publish_once [i] 5 tbl )
+        = w ( vec_publish_once [i] 5 tbl )
     } {}
-    ^ @ ( Vec i ) { # s g_p256_comb_tbl }
+    ^ # ( Vec i ) w
 }
 
 // The six-bit Booth window w of a scalar held as five little-endian limbs

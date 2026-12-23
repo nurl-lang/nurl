@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a value goes to the receiver that lives: ok
+runtime_run waits for its own fibers: ok
+an abandoned fiber runs no more: ok
+a signal goes to the waiter that lives: ok
+a join ends with the stop: ok
+a join after the stop returns: ok
+a join ends with the stop a fiber asked for: ok
+a fiber joins two on the one worker: ok
+runtime_run ends with the runtime it waited for: ok
+and the next runtime works: ok

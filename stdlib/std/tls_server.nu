@@ -100,12 +100,11 @@ $ `stdlib/std/arc.nu`
 // epoch still opens (ticket lifetime 2 h < epoch 6 h), so rotation never
 // cuts a live ticket short. A process restart draws a new master and
 // invalidates outstanding tickets — a full handshake, not a failure.
-: ~ i g_tls_ticket_master 0
 
 // Runtime publish-once slots (stdlib/runtime_core.c nurl_once_slot,
 // offered through vec_publish_once in stdlib/core/vec.nu): the first
 // non-zero value published into a slot wins; every caller gets the winner
-// back. Slot ids in use across the stdlib:
+// back, and once_published reads it on every later use. Slot ids in use across the stdlib:
 //   1  TLS server ticket master (this module)
 //   2  HTTP client session cache (ext/http_pure.nu)
 //   3  SHA-256 round constants (std/hash_sha256.nu)
@@ -118,22 +117,21 @@ $ `stdlib/std/arc.nu`
 //   11  P-256 affine odd multiples 1·G, 3·G … 127·G for signature verification (std/ecdsa_p256.nu)
 //   12  ML-KEM NTT zeta tables, scalar and per-lane (std/mlkem.nu)
 
-@ _tls_ticket_key_ensure → v {
-    ? != g_tls_ticket_master 0 { ^ } {}
+@ _tls_ticket_key_ensure → i {
+    : i made ( once_published 1 )
+    ? != made 0 { ^ made } {}
     // 32 CSPRNG bytes (_rand_bytes fails closed).
     : ( Vec u ) k ( _rand_bytes 32 )
     // Publish unless someone else already did; the loser's draw is
     // dropped and it adopts the winner's. The winner lives for the rest
-    // of the program, through the global — a cache of the slot: every
-    // thread that fills it writes the same value.
-    = g_tls_ticket_master ( vec_publish_once [u] 1 k )
+    // of the program.
+    ^ ( vec_publish_once [u] 1 k )
 }
 
 // The sealing key for one 6-hour epoch (see above).
 @ __tls_ticket_key_for i epoch → ( Vec u ) {
-    ( _tls_ticket_key_ensure )
     // The process-wide master, lent.
-    : ( Vec u ) master # ( Vec u ) g_tls_ticket_master
+    : ( Vec u ) master # ( Vec u ) ( _tls_ticket_key_ensure )
     : ( Vec u ) ctx ( vec_with_cap [u] 4 )
     ( _tls_u32 ctx epoch )
     : ( Vec u ) key ( hkdf_expand_label master `ticket key` ctx 32 )
@@ -168,7 +166,7 @@ $ `stdlib/std/arc.nu`
 // from an epoch we no longer honour, or has outlived its lifetime.
 @ _tls_ticket_open ( Vec u ) ticket ( Vec u ) site → ( Vec u ) {
     : i n ( vec_len [u] ticket )
-    ? | == g_tls_ticket_master 0 != n 76 { ^ ( vec_new [u] ) } {}
+    ? | == ( once_published 1 ) 0 != n 76 { ^ ( vec_new [u] ) } {}
     : i epoch ( _rdint ticket 0 4 )
     : i cur ( __tls_ticket_epoch_now )
     ? & != epoch cur != epoch - cur 1 { ^ ( vec_new [u] ) } {}

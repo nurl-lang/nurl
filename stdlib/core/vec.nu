@@ -1379,12 +1379,20 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
 
 & `c` @ nurl_once_slot i id i candidate → i
 
+& `c` @ nurl_once_get i id → i
+
+// The word published in slot `slot`, 0 while nothing is: ask it first, on
+// every use, and keep no copy of it in a global (a global is read and
+// written relaxed, so a thread that found the word there need not see the
+// table behind it).
+@ once_published i slot → i { ^ ( nurl_once_get slot ) }
+
 // A table the whole program shares, built lazily by whichever thread gets
 // there first: `v` is offered for the runtime's publish-once slot `slot`
 // (stdlib/runtime_core.c; the slot registry is in stdlib/std/tls_server.nu).
 // The first Vec published there stays for the program's life; a later one
-// is dropped here. The published Vec comes back as its word, for a global
-// to cache and to lend out as `# ( Vec A ) w`.
+// is dropped here. The published Vec comes back as its word, to lend out as
+// `# ( Vec A ) w`; once_published reads it again.
 @ vec_publish_once [A] i slot sink ( Vec A ) v → i {
     : i mine # i . v ctl
     : i won ( nurl_once_slot slot mine )

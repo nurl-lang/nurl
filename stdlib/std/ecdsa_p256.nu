@@ -160,8 +160,6 @@ $ `stdlib/std/p384_field.nu`  // fixed-width P-384 verify core (public path)
 // _p256_jmadd_vt simply branch on each case. Nothing here touches BigInt.
 // (P-384 keeps its own core below.)
 
-: ~ i g_p256_gtbl 0
-
 // The affine odd multiples 1·P, 3·P, …, (2k − 1)·P of a Montgomery affine
 // point P of order n, entry j at [8j, 8j + 8) as x‖y: P, 2P by one
 // doubling, then (2j + 1)·P = (2j − 1)·P + 2P by Jacobian additions — never
@@ -192,15 +190,16 @@ $ `stdlib/std/p384_field.nu`  // fixed-width P-384 verify core (public path)
 // stdlib/std/tls_server.nu). G is a public constant, so caching it leaks
 // nothing.
 @ __p256_g_tbl → ( Vec i ) {
-    ? == g_p256_gtbl 0 {
+    : ~ i w ( once_published 11 )
+    ? == w 0 {
         : P256Scratch scr ( _p256_scr_new )
         : ( Vec i ) gx ( _p256_to_mont_s scr ( _p256_gx_plain ) )
         : ( Vec i ) gy ( _p256_to_mont_s scr ( _p256_gy_plain ) )
         : ( Vec i ) onem ( _p256_one_mont_s scr )
         : ( Vec i ) tbl ( __p256_odd_tbl scr gx gy onem 64 )
-        = g_p256_gtbl ( vec_publish_once [i] 11 tbl )
+        = w ( vec_publish_once [i] 11 tbl )
     } {}
-    ^ @ ( Vec i ) { # s g_p256_gtbl }
+    ^ # ( Vec i ) w
 }
 
 // The width-w NAF of a 32-byte big-endian scalar: 257 digits, digit i the
