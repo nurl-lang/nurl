@@ -239,7 +239,7 @@ $ `packages/psql/src/pg.nu`
     : HttpClient hc ( http_client_new )
     ( http_client_set_dialer hc ( netsim_dialer net 0 ) )
     : !HttpResponse HttpClientErr r ( http_client_get hc `http://10.0.0.2/hello/sim` )
-    : !PgConn PgErr pc ( pg_connect_with ( netsim_dialer net 0 ) `10.0.0.3` 5432 `u` `` `d` 1 )
+    : !PgConn PgError pc ( pg_connect_with ( netsim_dialer net 0 ) `10.0.0.3` 5432 `u` `` `d` 1 )
     ^ 0
 }
 ```

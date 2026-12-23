@@ -4,24 +4,24 @@
 // SSLRequest, then the pure-NURL TLS client) are all implemented here, so
 // a secure connection works on a host with nothing installed.
 //
-//   ( pg_connect host port user password database sslmode ) → !PgConn PgErr
-//   ( pg_connect_url url )                    → !PgConn PgErr  the same from a
+//   ( pg_connect host port user password database sslmode ) → !PgConn PgError
+//   ( pg_connect_url url )                    → !PgConn PgError  the same from a
 //                                                postgres:// URI (DATABASE_URL)
 //   ( pg_connect_with dialer host … sslmode ) / ( pg_connect_url_with dialer url )
-//                                             → !PgConn PgErr  dialed through a
+//                                             → !PgConn PgError  dialed through a
 //                                                std/net NetDialer (a simulated network's)
-//   ( pg_query conn sql )                   → !PgResult PgErr  simple protocol:
+//   ( pg_query conn sql )                   → !PgResult PgError  simple protocol:
 //                                                any number of statements, text cells
-//   ( pg_query_params conn sql params )       → !PgResult PgErr  extended protocol:
+//   ( pg_query_params conn sql params )       → !PgResult PgError  extended protocol:
 //                                                `$1 … $n` bound to typed PgVal
 //                                                parameters, binary cells where exact,
 //                                                the statement prepared once per
 //                                                connection (the statement cache)
-//   ( pg_query_many conn sql sets )           → !( Vec PgResult ) PgErr  the same
+//   ( pg_query_many conn sql sets )           → !( Vec PgResult ) PgError  the same
 //                                                statement once per parameter set,
 //                                                all pipelined: one round trip
-//   ( pg_pool_new host port user password database sslmode cfg ) → ( Pool PgConn PgErr )
-//   ( pg_pool_get pool )                      → !( Pooled PgConn PgErr ) PgErr
+//   ( pg_pool_new host port user password database sslmode cfg ) → ( Pool PgConn PgError )
+//   ( pg_pool_get pool )                      → !( Pooled PgConn PgError ) PgError
 //   ( pg_close conn )                         → v   early release (optional)
 //
 // A PgConn is a handle: every copy is the same connection, and the last
@@ -49,6 +49,7 @@ $ `stdlib/std/net.nu`
 $ `stdlib/std/encode.nu`
 $ `stdlib/std/hash_md5.nu`
 $ `stdlib/std/random.nu`
+$ `err.nu`
 $ `scram.nu`
 $ `pgwire.nu`
 $ `stdlib/std/tls.nu`
@@ -59,36 +60,6 @@ $ `stdlib/std/async_ffi.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/url.nu`
 $ `stdlib/std/arc.nu`
-
-: | PgErr {
-    PgConnFail  // could not open the TCP socket, or the connection broke
-    PgTls  // TLS upgrade failed (refused, or handshake/cert error)
-    PgProtocol  // malformed/unexpected backend message
-    PgAuth  // authentication failed or unsupported method
-    PgServerError  // backend ErrorResponse — see ( pg_conn_lasterr conn )
-    PgQuery  // query-time failure — see ( pg_conn_lasterr conn )
-    PgNeedPassword  // server asked for a password but none was supplied
-    PgInsecureAuth  // sslmode=prefer fell back to plaintext and the server asked for the password in the clear or as MD5
-    PgPoolTimeout  // pg_pool_get waited its wait_ms and no connection came back
-    PgPoolClosed  // the pool was closed
-    PgBadUrl  // pg_connect_url: not a postgres:// URL, or a setting it cannot honour
-}
-
-@ pg_err_name PgErr e → s {
-    ^ ?? e {
-        PgConnFail → `PgConnFail`
-        PgTls → `PgTls`
-        PgProtocol → `PgProtocol`
-        PgAuth → `PgAuth`
-        PgServerError → `PgServerError`
-        PgQuery → `PgQuery`
-        PgNeedPassword → `PgNeedPassword`
-        PgInsecureAuth → `PgInsecureAuth`
-        PgPoolTimeout → `PgPoolTimeout`
-        PgPoolClosed → `PgPoolClosed`
-        PgBadUrl → `PgBadUrl`
-    }
-}
 
 // A statement the connection prepared: what Describe said of it, and the
 // formats its results are asked in.
@@ -155,8 +126,7 @@ $ `stdlib/std/arc.nu`
     ( Vec u ) rxbuf  // backend bytes; messages from rpos on are not read yet
     i rpos
     ( Vec u ) txbuf  // the frontend messages being sent
-    String lasterr  // startup's last ErrorResponse / failure text
-    PgNotice err  // …in full
+    PgNotice err  // startup's ErrorResponse
     i be_pid
     i be_key
     String srv_ver  // server_version from ParameterStatus (for the banner)
@@ -206,8 +176,6 @@ $ `stdlib/std/arc.nu`
     b driving  // a request is driving the socket
     b broken  // the stream is lost: every request fails at once
     i txn  // the last ReadyForQuery status: 73 idle, 84 in a transaction, 69 failed one
-    String lasterr  // last ErrorResponse (`[SQLSTATE] message`) / failure text
-    PgNotice err  // …in full
     ( Vec PgStmt ) stmts  // the statement cache
     i stmt_cap
     i stmt_seq  // names the next statement
@@ -233,23 +201,7 @@ $ `stdlib/std/arc.nu`
 
 @ PgConn_drop sink PgConn h → v {}
 
-// The connection's text fields, copied out. lasterr is the last
-// ErrorResponse (`[SQLSTATE] message`), empty if none.
-@ pg_conn_lasterr PgConn h → String {
-    : ~ PgTx t ( locked_take [PgTx] . h tx )
-    : String r ( string_clone . t lasterr )
-    ( locked_restore [PgTx] . h tx t )
-    ^ r
-}
-
-// The last error's SQLSTATE (`23505` a unique violation, …), empty if none.
-@ pg_conn_sqlstate PgConn h → String {
-    : ~ PgTx t ( locked_take [PgTx] . h tx )
-    : String r ( string_clone . . t err code )
-    ( locked_restore [PgTx] . h tx t )
-    ^ r
-}
-
+// The connection's text fields, copied out.
 @ pg_conn_server_version PgConn h → String {
     : ~ PgTx t ( locked_take [PgTx] . h tx )
     : String r ( string_clone . t srv_ver )
@@ -591,24 +543,15 @@ $ `stdlib/std/arc.nu`
     ^ @ !PgCollect i { F -1 }
 }
 
-// A failed answer as its PgErr: the server's error (rc 3), kept as the
-// connection's last, or the lost stream. The answer is lent: a caller
-// whose answer succeeded moves its rows out itself (`. col res`), so a
-// result is never copied on its way to the caller.
-@ __pg_fail PgConn h PgCollect col → PgErr {
+// A failed answer as its error: the server's (rc 3), or the lost stream.
+// The answer is lent: a caller whose answer succeeded moves its rows out
+// itself (`. col res`), so a result is never copied on its way to the
+// caller.
+@ __pg_fail PgCollect col → PgError {
     ? == . col rc 3 {
-        : ~ PgTx t ( locked_take [PgTx] . h tx )
-        ?? . col err {
-            T e → {
-                = . t lasterr ( pgw_notice_text e )
-                = . t err ( pgw_notice_clone e )
-            }
-            F → {}
-        }
-        ( locked_restore [PgTx] . h tx t )
-        ^ # PgErr PgServerError
+        ?? . col err { T e → { ^ ( pg_error_server e ) } F → {} }
     } {}
-    ^ # PgErr PgConnFail
+    ^ ( pg_error # PgErrKind PgConnLost )
 }
 
 // The next whole message during startup, its payload copied out.
@@ -617,18 +560,18 @@ $ `stdlib/std/arc.nu`
     ( Vec u ) payload
 }
 
-@ __pg_next inout PgConnImpl c → !PgMsg PgErr {
+@ __pg_next inout PgConnImpl c → !PgMsg PgError {
     ~ T {
         : i n ( pgw_frame . c rxbuf . c rpos )
-        ? < n 0 { = . c broken T ^ @ !PgMsg PgErr { F # PgErr PgProtocol } } {}
+        ? < n 0 { = . c broken T ^ @ !PgMsg PgError { F ( pg_error # PgErrKind PgProtocol ) } } {}
         ? > n 0 {
             : i at . c rpos
             : i mtype ( __bget . c rxbuf at )
             : ( Vec u ) payload ( bytes_slice . c rxbuf + at 5 + at n )
             = . c rpos + at n
-            ^ @ !PgMsg PgErr { T @ PgMsg { mtype payload } }
+            ^ @ !PgMsg PgError { T @ PgMsg { mtype payload } }
         } {}
-        ? ! ( __pg_fill c ) { ^ @ !PgMsg PgErr { F # PgErr PgProtocol } } {}
+        ? ! ( __pg_fill c ) { ^ @ !PgMsg PgError { F ( pg_error # PgErrKind PgProtocol ) } } {}
     }
 }
 
@@ -680,7 +623,7 @@ $ `stdlib/std/arc.nu`
 
 // Run the whole startup→auth→ReadyForQuery sequence. `plain_fallback`:
 // sslmode=prefer found no TLS — a password goes only through SCRAM.
-@ __pg_authenticate inout PgConnImpl c s user s password b plain_fallback → !v PgErr {
+@ __pg_authenticate inout PgConnImpl c s user s password b plain_fallback → !v PgError {
     : ( Vec u ) pwbytes ( vec_new [u] )
     ( __push_raw pwbytes password )
 
@@ -688,10 +631,15 @@ $ `stdlib/std/arc.nu`
     : String scram_cfb ( scram_client_first_bare ( string_data scram_nonce ) )
     : ~ String scram_expect ( string_with_cap 0 )
 
+    // The steps come in order: SASL (1), Continue (2), Final (3), whose
+    // signature is the server's proof that it knows the password, and only
+    // then AuthenticationOk; ReadyForQuery only after that.
+    : ~ i sasl 0
+    : ~ b authed F
     : ~ i done 0
     : ~ i rc 0
     ~ == done 0 {
-        : !PgMsg PgErr mr ( __pg_next c )
+        : !PgMsg PgError mr ( __pg_next c )
         : PgMsg m ?? mr { T x → x F _ → { = done 1 = rc 1 @ PgMsg { 0 ( vec_new [u] ) } } }
         ? == done 1 {} {
             : i t . m mtype
@@ -699,7 +647,10 @@ $ `stdlib/std/arc.nu`
             ? == t 82 {
                 // AuthenticationRequest
                 : i sub ( __rd32 pl 0 )
-                ? == sub 0 {} {}  // AuthenticationOk: keep reading until Z
+                ? == sub 0 {
+                    // AuthenticationOk: keep reading until Z.
+                    ? | == sasl 0 == sasl 3 { = authed T } { = done 1 = rc 2 }
+                } {}
                 ? | == sub 3 == sub 5 {
                     // Cleartext (3) and MD5 (5) hand whoever asks the
                     // password, or a hash of it to crack offline: never
@@ -721,10 +672,12 @@ $ `stdlib/std/arc.nu`
                 } {}
                 ? == sub 10 {
                     ? == ( nurl_str_len password ) 0 { = done 1 = rc 4 } {
-                        : i _o ( __pg_scram_init c scram_cfb )
+                        ? != sasl 0 { = done 1 = rc 2 } { = sasl 1 : i _o ( __pg_scram_init c scram_cfb ) }
                     }
                 } {}
-                ? == sub 11 {
+                ? & == sub 11 != sasl 1 { = done 1 = rc 2 } {}
+                ? & == sub 11 == sasl 1 {
+                    = sasl 2
                     // SASLContinue: payload is the server-first message
                     : String sf ( __slice_str pl 4 ( vec_len [u] pl ) )
                     : ScramResult sres ( scram_compute pwbytes scram_cfb sf )
@@ -742,7 +695,7 @@ $ `stdlib/std/arc.nu`
                 ? == sub 12 {
                     // SASLFinal: payload "v=<base64 server signature>"
                     : String got ( __slice_str pl 6 ( vec_len [u] pl ) )
-                    ? ( string_eq got scram_expect ) {} { = done 1 = rc 2 }
+                    ? & == sasl 2 ( string_eq got scram_expect ) { = sasl 3 } { = done 1 = rc 2 }
                 } {}
                 ? & & & & != sub 0 != sub 3 != sub 5 != sub 10 & != sub 11 != sub 12 {
                     = done 1 = rc 2
@@ -750,7 +703,6 @@ $ `stdlib/std/arc.nu`
             } {
                 ? == t 69 {
                     = . c err ( pgw_notice pl 0 ( vec_len [u] pl ) )
-                    = . c lasterr ( pgw_notice_text . c err )
                     = done 1 = rc 3
                 } {
                     ? == t 83 {
@@ -771,17 +723,17 @@ $ `stdlib/std/arc.nu`
                         = . c be_key ( __rd32 pl 4 )
                     } {}
                     ? == t 78 {} {}  // NoticeResponse
-                    ? == t 90 { = . c txn ( __bget pl 0 ) = done 1 = rc 0 } {}  // ReadyForQuery
+                    ? == t 90 { = . c txn ( __bget pl 0 ) = done 1 = rc ? authed 0 1 } {}  // ReadyForQuery
                 }
             }
         }
     }
-    ? == rc 0 { ^ @ !v PgErr { T 0 } } {}
-    ? == rc 4 { ^ @ !v PgErr { F # PgErr PgNeedPassword } } {}
-    ? == rc 5 { ^ @ !v PgErr { F # PgErr PgInsecureAuth } } {}
-    ? == rc 3 { ^ @ !v PgErr { F # PgErr PgServerError } } {}
-    ? == rc 1 { ^ @ !v PgErr { F # PgErr PgProtocol } } {}
-    ^ @ !v PgErr { F # PgErr PgAuth }
+    ? == rc 0 { ^ @ !v PgError { T 0 } } {}
+    ? == rc 4 { ^ @ !v PgError { F ( pg_error # PgErrKind PgNeedPassword ) } } {}
+    ? == rc 5 { ^ @ !v PgError { F ( pg_error # PgErrKind PgInsecureAuth ) } } {}
+    ? == rc 3 { ^ @ !v PgError { F ( pg_error_server . c err ) } } {}
+    ? == rc 1 { ^ @ !v PgError { F ( pg_error # PgErrKind PgProtocol ) } } {}
+    ^ @ !v PgError { F ( pg_error # PgErrKind PgAuth ) }
 }
 
 // ── connection ────────────────────────────────────────────────────
@@ -798,7 +750,7 @@ $ `stdlib/std/arc.nu`
     }
 }
 
-@ pg_connect s host i port s user s password s database i sslmode → !PgConn PgErr {
+@ pg_connect s host i port s user s password s database i sslmode → !PgConn PgError {
     ^ ( pg_connect_with ( net_dialer_kernel ) host port user password database sslmode )
 }
 
@@ -807,10 +759,10 @@ $ `stdlib/std/arc.nu`
 // netsim_dialer), so the same client runs over it unchanged — TLS
 // included: the upgrade runs over whatever the dialer connected (agora
 // #250, #289).
-@ pg_connect_with NetDialer d s host i port s user s password s database i sslmode → !PgConn PgErr {
+@ pg_connect_with NetDialer d s host i port s user s password s database i sslmode → !PgConn PgError {
     : TcpConn conn ?? ( net_dial d host port 0 ) {
         T c → c
-        F _ → { ^ @ !PgConn PgErr { F # PgErr PgConnFail } }
+        F _ → { ^ @ !PgConn PgError { F ( pg_error # PgErrKind PgConnFail ) } }
     }
     // ── optional TLS upgrade (SSLRequest → pure-NURL TLS, in place) ──
     : ~ i tls 0
@@ -820,12 +772,12 @@ $ `stdlib/std/arc.nu`
         ? == resp 83 {
             ?? ( tcp_starttls conn host >= sslmode 3 ) {
                 T _ → { = tls 1 }
-                F _ → { ^ @ !PgConn PgErr { F # PgErr PgTls } }
+                F _ → { ^ @ !PgConn PgError { F ( pg_error # PgErrKind PgTls ) } }
             }
         } {
             // The server declined TLS (or never answered the request).
-            ? >= sslmode 2 { ^ @ !PgConn PgErr { F # PgErr PgTls } } {}
-            ? < resp 0 { ^ @ !PgConn PgErr { F # PgErr PgConnFail } } {}
+            ? >= sslmode 2 { ^ @ !PgConn PgError { F ( pg_error_text # PgErrKind PgTls `the server does not offer TLS` ) } } {}
+            ? < resp 0 { ^ @ !PgConn PgError { F ( pg_error # PgErrKind PgConnFail ) } } {}
             = plain_fallback T
         }
     } {}
@@ -837,7 +789,6 @@ $ `stdlib/std/arc.nu`
         ( vec_with_cap [u] 65536 )
         0
         ( vec_with_cap [u] 1024 )
-        ( string_new )
         ( pgw_notice_empty )
         0
         0
@@ -864,13 +815,13 @@ $ `stdlib/std/arc.nu`
     ( pgw_put32 . c txbuf + 4 ( vec_len [u] startup ) )
     ( bytes_extend_bytes . c txbuf startup )
     = . c started 1
-    ? ! ( __pg_flush c ) { ^ @ !PgConn PgErr { F # PgErr PgConnFail } } {}
+    ? ! ( __pg_flush c ) { ^ @ !PgConn PgError { F ( pg_error # PgErrKind PgConnFail ) } } {}
 
     // Authentication failed: the connection is let go with the error (the
-    // caller only inspects the PgErr).
+    // caller only inspects the PgError).
     ?? ( __pg_authenticate c user password plain_fallback ) {
         T _ → {}
-        F e → { ^ @ !PgConn PgErr { F e } }
+        F e → { ^ @ !PgConn PgError { F e } }
     }
     // Ready: the send side starts empty, with what startup learned.
     : PgTx t @ PgTx {
@@ -880,8 +831,6 @@ $ `stdlib/std/arc.nu`
         F
         F
         . c txn
-        ( string_new )
-        ( pgw_notice_empty )
         ( vec_new [PgStmt] )
         PG_STMT_CACHE
         0
@@ -893,7 +842,7 @@ $ `stdlib/std/arc.nu`
         ( string_from host )
         ( arc_new [( Vec PgCol )] ( vec_new [PgCol] ) )
     }
-    ^ @ !PgConn PgErr { T @ PgConn { ( locked_new [PgTx] t ) ( locked_new [PgConnImpl] c ) } }
+    ^ @ !PgConn PgError { T @ PgConn { ( locked_new [PgTx] t ) ( locked_new [PgConnImpl] c ) } }
 }
 
 // ── connection URI ────────────────────────────────────────────────
@@ -907,16 +856,16 @@ $ `stdlib/std/arc.nu`
 // pg_connect implements — disable, prefer (the default, as libpq's),
 // require, verify-full. Another scheme, no host, or any other query
 // parameter is PgBadUrl: a setting the caller wrote is never ignored.
-@ pg_connect_url s url → !PgConn PgErr { ^ ( pg_connect_url_with ( net_dialer_kernel ) url ) }
+@ pg_connect_url s url → !PgConn PgError { ^ ( pg_connect_url_with ( net_dialer_kernel ) url ) }
 
 // The same, dialed through `d` (pg_connect_with).
-@ pg_connect_url_with NetDialer d s url → !PgConn PgErr {
+@ pg_connect_url_with NetDialer d s url → !PgConn PgError {
     : Url u ?? ( url_parse url ) {
         T x → x
-        F → { ^ @ !PgConn PgErr { F # PgErr PgBadUrl } }
+        F → { ^ @ !PgConn PgError { F ( pg_error # PgErrKind PgBadUrl ) } }
     }
     : b pg_scheme | == 1 ( nurl_str_eq ( string_data . u scheme ) `postgres` ) == 1 ( nurl_str_eq ( string_data . u scheme ) `postgresql` )
-    ? | ! pg_scheme == 0 ( string_len . u host ) { ^ @ !PgConn PgErr { F # PgErr PgBadUrl } } {}
+    ? | ! pg_scheme == 0 ( string_len . u host ) { ^ @ !PgConn PgError { F ( pg_error # PgErrKind PgBadUrl ) } } {}
     : ~ String user ( string_from `postgres` )
     : ~ String password ( string_new )
     : i ulen ( string_len . u userinfo )
@@ -939,7 +888,7 @@ $ `stdlib/std/arc.nu`
     ~ < k n {
         : UrlParam p ( vec_at [UrlParam] ps k )
         : i m ? == 1 ( nurl_str_eq ( string_data . p key ) `sslmode` ) ( __pg_sslmode ( string_data . p val ) ) -1
-        ? < m 0 { ^ @ !PgConn PgErr { F # PgErr PgBadUrl } } {}
+        ? < m 0 { ^ @ !PgConn PgError { F ( pg_error # PgErrKind PgBadUrl ) } } {}
         = sslmode m
         = k + k 1
     }
@@ -961,20 +910,20 @@ $ `stdlib/std/arc.nu`
 // ── simple query ──────────────────────────────────────────────────
 // Any number of statements (a script); text cells. The result is the
 // last statement's.
-@ pg_query PgConn h s sql → !PgResult PgErr {
+@ pg_query PgConn h s sql → !PgResult PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
     ? . t broken {
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgResult PgErr { F # PgErr PgConnFail }
+        ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
     } {}
     ( pgw_query . t buf sql )
     : i id ( __pg_slot_plain t ch )
     : b drive ( __pg_claim t )
     ( locked_restore [PgTx] . h tx t )
     : PgCollect col ( __pg_wait h ch id drive )
-    ? == . col rc 0 { ^ @ !PgResult PgErr { T . col res } } {}
-    ^ @ !PgResult PgErr { F ( __pg_fail h col ) }
+    ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
+    ^ @ !PgResult PgError { F ( __pg_fail col ) }
 }
 
 // ── extended query: parameters, binary cells, the statement cache ──
@@ -985,7 +934,7 @@ $ `stdlib/std/arc.nu`
 // round trip: Bind (each value in the format its type takes best,
 // pgw_param_fmt), Execute, Sync. Cells of the fixed-width types come
 // binary, the rest as text.
-@ pg_query_params PgConn h s sql ( Vec PgVal ) params → !PgResult PgErr {
+@ pg_query_params PgConn h s sql ( Vec PgVal ) params → !PgResult PgError {
     ^ ( __pg_extended h sql params )
 }
 
@@ -1031,13 +980,13 @@ $ `stdlib/std/arc.nu`
 
 // Parse + Describe + Sync under `name`: the statement as the server sees
 // it, the formats its results will be asked in decided from the columns.
-@ __pg_prepare PgConn h s sql i seq → !PgStmt PgErr {
+@ __pg_prepare PgConn h s sql i seq → !PgStmt PgError {
     : String name ( __pg_stmt_name seq )
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
     ? . t broken {
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgStmt PgErr { F # PgErr PgConnFail }
+        ^ @ !PgStmt PgError { F ( pg_error # PgErrKind PgConnFail ) }
     } {}
     ( pgw_parse . t buf ( string_data name ) sql )
     ( pgw_describe . t buf 83 ( string_data name ) )
@@ -1047,7 +996,7 @@ $ `stdlib/std/arc.nu`
     : i clock . t clock
     ( locked_restore [PgTx] . h tx t )
     : PgCollect col ( __pg_wait h ch id drive )
-    ? != . col rc 0 { ^ @ !PgStmt PgErr { F ( __pg_fail h col ) } } {}
+    ? != . col rc 0 { ^ @ !PgStmt PgError { F ( __pg_fail col ) } } {}
     // The columns, each in the format it will be asked in.
     : ( Vec PgCol ) desc ( _pg_cols . col res )
     : i nc ( vec_len [PgCol] desc )
@@ -1069,7 +1018,7 @@ $ `stdlib/std/arc.nu`
         ? > nbin 0 { ( vec_extend [i] rfmts fmts ) } {}
     }
     : ( Vec i ) poids ?? . col param_oids { T v → ( vec_clone [i] v ) F → ( vec_new [i] ) }
-    ^ @ !PgStmt PgErr { T @ PgStmt {
+    ^ @ !PgStmt PgError { T @ PgStmt {
             ( string_from sql )
             ( __pg_hash sql )
             seq
@@ -1110,7 +1059,7 @@ $ `stdlib/std/arc.nu`
     ( locked_restore [PgTx] . h tx t )
 }
 
-@ __pg_extended PgConn h s sql ( Vec PgVal ) params → !PgResult PgErr {
+@ __pg_extended PgConn h s sql ( Vec PgVal ) params → !PgResult PgError {
     : i hsh ( __pg_hash sql )
     : ~ i tries 0
     ~ T {
@@ -1118,7 +1067,7 @@ $ `stdlib/std/arc.nu`
         : ~ PgTx t ( locked_take [PgTx] . h tx )
         ? . t broken {
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !PgResult PgErr { F # PgErr PgConnFail }
+            ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
         } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
@@ -1129,7 +1078,7 @@ $ `stdlib/std/arc.nu`
                 T x → x
                 F → {
                     ( locked_restore [PgTx] . h tx t )
-                    ^ @ !PgResult PgErr { F # PgErr PgProtocol }
+                    ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgProtocol ) }
                 }
             }
             = . st used . t clock
@@ -1148,8 +1097,8 @@ $ `stdlib/std/arc.nu`
                 = tries 1
                 ( __pg_forget h ( __pg_stmt_name sseq ) )
             } {
-                ? == . col rc 0 { ^ @ !PgResult PgErr { T . col res } } {}
-                ^ @ !PgResult PgErr { F ( __pg_fail h col ) }
+                ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
+                ^ @ !PgResult PgError { F ( __pg_fail col ) }
             }
         } {
             // Not cached, or no cache: prepare under a name of its own (an
@@ -1162,7 +1111,7 @@ $ `stdlib/std/arc.nu`
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
             ? . t2 broken {
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !PgResult PgErr { F # PgErr PgConnFail }
+                ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
             } {}
             ( pgw_bind . t2 buf `` ( string_data . st name ) params . st param_oids . st rfmts )
             ( pgw_execute . t2 buf `` 0 )
@@ -1182,11 +1131,11 @@ $ `stdlib/std/arc.nu`
             : b drive ( __pg_claim t2 )
             ( locked_restore [PgTx] . h tx t2 )
             : PgCollect col ( __pg_wait h ch id drive )
-            ? == . col rc 0 { ^ @ !PgResult PgErr { T . col res } } {}
-            ^ @ !PgResult PgErr { F ( __pg_fail h col ) }
+            ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
+            ^ @ !PgResult PgError { F ( __pg_fail col ) }
         }
     }
-    ^ @ !PgResult PgErr { F # PgErr PgProtocol }
+    ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgProtocol ) }
 }
 
 // ── many runs of one statement, pipelined ─────────────────────────
@@ -1197,10 +1146,10 @@ $ `stdlib/std/arc.nu`
 // with its own Sync, so a failed run ends only itself: the results come
 // back in the order of `sets`, and the call fails with the first run that
 // did (the runs after it ran all the same). No sets, no results.
-@ pg_query_many PgConn h s sql ( Vec ( Vec PgVal ) ) sets → !( Vec PgResult ) PgErr {
+@ pg_query_many PgConn h s sql ( Vec ( Vec PgVal ) ) sets → !( Vec PgResult ) PgError {
     : i n ( vec_len [( Vec PgVal )] sets )
     : ( Vec PgResult ) out ( vec_with_cap [PgResult] n )
-    ? == n 0 { ^ @ !( Vec PgResult ) PgErr { T out } } {}
+    ? == n 0 { ^ @ !( Vec PgResult ) PgError { T out } } {}
     : i hsh ( __pg_hash sql )
     : ~ i tries 0
     ~ T {
@@ -1209,7 +1158,7 @@ $ `stdlib/std/arc.nu`
         : ~ PgTx t ( locked_take [PgTx] . h tx )
         ? . t broken {
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !( Vec PgResult ) PgErr { F # PgErr PgConnFail }
+            ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
         } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
@@ -1218,7 +1167,7 @@ $ `stdlib/std/arc.nu`
                 T x → x
                 F → {
                     ( locked_restore [PgTx] . h tx t )
-                    ^ @ !( Vec PgResult ) PgErr { F # PgErr PgProtocol }
+                    ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgProtocol ) }
                 }
             }
             = . st used . t clock
@@ -1237,13 +1186,13 @@ $ `stdlib/std/arc.nu`
             ( locked_restore [PgTx] . h tx t )
             ?? ( __pg_wait_all h ch first n drive == tries 0 out ) {
                 T retry → {
-                    ? ! retry { ^ @ !( Vec PgResult ) PgErr { T out } } {}
+                    ? ! retry { ^ @ !( Vec PgResult ) PgError { T out } } {}
                     // A stale statement failed every run before any did
                     // anything: close it, prepare afresh, run them again.
                     = tries 1
                     ( __pg_forget h ( __pg_stmt_name sseq ) )
                 }
-                F e → { ^ @ !( Vec PgResult ) PgErr { F e } }
+                F e → { ^ @ !( Vec PgResult ) PgError { F e } }
             }
         } {
             : i seq . t stmt_seq
@@ -1251,12 +1200,12 @@ $ `stdlib/std/arc.nu`
             ( locked_restore [PgTx] . h tx t )
             : PgStmt st ?? ( __pg_prepare h sql seq ) {
                 T x → x
-                F e → { ^ @ !( Vec PgResult ) PgErr { F e } }
+                F e → { ^ @ !( Vec PgResult ) PgError { F e } }
             }
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
             ? . t2 broken {
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !( Vec PgResult ) PgErr { F # PgErr PgConnFail }
+                ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
             } {}
             // Into the cache, as pg_query_params does — or, with no room or
             // a twin prepared meanwhile, closed by the last run, before its
@@ -1282,12 +1231,12 @@ $ `stdlib/std/arc.nu`
             : b drive ( __pg_claim t2 )
             ( locked_restore [PgTx] . h tx t2 )
             ?? ( __pg_wait_all h ch first n drive F out ) {
-                T _ → { ^ @ !( Vec PgResult ) PgErr { T out } }
-                F e → { ^ @ !( Vec PgResult ) PgErr { F e } }
+                T _ → { ^ @ !( Vec PgResult ) PgError { T out } }
+                F e → { ^ @ !( Vec PgResult ) PgError { F e } }
             }
         }
     }
-    ^ @ !( Vec PgResult ) PgErr { F # PgErr PgProtocol }
+    ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgProtocol ) }
 }
 
 // The answers to requests first … first + n - 1, queued on `ch` (`drive` T
@@ -1297,9 +1246,9 @@ $ `stdlib/std/arc.nu`
 // answer (F, its error kept as the connection's last). T T when the first
 // run failed on a stale statement outside a transaction and `may_retry`:
 // every run then failed the same way, before doing anything.
-@ __pg_wait_all PgConn h ( Channel PgReply ) ch i first i n b drive b may_retry ( Vec PgResult ) out → !b PgErr {
+@ __pg_wait_all PgConn h ( Channel PgReply ) ch i first i n b drive b may_retry ( Vec PgResult ) out → !b PgError {
     : ~ b failed F
-    : ~ PgErr ferr # PgErr PgConnFail
+    : ~ ? PgError ferr @ ?PgError { F }
     : ~ b stale F
     : ~ i k 0
     ~ < k n {
@@ -1310,14 +1259,14 @@ $ `stdlib/std/arc.nu`
             ? & & & may_retry == k 0 == . col rc 3 & == . col txn 73 ( __pg_stale_err . col err ) { = stale T } {}
             ? ! failed {
                 = failed T
-                = ferr ( __pg_fail h col )
+                = ferr @ ?PgError { T ( __pg_fail col ) }
             } {}
         }
         = k + k 1
     }
-    ? stale { ^ @ !b PgErr { T T } } {}
-    ? failed { ^ @ !b PgErr { F ferr } } {}
-    ^ @ !b PgErr { T F }
+    ? stale { ^ @ !b PgError { T T } } {}
+    ?? ferr { T e → { ^ @ !b PgError { F e } } F → {} }
+    ^ @ !b PgError { T F }
 }
 
 // ── connection pool ───────────────────────────────────────────────
@@ -1325,21 +1274,21 @@ $ `stdlib/std/arc.nu`
 // a time (stdlib/std/pool.nu). A connection coming back that lost its
 // stream is dropped; one left inside a transaction is rolled back first
 // — and dropped if that fails — so the next borrower starts clean.
-@ pg_pool_new s host i port s user s password s database i sslmode PoolCfg cfg → ( Pool PgConn PgErr ) {
+@ pg_pool_new s host i port s user s password s database i sslmode PoolCfg cfg → ( Pool PgConn PgError ) {
     : String h ( string_from host )
     : String u ( string_from user )
     : String pw ( string_from password )
     : String db ( string_from database )
-    ^ ( pool_new [PgConn PgErr]
-    \ → !PgConn PgErr { ^ ( pg_connect ( string_data h ) port ( string_data u ) ( string_data pw ) ( string_data db ) sslmode ) }
+    ^ ( pool_new [PgConn PgError]
+    \ → !PgConn PgError { ^ ( pg_connect ( string_data h ) port ( string_data u ) ( string_data pw ) ( string_data db ) sslmode ) }
     \ PgConn c → b { ^ ( pg_conn_reset c ) }
     cfg
-    # PgErr PgPoolTimeout
-    # PgErr PgPoolClosed )
+    ( pg_error # PgErrKind PgPoolTimeout )
+    ( pg_error # PgErrKind PgPoolClosed ) )
 }
 
-@ pg_pool_get ( Pool PgConn PgErr ) pool → !( Pooled PgConn PgErr ) PgErr {
-    ^ ( pool_get [PgConn PgErr] pool )
+@ pg_pool_get ( Pool PgConn PgError ) pool → !( Pooled PgConn PgError ) PgError {
+    ^ ( pool_get [PgConn PgError] pool )
 }
 
 // The connection a pool checkout holds, lent while the guard lives.

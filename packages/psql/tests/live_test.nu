@@ -36,7 +36,7 @@ $ `src/pg.nu`
     ?? ( env_get name ) { T v → ^ v F → ^ ( string_from dflt ) }
 }
 
-@ connect Dsn d i sslmode → !PgConn PgErr {
+@ connect Dsn d i sslmode → !PgConn PgError {
     ^ ( pg_connect ( string_data . d host ) . d port ( string_data . d user ) ( string_data . d password ) ( string_data . d db ) sslmode )
 }
 
@@ -68,9 +68,23 @@ $ `src/pg.nu`
 @ q PgConn c s sql → b {
     ?? ( pg_query c sql ) {
         T _ → { ^ T }
-        F _ → { ( nurl_print `  ` ) ( nurl_print ( string_data ( pg_conn_lasterr c ) ) ) ( nurl_print `\n` ) ^ F }
+        F e → { ( nurl_print `  ` ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) ^ F }
     }
 }
+
+@ str_is String a s want → b { ^ != 0 ( nurl_str_eq ( string_data a ) want ) }
+
+// T when a checkout fails with an error of this name (`` for one that
+// succeeds).
+@ refused_as ( Pool PgConn PgError ) pool s name → b {
+    ?? ( pg_pool_get pool ) {
+        T _ → { ^ == ( nurl_str_len name ) 0 }
+        F e → { ^ != 0 ( nurl_str_eq ( pg_err_name e ) name ) }
+    }
+}
+
+// T when the request failed with this SQLSTATE.
+@ fails_with ! PgResult PgError r s sqlstate → b { ^ ?? r { T _ → F F e → ( pg_err_is e sqlstate ) } }
 
 @ opt_i_is ? i o i want → b { ?? o { T x → { ^ == x want } F → { ^ F } } }
 
@@ -120,7 +134,7 @@ $ `src/pg.nu`
 @ one_int PgConn c s sql ( Vec PgVal ) ps → i {
     ?? ( pg_query_params c sql ps ) {
         T r → { ?? ( pg_row_i r 0 0 ) { T x → ^ x F → ^ -1 } }
-        F _ → { ( nurl_print `  ` ) ( nurl_print ( string_data ( pg_conn_lasterr c ) ) ) ( nurl_print `\n` ) ^ -1 }
+        F e → { ( nurl_print `  ` ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) ^ -1 }
     }
 }
 
@@ -163,12 +177,12 @@ $ `src/pg.nu`
     }
     ?? ( connect d 3 ) {
         T c → { ( ok `verify-full refuses a self-signed certificate` F ) }
-        F e → { ( ok `verify-full refuses a self-signed certificate` ?? e { PgTls → T _ → F } ) }
+        F e → { ( ok `verify-full refuses a self-signed certificate` ?? . e kind { PgTls → T _ → F } ) }
     }
     : Dsn bad @ Dsn { ( string_clone . d host ) . d port ( string_clone . d user ) ( string_from `wrong password` ) ( string_clone . d db ) }
     ?? ( connect bad 2 ) {
         T c → { ( ok `a wrong password is refused` F ) }
-        F e → { ( ok `a wrong password is refused` ?? e { PgServerError → T PgAuth → T _ → F } ) }
+        F e → { ( ok `a wrong password is refused` ?? . e kind { PgServerError → T PgAuth → T _ → F } ) }
     }
 
     : PgConn c ?? ( connect d 2 ) { T x → x F e → { ( nurl_print `connect failed\n` ) ^ 1 } }
@@ -208,7 +222,7 @@ $ `src/pg.nu`
     ( vec_push [PgVal] row @ PgVal { PgNull } )
     ?? ( pg_query_params c `INSERT INTO nurl_t VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)` row ) {
         T r → { ( ok `insert with typed parameters` == ( pg_result_affected r ) 1 ) }
-        F _ → { ( ok `insert with typed parameters` F ) ( nurl_print ( string_data ( pg_conn_lasterr c ) ) ) ( nurl_print `\n` ) }
+        F e → { ( ok `insert with typed parameters` F ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) }
     }
     ?? ( pg_query_params c `SELECT id, small, big, name, score, ratio, flag, born, seen, at, uid, blob, amount, note FROM nurl_t WHERE id = $1` ( params1 ( ival 1 ) ) ) {
         T r → {
@@ -233,13 +247,12 @@ $ `src/pg.nu`
             ( ok `binary formats were asked for` & == ( pg_result_col_type r 0 ) PG_INT4 == ( pg_result_col_fmt r 0 ) 1 )
             ( ok `text format for numeric` == ( pg_result_col_fmt r 12 ) 0 )
         }
-        F _ → { ( ok `select with a parameter` F ) ( nurl_print ( string_data ( pg_conn_lasterr c ) ) ) ( nurl_print `\n` ) }
+        F e → { ( ok `select with a parameter` F ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) }
     }
     // The server infers each parameter's type; a value is sent the way that type takes it.
     ( ok `int into a numeric expression` == ( one_int c `SELECT ($1::numeric * 2)::int8` ( params1 ( ival 21 ) ) ) 42 )
     ( ok `text into an int4` == ( one_int c `SELECT $1::int4 + 1` ( params1 ( tval `41` ) ) ) 42 )
-    ( ok `int2 out of range is the server's error` == ( one_int c `SELECT $1::int2` ( params1 ( ival 70000 ) ) ) -1 )
-    ( ok `…22003` != 0 ( nurl_str_eq ( string_data ( pg_conn_sqlstate c ) ) `22003` ) )
+    ( ok `int2 out of range is the server's error` ( fails_with ( pg_query_params c `SELECT $1::int2` ( params1 ( ival 70000 ) ) ) `22003` ) )
     ( ok `the connection is still usable` == ( one_int c `SELECT $1::int8` ( params1 ( ival 7 ) ) ) 7 )
 
     // ── the statement cache ──
@@ -262,7 +275,7 @@ $ `src/pg.nu`
     ( ok `stale: alter` ( q c `ALTER TABLE nurl_s ADD COLUMN b text DEFAULT 'x'` ) )
     ?? ( pg_query_params c `SELECT * FROM nurl_s WHERE a = $1` ( params1 ( ival 5 ) ) ) {
         T r → { ( ok `stale: re-prepared, new shape` & == . r ncols 2 ( opt_s_is ( pg_row_s r 0 1 ) `x` ) ) }
-        F _ → { ( ok `stale: re-prepared, new shape` F ) ( nurl_print ( string_data ( pg_conn_lasterr c ) ) ) ( nurl_print `\n` ) }
+        F e → { ( ok `stale: re-prepared, new shape` F ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) }
     }
     // The same for a batch: every run of the stale statement failed alike,
     // so the batch is prepared afresh and run again, whole.
@@ -273,7 +286,7 @@ $ `src/pg.nu`
     ( ok `stale many: alter` ( q c `ALTER TABLE nurl_s ADD COLUMN c int4 DEFAULT 9` ) )
     ?? ( pg_query_many c `SELECT * FROM nurl_s WHERE a = $1` ( int_sets 5 2 ) ) {
         T rs → { ( ok `stale many: re-prepared, new shape` & == ( vec_len [PgResult] rs ) 2 & == . ( vec_at [PgResult] rs 0 ) ncols 3 ( opt_i_is ( pg_row_i ( vec_at [PgResult] rs 0 ) 0 2 ) 9 ) ) }
-        F _ → { ( ok `stale many: re-prepared, new shape` F ) ( nurl_print ( string_data ( pg_conn_lasterr c ) ) ) ( nurl_print `\n` ) }
+        F e → { ( ok `stale many: re-prepared, new shape` F ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) }
     }
     ( ok `DEALLOCATE ALL under the cache` ( q c `DEALLOCATE ALL` ) )
     ( ok `…prepared again` == ( one_int c `SELECT $1::int8 + 100` ( params1 ( ival 3 ) ) ) 103 )
@@ -285,7 +298,23 @@ $ `src/pg.nu`
     // ── errors and transactions ──
     ?? ( pg_query_params c `SELEKT 1` ( vec_new [PgVal] ) ) {
         T _ → { ( ok `syntax error` F ) }
-        F e → { ( ok `syntax error` & ?? e { PgServerError → T _ → F } != 0 ( nurl_str_eq ( string_data ( pg_conn_sqlstate c ) ) `42601` ) ) }
+        F e → { ( ok `syntax error` & & ?? . e kind { PgServerError → T _ → F } ( pg_err_is e `42601` ) == . ( pg_err_info e ) position 1 ) }
+    }
+    // What a violated constraint says of itself.
+    ( ok `errors: setup` ( q c `DROP TABLE IF EXISTS nurl_e; CREATE TABLE nurl_e (a int4 CONSTRAINT nurl_e_once UNIQUE, b int4 NOT NULL); INSERT INTO nurl_e VALUES (1, 1)` ) )
+    ?? ( pg_query_params c `INSERT INTO nurl_e VALUES ($1, 1)` ( params1 ( ival 1 ) ) ) {
+        T _ → { ( ok `errors: a unique violation` F ) }
+        F e → {
+            : PgNotice n ( pg_err_info e )
+            ( ok `errors: a unique violation` ( pg_err_is e `23505` ) )
+            ( ok `errors: …names its constraint and table` & & ( str_is . n constraint `nurl_e_once` ) ( str_is . n table `nurl_e` ) ( str_is . n schema `public` ) )
+            ( ok `errors: …and the values, in the detail` ( str_is . n detail `Key (a)=(1) already exists.` ) )
+            ( ok `errors: …and doing it again is no use` ?? ( pg_err_retry e ) { PgRetryNo → T _ → F } )
+        }
+    }
+    ?? ( pg_query_params c `INSERT INTO nurl_e VALUES ($1, NULL)` ( params1 ( ival 2 ) ) ) {
+        T _ → { ( ok `errors: a NULL names its column` F ) }
+        F e → { ( ok `errors: a NULL names its column` & ( pg_err_is e `23502` ) ( str_is . ( pg_err_info e ) column `b` ) ) }
     }
     ( ok `begin` ( q c `BEGIN` ) )
     ( ok `in a transaction` == ( pg_conn_txn_status c ) 84 )
@@ -315,8 +344,8 @@ $ `src/pg.nu`
     }
 
     // ── the pool: fibers ──
-    : ( Pool PgConn PgErr ) pool ( pg_pool_new ( string_data . d host ) . d port ( string_data . d user ) ( string_data . d password ) ( string_data . d db ) 2 @ PoolCfg { 1 3 10000 60000 } )
-    ( ok `pool fill` ?? ( pool_fill [PgConn PgErr] pool ) { T _ → T F _ → F } )
+    : ( Pool PgConn PgError ) pool ( pg_pool_new ( string_data . d host ) . d port ( string_data . d user ) ( string_data . d password ) ( string_data . d db ) 2 @ PoolCfg { 1 3 10000 60000 } )
+    ( ok `pool fill` ?? ( pool_fill [PgConn PgError] pool ) { T _ → T F _ → F } )
     : Atomic good ( atomic_new 0 )
     : Atomic most ( atomic_new 0 )
     ( runtime_init 4 )
@@ -328,9 +357,9 @@ $ `src/pg.nu`
             ~ < k 20 {
                 ?? ( pg_pool_get pool ) {
                     T g → {
-                        : PgConn pc ( pooled_get [PgConn PgErr] g )
+                        : PgConn pc ( pooled_get [PgConn PgError] g )
                         ? == ( one_int pc `SELECT $1::int8 + $2::int8` ( params2 ( ival me ) ( ival k ) ) ) + me k { ( atomic_add good 1 ) } {}
-                        ( atomic_max most ( pool_live [PgConn PgErr] pool ) )
+                        ( atomic_max most ( pool_live [PgConn PgError] pool ) )
                     }
                     F _ → {}
                 }
@@ -353,7 +382,7 @@ $ `src/pg.nu`
             ~ < k 10 {
                 ?? ( pg_pool_get pool ) {
                     T g → {
-                        ? == ( one_int ( pooled_get [PgConn PgErr] g ) `SELECT $1::int8 + $2::int8` ( params2 ( ival me ) ( ival k ) ) ) + me k { ( atomic_add good 1 ) } {}
+                        ? == ( one_int ( pooled_get [PgConn PgError] g ) `SELECT $1::int8 + $2::int8` ( params2 ( ival me ) ( ival k ) ) ) + me k { ( atomic_add good 1 ) } {}
                     }
                     F _ → {}
                 }
@@ -364,7 +393,7 @@ $ `src/pg.nu`
     }
     ~ th ts { ( thread_join th ) }
     ( ok `pool on threads: every query` == ( atomic_load good ) 280 )
-    ( ok `pool: never more than max` <= ( pool_live [PgConn PgErr] pool ) 3 )
+    ( ok `pool: never more than max` <= ( pool_live [PgConn PgError] pool ) 3 )
 
     // ── pipelining: one connection, many fibers at once ──
     // Every fiber's answers are its own, an error stays with the request
@@ -459,6 +488,25 @@ $ `src/pg.nu`
     }
     ( pg_conn_set_stmt_cache shared 64 )
 
+    // Every failed request has its own error, whoever else fails meanwhile.
+    : Atomic own ( atomic_new 0 )
+    = pf 0
+    ~ < pf 16 {
+        : b div == % pf 2 0
+        : PgConn sc ( PgConn_share shared )
+        : Atomic mine ( Atomic_share own )
+        ( spawn \ → v {
+            : ~ i k 0
+            ~ < k 200 {
+                ? ( fails_with ( pg_query sc ? div `SELECT 1/0` `SELECT 'x'::int` ) ? div `22012` `22P02` ) { ( atomic_add mine 1 ) } {}
+                = k + k 1
+            }
+        } )
+        = pf + pf 1
+    }
+    ( runtime_run )
+    ( ok `pipeline: 3200 failures, every error its own` == ( atomic_load own ) 3200 )
+
     // The server ends the session while requests are queued on it.
     : i victim ( one_int shared `SELECT pg_backend_pid()::int8` ( vec_new [PgVal] ) )
     : Atomic lost_n ( atomic_new 0 )
@@ -467,7 +515,8 @@ $ `src/pg.nu`
         : PgConn sc ( PgConn_share shared )
         : Atomic ln ( Atomic_share lost_n )
         ( spawn \ → v {
-            ?? ( pg_query sc `SELECT pg_sleep(0.3)` ) { T _ → {} F _ → { ( atomic_add ln 1 ) } }
+            // (The one that ran is told why; those behind it lose the stream.)
+            ?? ( pg_query sc `SELECT pg_sleep(0.3)` ) { T _ → {} F e → { ?? ( pg_err_retry e ) { PgRetryUnknown → { ( atomic_add ln 1 ) } _ → {} } } }
         } )
         = pf + pf 1
     }
@@ -478,17 +527,29 @@ $ `src/pg.nu`
         ?? ( pg_query_params killer `SELECT pg_terminate_backend($1::int4)` kp ) { T _ → {} F _ → {} }
     } )
     ( runtime_run )
-    ( ok `pipeline: a lost stream fails every request on it` == ( atomic_load lost_n ) 6 )
+    ( ok `pipeline: a lost stream fails every request on it, each as unknown` == ( atomic_load lost_n ) 6 )
     ( ok `pipeline: and the connection says so` ! ( pg_conn_ok shared ) )
     ( ok `pipeline: a request after it fails at once` ?? ( pg_query shared `SELECT 1` ) { T _ → F F e → != 0 ( nurl_str_eq ( pg_err_name e ) `PgConnFail` ) } )
 
+    // The pool's own errors, more than once each.
+    : ( Pool PgConn PgError ) one ( pg_pool_new ( string_data . d host ) . d port ( string_data . d user ) ( string_data . d password ) ( string_data . d db ) 2 @ PoolCfg { 0 1 10 60000 } )
+    ?? ( pg_pool_get one ) {
+        T g → {
+            ( ok `pool: none free in time` & ( refused_as one `PgPoolTimeout` ) ( refused_as one `PgPoolTimeout` ) )
+        }
+        F _ → { ( ok `pool: none free in time` F ) }
+    }
+    ( ok `pool: and the connection came back` ( refused_as one `` ) )
+    ( pool_close [PgConn PgError] one )
+    ( ok `pool: closed` & ( refused_as one `PgPoolClosed` ) ( refused_as one `PgPoolClosed` ) )
+
     // A connection given back inside a transaction is rolled back.
     ?? ( pg_pool_get pool ) {
-        T g → { ( ok `pool: begin and leave` ( q ( pooled_get [PgConn PgErr] g ) `BEGIN` ) ) }
+        T g → { ( ok `pool: begin and leave` ( q ( pooled_get [PgConn PgError] g ) `BEGIN` ) ) }
         F _ → {}
     }
     ?? ( pg_pool_get pool ) {
-        T g → { ( ok `pool: the next borrower is idle` == ( pg_conn_txn_status ( pooled_get [PgConn PgErr] g ) ) 73 ) }
+        T g → { ( ok `pool: the next borrower is idle` == ( pg_conn_txn_status ( pooled_get [PgConn PgError] g ) ) 73 ) }
         F _ → {}
     }
     ( runtime_shutdown )

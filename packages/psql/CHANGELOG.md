@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.7.0] — 2026-12-24
+
+Requires NURL 0.78.0.
+
+### Changed (breaking)
+
+- A failed request answers with a `PgError`, a struct, where it was the enum `PgErr`: match on `. e kind`. It carries what the server said of this request: SQLSTATE, message, detail, hint, schema, table, column, constraint and position. `pg_err_text`, `pg_err_is` and `pg_err_info` read it, and `pg_err_retry` says whether the same work may be done again.
+- `pg_conn_lasterr` and `pg_conn_sqlstate` are gone; use `pg_err_text` and `pg_err_is` on the error. With several fibers on one connection they could return another request's error: 65 of 6400 in a test with 32 fibers.
+- A connection lost while a request is on its way is `PgConnLost`: the request may have run. `PgConnFail` means it was never sent.
+- `pgw_notice_text` is `pg_err_text`; `PgNotice` has five more fields.
+
+### Fixed
+
+- The login follows the protocol's order. The server must prove with its SCRAM signature that it knows the password before the client takes the login as done; a server that left the proof out was accepted.
+
+### Added
+
+- `tests/hostile_test.nu`: servers that break the protocol during login. Every test program has a time limit in `tests/run.sh`, so one that hangs fails.
+
 ## [0.6.1] — 2026-12-23
 
 Requires NURL 0.78.0.

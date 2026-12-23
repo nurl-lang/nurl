@@ -25,6 +25,7 @@
 // span in the column's format; a NULL, or a value the accessor's type
 // does not hold, is F.
 
+$ `err.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -96,15 +97,6 @@ $ `stdlib/std/arc.nu`
     i tag_len  // bytes [tag_off, tag_off + tag_len) of data
 }
 
-// An ErrorResponse / NoticeResponse, the fields a caller acts on.
-: PgNotice {
-    String severity  // ERROR, FATAL, …
-    String code  // SQLSTATE
-    String message
-    String detail
-    String hint
-}
-
 @ pg_result_empty → PgResult {
     ^ ( pgw_result_with ( arc_new [( Vec PgCol )] ( vec_new [PgCol] ) ) )
 }
@@ -118,10 +110,6 @@ $ `stdlib/std/arc.nu`
 
 // The result's columns, lent.
 @ _pg_cols PgResult r → ( Vec PgCol ) { ^ ( arc_get [( Vec PgCol )] . r cols ) }
-
-@ pgw_notice_empty → PgNotice {
-    ^ @ PgNotice { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
-}
 
 // ── byte helpers ──────────────────────────────────────────────────
 @ pgw_put16 ( Vec u ) v i n → v {
@@ -403,6 +391,16 @@ $ `stdlib/std/arc.nu`
 }
 
 // ── backend message bodies ────────────────────────────────────────
+// The fields that say where: the position in the SQL, and the names of what
+// a constraint or a type was violated in.
+@ __pgw_notice_place inout PgNotice n i field String val → v {
+    ? == field 80 { = . n position ?? ( pgw_parse_int ( string_bytes val ) ) { T x → x F → 0 } ^ } {}
+    ? == field 115 { = . n schema ( string_clone val ) ^ } {}
+    ? == field 116 { = . n table ( string_clone val ) ^ } {}
+    ? == field 99 { = . n column ( string_clone val ) ^ } {}
+    ? == field 110 { = . n constraint ( string_clone val ) } {}
+}
+
 // ErrorResponse / NoticeResponse: (code byte, C string)* then a 0.
 @ pgw_notice ( Vec u ) buf i off i end → PgNotice {
     : ( Slice u ) b ( slice_from_vec [u] buf )
@@ -418,7 +416,7 @@ $ `stdlib/std/arc.nu`
                 ? == field 67 { = . n code val } {
                     ? == field 77 { = . n message val } {
                         ? == field 68 { = . n detail val } {
-                            ? == field 72 { = . n hint val } {}
+                            ? == field 72 { = . n hint val } { ( __pgw_notice_place n field val ) }
                         }
                     }
                 }
@@ -427,26 +425,6 @@ $ `stdlib/std/arc.nu`
         = k + e 1
     }
     ^ n
-}
-
-@ pgw_notice_clone PgNotice n → PgNotice {
-    ^ @ PgNotice {
-        ( string_clone . n severity )
-        ( string_clone . n code )
-        ( string_clone . n message )
-        ( string_clone . n detail )
-        ( string_clone . n hint )
-    }
-}
-
-// "[SQLSTATE] message" — the one-line form lasterr keeps.
-@ pgw_notice_text PgNotice n → String {
-    : String out ( string_with_cap + 16 ( string_len . n message ) )
-    ( string_push_str out `[` )
-    ( string_append out . n code )
-    ( string_push_str out `] ` )
-    ( string_append out . n message )
-    ^ out
 }
 
 // RowDescription: the columns, with the format each will arrive in.
