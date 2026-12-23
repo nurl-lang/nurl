@@ -50,6 +50,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -608,6 +609,8 @@ class Oracle:
             hit = next((m for m in map(ERR.match, err.splitlines()) if m and m.group("sev") == "error"), None)
             return r.returncode, err, hit, ll
         first = errors(src)
+        if first[2] is None and first[0] != 0:
+            return "", f"crash: nurlc exit {first[0]} with no error line, where it had one the first time"
         code = CURE.search(first[2].group("msg")) if first[2] else None
         if not code or "…" in code.group(1):
             return "", None
@@ -675,10 +678,17 @@ class Oracle:
     def sanitized(self, d):
         """What AddressSanitizer says of the program when it runs."""
         exe = os.path.join(d, "a.x")
-        b = subprocess.run([os.path.join(ROOT, "nurl.sh"), os.path.join(d, "a.nu"), exe],
-                           capture_output=True, cwd=d, env=dict(self.env, NURL_SAN="1"), timeout=4 * self.timeout)
+        # (a group of its own: what nurl.sh started ends with it)
+        b = subprocess.Popen([os.path.join(ROOT, "nurl.sh"), os.path.join(d, "a.nu"), exe], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, cwd=d, env=dict(self.env, NURL_SAN="1"), start_new_session=True)
+        try:
+            err = b.communicate(timeout=4 * self.timeout)[1]
+        except subprocess.TimeoutExpired:
+            os.killpg(b.pid, signal.SIGKILL)
+            b.communicate()
+            raise
         if b.returncode != 0:
-            return "asan: does not build: " + b.stderr.decode("utf-8", "replace").strip()[-240:]
+            return "asan: does not build: " + err.decode("utf-8", "replace").strip()[-240:]
         try:
             r = subprocess.run([exe], capture_output=True, cwd=d, timeout=self.timeout)
         except subprocess.TimeoutExpired:

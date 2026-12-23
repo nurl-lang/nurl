@@ -50,6 +50,7 @@ $ `stdlib/core/vec.nu`
 @ returned → i { ^ ( text ) }
 @ call_by_name → i { ^ ( take b : 1.5 a : 2 ) }
 @ closure_argument → i { : ( @ i i ) f \ i n → i { ^ n } ^ ( f `3` ) }
+@ closure_of_a_result → i { : ( @ i ! i s ? i ) f 5 ^ 0 }
 : i g_limit `ten`
 
 @ main → i { ^ 0 }

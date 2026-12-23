@@ -794,9 +794,14 @@ class FnCheck:
 
     def kept_element(self, place, named):
         """Is `place` an element of a slice, or a part of one? With `named`:
-        of any container?"""
+        of any container, or the payload of an enum of the program's, which
+        an arm is lent?"""
         vid, path = place
         for k, e in enumerate(path):
+            if named and e.startswith("#"):
+                ty = self.ty_at(self.fn.vars[vid].ty, tuple(path[:k]))
+                if ty is not None and ty[0] == "named":
+                    return True
             if e == "*":
                 if named:
                     return True
@@ -4737,7 +4742,11 @@ class FnCheck:
                             and fty is not None and self.T.copyable(fty)
                             and (any(r[1] == k for r in sm.get("rholds", ()))
                                  or any(x[2] == k for x in sm.get("stores", ()))))
-                    if not (fty is not None and self.T.is_scalar(fty)) and not kept:
+                    # (…and so is an element of a slice, which the slice
+                    # keeps: kept_element)
+                    elem = (fty is not None and self.T.copyable(fty)
+                            and self.kept_element((ops[k][1], tuple(ops[k][2])), False))
+                    if not (fty is not None and self.T.is_scalar(fty)) and not kept and not elem:
                         own_takes.add(ops[k][1])
                     # (…and a part of a binding that is a whole `inout`
                     # parameter's alias, `b.buf`: the parameter's own part;

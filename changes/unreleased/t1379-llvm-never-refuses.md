@@ -48,6 +48,16 @@
   program that drops no other `( Rc i )` called `Rc_drop` and never wrote
   it (`use of undefined value`), and so did a nested option, a result or a
   slice of an `Rc`, a `Box`, a `Deque` or an `Arc`.
+- **The caret stands under the value it is about** (AGORA-1379): after a
+  `→` or another character of several bytes on the line it stood too far
+  to the right. The column in `file:line:column` still counts bytes, as
+  editors and the language server read it.
+- **A global `f32` keeps the sign of a zero** (AGORA-1379): `-0.0`, and a
+  negative value too small for the type, was `0.0`.
+- **Another name of an enum's payload can be handed to a `sink` and the
+  payload read afterwards** (AGORA-1506), and an element of an `inout`
+  slice can be handed to one that may panic: both are copied for the
+  callee, and the checker no longer takes them for moved.
 
 ### Added
 

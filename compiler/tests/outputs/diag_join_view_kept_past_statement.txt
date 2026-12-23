@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_join_view_kept_past_statement.nu:13:5: error: argument 1 to 'string_data' is made in the call and released with it, and the result, which views it, is used after that. Bind the argument first: ': String t ( … )', then pass 't'. The view is good while 't' is in scope; a function that returns it returns a copy.
+compiler/tests/diag_join_view_kept_past_statement.nu:13:5: error: argument 1 to 'string_data' is made in the call and released with it, and the result, which views it, is used after that. Bind the argument first: ': String t ( … )', then pass 't'. The view is good until 't' is changed, moved or leaves its scope; a function that returns it returns a copy.
     : s w ( string_data ?? ( vec_get [String] v 1 ) { T x → x F _ → ( string_from `fresh` ) } )
     ^
 error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

@@ -2,6 +2,6 @@ COMPILE FAIL
 ERRORS
 compiler/tests/diag_trait_default_arg_type.nu:6:27: error: argument 2 to 'read' is 'f', and the parameter is 'i'. Write '# i 2.5' (it truncates toward zero).
 @ main → i { ^ ( read 1 2.5 ) }
-                          ^
+                        ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

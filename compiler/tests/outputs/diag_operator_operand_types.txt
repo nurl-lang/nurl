@@ -2,27 +2,27 @@ COMPILE FAIL
 ERRORS
 compiler/tests/diag_operator_operand_types.nu:8:29: error: operator '<<' shifts the bits of an integer, and this is a float. To scale by a power of two write the multiplication: '* x 2.0'; to shift its integer part, convert first: '# i x'.
 @ shift_float f x → f { ^ << x 1 }
-                            ^
+                          ^
 compiler/tests/diag_operator_operand_types.nu:10:32: error: '>>' takes two operands of one type, and these are 'i' and 'f'. Write '>> x # i 1.0'.
 @ shift_by_float i x → i { ^ >> x 1.0 }
-                               ^
+                             ^
 compiler/tests/diag_operator_operand_types.nu:12:35: error: '==' and '!=' compare an address with another address, or with 0 for null, and this is 's' (a raw string) beside 'i'. Write '== ( nurl_str_to_int p ) 7' for the number in the text, '!= 0 ( nurl_str_eq p `7` )' for the text, or '== # i p 7' for the address.
 @ pointer_is_number s p → b { ^ == p 7 }
-                                  ^
+                                ^
 compiler/tests/diag_operator_operand_types.nu:14:43: error: '==' and '!=' compare an address with another address, or with 0 for null, and this is 's' (a raw string) beside 'i'. Write '!= ( nurl_str_to_int p ) n' for the number in the text, '== 0 ( nurl_str_eq p ( nurl_str_int n ) )' for the text, or '!= # i p n' for the address.
 @ number_is_not_pointer s p i n → b { ^ != n p }
-                                          ^
+                                        ^
 compiler/tests/diag_operator_operand_types.nu:16:29: error: '~' takes an integer (its bits flipped), a 'b' (not) or a float (its sign), and this is 's' (a raw string). Write '~ ( nurl_str_to_int `txt` )'. (A loop is written '~ <condition> { … }', a mutable binding ': ~ <type> <name> <value>'.)
 @ complement_text → i { ^ ~ `txt` }
-                            ^
+                          ^
 compiler/tests/diag_operator_operand_types.nu:18:53: error: 'Gren' is not a variant of enum 'Color'. Its variants are: Red Green. Did you mean 'Green'? '_ → …' takes every variant the match does not name.
 @ match_misspelt Color c → i { ^ ?? c { Red → 1 Gren → 2 } }
-                                                    ^
+                                                ^
 compiler/tests/diag_operator_operand_types.nu:20:50: error: an enum literal names its variant first, and what stands there is 'i'. No such variant is in 'Color'. Its variants are: Red Green. 'Color' is written 'Red' or 'Green'. If the payload is there but the variant's name is not, every value has shifted one place left.
 @ enum_number_as_tag → i { : Color c @ Color { 1 } ^ 0 }
-                                                 ^
+                                               ^
 compiler/tests/diag_operator_operand_types.nu:22:45: error: use of undefined identifier 'Gren' — did you mean 'Green'? No binding, parameter, constant, enum variant, or function with this name is in scope
 @ enum_misspelt → i { : Color c @ Color { Gren } ^ 0 }
-                                            ^
+                                          ^
 error: aborting due to 8 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
