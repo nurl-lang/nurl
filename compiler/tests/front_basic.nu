@@ -101,7 +101,10 @@ $ `stdlib/std/front.nu`
     : !v PanicInfo r ( recover \ → v { ?? ( front_pool_take [Mine] pool 7 ) { T _ → {} F → {} } } )
     ( nurl_print ?? r { T _ → `no panic, ` F _ → `panicked, ` } )
     ( leave_one pool F )
-    ( nurl_print ?? ( front_pool_take [Mine] pool 1 ) { T _ → `usable\n` F → `empty\n` } )
+    ?? ( front_pool_take [Mine] pool 1 ) {
+        T _ → { ( nurl_print `usable\n` ) }
+        F → { ( nurl_print `empty\n` ) }
+    }
 }
 
 @ sum_units ( Front i ) f i units → i {
