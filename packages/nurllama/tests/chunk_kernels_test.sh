@@ -5,7 +5,7 @@
 #  tests/chunk_kernels_test.sh — a prefill chunk's sort of its picks by
 #  expert (lk_moe_sort) against the host's, and the f32 matvec and the
 #  Gated DeltaProduct of a batch against its positions one at a time, to the
-#  bit. Runs
+#  bit; a LayerNorm against a plain sum from first to last. Runs
 #  tests/chunk_kernels_test.nu on the CPU backend and, when there is one,
 #  the GPU.
 #
@@ -40,7 +40,7 @@ backends="cpu"
 for be in $backends; do
     if [ "$be" = cpu ]; then out=$(env -u LD_LIBRARY_PATH NURL_GPU=cpu "$WORK/ck" 2>&1); rc=$?; else out=$(env -u LD_LIBRARY_PATH "$WORK/ck" 2>&1); rc=$?; fi
     echo "$out" | sed 's/^/    /'
-    if [ $rc -eq 0 ] && [ "$(grep -c '  PASS ' <<<"$out")" = 14 ]; then
+    if [ $rc -eq 0 ] && [ "$(grep -c '  PASS ' <<<"$out")" = 20 ]; then
         echo "  PASS $be"; PASS=$((PASS+1))
     else
         echo "  FAIL $be (exit $rc)"; FAIL=$((FAIL+1))
