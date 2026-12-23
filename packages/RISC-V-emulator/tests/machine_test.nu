@@ -247,6 +247,7 @@ $ `../src/encode.nu`
     ( eq t `writev to no descriptor` ( call p 66 99 0 0 ) -9 )
     ( eq t `write from nowhere` ( call p 64 1 8 8 ) -14 )
     ( eq t `write of a negative length` ( call p 64 1 DATA -1 ) -22 )
+    ( eq t `write of nothing` ( call p 64 1 DATA 0 ) 0 )
     ( eq t `a call nobody knows` ( call p 9999 0 0 0 ) -38 )
 }
 
@@ -292,6 +293,20 @@ $ `../src/encode.nu`
     ( check t `address at the top of 64 bits` ! ( loads ( with_segment 0 -4096 100 100 ) ) )
     ( check t `address space wraps` ! ( loads ( with_segment 0 1073741800 100 9223372036854775807 ) ) )
     ( check t `more memory than the machine has` ! ( loads ( with_segment 0 CODE 100 1073000000 ) ) )
+    // a position-independent file, whose addresses the base is added to
+    : ( Vec u ) pie ( with_segment 0 -4096 100 100 )
+    ( vec_put [u] pie 16 3 )
+    : Machine low ( machine_new 32 1024 )
+    ( check t `address that wraps with the base` ! ?? ( elf_load low ( slice_from_vec [u] pie ) 1073741824 ) { T _ → T F e → F } )
+    ( eq t `and nothing is mapped` ( ctl low M_MAPPED ) 0 )
+    // a segment of half the address space is refused before anybody counts
+    // its pages: where the host can reserve 2^46 bytes that would take
+    // minutes
+    : i bits ? ( host_reserves ) 46 30
+    : Machine wide ( machine_new bits 4 )
+    : ( Vec u ) huge ( with_segment 0 0 0 << 1 & - bits 1 63 )
+    ( check t `more pages than anybody could count` ! ?? ( elf_load wide ( slice_from_vec [u] huge ) 0 ) { T _ → T F e → F } )
+    ( check t `a machine that refused a file takes another` ?? ( elf_load wide ( slice_from_vec [u] ( with_segment 0 CODE 120 120 ) ) 0 ) { T _ → T F e → F } )
     // every truncation of a sound file is refused or loads, and never more
     : ( Vec u ) whole ( with_segment 0 CODE 120 120 )
     : ~ i n 0

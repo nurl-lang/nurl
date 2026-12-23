@@ -46,7 +46,7 @@ number of them live in one process and share nothing.
 | `( machine_run m limit )` → `i` | run until `limit` instructions have retired or the machine needs its host, and say why: `STOP_LIMIT`, `STOP_ECALL`, `STOP_EBREAK`, `STOP_TRAP` |
 | `( trap_cause m )`, `( trap_value m )` | which exception it was; pc is the faulting instruction's |
 | `( machine_retired m )` → `i` | instructions retired so far |
-| `( proc_new m )`, `( proc_load p elf argv envp )`, `( proc_run p limit )` | the same machine as a Linux process; it is loaded once, into a machine with nothing mapped, and a file that is refused leaves the machine as it was |
+| `( proc_new m )`, `( proc_load p elf argv envp )`, `( proc_run p limit )` | the same machine as a Linux process; it is loaded once, into a machine with nothing mapped; a file that is no program for it leaves the machine as it was, a program with no room left for its stack does not |
 | `( disasm raw pc )`, `( encode op rd rs1 rs2 imm )` | one instruction as text, and back into bits |
 
 A run is deterministic: the same machine and the same input give the same

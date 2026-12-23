@@ -14,7 +14,8 @@ N=${3:-200} SEED=${4:-1} COUNT=${5:-400}
 WORK=${FUZZ_WORK:-$(mktemp -d)}
 mkdir -p "$WORK"
 bad=0
-for ((k = SEED; k < SEED + N; k++)); do
+for ((n = 0; n < N; n++)); do
+    k=$((SEED + n))
     p="$WORK/p$k"
     timeout 60 "$GEN" "$k" "$COUNT" "$p" || { echo "FAIL: no program for seed $k"; exit 1; }
     chmod +x "$p"
@@ -28,5 +29,5 @@ for ((k = SEED; k < SEED + N; k++)); do
         rm -f "$p" "$p.want" "$p.got" "$p.err"
     fi
 done
-echo "fuzz: $((N - bad)) of $N programs agree with qemu-riscv64 (seeds $SEED to $((SEED + N - 1)), $COUNT instructions)"
+echo "fuzz: $((N - bad)) of $N programs agree with qemu-riscv64 (from seed $SEED, $COUNT instructions)"
 [ $bad = 0 ]

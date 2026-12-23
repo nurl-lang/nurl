@@ -56,7 +56,7 @@ $ `mem.nu`
 // they ask for. A file that is refused leaves the machine as it was.
 @ elf_load Machine m ( Slice u ) f i pie_base → !ElfImage ElfErr {
     ? != ( ctl m M_MAPPED ) 0 { ^ @ !ElfImage ElfErr { F @ ElfErr { InUse } } } {}
-    // where each segment went: address, length
+    // what has been mapped so far: address, length
     : ( Vec i ) done ( vec_new [i] )
     ?? ( __load m f pie_base done ) {
         T img → { ^ @ !ElfImage ElfErr { T img } }
@@ -95,10 +95,13 @@ $ `mem.nu`
         ? != ty PT_LOAD { continue } {}
         : i flags ( __u32 f + ph 4 )
         : i off ( __u64 f + ph 8 )
-        : i va + base ( __u64 f + ph 16 )
+        : i vaddr ( __u64 f + ph 16 )
         : i filesz ( __u64 f + ph 32 )
         : i memsz ( __u64 f + ph 40 )
         ? == memsz 0 { continue } {}
+        // before the base is added, which must not wrap around
+        ? ! ( va_ok m vaddr ) { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
+        : i va + base vaddr
         ? | | ! ( __inside off filesz size ) < memsz filesz ! & ( va_ok m va ) ( va_ok m + va - memsz 1 ) {
             ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } }
         } {}
@@ -107,9 +110,7 @@ $ `mem.nu`
         : i hi & + + va memsz PAGE_MASK -4096
         // PF_X 1, PF_W 2, PF_R 4
         : i prot | | ? != & flags 4 0 PG_R 0 ? != & flags 2 0 PG_W 0 ? != & flags 1 0 PG_X 0
-        ( vec_push [i] done lo )
-        ( vec_push [i] done - hi lo )
-        : i shared ( __map_segment m lo hi prot )
+        : i shared ( __map_segment m lo hi prot done )
         ? < shared 0 { ^ @ !ElfImage ElfErr { F @ ElfErr { TooBig } } } {}
         ? > filesz 0 {
             : ( Slice u ) part ( slice_window [u] f off filesz )
@@ -127,10 +128,14 @@ $ `mem.nu`
     ^ @ !ElfImage ElfErr { T @ ElfImage { + base ( __u64 f 24 ) phdr phnum phent top } }
 }
 
-// Map a segment's pages. Two segments may share a page: it then keeps its
-// contents and gets the permissions of both. Returns the end of the last
-// shared page, 0 when there is none, -1 when the machine may not hold them.
-@ __map_segment Machine m i lo i hi i prot → i {
+// Map a segment's pages, and note in `done` what was mapped. Two segments
+// may share a page: it then keeps its contents and gets the permissions of
+// both. Returns the end of the last shared page, 0 when there is none, -1
+// when the machine may not hold them. The size is the file's word, so it is
+// held against what the machine may hold before any page is looked at.
+@ __map_segment Machine m i lo i hi i prot ( Vec i ) done → i {
+    : i n >> - hi lo PAGE_LOG2
+    ? > n ( ctl m M_PAGE_LIMIT ) { ^ -1 } {}
     : ~ i shared 0
     : ~ i va lo
     ~ < va hi {
@@ -141,7 +146,11 @@ $ `mem.nu`
         ? != & old PG_MAP 0 {
             ? ! ( mem_protect m va - end va | & old 7 prot ) { ^ -1 } {}
             = shared end
-        } { ? ! ( mem_map m va - end va prot ) { ^ -1 } {} }
+        } {
+            ? ! ( mem_map m va - end va prot ) { ^ -1 } {}
+            ( vec_push [i] done va )
+            ( vec_push [i] done - end va )
+        }
         = va end
     }
     ^ shared

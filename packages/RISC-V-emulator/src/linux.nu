@@ -5,6 +5,7 @@
 // answers ENOSYS, as an old kernel would, and is counted so that the caller
 // can report it.
 
+$ `stdlib/core/posix.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -132,6 +133,7 @@ $ `elf.nu`
 @ __sys_write Proc p i fd i buf i n → i {
     ? & != fd 1 != fd 2 { ^ - 0 EBADF } {}
     ? < n 0 { ^ - 0 EINVAL } {}
+    ? == n 0 { ^ 0 } {}
     : i k ? > n IO_CHUNK IO_CHUNK n
     : ( Vec u ) bytes ( vec_new [u] )
     ? ! ( mem_read . p m buf k bytes ) { ^ - 0 EFAULT } {}
@@ -182,14 +184,32 @@ unsafe @ __host_write i fd ( Vec u ) bytes → i {
 @ __brk_grow Proc p i old i new → b {
     : ~ i va old
     ? ! ( range_ok . p m old - new old ) { ^ F } {}
+    // no page is looked at when the machine cannot hold that many
+    ? > >> - new old PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) { ^ F } {}
     ~ < va new { ? != & ( cg . . p m pages >> va PAGE_LOG2 ) PG_MAP 0 { ^ F } {} = va + va PAGE_SIZE }
     ^ ( mem_map . p m old - new old | PG_R PG_W )
 }
 
 // ── running ─────────────────────────────────────────────────────
 
-// Run the process until it ends or `limit` instructions have retired.
+// What becomes of SIGPIPE: `how` is a handler as the C library takes and
+// returns them. Nothing is done with the value but to give it back.
+unsafe @ __on_closed_pipe i how → i {
+    : i sig ( posix_const `SIGPIPE` )
+    ^ ? < sig 0 how # i ( signal # i32 sig # *u how )
+}
+
+// Run the process until it ends or `limit` instructions have retired. A
+// guest that writes to a pipe nobody reads any more gets an error; the
+// signal that goes with it would end the host.
 @ proc_run Proc p i limit → ProcEnd {
+    : i old ( __on_closed_pipe ( posix_const `SIG_IGN` ) )
+    : ProcEnd r ( __proc_run p limit )
+    ( __on_closed_pipe old )
+    ^ r
+}
+
+@ __proc_run Proc p i limit → ProcEnd {
     : Machine m . p m
     : i stop_at + ( machine_retired m ) limit
     ~ T {

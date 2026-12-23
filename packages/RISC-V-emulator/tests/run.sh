@@ -46,6 +46,11 @@ for want in tests/guest/*.out; do
     [ "$got" = "$(cat "$want")" ] && pass "guest $name" || { fail "guest $name"; diff <(echo "$got") "$want" | head; }
 done
 
+# A guest that writes to a pipe nobody reads gets an error; the emulator
+# goes on and reports the guest's own exit status.
+{ sleep 1; "$EMU" "$OUT/hello.elf" one two; echo $? > "$OUT/pipe.rc"; } 2> /dev/null | true
+[ "$(cat "$OUT/pipe.rc")" = "$(sed -n 's/^exit //p' tests/guest/hello.out)" ] && pass "a closed pipe" || fail "a closed pipe: the emulator ended with $(cat "$OUT/pipe.rc")"
+
 # Random programs whose output QEMU's user mode was recorded printing.
 bad=0 n=0
 while read -r seed count want; do
