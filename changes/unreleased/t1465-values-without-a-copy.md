@@ -19,8 +19,10 @@
   `: H x . ( mk ) o  ( eat x )`, H with a `% Drop` and no copy, ran the
   destructor twice, a read after free where H holds heap memory. The field now
   leaves the result, so it can be handed on, stored or returned directly too,
-  also inside an option or a result. A `String` field stored so (`= . z s .
-  ( mk ) s`) no longer leaks.
+  also inside an option or a result. Not out of a struct with a `% Drop` of its
+  own, which keeps its fields, or of a result the call only lends: there the
+  field can be read, and handing it on is an error. A `String` field stored so
+  (`= . z s . ( mk ) s`) no longer leaks.
 - **A field of a call's result read in a loop** (AGORA-1486), an option or a
   field of a struct with a `% Drop`, no longer frees the round before twice.
 
