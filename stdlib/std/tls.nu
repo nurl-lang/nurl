@@ -2144,6 +2144,7 @@ raw : CliHsImpl {
     i cv_scheme  // CertificateVerify SignatureScheme
     ( Vec u ) out_ch  // the ClientHello, to send in the clear
     ( Vec u ) out_fin  // the client's last flight, to send under c_hs: the Finished, after an empty Certificate when one was asked for
+    i ee_seen  // 1 once the server sent its EncryptedExtensions
     i cert_asked  // 1 once the server sent a CertificateRequest
     ( Vec u ) cert_ctx  // its certificate_request_context, echoed in the answer
     ( Vec u ) sh  // the ServerHello, kept only for a TLS 1.2 fallback
@@ -2203,6 +2204,7 @@ raw : CliHsImpl {
     = . h cv_scheme 0
     = . h out_ch ( vec_new [u] )
     = . h out_fin ( vec_new [u] )
+    = . h ee_seen 0
     = . h cert_asked 0
     = . h cert_ctx ( vec_new [u] )
     = . h sh ( vec_new [u] )
@@ -2452,6 +2454,8 @@ raw : CliHsImpl {
     // Nothing but the flight belongs here: a hello, EndOfEarlyData, a
     // ticket or a KeyUpdate before the Finished is unexpected_message.
     ? | | | | == t 1 == t 2 == t 4 == t 5 == t 24 { ^ ( __cli_hs_fail h 1 10 ) } {}
+    // EncryptedExtensions opens the flight, once (RFC 8446 §4.3.1).
+    ? != == t 8 == . h ee_seen 0 { ^ ( __cli_hs_fail h 1 10 ) } {}
 
     ? == t 20 {
         // Finished: the MAC is over the transcript BEFORE this message.
@@ -2498,6 +2502,7 @@ raw : CliHsImpl {
     } {}
 
     ? == t 8 {
+        = . h ee_seen 1
         // EncryptedExtensions — the negotiated ALPN. The server must
         // pick from OUR list (RFC 7301 §3.2); anything else is a
         // protocol violation answered with no_application_protocol.
@@ -2530,6 +2535,7 @@ raw : CliHsImpl {
         ? | | == . h cert_asked 1 == . h resumed 1 > ( vec_len [u] . h cert_msg ) 0 { ^ ( __cli_hs_fail h 1 10 ) } {}
         : i cl ( _t_bget m 4 )
         ? > + 7 cl ( vec_len [u] m ) { ^ ( __cli_hs_fail h 1 50 ) } {}
+        ? != + + 7 cl ( _rdint m + 5 cl 2 ) ( vec_len [u] m ) { ^ ( __cli_hs_fail h 1 50 ) } {}
         = . h cert_asked 1
         = . h cert_ctx ( bytes_slice m 5 + 5 cl )
     } {}

@@ -129,12 +129,18 @@ $ `stdlib/std/tls.nu`
     ^ & ok & == ( _cli_hs_state h ) 3 ( bytes_eq ( _cli_hs_out_fin h ) want )
 }
 
-// The alert a CertificateRequest in the wrong place, or a broken one, gets.
-@ refused13 ( Vec u ) request b twice → i {
+// The alert a CertificateRequest in the wrong place, or a broken one, gets;
+// the flight's EncryptedExtensions go first when `ee`.
+@ refused13 ( Vec u ) request b ee b twice → i {
     : ( Vec u ) nosess ( vec_new [u] )
     : CliHs h ( _cli_hs_new `localhost` `` nosess )
     ( _cli_hs_start h )
     ? != ( _cli_hs_server_hello h ( server_hello 4867 T ) ) 0 { ^ -1 } {}
+    ? ee {
+        : ( Vec u ) none ( vec_new [u] )
+        ( _tls_u16 none 0 )
+        ? != ( _cli_hs_message h ( hs_msg 8 none ) ) 0 { ^ -2 } {}
+    } {}
     : i first ( _cli_hs_message h request )
     ? ! twice { ^ first } {}
     ^ ( _cli_hs_message h request )
@@ -214,17 +220,21 @@ $ `stdlib/std/tls.nu`
     ( say `tls13_no_request` ( flight13 -1 ) )
     ( say `tls13_empty_context` ( flight13 0 ) )
     ( say `tls13_context_echoed` ( flight13 5 ) )
-    ( say `tls13_twice_is_unexpected` == ( refused13 ( cert_request 0 ) T ) 10 )
+    ( say `tls13_twice_is_unexpected` == ( refused13 ( cert_request 0 ) T T ) 10 )
+    ( say `tls13_first_is_unexpected` == ( refused13 ( cert_request 0 ) F F ) 10 )
     : ( Vec u ) short ( vec_new [u] )
     ( vec_push [u] short # u 200 ) ( _tls_u16 short 0 )
-    ( say `tls13_context_past_the_end` == ( refused13 ( hs_msg 13 short ) F ) 50 )
+    ( say `tls13_context_past_the_end` == ( refused13 ( hs_msg 13 short ) T F ) 50 )
+    : ( Vec u ) long ( vec_new [u] )
+    ( vec_push [u] long # u 0 ) ( _tls_u16 long 9 ) ( fill long 0 8 )
+    ( say `tls13_extensions_past_the_end` == ( refused13 ( hs_msg 13 long ) T F ) 50 )
 
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( nurl_print `listen failed\n` ) ^ 1 } }
     : i port ( port_of l )
     : Thread th ?? ( thread_spawn \ → v { = g_seen12 ( serve12 l ) } ) { T x → x F _ → { ( nurl_print `spawn failed\n` ) ^ 1 } }
     ?? ( tls_connect_insecure `127.0.0.1` port `localhost` ) { T _ → { ( say `tls12_script_completed` T ) } F _ → {} }
     ( thread_join th )
-    ( say `tls12_empty_certificate` == & g_seen12 1 1 )
-    ( say `tls12_then_key_exchange` == & g_seen12 2 2 )
+    ( say `tls12_empty_certificate` & >= g_seen12 0 == & g_seen12 1 1 )
+    ( say `tls12_then_key_exchange` & >= g_seen12 0 == & g_seen12 2 2 )
     ^ 0
 }
