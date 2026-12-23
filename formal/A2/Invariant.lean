@@ -3477,8 +3477,8 @@ def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
       Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
@@ -3520,8 +3520,8 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
       Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
@@ -3600,7 +3600,7 @@ theorem CallT.res_sink_free {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args
   have hd' : d ∈ fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args := by
     simp only [callRes] at hd; unfold ownHeld at hd; split at hd
     · cases hd
-    · exact hd
+    · exact (List.mem_append.mp hd).elim (List.mem_append_left _) fun h => List.mem_append_right _ (heldOfRes_sub h)
   rcases List.mem_append.mp hd' with hd | hd
   · obtain ⟨jk, hjk, hd⟩ := List.mem_flatMap.mp hd
     obtain ⟨hlt, hmode⟩ := hrh jk hjk

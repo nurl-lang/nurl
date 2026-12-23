@@ -1474,6 +1474,40 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     cases hn : d'.kind.isName
     · exact Or.inl ⟨rfl, d', List.mem_filter.mpr ⟨hd', by simp [hn]⟩, rfl⟩
     · exact Or.inr ⟨rfl, hd'⟩
+  have hsubN : argNames Γh (m.nv :: zs) ⊆ argNames (kill .replace false c Γ) (c :: zs) := by
+    intro d h
+    simp only [argNames, List.flatMap_cons, List.mem_append, List.mem_flatMap] at h ⊢
+    rcases h with h | ⟨z, hz, hdz⟩
+    · left
+      rw [hyE] at h; simp only [hEyt, ↓reduceIte] at h; rw [hck]; simp only [hτ, ↓reduceIte]
+      exact List.mem_filter.mpr ⟨hEyv (List.mem_filter.mp h).1, (List.mem_filter.mp h).2⟩
+    · right; exact ⟨z, hz, by rw [← hzE z hz]; exact hdz⟩
+  -- (AGORA-1316 stage 4c: ... and of what the result may reach: the two
+  -- signatures say alike which arguments are texts, and the package is none)
+  have hsubHR : heldOfRes Γh fn (m.nv :: zs) ⊆ heldOfRes (kill .replace false c Γ) sig (c :: zs) := by
+    rw [heldOfRes_eq, heldOfRes_eq]
+    intro d hd
+    rcases List.mem_append.mp hd with h | h
+    · refine List.mem_append_left _ (compAll_mono (fun d0 hd0 => ?_) h)
+      obtain ⟨b, hb, hty, hm⟩ := mem_argMem.mp hd0
+      obtain ⟨j, hj, hf⟩ := mem_resArgs_iff.mp hb
+      cases j with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hj; subst hj
+        refine mem_argMem.mpr ⟨c, mem_resArgs_iff.mpr ⟨0, rfl, ?_⟩, by rw [hck]; exact hτ, ?_⟩
+        · unfold Fn.textAt; rw [hsp]; rfl
+        · rw [hyE] at hm; rw [hck]
+          exact coarseMem_mono (fun d hd => by rw [← hEch]; exact hyh hd) hm
+      | succ j =>
+        have hz : b ∈ zs := List.mem_of_getElem? (by simpa using hj)
+        rw [hzE b hz] at hty hm
+        refine mem_argMem.mpr ⟨b, mem_resArgs_iff.mpr ⟨j + 1, by simpa using hj, ?_⟩, hty, hm⟩
+        have hrf : sig.resFree = fn.resFree := by unfold Fn.resFree; rw [hrt, hro]
+        have h1 : sig.lendsAt (j + 1) = fn.lendsAt (j + 1) := by
+          simp [Fn.lendsAt, hfl0, hfr0, hsl, hsr]
+        have h2 : sig.textAt (j + 1) = fn.textAt (j + 1) := by unfold Fn.textAt; rw [hsp, hps]; simp
+        rw [hrf, h1, h2]; exact hf
+    · exact List.mem_append_right _ (hsubN h)
   have hsubH : heldOfArgs Γh (m.nv :: zs) ⊆ heldOfArgs (kill .replace false c Γ) (c :: zs) := by
     intro d hd
     simp only [heldOfArgs, argNames, List.flatMap_cons, List.mem_append] at hd ⊢
@@ -1762,8 +1796,8 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     have hd' : d ∈ heldOfArgs Γh (m.nv :: zs) := by
       simp only [callRes, hfl0, hfr0, List.flatMap_nil, List.nil_append, List.mem_append] at hd
       rcases hd with hd | hd
-      · exact hd
-      · exact ownHeld_sub _ _ _ hd
+      · exact heldOfRes_sub hd
+      · exact heldOfRes_sub (ownHeld_sub _ _ _ hd)
     exact hHR d hd'
   have hE'R : Rooted Γ (callRes Γh fn (m.nv :: zs)) := Rooted.of_roots fun d hd => by
     apply hE'r
@@ -1910,11 +1944,11 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     · intro d hd
       have := hErp hd
       simp only [callRes, hfl0, hsl, List.flatMap_nil, List.nil_append] at this ⊢
-      exact hsubH this
+      exact hsubHR this
     · intro d hd
       have := hErh hd
       simp only [callRes, hfr0, hsr, List.flatMap_nil, List.nil_append, hro, hrt] at this ⊢
-      exact hown_sub _ _ hsubH this
+      exact hown_sub _ _ hsubHR this
   -- the package says no less than the interface's receiver
   have hEpkF : ¬ Epk.fixed := by
     unfold Entry.fixed; simp only [Epk, hEcd1.1, hmo]; simp
@@ -2155,8 +2189,9 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
     rw [hΓ1']; exact hfrh.setE (by simp [Eyd, hEy]) rfl (by simp [Eyd, hEy])
   -- the inner call's result holds nothing
   have hres : callRes Γh fn [m.nv] = ⟨fn.resTy, resMode fn, true, [], [], false, false, false, false⟩ := by
-    simp [callRes, hfl0, hfr0, heldOfArgs, argNames, hyE, hEy, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll,
-      ownHeld, Mode.ownSlot]
+    have hh : heldOfArgs Γh [m.nv] = [] := by
+      simp [heldOfArgs, argNames, hyE, hEy, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll, Mode.ownSlot]
+    simp [callRes, hfl0, hfr0, heldOfRes_nil hh, ownHeld]
   have hE'R : Rooted Γ (callRes Γh fn [m.nv]) := Rooted.of_roots fun d hd => by
     rw [hres] at hd; simp [Entry.vdeps] at hd
   have hE'm : (callRes Γh fn [m.nv]).mode = .own ∨ (callRes Γh fn [m.nv]).mode = .bor := by
@@ -2240,8 +2275,9 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
       setE (kill .replace false c (kill .replace false c Γ)) c { Ec with live := false, dtor := false } := by
     simp [callPost, hnmS, killNames, hsp, callPostAux, hck]
   have hEs : callRes (kill .replace false c Γ) sig [c] = ⟨sig.resTy, resMode sig, true, [], [], false, false, false, false⟩ := by
-    simp [callRes, hsl, hsr, heldOfArgs, argNames, hck, hEh, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll,
-      ownHeld, hos]
+    have hh : heldOfArgs (kill .replace false c Γ) [c] = [] := by
+      simp [heldOfArgs, argNames, hck, hEh, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll, hos]
+    simp [callRes, hsl, hsr, heldOfRes_nil hh, ownHeld]
   have hwx : EntryWeaker Ex1 (callRes (kill .replace false c Γ) sig [c]) := by
     have hEx1m : Ex1.mode = resMode fn := by simp [Ex1, callX]
     have hEx1v : Ex1.path = [] ∧ Ex1.held = [] := by

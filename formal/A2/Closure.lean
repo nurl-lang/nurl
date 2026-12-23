@@ -1314,8 +1314,11 @@ theorem heldOfArgs_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode
     (hni : ∀ v E b, Γ v = some E → E.mode ≠ .inout b)
     (he : Γ e = none) (hzs : ∀ k, zs.getD k 0 ≠ e) (hc : Γ c = some Ec) (hlc : Ec.live = true)
     (htc : Ec.ty ≠ .int) :
-    heldOfArgs (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs) ⊆ heldOfArgs Γ (c :: zs) ∧
-      ∀ d ∈ heldOfArgs (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs), d.root ≠ e := by
+    (heldOfArgs (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs) ⊆ heldOfArgs Γ (c :: zs) ∧
+      ∀ d ∈ heldOfArgs (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs), d.root ≠ e) ∧
+    (∀ d ∈ argNames (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs), d ∈ argNames Γ (c :: zs)) ∧
+    ∀ d ∈ compAll (argMem (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs)),
+      d ∈ compAll (argMem Γ (c :: zs)) := by
   have hE : argE (setE (cleanC Γ) e (envE c Ec te cs)) e = envE c Ec te cs := by simp [argE, setE]
   have hEc : argE Γ c = Ec := by simp [argE, hc]
   have hzs' : ∀ a ∈ zs, a ≠ e := by
@@ -1408,7 +1411,7 @@ theorem heldOfArgs_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode
       exact mem_compAll.mpr ⟨d0, mem_argMem.mpr ⟨a, List.mem_cons_of_mem _ ha, hni,
         coarseMem_mono (clean_held_sub _) hm⟩, k, hk, rfl⟩
   unfold heldOfArgs
-  refine ⟨fun d hd => ?_, fun d hd => ?_⟩
+  refine ⟨⟨fun d hd => ?_, fun d hd => ?_⟩, fun d hd => (hN d hd).1, fun d hd => (hM d hd).1⟩
   · rcases List.mem_append.mp hd with hd | hd
     · exact List.mem_append_left _ (hM d hd).1
     · exact List.mem_append_right _ (hN d hd).1
@@ -1416,15 +1419,83 @@ theorem heldOfArgs_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode
     · exact (hM d hd).2
     · exact (hN d hd).2
 
-theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
+/-- AGORA-1316 (stage 4c): ... and so does what the code's result may reach,
+    of the arguments' (`resArgs`): the two say alike which are texts. -/
+theorem heldOfRes_open {fn sig : Fn} (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
     (hni : ∀ v E b, Γ v = some E → E.mode ≠ .inout b)
     (he : Γ e = none) (hzs : ∀ k, zs.getD k 0 ≠ e) (hc : Γ c = some Ec) (hlc : Ec.live = true)
-    (htc : Ec.ty ≠ .int) {L L' : List (Nat × Kind)} (hL : L ⊆ L')
+    (htc : Ec.ty ≠ .int) (hst : sig.textAt 0 = false)
+    (hpt : ∀ j < zs.length, fn.textAt (j + 1) = sig.textAt (j + 1)) (hty : fn.resTy = sig.resTy) (hown : fn.resOwn = sig.resOwn)
+    (hls : fn.lends ++ fn.rholds ⊆ sig.lends ++ sig.rholds) :
+    heldOfRes (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs) ⊆ heldOfRes Γ sig (c :: zs) := by
+  have hzs' : ∀ a ∈ zs, a ≠ e := by
+    intro a ha
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem ha
+    have := hzs k; rwa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some] at this
+  have hcr : c ∈ resArgs sig (c :: zs) :=
+    mem_resArgs_iff.mpr ⟨0, rfl, by rw [hst]; rfl⟩
+  have hla : ∀ j, fn.lendsAt j = true → sig.lendsAt j = true := fun j h => by
+    obtain ⟨jk, hjk, h⟩ := List.any_eq_true.mp h
+    exact List.any_eq_true.mpr ⟨jk, hls hjk, h⟩
+  rw [heldOfRes_eq, heldOfRes_eq]
+  intro d hd
+  rcases List.mem_append.mp hd with hd | hd
+  · refine List.mem_append_left _ ?_
+    obtain ⟨d0, hd0, k, hk, rfl⟩ := mem_compAll.mp hd
+    obtain ⟨a, ha, hm⟩ := mem_argMem.mp hd0
+    obtain ⟨j, hj, hf⟩ := mem_resArgs_iff.mp ha
+    -- one argument's, beside the receiver's
+    have hone : ∀ as : List Var, (∀ b ∈ as, b ∈ zs) → (∀ b ∈ as, b ∈ resArgs sig (c :: zs)) → a ∈ e :: as →
+        (⟨d0.root, comp d0.kind k⟩ : Dep) ∈ compAll (argMem Γ (resArgs sig (c :: zs))) := by
+      intro as hz hr hae
+      have h1 := (heldOfArgs_open (te := te) (cs := cs) (zs := as) hw hrl hni he (fun k => by
+        by_cases hk : k < as.length
+        · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some]
+          exact hzs' _ (hz _ (List.getElem_mem hk))
+        · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.not_lt.mp hk), Option.getD_none]
+          have := hzs zs.length; rwa [List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_refl _)] at this)
+        hc hlc htc).2.2 _ (mem_compAll.mpr ⟨d0, mem_argMem.mpr ⟨a, hae, hm⟩, k, hk, rfl⟩)
+      refine compAll_mono (fun x hx => ?_) h1
+      obtain ⟨b, hb, hx⟩ := mem_argMem.mp hx
+      refine mem_argMem.mpr ⟨b, ?_, hx⟩
+      rcases List.mem_cons.mp hb with rfl | hb
+      · exact hcr
+      · exact hr b hb
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hj
+      exact hone [] (by simp) (by simp) (by simp [hj])
+    | succ j =>
+      have haz : a ∈ zs := List.mem_of_getElem? (by simpa using hj)
+      refine hone [a] (by simpa using haz) (fun b hb => ?_) (by simp)
+      rw [List.mem_singleton] at hb; subst hb
+      refine mem_resArgs_iff.mpr ⟨j + 1, by simpa using hj, ?_⟩
+      rw [hpt j (List.getElem?_eq_some_iff.mp (show zs[j]? = some b by simpa using hj)).1] at hf
+      cases ht : sig.textAt (j + 1) with
+      | false => rfl
+      | true =>
+        rw [ht, Bool.true_and] at hf
+        have hrf : fn.resFree = sig.resFree := by unfold Fn.resFree; rw [hty, hown]
+        rw [hrf] at hf
+        cases hs : sig.resFree with
+        | false => rfl
+        | true =>
+          rw [hs] at hf
+          have := hla (j + 1) (by simpa using hf)
+          simp [this]
+  · exact List.mem_append_right _ ((heldOfArgs_open hw hrl hni he hzs hc hlc htc).2.1 d hd)
+
+theorem deps_open {fn sig : Fn} (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
+    (hni : ∀ v E b, Γ v = some E → E.mode ≠ .inout b)
+    (he : Γ e = none) (hzs : ∀ k, zs.getD k 0 ≠ e) (hc : Γ c = some Ec) (hlc : Ec.live = true)
+    (htc : Ec.ty ≠ .int) (hst : sig.textAt 0 = false)
+    (hpt : ∀ j < zs.length, fn.textAt (j + 1) = sig.textAt (j + 1)) (hty : fn.resTy = sig.resTy) (hown : fn.resOwn = sig.resOwn)
+    (hls : fn.lends ++ fn.rholds ⊆ sig.lends ++ sig.rholds) {L L' : List (Nat × Kind)} (hL : L ⊆ L')
     (hLn : ∀ jk ∈ L, jk.2.isName = false) :
     reroot e ((envE c Ec te cs).path ++ (envE c Ec te cs).held)
         (L.flatMap (argDeps (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs)) ++
-          heldOfArgs (setE (cleanC Γ) e (envE c Ec te cs)) (e :: zs)) ⊆
-      (L'.flatMap (argDeps Γ (c :: zs)) ++ heldOfArgs Γ (c :: zs)) ++ recvDeps c Ec := by
+          heldOfRes (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs)) ⊆
+      (L'.flatMap (argDeps Γ (c :: zs)) ++ heldOfRes Γ sig (c :: zs)) ++ recvDeps c Ec := by
   intro d hd
   rcases mem_reroot hd with ⟨hd, hne⟩ | ⟨k, d', hek, hd', rfl⟩
   · refine List.mem_append_left _ ?_
@@ -1434,7 +1505,7 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
       · exact absurd (argDeps_zero hj d hdj) hne
       · exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨jk, hL hjk,
           (argDeps_open hw hrl hni he hzs hj).1 hdj⟩)
-    · exact List.mem_append_right _ ((heldOfArgs_open hw hrl hni he hzs hc hlc htc).1 hd)
+    · exact List.mem_append_right _ (heldOfRes_open hw hrl hni he hzs hc hlc htc hst hpt hty hown hls hd)
   · -- the replaced dep had root `e`, so its kind is a memory kind
     have hkn : k.isName = false := by
       rcases List.mem_append.mp hek with hke | hke
@@ -1454,7 +1525,7 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
             simp only [Dep.coarse_kind] at this
             rw [← this, Kind.coarse_isName, rootKind_isName]; exact hLn jk hjk
         · exact absurd rfl ((argDeps_open hw hrl hni he hzs hj0).2 ⟨e, k⟩ hkj)
-      · exact absurd ((heldOfArgs_open hw hrl hni he hzs hc hlc htc).2 _ hke) (by simp)
+      · exact absurd ((heldOfArgs_open hw hrl hni he hzs hc hlc htc).1.2 _ (heldOfRes_sub hke)) (by simp)
     replace hd' := (mem_envE_deps hd').1
     by_cases hnm : d'.kind.isName = true
     · -- a captured name, reproduced as is: it is `c`'s by-name hold
@@ -1468,7 +1539,9 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
         · exact derive_name_vdeps hd' hnm
         · exact (by unfold Entry.vdeps; exact List.mem_append_right _ hd')
         · rw [hk'] at hnm; cases hnm
-      refine List.mem_append_left _ (List.mem_append_right _ (List.mem_append_right _ ?_))
+      refine List.mem_append_left _ (List.mem_append_right _ ?_)
+      rw [heldOfRes_eq]
+      refine List.mem_append_right _ ?_
       simp only [argNames, List.flatMap_cons, List.mem_append]
       refine Or.inl ?_
       have hci : argE Γ c = Ec := by simp [argE, hc]
@@ -1480,7 +1553,7 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
         rcases List.mem_append.mp hek with hke | hke
         · obtain ⟨jk, _, hkj⟩ := List.mem_flatMap.mp hke
           exact argDeps_notIdx hkj
-        · exact heldOfArgs_notIdx hke
+        · exact heldOfArgs_notIdx (heldOfRes_sub hke)
       have hk4 : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own := by
         cases k <;> simp_all [Kind.isName, Kind.isIdx]
       have hmem : ∀ d0 ∈ memDeps (derive c Ec .self ++ Ec.held),
@@ -1521,27 +1594,30 @@ theorem rerootE_callRes_not_fixed {p : Var} {D : List Dep} (Γ' : Ctx) (fn' : Fn
 theorem res_open {fn sig : Fn} (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
     (hni : ∀ v E b, Γ v = some E → E.mode ≠ .inout b)
     (he : Γ e = none) (hzs : ∀ k, zs.getD k 0 ≠ e) (hc : Γ c = some Ec) (hlc : Ec.live = true)
-    (htc : Ec.ty ≠ .int) (hty : fn.resTy = sig.resTy) (hown : fn.resOwn = sig.resOwn)
+    (htc : Ec.ty ≠ .int) (hst : sig.textAt 0 = false)
+    (hpt : ∀ j < zs.length, fn.textAt (j + 1) = sig.textAt (j + 1)) (hty : fn.resTy = sig.resTy) (hown : fn.resOwn = sig.resOwn)
     (hl : fn.lends ⊆ sig.lends) (hr : fn.rholds ⊆ sig.rholds)
     (hln : ∀ jk ∈ fn.lends, jk.2.isName = false) (hrn : ∀ jk ∈ fn.rholds, jk.2.isName = false) :
     EntryWeaker (rerootE e ((envE c Ec te cs).path ++ (envE c Ec te cs).held)
         (callRes (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs)))
       (recvRes c Ec (callRes Γ sig (c :: zs))) := by
+  have hls : fn.lends ++ fn.rholds ⊆ sig.lends ++ sig.rholds := fun x hx =>
+    (List.mem_append.mp hx).elim (fun h => List.mem_append_left _ (hl h)) fun h => List.mem_append_right _ (hr h)
   refine RSetup.EntryWeaker.mk' (by simp [recvRes, rerootE, callRes, hty, hown, resMode])
     (by simp [recvRes, rerootE, callRes, resMode, hown]) (rerootE_callRes_not_fixed _ _ _)
     (by simp [recvRes, rerootE, callRes]) (fun _ => ?_) ?_
   · show reroot e _ (callRes (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs)).path ⊆ _
-    exact deps_open hw hrl hni he hzs hc hlc htc hl hln
+    exact deps_open hw hrl hni he hzs hc hlc htc hst hpt hty hown hls hl hln
   · show reroot e _ (ownHeld fn.resOwn fn.resTy _) ⊆
         ownHeld (callRes Γ sig (c :: zs)).mode.ownSlot _ _
     rw [show (callRes Γ sig (c :: zs)).mode.ownSlot = fn.resOwn by
           simp only [callRes, resMode, hown]; cases sig.resOwn <;> rfl,
       show (callRes Γ sig (c :: zs)).ty = fn.resTy by simp [callRes, hty]]
     rw [show (callRes Γ sig (c :: zs)).held
-          = ownHeld fn.resOwn fn.resTy (sig.rholds.flatMap (argDeps Γ (c :: zs)) ++ heldOfArgs Γ (c :: zs))
+          = ownHeld fn.resOwn fn.resTy (sig.rholds.flatMap (argDeps Γ (c :: zs)) ++ heldOfRes Γ sig (c :: zs))
           by simp [callRes, hty, hown]]
     refine reroot_ownHeld ?_
-    refine (deps_open hw hrl hni he hzs hc hlc htc hr hrn).trans ?_
+    refine (deps_open hw hrl hni he hzs hc hlc htc hst hpt hty hown hls hr hrn).trans ?_
     intro d hd
     simp only [List.append_assoc] at hd ⊢
     rcases List.mem_append.mp hd with h1 | h1
@@ -1632,11 +1708,47 @@ theorem heldOfArgs_append_nil {Γ : Ctx} {as caps : List Var} (h : ∀ a ∈ cap
   · simp [h a ha, nameDeps]
   · simp [hh a ha, memDeps, coarseMem]
 
+theorem heldOfRes_append_nil {Γ : Ctx} {fn : Fn} {caps : List Var} (h : ∀ a ∈ caps, (argE Γ a).vdeps = [])
+    (as : List Var) : heldOfRes Γ fn (as ++ caps) = heldOfRes Γ fn as := by
+  have hh : ∀ a ∈ caps, (argE Γ a).held = [] := fun a ha => by
+    have := h a ha; unfold Entry.vdeps at this; exact (List.append_eq_nil_iff.mp this).2
+  have h0 : ∀ ps i, argMem Γ (resArgsAux fn i ps caps) = [] := fun ps i => flatMap_nil_of fun a ha => by
+    obtain ⟨j, hj, _⟩ := mem_resArgsAux.mp ha
+    simp [hh a (List.mem_of_getElem? hj), memDeps, coarseMem]
+  have h3 : argMem Γ caps = [] := flatMap_nil_of fun a ha => by simp [hh a ha, memDeps, coarseMem]
+  have h1 : ∀ (as : List Var) ps i, argMem Γ (resArgsAux fn i ps (as ++ caps)) = argMem Γ (resArgsAux fn i ps as) := by
+    intro as
+    induction as with
+    | nil => intro ps i; rw [List.nil_append, h0]; simp only [resArgsAux]; rfl
+    | cons a as ih =>
+      intro ps i
+      cases ps with
+      | nil =>
+        simp only [List.cons_append, resArgsAux]
+        show argMem Γ (a :: as ++ caps) = _
+        unfold argMem at h3 ⊢; rw [List.flatMap_append, h3, List.append_nil]
+      | cons pt ps =>
+        simp only [List.cons_append, resArgsAux]
+        split
+        · exact ih _ _
+        · show _ ++ argMem Γ _ = _ ++ argMem Γ _
+          rw [ih]
+  have h2 : argMem Γ (resArgs fn (as ++ caps)) = argMem Γ (resArgs fn as) := by
+    unfold resArgs
+    split
+    · exact h1 as _ 0
+    · unfold argMem
+      rw [List.flatMap_append, flatMap_nil_of (l := caps) (fun a ha => ?_), List.append_nil]
+      simp [hh a ha, memDeps, coarseMem]
+  rw [heldOfRes_eq, heldOfRes_eq]; unfold argNames
+  rw [h2, List.flatMap_append, flatMap_nil_of (l := caps) (fun a ha => ?_), List.append_nil]
+  simp [h a ha, nameDeps]
+
 theorem callRes_append {Γ : Ctx} {fn : Fn} {as caps : List Var}
     (hl : ∀ jk ∈ fn.lends, jk.1 < as.length) (hr : ∀ jk ∈ fn.rholds, jk.1 < as.length)
     (hc : ∀ a ∈ caps, (argE Γ a).vdeps = []) : callRes Γ fn (as ++ caps) = callRes Γ fn as := by
   unfold callRes
-  rw [heldOfArgs_append_nil hc,
+  rw [heldOfRes_append_nil hc,
     flatMap_congr' (l := fn.lends) (f := argDeps Γ (as ++ caps)) (g := argDeps Γ as)
       (fun jk hjk => argDeps_append (hl jk hjk)),
     flatMap_congr' (l := fn.rholds) (f := argDeps Γ (as ++ caps)) (g := argDeps Γ as)
@@ -1960,7 +2072,7 @@ theorem weaker_open {Γ : Ctx} {e c x : Var} {Ec : Entry} {te t0 : Ty} {zs : Lis
     (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
     (hni : ∀ v E b, Γ v = some E → E.mode ≠ .inout b)
     (he : Γ e = none) (hzs : ∀ k, zs.getD k 0 ≠ e) (hc : Γ c = some Ec) (hlc : Ec.live = true)
-    (htc : Ec.ty ≠ .int) (hxe : x ≠ e)
+    (htc : Ec.ty ≠ .int) (hct : t0.isText = false) (hxe : x ≠ e)
     (hps : fn.params = (.inp, te) :: rest ++ cs.map (·.2)) (hsp : sig.params = (.inp, t0) :: rest)
     (hzr : zs.length = rest.length)
     (hty : fn.resTy = sig.resTy) (hown : fn.resOwn = sig.resOwn)
@@ -2062,7 +2174,7 @@ theorem weaker_open {Γ : Ctx} {e c x : Var} {Ec : Entry} {te t0 : Ty} {zs : Lis
   have hR1 := post_rel (Γe := Γe) (Γ := Γ) (fn := fn) (sig := sig) hft
     (A := e :: zs ++ cs.map (·.1)) (C := c :: zs)
     (fun i _ => by rw [hout]; exact outHeld_open hw hrl hni he hzs ho hnz i)
-    (by rw [hheld]; exact heldOfArgs_open hw hrl hni he hzs hc hlc htc) rest zs 1 _ _ (Nat.le_refl _)
+    (by rw [hheld]; exact (heldOfArgs_open hw hrl hni he hzs hc hlc htc).1) rest zs 1 _ _ (Nat.le_refl _)
     (fun a ha => ⟨hzs' a ha, argE_open (hzs' a ha), by rw [argE_open (hzs' a ha)]; exact argE_noE hw hrl hni he a⟩)
     (fun p a hz hp hf => by
       rcases hf with hrb' | ⟨b, hb, _⟩
@@ -2159,7 +2271,11 @@ theorem weaker_open {Γ : Ctx} {e c x : Var} {Ec : Entry} {te t0 : Ty} {zs : Lis
       simp only [exitRoot, setE, upd_ne _ _ hve, upd_same, Option.map_some]
       refine ⟨by simp, fun Ed Es h1 h2 => ?_⟩
       cases h1; cases h2
-      exact res_open hw hrl hni he hzs hc hlc htc hty hown hl hr hln hrn
+      exact res_open hw hrl hni he hzs hc hlc htc (by unfold Fn.textAt; rw [hsp]; exact hct)
+        (fun j hj => by
+          have hjr : j < rest.length := hzr ▸ hj
+          unfold Fn.textAt; rw [hsp, hps]
+          simp [List.getElem?_append_left hjr]) hty hown hl hr hln hrn
     · simp only [exitRoot, setE, upd_ne _ _ hve, upd_ne _ _ hvx]
       obtain ⟨hn, hwk⟩ := hR v hve
       refine ⟨by rw [Option.map_eq_none_iff]; exact hn, fun Ed Es h1 h2 => ?_⟩
@@ -3545,7 +3661,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
       (fun Ex h' => by rw [hx1] at h'; cases h') (recvRes_named (c := c) (Ec := Ec) hEn)
     have hW := weaker_open (x := x) (te := te) (cs := cs) hton
       (fun p Ep hp hrb hl j hj => hg.2.2.rootb hp hrb hl hj) hi.wf hi.rootbLive hi.noInout hΓe0 hzs hc hlc
-      hnint hxe hps hsp hzr hty hown hl hr ho (fun jk h' => (hlends jk h').2) (fun jk h' => (hrholds jk h').2)
+      hnint (Ty.isText_of_undtor_fn htc) hxe hps hsp hzr hty hown hl hr ho (fun jk h' => (hlends jk h').2) (fun jk h' => (hrholds jk h').2)
       hnz hbl hbr hbo hrb hio hcapW hMr hMc hse hwf hnf'
       (noSelf_add hw1 (callPost_noSelf hP hcT0 hi.wf hi.noSelf (RootbAnchS.toRS fun p E hp hm =>
           (hi.anch p E hp hm (by simp [Stmt.spine])).anti fun v hv => by

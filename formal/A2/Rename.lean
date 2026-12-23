@@ -5659,9 +5659,9 @@ theorem resMode_ownSlot (fn : Fn) : (resMode fn).ownSlot = fn.resOwn := by
 theorem liftE_callRes (Γ : Ctx) (fn : Fn) (args : List Var) (x : Var) :
     S.liftE x (callRes Γ fn args) =
       ⟨fn.resTy, resMode fn, true,
-       rds S.ρ (fn.lends.flatMap (argDeps Γ args) ++ heldOfArgs Γ args) ++
+       rds S.ρ (fn.lends.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args) ++
          (if (resMode fn).ownSlot then [] else S.A),
-       rds S.ρ (ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args)) ++
+       rds S.ρ (ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args)) ++
          ownHeld fn.resOwn fn.resTy S.A, false, false, false, false⟩ := by
   simp only [liftE, heldA, callRes, resMode_ne fn, ↓reduceIte, liftMode_resMode, resMode_ownSlot, Bool.false_and,
     Bool.or_false, Bool.false_eq_true]
@@ -5822,6 +5822,38 @@ theorem mem_subD_comp (h : S.OK) {d e : Dep} (he : e ∈ S.subD d) {k : Kind} (h
     simp only [subD, hv, hp, hck, Bool.false_eq_true, ↓reduceIte, List.mem_map]
     exact ⟨e0, he0, by simp [comp_assoc, comp_coarse_of hki]⟩
 
+/-- What an argument holds by name, lifted (`heldOfArgs_lift`'s second
+    part), beside whatever memory `M`. -/
+theorem argNames_lift (h : S.OK) (hab : S.AbsOK Γa) {args : List Var} {M : List Dep}
+    (hargs : ∀ a ∈ args, ∃ Ea, Γa a = some Ea) (hvs : ∀ a ∈ args, S.isPi a = false) {d : Dep}
+    (hd : d ∈ argNames (S.canon Γa) (args.map S.ρ)) :
+    d ∈ (rds S.ρ (M ++ argNames Γa args) ++ S.A).flatMap S.subD := by
+  simp only [argNames, List.flatMap_map, List.mem_flatMap] at hd
+  obtain ⟨a, ha, hda⟩ := hd
+  obtain ⟨Ea, hEa⟩ := hargs a ha
+  rw [argE_canons h hEa (hvs a ha), subE_ty, liftE_ty' h hab hEa] at hda
+  have hae : argE Γa a = Ea := by unfold argE; rw [hEa]; rfl
+  split at hda
+  · simp at hda
+  · rename_i hn
+    have hd' := List.mem_filter.mp hda
+    -- (a name is kept: what a region stands for is no name)
+    have hdL : d ∈ (S.liftE a Ea).vdeps ∧ S.subD d = [d] := by
+      have h0 := hd'.1
+      rw [subE_vdeps] at h0
+      obtain ⟨e, he, hde⟩ := List.mem_flatMap.mp h0
+      rcases S.mem_subD hde with rfl | ⟨v, _, _, hσ⟩
+      · exact ⟨he, S.subD_idem h hde⟩
+      · have := hσ.notName h
+        have h2 : d.kind.isName = true := by simpa using hd'.2
+        rw [h2] at this; cases this
+    refine List.mem_flatMap.mpr ⟨d, ?_, by rw [hdL.2]; exact List.mem_singleton_self _⟩
+    rcases names_liftE h hab hEa hdL.1 (by simpa using hd'.2) with ⟨d0, hd0, rfl⟩ | hN
+    · refine List.mem_append_left _ (mem_rds.mpr ⟨d0, List.mem_append_right _ ?_, rfl⟩)
+      simp only [argNames, List.mem_flatMap]
+      exact ⟨a, ha, by rw [hae, ite_eq_right hn]; exact List.mem_filter.mpr ⟨hd0, hd'.2⟩⟩
+    · exact List.mem_append_right _ (mem_A.mpr (Or.inr hN))
+
 theorem heldOfArgs_lift (h : S.OK) (hab : S.AbsOK Γa) {args : List Var}
     (hargs : ∀ a ∈ args, ∃ Ea, Γa a = some Ea) (hvs : ∀ a ∈ args, S.isPi a = false) :
     heldOfArgs (S.canon Γa) (args.map S.ρ) ⊆ (rds S.ρ (heldOfArgs Γa args) ++ S.A).flatMap S.subD := by
@@ -5863,32 +5895,30 @@ theorem heldOfArgs_lift (h : S.OK) (hab : S.AbsOK Γa) {args : List Var}
         · have := h.N_name e h2; cases hk : e.kind <;> simp_all [Kind.isName, Kind.isIdx]
       rw [Kind.coarse_of_not_idx hAi]
       exact List.mem_append_right _ (A_comp h hkn hki (List.mem_map_of_mem h1))
-  · simp only [argNames, List.flatMap_map, List.mem_flatMap] at hd
-    obtain ⟨a, ha, hda⟩ := hd
-    obtain ⟨Ea, hEa⟩ := hargs a ha
-    rw [argE_canons h hEa (hvs a ha), subE_ty, liftE_ty' h hab hEa] at hda
-    have hae : argE Γa a = Ea := by unfold argE; rw [hEa]; rfl
-    split at hda
-    · simp at hda
-    · rename_i hn
-      have hd' := List.mem_filter.mp hda
-      -- (a name is kept: what a region stands for is no name)
-      have hdL : d ∈ (S.liftE a Ea).vdeps ∧ S.subD d = [d] := by
-        have h0 := hd'.1
-        rw [subE_vdeps] at h0
-        obtain ⟨e, he, hde⟩ := List.mem_flatMap.mp h0
-        rcases S.mem_subD hde with rfl | ⟨v, _, _, hσ⟩
-        · exact ⟨he, S.subD_idem h hde⟩
-        · have := hσ.notName h
-          have h2 : d.kind.isName = true := by simpa using hd'.2
-          rw [h2] at this; cases this
-      refine List.mem_flatMap.mpr ⟨d, ?_, by rw [hdL.2]; exact List.mem_singleton_self _⟩
-      rcases names_liftE h hab hEa hdL.1 (by simpa using hd'.2) with ⟨d0, hd0, rfl⟩ | hN
-      · refine List.mem_append_left _ (mem_rds.mpr ⟨d0, List.mem_append_right _ ?_, rfl⟩)
-        simp only [argNames, List.mem_flatMap]
-        exact ⟨a, ha, by rw [hae, ite_eq_right hn]; exact List.mem_filter.mpr ⟨hd0, hd'.2⟩⟩
-      · exact List.mem_append_right _ (mem_A.mpr (Or.inr hN))
+  · exact argNames_lift h hab hargs hvs hd
 
+
+/-- AGORA-1316 (stage 4c): `heldOfArgs_lift`, of what a call's result may reach. -/
+theorem heldOfRes_lift (h : S.OK) (hab : S.AbsOK Γa) {fn : Fn} {args : List Var}
+    (hall : ∀ a ∈ args, ∃ Ea, Γa a = some Ea) (hvs : ∀ a ∈ args, S.isPi a = false) :
+    heldOfRes (S.canon Γa) fn (args.map S.ρ) ⊆ (rds S.ρ (heldOfRes Γa fn args) ++ S.A).flatMap S.subD := by
+  intro d hd
+  rw [heldOfRes_eq] at hd ⊢
+  rw [resArgs_map] at hd
+  rcases List.mem_append.mp hd with hd | hd
+  · have h1 := heldOfArgs_lift h hab (args := resArgs fn args) (fun a ha => hall a (resArgs_sub _ _ ha))
+      (fun a ha => hvs a (resArgs_sub _ _ ha)) (List.mem_append_left _ hd)
+    obtain ⟨e, he, hde⟩ := List.mem_flatMap.mp h1
+    refine List.mem_flatMap.mpr ⟨e, ?_, hde⟩
+    rcases List.mem_append.mp he with he | he
+    · obtain ⟨e0, he0, rfl⟩ := mem_rds.mp he
+      refine List.mem_append_left _ (mem_rds.mpr ⟨e0, ?_, rfl⟩)
+      rcases List.mem_append.mp he0 with he0 | he0
+      · exact List.mem_append_left _ he0
+      · obtain ⟨a, ha, he1⟩ := List.mem_flatMap.mp he0
+        exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨a, resArgs_sub _ _ ha, he1⟩)
+    · exact List.mem_append_right _ he
+  · exact argNames_lift h hab hall hvs hd
 
 theorem callRes_lift (h : S.OK) (hab : S.AbsOK Γa) {fn : Fn} {args : List Var}
     (hl : ∀ jk ∈ fn.lends ++ fn.rholds, jk.1 < args.length ∧ jk.2.isName = false)
@@ -5901,17 +5931,17 @@ theorem callRes_lift (h : S.OK) (hab : S.AbsOK Γa) {fn : Fn} {args : List Var}
     intro jk hjk
     obtain ⟨Ea, hEa⟩ := hargs jk.1 (hl jk hjk).1
     exact argDeps_lift h hab (hl jk hjk).1 hEa (hvs _ (getD_mem' (hl jk hjk).1)) jk.2 (hl jk hjk).2
-  have hH := heldOfArgs_lift h hab hall hvs
+  have hH := heldOfRes_lift (fn := fn) h hab hall hvs
   -- (what the canon context's arguments depend on is kept by the substitution)
   have hF : ∀ (L : List (Nat × Kind)), (∀ jk ∈ L, jk ∈ fn.lends ++ fn.rholds) →
-      ∀ d ∈ L.flatMap (argDeps (S.canon Γa) (args.map S.ρ)) ++ heldOfArgs (S.canon Γa) (args.map S.ρ),
+      ∀ d ∈ L.flatMap (argDeps (S.canon Γa) (args.map S.ρ)) ++ heldOfRes (S.canon Γa) fn (args.map S.ρ),
         S.subD d = [d] := by
     intro L hL d hd
     rcases List.mem_append.mp hd with hd | hd
     · obtain ⟨jk, hjk, hd'⟩ := List.mem_flatMap.mp hd
       obtain ⟨Ea, hEa⟩ := hargs jk.1 (hl jk (hL jk hjk)).1
       exact argDeps_canon_fix h (hl jk (hL jk hjk)).1 hEa (hvs _ (getD_mem' (hl jk (hL jk hjk)).1)) jk.2 d hd'
-    · exact heldOfArgs_canon_fix h hall hvs d hd
+    · exact heldOfArgs_canon_fix h hall hvs d (heldOfRes_sub hd)
   rw [liftE_callRes]
   refine EntryWeaker.mk' rfl rfl (callRes_not_fixed _ _ _) rfl (fun _ => ?_) ?_
   · rename_i ho
