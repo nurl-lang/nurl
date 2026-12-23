@@ -60,6 +60,14 @@ $ `stdlib/ext/csv.nu`
     ( csv_writer_writerow w row )
     ( nurl_println ? ( csv_writer_close w ) `written` `not written` )
     ?? ( read_file path ) { T t → { ( show ( string_data t ) ) } F _ → { ( nurl_println `no file` ) } }
+    // …and so does a table, whole or one column of it, a header without a name too
+    : CSVTable t ( csv_table_from_string ( string_from `,b\n"",1\nx,2\n` ) )
+    ( vec_clear [String] row )
+    ( vec_push [String] row ( string_new ) )
+    : CSVTable one ( csv_table_select_cols t row )
+    ( nurl_println_int ( csv_table_n_rows one ) )
+    ( nurl_println ? ( csv_table_write one path ( csv_dialect_default ) ) `written` `not written` )
+    ?? ( read_file path ) { T t → { ( show ( string_data t ) ) } F _ → { ( nurl_println `no file` ) } }
     ?? ( file_delete path ) { T _ → {} F _ → {} }
     ^ 0
 }

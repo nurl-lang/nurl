@@ -18,7 +18,8 @@
 //     else as `TInt`.
 //   * Booleans `true` / `false`.
 //   * Arrays `[a, b, c]` (homogeneous + inline-table elements).
-//   * Inline tables `{ k = v, k2 = v2 }`.
+//   * Inline tables `{ k = v, k2 = v2 }`; a comma after the last pair is
+//     read, as in TOML 1.1.
 //   * Section headers `[a.b.c]` (dotted path → nested tables).
 //   * Array-of-tables `[[name]]` (used by `nurl.lock`'s `[[package]]`).
 //   * `#` comments to end of line.
@@ -182,14 +183,14 @@ $ `stdlib/std/hash_keyed.nu`
 }
 
 @ __t_slot inout __TIndex idx i table String key → __TSlot {
-    ^ ?? ( map_get [String __TSlot] . idx slots ( __t_slot_key table key ) \ String k → i { ^ ( hash_untrusted ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+    ^ ?? ( map_get [String __TSlot] . idx slots ( __t_slot_key table key ) \ String k → i { ^ ( hash_untrusted_bytes ( string_bytes k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
         T at → at
         F → @ __TSlot { -1 -1 -1 }
     }
 }
 
 @ __t_slot_set inout __TIndex idx i table String key __TSlot at → v {
-    ( map_set [String __TSlot] . idx slots ( __t_slot_key table key ) at \ String k → i { ^ ( hash_untrusted ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    ( map_set [String __TSlot] . idx slots ( __t_slot_key table key ) at \ String k → i { ^ ( hash_untrusted_bytes ( string_bytes k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
 }
 
 // Takes `key` of table `table` for a value; F when it is taken already.
@@ -508,7 +509,8 @@ $ `stdlib/std/hash_keyed.nu`
     } {}
 
     // (No zero before other digits: `022` is 18 to one reader, 22 to another.)
-    ? & == ( __t_get src k n ) 48 ( __t_is_digit ( __t_get src + k 1 n ) ) {
+    : i c1 ( __t_get src + k 1 n )
+    ? & == ( __t_get src k n ) 48 | == c1 95 ( __t_is_digit c1 ) {
         ^ ( __valresult_err # TomlErr TomlSyntax pos )
     } {}
     = k ( __t_digits src n txt k )

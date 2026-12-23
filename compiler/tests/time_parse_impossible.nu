@@ -30,5 +30,13 @@ $ `stdlib/std/time.nu`
     ( zone `EET-2EEST,M3.4.4/50,M10.4.4/50` 1711756799 )
     ( zone `EET-2EEST,M3.4.4/50,M10.4.4/50` 1711756800 )
     ( zone `EST5EDT,M3.2.0/,M11.1.0` 0 )
+    // a change of January's rule that falls in December
+    ( zone `AAA0BBB,M1.1.0/-1,M6.1.0/2` 1672527599 )
+    ( zone `AAA0BBB,M1.1.0/-1,M6.1.0/2` 1672527600 )
+    ( zone `AAA0BBB,M1.1.0/-1,M6.1.0/2` 1685840399 )
+    ( zone `AAA0BBB,M1.1.0/-1,M6.1.0/2` 1685840400 )
+    ( zone `EST5EDT,M3.2.0/167:59:59,M11.1.0` 0 )
+    ( zone `EST5EDT,M3.2.0/168,M11.1.0` 0 )
+    ( zone `EST5:60EDT,M3.2.0,M11.1.0` 0 )
     ^ 0
 }

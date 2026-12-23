@@ -47,6 +47,10 @@ FAMILY_DESC = {
         "closure bodies) and nested. Each MUST be rejected, with the "
         "diagnostic that violation deserves — a program that compiles, or "
         "one rejected for an unrelated reason, is the finding",
+    "library-differential":
+        "`libdiff.py` — library functions on generated inputs (numbers, text, "
+        "dates, zones, JSON, YAML, TOML, XML, CBOR, MessagePack, CSV, deflate, "
+        "regular expressions, containers) against Python's own answers",
     "type-matrix":
         "`typematrix.py` — every construct with a value of every type in "
         "every one of its places: what nurlc accepts, `llvm-as` and clang "
@@ -133,6 +137,11 @@ def main():
         elif fam == "type-matrix":
             cures = r.get("cures") or {}
             cfg = f"{r.get('accepted')} accepted, {r.get('rejected')} rejected, {cures.get('mended', 0)} mended"
+            execs = r.get("executions", 0)
+        elif fam == "library-differential":
+            cfg = f"seed {r.get('seed_start')}, {len(r.get('groups') or {})} groups"
+            if r.get("missing"):
+                cfg += f", without {', '.join(r['missing'])}"
             execs = r.get("executions", 0)
         elif fam == "reject-inverse":
             cfg = (f"seeds {r.get('seed_start')}–"

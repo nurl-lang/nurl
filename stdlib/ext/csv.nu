@@ -360,6 +360,12 @@ $ `stdlib/core/rcbox.nu`
     }
 }
 
+// One empty cell alone would be a blank line, which is no row: it is written
+// as `""` (where the dialect has a quote).
+@ __csv_write_lone * v file i quote → v {
+    ? != quote 0 { ( nurl_file_write_byte file quote ) ( nurl_file_write_byte file quote ) } {}
+}
+
 @ csv_writer_writerow CSVWriter w__h ( Vec String ) row → v {
     : *CSVWriterImpl w ( __CSVWriter_ptr w__h )
     : *v file . w f
@@ -367,8 +373,7 @@ $ `stdlib/core/rcbox.nu`
     : i n ( vec_len [String] row )
     : i delim . w delimiter
     : i quote . w quote_char
-    // One empty cell alone would be a blank line, which is no row.
-    ? & & == n 1 != quote 0 == 0 ( string_len ( vec_at [String] row 0 ) ) { ( nurl_file_write_byte file quote ) ( nurl_file_write_byte file quote ) } {}
+    ? & == n 1 == 0 ( string_len ( vec_at [String] row 0 ) ) { ( __csv_write_lone file quote ) } {}
     : ~ i i 0
     ~ < i n {
         : ?String s ( vec_get [String] row i )
@@ -1153,7 +1158,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         : String h . hp hi
         : *u hsrc # *u ( string_data h )
         : i hlen ( string_len h )
-        ( __csv_write_cell fh hsrc hlen delim quote )
+        ? & == nh 1 == hlen 0 { ( __csv_write_lone fh quote ) } { ( __csv_write_cell fh hsrc hlen delim quote ) }
         ? < hi - nh 1 { ( nurl_file_write_byte fh delim ) } {}
         = hi + hi 1
     }
@@ -1178,7 +1183,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
             : ~ * u sp # *u 0
             ? >= off 0 { = sp # *u + # i cd off }
             { = sp # *u + # i eb - 0 + off 1 }
-            ( __csv_write_cell fh sp len delim quote )
+            ? & == row_count 1 == len 0 { ( __csv_write_lone fh quote ) } { ( __csv_write_cell fh sp len delim quote ) }
             ? < ci - row_count 1 { ( nurl_file_write_byte fh delim ) } {}
             = ci + ci 1
         }
@@ -1759,6 +1764,8 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         ? < hi - nidx 1 { ( string_push_char buf delim ) } {}
         = hi + hi 1
     }
+    // (One empty cell alone is written `""`: a blank line is no row.)
+    ? & & == nidx 1 != quote 0 == 0 ( string_len buf ) { ( string_push_char buf quote ) ( string_push_char buf quote ) } {}
     ( string_push_char buf 10 )
 
     : i nr ( __csv_n_rows src )
@@ -1771,6 +1778,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
     ~ < ri nr {
         : i row_first . rsp ri
         : i row_count . rlp ri
+        : i row_at ( string_len buf )
         : ~ i j 0
         ~ < j nidx {
             : i sc . ip j
@@ -1786,6 +1794,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
             ? < j - nidx 1 { ( string_push_char buf delim ) } {}
             = j + j 1
         }
+        ? & & == nidx 1 != quote 0 == row_at ( string_len buf ) { ( string_push_char buf quote ) ( string_push_char buf quote ) } {}
         ( string_push_char buf 10 )
         = ri + ri 1
     }

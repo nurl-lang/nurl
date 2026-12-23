@@ -262,7 +262,8 @@ jobs:
             echo "::warning::no PyYAML, cbor2 or msgpack: those formats are not compared"
           rc=0
           for k in 0 1 2; do
-            PYTHONPATH="$RUNNER_TEMP/libdiff-py" python3 tools/fuzz/libdiff.py \
+            FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/library-$k.json" \
+              PYTHONPATH="$RUNNER_TEMP/libdiff-py" python3 tools/fuzz/libdiff.py \
               --seed $((GITHUB_RUN_NUMBER * 3 + k)) --n 3000 || rc=1
           done
           exit "$rc"
@@ -272,6 +273,7 @@ jobs:
         run: |
           python3 tools/fuzz/report.py --expect differential-int --expect differential-struct \
             --expect reject-inverse --expect type-matrix --expect parser-mutational=3 \
+            --expect library-differential=3 \
             "$RUNNER_TEMP"/fuzz-summaries/*.json
           cat FUZZRESULTS.md
 

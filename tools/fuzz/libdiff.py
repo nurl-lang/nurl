@@ -16,7 +16,7 @@ otherwise, so an input that corrupts memory is a finding too.
     python3 tools/fuzz/libdiff.py --list
 
 Exit: 0 all agree, 1 a finding, 2 setup error.
---summary FILE writes {"cases", "groups", "findings"} as JSON.
+--summary FILE, or FUZZ_SUMMARY, writes what tools/fuzz/report.py reads.
 
 What it does NOT say anything about: inputs no group generates (each one's
 comment says what it leaves out), the functions no operation calls, and
@@ -257,11 +257,9 @@ def paths(g):
         p = "".join(r.choice(["/", "/", "..", ".", "a", "b.c", ".h", "x.tar.gz", "//", "a."]) for _ in range(r.randrange(9)))
         if not p.startswith("//") or p.startswith("///"):  # (POSIX leaves two leading slashes to the system)
             g.add("norm", [p], eq(posixpath.normpath(p)))
-        q = p.rstrip("/")
-        g.add("base", [p], lambda a, p=p, q=q: a in map(eq, (posixpath.basename(p), posixpath.basename(q), "/", ".")), p)
-        e, f = posixpath.splitext(p)[1], posixpath.splitext(q)[1]
-        if "/.." not in "/" + p:  # (`..a`: no extension to Python, `a` to Go, Rust and NURL)
-            g.add("ext", [p], lambda a, e=e, f=f: a in map(eq, (e, e[1:], f, f[1:])), p)
+        g.add("base", [p], eq(posixpath.basename(p.rstrip("/")) or p[:1]), p)  # (basename(3), but the empty path stays empty)
+        last = posixpath.basename(p)  # (`..a`: no extension to Python, `a` to Go, Rust and NURL)
+        g.add("ext", [p], eq(last[last.rfind(".") + 1:] if last.rfind(".") > 0 else ""), p)
         a, b = version(), version()
         x, y = order(a), order(b)
         g.add("svcmp", [a, b], "#%d" % ((x > y) - (x < y)))
@@ -452,6 +450,9 @@ def yaml_text(g):
     text (`1e+16`, YAML 1.1)."""
     for t in ("a: 1\na: 2\n", "{a: 1, b: 2, a: 3}\n", "".join("k%d: 1\n" % i for i in range(40)) + "k7: 2\n"):
         g.add("yin", [t], "!")  # (a key given twice; PyYAML takes the last one)
+    # (a colon in a flow's plain text, and one after a key that said where it ends)
+    for t in ("[foo:'bar] # note", '[a:"b, c:d]  # "', '{"a":\'x # y\'} # note', "{'a':\"it's\", b: c:'d} # e", "[a:b, 'c'] # d", "a: [x:'y] # z"):
+        if yaml: g.add("yin", [t], is_json(yaml.safe_load(t)), t)
     for _ in range(g.n):
         v = tree(g)
         g.add("yrt", [json.dumps(v, ensure_ascii=False)], is_json(v))
@@ -504,7 +505,18 @@ def toml_text(g):
     def unordered(v):
         if isinstance(v, dict): return {k: unordered(v[k]) for k in sorted(v)}
         return [unordered(x) for x in v] if isinstance(v, list) else v
-    plain = re.compile(r"(?:\w+ = (?:true|false|0|[1-9]\d{0,17})|\[\w+\]|\[\[\w+\]\])(?:\n|$)")
+
+    def too_big(v):  # (an integer of more than 64 bits is an error to TOML; tomllib takes it)
+        if isinstance(v, dict): return any(map(too_big, v.values()))
+        return any(map(too_big, v)) if isinstance(v, list) else isinstance(v, int) and not -2**63 <= v < 2**63
+
+    def left_out(t):  # what toml.nu's header says it does not read
+        bare = re.sub(r'"(?:[^"\\\n]|\\.)*"|#[^\n]*', lambda m: '"' if m[0][0] == '"' else "", t)
+        for m in re.finditer(r"([\d_]+(?:\.[\d_]+)?)[eE][+-]?\d+", bare):  # (a number no double holds: float_parse, documented)
+            x = float(m[0].replace("_", ""))
+            if math.isinf(x) or x == 0 and re.search("[1-9]", m[1]): return True
+        return '"""' in t or re.search(r"""(?mx) ' | \b0[xob] | \b(?:inf|nan)\b | \d{4}-\d\d-\d\d | \d\d:\d\d
+            | (?:^|[{,]) \s* ["\w-]+ \s* (?:\.\s*["\w-]+\s*)+ = """, bare)
     for _ in range(g.n * 3):
         t = document()
         if t and r.random() < 0.35:
@@ -512,10 +524,11 @@ def toml_text(g):
             t = t[:i] + r.choice(["", '"', "'", "=", "[", "]", ".", ",", "\n", "#", "_", "0", "-", "{", "}", "\\"]) + t[i + r.randrange(2):]
         if re.search("\r(?!\n)", t): continue  # (a lone CR is white space to toml.nu)
         want = read(t)
+        if want is None: want = read(re.sub(r",(\s*)}", r"\1}", t))  # (`{a = 1,}` is TOML 1.1)
 
         def check(a, want=want, t=t):
             if want is None: return a == "!"
-            if a == "!": return not all(plain.fullmatch(l) for l in t.splitlines(True))
+            if a == "!": return bool(left_out(t)) or too_big(want)
             return same(unordered(read(got(a).decode())), unordered(want))
         g.add("toml", [t], check)
 
@@ -597,7 +610,10 @@ def csv_text(g):
             csv.writer(f, quoting=r.choice([csv.QUOTE_MINIMAL, csv.QUOTE_ALL]), lineterminator=end).writerows(rows)
             t = f.getvalue()
             if r.random() < 0.4: t = t[:-len(end)]
-            g.add(op, [t], show(row for row in csv.reader(io.StringIO(t, newline="")) if row))
+            read = [row for row in csv.reader(io.StringIO(t, newline="")) if row]
+            g.add(op, [t], show(read))
+            # (its first column alone; a second column of that name is not the first)
+            if op == "ctab" and read: g.add("csel", [t], show([row[0]] for row in read))
 
 
 @group
@@ -693,6 +709,8 @@ def run(program, name, cases):
     p = subprocess.run([program], input=text_in.encode(), capture_output=True, env=env)
     answers = p.stdout.decode(errors="replace").split("\n")
     found = []
+    if len(answers) != len(cases) + 1 and not (p.returncode or p.stderr):
+        found.append((name, "the program ended without a word", "%d answers to %d cases" % (len(answers) - 1, len(cases))))
     if p.returncode or p.stderr:
         # (the program ended at the case whose answer is the first one missing)
         at = min(len(answers) - 1, len(cases) - 1)
@@ -722,7 +740,7 @@ def main():
     ap.add_argument("--show", type=int, default=5, help="findings shown per operation, shortest first")
     ap.add_argument("--program", help="a built libdiff.nu, not built here")
     ap.add_argument("--no-sanitize", action="store_true")
-    ap.add_argument("--summary", help="write the counts here, as JSON")
+    ap.add_argument("--summary", default=os.environ.get("FUZZ_SUMMARY"), help="write the counts here, as JSON")
     ap.add_argument("--list", action="store_true", help="the groups")
     a = ap.parse_args()
     if a.list:
@@ -751,7 +769,11 @@ def main():
     if MISSING: print("not installed, so not compared with: " + ", ".join(MISSING))
     print("libdiff: seed %d, %d cases, %d finding(s)" % (a.seed, sum(counts.values()), len(findings)))
     if a.summary:
-        pathlib.Path(a.summary).write_text(json.dumps({"cases": sum(counts.values()), "groups": counts, "findings": len(findings), "missing": MISSING}))
+        total = sum(counts.values())
+        pathlib.Path(a.summary).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(a.summary).write_text(json.dumps({
+            "family": "library-differential", "seed_start": a.seed, "seed_count": 1, "size": a.n, "executions": total, "pass": total - len(findings),
+            "findings": len(findings), "san_runs": 0 if a.no_sanitize or a.program else total, "groups": counts, "missing": MISSING}, indent=2))
     return 1 if findings else 0
 
 

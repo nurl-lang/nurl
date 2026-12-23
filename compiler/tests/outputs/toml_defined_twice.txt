@@ -33,6 +33,8 @@ TomlUnterminated
 --
 TomlSyntax
 --
+TomlSyntax
+--
 "k\u0000l" = "\u0001\u001F\u007F\u0000z"
 "k\u0000m" = 0
 --

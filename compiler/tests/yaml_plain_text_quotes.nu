@@ -31,6 +31,9 @@ $ `stdlib/ext/yaml.nu`
     ( show `a: 5' 6" # tall\n` )
     ( show `k: [it's, "b, c", 'd''e']\n` )
     ( show `- - 'a: b'\n  - c # d\n- e: 'f # g'\n` )
+    // …after a colon inside plain text too; after a quoted key a token starts
+    ( show `[foo:'bar] # note\n` )
+    ( show `{"a":'x # y'} # z\n` )
     // nothing after a value is dropped
     ( show `"a":1\n` )
     ( show `a: 'x' y\n` )

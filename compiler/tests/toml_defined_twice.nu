@@ -30,6 +30,7 @@ $ `stdlib/ext/toml.nu`
     ( show `[a] b = 1\n` )
     ( show `a = "x\nb = "y"\n` )
     ( show `a = 022\n` )
+    ( show `a = 0_22\n` )
     // control characters are written as escapes
     ( show `"k\\u0000l" = "\\u0001\\u001f\\u007f\\u0000z"\n"k\\u0000m" = 0\n` )
     // tables are found by their name, not by a look at all of them

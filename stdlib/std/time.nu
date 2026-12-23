@@ -992,17 +992,17 @@ $ `stdlib/std/async_ffi.nu`
     : ~ i p pos
     : ~ i hh 0
     : ~ b any F
-    ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = hh + * hh 10 - ( nurl_str_at buf n p ) 48 = p + p 1 = any T }
+    ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = hh + * hh 10 - ( nurl_str_at buf n p ) 48 = p + p 1 = any T ? > hh 999 { ^ @ __TzOff { 0 pos } } {} }
     ? ! any { ^ @ __TzOff { 0 pos } } {}
     : ~ i mm 0
     ? == ( nurl_str_at buf n p ) 58 {  // ':'
         = p + p 1
-        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = mm + * mm 10 - ( nurl_str_at buf n p ) 48 = p + p 1 }
+        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = mm + * mm 10 - ( nurl_str_at buf n p ) 48 = p + p 1 ? > mm 59 { ^ @ __TzOff { 0 pos } } {} }
     } {}
     : ~ i ss 0
     ? == ( nurl_str_at buf n p ) 58 {
         = p + p 1
-        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = ss + * ss 10 - ( nurl_str_at buf n p ) 48 = p + p 1 }
+        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = ss + * ss 10 - ( nurl_str_at buf n p ) 48 = p + p 1 ? > ss 59 { ^ @ __TzOff { 0 pos } } {} }
     } {}
     : i secs + + * hh 3600 * mm 60 ss
     ^ @ __TzOff { secs p }
@@ -1051,7 +1051,8 @@ $ `stdlib/std/async_ffi.nu`
         : b before == ( nurl_str_at buf n + p 1 ) 45
         = p + p ? | before == ( nurl_str_at buf n + p 1 ) 43 2 1
         : __TzOff th ( __tz_parse_hms buf p )
-        ? == . th endpos p { ^ @ __TzRule { 0 0 0 7200 p 0 } } {}
+        // (a week at most: RFC 8536)
+        ? | == . th endpos p > . th secs 604799 { ^ @ __TzRule { 0 0 0 7200 p 0 } } {}
         = tsec ? before - 0 . th secs . th secs
         = p . th endpos
     } {}
@@ -1153,6 +1154,19 @@ $ `stdlib/std/async_ffi.nu`
 @ tz_is_dst TimeZone tz i utc → b {
     ? == . tz has_dst 0 { ^ F } {}
     : Time u ( time_from_unix utc )
+    // (A rule in January or December may come due in the year before or
+    // after, `M1.1.0/-1`: then the last change of the three years counts.)
+    ? | | | == . tz s_mon 1 == . tz s_mon 12 == . tz e_mon 1 == . tz e_mon 12 {
+        : ~ i last ( __tz_trans_utc tz - . u year 1 0 )
+        : ~ b dst T
+        : ~ i k 1
+        ~ < k 6 {
+            : i at ( __tz_trans_utc tz + - . u year 1 / k 2 % k 2 )
+            ? & <= at utc >= at last { = last at = dst == 0 % k 2 } {}
+            = k + k 1
+        }
+        ^ dst
+    } {}
     : i start ( __tz_trans_utc tz . u year 0 )
     : i end ( __tz_trans_utc tz . u year 1 )
     ? < start end { ^ & >= utc start < utc end } {}

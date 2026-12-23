@@ -80,6 +80,23 @@ $ `stdlib/ext/yaml.nu`
     ( nurl_print `]` )
 }
 
+@ table CSVTable t → v {
+    : ( Vec String ) hs ( csv_table_headers t ) ( nurl_print `[` ) ~ h hs { ( nurl_print ( string_data ( hex_of h ) ) ) ( nurl_print `,` ) } ( nurl_print `]` )
+    : ~ i r 0
+    ~ < r ( csv_table_n_rows t ) {
+        ( nurl_print `[` )
+        : ~ i c 0
+        ~ < c ( csv_table_n_cells_in_row t r ) {
+            ?? ( csv_table_get t r c ) { T x → { ( nurl_print ( string_data ( hex_of x ) ) ) } F → { ( nurl_print `?` ) } }
+            ( nurl_print `,` )
+            = c + c 1
+        }
+        ( nurl_print `]` )
+        = r + r 1
+    }
+    ( nurl_println `` )
+}
+
 // (one of many on a line)
 @ opt ? i o → v {
     ?? o { T x → { ( nurl_print_int x ) } F → { ( nurl_print `-` ) } }
@@ -245,22 +262,18 @@ $ `stdlib/ext/yaml.nu`
         ( nurl_println `` )
     } {}
     ? ( is o `ctab` ) {
+        : CSVTable t ( csv_table_from_string ( string_clone x ) )
+        ? ! ( csv_table_ok t ) { ( bad ) } {
+            ( table t )
+        }
+    } {}
+    // (the first column alone, twice)
+    ? ( is o `csel` ) {
         : CSVTable t ( csv_table_from_string x )
         ? ! ( csv_table_ok t ) { ( bad ) } {
-            : ( Vec String ) hs ( csv_table_headers t ) ( nurl_print `[` ) ~ h hs { ( nurl_print ( string_data ( hex_of h ) ) ) ( nurl_print `,` ) } ( nurl_print `]` )
-            : ~ i r 0
-            ~ < r ( csv_table_n_rows t ) {
-                ( nurl_print `[` )
-                : ~ i c 0
-                ~ < c ( csv_table_n_cells_in_row t r ) {
-                    ?? ( csv_table_get t r c ) { T x → { ( nurl_print ( string_data ( hex_of x ) ) ) } F → { ( nurl_print `?` ) } }
-                    ( nurl_print `,` )
-                    = c + c 1
-                }
-                ( nurl_print `]` )
-                = r + r 1
-            }
-            ( nurl_println `` )
+            : ( Vec String ) first ( vec_new [String] )
+            ( vec_push [String] first ( vec_at [String] ( csv_table_headers t ) 0 ) )
+            ( table ( csv_table_select_cols ( csv_table_select_cols t first ) first ) )
         }
     } {}
 }

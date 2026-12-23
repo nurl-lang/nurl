@@ -176,6 +176,7 @@ $ `stdlib/std/hash_keyed.nu`
     i quote  // the one we are inside of, 34 or 39; 0: none
     i depth  // of brackets
     b start  // may a token start here?
+    b closed  // did a quote or a bracket close just before?
 }
 
 // Is text[k] followed by a blank or by the end?
@@ -192,11 +193,14 @@ $ `stdlib/std/hash_keyed.nu`
         ? != c . at quote { ^ + k 1 } {}
         ? & == c 39 == ( nurl_str_at text n + k 1 ) 39 { ^ + k 2 } {}
         = . at quote 0
+        = . at closed T
         ^ + k 1
     } {}
     ? | == c 32 == c 9 { ^ + k 1 } {}
     : b first . at start
+    : b closed . at closed
     = . at start F
+    = . at closed F
     ? & first | == c 34 == c 39 { = . at quote c ^ + k 1 } {}
     ? & | == c 91 == c 123 | first > . at depth 0 {
         = . at depth + . at depth 1
@@ -204,8 +208,9 @@ $ `stdlib/std/hash_keyed.nu`
         ^ + k 1
     } {}
     ? > . at depth 0 {
-        ? | == c 93 == c 125 { = . at depth - . at depth 1 ^ + k 1 } {}
-        ? | == c 44 == c 58 { = . at start T ^ + k 1 } {}
+        ? | == c 93 == c 125 { = . at depth - . at depth 1 = . at closed T ^ + k 1 } {}
+        // (`"a":1`: the key said where it ends. In `a:b` the colon is text.)
+        ? | == c 44 & closed == c 58 { = . at start T ^ + k 1 } {}
     } {}
     // `: `, and at the start of a token `- ` and `? `
     ? & | == c 58 & first | == c 45 == c 63 ( __yaml_gap text n k ) { = . at start T } {}
@@ -215,7 +220,7 @@ $ `stdlib/std/hash_keyed.nu`
 // Index where content ends (a comment begins, or n): a `#` opens a comment
 // at the start of the line or after a blank, and not inside quotes.
 @ __yaml_content_end s raw i start i n → i {
-    : ~ __YScan at @ __YScan { 0 0 T }
+    : ~ __YScan at @ __YScan { 0 0 T F }
     : ~ i k start
     ~ < k n {
         ? & == . at quote 0 == ( nurl_str_at raw n k ) 35 {
@@ -435,7 +440,7 @@ $ `stdlib/std/hash_keyed.nu`
 @ __ykeys_new → __YKeys { ^ @ __YKeys { ( set_new [String] ) F } }
 
 @ __ykeys_add inout __YKeys ks String key → b {
-    ^ ( set_add [String] . ks seen ( string_clone key ) \ String k → i { ^ ( hash_untrusted ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    ^ ( set_add [String] . ks seen ( string_clone key ) \ String k → i { ^ ( hash_untrusted_bytes ( string_bytes k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
 }
 
 // Adds the pair to `obj`; F for a key it has already (YAML 1.2 §3.2.1.3: the
@@ -649,7 +654,7 @@ $ `stdlib/std/hash_keyed.nu`
 // and quotes; -1 if none → the line is not a block map entry.
 @ __yaml_find_kv_colon s text → i {
     : i n ( nurl_str_len text )
-    : ~ __YScan at @ __YScan { 0 0 T }
+    : ~ __YScan at @ __YScan { 0 0 T F }
     : ~ i k 0
     ~ < k n {
         ? & & == . at quote 0 == . at depth 0 & == ( nurl_str_at text n k ) 58 ( __yaml_gap text n k ) { ^ k } {}

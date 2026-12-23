@@ -11,3 +11,6 @@ OUTPUT
 2
 written
 <> <> <b> | <> <> <b> 
+2
+written
+<> <> <x> | <> <> <x> 
