@@ -4943,15 +4943,21 @@ $ `stdlib/core/slice.nu`
     ? & . . m xc on > . . m xc nexp 0 {} { ^ LM_WARM_DONE }
     ( __lm_ram_tend m )
     ( xc_fill_plan . m xc )
-    // (the slots full and no place in RAM for what they hold, but there will
-    // be: wait for it rather than give up what was read)
-    ? & & < ( vec_len [i] . . . m xc ram key ) . . . m xc ram nmax == ( vec_len [i] . . . m xc ram free ) 0 ! ( __lm_xc_empty m LM_WARM_STEP ) {
-        ? ( __lm_ram_grow m ) {} {
-            : b soon ?? ( vec_get [XcFill] . . . m xc ram fill 0 ) { T f → ( xc_fill_busy f ) F → F }
-            ^ ? soon LM_WARM_WAIT LM_WARM_DONE
-        }
+    // (no more than there are empty slots, and places in RAM for what the
+    // others hold: with fewer, wait for the level's next chunk rather than
+    // give up what was read)
+    : ~ i most ( __lm_xc_empty m LM_WARM_STEP )
+    ? < most LM_WARM_STEP {
+        : ~ b more T
+        ~ & more < + most ( vec_len [i] . . . m xc ram free ) LM_WARM_STEP { = more ( __lm_ram_grow m ) }
+        = most + most ( vec_len [i] . . . m xc ram free )
     } {}
-    : ( Vec i ) ks ( xc_fill_next . m xc LM_WARM_STEP )
+    ? > most ( xc_room . m xc ) { = most ( xc_room . m xc ) } {}
+    ? < most 1 {
+        : b soon ?? ( vec_get [XcFill] . . . m xc ram fill 0 ) { T f → ( xc_fill_busy f ) F → F }
+        ^ ? soon LM_WARM_WAIT LM_WARM_DONE
+    } {}
+    : ( Vec i ) ks ( xc_fill_next . m xc ? < most LM_WARM_STEP most LM_WARM_STEP )
     : i n ( vec_len [i] ks )
     ? == n 0 { ^ LM_WARM_DONE } {}
     ( xc_next_pass . m xc )
@@ -4975,15 +4981,15 @@ $ `stdlib/core/slice.nu`
     ^ LM_WARM_MORE
 }
 
-// Are `n` of the cache's slots empty?
-@ __lm_xc_empty LlmImpl m i n → b {
+// How many of the cache's slots are empty, up to `n`?
+@ __lm_xc_empty LlmImpl m i n → i {
     : ~ i got 0
     : ~ i s 0
     ~ & < got n < s . . m xc slots {
         ? & < ( vec_at [i] . . m xc key s ) 0 != ( vec_at [i] . . m xc pin s ) XC_LENT { = got + got 1 } {}
         = s + s 1
     }
-    ^ >= got n
+    ^ got
 }
 
 // `NLH1`
@@ -9365,6 +9371,7 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
+    ( xc_plan_over . m xc )
     : i ne . m n_embd
     // a layer-major prefill's pass (__lm_prefill_lm): some layers only —
     // the embedding when they start at 0, never a kept plan, and the

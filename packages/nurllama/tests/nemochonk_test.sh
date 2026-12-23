@@ -172,10 +172,10 @@ if [ "$BACKENDS" != cpu ]; then
         local port=$((20000 + RANDOM % 20000)) i
         mkdir -p "$WORK/whome"
         printf '{"model":"%s","host":"127.0.0.1","port":%s,"auth":"open","ctx":4096,"mtp":"off"%s}' "$WORK/few.gguf" $port "${2:-}" > "$WORK/whome/config.json"
-        env NURLLAMA_HOME="$WORK/whome" NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=64 "$NL" start -y > "$WORK/$1.log" 2>&1 &
+        env NURLLAMA_HOME="$WORK/whome" NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=${SLOTS:-130} NURLLAMA_EXPERT_RAM=64 "$NL" start -y > "$WORK/$1.log" 2>&1 &
         local pid=$!
         for i in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
-        if [ -z "${2:-}" ]; then for i in $(seq 1 100); do grep -q 'cache is filled' "$WORK/$1.log" && break; sleep 0.1; done; else sleep 1; fi
+        if [ -z "${2:-}" ]; then for i in $(seq 1 100); do grep -q 'cache is filled' "$WORK/$1.log" && break; sleep 0.1; done; else for i in $(seq 1 100); do grep -q 'loaded at the first request' "$WORK/$1.log" && break; sleep 0.1; done; grep -q 'loaded at the first request' "$WORK/$1.log" || echo 'no word on it'; fi
         grep -c ' loaded .*few.gguf' "$WORK/$1.log" > "$WORK/$1.early"
         ask $port
         kill $pid; wait $pid 2>/dev/null
@@ -189,6 +189,10 @@ if [ "$BACKENDS" != cpu ]; then
     [ "$want" = "$got" ] && [ "${l:-x}" = "${r:-y}" ] && [ "$l" -lt "$(first w1 | cut -d' ' -f1)" ] && ok "start again: $l loads for the first prompt, from the counts of the last run" || bad "start again: ${l:-?} loads for the first prompt, $(first w1) before"
     head -c 100 "$heat" > "$heat.cut"; mv "$heat.cut" "$heat"; got=$(warm w3)
     [ "$want" = "$got" ] && ok "start: a damaged file of counts is none" || bad "start: a damaged file of counts"
+    # (fewer slots than a step of the filling takes; a layer's experts then go
+    # in rounds, whose texts are their own)
+    few=$(prompts NURLLAMA_EXPERT_SLOTS=40 NURLLAMA_EXPERT_RAM=64); got=$(SLOTS=40 warm w5); f=$(sed -n 's/.*the expert cache is filled: .*/yes/p' "$WORK/w5.log"); read -r l r <<<"$(first w5)"
+    [ -n "$few" ] && [ "$few" = "$got" ] && [ "$f" = yes ] && [ "${l:-x}" = "${r:-y}" ] && ok "start: 40 slots filled, and RAM ($l loads for the first prompt, none from the file)" || bad "start: 40 slots: filled ${f:-no}, ${l:-?} loads, ${r:-?} from RAM"
     got=$(warm w4 ',"preload":false')
     [ "$want" = "$got" ] && [ "$(cat "$WORK/w4.early")" = 0 ] && ok "\"preload\": false: nothing before the first request" || bad "\"preload\": false: loaded early: $(cat "$WORK/w4.early")"
 fi

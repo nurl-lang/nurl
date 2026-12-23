@@ -565,10 +565,7 @@ $ `kernels.nu`
 
 // `picks` of each expert of layer L in a chunk of `n` positions, on the
 // running count of them (. c cnt): 512 positions halve what it had.
-// (And what the cache was to be filled with is no plan any more: what a
-// prompt uses comes by itself, and goes before what others used once.)
 @ xc_count inout LmExp c i L ( Vec i ) picks i n → v {
-    ( vec_clear [i] . c todo )
     : i w ? < n 512 n 512
     : ~ i e 0
     ~ < e ( vec_len [i] picks ) {
@@ -650,6 +647,11 @@ $ `kernels.nu`
     }
     ^ out
 }
+
+// Somebody asked (__lm_eval_core): what the cache was to be filled with is no
+// plan any more. What a prompt uses comes by itself, and goes before what
+// others used once.
+@ xc_plan_over inout LmExp c → v { ? > ( vec_len [i] . c todo ) 0 { ( vec_clear [i] . c todo ) } {} }
 
 // The next experts of the plan to load, all of one layer: at most `n` that
 // neither level has. Empty: the plan is done.

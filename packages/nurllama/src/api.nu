@@ -65,6 +65,7 @@ $ `remote.nu`
 $ `assets.nu`
 $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
+$ `stdlib/std/hash.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/utf8.nu`
@@ -310,7 +311,8 @@ $ `deps/hub/src/hub.nu`
 // `preload` false: nothing before somebody asks.)
 
 // What a model's prompts used of its experts, kept from one run to the next:
-// a file a model under the store.
+// a file a model under the store — its name, as far as a file's may say it,
+// and a part of that name's hash: two names never share one.
 @ __api_heat_path s name → String {
     : String file ( string_new )
     : String nm ( string_from name )
@@ -320,6 +322,8 @@ $ `deps/hub/src/hub.nu`
         ( string_push_char file ? | | & >= c 48 <= c 57 & >= c 65 <= c 90 | & >= c 97 <= c 122 | == c 45 == c 46 c 95 )
         = k + k 1
     }
+    ( string_push_char file 45 )
+    ( string_push_str file ( string_data ( string_substr ( sha256_hex name ) 0 16 ) ) )
     ( string_push_str file `.heat` )
     : String dir ( path_join ( string_data ( __api_cfg_root ) ) `heat` )
     ^ ( path_join ( string_data dir ) ( string_data file ) )
@@ -340,8 +344,13 @@ $ `deps/hub/src/hub.nu`
 
 // The thread that does it: the model, then its cache a step at a time, each
 // under g_api_gen — a request waits for one step, a tenth of a second at the
-// most — until the cache is full, or a prompt has said better what it is to
-// hold (experts.nu: xc_count).
+// most — until the cache is full, a prompt has said better what it is to hold
+// (experts.nu: xc_plan_over), or somebody chose another model.
+@ __api_warm_due String model → b {
+    ? ( nurl_str_eq ( string_data ( __api_cfg_model ) ) ( string_data model ) ) {} { ^ F }
+    ^ | ! ( __api_resident ) != 0 ( nurl_str_eq ( string_data ( __api_cfg_name ) ) ( string_data model ) )
+}
+
 @ __api_warmer String model → v {
     : i t0 ( monotonic_ns )
     : ~ i st LM_WARM_MORE
@@ -350,6 +359,7 @@ $ `deps/hub/src/hub.nu`
         : ( Locked i ) box ( locked_new [i] LM_WARM_DONE )
         : ( Locked i ) out ( Locked_share [i] box )
         : ApiGenEnd _e ( __api_gen_locked \ → v {
+            ? ( __api_warm_due model ) {} { ^ }
             ? | > steps 0 == ( string_len ( __api_ensure ( string_data model ) ) ) 0 {
                 ?? ( __api_llm_opt ) {
                     T m → {
@@ -5554,7 +5564,9 @@ $ `deps/hub/src/hub.nu`
     ( string_push_char msg 58 )
     ( string_push_int msg . cfg port )
     ( weblog ( string_data msg ) )
-    ? & . cfg preload > ( string_len . cfg model ) 0 { ( __api_warm_start ( string_clone . cfg model ) ) } {}
+    ? > ( string_len . cfg model ) 0 {
+        ? . cfg preload { ( __api_warm_start ( string_clone . cfg model ) ) } { ( weblog `the model is loaded at the first request` ) }
+    } {}
     : i rc ( http_app_listen a ( string_data . cfg host ) . cfg port )
     ( __api_unload )
     ( hist_close )
