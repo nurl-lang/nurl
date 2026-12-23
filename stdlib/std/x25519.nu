@@ -1158,7 +1158,6 @@ raw @ _x25519_base_r ( Vec u ) scalar → ( Vec u ) { ^ ( __xe_base_r scalar ) }
 // One table: 26 rows × 16 entries × (y + x, y − x, 2d·x·y) × 4 words —
 // 39 KB, built once per process (__xe_tbl_build) and shared through
 // publish-once slot 4 (registry: stdlib/std/tls_server.nu).
-: ~ i g_xe_tbl 0
 
 // 2d and the base point B = (x, 4/5), as four words.
 inline @ __xe_d2 inout u64 o0 inout u64 o1 inout u64 o2 inout u64 o3 → v {
@@ -1236,7 +1235,7 @@ inline @ __xe_d2 inout u64 o0 inout u64 o1 inout u64 o2 inout u64 o3 → v {
 // The 416 table points j·1024^k·B in extended coordinates, then ONE field
 // inversion for all 416 Z (Montgomery's batch trick: prefix products, the
 // inverse of the last, and back down), then the affine niels triples.
-@ __xe_tbl_build → v {
+@ __xe_tbl_build → i {
     : ( Vec u64 ) pts ( vec_zeroed [u64] * 416 16 )
     : *u64 pp ( vec_data [u64] pts )
     : ( Vec u64 ) cur ( vec_zeroed [u64] 16 )
@@ -1323,13 +1322,14 @@ inline @ __xe_d2 inout u64 o0 inout u64 o1 inout u64 o2 inout u64 o3 → v {
         = . tp + to 8 x0 = . tp + to 9 x1 = . tp + to 10 x2 = . tp + to 11 x3
         = e - e 1
     }
-    // The winner lives for the rest of the program, through the global.
-    = g_xe_tbl ( vec_publish_once [i] 4 tbl )
+    // The winner lives for the rest of the program.
+    ^ ( vec_publish_once [i] 4 tbl )
 }
 
 @ __xe_tbl → ( Vec i ) {
-    ? == g_xe_tbl 0 { ( __xe_tbl_build ) } {}
-    ^ @ ( Vec i ) { # s g_xe_tbl }
+    : ~ i w ( once_published 4 )
+    ? == w 0 { = w ( __xe_tbl_build ) } {}
+    ^ # ( Vec i ) w
 }
 
 // Byte k of the clamped scalar (0 past the end): bits 0 … 2 clear, bit

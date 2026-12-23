@@ -159,10 +159,10 @@ $ `stdlib/core/rcbox.nu`
 //     ZT_F8 128  ZT_F4 256  ZT_F2 384     forward layers len 8, 4, 2
 //     ZT_I2 512  ZT_I4 640  ZT_I8 768     inverse layers len 2, 4, 8
 //     ZT_BM 896                           base multiplication (256 lanes)
-: ~ i g_mlkem_ztab 0
 
 @ __mlkem_ztab → *i16 {
-    ? == g_mlkem_ztab 0 {
+    : ~ i w ( once_published 12 )
+    ? == w 0 {
         : ( Vec i16 ) z ( __mlkem_zetas )
         : *i16 zp ( vec_data [i16] z )
         : ( Vec i16 ) t ( vec_zeroed [i16] 1152 )
@@ -203,10 +203,10 @@ $ `stdlib/core/rcbox.nu`
             = . tp + + 896 * 4 i 2 - # i16 0 zv
             = i + i 1
         }
-        // The winner lives for the rest of the program, through the global.
-        = g_mlkem_ztab ( vec_publish_once [i16] 12 t )
+        // The winner lives for the rest of the program.
+        = w ( vec_publish_once [i16] 12 t )
     } {}
-    ^ ( vec_data [i16] @ ( Vec i16 ) { # s g_mlkem_ztab } )
+    ^ ( vec_data [i16] # ( Vec i16 ) w )
 }
 
 // ── The number-theoretic transform ─────────────────────────────────

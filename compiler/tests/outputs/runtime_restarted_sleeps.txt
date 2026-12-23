@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+slept
+slept
+slept
+slept after a fiber's stop
+runtime_run called inside a fiber: it waits until every fiber has ended, the caller too
+114

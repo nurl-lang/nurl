@@ -37,14 +37,11 @@ inline @ __sha256_rotr u32 x i c → u32 {
 // a heap alloc/free per digest bought nothing. Two first callers may both
 // build: the runtime's publish-once slot 3 picks one, and the other copy
 // is dropped (stdlib/std/tls_server.nu keeps the slot registry).
-: ~ i g_sha256_k 0
-
 @ __sha256_k_shared → ( Vec u32 ) {
-    ? == g_sha256_k 0 {
-        // The winner lives for the rest of the program, through the global.
-        = g_sha256_k ( vec_publish_once [u32] 3 ( __sha256_K ) )
-    } {}
-    ^ @ ( Vec u32 ) { # s g_sha256_k }
+    : ~ i w ( once_published 3 )
+    // The winner lives for the rest of the program.
+    ? == w 0 { = w ( vec_publish_once [u32] 3 ( __sha256_K ) ) } {}
+    ^ # ( Vec u32 ) w
 }
 
 @ __sha256_K → ( Vec u32 ) {

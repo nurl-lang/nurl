@@ -270,6 +270,7 @@ nurl_mutex_lock	thread+panic	starts, joins, schedules or synchronises threads an
 nurl_mutex_unlock	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_native_constant	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_native_sizeof	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_once_get	mem	allocates, shares or releases memory of the process
 nurl_once_slot	mem	allocates, shares or releases memory of the process
 nurl_panic	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
@@ -338,7 +339,7 @@ nurl_rsa16_mulm_adx	compute	computes on its arguments and memory the program own
 nurl_rsa16_sqrm_adx	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_runtime_init	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_runtime_is_cooperative	thread	starts, joins, schedules or synchronises threads and fibers
-nurl_runtime_run	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_runtime_run	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_runtime_shutdown	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_runtime_worker_count	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_rwlock_destroy	thread	starts, joins, schedules or synchronises threads and fibers

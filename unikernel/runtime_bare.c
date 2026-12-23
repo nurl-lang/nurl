@@ -1230,6 +1230,8 @@ static int nb_no_live(void *unused) { (void)unused; return nb_live <= 0; }
  * coroutine, waiting for a count that included the caller itself, and
  * the server never finished (agora #273). */
 void nurl_runtime_run(void) {
+    if (nb_current && nb_current->is_fiber)
+        nurl_panic("runtime_run called inside a fiber: it waits until every fiber has ended, the caller too");
     if (!nb_initialized) nurl_runtime_init(0);
     if (nb_current) {
         while (nb_fibers_live > 0) {
@@ -1270,8 +1272,9 @@ void nurl_runtime_shutdown(void) {
         else             nb_coro_free(t);
         t = n;
     }
-    nb_live = 0;
-    nb_fibers_live = 0;
+    /* (A coroutine that asked for the stop is live until it ends.) */
+    nb_live = nb_current ? 1 : 0;
+    nb_fibers_live = nb_current && nb_current->is_fiber ? 1 : 0;
     nb_initialized = 0;
 }
 

@@ -145,8 +145,8 @@ $ `stdlib/std/async.nu`
 | Function | Meaning |
 |---|---|
 | `runtime_init i workers → v` | start the pool (0 ⇒ `$NURL_WORKERS`, default cores) |
-| `runtime_run → v` | block until the pending-fiber count reaches 0 |
-| `runtime_shutdown → v` | request shutdown, wake workers, join threads |
+| `runtime_run → v` | block until the pending-fiber count reaches 0 or the runtime is stopped; inside a fiber it panics |
+| `runtime_shutdown → v` | stop: wake the workers and join them; inside a fiber it asks for the stop, and `runtime_run` finishes it. The next `spawn` starts the runtime anew |
 | `spawn ( @ v ) body → Fiber` | fire-and-forget fiber |
 | `spawn_joinable ( @ v ) body → Fiber` | fiber whose completion can be awaited; a handle dropped unjoined detaches it |
 | `fiber_join sink Fiber f → v` | park until a joinable fiber finishes; takes the handle |

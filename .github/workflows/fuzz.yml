@@ -229,6 +229,12 @@ jobs:
           FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/parsers-net.json" \
             ./tools/fuzz/fuzz_parsers.sh "${{ github.run_number }}" 0 8
 
+      - name: Every program with threads or fibers under ThreadSanitizer
+        if: success() || failure()
+        # The per-PR step (ci.yml) runs twelve; this runs every corpus test
+        # that imports a concurrent module.
+        run: ./tools/tsan_gate.sh --all
+
       - name: Render FUZZRESULTS.md
         if: always()
         run: |

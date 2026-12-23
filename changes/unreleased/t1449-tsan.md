@@ -1,0 +1,11 @@
+### Added
+
+- **`NURL_SAN=thread ./nurl.sh prog.nu`** builds a program with ThreadSanitizer (AGORA-1449): generated code (`nurlc --sanitize-thread`), the C runtime, and fibers, each known to TSan as a thread of its own. CI runs the scheduler, channel, lock, netpoller and TLS tests under it (`tools/tsan_gate.sh`), the weekly fuzz run every test with threads.
+
+### Fixed
+
+- **Threads that spawn their first fiber at the same time start one runtime** (AGORA-1515). Each could start its own over the other's: 3 in 100 runs of such a program hung, crashed or lost a fiber.
+- **A fiber runtime started again after `runtime_shutdown` sleeps and waits** (AGORA-1515). Every `sleep_ms` and socket wait in it returned at once.
+- **`runtime_run` inside a fiber is a panic that says so**, and `runtime_shutdown` inside a fiber asks for the stop that `runtime_run` then finishes (AGORA-1515). The first hung; the second took the runtime down under the fiber that called it.
+- **The library's shared tables (SHA-2, SHA-3, X25519, P-256, ML-KEM, CRC, base64) and the TLS session cache are read in order on ARM64** (AGORA-1515). Each kept its address in a global, whose accesses are relaxed, so a thread could see a table before what was written into it.
+- **Output captured on two threads at once stays whole** (AGORA-1449). `nurl_print_buf_start` and `nurl_print_buf_stop` changed the capture buffer beside the print lock: text was lost, or written to stdout, or the program ended up "out of" capture frames.

@@ -148,10 +148,20 @@
 // there first: `h` is offered for the runtime's publish-once slot `slot`
 // (the slot registry is in stdlib/std/tls_server.nu). The first one
 // published there stays for the program's life; a later one is released
-// here. Every caller gets the published value, in place.
+// here. Every caller gets the published value, in place, and
+// shared_published gets it again on every later use.
 @ shared_publish_once [T] i slot sink ( Shared T ) h → *T {
     : i mine # i . h ctl
     : i won ( nurl_once_slot slot mine )
     ? == won mine { ( mem_forget h ) } {}
     ^ ( rcbox_ptr [T] won )
+}
+
+& `c` @ nurl_once_get i id → i
+
+// The value shared_publish_once put in slot `slot`, in place; null while
+// there is none.
+@ shared_published [T] i slot → *T {
+    : i w ( nurl_once_get slot )
+    ^ ? == w 0 # *T 0 ( rcbox_ptr [T] w )
 }

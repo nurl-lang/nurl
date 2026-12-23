@@ -72,13 +72,12 @@ $ `stdlib/core/rcbox.nu`
 // program: publish-once slot 10 (stdlib/std/tls_server.nu keeps the slot
 // registry). A sponge used to build its own Vec of them — two allocations
 // and 24 stores per hash, which a hash-per-call scheme (SLH-DSA's F)
-// paid on every call. The winner lives for the rest of the program,
-// through the global; callers get its data, lent.
-: ~ i g_keccak_rc 0
-
+// paid on every call. The winner lives for the rest of the program; callers
+// get its data, lent.
 pub @ keccak_rc_shared → *u64 {
-    ? == g_keccak_rc 0 { = g_keccak_rc ( vec_publish_once [u64] 10 ( keccak_round_constants ) ) } {}
-    ^ ( vec_data [u64] @ ( Vec u64 ) { # s g_keccak_rc } )
+    : ~ i w ( once_published 10 )
+    ? == w 0 { = w ( vec_publish_once [u64] 10 ( keccak_round_constants ) ) } {}
+    ^ ( vec_data [u64] # ( Vec u64 ) w )
 }
 
 pub @ keccak_round_constants → ( Vec u64 ) {
