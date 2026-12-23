@@ -1737,6 +1737,10 @@ $ `shape.nu`
     : ( HashMap String i ) ans ( map_new [String i] )
     : i next ( vec_len [String] ext )
     ? > next 0 {
+        // (AGORA-1461: a compiler that does not start answers nothing. Then
+        // every runtime function was one that may panic, and right code a
+        // mismatch: the table answers, as with none given)
+        : ~ b asked F
         ? > ( string_len nurlc ) 0 {
             ( nc_sort ext )
             : String flag ( string_from `--may-panic=` )
@@ -1749,7 +1753,8 @@ $ `shape.nu`
             : ( Vec String ) args ( vec_new [String] )
             ( vec_push [String] args flag )
             : Run r ( nc_run ( string_data nurlc ) args )
-            ? . r started {
+            ? & . r started == 0 . r code {
+                = asked T
                 : ( Vec String ) ols ( nc_lines ( string_data . r out ) )
                 : i nol ( vec_len [String] ols )
                 : ~ i oi 0
@@ -1765,8 +1770,13 @@ $ `shape.nu`
                     } {}
                     = oi + oi 1
                 }
-            } {}
-        } {
+            } {
+                ( nurl_eprint `nurl-cert: could not ask ` )
+                ( nurl_eprint ( string_data nurlc ) )
+                ( nurl_eprintln ` --may-panic which runtime functions may stop: using the built-in table (--nurlc PATH names the compiler)` )
+            }
+        } {}
+        ? ! asked {
             : ~ i ei 0
             ~ < ei next {
                 : s en ( string_data ( vec_at [String] ext ei ) )
@@ -1774,7 +1784,7 @@ $ `shape.nu`
                 ? >= v 0 { ( ll_map_set ans en v ) } {}
                 = ei + ei 1
             }
-        }
+        } {}
     } {}
     // Seed mp and known
     : ( HashMap String i ) mp ( map_new [String i] )

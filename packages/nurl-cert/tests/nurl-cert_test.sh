@@ -3614,6 +3614,26 @@ if tvr_rc "$TP/tv_ret_owned_bit_published_zero.llir" 0 "validated 3, unsupported
     && tvr_rc "$TP/tv_ret_owned_bit_cast_callee_publishes_one.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return"; then
     ok "tv: a call whose callee publishes \"not owned\" on every return hands nothing over at run time; one that may publish \"owned\", through a publisher not the runtime's, a slot whose address is stored, one loaded before its 0 or stored 1 after it, a second return or a last call (a carriage return in it, a cast callee) that publishes 1, does (AGORA-1251)"
 else bad "tv: the run-time ownership bit a callee publishes (AGORA-1251)"; fi
+# (AGORA-1461) a Set grown under a recover: which runtime functions may stop
+# is nurlc's to answer, and the built-in table's where nurlc does not start,
+# which says so. (Before, every one might, and right code was a mismatch.)
+SG="$TMP/setgrow"; mkdir -p "$SG"
+cat > "$SG/p.nu" <<'EOF9'
+$ `stdlib/std/set.nu`
+$ `stdlib/std/panic.nu`
+@ main → i {
+    : ( Set i ) s ( set_new [i] )
+    ( recover \ → v { ( set_add [i] s 4 \ i x → i { ^ x } \ i a i b → b { ^ == a b } ) } )
+    ^ - ( set_len [i] s ) 1
+}
+EOF9
+"$NURLC" -g "$SG/p.nu" > "$SG/p.ll" 2> /dev/null && "$NURLC" --emit-core "$SG/p.nu" > "$SG/p.core" 2> /dev/null
+"$C" tv "$SG/p.ll" --core "$SG/p.core" --journal --verbose --nurlc "$NURLC" > "$SG/with.out" 2>&1; wrc=$?
+"$C" tv "$SG/p.ll" --core "$SG/p.core" --journal --verbose --nurlc "$SG/no-such-nurlc" > "$SG/without.out" 2>&1; nrc=$?
+if [ "$wrc" = 0 ] && [ "$nrc" = 0 ] && grep -q "mismatch 0" "$SG/with.out" && grep -q "mismatch 0" "$SG/without.out" \
+    && grep -q "using the built-in table" "$SG/without.out" && ! grep -q "using the built-in table" "$SG/with.out"; then
+    ok "tv: a Set grown under a recover validates, with nurlc and with none to ask (AGORA-1461)"
+else bad "tv: a Set grown under a recover (with nurlc $wrc, without $nrc)"; grep -h mismatch "$SG"/*.out | head -4 | sed 's/^/        /'; fi
 # (AGORA-1281) nurlc's closure frame table registered with the panic journal
 # (a recover program): read as each binding registered under its owner slot,
 # forgotten before its release and registered again after, as the table's
@@ -5586,7 +5606,7 @@ m["hashes"]["program_lean"] = hashlib.sha256(open(d + "/Program.lean", "rb").rea
 open(d + "/manifest.json", "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
 EOF9
 "$C" verify "$MK/bad.cert" --formal "$ROOT/formal" > "$MK/bad.out" 2>&1; brc=$?
-if [ "$brc" != 0 ] && grep -q "FAIL  Lean proves Cert.elab" "$MK/bad.out" && ! grep -q "FAIL.*hash" "$MK/bad.out"; then
+if [ "$brc" != 0 ] && grep -q "FAIL  Lean proves Cert.elab.*error: Tactic .decide. " "$MK/bad.out" && ! grep -q "FAIL.*hash" "$MK/bad.out"; then
     ok "another parameter marked in Program.lean: Lean refuses Cert.elab"
 else bad "another parameter marked in Program.lean (verify $brc)"; grep FAIL "$MK/bad.out" | head -4 | sed 's/^/        /'; fi
 # An assumed function whose inout parameters are left holding something:
