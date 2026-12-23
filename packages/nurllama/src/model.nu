@@ -1592,23 +1592,32 @@ $ `stdlib/core/slice.nu`
 // The indexer's score buffers for `cap` positions. They are scratch, with
 // nothing to copy, and may be a quarter of a gigabyte that the experts' slots
 // do not lend: so the old ones go first, and where the device has no room for
-// a chunk's scores, the new ones are for fewer positions at a time. F, with
-// buffers as before, when not even a tile of them fits.
+// a chunk's scores, the new ones are for fewer positions at a time. F when not
+// even a tile of them fits: then buffers for the context there is, or, if
+// something else took that memory meanwhile, none until the next call that
+// needs them (__lm_qsa_there).
 @ __lm_qsa_fit inout LlmImpl m i cap → b {
-    ? & ( __lm_picks m ) ( gk_buf_ok . . m q4s qisc ) {} { ^ T }
+    ? ( __lm_picks m ) {} { ^ T }
     : i nblk ( __lm_qsa_blocks_at m cap )
     : i old ( gk_buf_len . . m q4s qisc )
-    : ~ i rows ( __lm_score_rows m nblk )
-    ? <= * rows nblk old { ^ T } {}
+    ? & > old 0 <= * ( __lm_score_rows m nblk ) nblk old { ^ T } {}
     = . . m q4s qisc ( gk_buf_none GK_F32 )
     = . . m q4s qscr ( gk_buf_none GK_F32 )
     = . m dev_bytes - . m dev_bytes * 8 old
+    ? ( __lm_qsa_make m nblk ) { ^ T } {}
+    : b _o ( __lm_qsa_make m ( __lm_qsa_blocks_at m . m ctx_cap ) )
+    ^ F
+}
+
+// Has a model that picks its keys by score the buffers for it?
+@ __lm_qsa_there LlmImpl m → b { ^ | ! ( __lm_picks m ) ( gk_buf_ok . . m q4s qisc ) }
+
+// Score buffers for rows of `nblk`, as many rows as the device has room for.
+@ __lm_qsa_make inout LlmImpl m i nblk → b {
+    : ~ i rows ( __lm_score_rows m nblk )
     ~ T {
         ? ( __lm_qsa_pair m * rows nblk ) { ^ T } {}
-        ? <= rows 16 {
-            : b _o ( __lm_qsa_pair m old )
-            ^ F
-        } {}
+        ? <= rows 16 { ^ F } {}
         = rows ( __lm_rows16 / rows 2 )
     }
     ^ F
@@ -1669,10 +1678,11 @@ $ `stdlib/core/slice.nu`
 // (they hold the old addresses). F, the context as it was, when even `need`
 // positions do not fit.
 @ __lm_ctx_ensure inout LlmImpl m i need → b {
-    ? | ! . m ctx_grow <= need . m ctx_cap { ^ T } {}
+    ? | ! . m ctx_grow & <= need . m ctx_cap ( __lm_qsa_there m ) { ^ T } {}
     ? > need . m n_ctx { ^ F } {}
     : b _s ( gk_sync . m kit )
     ( vec_clear [LmPlan] . m plans )
+    ? <= need . m ctx_cap { ^ ( __lm_qsa_fit m . m ctx_cap ) } {}
     : ~ i cap ? > * . m ctx_cap 2 need * . m ctx_cap 2 need
     ? > cap . m n_ctx { = cap . m n_ctx } {}
     : ~ b grown F
