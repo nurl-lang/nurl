@@ -522,7 +522,10 @@ end Cert
 
 A threaded program's theorem is about `C.Elab.elabIR3 ir = some (P,
 spawns, entry)`, a conditional one's about `C.Elab.elabIRCond ir assumed`
-(`C.Elab.elabIR3Cond` with threads). (`elab` is a keyword of Lean, hence
+(`C.Elab.elabIR3Cond` with threads). Where the term marks lent parameters
+changed in place (`thru`, AGORA-1316) it is about `C.Elab.elabIRMarked ir
+assumed cond (C.Elab.marksOf P) = some (threaded, P, spawns, entry)`, in
+all four cases. (`elab` is a keyword of Lean, hence
 `«elab»`; Lean prints the name `Cert.elab`.) With it, the M claims are
 about the term the kernel built from Program.core's words, and the ledger's
 `translation` row is replaced by `core-ir-words` and one `enc-…` row per

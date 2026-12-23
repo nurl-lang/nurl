@@ -2,11 +2,20 @@
 
 ## [Unreleased]
 
-## [0.18.5] — 2026-12-23
+Requires the NURL release after 0.106.0: its `formal/` (A2's `thru` parameters, `C.Elab.elabIRMarked`).
+
+### Added
+
+- **A function's parameter changed in place may be handed a part of a value** (AGORA-1316). The translator marks such a parameter where some call hands it a borrow (`src/marks.nu`): the term's `thru` and `thruPart`. A program that hands it owners only keeps its term. `examples/jira_manager.nu` is accepted.
+- An assumed function's ledger row names the parameters it changes so (`thru := [0]`).
 
 ### Changed
 
 - **A function that reads a field with no copy out of a call's result is `unsupported`** (AGORA-1475), where the result's other fields own something. The compiler releases those with a helper of the type's own, `drop__T.but<k>`, and the model has no word for a value released in part (AGORA-1534).
+
+### Fixed
+
+- `verify` reads what an assumed function's `inout` parameters are left holding (`outHolds`) into its signature, as `certify` writes it. It refused a bundle with such a function.
 
 ## [0.18.4] — 2026-12-22
 
