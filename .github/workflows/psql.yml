@@ -1,0 +1,110 @@
+name: psql
+
+# The psql package's own CI. It runs for changes to the package, every
+# night, and by hand before the package is published; nothing else starts
+# it, and it is no required check and no part of the merge queue.
+#
+# Every job copies packages/psql out of the checkout and works on the copy
+# with an installed NURL toolchain and dependencies from the registry, so
+# the package is tested as it would stand in a repository of its own. What
+# the jobs run is the package's tests/run.sh.
+#
+#   release   the latest NURL release, on every PostgreSQL major version
+#             upstream supports: must pass
+#   main      NURL built from main, nightly: it reports, and fails nothing
+
+on:
+  pull_request:
+    paths:
+      - 'packages/psql/**'
+      - '.github/workflows/psql.yml'
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: psql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: psql on PostgreSQL ${{ matrix.postgres }}, latest NURL release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packages/psql
+
+      - name: The package on its own
+        run: cp -r packages/psql "$RUNNER_TEMP/psql"
+
+      - name: Latest NURL release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/nurl-release" && cd "$RUNNER_TEMP/nurl-release"
+          gh release download --repo nurl-lang/nurl --pattern 'nurl-v*-linux-x86_64-glibc.tar.gz' --pattern 'nurl-v*-linux-x86_64-glibc.tar.gz.sha256'
+          sha256sum -c ./*.sha256
+          tar xzf ./*.tar.gz
+          echo "NURL_HOME=$PWD/nurl" >> "$GITHUB_ENV"
+          ls ./*.tar.gz
+
+      - name: PostgreSQL ${{ matrix.postgres }}
+        run: |
+          sudo install -d /etc/postgresql-common/createcluster.d
+          echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/no-main.conf
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-common clang
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-${{ matrix.postgres }}
+
+      - name: Test
+        working-directory: ${{ runner.temp }}/psql
+        run: tests/run.sh all ${{ matrix.postgres }}
+
+  main:
+    name: psql with NURL from main (reports only)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The package on its own
+        run: cp -r packages/psql "$RUNNER_TEMP/psql"
+
+      - name: NURL from main, and PostgreSQL 19
+        run: |
+          sudo install -d /etc/postgresql-common/createcluster.d
+          echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/no-main.conf
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-common zstd pkg-config openssl \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev zlib1g-dev libzstd-dev
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-19
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+          ./build.sh --no-tests
+          NURL_HOME="$RUNNER_TEMP/nurl-main" ./tools/install-toolchain.sh
+
+      - name: Test
+        working-directory: ${{ runner.temp }}/psql
+        env:
+          NURL_HOME: ${{ runner.temp }}/nurl-main
+        run: |
+          if tests/run.sh all 19 2>&1 | tee "$RUNNER_TEMP/out.txt"; then
+            echo "psql passes with NURL from main." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=psql::the package fails with NURL from main; file a task with a small repro"
+            { echo '### psql fails with NURL from main'; echo '```'; tail -40 "$RUNNER_TEMP/out.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+        shell: bash

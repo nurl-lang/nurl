@@ -4,7 +4,7 @@
 // inferred type, and every typed decoder and renderer. Build and run from
 // the package root:
 //
-//   NURL_STDLIB=<repo-root> ../../nurl.sh tests/wire_test.nu /tmp/wire_test && /tmp/wire_test
+//   nurl tests/wire_test.nu /tmp/wire_test && /tmp/wire_test
 //
 // Exit status 0 = every check passed.
 

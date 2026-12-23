@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# tests/run.sh — the psql package's tests.
+#
+#   tests/run.sh wire            the protocol codec, no server (AddressSanitizer)
+#   tests/run.sh live [MAJOR…]   the client against PostgreSQL (AddressSanitizer), the
+#                                command and the README's quick start; every major
+#                                named, or every one installed, at the same time
+#   tests/run.sh all             both (the default)
+#
+# It needs a NURL toolchain and nothing else of the NURL repository: `nurl`
+# and `nurlpkg` on PATH, or $NURL_HOME naming the toolchain's directory. The
+# sanitized builds need clang.
+#
+# With PSQL_TEST_PORT set, `live` uses that server (PSQL_TEST_HOST, _USER,
+# _PASSWORD, _DB as live_test.nu reads them). Otherwise it starts a cluster of
+# its own per major from the server binaries under /usr/lib/postgresql/MAJOR/bin
+# ($PG_ROOT for another root) or, when there are none, from the ones on PATH:
+# SCRAM-SHA-256 logins, TLS on with a self-signed certificate, listening on
+# 127.0.0.1 alone, in a temporary directory removed at the end. The server
+# refuses to run as root, so as root it runs as $PSQL_TEST_PG_USER (postgres).
+# Asking for `live` with no server to be found is an error, not a skip.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+PKG="$PWD"
+
+if [ -n "${NURL_HOME:-}" ]; then PATH="$NURL_HOME/bin:$PATH"; fi
+command -v nurl >/dev/null && command -v nurlpkg >/dev/null || {
+    echo "run.sh: no NURL toolchain: put nurl and nurlpkg on PATH, or set NURL_HOME" >&2
+    exit 2
+}
+
+PG_ROOT="${PG_ROOT:-/usr/lib/postgresql}"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/nurl-psql.XXXXXX")"
+chmod 755 "$WORK"
+
+as_pg() {
+    if [ "$(id -u)" = 0 ]; then
+        setpriv --reuid="${PSQL_TEST_PG_USER:-postgres}" --regid="${PSQL_TEST_PG_USER:-postgres}" --init-groups "$@"
+    else
+        "$@"
+    fi
+}
+
+cleanup() {
+    local c
+    for c in "$WORK"/pg-*; do
+        [ -e "$c/data/postmaster.pid" ] || continue
+        (cd "$c" && as_pg "$(cat "$c/bin")/pg_ctl" -D "$c/data" -m immediate stop) >/dev/null 2>&1 || true
+    done
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# build NAME SOURCE [SAN] — the compiler's output is shown only when it fails.
+build() {
+    local log="$WORK/$1.log"
+    if ! NURL_SAN="${3:-0}" nurl "$2" "$WORK/$1" >"$log" 2>&1; then
+        echo "FAIL build $2" >&2
+        cat "$log" >&2
+        return 1
+    fi
+    echo "built $2"
+}
+
+# Wait for every background job named; fail when one did.
+join() {
+    local rc=0 p
+    for p in "$@"; do wait "$p" || rc=1; done
+    return $rc
+}
+
+wire() {
+    build wire tests/wire_test.nu 1
+    "$WORK/wire"
+}
+
+# The README's first ```nurl block, compiled as a program of a project that
+# depends on this package.
+build_quickstart() {
+    local d="$WORK/quickstart-project"
+    mkdir -p "$d/deps"
+    ln -s "$PKG" "$d/deps/psql"
+    ln -s "$PKG/deps/cli" "$d/deps/cli"
+    awk '/^```nurl$/ && !n { on = 1; n = 1; next } /^```$/ { on = 0 } on' README.md >"$d/quickstart.nu"
+    if [ ! -s "$d/quickstart.nu" ]; then echo "FAIL README.md has no nurl block" >&2; return 1; fi
+    if ! (cd "$d" && nurl quickstart.nu "$WORK/quickstart") >"$WORK/quickstart.log" 2>&1; then
+        echo "FAIL build README quick start" >&2
+        cat "$WORK/quickstart.log" >&2
+        return 1
+    fi
+    echo "built README quick start"
+}
+
+# start_cluster NAME BIN PORT
+start_cluster() {
+    local c="$WORK/pg-$1" bin="$2" port="$3"
+    mkdir "$c"
+    echo "$bin" >"$c/bin"
+    echo secret >"$c/pw"
+    if [ "$(id -u)" = 0 ]; then chown "${PSQL_TEST_PG_USER:-postgres}" "$c"; fi
+    (
+        cd "$c"
+        as_pg "$bin/initdb" -D "$c/data" -U nurl --pwfile="$c/pw" --auth=scram-sha-256 -E UTF8 >"$c/init.log" 2>&1 || {
+            cat "$c/init.log" >&2
+            exit 1
+        }
+        as_pg openssl req -new -x509 -days 2 -nodes -subj "/CN=localhost" \
+            -keyout "$c/data/server.key" -out "$c/data/server.crt" >/dev/null 2>&1
+        as_pg chmod 600 "$c/data/server.key"
+        printf '%s\n' "port = $port" "listen_addresses = '127.0.0.1'" "unix_socket_directories = '$c'" \
+            "ssl = on" "fsync = off" | as_pg tee -a "$c/data/postgresql.conf" >/dev/null
+        as_pg "$bin/pg_ctl" -D "$c/data" -l "$c/data/server.log" -w start >/dev/null || {
+            cat "$c/data/server.log" >&2
+            exit 1
+        }
+    )
+}
+
+# The live checks against the server PSQL_TEST_* names.
+live_checks() {
+    "$WORK/live"
+    local out
+    out="$(PGPASSWORD="${PSQL_TEST_PASSWORD:-}" "$WORK/psql" -h "${PSQL_TEST_HOST:-127.0.0.1}" -p "$PSQL_TEST_PORT" \
+        -U "${PSQL_TEST_USER:-postgres}" -d "${PSQL_TEST_DB:-postgres}" --sslmode require -c "select 41 + 1 as answer")"
+    case "$out" in
+        *answer*42*"(1 row)"*) echo "ok   the command: -c over TLS" ;;
+        *) printf 'FAIL the command: -c over TLS\n%s\n' "$out"; return 1 ;;
+    esac
+    out="$(DATABASE_URL="postgres://${PSQL_TEST_USER:-postgres}:${PSQL_TEST_PASSWORD:-}@${PSQL_TEST_HOST:-127.0.0.1}:$PSQL_TEST_PORT/${PSQL_TEST_DB:-postgres}?sslmode=require" "$WORK/quickstart")"
+    if [ "$out" = "$(printf "1 O'Brien\n2 O'Brien\n3 O'Brien")" ]; then
+        echo "ok   the README's quick start runs as written"
+    else
+        printf "FAIL the README's quick start runs as written\n%s\n" "$out"
+        return 1
+    fi
+}
+
+# live_one NAME BIN PORT — a cluster of its own, its output kept together.
+live_one() {
+    if start_cluster "$1" "$2" "$3" >"$WORK/out-$1" 2>&1 && (
+        export PSQL_TEST_HOST=127.0.0.1 PSQL_TEST_PORT="$3" PSQL_TEST_USER=nurl PSQL_TEST_PASSWORD=secret PSQL_TEST_DB=postgres
+        live_checks
+    ) >>"$WORK/out-$1" 2>&1; then
+        echo "PostgreSQL $1: $(grep -c '^ok' "$WORK/out-$1") checks passed"
+    else
+        echo "FAIL PostgreSQL $1" >&2
+        grep -v '^ok ' "$WORK/out-$1" >&2 || true
+        return 1
+    fi
+}
+
+live() {
+    local pids=() majors=() m bin
+    if [ -z "${PSQL_TEST_PORT:-}" ]; then
+        if [ $# -gt 0 ]; then majors=("$@")
+        else for bin in $(ls -d "$PG_ROOT"/*/bin/initdb 2>/dev/null | sort -V); do
+            m="${bin%/bin/initdb}"; majors+=("${m##*/}")
+        done; fi
+        for m in "${majors[@]}"; do
+            [ -x "$PG_ROOT/$m/bin/initdb" ] || { echo "run.sh: no PostgreSQL $m server under $PG_ROOT" >&2; exit 2; }
+        done
+        if [ ${#majors[@]} -eq 0 ] && ! command -v initdb >/dev/null; then
+            echo "run.sh: no PostgreSQL server binaries, and PSQL_TEST_PORT is not set" >&2
+            exit 2
+        fi
+    fi
+
+    build live tests/live_test.nu 1 & pids+=($!)
+    build psql src/main.nu & pids+=($!)
+    build_quickstart & pids+=($!)
+    join "${pids[@]}"
+
+    if [ -n "${PSQL_TEST_PORT:-}" ]; then live_checks; return; fi
+    local port="${PSQL_TEST_BASE_PORT:-55400}"
+    if [ ${#majors[@]} -eq 0 ]; then live_one path "$(dirname "$(command -v initdb)")" "$port"; return; fi
+    pids=()
+    for m in "${majors[@]}"; do live_one "$m" "$PG_ROOT/$m/bin" $((port + m)) & pids+=($!); done
+    join "${pids[@]}"
+}
+
+[ -e deps/cli ] || nurlpkg install >"$WORK/install.log" 2>&1 || { cat "$WORK/install.log" >&2; exit 1; }
+
+cmd="${1:-all}"
+[ $# -eq 0 ] || shift
+case "$cmd" in
+    wire) wire ;;
+    live) live "$@" ;;
+    all) wire; live "$@" ;;
+    *) echo "usage: tests/run.sh [wire | live [MAJOR…] | all [MAJOR…]]" >&2; exit 2 ;;
+esac
+echo "psql: $cmd passed"
