@@ -10,6 +10,15 @@
 
 - **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
 - **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.
+- **`vterm` refuses a loop over a Vec or a slice by name** (AGORA-1573): `foreach (values)`. It printed Lean text that does not elaborate, and exited 0.
+
+## [0.19.1] — 2026-12-23
+
+Requires NURL 0.107.0.
+
+### Fixed
+
+- **`tests/coverage.sh` counts on 10 GB for a program of the tests corpus** (AGORA-1563), not 3: checking `net_frames` takes 9.8. It starts no more of them at once than the memory holds.
 - **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.
 - **An assumed function's stub says that a push into a field, a payload or an element is a change through a borrow** (AGORA-1351), as its body would. It said there was none, so the certificate's premise did not fit the function.
 - **A lent result of a type that holds no view holds none** in every program (AGORA-1351), not only in one with a parameter changed in place.
