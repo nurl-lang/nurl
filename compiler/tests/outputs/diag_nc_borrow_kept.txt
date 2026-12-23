@@ -1,5 +1,5 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_nc_borrow_kept.nu:22:5: error: a borrowed 'Conn' would have to be copied here, and it cannot be copied — pass or return the value its owner gives up (a 'sink' parameter, or the owner itself), not a borrow of it
+compiler/tests/diag_nc_borrow_kept.nu:22:5: error: this takes over a part of 'h', which 'h' still owns and releases. A 'Conn' cannot be copied, so it would be released twice. Hand over 'h' whole, or read the part where it is.
     ( vec_push [Conn] out . h c )
     ^

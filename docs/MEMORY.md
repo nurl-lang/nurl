@@ -2422,6 +2422,17 @@ fixed:
   not take, and running the closure again after the move panics. A copy
   of such an environment takes the captures over, so running the
   original after that panics too;
+- a String, a Vec, a handle or an option of one that the body hands on
+  itself (`: g \ → i { ^ ( eat z ) }`) moves into the environment where
+  the closure is made, whatever the closure is used for: `z` is moved from
+  there on, and the environment releases it if the closure never runs. A
+  binding that only borrows its value gives the environment a copy. To go
+  on using `z`, hand over a copy: `( eat ( mem_dup z ) )`;
+- an `inout` parameter of the function that makes the closure stays the
+  caller's: what the body hands on of it is a copy, so the closure may run
+  again, and one with no copy is refused;
+- a captured slice (`[T`) is a view of what made the closure: handing it
+  to a `sink` is refused;
 - releasing a parameter inside the body is a compile error.
 
 Accordingly, every `*_free_with` (`vec_free_with`, `box_free_with`,
@@ -2430,10 +2441,30 @@ element to its hook and then drops the container as `*_free` does. A hook
 is for teardown the element type does not do itself (counting, logging,
 closing a foreign handle), never for releasing what the container owns.
 
-A `: ~` binding the body assigns, or hands to an `inout` parameter, is
-captured by pointer (§2.3): the assignment replaces the caller's value and
-drops the old one, and the closure cannot leave the frame. Any other
-capture is taken by value, as mutable as its binding.
+A `: ~` binding the body assigns, or hands to an `inout` parameter, and a
+`: ~` struct of two fields or more are captured by pointer (§2.3): the
+assignment replaces the caller's value and drops the old one, and the
+closure cannot leave the frame. Any other capture is taken by value, as
+mutable as its binding.
+
+**A closure that gives such a binding's value away takes it from the
+binding.** The body clears the binding's drop flag where it hands the
+value to a `sink`, stores it or moves it into another owner:
+
+- The binding owns its value from where the closure is made: one that
+  only borrows it (an element, a field, a parameter) gets a copy there,
+  and so does one that `=` gives another's value later. A value that
+  cannot be copied and that the binding only borrows is refused where the
+  closure runs.
+- After a run the binding may have no value: reading it is an error until
+  it is given a new one, and so is running, or making, a closure that
+  reads it, the same one a second time included. A body that gives the
+  binding a new value before it ends leaves it whole; where a `recover`
+  catches a panic between the two, the binding counts as given away.
+- Where the checker cannot see how often a closure runs (it was handed to
+  a function, or kept in a struct), a run that finds the value gone stops
+  the program: `a closure that gave away a value it captured was run
+  again`.
 
 ### 7.6 Drop flags, handles and copies
 
@@ -2446,8 +2477,18 @@ goes:
   value (a parameter, a borrow) `b` borrows too.
 - A value from a lending call (`vec_get`, an accessor returning what a
   parameter holds) is borrowed; a constructor's result is owned.
+- A `: ~` binding that `=` gave another value's part on some paths (`? c {
+  = w . h s } {}`) owns its value exactly where its flag is set. What
+  takes `w` (a `sink`, a container, a literal, a field) is handed a copy
+  on the other paths; a value that cannot be copied is refused there.
 - A `sink` argument clears the caller's flag, and the callee drops the
   value unless it moves it on.
+- An `inout` parameter handed on whole (`( eat z )`, `( vec_push v z )`)
+  leaves the caller's place empty: a null handle, an option's `F`, a slice
+  of no elements. The caller goes on dropping its binding, which finds
+  nothing there, and reads it only after a new value: `= z …` in the
+  callee, or in the caller after the call. A type with a `% Drop` has no
+  empty state: a function that hands on such a parameter takes it over.
 - `= a ( make … )` drops the value `a` held first.
 
 **Drop glue.** A `% Drop` impl releases what only it knows how to (a raw

@@ -412,6 +412,8 @@ class Reader:
                 fn.modes.append("cap")
                 fn.ncap += 1
                 v.taken = bool(flags & 4)   # its env takes the value over (agora #868, #887)
+                v.given = bool(flags & 64)  # …a handle, which the body gives away (AGORA-1524)
+                v.iocap = bool(flags & 32768)  # an `inout` parameter of the maker: handed on as a copy (AGORA-1526)
             elif kind == 0:
                 fn.params.append(vid)
                 fn.modes.append("inout" if flags & 2 else "sink" if flags & 4 else "in")
