@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_logic_void_operand.nu:4:11: error: operator '&' has a left operand that produces no value — a call returning 'v', or a '?' conditional whose arms have different types. Give it an operand that is a bool or an integer.
+compiler/tests/diag_logic_void_operand.nu:4:11: error: '&' takes two bools (logical AND) or two integers of one type (bitwise AND), and its left operand has no value: it is a call that returns 'v', or a '?' whose arms are of two types.
     : b c & ( nurl_print `x` ) T
           ^
 error: aborting due to 1 previous error

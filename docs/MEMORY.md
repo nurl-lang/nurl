@@ -162,7 +162,7 @@ first, and the view borrows from the binding:
 $ `stdlib/core/string.nu`
 @ mk → String { ^ ( string_from `a string long enough to own a heap buffer` ) }
 -->
-```nurl expect-error="may view its argument"
+```nurl expect-error="is made in the call and released with it"
 : s v ( string_data ( mk ) )               // rejected: nothing would own the String
 ( nurl_println v )
 ```
@@ -809,6 +809,13 @@ $ `stdlib/core/vec.nu`
 ~ x xs { ( string_free x ) }            // the loop takes xs over
 ~ y xs { ( string_push_str y `more` ) }  // error: 'xs' is used after it was moved
 ```
+
+Another name of the element, `: String y x`, or a part read out of it,
+`: String y . x s`, is a borrow of what the container keeps: a call that
+takes `y` is handed a copy, and the loop takes nothing over. The same
+holds for another name of an arm's payload that its holder keeps (a
+`vec_get`'s, an enum's, an option field's). A value that cannot be copied
+is refused there.
 
 To keep the container, hand the call a copy of the element, `( mem_dup x
 )`. To empty a container the function does not own, make it the function's
@@ -2564,6 +2571,11 @@ are dropped, moved and copied by the same rules:
   the element it replaces, takes a fresh value as it is and copies a
   borrowed one; a binding stored there is refused (store a copy). An
   element that cannot be copied must be a fresh value.
+  An element is read as a borrow, `. sl k`, and the slice keeps it: a
+  callee that takes it, or a part of it, over (a `sink`: `( eat . sl k
+  )`, `( eat . . sl k f )`) is handed a copy, also through a binding of
+  it (`: P z . sl k`, then `( eat . z f )`), and one that cannot be
+  copied is refused there.
 - **A loop element kept by a callee is copied.** `~ x t { ( vec_push
   keep x ) }` hands `keep` a copy and the element stays `t`'s; only a
   callee that takes the element itself (a `sink`) empties its slot, and

@@ -6,5 +6,5 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
 @ mk → [i { ^ [i | 7 8 9] }
-@ ln [i a → i { ^ . a 1 }
+@ ln [i a → i { ^ . a length }
 @ main → i { ( nurl_println_int ( ln ( mk ) ) ) ^ 0 }

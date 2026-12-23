@@ -8,7 +8,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/panic.nu`
 
 @ mk → [i { ^ [i | 7 8 9] }
-@ boom [i a i k → i { ? > k 2 { ( panic `too big` ) } {} ^ . a 1 }
+@ boom [i a i k → i { ? > k 2 { ( panic `too big` ) } {} ^ . a length }
 @ main → i {
     : ~ i caught 0
     : ~ i k 0

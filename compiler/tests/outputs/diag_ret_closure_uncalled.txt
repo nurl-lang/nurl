@@ -3,8 +3,8 @@ ERRORS
 compiler/tests/diag_ret_closure_uncalled.nu:12:9: warning: '^' is the return operator; did you mean '^^' for XOR? (Two adjacent carets, no space between them)
     ^ f ( r )
         ^
-compiler/tests/diag_ret_closure_uncalled.nu:12:5: error: return value type '{ i64 (i8*, i64)*, i8* }' does not match the declared return type 'i'. If you meant to CALL the closure, calls are parenthesised prefix form: '^ ( f args )' — 'f( args )' names the closure itself and hands it back uncalled. If you meant to return the closure, declare the matching '( @ … )' return type.
+compiler/tests/diag_ret_closure_uncalled.nu:12:7: error: this function returns 'i', and the value is '( @ i i )' (a closure). A closure gives its value when it is called: '( f <i> )'. What it is given stands inside those parentheses, not in a pair of its own behind the name. If the declaration is what is wrong, it is '→ ( @ i i )'.
     ^ f ( r )
-    ^
+      ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

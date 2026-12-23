@@ -17,6 +17,6 @@ $ `stdlib/core/string.nu`
         = out tmp
     } {}
     ( nurl_print_int . out tag ) ( nurl_print `\n` )
-    ( nurl_print_int . . out items 1 ) ( nurl_print `\n` )
+    ( nurl_print_int . . out items length ) ( nurl_print `\n` )
     ^ 0
 }

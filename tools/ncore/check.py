@@ -787,6 +787,33 @@ class FnCheck:
     def ty_at(self, ty, path):
         return self.T.at(ty, path)
 
+    def names_kept(self, st, vid):
+        """Is `vid` another name of what a container keeps: a binding that is
+        neither a getter's payload (its slot is emptied through it) nor a
+        copy of what a call lent, nor read out of one?"""
+        if self.fn.vars[vid].kind != "local" or vid in self.slot_vars or st.vals.get(vid) is None or st.vals[vid].call:
+            return False
+        src = st.vals.get(self.view_src[vid]) if vid in self.view_src else None
+        return not (src is not None and src.own == "L" and src.call)
+
+    def kept_element(self, place, named):
+        """Is `place` an element of a slice, or a part of one? With `named`:
+        of any container, or the payload of an enum of the program's, which
+        an arm is lent?"""
+        vid, path = place
+        for k, e in enumerate(path):
+            if named and e.startswith("#"):
+                ty = self.ty_at(self.fn.vars[vid].ty, tuple(path[:k]))
+                if ty is not None and ty[0] == "named":
+                    return True
+            if e == "*":
+                if named:
+                    return True
+                ty = self.ty_at(self.fn.vars[vid].ty, tuple(path[:k]))
+                if ty is not None and ty[0] == "slice":
+                    return True
+        return False
+
     def store_tshared(self, ty, path, tshare):
         """Is a value stored at `path` below a value of type `ty` where
         another thread may take it out: a step of the path, or where it
@@ -3153,6 +3180,21 @@ class FnCheck:
                     self.err(line, f"{name} takes a borrowed value that cannot be copied")
                 copied.add(k)
                 continue
+            if (avs[k].own == "L" and not avs[k].call and op[0] == "v" and op[1] not in self.fe_vars
+                    and avs[k].alias
+                    and all(self.kept_element(a, self.names_kept(st, op[1])) for a in avs[k].alias)):
+                # an element of a slice, or a part of one, and another name
+                # of any container's element (the loop's own name, or a
+                # getter's payload, is where it is taken out of its slot):
+                # the container keeps it and releases it, and a callee that
+                # takes it is handed a copy (MEMORY.md §7.6; nurlc's
+                # eng_of_kept_elements)
+                ty = self.ty_of_place((op[1], op[2]))
+                if ty is not None and self.T.owns_handle(ty):
+                    if not self.T.copyable(ty):
+                        self.err(line, f"{name} takes a borrowed value that cannot be copied")
+                    copied.add(k)
+                    continue
             if avs[k].own == "L" and name == "dyn" and op[0] == "v":
                 ty = self.ty_of_place((op[1], op[2]))
                 if ty is not None and self.T.copyable(ty):
@@ -3358,6 +3400,13 @@ class FnCheck:
                 aty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
                 if aty is not None and aty[0] not in ("opt", "res"):
                     path = tuple(path)[1:]
+            if k in copied and path:
+                # (what a callee does inside a copy that shares nothing with
+                # the value - no payload of a shared handle, no view - is not
+                # done to the value)
+                cty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
+                if cty is not None and not self.T.shared_in(cty) and not self.T.view_capable(cty):
+                    continue
             if k < len(ops) and ops[k][0] == "v" and not (k in copied and not path):
                 # (a parameter the callee gives a new value on some paths
                 # only may go back holding what it held: `keeps`)
@@ -4865,7 +4914,11 @@ class FnCheck:
                             and fty is not None and self.T.copyable(fty)
                             and (any(r[1] == k for r in sm.get("rholds", ()))
                                  or any(x[2] == k for x in sm.get("stores", ()))))
-                    if not (fty is not None and self.T.is_scalar(fty)) and not kept:
+                    # (…and so is an element of a slice, which the slice
+                    # keeps: kept_element)
+                    elem = (fty is not None and self.T.copyable(fty)
+                            and self.kept_element((ops[k][1], tuple(ops[k][2])), False))
+                    if not (fty is not None and self.T.is_scalar(fty)) and not kept and not elem:
                         own_takes.add(ops[k][1])
                     # (…and a part of a binding that is a whole `inout`
                     # parameter's alias, `b.buf`: the parameter's own part;

@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_call_closure_sig_mismatch.nu:11:17: error: argument 1 to 'apply': closure of LLVM type '{ double (i8*, double)*, i8* }' passed where the parameter declares '{ i64 (i8*, i64)*, i8* }' — the closure's signature differs from the declared '(@ …)' parameter type. The callee invokes the closure with the DECLARED signature, so every argument and the return value would be reinterpreted bit patterns. Make the closure's parameter/return types match the declaration, or fix the declaration.
+compiler/tests/diag_call_closure_sig_mismatch.nu:11:15: error: argument 1 ('fn') to 'apply' is '( @ f f )' (a closure), and the parameter is '( @ i i )' (a closure). Nothing converts '( @ f f )' into '( @ i i )'. '( @ i i )' is written '\ i a → i { … }'.
     ^ ( apply g 3 )
-                ^
+              ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

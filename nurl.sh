@@ -1049,10 +1049,15 @@ if [ "${NURL_SAN:-0}" = "1" ]; then
                 CFLAGS_SAN="$CFLAGS_SAN -D$d $(pkg-config --cflags "$p")"
             fi
         done
+        # (Made under a name of its own and moved into place: another
+        # nurl.sh links the old one or the new one, never half of one.)
+        SAN_NEW="$SAN_RUNTIME.$$"
         # shellcheck disable=SC2086
-        cc_run $CFLAGS_SAN -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$SAN_RUNTIME"
-        if ! has_asan "$SAN_RUNTIME"; then
-            rm -f "$SAN_RUNTIME"
+        cc_run $CFLAGS_SAN -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$SAN_NEW" || { rm -f "$SAN_NEW"; exit 1; }
+        if has_asan "$SAN_NEW"; then
+            mv -f "$SAN_NEW" "$SAN_RUNTIME"
+        else
+            rm -f "$SAN_NEW"
             echo "ERROR: $CLANG built stdlib/runtime_san.o without AddressSanitizer." >&2
             echo "       NURL_SAN=1 needs a clang with compiler-rt; set CLANG=/path/to/clang." >&2
             exit 1

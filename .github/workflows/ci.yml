@@ -1127,6 +1127,14 @@ jobs:
         # Two seconds, and it uses the build/nurlc from ./build.sh above.
         run: ./tools/metamorph/spellings.py
 
+      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
+        # tools/fuzz/typematrix.py: every construct with a value of every
+        # type in its places. A fixed 1/23 of the 140 000 programs here,
+        # about a minute; fuzz.yml compiles all of them every week. An
+        # accepted module goes through llvm-as; a refusal must point into
+        # the source, and the code it says to write must compile.
+        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
+
       - name: trait declaration-order and method ABI gate
         run: ./tools/metamorph/trait_order.py
 

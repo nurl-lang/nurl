@@ -5,7 +5,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
-@ main → i { : [i a [i | 1 2] ( nurl_println_int ( ln2 ( mk2 ) ) ) : [i x ( pick2 ( pick2 a T ) F ) ( nurl_println_int . x 1 ) ^ 0 }
+@ main → i { : [i a [i | 1 2] ( nurl_println_int ( ln2 ( mk2 ) ) ) : [i x ( pick2 ( pick2 a T ) F ) ( nurl_println_int . x length ) ^ 0 }
 @ mk2 → [i { ^ [i | 7 8 9] }
-@ ln2 [i a → i { ^ . a 1 }
+@ ln2 [i a → i { ^ . a length }
 @ pick2 [i a b fresh → [i { ? fresh { ^ [i | 7 8 9] } {} ^ a }

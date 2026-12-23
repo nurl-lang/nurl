@@ -14,7 +14,7 @@ $ `stdlib/core/vec.nu`
     ( vec_push [D] v ( mk 1 ) )
     : D z ( vec_at [D] v 0 )
     : ~ D w ( mk 2 )
-    = w z
+    ? == . z n 1 { = w z } {}
     ( nurl_println_int ( eat w ) )
     ( nurl_println_int . ( vec_at [D] v 0 ) n )
     ^ 0

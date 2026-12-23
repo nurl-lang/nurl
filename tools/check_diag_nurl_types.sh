@@ -24,6 +24,7 @@ set -u
 cd "$(dirname "$0")/.."
 
 bad=$(grep -hE '(error|warning): ' compiler/tests/outputs/*.txt \
+    | sed -E "s/'%[A-Za-z_]+' \(a trait object\)/a trait object/g" \
     | grep -E "'\{ i[0-9]+, |'(i64|i8\*|double|i64\*)'|'%[A-Za-z_][A-Za-z0-9_]*\*?'" \
     | grep -vE "'%[A-Za-z_]+' (object|dispatch)|object-safe for '%|into a '%[A-Za-z_]+' object|'%' in a type position|Wanted '%|'%[A-Za-z_]+' is a dynamic trait object|through a '%[A-Za-z_]+' object" )
 if [ -n "$bad" ]; then

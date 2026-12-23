@@ -9,17 +9,17 @@
 $ `stdlib/std/panic.nu`
 
 @ mk → [i { ^ [i | 7 8 9] }
-@ eat sink [i a → i { ^ . a 1 }
+@ eat sink [i a → i { ^ . a length }
 @ pass sink [i a → i { ^ ( eat a ) }
 @ keep sink [i a → [i { ^ a }
 @ show [i a → i { ^ ( eat a ) }
-@ blow sink [i a → i { ? > . a 1 2 { ( panic `boom` ) } {} ^ . a 1 }
+@ blow sink [i a → i { ? > . a length 2 { ( panic `boom` ) } {} ^ . a length }
 
 @ main → i {
     ( nurl_println_int ( eat ( mk ) ) )
     ( nurl_println_int ( pass ( mk ) ) )
     : [i k ( keep ( mk ) )
-    ( nurl_println_int . k 1 )
+    ( nurl_println_int . k length )
     : [i t ( mk )
     ( nurl_println_int ( pass t ) )
     : [i u ( mk )

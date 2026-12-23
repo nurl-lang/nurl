@@ -6,7 +6,7 @@ compiler/tests/diag_unsafe_raw.nu:15:26: error: 'nurl_alloc' handles raw memory,
 compiler/tests/diag_unsafe_raw.nu:20:16: error: 'strlen' is a foreign (FFI) function declared outside the standard library: the compiler cannot see what it does with the memory it is handed. Call it only from an 'unsafe' function ('unsafe @ name …'), which vouches that the call is memory-safe, and give the rest of the program a safe wrapper around it.
     ^ ( strlen `abc` )
                ^
-compiler/tests/diag_unsafe_raw.nu:24:19: error: '# u8* …' makes a raw pointer, which only an 'unsafe' function may do: the compiler cannot follow what such an address points at. Index a Vec with vec_get / vec_set (or iterate it) instead of reading through vec_data, or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.
+compiler/tests/diag_unsafe_raw.nu:24:19: error: '# *u …' makes a raw pointer, which only an 'unsafe' function may do: the compiler cannot follow what such an address points at. Index a Vec with vec_get / vec_set (or iterate it) instead of reading through vec_data, or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.
     : *u8 p # *u8 ( string_data s )
                   ^
 compiler/tests/diag_unsafe_raw.nu:29:11: error: reading through the raw pointer 'p' is raw memory, which only an 'unsafe' function may touch: the compiler cannot tell whether what it points at is still alive or in bounds. Read the element with vec_get (or iterate the Vec, or use the slice) instead of going through vec_data, or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.

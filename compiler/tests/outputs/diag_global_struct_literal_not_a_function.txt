@@ -5,6 +5,6 @@ compiler/tests/diag_global_struct_literal_not_a_function.nu:8:5: error: a global
     ^
 compiler/tests/diag_global_struct_literal_not_a_function.nu:12:22: error: bare function name 'g' used as a value. If you meant to CALL it, calls need parentheses: '( g args )', never 'g args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( g args ) }' — but that is the rarer reading.
 @ main → i { ^ - . g a 4 }
-                     ^
+                   ^
 error: aborting due to 2 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -93,7 +93,7 @@ unsafe @ main → i {
     : ( Vec u ) ref ( sha256_pure big )
     : ~ b all T
     : steps [i | 1 63 64 65 129 999 1000]
-    : *i SP . steps 0
+    : *i SP . steps ptr
     : ~ i si 0
     ~ < si 7 {
         : ( Vec u ) got ( sha_streamed big . SP si )
@@ -114,9 +114,9 @@ unsafe @ main → i {
     // every tree-shape-relevant size: sub-chunk, chunk edge, 2/3/5
     // chunks (odd stack folds), through three different split sizes
     : sizes [i | 1 1023 1024 1025 2048 3072 5000]
-    : *i SZ . sizes 0
+    : *i SZ . sizes ptr
     : bsteps [i | 1 1024 700]
-    : *i BS . bsteps 0
+    : *i BS . bsteps ptr
     : ~ b ball T
     : ~ i zi 0
     ~ < zi 7 {

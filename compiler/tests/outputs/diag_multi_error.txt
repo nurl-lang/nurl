@@ -1,13 +1,13 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_multi_error.nu:9:5: error: value of type 's' cannot initialise / assign a binding of type 'i' — NURL has no implicit conversions; use a matching value or convert with '# T expr'
+compiler/tests/diag_multi_error.nu:9:11: error: value of type 's' (a raw string) cannot initialise / assign a binding of type 'i'. This text starts with no number, so read as one ('( nurl_str_to_int `oops` )') it is 0. Put the number itself here, or read a text that holds one: '( nurl_str_to_int <text> )'. 'nurl_str_to_int' is not imported here. It is defined in stdlib/core/string.nu — add this line at the top of the file:  $ `stdlib/core/string.nu`
     : i x `oops`
-    ^
+          ^
 compiler/tests/diag_multi_error.nu:14:22: error: call to unknown function 'no_such_fn' — it is not defined in this file, not in any '$'-imported file processed so far, and not a known FFI/builtin. Add the missing '$' import (or move it above this file's import in the program), or check the spelling.
     ^ ( no_such_fn 1 )
                      ^
-compiler/tests/diag_multi_error.nu:18:5: error: value of type 'f' cannot initialise / assign a binding of type 'i' — NURL has no implicit conversions; use a matching value or convert with '# T expr'
+compiler/tests/diag_multi_error.nu:18:11: error: value of type 'f' cannot initialise / assign a binding of type 'i'. Write '# i 1.5' (it truncates toward zero).
     : i y 1.5
-    ^
+          ^
 error: aborting due to 3 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

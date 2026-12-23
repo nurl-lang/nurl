@@ -3,5 +3,5 @@
 // main 85a31ca: LeakSanitizer reported two slices never released.
 // map: §7.6 | A2 | runs-clean | - | agora #903: : [i x ? c { ( mk ) } { a } and ( ln ? c { : i q 1 ( mk ) } a ): the block arm's fresh slice is released
 @ mk → [i { ^ [i | 7 8 9] }
-@ ln [i a → i { ^ . a 1 }
-@ main → i { : [i a [i | 1 2] : b c T : [i x ? c { ( mk ) } { a } ( nurl_println_int . x 1 ) ( nurl_println_int ( ln ? c { : i q 1 ( mk ) } a ) ) ^ 0 }
+@ ln [i a → i { ^ . a length }
+@ main → i { : [i a [i | 1 2] : b c T : [i x ? c { ( mk ) } { a } ( nurl_println_int . x length ) ( nurl_println_int ( ln ? c { : i q 1 ( mk ) } a ) ) ^ 0 }

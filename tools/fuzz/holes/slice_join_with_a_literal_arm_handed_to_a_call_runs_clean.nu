@@ -5,6 +5,6 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
-@ ln [i a → i { ^ . a 1 }
+@ ln [i a → i { ^ . a length }
 @ run b c → v { : [i a [i | 1 2] ( nurl_println_int ( ln ? c [i | 4 5 6] a ) ) ( nurl_println_int ( ln a ) ) }
 @ main → i { ( run T ) ( run F ) ^ 0 }

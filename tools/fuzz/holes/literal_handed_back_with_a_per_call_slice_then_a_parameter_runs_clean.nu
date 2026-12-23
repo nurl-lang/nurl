@@ -9,5 +9,5 @@ $ `stdlib/core/slice.nu`
 : Two { [i s [i t }
 @ pick [i a b fresh → [i { ? fresh { ^ [i | 7 8 9] } {} ^ a }
 @ mk [i a b fresh → Two { ^ @ Two { ( pick a fresh ) a } }
-@ run b fresh → v { : [i a [i | 1 2] : Two g ( mk a fresh ) ( nurl_println_int . . g s 1 ) ( nurl_println_int . . g t 1 ) }
+@ run b fresh → v { : [i a [i | 1 2] : Two g ( mk a fresh ) ( nurl_println_int . . g s length ) ( nurl_println_int . . g t length ) }
 @ main → i { ( run T ) ( run F ) ^ 0 }
