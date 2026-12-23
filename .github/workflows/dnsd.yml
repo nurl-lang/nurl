@@ -54,16 +54,23 @@ permissions:
 jobs:
   engine:
     name: the engine's answers and its certificate
-    runs-on: ubuntu-latest
+    # The plain runner, not the image certify.yml uses: one pull less of it
+    # from Docker Hub, which counts them.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
-    container:
-      # The image certify.yml uses (containers/ci/Dockerfile).
-      image: nurllang/ci:ubuntu24-20261109
-      credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install build deps (FFI libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config zstd python3-pip \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+            libpq-dev zlib1g-dev libzstd-dev
+      - name: Install clang (LLVM release, pinned)
+        run: |
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+          clang --version
       - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
         # As certify.yml: bumping lean-toolchain means bumping this too.
         env:
