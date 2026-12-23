@@ -1687,7 +1687,8 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
 // ── Project ────────────────────────────────────────────────────────
 
 // New CSVTable containing only the columns named in `cols` (in the
-// given order). Missing column names are silently skipped. Cells are
+// given order). Missing column names are skipped; with none left it is no
+// table (`csv_table_ok` answers F). Cells are
 // materialized into a fresh content buffer via the writer + parser —
 // O(n_rows × n_selected_cols) bytes copied.
 @ csv_table_select_cols CSVTable src__h ( Vec String ) cols → CSVTable {
@@ -1706,6 +1707,8 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         = ci + ci 1
     }
     : i nidx ( vec_len [i] idx )
+    // (rows of no cells cannot be told from none: no table)
+    ? == nidx 0 { ^ ( __csv_table_failed ) } {}
     : *i ip ( vec_data [i] idx )
 
     // Emit a new CSV (header + body) using the default dialect, then

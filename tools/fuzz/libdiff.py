@@ -599,6 +599,8 @@ def csv_text(g):
     quote, and a quote never closed."""
     r = g.r
     cell = lambda: "".join(r.choice(["a", "b", ",", '"', "\n", "\r\n", " ", "é", ""]) for _ in range(r.randrange(4)))
+    # (RFC 4180, no more quotes than it takes; a blank line is no row)
+    quoted = lambda c, lone: '"%s"' % c.replace('"', '""') if re.search('[,"\r\n]', c) or lone and not c else c
     show = lambda rows: "".join("[" + "".join(raw(c).hex() + "," for c in row) + "]" for row in rows)
     for _ in range(g.n):
         width = r.randrange(1, 5)
@@ -613,7 +615,9 @@ def csv_text(g):
             if r.random() < 0.4: t = t[:-len(end)]
             read = [row for row in csv.reader(io.StringIO(t, newline="")) if row]
             g.add(op, [t], show(read))
-            g.add("cout", [t], lambda a, read=read: list(csv.reader(io.StringIO(got(a).decode(), newline=""))) == read, t)
+            text = "".join(",".join(quoted(c, len(row) == 1) for c in row) + "\n" for row in read)
+            assert list(csv.reader(io.StringIO(text, newline=""))) == read
+            g.add("cout", [t], eq(text), t)
             # (its first column alone; a second column of that name is not the first)
             if op == "ctab" and read: g.add("csel", [t], show([row[0]] for row in read))
 
