@@ -274,9 +274,104 @@ $ `../src/encode.nu`
     ( eq t `every page ran twice` ( reg_get m 7 ) * 2 pages )
 }
 
+// what the extensions add to the ways an instruction can stop
+@ test_extensions Tally t → v {
+    : i nop ( encode OP_ADDI 0 0 0 0 )
+    // a misaligned atomic is an exception, not a slow access
+    : ( Vec i ) ops ( vec4 OP_LR_W OP_SC_W OP_AMOADD_W OP_AMOSWAP_D )
+    : ~ i k 0
+    ~ < k 4 {
+        : Machine a ( small ( vec4 ( encode ( vec_at [i] ops k ) 7 10 11 0 ) nop nop nop ) ( RX ) )
+        ( reg_set a 10 + DATA 2 )
+        ( eq t `misaligned atomic stops` ( machine_run a 10 ) STOP_TRAP )
+        ( trap_is t `misaligned atomic` a ? == k 0 EXC_LOAD_MISALIGNED EXC_STORE_MISALIGNED + DATA 2 CODE )
+        ( reg_set a 10 4096 )
+        ( machine_run a 10 )
+        // SC as well: the page is asked before the reservation
+        ( trap_is t `atomic on no page` a ? == k 0 EXC_LOAD_PAGE EXC_STORE_PAGE 4096 CODE )
+        = k + k 1
+    }
+    // an AMO needs a page it may write, even one that would not change it
+    : Machine c ( small ( vec4 ( encode OP_AMOOR_W 7 10 0 0 ) nop nop nop ) ( RX ) )
+    ( reg_set c 10 CODE )
+    ( machine_run c 10 )
+    ( trap_is t `AMO on a read-only page` c EXC_STORE_PAGE CODE CODE )
+
+    // LR, then SC to the same place, to another, and twice
+    : Machine d ( small ( vec4 ( encode OP_LR_D 6 10 0 0 ) ( encode OP_SC_D 7 12 11 0 ) ( encode OP_SC_D 8 12 11 0 ) ( encode OP_ECALL 0 0 0 0 ) ) ( RX ) )
+    ( reg_set d 10 DATA ) ( reg_set d 11 5 ) ( reg_set d 12 DATA )
+    ( machine_run d 10 )
+    ( eq t `SC after LR succeeds` ( reg_get d 7 ) 0 )
+    ( eq t `and stored` ( load_bytes d DATA 8 ) 5 )
+    ( eq t `a second SC fails` ( reg_get d 8 ) 1 )
+    ( reg_set d 12 + DATA 64 ) ( reg_pc_set d CODE )
+    ( machine_run d 10 )
+    ( eq t `SC elsewhere fails` ( reg_get d 7 ) 1 )
+    ( eq t `and stores nothing` ( load_bytes d + DATA 64 8 ) 0 )
+
+    // an AMO on a page that holds decoded code: the code changes with it
+    : Machine e ( small ( vec4 ( encode OP_AMOSWAP_W 7 10 11 0 ) ( encode OP_ADDI 8 0 0 1 ) ( encode OP_ECALL 0 0 0 0 ) 0 ) ( RWX ) )
+    ( reg_set e 10 + CODE 4 ) ( reg_set e 11 ( encode OP_ADDI 8 0 0 2 ) )
+    ( machine_run e 10 )
+    ( eq t `the instruction the AMO wrote` ( reg_get e 8 ) 2 )
+    ( reg_set e 11 ( encode OP_ADDI 8 0 0 3 ) ) ( reg_pc_set e CODE )
+    ( machine_run e 10 )
+    ( eq t `and the next one` ( reg_get e 8 ) 3 )
+    ( eq t `the AMO read the old one` ( reg_get e 7 ) ( encode OP_ADDI 8 0 0 2 ) )
+
+    // floating point: a reserved rounding mode, fixed or current, is illegal
+    : Machine f ( small ( vec4 ( encode_fp OP_FADD_D 1 2 3 0 7 ) nop nop nop ) ( RX ) )
+    ( fcsr_set f << 5 5 )
+    ( eq t `reserved current mode` ( machine_run f 10 ) STOP_TRAP )
+    ( trap_is t `reserved current mode` f EXC_ILLEGAL ( encode_fp OP_FADD_D 1 2 3 0 7 ) CODE )
+    ( fcsr_set f 0 )
+    ( eq t `a sound one` ( machine_run f 4 ) STOP_LIMIT )
+    : Machine g ( small ( vec4 ( encode_fp OP_FADD_D 1 2 3 0 5 ) nop nop nop ) ( RX ) )
+    ( machine_run g 10 )
+    ( eq t `reserved fixed mode` ( trap_cause g ) EXC_ILLEGAL )
+    // the unit off: every one of its instructions, loads and CSRs included
+    : ( Vec i ) off ( vec4 ( encode_fp OP_FADD_D 1 2 3 0 0 ) ( encode OP_FLD 1 10 0 0 ) ( encode OP_FSD 0 10 1 0 ) ( encode OP_CSRRS 7 0 0 3 ) )
+    = k 0
+    ~ < k 4 {
+        : Machine h ( small ( vec4 ( vec_at [i] off k ) nop nop nop ) ( RX ) )
+        ( reg_set h 10 DATA )
+        ( hs . h hart H_FS 0 )
+        ( machine_run h 10 )
+        ( eq t `floating point switched off` ( trap_cause h ) EXC_ILLEGAL )
+        ( hs . h hart H_FS 3 )
+        ( eq t `and on` ( machine_run h 4 ) STOP_LIMIT )
+        = k + k 1
+    }
+
+    // counters: a CSR read counts what retired before it, exactly
+    : Machine q ( small ( vec4 nop nop ( encode OP_CSRRS 7 0 0 3074 ) ( encode OP_CSRRW 0 0 0 3074 ) ) ( RX ) )
+    ( eq t `instret` ( machine_run q 3 ) STOP_LIMIT )
+    ( eq t `instret counts` ( reg_get q 7 ) 2 )
+    ( eq t `writing it is illegal` ( machine_run q 3 ) STOP_TRAP )
+    ( eq t `writing it is illegal` ( trap_cause q ) EXC_ILLEGAL )
+}
+
+// a process reads only below the directories it was given
+@ test_files Tally t → v {
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( mem_write . p m DATA ( slice_from_vec [u] ( bytes_from_str `tests/env/user/riscv_test.h` ) ) T )
+    ( eq t `no directory, no file` ( call p 56 -100 DATA 0 ) -2 )
+    ( proc_allow_dir p `tests/env` )
+    : i fd ( call p 56 -100 DATA 0 )
+    ( eq t `below the directory` fd 3 )
+    ( eq t `read` ( call p 63 fd + DATA 1024 10 ) 10 )
+    ( eq t `its first bytes` ( load_bytes . p m + DATA 1024 2 ) 12079 )
+    ( eq t `not for writing` ( call p 56 -100 DATA 1 ) -13 )
+    ( eq t `closed` ( call p 57 fd 0 0 ) 0 )
+    ( eq t `closed twice` ( call p 57 fd 0 0 ) -9 )
+    ( mem_write . p m DATA ( slice_from_vec [u] ( bytes_from_str `tests/env/../run.sh` ) ) T )
+    ( store_bytes . p m + DATA 19 1 0 )
+    ( eq t `not beside it` ( call p 56 -100 DATA 0 ) -2 )
+}
+
 // system calls with arguments made to break them
 @ test_calls Tally t → v {
-    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( half_taken ) )
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     ( pset p P_BRK + DATA 8192 )
     ( pset p P_BRK_MIN + DATA 8192 )
     ( eq t `brk past everything` ( call p 214 9223372036854775807 0 0 ) + DATA 8192 )
@@ -292,6 +387,8 @@ $ `../src/encode.nu`
 
 // an output that takes half of what it is given, and nothing on descriptor 2
 @ half_taken → ( @ i i ( Vec u ) ) { ^ \ i fd ( Vec u ) bytes → i { ? == fd 2 -5 / ( vec_len [u] bytes ) 2 } }
+
+@ no_input → ( @ ( Vec u ) i ) { ^ \ i n → ( Vec u ) { ( vec_new [u] ) } }
 
 @ call Proc p i nr i a i c i d → i {
     ( reg_set . p m 17 nr ) ( reg_set . p m 10 a ) ( reg_set . p m 11 c ) ( reg_set . p m 12 d )
@@ -324,7 +421,7 @@ $ `../src/encode.nu`
 
 // 0 when a process with n arguments starts from the file
 @ started ( Vec u ) file i n → i {
-    : Proc p ( proc_new ( machine_new 30 4096 ) ( half_taken ) )
+    : Proc p ( proc_new ( machine_new 30 4096 ) ( no_input ) ( half_taken ) )
     : ( Vec String ) argv ( vec_new [String] )
     : ~ i k 0
     ~ < k n { ( vec_push [String] argv ( string_from `argument` ) ) = k + k 1 }
@@ -412,6 +509,8 @@ $ `../src/encode.nu`
     ( test_traps t )
     ( test_limits t )
     ( test_alignment t )
+    ( test_extensions t )
+    ( test_files t )
     ( test_calls t )
     ( test_self_modifying t )
     ( test_pages t )

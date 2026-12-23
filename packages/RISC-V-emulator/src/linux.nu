@@ -2,56 +2,35 @@
 //
 // The process a program sees: its stack with arguments, environment and
 // auxiliary vector, and the system calls. A call this file does not know
-// answers ENOSYS, as an old kernel would, and is counted so that the caller
-// can report it.
+// answers ENOSYS, as an old kernel would, and is noted so that the caller
+// can report it. There is one thread, and no signal is ever delivered: a
+// fault ends the process.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
-$ `stdlib/std/fs.nu`
-$ `run.nu`
+$ `stdlib/std/random.nu`
+$ `stdlib/std/time.nu`
+$ `proc.nu`
 $ `elf.nu`
+$ `linux_mem.nu`
+$ `linux_file.nu`
 
 : | ProcEnd {
     Exited i  // exit status
+    Signalled i  // it sent itself this signal
     Faulted i i i  // cause, value, pc
     OutOfFuel
     Unloadable ElfErr
 }
 
-: Proc {
-    Machine m
-    ( Vec i ) st  // the words below
-    ( Vec i ) unknown  // numbers of the system calls nobody answered
-    // What the program writes goes here, with the descriptor it chose, 1 or
-    // 2. Returns how many bytes were taken, or a negative error number.
-    ( @ i i ( Vec u ) ) output
-}
-
-// the words of a process
-: i P_BRK 0
-: i P_BRK_MIN 1
-: i P_EXIT 2
-: i P_DONE 3
-: i P_WORDS 8
-
-: i ENOSYS 38
-: i EBADF 9
-: i EFAULT 14
-: i EINVAL 22
-
-@ proc_new Machine m ( @ i i ( Vec u ) ) output → Proc {
-    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) ( vec_new [i] ) output }
-}
-
-@ pst Proc p i k → i { ^ ( vec_at [i] . p st k ) }
-
-@ pset Proc p i k i x → v { ( vec_put [i] . p st k x ) }
-
 // ── start ───────────────────────────────────────────────────────
 
 : i STACK_SIZE 8388608
+
+// where a position-independent program goes
+: i PIE_BASE 268435456
 
 // Arguments and environment may take a quarter of the stack, as in Linux.
 : i ARG_MAX 2097152
@@ -76,26 +55,31 @@ $ `elf.nu`
 @ proc_load Proc p ( Slice u ) elf ( Vec String ) argv ( Vec String ) envp → !v ElfErr {
     : Machine m . p m
     ? > + ( __room argv ) ( __room envp ) ARG_MAX { ^ @ !v ElfErr { F @ ElfErr { ArgsTooLong } } } {}
-    : ElfImage img \ ( elf_load m elf 1073741824 )
+    : ElfImage img \ ( elf_load m elf PIE_BASE )
     ( pset p P_BRK . img top )
     ( pset p P_BRK_MIN . img top )
     // one page is left free at the top of the address space
     : i top - << 1 & ( ctl m M_BITS ) 63 PAGE_SIZE
+    : i bottom - top STACK_SIZE
     // a segment may have been put where the stack goes
-    ? ( __any_mapped m - top STACK_SIZE STACK_SIZE ) { ^ @ !v ElfErr { F @ ElfErr { BadLayout } } } {}
-    ? ! ( mem_map m - top STACK_SIZE STACK_SIZE | PG_R PG_W ) { ^ @ !v ElfErr { F @ ElfErr { TooBig } } } {}
-    : ~ i at - top 16
-    // sixteen bytes for AT_RANDOM; the caller's entropy goes in later
-    : i random at
+    ? ( __any_mapped m bottom STACK_SIZE ) { ^ @ !v ElfErr { F @ ElfErr { BadLayout } } } {}
+    ? ! ( mem_map m bottom STACK_SIZE | PG_R PG_W ) { ^ @ !v ElfErr { F @ ElfErr { TooBig } } } {}
+    ( pset p P_MAP_TOP - bottom 1048576 )
+    ( pset p P_MAP_MAX - bottom 1048576 )
+    // sixteen bytes for AT_RANDOM
+    : i random - top 16
+    ( mem_write m random ( slice_from_vec [u] ( entropy p 16 ) ) T )
+    : ~ i at random
     : ( Vec i ) frame ( vec_new [i] )
     ( vec_push [i] frame ( vec_len [String] argv ) )
     ~ a argv { = at ( __push_str m at ( string_data a ) ) ( vec_push [i] frame at ) }
     ( vec_push [i] frame 0 )
     ~ e envp { = at ( __push_str m at ( string_data e ) ) ( vec_push [i] frame at ) }
     ( vec_push [i] frame 0 )
-    : [i aux [i |
-    3 . img phdr 4 . img phent 5 . img phnum 6 PAGE_SIZE 7 0 8 0 9 . img entry
-    11 1000 12 1000 13 1000 14 1000 16 256 17 100 23 0 25 random 0 0]
+    // AT_PHDR 3, PHENT 4, PHNUM 5, PAGESZ 6, BASE 7, FLAGS 8, ENTRY 9,
+    // UID 11 to EGID 14, HWCAP 16 (a bit for each of A C D F I M),
+    // CLKTCK 17, SECURE 23, RANDOM 25
+    : [i aux [i | 3 . img phdr 4 . img phent 5 . img phnum 6 PAGE_SIZE 7 0 8 0 9 . img entry 11 1000 12 1000 13 1000 14 1000 16 4397 17 100 23 0 25 random 0 0]
     ~ x aux { ( vec_push [i] frame x ) }
     : i sp & - at * 8 ( vec_len [i] frame ) -16
     : ( Vec u ) raw ( vec_new [u] )
@@ -103,7 +87,48 @@ $ `elf.nu`
     ? ! ( mem_write m sp ( slice_from_vec [u] raw ) T ) { ^ @ !v ElfErr { F @ ElfErr { TooBig } } } {}
     ( reg_set m 2 sp )
     ( reg_pc_set m . img entry )
-    ^ @ !v ElfErr { T }
+    ^ @ !v ElfErr { T 0 }
+}
+
+// ── time and entropy ────────────────────────────────────────────
+
+@ entropy Proc p i n → ( Vec u ) {
+    ? != ( pst p P_HOST ) 0 { ^ ( rand_bytes n ) } {}
+    : ( Vec u ) o ( vec_new [u] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] o # u & ( rng_next . p rng ) 255 ) = k + k 1 }
+    ^ o
+}
+
+// CLOCK_REALTIME 0, CLOCK_MONOTONIC 1 and their relatives, in nanoseconds.
+// Without the host's clock, a nanosecond is an instruction.
+@ clock_ns Proc p i clock → i {
+    ? == ( pst p P_HOST ) 0 { ^ ( machine_retired . p m ) } {}
+    ^ ? | == clock 0 == clock 5 ( nurl_realtime_ns ) ( monotonic_ns )
+}
+
+@ __put_time Proc p i buf i ns i unit → i {
+    ? == buf 0 { ^ 0 } {}
+    : ( Vec u ) o ( vec_new [u] )
+    ( bytes_push_u64_le o # u64 / ns 1000000000 )
+    ( bytes_push_u64_le o # u64 / % ns 1000000000 unit )
+    ^ ? ( mem_write . p m buf ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
+}
+
+@ __sys_getrandom Proc p i buf i n → i {
+    ? < n 0 { ^ - 0 EINVAL } {}
+    : i k ? > n 256 256 n
+    ^ ? ( mem_write . p m buf ( slice_from_vec [u] ( entropy p k ) ) F ) k - 0 EFAULT
+}
+
+@ __sys_sleep Proc p i req → i {
+    : ( Vec u ) raw ( vec_new [u] )
+    ? ! ( mem_read . p m req 16 raw ) { ^ - 0 EFAULT } {}
+    : i sec ( slice_u64_le ( slice_from_vec [u] raw ) 0 )
+    : i ns ( slice_u64_le ( slice_from_vec [u] raw ) 8 )
+    ? | | < sec 0 < ns 0 >= ns 1000000000 { ^ - 0 EINVAL } {}
+    ? != ( pst p P_HOST ) 0 { ( sleep_ms + * ? > sec 1000000 1000000 sec 1000 / + ns 999999 1000000 ) } {}
+    ^ 0
 }
 
 @ __any_mapped Machine m i va i len → b {
@@ -114,19 +139,61 @@ $ `elf.nu`
 
 // ── system calls ────────────────────────────────────────────────
 
-@ __arg Proc p i k → i { ^ ( reg_get . p m + 10 k ) }
-
 // Carry out the system call the machine stopped at and step over it.
 // F when the process has ended.
 @ proc_syscall Proc p → b {
     : Machine m . p m
     : i nr ( reg_get m 17 )
+    : i a ( sys_arg p 0 )
+    : i c ( sys_arg p 1 )
+    : i d ( sys_arg p 2 )
     : i r ?? nr {
-        64 → ( __sys_write p ( __arg p 0 ) ( __arg p 1 ) ( __arg p 2 ) )
-        66 → ( __sys_writev p ( __arg p 0 ) ( __arg p 1 ) ( __arg p 2 ) )
-        93 → ( __sys_exit p ( __arg p 0 ) )
-        94 → ( __sys_exit p ( __arg p 0 ) )
-        214 → ( __sys_brk p ( __arg p 0 ) )
+        29 → ? == ( fd_kind p a ) FD_FREE - 0 EBADF - 0 ENOTTY  // ioctl
+        56 → ( sys_openat p a c d )
+        57 → ( sys_close p a )
+        62 → ( sys_lseek p a c d )
+        63 → ( sys_read p a c d )
+        64 → ( sys_write p a c d )
+        65 → ( sys_vector p a c d F )
+        66 → ( sys_vector p a c d T )
+        67 → ( sys_pread p a c d ( sys_arg p 3 ) )
+        78 → - 0 ENOENT  // readlinkat: no link is visible
+        79 → ( sys_fstatat p a c d ( sys_arg p 3 ) )
+        80 → ( sys_fstat p a c )
+        93 → ( __sys_exit p a )
+        94 → ( __sys_exit p a )
+        96 → 1  // set_tid_address: the one thread's id
+        98 → ( __sys_futex p a c d )
+        99 → 0  // set_robust_list
+        101 → ( __sys_sleep p a )
+        113 → ( __put_time p c ( clock_ns p a ) 1 )
+        114 → ( __put_time p c 1 1 )  // clock_getres
+        115 → ( __sys_sleep p d )
+        123 → ( __sys_affinity p c d )
+        124 → 0  // sched_yield
+        129 → ( __sys_kill p a c )
+        130 → ( __sys_kill p a c )
+        131 → ( __sys_kill p c d )
+        134 → 0  // rt_sigaction: noted by nobody, no signal comes
+        135 → 0  // rt_sigprocmask
+        160 → ( __sys_uname p a )
+        169 → ( __put_time p a ( clock_ns p 0 ) 1000 )
+        172 → 1
+        173 → 0
+        174 → 1000
+        175 → 1000
+        176 → 1000
+        177 → 1000
+        178 → 1
+        214 → ( sys_brk p a )
+        215 → ( sys_munmap p a c )
+        216 → ( sys_mremap p a c d ( sys_arg p 3 ) )
+        222 → ( sys_mmap p a c d ( sys_arg p 3 ) ( sys_arg p 4 ) ( sys_arg p 5 ) )
+        226 → ( sys_mprotect p a c d )
+        233 → 0  // madvise: advice
+        259 → 0  // riscv_flush_icache: a store already counts for fetches
+        261 → ( __sys_prlimit p c d ( sys_arg p 3 ) )
+        278 → ( __sys_getrandom p a c )
         _ → ( __sys_unknown p nr )
     }
     ? != ( pst p P_DONE ) 0 { ^ F } {}
@@ -148,63 +215,52 @@ $ `elf.nu`
     ^ 0
 }
 
-// One write moves at most this many bytes, so a guest's length never
-// becomes a host allocation of that size.
-: i IO_CHUNK 1048576
-
-@ __sys_write Proc p i fd i buf i n → i {
-    ? & != fd 1 != fd 2 { ^ - 0 EBADF } {}
-    ? < n 0 { ^ - 0 EINVAL } {}
-    ? == n 0 { ^ 0 } {}
-    : i k ? > n IO_CHUNK IO_CHUNK n
-    : ( Vec u ) bytes ( vec_new [u] )
-    ? ! ( mem_read . p m buf k bytes ) { ^ - 0 EFAULT } {}
-    // a short write is an answer; more than there was is none
-    : ( @ i i ( Vec u ) ) output . p output
-    : i done ( output fd bytes )
-    ^ ? > done k k done
+// a signal to itself ends the process, as an uncaught one would
+@ __sys_kill Proc p i pid i sig → i {
+    ? != pid 1 { ^ -3 } {}
+    ? == sig 0 { ^ 0 } {}
+    ( pset p P_SIGNAL & sig 127 )
+    ( pset p P_DONE 1 )
+    ^ 0
 }
 
-@ __sys_writev Proc p i fd i iov i cnt → i {
-    ? & != fd 1 != fd 2 { ^ - 0 EBADF } {}
-    ? | < cnt 0 > cnt 1024 { ^ - 0 EINVAL } {}
+// With one thread nobody is ever woken, and a wait whose value still holds
+// would last for ever: it answers as a spurious wake-up.
+@ __sys_futex Proc p i addr i op i val → i {
+    ? != & op 127 0 { ^ 0 } {}
     : ( Vec u ) raw ( vec_new [u] )
-    ? ! ( mem_read . p m iov * cnt 16 raw ) { ^ - 0 EFAULT } {}
-    : ( Slice u ) f ( slice_from_vec [u] raw )
-    : ~ i total 0
-    : ~ i k 0
-    ~ < k cnt {
-        : i base ( slice_u64_le f * k 16 )
-        : i len ( slice_u64_le f + * k 16 8 )
-        = k + k 1
-        ? == len 0 { continue } {}
-        : i r ( __sys_write p fd base len )
-        ? < r 0 { ^ ? > total 0 total r } {}
-        = total + total r
-        ? < r len { break } {}
-    }
-    ^ total
+    ? ! ( mem_read . p m addr 4 raw ) { ^ - 0 EFAULT } {}
+    ^ ? == ( slice_u32_le ( slice_from_vec [u] raw ) 0 ) & val 4294967295 0 - 0 EAGAIN
 }
 
-@ __sys_brk Proc p i want → i {
-    : i cur ( pst p P_BRK )
-    // below the program, or past the address space
-    ? | < want ( pst p P_BRK_MIN ) ! ( va_ok . p m want ) { ^ cur } {}
-    : i old & + cur PAGE_MASK -4096
-    : i new & + want PAGE_MASK -4096
-    ? > new old { ? ! ( __brk_grow p old new ) { ^ cur } {} } {}
-    ? < new old { ( mem_unmap . p m new - old new ) } {}
-    ( pset p P_BRK want )
-    ^ want
+// sched_getaffinity: processor 0 alone
+@ __sys_affinity Proc p i size i buf → i {
+    ? | < size 8 != & size 7 0 { ^ - 0 EINVAL } {}
+    : ( Vec u ) o ( vec_new [u] )
+    ( bytes_push_u64_le o # u64 1 )
+    ^ ? ( mem_write . p m buf ( slice_from_vec [u] o ) F ) 8 - 0 EFAULT
 }
 
-@ __brk_grow Proc p i old i new → b {
-    : ~ i va old
-    ? ! ( range_ok . p m old - new old ) { ^ F } {}
-    // no page is looked at when the machine cannot hold that many
-    ? > >> - new old PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) { ^ F } {}
-    ~ < va new { ? != & ( cg . . p m pages >> va PAGE_LOG2 ) PG_MAP 0 { ^ F } {} = va + va PAGE_SIZE }
-    ^ ( mem_map . p m old - new old | PG_R PG_W )
+@ __sys_uname Proc p i buf → i {
+    : ( Vec u ) o ( vec_new [u] )
+    ( __field65 o `Linux` ) ( __field65 o `riscv-emulator` ) ( __field65 o `6.6.0` )
+    ( __field65 o `#1` ) ( __field65 o `riscv64` ) ( __field65 o `` )
+    ^ ? ( mem_write . p m buf ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
+}
+
+@ __field65 ( Vec u ) o s t → v {
+    : i end + ( vec_len [u] o ) 65
+    ( bytes_extend_str o t )
+    ~ < ( vec_len [u] o ) end { ( vec_push [u] o 0 ) }
+}
+
+// RLIMIT_STACK is 3, RLIMIT_NOFILE 7; everything else is unlimited
+@ __sys_prlimit Proc p i which i new i old → i {
+    ? == old 0 { ^ 0 } {}
+    : i lim ?? which { 3 → STACK_SIZE 7 → FD_MAX _ → -1 }
+    : ( Vec u ) o ( vec_new [u] )
+    ( bytes_push_u64_le o # u64 lim ) ( bytes_push_u64_le o # u64 lim )
+    ^ ? ( mem_write . p m old ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
 }
 
 // ── running ─────────────────────────────────────────────────────
@@ -212,11 +268,14 @@ $ `elf.nu`
 // Run the process until it ends or `limit` instructions have retired.
 @ proc_run Proc p i limit → ProcEnd {
     : Machine m . p m
-    : i stop_at + ( machine_retired m ) limit
+    : i start ( machine_retired m )
     ~ T {
-        : i left - stop_at ( machine_retired m )
-        : i why ( machine_run m left )
-        ? == why STOP_ECALL { ? ! ( proc_syscall p ) { ^ @ ProcEnd { Exited ( pst p P_EXIT ) } } {} continue } {}
+        : i why ( machine_run m - limit - ( machine_retired m ) start )
+        ? == why STOP_ECALL {
+            ? ( proc_syscall p ) { continue } {}
+            : i sig ( pst p P_SIGNAL )
+            ^ ? != sig 0 @ ProcEnd { Signalled sig } @ ProcEnd { Exited ( pst p P_EXIT ) }
+        } {}
         ? == why STOP_EBREAK { ^ @ ProcEnd { Faulted EXC_BREAKPOINT ( reg_pc m ) ( reg_pc m ) } } {}
         ? == why STOP_TRAP { ^ @ ProcEnd { Faulted ( trap_cause m ) ( trap_value m ) ( reg_pc m ) } } {}
         ^ @ ProcEnd { OutOfFuel }

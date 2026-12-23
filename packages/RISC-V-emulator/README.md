@@ -9,10 +9,15 @@ riscv-emulator ./program arg1 arg2
 riscv-emulator --count ./program        # also print the instructions retired
 riscv-emulator --fuel 1000000 ./program # stop after a million of them
 riscv-emulator --env TERM --env LANG=C ./program
+riscv-emulator --dir data ./program data/in.json
+riscv-emulator --deterministic ./program
 ```
 
 The program sees no environment but what `--env` gives it: `NAME=VALUE`, or
-`NAME` for the value it has here.
+`NAME` for the value it has here. It can open files for reading, and only
+those that lie under a `--dir`; links and `..` are followed before that is
+decided. With `--deterministic` its clocks count instructions and its random
+bytes come from a fixed seed, so every run is the same.
 
 The exit status is the program's own. When the program faults it is 128 plus
 the number of the signal Linux would have sent, 124 when the fuel runs out,
@@ -20,11 +25,15 @@ the number of the signal Linux would have sent, 124 when the fuel runs out,
 
 ## What runs
 
-- RV64I: the base integer instruction set.
-- User mode, with the system calls `write`, `writev`, `brk`, `exit` and
-  `exit_group`. Any other call answers `ENOSYS` and is named on standard
-  error when the program ends.
-- Statically linked ELF files, position-independent ones included.
+- RV64GC: the base integer instructions with M, A, F, D, C, Zicsr and
+  Zifencei. Floating point follows IEEE 754 as RISC-V specifies it: all five
+  rounding modes, exact flags, canonical NaNs, boxed single precision.
+- User mode, for programs statically linked against glibc, musl or nothing:
+  memory mapping, standard streams, files for reading, clocks, random
+  bytes. A system call that is missing answers `ENOSYS` and is named on
+  standard error when the program ends.
+- One thread. `clone` is missing, and no signal is delivered: a fault, or a
+  signal the program sends itself, ends it.
 
 An instruction outside this list raises the illegal-instruction exception.
 
@@ -46,7 +55,7 @@ number of them live in one process and share nothing.
 | `( machine_run m limit )` → `i` | run until `limit` instructions have retired or the machine needs its host, and say why: `STOP_LIMIT`, `STOP_ECALL`, `STOP_EBREAK`, `STOP_TRAP` |
 | `( trap_cause m )`, `( trap_value m )` | which exception it was; pc is the faulting instruction's |
 | `( machine_retired m )` → `i` | instructions retired so far |
-| `( proc_new m output )` → `Proc` | the same machine as a Linux process; `output fd bytes` is called with what it writes, on the thread that runs the machine, and returns how much was taken. `( host_output )` is the host's own standard output and error; a host that uses it on a pipe calls `( host_outlives_pipes )` once, or a reader that goes away ends it with SIGPIPE |
+| `( proc_new m input output )` → `Proc` | the same machine as a Linux process; `input n` is asked for up to n bytes when it reads its standard input, `output fd bytes` is called with what it writes and returns how much was taken, both on the thread that runs the machine. `( host_input )` and `( host_output )` are the host's own streams; a host that uses them on a pipe calls `( host_outlives_pipes )` once, or a reader that goes away ends it with SIGPIPE |
 | `( proc_load p elf argv envp )`, `( proc_run p limit )` | load a program, once, into a machine with nothing mapped; run it. A file that is no program for the machine leaves it as it was, a program with no room left for its stack does not |
 | `( disasm raw pc )`, `( encode op rd rs1 rs2 imm )` | one instruction as text, and back into bits |
 
@@ -77,9 +86,11 @@ outside. The rest is safe NURL.
 ```
 tests/run.sh             # everything
 NURL_SAN=1 tests/run.sh  # under AddressSanitizer and UBSan
+tests/riscv_tests.sh EMULATOR CHECKOUT   # riscv-tests' user-level suites
 ```
 
 The tests cover exact traps, instruction limits, self-modifying code and
-hostile ELF files, and run random programs made from the instruction table.
-What `qemu-riscv64` prints for 200 of those is recorded; where it is
-installed, new ones are compared as well.
+hostile ELF files, run the C programs of the repository's `bench/`, and run
+random programs made from the instruction table. What `qemu-riscv64` prints
+for the programs and for 200 random ones is recorded; where it is installed,
+new random programs are compared as well.

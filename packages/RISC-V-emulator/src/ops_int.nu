@@ -5,18 +5,55 @@ inline @ sx32 i x → i { ^ >> << x 32 32 }
 
 inline @ zx32 i x → i { ^ & x 4294967295 }
 
-// ── a loaded value, zero-extended, brought to its instruction's form ──
+// the low n bytes, zero-extended, as a signed or unsigned load gives them
+@ extend i x i n b signed → i {
+    ? | ! signed >= n 8 { ^ x } {}
+    : i up - 64 * n 8
+    ^ >> << x up up
+}
 
-inline @ ext1s i x → i { ^ >> << x 56 56 }
+// ── multiply high, divide ───────────────────────────────────────
+// Division by zero gives all ones and leaves the dividend; the one signed
+// overflow gives the dividend and leaves zero.
 
-inline @ ext1u i x → i { ^ x }
+inline @ mulh_ss i x i y → i { ^ ( nurl_smulhi x y ) }
 
-inline @ ext2s i x → i { ^ >> << x 48 48 }
+inline @ mulh_uu i x i y → i { ^ ( nurl_umulhi x y ) }
 
-inline @ ext2u i x → i { ^ x }
+inline @ mulh_su i x i y → i { ^ - ( nurl_umulhi x y ) ? < x 0 y 0 }
 
-inline @ ext4s i x → i { ^ ( sx32 x ) }
+: i INT_MIN - -9223372036854775807 1
 
-inline @ ext4u i x → i { ^ x }
+@ div_s i x i y → i {
+    ? == y 0 { ^ -1 } {}
+    ? & == y -1 == x INT_MIN { ^ x } {}
+    ^ / x y
+}
 
-inline @ ext8s i x → i { ^ x }
+@ rem_s i x i y → i {
+    ? == y 0 { ^ x } {}
+    ? == y -1 { ^ 0 } {}
+    ^ % x y
+}
+
+@ div_u i x i y → i { ? == y 0 { ^ -1 } {} ^ # i / # u64 x # u64 y }
+
+@ rem_u i x i y → i { ? == y 0 { ^ x } {} ^ # i % # u64 x # u64 y }
+
+@ div_sw i x i y → i { ^ ( sx32 ( div_s ( sx32 x ) ( sx32 y ) ) ) }
+
+@ rem_sw i x i y → i { ^ ( rem_s ( sx32 x ) ( sx32 y ) ) }
+
+@ div_uw i x i y → i { ^ ( sx32 ( div_u ( zx32 x ) ( zx32 y ) ) ) }
+
+@ rem_uw i x i y → i { ^ ( sx32 ( rem_u ( zx32 x ) ( zx32 y ) ) ) }
+
+// a register as an AMO of 4 or 8 bytes compares and stores it
+inline @ amo4 i x → i { ^ ( sx32 x ) }
+
+inline @ amo8 i x → i { ^ x }
+
+// a loaded floating-point value as its register holds it
+inline @ box4 i x → i { ^ | -4294967296 & x 4294967295 }
+
+inline @ box8 i x → i { ^ x }

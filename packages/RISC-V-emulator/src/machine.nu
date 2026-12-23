@@ -7,7 +7,7 @@ $ `raw.nu`
 $ `layout.nu`
 
 : Machine {
-    Cells hart  // the hart block (layout.nu)
+    Hart hart  // the hart block (layout.nu)
     Win win  // the guest's memory
     Cells pages  // one word per page of it (PG_*)
     Cells code  // the decoded code (code.nu)
@@ -54,7 +54,7 @@ inline @ ctl_set Machine m i k i x → v { ( cs . m ctl k x ) }
 
 // The machine stops with an exception at the current instruction.
 @ raise Machine m i cause i tval → v {
-    ( cs . m hart H_STOP STOP_TRAP )
-    ( cs . m hart H_CAUSE cause )
-    ( cs . m hart H_TVAL tval )
+    ( hs . m hart H_STOP STOP_TRAP )
+    ( hs . m hart H_CAUSE cause )
+    ( hs . m hart H_TVAL tval )
 }

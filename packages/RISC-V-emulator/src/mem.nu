@@ -9,27 +9,28 @@ $ `machine.nu`
 $ `code.nu`
 
 // The window offset of an access of n bytes at ea, or -1 when the TLB `tb`
-// has no answer: another page, no permission, or not aligned to its size.
-inline @ tlb_find Cells h i tb i ea i n → i {
-    : i k + tb & >> ea 11 510
-    ^ ? == ( cg h k ) & ea | -4096 - n 1 + ea ( cg h + k 1 ) -1
+// has no answer: another page, a page boundary inside the access, or no
+// permission.
+inline @ tlb_find Hart h i tb i ea i n → i {
+    : i k + tb & >> ea 11 - TLB_WORDS 2
+    ^ ? == ( hg h k ) & + ea - n 1 -4096 + ea ( hg h + k 1 ) -1
 }
 
 @ tlb_put Machine m i tb i va i off → v {
-    : i k + tb & >> va 11 510
-    ( cs . m hart k & va -4096 )
-    ( cs . m hart + k 1 - off & va -4096 )
+    : i k + tb & >> va 11 - TLB_WORDS 2
+    ( hs . m hart k & va -4096 )
+    ( hs . m hart + k 1 - off & va -4096 )
 }
 
-@ tlb_clear Machine m i tb → v {
+@ tlb_clear Machine m i tb i words → v {
     : ~ i k 0
-    ~ < k 512 { ( cs . m hart + tb k TLB_NONE ) = k + k 2 }
+    ~ < k words { ( hs . m hart + tb k TLB_NONE ) = k + k 2 }
 }
 
 @ tlb_clear_all Machine m → v {
-    ( tlb_clear m H_TLB_R )
-    ( tlb_clear m H_TLB_W )
-    ( tlb_clear m H_TLB_X )
+    ( tlb_clear m H_TLB_R TLB_WORDS )
+    ( tlb_clear m H_TLB_W TLB_WORDS )
+    ( tlb_clear m H_TLB_X TLB_X_WORDS )
 }
 
 // Is va an address of the guest's address space?
@@ -112,6 +113,23 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ( store_bytes m off2 - n n1 >> x & * n1 8 63 )
 }
 
+// ── atomics ─────────────────────────────────────────────────────
+
+// The window offset of an aligned access of n bytes, or -1 with the
+// exception raised. Everything but a load reserved needs write permission,
+// and faults as a store does.
+@ amo_at Machine m i ea i n b lr → i {
+    ? != & ea - n 1 0 { ( raise m ? lr EXC_LOAD_MISALIGNED EXC_STORE_MISALIGNED ea ) ^ -1 } {}
+    : i t ( tlb_find . m hart ? lr H_TLB_R H_TLB_W ea n )
+    ? >= t 0 { ^ t } {}
+    : i off ( page_for m ea ? lr PG_R | PG_R PG_W )
+    ? < off 0 { ( raise m ? lr EXC_LOAD_PAGE EXC_STORE_PAGE ea ) ^ -1 } {}
+    : i at + off & ea PAGE_MASK
+    ? lr { ( tlb_put m H_TLB_R ea off ) ^ at } {}
+    ? ( code_in_page m off ) { ( code_changed m at n ) } { ( tlb_put m H_TLB_W ea off ) }
+    ^ at
+}
+
 // ── mapping ─────────────────────────────────────────────────────
 
 // Is [va, va + len) whole pages inside the address space?
@@ -179,6 +197,18 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         = done + done k
     }
     ( win_zero . m win va n )
+}
+
+// Copy n bytes between two mapped ranges that do not overlap.
+@ mem_copy Machine m i to i from i n → v {
+    : ~ i done 0
+    ~ < done n {
+        : i k ? > - n done 65536 65536 - n done
+        : ( Vec u ) part ( vec_new [u] )
+        ( win_read . m win + from done k part )
+        ? ! ( mem_write m + to done ( slice_from_vec [u] part ) T ) { ^ v } {}
+        = done + done k
+    }
 }
 
 // Copy bytes out of guest memory, appended to `out`. F, with nothing

@@ -1,10 +1,11 @@
 name: riscv-emulator
 
 # The RISC-V emulator (packages/RISC-V-emulator): its machine tests, hostile
-# ELF files, guest programs, and random programs against what QEMU's user
-# mode was recorded printing — then all of it again under AddressSanitizer
-# and UBSan. Runs when the package, this workflow or the runtime primitives
-# it stands on change.
+# ELF files, guest programs, the C programs of bench/ and random programs
+# against what QEMU's user mode was recorded printing, riscv-tests — then all
+# of it again under AddressSanitizer and UBSan. Runs when the package, this
+# workflow or the runtime primitives it stands on change. One job does it
+# all, so that a run pulls the CI image once.
 
 on:
   push:
@@ -57,15 +58,11 @@ jobs:
           echo "the emulator's tests run: $run"
 
   tests:
-    name: riscv-emulator ${{ matrix.mode }}
+    name: riscv-emulator tests
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [tests, sanitizers]
     container:
       # The image ci.yml's build jobs use (containers/ci/Dockerfile): its
       # clang also builds the RISC-V guest programs.
@@ -78,10 +75,18 @@ jobs:
       - name: Build the toolchain
         run: ./build.sh --no-tests
       - name: Test
-        if: matrix.mode == 'tests'
         run: packages/RISC-V-emulator/tests/run.sh
+      - name: riscv-tests, the user-level suites
+        env:
+          # riscv-software-src/riscv-tests, pinned by content
+          RISCV_TESTS: d11abcf43810c3f3abcb3e033d4b7de165cd07e7
+        run: |
+          git init -q /tmp/riscv-tests
+          git -C /tmp/riscv-tests fetch -q --depth 1 https://github.com/riscv-software-src/riscv-tests "$RISCV_TESTS"
+          git -C /tmp/riscv-tests checkout -q FETCH_HEAD
+          packages/RISC-V-emulator/tests/riscv_tests.sh build/riscv-emulator/riscv-emulator /tmp/riscv-tests
       - name: Test under AddressSanitizer and UBSan
-        if: matrix.mode == 'sanitizers'
+        if: always()
         run: NURL_SAN=1 packages/RISC-V-emulator/tests/run.sh
 
   gate:

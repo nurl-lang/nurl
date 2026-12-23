@@ -46,6 +46,31 @@ for want in tests/guest/*.out; do
     [ "$got" = "$(cat "$want")" ] && pass "guest $name" || { fail "guest $name"; diff <(echo "$got") "$want" | head; }
 done
 
+# The benchmark programs of bench/, against a real C library, compared with
+# what QEMU was recorded printing. zig brings the compiler and the library.
+ZIG=${NURL_ZIG:-$(command -v zig || echo /opt/zig/zig)}
+if [ -x "$ZIG" ]; then
+    names=$(cut -f1 tests/golden/bench.txt)
+    # the sanitizers make a run a hundred times longer
+    [ -z "${NURL_SAN:-}" ] || names="json_parse collatz bloom_filter"
+    mkdir -p "$OUT/bench"
+    [ -f "$ROOT/bench/data.json" ] || python3 "$ROOT/bench/gen_data.py" > "$OUT/build.log" 2>&1
+    bad=0 n=0
+    for name in $names; do
+        n=$((n + 1))
+        if ! "$ZIG" cc -target riscv64-linux-musl -mcpu=baseline_rv64 -O2 -static "$ROOT/bench/$name.c" -lm -o "$OUT/bench/$name" > "$OUT/build.log" 2>&1; then
+            cat "$OUT/build.log"; bad=$((bad + 1)); continue
+        fi
+        got=$(cd "$ROOT" && "$EMU" --dir bench "$OUT/bench/$name" 2>&1; echo "exit $?")
+        want=$(grep "^$name	" tests/golden/bench.txt | cut -f2)
+        [ "$got" = "$want
+exit 0" ] || { bad=$((bad + 1)); echo "$name printed: $got"; echo "expected: $want"; }
+    done
+    [ $bad = 0 ] && pass "$n programs of bench/" || fail "$bad of $n programs of bench/"
+else
+    echo "SKIP bench/: no zig (NURL_ZIG)"
+fi
+
 # A guest that writes to a pipe nobody reads any more: the emulator outlives
 # it, and the guest is told EPIPE, which is 32.
 # shellcheck disable=SC2086

@@ -80,7 +80,7 @@ $ `stdlib/ext/env.nu`
 @ parse_row String line → Row {
     // a row's last column may be empty: keep its separator
     : ( Vec String ) c ( string_split ( string_concat line ( string_from ` ` ) ) ` | ` )
-    ? < ( vec_len [String] c ) 5 { ( die `a row needs five columns: ` ( string_data line ) ) } {}
+    ? < ( vec_len [String] c ) 4 { ( die `a row needs more columns: ` ( string_data line ) ) } {}
     : String pat ( string_replace ( field c 1 ) `_` `` )
     : i n ( string_len pat )
     ? & != n 32 != n 16 { ( die `a pattern has 32 or 16 bits: ` ( string_data line ) ) } {}
@@ -94,7 +94,9 @@ $ `stdlib/ext/env.nu`
         ? == ch 49 { = match | match bit } {}
         = k + k 1
     }
-    ^ @ Row { ( field c 0 ) pat ( field c 2 ) ( field c 3 ) ( words ( field c 4 ) ) ( field c 5 ) ( field c 6 ) mask match 0 }
+    // a compressed row: what it stands for, then its condition
+    ? == n 16 { ^ @ Row { ( field c 0 ) pat ( field c 2 ) ( string_new ) ( vec_new [String] ) ( field c 3 ) ( field c 4 ) mask match 0 } } {}
+    ^ @ Row { ( field c 0 ) pat ( field c 2 ) ( field c 3 ) ( words ( field c 4 ) ) ( field c 5 ) ( string_new ) mask match 0 }
 }
 
 @ read_text String path → String {
@@ -361,6 +363,9 @@ $ `stdlib/ext/env.nu`
         ? != 0 ( nurl_str_eq w `fs3` ) { = a | a 64 } {}
     }
     ? >= ( low_ch . r pat 109 ) 0 { = a | a 128 } {}
+    // the F and D extensions' classes, a compare or a move included
+    : String c ( string_clone ( vec_at [String] . r cls 0 ) )
+    ? & ( string_starts_with c `f` ) ! ( string_starts_with c `fence` ) { = a | a 256 } {}
     ^ a
 }
 
@@ -408,7 +413,7 @@ $ `stdlib/ext/env.nu`
         ( put2 o `: i IMM_` ( string_data . ( vec_at [Imm] . isa imms k ) name ) ) ( put o ` ` ) ( puti o + k 1 ) ( put o `\n` )
         = k + k 1
     }
-    ( put o `\n// the registers an operation names, and whether it has a rounding mode\n: i AT_RD 1\n: i AT_FD 2\n: i AT_RS1 4\n: i AT_FS1 8\n: i AT_RS2 16\n: i AT_FS2 32\n: i AT_FS3 64\n: i AT_RM 128\n\n` )
+    ( put o `\n// the registers an operation names, and whether it has a rounding mode\n: i AT_RD 1\n: i AT_FD 2\n: i AT_RS1 4\n: i AT_FS1 8\n: i AT_RS2 16\n: i AT_FS2 32\n: i AT_FS3 64\n: i AT_RM 128\n// it needs the floating-point unit\n: i AT_FLOAT 256\n\n` )
     ( begin_fact o `isa_class` `i` )
     = k 0
     ~ < k n { ( fact o + k 1 + 1 ( index_of cls ( string_clone ( vec_at [String] . ( vec_at [Row] . isa rows k ) cls 0 ) ) ) ) = k + k 1 }
@@ -453,6 +458,21 @@ $ `stdlib/ext/env.nu`
     = k 0
     ~ < k n { ( fact_s o + k 1 . ( vec_at [Row] . isa rows k ) ops ) = k + k 1 }
     ( end_fact o `§§` )
+    // the compressed encodings, by their row
+    : i nc ( vec_len [Row] . isa crows )
+    ( put o `// the compressed encodings, numbered from 1: fixed bits, their values, name\n: i COMPRESSED_COUNT ` ) ( puti o nc ) ( put o `\n\n` )
+    ( begin_fact o `isa_c_mask` `i` )
+    = k 0
+    ~ < k nc { ( fact o + k 1 . ( vec_at [Row] . isa crows k ) mask ) = k + k 1 }
+    ( end_fact o `0` )
+    ( begin_fact o `isa_c_match` `i` )
+    = k 0
+    ~ < k nc { ( fact o + k 1 . ( vec_at [Row] . isa crows k ) match ) = k + k 1 }
+    ( end_fact o `0` )
+    ( begin_fact o `isa_c_name` `s` )
+    = k 0
+    ~ < k nc { ( fact_s o + k 1 . ( vec_at [Row] . isa crows k ) name ) = k + k 1 }
+    ( end_fact o `§unknown§` )
     ^ o
 }
 
@@ -669,10 +689,17 @@ $ `stdlib/ext/env.nu`
     ? > ( string_len cls ) 0 { ( vec_push [Arm] . isa arms @ Arm { ( string_clone cls ) ( string_clone acc ) } ) } {}
 }
 
+// Is `want` one of the classes an `@arm` line names?
+@ arm_serves String names String want → b {
+    : ( Vec String ) each ( string_split names `,` )
+    ~ e each { ? ( string_eq e want ) { ^ T } {} }
+    ^ F
+}
+
 @ find_arm Isa isa String cls b far → i {
     : String want ? far ( string_concat cls ( string_from ` far` ) ) ( string_clone cls )
     : ~ i k 0
-    ~ < k ( vec_len [Arm] . isa arms ) { ? ( string_eq . ( vec_at [Arm] . isa arms k ) cls want ) { ^ k } {} = k + k 1 }
+    ~ < k ( vec_len [Arm] . isa arms ) { ? ( arm_serves . ( vec_at [Arm] . isa arms k ) cls want ) { ^ k } {} = k + k 1 }
     ^ -1
 }
 
@@ -689,8 +716,12 @@ $ `stdlib/ext/env.nu`
         = t ( string_replace t ( string_data key ) ( string_data ( vec_at [String] . r cls k ) ) )
         = k + k 1
     }
-    = t ( string_replace t `$x` `( cg h & >> w0 24 31 )` )
-    = t ( string_replace t `$y` `( cg h & >> w0 32 31 )` )
+    = t ( string_replace t `$x` `( hg h & >> w0 24 31 )` )
+    = t ( string_replace t `$y` `( hg h & >> w0 32 31 )` )
+    = t ( string_replace t `$fx` `( hg h + H_F & >> w0 24 31 )` )
+    = t ( string_replace t `$fy` `( hg h + H_F & >> w0 32 31 )` )
+    = t ( string_replace t `$fz` `( hg h + H_F & >> w0 40 31 )` )
+    = t ( string_replace t `$fd` `+ H_F & >> w0 16 31` )
     = t ( string_replace t `$rs1` `& >> w0 24 31` )
     = t ( string_replace t `$rs2` `& >> w0 32 31` )
     = t ( string_replace t `$rs3` `& >> w0 40 31` )

@@ -28,13 +28,24 @@ expression from the table's last column.
 | Class | Parameters | Meaning |
 | --- | --- | --- |
 | `const`, `pcrel` | | rd ← the immediate; rd ← pc + the immediate |
-| `alu`, `aluw` | operation | rd ← an expression of rs1 and rs2; `w` works on 32 bits |
-| `alui`, `aluwi` | operation | the same with the immediate |
+| `alu`, `aluw`, `alui`, `aluwi` | operation | rd ← an expression of rs1 and rs2, or of rs1 and the immediate; `w` works on 32 bits |
+| `mul`, `div`, `rem`, and with `w` | variant | the same, for the M extension |
 | `load` | bytes, `s` or `u` | rd ← memory, sign- or zero-extended |
 | `store` | bytes | memory ← rs2 |
 | `branch` | condition | jump when the expression holds |
 | `jal`, `jalr` | | jump and link |
-| `fence`, `ecall`, `ebreak` | | |
+| `lr`, `sc` | bytes | load reserved, store conditional |
+| `amo` | bytes, operation | rd ← memory ← an expression of memory (x) and rs2 (y) |
+| `csr`, `csri` | `rw`, `rs`, `rc` | read and write a control register |
+| `fence`, `fence_i`, `ecall`, `ebreak` | | |
+| `fload`, `fstore` | bytes | a floating-point register and memory |
+| `fop`, `fsqrt`, `fma` | bytes, operation | arithmetic, rounded by the instruction's mode |
+| `fsgn`, `fminmax`, `fcmp`, `fclass` | bytes, operation | the operations that do not round |
+| `fcvt_if`, `fcvt_fi`, `fcvt_ff` | bytes, integer kind | conversions to an integer, from one, between formats |
+| `fmv_xf`, `fmv_fx` | bytes | bits between the register files |
+
+A class whose name starts with `f` (the fences apart) needs the
+floating-point unit: it is illegal while that is off.
 
 ## Adding an instruction
 

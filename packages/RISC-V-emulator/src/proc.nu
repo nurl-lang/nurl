@@ -1,0 +1,87 @@
+// src/proc.nu — a Linux process on a machine: what its system calls share.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/std/rng.nu`
+$ `run.nu`
+
+// An open file description. The three standard streams are the embedder's.
+: GFile { i kind File f i pos i size }
+
+: i FD_FREE 0
+: i FD_IN 1
+: i FD_OUT 2
+: i FD_ERR 3
+: i FD_FILE 4
+
+// how many descriptors a process may have open
+: i FD_MAX 256
+
+: Proc {
+    Machine m
+    ( Vec i ) st  // the words below
+    ( Vec GFile ) files
+    ( Vec String ) roots  // the directories the process may read
+    ( Vec i ) unknown  // numbers of the system calls nobody answered
+    Rng rng  // entropy when time and entropy are not the host's
+    // What the program reads from descriptor 0 comes from here: up to so many
+    // bytes, none at the end.
+    ( @ ( Vec u ) i ) input
+    // What it writes to 1 or 2 goes here, with that number. Returns how many
+    // bytes were taken, or a negative error number.
+    ( @ i i ( Vec u ) ) output
+}
+
+// the words of a process
+: i P_BRK 0
+: i P_BRK_MIN 1
+: i P_EXIT 2
+: i P_DONE 3
+// the signal that ended it, 0 for none
+: i P_SIGNAL 4
+// where the next mapping goes: below this address
+: i P_MAP_TOP 5
+: i P_MAP_MAX 6
+// 1: clocks and random bytes come from the host. 0: from the instruction
+// count and a fixed seed, so that every run is the same.
+: i P_HOST 7
+: i P_WORDS 8
+
+// error numbers, as Linux numbers them
+: i ENOENT 2
+: i EIO 5
+: i EBADF 9
+: i ENOMEM 12
+: i EACCES 13
+: i EFAULT 14
+: i EINVAL 22
+: i EMFILE 24
+: i ENOTTY 25
+: i ESPIPE 29
+: i EAGAIN 11
+: i ENOSYS 38
+
+@ __std i kind → GFile { ^ @ GFile { kind ( file_none ) 0 0 } }
+
+@ proc_new Machine m ( @ ( Vec u ) i ) input ( @ i i ( Vec u ) ) output → Proc {
+    : ( Vec GFile ) files ( vec_new [GFile] )
+    ( vec_push [GFile] files ( __std FD_IN ) )
+    ( vec_push [GFile] files ( __std FD_OUT ) )
+    ( vec_push [GFile] files ( __std FD_ERR ) )
+    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [String] ) ( vec_new [i] ) ( rng_seed 1 ) input output }
+}
+
+// Let the process read what lies under a directory. Without one it can open
+// no file at all.
+@ proc_allow_dir Proc p s dir → v { ( vec_push [String] . p roots ( string_from dir ) ) }
+
+// Take clocks and random bytes from the host. A process that does not is
+// deterministic.
+@ proc_use_host Proc p → v { ( pset p P_HOST 1 ) }
+
+@ pst Proc p i k → i { ^ ( vec_at [i] . p st k ) }
+
+@ pset Proc p i k i x → v { ( vec_put [i] . p st k x ) }
+
+@ sys_arg Proc p i k → i { ^ ( reg_get . p m + 10 k ) }

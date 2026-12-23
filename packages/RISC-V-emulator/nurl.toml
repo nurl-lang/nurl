@@ -1,6 +1,6 @@
 [package]
 name = "riscv-emulator"
-version = "0.1.0"
+version = "0.2.0"
 nurl-version = "0.107.0"
 description = "A RISC-V emulator written in pure NURL: a library that makes RV64 machines and runs them, and a command that runs static RV64 Linux programs. One instruction table generates the decoder, the disassembler, the interpreter and the test programs."
 license = "MIT OR Apache-2.0"
