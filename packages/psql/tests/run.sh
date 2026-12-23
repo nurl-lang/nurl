@@ -42,13 +42,27 @@ as_pg() {
     fi
 }
 
-cleanup() {
-    local c
+# Stop every server that runs; false when one does not stop.
+stop_servers() {
+    local c rc=0
     for c in "$WORK"/pg-*; do
         [ -e "$c/data/postmaster.pid" ] || continue
-        (cd "$c" && as_pg "$(cat "$c/bin")/pg_ctl" -D "$c/data" -m immediate stop) >/dev/null 2>&1 || true
+        (cd "$c" && as_pg "$(cat "$c/bin")/pg_ctl" -D "$c/data" -m immediate stop) >/dev/null 2>&1 || rc=1
     done
-    rm -rf "$WORK"
+    return $rc
+}
+
+# An interrupted run still has workers, and one may be starting a server: no
+# new one starts from here on, the checks end when their server stops, and
+# the last look comes after the last worker.
+cleanup() {
+    trap '' INT TERM
+    : >"$WORK/stopping"
+    while [ -n "$(jobs -pr)" ]; do
+        stop_servers || true
+        sleep 0.2
+    done
+    if stop_servers; then rm -rf "$WORK"; else echo "run.sh: a test server is still running; its files are in $WORK" >&2; fi
 }
 trap cleanup EXIT
 
@@ -110,6 +124,7 @@ start_cluster() {
         as_pg chmod 600 "$c/data/server.key"
         printf '%s\n' "port = $port" "listen_addresses = '127.0.0.1'" "unix_socket_directories = '$c'" \
             "ssl = on" "fsync = off" | as_pg tee -a "$c/data/postgresql.conf" >/dev/null
+        [ ! -e "$WORK/stopping" ] || exit 1
         as_pg "$bin/pg_ctl" -D "$c/data" -l "$c/data/server.log" -w start >/dev/null || {
             cat "$c/data/server.log" >&2
             exit 1
