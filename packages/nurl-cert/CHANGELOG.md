@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A slice of numbers (`[i`) is an owned value** (AGORA-1573): made by a literal, handed back by a function, bound, given to a variable that held another, chosen by `? c a b`, viewed, looped over, and taken over by a `sink` parameter. Its term is A2's owned `.vec .int`, and `C.Elab` builds the same one, so `Cert.elab` holds for it. Before, only a literal that stayed where it was bound had a term. Not translated yet, as before: a slice that is only lent (a parameter handed back, or copied into a struct's field), and a call's slice given straight to a struct's field.
+
 ### Fixed
 
 - **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.

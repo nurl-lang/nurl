@@ -174,6 +174,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
     vec_numbers_stored_by_index \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
+    slice_handed_back_joined_and_taken_over \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -206,8 +207,8 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     literal_bound_in_a_recursive_function \
     literal_in_a_function_that_calls_itself_twice \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 78 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 78 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 79 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 79 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -2037,18 +2038,22 @@ else bad "a payload's String field handed to a String builder (AGORA-1298, certi
 # binding an owned buffer (`.vec .int`, each element pushed, a read `.at`),
 # released where its scope ends, on an early return too, and once a pass
 # in a loop; every function proved, the term the kernel's own (Cert.elab).
-# Handed to a call, the literal's buffer is reached by more than its
-# binding's reads: not translated (`type %{ i64*, i64 }`).
+# (AGORA-1573) Handed to a function that loops over it, a view of that
+# buffer; to one that hands it back, a slice only lent, which is not
+# translated (`type %{ i64*, i64 }`).
 cp packages/nurl-cert/tests/slice_literal_of_numbers.nu "$NC/"
 "$C" certify "$NC/slice_literal_of_numbers.nu" "${CA[@]}" > "$NC/sln.out" 2>&1; crc=$?
 "$C" verify "$NC/slice_literal_of_numbers.cert" --formal "$ROOT/formal" > "$NC/sln.vout" 2>&1; vrc=$?
-printf '@ total [i xs → i {\n    : ~ i s 0\n    ~ x xs { = s + s x }\n    ^ s\n}\n@ main → i {\n    : [i xs [i | 1 2 3 ]\n    ^ ( total xs )\n}\n' > "$NC/sln_handed.nu"
+printf '@ total [i xs → i {\n    : ~ i s 0\n    ~ x xs { = s + s x }\n    ^ s\n}\n@ main → i {\n    : [i xs [i | 1 2 3 ]\n    ^ - ( total xs ) 6\n}\n' > "$NC/sln_looped.nu"
+"$C" certify "$NC/sln_looped.nu" "${CA[@]}" > "$NC/sln_looped.out" 2>&1; lrc=$?
+printf '@ same [i xs → [i { ^ xs }\n@ main → i {\n    : [i xs [i | 1 2 3 ]\n    : [i ys ( same xs )\n    ^ - . ys length 3\n}\n' > "$NC/sln_handed.nu"
 "$NURLC" --emit-core "$NC/sln_handed.nu" > "$NC/sln_handed.core" 2>/dev/null
 "$C" translate "$NC/sln_handed.core" > "$NC/sln_handed.out" 2>&1; trc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sln.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/sln.out" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("first_above","pair_sum","main")) else 1)' "$NC/slice_literal_of_numbers.cert/manifest.json" \
+    && [ "$lrc" = 0 ] && grep -q "M.safe proved" "$NC/sln_looped.out" && grep -q "M.leak proved" "$NC/sln_looped.out" && grep -q "term: Cert.elab" "$NC/sln_looped.out" \
     && [ "$trc" = 2 ] && grep -q "type %{ i64\*, i64 }" "$NC/sln_handed.out"
-then ok "a slice literal of numbers: an owned buffer read an element at a time, every function proved; handed to a call, not translated (AGORA-1187)"
+then ok "a slice literal of numbers: an owned buffer read an element at a time, or looped over by a function, every function proved; handed back by one, not translated (AGORA-1187, AGORA-1573)"
 else bad "a slice literal of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sln.out"; tail -1 "$NC/sln_handed.out"; fi
 # (AGORA-1187) A match on a number, a variable's or one computed, against
 # integer literals, then `_`: its arms a chain of choices (`.ite .any`),
@@ -3423,14 +3428,19 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 78, f"expected 78 accepted certify programs, got {acc}"
+assert acc == 79, f"expected 79 accepted certify programs, got {acc}"
 assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
 # main releases a raw text vec_at_loc hands over at run time via select on
 # nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209,
 # which an immutable raw alias's slot is too, AGORA-1254)
-assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
+# (AGORA-1573) …and slice_handed_back_joined_and_taken_over's pick, whose
+# join nurlc releases by a bit it reads at run time: the 13th
+assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
+s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
+u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
+assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
 # (AGORA-1280) owner_declared_before_its_value's pick hands back its join,
 # the phi of its arms' fresh values, which nurlc notes: proved-path-model
 o1280 = json.load(open(os.path.join(root, "owner_declared_before_its_value", "owner_declared_before_its_value.cert", "manifest.json"), encoding="utf-8"))
@@ -3443,7 +3453,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 78 accepted certify programs verified (>=58 own proved-path-model, <=12 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 79 accepted certify programs verified (>=58 own proved-path-model, <=13 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean

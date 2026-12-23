@@ -1,0 +1,3 @@
+### Changed
+
+- **`nurl-cert` accepts a slice of numbers that a function returns, chooses or takes over** (AGORA-1573). `@ up_to i n → [i { ^ [i | 1 2 n] }` gives its caller a buffer; `= r ( up_to 4 )` frees the old one; `^ ? wide a b` hands over one of two; and a `sink [i` parameter owns what it is given. All of these were `unsupported: type %{ i64*, i64 }`, except for a literal that stayed where it was bound. They are now proved to free each buffer exactly once and never to read one after its owner gave it up. A slice that is still only lent, such as a parameter handed back, is `unsupported` as before.
