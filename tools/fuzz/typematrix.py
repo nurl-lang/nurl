@@ -339,9 +339,10 @@ def build(name, body, holes, form, declared=None):
     """The program for one case; None when the case cannot be written."""
     imports, params, locals_, top = set(), [], [], []
     ret = "i"
+    value_tail = False
     if body.startswith("RET "):
-        rt, body = body[4:].split("|", 1)
-        ret = rt
+        ret, body = body[4:].split("|", 1)
+        value_tail = "^" not in body  # the body's last value is the result
     if body.startswith("TOP "):
         t, body = body[4:].split("|", 1)
         top.append(t)
@@ -414,7 +415,7 @@ def build(name, body, holes, form, declared=None):
     if "chan" in imports:
         lines.append("$ `stdlib/std/channel.nu`")
     lines += pre + helpers + top
-    ptail = "" if ret != "i" else "\n    ^ 0"
+    ptail = "" if ret != "i" or value_tail else "\n    ^ 0"
     if body.lstrip().startswith("^") or body.startswith("? $ { ^"):
         ptail = ""
     unsafe = "unsafe " if "*" in "".join(params + locals_ + [text, ret]) else ""
@@ -516,6 +517,7 @@ IMPORT = re.compile(r"add this line at the top of the file:  (\$ `[^`]+`)")
 
 
 OPERATOR = re.compile(r"(?:[-+*/%<>&|]|<<|>>|<=|>=|==|!=|&&|\|\||\^\^) ")
+UNARY = re.compile(r"[~!] ")
 
 
 def cured(src, stderr, texts):
@@ -549,6 +551,13 @@ def cured(src, stderr, texts):
                     r = list(rows)
                     r[n] = rows[n][:len(rows[n]) - len(rest)] + code.group(1) + rest[len(whole):]
                     return [("" if not imp or imp.group(1) in rows else imp.group(1) + "\n") + "\n".join(r)]
+    # (…of one operand, where the code is the operator's too: `~ # i x`.)
+    if (op := UNARY.match(rest)) and code.group(1).startswith(op.group(0)):
+        for a in sorted(set(texts), key=len, reverse=True):
+            if re.match(re.escape(op.group(0) + a) + r"(?![\w.])", rest):
+                r = list(rows)
+                r[n] = rows[n][:len(rows[n]) - len(rest)] + code.group(1).replace("<value>", a) + rest[len(op.group(0) + a):]
+                return [("" if not imp or imp.group(1) in rows else imp.group(1) + "\n") + "\n".join(r)]
     for text in sorted(set(texts), key=len, reverse=True):
         # `<value>` stands for a value too long to quote.
         new = code.group(1).replace("<value>", text)

@@ -35629,7 +35629,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : s lk ( __ty_kind lt syms )
     : s rk ( __ty_kind rt syms )
     ? | | ( seq lk `o` ) ( seq lk `r` ) | ( seq rk `o` ) ( seq rk `r` ) { ^ ( nurl_str_cat ` (what the F arm gives is yours to choose).` `` ) } {}
-    ? && ( seq lk `b` ) ( seq rk `b` ) { ^ ( nurl_str_cat ` to work with them as the numbers 0 and 1; the result is an 'i'.` `` ) } {}
+    ? && ( seq lk `b` ) ( seq rk `b` ) { ^ ( nurl_str_cat ` to work with them as the numbers 0 and 1; the result is an 'i', and so is a binding of it, ': i …'.` `` ) } {}
     ^ ( nurl_str_cat `.` `` )
 }
 
@@ -53255,7 +53255,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s guard ? ( seq k `s` ) ( nurl_str_cat3 `( nurl_str_eq v ` ( __diag_lit lit ) ` )` )
     ? ( seq k `S` ) ( nurl_str_cat3 `( nurl_str_eq ( string_data v ) ` ( __diag_lit lit ) ` )` )
     ? ( seq k `f` ) ( nurl_str_cat3 `== v ` lit `.0` )
-    ? ( seq k `b` ) `v`
+    ? ( seq k `b` ) ? ( seq lit `0` ) `! v` `v`
     `<a test of v>`
     ( die_pos lex line col ( nurl_str_cat4 ( nurl_str_cat3 `a number after '` vname `' is compared with its payload, and that is ` )
     ( __ty_named pt syms ) ( nurl_str_cat4 `. Bind the payload and test it in a guard: '` vname ` v ? ` guard ) ` → …'.` ) )
@@ -118695,7 +118695,7 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     }
     : s from ? == tt TT_INT ( nurl_str_cat `i64` `` ) ( nurl_str_cat got `` )
     : s src ? == tt TT_STR ( nurl_str_cat ( __diag_lit val ) `` ) ( nurl_str_cat val `` )
-    : s cure ? & == tt TT_INT ( is_float_ty lt ) ( nurl_str_cat3 ` Write it as a float: '` val `.0'.` ) ( __const_retype from cname src is_mutable )
+    : s cure ? & == tt TT_INT ( is_float_ty lt ) ( nurl_str_cat3 ` Write it as a float: '` ( __norm_int_lit val ) `.0'.` ) ( __const_retype from cname src is_mutable )
     ( die lex ( nurl_str_cat3 ( nurl_str_cat4
     `the global '` cname `' is declared ` ( __ty_named lt syms ) )
     ( nurl_str_cat3 `, and this is ` ( __ty_named from syms ) `.` ) cure ) )

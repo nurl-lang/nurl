@@ -13,6 +13,7 @@
 # Usage:  report.py [--out FUZZRESULTS.md] summary1.json [summary2.json ...]
 
 import argparse
+import collections
 import datetime
 import json
 import os
@@ -75,7 +76,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "FUZZRESULTS.md"))
     ap.add_argument("--expect", action="append", default=[],
-                    help="a family that must have a summary: without one the run is reported as incomplete")
+                    help="FAMILY or FAMILY=N: a family that must have a summary, or N of them: "
+                         "with fewer the run is reported as incomplete")
     ap.add_argument("summaries", nargs="*")
     args = ap.parse_args()
 
@@ -96,11 +98,12 @@ def main():
 
     total_findings = sum(r.get("findings", 0) + r.get("buildfail", 0) for r in runs)
     # (A leg that did not end wrote no summary: it was not clean.)
-    absent = [f for f in args.expect if f not in {r.get("family") for r in runs}]
+    got = collections.Counter(r.get("family") for r in runs)
+    absent = [f for f, _, n in (e.partition("=") for e in args.expect) if got[f] < int(n or 1)]
     status = "✅ **clean** — no findings" if total_findings == 0 else \
         f"❌ **{total_findings} finding(s)** — reproducers in `tools/fuzz/failures/` (workflow artifact)"
     if absent:
-        status = (f"❌ **incomplete** — no result from {', '.join(f'`{f}`' for f in absent)}; "
+        status = (f"❌ **incomplete** — no result from a leg of {', '.join(f'`{f}`' for f in absent)}; "
                   f"{total_findings} finding(s) in the rest")
 
     lines = []

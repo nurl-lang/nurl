@@ -9,6 +9,7 @@ $ `stdlib/core/string.nu`
 : u byte 300
 : i32 wide 5000000000
 : f half 3
+: f sixteen 0x10
 : f32 huge 1.0e39
 
 // A literal the matched type, or a payload's, cannot hold.
@@ -19,6 +20,8 @@ $ `stdlib/core/string.nu`
 @ match_a_name Shape e → i { ^ ?? e { Name 3 → 1 _ → 0 } }
 
 @ match_a_flag Shape e → i { ^ ?? e { Off 1 → 1 _ → 0 } }
+
+@ match_no_flag Shape e → i { ^ ?? e { Off 0 → 1 _ → 0 } }
 
 @ match_a_float Shape e → i { ^ ?? e { Mid 1 → 1 _ → 0 } }
 

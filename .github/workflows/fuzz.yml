@@ -245,7 +245,7 @@ jobs:
         if: always()
         run: |
           python3 tools/fuzz/report.py --expect differential-int --expect differential-struct \
-            --expect reject-inverse --expect type-matrix --expect parser-mutational \
+            --expect reject-inverse --expect type-matrix --expect parser-mutational=3 \
             "$RUNNER_TEMP"/fuzz-summaries/*.json
           cat FUZZRESULTS.md
 
