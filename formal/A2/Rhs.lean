@@ -2269,6 +2269,51 @@ theorem out_sat {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {t :
       | mup _ _ => cases hwe with | mup hw' => cases hw'
       | _ => cases hwe
 
+/-- AGORA-1528: a borrow of the whole of an owner `y` of a type that holds
+    no view (`Ty.lendWhole`): its value, lent. Every node at the value's top
+    is reached through `y`'s slot. -/
+theorem out_borrowOwn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) (hos : E.mode.ownSlot = true) (hown : E.ty.owning = true)
+    (hhv : E.ty.holdsView = false) {T : Val} (hT : m.st y = some ⟨true, some T⟩) :
+    RhsOut m Γ ⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩ (lendOf T) false := by
+  have hnint : E.ty ≠ .int := fun h => by rw [h] at hown; cases hown
+  have hrt : E.mode.isRoot = true := by cases hm : E.mode <;> simp_all [Mode.ownSlot, Mode.isRoot]
+  have hnd : E.mode ≠ .dyn := Mode.ne_dyn_of_ownSlot hos
+  obtain ⟨T', hT', hw, hvs⟩ := hi.own_val hy hl hos
+  rw [hT] at hT'; cases hT'
+  have hder : derive y E .self = [⟨y, rootKind E.ty .self⟩] := by simp [derive, hrt, hnd]
+  have hland : ∀ n, Top n T → Landed m ⟨y, rootKind E.ty .self⟩ n := fun n ht =>
+    Or.inl ⟨n, Or.inl ⟨T, hT, ht⟩, lands_rootKind_self _ _⟩
+  refine ⟨rfl, Or.inr rfl, rfl, hi.tyok (E := E) hy, fun hn => ?_, fun h => (by cases h), fun _ => ?_, fun hn => ?_,
+    (hi.held y E _ T hy hl hT rfl).lendOf, (hi.pkgs y _ T hT rfl).lendOf, (fun h => nomatch h), fun i hn => ?_⟩
+  · rw [bor_vdeps _ rfl]
+    exact wf_append (wf_derive hi hy hl hn _) (wf_held (E := E) hi hy hl hn)
+  · show ValOK m E.ty (lendOf T) (derive y E .self) E.held
+    rw [hder]
+    exact lend_valOK' hw (hi.pkgs y _ T hT rfl)
+      (fun _ _ _ _ ht => ⟨_, List.mem_singleton_self _, hland _ ht⟩)
+      (fun _ _ ht => ⟨_, List.mem_singleton_self _, (hland _ ht).arc⟩)
+      (fun k ht => ⟨_, List.mem_singleton_self _, CellLanded.of_landed (hland _ ht) (hi.noCellPay k)⟩)
+      hvs (hi.held y E _ T hy hl hT rfl) (hi.shares y E _ T hy hT rfl rfl)
+      (fun s h => by rw [h] at hown; cases hown) (fun s d o l hin => absurd hin.holdsView (by simp [hhv]))
+  · have h := hi.names y E hy hl (hn.imp id fun h => by cases h)
+    show DepsNamed Γ (derive y E .self ++ E.held); exact (derive_named h rfl).append h.held
+  · -- AGORA-901: what the borrow names, the owner names
+    have hnv : ∀ d o l, T ≠ .view d o l := fun d o l he => by
+      subst he
+      cases hE : E.ty with
+      | slice s => rw [hE] at hown; cases hown
+      | dtor f a => rw [hE] at hw; cases hw with | dtor hst hw' => cases hw' <;> simp [Ty.isStruct] at hst
+      | mus _ _ => rw [hE] at hw; cases hw with | mus hw' => cases hw'
+      | mup _ _ => rw [hE] at hw; cases hw with | mup hw' => cases hw'
+      | _ => rw [hE] at hw; cases hw
+    have hvw : CleanDeps Γ E.held → ∀ i o l, Sub (.view i o l) T → PkgFreeId m i := fun hcl i o l hv =>
+      hi.pkgFree y E true T hy (Or.inl hl) hT i (Or.inr (Or.inr (Or.inr ⟨hos, hcl, o, l, hv⟩)))
+    refine lend_pkgNames (E' := ⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩) hi.heap
+      (Or.inl ⟨y, T, hT, Sub.refl _⟩) (fun _ => hw.noHref) rfl (fun _ ⟨c', hb⟩ => ?_) hvw
+      (fun _ i o l he => absurd he (hnv _ _ _)) (fun _ d o l he => absurd he (hnv _ _ _)) hn
+    exact PkgFreeAt.top hi.heap hT (bare_lend_ids T (fun _ => hw.noHref) hb)
+
 /-- A field read out of the struct `y`: what the field holds, lent. -/
 theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) (hnint : E.ty ≠ .int) {o : Bool} {T x : Val} (hv : m.st y = some ⟨o, some T⟩)

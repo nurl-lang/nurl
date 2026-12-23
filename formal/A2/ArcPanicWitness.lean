@@ -336,7 +336,7 @@ theorem dfn_ok : FnOK P dfn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn],
       by simp [intE], by simp [intE], by simp [dfn]⟩
-  · intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
 
 /-- The context after `pfn`'s `= r 0`. -/
 def Gp : Ctx := setE (kill .replace false 1 (sigCtx pfn)) 1 { intE with mode := R0.mode }
@@ -366,7 +366,7 @@ theorem pfn_ok : FnOK P pfn := by
     · simp [pfn] at hi; subst hi; simp [pfn] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simp [Gp, setE, upd, pfn], rfl, rfl, by simp [R0, resMode, pfn],
       by simp [intE], by simp [intE], by simp [pfn]⟩
-  · intro i hi b hb; simp [pfn] at hi; subst hi; simp [pfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [pfn] at hi; subst hi; simp [pfn] at hb
 
 /-- The context after `rfn`'s `= r 0`. -/
 def Gr : Ctx := setE (kill .replace false 0 (sigCtx rfn)) 0 { intE with mode := R0.mode }
@@ -394,7 +394,7 @@ theorem rfn_ok : FnOK P rfn := by
   · refine ⟨intE, ?_, rfl, rfl, by simp [intE, resMode, rfn], by simp [intE], by simp [intE], by simp [rfn]⟩
     show Δ 0 = some intE
     rw [hΔ 0 (by decide) (by decide) (by decide) (by decide), Gr_eq]; simp [setE]
-  · intro i hi; simp [rfn] at hi
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi; simp [rfn] at hi
 
 /-- `rfn3`'s body after its `= r 0`: the destructor binding, then `tail`. -/
 theorem rfn3_rest_typed : ∃ Δ, StmtT P ξ Gr []
@@ -451,7 +451,7 @@ theorem rfn3_ok : FnOK P rfn3 := by
     · simp [rfn3] at hi
     · simp [rfn3] at hi
   · exact ⟨intE, hΔ0, rfl, rfl, by simp [intE, resMode, rfn3], by simp [intE], by simp [intE], by simp [rfn3]⟩
-  · intro i hi; simp [rfn3] at hi
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi; simp [rfn3] at hi
 
 theorem prog_ok : ProgOK P := by
   intro fn hfn

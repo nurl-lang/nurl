@@ -325,7 +325,7 @@ theorem gR_ok : FnOK PR gR := by
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [gR], by simp [gR], by simp [gR], by simp [gR], by simp [gR],
     by simp [gR], by simp [gR], dtorParamsOK_of (by simp [gR]) (by simp [gR]), ctxR intE, bodyR_typed,
     fun v E hE => ?_, ⟨intE, by simp [ctxR, gR], rfl, rfl, rfl, by simp [intE], by simp [intE], by simp [gR]⟩,
-    fun i hi => by simp [gR] at hi⟩
+    ⟨fun i hi => by simp [gR] at hi, fun _ hp => by cases hp⟩⟩
   rcases v with _ | v <;> simp [ctxR] at hE
   subst hE; exact ⟨rfl, rfl⟩
 
@@ -363,7 +363,7 @@ def mainR : Stmt := .letcall 0 0 [] .skip
 
 theorem mainR_typed : ∃ Δ, StmtT PR .none (fun _ => none) [] mainR Δ :=
   ⟨_, StmtT.letcall (P := PR) (Γ := fun _ => none) (F := []) (x := 0) (f := 0) (args := []) (s := .skip)
-    (E := intE) (Γ1 := fun _ => none) rfl rfl (by simp) callR_ok StmtT.skip
+    (E := intE) (Γ1 := fun _ => none) rfl rfl (by simp) callR_ok.back StmtT.skip
     ((plain_empty.setE int_plain).endOK 0) (fun fn hf ho _ => by simp [PR] at hf; subst hf; simp [gR] at ho)⟩
 
 /-- The early `^` is a step of the callee's block: the exit leaves `w`'s

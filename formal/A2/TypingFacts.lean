@@ -1071,6 +1071,11 @@ theorem CallT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List 
   exact (DKeep.callPostAux (fn := fn) (args := args) fn.params args 0 Γ (DKeep.refl Γ [])
     fun j hj b hb Ea ha hd => absurd hd (by rw [hds.2.2 j hj b hb Ea ha]; simp)).killNames _
 
+theorem CallBT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    {Γ' : Ctx} (h : CallBT P Γ F f args E Γ') : DKeep Γ Γ' [] := by
+  obtain ⟨fn, Γ1, _, h, _, rfl⟩ := h
+  exact backC_ind (Q := fun Γ2 => DKeep Γ Γ2 []) h.dkeep fun a _ _ h2 => h2.setE (fun hd => by cases hd)
+
 /-- At a borrowed parameter's end, what depended on it depends on what it
     borrowed (`reroot`). A binding `letd` made gains no view by it: a
     dependency by name stays one, and none depends on the parameter in
@@ -1363,6 +1368,12 @@ theorem CallT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List 
     {Γ' : Ctx} (h : CallT P Γ F f args E Γ') : DStay Γ Γ' [] := by
   obtain ⟨fn, _, _, _, _, _, _, rfl, _⟩ := h
   exact (DStay.callPostAux (fn := fn) (args := args) fn.params args 0 Γ (DStay.refl Γ [])).killNames _
+
+theorem CallBT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    {Γ' : Ctx} (h : CallBT P Γ F f args E Γ') : DStay Γ Γ' [] := by
+  obtain ⟨fn, Γ1, _, h, hb, rfl⟩ := h
+  exact backC_ind (Q := fun Γ2 => DStay Γ Γ2 []) h.dstay fun a ha _ h2 => h2.setE fun E0 h0 _ hos _ => by
+    have := (hb a ha).1; simp only [argE, h0, Option.getD_some] at this; rw [this] at hos; cases hos
 
 /-- A2-drop.2: a statement's typing keeps every binding `letd` made outside
     the running scopes: its flag never changes. -/

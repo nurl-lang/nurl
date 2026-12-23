@@ -255,7 +255,7 @@ theorem EvalR.codes {P : Prog} {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he :
     cases hc with | elem he => simp at he
   | copy hv => exact ⟨h.slot hv, h⟩
   | dup hv => exact ⟨h.slot hv, h⟩
-  | borrowOwn _ => exact ⟨pkgOK_href P _, h⟩
+  | borrowOwn hv => exact ⟨pkgOK_lend (h.slot hv), h⟩
   | borrowBor hv => exact ⟨h.slot hv, h⟩
   | «at» hn hv _ => exact ⟨pkgOK_lend (pkgOK_elem (h.vecOf hB hv) (List.getElem_mem hn)), h⟩
   | view _ => exact ⟨pkgOK_view P _ _ _, h⟩
@@ -494,6 +494,10 @@ theorem wrapParams_codes {P : Prog} {s : Stmt} (hs : s.codesOK P) :
     obtain ⟨pm, t⟩ := p
     cases pm <;> simp only [wrapParams, Stmt.codesOK] <;> exact ih base (i + 1)
 
+theorem backS_codes {P : Prog} : ∀ (l : List (Var × Var)) {s : Stmt}, s.codesOK P → (backS l s).codesOK P
+  | [], _, hs => hs
+  | (_, _) :: l, _, hs => backS_codes l ⟨hs, trivial⟩
+
 theorem callIn_codes {P : Prog} (hPc : ProgCodes P) {f : Nat} {fn : Fn} (hf : P[f]? = some fn)
     (args : List Var) (base : Nat) (x : Var) : (callIn fn args base x).codesOK P := by
   have hb : (fn.body.rename (callRen fn.params args base)).codesOK P :=
@@ -502,7 +506,7 @@ theorem callIn_codes {P : Prog} (hPc : ProgCodes P) {f : Nat} {fn : Fn} (hf : P[
     unfold resFrame; split <;> rfl
   show (resFrame fn _ _).codesOK P
   rw [he]
-  exact ⟨wrapParams_codes hb _ _ _, trivial⟩
+  exact ⟨wrapParams_codes (backS_codes _ hb) _ _ _, trivial⟩
 
 /-- A3.2: a lock scope's end gives `x`'s value, with its packages, back to the
     block, or drops it. -/
@@ -860,6 +864,10 @@ theorem wrapParams_globs {GT : GTy} {s : Stmt} (hs : s.globsAt GT) :
     obtain ⟨pm, t⟩ := p
     cases pm <;> simp only [wrapParams, Stmt.globsAt] <;> exact ih base (i + 1)
 
+theorem backS_globs {GT : GTy} : ∀ (l : List (Var × Var)) {s : Stmt}, s.globsAt GT → (backS l s).globsAt GT
+  | [], _, hs => hs
+  | (_, _) :: l, _, hs => backS_globs l ⟨hs, trivial⟩
+
 theorem callIn_globs {P : Prog} {GT : GTy} (hPG : ProgGlobs P GT) {f : Nat} {fn : Fn} (hf : P[f]? = some fn)
     (args : List Var) (base : Nat) (x : Var) : (callIn fn args base x).globsAt GT := by
   have hb : (fn.body.rename (callRen fn.params args base)).globsAt GT :=
@@ -868,7 +876,7 @@ theorem callIn_globs {P : Prog} {GT : GTy} (hPG : ProgGlobs P GT) {f : Nat} {fn 
     unfold resFrame; split <;> rfl
   show (resFrame fn _ _).globsAt GT
   rw [he]
-  exact ⟨wrapParams_globs hb _ _ _, trivial⟩
+  exact ⟨wrapParams_globs (backS_globs _ hb) _ _ _, trivial⟩
 
 /-- Agora #871: the frames an exit leaves read no global. -/
 theorem ExitAt.globsAt {GT : GTy} {s e : Stmt} {n : Nat} (h : ExitAt s n e) (hs : s.globsAt GT) :

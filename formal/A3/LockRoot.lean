@@ -214,26 +214,45 @@ theorem callRen_cases (ps : List (PMode × Ty)) (args : List Var) (base v : Var)
   · next b t h => exact .inr ⟨b, t, h, rfl⟩
   · exact .inl (Nat.le_add_right _ _)
 
+theorem nm_backS : ∀ (l : List (Var × Var)) (s : Stmt),
+    ∀ v ∈ (backS l s).nm, v ∈ s.nm ∨ ∃ q ∈ l, v = q.1 ∨ v = q.2
+  | [], _, _, h => .inl h
+  | (a, p) :: l, s, v, h => by
+    rcases nm_backS l _ v h with h | ⟨q, hq, h⟩
+    · simp only [Stmt.nm, Rhs.vars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with h | rfl | rfl
+      · exact .inl h
+      · exact .inr ⟨_, List.mem_cons_self, .inl rfl⟩
+      · exact .inr ⟨_, List.mem_cons_self, .inr rfl⟩
+    · exact .inr ⟨q, List.mem_cons_of_mem _ hq, h⟩
+
 /-- A call's inside names its result's binding, fresh bindings from `base`
-    on, and its `inout` arguments. -/
+    on, its `inout` arguments, and those it writes back (AGORA-1528). -/
 theorem nm_callIn {fn : Fn} {args : List Var} {base : Nat} {x v : Var}
     (h : v ∈ (callIn fn args base x).nm) :
-    base ≤ v ∨ v = x ∨ ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
+    base ≤ v ∨ v = x ∨ (∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v) ∨
+      ∃ p ∈ fn.thruBk, args.getD p 0 = v := by
   have key : v ∈ (Stmt.seq (.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
+      (fun v => !(fn.ownArgs args).contains v)) (inoutArgs fn.params args)
+      (wrapParams fn.wps base 0 (fn.inB args base)))
       (.assign x (.var (base + fn.params.length)))).nm → base ≤ v ∨ v = x ∨
-      ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
+      (∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v) ∨
+      ∃ p ∈ fn.thruBk, args.getD p 0 = v := by
     intro h
     simp only [Stmt.nm, List.mem_append, List.mem_cons, Rhs.vars, List.not_mem_nil, or_false] at h
     rcases h with h | h | h
     · rcases nm_wrap _ _ _ _ _ h with h | h
       · exact .inl (by omega)
-      · rw [nm_rename] at h
-        obtain ⟨u, _, rfl⟩ := List.mem_map.mp h
-        rcases callRen_cases fn.params args base u with h | ⟨b, t, h1, h2⟩
-        · exact .inl h
-        · exact .inr (.inr ⟨u, b, t, h1, h2⟩)
+      · rcases nm_backS _ _ _ h with h | ⟨q, hq, h⟩
+        · rw [nm_rename] at h
+          obtain ⟨u, _, rfl⟩ := List.mem_map.mp h
+          rcases callRen_cases fn.params args base u with h | ⟨b, t, h1, h2⟩
+          · exact .inl h
+          · exact .inr (.inr (.inl ⟨u, b, t, h1, h2⟩))
+        · obtain ⟨p, hp, rfl⟩ := Fn.mem_bks.mp hq
+          rcases h with rfl | rfl
+          · exact .inr (.inr (.inr ⟨p, hp, rfl⟩))
+          · exact .inl (Nat.le_add_right _ _)
     · exact .inr (.inl h)
     · exact .inl (h ▸ Nat.le_add_right _ _)
   unfold callIn resFrame at h
@@ -266,7 +285,9 @@ def CapShr (P : Prog) (st : Var → Option Slot) (nv : Nat) : Stmt → Prop
   | .block s => CapShr P st nv s
   | .give _ _ _ s => CapShr P st nv s
   | .callc _ c j _σ zs _ => ∀ o fs te ms env cs f fn, st c = some ⟨o, some (.pkg fs te ms env cs)⟩ →
-      fs[j]? = some f → P[f]? = some fn → ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
+      fs[j]? = some f → P[f]? = some fn →
+      -- (AGORA-1528: nor does its code write a capture back)
+      fn.thruBk = [] ∧ ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
       p.1.1 ≠ .inp → p.2 ∈ nv :: zs ∨ ∀ o' w, st p.2 = some ⟨o', some w⟩ → ¬ Shr w
   | _ => True
 
@@ -335,9 +356,14 @@ theorem Step.keepSlot {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     · cases he
       simp only [callStmt, Stmt.nm, List.mem_cons, List.mem_append, not_or]
       refine ⟨hyx, fun hm => ?_, hys⟩
-      rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+      rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩ | ⟨p, hp, he⟩
       · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
       · exact hyx h
+      rotate_left
+      · obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+        have hil : p < args.length := by
+          rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp ht).1
+        exact hya (he ▸ getD_mem hil 0)
       · have hil : i < args.length := by
           rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp hi).1
         exact hya (he ▸ getD_mem hil 0)
@@ -485,10 +511,11 @@ theorem Step.keepSlot {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
       rw [upd_ne _ _ (ne_add_of_lt hlt _), upd_ne _ _ hyn.1]
     · cases he
       have hci : y ∉ (callIn fn [] m.nv x).nm := fun hm => by
-        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, _⟩
+        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, _⟩ | ⟨p, hp, _⟩
         · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
         · exact hyn.1 h
         · rw [hps] at hi; cases hi
+        · rw [Fn.thruBk_nil (Fn.thruOn_nil (by simp [hps]))] at hp; cases hp
       simp only [recStmt]; nm_close
   | catchIn _ ih =>
     intro hck y o w hy hw hyn hlt
@@ -511,7 +538,7 @@ theorem Step.keepSlot {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     have hinp : ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), p.2 = y → p.1.1 = .inp := by
       intro p hp e
       refine Classical.byContradiction fun hne => ?_
-      rcases hck o0 fs te ms env cs f fn hc hfs hf p hp hne with h | h
+      rcases (hck o0 fs te ms env cs f fn hc hfs hf).2 p hp hne with h | h
       · rw [e] at h
         rcases List.mem_cons.mp h with h | h
         · exact hyv h
@@ -526,9 +553,11 @@ theorem Step.keepSlot {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
       rw [upd_ne _ _ hyv]
     · cases he
       have hci : y ∉ (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x).nm := fun hm => by
-        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩ | ⟨p, hp, _⟩
         · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_succ_of_lt hlt) h)
         · exact hyx h
+        rotate_left
+        · rw [(hck o0 fs te ms env cs f fn hc hfs hf).1] at hp; cases hp
         · have hz := mem_zip_of_getElem? (BindParams.len hb) hi
           rw [he] at hz
           have := hinp _ hz rfl
@@ -646,12 +675,13 @@ theorem capShr_callc {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MI
     (hσ : P[σ]? = some sig) (hhd : sig.params.head? = some (.inp, Ec.ty))
     (hcT : CallT P Γ F σ (c :: zs) E Γ1) (x : Var) (k : Stmt) :
     CapShr P m.st m.nv (.callc x c j σ zs k) := by
-  intro o fs te ms' env cs f fn hslot hfs hf p hp hne
+  intro o fs te ms' env cs f fn hslot hfs hf
   have hlc := callT_recv_live hcT hc
   obtain ⟨o0, fs0, te0, env0, cs0, hslot0⟩ := pkg_slot hi hc hlc htc
   rw [hslot] at hslot0; cases hslot0
-  obtain ⟨f', fn', hfs', hf', hps, _⟩ := pkg_code hcd hslot hj hσ hhd
+  obtain ⟨f', fn', hfs', hf', hps, _, _, _, _, _, _, hton⟩ := pkg_code hcd hslot hj hσ hhd
   rw [hfs] at hfs'; cases hfs'; rw [hf] at hf'; cases hf'
+  refine ⟨Fn.thruBk_nil hton, fun p hp hne => ?_⟩
   obtain ⟨sig', hσ', hlen, _⟩ := hcT
   rw [hσ] at hσ'; cases hσ'
   have hzl : ((PMode.inp, te) :: sig.params.tail).length = (m.nv :: zs).length := by

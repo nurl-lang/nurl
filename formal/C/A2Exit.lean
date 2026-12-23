@@ -1430,6 +1430,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
             · rename_i TΔ' hstep
               simp only [Option.some.injEq] at h; subst h
               obtain ⟨Γ0, hpre, _, hct, hs1⟩ := hC true T F f args E T1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
+              replace hct := hct rfl
               have hself : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
               have hs2 : Supported2 (T1.set x (some E)).get D := by
                 rw [hself]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E

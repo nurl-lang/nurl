@@ -865,15 +865,71 @@ theorem callB2At_sound {P : Prog} {D : List Var} {T0 : CtxT Entry} {F : List Var
     exact ⟨by rw [callPostT_get]; exact callOKB_sound hfn hs hc, by rw [callPostT_get]; exact callPost2_supported hs hD⟩
   · cases h
 
-/-- A2's `CallT` decided on the tree: `callB2`'s verdict and result, the
-    context after the call as a tree. Only a call that changes something
+/-- AGORA-1528: the tree after a direct call, with each argument the call
+    writes back live again (`backC`). -/
+def backT (Γ : Ctx) (args : List Var) : List Var → CtxT Entry → CtxT Entry
+  | [], T => T
+  | a :: l, T => backT Γ args l (T.set a (some (backE Γ args a)))
+
+theorem backT_get (Γ : Ctx) (args : List Var) : ∀ (l : List Var) (T : CtxT Entry),
+    (backT Γ args l T).get = backC Γ args l T.get
+  | [], _ => rfl
+  | a :: l, T => by
+    rw [backT, backT_get Γ args l, set_get_eq_upd]; rfl
+
+/-- `BackOK`, decided. -/
+def backOKB (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Bool :=
+  (fn.bkArgs args).all fun a => decide ((argE Γ a).mode = .bor) && decide (a ∉ F)
+
+theorem backOKB_sound {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : backOKB Γ F fn args = true) :
+    BackOK Γ F fn args := fun a ha => by
+  have := List.all_eq_true.mp h a ha
+  simpa only [Bool.and_eq_true, decide_eq_true_eq] using this
+
+theorem bkArgs_sub {fn : Fn} {args : List Var} (hlen : args.length = fn.params.length) :
+    ∀ a ∈ fn.bkArgs args, a ∈ args := fun a ha => by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+  obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+  have hlt : p < args.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp ht).1
+  simp [List.getD, List.getElem?_eq_getElem hlt]
+
+/-- A direct call of a function with `thru` parameters, on the tree `T0`:
+    `callB2At`, and what it writes back. -/
+def callBackAt (P : Prog) (D : List Var) (T0 : CtxT Entry) (F : List Var) (f : Nat) (fn : Fn) (args : List Var) :
+    Option (Entry × CtxT Entry) :=
+  match callB2At P D T0 F f fn args with
+  | some (E, T1) => if backOKB T0.get F fn args then some (E, backT T0.get args (fn.bkArgs args) T1) else none
+  | none => none
+
+theorem callBackAt_sound {P : Prog} {D : List Var} {T0 : CtxT Entry} {F : List Var} {f : Nat} {fn : Fn} {args : List Var}
+    {E : Entry} {T1 : CtxT Entry} (hfn : P[f]? = some fn) (hs : Supported2 T0.get D) (hD : ∀ a ∈ args, a ∈ D)
+    (h : callBackAt P D T0 F f fn args = some (E, T1)) : CallBT P T0.get F f args E T1.get ∧ Supported2 T1.get D := by
+  unfold callBackAt at h
+  split at h
+  · rename_i E' T' hc
+    split at h
+    · rename_i hb
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨h1, h2⟩ := callB2At_sound hfn hs hD hc
+      have hlen : args.length = fn.params.length := by
+        obtain ⟨fn', hf', hlen, _⟩ := id h1; rw [hfn] at hf'; cases hf'; exact hlen
+      refine ⟨⟨fn, _, hfn, h1, backOKB_sound hb, backT_get _ _ _ _⟩, ?_⟩
+      rw [backT_get]
+      exact backC_ind (Q := fun Γ2 => Supported2 Γ2 D) h2 fun a ha _ h3 =>
+        supported2_setE h3 (hD a (bkArgs_sub hlen a ha)) _
+    · cases h
+  · cases h
+
+/-- A2's calls decided on the tree: `callB2`'s verdict and result, the
+    context after the call as a tree. Only a direct call that changes something
     through a borrow is decided from another tree than the caller's: any
     other reads the caller's own, which the kernel has evaluated. -/
 def callB2T (P : Prog) (D : List Var) : CallDec := fun pre T F f args =>
   match P[f]? with
   | some fn =>
     if fn.thru.isEmpty || !pre then callB2At P D T F f fn args
-    else callB2At P D (preThruT T fn args) F f fn args
+    else callBackAt P D (preThruT T fn args) F f fn args
   | none => none
 
 theorem callB2T_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2T P D) := by
@@ -882,12 +938,17 @@ theorem callB2T_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2T P D) := b
   split at h
   · rename_i fn hfn
     split at h
-    · obtain ⟨h1, h2⟩ := callB2At_sound hfn hs hD h
-      exact ⟨_, Or.inl rfl, fun _ => rfl, h1, h2⟩
+    · rename_i hc
+      obtain ⟨h1, h2⟩ := callB2At_sound hfn hs hD h
+      refine ⟨_, Or.inl rfl, fun _ => ⟨rfl, h1⟩, fun hp => h1.back fun fn' hf' => ?_, h2⟩
+      rw [hfn] at hf'; cases hf'
+      subst hp
+      have : fn.thru = [] := by simpa using hc
+      simp [Fn.thruOn, this]
     · rename_i hc
       have hpre := preThruT_pre T fn args
-      obtain ⟨h1, h2⟩ := callB2At_sound hfn (hpre.supported hs) hD h
-      exact ⟨_, hpre, fun h0 => by subst h0; simp at hc, h1, h2⟩
+      obtain ⟨h1, h2⟩ := callBackAt_sound hfn (hpre.supported hs) hD h
+      exact ⟨_, hpre, fun h0 => by subst h0; simp at hc, fun _ => h1, h2⟩
   · cases h
 
 /-- A2's checker so far: core, data, lock, channel and closure right-hand sides,

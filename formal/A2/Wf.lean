@@ -155,6 +155,10 @@ theorem CallT.dtor_false {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {arg
   obtain ⟨fn, _, _, _, _, _, rfl, _⟩ := h
   simp
 
+theorem CallBT.dtor_false {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    (h : CallBT P Γ F f args E Γ1) : E.dtor = false ∧ E.dbind = false := by
+  obtain ⟨_, _, _, hc, _⟩ := h; exact hc.dtor_false
+
 theorem derive_roots {Γ : Ctx} (h : CtxWF Γ) {y : Var} {Ey : Entry} (hy : Γ y = some Ey)
     (hl : Ey.live = true) (hn : Ey.ty ≠ .int ∨ Ey.mode = .rootb) (k : Kind) :
     ∀ r ∈ roots (derive y Ey k), ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
@@ -384,9 +388,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
         exact ⟨E', by simp only [A2.setE, upd_ne _ _ hry]; exact h', hro'⟩
   | @copyUp y Ey ms q q' hy hl hm hty _ =>
     exact ⟨h, fun _ => rfl, same, fun _ _ r hr => h y _ hy hl (Or.inl (by rw [hty]; simp)) r hr⟩
-  | @borrow y Ey t _ hy hl ht =>
+  | @borrow y Ey _ hy hl ht =>
     refine ⟨h, fun _ => rfl, same, fun _ _ => ?_⟩
-    have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := Or.inl (by rw [ht]; simp)
+    have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := Or.inl fun h' => by rw [h'] at ht; cases ht
     rw [bor_vdeps _ rfl]
     exact app _ _ (hderive y Ey .self hy hl hn') (hheld y Ey hy hl hn')
   | @«at» y i Ey t _ hy hl ht _ =>
@@ -1064,6 +1068,51 @@ theorem CallT.domMode {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args :
   obtain ⟨i, hi, rfl⟩ := mem_args ha
   obtain ⟨Ea, hEa, _⟩ := hargs i (hlen ▸ hi)
   exact ⟨Ea, hEa⟩
+
+theorem CallBT.domMode {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var}
+    {E : Entry} (h : CallBT P Γ F f args E Γ1) : DomMode Γ Γ1 := by
+  obtain ⟨fn, Γ2, hf, hc, hb, rfl⟩ := h
+  refine backC_ind (Q := DomMode Γ) hc.domMode fun a ha _ h2 => h2.setE ?_
+  obtain ⟨_, _, Ea, _, _, _, _, _, _, hEa, _, hm, _⟩ := hc.bk hf hb ha
+  exact ⟨Ea, hEa, hm.symm⟩
+
+/-- A direct call's context is well-formed: an argument written back reaches
+    its root, and by name what the arguments do. -/
+theorem CallBT.wf {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var}
+    {E : Entry} (h : CallBT P Γ F f args E Γ1) (hw : CtxWF Γ) :
+    CtxWF Γ1 ∧ DomMode Γ Γ1 ∧ ∀ r ∈ roots E.vdeps, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true := by
+  have hdm := h.domMode
+  obtain ⟨fn, Γ2, hf, hc, hb, rfl⟩ := h
+  obtain ⟨hw1, hd1, hE⟩ := hc.wf hP hw
+  refine ⟨(backC_ind (Q := fun Γ2 => CtxWF Γ2 ∧ DomMode Γ Γ2) ⟨hw1, hd1⟩ fun a ha Γ2 ⟨h1, h2⟩ => ?_).1, hdm,
+    fun r hr => ?_⟩
+  · obtain ⟨_, _, Ea, Er, _, _, _, _, _, hEa, _, hm, _, _, _, _, hEr, hrt, hne⟩ := hc.bk hf hb ha
+    obtain ⟨Ex, hEx, hmx⟩ := h2.get hEa
+    refine ⟨h1.setE ⟨Ex, hEx, fun hr => by rw [hmx, hm] at hr; cases hr⟩ (fun _ _ r hr => Or.inr ?_)
+      (fun hd => by cases hd) (fun hd => by cases hd) (fun hd => by cases hd), h2.setE ⟨Ea, hEa, hm.symm⟩⟩
+    have key : ∀ r, r ≠ a → (∃ E0, Γ r = some E0 ∧ E0.mode.isRoot = true) →
+        r ≠ a ∧ ∃ Er, Γ2 r = some Er ∧ Er.mode.isRoot = true := fun r hra ⟨E0, h0, hrt0⟩ => by
+      obtain ⟨E2, hE2, hm2⟩ := h2.get h0; exact ⟨hra, E2, hE2, by rw [hm2]; exact hrt0⟩
+    have hnm : ∀ d ∈ argNames Γ args, d.root ≠ a ∧ ∃ Er, Γ2 d.root = some Er ∧ Er.mode.isRoot = true := by
+      intro d hd
+      obtain ⟨b, hba, hni, hdv, _⟩ := argNames_mem hd
+      obtain ⟨fn', hf', hlen, hargs, _⟩ := hc
+      obtain ⟨i, hi, rfl⟩ := mem_args hba
+      obtain ⟨Eb, hEb, hlb, _⟩ := hargs i (hlen ▸ hi)
+      simp only [argE, hEb, Option.getD_some] at hni hdv
+      have hrd := List.mem_map_of_mem (f := Dep.root) hdv
+      obtain ⟨E0, h0, hrt0⟩ := hw _ Eb hEb hlb (Or.inl hni) _ hrd
+      exact key _ (fun he => by rw [he, hEa] at h0; cases h0; rw [hm] at hrt0; cases hrt0) ⟨E0, h0, hrt0⟩
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
+    simp only [backE, Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.cons_append, List.mem_cons,
+      List.mem_append, or_self] at hd
+    rcases hd with rfl | hd
+    · exact key _ hne ⟨Er, hEr, hrt⟩
+    · exact hnm d hd
+  · obtain ⟨E1, h1, hr1⟩ := hE r hr
+    obtain ⟨E0, h0, hm0⟩ := hd1.2 r E1 h1
+    obtain ⟨E2, h2, hm2⟩ := hdm.get h0
+    exact ⟨E2, h2, by rw [hm2, ← hm0]; exact hr1⟩
 
 theorem PushArg.domMode {Γ Γ1 : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t : Ty} {D : List Dep}
     (hy : Γ y = some Ey) (hp : PushArg Γ F y Ey t D Γ1) : DomMode Γ Γ1 := by

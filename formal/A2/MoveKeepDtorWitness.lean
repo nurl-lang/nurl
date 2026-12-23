@@ -84,7 +84,7 @@ theorem dfn_ok : FnOK P dfn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn], by simp [intE], by simp [intE],
       by simp [dfn]⟩
-  · intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
 
 theorem prog_ok : ProgOK P := by
   intro fn hfn

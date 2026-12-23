@@ -274,7 +274,7 @@ theorem dfnA_ok : FnOK P dfnA := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfnA], rfl, rfl, by simp [R0, resMode, dfnA],
       by simp [intE], by simp [intE], by simp [dfnA]⟩
-  · intro i hi b hb; simp [dfnA] at hi; subst hi; simp [dfnA] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfnA] at hi; subst hi; simp [dfnA] at hb
 
 theorem sig_ufnA_flags : ∀ v E, sigCtx ufnA v = some E → E.dtor = false ∧ E.dbind = false := by
   intro v E h
@@ -296,7 +296,7 @@ theorem ufnA_ok : FnOK P ufnA := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, ufnA], rfl, rfl, by simp [R0, resMode, ufnA],
       by simp [intE], by simp [intE], by simp [ufnA]⟩
-  · intro i hi b hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb
     simp [ufnA] at hi; subst hi
     refine ⟨paramE ufnA.params (.inout .replace, DA), ?_, rfl, ?_, ?_⟩
     · simp [setE, upd, kill, killE, ↓sigCtx_noRegion (fn := ufnA) (by decide) rfl, ufnA, paramE, Entry.vdeps, hits, Mode.ownSlot, DA, TA, Ty.hasFn]

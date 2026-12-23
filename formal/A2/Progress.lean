@@ -209,11 +209,12 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
   | copyUp hy hl hm =>
     obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl) (by rw [hm]; decide)
     exact ⟨_, EvalR.copy hv⟩
-  | borrow hy hl ht =>
-    obtain ⟨c, d, es, ⟨_, _, hvec⟩, _⟩ := hi.vec_node hy hl ht
-    rcases hvec with h | ⟨h, _⟩
-    · exact ⟨_, EvalR.borrowOwn h⟩
-    · exact ⟨_, EvalR.borrowBor h⟩
+  | @borrow y E _ hy hl ht =>
+    by_cases hos : E.mode.ownSlot = true
+    · obtain ⟨T, hT, _⟩ := hi.own_val hy hl hos
+      exact ⟨_, EvalR.borrowOwn hT⟩
+    · obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by simpa using hos) (hi.noDyn _ _ hy)
+      exact ⟨_, EvalR.borrowBor hv⟩
   | «at» hy hl ht hi' =>
     obtain ⟨c, d, es, hvec, _⟩ := hi.vec_node hy hl ht
     obtain ⟨n, hn⟩ := eval_exists hi hi'
@@ -772,6 +773,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letdP hres⟩
   | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ _ _ _ _ =>
     intro m hcd hi
+    obtain ⟨_, _, _, hc, _⟩ := hc
     exact Or.inr <| Or.inr <| Or.inr (hcall (k := k) hx hc hi.toMInv)
   | @letcallk _ Γ Γ1 Δ F x f args k E _ _ _ _ hx _ hc _ _ _ _ _ =>
     intro m hcd hi

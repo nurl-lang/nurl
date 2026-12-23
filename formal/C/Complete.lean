@@ -244,6 +244,16 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   · exact Or.inr (hk.imp (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg))
       fun hne => by rw [← hs.thruOn]; exact hne)
 
+/-- AGORA-1528: ... and what a direct call writes back is by the callee's
+    signature. -/
+theorem CallBT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
+    {f : Nat} {args : List Var} {E : Entry} {Γ' : Ctx} :
+    CallBT P Γ F f args E Γ' → CallBT P' Γ F f args E Γ' := by
+  rintro ⟨fn, Γ1, hf, h, hb, rfl⟩
+  obtain ⟨fn', hf', hs, _⟩ := hc.fn_at hf
+  have hbk : fn'.bkArgs args = fn.bkArgs args := by simp only [Fn.bkArgs, Fn.thruBk, hs.thruOn, hs.thruPart]
+  exact ⟨fn', Γ1, hf', CallT.complete hc h, fun a ha => hb a (hbk ▸ ha), by rw [hbk]⟩
+
 /-- AGORA-1174: a kept call reads only its callee's signature. -/
 theorem KeptCall.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
     {x : Var} {f : Nat} {args : List Var} {j : Nat} {u : Ty} {sv : Var} :
@@ -335,6 +345,7 @@ local macro "transfer_premise" : tactic =>
   `(tactic| (try (first
     | assumption
     | (exact CallT.complete hc ‹_›)
+    | (exact CallBT.complete hc ‹_›)
     | (exact KeptCall.complete hc ‹_›)
     | (exact TakeOK.complete hc ‹_›)
     | (exact LetdFn.complete hc ‹_›)

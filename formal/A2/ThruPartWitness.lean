@@ -15,9 +15,10 @@ one (`Fn.thruPart = [0]`). Its body is `add`'s, typed the same way
 (`⟨t, .inner⟩`, jira's `json_obj_get` result): `CallT` asks `ThruCallOK`,
 met (`call_put`). The argument reaches its root `t` otherwise than whole
 (`argKindOf = .inner`), so the parameter must be a part one, and no other
-live binding is hit by a `.drop` of `t`. After the call `arr` is dead
-(`post_arr`): where the call places the body, the push through the region
-ends every dependency inside `t`. A second live view of `t`'s elements beside
+live binding is hit by a `.drop` of `t`. Where the call places the body, the
+push through the region ends every dependency inside `t`, `arr` with them
+(`post_arr`); the call then stores the parameter, the borrow of `t` it still
+is, back to `arr`, which is live again (AGORA-1528: `post_direct`). A second live view of `t`'s elements beside
 `arr` is refused (`refused`). Preservation (`A2.preserve`) covers such a call
 (`CallInv.callCase`, through `RSetup.callT_ren`'s lift of `σ q = [⟨t, .inner⟩]`). -/
 
@@ -35,14 +36,17 @@ theorem put_thruOn : put.thruOn = [0] := rfl
 
 /-- `put`'s body is `add`'s, in the same view (`sigCtxT put = sigCtxT add`). -/
 theorem put_ok {Q : Prog} : FnOK Q put := by
-  obtain ⟨Δ, hb, hfl, hr⟩ := body_typed (Q := Q)
+  obtain ⟨Δ, hb, hfl, hr, h0⟩ := body_typed (Q := Q)
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [put, add], ?_, by simp [put, add],
     by simp [put, add], by simp [put, add], by simp [put, add], by simp [put, add], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [put, add] at hpt; subst hpt; simp [vi, Ty.ok]
   · exact dtorParamsOK_of (by simp [put, add, vi, Ty.holdsDtor]) (by simp [put, add])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [put, add] using hr, rfl, rfl, by simp [R0, resMode, put, add],
       by simp [intE], by simp [intE], by simp [put, add]⟩
-  · intro i hi b hb; simp [put, add] at hi; subst hi; simp [put, add] at hb
+  · refine ⟨?_, fun p hp => by
+      have : p = 0 := List.mem_singleton.mp (show p ∈ [0] from hp)
+      subst this; exact h0.trans A2.ThruAddWitness.sig0.symm⟩
+    intro i hi b hb; simp [put, add] at hi; subst hi; simp [put, add] at hb
 
 theorem put_thruOK : thruOK put := add_thruOK
 
@@ -155,5 +159,36 @@ theorem refused : ¬ ThruArgsOK K' [] put [1] := by
   have := hno 2 Earr rfl rfl (Or.inl (by simp))
   rw [hr, hte] at this
   simp [hits, Earr, Entry.vdeps, Mode.ownSlot, Eff.kills, vi] at this
+
+/-! ### AGORA-1528: `arr` is live again after the direct call
+
+The call stores `put`'s parameter back to `arr` (`callIn`'s `backS`), so its
+own context ends with `arr` the borrow of `t` it was: a second `( put arr )`,
+or a read of `arr`, is typed as the first was. -/
+
+theorem bk_put : put.bkArgs [1] = [1] := rfl
+
+theorem back_put : BackOK K [] put [1] := by
+  intro a ha; rw [bk_put] at ha; simp at ha; subst ha; exact ⟨rfl, by simp⟩
+
+/-- The context after the direct call. -/
+def K2 : Ctx := backC K [1] [1] (callPost K put [1])
+
+theorem call_direct : CallBT P K [] 0 [1] (callRes K put [1]) K2 := ⟨put, _, rfl, call_put, back_put, rfl⟩
+
+/-- **`arr` is live, the borrow it was, and `t` its owner still**: the
+    direct call's context is the one it began in. -/
+theorem post_direct : K2 1 = some Earr ∧ K2 0 = some Et := by
+  refine ⟨?_, ?_⟩
+  · rw [K2, backC_of_mem (by simp)]
+    have hr : argRootOf K 1 = 0 := root_arr
+    have hk : argKindOf K 1 = .inner := kind_arr
+    simp [backE, hr, hk, argNames, argE_arr, Earr, Entry.vdeps, Mode.ownSlot, nameDeps, Kind.isName, Kind.coarse]
+  · rw [K2, backC_of_not (by simp)]; exact post_arr.2
+
+/-- An owner handed over as it is, not lent, is refused: the write-back
+    stores a borrow. -/
+theorem owner_refused : ¬ BackOK K [] put [0] := by
+  intro h; have := (h 0 (show (0 : Nat) ∈ [0] from List.mem_singleton_self _)).1; simp [argE_t, Et] at this
 
 end A2.ThruPartWitness

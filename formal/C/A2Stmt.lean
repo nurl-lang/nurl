@@ -103,7 +103,7 @@ theorem inferRhs2_supported {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {
     simp only [inferRhs2] at h; split at h
     · split at h
       · cases h; exact hs
-      · cases h
+      · split at h <;> cases h; exact hs
     · cases h
   | «at» y i =>
     simp only [inferRhs2] at h; split at h
@@ -866,7 +866,9 @@ abbrev RhsDec := Ctx → List Var → Rhs → Option (Entry × Ctx)
     hands the tree back as it is, where a decider over function contexts
     made the statement checker read the answer back into a tree over the
     whole domain, every variable of the function, at every call. The flag says
-    whether the call may be typed from a weaker context (`CallPre`). -/
+    whether the call is a direct one (`letcall`), which writes its arguments
+    at part parameters back and may be typed from a weaker context
+    (`CallPre`), or one through a closure. -/
 abbrev CallDec := Bool → CtxT Entry → List Var → Nat → List Var → Option (Entry × CtxT Entry)
 
 /-- The decider's contract: sound and keeping the domain. -/
@@ -883,19 +885,22 @@ def CallPre (Γ Γ0 : Ctx) (args : List Var) : Prop :=
 
 def CallDec.OK (P : Prog) (D : List Var) (C : CallDec) : Prop :=
   ∀ pre T F f args E T1, Supported2 T.get D → (∀ a ∈ args, a ∈ D) → C pre T F f args = some (E, T1) →
-    ∃ Γ0, CallPre T.get Γ0 args ∧ (pre = false → Γ0 = T.get) ∧ CallT P Γ0 F f args E T1.get ∧ Supported2 T1.get D
+    ∃ Γ0, CallPre T.get Γ0 args ∧ (pre = false → Γ0 = T.get ∧ CallT P Γ0 F f args E T1.get) ∧
+      -- (AGORA-1528: a direct call, with the arguments it writes back)
+      (pre = true → CallBT P Γ0 F f args E T1.get) ∧ Supported2 T1.get D
 
 /-- A call typed from the caller's own context. -/
 theorem CallDec.OK.plain {P : Prog} {D : List Var} {C : CallDec} (hC : C.OK P D) {T : CtxT Entry} {F : List Var}
     {f : Nat} {args : List Var} {E : Entry} {T1 : CtxT Entry} (hs : Supported2 T.get D) (ha : ∀ a ∈ args, a ∈ D)
     (h : C false T F f args = some (E, T1)) : CallT P T.get F f args E T1.get ∧ Supported2 T1.get D := by
-  obtain ⟨Γ0, _, h0, h1, h2⟩ := hC _ T F f args E T1 hs ha h
-  cases h0 rfl; exact ⟨h1, h2⟩
+  obtain ⟨Γ0, _, h1, _, h2⟩ := hC _ T F f args E T1 hs ha h
+  obtain ⟨h0, h1⟩ := h1 rfl
+  cases h0; exact ⟨h1, h2⟩
 
 /-- `StmtT.letcall`, from the context the call was typed from. -/
 theorem stmtT_letcallPre {P : Prog} {ξ : Exits} {Γ Γ0 Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat}
     {args : List Var} {s : Stmt} {E : Entry} (hp : CallPre Γ Γ0 args) (h1 : s.src = true) (h2 : Γ x = none)
-    (h3 : x ∉ F) (h4 : CallT P Γ0 F f args E Γ1) (h5 : StmtT P (ξ.under x) (setE Γ1 x E) F s Δ) (h6 : EndOK Δ x)
+    (h3 : x ∉ F) (h4 : CallBT P Γ0 F f args E Γ1) (h5 : StmtT P (ξ.under x) (setE Γ1 x E) F s Δ) (h6 : EndOK Δ x)
     (hdk : ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true → x ∈ s.movedFirst ∧ x ∉ s.assigns)
     (hnr : NoRepl Γ args) : StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ) := by
   rcases hp with rfl | ⟨hw, hm⟩
@@ -2940,6 +2945,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
         split at h
         · rename_i T0 h0
           obtain ⟨Γ0, hpre, _, hct, hs1⟩ := hC true T F f args E T1 hs (fun a ha => hD a (by simp [Stmt.vars, ha])) hcall
+          replace hct := hct rfl
           have hself : (T1.set x (some E)).get = setE T1.get x E := set_get_eq_upd
           have hs2 : Supported2 (T1.set x (some E)).get D := by
             rw [hself]; exact supported2_setE hs1 (hD x (by simp [Stmt.vars])) E

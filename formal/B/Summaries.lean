@@ -1387,7 +1387,7 @@ theorem vec_with_cap_refines : Refines vecWithCapForm WithCapPre vecWithCapOp Wi
       · refine ⟨?_, ?_, hp.hbk, ?_, ?_, .refl _, ?_, ?_, show m.nid ≠ m.nid + 1 by omega, ?_⟩
         · simp [withCapMem, A2.Mem.set, A2.upd, Ne.symm hp.hxb, hp.hb]
         · simp [withCapMem, A2.Mem.set, A2.upd, Ne.symm hp.hxk, hp.hk]
-        · exact .borrowOwn (t := a.T) (d := m.nid + 1) (es := []) (by simp [withCapMem, A2.Mem.set, A2.upd])
+        · exact .borrowOwn (v := .node a.T m.nid (m.nid + 1) []) (by simp [withCapMem, A2.Mem.set, A2.upd])
         · simp [withCapMem, A2.Mem.set, A2.upd]
         · simp [withCapMem, A2.Mem.set, A2.upd]
         · simp [withCapMem, A2.Mem.set, A2.upd]

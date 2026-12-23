@@ -1274,6 +1274,20 @@ def Ty.owning : Ty → Bool
   | .rv => true
   | _ => false
 
+/-- AGORA-1528: a type whose value a whole borrow (`Rhs.borrow`) may lend: a
+    `Vec`, or any owning type that holds no view and no closure. -/
+def Ty.lendWhole : Ty → Bool
+  | .vec _ => true
+  | t => t.owning && !t.holdsView && !t.hasFn
+
+theorem Ty.owning_of_lendWhole {t : Ty} (h : t.lendWhole = true) : t.owning = true := by
+  cases t <;> simp_all [Ty.lendWhole, Ty.owning]
+
+/-- ... and one that is no `Vec` holds no view. -/
+theorem Ty.lendWhole_cases {t : Ty} (h : t.lendWhole = true) :
+    (∃ u, t = .vec u) ∨ (t.owning = true ∧ t.holdsView = false ∧ t.hasFn = false) := by
+  cases t <;> simp_all [Ty.lendWhole]
+
 /-- An owning type is no slice. -/
 theorem Ty.sliceFlat_of_owning {t : Ty} (h : t.owning = true) : t.sliceFlat = true := by
   cases t <;> simp_all [Ty.owning, Ty.sliceFlat]
@@ -2167,6 +2181,15 @@ theorem Fn.mem_thruOn {fn : Fn} {p : Nat} (h : p ∈ fn.thruOn) : ∃ t, fn.para
     obtain ⟨pm, t⟩ := pt
     cases pm <;> simp
 
+/-- AGORA-1528: the part parameters among them (`Fn.thruPart`), whose
+    arguments a call writes back (`backS`). -/
+def Fn.thruBk (fn : Fn) : List Nat := fn.thruOn.filter fn.thruPart.contains
+
+theorem Fn.thruBk_nil {fn : Fn} (h : fn.thruOn = []) : fn.thruBk = [] := by simp [Fn.thruBk, h]
+
+theorem Fn.mem_thruBk {fn : Fn} {p : Nat} : p ∈ fn.thruBk ↔ p ∈ fn.thruOn ∧ p ∈ fn.thruPart := by
+  simp [Fn.thruBk, List.contains_eq_mem]
+
 /-- A function none of whose parameters is lent sets none up. -/
 theorem Fn.thruOn_nil {fn : Fn} (hn : ∀ pt ∈ fn.params, pt.1 ≠ .inp) : fn.thruOn = [] := by
   unfold Fn.thruOn
@@ -2226,5 +2249,15 @@ theorem Fn.wps_inout {fn : Fn} {i : Nat} {b : Eff} {t : Ty} :
   | some p =>
     obtain ⟨pm, u⟩ := p
     cases pm <;> simp <;> split <;> simp
+
+/-- AGORA-1528: after `s`, each slot `p` of the pairs `(a, p)` written back
+    to its argument `a`. At a part parameter (`Fn.thruPart`) the slot holds
+    the handle the argument does, a borrow, all through the body, so the
+    store writes the value that is there. What it says is for the typing:
+    the callee's change ended every dependency on the root the argument is a
+    part of, the argument with them, and its own view of the part lives. -/
+def backS : List (Var × Var) → Stmt → Stmt
+  | [], s => s
+  | (a, p) :: l, s => backS l (.seq s (.assign a (.var p)))
 
 end A2

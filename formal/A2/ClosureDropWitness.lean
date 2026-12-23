@@ -176,7 +176,7 @@ theorem dfn_ok : FnOK Pc dfn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn], by simp [intE], by simp [intE],
       by simp [dfn]⟩
-  · intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
 
 /-! ### The drop method's code: the environment goes to a `letd` -/
 
@@ -227,7 +227,7 @@ theorem code_ok : FnOK Pc code := by
     · simp [code] at hi; subst hi; simp [code] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [code] using hr, rfl, rfl, by simp [R0, resMode, code],
       by simp [intE], by simp [intE], by simp [code]⟩
-  · intro i hi b hb; simp [code] at hi; subst hi; simp [code] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [code] at hi; subst hi; simp [code] at hb
 
 /-! ### The glue: the call of the drop method, the receiver owned -/
 
@@ -311,7 +311,7 @@ theorem glue_ok : FnOK Pc glue := by
     · simp [glue] at hi; subst hi; simp [glue] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glue] using hr, rfl, rfl, by simp [R0, resMode, glue],
       by simp [intE], by simp [intE], by simp [glue]⟩
-  · intro i hi b hb; simp [glue] at hi; subst hi; simp [glue] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glue] at hi; subst hi; simp [glue] at hb
 
 theorem prog_ok : ProgOK Pc := by
   intro fn hfn
@@ -560,7 +560,7 @@ theorem dfn_ok2 : FnOK Pd dfn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn], by simp [intE], by simp [intE],
       by simp [dfn]⟩
-  · intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
 
 /-! ### The drop method's code: the environment goes to a `letd` -/
 
@@ -611,7 +611,7 @@ theorem code_ok2 : FnOK Pd code := by
     · simp [code] at hi; subst hi; simp [code] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [code] using hr, rfl, rfl, by simp [R0, resMode, code],
       by simp [intE], by simp [intE], by simp [code]⟩
-  · intro i hi b hb; simp [code] at hi; subst hi; simp [code] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [code] at hi; subst hi; simp [code] at hb
 
 /-! ### The glueD: the call of the drop method, the receiver owned -/
 
@@ -695,7 +695,7 @@ theorem glue_ok2 : FnOK Pd glueD := by
     · simp [glueD] at hi; subst hi; simp [glueD] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glueD] using hr, rfl, rfl, by simp [R0, resMode, glueD],
       by simp [intE], by simp [intE], by simp [glueD]⟩
-  · intro i hi b hb; simp [glueD] at hi; subst hi; simp [glueD] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glueD] at hi; subst hi; simp [glueD] at hb
 
 /-! ### The ordinary method: its code, and its interface (the receiver lent, at `CDT2`) -/
 
@@ -725,7 +725,7 @@ theorem callCode_ok2 : FnOK Pd callCode := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, callCode], rfl, rfl, by simp [R0, resMode, callCode], by simp [intE], by simp [intE],
       by simp [callCode]⟩
-  · intro i hi b hb; simp [callCode] at hi; subst hi; simp [callCode] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [callCode] at hi; subst hi; simp [callCode] at hb
 
 theorem callSig_body2 : StmtT Pd ξ (sigCtx callSig) [] callSig.body
     (setE (kill .replace false 1 (sigCtx callSig)) 1 { intE with mode := R0.mode }) := by
@@ -753,7 +753,7 @@ theorem callSig_ok2 : FnOK Pd callSig := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, callSig], rfl, rfl, by simp [R0, resMode, callSig], by simp [intE], by simp [intE],
       by simp [callSig]⟩
-  · intro i hi b hb; simp [callSig] at hi; subst hi; simp [callSig] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [callSig] at hi; subst hi; simp [callSig] at hb
 
 theorem prog_ok2 : ProgOK Pd := by
   intro fn hfn

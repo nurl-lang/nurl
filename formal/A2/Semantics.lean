@@ -794,8 +794,10 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
   /-- AGORA-1187: folding is a move: the value is the same tree. -/
   | fold {y : Var} {σ : Ty} {v : Val} :
       m.st y = some ⟨true, some v⟩ → EvalR m (.fold y σ) (.ok v true (m.set y ⟨true, none⟩))
-  | borrowOwn {y : Var} {t : Ty} {c d : Nat} {es : List Val} :
-      m.st y = some ⟨true, some (.node t c d es)⟩ → EvalR m (.borrow y) (.ok (.href c) false m)
+  /-- (AGORA-1528: an owner of any value, lent: a `Vec`'s handle, a struct
+      of its fields' handles) -/
+  | borrowOwn {y : Var} {v : Val} :
+      m.st y = some ⟨true, some v⟩ → EvalR m (.borrow y) (.ok (lendOf v) false m)
   | borrowBor {y : Var} {v : Val} :
       m.st y = some ⟨false, some v⟩ → EvalR m (.borrow y) (.ok v false m)
   | at {y : Var} {i : Expr} {t : Ty} {c d n : Nat} {es : List Val} (h : n < es.length) :
@@ -1280,18 +1282,41 @@ def resFrame (fn : Fn) (r : Var) (s : Stmt) : Stmt :=
   | true, some g => .scopeD r g s
   | _, _ => .scope r s
 
+/-- The arguments a call writes back, with their slots. -/
+def Fn.bks (fn : Fn) (args : List Var) (base : Nat) : List (Var × Var) :=
+  fn.thruBk.map fun p => (args.getD p 0, base + p)
+
+/-- What runs inside a call's parameters' scopes: the body, and the
+    write-back of the part parameters. -/
+def Fn.inB (fn : Fn) (args : List Var) (base : Nat) : Stmt :=
+  backS (fn.bks args base) (fn.body.rename (callRen fn.params args base))
+
+/-- Without a part parameter, the body. -/
+theorem Fn.inB_nil {fn : Fn} (h : fn.thruOn = []) (args : List Var) (base : Nat) :
+    fn.inB args base = fn.body.rename (callRen fn.params args base) := by
+  simp [Fn.inB, Fn.bks, Fn.thruBk_nil h, backS]
+
+/-- The variables a call changes under their own names: the arguments of its
+    `inout` parameters, and (AGORA-1528) those it writes back. -/
+def Fn.ownArgs (fn : Fn) (args : List Var) : List Var :=
+  inoutArgs fn.params args ++ fn.thruBk.map fun p => args.getD p 0
+
+theorem Fn.ownArgs_nil {fn : Fn} (h : fn.thruOn = []) (args : List Var) :
+    fn.ownArgs args = inoutArgs fn.params args := by
+  simp [Fn.ownArgs, Fn.thruBk_nil h]
+
 /-- The inside of a call: the result slot `r = base + n` is bound (in its
     frame, `resFrame`: a destructor frame's for a destructor result), the body
-    runs with every caller binding but the `inout` arguments lent out
+    runs with every caller binding but the `inout` arguments and those it
+    writes back (`Fn.ownArgs`) lent out
     (`frozen`: a bound, which typing may narrow — the bindings the closures
     handed to the call may change are not lent), and the result moves to
     the caller's binding `x`. -/
 def callIn (fn : Fn) (args : List Var) (base : Nat) (x : Var) : Stmt :=
   let n := fn.params.length
   let r := base + n
-  let ρ := callRen fn.params args base
-  let z := (List.range base).filter (fun v => !(inoutArgs fn.params args).contains v)
-  resFrame fn r (.seq (.frozen z (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.body.rename ρ))) (.assign x (.var r)))
+  let z := (List.range base).filter (fun v => !(fn.ownArgs args).contains v)
+  resFrame fn r (.seq (.frozen z (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.inB args base))) (.assign x (.var r)))
 
 /-- What a call becomes: `x` is bound for the continuation `k`, after the
     call's inside. -/

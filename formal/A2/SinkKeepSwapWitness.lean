@@ -184,7 +184,8 @@ theorem wrap_ok : FnOK P wrap := by
     by simp [wrap], by simp [wrap], by simp [wrap], by simp [wrap], ?_, D (sigCtx wrap),
     wrap_body h0 h1 h2 sig_noRootb sig_deps, D_end sig_noRootb |>.1,
     by simpa only [isOutRegion_nil (show wrap.thruOn = [] from rfl)] using (D_end sig_noRootb).2.1,
-    by simpa only [isOutRegion_nil (show wrap.thruOn = [] from rfl)] using (D_end sig_noRootb).2.2⟩
+    by simpa only [isOutRegion_nil (show wrap.thruOn = [] from rfl)] using (D_end sig_noRootb).2.2,
+    fun _ hp => by cases hp⟩
   · simp [wrap] at hj; subst hj; exact wrap_keeps
   · intro pt hpt; simp [wrap] at hpt; subst hpt; simp [Ty.ok, Ty.owning, Ty.viewsFlat]
   · refine ⟨fun i hi hs hd => ?_, fun i hi b hb _ => ?_, fun _ hd => ?_⟩

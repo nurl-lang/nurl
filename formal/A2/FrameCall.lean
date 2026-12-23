@@ -114,14 +114,14 @@ theorem Ty.hasFn_of_holdsView : ∀ {t : Ty}, t.holdsView = false → t.hasFn = 
     their binding (`mutNames`): what the frame may change. -/
 def callZ (Γ : Ctx) (fn : Fn) (args : List Var) (base : Nat) : List Var :=
   (List.range base).filter (fun v =>
-    !(inoutArgs fn.params args).contains v && !((mutNames Γ args).map (·.root)).contains v)
+    !(fn.ownArgs args).contains v && !((mutNames Γ args).map (·.root)).contains v)
 
 theorem not_mem_callZ {Γ : Ctx} {fn : Fn} {args : List Var} {base : Nat} {v : Var}
     (hv : v ∉ callZ Γ fn args base) :
-    base ≤ v ∨ v ∈ inoutArgs fn.params args ∨ v ∈ (mutNames Γ args).map (·.root) := by
+    base ≤ v ∨ v ∈ fn.ownArgs args ∨ v ∈ (mutNames Γ args).map (·.root) := by
   by_cases hvl : v < base
   · right
-    rcases Decidable.em (v ∈ inoutArgs fn.params args) with hio | hn
+    rcases Decidable.em (v ∈ fn.ownArgs args) with hio | hn
     · exact Or.inl hio
     rcases Decidable.em (v ∈ (mutNames Γ args).map (·.root)) with hmn | hn'
     · exact Or.inr hmn
@@ -130,7 +130,7 @@ theorem not_mem_callZ {Γ : Ctx} {fn : Fn} {args : List Var} {base : Nat} {v : V
 
 theorem mem_callZ {Γ : Ctx} {fn : Fn} {args : List Var} {base : Nat} {v : Var}
     (hv : v ∈ callZ Γ fn args base) :
-    v < base ∧ v ∉ inoutArgs fn.params args ∧ v ∉ (mutNames Γ args).map (·.root) := by
+    v < base ∧ v ∉ fn.ownArgs args ∧ v ∉ (mutNames Γ args).map (·.root) := by
   obtain ⟨h1, h2⟩ := List.mem_filter.mp hv
   refine ⟨List.mem_range.mp h1, fun h => ?_, fun h => ?_⟩ <;> simp_all
 

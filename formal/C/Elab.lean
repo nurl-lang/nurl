@@ -8821,6 +8821,11 @@ def markS (ps : List Nat) : Stmt → Stmt
   | .callcE x c j zs k => .callcE x c j zs (markS ps k)
   | .letd x f r k => .letd x f r (markS ps k)
   | .unpair y x z k => .unpair y x z (markS ps k)
+  | .while c a => .while c (markS ps a)
+  | .withLock a x k => .withLock a x (markS ps k)
+  | .withElem v i x k => .withElem v i x (markS ps k)
+  | .takeB x i y k => .takeB x i y (markS ps k)
+  | .letrec x f k => .letrec x f (markS ps k)
   | s => s
 
 /-- A marked function's body. A stub (`.seq s .panic`, `s` its calls), its
@@ -8846,10 +8851,64 @@ def markFn (ps : List Nat) (fn : Fn) : Option Fn :=
       body := markBody ps fn.body, thru := ps, thruPart := ps }
   else none
 
+/-- Is what `r` binds a borrow, `B` those bound around it? (Any other
+    binding is an owner, or no value a marked parameter takes.) -/
+def rhsLent (B : List Var) : Rhs → Bool
+  | .var y => B.contains y
+  | .getl _ | .getr _ | .fst _ | .snd _ | .at _ _ | .sat _ _ | .borrow _ => true
+  | _ => false
+
+/-- AGORA-1528: a call's arguments, from the `i`th on, each one at a marked
+    parameter (`ms`) that is no borrow (`B`) lent first, in a binding of its
+    own, `n` the next; the bindings with what each lends; and the next. -/
+def lendArgs (ms : List Nat) (B : List Var) : Nat → List Var → Nat → List Var × List (Var × Var) × Nat
+  | _, [], n => ([], [], n)
+  | i, a :: as, n =>
+    if ms.contains i && !B.contains a then
+      let q := lendArgs ms B (i + 1) as (n + 1)
+      (n :: q.1, (n, a) :: q.2.1, q.2.2)
+    else
+      let q := lendArgs ms B (i + 1) as n
+      (a :: q.1, q.2)
+
+/-- AGORA-1528: a statement with every owner it hands to a marked parameter
+    (`T`) lent for the call: the call writes the parameter's slot back to its
+    argument (`A2.backS`), which is a borrow then. `own` says which functions'
+    results are owned, `B` which variables are borrows. -/
+def lendS (T : List (Nat × List Nat)) (own : Nat → Bool) : List Var → Nat → Stmt → Stmt × Nat
+  | B, n, .letcall x f as k =>
+    let l := lendArgs ((T.lookup f).getD []) B 0 as n
+    let q := lendS T own (if own f then B else x :: B) l.2.2 k
+    (l.2.1.foldr (fun b s => .letv b.1 (.borrow b.2) s) (.letcall x f l.1 q.1), q.2)
+  | B, n, .letv x r k => let q := lendS T own (if rhsLent B r then x :: B else B) n k; (.letv x r q.1, q.2)
+  | B, n, .letd x f r k => let q := lendS T own B n k; (.letd x f r q.1, q.2)
+  | B, n, .seq a b => let p := lendS T own B n a; let q := lendS T own B p.2 b; (.seq p.1 q.1, q.2)
+  | B, n, .ite c a b => let p := lendS T own B n a; let q := lendS T own B p.2 b; (.ite c p.1 q.1, q.2)
+  | B, n, .block a => let q := lendS T own B n a; (.block q.1, q.2)
+  | B, n, .loop a => let q := lendS T own B n a; (.loop q.1, q.2)
+  | B, n, .while c a => let q := lendS T own B n a; (.while c q.1, q.2)
+  | B, n, .callc x c j σ zs k => let q := lendS T own B n k; (.callc x c j σ zs q.1, q.2)
+  | B, n, .callcE x c j zs k => let q := lendS T own B n k; (.callcE x c j zs q.1, q.2)
+  | B, n, .unpair y x z k => let q := lendS T own B n k; (.unpair y x z q.1, q.2)
+  | B, n, .withLock a x k => let q := lendS T own B n k; (.withLock a x q.1, q.2)
+  | B, n, .withElem v i x k => let q := lendS T own B n k; (.withElem v i x q.1, q.2)
+  | B, n, .takeB x i y k => let q := lendS T own B n k; (.takeB x i y q.1, q.2)
+  | B, n, .letrec x f k => let q := lendS T own B n k; (.letrec x f q.1, q.2)
+  | _, n, s => (s, n)
+
+/-- `lendS` on a function's body, its lent parameters borrows. -/
+def lendFn (T : List (Nat × List Nat)) (own : Nat → Bool) (fn : Fn) : Fn :=
+  let B := (idxFrom 0 fn.params).filterMap fun q => match q.2.1 with | .inp => some q.1 | _ => none
+  let q := lendS T own B fn.nvars fn.body
+  { fn with body := q.1, nvars := q.2 }
+
 /-- The program's functions with the marks `T`; with none, as they are. -/
 def markP (T : List (Nat × List Nat)) (fs : List Fn) : Option (List Fn) :=
   if T.isEmpty then some fs
-  else (idxFrom 0 fs).mapM fun e => markFn ((T.lookup e.1).getD []) e.2
+  else do
+    let ms ← (idxFrom 0 fs).mapM fun e => markFn ((T.lookup e.1).getD []) e.2
+    -- (a call of a function the program has not is left as it is)
+    pure (ms.map (lendFn T fun f => match fs[f]? with | some g => g.resOwn | none => true))
 
 /-- (AGORA-1187) `thruRound`, round by round until a round adds nothing
     (`__emit`'s, which grows it in place: the same least set). -/

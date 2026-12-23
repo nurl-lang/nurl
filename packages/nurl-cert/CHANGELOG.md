@@ -2,11 +2,12 @@
 
 ## [Unreleased]
 
-Requires the NURL release after 0.106.0: its `formal/` (A2's `thru` parameters, `C.Elab.elabIRMarked`).
+Requires the NURL release after 0.106.0: its `formal/` (A2's `thru` parameters and the write-back of a call, `C.Elab.elabIRMarked`).
 
 ### Added
 
 - **A function's parameter changed in place may be handed a part of a value** (AGORA-1316). The translator marks such a parameter where some call hands it a borrow (`src/marks.nu`): the term's `thru` and `thruPart`. A program that hands it owners only keeps its term. `examples/jira_manager.nu` is accepted.
+- **A part of a value may be handed to such functions as often as the program does** (AGORA-1528): an owner handed to a marked parameter is lent first, in a binding of its own (`src/marks.nu`, C.Elab's `lendS`). `examples/smtp_send.nu` is accepted.
 - An assumed function's ledger row names the parameters it changes so (`thru := [0]`).
 
 ### Changed

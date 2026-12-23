@@ -101,10 +101,10 @@ theorem covA_callIn {any : Bool} {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.s
     (hio : y ∈ inoutArgs fn.params args → ∃ T, M.st y = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ []))
     (hk : KOA any (M.st y) (m.st y)) : CovA any M y m (callIn fn args base x) := by
   have h : CovA any M y m (.seq (.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
+      (fun v => !(fn.ownArgs args).contains v)) (inoutArgs fn.params args)
+      (wrapParams fn.wps base 0 (fn.inB args base)))
       (.assign x (.var (base + fn.params.length)))) :=
-    .inr ⟨hio, .inr (covA_wrap _ _ _ _ (covA_of_src (by rw [RSetup.src_rename]; exact hb) hk))⟩
+    .inr ⟨hio, .inr (covA_wrap _ _ _ _ (covA_of_src (fn.src_inB _ _ hb) hk))⟩
   unfold callIn resFrame; split <;> exact h
 
 theorem cov_callIn {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.src = true) (args : List Var)
@@ -234,7 +234,7 @@ theorem letcall_inout_owns {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := ht
   generalize hs : Stmt.letcall x f args k = s0 at ht
   induction ht with
-  | letcall _ _ _ h4 => cases hs; exact callT_inout_owns hi h4 hf
+  | letcall _ _ _ h4 => cases hs; obtain ⟨_, _, _, h4, _⟩ := h4; exact callT_inout_owns hi h4 hf
   | letcallk _ _ _ h4 => cases hs; exact callT_inout_owns hi h4 hf
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
@@ -248,7 +248,7 @@ theorem letcall_inout_mem_args {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : 
     generalize hs : Stmt.letcall x f args k = s0 at ht
     induction ht with
     | letcall _ _ _ h4 =>
-      cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
+      cases hs; obtain ⟨_, _, _, h4, _⟩ := h4; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
     | letcallk _ _ _ h4 =>
       cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
     | sub _ _ _ ih => exact ih hs
@@ -457,7 +457,7 @@ theorem Step.covA {P : Prog} (hP : ProgOK P) {any : Bool} {M : Mem} {y : Var}
     (ht : TypedAt P m s) (hck : CatchOK m s) (hy : y ∉ s.nmx) (hlt : y < m.nv)
     (hco : CovA any M y m s) : CovA any M y m' s' ∧ y ∉ s'.nmx :=
   ⟨Step.covAAux hP h rfl hcd (fun hr => Step.koKeep h (TypedAt.capS hcd y ht) hy hr hlt) ht hck hy hlt hco,
-    Step.nmx_keep h rfl hy hlt⟩
+    Step.nmx_keep h rfl (TypedAt.capS hcd y ht) hy hlt⟩
 
 theorem Step.cov {P : Prog} (hP : ProgOK P) {M : Mem} {y : Var}
     {m m' : Mem} {s s' : Stmt} (h : Step P m s (.ok m' s')) (hcd : MemCodes P m)
@@ -581,16 +581,18 @@ theorem callIn_keeps_ownedA {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {any 
     (hio : ∀ v ∈ inoutArgs fn.params args,
       ∃ T, M.st v = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ []))
     {m' : Mem} (hs : Steps P M (callIn fn args base x) (.ok m' .skip)) {y : Var}
-    (hyb : y < base) (hyx : y ≠ x) (hbase : base ≤ M.nv) : KOA any (M.st y) (m'.st y) :=
+    (hyb : y < base) (hyx : y ≠ x) (hyk : y ∉ fn.bkArgs args) (hbase : base ≤ M.nv) : KOA any (M.st y) (m'.st y) :=
   steps_covA_end hP hPc ht hcd hsc hi hz hs
-    (fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx)
+    (fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) fun h => h.elim hyx fun ⟨p, hp, he⟩ =>
+      hyk (List.mem_map.mpr ⟨p, hp, he⟩))
     (Nat.lt_of_lt_of_le hyb hbase) (covA_callIn hb _ _ _ (hio y) (Or.inl rfl))
 
 /-- **A call that returns leaves every caller slot as it found it, or, one it
     found owned, still owned** (`KOA true`: a `Vec` changed in place still owns
     one). An `inout` argument is handed back at its frozen node's end, a slot
     a closure captures by name at the end of the node of the call through it,
-    and every other slot is kept. The call's `inout` arguments own a value at
+    and every other slot is kept, but for an argument the call writes back
+    (AGORA-1528), a borrow, which is given its slot's value. The call's `inout` arguments own a value at
     its start (`letcall_inout_owns`). -/
 theorem callIn_keeps_owned {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {fn : Fn}
     (hb : fn.body.src = true) {args : List Var} {base : Nat} {x : Var} {Γ : Ctx} {F : List Var}
@@ -598,9 +600,9 @@ theorem callIn_keeps_owned {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {fn : 
     (hsc : (callIn fn args base x).codesOK P) (hi : A2.Inv M Γ F (callIn fn args base x))
     (hz : HZ M Γ (callIn fn args base x)) (hio : ∀ v ∈ inoutArgs fn.params args, Owns M v)
     {m' : Mem} (hs : Steps P M (callIn fn args base x) (.ok m' .skip)) {y : Var}
-    (hyb : y < base) (hyx : y ≠ x) (hbase : base ≤ M.nv) : KOA true (M.st y) (m'.st y) :=
+    (hyb : y < base) (hyx : y ≠ x) (hyk : y ∉ fn.bkArgs args) (hbase : base ≤ M.nv) : KOA true (M.st y) (m'.st y) :=
   callIn_keeps_ownedA hP hPc hb ht hcd hsc hi hz
-    (fun v hv => let ⟨T, hT⟩ := hio v hv; ⟨T, hT, .inl rfl⟩) hs hyb hyx hbase
+    (fun v hv => let ⟨T, hT⟩ := hio v hv; ⟨T, hT, .inl rfl⟩) hs hyb hyx hyk hbase
 
 /-- **... so it keeps which of them own a value.** -/
 theorem callIn_owns_iff {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {fn : Fn}
@@ -609,7 +611,7 @@ theorem callIn_owns_iff {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {fn : Fn}
     (hsc : (callIn fn args base x).codesOK P) (hi : A2.Inv M Γ F (callIn fn args base x))
     (hz : HZ M Γ (callIn fn args base x)) (hio : ∀ v ∈ inoutArgs fn.params args, Owns M v)
     {m' : Mem} (hs : Steps P M (callIn fn args base x) (.ok m' .skip)) {y : Var}
-    (hyb : y < base) (hyx : y ≠ x) (hbase : base ≤ M.nv) : Owns M y ↔ Owns m' y :=
-  owns_iff_of_koa (callIn_keeps_owned hP hPc hb ht hcd hsc hi hz hio hs hyb hyx hbase)
+    (hyb : y < base) (hyx : y ≠ x) (hyk : y ∉ fn.bkArgs args) (hbase : base ≤ M.nv) : Owns M y ↔ Owns m' y :=
+  owns_iff_of_koa (callIn_keeps_owned hP hPc hb ht hcd hsc hi hz hio hs hyb hyx hyk hbase)
 
 end D.Tie

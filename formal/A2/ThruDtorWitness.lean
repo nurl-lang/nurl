@@ -105,7 +105,7 @@ theorem dtor_fnok : FnOK P dtor := by
     · simp [dtor] at hi; subst hi; simp [dtor] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [dtor] using hr, rfl, rfl, by simp [R0, resMode, dtor],
       by simp [intE], by simp [intE], by simp [dtor]⟩
-  · intro i hi b hb; simp [dtor] at hi; subst hi; simp [dtor] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dtor] at hi; subst hi; simp [dtor] at hb
 
 theorem prog_ok : ProgOK P := by
   intro fn hfn

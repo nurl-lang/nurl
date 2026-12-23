@@ -172,7 +172,9 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
   | .borrow y => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
       | some _ => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, isFrame E.mode, false⟩, Γ)
-      | none => none
+      -- (AGORA-1528: an owner of another type that holds no view)
+      | none => if E.ty.lendWhole then
+          some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩, Γ) else none
     | none => none
   | .at y i => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
@@ -275,8 +277,13 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       obtain ⟨hy, hl⟩ := liveE2_some hE0
       split at h
       · rename_i t ht; cases h
-        exact .borrow (f := isFrame E0.mode) hy hl (vecElem2_some ht) (fun e => ⟨E0, hy, Or.inl (isFrame_sound e)⟩)
-      · cases h
+        have ht := vecElem2_some ht
+        exact .borrow (f := isFrame E0.mode) hy hl (by rw [ht]; rfl)
+          (fun e => ⟨⟨E0, hy, Or.inl (isFrame_sound e)⟩, _, ht⟩)
+      · split at h
+        · rename_i hw; cases h
+          exact .borrow (f := false) hy hl hw (fun e => by cases e)
+        · cases h
     · cases h
   | «at» y i =>
     simp only [inferRhs2] at h

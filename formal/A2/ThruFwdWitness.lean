@@ -121,7 +121,7 @@ theorem body_fwd : ∃ Δ, StmtT P .none (sigCtxT fwd) [] fwd.body Δ ∧
       (A2.setE (callPost (sigCtxT fwd) add [0]) 2 (callRes (sigCtxT fwd) add [0]))) 1 { intE with mode := R0.mode }) :=
     (hc2.kill _ _ _).setE (by simp [intE, R0])
   have hl := StmtT.letcall (P := P) (ξ := .none) (x := 2) (f := 0) (args := [0]) (F := [])
-    (s := .assign 1 (.expr (.lit 0))) (Γ := sigCtxT fwd) rfl (by rw [sigCtxT_fwd]; exact sig2) (by simp) call_t hs.ofNone
+    (s := .assign 1 (.expr (.lit 0))) (Γ := sigCtxT fwd) rfl (by rw [sigCtxT_fwd]; exact sig2) (by simp) call_t.backWhole hs.ofNone
     (hD.endOK 2) (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [add] at ho)
     (fun d hd => by rw [mutNames_t] at hd; cases hd)
   refine ⟨_, hl, fun v E hv => ?_, by
@@ -136,7 +136,7 @@ theorem fwd_ok : FnOK P fwd := by
   · exact dtorParamsOK_of (by simp [fwd, add, vi, Ty.holdsDtor]) (by simp [fwd, add])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [fwd, add] using hr, rfl, rfl, by simp [R0, resMode, fwd, add],
       by simp [intE], by simp [intE], by simp [fwd, add]⟩
-  · intro i hi b hb; simp [fwd, add] at hi; subst hi; simp [fwd, add] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [fwd, add] at hi; subst hi; simp [fwd, add] at hb
 
 /-- **The program is well typed**: `add`, and `fwd`, which hands its `thru`
     parameter on to `add`. -/
