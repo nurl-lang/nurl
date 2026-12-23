@@ -1442,9 +1442,9 @@ $ `deps/gguf/src/gguf.nu`
             } { = ok F }
         } {}
         : ~ i rest at
-        // (a call that is not one goes on to the next: past its object, or
-        // where one can begin outside the strings of an unfinished one)
-        : ~ i next ? >= je 0 ( nurl_str_find_from ts je `[TOOL_CALLS]` ) ? & >= as 0 < as upto ( __chat_mi_again text + as 6 ) nx
+        // (after one that is not a call, where the next can begin: outside
+        // the strings of its arguments)
+        : ~ i next ? & >= as 0 < as upto ( __chat_mi_again text + as 6 ) nx
         ? ok {
             = rest je
             = next ( nurl_str_find_from ts je `[TOOL_CALLS]` )
