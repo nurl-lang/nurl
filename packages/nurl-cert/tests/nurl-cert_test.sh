@@ -3658,6 +3658,26 @@ SL=tools/fuzz/holes/struct_literal_whose_later_field_panics_drops_the_earlier_on
 if [ $tjok = 1 ]; then ok "tv: a temporary journaled for a call that may panic: released once by value; twice, never, late, or left registered, a mismatch (AGORA-1573)"
 else bad "tv: a temporary journaled for a call that may panic (AGORA-1573)"; head -3 "$TJ/c.out"; for x in as twice kept never late alias; do tjt $x | head -2; done; fi
 rm -rf "$TJ"
+# (AGORA-1608) a call's result nobody binds is the function's from the call
+# on: with its release taken out of the compiled function, or doubled, the
+# function is a mismatch, with nurlc's names of the registers and without
+# (the first validated: such a value was met at its release alone).
+TR=$(mktemp -d); trok=1
+"$NURLC" --slot-names packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/n.ll" 2>/dev/null
+"$NURLC" -g packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/g.ll" 2>/dev/null
+"$NURLC" --emit-core packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/p.core" 2>/dev/null
+trt() { "$C" tv "$TR/$1.ll" --core "$TR/p.core" --sums "$TR/p.core" --journal --nurlc "$NURLC" --fn "__nurl_fn.$2" 2>&1 | head -1; }
+for v in n g; do for fn in of_a_vec of_a_slice of_an_element on_one_path; do
+    sed "/@__nurl_fn.$fn(/,/^}/{/^  call void @__dropifv_/d}" "$TR/$v.ll" > "$TR/never.ll"
+    sed "/@__nurl_fn.$fn(/,/^}/{/^  call void @__dropifv_/p}" "$TR/$v.ll" > "$TR/twice.ll"
+    if cmp -s "$TR/$v.ll" "$TR/never.ll"; then trok=0; echo "        $v $fn: no release to take out"; fi
+    [[ "$(trt $v $fn)" == "validated 1,"* ]] || { trok=0; echo "        $v $fn: $(trt $v $fn)"; }
+    [[ "$(trt never $fn)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        $v $fn, never released: $(trt never $fn)"; }
+    [[ "$(trt twice $fn)" == "mismatch: "*"by-value release of already-released"* ]] || { trok=0; echo "        $v $fn, released twice: $(trt twice $fn)"; }
+done; done
+rm -rf "$TR"
+if [ $trok = 1 ]; then ok "tv: a call's result nobody binds, released once; its release taken out or doubled, a mismatch (AGORA-1608)"
+else bad "tv: a call's result nobody binds (AGORA-1608)"; fi
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no
 # run-time hand-over owner; one that may publish "owned" stays a hand-over
