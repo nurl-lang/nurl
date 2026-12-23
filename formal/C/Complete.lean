@@ -209,7 +209,7 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
     refine ⟨⟨fun r hr => ?_, fun o ho' => ?_, fun jk hjk => ?_⟩,
       fun g hg hgt => ?_, by rw [← hk]; exact h4, by rw [← hs.thruPart, ← hs.thruOn]; exact hsub,
       h6.1.imp (fun ht => by rw [← hcl.2]; exact ht) (fun ⟨g, hg, hgt⟩ => ⟨g, (hcl.1 g).mp hg, ThruFn.complete hc hgt⟩),
-      h6.2⟩
+      by rw [← hpar]; exact h6.2⟩
     · rw [← hpar]; exact h1 r (by rw [hth]; exact hr)
     · rw [← hth]; exact h2 o (by rw [ho]; exact ho')
     · rw [← hth]; exact h5 jk (by rw [hl, hrh]; exact hjk)
@@ -241,7 +241,8 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, ThruCallOK.complete hc hs hsc hton⟩
   rcases hthru (ThruFn.uncomplete hc ht) with hr | hk
   · exact Or.inl hr
-  · exact Or.inr (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg) hk)
+  · exact Or.inr (hk.imp (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg))
+      fun hne => by rw [← hs.thruOn]; exact hne)
 
 /-- AGORA-1174: a kept call reads only its callee's signature. -/
 theorem KeptCall.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
@@ -428,8 +429,8 @@ theorem Implements.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
   · rw [← hs.lends, ← hs'.lends]; exact hl
   · rw [← hs.rholds, ← hs'.rholds]; exact hrh
   · rw [← hs.outHolds, ← hs'.outHolds]; exact hoh
-  · obtain ⟨h1, h2, h3⟩ := hth (ThruFn.uncomplete hc h)
-    exact ⟨ThruFn.complete hc h1, h2, hrecv ▸ h3⟩
+  · obtain ⟨h1, h2, h3, h4⟩ := hth (ThruFn.uncomplete hc h)
+    exact ⟨ThruFn.complete hc h1, h2, hrecv ▸ h3, hs'.thruOn ▸ h4⟩
 
 theorem CodeOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fs : List Nat} {te : Ty}
     {ms : List Nat} {cs : List (Var × PMode × Ty)} : CodeOK P fs te ms cs → CodeOK P' fs te ms cs :=
