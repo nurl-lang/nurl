@@ -2,12 +2,13 @@ $ `stdlib/core/string.nu`
 
 @ txt → String { ^ ( string_from `a text long enough for the heap` ) }
 
+@ same String x → String { ^ x }
+
 @ outer b c → String {
     : ~ String m ( txt )
     ? c {
         : String a ( txt )
-        : String b ( txt )
-        = m { ? c a b }
+        = m ? c ( same a ) a
     } {}
     ^ m
 }
