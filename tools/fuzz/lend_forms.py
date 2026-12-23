@@ -18,14 +18,18 @@ to one of two verdicts:
            hold theirs - or a slot whose value was taken out is empty.
 
 A form that is neither yet is `open` in lend_forms.refused, with its task and
-the faults it is known for: those, and no other, are let pass.
+the faults it is known for: those, and no other, are let pass. A form with
+`aborted` among them ends its run at the fault before it, so nothing is known of
+what it would have done after that, or of its leaks.
 
 One function a combination, all of one kind and source in one program, so the
 whole table is a few hundred small programs.
 
 usage: lend_forms.py [--only REGEX] [--jobs N] [--keep DIR] [--write-refused]
   --only REGEX      only the forms `kind.source.target` it matches
-  --keep DIR        leave the programs and their reports in DIR
+  --keep DIR        leave the programs and their reports in DIR, one
+                    `kind.source.N` for each time a program was made anew: without
+                    a form the compiler refused, or one that ended the run
   --write-refused   rewrite lend_forms.refused from this run of all the forms: the
                     refused ones, and the open ones that still fail as they are
                     listed. Nothing is written while a form fails that is not
@@ -36,6 +40,7 @@ exit status: the number of forms that fail, at most 255
 import argparse
 import collections
 import concurrent.futures
+import itertools
 import os
 import re
 import subprocess
@@ -364,9 +369,9 @@ def check(kind, source, targets, out):
     fault in a word, or why there is none.
     A run that does not reach its end says nothing of the leaks of any form: the
     others are run again without the one it stopped in."""
-    verdict, todo = {}, list(targets)
+    verdict, todo, nth = {}, list(targets), itertools.count(1)
     while todo:
-        got = run_program(kind, source, todo, out)
+        got = run_program(kind, source, todo, out, nth)
         again = [t for t in todo if got.get(t) == AGAIN]
         verdict.update((t, v) for t, v in got.items() if v != AGAIN)
         if len(again) == len(todo):
@@ -376,10 +381,10 @@ def check(kind, source, targets, out):
     return verdict
 
 
-def run_program(kind, source, targets, out):
-    base = os.path.join(out, "%s.%s" % (kind, source))
+def run_program(kind, source, targets, out, nth):
     verdict, todo = {}, list(targets)
     while todo:
+        base = os.path.join(out, "%s.%s.%d" % (kind, source, next(nth)))
         text = of_kind(PRELUDE + WANT, kind)
         owner = {}
         for t in todo:

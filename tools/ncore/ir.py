@@ -221,6 +221,15 @@ class Types:
             return True
         return False
 
+    def empties(self, ty):
+        """Has an option or a result of this type a value that owns nothing,
+        which a place can hold once its value was taken: None, and of a
+        result the side that has one?"""
+        if ty[0] == "opt":
+            return True
+        return ty[0] == "res" and any(
+            t is None or not self.owning(t) or self.copyable(t) or self.empties(t) for t in ty[1:3])
+
     def owning(self, ty, seen=()):
         """Does a value of this type own heap memory when it is an owner?"""
         if self.is_scalar(ty):

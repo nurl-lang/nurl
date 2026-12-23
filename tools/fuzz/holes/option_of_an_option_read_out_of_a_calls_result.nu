@@ -1,3 +1,7 @@
+// option_of_an_option_read_out_of_a_calls_result: `. . ( mk n ) o 0` with a field
+// `? ?String`: the result owns the value, and it is released with it.
+// map: §7.6 | A2 | runs-clean | - | AGORA-1476: a struct whose only owner is an option of an option was released by no one
+
 $ `stdlib/core/string.nu`
 
 : Q { ?? String o i n }

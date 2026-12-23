@@ -1,3 +1,8 @@
+// cursor_over_one_payload_given_another_and_given_away: `: ~ H z x  ? c { = z w } {}` over the
+// payloads of two options, H with a `% Drop`: z hands on the one it holds, and the
+// other option releases its own.
+// map: §7.6 | A2 | runs-clean | - | AGORA-1510: the payload that was given away was released by its option as well
+
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

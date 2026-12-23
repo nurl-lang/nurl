@@ -614,6 +614,8 @@ class FnCheck:
         self.fe_reading = []
         self.cursor_slots = set()  # the `: ~ s` bindings born from a view
         self.own_slots = set()     # the `: ~ s` bindings born owning: a literal, a fresh value
+        self.read_copies = set()  # …given what was read through a join, or a part of a temporary (note_read_copy)
+        self.pay_copies = set()   # …given the payload a `??` arm is lent, whole (note_read_copy)
         self.payload_bound = set()  # the bindings a `??` arm binds to a payload
         self.enum_lent = set()  # …those that are a program enum's payload, lent to the arm
         self.chain_scopes = None    # while the `;` chain runs: its blocks' scopes (their bindings outlive them)
@@ -2082,7 +2084,7 @@ class FnCheck:
             pty = self.ty_of_place((op[1], op[2]))
             if (root is not None and root.own == "O" and self.fn.vars[op[1]].kind == "temp"
                     and pty is not None and pty[0] not in VIEW_TYPES
-                    and (self.T.owning(pty) or pty[0] == "closure")):
+                    and ((self.T.owning(pty) and not self.wrap_stays(pty, op[2], to_temp)) or pty[0] == "closure")):
                 # a field read off a temporary leaves it: whatever takes the
                 # read owns it, and the temporary's rest is released where
                 # its statement ends (MEMORY.md §7.5 table, h323)
@@ -3220,7 +3222,9 @@ class FnCheck:
                         # caller's value with a hole. (One that releases it
                         # takes it: a change to the caller's binding.)
                         copied.add(k)
-                    elif not self.take_payload(st, avs[k], line, direct=bool(op[2])) and not self.T.copyable(ty):
+                    elif (not self.take_payload(st, avs[k], line, direct=bool(op[2]),
+                                                emptied=not self.T.copyable(ty) and self.field_empties(op, avs[k], ty))
+                          and not self.T.copyable(ty)):
                         self.err(line, f"{name} takes a borrowed value that cannot be copied")
                 elif ty is not None and ty[0] == "closure":
                     # a borrowed closure handed to a keeper is copied: what
@@ -3901,11 +3905,69 @@ class FnCheck:
                     return True
         return first is not None
 
-    def take_payload(self, st, av, line, direct=True):
+    def wrap_stays(self, ty, path, joined):
+        """Does an option or a result with no copy stay in the temporary it is
+        read off, at `path`, which then releases it? One with no empty value to
+        leave there (`empties`) does, one in a struct of the temporary's, and
+        one a join's arm hands on (`joined`), which leaves the rest of the
+        temporary to no one."""
+        return (ty[0] in ("opt", "res") and not self.T.copyable(ty)
+                and (joined or len(path) > 1 or not self.T.empties(ty)))
+
+    def field_empties(self, op, av, ty):
+        """Is what a call takes with the operand `op` a field, read out of the
+        struct that owns it by its path or through a name bound to that read,
+        of a type with an empty value (`empties`)? That value is left in the
+        field, and the struct, whole again, drops nothing there. (Not a field
+        that came through a join or a value block, out of what a call lent, out
+        of an element, or out of the payload of an enum of the program's, which
+        its arm is lent: only the copy that was read is emptied.)"""
+        v = op[1]
+        temp = self.fn.vars[v].kind == "temp"
+        if not self.T.empties(ty) or not av.alias:
+            return False
+        # (read by its path, out of whichever struct the name stands for, it
+        # is no copy of the field)
+        if not op[2] and (temp or v in self.read_copies or len(av.alias) != 1):
+            return False
+        return all(path and "*" not in path and (r == v or not temp)
+                   and r not in self.enum_lent and r not in self.pay_copies
+                   and not self.in_enum_payload((r, path))
+                   # (…nor a capture a closure holds by value: the body reads
+                   # a copy)
+                   and not (self.pidx.get(r, self.ncap) < self.ncap and not getattr(self.fn.vars[r], "byref", False))
+                   for r, path in av.alias)
+
+    def in_enum_payload(self, a):
+        """Is the place `a` the payload of an enum of the program's, or in
+        one?"""
+        vid, path = a
+        for i, e in enumerate(path):
+            if str(e).startswith("#"):
+                pty = self.ty_of_place((vid, path[:i]))
+                if pty is not None and pty[0] == "named":
+                    return True
+        return False
+
+    def note_read_copy(self, vid, rv):
+        """The variable `vid` is given `rv`: is that read through a join, or a
+        part of a temporary, or what such a variable holds (read_copies)? The payload an
+        arm is lent, whole, or a second name of one (pay_copies)?"""
+        if rv is None or rv[0] != "use" or rv[1][0] != "v":
+            return
+        _, src, path = rv[1][:3]
+        joined = src in self.join_temps and src not in self.block_temps
+        if src in self.read_copies or (self.fn.vars[src].kind == "temp" and (joined or path)):
+            self.read_copies.add(vid)
+        if not path and (src in self.enum_lent or src in self.pay_copies):
+            self.pay_copies.add(vid)
+
+    def take_payload(self, st, av, line, direct=True, emptied=False):
         """A value read in place out of what owns it - a binding a cursor or
         a join names, a field, an element, a payload - is taken out of its
         owner when it is consumed: the owner (or that part of it) is moved,
-        on some paths only when the value may be one of several."""
+        on some paths only when the value may be one of several. (`emptied`:
+        it is a field that is left empty, field_empties.)"""
         if not av.alias:
             return False
         roots = []
@@ -3927,7 +3989,7 @@ class FnCheck:
                     return False
             if "*" not in path and any(not e.startswith("#") for e in path):
                 pty = self.ty_of_place((vid, path))
-                if pty is not None and self.T.owning(pty) and not self.T.copyable(pty):
+                if not emptied and pty is not None and self.T.owning(pty) and not self.T.copyable(pty):
                     # a value that cannot be copied has no empty state to
                     # leave where it was: the field keeps it, and a read of
                     # it is a lend (MEMORY.md §7.6, "Values that cannot be
@@ -5425,11 +5487,14 @@ class FnCheck:
         if src in self.call_mixed:
             self.call_mixed.add(vid)
 
-    def hands_back(self, op, vid):
+    def hands_back(self, st, op, vid):
         """Is `op` the result of a call that hands the binding `vid` back
         whole on every run, `( id o )`, `( id ( id o ) )`, or a binding of
-        one, `: T n ( id o )`?"""
+        one, `: T n ( id o )`? (Not one that owns its value on some run by
+        now: `= o X` on that run left it o's old value.)"""
         while (op[0] == "v" and not op[2] and op[1] not in self.call_mixed
+               and (self.fn.vars[op[1]].kind == "temp"
+                    or (st.vals.get(op[1]) is not None and st.vals[op[1]].own == "L"))
                and (self.call_lent_only.get(op[1]) or op[1] in self.bind_lent)):
             op = (self.call_lent if self.call_lent_only.get(op[1]) else self.bind_lent)[op[1]][0]
             if op == ("v", vid, ()):
@@ -6326,6 +6391,7 @@ class FnCheck:
                         if sv is not None and (sv.kind != "temp" or (sav is not None and sav.own == "L")):
                             self.enum_lent.add(vid)
             self.carry_call_lent(vid, rv)
+            self.note_read_copy(vid, rv)
             self.carry_bind_lent(vid, rv)
             if (rv is not None and rv[0] == "use" and rv[1][0] == "v" and rv[1][2] and v.kind == "local"
                     and not v.mut):
@@ -6521,6 +6587,7 @@ class FnCheck:
                                               and st.vals[x].own == "O" and not st.vals[x].loans)
                 psrc = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
                 self.carry_call_lent(vid, rv)
+                self.note_read_copy(vid, rv)
                 if (v.kind != "temp" and psrc is not None and self.fn.vars[psrc].kind == "local"
                         and not self.fn.vars[psrc].mut
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"
@@ -6619,7 +6686,7 @@ class FnCheck:
                     mixed = rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed
                     # (`= o ( id o )` hands o's value back whole, whoever lent
                     # it that: `rest` is then what o borrowed before)
-                    other = rest and not (rv[0] == "use" and self.hands_back(rv[1], vid))
+                    other = rest and not (rv[0] == "use" and self.hands_back(st, rv[1], vid))
                     if other or any(pl[1] for pl in mine) or new.own == "O" or mixed:
                         # On the runs X is anything but o's own value whole -
                         # another binding's, a part of o copied in, a fresh one

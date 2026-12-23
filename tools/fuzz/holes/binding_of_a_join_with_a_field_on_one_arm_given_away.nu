@@ -1,3 +1,7 @@
+// binding_of_a_join_with_a_field_on_one_arm_given_away: `: String keep ? c . b ff ( mk )`
+// given to a `sink`: on the path that lends the field, the callee is given a copy.
+// map: §7.6 | A2 | runs-clean | - | AGORA-1460: the callee was given b's own field, and b released it again
+
 $ `stdlib/core/string.nu`
 
 : FF { String ff i n }

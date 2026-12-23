@@ -1,3 +1,7 @@
+// field_with_no_copy_handed_back_by_a_join: `^ ? c x ( res 2 )` with `x` a name for a field
+// of a local, a value that cannot be copied: the struct releases it on the way out.
+// map: §7.6 | A2 | rejected | - | AGORA-1505: the field was handed back and released
+
 $ `stdlib/core/string.nu`
 
 : Res { String s i n }

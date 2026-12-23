@@ -22,242 +22,16 @@ open hid.mflp str enu stc vec opt : AGORA-1473 leak
 open hid.mlit str enu stc vec opt : AGORA-1473 leak
 open hid.molit str enu stc vec opt : AGORA-1473 leak
 open hid.mq str enu stc vec opt : AGORA-1473 leak
-open ofat.arm opt : AGORA-1493 leak
-open ofat.cap opt : AGORA-1493 leak
-open ofat.deat opt : AGORA-1493 leak
-open ofat.dret opt : AGORA-1493 leak
-open ofat.eat opt : AGORA-1493 leak
-open ofat.eatflat opt : AGORA-1493 leak
-open ofat.elit opt : AGORA-1493 leak
-open ofat.flat opt : AGORA-1493 leak
-open ofat.fset opt : AGORA-1493 leak
-open ofat.inout opt : AGORA-1493 leak
-open ofat.leat opt : AGORA-1493 leak
-open ofat.lit opt : AGORA-1493 leak
-open ofat.lleat opt : AGORA-1493 leak
-open ofat.loopa opt : AGORA-1493 leak
-open ofat.lpush opt : AGORA-1493 leak
-open ofat.lret opt : AGORA-1493 leak
-open ofat.mcap opt : AGORA-1493 leak
-open ofat.meat opt : AGORA-1493 leak
-open ofat.mfle opt : AGORA-1493 leak
-open ofat.mflp opt : AGORA-1493 leak
-open ofat.mflr opt : AGORA-1493 leak
-open ofat.mfs opt : AGORA-1493 leak
-open ofat.mio opt : AGORA-1493 leak
-open ofat.mleat opt : AGORA-1493 leak
-open ofat.mlit opt : AGORA-1493 leak
-open ofat.mloop opt : AGORA-1493 leak
-open ofat.mloopr opt : AGORA-1493 leak
-open ofat.mlret opt : AGORA-1493 leak
-open ofat.molit opt : AGORA-1493 leak
-open ofat.mpush opt : AGORA-1493 leak
-open ofat.mq opt : AGORA-1493 leak
-open ofat.mqe opt : AGORA-1493 leak
-open ofat.mre opt : AGORA-1493 leak
-open ofat.mread opt : AGORA-1493 leak
-open ofat.mret opt : AGORA-1493 leak
-open ofat.push opt : AGORA-1493 leak
-open ofat.ret opt : AGORA-1493 leak
-open ofat.retblk opt : AGORA-1493 leak
-open ofb.arm opt : AGORA-1493 leak
-open ofb.cap opt : AGORA-1493 leak
-open ofb.deat opt : AGORA-1493 leak
-open ofb.dret opt : AGORA-1493 leak
-open ofb.eat opt : AGORA-1493 leak
-open ofb.eatflat opt : AGORA-1493 leak
-open ofb.elit opt : AGORA-1493 leak
-open ofb.flat opt : AGORA-1493 leak
-open ofb.fset opt : AGORA-1493 leak
-open ofb.inout opt : AGORA-1493 leak
-open ofb.leat opt : AGORA-1493 leak
-open ofb.lit opt : AGORA-1493 leak
-open ofb.lleat opt : AGORA-1493 leak
-open ofb.loopa opt : AGORA-1493 leak
-open ofb.lpush opt : AGORA-1493 leak
-open ofb.lret opt : AGORA-1493 leak
-open ofb.mcap opt : AGORA-1493 leak
-open ofb.meat opt : AGORA-1493 leak
-open ofb.mfle opt : AGORA-1493 leak
-open ofb.mflp opt : AGORA-1493 leak
-open ofb.mflr opt : AGORA-1493 leak
-open ofb.mfs opt : AGORA-1493 leak
-open ofb.mio opt : AGORA-1493 leak
-open ofb.mleat opt : AGORA-1493 leak
-open ofb.mlit opt : AGORA-1493 leak
-open ofb.mloop opt : AGORA-1493 leak
-open ofb.mloopr opt : AGORA-1493 leak
-open ofb.mlret opt : AGORA-1493 leak
-open ofb.molit opt : AGORA-1493 leak
-open ofb.mpush opt : AGORA-1493 leak
-open ofb.mq opt : AGORA-1493 leak
-open ofb.mqe opt : AGORA-1493 leak
-open ofb.mre opt : AGORA-1493 leak
-open ofb.mread opt : AGORA-1493 leak
-open ofb.mret opt : AGORA-1493 leak
-open ofb.push opt : AGORA-1493 leak
-open ofb.ret opt : AGORA-1493 leak
-open ofb.retblk opt : AGORA-1493 leak
-open ofel.arm opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.cap opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.dret opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.eat opt : AGORA-1493 aborted heap-use-after-free
-open ofel.lit opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.loopa opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.mcap opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.meat opt : AGORA-1493 aborted heap-use-after-free
-open ofel.mfs opt : AGORA-1493 aborted heap-use-after-free
-open ofel.mlit opt : AGORA-1493 aborted heap-use-after-free
-open ofel.molit opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.mpush opt : AGORA-1493 aborted heap-use-after-free
-open ofel.mq opt : AGORA-1493 aborted heap-use-after-free
-open ofel.mqe opt : AGORA-1493 aborted heap-use-after-free
-open ofel.mread opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofel.mret opt : AGORA-1493 aborted heap-use-after-free
-open ofel.retblk opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.arm opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.cap opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.dret opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.eat opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.lit opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.loopa opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.mcap opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.meat opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.mfs opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.mlit opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.molit opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.mpush opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.mq opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.mqe opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.mread opt : AGORA-1493 SEGV aborted heap-use-after-free
-open ofelq.mret opt : AGORA-1493 aborted heap-use-after-free
-open ofelq.retblk opt : AGORA-1493 aborted heap-use-after-free
-open ofj.arm opt : AGORA-1493 leak
-open ofj.cap opt : AGORA-1493 leak
-open ofj.deat opt : AGORA-1493 leak
-open ofj.dret opt : AGORA-1493 leak
-open ofj.eat opt : AGORA-1493 leak
-open ofj.eatflat opt : AGORA-1493 leak
-open ofj.elit opt : AGORA-1493 leak
-open ofj.flat opt : AGORA-1493 leak
-open ofj.fset opt : AGORA-1493 leak
-open ofj.inout opt : AGORA-1493 leak
-open ofj.leat opt : AGORA-1493 leak
-open ofj.lit opt : AGORA-1493 leak
-open ofj.lleat opt : AGORA-1493 leak
-open ofj.loopa opt : AGORA-1493 leak
-open ofj.lpush opt : AGORA-1493 leak
-open ofj.lret opt : AGORA-1493 leak
-open ofj.mcap opt : AGORA-1493 leak
-open ofj.meat opt : AGORA-1493 leak
-open ofj.mfle opt : AGORA-1493 leak
-open ofj.mflp opt : AGORA-1493 leak
-open ofj.mflr opt : AGORA-1493 leak
-open ofj.mfs opt : AGORA-1493 leak
-open ofj.mio opt : AGORA-1493 leak
-open ofj.mlit opt : AGORA-1493 leak
-open ofj.mloop opt : AGORA-1493 leak
-open ofj.mloopr opt : AGORA-1493 leak
-open ofj.mlret opt : AGORA-1493 leak
-open ofj.molit opt : AGORA-1493 leak
-open ofj.mpush opt : AGORA-1493 leak
-open ofj.mq opt : AGORA-1493 leak
-open ofj.mqe opt : AGORA-1493 leak
-open ofj.mre opt : AGORA-1493 leak
-open ofj.mread opt : AGORA-1493 leak
-open ofj.mret opt : AGORA-1493 leak
-open ofj.olit opt : AGORA-1493 leak
-open ofj.push opt : AGORA-1493 leak
-open ofj.ret opt : AGORA-1493 leak
-open ofj.retblk opt : AGORA-1493 leak
-open ofl.arm opt : AGORA-1493 leak
-open ofl.cap opt : AGORA-1493 leak
-open ofl.deat opt : AGORA-1493 leak
-open ofl.dret opt : AGORA-1493 leak
-open ofl.eat opt : AGORA-1493 leak
-open ofl.eatflat opt : AGORA-1493 leak
-open ofl.elit opt : AGORA-1493 leak
-open ofl.flat opt : AGORA-1493 leak
-open ofl.fset opt : AGORA-1493 leak
-open ofl.inout opt : AGORA-1493 leak
-open ofl.leat opt : AGORA-1493 leak
-open ofl.lit opt : AGORA-1493 leak
-open ofl.lleat opt : AGORA-1493 leak
-open ofl.loopa opt : AGORA-1493 leak
-open ofl.lpush opt : AGORA-1493 leak
-open ofl.lret opt : AGORA-1493 leak
-open ofl.mcap opt : AGORA-1493 leak
-open ofl.meat opt : AGORA-1493 leak
-open ofl.mfle opt : AGORA-1493 leak
-open ofl.mflp opt : AGORA-1493 leak
-open ofl.mflr opt : AGORA-1493 leak
-open ofl.mfs opt : AGORA-1493 leak
-open ofl.mio opt : AGORA-1493 leak
-open ofl.mleat opt : AGORA-1493 leak
-open ofl.mlit opt : AGORA-1493 leak
-open ofl.mloop opt : AGORA-1493 leak
-open ofl.mloopr opt : AGORA-1493 leak
-open ofl.mlret opt : AGORA-1493 leak
-open ofl.molit opt : AGORA-1493 leak
-open ofl.mpush opt : AGORA-1493 leak
-open ofl.mq opt : AGORA-1493 leak
-open ofl.mqe opt : AGORA-1493 leak
-open ofl.mre opt : AGORA-1493 leak
-open ofl.mread opt : AGORA-1493 leak
-open ofl.mret opt : AGORA-1493 leak
-open ofl.push opt : AGORA-1493 leak
-open ofl.ret opt : AGORA-1493 leak
-open ofl.retblk opt : AGORA-1493 leak
-open ofq.arm opt : AGORA-1493 leak
-open ofq.cap opt : AGORA-1493 leak
-open ofq.deat opt : AGORA-1493 leak
-open ofq.dret opt : AGORA-1493 leak
-open ofq.eat opt : AGORA-1493 leak
-open ofq.eatflat opt : AGORA-1493 leak
-open ofq.elit opt : AGORA-1493 leak
-open ofq.flat opt : AGORA-1493 leak
-open ofq.fset opt : AGORA-1493 leak
-open ofq.inout opt : AGORA-1493 leak
-open ofq.leat opt : AGORA-1493 leak
-open ofq.lit opt : AGORA-1493 leak
-open ofq.lleat opt : AGORA-1493 leak
-open ofq.loopa opt : AGORA-1493 leak
-open ofq.lpush opt : AGORA-1493 leak
-open ofq.lret opt : AGORA-1493 leak
-open ofq.mcap opt : AGORA-1493 leak
-open ofq.meat opt : AGORA-1493 leak
-open ofq.mfle opt : AGORA-1493 leak
-open ofq.mflp opt : AGORA-1493 leak
-open ofq.mflr opt : AGORA-1493 leak
-open ofq.mfs opt : AGORA-1493 leak
-open ofq.mio opt : AGORA-1493 leak
-open ofq.mleat opt : AGORA-1493 leak
-open ofq.mlit opt : AGORA-1493 leak
-open ofq.mloop opt : AGORA-1493 leak
-open ofq.mloopr opt : AGORA-1493 leak
-open ofq.mlret opt : AGORA-1493 leak
-open ofq.molit opt : AGORA-1493 leak
-open ofq.mpush opt : AGORA-1493 leak
-open ofq.mq opt : AGORA-1493 leak
-open ofq.mqe opt : AGORA-1493 leak
-open ofq.mre opt : AGORA-1493 leak
-open ofq.mread opt : AGORA-1493 leak
-open ofq.mret opt : AGORA-1493 leak
-open ofq.push opt : AGORA-1493 leak
-open ofq.ret opt : AGORA-1493 leak
-open ofq.retblk opt : AGORA-1493 leak
 open selfor.mflp str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 open selfor.mlit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 open selfor.molit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 open selforb.mflp str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 open selforb.mlit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 open selforb.molit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selforb.mqe str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 at.mleat str enu stc vec opt
 atat.mleat str enu stc vec opt
 atpf.deat str enu stc vec opt
 fst.mleat str enu stc vec opt
-get.olit opt
 hat.mleat str enu stc vec opt
 hbase.deat str enu stc vec opt
 hbase.eat str enu stc vec opt
@@ -290,11 +64,8 @@ hid.mleat str enu stc vec opt
 hid.mloop str enu stc vec opt
 hid.mqe str enu stc vec opt
 hjoin.mleat str enu stc vec opt
-hopt.olit opt
 hown.mleat str enu stc vec opt
 hparat.mleat str enu stc vec opt
-hpat.olit opt
-hpl.olit opt
 joinl.mleat str enu stc vec opt
 joinn.mleat str enu stc vec opt
 jopt.mleat str enu stc vec opt
@@ -309,9 +80,7 @@ letid.mleat str enu stc vec opt
 letown.mleat str enu stc vec opt
 loop2.fset str enu stc vec opt
 loopget.fset str enu stc vec opt
-loopget.olit opt
 loopgets.deat str enu stc vec opt
-loopgets.olit opt
 loopid.deat str enu stc vec opt
 loopid.mleat str enu stc vec opt
 looppf.arm str vec
@@ -330,7 +99,6 @@ looppf.mq str vec
 looppf.mqe str vec
 looppf.mread str vec
 looppf.mret str vec
-looppf.olit opt
 looppf.retblk str vec
 loops.deat str enu stc vec opt
 looptmp.arm str enu stc vec opt
@@ -372,66 +140,17 @@ looptmp.olit str enu stc vec opt
 looptmp.push str enu stc vec opt
 looptmp.ret str enu stc vec opt
 looptmp.retblk str enu stc vec opt
-mix.arm opt
-mix.mcap opt
-mix.meat opt
-mix.mfs opt
-mix.mio opt
 mix.mleat str enu stc vec opt
-mix.mlit opt
-mix.mloop opt
-mix.mloopr opt
-mix.molit opt
-mix.mpush opt
-mix.mq opt
-mix.mqe opt
-mix.mre opt
-mix.mread opt
-mix.mret opt
 mixj.mleat str enu stc vec opt
-mixn.arm opt
-mixn.mcap opt
-mixn.meat opt
-mixn.mfs opt
-mixn.mio opt
 mixn.mleat str enu stc vec opt
-mixn.mlit opt
-mixn.mloop opt
-mixn.mloopr opt
-mixn.molit opt
-mixn.mpush opt
-mixn.mq opt
-mixn.mqe opt
-mixn.mre opt
-mixn.mread opt
-mixn.mret opt
-nest.arm opt
 nest.deat str enu stc vec opt
 nest.leat str enu stc vec opt
 nest.lleat str enu stc vec opt
-nest.mcap opt
-nest.meat opt
-nest.mfs opt
-nest.mio opt
 nest.mleat str enu stc vec opt
-nest.mlit opt
-nest.mloop opt
-nest.mloopr opt
-nest.molit opt
-nest.mpush opt
-nest.mq opt
-nest.mqe opt
-nest.mre opt
-nest.mread opt
-nest.mret opt
 nestc.deat str enu stc vec opt
 nestc.mleat str enu stc vec opt
 nestj.mleat str enu stc vec opt
 nestn.mleat str enu stc vec opt
-ofat.olit opt
-ofb.olit opt
-ofel.olit opt
-ofelq.olit opt
 off.arm str vec
 off.cap str vec
 off.eat str vec
@@ -450,15 +169,9 @@ off.mread str vec
 off.mret str vec
 off.retblk str vec
 ofj.mleat str enu stc vec opt
-ofl.olit opt
-ofq.olit opt
 opatt.mleat str enu stc vec opt
-optb.olit opt
-opts.olit opt
 optt.mleat str enu stc vec opt
 otherarm.mleat str enu stc vec opt
-otherarm.olit opt
-otherget.olit opt
 par.deat str enu stc vec opt
 par.leat str enu stc vec opt
 par.lleat str enu stc vec opt
@@ -473,21 +186,13 @@ patat.deat str enu stc vec opt
 patat.leat str enu stc vec opt
 patat.lleat str enu stc vec opt
 patat.mleat str enu stc vec opt
-patat.olit opt
-patget.olit opt
-pl2.olit opt
-pl2q.olit opt
 pl2tmp.mleat str enu stc vec opt
 plat.deat str enu stc vec opt
 plat.leat str enu stc vec opt
 plat.lleat str enu stc vec opt
 plat.mleat str enu stc vec opt
-plat.olit opt
-pls.olit opt
 rest.mleat str enu stc vec opt
 same.mleat str enu stc vec opt
-swap.olit opt
-swapint.olit opt
 tf.arm str vec
 tf.cap str vec
 tf.eat str vec
@@ -524,6 +229,3 @@ tff.mret str vec
 tff.retblk str vec
 tfi.deat str enu stc vec opt
 tfi.mleat str enu stc vec opt
-tfm.olit opt
-tfo.olit opt
-three.olit opt

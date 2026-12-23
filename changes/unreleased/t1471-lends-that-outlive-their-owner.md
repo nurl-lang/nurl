@@ -34,11 +34,54 @@
   Programs of these forms that were refused for a borrow the compiler could not
   explain now compile too. `tools/fuzz/lend_forms.py` builds 20,175 ways to
   borrow a value and take it on, and CI holds each of them clean under the
-  sanitizers or refused, except the forms of the two known issues below, each
-  listed by name: 121 of the first and 224 of the second.
+  sanitizers or refused, except the forms of the known issue below, each
+  listed by name.
   One form is newly refused: an option lent by a call given a call's lend, `??
   ( wrap ( vec_at v 0 ) ) { T o → … }`, handed to a `sink` by its name, as a
   value of any other type was. Hand it `( mem_dup o )`.
+
+- **An option or a result assigned a join of names borrows what it picked**
+  (AGORA-1521). `= a ? c q o` and `= a { ( same o ) }` left `a` and the binding
+  picked both releasing the value. `: ?String a { : ?String z …  ( pick z o ) }`
+  is copied where the call picks the block's own `z`; it was refused.
+
+- **The owner of what a call lent keeps it when a copy is pushed** (AGORA-1521).
+  `: String a ( same o )  ( vec_push v a )` gave the Vec a copy and dropped `o`
+  from its scope: `o`'s value leaked.
+
+- **What a `: ~` cursor hands on is the value it holds** (AGORA-1521). `: ~
+  String a o` given another value by `=`, on some path or in some round of a
+  loop, and then passed to a `sink`, pushed, stored in a field, put in a literal
+  or given a second name (`: String w a`): it hands on the value where it owns
+  it, and a copy where it borrows one. `o` keeps its value. The compiler asked
+  whether `o` still owned a value, not whether `a` still held it: `( eat a )`
+  released `o`'s value under it, `= a ( id q )` and `( vec_push v a )` gave away
+  `q`'s, and after `= a ( mk )` the value `o` went on owning leaked. `= x b` of a
+  binding `b` that a call lent an inner owner's value on some runs leaked that
+  owner's value on the others.
+
+- **A struct with a field `? ?String` is an owner** (AGORA-1493), and so is one
+  with a result in place of either option: it is released once, copied by
+  `mem_dup`, and what is read out of it is copied where it outlives it. It was
+  never released, and `mem_dup` refused it. A field that is an option, put in a
+  returned literal or the value of an arm that ends with its struct, moves out of
+  the struct: what else the struct held leaked.
+
+- **A result is an owner to the checker where either side is** (AGORA-1522).
+  `?? . w q { T a → { ^ a } … }` with a field `?!H N q` neither side of which can
+  be copied handed back what `w` released on the way out; it is refused, as the
+  same with `?H` was.
+
+- **A field that cannot be copied leaves its struct only where it can be left
+  empty** (AGORA-1499). With `D` a type with a `% Drop`, a field `?D`, `!i D` or
+  `!D String` goes to a `sink` as a `String` field does: by its path, `( eat . w
+  r )`, through a name, `: ?D o . w r  ( eat o )`, out of a struct in a struct, an
+  option's payload or a call's result. An option was refused there. What the
+  struct cannot be left without is refused: a result neither side of which can be
+  copied (`!D X`); and a field read through a join or a value block, `( eat ? c .
+  w r . u r )`, out of what a call lent, `( eat . ( same w ) r )`, or out of the
+  payload of an enum. Each of these released the value twice. Hand over the whole
+  struct, or match the field in place.
 
 - **An error in one function says nothing of another's** (AGORA-1471). After a
   declaration with an operand missing, an error further down could name that
@@ -50,7 +93,3 @@
 - A parameter given a second name and then stored, `: String t p` and
   `( vec_push v t )` with `p` a parameter, is released twice or leaks in some
   forms (AGORA-1473). Declare `p` as `sink`, or store `( mem_dup p )`.
-- A struct with a field that is an option of an option, `? ?String`, never
-  releases that field, and one read out of it and kept can be read after it was
-  freed (AGORA-1493). Put the inner option in a field of a struct,
-  `: Held { ?String v }`, and make the field a `?Held`.

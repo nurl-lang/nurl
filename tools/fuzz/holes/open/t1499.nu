@@ -1,5 +1,5 @@
-// right: d1
 $ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
 
 : D { i n String t }
 : X { i n String t }
@@ -14,6 +14,9 @@ $ `stdlib/core/string.nu`
 
 @ es sink ! D X q → v {}
 
-@ run i n → v { : W w @ W { n ( mk n ) } ( es . w r ) }
-
-@ main → i { ( run 1 ) ^ 0 }
+@ main → i {
+    : ( Vec W ) v ( vec_new [W] )
+    ( vec_push [W] v @ W { 1 ( mk 1 ) } )
+    ( es . ( vec_at [W] v 0 ) r )
+    ^ 0
+}

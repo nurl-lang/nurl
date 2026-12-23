@@ -1,3 +1,7 @@
+// struct_whose_owner_is_an_option_of_an_option_is_released: a local struct whose only owned
+// field is a `? ?String` is released with its block.
+// map: §7.6 | A2 | runs-clean | - | AGORA-1476: it was released by no one
+
 $ `stdlib/core/string.nu`
 
 : H { ?? String f i n }

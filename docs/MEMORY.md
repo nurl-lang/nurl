@@ -560,8 +560,11 @@ the same way: an owner moves, a borrow is copied.
   of a loop: `= t a  = a b  = b t` rotates three owners however often it
   runs. An owned slice moves the same way (`= ys zs` leaves `zs` empty).
   A binding that owns its value on some paths only (a fresh value on
-  one, a borrow on another) cannot be handed over by name: give it a
-  value of its own on every path, or hand over a copy. Given a parameter
+  one, a borrow on another) hands on the value where it owns it. Where it
+  does not, `= b a` makes `b` a borrow as `a` is, and what keeps the value
+  (a `sink`, a push, a field, a literal) is given a copy, for a type that
+  has one: `: ~ String a o  ? c { = a ( mk ) } {}  ( keep a )` leaves `o`
+  its value on both paths. Given a parameter
   the caller keeps (`= r p`), `r` is a borrow of `p` from there on, as
   `: ~ ( Vec i ) r p` is: it owns none of the value, so a loop over it
   cannot move its elements out (§2.5). A join that hands a binding its
@@ -2616,6 +2619,15 @@ are dropped, moved and copied by the same rules:
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in.
+  An option of such a value does have an empty state, `None`, and so does
+  a result of which one side is free of such values (`!i D`, `!D String`).
+  A field of these types goes to a `sink` as a `String` field does
+  (`( eat . w opt )`, `: ?D o . w opt  ( eat o )`): it is left empty, and
+  the struct releases the rest of itself. The field has to be read
+  straight out of the struct that owns it. Read through a join or a value
+  block (`( eat ? c . w opt . u opt )`), out of what a call lent, or out
+  of the payload of an enum of the program's, it is a lend, and handing it
+  on is an error.
 - **Views.** A `~` loop's element, a binding of a field read
   (`: D e . h inner`), a binding of a binding that owns nothing
   (`: D e p`) and a `??` payload of any of them are views: the value

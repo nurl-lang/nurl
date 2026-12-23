@@ -1273,7 +1273,8 @@ pointer, or a struct that is one in its turn, as a `String`, a `Vec`, a
 `Box`, a `HashMap` and a library handle are. Every other struct, an enum
 with payloads, an option, a result, a slice and a closure lies in a heap
 block the enum owns, and so does a one-pointer struct with a destructor the
-program wrote (`% Drop`, or a handle's own `S_drop`).
+program wrote (`% Drop`, or a handle's own `S_drop`), its own or that of a
+struct it wraps.
 
 A variant whose payload is a struct or enum declared *later* in the file
 parses correctly via a name pre-pass. Pattern matching binds one variable
