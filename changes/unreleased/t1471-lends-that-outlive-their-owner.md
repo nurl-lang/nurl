@@ -57,7 +57,9 @@
   - a binding of a join of fields, and a second name of one: `: String x ? c .
     w s . u s  ^ x`;
   - `^ ? c p a`, `p` a parameter and `a` a local: the copy of `p` and the value
-    of `a` both leaked, since the caller was told it was lent `p`.
+    of `a` both leaked, since the caller was told it was lent `p`;
+  - a `: ~` binding given a field on one path, `: ~ String m ( mk )  ? c { = m .
+    p s } {}  ^ m`: on the other, `m`'s own value was released under the caller.
 
   `= s { : B w ( mk ) . w f }`, whose block ends before `s`, left `s` reading
   what `w` released; the field moves out of `w`, as it does in `: String s { … }`.

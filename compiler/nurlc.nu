@@ -64146,9 +64146,13 @@ unsafe @ __src_has_raw_ptr s text → b {
         // Read through a pointer (`: item . p k`): an element of a buffer.
         { ( __sb syms ptr ? & == rhs_tt TT_DOT == 0 ( nurl_str_len rfp ) `elem` `1` ) }
         ? & == rhs_tt TT_DOT != 0 ( nurl_str_len rfp ) { ( __payload_cursor syms ptr ty ( nurl_sym_get syms `__last_field_read__` ) ) } {}
-        // Whose field it is, for a consumer that takes it over.
+        // Whose field it is, for a consumer that takes it over. (Not one an `=`
+        // gave: on a run past it the binding may hold another value, its own
+        // or another field, and is copied where it owns none. Taken for that
+        // field, `? c { = m . p f } {}  ^ m` released m's own value under the
+        // caller on the other runs.)
         ? & == rhs_tt TT_DOT != 0 ( nurl_str_len rfp )
-        { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) ( nurl_sym_get syms `__last_field_read__` ) )
+        { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) ? & != 0 ( nurl_sym_len syms `__assign_name__` ) ( __clone_supported ty syms ) `` ( nurl_sym_get syms `__last_field_read__` ) )
             // …and, on the field's side: a binding holds its value (a store
             // replacing it later does not leave the old value to the slot —
             // mem_ff_orig's record).
@@ -127493,11 +127497,13 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 }
 
 // …whatever the binding is: a join's, over the owners its arms name, holds one
-// of them.
+// of them. (Not told of a value with no copy in a function that gives fields:
+// given a new one, it is its owner's value still, under another key.)
 @ __slots_differ i syms i cg s src s ptr → s {
     : s st ( nurl_sym_get2 syms src `__udty` )
     : s pt ( nurl_sym_get2 syms ptr `__udty` )
     ? | == 0 ( nurl_str_len st ) == 0 ( nurl_str_len pt ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? & != 0 g_ff_any ! ( __clone_supported pt syms ) { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __wrap_differs cg src st ptr pt )
 }
 
