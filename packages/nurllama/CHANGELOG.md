@@ -2,6 +2,17 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.10] — 2026-12-23
+
+### Performance
+
+- A LayerNorm takes a block of 256 threads a row on CUDA, not one thread
+  (AGORA-1564): the row goes to shared memory and is added up there in the same
+  order, so the bits are the same. A row of 3072 takes 32 µs for 114, 512 of
+  them 35 for 444. NemoChonk's sparse attention norms its hidden state so: a
+  decode step on an RTX 4090 has 9.8 ms of kernels for 10.8. Vision towers use
+  the same kernel.
+
 ## [0.46.9] — 2026-12-23
 
 ### Performance
