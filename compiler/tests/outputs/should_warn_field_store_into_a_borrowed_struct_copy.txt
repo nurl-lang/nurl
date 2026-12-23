@@ -11,7 +11,7 @@ compiler/tests/should_warn_field_store_into_a_borrowed_struct_copy.nu:40:9: warn
         ^
 compiler/tests/should_warn_field_store_into_a_borrowed_struct_copy.nu:43:47: warning: assignment to field 'n' of 'e' is lost: 'e' is a payload the matched enum or option lends this '??' arm — the arm binds a copy of it, so the store lands in that copy and the enum or option keeps its old value. Change the value where it lives instead (give the enum or option a new value with the field changed, vec_put / vec_set for a Vec element's), or bind an owned copy with ( mem_dup … ) if it is meant to be a value of its own.
     ?? ( vec_get [App] ps 0 ) { T e → { = . e n 7 } F _ → {} }
-                                              ^
+                                            ^
 LINK OK
 EXIT 0
 OUTPUT

@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_opt_payload_ptr_into_int.nu:19:21: error: the payload of this '?i' is 'i', and the value is 's' (a raw string). This text starts with no number, so read as one ('( nurl_str_to_int `x` )') it is 0. Put the number itself here, or read a text that holds one: '( nurl_str_to_int <text> )'.
+compiler/tests/diag_opt_payload_ptr_into_int.nu:19:21: error: the payload of this '?i' is 'i', and the value is 's' (a raw string). This text starts with no number, so read as one ('( nurl_str_to_int `x` )') it is 0. Put the number itself here, or read a text that holds one: '( nurl_str_to_int <text> )'. 'nurl_str_to_int' is not imported here. It is defined in stdlib/core/string.nu — add this line at the top of the file:  $ `stdlib/core/string.nu`
     : ?i o @ ?i { T `x` }
                     ^
 error: aborting due to 1 previous error

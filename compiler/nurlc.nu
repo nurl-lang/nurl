@@ -53985,6 +53985,8 @@ unsafe @ gen_match i lex i syms i cg → s {
             // is replayed at the arm body via set_pos.
             : ~ i has_guard 0
             : ~ i guard_pos 0
+            : i guard_line ( nurl_lex_line lex )
+            : i guard_col ( nurl_lex_col lex )
             ? == ( nurl_lex_type lex ) TT_QUEST {
                 = has_guard 1
                 ( nurl_lex_advance lex )  // consume '?'
@@ -54030,9 +54032,9 @@ unsafe @ gen_match i lex i syms i cg → s {
             // a contradiction anyway). Or-patterns + guards are kept
             // orthogonal for v1.
             ? & != 0 has_guard ( seq pattern_name `_` )
-            { ( die_stmt lex `a guard on the wildcard arm is not supported. '_' already means "everything not matched above", so '_ ? cond' would leave the remaining variants unhandled when the guard is false, and a match must be exhaustive. Guard a named variant instead ('A v ? > v 0 → body'), and let a plain '_ → body' absorb the rest.` ) } {}
+            { ( die_pos lex guard_line guard_col `a guard on the wildcard arm is not supported. '_' already means "everything not matched above", so '_ ? cond' would leave the remaining variants unhandled when the guard is false, and a match must be exhaustive. Guard a named variant instead ('A v ? > v 0 → body'), and let a plain '_ → body' absorb the rest.` ) } {}
             ? & != 0 has_guard has_or
-            { ( die lex ( nurl_str_cat `an or-pattern cannot carry a guard — 'A | B ? cond → body' would have to hold for both variants and the compiler cannot tell which matched. Write the arms separately: 'A ? cond → body  B ? cond → body'.` `` ) ) } {}
+            { ( die_pos lex guard_line guard_col ( nurl_str_cat `an or-pattern cannot carry a guard — 'A | B ? cond → body' would have to hold for both variants and the compiler cannot tell which matched. Write the arms separately: 'A ? cond → body  B ? cond → body'.` `` ) ) } {}
             ? ( seq pattern_name `_` ) {
                 // Wildcard: unconditional branch — no tag load, no icmp
                 = has_wildcard 1
@@ -101481,8 +101483,8 @@ unsafe @ __l2n_list s lst → s {
     } {}
     : s code ( __conv_code from to x syms 0 )
     ? && ( __text_no_number x ) | ( seq tk `i` ) ( seq tk `f` ) {
-        ^ ( nurl_str_cat4 ` This text starts with no number, so read as one ('` code `') it is 0. Put the number itself here, or read a text that holds one: '( `
-        ( nurl_str_cat ? ( seq tk `f` ) `nurl_str_to_float` `nurl_str_to_int` ` <text> )'.` ) )
+        ^ ( nurl_str_cat ( nurl_str_cat4 ` This text starts with no number, so read as one ('` code `') it is 0. Put the number itself here, or read a text that holds one: '( `
+        ( nurl_str_cat ? ( seq tk `f` ) `nurl_str_to_float` `nurl_str_to_int` ` <text> )'.` ) ) ( __code_imports syms code ) )
     } {}
     ? != 0 ( nurl_str_len code ) {
         ? & == place CURE_FIRST ( seq tk `l` ) {
