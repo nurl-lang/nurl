@@ -25,12 +25,24 @@ $ `src/nckern.nu`
 
 : ~ i g_seed 12345
 
+// A buffer was not made, or a copy to or from the device failed: whatever was
+// compared after that was not the kernels' work, and no case passes.
+: ~ b g_bad F
+
+@ made GkBuf b → GkBuf {
+    ? ( gk_buf_ok b ) {} { = g_bad T }
+    ^ b
+}
+
+@ copied b ok → v { ? ok {} { = g_bad T } }
+
 @ rnd i n → i {
     = g_seed % + * g_seed 1103515245 12345 2147483648
     ^ % / g_seed 65536 n
 }
 
-@ said s what i a i b b ok → b {
+@ said s what i a i b b good → b {
+    : b ok & good ! g_bad
     : String m ( string_from ? ok `  PASS ` `  FAIL ` )
     ( string_push_str m what )
     ( string_push_str m ` ` )
@@ -47,10 +59,10 @@ $ `src/nckern.nu`
     : ( Vec i ) ids ( vec_new [i] )
     : ~ i a 0
     ~ < a nasn { ( vec_push [i] ids ? > hot 0 - - ne 1 ( rnd hot ) ( rnd ne ) ) = a + a 1 }
-    : GkBuf idd ( gk_dbuf_new kit nasn GK_I64 )
-    : GkBuf perm ( gk_dbuf_new kit nasn GK_I64 )
-    : GkBuf seg ( gk_dbuf_new kit + ne 1 GK_I64 )
-    : GkBuf toff ( gk_dbuf_new kit + ne 1 GK_I64 )
+    : GkBuf idd ( made ( gk_dbuf_new kit nasn GK_I64 ) )
+    : GkBuf perm ( made ( gk_dbuf_new kit nasn GK_I64 ) )
+    : GkBuf seg ( made ( gk_dbuf_new kit + ne 1 GK_I64 ) )
+    : GkBuf toff ( made ( gk_dbuf_new kit + ne 1 GK_I64 ) )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     : ~ b ok & & ( gk_dbuf_upload_i kit idd ids ) ( lk_moe_sort kit idd perm seg toff nasn ne tn p ) ( lk_run p )
     : ( Vec i ) gp ( vec_zeroed [i] nasn )
@@ -81,14 +93,14 @@ $ `src/nckern.nu`
     : ( Vec u ) raw ( vec_new [u] )
     : ~ i k 0
     ~ < k n { ( bytes_push_f32_le raw / - # f32 ( rnd 2001 ) # f32 1000 # f32 737 ) = k + k 1 }
-    : GkBuf b ( gk_dbuf_new kit n GK_F32 )
-    : b _u ( gk_dbuf_upload_bytes kit b ( slice_from_vec [u] raw ) )
+    : GkBuf b ( made ( gk_dbuf_new kit n GK_F32 ) )
+    ( copied ( gk_dbuf_upload_bytes kit b ( slice_from_vec [u] raw ) ) )
     ^ b
 }
 
 @ bits GpuKit kit GkBuf b i n → ( Vec u ) {
     : ( Vec u ) v ( vec_zeroed [u] * 4 n )
-    : b _d ( gk_dbuf_download_bytes kit b ( slice_from_vec [u] v ) )
+    ( copied ( gk_dbuf_download_bytes kit b ( slice_from_vec [u] v ) ) )
     ^ v
 }
 
@@ -96,8 +108,8 @@ $ `src/nckern.nu`
     : b warp != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` )
     : LkW w @ LkW { 0 ( gk_bbuf_none ) ( floats kit * rows cols ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
     : GkBuf x ( floats kit * batch cols )
-    : GkBuf y1 ( gk_dbuf_new kit * batch rows GK_F32 )
-    : GkBuf y2 ( gk_dbuf_new kit * batch rows GK_F32 )
+    : GkBuf y1 ( made ( gk_dbuf_new kit * batch rows GK_F32 ) )
+    : GkBuf y2 ( made ( gk_dbuf_new kit * batch rows GK_F32 ) )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     : ~ b ok ( lk_matvec kit warp w 0 x 0 y1 0 rows cols batch p )
     : ~ i k 0
@@ -131,16 +143,16 @@ $ `src/nckern.nu`
     : GkBuf bt ( floats kit * * n r nh )
     : GkBuf al ( floats kit * n nh )
     : GkBuf dt ( floats kit nh )
-    : GkBuf A ( gk_dbuf_new kit nh GK_F32 )
+    : GkBuf A ( made ( gk_dbuf_new kit nh GK_F32 ) )
     : ( Vec u ) rate ( vec_new [u] )
     : ~ i h 0
     ~ < h nh { ( bytes_push_f32_le rate - # f32 0.0 / # f32 + h 1 # f32 nh ) = h + h 1 }
     : GkBuf s0 ( floats kit ns )
-    : GkBuf s1 ( gk_dbuf_new kit ns GK_F32 )
-    : GkBuf s2 ( gk_dbuf_new kit ns GK_F32 )
-    : GkBuf o1 ( gk_dbuf_new kit * * n nh dv GK_F32 )
-    : GkBuf o2 ( gk_dbuf_new kit * * n nh dv GK_F32 )
-    : GkBuf ws ( gk_dbuf_new kit * * n nh ( lk_gdp_ws r ) GK_F32 )
+    : GkBuf s1 ( made ( gk_dbuf_new kit ns GK_F32 ) )
+    : GkBuf s2 ( made ( gk_dbuf_new kit ns GK_F32 ) )
+    : GkBuf o1 ( made ( gk_dbuf_new kit * * n nh dv GK_F32 ) )
+    : GkBuf o2 ( made ( gk_dbuf_new kit * * n nh dv GK_F32 ) )
+    : GkBuf ws ( made ( gk_dbuf_new kit * * n nh ( lk_gdp_ws r ) GK_F32 ) )
     : GkBuf no ( gk_buf_none GK_F32 )
     : ~ b ok & & ( gk_dbuf_upload_bytes kit A ( slice_from_vec [u] rate ) ) ( gk_dbuf_copy kit s1 s0 ) ( gk_dbuf_copy kit s2 s0 )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
@@ -156,6 +168,7 @@ $ `src/nckern.nu`
 
 @ main → i {
     : GpuKit kit ( gk_open 0 )
+    ( copied ( gk_ok kit ) )
     : String m ( string_from `backend: ` )
     ( string_push_str m ( gk_backend kit ) )
     ( nurl_println ( string_data m ) )
