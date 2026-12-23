@@ -67,13 +67,16 @@ $ `stdlib/std/thread.nu`
 // A buffer of exactly `n` elements some front let go of, with what that
 // front left in it; F when there is none. A buffer of another size met on
 // the way is released: a pool whose users changed size holds only the new.
+// That happens after the pool is back in its lock, so a destructor of an
+// element that panics leaves no one waiting for it.
 @ front_pool_take [A] ( FrontPool A ) p i n → ?( Vec A ) {
+    : ( Vec ( Vec A ) ) other ( vec_new [( Vec A )] )
     : ~ ? ( Vec A ) got @ ?( Vec A ) { F }
     : ~ ( Vec ( Vec A ) ) free ( locked_take [( Vec ( Vec A ) )] . p free )
     : ~ b more T
     ~ more {
         ?? ( vec_pop [( Vec A )] free ) {
-            T v → { ? == n ( vec_len [A] v ) { = got @ ?( Vec A ) { T v } = more F } {} }
+            T v → { ? == n ( vec_len [A] v ) { = got @ ?( Vec A ) { T v } = more F } { ( vec_push [( Vec A )] other v ) } }
             F → { = more F }
         }
     }

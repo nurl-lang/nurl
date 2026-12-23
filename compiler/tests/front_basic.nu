@@ -80,6 +80,30 @@ $ `stdlib/std/front.nu`
     ( show `and gone:    ` ( pooled pool 40 ) )
 }
 
+// An element whose destructor panics when it is told to.
+: Mine { b live }
+
+% Drop Mine { @ drop Mine m → v { ? . m live { ( panic `a destructor` ) } {} } }
+
+@ leave_one ( FrontPool Mine ) pool b live → v {
+    : ( Vec Mine ) v ( vec_new [Mine] )
+    ( vec_push [Mine] v @ Mine { live } )
+    : ( Vec i ) per ( vec_new [i] )
+    ( vec_push [i] per 1 )
+    : ( FrontWriter Mine ) w ( front_new_in [Mine] pool v 1 per )
+}
+
+// A pool that lets go of a buffer it does not want is not left locked by a
+// destructor that panics.
+@ pool_after_panic → v {
+    : ( FrontPool Mine ) pool ( front_pool [Mine] 4 )
+    ( leave_one pool T )
+    : !v PanicInfo r ( recover \ → v { ?? ( front_pool_take [Mine] pool 7 ) { T _ → {} F → {} } } )
+    ( nurl_print ?? r { T _ → `no panic, ` F _ → `panicked, ` } )
+    ( leave_one pool F )
+    ( nurl_print ?? ( front_pool_take [Mine] pool 1 ) { T _ → `usable\n` F → `empty\n` } )
+}
+
 @ sum_units ( Front i ) f i units → i {
     : ~ i s 0
     : ~ i u 0
@@ -156,6 +180,8 @@ $ `stdlib/std/front.nu`
 @ main → i {
     ( one_thread )
     ( recycling )
+    ( nurl_print `after one:   ` )
+    ( pool_after_panic )
     ( four_threads )
     : ( Front i ) f ( gives_up )
     ( nurl_print ? ( front_wait [i] f 2 ) `published:   yes\n` `published:   no\n` )

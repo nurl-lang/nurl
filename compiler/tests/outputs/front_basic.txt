@@ -17,6 +17,7 @@ still there: 9
 given back:  40
 other size:  0
 and gone:    0
+after one:   panicked, usable
 wrong sums:  0
 reused:      yes
 published:   yes
