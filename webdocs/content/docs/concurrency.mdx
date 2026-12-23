@@ -26,12 +26,13 @@ $ `stdlib/std/thread.nu`
 
 What a thread's closure captures must be `Send`. An `Rc` is not (its count is not atomic), so capturing one is a compile error. To share a read-only value, use `( Arc T )` ([`stdlib/std/arc.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/arc.nu)): its payload cannot be changed once made. To share a value threads change, use `( Locked T )`.
 
-### Atomics, reader-writer locks, positional files
+### Atomics, reader-writer locks, fronts, positional files
 
-Three more shared handles cover cases a lock serves badly. Every copy of one is the same object, so a thread's closure can capture it, and the last copy releases it.
+Four more shared handles cover cases a lock serves badly. Every copy of one is the same object, so a thread's closure can capture it, and the last copy releases it.
 
 - **`Atomic`** ([`stdlib/std/atomic.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/atomic.nu)) — an integer changed only by atomic instructions: `atomic_load`, `atomic_store`, `atomic_add`, `atomic_swap`, `atomic_cas`, `atomic_max`.
 - **`( RwLocked T )`** ([`stdlib/std/rwlock.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/rwlock.nu)) — many readers or one writer. A read guard (`rw_read`) lends a read-only view: passing it to anything that could change it is a compile error. A write guard (`rw_write`) lends a changeable one. A guard releases the lock when it is dropped, also during a panic.
+- **`( Front A )`** ([`stdlib/std/front.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/front.nu)) — a buffer one thread fills from the front while others read the part that is finished: a picture decoded row by row, a block being unpacked. The `FrontWriter` changes what lies behind the mark and moves the mark on with `front_publish`; a reader sleeps in `front_wait` until enough is there and reads it through a `FrontView`, which is read-only.
 - **`PFile`** ([`stdlib/std/pfile.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/pfile.nu)) — a file that any number of threads read and write at explicit offsets, with no shared position.
 
 ```nurl

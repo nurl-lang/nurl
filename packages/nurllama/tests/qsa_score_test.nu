@@ -163,31 +163,44 @@ $ `src/kernels.nu`
 
 // `batch` positions from pos0 scored by one launch and by one launch each:
 // the same words everywhere, within the budget and past ncb too.
-@ same_bits GpuKit kit i pos0 i batch i nhi i dhi i kp i topkb → b {
-    : i maxblk + / + pos0 batch kp 1
+@ same_bits GpuKit kit i pos0 i batch i nhi i dhi i kp i topkb → b { ^ ( same_bits_w kit pos0 0 batch nhi dhi kp topkb F ) }
+
+// … for the positions b0 … of a chunk at pos0, and with a weight a (position,
+// head). The launches of one position get views that begin at theirs, so
+// nothing but the one launch takes b0.
+@ same_bits_w GpuKit kit i pos0 i b0 i batch i nhi i dhi i kp i topkb b wd → b {
+    : i maxblk + / + + pos0 b0 batch kp 1
     : i nq * nhi dhi
+    : i rows + b0 batch
     : ( Vec u ) qraw ( vec_new [u] )
     : ~ i i 0
-    ~ < i * batch nq { ( bytes_push_f32_le qraw # f32 / # f - ( rnd 2000001 ) 1000000 777777.0 ) = i + i 1 }
+    ~ < i * rows nq { ( bytes_push_f32_le qraw # f32 / # f - ( rnd 2000001 ) 1000000 777777.0 ) = i + i 1 }
     : ( Vec u ) praw ( vec_new [u] )
     = i 0
     ~ < i * maxblk dhi { ( bytes_push_f32_le praw # f32 / # f - ( rnd 2000001 ) 1000000 555555.0 ) = i + i 1 }
     : ( Vec u ) sent ( vec_new [u] )
     = i 0
     ~ < i * batch maxblk { ( bytes_push_f32_le sent -777.0 ) = i + i 1 }
-    : GkBuf iq ( gk_dbuf_new kit * batch nq GK_F32 )
+    : ( Vec u ) wraw ( vec_new [u] )
+    = i 0
+    ~ < i * rows nhi { ( bytes_push_f32_le wraw # f32 / # f + ( rnd 1000000 ) 1 999999.0 ) = i + i 1 }
+    : GkBuf iq ( gk_dbuf_new kit * rows nq GK_F32 )
+    : GkBuf wts ( gk_dbuf_new kit * rows nhi GK_F32 )
     : GkBuf pool ( gk_dbuf_new kit * maxblk dhi GK_F32 )
     : GkBuf one ( gk_dbuf_new kit * batch maxblk GK_F32 )
     : GkBuf each ( gk_dbuf_new kit * batch maxblk GK_F32 )
     : ~ b ok ( gk_dbuf_upload_bytes kit iq ( slice_from_vec [u] qraw ) )
+    = ok & ok ( gk_dbuf_upload_bytes kit wts ( slice_from_vec [u] wraw ) )
     = ok & ok ( gk_dbuf_upload_bytes kit pool ( slice_from_vec [u] praw ) )
     = ok & ok ( gk_dbuf_upload_bytes kit one ( slice_from_vec [u] sent ) )
     = ok & ok ( gk_dbuf_upload_bytes kit each ( slice_from_vec [u] sent ) )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
-    = ok & ok ( lk_qsa_score kit iq pool one nhi dhi kp topkb pos0 batch maxblk p )
+    = ok & ok ( lk_qsa_score_w kit iq ? wd wts ( gk_buf_none GK_F32 ) pool one nhi dhi kp topkb pos0 b0 batch maxblk p )
     = i 0
     ~ < i batch {
-        = ok & ok ( lk_qsa_score kit ( gk_buf_view iq * i nq nq ) pool ( gk_buf_view each * i maxblk maxblk ) nhi dhi kp topkb + pos0 i 1 maxblk p )
+        : i at + b0 i
+        : GkBuf wat ? wd ( gk_buf_view wts * at nhi nhi ) ( gk_buf_none GK_F32 )
+        = ok & ok ( lk_qsa_score_w kit ( gk_buf_view iq * at nq nq ) wat pool ( gk_buf_view each * i maxblk maxblk ) nhi dhi kp topkb + pos0 at 0 1 maxblk p )
         = i + i 1
     }
     = ok & ok ( lk_run p )
@@ -210,12 +223,13 @@ $ `src/kernels.nu`
     : ~ i want 0
     = i 0
     ~ < i batch {
-        : i ncb / + + pos0 i 1 kp
+        : i ncb / + + + pos0 b0 i 1 kp
         ? > ncb topkb { = want + want ncb } {}
         = i + i 1
     }
     ? & == diff 0 == scored want { ^ T } {}
-    ( nurl_print `  FAIL one launch against one each: pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` batch ` ) ( nurl_print_int batch )
+    ( nurl_print `  FAIL one launch against one each: pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` b0 ` ) ( nurl_print_int b0 ) ( nurl_print ` batch ` ) ( nurl_print_int batch )
+    ( nurl_print ? wd ` weighted` `` )
     ( nurl_print ` nhi ` ) ( nurl_print_int nhi ) ( nurl_print ` dhi ` ) ( nurl_print_int dhi )
     ( nurl_print `: words that differ ` ) ( nurl_print_int diff ) ( nurl_print `, scored ` ) ( nurl_print_int scored ) ( nurl_print ` of ` ) ( nurl_print_int want ) ( nurl_println `` )
     ^ F
@@ -271,6 +285,18 @@ $ `src/kernels.nu`
     ? ( same_bits kit 900 18 4 256 4 16 ) {} { = fails + fails 1 }
     ? ( same_bits kit 0 512 4 128 4 16 ) {} { = fails + fails 1 }
     = cases + cases 9
+    // so many keys that a block takes several groups of positions for a run
+    // of them (QSA_BLOCKS): even shares, and a last one that is smaller, with
+    // a part group and a budget that ends inside the chunk
+    ? ( same_bits kit 20000 64 1 32 1 2048 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 19900 300 4 32 1 20000 ) {} { = fails + fails 1 }
+    = cases + cases 2
+    // a part of a chunk, from b0 on; and with weights
+    ? ( same_bits_w kit 5000 17 37 4 128 4 8 F ) {} { = fails + fails 1 }
+    ? ( same_bits_w kit 5000 0 37 4 128 1 8 T ) {} { = fails + fails 1 }
+    ? ( same_bits_w kit 900 21 48 5 96 3 16 T ) {} { = fails + fails 1 }
+    ? ( same_bits_w kit 19900 40 300 4 32 1 20050 T ) {} { = fails + fails 1 }
+    = cases + cases 4
     ( nurl_print `scores: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the host recomputation` )
     ^ ? == fails 0 0 1
 }

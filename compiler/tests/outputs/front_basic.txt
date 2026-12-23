@@ -1,0 +1,27 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+rest 0:      32
+rest 1:      8
+units:       4
+ready:       1
+lane 0:      71
+lane 1:      72
+rest 0 now:  8
+old view:    8
+old seen:    1
+new view:    24
+while held:  0
+still there: 9
+given back:  40
+other size:  0
+and gone:    0
+after one:   panicked, usable
+wrong sums:  0
+reused:      yes
+published:   yes
+the rest:    no
+too many:    front_publish: more units than are left
+wait past:   front_wait: more units than the front has
+wrong size:  front_new: the buffer is not units times the lanes' widths

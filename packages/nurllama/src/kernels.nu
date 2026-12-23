@@ -5091,11 +5091,42 @@ for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + 
 }
 
 // LayerNorm with weight and bias, one row of n per batch element: the DSA
-// indexer's key norm. A thread per row (the rows are few and short).
+// indexer's norms, a vision tower's. The mean and the variance are sums from
+// the first element to the last. On CUDA a block of 256 threads takes a row:
+// all read it into shared memory, one adds it up there — each sum waits for
+// the last, but not for global memory — and all write it: the same bits as a
+// thread a row, which is what the CPU backend and a longer row get.
+: i LN_ROW_MAX 4096
+
 @ lk_layernorm GpuKit kit GkBuf x GkBuf w GkBuf bias GkBuf y i n f eps i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
+    ? & & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) > n 64 <= n LN_ROW_MAX {
+        ^ ( _lk_rec kit c `nl_layernorm_b` `SHARED_F(xs, 4096);
+SHARED_F(ms, 2);
+WIN(xr, x, bid * n, n);
+WIN(wr, w, 0, n);
+WIN(br, bias, 0, n);
+WIN(yr, y, bid * n, n);
+for (int i = (int)tid; i < LEN(xr); i += 256) { ST(xs, i, LD(xr, i)); }
+SYNC();
+if (tid == 0) {
+    float mean = 0.0f;
+    for (int j = 0; j < LEN(xr); j++) { mean += LD(xs, j); }
+    mean = mean / n;
+    float var = 0.0f;
+    for (int j = 0; j < LEN(xr); j++) { float d = LD(xs, j) - mean; var += d * d; }
+    ST(ms, 0, mean);
+    ST(ms, 1, rsqrtf(var / n + (float)eps));
+}
+SYNC();
+float mean = LD(ms, 0);
+float inv = LD(ms, 1);
+for (int i = (int)tid; i < LEN(xr) && i < LEN(wr) && i < LEN(br) && i < LEN(yr); i += 256) {
+    ST(yr, i, (LD(xs, i) - mean) * inv * LD(wr, i) + LD(br, i));
+}` batch 256 plan )
+    } {}
     ^ ( _lk_rec kit c `nl_layernorm` `if (gid < batch) {
     WIN(xr, x, gid * n, n);
     WIN(wr, w, 0, n);
@@ -6985,6 +7016,10 @@ if (live) {
 
 // The pooled keys one block of a chunk's scores walks (nl_qsa_score_t).
 : i QSA_RUN 256
+
+// The blocks a chunk's scores are at least split into, by positions where there
+// are not so many runs: enough for every unit of the device to have some.
+: i QSA_BLOCKS 512
 // … and how many positions and keys a thread of it scores at once.
 : i QSA_TP 2
 : i QSA_TK 2
@@ -6996,7 +7031,7 @@ if (live) {
 // indexer heads (q, pool normed and rotated). A thread a (position, block)
 // on the CPU backend; on CUDA a 256-thread block a (position, 256-block
 // tile) with the position's queries in shared memory (nl_qsa_score_w) — or,
-// for a prompt's chunk, 16 positions at once (nl_qsa_score_t), the same
+// for a prompt's chunk, eight positions at once (nl_qsa_score_t), the same
 // scores bit for bit.
 @ lk_qsa_score GpuKit kit GkBuf iq GkBuf pool GkBuf isc i nhi i dhi i kp i topkb i pos0 i batch i maxblk inout ( Vec GkLaunch ) plan → b {
     ^ ( lk_qsa_score_w kit iq ( gk_buf_none GK_F32 ) pool isc nhi dhi kp topkb pos0 0 batch maxblk plan )
@@ -7041,8 +7076,15 @@ if (live) {
     ? & cuda ( __lk_qsa_tiles nhi dhi batch ) {
         : ~ String tag ( string_new )
         ( string_push_int tag nhi ) ( string_push_char tag ? wd 119 46 ) ( string_push_int tag dhi ) ( string_push_str tag ( string_data ppos ) )
+        // (a run of keys is read once for as many positions as a block takes:
+        // all of them, where the runs alone keep the device busy)
+        : i runs / + maxblk - QSA_RUN 1 QSA_RUN
+        : i groups / + batch 7 8
+        : i parts / + QSA_BLOCKS - runs 1 runs
+        : i gper ? >= parts groups 1 / + groups - parts 1 parts
+        ( gk_call_i64 c `gper` gper )
         ^ ( _lk_rec_tag kit c `nl_qsa_score_t` ( string_data tag ) \ → String { ^ ( string_concat ppos ( __lk_qsa_tile_body nhi dhi wd ) ) }
-        * / + batch 15 16 / + maxblk - QSA_RUN 1 QSA_RUN / 512 * QSA_TP QSA_TK plan )
+        * / + groups - gper 1 gper runs / 512 * QSA_TP QSA_TK plan )
     } {}
     ? & cuda <= * nhi dhi 4096 {
         // CUDA, and the indexer shape fits the shared cap: one 256-thread
@@ -7091,11 +7133,13 @@ if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)DEN)); }
 
 // A chunk's scores as a product. Position by position every score reads its
 // pooled key from global memory: a chunk of 512 at 64k positions reads 8 MB
-// of keys 512 times over. Here a block takes 16 positions and QSA_RUN keys,
-// 32 of them at a time in shared memory beside the positions' queries, a
-// thread one position and two keys.
-// Do 16 positions' queries and 32 keys fit a block's shared memory, and is
-// the chunk worth a tile?
+// of keys 512 times over. Here a block takes QSA_RUN keys, 64 of them at a
+// time in shared memory, and as many positions as keep the device busy, eight
+// at a time beside them; a thread two positions and two keys. The threads of a
+// warp read 32 keys at once: the k-th one's row is turned by 4 · k elements, so
+// that they meet eight of the memory's banks instead of one.
+// Do 8 positions' queries and 64 keys fit a block's shared memory, and is the
+// chunk worth a tile?
 @ __lk_qsa_tiles i nhi i dhi i batch → b {
     ^ & & >= batch 16 <= * nhi dhi 512 & == 0 % dhi 32 <= dhi 128
 }
@@ -7110,30 +7154,32 @@ if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)DEN)); }
 @ __lk_qsa_tile_body i nhi i dhi b wd → String {
     : i nt / dhi 32
     : i nth / 512 * QSA_TP QSA_TK
-    : ~ String o ( string_from `SHARED_F(qs, 8192);
-SHARED_F(ks, 4096);
+    : ~ String o ( string_from `SHARED_F(qs, 4096);
+SHARED_F(ks, 8192);
 long long runs = (maxblk + 255) / 256;
 long long bofs = b0;
-long long bt = (bid / runs) * 16;
+long long bt0 = (bid / runs) * gper * 8;
 long long k0 = (bid % runs) * 256;
-long long lastb = bt + 15 < batch ? bt + 15 : batch - 1;
-long long most = (pos0 + bofs + lastb + 1) / kp;
-if (most > topkb && k0 < most) {
-    for (int i = (int)tid; i < 16 * NQ; i += NTID) {
-        int j = i % DHI;
-        int l = ((j & 1) << 4) | ((j & 2) << 2) | (j & 4) | ((j & 8) >> 2) | ((j & 16) >> 4);
-        ST(qs, i - j + l * (DHI / 32) + (j >> 5), LD(iq, (bofs + bt) * NQ + i));
-    }
-    int pa = QTP * (int)(tid / (32 / QTK));
-    int ca = QTK * (int)(tid % (32 / QTK));
+long long bt1 = bt0 + gper * 8 < batch ? bt0 + gper * 8 : batch;
+long long most = (pos0 + bofs + bt1) / kp;
+if (bt0 < bt1 && most > topkb && k0 < most) {
+    int pa = QTP * (int)(tid / (64 / QTK));
+    int ca = (int)(tid % (64 / QTK));
+    int turn = (4 * ca) IN_ROW;
     float scale = sqrtf((float)DEN);
-    for (int run = 0; run < 8; run++) {
-        long long kt = k0 + run * 32;
+    for (int run = 0; run < 4; run++) {
+        long long kt = k0 + run * 64;
         if (kt < most) {
-            for (int i = (int)tid; i < 32 * DHI; i += NTID) {
+            for (int i = (int)tid; i < 64 * DHI; i += NTID) {
                 int j = i % DHI;
                 int l = ((j & 1) << 4) | ((j & 2) << 2) | (j & 4) | ((j & 8) >> 2) | ((j & 16) >> 4);
-                ST(ks, i - j + l * (DHI / 32) + (j >> 5), LD(pool, kt * DHI + i));
+                ST(ks, i - j + ((l * (DHI / 32) + (j >> 5) + 4 * ((i / DHI) & (64 / QTK - 1))) IN_ROW), LD(pool, kt * DHI + i));
+            }
+        for (long long bt = bt0; bt < bt1; bt += 8) {
+            for (int i = (int)tid; i < 8 * NQ; i += NTID) {
+                int j = i % DHI;
+                int l = ((j & 1) << 4) | ((j & 2) << 2) | (j & 4) | ((j & 8) >> 2) | ((j & 16) >> 4);
+                ST(qs, i - j + l * (DHI / 32) + (j >> 5), LD(iq, (bofs + bt) * NQ + i));
             }
             SYNC();
 ` )
@@ -7161,7 +7207,7 @@ if (most > topkb && k0 < most) {
     ~ < n 32 {
         ( string_push_str o `            {\n` )
         : ~ i k 0
-        ~ < k QSA_TK { ( __lk_qsa_lane o `ks` `a` k `(ca + ` k `) * DHI + ` * n nt nt ) = k + k 1 }
+        ~ < k QSA_TK { ( __lk_qsa_lane o `ks` `a` k `(ca + (64 / QTK) * ` k `) * DHI + ((turn + ` * n nt nt ) = k + k 1 }
         = p 0
         ~ < p QSA_TP {
             : ~ i h 0
@@ -7206,7 +7252,7 @@ if (most > topkb && k0 < most) {
         ~ < k QSA_TK {
             ( string_push_str o `            {
                 long long p = bt + pa + ` ) ( string_push_int o p ) ( string_push_str o `;
-                long long k = kt + ca + ` ) ( string_push_int o k ) ( string_push_str o `;
+                long long k = kt + ca + (64 / QTK) * ` ) ( string_push_int o k ) ( string_push_str o `;
                 long long ncb = (pos0 + bofs + p + 1) / kp;
                 float s = 0.0f;
                ` )
@@ -7229,6 +7275,7 @@ if (most > topkb && k0 < most) {
     }
     ( string_push_str o `            SYNC();
         }
+        }
     }
 }
 ` )
@@ -7244,6 +7291,8 @@ if (most > topkb && k0 < most) {
     ( string_push_int nq * nhi dhi )
     : String nh ( string_new )
     ( string_push_int nh nhi )
+    // (where a turned row begins again: a mask will do for a power of two)
+    = o ( string_replace o `IN_ROW` ? == 0 & dhi - dhi 1 `& (DHI - 1)` `% DHI` )
     = o ( string_replace ( string_replace o `DEN` ? wd `NQ` `DHI` ) `NHI` ( string_data nh ) )
     = o ( string_replace ( string_replace o `DHI` ( string_data dh ) ) `NQ` ( string_data nq ) )
     ^ ( string_replace ( string_replace ( string_replace o `QTP` ( string_data tp ) ) `QTK` ( string_data tk ) ) `NTID` ( string_data th ) )
@@ -7264,6 +7313,7 @@ if (most > topkb && k0 < most) {
         ( string_push_str o ? == nt 4 `LD4(` `` )
         ? == nt 4 {} { ( string_push_str o v ) ( string_push_int o idx ) ( string_push_char o 95 ) ( string_push_int o t ) ( string_push_str o ` = LD(` ) }
         ( string_push_str o arr ) ( string_push_str o `, ` ) ( string_push_str o pre ) ( string_push_int o n ) ( string_push_str o mid ) ( string_push_int o + off t )
+        ? != 0 ( nurl_str_eq arr `ks` ) { ( string_push_str o `) IN_ROW)` ) } {}
         ? == nt 4 {
             : ~ i e 0
             ~ < e 4 { ( string_push_str o `, ` ) ( string_push_str o v ) ( string_push_int o idx ) ( string_push_char o 95 ) ( string_push_int o e ) = e + e 1 }
