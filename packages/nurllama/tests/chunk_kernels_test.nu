@@ -1,4 +1,4 @@
-// nurllama/tests/chunk_kernels_test.nu — three kernels of a prefill chunk
+// nurllama/tests/chunk_kernels_test.nu — four kernels of a prefill chunk
 // against what they must equal exactly:
 //
 //   lk_moe_sort      the assignments of random routings in (expert,
@@ -9,6 +9,8 @@
 //   lk_gdp           a batch (prepared, then 32 columns a block on CUDA)
 //                    gives the outputs and the state of the same positions
 //                    one at a time, to the bit
+//   lk_layernorm     the bits of one thread a row that adds it up from the
+//                    first element to the last
 //
 // Run from the package root:
 //   NURL_STDLIB=<repo> ../../nurl.sh tests/chunk_kernels_test.nu /tmp/ck && /tmp/ck
@@ -134,6 +136,32 @@ $ `src/nckern.nu`
     ^ ok
 }
 
+// lk_layernorm against one thread a row that adds it up from the first
+// element to the last: the same bits.
+@ normed GpuKit kit i n i batch → b {
+    : GkBuf x ( floats kit * batch n )
+    : GkBuf w ( floats kit n )
+    : GkBuf o ( floats kit n )
+    : GkBuf y1 ( made ( gk_dbuf_new kit * batch n GK_F32 ) )
+    : GkBuf y2 ( made ( gk_dbuf_new kit * batch n GK_F32 ) )
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    : ~ b ok ( lk_layernorm kit x w o y1 n 0.00001 batch p )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev_in c `o` o ) ( gk_call_dev c `y` y2 )
+    ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` 0.00001 ) ( gk_call_i64 c `batch` batch )
+    = ok & ok ( _lk_rec kit c `ck_norm` `if (gid < batch) {
+    float mean = 0.0f;
+    for (long long j = 0; j < n; j++) { mean += LD(x, gid * n + j); }
+    mean = mean / n;
+    float var = 0.0f;
+    for (long long j = 0; j < n; j++) { float d = LD(x, gid * n + j) - mean; var += d * d; }
+    float inv = rsqrtf(var / n + (float)eps);
+    for (long long j = 0; j < n; j++) { ST(y, gid * n + j, (LD(x, gid * n + j) - mean) * inv * LD(w, j) + LD(o, j)); }
+}` ( gk_grid batch 64 ) 64 p )
+    = ok & ok ( lk_run p )
+    ^ & ok ( same kit y1 y2 * batch n )
+}
+
 @ delta_product GpuKit kit i nh i r i n → b {
     : i dk 128
     : i dv 64
@@ -187,5 +215,11 @@ $ `src/nckern.nu`
     = ok & ( said `delta rules, 64 positions as one at a time:` 24 3 ( delta_product kit 24 3 64 ) ) ok
     = ok & ( said `delta rules, 9 positions as one at a time:` 5 1 ( delta_product kit 5 1 9 ) ) ok
     = ok & ( said `delta rules, 33 positions as one at a time:` 2 4 ( delta_product kit 2 4 33 ) ) ok
+    = ok & ( said `rows normed as from first to last:` 3072 1 ( normed kit 3072 1 ) ) ok
+    = ok & ( said `rows normed as from first to last:` 3072 512 ( normed kit 3072 512 ) ) ok
+    = ok & ( said `rows normed as from first to last:` 64 5 ( normed kit 64 5 ) ) ok
+    = ok & ( said `rows normed as from first to last:` 130 40 ( normed kit 130 40 ) ) ok
+    = ok & ( said `rows normed as from first to last:` 4096 3 ( normed kit 4096 3 ) ) ok
+    = ok & ( said `rows normed as from first to last:` 4100 3 ( normed kit 4100 3 ) ) ok
     ^ ? ok 0 1
 }
