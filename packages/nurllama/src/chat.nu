@@ -1416,6 +1416,9 @@ $ `deps/gguf/src/gguf.nu`
     : i open 12  // [TOOL_CALLS]
     : ~ i at ( nurl_str_find ts `[TOOL_CALLS]` )
     : ~ String content ? < at 0 ( string_clone text ) ( string_trim_end ( string_substr text 0 at ) )
+    // (once one did not parse, what follows may still be its arguments: a
+    // tag in a string of theirs begins no call)
+    : ~ b cut F
     ~ >= at 0 {
         : i ns + at open
         : i as ( nurl_str_find_from ts ns `[ARGS]` )
@@ -1445,9 +1448,10 @@ $ `deps/gguf/src/gguf.nu`
         // (after one that is not a call, where the next can begin: outside
         // the strings of its arguments)
         : ~ i next ? & >= as 0 < as upto ( __chat_mi_again text + as 6 ) nx
+        ? ok {} { = cut T }
         ? ok {
             = rest je
-            = next ( nurl_str_find_from ts je `[TOOL_CALLS]` )
+            = next ? cut ( __chat_mi_again text je ) ( nurl_str_find_from ts je `[TOOL_CALLS]` )
         } {}
         = upto ? < next 0 n next
         : String gap ( string_trim ( string_substr text rest - upto rest ) )

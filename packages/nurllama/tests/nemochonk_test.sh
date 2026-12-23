@@ -176,7 +176,7 @@ r=$("$NL" tool-parse "$WORK/tools.json" 'Hi. [TOOL_CALLS]f[ARGS]{"a": "x [TOOL_C
 [ "$r" = '{"content":"Hi.\n\n[TOOL_CALLS]h","calls":[["f","{\"a\":\"x [TOOL_CALLS]g[ARGS]{}\"}"],["g","{}"]]}' ] && ok "its calls parsed, tags inside an argument and a broken call kept" || bad "the calls: $r"
 
 r=$("$NL" tool-parse "$WORK/tools.json" '[TOOL_CALLS]f[ARGS]{"x":"[TOOL_CALLS]g[ARGS]{}' mistral)$("$NL" tool-parse "$WORK/tools.json" '[TOOL_CALLS]f[ARGS]{"x": [TOOL_CALLS]g[ARGS]{}' mistral)
-r2=$("$NL" tool-parse "$WORK/tools.json" '[TOOL_CALLS]f[ARGS]{"x": [TOOL_CALLS]g[ARGS]{}}' mistral)
+r2=$("$NL" tool-parse "$WORK/tools.json" '[TOOL_CALLS]f[ARGS]{"x": [TOOL_CALLS]g[ARGS]{}, "y":"[TOOL_CALLS]h[ARGS]{}"}' mistral)
 [ "$r" = '{"content":"[TOOL_CALLS]f[ARGS]{\"x\":\"[TOOL_CALLS]g[ARGS]{}","calls":[]}{"content":"[TOOL_CALLS]f[ARGS]{\"x\":","calls":[["g","{}"]]}' ] && grep -q '"calls":\[\["g","{}"\]\]' <<<"$r2" && ok "a cut call: none read out of its open string, one after it is" || bad "a cut call: $r $r2"
 
 echo "== nurllama nemochonk tests: PASS=$PASS FAIL=$FAIL"
