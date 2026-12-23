@@ -224,32 +224,18 @@ $ `stdlib/core/slice.nu`
 // text feature. Returns a fresh object.
 @ __imp_norm_row Json row → Json {
     : Json out ( json_obj_new )
-    : ( Vec String ) keys ( json_obj_keys row )
-    : i n ( vec_len [String] keys )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [String] keys k ) {
-            T key → {
-                ?? ( json_obj_get row ( string_data key ) ) {
-                    T v → {
-                        ? ( json_is_str v ) {
-                            ?? ( __imp_cell ( json_str_data v ) ) {
-                                T c → { ( json_obj_set out ( string_data key ) c ) }
-                                F _ → {}
-                            }
-                        } {
-                            ? ( json_is_null v ) {} {
-                                ( json_obj_set out ( string_data key ) ( json_clone v ) )
-                            }
-                        }
-                    }
-                    F _ → {}
-                }
+    // (every member as it lies there: one whose name holds a zero byte cannot
+    // be asked for by name)
+    ( json_obj_each row \ s key Json v → v {
+        ? ( json_is_str v ) {
+            ?? ( __imp_cell ( json_str_data v ) ) {
+                T c → { ( json_obj_set out key c ) }
+                F _ → {}
             }
-            F _ → {}
+        } {
+            ? ( json_is_null v ) {} { ( json_obj_set out key ( json_clone v ) ) }
         }
-        = k + k 1
-    }
+    } )
     ^ out
 }
 

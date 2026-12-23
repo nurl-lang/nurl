@@ -2,8 +2,9 @@
 
 - **A struct of one pointer with a `% Drop` of its own is dropped as an enum's
   payload** (AGORA-1459). Its destructor never ran there, and what it released
-  leaked. A handle whose module defines `S_drop` was dropped there except when
-  its pointer was null; now its hook runs then too, as it does anywhere else.
+  leaked. A handle whose `S_drop` the program wrote was dropped there except
+  when its pointer was null; now its hook runs then too, as it does anywhere
+  else.
 
 ### Performance
 
@@ -11,8 +12,8 @@
   inside structs lies in an enum itself** (AGORA-1459), as a `String` and a
   `Vec` do. It was put into a heap block of its own: one allocation, one
   release and one more read each time. A struct with a `% Drop` of its own, a
-  handle whose module gives its `S_drop` a body, and a struct that wraps either
-  keep their block.
+  handle whose `S_drop` the program wrote with a body that is not empty, and a
+  struct that wraps either keep their block; the library's own handles do not.
 
 - **Declaring an enum that holds a library handle no longer compiles the
   handle's copy** (AGORA-1459). The handle's `S_clone` or `S_share`, and

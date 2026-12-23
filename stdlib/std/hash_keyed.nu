@@ -10,6 +10,8 @@
 //   ( hash_untrusted x )          s                → i
 //   ( hash_untrusted_int x )      i                → i
 //   ( hash_untrusted_bytes b )    ( Slice u )      → i
+//   ( hash_untrusted_ready )      → b    F: no key, and no randomness for one;
+//                                       the three above would panic
 //   ( hash_sip13 k0 k1 b )        under a given key: u64 u64 ( Slice u ) → i
 //
 // A hash of this kind differs from run to run, and so does the order a map
@@ -25,6 +27,15 @@ $ `stdlib/std/random.nu`
     : ~ i w ( once_published 13 )
     ? == w 0 { = w ( vec_publish_once [u] 13 ( rand_bytes 16 ) ) } {}
     ^ # ( Vec u ) w
+}
+
+// Has the process a key, or can it draw one now? Once T, always T.
+@ hash_untrusted_ready → b {
+    ? != ( once_published 13 ) 0 { ^ T } {}
+    ?? ( rand_try_bytes 16 ) {
+        T k → { : i _w ( vec_publish_once [u] 13 k ) ^ T }
+        F → { ^ F }
+    }
 }
 
 // Word 0 or 1 of it.

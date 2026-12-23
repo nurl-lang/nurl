@@ -152,6 +152,10 @@ $ `src/dynamic.nu`
     : String kk ( cell gaps 0 `k` )
     ( check ( streq kk `ok` ) `json: a word stays text` )
     ( check ( has_key gaps 0 `x` ) `json: a number is kept` )
+
+    // A name that holds a zero byte is a member as any other.
+    : ImportParse odd ( import_parse `[{"a\\u0000b":3,"c":4}]` `json` )
+    ( check & ( has_key odd 0 `a` ) ( has_key odd 0 `c` ) `json: a member whose name holds a zero byte is kept` )
 }
 
 @ test_jsonl → v {

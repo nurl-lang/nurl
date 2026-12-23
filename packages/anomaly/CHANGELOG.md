@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.12] — 2026-12-24
+
+### Fixed
+
+- **An imported JSON row is read member by member**, not by asking for each of
+  its names again: a member whose name holds a zero byte is found.
+
 ## [0.36.11] — 2026-12-19
 
 Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0; 0.36.7 already needed 0.86.0).

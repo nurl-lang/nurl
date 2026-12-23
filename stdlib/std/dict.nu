@@ -8,13 +8,16 @@
 //
 // Chains. A Dict of n entries, n >= 32, has as many buckets as the largest
 // power of two that is at most n, and entry k stands in for bucket k: the
-// low half of its link is the first entry of that bucket, the high half the
+// low half of its link names the first entry of that bucket, the high half the
 // next entry of the chain entry k itself is on (both as position + 1, 0 for
 // none). The links are made anew when n reaches a power of two, so setting n
 // keys costs O(n).
 //
 // Hash. hash_untrusted_bytes (std/hash_keyed.nu): whoever sends the keys does
-// not know the process's key, so cannot pick many that share a chain.
+// not know the process's key, so cannot pick many that share a chain. In a
+// process that has no key and gets no randomness for one, a Dict has no chains
+// and compares every key, however many it has; bit 31 of an entry's link says
+// that the Dict has them.
 //
 // Ownership: a Dict owns its keys and values and is dropped with them by its
 // owner at scope exit, like a Vec (docs/MEMORY.md §7.6). A copy owns copies
@@ -62,12 +65,15 @@ $ `stdlib/std/hash_keyed.nu`
     ^ # *( DictEntry V ) + # i ( vec_data [( DictEntry V )] v ) * k Z ( DictEntry V )
 }
 
-// What can stop a Dict from having `n` entries, and chains: more of them than
-// a link can name, or no randomness for the process's key. Asked before the
-// entry goes in, so that a Dict a panic left is one that finds what it holds.
-@ _dict_may_chain i n → v {
-    ? > n 0xFFFFFFFF { ( nurl_panic `dict: more entries than a link can name` ) } {}
-    : i _drawn ( hash_untrusted_bytes ( slice_empty [u] ) )
+// A link: the half's position, and the bit that says there are chains.
+: i _DICT_POS 0x7FFFFFFF
+: i _DICT_ON 0x80000000
+
+// May a Dict of `n` entries have chains? Not without a key for the process.
+// Asked before the entry goes in: a Dict has no more than a link can name.
+@ _dict_may_chain i n → b {
+    ? > n _DICT_POS { ( nurl_panic `dict: more entries than a link can name` ) } {}
+    ^ ( hash_untrusted_ready )
 }
 
 // Put the entries from `from` on into their chains; from 0, every link is
@@ -79,7 +85,7 @@ $ `stdlib/std/hash_keyed.nu`
     : ~ i k ? == from 0 0 n
     ~ < k n {
         : *( DictEntry V ) e ( _dict_slot [V] v k )
-        = . e link 0
+        = . e link _DICT_ON
         = k + k 1
     }
     ~ > k from {
@@ -87,8 +93,8 @@ $ `stdlib/std/hash_keyed.nu`
         : *( DictEntry V ) e ( _dict_slot [V] v k )
         : i h ( hash_untrusted_bytes ( string_bytes . e key ) )
         : *( DictEntry V ) b ( _dict_slot [V] v & h mask )
-        : i head & . b link 0xFFFFFFFF
-        = . b link | & . b link -4294967296 + k 1
+        : i head & . b link _DICT_POS
+        = . b link | & . b link -2147483648 + k 1
         = . e link | & . e link 0xFFFFFFFF << head 32
     }
 }
@@ -98,7 +104,7 @@ $ `stdlib/std/hash_keyed.nu`
     : ( Slice u ) key ( slice_of_str name )
     : ( Vec ( DictEntry V ) ) v . d entries
     : i n ( vec_len [( DictEntry V )] v )
-    ? < n _DICT_SCAN {
+    ? | < n _DICT_SCAN == 0 & . ( vec_at [( DictEntry V )] v 0 ) link _DICT_ON {
         : ~ i k 0
         ~ < k n {
             : ( DictEntry V ) e ( vec_at [( DictEntry V )] v k )
@@ -109,11 +115,11 @@ $ `stdlib/std/hash_keyed.nu`
     } {}
     : i h ( hash_untrusted_bytes key )
     : ( DictEntry V ) bucket ( vec_at [( DictEntry V )] v & h ( _dict_mask n ) )
-    : ~ i at & . bucket link 0xFFFFFFFF
+    : ~ i at & . bucket link _DICT_POS
     ~ != at 0 {
         : ( DictEntry V ) e ( vec_at [( DictEntry V )] v - at 1 )
         ? ( slice_bytes_eq ( string_bytes . e key ) key ) { ^ - at 1 } {}
-        = at & >> . e link 32 0xFFFFFFFF
+        = at & >> . e link 32 _DICT_POS
     }
     ^ -1
 }
@@ -127,7 +133,7 @@ $ `stdlib/std/hash_keyed.nu`
 // The Dict of the entries in `v`, taken as they are, equal keys included.
 @ dict_from_entries [V] sink ( Vec ( DictEntry V ) ) v → ( Dict V ) {
     : i n ( vec_len [( DictEntry V )] v )
-    ? >= n _DICT_SCAN { ( _dict_may_chain n ) ( _dict_index [V] v 0 ) } {}
+    ? >= n _DICT_SCAN { ? ( _dict_may_chain n ) { ( _dict_index [V] v 0 ) } {} } {}
     ^ @ ( Dict V ) { v }
 }
 
@@ -180,11 +186,12 @@ $ `stdlib/std/hash_keyed.nu`
         = . e val val
         ^ F
     } {}
-    // The links are made anew at every power of two.
+    // The links are made anew at every power of two; between two of them the
+    // entry joins its chain, where there are chains.
     : i n + ( vec_len [( DictEntry V )] v ) 1
     : b anew & >= n _DICT_SCAN == & n - n 1 0
-    ? anew { ( _dict_may_chain n ) } {}
+    : b chain ? anew ( _dict_may_chain n ) & > n _DICT_SCAN != 0 & . ( vec_at [( DictEntry V )] v 0 ) link _DICT_ON
     ( vec_push [( DictEntry V )] v ( dict_entry [V] ( string_from key ) val ) )
-    ? >= n _DICT_SCAN { ( _dict_index [V] v ? anew 0 - n 1 ) } {}
+    ? chain { ( _dict_index [V] v ? anew 0 - n 1 ) } {}
     ^ T
 }

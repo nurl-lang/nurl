@@ -4,7 +4,11 @@
   order** (AGORA-1416). The entries lie in one buffer. A lookup among fewer than
   thirty-two compares the keys, one among more goes through hash chains kept in
   the entries themselves, with no buckets beside them, under the process's
-  random key (`stdlib/std/hash_keyed.nu`).
+  random key (`stdlib/std/hash_keyed.nu`). Where the operating system has no
+  randomness for a key, every lookup compares.
+- **`rand_try_bytes n`** (`stdlib/std/random.nu`) gives none where `rand_bytes`
+  panics, and **`hash_untrusted_ready`** (`stdlib/std/hash_keyed.nu`) says
+  whether the process has a hash key.
 
 ### Changed
 
@@ -31,7 +35,7 @@
   and parsing a document of small objects 5 percent less. Parsing an object of
   32 members or more takes some 180 instructions more per member, for the table
   that finds them. nurlc spends 30 to 90 million instructions more on a program
-  that uses JSON objects, for the code of the table: 10 percent on
+  that uses JSON objects, for the code of the table: 11 percent on
   `compiler/tests/json_basic.nu`, 1.8 percent on `packages/hub`.
 - **The XML and YAML parsers hand a finished value up instead of copying it at
   every level** (AGORA-1478). A value nested d deep was copied d times. At 200
