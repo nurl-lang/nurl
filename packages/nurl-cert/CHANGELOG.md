@@ -16,6 +16,8 @@ Requires the NURL release after 0.106.0: its `formal/` (A2's `thru` parameters a
 
 ### Fixed
 
+- **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.
+- **A lent result of a type that holds no view holds none** in every program (AGORA-1351), not only in one with a parameter changed in place.
 - **A struct or an enum a closure's code changes in place is taken `inout`** (AGORA-1553), as a function's parameter is (AGORA-1434). The closure's interface took it read only. A program was refused for it where the code was its own (`examples/ws_deflate_echo.nu`, now accepted), and could be accepted on an assumption the closure did not keep where the code was assumed: one that reads a view of the struct after the call is refused now, as `nurlc` refuses it.
 - **`nurl-cert tv` no longer reports a false mismatch when it cannot start `nurlc`** (AGORA-1461). It asks `nurlc --may-panic` which runtime functions may stop. With no answer it took every one to, so a function that is right, such as `__set_grow` under a `recover`, was a mismatch. It now uses the table `certify` and `verify` use, and says so on stderr.
 - **The built-in table of runtime functions that may stop agrees with `nurlc --may-panic`** (AGORA-1461). It took `nurl_closure_drop_nonnull`, whose drop may run a destructor that panics, for one that cannot stop, so a call of it needed no journal check in `certify` and `verify`. `nurl_inline_check` was missing too, but a function that holds one is marked already. A test compares every runtime function's name.

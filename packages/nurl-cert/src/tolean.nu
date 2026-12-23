@@ -2879,6 +2879,58 @@ $ `marks.nu`
     ^ ( __lean_ty m t ty )
 }
 
+// (AGORA-1351) Is local `k` bound by `:` to a cursor over `y`: a borrow of
+// it (__rhs's `.borrow`, the same conditions)?
+@ __cursor TlMod m TlSt t i k i y → b {
+    : i p . t p
+    ? ! & ( __vhas m p y ) ( __vhas m p k ) { ^ F } {}
+    : i ky ( __vkind m p y )
+    : i fy ( __vflags m p y )
+    ? | != ( __vkind m p k ) 1 ( __int_ty ( __vtyd m p y `` ) ) { ^ F } {}
+    ^ | & & != 0 & ( __vflags m p k ) 1 | == ky 0 == ky 1 ! ( __in . t views y )
+    & & == ky 0 != 0 & fy 2 == 0 & fy 4
+}
+
+// (AGORA-1351) Is the variable `op` a local bound to a borrow: a payload a
+// match lends (not one it takes out of its enum, __payload_taken), or a
+// cursor over another binding (__cursor)? A push into it is a change
+// through a borrow. (C.Elab's restOf, at the binding.)
+@ __bound_lent TlMod m TlSt t s op → b {
+    ? ! ( __vref op ) { ^ F } {}
+    : i p . t p
+    : i k ( __pint_from op 1 )
+    // (a cursor given a value of its own by `=` is another A2 variable, an
+    // owner, from there on: `ren_k`)
+    ? | < k ( __np m p ) ( __in . t ren_k k ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
+            : i nw ( __nw m p l )
+            ? | < nw 4 ! ( __vref ( __wd m p l 3 ) ) { ^ F } {}
+            : i y ( __pint_from ( __wd m p l 3 ) 1 )
+            ? & == nw 6 ( __eq ( __wd m p l 2 ) `payload` ) {
+                : b t0 & ( __eq ( __wd m p l 4 ) `T` ) ( __eq ( __wd m p l 5 ) `0` )
+                ^ ! & & t0 >= y ( __np m p ) ( __payload_taken m p k )
+            } {}
+            ^ & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __cursor m t k y )
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
+// (AGORA-1351) What a result of A2 type `rt` holds, `hs` what its summary
+// says it lends: a borrowed one (`own` false) of a type that holds no view
+// holds none (A2's `Fn.resFree`): what it borrows, its path says. (C.Elab's
+// freeHolds.)
+@ __free_holds s own s rt String hs → String {
+    ? | | == 0 ( string_len hs ) ( __eq own `true` ) ( __eq rt `.int` ) { ^ hs } {}
+    : ( Slice u ) t ( slice_of_str rt )
+    ? ( cert_ty_holds_view t ) { ^ hs } {}
+    ^ ( string_new )
+}
+
 // edit_through: a change of `y`'s elements: through `y` itself when it
 // is a loop's borrowed element, else through a borrow of `y`. (AGORA-1298)
 // A borrow of the frame's own buffer (`fr`: `__own_fresh`) is a fresh one:
@@ -5923,7 +5975,9 @@ $ `marks.nu`
         : ~ i y 0
         ? ( __vref yop ) { = y \ ( __mv_operand m t yop ? < r 0 - -1 r r ) } { = y \ ( __argvar m t yop ) }
         : String vs ( __ns v )
-        : ~ String st ( __seq ( string_data ( __f2 `(.push % %)` ( string_data vs ) ( string_data ( __ns y ) ) ) ) rest )
+        // (AGORA-1351: through the borrow it is, if it is one)
+        : s pfm ? ( __bound_lent m t ( __opw m t r off 3 n 0 ) ) `(.edit true % (.push %))` `(.push % %)`
+        : ~ String st ( __seq ( string_data ( __f2 pfm ( string_data vs ) ( string_data ( __ns y ) ) ) ) rest )
         : String el \ ( __vec_elem m t f `vec_push__` )
         // (AGORA-1187) a library handle's share a match lends (its payload
         // read `.getr`, not taken), kept by the Vec: a share of its own, as
@@ -5933,7 +5987,7 @@ $ `marks.nu`
         ? & & ( __eq ( string_data el ) `(.cell .int)` ) ( __vref yop ) ( __payload_lent m p ( __pint_from yop 1 ) ) {
             : i cv ( __fresh t )
             : String cs ( __ns cv )
-            : String inner ( __seq ( string_data ( __f2 `(.push % %)` ( string_data vs ) ( string_data cs ) ) ) rest )
+            : String inner ( __seq ( string_data ( __f2 pfm ( string_data vs ) ( string_data cs ) ) ) rest )
             ^ ( __ok ( __f3 `(.letv % (.cellClone %) %)` ( string_data cs ) ( string_data ( __ns y ) ) ( string_data inner ) ) )
         } {}
         ? ( __eq ( string_data el ) `(.slice .int)` ) {
@@ -5948,7 +6002,7 @@ $ `marks.nu`
                 ? fresh { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a fresh raw string kept by %: nothing releases it` f ) ) ) } } {}
                 : i tt ( __fresh t )
                 : String ts ( __ns tt )
-                : String inner ( __seq ( string_data ( __f2 `(.push % %)` ( string_data vs ) ( string_data ts ) ) ) rest )
+                : String inner ( __seq ( string_data ( __f2 pfm ( string_data vs ) ( string_data ts ) ) ) rest )
                 = st ( __f3 `(.letv % (.view %) %)` ( string_data ts ) ( string_data ( __ns y ) ) ( string_data inner ) )
             } {}
         } {}
@@ -9897,7 +9951,7 @@ $ `marks.nu`
     : String params \ ( __fn_params m t )
     : String lends ( __fn_lends t )
     : s own ? . t res_own `true` `false`
-    : String rh \ ( __rholds m t lends )
+    : String rh ( __free_holds own ( string_data . t res_ty ) \ ( __rholds m t lends ) )
     : String a ( __f5 `{ params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) ( string_data rh ) )
     : ~ String oh ( string_new )
     ? ! . t closure {
@@ -11446,7 +11500,7 @@ $ `marks.nu`
         = q - q 1
     }
     : String body ( __f1 `(.seq % .panic)` ( string_data s ) )
-    : String rh \ ( __rholds m t lends )
+    : String rh ( __free_holds own ( string_data . t res_ty ) \ ( __rholds m t lends ) )
     : String a ( __f5 `{ params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) ( string_data rh ) )
     // (what its `inout` parameters are left holding: the real function's,
     // which the stub's signature is, `SameSig`; a closure code's, its
