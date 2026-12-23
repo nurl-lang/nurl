@@ -14,6 +14,7 @@ code: a refusal there is a rule written too coarsely).
 import os
 import signal
 import sys
+import tempfile
 import collections
 import traceback
 
@@ -293,11 +294,16 @@ def main(argv):
         if fromnurlc.made_by() != made:
             print(f"run.py: nurlc or tools/ncore changed during the run: {out} is left as it was", file=sys.stderr)
             return 2
-        tmp = os.path.join(HERE, out + ".new")
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(f"#made-by\t{made}\n")
-            f.write("".join(f"{n}\t{st}\t{err if err else detail}\n" for n, st, detail, err in done))
-        os.replace(tmp, os.path.join(HERE, out))
+        # (a file of its own beside the old one: two sweeps may end at once)
+        fd, tmp = tempfile.mkstemp(prefix=out + ".", dir=HERE)
+        try:
+            with open(fd, "w", encoding="utf-8") as f:
+                f.write(f"#made-by\t{made}\n")
+                f.write("".join(f"{n}\t{st}\t{err if err else detail}\n" for n, st, detail, err in done))
+            os.replace(tmp, os.path.join(HERE, out))
+        except BaseException:
+            os.unlink(tmp)
+            raise
     if whole and not CLEAN:
         return disagreements(done, write_list)
     return 0

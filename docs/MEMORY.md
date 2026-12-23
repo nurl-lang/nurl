@@ -2616,7 +2616,8 @@ are dropped, moved and copied by the same rules:
   in on the runs it is borrowed, and `out` owns the copy. A payload of a
   value nothing but the match holds, `?? ( mk ) { One a → { = out a } … }`,
   is moved out of it instead, and so is a field of a struct that owns it and
-  ends first. Where the owner outlives `out`, `out` borrows
+  ends first (one with no empty value to leave there, a result whose two
+  sides have destructors and no copy, is refused). Where the owner outlives `out`, `out` borrows
   too: a walk, `= cur n`, copies nothing.
 - **A slice owns its elements.** An owned slice (a slice literal, a
   slice-returning call's result) whose element type owns something owns
