@@ -54,9 +54,9 @@ compiler/tests/diag_type_mistake_cures.nu:51:37: error: argument 2 ('b') to 'tak
 compiler/tests/diag_type_mistake_cures.nu:52:68: error: argument 1 to 'f' is 's' (a raw string), and the parameter is 'i'. Write '3'.
 @ closure_argument → i { : ( @ i i ) f \ i n → i { ^ n } ^ ( f `3` ) }
                                                                ^
-compiler/tests/diag_type_mistake_cures.nu:53:51: error: value of type 'i' cannot initialise / assign a binding of type '( @ i !i s ?i )' (a closure). Nothing converts 'i' into '( @ i !i s ?i )'. '( @ i !i s ?i )' is written '\ !i s a ?i b → i { … }'.
-@ closure_of_a_result → i { : ( @ i !i s ?i ) f 5 ^ 0 }
-                                                ^
+compiler/tests/diag_type_mistake_cures.nu:53:53: error: value of type 'i' cannot initialise / assign a binding of type '( @ i !i s ?i )' (a closure). Nothing converts 'i' into '( @ i !i s ?i )'. '( @ i !i s ?i )' is written '\ !i s a ?i b → i { … }'.
+@ closure_of_a_result → i { : ( @ i ! i s ? i ) f 5 ^ 0 }
+                                                  ^
 compiler/tests/diag_type_mistake_cures.nu:54:13: error: the global 'g_limit' is declared 'i', and this is 's' (a raw string). Declare the literal's own type, ': s g_limit `ten`', or write a value of the declared one.
 : i g_limit `ten`
             ^
