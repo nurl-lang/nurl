@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 35, of which 25 hold raw code; with at least one named function: 33; with none: 2.
-- **Functions in those files**: 1468; named in `formal/B/`: 300.
+- **Files listed**: 38, of which 28 hold raw code; with at least one named function: 33; with none: 5.
+- **Functions in those files**: 1509; named in `formal/B/`: 300.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -37,14 +37,16 @@ function has no model at all.
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | no | 23 | 19 | 4 |
 | `stdlib/std/float.nu` | no | 27 | 1 | 26 |
+| `stdlib/std/front.nu` | yes | 27 | 0 | 27 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 30 | 7 | 23 |
+| `stdlib/std/local.nu` | yes | 8 | 0 | 8 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
 | `stdlib/std/mmap.nu` | yes | 14 | 14 | 0 |
 | `stdlib/std/net.nu` | yes | 153 | 8 | 145 |
 | `stdlib/std/pfile.nu` | yes | 19 | 4 | 15 |
-| `stdlib/std/random.nu` | no | 5 | 1 | 4 |
+| `stdlib/std/random.nu` | no | 6 | 1 | 5 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 6 | 50 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 17 | 1 |
@@ -54,6 +56,7 @@ function has no model at all.
 | `stdlib/std/term.nu` | yes | 42 | 5 | 37 |
 | `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
 | `stdlib/std/tls.nu` | yes | 198 | 4 | 194 |
+| `stdlib/std/trace.nu` | yes | 5 | 0 | 5 |
 | `stdlib/std/udp.nu` | yes | 48 | 3 | 45 |
 
 ## `stdlib/core/box.nu`
@@ -158,6 +161,12 @@ Named: `float_parse`.
 
 Not named: `float_abs`, `float_sqrt`, `float_floor`, `float_ceil`, `float_round`, `float_round_even`, `float_log`, `float_exp`, `float_sin`, `float_cos`, `float_tan`, `float_pow`, `float_atan2`, `float_trunc`, `float_cbrt`, `float_erf`, `float_erfc`, `float_hypot`, `float_log2`, `float_log10`, `float_sign`, `float_is_nan`, `float_is_inf`, `float_nan`, `float_inf`, `float_to_string`.
 
+## `stdlib/std/front.nu`
+
+Named: none.
+
+Not named: `front_pool`, `front_pool_take`, `__front_pool_give`, `Front_share`, `__front_let_go`, `Front_drop`, `__front_wake`, `FrontView_drop`, `FrontWriter_drop`, `__front_make`, `front_new`, `front_new_in`, `__front_wdata`, `__front_vdata`, `__front_at`, `__front_size`, `__front_mark`, `__front_total`, `front_rest`, `front_publish`, `front_reader`, `front_units`, `front_ready`, `front_wait`, `front_view`, `front_seen`, `front_lane`.
+
 ## `stdlib/std/fs.nu`
 
 Named: `fd_write_all`, `__fd_write_all`, `file_read_chunk`.
@@ -175,6 +184,12 @@ Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `
 Named: `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`, `HashMap_drop`, `map_clone_with`.
 
 Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`.
+
+## `stdlib/std/local.nu`
+
+Named: none.
+
+Not named: `local_new`, `local_at`, `LocalLent_drop`, `local_get`, `local_set`, `LocalHold_drop`, `local_enter`, `local_with`.
 
 ## `stdlib/std/mlkem.nu`
 
@@ -204,7 +219,7 @@ Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`
 
 Named: `rand_hex_str`.
 
-Not named: `__rand_hex_digit`, `rand_u64`, `rand_bytes`, `rand_range`.
+Not named: `__rand_hex_digit`, `rand_u64`, `rand_id`, `rand_bytes`, `rand_range`.
 
 ## `stdlib/std/rc.nu`
 
@@ -259,6 +274,12 @@ Not named: `thread_err_name`, `__thread_start`, `__thi`, `__thread_tid`, `thread
 Named: `_tls_sock_write`, `_tls_sock_write2`, `_tls_ktls_send`, `_tls_ktls_read_into`.
 
 Not named: `_tls_io_wait`, `__tt_word`, `__tt_release`, `__tt`, `tls_err_name`, `TlsConn_share`, `TlsConn_drop`, `__TlsConn_ptr`, `_tls_ptr`, `_tls_word`, `_tls_word_release`, `_tls_conn_new`, `_tls_conn_over`, `_tls_io_timeout`, `_tls_io_write_deadline`, `_tls_set_read_deadline`, `__tls_unarm`, `_tls_write_timeout`, `_tls_rx_pending`, `_tls_read_timed_out`, `__tls_rec_wait`, `__tls_rx_wait`, `__tls_arm`, `tls_over_transport`, `tls_transport_set_timeout`, `tls_transport_timeout_ms`, `tls_transport_peer`, `_tls_send`, `_tls_send2`, `_t_bget`, `_tls_u16`, `_tls_u32`, `_tls_u64`, `_u24`, `_tls_cat`, `_blk16`, `_rdint`, `_rand_bytes`, `_all_zero`, `__hybrid_shared`, `__downgrade_sentinel`, `__fill_tt`, `__fill`, `__consume`, `_read_record`, `_nonce`, `_tls_open_body`, `__decrypt_record`, `__rec_front`, `__open_front`, `__deliver`, `_tls_read_into_in`, `tls_read_into`, `_inner_type`, `__send_encrypted`, `_tls_seal_direction_to`, `_tls_rec_slack`, `_tls_rec_open`, `_tls_rec_close`, `_tls_pair_into`, `_tls_rec_range_to`, `_tls_rec_pair_to`, `_tls_ktls_of`, `tls_ktls_default`, `__tls_ktls_wanted`, `_tls_ktls_in`, `tls_key_update`, `_tls_key_update_in`, `tls_ktls_tx_ready`, `_tls_ktls_tx_ready_in`, `tls_ktls`, `_tls_ktls_auto`, `_tls_tx_take`, `_tls_tx_put`, `_tls_tx_flush`, `_send_plain`, `__next_hs`, `__build_client_hello`, `__parse_server_hello`, `__sh_alpn`, `__sh_suite`, `__suite_version`, `__suite_cipher`, `__is_hrr`, `_set_keys`, `__tls_gk`, `_psk_early`, `_psk_binder_over`, `_ct_eq32`, `__ch_patch_binder`, `tls_session_export`, `tls_socket`, `tls_is_resumed`, `_tls_rotate_keys`, `_tls_control_to`, `_tls_flush_control`, `_tls_post_fail`, `_tls_post_hs`, `__client_take_ticket`, `__sh_has_psk`, `_finished_mac`, `tls_connect_insecure`, `tls_alpn_pack`, `_alpn_offered`, `_alpn_offered_packed`, `__send_alert`, `__ee_alpn`, `CliHs_share`, `CliHs_drop`, `__CliHs_ptr`, `_cli_hs_new`, `_cli_hs_set_ext`, `_cli_hs_set_compat`, `_cli_hs_state`, `_cli_hs_version`, `_cli_hs_cipher`, `_cli_hs_kx_group`, `_cli_hs_resumed`, `_cli_hs_cv_scheme`, `_cli_hs_out_ch`, `_cli_hs_out_fin`, `_cli_hs_ext_in`, `_cli_hs_alpn_sel`, `_cli_hs_cert_msg`, `_cli_hs_cv_sig`, `_cli_hs_th_cert`, `_cli_hs_c_hs`, `_cli_hs_s_hs`, `_cli_hs_c_ap`, `_cli_hs_s_ap`, `__cli_hs_fail`, `_cli_hs_err`, `__cli_hs_errk`, `__cli_sess_load`, `_cli_hs_start`, `_cli_hs_start_in`, `_cli_hs_server_hello`, `_cli_hs_server_hello_in`, `__cli_find_ext`, `_cli_hs_message`, `_cli_hs_message_in`, `__cli_say_alert`, `__cli_abort`, `__tls_handshake`, `__tls_handshake_until`, `__tls_handshake_on`, `tls_attach_over`, `__cli_connect`, `tls_attach`, `tls_attach_alpn`, `tls_attach_resume`, `tls_connect_insecure_resume`, `tls_connect_resume`, `tls_group`, `tls_cv_scheme`, `tls_cert_msg`, `tls_cv_sig`, `tls_th_cert`, `tls_is_post_quantum`, `tls_alpn_is`, `tls_alpn_selected`, `__verify12`, `tls_connect`, `tls_attach_verify`, `tls_attach_alpn_verify`, `tls_attach_full`, `tls_attach_full_until`, `tls_connect_full`, `__verify_conn`, `_cmp_finished`, `__fail`, `tls_write`, `_tls_write_in`, `_tls_write_records`, `_tls_pair_slice`, `tls_prepare_write`, `_tls_prepare_write_in`, `tls_prepare_write2_to`, `_tls_prepare_write2_to_in`, `tls_write2`, `_tls_write2_in`, `tls_read`, `_tls_read_in`, `tls_close`, `_tls_close_in`, `__prf12`, `__aad12`, `__nonce12_aes`, `__nonce12_chacha`, `_tls_record12_to`, `__send_record_12`, `__decrypt_record_12`, `__tls12_setkeys`, `__tls12_handshake`.
+
+## `stdlib/std/trace.nu`
+
+Named: none.
+
+Not named: `__trace_local`, `trace_current`, `trace_active`, `trace_enter`, `trace_with`.
 
 ## `stdlib/std/udp.nu`
 
