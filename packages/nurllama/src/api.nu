@@ -1948,6 +1948,10 @@ $ `deps/hub/src/hub.nu`
     ( string_push_int m - . b loads . a loads ) ( string_push_str m ` loads (` )
     ( string_push_int m - . b ram . a ram ) ( string_push_str m ` from RAM, ` )
     ( string_push_int m - . b saved . a saved ) ( string_push_str m ` copied back), ` )
+    ? > . b far . a far {
+        ( string_push_int m - . b far . a far )
+        ( string_push_str m ` used from RAM, ` )
+    } {}
     ( string_push_int m / - . b bytes . a bytes 1048576 ) ( string_push_str m ` MiB in ` )
     ( string_push_int m / - . b ns . a ns 1000000 ) ( string_push_str m ` ms` )
 }
@@ -2024,8 +2028,8 @@ $ `deps/hub/src/hub.nu`
         // say how long that took
         : i t0 ( monotonic_ns )
         : ~ i reused 0
-        : ~ LmXcStat xs0 @ LmXcStat { 0 0 0 0 0 0 0 }
-        : ~ LmXcStat xs1 @ LmXcStat { 0 0 0 0 0 0 0 }
+        : ~ LmXcStat xs0 @ LmXcStat { 0 0 0 0 0 0 0 0 }
+        : ~ LmXcStat xs1 @ LmXcStat { 0 0 0 0 0 0 0 0 }
         // (a diffusion model generates while it reads the prompt: that
         // time is the generation's, not the prompt's)
         : ~ i dz_ns 0

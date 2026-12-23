@@ -1716,11 +1716,16 @@ $ `marks.nu`
 // (AGORA-1326) How the program's function `f` takes its argument `j`:
 // 1 taken over (a `sink`, declared or by the walk's summary and not
 // `inout`: __vflags' bit 4), 0 lent (neither `sink` nor `inout`), -1 for an
-// `inout` one, one past its parameters, or a function not in the program.
-// (C.Elab's argTakenB.)
+// `inout` one, or one past its parameters. Of a function not in the
+// program its summary says what it takes over (`string_free`, `vec_free`:
+// a `sink`; `vec_push`'s value: kept) and by its silence, or where it has
+// none, what it only reads or changes in place. (C.Elab's argTakenB.)
 @ __arg_taken TlMod m s f i j → i {
     : i fi ( __mget . m names f )
-    ? < fi 0 { ^ -1 } {}
+    ? < fi 0 {
+        ? | ( __sum_has_word m f `sink` j ) & ( __sum_has_word m f `keeps` j ) ! ( __svr_keep_m m f j ) { ^ 1 } {}
+        ^ 0
+    } {}
     ? >= j ( __np m fi ) { ^ -1 } {}
     : i fl ( __vflags m fi j )
     ? != 0 & fl 4 { ^ 1 } {}
@@ -1813,14 +1818,15 @@ $ `marks.nu`
 
 // (AGORA-1187) Is variable `k` of function `p` an option's or a result's
 // payload a match lends: bound by `let k payload vY T 0`, and not taken out
-// of its enum (__payload_taken)? (C.Elab's payloadLentB.)
+// of its enum (__payload_taken), which only a local's may be, no
+// parameter's? (C.Elab's payloadLentB.)
 @ __payload_lent TlMod m i p i k → b {
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
         ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
             ? ! & & ( __eq ( __wd m p l 4 ) `T` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
-            ^ ! ( __payload_taken m p k )
+            ^ | < ( __pint_from ( __wd m p l 3 ) 1 ) ( __np m p ) ! ( __payload_taken m p k )
         } {}
         = l + l 1
     }
@@ -2922,7 +2928,8 @@ $ `marks.nu`
             ? | < nw 4 ! ( __vref ( __wd m p l 3 ) ) { ^ F } {}
             : i y ( __pint_from ( __wd m p l 3 ) 1 )
             ? & == nw 6 ( __eq ( __wd m p l 2 ) `payload` ) {
-                : b t0 & ( __eq ( __wd m p l 4 ) `T` ) ( __eq ( __wd m p l 5 ) `0` )
+                : s vn ( __wd m p l 4 )
+                : b t0 & ( __eq ( __wd m p l 5 ) `0` ) | ( __eq vn `T` ) & ( __eq vn `F` ) ( __is_result ( __vtyd m p y `` ) )
                 ^ ! & & t0 >= y ( __np m p ) ( __payload_taken m p k )
             } {}
             ^ & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __cursor m t k y )
@@ -3740,9 +3747,13 @@ $ `marks.nu`
         ^ @ !String String { T ( __f1 `.getr %` ( string_data ( __ns x ) ) ) }
     } {}
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `F` ) ( __eq ( __rw m t r off 3 ) `0` ) {
-        // a result's error, its first variant's payload, lent
+        // a result's error, its first variant's payload, lent; or taken
+        // out of a local binding's, as a `T` arm's is (`.takel`)
         ? & ( __vref w1 ) ( __is_result ( __vtyd m p ( __pint_from w1 1 ) `` ) ) {
             : i x \ ( __pvar m t w1 )
+            ? & & >= ( __pint_from w1 1 ) ( __np m p ) != dest ( __nil ) ( __payload_taken m p dest ) {
+                ^ @ !String String { T ( __f1 `.takel %` ( string_data ( __ns x ) ) ) }
+            } {}
             ^ @ !String String { T ( __f1 `.getl %` ( string_data ( __ns x ) ) ) }
         } {}
         // (AGORA-1187) an option's `None` arm: no value, but nurlc binds its

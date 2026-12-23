@@ -527,9 +527,9 @@ machine runs short of memory, after the second level's, and the file is then
 read through its mapping. `NURLLAMA_EXPERT_DIRECT=1` or `0` decides it
 instead; with `1` the buffers stay whatever the memory.
 
-A slot holds an expert exactly as the all-resident stack holds it, and
-the same kernels run over the slots — only the expert table changes,
-expert → slot — so the **logits are those of the all-resident run, byte
+A slot holds an expert exactly as the all-resident stack holds it
+(NemoChonk's down projections excepted: below), and the same kernels run
+over the slots — only the expert table changes, expert → slot — so the **logits are those of the all-resident run, byte
 for byte**, with any number of slots: a prefill chunk whose experts are
 more than the slots runs them in rounds. Every way experts are stored
 streams: a GGUF's stacks (f32, q8_0 and mxfp4 through the batched expert matvec,
@@ -554,7 +554,13 @@ and write — the expert → slot table, a layer's picks, their slots — so no
 copy stands between them, and the device is never drained for an answer.
 NemoChonk's router reads what is there before the layer's token mixer: it
 runs first, and the missing experts load while the device does the mixer and
-the shared expert. And a prompt longer than a prefill chunk goes
+the shared expert. What the step then waits for is their up projections
+alone: a ReLU² leaves 85 % of an expert's hidden units at zero, and the few
+columns of its down projection that the others need are read over the bus,
+from the copy in RAM, until the projection comes to its slot in a turn that
+has nothing else to load. On a CUDA device with tensor cores these
+projections lie by columns, the same bytes in another order and the same sums
+(`src/downkern.nu`). And a prompt longer than a prefill chunk goes
 **layer-major**: every chunk through a layer before the next layer, the
 chunks' residuals kept on the device in between, so each layer's experts
 load once for the whole prompt rather than once a chunk (experts with a
@@ -612,8 +618,8 @@ the context gives, down to 4096, and below that the load is refused.
 size set by hand keeps it: the context is then what is left beside it.
 `NURLLAMA_EXPERT_CACHE` (MiB) or `NURLLAMA_EXPERT_SLOTS` (experts) sets it,
 and `NURLLAMA_VERBOSE=1` / `NURLLAMA_PROF=1` report it — slots, loads,
-hits, the loads that came from RAM and the experts copied back there, and
-the bytes and time read; the server's log says so for each request.
+hits, the loads that came from RAM, the experts copied back there and the
+down projections used from there, and the bytes and time read; the server's log says so for each request.
 `tests/expert_stream_test.sh` holds every form to its all-resident run at 8,
 3 and 1 slots, with the level in RAM and without, read either way, on CUDA
 and on the CPU backend, and the EXL3 experts to transformers.

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.10] — 2026-12-23
+
+### Added
+
+- **Page-locked memory in pieces** (AGORA-1576): `gk_pieces kit n bytes` is room
+  for `n` pieces that come and go (`gk_pieces_put`), and
+  `gk_call_pieces_in c name t` binds them to a checked kernel as one row of
+  bytes, read over the bus with `LD32`, `LD16` and `LD` at the places
+  `gk_pieces_at t k off` counts. Every read is checked against its piece; where
+  there is none, or none any more, it is 0.
+
 ## [0.13.9] — 2026-12-23
 
 Requires gpu 0.19.7.
