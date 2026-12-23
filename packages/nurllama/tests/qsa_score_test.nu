@@ -45,6 +45,9 @@ $ `src/kernels.nu`
     ^ == ( slice_u32_le gv off ) ( f32_to_bits want )
 }
 
+// The f32 a downloaded or uploaded word holds.
+@ word_f32 ( Slice u ) gv i off → f32 { ^ ( bits_to_f32 ( slice_u32_le gv off ) ) }
+
 // One case: `batch` positions from pos0, nhi heads of dhi dims, block size
 // kp, topkb blocks kept. F when a score differs from the host recomputation
 // (it says which), or a within-budget position touched isc.
@@ -227,11 +230,40 @@ $ `src/kernels.nu`
         ? > ncb topkb { = want + want ncb } {}
         = i + i 1
     }
-    ? & == diff 0 == scored want { ^ T } {}
+    // (both could be wrong the same way, where one launch is no other kernel:
+    // three positions against the host's own sum, weights by its own index)
+    : f den ( float_sqrt # f * dhi ? wd nhi 1 )
+    : ~ i off 0
+    = i 0
+    ~ < i ? < batch 3 batch 3 {
+        : i at + b0 i
+        : i ncb / + + pos0 at 1 kp
+        : ~ i k 0
+        ~ < k ? > ncb topkb ncb 0 {
+            : ~ f sum 0.0
+            : ~ i h 0
+            ~ < h nhi {
+                : ~ f d 0.0
+                : ~ i j 0
+                ~ < j dhi {
+                    = d + d * # f ( word_f32 ( slice_from_vec [u] qraw ) * 4 + * + * at nhi h dhi j ) # f ( word_f32 ( slice_from_vec [u] praw ) * 4 + * k dhi j )
+                    = j + j 1
+                }
+                : f w ? wd # f ( word_f32 ( slice_from_vec [u] wraw ) * 4 + * at nhi h ) 1.0
+                ? > d 0.0 { = sum + sum * w d } {}
+                = h + h 1
+            }
+            : f e - # f ( word_f32 v1 * 4 + * i maxblk k ) / sum den
+            ? & < e 0.0001 > e -0.0001 {} { = off + off 1 }
+            = k + k 1
+        }
+        = i + i 1
+    }
+    ? & & == diff 0 == scored want == off 0 { ^ T } {}
     ( nurl_print `  FAIL one launch against one each: pos0 ` ) ( nurl_print_int pos0 ) ( nurl_print ` b0 ` ) ( nurl_print_int b0 ) ( nurl_print ` batch ` ) ( nurl_print_int batch )
     ( nurl_print ? wd ` weighted` `` )
     ( nurl_print ` nhi ` ) ( nurl_print_int nhi ) ( nurl_print ` dhi ` ) ( nurl_print_int dhi )
-    ( nurl_print `: words that differ ` ) ( nurl_print_int diff ) ( nurl_print `, scored ` ) ( nurl_print_int scored ) ( nurl_print ` of ` ) ( nurl_print_int want ) ( nurl_println `` )
+    ( nurl_print `: words that differ ` ) ( nurl_print_int diff ) ( nurl_print `, off the host's ` ) ( nurl_print_int off ) ( nurl_print `, scored ` ) ( nurl_print_int scored ) ( nurl_print ` of ` ) ( nurl_print_int want ) ( nurl_println `` )
     ^ F
 }
 
@@ -296,7 +328,8 @@ $ `src/kernels.nu`
     ? ( same_bits_w kit 5000 0 37 4 128 1 8 T ) {} { = fails + fails 1 }
     ? ( same_bits_w kit 900 21 48 5 96 3 16 T ) {} { = fails + fails 1 }
     ? ( same_bits_w kit 19900 40 300 4 32 1 20050 T ) {} { = fails + fails 1 }
-    = cases + cases 4
+    ? ( same_bits_w kit 5000 3 5 4 128 1 8 T ) {} { = fails + fails 1 }
+    = cases + cases 5
     ( nurl_print `scores: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the host recomputation` )
     ^ ? == fails 0 0 1
 }
