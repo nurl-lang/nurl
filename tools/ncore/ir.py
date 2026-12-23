@@ -225,10 +225,16 @@ class Types:
         """Has an option or a result of this type a value that owns nothing,
         which a place can hold once its value was taken: None, and of a
         result the side that has one?"""
-        if ty[0] == "opt":
+        return ty[0] == "opt" or (ty[0] == "res" and any(self.side_empties(t) for t in ty[1:3]))
+
+    def side_empties(self, t):
+        """…a side: a Vec's or a Box's null owns nothing, and neither does a
+        struct each of whose fields has a value that does not."""
+        if t is None or not self.owning(t) or self.copyable(t) or self.empties(t) or t[0] in ("vec", "box"):
             return True
-        return ty[0] == "res" and any(
-            t is None or not self.owning(t) or self.copyable(t) or self.empties(t) for t in ty[1:3])
+        return (t[0] == "named" and t[1] in self.prog.structs
+                and "drop__" + t[1] not in getattr(self.prog, "fn_flags", ())
+                and all(self.side_empties(f) for f, _ in self.prog.structs[t[1]]))
 
     def owning(self, ty, seen=()):
         """Does a value of this type own heap memory when it is an owner?"""

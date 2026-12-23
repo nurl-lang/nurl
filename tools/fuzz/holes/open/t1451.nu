@@ -1,12 +1,12 @@
 $ `stdlib/core/string.nu`
 
-@ mk s x → ?String { ^ @ ?String { T ( string_from x ) } }
+: B { String f }
 
-@ f b c → v {
-    : ?String x ( mk `x long string on the heap` )
-    : ?String y ( mk `y long string on the heap` )
-    : ~ ? String keep ( mk `k long string on the heap` )
-    = keep ? c x y
+@ g b c b d → v {
+    : B b @ B { ( string_from `a long string on the heap` ) }
+    : String x ( string_from `x long string on the heap` )
+    : String y ( string_from `y long string on the heap` )
+    : String keep ? c ? d . b f x y
 }
 
-@ main → i { ( f T ) ( f F ) ^ 0 }
+@ main → i { ( g T T ) ( g T F ) ( g F T ) ( g F F ) ^ 0 }

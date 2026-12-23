@@ -76,9 +76,11 @@
   empty** (AGORA-1499). With `D` a type with a `% Drop`, a field `?D`, `!i D` or
   `!D String` goes to a `sink` as a `String` field does: by its path, `( eat . w
   r )`, through a name, `: ?D o . w r  ( eat o )`, out of a struct in a struct, an
-  option's payload or a call's result. An option was refused there. What the
-  struct cannot be left without is refused: a result neither side of which can be
-  copied (`!D X`); and a field read through a join or a value block, `( eat ? c .
+  option's payload or a call's result. An option was refused there. A side that is
+  a struct of options, results or Vecs can be left empty too (`!Conf X` with `:
+  Conf { ?D d }`); it was left all zeros, and `X`'s destructor ran on them. What
+  the struct cannot be left without is refused: a result neither side of which
+  can be empty (`!D X`); and a field read through a join or a value block, `( eat ? c .
   w r . u r )`, out of what a call lent, `( eat . ( same w ) r )`, or out of the
   payload of an enum. Each of these released the value twice. Hand over the whole
   struct, or match the field in place.

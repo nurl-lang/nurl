@@ -2620,7 +2620,9 @@ are dropped, moved and copied by the same rules:
   a binding may not borrow one past the block its struct is dropped
   in.
   An option of such a value does have an empty state, `None`, and so does
-  a result of which one side is free of such values (`!i D`, `!D String`).
+  a result of which one side is free of such values (`!i D`, `!D String`)
+  or can be left empty in its turn: an option, a `Vec`, or a struct of
+  these.
   A field of these types goes to a `sink` as a `String` field does
   (`( eat . w opt )`, `: ?D o . w opt  ( eat o )`): it is left empty, and
   the struct releases the rest of itself. The field has to be read

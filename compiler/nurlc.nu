@@ -15016,7 +15016,18 @@ unsafe @ eng_keep_fn → v {
     ^ | ( __et_side_empties ( et_at t ET_E1 ) ) ( __et_side_empties ( et_at t ET_E2 ) )
 }
 
-@ __et_side_empties i t → b { ^ | | | == t ET_NONE ! ( et_owning t ) ( et_copyable t ) ( et_empties t ) }
+// …a side: a Vec's or a Box's null owns nothing, and neither does a struct each
+// of whose fields has a value that does not (nurlc's __empty_named).
+@ __et_side_empties i t → b {
+    ? | | | == t ET_NONE ! ( et_owning t ) ( et_copyable t ) ( et_empties t ) { ^ T } {}
+    ? | == ( et_kind t ) EK_VEC == ( et_kind t ) EK_BOX { ^ T } {}
+    ? | | ! ( et_flag t ETF_STRUCT ) ( et_flag t ETF_HANDLE ) ( eng_own_dtor t ) { ^ F } {}
+    : i n ( et_at t ET_F_N )
+    : ~ b all T
+    : ~ i k 0
+    ~ & all < k n { ? ! ( __et_side_empties ( et_field_ty t k ) ) { = all F } {} = k + k 1 }
+    ^ all
+}
 
 // Does a value of this type own heap memory when it is an owner?
 @ __et_owning i t → b {
@@ -127534,10 +127545,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 
 // The value of type `ty` that drops nothing, `` where there is none: none
 // of a type with a destructor and no copy; `F` of an option; of a result
-// the arm that has one, `T` where the error has not, at any depth.
+// the arm that has one, `T` where the error has not, at any depth; of a
+// struct its fields', of a handle null.
 @ __empty_value s ty → s {
-    ? ( __nc_drop_ty ty ) { ^ ( nurl_str_cat `` `` ) } {}
-    : s fs ? != 0 ( nurl_str_starts ty `{ i1, ` ) ( __seplist_rest ( __agg_fields ty ) ) ``
+    ? == 0 ( nurl_str_starts ty `{ i1, ` ) { ^ ( __empty_named ty ) } {}
+    : s fs ( __seplist_rest ( __agg_fields ty ) )
     : s e ( seplist_first ( __seplist_rest fs ) )
     ? == 0 ( nurl_str_len e ) { ^ ( nurl_str_cat `zeroinitializer` `` ) } {}
     : s ev ( __empty_value e )
@@ -127547,6 +127559,33 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ? != 0 ( nurl_str_len pv ) { ^ ( nurl_str_cat ( nurl_str_cat4 `{ i1 true, ` p ` ` pv ) ( nurl_str_cat3 `, ` e ` zeroinitializer }` ) ) } {}
     ? != 0 ( nurl_str_len ev ) { ^ ( nurl_str_cat ( nurl_str_cat4 `{ i1 false, ` p ` zeroinitializer, ` e ) ( nurl_str_cat3 ` ` ev ` }` ) ) } {}
     ^ ( nurl_str_cat `` `` )
+}
+
+@ __empty_named s ty → s {
+    : s zero ( nurl_str_cat `zeroinitializer` `` )
+    ? | | ! ( __nc_drop_ty ty ) != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) { ^ ? ( __clone_supported ty g_root_syms ) zero ( __empty_fields ty zero ) } {}
+    ? | ( __has_user_drop ty ) ( __is_libh ty ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( __empty_fields ty `` )
+}
+
+// …of a struct, field by field; `none` of any other type.
+@ __empty_fields s ty s none → s {
+    ? == 0 ( nurl_str_starts ty `%` ) { ^ ( nurl_str_cat none `` ) } {}
+    : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
+    : i fc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sname `__field_count` ) )
+    ? == fc 0 { ^ ( nurl_str_cat none `` ) } {}
+    : ~ s acc ``
+    : ~ b zeros T
+    : ~ i k 0
+    ~ < k fc {
+        : s ft ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__type` ) ) )
+        : s c ( __empty_value ft )
+        ? == 0 ( nurl_str_len c ) { ^ ( nurl_str_cat `` `` ) } {}
+        ? ! ( seq c `zeroinitializer` ) { = zeros F } {}
+        = acc ( nurl_str_cat4 acc ? == k 0 `{ ` `, ` ( nurl_llty ft ) ( nurl_str_cat ` ` c ) )
+        = k + k 1
+    }
+    ^ ? zeros ( nurl_str_cat `zeroinitializer` `` ) ( nurl_str_cat acc ` }` )
 }
 
 // `__nurl_zero_if.<n>(i1 c, ptr p)` empties the `fl` at `p` (__empty_const)
@@ -140772,7 +140811,8 @@ unsafe @ __dce_print_range i from i to → v {
 // `alloca i1`; when every store that can reach a load of it stores the
 // same constant (a store overwritten in the same block before anything
 // reads the flag does not count) and nothing else takes its address, the
-// flag is that constant: its alloca, stores and loads go, and a
+// flag is that constant (a store of what was loaded from the flag itself
+// adds no value to it): its alloca, stores and loads go, and a
 // `__dropif[v]_T(i1 false, …)` — the drop of a binding that never owns —
 // goes with them. The flags' answers can depend on each other (a moved
 // flag is stored from another's load), so the flag pass repeats until
@@ -140786,7 +140826,8 @@ unsafe @ __dce_print_range i from i to → v {
 // resolves.
 : ~ i g_fold_flags 0
 // Six words per register: 0 kind (0 none, 1 i1 constant, 2 text alias),
-// 1-2 the constant or the alias's byte range, 3 flag state (0 not a flag,
+// 1-2 the constant or the alias's byte range (1, of a load of a flag not
+// folded: that flag + 1), 3 flag state (0 not a flag,
 // 1 flag, 2 address taken, 3 constant false, 4 constant true), 4 values a
 // live store can leave (bit 1 false, 2 true, 4 unknown, 8 read), 5 the
 // pending store not yet known to be live (same bits, 0 none; in a first
@@ -142279,6 +142320,15 @@ unsafe @ __fold_rec_load i r i f → v {
     = g_fold_loads ( __fold_rec2 g_fold_loads g_fold_nld g_fold_ldcap r f )
     = g_fold_ldcap g_fold_grown
     = g_fold_nld + g_fold_nld 1
+    ? == 0 ( __fold_kind r ) { ( __fold_put r 1 + f 1 ) } {}
+}
+
+// Is the value read into g_fold_k, g_fold_x, g_fold_y what a load of flag `f`
+// gave? Stored back into f, it is a value f has held.
+@ __fold_loaded_from i f → b {
+    ? != g_fold_k 2 { ^ F } {}
+    : i r ( __fold_reg g_fold_x g_fold_y )
+    ^ & & >= r 0 == g_fold_end g_fold_y & == 0 ( __fold_kind r ) == ( __fold_get r 1 ) + f 1
 }
 
 // A store of an unknown value, [x, y), not yet known to be live; its index.
@@ -142575,6 +142625,7 @@ unsafe @ __fold_commit_all → v {
         : i vx g_fold_x
         : i vy g_fold_y
         ( __fold_operand vx vy T )
+        ? ( __fold_loaded_from sf ) { ^ T } {}
         : ~ i bits ? == g_fold_k 1 ? == g_fold_x 1 2 1 4
         // A later round reads the value again if the store is live.
         ? & g_fold_rec == bits 4 { = bits | 4 << + ( __fold_rec_dstore vx vy ) 1 3 } {}
@@ -142820,7 +142871,7 @@ unsafe @ __fold_replay → v {
         : i f ( nurl_peek # s g_fold_dstores * k 3 )
         ? >= f 0 {
             ( __fold_operand ( nurl_peek # s g_fold_dstores + * k 3 1 ) ( nurl_peek # s g_fold_dstores + * k 3 2 ) T )
-            : i bits ? == g_fold_k 1 ? == g_fold_x 1 2 1 4
+            : i bits ? == g_fold_k 1 ? == g_fold_x 1 2 1 ? ( __fold_loaded_from f ) 0 4
             ( __fold_put f 4 | ( __fold_get f 4 ) bits )
         } {}
         = k + k 1
