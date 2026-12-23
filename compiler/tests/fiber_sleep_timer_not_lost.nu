@@ -49,5 +49,5 @@ $ `stdlib/std/time.nu`
     : ~ i ok 0
     ~ & < r 30 | < r 3 < - ( monotonic_ms ) t0 8000 { ? == ( __round ) 64000 { = ok + ok 1 } {} = r + r 1 }
     ( nurl_println ? == ok r `every round finished whole` `a round did not` )
-    ^ 0
+    ^ ? == ok r 0 1
 }

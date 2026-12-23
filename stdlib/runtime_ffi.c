@@ -8805,9 +8805,9 @@ void nurl_runtime_run(void) {
     pthread_mutex_lock(&nurl__sched_life);
     int stopped = nurl__sched.initialized && NURL_SCHED_STOPPING();
     if (stopped) nurl__sched_stop();
+    else if (!nurl__sched.initialized) nurl__sched_start(0);
     pthread_mutex_unlock(&nurl__sched_life);
     if (stopped) return;
-    nurl__sched_ensure();
     pthread_mutex_lock(&nurl__sched.pending_lock);
     while (nurl__sched.pending > 0 && !NURL_SCHED_STOPPING()) {
         pthread_cond_wait(&nurl__sched.pending_zero, &nurl__sched.pending_lock);
@@ -10088,7 +10088,8 @@ NURL_TLS_FN long long nurl_reactor_wait_io(long long fd, long long events, long 
 
 NURL_TLS_FN long long nurl_fiber_sleep_ms(long long ms) {
     if (ms <= 0) { nurl_fiber_yield(); return 0; }
-    nurl__reactor_wait(-1, 0, ms);
+    /* (No poller could be started: this worker sleeps instead.) */
+    if (nurl__reactor_wait(-1, 0, ms) < 0) return nurl_sleep_blocking_ms(ms);
     return 0;
 }
 
@@ -10680,6 +10681,7 @@ static int nurl__reactor_wait_k(long long fd, short events, long long timeout_ms
     NurlWorker *w = nurl__tls_worker;
     if (!w || !w->current) return -1;  /* not on a fiber */
     nurl__reactor_start_if_needed();
+    if (!__atomic_load_n(&nurl__reactor.started, __ATOMIC_ACQUIRE)) return -1;
 
     /* Spin-then-park (nurl__spin_ready). Here a park costs two
      * cross-thread wake chains (pipe poke to the reactor, then cond-var
@@ -10771,7 +10773,8 @@ NURL_TLS_FN long long nurl_reactor_wait_io(long long fd, long long events, long 
 
 NURL_TLS_FN long long nurl_fiber_sleep_ms(long long ms) {
     if (ms <= 0) { nurl_fiber_yield(); return 0; }
-    nurl__reactor_wait(-1, 0, ms);
+    /* (No poller could be started: this worker sleeps instead.) */
+    if (nurl__reactor_wait(-1, 0, ms) < 0) return nurl_sleep_blocking_ms(ms);
     return 0;
 }
 
@@ -10799,7 +10802,7 @@ NURL_TLS_FN long long nurl_fiber_park_io_with_mutex_ms(long long mutex_h, long l
         }
     }
     nurl__reactor_start_if_needed();
-    if (!nurl__reactor.started) return -1;
+    if (!__atomic_load_n(&nurl__reactor.started, __ATOMIC_ACQUIRE)) return -1;
     pthread_mutex_lock(&nurl__reactor.lock);
     NurlReactorWait *wt = nurl__reactor.freelist;
     if (wt) nurl__reactor.freelist = wt->next;
