@@ -62093,6 +62093,17 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ | | | | | | ( seq t `i1` ) ( seq t `i8` ) ( seq t `i16` ) ( seq t `i32` ) ( seq t `i64` ) ( seq t `double` ) ( seq t `float` )
 }
 
+// …and for `= o ? d e ( mk )`: the runs the join lends what it selected, which
+// may be o's own value under any name an arm has for it. e, bound by
+// `? c o ( mk )`, gives o its value back as the arm hands it on, and the store
+// released it under o.
+@ mem_ud_join_lend_cond i syms i cg i tt → s {
+    : i jt ? == tt TT_LBRACE g_blk_tail_eff tt
+    : s own ( nurl_sym_get syms `__last_join_own__` )
+    ? || || && != jt TT_QUEST != jt TT_QUESTQUEST == 0 ( nurl_str_len own ) ( seq own `true` ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ? ( seq own `false` ) ( nurl_str_cat `1` `` ) ( __not_i1 cg own )
+}
+
 @ __ud_keyable s vt → b {
     : s ll ( nurl_llty vt )
     // (An option or a result by its active side, as mem_ud_ident_key keys
@@ -95010,6 +95021,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // `( rc_clone r )`, has the old share's block. Kept as the old one,
         // the new share was never released — agora #475.)
         ? & __ud_unk_lend == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( nurl_str_cat `1` `` ) } {}
+        ? && __ud_kgo == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( mem_ud_join_lend_cond syms cg bck_rhs_tt ) } {}
         : s __ud_lco ( nurl_sym_get syms `__last_call_own__` )
         ? & & & != 0 ( nurl_str_len __ud_kcond ) == __ud_tt TT_LPAREN != 0 ( nurl_str_len __ud_lco ) ! ( seq __ud_lco `false` ) {
             : s __ud_nl ( nurl_cg_reg cg )
@@ -95087,6 +95099,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // (An old value whose drop runs code of the program's own leaves
         // its slot before that code runs: mem_udrop_take_old.)
         : ~ s __ud_late ``
+        ( __jpb_renewed syms __ud_ptr )
         ? & & & != 0 ( nurl_str_len __ud_ptr ) ! ( seq bck_rhs_val name ) | | == 0 ( nurl_str_len __ud_borrow ) __ud_self_lend __ud_other_lend ! __ud_same
         {  // (By the type the binding was registered with: an option /
             // result binding's drop is its twin `%__opt.T` — the value type
@@ -129569,6 +129582,8 @@ unsafe @ __jpb_note i cg s up s bit → v {
         : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         : s k ( nurl_str_cat src `__jpbby` )
         ( nurl_sym_def syms k ( nurl_str_cat4 ( nurl_sym_get syms k ) ptr ` ` ( nurl_str_cat slot ` ` ) ) )
+        // (…and whether an `=` below gave it another value, __jpb_renewed.)
+        ( nurl_sym_def syms ( nurl_str_cat src `__jpbre` ) `` )
     }
 }
 
@@ -129603,7 +129618,37 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // `src` takes back what `slot` says it moved into `ptr`, where `ptr` holds
 // it still.
 @ __jpb_back i syms i cg s ptr s src s slot → v {
-    ( __jpb_back_held syms cg ptr src ( __jpb_held cg ( mem_udrop_flag_get syms cg ptr ) slot ) )
+    ( __jpb_back_held syms cg ptr src ( __jpb_same syms cg ptr src ( __jpb_held cg ( mem_udrop_flag_get syms cg ptr ) slot ) ) )
+}
+
+// The owner `src` is given a value by an `=`: what a binding of a join moved
+// out of it may be its old one from here on (__jpb_same).
+@ __jpb_renewed i syms s src → v {
+    ? | == 0 ( nurl_str_len src ) == 0 ( nurl_sym_len2 syms src `__jpbby` ) { ^ v } {}
+    ( nurl_sym_set_deep syms ( nurl_str_cat src `__jpbre` ) `1` )
+}
+
+// `held`, on the runs `src` holds the value that moved into `ptr`. Given
+// another one since, `src` owns that, and `ptr` keeps the old value and
+// releases it: handed back, it was released by no one, or a value `src` only
+// borrows was released twice. Told by its key. (In a loop the `=` may be
+// further down.) A type without one hands it back as it is.
+@ __jpb_same i syms i cg s ptr s src s held → s {
+    ? && == 0 ( nurl_sym_len2 syms src `__jpbre` ) == 0 g_loop_nest { ^ ( nurl_str_cat held `` ) } {}
+    : s ty ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) )
+    ? || || == 0 ( nurl_str_len ty ) ! ( seq ty ( __udty_val ( nurl_sym_get2 syms src `__udty` ) ) ) ! ( __ud_keyable ty ) { ^ ( nurl_str_cat held `` ) } {}
+    : s a ( __jpb_key_at cg ty ptr )
+    : s b ( __jpb_key_at cg ty src )
+    ? || == 0 ( nurl_str_len a ) == 0 ( nurl_str_len b ) { ^ ( nurl_str_cat held `` ) } {}
+    : s c ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = icmp eq i8* ` ) ( nurl_print a ) ( nurl_print `, ` ) ( nurl_print b ) ( nurl_print `\n` )
+    ^ ( __and_i1 cg held c )
+}
+
+@ __jpb_key_at i cg s ty s ptr → s {
+    : s v ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print v ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
+    ^ ( mem_ud_ident_key cg ty v )
 }
 
 @ __jpb_back_held i syms i cg s ptr s src s held → v {
@@ -129636,7 +129681,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
         : b stays ( __src_stays syms up src keep )
         ? | | out stays != 0 ( nurl_sym_len2 syms src `__jpb` ) {
             : s held ( __jpb_held cg bit slot )
-            ? stays { ( __jpb_back_held syms cg holder src held ) } {
+            ? stays { ( __jpb_back_held syms cg holder src ( __jpb_same syms cg holder src held ) ) } {
                 ? out { ( __jpb_note cg src held ) } { ( __jpb_hand_on syms cg src holder held keep bind ) }
             }
         } {}
