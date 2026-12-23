@@ -180,6 +180,7 @@ jobs:
               - 'tools/tests/test_arithmetic_safety.py'
               - 'compiler/tests/enum_tree_drop.nu'
               - 'compiler/tests/nested_field_store.nu'
+              - 'tools/fuzz/ownmatrix.py'
       # `code` is everything outside the webdocs paths, outside formal/
       # (the memory-model proof, which nothing is compiled from) and
       # other than CHANGELOG.md: a PR whose only change is the changelog
@@ -412,6 +413,9 @@ jobs:
         # clean (Agora #232). No toolchain.
         shell: bash
         run: python3 tools/tests/test_holes_check.py
+
+      - name: The ownership matrix makes the programs it says it makes
+        run: python3 tools/tests/test_ownmatrix.py
       - name: Tree sweep time-limit controls
         # tools/tree_sweep.sh against stand-in compilers: a compile that
         # hangs is stopped at NURL_SWEEP_TIMEOUT and named first, one far
@@ -1347,9 +1351,40 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  ownership-matrix:
+    name: ownership matrix against the base commit
+    needs: changes
+    if: needs.changes.outputs.compiler == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: nurllang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      # tools/fuzz/ownmatrix.py: small programs that reach a value of some
+      # type in some way and hand it on in another (850,000 of them), each
+      # refused or right under ASan, LSan and a count of its destructors.
+      # Thousands are wrong on main (docs/LIMITATIONS.md), so a pull request
+      # answers for the ones that are right with its base's compiler and
+      # wrong with its own. Another sample every run.
+      - name: No program goes from right to wrong
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          SEED: ${{ github.run_id }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --no-tags --depth=1 origin "$BASE"
+          echo "seed $SEED, base $BASE"
+          python3 tools/fuzz/ownmatrix.py --count 3000 --seed "$SEED" --base "$BASE"
+
   build-test:
     name: build + bootstrap fixed point + test corpus
-    needs: [changes, build-corpus, build-gates, build-gates-2, pr-reverts, arc-race, runner-controls]
+    needs: [changes, build-corpus, build-gates, build-gates-2, pr-reverts, arc-race, runner-controls, ownership-matrix]
     # Skipped exactly when its parts are (a docs-only change), so the
     # required check reads as satisfied then, as before. Otherwise it waits
     # for all three and fails unless every one succeeded. A Markdown-only
@@ -1368,9 +1403,12 @@ jobs:
           REVERTS: ${{ needs.pr-reverts.result }}
           ARC: ${{ needs.arc-race.result }}
           RUNNER: ${{ needs.runner-controls.result }}
+          OWN: ${{ needs.ownership-matrix.result }}
           CODE: ${{ needs.changes.outputs.code }}
         run: |
-          echo "build-corpus=$CORPUS build-gates=$GATES build-gates-2=$GATES2 pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER code=$CODE"
+          echo "build-corpus=$CORPUS build-gates=$GATES build-gates-2=$GATES2 pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER ownership-matrix=$OWN code=$CODE"
+          # (runs when the compiler changes; skipped otherwise)
+          [ "$OWN" = success ] || [ "$OWN" = skipped ] || exit 1
           # pr-reverts runs on a pull request only; anywhere else it is skipped.
           [ "$REVERTS" = success ] || [ "$REVERTS" = skipped ] || exit 1
           [ "$GATES" = success ] && [ "$GATES2" = success ] || exit 1

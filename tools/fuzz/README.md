@@ -470,6 +470,35 @@ Two, both fixed at the source the same day (see `FINDINGS.json`):
    now refuses a modulus over 8192 bits and an exponent outside odd
    3 .. 2^32−1 (`rsa_pubkey_bounds`).
 
+## Ownership matrix (`ownmatrix.py`)
+
+Who owns a value, over every way to reach it and to hand it on. A program is one
+safe function: it reaches a value of a TYPE by a SOURCE, hands it to a CONSUMER,
+does something AFTER with the place it came from, in a CONTEXT, and leaves by an
+EXIT: 850,000 of them. nurlc may refuse the function. One it accepts must touch
+no freed memory and leak nothing (ASan, LSan), read the numbers its source and
+consumer imply, and run the destructor of every value once.
+
+```sh
+python3 tools/fuzz/ownmatrix.py --count 4000 --seed 7      # a sample
+python3 tools/fuzz/ownmatrix.py --base origin/main         # …and what main does with it
+python3 tools/fuzz/ownmatrix.py --show H/field/sink/none/top/end      # one program
+python3 tools/fuzz/ownmatrix.py --type H,oH --consumer push,lit --all --context top --exit end
+```
+
+Thousands of these programs are wrong on main (`docs/LIMITATIONS.md` has the
+holes behind them), so the exit status of a plain run is no gate. With `--base
+REF` the same programs run with REF's compiler too, built from its commit, and
+only a program REF has right and this compiler has wrong counts. CI does that for
+every pull request that changes the compiler (3,000 programs, another sample
+each run), the weekly run with 30,000 against the last release. `--base` lists
+newly refused programs as well; whether a refusal is right is for the author to
+say.
+
+What it cannot say: two values in one expression, a source within a source, a
+value that goes through several functions, threads. Its types are the ones in
+`TYPES`; a hole found by hand in a type or a form it lacks belongs in here.
+
 ## Scope / future
 
 Covers integer + int↔float value semantics (`gen.py`) and the structural
