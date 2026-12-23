@@ -1,9 +1,9 @@
 ### Fixed
 
 - **A borrowed value given to what outlives its owner is copied where its type
-  can be copied, whatever way it was borrowed** (AGORA-1471); one that cannot
-  is refused, as before. These compiled in safe code and read or released freed
-  memory, or leaked:
+  can be copied, however it was borrowed** (AGORA-1471), but for the forms under
+  Known issues; one that cannot is refused, as before. These compiled in safe
+  code and read or released freed memory, or leaked:
   - a payload of an element, `?? ( vec_at v 0 ) { Node t → { ^ t } … }`, and a
     field of a loop's element or of what a call lends, `^ . ( vec_at v 0 ) f`,
     handed back out of the function whose value the Vec is;
@@ -45,7 +45,7 @@
   picked both releasing the value. `: ?String a { : ?String z …  ( pick z o ) }`
   is copied where the call picks the block's own `z`; it was refused.
 
-- **What a function hands back never dies with it, however it is written**
+- **What a function hands back is its own value or a copy in the forms below**
   (AGORA-1456). These read freed memory in safe code, or leaked, and now hand
   back the value or a copy:
   - a returned literal whose field is a block or a join over a local or a field
@@ -70,11 +70,11 @@
   or pushed, on the runs `a` was not `o`'s; on the others `o`'s value was
   released under it.
 
-- **What a `: ~` cursor hands on is the value it holds** (AGORA-1521). `: ~
-  String a o` given another value by `=`, on some path or in some round of a
-  loop, and then passed to a `sink`, pushed, stored in a field, put in a literal
-  or given a second name (`: String w a`): it hands on the value where it owns
-  it, and a copy where it borrows one. `o` keeps its value. The compiler asked
+- **What a `: ~` cursor hands on is the value it holds** (AGORA-1521; AGORA-1508,
+  under Known issues, is left). `: ~ String a o` given another value by `=`, on
+  some path or in some round of a loop, and then passed to a `sink`, pushed,
+  stored in a field, put in a literal or given a second name (`: String w a`): it
+  hands on the value where it owns it, and a copy where it borrows one. `o` keeps its value. The compiler asked
   whether `o` still owned a value, not whether `a` still held it: `( eat a )`
   released `o`'s value under it, `= a ( id q )` and `( vec_push v a )` gave away
   `q`'s, and after `= a ( mk )` the value `o` went on owning leaked. `= x b` of a
@@ -99,6 +99,15 @@
   statement.
 
 ### Known issues
+
+- Forms of the above that still release a value twice, or read it after its
+  release, are listed in `docs/LIMITATIONS.md`, each with what to write until it
+  is fixed: a cursor over one binding given to another that outlives it
+  (AGORA-1488), a returned literal with a closure beside a borrowed `String`
+  (AGORA-1494), a binding that an `=` gave an element of a `Vec` on some paths
+  and that is then handed to a `sink` (AGORA-1508), and a part of a value that a
+  join picks, handed to a `sink` or given to an outer binding (AGORA-1547). In
+  each of them a copy, `( mem_dup x )`, is right.
 
 - A parameter given a second name and then stored, `: String t p` and
   `( vec_push v t )` with `p` a parameter, is released twice or leaks in some

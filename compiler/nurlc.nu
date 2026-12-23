@@ -130111,6 +130111,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // each: every byte of it but those that only pad it (`{ i1, %String }` has
 // seven, and what a store leaves in them is not defined). A struct with no
 // fields has no bytes and is no part: a size of zero ends the table.
+
 // `g_vp_narrow`: one of them is no eight bytes wide, so there may be padding at
 // all.
 : ~ i g_vp_narrow 0
