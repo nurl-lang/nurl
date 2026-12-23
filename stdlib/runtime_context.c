@@ -223,5 +223,6 @@ static void nurl__unstarted_drop(void *locals, void *env) {
     nurl_journal_forget_slot(&env);
     nurl_closure_drop(env);
 }
-static inline void *nurl__locals_for_new(void *env) { return nurl__local_keys ? nurl_locals_copy(env) : 0; }
-static inline void nurl__locals_ended(void) { if (nurl__local_keys) nurl_locals_end(); }
+static inline int   nurl__locals_any(void)          { return __atomic_load_n(&nurl__local_keys, __ATOMIC_RELAXED) != 0; }
+static inline void *nurl__locals_for_new(void *env) { return nurl__locals_any() ? nurl_locals_copy(env) : 0; }
+static inline void  nurl__locals_ended(void)        { if (nurl__locals_any()) nurl_locals_end(); }

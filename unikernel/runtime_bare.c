@@ -557,6 +557,19 @@ static void nb_abandoned_free(NbCoro *c) {
 }
 static void nb_abandoned_slot(void *slot) { nb_abandoned_free(*(NbCoro **)slot); }
 
+/* …and a list of them. */
+static void nb_abandoned_free_all(void *list) {
+    NbCoro **over = (NbCoro **)list;
+    nurl_journal_push_drop2(over, 0, nb_abandoned_free_all);
+    while (*over) {
+        NbCoro *c = *over;
+        *over = c->next;
+        c->next = 0;
+        nb_abandoned_free(c);
+    }
+    nurl_journal_forget_slot(over);
+}
+
 /* The running coroutine's usable stack, or 0 on the main context.
  * Exported for unikernel/tests/sched_gate.c, which needs an address it
  * can prove is below the stack in order to show the guard page is
@@ -1377,12 +1390,7 @@ void nurl_runtime_shutdown(void) {
     }
     /* Last, for the closures they go with may run a destructor of the
      * program's own. */
-    while (over) {
-        c = over;
-        over = c->next;
-        c->next = 0;
-        nb_abandoned_free(c);
-    }
+    nb_abandoned_free_all(&over);
 }
 
 /* A fiber that could not be created is not a fiber the caller can be

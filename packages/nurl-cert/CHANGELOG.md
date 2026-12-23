@@ -6,7 +6,7 @@ Requires NURL 0.107.0.
 
 ### Fixed
 
-- **The built-in table of runtime functions that may stop knows three more** (AGORA-1589): `nurl_rand_id`, `nurl_local_key`, and `nurl_pthread_create_owned`, which runs the copy hooks of what a thread begins with.
+- **The built-in table of runtime functions that may stop knows four more** (AGORA-1589): `nurl_rand_id`, `nurl_local_key`, `nurl_pthread_create_owned`, which runs the copy hooks of what a thread begins with, and `nurl_runtime_shutdown`, which may run destructors.
 
 ## [0.19.1] — 2026-12-23
 
