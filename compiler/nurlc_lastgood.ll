@@ -999773,13 +999773,13 @@ entry:
   %r270 = alloca i64
   %r299 = alloca i64
   %r306 = alloca i64
-  %r315 = alloca i64
-  %r330 = alloca i64
-  %r335 = alloca i64
-  %r336 = alloca i64
-  %r343 = alloca i64
-  %r348 = alloca i64
-  %r356 = alloca i64
+  %r319 = alloca i64
+  %r334 = alloca i64
+  %r339 = alloca i64
+  %r340 = alloca i64
+  %r347 = alloca i64
+  %r352 = alloca i64
+  %r360 = alloca i64
   %r0 = load atomic i64, i64* @g_dce_mod monotonic, align 8
   %r1 = inttoptr i64 %r0 to i8*
   %r2 = bitcast i8* %r1 to i8*
@@ -1000290,188 +1000290,196 @@ loop_body_76:
   %r304 = load i64, i64* %r299
   %r305 = call i64 @nurl_peek(i8* %r303, i64 %r304)
   store i64 %r305, i64* %r306
-  %r307 = load atomic i64, i64* @g_split_rep monotonic, align 8
-  %r308 = inttoptr i64 %r307 to i8*
-  %r309 = load i64, i64* %r299
-  %r310 = call i64 @nurl_peek(i8* %r308, i64 %r309)
-  %r311 = icmp ne i64 0, %r310
-  br i1 %r311, label %then_78, label %else_79
-then_78:
-  %r312 = load atomic i64, i64* @g_split_n monotonic, align 8
-  br label %end_80
-else_79:
-  %r313 = load i64, i64* %r306
-  br label %end_80
-end_80:
-  %r314 = phi i64 [ %r312, %then_78 ], [ %r313, %else_79 ]
-  store i64 %r314, i64* %r315
-  %r316 = load i64, i64* %r306
-  %r317 = load atomic i64, i64* @g_split_n monotonic, align 8
-  %r318 = icmp slt i64 %r316, %r317
-  br i1 %r318, label %then_81, label %else_82
-then_81:
-  %r319 = load atomic i64, i64* @g_dce_start monotonic, align 8
-  %r320 = inttoptr i64 %r319 to i8*
-  %r321 = load i64, i64* %r299
-  %r322 = call i64 @nurl_peek(i8* %r320, i64 %r321)
-  %r323 = load atomic i64, i64* @g_dce_end monotonic, align 8
+  %r307 = load i64, i64* %r306
+  %r308 = load atomic i64, i64* @g_split_n monotonic, align 8
+  %r309 = icmp sgt i64 %r307, %r308
+  br i1 %r309, label %or_end_79, label %or_right_78
+or_right_78:
+  %r310 = load atomic i64, i64* @g_split_rep monotonic, align 8
+  %r311 = inttoptr i64 %r310 to i8*
+  %r312 = load i64, i64* %r299
+  %r313 = call i64 @nurl_peek(i8* %r311, i64 %r312)
+  %r314 = icmp ne i64 0, %r313
+  br label %or_end_79
+or_end_79:
+  %r315 = phi i1 [ 1, %loop_body_76 ], [ %r314, %or_right_78 ]
+  br i1 %r315, label %then_80, label %else_81
+then_80:
+  %r316 = load atomic i64, i64* @g_split_n monotonic, align 8
+  br label %end_82
+else_81:
+  %r317 = load i64, i64* %r306
+  br label %end_82
+end_82:
+  %r318 = phi i64 [ %r316, %then_80 ], [ %r317, %else_81 ]
+  store i64 %r318, i64* %r319
+  %r320 = load i64, i64* %r306
+  %r321 = load atomic i64, i64* @g_split_n monotonic, align 8
+  %r322 = icmp ne i64 %r320, %r321
+  br i1 %r322, label %then_83, label %else_84
+then_83:
+  %r323 = load atomic i64, i64* @g_dce_start monotonic, align 8
   %r324 = inttoptr i64 %r323 to i8*
   %r325 = load i64, i64* %r299
   %r326 = call i64 @nurl_peek(i8* %r324, i64 %r325)
-  %r327 = load i64, i64* %r315
-  call void @__nurl_fn.__sp_scan_refs__fp3(i64 %r322, i64 %r326, i64 %r327)
-  br label %end_83
-else_82:
-  br label %end_83
-end_83:
-  %r328 = load i64, i64* %r299
-  %r329 = add i64 %r328, 1
-  store i64 %r329, i64* %r299
+  %r327 = load atomic i64, i64* @g_dce_end monotonic, align 8
+  %r328 = inttoptr i64 %r327 to i8*
+  %r329 = load i64, i64* %r299
+  %r330 = call i64 @nurl_peek(i8* %r328, i64 %r329)
+  %r331 = load i64, i64* %r319
+  call void @__nurl_fn.__sp_scan_refs__fp3(i64 %r326, i64 %r330, i64 %r331)
+  br label %end_85
+else_84:
+  br label %end_85
+end_85:
+  %r332 = load i64, i64* %r299
+  %r333 = add i64 %r332, 1
+  store i64 %r333, i64* %r299
   br label %loop_check_75
 loop_exit_77:
-  store i64 0, i64* %r330
-  br label %loop_check_84
-loop_check_84:
-  %r331 = load i64, i64* %r330
-  %r332 = load atomic i64, i64* @g_split_n monotonic, align 8
-  %r333 = icmp slt i64 %r331, %r332
-  br i1 %r333, label %loop_body_85, label %loop_exit_86
-loop_body_85:
-  %r334 = load i64, i64* %r330
-  call void @__nurl_fn.__sp_open__fp3(i64 %r334)
-  store i64 0, i64* %r335
-  store i64 0, i64* %r336
-  br label %loop_check_87
-loop_check_87:
-  %r337 = load i64, i64* %r336
-  %r338 = icmp slt i64 %r337, %n
-  br i1 %r338, label %loop_body_88, label %loop_exit_89
-loop_body_88:
-  %r339 = load atomic i64, i64* @g_dce_start monotonic, align 8
-  %r340 = inttoptr i64 %r339 to i8*
-  %r341 = load i64, i64* %r336
-  %r342 = call i64 @nurl_peek(i8* %r340, i64 %r341)
-  store i64 %r342, i64* %r343
-  %r344 = load atomic i64, i64* @g_dce_end monotonic, align 8
-  %r345 = inttoptr i64 %r344 to i8*
-  %r346 = load i64, i64* %r336
-  %r347 = call i64 @nurl_peek(i8* %r345, i64 %r346)
-  store i64 %r347, i64* %r348
-  %r349 = load i64, i64* %r335
-  %r350 = load i64, i64* %r343
-  %r351 = load i64, i64* %r330
-  call void @__nurl_fn.__sp_emit_gap__fp3(i64 %r349, i64 %r350, i64 %r351)
-  %r352 = load atomic i64, i64* @g_split_part monotonic, align 8
-  %r353 = inttoptr i64 %r352 to i8*
-  %r354 = load i64, i64* %r336
-  %r355 = call i64 @nurl_peek(i8* %r353, i64 %r354)
-  store i64 %r355, i64* %r356
-  %r357 = load i64, i64* %r356
-  %r358 = load i64, i64* %r330
-  %r359 = icmp eq i64 %r357, %r358
-  br i1 %r359, label %or_end_91, label %or_right_90
-or_right_90:
-  %r360 = load i64, i64* %r356
-  %r361 = load atomic i64, i64* @g_split_n monotonic, align 8
-  %r362 = add i64 %r361, 1
-  %r363 = icmp eq i64 %r360, %r362
-  br label %or_end_91
-or_end_91:
-  %r364 = phi i1 [ 1, %loop_body_88 ], [ %r363, %or_right_90 ]
-  br i1 %r364, label %then_92, label %else_93
-then_92:
-  %r365 = load i64, i64* %r343
-  %r366 = load i64, i64* %r348
-  call void @__nurl_fn.__ir_write_function__fp3(i64 %r365, i64 %r366, i64 1)
-  br label %end_94
-else_93:
-  %r367 = load i64, i64* %r356
-  %r368 = load atomic i64, i64* @g_split_n monotonic, align 8
-  %r369 = icmp ne i64 %r367, %r368
-  br i1 %r369, label %then_95, label %else_96
-then_95:
-  %r370 = load atomic i64, i64* @g_split_repmask monotonic, align 8
-  %r371 = inttoptr i64 %r370 to i8*
-  %r372 = load i64, i64* %r336
-  %r373 = call i64 @nurl_peek(i8* %r371, i64 %r372)
-  %r374 = load i64, i64* %r330
-  %r376 = icmp uge i64 %r374, 64
-  br i1 %r376, label %numeric_fail_98, label %numeric_ok_99
-numeric_fail_98:
-  %r377 = getelementptr [26 x i8], [26 x i8]* @.str.44210, i64 0, i64 0
-  call void @nurl_panic(i8* %r377)
+  store i64 0, i64* %r334
+  br label %loop_check_86
+loop_check_86:
+  %r335 = load i64, i64* %r334
+  %r336 = load atomic i64, i64* @g_split_n monotonic, align 8
+  %r337 = icmp slt i64 %r335, %r336
+  br i1 %r337, label %loop_body_87, label %loop_exit_88
+loop_body_87:
+  %r338 = load i64, i64* %r334
+  call void @__nurl_fn.__sp_open__fp3(i64 %r338)
+  store i64 0, i64* %r339
+  store i64 0, i64* %r340
+  br label %loop_check_89
+loop_check_89:
+  %r341 = load i64, i64* %r340
+  %r342 = icmp slt i64 %r341, %n
+  br i1 %r342, label %loop_body_90, label %loop_exit_91
+loop_body_90:
+  %r343 = load atomic i64, i64* @g_dce_start monotonic, align 8
+  %r344 = inttoptr i64 %r343 to i8*
+  %r345 = load i64, i64* %r340
+  %r346 = call i64 @nurl_peek(i8* %r344, i64 %r345)
+  store i64 %r346, i64* %r347
+  %r348 = load atomic i64, i64* @g_dce_end monotonic, align 8
+  %r349 = inttoptr i64 %r348 to i8*
+  %r350 = load i64, i64* %r340
+  %r351 = call i64 @nurl_peek(i8* %r349, i64 %r350)
+  store i64 %r351, i64* %r352
+  %r353 = load i64, i64* %r339
+  %r354 = load i64, i64* %r347
+  %r355 = load i64, i64* %r334
+  call void @__nurl_fn.__sp_emit_gap__fp3(i64 %r353, i64 %r354, i64 %r355)
+  %r356 = load atomic i64, i64* @g_split_part monotonic, align 8
+  %r357 = inttoptr i64 %r356 to i8*
+  %r358 = load i64, i64* %r340
+  %r359 = call i64 @nurl_peek(i8* %r357, i64 %r358)
+  store i64 %r359, i64* %r360
+  %r361 = load i64, i64* %r360
+  %r362 = load i64, i64* %r334
+  %r363 = icmp eq i64 %r361, %r362
+  br i1 %r363, label %or_end_93, label %or_right_92
+or_right_92:
+  %r364 = load i64, i64* %r360
+  %r365 = load atomic i64, i64* @g_split_n monotonic, align 8
+  %r366 = add i64 %r365, 1
+  %r367 = icmp eq i64 %r364, %r366
+  br label %or_end_93
+or_end_93:
+  %r368 = phi i1 [ 1, %loop_body_90 ], [ %r367, %or_right_92 ]
+  br i1 %r368, label %then_94, label %else_95
+then_94:
+  %r369 = load i64, i64* %r347
+  %r370 = load i64, i64* %r352
+  call void @__nurl_fn.__ir_write_function__fp3(i64 %r369, i64 %r370, i64 1)
+  br label %end_96
+else_95:
+  %r371 = load i64, i64* %r360
+  %r372 = load atomic i64, i64* @g_split_n monotonic, align 8
+  %r373 = icmp ne i64 %r371, %r372
+  br i1 %r373, label %then_97, label %else_98
+then_97:
+  %r374 = load atomic i64, i64* @g_split_repmask monotonic, align 8
+  %r375 = inttoptr i64 %r374 to i8*
+  %r376 = load i64, i64* %r340
+  %r377 = call i64 @nurl_peek(i8* %r375, i64 %r376)
+  %r378 = load i64, i64* %r334
+  %r380 = icmp uge i64 %r378, 64
+  br i1 %r380, label %numeric_fail_100, label %numeric_ok_101
+numeric_fail_100:
+  %r381 = getelementptr [26 x i8], [26 x i8]* @.str.44210, i64 0, i64 0
+  call void @nurl_panic(i8* %r381)
   unreachable
-numeric_ok_99:
-  %r375 = shl i64 1, %r374
-  %r378 = and i64 %r373, %r375
-  %r379 = icmp ne i64 0, %r378
-  br i1 %r379, label %then_100, label %else_101
-then_100:
-  %r380 = getelementptr [21 x i8], [21 x i8]* @.str.44211, i64 0, i64 0
-  call void @__nurl_fn.__sp_puts__fp3(i8* %r380)
-  %r381 = load i64, i64* %r343
-  %r382 = add i64 %r381, 7
-  %r383 = load i64, i64* %r348
-  call void @__nurl_fn.__ir_write_function__fp3(i64 %r382, i64 %r383, i64 1)
-  br label %end_102
-else_101:
-  %r384 = load i64, i64* %r343
-  %r385 = load i64, i64* %r348
-  %r386 = load i64, i64* %r336
-  call void @__nurl_fn.__sp_declare_fn__fp3(i64 %r384, i64 %r385, i64 %r386)
-  br label %end_102
-end_102:
-  br label %end_97
-else_96:
-  br label %end_97
-end_97:
-  br label %end_94
-end_94:
-  %r387 = load i64, i64* %r348
-  store i64 %r387, i64* %r335
-  %r388 = load i64, i64* %r336
-  %r389 = add i64 %r388, 1
-  store i64 %r389, i64* %r336
-  br label %loop_check_87
-loop_exit_89:
-  %r390 = load i64, i64* %r335
-  %r391 = load i64, i64* %r330
-  call void @__nurl_fn.__sp_emit_gap__fp3(i64 %r390, i64 %mlen, i64 %r391)
-  call void @__nurl_fn.__sp_close__fp3()
-  %r392 = load i64, i64* %r330
+numeric_ok_101:
+  %r379 = shl i64 1, %r378
+  %r382 = and i64 %r377, %r379
+  %r383 = icmp ne i64 0, %r382
+  br i1 %r383, label %then_102, label %else_103
+then_102:
+  %r384 = getelementptr [21 x i8], [21 x i8]* @.str.44211, i64 0, i64 0
+  call void @__nurl_fn.__sp_puts__fp3(i8* %r384)
+  %r385 = load i64, i64* %r347
+  %r386 = add i64 %r385, 7
+  %r387 = load i64, i64* %r352
+  call void @__nurl_fn.__ir_write_function__fp3(i64 %r386, i64 %r387, i64 1)
+  br label %end_104
+else_103:
+  %r388 = load i64, i64* %r347
+  %r389 = load i64, i64* %r352
+  %r390 = load i64, i64* %r340
+  call void @__nurl_fn.__sp_declare_fn__fp3(i64 %r388, i64 %r389, i64 %r390)
+  br label %end_104
+end_104:
+  br label %end_99
+else_98:
+  br label %end_99
+end_99:
+  br label %end_96
+end_96:
+  %r391 = load i64, i64* %r352
+  store i64 %r391, i64* %r339
+  %r392 = load i64, i64* %r340
   %r393 = add i64 %r392, 1
-  store i64 %r393, i64* %r330
-  br label %loop_check_84
-loop_exit_86:
-  %r394 = load atomic i64, i64* @g_sp_bsvh monotonic, align 8
-  %r395 = icmp ne i64 %r394, 0
-  br i1 %r395, label %then_103, label %else_104
-then_103:
-  %r396 = load atomic i64, i64* @g_sp_bsvh monotonic, align 8
-  call void @__nurl_fn.nurl_sym_free(i64 %r396)
+  store i64 %r393, i64* %r340
+  br label %loop_check_89
+loop_exit_91:
+  %r394 = load i64, i64* %r339
+  %r395 = load i64, i64* %r334
+  call void @__nurl_fn.__sp_emit_gap__fp3(i64 %r394, i64 %mlen, i64 %r395)
+  call void @__nurl_fn.__sp_close__fp3()
+  %r396 = load i64, i64* %r334
+  %r397 = add i64 %r396, 1
+  store i64 %r397, i64* %r334
+  br label %loop_check_86
+loop_exit_88:
+  %r398 = load atomic i64, i64* @g_sp_bsvh monotonic, align 8
+  %r399 = icmp ne i64 %r398, 0
+  br i1 %r399, label %then_105, label %else_106
+then_105:
+  %r400 = load atomic i64, i64* @g_sp_bsvh monotonic, align 8
+  call void @__nurl_fn.nurl_sym_free(i64 %r400)
   store atomic i64 0, i64* @g_sp_bsvh monotonic, align 8
-  br label %end_105
-else_104:
-  br label %end_105
-end_105:
-  %r397 = load atomic i64, i64* @g_sp_bsvk monotonic, align 8
-  %r398 = inttoptr i64 %r397 to i8*
-  call void @nurl_free(i8* %r398)
-  store atomic i64 0, i64* @g_sp_bsvk monotonic, align 8
-  %r399 = load atomic i64, i64* @g_split_part monotonic, align 8
-  %r400 = inttoptr i64 %r399 to i8*
-  call void @nurl_free(i8* %r400)
-  %r401 = load atomic i64, i64* @g_split_rep monotonic, align 8
+  br label %end_107
+else_106:
+  br label %end_107
+end_107:
+  %r401 = load atomic i64, i64* @g_sp_bsvk monotonic, align 8
   %r402 = inttoptr i64 %r401 to i8*
   call void @nurl_free(i8* %r402)
-  %r403 = load atomic i64, i64* @g_split_repmask monotonic, align 8
+  store atomic i64 0, i64* @g_sp_bsvk monotonic, align 8
+  %r403 = load atomic i64, i64* @g_split_part monotonic, align 8
   %r404 = inttoptr i64 %r403 to i8*
   call void @nurl_free(i8* %r404)
-  %r405 = load atomic i64, i64* @g_split_fill monotonic, align 8
+  %r405 = load atomic i64, i64* @g_split_rep monotonic, align 8
   %r406 = inttoptr i64 %r405 to i8*
   call void @nurl_free(i8* %r406)
-  %r407 = load atomic i64, i64* @g_split_priv monotonic, align 8
-  call void @__nurl_fn.nurl_sym_free(i64 %r407)
+  %r407 = load atomic i64, i64* @g_split_repmask monotonic, align 8
+  %r408 = inttoptr i64 %r407 to i8*
+  call void @nurl_free(i8* %r408)
+  %r409 = load atomic i64, i64* @g_split_fill monotonic, align 8
+  %r410 = inttoptr i64 %r409 to i8*
+  call void @nurl_free(i8* %r410)
+  %r411 = load atomic i64, i64* @g_split_priv monotonic, align 8
+  call void @__nurl_fn.nurl_sym_free(i64 %r411)
   store atomic i64 0, i64* @g_split_part monotonic, align 8
   store atomic i64 0, i64* @g_split_rep monotonic, align 8
   store atomic i64 0, i64* @g_split_repmask monotonic, align 8

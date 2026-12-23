@@ -146823,9 +146823,10 @@ unsafe @ split_emit_module i n i mlen → v {
     : ~ i si 0
     ~ < si n {
         : i pk ( nurl_peek # s g_split_part si )
-        // A copied function's literals go wherever the copies do.
-        : i owner ? != 0 ( nurl_peek # s g_split_rep si ) g_split_n pk
-        ? < pk g_split_n
+        // A copied function's literals go wherever the copies do, and so do
+        // those of one every part holds (`linkonce_odr`).
+        : i owner ? | > pk g_split_n != 0 ( nurl_peek # s g_split_rep si ) g_split_n pk
+        ? != pk g_split_n
         { ( __sp_scan_refs ( nurl_peek # s g_dce_start si )
             ( nurl_peek # s g_dce_end si ) owner ) }
         {}
