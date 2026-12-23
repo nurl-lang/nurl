@@ -54,6 +54,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -427,7 +428,7 @@ def build(name, body, holes, form, declared=None):
     lines.append("}")
     # The probe has to be reached, or its code is never lowered.
     args = " ".join(["T"] + [TYPES[t][1] for _, t in holes.items()] if form == "param" else ["T"])
-    munsafe = "unsafe " if form == "param" and "# *" in args else ""
+    munsafe = "unsafe " if "*" in ret or (form == "param" and "# *" in args) else ""
     lines.append(f"{munsafe}@ main → i {{")
     lines.append(f"    ( probe {args} )" if ret == "v" else f"    : pr ( probe {args} )")
     lines.append("    ^ 0")
@@ -771,13 +772,15 @@ def main():
                     groups.setdefault(fingerprint(verdict), []).append((name, src, verdict))
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    # (A run's own names: another's findings stay what they were.)
+    run = time.strftime("%y%m%d%H%M%S") + f"_{os.getpid()}"
     if groups:
         os.makedirs(a.out, exist_ok=True)
     total = 0
     for j, (fp, hits) in enumerate(sorted(groups.items(), key=lambda kv: (kv[0][:4], -len(kv[1])))):
         total += len(hits)
         name, src, verdict = min(hits, key=lambda h: len(h[1]))
-        path = os.path.join(a.out, f"typematrix_{j:03d}.nu")
+        path = os.path.join(a.out, f"typematrix_{run}_{j:03d}.nu")
         with open(path, "w") as f:
             f.write(f"// {verdict.replace(chr(10), ' ')}\n// cases: {', '.join(h[0] for h in hits[:12])}\n{src}")
         print(f"{len(hits):6d}  {verdict}\n        e.g. {name}  ({path})")

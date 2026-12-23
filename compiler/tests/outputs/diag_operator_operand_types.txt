@@ -18,7 +18,7 @@ compiler/tests/diag_operator_operand_types.nu:16:29: error: '~' takes an integer
 compiler/tests/diag_operator_operand_types.nu:18:53: error: 'Gren' is not a variant of enum 'Color'. Its variants are: Red Green. Did you mean 'Green'? '_ → …' takes every variant the match does not name.
 @ match_misspelt Color c → i { ^ ?? c { Red → 1 Gren → 2 } }
                                                 ^
-compiler/tests/diag_operator_operand_types.nu:20:50: error: an enum literal names its variant first, and what stands there is 'i'. No such variant is in 'Color'. Its variants are: Red Green. 'Color' is written 'Red' or 'Green'. If the payload is there but the variant's name is not, every value has shifted one place left.
+compiler/tests/diag_operator_operand_types.nu:20:50: error: an enum literal names its variant first, and what stands there is a value of type 'i'. No such variant is in 'Color'. Its variants are: Red Green. 'Color' is written 'Red' or 'Green'. If the payload is there but the variant's name is not, every value has shifted one place left.
 @ enum_number_as_tag → i { : Color c @ Color { 1 } ^ 0 }
                                                ^
 compiler/tests/diag_operator_operand_types.nu:22:45: error: use of undefined identifier 'Gren' — did you mean 'Green'? No binding, parameter, constant, enum variant, or function with this name is in scope

@@ -15,6 +15,9 @@ $ `stdlib/core/string.nu`
 // A literal the matched type, or a payload's, cannot hold.
 @ match_a_byte u b → i { ^ ?? b { 300 → 1 _ → 0 } }
 
+// (Zeros in front of a number count for nothing.)
+@ match_a_padded_byte u b → i { ^ ?? b { 0000000000001 → 1 _ → 0 } }
+
 @ match_a_payload Shape e → i { ^ ?? e { Side 300 → 1 _ → 0 } }
 // A literal after a variant whose payload is no integer.
 @ match_a_name Shape e → i { ^ ?? e { Name 3 → 1 _ → 0 } }

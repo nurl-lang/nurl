@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_elem_index_not_int.nu:17:12: error: the element index is 'f', and an index is an integer. Write '# i 1.5' (it truncates toward zero). If the index is what is missing: '= . xs <index> <value>' takes both.
+compiler/tests/diag_elem_index_not_int.nu:17:12: error: the element index is 'f', and an index is an integer. Write '# i 1.5' (it truncates toward zero). If '1.5' is the value to store, the index is what is missing: '= . xs <index> <value>' takes both, and the value is one of the element's type.
     = . xs 1.5
            ^
 error: aborting due to 1 previous error

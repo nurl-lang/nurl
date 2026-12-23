@@ -53175,7 +53175,14 @@ unsafe @ gen_cond i lex i syms i cg → s {
 // Does the decimal literal `lit` fit `w` bits, signed or unsigned?
 @ __int_fits s lit i w → b {
     ? >= w 64 { ^ T } {}
-    ? > ( nurl_str_len lit ) 12 { ^ F } {}
+    // (Zeros in front count for nothing: `0000000000001` is 1.)
+    : i len ( nurl_str_len lit )
+    ? > len 12 {
+        : ( Slice u ) lv ( slice_of_str lit )
+        : ~ i z ? == ( slice_byte lv 0 ) 45 1 0
+        ~ & < z len == ( slice_byte lv z ) 48 { = z + z 1 }
+        ? > - len z 12 { ^ F } {}
+    } {}
     : i n ( nurl_str_to_int lit )
     ^ & >= n - 0 << 1 - w 1 < n << 1 w
 }
@@ -98404,7 +98411,7 @@ inline unsafe @ gen_agg_lit i lex i syms i cg → s {
     : s vl ( nurl_sym_get2 syms en `__variants` )
     : s near ? ( is_ident_tok tt ) ( __near_word vl val ) ``
     ( die_pos lex line col ( nurl_str_cat4
-    ( nurl_str_cat3 `an enum literal names its variant first, and what stands there is ` ( __ty_named fty syms ) `. No such variant is in '` ) en ( nurl_str_cat3 `'. Its variants are: ` vl `.` )
+    ( nurl_str_cat3 `an enum literal names its variant first, and what stands there is a value of type ` ( __ty_named fty syms ) `. No such variant is in '` ) en ( nurl_str_cat3 `'. Its variants are: ` vl `.` )
     ( nurl_str_cat3 ? != 0 ( nurl_str_len near ) ( nurl_str_cat3 ` Did you mean '` near `'?` ) `` ( __make_prose agg syms )
     ` If the payload is there but the variant's name is not, every value has shifted one place left.` ) ) )
 }
@@ -101354,9 +101361,10 @@ unsafe @ __l2n_list s lst → s {
 @ die_if_not_index i lex s idx_type s ctx i at → v {
     : s ll ( nurl_llty idx_type )
     ? & > ( int_width ll ) 0 ! ( seq ll `i1` ) { ^ } {}
+    : s x ( __expr_text lex at )
     ( die_val lex at ( nurl_str_cat ( nurl_str_cat4 `the ` ctx ` index is ` ( __ty_named idx_type g_root_syms ) )
-    ( nurl_str_cat3 `, and an index is an integer.` ( __conv_cure idx_type `i64` ( __expr_text lex at ) CURE_PASSED g_root_syms )
-    ` If the index is what is missing: '= . xs <index> <value>' takes both.` ) ) )
+    ( nurl_str_cat3 `, and an index is an integer.` ( __conv_cure idx_type `i64` x CURE_PASSED g_root_syms )
+    ( nurl_str_cat3 ` If '` x `' is the value to store, the index is what is missing: '= . xs <index> <value>' takes both, and the value is one of the element's type.` ) ) ) )
 }
 
 // `. x part` of a number, a bool or a float.
