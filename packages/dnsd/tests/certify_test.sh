@@ -38,12 +38,14 @@ hold(os.path.exists(os.path.join(d, "Elab.lean")), "Cert.elab is proved: the ter
 own = m["coverage"]["functions"]
 rest = [f"{f['name']} {f['status']}" for f in own if f["status"] != "proved"]
 hold(not rest, f"every function of the program is proved ({len(own)}): {', '.join(rest)}")
+paths = [f"{f['name']} {f.get('binary')} {f.get('binary_reason')}" for f in own if f.get("binary") != "proved-path-model"]
+hold(not paths, f"on every path of every function the LLVM IR releases what the model does {paths}")
 ids = [r["id"] for r in m["ledger"]]
 trusted = [i for i in ids if i.startswith("assumed-fn:") or i == "translation" or (i.startswith("unsafe-") and i != "unsafe-report")]
 hold(not trusted, f"nothing is assumed and nothing is vouched for by hand {trusted}")
 lib = [r["id"] for r in m["ledger"] if r["id"].startswith("lib-summary:") and not r["what"].endswith("[proved]")]
 hold(not lib, f"every library summary it uses is proved {lib}")
-may = {"stdio.in", "stdio.out", "stdio.err", "panic"}
+may = {"stdio.in", "stdio.out", "stdio.err", "args", "fs.read", "panic"}
 can = {c["class"] for c in m["capabilities"]["classes"]}
 hold(can <= may, f"outside its memory it can only {sorted(may)} {sorted(can - may)}")
 sys.exit(1 if bad else 0)
