@@ -7205,7 +7205,7 @@ typedef struct {
 } NurlHostBatch;
 
 typedef struct {
-    int gen;             /* how often this place was used; its number holds it */
+    long long gen;       /* how often this place was used; its number holds it (43 bits) */
     int kind;            /* 0: free, or being closed */
     int fd;              /* -1: nothing to close */
     int users;           /* calls that are using it */
@@ -7255,11 +7255,11 @@ static long long nurl__host_add(int fd, int kind) {
     NurlHostEnt *e = nurl__host_free_place(&k);
     long long id = NURL_HOST_ERR;
     if (e) {
-        __atomic_store_n(&e->gen, (e->gen + 1) & 0x3fffffff, __ATOMIC_RELAXED);
+        __atomic_store_n(&e->gen, (e->gen + 1) & 0x7ffffffffffLL, __ATOMIC_RELAXED);
         e->fd = fd;
         e->batch = b;
         e->busy = 0;
-        id = ((long long)e->gen << 20) | (k + 1);
+        id = (e->gen << 20) | (k + 1);
         __atomic_store_n(&e->kind, kind, __ATOMIC_RELEASE);
     }
     pthread_mutex_unlock(&nurl__host_mu);
@@ -7295,7 +7295,7 @@ static NurlHostEnt *nurl__host_get(long long id, int kinds) {
     if (!e) return NULL;
     __atomic_add_fetch(&e->users, 1, __ATOMIC_ACQ_REL);
     int kind = __atomic_load_n(&e->kind, __ATOMIC_ACQUIRE);
-    if (kind != 0 && ((kinds >> kind) & 1) && (long long)__atomic_load_n(&e->gen, __ATOMIC_RELAXED) == (id >> 20)) return e;
+    if (kind != 0 && ((kinds >> kind) & 1) && __atomic_load_n(&e->gen, __ATOMIC_RELAXED) == (id >> 20)) return e;
     nurl__host_put(e);
     return NULL;
 }
@@ -7662,7 +7662,8 @@ long long nurl_host_close(long long id) {
  * answer after (4: closed or broken, or no number of this table). How many
  * have one. */
 long long nurl_host_poll(const long long *ids, long long nids, long long *events, long long nevents, long long count, long long ms) {
-    if (!ids || !events || count < 0 || count > nids || count > nevents || count > NURL_HOST_MAX) return NURL_HOST_ERR;
+    if (count < 0 || count > nids || count > nevents || count > NURL_HOST_MAX) return NURL_HOST_ERR;
+    if (count > 0 && (!ids || !events)) return NURL_HOST_ERR;  /* (an empty Vec has no storage) */
     /* Only what is open goes to poll: the kernel refuses a list longer than
      * the process may have descriptors, however few of its places are used. */
     enum { SOME = 128 };
@@ -7735,8 +7736,9 @@ long long nurl_host_signal(void) {
 }
 
 /* Become `user` for good: its groups, its group, its user, and on Linux no
- * way for a program started later to gain rights. 0, or HOST_ERR when any
- * step failed or root could be had back; the caller should end then. */
+ * way for a program started later to gain rights (of this thread and what it
+ * starts: call it before other threads are). 0, or HOST_ERR when any step
+ * failed or root could be had back; the caller should end then. */
 long long nurl_host_run_as(const char *user) {
     if (!user || !*user) return NURL_HOST_ERR;
     struct passwd *pw = getpwnam(user);

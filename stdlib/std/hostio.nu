@@ -26,7 +26,8 @@
 //        most 64, `buf` / `slot`, `lens`' length and `peers`' / 24.
 //   ( host_udp_reply    i id ( Vec u ) out ( Vec i ) lens ) → i
 //        answers to that batch, back to back in `out`: answer k has
-//        `lens[k]` bytes, 0 is none. How many went. Once for a batch.
+//        `lens[k]` bytes, 0 is none. How many went. Once for a batch, and
+//        before the next host_udp_recv of the socket, which forgets it.
 //   ( host_accept       i id ( Vec u ) peer )         → i  a connection, its peer in 24 bytes
 //   ( host_file_open    s path )                      → i  a regular file, to be read
 //   ( host_read         i id ( Vec u ) buf i off i n ) → i  bytes read over `buf` from `off` on; 0: the end
@@ -39,7 +40,8 @@
 //   ( host_catch_signals )                            → i  0; not beside std/signal.nu: each takes the
 //        signals the other waits for
 //   ( host_signal )                                   → i  1 stop (SIGINT, SIGTERM), 2 read again (SIGHUP), 0 none
-//   ( host_run_as       s user )                      → i  0: the process is that user for good
+//   ( host_run_as       s user )                      → i  0: the process is that user for good; to be
+//        called before other threads are started
 //   ( host_random )                                   → i  a number nobody outside can guess, at least 0
 //
 // No call waits for a peer but host_poll. Reading a file waits for its disk,

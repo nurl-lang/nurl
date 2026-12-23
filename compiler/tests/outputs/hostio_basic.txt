@@ -72,6 +72,7 @@ error=-8
 error=-8
 poll of more than there are=-2
 poll of none=0
+poll of empty Vecs=0
 -- signals, users, random
 no signal is caught yet=0
 catch=0

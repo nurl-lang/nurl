@@ -211,6 +211,7 @@ $ `stdlib/core/vec.nu`
     : ( Vec i ) events ( numbers 6 1 )
     ( say `poll of more than there are` ( host_poll bad events 7 0 ) )
     ( say `poll of none` ( host_poll bad events 0 0 ) )
+    ( say `poll of empty Vecs` ( host_poll ( vec_new [i] ) ( vec_new [i] ) 0 10 ) )
 }
 
 @ others → v {
