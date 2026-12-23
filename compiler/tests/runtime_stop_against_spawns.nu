@@ -11,12 +11,14 @@ $ `stdlib/std/time.nu`
 @ main → i {
     : Atomic left ( atomic_new 4 )
     : Atomic joins ( atomic_new 0 )
+    : Atomic stops ( atomic_new 0 )
     : ( Vec Thread ) ts ( vec_new [Thread] )
     : ~ i k 0
     ~ < k 4 {
         : !Thread ThreadErr r ( thread_spawn_owned \ → v {
             : ~ i n 0
-            ~ < n 400 {
+            // …and until ten stops have come, however late the first is
+            ~ | < n 400 < ( atomic_load stops ) 10 {
                 ( fiber_join ( spawn_joinable \ → v { ( yield ) } ) )
                 ( atomic_add joins 1 )
                 = n + n 1
@@ -26,11 +28,9 @@ $ `stdlib/std/time.nu`
         ?? r { T t → { ( vec_push [Thread] ts t ) } F e → { ( nurl_println `no thread` ) } }
         = k + k 1
     }
-    : ~ i stops 0
-    ~ > ( atomic_load left ) 0 { ( runtime_shutdown ) = stops + stops 1 }
+    ~ > ( atomic_load left ) 0 { ( runtime_shutdown ) ( atomic_add stops 1 ) }
     ~ > ( vec_len [Thread] ts ) 0 { ?? ( vec_pop [Thread] ts ) { T t → { ( thread_join t ) } F → {} } }
-    ( nurl_println_int ( atomic_load joins ) )
-    ? < stops 10 { ( nurl_println `too few stops` ) } {}
+    ( nurl_println ? >= ( atomic_load joins ) 1600 `every join returned` `joins missing` )
     ( runtime_shutdown )
     ^ 0
 }
