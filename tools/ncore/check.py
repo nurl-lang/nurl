@@ -3661,8 +3661,7 @@ class FnCheck:
                     if (ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and not src.call
                             and op[0] == "v" and not op[2] and self.fn.vars[op[1]].mut
                             and self.fn.vars[op[1]].kind == "local" and src.alias
-                            and all(not a[1] and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
-                                    and self.fn.vars[a[0]].kind == "local" for a in src.alias)
+                            and all(self.gives_whole(st, a) for a in src.alias)
                             and self.take_payload(st, src, line)):
                         # a `: ~` cursor of a binding hands on the value it
                         # copies the handle of: the binding is moved through
@@ -4126,6 +4125,18 @@ class FnCheck:
     def av_part_lent(av):
         """May `av` be such a part?"""
         return any(isinstance(l[0], tuple) and l[0][0] == "np" for l in av.loans)
+
+    def gives_whole(self, st, a):
+        """Is place `a` a whole binding that owns its value, this function's
+        own to give away: a local, or a `sink` parameter not given up yet?
+        nurlc moves the value of either out through a cursor of it
+        (eng_gives_whole)."""
+        v = st.vals.get(a[0])
+        if a[1] or v is None:
+            return False
+        if self.fn.vars[a[0]].kind == "local":
+            return v.own == "O"
+        return v.own == "P" and a[0] in self.pidx and self.fn.modes[self.pidx[a[0]]] == "sink"
 
     def take_payload(self, st, av, line, direct=True):
         """A value read in place out of what owns it - a binding a cursor or
@@ -5901,8 +5912,7 @@ class FnCheck:
                 if (cur is not None and cur.own == "L" and not cur.call and self.fn.vars[op[1]].mut
                         and self.fn.vars[op[1]].kind == "local" and cur.alias and dest_vid is not None
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure" and self.T.owning(fty)
-                        and all(not a[1] and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
-                                and self.fn.vars[a[0]].kind == "local" for a in cur.alias)
+                        and all(self.gives_whole(st, a) for a in cur.alias)
                         and self.take_payload(st, cur, line)):
                     # a `: ~` cursor of a binding hands on the value it
                     # copies the handle of: the binding is moved into the
