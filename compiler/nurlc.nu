@@ -12076,7 +12076,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         // already, which handed over what was to go: `settled`. A field
         // read out of it — `@ String { . buf ctl }` — moved nothing yet.)
         : b __ret_kept & == ret_first_tt TT_AT ( nurl_sym_has_word syms `__agg_kept__` ret_ident )
-        ( mem_udrop_alias_lend syms cg skip_user_ptr ? __ret_kept `settled` ? ret_pl_slot ( nurl_str_cat ret_pl_own `` ) ( __nc_own_too syms cg skip_user_ptr `` ) )
+        ( mem_udrop_alias_lend syms cg skip_user_ptr ? __ret_kept `settled` ( __nc_own_too syms cg skip_user_ptr ? ret_pl_slot ret_pl_own `` ) )
         : ~ s __ra_rest ( nurl_sym_get2 syms skip_user_ptr `__alias` )
         ~ != 0 ( nurl_str_len __ra_rest ) {
             : s __ra_src ( str_first_word __ra_rest ) = __ra_rest ( str_skip_word __ra_rest )
@@ -23989,7 +23989,13 @@ unsafe @ eng_byte s w i k → i {
                                 // place its cut left out, AGORA-1122)
                                 ? != 0 g_el_ndeep { ( eng_effect_deep st ( el_deep ( wv_at capl / k 2 ) ) ( tp_at t 3 1 ) ( tp_at t 3 2 ) line place ) } {}
                             }
-                        } {}
+                        } {
+                            // (…but through a view it holds, what that views)
+                            ? && && == ( wv_at caps k ) pk != ( tp_at t 3 1 ) 0 != held 0 {
+                                : i place ( wv_at caps + k 1 )
+                                ( eng_effect_in_views st ( pl_var place ) ( held_sub held ( ep_child base ( ee_cap pk ) ) ) ( tp_at t 3 1 ) ( tp_at t 3 2 ) line 0 ( pl_path place ) )
+                            } {}
+                        }
                         = k + k 2
                     }
                 } {}
@@ -24135,7 +24141,17 @@ unsafe @ eng_byte s w i k → i {
                             : i place ( el_place l )
                             ( wv_push out ( pl_make ( pl_var place ) ( ep_cat ( pl_path place ) ( tp_at t 3 1 ) ) ) )
                             ( wv_push out ( tp_at t 3 2 ) )
-                        } {}
+                        } {
+                            // (…and through a view that the capture holds,
+                            // what that views)
+                            : i cp ( ep_child base ( ee_cap pk ) )
+                            : i rest ? && > ( ep_len hp ) + bl 1 ( ep_prefix cp hp ) ( ep_drop hp + bl 1 ) 0
+                            ? && && != rest 0 ( el_is_loan l ) && == ( el_kind l ) LK_VIEW && < ( ep_len rest ) ( ep_len ( tp_at t 3 1 ) ) ( ep_prefix rest ( tp_at t 3 1 ) ) {
+                                : i q ( el_place l )
+                                ( wv_push out ( pl_make ( pl_var q ) ( ep_take ( ep_cat ( pl_path q ) ( ep_drop ( tp_at t 3 1 ) ( ep_len rest ) ) ) PATH_MAX ) ) )
+                                ( wv_push out ( tp_at t 3 2 ) )
+                            } {}
+                        }
                         = k + k 1
                     }
                 } {}
@@ -27739,9 +27755,9 @@ unsafe @ eng_byte s w i k → i {
 // are: the body may not end, through what it captured, what an argument
 // borrows (`( c e )`, e a payload of the option `o` the body replaces) - it
 // reads its parameter after.
-@ clo_args_frozen i st i cav i ops i avs i line → v {
+@ clo_args_frozen i st i cav i ops i avs i line → b {
     : i held ( av_held cav )
-    ? ! ( held_has_clo held ) { ^ } {}
+    ? ! ( held_has_clo held ) { ^ F } {}
     : i cl ( wv_new )
     ( closures_in held cl )
     : ~ b hit F
@@ -27852,6 +27868,31 @@ unsafe @ eng_byte s w i k → i {
         = c + c 2
     }
     ( wv_drop cl )
+    ^ hit
+}
+
+// …nor by a way that no capture's place shows, `( g ( string_data ( vec_at xs
+// 0 ) ) )` with `g` replacing an element through a slice of `xs` that its
+// capture holds: a loan of an argument that was alive before the closure ran
+// (`dead0`, what was not) and has ended since.
+@ clo_args_ended i st i dead0 i avs i line → v {
+    ? == ( st_dead st ) dead0 { ^ v } {}
+    : ~ b hit F
+    : ~ i a 0
+    ~ & ! hit < a ( wv_len avs ) {
+        : i ls ( av_loans ( wv_at avs a ) )
+        : ~ i j 0
+        ~ & ! hit < j ( sq_len ls ) {
+            : i l ( sq_at ls j )
+            ? & & ( el_is_loan l ) ! ( sq_has dead0 l ) ( sq_has ( st_dead st ) l ) {
+                : s who ( eng_pname ( el_place l ) )
+                ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 `argument ` ( nurl_str_int + a 1 ) ` is reached by this call through the closure it calls, which gives ` ) ( nurl_str_cat who ` a new value when it runs here` ) ) who `` )
+                = hit T
+            } {}
+            = j + j 1
+        }
+        = a + a 1
+    }
 }
 
 // A call through a closure value (`ops`: the closure, then its
@@ -28048,8 +28089,10 @@ unsafe @ eng_byte s w i k → i {
         = i 0
         ~ < i n { ( rawf_touch ( wv_at ops + i 1 ) ( wv_at avs i ) ) = i + i 1 }
     } {}
-    ( clo_args_frozen st cav ops avs line )
+    : b frozen ( clo_args_frozen st cav ops avs line )
+    : i dead0 ( st_dead st )
     ( run_closures st ( av_held cav ) WK_CLO_CALLED 0 line )
+    ? ! frozen { ( clo_args_ended st dead0 avs line ) } {}
     ? & ( op_is_place cop ) == ( pl_path cop ) 0 { ( clo_gave_away st ( pl_var cop ) ) } {}
     : i known ( wv_new )
     ( closures_in ( av_held cav ) known )
@@ -47102,7 +47145,7 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                 // AGORA-1496.)
                 ? ( __nc_held_ty at ) { ( mem_ff_kept_moved syms cg uptr `` ) } {}
                 ( mem_udrop_flag_set syms cg uptr `0` )
-                ? && && positional ( __clone_supported at syms ) ( __alias_gone_by_identity syms cg bck_arg_val uptr `` ) {} { ( mem_udrop_alias_move_copied syms cg uptr & & & & positional summary_callee ( str_has_index callee_sink arg_idx ) ( __clone_supported at syms ) | ( __lent_by_call syms bck_arg_tt bck_arg_val ) != 0 ( nurl_str_len ( __cursor_givers syms uptr ) ) __own0 ) }
+                ? && && positional ( __clone_supported at syms ) ( __alias_gone_by_identity syms cg bck_arg_val uptr `` __own0 ) {} { ( mem_udrop_alias_move_copied syms cg uptr & & & & positional summary_callee ( str_has_index callee_sink arg_idx ) ( __clone_supported at syms ) | ( __lent_by_call syms bck_arg_tt bck_arg_val ) != 0 ( nurl_str_len ( __cursor_givers syms uptr ) ) __own0 ) }
                 // A local this scope owns outright, handed to a release
                 // function: a candidate for the redundant-free lint.
                 ? & & & & & & & & != 0 g_lint == 0 g_bck_closure_depth == arg_idx 0 != 0 ( nurl_sym_len2 syms fname `__emptybody` )
@@ -47131,7 +47174,7 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                 ? & != 0 ( nurl_str_len __oprm ) >= __opi 0
                 { ( __park_append syms `__fn_pending_keep_impl__` ( nurl_str_cat4 ( nurl_str_int __opi ) ` ` call_name
                     ( nurl_str_cat4 ` ` fname ` ` ( nurl_str_int arg_idx ) ) ) ) } {}
-                : b __byid && && positional ( __clone_supported at syms ) ( __alias_gone_by_identity syms cg bck_arg_val uptr sflag )
+                : b __byid && && positional ( __clone_supported at syms ) ( __alias_gone_by_identity syms cg bck_arg_val uptr sflag __own0 )
                 : ~ s arest ( nurl_sym_get2 syms uptr `__alias` )
                 ~ != 0 ( nurl_str_len arest ) {
                     : s asrc ( str_first_word arest ) = arest ( str_skip_word arest )
@@ -62300,7 +62343,7 @@ unsafe @ mem_path_to_indices s path → s {
         : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
         ~ != 0 ( nurl_str_len rest ) {
             : s src ( str_first_word rest ) = rest ( str_skip_word rest )
-            ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} { ( __src_leaves_by_identity syms cg src ptr `` ) ( mem_udrop_param_moved syms src ) }
+            ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} { ( __src_leaves_by_identity syms cg src ptr ? ( __mlent_ever syms ptr ) own0 `` ) ( mem_udrop_param_moved syms src ) }
         }
         ^ v
     } {}
@@ -110166,9 +110209,12 @@ unsafe @ str_has_index s list i k → b {
 // (`: ~ H x . o 1  = x ( mk )`) - known by its flag alone where its type is
 // not its source's (an option's payload), which no identity of the two
 // answers (AGORA-1496). To be asked before that flag is cleared.
+// (…and a value of its own that has its source's identity, a share of an Rc,
+// where the flag is known to tell, __mlent_ever: a closure that gives the
+// binding away had it take a copy, __own_in_place, AGORA-1507.)
 @ __nc_own_too i syms i cg s ptr s copied → s {
     ? | == 0 ( nurl_str_len ptr ) == 0 ( nurl_sym_len2 syms ptr `__alias` ) { ^ ( nurl_str_cat copied `` ) } {}
-    ? | & != 0 ( nurl_str_len copied ) != ( nurl_str_get copied 0 ) 37 ! ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ ( nurl_str_cat copied `` ) } {}
+    ? | & != 0 ( nurl_str_len copied ) != ( nurl_str_get copied 0 ) 37 && ! ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) ! ( __mlent_ever syms ptr ) { ^ ( nurl_str_cat copied `` ) } {}
     : s own ( mem_cursor_own0 syms cg ptr )
     ? | == 0 ( nurl_str_len own ) == 0 ( nurl_str_len copied ) { ^ own } {}
     ^ ( __or_i1 cg copied own )
@@ -129758,7 +129804,10 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
     // (The closure may be made on one path only, `? c { : g \ → i { … } } {}`:
     // on the others the binding still holds the lend. What it is from here is
     // its flag's to say, not that of a mark that speaks for every path.)
+    // (…and it is a cursor over another binding no more than one that an `=`
+    // gave a value is, __cursor_turned.)
     ( __mlent_note syms ptr `0` T )
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__mutsl` ) `t` )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__sborrow` ) `` )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) `` )
@@ -130514,7 +130563,10 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // is a cursor over gives up its value where that is the one handed over. F:
 // not such a binding. (Asked of a type with a copy: one without is never lent
 // to what takes it, so its own flag says whether the value was the other's.)
-@ __alias_gone_by_identity i syms i cg s name s ptr s kflag → b {
+// `own`: its flag before the call (mem_cursor_own0). Where that is set the
+// value is its own, also where it has the other's identity, as a share of an
+// Rc has.
+@ __alias_gone_by_identity i syms i cg s name s ptr s kflag s own → b {
     // (One whose givers are known goes by them: __cursor_givers.)
     ? || || == 0 ( nurl_sym_len2 syms ptr `__alias` ) ! ( __lent_by_flag syms name ptr ) != 0 ( nurl_str_len ( __cursor_givers syms ptr ) ) { ^ F } {}
     : ~ s nk ``
@@ -130523,6 +130575,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ( emit_sink_flag_load kflag k )
         = nk ( __not_i1 cg k )
     } {}
+    ? != 0 ( nurl_str_len own ) { = nk ? == 0 ( nurl_str_len nk ) ( nurl_str_cat own `` ) ( __or_i1 cg nk own ) } {}
     : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
@@ -132226,6 +132279,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             // any, is told the same way.)
             : s __aid ? | != 0 ( nurl_sym_len2 syms retid `__mutable` ) != 0 ( nurl_str_len ( __call_owned_by syms up ) ) ( __own_by_identity syms cg up T keep ) ``
             ? != 0 ( nurl_str_len __aid ) {
+                : s __iown ? ( __mlent_ever syms up ) ( mem_cursor_own0 syms cg up ) ``
                 ( mem_udrop_flag_set syms cg up `0` )
                 ? & != 0 g_jpb_on == hjd 0 { ( __jpb_note cg up `true` ) } {}
                 ( mem_udrop_optparam_taken syms up )
@@ -132239,7 +132293,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
                     } {}
                     ? | ( __part_src syms up iw ) ( __src_stays syms up iw keep ) {} {
                         ? | | & == 0 ( nurl_sym_len2 syms iw `__pname` ) == 0 ( nurl_sym_len2 syms iw `__optparam` ) ( __param_owned_slot syms iw ) ( nurl_sym_has_word syms `__user_drops__` iw )
-                        { ( __src_leaves_by_identity syms cg iw up `` ) } { ( mem_udrop_flag_set syms cg iw `0` ) }
+                        { ( __src_leaves_by_identity syms cg iw up __iown ) } { ( mem_udrop_flag_set syms cg iw `0` ) }
                         ( mem_udrop_param_moved syms iw )
                     }
                 }

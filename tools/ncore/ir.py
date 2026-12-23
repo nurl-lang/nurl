@@ -278,7 +278,7 @@ class Types:
         """Is there a value of this type that drops nothing (nurlc's
         __empty_value)?  None of a type with a destructor and no copy; `F` of
         an option; of a result, one arm's."""
-        if ty is None or self.is_scalar(ty) or ty[0] == "opt":
+        if ty is None or self.is_scalar(ty) or ty[0] in ("opt", "slice", "s"):
             return True
         if ty[0] == "res":
             return self.has_empty(ty[1]) or self.has_empty(ty[2])

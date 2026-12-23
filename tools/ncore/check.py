@@ -4971,6 +4971,10 @@ class FnCheck:
                         # another handle may reach)
                         if self.loans[cl][1] == "share":
                             ty = self.ty_of_place(place)
+                            # (…but through a view it holds, what that views)
+                            if path:
+                                self.effect_in_views(st, place[0], hsub(av.held, base + (f"^{k}",)), tuple(path), eff,
+                                                     line, 0, weak, tuple(place[1]))
                             if ty is not None and not self.T.shared_in(ty):
                                 continue
                         cur = st.vals.get(place[0])
@@ -5257,7 +5261,17 @@ class FnCheck:
                             break
                     if hit:
                         break
+        dead0, seen0 = st.dead, len(self.errors)
         self.run_closures(st, cav, line, "the closure called here")
+        # (…nor by a way that no capture's place shows: an element replaced
+        # through a slice that a capture holds)
+        if len(self.errors) == seen0:
+            for i, a in enumerate(avs):
+                ended = [l for l in a.loans if l in self.loans and l in st.dead and l not in dead0]
+                if ended:
+                    self.err(line, f"argument {i + 1} is reached by this call through the closure it calls, "
+                                   f"which gives {self.pname(self.loans[ended[0]][0])} a new value when it runs here")
+                    break
         known = self.closures_in(cav)
         # what the body does to its parameters it does to these arguments
         for _, fname in known:
@@ -5517,6 +5531,13 @@ class FnCheck:
                             if ty is not None and not self.T.shared_in(ty):
                                 continue
                         out.append(((place[0], place[1] + tuple(path)), eff))
+                    # (…and through a view that the capture holds, what that
+                    # views)
+                    elif (hp[:n] == base and len(hp) > n + 1 and hp[n] == f"^{k}" and l in self.loans
+                            and self.loans[l][1] == "view" and len(hp) - n - 1 < len(path)
+                            and prefix(hp[n + 1:], tuple(path))):
+                        q = self.loans[l][0]
+                        out.append(((q[0], (q[1] + tuple(path)[len(hp) - n - 1:])[:PATH_MAX]), eff))
         return out
 
     def clo_opaque_run(self, st, ops, avs, line):

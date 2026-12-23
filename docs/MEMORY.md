@@ -2504,8 +2504,8 @@ goes:
   of no elements. The caller goes on dropping its binding, which finds
   nothing there, and reads it only after a new value: `= z …` in the
   callee, or in the caller after the call. A type with a `% Drop` and no
-  copy has no empty state, nor has a result whose value and error both are
-  of such a type: a function that hands on such a parameter takes it over.
+  copy has no empty state, nor has a result neither of whose arms has one:
+  a function that hands on such a parameter takes it over.
 - `= a ( make … )` drops the value `a` held first.
 
 **Drop glue.** A `% Drop` impl releases what only it knows how to (a raw
