@@ -251,37 +251,33 @@ theorem XInv.end_flag_down {M : Mem} {x : Var} {fn : Fn} {m : Mem}
   · rename_i v hv; exact absurd ⟨v, hv⟩ hno
   · exact hi
 
-/-- What the callee's run holds outside its record is fresh. -/
-theorem nmx_frozen_callIn {fn : Fn} {args : List Var} {base : Nat} {v : Var}
-    (h : v ∈ (Stmt.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))).nmx) :
-    base ≤ v := by
-  simp only [Stmt.nmx, List.mem_filter, Bool.not_eq_true'] at h
-  obtain ⟨h, hio⟩ := h
-  rcases nm_wrap _ _ _ _ _ (nmx_sub_nm _ _ h) with h | h
-  · omega
-  · rw [nm_rename] at h
-    obtain ⟨u, _, rfl⟩ := List.mem_map.mp h
-    rcases A3.callRen_cases fn.params args base u with h | ⟨b, t, h1, h2⟩
-    · exact h
-    · have hm := h2 ▸ mem_inoutArgs (args := args) h1
-      simp at hio; exact absurd hm hio
-
 /-- **At the call's start**, before the result's `assign`. -/
 theorem XInv.start {M : Mem} {x : Var} {fn : Fn} {args : List Var} {base : Nat}
-    (hb : fn.body.src = true) (hx : x < base) (hio : x ∉ inoutArgs fn.params args) :
+    (hb : fn.body.src = true) (hx : x < base) (hio : x ∉ inoutArgs fn.params args) (hbk : x ∉ fn.bkArgs args) :
     XInv M x fn M (callIn fn args base x) := by
   have hrx : base + fn.params.length ≠ x := fun e =>
     Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hx (e ▸ Nat.le_add_right base fn.params.length))
   have hseq : XP M x M (.seq (.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
-      (.assign x (.var (base + fn.params.length)))) :=
-    .seq (fun h => absurd (nmx_frozen_callIn h) (Nat.not_le.mpr hx))
-      ⟨fun h => absurd h hio, .inr (cov_wrap _ _ _ _
-        (cov_of_src (by rw [RSetup.src_rename]; exact hb) (Or.inl rfl)))⟩
+      (fun v => !(fn.ownArgs args).contains v)) (inoutArgs fn.params args)
+      (wrapParams fn.wps base 0 (fn.inB args base)))
+      (.assign x (.var (base + fn.params.length)))) := by
+    refine .seq (fun h => ?_)
+      ⟨fun h => absurd h hio, .inr (cov_wrap _ _ _ _ (cov_of_src (fn.src_inB args base hb) (Or.inl rfl)))⟩
       (fun m' h => .assign _ h)
+    -- (the callee's run holds its own bindings, and what it writes back)
+    simp only [Stmt.nmx, List.mem_filter] at h
+    rcases nm_wrap _ _ _ _ _ (nmx_sub_nm _ _ h.1) with h | h
+    · exact absurd hx (Nat.not_lt.mpr (Nat.le_trans (Nat.le_add_right _ _) h))
+    · rcases nm_backS _ _ _ h with h | ⟨q, hq, h⟩
+      · rw [nm_rename] at h
+        obtain ⟨u, _, rfl⟩ := List.mem_map.mp h
+        rcases A3.callRen_cases fn.params args base u with h | ⟨b, t, h1, h2⟩
+        · exact absurd hx (Nat.not_lt.mpr h)
+        · exact hio (h2 ▸ mem_inoutArgs (args := args) h1)
+      · obtain ⟨p, hp, rfl⟩ := Fn.mem_bks.mp hq
+        rcases h with rfl | rfl
+        · exact hbk (List.mem_map.mpr ⟨p, hp, rfl⟩)
+        · exact absurd hx (Nat.not_lt.mpr (Nat.le_add_right _ _))
   refine .inl ?_
   unfold callIn resFrame; split
   · exact .scopeD hrx hseq

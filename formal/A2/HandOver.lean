@@ -136,7 +136,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
                 · look
                 · simp
                 · exact (Or.inr (Or.inr ⟨rfl, rfl⟩))
-                · exact (RhsT.borrow (E := Enew) (t := .int) (by look) rfl rfl)
+                · exact (RhsT.borrow (E := Enew) (by look) rfl rfl)
                 all_goals first | rfl | exact nrPin (by noroot) _ | exact nrDtor (by noroot) _ _ _ | (look; done)
               · refine' StmtT.seq rfl ?_ ?_
                 rotate_left 2
@@ -338,7 +338,7 @@ theorem byName_typed : ∃ Δ, StmtT P ξ (ctxJ Eob) [] byName Δ ∧ Δ 4 = som
     · lookJ
     · simp
     · exact Or.inr (Or.inr ⟨rfl, rfl⟩)
-    · exact RhsT.borrow (E := Enew) (t := .int) (by lookJ) rfl rfl
+    · exact RhsT.borrow (E := Enew) (by lookJ) rfl rfl
     assignRest
   case a3 =>
     apply StmtT.assign (Ex := intE) (E := intE)

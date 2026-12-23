@@ -3580,7 +3580,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
         unfold argE; rw [hEv]; exact hvd
       · obtain ⟨Ev, hEv, _⟩ := hcap ci hci
         exact Nat.lt_irrefl _ (e ▸ hlt _ _ hEv)
-    have h := callH_of hP hf hxe' hxF' hcT' hnrE hIe
+    have h := callH_of hP hf hxe' hxF' hcT' (BackOK.nil hton) hnrE hIe
     have hI := (h.inv hton) hIe hb
     -- the environment's binding, where the call leaves it
     have hρ : ∀ v, callRen fn.params (m.nv :: zs ++ cs.map (·.1)) (envMem m env).nv v ≠ m.nv := by
@@ -3848,7 +3848,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
       · simp [Z1, hpe] at hv
       · simp only [Z1, hpe, ↓reduceIte] at hv
         exact Nat.lt_succ_of_lt (hz.bound p E (hrbe p E hp hm hpe) hm v hv)
-    have hZc := h.heldZ' hton hk hIe hb hcapsE hA0 hkvE hbdE
+    have hZc := h.heldZ' hton hk hIe hb hcapsE hA0 (by rw [Fn.ownArgs_nil hton]; exact hkvE) hbdE
     have hZs := hZc.frozenRbind (H0 := H0) (e := m.nv)
       (by show (if (envMem m env).nv ≤ m.nv then _ else Z1 m.nv) = []
           rw [if_neg (by simp [envMem])]; simp [Z1])
@@ -3958,7 +3958,8 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
                     · rcases killVars_callIn fn _ (m.nv + 1) x _ h1 with h2 | h2 | h2
                       · exact hrx h2
                       · exact absurd hrlt (Nat.not_lt.mpr (Nat.le_trans (Nat.le_succ _) h2))
-                      · obtain ⟨i, b, t, hpi, hai⟩ := inoutArgs_pos _ _ hal _ h2
+                      · rw [Fn.ownArgs_nil hton] at h2
+                        obtain ⟨i, b, t, hpi, hai⟩ := inoutArgs_pos _ _ hal _ h2
                         exact hnio i b t hpi hai
                     · exact hrk h1
                   · rcases (h.ctx_cases' hton) d.root with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e, _⟩ | ⟨_, _, _, e, _⟩ |

@@ -79,6 +79,34 @@ theorem get_put :
     (checkA2 Pg [0, 1, 2, 3, 4, 5] Kg [] (.letcall 4 1 [0, 1] (.letcall 5 0 [4] .skip))).isSome = true := by
   decide +kernel
 
+/-- AGORA-1528: `( put arr )  ( put arr )`, and `arr` read after: the call
+    leaves `arr` the borrow of `t` it was. -/
+theorem get_put_twice :
+    (checkA2 Pg [0, 1, 2, 3, 4, 5, 6, 7] Kg []
+      (.letcall 4 1 [0, 1] (.letcall 5 0 [4] (.letcall 6 0 [4] (.letv 7 (.expr (.len 4)) .skip))))).isSome = true := by
+  decide +kernel
+
+/-- ... but not a view into `arr` taken before the call: the change ended it. -/
+theorem get_put_view :
+    (checkA2 Pg [0, 1, 2, 3, 4, 5, 6, 7] Kg []
+      (.letcall 4 1 [0, 1] (.letv 6 (.view 4) (.letcall 5 0 [4] (.letv 7 (.expr (.slen 6)) .skip))))).isSome = false := by
+  decide +kernel
+
+/-- ... which may be read before it. -/
+theorem get_view_put :
+    (checkA2 Pg [0, 1, 2, 3, 4, 5, 6, 7] Kg []
+      (.letcall 4 1 [0, 1] (.letv 6 (.view 4) (.letv 7 (.expr (.slen 6)) (.letcall 5 0 [4] .skip))))).isSome = true := by
+  decide +kernel
+
+/-- `@ twice ( Vec i ) a → i { ( put a )  ( put a )  ^ 0 }`: a part parameter
+    handed on twice, at the end the borrow it began as (`PartEnd`). -/
+def twice : Fn :=
+  { params := [(.inp, .vec .int)], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
+    nvars := 4, thru := [0], thruPart := [0],
+    body := .letcall 2 0 [0] (.letcall 3 0 [0] (.assign 1 (.expr (.lit 0)))) }
+
+theorem twice_prog : progOK2B [A2.ThruPartWitness.put, twice] = true := by decide +kernel
+
 /-- ... so the text's own `String` may change while `arr` lives. -/
 theorem get_text_free :
     (checkA2 Pg [0, 1, 2, 3, 4, 5] Kg []
@@ -100,10 +128,12 @@ def putName : Fn :=
     body := .letv 3 (.expr (.slen 1)) (.seq (.edit true 0 (.push 3)) (.assign 2 (.expr (.lit 0)))) }
 
 /-- `@ outer @ ( Vec i ) a s name → i`: hands both on, `name` its own parameter,
-    whose view is of its region. -/
+    whose view is of its region. (The value is lent first: a direct call stores
+    a part parameter back to its argument, a borrow.) -/
 def outer : Fn :=
   { params := [(.inout .drop, .vec .int), (.inp, .slice .int)], resTy := .int, resOwn := false, lends := [],
-    rholds := [], outHolds := [], nvars := 4, body := .letcall 3 0 [0, 1] (.assign 2 (.expr (.lit 0))) }
+    rholds := [], outHolds := [], nvars := 5,
+    body := .letv 4 (.borrow 0) (.letcall 3 0 [4, 1] (.assign 2 (.expr (.lit 0)))) }
 
 theorem name_prog : progOK2B [putName, outer] = true := by decide +kernel
 
@@ -120,13 +150,14 @@ def Kn : Ctx := fun w =>
   else if w = 2 then some ⟨.vec .int, .own, true, [], [], false, false, false, false⟩ else none
 
 theorem name_views :
-    (checkA2 [putAll] [0, 1, 2, 3, 4] Kn [] (.letcall 3 0 [0, 1] (.letv 4 (.expr (.len 1)) .skip))).isSome = true := by
+    (checkA2 [putAll] [0, 1, 2, 3, 4, 5] Kn []
+      (.letv 5 (.borrow 0) (.letcall 3 0 [5, 1] (.letv 4 (.expr (.len 1)) .skip)))).isSome = true := by
   decide +kernel
 
 /-- ... but not the changed value itself viewed by one of them. -/
 theorem name_self :
-    (checkA2 [putAll] [0, 1, 2, 3, 4] (setE Kn 1 ⟨.vec (.slice .int), .own, true, [], [⟨0, .view⟩], false, false, false, false⟩) []
-      (.letcall 3 0 [0, 1] (.letv 4 (.expr (.len 1)) .skip))).isSome = false := by
+    (checkA2 [putAll] [0, 1, 2, 3, 4, 5] (setE Kn 1 ⟨.vec (.slice .int), .own, true, [], [⟨0, .view⟩], false, false, false, false⟩) []
+      (.letv 5 (.borrow 0) (.letcall 3 0 [5, 1] (.letv 4 (.expr (.len 1)) .skip)))).isSome = false := by
   decide +kernel
 
 /-- `f1` (`A2/HeldViewThruWitness.lean`'s kind) changes an element of what `vv` views. -/

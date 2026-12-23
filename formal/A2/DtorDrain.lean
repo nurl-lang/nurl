@@ -473,7 +473,8 @@ theorem glueIn_step {P : Prog} {m m' : Mem} {n : Var} {s s' : Stmt}
 theorem callStmt_glue {fn : Fn} {T : Ty} (hps : fn.params = [(.sink, T)]) (hres : fn.resOwn = false)
     (x n : Var) :
     callStmt fn [x] (n + 1) n .skip = glueIn n (fn.body.rename (fun v => n + 1 + v)) := by
-  simp [callStmt, callIn, resFrame, glueIn, hres, hps, inoutArgs, wrapParams, Fn.wps]
+  have hton : fn.thruOn = [] := Fn.thruOn_nil (by simp [hps])
+  simp [callStmt, callIn, resFrame, glueIn, hres, hps, inoutArgs, wrapParams, Fn.wps, Fn.inB_nil hton, Fn.ownArgs_nil hton]
   congr 1; funext v; unfold callRen
   rcases v with _ | v <;> simp
 

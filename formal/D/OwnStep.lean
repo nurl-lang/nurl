@@ -76,7 +76,9 @@ def CapY (P : Prog) (st : Var → Option A2.Slot) (nv : Nat) (y : Var) : Stmt �
   | .block s => CapY P st nv y s
   | .give _ _ _ s => CapY P st nv y s
   | .callc _ c j _σ zs _ => ∀ o fs te ms env cs f fn, st c = some ⟨o, some (.pkg fs te ms env cs)⟩ →
-      fs[j]? = some f → P[f]? = some fn → ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
+      fs[j]? = some f → P[f]? = some fn →
+      -- (AGORA-1528: nor does its code write a capture back)
+      fn.thruBk = [] ∧ ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
       p.1.1 ≠ .inp → p.2 ∈ nv :: zs ∨ p.2 ≠ y
   | _ => True
 
@@ -135,9 +137,14 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     · cases he
       simp only [callStmt, Stmt.nm, List.mem_cons, List.mem_append, not_or]
       refine ⟨hyx, fun hm => ?_, hys⟩
-      rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+      rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩ | ⟨p, hp, he⟩
       · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
       · exact hyx h
+      rotate_left
+      · obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+        have hil : p < args.length := by
+          rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp ht).1
+        exact hya (he ▸ getD_mem hil 0)
       · have hil : i < args.length := by
           rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp hi).1
         exact hya (he ▸ getD_mem hil 0)
@@ -285,10 +292,11 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
       rw [upd_ne _ _ (ne_add_of_lt hlt _), upd_ne _ _ hyn.1]
     · cases he
       have hci : y ∉ (callIn fn [] m.nv x).nm := fun hm => by
-        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, _⟩
+        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, _⟩ | ⟨p, hp, _⟩
         · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
         · exact hyn.1 h
         · rw [hps] at hi; cases hi
+        · rw [Fn.thruBk_nil (Fn.thruOn_nil (by simp [hps]))] at hp; cases hp
       simp only [recStmt]; nm_close
   | catchIn _ ih =>
     intro y hck hyn hlt
@@ -311,7 +319,7 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     have hinp : ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), p.2 = y → p.1.1 = .inp := by
       intro p hp e
       refine Classical.byContradiction fun hne => ?_
-      rcases hck o0 fs te ms env cs f fn hc hfs hf p hp hne with h | h
+      rcases (hck o0 fs te ms env cs f fn hc hfs hf).2 p hp hne with h | h
       · rw [e] at h
         rcases List.mem_cons.mp h with h | h
         · exact hyv h
@@ -326,9 +334,11 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
       rw [upd_ne _ _ hyv]
     · cases he
       have hci : y ∉ (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x).nm := fun hm => by
-        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+        rcases nm_callIn hm with h | h | ⟨i, b, t, hi, he⟩ | ⟨p, hp, _⟩
         · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_succ_of_lt hlt) h)
         · exact hyx h
+        rotate_left
+        · rw [(hck o0 fs te ms env cs f fn hc hfs hf).1] at hp; cases hp
         · have hz := mem_zip_of_getElem? (BindParams.len hb) hi
           rw [he] at hz
           have := hinp _ hz rfl
@@ -567,29 +577,48 @@ theorem nmio_wrap (s : Stmt) : ∀ (ps : List (PMode × Ty)) (base i : Nat) (v :
       · exact .inl (by omega)
       · exact .inr h
 
+theorem nmio_backS : ∀ (l : List (Var × Var)) (s : Stmt),
+    ∀ v ∈ (backS l s).nmio, v ∈ s.nmio ∨ ∃ q ∈ l, v = q.1 ∨ v = q.2
+  | [], _, _, h => .inl h
+  | (a, p) :: l, s, v, h => by
+    rcases nmio_backS l _ v h with h | ⟨q, hq, h⟩
+    · simp only [Stmt.nmio, Rhs.vars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with h | rfl | rfl
+      · exact .inl h
+      · exact .inr ⟨_, List.mem_cons_self, .inl rfl⟩
+      · exact .inr ⟨_, List.mem_cons_self, .inr rfl⟩
+    · exact .inr ⟨q, List.mem_cons_of_mem _ hq, h⟩
+
 /-- A call's inside names, counting what its frozen node records, its
-    result's binding, fresh bindings from `base` on, and its `inout`
-    arguments. -/
+    result's binding, fresh bindings from `base` on, its `inout` arguments,
+    and those it writes back (AGORA-1528). -/
 theorem nmio_callIn {fn : Fn} {args : List Var} {base : Nat} {x v : Var}
     (h : v ∈ (callIn fn args base x).nmio) :
-    base ≤ v ∨ v = x ∨ ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
+    base ≤ v ∨ v = x ∨ (∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v) ∨
+      ∃ p ∈ fn.thruBk, args.getD p 0 = v := by
   have key : v ∈ (Stmt.seq (.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-      (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
+      (fun v => !(fn.ownArgs args).contains v)) (inoutArgs fn.params args)
+      (wrapParams fn.wps base 0 (fn.inB args base)))
       (.assign x (.var (base + fn.params.length)))).nmio → base ≤ v ∨ v = x ∨
-      ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
+      (∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = v) ∨
+      ∃ p ∈ fn.thruBk, args.getD p 0 = v := by
     intro h
     simp only [Stmt.nmio, List.mem_append, List.mem_cons, Rhs.vars, List.not_mem_nil, or_false] at h
     rcases h with (h | h) | h | h
     · obtain ⟨i, b, t, h1, h2⟩ := inoutArgs_mem h
-      exact .inr (.inr ⟨i, b, t, h1, h2⟩)
+      exact .inr (.inr (.inl ⟨i, b, t, h1, h2⟩))
     · rcases nmio_wrap _ _ _ _ _ h with h | h
       · exact .inl (by omega)
-      · rw [nmio_rename] at h
-        obtain ⟨u, _, rfl⟩ := List.mem_map.mp h
-        rcases A3.callRen_cases fn.params args base u with h | ⟨b, t, h1, h2⟩
-        · exact .inl h
-        · exact .inr (.inr ⟨u, b, t, h1, h2⟩)
+      · rcases nmio_backS _ _ _ h with h | ⟨q, hq, h⟩
+        · rw [nmio_rename] at h
+          obtain ⟨u, _, rfl⟩ := List.mem_map.mp h
+          rcases A3.callRen_cases fn.params args base u with h | ⟨b, t, h1, h2⟩
+          · exact .inl h
+          · exact .inr (.inr (.inl ⟨u, b, t, h1, h2⟩))
+        · obtain ⟨p, hp, rfl⟩ := Fn.mem_bks.mp hq
+          rcases h with rfl | rfl
+          · exact .inr (.inr (.inr ⟨p, hp, rfl⟩))
+          · exact .inl (Nat.le_add_right _ _)
     · exact .inr (.inl h)
     · exact .inl (h ▸ Nat.le_add_right _ _)
   unfold callIn resFrame at h
@@ -681,7 +710,8 @@ def CapS (P : Prog) (st : Var → Option A2.Slot) (nv : Nat) (y : Var) : Stmt �
   | .block s => CapS P st nv y s
   | .give _ _ _ s => CapS P st nv y s
   | .callc _ c j _σ zs _ => ∀ o fs te ms env cs f fn, st c = some ⟨o, some (.pkg fs te ms env cs)⟩ →
-      fs[j]? = some f → P[f]? = some fn → ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
+      fs[j]? = some f → P[f]? = some fn →
+      fn.thruBk = [] ∧ ∀ p ∈ fn.params.zip (nv :: zs ++ cs.map (·.1)),
       p.1.1 = .sink → p.2 ∈ nv :: zs ∨ p.2 ≠ y
   | _ => True
 
@@ -690,8 +720,9 @@ theorem CapY.toS {P : Prog} {st : Var → Option A2.Slot} {nv : Nat} {y : Var} {
     (h : CapY P st nv y s) : CapS P st nv y s := by
   induction s <;> simp only [CapY, CapS] at h ⊢ <;> try trivial
   all_goals first
-    | (intro o fs te ms env cs f fn hc hf hfn p hp hs
-       exact h o fs te ms env cs f fn hc hf hfn p hp (fun e => by rw [hs] at e; cases e))
+    | (intro o fs te ms env cs f fn hc hf hfn
+       refine ⟨(h o fs te ms env cs f fn hc hf hfn).1, fun p hp hs => ?_⟩
+       exact (h o fs te ms env cs f fn hc hf hfn).2 p hp (fun e => by rw [hs] at e; cases e))
     | (expose_names; solve_by_elim)
 
 /-- **A step keeps a slot its statement holds nowhere outside a frozen
@@ -831,7 +862,7 @@ theorem Step.koKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r)
     -- no argument equal to `y` is a `sink` one
     have hns : ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), p.2 = y → p.1.1 ≠ .sink := by
       intro p hp e hs
-      rcases hck o0 fs te ms env cs f fn hc hfs hf p hp hs with h | h
+      rcases (hck o0 fs te ms env cs f fn hc hfs hf).2 p hp hs with h | h
       · rw [e] at h
         rcases List.mem_cons.mp h with h | h
         · exact hyv h
@@ -910,9 +941,14 @@ theorem Step.nmioKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     obtain ⟨hyx, hya, hys⟩ := hyn
     simp only [callStmt, Stmt.nmio, List.mem_cons, List.mem_append, not_or]
     refine ⟨hyx, fun hm => ?_, hys⟩
-    rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+    rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩ | ⟨p, hp, he⟩
     · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
     · exact hyx h
+    rotate_left
+    · obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+      have hil : p < args.length := by
+        rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp ht).1
+      exact hya (he ▸ getD_mem hil 0)
     · have hil : i < args.length := by
         rw [← BindParams.len hb]; exact (List.getElem?_eq_some_iff.mp hi).1
       exact hya (he ▸ getD_mem hil 0)
@@ -920,10 +956,11 @@ theorem Step.nmioKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     intro y _ hyn hlt _ _ he; cases he
     simp only [Stmt.nmio, List.mem_cons, not_or] at hyn
     have hci : y ∉ (callIn fn [] m.nv x).nmio := fun hm => by
-      rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, _⟩
+      rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, _⟩ | ⟨p, hp, _⟩
       · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt h)
       · exact hyn.1 h
       · rw [hps] at hi; cases hi
+      · rw [Fn.thruBk_nil (Fn.thruOn_nil (by simp [hps]))] at hp; cases hp
     simp only [recStmt]; nmio_close
   | @callc m1 x c j σc zs k o0 fs te ms env cs f fn hc hfs hf hx hb =>
     intro y hck hyn hlt _ _ he; cases he
@@ -931,12 +968,14 @@ theorem Step.nmioKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     obtain ⟨hyx, hyc, hyz, hyk⟩ := hyn
     have hyv : y ≠ m.nv := Nat.ne_of_lt hlt
     have hci : y ∉ (callIn fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x).nmio := fun hm => by
-      rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩
+      rcases nmio_callIn hm with h | h | ⟨i, b, t, hi, he⟩ | ⟨p, hp, _⟩
       · exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_succ_of_lt hlt) h)
       · exact hyx h
+      rotate_left
+      · rw [(hck o0 fs te ms env cs f fn hc hfs hf).1] at hp; cases hp
       · have hz := mem_zip_of_getElem? (BindParams.len hb) hi
         rw [he] at hz
-        rcases hck o0 fs te ms env cs f fn hc hfs hf _ hz (fun e => by cases e) with h | h
+        rcases (hck o0 fs te ms env cs f fn hc hfs hf).2 _ hz (fun e => by cases e) with h | h
         · rcases List.mem_cons.mp h with h | h
           · exact hyv h
           · exact hyz h

@@ -245,7 +245,7 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   case moveOwn y E0 hy hl _ _ _ _ _ => cases he <;> exact h.val hy hl (by assumption)
   case borrow =>
     cases he
-    · exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
+    · exact (h.val (by assumption) (by assumption) (by assumption)).lend
     · exact h.val (by assumption) (by assumption) (by assumption)
   case view => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case slit => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
@@ -752,8 +752,7 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   case borrow =>
     cases he
     · rename_i hv
-      cases hc
-      exact hM.tgt_of_node (Or.inl ⟨_, _, hv, Sub.refl _, _, _, _, rfl⟩) (h.val (by assumption) (by assumption) hv)
+      exact hM.tgt_lendOf (Or.inl ⟨_, _, hv, Sub.refl _⟩) (h.val (by assumption) (by assumption) hv) (Sub.refl _) hc
     · exact h.tgt hM (by assumption) (by assumption) (by assumption) hc
   case «at» | atIdx =>
     cases he with
@@ -1580,7 +1579,7 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
   case moveOwn y E0 hy hl _ _ _ _ _ => cases he <;> exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) (by assumption)).1
   case borrow =>
     cases he
-    · exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
+    · exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1.lend
     · exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1
   case view => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case slit => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
@@ -1905,8 +1904,8 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
   case borrow =>
     cases he
     · rename_i hv
-      cases hc
-      exact hM.tgt_of_node (Or.inl ⟨_, _, hv, Sub.refl _, _, _, _, rfl⟩) ((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) hv).1)
+      exact hM.tgt_lendOf (Or.inl ⟨_, _, hv, Sub.refl _⟩)
+        ((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) hv).1) (Sub.refl _) hc
     · exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).2 _ hc
   case «at» | atIdx =>
     cases he with

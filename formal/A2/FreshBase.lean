@@ -277,8 +277,8 @@ theorem RhsT.freshOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
   | chanSend _ _ _ hy _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | cellNew hy _ _ _ _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | lockRestore _ _ _ hy _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
-  | @borrow y E t f hy hl ht hf =>
-    exact ⟨h, fun _ _ _ hfr => derive_freshE h hy ht (Or.inl rfl) (hf hfr), KeepsFrame.refl _⟩
+  | @borrow y E f hy hl ht hf =>
+    exact ⟨h, fun _ _ _ hfr => derive_freshE h hy (hf hfr).2.choose_spec (Or.inl rfl) (hf hfr).1, KeepsFrame.refl _⟩
   | @«at» y i E t f hy hl ht _ hf =>
     refine ⟨h, fun _ hn _ hfr => ?_, KeepsFrame.refl _⟩
     obtain ⟨hs, hns⟩ := hf hfr

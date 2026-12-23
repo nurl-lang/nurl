@@ -3550,16 +3550,26 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       rw [hw] at hv; cases hv
     | copy hv => exact ⟨RhsPost.same hi, ((out_copyBor hi hy hl hm hv).setDtor false false).up hty hle⟩
   | borrow hy hl ht =>
-    rename_i y E t f _
+    rename_i y E f _
     cases he with
     | borrowOwn hv =>
-      refine ⟨RhsPost.same hi,
-        (out_borrowWhole hi hy hl (Or.inr ⟨t, ht⟩) (Or.inr ⟨_, _, _, _, hv, rfl⟩) ?_).setFresh f⟩
-      rcases hi.mode_cases hy with h | h | h
-      · exact Or.inr ⟨h, t, ht⟩
-      · exact Or.inl h
-      · obtain ⟨w, hw, _⟩ := hi.bor_val hy hl (by rw [h]; rfl) (by rw [h]; decide)
-        rw [hw] at hv; cases hv
+      have hos : E.mode.ownSlot = true := by
+        rcases hi.mode_cases hy with h | h | h
+        · rw [h]; rfl
+        all_goals
+          obtain ⟨w, hw, _⟩ := hi.bor_val hy hl (by rw [h]; rfl) (by rw [h]; decide)
+          rw [hw] at hv; cases hv
+      refine ⟨RhsPost.same hi, ?_⟩
+      rcases Ty.lendWhole_cases ht with ⟨t, ht⟩ | ⟨hown, hhv, _⟩
+      · obtain ⟨T, hT, hwT, _⟩ := hi.own_val hy hl hos
+        rw [hT] at hv; cases hv
+        rw [ht] at hwT; cases hwT
+        refine (out_borrowWhole hi hy hl (Or.inr ⟨t, ht⟩) (Or.inr ⟨_, _, _, _, hT, rfl⟩) ?_).setFresh f
+        rcases hi.mode_cases hy with h | h | h
+        · exact Or.inr ⟨h, t, ht⟩
+        · exact Or.inl h
+        · rw [h] at hos; cases hos
+      · exact (out_borrowOwn hi hy hl hos hown hhv hv).setFresh f
     | borrowBor hv =>
       rcases hi.mode_cases hy with h | h | h
       · obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [h]; rfl)

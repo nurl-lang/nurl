@@ -104,11 +104,35 @@ theorem wrapSpine_nodup : ∀ (ps : List (PMode × Ty)) (base i : Nat), (wrapSpi
     | sink => exact List.nodup_cons.mpr ⟨hnot, ih base (i + 1)⟩
 
 
+/-- AGORA-1528: the write-back opens no scope. -/
+theorem spine_backS : ∀ (l : List (Var × Var)) (s : Stmt), (backS l s).spine = s.spine
+  | [], _ => rfl
+  | (_, _) :: l, s => by rw [backS, spine_backS l]; rfl
+
+theorem src_backS : ∀ (l : List (Var × Var)) (s : Stmt), (backS l s).src = s.src
+  | [], _ => rfl
+  | (_, _) :: l, s => by rw [backS, src_backS l]; simp [Stmt.src]
+
+theorem vars_backS : ∀ (l : List (Var × Var)) (s : Stmt),
+    ∀ v ∈ (backS l s).vars, v ∈ s.vars ∨ ∃ q ∈ l, v = q.1 ∨ v = q.2
+  | [], _, _, h => Or.inl h
+  | (a, p) :: l, s, v, h => by
+    rcases vars_backS l _ v h with h | ⟨q, hq, h⟩
+    · simp only [Stmt.vars, Rhs.vars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with h | rfl | rfl
+      · exact Or.inl h
+      · exact Or.inr ⟨_, List.mem_cons_self, Or.inl rfl⟩
+      · exact Or.inr ⟨_, List.mem_cons_self, Or.inr rfl⟩
+    · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, h⟩
+
+theorem Fn.spine_inB (fn : Fn) (args : List Var) (base : Nat) :
+    (fn.inB args base).spine = (fn.body.rename (callRen fn.params args base)).spine := spine_backS _ _
+
 theorem callIn_spine (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
     (callIn fn args base x).spine =
       (base + fn.params.length) :: (wrapSpine fn.wps base 0 ++
         (fn.body.rename (callRen fn.params args base)).spine) := by
-  simp [callIn, Stmt.spine, spine_wrap]
+  simp [callIn, Stmt.spine, spine_wrap, Fn.spine_inB]
 
 /-- A panic only unbinds. -/
 theorem panic_none {P : Prog} {m m1 : Mem} {s : Stmt} (hst : Step P m s (.panic m1)) :

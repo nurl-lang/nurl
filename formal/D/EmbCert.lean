@@ -2,6 +2,7 @@ module
 
 public import D.EmbDefs
 import D.EmbCheck
+import D.EmbBack
 
 @[expose] public section
 
@@ -362,7 +363,8 @@ def FinAt (E : FnEmb) (P : Prog) (cfg : D.CFG) (fn : Fn) (s : SK) : Prop :=
       (∃ offs, q = handOps fn.params.length offs ∧
         ∀ r ∈ offs, r = fn.params.length ∨ r ∈ E.R) ∧
       Walk cfg E.C q C' ∧ RetAt cfg C' ∧ fn.params.length ∈ s.ovars P ∧
-      ∀ x ∈ s.ovars P, x ≠ fn.params.length → x ∈ E.KC.2
+      -- (a slot that owns nothing is off all along)
+      ∀ x ∈ s.ovars P, x ≠ fn.params.length → x ∈ E.KC.2 ∨ ownOf E.own x = false
 
 theorem finB_sound {E : FnEmb} {P : Prog} {cfg : D.CFG} {fn : Fn} {s : SK}
     (h : finB E P cfg fn s = true) : FinAt E P cfg fn s := by
@@ -375,7 +377,7 @@ theorem finB_sound {E : FnEmb} {P : Prog} {cfg : D.CFG} {fn : Fn} {s : SK}
       beq_iff_eq, List.contains_iff_mem] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
     exact ⟨h1, h2, h3, handB_sound h4, wk_sound h5, retAtB_sound h6, h7,
-      fun x hx hne => (h8 x hx).resolve_left hne⟩
+      fun x hx hne => .inl ((h8 x hx).resolve_left hne)⟩
 
 /-- Either way the record ends at the end of a returning block. -/
 theorem FinAt.retAt {E : FnEmb} {P : Prog} {cfg : D.CFG} {fn : Fn} {s : SK}
@@ -403,8 +405,35 @@ def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap
         (E.J || noJpushB (embCfg cfgs maps ix)) &&
       s.callsB P (s.ovars P) E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
       s.vars.all (fun v => !E.R.contains v) &&
-      arrB (embCfg cfgs maps ix) E.k0 E.J (s.ovars P) E.R fn (ownOf E.own)
+      arrB (embCfg cfgs maps ix) E.k0 E.J (s.ovars P) E.R fn (ownOf E.own) &&
+      -- (AGORA-1528: a parameter written back is no channel the body makes)
+      fn.thruBk.all (fun p => !s.hlVars.contains p)
   | none => false
+
+/-- The first of the slots the simulation gives the arguments the callee's
+    part parameters are written back to (AGORA-1528, `A2.backS`): above the
+    body's variables and the record's registers. The check does not compute
+    it. -/
+def FnEmb.gb (E : FnEmb) (fn : Fn) : Nat :=
+  (E.R ++ E.own ++ (fn.params.length + fn.nvars) ::
+    ((SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn)).elim [] SK.vars)).foldl max 0 + 1
+
+/-- What a direct call of `fn` runs of it, in slots of its own: `fnRun` with
+    the write-back of the part parameters after the body, argument `p` a slot
+    `E.gb fn + p`. For a function with none it is `fnRun`. -/
+def FnEmb.run (E : FnEmb) (fn : Fn) : Stmt :=
+  wrapParams fn.wps 0 0 (backS (fn.thruBk.map fun p => (E.gb fn + p, p)) fn.body)
+
+theorem FnEmb.nvars_lt_gb (E : FnEmb) (fn : Fn) : fn.params.length + fn.nvars < E.gb fn :=
+  Nat.lt_succ_of_le ((lt_foldl_max _ 0).2 _ (by simp))
+
+/-- No slot of the write-back is one the record drops. -/
+theorem FnEmb.own_gb (E : FnEmb) (fn : Fn) (p : Nat) : ownOf E.own (E.gb fn + p) = false := by
+  cases ho : ownOf E.own (E.gb fn + p)
+  · rfl
+  · have h1 : E.gb fn + p ∈ E.own := by simpa [ownOf, List.contains_iff_mem] using ho
+    have h2 : E.gb fn + p < E.gb fn := Nat.lt_succ_of_le ((lt_foldl_max _ 0).2 _ (by simp [h1]))
+    omega
 
 theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n k0 z0 = true) :
     ∃ b st0, cfg[0]? = some b ∧ Walk cfg (0, 0) (b.ops.take k0) (0, k0) ∧
@@ -423,22 +452,20 @@ theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n
     · cases h
 
 /-- What one function's record states: the body read off what a call of its
-    term runs (`fnRun`), which is that with nothing in flight, embedded in
+    term runs (`FnEmb.run`: `fnRun`, and the write-back of its part
+    parameters), which is that with nothing in flight, embedded in
     graph `ix` from where its parameters have arrived (the entry block's first
     `k0` operations, a walk from the entry whose run leaves the slots
     promised off there off) to a returning
-    block's end (the boolean `stepsK_lowered_at` takes, and the embedding it
-    gives), its end, the journal, its calls and bindings, and the registers of
+    block's end, its end, the journal, its calls and bindings, and the registers of
     owned call results as `stepsK_lowered_at` asks, apart from the body's
     variables. -/
 def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
     (fn : Fn) : Prop :=
-  ∃ s, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧ s.noMid ∧
+  ∃ s, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧ s.noMid ∧
     (∃ b st0, (embCfg cfgs maps ix)[0]? = some b ∧
       Walk (embCfg cfgs maps ix) (0, 0) (b.ops.take E.k0) (0, E.k0) ∧
       runJOps (b.ops.take E.k0) D.JState.init = some st0 ∧ Off E.z0 st0) ∧
-    embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
-      E.C E.KC = true ∧
     EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, E.k0) ([], E.z0) E.C E.KC ∧
     FinAt E P (embCfg cfgs maps ix) fn s ∧ endB E.R E.KC = true ∧
     (E.J || noJpushB (embCfg cfgs maps ix)) = true ∧
@@ -449,7 +476,9 @@ def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.Slot
       (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ E.R) ∧ (E.J = false ∨ sinksOf as = []) ∧
       startB fn (ownOf E.own) E.J (s.ovars P) as = true)
 
-/-- **The record's check is sound.** -/
+/-- **The record's check is sound.** The check reads the body as it is
+    (`fnRun`); what it accepts holds of the body with the write-back too, for
+    which no operation runs (`emb_back`). -/
 theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (h : E.ok P cfgs maps ix fn = true) :
     E.Holds P cfgs maps ix fn := by
@@ -457,26 +486,141 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
   split at h
   · rename_i s hs
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩, hR⟩, ha⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩, hR⟩, ha⟩, hhl⟩ := h
     obtain ⟨hst, hmid⟩ := SK.ofStmt_sound hs
-    refine ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, finB_sound hret, hend, hJ, hc,
-      fun x v hx => ?_, fun r hr hv => ?_, arrB_sound ha⟩
-    rotate_left
-    · have := List.all_eq_true.mp hR r hv
-      simp [hr] at this
-    have hm : ∀ l : List (Var × Var), l.lookup x = some v → (x, v) ∈ l := by
-      intro l
-      induction l with
-      | nil => intro h; cases h
-      | cons p l ih =>
-        intro h
-        rcases p with ⟨a, b⟩
-        by_cases hxa : x = a
-        · subst hxa; simp [List.lookup] at h; simp [h]
-        · have : (x == a) = false := by simpa using hxa
-          simp [List.lookup, this] at h
-          exact List.mem_cons_of_mem _ (ih h)
-    simpa using List.all_eq_true.mp hrv _ (hm E.rv hx)
+    -- the body, and the body with the write-back
+    have hs' := hs
+    rw [fnRun, ofStmt_wrap] at hs'
+    obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hs'
+    let l := fn.thruBk.map fun p => (E.gb fn + p, p)
+    have hs2 : SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some (SK.wrapK fn.wps 0 0 (SK.backK l k)) := by
+      rw [FnEmb.run, ofStmt_wrap, ofStmt_back l hk]; rfl
+    obtain ⟨hst2, hmid2⟩ := SK.ofStmt_sound hs2
+    obtain ⟨b, as, hb0, hpre, hn, has, hr, hJa, hsb⟩ := arrB_sound ha
+    -- a slot of the write-back: past everything the record names, and a
+    -- borrowed parameter's
+    have hgb : ∀ x ∈ E.R ++ E.own ++ (fn.params.length + fn.nvars) :: (SK.wrapK fn.wps 0 0 k).vars, x < E.gb fn := fun x hx => by
+      unfold FnEmb.gb; rw [hs]; exact Nat.lt_succ_of_le ((lt_foldl_max _ 0).2 x hx)
+    have hgn : ∀ p, E.gb fn + p ∉ E.R ++ E.own ++ (fn.params.length + fn.nvars) :: (SK.wrapK fn.wps 0 0 k).vars := fun p h =>
+      Nat.not_lt.mpr (Nat.le_add_right _ p) (hgb _ h)
+    have hl : ∀ q ∈ l, ∃ p t, q = (E.gb fn + p, p) ∧ p ∈ fn.thruBk ∧ fn.params[p]? = some (.inp, t) ∧
+        ownOf E.own p = false := by
+      intro q hq
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+      obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+      refine ⟨p, t, rfl, hp, ht, ?_⟩
+      have h1 := hsb
+      simp only [startB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h1
+      have h2 := h1.1.1.2 p (List.getElem?_eq_some_iff.mp ht).1
+      rw [ht] at h2
+      simpa using (by simpa using h2 : _ ∧ _).2
+    have hgown := E.own_gb fn
+    have hgv : ∀ p, E.gb fn + p ∉ (SK.wrapK fn.wps 0 0 k).vars := fun p hv =>
+      hgn p (by simp [hv])
+    have hpv : ∀ q ∈ l, q.2 ∈ (SK.wrapK fn.wps 0 0 k).ovars P := by
+      intro q hq
+      obtain ⟨p, t, rfl, hp, ht, -⟩ := hl q hq
+      rw [wrapK_ovars]
+      refine List.mem_append_left _ ?_
+      have hw : ∃ md, fn.wps[p]? = some (md, t) ∧ ∀ e, md ≠ .inout e := by
+        simp only [Fn.wps, List.getElem?_mapIdx, ht, Option.map_some]
+        split <;> exact ⟨_, rfl, fun _ h => by cases h⟩
+      obtain ⟨md, hw, hmd⟩ := hw
+      simpa using mem_wrapV fn.wps 0 0 p hw hmd
+    have hov : ∀ v, v ∈ (SK.wrapK fn.wps 0 0 (SK.backK l k)).ovars P ↔
+        v ∈ (SK.wrapK fn.wps 0 0 k).ovars P ∨ ∃ q ∈ l, v = q.1 := by
+      intro v
+      rw [wrapK_ovars, List.mem_append, backK_ovars, wrapK_ovars, List.mem_append]
+      constructor
+      · rintro (h | h | ⟨q, hq, rfl | rfl⟩)
+        · exact .inl (.inl h)
+        · exact .inl (.inr h)
+        · exact .inr ⟨q, hq, rfl⟩
+        · have := hpv q hq; rw [wrapK_ovars, List.mem_append] at this; exact .inl this
+      · rintro ((h | h) | ⟨q, hq, rfl⟩)
+        · exact .inl h
+        · exact .inr (.inl h)
+        · exact .inr (.inr ⟨q, hq, .inl rfl⟩)
+    have hvv : ∀ v, v ∈ (SK.wrapK fn.wps 0 0 (SK.backK l k)).vars → v ∈ (SK.wrapK fn.wps 0 0 k).vars ∨ ∃ q ∈ l, v = q.1 := by
+      intro v
+      rw [wrapK_vars, List.mem_append, backK_vars]
+      rintro (h | h | ⟨q, hq, rfl | rfl⟩)
+      · rw [wrapK_vars]; exact .inl (List.mem_append_left _ h)
+      · rw [wrapK_vars]; exact .inl (List.mem_append_right _ h)
+      · exact .inr ⟨q, hq, rfl⟩
+      · exact .inl (SK.ovars_sub P _ _ (hpv q hq))
+    refine ⟨_, hs2, hst2, hmid2, preB_sound hp,
+      emb_wrap (backK_noNormal l) (emb_back l fun q hq => by obtain ⟨p, _, rfl, _⟩ := hl q hq; exact hgown p) _ _ _ (embBE_sound he),
+      ?_, hend, hJ, ?_, fun x v hx => ?_, fun r hr hv => ?_, b, as, hb0, hpre, hn,
+      fun a h => (hov _).mpr (.inl (has a h)), hr, hJa, ?_⟩
+    · -- the end
+      have hf := finB_sound hret
+      unfold FinAt at hf ⊢
+      split
+      · rename_i he0; rw [he0] at hf; exact hf
+      · rename_i he0; rw [he0] at hf
+        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hf
+        refine ⟨h1, h2, h3, h4, h5, h6, (hov _).mpr (.inl h7), fun x hx hne => ?_⟩
+        rcases (hov x).mp hx with hx | ⟨q, hq, rfl⟩
+        · exact h8 x hx hne
+        · obtain ⟨p, _, rfl, _⟩ := hl q hq
+          exact .inr (hgown p)
+    · -- the calls
+      have hck : k.callsHlB P ((SK.wrapK fn.wps 0 0 (SK.backK l k)).ovars P) E.R (ownOf E.own) [] = true := by
+        rw [SK.callsB, wrapK_calls] at hc
+        refine calls_congrS ((wrapK_noMid k fn.wps 0 0).mp hmid) (fun v hv hv' => ?_) hc
+        rcases (hov v).mp hv' with h | ⟨q, hq, rfl⟩
+        · exact h
+        · obtain ⟨p, _, rfl, _⟩ := hl q hq
+          exact absurd (by rw [wrapK_vars]; exact List.mem_append_right _ hv) (hgv p)
+      rw [SK.callsB, wrapK_calls]
+      refine backK_calls l hck fun q hq => ?_
+      obtain ⟨p, t, rfl, hpb, ht, ho⟩ := hl q hq
+      refine ⟨fun e => ?_, by rw [hgown, ho], fun h => ?_, fun h => ?_⟩
+      · have h1 : fn.params.length < E.gb fn :=
+        Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (hgb (fn.params.length + fn.nvars) (by simp))
+        have h2 : p < fn.params.length := (List.getElem?_eq_some_iff.mp ht).1
+        have e' : E.gb fn + p = p := e
+        omega
+      · exact hgv p (by rw [wrapK_vars]; exact List.mem_append_right _ (hlVars_vars _ _ h))
+      · have := List.all_eq_true.mp hhl p hpb
+        rw [wrapK_hlVars] at this
+        simp [h] at this
+    · have hm : ∀ l : List (Var × Var), l.lookup x = some v → (x, v) ∈ l := by
+        intro l
+        induction l with
+        | nil => intro h; cases h
+        | cons p l ih =>
+          intro h
+          rcases p with ⟨a, b⟩
+          by_cases hxa : x = a
+          · subst hxa; simp [List.lookup] at h; simp [h]
+          · have : (x == a) = false := by simpa using hxa
+            simp [List.lookup, this] at h
+            exact List.mem_cons_of_mem _ (ih h)
+      simpa using List.all_eq_true.mp hrv _ (hm E.rv hx)
+    · rcases hvv r hv with hv | ⟨q, hq, rfl⟩
+      · have := List.all_eq_true.mp hR r hv
+        simp [hr] at this
+      · obtain ⟨p, _, rfl, _⟩ := hl q hq
+        exact (hgn p (by simp at hr; simp [hr])).elim
+    · -- the start
+      have h1 : fn.params.length < E.gb fn :=
+        Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (hgb (fn.params.length + fn.nvars) (by simp))
+      have hiff : ∀ i ≤ fn.params.length, ((SK.wrapK fn.wps 0 0 (SK.backK l k)).ovars P).contains i =
+          ((SK.wrapK fn.wps 0 0 k).ovars P).contains i := by
+        intro i hi
+        rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem, hov]
+        refine ⟨fun h => h.elim id fun ⟨q, hq, e⟩ => ?_, .inl⟩
+        obtain ⟨p, _, rfl, _⟩ := hl q hq
+        have e' : i = E.gb fn + p := e
+        omega
+      simp only [startB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hsb ⊢
+      refine ⟨⟨⟨hsb.1.1.1, fun i hi => ?_⟩, ?_⟩, hsb.2⟩
+      · have := hsb.1.1.2 i hi
+        revert this
+        split <;> first | exact id | (rw [hiff i (Nat.le_of_lt hi)]; exact id)
+      · rw [hiff _ (Nat.le_refl _)]; exact hsb.1.2
   · cases h
 
 /-! ## Checks -/

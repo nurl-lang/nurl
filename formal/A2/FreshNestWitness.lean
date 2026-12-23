@@ -201,7 +201,7 @@ theorem g_ok : FnOK P g := by
   · intro pt hpt
     simp only [g, List.mem_cons, List.mem_nil_iff, or_false] at hpt
     rcases hpt with rfl | rfl <;> simp [box, bag, vi, sl, Ty.ok, Ty.owning, Ty.holdsView, Ty.hasFn]
-  · intro i hi b hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb
     rcases i with _ | i
     · exact ⟨Ep, hΔ0, rfl, by simp [Ep], by simp [Ep]⟩
     · rcases i with _ | i
@@ -318,7 +318,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   have hc := StmtT.letcall (ξ := .none) (P := P) (Γ := K7) (F := []) (x := 7) (f := 0) (args := [4, 6])
     (s := .letv 8 (.sat 6 (.lit 0)) .skip) (E := ER) (Γ1 := K7) rfl
     (by simp [K7, K6p, K6, K5, K4', K4, K3, K2', K2, K1, A2.setE, upd, A2.kill])
-    (by simp) call_ok h8.ofNone ((hL8.exitScope 8).endOK _)
+    (by simp) call_ok.back h8.ofNone ((hL8.exitScope 8).endOK _)
     (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [g] at ho)
   have hK6 : NoRootb K6 := (K4'_noRootb.setE (by simp [Eo])).setE (by simp [Ev])
   have hK6p : NoRootb K6p := hK6.setE (by simp [intE])

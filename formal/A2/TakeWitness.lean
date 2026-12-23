@@ -133,7 +133,7 @@ theorem g_ok : FnOK P g := by
     simp only [g, List.mem_cons, List.mem_nil_iff, or_false] at hpt
     subst hpt; simp [str, Ty.ok, Ty.owning, Ty.viewsFlat]
   · rcases v with _ | _ | v <;> simp [ctx] at hE <;> subst hE <;> exact ⟨rfl, rfl⟩
-  · intro i hi b hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb
     rcases i with _ | i
     · exact ⟨Ep, by simp [ctx], rfl, by simp [Ep], by simp [Ep]⟩
     · simp [g] at hi
@@ -242,7 +242,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (hK3.endOK _)
   have hc := StmtT.letcall (ξ := .none) (P := P) (Γ := K1) (F := []) (x := 1) (f := 0) (args := [0])
     (s := .letv 2 (.expr (.len 0)) .skip) (E := intE) (Γ1 := K1) rfl (by simp [K1, A2.setE, upd])
-    (by simp) call_ok hn.ofNone ((hK3.exitScope 2).endOK _)
+    (by simp) call_ok.back hn.ofNone ((hK3.exitScope 2).endOK _)
     (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [g] at ho)
     (fun d hd => by simp [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot, K1, Ew, setE, upd] at hd)
   exact ⟨_, StmtT.letv (P := P) (x := 0) (r := .new .int) (E := Ew) (F := []) (Γ := fun _ => none)

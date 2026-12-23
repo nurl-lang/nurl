@@ -183,7 +183,7 @@ theorem frameRelR_handOver {S R Dd offs : List D.Slot} {m : Mem} {b' : D.JState}
     `stepsK_emb_at` for a body whose owned result `res` is handed to the
     caller: from where the body ends a walk runs `handOps res offs` (`sink
     res`, then `off`s of `res` and registers), and every slot of the frame
-    but `res` is promised off there (`KC.2`). The journal is not compared and
+    but `res` is promised off there (`KC.2`) or is one `own` drops nothing of. The journal is not compared and
     the graph registers nothing. Then the execution found is the arrival,
     the body's and the hand-over's; at the hand-over's `sink` the result
     owns a value whose addresses are the block it takes, which is no longer
@@ -208,7 +208,7 @@ theorem stepsK_emb_hand {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     {ownMap : Nat → List Nat} (hr : RelK P own S R s m a0 ownMap)
     {res : Var} {offs : List D.Slot} {C' : Nat × Nat}
     (hw : Walk cfg C (handOps res offs) C') (hoffs : ∀ r ∈ offs, r = res ∨ r ∈ R)
-    (hres : res ∈ S) (hoth : ∀ x ∈ S, x ≠ res → x ∈ KC.2) :
+    (hres : res ∈ S) (hoth : ∀ x ∈ S, x ≠ res → x ∈ KC.2 ∨ own x = false) :
     ∃ q b' blk v ownMap' Dd, D.PathPre cfg 0 (pre ++ q ++ handOps res offs) ∧
       runJOps (pre ++ q) D.JState.init = some b' ∧
       b'.fr.val res = some blk ∧ blk ∈ b'.live ∧
@@ -218,7 +218,7 @@ theorem stepsK_emb_hand {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
       (∀ d ∈ Dd, d ∉ res :: R) ∧
       FrameRelR (S.filter (· != res)) (res :: R) m'
         (regsOff (res :: R) (wipeSt Dd (handSt blk offs b'))) ownMap' := by
-  obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
+  obtain ⟨p, a', ow', hlow, hpa, hra, hja⟩ :=
     stepsK_low hP hrv I hI hstep hpres hrun s rfl hIs hwf hcl hS hr
   obtain ⟨C1, q, hC1, hw1, hsh⟩ := EmbE.sound hlow he
   obtain ⟨C1', hw2, -⟩ := hw.atEq hC1
@@ -260,7 +260,11 @@ theorem stepsK_emb_hand {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     · simp [scrub, regsOff, wipeSt, wipe, hxR, hxD]
     have hxK : x ∉ KC.1 := fun hk => hxD (by simp [dead, List.mem_filter, hk, hxR])
     simp only [scrub, regsOff, wipeSt, wipe, hxR, hxD, ↓reduceIte]
-    exact (hab.1.flg x hxK).symm.trans (hab.2 x (hoth x hx hne))
+    refine (hab.1.flg x hxK).symm.trans ((hoth x hx hne).elim (hab.2 x) fun ho => ?_)
+    -- (a slot `own` does not drop has its flag down)
+    cases hfl : a'.fr.flg x
+    · rfl
+    · have := ((hja x hx).2.mp hfl).2; rw [ho] at this; cases this
   have hjr : ∀ p ∈ b'.jr, p.1 ≠ res := by
     rw [runJOps_jr_nil (fun o ho => hJ _ hpq0 o ho) rfl hb']
     intro p hp; cases hp

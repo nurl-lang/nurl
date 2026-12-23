@@ -307,7 +307,7 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | copyUp hy hl _ hty _ =>
     exact ⟨hn, fun _ _ => (hn _ _ hy hl (Or.inl (by rw [hty]; simp)) :), ⟨[], Keeps.refl Γ []⟩⟩
   | borrow hy hl ht =>
-    have hN := hn _ _ hy hl (Or.inl (by rw [ht]; simp))
+    have hN := hn _ _ hy hl (Or.inl fun h => by rw [h] at ht; cases ht)
     exact ⟨hn, fun _ _ => by
       show DepsNamed Γ (derive _ _ .self ++ _); exact (derive_named hN rfl).append hN.held,
       ⟨[], Keeps.refl Γ []⟩⟩
@@ -650,7 +650,7 @@ theorem callPostAux_names {Γ0 : Ctx} {fn : Fn} {args : List Var} (S : List Var)
 theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : Nat}
     {args : List Var} {E : Entry} (hc : CallT P Γ F f args E Γ1) (hn : NameWF Γ) :
     NameWF Γ1 ∧ (E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → NameOK Γ1 E) ∧
-      ∃ X, Keeps Γ Γ1 X := by
+      (∃ X, Keeps Γ Γ1 X) ∧ DepsNamed Γ1 (argNames Γ args) := by
   obtain ⟨fn, hf, hlen, hargs, _, _, rfl, rfl, _⟩ := hc
   have hfn : FnOK P fn := hP fn (List.mem_of_getElem? hf)
   obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
@@ -732,7 +732,11 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
     (fun _ h => by cases h) (Keeps.refl Γ [])
     (fun v E hv hl hn' => ⟨hn v E hv hl hn', fun _ _ _ h => by cases h⟩)
   have hk : Keeps Γ (callPost Γ fn args) Y := hkY.killNames _
-  refine ⟨fun v E hv hl hn' => ?_, fun _ _ => ?_, ⟨Y, hk⟩⟩
+  refine ⟨fun v E hv hl hn' => ?_, fun _ _ => ?_, ⟨Y, hk⟩, ?_⟩
+  rotate_left 2
+  · -- (AGORA-1528) what the arguments hold by name stays valid too
+    have hsub : ∀ d ∈ argNames Γ args, d ∈ heldOfArgs Γ args := fun d hd => List.mem_append_right _ hd
+    exact DepsNamed.keeps (fun d hd => hheld d (hsub d hd)) hk (fun d hd hn' hY => hHS d (hsub d hd) hn' (hYS hY))
   · -- what the closures handed over change ends nothing held by name
     obtain ⟨E1, h1, hvd, hl1, ht1, hm1⟩ := killNames_some hv
     rw [ht1, hm1] at hn'
@@ -775,6 +779,54 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
           obtain ⟨⟨hj, _⟩, hk⟩ := hrholds jk hjk
           exact hdS jk hj hk d hdj hn'
       exact this (hYS hY)
+
+theorem CallBT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : Nat}
+    {args : List Var} {E : Entry} (h : CallBT P Γ F f args E Γ1) (hn : NameWF Γ) :
+    NameWF Γ1 ∧ (E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → NameOK Γ1 E) := by
+  obtain ⟨fn, Γ2, hf, hc, hb, rfl⟩ := h
+  obtain ⟨hn1, hE, ⟨_, hk⟩, hA⟩ := hc.names hP hn
+  have hD : ∀ a ∈ fn.bkArgs args, ∃ Ex, Γ2 a = some Ex ∧ Ex.mode = .bor ∧ Ex.ty = (argE Γ a).ty := fun a ha => by
+    obtain ⟨_, _, Ea, Er, _, _, _, _, _, hEa, _, hm, _⟩ := hc.bk hf hb ha
+    obtain ⟨Ex, hEx, ht, hm', _⟩ := hk a Ea hEa
+    exact ⟨Ex, hEx, by rw [hm', hm], by rw [ht]; simp [argE, hEa]⟩
+  -- (what is held by name owns its slot: no argument written back)
+  have keep : ∀ {D : List Dep} {Γ2 : Ctx} {a : Var}, (∀ Ex, Γ2 a = some Ex → Ex.mode = .bor) → DepsNamed Γ2 D →
+      DepsNamed (setE Γ2 a (backE Γ args a)) D := by
+    intro D Γ2 a hma hD d hd b t hk
+    obtain ⟨Er, hEr, h1, h2, h3, h4, h5⟩ := hD d hd b t hk
+    refine ⟨Er, ?_, h1, h2, h3, h4, h5⟩
+    have : d.root ≠ a := fun he => by rw [hma Er (he ▸ hEr)] at h4; cases h4
+    simp [setE, upd_ne _ _ this, hEr]
+  have := backC_ind (Γ := Γ) (args := args) (l := fn.bkArgs args)
+    (Q := fun Γ2 => NameWF Γ2 ∧ (E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → NameOK Γ2 E) ∧
+      DepsNamed Γ2 (argNames Γ args) ∧
+      ∀ a ∈ fn.bkArgs args, ∃ Ex, Γ2 a = some Ex ∧ Ex.mode = .bor ∧ Ex.ty = (argE Γ a).ty) ⟨hn1, hE, hA, hD⟩ (fun a ha Γ2 ⟨h1, h2, h3, h4⟩ => by
+    obtain ⟨_, _, Ea, Er, _, _, _, _, _, hEa, _, hm, _⟩ := hc.bk hf hb ha
+    have hma : ∀ Ex, Γ2 a = some Ex → Ex.mode = .bor ∧ Ex.ty = (argE Γ a).ty := fun Ex hEx => by
+      obtain ⟨E0, h0, h⟩ := h4 a ha
+      rw [hEx] at h0; cases h0; exact h
+    have hma' := fun Ex hEx => (hma Ex hEx).1
+    refine ⟨h1.setE (fun Ex hEx => ⟨(hma Ex hEx).2.symm, (hma Ex hEx).1.symm⟩)
+      (fun Ex hEx hnm => ?_) (fun _ _ => ?_), fun hl hni => keep hma' (h2 hl hni), keep hma' h3,
+      fun b hb' => ?_⟩
+    rotate_left 2
+    · by_cases hba : b = a
+      · subst hba; exact ⟨backE Γ args b, by simp [setE], rfl, rfl⟩
+      · simp only [setE, upd_ne _ _ hba]; exact h4 b hb'
+    · exfalso; simp [Entry.named, (hma Ex hEx).1, Mode.ownSlot] at hnm
+    · intro d hd b t hk
+      simp only [backE, Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.cons_append, List.mem_cons,
+        List.mem_append, or_self] at hd
+      rcases hd with rfl | hd
+      · exfalso
+        have hkc : (argKindOf Γ a).coarse.isName = false := by
+          rcases argRootOf_cases Γ a with ⟨_, h⟩ | ⟨_, h⟩
+          · rw [h]; rfl
+          · have : (⟨argRootOf Γ a, argKindOf Γ a⟩ : Dep) ∈ memDeps (argE Γ a).path := by rw [h]; exact List.mem_singleton_self _
+            simpa using (List.mem_filter.mp this).2
+        rw [show (argKindOf Γ a).coarse = .name b t from hk] at hkc; cases hkc
+      · exact h3 d hd b t hk)
+  exact ⟨this.1, this.2.1⟩
 
 theorem recvRes_named {Γ : Ctx} {c : Var} {Ec E : Entry}
     (hE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → NameOK Γ E) :
@@ -986,7 +1038,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
       (fun hl _ => (hE hl (Or.inl hne)).widen hmo hH))).exitScope x
   | @letcall _ Γ Γ1 Δ F x f args k E hks hx _ hc _ _ _ _ ih =>
     intro _ hn
-    obtain ⟨hn1, hE, _⟩ := hc.names hP hn
+    obtain ⟨hn1, hE⟩ := hc.names hP hn
     have hx1 : Γ1 x = none := by
       have := (hc.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
     exact (ih hks (NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h) hE)).exitScope x

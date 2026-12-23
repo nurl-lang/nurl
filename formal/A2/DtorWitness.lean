@@ -400,7 +400,7 @@ theorem dfn_ok : FnOK P dfn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn], by simp [intE], by simp [intE],
       by simp [dfn]⟩
-  · intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
 
 
 /-! ### The maker: a function whose owned result is a destructor value -/
@@ -457,7 +457,7 @@ theorem mk_ok : FnOK P mk := by
   refine ⟨rfl, by decide, by decide, by simp [mk, DT, T, Ty.ok, Ty.isStruct], KeepOK.nil rfl, fun _ => rfl, by simp [mk],
     by simp [mk], by simp [mk], by simp [mk], by simp [mk], by simp [mk], ?_, Δ, ht,
     fun v E h => ⟨(hn v E h).2.1, (hn v E h).2.2⟩, ⟨_, h0, rfl, rfl, rfl, by simp, by simp, fun _ _ => rfl⟩,
-    fun i hi => by simp [mk] at hi⟩
+    ⟨fun i hi => by simp [mk] at hi, fun _ hp => by cases hp⟩⟩
   refine ⟨fun i hi => by simp [mk] at hi, fun i hi => by simp [mk] at hi, fun _ _ => ⟨by decide, ?_⟩⟩
   exact ⟨0, T, Or.inl rfl, rfl, rfl, drop_ok⟩
 
@@ -537,7 +537,7 @@ theorem glue_ok : FnOK P glue := by
     · simp [glue] at hi; subst hi; simp [glue] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glue] using hr, rfl, rfl, by simp [R0, resMode, glue],
       by simp [intE], by simp [intE], by simp [glue]⟩
-  · intro i hi b hb; simp [glue] at hi; subst hi; simp [glue] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glue] at hi; subst hi; simp [glue] at hb
 
 /-! ### A struct with a `Vec` of destructor values for a field (Agora #607)
 
@@ -619,7 +619,7 @@ theorem glueV_ok : FnOK P glueV := by
     · simp [glueV] at hi; subst hi; simp [glueV] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glueV] using hr, rfl, rfl, by simp [R0, resMode, glueV],
       by simp [intE], by simp [intE], by simp [glueV]⟩
-  · intro i hi b hb; simp [glueV] at hi; subst hi; simp [glueV] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glueV] at hi; subst hi; simp [glueV] at hb
 
 /-! ### A struct with a destructor field and a view field (Agora #633)
 
@@ -709,7 +709,7 @@ theorem glueS_ok : FnOK P glueS := by
     · simp [glueS] at hi; subst hi; simp [glueS] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glueS] using hr, rfl, rfl, by simp [R0, resMode, glueS],
       by simp [intE], by simp [intE], by simp [glueS]⟩
-  · intro i hi b hb; simp [glueS] at hi; subst hi; simp [glueS] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glueS] at hi; subst hi; simp [glueS] at hb
 
 /-! ### A struct with its own `% Drop` beside a destructor field (Agora #616) -/
 
@@ -748,7 +748,7 @@ theorem impl_ok : FnOK P impl := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, impl], rfl, rfl, by simp [R0, resMode, impl],
       by simp [intE], by simp [intE], by simp [impl]⟩
-  · intro i hi b hb; simp [impl] at hi; subst hi; simp [impl] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [impl] at hi; subst hi; simp [impl] at hb
 
 theorem glue2_not_thru : ¬ ThruFn P 6 := by
   intro h
@@ -816,7 +816,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
       (hKc.noPin _) (DtorSafe.of_none (fun v E h => (hKc v E h).2.1) _ _ _) rfl
   have hlc := StmtT.letcall (ξ := .none) (P := P) (Γ := Kb) (F := []) (x := 3) (f := 5) (args := [2])
     (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glue2) (by decide) rfl, glue2]) (by simp)
-    hcall hasg.ofNone (hKd.endOK _)
+    hcall.back hasg.ofNone (hKd.endOK _)
     (fun fn' hf' ho _ => by simp [P] at hf'; subst hf'; simp [impl] at ho)
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := sigCtx glue2) (Γ1 := Ka) (F := []) (x := 2) (f := 4) (r := .var 0)
     (s := .letcall 3 5 [2] (.assign 1 (.expr (.lit 0)))) (t := GT) (H := ES2.held) (τ := GDT) rfl
@@ -841,7 +841,7 @@ theorem glue2_ok : FnOK P glue2 := by
     · simp [glue2] at hi; subst hi; simp [glue2] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glue2] using hr, rfl, rfl, by simp [R0, resMode, glue2],
       by simp [intE], by simp [intE], by simp [glue2]⟩
-  · intro i hi b hb; simp [glue2] at hi; subst hi; simp [glue2] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glue2] at hi; subst hi; simp [glue2] at hb
 
 /-! ### An enum's glue (Agora #632): `ofn`
 
@@ -990,7 +990,7 @@ theorem ofn_ok : FnOK P ofn := by
     · simp [ofn] at hi; subst hi; simp [ofn] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [ofn] using hr, rfl, rfl, by simp [R0, resMode, ofn],
       by simp [intE], by simp [intE], by simp [ofn]⟩
-  · intro i hi b hb; simp [ofn] at hi; subst hi; simp [ofn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [ofn] at hi; subst hi; simp [ofn] at hb
 
 /-! ### An enum's glue (Agora #632): `gfn`
 
@@ -1139,7 +1139,7 @@ theorem gfn_ok : FnOK P gfn := by
     · simp [gfn] at hi; subst hi; simp [gfn] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [gfn] using hr, rfl, rfl, by simp [R0, resMode, gfn],
       by simp [intE], by simp [intE], by simp [gfn]⟩
-  · intro i hi b hb; simp [gfn] at hi; subst hi; simp [gfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [gfn] at hi; subst hi; simp [gfn] at hb
 
 /-! ### An enum with a destructor payload and a view payload (Agora #750): `ofnV`
 
@@ -1312,7 +1312,7 @@ theorem ofnV_ok : FnOK P ofnV := by
     · simp [ofnV] at hi; subst hi; simp [ofnV] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [ofnV] using hr, rfl, rfl, by simp [R0, resMode, ofnV],
       by simp [intE], by simp [intE], by simp [ofnV]⟩
-  · intro i hi b hb; simp [ofnV] at hi; subst hi; simp [ofnV] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [ofnV] at hi; subst hi; simp [ofnV] at hb
 
 /-! ### A view-holding struct with its own `% Drop` (Agora #750): `implS`, `glueS2`
 
@@ -1419,7 +1419,7 @@ theorem implS_ok : FnOK P implS := by
       rw [killE_dtor, killE_dbind]; exact sigCtx_flags h0
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, implS], rfl, rfl, by simp [R0, resMode, implS],
       by simp [intE], by simp [intE], by simp [implS]⟩
-  · intro i hi b hb; simp [implS] at hi; subst hi; simp [implS] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [implS] at hi; subst hi; simp [implS] at hb
 
 theorem glueS2_not_thru : ¬ ThruFn P 11 := by
   intro h
@@ -1509,7 +1509,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
       (hKcD.noPin _) (hKcD.dtorSafe _ _ (by decide)) rfl
   have hlc := StmtT.letcall (ξ := .none) (P := P) (Γ := Kb) (F := []) (x := 3) (f := 10) (args := [2])
     (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, sigCtx, isRegionIdx, Fn.thruOn, glueS2]) (by simp)
-    hcall hasg.ofNone (hKdD.endOK (by decide))
+    hcall.back hasg.ofNone (hKdD.endOK (by decide))
     (fun fn' hf' ho _ => by simp [P] at hf'; subst hf'; simp [implS] at ho)
     (fun d hd => by rw [hnm] at hd; cases hd)
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := sigCtx glueS2) (Γ1 := Ka) (F := []) (x := 2) (f := 8) (r := .var 0)
@@ -1557,7 +1557,7 @@ theorem glueS2_ok : FnOK P glueS2 := by
     · simp [glueS2] at hi; subst hi; simp [glueS2] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glueS2] using hr, rfl, rfl, by simp [R0, resMode, glueS2],
       by simp [intE], by simp [intE], by simp [glueS2]⟩
-  · intro i hi b hb; simp [glueS2] at hi; subst hi; simp [glueS2] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glueS2] at hi; subst hi; simp [glueS2] at hb
 
 /-! ### Agora #805: the receive's option glue `ofnR` (`sum int DT`) -/
 
@@ -1702,7 +1702,7 @@ theorem ofnR_ok : FnOK P ofnR := by
     · simp [ofnR] at hi; subst hi; simp [ofnR] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [ofnR] using hr, rfl, rfl, by simp [R0, resMode, ofnR],
       by simp [intE], by simp [intE], by simp [ofnR]⟩
-  · intro i hi b hb; simp [ofnR] at hi; subst hi; simp [ofnR] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [ofnR] at hi; subst hi; simp [ofnR] at hb
 
 theorem prog_ok : ProgOK P := by
   intro fn hfn
@@ -1751,7 +1751,7 @@ theorem main2_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main2 Δ := by
     (t := T) (H := Ecr.held) rfl (by simp [K, A2.setE]) (by simp) hmv rfl (Or.inl ⟨rfl, Or.inr ⟨_, rfl⟩⟩) rfl rfl (letd_fn drop_ok)
     (HeldUp.refl _ _) StmtT.skip (hK2.endOK _)
   exact ⟨_, StmtT.letcall (P := P) (Γ := fun _ => none) (F := []) (x := 0) (f := 1) (args := [])
-    (s := .letd 1 0 (.var 0) .skip) (E := Ecr) (Γ1 := fun _ => none) rfl rfl (by simp) hc hd.ofNone
+    (s := .letd 1 0 (.var 0) .skip) (E := Ecr) (Γ1 := fun _ => none) rfl rfl (by simp) hc.back hd.ofNone
     ((hK2.exitScope 1).endOK _)
     (fun fn hf _ _ => by simp [P] at hf; subst hf; simp [Stmt.movedFirst, Stmt.assigns])⟩
 
