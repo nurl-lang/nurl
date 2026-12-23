@@ -563,7 +563,15 @@ least-used ones and keeps its share for the decode after); the result is the
 chunk-by-chunk prefill's, byte for byte, which `NURLLAMA_LAYER_MAJOR=0` runs
 instead. Where the file is read past the page cache, a layer's missing
 experts go through a queue: the next batches are read while one is on its way
-to the device.
+to the device. NemoChonk's router reads the residual as it is before the
+layer's mixer, so there the picks of every chunk are known when the layer
+starts: its missing experts get their slots at once and come in the order the
+chunks need them — the disk read, the copies up and the copies out all under
+way together — while the mixers of up to 32 chunks run, which need none of
+them (`NURLLAMA_EXPERT_WINDOW`: another number); then a chunk's experts wait
+for their own weights only. NemoChonk-Nano-95B, 39 % of its experts on that
+card, reads a 2000-token prompt in 2.5 s, 16 000 tokens in 8 s and 64 000 in
+28 s.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
 experts on the device — answers 2000- and 16 000-token prompts it has not
 seen at 75–85 tok/s over HTTP once warm:
@@ -666,8 +674,13 @@ and its context. Under `--ctx max` the context takes that room (the block
 would cost ~80k positions of Qwen4's, or push layers to a slower device of
 a split), so the block is left off: give an explicit `--ctx N` to draft
 with it. A model whose routed experts are streamed drafts under `--ctx
-max` too, the expert cache giving the room. `--mtp off` (or
-`NURLLAMA_MTP=0`) runs without the block.
+max` too, the expert cache giving the room — when at least half of the
+experts fit the device. With fewer, a draft's own experts cost more loads
+than the draft saves (NemoChonk-Nano-95B on a 24 GB card, 35 % of its experts
+resident: 47 tok/s with drafts, 62 without), and a block that was only found
+is left off; one named by `--mtp FILE` or the config, or asked for with
+`--draft` or `NURLLAMA_DRAFT`, is used all the same. `--mtp off` (or `NURLLAMA_MTP=0`) runs
+without the block.
 
 Drafting runs on CUDA only: its verification keeps every drafted
 position's DeltaNet states, which only the CUDA kernels do. On the CPU
@@ -753,6 +766,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
+| `NURLLAMA_EXPERT_WINDOW=N` | in a prompt of NemoChonk's streamed experts, the chunks whose mixers run before their experts do (32) |
 | `NURLLAMA_EXPERT_DIRECT=0\|1` | read the experts' file through the page cache, or past it (by default: past it when RAM cannot hold them) |
 | `NURLLAMA_DEVICE_MIB=N` | size the context and the expert cache as if the device had N MiB (tests) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |

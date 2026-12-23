@@ -158,6 +158,12 @@ def inoutEndB (fn : Fn) (Δ : Ctx) : Bool :=
         | none => false)
     | _ => true
 
+/-- AGORA-1528: each part parameter is, at the end, the borrow it began as. -/
+def partEndB (fn : Fn) (Δ : Ctx) : Bool := fn.thruBk.all fun p => decide (Δ p = sigCtxT fn p)
+
+theorem partEndB_sound {fn : Fn} {Δ : Ctx} (h : partEndB fn Δ = true) : ∀ p ∈ fn.thruBk, PartEnd fn Δ p :=
+  fun p hp => of_decide_eq_true (p := Δ p = sigCtxT fn p) (List.all_eq_true.mp h p hp)
+
 theorem inoutEndB_sound {fn : Fn} {Δ : Ctx} (h : inoutEndB fn Δ = true) :
     ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧
@@ -415,7 +421,7 @@ def fnOK2B (P : Prog) (f : Nat) (fn : Fn) : Bool :=
         (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtx fn) [] fn.body
     else checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
         (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtxT fn) [] fn.body) with
-   | some r => r.E.isEmpty && noDtorEndB (fnDom fn) r.Δ && resEndB fn r.Δ && inoutEndB fn r.Δ
+   | some r => r.E.isEmpty && noDtorEndB (fnDom fn) r.Δ && resEndB fn r.Δ && inoutEndB fn r.Δ && partEndB fn r.Δ
    | none => false)
 
 theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : fnOK2B P f fn = true) :
@@ -463,9 +469,9 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
       obtain ⟨hsΔ, _, ht, _⟩ := checkXT_sound (rhsTreeFast_OK (inferRhs2p_OK P _))
         (inferRhs2p_OK P _) (callB2T_OK P _) (sigCtxT_supported2 hlen) hD hr
       simp only [Bool.and_eq_true, List.isEmpty_iff] at hchk
-      obtain ⟨⟨⟨hE, hnd⟩, hre⟩, hie⟩ := hchk
+      obtain ⟨⟨⟨⟨hE, hnd⟩, hre⟩, hie⟩, hpt⟩ := hchk
       exact ⟨r.Δ, ht .none (by rw [hE]; intro e he; cases he), noDtorEndB_sound hsΔ hnd,
-        resEndB_sound hre, inoutEndB_sound hie⟩
+        resEndB_sound hre, inoutEndB_sound hie, partEndB_sound hpt⟩
     · cases hchk
 
 /-- `ProgOK` and `ProgCodes` (A2), decided function by function, each at

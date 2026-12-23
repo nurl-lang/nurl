@@ -880,9 +880,8 @@ theorem EvalR.rep_ok {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
   | copy hy => exact .copy (mrep_st hy)
   | dup hy => exact .dup (mrep_st hy)
   | borrowOwn hy =>
-    have := mrep_st (k := k) (q := q) hy
-    rw [rep_node] at this
-    exact .borrowOwn this
+    rw [← lendOf_rep]
+    exact .borrowOwn (mrep_st (k := k) (q := q) hy)
   | borrowBor hy => exact .borrowBor (mrep_st hy)
   | @«at» y i t c d n es hn hv hi =>
     have hv' := vecOf_rep (k := k) (q := q) hv fun bl hx hb hs => hr (.atB hx hb hs)

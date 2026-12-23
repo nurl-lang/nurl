@@ -45,8 +45,8 @@ for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb htt
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 if ! "$PY" -c 'import numpy' >/dev/null 2>&1; then echo "  SKIP (python3 with numpy required — PYTHON=…)"; exit 0; fi
-# (the user's own settings are not the test's)
-unset NURLLAMA_KV NURLLAMA_X8 NURLLAMA_G8 NURLLAMA_TC NURLLAMA_EXPERT_SLOTS NURLLAMA_EXPERT_CACHE NURLLAMA_EXPERT_RAM NURLLAMA_MTP NURLLAMA_WEB_MTP
+# (the user's own settings are not the test's: each case names its own)
+unset ${!NURLLAMA_@}
 
 echo "[1/6] build nurllama, make the model"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
@@ -123,6 +123,40 @@ for be in $BACKENDS; do for sl in 40 200; do
         close "$WORK/o" "$WORK/q.long" 2e-5 && ok "$sl slots, $be" || bad "$sl slots, $be"
     else bad "$sl slots, $be: not streamed"; grep 'routed' "$WORK/err"; fi
 done; done
+# (a prompt of four chunks and five positions, the default kernels: a layer's
+# experts come for all of it at once, beside the kernels — the host waits for
+# one routing a layer, not one a chunk — whatever the RAM level holds, and
+# past the page cache; the logits are the resident run's to the bit)
+if [ "$BACKENDS" != cpu ]; then
+    LETTERS=$(awk 'BEGIN { x = 7; for (i = 0; i < 2052; i++) { x = (x * 1103 + 12345) % 65536; printf "%s%c", i ? " " : "", 97 + int(x / 64) % 26 } }')
+    "$NL" logits "$WORK/q.gguf" "$LETTERS" --ctx 4096 > "$WORK/whole" 2>"$WORK/err"
+    for e in NURLLAMA_LAYER_MAJOR=0 NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_RAM=64 "NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_WINDOW=1" "NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_WINDOW=2"; do for sl in 610 700 1100; do
+        env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$sl $e "$NL" logits "$WORK/q.gguf" "$LETTERS" --ctx 4096 > "$WORK/o" 2>"$WORK/err"
+        W=$(sed -n 's/.*\[experts\].* waits=\([0-9]*\).*/\1/p' "$WORK/err")
+        if ! grep -q "routed experts: $sl of 1200" "$WORK/err"; then bad "2053 positions, $sl slots, $e: not streamed"
+        elif ! cmp -s "$WORK/whole" "$WORK/o"; then bad "2053 positions, $sl slots, $e: logits differ from the resident run's"
+        elif [ "$e" != NURLLAMA_LAYER_MAJOR=0 ] && [ "$W" != 4 ]; then bad "2053 positions, $sl slots, $e: $W routings waited for, not one a layer"
+        elif grep -q 'loaded one after another' "$WORK/err"; then bad "2053 positions, $sl slots, $e: a load failed and was repaired"
+        else ok "2053 positions, $sl slots, $e: the resident run's logits, $W routings waited for"; fi
+    done; done
+    # (… and prompt after prompt through one server, more experts than slots,
+    # the later prompts' out of the RAM level the earlier ones filled)
+    "$PY" $REF make "$WORK/few.gguf" q "" n_exp=64
+    prompts() { # ENV…: three prompts' texts, the server's log in $WORK/srv
+        local port=$((20000 + RANDOM % 20000)) i
+        env NURLLAMA_HOME="$WORK/home" NURLLAMA_VERBOSE=1 "$@" "$NL" serve "$WORK/few.gguf" --port $port --ctx 4096 --mtp off > "$WORK/srv" 2>&1 &
+        local pid=$!
+        for i in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
+        for i in 0 700 1400; do curl -s -m 60 "http://127.0.0.1:$port/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}" | sed 's/.*"text"://; s/"finish_reason.*//'; echo; done
+        kill $pid; wait $pid 2>/dev/null
+    }
+    want=$(prompts NURLLAMA_EXPERT_CACHE=0)
+    for e in NURLLAMA_EXPERT_RAM=3 NURLLAMA_EXPERT_RAM=64 "NURLLAMA_EXPERT_RAM=3 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_DIRECT=1"; do
+        got=$(prompts NURLLAMA_EXPERT_SLOTS=130 $e)
+        n=$(grep -c 'layer-major prefill' "$WORK/srv"); r=$(sed -n 's/.*prompt .* loads (\([0-9]*\) from RAM.*reply.*/\1/p' "$WORK/srv" | awk '{ n += $1 } END { print n + 0 }')
+        [ -n "$want" ] && [ "$want" = "$got" ] && [ "$n" -ge 3 ] && [ "$r" -gt 0 ] && ! grep -q 'loaded one after another' "$WORK/srv" && ok "three prompts through one server, $e: the resident server's texts ($r experts from RAM)" || bad "three prompts through one server, $e: $n layer-major, $r experts from RAM"
+    done
+fi
 
 echo "[5/6] the MTP block, a file of its own"
 if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
@@ -153,6 +187,12 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
         done
         [ $n = 4 ] && ok "a decode step's graphs, experts streamed four ways, $d drafts: the resident run's text" || bad "a decode step's graphs, experts streamed, $d drafts"
     done
+    # (found beside the model: used when half of the experts fit, left off
+    # when fewer do — unless it is named, or drafts are asked for)
+    mkdir "$WORK/beside"; ln -s "$WORK/q.gguf" "$WORK/beside/tiny-Q8_0.gguf"; ln -s "$WORK/mtp.gguf" "$WORK/beside/mtp-tiny-Q8_0.gguf"
+    drafts() { env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$1 "$NL" run "$WORK/beside/tiny-Q8_0.gguf" "$SHORT" -n 2 --temp 0 --ctx max "${@:2}" >/dev/null 2>"$WORK/err" || { printf 'rc%s' $?; return; }; grep -c 'the MTP block drafts for this model' "$WORK/err"; }
+    r="$(drafts 700)$(drafts 500)$(drafts 500 --mtp "$WORK/mtp.gguf")$(drafts 500 --draft 1)$(NURLLAMA_DRAFT=1 drafts 500)$(NURLLAMA_DRAFT=1 drafts 500 --draft 0)"
+    [ "$r" = 101110 ] && ok "a block found is used when half of the experts fit; one named, or drafts asked for, always" || bad "drafts by the experts that fit: $r"
     # (a block with another latent width)
     "$PY" - "$WORK/mtp.gguf" "$WORK/mtp-other.gguf" <<'PYEOF'
 import sys

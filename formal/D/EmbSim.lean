@@ -50,7 +50,7 @@ theorem embCfg_some {cfgs : List D.FnCFG} {maps : List D.SlotMap} {ix : Nat} {C 
 theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
-    ∃ s f sm b st0, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm b st0, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧ (f.cfg.ren sm.φ)[0]? = some b ∧
       runJOps (b.ops.take E.k0) D.JState.init = some st0 ∧ Off E.z0 st0 ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
@@ -59,7 +59,7 @@ theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
-        {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
+        {m m' : Mem} (_hrun : Steps P m (E.run fn) (.ok m' .skip)) (_hIs : I m s)
         {a0 : D.JState} (_hag : Ag E.J [] a0 st0)
         {ownMap : Nat → List Nat}
         (_hr : FrameRelR (s.ovars P) E.R m a0 ownMap ∧ JReg (ownOf E.own) (s.ovars P) m a0 ∧
@@ -68,7 +68,7 @@ theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
           runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R) ∧
           FrameRelR (s.ovars P) E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
-  obtain ⟨s, hs, hst, hmid, ⟨b, st0, hb, hpre, hst0, hoff⟩, -, he, hret, hend, hJ, hc, hrv, -⟩ :=
+  obtain ⟨s, hs, hst, hmid, ⟨b, st0, hb, hpre, hst0, hoff⟩, he, hret, hend, hJ, hc, hrv, -⟩ :=
     hH
   obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret.retAt.choose_spec
   rw [hcfg] at hb hpre he hJ
@@ -199,7 +199,7 @@ theorem relStart_lents {S R : List Var} {m : Mem} {own : Var → Bool}
 theorem FnEmb.Holds.sim_lents {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     {maps : List D.SlotMap} {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn)
     (hchk : D.checkCFGs cfgs = true) (hl : maps.all D.Lowers = true) :
-    ∃ s f sm b, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm b, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧ (f.cfg.ren sm.φ)[0]? = some b ∧
       ∀ (ps : List Var), b.ops.take E.k0 = ps.map .lent → (∀ p ∈ ps, p ∈ s.ovars P) →
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
@@ -208,14 +208,14 @@ theorem FnEmb.Holds.sim_lents {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
-        {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
+        {m m' : Mem} (_hrun : Steps P m (E.run fn) (.ok m' .skip)) (_hIs : I m s)
         (_hm : ∀ y ∈ s.ovars P, ∀ sl, m.st y = some sl → sl.own = false ∧ ownOf E.own y = false),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R) ∧
           FrameRelR (s.ovars P) E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
   have hR := hH
-  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, -, hd, -⟩ := hR
+  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, hd, -⟩ := hR
   obtain ⟨s, f, sm, b, st0, hs, hst, hf, hsm, hb, hst0, -, hsim⟩ := hH.sim hchk hl
   rw [hs0] at hs; cases hs
   refine ⟨s0, f, sm, b, hs0, hst, hf, hsm, hb, ?_⟩
@@ -234,7 +234,7 @@ theorem FnEmb.Holds.sim_lents {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
 theorem FnEmb.Holds.sim_empty {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     {maps : List D.SlotMap} {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn)
     (hchk : D.checkCFGs cfgs = true) (hl : maps.all D.Lowers = true) (hk0 : E.k0 = 0) :
-    ∃ s f sm, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
         (_hI : ∀ m s', I m s' → (∀ y ∈ s.ovars P, y < m.nv) ∧ MemCodes P m ∧
@@ -242,14 +242,14 @@ theorem FnEmb.Holds.sim_empty {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
-        {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
+        {m m' : Mem} (_hrun : Steps P m (E.run fn) (.ok m' .skip)) (_hIs : I m s)
         (_hm : ∀ y ∈ s.ovars P, m.st y = none),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R) ∧
           FrameRelR (s.ovars P) E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
   have hR := hH
-  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, -, hd, -⟩ := hR
+  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, hd, -⟩ := hR
   obtain ⟨s, f, sm, b, st0, hs, hst, hf, hsm, -, hst0, -, hsim⟩ := hH.sim hchk hl
   rw [hs0] at hs; cases hs
   rw [hk0, List.take_zero] at hst0
@@ -734,7 +734,7 @@ theorem relStart_argsJ {S R : List Var} {m : Mem} {own : Var → Bool}
 theorem FnEmb.Holds.sim_args {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     {maps : List D.SlotMap} {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn)
     (hchk : D.checkCFGs cfgs = true) (hl : maps.all D.Lowers = true) :
-    ∃ s f sm b, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm b, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧ (f.cfg.ren sm.φ)[0]? = some b ∧
       ∀ (as : List (Var × Option Var)), b.ops.take E.k0 = as.flatMap arrOps →
       (∀ a ∈ as, a.1 ∈ s.ovars P) → (as.map Prod.fst).Nodup →
@@ -745,7 +745,7 @@ theorem FnEmb.Holds.sim_args {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
-        {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
+        {m m' : Mem} (_hrun : Steps P m (E.run fn) (.ok m' .skip)) (_hIs : I m s)
         (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st p = some ⟨true, some v⟩ ∧ ownOf E.own p = true ∧
           ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q → ∀ i ∈ idsAt m p, i ∉ idsAt m q)
@@ -758,7 +758,7 @@ theorem FnEmb.Holds.sim_args {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
           (∀ d ∈ Dd, d ∉ E.R) ∧
           FrameRelR (s.ovars P) E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
   have hR := hH
-  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, -, hd, -⟩ := hR
+  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, hd, -⟩ := hR
   obtain ⟨s, f, sm, b, st0, hs, hst, hf, hsm, hb, hst0, -, hsim⟩ := hH.sim hchk hl
   rw [hs0] at hs; cases hs
   refine ⟨s0, f, sm, b, hs0, hst, hf, hsm, hb, ?_⟩
@@ -785,7 +785,7 @@ theorem FnEmb.Holds.sim_args {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
 theorem FnEmb.ok_tied {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
-    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
@@ -794,7 +794,7 @@ theorem FnEmb.ok_tied {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
-        {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
+        {m m' : Mem} (_hrun : Steps P m (E.run fn) (.ok m' .skip)) (_hIs : I m s)
         (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st p = some ⟨true, some v⟩ ∧ ownOf E.own p = true ∧
           ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q → ∀ i ∈ idsAt m p, i ∉ idsAt m q)
@@ -808,7 +808,7 @@ theorem FnEmb.ok_tied {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
           FrameRelR (s.ovars P) E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
   have hH := FnEmb.ok_sound hok
   have hR := hH
-  obtain ⟨s0, hs0, -, -, -, -, -, hret, -, -, -, -, -, b0, as, hb0, hpre, hn, has, har, hJ, -⟩ :=
+  obtain ⟨s0, hs0, -, -, -, -, hret, -, -, -, -, -, b0, as, hb0, hpre, hn, has, har, hJ, -⟩ :=
     hR
   obtain ⟨s, f, sm, b, hs, hst, hf, hsm, hb, hsim⟩ := hH.sim_args hchk hl
   rw [hs0] at hs; cases hs

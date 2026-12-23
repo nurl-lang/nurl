@@ -158,5 +158,12 @@ theorem CallT.domTy {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
   obtain ⟨Ea, hEa, _⟩ := hargs i (hlen ▸ hi)
   exact ⟨Ea, hEa⟩
 
+theorem CallBT.domTy {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var}
+    {E : Entry} (h : CallBT P Γ F f args E Γ1) : DomTy Γ Γ1 := by
+  obtain ⟨fn, Γ2, hf, hc, hb, rfl⟩ := h
+  refine backC_ind (Q := DomTy Γ) hc.domTy fun a ha _ h2 => h2.setE ?_
+  obtain ⟨_, _, Ea, _, _, _, _, _, _, hEa, _, hm, _⟩ := hc.bk hf hb ha
+  exact ⟨Ea, hEa, hm.symm, by simp [backE, argE, hEa]⟩
+
 
 end A2

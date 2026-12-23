@@ -321,7 +321,7 @@ theorem pick_ok : FnOK P pick := by
   · intro d hd
     simp only [ErJ, List.mem_cons, List.mem_nil_iff, or_false] at hd
     rcases hd with rfl | rfl <;> simp [pick]
-  · intro i hi b hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb
     rcases i with _ | _ | _ | i
     · exact ⟨Ecell, by simp [ctx], rfl, by simp [Ecell], by simp [Ecell]⟩
     · simp [pick] at hb
@@ -429,7 +429,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (hK6.endOK _)
   have hc := StmtT.letcall (ξ := .none) (P := P) (Γ := K4) (F := []) (x := 4) (f := 0) (args := [1, 2, 3])
     (s := .letv 5 (.expr (.len 4)) .skip) (E := Ex) (Γ1 := K4) rfl (by simp [K4, A2.setE, upd])
-    (by simp) call_ok hn.ofNone ((hK6.exitScope 5).endOK _)
+    (by simp) call_ok.back hn.ofNone ((hK6.exitScope 5).endOK _)
     (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [pick] at ho)
     (fun d hd => by simp [mutNames, argNames, argE, nameDeps, Entry.vdeps, Mode.ownSlot, K4, Ecl, Enew, intE, A2.setE, upd] at hd)
   have h3 := StmtT.letv (ξ := .none) (P := P) (x := 3) (r := .expr (.lit 1)) (E := intE) (F := [])

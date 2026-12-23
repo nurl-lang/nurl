@@ -1595,10 +1595,10 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | copyUp {y : Var} {E : Entry} {ms : List Nat} {q q' : Cross} :
       Γ y = some E → E.live = true → E.mode = .bor → E.ty = .fn ms q → q.Le q' →
       RhsT Γ F (.var y) { E with ty := .fn ms q', dtor := false, dbind := false } Γ
-  | borrow {y : Var} {E : Entry} {t : Ty} {f : Bool} :
-      Γ y = some E → E.live = true → E.ty = .vec t →
-      -- Agora #909: the borrow may be fresh if `y` is the frame's own
-      (hf : f = true → FreshSrc Γ y := by fresh_src) →
+  | borrow {y : Var} {E : Entry} {f : Bool} :
+      Γ y = some E → E.live = true → E.ty.lendWhole = true →
+      -- Agora #909: the borrow may be fresh if `y` is the frame's own `Vec`
+      (hf : f = true → FreshSrc Γ y ∧ ∃ t, E.ty = .vec t := by fresh_src) →
       RhsT Γ F (.borrow y) ⟨E.ty, .bor, true, derive y E .self, E.held, false, false, f, false⟩ Γ
   | at {y : Var} {i : Expr} {E : Entry} {t : Ty} {f : Bool} :
       Γ y = some E → E.live = true → E.ty = .vec t → ExprT Γ i →
@@ -4799,6 +4799,135 @@ def CallT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : 
     -- AGORA-1316 (A2/THRU_PARAM_DESIGN.md): a callee with `thru`
     -- parameters, and the owners handed to them
     ThruCallOK P Γ F fn args
+
+/-! #### What a direct call writes back (AGORA-1528) -/
+
+/-- The entry of an argument at a part parameter after the call that wrote it
+    back (`backS`): a borrow of the root it reached, the way it reached it
+    (its index forgotten, as the callee saw it), and what the arguments hold
+    by name, which a call's lift gives every borrow of the callee. -/
+def backE (Γ : Ctx) (args : List Var) (a : Var) : Entry :=
+  ⟨(argE Γ a).ty, .bor, true, ⟨argRootOf Γ a, (argKindOf Γ a).coarse⟩ :: argNames Γ args, argNames Γ args,
+    false, false, false, false⟩
+
+/-- The context `Γ1` with each of the bindings `l` set as `e` says. -/
+def setAll (e : Var → Entry) : List Var → Ctx → Ctx
+  | [], Γ1 => Γ1
+  | a :: l, Γ1 => setAll e l (setE Γ1 a (e a))
+
+theorem setAll_of_not {e : Var → Entry} {v : Var} : ∀ {l : List Var} {Γ1 : Ctx}, v ∉ l → setAll e l Γ1 v = Γ1 v
+  | [], _, _ => rfl
+  | a :: l, Γ1, h => by
+    rw [List.mem_cons, not_or] at h
+    rw [setAll, setAll_of_not h.2]; simp [setE, upd, h.1]
+
+theorem setAll_of_mem {e : Var → Entry} {v : Var} : ∀ {l : List Var} {Γ1 : Ctx}, v ∈ l →
+    setAll e l Γ1 v = some (e v)
+  | a :: l, Γ1, h => by
+    rw [setAll]
+    by_cases hl : v ∈ l
+    · exact setAll_of_mem hl
+    · rw [setAll_of_not hl]
+      rcases List.mem_cons.mp h with rfl | h
+      · simp [setE, upd]
+      · exact absurd h hl
+
+/-- What holds of a context, and stays where a binding is set, holds after. -/
+theorem setAll_ind {e : Var → Entry} {Q : Ctx → Prop} : ∀ {l : List Var} {Γ1 : Ctx}, Q Γ1 →
+    (∀ a ∈ l, ∀ Γ2, Q Γ2 → Q (setE Γ2 a (e a))) → Q (setAll e l Γ1)
+  | [], _, h, _ => h
+  | a :: l, Γ1, h, hs => by
+    rw [setAll]
+    exact setAll_ind (l := l) (hs a List.mem_cons_self Γ1 h) fun b hb => hs b (List.mem_cons_of_mem _ hb)
+
+/-- The context `Γ1` with each of the arguments `l` written back. -/
+def backC (Γ : Ctx) (args : List Var) : List Var → Ctx → Ctx := setAll (backE Γ args)
+
+/-- The arguments a call writes back. -/
+def Fn.bkArgs (fn : Fn) (args : List Var) : List Var := fn.thruBk.map fun p => args.getD p 0
+
+theorem Fn.bkArgs_nil {fn : Fn} (h : fn.thruOn = []) (args : List Var) : fn.bkArgs args = [] := by
+  simp [Fn.bkArgs, Fn.thruBk_nil h]
+
+theorem backC_of_not {Γ : Ctx} {args : List Var} {v : Var} {l : List Var} {Γ1 : Ctx} (h : v ∉ l) :
+    backC Γ args l Γ1 v = Γ1 v := setAll_of_not h
+
+theorem backC_of_mem {Γ : Ctx} {args : List Var} {v : Var} {l : List Var} {Γ1 : Ctx} (h : v ∈ l) :
+    backC Γ args l Γ1 v = some (backE Γ args v) := setAll_of_mem h
+
+/-- What holds of a context, and stays where an argument is written back,
+    holds after the write-back. -/
+theorem backC_ind {Γ : Ctx} {args : List Var} {Q : Ctx → Prop} {l : List Var} {Γ1 : Ctx} (h : Q Γ1)
+    (hs : ∀ a ∈ l, ∀ Γ2, Q Γ2 → Q (setE Γ2 a (backE Γ args a))) : Q (backC Γ args l Γ1) := setAll_ind h hs
+
+/-- What a call asks of an argument it writes back: a borrow (an owner is
+    lent first), not frozen. (Nothing depends on a borrow: what is reached
+    through it depends on its roots, `CtxWF`.) -/
+def BackOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
+  ∀ a ∈ fn.bkArgs args, (argE Γ a).mode = .bor ∧ a ∉ F
+
+theorem BackOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
+    BackOK Γ F fn args := by
+  intro a ha; rw [Fn.bkArgs_nil h] at ha; cases ha
+
+/-- A direct call: `CallT`, and the arguments it writes back live again. -/
+def CallBT (P : Prog) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) (E : Entry) (Γ' : Ctx) : Prop :=
+  ∃ fn Γ1, P[f]? = some fn ∧ CallT P Γ F f args E Γ1 ∧ BackOK Γ F fn args ∧
+    Γ' = backC Γ args (fn.bkArgs args) Γ1
+
+/-- What is known of an argument a call writes back: a live borrow at a lent
+    parameter of its type, which owns memory and holds no view and no
+    closure, of a root that is another binding. -/
+theorem CallT.bk {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry} {fn : Fn}
+    (hf : P[f]? = some fn) (h : CallT P Γ F f args E Γ1) (hb : BackOK Γ F fn args) {a : Var}
+    (ha : a ∈ fn.bkArgs args) :
+    ∃ p t Ea Er, p ∈ fn.thruBk ∧ p < fn.params.length ∧ a = args.getD p 0 ∧ a ∈ args ∧ fn.params[p]? = some (.inp, t) ∧
+      Γ a = some Ea ∧ Ea.live = true ∧ Ea.mode = .bor ∧ Ea.ty = t ∧ t.owning = true ∧
+      t.holdsView = false ∧ t.hasFn = false ∧ Γ (argRootOf Γ a) = some Er ∧ Er.mode.isRoot = true ∧
+      argRootOf Γ a ≠ a := by
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+  obtain ⟨hon, hpt⟩ := Fn.mem_thruBk.mp hp
+  obtain ⟨t, ht⟩ := Fn.mem_thruOn hon
+  obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp ht
+  obtain ⟨fn', hf', hlen, hargs, _, _, _, _, _, hthr⟩ := h
+  rw [hf] at hf'; cases hf'
+  obtain ⟨Ea, hEa, hl, hok, _⟩ := hargs p hlt
+  rw [hget] at hok
+  have hm : Ea.mode = .bor := by have := (hb _ ha).1; rwa [show argE Γ (args.getD p 0) = Ea by unfold argE; rw [hEa]; rfl] at this
+  obtain ⟨hthru, _⟩ := (hthr.1 (List.ne_nil_of_mem hon)).1
+  obtain ⟨t', ht', ho, hv, hfn⟩ := hthru p (List.mem_filter.mp hon).1
+  rw [ht] at ht'; cases ht'
+  obtain ⟨Er, hEr, _, hdo, _⟩ := hthr.2 p hon
+  have hrt : Er.mode.isRoot = true := by
+    rcases hdo with ⟨hc, _⟩ | ⟨hc, _⟩
+    · rcases hc with hc | ⟨b, hc, _⟩ <;> rw [hc] <;> rfl
+    · rw [hc]; rfl
+  refine ⟨p, t, Ea, Er, hp, hlt, rfl, ?_, ht, hEa, hl, hm, hok, ho, hv, hfn, hEr, hrt, fun he => ?_⟩
+  · simp [List.getD, List.getElem?_eq_getElem (hlen ▸ hlt : p < args.length)]
+  · rw [he, hEa] at hEr; cases hEr; rw [hm] at hrt; cases hrt
+
+/-- What the arguments hold by name is a dependency by name of one of them. -/
+theorem argNames_mem {Γ : Ctx} {args : List Var} {d : Dep} (h : d ∈ argNames Γ args) :
+    ∃ a ∈ args, (argE Γ a).ty ≠ .int ∧ d ∈ (argE Γ a).vdeps ∧ d.kind.isName = true := by
+  obtain ⟨a, ha, hd⟩ := List.mem_flatMap.mp h
+  split at hd
+  · cases hd
+  · exact ⟨a, ha, by assumption, List.mem_filter.mp hd⟩
+
+/-- Without a part parameter, a direct call is a call. -/
+theorem CallT.back {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    (h : CallT P Γ F f args E Γ1) (hn : ∀ fn, P[f]? = some fn → fn.thruOn = [] := by
+      intro _ h; cases h; rfl) : CallBT P Γ F f args E Γ1 := by
+  obtain ⟨fn, hf, _⟩ := id h
+  exact ⟨fn, Γ1, hf, h, BackOK.nil (hn fn hf), by rw [Fn.bkArgs_nil (hn fn hf)]; rfl⟩
+
+/-- ... nor where no `thru` parameter is a part one. -/
+theorem CallT.backWhole {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    (h : CallT P Γ F f args E Γ1) (hn : ∀ fn, P[f]? = some fn → fn.thruBk = [] := by
+      intro _ h; cases h; rfl) : CallBT P Γ F f args E Γ1 := by
+  obtain ⟨fn, hf, _⟩ := id h
+  have hb : fn.bkArgs args = [] := by simp [Fn.bkArgs, hn fn hf]
+  exact ⟨fn, Γ1, hf, h, (fun a ha => by rw [hb] at ha; cases ha), by rw [hb]; rfl⟩
 
 /-- AGORA-937: a call whose arguments hold no views meets `CallT`'s `ThruFn`
     premise, as before regions. -/

@@ -142,7 +142,7 @@ theorem dfn_ok : FnOK P dfn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn], by simp [intE], by simp [intE],
       by simp [dfn]⟩
-  · intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
 
 /-! ### The fields' glue -/
 
@@ -220,7 +220,7 @@ theorem glue_ok : FnOK P glue := by
     · simp [glue] at hi; subst hi; simp [glue] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glue] using hr, rfl, rfl, by simp [R0, resMode, glue],
       by simp [intE], by simp [intE], by simp [glue]⟩
-  · intro i hi b hb; simp [glue] at hi; subst hi; simp [glue] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glue] at hi; subst hi; simp [glue] at hb
 
 /-! ### The struct's own `% Drop`, through-changing -/
 
@@ -261,7 +261,7 @@ theorem implT_ok : FnOK P implT := by
     · simp [implT] at hi; subst hi; simp [implT] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [implT] using hr, rfl, rfl, by simp [R0, resMode, implT],
       by simp [intE], by simp [intE], by simp [implT]⟩
-  · intro i hi b hb; simp [implT] at hi; subst hi; simp [implT] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [implT] at hi; subst hi; simp [implT] at hb
 
 /-! ### The struct's glue, through-changing by its call of the impl -/
 
@@ -328,7 +328,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
       (hKc.noPin _) (DtorSafe.of_none (fun v E h => (hKc v E h).2.1) _ _ _) rfl
   have hlc := StmtT.letcall (ξ := .none) (P := P) (Γ := Kb) (F := []) (x := 3) (f := 2) (args := [2])
     (s := .assign 1 (.expr (.lit 0))) rfl (by simp [Kb, Ka, A2.setE, upd, A2.kill, ↓sigCtx_noRegion (fn := glue2) (by decide) rfl, glue2]) (by simp)
-    hcall hasg.ofNone (hKd.endOK _)
+    hcall.back hasg.ofNone (hKd.endOK _)
     (fun fn' hf' ho _ => by simp [P] at hf'; subst hf'; simp [implT] at ho)
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := sigCtx glue2) (Γ1 := Ka) (F := []) (x := 2) (f := 1) (r := .var 0)
     (s := .letcall 3 2 [2] (.assign 1 (.expr (.lit 0)))) (t := GT) (H := ES2.held) (τ := GDT) rfl
@@ -353,7 +353,7 @@ theorem glue2_ok : FnOK P glue2 := by
     · simp [glue2] at hi; subst hi; simp [glue2] at hb
   · exact ⟨{ intE with mode := R0.mode }, by simpa [glue2] using hr, rfl, rfl, by simp [R0, resMode, glue2],
       by simp [intE], by simp [intE], by simp [glue2]⟩
-  · intro i hi b hb; simp [glue2] at hi; subst hi; simp [glue2] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [glue2] at hi; subst hi; simp [glue2] at hb
 
 theorem prog_ok : ProgOK P := by
   intro fn hfn

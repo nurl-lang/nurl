@@ -2872,7 +2872,8 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       StmtT P ξ Γ F (.letv x (.arcNew t y) s) (exitScope x Δ)
   | letcall {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}
       {E : Entry}
-      (h1 : s.src = true) (h2 : Γ x = none) (h3 : x ∉ F) (h4 : CallT P Γ F f args E Γ1)
+      -- (AGORA-1528: with the arguments the call writes back live again)
+      (h1 : s.src = true) (h2 : Γ x = none) (h3 : x ∉ F) (h4 : CallBT P Γ F f args E Γ1)
       (h5 : StmtT P (ξ.under x) (setE Γ1 x E) F s Δ) (h6 : EndOK Δ x)
       -- A2-drop.3a: an owned result of a destructor type goes to its `letd`
       -- first thing, whose scope runs the destructor where `x`'s ends
@@ -3490,6 +3491,11 @@ def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
 theorem KeepOK.nil {P : Prog} {fn : Fn} (h : fn.keeps = []) : ∀ j ∈ fn.keeps, KeepOK P fn j := by
   rw [h]; intro j hj; cases hj
 
+/-- AGORA-1528: a part parameter is, at the end, the borrow of its region it
+    was at the start: the call stores it back to its argument (`backS`). -/
+def PartEnd (fn : Fn) (Δ : Ctx) (p : Nat) : Prop :=
+  Δ p = sigCtxT fn p
+
 /-- A function is well-typed when its body is, from its own view of the
     parameters, and ends as its summary says: the result is set and borrows
     and holds only what `lends` and `rholds` name, every `inout` parameter
@@ -3526,7 +3532,8 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
-        (fn.params[i].2.holdsView = false → Ei.held = []))
+        (fn.params[i].2.holdsView = false → Ei.held = [])) ∧
+    ∀ p ∈ fn.thruBk, PartEnd fn Δ p
 
 /-- AGORA-937 (turn-on 3): `FnOK` as it was before regions were on, its end
     checks holding no region: only `fnOK_mono`'s premise, which lets a proof
@@ -3560,12 +3567,13 @@ def FnOK0 (P : Prog) (fn : Fn) : Prop :=
 
 /-- AGORA-937 (turn-on 3): `FnOK`'s end checks only relax: a function that was
     well-typed is. -/
-theorem fnOK_mono {P : Prog} {fn : Fn} (h : FnOK0 P fn) : FnOK P fn := by
+theorem fnOK_mono {P : Prog} {fn : Fn} (h : FnOK0 P fn) (hbk : fn.thruBk = [] := by first | rfl | simp [Fn.thruBk, Fn.thruOn]) :
+    FnOK P fn := by
   obtain ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
     ⟨Er, hEr, hl, ht, hm, hp, hh, h0⟩, hio⟩ := h
   refine ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
     ⟨Er, hEr, hl, ht, hm, fun d hd => Or.inr (hp d hd), fun d hd => Or.inr (hh d hd), h0⟩,
-    fun i hi b hb => ?_⟩
+    fun i hi b hb => ?_, by rw [hbk]; intro p hp; cases hp⟩
   obtain ⟨Ei, hEi, hEl, hEh, hE0⟩ := hio i hi b hb
   exact ⟨Ei, hEi, hEl, fun d hd => Or.inr (hEh d hd), hE0⟩
 

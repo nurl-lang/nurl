@@ -2,6 +2,67 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.4] — 2026-12-23
+
+### Performance
+
+- Three kernels of a prefill chunk, the same bits as before (AGORA-1541). A f32
+  matrix times 8 positions or more — NemoChonk's router, 512 × 3072 — takes a
+  warp for four rows by eight positions instead of one a sum: 111 µs for 690 on
+  512 positions. The sort of a chunk's picks by expert (every MoE's) takes a
+  thread a pick instead of one block: 38 µs for 571. NemoChonk's recurrent
+  mixer finds first, for all positions at once, what does not depend on its
+  state: 885 µs for 1160. NemoChonk-Nano-95B on an RTX 4090, warm, time to
+  first token over HTTP, the same text to the letter:
+
+  | prompt | 0.46.3 | 0.46.4 |
+  |---|---|---|
+  | 700 tokens | 1.89 s | 1.75 s |
+  | 2000 | 2.70 s | 2.50 s |
+  | 8000 | 5.09 s | 4.49 s |
+  | 16 000 | 9.07 s | 7.80 s |
+  | 64 000 | 32.4 s | 27.9 s |
+  | 128 000 (one run) | 66.6 s | 58.4 s |
+
+## [0.46.3] — 2026-12-23
+
+### Performance
+
+- A prompt of NemoChonk's streamed experts keeps the disk, the bus and the
+  kernels busy at once (AGORA-1529). Its router reads the residual before the
+  layer's mixer, so a layer-major prefill now routes every chunk of a layer
+  first, gives the missing experts their slots in one go and loads them in the
+  order the chunks need them. The mixers, which need no expert, run meanwhile,
+  those of up to 32 chunks (`NURLLAMA_EXPERT_WINDOW`), and a chunk's expert
+  kernels wait for their own weights only. The host waits for one routing a
+  layer instead of one a chunk (`waits=` in the `[experts]` line under
+  `NURLLAMA_VERBOSE`). On an RTX 4090 with 31 GB of RAM, warm, time to first
+  token over HTTP, medians, the same text to the letter:
+
+  | prompt | 0.46.2 | 0.46.3 |
+  |---|---|---|
+  | 700 tokens | 2.25 s | 1.89 s |
+  | 2000 | 4.26 s | 2.70 s |
+  | 8000 | 8.97 s | 5.09 s |
+  | 16 000 | 14.7 s | 9.07 s |
+  | 64 000 | 41.0 s | 32.4 s |
+  | 128 000 (one run) | 78.9 s | 66.6 s |
+
+- A layer-major prefill of any model changes the residuals where they are kept:
+  two copies less a chunk and layer.
+
+## [0.46.2] — 2026-12-23
+
+### Performance
+
+- A streamed MoE drafts with an MTP block it only found when at least half of
+  its experts fit the device (AGORA-1527). A verification loads the experts of
+  every position it checks. NemoChonk-Nano-95B on an RTX 4090, 35 % of its
+  experts resident with the block and 39 % without, decodes at 47 tok/s with
+  drafts and at 62 without; Qwen4-35B Q8_0, 57 %, at 110 with and 92 without.
+  A block that is named (`--mtp FILE`, the config's `mtp`) or asked for
+  (`--draft`) is used as before.
+
 ## [0.46.1] — 2026-12-23
 
 Requires gpu 0.19.6 and gpukit 0.13.8.

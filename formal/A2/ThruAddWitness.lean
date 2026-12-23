@@ -119,7 +119,7 @@ theorem push_ok : ThruOKR G2 [] (.push 2) vi [⟨3, .self⟩] := by
 
 theorem body_typed {Q : Prog} : ∃ Δ, StmtT Q .none (sigCtxT add) [] add.body Δ ∧
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
-    Δ 1 = some { intE with mode := R0.mode } := by
+    Δ 1 = some { intE with mode := R0.mode } ∧ Δ 0 = some Ea := by
   have hed := StmtT.editB (b := true) (P := Q) (ξ := .none) (Γ := G2) (Γ1 := G2) (F := []) (x := 0)
     (op := .push 2) (Ex := Ea) (Ex1 := Ea) (t := .int) (D := []) (by simp [G2, A2.setE, upd, sig0]) rfl rfl rfl rfl
     (by simp) (EditArg.push (Ey := intE) (by simp [G2, A2.setE]) rfl rfl PushArg.int)
@@ -133,18 +133,27 @@ theorem body_typed {Q : Prog} : ∃ Δ, StmtT Q .none (sigCtxT add) [] add.body 
   have hG21 : G2 1 = some R0 := by simp [G2, A2.setE, upd, sig1]
   have h1 : (A2.exitScope 2 (A2.setE (A2.killThru (.push 2) vi [⟨3, .self⟩] G2) 0 Ea)) 1 = some R0 :=
     r0_exit (by decide) (r0_setE (by decide) (r0_killNames hG21 _))
-  refine ⟨_, StmtT.seq rfl hl (assign_typed (hD.exitScope 2) h1), fun v E hv => ?_, by simp [A2.setE, upd]⟩
+  -- (the parameter is the borrow of its region still: the change ends what
+  -- depends on the region, and the parameter itself is changed)
+  have h0 : (A2.exitScope 2 (A2.setE (A2.killThru (.push 2) vi [⟨3, .self⟩] G2) 0 Ea)) 0 = some Ea := by
+    simp [A2.exitScope, A2.setE, A2.kill, upd, killE, hits, Ea, Entry.vdeps, Mode.ownSlot]
+  refine ⟨_, StmtT.seq rfl hl (assign_typed (hD.exitScope 2) h1), fun v E hv => ?_, by simp [A2.setE, upd], ?_⟩
+  rotate_left
+  · rw [A2.setE, upd_ne _ _ (show (0 : Nat) ≠ 1 by decide), A2.kill]
+    show Option.map _ ((A2.exitScope 2 (A2.setE (A2.killThru (.push 2) vi [⟨3, .self⟩] G2) 0 Ea)) 0) = _
+    rw [h0]
+    simp [killE, hits, Ea, Entry.vdeps, Mode.ownSlot]
   exact (((hD.exitScope 2).kill _ _ _).setE (by simp [intE, R0]) v E hv).2
 
 theorem add_ok {Q : Prog} : FnOK Q add := by
-  obtain ⟨Δ, hb, hfl, hr⟩ := body_typed
+  obtain ⟨Δ, hb, hfl, hr, _⟩ := body_typed
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [add], ?_, by simp [add], by simp [add],
     by simp [add], by simp [add], by simp [add], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [add] at hpt; subst hpt; simp [vi, Ty.ok]
   · exact dtorParamsOK_of (by simp [add, vi, Ty.holdsDtor]) (by simp [add])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [add] using hr, rfl, rfl, by simp [R0, resMode, add],
       by simp [intE], by simp [intE], by simp [add]⟩
-  · intro i hi b hb; simp [add] at hi; subst hi; simp [add] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [add] at hi; subst hi; simp [add] at hb
 
 theorem prog_ok : ProgOK P := by
   intro fn hfn

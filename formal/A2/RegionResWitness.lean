@@ -107,7 +107,7 @@ theorem idv_ok : FnOK P idv := by
     dtorParamsOK_of (by simp [idv, vsi, Ty.holdsDtor]) (by simp [idv, vsi, Ty.holdsDtor]), _,
     body_typed, ?_, ⟨{ Er with mode := R1.mode }, rfl, rfl, rfl, rfl, by simp [Er],
       fun d hd => Or.inl (by rw [isResRegion_eq rfl, isOutRegion_nil rfl]; exact res_region d hd), fun _ h => by simp [idv, vsi, Ty.holdsView] at h⟩,
-    fun i hi b hb => ?_⟩
+    fun i hi b hb => ?_, fun _ hp => by cases hp⟩
   · intro pt hpt; simp [idv] at hpt; subst hpt; exact ⟨rfl, fun _ => rfl, fun _ h => by cases h⟩
   · intro v E h
     simp only [D1, setE, upd] at h
@@ -291,7 +291,7 @@ theorem vat_ok : FnOK P vat := by
     by simp [vat], by simp [vat], by simp [vat], by simp [vat],
     dtorParamsOK_of (by simp [vat, vsi, Ty.holdsDtor]) (fun h => absurd h (by rw [hro]; simp)), _,
     vat_body_typed, ?_, ⟨Ea, rfl, rfl, rfl, rfl, ?_, ?_, fun h => absurd h (by rw [hro]; simp)⟩,
-    fun i hi b hb => ?_⟩
+    fun i hi b hb => ?_, fun _ hp => by cases hp⟩
   · intro pt hpt; simp [vat] at hpt; subst hpt; exact ⟨rfl, fun _ => rfl, fun _ h => by cases h⟩
   · intro v E h
     simp only [D2, setE, upd] at h

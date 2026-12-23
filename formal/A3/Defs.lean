@@ -539,7 +539,7 @@ theorem exitScope_out {Γ : Ctx} {v z : Var} {E Ez : Entry} (hv : Γ v = none) (
     which the assignment ends. -/
 theorem _root_.A2.StmtT.callOut {P : Prog} {Γ : Ctx} {F : List Var} {x c z : Var} {f : Nat} {fn : Fn}
     {R : Ty} {Ez : Entry}
-    (hcall : CallT P Γ F f [x] (outE R (resMode fn)) Γ)
+    (hcall : CallBT P Γ F f [x] (outE R (resMode fn)) Γ)
     (hc : Γ c = none) (hcF : c ∉ F) (huc : Unnamed Γ c)
     (hz : Γ z = some Ez) (hzF : z ∉ F) (hzt : Ez.ty = R) (hzm : Ez.mode = resMode fn)
     (hzd : Ez.dbind = false) (hpin : NoPin Γ z) (hds : DtorSafe Γ .replace false z)
@@ -648,6 +648,8 @@ theorem _root_.A2.StmtT.rwGet {P : Prog} {Γ : Ctx} {F : List Var} {a g y x c z 
   have hsv : ∀ d ∈ (projE y (guardGetE g t) t).vdeps, d.root = g := fun d hd' => (guardSnd_deps g y t d hd').1
   have hgE : (guardE t).vdeps = [] := by simp [guardE, Entry.vdeps, Mode.ownSlot]
   -- the copy, moved out
+  have hton : ∀ fn', P[f]? = some fn' → fn'.thruOn = [] := fun fn' h' => by
+    obtain ⟨_, h1, _, _, _, _, h2⟩ := hd; rw [h1] at h'; cases h'; exact h2
   obtain ⟨fn', hf', hcall⟩ := dup_call (F := F) hd
     (show Γ3 x = some (projE y (guardGetE g t) t) from upd_same _ _ _)
     (guardSnd_live g y t) (guardSnd_ty g y t) (guardSnd_held g y t)
@@ -670,7 +672,7 @@ theorem _root_.A2.StmtT.rwGet {P : Prog} {Γ : Ctx} {F : List Var} {a g y x c z 
     · exact hpin p E hp hm d hd'
   have hds3 : DtorSafe Γ3 .replace false z :=
     ((hds.setE_off rfl).setE_off rfl).setE_off (projE_dtor _ _ _)
-  have h4 := StmtT.callOut (ξ := .none) (z := z) hcall (show Γ3 c = none by
+  have h4 := StmtT.callOut (ξ := .none) (z := z) (hcall.back hton) (show Γ3 c = none by
       simp [Γ3, Γ2, Γ1, A2.setE, upd_ne _ _ (Ne.symm hxc), upd_ne _ _ (Ne.symm hyc), upd_ne _ _ (Ne.symm hgc), hc])
     hcF hu3c h3z hzF hzt hzm hzd hpin3 hds3
     (NoRepl.of_noNames fun a ha d hd' => by
@@ -730,11 +732,13 @@ theorem _root_.A2.StmtT.lockedGet {P : Prog} {Γ : Ctx} {F : List Var} {a x c z 
   have hzx : z ≠ x := fun h => by rw [h, hx] at hz; cases hz
   have hac : a ≠ c := fun h => by rw [h, hc] at ha; cases ha
   have hax : a ≠ x := fun h => by rw [h, hx] at ha; cases ha
+  have hton : ∀ fn', P[f]? = some fn' → fn'.thruOn = [] := fun fn' h' => by
+    obtain ⟨_, h1, _, _, _, _, h2⟩ := hd; rw [h1] at h'; cases h'; exact h2
   obtain ⟨fn', hf', hcall⟩ := dup_call (F := F) hd
     (show A2.setE Γ x (lockE t) x = some (lockE t) from upd_same _ _ _)
     (lockE_live t) (lockE_ty t) (lockE_held t) (by simp)
   rw [hf] at hf'; cases hf'
-  have h4 := StmtT.callOut (ξ := .none) (z := z) hcall (by simp [A2.setE, upd_ne _ _ (Ne.symm hxc), hc]) hcF
+  have h4 := StmtT.callOut (ξ := .none) (z := z) (hcall.back hton) (by simp [A2.setE, upd_ne _ _ (Ne.symm hxc), hc]) hcF
     (huc.setE_nil (lockE_vdeps t)) (by simp [A2.setE, upd_ne _ _ hzx, hz]) hzF hzt hzm hzd
     (NoPin.setE_nil hpin (lockE_vdeps t)) (hds.setE_off (lockE_dtor t))
     (NoRepl.of_noNames fun a ha d hd' => by
@@ -834,11 +838,13 @@ theorem _root_.A2.StmtT.lockedApply {P : Prog} {Γ : Ctx} {F : List Var} {a x c 
   have hzx : z ≠ x := fun h => by rw [h, hx] at hz; cases hz
   have hac : a ≠ c := fun h => by rw [h, hc] at ha; cases ha
   have hax : a ≠ x := fun h => by rw [h, hx] at ha; cases ha
+  have hton : ∀ fn', P[f]? = some fn' → fn'.thruOn = [] := fun fn' h' => by
+    obtain ⟨_, _, h1, h2, _⟩ := hd; rw [h1] at h'; cases h'; exact Fn.thruOn_nil (by simp [h2])
   obtain ⟨fn', hf', hcall⟩ := apply_call (F := F) hd
     (show A2.setE Γ x (lockE t) x = some (lockE t) from upd_same _ _ _) htv hto hxF
     (hux.setE_nil (lockE_vdeps t))
   rw [hf] at hf'; cases hf'
-  have h4 := StmtT.callOut (ξ := .none) (z := z) hcall (by simp [A2.setE, upd_ne _ _ (Ne.symm hxc), hc]) hcF
+  have h4 := StmtT.callOut (ξ := .none) (z := z) (hcall.back hton) (by simp [A2.setE, upd_ne _ _ (Ne.symm hxc), hc]) hcF
     (huc.setE_nil (lockE_vdeps t)) (by simp [A2.setE, upd_ne _ _ hzx, hz]) hzF hzt hzm hzd
     (NoPin.setE_nil hpin (lockE_vdeps t)) (hds.setE_off (lockE_dtor t))
     (NoRepl.of_noNames fun a ha d hd' => by
@@ -864,9 +870,11 @@ theorem _root_.A2.StmtT.wguardApply {P : Prog} {Γ : Ctx} {F : List Var} {x c z 
     (hz : Γ z = some Ez) (hzF : z ∉ F) (hzt : Ez.ty = R) (hzm : Ez.mode = resMode fn)
     (hzd : Ez.dbind = false) (hpin : NoPin Γ z) (hds : DtorSafe Γ .replace false z) :
     StmtT P ξ Γ F (Stmt.callOut x c z f) (A2.setE (A2.kill .replace false z Γ) z (outE R Ez.mode)) := by
+  have hton : ∀ fn', P[f]? = some fn' → fn'.thruOn = [] := fun fn' h' => by
+    obtain ⟨_, _, h1, h2, _⟩ := hd; rw [h1] at h'; cases h'; exact Fn.thruOn_nil (by simp [h2])
   obtain ⟨fn', hf', hcall⟩ := apply_call (F := F) hd hxE htv hto hxF hux
   rw [hf] at hf'; cases hf'
-  exact StmtT.callOut hcall hc hcF huc hz hzF hzt hzm hzd hpin hds
+  exact StmtT.callOut (hcall.back hton) hc hcF huc hz hzF hzt hzm hzd hpin hds
     (NoRepl.of_noNames fun a ha d hd' => by
       simp only [List.mem_singleton] at ha; subst ha
       unfold argE at hd'; rw [hxE] at hd'; simp [lockE_vdeps] at hd')
@@ -2694,7 +2702,7 @@ theorem accCode_ok : FnOK accP accCode := by
     exact ⟨(hp7 v E hv).2.2.1, (hp7 v E hv).2.2.2⟩
   · refine ⟨intE, by rw [hΔ]; simp [accCtx4, setE, accCode], rfl, rfl, rfl, by simp [intE], by simp [intE],
       fun h => by simp [accCode] at h⟩
-  · intro i hi b _
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b _
     have hi0 : i = 0 := by simpa [accCode] using hi
     subst hi0
     exact ⟨accEp, by rw [hΔ]; simp [accCtx4, setE], rfl, by simp [accEp], fun _ => rfl⟩
@@ -2726,7 +2734,7 @@ theorem accSig_ok : FnOK accP accSig := by
   · intro v E hv
     exact ⟨(hp v E hv).2.2.1, (hp v E hv).2.2.2⟩
   · exact ⟨intE, by simp [setE, accSig], rfl, rfl, rfl, by simp [intE], by simp [intE], fun h => by simp [accSig] at h⟩
-  · intro i hi b _
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b _
     have hi0 : i = 0 := by simpa [accSig] using hi
     subst hi0
     exact ⟨⟨accTy, .inout .replace, true, [], [], false, false, false, false⟩, by simp [setE, hs0], rfl, by simp, fun _ => rfl⟩

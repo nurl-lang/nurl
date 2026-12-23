@@ -232,7 +232,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
           · exact nrEnd (by noroot) _
         · -- `: ~ c vv`, `vec_pop c`: an element `Vec` dropped through the cursor
           refine' StmtT.letv (x := 6) (E := Ec) rfl (by look) (by simp)
-            (RhsT.borrow (E := Evv) (t := str) (by look) rfl rfl) ?_ ?_
+            (RhsT.borrow (E := Evv) (by look) rfl rfl) ?_ ?_
           rotate_left
           · exact pop_typed (u := str) (k := .self) (by noroot) (by look) rfl (by look) rfl rfl rfl (by decide)
           · exact nrEnd (by noroot) _

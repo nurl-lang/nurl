@@ -5608,6 +5608,13 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/cert.out" &&
     && grep -q "C.Elab.elabIRMarked ir \[\] false (C.Elab.marksOf P)" "$MK/p.cert/Elab.lean"; then
     ok "a part handed to a function that changes it: accepted, its parameter marked, Cert.elab proved"
 else bad "a part handed to a function that changes it (certify $crc, verify $vrc)"; tail -5 "$MK/cert.out" "$MK/ver.out" | sed 's/^/        /'; fi
+# (AGORA-1528) The part handed on twice, and an owner handed to the same
+# function, lent for the call in a binding of its own.
+"$C" certify tools/ncore/elab/part_handed_on_twice_and_an_owner.nu "${CA[@]}" --out "$MK/two.cert" > "$MK/two.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$MK/two.out" && grep -q "M.leak proved" "$MK/two.out" && grep -q "term: Cert.elab" "$MK/two.out" \
+    && [ "$(grep -oE '\(\.letv [0-9]+ \(\.borrow [0-9]+\) \(\.letcall' "$MK/two.cert/Program.lean" | wc -l)" = 3 ]; then
+    ok "a part handed on twice, and an owner lent to the same function: accepted, Cert.elab proved"
+else bad "a part handed on twice, and an owner lent to the same function (certify $crc)"; tail -5 "$MK/two.out" | sed 's/^/        /'; fi
 # A mark of the term's own the words do not bear out (on a parameter only
 # read), the manifest's hash made to agree: it is no term of elabIRMarked,
 # so Lean refuses Cert.elab.

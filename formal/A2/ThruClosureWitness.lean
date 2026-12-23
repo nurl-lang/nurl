@@ -327,7 +327,7 @@ theorem code_ok : FnOK P code := by
   · exact dtorParamsOK_of (by simp [code, Ty.holdsDtor]) (by simp [code])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [code] using hr, rfl, rfl, by simp [R0, resMode, code],
       by simp [intE], by simp [intE], by simp [code]⟩
-  · intro i hi b hb; simp [code] at hi; subst hi; simp [code] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [code] at hi; subst hi; simp [code] at hb
 
 theorem sig_ok : FnOK P sig := by
   obtain ⟨Δ, hb, hfl, hr⟩ := sig_body
@@ -337,7 +337,7 @@ theorem sig_ok : FnOK P sig := by
   · exact dtorParamsOK_of (by simp [sig, CT, Ty.holdsDtor]) (by simp [sig])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [sig] using hr, rfl, rfl, by simp [R0, resMode, sig],
       by simp [intE], by simp [intE], by simp [sig]⟩
-  · intro i hi b hb; simp [sig] at hi; subst hi; simp [sig] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [sig] at hi; subst hi; simp [sig] at hb
 
 theorem prog_ok : ProgOK P := by
   intro fn hfn

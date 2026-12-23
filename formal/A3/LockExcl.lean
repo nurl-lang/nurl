@@ -84,7 +84,7 @@ theorem body_src {P : Prog} (hP : ProgOK P) {f : Nat} {fn : Fn} (hf : P[f]? = so
 theorem lfr_callIn {fn : Fn} (h : fn.body.src = true) (args : List Var) (base : Nat) (x : Var) :
     (callIn fn args base x).lfr = [] := by
   unfold callIn resFrame
-  split <;> simp [Stmt.lfr, lfr_wrap, lfr_rename, lfr_src h]
+  split <;> simp [Stmt.lfr, lfr_wrap, lfr_src (fn.src_inB args base h)]
 
 theorem Redex.lfr_mem {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {k : Nat} {t : Ty} {x : Var}
     {b : Stmt} (hr : r = .scopeL k t x b) : (k, t) ∈ s.lfr := by

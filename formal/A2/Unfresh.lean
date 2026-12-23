@@ -144,8 +144,8 @@ theorem EntryWeaker.fresh_of_not {E E' : Entry} (h : E'.fresh = false) :
   fun _ _ _ hf => absurd (h ▸ hf) Bool.false_ne_true
 
 /-- **A borrow with the bit off asks nothing of its source.** -/
-theorem RhsT.borrow_unfresh {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty}
-    (hy : Γ y = some E) (hl : E.live = true) (ht : E.ty = .vec t) :
+theorem RhsT.borrow_unfresh {Γ : Ctx} {F : List Var} {y : Var} {E : Entry}
+    (hy : Γ y = some E) (hl : E.live = true) (ht : E.ty.lendWhole = true) :
     RhsT Γ F (.borrow y) ⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩ Γ :=
   RhsT.borrow hy hl ht (fun h => by cases h)
 

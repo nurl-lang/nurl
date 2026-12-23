@@ -66,6 +66,34 @@ theorem callRen_mem (ps : List (PMode × Ty)) (args : List Var) (base v : Var) :
     simp [List.mem_filter, List.mem_range, hlt, List.getElem?_eq_getElem hlt, he]
   · exact Or.inl (Nat.le_add_right _ _)
 
+/-- What it changes: what `s` does, the arguments and their slots. -/
+theorem killVars_backS : ∀ (l : List (Var × Var)) (s : Stmt),
+    ∀ v ∈ (backS l s).killVars, v ∈ s.killVars ∨ ∃ q ∈ l, v = q.1 ∨ v = q.2
+  | [], _, _, h => Or.inl h
+  | (a, p) :: l, s, v, h => by
+    rcases killVars_backS l _ v h with h | ⟨q, hq, h⟩
+    · simp only [Stmt.killVars, Rhs.vars, Expr.vars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with h | rfl | rfl
+      · exact Or.inl h
+      · exact Or.inr ⟨_, List.mem_cons_self, Or.inl rfl⟩
+      · exact Or.inr ⟨_, List.mem_cons_self, Or.inr rfl⟩
+    · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, h⟩
+
+theorem Fn.mem_bks {fn : Fn} {args : List Var} {base : Nat} {q : Var × Var} :
+    q ∈ fn.bks args base ↔ ∃ p ∈ fn.thruBk, (args.getD p 0, base + p) = q := by
+  simp [Fn.bks]
+
+theorem Fn.killVars_inB (fn : Fn) (args : List Var) (base : Nat) :
+    ∀ v ∈ (fn.inB args base).killVars,
+      v ∈ (fn.body.rename (callRen fn.params args base)).killVars ∨ base ≤ v ∨ v ∈ fn.ownArgs args := by
+  intro v hv
+  rcases killVars_backS _ _ v hv with h | ⟨q, hq, h⟩
+  · exact Or.inl h
+  · obtain ⟨p, hp, rfl⟩ := Fn.mem_bks.mp hq
+    rcases h with rfl | rfl
+    · exact Or.inr (Or.inr (List.mem_append_right _ (List.mem_map.mpr ⟨p, hp, rfl⟩)))
+    · exact Or.inr (Or.inl (Nat.le_add_right _ _))
+
 theorem killVars_resFrame (fn : Fn) (r : Var) (s : Stmt) :
     ∀ v ∈ (resFrame fn r s).killVars, v = r ∨ v ∈ s.killVars := by
   intro v hv
@@ -73,7 +101,7 @@ theorem killVars_resFrame (fn : Fn) (r : Var) (s : Stmt) :
   split at hv <;> simpa [Stmt.killVars] using hv
 
 theorem killVars_callIn (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
-    ∀ v ∈ (callIn fn args base x).killVars, v = x ∨ base ≤ v ∨ v ∈ inoutArgs fn.params args := by
+    ∀ v ∈ (callIn fn args base x).killVars, v = x ∨ base ≤ v ∨ v ∈ fn.ownArgs args := by
   intro v hv
   unfold callIn at hv
   rcases killVars_resFrame _ _ _ v hv with rfl | hv
@@ -82,11 +110,13 @@ theorem killVars_callIn (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
   rcases hv with hv | rfl | rfl
   · rcases killVars_wrap _ _ _ _ v hv with h | hv
     · exact Or.inr (Or.inl h)
-    rw [Stmt.killVars_rename] at hv
-    obtain ⟨w, -, rfl⟩ := List.mem_map.mp hv
-    rcases callRen_mem fn.params args base w with h | h
-    · exact Or.inr (Or.inl h)
-    · exact Or.inr (Or.inr h)
+    rcases Fn.killVars_inB _ _ _ v hv with hv | hv
+    · rw [Stmt.killVars_rename] at hv
+      obtain ⟨w, -, rfl⟩ := List.mem_map.mp hv
+      rcases callRen_mem fn.params args base w with h | h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (List.mem_append_left _ h))
+    · exact Or.inr hv
   · exact Or.inl rfl
   · exact Or.inr (Or.inl (Nat.le_add_right _ _))
 
@@ -103,15 +133,32 @@ theorem inoutArgs_sub (ps : List (PMode × Ty)) (args : List Var) (hl : args.len
     rw [hl]; exact List.mem_range.mp (List.mem_filter.mp hi).1
   simp [List.getD, List.getElem?_eq_getElem hlt]
 
-/-- A step's new killable name that is a closure's capture handed to an
-    `inout` parameter of its code (`callc`). -/
+/-- AGORA-1528: ... and so is an argument a call writes back. -/
+theorem Fn.ownArgs_sub (fn : Fn) (args : List Var) (hl : args.length = fn.params.length) :
+    ∀ v ∈ fn.ownArgs args, v ∈ args := by
+  intro v hv
+  rcases List.mem_append.mp hv with hv | hv
+  · exact inoutArgs_sub _ _ hl v hv
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv
+    obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+    have hlt : p < args.length := by rw [hl]; exact (List.getElem?_eq_some_iff.mp ht).1
+    simp [List.getD, List.getElem?_eq_getElem hlt]
+
+/-- The parameters whose argument a call changes under its own name: an
+    `inout` one, and (AGORA-1528) a part parameter, whose slot it writes
+    back. (The code of a closure has none of the second: `CodeOK`.) -/
+def Fn.ownPos (fn : Fn) (i : Nat) : Prop :=
+  (∃ (b : Eff) (t : Ty), fn.params[i]? = some (PMode.inout b, t)) ∨ i ∈ fn.thruBk
+
+/-- A step's new killable name that is a closure's capture handed to a
+    parameter its code changes under its own name (`callc`). -/
 def CapInout (P : Prog) (m : Mem) (v : Var) : Prop :=
   ∃ (c : Var) (o : Bool) (fs : List Nat) (te : Ty) (ms : List Nat) (env : Val)
-    (cs : List (Var × PMode × Ty)) (j f : Nat) (fn : Fn) (zs : List Var) (i : Nat) (b : Eff) (t : Ty),
+    (cs : List (Var × PMode × Ty)) (j f : Nat) (fn : Fn) (zs : List Var) (i : Nat),
     m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩ ∧ fs[j]? = some f ∧ P[f]? = some fn ∧
     (m.nv :: zs ++ cs.map (·.1)).length = fn.params.length ∧
     zs.length + 1 ≤ i ∧ (m.nv :: zs ++ cs.map (·.1))[i]? = some v ∧
-    fn.params[i]? = some (PMode.inout b, t)
+    fn.ownPos i
 
 /-- AGORA-937 B4: the package slot a statement calls first, if it calls one
     (`callc`, `callcE`), through the running scopes. -/
@@ -132,11 +179,11 @@ def Stmt.headCallc : Stmt → List Var
 /-- `CapInout` at a given package slot `c`. -/
 def CapInoutAt (P : Prog) (m : Mem) (c : Var) (v : Var) : Prop :=
   ∃ (o : Bool) (fs : List Nat) (te : Ty) (ms : List Nat) (env : Val)
-    (cs : List (Var × PMode × Ty)) (j f : Nat) (fn : Fn) (zs : List Var) (i : Nat) (b : Eff) (t : Ty),
+    (cs : List (Var × PMode × Ty)) (j f : Nat) (fn : Fn) (zs : List Var) (i : Nat),
     m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩ ∧ fs[j]? = some f ∧ P[f]? = some fn ∧
     (m.nv :: zs ++ cs.map (·.1)).length = fn.params.length ∧
     zs.length + 1 ≤ i ∧ (m.nv :: zs ++ cs.map (·.1))[i]? = some v ∧
-    fn.params[i]? = some (PMode.inout b, t)
+    fn.ownPos i
 
 /-- ... at the slot the statement calls first. -/
 def CapInoutH (P : Prog) (m : Mem) (s : Stmt) (v : Var) : Prop :=
@@ -160,6 +207,17 @@ theorem inoutArgs_pos (ps : List (PMode × Ty)) (args : List Var) (hl : args.len
     | inp => intro h; simp at h
     | sink => intro h; simp at h
 
+theorem Fn.ownArgs_pos (fn : Fn) (args : List Var) (hl : args.length = fn.params.length) :
+    ∀ v ∈ fn.ownArgs args, ∃ i, fn.ownPos i ∧ args[i]? = some v := by
+  intro v hv
+  rcases List.mem_append.mp hv with hv | hv
+  · obtain ⟨i, b, t, h1, h2⟩ := inoutArgs_pos _ _ hl v hv
+    exact ⟨i, Or.inl ⟨b, t, h1⟩, h2⟩
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv
+    obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+    have hlt : p < args.length := by rw [hl]; exact (List.getElem?_eq_some_iff.mp ht).1
+    exact ⟨p, Or.inr hp, by simp [List.getD, List.getElem?_eq_getElem hlt]⟩
+
 /-- AGORA-937 B4: `Step.killVars_sub`, the captured name at the slot the
     statement calls first. -/
 theorem Step.killVars_subH {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) :
@@ -182,7 +240,7 @@ theorem Step.killVars_subH {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P
     · rcases killVars_callIn fn args m.nv x v hv with rfl | h | h
       · exact Or.inl (by simp [Stmt.killVars])
       · exact Or.inr (Or.inl h)
-      · exact Or.inl (by simp [Stmt.killVars, inoutArgs_sub _ _ hb.length_eq v h])
+      · exact Or.inl (by simp [Stmt.killVars, fn.ownArgs_sub _ hb.length_eq v h])
     · exact Or.inl (by simp [Stmt.killVars, hv])
   | scopeIn _ ih =>
     intro m' s' hr v hv; cases hr
@@ -263,7 +321,7 @@ theorem Step.killVars_subH {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P
     · rcases killVars_callIn fn [] m.nv x v hv with rfl | h | h
       · exact Or.inl (by simp [Stmt.killVars])
       · exact Or.inr (Or.inl h)
-      · rw [hp] at h; simp [inoutArgs] at h
+      · exact absurd (fn.ownArgs_sub _ (by rw [hp]; rfl) v h) (by simp)
     · exact Or.inl (by simp [Stmt.killVars, hv])
   | @callc m1 x c j σ zs k o fs te ms env cs f fn hc hj hf hx hb =>
     intro m' s' hr v hv; cases hr
@@ -275,7 +333,7 @@ theorem Step.killVars_subH {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P
       · exact Or.inl (by simp [Stmt.killVars])
       · exact Or.inr (Or.inl (by omega))
       · have hl := hb.length_eq
-        obtain ⟨i, b, t, hpi, hai⟩ := inoutArgs_pos _ _ hl v h
+        obtain ⟨i, hpi, hai⟩ := fn.ownArgs_pos _ hl v h
         rcases Nat.lt_or_ge i (zs.length + 1) with hi | hi
         · cases i with
           | zero =>
@@ -285,7 +343,7 @@ theorem Step.killVars_subH {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P
             have hz : zs[k]? = some v := by
               simpa [List.getElem?_cons_succ, List.getElem?_append_left hk] using hai
             exact Or.inl (by simp [Stmt.killVars, List.mem_of_getElem? hz])
-        · exact Or.inr (Or.inr ⟨c, by simp [Stmt.headCallc], o, fs, te, ms, env, cs, j, f, fn, zs, i, b, t, hc, hj, hf, hl, hi, hai, hpi⟩)
+        · exact Or.inr (Or.inr ⟨c, by simp [Stmt.headCallc], o, fs, te, ms, env, cs, j, f, fn, zs, i, hc, hj, hf, hl, hi, hai, hpi⟩)
     · exact Or.inl (by simp [Stmt.killVars, hv])
   | _ =>
     intro m' s' hr v hv
