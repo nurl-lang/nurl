@@ -512,8 +512,10 @@ loop; one the body declares is fresh every round).
 Every route to the taken field counts: a path under or over the taken
 one, the struct handed on whole through a store, a literal, a value block
 or a join's arm (`? c h h2`), a field given the taken path's value
-(`= . g buf . h buf`), and a closure made after the take that reads or
-changes the field, run while it is taken or handed back. A field that the
+(`= . g buf . h buf`), a second name of the struct (`: Holder g ( id h )`,
+or a binding of a `?` that selected it), and a closure made after the take
+that reads or changes the field, run while it is taken or handed back. A
+field that the
 struct's own `% Drop` reads cannot be taken at all: the destructor would
 read it empty.
 

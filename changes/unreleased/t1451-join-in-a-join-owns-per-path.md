@@ -7,10 +7,15 @@
   the selected value was released twice in safe code. The owner an arm
   selects now moves into the binding wherever the join stands: alone, as
   an arm of another join, or at the end of an arm or of a value block.
-- **An owner gets back what a join's binding took from it only while it
-  still holds that value** (AGORA-1451). After `: String e ? c m ( mk )`,
-  `= m ? d e ( mk )` or any other new value for `m` leaked the old one, and
-  `= m ( vec_at v 0 )` released the Vec's element twice (AGORA-1504).
+- **An owner and the binding a `?` / `??` gave its value to release it
+  once, whichever is handed on** (AGORA-1451, AGORA-1504). After `: String
+  e ? c m ( mk )`, `m` given to a `sink`, stored, passed `inout`, returned
+  or captured released its value twice, and any new value for `m` leaked
+  the old one or released a Vec's element twice (`= m ( vec_at v 0 )`).
+- **A part taken out of a value is not read through a second name of it**
+  (AGORA-1504). `: W q ( id m )  ( eat . m a )  ( show q )` compiled and
+  read freed memory. Refused now, as `( show m )` there is. Migration:
+  read `q` before the take, or give the taker a copy, `( mem_dup . m a )`.
 
 ### Changed
 
