@@ -166,8 +166,8 @@ done
 python3 tests/jpeg_matrix.py check "$WORK/jm" || V=1
 # a component no scan comes for is missing, not decoded
 if $NURL tests/jpeg_whole.nu "$WORK/whole" >/dev/null 2>"$WORK/build.err"; then
-    got=$("$WORK/whole" "$WORK/jm/three_scans.jpg" "$WORK/jm/one_scan_of_three.jpg" "$WORK/j420.jpg" | tr '\n' ' ')
-    if [ "$got" = "1 2 1 " ]; then echo "  PASS a missing component is reported"
+    got=$("$WORK/whole" "$WORK/jm/three_scans.jpg" "$WORK/jm/one_scan_of_three.jpg" "$WORK/j420.jpg"); rc=$?
+    if [ "$rc" = 0 ] && [ "$(echo $got)" = "1 2 1" ]; then echo "  PASS a missing component is reported"
     else echo "  FAIL a missing component is reported: $got"; V=1; fi
 else echo "  FAIL could not build jpeg_whole:"; tail -8 "$WORK/build.err"; V=1; fi
 

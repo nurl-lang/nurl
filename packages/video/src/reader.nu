@@ -230,6 +230,8 @@ $ `probe.nu`
         ?? ( __rd_take_held r target ) {
             T f → {
                 = . r served target
+                // on screen, until another one decodes
+                ( __rd_passed r f )
                 ^ @ !?VidFrame VideoErr { T @ ?VidFrame { T f } }
             }
             F → {}

@@ -6,6 +6,8 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/front.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/fs.nu`
 $ `deps/image/src/core.nu`
 $ `../src/err.nu`
@@ -122,6 +124,25 @@ $ `../src/mjpeg.nu`
     }
 }
 
+// A file somebody cuts while it is read: `left` bytes are still there.
+: Cut { ( Arc ( Vec u ) ) data Atomic left }
+
+% VidSource Cut {
+    @ vid_source_size Cut self → i { ^ ( vec_len [u] ( arc_get [( Vec u )] . self data ) ) }
+    @ vid_source_read Cut self ( Slice u ) dst i off → !i VideoErr {
+        : i left - ( atomic_load . self left ) off
+        ? <= left 0 { ^ @ !i VideoErr { T 0 } } {}
+        : i n ? < left ( slice_len [u] dst ) left ( slice_len [u] dst )
+        ^ @ !i VideoErr { T ( slice_copy [u] dst ( slice_window [u] ( slice_from_vec [u] ( arc_get [( Vec u )] . self data ) ) off n ) ) }
+    }
+}
+
+@ frames_left inout VidReader r → i {
+    : ~ i n 0
+    ~ T { ?? ( vid_next r ) { T f → { ?? f { T _ → { = n + n 1 } F → { ^ n } } } F _ → { ^ n } } }
+    ^ n
+}
+
 // A source that became shorter than it was when its size was asked.
 : Shrunk { i size }
 
@@ -151,6 +172,9 @@ $ `../src/mjpeg.nu`
     ~ & < at 4096 != ( _vd_be32 ( slice_from_vec [u] clip ) at ) ( _vd_fourcc `strh` ) { = at + at 1 }
     : ~ i k 0
     ~ < k 4 { ( vec_put [u] clip + + at 40 k # u 0 ) = k + k 1 }
+    // and one that is cut only after it was opened
+    : Atomic left ( atomic_new ( vec_len [u] clip ) )
+    : %VidSource cutting ( dyn VidSource @ Cut { ( arc_new [( Vec u )] ( vec_clone [u] clip ) ) ( Atomic_share left ) } )
     ( vec_truncate [u] clip 12000 )
     : ~ VidCodecs all ( vid_codecs_new )
     ( vid_codecs_add all ( vid_mjpeg_codec ) )
@@ -159,10 +183,18 @@ $ `../src/mjpeg.nu`
         T got → {
             : ~ VidReader r got
             ( is t `no length` ?? ( vid_length r ) { T n → n F _ → -1 } -1 )
-            : ~ i n 0
-            : ~ b more T
-            ~ more { ?? ( vid_next r ) { T f → { ?? f { T _ → { = n + n 1 } F → { = more F } } } F _ → { = more F } } }
-            ( is t `its first frames all the same` ? > n 3 1 0 1 )
+            ( is t `its first frames all the same` ? > ( frames_left r ) 3 1 0 1 )
+        }
+    }
+    : ~ VidCodecs again ( vid_codecs_new )
+    ( vid_codecs_add again ( vid_mjpeg_codec ) )
+    ?? ( vid_reader cutting again 1 ) {
+        F _ → { ( is t `the AVI opens` 0 1 ) }
+        T got → {
+            : ~ VidReader r got
+            ( atomic_store left 12000 )
+            ( is t `cut since: no length` ?? ( vid_length r ) { T n → n F _ → -1 } -1 )
+            ( is t `its first frames all the same` ? > ( frames_left r ) 3 1 0 1 )
         }
     }
 }

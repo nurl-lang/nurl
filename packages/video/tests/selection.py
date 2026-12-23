@@ -50,7 +50,7 @@ def check(tool, path, rnd, damaged=False):
     if pts != sorted(set(pts)):
         return "timestamps out of order", 0
     if not pts:
-        return "", 0
+        return "" if damaged else "no frames", 0
     line = subprocess.run([tool, "info", path], capture_output=True, text=True).stdout.split()
     start, length = int(line[0]), int(line[1])
     by = dict(full)

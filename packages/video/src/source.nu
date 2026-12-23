@@ -107,6 +107,16 @@ $ `err.nu`
     }
 }
 
+// Forget that a read failed, and what was read: the place it is asked for
+// next may well be there.
+@ vid_pager_retry inout VidPager p → v {
+    ? . p failed {
+        = . p failed F
+        = . p at 0
+        = . p have 0
+    } {}
+}
+
 // The byte at `off` of the page's view, 0 past the source's end.
 @ __pager_want inout VidPager p %VidSource src i off i n → i {
     : i rel - off . p at

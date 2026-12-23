@@ -255,6 +255,8 @@ $ `demux.nu`
         ^ @ VidPlace { . c span . c off . c n . c idx 0 0 0 0 0 0 }
     }
     @ vid_demux_go inout VidAviFile self i k VidPlace p → v {
+        ( vid_pager_retry . self page )
+        ( vid_pager_retry . self idx_page )
         ( vec_put [VidAviCursor] . self at k @ VidAviCursor { . p a . p b . p c . p d } )
     }
     @ vid_demux_read inout VidAviFile self VidPacket p → !( Vec u ) VideoErr { ^ ( vid_source_take . self src . p off . p size ) }
